@@ -64,7 +64,7 @@ async function setup(): Promise<{ wallet: Wallet; strategy: Strategy }> {
   expect((await call("POST", "/api/address-book", { chain: "mock", address: COLD, label: "Cold", password: PASSWORD })).status).toBe(200);
   const basket = await call<{ id: string }>("POST", "/api/baskets", { name: "Two", chain: "mock", items: [{ token: mBTC, weightBps: 5000 }, { token: mETH, weightBps: 5000 }] });
   const strategy = await call<Strategy>("POST", "/api/strategies", {
-    name: "Offline stack", enabled: true, walletId: wallet.id, percentBps: 10_000, rebalance: "weights", maxAssetsPerBuy: 5,
+    name: "Offline stack", enabled: true, walletId: wallet.id, percentBps: 10_000, triggerAssets: ["*", NATIVE], rebalance: "weights", maxAssetsPerBuy: 5,
     allocation: { mode: "basket", basketId: basket.body.id }, destination: { mode: "forward", address: COLD, delivery: "direct_or_defer" },
   });
   expect(strategy.status, JSON.stringify(strategy.body)).toBe(200);

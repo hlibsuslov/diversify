@@ -529,7 +529,7 @@ route("POST", "/deposits/simulate", ({ body }) => {
   const dep: Deposit = { id: seed.newId("d"), chain: w.chain, walletId: w.id, txHash: `0x${seed.hex(64)}`, logIndex: 0, asset: body.asset, symbol: info.symbol, decimals: info.decimals, amount: body.amount, fromAddress: null, blockNumber: "0", status: "confirmed", usdValue: Math.round(usd * 100) / 100, simulated: true, detectedAt: new Date().toISOString() };
   db.deposits.unshift(dep);
   emit({ type: "deposit", deposit: dep });
-  for (const s of db.strategies.filter((x) => x.enabled && x.walletId === w.id && (x.triggerAssets.includes("*") || x.triggerAssets.includes(body.asset)))) {
+  for (const s of db.strategies.filter((x) => x.enabled && x.walletId === w.id && (x.triggerAssets.includes(body.asset) || (x.triggerAssets.includes("*") && body.asset !== NATIVE)))) {
     const share = (BigInt(body.amount) * BigInt(s.percentBps)) / 10_000n;
     const entry = s.state.pot.find((p) => p.asset === body.asset);
     const addUsd = Math.round(((usd * s.percentBps) / 10_000) * 100) / 100;

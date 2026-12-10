@@ -1,19 +1,18 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { ArrowLeftRightIcon, ChartCandlestickIcon, ChevronDownIcon, ClockIcon, CoinsIcon, FuelIcon, GaugeIcon, RotateCcwIcon, ShieldCheckIcon, SlidersHorizontalIcon, SplitIcon, type LucideIcon } from "lucide-react";
+import { ArrowLeftRightIcon, ChartCandlestickIcon, ChevronDownIcon, ClockIcon, FuelIcon, GaugeIcon, RotateCcwIcon, ShieldCheckIcon, SlidersHorizontalIcon, SplitIcon, type LucideIcon } from "lucide-react";
 import { Collapsible } from "radix-ui";
 import type { Basket, ChainKey } from "@accrue/shared";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
-import { assetsSummary, batchSummary, costsSummary, limitsSummary, protectionSummary, scheduleSummary, stocksSummary, venueSummary } from "./advanced-summary";
+import { batchSummary, costsSummary, limitsSummary, protectionSummary, scheduleSummary, stocksSummary, venueSummary } from "./advanced-summary";
 import { BatchFields } from "./step-allocation";
 import { CostFields, LimitFields, ProtectionFields, StockFields, VenueFields, type StockContext } from "./step-costs";
 import { ScheduleFields } from "./step-schedule";
 import { emptyDraft, type DraftErrors, type StrategyDraft } from "./strategy-draft";
 import { detectFee, detectTiming, feePatch, timingPatch } from "./speed-presets";
 import { IconTile } from "./strategy-ui";
-import { TriggerAssetsField } from "./trigger-assets-field";
 
 interface Props {
   draft: StrategyDraft;
@@ -90,7 +89,6 @@ export function AdvancedSettings({ draft, errors, chain, baskets, stocks, onChan
   const [openRows, setOpenRows] = useState<string[]>([]);
 
   const sections: Section[] = [
-    { key: "assets", title: t("strategies.advanced.assets"), icon: CoinsIcon, summary: assetsSummary(draft, chain), fields: ["triggerMode", "triggerNative", "triggerTokens"], body: <TriggerAssetsField chain={chain} draft={draft} error={errors.triggerMode} onChange={onChange} /> },
     { key: "schedule", title: t("strategies.advanced.schedule"), icon: ClockIcon, summary: scheduleSummary(draft), fields: ["scheduleMode", "every", "atUtc", "weekday", "thresholdUsd"], body: <ScheduleFields draft={draft} errors={errors} onChange={onChange} /> },
     { key: "batch", title: t("strategies.advanced.batch"), icon: SplitIcon, summary: batchSummary(draft), fields: ["rebalance", "maxAssetsPerBuy"], body: <BatchFields draft={draft} errors={errors} onChange={onChange} /> },
     { key: "costs", title: t("strategies.advanced.costs"), icon: FuelIcon, summary: costsSummary(draft), fields: ["maxFeePct", "minBatchUsd"], body: <CostFields draft={draft} errors={errors} onChange={onChange} /> },

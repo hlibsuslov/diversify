@@ -50,7 +50,7 @@ async function strategy(walletId: string, patch: Record<string, unknown> = {}): 
   const { targetToken, items, ...rest } = patch as { targetToken?: string; items?: { token: string; weightBps: number }[] };
   const basketId = await basket(items ?? [{ token: targetToken ?? mBTC!, weightBps: 10_000 }]);
   const res = await call<Strategy>("POST", "/api/strategies", {
-    name: "BTC stack", enabled: true, walletId, percentBps: 5000, allocation: { mode: "basket", basketId }, ...rest,
+    name: "BTC stack", enabled: true, walletId, percentBps: 5000, triggerAssets: ["*", NATIVE], allocation: { mode: "basket", basketId }, ...rest,
   });
   expect(res.status, JSON.stringify(res.body)).toBe(200);
   return res.body;
@@ -409,8 +409,17 @@ describe("spending money already on the wallet", () => {
 
   it("treats a small coin transfer as gas money, not as a deposit to invest", async () => {
     const w = await setupWallet();
-    const s = await strategy(w.id, weekly);
+    const s = await strategy(w.id, { ...weekly, triggerAssets: ["*"] });
     app.chains.mock.injectDeposit(w.address, NATIVE, (app.store.getSettings().gasReserve.mock ? BigInt(app.store.getSettings().gasReserve.mock!) : 10n ** 16n) * 2n);
+    await app.monitor.tick("mock");
+    expect(app.store.openCredits(s.id)).toHaveLength(0);
+  });
+
+  it("never spends the chain's coin under \"any token\", whatever the amount: it pays the network fees", async () => {
+    const w = await setupWallet();
+    const s = await strategy(w.id, { ...weekly, triggerAssets: ["*"] });
+    // 0.08 SOL was sent to pay fees and got bought with: far above five gas reserves.
+    app.chains.mock.injectDeposit(w.address, NATIVE, 50n * 10n ** 18n);
     await app.monitor.tick("mock");
     expect(app.store.openCredits(s.id)).toHaveLength(0);
   });

@@ -1,12 +1,13 @@
-import type { Basket } from "@accrue/shared";
+import type { Basket, ChainKey } from "@accrue/shared";
 import { withDollar } from "@/lib/format";
 import { tNow } from "@/lib/i18n";
 import { speedLabel } from "./speed-presets";
-import { percentValue, type StrategyDraft } from "./strategy-draft";
-import { intervalPhrase, lowerFirst } from "./strategy-words";
+import { percentValue, triggerAssets, type StrategyDraft } from "./strategy-draft";
+import { intervalPhrase, lowerFirst, payingList, payingWith } from "./strategy-words";
 
 interface Context {
   walletLabel: string | undefined;
+  chain: ChainKey | undefined;
   nativeSymbol: string | undefined;
   baskets: Basket[];
 }
@@ -19,17 +20,13 @@ export function describeStrategy(d: StrategyDraft, ctx: Context): string[] {
   const pct = percentValue(d);
   const share = Number.isFinite(pct) ? `${pct}%` : t("strategies.summary.share");
 
-  const specific = d.triggerMode === "specific";
-  const assets = specific
-    ? [d.triggerNative ? (ctx.nativeSymbol ?? t("strategies.summary.nativeCoin")) : null, d.triggerTokens.length ? t.plural("strategies.summary.chosenTokens", d.triggerTokens.length) : null]
-        .filter(Boolean)
-        .join(t("strategies.summary.orJoin"))
-    : "";
+  const paying = payingWith(ctx.chain, triggerAssets(d));
+  const symbol = ctx.nativeSymbol ?? t("strategies.summary.nativeCoin");
+  const assets =
+    payingList(paying, symbol, (n, other) => t.plural(other ? "strategies.summary.otherTokens" : "strategies.summary.chosenTokens", n), t("strategies.summary.orJoin")) || t("strategies.summary.noAssets");
   const wallet = ctx.walletLabel ? t("strategies.summary.toWallet", { label: ctx.walletLabel }) : t("strategies.summary.toTheWallet");
-  const first =
-    d.addressMode === "new"
-      ? t(specific ? "strategies.summary.newSpecific" : "strategies.summary.newAny", { assets })
-      : t(specific ? "strategies.summary.existingSpecific" : "strategies.summary.existingAny", { share, assets, wallet });
+  const kind = paying.any ? (paying.native ? "AnyNative" : "Any") : "Specific";
+  const first = d.addressMode === "new" ? t(`strategies.summary.new${kind}`, { assets, symbol }) : t(`strategies.summary.existing${kind}`, { share, assets, wallet, symbol });
 
   const when = lowerFirst(
     d.scheduleMode === "per_deposit"

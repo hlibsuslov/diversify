@@ -53,6 +53,8 @@ describe("deposit address report", () => {
   it("renders compact text an agent can act on", () => {
     const text = depositAddressesText(report);
     expect(text).toContain(`«Stocks weekly» [id s1] ON; solana ${SOL_ADDR} -> basket «US tech» (2 tokens)`);
+    // What to send: a strategy left on the old "*" setting says plainly that the native coin is not spent.
+    expect(text).toContain("(2 tokens); pays with any token (SOL is kept for fees, never spent);");
     expect(text).toContain(`LOW: send ~0.009 SOL to ${SOL_ADDR} first (fees and 2 new token accounts)`);
     expect(text).toContain('«Blue chips» [id s2] OFF: money sent here is NOT invested until it is enabled');
     expect(text).toContain('«Spare» [wallet w2] bsc 0x2222222222222222222222222222222222222222: NO STRATEGY, money sent here is NOT invested; gas: unavailable («rpc timeout»)');

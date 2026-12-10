@@ -13,10 +13,12 @@ import { useT } from "@/lib/i18n";
 import { percentValue, type DraftErrors, type StrategyDraft } from "./strategy-draft";
 import { Step } from "./step-section";
 import { ChoiceCards, describedBy, SettingRow } from "./strategy-ui";
+import { TriggerAssetsField } from "./trigger-assets-field";
 
 interface Props {
   draft: StrategyDraft;
   errors: DraftErrors;
+  chain: ChainKey | undefined;
   wallets: Wallet[];
   /** Share (percent) already used by other enabled strategies on the selected wallet. */
   otherPercent: number;
@@ -31,8 +33,8 @@ interface Props {
   onChange: (patch: Partial<StrategyDraft>) => void;
 }
 
-/** Where the money comes from and how much of it this strategy uses. */
-export function StepSource({ draft, errors, wallets, otherPercent, canChooseAddress, canDeriveAddress, chains, gasTopUp, onChange }: Props) {
+/** Where the money comes from, which tokens pay for the buys and how much of it this strategy uses. */
+export function StepSource({ draft, errors, chain, wallets, otherPercent, canChooseAddress, canDeriveAddress, chains, gasTopUp, onChange }: Props) {
   const t = useT();
   const percent = percentValue(draft);
   const sliderValue = Number.isFinite(percent) ? Math.min(100, Math.max(0, percent)) : 0;
@@ -112,6 +114,7 @@ export function StepSource({ draft, errors, wallets, otherPercent, canChooseAddr
           )}
         </>
       )}
+      <TriggerAssetsField chain={chain} draft={draft} error={errors.triggerMode} onChange={onChange} />
     </Step>
   );
 }

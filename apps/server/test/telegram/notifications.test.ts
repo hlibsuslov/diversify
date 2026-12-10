@@ -75,7 +75,7 @@ describe("notifications from engine events", () => {
     const [, mBTC, mETH] = MOCK_TOKENS.map((t) => t.address);
     const basket = await h.call<{ id: string }>("POST", "/api/baskets", { name: "Majors", chain: "mock", items: [{ token: mBTC, weightBps: 6000 }, { token: mETH, weightBps: 4000 }] });
     expect(basket.status, basket.raw).toBe(200);
-    const res = await h.call<Strategy>("POST", "/api/strategies", { name: "Stack & hold", enabled: true, walletId, percentBps: 5000, allocation: { mode: "basket", basketId: basket.body.id }, maxAssetsPerBuy: 2 });
+    const res = await h.call<Strategy>("POST", "/api/strategies", { name: "Stack & hold", enabled: true, walletId, percentBps: 5000, triggerAssets: ["*", NATIVE], allocation: { mode: "basket", basketId: basket.body.id }, maxAssetsPerBuy: 2 });
     expect(res.status, res.raw).toBe(200);
     return res.body;
   }

@@ -1,4 +1,4 @@
-import { NATIVE, StrategyInput, type Allocation, type ChainKey, type DeliveryPolicy, type DexId, type FeeLevel, type Schedule, type Strategy } from "@accrue/shared";
+import { defaultTriggerAssets, NATIVE, StrategyInput, type Allocation, type ChainKey, type DeliveryPolicy, type DexId, type FeeLevel, type Schedule, type Strategy } from "@accrue/shared";
 import { bpsToPct, pctToBps, normalizeDecimal } from "@/lib/format";
 import { tNow } from "@/lib/i18n";
 import type { Rebalance } from "@/lib/types";
@@ -13,7 +13,9 @@ export interface StrategyDraft {
   /** Chain of the new address (addressMode "new"). */
   newChain: ChainKey;
   walletId: string;
+  /** "specific": the tokens listed below pay. "any": any token pays, except the native coin unless `triggerNative` says so. */
   triggerMode: "any" | "specific";
+  /** The chain's coin also pays. Off by default: on a strategy's wallet it pays the network fees. */
   triggerNative: boolean;
   triggerTokens: string[];
   percent: string;
@@ -56,15 +58,29 @@ export type DraftErrors = Partial<Record<keyof StrategyDraft, string>>;
 
 export const todayUtc = () => new Date().toISOString().slice(0, 10);
 
+type Triggers = Pick<StrategyDraft, "triggerMode" | "triggerNative" | "triggerTokens">;
+
+/** The draft fields that stand for a saved `triggerAssets` list. */
+function triggersOf(assets: readonly string[]): Triggers {
+  return {
+    triggerMode: assets.includes("*") ? "any" : "specific",
+    triggerNative: assets.includes(NATIVE),
+    triggerTokens: assets.filter((a) => a !== "*" && a !== NATIVE),
+  };
+}
+
+/** What a new strategy pays with on a chain: its stablecoins (any token where the chain has none). Nothing before a chain is known. */
+export const defaultTriggers = (chain: ChainKey | undefined): Triggers => (chain ? triggersOf(defaultTriggerAssets(chain)) : { triggerMode: "specific", triggerNative: false, triggerTokens: [] });
+
+const START_CHAIN: ChainKey = "ethereum";
+
 export const emptyDraft = (walletId = ""): StrategyDraft => ({
   name: "",
   enabled: true,
   addressMode: "new",
-  newChain: "ethereum",
+  newChain: START_CHAIN,
   walletId,
-  triggerMode: "any",
-  triggerNative: true,
-  triggerTokens: [],
+  ...defaultTriggers(START_CHAIN),
   percent: "25",
   allocMode: "basket",
   basketId: "",
@@ -105,7 +121,6 @@ export const emptyDraft = (walletId = ""): StrategyDraft => ({
 const str = (n: number | null) => (n === null ? "" : String(n));
 
 export function draftFromStrategy(s: Strategy): StrategyDraft {
-  const any = s.triggerAssets.includes("*");
   const d = emptyDraft(s.walletId);
   const alloc = s.allocation;
   const sched = s.schedule;
@@ -114,9 +129,7 @@ export function draftFromStrategy(s: Strategy): StrategyDraft {
     name: s.name,
     enabled: s.enabled,
     addressMode: "existing",
-    triggerMode: any ? "any" : "specific",
-    triggerNative: any ? true : s.triggerAssets.includes(NATIVE),
-    triggerTokens: any ? [] : s.triggerAssets.filter((a) => a !== NATIVE),
+    ...triggersOf(s.triggerAssets),
     percent: String(bpsToPct(s.percentBps)),
     allocMode: alloc.mode,
     basketId: alloc.mode === "basket" ? alloc.basketId : "",
@@ -156,8 +169,8 @@ const parseNum = (v: string): number | null => (v.trim() === "" ? null : Number(
 export const percentValue = (draft: StrategyDraft): number => (draft.percent.trim() === "" ? Number.NaN : Number(draft.percent));
 
 export function triggerAssets(d: StrategyDraft): string[] {
-  if (d.triggerMode === "any") return ["*"];
-  return [...(d.triggerNative ? [NATIVE] : []), ...d.triggerTokens];
+  const native = d.triggerNative ? [NATIVE] : [];
+  return d.triggerMode === "any" ? ["*", ...native] : [...native, ...d.triggerTokens];
 }
 
 function allocationOf(d: StrategyDraft): Allocation {

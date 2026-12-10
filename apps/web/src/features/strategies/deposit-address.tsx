@@ -10,10 +10,13 @@ import { chainShortName } from "@/features/wallets/chain-names";
 import { QrCode } from "@/features/wallets/qr-code";
 import { useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
+import { PayHint } from "./pay-hint";
 import { Heading } from "./strategy-ui";
 
 interface Props {
   wallet: Wallet;
+  /** What the strategy pays with: decides what the address asks to be sent. */
+  triggerAssets: readonly string[];
   gasTopUp: boolean;
   /** How many tokens the strategy buys: on Solana each one needs a token account. */
   tokens?: number;
@@ -26,7 +29,7 @@ interface Props {
  * Where to send money: the network first, then the address with its QR code, and whether the address has gas
  * for the first buy. Everything needed to fund the strategy fits on one screen.
  */
-export function DepositAddress({ wallet, gasTopUp, tokens = 0, forwarding = false, sharedWith = 0 }: Props) {
+export function DepositAddress({ wallet, triggerAssets, gasTopUp, tokens = 0, forwarding = false, sharedWith = 0 }: Props) {
   const t = useT();
   const chain = CHAINS[wallet.chain];
   const network = chainShortName(wallet.chain);
@@ -52,6 +55,7 @@ export function DepositAddress({ wallet, gasTopUp, tokens = 0, forwarding = fals
           </div>
           <div className="flex w-full min-w-0 flex-1 flex-col gap-3">
             <Heading>{t("strategies.deposit.title")}</Heading>
+            <PayHint chain={wallet.chain} assets={triggerAssets} />
             <p className="rounded-lg bg-muted/60 px-3 py-2.5 font-mono text-sm leading-relaxed break-all select-all">{wallet.address}</p>
             <div className="flex flex-wrap items-center gap-2">
               <CopyTextButton value={wallet.address} size="lg" variant="default">

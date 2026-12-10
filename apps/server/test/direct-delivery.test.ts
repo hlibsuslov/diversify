@@ -68,7 +68,7 @@ const direct = (address = COLD, delivery: "direct_or_defer" | "direct_or_forward
 async function strategy(walletId: string, patch: Record<string, unknown> = {}): Promise<Strategy> {
   const { items, ...rest } = patch as { items?: { token: string; weightBps: number }[] };
   const res = await call<Strategy>("POST", "/api/strategies", {
-    name: "Stack", enabled: true, walletId, percentBps: 10_000, rebalance: "weights", maxAssetsPerBuy: 5,
+    name: "Stack", enabled: true, walletId, percentBps: 10_000, triggerAssets: ["*", NATIVE], rebalance: "weights", maxAssetsPerBuy: 5,
     allocation: { mode: "basket", basketId: await basket(items ?? [{ token: mBTC, weightBps: 10_000 }]) }, ...rest,
   });
   expect(res.status, JSON.stringify(res.body)).toBe(200);

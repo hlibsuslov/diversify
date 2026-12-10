@@ -371,7 +371,11 @@ export const StrategyInput = z.object({
   name: z.string().min(1).max(80),
   enabled: z.boolean().default(false),
   walletId: Id,
-  /** Deposit assets that feed this strategy: ["*"] for any, "native", or token addresses. */
+  /**
+   * What pays for buys: token addresses (new strategies use the chain's stablecoins, see CHAIN_STABLES), "*" for any
+   * token, and "native" for the chain's coin. The native coin on a wallet pays the network fees, so "*" never covers
+   * it: it funds a strategy only when "native" is listed.
+   */
   triggerAssets: z.array(z.string()).min(1).default(["*"]),
   /** Share of each deposit put into the pot, in basis points (2500 = 25%). */
   percentBps: Bps.refine((v) => v > 0, "Must be above 0"),

@@ -1,4 +1,3 @@
-import { CHAINS, type ChainKey } from "@accrue/shared";
 import { dexName } from "@/lib/chains";
 import { withDollar, normalizeDecimal } from "@/lib/format";
 import { tNow } from "@/lib/i18n";
@@ -9,13 +8,6 @@ import { lowerFirst, WEEKDAY_IDS } from "./strategy-words";
 
 const filled = (v: string) => v.trim() !== "";
 const usd = (v: string) => withDollar(normalizeDecimal(v));
-
-export function assetsSummary(d: StrategyDraft, chain: ChainKey | undefined): string {
-  if (d.triggerMode === "any") return tNow("strategies.brief.anyAsset");
-  const n = d.triggerTokens.length;
-  const parts = [d.triggerNative ? (chain ? CHAINS[chain].nativeSymbol : tNow("strategies.brief.nativeCoin")) : null, n ? tNow.plural("strategies.words.tokens", n) : null].filter(Boolean);
-  return parts.length ? parts.join(tNow("strategies.words.assetJoin")) : tNow("strategies.brief.noneChosen");
-}
 
 export function scheduleSummary(d: StrategyDraft): string {
   if (d.scheduleMode === "per_deposit") return tNow("strategies.brief.eachDeposit");

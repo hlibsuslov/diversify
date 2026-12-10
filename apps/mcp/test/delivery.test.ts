@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { executionsText, batchPreviewText, strategyLine } from "../src/format.ts";
 import { createToolContext } from "../src/tools.ts";
-import { strategyFixture, fakeApi, textOf, tool } from "./helpers.ts";
+import { strategyFixture, fakeApi, textOf, tool, walletFixture } from "./helpers.ts";
 
 const COLD = "0x1111111111111111111111111111111111111111";
 const lookup = () => ({ symbol: "TOK", decimals: 6 });
@@ -16,11 +16,11 @@ describe("delivery in the agent's view", () => {
   });
 
   it("create_strategy accepts the policy; leaving it out means the original behaviour", async () => {
-    const { api, calls } = fakeApi({ "POST /api/strategies": { body: strategyFixture() } });
+    const { api, calls } = fakeApi({ "GET /api/wallets": { body: [walletFixture] }, "POST /api/strategies": { body: strategyFixture() } });
     const base = { name: "S", walletId: "w1", percentBps: 2500, allocation: { mode: "basket", basketId: "b1" } };
     await tool("create_strategy").call({ ...base, destination: { mode: "forward", address: COLD, delivery: "direct_or_forward" } }, createToolContext(api));
     await tool("create_strategy").call({ ...base, destination: { mode: "forward", address: COLD } }, createToolContext(api));
-    expect(calls.map((c) => (c.body as { destination: unknown }).destination)).toEqual([
+    expect(calls.filter((c) => c.method === "POST").map((c) => (c.body as { destination: unknown }).destination)).toEqual([
       { mode: "forward", address: COLD, delivery: "direct_or_forward" },
       { mode: "forward", address: COLD, delivery: "forward" },
     ]);

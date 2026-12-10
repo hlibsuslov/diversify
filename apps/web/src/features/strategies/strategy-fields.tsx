@@ -43,7 +43,7 @@ export function StrategyFields({ draft, errors, wallets, baskets, chain, otherPe
           <Input id="s-name" value={draft.name} maxLength={80} onChange={(e) => onChange({ name: e.target.value })} placeholder={autoStrategyName(draft, baskets)} aria-invalid={Boolean(errors.name)} aria-describedby={describedBy("s-name", Boolean(errors.name), true)} autoComplete="off" />
         </SettingRow>
       </section>
-      <StepSource draft={draft} errors={errors} wallets={wallets} otherPercent={otherPercent} canChooseAddress={canChooseAddress} canDeriveAddress={canDeriveAddress} chains={newAddressChains} gasTopUp={gasTopUp} onChange={onChange} />
+      <StepSource draft={draft} errors={errors} chain={chain} wallets={wallets} otherPercent={otherPercent} canChooseAddress={canChooseAddress} canDeriveAddress={canDeriveAddress} chains={newAddressChains} gasTopUp={gasTopUp} onChange={onChange} />
       <StepAllocation draft={draft} errors={errors} chain={chain} baskets={baskets} onChange={onChange} />
       <StepSpeed draft={draft} onChange={onChange} />
       <StepDestination chain={chain} draft={draft} errors={errors} onChange={onChange} />

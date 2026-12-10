@@ -18,8 +18,9 @@ function creditStrategy(store: Store, s: StrategyRow, wallet: WalletRow, deposit
   if (basketTokens(store, s).has(deposit.asset)) return false; // never re-spend what we accumulate
   const triggers = s.triggerAssets.map((a) => (a === "*" ? a : normalizeAsset(s.chain, a)));
   if (!triggers.includes("*") && !triggers.includes(deposit.asset)) return false;
-  // A small amount of the chain's coin sent to a wallet is gas money, not money to invest: "any asset" skips it.
-  if (deposit.asset === NATIVE && !triggers.includes(NATIVE) && BigInt(deposit.amount) <= gasLikeCeiling(store, s.chain)) return false;
+  // The chain's coin on a strategy wallet pays the network fees. It funds buys only when the strategy names it
+  // explicitly; "any token" never includes it, whatever the amount (a fee top-up must not be bought with).
+  if (deposit.asset === NATIVE && !triggers.includes(NATIVE)) return false;
   const amount = applyBps(BigInt(deposit.amount), s.percentBps);
   if (amount <= 0n) return false;
   return store.addCredit({ strategyId: s.id, walletId: wallet.id, depositId: deposit.id, asset: deposit.asset, amount: amount.toString() });
@@ -59,7 +60,3 @@ export function basketKeepsCash(store: Store, s: { allocation: { mode: string; b
   return ids.some((id) => store.getBasket(id)?.items.some((item) => item.token === CASH));
 }
 
-/** Native deposits up to five gas reserves read as a fee top-up. */
-function gasLikeCeiling(store: Store, chain: ChainKey): bigint {
-  return BigInt(store.getSettings().gasReserve[chain] ?? CHAINS[chain].defaultGasReserve) * 5n;
-}

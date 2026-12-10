@@ -13,7 +13,7 @@ interface Props {
 /** The strategy read back in two short sentences. */
 export function SummaryCard({ draft, wallet, chain, baskets }: Props) {
   const t = useT();
-  const sentences = describeStrategy(draft, { walletLabel: wallet?.label, nativeSymbol: chain ? CHAINS[chain].nativeSymbol : undefined, baskets });
+  const sentences = describeStrategy(draft, { walletLabel: wallet?.label, chain, nativeSymbol: chain ? CHAINS[chain].nativeSymbol : undefined, baskets });
   return (
     <p className="text-sm leading-relaxed text-pretty text-muted-foreground" aria-live="polite" aria-label={t("strategies.summary.label")}>
       {sentences.join(" ")}

@@ -16,7 +16,7 @@ import { useCreateWallet } from "@/hooks/use-wallets";
 import { MAINNET_KEYS, ORDERED_CHAIN_KEYS } from "@/lib/chains";
 import { useT } from "@/lib/i18n";
 import { DepositAddress } from "./deposit-address";
-import { buildInput, draftFromStrategy, emptyDraft, type DraftErrors, type StrategyDraft } from "./strategy-draft";
+import { buildInput, defaultTriggers, draftFromStrategy, emptyDraft, type DraftErrors, type StrategyDraft } from "./strategy-draft";
 import { StrategyFields } from "./strategy-fields";
 import { StrategyOverview } from "./strategy-overview";
 import { StrategyPerformance } from "./strategy-performance";
@@ -46,6 +46,8 @@ interface Props {
 export function StrategyDialog({ target, ...rest }: Props) {
   return target ? <Editor key={target.strategy?.id ?? "new"} target={target} {...rest} /> : null;
 }
+
+const TRIGGER_KEYS = ["triggerMode", "triggerNative", "triggerTokens"] as const;
 
 /** Tokens of every basket a draft may buy (cash excluded). */
 function basketTokensOf(d: StrategyDraft, baskets: Basket[]): string[] {
@@ -96,10 +98,12 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
   // A saved strategy is switched on and off from its header, not from the form, so that is the state the form goes by.
   const enabled = live ? live.enabled : draft.enabled;
 
-  // What the form shows: the address choice and chain as they are actually available.
+  // What the form shows: the address choice and chain as they are actually available. A new strategy whose payment
+  // tokens nobody touched pays with the stablecoins of the chain it ends up on, which can settle after the form opens.
   const ownAddress = ownAddressOf(draft);
-  const form: StrategyDraft = { ...draft, enabled, addressMode: ownAddress ? "new" : "existing", newChain: newChainOf(draft) };
   const chain = chainOf(draft);
+  const triggersTouched = TRIGGER_KEYS.some((k) => touched.has(k));
+  const form: StrategyDraft = { ...draft, enabled, addressMode: ownAddress ? "new" : "existing", newChain: newChainOf(draft), ...(!saved && !triggersTouched && defaultTriggers(chain)) };
   const depositWallet = live ? (wallets.find((w) => w.id === live.walletId) ?? (created?.id === live.walletId ? created : undefined)) : undefined;
   const chainBaskets = useMemo(() => baskets.filter((b) => b.chain === chain), [baskets, chain]);
   // Stock rules only matter when one of the baskets the strategy may buy holds a stock.
@@ -117,13 +121,16 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
   const errorCount = Object.keys(errors).length;
 
   function change(patch: Partial<StrategyDraft>) {
+    const editsTriggers = TRIGGER_KEYS.some((k) => k in patch);
     setDraft((d) => {
-      const next = { ...d, ...patch };
-      // Tokens, baskets and DEX choices belong to one chain; do not carry them across.
-      return chainOf(next) !== chainOf(d) ? { ...next, basketId: "", rotationBasketIds: [], triggerTokens: [], dex: "auto", forwardTo: "" } : next;
+      // The first edit of the payment tokens starts from what the form was showing.
+      const next = { ...(editsTriggers && !saved && !triggersTouched ? { ...d, ...defaultTriggers(chainOf(d)) } : d), ...patch };
+      // Tokens, baskets and DEX choices belong to one chain; do not carry them across. Payment goes back to the new chain's stablecoins.
+      return chainOf(next) !== chainOf(d) ? { ...next, basketId: "", rotationBasketIds: [], ...defaultTriggers(chainOf(next)), dex: "auto", forwardTo: "" } : next;
     });
     setFormError(null);
-    setTouched((prev) => new Set([...prev, ...(Object.keys(patch) as (keyof StrategyDraft)[])]));
+    // The "pick at least one" error hangs on triggerMode, so editing any payment field counts as touching it.
+    setTouched((prev) => new Set([...prev, ...(Object.keys(patch) as (keyof StrategyDraft)[]), ...(editsTriggers ? (["triggerMode"] as const) : [])]));
   }
 
   async function submit() {
@@ -236,7 +243,7 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
             </TabsContent>
             <TabsContent value="deposit" className="mt-0">
               {depositWallet ? (
-                <DepositAddress wallet={depositWallet} gasTopUp={gasTopUp} tokens={savedDraft ? basketTokensOf(savedDraft, baskets).length : 0} forwarding={savedDraft?.destMode === "forward" && savedDraft.delivery !== "direct_or_defer"} sharedWith={sharedWith} />
+                <DepositAddress wallet={depositWallet} triggerAssets={current.triggerAssets} gasTopUp={gasTopUp} tokens={savedDraft ? basketTokensOf(savedDraft, baskets).length : 0} forwarding={savedDraft?.destMode === "forward" && savedDraft.delivery !== "direct_or_defer"} sharedWith={sharedWith} />
               ) : (
                 <p className="rounded-2xl border border-dashed p-5 text-sm text-muted-foreground">{t("strategies.deposit.missing")}</p>
               )}

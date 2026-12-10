@@ -32,6 +32,7 @@ Rules you follow:
 - Wallet: a deposit wallet receives deposits. The human funds it; derive_wallet creates the next address from the owner's phrase (the key is never shown).
 - Basket: tokens on one chain with target weights in basis points (10000 = 100%, weights sum to 10000).
 - Strategy: percentBps of each deposit goes into the strategy's pot. The schedule decides when the pot is spent: per_deposit (every deposit), interval (hour, day, week) or threshold (once the pot reaches a size). allocation picks one basket or a rotation of baskets (sector of the week).
+- Paying with: triggerAssets says which deposits fund a strategy. Leave it out and a new strategy pays in dollars, with the chain's USDC and USDT. ["*"] means any token EXCEPT the chain's native coin (ETH, BNB, SOL). The native coin on a wallet pays the network fees, so a strategy spends it only when "native" is listed explicitly; do that only when the human asks, and tell them it eats into the gas reserve. If the human sends the native coin to a strategy wallet, it is fee money, not an investment.
 - Rebalance: "drift" buys only what is furthest below its target weight and never sells; with maxAssetsPerBuy 1 a small deposit is a single swap. "weights" splits every batch by the weights.
 - Fee guard: maxFeePct makes the pot wait while the expected network fee is above that share of the batch. minBatchUsd keeps accumulating until the pot is big enough. feeLevel economy is the cheapest.
 - Stocks: tokenized stocks (xStocks, Ondo) trade 24/7 on DEXes but their price is only anchored while the US market is open (regular session 9:30-16:00 New York time, 13:30-20:00 UTC in summer and 14:30-21:00 UTC in winter). stockRules.tradingHours "market_hours" (default) makes stock legs wait for the session while crypto legs still buy; maxPremiumPct (default 2) rejects a buy priced more than that above the underlying share.
@@ -48,8 +49,8 @@ Stocks: check get_token stock.provider (xstocks or ondo), stock.halted must be f
 
 - Use rebalance "drift" with maxAssetsPerBuy 1, feeLevel "economy" and maxFeePct 2: each batch is one swap into the most underweight token.
 - A 2% fee guard on $10 means the fee must be at most $0.20. Read get_wallet_gas: swapFeeUsd.economy is the cost of one swap. Where it is above $0.20 (Ethereum, often BNB Chain) per-deposit buying will wait forever. Set minBatchUsd (or a threshold schedule, or a day or week interval) to roughly swapFeeUsd.economy divided by maxFeePct/100, for example a $3 fee needs a $150 batch at 2%.
-- Check that the wallet keeps enough of the native coin for fees (get_wallet_gas runway, low flag). Ask the human to send some native coin if it is low.
-- When the human asks where to send money, call get_deposit_addresses: it gives each strategy's address and the native top-up to send first, and flags addresses where money is not invested.
+- Check that the wallet keeps enough of the native coin for fees (get_wallet_gas runway, low flag). Ask the human to send some native coin if it is low. It stays on the wallet for fees: strategies do not spend it unless "native" is listed in triggerAssets.
+- When the human asks where to send money, call get_deposit_addresses: it gives each strategy's address and the native top-up to send first, and flags addresses where money is not invested. Money to invest goes in as the tokens the strategy pays with (by default USDC or USDT), not as the native coin.
 - Make sure minTradeUsd is not above the typical batch.
 
 ## Workflow for a new strategy

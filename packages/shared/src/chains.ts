@@ -152,6 +152,42 @@ export const CHAINS: Record<ChainKey, ChainMeta> = {
   },
 };
 
+export interface ChainStable {
+  /** Canonical asset id (see normalizeAsset): lowercase for EVM, the mint for Solana. */
+  address: string;
+  symbol: string;
+}
+
+/**
+ * The dollar stablecoins a strategy pays with by default: the chain's USDC and USDT (the simulator's mUSD). The native
+ * coin is never on this list: on a strategy's wallet it pays the network fees. Sources match the server's chain config
+ * (apps/server/src/chains/evm/dexes.ts and engine/prices.ts); testnets without a verifiable stablecoin have none.
+ */
+export const CHAIN_STABLES: Record<ChainKey, readonly ChainStable[]> = {
+  ethereum: [
+    { address: "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48", symbol: "USDC" },
+    { address: "0xdac17f958d2ee523a2206206994597c13d831ec7", symbol: "USDT" },
+  ],
+  bsc: [
+    { address: "0x8ac76a51cc950d9822d68b83fe1ad97b32cd580d", symbol: "USDC" },
+    { address: "0x55d398326f99059ff775485246999027b3197955", symbol: "USDT" },
+  ],
+  solana: [
+    { address: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", symbol: "USDC" },
+    { address: "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB", symbol: "USDT" },
+  ],
+  sepolia: [{ address: "0x1c7d4b196cb0c7b01d743fbc6116a902379c7238", symbol: "USDC" }],
+  "bsc-testnet": [],
+  "solana-devnet": [],
+  mock: [{ address: "0x00000000000000000000000000000000000000a1", symbol: "mUSD" }],
+};
+
+/** What a new strategy on this chain pays with: its stablecoins, or any token (never the native coin) where the chain has none. */
+export function defaultTriggerAssets(chain: ChainKey): string[] {
+  const stables = CHAIN_STABLES[chain];
+  return stables.length > 0 ? stables.map((s) => s.address) : ["*"];
+}
+
 export interface ExplorerTemplates {
   tx: string;
   address: string;

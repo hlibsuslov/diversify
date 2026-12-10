@@ -1,9 +1,11 @@
 import {
   CASH,
+  CHAIN_STABLES,
   CHAINS,
   NATIVE,
   explorerUrl,
   formatUnits,
+  normalizeAsset,
   type AddressBookEntry,
   type Analytics,
   type Balance,
@@ -189,6 +191,16 @@ function destinationText(d: Strategy["destination"]): string {
   return d.mode === "hold" ? "holds in wallet" : `destination ${shortAddress(d.address)}: ${DELIVERY_WORDS[d.delivery]}`;
 }
 
+/** What pays for the strategy's buys. The native coin is spoken of apart: unless it is listed it stays on the wallet for fees. */
+export function payingText(s: Strategy): string {
+  const symbol = CHAINS[s.chain].nativeSymbol;
+  const stable = new Map(CHAIN_STABLES[s.chain].map((x) => [x.address, x.symbol]));
+  const tokens = s.triggerAssets.filter((a) => a !== "*" && a !== NATIVE).map((a) => stable.get(normalizeAsset(s.chain, a)) ?? shortAddress(a));
+  const list = [...(s.triggerAssets.includes("*") ? ["any token"] : []), ...tokens].join(", ");
+  if (!s.triggerAssets.includes(NATIVE)) return `pays with ${list || "nothing"} (${symbol} is kept for fees, never spent)`;
+  return list ? `pays with ${list} and also ${symbol} (spent on buys, not kept for fees)` : `pays with ${symbol} only (spent on buys, not kept for fees)`;
+}
+
 export function strategyLine(s: Strategy, baskets: readonly Basket[]): string {
   const parts = [
     `${s.enabled ? "ON " : "off"} ${untrusted(s.name, 60)} [id ${s.id}] ${s.chain}: ${bpsToPct(s.percentBps)} of deposits -> ${allocationText(s, baskets)}`,
@@ -196,7 +208,7 @@ export function strategyLine(s: Strategy, baskets: readonly Basket[]): string {
     `fees: ${s.feeLevel}, wait while fee > ${s.maxFeePct}% of batch${s.minBatchUsd !== null ? `, min batch ${usd(s.minBatchUsd)}` : ""}`,
     `slippage ${bpsToPct(s.slippageBps)}, max impact ${bpsToPct(s.maxPriceImpactBps)}, dex ${s.dex}`,
     `stocks: ${s.stockRules.tradingHours === "market_hours" ? "market hours only" : "any time"}, max premium ${s.stockRules.maxPremiumPct === null ? "none" : `${s.stockRules.maxPremiumPct}%`}`,
-    `triggers ${s.triggerAssets.join(",")}`,
+    payingText(s),
   ];
   if (s.minDepositUsd !== null) parts.push(`min deposit ${usd(s.minDepositUsd)}`);
   if (s.minTradeUsd !== null) parts.push(`min trade ${usd(s.minTradeUsd)}`);
@@ -424,6 +436,8 @@ export type DepositAddressReport = {
     explorerUrl: string;
     /** Other strategies taking a share of the same address. */
     sharedWith: string[];
+    /** What to send to the address to be invested, and what the chain's coin does there (see payingText). */
+    paysWith: string;
     basket: { mode: "basket" | "rotation"; basketIds: string[]; names: string[]; activeBasketId: string | null; tokens: number };
     /** null for watch-only and vault wallets: the engine does not pay fees from them. */
     gas: AddressGas | null;
@@ -473,6 +487,7 @@ export function depositAddressReport(wallets: Wallet[], strategies: Strategy[], 
       strategyId: s.id, name: s.name, enabled: s.enabled, invested: s.enabled && w.enabled, chain: s.chain, walletId: w.id, address: w.address,
       explorerUrl: explorerUrl(w.chain, "address", w.address),
       sharedWith: owned.filter((o) => o.walletId === w.id && o.id !== s.id).map((o) => o.name),
+      paysWith: payingText(s),
       basket: { mode: s.allocation.mode, basketIds: ids, names: ids.map((id) => baskets.find((b) => b.id === id)?.name ?? `[missing basket ${id}]`), activeBasketId: s.state.activeBasketId, tokens: tokensOf(ids).size },
       ...gasFor(w),
     });
@@ -499,11 +514,11 @@ export function depositAddressesText(r: DepositAddressReport): string {
     const basket = s.basket.mode === "basket" ? `basket ${untrusted(s.basket.names[0] ?? "?", 40)}` : `rotation ${s.basket.names.map((n) => `${untrusted(n, 30)}`).join(" > ")}`;
     const state = s.invested ? "ON" : s.enabled ? "ON (wallet disabled): NOT invested" : "OFF: money sent here is NOT invested until it is enabled";
     const shared = s.sharedWith.length ? `; shares the address with ${s.sharedWith.map((n) => `${untrusted(n, 40)}`).join(", ")}` : "";
-    return `- ${untrusted(s.name, 60)} [id ${s.strategyId}] ${state}; ${s.chain} ${s.address} -> ${basket} (${s.basket.tokens} tokens)${shared}; ${addressGasText(s.gas, s.gasError, s.address)}; ${s.explorerUrl}`;
+    return `- ${untrusted(s.name, 60)} [id ${s.strategyId}] ${state}; ${s.chain} ${s.address} -> ${basket} (${s.basket.tokens} tokens)${shared}; ${s.paysWith}; ${addressGasText(s.gas, s.gasError, s.address)}; ${s.explorerUrl}`;
   });
   const idle = r.notInvested.map((w) => `- ${untrusted(w.label, 40)} [wallet ${w.walletId}] ${w.chain} ${w.address}: NO STRATEGY, money sent here is NOT invested; ${addressGasText(w.gas, w.gasError, w.address)}`);
   const parts = [lines(`Deposit addresses by strategy (${r.strategies.length})`, rows)];
   if (idle.length) parts.push(lines(`Addresses with no strategy (${idle.length})`, idle));
-  parts.push("Send only the chain's own coin and tokens to each address. Addresses are public; this list contains no keys.");
+  parts.push("Send each address only what its strategy pays with ('pays with'). The chain's native coin on a strategy address is kept for network fees and is not invested unless the strategy lists it. Addresses are public; this list contains no keys.");
   return parts.join("\n");
 }

@@ -50,7 +50,7 @@ async function newBasket(items: Item[], name = "Basket"): Promise<string> {
 async function strategyOn(walletId: string, items: Item[], patch: Record<string, unknown> = {}): Promise<{ strategy: Strategy; basketId: string }> {
   const basketId = await newBasket(items);
   const res = await call<Strategy>("POST", "/api/strategies", {
-    name: "Stack", enabled: true, walletId, percentBps: 10_000, allocation: { mode: "basket", basketId }, rebalance: "weights", maxAssetsPerBuy: 5, ...patch,
+    name: "Stack", enabled: true, walletId, percentBps: 10_000, triggerAssets: ["*", NATIVE], allocation: { mode: "basket", basketId }, rebalance: "weights", maxAssetsPerBuy: 5, ...patch,
   });
   expect(res.status, JSON.stringify(res.body)).toBe(200);
   return { strategy: res.body, basketId };

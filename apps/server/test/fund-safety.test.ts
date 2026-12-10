@@ -42,7 +42,7 @@ async function strategy(walletId: string, patch: Record<string, unknown> = {}): 
   const basket = await call<{ id: string }>("POST", "/api/baskets", { name: "Test basket", chain: "mock", items: items ?? [{ token: targetToken ?? mBTC, weightBps: 10_000 }] });
   expect(basket.status, JSON.stringify(basket.body)).toBe(200);
   const res = await call<Strategy>("POST", "/api/strategies", {
-    name: "BTC stack", enabled: true, walletId, percentBps: 5000, allocation: { mode: "basket", basketId: basket.body.id }, ...rest,
+    name: "BTC stack", enabled: true, walletId, percentBps: 5000, triggerAssets: ["*", NATIVE], allocation: { mode: "basket", basketId: basket.body.id }, ...rest,
   });
   expect(res.status, JSON.stringify(res.body)).toBe(200);
   return res.body;

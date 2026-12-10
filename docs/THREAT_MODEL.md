@@ -215,7 +215,7 @@ checker links and the "Ask ChatGPT" prompt are not in the panel yet.
    deposit detection and before signing; document using a private RPC.
 6. **Public-mempool MEV on Ethereum.** Recommendation: support a private transaction endpoint (Flashbots Protect,
    MEV Blocker) as the broadcast RPC and document it; keep slippage tight for liquid pairs.
-7. **Spam deposits under an "any asset" trigger.** A worthless token sent to the wallet is credited to the pot and
+7. **Spam deposits under an "any token" trigger** (new strategies pay with USDC/USDT by default; the chain's coin is fee money and never funds buys unless named). A worthless token sent to the wallet is credited to the pot and
    can waste gas on swap attempts. Mitigations today: USD limits require a price, `minBatchUsd`, fee guard.
    Recommendation: require a known USD price for "any asset" credits.
 8. **Token-risk policy drift.** The code still defers `high` risk tokens (see above); align code, docs and UI.

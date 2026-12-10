@@ -1,4 +1,4 @@
-import { CHAINS, type Schedule, type Strategy } from "@accrue/shared";
+import { CHAIN_STABLES, CHAINS, NATIVE, normalizeAsset, type ChainKey, type Schedule, type Strategy } from "@accrue/shared";
 import { formatPct, formatUsd } from "@/lib/format";
 import { tNow } from "@/lib/i18n";
 
@@ -22,12 +22,42 @@ export function scheduleWords(s: Schedule): string {
   return intervalPhrase(s.every, s.atUtc, s.weekday);
 }
 
+/** What pays for a strategy's buys, read from its `triggerAssets`. */
+export interface PayingWith {
+  /** "*" is listed: any token pays; the native coin only when it is listed too. */
+  any: boolean;
+  /** The chain's coin is listed, so it is spent on buys (otherwise it is kept for fees). */
+  native: boolean;
+  /** Symbols of the chain's own stablecoins in the list. */
+  stables: string[];
+  /** Listed tokens that are not one of those stablecoins. */
+  others: number;
+}
+
+export function payingWith(chain: ChainKey | undefined, assets: readonly string[]): PayingWith {
+  const tokens = new Set(assets.filter((a) => a !== "*" && a !== NATIVE).map((a) => (chain ? normalizeAsset(chain, a) : a)));
+  const stables = (chain ? CHAIN_STABLES[chain] : []).filter((s) => tokens.has(s.address)).map((s) => s.symbol);
+  return { any: assets.includes("*"), native: assets.includes(NATIVE), stables, others: tokens.size - stables.length };
+}
+
+/**
+ * The listed assets as one phrase: stablecoins by name, then the other tokens as a count, then the native coin
+ * ("USDC + USDT", "USDC + 2 other tokens + ETH"). `tokens` words the count; `other` says something is named before it.
+ */
+export function payingList(p: PayingWith, nativeLabel: string, tokens: (count: number, other: boolean) => string, join: string): string {
+  const parts = [...p.stables];
+  if (p.others > 0) parts.push(tokens(p.others, p.stables.length > 0 || p.native));
+  if (p.native) parts.push(nativeLabel);
+  return parts.join(join);
+}
+
 /** What share of which deposits feeds the strategy. */
 export function sourceWords(s: Strategy): string {
   const pct = s.percentBps / 100;
   const share = formatPct(pct, { digits: Number.isInteger(pct) ? 0 : 1 });
-  if (s.triggerAssets.includes("*")) return tNow("strategies.words.shareOfEach", { share });
-  const tokens = s.triggerAssets.filter((a) => a !== "native").length;
-  const parts = [s.triggerAssets.includes("native") ? CHAINS[s.chain].nativeSymbol : null, tokens ? tNow.plural("strategies.words.tokens", tokens) : null].filter(Boolean);
-  return tNow("strategies.words.shareOfAssets", { share, assets: parts.join(tNow("strategies.words.assetJoin")) });
+  const symbol = CHAINS[s.chain].nativeSymbol;
+  const paying = payingWith(s.chain, s.triggerAssets);
+  if (paying.any) return tNow(paying.native ? "strategies.words.shareOfEvery" : "strategies.words.shareOfAnyToken", { share, symbol });
+  const assets = payingList(paying, symbol, (n, other) => tNow.plural(other ? "strategies.words.otherTokens" : "strategies.words.tokens", n), tNow("strategies.words.assetJoin"));
+  return tNow("strategies.words.shareOfAssets", { share, assets });
 }

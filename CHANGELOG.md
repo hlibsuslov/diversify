@@ -9,6 +9,13 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 
 ## [Unreleased]
 
+### Changed
+
+- **Strategies pay in dollars by default.** A new strategy is funded by the chain's USDC and USDT ("Pays with" in the
+  strategy form); other tokens can be added. The chain's coin (ETH, BNB, SOL) on a strategy wallet pays the network fees
+  and funds buys only when it is chosen explicitly: "any token" no longer includes it, whatever the amount. Before, a
+  native deposit above five gas reserves was spent on buys.
+
 ## [0.2.0] - 2026-12-10
 
 ### Added

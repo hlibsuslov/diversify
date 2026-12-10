@@ -8,6 +8,7 @@ import { ChainIcon } from "@/components/common/chain-icon";
 import { SectionHead, Surface } from "@/components/common/section";
 import { ErrorState } from "@/components/common/states";
 import { GasStatus, WalletAddress } from "@/features/strategies/address-bits";
+import { PayHint } from "@/features/strategies/pay-hint";
 import { chainShortName } from "@/features/wallets/chain-names";
 import { useStrategies } from "@/hooks/use-strategies";
 import { useWallets } from "@/hooks/use-wallets";
@@ -72,7 +73,7 @@ function AddressRow({ row }: { row: Row }) {
       <WalletAddress
         wallet={wallet}
         name={name}
-        note={idle ? <p className="text-center text-sm text-muted-foreground">{t(idle === "none" ? "home.addresses.unusedNote" : "home.addresses.pausedNote")}</p> : undefined}
+        note={idle ? <p className="text-center text-sm text-muted-foreground">{t(idle === "none" ? "home.addresses.unusedNote" : "home.addresses.pausedNote")}</p> : alone ? <PayHint chain={wallet.chain} assets={alone.triggerAssets} className="text-center" /> : undefined}
         className="col-start-2 -ml-1.5 self-start @2xl:col-start-3 @2xl:row-start-1 @2xl:ml-0 @2xl:justify-self-end"
       />
       {!idle && <GasStatus wallet={wallet} className="col-start-2 justify-self-start @2xl:col-start-3 @2xl:row-start-2 @2xl:max-w-80 @2xl:items-end @2xl:justify-self-end @2xl:text-right" alignEnd />}

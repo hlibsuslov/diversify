@@ -1,4 +1,4 @@
-import { defaultSources } from "@accrue/shared";
+import { CHAIN_STABLES, defaultSources } from "@accrue/shared";
 import { describe, expect, it } from "vitest";
 import { createToolContext } from "../src/tools.ts";
 import { USDC, WETH, basketFixture, fakeApi, noted, overviewFixture, strategyFixture, textOf, tokenFixture, tool, walletFixture } from "./helpers.ts";
@@ -65,14 +65,15 @@ describe("strategies", () => {
   const input = { name: "Weekly blue chips", walletId: "w1", percentBps: 2500, allocation: { mode: "basket", basketId: "b1" } };
 
   it("create_strategy always creates a disabled strategy and fills the safe defaults", async () => {
-    const { api, calls } = fakeApi({ "POST /api/strategies": { body: strategyFixture() } });
+    const { api, calls } = fakeApi({ "GET /api/wallets": { body: [walletFixture] }, "POST /api/strategies": { body: strategyFixture() } });
     const result = await tool("create_strategy").call({ ...input, enabled: true }, createToolContext(api));
 
-    expect(calls[0]?.body).toMatchObject({
+    expect(calls.find((c) => c.method === "POST")?.body).toMatchObject({
       name: "Weekly blue chips",
       enabled: false,
       walletId: "w1",
-      triggerAssets: ["*"],
+      // Dollars by default: the wallet chain's USDC and USDT, never the native coin.
+      triggerAssets: CHAIN_STABLES.ethereum.map((s) => s.address),
       percentBps: 2500,
       allocation: { mode: "basket", basketId: "b1" },
       rebalance: "drift",
@@ -84,6 +85,26 @@ describe("strategies", () => {
       destination: { mode: "hold" },
     });
     expect(textOf(result)).toContain("Strategy created DISABLED [id s1]");
+  });
+
+  it("create_strategy keeps the payment assets it is given and does not look the wallet up", async () => {
+    const { api, calls } = fakeApi({ "POST /api/strategies": { body: strategyFixture() } });
+    await tool("create_strategy").call({ ...input, triggerAssets: ["*", "native"] }, createToolContext(api));
+    expect(calls.map((c) => `${c.method} ${c.path}`)).toEqual(["POST /api/strategies"]);
+    expect(calls[0]?.body).toMatchObject({ triggerAssets: ["*", "native"] });
+  });
+
+  it("create_strategy pays with any token (never the native coin) on a chain with no known stablecoin", async () => {
+    const { api, calls } = fakeApi({ "GET /api/wallets": { body: [{ ...walletFixture, chain: "bsc-testnet" }] }, "POST /api/strategies": { body: strategyFixture() } });
+    await tool("create_strategy").call(input, createToolContext(api));
+    expect(calls.find((c) => c.method === "POST")?.body).toMatchObject({ triggerAssets: ["*"] });
+  });
+
+  it("describes what pays for buys and that the native coin is never in \"*\"", () => {
+    const docs = (tool("create_strategy").inputSchema.triggerAssets as { description?: string }).description ?? "";
+    expect(docs).toMatch(/USDC and USDT/);
+    expect(docs).toMatch(/"\*" for any token except the native coin/);
+    expect(docs).toMatch(/pays the network fees/);
   });
 
   it("create_strategy rejects invalid input without calling the server", async () => {
@@ -176,7 +197,7 @@ describe("strategies", () => {
   });
 
   it("admin tools explain a read-scope key's 403", async () => {
-    const { api } = fakeApi({ "POST /api/strategies": { status: 403, body: { error: "forbidden", message: "API key scope 'read' does not allow this action" } } });
+    const { api } = fakeApi({ "GET /api/wallets": { body: [walletFixture] }, "POST /api/strategies": { status: 403, body: { error: "forbidden", message: "API key scope 'read' does not allow this action" } } });
     const result = await tool("create_strategy").call({ name: "x", walletId: "w1", percentBps: 100, allocation: { mode: "basket", basketId: "b1" } }, createToolContext(api));
     expect(textOf(result)).toMatch(/scope 'read' does not allow this action.*"admin" scope/);
   });
