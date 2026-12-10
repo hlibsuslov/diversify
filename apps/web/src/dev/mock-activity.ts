@@ -41,6 +41,10 @@ type SourceSpec = { kind: "deposit"; asset: string; usd: number; share?: number 
 interface LegSpec {
   out: string;
   usd: number;
+  /** The swap paid the strategy's address itself: no forward child. */
+  direct?: boolean;
+  /** Direct buy whose received amount couldn't be measured: shown as the guaranteed minimum. */
+  unmeasured?: boolean;
   status?: Execution["status"];
   error?: string;
   /** Status of the transfer after a confirmed buy (default confirmed). */
@@ -130,9 +134,11 @@ export function createActivityMock({ db, info }: Deps) {
           ...common, kind: "auto_buy", status, assetIn: asset, assetOut: leg.out, amountIn: units(usd / from.price, from.decimals), usdValue: usd, toAddress: forwardTo,
           expectedOut: received, minOut: units((usd * 0.985) / out.price, out.decimals), actualOut: done ? received : null, dex: CHAINS[chain].dexes[0] ?? null, route: `${from.symbol} > ${out.symbol}`,
           priceImpactBps: 14, txHash: done || status === "submitted" ? txHash(chain) : null, feeUsd: done ? 0.34 : null, error: leg.error ?? null, attempts: status === "failed" ? 3 : 1,
+          ...(forwardTo ? { delivery: leg.direct ? "direct" : "forward" } : {}),
+          ...(leg.direct && leg.unmeasured && done ? { actualOut: units((usd * 0.985) / out.price, out.decimals), outMeasured: false } : {}),
         });
         db.executions.unshift(buy);
-        if (done && forwardTo) {
+        if (done && forwardTo && !leg.direct) {
           const fwdStatus = leg.forward ?? "confirmed";
           db.executions.unshift(execution({
             ...common, batchId: null, createdAt: iso((opts.minsAgo - 1) * MIN), kind: "forward", status: fwdStatus, parentId: buy.id, assetIn: leg.out, amountIn: received, toAddress: forwardTo,
@@ -176,6 +182,11 @@ export function createActivityMock({ db, info }: Deps) {
     legs: [{ out: T.link, usd: 13.7 }, { out: T.uni, usd: 10.3, forward: "failed", forwardError: "On-chain failure (transfer): execution reverted" }, { out: T.aave, usd: 10.2 }],
   });
   addBatch({
+    id: "batch_act_direct", strategyId: "s_fwd", minsAgo: 3,
+    sources: [{ kind: "deposit", asset: usdc, usd: 180, share: 0.1 }],
+    legs: [{ out: T.link, usd: 7.2, direct: true }, { out: T.uni, usd: 5.4, direct: true, unmeasured: true }, { out: T.aave, usd: 5.4, direct: true }],
+  });
+  addBatch({
     id: "batch_act_sending", strategyId: "s_fwd", minsAgo: 6,
     sources: [{ kind: "deposit", asset: usdc, usd: 150, share: 0.1 }], legs: [{ out: T.link, usd: 6 }, { out: T.uni, usd: 4.5, forward: "submitted" }, { out: T.aave, usd: 4.5, forward: "pending" }],
   });
@@ -214,7 +225,7 @@ export function createActivityMock({ db, info }: Deps) {
 
   function deliveryOf(b: MockBatch, leg: Execution) {
     const w = walletOf(strategyOf(b.strategyId)?.walletId ?? "");
-    return legDelivery(leg, forwardOf(leg.id), { destination: labelOf(leg.chain, leg.toAddress), walletLabel: w?.label ?? null, walletAddress: w?.address ?? null });
+    return legDelivery(leg, forwardOf(leg.id), { destination: labelOf(leg.chain, leg.toAddress), walletLabel: w?.label ?? null, walletAddress: w?.address ?? null, walletIsVault: w?.keySource === "contract" });
   }
 
   function summary(b: MockBatch): BatchSummary {

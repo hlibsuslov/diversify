@@ -1,4 +1,4 @@
-import { NATIVE, StrategyInput, type Allocation, type ChainKey, type DexId, type FeeLevel, type Schedule, type Strategy } from "@accrue/shared";
+import { NATIVE, StrategyInput, type Allocation, type ChainKey, type DeliveryPolicy, type DexId, type FeeLevel, type Schedule, type Strategy } from "@accrue/shared";
 import { bpsToPct, pctToBps, normalizeDecimal } from "@/lib/format";
 import { tNow } from "@/lib/i18n";
 import type { Rebalance } from "@/lib/types";
@@ -46,6 +46,10 @@ export interface StrategyDraft {
   dex: "auto" | DexId;
   destMode: "hold" | "forward";
   forwardTo: string;
+  /** How a forward destination gets the tokens: paid by the swap itself (and what to do when a route can't), or the original buy-then-send. */
+  delivery: DeliveryPolicy;
+  /** A saved strategy that still buys first and sends on: it is told about the cheaper way once, where it is edited. */
+  legacyForward: boolean;
 }
 
 export type DraftErrors = Partial<Record<keyof StrategyDraft, string>>;
@@ -89,6 +93,10 @@ export const emptyDraft = (walletId = ""): StrategyDraft => ({
   dex: "auto",
   destMode: "hold",
   forwardTo: "",
+  // New strategies pay the address straight from the swap where a route can prove it, and buy-then-send where it
+  // can't (contract vaults, Token-2022 stocks with transfer hooks…), so no basket gets stuck waiting.
+  delivery: "direct_or_forward",
+  legacyForward: false,
   // The default speed decides schedule, fee level, minimum batch, fee cap and slippage.
   ...timingPatch(DEFAULT_TIMING),
   ...feePatch(DEFAULT_FEE),
@@ -137,6 +145,9 @@ export function draftFromStrategy(s: Strategy): StrategyDraft {
     dex: s.dex,
     destMode: s.destination.mode,
     forwardTo: s.destination.mode === "forward" ? s.destination.address : "",
+    // A saved strategy keeps the way it has always worked until the owner changes it here.
+    delivery: s.destination.mode === "forward" ? s.destination.delivery : d.delivery,
+    legacyForward: s.destination.mode === "forward" && s.destination.delivery === "forward",
   };
 }
 
@@ -230,7 +241,7 @@ export function buildInput(d: StrategyDraft, chain: ChainKey | undefined): { inp
     maxPriceImpactBps: pctToBps(impact),
     minLiquidityUsd: usd.minLiquidityUsd,
     dex: d.dex,
-    destination: d.destMode === "hold" ? { mode: "hold" } : { mode: "forward", address: d.forwardTo.trim() },
+    destination: d.destMode === "hold" ? { mode: "hold" } : { mode: "forward", address: d.forwardTo.trim(), delivery: d.delivery },
   });
   if (parsed.success) return { input: parsed.data, errors };
   // Defensive: surface anything the shared schema rejects that the checks above did not catch.

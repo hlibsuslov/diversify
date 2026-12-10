@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { ChainKey } from "./chains.ts";
+import { ChainKey, normalizeAsset } from "./chains.ts";
 import { BaseUnits, Deposit, Execution, type ExecutionStatus } from "./api.ts";
 
 /**
@@ -51,7 +51,7 @@ export const TraceSource = z.object({
 export type TraceSource = z.infer<typeof TraceSource>;
 
 /**
- * delivered: the forward arrived. in_transit: the forward is on its way. waiting: the buy has not finished yet.
+ * delivered: the tokens reached the destination (the swap paid it directly, or the forward arrived). in_transit: the forward is on its way. waiting: the buy has not finished yet.
  * failed: the forward did not go through. cancelled: nothing to deliver (buy or forward cancelled or failed).
  * kept: the tokens stay on the strategy wallet. none: not applicable (gas top-ups).
  */
@@ -60,8 +60,9 @@ export type DeliveryState = z.infer<typeof DeliveryState>;
 
 export const TraceDelivery = z.object({
   state: DeliveryState,
-  mode: z.enum(["forward", "hold", "none"]),
-  /** forward: the destination. hold: the strategy wallet's address. */
+  /** direct: the swap itself paid the destination (no second transaction). forward: bought to the wallet, then sent on. hold: stays on the wallet. */
+  mode: z.enum(["direct", "forward", "hold", "none"]),
+  /** direct and forward: the destination. hold: the strategy wallet's address. */
   address: z.string().nullable(),
   /** The address-book label of the destination, or the strategy wallet's label when kept. */
   label: z.string().nullable(),
@@ -69,6 +70,11 @@ export const TraceDelivery = z.object({
   execution: Execution.nullable(),
   /** Why nothing arrived (failed or cancelled). */
   reason: z.string().nullable(),
+  /**
+   * Direct deliveries only. true: the receipt proved how much the destination received. false: only the transaction and its
+   * guaranteed minimum are known. null: not applicable, or not finished.
+   */
+  measured: z.boolean().nullable().optional(),
 });
 export type TraceDelivery = z.infer<typeof TraceDelivery>;
 
@@ -134,9 +140,11 @@ export const BatchSummary = z.object({
   buys: z.object({ total: z.number().int(), confirmed: z.number().int() }),
   gasTopUp: z.boolean(),
   delivery: z.object({
-    mode: z.enum(["forward", "hold", "none"]),
+    mode: z.enum(["direct", "forward", "hold", "none"]),
     address: z.string().nullable(),
     label: z.string().nullable(),
+    /** Of the delivered legs, how many were paid directly by the swap. */
+    direct: z.number().int().optional(),
     delivered: z.number().int(),
     inTransit: z.number().int(),
     waiting: z.number().int(),
@@ -188,21 +196,53 @@ export function batchHealth(executions: readonly Pick<Execution, "status">[]): B
 
 const NO_DELIVERY: TraceDelivery = { state: "none", mode: "none", address: null, label: null, execution: null, reason: null };
 
+const DIRECT_POLICIES = ["direct_or_defer", "direct_or_forward"];
+
+/**
+ * The mode a buy has, or (before it is quoted, `leg.delivery` is still empty) the one the engine will choose: the same rules as
+ * the server's chooseDelivery. Nothing to pay (no recipient, or the recipient is the wallet itself) stays on the wallet, a contract
+ * vault always buys to itself and forwards, otherwise the policy decides. A forward that already exists settles it.
+ */
+function plannedDelivery(
+  leg: Pick<Execution, "chain" | "toAddress" | "delivery" | "deliveryPolicy">,
+  forward: Execution | null,
+  names: { walletAddress: string | null; walletIsVault?: boolean },
+): "direct" | "forward" | "none" {
+  if (leg.delivery) return leg.delivery;
+  if (!leg.toAddress) return "none";
+  if (forward) return "forward";
+  if (names.walletAddress && normalizeAsset(leg.chain, leg.toAddress) === normalizeAsset(leg.chain, names.walletAddress)) return "none";
+  if (names.walletIsVault) return "forward";
+  return DIRECT_POLICIES.includes(leg.deliveryPolicy ?? "") ? "direct" : "forward";
+}
+
 /**
  * Where one bought leg went. `leg.toAddress` is the destination the strategy had when the batch was
- * planned: set, the buy gets a forward once it confirms; empty, the tokens stay on the strategy wallet.
+ * planned. With `leg.delivery` "direct" the swap paid it itself and there is no forward; "none" and an empty address leave
+ * the tokens on the strategy wallet; otherwise (forward, or an execution from before the mode was recorded) the buy gets a
+ * forward once it confirms. Before the buy is quoted the mode is not stored yet and is worked out as the engine will (plannedDelivery).
  */
 export function legDelivery(
-  leg: Pick<Execution, "kind" | "status" | "toAddress" | "error">,
+  leg: Pick<Execution, "kind" | "status" | "chain" | "toAddress" | "error" | "delivery" | "outMeasured" | "deliveryPolicy">,
   forward: Execution | null,
-  names: { destination: string | null; walletLabel: string | null; walletAddress: string | null },
+  names: { destination: string | null; walletLabel: string | null; walletAddress: string | null; walletIsVault?: boolean },
 ): TraceDelivery {
   if (leg.kind === "gas_topup") return NO_DELIVERY;
   const bought = STATUS_CLASS[leg.status];
   const nothingBought = bought === "bad" || bought === "off";
   const buyReason = leg.error;
 
-  if (leg.toAddress) {
+  const mode = plannedDelivery(leg, forward, names);
+  if (leg.toAddress && mode === "direct") {
+    const base = { mode: "direct" as const, address: leg.toAddress, label: names.destination, execution: null };
+    // A deferral puts the money back in the pot to be spent again later: the leg is waiting, and the reason says what for.
+    if (leg.status === "skipped" && buyReason?.startsWith("Deferred:")) return { ...base, state: "waiting", reason: buyReason, measured: null };
+    if (nothingBought) return { ...base, state: "cancelled", reason: buyReason, measured: null };
+    if (bought === "ok") return { ...base, state: "delivered", reason: null, measured: leg.outMeasured !== false };
+    return { ...base, state: "waiting", reason: null, measured: null };
+  }
+
+  if (leg.toAddress && mode === "forward") {
     const base = { mode: "forward" as const, address: leg.toAddress, label: names.destination, execution: forward };
     if (forward) {
       const s = STATUS_CLASS[forward.status];

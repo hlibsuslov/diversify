@@ -3,6 +3,7 @@ import { CASH, CHAINS, explorerUrl, formatUnits, NATIVE, type Analytics, type Ch
 import type { ChainRegistry } from "../chains/registry.ts";
 import type { Config } from "../config.ts";
 import type { ExecutionRow, Store } from "../db/store.ts";
+import { addressBook } from "../engine/address-book.ts";
 import type { EventBus } from "../engine/events.ts";
 import type { PriceService } from "../engine/prices.ts";
 import type { BatchScheduler } from "../engine/scheduler.ts";
@@ -558,7 +559,8 @@ export class TelegramBot {
           const [native, fee] = await withTimeout(Promise.all([driver.getBalance(w.address, NATIVE), driver.estimateSwapFee("economy").catch(() => null)]), 15_000);
           const reserve = BigInt(reserves[w.chain] ?? meta.defaultGasReserve);
           const solana = meta.kind === "solana";
-          const forwarding = own.some((s) => s.destination.mode === "forward");
+          // Two accounts per token only where tokens may be bought first and sent on; a direct buy needs the destination's alone.
+          const forwarding = own.some((s) => s.destination.mode === "forward" && s.destination.delivery !== "direct_or_defer");
           const { short } = gasNeed({ solana, native, reserve, tokens: allTokens.size, forwarding });
           gas = {
             balance: formatUnits(native, meta.nativeDecimals, 4), symbol: meta.nativeSymbol,
@@ -597,7 +599,7 @@ export class TelegramBot {
     const lastBuys = rows.flatMap((r) => {
       const e = store.getExecution(r.id);
       if (!e) return [];
-      return [{ at: new Date(e.updatedAt), paper: e.mode === "paper", text: `${this.amount(e.chain, e.assetIn, e.amountIn)} ${this.symbol(e.chain, e.assetIn)} → ${e.actualOut && e.assetOut ? `${this.amount(e.chain, e.assetOut, e.actualOut)} ` : ""}${e.assetOut ? this.symbol(e.chain, e.assetOut) : "?"}` }];
+      return [{ at: new Date(e.updatedAt), paper: e.mode === "paper", text: `${this.amount(e.chain, e.assetIn, e.amountIn)} ${this.symbol(e.chain, e.assetIn)} → ${e.actualOut && e.assetOut ? `${e.params.outMeasured === false ? "≥ " : ""}${this.amount(e.chain, e.assetOut, e.actualOut)} ` : ""}${e.assetOut ? this.symbol(e.chain, e.assetOut) : "?"}` }];
     });
     return statusMessage({
       paper: this.isPaperNow(),
@@ -762,9 +764,18 @@ export class TelegramBot {
       amountIn: this.amount(e.chain, e.assetIn, e.amountIn), symbolIn: this.symbol(e.chain, e.assetIn),
       amountOut: e.actualOut && e.assetOut ? this.amount(e.chain, e.assetOut, e.actualOut) : "?", symbolOut: e.assetOut ? this.symbol(e.chain, e.assetOut) : "?",
       route: e.route ?? e.dex, feeUsd: e.feeUsd, txUrl: e.txHash && e.mode === "live" ? explorerUrl(e.chain, "tx", e.txHash) : null, paper: e.mode === "paper",
+      paidTo: e.delivery === "direct" && e.toAddress ? this.recipientName(e.chain, e.toAddress) : null,
+      // A measured amount is a receipt; without one the stored amount is the guaranteed minimum and is worded as such.
+      measured: e.mode === "paper" || e.params.outMeasured !== false,
     }));
     const strategy = first.strategyId ? this.deps.store.getStrategy(first.strategyId)?.name ?? null : "Manual buy";
     return buysMessage(strategy, CHAINS[first.chain].name, items, this.now());
+  }
+
+  /** The address-book name of a recipient, or its shortened address. */
+  private recipientName(chain: ChainKey, address: string): string {
+    const label = addressBook(this.deps.store).find((a) => a.chain === chain && a.address.toLowerCase() === address.toLowerCase())?.label;
+    return label ?? `${address.slice(0, 6)}…${address.slice(-4)}`;
   }
 
   private async renderFailures(ids: string[]): Promise<OutMessage | null> {

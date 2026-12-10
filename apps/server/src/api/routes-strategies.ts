@@ -3,18 +3,23 @@ import {
   StrategyFundResult, StrategyInput,
   toFloat, type BasketDiff, type ChainKey, type StrategyState,
 } from "@accrue/shared";
+import type { FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { App } from "../app.ts";
-import type { FeeLevel } from "../chains/types.ts";
-import type { StrategyRow } from "../db/store.ts";
-import { HttpError, requireAdmin, type ZodApi } from "./http.ts";
+import { DirectUnsupportedError, type FeeLevel } from "../chains/types.ts";
+import type { StrategyRow, WalletRow } from "../db/store.ts";
+import { HttpError, isOwner, requireAdmin, requireOwner, type ZodApi } from "./http.ts";
 import { assertInAddressBook } from "./routes-book.ts";
 import { quoteView } from "./routes-trading.ts";
 import { returnRemovedLegs } from "../engine/basket-edit.ts";
 import { basketKeepsCash, basketTokens, creditMissedDeposits } from "../engine/planner.ts";
+import { addressBook } from "../engine/address-book.ts";
+import { accountSetupTransactions, chooseDelivery, sameAddress } from "../engine/delivery.ts";
+import { buildDirectRoute } from "../engine/direct-route.ts";
 
 const Ok = z.object({ ok: z.literal(true) });
 const IdParam = z.object({ id: z.string() });
+type BatchPreviewDelivery = NonNullable<z.infer<typeof BatchPreview>["delivery"]>;
 
 /** Baskets (what to buy), strategies (when and how), gas health and portfolio analytics. */
 export function registerStrategyRoutes(r: ZodApi, app: App): void {
@@ -118,6 +123,18 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
     if (input.minTradeUsd !== null && input.maxTradeUsd !== null && input.minTradeUsd > input.maxTradeUsd) throw new HttpError(400, "bad_limits", "Min trade is above max trade");
     return w.chain;
   };
+  const describeDestination = (d: StrategyInput["destination"]): string => (d.mode === "hold" ? "stays on the wallet" : `${d.address} (${d.delivery})`);
+  /**
+   * Where bought tokens go, and how, is the owner's decision: an agent's API key may configure a strategy but never point it at
+   * another address or change its delivery policy, not even by editing an enabled strategy. A new strategy starts on "hold".
+   */
+  const assertDestinationAllowed = (req: FastifyRequest, chain: ChainKey, before: StrategyInput["destination"], after: StrategyInput["destination"]): void => {
+    if (isOwner(req)) return;
+    const unchanged =
+      before.mode === after.mode &&
+      (after.mode === "hold" || (before.mode === "forward" && sameAddress(chain, before.address, after.address) && before.delivery === after.delivery));
+    if (!unchanged) throw new HttpError(403, "owner_required", "Owner session required: only the owner can change a strategy's destination address or delivery policy. An API key can't, whatever its scope.");
+  };
   const normalize = (chain: ChainKey, s: StrategyInput): StrategyInput => ({
     ...s,
     triggerAssets: s.triggerAssets.map((t) => (t === "*" ? t : normalizeAsset(chain, t))),
@@ -144,6 +161,7 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
   r.post("/api/strategies", { schema: { body: StrategyInput, response: { 200: Strategy } } }, async (req) => {
     requireAdmin(req);
     const chain = validateStrategy(req.body);
+    assertDestinationAllowed(req, chain, { mode: "hold" }, req.body.destination);
     const s = app.store.saveStrategy(null, chain, normalize(chain, req.body));
     app.bus.log("info", "strategies", `Strategy '${s.name}' created (${s.enabled ? "enabled" : "disabled"})`);
     return view(s);
@@ -153,12 +171,21 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
     requireAdmin(req);
     const existing = strategyOr404(req.params.id);
     const chain = validateStrategy(req.body);
+    assertDestinationAllowed(req, chain, existing.destination, req.body.destination);
+    // Where a strategy's buys are paid from decides who sends to a forward destination: moving it to another wallet is the owner's call too.
+    if (req.body.walletId !== existing.walletId && (existing.destination.mode === "forward" || req.body.destination.mode === "forward")) {
+      requireOwner(req, "only the owner can move a strategy that forwards to a destination to another wallet");
+    }
     // The pot, the open trades and every number in the statistics belong to the address the strategy runs on.
     if (req.body.walletId !== existing.walletId && app.store.strategyHasHistory(existing.id)) {
       throw new HttpError(409, "wallet_locked", "This strategy already has deposits or trades on its address, so it can't move to another one. Create a new strategy for that address; this one keeps its history.");
     }
     const s = app.store.saveStrategy(req.params.id, chain, normalize(chain, req.body));
     app.bus.log("info", "strategies", `Strategy '${s.name}' updated`);
+    const oldDest = describeDestination(existing.destination);
+    const newDest = describeDestination(s.destination);
+    // Buys planned before the edit keep the recipient and policy they were planned with.
+    if (oldDest !== newDest) app.bus.log("warn", "strategies", `Strategy '${s.name}' delivery changed: ${oldDest} → ${newDest}`, { strategyId: s.id, by: req.principal?.kind ?? "unknown" });
     const was = basketIdsOf(existing.allocation);
     const now = basketIdsOf(s.allocation);
     if (was.join() !== now.join()) {
@@ -176,7 +203,8 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
     return app.store.basketChanges(basketIdsOf(s.allocation), s.chain, req.query.limit);
   });
 
-  r.patch("/api/strategies/:id", { schema: { params: IdParam, body: z.object({ enabled: z.boolean() }), response: { 200: Strategy } } }, async (req) => {
+  // strict: enabling or disabling is all this takes. A body that also carries a destination is refused, never silently half-applied.
+  r.patch("/api/strategies/:id", { schema: { params: IdParam, body: z.strictObject({ enabled: z.boolean() }), response: { 200: Strategy } } }, async (req) => {
     const s = strategyOr404(req.params.id);
     app.store.setStrategyEnabled(s.id, req.body.enabled);
     app.bus.log("info", "strategies", `Strategy '${s.name}' ${req.body.enabled ? "enabled" : "disabled"}`);
@@ -318,6 +346,7 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
     if (typeof plan === "string") throw new HttpError(409, "nothing_to_preview", plan);
     const w = app.store.getWallet(s.walletId)!;
     const legs: z.infer<typeof BatchPreview>["legs"] = [];
+    const planned = plannedDelivery(s, w);
     for (const [assetIn, amount] of plan.pot) {
       const shares = plan.legs.map((l) => (amount * BigInt(l.shareBps)) / 10_000n);
       for (const [i, leg] of plan.legs.entries()) {
@@ -328,14 +357,60 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
         };
         try {
           const quote = await quoteView(app, w, { assetIn, assetOut: leg.token, amountIn, slippageBps: s.slippageBps, dex: s.dex, maxImpactBps: s.maxPriceImpactBps });
-          legs.push({ ...base, quote, error: null });
+          legs.push({ ...base, quote, error: null, directBlocked: planned.mode === "direct" ? await directBlocked(s, w, planned.to, { assetIn, assetOut: leg.token, amountIn }) : null });
         } catch (err) {
           legs.push({ ...base, quote: null, error: (err as Error).message });
         }
       }
     }
-    return { basketId: plan.basketId, totalUsd: plan.totalUsd, feeEstimateUsd: plan.feeEstimateUsd, legs };
+    return { basketId: plan.basketId, totalUsd: plan.totalUsd, feeEstimateUsd: plan.feeEstimateUsd, legs, delivery: await previewDelivery(s, w, legs.length, plan.feeEstimateUsd) };
   });
+
+  /**
+   * Where the batch's output goes and what that costs in transactions. Reads only: the plan is what the engine tries first
+   * (it can still fall back, by the owner's policy, when a route can't deliver directly).
+   */
+  const plannedDelivery = (s: StrategyRow, w: WalletRow) => {
+    const to = s.destination.mode === "forward" ? s.destination.address : null;
+    const policy = s.destination.mode === "forward" ? s.destination.delivery : null;
+    const { mode } = chooseDelivery({ kind: "auto_buy", toAddress: to, chain: s.chain, params: policy ? { delivery: policy } : {} }, w, w.keySource === "contract");
+    return { to, policy, mode };
+  };
+
+  /**
+   * Why a leg of a direct plan can't be paid to the recipient straight away, or null. The same route the engine would take (a V3
+   * route that can't pay is tried again through V2), asked of the driver without signing anything. Solana is left out: its swap is
+   * built and simulated by Jupiter, which a preview should not trigger for every leg.
+   */
+  const directBlocked = async (s: StrategyRow, w: WalletRow, to: string | null, leg: { assetIn: string; assetOut: string; amountIn: bigint }): Promise<string | null> => {
+    if (!to || CHAINS[s.chain].kind === "solana") return null;
+    const driver = app.chains.get(s.chain);
+    const request = { ...leg, slippageBps: s.slippageBps, wallet: w.address };
+    try {
+      const quote = await driver.quote({ ...request, dexes: s.dex === "auto" ? undefined : [s.dex] });
+      await buildDirectRoute(driver, quote, {
+        wallet: w.address, recipient: to, quoteRequest: request, pinned: s.dex !== "auto",
+        accept: (alt) => alt.priceImpactBps === null || alt.priceImpactBps <= s.maxPriceImpactBps,
+      });
+      return null;
+    } catch (err) {
+      return err instanceof DirectUnsupportedError ? err.reason : null;
+    }
+  };
+
+  const previewDelivery = async (s: StrategyRow, w: WalletRow, legCount: number, swapFeeUsd: number | null): Promise<BatchPreviewDelivery> => {
+    const { to, policy, mode } = plannedDelivery(s, w);
+    const label = to ? (addressBook(app.store).find((e) => e.chain === s.chain && sameAddress(s.chain, e.address, to))?.label ?? null) : null;
+    // One more transfer costs at most about what a swap does; it is only paid on the forward path.
+    const perTransfer = await app.chains.get(s.chain).estimateSwapFee(s.feeLevel as FeeLevel).catch(() => null);
+    const perTransferUsd = perTransfer === null ? null : await app.prices.valueUsd(s.chain, NATIVE, perTransfer).catch(() => null);
+    return {
+      chain: s.chain, source: w.address, recipient: to, recipientLabel: label, policy, plan: mode, swapFeeUsd,
+      forwardFeeUsd: to && perTransferUsd !== null ? perTransferUsd * legCount : null,
+      transactions: legCount * (mode === "forward" ? 2 : 1),
+      setupTransactions: accountSetupTransactions(s.chain, mode, legCount),
+    };
+  };
 
   // ---------------- gas ----------------
 

@@ -54,6 +54,12 @@ export interface ChainDriver {
    * Unsigned transaction(s) for the quote, including any approval needed first. `assetOut` may be
    * "native" (gas top-up): EVM unwraps the wrapped coin, Solana unwraps wSOL.
    */
+  /**
+   * `recipient` different from `wallet` asks for DIRECT delivery: the swap itself pays the output to the recipient
+   * (A spends and signs, B only receives). A driver that cannot prove the recipient gets the output on this route
+   * (unsupported router form, fee-on-transfer output under V3, Token-2022 extension, native SOL…) throws
+   * DirectUnsupportedError; the engine then follows the owner's fallback policy. Never silently builds to `wallet`.
+   */
   buildSwap(quote: SwapQuote, wallet: string, recipient: string, opts?: FeeOptions): Promise<PreparedTx[]>;
   buildTransfer(wallet: string, asset: string, to: string, amount: bigint): Promise<PreparedTx[]>;
 
@@ -258,7 +264,36 @@ export interface PreparedTx {
   dependsOnPrevious?: boolean;
   /** Signer when it isn't the wallet itself (vault mode: the operator signs, the vault holds funds). */
   from?: string;
+  /**
+   * A preparation tx (e.g. creating the recipient's token account) whose landing changes what the swap needs:
+   * after it confirms, the engine goes back to quoting instead of continuing with stale txs.
+   */
+  requoteAfter?: boolean;
+  /**
+   * Swap txs: the address the tx pays the bought asset to (the wallet, or the recipient of a direct delivery), as the driver
+   * built it. When set, the engine refuses to sign a swap that doesn't pay the address it chose; drivers that can state it
+   * should, since an aggregator's answer is untrusted input.
+   */
+  recipient?: string;
+  /** Costs besides the network fee that this tx causes, in native base units. */
+  costs?: {
+    /** Rent deposit locked in a new account owned by the recipient (not a fee: it stays on that account). */
+    rentNative?: string;
+  };
 }
+
+/** Thrown by buildSwap when direct delivery to another recipient can't be proven safe on this route. */
+export class DirectUnsupportedError extends Error {
+  readonly reason: string;
+  constructor(reason: string) {
+    super(`Direct delivery is not supported on this route: ${reason}`);
+    this.name = "DirectUnsupportedError";
+    this.reason = reason;
+  }
+}
+
+/** How a buy's output reaches its recipient. direct: the swap pays the recipient. forward: buy to the wallet, then a transfer. none: stays on the wallet. */
+export type DeliveryMode = "direct" | "forward" | "none";
 
 export interface SimulationResult {
   ok: boolean;

@@ -55,10 +55,11 @@ function destinationLabel(store: Store, chain: ChainKey, address: string): strin
 
 function deliveryOf(store: Store, l: Loaded, leg: ExecutionRow) {
   const forward = l.forwardOf.get(leg.id) ?? null;
-  return legDelivery(leg, forward ? publicExecution(forward) : null, {
+  return legDelivery(publicExecution(leg), forward ? publicExecution(forward) : null, {
     destination: leg.toAddress ? destinationLabel(store, l.chain, leg.toAddress) : null,
     walletLabel: l.wallet?.label ?? null,
     walletAddress: l.wallet?.address ?? null,
+    walletIsVault: l.wallet?.keySource === "contract",
   });
 }
 
@@ -140,10 +141,11 @@ export function summarizeBatch(store: Store, batchId: string): BatchSummary | nu
     grouped.set(`${kind}:${c.asset}`, g);
   }
 
-  const delivery = { mode: "none" as "forward" | "hold" | "none", address: null as string | null, label: null as string | null, delivered: 0, inTransit: 0, waiting: 0, failed: 0, cancelled: 0, kept: 0 };
+  const delivery = { mode: "none" as "direct" | "forward" | "hold" | "none", address: null as string | null, label: null as string | null, direct: 0, delivered: 0, inTransit: 0, waiting: 0, failed: 0, cancelled: 0, kept: 0 };
   for (const leg of buys) {
     const d = deliveryOf(store, l, leg);
     if (delivery.mode === "none" && d.mode !== "none") Object.assign(delivery, { mode: d.mode, address: d.address, label: d.label });
+    if (d.state === "delivered" && d.mode === "direct") delivery.direct++;
     if (d.state === "delivered") delivery.delivered++;
     else if (d.state === "in_transit") delivery.inTransit++;
     else if (d.state === "waiting") delivery.waiting++;

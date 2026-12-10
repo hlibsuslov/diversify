@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { CHAINS, formatUnits, normalizeAsset, type ChainKey } from "@accrue/shared";
 import { errorMessage, type ChainRegistry } from "../chains/registry.ts";
 import type { ScanResult } from "../chains/types.ts";
-import { type DepositRow, type Store, type WalletRow } from "../db/store.ts";
+import { type DepositRow, type ExecutionRow, type Store, type WalletRow } from "../db/store.ts";
 import type { TokenCatalog } from "../tokens/catalog.ts";
 import type { EventBus } from "./events.ts";
 import { planDeposit } from "./planner.ts";
@@ -302,19 +302,26 @@ export class DepositMonitor {
       return cursorLag(result.cursor, safe);
     }
 
+    const own = new Map<string, ExecutionRow>();
     const rows = this.store.transaction(() => {
       const out: DepositRow[] = [];
       for (const d of result.deposits) {
         const stale = d.timestamp !== null && Date.now() - d.timestamp > maxAgeMs;
+        // The output of one of our own buys or forwards (a direct delivery to this wallet, or a forward from another of ours) is
+        // not money that arrived: planning it would buy with what a buy just delivered, and again with that, in a chain.
+        const ours = this.ownDelivery(wallet.chain, d.txHash);
+        const ignored = stale || ours !== null;
         const row = this.store.insertDeposit({
           chain: wallet.chain, walletId: wallet.id, txHash: d.txHash, logIndex: d.logIndex, asset: normalizeAsset(wallet.chain, d.asset),
           amount: d.amount.toString(), fromAddress: d.from, blockNumber: d.height.toString(), blockTime: d.timestamp,
-          status: stale ? "ignored" : "confirmed", note: stale ? "Older than the max deposit age when first seen" : null,
+          status: ignored ? "ignored" : "confirmed",
+          note: ours ? `Delivered by your own ${ours.kind === "forward" ? "transfer" : "buy"}; not a deposit` : stale ? "Older than the max deposit age when first seen" : null,
           usdValue: null, simulated: false,
         });
         if (!row) continue; // already known: dedupe
+        if (ours) own.set(row.id, ours);
         out.push(row);
-        planDeposit(this.store, wallet, row);
+        planDeposit(this.store, wallet, row); // only confirmed deposits are planned
       }
       if (result.cursor !== stored) this.store.setCursor(wallet.id, result.cursor);
       this.storeProbe(wallet.id, nextProbe);
@@ -325,8 +332,18 @@ export class DepositMonitor {
     if (rows.length > 0) this.state(wallet.chain).lastActiveAt = Date.now();
 
     this.warnUnexplained(wallet, result);
-    for (const d of rows) await this.announce(wallet, d);
+    for (const d of rows) {
+      const ours = own.get(d.id);
+      if (ours) this.bus.log("info", "monitor.own_delivery", `${wallet.label}: ${d.amount} of ${d.asset} arrived from your own ${ours.kind === "forward" ? "transfer" : "buy"} ${d.txHash}; not counted as a deposit`, { walletId: wallet.id, depositId: d.id, executionId: ours.id, chain: wallet.chain, txHash: d.txHash });
+      else await this.announce(wallet, d);
+    }
     return cursorLag(result.cursor, safe);
+  }
+
+  /** The buy or forward of ours that sent this transaction, if it is one. Withdrawals are the owner's own moves and stay as they are. */
+  private ownDelivery(chain: ChainKey, txHash: string): ExecutionRow | null {
+    const e = this.store.executionByTxHash(chain, txHash);
+    return e && (e.kind === "auto_buy" || e.kind === "manual_buy" || e.kind === "forward") ? e : null;
   }
 
   /** Coin that arrived without a visible transfer is never credited as a deposit: the owner is told, and can invest it by hand. */

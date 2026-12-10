@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { ArrowDownToLineIcon, ArrowRightIcon, FuelIcon, Undo2Icon, WalletIcon } from "lucide-react";
-import { batchHealth, CASH, type ActivityTrace, type BatchHealth, type Execution, type TraceDelivery, type TraceLeg, type TraceSource } from "@accrue/shared";
+import { batchHealth, CASH, NATIVE, type ActivityTrace, type BatchHealth, type Execution, type TraceDelivery, type TraceLeg, type TraceSource } from "@accrue/shared";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -214,6 +214,7 @@ function BatchInfo({ trace, note }: { trace: ActivityTrace; note: string | null 
 
 function LegRow({ leg, onAction }: { leg: TraceLeg; onAction: OnAction | undefined }) {
   const t = useT();
+  const rich = useRich();
   const ex = leg.execution;
   const gas = ex.kind === "gas_topup";
   return (
@@ -233,6 +234,12 @@ function LegRow({ leg, onAction }: { leg: TraceLeg; onAction: OnAction | undefin
           {ex.dex && <span>{dexName(ex.dex)}</span>}
           {ex.usdValue !== null && <span className="tabular-nums">{formatUsd(ex.usdValue)}</span>}
           {ex.feeUsd !== null && <span className="tabular-nums">{t("activity.trace.leg.fee", { amount: formatUsd(ex.feeUsd) })}</span>}
+          {ex.approveFeeNative && <span className="tabular-nums">{rich("activity.trace.leg.approve", { amount: <TokenAmount chain={ex.chain} asset={NATIVE} amount={ex.approveFeeNative} icon={false} /> })}</span>}
+          {ex.rentNative && (
+            <span className="tabular-nums" title={t("activity.trace.direct.rentNote")}>
+              {rich("activity.trace.leg.rent", { amount: <TokenAmount chain={ex.chain} asset={NATIVE} amount={ex.rentNative} icon={false} /> })}
+            </span>
+          )}
           {ex.txHash && <Address value={ex.txHash} chain={ex.chain} kind="tx" head={6} tail={4} />}
         </p>
         {ex.error && <p className={cn("line-clamp-3 text-xs break-words", ex.status === "failed" ? "text-danger" : "text-muted-foreground")}>{ex.error}</p>}
@@ -253,17 +260,53 @@ function DeliveryBadge({ state }: { state: TraceDelivery["state"] }) {
 }
 
 function Delivery({ legs, chain, onAction }: { legs: TraceLeg[]; chain: ActivityTrace["batch"]["chain"]; onAction: OnAction | undefined }) {
+  const paidDirect = legs.filter((l) => l.delivery.mode === "direct");
   const forwarded = legs.filter((l) => l.delivery.mode === "forward");
   const kept = legs.filter((l) => l.delivery.mode === "hold" && l.delivery.state === "kept");
   const waiting = legs.filter((l) => l.delivery.mode === "hold" && l.delivery.state === "waiting");
   return (
     <ul className="flex flex-col divide-y divide-border/60">
+      {paidDirect.map((l) => (
+        <DirectRow key={l.execution.id} leg={l} chain={chain} />
+      ))}
       {forwarded.map((l) => (
         <ForwardRow key={l.execution.id} leg={l} chain={chain} onAction={onAction} />
       ))}
       {kept.length > 0 && <KeptRow legs={kept} chain={chain} state="kept" />}
       {waiting.length > 0 && <KeptRow legs={waiting} chain={chain} state="waiting" />}
     </ul>
+  );
+}
+
+/** A buy whose swap paid the destination itself: one transaction, no transfer after it. Says plainly whether the amount was measured. */
+function DirectRow({ leg, chain }: { leg: TraceLeg; chain: ActivityTrace["batch"]["chain"] }) {
+  const t = useT();
+  const rich = useRich();
+  const d = leg.delivery;
+  const ex = leg.execution;
+  const out = ex.actualOut ?? ex.expectedOut;
+  const done = d.state === "delivered";
+  const amount = out && ex.assetOut ? <TokenAmount chain={chain} asset={ex.assetOut} amount={out} /> : null;
+  return (
+    <li className="flex items-start gap-2 py-2 first:pt-1">
+      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <div className="flex flex-wrap items-center gap-x-1.5 text-sm font-medium">
+          {amount ?? <AssetSymbol chain={chain} asset={ex.assetOut} />}
+          <ArrowRightIcon className="size-3 text-muted-foreground" aria-label={t("activity.arrowTo")} />
+          {d.label ? <span>{d.label}</span> : d.address ? <Address value={d.address} chain={chain} kind="address" head={6} tail={4} className="font-normal" /> : <span>{t("activity.trace.delivery.unnamed")}</span>}
+        </div>
+        <p className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-xs text-muted-foreground">
+          {d.label && d.address && <Address value={d.address} chain={chain} kind="address" head={6} tail={4} />}
+          <span>{t("activity.trace.direct.noTransfer")}</span>
+          {done && out && ex.assetOut && (
+            <span>{rich(d.measured === false ? "activity.trace.direct.minimum" : "activity.trace.direct.received", { amount: <TokenAmount chain={chain} asset={ex.assetOut} amount={out} icon={false} /> })}</span>
+          )}
+          {ex.txHash && <Address value={ex.txHash} chain={chain} kind="tx" head={6} tail={4} />}
+        </p>
+        {d.reason && <p className={cn("line-clamp-3 text-xs break-words", d.state === "cancelled" || d.state === "waiting" ? "text-muted-foreground" : "text-danger")}>{d.reason}</p>}
+      </div>
+      <DeliveryBadge state={d.state} />
+    </li>
   );
 }
 

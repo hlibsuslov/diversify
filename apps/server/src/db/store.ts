@@ -10,6 +10,8 @@ import {
   type BasketChange,
   type BasketInput,
   type ChainKey,
+  type DeliveryMode,
+  type DeliveryPolicy,
   type Deposit,
   type EventEntry,
   type Execution,
@@ -479,7 +481,7 @@ export class Store {
       status: "status", mode: "mode", amountIn: "amount_in", expectedOut: "expected_out", minOut: "min_out",
       actualOut: "actual_out", dex: "dex", route: "route", priceImpactBps: "price_impact_bps", usdValue: "usd_value",
       quote: "quote", txs: "txs", txHash: "tx_hash", feeNative: "fee_native", feeUsd: "fee_usd", error: "error",
-      attempts: "attempts", nextAttemptAt: "next_attempt_at",
+      attempts: "attempts", nextAttemptAt: "next_attempt_at", delivery: "delivery",
     };
     for (const [k, v] of Object.entries(patch) as [keyof ExecutionPatch, unknown][]) {
       cols.push(`${map[k]} = ?`);
@@ -498,6 +500,20 @@ export class Store {
   }
   executionsByStatus(statuses: ExecutionStatus[]): ExecutionRow[] {
     return (this.db.prepare(`SELECT * FROM executions WHERE status IN (${statuses.map(() => "?").join(",")}) ORDER BY created_at`).all(...statuses) as Row[]).map(executionRow);
+  }
+  /**
+   * The buy or transfer of ours that sent a transaction with this hash. The latest hash of an execution is indexed; the others
+   * (an approval, an earlier attempt that was replaced) are only in its txs, which are searched among recent executions
+   * (an on-chain arrival is seen shortly after the transaction was sent).
+   */
+  executionByTxHash(chain: ChainKey, hash: string, recentDays = 14): ExecutionRow | null {
+    const direct = this.db.prepare("SELECT * FROM executions WHERE tx_hash = ? AND chain = ? LIMIT 1").get(hash, chain) as Row | undefined;
+    if (direct) return executionRow(direct);
+    const since = new Date(Date.now() - recentDays * 86_400_000).toISOString();
+    const row = this.db
+      .prepare("SELECT * FROM executions WHERE created_at >= ? AND chain = ? AND txs != '[]' AND instr(txs, ?) > 0 LIMIT 1")
+      .get(since, chain, hash) as Row | undefined;
+    return row ? executionRow(row) : null;
   }
   listExecutions(q: { status?: string; kind?: string; chain?: string; strategyId?: string; walletId?: string; limit: number; offset: number }): { items: ExecutionRow[]; total: number } {
     const where: string[] = [];
@@ -750,8 +766,11 @@ function basketRow(r: Row): Basket {
 export type StrategyRow = Omit<Strategy, "state">;
 function strategyRow(r: Row): StrategyRow {
   const config = json<Omit<StrategyInput, "name" | "enabled" | "walletId">>(r.config, {} as never);
+  // Configs saved before direct delivery have no policy: they keep buying to the wallet and forwarding afterwards.
+  const destination: StrategyInput["destination"] =
+    config.destination?.mode === "forward" ? { ...config.destination, delivery: config.destination.delivery ?? "forward" } : (config.destination ?? { mode: "hold" });
   return {
-    ...config, id: String(r.id), name: String(r.name), enabled: Boolean(r.enabled), walletId: String(r.wallet_id), chain: r.chain as ChainKey,
+    ...config, destination, id: String(r.id), name: String(r.name), enabled: Boolean(r.enabled), walletId: String(r.wallet_id), chain: r.chain as ChainKey,
     createdAt: String(r.created_at), updatedAt: String(r.updated_at),
   };
 }
@@ -777,6 +796,16 @@ export interface TxRecord {
   fee?: string;
   amountOut?: string | null;
   lastBroadcastAt?: number;
+  /**
+   * The swap transaction only: how its output was routed when it was signed, and who it pays. Kept with the transaction, so a
+   * tx that lands after it was given up on (or after a restart) is read by what it really was, not by what a later attempt chose.
+   */
+  delivery?: DeliveryMode;
+  recipient?: string;
+  /** A preparation tx (e.g. opening the recipient's token account): once it lands the execution is quoted again. */
+  requoteAfter?: boolean;
+  /** Rent this tx locks in an account owned by the recipient, native base units (a deposit, not a fee). */
+  rentNative?: string;
   /** Consecutive "expired" answers so far; the tx is only given up on after several, spaced apart (see Executor.track). */
   expiredChecks?: number;
   lastExpiredCheckAt?: number;
@@ -796,13 +825,23 @@ function executionRow(r: Row): ExecutionRow {
     expectedOut: str(r.expected_out), minOut: str(r.min_out), actualOut: str(r.actual_out), toAddress: str(r.to_address),
     dex: str(r.dex), route: str(r.route), priceImpactBps: num(r.price_impact_bps), usdValue: num(r.usd_value),
     txHash: str(r.tx_hash), feeNative: str(r.fee_native), feeUsd: num(r.fee_usd), error: str(r.error), attempts: Number(r.attempts),
-    createdAt: String(r.created_at), updatedAt: String(r.updated_at),
+    createdAt: String(r.created_at), updatedAt: String(r.updated_at), delivery: (str(r.delivery) as DeliveryMode | null),
     params: json(r.params, {}), quote: json(r.quote, null), txs: json(r.txs, []), nextAttemptAt: Number(r.next_attempt_at),
   };
 }
 export function publicExecution(e: ExecutionRow): Execution {
-  const { params: _p, quote: _q, txs: _t, nextAttemptAt: _n, ...rest } = e;
-  return rest;
+  const { params, quote: _q, txs, nextAttemptAt: _n, ...rest } = e;
+  const sum = (values: (string | undefined)[]): string | null => {
+    const known = values.filter((v): v is string => v !== undefined);
+    return known.length ? known.reduce((a, v) => a + BigInt(v), 0n).toString() : null;
+  };
+  return {
+    ...rest,
+    deliveryPolicy: (params.delivery as DeliveryPolicy | undefined) ?? null,
+    outMeasured: typeof params.outMeasured === "boolean" ? params.outMeasured : null,
+    rentNative: sum(txs.filter((t) => t.state === "confirmed").map((t) => t.rentNative)),
+    approveFeeNative: sum(txs.filter((t) => t.label.startsWith("approve") && t.fee !== undefined).map((t) => t.fee)),
+  };
 }
 
 export interface NewExecution {
@@ -840,4 +879,6 @@ export interface ExecutionPatch {
   error: string | null;
   attempts: number;
   nextAttemptAt: number;
+  /** The mode this buy's output is routed with, written with the quote before anything is signed. */
+  delivery: DeliveryMode | null;
 }

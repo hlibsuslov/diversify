@@ -65,7 +65,8 @@ const STRATEGY_DOCS: Record<string, string> = {
   stockRules:
     '{"tradingHours":"market_hours"|"any","maxPremiumPct":number|null}: stock legs wait for the US session by default and every stock buy must be within maxPremiumPct (default 2) of the underlying share price. Crypto legs are unaffected.',
   dex: '"auto" (default, best quote across the chain\'s DEXes) or one DEX id.',
-  destination: '{"mode":"hold"} keeps bought tokens in the wallet (default). {"mode":"forward","address":"..."} sends them on; the address must be in the owner\'s address book (list_address_book).',
+  destination:
+    '{"mode":"hold"} keeps bought tokens in the wallet (default, the only value an agent key may create with). {"mode":"forward","address":"...","delivery":"forward"|"direct_or_defer"|"direct_or_forward"} sends them to an address-book address (list_address_book): "forward" buys to the wallet and sends on, "direct_or_defer" pays the address in the swap itself and waits where a route cannot, "direct_or_forward" does the same but forwards where a route cannot. The owner sets this in the panel: an API key, whatever its scope, is refused when it creates a strategy with a forward destination or changes the address or policy of an existing one (resend the current destination unchanged to edit other fields).',
 };
 
 /** Create: every field of StrategyInput except `enabled` (strategies are always created disabled). */

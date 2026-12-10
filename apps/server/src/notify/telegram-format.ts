@@ -133,6 +133,10 @@ export interface BuyItem {
   feeUsd: number | null;
   txUrl: string | null;
   paper: boolean;
+  /** The swap paid this recipient itself (no forward follows): its label or short address. */
+  paidTo?: string | null;
+  /** false: the receipt couldn't prove the amount, so amountOut is the guaranteed minimum. */
+  measured?: boolean;
 }
 
 /** status-change, silent. All legs of one batch confirmed close together arrive as one message. */
@@ -145,8 +149,8 @@ export function buysMessage(strategy: string | null, chainName: string, items: B
     text: join(
       `${header("✅", title, paper(isPaper))}\n${strategy ? `${esc(strategy)} · ` : ""}${esc(chainName)}`,
       capped(items, (i) => {
-        const meta = [i.route ? esc(i.route) : null, i.feeUsd !== null ? `fee ${esc(usd(i.feeUsd))}` : null, link(i.txUrl, "tx") || null].filter(Boolean).join(" · ");
-        return `• ${esc(i.amountIn)} ${esc(i.symbolIn)} → <b>${esc(i.amountOut)} ${esc(i.symbolOut)}</b>${meta ? `\n  ${meta}` : ""}`;
+        const meta = [i.route ? esc(i.route) : null, i.paidTo ? `paid straight to ${esc(i.paidTo)}` : null, i.feeUsd !== null ? `fee ${esc(usd(i.feeUsd))}` : null, link(i.txUrl, "tx") || null].filter(Boolean).join(" · ");
+        return `• ${esc(i.amountIn)} ${esc(i.symbolIn)} → <b>${i.measured === false ? "at least " : ""}${esc(i.amountOut)} ${esc(i.symbolOut)}</b>${meta ? `\n  ${meta}` : ""}`;
       }),
       footer(`${items.length > 1 && fees !== null ? `Fees ${esc(usd(fees))} · ` : ""}${esc(hhmm(now))}`),
     ),

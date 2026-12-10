@@ -343,6 +343,8 @@ export class BatchScheduler {
             params: {
               simulated: group.simulated, feeLevel: s.feeLevel, targetWeightBps: buy.leg.targetWeightBps, currentWeightBps: buy.leg.currentWeightBps,
               cash: buy.leg.token === CASH, ...(merged ? { cashMergedIn: buy.cashIn.toString() } : {}),
+              // The owner's delivery policy as it is now, copied like to_address: a later edit of the strategy never changes a buy already planned.
+              ...(strategyFields.toAddress ? { delivery: s.destination.mode === "forward" ? (s.destination.delivery ?? "forward") : "forward" } : {}),
             },
           });
           if (!e) throw new Error(`Batch leg ${asset} → ${assetOut} already exists; refusing to drop it while the pot is spent`);

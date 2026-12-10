@@ -179,6 +179,16 @@ function scheduleText(s: Strategy): string {
   return sc.every === "hour" ? "buys every hour" : `buys every ${sc.every === "week" ? weekday : "day"} at ${sc.atUtc} UTC`;
 }
 
+const DELIVERY_WORDS = {
+  forward: "buys to the wallet, then forwards",
+  direct_or_defer: "pays it in the swap itself, waits in the pot where a route can't",
+  direct_or_forward: "pays it in the swap itself, buys then forwards where a route can't",
+} as const;
+
+function destinationText(d: Strategy["destination"]): string {
+  return d.mode === "hold" ? "holds in wallet" : `destination ${shortAddress(d.address)}: ${DELIVERY_WORDS[d.delivery]}`;
+}
+
 export function strategyLine(s: Strategy, baskets: readonly Basket[]): string {
   const parts = [
     `${s.enabled ? "ON " : "off"} ${untrusted(s.name, 60)} [id ${s.id}] ${s.chain}: ${bpsToPct(s.percentBps)} of deposits -> ${allocationText(s, baskets)}`,
@@ -193,7 +203,7 @@ export function strategyLine(s: Strategy, baskets: readonly Basket[]): string {
   if (s.maxTradeUsd !== null) parts.push(`max trade ${usd(s.maxTradeUsd)}`);
   if (s.dailyCapUsd !== null) parts.push(`daily cap ${usd(s.dailyCapUsd)}`);
   if (s.minLiquidityUsd !== null) parts.push(`min liquidity ${usd(s.minLiquidityUsd)}`);
-  parts.push(s.destination.mode === "hold" ? "holds in wallet" : `forwards to ${shortAddress(s.destination.address)}`);
+  parts.push(destinationText(s.destination));
   return parts.join("; ");
 }
 
@@ -233,7 +243,11 @@ function legLine(leg: z.infer<typeof BatchPreview>["legs"][number], chain: Chain
 
 export function batchPreviewText(p: z.infer<typeof BatchPreview>, chain: ChainKey, lookup: AssetLookup): string {
   const head = `Next batch: total ${usd(p.totalUsd)}, estimated network fees ${usd(p.feeEstimateUsd)}${p.totalUsd && p.feeEstimateUsd ? ` (${((p.feeEstimateUsd / p.totalUsd) * 100).toFixed(1)}% of the batch)` : ""}.`;
-  return `${head}\n${lines("Legs", p.legs.map((l) => legLine(l, chain, lookup)))}\nThis is a preview; nothing was executed.`;
+  const d = p.delivery;
+  const delivery = d
+    ? `\nDelivery on ${CHAINS[d.chain].name}: ${d.recipient ? `${d.plan === "direct" ? "the swap pays" : d.plan === "forward" ? "bought to the wallet, then forwarded to" : "kept on the wallet, not sent to"} ${d.recipientLabel ? `${untrusted(d.recipientLabel, 40)} ` : ""}${shortAddress(d.recipient)}` : "tokens stay on the wallet"}; spending wallet ${shortAddress(d.source)}; ${d.transactions} transaction(s) planned (approvals not counted); ${d.plan === "direct" ? `no forward step (a separate transfer would add about ${usd(d.forwardFeeUsd)})` : d.forwardFeeUsd !== null ? `forwards add about ${usd(d.forwardFeeUsd)}` : ""}.`
+    : "";
+  return `${head}${delivery}\n${lines("Legs", p.legs.map((l) => legLine(l, chain, lookup)))}\nThis is a preview; nothing was executed.`;
 }
 
 // ---------- tokens ----------
@@ -292,7 +306,9 @@ export function executionsText(executions: Execution[], total: number, lookup: A
   return lines(
     `Executions (${executions.length} of ${total})`,
     executions.map((e) => {
-      const out = e.assetOut ? ` -> ${units(e.actualOut ?? e.expectedOut, info(e.chain, e.assetOut))}${e.actualOut === null && e.expectedOut !== null ? " (expected)" : ""}` : "";
+      // A confirmed amount that no receipt proved is the guaranteed minimum, and says so; a direct buy says it paid its recipient itself.
+      const unproven = e.actualOut !== null && e.outMeasured === false;
+      const out = e.assetOut ? ` -> ${units(e.actualOut ?? e.expectedOut, info(e.chain, e.assetOut))}${e.actualOut === null && e.expectedOut !== null ? " (expected)" : unproven ? " (guaranteed minimum, not measured)" : ""}${e.delivery === "direct" && e.toAddress ? ` paid straight to ${shortAddress(e.toAddress)}` : ""}` : "";
       const via = e.dex ? ` via ${e.dex}` : "";
       const err = e.error ? ` | error: ${untrusted(e.error, 160)}` : "";
       return `${e.createdAt} ${e.mode.toUpperCase()} ${e.kind} ${e.status} ${e.chain}: ${units(e.amountIn, info(e.chain, e.assetIn))}${out}${via} (${usd(e.usdValue)})${e.txHash ? ` tx ${shortAddress(e.txHash)}` : ""}${err} [id ${e.id}]`;
@@ -434,7 +450,8 @@ export function depositAddressReport(wallets: Wallet[], strategies: Strategy[], 
     const meta = CHAINS[w.chain];
     const own = owned.filter((s) => s.walletId === w.id);
     const tokens = tokensOf(own.flatMap(basketIds)).size;
-    const forwarding = own.some((s) => s.destination.mode === "forward");
+    // Two accounts per token (its own and the destination's) only where tokens may be bought first and sent on; a direct buy needs the destination's alone.
+    const forwarding = own.some((s) => s.destination.mode === "forward" && s.destination.delivery !== "direct_or_defer");
     const solana = meta.kind === "solana";
     const { short } = gasNeed({ solana, native: BigInt(r.gas.native), reserve: BigInt(r.gas.reserve), tokens, forwarding });
     return {

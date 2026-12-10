@@ -248,6 +248,14 @@ const MIGRATIONS: string[] = [
   );
   CREATE INDEX basket_revisions_basket ON basket_revisions (basket_id, id DESC);
   `,
+  // v8: direct delivery. executions.delivery is how a buy's output actually reached its recipient (direct | forward | none),
+  // written together with the quote before anything is signed. NULL = an execution from before this existed: it follows the old
+  // rule (a forward after the buy when to_address is set, nothing otherwise). The tx_hash index lets the monitor tell our own
+  // deliveries from third-party deposits without scanning the table.
+  `
+  ALTER TABLE executions ADD COLUMN delivery TEXT;
+  CREATE INDEX executions_tx_hash ON executions (tx_hash) WHERE tx_hash IS NOT NULL;
+  `,
 ];
 
 export function openDb(path: string): Db {

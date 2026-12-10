@@ -170,7 +170,8 @@ describe("buildSwap", () => {
 
     const txs = await driver().buildSwap(q, WALLET.address, WALLET.address);
 
-    expect(txs).toEqual([{ label: "swap", payload: { txBase64: swapTransaction, lastValidBlockHeight: 479_999_000, outAsset: JUP } }]);
+    // A swap to the wallet itself: no direct-delivery intent, no destination account, and the tx states who it pays.
+    expect(txs).toEqual([{ label: "swap", payload: { txBase64: swapTransaction, lastValidBlockHeight: 479_999_000, outAsset: JUP }, recipient: WALLET.address }]);
     const call = net.httpCalls[0]!;
     expect(call.url).toBe("https://api.jup.ag/swap/v1/swap");
     expect(call.init.method).toBe("POST");
@@ -195,10 +196,11 @@ describe("buildSwap", () => {
     expect(body.prioritizationFeeLamports.priorityLevelWithMaxLamports.maxLamports).toBe(12_345);
   });
 
-  it("refuses a recipient other than the wallet", async () => {
+  it("treats a recipient other than the wallet as a direct-delivery request, never as a swap to the wallet (see direct.test.ts)", async () => {
+    // With no RPC to answer the mint lookups nothing is built, and Jupiter is never asked.
     const q = await quoted();
     const net = mockNetwork({ http: () => json({}) });
-    await expect(driver().buildSwap(q, WALLET.address, addr(8))).rejects.toThrow(/forward/);
+    await expect(driver().buildSwap(q, WALLET.address, addr(8))).rejects.toThrow();
     expect(net.httpCalls).toHaveLength(0);
   });
 

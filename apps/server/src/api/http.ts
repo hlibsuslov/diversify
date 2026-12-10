@@ -195,6 +195,19 @@ export function requireAdmin(req: FastifyRequest): void {
   if (req.principal?.scope !== "admin") throw new HttpError(403, "forbidden", "Owner session required");
 }
 
+/** Whether this is the owner's own session (a wallet sign-in, or the local no-login mode), never an API key of any scope. */
+export function isOwner(req: FastifyRequest): boolean {
+  return req.principal !== null && req.principal.kind !== "apikey" && req.principal.scope === "admin";
+}
+
+/**
+ * For the few changes that decide where money goes (a strategy's destination address and delivery policy, a manual buy paid
+ * to another address). An agent's API key can configure a strategy, but only the owner can point it somewhere else.
+ */
+export function requireOwner(req: FastifyRequest, what: string): void {
+  if (!isOwner(req)) throw new HttpError(403, "owner_required", `Owner session required: ${what}. An API key can't do this, whatever its scope.`);
+}
+
 export function setSessionCookie(app: App, reply: FastifyReply, token: string): void {
   reply.setCookie(SESSION_COOKIE, token, {
     httpOnly: true, sameSite: "strict", secure: app.config.cookieSecure, path: "/", maxAge: app.config.sessionHours * 3600,

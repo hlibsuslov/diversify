@@ -134,7 +134,13 @@ function DeliveryLine({ batch }: { batch: BatchSummary }) {
   let tone: "success" | "info" | "danger" | "muted" | null = null;
   let text: string | null = null;
 
-  if (d.mode === "forward") {
+  if (d.mode === "direct") {
+    // The swap itself paid the destination: there is no second transaction to wait for or to fail.
+    const pending = d.waiting + d.inTransit;
+    if (d.failed > 0) [tone, text] = ["danger", t("activity.trace.row.deliveryFailed", { dest })];
+    else if (pending > 0) [tone, text] = ["muted", t("activity.trace.row.willPayDirect", { dest })];
+    else if (d.delivered > 0) [tone, text] = ["success", d.direct === d.delivered ? t("activity.trace.row.paidDirect", { dest }) : t("activity.trace.row.deliveredTo", { dest })];
+  } else if (d.mode === "forward") {
     const expected = d.delivered + d.inTransit + d.waiting + d.failed;
     if (d.failed > 0) [tone, text] = ["danger", t("activity.trace.row.deliveryFailed", { dest })];
     else if (expected > 0 && d.delivered === expected) [tone, text] = ["success", t("activity.trace.row.deliveredTo", { dest })];

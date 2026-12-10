@@ -101,6 +101,12 @@ export interface SwapParams {
   priority: { level: JupiterPriorityLevel; maxLamports: number };
   /** Simulate the swap to size the compute-unit limit (default true). The priority fee is price x limit. */
   dynamicComputeUnitLimit?: boolean;
+  /**
+   * Token account that receives the output instead of the wallet's own (direct delivery to another owner). Jupiter assumes
+   * it is already initialized. Native SOL delivery (`nativeDestinationAccount`) is deliberately not offered: it needs
+   * instructionVersion V2, which the v1 reference does not document.
+   */
+  destinationTokenAccount?: string;
 }
 
 export interface JupiterOptions {
@@ -142,6 +148,7 @@ export class JupiterClient {
       quoteResponse: params.quoteResponse,
       userPublicKey: params.userPublicKey,
       wrapAndUnwrapSol: true,
+      ...(params.destinationTokenAccount ? { destinationTokenAccount: params.destinationTokenAccount } : {}),
       dynamicComputeUnitLimit: params.dynamicComputeUnitLimit ?? true,
       prioritizationFeeLamports: {
         priorityLevelWithMaxLamports: { maxLamports: params.priority.maxLamports, priorityLevel: params.priority.level },

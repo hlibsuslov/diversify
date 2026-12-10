@@ -98,6 +98,7 @@ function AddressAndDestination({ strategy: s, wallet, walletLabel, sharedWith }:
                 <CopyButton value={dest.address} label={t("explorer.copyAddress")} />
               </p>
             )}
+            <p className="text-xs text-muted-foreground">{t(`strategies.destination.delivery.summary.${dest.delivery}`)}</p>
           </div>
         )}
       </div>

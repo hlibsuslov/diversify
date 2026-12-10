@@ -274,9 +274,23 @@ export const TokenPage = z.object({ items: z.array(Token), total: z.number() });
 
 // ---------- Strategies ----------
 
+/**
+ * What a strategy does when the output of a buy can be paid straight to its destination (the swap itself delivers: no
+ * second transaction). forward: always buy to the strategy wallet and send on afterwards (the original behaviour, and the
+ * default so stored strategies keep it). direct_or_defer: pay the destination in the swap; where a route can't be proven to
+ * do that, keep the money in the pot and try again later. direct_or_forward: the same, but such a route buys to the wallet and
+ * forwards afterwards (within the strategy's fee limit).
+ */
+export const DeliveryPolicy = z.enum(["forward", "direct_or_defer", "direct_or_forward"]);
+export type DeliveryPolicy = z.infer<typeof DeliveryPolicy>;
+
+/** How a finished buy's output actually reached its recipient. null on an execution = one from before this was recorded. */
+export const DeliveryMode = z.enum(["direct", "forward", "none"]);
+export type DeliveryMode = z.infer<typeof DeliveryMode>;
+
 export const Destination = z.discriminatedUnion("mode", [
   z.object({ mode: z.literal("hold") }),
-  z.object({ mode: z.literal("forward"), address: z.string().min(20) }),
+  z.object({ mode: z.literal("forward"), address: z.string().min(20), delivery: DeliveryPolicy.default("forward") }),
 ]);
 export type Destination = z.infer<typeof Destination>;
 
@@ -452,7 +466,32 @@ export const BatchPreview = z.object({
     assetIn: z.string(), assetOut: z.string(), symbolOut: z.string().nullable(), amountIn: BaseUnits, usdValue: Usd,
     targetWeightBps: z.number(), currentWeightBps: z.number().nullable(),
     quote: z.lazy(() => QuoteView).nullable(), error: z.string().nullable(),
+    /** Why this leg can't be paid to the recipient directly right now (the owner's policy then applies: wait, or buy and send on); null when it can. */
+    directBlocked: z.string().nullable().optional(),
   })),
+  /** Where the bought tokens go and what getting them there costs, so the owner sees the whole operation before it runs. */
+  delivery: z.object({
+    chain: ChainKey,
+    /** The strategy wallet: it spends the input and signs. */
+    source: z.string(),
+    /** Who receives the output: the destination, or null when the tokens stay on the wallet. */
+    recipient: z.string().nullable(),
+    recipientLabel: z.string().nullable(),
+    policy: DeliveryPolicy.nullable(),
+    /** What the engine tries first: direct (the swap pays the recipient), forward (buy to the wallet, send on), none (stay on the wallet). */
+    plan: DeliveryMode,
+    /** Estimated network fees of the buys themselves (swaps and token approvals), USD. */
+    swapFeeUsd: z.number().nullable(),
+    /** What one extra transfer per bought token would add: paid only on the forward path (never on a direct delivery), USD. */
+    forwardFeeUsd: z.number().nullable(),
+    /** Transactions the owner's wallet signs for this batch on the planned path (approvals included only when known). */
+    transactions: z.number().int(),
+    /**
+     * The most transactions a direct delivery can add for opening the recipient's token account (Solana: one per bought token whose
+     * account the recipient doesn't have yet; the plan can't tell which without reading the chain). 0 where no setup exists.
+     */
+    setupTransactions: z.number().int().optional(),
+  }).optional(),
 });
 
 /** Gas health of a wallet: how many swaps its native balance still pays for. */
@@ -544,6 +583,22 @@ export const Execution = z.object({
   attempts: z.number().int(),
   createdAt: Iso,
   updatedAt: Iso,
+  /**
+   * How the output of a buy reached `toAddress`: direct (the swap paid it), forward (bought to the wallet, then sent on) or
+   * none (stays on the wallet). Null: one from before this was recorded, read as forward when `toAddress` is set.
+   */
+  delivery: DeliveryMode.nullable().optional(),
+  /** What the strategy (or the manual buy) asked for when this was planned; the engine tries direct first for the direct_* policies. */
+  deliveryPolicy: DeliveryPolicy.nullable().optional(),
+  /**
+   * false: the receipt could not prove how much arrived, so `actualOut` holds the guaranteed minimum, not a measurement.
+   * Null/absent: not a buy, not finished, or recorded before this existed.
+   */
+  outMeasured: z.boolean().nullable().optional(),
+  /** Rent deposited into accounts opened for the recipient (Solana token accounts), native base units. Not a fee: it stays on that account. */
+  rentNative: BaseUnits.nullable().optional(),
+  /** The part of `feeNative` that paid for token approvals (EVM). */
+  approveFeeNative: BaseUnits.nullable().optional(),
 });
 export type Execution = z.infer<typeof Execution>;
 
@@ -589,7 +644,16 @@ export const QuoteView = z.object({
 });
 export type QuoteView = z.infer<typeof QuoteView>;
 
-export const ManualTrade = QuoteRequest.extend({ confirm: z.literal(true) });
+export const ManualTrade = QuoteRequest.extend({
+  confirm: z.literal(true),
+  /**
+   * Pay the bought tokens straight to this address, which must be in the address book (owner session only). Without it
+   * the tokens stay on the wallet, as before.
+   */
+  to: z.string().min(20).optional(),
+  /** With `to`: what to do on a route that can't deliver directly. direct_or_defer (default) refuses the buy; direct_or_forward buys to the wallet and sends on. */
+  delivery: z.enum(["direct_or_defer", "direct_or_forward"]).default("direct_or_defer"),
+});
 export const Withdraw = z.object({
   walletId: Id,
   asset: z.string(),

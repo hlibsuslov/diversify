@@ -102,6 +102,29 @@ export async function analyzeEvmToken(ctx: AnalyzeContext, asset: string): Promi
   return flags;
 }
 
+/**
+ * Why a token's output can't be trusted to arrive whole at a third party, or null when nothing speaks against it. A V3 router
+ * checks the amount the POOL paid out; a token that takes a fee when it moves delivers less to the recipient and nothing on
+ * chain notices (V2's fee-on-transfer variants check the recipient's own balance, V3 has no such variant). So a token that is
+ * not the wrapped native or a configured stablecoin passes only when it can't change its own transfer rules: it has code, is no
+ * upgradeable proxy, and has no active owner. A tax fixed in an immutable token can't be seen from here; the receipt measures
+ * what arrived and a shortfall is reported (Executor.track).
+ */
+export async function transferRuleRisk(client: EvmClient, config: EvmChainConfig, token: Address): Promise<string | null> {
+  const known = [config.wrappedNative, ...config.stables].map((t) => t.address.toLowerCase());
+  if (known.includes(token.toLowerCase())) return null;
+  const code = await client.getCode({ address: token });
+  if (!code || code === "0x") return "there is no contract at the token address";
+  const [implementation, beacon, owner] = await Promise.all([
+    slotIsSet(client, token, IMPLEMENTATION_SLOT),
+    slotIsSet(client, token, BEACON_SLOT),
+    readOwner(client, token),
+  ]);
+  if (implementation || beacon) return "the token is an upgradeable proxy, so its transfer rules can change";
+  if (owner !== null && BigInt(owner) !== 0n) return `the token has an active owner (${owner}) that may be able to change its transfer rules`;
+  return null;
+}
+
 /** Can one whole token be sold for the wrapped native or a stablecoin on any enabled DEX? */
 async function hasSellRoute(ctx: AnalyzeContext, token: Address, decimals: number): Promise<boolean> {
   const { config } = ctx;

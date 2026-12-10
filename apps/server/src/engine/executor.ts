@@ -1,12 +1,14 @@
 import { CHAINS, NATIVE, type ExecutionStatus } from "@accrue/shared";
 import type { Config } from "../config.ts";
 import { errorMessage, type ChainRegistry } from "../chains/registry.ts";
-import type { ChainDriver, FeeLevel, PreparedTx, SwapQuote, VaultSupport } from "../chains/types.ts";
+import { DirectUnsupportedError, type ChainDriver, type DeliveryMode, type FeeLevel, type PreparedTx, type SwapQuote, type VaultSupport } from "../chains/types.ts";
 import { publicExecution, type ExecutionPatch, type ExecutionRow, type Store, type TxRecord, type WalletRow } from "../db/store.ts";
 import type { TokenCatalog } from "../tokens/catalog.ts";
 import { walletAad, type Vault } from "../vault/vault.ts";
 import type { EventBus } from "./events.ts";
 import { inAddressBook, isAllowedTransferDestination } from "./address-book.ts";
+import { buildDirectRoute, V3_DEXES } from "./direct-route.ts";
+import { chooseDelivery, sameAddress, shortAddress } from "./delivery.ts";
 import { applyLimits } from "./limits.ts";
 import { toFloat, type Token } from "@accrue/shared";
 import type { StrategyRow } from "../db/store.ts";
@@ -25,7 +27,6 @@ const IN_FLIGHT: ExecutionStatus[] = ["signed", "submitted"];
 const PRE_SIGN: ExecutionStatus[] = ["pending", "quoted", "simulated"];
 const MAX_ATTEMPTS = 5;
 const GAS_WAIT_MS = 5 * 60_000;
-const V3_DEXES: SwapQuote["dex"][] = ["uniswap-v3", "pancake-v3"];
 const REBROADCAST_MS = 15_000;
 const ANALYSIS_MAX_AGE_MS = 24 * 3600_000;
 /**
@@ -34,6 +35,8 @@ const ANALYSIS_MAX_AGE_MS = 24 * 3600_000;
  */
 const EXPIRY_CHECKS = 3;
 const EXPIRY_GAP_MS = 15_000;
+/** A preparation tx (a token account for the recipient) may send the buy back to quoting this many times; more means something keeps changing. */
+const MAX_REQUOTES = 2;
 
 interface Prepared {
   txs: PreparedTx[];
@@ -284,26 +287,44 @@ export class Executor {
     if (realFunds) amountIn = await this.clampToBalance(e, wallet, driver, amountIn);
 
     const usdIn = await this.prices.valueUsd(e.chain, e.assetIn, amountIn).catch(() => null);
+    // The rent of a recipient's account this buy already opened (a preparation that landed before it was quoted again) is money
+    // the operation has spent: it comes out of what the trade may still spend under the USD caps, so input plus rent stays within them.
+    const maxTradeUsd = e.kind === "auto_buy" ? strategy?.maxTradeUsd ?? null : null;
+    const dailyCapUsd = e.kind === "auto_buy" ? strategy?.dailyCapUsd ?? null : null;
+    const globalMaxTradeUsd = isTopUp ? null : settings.globalMaxTradeUsd;
+    const globalDailyCapUsd = isTopUp ? null : settings.globalDailyCapUsd;
+    const capped = [maxTradeUsd, dailyCapUsd, globalMaxTradeUsd, globalDailyCapUsd].some((v) => v !== null);
+    const rentUsd = async (rent: bigint): Promise<number> => {
+      if (rent <= 0n) return 0;
+      const usd = await this.prices.valueUsd(e.chain, NATIVE, rent).catch(() => null);
+      if (usd === null && capped) throw new Error("USD price unavailable; USD limits can't be checked");
+      return usd ?? 0;
+    };
+    const rentPaidUsd = await rentUsd(e.txs.reduce((sum, t) => (t.state === "confirmed" ? sum + BigInt(t.rentNative ?? "0") : sum), 0n));
     // What is already spent is read and this trade's share reserved in one synchronous block (no await between), so buys
     // running in parallel on other wallets can't both pass the same daily cap. The reservation stands in for the stored
     // usd_value of every buy still being sized, and is released when this step ends (step()).
-    const sizing = [...this.reserved.keys(), e.id];
-    const reservedUsd = (strategyId?: string) =>
-      [...this.reserved].reduce((sum, [id, r]) => (id !== e.id && (strategyId === undefined || r.strategyId === strategyId) ? sum + r.usd : sum), 0);
-    const limits = applyLimits({
-      amountIn,
-      usdIn,
-      depositUsd: null, // dust deposits are filtered when the pot is batched
-      minDepositUsd: null,
-      // Batches already respect minTradeUsd per leg; a leg shrunk by the balance clamp still goes through.
-      minTradeUsd: null,
-      maxTradeUsd: e.kind === "auto_buy" ? strategy?.maxTradeUsd ?? null : null,
-      dailyCapUsd: e.kind === "auto_buy" ? strategy?.dailyCapUsd ?? null : null,
-      spentTodayUsd: strategy ? this.store.spentTodayUsd(strategy.id, sizing) + reservedUsd(strategy.id) : 0,
-      globalMaxTradeUsd: isTopUp ? null : settings.globalMaxTradeUsd,
-      globalDailyCapUsd: isTopUp ? null : settings.globalDailyCapUsd,
-      globalSpentTodayUsd: this.store.spentTodayUsd(undefined, sizing) + reservedUsd(),
-    });
+    const sizeTrade = (inAmount: bigint, inUsd: number | null, rent: number) => {
+      const sizing = [...this.reserved.keys(), e.id];
+      const reservedUsd = (strategyId?: string) =>
+        [...this.reserved].reduce((sum, [id, r]) => (id !== e.id && (strategyId === undefined || r.strategyId === strategyId) ? sum + r.usd : sum), 0);
+      const room = (cap: number | null) => (cap === null ? null : Math.max(0, cap - rent));
+      return applyLimits({
+        amountIn: inAmount,
+        usdIn: inUsd,
+        depositUsd: null, // dust deposits are filtered when the pot is batched
+        minDepositUsd: null,
+        // Batches already respect minTradeUsd per leg; a leg shrunk by the balance clamp still goes through.
+        minTradeUsd: null,
+        maxTradeUsd: room(maxTradeUsd),
+        dailyCapUsd,
+        spentTodayUsd: strategy ? this.store.spentTodayUsd(strategy.id, sizing) + reservedUsd(strategy.id) + rent : 0,
+        globalMaxTradeUsd: room(globalMaxTradeUsd),
+        globalDailyCapUsd,
+        globalSpentTodayUsd: this.store.spentTodayUsd(undefined, sizing) + reservedUsd() + rent,
+      });
+    };
+    const limits = sizeTrade(amountIn, usdIn, rentPaidUsd);
     if (!limits.ok) throw limits.retryable ? new Error(limits.reason) : new SkipError(limits.reason);
     amountIn = limits.amountIn;
     if (!isTopUp && limits.usdIn !== null) this.reserved.set(e.id, { usd: limits.usdIn, strategyId: strategy?.id ?? null });
@@ -319,7 +340,7 @@ export class Executor {
     const vault = this.vaultContext(wallet, driver);
     if (vault && assetOut === NATIVE) throw new SkipError("Gas top-ups don't apply to vault wallets: the operator pays gas");
     if (vault) await this.assertVaultAllows(wallet, vault, e.assetIn, assetOut);
-    const quote = await driver.quote({
+    let quote = await driver.quote({
       assetIn: e.assetIn, assetOut, amountIn, slippageBps, wallet: wallet.address,
       // Vaults only accept V3 routes: every hop is checked against its pool's TWAP on-chain.
       dexes: vault ? V3_DEXES.filter((d) => dex === "auto" || d === dex) : dex === "auto" ? undefined : [dex as SwapQuote["dex"]],
@@ -336,6 +357,7 @@ export class Executor {
     if (checked?.assetClass === "stock") await this.stockGuard(e, checked, quote, limits.usdIn, strategy);
     const liquidity = quote.liquidityUsd ?? checked?.market?.liquidityUsd ?? null;
     const minLiquidity = isTopUp ? null : strategy?.minLiquidityUsd ?? null;
+    const tooThin = (usd: number | null) => minLiquidity !== null && (usd === null || usd < minLiquidity);
     if (minLiquidity !== null && (liquidity === null || liquidity < minLiquidity)) {
       throw new SkipError(liquidity === null ? "Liquidity unknown; strategy requires a minimum" : `Liquidity $${Math.round(liquidity).toLocaleString("en-US")} is below the $${minLiquidity.toLocaleString("en-US")} minimum`);
     }
@@ -343,16 +365,101 @@ export class Executor {
     // A simulated deposit has no funds behind it; aggregators (Jupiter) refuse to build a tx for an
     // empty wallet, and there is nothing to simulate anyway — the quote is the paper result.
     const feeLevel = this.feeLevel(e);
-    if (realFunds && e.kind === "auto_buy" && strategy && limits.usdIn !== null) await this.feeGuard(e, driver, feeLevel, strategy.maxFeePct, limits.usdIn);
-    const txs = !realFunds ? [] : vault ? await vault.support.buildSwap(quote, wallet.address, vault.operator) : await driver.buildSwap(quote, wallet.address, wallet.address, { feeLevel });
+    const checkFees = realFunds && e.kind === "auto_buy" && strategy !== null && limits.usdIn !== null;
+    const guardFees = (extra: { transfers?: number } = {}) => this.feeGuard(e, driver, feeLevel, strategy!.maxFeePct, limits.usdIn!, extra);
+    if (checkFees) await guardFees();
+
+    const choice = chooseDelivery(e, wallet, vault !== null);
+    let delivery: DeliveryMode = choice.mode;
+    if (delivery === "direct") this.assertRecipientAllowed(e, strategy);
+    let txs: PreparedTx[] = [];
+    if (realFunds) {
+      if (vault) txs = await vault.support.buildSwap(quote, wallet.address, vault.operator);
+      else if (delivery === "direct") {
+        try {
+          const route = await buildDirectRoute(driver, quote, {
+            wallet: wallet.address, recipient: e.toAddress!, fee: { feeLevel }, pinned: dex !== "auto",
+            quoteRequest: { assetIn: e.assetIn, assetOut, amountIn, slippageBps, wallet: wallet.address },
+            // A tokenized stock keeps its premium and market-hours checks on the first quote only: no second route for it.
+            accept: (alt) => checked?.assetClass !== "stock" && (alt.priceImpactBps === null || alt.priceImpactBps <= maxImpact) && !tooThin(alt.liquidityUsd ?? checked?.market?.liquidityUsd ?? null),
+          });
+          txs = route.txs;
+          if (route.quote !== quote) {
+            this.bus.log("info", "executor.direct_v2", `${quote.dex} can't pay ${shortAddress(e.toAddress!)} directly; buying through ${route.quote.dex} instead`, { executionId: e.id, strategyId: e.strategyId });
+            quote = route.quote;
+          }
+        } catch (err) {
+          if (!(err instanceof DirectUnsupportedError)) throw err;
+          delivery = this.directFallback(e, strategy, choice.policy, err.reason);
+          txs = await driver.buildSwap(quote, wallet.address, wallet.address, { feeLevel });
+          // The fallback adds a transfer the direct route would not have had: the strategy's fee limit covers the whole operation.
+          if (checkFees) await guardFees({ transfers: 1 });
+        }
+      } else txs = await driver.buildSwap(quote, wallet.address, wallet.address, { feeLevel });
+    }
+    this.assertRecipients(e, wallet, txs, delivery);
+    // Preparation steps (a token account opened for the recipient) are part of the operation too. Their rent is a deposit that stays on
+    // the account, so it is not part of the fee share above, but it is spent: it has to fit under the same USD caps as the trade.
+    const rentNative = txs.reduce((sum, t) => sum + BigInt(t.costs?.rentNative ?? "0"), 0n);
+    if (rentNative > 0n && !isTopUp) {
+      const rentNowUsd = await rentUsd(rentNative);
+      // Only the rent has to fit now; once the account exists the buy is quoted again and sized with this rent already taken out.
+      const fit = sizeTrade(amountIn, limits.usdIn, rentPaidUsd + rentNowUsd);
+      if (!fit.ok) {
+        const why = `the recipient's token account needs ~$${rentNowUsd.toFixed(2)} of rent, which doesn't fit the spending limits (${fit.reason})`;
+        if (e.kind === "auto_buy" && strategy) this.deferToPot(e, why, 30 * 60_000);
+        throw new SkipError(`Not bought: ${why}`);
+      }
+    }
     if (limits.notes.length) this.bus.log("info", "executor.limits", limits.notes.join("; "), { executionId: e.id });
     return {
       txs,
       patch: {
         amountIn: amountIn.toString(), expectedOut: quote.expectedOut.toString(), minOut: quote.minOut.toString(),
         dex: quote.dex, route: quote.route, priceImpactBps: quote.priceImpactBps, usdValue: limits.usdIn, quote: serialize(quote),
+        delivery,
       },
     };
+  }
+
+  /**
+   * The route can't pay the recipient directly. The owner's policy decides, and it holds on every retry (nothing here depends on
+   * earlier attempts): direct_or_forward buys to the wallet and sends on afterwards; direct_or_defer never forwards, so an
+   * automatic buy goes back to the pot with the reason and a manual one is refused. Nothing has been signed at this point.
+   */
+  private directFallback(e: ExecutionRow, strategy: StrategyRow | null, policy: string, reason: string): DeliveryMode {
+    const to = shortAddress(e.toAddress ?? "");
+    if (policy === "direct_or_forward") {
+      this.bus.log("info", "executor.direct_fallback", `Direct delivery to ${to} isn't available on this route (${reason}); buying to the wallet and forwarding`, { executionId: e.id, strategyId: e.strategyId });
+      return "forward";
+    }
+    const why = `direct delivery to ${to} isn't available on this route (${reason}) and this strategy doesn't allow buying first and sending on`;
+    if (e.kind === "auto_buy" && strategy) this.deferToPot(e, why, 30 * 60_000);
+    throw new SkipError(`Not bought: ${why}`);
+  }
+
+  /** The address book is the owner's allowlist: a recipient taken out of it since the buy was planned receives nothing. */
+  private assertRecipientAllowed(e: ExecutionRow, strategy: StrategyRow | null): void {
+    if (!e.toAddress || inAddressBook(this.store, e.chain, e.toAddress)) return;
+    const why = `the recipient ${shortAddress(e.toAddress)} is no longer in the address book`;
+    if (e.kind === "auto_buy" && strategy) this.deferToPot(e, why, 30 * 60_000);
+    throw new PermanentError(`Not bought: ${why}`);
+  }
+
+  /**
+   * A swap that declares who it pays must pay the one chosen here: the wallet, or the recipient of a direct delivery. A direct
+   * swap has to declare it: one that says nothing can't be checked against the address book, so it is never signed.
+   */
+  private assertRecipients(e: ExecutionRow, wallet: WalletRow, txs: PreparedTx[], delivery: DeliveryMode): void {
+    const expected = delivery === "direct" ? e.toAddress! : wallet.address;
+    for (const t of txs) {
+      if (t.label !== "swap") continue;
+      if (t.recipient === undefined) {
+        if (delivery === "direct") throw new PermanentError(`The swap doesn't say who it pays, and it was planned to pay ${expected}; not signing`);
+        continue;
+      }
+      if (!sameAddress(e.chain, t.recipient, expected)) throw new PermanentError(`The swap would pay ${t.recipient}, not ${expected}; not signing`);
+    }
   }
 
   /**
@@ -380,9 +487,10 @@ export class Executor {
    * (gas spike), give the money back to the pot instead of overpaying. Twice the strategy's limit,
    * because the scheduler already checked the batch as a whole.
    */
-  private async feeGuard(e: ExecutionRow, driver: ChainDriver, level: FeeLevel, maxFeePct: number, usdIn: number): Promise<void> {
+  private async feeGuard(e: ExecutionRow, driver: ChainDriver, level: FeeLevel, maxFeePct: number, usdIn: number, extra: { transfers?: number } = {}): Promise<void> {
     const isVault = this.store.getWallet(e.walletId)?.keySource === "contract";
-    const fee = await driver.estimateSwapFee(level).then((f) => (isVault ? (f * 21n) / 10n : f)).catch(() => null);
+    // Every transfer the operation adds (a forward after a direct route fell back) costs at most about what a swap does: a safe upper bound.
+    const fee = await driver.estimateSwapFee(level).then((f) => (isVault ? (f * 21n) / 10n : f) * BigInt(1 + (extra.transfers ?? 0))).catch(() => null);
     const feeUsd = fee === null ? null : await this.prices.valueUsd(e.chain, NATIVE, fee).catch(() => null);
     if (feeUsd === null || feeUsd <= ((2 * maxFeePct) / 100) * usdIn) return;
     this.deferToPot(e, `fee ~$${feeUsd.toFixed(2)} is too high for a $${usdIn.toFixed(2)} buy`, 5 * 60_000);
@@ -522,14 +630,26 @@ export class Executor {
     }
     // A cancel (or anything else) that took the execution out of "simulated" while the simulation ran wins over signing.
     if (this.store.getExecution(e.id)?.status !== "simulated") return;
+    // Last look at where the output goes, right before the key is used: the owner may have taken the recipient out of the
+    // address book since the quote, and a transaction that was signed is never re-routed afterwards. The preparation of the
+    // recipient's account (requoteAfter) belongs to the same delivery: nothing is opened for an address that is no longer allowed.
+    const direct = (tx.label === "swap" || tx.requoteAfter === true) && !isTransfer(e) && e.delivery === "direct";
+    if (direct) {
+      this.assertRecipientAllowed(e, e.strategyId ? this.store.getStrategy(e.strategyId) : null);
+      this.assertRecipients(e, wallet, [tx], "direct");
+    }
     const feeLevel = this.feeLevel(e);
     const nonce = this.reusableNonce(e, tx.label);
     const signed = await this.vault.withSecret(wallet.secret!, walletAad(wallet), (key) => driver.sign(tx, key, { feeLevel, ...(nonce !== undefined ? { nonce } : {}) }));
-    const record: TxRecord = { label: tx.label, signed, state: "signed" };
-    // Persist before broadcast: the raw tx is the recovery point.
-    e = this.save(e, { status: "signed", txs: [...e.txs, record], txHash: signed.hash });
-    e.params.remaining = txs.slice(index + 1);
-    this.store.db.prepare("UPDATE executions SET params = ? WHERE id = ?").run(JSON.stringify(e.params), e.id);
+    const record: TxRecord = {
+      label: tx.label, signed, state: "signed",
+      ...(tx.label === "swap" && !isTransfer(e) && e.delivery ? { delivery: e.delivery, recipient: e.delivery === "direct" ? e.toAddress! : wallet.address } : {}),
+      ...(tx.requoteAfter ? { requoteAfter: true } : {}),
+      ...(tx.costs?.rentNative ? { rentNative: tx.costs.rentNative } : {}),
+    };
+    // Persist before broadcast: the raw tx is the recovery point. The transactions that follow it (the swap after its approval) are
+    // stored with it: a stop between two writes would leave a signed approval whose swap nobody remembers.
+    e = this.saveWithParams(e, { status: "signed", txs: [...e.txs, record], txHash: signed.hash }, { remaining: txs.slice(index + 1) });
     await this.broadcast(e, record);
   }
 
@@ -558,8 +678,10 @@ export class Executor {
     const mark = (change: Partial<TxRecord>): TxRecord[] => e.txs.map((t, i) => (i === index ? { ...t, ...change } : t));
 
     const wallet = this.store.getWallet(e.walletId)!;
-    // A forward of the native coin moves a known amount; there is nothing to measure on the receiving side.
-    const watch = isTransfer(e) ? (e.assetIn === NATIVE ? undefined : { owner: e.toAddress!, asset: e.assetIn }) : { owner: wallet.address, asset: e.assetOut! };
+    // A forward of the native coin moves a known amount; there is nothing to measure on the receiving side. A direct buy
+    // is measured where it was paid: at the recipient (the mode is read from the tx itself, see TxRecord.delivery).
+    const owner = !isTransfer(e) && (record.delivery ?? e.delivery) === "direct" ? (record.recipient ?? e.toAddress!) : wallet.address;
+    const watch = isTransfer(e) ? (e.assetIn === NATIVE ? undefined : { owner: e.toAddress!, asset: e.assetIn }) : { owner, asset: e.assetOut! };
     const status = await driver.getTxStatus(record.signed, watch);
 
     if (status.state !== "expired" && record.expiredChecks) {
@@ -611,20 +733,43 @@ export class Executor {
     }
 
     const txs = mark({ state: "confirmed", fee: status.fee.toString(), amountOut: status.amountOut?.toString() ?? null });
-    e = this.save(e, { txs, feeNative: fee });
+    // The confirmation is written together with where it leads (requote, next transaction, done): a stop between two writes
+    // would leave a submitted buy with nothing in flight, which track() could only retry for ever.
+    if (record.requoteAfter) {
+      // A preparation tx landed (e.g. the recipient's token account now exists): what the swap needs has changed, so it is
+      // quoted and built again instead of signing the txs prepared before. Not a failed attempt.
+      const requotes = Number(e.params.requotes ?? 0) + 1;
+      if (requotes > MAX_REQUOTES) {
+        this.save(e, { txs, feeNative: fee, status: "failed", error: `The route kept needing preparation steps (${record.label}); stopped after ${MAX_REQUOTES}` });
+        return;
+      }
+      this.saveWithParams(e, { txs, feeNative: fee, status: "pending", error: null, attempts: Math.max(0, e.attempts - 1), nextAttemptAt: 0 }, { requotes, remaining: [] });
+      this.bus.log("info", "executor.requote", `${record.label} confirmed; quoting the buy again`, { executionId: e.id, txHash: record.signed.hash });
+      return;
+    }
     const remaining = (e.params.remaining as PreparedTx[] | undefined) ?? [];
     if (remaining.length > 0) {
       // e.g. the swap after its approval: simulate and sign it now that the approval has landed.
       const wallet2 = this.store.getWallet(e.walletId)!;
-      e = this.save(e, { status: "simulated" });
+      e = this.save(e, { txs, feeNative: fee, status: "simulated" });
       await this.signAndSend(e, wallet2, driver, remaining, 0);
       return;
     }
     // A buy whose output could not be measured is credited with its guaranteed floor, never the quote's hope: a forward of
     // the bought amount must not be able to exceed what actually arrived.
     const out = status.amountOut ?? (isTransfer(e) ? BigInt(e.amountIn) : null);
-    e = this.save(e, { status: "confirmed", actualOut: out?.toString() ?? e.minOut ?? e.expectedOut, error: null });
+    // Only a measured amount is a receipt. Without one the guaranteed minimum is stored and flagged as such.
+    e = this.saveWithParams(e, {
+      txs, feeNative: fee,
+      status: "confirmed", actualOut: out?.toString() ?? e.minOut ?? e.expectedOut, error: null,
+      // The mode of the tx that landed, which may differ from the latest prepared one (an earlier attempt that turned up after all).
+      ...(!isTransfer(e) && record.delivery ? { delivery: record.delivery } : {}),
+    }, isTransfer(e) ? {} : { outMeasured: status.amountOut !== null && status.amountOut !== undefined });
     await this.recordFeeUsd(e);
+    if (e.delivery === "direct" && e.minOut && out !== null && out < BigInt(e.minOut)) {
+      // The router enforced the minimum on what the pool paid, the recipient got less: a token that takes a fee when it moves.
+      this.bus.log("warn", "executor.short_delivery", `The recipient received ${out} of ${e.assetOut}, below the guaranteed minimum ${e.minOut}: the token probably charges a transfer fee`, { executionId: e.id, txHash: record.signed.hash });
+    }
     this.bus.log("info", "executor.confirmed", `${e.kind} confirmed: ${e.route ?? ""} ${record.signed.hash}`, { executionId: e.id, txHash: record.signed.hash });
     this.afterConfirmed(e);
   }
@@ -635,9 +780,15 @@ export class Executor {
     if (usd !== null) this.save(e, { feeUsd: usd });
   }
 
-  /** Buys with a forward destination get a child transfer of exactly what was received. */
+  /**
+   * Buys that were bought to the wallet for a forward destination get a child transfer of exactly what was received. A buy that
+   * paid its recipient directly (or has no one to pay) never does, whatever happened since: the mode is stored with the buy.
+   * Executions from before the mode was recorded (delivery null) keep the old rule: a forward whenever there is a destination.
+   * At most one forward per buy is also guaranteed by the unique index executions_parent_kind.
+   */
   private afterConfirmed(e: ExecutionRow): void {
     if ((e.kind !== "auto_buy" && e.kind !== "manual_buy") || !e.toAddress || !e.actualOut || BigInt(e.actualOut) <= 0n) return;
+    if (e.delivery === "direct" || e.delivery === "none") return;
     const child = this.store.insertExecution({
       kind: "forward", mode: e.mode, status: "pending", chain: e.chain, walletId: e.walletId, depositId: null,
       strategyId: e.strategyId, parentId: e.id, assetIn: e.assetOut!, assetOut: null, amountIn: e.actualOut, toAddress: e.toAddress,
@@ -646,6 +797,22 @@ export class Executor {
   }
 
   // ------------------------------------------------------------------ errors & persistence
+
+  /** A patch and a merge into the params in one transaction: a stop between two writes must not leave a state the next step can't continue from. */
+  private saveWithParams(e: ExecutionRow, patch: Partial<ExecutionPatch>, params: Record<string, unknown>): ExecutionRow {
+    const next = this.store.transaction(() => {
+      this.setParams(e, params);
+      return this.store.updateExecution(e.id, patch);
+    });
+    this.bus.publish({ type: "execution", execution: publicExecution(next) });
+    return next;
+  }
+
+  /** Merges values into the execution's params (they are not part of the status patches). */
+  private setParams(e: ExecutionRow, values: Record<string, unknown>): void {
+    const params = { ...this.store.getExecution(e.id)!.params, ...values };
+    this.store.db.prepare("UPDATE executions SET params = ? WHERE id = ?").run(JSON.stringify(params), e.id);
+  }
 
   private async outOfGas(e: ExecutionRow, driver: ChainDriver, error: string | null): Promise<boolean> {
     const text = (error ?? "").toLowerCase();

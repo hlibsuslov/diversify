@@ -89,6 +89,7 @@ export function ActivityRow({ item, lookups, compact = false, onAction }: Props)
       <>
         {strategy ?? (ex.kind === "manual_buy" ? t("activity.manual") : (lookups.wallet(ex.walletId) ?? ""))}
         {ex.mode === "paper" && t("activity.paperSuffix")}
+        {ex.delivery === "direct" && ex.toAddress && t("activity.paidTo", { dest: lookups.destination(ex.toAddress) ?? t("activity.anAddress") })}
       </>
     );
     right = formatUsd(ex.usdValue);

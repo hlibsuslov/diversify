@@ -425,7 +425,18 @@ function previewOf(s: Strategy): BatchPreview {
     }
     return { assetIn: potAsset, assetOut: c.it.token, symbolOut: tokenOf(s.chain, c.it.token)?.symbol ?? null, amountIn, usdValue: Math.round(usd * 100) / 100, targetWeightBps: c.it.weightBps, currentWeightBps: c.current, quote: q, error };
   });
-  return { basketId: basket.id, totalUsd: total, feeEstimateUsd: Math.round(legs.length * 0.31 * 100) / 100, legs };
+  const dest = s.destination;
+  const policy = dest.mode === "forward" ? dest.delivery : null;
+  const plan = dest.mode === "hold" ? ("none" as const) : policy === "forward" ? ("forward" as const) : ("direct" as const);
+  const swapFeeUsd = Math.round(legs.length * 0.31 * 100) / 100;
+  return {
+    basketId: basket.id, totalUsd: total, feeEstimateUsd: swapFeeUsd, legs,
+    delivery: {
+      chain: s.chain, source: db.wallets.find((w) => w.id === s.walletId)?.address ?? "", recipient: dest.mode === "forward" ? dest.address : null,
+      recipientLabel: dest.mode === "forward" ? (db.addressBook.find((e) => e.address.toLowerCase() === dest.address.toLowerCase())?.label ?? null) : null,
+      policy, plan, swapFeeUsd, forwardFeeUsd: dest.mode === "forward" ? Math.round(legs.length * 0.2 * 100) / 100 : null, transactions: legs.length * (plan === "forward" ? 2 : 1),
+    },
+  };
 }
 
 function runBatch(s: Strategy): number {

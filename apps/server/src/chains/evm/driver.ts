@@ -13,6 +13,7 @@ import {
 } from "viem";
 import type { Address, Hex, TransactionReceipt, TransactionSerialized } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
+import { DirectUnsupportedError } from "../types.ts";
 import type {
   ChainDriver,
   FeeLevel,
@@ -31,7 +32,7 @@ import type {
   VaultSupport,
 } from "../types.ts";
 import { erc20Abi, erc20Bytes32Abi, transferEvent, withdrawalEvent } from "./abis.ts";
-import { analyzeEvmToken } from "./analyze.ts";
+import { analyzeEvmToken, transferRuleRisk } from "./analyze.ts";
 import { createEvmClient } from "./client.ts";
 import type { EvmClient } from "./client.ts";
 import { evmChainConfig, isEvmChainKey } from "./dexes.ts";
@@ -366,6 +367,15 @@ export class EvmDriver implements ChainDriver {
     const to = toAddress(recipient);
     const txs: PreparedTx[] = [];
 
+    // Direct delivery (to !== owner). V2 routers pay the recipient and check ITS balance gain against minOut (the fee-on-transfer
+    // variants used here), so the net amount is enforced at the recipient. V3 routers check only what the pool paid out: a
+    // token that takes a fee on transfer would deliver less and nothing would notice, so V3 pays a third party only for tokens
+    // that can't change their own transfer rules (see transferRuleRisk).
+    if (to !== owner && dex.kind === "v3" && !payload.nativeOut) {
+      const risk = await this.cachedTransferRisk(toAddress(quote.assetOut));
+      if (risk) throw new DirectUnsupportedError(`${dex.id} can't prove the recipient receives the full amount: ${risk}`);
+    }
+
     if (!nativeIn) {
       const token = toAddress(quote.assetIn);
       const allowance = await this.client.readContract({
@@ -381,10 +391,19 @@ export class EvmDriver implements ChainDriver {
       }
     }
     const deadline = BigInt(Math.floor(Date.now() / 1000) + SWAP_DEADLINE_SECONDS);
-    txs.push(
-      swapTx({ dex, payload, amountIn: quote.amountIn, minOut: quote.minOut, recipient: to, deadline }, txs.length > 0),
-    );
+    // The swap states who it pays, so the engine can refuse to sign one that pays anyone else than it chose.
+    txs.push({ ...swapTx({ dex, payload, amountIn: quote.amountIn, minOut: quote.minOut, recipient: to, deadline }, txs.length > 0), recipient: to });
     return txs;
+  }
+
+  private transferRisk = new Map<string, { at: number; risk: string | null }>();
+
+  private async cachedTransferRisk(token: Address): Promise<string | null> {
+    const hit = this.transferRisk.get(token);
+    if (hit && Date.now() - hit.at < 10 * 60_000) return hit.risk;
+    const risk = await transferRuleRisk(this.client, this.cfg, token);
+    this.transferRisk.set(token, { at: Date.now(), risk });
+    return risk;
   }
 
   async buildTransfer(wallet: string, asset: string, to: string, amount: bigint): Promise<PreparedTx[]> {

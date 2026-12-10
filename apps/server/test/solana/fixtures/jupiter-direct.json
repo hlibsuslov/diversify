@@ -1,0 +1,47 @@
+{
+ "_about": "Real unsigned transactions returned by POST https://api.jup.ag/swap/v1/swap with destinationTokenAccount set, recorded 2026-12-10 for throwaway key pairs (nothing funded, nothing signed). Jupiter simulated them with an unfunded fee payer, which is why their own simulationError was set; the transaction messages are what they built.",
+ "cases": [
+  {
+   "name": "usdcjup",
+   "description": "USDC -> JUP, SPL output: route; the wallet's own output account is opened and routed through",
+   "wallet": "5sSXikBAcSHogmN9mMr8VXEEban25rf5PKBrkeMjt9tz",
+   "recipient": "BpbRXWTEXtaKoUVtxDfZdE4monDUGbk5tRAQajm4zXDw",
+   "inputMint": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+   "outputMint": "JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN",
+   "inAmount": "10000000",
+   "otherAmountThreshold": "49551463",
+   "inputTokenProgram": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+   "outputTokenProgram": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+   "destinationTokenAccount": "H8VA5kNJiWZDfucpCBGmSK5J89HdbpSiSvB2Q9xWYQc6",
+   "swapTransaction": "AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACAAQAIEkhap5WjaeGnPUgDbKTNETkITQjOazTf1LfGSqZUSte/CgUkQaFYTleMcAX2p74eBXQZd1dwDyQZAPJfSv2KGc4vpdAgXGhkWr5RwqTv7zSmy0Ykv737epCUcw3IKMqA+1GZ2Udo/TqzThR2Zw9wqbBVoJPXhIjS/w3M/XH3HsFMsRZGnhdDtehr+Ka7/ymo53NP0Vny1uT1VAli9iES0Xm5ha48uggePWu090s1ff4yoCjAvULeZ+cqYFn+Adk5Tb6qZsBgrfHWtExdL03E+Jg+04hMzO3MRGfXIeYvPMM46dGfdUxlaaxIJ+3AlG87F8x51aOhHs3xRCX3K9XWZMfvpeSrG55xq1buQ8aVMJ1vL+PWqADPRhHRsXo0/jJVt/AeLO1avXL1pig/P2A4L21wQ75G0DLX0MVjB/V6rznkAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADBkZv5SEXMv/srbpyw5vnvIzlu8X3EmssQ5s6QAAAAAR51VvyMcBu7nTFbs5oFQf9sbLeo/SOUQKxzaJWvBOPNZtjiLgkUYJsu4O7lCF6+WWGCGKfgWNPCiRJ3mtQnHaCRl5O14WI3iAqgtVQXuCVNuD9VqJEjxLu1wDbTc/Kl4yXJY9OJInxuz0QKRSODYMLWhOZ2v8QhASOe9jb6fhZtD/6J/XX9kp0wJsfKVh53ksJqzbfyd1RSzIap7OM5eji+HfoPa7GiI9Dq7WuezEbt4w0lgiX/OWnuCwW4g/xl7o+9nFwj+bskS6+NF6c4MiqJkaqIhJ3TwUT/+A4/M63BAsABQLAXBUACwAJAwkuAgAAAAAADwYABwAfChoBAQwpGhEAAgUGCB0fDAwQDBwRExQSAQUaGhgdGR4MDQ4bGhEWBhcBFQQDCSAqwSCbM0HWnIEAAgAAAM0AZAABEQBkAQKAlpgAAAAAAI67+wIAAAAAZAAAAmqpw+s1vSQ6Ph/igGje2p5R+TkFxGSr527DImNvLfjZA4CFhAcQfxF3gnGH/mGB8JxCiAkEqpYUGsQt5UkwdvZU+cyE9GLS4B4lYwkDLjAxAi+8"
+  },
+  {
+   "name": "sol",
+   "description": "SOL -> JUP: wSOL wrapped, synced and closed around route",
+   "wallet": "Abh6sQdL3jWdg8Ax7eHx6wXngUiyh9Xmz5GCVN48zrxS",
+   "recipient": "FnvfXnWRKBWpWezxnprserQ41WQCfbyiQhRhFCecc2qs",
+   "inputMint": "So11111111111111111111111111111111111111112",
+   "outputMint": "JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN",
+   "inAmount": "100000000",
+   "otherAmountThreshold": "29427265",
+   "inputTokenProgram": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+   "outputTokenProgram": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+   "destinationTokenAccount": "hUrdvCuGFvqScJ4UZqXF76BDLHhG2RdyWmSs7pZgKFZ",
+   "swapTransaction": "AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACAAQAGCo6cRbx6wDOaAbaH6l+szAUc6GCU3kS8QGYCV/hokHHrCl66oPVvXimdXPcRgJLMrn4WzT1tC0+28V2GYDNlvcxUDR9phriPbme5nHEGI8KED7aSMjwMmnNf4CNOVL1ADFunNd2Dol6zsE+DQ+o+AfwQbcvxl8eQzoUw0rLmfv/rAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADBkZv5SEXMv/srbpyw5vnvIzlu8X3EmssQ5s6QAAAAAR51VvyMcBu7nTFbs5oFQf9sbLeo/SOUQKxzaJWvBOPBt324ddloZPZy+FGzut5rBy0he1fWzeROoz1hX7/AKmMlyWPTiSJ8bs9ECkUjg2DC1oTmdr/EIQEjnvY2+n4WbQ/+if11/ZKdMCbHylYed5LCas238ndUUsyGqezjOXoIpJki9UM0vZt4uF78q39QgRa+F/TaXTv2Fh7V2jOBkMIBQAFAsBcFQAFAAkDCS4CAAAAAAAIBgACABIEBwEBBAIAAgwCAAAAAOH1BQAAAAAHAQIBEQgGAAMADwQHAQEGHAcAAgMBDwYJBhEWAAIDCgsSDwcHEBQXDg0MExUz5RfLl3rjrSoBAAAAz7CwBZuHnI5LDwMAAAwABQBkAAEA4fUFAAAAAF6PxQEAAAAAZAAABwMCAAABCQGHNOmReNTOMLTcULHYrg6VH5dBaSTda69RH/m8mslwowXn5e7j6Anp7+IL6uTs7fA="
+  },
+  {
+   "name": "pyusd",
+   "description": "USDC -> PYUSD, Token-2022 output: sharedAccountsRoute",
+   "wallet": "J3Tx19cM5gCxM14hu8vFUA6XrU6VoZn2boA9QZQoym9T",
+   "recipient": "EgcTpLrtsstgnywKw82WamuUyT8J6TyCe5KcYg22Y45p",
+   "inputMint": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+   "outputMint": "2b1kV6DkPAnxd5ixfnxCpjxmKwqjjaYmCZfHsFu24GXo",
+   "inAmount": "10000000",
+   "otherAmountThreshold": "9897010",
+   "inputTokenProgram": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+   "outputTokenProgram": "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb",
+   "destinationTokenAccount": "EA6WHYpeh8rdLB7PRR83BhQx5YzaKqjew2cDNP8UFXXX",
+   "swapTransaction": "AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACAAQAGDP04T1d8nP6rSapXm7qFRCx0PqSmvbXqUjF9H7a3d0qaBPfInJ0MLBUTOGbwf2INuE/hXeVzqJlRPqw+4ZAor387uwBHaANLT5HUdeSqqOvRajf5q5h4lC2rSKXgMC6aCMN8YbrJeckl7dnGMjKU7XprOLb3Ms5XwsZlC5eSpRti37C4X+xX/TaH3D4CMgGzMrZuYIE8isJkfiaoF1FwEVX2lEPfUxS4wCZlNqNC73V5it/nl0xeG9D4FytGOLt6RwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAwZGb+UhFzL/7K26csOb57yM5bvF9xJrLEObOkAAAAAEedVb8jHAbu50xW7OaBUH/bGy3qP0jlECsc2iVrwTj09LbA5BCP0qaiR46uCsxZ2yG7Tt9RHBYs9gLR4MCQH7jJclj04kifG7PRApFI4NgwtaE5na/xCEBI572Nvp+Fm0P/on9df2SnTAmx8pWHneSwmrNt/J3VFLMhqns4zl6PkP8bM3hLbrkqmJ3nw12E3ecyapymOdChqyyydxi2SwBAcABQLAXBUABwAJA3KrAAAAAAAACgYAAQAlBh0BAQgzHAkABQQDAyMlCB0LCBsJHgwEAg4SEBwdGiMkIA0PESIZCCEJHxUCAxMWFBwdGiQlFxgIKMEgmzNB1pyBBwIAAACcZAABKGQBAoCWmAAAAAAAs4qYAAAAAABkAAAC3elaVck1ZDbEBTFVIFQYGld20kf25Qhr61/HjbuoQTcHPjQ9Lzc6QAwzMjwCJjkdPxkwNS7vFXiKpn/oiHPTv4dfftdgpOf+UL0wA2dRuRDOp/z6aQZGS0xIREcBSg=="
+  }
+ ]
+}

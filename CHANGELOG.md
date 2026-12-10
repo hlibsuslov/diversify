@@ -9,6 +9,35 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-10
+
+### Added
+
+- **Direct delivery.** Where a route can prove it, the swap itself pays the strategy's destination address (your cold
+  wallet from the address book): one transaction instead of a buy plus a separate transfer, and nothing to sign on the
+  receiving side. Supported: Uniswap and PancakeSwap V2 for any token, V3 for tokens that cannot change their transfer
+  rules and for the native coin, Jupiter for SPL and harmless Token-2022 tokens (the recipient's token account is
+  created first when missing). See [docs/DIRECT_DELIVERY.md](docs/DIRECT_DELIVERY.md).
+- **Delivery policy per strategy**, chosen once: straight from the swap or buy then send (default for new strategies),
+  straight from the swap or wait in the pot, or the original buy then send. Contract vaults and tokens such as Solana
+  xStocks (transfer hook, permanent delegate) always use the transfer.
+- The activity trace shows how each buy reached its address, the amount measured there (or the guaranteed minimum when
+  it can't be measured), the real costs and the transaction ids; the strategy preview shows the recipient and the plan.
+
+### Changed
+
+- Strategies saved before this version keep buying to their wallet and forwarding until you switch them.
+- Existing database rows migrate automatically (schema 8).
+
+### Security
+
+- Before signing, the engine checks the recipient again against the address book (including a revoked address), refuses
+  a swap that pays anyone else, and on Solana decodes the Jupiter instruction strictly (recipient account, amounts,
+  minimum output, no platform fee) and proves the delivery by simulation.
+- Only the owner's session can set or change where a strategy's assets go, move a forwarding strategy to another
+  wallet, or buy to another address; API keys of any scope are refused.
+- The engine's own deliveries are never counted as deposits on a watched recipient wallet.
+
 ## [0.1.0] - 2026-12-10
 
 First public release.
@@ -88,5 +117,6 @@ First public release.
   a backup is restored only if every key matches its address and its KDF is not weaker than the current one.
 - Vulnerabilities are reported privately: see [SECURITY.md](SECURITY.md).
 
-[Unreleased]: https://github.com/hlibsuslov/diversify/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/hlibsuslov/diversify/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/hlibsuslov/diversify/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/hlibsuslov/diversify/releases/tag/v0.1.0

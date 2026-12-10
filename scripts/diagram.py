@@ -1,4 +1,4 @@
-"""Renders docs/media/how-it-works{,-dark}.svg: the money path as six icon nodes.
+"""Renders docs/media/how-it-works{,-dark}.svg: the money path as five icon nodes and the delivery fork.
 
 Run:  py -3 scripts/diagram.py   (or python3)
 The image carries only short node labels; the README explains each numbered step in text.
@@ -6,7 +6,7 @@ The image carries only short node labels; the README explains each numbered step
 import math
 from pathlib import Path
 
-W, H = 1260, 640
+W, H = 1260, 650
 FONT = "Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif"
 
 # Colours match GitHub's light and dark page backgrounds so the image blends in.
@@ -19,14 +19,13 @@ CW, CH, M, GAP = 356, 220, 30, 66  # card size, outer margin, gap between cards
 ROWS = (40, 380)
 COLS = [M + i * (CW + GAP) for i in range(3)]
 
-# Snake layout: row 1 left to right, row 2 right to left.
+# Snake layout: row 1 left to right, row 2 from the DEX back to your wallet; the middle of row 2 is the fork.
 NODES = [
-    ("deposit", "Deposit", "USDT · USDC", COLS[0], ROWS[0]),
-    ("address", "Strategy address", "one per strategy", COLS[1], ROWS[0]),
-    ("engine", "Engine", "plan · batch · swap", COLS[2], ROWS[0]),
-    ("dex", "DEX", "PancakeSwap · Uniswap · Jupiter", COLS[2], ROWS[1]),
-    ("basket", "Basket", "crypto + stocks", COLS[1], ROWS[1]),
-    ("wallet", "Your wallet", "hold or cold wallet", COLS[0], ROWS[1]),
+    ("deposit", "Deposit", "any coin or token", COLS[0], ROWS[0]),
+    ("address", "Strategy (A)", "own address · signs", COLS[1], ROWS[0]),
+    ("engine", "Engine", "plan · batch · checks", COLS[2], ROWS[0]),
+    ("dex", "DEX swap", "PancakeSwap · Uniswap · Jupiter", COLS[2], ROWS[1]),
+    ("wallet", "Your wallet (B)", "cold wallet · address book", COLS[0], ROWS[1]),
 ]
 
 
@@ -67,33 +66,63 @@ def icon(kind: str, cx: float, cy: float, c: str) -> str:
 
 def node(i: int, kind: str, label: str, sub: str, x: float, y: float, t: dict) -> list[str]:
     cx = x + CW / 2
+    edge, width = (t["accent"], 2.5) if kind == "wallet" else (t["edge"], 2)
     return [
-        f'<rect x="{x}" y="{y}" width="{CW}" height="{CH}" rx="18" fill="{t["card"]}" stroke="{t["edge"]}" stroke-width="2"/>',
+        f'<rect x="{x}" y="{y}" width="{CW}" height="{CH}" rx="18" fill="{t["card"]}" stroke="{edge}" stroke-width="{width}"/>',
         f'<circle cx="{x + 30}" cy="{y + 30}" r="15" fill="{t["accent"]}"/>',
         f'<text x="{x + 30}" y="{y + 36}" text-anchor="middle" font-size="17" font-weight="700" fill="{t["bg"]}">{i}</text>',
         icon(kind, cx, y + 68, t["accent"]),
         f'<text x="{cx}" y="{y + 152}" text-anchor="middle" font-size="35" font-weight="600" fill="{t["ink"]}">{esc(label)}</text>',
-        f'<text x="{cx}" y="{y + 190}" text-anchor="middle" font-size="22" fill="{t["mute"]}">{esc(sub)}</text>',
+        f'<text x="{cx}" y="{y + 190}" text-anchor="middle" font-size="21" fill="{t["mute"]}">{esc(sub)}</text>',
     ]
 
 
-def arrow(x1, y1, x2, y2, t) -> str:
-    return f'<path d="M{x1} {y1} L{x2} {y2}" stroke="{t["accent"]}" stroke-width="3.5" stroke-linecap="round" marker-end="url(#head)"/>'
+def arrow(x1, y1, x2, y2, t, colour="accent", width=3.5, dash="") -> str:
+    d = f' stroke-dasharray="{dash}"' if dash else ""
+    return (f'<path d="M{x1} {y1} L{x2} {y2}" stroke="{t[colour]}" stroke-width="{width}" stroke-linecap="round"{d}'
+            f' marker-end="url(#head-{colour})"/>')
+
+
+def pill(cx, cy, text, t, dash="") -> list[str]:
+    w, h = 14 + len(text) * 10.6, 40
+    d = f' stroke-dasharray="{dash}"' if dash else ""
+    return [f'<rect x="{cx - w / 2:.1f}" y="{cy - h / 2}" width="{w:.1f}" height="{h}" rx="20" fill="{t["bg"]}" stroke="{t["mute"]}" stroke-width="2"{d}/>',
+            f'<text x="{cx}" y="{cy + 7}" text-anchor="middle" font-size="20" font-weight="500" fill="{t["ink"]}">{esc(text)}</text>']
+
+
+def caption(cx, y, text, t, colour="mute", weight=400) -> str:
+    return f'<text x="{cx}" y="{y}" text-anchor="middle" font-size="19" font-weight="{weight}" fill="{t[colour]}">{esc(text)}</text>'
 
 
 def render(t: dict) -> str:
+    marker = lambda c: (f'<marker id="head-{c}" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="4.5" markerHeight="4.5" orient="auto">'
+                        f'<path d="M0 0 L10 5 L0 10 z" fill="{t[c]}"/></marker>')
     s = [f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" width="{W}" height="{H}" font-family="{FONT}" role="img">',
-         f'<defs><marker id="head" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="4.5" markerHeight="4.5" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="{t["accent"]}"/></marker></defs>',
+         f'<defs>{marker("accent")}{marker("mute")}</defs>',
          f'<rect width="{W}" height="{H}" fill="{t["bg"]}"/>']
     for i, (kind, label, sub, x, y) in enumerate(NODES, 1):
         s += node(i, kind, label, sub, x, y, t)
     pad = 12
-    r1, r2 = ROWS[0] + CH / 2, ROWS[1] + CH / 2
+    r1 = ROWS[0] + CH / 2
     s.append(arrow(COLS[0] + CW + pad, r1, COLS[1] - pad, r1, t))
     s.append(arrow(COLS[1] + CW + pad, r1, COLS[2] - pad, r1, t))
     s.append(arrow(COLS[2] + CW / 2, ROWS[0] + CH + pad, COLS[2] + CW / 2, ROWS[1] - pad, t))
-    s.append(arrow(COLS[2] - pad, r2, COLS[1] + CW + pad, r2, t))
-    s.append(arrow(COLS[1] - pad, r2, COLS[0] + CW + pad, r2, t))
+
+    # The fork between the swap (right) and your wallet (left): three lanes.
+    left, right = COLS[0] + CW + pad, COLS[2] - pad
+    mid = COLS[1] + CW / 2
+    keep_y, direct_y, fwd_y = ROWS[1] + 32, ROWS[1] + CH / 2, ROWS[1] + CH - 32
+    # Primary: the swap pays B directly.
+    s.append(arrow(right, direct_y, left, direct_y, t, width=4.5))
+    s.append(caption(mid, direct_y - 14, "paid by the swap", t, "accent", 600))
+    # Hold: no destination, the asset stays on A.
+    s += pill(mid, keep_y, "Keep on A", t)
+    s.append(arrow(right, keep_y, mid + 66 + pad, keep_y, t, "mute", 2.5))
+    # Fallback: buy to A, then a separate transfer to B.
+    s += pill(mid, fwd_y, "buy to A → transfer", t, "6 5")
+    s.append(arrow(right, fwd_y, mid + 115 + pad, fwd_y, t, "mute", 2.5, "7 7"))
+    s.append(arrow(mid - 115 - pad, fwd_y, left, fwd_y, t, "mute", 2.5, "7 7"))
+    s.append(caption(mid, fwd_y + 48, "fallback · one more transaction", t))
     s.append("</svg>")
     return "\n".join(s) + "\n"
 

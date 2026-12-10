@@ -33,6 +33,16 @@ describe("formatting", () => {
     expect(live.text).not.toContain("PAPER");
   });
 
+  it("says who a direct buy paid, and never presents a guaranteed minimum as a receipt", () => {
+    const leg = { amountIn: "50", symbolIn: "USDC", amountOut: "0.0007", symbolOut: "WBTC", route: "Uniswap v3", feeUsd: 0.4, txUrl: null, paper: false };
+    const measured = buysMessage("BTC stack", "Ethereum", [{ ...leg, paidTo: "Ledger <cold>", measured: true }], NOW).text;
+    expect(measured).toContain("paid straight to Ledger &lt;cold&gt;");
+    expect(measured).not.toContain("at least");
+    const minimum = buysMessage("BTC stack", "Ethereum", [{ ...leg, paidTo: "Ledger", measured: false }], NOW).text;
+    expect(minimum).toContain("at least 0.0007 WBTC");
+    expect(buysMessage("BTC stack", "Ethereum", [leg], NOW).text).not.toContain("paid straight");
+  });
+
   it("failures ping, skips stay silent; reasons are escaped", () => {
     const f = failuresMessage("S", "BSC", [{ what: "auto buy BNB → CAKE", reason: "price impact <3%> too high", skipped: false, paper: false, txUrl: null }], NOW);
     expect(f.silent).toBe(false);

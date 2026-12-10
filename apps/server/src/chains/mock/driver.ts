@@ -1,8 +1,9 @@
 import { createHash, randomBytes } from "node:crypto";
 import { NATIVE, type ChainKey } from "@accrue/shared";
-import type {
-  ChainDriver, DetectedDeposit, FeeLevel, FeeOptions, PreparedTx, RiskFlag, ScanResult, SecretKey, SignedTx, SimulationResult,
-  SwapQuote, SwapQuoteRequest, TokenMeta, TxStatus,
+import {
+  DirectUnsupportedError,
+  type ChainDriver, type DetectedDeposit, type FeeLevel, type FeeOptions, type PreparedTx, type RiskFlag, type ScanResult, type SecretKey, type SignedTx, type SimulationResult,
+  type SwapQuote, type SwapQuoteRequest, type TokenMeta, type TxStatus,
 } from "../types.ts";
 
 /**
@@ -21,6 +22,8 @@ export const MOCK_TOKENS: (TokenMeta & { priceUsd: number })[] = [
 export const MOCK_NATIVE_PRICE_USD = 600;
 const POOL_DEPTH_USD = 2_000_000;
 const FEE_PER_TX = 21_000n * 3_000_000_000n; // 0.000063 MOCK
+/** What opening an account for a recipient locks (test hook recipientSetup). */
+export const MOCK_ACCOUNT_RENT = 1_000_000_000_000_000n; // 0.001 MOCK
 
 interface MockTx {
   from: string;
@@ -40,6 +43,18 @@ export class MockDriver implements ChainDriver {
   private signedOnly = new Set<string>();
   /** Test hook: make the next broadcasts fail on-chain. */
   failNextTxs = 0;
+  /** Test hook: output assets whose route can't pay a recipient other than the wallet (buildSwap then throws DirectUnsupportedError). */
+  directUnsupported = new Set<string>();
+  /**
+   * Test hook: recipients that need an account opened before a swap can pay them (like a Solana token account). The first
+   * buildSwap to one returns that preparation tx (asking for a re-quote, with its rent) ahead of the swap; once it landed the swap is plain.
+   */
+  recipientSetup = new Set<string>();
+  private prepared = new Set<string>();
+  /** Test hook: the preparation tx lands but the account still isn't usable, so every swap asks for another one. */
+  setupNeverLands = false;
+  /** Test hook: every buildSwap call, to see who the engine asked the output to be paid to. */
+  readonly swapCalls: { wallet: string; recipient: string; assetOut: string }[] = [];
 
   private lastHeight = 0n;
   /** Unix ms, strictly increasing whenever something is written, so each deposit gets its own height. */
@@ -106,11 +121,20 @@ export class MockDriver implements ChainDriver {
   }
 
   async buildSwap(quote: SwapQuote, wallet: string, recipient: string, _opts?: FeeOptions): Promise<PreparedTx[]> {
+    this.swapCalls.push({ wallet, recipient, assetOut: quote.assetOut });
+    if (recipient.toLowerCase() !== wallet.toLowerCase() && this.directUnsupported.has(quote.assetOut.toLowerCase())) {
+      throw new DirectUnsupportedError("the simulated route can't pay a third party");
+    }
     const swap = { type: "swap", from: wallet, to: recipient, assetIn: quote.assetIn, assetOut: quote.assetOut, amountIn: quote.amountIn.toString(), minOut: quote.minOut.toString() };
-    if (quote.assetIn === NATIVE) return [{ label: "swap", payload: swap }];
+    const setup: PreparedTx[] =
+      this.recipientSetup.has(recipient.toLowerCase()) && !this.prepared.has(key(recipient, quote.assetOut))
+        ? [{ label: "create-account", payload: { type: "prepare", from: wallet, recipient, asset: quote.assetOut }, requoteAfter: true, costs: { rentNative: MOCK_ACCOUNT_RENT.toString() } }]
+        : [];
+    if (quote.assetIn === NATIVE) return [...setup, { label: "swap", payload: swap, recipient, ...(setup.length ? { dependsOnPrevious: true } : {}) }];
     return [
-      { label: "approve", payload: { type: "approve", from: wallet } },
-      { label: "swap", payload: swap, dependsOnPrevious: true },
+      ...setup,
+      { label: "approve", payload: { type: "approve", from: wallet }, ...(setup.length ? { dependsOnPrevious: true } : {}) },
+      { label: "swap", payload: swap, dependsOnPrevious: true, recipient },
     ];
   }
   async buildTransfer(wallet: string, asset: string, to: string, amount: bigint): Promise<PreparedTx[]> {
@@ -121,6 +145,7 @@ export class MockDriver implements ChainDriver {
     const p = tx.payload as Record<string, string>;
     const native = await this.getBalance(wallet, NATIVE);
     if (native < FEE_PER_TX) return { ok: false, error: "insufficient funds for gas", fee: FEE_PER_TX, amountOut: null };
+    if (p.type === "prepare" && native < FEE_PER_TX + MOCK_ACCOUNT_RENT) return { ok: false, error: "insufficient funds for rent", fee: FEE_PER_TX, amountOut: null };
     if (p.type === "swap" || p.type === "transfer") {
       const asset = p.type === "swap" ? p.assetIn! : p.asset!;
       const need = BigInt(p.type === "swap" ? p.amountIn! : p.amount!) + (asset === NATIVE ? FEE_PER_TX : 0n);
@@ -154,6 +179,10 @@ export class MockDriver implements ChainDriver {
     if (fail) this.failNextTxs--;
     this.debit(from, NATIVE, FEE_PER_TX);
     const outs: MockTx["outs"] = [];
+    if (!fail && p.type === "prepare") {
+      this.debit(from, NATIVE, MOCK_ACCOUNT_RENT); // a deposit locked in the recipient's new account, not a fee
+      if (!this.setupNeverLands) this.prepared.add(key(p.recipient!, p.asset!));
+    }
     if (!fail && p.type === "swap") {
       const amountIn = BigInt(p.amountIn!);
       const out = this.amountOut(p.assetIn!, p.assetOut!, amountIn);
@@ -165,7 +194,13 @@ export class MockDriver implements ChainDriver {
       this.credit(p.to!, p.asset!, BigInt(p.amount!));
       outs.push({ owner: p.to!.toLowerCase(), asset: p.asset!, amount: BigInt(p.amount!) });
     }
-    this.txs.set(signed.hash, { from, height: this.nextHeight(), status: fail ? "failed" : "confirmed", outs });
+    const height = this.nextHeight();
+    this.txs.set(signed.hash, { from, height, status: fail ? "failed" : "confirmed", outs });
+    // Like a real chain: what lands on someone other than the sender is an incoming transfer for that address's scan.
+    for (const o of outs) {
+      if (o.owner === from.toLowerCase()) continue;
+      this.deposits.push({ to: o.owner, txHash: signed.hash, logIndex: o.asset === NATIVE ? -1 : 0, asset: o.asset, amount: o.amount, from, height, timestamp: Date.now() });
+    }
   }
 
   async getTxStatus(signed: SignedTx, watch?: { owner: string; asset: string }): Promise<TxStatus> {

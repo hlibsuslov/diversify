@@ -67,7 +67,7 @@ describe("schema v6", () => {
   it("creates the new indexes on a fresh database", () => {
     const names = (db.prepare("SELECT name FROM sqlite_master WHERE type = 'index'").all() as { name: string }[]).map((r) => r.name);
     for (const index of NEW_INDEXES) expect(names).toContain(index);
-    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 7 });
+    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 8 });
   });
 
   it("upgrades a v5 database in place and keeps its data", () => {
@@ -79,6 +79,8 @@ describe("schema v6", () => {
       s.insertWallet({ id: "w1", chain: "solana", address: "A".repeat(44), label: "kept", role: "deposit", secret: null });
       for (const index of NEW_INDEXES) first.exec(`DROP INDEX ${index}`);
       first.exec("DROP TABLE basket_revisions"); // added by v7, after the version this test pretends to upgrade from
+      first.exec("DROP INDEX executions_tx_hash"); // v8: the delivery column and its tx_hash index
+      first.exec("ALTER TABLE executions DROP COLUMN delivery");
       first.exec("PRAGMA user_version = 5");
       closeDb(first);
 
@@ -86,6 +88,7 @@ describe("schema v6", () => {
       const names = (upgraded.prepare("SELECT name FROM sqlite_master WHERE type = 'index'").all() as { name: string }[]).map((r) => r.name);
       for (const index of NEW_INDEXES) expect(names).toContain(index);
       expect(new Store(upgraded).listWallets().map((w) => w.label)).toEqual(["kept"]);
+      expect(upgraded.prepare("SELECT name FROM pragma_table_info('executions') WHERE name = 'delivery'").all()).toHaveLength(1);
       closeDb(upgraded);
     } finally {
       rmSync(dir, { recursive: true, force: true });
@@ -147,6 +150,20 @@ describe("hot queries use an index", () => {
     expect(plansOf(() => store.listDeposits({ walletId, limit: 20, offset: 0 })).join("\n")).toContain("deposits_wallet");
     expect(plansOf(() => store.listEvents({ level: "error", limit: 50 })).join("\n")).toContain("events_level");
     expect(plansOf(() => store.listEvents({ type: "auth.audit", limit: 50 })).join("\n")).toContain("events_type");
+  });
+
+  it("finding our own transaction by hash (the monitor asks for every arriving deposit) reads the tx_hash index, and the older-hash fallback is bounded by time", () => {
+    const hash = `0x${"ab".repeat(32)}`;
+    db.prepare("UPDATE executions SET tx_hash = ? WHERE id = ?").run(hash, addExecution({}));
+    const hit = plansOf(() => store.executionByTxHash("solana", hash));
+    expect(hit.join("\n")).toContain("executions_tx_hash");
+    noScan(hit);
+    expect(store.executionByTxHash("solana", hash)).not.toBeNull();
+    // a hash that is not ours (a genuine deposit) reaches the fallback, which is limited to recent executions by the created_at index
+    const miss = plansOf(() => store.executionByTxHash("solana", `0x${"cd".repeat(32)}`));
+    expect(miss.join("\n")).toContain("executions_created");
+    noScan(miss);
+    expect(store.executionByTxHash("solana", `0x${"cd".repeat(32)}`)).toBeNull();
   });
 
   it("the activity feed: loose trades from the unbatched index, per-kind views from the kind index", () => {

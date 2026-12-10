@@ -9,7 +9,8 @@ import type { ChainDriver, SwapQuote } from "../chains/types.ts";
 import { publicExecution, publicWallet, type DepositRow, type ExecutionRow, type WalletRow } from "../db/store.ts";
 import { basketTokens } from "../engine/planner.ts";
 import { toDepositView } from "../engine/trace.ts";
-import { HttpError, requireAdmin, type ZodApi } from "./http.ts";
+import { HttpError, requireAdmin, requireOwner, type ZodApi } from "./http.ts";
+import { assertInAddressBook } from "./routes-book.ts";
 import { registerActivityRoutes } from "./routes-activity.ts";
 import { isAllowedTransferDestination } from "../engine/address-book.ts";
 
@@ -198,10 +199,18 @@ export function registerTradingRoutes(r: ZodApi, app: App): void {
     requireAdmin(req);
     const w = wallet(req.body.walletId);
     if (app.store.getSettings().killSwitch) throw new HttpError(409, "kill_switch", "Emergency stop is on");
+    // A recipient other than the wallet itself: the owner's choice from the address book. Requests without one are what they were.
+    let to: string | null = null;
+    if (req.body.to !== undefined) {
+      requireOwner(req, "a manual buy paid to another address");
+      if (!driver(w.chain).isValidAddress(req.body.to)) throw new HttpError(400, "bad_address", "Invalid recipient address");
+      to = normalizeAsset(w.chain, req.body.to);
+      assertInAddressBook(app.store, w.chain, to);
+    }
     const e = app.store.insertExecution({
       kind: "manual_buy", mode: app.store.getSettings().tradingMode, status: "pending", chain: w.chain, walletId: w.id, depositId: null, strategyId: null,
-      parentId: null, assetIn: asset(w.chain, req.body.assetIn), assetOut: asset(w.chain, req.body.assetOut), amountIn: req.body.amountIn, toAddress: null,
-      params: { slippageBps: req.body.slippageBps, dex: req.body.dex, maxPriceImpactBps: 1_000 },
+      parentId: null, assetIn: asset(w.chain, req.body.assetIn), assetOut: asset(w.chain, req.body.assetOut), amountIn: req.body.amountIn, toAddress: to,
+      params: { slippageBps: req.body.slippageBps, dex: req.body.dex, maxPriceImpactBps: 1_000, ...(to ? { delivery: req.body.delivery } : {}) },
     })!;
     app.bus.log("info", "trade", `Manual trade queued on ${w.label}`, { executionId: e.id });
     void app.executor.tick();

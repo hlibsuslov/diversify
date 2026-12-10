@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 import { RefreshCwIcon } from "lucide-react";
-import type { Strategy } from "@accrue/shared";
+import { CHAINS, type Strategy } from "@accrue/shared";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -17,8 +17,9 @@ import { useRich, useT } from "@/lib/i18n";
 import type { BatchPreview } from "@/lib/types";
 
 type Leg = BatchPreview["legs"][number];
+type Delivery = NonNullable<BatchPreview["delivery"]>;
 
-function LegRow({ leg, chain }: { leg: Leg; chain: Strategy["chain"] }) {
+function LegRow({ leg, chain, policy }: { leg: Leg; chain: Strategy["chain"]; policy: Delivery["policy"] | undefined }) {
   const t = useT();
   const rich = useRich();
   const q = leg.quote;
@@ -45,16 +46,64 @@ function LegRow({ leg, chain }: { leg: Leg; chain: Strategy["chain"] }) {
             {rich("strategies.preview.expect", { amount: <TokenAmount chain={chain} asset={leg.assetOut} amount={q.expectedOut} className="font-medium" />, dex: dexName(q.dex) })}
             {q.priceImpactBps !== null && t("strategies.preview.impact", { pct: formatPct(q.priceImpactBps / 100) })}
           </p>
+          <p className="text-xs text-muted-foreground">
+            {rich("strategies.preview.minimum", { amount: <TokenAmount chain={chain} asset={leg.assetOut} amount={q.minOut} icon={false} /> })}
+          </p>
           {q.warnings.map((w) => (
             <p key={w} className="text-xs text-warning">
               {w}
             </p>
           ))}
+          {leg.directBlocked && (
+            <p className="text-xs text-warning">{t(policy === "direct_or_forward" ? "strategies.preview.sendOn" : "strategies.preview.waiting", { reason: leg.directBlocked })}</p>
+          )}
         </div>
       ) : (
         <p className="text-sm text-muted-foreground">{t("strategies.preview.noQuote")}</p>
       )}
     </li>
+  );
+}
+
+/** Where the batch's output goes and what the whole operation costs in transactions and fees. */
+function DeliveryBlock({ delivery: d }: { delivery: Delivery }) {
+  const t = useT();
+  const rows: [string, React.ReactNode][] = [
+    [t("strategies.preview.delivery.network"), CHAINS[d.chain].name],
+    [t("strategies.preview.delivery.source"), <span key="a" className="font-mono text-xs">{shortMiddle(d.source, 6, 5)}</span>],
+    [
+      t("strategies.preview.delivery.recipient"),
+      d.recipient ? (
+        <span key="b" className="flex flex-wrap items-baseline justify-end gap-x-1.5">
+          {d.recipientLabel && <span>{d.recipientLabel}</span>}
+          <span className="font-mono text-xs text-muted-foreground">{shortMiddle(d.recipient, 6, 5)}</span>
+        </span>
+      ) : (
+        t("strategies.preview.delivery.stays")
+      ),
+    ],
+    [t("strategies.preview.delivery.swapFee"), formatUsd(d.swapFeeUsd)],
+    ...(d.recipient && d.forwardFeeUsd !== null && d.plan !== "direct" ? ([[t("strategies.preview.delivery.forwardFee"), formatUsd(d.forwardFeeUsd)]] as [string, React.ReactNode][]) : []),
+    [t("strategies.preview.delivery.transactions"), String(d.transactions)],
+  ];
+  return (
+    <section aria-label={t("strategies.preview.delivery.title")} className="flex flex-col gap-2 rounded-lg border p-3">
+      <h3 className="text-sm font-medium text-muted-foreground">{t("strategies.preview.delivery.title")}</h3>
+      <p className="text-sm">{t(`strategies.preview.delivery.plan.${d.plan}`)}</p>
+      <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
+        {rows.map(([k, v]) => (
+          <div key={k} className="contents">
+            <dt className="text-muted-foreground">{k}</dt>
+            <dd className="text-right tabular-nums">{v}</dd>
+          </div>
+        ))}
+      </dl>
+      <p className="text-xs text-muted-foreground">
+        {d.recipient && d.plan !== "none" ? `${t("strategies.preview.delivery.forwardFeeNote")} ` : ""}
+        {t("strategies.preview.delivery.transactionsNote")}
+        {d.setupTransactions ? ` ${t("strategies.preview.delivery.setupNote")}` : ""}
+      </p>
+    </section>
   );
 }
 
@@ -108,13 +157,14 @@ export function StrategyPreview({ strategy }: { strategy: Strategy }) {
               </AlertDescription>
             </Alert>
           )}
+          {data.delivery && <DeliveryBlock delivery={data.delivery} />}
           {data.legs.length === 0 ? (
             <p className="rounded-lg border border-dashed p-4 text-sm text-muted-foreground">{t("strategies.preview.nothing")}</p>
 
           ) : (
             <ul className="flex flex-col gap-2">
               {data.legs.map((leg) => (
-                <LegRow key={leg.assetOut} leg={leg} chain={strategy.chain} />
+                <LegRow key={leg.assetOut} leg={leg} chain={strategy.chain} policy={data.delivery?.policy} />
               ))}
             </ul>
           )}

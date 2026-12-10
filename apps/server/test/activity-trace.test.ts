@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { FastifyInstance } from "fastify";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { NATIVE, type ActivityFeedPage, type ActivityTrace, type Execution, type Strategy, type StrategyFundResult, type Wallet } from "@accrue/shared";
+import { legDelivery, NATIVE, type ActivityFeedPage, type ActivityTrace, type Execution, type Strategy, type StrategyFundResult, type Wallet } from "@accrue/shared";
 import { buildServer } from "../src/api/http.ts";
 import { createApp, type App } from "../src/app.ts";
 import { MOCK_TOKENS } from "../src/chains/mock/driver.ts";
@@ -303,5 +303,36 @@ describe("activity feed", () => {
     expect(waiting.items.map((i) => i.kind)).toEqual(["deposit"]);
     await deposit(w.id, mUSD, usd(20));
     expect((await feed(`?strategyId=${s.id}`)).items.map((i) => i.kind)).toEqual(["batch"]);
+  });
+});
+
+describe("legDelivery before a buy is quoted", () => {
+  const WALLET = "0x00000000000000000000000000000000000000aa";
+  const leg = (over: Partial<Parameters<typeof legDelivery>[0]> = {}): Parameters<typeof legDelivery>[0] => ({
+    kind: "auto_buy", status: "pending", chain: "mock", toAddress: COLD, error: null, delivery: null, outMeasured: null, deliveryPolicy: "direct_or_defer", ...over,
+  });
+  const names = (over: Partial<Parameters<typeof legDelivery>[2]> = {}): Parameters<typeof legDelivery>[2] => ({ destination: "Cold", walletLabel: "Deposits", walletAddress: WALLET, ...over });
+
+  it("shows the plan the engine would choose: direct for another recipient under a direct policy", () => {
+    expect(legDelivery(leg(), null, names())).toMatchObject({ mode: "direct", state: "waiting", address: COLD });
+    expect(legDelivery(leg({ deliveryPolicy: "direct_or_forward" }), null, names())).toMatchObject({ mode: "direct", state: "waiting" });
+    expect(legDelivery(leg({ deliveryPolicy: "forward" }), null, names())).toMatchObject({ mode: "forward", state: "waiting" });
+  });
+
+  it("does not call it direct when the recipient is the wallet itself (any case) or the wallet is a contract vault", () => {
+    expect(legDelivery(leg({ toAddress: WALLET.toUpperCase().replace("0X", "0x") }), null, names())).toMatchObject({ mode: "hold", state: "waiting", address: WALLET });
+    expect(legDelivery(leg(), null, names({ walletIsVault: true }))).toMatchObject({ mode: "forward", state: "waiting", address: COLD });
+  });
+
+  it("shows a buy that was put back in the pot because it can't be paid directly as waiting, with the reason, not as cancelled", () => {
+    const why = "Deferred: direct delivery to 0x1111…1111 isn't available on this route (uniswap-v3 can't prove the recipient receives the full amount) and this strategy doesn't allow buying first and sending on; returned to the pot";
+    expect(legDelivery(leg({ delivery: null, status: "skipped", error: why }), null, names())).toMatchObject({ mode: "direct", state: "waiting", reason: why });
+    // anything else that stopped a buy is still a cancelled delivery
+    expect(legDelivery(leg({ status: "skipped", error: "Not bought: the recipient is no longer in the address book" }), null, names())).toMatchObject({ mode: "direct", state: "cancelled" });
+  });
+
+  it("trusts the mode that was stored with the buy once there is one", () => {
+    expect(legDelivery(leg({ delivery: "direct", status: "confirmed", outMeasured: true }), null, names({ walletIsVault: true }))).toMatchObject({ mode: "direct", state: "delivered" });
+    expect(legDelivery(leg({ delivery: "none", status: "confirmed" }), null, names())).toMatchObject({ mode: "hold", state: "kept" });
   });
 });

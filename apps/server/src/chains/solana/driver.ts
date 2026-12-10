@@ -31,13 +31,20 @@ import {
   type TransactionMessageBytesBase64,
 } from "@solana/kit";
 import { z } from "zod";
-import type {
-  ChainDriver, DetectedDeposit, FeeLevel, FeeOptions, PreparedTx, RiskFlag, ScanResult, SecretKey, SignedTx, SimulationResult,
-  SwapQuote, SwapQuoteRequest, TokenMeta, TxStatus,
+import {
+  DirectUnsupportedError,
+  type ChainDriver, type DetectedDeposit, type FeeLevel, type FeeOptions, type PreparedTx, type RiskFlag, type ScanResult, type SecretKey, type SignedTx,
+  type SimulationResult, type SwapQuote, type SwapQuoteRequest, type TokenMeta, type TxStatus,
 } from "../types.ts";
 import { WSOL_MINT, extractDeposits, receivedAmount, type ParsedTransaction } from "./balances.ts";
 import { decodeCursor, encodeCursor } from "./cursor.ts";
-import { assertSafeSwap } from "./swap-guard.ts";
+import {
+  assertDeliverableMint, classifyRecipientAccount, inspectSignedTransaction, measureRecipientDelivery, proveDirectDelivery, recipientAccountSize, staticAccountKeys,
+  type AccountSnapshot, type RpcAccountValue,
+} from "./direct.ts";
+import {
+  SwapGuardError, assertSafeRecipientAccountTx, assertSafeSwap, assertSafeSwapTransaction, messageFeeLamports, type DirectSwapIntent,
+} from "./swap-guard.ts";
 import { JupiterClient, JupiterError, type JupiterPriorityLevel, type JupiterToken } from "./jupiter.ts";
 import { addressFromSolanaSecret, generateSolanaKey, isValidSolanaAddress, parseSolanaSecret } from "./keys.ts";
 
@@ -79,6 +86,8 @@ const ESTIMATE_WALLET = "11111111111111111111111111111111";
  */
 const TRANSFER_CU_PRICE: Record<Exclude<FeeLevel, "economy">, bigint> = { standard: 10_000n, fast: 100_000n };
 const TRANSFER_CU_LIMIT = { native: 2_000, token: 80_000 };
+/** The recipient's token account is created by a transaction priced like a token transfer: at most this priority fee, whichever level signs it. */
+const RECIPIENT_ACCOUNT_MAX_PRIORITY_LAMPORTS = Number((TRANSFER_CU_PRICE.fast * BigInt(TRANSFER_CU_LIMIT.token)) / 1_000_000n);
 const SIGNATURE_PAGE = 1000;
 const TX_FETCH_CONCURRENCY = 6;
 /** A blockhash is only declared dead this many blocks after its last valid height, to ride out lagging RPC nodes. */
@@ -103,14 +112,37 @@ export interface SolanaDriverOptions {
   priorityFeeMaxLamports?: number;
 }
 
+/**
+ * What a direct-delivery swap was approved to do, persisted with the transaction (amounts as decimal strings). simulate()
+ * and sign() check the transaction against it again, so what is signed is what was approved even after a restart.
+ */
+const DirectPayload = z.object({
+  recipient: z.string(),
+  destinationAta: z.string(),
+  inputMint: z.string(),
+  inputTokenProgram: z.string(),
+  outputMint: z.string(),
+  outputTokenProgram: z.string(),
+  amountIn: z.string().regex(/^\d+$/),
+  minOut: z.string().regex(/^\d+$/),
+  maxPriorityLamports: z.number().int().nonnegative(),
+});
+type DirectPayload = z.infer<typeof DirectPayload>;
+/** The transaction that creates the recipient's token account (built here, never by the aggregator). */
+const PrepPayload = z.object({ recipient: z.string(), mint: z.string(), tokenProgram: z.string(), ata: z.string() });
+
 /** Payload of every PreparedTx this driver builds: an unsigned wire transaction. */
 const TxPayload = z.object({
   txBase64: z.string().min(1),
   lastValidBlockHeight: z.coerce.number().int().nonnegative(),
   /** Swaps only: the asset the wallet should receive, so simulate() can report the amount. */
   outAsset: z.string().optional(),
-  /** Transfers only: the same transaction with a priority fee, which sign() picks by fee level. */
+  /** Transfers and recipient-account creation: the same transaction with a priority fee, which sign() picks by fee level. */
   variants: z.object({ standard: z.string().min(1), fast: z.string().min(1) }).optional(),
+  /** Direct-delivery swaps only. */
+  direct: DirectPayload.optional(),
+  /** Recipient-account creation only. */
+  prep: PrepPayload.optional(),
 });
 type TxPayload = z.infer<typeof TxPayload>;
 
@@ -397,18 +429,23 @@ export class SolanaDriver implements ChainDriver {
     return `${symbol(assetIn)} → ${symbol(assetOut)} via ${[...new Set(labels)].join(", ")}`;
   }
 
-  /** `assetOut: "native"` works as is: the quote routes to wSOL and /swap unwraps it into the wallet (wrapAndUnwrapSol). */
+  /**
+   * `assetOut: "native"` works as is: the quote routes to wSOL and /swap unwraps it into the wallet (wrapAndUnwrapSol).
+   * A recipient other than the wallet asks for direct delivery (see buildDirectSwap); native SOL and wSOL are not supported there.
+   */
   async buildSwap(quote: SwapQuote, wallet: string, recipient: string, opts?: FeeOptions): Promise<PreparedTx[]> {
+    const direct = recipient !== wallet;
+    if (direct && this.chain !== "solana") throw new DirectUnsupportedError("route unavailable: Jupiter supports mainnet only, not Solana devnet");
     this.assertJupiterAvailable();
     assertAddress(wallet, "wallet");
-    // The tokens land in the wallet; forwarding to another address is a separate transfer.
-    if (recipient !== wallet) throw new Error("Jupiter swaps deliver to the swapping wallet; forward to the recipient with a separate transfer");
+    if (direct) assertAddress(recipient, "recipient");
     if (Date.now() - quote.quotedAt > QUOTE_MAX_AGE_MS) throw new Error("Quote is older than 30 seconds; request a new one");
 
     const quoted = quote.payload as { inputMint?: unknown; outputMint?: unknown; inAmount?: unknown } | null;
     if (quoted?.inputMint !== toMint(quote.assetIn) || quoted?.outputMint !== toMint(quote.assetOut) || quoted?.inAmount !== quote.amountIn.toString()) {
       throw new Error("Quote payload does not match the quote it belongs to");
     }
+    if (direct) return this.buildDirectSwap(quote, wallet, recipient, opts);
 
     const priority = this.swapPriority(opts?.feeLevel ?? "standard");
     const swap = await this.jupiter.swap({ quoteResponse: quote.payload, userPublicKey: wallet, priority });
@@ -423,7 +460,93 @@ export class SolanaDriver implements ChainDriver {
     });
 
     const payload: TxPayload = { txBase64: swap.swapTransaction, lastValidBlockHeight: swap.lastValidBlockHeight, outAsset: quote.assetOut };
-    return [{ label: "swap", payload }];
+    return [{ label: "swap", payload, recipient: wallet }];
+  }
+
+  /**
+   * Direct delivery: the swap pays the recipient's associated token account, so no second transaction forwards the output.
+   * - The mint's real token program is the owner of the mint account, read from our RPC; Token-2022 mints may carry only
+   *   known-harmless extensions (assertDeliverableMint).
+   * - The recipient's canonical account is read the same way. Valid and initialized: ask Jupiter to pay it
+   *   (destinationTokenAccount, which Jupiter assumes is initialized). Missing: return only a transaction of ours that creates
+   *   it (idempotent, so a restart or a concurrent creation is harmless); it is flagged requoteAfter, because once it lands
+   *   the engine has to look at the account again and quote again before any swap is built.
+   * - Anything that exists but is not exactly that account, native SOL / wSOL and every form that cannot be proven throw
+   *   DirectUnsupportedError, so the engine applies the owner's fallback policy instead of paying an unverified destination.
+   */
+  private async buildDirectSwap(quote: SwapQuote, wallet: string, recipient: string, opts?: FeeOptions): Promise<PreparedTx[]> {
+    if (quote.assetOut === NATIVE || quote.assetOut === WSOL_MINT) {
+      throw new DirectUnsupportedError("native SOL delivery unverified: Jupiter's nativeDestinationAccount needs instructionVersion V2, which the v1 API reference does not document");
+    }
+    const quoted = quote.payload as { swapMode?: unknown; otherAmountThreshold?: unknown };
+    if (quoted.swapMode !== "ExactIn") throw new DirectUnsupportedError("only exact-input quotes can be delivered directly");
+    if (quoted.otherAmountThreshold !== quote.minOut.toString()) throw new Error("Quote payload does not match the quote it belongs to");
+
+    const outputMint = quote.assetOut;
+    const inputMint = toMint(quote.assetIn);
+    assertAddress(outputMint, "assetOut");
+    const out = await this.fetchMint(outputMint);
+    if (!out) throw new DirectUnsupportedError("the output is not an SPL token mint");
+    assertDeliverableMint(out);
+    const outputTokenProgram = out.programId;
+    const inputTokenProgram = inputMint === WSOL_MINT ? TOKEN_PROGRAM_ADDRESS : (await this.fetchMint(inputMint))?.programId;
+    if (!inputTokenProgram) throw new DirectUnsupportedError("the input is not an SPL token mint");
+
+    const [destinationAta] = await findAssociatedTokenPda({ owner: address(recipient), mint: address(outputMint), tokenProgram: outputTokenProgram });
+    const state = classifyRecipientAccount(await this.readAccount(destinationAta), { tokenProgram: outputTokenProgram, mint: outputMint, owner: recipient });
+    if (state === "missing") return [await this.buildRecipientAccountTx(wallet, recipient, outputMint, outputTokenProgram, destinationAta)];
+
+    const priority = this.swapPriority(opts?.feeLevel ?? "standard");
+    const swap = await this.jupiter.swap({ quoteResponse: quote.payload, userPublicKey: wallet, priority, destinationTokenAccount: destinationAta });
+    if (swap.simulationError) throw new Error(`Jupiter simulated the swap and it fails: ${describeError(swap.simulationError)}`);
+
+    const decoded = decodeWireTransaction(swap.swapTransaction);
+    const signers = Object.keys(decoded.signatures);
+    if (signers.length !== 1 || signers[0] !== wallet) throw new Error("Jupiter returned a transaction that needs signers other than the wallet; refusing it");
+    const direct: DirectPayload = {
+      recipient,
+      destinationAta,
+      inputMint,
+      inputTokenProgram,
+      outputMint,
+      outputTokenProgram,
+      amountIn: quote.amountIn.toString(),
+      minOut: quote.minOut.toString(),
+      maxPriorityLamports: priority.maxLamports,
+    };
+    await assertSafeSwapTransaction(decoded, { wallet, maxPriorityLamports: priority.maxLamports, direct: directIntent(direct) }).catch((err: unknown) => {
+      // A form we cannot verify follows the owner's policy; a transaction that contradicts what was asked for is refused outright.
+      if (err instanceof SwapGuardError && err.kind === "unsupported") throw new DirectUnsupportedError(err.message);
+      throw new Error(`Jupiter returned a transaction that fails the safety check: ${err instanceof Error ? err.message : String(err)}`);
+    });
+
+    const payload: TxPayload = { txBase64: swap.swapTransaction, lastValidBlockHeight: swap.lastValidBlockHeight, outAsset: quote.assetOut, direct };
+    return [{ label: "swap", payload, recipient }];
+  }
+
+  /** The account at `address`, read through our own RPC at the engine's commitment level; null when nothing is there. */
+  private async readAccount(addr: string): Promise<RpcAccountValue | null> {
+    const { value } = await send(this.rpc.getAccountInfo(address(addr), { encoding: "jsonParsed", commitment: this.commitment }));
+    return value;
+  }
+
+  /**
+   * Creates the recipient's associated token account for the output mint, paid by the wallet. Idempotent: if the account
+   * already exists when this lands (a retry, or someone created it first) the instruction is a no-op and only the fee is spent.
+   * The rent is the minimum balance the RPC reports for the account's size; it stays in the recipient's account.
+   */
+  private async buildRecipientAccountTx(wallet: string, recipient: string, mint: string, tokenProgram: Address, ata: string): Promise<PreparedTx> {
+    const [rent, { value: blockhash }] = await Promise.all([
+      send(this.rpc.getMinimumBalanceForRentExemption(BigInt(recipientAccountSize(tokenProgram)), { commitment: this.commitment })),
+      send(this.rpc.getLatestBlockhash({ commitment: "confirmed" })),
+    ]);
+    const create = getCreateAssociatedTokenIdempotentInstruction({ payer: createNoopSigner(address(wallet)), ata: address(ata), owner: address(recipient), mint: address(mint), tokenProgram });
+    const payload: TxPayload = {
+      ...compileWithFeeVariants(buildMessage(wallet, blockhash, [create]), TRANSFER_CU_LIMIT.token),
+      lastValidBlockHeight: Number(blockhash.lastValidBlockHeight),
+      prep: { recipient, mint, tokenProgram, ata },
+    };
+    return { label: "create-recipient-account", payload, requoteAfter: true, costs: { rentNative: rent.toString() } };
   }
 
   private swapPriority(level: FeeLevel): { level: JupiterPriorityLevel; maxLamports: number } {
@@ -512,22 +635,9 @@ export class SolanaDriver implements ChainDriver {
     }
 
     const { value: blockhash } = await send(this.rpc.getLatestBlockhash({ commitment: "confirmed" }));
-    const message = pipe(
-      createTransactionMessage({ version: 0 }),
-      (m) => setTransactionMessageFeePayer(address(wallet), m),
-      (m) => setTransactionMessageLifetimeUsingBlockhash(blockhash, m),
-      (m) => appendTransactionMessageInstructions(instructions, m),
-    );
-    // The fee level only arrives at sign(), so every level is compiled now (same blockhash) and sign() picks one.
-    const limit = asset === NATIVE ? TRANSFER_CU_LIMIT.native : TRANSFER_CU_LIMIT.token;
-    const compile = (price?: bigint) =>
-      getBase64EncodedWireTransaction(
-        compileTransaction(price === undefined ? message : setTransactionMessageComputeUnitPrice(price, setTransactionMessageComputeUnitLimit(limit, message))),
-      );
     const payload: TxPayload = {
-      txBase64: compile(),
+      ...compileWithFeeVariants(buildMessage(wallet, blockhash, instructions), asset === NATIVE ? TRANSFER_CU_LIMIT.native : TRANSFER_CU_LIMIT.token),
       lastValidBlockHeight: Number(blockhash.lastValidBlockHeight),
-      variants: { standard: compile(TRANSFER_CU_PRICE.standard), fast: compile(TRANSFER_CU_PRICE.fast) },
     };
     return [{ label: "transfer", payload }];
   }
@@ -536,6 +646,7 @@ export class SolanaDriver implements ChainDriver {
 
   async simulate(tx: PreparedTx, wallet: string): Promise<SimulationResult> {
     const payload = readPayload(tx);
+    if (payload.direct) return this.simulateDirect(payload.txBase64, payload.direct, wallet);
     const { value } = await send(
       this.rpc.simulateTransaction(payload.txBase64 as Base64EncodedWireTransaction, {
         encoding: "base64",
@@ -557,10 +668,81 @@ export class SolanaDriver implements ChainDriver {
 
     let amountOut: bigint | null = null;
     if (payload.outAsset && value.err === null && value.preBalances && value.postBalances) {
-      // The fee payer is the first account and is always the wallet in the transactions this driver builds.
-      amountOut = receivedAmount({ ...value, preBalances: value.preBalances, postBalances: value.postBalances }, wallet, payload.outAsset, 0, fee ?? 0n);
+      // The wallet is found by its index in the message; it pays the fee when it is the first account (always, in what this driver builds).
+      const walletIndex = staticAccountKeys(decodeWireTransaction(payload.txBase64).messageBytes).indexOf(wallet);
+      amountOut = receivedAmount(
+        { ...value, preBalances: value.preBalances, postBalances: value.postBalances },
+        wallet,
+        payload.outAsset,
+        walletIndex >= 0 ? walletIndex : null,
+        walletIndex === 0 ? (fee ?? 0n) : 0n,
+      );
     }
     return { ok: value.err === null, error: value.err === null ? null : describeError(value.err), fee, amountOut, logs: value.logs ?? undefined };
+  }
+
+  /**
+   * Proof for a direct-delivery swap, from the simulation of the exact bytes that will be signed: the transaction is checked
+   * against the approved intent again, the accounts that matter are read before and after (the wallet's input account,
+   * the wallet, the recipient's account, and the wallet's own account for the output mint that Jupiter routes through),
+   * and the result must show the recipient gaining at least minOut of the right mint
+   * while the wallet gives at most the approved input and nothing else of its own moves beyond the fee.
+   * A refusal is `ok: false`. When the RPC cannot supply what the proof needs the call throws: nothing is signed and the
+   * engine tries again.
+   */
+  private async simulateDirect(txBase64: string, payload: DirectPayload, wallet: string): Promise<SimulationResult> {
+    const intent = directIntent(payload);
+    const unsigned = decodeWireTransaction(txBase64);
+    const refused = (error: string): SimulationResult => ({ ok: false, error, fee: null, amountOut: null });
+    try {
+      await assertSafeSwapTransaction(unsigned, { wallet, maxPriorityLamports: payload.maxPriorityLamports, direct: intent });
+    } catch (err) {
+      return refused(`Safety check failed: ${err instanceof Error ? err.message : String(err)}`);
+    }
+
+    const [inputAta] = await findAssociatedTokenPda({ owner: address(wallet), mint: address(intent.inputMint), tokenProgram: address(intent.inputTokenProgram) });
+    const [ownOutputAta] = await findAssociatedTokenPda({ owner: address(wallet), mint: address(intent.outputMint), tokenProgram: address(intent.outputTokenProgram) });
+    const tracked = [inputAta, address(wallet), address(intent.destinationAta), ownOutputAta];
+    const before = await send(this.rpc.getMultipleAccounts(tracked, { encoding: "base64", commitment: "confirmed" }));
+    const { value } = await send(
+      this.rpc.simulateTransaction(txBase64 as Base64EncodedWireTransaction, {
+        encoding: "base64",
+        sigVerify: false,
+        replaceRecentBlockhash: true,
+        commitment: "confirmed",
+        accounts: { addresses: tracked, encoding: "base64" },
+      }),
+    );
+
+    let fee: bigint | null = null;
+    try {
+      const messageBytes = Buffer.from(unsigned.messageBytes).toString("base64");
+      fee = (await send(this.rpc.getFeeForMessage(messageBytes as TransactionMessageBytesBase64, { commitment: "confirmed" }))).value;
+    } catch {
+      // The blockhash may already be too old for a fee quote; the simulation's own fee is the fallback.
+    }
+    fee ??= value.fee;
+    const logs = value.logs ?? undefined;
+    if (value.err !== null) return { ok: false, error: describeError(value.err), fee, amountOut: null, logs };
+
+    if (!value.accounts || value.accounts.length !== tracked.length) throw new Error("The RPC did not return the simulated accounts; delivery cannot be proven");
+    if (!value.preBalances || !value.postBalances || !value.preTokenBalances || !value.postTokenBalances) {
+      throw new Error("The RPC did not return balances for the simulation; delivery cannot be proven");
+    }
+    const recipientBefore = value.preTokenBalances
+      .filter((b) => b.owner === intent.recipient && b.mint === intent.outputMint)
+      .reduce<bigint | null>((best, b) => (best === null || BigInt(b.uiTokenAmount.amount) > best ? BigInt(b.uiTokenAmount.amount) : best), null);
+
+    const proof = proveDirectDelivery({
+      wallet,
+      intent,
+      fee: messageFeeLamports(unsigned),
+      before: before.value.map(snapshotOf),
+      after: value.accounts.map(snapshotOf),
+      balances: { preBalances: value.preBalances, postBalances: value.postBalances, preTokenBalances: value.preTokenBalances, postTokenBalances: value.postTokenBalances },
+      recipientBefore,
+    });
+    return { ok: proof.ok, error: proof.ok ? null : proof.error, fee, amountOut: proof.amountOut, logs };
   }
 
   /**
@@ -576,6 +758,13 @@ export class SolanaDriver implements ChainDriver {
     const required = Object.keys(unsigned.signatures);
     if (required[0] !== signer.address) throw new Error("This transaction was built for a different wallet than the key being used to sign it");
     if (required.length !== 1) throw new Error("Transaction needs signatures from other accounts; refusing to sign it");
+    // The bytes checked here are the bytes signed below: the same decoded message, not a second decode of the string.
+    if (payload.direct) {
+      await assertSafeSwapTransaction(unsigned, { wallet: signer.address, maxPriorityLamports: payload.direct.maxPriorityLamports, direct: directIntent(payload.direct) }).catch(refuseToSign);
+    }
+    if (payload.prep) {
+      await assertSafeRecipientAccountTx(unsigned, { wallet: signer.address, ...payload.prep, maxPriorityLamports: RECIPIENT_ACCOUNT_MAX_PRIORITY_LAMPORTS }).catch(refuseToSign);
+    }
 
     const signed = await signTransaction([signer.keyPair], unsigned);
     return {
@@ -624,9 +813,18 @@ export class SolanaDriver implements ChainDriver {
     let amountOut: bigint | null = null;
     if (watch) {
       const keys = tx.transaction.message.accountKeys;
-      const ownerIndex = keys.findIndex((k) => k.pubkey === watch.owner);
-      const paidFee = keys[0]?.pubkey === watch.owner ? tx.meta.fee : 0n;
-      amountOut = receivedAmount(tx.meta, watch.owner, watch.asset, ownerIndex >= 0 ? ownerIndex : null, paidFee);
+      const shape = inspectSignedTransaction(signed.raw);
+      if (shape?.kind === "prep") {
+        // Creating a token account delivers nothing; the swap that follows is measured on its own.
+      } else if (shape?.kind === "swap" && keys[0]?.pubkey !== watch.owner && watch.asset !== NATIVE) {
+        // A swap that paid somebody else (direct delivery): that owner's token account, found by index in this transaction's own
+        // balances, or null when the amount cannot be separated from anything else. The fee belongs to the payer, never to the recipient.
+        amountOut = measureRecipientDelivery(tx.meta, keys, shape, watch);
+      } else {
+        const ownerIndex = keys.findIndex((k) => k.pubkey === watch.owner);
+        const paidFee = keys[0]?.pubkey === watch.owner ? tx.meta.fee : 0n;
+        amountOut = receivedAmount(tx.meta, watch.owner, watch.asset, ownerIndex >= 0 ? ownerIndex : null, paidFee);
+      }
     }
     return { state: "confirmed", fee: tx.meta.fee, height: status.slot, amountOut };
   }
@@ -734,6 +932,38 @@ function max(a: bigint, b: bigint): bigint {
   return a > b ? a : b;
 }
 
+function buildMessage(feePayer: string, blockhash: Parameters<typeof setTransactionMessageLifetimeUsingBlockhash>[0], instructions: readonly Instruction[]) {
+  return pipe(
+    createTransactionMessage({ version: 0 }),
+    (m) => setTransactionMessageFeePayer(address(feePayer), m),
+    (m) => setTransactionMessageLifetimeUsingBlockhash(blockhash, m),
+    (m) => appendTransactionMessageInstructions(instructions, m),
+  );
+}
+type CompilableMessage = ReturnType<typeof buildMessage>;
+
+/** The fee level only arrives at sign(), so every level is compiled up front (same blockhash) and sign() picks one. */
+function compileWithFeeVariants(message: CompilableMessage, computeUnitLimit: number): Pick<TxPayload, "txBase64" | "variants"> {
+  const compile = (price?: bigint) =>
+    getBase64EncodedWireTransaction(
+      compileTransaction(price === undefined ? message : setTransactionMessageComputeUnitPrice(price, setTransactionMessageComputeUnitLimit(computeUnitLimit, message))),
+    );
+  return { txBase64: compile(), variants: { standard: compile(TRANSFER_CU_PRICE.standard), fast: compile(TRANSFER_CU_PRICE.fast) } };
+}
+
+function directIntent(direct: DirectPayload): DirectSwapIntent {
+  return {
+    recipient: direct.recipient,
+    inputMint: direct.inputMint,
+    inputTokenProgram: direct.inputTokenProgram,
+    outputMint: direct.outputMint,
+    outputTokenProgram: direct.outputTokenProgram,
+    amountIn: BigInt(direct.amountIn),
+    minOut: BigInt(direct.minOut),
+    destinationAta: direct.destinationAta,
+  };
+}
+
 function assertAddress(value: string, label: string): void {
   if (!isValidSolanaAddress(value)) throw new Error(`Invalid Solana address for ${label}`);
 }
@@ -749,6 +979,20 @@ function shortMint(mint: string): string {
 function parseAmount(value: string, field: string): bigint {
   if (!/^\d+$/.test(value)) throw new Error(`Jupiter returned an invalid ${field}`);
   return BigInt(value);
+}
+
+function refuseToSign(err: unknown): never {
+  throw new Error(`Refusing to sign: ${err instanceof Error ? err.message : String(err)}`);
+}
+
+interface RpcAccountBase64 {
+  lamports: bigint | number;
+  owner: string;
+  data: readonly [string, string];
+}
+
+function snapshotOf(account: RpcAccountBase64 | null): AccountSnapshot | null {
+  return account ? { lamports: BigInt(account.lamports), owner: account.owner, data: Uint8Array.from(getBase64Encoder().encode(account.data[0])) } : null;
 }
 
 function readPayload(tx: PreparedTx): TxPayload {

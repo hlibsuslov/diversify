@@ -236,7 +236,7 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
             </TabsContent>
             <TabsContent value="deposit" className="mt-0">
               {depositWallet ? (
-                <DepositAddress wallet={depositWallet} gasTopUp={gasTopUp} tokens={savedDraft ? basketTokensOf(savedDraft, baskets).length : 0} forwarding={savedDraft?.destMode === "forward"} sharedWith={sharedWith} />
+                <DepositAddress wallet={depositWallet} gasTopUp={gasTopUp} tokens={savedDraft ? basketTokensOf(savedDraft, baskets).length : 0} forwarding={savedDraft?.destMode === "forward" && savedDraft.delivery !== "direct_or_defer"} sharedWith={sharedWith} />
               ) : (
                 <p className="rounded-2xl border border-dashed p-5 text-sm text-muted-foreground">{t("strategies.deposit.missing")}</p>
               )}
