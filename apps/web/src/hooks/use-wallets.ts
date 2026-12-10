@@ -1,0 +1,96 @@
+import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import type { Balance, Execution, GasStatus, Wallet, WalletCreate } from "@accrue/shared";
+import type { RevealedKey } from "@/lib/types";
+import { api } from "@/lib/api";
+import { qk } from "@/lib/query-keys";
+
+export function useWallets() {
+  return useQuery({ queryKey: qk.wallets, queryFn: () => api.get<Wallet[]>("/wallets") });
+}
+
+export function useWalletBalances(walletId: string | undefined) {
+  return useQuery({
+    queryKey: qk.balances(walletId ?? ""),
+    queryFn: () => api.get<Balance[]>(`/wallets/${walletId}/balances`),
+    enabled: Boolean(walletId),
+    staleTime: 30_000,
+  });
+}
+
+export function useCreateWallet() {
+  const qc = useQueryClient();
+  return useMutation({
+    meta: { silent: true },
+    mutationFn: (input: WalletCreate) => api.post<Wallet>("/wallets", input),
+    onSuccess: () => qc.invalidateQueries({ queryKey: qk.wallets }),
+  });
+}
+
+export function useUpdateWallet() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, ...patch }: { id: string; label?: string; enabled?: boolean }) => api.patch<Wallet>(`/wallets/${id}`, patch),
+    onSuccess: () => qc.invalidateQueries({ queryKey: qk.wallets }),
+  });
+}
+
+export function useDeleteWallet() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => api.delete<void>(`/wallets/${id}`),
+    onSuccess: () => Promise.all([qc.invalidateQueries({ queryKey: qk.wallets }), qc.invalidateQueries({ queryKey: qk.strategies })]),
+  });
+}
+
+export function useWithdraw() {
+  const qc = useQueryClient();
+  return useMutation({
+    meta: { silent: true },
+    mutationFn: (v: { walletId: string; asset: string; amount: string; to: string }) =>
+      api.post<Execution>("/withdraw", { ...v, confirm: true }),
+    onSuccess: (_d, v) =>
+      Promise.all([qc.invalidateQueries({ queryKey: qk.balances(v.walletId) }), qc.invalidateQueries({ queryKey: qk.executionsAll })]),
+  });
+}
+
+export function useWalletGas(walletId: string | undefined, enabled = true) {
+  return useQuery({
+    queryKey: qk.gas(walletId ?? ""),
+    queryFn: () => api.get<GasStatus>(`/wallets/${walletId}/gas`),
+    enabled: Boolean(walletId) && enabled,
+    staleTime: 60_000,
+    retry: false,
+  });
+}
+
+/** Sensitive: the server asks for the master password again. The result is never cached. */
+export function useRevealWalletKey() {
+  return useMutation({
+    meta: { silent: true },
+    gcTime: 0,
+    mutationFn: ({ id, password }: { id: string; password: string }) => api.post<RevealedKey>(`/wallets/${id}/reveal`, { password }),
+  });
+}
+
+/** Wallets that hold a key and are nearly out of native coin for fees. */
+/** Gas of every wallet that can trade: native balance, reserve, per-swap fee and how many swaps it pays for. */
+export function useWalletsGas(): { wallet: Wallet; gas: GasStatus }[] {
+  const wallets = useWallets();
+  const keyed = (wallets.data ?? []).filter((w) => w.hasKey && w.enabled);
+  const results = useQueries({
+    queries: keyed.map((w) => ({
+      queryKey: qk.gas(w.id),
+      queryFn: () => api.get<GasStatus>(`/wallets/${w.id}/gas`),
+      staleTime: 60_000,
+      retry: false,
+    })),
+  });
+  return keyed.flatMap((wallet, i) => {
+    const gas = results[i]?.data;
+    return gas ? [{ wallet, gas }] : [];
+  });
+}
+
+export function useLowGasWallets(): { wallet: Wallet; gas: GasStatus }[] {
+  return useWalletsGas().filter(({ gas }) => gas.low);
+}

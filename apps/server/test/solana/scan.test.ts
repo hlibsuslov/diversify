@@ -1,0 +1,222 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { decodeCursor, encodeCursor } from "../../src/chains/solana/cursor.ts";
+import { addr, driver, JUP, mockNetwork, parsedTx, rpcContext, sig, sigInfo, TOKEN_PROGRAM, USDC } from "./helpers.ts";
+
+afterEach(() => vi.unstubAllGlobals());
+
+const WALLET = addr(1);
+const SENDER = addr(2);
+const WALLET_ATA = addr(4); // USDC account of the wallet
+const SENDER_ATA = addr(3);
+const sol = (n: number) => n * 1_000_000_000;
+
+interface Ledger {
+  /** Newest first, like the RPC. */
+  sigs: Record<string, ReturnType<typeof sigInfo>[]>;
+  txs: Record<string, ReturnType<typeof parsedTx> | null>;
+  tokenAccounts: Record<string, string[]>;
+}
+
+/** A fake RPC node that applies before/until/limit the way getSignaturesForAddress does. */
+function fakeNode(ledger: Ledger) {
+  return mockNetwork({
+    rpc: {
+      getTokenAccountsByOwner: ([owner, filter]) => {
+        const programId = (filter as { programId: string }).programId;
+        const accounts = programId === TOKEN_PROGRAM ? (ledger.tokenAccounts[owner as string] ?? []) : [];
+        return rpcContext(accounts.map((pubkey) => ({ pubkey, account: { data: ["", "base64"], executable: false, lamports: 2039280, owner: programId, rentEpoch: 0, space: 165 } })));
+      },
+      getSignaturesForAddress: ([address, config]) => {
+        const { before, until, limit } = config as { before?: string; until?: string; limit?: number };
+        let list = ledger.sigs[address as string] ?? [];
+        if (before) list = list.slice(list.findIndex((s) => s.signature === before) + 1);
+        if (until) {
+          const stop = list.findIndex((s) => s.signature === until);
+          if (stop >= 0) list = list.slice(0, stop);
+        }
+        return list.slice(0, limit ?? 1000);
+      },
+      getTransaction: ([signature]) => ledger.txs[signature as string] ?? null,
+    },
+  });
+}
+
+const nativeDeposit = (slot: number, amount = 2) =>
+  parsedTx({ slot, signers: [SENDER], others: [WALLET], pre: [sol(9), sol(1)], post: [sol(9) - sol(amount) - 5000, sol(1) + sol(amount)] });
+/** USDC lands in an existing token account: the wallet address is not part of the transaction. */
+const tokenDeposit = (slot: number, amount = 250) =>
+  parsedTx({
+    slot,
+    signers: [SENDER],
+    others: [SENDER_ATA, WALLET_ATA, TOKEN_PROGRAM],
+    pre: [sol(1), 2039280, 2039280, 1],
+    post: [sol(1) - 5000, 2039280, 2039280, 1],
+    preTokens: [
+      { accountIndex: 1, mint: USDC, owner: SENDER, amount: 1000 },
+      { accountIndex: 2, mint: USDC, owner: WALLET, amount: 100 },
+    ],
+    postTokens: [
+      { accountIndex: 1, mint: USDC, owner: SENDER, amount: 1000 - amount },
+      { accountIndex: 2, mint: USDC, owner: WALLET, amount: 100 + amount },
+    ],
+  });
+/** The wallet's own swap: signed by it, and it delivers tokens to its USDC account. */
+const ownSwap = (slot: number) =>
+  parsedTx({
+    slot,
+    signers: [WALLET],
+    others: [WALLET_ATA],
+    pre: [sol(2), 2039280],
+    post: [sol(2) - 10_000, 2039280],
+    preTokens: [{ accountIndex: 1, mint: USDC, owner: WALLET, amount: 100 }],
+    postTokens: [{ accountIndex: 1, mint: USDC, owner: WALLET, amount: 9_000_100 }],
+  });
+
+describe("scanDeposits", () => {
+  it("starts from toHeight on a null cursor: no deposits, newest signatures at or below toHeight recorded", async () => {
+    const ledger: Ledger = {
+      sigs: {
+        [WALLET]: [sigInfo(sig(13), 105), sigInfo(sig(12), 95), sigInfo(sig(11), 90)],
+        [WALLET_ATA]: [sigInfo(sig(21), 80)],
+      },
+      txs: {},
+      tokenAccounts: { [WALLET]: [WALLET_ATA] },
+    };
+    const net = fakeNode(ledger);
+
+    const result = await driver().scanDeposits(WALLET, null, 100n);
+
+    expect(result.deposits).toEqual([]);
+    expect(decodeCursor(result.cursor)).toEqual({ height: 100n, sigs: { [WALLET]: sig(12), [WALLET_ATA]: sig(21) } });
+    expect(net.calls("getTransaction")).toHaveLength(0);
+    expect(net.calls("getTokenAccountsByOwner").map((c) => (c.params[1] as { programId: string }).programId).sort()).toEqual(
+      [TOKEN_PROGRAM, "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb"].sort(),
+    );
+  });
+
+  it("finds native and token-account deposits, skips the wallet's own swap, failures and anything above toHeight", async () => {
+    const ledger: Ledger = {
+      sigs: {
+        [WALLET]: [sigInfo(sig(40), 140), sigInfo(sig(32), 120), sigInfo(sig(31), 110), sigInfo(sig(12), 95)],
+        [WALLET_ATA]: [sigInfo(sig(32), 120), sigInfo(sig(33), 115), sigInfo(sig(34), 112, { InstructionError: [0, "Custom"] }), sigInfo(sig(21), 80)],
+      },
+      txs: {
+        [sig(40)]: nativeDeposit(140),
+        [sig(32)]: ownSwap(120),
+        [sig(31)]: nativeDeposit(110),
+        [sig(33)]: tokenDeposit(115),
+      },
+      tokenAccounts: { [WALLET]: [WALLET_ATA] },
+    };
+    const net = fakeNode(ledger);
+    const previous = encodeCursor({ height: 100n, sigs: { [WALLET]: sig(12), [WALLET_ATA]: sig(21) } });
+
+    const result = await driver().scanDeposits(WALLET, previous, 130n);
+
+    expect(result.deposits.map((d) => [d.txHash, d.logIndex, d.asset, d.amount, d.from, d.height])).toEqual([
+      [sig(31), -1, "native", BigInt(sol(2)), SENDER, 110n],
+      [sig(33), 2, USDC, 250n, SENDER, 115n],
+    ]);
+    // The tx hit by both addresses is fetched once, the failed one never, the one above toHeight not yet.
+    expect(net.calls("getTransaction").map((c) => c.params[0]).sort()).toEqual([sig(31), sig(32), sig(33)].sort());
+    expect(net.calls("getTransaction")[0]!.params[1]).toMatchObject({ encoding: "jsonParsed", maxSupportedTransactionVersion: 1 });
+    // Listing resumed after the stored signatures.
+    const listings = net.calls("getSignaturesForAddress").map((c) => [c.params[0], (c.params[1] as { until?: string }).until]);
+    expect(listings).toEqual(expect.arrayContaining([[WALLET, sig(12)], [WALLET_ATA, sig(21)]]));
+    // The cursor stops at the newest settled signature, so the tx at slot 140 is picked up by the next scan.
+    expect(decodeCursor(result.cursor)).toEqual({ height: 130n, sigs: { [WALLET]: sig(32), [WALLET_ATA]: sig(32) } });
+
+    const next = await driver().scanDeposits(WALLET, result.cursor, 150n);
+    expect(next.deposits.map((d) => [d.txHash, d.amount])).toEqual([[sig(40), BigInt(sol(2))]]);
+    expect(decodeCursor(next.cursor).sigs[WALLET]).toBe(sig(40));
+  });
+
+  it("returns the same deposits in the same order for the same range", async () => {
+    const ledger: Ledger = {
+      sigs: { [WALLET]: [sigInfo(sig(31), 110)], [WALLET_ATA]: [sigInfo(sig(33), 115), sigInfo(sig(35), 111)] },
+      txs: { [sig(31)]: nativeDeposit(110), [sig(33)]: tokenDeposit(115), [sig(35)]: tokenDeposit(111, 7) },
+      tokenAccounts: { [WALLET]: [WALLET_ATA] },
+    };
+    fakeNode(ledger);
+    const previous = encodeCursor({ height: 100n, sigs: {} });
+    const a = await driver().scanDeposits(WALLET, previous, 130n);
+    const b = await driver().scanDeposits(WALLET, previous, 130n);
+    expect(a).toEqual(b);
+    expect(a.deposits.map((d) => d.height)).toEqual([110n, 111n, 115n]);
+  });
+
+  it("scans a token account opened since the last scan only above the previous height", async () => {
+    const NEW_ATA = addr(6);
+    const ledger: Ledger = {
+      sigs: {
+        [WALLET]: [sigInfo(sig(12), 95)],
+        [NEW_ATA]: [sigInfo(sig(51), 115), sigInfo(sig(50), 60)],
+      },
+      txs: { [sig(51)]: tokenDepositTo(NEW_ATA, 115), [sig(50)]: tokenDepositTo(NEW_ATA, 60) },
+      tokenAccounts: { [WALLET]: [NEW_ATA] },
+    };
+    fakeNode(ledger);
+    const previous = encodeCursor({ height: 100n, sigs: { [WALLET]: sig(12) } });
+
+    const result = await driver().scanDeposits(WALLET, previous, 130n);
+
+    expect(result.deposits.map((d) => d.txHash)).toEqual([sig(51)]);
+    expect(decodeCursor(result.cursor).sigs).toEqual({ [WALLET]: sig(12), [NEW_ATA]: sig(51) });
+  });
+
+  it("pages through more than 1000 new signatures, oldest deposit included", async () => {
+    const failed = Array.from({ length: 1000 }, (_, i) => sigInfo(sig(1000 + i), 2000 - i, "Failed"));
+    const ledger: Ledger = {
+      sigs: { [WALLET]: [...failed, sigInfo(sig(31), 110), sigInfo(sig(12), 95)] },
+      txs: { [sig(31)]: nativeDeposit(110) },
+      tokenAccounts: {},
+    };
+    const net = fakeNode(ledger);
+    const previous = encodeCursor({ height: 100n, sigs: { [WALLET]: sig(12) } });
+
+    const result = await driver().scanDeposits(WALLET, previous, 5000n);
+
+    expect(result.deposits.map((d) => d.txHash)).toEqual([sig(31)]);
+    const pages = net.calls("getSignaturesForAddress").map((c) => c.params[1] as { before?: string; limit: number });
+    expect(pages).toHaveLength(2);
+    expect(pages[0]!.limit).toBe(1000);
+    expect(pages[1]!.before).toBe(sig(1999));
+    expect(decodeCursor(result.cursor).sigs[WALLET]).toBe(sig(1000));
+  });
+
+  it("keeps the cursor and reports an error when a listed transaction cannot be fetched yet", async () => {
+    const ledger: Ledger = { sigs: { [WALLET]: [sigInfo(sig(31), 110)] }, txs: { [sig(31)]: null }, tokenAccounts: {} };
+    fakeNode(ledger);
+    const previous = encodeCursor({ height: 100n, sigs: {} });
+    await expect(driver().scanDeposits(WALLET, previous, 130n)).rejects.toThrow(/not retrievable/);
+  });
+
+  it("does not move the cursor when nothing is new", async () => {
+    fakeNode({ sigs: { [WALLET]: [sigInfo(sig(12), 95)] }, txs: {}, tokenAccounts: {} });
+    const previous = encodeCursor({ height: 100n, sigs: { [WALLET]: sig(12) } });
+    const result = await driver().scanDeposits(WALLET, previous, 110n);
+    expect(result.deposits).toEqual([]);
+    expect(decodeCursor(result.cursor)).toEqual({ height: 110n, sigs: { [WALLET]: sig(12) } });
+  });
+
+  it("rejects an invalid wallet and a cursor it did not write", async () => {
+    fakeNode({ sigs: {}, txs: {}, tokenAccounts: {} });
+    await expect(driver().scanDeposits("0x123", null, 1n)).rejects.toThrow(/Invalid Solana address/);
+    await expect(driver().scanDeposits(WALLET, "garbage", 1n)).rejects.toThrow(/cursor/);
+  });
+});
+
+function tokenDepositTo(account: string, slot: number) {
+  return parsedTx({
+    slot,
+    signers: [SENDER],
+    others: [SENDER_ATA, account],
+    pre: [sol(1), 1, 1],
+    post: [sol(1) - 5000, 1, 1],
+    preTokens: [{ accountIndex: 1, mint: JUP, owner: SENDER, amount: 500 }],
+    postTokens: [
+      { accountIndex: 1, mint: JUP, owner: SENDER, amount: 400 },
+      { accountIndex: 2, mint: JUP, owner: WALLET, amount: 100 },
+    ],
+  });
+}

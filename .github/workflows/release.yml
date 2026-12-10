@@ -1,0 +1,211 @@
+name: Release
+
+# Cut a release by pushing a tag vMAJOR.MINOR.PATCH (or vMAJOR.MINOR.PATCH-rc.1 for a pre-release) on main.
+# How: docs/RELEASING.md.
+on:
+  push:
+    tags: ["v*.*.*"]
+
+permissions:
+  contents: read
+
+# Never cancel a release half way: a re-run of the failed jobs finishes it.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  # The same checks as every pull request: typecheck, tests, web build, contracts, Docker build.
+  ci:
+    uses: ./.github/workflows/ci.yml
+
+  # The tag, every package.json and the changelog must name the same version, and the tag must be on main.
+  version:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+      prerelease: ${{ steps.check.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check tag, package versions and changelog
+        id: check
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -eu
+          version=${TAG#v}
+          if ! printf '%s' "$version" | grep -Eq '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?$'; then
+            echo "::error::Tag $TAG is not a semantic version (vMAJOR.MINOR.PATCH[-prerelease])"
+            exit 1
+          fi
+          status=0
+          for f in package.json apps/*/package.json packages/*/package.json; do
+            found=$(jq -r .version "$f")
+            if [ "$found" != "$version" ]; then
+              echo "::error file=$f::version is $found but the tag says $version"
+              status=1
+            fi
+          done
+          if ! awk -v v="$version" 'index($0, "## [" v "]") == 1 { found = 1 } END { exit !found }' CHANGELOG.md; then
+            echo "::error file=CHANGELOG.md::no '## [$version]' entry"
+            status=1
+          fi
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::$TAG does not point at a commit on main"
+            status=1
+          fi
+          [ "$status" -eq 0 ] || exit 1
+          case "$version" in *-*) prerelease=true ;; *) prerelease=false ;; esac
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "prerelease=$prerelease" >> "$GITHUB_OUTPUT"
+
+  # Multi-arch image on ghcr.io, signed (keyless), with build provenance and an SBOM attested to the image.
+  image:
+    needs: [ci, version]
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      packages: write
+      id-token: write # keyless signing: the workflow's OIDC token is the signing identity
+    outputs:
+      image: ${{ steps.image.outputs.name }}
+      digest: ${{ steps.build.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Image name
+        id: image
+        run: echo "name=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        with:
+          platforms: arm64
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Tags and labels
+        id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: ${{ steps.image.outputs.name }}
+          # 1.2.3 -> 1.2.3, 1.2 and 1, plus latest; a pre-release gets only its own tag. No "0" tag for 0.y.z.
+          tags: |
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=semver,pattern={{major}},enable=${{ !startsWith(github.ref, 'refs/tags/v0.') }}
+      - name: Build and push
+        id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          provenance: mode=max
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      # Sign the digest, not a tag: tags move, the digest does not.
+      - name: Sign the image
+        env:
+          IMAGE: ${{ steps.image.outputs.name }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: cosign sign --yes "$IMAGE@$DIGEST"
+      # Syft reads the image for the runner's platform (linux/amd64); the dependency tree is the same on arm64.
+      - name: SBOM
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with:
+          image: ${{ steps.image.outputs.name }}@${{ steps.build.outputs.digest }}
+          registry-username: ${{ github.actor }}
+          registry-password: ${{ secrets.GITHUB_TOKEN }}
+          format: spdx-json
+          output-file: sbom.spdx.json
+          artifact-name: sbom.spdx.json
+          upload-release-assets: false
+      - name: Attach the SBOM to the image as a signed attestation
+        env:
+          IMAGE: ${{ steps.image.outputs.name }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: cosign attest --yes --type spdxjson --predicate sbom.spdx.json "$IMAGE@$DIGEST"
+
+  # The GitHub Release: notes from CHANGELOG.md, then GitHub's generated list of pull requests (.github/release.yml).
+  release:
+    needs: [version, image]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.ref_name }}
+      VERSION: ${{ needs.version.outputs.version }}
+      PRERELEASE: ${{ needs.version.outputs.prerelease }}
+      IMAGE: ${{ needs.image.outputs.image }}
+      DIGEST: ${{ needs.image.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sbom.spdx.json
+          path: sbom
+      - name: Release notes
+        run: |
+          set -eu
+          # The changelog section of this version: from its heading to the next heading or the link list at the end.
+          awk -v v="$VERSION" '
+            index($0, "## [" v "]") == 1 { on = 1; next }
+            on && (/^## \[/ || /^\[[^]]+\]: /) { exit }
+            on { print }
+          ' CHANGELOG.md > notes.md
+          # Links to files in the repository must work on the release page too: point them at the tagged tree.
+          sed -E -i "s#\]\(([^):#]+)\)#](https://github.com/$GITHUB_REPOSITORY/blob/$TAG/\1)#g" notes.md
+          if ! grep -q '[^[:space:]]' notes.md; then
+            echo "::error file=CHANGELOG.md::the '## [$VERSION]' entry is empty"
+            exit 1
+          fi
+          {
+            echo
+            echo "## Container image"
+            echo
+            echo '```sh'
+            echo "docker pull $IMAGE:$VERSION"
+            echo '```'
+            echo
+            echo "Platforms: linux/amd64, linux/arm64. Digest: \`$DIGEST\`."
+            echo
+            echo "Verify the signature (keyless, made by this repository's release workflow):"
+            echo
+            echo '```sh'
+            echo "cosign verify $IMAGE@$DIGEST \\"
+            echo "  --certificate-identity-regexp '^https://github.com/${GITHUB_REPOSITORY}/\\.github/workflows/release\\.yml@refs/tags/v' \\"
+            echo "  --certificate-oidc-issuer https://token.actions.githubusercontent.com"
+            echo '```'
+            echo
+            echo "The SBOM (SPDX) is attached to this release and to the image as an attestation."
+          } >> notes.md
+          cp sbom/sbom.spdx.json "diversify-$VERSION.spdx.json"
+      - name: Publish the release
+        run: |
+          set -eu
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            # A re-run: keep the release, refresh its text and asset.
+            gh release edit "$TAG" --title "$TAG" --notes-file notes.md
+            gh release upload "$TAG" "diversify-$VERSION.spdx.json" --clobber
+            exit 0
+          fi
+          flags=""
+          if [ "$PRERELEASE" = true ]; then flags="--prerelease"; fi
+          # shellcheck disable=SC2086
+          gh release create "$TAG" "diversify-$VERSION.spdx.json" $flags \
+            --verify-tag --title "$TAG" --notes-file notes.md --generate-notes

@@ -1,0 +1,307 @@
+import { createHash } from "node:crypto";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { FastifyInstance } from "fastify";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { NATIVE, type ActivityFeedPage, type ActivityTrace, type Execution, type Strategy, type StrategyFundResult, type Wallet } from "@accrue/shared";
+import { buildServer } from "../src/api/http.ts";
+import { createApp, type App } from "../src/app.ts";
+import { MOCK_TOKENS } from "../src/chains/mock/driver.ts";
+import { loadConfig } from "../src/config.ts";
+
+const E18 = 10n ** 18n;
+const [mUSD, mBTC, mETH] = MOCK_TOKENS.map((t) => t.address) as [string, string, string];
+const PASSWORD = "correct horse battery staple";
+const COLD = "0x1111111111111111111111111111111111111111";
+const usd = (n: number) => BigInt(n) * 10n ** 6n;
+
+let dir: string;
+let app: App;
+let server: FastifyInstance;
+
+async function call<T>(method: "GET" | "POST" | "PATCH", url: string, body?: unknown, headers: Record<string, string> = {}): Promise<{ status: number; body: T }> {
+  const res = await server.inject({ method, url, payload: body as object, headers });
+  return { status: res.statusCode, body: res.json() as T };
+}
+
+async function setupWallet(): Promise<Wallet> {
+  expect((await call("POST", "/api/vault/init", { password: PASSWORD })).status).toBe(200);
+  const res = await call<Wallet>("POST", "/api/wallets", { mode: "generate", chain: "mock", label: "Deposits" });
+  app.chains.mock.injectDeposit(res.body.address, NATIVE, 1n * E18); // gas money, before any strategy exists
+  await app.monitor.tick("mock");
+  return res.body;
+}
+
+async function addDestination(label = "Cold wallet"): Promise<void> {
+  const res = await call("POST", "/api/address-book", { chain: "mock", address: COLD, label, password: PASSWORD });
+  expect(res.status, JSON.stringify(res.body)).toBe(200);
+}
+
+/** A two-token basket strategy that spends everything it is given at once. */
+async function strategy(walletId: string, patch: Record<string, unknown> = {}): Promise<Strategy> {
+  const basket = await call<{ id: string }>("POST", "/api/baskets", { name: "Majors", chain: "mock", items: [{ token: mBTC, weightBps: 6000 }, { token: mETH, weightBps: 4000 }] });
+  const res = await call<Strategy>("POST", "/api/strategies", {
+    name: "Majors stack", enabled: true, walletId, percentBps: 10_000, allocation: { mode: "basket", basketId: basket.body.id },
+    rebalance: "weights", maxAssetsPerBuy: 5, ...patch,
+  });
+  expect(res.status, JSON.stringify(res.body)).toBe(200);
+  return res.body;
+}
+
+/** Simulates a deposit and lets the scheduler spend it; returns the deposit's tx hash and the buys created. */
+async function deposit(walletId: string, asset: string, amount: bigint): Promise<{ txHash: string; buys: Execution[] }> {
+  const before = new Set(app.store.listExecutions({ limit: 500, offset: 0 }).items.map((e) => e.id));
+  const res = await call<{ txHash: string }>("POST", "/api/deposits/simulate", { walletId, asset, amount: amount.toString() });
+  expect(res.status, JSON.stringify(res.body)).toBe(200);
+  await app.scheduler.tick();
+  const buys = app.store.listExecutions({ limit: 500, offset: 0 }).items.filter((e) => !before.has(e.id)).reverse();
+  return { txHash: res.body.txHash, buys };
+}
+
+const trace = async (id: string) => (await call<ActivityTrace>("GET", `/api/activity/trace/${id}`)).body;
+const feed = async (query = "") => (await call<ActivityFeedPage>("GET", `/api/activity/feed${query}`)).body;
+
+beforeEach(async () => {
+  dir = mkdtempSync(join(tmpdir(), "accrue-trace-"));
+  app = await createApp(loadConfig({ ACCRUE_DATA_DIR: dir, ACCRUE_CHAINS: "mock", ACCRUE_AUTH: "none" }));
+  server = await buildServer(app);
+});
+afterEach(async () => {
+  await server.close();
+  app.stop();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+describe("activity trace: deposit → batch → buys → forwards", () => {
+  it("links the deposit, the batch, every buy and every forward", async () => {
+    const w = await setupWallet();
+    await addDestination();
+    const s = await strategy(w.id, { destination: { mode: "forward", address: COLD } });
+    const { txHash, buys } = await deposit(w.id, mUSD, usd(100));
+    expect(buys.map((b) => b.assetOut).sort()).toEqual([mBTC, mETH].sort());
+    for (const b of buys) await app.executor.drive(b.id);
+    const queued = app.store.listExecutions({ kind: "forward", limit: 10, offset: 0 }).items;
+    expect(queued).toHaveLength(2);
+    for (const f of queued) expect((await app.executor.drive(f.id)).status).toBe("confirmed");
+    const forwards = app.store.listExecutions({ kind: "forward", limit: 10, offset: 0 }).items;
+
+    const t = await trace(buys[0]!.id);
+
+    expect(t.sources).toHaveLength(1);
+    expect(t.sources[0]).toMatchObject({ kind: "deposit", asset: mUSD, amount: usd(100).toString() });
+    expect(t.sources[0]!.deposit).toMatchObject({ txHash, asset: mUSD, symbol: "mUSD", simulated: false });
+    expect(t.sources[0]!.usdValue).toBeCloseTo(100, 1);
+
+    expect(t.batch).toMatchObject({ id: buys[0]!.batchId, strategyId: s.id, strategyName: "Majors stack", basketName: "Majors", walletLabel: "Deposits", chain: "mock", simulated: false });
+    expect(t.batch.totalUsd).toBeCloseTo(100, 1);
+    expect(t.batch.plan.legs.map((l) => [l.asset, l.shareBps])).toEqual([[mBTC, 6000], [mETH, 4000]]);
+
+    const buyLegs = t.legs.filter((l) => l.execution.kind === "auto_buy");
+    expect(buyLegs.map((l) => l.execution.id).sort()).toEqual(buys.map((b) => b.id).sort());
+    for (const leg of buyLegs) {
+      expect(leg.execution).toMatchObject({ status: "confirmed", assetIn: mUSD, dex: "mock" });
+      expect(leg.execution.txHash).toMatch(/^0x/);
+      expect(leg.priceUsd).toBeGreaterThan(0);
+      const fwd = forwards.find((f) => f.parentId === leg.execution.id)!;
+      expect(leg.delivery).toMatchObject({ state: "delivered", mode: "forward", address: COLD, label: "Cold wallet" });
+      expect(leg.delivery.execution).toMatchObject({ id: fwd.id, kind: "forward", status: "confirmed", txHash: fwd.txHash, assetIn: leg.execution.assetOut });
+    }
+    expect(t.legs.find((l) => l.execution.assetOut === mBTC)!.priceUsd).toBeCloseTo(97_000, -3);
+    expect(t.health).toBe("completed");
+
+    // The same story from the batch, from a buy, and from a forward.
+    expect(await trace(t.batch.id)).toEqual(t);
+    expect(await trace(forwards[0]!.id)).toEqual(t);
+  });
+
+  it("shows each stage while the money is still moving", async () => {
+    const w = await setupWallet();
+    await addDestination();
+    await strategy(w.id, { destination: { mode: "forward", address: COLD } });
+    const { buys } = await deposit(w.id, mUSD, usd(100));
+
+    let t = await trace(buys[0]!.id);
+    expect(t.health).toBe("in_progress");
+    expect(t.legs.map((l) => l.delivery.state)).toEqual(["waiting", "waiting"]);
+
+    for (const b of buys) await app.executor.drive(b.id);
+    t = await trace(buys[0]!.id);
+    expect(t.legs.map((l) => l.delivery.state)).toEqual(["in_transit", "in_transit"]);
+    expect(t.legs.every((l) => l.delivery.execution?.status === "pending")).toBe(true);
+    expect(t.health).toBe("in_progress");
+
+    const forwards = app.store.listExecutions({ kind: "forward", limit: 10, offset: 0 }).items;
+    app.store.updateExecution(forwards[0]!.id, { status: "failed", error: "RPC down" });
+    app.store.updateExecution(forwards[1]!.id, { status: "cancelled", error: "Cancelled by operator" });
+    t = await trace(buys[0]!.id);
+    expect(t.legs.map((l) => [l.delivery.state, l.delivery.reason]).sort()).toEqual([["cancelled", "Cancelled by operator"], ["failed", "RPC down"]]);
+    expect(t.health).toBe("partial");
+  });
+
+  it("says the tokens were kept on the strategy wallet when there is no destination", async () => {
+    const w = await setupWallet();
+    await strategy(w.id);
+    const { buys } = await deposit(w.id, mUSD, usd(100));
+    for (const b of buys) await app.executor.drive(b.id);
+    const t = await trace(buys[0]!.id);
+    for (const leg of t.legs) {
+      expect(leg.delivery).toMatchObject({ state: "kept", mode: "hold", label: "Deposits", address: w.address, execution: null });
+    }
+    expect(t.health).toBe("completed");
+  });
+
+  it("keeps a buy that never happened out of the delivered count", async () => {
+    const w = await setupWallet();
+    await addDestination();
+    await strategy(w.id, { destination: { mode: "forward", address: COLD } });
+    const { buys } = await deposit(w.id, mUSD, usd(100));
+    for (const b of buys) app.store.updateExecution(b.id, { status: "failed", error: "No route" });
+    const t = await trace(buys[0]!.id);
+    expect(t.legs.map((l) => [l.delivery.state, l.delivery.reason])).toEqual([["cancelled", "No route"], ["cancelled", "No route"]]);
+    expect(t.health).toBe("failed");
+  });
+});
+
+describe("activity trace: what funded the batch", () => {
+  it("adds up several deposits that waited in the pot for one batch", async () => {
+    const w = await setupWallet();
+    await strategy(w.id, { schedule: { mode: "threshold", minBatchUsd: 25 } });
+    const first = await deposit(w.id, mUSD, usd(10));
+    const second = await deposit(w.id, mUSD, usd(10));
+    const third = await deposit(w.id, mUSD, usd(10));
+    expect(first.buys.length + second.buys.length).toBe(0);
+    const t = await trace(third.buys[0]!.id);
+    expect(t.sources.map((s) => s.deposit?.txHash).sort()).toEqual([first.txHash, second.txHash, third.txHash].sort());
+    expect(t.batch.totalUsd).toBeCloseTo(30, 1);
+  });
+
+  it("names money that was already on the wallet", async () => {
+    const w = await setupWallet();
+    app.chains.mock.injectDeposit(w.address, mUSD, usd(100));
+    await app.monitor.tick("mock");
+    const s = await strategy(w.id, { schedule: { mode: "interval", every: "week", atUtc: "00:00", weekday: 0 } });
+    const res = await call<StrategyFundResult>("POST", `/api/strategies/${s.id}/fund`, { asset: mUSD, amount: usd(40).toString(), runNow: true });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    const buy = app.store.listExecutions({ kind: "auto_buy", limit: 10, offset: 0 }).items[0]!;
+    const t = await trace(buy.id);
+    expect(t.sources).toHaveLength(1);
+    expect(t.sources[0]).toMatchObject({ kind: "wallet", asset: mUSD, amount: usd(40).toString(), deposit: null, returnedFrom: null, reason: null });
+    expect(t.sources[0]!.usdValue).toBeCloseTo(40, 1);
+  });
+
+  it("explains money that came back from a buy that was held back", async () => {
+    const w = await setupWallet();
+    const s = await strategy(w.id, { maxPriceImpactBps: 100 });
+    const heldBack = (await deposit(w.id, mUSD, usd(200_000))).buys; // far too big for the mock pool
+    for (const b of heldBack) expect((await app.executor.drive(b.id)).status).toBe("skipped");
+    const skipped = await trace(heldBack[0]!.id);
+    expect(skipped.health).toBe("stopped");
+    expect(skipped.legs[0]!.execution.error).toMatch(/returned to the pot/);
+
+    app.store.setKv(`cooldown:${s.id}`, { until: 0, reason: "" });
+    await app.scheduler.run(app.store.getStrategy(s.id)!, true);
+    const retry = app.store.listExecutions({ kind: "auto_buy", limit: 10, offset: 0 }).items.find((e) => e.batchId !== heldBack[0]!.batchId)!;
+    const t = await trace(retry.id);
+    expect(t.sources.length).toBeGreaterThan(0);
+    for (const source of t.sources) {
+      expect(source.kind).toBe("returned");
+      expect(heldBack.map((b) => b.id)).toContain(source.returnedFrom);
+      expect(source.reason).toMatch(/^Price impact .* exceeds the 1\.00% limit$/);
+      expect(source.deposit).toBeNull();
+    }
+  });
+});
+
+describe("activity trace: errors and access", () => {
+  it("answers 404 for an unknown id and for a transaction with no batch", async () => {
+    const w = await setupWallet();
+    expect((await call("GET", "/api/activity/trace/nope")).status).toBe(404);
+    const manual = await call<Execution>("POST", "/api/trade/execute", { walletId: w.id, assetIn: NATIVE, assetOut: mBTC, amountIn: (E18 / 10n).toString(), confirm: true });
+    expect(manual.status, JSON.stringify(manual.body)).toBe(200);
+    const res = await call<{ error: string }>("GET", `/api/activity/trace/${manual.body.id}`);
+    expect(res.status).toBe(404);
+    expect(res.body.error).toBe("no_batch");
+  });
+
+  it("is a plain read: a read-scope API key can use it", async () => {
+    const w = await setupWallet();
+    await strategy(w.id);
+    const { buys } = await deposit(w.id, mUSD, usd(100));
+    app.store.db.prepare("INSERT INTO api_keys (id, name, scope, key_hash, created_at) VALUES ('k', 'mcp', 'read', ?, ?)").run(createHash("sha256").update("acr_read").digest("hex"), new Date().toISOString());
+    const auth = { authorization: "Bearer acr_read" };
+    expect((await call("GET", `/api/activity/trace/${buys[0]!.id}`, undefined, auth)).status).toBe(200);
+    expect((await call("GET", "/api/activity/feed", undefined, auth)).status).toBe(200);
+  });
+});
+
+describe("activity feed", () => {
+  it("shows a batch once, with its deposit inside it, next to what has no batch", async () => {
+    const w = await setupWallet(); // its gas deposit funds nothing
+    await addDestination();
+    const s = await strategy(w.id, { destination: { mode: "forward", address: COLD } });
+    const { buys } = await deposit(w.id, mUSD, usd(100));
+    for (const b of buys) await app.executor.drive(b.id);
+    const manual = await call<Execution>("POST", "/api/trade/execute", { walletId: w.id, assetIn: NATIVE, assetOut: mBTC, amountIn: (E18 / 10n).toString(), confirm: true });
+
+    const all = await feed();
+    expect(all.items.map((i) => i.kind).sort()).toEqual(["batch", "deposit", "execution"]);
+    const batch = all.items.find((i) => i.kind === "batch")!;
+    if (batch.kind !== "batch") throw new Error("unreachable");
+    expect(batch.batch).toMatchObject({
+      id: buys[0]!.batchId, strategyId: s.id, strategyName: "Majors stack", health: "in_progress", gasTopUp: false, buys: { total: 2, confirmed: 2 },
+      sources: [{ kind: "deposit", asset: mUSD, amount: usd(100).toString(), count: 1 }],
+      delivery: { mode: "forward", address: COLD, label: "Cold wallet", inTransit: 2, delivered: 0 },
+    });
+    expect(batch.batch.tokens.sort()).toEqual([mBTC, mETH].sort());
+    // The gas deposit is its own row; the simulated deposit is not repeated beside its batch.
+    const standalone = all.items.find((i) => i.kind === "deposit");
+    expect(standalone?.kind === "deposit" && standalone.deposit.asset).toBe(NATIVE);
+    expect(all.items.find((i) => i.kind === "execution")).toMatchObject({ execution: { id: manual.body.id, kind: "manual_buy" } });
+    expect(all.total).toBe(3);
+
+    for (const f of app.store.listExecutions({ kind: "forward", limit: 10, offset: 0 }).items) await app.executor.drive(f.id);
+    const done = (await feed()).items.find((i) => i.kind === "batch");
+    expect(done?.kind === "batch" && done.batch).toMatchObject({ health: "completed", delivery: { delivered: 2, inTransit: 0 } });
+  });
+
+  it("filters by type, chain and strategy, and pages", async () => {
+    const w = await setupWallet();
+    await addDestination();
+    const a = await strategy(w.id, { destination: { mode: "forward", address: COLD } });
+    const { buys } = await deposit(w.id, mUSD, usd(100));
+    for (const b of buys) await app.executor.drive(b.id);
+    for (const f of app.store.listExecutions({ kind: "forward", limit: 10, offset: 0 }).items) await app.executor.drive(f.id);
+    app.store.updateExecution(buys[0]!.id, { status: "failed", error: "boom" });
+
+    expect((await feed("?type=forward")).items.map((i) => i.kind === "execution" && i.execution.kind)).toEqual(["forward", "forward"]);
+    expect((await feed("?type=withdraw")).items).toHaveLength(0);
+    const deposits = await feed("?type=deposit");
+    expect(deposits.items.every((i) => i.kind === "deposit")).toBe(true);
+    expect(deposits.total).toBe(2); // the gas deposit and the simulated one, each on its own
+    expect((await feed("?type=buy")).items.map((i) => i.kind)).toEqual(["batch"]);
+    expect((await feed("?type=failed")).items.map((i) => i.kind)).toEqual(["batch"]);
+    expect((await feed("?type=failed")).items[0]).toMatchObject({ batch: { health: "partial", error: "boom" } });
+    expect((await feed("?chain=mock&type=buy")).total).toBe(1);
+    expect((await feed("?chain=ethereum")).total).toBe(0);
+    expect((await feed(`?strategyId=${a.id}`)).items.map((i) => i.kind)).toEqual(["batch"]);
+    expect((await feed("?strategyId=other")).total).toBe(0);
+
+    const page1 = await feed("?limit=1&offset=0");
+    const page2 = await feed("?limit=1&offset=1");
+    expect(page1.total).toBe(2);
+    expect(page1.items).toHaveLength(1);
+    expect(page2.items).toHaveLength(1);
+    expect(page1.items[0]).not.toEqual(page2.items[0]);
+  });
+
+  it("lists a deposit that is still waiting in the pot on its own", async () => {
+    const w = await setupWallet();
+    const s = await strategy(w.id, { schedule: { mode: "threshold", minBatchUsd: 25 } });
+    await deposit(w.id, mUSD, usd(10));
+    const waiting = await feed(`?strategyId=${s.id}`);
+    expect(waiting.items.map((i) => i.kind)).toEqual(["deposit"]);
+    await deposit(w.id, mUSD, usd(20));
+    expect((await feed(`?strategyId=${s.id}`)).items.map((i) => i.kind)).toEqual(["batch"]);
+  });
+});

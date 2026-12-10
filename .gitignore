@@ -1,0 +1,40 @@
+# OS / editors
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+*.swp
+
+# Secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Dependencies / build
+node_modules/
+dist/
+build/
+out/
+coverage/
+.venv/
+venv/
+__pycache__/
+*.pyc
+target/
+bin/
+obj/
+
+# Logs / temp
+*.log
+*.tmp
+*.bak
+
+
+# Accrue runtime data (database, encrypted keystore, secrets)
+data/
+secrets/
+*.sqlite
+*.sqlite-*

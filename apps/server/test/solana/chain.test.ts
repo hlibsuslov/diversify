@@ -1,0 +1,384 @@
+import { getBase58Encoder, getBase64Encoder, getTransactionDecoder } from "@solana/kit";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { PreparedTx, SignedTx } from "../../src/chains/types.ts";
+import { generateSolanaKey } from "../../src/chains/solana/keys.ts";
+import { addr, driver, JUP, json, mockNetwork, parsedTx, rpcContext, sig, TOKEN_PROGRAM, USDC, WSOL } from "./helpers.ts";
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
+
+const OWNER = addr(1);
+const TOKEN_2022 = "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb";
+const sol = (n: number) => n * 1_000_000_000;
+
+describe("heights", () => {
+  it("reads the slot at the configured commitment, and the processed slot for the head", async () => {
+    // kit leaves out `commitment` when it is the RPC default, finalized.
+    const slots: Record<string, number> = { confirmed: 1000, processed: 1005, finalized: 990 };
+    const net = mockNetwork({ rpc: { getSlot: ([config]) => slots[(config as { commitment?: string } | undefined)?.commitment ?? "finalized"] } });
+    const confirmed = driver({ commitment: "confirmed" });
+    expect(await confirmed.getSafeHeight()).toBe(1000n);
+    expect(await confirmed.getHead()).toBe(1005n);
+    expect(await driver({ commitment: "finalized" }).getSafeHeight()).toBe(990n);
+    expect(net.calls("getSlot")).toHaveLength(3);
+  });
+});
+
+describe("getTxStatus", () => {
+  const hash = sig(77);
+  const signed = (lastValidHeight?: string): SignedTx => ({ hash, raw: "AAAA", validity: lastValidHeight ? { lastValidHeight } : {} });
+  const status = (confirmationStatus: string | null, err: unknown = null, slot = 500) => ({
+    slot,
+    confirmations: confirmationStatus === "finalized" ? null : 3,
+    err,
+    status: err ? { Err: err } : { Ok: null },
+    confirmationStatus,
+  });
+
+  it("is pending while unknown and within the blockhash lifetime", async () => {
+    mockNetwork({ rpc: { getBlockHeight: () => 1000, getSignatureStatuses: () => rpcContext([null]) } });
+    expect(await driver().getTxStatus(signed("1000"))).toEqual({ state: "pending" });
+  });
+
+  it("is expired only once the block height is past the last valid height by the safety margin", async () => {
+    let height = 1005;
+    mockNetwork({ rpc: { getBlockHeight: () => height, getSignatureStatuses: () => rpcContext([null]) } });
+    const d = driver();
+    expect(await d.getTxStatus(signed("1000"))).toEqual({ state: "pending" });
+    height = 1006;
+    expect(await d.getTxStatus(signed("1000"))).toEqual({ state: "expired" });
+    // Without a known lifetime a tx can never be declared expired.
+    expect(await d.getTxStatus(signed())).toEqual({ state: "pending" });
+  });
+
+  it("reads the block height before the status, so a tx landing in between is not reported expired", async () => {
+    const order: string[] = [];
+    mockNetwork({
+      rpc: {
+        getBlockHeight: () => (order.push("height"), 2000),
+        getSignatureStatuses: () => (order.push("status"), rpcContext([status("finalized")])),
+        getTransaction: () => parsedTx({ slot: 500, signers: [OWNER], others: [], pre: [sol(1)], post: [sol(1) - 5000] }),
+      },
+    });
+    const result = await driver().getTxStatus(signed("1000"));
+    expect(order.slice(0, 2)).toEqual(["height", "status"]);
+    expect(result.state).toBe("confirmed");
+  });
+
+  it("is confirmed with fee, slot and, when watching, the owner's token gain", async () => {
+    const ata = addr(4);
+    const tx = parsedTx({
+      slot: 500,
+      fee: 9000,
+      signers: [OWNER],
+      others: [ata],
+      pre: [sol(2), 2039280],
+      post: [sol(2) - 9000, 2039280],
+      preTokens: [{ accountIndex: 1, mint: JUP, owner: OWNER, amount: 100 }],
+      postTokens: [{ accountIndex: 1, mint: JUP, owner: OWNER, amount: 3_057_680 }],
+    });
+    const net = mockNetwork({ rpc: { getBlockHeight: () => 10, getSignatureStatuses: () => rpcContext([status("confirmed")]), getTransaction: () => tx } });
+    const d = driver();
+
+    expect(await d.getTxStatus(signed("1000"), { owner: OWNER, asset: JUP })).toEqual({ state: "confirmed", fee: 9000n, height: 500n, amountOut: 3_057_580n });
+    expect(await d.getTxStatus(signed("1000"))).toEqual({ state: "confirmed", fee: 9000n, height: 500n, amountOut: null });
+    expect(net.calls("getSignatureStatuses")[0]!.params[1]).toEqual({ searchTransactionHistory: true });
+  });
+
+  it("measures a native output with the fee added back", async () => {
+    const tx = parsedTx({ slot: 500, fee: 5000, signers: [OWNER], others: [], pre: [sol(1)], post: [sol(1) + 80_000 - 5000] });
+    mockNetwork({ rpc: { getBlockHeight: () => 10, getSignatureStatuses: () => rpcContext([status("finalized")]), getTransaction: () => tx } });
+    const result = await driver().getTxStatus(signed("1000"), { owner: OWNER, asset: "native" });
+    expect(result).toMatchObject({ state: "confirmed", amountOut: 80_000n });
+  });
+
+  it("waits for the configured commitment", async () => {
+    mockNetwork({ rpc: { getBlockHeight: () => 10, getSignatureStatuses: () => rpcContext([status("confirmed")]) } });
+    expect(await driver({ commitment: "finalized" }).getTxStatus(signed("1000"))).toEqual({ state: "pending" });
+    vi.unstubAllGlobals();
+    mockNetwork({ rpc: { getBlockHeight: () => 10, getSignatureStatuses: () => rpcContext([status("processed")]) } });
+    expect(await driver({ commitment: "confirmed" }).getTxStatus(signed("1000"))).toEqual({ state: "pending" });
+  });
+
+  it("reports a landed but failed transaction with its fee and error", async () => {
+    const err = { InstructionError: [2, { Custom: 6001 }] };
+    const tx = parsedTx({ slot: 500, fee: 7000, signers: [OWNER], others: [], pre: [sol(1)], post: [sol(1) - 7000], err });
+    mockNetwork({ rpc: { getBlockHeight: () => 10, getSignatureStatuses: () => rpcContext([status("finalized", err)]), getTransaction: () => tx } });
+    expect(await driver().getTxStatus(signed("1000"))).toEqual({ state: "failed", fee: 7000n, error: '{"InstructionError":[2,{"Custom":6001}]}' });
+  });
+
+  it("stays pending when the status is known but the transaction body is not yet available", async () => {
+    mockNetwork({ rpc: { getBlockHeight: () => 10, getSignatureStatuses: () => rpcContext([status("finalized")]), getTransaction: () => null } });
+    expect(await driver().getTxStatus(signed("1000"))).toEqual({ state: "pending" });
+  });
+});
+
+describe("simulate", () => {
+  const payload = async (outAsset?: string): Promise<PreparedTx> => {
+    mockNetwork({ rpc: { getLatestBlockhash: () => rpcContext({ blockhash: addr(77), lastValidBlockHeight: 10 }) } });
+    const wallet = generateSolanaKey().address;
+    const [tx] = await driver().buildTransfer(wallet, "native", addr(5), 1_000n);
+    vi.unstubAllGlobals();
+    return { ...tx!, payload: { ...(tx!.payload as object), ...(outAsset ? { outAsset } : {}) } };
+  };
+  const simulation = (over: Record<string, unknown> = {}) =>
+    rpcContext({ err: null, logs: ["Program log: ok"], accounts: null, unitsConsumed: 1234, fee: 6000, preBalances: [sol(1), 1], postBalances: [sol(1) - 6000 + 90_000, 1], preTokenBalances: [], postTokenBalances: [], ...over });
+
+  it("simulates without signature verification and with a replaced blockhash", async () => {
+    const tx = await payload();
+    const net = mockNetwork({ rpc: { simulateTransaction: () => simulation(), getFeeForMessage: () => rpcContext(5000) } });
+    const result = await driver().simulate(tx, addr(1));
+    expect(result).toEqual({ ok: true, error: null, fee: 5000n, amountOut: null, logs: ["Program log: ok"] });
+    expect(net.calls("simulateTransaction")[0]!.params[1]).toMatchObject({ sigVerify: false, replaceRecentBlockhash: true, encoding: "base64" });
+  });
+
+  it("falls back to the simulation's fee when the fee quote is unavailable", async () => {
+    const tx = await payload();
+    mockNetwork({ rpc: { simulateTransaction: () => simulation(), getFeeForMessage: () => rpcContext(null) } });
+    expect((await driver().simulate(tx, addr(1))).fee).toBe(6000n);
+  });
+
+  it("reports the received amount of a swap output from the simulated balances", async () => {
+    const wallet = addr(1);
+    const tx = await payload(JUP);
+    mockNetwork({
+      rpc: {
+        simulateTransaction: () =>
+          simulation({
+            preTokenBalances: [{ accountIndex: 1, mint: JUP, owner: wallet, uiTokenAmount: { amount: "10", decimals: 6, uiAmount: 0, uiAmountString: "0" } }],
+            postTokenBalances: [{ accountIndex: 1, mint: JUP, owner: wallet, uiTokenAmount: { amount: "3057590", decimals: 6, uiAmount: 3, uiAmountString: "3" } }],
+          }),
+        getFeeForMessage: () => rpcContext(5000),
+      },
+    });
+    expect((await driver().simulate(tx, wallet)).amountOut).toBe(3_057_580n);
+  });
+
+  it("reports a failing simulation with its error and logs", async () => {
+    const tx = await payload();
+    mockNetwork({
+      rpc: {
+        simulateTransaction: () => simulation({ err: { InstructionError: [1, { Custom: 6001 }] }, logs: ["Program log: slippage exceeded"] }),
+        getFeeForMessage: () => rpcContext(5000),
+      },
+    });
+    const result = await driver().simulate(tx, addr(1));
+    expect(result).toMatchObject({ ok: false, error: '{"InstructionError":[1,{"Custom":6001}]}', logs: ["Program log: slippage exceeded"], amountOut: null });
+  });
+});
+
+describe("balances", () => {
+  const tokenAccount = (pubkey: string, amount: string) => ({
+    pubkey,
+    account: {
+      data: { parsed: { info: { mint: USDC, owner: OWNER, tokenAmount: { amount, decimals: 6, uiAmount: 1, uiAmountString: "1" } }, type: "account" }, program: "spl-token", space: 165 },
+      executable: false,
+      lamports: 2039280,
+      owner: TOKEN_PROGRAM,
+      rentEpoch: 0,
+    },
+  });
+
+  it("returns lamports for native and the sum over all token accounts for a mint", async () => {
+    const net = mockNetwork({
+      rpc: {
+        getBalance: () => rpcContext(1_500_000_000),
+        getTokenAccountsByOwner: () => rpcContext([tokenAccount(addr(4), "1500000"), tokenAccount(addr(5), "250000")]),
+      },
+    });
+    const d = driver();
+    expect(await d.getBalance(OWNER, "native")).toBe(1_500_000_000n);
+    expect(await d.getBalance(OWNER, USDC)).toBe(1_750_000n);
+    expect(net.calls("getTokenAccountsByOwner")[0]!.params[1]).toEqual({ mint: USDC });
+  });
+
+  it("is zero for a mint the wallet has no account for", async () => {
+    mockNetwork({ rpc: { getTokenAccountsByOwner: () => rpcContext([]) } });
+    expect(await driver().getBalance(OWNER, USDC)).toBe(0n);
+  });
+});
+
+const mintAccount = (info: Record<string, unknown>, owner = TOKEN_PROGRAM) =>
+  rpcContext({
+    data: { parsed: { type: "mint", info: { decimals: 6, supply: "1000000000", isInitialized: true, mintAuthority: null, freezeAuthority: null, ...info } }, program: "spl-token", space: 82 },
+    executable: false,
+    lamports: 1461600,
+    owner,
+    rentEpoch: 0,
+    space: 82,
+  });
+
+const jupiterListing = (extra: Record<string, unknown> = {}) => json([{ id: JUP, name: "Jupiter", symbol: "JUP", decimals: 6, audit: { topHoldersPercentage: 14.9 }, ...extra }]);
+
+describe("getTokenMeta", () => {
+  it("reads decimals on-chain and symbol/name from Jupiter, caching the result", async () => {
+    const net = mockNetwork({ rpc: { getAccountInfo: () => mintAccount({ decimals: 6 }) }, http: () => jupiterListing() });
+    const d = driver();
+    expect(await d.getTokenMeta(JUP)).toEqual({ address: JUP, symbol: "JUP", name: "Jupiter", decimals: 6 });
+    expect(await d.getTokenMeta(JUP)).toEqual({ address: JUP, symbol: "JUP", name: "Jupiter", decimals: 6 });
+    expect(net.httpCalls).toHaveLength(1);
+    expect(net.httpCalls[0]!.url).toBe(`https://api.jup.ag/tokens/v2/search?query=${JUP}`);
+    expect(net.calls("getAccountInfo")).toHaveLength(1);
+  });
+
+  it("describes the native coin without any network call", async () => {
+    const net = mockNetwork({});
+    expect(await driver().getTokenMeta("native")).toEqual({ address: "native", symbol: "SOL", name: "Solana", decimals: 9 });
+    expect(net.rpcCalls).toHaveLength(0);
+  });
+
+  it("falls back to the short mint when Jupiter does not know the token or is down, and retries after an outage", async () => {
+    let jupiter: () => Response = () => json([]);
+    mockNetwork({ rpc: { getAccountInfo: () => mintAccount({ decimals: 9 }) }, http: () => jupiter() });
+    const d = driver();
+    expect(await d.getTokenMeta(JUP)).toMatchObject({ symbol: "JUPy…DvCN", name: "JUPy…DvCN", decimals: 9 });
+
+    const d2 = driver();
+    jupiter = () => new Response("down", { status: 503 });
+    expect(await d2.getTokenMeta(JUP)).toMatchObject({ symbol: "JUPy…DvCN" });
+    jupiter = () => jupiterListing();
+    expect(await d2.getTokenMeta(JUP)).toMatchObject({ symbol: "JUP", name: "Jupiter" });
+  });
+
+  it("uses the on-chain Token-2022 metadata when Jupiter has nothing, and skips Jupiter on devnet", async () => {
+    const meta = { extension: "tokenMetadata", state: { name: "PayPal USD", symbol: "PYUSD", mint: USDC } };
+    const net = mockNetwork({ rpc: { getAccountInfo: () => mintAccount({ extensions: [meta] }, TOKEN_2022) }, http: () => json([]) });
+    expect(await driver({ chain: "solana-devnet" }).getTokenMeta(USDC)).toMatchObject({ symbol: "PYUSD", name: "PayPal USD" });
+    expect(net.httpCalls).toHaveLength(0);
+  });
+
+  it("rejects an address that is not a mint", async () => {
+    mockNetwork({ rpc: { getAccountInfo: () => rpcContext(null) } });
+    await expect(driver().getTokenMeta(JUP)).rejects.toThrow(/not a token mint/);
+    await expect(driver().getTokenMeta("0x1")).rejects.toThrow(/Invalid Solana address/);
+  });
+});
+
+describe("analyzeToken", () => {
+  const routeFound = () => json({ inputMint: JUP, outputMint: WSOL, inAmount: "1000000", outAmount: "1", otherAmountThreshold: "1", swapMode: "ExactIn", slippageBps: 500, priceImpactPct: "0", routePlan: [{ swapInfo: { label: "Raydium" } }] });
+  const noRoute = () => json({ error: "No routes found", errorCode: "NO_ROUTES_FOUND" }, 400);
+  const http = (quote: () => Response, listing: () => Response = () => jupiterListing()) => (url: string) => (url.includes("/tokens/") ? listing() : quote());
+  const codes = (flags: { code: string }[]) => flags.map((f) => f.code);
+
+  it("returns nothing for a clean token with a sell route, and nothing for the native coin", async () => {
+    mockNetwork({ rpc: { getAccountInfo: () => mintAccount({}) }, http: http(routeFound) });
+    expect(await driver().analyzeToken(JUP)).toEqual([]);
+    expect(await driver().analyzeToken("native")).toEqual([]);
+  });
+
+  it("flags mint and freeze authorities", async () => {
+    mockNetwork({ rpc: { getAccountInfo: () => mintAccount({ mintAuthority: addr(8), freezeAuthority: addr(9) }) }, http: http(routeFound) });
+    const flags = await driver().analyzeToken(JUP);
+    expect(flags.map((f) => [f.code, f.severity])).toEqual([["mint_authority", "warn"], ["freeze_authority", "danger"]]);
+  });
+
+  it("flags Token-2022 extensions: transfer fee, permanent delegate, non-transferable, hook, default-frozen", async () => {
+    const extensions = [
+      { extension: "transferFeeConfig", state: { newerTransferFee: { epoch: 9, maximumFee: 1000, transferFeeBasisPoints: 250 }, olderTransferFee: { epoch: 1, maximumFee: 0, transferFeeBasisPoints: 100 }, withheldAmount: 0 } },
+      { extension: "permanentDelegate", state: { delegate: addr(8) } },
+      { extension: "nonTransferable" },
+      { extension: "transferHook", state: { authority: addr(8), programId: addr(9) } },
+      { extension: "defaultAccountState", state: { accountState: "frozen" } },
+      { extension: "metadataPointer", state: { authority: null, metadataAddress: null } },
+    ];
+    mockNetwork({ rpc: { getAccountInfo: () => mintAccount({ extensions }, TOKEN_2022) }, http: http(routeFound) });
+    const flags = await driver().analyzeToken(JUP);
+    expect(flags.map((f) => [f.code, f.severity])).toEqual([
+      ["transfer_fee", "warn"],
+      ["permanent_delegate", "danger"],
+      ["non_transferable", "danger"],
+      ["transfer_hook", "warn"],
+      ["default_frozen", "danger"],
+    ]);
+    expect(flags[0]!.message).toContain("2.5%");
+  });
+
+  it("ignores inert extensions: a zero transfer fee, no delegate, a hook without a program", async () => {
+    const extensions = [
+      { extension: "transferFeeConfig", state: { newerTransferFee: { epoch: 1, maximumFee: 0, transferFeeBasisPoints: 0 }, olderTransferFee: { epoch: 1, maximumFee: 0, transferFeeBasisPoints: 0 } } },
+      { extension: "permanentDelegate", state: { delegate: null } },
+      { extension: "transferHook", state: { authority: addr(8), programId: null } },
+    ];
+    mockNetwork({ rpc: { getAccountInfo: () => mintAccount({ extensions }, TOKEN_2022) }, http: http(routeFound) });
+    expect(await driver().analyzeToken(JUP)).toEqual([]);
+  });
+
+  it("flags a token with no route back to SOL or USDC, trying both", async () => {
+    const net = mockNetwork({ rpc: { getAccountInfo: () => mintAccount({}) }, http: http(noRoute) });
+    const flags = await driver().analyzeToken(JUP);
+    expect(codes(flags)).toEqual(["no_sell_route"]);
+    expect(flags[0]!.severity).toBe("danger");
+    const outputs = net.httpCalls.filter((c) => c.url.includes("/quote")).map((c) => new URL(c.url).searchParams.get("outputMint"));
+    expect(outputs).toEqual([WSOL, USDC]);
+  });
+
+  it("accepts a USDC route when there is none to SOL", async () => {
+    let n = 0;
+    mockNetwork({ rpc: { getAccountInfo: () => mintAccount({}) }, http: http(() => (n++ === 0 ? noRoute() : routeFound())) });
+    expect(await driver().analyzeToken(JUP)).toEqual([]);
+  });
+
+  it("does not call a rate limit or an outage 'no route'", async () => {
+    mockNetwork({ rpc: { getAccountInfo: () => mintAccount({}) }, http: http(() => new Response("", { status: 429 })) });
+    const flags = await driver().analyzeToken(JUP);
+    expect(flags.map((f) => [f.code, f.severity])).toEqual([["route_check_skipped", "info"]]);
+  });
+
+  it("flags concentrated holders and Jupiter's suspicious marker when the token list is reachable", async () => {
+    mockNetwork({ rpc: { getAccountInfo: () => mintAccount({}) }, http: http(routeFound, () => jupiterListing({ audit: { topHoldersPercentage: 83.5, isSus: true } })) });
+    expect(codes(await driver().analyzeToken(JUP))).toEqual(["holder_concentration", "flagged_suspicious"]);
+  });
+
+  it("flags an address that is not a mint, and skips the Jupiter checks on devnet", async () => {
+    mockNetwork({ rpc: { getAccountInfo: () => rpcContext(null) } });
+    expect(codes(await driver().analyzeToken(JUP))).toEqual(["not_a_mint"]);
+    vi.unstubAllGlobals();
+
+    const net = mockNetwork({ rpc: { getAccountInfo: () => mintAccount({ freezeAuthority: addr(9) }) } });
+    expect(codes(await driver({ chain: "solana-devnet" }).analyzeToken(JUP))).toEqual(["freeze_authority"]);
+    expect(net.httpCalls).toHaveLength(0);
+  });
+});
+
+describe("buildTransfer", () => {
+  const WALLET = generateSolanaKey();
+  const blockhash = () => rpcContext({ blockhash: addr(77), lastValidBlockHeight: 4242 });
+
+  it("builds an unsigned native transfer with the latest blockhash", async () => {
+    mockNetwork({ rpc: { getLatestBlockhash: blockhash } });
+    const [tx] = await driver().buildTransfer(WALLET.address, "native", addr(5), 123_456n);
+    expect(tx).toMatchObject({ label: "transfer", payload: { lastValidBlockHeight: 4242 } });
+    const unsigned = getTransactionDecoder().decode(getBase64Encoder().encode((tx!.payload as { txBase64: string }).txBase64));
+    expect(unsigned.signatures).toEqual({ [WALLET.address]: null });
+    const signed = await driver().sign(tx!, WALLET.secret);
+    expect(signed.hash).toMatch(/^[1-9A-HJ-NP-Za-km-z]{86,88}$/);
+  });
+
+  it("builds an SPL transfer: idempotent ATA creation plus transferChecked, with the program taken from the mint owner", async () => {
+    mockNetwork({ rpc: { getLatestBlockhash: blockhash, getAccountInfo: () => mintAccount({ decimals: 6 }, TOKEN_2022) } });
+    const [tx] = await driver().buildTransfer(WALLET.address, USDC, addr(5), 5_000_000n);
+    const wire = Buffer.from((tx!.payload as { txBase64: string }).txBase64, "base64");
+    // The mint owner (Token-2022) is a static account of the message, and the legacy Token program is not.
+    expect(wire.includes(Buffer.from(getBase58Encoder().encode(TOKEN_2022)))).toBe(true);
+    expect(wire.includes(Buffer.from(getBase58Encoder().encode(TOKEN_PROGRAM)))).toBe(false);
+  });
+
+  it("refuses tokens with a transfer hook, bad addresses and non-positive amounts", async () => {
+    mockNetwork({ rpc: { getLatestBlockhash: blockhash, getAccountInfo: () => mintAccount({ extensions: [{ extension: "transferHook", state: { programId: addr(9), authority: null } }] }, TOKEN_2022) } });
+    const d = driver();
+    await expect(d.buildTransfer(WALLET.address, USDC, addr(5), 1n)).rejects.toThrow(/transfer hook/);
+    await expect(d.buildTransfer(WALLET.address, "native", "nope", 1n)).rejects.toThrow(/Invalid Solana address/);
+    await expect(d.buildTransfer(WALLET.address, "native", addr(5), 0n)).rejects.toThrow(/positive/);
+  });
+});
+
+describe("constructor", () => {
+  it("only serves Solana chains and validates the priority-fee cap", () => {
+    expect(() => driver({ chain: "ethereum" })).toThrow(/cannot serve/);
+    expect(() => driver({ priorityFeeMaxLamports: -1 })).toThrow(/priorityFeeMaxLamports/);
+    const d = driver({ chain: "solana-devnet" });
+    expect([d.chain, d.kind]).toEqual(["solana-devnet", "solana"]);
+  });
+});

@@ -1,0 +1,111 @@
+import { CHAINS, type ChainKey, type ChainStatus, type Sources } from "@accrue/shared";
+import type { Config } from "../config.ts";
+import type { Store } from "../db/store.ts";
+import { EvmDriver } from "./evm/driver.ts";
+import { MockDriver } from "./mock/driver.ts";
+import { SolanaDriver } from "./solana/driver.ts";
+import type { ChainDriver } from "./types.ts";
+
+interface Health {
+  healthy: boolean;
+  head: string | null;
+  lastError: string | null;
+  lastCheckedAt: string | null;
+}
+
+/** Creates drivers lazily (no RPC traffic for chains without wallets) and tracks their health. */
+export class ChainRegistry {
+  private drivers = new Map<ChainKey, ChainDriver>();
+  private health = new Map<ChainKey, Health>();
+  private config: Config;
+  private store: Store;
+  readonly mock = new MockDriver();
+
+  constructor(config: Config, store: Store) {
+    this.config = config;
+    this.store = store;
+  }
+
+  enabled(chain: ChainKey): boolean {
+    return this.config.chains.includes(chain);
+  }
+
+  get(chain: ChainKey): ChainDriver {
+    if (!this.enabled(chain)) throw new Error(`Chain ${chain} is disabled (ACCRUE_CHAINS)`);
+    let d = this.drivers.get(chain);
+    if (!d) {
+      d = this.create(chain);
+      this.drivers.set(chain, d);
+    }
+    return d;
+  }
+
+  private create(chain: ChainKey): ChainDriver {
+    const meta = CHAINS[chain];
+    const confirmations = this.store.getSettings().confirmations[chain] ?? meta.defaultConfirmations;
+    if (meta.kind === "mock") return this.mock;
+    const rpc = this.rpcUrls(chain);
+    if (meta.kind === "evm") return new EvmDriver({ chain, rpcUrls: rpc, confirmations, vaultFactory: this.config.vaultFactory[chain] });
+    return new SolanaDriver({
+      chain,
+      rpcUrl: rpc[0]!,
+      fallbackRpcUrls: rpc.slice(1),
+      commitment: confirmations > 1 ? "finalized" : "confirmed",
+      jupiterBaseUrl: this.config.jupiterUrl,
+      jupiterApiKey: this.config.jupiterApiKey,
+    });
+  }
+
+  /** RPC endpoints for a chain: the owner's own (Settings › Data sources), else ACCRUE_RPC_*, else the public defaults. */
+  rpcUrls(chain: ChainKey, own: Sources["rpc"] = this.store.getSettings().sources.rpc): string[] {
+    const urls = own[chain];
+    return urls && urls.length > 0 ? urls : this.config.rpc[chain];
+  }
+
+  /** Drop cached drivers (all, or one chain) so new settings (confirmations, RPC endpoints) apply. */
+  reset(chain?: ChainKey): void {
+    if (chain) {
+      if (chain !== "mock") this.drivers.delete(chain);
+      return;
+    }
+    for (const k of this.drivers.keys()) if (k !== "mock") this.drivers.delete(k);
+  }
+
+  reportOk(chain: ChainKey, head: bigint): void {
+    this.health.set(chain, { healthy: true, head: head.toString(), lastError: null, lastCheckedAt: new Date().toISOString() });
+  }
+  reportError(chain: ChainKey, err: unknown): void {
+    const prev = this.health.get(chain);
+    this.health.set(chain, { healthy: false, head: prev?.head ?? null, lastError: errorMessage(err), lastCheckedAt: new Date().toISOString() });
+  }
+
+  status(): ChainStatus[] {
+    const own = this.store.getSettings().sources.rpc;
+    return (Object.keys(CHAINS) as ChainKey[]).map((key) => {
+      const meta = CHAINS[key];
+      const h = this.health.get(key);
+      const rpc = this.rpcUrls(key, own)[0];
+      return {
+        key, kind: meta.kind, name: meta.name, nativeSymbol: meta.nativeSymbol, nativeDecimals: meta.nativeDecimals,
+        testnet: meta.testnet, enabled: this.enabled(key), rpcHost: rpc ? safeHost(rpc) : key === "mock" ? "in-memory" : null,
+        healthy: h?.healthy ?? false, head: h?.head ?? null, lastError: h?.lastError ?? null, lastCheckedAt: h?.lastCheckedAt ?? null,
+        dexes: meta.dexes,
+        vaultAvailable: Boolean(this.config.vaultFactory[key]?.trim()),
+      };
+    });
+  }
+}
+
+/** Host only: RPC URLs often carry API keys in the path or query. */
+function safeHost(url: string): string {
+  try {
+    return new URL(url).host;
+  } catch {
+    return "invalid url";
+  }
+}
+
+export function errorMessage(err: unknown): string {
+  const msg = err instanceof Error ? (err as Error & { shortMessage?: string }).shortMessage ?? err.message : String(err);
+  return msg.length > 500 ? `${msg.slice(0, 500)}…` : msg;
+}

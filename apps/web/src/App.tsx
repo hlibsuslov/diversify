@@ -1,0 +1,108 @@
+import { lazy, Suspense } from "react";
+import { QueryClientProvider } from "@tanstack/react-query";
+import { BrowserRouter, Navigate, Route, Routes } from "react-router";
+import { AppShell } from "@/components/layout/app-shell";
+import { ErrorState } from "@/components/common/states";
+import { Toaster } from "@/components/ui/sonner";
+import { TooltipProvider } from "@/components/ui/tooltip";
+import { AuthLayout, FullscreenLoader } from "@/features/auth/auth-layout";
+import { SignInPage } from "@/features/auth/sign-in-page";
+import { VaultGate } from "@/features/auth/vault-gate";
+import { SourcesProvider } from "@/features/settings/sources-provider";
+import { useSession } from "@/hooks/use-session";
+import { I18nProvider, useT } from "@/lib/i18n";
+import { queryClient } from "@/lib/query-client";
+import { ThemeProvider } from "@/lib/theme";
+import { LoadingRows } from "@/components/common/states";
+
+const HomePage = lazy(() => import("@/features/home/home-page"));
+const StrategyListPage = lazy(() => import("@/features/strategies/strategy-list-page"));
+const BasketsPage = lazy(() => import("@/features/baskets/baskets-page"));
+const TokensPage = lazy(() => import("@/features/tokens/tokens-page"));
+const WalletsPage = lazy(() => import("@/features/wallets/wallets-page"));
+const DestinationsPage = lazy(() => import("@/features/wallets/destinations-page"));
+const SecurityPage = lazy(() => import("@/features/wallets/security/security-page"));
+const ActivityPage = lazy(() => import("@/features/activity/activity-page"));
+const GeneralSection = lazy(() => import("@/features/settings/general-section"));
+const NotificationsSection = lazy(() => import("@/features/settings/notifications-section"));
+const IntegrationsSection = lazy(() => import("@/features/settings/integrations-section"));
+const AdvancedSection = lazy(() => import("@/features/settings/advanced-section"));
+const SourcesSection = lazy(() => import("@/features/settings/sources-section"));
+
+function AppRoutes() {
+  return (
+    <Suspense fallback={<LoadingRows rows={8} className="p-4 md:p-6" />}>
+      <Routes>
+        <Route element={<AppShell />}>
+          <Route index element={<HomePage />} />
+          <Route path="strategies" element={<StrategyListPage />} />
+          <Route path="strategies/baskets" element={<BasketsPage />} />
+          <Route path="strategies/tokens" element={<TokensPage />} />
+          <Route path="wallets" element={<WalletsPage />} />
+          <Route path="wallets/destinations" element={<DestinationsPage />} />
+          <Route path="wallets/security" element={<SecurityPage />} />
+          <Route path="activity" element={<ActivityPage />} />
+          <Route path="settings" element={<GeneralSection />} />
+          <Route path="settings/notifications" element={<NotificationsSection />} />
+          <Route path="settings/integrations" element={<IntegrationsSection />} />
+          <Route path="settings/sources" element={<SourcesSection />} />
+          <Route path="settings/advanced" element={<AdvancedSection />} />
+          {/* Old addresses keep working. */}
+          <Route path="baskets" element={<Navigate to="/strategies/baskets" replace />} />
+          <Route path="tokens" element={<Navigate to="/strategies/tokens" replace />} />
+          <Route path="address-book" element={<Navigate to="/wallets/destinations" replace />} />
+          <Route path="keys" element={<Navigate to="/wallets/security" replace />} />
+          <Route path="analytics" element={<Navigate to="/" replace />} />
+          <Route path="trade" element={<Navigate to="/strategies" replace />} />
+          <Route path="events" element={<Navigate to="/activity?log=1" replace />} />
+          <Route path="*" element={<Navigate to="/" replace />} />
+        </Route>
+      </Routes>
+    </Suspense>
+  );
+}
+
+/** Gate 1: session. Gate 2 (vault) lives inside VaultGate. */
+function Gates() {
+  const session = useSession();
+  const t = useT();
+  if (session.isPending) return <FullscreenLoader label={t("app.checkingSession")} />;
+  if (session.isError) {
+    return (
+      <AuthLayout title={t("app.cannotReach")} description={t("app.cannotReachDesc")}>
+        <ErrorState error={session.error} onRetry={() => void session.refetch()} />
+      </AuthLayout>
+    );
+  }
+  const { authenticated, authMode, setupRequired } = session.data;
+  if (!authenticated && authMode === "wallet") return <SignInPage setupRequired={setupRequired} />;
+  return (
+    <VaultGate>
+      <SourcesProvider>
+        <AppRoutes />
+      </SourcesProvider>
+    </VaultGate>
+  );
+}
+
+function AppToaster() {
+  const t = useT();
+  return <Toaster position="bottom-right" closeButton richColors={false} containerAriaLabel={t("common.notifications")} />;
+}
+
+export function App() {
+  return (
+    <QueryClientProvider client={queryClient}>
+      <I18nProvider>
+        <ThemeProvider>
+          <TooltipProvider delayDuration={200}>
+            <BrowserRouter>
+              <Gates />
+            </BrowserRouter>
+            <AppToaster />
+          </TooltipProvider>
+        </ThemeProvider>
+      </I18nProvider>
+    </QueryClientProvider>
+  );
+}

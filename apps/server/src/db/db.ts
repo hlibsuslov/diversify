@@ -1,0 +1,300 @@
+import { mkdirSync } from "node:fs";
+import { dirname } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+
+export type Db = DatabaseSync;
+
+/**
+ * Amounts are TEXT (decimal base units) because they exceed 2^53. USD values are REAL: they are for
+ * limits and reporting only, never for building transactions.
+ */
+const MIGRATIONS: string[] = [
+  `
+  CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+
+  CREATE TABLE wallets (
+    id TEXT PRIMARY KEY,
+    chain TEXT NOT NULL,
+    address TEXT NOT NULL,
+    label TEXT NOT NULL,
+    role TEXT NOT NULL CHECK (role IN ('deposit','vault')),
+    secret BLOB,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL,
+    UNIQUE (chain, address)
+  );
+
+  CREATE TABLE tokens (
+    chain TEXT NOT NULL,
+    address TEXT NOT NULL,
+    symbol TEXT NOT NULL,
+    name TEXT NOT NULL,
+    decimals INTEGER NOT NULL,
+    logo_url TEXT,
+    sources TEXT NOT NULL DEFAULT '[]',
+    verified INTEGER NOT NULL DEFAULT 0,
+    favorite INTEGER NOT NULL DEFAULT 0,
+    tags TEXT NOT NULL DEFAULT '[]',
+    market TEXT,
+    risk TEXT,
+    liquidity_usd REAL,
+    volume24h_usd REAL,
+    market_cap_usd REAL,
+    change24h REAL,
+    risk_level TEXT,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (chain, address)
+  );
+  CREATE INDEX tokens_symbol ON tokens (symbol COLLATE NOCASE);
+  CREATE INDEX tokens_liquidity ON tokens (chain, liquidity_usd DESC);
+
+  CREATE TABLE strategies (
+    id TEXT PRIMARY KEY,
+    wallet_id TEXT NOT NULL REFERENCES wallets(id) ON DELETE CASCADE,
+    chain TEXT NOT NULL,
+    name TEXT NOT NULL,
+    enabled INTEGER NOT NULL,
+    config TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+
+  CREATE TABLE cursors (
+    wallet_id TEXT PRIMARY KEY REFERENCES wallets(id) ON DELETE CASCADE,
+    cursor TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+
+  CREATE TABLE deposits (
+    id TEXT PRIMARY KEY,
+    chain TEXT NOT NULL,
+    wallet_id TEXT NOT NULL REFERENCES wallets(id) ON DELETE CASCADE,
+    tx_hash TEXT NOT NULL,
+    log_index INTEGER NOT NULL,
+    asset TEXT NOT NULL,
+    amount TEXT NOT NULL,
+    from_address TEXT,
+    block_number TEXT NOT NULL,
+    block_time INTEGER,
+    status TEXT NOT NULL,
+    note TEXT,
+    usd_value REAL,
+    simulated INTEGER NOT NULL DEFAULT 0,
+    detected_at TEXT NOT NULL,
+    UNIQUE (chain, wallet_id, tx_hash, log_index)
+  );
+  CREATE INDEX deposits_detected ON deposits (detected_at DESC);
+
+  CREATE TABLE executions (
+    id TEXT PRIMARY KEY,
+    kind TEXT NOT NULL,
+    mode TEXT NOT NULL,
+    status TEXT NOT NULL,
+    chain TEXT NOT NULL,
+    wallet_id TEXT NOT NULL REFERENCES wallets(id) ON DELETE CASCADE,
+    deposit_id TEXT REFERENCES deposits(id) ON DELETE SET NULL,
+    strategy_id TEXT REFERENCES strategies(id) ON DELETE SET NULL,
+    parent_id TEXT REFERENCES executions(id) ON DELETE SET NULL,
+    asset_in TEXT NOT NULL,
+    asset_out TEXT,
+    amount_in TEXT NOT NULL,
+    expected_out TEXT,
+    min_out TEXT,
+    actual_out TEXT,
+    to_address TEXT,
+    dex TEXT,
+    route TEXT,
+    price_impact_bps INTEGER,
+    usd_value REAL,
+    params TEXT,
+    quote TEXT,
+    txs TEXT NOT NULL DEFAULT '[]',
+    tx_hash TEXT,
+    fee_native TEXT,
+    fee_usd REAL,
+    error TEXT,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    next_attempt_at INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+  -- One buy per (deposit, strategy) and one forward per buy: the core double-processing guard.
+  CREATE UNIQUE INDEX executions_deposit_strategy ON executions (deposit_id, strategy_id, kind) WHERE deposit_id IS NOT NULL;
+  CREATE UNIQUE INDEX executions_parent_kind ON executions (parent_id, kind) WHERE parent_id IS NOT NULL;
+  CREATE INDEX executions_status ON executions (status, next_attempt_at);
+  CREATE INDEX executions_created ON executions (created_at DESC);
+
+  CREATE TABLE events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts TEXT NOT NULL,
+    level TEXT NOT NULL,
+    type TEXT NOT NULL,
+    message TEXT NOT NULL,
+    data TEXT
+  );
+
+  CREATE TABLE sessions (
+    token_hash TEXT PRIMARY KEY,
+    address TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    expires_at INTEGER NOT NULL
+  );
+
+  CREATE TABLE api_keys (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    scope TEXT NOT NULL,
+    key_hash TEXT NOT NULL UNIQUE,
+    created_at TEXT NOT NULL,
+    last_used_at TEXT
+  );
+  `,
+  // v2: recovery-phrase wallets, baskets, pots and batches.
+  `
+  ALTER TABLE wallets ADD COLUMN key_source TEXT NOT NULL DEFAULT 'standalone';
+  ALTER TABLE wallets ADD COLUMN derivation_path TEXT;
+  ALTER TABLE wallets ADD COLUMN hd_index INTEGER;
+  UPDATE wallets SET key_source = 'watch' WHERE secret IS NULL;
+  CREATE UNIQUE INDEX wallets_hd ON wallets (chain, hd_index) WHERE hd_index IS NOT NULL;
+
+  CREATE TABLE baskets (
+    id TEXT PRIMARY KEY,
+    chain TEXT NOT NULL,
+    name TEXT NOT NULL,
+    config TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+
+  -- A strategy's pot: its share of each deposit, waiting to be spent by a batch.
+  -- UNIQUE (deposit_id, strategy_id) is the double-processing guard for deposits.
+  CREATE TABLE credits (
+    id TEXT PRIMARY KEY,
+    strategy_id TEXT NOT NULL REFERENCES strategies(id) ON DELETE CASCADE,
+    wallet_id TEXT NOT NULL REFERENCES wallets(id) ON DELETE CASCADE,
+    deposit_id TEXT REFERENCES deposits(id) ON DELETE SET NULL,
+    source_execution_id TEXT,
+    asset TEXT NOT NULL,
+    amount TEXT NOT NULL,
+    note TEXT,
+    batch_id TEXT,
+    created_at TEXT NOT NULL
+  );
+  CREATE UNIQUE INDEX credits_deposit ON credits (deposit_id, strategy_id) WHERE deposit_id IS NOT NULL;
+  CREATE UNIQUE INDEX credits_returned ON credits (source_execution_id) WHERE source_execution_id IS NOT NULL;
+  CREATE INDEX credits_open ON credits (strategy_id) WHERE batch_id IS NULL;
+
+  CREATE TABLE batches (
+    id TEXT PRIMARY KEY,
+    strategy_id TEXT NOT NULL REFERENCES strategies(id) ON DELETE CASCADE,
+    basket_id TEXT,
+    total_usd REAL,
+    plan TEXT NOT NULL,
+    created_at TEXT NOT NULL
+  );
+  CREATE INDEX batches_strategy ON batches (strategy_id, created_at DESC);
+
+  ALTER TABLE executions ADD COLUMN batch_id TEXT REFERENCES batches(id) ON DELETE SET NULL;
+  CREATE UNIQUE INDEX executions_batch_leg ON executions (batch_id, asset_in, asset_out, kind) WHERE batch_id IS NOT NULL;
+  `,
+  // v3: tokenized stocks.
+  `
+  ALTER TABLE tokens ADD COLUMN asset_class TEXT NOT NULL DEFAULT 'crypto';
+  ALTER TABLE tokens ADD COLUMN stock TEXT;
+  CREATE INDEX tokens_class ON tokens (asset_class, chain);
+  `,
+  // v4: non-custodial vault wallets ({ owner, operator, salt, deployed }).
+  `
+  ALTER TABLE wallets ADD COLUMN vault TEXT;
+  `,
+  // v5: CoinGecko market-cap rank of the token's canonical contract (null = not ranked).
+  `
+  ALTER TABLE tokens ADD COLUMN mcap_rank INTEGER;
+  ALTER TABLE tokens ADD COLUMN coingecko_id TEXT;
+  CREATE INDEX tokens_rank ON tokens (mcap_rank) WHERE mcap_rank IS NOT NULL;
+  `,
+  // v6: indexes for the queries the engine and the panel repeat (found with EXPLAIN QUERY PLAN on a 3-year history, see
+  // docs/PERFORMANCE.md). Partial indexes stay small: they only hold the rows those queries read. No ANALYZE on purpose:
+  // columns like executions.status are extremely skewed (nearly every row is 'confirmed', the few open ones are what the
+  // engine polls for), and statistics make the planner treat the status index as useless and scan the whole table.
+  `
+  -- a strategy's trades, newest first (trade list, daily spend, counts)
+  CREATE INDEX executions_strategy ON executions (strategy_id, created_at DESC) WHERE strategy_id IS NOT NULL;
+  -- the activity feed's loose entries: manual trades, withdrawals, forwards (batch buys are listed through their batch)
+  CREATE INDEX executions_unbatched ON executions (created_at DESC) WHERE batch_id IS NULL;
+  -- the feed's per-kind views (forwards, withdrawals) and the buys-per-day sums
+  CREATE INDEX executions_kind ON executions (kind, created_at DESC);
+  -- what a strategy has bought per token (drift rebalancing): covering, so no trade row is read
+  CREATE INDEX executions_acquired ON executions (strategy_id, asset_out, actual_out, usd_value)
+    WHERE kind = 'auto_buy' AND status = 'confirmed' AND asset_out IS NOT NULL;
+  -- stablecoin conversions of a "keep in stablecoins" share (rare, so tiny)
+  CREATE INDEX executions_cash ON executions (strategy_id)
+    WHERE kind = 'auto_buy' AND status = 'confirmed' AND json_extract(params, '$.cash') = 1;
+  CREATE INDEX credits_batch ON credits (batch_id) WHERE batch_id IS NOT NULL;
+  CREATE INDEX deposits_wallet ON deposits (wallet_id, detected_at DESC);
+  CREATE INDEX events_level ON events (level, id);
+  CREATE INDEX events_type ON events (type, id);
+  `,
+  // v7: basket history. Every saved edit of a basket's tokens or weights is kept (what it held before, what it holds now), so a
+  // strategy's story can be told later. Statistics never read this table: they come from the executions.
+  `
+  CREATE TABLE basket_revisions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    basket_id TEXT NOT NULL REFERENCES baskets(id) ON DELETE CASCADE,
+    chain TEXT NOT NULL,
+    at TEXT NOT NULL,
+    items_before TEXT NOT NULL,
+    items_after TEXT NOT NULL
+  );
+  CREATE INDEX basket_revisions_basket ON basket_revisions (basket_id, id DESC);
+  `,
+];
+
+export function openDb(path: string): Db {
+  if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
+  const db = new DatabaseSync(path);
+  // FULL (not NORMAL): a signed transaction is persisted before it is broadcast, and that record must survive a power cut
+  // too, otherwise a restart could sign the same buy a second time. Cursor writes are throttled, so the extra fsyncs are rare.
+  // journal_size_limit: after a checkpoint the WAL file shrinks back instead of keeping its largest size forever.
+  db.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000; PRAGMA synchronous = FULL; PRAGMA journal_size_limit = 8388608;");
+  migrate(db);
+  return db;
+}
+
+/** Folds the WAL into the main file and closes: the data directory is then one self-contained, copyable file. */
+export function closeDb(db: Db): void {
+  try {
+    db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+  } catch {
+    // Closing must not fail on a busy or already closed database.
+  }
+  try {
+    db.close();
+  } catch {
+    // Already closed.
+  }
+}
+
+function migrate(db: Db): void {
+  const row = db.prepare("PRAGMA user_version").get() as { user_version: number };
+  for (let v = row.user_version; v < MIGRATIONS.length; v++) {
+    tx(db, () => {
+      db.exec(MIGRATIONS[v]!);
+      db.exec(`PRAGMA user_version = ${v + 1}`);
+    });
+  }
+}
+
+/** Runs fn in a transaction; nested calls join the outer one. */
+export function tx<T>(db: Db, fn: () => T): T {
+  if (db.isTransaction) return fn();
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const result = fn();
+    db.exec("COMMIT");
+    return result;
+  } catch (err) {
+    db.exec("ROLLBACK");
+    throw err;
+  }
+}

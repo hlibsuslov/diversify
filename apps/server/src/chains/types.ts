@@ -1,0 +1,291 @@
+import type { ChainKey, ChainKind, DexId } from "@accrue/shared";
+
+/**
+ * One implementation per chain family (EVM, Solana, mock). The engine never talks to RPCs directly.
+ *
+ * Conventions:
+ * - Amounts are bigint base units. Asset ids: "native" or the token contract/mint address
+ *   (EVM lowercase, Solana base58).
+ * - Every method that touches the network may throw; the engine records the error and retries.
+ * - Secrets are passed in per call as `SecretKey` and must never be logged, stored or sent anywhere
+ *   except as a signature inside a signed transaction.
+ */
+export interface ChainDriver {
+  readonly chain: ChainKey;
+  readonly kind: ChainKind;
+
+  /** Latest height the engine may treat as final (EVM: head - confirmations; Solana: finalized/confirmed slot). */
+  getSafeHeight(): Promise<bigint>;
+  /** Raw chain head, for status display. */
+  getHead(): Promise<bigint>;
+
+  /**
+   * Incoming transfers to `wallet` in (fromCursor, toHeight]. `fromCursor` is an opaque string the
+   * driver returned earlier (null on first run: the driver starts from `toHeight`, i.e. no history).
+   * Must be deterministic: the same range always yields the same deposit ids (txHash + logIndex),
+   * because the engine dedupes on them.
+   *
+   * Our own transactions are never deposits: a transfer is skipped when its transaction was sent by
+   * `wallet` itself or by an address in `opts.ignoreSenders`, and native "deposits" from those senders
+   * are skipped too. Vault mode must pass the operator: the vault is the wallet, but the swap and
+   * wrapNative transactions that fill it are sent by the operator, and counting their output as a
+   * deposit would trigger another purchase (a buy loop).
+   */
+  scanDeposits(
+    wallet: string,
+    fromCursor: string | null,
+    toHeight: bigint,
+    opts?: ScanDepositsOptions,
+  ): Promise<ScanResult>;
+  /**
+   * Optional hint: token assets whose deposits matter (strategy triggers). Drivers that cannot scan
+   * every token (EVM on public RPCs that reject unfiltered log queries) watch at least these.
+   */
+  setWatchedTokens?(assets: string[]): void;
+  /** Present when the chain supports the non-custodial vault mode. */
+  readonly vault?: VaultSupport;
+
+  getBalance(wallet: string, asset: string): Promise<bigint>;
+  getTokenMeta(asset: string): Promise<TokenMeta>;
+
+  /** Best quote across `dexes` (or the chain's defaults). Must not need a secret key. */
+  quote(req: SwapQuoteRequest): Promise<SwapQuote>;
+  /**
+   * Unsigned transaction(s) for the quote, including any approval needed first. `assetOut` may be
+   * "native" (gas top-up): EVM unwraps the wrapped coin, Solana unwraps wSOL.
+   */
+  buildSwap(quote: SwapQuote, wallet: string, recipient: string, opts?: FeeOptions): Promise<PreparedTx[]>;
+  buildTransfer(wallet: string, asset: string, to: string, amount: bigint): Promise<PreparedTx[]>;
+
+  /** Dry run against current chain state (eth_call/estimateGas, simulateTransaction). */
+  simulate(tx: PreparedTx, wallet: string): Promise<SimulationResult>;
+  /** Sign locally. Returns the hash before broadcast so the engine can persist it (idempotent recovery). */
+  sign(tx: PreparedTx, key: SecretKey, opts?: FeeOptions): Promise<SignedTx>;
+  /**
+   * Expected network fee (native base units) of one typical swap at `level` under current conditions.
+   * Used to batch small deposits until the fee is a sane share of the trade, and for "gas runway".
+   */
+  estimateSwapFee(level: FeeLevel): Promise<bigint>;
+  /** Broadcast a signed raw tx. Re-broadcasting an already known tx must not throw. */
+  broadcast(signed: SignedTx): Promise<void>;
+  /**
+   * Status of a broadcast tx. `expired` means it can never land (Solana blockhash expiry, EVM nonce
+   * used by another tx). With `watch`, a confirmed status reports how much of `watch.asset` the
+   * `watch.owner` received in this tx (from receipt logs / pre-post token balances; for the native coin
+   * on EVM the lower of the unwrap event and the owner's balance change); null when it can't be measured.
+   */
+  getTxStatus(signed: SignedTx, watch?: { owner: string; asset: string }): Promise<TxStatus>;
+
+  /** Static and simulated safety checks for a token (honeypot / authorities / bytecode / fee on transfer). */
+  analyzeToken(asset: string): Promise<RiskFlag[]>;
+
+  isValidAddress(address: string): boolean;
+  /** Derive the public address from a secret, validating its format. */
+  addressFromSecret(key: SecretKey): string;
+  /** Create a new random key pair. */
+  generateKey(): { address: string; secret: SecretKey };
+  /** Parse user input (hex, base58, JSON byte array) into raw secret bytes. Throws on bad input. */
+  parseSecret(input: string): SecretKey;
+}
+
+/**
+ * How hard to bid for inclusion. economy = the lowest fee that still lands within roughly a minute
+ * on this chain (EVM: minimal priority tip; BSC: the network's minimum gas price; Solana: low
+ * priority fee); standard = typical; fast = next block / high priority.
+ */
+export type FeeLevel = "economy" | "standard" | "fast";
+export interface FeeOptions {
+  feeLevel?: FeeLevel;
+  /**
+   * EVM only: sign with exactly this nonce instead of the next free one. A replacement for a transaction that looked
+   * expired must reuse its nonce, so at most one of the two can ever be mined. Other drivers ignore it.
+   */
+  nonce?: number;
+}
+
+/**
+ * Non-custodial mode (contracts/src/AccrueVault.sol): funds sit in the user's own vault contract,
+ * the server signs only as the vault's OPERATOR, and policy changes are transactions the OWNER signs
+ * in their browser wallet. Drivers that support it expose `vault`.
+ */
+export interface VaultSupport {
+  /** Factory deployed on this chain (configured), or null when the mode isn't available here. */
+  factory(): string | null;
+  predict(owner: string, salt: string): Promise<string>;
+  readVault(vault: string, tokens: string[]): Promise<VaultState>;
+  /**
+   * The deepest V3 pools linking each token to the chain's hubs (wrapped native, stablecoins), for
+   * the owner to allowlist: the operator may only route through allowlisted pools.
+   */
+  suggestPools(tokens: string[]): Promise<string[]>;
+  /** Owner-signed transactions, returned unsigned for the browser wallet. */
+  ownerTx: {
+    create(owner: string, salt: string, init: VaultInit): Promise<UnsignedTxRequest>;
+    setTokenPolicies(vault: string, policies: VaultTokenPolicy[]): UnsignedTxRequest;
+    setDestination(vault: string, destination: string, allowed: boolean): UnsignedTxRequest;
+    setPools(vault: string, pools: string[], allowed: boolean): UnsignedTxRequest;
+    setOperator(vault: string, operator: string): UnsignedTxRequest;
+    pause(vault: string): UnsignedTxRequest;
+    unpause(vault: string): UnsignedTxRequest;
+    withdrawAll(vault: string, tokens: string[], to: string): UnsignedTxRequest;
+  };
+  /** Operator-signed: wrapNative when the input is the native coin, then swapV3 through the vault. */
+  buildSwap(quote: SwapQuote, vault: string, operator: string): Promise<PreparedTx[]>;
+  buildForward(vault: string, operator: string, asset: string, to: string, amount: bigint): Promise<PreparedTx[]>;
+}
+
+export interface VaultTokenPolicy {
+  token: string;
+  maxPerTrade: bigint;
+  maxPerDay: bigint;
+  allowIn: boolean;
+  allowOut: boolean;
+  allowHop: boolean;
+}
+export interface VaultInit {
+  operator: string;
+  guardian: string | null;
+  maxSlippageBps: number;
+  twapWindowSec: number;
+  tokens: VaultTokenPolicy[];
+  destinations: string[];
+  pools: string[];
+  gasRefundCapPerTx: bigint;
+  gasRefundCapPerDay: bigint;
+}
+export interface VaultState {
+  deployed: boolean;
+  owner: string | null;
+  operator: string | null;
+  paused: boolean;
+  policies: VaultTokenPolicy[];
+  /** Which of the queried pools are allowlisted. */
+  allowedPools: string[];
+}
+export interface UnsignedTxRequest {
+  chainId: number;
+  to: string;
+  data: string;
+  value: string;
+}
+
+/** Raw secret bytes: EVM 32-byte private key, Solana 64-byte secret key. */
+export type SecretKey = Uint8Array;
+
+export interface DetectedDeposit {
+  txHash: string;
+  /** Log index for token transfers; -1 for native transfers; for Solana: index of the balance entry. */
+  logIndex: number;
+  asset: string;
+  amount: bigint;
+  from: string | null;
+  height: bigint;
+  /** Block time in ms if known. */
+  timestamp: number | null;
+}
+
+export interface ScanDepositsOptions {
+  /** Addresses whose transactions never count as deposits (vault mode: the operator). Case-insensitive. */
+  ignoreSenders?: string[];
+  /** The `probe` of the previous result for this wallet (opaque; only meaningful together with the cursor it was returned with). */
+  probe?: string | null;
+}
+
+export interface ScanResult {
+  deposits: DetectedDeposit[];
+  /** Cursor to pass next time. Persisted only after the deposits are stored. */
+  cursor: string;
+  /**
+   * Optional, opaque: state a driver keeps with the cursor to make the next scan cheaper (EVM: the wallet's coin balance
+   * and nonce at the cursor). Store it with the cursor and pass it back; absent = nothing to keep.
+   */
+  probe?: string;
+  /**
+   * Native coin that reached a plain account in this range without any visible top-level transfer (an internal call from a
+   * contract). It is NOT a deposit and is never credited or invested; the monitor only warns the owner. `height` is the end of the range.
+   */
+  unexplained?: { amount: bigint; height: bigint };
+}
+
+export interface TokenMeta {
+  address: string;
+  symbol: string;
+  name: string;
+  decimals: number;
+}
+
+export interface SwapQuoteRequest {
+  assetIn: string;
+  assetOut: string;
+  amountIn: bigint;
+  slippageBps: number;
+  /** Limit to specific DEXes; undefined = all the chain supports. */
+  dexes?: DexId[];
+  /** Swapper address; some aggregators need it for quoting. */
+  wallet: string;
+}
+
+export interface SwapQuote {
+  dex: DexId;
+  assetIn: string;
+  assetOut: string;
+  amountIn: bigint;
+  expectedOut: bigint;
+  minOut: bigint;
+  /** Price impact in bps vs a small reference trade or the aggregator's own figure. Null if unknown. */
+  priceImpactBps: number | null;
+  /** Human-readable path, e.g. "WBNB → USDT (v3 0.05%)". */
+  route: string;
+  /** Pool liquidity in USD if the driver can tell; the engine falls back to market data. */
+  liquidityUsd: number | null;
+  /** Estimated fee in native base units if cheaply available. */
+  gasEstimate: bigint | null;
+  /** Driver-specific data needed by buildSwap (path, fee tiers, Jupiter quoteResponse...). JSON-serialisable. */
+  payload: unknown;
+  /** Unix ms; buildSwap must refuse quotes older than the driver's limit. */
+  quotedAt: number;
+}
+
+export interface PreparedTx {
+  /** What the tx does, for logs and UI ("approve", "swap", "transfer"). */
+  label: string;
+  /** Driver-specific, JSON-serialisable (EVM: to/data/value/gas; Solana: base64 message or tx). */
+  payload: unknown;
+  /**
+   * True when this tx can only succeed after the previous one in the list has landed (a swap after
+   * its approval). Paper mode cannot simulate such a tx and relies on the quote instead.
+   */
+  dependsOnPrevious?: boolean;
+  /** Signer when it isn't the wallet itself (vault mode: the operator signs, the vault holds funds). */
+  from?: string;
+}
+
+export interface SimulationResult {
+  ok: boolean;
+  error: string | null;
+  /** Estimated fee in native base units. */
+  fee: bigint | null;
+  /** Amount of the output asset received, if the simulation can tell. */
+  amountOut: bigint | null;
+  logs?: string[];
+}
+
+export interface SignedTx {
+  hash: string;
+  /** Raw signed tx (hex or base64) — enough to re-broadcast after a restart. */
+  raw: string;
+  /** EVM nonce / Solana lastValidBlockHeight, used to detect expiry. */
+  validity: { nonce?: number; lastValidHeight?: string };
+}
+
+export type TxStatus =
+  | { state: "pending" }
+  | { state: "confirmed"; fee: bigint; height: bigint; amountOut: bigint | null }
+  | { state: "failed"; fee: bigint | null; error: string }
+  | { state: "expired" };
+
+export interface RiskFlag {
+  code: string;
+  severity: "info" | "warn" | "danger";
+  message: string;
+}

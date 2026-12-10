@@ -1,0 +1,707 @@
+import { CHAINS, NATIVE, type ExecutionStatus } from "@accrue/shared";
+import type { Config } from "../config.ts";
+import { errorMessage, type ChainRegistry } from "../chains/registry.ts";
+import type { ChainDriver, FeeLevel, PreparedTx, SwapQuote, VaultSupport } from "../chains/types.ts";
+import { publicExecution, type ExecutionPatch, type ExecutionRow, type Store, type TxRecord, type WalletRow } from "../db/store.ts";
+import type { TokenCatalog } from "../tokens/catalog.ts";
+import { walletAad, type Vault } from "../vault/vault.ts";
+import type { EventBus } from "./events.ts";
+import { inAddressBook, isAllowedTransferDestination } from "./address-book.ts";
+import { applyLimits } from "./limits.ts";
+import { toFloat, type Token } from "@accrue/shared";
+import type { StrategyRow } from "../db/store.ts";
+import type { PriceService } from "./prices.ts";
+
+/** Policy outcome: the trade is deliberately not made (limits, price impact, liquidity). */
+export class SkipError extends Error {}
+/** Will not succeed by retrying (bad config, revert in simulation, watch-only wallet). */
+export class PermanentError extends Error {}
+/** The wallet lacks the chain coin for fees or account rent: wait for it instead of failing. */
+export class WaitForGasError extends Error {}
+
+const ACTIVE: ExecutionStatus[] = ["pending", "quoted", "simulated", "signed", "submitted"];
+const IN_FLIGHT: ExecutionStatus[] = ["signed", "submitted"];
+/** Before anything is signed an operator may still cancel; from "simulated" on, the engine owns the execution. */
+const PRE_SIGN: ExecutionStatus[] = ["pending", "quoted", "simulated"];
+const MAX_ATTEMPTS = 5;
+const GAS_WAIT_MS = 5 * 60_000;
+const V3_DEXES: SwapQuote["dex"][] = ["uniswap-v3", "pancake-v3"];
+const REBROADCAST_MS = 15_000;
+const ANALYSIS_MAX_AGE_MS = 24 * 3600_000;
+/**
+ * A tx is only given up on after this many consecutive "expired" answers, at least EXPIRY_GAP_MS apart: nodes behind one
+ * load balancer disagree for a few seconds, and a false "expired" would put a second buy next to one that is mined.
+ */
+const EXPIRY_CHECKS = 3;
+const EXPIRY_GAP_MS = 15_000;
+
+interface Prepared {
+  txs: PreparedTx[];
+  patch: Partial<ExecutionPatch>;
+}
+
+/**
+ * Advances executions through: pending → (quote, limits, price impact, simulate) → signed → submitted →
+ * confirmed. Every transition is persisted before the side effect that follows it; the signed raw
+ * transaction is stored before broadcast, so after a crash the same transaction is re-broadcast or
+ * proven expired — never signed twice for the same step. One execution at a time per wallet keeps
+ * nonces ordered.
+ */
+export class Executor {
+  private busy = new Set<string>();
+  /**
+   * USD a buy being sized has claimed against the daily caps, until it is stored with its usd_value. Wallets run in
+   * parallel, so without it two buys could both read the same headroom and both pass.
+   */
+  private reserved = new Map<string, { usd: number; strategyId: string | null }>();
+  private timer: NodeJS.Timeout | null = null;
+  private stopped = true;
+  private store: Store;
+  private chains: ChainRegistry;
+  private vault: Vault;
+  private bus: EventBus;
+  private prices: PriceService;
+  private catalog: TokenCatalog;
+  private config: Config;
+
+  constructor(deps: { store: Store; chains: ChainRegistry; vault: Vault; bus: EventBus; prices: PriceService; catalog: TokenCatalog; config: Config }) {
+    this.store = deps.store;
+    this.chains = deps.chains;
+    this.vault = deps.vault;
+    this.bus = deps.bus;
+    this.prices = deps.prices;
+    this.catalog = deps.catalog;
+    this.config = deps.config;
+  }
+
+  /** Crash recovery: anything that was quoted/simulated but never signed starts over from pending. */
+  recover(): void {
+    for (const e of this.store.executionsByStatus(["quoted", "simulated"])) {
+      this.save(e, { status: "pending", error: "Restarted before signing; re-quoting" });
+    }
+    const inFlight = this.store.executionsByStatus(IN_FLIGHT).length;
+    if (inFlight) this.bus.log("info", "executor.recover", `Resuming ${inFlight} in-flight transaction(s) after restart`);
+  }
+
+  start(intervalMs = 1500): void {
+    this.recover();
+    this.stopped = false;
+    const loop = () => {
+      if (this.stopped) return;
+      this.timer = setTimeout(() => void this.tick().finally(loop), intervalMs);
+    };
+    loop();
+  }
+
+  stop(): void {
+    this.stopped = true;
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = null;
+  }
+
+  /** Waits (up to timeoutMs) for the steps in progress. Call after stop(); a signed transaction is already stored before it is sent. */
+  async drain(timeoutMs: number): Promise<void> {
+    const deadline = Date.now() + timeoutMs;
+    while (this.busy.size > 0 && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+
+  /** Starts at most one step per idle wallet. Resolves when the started steps finish. */
+  async tick(): Promise<void> {
+    const killSwitch = this.store.getSettings().killSwitch;
+    const due = this.store.dueExecutions(ACTIVE, 200);
+    const firstPerWallet = new Map<string, ExecutionRow>();
+    for (const e of due) {
+      if (killSwitch && e.status === "pending" && (e.kind === "auto_buy" || e.kind === "manual_buy" || e.kind === "gas_topup")) continue;
+      // In-flight work on a wallet goes first: nonces must stay ordered.
+      const current = firstPerWallet.get(e.walletId);
+      if (!current || (IN_FLIGHT.includes(e.status) && !IN_FLIGHT.includes(current.status))) firstPerWallet.set(e.walletId, e);
+    }
+    const jobs: Promise<void>[] = [];
+    for (const [walletId, e] of firstPerWallet) {
+      if (this.busy.has(walletId)) continue;
+      this.busy.add(walletId);
+      jobs.push(this.step(e).finally(() => this.busy.delete(walletId)));
+    }
+    await Promise.all(jobs);
+  }
+
+  /** Runs one execution until it is terminal or waiting on the chain. For tests and manual actions. */
+  async drive(id: string, maxSteps = 50): Promise<ExecutionRow> {
+    for (let i = 0; i < maxSteps; i++) {
+      const e = this.store.getExecution(id)!;
+      if (!ACTIVE.includes(e.status)) return e;
+      await this.step(e);
+    }
+    return this.store.getExecution(id)!;
+  }
+
+  private async step(e: ExecutionRow): Promise<void> {
+    try {
+      if (e.status === "pending" || e.status === "quoted" || e.status === "simulated") await this.begin(e);
+      else if (e.status === "signed" || e.status === "submitted") await this.track(e);
+    } catch (err) {
+      this.handleError(this.store.getExecution(e.id)!, err);
+    } finally {
+      this.reserved.delete(e.id);
+    }
+  }
+
+  // ------------------------------------------------------------------ preparation
+
+  private async begin(e: ExecutionRow): Promise<void> {
+    const wallet = this.store.getWallet(e.walletId);
+    if (!wallet) throw new PermanentError("Wallet was deleted");
+    if (!wallet.enabled) throw new SkipError("Wallet is disabled");
+    const driver = this.chains.get(e.chain);
+    if (await this.reviveExpired(e, driver)) return;
+    const mode = this.modeFor(e);
+    // Every move before signing is conditional on the status: a cancel that lands while an RPC call is awaited must win.
+    const started = this.advance(e, PRE_SIGN, { mode, attempts: e.attempts + 1 });
+    if (!started) return;
+    e = started;
+
+    const prepared = isTransfer(e) ? await this.prepareTransfer(e, wallet, driver) : await this.prepareBuy(e, wallet, driver);
+    const quoted = this.advance(e, PRE_SIGN, { ...prepared.patch, status: "quoted", error: null });
+    if (!quoted) return;
+    e = quoted;
+
+    const dryRun = mode === "paper" && e.chain !== "mock";
+    if (dryRun) return this.paperFill(e, wallet, driver, prepared.txs);
+
+    if (!wallet.secret) throw new PermanentError("Watch-only wallet: import its private key to trade");
+    this.assertLiveAllowed(e);
+    const committed = this.advance(e, ["quoted"], { status: "simulated" });
+    if (!committed) return;
+    await this.signAndSend(committed, wallet, driver, prepared.txs, 0);
+  }
+
+  /** Moves an execution on only while it is still in one of `from`; null when someone else (a cancel) got there first. */
+  private advance(e: ExecutionRow, from: ExecutionStatus[], patch: Partial<ExecutionPatch>): ExecutionRow | null {
+    const next = this.store.transitionExecution(e.id, from, patch);
+    if (next) this.bus.publish({ type: "execution", execution: publicExecution(next) });
+    return next;
+  }
+
+  /**
+   * A tx given up on as expired may turn up on chain after all (the nodes that said "no receipt" were behind). Before
+   * anything is signed again, ask once more about the txs on that nonce: if one landed, or is waiting again, it is tracked
+   * again instead of replaced.
+   */
+  private async reviveExpired(e: ExecutionRow, driver: ChainDriver): Promise<boolean> {
+    const last = e.txs.findLast((t) => t.state === "expired");
+    if (!last) return false;
+    const nonce = last.signed.validity.nonce;
+    for (const [index, t] of e.txs.entries()) {
+      if (t.state !== "expired" || t.signed.validity.nonce !== nonce) continue;
+      const status = await driver.getTxStatus(t.signed);
+      if (status.state === "expired") continue;
+      const txs = e.txs.map((x, i) => (i === index ? { ...x, state: "submitted" as const, expiredChecks: undefined, lastExpiredCheckAt: undefined } : x));
+      if (!this.advance(e, PRE_SIGN, { status: "submitted", txs, error: null, nextAttemptAt: 0 })) return true; // cancelled meanwhile: nothing more to do
+      this.bus.log("warn", "executor.revived", `${t.label} ${t.signed.hash} looked expired but is ${status.state}; tracking it again instead of signing a replacement`, { executionId: e.id });
+      return true;
+    }
+    return false;
+  }
+
+  /** The nonce a replacement must reuse; see Executor.track. */
+  private reusableNonce(e: ExecutionRow, label: string): number | undefined {
+    const expired = e.txs.filter((t) => t.state === "expired" && t.label === label && t.signed.validity.nonce !== undefined);
+    const nonce = expired.at(-1)?.signed.validity.nonce;
+    if (nonce === undefined) return undefined;
+    // Two txs on one nonce have both looked expired through the full check: nothing of ours is on it, a fresh nonce is safe.
+    return expired.filter((t) => t.signed.validity.nonce === nonce).length >= 2 ? undefined : nonce;
+  }
+
+  private modeFor(e: ExecutionRow): "paper" | "live" {
+    if (e.chain === "mock") return "paper"; // the simulator runs the full pipeline but never touches real funds
+    if (this.simulatedFunds(e)) return "paper";
+    if (e.parentId) return this.store.getExecution(e.parentId)?.mode ?? "paper";
+    return this.config.allowLive && this.store.getSettings().tradingMode === "live" ? "live" : "paper";
+  }
+
+  /** Money that only exists in a test: a simulated deposit or a batch fed by simulated deposits. */
+  private simulatedFunds(e: ExecutionRow): boolean {
+    if (e.params.simulated === true) return true;
+    return e.depositId ? Boolean(this.store.getDeposit(e.depositId)?.simulated) : false;
+  }
+
+  private feeLevel(e: ExecutionRow): FeeLevel {
+    return (e.params.feeLevel as FeeLevel | undefined) ?? (e.strategyId ? (this.store.getStrategy(e.strategyId)?.feeLevel as FeeLevel | undefined) : undefined) ?? "standard";
+  }
+
+  /** Vault wallets (non-custodial): the wallet address is the vault, the sealed secret is the operator key. */
+  private vaultContext(wallet: WalletRow, driver: ChainDriver): { support: VaultSupport; operator: string } | null {
+    if (wallet.keySource !== "contract") return null;
+    if (!driver.vault || !wallet.vault) throw new PermanentError("This network has no vault support configured");
+    if (!wallet.vault.deployed) throw new SkipError("The vault isn't deployed yet: sign the creation transaction in Wallets");
+    return { support: driver.vault, operator: wallet.vault.operator };
+  }
+
+  /** Fail early with an actionable message instead of a revert when the owner's policy lags behind the basket. */
+  private async assertVaultAllows(wallet: WalletRow, vault: { support: VaultSupport; operator: string }, assetIn: string, assetOut: string): Promise<void> {
+    const state = await vault.support.readVault(wallet.address, [assetIn, assetOut].filter((a) => a !== NATIVE));
+    if (state.paused) throw new SkipError("The vault owner paused the service");
+    if (state.operator?.toLowerCase() !== vault.operator.toLowerCase()) throw new SkipError("The vault owner revoked this service's operator key");
+    const policy = (t: string) => state.policies.find((p) => p.token.toLowerCase() === t.toLowerCase());
+    if (assetIn !== NATIVE && !policy(assetIn)?.allowIn) throw new SkipError(`The vault doesn't allow spending ${assetIn}; ask the owner to sign a policy update`);
+    if (!policy(assetOut)?.allowOut) throw new SkipError(`The vault doesn't allow buying ${assetOut}; sign the policy update in Wallets`);
+  }
+
+  /** The emergency stop halts buys (and gas top-ups); withdrawals and forwards of what was already bought stay possible. */
+  private emergencyStopped(e: ExecutionRow): string | null {
+    const stops = e.kind === "auto_buy" || e.kind === "manual_buy" || e.kind === "gas_topup";
+    return stops && this.store.getSettings().killSwitch ? "emergency stop is on" : null;
+  }
+
+  /** Why a signed-but-never-sent tx must not go out now, or null. */
+  private firstSendBlocked(e: ExecutionRow): string | null {
+    const settings = this.store.getSettings();
+    const stopped = this.emergencyStopped(e);
+    if (stopped) return stopped;
+    if (e.chain === "mock") return null;
+    if (!(this.config.allowLive && settings.tradingMode === "live" && e.mode === "live")) return "live trading is off";
+    return null;
+  }
+
+  /** Defense in depth: nothing real is signed unless every switch agrees. */
+  private assertLiveAllowed(e: ExecutionRow): void {
+    if (e.chain === "mock") return;
+    const settings = this.store.getSettings();
+    if (!(this.config.allowLive && settings.tradingMode === "live" && e.mode === "live")) {
+      throw new PermanentError("Live trading is not enabled");
+    }
+  }
+
+  private async prepareBuy(e: ExecutionRow, wallet: WalletRow, driver: ChainDriver): Promise<Prepared> {
+    const settings = this.store.getSettings();
+    const strategy = e.strategyId ? this.store.getStrategy(e.strategyId) : null;
+    if (e.kind === "auto_buy" && (!strategy || !strategy.enabled)) throw new SkipError("Strategy was disabled or deleted");
+    const assetOut = e.assetOut!;
+    const realFunds = !this.simulatedFunds(e);
+    const isTopUp = e.kind === "gas_topup";
+
+    let amountIn = BigInt(e.amountIn);
+    if (realFunds) amountIn = await this.clampToBalance(e, wallet, driver, amountIn);
+
+    const usdIn = await this.prices.valueUsd(e.chain, e.assetIn, amountIn).catch(() => null);
+    // What is already spent is read and this trade's share reserved in one synchronous block (no await between), so buys
+    // running in parallel on other wallets can't both pass the same daily cap. The reservation stands in for the stored
+    // usd_value of every buy still being sized, and is released when this step ends (step()).
+    const sizing = [...this.reserved.keys(), e.id];
+    const reservedUsd = (strategyId?: string) =>
+      [...this.reserved].reduce((sum, [id, r]) => (id !== e.id && (strategyId === undefined || r.strategyId === strategyId) ? sum + r.usd : sum), 0);
+    const limits = applyLimits({
+      amountIn,
+      usdIn,
+      depositUsd: null, // dust deposits are filtered when the pot is batched
+      minDepositUsd: null,
+      // Batches already respect minTradeUsd per leg; a leg shrunk by the balance clamp still goes through.
+      minTradeUsd: null,
+      maxTradeUsd: e.kind === "auto_buy" ? strategy?.maxTradeUsd ?? null : null,
+      dailyCapUsd: e.kind === "auto_buy" ? strategy?.dailyCapUsd ?? null : null,
+      spentTodayUsd: strategy ? this.store.spentTodayUsd(strategy.id, sizing) + reservedUsd(strategy.id) : 0,
+      globalMaxTradeUsd: isTopUp ? null : settings.globalMaxTradeUsd,
+      globalDailyCapUsd: isTopUp ? null : settings.globalDailyCapUsd,
+      globalSpentTodayUsd: this.store.spentTodayUsd(undefined, sizing) + reservedUsd(),
+    });
+    if (!limits.ok) throw limits.retryable ? new Error(limits.reason) : new SkipError(limits.reason);
+    amountIn = limits.amountIn;
+    if (!isTopUp && limits.usdIn !== null) this.reserved.set(e.id, { usd: limits.usdIn, strategyId: strategy?.id ?? null });
+
+    // The token's risk flags are stored for the owner to read; they never stop a buy. The refresh also
+    // keeps the market data (liquidity, price) the guards below rely on from going stale.
+    const token = assetOut === NATIVE ? null : await this.catalog.ensure(e.chain, assetOut);
+    const analysisAge = token?.risk ? Date.now() - Date.parse(token.risk.checkedAt) : Infinity;
+    const checked = token && analysisAge > ANALYSIS_MAX_AGE_MS ? await this.catalog.analyze(e.chain, assetOut).catch(() => token) : token;
+
+    const slippageBps = strategy?.slippageBps ?? Number(e.params.slippageBps ?? 100);
+    const dex = strategy?.dex ?? (e.params.dex as string | undefined) ?? "auto";
+    const vault = this.vaultContext(wallet, driver);
+    if (vault && assetOut === NATIVE) throw new SkipError("Gas top-ups don't apply to vault wallets: the operator pays gas");
+    if (vault) await this.assertVaultAllows(wallet, vault, e.assetIn, assetOut);
+    const quote = await driver.quote({
+      assetIn: e.assetIn, assetOut, amountIn, slippageBps, wallet: wallet.address,
+      // Vaults only accept V3 routes: every hop is checked against its pool's TWAP on-chain.
+      dexes: vault ? V3_DEXES.filter((d) => dex === "auto" || d === dex) : dex === "auto" ? undefined : [dex as SwapQuote["dex"]],
+    });
+    if (quote.expectedOut <= 0n) throw new SkipError("No route: the DEX returned zero output");
+    const maxImpact = strategy?.maxPriceImpactBps ?? Number(e.params.maxPriceImpactBps ?? 500);
+    await this.independentPriceGuard(e, quote, maxImpact, strategy);
+    if (quote.priceImpactBps !== null && quote.priceImpactBps > maxImpact) {
+      // The pool is too thin for this trade: the money goes back to the pot and the strategy retries later.
+      const reason = `Price impact ${(quote.priceImpactBps / 100).toFixed(2)}% exceeds the ${(maxImpact / 100).toFixed(2)}% limit`;
+      if (e.kind === "auto_buy" && strategy) this.deferToPot(e, reason, 15 * 60_000);
+      throw new SkipError(reason);
+    }
+    if (checked?.assetClass === "stock") await this.stockGuard(e, checked, quote, limits.usdIn, strategy);
+    const liquidity = quote.liquidityUsd ?? checked?.market?.liquidityUsd ?? null;
+    const minLiquidity = isTopUp ? null : strategy?.minLiquidityUsd ?? null;
+    if (minLiquidity !== null && (liquidity === null || liquidity < minLiquidity)) {
+      throw new SkipError(liquidity === null ? "Liquidity unknown; strategy requires a minimum" : `Liquidity $${Math.round(liquidity).toLocaleString("en-US")} is below the $${minLiquidity.toLocaleString("en-US")} minimum`);
+    }
+
+    // A simulated deposit has no funds behind it; aggregators (Jupiter) refuse to build a tx for an
+    // empty wallet, and there is nothing to simulate anyway — the quote is the paper result.
+    const feeLevel = this.feeLevel(e);
+    if (realFunds && e.kind === "auto_buy" && strategy && limits.usdIn !== null) await this.feeGuard(e, driver, feeLevel, strategy.maxFeePct, limits.usdIn);
+    const txs = !realFunds ? [] : vault ? await vault.support.buildSwap(quote, wallet.address, vault.operator) : await driver.buildSwap(quote, wallet.address, wallet.address, { feeLevel });
+    if (limits.notes.length) this.bus.log("info", "executor.limits", limits.notes.join("; "), { executionId: e.id });
+    return {
+      txs,
+      patch: {
+        amountIn: amountIn.toString(), expectedOut: quote.expectedOut.toString(), minOut: quote.minOut.toString(),
+        dex: quote.dex, route: quote.route, priceImpactBps: quote.priceImpactBps, usdValue: limits.usdIn, quote: serialize(quote),
+      },
+    };
+  }
+
+  /**
+   * An aggregator's quote is an answer from outside: a spoofed or faulty one can report a tiny output together with a
+   * matching minimum, and every later check (the simulation against minOut) would still pass. So the quoted output is
+   * compared with our own USD prices: it may not fall further below the input's value than the strategy's price-impact
+   * limit. On-chain quoters (EVM) read the pools themselves and need no second opinion; without a price for both sides
+   * there is nothing to compare, and the other guards stand.
+   */
+  private async independentPriceGuard(e: ExecutionRow, quote: SwapQuote, maxImpactBps: number, strategy: StrategyRow | null): Promise<void> {
+    if (quote.dex !== "jupiter") return;
+    const [inUsd, outUsd] = await Promise.all([
+      this.prices.valueUsd(e.chain, quote.assetIn, quote.amountIn).catch(() => null),
+      this.prices.valueUsd(e.chain, quote.assetOut, quote.expectedOut).catch(() => null),
+    ]);
+    if (inUsd === null || outUsd === null || inUsd <= 0) return;
+    if (outUsd >= inUsd * (1 - maxImpactBps / 10_000)) return;
+    const reason = `Quote pays $${outUsd.toFixed(2)} for $${inUsd.toFixed(2)}, more than ${(maxImpactBps / 100).toFixed(2)}% below our own prices`;
+    if (e.kind === "auto_buy" && strategy) this.deferToPot(e, reason, 15 * 60_000);
+    throw new SkipError(reason);
+  }
+
+  /**
+   * Last check before anything is built: if the fee for this leg jumped since the batch was planned
+   * (gas spike), give the money back to the pot instead of overpaying. Twice the strategy's limit,
+   * because the scheduler already checked the batch as a whole.
+   */
+  private async feeGuard(e: ExecutionRow, driver: ChainDriver, level: FeeLevel, maxFeePct: number, usdIn: number): Promise<void> {
+    const isVault = this.store.getWallet(e.walletId)?.keySource === "contract";
+    const fee = await driver.estimateSwapFee(level).then((f) => (isVault ? (f * 21n) / 10n : f)).catch(() => null);
+    const feeUsd = fee === null ? null : await this.prices.valueUsd(e.chain, NATIVE, fee).catch(() => null);
+    if (feeUsd === null || feeUsd <= ((2 * maxFeePct) / 100) * usdIn) return;
+    this.deferToPot(e, `fee ~$${feeUsd.toFixed(2)} is too high for a $${usdIn.toFixed(2)} buy`, 5 * 60_000);
+  }
+
+  /**
+   * Tokenized-stock checks: never buy while the issuer halted trading, and never pay more than
+   * maxPremiumPct over the underlying share price (DEX prices drift off-hours and in thin pools).
+   */
+  private async stockGuard(e: ExecutionRow, token: Token, quote: SwapQuote, usdIn: number | null, strategy: StrategyRow | null): Promise<void> {
+    const stock = token.stock;
+    if (!stock) return;
+    const auto = e.kind === "auto_buy" && strategy !== null;
+    if (stock.halted) {
+      const reason = `${stock.ticker}: the issuer halted trading`;
+      if (auto) this.deferToPot(e, reason, 30 * 60_000);
+      throw new SkipError(reason);
+    }
+    const maxPremium = strategy?.stockRules?.maxPremiumPct ?? null;
+    if (maxPremium === null || usdIn === null || quote.expectedOut <= 0n) return;
+    const ref = await this.catalog.stockReference(e.chain, token.address).catch(() => null);
+    if (ref === null) {
+      const reason = `${stock.ticker}: no reference share price to check the premium`;
+      if (auto) this.deferToPot(e, reason, 10 * 60_000);
+      throw new SkipError(reason);
+    }
+    const shares = toFloat(quote.expectedOut, token.decimals) * ref.unitsPerToken;
+    const premiumPct = (usdIn / shares / ref.priceUsd - 1) * 100;
+    if (premiumPct <= maxPremium) return;
+    const reason = `${stock.ticker}: DEX price is ${premiumPct.toFixed(2)}% above the share price ($${ref.priceUsd.toFixed(2)}), limit ${maxPremium}%`;
+    if (auto) this.deferToPot(e, reason, 15 * 60_000);
+    throw new SkipError(reason);
+  }
+
+  /** Gives the leg's money back to the strategy's pot and pauses its batching for a while. */
+  private deferToPot(e: ExecutionRow, reason: string, cooldownMs: number): never {
+    this.store.transaction(() => {
+      this.store.addCredit({ strategyId: e.strategyId!, walletId: e.walletId, depositId: null, sourceExecutionId: e.id, asset: e.assetIn, amount: e.amountIn, note: `Returned: ${reason}` });
+      this.store.setKv(`cooldown:${e.strategyId}`, { until: Date.now() + cooldownMs, reason });
+    });
+    throw new SkipError(`Deferred: ${reason}; returned to the pot`);
+  }
+
+  private async prepareTransfer(e: ExecutionRow, wallet: WalletRow, driver: ChainDriver): Promise<Prepared> {
+    if (!e.toAddress || !driver.isValidAddress(e.toAddress)) throw new PermanentError("Invalid destination address");
+    // Defense in depth: the API already enforces this, but nothing leaves without the owner's allowlist.
+    // Strategy forwards go only to the owner's address book; manual withdrawals may also move funds between own wallets.
+    const allowed = e.kind === "withdraw" ? isAllowedTransferDestination(this.store, e.chain, e.toAddress) : inAddressBook(this.store, e.chain, e.toAddress);
+    if (!allowed) throw new PermanentError(`Destination ${e.toAddress} is not in the address book`);
+    const vault = this.vaultContext(wallet, driver);
+    let amount = BigInt(e.amountIn);
+    if (e.mode === "live" || e.chain === "mock") {
+      const balance = await driver.getBalance(wallet.address, e.assetIn);
+      if (balance < amount) throw new PermanentError(`Balance ${balance} is below the transfer amount ${amount}`);
+      // A strategy forwarding the native coin it bought never pays for it out of the gas reserve (a vault's operator pays gas, so its coin is all spendable).
+      if (e.kind === "forward" && e.assetIn === NATIVE && !vault) {
+        const reserve = BigInt(this.store.getSettings().gasReserve[e.chain] ?? CHAINS[e.chain].defaultGasReserve);
+        const available = balance - reserve;
+        if (available <= 0n) throw new SkipError(`Balance is within the gas reserve (${CHAINS[e.chain].nativeSymbol}); not forwarding it`);
+        if (amount > available) amount = available;
+      }
+    }
+    const txs = vault ? await vault.support.buildForward(wallet.address, vault.operator, e.assetIn, e.toAddress, amount) : await driver.buildTransfer(wallet.address, e.assetIn, e.toAddress, amount);
+    const usd = await this.prices.valueUsd(e.chain, e.assetIn, amount).catch(() => null);
+    return { txs, patch: { amountIn: amount.toString(), usdValue: usd, route: `→ ${e.toAddress}` } };
+  }
+
+  /** Never spend the gas reserve; never spend more than the wallet holds. */
+  private async clampToBalance(e: ExecutionRow, wallet: WalletRow, driver: ChainDriver, amount: bigint): Promise<bigint> {
+    const reserve = BigInt(this.store.getSettings().gasReserve[e.chain] ?? CHAINS[e.chain].defaultGasReserve);
+    const vault = this.vaultContext(wallet, driver);
+    if (vault) {
+      // The vault holds the money; the operator pays gas, so the vault's native coin is all spendable.
+      const opNative = await driver.getBalance(vault.operator, NATIVE);
+      if (opNative < reserve / 4n) throw new SkipError(`Operator ${vault.operator} needs ${CHAINS[e.chain].nativeSymbol} for network fees`);
+      const balance = await driver.getBalance(wallet.address, e.assetIn);
+      if (balance <= 0n) throw new SkipError("Vault balance is zero");
+      return amount > balance ? balance : amount;
+    }
+    const native = await driver.getBalance(wallet.address, NATIVE);
+    if (e.assetIn === NATIVE) {
+      const available = native - reserve;
+      if (available <= 0n) throw new SkipError(`Balance is within the gas reserve (${CHAINS[e.chain].nativeSymbol})`);
+      return amount > available ? available : amount;
+    }
+    if (native < reserve / 4n) {
+      const reason = `Not enough ${CHAINS[e.chain].nativeSymbol} for network fees`;
+      // Pot money stays in the pot and is retried once the wallet has gas; nothing silently drops out of it.
+      if (e.strategyId && !e.parentId) this.deferToPot(e, reason, 10 * 60_000);
+      throw new SkipError(reason);
+    }
+    const balance = await driver.getBalance(wallet.address, e.assetIn);
+    if (balance <= 0n) throw new SkipError("Token balance is zero");
+    return amount > balance ? balance : amount;
+  }
+
+  // ------------------------------------------------------------------ paper mode
+
+  private async paperFill(e: ExecutionRow, wallet: WalletRow, driver: ChainDriver, txs: PreparedTx[]): Promise<void> {
+    let note = "Paper trade: quote only";
+    const first = txs[0];
+    // Simulated deposits and forwards of paper buys have no real balance behind them: quote only.
+    if (first && !this.simulatedFunds(e) && !e.parentId) {
+      const sim = await driver.simulate(first, first.from ?? wallet.address);
+      if (!sim.ok) throw new PermanentError(`Simulation failed: ${sim.error}`);
+      note = txs.length > 1 ? `Paper trade: ${first.label} simulated, ${txs.slice(1).map((t) => t.label).join(", ")} quoted` : "Paper trade: simulated successfully";
+    }
+    const out = isTransfer(e) ? e.amountIn : e.expectedOut;
+    const filled = this.advance(e, ["quoted"], { status: "confirmed", actualOut: out, error: null });
+    if (!filled) return; // cancelled while the simulation ran
+    this.bus.log("info", "executor.paper", `${note} — ${filled.route ?? filled.kind}`, { executionId: filled.id });
+    this.afterConfirmed(filled);
+  }
+
+  // ------------------------------------------------------------------ live (and simulator) path
+
+  private async signAndSend(e: ExecutionRow, wallet: WalletRow, driver: ChainDriver, txs: PreparedTx[], index: number): Promise<void> {
+    const tx = txs[index];
+    if (!tx) throw new PermanentError("Nothing to sign");
+    const sim = await driver.simulate(tx, tx.from ?? wallet.address);
+    if (!sim.ok) {
+      // Out of gas (fees, or rent for a token account) is not a broken trade: wait for the coin to arrive.
+      if (await this.outOfGas(e, driver, sim.error)) throw new WaitForGasError(`Waiting for ${CHAINS[e.chain].nativeSymbol} on the wallet to pay network fees and account rent`);
+      throw new PermanentError(`Simulation failed (${tx.label}): ${sim.error}`);
+    }
+    // The simulated result must honour the quote's floor: a route that would deliver less than minOut is never signed.
+    if (!isTransfer(e) && tx.label === "swap" && sim.amountOut !== null && e.minOut !== null && sim.amountOut < BigInt(e.minOut)) {
+      throw new PermanentError(`Simulation returned ${sim.amountOut} below the minimum ${e.minOut}; not signing`);
+    }
+    this.assertLiveAllowed(e);
+    // Last look before the key is used: the emergency stop may have been switched on while the quote and simulation ran
+    // (or, for the swap after its approval, while the approval was mined). The trade goes back to waiting; nothing is signed.
+    const stopped = this.emergencyStopped(e);
+    if (stopped) {
+      this.advance(e, ["simulated"], { status: "pending", error: `Not signed: ${stopped}`, attempts: Math.max(0, e.attempts - 1), nextAttemptAt: Date.now() + 10_000 });
+      return;
+    }
+    // A cancel (or anything else) that took the execution out of "simulated" while the simulation ran wins over signing.
+    if (this.store.getExecution(e.id)?.status !== "simulated") return;
+    const feeLevel = this.feeLevel(e);
+    const nonce = this.reusableNonce(e, tx.label);
+    const signed = await this.vault.withSecret(wallet.secret!, walletAad(wallet), (key) => driver.sign(tx, key, { feeLevel, ...(nonce !== undefined ? { nonce } : {}) }));
+    const record: TxRecord = { label: tx.label, signed, state: "signed" };
+    // Persist before broadcast: the raw tx is the recovery point.
+    e = this.save(e, { status: "signed", txs: [...e.txs, record], txHash: signed.hash });
+    e.params.remaining = txs.slice(index + 1);
+    this.store.db.prepare("UPDATE executions SET params = ? WHERE id = ?").run(JSON.stringify(e.params), e.id);
+    await this.broadcast(e, record);
+  }
+
+  private async broadcast(e: ExecutionRow, record: TxRecord): Promise<void> {
+    const driver = this.chains.get(e.chain);
+    if (record.state === "signed") {
+      // First send of a signed tx (right after signing, or after a restart): every switch is checked again, because the
+      // emergency stop may have gone on, or live trading off, since the signature. The tx is parked and re-checked later.
+      const blocked = this.firstSendBlocked(e);
+      if (blocked) {
+        this.save(e, { error: `Signed, not sent: ${blocked}`, nextAttemptAt: Date.now() + 10_000 });
+        return;
+      }
+    }
+    await driver.broadcast(record.signed);
+    const txs = e.txs.map((t) => (t.signed.hash === record.signed.hash ? { ...t, state: "submitted" as const, lastBroadcastAt: Date.now() } : t));
+    this.save(e, { status: "submitted", txs });
+    this.bus.log("info", "executor.broadcast", `${record.label} sent: ${record.signed.hash}`, { executionId: e.id, chain: e.chain, txHash: record.signed.hash });
+  }
+
+  private async track(e: ExecutionRow): Promise<void> {
+    const driver = this.chains.get(e.chain);
+    const index = e.txs.findIndex((t) => t.state === "signed" || t.state === "submitted");
+    let record = e.txs[index];
+    if (!record) throw new PermanentError("In-flight execution without a pending transaction");
+    const mark = (change: Partial<TxRecord>): TxRecord[] => e.txs.map((t, i) => (i === index ? { ...t, ...change } : t));
+
+    const wallet = this.store.getWallet(e.walletId)!;
+    // A forward of the native coin moves a known amount; there is nothing to measure on the receiving side.
+    const watch = isTransfer(e) ? (e.assetIn === NATIVE ? undefined : { owner: e.toAddress!, asset: e.assetIn }) : { owner: wallet.address, asset: e.assetOut! };
+    const status = await driver.getTxStatus(record.signed, watch);
+
+    if (status.state !== "expired" && record.expiredChecks) {
+      // The sightings have to be consecutive: any other answer starts the count again.
+      e = this.save(e, { txs: mark({ expiredChecks: undefined, lastExpiredCheckAt: undefined }) });
+      record = e.txs[index]!;
+    }
+
+    if (status.state === "pending") {
+      // A tx persisted as "signed" may never have reached the network (crash right after signing); broadcast() re-checks the switches first.
+      if (record.state === "signed") return this.broadcast(e, record);
+      if (Date.now() - (record.lastBroadcastAt ?? 0) > REBROADCAST_MS) await this.broadcast(e, record).catch(() => undefined);
+      return;
+    }
+    if (status.state === "expired") {
+      // One "expired" answer proves little: another node may know the receipt. The tx is given up on only when the answer
+      // repeats, spaced apart, and (EVM) the nonce is used at confirmation depth. The count is stored with the tx, so a
+      // restart neither loses nor skips it.
+      const now = Date.now();
+      const last = record.lastExpiredCheckAt ?? 0;
+      if (now - last < EXPIRY_GAP_MS) {
+        this.save(e, { nextAttemptAt: last + EXPIRY_GAP_MS });
+        return;
+      }
+      const seen = (record.expiredChecks ?? 0) + 1;
+      if (seen < EXPIRY_CHECKS) {
+        this.save(e, { txs: mark({ expiredChecks: seen, lastExpiredCheckAt: now }), nextAttemptAt: now + EXPIRY_GAP_MS });
+        return;
+      }
+      // Given up on. Whatever replaces it reuses its nonce (signAndSend), so at most one of the two can ever be mined; if this
+      // one did land after all, begin() finds it again before signing anything.
+      const txs = mark({ state: "expired", expiredChecks: seen, lastExpiredCheckAt: now });
+      if (e.attempts >= MAX_ATTEMPTS) {
+        this.save(e, { status: "failed", txs, error: "Transaction expired before inclusion (max attempts reached)" });
+      } else {
+        this.save(e, { status: "pending", txs, error: "Transaction expired before inclusion; retrying", nextAttemptAt: Date.now() + 5_000 });
+      }
+      this.bus.log("warn", "executor.expired", `${record.label} expired: ${record.signed.hash}`, { executionId: e.id });
+      return;
+    }
+
+    const fee = (BigInt(e.feeNative ?? "0") + (status.fee ?? 0n)).toString();
+    if (status.state === "failed") {
+      const txs = mark({ state: "failed", fee: status.fee?.toString() });
+      e = this.save(e, { status: "failed", txs, feeNative: fee, error: `On-chain failure (${record.label}): ${status.error}` });
+      this.bus.log("error", "executor.failed", `${record.label} reverted: ${status.error}`, { executionId: e.id, txHash: record.signed.hash });
+      await this.recordFeeUsd(e);
+      return;
+    }
+
+    const txs = mark({ state: "confirmed", fee: status.fee.toString(), amountOut: status.amountOut?.toString() ?? null });
+    e = this.save(e, { txs, feeNative: fee });
+    const remaining = (e.params.remaining as PreparedTx[] | undefined) ?? [];
+    if (remaining.length > 0) {
+      // e.g. the swap after its approval: simulate and sign it now that the approval has landed.
+      const wallet2 = this.store.getWallet(e.walletId)!;
+      e = this.save(e, { status: "simulated" });
+      await this.signAndSend(e, wallet2, driver, remaining, 0);
+      return;
+    }
+    // A buy whose output could not be measured is credited with its guaranteed floor, never the quote's hope: a forward of
+    // the bought amount must not be able to exceed what actually arrived.
+    const out = status.amountOut ?? (isTransfer(e) ? BigInt(e.amountIn) : null);
+    e = this.save(e, { status: "confirmed", actualOut: out?.toString() ?? e.minOut ?? e.expectedOut, error: null });
+    await this.recordFeeUsd(e);
+    this.bus.log("info", "executor.confirmed", `${e.kind} confirmed: ${e.route ?? ""} ${record.signed.hash}`, { executionId: e.id, txHash: record.signed.hash });
+    this.afterConfirmed(e);
+  }
+
+  private async recordFeeUsd(e: ExecutionRow): Promise<void> {
+    if (!e.feeNative) return;
+    const usd = await this.prices.valueUsd(e.chain, NATIVE, BigInt(e.feeNative)).catch(() => null);
+    if (usd !== null) this.save(e, { feeUsd: usd });
+  }
+
+  /** Buys with a forward destination get a child transfer of exactly what was received. */
+  private afterConfirmed(e: ExecutionRow): void {
+    if ((e.kind !== "auto_buy" && e.kind !== "manual_buy") || !e.toAddress || !e.actualOut || BigInt(e.actualOut) <= 0n) return;
+    const child = this.store.insertExecution({
+      kind: "forward", mode: e.mode, status: "pending", chain: e.chain, walletId: e.walletId, depositId: null,
+      strategyId: e.strategyId, parentId: e.id, assetIn: e.assetOut!, assetOut: null, amountIn: e.actualOut, toAddress: e.toAddress,
+    });
+    if (child) this.bus.publish({ type: "execution", execution: publicExecution(child) });
+  }
+
+  // ------------------------------------------------------------------ errors & persistence
+
+  private async outOfGas(e: ExecutionRow, driver: ChainDriver, error: string | null): Promise<boolean> {
+    const text = (error ?? "").toLowerCase();
+    if (/insufficient(funds|lamports| funds)|insufficientfundsforrent|insufficientfundsforfee|"custom":1\b/.test(text)) return true;
+    const wallet = this.store.getWallet(e.walletId);
+    if (!wallet) return false;
+    const reserve = BigInt(this.store.getSettings().gasReserve[e.chain] ?? CHAINS[e.chain].defaultGasReserve);
+    const native = await driver.getBalance(wallet.address, NATIVE).catch(() => null);
+    return native !== null && native < reserve / 4n;
+  }
+
+  private handleError(e: ExecutionRow, err: unknown): void {
+    const message = errorMessage(err);
+    if (!ACTIVE.includes(e.status)) {
+      // Cancelled (or otherwise settled) while the step was running: an error must never bring it back to life.
+      this.bus.logThrottled(`late:${e.id}`, 60_000, "warn", "executor.late", `${e.status} execution ${e.id}: ${message}`, { executionId: e.id });
+      return;
+    }
+    if (IN_FLIGHT.includes(e.status)) {
+      // Network trouble while tracking: keep the signed tx and try again shortly.
+      this.save(e, { error: message, nextAttemptAt: Date.now() + 5_000 });
+      this.bus.logThrottled(`track:${e.id}`, 60_000, "warn", "executor.track", `Tracking ${e.id}: ${message}`, { executionId: e.id });
+      return;
+    }
+    if (err instanceof WaitForGasError) {
+      // Not a failed attempt: retried every few minutes for as long as it takes, nothing is lost meanwhile.
+      this.save(e, { status: "pending", error: message, attempts: Math.max(0, e.attempts - 1), nextAttemptAt: Date.now() + GAS_WAIT_MS });
+      this.bus.logThrottled(`gas:${e.walletId}`, 30 * 60_000, "warn", "executor.gas", `${message}. Send a little ${CHAINS[e.chain].nativeSymbol} to the wallet.`, { executionId: e.id, walletId: e.walletId });
+      return;
+    }
+    if (err instanceof SkipError) {
+      this.save(e, { status: "skipped", error: message });
+      this.bus.log("info", "executor.skipped", message, { executionId: e.id, strategyId: e.strategyId });
+      return;
+    }
+    if (err instanceof PermanentError || e.attempts >= MAX_ATTEMPTS) {
+      this.save(e, { status: "failed", error: message });
+      this.bus.log("error", "executor.failed", message, { executionId: e.id, strategyId: e.strategyId });
+      return;
+    }
+    const backoff = Math.min(300_000, 5_000 * 2 ** Math.max(0, e.attempts - 1));
+    this.save(e, { status: "pending", error: `${message} (retrying)`, nextAttemptAt: Date.now() + backoff });
+    this.bus.logThrottled(`retry:${e.id}`, 30_000, "warn", "executor.retry", `Attempt ${e.attempts} failed: ${message}`, { executionId: e.id });
+  }
+
+  private save(e: ExecutionRow, patch: Partial<ExecutionPatch>): ExecutionRow {
+    const next = this.store.updateExecution(e.id, patch);
+    this.bus.publish({ type: "execution", execution: publicExecution(next) });
+    return next;
+  }
+}
+
+function isTransfer(e: ExecutionRow): boolean {
+  return e.kind === "forward" || e.kind === "withdraw";
+}
+
+function serialize(q: SwapQuote): unknown {
+  return JSON.parse(JSON.stringify(q, (_k, v) => (typeof v === "bigint" ? v.toString() : v)));
+}

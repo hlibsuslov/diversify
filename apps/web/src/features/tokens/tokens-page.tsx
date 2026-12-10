@@ -1,0 +1,130 @@
+import { useMemo, useRef } from "react";
+import { CoinsIcon, RefreshCwIcon, SearchXIcon } from "lucide-react";
+import { toast } from "sonner";
+import type { ChainKey, Token } from "@accrue/shared";
+import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Spinner } from "@/components/ui/spinner";
+import { DataPagination } from "@/components/common/data-pagination";
+import { PageTitle, Toolbar } from "@/components/layout/sub-nav";
+import { StrategiesNav } from "@/features/strategies/strategies-nav";
+import { EmptyState, ErrorState } from "@/components/common/states";
+import { useSyncTokens, useTokens } from "@/hooks/use-tokens";
+import { useT } from "@/lib/i18n";
+import { cn } from "@/lib/utils";
+import { ImportTokenDialog } from "./import-token-dialog";
+import { TokenFilterBar } from "./token-filters";
+import { TokenDialog } from "./token-dialog";
+import { TokenTable } from "./token-table";
+import { PAGE_SIZE, useTokenFilters } from "./use-token-filters";
+
+function parseSelected(value: string | null): { chain: ChainKey; address: string } | null {
+  if (!value) return null;
+  const i = value.indexOf(":");
+  return i > 0 ? { chain: value.slice(0, i) as ChainKey, address: value.slice(i + 1) } : null;
+}
+
+export default function TokensPage() {
+  const t = useT();
+  const { filters, query, update, toggleSort, clear, activeCount, panelCount, params, setParams } = useTokenFilters();
+  const tokens = useTokens(query);
+  const sync = useSyncTokens();
+  const selected = parseSelected(params.get("token"));
+
+  // Tags are read off the pages seen so far and kept, so narrowing the list does not shrink the tag menu.
+  const seenTags = useRef(new Set<string>());
+  const tags = useMemo(() => {
+    for (const token of tokens.data?.items ?? []) for (const tag of token.tags) seenTags.current.add(tag);
+    if (filters.tag) seenTags.current.add(filters.tag);
+    return [...seenTags.current].sort();
+  }, [tokens.data, filters.tag]);
+
+  function open(token: Pick<Token, "chain" | "address">) {
+    setParams((prev) => {
+      const next = new URLSearchParams(prev);
+      next.set("token", `${token.chain}:${token.address}`);
+      return next;
+    });
+  }
+  function close() {
+    setParams((prev) => {
+      const next = new URLSearchParams(prev);
+      next.delete("token");
+      return next;
+    });
+  }
+
+  return (
+    <>
+      <PageTitle>{t("strategies.nav.tokens")}</PageTitle>
+      <Toolbar nav={<StrategiesNav />}>
+          <ImportTokenDialog defaultChain={filters.chain} onImported={open} />
+          <Button
+            variant="outline"
+            disabled={sync.isPending}
+            onClick={() =>
+              sync.mutate(
+                { ...(filters.chain && { chain: filters.chain }) },
+                { onSuccess: ({ added }) => toast.success(added > 0 ? t.plural("tokens.page.added", added) : t("tokens.page.upToDate")) },
+              )
+            }
+          >
+            {sync.isPending ? <Spinner data-icon="inline-start" /> : <RefreshCwIcon data-icon="inline-start" />}
+            {t("tokens.page.sync")}
+          </Button>
+      </Toolbar>
+      <TokenFilterBar filters={filters} tags={tags} activeCount={activeCount} panelCount={panelCount} total={tokens.data?.total} onChange={update} onClear={clear} />
+
+      {tokens.isPending ? (
+        <div className="flex flex-col gap-2" role="status" aria-label={t("tokens.page.loading")}>
+          {Array.from({ length: 10 }, (_, i) => (
+            <Skeleton key={i} className="h-12 w-full" />
+          ))}
+        </div>
+      ) : tokens.isError ? (
+        <ErrorState error={tokens.error} onRetry={() => void tokens.refetch()} />
+      ) : tokens.data.items.length === 0 ? (
+        activeCount > 0 ? (
+          <EmptyState
+            icon={SearchXIcon}
+            title={t("tokens.page.noMatch")}
+            description={t("tokens.page.noMatchDesc")}
+            action={<Button variant="outline" onClick={clear}>{t("tokens.page.clearFilters")}</Button>}
+          />
+        ) : (
+          <EmptyState
+            icon={CoinsIcon}
+            title={t("tokens.page.emptyTitle")}
+            description={t("tokens.page.emptyDesc")}
+            action={
+              <Button onClick={() => sync.mutate({})} disabled={sync.isPending}>
+                {sync.isPending ? <Spinner data-icon="inline-start" /> : <RefreshCwIcon data-icon="inline-start" />}
+                {t("tokens.page.sync")}
+              </Button>
+            }
+          />
+        )
+      ) : (
+        <div className="flex flex-col gap-3" aria-busy={tokens.isFetching}>
+          <p className="text-xs text-muted-foreground tabular-nums" aria-live="polite">
+            {t.plural("tokens.page.count", tokens.data.total)}
+            {tokens.isFetching && t("tokens.page.updating")}
+          </p>
+          {/* Rows of the previous sort stay until the new ones arrive; a slow answer dims them so the click never looks ignored. */}
+          <div className={cn("transition-opacity duration-150", tokens.isPlaceholderData && "opacity-60 delay-200")}>
+            <TokenTable
+              tokens={tokens.data.items}
+              sort={filters.sort}
+              dir={filters.dir}
+              onSort={toggleSort}
+              onOpen={open}
+              selected={selected ? `${selected.chain}:${selected.address}` : null}
+            />
+          </div>
+          <DataPagination offset={filters.page * PAGE_SIZE} limit={PAGE_SIZE} count={tokens.data.items.length} total={tokens.data.total} onChange={(offset) => update({ page: offset / PAGE_SIZE })} />
+        </div>
+      )}
+      <TokenDialog chain={selected?.chain ?? null} address={selected?.address ?? null} onClose={close} />
+    </>
+  );
+}

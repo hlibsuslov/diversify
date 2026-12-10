@@ -1,0 +1,723 @@
+/**
+ * Dev-only in-memory API. Enabled with VITE_MOCK=1 (see main.tsx); never part of a production bundle.
+ * Query flags on first load: ?mock=signin,setup,vault-new,vault-locked,live,kill,empty,error,bulk
+ */
+import { basketDiffIsEmpty, CHAINS, cleanSources, diffBasket, LIVE_CONFIRM_PHRASE, NATIVE, TRUSTED_RANK_MAX, type AddressBookEntry, type Basket, type BasketChange, type ChainKey, type Deposit, type Execution, type QuoteView, type StreamEvent, type Strategy, type Token, type VaultBackup, type Wallet } from "@accrue/shared";
+import type { BatchPreview } from "@/lib/types";
+import { setTokenIconResolver } from "@/components/common/token-icon";
+import * as seed from "./mock-data";
+import { createActivityMock } from "./mock-activity";
+
+type Json = Record<string, any>;
+
+class MockHttpError extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: string,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+const flags = new Set((new URLSearchParams(window.location.search).get("mock") ?? "").split(",").filter(Boolean));
+const empty = flags.has("empty");
+
+const db = {
+  session: { authenticated: !flags.has("signin") && !flags.has("setup"), address: seed.OWNER_ADDRESS as string | null, kind: "evm" as "evm" | "solana" | "local" | null, authMode: "wallet" as const, setupRequired: flags.has("setup") },
+  vault: { initialized: !flags.has("vault-new"), unlocked: !flags.has("vault-new") && !flags.has("vault-locked"), autoUnlock: false, hasSeed: !flags.has("noseed"), seedBackedUp: !flags.has("noseed") && !flags.has("unbacked"), derivedWallets: 2, importedWallets: 1 },
+  settings: seed.buildSettings(),
+  chains: seed.buildChains(),
+  wallets: empty ? ([] as Wallet[]) : seed.buildWallets(),
+  balances: empty ? {} : seed.buildBalances(),
+  // ?mock=bulk adds a catalog the size of a real synced one (about 9,800 tokens), to try sorting and filtering at scale.
+  tokens: empty ? ([] as Token[]) : [...seed.buildTokens(), ...(flags.has("bulk") ? seed.buildBulkTokens(9_430) : [])],
+  baskets: empty ? ([] as Basket[]) : seed.buildBaskets(),
+  basketChanges: empty ? ([] as BasketChange[]) : seed.buildBasketChanges(),
+  // ?mock=strategies-2 keeps only the first two strategies (few strategies get the large cards).
+  strategies: empty ? ([] as Strategy[]) : seed.buildStrategies().slice(0, Number([...flags].find((f) => /^strategies-\d+$/.test(f))?.split("-")[1] ?? Infinity)),
+  ...(empty ? { deposits: [] as Deposit[], executions: [] as Execution[] } : seed.buildDepositsAndExecutions()),
+  events: empty ? [] : seed.buildEvents(),
+  apiKeys: empty ? [] : seed.buildApiKeys(),
+  addressBook: empty ? ([] as AddressBookEntry[]) : seed.buildAddressBook(),
+  telegram: seed.buildTelegram(flags.has("tg-active") ? "active" : flags.has("tg-error") ? "error" : flags.has("tg-waiting") ? "waiting_for_start" : "off"),
+};
+if (flags.has("live")) db.settings.tradingMode = "live";
+if (flags.has("kill")) db.settings.killSwitch = true;
+
+// ---------- Live stream ----------
+
+const streams = new Set<MockEventSource>();
+function emit(event: StreamEvent) {
+  for (const s of streams) s.dispatch(event);
+}
+
+class MockEventSource {
+  static readonly CONNECTING = 0;
+  static readonly OPEN = 1;
+  static readonly CLOSED = 2;
+  readyState = 0;
+  onopen: ((e: Event) => void) | null = null;
+  onerror: ((e: Event) => void) | null = null;
+  onmessage: ((e: MessageEvent<string>) => void) | null = null;
+  constructor(readonly url: string) {
+    streams.add(this);
+    setTimeout(() => {
+      this.readyState = 1;
+      this.onopen?.(new Event("open"));
+    }, 250);
+  }
+  dispatch(event: StreamEvent) {
+    this.onmessage?.(new MessageEvent("message", { data: JSON.stringify(event) }));
+  }
+  close() {
+    this.readyState = 2;
+    streams.delete(this);
+  }
+  addEventListener() {}
+  removeEventListener() {}
+}
+
+// ---------- Helpers ----------
+
+const find = <T extends { id: string }>(list: T[], id: string | undefined, what: string): T => {
+  const item = list.find((x) => x.id === id);
+  if (!item) throw new MockHttpError(404, "not_found", `${what} not found`);
+  return item;
+};
+
+const tokenOf = (chain: string, address: string) => db.tokens.find((t) => t.chain === chain && t.address.toLowerCase() === address.toLowerCase());
+
+function assetInfo(chain: ChainKey, asset: string) {
+  if (asset === NATIVE) return { symbol: CHAINS[chain].nativeSymbol, decimals: CHAINS[chain].nativeDecimals, price: seed.NATIVE_PRICE[chain] ?? 1, liq: 100_000_000 };
+  const t = tokenOf(chain, asset);
+  if (!t) throw new MockHttpError(400, "unknown_token", "Unknown token for this chain. Import it first.");
+  return { symbol: t.symbol, decimals: t.decimals, price: t.market?.priceUsd ?? 1, liq: t.market?.liquidityUsd ?? 0 };
+}
+
+// Coherent batches (deposit -> buys -> forwards) behind the grouped Activity timeline.
+const activity = empty ? null : createActivityMock({ db, info: assetInfo });
+
+function quote(chain: ChainKey, assetIn: string, assetOut: string, amountIn: string, slippageBps: number): QuoteView {
+  const a = assetInfo(chain, assetIn);
+  const b = assetInfo(chain, assetOut);
+  const usdIn = (Number(BigInt(amountIn) / 10n ** BigInt(Math.max(0, a.decimals - 6))) / 1e6) * a.price;
+  const impactBps = Math.min(2500, Math.max(2, Math.round((usdIn / Math.max(b.liq, 1)) * 20_000)));
+  const outHuman = (usdIn / b.price) * (1 - 0.003 - impactBps / 10_000);
+  const expected = BigInt(Math.round(outHuman * 1e6)) * 10n ** BigInt(Math.max(0, b.decimals - 6));
+  const warnings: string[] = [];
+  if (impactBps >= 300) warnings.push(`Price impact is high (${(impactBps / 100).toFixed(2)}%).`);
+  if (b.liq < 100_000) warnings.push("Pool liquidity is thin. Expect slippage and difficulty selling.");
+  const dex = CHAINS[chain].dexes[0] ?? "mock";
+  return {
+    dex,
+    route: `${a.symbol} > ${b.symbol}${assetIn !== NATIVE && assetOut !== NATIVE && chain !== "solana" ? " (via WETH)" : ""}`,
+    amountIn,
+    expectedOut: expected.toString(),
+    minOut: ((expected * BigInt(10_000 - slippageBps)) / 10_000n).toString(),
+    priceImpactBps: impactBps,
+    liquidityUsd: b.liq,
+    gasEstimate: chain === "solana" ? "5000" : "184000",
+    usdValueIn: Math.round(usdIn * 100) / 100,
+    warnings,
+  };
+}
+
+function settle(ex: Execution, to: Execution["status"], delay = 1400) {
+  setTimeout(() => {
+    ex.status = to;
+    ex.updatedAt = new Date().toISOString();
+    if (to === "confirmed") {
+      ex.actualOut = ex.expectedOut;
+      ex.txHash = `0x${seed.hex(64)}`;
+      ex.feeUsd = 1.42;
+    }
+    emit({ type: "execution", execution: { ...ex } });
+  }, delay);
+}
+
+function newExecution(partial: Partial<Execution> & Pick<Execution, "chain" | "walletId" | "assetIn" | "amountIn" | "kind">): Execution {
+  const now = new Date().toISOString();
+  const ex: Execution = {
+    id: seed.newId("x"),
+    mode: db.settings.tradingMode,
+    status: db.settings.killSwitch ? "held" : "pending",
+    depositId: null,
+    strategyId: null,
+    batchId: null,
+    parentId: null,
+    assetOut: null,
+    expectedOut: null,
+    minOut: null,
+    actualOut: null,
+    toAddress: null,
+    dex: null,
+    route: null,
+    priceImpactBps: null,
+    usdValue: null,
+    txHash: null,
+    feeNative: null,
+    feeUsd: null,
+    error: null,
+    attempts: 1,
+    createdAt: now,
+    updatedAt: now,
+    ...partial,
+  };
+  db.executions.unshift(ex);
+  emit({ type: "execution", execution: { ...ex } });
+  if (ex.status === "pending") settle(ex, "confirmed");
+  return ex;
+}
+
+// ---------- Routes ----------
+
+type Handler = (ctx: { params: Record<string, string>; query: URLSearchParams; body: Json }) => unknown;
+const routes: { method: string; re: RegExp; keys: string[]; handler: Handler }[] = [];
+function route(method: string, path: string, handler: Handler) {
+  const keys: string[] = [];
+  const re = new RegExp(`^${path.replace(/:(\w+)/g, (_m, k: string) => (keys.push(k), "([^/]+)"))}$`);
+  routes.push({ method, re, keys, handler });
+}
+
+const page = <T>(items: T[], q: URLSearchParams, max = 100) => {
+  const limit = Math.min(Number(q.get("limit") ?? max), 500);
+  const offset = Number(q.get("offset") ?? 0);
+  return items.slice(offset, offset + limit);
+};
+
+// Auth and vault
+route("GET", "/auth/session", () => db.session);
+const mockAdmins = [{ kind: "evm" as const, address: "0x71c7656ec7ab88b098defb751b7401b5f6d8976f", current: true, configured: false }];
+route("GET", "/auth/admins", () => mockAdmins);
+route("POST", "/auth/link/challenge", ({ body }) => ({ message: `Link this wallet to Accrue\nAddress: ${body.address}\nNonce: ${seed.hex(16)}`, nonce: seed.hex(16), expiresAt: new Date(Date.now() + 300_000).toISOString() }));
+route("POST", "/auth/link/verify", ({ body }) => {
+  if (!mockAdmins.some((a) => a.address === body.address)) mockAdmins.push({ kind: body.kind, address: body.address, current: false, configured: false });
+  return mockAdmins;
+});
+route("DELETE", "/auth/admins/:kind/:address", ({ params }) => {
+  const i = mockAdmins.findIndex((a) => a.kind === params.kind && a.address === params.address && !a.current);
+  if (i < 0) throw new MockHttpError(409, "cannot_unlink", "This wallet cannot be removed.");
+  mockAdmins.splice(i, 1);
+  return mockAdmins;
+});
+route("POST", "/auth/challenge", ({ body }) => ({ message: `Sign in to Accrue\nAddress: ${body.address}\nNonce: ${seed.hex(16)}`, nonce: seed.hex(16), expiresAt: new Date(Date.now() + 300_000).toISOString() }));
+route("POST", "/auth/verify", ({ body }) => {
+  if (db.session.setupRequired && !body.setupCode) throw new MockHttpError(403, "setup_code_required", "Enter the setup code from the server log.");
+  Object.assign(db.session, { authenticated: true, address: body.address, kind: body.kind, setupRequired: false });
+  return { ok: true };
+});
+route("POST", "/auth/logout", () => {
+  db.session.authenticated = false;
+});
+route("GET", "/vault", () => db.vault);
+route("POST", "/vault/init", ({ body }) => {
+  if (String(body.password ?? "").length < 12) throw new MockHttpError(400, "invalid_password", "Use at least 12 characters");
+  Object.assign(db.vault, { initialized: true, unlocked: true });
+  return db.vault;
+});
+route("POST", "/vault/unlock", ({ body }) => {
+  if (body.password === "wrong") throw new MockHttpError(401, "bad_password", "That password is not correct.");
+  db.vault.unlocked = true;
+  return db.vault;
+});
+route("POST", "/vault/lock", () => {
+  db.vault.unlocked = false;
+  return db.vault;
+});
+
+// Overview and settings
+route("GET", "/overview", () => {
+  const day = Date.now() - 86_400_000;
+  const recent = db.executions.filter((e) => new Date(e.createdAt).getTime() > day);
+  return {
+    tradingMode: db.settings.tradingMode,
+    killSwitch: db.settings.killSwitch,
+    vault: db.vault,
+    chains: db.chains,
+    counts: {
+      wallets: db.wallets.length,
+      strategies: db.strategies.length,
+      activeStrategies: db.strategies.filter((s) => s.enabled).length,
+      deposits24h: db.deposits.filter((d) => new Date(d.detectedAt).getTime() > day).length,
+      executions24h: recent.length,
+      failed24h: recent.filter((e) => e.status === "failed").length,
+      held: db.executions.filter((e) => e.status === "held").length,
+      inFlight: db.executions.filter((e) => ["pending", "quoted", "signed", "submitted"].includes(e.status)).length,
+    },
+    volume24hUsd: Math.round(recent.reduce((s, e) => s + (e.usdValue ?? 0), 0) * 100) / 100,
+    fees24hUsd: Math.round(recent.reduce((s, e) => s + (e.feeUsd ?? 0), 0) * 100) / 100,
+  };
+});
+route("GET", "/settings", () => db.settings);
+route("PATCH", "/settings", ({ body }) => Object.assign(db.settings, body));
+route("PATCH", "/settings/sources", ({ body }) => {
+  Object.assign(db.settings.sources, cleanSources(body));
+  for (const c of db.chains) {
+    const first = db.settings.sources.rpc[c.key]?.[0];
+    if (first) c.rpcHost = new URL(first).host;
+  }
+  return db.settings;
+});
+// Pretends to ping a node: "down" or "wrong" in the URL fails, anything else answers.
+route("POST", "/settings/sources/rpc-test", ({ body }) => {
+  const url = String(body.url);
+  if (/down/i.test(url)) return { ok: false, blockHeight: null, latencyMs: null, error: "Cannot connect (ECONNREFUSED)" };
+  if (/wrong/i.test(url)) return { ok: false, blockHeight: null, latencyMs: null, error: "Wrong network: chain id 11155111, expected 1 (Ethereum)" };
+  return { ok: true, blockHeight: String(21_402_118 + url.length), latencyMs: 24 + (url.length % 7) * 17, error: null };
+});
+route("POST", "/settings/trading-mode", ({ body }) => {
+  if (body.mode === "live") {
+    if (!db.settings.liveAllowedByEnv) throw new MockHttpError(403, "live_disabled", "Live trading is disabled by the server.");
+    if (body.confirmPhrase !== LIVE_CONFIRM_PHRASE) throw new MockHttpError(400, "bad_phrase", "Confirmation phrase does not match.");
+  }
+  db.settings.tradingMode = body.mode;
+  emit({ type: "state", tradingMode: db.settings.tradingMode, killSwitch: db.settings.killSwitch });
+  return db.settings;
+});
+route("POST", "/settings/kill-switch", ({ body }) => {
+  db.settings.killSwitch = Boolean(body.on);
+  emit({ type: "state", tradingMode: db.settings.tradingMode, killSwitch: db.settings.killSwitch });
+  return db.settings;
+});
+
+// Wallets
+route("GET", "/wallets", () => db.wallets);
+route("POST", "/wallets", ({ body }) => {
+  const chain = body.chain as ChainKey;
+  const address = body.mode === "watch" ? body.address : CHAINS[chain].kind === "solana" ? Array.from({ length: 44 }, () => "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz123456789"[Math.floor(Math.random() * 57)]).join("") : `0x${seed.hex(40)}`;
+  const keySource = body.mode === "derive" ? "seed" : body.mode === "watch" ? "watch" : "standalone";
+  if (body.mode === "derive" && !db.vault.hasSeed) throw new MockHttpError(400, "no_seed", "Create a recovery phrase first.");
+  const index = db.wallets.filter((w) => w.keySource === "seed").length;
+  const path = CHAINS[chain].kind === "solana" ? `m/44'/501'/${index}'/0'` : `m/44'/60'/0'/0/${index}`;
+  const w: Wallet = { id: seed.newId("w"), chain, address, label: body.label, role: body.role ?? "deposit", hasKey: body.mode !== "watch", keySource, derivationPath: keySource === "seed" ? path : null, vault: null, enabled: true, createdAt: new Date().toISOString() };
+  db.wallets.push(w);
+  db.balances[w.id] = [];
+  if (keySource === "seed") db.vault.derivedWallets += 1;
+  if (keySource === "standalone") db.vault.importedWallets += 1;
+  return w;
+});
+route("PATCH", "/wallets/:id", ({ params, body }) => Object.assign(find(db.wallets, params.id, "Wallet"), body));
+route("DELETE", "/wallets/:id", ({ params }) => {
+  find(db.wallets, params.id, "Wallet");
+  db.wallets = db.wallets.filter((w) => w.id !== params.id);
+  db.strategies = db.strategies.filter((s) => s.walletId !== params.id);
+});
+route("GET", "/wallets/:id/balances", ({ params }) => db.balances[params.id as string] ?? []);
+// Contract wallets need a real browser wallet on a real chain, so the mock only explains itself.
+route("POST", "/vaults/prepare", () => {
+  throw new MockHttpError(400, "mock_mode", "Contract wallets cannot be created in mock mode.");
+});
+route("POST", "/withdraw", ({ body }) => {
+  const w = find(db.wallets, body.walletId, "Wallet");
+  if (!db.addressBook.some((e) => e.chain === w.chain && e.address.toLowerCase() === String(body.to).toLowerCase())) throw new MockHttpError(400, "not_in_address_book", `${body.to} is not in the address book for ${CHAINS[w.chain].name}. Add it there first.`);
+  return newExecution({ kind: "withdraw", chain: w.chain, walletId: w.id, assetIn: body.asset, amountIn: body.amount, toAddress: body.to });
+});
+
+// Tokens
+const RISK_RANK: Record<string, number> = { low: 1, medium: 2, high: 3 };
+/** Mirrors the server: top-ranked crypto, or a stock from a trusted issuer that is not halted. */
+const isTrusted = (t: Token) => (t.rank !== null && t.rank <= TRUSTED_RANK_MAX) || (t.assetClass === "stock" && t.stock !== null && !t.stock.halted);
+route("GET", "/tokens", ({ query: q }) => {
+  const text = q.get("q")?.toLowerCase();
+  let items = db.tokens.filter((t) => {
+    if (q.get("chain") && t.chain !== q.get("chain")) return false;
+    if (q.get("assetClass") && t.assetClass !== q.get("assetClass")) return false;
+    if (text && !`${t.symbol} ${t.name} ${t.address}`.toLowerCase().includes(text)) return false;
+    if (q.get("verified") === "true" && !t.verified) return false;
+    if (q.get("favorite") === "true" && !t.favorite) return false;
+    if (q.get("minLiquidityUsd") && (t.market?.liquidityUsd ?? 0) < Number(q.get("minLiquidityUsd"))) return false;
+    if (q.get("minVolume24hUsd") && (t.market?.volume24hUsd ?? 0) < Number(q.get("minVolume24hUsd"))) return false;
+    if (q.get("maxRisk") && (RISK_RANK[t.risk?.level ?? ""] ?? 99) > (RISK_RANK[q.get("maxRisk") as string] ?? 0)) return false;
+    if (q.get("tag") && !t.tags.includes(q.get("tag") as string)) return false;
+    if (q.get("trusted") === "true" && !isTrusted(t)) return false;
+    return true;
+  });
+  // Same rules as the server: the chosen sort alone decides, tokens without a value come last in either direction, ties fall back to symbol, chain, address.
+  const value: Record<string, (t: Token) => number | string | null | undefined> = {
+    liquidity: (t) => t.market?.liquidityUsd,
+    volume: (t) => t.market?.volume24hUsd,
+    marketCap: (t) => t.market?.marketCapUsd ?? t.market?.fdvUsd,
+    change24h: (t) => t.market?.priceChange24hPct,
+    symbol: (t) => t.symbol.toLowerCase() || null,
+    rank: (t) => t.rank,
+    updated: (t) => t.updatedAt,
+  };
+  const sort = value[q.get("sort") ?? ""] ? (q.get("sort") as string) : "liquidity";
+  const natural = sort === "rank" || sort === "symbol" ? "asc" : "desc";
+  const sign = (q.get("dir") ?? natural) === "asc" ? 1 : -1;
+  const valueOf = value[sort]!;
+  const byText = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+  items = [...items].sort((a, b) => {
+    const x = valueOf(a);
+    const y = valueOf(b);
+    if ((x ?? null) !== null && (y ?? null) !== null && x !== y) return (x! < y! ? -1 : 1) * sign;
+    if ((x ?? null) === null && (y ?? null) !== null) return 1;
+    if ((x ?? null) !== null && (y ?? null) === null) return -1;
+    return byText(a.symbol.toLowerCase(), b.symbol.toLowerCase()) || byText(a.chain, b.chain) || byText(a.address, b.address);
+  });
+  return { items: page(items, q, 100), total: items.length };
+});
+route("POST", "/tokens/import", ({ body }) => {
+  const existing = tokenOf(body.chain, body.address);
+  if (existing) return existing;
+  const t: Token = { chain: body.chain, address: body.address, symbol: `TKN${seed.hex(2).toUpperCase()}`, name: "Imported token", decimals: 18, logoUrl: null, assetClass: "crypto", stock: null, sources: ["on-chain"], verified: false, favorite: false, tags: ["imported"], market: null, risk: null, rank: null, updatedAt: new Date().toISOString() };
+  db.tokens.unshift(t);
+  return t;
+});
+route("POST", "/tokens/sync", () => ({ added: 37 }));
+route("GET", "/tokens/:chain/:address", ({ params }) => {
+  const t = tokenOf(params.chain as string, params.address as string);
+  if (!t) throw new MockHttpError(404, "not_found", "Token not found");
+  return t;
+});
+route("PATCH", "/tokens/:chain/:address", ({ params, body }) => {
+  const t = tokenOf(params.chain as string, params.address as string);
+  if (!t) throw new MockHttpError(404, "not_found", "Token not found");
+  return Object.assign(t, body);
+});
+route("POST", "/tokens/:chain/:address/refresh", ({ params }) => {
+  const t = tokenOf(params.chain as string, params.address as string);
+  if (!t) throw new MockHttpError(404, "not_found", "Token not found");
+  const now = new Date().toISOString();
+  t.market = t.market ?? { priceUsd: 0.0123, liquidityUsd: 84_000, volume24hUsd: 210_000, fdvUsd: 1_200_000, marketCapUsd: 900_000, priceChange24hPct: 4.2, pairCreatedAt: now, topPairUrl: null, updatedAt: now };
+  t.market.updatedAt = now;
+  t.risk = t.risk ? { ...t.risk, checkedAt: now } : { level: "medium", flags: [{ code: "low_liquidity", severity: "warn", message: "Pool liquidity is below $150K." }], checkedAt: now };
+  return t;
+});
+
+// Baskets, strategies, pots
+const DAYMS = 86_400_000;
+const PERIOD_MS = { day: DAYMS, week: 7 * DAYMS, month: 30 * DAYMS } as const;
+
+function withState(s: Strategy): Strategy {
+  if (s.allocation.mode === "basket") return { ...s, state: { ...s.state, activeBasketId: s.allocation.basketId } };
+  const anchor = new Date(s.allocation.anchor).getTime();
+  const ms = PERIOD_MS[s.allocation.period];
+  const n = Math.floor((Date.now() - anchor) / ms);
+  const len = s.allocation.basketIds.length;
+  return { ...s, state: { ...s.state, activeBasketId: n < 0 ? null : (s.allocation.basketIds[n % len] ?? null), nextBasketAt: new Date(anchor + (Math.max(n, -1) + 1) * ms).toISOString() } };
+}
+
+function usdToBase(chain: ChainKey, asset: string, usd: number): string {
+  const a = assetInfo(chain, asset);
+  return (BigInt(Math.round((usd / a.price) * 1e6)) * 10n ** BigInt(Math.max(0, a.decimals - 6))).toString();
+}
+
+function previewOf(s: Strategy): BatchPreview {
+  const basket = db.baskets.find((b) => b.id === (withState(s).state.activeBasketId ?? ""));
+  const potAsset = s.state.pot[0]?.asset ?? NATIVE;
+  const total = s.state.potUsd ?? 0;
+  if (!basket || total === 0) return { basketId: basket?.id ?? "", totalUsd: total, feeEstimateUsd: 0, legs: [] };
+  // Deterministic stand-in for "what you hold now" so the weights look plausible.
+  const scored = basket.items.map((it, i) => ({ it, current: Math.max(100, it.weightBps + ((i * 7 + 3) % 9 - 4) * 100) }));
+  const chosen = (s.rebalance === "drift" ? [...scored].sort((a, b) => a.current - a.it.weightBps - (b.current - b.it.weightBps)) : [...scored].sort((a, b) => b.it.weightBps - a.it.weightBps)).slice(0, s.maxAssetsPerBuy);
+  const weightSum = chosen.reduce((n, c) => n + c.it.weightBps, 0);
+  const legs = chosen.map((c) => {
+    const usd = s.rebalance === "drift" ? total / chosen.length : (total * c.it.weightBps) / weightSum;
+    const amountIn = usdToBase(s.chain, potAsset, usd);
+    let q: QuoteView | null = null;
+    let error: string | null = null;
+    try {
+      q = quote(s.chain, potAsset, c.it.token, amountIn, s.slippageBps);
+    } catch (err) {
+      error = err instanceof Error ? err.message : "No route";
+    }
+    return { assetIn: potAsset, assetOut: c.it.token, symbolOut: tokenOf(s.chain, c.it.token)?.symbol ?? null, amountIn, usdValue: Math.round(usd * 100) / 100, targetWeightBps: c.it.weightBps, currentWeightBps: c.current, quote: q, error };
+  });
+  return { basketId: basket.id, totalUsd: total, feeEstimateUsd: Math.round(legs.length * 0.31 * 100) / 100, legs };
+}
+
+function runBatch(s: Strategy): number {
+  const preview = previewOf(s);
+  const batchId = seed.newId("batch");
+  for (const leg of preview.legs) {
+    newExecution({ kind: "auto_buy", chain: s.chain, walletId: s.walletId, strategyId: s.id, batchId, assetIn: leg.assetIn, assetOut: leg.assetOut, amountIn: leg.amountIn, expectedOut: leg.quote?.expectedOut ?? null, minOut: leg.quote?.minOut ?? null, dex: leg.quote?.dex ?? null, route: leg.quote?.route ?? null, priceImpactBps: leg.quote?.priceImpactBps ?? null, usdValue: leg.usdValue });
+  }
+  s.state = { ...s.state, pot: [], potUsd: 0, lastBatchAt: new Date().toISOString(), waitingReason: null };
+  return preview.legs.length;
+}
+
+route("GET", "/baskets", () => db.baskets);
+route("POST", "/baskets", ({ body }) => {
+  const now = new Date().toISOString();
+  const b = { ...body, id: seed.newId("b"), createdAt: now, updatedAt: now } as Basket;
+  db.baskets.push(b);
+  return b;
+});
+route("PUT", "/baskets/:id", ({ params, body }) => {
+  const basket = find(db.baskets, params.id, "Basket");
+  const before = basket.items;
+  Object.assign(basket, body, { updatedAt: new Date().toISOString() });
+  const diff = diffBasket(basket.chain, before, basket.items);
+  if (!basketDiffIsEmpty(diff)) db.basketChanges.unshift({ id: Math.max(0, ...db.basketChanges.map((c) => c.id)) + 1, basketId: basket.id, basketName: basket.name, at: basket.updatedAt, before, after: basket.items });
+  return basket;
+});
+route("DELETE", "/baskets/:id", ({ params }) => {
+  find(db.baskets, params.id, "Basket");
+  const used = db.strategies.find((s) => (s.allocation.mode === "basket" ? [s.allocation.basketId] : s.allocation.basketIds).includes(params.id as string));
+  if (used) throw new MockHttpError(409, "basket_in_use", `"${used.name}" still uses this basket. Pick another basket there first.`);
+  db.baskets = db.baskets.filter((b) => b.id !== params.id);
+});
+
+route("GET", "/strategies", () => db.strategies.map(withState));
+route("GET", "/strategies/:id/basket-changes", ({ params }) => {
+  const s = find(db.strategies, params.id, "Strategy");
+  const ids = s.allocation.mode === "basket" ? [s.allocation.basketId] : s.allocation.basketIds;
+  return db.basketChanges.filter((c) => ids.includes(c.basketId));
+});
+const saveStrategy = (existing: Strategy | undefined, body: Json): Strategy => {
+  const w = find(db.wallets, body.walletId, "Wallet");
+  const now = new Date().toISOString();
+  const state = existing?.state ?? seed.emptyState();
+  const next = { ...(existing ?? { id: seed.newId("s"), createdAt: now }), ...body, chain: w.chain, updatedAt: now, state } as Strategy;
+  if (existing) db.strategies[db.strategies.indexOf(existing)] = next;
+  else db.strategies.push(next);
+  return withState(next);
+};
+route("POST", "/strategies", ({ body }) => saveStrategy(undefined, body));
+route("PUT", "/strategies/:id", ({ params, body }) => saveStrategy(find(db.strategies, params.id, "Strategy"), body));
+route("PATCH", "/strategies/:id", ({ params, body }) => withState(Object.assign(find(db.strategies, params.id, "Strategy"), body)));
+route("DELETE", "/strategies/:id", ({ params }) => {
+  find(db.strategies, params.id, "Strategy");
+  db.strategies = db.strategies.filter((s) => s.id !== params.id);
+});
+route("POST", "/strategies/:id/preview", ({ params }) => previewOf(find(db.strategies, params.id, "Strategy")));
+route("POST", "/strategies/:id/run-now", ({ params }) => {
+  const s = find(db.strategies, params.id, "Strategy");
+  if ((s.state.potUsd ?? 0) === 0) throw new MockHttpError(400, "empty_pot", "The pot is empty.");
+  return { executions: runBatch(s) };
+});
+
+route("GET", "/strategies/:id/funding", ({ params }) => {
+  const s = find(db.strategies, params.id, "Strategy");
+  const usdc = s.chain === "solana" ? "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v" : "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48";
+  return [
+    { asset: usdc, symbol: "USDC", decimals: 6, balance: "152400000", reserved: "7400000", available: "145000000", availableUsd: 145 },
+    { asset: "native", symbol: s.chain === "solana" ? "SOL" : s.chain === "bsc" ? "BNB" : "ETH", decimals: s.chain === "solana" ? 9 : 18, balance: "90000000000000000", reserved: "30000000000000000", available: "60000000000000000", availableUsd: 37.2 },
+  ];
+});
+route("POST", "/strategies/:id/fund", ({ params, body }) => {
+  const s = find(db.strategies, params.id, "Strategy");
+  return { added: body.amount === "max" ? "145000000" : body.amount, executions: body.runNow ? runBatch(s) : 0, waitingReason: body.runNow ? null : "Waits for the next daily buy" };
+});
+
+// Activity
+route("GET", "/activity/feed", ({ query: q }) => activity?.feed(q) ?? { items: [], total: 0 });
+route("GET", "/activity/trace/:id", ({ params }) => {
+  const trace = activity?.trace(params.id as string);
+  if (!trace) throw new MockHttpError(404, "not_found", "No batch or transaction with this id");
+  return trace;
+});
+const paged = <T>(items: T[], q: URLSearchParams) => ({ items: page(items, q, 100), total: items.length });
+route("GET", "/deposits", ({ query: q }) => paged(db.deposits.filter((d) => (!q.get("chain") || d.chain === q.get("chain")) && (!q.get("walletId") || d.walletId === q.get("walletId"))), q));
+route("POST", "/deposits/simulate", ({ body }) => {
+  const w = find(db.wallets, body.walletId, "Wallet");
+  const info = assetInfo(w.chain, body.asset);
+  const usd = (Number(BigInt(body.amount) / 10n ** BigInt(Math.max(0, info.decimals - 6))) / 1e6) * info.price;
+  const dep: Deposit = { id: seed.newId("d"), chain: w.chain, walletId: w.id, txHash: `0x${seed.hex(64)}`, logIndex: 0, asset: body.asset, symbol: info.symbol, decimals: info.decimals, amount: body.amount, fromAddress: null, blockNumber: "0", status: "confirmed", usdValue: Math.round(usd * 100) / 100, simulated: true, detectedAt: new Date().toISOString() };
+  db.deposits.unshift(dep);
+  emit({ type: "deposit", deposit: dep });
+  for (const s of db.strategies.filter((x) => x.enabled && x.walletId === w.id && (x.triggerAssets.includes("*") || x.triggerAssets.includes(body.asset)))) {
+    const share = (BigInt(body.amount) * BigInt(s.percentBps)) / 10_000n;
+    const entry = s.state.pot.find((p) => p.asset === body.asset);
+    const addUsd = Math.round(((usd * s.percentBps) / 10_000) * 100) / 100;
+    if (entry) {
+      entry.amount = (BigInt(entry.amount) + share).toString();
+      entry.usdValue = Math.round(((entry.usdValue ?? 0) + addUsd) * 100) / 100;
+    } else s.state.pot.push({ asset: body.asset, symbol: info.symbol, decimals: info.decimals, amount: share.toString(), usdValue: addUsd });
+    s.state.potUsd = Math.round(s.state.pot.reduce((n, p) => n + (p.usdValue ?? 0), 0) * 100) / 100;
+    const need = s.schedule.mode === "threshold" ? s.schedule.minBatchUsd : (s.minBatchUsd ?? 0);
+    if (s.schedule.mode === "per_deposit" && (s.state.potUsd ?? 0) >= need) runBatch(s);
+    else if (s.schedule.mode === "threshold" && (s.state.potUsd ?? 0) >= need) runBatch(s);
+  }
+  return dep;
+});
+route("GET", "/executions", ({ query: q }) =>
+  paged(
+    db.executions.filter((e) => (["status", "kind", "chain"] as const).every((k) => !q.get(k) || e[k] === q.get(k)) && (!q.get("strategyId") || e.strategyId === q.get("strategyId")) && (!q.get("walletId") || e.walletId === q.get("walletId"))),
+    q,
+  ),
+);
+route("POST", "/executions/release-all", () => {
+  const held = db.executions.filter((e) => e.status === "held");
+  held.forEach((e) => ((e.status = "pending"), settle(e, "confirmed")));
+  return { count: held.length };
+});
+route("POST", "/executions/cancel-held", () => {
+  const held = db.executions.filter((e) => e.status === "held");
+  held.forEach((e) => ((e.status = "cancelled"), emit({ type: "execution", execution: { ...e } })));
+  return { count: held.length };
+});
+route("POST", "/executions/:id/:action", ({ params }) => {
+  const e = find(db.executions, params.id, "Execution");
+  if (params.action === "cancel") e.status = "cancelled";
+  else {
+    e.status = "pending";
+    e.error = null;
+    e.attempts += params.action === "retry" ? 1 : 0;
+    settle(e, "confirmed");
+  }
+  emit({ type: "execution", execution: { ...e } });
+  return e;
+});
+
+// Trading
+route("POST", "/trade/quote", ({ body }) => {
+  const w = find(db.wallets, body.walletId, "Wallet");
+  return quote(w.chain, body.assetIn, body.assetOut, body.amountIn, body.slippageBps ?? 100);
+});
+route("POST", "/trade/execute", ({ body }) => {
+  const w = find(db.wallets, body.walletId, "Wallet");
+  const q = quote(w.chain, body.assetIn, body.assetOut, body.amountIn, body.slippageBps ?? 100);
+  return newExecution({ kind: "manual_buy", chain: w.chain, walletId: w.id, assetIn: body.assetIn, assetOut: body.assetOut, amountIn: body.amountIn, expectedOut: q.expectedOut, minOut: q.minOut, dex: q.dex, route: q.route, priceImpactBps: q.priceImpactBps, usdValue: q.usdValueIn });
+});
+
+// Analytics, events, keys
+route("GET", "/analytics", ({ query: q }) => ({ ...seed.buildAnalytics((q.get("range") as "7d") ?? "30d", db.strategies, db.baskets), includePaper: q.get("includePaper") !== "false" }));
+route("GET", "/events", ({ query: q }) => {
+  const before = q.get("beforeId") ? Number(q.get("beforeId")) : Infinity;
+  return page(db.events.filter((e) => e.id < before && (!q.get("level") || e.level === q.get("level"))), q, 100);
+});
+route("GET", "/api-keys", () => db.apiKeys);
+route("POST", "/api-keys", ({ body }) => {
+  const key = { id: seed.newId("k"), name: body.name, scope: body.scope, createdAt: new Date().toISOString(), lastUsedAt: null };
+  db.apiKeys.unshift(key);
+  return { ...key, secret: `acr_${seed.hex(48)}` };
+});
+route("DELETE", "/api-keys/:id", ({ params }) => {
+  db.apiKeys = db.apiKeys.filter((k) => k.id !== params.id);
+});
+
+// Gas, keys and recovery phrase
+const WORDS = "abandon ability able about above absent absorb abstract absurd abuse access accident account accuse achieve acid acoustic acquire across act action actor actress actual adapt add addict address adjust admit adult advance advice aerobic affair afford afraid again age agent agree ahead aim air airport aisle alarm album alcohol alert alien all alley allow almost alone alpha already also alter always amateur amazing among amount amused analyst anchor ancient anger angle angry animal ankle announce annual another answer antenna antique anxiety any apart apology appear apple approve april arch arctic area arena argue arm armed armor army around arrange arrest arrive arrow art artefact artist artwork ask aspect assault asset assist assume asthma athlete atom attack attend attitude attract auction audit august aunt author auto autumn average avocado avoid awake aware away awesome awful awkward axis".split(" ");
+let phrase: string[] = [];
+const makePhrase = (n: number) => Array.from({ length: n }, (_, i) => WORDS[(i * 7 + Math.floor(Math.random() * 40)) % WORDS.length] as string);
+route("GET", "/wallets/:id/gas", ({ params }) => {
+  const w = find(db.wallets, params.id, "Wallet");
+  if (!w.hasKey) throw new MockHttpError(400, "watch_only", "Watch-only wallets have no gas status.");
+  return seed.buildGas(w.id);
+});
+route("POST", "/wallets/:id/reveal", ({ params, body }) => {
+  const w = find(db.wallets, params.id, "Wallet");
+  if (body.password === "wrong") throw new MockHttpError(401, "bad_password", "That password is not correct.");
+  return CHAINS[w.chain].kind === "solana" ? { privateKey: `${seed.hex(10)}3xKq${seed.hex(20)}`.replace(/[0-9a-f]{4}/g, "Zq7K"), format: "base58" } : { privateKey: `0x${seed.hex(64)}`, format: "hex" };
+});
+route("POST", "/vault/seed", ({ body }) => {
+  phrase = body.mode === "import" ? String(body.mnemonic).split(/\s+/) : makePhrase(body.words ?? 24);
+  db.vault.hasSeed = true;
+  db.vault.seedBackedUp = false;
+  return { mnemonic: phrase.join(" ") };
+});
+route("POST", "/vault/seed/reveal", ({ body }) => {
+  if (body.password === "wrong") throw new MockHttpError(401, "bad_password", "That password is not correct.");
+  if (phrase.length === 0) phrase = makePhrase(24);
+  return { mnemonic: phrase.join(" ") };
+});
+route("POST", "/vault/seed/confirm-backup", () => {
+  db.vault.seedBackedUp = true;
+  return db.vault;
+});
+route("POST", "/vault/password", ({ body }) => {
+  if (body.current === "wrong") throw new MockHttpError(401, "bad_password", "The current password is not correct.");
+});
+route("POST", "/vault/backup", ({ body }) => {
+  if (body.password === "wrong") throw new MockHttpError(401, "bad_password", "That password is not correct.");
+  const backup: VaultBackup = { format: "accrue-vault-backup", version: 1, createdAt: new Date().toISOString(), header: { kdf: "scrypt" }, seed: seed.hex(64), wallets: [] };
+  return backup;
+});
+route("POST", "/vault/restore", ({ body }) => {
+  if (body.password === "wrong") throw new MockHttpError(401, "bad_password", "That password does not open this backup.");
+  return db.vault;
+});
+
+// Address book and Telegram
+route("GET", "/address-book", () => db.addressBook);
+route("POST", "/address-book", ({ body }) => {
+  const chain = body.chain as ChainKey;
+  const address = CHAINS[chain].kind === "evm" ? String(body.address).toLowerCase() : String(body.address);
+  if (db.addressBook.some((e) => e.chain === chain && e.address === address)) throw new MockHttpError(409, "duplicate", "Already in the address book");
+  const entry: AddressBookEntry = { id: seed.newId("a"), chain, address, label: body.label, createdAt: new Date().toISOString() };
+  db.addressBook.push(entry);
+  return entry;
+});
+route("DELETE", "/address-book/:id", ({ params }) => {
+  const entry = find(db.addressBook, params.id, "Address");
+  const users = db.strategies.filter((s) => s.destination.mode === "forward" && s.destination.address.toLowerCase() === entry.address.toLowerCase());
+  if (users.length) throw new MockHttpError(409, "in_use", `Strategies forward to it: ${users.map((s) => s.name).join(", ")}`);
+  db.addressBook = db.addressBook.filter((e) => e.id !== entry.id);
+});
+
+let telegramTimer: ReturnType<typeof setTimeout> | undefined;
+route("GET", "/integrations/telegram", () => db.telegram);
+/** Demo bind link: the "owner" opens it a few seconds later. */
+function mockBind() {
+  const expiresAt = new Date(Date.now() + 15 * 60_000).toISOString();
+  const code = Array.from(crypto.getRandomValues(new Uint8Array(18)), (b) => "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"[b % 64]).join("");
+  db.telegram = { ...db.telegram, bindExpiresAt: expiresAt };
+  clearTimeout(telegramTimer);
+  telegramTimer = setTimeout(() => (db.telegram = { ...db.telegram, status: "active", boundUserId: "100200300", bindExpiresAt: null }), 7000);
+  return { ...db.telegram, bind: { code, url: `https://t.me/${db.telegram.botUsername}?start=${code}`, expiresAt } };
+}
+route("PUT", "/integrations/telegram", ({ body }) => {
+  db.telegram = { ...db.telegram, configured: true, botUsername: "accrue_demo_bot", ownerUsername: String(body.ownerUsername).replace(/^@/, ""), status: "waiting_for_start", boundUserId: null, lastError: null, notifications: { ...db.telegram.notifications, ...body.notifications } };
+  return mockBind();
+});
+route("POST", "/integrations/telegram/rebind", () => mockBind());
+route("PATCH", "/integrations/telegram", ({ body }) => {
+  db.telegram = { ...db.telegram, ...(body.ownerUsername && { ownerUsername: String(body.ownerUsername).replace(/^@/, "") }), notifications: { ...db.telegram.notifications, ...body.notifications } };
+  return db.telegram;
+});
+route("DELETE", "/integrations/telegram", () => {
+  clearTimeout(telegramTimer);
+  db.telegram = seed.buildTelegram("off");
+});
+route("POST", "/integrations/telegram/test", () => {
+  if (db.telegram.status === "error") throw new MockHttpError(502, "telegram_error", "Telegram answered: 401 Unauthorized (bot token revoked).");
+  return { ok: true };
+});
+
+// ---------- Install ----------
+
+const delay = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const json = (data: unknown, status = 200) => new Response(data === undefined ? null : JSON.stringify(data), { status: data === undefined && status === 200 ? 204 : status, headers: { "Content-Type": "application/json" } });
+
+/** Colored discs with a letter, as data URLs, so icon rows look real in the mock. */
+function mockIcon(chain: ChainKey, asset: string): string {
+  const symbol = asset === NATIVE ? CHAINS[chain].nativeSymbol : (tokenOf(chain, asset)?.symbol ?? "?");
+  let hash = 0;
+  for (const c of asset) hash = (hash * 31 + c.charCodeAt(0)) | 0;
+  const hue = 215 + (Math.abs(hash) % 50) - 20;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><circle cx="24" cy="24" r="24" fill="hsl(${hue} 55% 42%)"/><text x="24" y="30" text-anchor="middle" font-family="Inter,Arial,sans-serif" font-weight="600" font-size="17" fill="#fff">${symbol.slice(0, 2).toUpperCase()}</text></svg>`;
+  return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
+}
+
+export function installMock() {
+  setTokenIconResolver(mockIcon);
+  const realFetch = window.fetch.bind(window);
+  window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url, window.location.origin);
+    if (!url.pathname.startsWith("/api/")) return realFetch(input, init);
+    const path = url.pathname.slice(4);
+    const method = (init?.method ?? "GET").toUpperCase();
+    await delay(140 + Math.random() * 220);
+    try {
+      if (flags.has("error") && !path.startsWith("/auth") && !path.startsWith("/vault")) throw new MockHttpError(500, "internal", "Mock server error: the database is unreachable.");
+      for (const r of routes) {
+        if (r.method !== method) continue;
+        const m = r.re.exec(path);
+        if (!m) continue;
+        const params = Object.fromEntries(r.keys.map((k, i) => [k, decodeURIComponent(m[i + 1] ?? "")]));
+        const body = typeof init?.body === "string" && init.body ? (JSON.parse(init.body) as Json) : {};
+        return json(structuredClone(r.handler({ params, query: url.searchParams, body })));
+      }
+      throw new MockHttpError(404, "not_found", `No mock for ${method} ${path}`);
+    } catch (err) {
+      if (err instanceof MockHttpError) return json({ error: err.code, message: err.message }, err.status);
+      return json({ error: "mock_error", message: err instanceof Error ? err.message : "Mock failure" }, 500);
+    }
+  };
+  window.EventSource = MockEventSource as unknown as typeof EventSource;
+  console.info("[accrue] mock API enabled", [...flags]);
+}
+

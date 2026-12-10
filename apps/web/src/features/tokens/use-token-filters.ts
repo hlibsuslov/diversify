@@ -1,0 +1,160 @@
+import { useCallback, useMemo } from "react";
+import { useSearchParams } from "react-router";
+import { ChainKey, TOKEN_SORT_DEFAULT_DIR, type TokenQuery } from "@accrue/shared";
+
+export const PAGE_SIZE = 50;
+export type SortKey = TokenQuery["sort"];
+export type SortDir = NonNullable<TokenQuery["dir"]>;
+export type MaxRisk = NonNullable<TokenQuery["maxRisk"]>;
+export type AssetClassFilter = "all" | NonNullable<TokenQuery["assetClass"]>;
+
+/** Every sort the server offers. Each starts in its natural direction (rank #1 first, A to Z, the rest biggest or newest first) and a second click flips it. */
+export const SORTS: SortKey[] = ["liquidity", "volume", "marketCap", "change24h", "price", "rank", "symbol", "chain", "pairAge", "updated"];
+const DEFAULT_SORT: SortKey = "liquidity";
+export const defaultDir = (sort: SortKey): SortDir => TOKEN_SORT_DEFAULT_DIR[sort];
+const RISKS: MaxRisk[] = ["low", "medium", "high"];
+
+export interface TokenFilters {
+  chain: ChainKey | undefined;
+  assetClass: AssetClassFilter;
+  q: string;
+  verified: boolean;
+  favorite: boolean;
+  minLiquidityUsd: number | undefined;
+  minVolume24hUsd: number | undefined;
+  maxRisk: MaxRisk | undefined;
+  tag: string | undefined;
+  /** Only the trusted universe: top {TRUSTED_RANK_MAX} by market cap, plus stocks from trusted issuers. */
+  trusted: boolean;
+  sort: SortKey;
+  /** Direction of the sort as shown: the URL value, or the sort's natural one. */
+  dir: SortDir;
+  page: number;
+}
+
+function readSort(v: string | null): SortKey {
+  return SORTS.includes(v as SortKey) ? (v as SortKey) : DEFAULT_SORT;
+}
+function readDir(v: string | null): SortDir | undefined {
+  return v === "asc" || v === "desc" ? v : undefined;
+}
+
+/**
+ * The address bar as it is now. React Router gives a functional update the params of the last render, so
+ * two changes made before it re-renders (two quick clicks, a key press right after a click) would
+ * overwrite each other; the history entry is already current by then.
+ */
+const currentParams = () => new URLSearchParams(window.location.search);
+
+function num(v: string | null): number | undefined {
+  if (!v) return undefined;
+  const n = Number(v);
+  return Number.isFinite(n) && n > 0 ? n : undefined;
+}
+
+/** Filter state lives in the URL, so views are shareable and the back button works. */
+export function useTokenFilters() {
+  const [params, setParams] = useSearchParams();
+
+  const filters = useMemo<TokenFilters>(() => {
+    const chain = ChainKey.safeParse(params.get("chain"));
+    const sort = readSort(params.get("sort"));
+    const risk = params.get("risk") as MaxRisk | null;
+    const cls = params.get("class");
+    return {
+      chain: chain.success ? chain.data : undefined,
+      assetClass: cls === "crypto" || cls === "stock" ? cls : "all",
+      q: params.get("q") ?? "",
+      verified: params.get("verified") === "1",
+      favorite: params.get("favorite") === "1",
+      minLiquidityUsd: num(params.get("minLiq")),
+      minVolume24hUsd: num(params.get("minVol")),
+      maxRisk: risk && RISKS.includes(risk) ? risk : undefined,
+      tag: params.get("tag") ?? undefined,
+      trusted: params.get("top") === "1",
+      sort,
+      dir: readDir(params.get("dir")) ?? defaultDir(sort),
+      page: Math.max(0, Number(params.get("page") ?? 0) || 0),
+    };
+  }, [params]);
+
+  const update = useCallback(
+    (patch: Partial<TokenFilters>) => {
+      const prev = currentParams();
+      const next = new URLSearchParams(prev);
+      const set = (key: string, value: string | number | boolean | undefined) => {
+        if (value === undefined || value === "" || value === false || value === 0) next.delete(key);
+        else next.set(key, value === true ? "1" : String(value));
+      };
+      if ("chain" in patch) set("chain", patch.chain);
+      if ("assetClass" in patch) set("class", patch.assetClass === "all" ? undefined : patch.assetClass);
+      if ("q" in patch) set("q", patch.q);
+      if ("verified" in patch) set("verified", patch.verified);
+      if ("favorite" in patch) set("favorite", patch.favorite);
+      if ("minLiquidityUsd" in patch) set("minLiq", patch.minLiquidityUsd);
+      if ("minVolume24hUsd" in patch) set("minVol", patch.minVolume24hUsd);
+      if ("maxRisk" in patch) set("risk", patch.maxRisk);
+      if ("tag" in patch) set("tag", patch.tag);
+      if ("trusted" in patch) set("top", patch.trusted);
+      if ("sort" in patch || "dir" in patch) {
+        // A new sort starts in its own natural direction; only a direction that differs from it is kept in the URL.
+        const sort = patch.sort ?? readSort(prev.get("sort"));
+        const dir = "dir" in patch ? patch.dir : "sort" in patch ? undefined : readDir(prev.get("dir"));
+        set("sort", sort === DEFAULT_SORT ? undefined : sort);
+        set("dir", dir === defaultDir(sort) ? undefined : dir);
+      }
+      set("page", "page" in patch ? patch.page : undefined);
+      setParams(next, { replace: true });
+    },
+    [setParams],
+  );
+
+  /** A column header or the sort menu: another key starts that sort, the same key flips its direction. */
+  const toggleSort = useCallback(
+    (key: SortKey) => update(key === filters.sort ? { dir: filters.dir === "asc" ? "desc" : "asc" } : { sort: key }),
+    [update, filters.sort, filters.dir],
+  );
+
+  const clear = useCallback(() => {
+    const next = new URLSearchParams();
+    const selected = currentParams().get("token");
+    if (selected) next.set("token", selected);
+    setParams(next, { replace: true });
+  }, [setParams]);
+
+  const query = useMemo<Partial<TokenQuery>>(
+    () => ({
+      ...(filters.chain && { chain: filters.chain }),
+      ...(filters.assetClass !== "all" && { assetClass: filters.assetClass }),
+      ...(filters.q && { q: filters.q }),
+      ...(filters.verified && { verified: true }),
+      ...(filters.favorite && { favorite: true }),
+      ...(filters.minLiquidityUsd && { minLiquidityUsd: filters.minLiquidityUsd }),
+      ...(filters.minVolume24hUsd && { minVolume24hUsd: filters.minVolume24hUsd }),
+      ...(filters.maxRisk && { maxRisk: filters.maxRisk }),
+      ...(filters.tag && { tag: filters.tag }),
+      ...(filters.trusted && { trusted: true }),
+      sort: filters.sort,
+      ...(filters.dir !== defaultDir(filters.sort) && { dir: filters.dir }),
+      limit: PAGE_SIZE,
+      offset: filters.page * PAGE_SIZE,
+    }),
+    [filters],
+  );
+
+  /** Filters behind the "Filters" button; the search box is always in view, so it is not counted here. */
+  const panelCount = [
+    filters.chain,
+    filters.assetClass !== "all" ? filters.assetClass : undefined,
+    filters.verified || undefined,
+    filters.favorite || undefined,
+    filters.trusted || undefined,
+    filters.minLiquidityUsd,
+    filters.minVolume24hUsd,
+    filters.maxRisk,
+    filters.tag,
+  ].filter(Boolean).length;
+  const activeCount = panelCount + (filters.q ? 1 : 0);
+
+  return { filters, query, update, toggleSort, clear, activeCount, panelCount, params, setParams };
+}

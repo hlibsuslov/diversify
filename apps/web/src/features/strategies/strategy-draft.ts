@@ -1,0 +1,239 @@
+import { NATIVE, StrategyInput, type Allocation, type ChainKey, type DexId, type FeeLevel, type Schedule, type Strategy } from "@accrue/shared";
+import { bpsToPct, pctToBps, normalizeDecimal } from "@/lib/format";
+import { tNow } from "@/lib/i18n";
+import type { Rebalance } from "@/lib/types";
+import { DEFAULT_FEE, DEFAULT_TIMING, feePatch, timingPatch } from "./speed-presets";
+
+/** Form-friendly shape: numbers stay strings until submit so people can type freely. */
+export interface StrategyDraft {
+  name: string;
+  enabled: boolean;
+  /** "new": a fresh deposit address for this strategy is derived on Create. "existing": use `walletId`. */
+  addressMode: "new" | "existing";
+  /** Chain of the new address (addressMode "new"). */
+  newChain: ChainKey;
+  walletId: string;
+  triggerMode: "any" | "specific";
+  triggerNative: boolean;
+  triggerTokens: string[];
+  percent: string;
+  allocMode: "basket" | "rotation";
+  basketId: string;
+  rotationPeriod: "day" | "week" | "month";
+  rotationBasketIds: string[];
+  /** YYYY-MM-DD, interpreted as 00:00 UTC. */
+  rotationAnchor: string;
+  rebalance: Rebalance;
+  maxAssetsPerBuy: string;
+  scheduleMode: Schedule["mode"];
+  every: "hour" | "day" | "week";
+  atUtc: string;
+  weekday: string;
+  thresholdUsd: string;
+  minBatchUsd: string;
+  maxFeePct: string;
+  feeLevel: FeeLevel;
+  stockHours: "market_hours" | "any";
+  /** Percent; blank = no limit. */
+  stockPremium: string;
+  minDepositUsd: string;
+  minTradeUsd: string;
+  maxTradeUsd: string;
+  dailyCapUsd: string;
+  minLiquidityUsd: string;
+  slippagePct: string;
+  maxImpactPct: string;
+  dex: "auto" | DexId;
+  destMode: "hold" | "forward";
+  forwardTo: string;
+}
+
+export type DraftErrors = Partial<Record<keyof StrategyDraft, string>>;
+
+export const todayUtc = () => new Date().toISOString().slice(0, 10);
+
+export const emptyDraft = (walletId = ""): StrategyDraft => ({
+  name: "",
+  enabled: true,
+  addressMode: "new",
+  newChain: "ethereum",
+  walletId,
+  triggerMode: "any",
+  triggerNative: true,
+  triggerTokens: [],
+  percent: "25",
+  allocMode: "basket",
+  basketId: "",
+  rotationPeriod: "week",
+  rotationBasketIds: [],
+  rotationAnchor: todayUtc(),
+  rebalance: "drift",
+  maxAssetsPerBuy: "20",
+  scheduleMode: "interval",
+  every: "day",
+  atUtc: "12:00",
+  weekday: "1",
+  thresholdUsd: "20",
+  minBatchUsd: "",
+  maxFeePct: "2",
+  feeLevel: "economy",
+  stockHours: "market_hours",
+  stockPremium: "2",
+  minDepositUsd: "",
+  minTradeUsd: "",
+  maxTradeUsd: "",
+  dailyCapUsd: "",
+  minLiquidityUsd: "",
+  slippagePct: "1",
+  maxImpactPct: "3",
+  dex: "auto",
+  destMode: "hold",
+  forwardTo: "",
+  // The default speed decides schedule, fee level, minimum batch, fee cap and slippage.
+  ...timingPatch(DEFAULT_TIMING),
+  ...feePatch(DEFAULT_FEE),
+});
+
+const str = (n: number | null) => (n === null ? "" : String(n));
+
+export function draftFromStrategy(s: Strategy): StrategyDraft {
+  const any = s.triggerAssets.includes("*");
+  const d = emptyDraft(s.walletId);
+  const alloc = s.allocation;
+  const sched = s.schedule;
+  return {
+    ...d,
+    name: s.name,
+    enabled: s.enabled,
+    addressMode: "existing",
+    triggerMode: any ? "any" : "specific",
+    triggerNative: any ? true : s.triggerAssets.includes(NATIVE),
+    triggerTokens: any ? [] : s.triggerAssets.filter((a) => a !== NATIVE),
+    percent: String(bpsToPct(s.percentBps)),
+    allocMode: alloc.mode,
+    basketId: alloc.mode === "basket" ? alloc.basketId : "",
+    rotationPeriod: alloc.mode === "rotation" ? alloc.period : d.rotationPeriod,
+    rotationBasketIds: alloc.mode === "rotation" ? alloc.basketIds : [],
+    rotationAnchor: alloc.mode === "rotation" ? alloc.anchor.slice(0, 10) : d.rotationAnchor,
+    rebalance: s.rebalance,
+    maxAssetsPerBuy: String(s.maxAssetsPerBuy),
+    scheduleMode: sched.mode,
+    every: sched.mode === "interval" ? sched.every : d.every,
+    atUtc: sched.mode === "interval" ? sched.atUtc : d.atUtc,
+    weekday: sched.mode === "interval" ? String(sched.weekday) : d.weekday,
+    thresholdUsd: sched.mode === "threshold" ? String(sched.minBatchUsd) : d.thresholdUsd,
+    minBatchUsd: str(s.minBatchUsd),
+    maxFeePct: String(s.maxFeePct),
+    feeLevel: s.feeLevel,
+    stockHours: s.stockRules.tradingHours,
+    stockPremium: str(s.stockRules.maxPremiumPct),
+    minDepositUsd: str(s.minDepositUsd),
+    minTradeUsd: str(s.minTradeUsd),
+    maxTradeUsd: str(s.maxTradeUsd),
+    dailyCapUsd: str(s.dailyCapUsd),
+    minLiquidityUsd: str(s.minLiquidityUsd),
+    slippagePct: String(bpsToPct(s.slippageBps)),
+    maxImpactPct: String(bpsToPct(s.maxPriceImpactBps)),
+    dex: s.dex,
+    destMode: s.destination.mode,
+    forwardTo: s.destination.mode === "forward" ? s.destination.address : "",
+  };
+}
+
+const parseNum = (v: string): number | null => (v.trim() === "" ? null : Number(normalizeDecimal(v)));
+
+export const percentValue = (draft: StrategyDraft): number => (draft.percent.trim() === "" ? Number.NaN : Number(draft.percent));
+
+export function triggerAssets(d: StrategyDraft): string[] {
+  if (d.triggerMode === "any") return ["*"];
+  return [...(d.triggerNative ? [NATIVE] : []), ...d.triggerTokens];
+}
+
+function allocationOf(d: StrategyDraft): Allocation {
+  return d.allocMode === "basket"
+    ? { mode: "basket", basketId: d.basketId }
+    : { mode: "rotation", period: d.rotationPeriod, basketIds: d.rotationBasketIds, anchor: `${d.rotationAnchor}T00:00:00.000Z` };
+}
+
+function scheduleOf(d: StrategyDraft): Schedule {
+  if (d.scheduleMode === "per_deposit") return { mode: "per_deposit" };
+  if (d.scheduleMode === "threshold") return { mode: "threshold", minBatchUsd: Number(d.thresholdUsd) };
+  return { mode: "interval", every: d.every, atUtc: d.atUtc, weekday: Number(d.weekday) };
+}
+
+/** Stand-in for the wallet that does not exist yet while the draft is validated; the caller swaps in the derived wallet's id. */
+export const NEW_ADDRESS_WALLET = "new-address";
+
+/**
+ * Validates the draft and builds the payload; errors are keyed by draft field.
+ * With a new address the share is 100% (everything sent there belongs to the strategy) and `walletId` is NEW_ADDRESS_WALLET.
+ */
+export function buildInput(d: StrategyDraft, chain: ChainKey | undefined): { input: StrategyInput | null; errors: DraftErrors } {
+  const errors: DraftErrors = {};
+  const ownAddress = d.addressMode === "new";
+  const usdFields = ["minBatchUsd", "minDepositUsd", "minTradeUsd", "maxTradeUsd", "dailyCapUsd", "minLiquidityUsd"] as const;
+  const usd: Record<(typeof usdFields)[number], number | null> = { minBatchUsd: null, minDepositUsd: null, minTradeUsd: null, maxTradeUsd: null, dailyCapUsd: null, minLiquidityUsd: null };
+  for (const key of usdFields) {
+    const n = parseNum(d[key]);
+    if (n !== null && (!Number.isFinite(n) || n < 0)) errors[key] = tNow("strategies.errors.usdRange");
+    else usd[key] = n;
+  }
+  if (usd.minTradeUsd !== null && usd.maxTradeUsd !== null && usd.minTradeUsd > usd.maxTradeUsd) errors.maxTradeUsd = tNow("strategies.errors.maxTrade");
+
+  const percent = ownAddress ? 100 : percentValue(d);
+  if (!Number.isFinite(percent) || percent <= 0 || percent > 100) errors.percent = tNow("strategies.errors.percent");
+  const slippage = Number(d.slippagePct);
+  if (!Number.isFinite(slippage) || slippage < 0.01 || slippage > 50) errors.slippagePct = tNow("strategies.errors.slippage");
+  const impact = Number(d.maxImpactPct);
+  if (!Number.isFinite(impact) || impact < 0.01 || impact > 100) errors.maxImpactPct = tNow("strategies.errors.impact");
+  const maxFee = Number(d.maxFeePct);
+  if (!Number.isFinite(maxFee) || maxFee < 0.1 || maxFee > 50) errors.maxFeePct = tNow("strategies.errors.maxFee");
+  const premium = parseNum(d.stockPremium);
+  if (premium !== null && (!Number.isFinite(premium) || premium < 0.1 || premium > 50)) errors.stockPremium = tNow("strategies.errors.premium");
+  const maxAssets = Number(d.maxAssetsPerBuy);
+  if (!Number.isInteger(maxAssets) || maxAssets < 1 || maxAssets > 20) errors.maxAssetsPerBuy = tNow("strategies.errors.maxAssets");
+
+  if (!d.name.trim()) errors.name = tNow("strategies.errors.name");
+  if (!ownAddress && !d.walletId) errors.walletId = tNow("strategies.errors.wallet");
+  if (d.triggerMode === "specific" && !d.triggerNative && d.triggerTokens.length === 0) errors.triggerMode = tNow("strategies.errors.triggers");
+  if (d.allocMode === "basket" && !d.basketId) errors.basketId = tNow("strategies.errors.basket");
+  if (d.allocMode === "rotation") {
+    if (d.rotationBasketIds.length < 2) errors.rotationBasketIds = tNow("strategies.errors.rotationMin");
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(d.rotationAnchor)) errors.rotationAnchor = tNow("strategies.errors.anchor");
+  }
+  if (d.scheduleMode === "interval" && !/^([01]\d|2[0-3]):[0-5]\d$/.test(d.atUtc)) errors.atUtc = tNow("strategies.errors.time");
+  if (d.scheduleMode === "threshold" && !(Number(d.thresholdUsd) > 0)) errors.thresholdUsd = tNow("strategies.errors.threshold");
+  if (d.destMode === "forward") {
+    if (!d.forwardTo.trim()) errors.forwardTo = tNow("strategies.errors.forward");
+  }
+  if (Object.keys(errors).length > 0) return { input: null, errors };
+
+  const parsed = StrategyInput.safeParse({
+    name: d.name.trim(),
+    enabled: d.enabled,
+    walletId: ownAddress ? NEW_ADDRESS_WALLET : d.walletId,
+    triggerAssets: triggerAssets(d),
+    percentBps: pctToBps(percent),
+    allocation: allocationOf(d),
+    rebalance: d.rebalance,
+    maxAssetsPerBuy: maxAssets,
+    schedule: scheduleOf(d),
+    minBatchUsd: usd.minBatchUsd,
+    maxFeePct: maxFee,
+    feeLevel: d.feeLevel,
+    stockRules: { tradingHours: d.stockHours, maxPremiumPct: premium },
+    minDepositUsd: usd.minDepositUsd,
+    minTradeUsd: usd.minTradeUsd,
+    maxTradeUsd: usd.maxTradeUsd,
+    dailyCapUsd: usd.dailyCapUsd,
+    slippageBps: pctToBps(slippage),
+    maxPriceImpactBps: pctToBps(impact),
+    minLiquidityUsd: usd.minLiquidityUsd,
+    dex: d.dex,
+    destination: d.destMode === "hold" ? { mode: "hold" } : { mode: "forward", address: d.forwardTo.trim() },
+  });
+  if (parsed.success) return { input: parsed.data, errors };
+  // Defensive: surface anything the shared schema rejects that the checks above did not catch.
+  errors.name = errors.name ?? parsed.error.issues[0]?.message ?? tNow("strategies.errors.checkForm");
+  return { input: null, errors };
+}

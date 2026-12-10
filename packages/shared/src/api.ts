@@ -1,0 +1,816 @@
+import { z } from "zod";
+import { ChainKey, ChainKind, DexId } from "./chains.ts";
+import { Sources } from "./sources.ts";
+
+/** Integer amount in base units, as a decimal string. */
+export const BaseUnits = z.string().regex(/^\d+$/, "Expected an integer amount in base units");
+const Id = z.string().min(1);
+const Iso = z.string();
+const Usd = z.number().nonnegative().nullable();
+const Bps = z.number().int().min(0).max(10_000);
+
+// ---------- Auth ----------
+
+export const AuthChallengeRequest = z.object({
+  kind: z.enum(["evm", "solana"]),
+  address: z.string().min(20).max(64),
+});
+export const AuthChallenge = z.object({ message: z.string(), nonce: z.string(), expiresAt: Iso });
+export const AuthVerifyRequest = z.object({
+  kind: z.enum(["evm", "solana"]),
+  address: z.string(),
+  message: z.string(),
+  /** EVM: 0x-hex signature. Solana: base58 ed25519 signature. */
+  signature: z.string(),
+  /** Required for the very first sign-in (no owner yet): the one-time code printed in the server log. */
+  setupCode: z.string().optional(),
+});
+export const Session = z.object({
+  authenticated: z.boolean(),
+  address: z.string().nullable(),
+  kind: z.enum(["evm", "solana", "local"]).nullable(),
+  authMode: z.enum(["wallet", "none"]),
+  /** True until an owner wallet is registered. The first sign-in must include the setup code from the server log. */
+  setupRequired: z.boolean(),
+});
+export type Session = z.infer<typeof Session>;
+/** Adding a sign-in wallet: same request as a sign-in, signed by the new wallet, sent from an owner session. */
+export const AuthLinkRequest = AuthVerifyRequest.omit({ setupCode: true });
+/** A wallet that can sign in. `configured` ones come from ACCRUE_ADMIN_ADDRESSES and can't be unlinked here. */
+export const AuthAdmin = z.object({
+  kind: z.enum(["evm", "solana"]),
+  address: z.string(),
+  /** The wallet this session signed in with. */
+  current: z.boolean(),
+  configured: z.boolean(),
+});
+export type AuthAdmin = z.infer<typeof AuthAdmin>;
+
+// ---------- Vault (encrypted key storage) ----------
+
+/**
+ * Key architecture: one master password → scrypt → AES-256-GCM key (memory only while unlocked).
+ * It seals (a) one BIP-39 recovery phrase from which deposit wallets of every chain are derived
+ * (EVM m/44'/60'/0'/0/i, Solana m/44'/501'/i'/0' — the MetaMask/Phantom standards), and (b) any
+ * individually imported private keys. Backup = the phrase (plus imported keys) or an encrypted file.
+ */
+export const VaultStatus = z.object({
+  initialized: z.boolean(),
+  unlocked: z.boolean(),
+  /** Unlocked automatically from ACCRUE_MASTER_PASSWORD_FILE at boot. */
+  autoUnlock: z.boolean(),
+  /** A recovery phrase exists; new wallets are derived from it. */
+  hasSeed: z.boolean(),
+  /** The owner confirmed writing the phrase down. */
+  seedBackedUp: z.boolean(),
+  derivedWallets: z.number(),
+  importedWallets: z.number(),
+});
+export type VaultStatus = z.infer<typeof VaultStatus>;
+export const VaultPassword = z.object({ password: z.string().min(12, "Use at least 12 characters") });
+/** Create a phrase (words: 12 or 24) or import an existing one. Returns the phrase once on create. */
+export const SeedCreate = z.discriminatedUnion("mode", [
+  z.object({ mode: z.literal("generate"), words: z.union([z.literal(12), z.literal(24)]).default(24), createDepositWallets: z.boolean().default(true) }),
+  z.object({ mode: z.literal("import"), mnemonic: z.string().min(20), createDepositWallets: z.boolean().default(true) }),
+]);
+export const SeedPhrase = z.object({ mnemonic: z.string() });
+/** Sensitive reads and changes re-ask the master password even inside a session. */
+export const PasswordConfirm = z.object({ password: z.string().min(1) });
+export const PasswordChange = z.object({ current: z.string().min(1), next: z.string().min(12, "Use at least 12 characters") });
+export const RevealedKey = z.object({ privateKey: z.string(), format: z.enum(["hex", "base58"]) });
+/** Encrypted backup file: ciphertexts + KDF header only, useless without the master password. */
+export const VaultBackup = z.object({
+  format: z.literal("accrue-vault-backup"),
+  version: z.literal(1),
+  createdAt: Iso,
+  header: z.record(z.string(), z.unknown()),
+  seed: z.string().nullable(),
+  wallets: z.array(z.object({
+    id: z.string(), chain: ChainKey, address: z.string(), label: z.string(), role: z.enum(["deposit", "vault"]),
+    secret: z.string().nullable(), derivationPath: z.string().nullable(),
+  })),
+});
+export type VaultBackup = z.infer<typeof VaultBackup>;
+export const VaultRestore = z.object({ backup: VaultBackup, password: z.string().min(1) });
+
+// ---------- Chains ----------
+
+export const ChainStatus = z.object({
+  key: ChainKey,
+  kind: ChainKind,
+  name: z.string(),
+  nativeSymbol: z.string(),
+  nativeDecimals: z.number(),
+  testnet: z.boolean(),
+  enabled: z.boolean(),
+  rpcHost: z.string().nullable(),
+  healthy: z.boolean(),
+  head: z.string().nullable(),
+  lastError: z.string().nullable(),
+  lastCheckedAt: Iso.nullable(),
+  dexes: z.array(DexId),
+  /** A vault factory is configured for this chain (ACCRUE_VAULT_FACTORY_*), so non-custodial vaults can be created here. */
+  vaultAvailable: z.boolean(),
+});
+export type ChainStatus = z.infer<typeof ChainStatus>;
+
+// ---------- Wallets ----------
+
+export const WalletRole = z.enum(["deposit", "vault"]);
+export const Wallet = z.object({
+  id: Id,
+  chain: ChainKey,
+  address: z.string(),
+  label: z.string(),
+  role: WalletRole,
+  hasKey: z.boolean(),
+  /** How the key exists: derived from the recovery phrase, imported/random standalone key, or none. */
+  keySource: z.enum(["seed", "standalone", "watch", "contract"]),
+  /** Non-custodial vault (keySource "contract"): the address above is the vault, owned by the user's wallet. */
+  vault: z.object({ owner: z.string(), operator: z.string(), deployed: z.boolean() }).nullable(),
+  /** e.g. m/44'/60'/0'/0/3 for seed wallets. */
+  derivationPath: z.string().nullable(),
+  enabled: z.boolean(),
+  createdAt: Iso,
+});
+export type Wallet = z.infer<typeof Wallet>;
+
+export const WalletCreate = z.discriminatedUnion("mode", [
+  /** Next unused address from the recovery phrase (recommended: covered by the phrase backup). */
+  z.object({ mode: z.literal("derive"), chain: ChainKey, label: z.string().min(1).max(64), role: WalletRole.default("deposit") }),
+  /** Random standalone key: not covered by the phrase, back it up separately. */
+  z.object({ mode: z.literal("generate"), chain: ChainKey, label: z.string().min(1).max(64), role: WalletRole.default("deposit") }),
+  z.object({
+    mode: z.literal("import"),
+    chain: ChainKey,
+    label: z.string().min(1).max(64),
+    role: WalletRole.default("deposit"),
+    /** EVM: 0x hex private key. Solana: base58 64-byte secret key or JSON byte array. */
+    privateKey: z.string().min(32),
+  }),
+  z.object({ mode: z.literal("watch"), chain: ChainKey, label: z.string().min(1).max(64), role: WalletRole.default("deposit"), address: z.string() }),
+]);
+export type WalletCreate = z.infer<typeof WalletCreate>;
+export const WalletUpdate = z.object({ label: z.string().min(1).max(64).optional(), enabled: z.boolean().optional() });
+
+export const Balance = z.object({
+  asset: z.string(),
+  symbol: z.string(),
+  decimals: z.number(),
+  amount: BaseUnits,
+  usdValue: Usd,
+});
+export type Balance = z.infer<typeof Balance>;
+
+// ---------- Tokens ----------
+
+export const RiskFlag = z.object({
+  code: z.string(),
+  severity: z.enum(["info", "warn", "danger"]),
+  message: z.string(),
+});
+export const TokenRisk = z.object({
+  level: z.enum(["low", "medium", "high", "unknown"]),
+  flags: z.array(RiskFlag),
+  checkedAt: Iso,
+});
+export type TokenRisk = z.infer<typeof TokenRisk>;
+
+export const TokenMarket = z.object({
+  priceUsd: z.number().nullable(),
+  liquidityUsd: z.number().nullable(),
+  volume24hUsd: z.number().nullable(),
+  fdvUsd: z.number().nullable(),
+  marketCapUsd: z.number().nullable(),
+  priceChange24hPct: z.number().nullable(),
+  pairCreatedAt: Iso.nullable(),
+  topPairUrl: z.string().nullable(),
+  updatedAt: Iso,
+});
+export type TokenMarket = z.infer<typeof TokenMarket>;
+
+/** Tokenized equity details (xStocks, Ondo Global Markets). */
+export const StockInfo = z.object({
+  provider: z.enum(["xstocks", "ondo"]),
+  /** Underlying ticker, e.g. TSLA. */
+  ticker: z.string(),
+  isin: z.string().nullable(),
+  /** Issuer halted trading/minting: never buy while true. */
+  halted: z.boolean(),
+  /**
+   * Corporate-action multiplier (splits/dividends): UI amount = raw amount × multiplier. Accounting
+   * stays in raw units; displays may apply it.
+   */
+  multiplier: z.number().nullable(),
+  /** Last reference price of the underlying share, USD (provider API). */
+  referencePriceUsd: z.number().nullable(),
+  referenceAt: Iso.nullable(),
+});
+export type StockInfo = z.infer<typeof StockInfo>;
+export const AssetClass = z.enum(["crypto", "stock"]);
+
+export const Token = z.object({
+  chain: ChainKey,
+  assetClass: AssetClass,
+  stock: StockInfo.nullable(),
+  address: z.string(),
+  symbol: z.string(),
+  name: z.string(),
+  decimals: z.number().int(),
+  logoUrl: z.string().nullable(),
+  /** Where the token came from: token lists, Jupiter, manual import, on-chain read. */
+  sources: z.array(z.string()),
+  verified: z.boolean(),
+  favorite: z.boolean(),
+  tags: z.array(z.string()),
+  market: TokenMarket.nullable(),
+  risk: TokenRisk.nullable(),
+  /** Market-cap rank (CoinGecko, canonical contract only); null when the token is not in the tracked top list. */
+  rank: z.number().int().positive().nullable(),
+  updatedAt: Iso,
+});
+export type Token = z.infer<typeof Token>;
+
+/** The trusted universe: the top N crypto assets by market cap, plus stocks from trusted issuers. */
+export const TRUSTED_RANK_MAX = 1000;
+
+export const TokenQuery = z.object({
+  chain: ChainKey.optional(),
+  q: z.string().optional(),
+  verified: z.coerce.boolean().optional(),
+  favorite: z.coerce.boolean().optional(),
+  minLiquidityUsd: z.coerce.number().optional(),
+  minVolume24hUsd: z.coerce.number().optional(),
+  maxRisk: z.enum(["low", "medium", "high"]).optional(),
+  tag: z.string().optional(),
+  assetClass: AssetClass.optional(),
+  /** Only the trusted universe: rank <= TRUSTED_RANK_MAX, or a tokenized stock from xStocks / Ondo that is not halted. */
+  trusted: z.coerce.boolean().optional(),
+  sort: z.enum(["liquidity", "volume", "marketCap", "change24h", "symbol", "updated", "rank", "price", "chain", "pairAge"]).default("liquidity"),
+  /** Direction of the shown value. Left out, each sort runs its natural way (see TOKEN_SORT_DEFAULT_DIR). Rows with no value always come last. */
+  dir: z.enum(["asc", "desc"]).optional(),
+  limit: z.coerce.number().int().min(1).max(500).default(100),
+  offset: z.coerce.number().int().min(0).default(0),
+});
+export type TokenQuery = z.infer<typeof TokenQuery>;
+export type TokenSort = TokenQuery["sort"];
+/** Direction a sort starts in when the query names none: symbols run A to Z and rank #1 first, the rest biggest or newest first. */
+export const TOKEN_SORT_DEFAULT_DIR: Record<TokenSort, "asc" | "desc"> = {
+  liquidity: "desc",
+  volume: "desc",
+  marketCap: "desc",
+  change24h: "desc",
+  updated: "desc",
+  rank: "asc",
+  symbol: "asc",
+  price: "desc",
+  chain: "asc",
+  /** Youngest pair first. */
+  pairAge: "asc",
+};
+export const TokenImport = z.object({ chain: ChainKey, address: z.string().min(20) });
+export const TokenPatch = z.object({ favorite: z.boolean().optional(), tags: z.array(z.string()).optional() });
+export const TokenPage = z.object({ items: z.array(Token), total: z.number() });
+
+// ---------- Strategies ----------
+
+export const Destination = z.discriminatedUnion("mode", [
+  z.object({ mode: z.literal("hold") }),
+  z.object({ mode: z.literal("forward"), address: z.string().min(20) }),
+]);
+export type Destination = z.infer<typeof Destination>;
+
+// ---------- Baskets (what to buy) ----------
+
+export const BasketItem = z.object({ token: z.union([z.literal("cash"), z.string().min(20)]), weightBps: z.number().int().min(1).max(10_000) });
+export const BasketInput = z.object({
+  name: z.string().min(1).max(60),
+  chain: ChainKey,
+  description: z.string().max(300).default(""),
+  /** Sector / theme label for grouping (e.g. "AI", "Memes", "Blue chips"). */
+  sector: z.string().max(40).default(""),
+  items: z.array(BasketItem).min(1).max(20)
+    .refine((items) => items.reduce((s, i) => s + i.weightBps, 0) === 10_000, "Weights must add up to 100%")
+    .refine((items) => new Set(items.map((i) => i.token.toLowerCase())).size === items.length, "Each token once"),
+});
+export type BasketInput = z.infer<typeof BasketInput>;
+export const Basket = BasketInput.extend({ id: Id, createdAt: Iso, updatedAt: Iso });
+export type Basket = z.infer<typeof Basket>;
+
+/** One saved edit of a basket's tokens or weights: what it held before and what it holds now. Tokens are addresses; names come from the catalog. */
+export const BasketChange = z.object({
+  id: z.number().int(),
+  basketId: Id,
+  basketName: z.string(),
+  at: Iso,
+  before: z.array(BasketItem),
+  after: z.array(BasketItem),
+});
+export type BasketChange = z.infer<typeof BasketChange>;
+
+// ---------- Strategies (when and how to buy) ----------
+
+/** Which basket receives money: a fixed one, or a rotation that switches every period (sector of the week). */
+export const Allocation = z.discriminatedUnion("mode", [
+  z.object({ mode: z.literal("basket"), basketId: Id }),
+  z.object({
+    mode: z.literal("rotation"),
+    period: z.enum(["day", "week", "month"]),
+    basketIds: z.array(Id).min(2).max(12),
+    /** Rotation slot 0 starts here (UTC); slot = floor(periods since anchor) mod length. */
+    anchor: Iso,
+  }),
+]);
+export type Allocation = z.infer<typeof Allocation>;
+
+/**
+ * When accumulated deposits are spent. Every deposit first lands in the strategy's pot;
+ * per_deposit spends it right away, interval spends it on a clock, threshold once it is big enough.
+ * minBatchUsd and maxFeePct below apply to all modes.
+ */
+export const Schedule = z.discriminatedUnion("mode", [
+  z.object({ mode: z.literal("per_deposit") }),
+  z.object({
+    mode: z.literal("interval"),
+    every: z.enum(["hour", "day", "week"]),
+    /** "HH:MM" UTC for day/week. */
+    atUtc: z.string().regex(/^\d{2}:\d{2}$/).default("12:00"),
+    /** 0 = Sunday … 6 = Saturday, for week. */
+    weekday: z.number().int().min(0).max(6).default(1),
+  }),
+  z.object({ mode: z.literal("threshold"), minBatchUsd: z.number().positive() }),
+]);
+export type Schedule = z.infer<typeof Schedule>;
+
+export const FeeLevel = z.enum(["economy", "standard", "fast"]);
+export type FeeLevel = z.infer<typeof FeeLevel>;
+
+/**
+ * weights: each buy is split by basket weights.
+ * drift:   buy-only rebalancing — money goes to the assets furthest below their target weight
+ *          (by current value of what this strategy bought), so the portfolio converges to the
+ *          weights without ever selling. With maxAssetsPerBuy = 1 a small deposit is one swap.
+ */
+export const Rebalance = z.enum(["weights", "drift"]);
+
+export const StrategyInput = z.object({
+  name: z.string().min(1).max(80),
+  enabled: z.boolean().default(false),
+  walletId: Id,
+  /** Deposit assets that feed this strategy: ["*"] for any, "native", or token addresses. */
+  triggerAssets: z.array(z.string()).min(1).default(["*"]),
+  /** Share of each deposit put into the pot, in basis points (2500 = 25%). */
+  percentBps: Bps.refine((v) => v > 0, "Must be above 0"),
+  allocation: Allocation,
+  rebalance: Rebalance.default("drift"),
+  /** At most this many different tokens per batch (fee control). */
+  maxAssetsPerBuy: z.number().int().min(1).max(20).default(1),
+  schedule: Schedule.default({ mode: "per_deposit" }),
+  /** Don't spend the pot until it holds at least this much. */
+  minBatchUsd: Usd.default(null),
+  /** Wait (keep accumulating) while the expected network fee exceeds this share of the batch, %. */
+  maxFeePct: z.number().min(0.1).max(50).default(2),
+  feeLevel: FeeLevel.default("economy"),
+  /** Deposits below this are ignored (dust / spam). */
+  minDepositUsd: Usd.default(null),
+  minTradeUsd: Usd.default(null),
+  maxTradeUsd: Usd.default(null),
+  dailyCapUsd: Usd.default(null),
+  slippageBps: z.number().int().min(1).max(5_000).default(100),
+  maxPriceImpactBps: z.number().int().min(1).max(10_000).default(300),
+  minLiquidityUsd: Usd.default(null),
+  /**
+   * Extra rules for tokenized stocks in the basket. Outside US market hours DEX prices drift without
+   * an anchor, so by default stock legs wait for the session (crypto legs still buy), and every
+   * stock buy must be within maxPremiumPct of the underlying share price.
+   */
+  stockRules: z.object({
+    tradingHours: z.enum(["market_hours", "any"]).default("market_hours"),
+    maxPremiumPct: z.number().min(0.1).max(50).nullable().default(2),
+  }).default({ tradingHours: "market_hours", maxPremiumPct: 2 }),
+  /** "auto" picks the best quote across the chain's DEXes. */
+  dex: z.union([z.literal("auto"), DexId]).default("auto"),
+  destination: Destination.default({ mode: "hold" }),
+});
+export type StrategyInput = z.infer<typeof StrategyInput>;
+
+export const PotEntry = z.object({ asset: z.string(), symbol: z.string().nullable(), decimals: z.number().nullable(), amount: BaseUnits, usdValue: Usd });
+export const StrategyState = z.object({
+  pot: z.array(PotEntry),
+  potUsd: z.number().nullable(),
+  activeBasketId: Id.nullable(),
+  /** Next rotation switch (rotation only). */
+  nextBasketAt: Iso.nullable(),
+  /** Next scheduled spend (interval only). */
+  nextRunAt: Iso.nullable(),
+  lastBatchAt: Iso.nullable(),
+  /** Why the pot is waiting, if it is ("fee $0.84 > 2% of $12.10"). */
+  waitingReason: z.string().nullable(),
+});
+export type StrategyState = z.infer<typeof StrategyState>;
+
+export const Strategy = StrategyInput.extend({
+  id: Id,
+  chain: ChainKey,
+  createdAt: Iso,
+  updatedAt: Iso,
+  state: StrategyState,
+});
+export type Strategy = z.infer<typeof Strategy>;
+
+/** What the next batch would buy right now, with live quotes. */
+/** Money already sitting on a strategy's wallet that is not promised to any pot or pending trade. */
+export const FundingSource = z.object({
+  asset: z.string(),
+  symbol: z.string(),
+  decimals: z.number().int(),
+  /** On-chain balance, base units. */
+  balance: z.string(),
+  /** Held for open pots, unfinished trades and the gas reserve. */
+  reserved: z.string(),
+  /** What can be added to this strategy now. */
+  available: z.string(),
+  availableUsd: z.number().nullable(),
+});
+export type FundingSource = z.infer<typeof FundingSource>;
+export const StrategyFund = z.object({
+  asset: z.string(),
+  /** Base units, or "max" for everything available. */
+  amount: z.string().regex(/^(\d+|max)$/),
+  /** Spend the pot right away instead of waiting for the schedule. */
+  runNow: z.boolean().default(true),
+});
+export type StrategyFund = z.infer<typeof StrategyFund>;
+export const StrategyFundResult = z.object({ added: z.string(), executions: z.number().int(), waitingReason: z.string().nullable() });
+export type StrategyFundResult = z.infer<typeof StrategyFundResult>;
+
+export const BatchPreview = z.object({
+  basketId: Id,
+  totalUsd: z.number().nullable(),
+  feeEstimateUsd: z.number().nullable(),
+  legs: z.array(z.object({
+    assetIn: z.string(), assetOut: z.string(), symbolOut: z.string().nullable(), amountIn: BaseUnits, usdValue: Usd,
+    targetWeightBps: z.number(), currentWeightBps: z.number().nullable(),
+    quote: z.lazy(() => QuoteView).nullable(), error: z.string().nullable(),
+  })),
+});
+
+/** Gas health of a wallet: how many swaps its native balance still pays for. */
+export const GasStatus = z.object({
+  native: BaseUnits,
+  reserve: BaseUnits,
+  swapFee: z.object({ economy: BaseUnits.nullable(), standard: BaseUnits.nullable(), fast: BaseUnits.nullable() }),
+  swapFeeUsd: z.object({ economy: Usd, standard: Usd, fast: Usd }),
+  /** Swaps the balance pays for at economy level. */
+  runway: z.number().nullable(),
+  low: z.boolean(),
+});
+export type GasStatus = z.infer<typeof GasStatus>;
+
+// ---------- Deposits ----------
+
+export const DepositStatus = z.enum(["pending", "confirmed", "ignored"]);
+export const Deposit = z.object({
+  id: Id,
+  chain: ChainKey,
+  walletId: Id,
+  txHash: z.string(),
+  logIndex: z.number().int(),
+  asset: z.string(),
+  symbol: z.string().nullable(),
+  decimals: z.number().int().nullable(),
+  amount: BaseUnits,
+  fromAddress: z.string().nullable(),
+  blockNumber: z.string(),
+  status: DepositStatus,
+  usdValue: Usd,
+  simulated: z.boolean(),
+  detectedAt: Iso,
+});
+export type Deposit = z.infer<typeof Deposit>;
+
+export const SimulateDeposit = z.object({
+  walletId: Id,
+  asset: z.string(),
+  /** Base units. */
+  amount: BaseUnits,
+});
+
+// ---------- Executions ----------
+
+/** gas_topup: part of a token batch swapped to the native coin when the wallet runs low on gas. */
+export const ExecutionKind = z.enum(["auto_buy", "manual_buy", "forward", "withdraw", "gas_topup"]);
+export const ExecutionStatus = z.enum([
+  "held", // created while the kill switch was on; waits for release or cancel
+  "pending",
+  "quoted",
+  "simulated",
+  "signed", // raw transaction persisted, not yet confirmed as broadcast
+  "submitted",
+  "confirmed",
+  "failed",
+  "skipped",
+  "cancelled",
+]);
+export type ExecutionStatus = z.infer<typeof ExecutionStatus>;
+export const TERMINAL_STATUSES: ExecutionStatus[] = ["confirmed", "failed", "skipped", "cancelled"];
+
+export const Execution = z.object({
+  id: Id,
+  kind: ExecutionKind,
+  mode: z.enum(["paper", "live"]),
+  status: ExecutionStatus,
+  chain: ChainKey,
+  walletId: Id,
+  depositId: Id.nullable(),
+  strategyId: Id.nullable(),
+  batchId: Id.nullable(),
+  parentId: Id.nullable(),
+  assetIn: z.string(),
+  assetOut: z.string().nullable(),
+  amountIn: BaseUnits,
+  expectedOut: BaseUnits.nullable(),
+  minOut: BaseUnits.nullable(),
+  actualOut: BaseUnits.nullable(),
+  toAddress: z.string().nullable(),
+  dex: z.string().nullable(),
+  route: z.string().nullable(),
+  priceImpactBps: z.number().nullable(),
+  usdValue: Usd,
+  txHash: z.string().nullable(),
+  feeNative: BaseUnits.nullable(),
+  feeUsd: Usd,
+  error: z.string().nullable(),
+  attempts: z.number().int(),
+  createdAt: Iso,
+  updatedAt: Iso,
+});
+export type Execution = z.infer<typeof Execution>;
+
+export const ExecutionQuery = z.object({
+  status: ExecutionStatus.optional(),
+  kind: ExecutionKind.optional(),
+  chain: ChainKey.optional(),
+  strategyId: z.string().optional(),
+  walletId: z.string().optional(),
+  limit: z.coerce.number().int().min(1).max(500).default(100),
+  offset: z.coerce.number().int().min(0).default(0),
+});
+export const DepositQuery = z.object({
+  chain: ChainKey.optional(),
+  walletId: z.string().optional(),
+  limit: z.coerce.number().int().min(1).max(500).default(100),
+  offset: z.coerce.number().int().min(0).default(0),
+});
+
+// ---------- Trading ----------
+
+export const QuoteRequest = z.object({
+  walletId: Id,
+  assetIn: z.string(),
+  assetOut: z.string(),
+  amountIn: BaseUnits,
+  slippageBps: z.number().int().min(1).max(5_000).default(100),
+  dex: z.union([z.literal("auto"), DexId]).default("auto"),
+});
+export type QuoteRequest = z.infer<typeof QuoteRequest>;
+
+export const QuoteView = z.object({
+  dex: DexId,
+  route: z.string(),
+  amountIn: BaseUnits,
+  expectedOut: BaseUnits,
+  minOut: BaseUnits,
+  priceImpactBps: z.number().nullable(),
+  liquidityUsd: z.number().nullable(),
+  gasEstimate: BaseUnits.nullable(),
+  usdValueIn: Usd,
+  warnings: z.array(z.string()),
+});
+export type QuoteView = z.infer<typeof QuoteView>;
+
+export const ManualTrade = QuoteRequest.extend({ confirm: z.literal(true) });
+export const Withdraw = z.object({
+  walletId: Id,
+  asset: z.string(),
+  amount: BaseUnits,
+  to: z.string().min(20),
+  confirm: z.literal(true),
+});
+
+// ---------- Settings ----------
+
+export const Settings = z.object({
+  tradingMode: z.enum(["paper", "live"]),
+  /** Server env ACCRUE_ALLOW_LIVE=true. Without it live mode cannot be enabled. */
+  liveAllowedByEnv: z.boolean(),
+  killSwitch: z.boolean(),
+  gasReserve: z.record(z.string(), BaseUnits),
+  confirmations: z.record(z.string(), z.number().int().min(0).max(200)),
+  /** Third-party public market data sources (token addresses only are sent, never keys). */
+  marketData: z.object({ dexscreener: z.boolean(), tokenLists: z.boolean(), jupiterTokens: z.boolean() }),
+  /** Deposits older than this many seconds when first seen are recorded but not traded (catch-up guard). */
+  maxDepositAgeSec: z.number().int().min(60),
+  /** Upper bound for any single trade across all strategies, USD. Null = none. */
+  globalMaxTradeUsd: Usd,
+  /** Upper bound for all trades per UTC day, USD. Null = none. */
+  globalDailyCapUsd: Usd,
+  /**
+   * Keep wallets fuelled: when a token batch runs and the native balance is below the gas reserve,
+   * swap enough of the batch to refill to reserve × refillMultiple. Needs some native coin to start —
+   * no transaction can pay its own first fee.
+   */
+  gasTopUp: z.object({ enabled: z.boolean(), refillMultiple: z.number().min(1).max(10) }),
+  /** The owner's own explorers, contract checkers, AI assistant and RPC nodes. Changed only through PATCH /api/settings/sources (owner session). */
+  sources: Sources,
+});
+export type Settings = z.infer<typeof Settings>;
+export const SettingsPatch = Settings.omit({ tradingMode: true, liveAllowedByEnv: true, killSwitch: true, sources: true }).partial();
+export const LIVE_CONFIRM_PHRASE = "I understand real funds will be spent";
+export const TradingModeChange = z.object({ mode: z.enum(["paper", "live"]), confirmPhrase: z.string().optional() });
+export const KillSwitchChange = z.object({ on: z.boolean(), reason: z.string().max(200).optional() });
+
+// ---------- Overview / analytics / events ----------
+
+export const Overview = z.object({
+  tradingMode: z.enum(["paper", "live"]),
+  killSwitch: z.boolean(),
+  vault: VaultStatus,
+  chains: z.array(ChainStatus),
+  counts: z.object({
+    wallets: z.number(),
+    strategies: z.number(),
+    activeStrategies: z.number(),
+    deposits24h: z.number(),
+    executions24h: z.number(),
+    failed24h: z.number(),
+    held: z.number(),
+    inFlight: z.number(),
+  }),
+  volume24hUsd: z.number(),
+  fees24hUsd: z.number(),
+});
+export type Overview = z.infer<typeof Overview>;
+
+export const StrategyPerformance = z.object({
+  strategyId: Id,
+  name: z.string(),
+  chain: ChainKey,
+  buys: z.number(),
+  investedUsd: z.number(),
+  currentValueUsd: z.number().nullable(),
+  pnlUsd: z.number().nullable(),
+  pnlPct: z.number().nullable(),
+  feesUsd: z.number(),
+  /**
+   * Per-token breakdown: actual vs target weight shows how far the basket is from balance. Read from the buys that
+   * happened, not from the current basket: a token taken out of the basket stays here (inBasket false, target 0%) for as long as it
+   * was bought, and adding it back continues the same row. targetWeightBps is null only when the strategy has no basket to compare with.
+   */
+  holdings: z.array(z.object({
+    token: z.string(), symbol: z.string().nullable(), decimals: z.number().nullable(), acquired: BaseUnits,
+    investedUsd: z.number(), valueUsd: z.number().nullable(), weightBps: z.number().nullable(), targetWeightBps: z.number().nullable(),
+    /** In one of the strategy's baskets now (any rotation slot). False = removed from the basket but still held. */
+    inBasket: z.boolean(),
+  })),
+});
+export const Analytics = z.object({
+  range: z.enum(["7d", "30d", "90d", "all"]),
+  includePaper: z.boolean(),
+  daily: z.array(z.object({ day: z.string(), buys: z.number(), volumeUsd: z.number(), feesUsd: z.number(), failed: z.number() })),
+  strategies: z.array(StrategyPerformance),
+  totals: z.object({ investedUsd: z.number(), currentValueUsd: z.number().nullable(), pnlUsd: z.number().nullable(), feesUsd: z.number(), successRate: z.number().nullable() }),
+});
+export type Analytics = z.infer<typeof Analytics>;
+export const AnalyticsQuery = z.object({
+  range: z.enum(["7d", "30d", "90d", "all"]).default("30d"),
+  includePaper: z.coerce.boolean().default(true),
+});
+
+export const EventLevel = z.enum(["debug", "info", "warn", "error"]);
+export const EventEntry = z.object({
+  id: z.number(),
+  ts: Iso,
+  level: EventLevel,
+  type: z.string(),
+  message: z.string(),
+  data: z.record(z.string(), z.unknown()).nullable(),
+});
+export type EventEntry = z.infer<typeof EventEntry>;
+export const EventQuery = z.object({
+  level: EventLevel.optional(),
+  type: z.string().optional(),
+  limit: z.coerce.number().int().min(1).max(500).default(200),
+  beforeId: z.coerce.number().int().optional(),
+});
+
+/** Server-sent event names on GET /api/stream. Payload is always JSON. */
+export type StreamEvent =
+  | { type: "deposit"; deposit: Deposit }
+  | { type: "execution"; execution: Execution }
+  | { type: "event"; event: EventEntry }
+  | { type: "state"; tradingMode: "paper" | "live"; killSwitch: boolean };
+
+// ---------- API keys (for the MCP server and scripts) ----------
+
+/**
+ * read:    everything readable, quotes and token analysis.
+ * control: + enable/disable strategies, emergency stop / resume.
+ * admin:   + configure baskets, strategies, tokens, settings, derive wallets, simulate deposits,
+ *          run batches. Never: reveal keys or the phrase, vault password/backup, live mode,
+ *          withdrawals, or any destination outside the owner's address book.
+ */
+export const ApiKeyScope = z.enum(["read", "control", "admin"]);
+
+// ---------- Address book (the only places funds may be sent) ----------
+
+export const AddressBookEntry = z.object({ id: Id, chain: ChainKey, address: z.string(), label: z.string(), createdAt: Iso });
+export type AddressBookEntry = z.infer<typeof AddressBookEntry>;
+/** Adding a destination needs the master password: a stolen session alone must not be able to route funds out. */
+export const AddressBookCreate = z.object({ chain: ChainKey, address: z.string().min(20), label: z.string().min(1).max(64), password: z.string().min(1) });
+
+// ---------- Telegram reports ----------
+
+export const TelegramNotifications = z.object({
+  deposits: z.boolean(),
+  batches: z.boolean(),
+  confirmations: z.boolean(),
+  failures: z.boolean(),
+  lowGas: z.boolean(),
+  dailySummary: z.boolean(),
+  /** "HH:MM" UTC. */
+  dailySummaryAtUtc: z.string().regex(/^\d{2}:\d{2}$/),
+});
+export type TelegramNotifications = z.infer<typeof TelegramNotifications>;
+export const TelegramStatus = z.object({
+  configured: z.boolean(),
+  botUsername: z.string().nullable(),
+  ownerUsername: z.string().nullable(),
+  /**
+   * waiting_for_start: nobody is bound yet. Binding needs the one-time code from the panel
+   * (t.me/<bot>?start=<code> or "/start <code>" in a private chat, from @ownerUsername); the bot
+   * ignores everyone else.
+   */
+  status: z.enum(["off", "waiting_for_start", "active", "error"]),
+  boundUserId: z.string().nullable(),
+  /** When the pending bind code expires; null when none is pending. The code itself is never in a GET. */
+  bindExpiresAt: Iso.nullable(),
+  lastError: z.string().nullable(),
+  notifications: TelegramNotifications,
+});
+export type TelegramStatus = z.infer<typeof TelegramStatus>;
+/** A one-time bind code: returned only by the owner-only setup and re-bind calls, stored server-side as a hash. */
+export const TelegramBind = z.object({ code: z.string(), url: z.string().nullable(), expiresAt: Iso });
+export type TelegramBind = z.infer<typeof TelegramBind>;
+export const TelegramSetupResult = TelegramStatus.extend({ bind: TelegramBind.nullable() });
+export type TelegramSetupResult = z.infer<typeof TelegramSetupResult>;
+export const TelegramSetup = z.object({
+  botToken: z.string().regex(/^\d{5,}:[A-Za-z0-9_-]{30,}$/, "Looks like not a bot token from @BotFather"),
+  ownerUsername: z.string().regex(/^@?[A-Za-z0-9_]{5,32}$/, "Telegram username, 5–32 letters, digits or _"),
+  notifications: TelegramNotifications.partial().optional(),
+});
+export const TelegramPatch = z.object({ ownerUsername: TelegramSetup.shape.ownerUsername.optional(), notifications: TelegramNotifications.partial().optional() });
+export const ApiKey = z.object({ id: Id, name: z.string(), scope: ApiKeyScope, createdAt: Iso, lastUsedAt: Iso.nullable() });
+export const ApiKeyCreate = z.object({ name: z.string().min(1).max(64), scope: ApiKeyScope });
+/** Returned once at creation; only a hash is stored. */
+export const ApiKeyCreated = ApiKey.extend({ secret: z.string() });
+
+export const ErrorBody = z.object({ error: z.string(), message: z.string() });
+
+// ---------- Non-custodial vaults (connect a wallet instead of handing over keys) ----------
+
+/** A transaction for the user's own browser wallet to sign and send (eth_sendTransaction). */
+export const OwnerTx = z.object({ chainId: z.number(), to: z.string(), data: z.string(), value: z.string(), description: z.string() });
+export type OwnerTx = z.infer<typeof OwnerTx>;
+
+export const VaultPrepare = z.object({
+  chain: ChainKey,
+  /** The user's wallet that will own the vault (connected in the browser). */
+  owner: z.string(),
+  label: z.string().min(1).max(64),
+  /** Per-trade and per-day caps in USD for spending inputs (stablecoins / wrapped native). */
+  maxTradeUsd: z.number().positive().default(100),
+  maxDayUsd: z.number().positive().default(500),
+  maxSlippageBps: z.number().int().min(10).max(2000).default(150),
+});
+export const VaultPrepared = z.object({ wallet: z.lazy(() => Wallet), createTx: OwnerTx });
+/** What the panel asks the owner to sign: policy updates, pause, revoke, withdraw all. */
+export const VaultOwnerAction = z.discriminatedUnion("action", [
+  z.object({ action: z.literal("sync_policy") }),
+  z.object({ action: z.literal("pause") }),
+  z.object({ action: z.literal("unpause") }),
+  z.object({ action: z.literal("revoke_operator") }),
+  z.object({ action: z.literal("withdraw_all"), to: z.string() }),
+  z.object({ action: z.literal("set_destination"), destination: z.string(), allowed: z.boolean() }),
+]);
+export const VaultView = z.object({
+  walletId: z.string(),
+  address: z.string(),
+  owner: z.string(),
+  operator: z.string(),
+  deployed: z.boolean(),
+  paused: z.boolean(),
+  operatorActive: z.boolean(),
+  /** Tokens strategies want to buy that the vault doesn't allow yet: the owner must sign sync_policy. */
+  missingTokens: z.array(z.string()),
+});

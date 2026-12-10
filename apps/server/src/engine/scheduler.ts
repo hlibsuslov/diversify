@@ -1,0 +1,368 @@
+import { randomUUID } from "node:crypto";
+import { CASH, CHAINS, NATIVE, type StrategyState } from "@accrue/shared";
+import { errorMessage, type ChainRegistry } from "../chains/registry.ts";
+import type { FeeLevel } from "../chains/types.ts";
+import type { CreditRow, Store, StrategyRow } from "../db/store.ts";
+import { publicExecution } from "../db/store.ts";
+import type { TokenCatalog } from "../tokens/catalog.ts";
+import { activeBasket, intervalDue, nextIntervalRun, splitAmount, splitBatch, type Leg } from "./allocator.ts";
+import type { EventBus } from "./events.ts";
+import { isUsMarketOpen, nextUsMarketOpen } from "./market-hours.ts";
+import { isStable, STABLECOINS, type PriceService } from "./prices.ts";
+
+/** Extra fee factor for token inputs: the first swap of a token also needs an approval (EVM). */
+const APPROVAL_OVERHEAD = 1.4;
+
+interface PotGroup {
+  simulated: boolean;
+  credits: CreditRow[];
+  byAsset: Map<string, bigint>;
+  usd: number | null;
+}
+
+export interface BatchPlan {
+  basketId: string;
+  /** The basket's items as this plan read them: if the basket is edited while the plan waits on prices and fees, the plan is dropped. */
+  basketItems: string;
+  totalUsd: number | null;
+  feeEstimateUsd: number | null;
+  legs: Leg[];
+  pot: Map<string, bigint>;
+  gasTopUp: { asset: string; amount: bigint } | null;
+  /** USD of stablecoin inputs that the "keep in stablecoins" share leaves untouched. */
+  cashKeptUsd: number;
+}
+
+/**
+ * Spends strategy pots. Every few seconds, for each enabled strategy with open credits: is it due
+ * (schedule, minimum batch), is the expected fee an acceptable share, which basket is active, how
+ * should the money split (weights or drift)? Then, in one DB transaction, the credits are consumed
+ * and the buy executions created — a credit can only ever be consumed once.
+ */
+/** Swaps of headroom bought on top of the reserve when gas is refilled. */
+const GAS_CUSHION_SWAPS = 20n;
+/** A refill takes at most this share of a batch (15%), so small deposits still mostly buy the basket. */
+const GAS_MAX_SHARE_BPS = 1_500n;
+
+export class BatchScheduler {
+  private store: Store;
+  private chains: ChainRegistry;
+  private bus: EventBus;
+  private prices: PriceService;
+  private catalog: TokenCatalog;
+  private waiting = new Map<string, string | null>();
+  private timer: NodeJS.Timeout | null = null;
+  private stopped = true;
+  private running = false;
+
+  constructor(deps: { store: Store; chains: ChainRegistry; bus: EventBus; prices: PriceService; catalog: TokenCatalog }) {
+    this.store = deps.store;
+    this.chains = deps.chains;
+    this.bus = deps.bus;
+    this.prices = deps.prices;
+    this.catalog = deps.catalog;
+  }
+
+  start(intervalMs = 5000): void {
+    this.stopped = false;
+    const loop = () => {
+      if (this.stopped) return;
+      this.timer = setTimeout(() => void this.tick().finally(loop), intervalMs);
+    };
+    loop();
+  }
+  stop(): void {
+    this.stopped = true;
+    if (this.timer) clearTimeout(this.timer);
+  }
+
+  /** Waits (up to timeoutMs) for a batch being planned; the credits and executions of a batch are committed in one transaction. */
+  async drain(timeoutMs: number): Promise<void> {
+    const deadline = Date.now() + timeoutMs;
+    while (this.running && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+
+  async tick(): Promise<void> {
+    if (this.running || this.store.getSettings().killSwitch) return;
+    this.running = true;
+    try {
+      for (const s of this.store.listStrategies()) {
+        if (!s.enabled) continue;
+        const cooldown = this.store.getKv<{ until: number; reason: string }>(`cooldown:${s.id}`);
+        if (cooldown && cooldown.until > Date.now()) {
+          this.waiting.set(s.id, `Paused until ${new Date(cooldown.until).toISOString().slice(11, 16)} UTC: ${cooldown.reason}`);
+          continue;
+        }
+        await this.run(s, false).catch((err) => {
+          this.waiting.set(s.id, errorMessage(err));
+          this.bus.logThrottled(`sched:${s.id}`, 120_000, "warn", "scheduler", `${s.name}: ${errorMessage(err)}`, { strategyId: s.id });
+        });
+      }
+    } finally {
+      this.running = false;
+    }
+  }
+
+  /** Spends the pot of one strategy if due (or now, with force). Returns created execution ids. */
+  async run(s: StrategyRow, force: boolean): Promise<string[]> {
+    const wallet = this.store.getWallet(s.walletId);
+    if (!wallet?.enabled) return this.wait(s, "Wallet is disabled");
+    const credits = await this.filterDust(s, this.store.openCredits(s.id));
+    if (credits.length === 0) return this.wait(s, null);
+
+    const created: string[] = [];
+    for (const group of await this.groups(s, credits)) {
+      const plan = await this.plan(s, group, force);
+      if (typeof plan === "string") {
+        this.wait(s, plan);
+        continue;
+      }
+      created.push(...this.commit(s, group, plan));
+      this.wait(s, null);
+    }
+    return created;
+  }
+
+  /** Read-only: what the next batch would look like now (for previews). */
+  async preview(s: StrategyRow): Promise<BatchPlan | string> {
+    const credits = this.store.openCredits(s.id);
+    const groups = await this.groups(s, credits);
+    const group = groups.find((g) => !g.simulated) ?? groups[0];
+    if (!group) return "The pot is empty";
+    return this.plan(s, group, true);
+  }
+
+  state(s: StrategyRow): Omit<StrategyState, "pot" | "potUsd"> {
+    const now = new Date();
+    const active = safeActive(s, now);
+    const last = this.store.lastBatchAt(s.id);
+    const nextRunAt = s.schedule.mode === "interval" ? nextIntervalRun(s.schedule, new Date(last ?? s.createdAt)).toISOString() : null;
+    return {
+      activeBasketId: active?.basketId ?? null,
+      nextBasketAt: active?.nextSwitchAt?.toISOString() ?? null,
+      nextRunAt,
+      lastBatchAt: last,
+      waitingReason: this.waiting.get(s.id) ?? null,
+    };
+  }
+
+  // -------------------------------------------------------------------------------------------
+
+  private wait(s: StrategyRow, reason: string | null): string[] {
+    this.waiting.set(s.id, reason);
+    return [];
+  }
+
+  /** Credits from deposits under minDepositUsd are set aside for good (dust and spam transfers). */
+  private async filterDust(s: StrategyRow, credits: CreditRow[]): Promise<CreditRow[]> {
+    if (s.minDepositUsd === null) return credits;
+    const keep: CreditRow[] = [];
+    for (const c of credits) {
+      const d = c.depositId ? this.store.getDeposit(c.depositId) : null;
+      const usd = d ? d.usdValue ?? (await this.prices.valueUsd(d.chain, d.asset, BigInt(d.amount)).catch(() => null)) : null;
+      if (d && usd !== null && usd < s.minDepositUsd) {
+        this.store.consumeCredits([c.id], `ignored:${c.id}`);
+        this.bus.log("info", "scheduler.dust", `${s.name}: deposit of $${usd.toFixed(2)} ignored (below $${s.minDepositUsd})`, { strategyId: s.id, depositId: d.id });
+      } else keep.push(c);
+    }
+    return keep;
+  }
+
+  /** Simulated (test) money is never mixed with real money: separate batches, always paper. */
+  private async groups(s: StrategyRow, credits: CreditRow[]): Promise<PotGroup[]> {
+    const real: CreditRow[] = [];
+    const sim: CreditRow[] = [];
+    for (const c of credits) (c.depositId && this.store.getDeposit(c.depositId)?.simulated ? sim : real).push(c);
+    const out: PotGroup[] = [];
+    for (const [simulated, list] of [[false, real], [true, sim]] as const) {
+      if (!list.length) continue;
+      const byAsset = new Map<string, bigint>();
+      for (const c of list) byAsset.set(c.asset, (byAsset.get(c.asset) ?? 0n) + BigInt(c.amount));
+      let usd: number | null = 0;
+      for (const [asset, amount] of byAsset) {
+        const v = await this.prices.valueUsd(s.chain, asset, amount).catch(() => null);
+        usd = v === null || usd === null ? null : usd + v;
+      }
+      out.push({ simulated, credits: list, byAsset, usd });
+    }
+    return out;
+  }
+
+  private async plan(s: StrategyRow, group: PotGroup, force: boolean): Promise<BatchPlan | string> {
+    const usd = group.usd;
+    const potLabel = usd === null ? "the pot" : `$${usd.toFixed(2)}`;
+    if (!force) {
+      if (s.schedule.mode === "interval") {
+        const last = new Date(this.store.lastBatchAt(s.id) ?? s.createdAt);
+        if (!intervalDue(s.schedule, last, new Date())) return `Next run ${nextIntervalRun(s.schedule, last).toISOString().slice(0, 16).replace("T", " ")} UTC`;
+      }
+      const min = s.schedule.mode === "threshold" ? Math.max(s.schedule.minBatchUsd, s.minBatchUsd ?? 0) : s.minBatchUsd;
+      if (min !== null && min > 0) {
+        if (usd === null) return "Waiting for a USD price to check the minimum batch";
+        if (usd < min) return `Accumulating: ${potLabel} of $${min.toFixed(2)}`;
+      }
+    }
+
+    const active = safeActive(s, new Date());
+    const basket = active ? this.store.getBasket(active.basketId) : null;
+    if (!basket) return "The active basket no longer exists";
+    if (!force && s.stockRules.tradingHours === "market_hours" && !isUsMarketOpen()) {
+      const hasStocks = basket.items.some((i) => this.store.getToken(s.chain, i.token)?.assetClass === "stock");
+      if (hasStocks) return `US market closed: the basket holds stocks, buying resumes ${nextUsMarketOpen().toISOString().slice(0, 16).replace("T", " ")} UTC`;
+    }
+
+    const holdings = s.rebalance === "drift" ? await this.holdingsUsd(s) : null;
+    const legs = splitBatch({ items: basket.items, mode: s.rebalance, holdingsUsd: holdings, batchUsd: usd, maxAssets: s.maxAssetsPerBuy, minLegUsd: s.minTradeUsd });
+    if (!legs.length) return "Nothing to buy";
+
+    // Fee guard: the expected network cost must be a small share of what we spend.
+    let feeEstimateUsd: number | null = null;
+    if (!group.simulated) {
+      try {
+        const driver = this.chains.get(s.chain);
+        // A swap through a vault costs about twice the gas of a direct router swap (policy checks, TWAP reads).
+        const isVault = this.store.getWallet(s.walletId)?.keySource === "contract";
+        const perSwap = (await driver.estimateSwapFee(s.feeLevel as FeeLevel)) * (isVault ? 21n : 10n) / 10n;
+        const perSwapUsd = await this.prices.valueUsd(s.chain, NATIVE, perSwap);
+        if (perSwapUsd !== null) {
+          let swaps = 0;
+          for (const asset of group.byAsset.keys()) swaps += legs.length * (asset === NATIVE ? 1 : APPROVAL_OVERHEAD);
+          feeEstimateUsd = perSwapUsd * swaps;
+        }
+      } catch (err) {
+        this.bus.logThrottled(`fee:${s.chain}`, 600_000, "warn", "scheduler.fee", `Fee estimate failed on ${CHAINS[s.chain].name}: ${errorMessage(err)}`);
+      }
+      if (!force && feeEstimateUsd !== null && usd !== null && feeEstimateUsd > (s.maxFeePct / 100) * usd) {
+        return `Accumulating: fee ~$${feeEstimateUsd.toFixed(2)} is over ${s.maxFeePct}% of ${potLabel}`;
+      }
+    }
+
+    const gasTopUp = group.simulated ? null : await this.gasTopUp(s, group);
+    // Stablecoin inputs routed to the cash leg simply stay in the wallet: remember their value.
+    const cashLeg = legs.find((l) => l.token === CASH);
+    let cashKeptUsd = 0;
+    if (cashLeg) {
+      for (const [asset, amount] of group.byAsset) {
+        if (!isStable(s.chain, asset)) continue;
+        cashKeptUsd += (await this.prices.valueUsd(s.chain, asset, (amount * BigInt(cashLeg.shareBps)) / 10_000n).catch(() => null)) ?? 0;
+      }
+    }
+    return { basketId: basket.id, basketItems: JSON.stringify(basket.items), totalUsd: usd, feeEstimateUsd, legs, pot: group.byAsset, gasTopUp, cashKeptUsd };
+  }
+
+  /** Value (USD) of what this strategy has bought so far, per token — the drift baseline. */
+  private async holdingsUsd(s: StrategyRow): Promise<Map<string, number>> {
+    const out = new Map<string, number>();
+    for (const [token, h] of this.store.acquiredByToken(s.id)) {
+      const v = await this.prices.valueUsd(s.chain, token, h.acquired).catch(() => null);
+      out.set(token, v ?? h.investedUsd); // no price: fall back to cost basis
+    }
+    out.set(CASH, this.store.cashHeldUsd(s.id));
+    return out;
+  }
+
+  /** Carves a gas refill out of a token pot when the wallet runs low on the native coin. */
+  private async gasTopUp(s: StrategyRow, group: PotGroup): Promise<{ asset: string; amount: bigint } | null> {
+    const settings = this.store.getSettings();
+    if (!settings.gasTopUp.enabled) return null;
+    const tokenAssets = [...group.byAsset.entries()].filter(([a]) => a !== NATIVE).sort((a, b) => (a[1] > b[1] ? -1 : 1));
+    const largest = tokenAssets[0];
+    if (!largest) return null; // native pots pay their own gas
+    const wallet = this.store.getWallet(s.walletId)!;
+    const driver = this.chains.get(s.chain);
+    const reserve = BigInt(settings.gasReserve[s.chain] ?? CHAINS[s.chain].defaultGasReserve);
+    const native = await driver.getBalance(wallet.address, NATIVE);
+    if (native >= reserve) return null;
+    // Refill by what swaps actually cost: back to the reserve plus a cushion of swaps at this strategy's fee level,
+    // never past reserve × refillMultiple, and never more than a small slice of the batch.
+    const perSwap = await driver.estimateSwapFee(s.feeLevel as FeeLevel).catch(() => 0n);
+    const ceiling = (reserve * BigInt(Math.round(settings.gasTopUp.refillMultiple * 100))) / 100n;
+    const wanted = reserve + perSwap * GAS_CUSHION_SWAPS;
+    const target = wanted < ceiling ? wanted : ceiling;
+    const needUsd = await this.prices.valueUsd(s.chain, NATIVE, target - native);
+    if (needUsd === null) return null;
+    const amount = await this.prices.amountForUsd(s.chain, largest[0], needUsd);
+    if (amount === null || amount <= 0n) return null;
+    const cap = (largest[1] * GAS_MAX_SHARE_BPS) / 10_000n;
+    const capped = amount > cap ? cap : amount;
+    return capped > 0n ? { asset: largest[0], amount: capped } : null;
+  }
+
+  private commit(s: StrategyRow, group: PotGroup, plan: BatchPlan): string[] {
+    const batchId = randomUUID();
+    const ids: string[] = [];
+    const strategyFields = {
+      chain: s.chain, walletId: s.walletId, depositId: null, strategyId: s.id, parentId: null, batchId,
+      toAddress: s.destination.mode === "forward" ? s.destination.address : null,
+    };
+    this.store.transaction(() => {
+      // An edit of the basket can land while the plan waits for prices and fees. Buys planned from the old basket would then
+      // include a token that was just taken out (and slip past the cleanup of unsigned buys), so the plan starts over.
+      if (JSON.stringify(this.store.getBasket(plan.basketId)?.items) !== plan.basketItems) throw new Error("Basket changed while planning; will retry");
+      const taken = this.store.consumeCredits(group.credits.map((c) => c.id), batchId);
+      if (taken !== group.credits.length) throw new Error("Pot changed while planning; will retry");
+      const pot = new Map(plan.pot);
+      if (plan.gasTopUp) pot.set(plan.gasTopUp.asset, pot.get(plan.gasTopUp.asset)! - plan.gasTopUp.amount);
+      this.store.insertBatch({
+        id: batchId, strategyId: s.id, basketId: plan.basketId, totalUsd: plan.totalUsd,
+        plan: { legs: plan.legs, feeEstimateUsd: plan.feeEstimateUsd, simulated: group.simulated, cashKeptUsd: group.simulated ? 0 : plan.cashKeptUsd, gasTopUp: plan.gasTopUp?.amount.toString() ?? null, pot: Object.fromEntries([...pot].map(([a, v]) => [a, v.toString()])) },
+      });
+      if (plan.gasTopUp) {
+        const e = this.store.insertExecution({
+          ...strategyFields, toAddress: null, kind: "gas_topup", mode: "paper", status: "pending",
+          assetIn: plan.gasTopUp.asset, assetOut: NATIVE, amountIn: plan.gasTopUp.amount.toString(),
+          params: { feeLevel: s.feeLevel, slippageBps: Math.max(s.slippageBps, 100) },
+        });
+        if (e) ids.push(e.id);
+      }
+      for (const [asset, amount] of pot) {
+        const parts = splitAmount(amount, plan.legs);
+        // One trade per (input, output): the unique index executions_batch_leg allows no more, and would drop a second one
+        // silently while its credits stay consumed. The "keep in stablecoins" leg converts into the chain's default stablecoin,
+        // which a basket leg can buy as well; their money is merged into the basket leg's trade.
+        const buys = new Map<string, { leg: Leg; amount: bigint; cashIn: bigint }>();
+        plan.legs.forEach((leg, i) => {
+          const part = parts[i]!;
+          if (part <= 0n) return;
+          let assetOut = leg.token;
+          if (leg.token === CASH) {
+            // "Keep in stablecoins": a stablecoin input simply stays where it is; anything else is
+            // converted to the chain's default stablecoin (no stablecoin known, e.g. testnets: keep as is).
+            const stable = STABLECOINS[s.chain]?.[0];
+            if (!stable || isStable(s.chain, asset)) return;
+            assetOut = stable;
+          }
+          const same = buys.get(assetOut);
+          const cashIn = (leg.token === CASH ? part : 0n) + (same?.cashIn ?? 0n);
+          buys.set(assetOut, { leg: same && leg.token === CASH ? same.leg : leg, amount: part + (same?.amount ?? 0n), cashIn });
+        });
+        for (const [assetOut, buy] of buys) {
+          const merged = buy.leg.token !== CASH && buy.cashIn > 0n;
+          const e = this.store.insertExecution({
+            ...strategyFields, kind: "auto_buy", mode: "paper", status: "pending", assetIn: asset, assetOut, amountIn: buy.amount.toString(),
+            params: {
+              simulated: group.simulated, feeLevel: s.feeLevel, targetWeightBps: buy.leg.targetWeightBps, currentWeightBps: buy.leg.currentWeightBps,
+              cash: buy.leg.token === CASH, ...(merged ? { cashMergedIn: buy.cashIn.toString() } : {}),
+            },
+          });
+          if (!e) throw new Error(`Batch leg ${asset} → ${assetOut} already exists; refusing to drop it while the pot is spent`);
+          ids.push(e.id);
+        }
+      }
+    });
+    for (const id of ids) this.bus.publish({ type: "execution", execution: publicExecution(this.store.getExecution(id)!) });
+    const basket = this.store.getBasket(plan.basketId);
+    this.bus.log("info", "scheduler.batch", `${s.name}: batch ${plan.totalUsd !== null ? `$${plan.totalUsd.toFixed(2)} ` : ""}→ ${basket?.name ?? "basket"} (${plan.legs.length} token${plan.legs.length > 1 ? "s" : ""})${group.simulated ? " [simulated]" : ""}`, {
+      strategyId: s.id, batchId, legs: plan.legs.map((l) => l.token),
+    });
+    return ids;
+  }
+}
+
+function safeActive(s: StrategyRow, now: Date) {
+  try {
+    return activeBasket(s.allocation, now);
+  } catch {
+    return null;
+  }
+}

@@ -1,0 +1,103 @@
+import { CircleDollarSignIcon } from "lucide-react";
+import { CASH, type Basket, type Strategy } from "@accrue/shared";
+import { Badge } from "@/components/ui/badge";
+import { AssetSymbol } from "@/components/common/token-amount";
+import { useTokensByAddress } from "@/hooks/use-tokens";
+import { formatPct } from "@/lib/format";
+import { useT } from "@/lib/i18n";
+import { isStock } from "@/lib/stocks";
+import { cn } from "@/lib/utils";
+import { basketName } from "./strategy-state";
+import { Heading } from "./strategy-ui";
+
+type Kind = "crypto" | "stock" | "cash";
+const BAR_TONE: Record<Kind, string> = { crypto: "bg-primary", stock: "bg-chart-3", cash: "bg-muted-foreground/50" };
+
+/** What one buy is split into: token icons and weights, with the crypto / stocks share when the basket mixes them. */
+export function BasketMix({ strategy: s, baskets, limit = 6, heading = true }: { strategy: Strategy; baskets: Basket[]; limit?: number; heading?: boolean }) {
+  const t = useT();
+  const activeId = s.allocation.mode === "basket" ? s.allocation.basketId : (s.state.activeBasketId ?? s.allocation.basketIds[0] ?? null);
+  const basket = baskets.find((b) => b.id === activeId);
+  const items = [...(basket?.items ?? [])].sort((a, b) => b.weightBps - a.weightBps);
+  const addresses = items.filter((i) => i.token !== CASH).map((i) => i.token);
+  const tokens = useTokensByAddress(s.chain, addresses);
+  const known = new Map(tokens.map((tk) => [tk.address.toLowerCase(), tk]));
+  // Classes are only shown once every token is known, so a slow lookup never reads as "all crypto".
+  const loaded = addresses.length > 0 && tokens.length >= addresses.length;
+  const kindOf = (token: string): Kind => (token === CASH ? "cash" : isStock(known.get(token.toLowerCase())) ? "stock" : "crypto");
+
+  const share: Record<Kind, number> = { crypto: 0, stock: 0, cash: 0 };
+  if (loaded || items.every((i) => i.token === CASH)) for (const i of items) share[kindOf(i.token)] += i.weightBps / 100;
+  const kinds = (Object.keys(share) as Kind[]).filter((k) => share[k] > 0);
+  const label: Record<Kind, string> = { crypto: t("strategies.cards.crypto"), stock: t("baskets.card.stocks"), cash: t("baskets.bar.stablecoins") };
+  const classBadge = !loaded ? null : share.stock === 0 ? t("strategies.cards.crypto") : share.crypto === 0 && share.cash === 0 ? t("baskets.card.stocks") : t("baskets.card.stocksCrypto");
+
+  const title =
+    s.allocation.mode === "basket"
+      ? (basketName(baskets, s.allocation.basketId) ?? t("strategies.card.deletedBasket"))
+      : basket
+        ? t("strategies.card.rotationNow", { count: s.allocation.basketIds.length, name: basket.name })
+        : t("strategies.card.rotation", { count: s.allocation.basketIds.length });
+  const top = items[0]?.weightBps ?? 1;
+
+  return (
+    <div className="flex min-w-0 flex-col gap-3.5">
+      <div className="flex items-center justify-between gap-2">
+        {heading ? <Heading>{t("strategies.cards.buys")}</Heading> : <span />}
+        {classBadge && <Badge variant={share.stock > 0 ? "info" : "neutral"}>{classBadge}</Badge>}
+      </div>
+      <div className="flex flex-col gap-0.5">
+        <p className="truncate font-medium" title={title}>
+          {title}
+        </p>
+        {s.allocation.mode === "rotation" && <p className="text-sm text-muted-foreground">{t(`strategies.switchesEvery.${s.allocation.period}`)}</p>}
+      </div>
+      {kinds.length > 1 && (
+        <div className="flex flex-col gap-1.5">
+          <div className="flex h-2 gap-px overflow-hidden rounded-full" role="img" aria-label={kinds.map((k) => `${label[k]} ${formatPct(share[k], { digits: 0 })}`).join(", ")}>
+            {kinds.map((k) => (
+              <span key={k} className={BAR_TONE[k]} style={{ width: `${share[k]}%` }} />
+            ))}
+          </div>
+          <p className="flex flex-wrap gap-x-3 text-xs text-muted-foreground">
+            {kinds.map((k) => (
+              <span key={k} className="inline-flex items-center gap-1.5">
+                <span aria-hidden="true" className={cn("size-2 rounded-[2px]", BAR_TONE[k])} />
+                {label[k]} <span className="tabular-nums">{formatPct(share[k], { digits: 0 })}</span>
+              </span>
+            ))}
+          </p>
+        </div>
+      )}
+      {items.length === 0 ? (
+        <p className="text-sm text-muted-foreground">{t("home.brief.noBasket")}</p>
+      ) : (
+        <ul className="flex flex-col gap-2.5">
+          {items.slice(0, limit).map((item) => {
+            const kind = kindOf(item.token);
+            return (
+              <li key={item.token} className="grid grid-cols-[minmax(0,1fr)_3.5rem_2.75rem] items-center gap-3 text-sm">
+                <span className="flex min-w-0 items-center gap-2">
+                  {item.token === CASH ? (
+                    <span className="inline-flex items-center gap-2 font-medium">
+                      <CircleDollarSignIcon className="size-6 text-muted-foreground" aria-hidden="true" />
+                      {t("baskets.bar.stablecoins")}
+                    </span>
+                  ) : (
+                    <AssetSymbol chain={s.chain} asset={item.token} iconSize="md" className="min-w-0 gap-2" />
+                  )}
+                  {loaded && kind === "stock" && <Badge variant="info" className="shrink-0">{t("status.stock")}</Badge>}
+                </span>
+                <span className="h-1.5 overflow-hidden rounded-full bg-muted" aria-hidden="true">
+                  <span className={cn("block h-full rounded-full", BAR_TONE[kind])} style={{ width: `${Math.max(6, (item.weightBps / top) * 100)}%` }} />
+                </span>
+                <span className="text-right font-medium tabular-nums">{formatPct(item.weightBps / 100, { digits: item.weightBps % 100 === 0 ? 0 : 1 })}</span>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {items.length > limit && <p className="text-sm text-muted-foreground">{t("strategies.cards.more", { count: items.length - limit })}</p>}
+    </div>
+  );
+}

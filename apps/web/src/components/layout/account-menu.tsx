@@ -1,0 +1,143 @@
+import { useState } from "react";
+import { Link } from "react-router";
+import { LockKeyholeIcon, LogOutIcon, MonitorIcon, MoonIcon, OctagonXIcon, PlayIcon, SunIcon, UserRoundIcon, WalletIcon } from "lucide-react";
+import { toast } from "sonner";
+import { Button } from "@/components/ui/button";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { CopyButton } from "@/components/common/copy-button";
+import { useLogout, useSession } from "@/hooks/use-session";
+import { useSettings } from "@/hooks/use-settings";
+import { cn } from "@/lib/utils";
+import { useKillSwitchDialog } from "./kill-switch";
+import { useStreamStatus } from "@/hooks/use-live-stream";
+import { useVault, useVaultLock } from "@/hooks/use-vault";
+import { shortMiddle } from "@/lib/format";
+import { LOCALE_NAME, LOCALES, useLocale, useT, type Locale } from "@/lib/i18n";
+import { useTheme, type Theme } from "@/lib/theme";
+import { SignInWalletsDialog } from "@/features/auth/sign-in-wallets-dialog";
+import { SeedFlowDialog } from "@/features/wallets/security/seed-flow-dialog";
+
+const KIND_LABEL = { evm: "account.evm", solana: "account.solana", local: "account.local" } as const;
+
+/** Account, theme, vault lock and sign out in one menu. */
+export function AccountMenu() {
+  const { data: session } = useSession();
+  const vault = useVault();
+  const lock = useVaultLock();
+  const logout = useLogout();
+  const { theme, setTheme } = useTheme();
+  const { locale, setLocale } = useLocale();
+  const t = useT();
+  const stream = useStreamStatus();
+  const [walletsOpen, setWalletsOpen] = useState(false);
+  const [backupOpen, setBackupOpen] = useState(false);
+  const settings = useSettings();
+  const killSwitch = useKillSwitchDialog();
+  if (!session?.authenticated) return null;
+  const address = session.address;
+  const kind = t(session.kind ? KIND_LABEL[session.kind] : "account.signedIn");
+  const canLock = Boolean(vault.data?.unlocked) && !vault.data?.autoUnlock;
+  const canLink = session.authMode === "wallet" && (session.kind === "evm" || session.kind === "solana");
+  // Quiet, not a banner: one dot and one line until the phrase exists and is written down.
+  const phraseTodo = vault.data && (!vault.data.hasSeed ? t("account.createPhrase") : !vault.data.seedBackedUp ? t("account.backUpPhrase") : null);
+  const live = settings.data?.tradingMode === "live";
+  const segment = (active: boolean) =>
+    cn("flex h-8 flex-1 items-center justify-center gap-1.5 rounded-md text-xs outline-none", active ? "bg-background font-medium text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground focus-visible:text-foreground");
+  return (
+    <>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button variant="ghost" size="lg" aria-label={t("account.menuLabel", { name: address ?? kind })} className="relative gap-2 rounded-full px-2.5">
+            <span className="relative flex size-7 items-center justify-center rounded-full bg-muted">
+              <UserRoundIcon className="size-4" aria-hidden="true" />
+              <span
+                aria-hidden="true"
+                className={cn("absolute -right-0.5 -bottom-0.5 size-2.5 rounded-full ring-2 ring-background", killSwitch.on ? "bg-danger" : live ? "bg-warning" : "bg-muted-foreground/50")}
+              />
+            </span>
+            <span className="hidden font-mono text-xs lg:inline">{address ? shortMiddle(address, 6, 4) : kind}</span>
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" className="w-80 p-2">
+          <div className="flex items-center gap-3 rounded-lg bg-muted/60 p-3">
+            <span className="flex size-10 shrink-0 items-center justify-center rounded-full bg-background">
+              <UserRoundIcon className="size-5" aria-hidden="true" />
+            </span>
+            <span className="flex min-w-0 flex-1 flex-col">
+              <span className="text-xs text-muted-foreground">{kind}</span>
+              <span className="truncate font-mono text-sm">{address ? shortMiddle(address, 8, 6) : "—"}</span>
+            </span>
+            {address && <CopyButton value={address} label={t("account.copyAddress")} />}
+          </div>
+          <div className="flex items-center justify-between gap-2 px-2 pt-3 pb-1 text-xs">
+            <Link to="/settings" className="inline-flex items-center gap-1.5 rounded-md font-medium outline-none hover:underline focus-visible:underline">
+              <span aria-hidden="true" className={cn("size-2 rounded-full", live ? "bg-warning" : "bg-muted-foreground/50")} />
+              {live ? t("mode.live") : t("mode.paper")}
+            </Link>
+            <span className="inline-flex items-center gap-1.5 text-muted-foreground">
+              <span aria-hidden="true" className={`size-1.5 rounded-full ${stream === "open" ? "bg-success" : stream === "connecting" ? "bg-warning" : "bg-danger"}`} />
+              {stream === "open" ? t("account.liveOn") : stream === "connecting" ? t("account.liveConnecting") : t("account.liveOff")}
+            </span>
+          </div>
+          <DropdownMenuSeparator className="my-2" />
+          {phraseTodo &&
+            (vault.data?.hasSeed ? (
+              <DropdownMenuItem onSelect={() => setBackupOpen(true)}>
+                <span aria-hidden="true" className="mx-1 size-1.5 rounded-full bg-warning" />
+                {phraseTodo}
+              </DropdownMenuItem>
+            ) : (
+              <DropdownMenuItem asChild>
+                <Link to="/wallets/security">
+                  <span aria-hidden="true" className="mx-1 size-1.5 rounded-full bg-warning" />
+                  {phraseTodo}
+                </Link>
+              </DropdownMenuItem>
+            ))}
+          {canLink && (
+            <DropdownMenuItem onSelect={() => setWalletsOpen(true)}>
+              <WalletIcon /> {t("account.signInWallets")}
+            </DropdownMenuItem>
+          )}
+          {canLock && (
+            <DropdownMenuItem onSelect={() => lock.mutate(undefined, { onSuccess: () => toast.success(t("account.vaultLocked")) })}>
+              <LockKeyholeIcon /> {t("account.lockVault")}
+            </DropdownMenuItem>
+          )}
+          <DropdownMenuItem disabled={!killSwitch.ready} onSelect={killSwitch.openDialog} className={killSwitch.on ? undefined : "text-danger focus:text-danger"}>
+            {killSwitch.on ? <PlayIcon /> : <OctagonXIcon className="text-danger" />}
+            {killSwitch.on ? t("killSwitch.resume") : t("killSwitch.stopTitle")}
+          </DropdownMenuItem>
+          <DropdownMenuSeparator className="my-2" />
+          <div className="flex flex-col gap-2 px-2 pb-1">
+            <div className="flex rounded-lg bg-muted p-1" role="radiogroup" aria-label={t("theme.title")}>
+              {([["light", SunIcon], ["dark", MoonIcon], ["system", MonitorIcon]] as const).map(([v, Icon]) => (
+                <button key={v} type="button" role="radio" aria-checked={theme === v} aria-label={t(`theme.${v}`)} onClick={() => setTheme(v as Theme)} className={segment(theme === v)}>
+                  <Icon className="size-3.5" aria-hidden="true" />
+                </button>
+              ))}
+            </div>
+            <div className="flex rounded-lg bg-muted p-1" role="radiogroup" aria-label={t("language.title")}>
+              {LOCALES.map((l) => (
+                <button key={l} type="button" role="radio" aria-checked={locale === l} lang={l} onClick={() => setLocale(l as Locale)} className={segment(locale === l)}>
+                  {LOCALE_NAME[l]}
+                </button>
+              ))}
+            </div>
+          </div>
+          {session.authMode === "wallet" && (
+            <>
+              <DropdownMenuSeparator className="my-2" />
+              <DropdownMenuItem onSelect={() => logout.mutate()} className="text-muted-foreground">
+                <LogOutIcon /> {t("account.signOut")}
+              </DropdownMenuItem>
+            </>
+          )}
+        </DropdownMenuContent>
+      </DropdownMenu>
+      <SignInWalletsDialog open={walletsOpen} onOpenChange={setWalletsOpen} />
+      <SeedFlowDialog mode={backupOpen ? "backup" : null} onClose={() => setBackupOpen(false)} />
+      {killSwitch.dialog}
+    </>
+  );
+}

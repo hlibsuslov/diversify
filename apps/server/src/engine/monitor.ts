@@ -1,0 +1,388 @@
+import { randomUUID } from "node:crypto";
+import { CHAINS, formatUnits, normalizeAsset, type ChainKey } from "@accrue/shared";
+import { errorMessage, type ChainRegistry } from "../chains/registry.ts";
+import type { ScanResult } from "../chains/types.ts";
+import { type DepositRow, type Store, type WalletRow } from "../db/store.ts";
+import type { TokenCatalog } from "../tokens/catalog.ts";
+import type { EventBus } from "./events.ts";
+import { planDeposit } from "./planner.ts";
+import type { PriceService } from "./prices.ts";
+
+/** Pause between two scans while a chain is still catching up: just enough to let the rest of the engine run. */
+export const CATCH_UP_DELAY_MS = 50;
+/** After a deposit (or at start-up) the chain is polled at the fast rate for this long. */
+export const ACTIVE_WINDOW_MS = 120_000;
+/** A scan position that advanced without finding a deposit is written to the database at most this often. */
+export const CURSOR_PERSIST_MS = 60_000;
+/** How often the monitor looks for deposit wallets that were added and still need their first scan. */
+const NEW_WALLET_CHECK_MS = 3_000;
+/** At most one "unexplained arrival" warning per wallet in this window (a contract that pays out often would flood the log). */
+export const UNEXPLAINED_THROTTLE_MS = 5 * 60_000;
+
+/** Driver state that belongs to a wallet's scan position (EVM: coin balance and nonce at the cursor), stored next to it. */
+const probeKey = (walletId: string) => `probe:${walletId}`;
+
+export interface PollInput {
+  baseMs: number;
+  idleMs: number;
+  /** The last scan stopped before the chain's safe height: more blocks are waiting. */
+  behind: boolean;
+  /** A deposit arrived recently, or money is in motion (open executions on this chain). */
+  active: boolean;
+  /** Consecutive ticks that hit an RPC or scan error. */
+  errorStreak: number;
+}
+
+/**
+ * How long to wait before scanning a chain again. Errors back off (a failing public RPC is not hammered), a chain that is
+ * behind is scanned again at once, an active one at the base rate and a quiet one at the idle rate.
+ */
+export function nextPollDelay(i: PollInput): number {
+  if (i.errorStreak > 0) return Math.min(i.idleMs, i.baseMs * 2 ** Math.min(i.errorStreak, 8));
+  if (i.behind) return CATCH_UP_DELAY_MS;
+  return i.active ? i.baseMs : i.idleMs;
+}
+
+/** Blocks between a numeric scan cursor and the safe height (0 for cursors that are not plain heights). */
+export function cursorLag(cursor: string, safe: bigint): bigint {
+  if (!/^\d+$/.test(cursor)) return 0n;
+  const lag = safe - BigInt(cursor);
+  return lag > 0n ? lag : 0n;
+}
+
+export interface TickResult {
+  /** No RPC or scan error in this tick. */
+  ok: boolean;
+  /** At least one wallet still has blocks left to scan. */
+  behind: boolean;
+}
+
+export interface ChainSync {
+  chain: ChainKey;
+  wallets: number;
+  /** starting: not scanned yet · caught_up: scanned to the safe height · catching_up: blocks left · error: last tick failed. */
+  state: "no_wallets" | "starting" | "catching_up" | "caught_up" | "error";
+  /** Blocks left to scan, summed over wallets (EVM/mock only). */
+  lag: string;
+  lastTickAt: string | null;
+  error: string | null;
+}
+
+interface ChainState {
+  lastActiveAt: number;
+  errorStreak: number;
+  behind: boolean;
+  lag: bigint;
+  lastTickAt: number | null;
+  caughtUp: boolean;
+  error: string | null;
+}
+
+/**
+ * One polling loop per chain. Each tick scans every enabled deposit wallet from its persisted cursor
+ * to the chain's safe height; deposits, their planned executions and the new cursor are committed
+ * in one transaction, so a restart resumes exactly where the last committed scan ended.
+ *
+ * Pace: a chain that is behind (after downtime) is scanned back to back; a quiet one slows to the idle rate;
+ * a deposit or an open execution brings it back to the base rate. A cursor that moved without finding anything is
+ * kept in memory and written at most once a minute (and on shutdown): losing it only means re-scanning a few blocks,
+ * and deposits are deduplicated on insert, so nothing can be processed twice.
+ */
+export class DepositMonitor {
+  private timers = new Map<ChainKey, NodeJS.Timeout>();
+  private running = new Set<ChainKey>();
+  private inflight = new Set<Promise<unknown>>();
+  private states = new Map<ChainKey, ChainState>();
+  private pending = new Map<string, { base: string | null; cursor: string; probe: string | null }>();
+  private persistedAt = new Map<string, number>();
+  /** Wallets scanned (or tried) at least once by this process: only the others are woken early. */
+  private attempted = new Set<string>();
+  private watcher: NodeJS.Timeout | null = null;
+  private stopped = true;
+  private store: Store;
+  private chains: ChainRegistry;
+  private bus: EventBus;
+  private prices: PriceService;
+  private catalog: TokenCatalog;
+  private pollMs: number;
+  private pollIdleMs: number;
+
+  constructor(deps: { store: Store; chains: ChainRegistry; bus: EventBus; prices: PriceService; catalog: TokenCatalog; pollMs: number; pollIdleMs?: number }) {
+    this.catalog = deps.catalog;
+    this.store = deps.store;
+    this.chains = deps.chains;
+    this.bus = deps.bus;
+    this.prices = deps.prices;
+    this.pollMs = deps.pollMs;
+    this.pollIdleMs = Math.max(deps.pollIdleMs ?? deps.pollMs, deps.pollMs);
+  }
+
+  start(): void {
+    this.stopped = false;
+    for (const chain of Object.keys(CHAINS) as ChainKey[]) {
+      if (!this.chains.enabled(chain)) continue;
+      this.state(chain).lastActiveAt = Date.now();
+      this.schedule(chain, 0);
+    }
+    this.watcher = setInterval(() => this.wakeNewWallets(), NEW_WALLET_CHECK_MS);
+    this.watcher.unref();
+  }
+
+  stop(): void {
+    this.stopped = true;
+    for (const t of this.timers.values()) clearTimeout(t);
+    this.timers.clear();
+    if (this.watcher) clearInterval(this.watcher);
+    this.watcher = null;
+  }
+
+  /** Waits (up to timeoutMs) for scans in progress, then writes the scan positions that are only in memory. */
+  async drain(timeoutMs: number): Promise<void> {
+    let timer: NodeJS.Timeout | undefined;
+    const timeout = new Promise<void>((resolve) => (timer = setTimeout(resolve, timeoutMs)));
+    await Promise.race([Promise.allSettled([...this.inflight]), timeout]);
+    clearTimeout(timer);
+    if (this.inflight.size === 0) this.flushCursors();
+  }
+
+  /** Scans a chain soon and keeps it at the fast rate for a while (a wallet was added, the owner is looking). */
+  boost(chain: ChainKey): void {
+    const state = this.state(chain);
+    state.lastActiveAt = Date.now();
+    this.kick(chain);
+  }
+
+  /** Per-chain progress for readiness checks and the status endpoint. */
+  syncStatus(): ChainSync[] {
+    const out: ChainSync[] = [];
+    for (const chain of Object.keys(CHAINS) as ChainKey[]) {
+      if (!this.chains.enabled(chain)) continue;
+      const wallets = this.depositWallets(chain).length;
+      const s = this.state(chain);
+      const state: ChainSync["state"] = wallets === 0 ? "no_wallets" : s.error ? "error" : s.lastTickAt === null ? "starting" : s.behind ? "catching_up" : s.caughtUp ? "caught_up" : "starting";
+      out.push({ chain, wallets, state, lag: s.lag.toString(), lastTickAt: s.lastTickAt === null ? null : new Date(s.lastTickAt).toISOString(), error: s.error });
+    }
+    return out;
+  }
+
+  private state(chain: ChainKey): ChainState {
+    let s = this.states.get(chain);
+    if (!s) {
+      s = { lastActiveAt: 0, errorStreak: 0, behind: false, lag: 0n, lastTickAt: null, caughtUp: false, error: null };
+      this.states.set(chain, s);
+    }
+    return s;
+  }
+
+  private depositWallets(chain: ChainKey): WalletRow[] {
+    return this.store.listWallets().filter((w) => w.chain === chain && w.enabled && w.role === "deposit");
+  }
+
+  private schedule(chain: ChainKey, delay: number): void {
+    if (this.stopped) return;
+    this.timers.set(chain, setTimeout(() => void this.loop(chain), delay));
+  }
+
+  private async loop(chain: ChainKey): Promise<void> {
+    const result = await this.tick(chain).catch((): TickResult => ({ ok: false, behind: false }));
+    this.schedule(chain, this.delayAfter(chain, result));
+  }
+
+  private delayAfter(chain: ChainKey, result: TickResult): number {
+    if (chain === "mock") return 1000;
+    const s = this.state(chain);
+    const active = Date.now() - s.lastActiveAt < ACTIVE_WINDOW_MS || this.store.activeExecutionCount(chain) > 0;
+    return nextPollDelay({ baseMs: this.pollMs, idleMs: this.pollIdleMs, behind: result.behind, active, errorStreak: s.errorStreak });
+  }
+
+  /** Brings a chain's next scan forward to now. */
+  private kick(chain: ChainKey): void {
+    if (this.stopped || this.running.has(chain) || !this.chains.enabled(chain)) return;
+    const timer = this.timers.get(chain);
+    if (timer) clearTimeout(timer);
+    this.schedule(chain, 0);
+  }
+
+  /**
+   * A deposit wallet that was just added gets its first scan right away, not after an idle wait: the first scan fixes the
+   * point deposits count from. A wallet whose first scan keeps failing is left to the normal back-off.
+   */
+  private wakeNewWallets(): void {
+    if (this.stopped) return;
+    for (const chain of Object.keys(CHAINS) as ChainKey[]) {
+      if (!this.chains.enabled(chain) || this.running.has(chain)) continue;
+      if (this.depositWallets(chain).some((w) => !this.attempted.has(w.id) && this.store.getCursor(w.id) === null)) this.kick(chain);
+    }
+  }
+
+  /** Scans one chain now. Exposed for tests and the "rescan" action. */
+  async tick(chain: ChainKey): Promise<TickResult> {
+    if (this.running.has(chain)) return { ok: true, behind: this.state(chain).behind };
+    const run = this.runTick(chain);
+    this.inflight.add(run);
+    try {
+      return await run;
+    } finally {
+      this.inflight.delete(run);
+    }
+  }
+
+  private async runTick(chain: ChainKey): Promise<TickResult> {
+    const state = this.state(chain);
+    const wallets = this.depositWallets(chain);
+    if (wallets.length === 0) {
+      Object.assign(state, { behind: false, lag: 0n, caughtUp: true, error: null, errorStreak: 0 });
+      return { ok: true, behind: false };
+    }
+    this.running.add(chain);
+    for (const w of wallets) this.attempted.add(w.id);
+    let ok = true;
+    let behind = false;
+    let lag = 0n;
+    try {
+      const driver = this.chains.get(chain);
+      if (driver.setWatchedTokens) {
+        const ids = new Set(wallets.map((w) => w.id));
+        driver.setWatchedTokens(this.store.listStrategies().filter((s) => ids.has(s.walletId)).flatMap((s) => s.triggerAssets.filter((a) => a !== "*")));
+      }
+      const safe = await driver.getSafeHeight();
+      this.chains.reportOk(chain, safe);
+      for (const wallet of wallets) {
+        try {
+          const left = await this.scanWallet(wallet, safe);
+          if (left > 0n) behind = true;
+          lag += left;
+        } catch (err) {
+          ok = false;
+          state.error = errorMessage(err);
+          this.bus.logThrottled(`scan:${wallet.id}`, 60_000, "warn", "monitor.scan", `Scan failed for ${wallet.label}: ${errorMessage(err)}`, { walletId: wallet.id, chain });
+        }
+      }
+    } catch (err) {
+      ok = false;
+      state.error = errorMessage(err);
+      this.chains.reportError(chain, err);
+      this.bus.logThrottled(`chain:${chain}`, 60_000, "warn", "monitor.rpc", `${CHAINS[chain].name} RPC error: ${errorMessage(err)}`, { chain });
+    } finally {
+      this.running.delete(chain);
+    }
+    state.lastTickAt = Date.now();
+    state.behind = behind;
+    state.lag = lag;
+    state.errorStreak = ok ? 0 : state.errorStreak + 1;
+    if (ok) {
+      state.error = null;
+      state.caughtUp = !behind;
+    } else {
+      state.caughtUp = false;
+    }
+    if (behind && ok && lag > 0n) this.bus.logThrottled(`catchup:${chain}`, 30_000, "info", "monitor.catchup", `${CHAINS[chain].name}: catching up, ${lag.toString()} blocks behind`, { chain, lag: lag.toString() });
+    return { ok, behind };
+  }
+
+  /** Scans one wallet and returns how many blocks are still left to scan (0 = at the safe height). */
+  private async scanWallet(wallet: WalletRow, safe: bigint): Promise<bigint> {
+    const driver = this.chains.get(wallet.chain);
+    const stored = this.store.getCursor(wallet.id);
+    const held = this.pending.get(wallet.id);
+    // An in-memory position is only trusted while the database still holds what it was based on (tests and tools may reset it).
+    const useHeld = held !== undefined && held.base === stored;
+    const cursor = useHeld ? held.cursor : stored;
+    const probe = useHeld ? held.probe : this.store.getKv<string>(probeKey(wallet.id));
+    // Vault wallets: our operator sends the swaps whose output lands in the vault — never count those as deposits.
+    const ignoreSenders = wallet.keySource === "contract" && wallet.vault ? [wallet.vault.operator] : [];
+    const result = await driver.scanDeposits(wallet.address, cursor, safe, { ignoreSenders, probe });
+    const nextProbe = result.probe ?? null;
+    const maxAgeMs = this.store.getSettings().maxDepositAgeSec * 1000;
+
+    const writeDue = result.deposits.length > 0 || stored === null || Date.now() - (this.persistedAt.get(wallet.id) ?? 0) >= CURSOR_PERSIST_MS;
+    if (!writeDue) {
+      if (result.cursor !== cursor || nextProbe !== probe) this.pending.set(wallet.id, { base: stored, cursor: result.cursor, probe: nextProbe });
+      this.warnUnexplained(wallet, result);
+      return cursorLag(result.cursor, safe);
+    }
+
+    const rows = this.store.transaction(() => {
+      const out: DepositRow[] = [];
+      for (const d of result.deposits) {
+        const stale = d.timestamp !== null && Date.now() - d.timestamp > maxAgeMs;
+        const row = this.store.insertDeposit({
+          chain: wallet.chain, walletId: wallet.id, txHash: d.txHash, logIndex: d.logIndex, asset: normalizeAsset(wallet.chain, d.asset),
+          amount: d.amount.toString(), fromAddress: d.from, blockNumber: d.height.toString(), blockTime: d.timestamp,
+          status: stale ? "ignored" : "confirmed", note: stale ? "Older than the max deposit age when first seen" : null,
+          usdValue: null, simulated: false,
+        });
+        if (!row) continue; // already known: dedupe
+        out.push(row);
+        planDeposit(this.store, wallet, row);
+      }
+      if (result.cursor !== stored) this.store.setCursor(wallet.id, result.cursor);
+      this.storeProbe(wallet.id, nextProbe);
+      return out;
+    });
+    this.pending.delete(wallet.id);
+    this.persistedAt.set(wallet.id, Date.now());
+    if (rows.length > 0) this.state(wallet.chain).lastActiveAt = Date.now();
+
+    this.warnUnexplained(wallet, result);
+    for (const d of rows) await this.announce(wallet, d);
+    return cursorLag(result.cursor, safe);
+  }
+
+  /** Coin that arrived without a visible transfer is never credited as a deposit: the owner is told, and can invest it by hand. */
+  private warnUnexplained(wallet: WalletRow, result: ScanResult): void {
+    const found = result.unexplained;
+    if (!found) return;
+    const meta = CHAINS[wallet.chain];
+    const amount = formatUnits(found.amount, meta.nativeDecimals);
+    this.bus.logThrottled(
+      `unexplained:${wallet.id}`, UNEXPLAINED_THROTTLE_MS, "warn", "monitor.unexplained",
+      `${amount} ${meta.nativeSymbol} arrived on ${wallet.label} without a visible transfer (likely an internal transfer). It was not invested automatically — use 'Use wallet balance' to invest it.`,
+      { walletId: wallet.id, chain: wallet.chain, amount: found.amount.toString(), height: found.height.toString() },
+    );
+  }
+
+  private storeProbe(walletId: string, probe: string | null): void {
+    if (probe !== this.store.getKv<string>(probeKey(walletId))) this.store.setKv(probeKey(walletId), probe);
+  }
+
+  /** Writes every scan position that is only held in memory (shutdown, tests). */
+  flushCursors(): void {
+    for (const [walletId, held] of this.pending) {
+      if (this.store.getCursor(walletId) !== held.base || !this.store.getWallet(walletId)) continue;
+      this.store.transaction(() => {
+        this.store.setCursor(walletId, held.cursor);
+        this.storeProbe(walletId, held.probe);
+      });
+    }
+    this.pending.clear();
+  }
+
+  /** Records a test deposit on a real chain. Its executions are always paper trades. */
+  simulate(wallet: WalletRow, asset: string, amount: bigint): DepositRow {
+    const row = this.store.transaction(() => {
+      const d = this.store.insertDeposit({
+        chain: wallet.chain, walletId: wallet.id, txHash: `sim:${randomUUID()}`, logIndex: 0, asset: normalizeAsset(wallet.chain, asset),
+        amount: amount.toString(), fromAddress: null, blockNumber: "0", blockTime: Date.now(), status: "confirmed", note: "Simulated deposit",
+        usdValue: null, simulated: true,
+      })!;
+      planDeposit(this.store, wallet, d); // pots fed by simulated deposits are always spent as paper trades
+      return d;
+    });
+    void this.announce(wallet, row);
+    return row;
+  }
+
+  private async announce(wallet: WalletRow, d: DepositRow): Promise<void> {
+    const usd = await this.prices.valueUsd(d.chain, d.asset, BigInt(d.amount)).catch(() => null);
+    if (usd !== null) this.store.setDepositUsd(d.id, usd);
+    const deposit = this.store.getDeposit(d.id)!;
+    this.bus.publish({ type: "deposit", deposit: { ...deposit, symbol: null, decimals: null } });
+    const decimals = await this.catalog.decimals(d.chain, d.asset).catch(() => null);
+    const amount = decimals === null ? d.amount : formatUnits(d.amount, decimals);
+    const symbol = await this.catalog.symbol(d.chain, d.asset);
+    this.bus.log("info", "deposit", `${d.simulated ? "Simulated deposit" : "Deposit"} on ${wallet.label}: ${amount} ${symbol}${usd !== null ? ` (~$${usd.toFixed(2)})` : ""}`, {
+      depositId: d.id, walletId: wallet.id, chain: d.chain, txHash: d.txHash, status: d.status,
+    });
+  }
+}

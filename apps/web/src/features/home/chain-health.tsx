@@ -1,0 +1,45 @@
+import { CHAINS, type ChainStatus } from "@accrue/shared";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { ChainIcon } from "@/components/common/chain-icon";
+import { formatInt, timeAgo } from "@/lib/format";
+import { useT } from "@/lib/i18n";
+import { cn } from "@/lib/utils";
+
+/** A quiet line of networks with a status dot each. A red dot is the only thing that should draw the eye. */
+export function ChainHealth({ chains }: { chains: ChainStatus[] }) {
+  const t = useT();
+  const active = chains.filter((c) => c.enabled && c.kind !== "mock");
+  if (active.length === 0) return null;
+  return (
+    <ul className="flex flex-wrap items-center justify-center gap-x-6 gap-y-2 pt-2 text-sm text-muted-foreground" aria-label={t("home.health.label")}>
+      {active.map((c) => {
+        const state = c.healthy ? t("home.health.connected") : t("home.health.unreachable");
+        return (
+          <li key={c.key}>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <span tabIndex={0} className="inline-flex items-center gap-2 rounded-full px-2 py-1 outline-none focus-visible:bg-foreground/10" aria-label={t("home.health.state", { name: c.name, state })}>
+                  <span aria-hidden="true" className={cn("size-2 rounded-full", c.healthy ? "bg-success" : "bg-danger")} />
+                  <ChainIcon chain={c.key} size={16} />
+                  <span className={cn(!c.healthy && "font-medium text-danger")}>{c.name.replace("BNB Smart Chain", "BNB Chain")}</span>
+                </span>
+              </TooltipTrigger>
+              <TooltipContent className="max-w-64 text-left leading-snug">
+                <span className="block font-medium">
+                  {t("home.health.state", { name: c.name, state })}
+                </span>
+                {c.head && (
+                  <span className="block text-xs opacity-80">
+                    {t(CHAINS[c.key].kind === "solana" ? "home.health.slot" : "home.health.block", { n: formatInt(Number(c.head)) })}
+                    {c.lastCheckedAt ? ` · ${timeAgo(c.lastCheckedAt)}` : ""}
+                  </span>
+                )}
+                {c.lastError && <span className="block text-xs opacity-80">{c.lastError}</span>}
+              </TooltipContent>
+            </Tooltip>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}

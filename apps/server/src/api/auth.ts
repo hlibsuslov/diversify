@@ -1,0 +1,252 @@
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { ed25519 } from "@noble/curves/ed25519.js";
+import { verifyMessage, isAddress, getAddress } from "viem";
+import type { AuthAdmin } from "@accrue/shared";
+import type { Config } from "../config.ts";
+import type { Store } from "../db/store.ts";
+
+export interface Principal {
+  kind: "evm" | "solana" | "local" | "apikey";
+  address: string | null;
+  scope: "admin" | "read" | "control";
+}
+
+interface Admin {
+  kind: "evm" | "solana";
+  address: string;
+}
+
+type Purpose = "signin" | "link";
+const sameAdmin = (a: Admin, b: Admin) => a.kind === b.kind && a.address === b.address;
+const ownerKey = (p: Pick<Principal, "kind" | "address">) => `${p.kind}:${p.address}`;
+
+const CHALLENGE_TTL_MS = 5 * 60_000;
+const MAX_CHALLENGES = 256;
+export const SESSION_COOKIE = "accrue_session";
+
+export const sha256 = (s: string) => createHash("sha256").update(s).digest("hex");
+
+/**
+ * Wallet sign-in (EIP-4361 style message for EVM, the same text for Solana) for the local admin panel.
+ * Owners are wallet addresses; the first one is registered with a one-time setup code printed in the
+ * server log, which proves control of the machine without relying on the client IP (Docker NAT).
+ */
+export class Auth {
+  private challenges = new Map<string, { message: string; kind: Admin["kind"]; address: string; expires: number; purpose: Purpose; by: string | null }>();
+  private setupCode: string | null = null;
+  private store: Store;
+  private config: Config;
+
+  constructor(store: Store, config: Config) {
+    this.store = store;
+    this.config = config;
+  }
+
+  get mode(): "wallet" | "none" {
+    return this.config.authMode;
+  }
+
+  private configured(): Admin[] {
+    return this.config.adminAddresses.map((a): Admin => (a.startsWith("0x") ? { kind: "evm", address: a.toLowerCase() } : { kind: "solana", address: a }));
+  }
+
+  admins(): Admin[] {
+    const stored = this.store.getKv<Admin[]>("admins") ?? [];
+    const all: Admin[] = [];
+    for (const a of [...this.configured(), ...stored]) if (!all.some((x) => sameAdmin(x, a))) all.push(a);
+    return all;
+  }
+
+  /** Wallets that can sign in, for the owner's "Sign-in wallets" list. */
+  adminList(current: Principal): AuthAdmin[] {
+    const configured = this.configured();
+    return this.admins().map((a) => ({ ...a, current: current.kind === a.kind && current.address === a.address, configured: configured.some((c) => sameAdmin(c, a)) }));
+  }
+
+  setupRequired(): boolean {
+    return this.mode === "wallet" && this.admins().length === 0;
+  }
+
+  /** Generated once per process while no owner exists; printed by main.ts. */
+  issueSetupCode(): string | null {
+    if (!this.setupRequired()) return null;
+    this.setupCode ??= randomBytes(6).toString("hex").toUpperCase().match(/.{4}/g)!.join("-");
+    return this.setupCode;
+  }
+
+  /** `linkedBy` set: the challenge is for adding this wallet from that owner's session, and works for nothing else. */
+  challenge(kind: Admin["kind"], address: string, host: string, linkedBy?: Principal): { message: string; nonce: string; expiresAt: string } {
+    const addr = normalize(kind, address);
+    const nonce = randomBytes(16).toString("hex");
+    const issued = new Date();
+    const expires = new Date(issued.getTime() + CHALLENGE_TTL_MS);
+    const account = kind === "evm" ? "Ethereum" : "Solana";
+    const message = [
+      `${host} wants you to sign in with your ${account} account:`,
+      kind === "evm" ? getAddress(addr) : addr,
+      "",
+      linkedBy
+        ? "Link this wallet as another owner of the Accrue admin panel. This request does not trigger a transaction or cost any fees."
+        : "Sign in to the Accrue admin panel. This request does not trigger a transaction or cost any fees.",
+      "",
+      `URI: ${this.config.cookieSecure ? "https" : "http"}://${host}`,
+      "Version: 1",
+      kind === "evm" ? "Chain ID: 1" : "Chain ID: mainnet",
+      `Nonce: ${nonce}`,
+      `Issued At: ${issued.toISOString()}`,
+      `Expiration Time: ${expires.toISOString()}`,
+    ].join("\n");
+    for (const [k, c] of this.challenges) if (c.expires < Date.now()) this.challenges.delete(k);
+    // Bounded: unauthenticated callers can't grow this map without limit (Map keeps insertion order).
+    while (this.challenges.size >= MAX_CHALLENGES) this.challenges.delete(this.challenges.keys().next().value!);
+    this.challenges.set(nonce, { message, kind, address: addr, expires: expires.getTime(), purpose: linkedBy ? "link" : "signin", by: linkedBy ? ownerKey(linkedBy) : null });
+    return { message, nonce, expiresAt: expires.toISOString() };
+  }
+
+  /** Checks that the request answers a challenge we issued for this purpose, and that the wallet signed it. Single use. */
+  private async consume(req: { kind: Admin["kind"]; address: string; message: string; signature: string }, purpose: Purpose, by: string | null): Promise<string> {
+    const nonce = /Nonce: ([0-9a-f]{32})/.exec(req.message)?.[1];
+    const challenge = nonce ? this.challenges.get(nonce) : undefined;
+    if (!nonce || !challenge || challenge.message !== req.message || challenge.expires < Date.now()) throw new AuthError("Challenge expired or unknown; request a new one");
+    this.challenges.delete(nonce);
+    const address = normalize(req.kind, req.address);
+    if (challenge.kind !== req.kind || challenge.address !== address) throw new AuthError("Challenge was issued for another address");
+    if (challenge.purpose !== purpose || challenge.by !== by) throw new AuthError("Challenge was issued for another request");
+
+    const valid = req.kind === "evm" ? await verifyEvm(address, req.message, req.signature) : verifySolana(address, req.message, req.signature);
+    if (!valid) throw new AuthError("Invalid signature");
+    return address;
+  }
+
+  /** Verifies the signature over a challenge we issued; returns a new session token. */
+  async verify(req: { kind: Admin["kind"]; address: string; message: string; signature: string; setupCode?: string }): Promise<{ token: string; address: string }> {
+    const address = await this.consume(req, "signin", null);
+
+    if (this.setupRequired()) {
+      if (!this.setupCode || !req.setupCode || !safeEqual(req.setupCode.trim().toUpperCase(), this.setupCode)) throw new AuthError("Setup code is missing or wrong (see the server log)");
+      this.store.setKv("admins", [{ kind: req.kind, address }]);
+      this.setupCode = null;
+    } else if (!this.admins().some((a) => a.kind === req.kind && a.address === address)) {
+      throw new AuthError("This wallet is not an owner of this instance");
+    }
+
+    const token = randomBytes(32).toString("base64url");
+    const expires = Date.now() + this.config.sessionHours * 3600_000;
+    this.store.db.prepare("INSERT INTO sessions (token_hash, address, kind, expires_at) VALUES (?, ?, ?, ?)").run(sha256(token), address, req.kind, expires);
+    this.store.db.prepare("DELETE FROM sessions WHERE expires_at < ?").run(Date.now());
+    return { token, address };
+  }
+
+  session(token: string | undefined): Principal | null {
+    if (!token) return null;
+    const row = this.store.db.prepare("SELECT address, kind, expires_at FROM sessions WHERE token_hash = ?").get(sha256(token)) as
+      | { address: string; kind: "evm" | "solana"; expires_at: number }
+      | undefined;
+    if (!row || row.expires_at < Date.now()) return null;
+    // Owner removed from env/config after the session started: the session dies with it.
+    if (!this.admins().some((a) => a.kind === row.kind && a.address === row.address)) return null;
+    return { kind: row.kind, address: row.address, scope: "admin" };
+  }
+
+  logout(token: string | undefined): void {
+    if (token) this.store.db.prepare("DELETE FROM sessions WHERE token_hash = ?").run(sha256(token));
+  }
+
+  /** Adds the signing wallet as another owner. `owner` is the signed-in session that requested the challenge. */
+  async link(owner: Principal, req: { kind: Admin["kind"]; address: string; message: string; signature: string }): Promise<Admin> {
+    const address = await this.consume(req, "link", ownerKey(owner));
+    const added: Admin = { kind: req.kind, address };
+    if (this.admins().some((a) => sameAdmin(a, added))) throw new AdminError(409, "already_linked", "This wallet is already linked");
+    this.store.setKv("admins", [...(this.store.getKv<Admin[]>("admins") ?? []), added]);
+    return added;
+  }
+
+  /** Removes a linked wallet and ends its sessions. Never the wallet in use, never the last one. */
+  unlink(owner: Principal, kind: Admin["kind"], rawAddress: string): Admin {
+    const target: Admin = { kind, address: normalize(kind, rawAddress) };
+    const admins = this.admins();
+    if (!admins.some((a) => sameAdmin(a, target))) throw new AdminError(404, "not_found", "That wallet is not linked");
+    if (owner.kind === target.kind && owner.address === target.address) throw new AdminError(409, "current_wallet", "You are signed in with this wallet");
+    if (admins.length <= 1) throw new AdminError(409, "last_owner", "At least one sign-in wallet is required");
+    if (this.configured().some((a) => sameAdmin(a, target))) throw new AdminError(409, "configured", "This wallet is set in ACCRUE_ADMIN_ADDRESSES; remove it there");
+    this.store.setKv("admins", (this.store.getKv<Admin[]>("admins") ?? []).filter((a) => !sameAdmin(a, target)));
+    this.store.db.prepare("DELETE FROM sessions WHERE address = ? AND kind = ?").run(target.address, target.kind);
+    return target;
+  }
+
+  apiKey(secret: string): Principal | null {
+    const row = this.store.db.prepare("SELECT id, scope FROM api_keys WHERE key_hash = ?").get(sha256(secret)) as { id: string; scope: "read" | "control" | "admin" } | undefined;
+    if (!row) return null;
+    this.store.db.prepare("UPDATE api_keys SET last_used_at = ? WHERE id = ?").run(new Date().toISOString(), row.id);
+    return { kind: "apikey", address: null, scope: row.scope };
+  }
+}
+
+export class AuthError extends Error {}
+
+/** A refused owner-list change; the routes turn it into an HTTP status. */
+export class AdminError extends Error {
+  status: 404 | 409;
+  code: string;
+  constructor(status: 404 | 409, code: string, message: string) {
+    super(message);
+    this.status = status;
+    this.code = code;
+  }
+}
+
+function normalize(kind: Admin["kind"], address: string): string {
+  if (kind === "evm") {
+    if (!isAddress(address, { strict: false })) throw new AuthError("Invalid EVM address");
+    return address.toLowerCase();
+  }
+  if (base58Decode(address)?.length !== 32) throw new AuthError("Invalid Solana address");
+  return address;
+}
+
+async function verifyEvm(address: string, message: string, signature: string): Promise<boolean> {
+  if (!/^0x[0-9a-fA-F]+$/.test(signature)) return false;
+  try {
+    return await verifyMessage({ address: getAddress(address), message, signature: signature as `0x${string}` });
+  } catch {
+    return false;
+  }
+}
+
+function verifySolana(address: string, message: string, signature: string): boolean {
+  const sig = base58Decode(signature);
+  const pub = base58Decode(address);
+  if (!sig || sig.length !== 64 || !pub) return false;
+  try {
+    return ed25519.verify(sig, new TextEncoder().encode(message), pub);
+  } catch {
+    return false;
+  }
+}
+
+function safeEqual(a: string, b: string): boolean {
+  const x = Buffer.from(a);
+  const y = Buffer.from(b);
+  return x.length === y.length && timingSafeEqual(x, y);
+}
+
+const ALPHABET = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+export function base58Decode(s: string): Uint8Array | null {
+  if (!s || s.length > 128) return null;
+  let n = 0n;
+  for (const c of s) {
+    const i = ALPHABET.indexOf(c);
+    if (i < 0) return null;
+    n = n * 58n + BigInt(i);
+  }
+  const bytes: number[] = [];
+  while (n > 0n) {
+    bytes.unshift(Number(n % 256n));
+    n /= 256n;
+  }
+  for (const c of s) {
+    if (c !== "1") break;
+    bytes.unshift(0);
+  }
+  return new Uint8Array(bytes);
+}

@@ -1,0 +1,38 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { defaultSources, type RpcTestRequest, type RpcTestResult, type Settings, type SourcesPatch } from "@accrue/shared";
+import { api } from "@/lib/api";
+import { qk } from "@/lib/query-keys";
+
+export type SettingsPatchInput = Partial<Omit<Settings, "tradingMode" | "liveAllowedByEnv" | "killSwitch" | "sources">>;
+
+export function useSettings() {
+  return useQuery({ queryKey: qk.settings, queryFn: () => api.get<Settings>("/settings") });
+}
+
+const DEFAULT_SOURCES = defaultSources();
+
+/** The owner's data sources; the built-in ones until settings load. */
+export function useSources() {
+  return useSettings().data?.sources ?? DEFAULT_SOURCES;
+}
+
+function useSettingsMutation<V>(fn: (v: V) => Promise<unknown>) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: fn,
+    onSuccess: () => Promise.all([qc.invalidateQueries({ queryKey: qk.settings }), qc.invalidateQueries({ queryKey: qk.overview })]),
+  });
+}
+
+export const useUpdateSettings = () => useSettingsMutation((patch: SettingsPatchInput) => api.patch("/settings", patch));
+
+export const useSetTradingMode = () =>
+  useSettingsMutation((v: { mode: "paper" | "live"; confirmPhrase?: string }) => api.post("/settings/trading-mode", v));
+
+export const useSetKillSwitch = () => useSettingsMutation((v: { on: boolean; reason?: string }) => api.post("/settings/kill-switch", v));
+
+/** Owner-only: explorers, contract checkers, AI assistant and RPC endpoints. */
+export const useUpdateSources = () => useSettingsMutation((patch: SourcesPatch) => api.patch("/settings/sources", patch));
+
+/** Pings one RPC endpoint without saving it. */
+export const useTestRpc = () => useMutation({ mutationFn: (v: RpcTestRequest) => api.post<RpcTestResult>("/settings/sources/rpc-test", v) });

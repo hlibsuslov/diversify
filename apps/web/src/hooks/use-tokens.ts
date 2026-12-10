@@ -1,0 +1,157 @@
+import { keepPreviousData, useInfiniteQuery, useMutation, useQueries, useQuery, useQueryClient, type InfiniteData, type QueryClient } from "@tanstack/react-query";
+import { CHAINS, NATIVE, type ChainKey, type Token, type TokenQuery } from "@accrue/shared";
+import { api } from "@/lib/api";
+import { qk } from "@/lib/query-keys";
+import type { TokenPage } from "@/lib/types";
+
+type TokenListQuery = Partial<TokenQuery>;
+
+/** Paged lists live under their own prefix so their cached shape (InfiniteData) never mixes with plain pages. */
+const PAGED_KEY = ["tokens", "pages"] as const;
+const LIST_KEY = ["tokens", "list"] as const;
+
+/** Seed the per-token cache from list results so amount rows rarely need their own request. */
+function seedTokens(qc: QueryClient, items: Token[]) {
+  for (const t of items) qc.setQueryData(qk.token(t.chain, t.address), t);
+}
+
+function invalidateTokenLists(qc: QueryClient) {
+  return Promise.all([qc.invalidateQueries({ queryKey: LIST_KEY }), qc.invalidateQueries({ queryKey: PAGED_KEY })]);
+}
+
+export function useTokens(query: TokenListQuery, opts: { enabled?: boolean } = {}) {
+  const qc = useQueryClient();
+  return useQuery({
+    queryKey: qk.tokens(query),
+    queryFn: async ({ signal }) => {
+      const page = await api.get<TokenPage>("/tokens", query, signal);
+      seedTokens(qc, page.items);
+      return page;
+    },
+    placeholderData: keepPreviousData,
+    staleTime: 20_000,
+    enabled: opts.enabled ?? true,
+  });
+}
+
+/** The same catalog list, loaded one page at a time with offset paging (for long scrolling lists). */
+export function useInfiniteTokens(query: Omit<TokenListQuery, "offset">, opts: { enabled?: boolean } = {}) {
+  const qc = useQueryClient();
+  return useInfiniteQuery({
+    queryKey: [...PAGED_KEY, query] as const,
+    queryFn: async ({ pageParam, signal }) => {
+      const page = await api.get<TokenPage>("/tokens", { ...query, offset: pageParam }, signal);
+      seedTokens(qc, page.items);
+      return page;
+    },
+    initialPageParam: 0,
+    getNextPageParam: (last, pages) => {
+      const loaded = pages.reduce((n, p) => n + p.items.length, 0);
+      return last.items.length > 0 && loaded < last.total ? loaded : undefined;
+    },
+    placeholderData: keepPreviousData,
+    staleTime: 20_000,
+    enabled: opts.enabled ?? true,
+  });
+}
+
+export function useToken(chain: ChainKey | undefined, address: string | undefined, initialData?: Token) {
+  return useQuery({
+    queryKey: qk.token(chain ?? "", address ?? ""),
+    queryFn: () => api.get<Token>(`/tokens/${chain}/${address}`),
+    enabled: Boolean(chain && address) && address !== NATIVE,
+    ...(initialData && { initialData }),
+    staleTime: 60_000,
+    retry: false,
+  });
+}
+
+/** Several tokens of one chain at once, sharing the per-token cache. Unknown or still-loading tokens are left out. */
+export function useTokensByAddress(chain: ChainKey | undefined, addresses: string[]): Token[] {
+  const results = useQueries({
+    queries: addresses.map((address) => ({
+      queryKey: qk.token(chain ?? "", address),
+      queryFn: () => api.get<Token>(`/tokens/${chain}/${address}`),
+      enabled: Boolean(chain) && Boolean(address) && address !== NATIVE,
+      staleTime: 60_000,
+      retry: false,
+    })),
+  });
+  return results.flatMap((r) => (r.data ? [r.data] : []));
+}
+
+export interface AssetMeta {
+  symbol: string;
+  decimals: number;
+  name: string;
+  logoUrl: string | null;
+  isNative: boolean;
+}
+
+/** Symbol and decimals for any asset id (native coin or token address), plus whether the lookup is still running. */
+export function useAssetMetaState(chain: ChainKey, asset: string | null | undefined): { meta: AssetMeta | undefined; pending: boolean } {
+  const isNative = asset === NATIVE;
+  const token = useToken(chain, asset && !isNative ? asset : undefined);
+  if (!asset) return { meta: undefined, pending: false };
+  if (isNative) {
+    const native = CHAINS[chain];
+    return { meta: { symbol: native.nativeSymbol, decimals: native.nativeDecimals, name: native.nativeSymbol, logoUrl: null, isNative: true }, pending: false };
+  }
+  if (!token.data) return { meta: undefined, pending: token.isPending };
+  const t = token.data;
+  return { meta: { symbol: t.symbol, decimals: t.decimals, name: t.name, logoUrl: t.logoUrl, isNative: false }, pending: false };
+}
+
+/** Symbol and decimals for any asset id; `undefined` while unknown. */
+export function useAssetMeta(chain: ChainKey, asset: string | null | undefined): AssetMeta | undefined {
+  return useAssetMetaState(chain, asset).meta;
+}
+
+function patchCachedTokens(qc: QueryClient, chain: string, address: string, patch: Partial<Token>) {
+  const patchPage = (page: TokenPage): TokenPage => ({ ...page, items: page.items.map((t) => (t.chain === chain && t.address === address ? { ...t, ...patch } : t)) });
+  qc.setQueryData<Token>(qk.token(chain, address), (old) => (old ? { ...old, ...patch } : old));
+  qc.setQueriesData<TokenPage>({ queryKey: LIST_KEY }, (old) => (old ? patchPage(old) : old));
+  qc.setQueriesData<InfiniteData<TokenPage>>({ queryKey: PAGED_KEY }, (old) => (old ? { ...old, pages: old.pages.map(patchPage) } : old));
+}
+
+export function useToggleFavorite() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (t: { chain: ChainKey; address: string; favorite: boolean }) =>
+      api.patch<Token>(`/tokens/${t.chain}/${t.address}`, { favorite: t.favorite }),
+    onMutate: (t) => patchCachedTokens(qc, t.chain, t.address, { favorite: t.favorite }),
+    onError: (_e, t) => patchCachedTokens(qc, t.chain, t.address, { favorite: !t.favorite }),
+    onSettled: () => invalidateTokenLists(qc),
+  });
+}
+
+export function useRefreshToken() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (t: { chain: ChainKey; address: string }) => api.post<Token>(`/tokens/${t.chain}/${t.address}/refresh`),
+    onSuccess: (token, t) => {
+      qc.setQueryData(qk.token(t.chain, t.address), token);
+      return invalidateTokenLists(qc);
+    },
+  });
+}
+
+export function useImportToken() {
+  const qc = useQueryClient();
+  return useMutation({
+    meta: { silent: true },
+    mutationFn: (v: { chain: ChainKey; address: string }) => api.post<Token>("/tokens/import", v),
+    onSuccess: (token) => {
+      qc.setQueryData(qk.token(token.chain, token.address), token);
+      return invalidateTokenLists(qc);
+    },
+  });
+}
+
+export function useSyncTokens() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (v: { chain?: ChainKey }) => api.post<{ added: number }>("/tokens/sync", v),
+    onSuccess: () => qc.invalidateQueries({ queryKey: qk.tokensAll }),
+  });
+}

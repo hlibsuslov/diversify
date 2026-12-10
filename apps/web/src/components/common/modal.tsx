@@ -1,0 +1,67 @@
+import type { ReactNode } from "react";
+import { Tabs } from "@/components/ui/tabs";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { useT } from "@/lib/i18n";
+import { cn } from "@/lib/utils";
+
+const SIZE = {
+  sm: "sm:max-w-md",
+  md: "sm:max-w-xl",
+  lg: "sm:max-w-3xl",
+  xl: "sm:max-w-5xl",
+} as const;
+
+interface ModalProps {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  title: ReactNode;
+  description?: ReactNode;
+  size?: keyof typeof SIZE;
+  /** A fixed strip between the header and the scrolling body, such as tabs. */
+  toolbar?: ReactNode;
+  /** Fixed actions at the bottom. */
+  footer?: ReactNode;
+  /** Makes the toolbar and body share one tab context (TabsList in the toolbar, TabsContent in the body). */
+  tabs?: { value: string; onValueChange: (value: string) => void };
+  children: ReactNode;
+  bodyClassName?: string;
+}
+
+/**
+ * Centered dialog for every form and detail view: fixed header and footer, scrolling body.
+ * Details and editors never slide in from the side.
+ */
+export function Modal({ open, onOpenChange, title, description, size = "lg", toolbar, footer, tabs, children, bodyClassName }: ModalProps) {
+  const t = useT();
+  const inner = (
+    <>
+      {toolbar && <div className="shrink-0 border-b px-4 py-2">{toolbar}</div>}
+      <div className={cn("min-h-0 flex-1 overflow-y-auto p-4", bodyClassName)}>{children}</div>
+      {footer && <DialogFooter className="mx-0 mb-0 flex-wrap items-center rounded-b-xl">{footer}</DialogFooter>}
+    </>
+  );
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent
+        className={cn("flex max-h-[90dvh] flex-col gap-0 p-0", SIZE[size])}
+        // Keep focus on the dialog itself: auto-focusing the first field would select its text.
+        onOpenAutoFocus={(e) => {
+          e.preventDefault();
+          e.currentTarget instanceof HTMLElement && e.currentTarget.focus();
+        }}
+      >
+        <DialogHeader className="gap-1 border-b p-4 pr-12">
+          <DialogTitle className="text-base">{title}</DialogTitle>
+          {description ? <DialogDescription>{description}</DialogDescription> : <DialogDescription className="sr-only">{t("common.dialog")}</DialogDescription>}
+        </DialogHeader>
+        {tabs ? (
+          <Tabs value={tabs.value} onValueChange={tabs.onValueChange} className="contents">
+            {inner}
+          </Tabs>
+        ) : (
+          inner
+        )}
+      </DialogContent>
+    </Dialog>
+  );
+}

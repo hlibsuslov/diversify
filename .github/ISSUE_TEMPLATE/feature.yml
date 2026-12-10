@@ -1,0 +1,14 @@
+name: Feature request
+description: A strategy, chain, DEX or UI idea
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes: { label: What do you want to do, description: "The goal, not the solution." }
+    validations: { required: true }
+  - type: textarea
+    id: idea
+    attributes: { label: How you imagine it }
+  - type: dropdown
+    id: area
+    attributes: { label: Area, options: [Strategies / DCA, New chain or DEX, Tokens and safety checks, Wallets and transfers, UI, Telegram bot, MCP / agents, Self-hosting] }

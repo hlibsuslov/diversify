@@ -1,0 +1,247 @@
+import { randomBytes, randomUUID } from "node:crypto";
+import {
+  ApiKey, ApiKeyCreate, ApiKeyCreated, AuthAdmin, AuthChallenge, AuthChallengeRequest, AuthLinkRequest, AuthVerifyRequest, ChainStatus, EventEntry, EventQuery,
+  KillSwitchChange, LIVE_CONFIRM_PHRASE, Overview, redactRpcUrl, RpcTestRequest, RpcTestResult, Session, Settings, SettingsPatch, SourcesPatch, TradingModeChange,
+  cleanSources, setExplorerOverrides, type ChainKey, type Sources,
+} from "@accrue/shared";
+import type { FastifyRequest } from "fastify";
+import { z } from "zod";
+import type { App } from "../app.ts";
+import { probeRpc } from "../chains/rpc-probe.ts";
+import { AdminError, AuthError, SESSION_COOKIE, sha256, type Principal } from "./auth.ts";
+import { HttpError, requireAdmin, setSessionCookie, type ZodApi } from "./http.ts";
+import { vaultStatus } from "./routes-keys.ts";
+import pkg from "../../package.json" with { type: "json" };
+
+const Ok = z.object({ ok: z.literal(true) });
+const authLimit = { rateLimit: { max: 20, timeWindow: "1 minute" } };
+
+/** RPC URLs often hold an API key: an API key client (an AI agent) sees only where they point. */
+export function settingsView(app: App, principal?: Principal | null): Settings {
+  const view = { ...app.store.getSettings(), liveAllowedByEnv: app.config.allowLive };
+  if (principal?.kind !== "apikey") return view;
+  const rpc = Object.fromEntries(Object.entries(view.sources.rpc).map(([chain, urls]) => [chain, urls.map(redactRpcUrl)]));
+  return { ...view, sources: { ...view.sources, rpc } };
+}
+
+/** Data sources decide which servers this one talks to and which links it shows: an owner session only, never an API key. */
+function requireOwner(req: FastifyRequest): void {
+  if (req.principal?.kind === "apikey") throw new HttpError(403, "forbidden", "Owner session required");
+  requireAdmin(req);
+}
+
+const hostOf = (url: string) => {
+  try {
+    return new URL(url).host;
+  } catch {
+    return "invalid url";
+  }
+};
+
+/** Linking wallets needs a wallet sign-in: an API key or the no-login local mode has no wallet to compare against. */
+function walletSession(req: FastifyRequest): Principal {
+  const p = req.principal;
+  if (!p || (p.kind !== "evm" && p.kind !== "solana") || !p.address) throw new HttpError(403, "forbidden", "Sign in with a wallet to manage sign-in wallets");
+  return p;
+}
+
+/** Refused list changes and failed signatures become 4xx answers that don't look like a lost session. */
+async function adminAction<T>(run: () => T | Promise<T>): Promise<T> {
+  try {
+    return await run();
+  } catch (err) {
+    if (err instanceof AdminError) throw new HttpError(err.status, err.code, err.message);
+    if (err instanceof AuthError) throw new HttpError(400, "link_failed", err.message);
+    throw err;
+  }
+}
+
+export function registerAdminRoutes(r: ZodApi, app: App): void {
+  r.get("/api/health", { schema: { response: { 200: z.object({ ok: z.boolean(), version: z.string() }) } } }, async () => ({ ok: true, version: pkg.version }));
+
+  // ---------------- auth ----------------
+
+  r.get("/api/auth/session", { schema: { response: { 200: Session } } }, async (req) => ({
+    authenticated: req.principal !== null,
+    address: req.principal?.address ?? null,
+    kind: req.principal ? (req.principal.kind === "apikey" ? "local" : req.principal.kind) : null,
+    authMode: app.auth.mode,
+    setupRequired: app.auth.setupRequired(),
+  }));
+
+  r.post("/api/auth/challenge", { config: authLimit, schema: { body: AuthChallengeRequest, response: { 200: AuthChallenge } } }, async (req) =>
+    app.auth.challenge(req.body.kind, req.body.address, req.headers.host ?? "localhost"),
+  );
+
+  r.post("/api/auth/verify", { config: authLimit, schema: { body: AuthVerifyRequest, response: { 200: Session } } }, async (req, reply) => {
+    const { token, address } = await app.auth.verify(req.body);
+    setSessionCookie(app, reply, token);
+    app.bus.log("info", "auth", `Signed in: ${address}`);
+    return { authenticated: true, address, kind: req.body.kind, authMode: app.auth.mode, setupRequired: false };
+  });
+
+  r.post("/api/auth/logout", { schema: { response: { 200: Ok } } }, async (req, reply) => {
+    app.auth.logout(req.cookies[SESSION_COOKIE]);
+    reply.clearCookie(SESSION_COOKIE, { path: "/" });
+    return { ok: true as const };
+  });
+
+  // ---------------- sign-in wallets (owner session only) ----------------
+
+  r.get("/api/auth/admins", { schema: { response: { 200: z.array(AuthAdmin) } } }, async (req) => app.auth.adminList(walletSession(req)));
+
+  r.post("/api/auth/link/challenge", { config: authLimit, schema: { body: AuthChallengeRequest, response: { 200: AuthChallenge } } }, async (req) => {
+    const owner = walletSession(req);
+    return adminAction(() => app.auth.challenge(req.body.kind, req.body.address, req.headers.host ?? "localhost", owner));
+  });
+
+  r.post("/api/auth/link/verify", { config: authLimit, schema: { body: AuthLinkRequest, response: { 200: z.array(AuthAdmin) } } }, async (req) => {
+    const owner = walletSession(req);
+    const added = await adminAction(() => app.auth.link(owner, req.body));
+    app.bus.log("warn", "auth.audit", "Sign-in wallet linked", { by: owner.address, kind: added.kind, address: added.address, ip: req.ip });
+    return app.auth.adminList(owner);
+  });
+
+  r.delete(
+    "/api/auth/admins/:kind/:address",
+    { schema: { params: z.object({ kind: z.enum(["evm", "solana"]), address: z.string().min(20).max(64) }), response: { 200: z.array(AuthAdmin) } } },
+    async (req) => {
+      const owner = walletSession(req);
+      const removed = await adminAction(() => app.auth.unlink(owner, req.params.kind, req.params.address));
+      app.bus.log("warn", "auth.audit", "Sign-in wallet unlinked", { by: owner.address, kind: removed.kind, address: removed.address, ip: req.ip });
+      return app.auth.adminList(owner);
+    },
+  );
+
+  // ---------------- status ----------------
+
+  r.get("/api/chains", { schema: { response: { 200: z.array(ChainStatus) } } }, async () => app.chains.status());
+
+  r.get("/api/overview", { schema: { response: { 200: Overview } } }, async () => {
+    const since = new Date(Date.now() - 86_400_000).toISOString();
+    const one = (sql: string, ...args: (string | number)[]) => Number(Object.values(app.store.db.prepare(sql).get(...args) as object)[0] ?? 0);
+    const s = app.store.getSettings();
+    return {
+      tradingMode: s.tradingMode,
+      killSwitch: s.killSwitch,
+      vault: vaultStatus(app),
+      chains: app.chains.status(),
+      counts: {
+        wallets: one("SELECT COUNT(*) FROM wallets"),
+        strategies: one("SELECT COUNT(*) FROM strategies"),
+        activeStrategies: one("SELECT COUNT(*) FROM strategies WHERE enabled = 1"),
+        deposits24h: one("SELECT COUNT(*) FROM deposits WHERE detected_at >= ?", since),
+        executions24h: one("SELECT COUNT(*) FROM executions WHERE created_at >= ?", since),
+        failed24h: one("SELECT COUNT(*) FROM executions WHERE status = 'failed' AND created_at >= ?", since),
+        held: one("SELECT COUNT(*) FROM executions WHERE status = 'held'"),
+        inFlight: one("SELECT COUNT(*) FROM executions WHERE status IN ('pending','quoted','simulated','signed','submitted')"),
+      },
+      volume24hUsd: one("SELECT COALESCE(SUM(usd_value),0) FROM executions WHERE kind IN ('auto_buy','manual_buy') AND status = 'confirmed' AND created_at >= ?", since),
+      fees24hUsd: one("SELECT COALESCE(SUM(fee_usd),0) FROM executions WHERE created_at >= ?", since),
+    };
+  });
+
+  r.get("/api/events", { schema: { querystring: EventQuery, response: { 200: z.array(EventEntry) } } }, async (req) => app.store.listEvents(req.query));
+
+  r.get("/api/stream", async (req, reply) => {
+    reply.hijack();
+    reply.raw.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache, no-transform", connection: "keep-alive", "x-accel-buffering": "no" });
+    reply.raw.write(`data: ${JSON.stringify({ type: "state", tradingMode: app.store.getSettings().tradingMode, killSwitch: app.store.getSettings().killSwitch })}\n\n`);
+    const unsubscribe = app.bus.subscribe((e) => reply.raw.write(`data: ${JSON.stringify(e)}\n\n`));
+    const ping = setInterval(() => reply.raw.write(": ping\n\n"), 20_000);
+    req.raw.on("close", () => {
+      clearInterval(ping);
+      unsubscribe();
+    });
+  });
+
+  // ---------------- settings ----------------
+
+  r.get("/api/settings", { schema: { response: { 200: Settings } } }, async (req) => settingsView(app, req.principal));
+
+  r.patch("/api/settings", { schema: { body: SettingsPatch, response: { 200: Settings } } }, async (req) => {
+    requireAdmin(req);
+    app.store.updateSettings(req.body);
+    if (req.body.confirmations) app.chains.reset();
+    app.bus.log("info", "settings", "Settings updated", { keys: Object.keys(req.body) });
+    return settingsView(app, req.principal);
+  });
+
+  r.patch("/api/settings/sources", { schema: { body: SourcesPatch, response: { 200: Settings } } }, async (req) => {
+    requireOwner(req);
+    const before = app.store.getSettings().sources;
+    const patch = cleanSources(req.body);
+    const next: Sources = {
+      explorers: patch.explorers ?? before.explorers,
+      checkers: patch.checkers ?? before.checkers,
+      aiAssistant: patch.aiAssistant ?? before.aiAssistant,
+      rpc: patch.rpc ?? before.rpc,
+    };
+    const changed = (Object.keys(next) as (keyof Sources)[]).filter((k) => JSON.stringify(next[k]) !== JSON.stringify(before[k]));
+    if (changed.length === 0) return settingsView(app, req.principal);
+    app.store.updateSettings({ sources: next });
+    setExplorerOverrides(next.explorers);
+    for (const chain of Object.keys({ ...before.rpc, ...next.rpc }) as ChainKey[]) {
+      if (JSON.stringify(before.rpc[chain] ?? []) !== JSON.stringify(next.rpc[chain] ?? [])) app.chains.reset(chain);
+    }
+    // Hosts only: the URLs may carry API keys.
+    app.bus.log("warn", "settings.audit", `Data sources changed: ${changed.join(", ")}`, {
+      by: req.principal?.address ?? "local", ip: req.ip, changed,
+      rpcHosts: Object.fromEntries(Object.entries(next.rpc).map(([chain, urls]) => [chain, urls.map(hostOf)])),
+    });
+    return settingsView(app, req.principal);
+  });
+
+  r.post("/api/settings/sources/rpc-test", { config: { rateLimit: { max: 30, timeWindow: "1 minute" } }, schema: { body: RpcTestRequest, response: { 200: RpcTestResult } } }, async (req) => {
+    requireOwner(req);
+    return probeRpc(req.body.chain, req.body.url);
+  });
+
+  r.post("/api/settings/trading-mode", { config: authLimit, schema: { body: TradingModeChange, response: { 200: Settings } } }, async (req) => {
+    requireAdmin(req);
+    if (req.body.mode === "live") {
+      if (!app.config.allowLive) throw new HttpError(403, "live_disabled", "Live trading is disabled on this server. Set ACCRUE_ALLOW_LIVE=true and restart.");
+      if (req.body.confirmPhrase !== LIVE_CONFIRM_PHRASE) throw new HttpError(400, "confirm_phrase", `Type exactly: ${LIVE_CONFIRM_PHRASE}`);
+      if (!app.vault.unlocked) throw new HttpError(423, "vault_locked", "Unlock the vault before enabling live trading");
+    }
+    app.store.updateSettings({ tradingMode: req.body.mode });
+    const s = app.store.getSettings();
+    app.bus.log("warn", "settings.mode", `Trading mode set to ${req.body.mode.toUpperCase()} by ${req.principal?.address ?? "local"}`);
+    app.bus.publish({ type: "state", tradingMode: s.tradingMode, killSwitch: s.killSwitch });
+    return settingsView(app, req.principal);
+  });
+
+  r.post("/api/settings/kill-switch", { schema: { body: KillSwitchChange, response: { 200: Settings } } }, async (req) => {
+    app.store.updateSettings({ killSwitch: req.body.on });
+    const s = app.store.getSettings();
+    const who = req.principal?.kind === "apikey" ? "API key" : req.principal?.address ?? "local";
+    app.bus.log(req.body.on ? "error" : "warn", "kill-switch", req.body.on ? `EMERGENCY STOP by ${who}${req.body.reason ? `: ${req.body.reason}` : ""}` : `Trading resumed by ${who}`);
+    app.bus.publish({ type: "state", tradingMode: s.tradingMode, killSwitch: s.killSwitch });
+    return settingsView(app, req.principal);
+  });
+
+  // ---------------- API keys ----------------
+
+  r.get("/api/api-keys", { schema: { response: { 200: z.array(ApiKey) } } }, async (req) => {
+    requireAdmin(req);
+    return (app.store.db.prepare("SELECT id, name, scope, created_at, last_used_at FROM api_keys ORDER BY created_at").all() as Record<string, string | null>[]).map((k) => ({
+      id: k.id!, name: k.name!, scope: k.scope as "read" | "control" | "admin", createdAt: k.created_at!, lastUsedAt: k.last_used_at ?? null,
+    }));
+  });
+
+  r.post("/api/api-keys", { schema: { body: ApiKeyCreate, response: { 200: ApiKeyCreated } } }, async (req) => {
+    requireAdmin(req);
+    const id = randomUUID();
+    const secret = `acr_${randomBytes(24).toString("base64url")}`;
+    const createdAt = new Date().toISOString();
+    app.store.db.prepare("INSERT INTO api_keys (id, name, scope, key_hash, created_at) VALUES (?, ?, ?, ?, ?)").run(id, req.body.name, req.body.scope, sha256(secret), createdAt);
+    app.bus.log("info", "api-keys", `API key '${req.body.name}' created (${req.body.scope})`);
+    return { id, name: req.body.name, scope: req.body.scope, createdAt, lastUsedAt: null, secret };
+  });
+
+  r.delete("/api/api-keys/:id", { schema: { params: z.object({ id: z.string() }), response: { 200: Ok } } }, async (req) => {
+    requireAdmin(req);
+    app.store.db.prepare("DELETE FROM api_keys WHERE id = ?").run(req.params.id);
+    return { ok: true as const };
+  });
+}

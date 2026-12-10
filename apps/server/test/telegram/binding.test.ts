@@ -1,0 +1,233 @@
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import type { TelegramSetupResult, TelegramStatus } from "@accrue/shared";
+import { apiKeyAllowed } from "../../src/api/http.ts";
+import { OFFSET_KV, TELEGRAM_KV, type TelegramConfig } from "../../src/notify/telegram.ts";
+import { callback, configure, configureAndBind, harness, message, OWNER, STRANGER, TOKEN, type Harness } from "./helpers.ts";
+
+let h: Harness;
+beforeEach(async () => {
+  h = await harness();
+});
+afterEach(async () => {
+  await h.close();
+});
+
+describe("telegram setup routes", () => {
+  it("validates the token with getMe, seals it and never returns it", async () => {
+    const put = await h.call<TelegramStatus>("PUT", "/api/integrations/telegram", { botToken: TOKEN, ownerUsername: "@Owner_Name" });
+    expect(put.status).toBe(200);
+    expect(put.body).toMatchObject({ configured: true, botUsername: "accrue_test_bot", ownerUsername: "owner_name", status: "waiting_for_start", boundUserId: null });
+    expect(put.raw).not.toContain(TOKEN);
+    expect(h.tg.of("getMe")).toHaveLength(1);
+
+    const stored = JSON.stringify(h.app.store.getKv(TELEGRAM_KV));
+    expect(stored).not.toContain(TOKEN);
+    expect(stored).not.toContain(TOKEN.split(":")[1]);
+    const events = JSON.stringify(h.app.store.listEvents({ limit: 100 }));
+    expect(events).not.toContain(TOKEN.split(":")[1]);
+
+    const get = await h.call<TelegramStatus>("GET", "/api/integrations/telegram");
+    expect(get.raw).not.toContain(TOKEN);
+  });
+
+  it("rejects a token Telegram refuses", async () => {
+    h.tg.next.set("getMe", [{ status: 401, body: { ok: false, error_code: 401, description: "Unauthorized" } }]);
+    const put = await h.call<{ error: string }>("PUT", "/api/integrations/telegram", { botToken: TOKEN, ownerUsername: "owner_name" });
+    expect(put.status).toBe(400);
+    expect(put.body.error).toBe("bad_token");
+    expect(h.app.store.getKv(TELEGRAM_KV)).toBeNull();
+  });
+
+  it("refuses the test message until the owner is bound, then sends it", async () => {
+    expect((await h.call("POST", "/api/integrations/telegram/test")).status).toBe(409);
+    const code = await configure(h, "owner_name");
+    const notBound = await h.call<{ error: string }>("POST", "/api/integrations/telegram/test");
+    expect(notBound.status).toBe(409);
+    expect(notBound.body.error).toBe("not_bound");
+    await h.bot.handleUpdate(message(OWNER, `/start ${code}`));
+    expect((await h.call("POST", "/api/integrations/telegram/test")).status).toBe(200);
+    expect(h.tg.sent().at(-1)!.text).toContain("Test message");
+  });
+
+  it("DELETE wipes the token, binding and offset", async () => {
+    await configureAndBind(h);
+    h.app.store.setKv(OFFSET_KV, 77);
+    const del = await h.call<TelegramStatus>("DELETE", "/api/integrations/telegram");
+    expect(del.body).toMatchObject({ configured: false, status: "off" });
+    expect(h.app.store.getKv(TELEGRAM_KV)).toBeNull();
+    expect(h.app.store.getKv(OFFSET_KV)).toBeNull();
+  });
+
+  it("shows a locked vault as an error and needs it unlocked to save a token", async () => {
+    await h.call("PUT", "/api/integrations/telegram", { botToken: TOKEN, ownerUsername: "owner_name" });
+    await h.call("POST", "/api/vault/lock");
+    const fresh = h.newBot();
+    await expect(fresh.pollOnce()).rejects.toThrow("Vault is locked");
+    expect(fresh.status()).toMatchObject({ status: "error", lastError: "Vault is locked" });
+    expect((await h.call("PUT", "/api/integrations/telegram", { botToken: TOKEN, ownerUsername: "owner_name" })).status).toBe(423);
+  });
+});
+
+describe("binding and authorization", () => {
+  let code: string;
+  beforeEach(async () => {
+    code = await configure(h);
+  });
+  const others = () => h.tg.calls.filter((c) => c.method !== "getMe" && c.method !== "deleteWebhook");
+
+  it("issues a one-time code: URL-safe, 144 bits, 15 minutes, stored only as a hash, never in a GET", async () => {
+    expect(code).toMatch(/^[A-Za-z0-9_-]{24}$/);
+    const stored = h.app.store.getKv<TelegramConfig>(TELEGRAM_KV)!;
+    expect(JSON.stringify(stored)).not.toContain(code);
+    expect(stored.bindCodeHash).toMatch(/^[0-9a-f]{64}$/);
+    expect(stored.bindExpiresAt! - Date.now()).toBeGreaterThan(14 * 60_000);
+    expect(stored.bindExpiresAt! - Date.now()).toBeLessThanOrEqual(15 * 60_000);
+    const get = await h.call<TelegramStatus>("GET", "/api/integrations/telegram");
+    expect(get.raw).not.toContain(code);
+    expect(get.body.bindExpiresAt).not.toBeNull();
+  });
+
+  it("returns a t.me deep link with the code", async () => {
+    const put = await h.call<TelegramSetupResult>("PUT", "/api/integrations/telegram", { botToken: TOKEN, ownerUsername: "@owner_name" });
+    expect(put.body.bind!.url).toBe(`https://t.me/accrue_test_bot?start=${put.body.bind!.code}`);
+  });
+
+  it("username-only /start, wrong codes, groups and strangers bind nothing and get no reply", async () => {
+    await h.bot.handleUpdate(message(OWNER, "/start"));
+    await h.bot.handleUpdate(message(OWNER, "/start wrongcode_wrongcode_xyz"));
+    await h.bot.handleUpdate(message(OWNER, `/start ${code}x`));
+    await h.bot.handleUpdate(message(OWNER, `/start ${code}`, "group"));
+    await h.bot.handleUpdate(message(STRANGER, "/start"));
+    await h.bot.handleUpdate(message(OWNER, code));
+    expect(others()).toEqual([]);
+    expect(h.bot.status()).toMatchObject({ status: "waiting_for_start", boundUserId: null });
+  });
+
+  it("the correct code binds once, sends the menu and an audit event; a reused code is ignored", async () => {
+    await h.bot.handleUpdate(message(OWNER, `/start ${code}`));
+    expect(h.bot.status()).toMatchObject({ status: "active", boundUserId: String(OWNER.id), bindExpiresAt: null });
+    expect(h.app.store.getKv<TelegramConfig>(TELEGRAM_KV)!.bindCodeHash).toBeNull();
+    expect(h.tg.of("setMyCommands")[0]).toMatchObject({ scope: { type: "chat", chat_id: OWNER.id } });
+    expect(h.tg.sent()[0]!.params.chat_id).toBe(OWNER.id);
+    const audit = h.app.store.listEvents({ limit: 100 }).filter((e) => e.type === "telegram.audit");
+    expect(audit).toHaveLength(1);
+    expect(audit[0]!.data).toMatchObject({ userId: String(OWNER.id) });
+    expect(JSON.stringify(audit)).not.toContain(code);
+
+    const before = h.tg.calls.length;
+    // Same code again from another account with the owner's username: still a stranger.
+    await h.bot.handleUpdate(message({ id: 9999, username: "owner_name" }, `/start ${code}`));
+    await h.bot.handleUpdate(message({ id: 9999, username: "owner_name" }, "/status"));
+    await h.bot.handleUpdate(message(STRANGER, "/stop"));
+    await h.bot.handleUpdate(callback(STRANGER, `ks:1:${Math.floor(Date.now() / 1000).toString(36)}`));
+    expect(h.tg.calls.length).toBe(before);
+    expect(h.bot.status().boundUserId).toBe(String(OWNER.id));
+    expect(h.app.store.getSettings().killSwitch).toBe(false);
+  });
+
+  it("an expired code binds nothing", async () => {
+    const later = h.newBot({ now: () => new Date(Date.now() + 15 * 60_000 + 1000) });
+    await later.handleUpdate(message(OWNER, `/start ${code}`));
+    expect(later.status()).toMatchObject({ boundUserId: null, bindExpiresAt: null });
+    expect(others()).toEqual([]);
+  });
+
+  it("a valid code from an account with another username binds nothing and says why", async () => {
+    await h.bot.handleUpdate(message(STRANGER, `/start ${code}`));
+    expect(h.bot.status().boundUserId).toBeNull();
+    expect(h.tg.sent()).toHaveLength(1);
+    expect(h.tg.sent()[0]!.text).toContain("@owner_name");
+    // The code is not spent: the owner can still use it.
+    await h.bot.handleUpdate(message(OWNER, `/start ${code}`));
+    expect(h.bot.status().boundUserId).toBe(String(OWNER.id));
+  });
+
+  it("an install bound before bind codes keeps working without a re-bind", async () => {
+    const cfg = h.app.store.getKv<TelegramConfig>(TELEGRAM_KV)!;
+    const { bindCodeHash: _h, bindExpiresAt: _e, ...legacy } = cfg;
+    h.app.store.setKv(TELEGRAM_KV, { ...legacy, boundUserId: String(OWNER.id) });
+    expect(h.bot.status()).toMatchObject({ status: "active", bindExpiresAt: null });
+    await h.bot.handleUpdate(message(OWNER, "/status"));
+    expect(h.tg.sent().at(-1)!.text).toContain("Status · PAPER");
+    // Re-saving the same bot and owner keeps the binding and issues no code.
+    const put = await h.call<TelegramSetupResult>("PUT", "/api/integrations/telegram", { botToken: TOKEN, ownerUsername: "owner_name" });
+    expect(put.body).toMatchObject({ boundUserId: String(OWNER.id), bind: null });
+  });
+
+  it("re-bind issues a new code, keeps the old binding until it is used, then moves it", async () => {
+    await h.bot.handleUpdate(message(OWNER, `/start ${code}`));
+    const res = await h.call<TelegramSetupResult>("POST", "/api/integrations/telegram/rebind");
+    expect(res.status).toBe(200);
+    const fresh = res.body.bind!.code;
+    expect(fresh).not.toBe(code);
+    expect(res.body).toMatchObject({ status: "active", boundUserId: String(OWNER.id) });
+    expect(h.app.store.listEvents({ limit: 100 }).some((e) => e.type === "telegram.audit" && e.message === "Telegram bind link issued")).toBe(true);
+
+    await h.bot.handleUpdate(message(OWNER, `/start ${code}`)); // the old, spent code: just a /start from the owner
+    expect(h.bot.status().boundUserId).toBe(String(OWNER.id));
+
+    const next = { id: 777, username: "owner_name" };
+    await h.bot.handleUpdate(message(next, `/start ${fresh}`));
+    expect(h.bot.status()).toMatchObject({ boundUserId: "777", bindExpiresAt: null });
+    expect(h.tg.of("deleteMyCommands").at(-1)).toMatchObject({ scope: { chat_id: OWNER.id } });
+    const before = h.tg.calls.length;
+    await h.bot.handleUpdate(message(OWNER, "/status"));
+    expect(h.tg.calls.length).toBe(before);
+  });
+
+  it("re-bind and setup are owner-only: no API key scope may call them", () => {
+    for (const scope of ["read", "control", "admin"] as const) {
+      expect(apiKeyAllowed(scope, "POST", "/api/integrations/telegram/rebind")).toBe(false);
+      expect(apiKeyAllowed(scope, "PUT", "/api/integrations/telegram")).toBe(false);
+    }
+  });
+
+  it("changing the owner username keeps the binding", async () => {
+    await h.bot.handleUpdate(message(OWNER, `/start ${code}`));
+    const patched = await h.call<TelegramStatus>("PATCH", "/api/integrations/telegram", { ownerUsername: "new_owner", notifications: { deposits: false } });
+    expect(patched.body).toMatchObject({ ownerUsername: "new_owner", boundUserId: String(OWNER.id), status: "active" });
+    expect(patched.body.notifications.deposits).toBe(false);
+    expect(patched.body.notifications.batches).toBe(true);
+  });
+
+  it("emergency stop needs the confirm button, and expired buttons change nothing", async () => {
+    await h.bot.handleUpdate(message(OWNER, `/start ${code}`));
+    await h.bot.handleUpdate(message(OWNER, "/stop"));
+    const ask = h.tg.sent().at(-1)!;
+    expect(h.app.store.getSettings().killSwitch).toBe(false);
+    const buttons = (ask.params.reply_markup as { inline_keyboard: { text: string; callback_data: string; style?: string }[][] }).inline_keyboard[0]!;
+    expect(buttons.map((b) => b.text)).toEqual(["Stop trading", "Cancel"]);
+    expect(buttons[0]!.style).toBe("danger");
+
+    const stale = `ks:1:${(Math.floor(Date.now() / 1000) - 3600).toString(36)}`;
+    await h.bot.handleUpdate(callback(OWNER, stale));
+    expect(h.app.store.getSettings().killSwitch).toBe(false);
+    expect(String(h.tg.of("editMessageText").at(-1)!.text)).toContain("expired");
+
+    await h.bot.handleUpdate(callback(OWNER, buttons[0]!.callback_data));
+    expect(h.app.store.getSettings().killSwitch).toBe(true);
+    expect(h.tg.of("answerCallbackQuery").length).toBe(2);
+    const edited = h.tg.of("editMessageText").at(-1)!;
+    expect(edited.text).toContain("Emergency stop is ON");
+    expect(edited.reply_markup).toEqual({ inline_keyboard: [] });
+
+    // Repeated tap: no second change, the outcome says so.
+    await h.bot.handleUpdate(callback(OWNER, buttons[0]!.callback_data));
+    expect(String(h.tg.of("editMessageText").at(-1)!.text)).toContain("already");
+
+    await h.bot.handleUpdate(message(OWNER, "/resume"));
+    const resume = (h.tg.sent().at(-1)!.params.reply_markup as { inline_keyboard: { callback_data: string }[][] }).inline_keyboard[0]![0]!;
+    await h.bot.handleUpdate(callback(OWNER, resume.callback_data));
+    expect(h.app.store.getSettings().killSwitch).toBe(false);
+  });
+
+  it("/status and /help answer the owner, unknown text gets a hint", async () => {
+    await h.bot.handleUpdate(message(OWNER, `/start ${code}`));
+    await h.bot.handleUpdate(message(OWNER, "/status@accrue_test_bot"));
+    expect(h.tg.sent().at(-1)!.text).toContain("Status · PAPER");
+    await h.bot.handleUpdate(message(OWNER, "/help"));
+    expect(h.tg.sent().at(-1)!.text).toContain("never moves funds");
+    await h.bot.handleUpdate(message(OWNER, "send all my money to 0xabc"));
+    expect(h.tg.sent().at(-1)!.text).toContain("/help");
+  });
+});

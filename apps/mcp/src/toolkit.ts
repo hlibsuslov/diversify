@@ -1,0 +1,189 @@
+import { z } from "zod";
+import type { CallToolResult, ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
+import { BaseUnits, NATIVE, Token, Wallet, normalizeAsset, parseUnits, type ChainKey } from "@accrue/shared";
+import { AccrueApiError, type AccrueClient } from "./client.ts";
+import { nativeInfo, untrusted, UNTRUSTED_NOTE, UNTRUSTED_OPEN, type AssetInfo, type AssetLookup } from "./format.ts";
+
+// ---------- tool plumbing ----------
+
+export type Shape = Record<string, z.ZodType>;
+
+export interface ToolOutput {
+  /** Concise human-readable summary. */
+  text: string;
+  /** Full data, returned as structuredContent (always an object). */
+  data: Record<string, unknown>;
+}
+
+export interface ToolContext {
+  api: AccrueClient;
+  resolveAssets: AssetResolver;
+}
+
+export interface Tool {
+  name: string;
+  title: string;
+  description: string;
+  inputSchema: Shape;
+  annotations: ToolAnnotations;
+  /** Validates the arguments, runs the tool and maps every failure to an `isError` result. */
+  call(rawArgs: unknown, ctx: ToolContext): Promise<CallToolResult>;
+}
+
+export interface ToolDef<S extends Shape> {
+  name: string;
+  title: string;
+  description: string;
+  inputSchema: S;
+  annotations: ToolAnnotations;
+  run(args: z.output<z.ZodObject<S>>, ctx: ToolContext): Promise<ToolOutput>;
+}
+
+/** A problem with the caller's input that the model can fix. */
+export class ToolError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "ToolError";
+  }
+}
+
+export function errorResult(message: string): CallToolResult {
+  return { isError: true, content: [{ type: "text", text: withUntrustedNote(message) }] };
+}
+
+export function issuesText(error: z.ZodError): string {
+  return error.issues.map((i) => `${i.path.join(".") || "input"}: ${i.message}`).join("; ");
+}
+
+/** One line of warning, only when the text actually carries third-party values. */
+export function withUntrustedNote(text: string): string {
+  return text.includes(UNTRUSTED_OPEN) || text.includes("<untrusted-data>") ? `${text}\n${UNTRUSTED_NOTE}` : text;
+}
+
+export function defineTool<S extends Shape>(def: ToolDef<S>): Tool {
+  const schema = z.object(def.inputSchema);
+  return {
+    name: def.name,
+    title: def.title,
+    description: def.description,
+    inputSchema: def.inputSchema,
+    annotations: def.annotations,
+    async call(rawArgs, ctx) {
+      const parsed = schema.safeParse(rawArgs ?? {});
+      if (!parsed.success) return errorResult(`Invalid arguments: ${issuesText(parsed.error)}`);
+      try {
+        const out = await def.run(parsed.data, ctx);
+        return { content: [{ type: "text", text: withUntrustedNote(out.text) }], structuredContent: out.data };
+      } catch (error) {
+        if (error instanceof AccrueApiError || error instanceof ToolError) return errorResult(error.message);
+        return errorResult(`Unexpected error: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    },
+  };
+}
+
+// ---------- annotations ----------
+
+export const READ_ONLY: ToolAnnotations = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false };
+/** Adds something new; repeating it adds another. */
+export const ADDS: ToolAnnotations = { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false };
+/** Replaces or removes existing configuration, or spends money. */
+export const CHANGES: ToolAnnotations = { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false };
+/** Changes something but can be repeated or undone without loss. */
+export const SAFE_WRITE: ToolAnnotations = { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false };
+
+// ---------- asset lookup (symbols and decimals for readable amounts) ----------
+
+export type AssetResolver = (refs: ReadonlyArray<{ chain: ChainKey; asset: string }>) => Promise<AssetLookup>;
+
+const MAX_LOOKUPS_PER_CALL = 25;
+
+export function tokenPath(chain: ChainKey, address: string): string {
+  return `/api/tokens/${chain}/${encodeURIComponent(normalizeAsset(chain, address))}`;
+}
+
+/**
+ * Resolves token symbols and decimals through GET /api/tokens/:chain/:address. A token that cannot be
+ * looked up only means its amounts are shown as raw base units. Successful lookups are cached.
+ */
+export function createAssetResolver(api: AccrueClient): AssetResolver {
+  const known = new Map<string, AssetInfo>();
+  const keyOf = (chain: ChainKey, asset: string) => `${chain}:${normalizeAsset(chain, asset)}`;
+
+  return async (refs) => {
+    const missing = new Map<string, { chain: ChainKey; asset: string }>();
+    for (const ref of refs) {
+      const key = keyOf(ref.chain, ref.asset);
+      if (ref.asset !== NATIVE && !known.has(key)) missing.set(key, ref);
+    }
+    await Promise.all(
+      [...missing].slice(0, MAX_LOOKUPS_PER_CALL).map(async ([key, ref]) => {
+        try {
+          const token = await api.get(tokenPath(ref.chain, ref.asset), Token);
+          known.set(key, { symbol: untrusted(token.symbol, 24), decimals: token.decimals });
+        } catch {
+          // Unknown or unreachable token: its amounts are shown in raw base units.
+        }
+      }),
+    );
+    return (chain, asset) => (asset === NATIVE ? nativeInfo(chain) : (known.get(keyOf(chain, asset)) ?? null));
+  };
+}
+
+export function createToolContext(api: AccrueClient): ToolContext {
+  return { api, resolveAssets: createAssetResolver(api) };
+}
+
+export async function findWallet(api: AccrueClient, walletId: string): Promise<z.output<typeof Wallet>> {
+  const wallets = await api.get("/api/wallets", z.array(Wallet));
+  const wallet = wallets.find((w) => w.id === walletId);
+  if (!wallet) throw new ToolError(`No wallet with id ${walletId}. Use list_wallets to see ids.`);
+  return wallet;
+}
+
+/** Accepts a human amount ("0.25") or exact base units, never both, and returns base units. */
+export function toBaseUnits(input: { amount?: string | undefined; amountBaseUnits?: string | undefined }, info: AssetInfo | null, asset: string): string {
+  if (input.amount !== undefined && input.amountBaseUnits !== undefined) {
+    throw new ToolError("Pass either amount or amountBaseUnits, not both.");
+  }
+  let base: string;
+  if (input.amountBaseUnits !== undefined) {
+    base = input.amountBaseUnits;
+  } else if (input.amount !== undefined) {
+    if (!info) {
+      throw new ToolError(`Cannot convert amount: the decimals of ${asset} are unknown (token not in the catalog). Pass amountBaseUnits instead.`);
+    }
+    try {
+      base = parseUnits(input.amount, info.decimals).toString();
+    } catch (error) {
+      throw new ToolError(error instanceof Error ? error.message : "Invalid amount");
+    }
+  } else {
+    throw new ToolError('Provide amount (human units, e.g. "0.25") or amountBaseUnits (integer in base units).');
+  }
+  if (BigInt(base) === 0n) throw new ToolError("The amount must be greater than zero.");
+  return base;
+}
+
+/** The server pages deposits and executions as { items, total }; a bare array is accepted too. */
+export const pageOf = <T extends z.ZodType>(item: T) =>
+  z
+    .union([z.array(item), z.object({ items: z.array(item), total: z.number().optional() })])
+    .transform((v) => (Array.isArray(v) ? { items: v, total: v.length } : { items: v.items, total: v.total ?? v.items.length }));
+
+// ---------- shared input fields ----------
+
+export const limitField = (fallback: number, max: number) =>
+  z.number().int().min(1).max(max).default(fallback).describe(`Maximum number of rows to return (1-${max}, default ${fallback}).`);
+
+export const amountFields = {
+  amount: z.string().min(1).optional().describe('Amount in human units, e.g. "0.25". Converted with the asset\'s decimals. Use this or amountBaseUnits.'),
+  amountBaseUnits: BaseUnits.optional().describe("Exact amount as an integer in base units (wei, lamports, token units). Use this or amount."),
+};
+
+export const assetField = (what: string) =>
+  z.string().min(1).max(64).describe(`${what}: the string "native" for the chain's coin (ETH, BNB, SOL) or a token contract/mint address.`);
+
+export const idField = (what: string) => z.string().min(1).max(100).describe(`${what} id as returned by the list tools.`);
+
+export const addressField = z.string().min(20).max(64).describe("Token contract or mint address.");

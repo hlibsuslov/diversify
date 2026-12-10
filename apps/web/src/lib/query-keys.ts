@@ -1,0 +1,34 @@
+import type { TokenQuery } from "@accrue/shared";
+
+/** Central query keys so mutations and the live stream can invalidate by prefix. */
+export const qk = {
+  session: ["session"] as const,
+  vault: ["vault"] as const,
+  overview: ["overview"] as const,
+  settings: ["settings"] as const,
+  wallets: ["wallets"] as const,
+  balances: (walletId: string) => ["wallets", walletId, "balances"] as const,
+  tokens: (q: Partial<TokenQuery>) => ["tokens", "list", q] as const,
+  tokensAll: ["tokens"] as const,
+  token: (chain: string, address: string) => ["tokens", "one", chain, address] as const,
+  strategies: ["strategies"] as const,
+  baskets: ["baskets"] as const,
+  gas: (walletId: string) => ["wallets", walletId, "gas"] as const,
+  deposits: (q: object) => ["deposits", q] as const,
+  depositsAll: ["deposits"] as const,
+  executions: (q: object) => ["executions", q] as const,
+  executionsAll: ["executions"] as const,
+  // Under "executions" so every place that refreshes executions refreshes the grouped timeline and its traces too.
+  activityFeed: (q: object) => ["executions", "feed", q] as const,
+  activityFeedAll: ["executions", "feed"] as const,
+  activityTrace: (id: string) => ["executions", "trace", id] as const,
+  analytics: (q: object) => ["analytics", q] as const,
+  analyticsAll: ["analytics"] as const,
+  events: (q: object) => ["events", q] as const,
+  eventsAll: ["events"] as const,
+  apiKeys: ["api-keys"] as const,
+  addressBook: ["address-book"] as const,
+  telegram: ["telegram"] as const,
+  // Own root: invalidating qk.telegram must not refetch (and wipe) the in-memory bind link.
+  telegramBind: ["telegram-bind"] as const,
+};

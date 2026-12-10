@@ -1,0 +1,843 @@
+import { randomUUID } from "node:crypto";
+import {
+  basketDiffIsEmpty,
+  CHAINS,
+  defaultSources,
+  diffBasket,
+  mergeSources,
+  TRUSTED_RANK_MAX,
+  type Basket,
+  type BasketChange,
+  type BasketInput,
+  type ChainKey,
+  type Deposit,
+  type EventEntry,
+  type Execution,
+  type ExecutionStatus,
+  type Settings,
+  type StockInfo,
+  type Strategy,
+  type StrategyInput,
+  type Token,
+  type TokenMarket,
+  type TokenQuery,
+  type TokenRisk,
+  type Wallet,
+} from "@accrue/shared";
+import type { SignedTx } from "../chains/types.ts";
+import { type Db, tx } from "./db.ts";
+import { tokenOrderBy } from "../tokens/order.ts";
+
+type Row = Record<string, unknown>;
+const now = () => new Date().toISOString();
+const json = <T>(v: unknown, fallback: T): T => (typeof v === "string" && v ? (JSON.parse(v) as T) : fallback);
+const str = (v: unknown) => (v === null || v === undefined ? null : String(v));
+const num = (v: unknown) => (v === null || v === undefined ? null : Number(v));
+/** Tag of tokens at CoinGecko's canonical contract that rank in the top list. */
+const TOP_TAG = "top1000";
+
+// ---------------- settings ----------------
+
+export function defaultSettings(): Omit<Settings, "liveAllowedByEnv"> {
+  const keys = Object.keys(CHAINS) as ChainKey[];
+  return {
+    tradingMode: "paper",
+    killSwitch: false,
+    gasReserve: Object.fromEntries(keys.map((k) => [k, CHAINS[k].defaultGasReserve])),
+    confirmations: Object.fromEntries(keys.map((k) => [k, CHAINS[k].defaultConfirmations])),
+    marketData: { dexscreener: true, tokenLists: true, jupiterTokens: true },
+    maxDepositAgeSec: 86_400,
+    globalMaxTradeUsd: null,
+    globalDailyCapUsd: null,
+    gasTopUp: { enabled: true, refillMultiple: 3 },
+    sources: defaultSources(),
+  };
+}
+
+/** Reserves that were saved while they equalled the old, too-large defaults follow the new defaults instead. */
+const OLD_DEFAULT_RESERVES: Partial<Record<ChainKey, string>> = { ethereum: "5000000000000000", bsc: "5000000000000000", solana: "20000000" };
+function withoutOldDefaults(stored: Partial<Record<ChainKey, string>> | undefined): Partial<Record<ChainKey, string>> {
+  return Object.fromEntries(Object.entries(stored ?? {}).filter(([k, v]) => OLD_DEFAULT_RESERVES[k as ChainKey] !== v));
+}
+
+/** Confirmations saved while they equalled the old, too-shallow defaults (a short reorg could undo a credited deposit) follow the new defaults. */
+const OLD_DEFAULT_CONFIRMATIONS: Partial<Record<ChainKey, number>> = { ethereum: 3, bsc: 5 };
+function withoutOldConfirmations(stored: Partial<Record<ChainKey, number>> | undefined): Partial<Record<ChainKey, number>> {
+  return Object.fromEntries(Object.entries(stored ?? {}).filter(([k, v]) => OLD_DEFAULT_CONFIRMATIONS[k as ChainKey] !== v));
+}
+
+export class Store {
+  readonly db: Db;
+  constructor(db: Db) {
+    this.db = db;
+  }
+
+  transaction<T>(fn: () => T): T {
+    return tx(this.db, fn);
+  }
+
+  getKv<T>(key: string): T | null {
+    const row = this.db.prepare("SELECT value FROM settings WHERE key = ?").get(key) as Row | undefined;
+    return row ? (JSON.parse(String(row.value)) as T) : null;
+  }
+  setKv(key: string, value: unknown): void {
+    this.db
+      .prepare("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
+      .run(key, JSON.stringify(value));
+  }
+
+  getSettings(): Omit<Settings, "liveAllowedByEnv"> {
+    const stored = this.getKv<Partial<Settings>>("settings") ?? {};
+    const defaults = defaultSettings();
+    return {
+      ...defaults,
+      ...stored,
+      gasReserve: { ...defaults.gasReserve, ...withoutOldDefaults(stored.gasReserve) },
+      confirmations: { ...defaults.confirmations, ...withoutOldConfirmations(stored.confirmations) },
+      marketData: { ...defaults.marketData, ...stored.marketData },
+      sources: mergeSources(stored.sources),
+    };
+  }
+  updateSettings(patch: Partial<Settings>): Omit<Settings, "liveAllowedByEnv"> {
+    const next = { ...this.getSettings(), ...patch };
+    this.setKv("settings", next);
+    return next;
+  }
+
+  // ---------------- wallets ----------------
+
+  listWallets(): WalletRow[] {
+    return (this.db.prepare("SELECT * FROM wallets ORDER BY created_at").all() as Row[]).map(walletRow);
+  }
+  getWallet(id: string): WalletRow | null {
+    const row = this.db.prepare("SELECT * FROM wallets WHERE id = ?").get(id) as Row | undefined;
+    return row ? walletRow(row) : null;
+  }
+  insertWallet(w: {
+    id: string; chain: ChainKey; address: string; label: string; role: Wallet["role"]; secret: Uint8Array | null;
+    keySource?: Wallet["keySource"]; derivationPath?: string | null; hdIndex?: number | null;
+  }): WalletRow {
+    const keySource = w.keySource ?? (w.secret ? "standalone" : "watch");
+    this.db
+      .prepare("INSERT INTO wallets (id, chain, address, label, role, secret, enabled, created_at, key_source, derivation_path, hd_index) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)")
+      .run(w.id, w.chain, w.address, w.label, w.role, w.secret, now(), keySource, w.derivationPath ?? null, w.hdIndex ?? null);
+    return this.getWallet(w.id)!;
+  }
+  /** Replaces a wallet's sealed secret (master password change, restore). */
+  setWalletSecret(id: string, secret: Uint8Array | null): void {
+    this.db.prepare("UPDATE wallets SET secret = ? WHERE id = ?").run(secret, id);
+  }
+  updateWallet(id: string, patch: { label?: string; enabled?: boolean }): void {
+    if (patch.label !== undefined) this.db.prepare("UPDATE wallets SET label = ? WHERE id = ?").run(patch.label, id);
+    if (patch.enabled !== undefined) this.db.prepare("UPDATE wallets SET enabled = ? WHERE id = ?").run(patch.enabled ? 1 : 0, id);
+  }
+  deleteWallet(id: string): void {
+    this.db.prepare("DELETE FROM wallets WHERE id = ?").run(id);
+  }
+
+  getCursor(walletId: string): string | null {
+    const row = this.db.prepare("SELECT cursor FROM cursors WHERE wallet_id = ?").get(walletId) as Row | undefined;
+    return row ? String(row.cursor) : null;
+  }
+  setCursor(walletId: string, cursor: string): void {
+    this.db
+      .prepare("INSERT INTO cursors (wallet_id, cursor, updated_at) VALUES (?, ?, ?) ON CONFLICT(wallet_id) DO UPDATE SET cursor = excluded.cursor, updated_at = excluded.updated_at")
+      .run(walletId, cursor, now());
+  }
+
+  // ---------------- tokens ----------------
+
+  upsertTokenSeed(t: { chain: ChainKey; address: string; symbol: string; name: string; decimals: number; logoUrl: string | null; source: string; verified: boolean; tags: string[] }): boolean {
+    const existing = this.db.prepare("SELECT sources, tags, verified FROM tokens WHERE chain = ? AND address = ?").get(t.chain, t.address) as Row | undefined;
+    if (!existing) {
+      this.db
+        .prepare("INSERT INTO tokens (chain, address, symbol, name, decimals, logo_url, sources, verified, tags, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+        .run(t.chain, t.address, t.symbol, t.name, t.decimals, t.logoUrl, JSON.stringify([t.source]), t.verified ? 1 : 0, JSON.stringify(t.tags), now());
+      return true;
+    }
+    const sources = new Set(json<string[]>(existing.sources, []));
+    sources.add(t.source);
+    const tags = new Set([...json<string[]>(existing.tags, []), ...t.tags]);
+    this.db
+      .prepare("UPDATE tokens SET sources = ?, tags = ?, verified = ?, logo_url = COALESCE(logo_url, ?), updated_at = ? WHERE chain = ? AND address = ?")
+      .run(JSON.stringify([...sources]), JSON.stringify([...tags]), existing.verified || t.verified ? 1 : 0, t.logoUrl, now(), t.chain, t.address);
+    return false;
+  }
+  setTokenMarket(chain: ChainKey, address: string, m: TokenMarket): void {
+    this.db
+      .prepare("UPDATE tokens SET market = ?, liquidity_usd = ?, volume24h_usd = ?, market_cap_usd = ?, change24h = ?, updated_at = ? WHERE chain = ? AND address = ?")
+      .run(JSON.stringify(m), m.liquidityUsd, m.volume24hUsd, m.marketCapUsd ?? m.fdvUsd, m.priceChange24hPct, now(), chain, address);
+  }
+  /** Marks a token as a tokenized stock (or updates its stock details: halt flag, multiplier, reference price). */
+  setTokenStock(chain: ChainKey, address: string, stock: StockInfo): void {
+    this.db.prepare("UPDATE tokens SET asset_class = 'stock', stock = ? WHERE chain = ? AND address = ?").run(JSON.stringify(stock), chain, address);
+  }
+  /**
+   * Replaces the market-cap ranking: every old rank is cleared first (a token that dropped out loses
+   * it), then each listed token that exists in the catalog gets its rank, CoinGecko id, the "top1000"
+   * tag and verified. Unknown addresses are ignored: a rank only ever lands on the exact contract given.
+   * Returns how many tokens are ranked afterwards.
+   */
+  setTokenRanks(ranks: readonly { chain: ChainKey; address: string; rank: number; coingeckoId: string }[]): number {
+    return this.transaction(() => {
+      const clear = this.db.prepare("UPDATE tokens SET mcap_rank = NULL, coingecko_id = NULL, tags = ? WHERE chain = ? AND address = ?");
+      for (const r of this.db.prepare("SELECT chain, address, tags FROM tokens WHERE mcap_rank IS NOT NULL").all() as Row[]) {
+        clear.run(JSON.stringify(json<string[]>(r.tags, []).filter((tag) => tag !== TOP_TAG)), String(r.chain), String(r.address));
+      }
+      const find = this.db.prepare("SELECT sources, tags FROM tokens WHERE chain = ? AND address = ?");
+      const mark = this.db.prepare("UPDATE tokens SET mcap_rank = ?, coingecko_id = ?, verified = 1, sources = ?, tags = ? WHERE chain = ? AND address = ?");
+      let ranked = 0;
+      for (const r of ranks) {
+        const row = find.get(r.chain, r.address) as Row | undefined;
+        if (!row) continue;
+        const sources = new Set([...json<string[]>(row.sources, []), "coingecko"]);
+        const tags = new Set([...json<string[]>(row.tags, []), TOP_TAG]);
+        mark.run(r.rank, r.coingeckoId, JSON.stringify([...sources]), JSON.stringify([...tags]), r.chain, r.address);
+        ranked++;
+      }
+      return ranked;
+    });
+  }
+  /** Addresses of the catalog's tokens on one chain, for telling which ranked tokens still need adding. */
+  tokenAddresses(chain: ChainKey): Set<string> {
+    return new Set((this.db.prepare("SELECT address FROM tokens WHERE chain = ?").all(chain) as Row[]).map((r) => String(r.address)));
+  }
+  setTokenRisk(chain: ChainKey, address: string, r: TokenRisk): void {
+    this.db.prepare("UPDATE tokens SET risk = ?, risk_level = ?, updated_at = ? WHERE chain = ? AND address = ?").run(JSON.stringify(r), r.level, now(), chain, address);
+  }
+  patchToken(chain: ChainKey, address: string, p: { favorite?: boolean; tags?: string[] }): void {
+    if (p.favorite !== undefined) this.db.prepare("UPDATE tokens SET favorite = ? WHERE chain = ? AND address = ?").run(p.favorite ? 1 : 0, chain, address);
+    if (p.tags !== undefined) this.db.prepare("UPDATE tokens SET tags = ? WHERE chain = ? AND address = ?").run(JSON.stringify(p.tags), chain, address);
+  }
+  getToken(chain: ChainKey, address: string): Token | null {
+    const row = this.db.prepare("SELECT * FROM tokens WHERE chain = ? AND address = ?").get(chain, address) as Row | undefined;
+    return row ? tokenRow(row) : null;
+  }
+  countTokens(chain: ChainKey): number {
+    return Number((this.db.prepare("SELECT COUNT(*) c FROM tokens WHERE chain = ?").get(chain) as Row).c);
+  }
+  queryTokens(q: TokenQuery): { items: Token[]; total: number } {
+    const where: string[] = [];
+    const args: (string | number)[] = [];
+    if (q.chain) (where.push("chain = ?"), args.push(q.chain));
+    if (q.q) {
+      const like = `%${q.q.replace(/[%_]/g, "")}%`;
+      where.push("(symbol LIKE ? OR name LIKE ? OR address = ?)");
+      args.push(like, like, q.q.trim().startsWith("0x") ? q.q.trim().toLowerCase() : q.q.trim());
+    }
+    if (q.verified) where.push("verified = 1");
+    if (q.favorite) where.push("favorite = 1");
+    if (q.minLiquidityUsd !== undefined) (where.push("liquidity_usd >= ?"), args.push(q.minLiquidityUsd));
+    if (q.minVolume24hUsd !== undefined) (where.push("volume24h_usd >= ?"), args.push(q.minVolume24hUsd));
+    if (q.maxRisk) {
+      const allowed = { low: ["low"], medium: ["low", "medium"], high: ["low", "medium", "high"] }[q.maxRisk];
+      where.push(`risk_level IN (${allowed.map(() => "?").join(",")})`);
+      args.push(...allowed);
+    }
+    if (q.tag) (where.push("EXISTS (SELECT 1 FROM json_each(tokens.tags) WHERE value = ?)"), args.push(q.tag));
+    if (q.assetClass) (where.push("asset_class = ?"), args.push(q.assetClass));
+    if (q.trusted) {
+      where.push("(mcap_rank <= ? OR (asset_class = 'stock' AND json_extract(stock, '$.provider') IN ('xstocks', 'ondo') AND COALESCE(json_extract(stock, '$.halted'), 0) = 0))");
+      args.push(TRUSTED_RANK_MAX);
+    }
+    const w = where.length ? `WHERE ${where.join(" AND ")}` : "";
+    const total = Number((this.db.prepare(`SELECT COUNT(*) c FROM tokens ${w}`).get(...args) as Row).c);
+    const rows = this.db
+      .prepare(`SELECT * FROM tokens ${w} ORDER BY ${tokenOrderBy(q.sort, q.dir)} LIMIT ? OFFSET ?`)
+      .all(...args, q.limit, q.offset) as Row[];
+    return { items: rows.map(tokenRow), total };
+  }
+  /**
+   * Tokens worth keeping market data fresh for: favorites, strategy targets, and everything a strategy has bought. The last
+   * group matters after a token leaves its basket: the holding is still valued, so its price must not go stale.
+   */
+  tokensToRefresh(limit: number): { chain: ChainKey; address: string }[] {
+    return this.db
+      .prepare(
+        `SELECT chain, address FROM tokens
+         WHERE favorite = 1
+           OR address IN (SELECT json_extract(j.value, '$.token') FROM baskets, json_each(json_extract(baskets.config, '$.items')) j)
+           OR address IN (SELECT DISTINCT asset_out FROM executions WHERE kind = 'auto_buy' AND status = 'confirmed' AND asset_out IS NOT NULL)
+         ORDER BY updated_at ASC LIMIT ?`,
+      )
+      .all(limit) as { chain: ChainKey; address: string }[];
+  }
+
+  // ---------------- strategies ----------------
+
+  listStrategies(): StrategyRow[] {
+    return (this.db.prepare("SELECT * FROM strategies ORDER BY created_at").all() as Row[]).map(strategyRow);
+  }
+  getStrategy(id: string): StrategyRow | null {
+    const row = this.db.prepare("SELECT * FROM strategies WHERE id = ?").get(id) as Row | undefined;
+    return row ? strategyRow(row) : null;
+  }
+  enabledStrategiesForWallet(walletId: string): StrategyRow[] {
+    return (this.db.prepare("SELECT * FROM strategies WHERE wallet_id = ? AND enabled = 1 ORDER BY created_at").all(walletId) as Row[]).map(strategyRow);
+  }
+  saveStrategy(id: string | null, chain: ChainKey, input: StrategyInput): StrategyRow {
+    const t = now();
+    const { name, enabled, walletId, ...config } = input;
+    if (id) {
+      this.db
+        .prepare("UPDATE strategies SET wallet_id = ?, chain = ?, name = ?, enabled = ?, config = ?, updated_at = ? WHERE id = ?")
+        .run(walletId, chain, name, enabled ? 1 : 0, JSON.stringify(config), t, id);
+      return this.getStrategy(id)!;
+    }
+    const newId = randomUUID();
+    this.db
+      .prepare("INSERT INTO strategies (id, wallet_id, chain, name, enabled, config, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+      .run(newId, walletId, chain, name, enabled ? 1 : 0, JSON.stringify(config), t, t);
+    return this.getStrategy(newId)!;
+  }
+  setStrategyEnabled(id: string, enabled: boolean): void {
+    this.db.prepare("UPDATE strategies SET enabled = ?, updated_at = ? WHERE id = ?").run(enabled ? 1 : 0, now(), id);
+  }
+  deleteStrategy(id: string): void {
+    this.db.prepare("DELETE FROM strategies WHERE id = ?").run(id);
+  }
+  /** Whether money has ever moved through this strategy: credits, batches or trades. Its address can't change after that. */
+  strategyHasHistory(id: string): boolean {
+    const any = (sql: string) => this.db.prepare(sql).get(id) !== undefined;
+    return any("SELECT 1 FROM credits WHERE strategy_id = ? LIMIT 1") || any("SELECT 1 FROM batches WHERE strategy_id = ? LIMIT 1") || any("SELECT 1 FROM executions WHERE strategy_id = ? LIMIT 1");
+  }
+
+  // ---------------- baskets ----------------
+
+  listBaskets(): Basket[] {
+    return (this.db.prepare("SELECT * FROM baskets ORDER BY created_at").all() as Row[]).map(basketRow);
+  }
+  getBasket(id: string): Basket | null {
+    const row = this.db.prepare("SELECT * FROM baskets WHERE id = ?").get(id) as Row | undefined;
+    return row ? basketRow(row) : null;
+  }
+  saveBasket(id: string | null, input: BasketInput): Basket {
+    const t = now();
+    const { name, chain, ...config } = input;
+    if (id) {
+      return this.transaction(() => {
+        const before = this.getBasket(id);
+        this.db.prepare("UPDATE baskets SET name = ?, chain = ?, config = ?, updated_at = ? WHERE id = ?").run(name, chain, JSON.stringify(config), t, id);
+        const after = this.getBasket(id)!;
+        // A rename or a new description is not a change to what is bought: only tokens and weights make a revision.
+        if (before && !basketDiffIsEmpty(diffBasket(after.chain, before.items, after.items))) {
+          this.db
+            .prepare("INSERT INTO basket_revisions (basket_id, chain, at, items_before, items_after) VALUES (?, ?, ?, ?, ?)")
+            .run(id, after.chain, t, JSON.stringify(before.items), JSON.stringify(after.items));
+        }
+        return after;
+      });
+    }
+    const newId = randomUUID();
+    this.db.prepare("INSERT INTO baskets (id, chain, name, config, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)").run(newId, chain, name, JSON.stringify(config), t, t);
+    return this.getBasket(newId)!;
+  }
+  deleteBasket(id: string): void {
+    this.db.prepare("DELETE FROM baskets WHERE id = ?").run(id);
+  }
+  /** Saved edits of the given baskets on one chain, newest first. */
+  basketChanges(basketIds: string[], chain: ChainKey, limit: number): BasketChange[] {
+    if (basketIds.length === 0) return [];
+    const rows = this.db
+      .prepare(
+        `SELECT r.id, r.basket_id, r.at, r.items_before, r.items_after, b.name
+         FROM basket_revisions r JOIN baskets b ON b.id = r.basket_id
+         WHERE r.basket_id IN (${basketIds.map(() => "?").join(",")}) AND r.chain = ? ORDER BY r.id DESC LIMIT ?`,
+      )
+      .all(...basketIds, chain, limit) as Row[];
+    return rows.map((r) => ({
+      id: Number(r.id), basketId: String(r.basket_id), basketName: String(r.name), at: String(r.at),
+      before: json(r.items_before, []), after: json(r.items_after, []),
+    }));
+  }
+
+  // ---------------- pots (credits) and batches ----------------
+
+  /** Insert-if-absent: one credit per (deposit, strategy) — the deposit double-processing guard. */
+  addCredit(c: { strategyId: string; walletId: string; depositId: string | null; sourceExecutionId?: string | null; asset: string; amount: string; note?: string | null }): boolean {
+    const res = this.db
+      .prepare("INSERT OR IGNORE INTO credits (id, strategy_id, wallet_id, deposit_id, source_execution_id, asset, amount, note, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
+      .run(randomUUID(), c.strategyId, c.walletId, c.depositId, c.sourceExecutionId ?? null, c.asset, c.amount, c.note ?? null, now());
+    return res.changes > 0;
+  }
+  openCredits(strategyId: string): CreditRow[] {
+    return (this.db.prepare("SELECT * FROM credits WHERE strategy_id = ? AND batch_id IS NULL ORDER BY created_at").all(strategyId) as Row[]).map((r) => ({
+      id: String(r.id), strategyId: String(r.strategy_id), walletId: String(r.wallet_id), depositId: str(r.deposit_id),
+      asset: String(r.asset), amount: String(r.amount), createdAt: String(r.created_at),
+    }));
+  }
+  /** Marks credits as spent (or ignored). Only credits still open are taken: a batch can't double-spend. */
+  consumeCredits(ids: string[], batchId: string): number {
+    let n = 0;
+    const stmt = this.db.prepare("UPDATE credits SET batch_id = ? WHERE id = ? AND batch_id IS NULL");
+    for (const id of ids) n += Number(stmt.run(batchId, id).changes);
+    return n;
+  }
+  insertBatch(b: { id: string; strategyId: string; basketId: string | null; totalUsd: number | null; plan: unknown }): void {
+    this.db.prepare("INSERT INTO batches (id, strategy_id, basket_id, total_usd, plan, created_at) VALUES (?, ?, ?, ?, ?, ?)").run(b.id, b.strategyId, b.basketId, b.totalUsd, JSON.stringify(b.plan), now());
+  }
+  /** USD a strategy keeps in stablecoins ("Keep in stablecoins" basket share): kept as-is + converted. */
+  cashHeldUsd(strategyId: string): number {
+    const kept = this.db.prepare("SELECT COALESCE(SUM(json_extract(plan, '$.cashKeptUsd')), 0) v FROM batches WHERE strategy_id = ?").get(strategyId) as Row;
+    const converted = this.db
+      .prepare("SELECT COALESCE(SUM(usd_value), 0) v FROM executions WHERE strategy_id = ? AND kind = 'auto_buy' AND status = 'confirmed' AND json_extract(params, '$.cash') = 1")
+      .get(strategyId) as Row;
+    return Number(kept.v) + Number(converted.v);
+  }
+  /**
+   * USD of stablecoin input a strategy's batches left untouched since a moment ("keep in stablecoins" on a stablecoin deposit).
+   * A batch records no mode of its own, so live-only counts the batches that have a live trade.
+   */
+  cashKeptUsdSince(strategyId: string, since: string, liveOnly: boolean): number {
+    const live = liveOnly ? "AND EXISTS (SELECT 1 FROM executions x WHERE x.batch_id = batches.id AND x.mode = 'live')" : "";
+    const row = this.db
+      .prepare(`SELECT COALESCE(SUM(json_extract(plan, '$.cashKeptUsd')), 0) v FROM batches WHERE strategy_id = ? AND created_at >= ? ${live}`)
+      .get(strategyId, since) as Row;
+    return Number(row.v);
+  }
+  lastBatchAt(strategyId: string): string | null {
+    const row = this.db.prepare("SELECT created_at FROM batches WHERE strategy_id = ? AND basket_id IS NOT NULL ORDER BY created_at DESC LIMIT 1").get(strategyId) as Row | undefined;
+    return row ? String(row.created_at) : null;
+  }
+  /** Sum of tokens a strategy has bought (confirmed buys), per token — the basis for drift rebalancing. */
+  acquiredByToken(strategyId: string): Map<string, { acquired: bigint; investedUsd: number }> {
+    const rows = this.db
+      .prepare("SELECT asset_out, actual_out, usd_value FROM executions WHERE strategy_id = ? AND kind = 'auto_buy' AND status = 'confirmed' AND asset_out IS NOT NULL")
+      .all(strategyId) as { asset_out: string; actual_out: string | null; usd_value: number | null }[];
+    const out = new Map<string, { acquired: bigint; investedUsd: number }>();
+    for (const r of rows) {
+      const cur = out.get(r.asset_out) ?? { acquired: 0n, investedUsd: 0 };
+      out.set(r.asset_out, { acquired: cur.acquired + BigInt(r.actual_out ?? "0"), investedUsd: cur.investedUsd + (r.usd_value ?? 0) });
+    }
+    return out;
+  }
+
+  // ---------------- deposits ----------------
+
+  /** Returns the stored deposit, or null if it was already known (dedupe on chain+wallet+tx+logIndex). */
+  insertDeposit(d: Omit<DepositRow, "id" | "detectedAt">): DepositRow | null {
+    const id = randomUUID();
+    const res = this.db
+      .prepare(
+        `INSERT OR IGNORE INTO deposits (id, chain, wallet_id, tx_hash, log_index, asset, amount, from_address, block_number, block_time, status, note, usd_value, simulated, detected_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(id, d.chain, d.walletId, d.txHash, d.logIndex, d.asset, d.amount, d.fromAddress, d.blockNumber, d.blockTime, d.status, d.note, d.usdValue, d.simulated ? 1 : 0, now());
+    return res.changes === 0 ? null : this.getDeposit(id);
+  }
+  getDeposit(id: string): DepositRow | null {
+    const row = this.db.prepare("SELECT * FROM deposits WHERE id = ?").get(id) as Row | undefined;
+    return row ? depositRow(row) : null;
+  }
+  setDepositUsd(id: string, usd: number | null): void {
+    this.db.prepare("UPDATE deposits SET usd_value = ? WHERE id = ?").run(usd, id);
+  }
+  listDeposits(q: { chain?: ChainKey; walletId?: string; limit: number; offset: number }): { items: DepositRow[]; total: number } {
+    const where: string[] = [];
+    const args: string[] = [];
+    if (q.chain) (where.push("chain = ?"), args.push(q.chain));
+    if (q.walletId) (where.push("wallet_id = ?"), args.push(q.walletId));
+    const w = where.length ? `WHERE ${where.join(" AND ")}` : "";
+    const total = Number((this.db.prepare(`SELECT COUNT(*) c FROM deposits ${w}`).get(...args) as Row).c);
+    const rows = this.db.prepare(`SELECT * FROM deposits ${w} ORDER BY detected_at DESC LIMIT ? OFFSET ?`).all(...args, q.limit, q.offset) as Row[];
+    return { items: rows.map(depositRow), total };
+  }
+
+  // ---------------- executions ----------------
+
+  /** Insert-if-absent; the unique indexes make planning idempotent across restarts and rescans. */
+  insertExecution(e: NewExecution): ExecutionRow | null {
+    const id = randomUUID();
+    const t = now();
+    const res = this.db
+      .prepare(
+        `INSERT OR IGNORE INTO executions (id, kind, mode, status, chain, wallet_id, deposit_id, strategy_id, batch_id, parent_id, asset_in, asset_out, amount_in, to_address, params, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(id, e.kind, e.mode, e.status, e.chain, e.walletId, e.depositId, e.strategyId, e.batchId ?? null, e.parentId, e.assetIn, e.assetOut, e.amountIn, e.toAddress, JSON.stringify(e.params ?? {}), t, t);
+    return res.changes === 0 ? null : this.getExecution(id);
+  }
+  getExecution(id: string): ExecutionRow | null {
+    const row = this.db.prepare("SELECT * FROM executions WHERE id = ?").get(id) as Row | undefined;
+    return row ? executionRow(row) : null;
+  }
+  updateExecution(id: string, patch: Partial<ExecutionPatch>): ExecutionRow {
+    this.patchExecution(id, patch);
+    return this.getExecution(id)!;
+  }
+  /**
+   * Applies the patch only while the execution is still in one of `from`; null when something else moved it first
+   * (an operator's cancel while the engine was waiting on an RPC). The check and the write are one statement.
+   */
+  transitionExecution(id: string, from: readonly ExecutionStatus[], patch: Partial<ExecutionPatch>): ExecutionRow | null {
+    return this.patchExecution(id, patch, from) ? this.getExecution(id)! : null;
+  }
+  private patchExecution(id: string, patch: Partial<ExecutionPatch>, from?: readonly ExecutionStatus[]): boolean {
+    const cols: string[] = [];
+    const args: (string | number | null)[] = [];
+    const map: Record<keyof ExecutionPatch, string> = {
+      status: "status", mode: "mode", amountIn: "amount_in", expectedOut: "expected_out", minOut: "min_out",
+      actualOut: "actual_out", dex: "dex", route: "route", priceImpactBps: "price_impact_bps", usdValue: "usd_value",
+      quote: "quote", txs: "txs", txHash: "tx_hash", feeNative: "fee_native", feeUsd: "fee_usd", error: "error",
+      attempts: "attempts", nextAttemptAt: "next_attempt_at",
+    };
+    for (const [k, v] of Object.entries(patch) as [keyof ExecutionPatch, unknown][]) {
+      cols.push(`${map[k]} = ?`);
+      args.push(k === "quote" || k === "txs" ? JSON.stringify(v) : (v as string | number | null));
+    }
+    cols.push("updated_at = ?");
+    args.push(now());
+    const guard = from ? ` AND status IN (${from.map(() => "?").join(",")})` : "";
+    return Number(this.db.prepare(`UPDATE executions SET ${cols.join(", ")} WHERE id = ?${guard}`).run(...args, id, ...(from ?? [])).changes) > 0;
+  }
+  /** Executions due for processing, oldest first. */
+  dueExecutions(statuses: ExecutionStatus[], limit = 50): ExecutionRow[] {
+    return (this.db
+      .prepare(`SELECT * FROM executions WHERE status IN (${statuses.map(() => "?").join(",")}) AND next_attempt_at <= ? ORDER BY created_at LIMIT ?`)
+      .all(...statuses, Date.now(), limit) as Row[]).map(executionRow);
+  }
+  executionsByStatus(statuses: ExecutionStatus[]): ExecutionRow[] {
+    return (this.db.prepare(`SELECT * FROM executions WHERE status IN (${statuses.map(() => "?").join(",")}) ORDER BY created_at`).all(...statuses) as Row[]).map(executionRow);
+  }
+  listExecutions(q: { status?: string; kind?: string; chain?: string; strategyId?: string; walletId?: string; limit: number; offset: number }): { items: ExecutionRow[]; total: number } {
+    const where: string[] = [];
+    const args: string[] = [];
+    for (const [col, val] of [["status", q.status], ["kind", q.kind], ["chain", q.chain], ["strategy_id", q.strategyId], ["wallet_id", q.walletId]] as const) {
+      if (val) (where.push(`${col} = ?`), args.push(val));
+    }
+    const w = where.length ? `WHERE ${where.join(" AND ")}` : "";
+    const total = Number((this.db.prepare(`SELECT COUNT(*) c FROM executions ${w}`).get(...args) as Row).c);
+    const rows = this.db.prepare(`SELECT * FROM executions ${w} ORDER BY created_at DESC, rowid DESC LIMIT ? OFFSET ?`).all(...args, q.limit, q.offset) as Row[];
+    return { items: rows.map(executionRow), total };
+  }
+  /** Executions that are not finished (pending … submitted), optionally on one chain. */
+  activeExecutionCount(chain?: ChainKey): number {
+    const statuses = "('pending','quoted','simulated','signed','submitted')";
+    const row = (chain
+      ? this.db.prepare(`SELECT COUNT(*) c FROM executions WHERE status IN ${statuses} AND chain = ?`).get(chain)
+      : this.db.prepare(`SELECT COUNT(*) c FROM executions WHERE status IN ${statuses}`).get()) as Row;
+    return Number(row.c);
+  }
+  /**
+   * USD spent today (UTC) by non-failed buys, optionally for one strategy. A created_at range, not substr():
+   * timestamps are ISO strings, so the range is the same set of rows but can use the created_at/strategy indexes
+   * instead of reading every trade ever made. `excludeIds` leaves executions out: the ones whose spend the engine
+   * holds in memory (reserved) instead, and the one being sized, which must not count against itself.
+   */
+  spentTodayUsd(strategyId?: string, excludeIds: readonly string[] = []): number {
+    const start = new Date();
+    start.setUTCHours(0, 0, 0, 0);
+    const from = start.toISOString();
+    const to = new Date(start.getTime() + 86_400_000).toISOString();
+    const sql = `SELECT COALESCE(SUM(usd_value), 0) s FROM executions
+      WHERE kind IN ('auto_buy','manual_buy') AND status NOT IN ('failed','skipped','cancelled','held')
+      AND created_at >= ? AND created_at < ? ${strategyId ? "AND strategy_id = ?" : ""}
+      ${excludeIds.length ? `AND id NOT IN (${excludeIds.map(() => "?").join(",")})` : ""}`;
+    const args = [from, to, ...(strategyId ? [strategyId] : []), ...excludeIds];
+    return Number((this.db.prepare(sql).get(...args) as Row).s);
+  }
+  /** Whether the money of this execution was given back to its strategy's pot (deferred); spending it again would pay twice. */
+  hasReturnedCredit(executionId: string): boolean {
+    return this.db.prepare("SELECT 1 FROM credits WHERE source_execution_id = ?").get(executionId) !== undefined;
+  }
+
+  // ---------------- activity: batches and their paths ----------------
+
+  getBatch(id: string): BatchRow | null {
+    const row = this.db.prepare("SELECT * FROM batches WHERE id = ?").get(id) as Row | undefined;
+    return row
+      ? { id: String(row.id), strategyId: String(row.strategy_id), basketId: str(row.basket_id), totalUsd: num(row.total_usd), plan: json(row.plan, {}), createdAt: String(row.created_at) }
+      : null;
+  }
+  /** Every credit a batch spent: deposits, wallet top-ups and returned money. */
+  batchCredits(batchId: string): BatchCreditRow[] {
+    return (this.db.prepare("SELECT * FROM credits WHERE batch_id = ? ORDER BY created_at, rowid").all(batchId) as Row[]).map((r) => ({
+      id: String(r.id), strategyId: String(r.strategy_id), walletId: String(r.wallet_id), depositId: str(r.deposit_id),
+      sourceExecutionId: str(r.source_execution_id), asset: String(r.asset), amount: String(r.amount), note: str(r.note), createdAt: String(r.created_at),
+    }));
+  }
+  /** The buys (and gas top-up) a batch created, in the order they were planned. */
+  batchExecutions(batchId: string): ExecutionRow[] {
+    return (this.db.prepare("SELECT * FROM executions WHERE batch_id = ? ORDER BY created_at, rowid").all(batchId) as Row[]).map(executionRow);
+  }
+  /** Transfers created after the given executions confirmed (at most one forward per parent). */
+  childExecutions(parentIds: string[]): ExecutionRow[] {
+    if (parentIds.length === 0) return [];
+    return (this.db.prepare(`SELECT * FROM executions WHERE parent_id IN (${parentIds.map(() => "?").join(",")}) ORDER BY created_at, rowid`).all(...parentIds) as Row[]).map(executionRow);
+  }
+  /**
+   * The timeline as references, newest first. Grouped views (everything, buys, failed) show one entry per
+   * batch plus whatever has no batch: deposits not yet spent, manual trades, withdrawals. Deposit,
+   * forward and withdrawal views list those events one by one.
+   */
+  activityFeed(q: { type: "all" | "deposit" | "buy" | "forward" | "withdraw" | "failed"; chain?: string | undefined; strategyId?: string | undefined; limit: number; offset: number }): { items: FeedRef[]; total: number } {
+    const selects: string[] = [];
+    const args: (string | number)[] = [];
+    const add = (sql: string, params: string[]) => (selects.push(sql), args.push(...params));
+    const flat = q.type === "deposit" || q.type === "forward" || q.type === "withdraw";
+
+    if (!flat) {
+      const where = ["1 = 1"];
+      const p: string[] = [];
+      if (q.chain) (where.push("s.chain = ?"), p.push(q.chain));
+      if (q.strategyId) (where.push("b.strategy_id = ?"), p.push(q.strategyId));
+      if (q.type === "failed") where.push("EXISTS (SELECT 1 FROM executions x WHERE x.status = 'failed' AND (x.batch_id = b.id OR x.parent_id IN (SELECT id FROM executions WHERE batch_id = b.id)))");
+      add(`SELECT 'batch' AS kind, b.id AS id, b.created_at AS at FROM batches b JOIN strategies s ON s.id = b.strategy_id WHERE ${where.join(" AND ")}`, p);
+    }
+
+    if (q.type === "all" || q.type === "deposit") {
+      const where = ["1 = 1"];
+      const p: string[] = [];
+      if (q.chain) (where.push("d.chain = ?"), p.push(q.chain));
+      // A deposit that already funded a batch is shown inside that batch; with a strategy chosen, "already" means that strategy's batch.
+      const spent = (strategy: boolean) => `EXISTS (SELECT 1 FROM credits c JOIN batches bb ON bb.id = c.batch_id WHERE c.deposit_id = d.id${strategy ? " AND c.strategy_id = ?" : ""})`;
+      if (q.strategyId) {
+        where.push("EXISTS (SELECT 1 FROM credits c WHERE c.deposit_id = d.id AND c.strategy_id = ?)");
+        p.push(q.strategyId);
+        if (q.type === "all") (where.push(`NOT ${spent(true)}`), p.push(q.strategyId));
+      } else if (q.type === "all") where.push(`NOT ${spent(false)}`);
+      add(`SELECT 'deposit' AS kind, d.id AS id, d.detected_at AS at FROM deposits d WHERE ${where.join(" AND ")}`, p);
+    }
+
+    if (q.type !== "deposit") {
+      const where = ["1 = 1"];
+      const p: string[] = [];
+      if (q.chain) (where.push("e.chain = ?"), p.push(q.chain));
+      if (q.strategyId) (where.push("e.strategy_id = ?"), p.push(q.strategyId));
+      if (q.type === "forward" || q.type === "withdraw") (where.push("e.kind = ?"), p.push(q.type));
+      else {
+        where.push("e.batch_id IS NULL", "NOT EXISTS (SELECT 1 FROM executions pe WHERE pe.id = e.parent_id AND pe.batch_id IS NOT NULL)");
+        if (q.type === "buy") where.push("e.kind IN ('auto_buy', 'manual_buy', 'gas_topup')");
+        if (q.type === "failed") where.push("e.status = 'failed'");
+      }
+      add(`SELECT 'execution' AS kind, e.id AS id, e.created_at AS at FROM executions e WHERE ${where.join(" AND ")}`, p);
+    }
+
+    const union = selects.join(" UNION ALL ");
+    const total = Number((this.db.prepare(`SELECT COUNT(*) c FROM (${union})`).get(...args) as Row).c);
+    const rows = this.db.prepare(`SELECT kind, id, at FROM (${union}) ORDER BY at DESC, id DESC LIMIT ? OFFSET ?`).all(...args, q.limit, q.offset) as Row[];
+    return { items: rows.map((r) => ({ kind: r.kind as FeedRef["kind"], id: String(r.id), at: String(r.at) })), total };
+  }
+
+  // ---------------- events ----------------
+
+  insertEvent(level: EventEntry["level"], type: string, message: string, data: Record<string, unknown> | null): EventEntry {
+    const ts = now();
+    const res = this.db.prepare("INSERT INTO events (ts, level, type, message, data) VALUES (?, ?, ?, ?, ?)").run(ts, level, type, message, data ? JSON.stringify(data) : null);
+    return { id: Number(res.lastInsertRowid), ts, level, type, message, data };
+  }
+  listEvents(q: { level?: string; type?: string; limit: number; beforeId?: number }): EventEntry[] {
+    const where: string[] = [];
+    const args: (string | number)[] = [];
+    if (q.level) (where.push("level = ?"), args.push(q.level));
+    if (q.type) (where.push("type = ?"), args.push(q.type));
+    if (q.beforeId) (where.push("id < ?"), args.push(q.beforeId));
+    const w = where.length ? `WHERE ${where.join(" AND ")}` : "";
+    return (this.db.prepare(`SELECT * FROM events ${w} ORDER BY id DESC LIMIT ?`).all(...args, q.limit) as Row[]).map((r) => ({
+      id: Number(r.id), ts: String(r.ts), level: r.level as EventEntry["level"], type: String(r.type), message: String(r.message), data: json(r.data, null),
+    }));
+  }
+  /**
+   * Keeps the newest `keep` events and, with `maxAgeDays` > 0, drops operational entries older than that. Audit entries
+   * (type *.audit: sign-in wallets, data sources) are only ever trimmed by the row cap. Returns how many rows went.
+   */
+  pruneEvents(keep: number, maxAgeDays = 0): number {
+    let deleted = Number(this.db.prepare("DELETE FROM events WHERE id < (SELECT COALESCE(MAX(id), 0) - ? FROM events)").run(keep).changes);
+    if (maxAgeDays > 0) {
+      const cutoff = new Date(Date.now() - maxAgeDays * 86_400_000).toISOString();
+      // ids grow with time, so the first recent row marks the boundary; the scan stops there instead of reading the whole table.
+      const recent = this.db.prepare("SELECT id FROM events WHERE ts >= ? ORDER BY id LIMIT 1").get(cutoff) as Row | undefined;
+      const below = recent ? Number(recent.id) : Number.MAX_SAFE_INTEGER;
+      deleted += Number(this.db.prepare("DELETE FROM events WHERE id < ? AND type NOT LIKE '%.audit'").run(below).changes);
+    }
+    return deleted;
+  }
+}
+
+// ---------------- row types & mappers ----------------
+
+export interface WalletRow extends Wallet {
+  /** For keySource "contract": the sealed OPERATOR key (the vault itself has no key). */
+  secret: Uint8Array | null;
+  hdIndex: number | null;
+}
+
+/** Stored vault metadata: { owner, operator, salt, deployed }. */
+export interface VaultMeta {
+  owner: string;
+  operator: string;
+  salt: string;
+  deployed: boolean;
+  /** Owner's spending caps (USD), converted to token units whenever the policy is synced. */
+  maxTradeUsd?: number;
+  maxDayUsd?: number;
+  maxSlippageBps?: number;
+}
+function vaultView(v: unknown): Wallet["vault"] {
+  const m = json<VaultMeta | null>(v, null);
+  return m ? { owner: m.owner, operator: m.operator, deployed: m.deployed } : null;
+}
+export function vaultMeta(store: Store, walletId: string): VaultMeta | null {
+  const row = store.db.prepare("SELECT vault FROM wallets WHERE id = ?").get(walletId) as Row | undefined;
+  return json<VaultMeta | null>(row?.vault, null);
+}
+export function setVaultMeta(store: Store, walletId: string, meta: VaultMeta): void {
+  store.db.prepare("UPDATE wallets SET vault = ? WHERE id = ?").run(JSON.stringify(meta), walletId);
+}
+function walletRow(r: Row): WalletRow {
+  const secret = r.secret ? new Uint8Array(r.secret as Uint8Array) : null;
+  return {
+    id: String(r.id), chain: r.chain as ChainKey, address: String(r.address), label: String(r.label), role: r.role as Wallet["role"],
+    hasKey: secret !== null, keySource: r.key_source as Wallet["keySource"], derivationPath: str(r.derivation_path), vault: vaultView(r.vault),
+    enabled: Boolean(r.enabled), createdAt: String(r.created_at), secret, hdIndex: num(r.hd_index),
+  };
+}
+export function publicWallet(w: WalletRow): Wallet {
+  const { secret: _secret, hdIndex: _hd, ...rest } = w;
+  return rest;
+}
+
+function tokenRow(r: Row): Token {
+  return {
+    chain: r.chain as ChainKey, assetClass: (r.asset_class ?? "crypto") as Token["assetClass"], stock: json(r.stock, null), address: String(r.address), symbol: String(r.symbol), name: String(r.name), decimals: Number(r.decimals),
+    logoUrl: str(r.logo_url), sources: json(r.sources, []), verified: Boolean(r.verified), favorite: Boolean(r.favorite),
+    tags: json(r.tags, []), market: json(r.market, null), risk: json(r.risk, null), rank: num(r.mcap_rank), updatedAt: String(r.updated_at),
+  };
+}
+
+export interface CreditRow {
+  id: string;
+  strategyId: string;
+  walletId: string;
+  depositId: string | null;
+  asset: string;
+  amount: string;
+  createdAt: string;
+}
+
+/** What the scheduler stored when it planned a batch (see BatchScheduler.commit). */
+export interface StoredPlan {
+  legs?: { token: string; shareBps: number; targetWeightBps: number }[];
+  feeEstimateUsd?: number | null;
+  simulated?: boolean;
+  cashKeptUsd?: number;
+  gasTopUp?: string | null;
+}
+export interface BatchRow {
+  id: string;
+  strategyId: string;
+  basketId: string | null;
+  totalUsd: number | null;
+  plan: StoredPlan;
+  createdAt: string;
+}
+export interface BatchCreditRow extends CreditRow {
+  sourceExecutionId: string | null;
+  note: string | null;
+}
+/** A timeline entry before it is loaded: what it is and when it happened. */
+export interface FeedRef {
+  kind: "batch" | "deposit" | "execution";
+  id: string;
+  at: string;
+}
+
+function basketRow(r: Row): Basket {
+  const config = json<Omit<BasketInput, "name" | "chain">>(r.config, {} as never);
+  return { ...config, id: String(r.id), name: String(r.name), chain: r.chain as ChainKey, createdAt: String(r.created_at), updatedAt: String(r.updated_at) };
+}
+
+export type StrategyRow = Omit<Strategy, "state">;
+function strategyRow(r: Row): StrategyRow {
+  const config = json<Omit<StrategyInput, "name" | "enabled" | "walletId">>(r.config, {} as never);
+  return {
+    ...config, id: String(r.id), name: String(r.name), enabled: Boolean(r.enabled), walletId: String(r.wallet_id), chain: r.chain as ChainKey,
+    createdAt: String(r.created_at), updatedAt: String(r.updated_at),
+  };
+}
+
+export interface DepositRow extends Omit<Deposit, "symbol" | "decimals"> {
+  blockTime: number | null;
+  note: string | null;
+}
+function depositRow(r: Row): DepositRow {
+  return {
+    id: String(r.id), chain: r.chain as ChainKey, walletId: String(r.wallet_id), txHash: String(r.tx_hash), logIndex: Number(r.log_index),
+    asset: String(r.asset), amount: String(r.amount), fromAddress: str(r.from_address), blockNumber: String(r.block_number),
+    blockTime: num(r.block_time), status: r.status as Deposit["status"], note: str(r.note), usdValue: num(r.usd_value),
+    simulated: Boolean(r.simulated), detectedAt: String(r.detected_at),
+  };
+}
+
+/** One signed transaction of an execution, persisted before broadcast. */
+export interface TxRecord {
+  label: string;
+  signed: SignedTx;
+  state: "signed" | "submitted" | "confirmed" | "failed" | "expired";
+  fee?: string;
+  amountOut?: string | null;
+  lastBroadcastAt?: number;
+  /** Consecutive "expired" answers so far; the tx is only given up on after several, spaced apart (see Executor.track). */
+  expiredChecks?: number;
+  lastExpiredCheckAt?: number;
+}
+
+export interface ExecutionRow extends Execution {
+  params: Record<string, unknown>;
+  quote: unknown;
+  txs: TxRecord[];
+  nextAttemptAt: number;
+}
+function executionRow(r: Row): ExecutionRow {
+  return {
+    id: String(r.id), kind: r.kind as Execution["kind"], mode: r.mode as Execution["mode"], status: r.status as ExecutionStatus,
+    chain: r.chain as ChainKey, walletId: String(r.wallet_id), depositId: str(r.deposit_id), strategyId: str(r.strategy_id), batchId: str(r.batch_id),
+    parentId: str(r.parent_id), assetIn: String(r.asset_in), assetOut: str(r.asset_out), amountIn: String(r.amount_in),
+    expectedOut: str(r.expected_out), minOut: str(r.min_out), actualOut: str(r.actual_out), toAddress: str(r.to_address),
+    dex: str(r.dex), route: str(r.route), priceImpactBps: num(r.price_impact_bps), usdValue: num(r.usd_value),
+    txHash: str(r.tx_hash), feeNative: str(r.fee_native), feeUsd: num(r.fee_usd), error: str(r.error), attempts: Number(r.attempts),
+    createdAt: String(r.created_at), updatedAt: String(r.updated_at),
+    params: json(r.params, {}), quote: json(r.quote, null), txs: json(r.txs, []), nextAttemptAt: Number(r.next_attempt_at),
+  };
+}
+export function publicExecution(e: ExecutionRow): Execution {
+  const { params: _p, quote: _q, txs: _t, nextAttemptAt: _n, ...rest } = e;
+  return rest;
+}
+
+export interface NewExecution {
+  kind: Execution["kind"];
+  mode: Execution["mode"];
+  status: ExecutionStatus;
+  chain: ChainKey;
+  walletId: string;
+  depositId: string | null;
+  strategyId: string | null;
+  parentId: string | null;
+  batchId?: string | null;
+  assetIn: string;
+  assetOut: string | null;
+  amountIn: string;
+  toAddress: string | null;
+  params?: Record<string, unknown>;
+}
+export interface ExecutionPatch {
+  status: ExecutionStatus;
+  mode: Execution["mode"];
+  amountIn: string;
+  expectedOut: string | null;
+  minOut: string | null;
+  actualOut: string | null;
+  dex: string | null;
+  route: string | null;
+  priceImpactBps: number | null;
+  usdValue: number | null;
+  quote: unknown;
+  txs: TxRecord[];
+  txHash: string | null;
+  feeNative: string | null;
+  feeUsd: number | null;
+  error: string | null;
+  attempts: number;
+  nextAttemptAt: number;
+}

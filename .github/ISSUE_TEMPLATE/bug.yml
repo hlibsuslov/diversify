@@ -1,0 +1,23 @@
+name: Bug report
+description: Something does not work as described
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: "Security problem? Do **not** file it here; see SECURITY.md. Never paste private keys, recovery phrases or your master password."
+  - type: textarea
+    id: what
+    attributes: { label: What happened, description: "Steps, what you expected, what you saw." }
+    validations: { required: true }
+  - type: dropdown
+    id: chain
+    attributes: { label: Chain, options: [Ethereum, BNB Chain, Solana, Simulator, Not chain-specific] }
+  - type: dropdown
+    id: mode
+    attributes: { label: Trading mode, options: [Paper, Live] }
+  - type: input
+    id: version
+    attributes: { label: Version or commit }
+  - type: textarea
+    id: logs
+    attributes: { label: Logs, description: "From `docker logs autobuy` or the Activity page. Remove addresses you don't want public.", render: text }

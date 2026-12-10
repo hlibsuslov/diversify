@@ -1,0 +1,114 @@
+import { describe, expect, it, vi } from "vitest";
+import { z } from "zod";
+import { AccrueApiError, ConfigError, createClient, isInsecureRemote, loadConfig, mapHttpError } from "../src/client.ts";
+import { fakeApi } from "./helpers.ts";
+
+describe("loadConfig", () => {
+  it("requires ACCRUE_API_KEY and defaults the URL", () => {
+    expect(() => loadConfig({})).toThrow(ConfigError);
+    expect(() => loadConfig({ ACCRUE_API_KEY: "  " })).toThrow(/ACCRUE_API_KEY/);
+    expect(loadConfig({ ACCRUE_API_KEY: "k" })).toEqual({ baseUrl: "http://127.0.0.1:8787", apiKey: "k" });
+  });
+
+  it("normalises the URL and rejects bad ones", () => {
+    expect(loadConfig({ ACCRUE_API_KEY: "k", ACCRUE_URL: "https://accrue.example.com/base/" }).baseUrl).toBe("https://accrue.example.com/base");
+    expect(() => loadConfig({ ACCRUE_API_KEY: "k", ACCRUE_URL: "not a url" })).toThrow(/valid URL/);
+    expect(() => loadConfig({ ACCRUE_API_KEY: "k", ACCRUE_URL: "ftp://host" })).toThrow(/http/);
+  });
+
+  it("flags plain http to non-local hosts", () => {
+    expect(isInsecureRemote("http://127.0.0.1:8787")).toBe(false);
+    expect(isInsecureRemote("http://localhost:8787")).toBe(false);
+    expect(isInsecureRemote("https://accrue.example.com")).toBe(false);
+    expect(isInsecureRemote("http://192.168.1.10:8787")).toBe(true);
+  });
+});
+
+describe("mapHttpError", () => {
+  const body = (message: string) => JSON.stringify({ error: "x", message });
+
+  it.each([
+    [401, "", "auth", /Authentication failed.*ACCRUE_API_KEY/],
+    [403, body("scope read"), "forbidden", /Forbidden \(403\): scope read.*control/],
+    [404, body("no such wallet"), "not_found", /Not found: no such wallet/],
+    [400, body("bad amount"), "invalid", /Invalid request \(400\): bad amount/],
+    [422, body("bad amount"), "invalid", /Invalid request \(422\)/],
+    [429, "", "rate_limited", /Rate limited/],
+    [500, body("boom"), "server", /server error \(500\): boom/],
+    [503, "<html>Service Unavailable</html>", "server", /server error \(503\): <html>Service Unavailable<\/html>/],
+    [409, body("already running"), "rejected", /rejected \(409\): already running/],
+  ] as const)("maps HTTP %i to %s", (status, raw, kind, message) => {
+    const error = mapHttpError(status, raw, null);
+    expect(error).toBeInstanceOf(AccrueApiError);
+    expect(error.kind).toBe(kind);
+    expect(error.status).toBe(status);
+    expect(error.message).toMatch(message);
+  });
+
+  it("includes Retry-After and never echoes the key", () => {
+    expect(mapHttpError(429, "", "12").message).toContain("Retry after 12 s");
+    expect(mapHttpError(401, JSON.stringify({ error: "unauthorized", message: "bad key sk_live_secret" }), null).message).not.toContain("sk_live_secret");
+  });
+});
+
+describe("createClient", () => {
+  it("sends the bearer key, JSON accept header and query parameters, skipping undefined ones", async () => {
+    const { api, calls } = fakeApi({ "GET /api/things": { body: [1, 2] } });
+    const out = await api.get("/api/things", z.array(z.number()), { query: { a: "x y", b: 2, c: undefined, d: false } });
+
+    expect(out).toEqual([1, 2]);
+    expect(calls[0]?.query).toEqual({ a: "x y", b: "2", d: "false" });
+    expect(calls[0]?.headers).toMatchObject({ authorization: "Bearer test-key", accept: "application/json" });
+    expect(calls[0]?.headers["content-type"]).toBeUndefined();
+  });
+
+  it("sends a JSON object body on mutations, even when there is none", async () => {
+    const { api, calls } = fakeApi({ "POST /api/a": { body: {} }, "PATCH /api/b": { body: {} } });
+    await api.post("/api/a", undefined, z.unknown());
+    await api.patch("/api/b", { enabled: true }, z.unknown());
+
+    expect(calls[0]).toMatchObject({ method: "POST", body: {}, headers: { "content-type": "application/json" } });
+    expect(calls[1]).toMatchObject({ method: "PATCH", body: { enabled: true } });
+  });
+
+  it("maps HTTP errors from the server body", async () => {
+    const { api } = fakeApi({ "GET /api/x": { status: 404, body: { error: "not_found", message: "Wallet w9 does not exist" } } });
+    await expect(api.get("/api/x", z.unknown())).rejects.toMatchObject({ kind: "not_found", status: 404, message: "Not found: Wallet w9 does not exist" });
+  });
+
+  it("maps connection failures to a network error that names the URL but not the key", async () => {
+    const fetchMock = vi.fn(async () => {
+      throw new TypeError("fetch failed", { cause: new Error("connect ECONNREFUSED 127.0.0.1:8787") });
+    });
+    const api = createClient({ baseUrl: "http://127.0.0.1:8787", apiKey: "super-secret" }, fetchMock as unknown as typeof fetch);
+    const error = await api.get("/api/overview", z.unknown()).catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(AccrueApiError);
+    expect((error as AccrueApiError).kind).toBe("network");
+    expect((error as AccrueApiError).message).toContain("ECONNREFUSED");
+    expect((error as AccrueApiError).message).toContain("http://127.0.0.1:8787");
+    expect((error as AccrueApiError).message).not.toContain("super-secret");
+  });
+
+  it("maps timeouts", async () => {
+    const fetchMock = vi.fn(async () => {
+      throw new DOMException("The operation was aborted due to timeout", "TimeoutError");
+    });
+    const api = createClient({ baseUrl: "http://x.test", apiKey: "k", timeoutMs: 3000 }, fetchMock as unknown as typeof fetch);
+    await expect(api.get("/api/overview", z.unknown())).rejects.toMatchObject({ kind: "timeout", message: expect.stringContaining("within 3 s") });
+  });
+
+  it("reports non-JSON success responses and schema mismatches as protocol errors", async () => {
+    const html = fakeApi({ "GET /api/a": { raw: "<html>proxy login</html>" } });
+    await expect(html.api.get("/api/a", z.unknown())).rejects.toMatchObject({ kind: "protocol", message: expect.stringContaining("non-JSON") });
+
+    const wrong = fakeApi({ "GET /api/b": { body: { items: [] } } });
+    await expect(wrong.api.get("/api/b", z.array(z.string()))).rejects.toMatchObject({ kind: "protocol", message: expect.stringContaining("unexpected response") });
+  });
+
+  it("refuses redirects so the key cannot be forwarded", async () => {
+    const recorder = vi.fn(async (_url: string | URL | Request, _init?: RequestInit) => new Response("1"));
+    await createClient({ baseUrl: "http://x.test", apiKey: "k" }, recorder as unknown as typeof fetch).get("/a", z.number());
+    expect(recorder.mock.calls[0]?.[1]?.redirect).toBe("error");
+  });
+});

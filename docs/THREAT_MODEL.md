@@ -1,0 +1,258 @@
+# Threat model
+
+Scope: one self-hosted instance (server, SQLite database, admin panel, MCP server, optional Telegram bot) run by one
+owner on their own machine. File references are under `apps/server/src/` unless stated otherwise.
+
+The design goal is a workspace where the owner, or an AI agent acting for them, can operate strategies, while the
+rails that protect funds and keys hold even if that operator is careless, compromised or manipulated.
+
+## Assets
+
+| Asset | Where it lives | Worst case if lost |
+|---|---|---|
+| Wallet private keys and the recovery phrase | `wallets` and `settings` tables, sealed with the vault key; decrypted in memory only for signing or an owner-confirmed reveal | Every wallet drained |
+| Funds on deposit wallets (and in vault contracts) | On-chain | Bad trades, theft through a transfer |
+| Master password / vault key | Owner's head; optionally `ACCRUE_MASTER_PASSWORD_FILE`; derived key in process memory while unlocked | Key decryption |
+| Owner sessions | httpOnly cookie, server-side session table | Full owner powers until expiry |
+| API keys | SHA-256 hash in `api_keys`; plaintext in the MCP client's config | Powers of the key's scope |
+| Telegram bot token | Sealed in the vault | Read the bot's messages (balances, deposit addresses) and impersonate the bot to the owner; commands are only accepted from the bound Telegram account |
+| Configuration (strategies, limits, address book, mode) | SQLite | Spending policy changed |
+
+## Actors
+
+1. **Network attacker**: can reach the panel's port or sit between the server and its RPCs.
+2. **Malicious token or issuer**: a token contract with transfer taxes, blacklists, upgradeable logic, freeze or
+   mint authority; an issuer that halts a tokenized stock.
+3. **MEV searcher**: sandwiches or front-runs swaps in the public mempool.
+4. **Compromised RPC or aggregator**: lies about state, quotes or deposits; Jupiter returns a hostile transaction.
+5. **Malicious or prompt-injected AI agent**: holds an API key through MCP, reads untrusted text (token names, event
+   messages, web pages) and may follow instructions hidden in it.
+6. **Stolen session**: someone obtains the owner's session cookie or a signed-in browser.
+7. **Physical or root access to the box**: reads the disk or the process memory.
+
+## Surfaces and mitigations
+
+### Key storage
+
+- **Vault** (`vault/vault.ts`): master key derived with scrypt (N = 2^17, r = 8, p = 1, random salt); every wallet
+  secret sealed with AES-256-GCM; the wallet's identity is bound as additional authenticated data
+  (`walletAad`), so a ciphertext cannot be moved onto another wallet row; the recovery phrase is sealed with AAD
+  `"seed"`. A copied database is useless without the password.
+- Keys are decrypted inside `vault.withSecret` for the duration of one signature. The API never returns a key except
+  through owner-only, password-confirmed, rate-limited reveal routes (`api/routes-keys.ts`), which are audited.
+- External services receive public data only (token addresses, the wallet's public key for Jupiter).
+- **Restoring a backup** (`vault/vault.ts`, `vault/address.ts`) treats the file as untrusted. The header's scrypt cost
+  must be at least this app's own (N >= 2^17, r >= 8, p >= 1) and at most N = 2^17, r = 8, p = 4: an empty vault
+  adopts the backup's header, so a cheap one would silently weaken the password, and an expensive one is a
+  denial-of-service. Every restored key must derive the address it is filed under (EVM, Solana and simulator
+  chains); one mismatch refuses the whole backup and nothing is written.
+
+### Authentication and authorization (`api/http.ts`, `api/auth.ts`)
+
+- Binds to `127.0.0.1` by default; Docker publishes on loopback only. `ACCRUE_AUTH=none` is refused unless the host
+  is loopback.
+- Owner sign-in by wallet signature (EVM message / Solana ed25519); the first owner needs the one-time setup code
+  printed in the server log. Sessions are httpOnly, `SameSite=Strict` cookies; non-GET cookie requests must pass an
+  origin check; auth endpoints are rate-limited (20/min, sensitive key routes 5/min).
+- **Request target and Host** (`onRequest` hook). Authorization is decided on the path the router actually matched
+  (the route pattern, else the percent-decoded path), never on the raw URL, so `/%61pi/vault` cannot slip past the
+  owner-only and public-route lists. Absolute-form targets (`GET http://x/api/...`) are refused with 400. The `Host`
+  header must be a loopback name or listed in `ACCRUE_ALLOWED_HOSTS` (421 otherwise), which stops DNS-rebinding
+  pages from reaching the panel through a browser that the owner is signed in on.
+- **Response headers** (`onSend` hook), on every answer including errors and the web app: `X-Frame-Options: DENY`
+  and `Content-Security-Policy: frame-ancestors 'none'` (no clickjacking of the panel), `X-Content-Type-Options:
+  nosniff`, `Referrer-Policy: no-referrer`. There is deliberately no `script-src`: the web build's `index.html`
+  carries a small inline boot script. The token-icon route keeps its own, stricter `default-src 'none'; sandbox`
+  policy because SVGs are served from the panel's origin.
+- **Sign-in message**: the SIWE domain is the (allowlisted) `Host` header, and the `URI` uses `https` when
+  `ACCRUE_COOKIE_SECURE=true` and `http` otherwise, so the signed text states the scheme the panel is served on.
+- **Owner-only routes**, refused to every API key regardless of scope: the vault, key and phrase reveal, the trading
+  mode, withdrawals, address-book writes, API-key management, integration writes, deleting wallets, and linking
+  sign-in wallets (`OWNER_ONLY` in `api/http.ts`).
+- **API key scopes**: `read` (reads, quotes, previews, analysis), `control` (plus strategy on/off and the kill
+  switch), `admin` (plus configuration: baskets, strategies, settings, token import, wallet derivation, simulated
+  deposits, spending a pot now). Keys are stored hashed.
+
+### Moving funds out
+
+- **Address-book allowlist** (`engine/address-book.ts`): strategy forwards may only target addresses in the owner's
+  address book; manual withdrawals may target the address book or another enabled wallet of this server on the same
+  chain. Checked when a strategy is saved (`routes-strategies.ts`), when a withdrawal is requested
+  (`routes-trading.ts`) and again in the executor right before the transfer is built (`prepareTransfer`).
+- Forwards send exactly the amount the confirmed buy received, never the wallet balance.
+- EVM approvals are for the exact `amountIn`, not unlimited.
+
+### Live gates and the kill switch
+
+- Real transactions need `ACCRUE_ALLOW_LIVE=true` on the server **and** the owner switching it on in the panel (owner-only, one explicit action)
+  phrase (owner session only). The executor re-checks both right before signing (`assertLiveAllowed`) and again
+  before the first broadcast of a transaction signed earlier (`firstSendBlocked`).
+- Simulated deposits and the simulator chain are always paper.
+- Kill switch: panel, `pnpm cli kill`, MCP `emergency_stop` (control scope), Telegram. It stops new buys and gas
+  top-ups and pauses batching; in-flight transactions are tracked to completion.
+
+### Limits (`engine/limits.ts`, `engine/executor.ts`, `engine/scheduler.ts`)
+
+- Per strategy: share of each deposit, max trade, daily cap (USD), minimum batch, max fee share of a trade
+  (`maxFeePct`), slippage, max price impact, minimum liquidity, stock premium and halt rules.
+- Global: max trade, daily cap, gas reserve per chain (never spent), max deposit age.
+- When a USD limit is set and no price is available, the trade waits instead of running unchecked.
+
+### Execution quality
+
+- Quotes come from on-chain quoters (EVM: Uniswap/PancakeSwap QuoterV2 and V2 routers, addresses pinned in
+  `chains/evm/dexes.ts`) or Jupiter. Third-party market data is used for display and USD limits only, never for
+  amounts or `minOut`.
+- `minOut` is derived from the quote and the strategy's slippage and enforced on-chain by the swap; stale quotes are
+  refused (EVM 60 s, Solana 30 s); EVM swaps carry a 5-minute deadline.
+- A quote whose price impact exceeds the strategy's limit is skipped; a fee spike returns the money to the pot.
+- Every transaction is simulated immediately before signing; a revert stops it.
+
+### Token risk: the owner decides
+
+By the owner's decision, token risk is **not** a gate. The engine shows the analysis (`analyzeToken`: proxies, owner
+functions, freeze/mint authority, missing route back) and the user evaluates the contract themselves with links to
+external checkers and an "Ask ChatGPT" prompt. Only execution-quality guards (price impact, slippage via `minOut`,
+liquidity minimum, simulation) stop a trade. A token that can be bought but not sold, or that taxes or freezes
+transfers, will be bought if the user chose it.
+
+Implementation status: `prepareBuy` in `engine/executor.ts` still defers buys of tokens whose stored analysis is
+`high`, and `docs/ARCHITECTURE.md` still describes that step; both are due to change to match this policy. The
+checker links and the "Ask ChatGPT" prompt are not in the panel yet.
+
+### Deposits
+
+- Deposits are only scanned up to the safe height (confirmations / commitment).
+- Deposit, pot credit and cursor are committed in one transaction; `UNIQUE (deposit, strategy)` credits and
+  deterministic deposit ids make re-scans and restarts harmless.
+- Transactions sent by the wallet itself (or by the vault operator) are never deposits, which prevents buy loops.
+- Tokens a strategy buys never count as its deposits; small native transfers count as gas, not investment.
+- Deposits older than the max deposit age when first seen are ignored.
+
+### Recovery
+
+- Every state change is persisted before the side effect that follows. The signed raw transaction is stored before
+  broadcast: after a crash it is re-broadcast or proven expired, never signed twice. `expired` is reported only when
+  provable (EVM nonce consumed, Solana blockhash past its last valid height).
+- Without `ACCRUE_MASTER_PASSWORD_FILE` the engine waits for the owner to unlock after a reboot.
+- Lost owner wallet: `pnpm cli reset-owner` (needs shell access to the box).
+
+### MCP server and AI agents (`apps/mcp`)
+
+- The MCP server is an HTTP client with an API key; it has no keys, database or chain access.
+- No tool can switch to live, place a manual trade, withdraw, edit the address book, touch keys or the vault, or
+  manage API keys; the server refuses these for every key.
+- Strategies created through MCP are always disabled; `update_strategy` cannot enable them; enabling needs
+  `set_strategy_enabled` (control scope), and the bundled guide and prompts require explicit human approval first.
+- Third-party text in tool output (token names, risk messages, event text) is stripped of control characters and
+  length-limited, and the server instructions tell the model to treat it as data.
+
+### Third-party data and logos (`tokens/`)
+
+- **Logo fetching** (`tokens/icons.ts`): logo URLs come from third-party token lists, so the server fetches and caches
+  them and the browser never contacts those hosts. https only, no credentials in the URL, at most 2 redirects, 512 KB,
+  image content types. The target must be public: an IP-literal host is range-checked after stripping the brackets of
+  an IPv6 literal, IPv6 forms that merely wrap an IPv4 address (IPv4-mapped in either spelling, NAT64, 6to4) are judged
+  by the IPv4 inside, and every DNS answer is checked inside the socket's own lookup, which also defeats DNS
+  rebinding. Icons are served with `nosniff` and a `sandbox` CSP.
+- **Market and token-list APIs** (`tokens/providers/http.ts`): every request has a timeout, and a response body is
+  capped while it streams (8 MiB by default; 32 MiB for whole token lists; CoinGecko sets its own caps) before it is
+  parsed and schema-validated. Third-party text is stripped of control and bidi characters.
+
+### Telegram bot (`notify/telegram.ts`)
+
+- The token is sealed in the vault. The bot binds to the Telegram user id of the first `/start` from the configured
+  owner username and ignores everyone else.
+- From the bound account it can read status (`/status`, `/strategies`, `/addresses`: deposit addresses with their
+  balances), operate the kill switch (`/stop`, `/resume`), and turn individual strategies on or off from the
+  `/strategies` buttons. Every change goes through a confirmation button that expires after 10 minutes. It cannot
+  change limits or settings, edit the address book, withdraw, switch to live, or touch keys and the vault.
+
+### Host
+
+- Docker: read-only root filesystem, `no-new-privileges`, all capabilities dropped, data in a named volume.
+
+## Threats by actor
+
+| Actor | What they could try | What stops it | Residual risk |
+|---|---|---|---|
+| Network attacker | Reach the panel | Loopback bind, wallet sign-in, rate limits, origin check, SameSite | Panel exposed by the operator against the docs; plain HTTP to a remote MCP URL (the MCP server warns) |
+| Hostile web page | DNS-rebind to the panel, frame it, reach an owner-only route through an encoded path | Host allowlist, `frame-ancestors 'none'` / `X-Frame-Options`, authorization on the router's canonical path, SameSite and origin check | Every name in `ACCRUE_ALLOWED_HOSTS` is trusted; the check does not replace the loopback bind |
+| Hostile token list or logo URL | Make the server fetch an internal address (SSRF), or an oversized body | Public-address check on IP literals and on every DNS answer, https only, size and redirect caps, image types only | Requests to public hosts still leave from the owner's IP |
+| Hostile backup file | Plant a key under another address, adopt a cheap KDF | Address-from-key check, KDF floor and ceiling, whole-backup refusal | A backup that contains a non-custodial vault wallet is refused too: its sealed key is the operator key, which does not derive the vault contract's address (see gap 14) |
+| Telegram account takeover | Resume trading, enable strategies, read balances and deposit addresses | Binding to the user id, expiring confirmations, live gates, limits, address-book allowlist | Can turn on any strategy the owner already configured; protect the Telegram account (2FA) |
+| Network attacker | Tamper with RPC traffic | HTTPS endpoints | Plain-HTTP RPC URLs are accepted |
+| Malicious token | Honeypot, tax, freeze, upgrade | Simulation catches buy-side reverts; `minOut` catches buy-side taxes beyond slippage; analysis is shown | Sell-side traps are by design the user's call (see above) |
+| Issuer (tokenized stocks) | Halt, freeze, premium off-hours | Halt flag and premium rule defer the buy | Freeze after purchase |
+| MEV | Sandwich the swap | `minOut` from slippage, price-impact limit, short deadlines | Loss up to the configured slippage on every Ethereum swap through the public mempool |
+| Compromised RPC | Fake deposits, fake quotes, fake balances | Deposit dedupe; balance clamp; simulation; pinned routers; `minOut` enforced on-chain | A lying RPC can invent a deposit (the pot then spends real balance) and return a low quote that sets a low `minOut`; one RPC is trusted at a time (fallbacks are for availability, not cross-checking) |
+| Compromised Jupiter | Hostile swap transaction | Quote/payload match check; transaction must need only the wallet's signature; simulation before signing | Extra instructions in the returned transaction (e.g. a transfer of another token) would pass if the simulation succeeds |
+| Prompt-injected agent (`read`) | Exfiltrate data | Owner-only routes; no secrets via API | Balances, addresses and history are readable |
+| Prompt-injected agent (`control`) | Start spending | Live gates; limits; destinations | Can enable a disabled strategy without human approval (approval is a prompt convention, not enforced) |
+| Prompt-injected agent (`admin`) | Raise caps, loosen slippage/impact, pick junk tokens, spend the pot now | Funds stay on the owner's wallets or go to the address book; live gates | Value loss through bad trades within whatever caps the agent itself set; it can change global caps |
+| Stolen session | Act as owner | Session expiry, password confirmation for key reveal, vault export and password change | Can add an address to the address book and withdraw to it, and switch to live if `ACCRUE_ALLOW_LIVE=true` |
+| Physical / root access | Read disk, memory | Vault encryption at rest | Unlocked key in memory; the password file if auto-unlock is used; `reset-owner` via CLI |
+
+## Known gaps and recommendations
+
+1. **Address-book writes need no re-authentication.** A stolen session can add a destination and withdraw to it.
+   Recommendation: require the master password or a fresh wallet signature to add an entry, and a delay (e.g. 24 h)
+   before a new entry can receive funds, with a Telegram notification.
+2. **Admin API keys can loosen the rails.** `update_settings` and `update_strategy` can raise caps, slippage and
+   price-impact limits. Recommendation: make loosening global caps owner-only, or give each API key its own hard
+   ceilings that configuration cannot exceed.
+3. **Strategy enabling is not approval-gated.** A `control` key can enable any strategy. Recommendation: an optional
+   owner confirmation (panel or Telegram button) before a strategy created or changed by an API key starts spending.
+4. ~~Jupiter transactions are not inspected.~~ **Fixed:** `chains/solana/swap-guard.ts` decodes every returned swap
+   and accepts only the instruction shapes a Jupiter swap uses (compute budget within the requested priority cap,
+   token accounts created for the wallet, SOL wrapped only into the wallet's own wSOL account, unwraps back to the
+   wallet, the Jupiter program); transfers, approvals, authority changes and unknown programs are refused. The
+   executor also refuses to sign when the simulated output is below `minOut`. Remaining: inner (CPI) behaviour of the
+   Jupiter program itself is trusted.
+5. **Watch-only wallets are not "own" wallets** (fixed): manual transfers may go to the address book or to a wallet
+   whose key the vault holds; a watch-only address (added without the master password) does not qualify.
+5. **Single-RPC trust.** Recommendation: optional quorum reads (two RPCs agree on head, deposits and quotes) for
+   deposit detection and before signing; document using a private RPC.
+6. **Public-mempool MEV on Ethereum.** Recommendation: support a private transaction endpoint (Flashbots Protect,
+   MEV Blocker) as the broadcast RPC and document it; keep slippage tight for liquid pairs.
+7. **Spam deposits under an "any asset" trigger.** A worthless token sent to the wallet is credited to the pot and
+   can waste gas on swap attempts. Mitigations today: USD limits require a price, `minBatchUsd`, fee guard.
+   Recommendation: require a known USD price for "any asset" credits.
+8. **Token-risk policy drift.** The code still defers `high` risk tokens (see above); align code, docs and UI.
+9. **Auto-unlock password file.** It defeats encryption at rest for anyone who can read the volume. Recommendation:
+   prefer manual unlock; when used, keep it on a separate, permission-restricted secret mount.
+10. **Telegram binding by username.** Until the owner presses Start, whoever controls that username binds the bot.
+    Recommendation: bind with a one-time code shown in the panel.
+11. **Smart contracts** in `contracts/` are unaudited; the vault mode must not be used on mainnet before an audit.
+12. **No reorg rollback for deposits (TODO).** The EVM scan trusts the heights it reads once they are `confirmations`
+    deep (default 12 on Ethereum, 15 on BNB Chain) and stores only a block number as the cursor, no block hashes. A
+    reorg deeper than that would leave a credited deposit that no longer exists on the canonical chain, and the pot would
+    spend real balance against it. Recommendation: store `(height, hash)` checkpoints with the cursor, compare the hash
+    of the cursor block on every scan, and on a mismatch walk back to the common ancestor, rewind the cursor and mark
+    deposits above it as `reorged` (not credited, or reversed while still unspent).
+13. **Internal transfers are reported, not credited.** A deposit sent by a contract call (a payout, some exchange
+    withdrawals) is not in any block's transaction list. For a plain account whose nonce did not move, the scan compares
+    the balance at the end of each range with the start and raises a `monitor.unexplained` warning (log and Telegram)
+    for the part that no visible transfer explains; the owner invests it with "Use wallet balance". Not covered:
+    ranges in which the wallet sent a transaction (its fee and value are not known without receipts), contract
+    wallets, and ranges whose end state the node has already pruned. Recommendation: trace-based detection
+    (`trace_block` / `debug_traceBlockByNumber`) or an indexer API for chains where it is affordable.
+14. **Backups cannot carry non-custodial vault wallets.** Restore now requires each key to derive the address it is
+    filed under; a vault wallet's sealed key is its operator key, and the backup format does not say which wallets
+    are vaults, so a backup containing one is refused. Recommendation: record the key source in the backup and skip
+    the check for `contract` wallets (their vault metadata is not in the backup either, so they cannot work after a
+    restore today).
+15. ~~Authorization decided on the raw URL.~~ **Fixed:** the owner-only and public-route checks use the path the router
+    matched (so encoded or alternative spellings of `/api/...` cannot bypass them), absolute-form request targets are
+    refused, and the `Host` header must be loopback or in `ACCRUE_ALLOWED_HOSTS` (DNS rebinding).
+16. ~~Logo fetcher bypass through IPv6.~~ **Fixed:** bracketed IPv6 literals were never range-checked and IPv4-mapped
+    (`::ffff:7f00:1`) and NAT64 forms were not unwrapped, so `https://[::1]/...` reached loopback without passing the
+    DNS guard. All provider responses are now size-capped while streaming.
+17. ~~No framing or sniffing protection.~~ **Fixed:** `X-Frame-Options`, `frame-ancestors 'none'`, `nosniff` and
+    `Referrer-Policy: no-referrer` on every response. Remaining: no `script-src` (the inline boot script in
+    `index.html` would need a nonce or hash first).
+18. ~~Restore trusted the backup.~~ **Fixed:** weak scrypt parameters and keys that do not match their address are
+    refused (see gap 14 for the one legitimate exception it also blocks). The sign-in message's URI scheme follows
+    `ACCRUE_COOKIE_SECURE`.
+
+Report vulnerabilities privately as described in [SECURITY.md](../SECURITY.md).

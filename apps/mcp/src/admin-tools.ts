@@ -1,0 +1,386 @@
+import { z } from "zod";
+import {
+  BaseUnits,
+  Basket,
+  BasketInput,
+  ChainKey,
+  Deposit,
+  Overview,
+  Settings,
+  SettingsPatch,
+  Strategy,
+  StrategyInput,
+  Token,
+  Wallet,
+  WalletRole,
+  normalizeAsset,
+} from "@accrue/shared";
+import { basketLine, strategyLine, untrusted, untrustedJson, tokenDetailText, units, usd, walletLine } from "./format.ts";
+import type { AccrueClient } from "./client.ts";
+import {
+  ADDS,
+  CHANGES,
+  SAFE_WRITE,
+  ToolError,
+  addressField,
+  amountFields,
+  assetField,
+  defineTool,
+  findWallet,
+  idField,
+  issuesText,
+  toBaseUnits,
+  tokenPath,
+  type Shape,
+  type Tool,
+} from "./toolkit.ts";
+
+// ---------- field definitions ----------
+
+const S = StrategyInput.shape;
+
+/** Descriptions the model sees for every strategy field. */
+const STRATEGY_DOCS: Record<string, string> = {
+  name: "Strategy name, up to 80 characters.",
+  walletId: "Deposit wallet the strategy runs on (list_wallets). Its chain decides which baskets can be used.",
+  triggerAssets: 'Deposit assets that feed the pot: ["*"] for any (default), "native", or token addresses.',
+  percentBps: "Share of each deposit put into the pot, in basis points (2500 = 25%, 10000 = 100%).",
+  allocation:
+    'What to buy: {"mode":"basket","basketId":"..."} or a rotation {"mode":"rotation","period":"day"|"week"|"month","basketIds":[2-12 ids],"anchor":"ISO date, slot 0 starts here"}. Baskets must be on the wallet\'s chain.',
+  rebalance:
+    '"drift" (default): buy-only rebalancing, money goes to the assets furthest below target weight, never sells; with maxAssetsPerBuy 1 a small deposit is one swap. "weights": every batch is split by basket weights.',
+  maxAssetsPerBuy: "At most this many different tokens per batch (1-20, default 1). Fewer swaps means lower fees.",
+  schedule:
+    'When the pot is spent: {"mode":"per_deposit"} (default) | {"mode":"interval","every":"hour"|"day"|"week","atUtc":"HH:MM","weekday":0-6} | {"mode":"threshold","minBatchUsd":N}.',
+  minBatchUsd: "Do not spend the pot until it holds at least this many USD (null = no minimum). Applies to every schedule.",
+  maxFeePct: "Keep accumulating while the expected network fee exceeds this percent of the batch (0.1-50, default 2).",
+  feeLevel: 'Network fee level: "economy" (default, cheapest), "standard" or "fast".',
+  minDepositUsd: "Ignore deposits below this many USD (dust and spam). Null = none.",
+  minTradeUsd: "Smallest single swap in USD. Null = none.",
+  maxTradeUsd: "Largest single swap in USD. Null = none.",
+  dailyCapUsd: "Most this strategy may spend per UTC day in USD. Null = none.",
+  slippageBps: "Slippage tolerance in basis points (default 100 = 1%).",
+  maxPriceImpactBps: "Skip a swap whose price impact exceeds this many basis points (default 300 = 3%).",
+  minLiquidityUsd: "Skip tokens whose pool liquidity is below this many USD. Null = none.",
+  stockRules:
+    '{"tradingHours":"market_hours"|"any","maxPremiumPct":number|null}: stock legs wait for the US session by default and every stock buy must be within maxPremiumPct (default 2) of the underlying share price. Crypto legs are unaffected.',
+  dex: '"auto" (default, best quote across the chain\'s DEXes) or one DEX id.',
+  destination: '{"mode":"hold"} keeps bought tokens in the wallet (default). {"mode":"forward","address":"..."} sends them on; the address must be in the owner\'s address book (list_address_book).',
+};
+
+/** Create: every field of StrategyInput except `enabled` (strategies are always created disabled). */
+function strategyCreateShape(): Shape {
+  const shape: Shape = {};
+  for (const [key, field] of Object.entries(StrategyInput.omit({ enabled: true }).shape)) {
+    shape[key] = field.describe(STRATEGY_DOCS[key] ?? key);
+  }
+  return shape;
+}
+
+/** Update: the same fields, all optional and without defaults, so that omitted fields keep their current value. */
+function strategyUpdateShape(): Shape {
+  const shape: Shape = { strategyId: idField("Strategy") };
+  for (const [key, field] of Object.entries(StrategyInput.omit({ enabled: true }).shape)) {
+    let inner = field as z.ZodType;
+    while (inner instanceof z.ZodDefault) inner = inner.removeDefault() as z.ZodType;
+    shape[key] = inner.optional().describe(STRATEGY_DOCS[key] ?? key);
+  }
+  return shape;
+}
+
+const BASKET_DOCS = {
+  name: "Basket name, up to 60 characters.",
+  chain: "Chain the basket buys on. Every token must be on this chain.",
+  description: "Short description (up to 300 characters).",
+  sector: 'Sector or theme label for grouping, e.g. "AI", "Blue chips", "US tech stocks".',
+  items: "1-20 tokens: [{token: address, weightBps}]. Weights are basis points and must add up to exactly 10000 (100%); each token once. Tokens are added to the catalog and risk-checked when the basket is saved.",
+};
+
+function definedOnly(values: Record<string, unknown>): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(values).filter(([, v]) => v !== undefined));
+}
+
+async function currentStrategy(api: AccrueClient, id: string) {
+  return api.get(`/api/strategies/${encodeURIComponent(id)}`, Strategy);
+}
+
+async function currentBasket(api: AccrueClient, id: string) {
+  const baskets = await api.get("/api/baskets", z.array(Basket));
+  const basket = baskets.find((b) => b.id === id);
+  if (!basket) throw new ToolError(`No basket with id ${id}. Use list_baskets to see ids.`);
+  return basket;
+}
+
+/** Creates, changes and deletes configuration. The server enforces the admin scope and its own limits. */
+export function adminTools(): Tool[] {
+  return [
+    // ---------- baskets ----------
+    defineTool({
+      name: "create_basket",
+      title: "Create a basket",
+      description:
+        "Create a basket: a named set of tokens on one chain with target weights. Needs an API key with the admin scope. Before building one, check each token with search_tokens or get_token (liquidity, risk level, asset class, halted flag).",
+      inputSchema: {
+        name: BasketInput.shape.name.describe(BASKET_DOCS.name),
+        chain: ChainKey.describe(BASKET_DOCS.chain),
+        description: BasketInput.shape.description.describe(BASKET_DOCS.description),
+        sector: BasketInput.shape.sector.describe(BASKET_DOCS.sector),
+        items: BasketInput.shape.items.describe(BASKET_DOCS.items),
+      },
+      annotations: ADDS,
+      async run(args, { api, resolveAssets }) {
+        const input = BasketInput.safeParse(args);
+        if (!input.success) throw new ToolError(`Invalid basket: ${issuesText(input.error)}`);
+        const result = await api.post("/api/baskets", input.data, z.unknown(), { timeoutMs: 90_000 });
+        const basket = Basket.safeParse(result);
+        const lookup = await resolveAssets(input.data.items.map((i) => ({ chain: input.data.chain, asset: i.token })));
+        return {
+          text: basket.success ? `Basket created.\n${basketLine(basket.data, lookup)}` : `Basket created.\n${untrustedJson(result)}`,
+          data: { basket: basket.success ? basket.data : result },
+        };
+      },
+    }),
+
+    defineTool({
+      name: "update_basket",
+      title: "Update a basket",
+      description:
+        "Change a basket. Pass only the fields to change; the rest keep their value. `items` replaces the whole list (weights must add up to 10000). The chain cannot change while strategies use the basket. Needs the admin scope.",
+      inputSchema: {
+        basketId: idField("Basket"),
+        name: BasketInput.shape.name.optional().describe(BASKET_DOCS.name),
+        chain: ChainKey.optional().describe(BASKET_DOCS.chain),
+        description: z.string().max(300).optional().describe(BASKET_DOCS.description),
+        sector: z.string().max(40).optional().describe(BASKET_DOCS.sector),
+        items: BasketInput.shape.items.optional().describe(BASKET_DOCS.items),
+      },
+      annotations: CHANGES,
+      async run({ basketId, ...changes }, { api, resolveAssets }) {
+        const current = await currentBasket(api, basketId);
+        const merged = BasketInput.safeParse({ ...BasketInput.parse(current), ...definedOnly(changes) });
+        if (!merged.success) throw new ToolError(`Invalid basket: ${issuesText(merged.error)}`);
+        const result = await api.put(`/api/baskets/${encodeURIComponent(basketId)}`, merged.data, z.unknown(), { timeoutMs: 90_000 });
+        const basket = Basket.safeParse(result);
+        const lookup = await resolveAssets(merged.data.items.map((i) => ({ chain: merged.data.chain, asset: i.token })));
+        return {
+          text: basket.success ? `Basket updated.\n${basketLine(basket.data, lookup)}` : "Basket updated.",
+          data: { basket: basket.success ? basket.data : result },
+        };
+      },
+    }),
+
+    defineTool({
+      name: "delete_basket",
+      title: "Delete a basket",
+      description: "Delete a basket. Refused while a strategy uses it. Needs the admin scope.",
+      inputSchema: { basketId: idField("Basket") },
+      annotations: CHANGES,
+      async run({ basketId }, { api }) {
+        const basket = await currentBasket(api, basketId);
+        await api.delete(`/api/baskets/${encodeURIComponent(basketId)}`, z.unknown());
+        return { text: `Basket ${untrusted(basket.name, 60)} [id ${basketId}] deleted.`, data: { basketId, deleted: true } };
+      },
+    }),
+
+    // ---------- strategies ----------
+    defineTool({
+      name: "create_strategy",
+      title: "Create a strategy (always disabled)",
+      description:
+        "Create an auto-buy strategy: which deposits feed its pot, which basket (or rotation) it buys, when it spends, how it rebalances, fee guard, stock rules, limits and destination. The strategy is ALWAYS created disabled; there is no way to enable it here. Show the plan (preview_batch or quote_swap, get_wallet_gas) to the human and enable it with set_strategy_enabled only after explicit approval. Needs the admin scope.",
+      inputSchema: strategyCreateShape(),
+      annotations: ADDS,
+      async run(args, { api }) {
+        const input = StrategyInput.safeParse({ ...args, enabled: false });
+        if (!input.success) throw new ToolError(`Invalid strategy: ${issuesText(input.error)}`);
+        const result = await api.post("/api/strategies", input.data, z.unknown());
+        const strategy = Strategy.safeParse(result);
+        return {
+          text: strategy.success
+            ? `Strategy created DISABLED [id ${strategy.data.id}]. It does nothing until it is enabled.\n${strategyLine(strategy.data, [])}`
+            : "Strategy created disabled.",
+          data: { strategy: strategy.success ? strategy.data : result },
+        };
+      },
+    }),
+
+    defineTool({
+      name: "update_strategy",
+      title: "Update a strategy",
+      description:
+        "Change a strategy's configuration. Pass only the fields to change; omitted fields keep their value, nested objects (allocation, schedule, stockRules, destination) are replaced whole. This never changes whether the strategy is enabled (use set_strategy_enabled). Changing an enabled strategy takes effect on its next batch: get the human's approval first. Needs the admin scope.",
+      inputSchema: strategyUpdateShape(),
+      annotations: CHANGES,
+      async run(args, { api }) {
+        const { strategyId, ...changes } = args as { strategyId: string } & Record<string, unknown>;
+        const current = await currentStrategy(api, strategyId);
+        const merged = StrategyInput.safeParse({ ...StrategyInput.parse(current), ...definedOnly(changes) });
+        if (!merged.success) throw new ToolError(`Invalid strategy: ${issuesText(merged.error)}`);
+        const result = await api.put(`/api/strategies/${encodeURIComponent(strategyId)}`, merged.data, z.unknown());
+        const strategy = Strategy.safeParse(result);
+        return {
+          text: strategy.success ? `Strategy updated (${strategy.data.enabled ? "ENABLED" : "disabled"}).\n${strategyLine(strategy.data, [])}` : "Strategy updated.",
+          data: { strategy: strategy.success ? strategy.data : result },
+        };
+      },
+    }),
+
+    defineTool({
+      name: "delete_strategy",
+      title: "Delete a strategy",
+      description: "Delete a strategy. Refused here while it is enabled: disable it first (set_strategy_enabled) and check its pot with get_strategy. Needs the admin scope.",
+      inputSchema: { strategyId: idField("Strategy") },
+      annotations: CHANGES,
+      async run({ strategyId }, { api }) {
+        const strategy = await currentStrategy(api, strategyId);
+        if (strategy.enabled) throw new ToolError(`Strategy ${untrusted(strategy.name, 60)} is enabled. Disable it with set_strategy_enabled first.`);
+        await api.delete(`/api/strategies/${encodeURIComponent(strategyId)}`, z.unknown());
+        const pot = strategy.state.potUsd ? ` Its pot held ${usd(strategy.state.potUsd)}.` : "";
+        return { text: `Strategy ${untrusted(strategy.name, 60)} [id ${strategyId}] deleted.${pot}`, data: { strategyId, deleted: true } };
+      },
+    }),
+
+    defineTool({
+      name: "run_strategy_now",
+      title: "Spend a strategy's pot now",
+      description:
+        "Spend the strategy's pot immediately, ignoring its schedule, minimum batch and fee guard. In live mode this trades real funds. Refused while the kill switch is on or the pot is empty. Run preview_batch first, show the result to the human and call this only after explicit approval. Needs the admin scope.",
+      inputSchema: {
+        strategyId: idField("Strategy"),
+        confirm: z.literal(true).describe("Must be true: confirms the human approved spending the pot now."),
+      },
+      annotations: CHANGES,
+      async run({ strategyId }, { api }) {
+        const strategy = await currentStrategy(api, strategyId);
+        const result = await api.post(`/api/strategies/${encodeURIComponent(strategyId)}/run-now`, {}, z.object({ executions: z.number() }), { timeoutMs: 90_000 });
+        let mode = "";
+        try {
+          mode = ` Engine mode: ${(await api.get("/api/overview", Overview)).tradingMode.toUpperCase()}.`;
+        } catch {
+          // The batch is already queued; the mode note is only a courtesy.
+        }
+        return {
+          text: `Strategy ${untrusted(strategy.name, 60)}: ${result.executions} execution(s) queued.${mode} Follow them with list_executions.`,
+          data: { strategyId, executions: result.executions },
+        };
+      },
+    }),
+
+    // ---------- tokens ----------
+    defineTool({
+      name: "import_token",
+      title: "Import a token into the catalog",
+      description:
+        "Add a token by address to the catalog (reads its metadata on-chain, fetches market data, runs the risk checks) and return it. Use it for tokens search_tokens does not find. Only the public address leaves the engine. Needs the admin scope.",
+      inputSchema: { chain: ChainKey.describe("Chain key, e.g. ethereum, bsc, solana."), address: addressField },
+      annotations: SAFE_WRITE,
+      async run({ chain, address }, { api }) {
+        const result = await api.post("/api/tokens/import", { chain, address }, z.unknown(), { timeoutMs: 90_000 });
+        const token = Token.safeParse(result);
+        return {
+          text: token.success ? `Imported.\n${tokenDetailText(token.data)}` : "Imported.",
+          data: { token: token.success ? token.data : result },
+        };
+      },
+    }),
+
+    defineTool({
+      name: "set_token_favorite",
+      title: "Mark a token as favorite",
+      description: "Set or clear the favorite flag of a catalog token (a bookmark in the admin panel; it has no trading effect). Needs the admin scope.",
+      inputSchema: { chain: ChainKey.describe("Chain key, e.g. ethereum, bsc, solana."), address: addressField, favorite: z.boolean().describe("true to mark, false to clear.") },
+      annotations: SAFE_WRITE,
+      async run({ chain, address, favorite }, { api }) {
+        const result = await api.patch(tokenPath(chain, address), { favorite }, z.unknown());
+        const token = Token.safeParse(result);
+        const label = token.success ? untrusted(token.data.symbol, 24) : address;
+        return { text: `${label} ${favorite ? "marked as favorite" : "is no longer a favorite"}.`, data: { token: token.success ? token.data : result } };
+      },
+    }),
+
+    // ---------- settings ----------
+    defineTool({
+      name: "update_settings",
+      title: "Update engine settings",
+      description:
+        "Change global limits and engine options: global per-trade and daily USD caps, gas reserve per chain, gas top-up, confirmations, deposit age guard and market-data sources. Pass only what changes; nested objects are merged with the current values. Cannot change trading mode or the kill switch. Needs the admin scope.",
+      inputSchema: {
+        globalMaxTradeUsd: z.number().nonnegative().nullable().optional().describe("Cap for any single trade in USD across all strategies; null removes the cap."),
+        globalDailyCapUsd: z.number().nonnegative().nullable().optional().describe("Cap for all trades per UTC day in USD; null removes the cap."),
+        gasReserve: z.record(z.string(), BaseUnits).optional().describe('Native coin kept untouched for fees, per chain, in base units, e.g. {"ethereum":"5000000000000000"}. Merged with the current map.'),
+        confirmations: z.record(z.string(), z.number().int().min(0).max(200)).optional().describe("Confirmations to wait per chain. Merged with the current map."),
+        maxDepositAgeSec: SettingsPatch.shape.maxDepositAgeSec.describe("Deposits older than this many seconds when first seen are recorded but not traded (min 60)."),
+        marketData: z
+          .object({ dexscreener: z.boolean().optional(), tokenLists: z.boolean().optional(), jupiterTokens: z.boolean().optional() })
+          .optional()
+          .describe("Which public market-data sources are used (only token addresses are sent)."),
+        gasTopUp: z
+          .object({ enabled: z.boolean().optional(), refillMultiple: z.number().min(1).max(10).optional() })
+          .optional()
+          .describe("Swap part of a token batch to the native coin when the wallet runs low on gas."),
+      },
+      annotations: CHANGES,
+      async run(args, { api }) {
+        const changes = definedOnly(args);
+        if (Object.keys(changes).length === 0) throw new ToolError("Nothing to change: pass at least one setting.");
+        const current = await api.get("/api/settings", Settings);
+        const patch: Record<string, unknown> = { ...changes };
+        if (args.gasReserve) patch.gasReserve = { ...current.gasReserve, ...args.gasReserve };
+        if (args.confirmations) patch.confirmations = { ...current.confirmations, ...args.confirmations };
+        if (args.marketData) patch.marketData = { ...current.marketData, ...definedOnly(args.marketData) };
+        if (args.gasTopUp) patch.gasTopUp = { ...current.gasTopUp, ...definedOnly(args.gasTopUp) };
+        const parsed = SettingsPatch.safeParse(patch);
+        if (!parsed.success) throw new ToolError(`Invalid settings: ${issuesText(parsed.error)}`);
+        const result = await api.patch("/api/settings", parsed.data, z.unknown());
+        const settings = Settings.safeParse(result);
+        return { text: `Settings updated: ${Object.keys(changes).join(", ")}.`, data: { settings: settings.success ? settings.data : result } };
+      },
+    }),
+
+    // ---------- wallets and test deposits ----------
+    defineTool({
+      name: "derive_wallet",
+      title: "Derive a new wallet",
+      description:
+        "Create the next wallet from the owner's recovery phrase for a chain (EVM or Solana). The key stays encrypted in the vault and is never shown. Returns the public address for the human to fund. Needs the admin scope and an unlocked vault with a phrase.",
+      inputSchema: {
+        chain: ChainKey.describe("Chain the wallet is for."),
+        label: z.string().min(1).max(64).describe("Name shown in the admin panel."),
+        role: WalletRole.default("deposit").describe('"deposit" (default; strategies run on these) or "vault".'),
+      },
+      annotations: ADDS,
+      async run({ chain, label, role }, { api }) {
+        const result = await api.post("/api/wallets", { mode: "derive", chain, label, role }, z.unknown());
+        const wallet = Wallet.safeParse(result);
+        return {
+          text: wallet.success
+            ? `Wallet derived. Tell the human to send funds to this address; the key is not shown.\n${walletLine(wallet.data)}`
+            : "Wallet derived.",
+          data: { wallet: wallet.success ? wallet.data : result },
+        };
+      },
+    }),
+
+    defineTool({
+      name: "simulate_deposit",
+      title: "Simulate a deposit (test funds)",
+      description:
+        "Record a fake incoming deposit on a wallet to exercise its enabled strategies. No real funds exist behind it, and everything it triggers runs in paper mode even when the engine is live. Only enabled strategies receive it. Needs the admin scope.",
+      inputSchema: { walletId: idField("Wallet"), asset: assetField("Deposited asset"), ...amountFields },
+      annotations: ADDS,
+      async run(a, { api, resolveAssets }) {
+        const wallet = await findWallet(api, a.walletId);
+        const asset = normalizeAsset(wallet.chain, a.asset);
+        const info = (await resolveAssets([{ chain: wallet.chain, asset }]))(wallet.chain, asset);
+        const amount = toBaseUnits(a, info, asset);
+        const result = await api.post("/api/deposits/simulate", { walletId: a.walletId, asset, amount }, z.unknown(), { timeoutMs: 45_000 });
+        const deposit = Deposit.safeParse(result);
+        return {
+          text: `Simulated deposit of ${units(amount, info)} recorded on ${untrusted(wallet.label, 40)} (${wallet.chain}). It is paper-only.${deposit.success ? ` [id ${deposit.data.id}]` : ""}`,
+          data: { deposit: deposit.success ? deposit.data : result },
+        };
+      },
+    }),
+  ];
+}
+

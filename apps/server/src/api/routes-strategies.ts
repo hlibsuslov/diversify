@@ -1,0 +1,454 @@
+import {
+  Analytics, AnalyticsQuery, Basket, BasketChange, basketDiffIsEmpty, CASH, BasketInput, BatchPreview, CHAINS, diffBasket, FundingSource, GasStatus, NATIVE, normalizeAsset, Strategy, StrategyFund,
+  StrategyFundResult, StrategyInput,
+  toFloat, type BasketDiff, type ChainKey, type StrategyState,
+} from "@accrue/shared";
+import { z } from "zod";
+import type { App } from "../app.ts";
+import type { FeeLevel } from "../chains/types.ts";
+import type { StrategyRow } from "../db/store.ts";
+import { HttpError, requireAdmin, type ZodApi } from "./http.ts";
+import { assertInAddressBook } from "./routes-book.ts";
+import { quoteView } from "./routes-trading.ts";
+import { returnRemovedLegs } from "../engine/basket-edit.ts";
+import { basketKeepsCash, basketTokens, creditMissedDeposits } from "../engine/planner.ts";
+
+const Ok = z.object({ ok: z.literal(true) });
+const IdParam = z.object({ id: z.string() });
+
+/** Baskets (what to buy), strategies (when and how), gas health and portfolio analytics. */
+export function registerStrategyRoutes(r: ZodApi, app: App): void {
+  const strategyOr404 = (id: string): StrategyRow => {
+    const s = app.store.getStrategy(id);
+    if (!s) throw new HttpError(404, "not_found", "Strategy not found");
+    return s;
+  };
+
+  // ---------------- baskets ----------------
+
+  const validateBasket = async (input: BasketInput): Promise<BasketInput> => {
+    if (!app.chains.enabled(input.chain)) throw new HttpError(400, "chain_disabled", `${CHAINS[input.chain].name} is disabled on this server`);
+    const d = app.chains.get(input.chain);
+    const items = [];
+    for (const item of input.items) {
+      if (item.token === CASH) {
+        items.push(item);
+        continue;
+      }
+      if (item.token === NATIVE || !d.isValidAddress(item.token)) throw new HttpError(400, "bad_token", `Invalid token address: ${item.token}`);
+      const token = normalizeAsset(input.chain, item.token);
+      await app.catalog.ensure(input.chain, token).catch((err) => {
+        throw new HttpError(400, "bad_token", `Can't read token ${item.token}: ${(err as Error).message}`);
+      });
+      items.push({ token, weightBps: item.weightBps });
+    }
+    return { ...input, items };
+  };
+
+  r.get("/api/baskets", { schema: { response: { 200: z.array(Basket) } } }, async () => app.store.listBaskets());
+
+  r.post("/api/baskets", { schema: { body: BasketInput, response: { 200: Basket } } }, async (req) => {
+    requireAdmin(req);
+    const b = app.store.saveBasket(null, await validateBasket(req.body));
+    app.bus.log("info", "baskets", `Basket '${b.name}' created (${b.items.length} tokens)`);
+    return b;
+  });
+
+  r.put("/api/baskets/:id", { schema: { params: IdParam, body: BasketInput, response: { 200: Basket } } }, async (req) => {
+    requireAdmin(req);
+    const existing = app.store.getBasket(req.params.id);
+    if (!existing) throw new HttpError(404, "not_found", "Basket not found");
+    if (existing.chain !== req.body.chain && usedBy(req.params.id).length) throw new HttpError(409, "in_use", "Strategies use this basket; its network can't change");
+    const saved = app.store.saveBasket(req.params.id, await validateBasket(req.body));
+    const diff = diffBasket(saved.chain, existing.items, saved.items);
+    if (!basketDiffIsEmpty(diff)) {
+      // The strategies keep what they bought (statistics come from their trades); only buys not signed yet for a token that left are undone.
+      const users = usedBy(saved.id);
+      const returned = users.reduce((n, s) => n + returnRemovedLegs(app.store, app.bus, s).length, 0);
+      app.bus.log("info", "baskets", `Basket '${saved.name}' changed: ${describeDiff(saved.chain, diff)}${returned ? `; ${returned} unsigned buy${returned > 1 ? "s" : ""} returned to the pot` : ""}`, {
+        basketId: saved.id, strategyIds: users.map((s) => s.id), added: diff.added, removed: diff.removed, reweighted: diff.reweighted, returnedBuys: returned,
+      });
+      if (returned) void app.scheduler.tick();
+    }
+    return saved;
+  });
+
+  /** "removed AAA, BBB; added CCC; AAA 20% → 30%" for the log. */
+  const describeDiff = (chain: ChainKey, diff: BasketDiff): string => {
+    const name = (token: string) => (token === CASH ? "stablecoins" : (app.store.getToken(chain, token)?.symbol ?? `${token.slice(0, 6)}…`));
+    const pct = (bps: number) => `${bps / 100}%`;
+    return [
+      diff.removed.length ? `removed ${diff.removed.map((i) => name(i.token)).join(", ")}` : "",
+      diff.added.length ? `added ${diff.added.map((i) => `${name(i.token)} ${pct(i.weightBps)}`).join(", ")}` : "",
+      diff.reweighted.length ? `weights ${diff.reweighted.map((i) => `${name(i.token)} ${pct(i.fromBps)} → ${pct(i.toBps)}`).join(", ")}` : "",
+    ].filter(Boolean).join("; ");
+  };
+
+  r.delete("/api/baskets/:id", { schema: { params: IdParam, response: { 200: Ok } } }, async (req) => {
+    requireAdmin(req);
+    const users = usedBy(req.params.id);
+    if (users.length) throw new HttpError(409, "in_use", `Used by: ${users.map((s) => s.name).join(", ")}`);
+    app.store.deleteBasket(req.params.id);
+    return { ok: true as const };
+  });
+
+  const usedBy = (basketId: string) =>
+    app.store.listStrategies().filter((s) => (s.allocation.mode === "basket" ? s.allocation.basketId === basketId : s.allocation.basketIds.includes(basketId)));
+
+  // ---------------- strategies ----------------
+
+  /** The baskets an allocation can buy from, sorted so two allocations over the same baskets compare equal. */
+  const basketIdsOf = (a: StrategyInput["allocation"]): string[] => [...(a.mode === "basket" ? [a.basketId] : a.basketIds)].sort();
+
+  const validateStrategy = (input: StrategyInput): ChainKey => {
+    const w = app.store.getWallet(input.walletId);
+    if (!w) throw new HttpError(404, "not_found", "Wallet not found");
+    if (w.role !== "deposit") throw new HttpError(400, "bad_wallet", "Strategies run on deposit wallets");
+    const d = app.chains.get(w.chain);
+    const basketIds = input.allocation.mode === "basket" ? [input.allocation.basketId] : input.allocation.basketIds;
+    for (const id of basketIds) {
+      const b = app.store.getBasket(id);
+      if (!b) throw new HttpError(400, "bad_basket", `Basket ${id} not found`);
+      if (b.chain !== w.chain) throw new HttpError(400, "bad_basket", `Basket '${b.name}' is on ${CHAINS[b.chain].name}, the wallet on ${CHAINS[w.chain].name}`);
+    }
+    for (const t of input.triggerAssets) if (t !== "*" && t !== NATIVE && !d.isValidAddress(t)) throw new HttpError(400, "bad_trigger", `Invalid trigger asset: ${t}`);
+    if (input.destination.mode === "forward" && !d.isValidAddress(input.destination.address)) throw new HttpError(400, "bad_destination", "Invalid destination address");
+    if (input.destination.mode === "forward") assertInAddressBook(app.store, w.chain, input.destination.address);
+    if (input.dex !== "auto" && !CHAINS[w.chain].dexes.includes(input.dex)) throw new HttpError(400, "bad_dex", `${input.dex} is not available on ${CHAINS[w.chain].name}`);
+    if (input.minTradeUsd !== null && input.maxTradeUsd !== null && input.minTradeUsd > input.maxTradeUsd) throw new HttpError(400, "bad_limits", "Min trade is above max trade");
+    return w.chain;
+  };
+  const normalize = (chain: ChainKey, s: StrategyInput): StrategyInput => ({
+    ...s,
+    triggerAssets: s.triggerAssets.map((t) => (t === "*" ? t : normalizeAsset(chain, t))),
+  });
+
+  const view = async (s: StrategyRow): Promise<Strategy> => {
+    const byAsset = new Map<string, bigint>();
+    for (const c of app.store.openCredits(s.id)) byAsset.set(c.asset, (byAsset.get(c.asset) ?? 0n) + BigInt(c.amount));
+    const pot: StrategyState["pot"] = [];
+    let potUsd: number | null = 0;
+    for (const [assetId, amount] of byAsset) {
+      const usd = await app.prices.valueUsd(s.chain, assetId, amount).catch(() => null);
+      potUsd = usd === null || potUsd === null ? null : potUsd + usd;
+      const meta = assetId === NATIVE ? { symbol: CHAINS[s.chain].nativeSymbol, decimals: CHAINS[s.chain].nativeDecimals } : app.store.getToken(s.chain, assetId);
+      pot.push({ asset: assetId, symbol: meta?.symbol ?? null, decimals: meta?.decimals ?? null, amount: amount.toString(), usdValue: usd });
+    }
+    return { ...s, state: { ...app.scheduler.state(s), pot, potUsd: pot.length ? potUsd : 0 } };
+  };
+
+  r.get("/api/strategies", { schema: { response: { 200: z.array(Strategy) } } }, async () => Promise.all(app.store.listStrategies().map(view)));
+
+  r.get("/api/strategies/:id", { schema: { params: IdParam, response: { 200: Strategy } } }, async (req) => view(strategyOr404(req.params.id)));
+
+  r.post("/api/strategies", { schema: { body: StrategyInput, response: { 200: Strategy } } }, async (req) => {
+    requireAdmin(req);
+    const chain = validateStrategy(req.body);
+    const s = app.store.saveStrategy(null, chain, normalize(chain, req.body));
+    app.bus.log("info", "strategies", `Strategy '${s.name}' created (${s.enabled ? "enabled" : "disabled"})`);
+    return view(s);
+  });
+
+  r.put("/api/strategies/:id", { schema: { params: IdParam, body: StrategyInput, response: { 200: Strategy } } }, async (req) => {
+    requireAdmin(req);
+    const existing = strategyOr404(req.params.id);
+    const chain = validateStrategy(req.body);
+    // The pot, the open trades and every number in the statistics belong to the address the strategy runs on.
+    if (req.body.walletId !== existing.walletId && app.store.strategyHasHistory(existing.id)) {
+      throw new HttpError(409, "wallet_locked", "This strategy already has deposits or trades on its address, so it can't move to another one. Create a new strategy for that address; this one keeps its history.");
+    }
+    const s = app.store.saveStrategy(req.params.id, chain, normalize(chain, req.body));
+    app.bus.log("info", "strategies", `Strategy '${s.name}' updated`);
+    const was = basketIdsOf(existing.allocation);
+    const now = basketIdsOf(s.allocation);
+    if (was.join() !== now.join()) {
+      const returned = returnRemovedLegs(app.store, app.bus, s).length;
+      const names = (ids: string[]) => ids.map((id) => app.store.getBasket(id)?.name ?? "deleted basket").join(", ");
+      app.bus.log("info", "strategies", `Strategy '${s.name}' now buys ${names(now)} (was ${names(was)})${returned ? `; ${returned} unsigned buy${returned > 1 ? "s" : ""} returned to the pot` : ""}`, { strategyId: s.id, from: was, to: now, returnedBuys: returned });
+      if (returned) void app.scheduler.tick();
+    }
+    return view(s);
+  });
+
+  /** Edits of the baskets a strategy buys, newest first: the story behind holdings that differ from today's targets. */
+  r.get("/api/strategies/:id/basket-changes", { schema: { params: IdParam, querystring: z.object({ limit: z.coerce.number().int().min(1).max(100).default(20) }), response: { 200: z.array(BasketChange) } } }, async (req) => {
+    const s = strategyOr404(req.params.id);
+    return app.store.basketChanges(basketIdsOf(s.allocation), s.chain, req.query.limit);
+  });
+
+  r.patch("/api/strategies/:id", { schema: { params: IdParam, body: z.object({ enabled: z.boolean() }), response: { 200: Strategy } } }, async (req) => {
+    const s = strategyOr404(req.params.id);
+    app.store.setStrategyEnabled(s.id, req.body.enabled);
+    app.bus.log("info", "strategies", `Strategy '${s.name}' ${req.body.enabled ? "enabled" : "disabled"}`);
+    if (req.body.enabled && !s.enabled) {
+      const created = (app.store.db.prepare("SELECT created_at FROM strategies WHERE id = ?").get(s.id) as { created_at: string }).created_at;
+      const caught = creditMissedDeposits(app.store, app.store.getStrategy(s.id)!, created, app.store.getSettings().maxDepositAgeSec);
+      if (caught) {
+        app.bus.log("info", "strategies", `Strategy '${s.name}' picked up ${caught} deposit${caught > 1 ? "s" : ""} that arrived while it was off`);
+        void app.scheduler.tick();
+      }
+    }
+    return view(app.store.getStrategy(s.id)!);
+  });
+
+  r.delete("/api/strategies/:id", { schema: { params: IdParam, response: { 200: Ok } } }, async (req) => {
+    requireAdmin(req);
+    app.store.deleteStrategy(req.params.id);
+    return { ok: true as const };
+  });
+
+  /** Spend the pot now, ignoring the schedule, minimum batch and fee guard. */
+  r.post("/api/strategies/:id/run-now", { schema: { params: IdParam, response: { 200: z.object({ executions: z.number() }) } } }, async (req) => {
+    requireAdmin(req);
+    if (app.store.getSettings().killSwitch) throw new HttpError(409, "kill_switch", "Emergency stop is on");
+    const s = strategyOr404(req.params.id);
+    const ids = await app.scheduler.run(s, true);
+    if (!ids.length) throw new HttpError(409, "nothing_to_do", app.scheduler.state(s).waitingReason ?? "The pot is empty");
+    void app.executor.tick();
+    return { executions: ids.length };
+  });
+
+  // ---------------- spend money already on the wallet ----------------
+
+  /** Trades that still hold their input on the wallet. */
+  const UNFINISHED = ["pending", "quoted", "simulated", "signed", "submitted", "held"];
+
+  const fundingSources = async (s: StrategyRow): Promise<FundingSource[]> => {
+    const w = app.store.getWallet(s.walletId);
+    if (!w) throw new HttpError(404, "not_found", "Wallet not found");
+    if (!w.hasKey && w.keySource !== "contract") throw new HttpError(409, "watch_only", "This wallet is watch-only: it can't trade");
+    const d = app.chains.get(w.chain);
+    const buys = basketTokens(app.store, s);
+    const assets = new Set<string>([NATIVE]);
+    const seen = app.store.db
+      .prepare("SELECT DISTINCT asset FROM deposits WHERE wallet_id = ? AND simulated = 0 UNION SELECT DISTINCT asset FROM credits WHERE wallet_id = ?")
+      .all(w.id, w.id) as { asset: string }[];
+    for (const row of seen) assets.add(row.asset);
+    for (const t of s.triggerAssets) if (t !== "*") assets.add(normalizeAsset(w.chain, t));
+    const reservedOf = (asset: string): bigint => {
+      const credits = app.store.db.prepare("SELECT amount FROM credits WHERE wallet_id = ? AND asset = ? AND batch_id IS NULL").all(w.id, asset) as { amount: string }[];
+      const trades = app.store.db
+        .prepare(`SELECT amount_in FROM executions WHERE wallet_id = ? AND asset_in = ? AND status IN (${UNFINISHED.map(() => "?").join(",")})`)
+        .all(w.id, asset, ...UNFINISHED) as { amount_in: string }[];
+      let sum = 0n;
+      for (const c of credits) sum += BigInt(c.amount);
+      for (const t of trades) sum += BigInt(t.amount_in);
+      if (asset === NATIVE) sum += BigInt(app.store.getSettings().gasReserve[w.chain] ?? CHAINS[w.chain].defaultGasReserve);
+      return sum;
+    };
+    const out: FundingSource[] = [];
+    const unread: string[] = [];
+    for (const asset of assets) {
+      if (buys.has(asset)) continue; // never re-spend what the strategy accumulates
+      try {
+        const balance = await d.getBalance(w.address, asset);
+        if (balance === 0n) continue;
+        const reserved = reservedOf(asset);
+        const available = balance > reserved ? balance - reserved : 0n;
+        out.push({
+          asset,
+          symbol: await app.catalog.symbol(w.chain, asset),
+          decimals: await app.catalog.decimals(w.chain, asset),
+          balance: balance.toString(),
+          reserved: reserved.toString(),
+          available: available.toString(),
+          availableUsd: available > 0n ? await app.prices.valueUsd(w.chain, asset, available).catch(() => null) : 0,
+        });
+      } catch (err) {
+        unread.push(err instanceof Error ? err.message : String(err));
+      }
+    }
+    // Never answer "nothing free" when the truth is "couldn't read": a busy RPC is not an empty wallet.
+    if (unread.length) throw new HttpError(503, "balances_unavailable", `Couldn't read the wallet's balances right now (${unread[0]!.slice(0, 120)}). Try again in a few seconds.`);
+    return out.sort((a, b) => (b.availableUsd ?? 0) - (a.availableUsd ?? 0));
+  };
+
+  r.get("/api/strategies/:id/funding", { schema: { params: IdParam, response: { 200: z.array(FundingSource) } } }, async (req) => fundingSources(strategyOr404(req.params.id)));
+
+  /**
+   * Funding reads what is free on the wallet (balances over RPC) and then credits it. Two requests running side by side
+   * would both read the same free balance and both credit it, so they take turns. The key is the wallet, not the
+   * strategy: strategies on one wallet draw from the same balance.
+   */
+  const fundTurns = new Map<string, Promise<void>>();
+  const inTurn = async <T>(key: string, fn: () => Promise<T>): Promise<T> => {
+    const run = (fundTurns.get(key) ?? Promise.resolve()).then(fn);
+    const settled = run.then(() => undefined, () => undefined);
+    fundTurns.set(key, settled);
+    try {
+      return await run;
+    } finally {
+      if (fundTurns.get(key) === settled) fundTurns.delete(key);
+    }
+  };
+
+  r.post("/api/strategies/:id/fund", { schema: { params: IdParam, body: StrategyFund, response: { 200: StrategyFundResult } } }, async (req) => {
+    requireAdmin(req);
+    const settings = app.store.getSettings();
+    if (settings.killSwitch) throw new HttpError(409, "kill_switch", "Emergency stop is on");
+    const s = strategyOr404(req.params.id);
+    if (!s.enabled) throw new HttpError(409, "strategy_disabled", "Turn the strategy on first");
+    const w = app.store.getWallet(s.walletId)!;
+    const asset = req.body.asset === NATIVE ? NATIVE : normalizeAsset(w.chain, req.body.asset);
+    const amount = await inTurn(w.id, async () => {
+      // Availability is read inside the turn: the request ahead of this one has already credited what it took.
+      const source = (await fundingSources(s)).find((f) => f.asset === asset);
+      if (!source) throw new HttpError(400, "bad_asset", "Nothing of this asset can be spent by this strategy");
+      const available = BigInt(source.available);
+      const wanted = req.body.amount === "max" ? available : BigInt(req.body.amount);
+      if (wanted <= 0n) throw new HttpError(400, "bad_amount", "Nothing available to add");
+      if (wanted > available) throw new HttpError(400, "bad_amount", "More than is available on the wallet");
+      app.store.addCredit({ strategyId: s.id, walletId: w.id, depositId: null, asset, amount: wanted.toString(), note: "From wallet balance" });
+      return wanted;
+    });
+    app.bus.log("info", "strategy.fund", `${s.name}: added wallet balance to the pot`, { strategyId: s.id, asset, amount: amount.toString(), by: req.principal?.kind ?? "unknown" });
+    let executions = 0;
+    if (req.body.runNow) {
+      const ids = await app.scheduler.run(s, true);
+      executions = ids.length;
+      if (executions) void app.executor.tick();
+    }
+    const after = app.store.getStrategy(s.id)!;
+    return { added: amount.toString(), executions, waitingReason: executions ? null : (app.scheduler.state(after).waitingReason ?? null) };
+  });
+
+  r.post("/api/strategies/:id/preview", { schema: { params: IdParam, response: { 200: BatchPreview } } }, async (req) => {
+    const s = strategyOr404(req.params.id);
+    const plan = await app.scheduler.preview(s);
+    if (typeof plan === "string") throw new HttpError(409, "nothing_to_preview", plan);
+    const w = app.store.getWallet(s.walletId)!;
+    const legs: z.infer<typeof BatchPreview>["legs"] = [];
+    for (const [assetIn, amount] of plan.pot) {
+      const shares = plan.legs.map((l) => (amount * BigInt(l.shareBps)) / 10_000n);
+      for (const [i, leg] of plan.legs.entries()) {
+        const amountIn = shares[i]!;
+        const base = {
+          assetIn, assetOut: leg.token, symbolOut: app.store.getToken(s.chain, leg.token)?.symbol ?? null, amountIn: amountIn.toString(),
+          usdValue: await app.prices.valueUsd(s.chain, assetIn, amountIn).catch(() => null), targetWeightBps: leg.targetWeightBps, currentWeightBps: leg.currentWeightBps,
+        };
+        try {
+          const quote = await quoteView(app, w, { assetIn, assetOut: leg.token, amountIn, slippageBps: s.slippageBps, dex: s.dex, maxImpactBps: s.maxPriceImpactBps });
+          legs.push({ ...base, quote, error: null });
+        } catch (err) {
+          legs.push({ ...base, quote: null, error: (err as Error).message });
+        }
+      }
+    }
+    return { basketId: plan.basketId, totalUsd: plan.totalUsd, feeEstimateUsd: plan.feeEstimateUsd, legs };
+  });
+
+  // ---------------- gas ----------------
+
+  r.get("/api/wallets/:id/gas", { schema: { params: IdParam, response: { 200: GasStatus } } }, async (req) => {
+    const w = app.store.getWallet(req.params.id);
+    if (!w) throw new HttpError(404, "not_found", "Wallet not found");
+    const d = app.chains.get(w.chain);
+    const reserve = BigInt(app.store.getSettings().gasReserve[w.chain] ?? CHAINS[w.chain].defaultGasReserve);
+    const native = await d.getBalance(w.address, NATIVE);
+    const fee = async (level: FeeLevel) => d.estimateSwapFee(level).catch(() => null);
+    const [economy, standard, fast] = await Promise.all([fee("economy"), fee("standard"), fee("fast")]);
+    const usd = async (v: bigint | null) => (v === null ? null : app.prices.valueUsd(w.chain, NATIVE, v).catch(() => null));
+    return {
+      native: native.toString(), reserve: reserve.toString(),
+      swapFee: { economy: economy?.toString() ?? null, standard: standard?.toString() ?? null, fast: fast?.toString() ?? null },
+      swapFeeUsd: { economy: await usd(economy), standard: await usd(standard), fast: await usd(fast) },
+      runway: economy && economy > 0n ? Number(native / economy) : null,
+      low: native < reserve,
+    };
+  });
+
+  // ---------------- analytics ----------------
+
+  r.get("/api/analytics", { schema: { querystring: AnalyticsQuery, response: { 200: Analytics } } }, async (req) => analytics(app, req.query.range, req.query.includePaper));
+}
+
+export async function analytics(app: App, range: "7d" | "30d" | "90d" | "all", includePaper: boolean): Promise<Analytics> {
+  const days = { "7d": 7, "30d": 30, "90d": 90, all: 36_500 }[range];
+  const since = new Date(Date.now() - days * 86_400_000).toISOString();
+  const modeFilter = includePaper ? "" : "AND mode = 'live'";
+  const db = app.store.db;
+
+  const daily = db
+    .prepare(
+      `SELECT substr(created_at, 1, 10) day,
+         SUM(CASE WHEN status = 'confirmed' THEN 1 ELSE 0 END) buys,
+         COALESCE(SUM(CASE WHEN status = 'confirmed' THEN usd_value END), 0) volumeUsd,
+         COALESCE(SUM(fee_usd), 0) feesUsd,
+         SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END) failed
+       FROM executions WHERE kind IN ('auto_buy','manual_buy') AND created_at >= ? ${modeFilter}
+       GROUP BY day ORDER BY day`,
+    )
+    .all(since) as { day: string; buys: number; volumeUsd: number; feesUsd: number; failed: number }[];
+
+  // Everything below is read from what was bought (the executions), never from the basket as it is today: a token that left the
+  // basket keeps its row, and one that comes back continues it. `cash` marks the conversions of the "keep in stablecoins" share.
+  const rows = db
+    .prepare(
+      `SELECT strategy_id, asset_out, actual_out, usd_value, fee_usd, COALESCE(json_extract(params, '$.cash'), 0) AS cash
+       FROM executions WHERE kind = 'auto_buy' AND status = 'confirmed' AND strategy_id IS NOT NULL AND created_at >= ? ${modeFilter}`,
+    )
+    .all(since) as { strategy_id: string; asset_out: string; actual_out: string | null; usd_value: number | null; fee_usd: number | null; cash: number }[];
+
+  const strategies = await Promise.all(
+    app.store.listStrategies().map(async (s) => {
+      const mine = rows.filter((r) => r.strategy_id === s.id);
+      const active = app.scheduler.state(s).activeBasketId;
+      const activeBasket = active ? app.store.getBasket(active) : null;
+      // Targets are the CURRENT basket's weights; anything bought that is not in it has a target of 0. Without a basket there is nothing to compare with.
+      const targets = activeBasket ? new Map(activeBasket.items.map((i) => [normalizeAsset(s.chain, i.token), i.weightBps])) : null;
+      const listed = basketTokens(app.store, s);
+      const keepsCash = basketKeepsCash(app.store, s);
+      const targetOf = (token: string) => (targets ? (targets.get(token) ?? 0) : null);
+
+      // The stablecoin share is one bucket: what stayed in stablecoins plus what was converted into them. Its conversions are
+      // left out of the token rows, or the same dollars would count twice.
+      const keptUsd = app.store.cashKeptUsdSince(s.id, since, !includePaper);
+      const cashUsd = keptUsd + mine.filter((r) => r.cash).reduce((sum, r) => sum + (r.usd_value ?? 0), 0);
+      const bought = mine.filter((r) => !r.cash);
+      const tokens = new Set([...bought.map((r) => normalizeAsset(s.chain, r.asset_out)), ...(targets?.keys() ?? [])]);
+      tokens.delete(CASH);
+
+      const holdings = await Promise.all(
+        [...tokens].map(async (token) => {
+          const legs = bought.filter((r) => normalizeAsset(s.chain, r.asset_out) === token);
+          const acquired = legs.reduce((sum, r) => sum + BigInt(r.actual_out ?? "0"), 0n);
+          const meta = app.store.getToken(s.chain, token);
+          const price = await app.prices.priceUsd(s.chain, token).catch(() => null);
+          const valueUsd = meta && price !== null ? toFloat(acquired, meta.decimals) * price : null;
+          return {
+            token, symbol: meta?.symbol ?? null, decimals: meta?.decimals ?? null, acquired: acquired.toString(),
+            investedUsd: legs.reduce((sum, r) => sum + (r.usd_value ?? 0), 0), valueUsd, weightBps: null as number | null, targetWeightBps: targetOf(token), inBasket: listed.has(token),
+          };
+        }),
+      );
+      if (cashUsd > 0 || targets?.has(CASH)) {
+        holdings.push({ token: CASH, symbol: "Cash", decimals: null, acquired: "0", investedUsd: cashUsd, valueUsd: cashUsd, weightBps: null, targetWeightBps: targetOf(CASH), inBasket: keepsCash });
+      }
+      const valued = holdings.every((h) => h.valueUsd !== null || h.acquired === "0");
+      const currentValueUsd = valued ? holdings.reduce((sum, h) => sum + (h.valueUsd ?? 0), 0) : null;
+      if (currentValueUsd) for (const h of holdings) h.weightBps = h.valueUsd !== null ? Math.round((h.valueUsd / currentValueUsd) * 10_000) : null;
+      const investedUsd = mine.reduce((sum, r) => sum + (r.usd_value ?? 0), 0) + keptUsd;
+      const pnlUsd = currentValueUsd !== null && (mine.length > 0 || keptUsd > 0) ? currentValueUsd - investedUsd : null;
+      return {
+        strategyId: s.id, name: s.name, chain: s.chain, buys: mine.length, investedUsd, currentValueUsd, pnlUsd,
+        pnlPct: pnlUsd !== null && investedUsd > 0 ? (pnlUsd / investedUsd) * 100 : null, feesUsd: mine.reduce((sum, r) => sum + (r.fee_usd ?? 0), 0), holdings,
+      };
+    }),
+  );
+
+  const investedUsd = strategies.reduce((sum, x) => sum + x.investedUsd, 0);
+  const valued = strategies.filter((x) => x.currentValueUsd !== null && x.buys > 0);
+  const currentValueUsd = valued.length ? valued.reduce((sum, x) => sum + x.currentValueUsd!, 0) : null;
+  const totalBuys = daily.reduce((sum, d) => sum + d.buys, 0);
+  const totalFailed = daily.reduce((sum, d) => sum + d.failed, 0);
+  return {
+    range, includePaper, daily, strategies,
+    totals: {
+      investedUsd,
+      currentValueUsd,
+      pnlUsd: currentValueUsd !== null ? currentValueUsd - valued.reduce((sum, x) => sum + x.investedUsd, 0) : null,
+      feesUsd: daily.reduce((sum, d) => sum + d.feesUsd, 0),
+      successRate: totalBuys + totalFailed > 0 ? totalBuys / (totalBuys + totalFailed) : null,
+    },
+  };
+}

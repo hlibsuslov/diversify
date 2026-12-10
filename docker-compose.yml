@@ -1,0 +1,69 @@
+# Accrue — local deployment. The panel is published on 127.0.0.1 only; reach it from another
+# machine through an SSH tunnel or a VPN, never by exposing the port to the internet.
+#
+# Two ways to run it (never both at once: they share the data volume, and a second engine on the same
+# database is refused at start-up):
+#   always on      docker compose up -d --build                      (service `accrue`)
+#   only when needed (laptop)                                        (service `accrue-on-demand`)
+#       docker compose --profile on-demand up -d --wait              start; returns when the container is up
+#       curl -fs http://127.0.0.1:8787/api/ready                     200 once it has caught up with the chains
+#       docker compose --profile on-demand stop                      stop (waits for work in progress, loses nothing)
+#     or let it stop itself once there is nothing left to do:
+#       docker compose --profile on-demand run --rm --service-ports -e ACCRUE_EXIT_WHEN_IDLE_SEC=30 accrue-on-demand
+#   Details and measurements: docs/PERFORMANCE.md
+services:
+  accrue:
+    build: .
+    image: accrue:local
+    container_name: accrue
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${ACCRUE_PORT:-8787}:8787"
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      ACCRUE_HOST: 0.0.0.0
+      ACCRUE_PORT: 8787
+      ACCRUE_DATA_DIR: /data
+      # Unattended restarts: uncomment together with the `secrets` blocks below so the vault unlocks
+      # itself after a reboot. Without it the engine waits until you unlock it in the panel.
+      # ACCRUE_MASTER_PASSWORD_FILE: /run/secrets/master_password
+      # Small boxes (Raspberry Pi 4 GB and below): keep the JavaScript heap small. Measured: ~130-230 MB resident when
+      # idle, ~400 MB peak during the very first start (token lists are downloaded once).
+      # NODE_OPTIONS: --max-old-space-size=192
+    # secrets:
+    #   - master_password
+    volumes:
+      - accrue-data:/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    # Time for scans and trade steps in progress to finish and for the database to be closed cleanly (ACCRUE_SHUTDOWN_GRACE_SEC is 20 s).
+    stop_grace_period: 40s
+    # A hard ceiling for small boxes: the engine needs well under 512 MB. Uncomment together with NODE_OPTIONS above.
+    # mem_limit: 512m
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "5" }
+
+  # Same image, same data, started only when you ask for it. No restart policy: when you stop it, it stays stopped.
+  accrue-on-demand:
+    extends:
+      service: accrue
+    profiles: ["on-demand"]
+    container_name: accrue-on-demand
+    restart: "no"
+    environment:
+      ACCRUE_MODE: on_demand
+
+volumes:
+  accrue-data:
+
+# secrets:
+#   master_password:
+#     file: ./secrets/master_password.txt

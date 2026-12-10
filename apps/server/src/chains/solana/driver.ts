@@ -1,0 +1,821 @@
+import { CHAINS, NATIVE, type ChainKey } from "@accrue/shared";
+import { TOKEN_PROGRAM_ADDRESS, findAssociatedTokenPda, getCreateAssociatedTokenIdempotentInstruction, getTransferCheckedInstruction } from "@solana-program/token";
+import { getTransferSolInstruction } from "@solana-program/system";
+import {
+  address,
+  appendTransactionMessageInstructions,
+  compileTransaction,
+  createKeyPairSignerFromBytes,
+  createNoopSigner,
+  createDefaultRpcTransport,
+  createSolanaRpcFromTransport,
+  type RpcTransport,
+  createTransactionMessage,
+  getBase64Encoder,
+  getBase64EncodedWireTransaction,
+  getSignatureFromTransaction,
+  getTransactionDecoder,
+  pipe,
+  setTransactionMessageComputeUnitLimit,
+  setTransactionMessageComputeUnitPrice,
+  setTransactionMessageFeePayer,
+  setTransactionMessageLifetimeUsingBlockhash,
+  signTransaction,
+  signature,
+  type Address,
+  type Base64EncodedWireTransaction,
+  type Commitment,
+  type Instruction,
+  type Rpc,
+  type SolanaRpcApi,
+  type TransactionMessageBytesBase64,
+} from "@solana/kit";
+import { z } from "zod";
+import type {
+  ChainDriver, DetectedDeposit, FeeLevel, FeeOptions, PreparedTx, RiskFlag, ScanResult, SecretKey, SignedTx, SimulationResult,
+  SwapQuote, SwapQuoteRequest, TokenMeta, TxStatus,
+} from "../types.ts";
+import { WSOL_MINT, extractDeposits, receivedAmount, type ParsedTransaction } from "./balances.ts";
+import { decodeCursor, encodeCursor } from "./cursor.ts";
+import { assertSafeSwap } from "./swap-guard.ts";
+import { JupiterClient, JupiterError, type JupiterPriorityLevel, type JupiterToken } from "./jupiter.ts";
+import { addressFromSolanaSecret, generateSolanaKey, isValidSolanaAddress, parseSolanaSecret } from "./keys.ts";
+
+const USDC_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
+const TOKEN_2022_PROGRAM = "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb";
+
+const RPC_TIMEOUT_MS = 30_000;
+const QUOTE_MAX_AGE_MS = 30_000;
+const BASE_FEE_LAMPORTS = 5000n;
+const FEE_LEVELS: readonly FeeLevel[] = ["economy", "standard", "fast"];
+const FEE_ESTIMATE_TTL_MS = 30_000;
+/**
+ * Swap priority fees. Jupiter's levels are percentiles of the local fee market (medium 25th, high 50th,
+ * veryHigh 75th; nothing lower exists), and the fee is price x compute-unit limit, capped by `maxLamports`.
+ * Measured on mainnet while writing this, for medium / high / veryHigh: a calm market priced 19k / 38k /
+ * 85k micro-lamports per CU (about 1.2k / 2.3k / 5.2k lamports on a 61k-CU single-hop swap), a hot one
+ * 65-153k / 240-278k / 276k-1.5M (6.5-15k / 24-28k / 28k-148k lamports at 100k CU), swinging between calls.
+ * - economy: the 25th percentile, capped at 10k lamports (0.00001 SOL, about 0.006% of a $10 trade). That
+ *   covers a calm market in full; in a hot one it bids roughly the 25th percentile and may take longer.
+ * - standard: the 50th percentile, capped at `priorityFeeMaxLamports` (default 200k).
+ * - fast: the 75th percentile, capped at 5x that.
+ */
+const DEFAULT_PRIORITY_FEE_MAX_LAMPORTS = 200_000;
+const ECONOMY_PRIORITY_CAP_LAMPORTS = 10_000;
+const FAST_PRIORITY_CAP_FACTOR = 5;
+const SWAP_PRIORITY_LEVEL: Record<FeeLevel, JupiterPriorityLevel> = { economy: "medium", standard: "high", fast: "veryHigh" };
+/** A typical Jupiter swap, for fee estimates: single hop is 50-60k CU, so this leaves room for a second hop. */
+const TYPICAL_SWAP_COMPUTE_UNITS = 100_000n;
+const ESTIMATE_QUOTE_AMOUNT = 100_000_000n; // 0.1 SOL -> USDC, only to read the fee market
+/** Not a real wallet: Jupiter prices priority fees from the route's accounts, so any valid key works and none of ours is sent. */
+const ESTIMATE_WALLET = "11111111111111111111111111111111";
+/**
+ * Transfers: economy adds no priority fee. The others set an explicit compute-unit limit (so the fee is
+ * price x a small, known limit) and a price in micro-lamports per CU. A plain transfer touches accounts
+ * nobody else writes, so even these tiny prices put it ahead of zero-fee traffic; the cost stays below
+ * 200 lamports (native, fast) and 8k lamports (SPL, fast), versus the 5000 base fee. Measured on mainnet:
+ * a transfer into a new token account (ATA creation + transferChecked) uses about 15.5k CU, so 80k leaves
+ * room for Token-2022 extensions.
+ */
+const TRANSFER_CU_PRICE: Record<Exclude<FeeLevel, "economy">, bigint> = { standard: 10_000n, fast: 100_000n };
+const TRANSFER_CU_LIMIT = { native: 2_000, token: 80_000 };
+const SIGNATURE_PAGE = 1000;
+const TX_FETCH_CONCURRENCY = 6;
+/** A blockhash is only declared dead this many blocks after its last valid height, to ride out lagging RPC nodes. */
+const EXPIRY_MARGIN_BLOCKS = 5n;
+const COMMITMENT_RANK: Record<Commitment, number> = { processed: 0, confirmed: 1, finalized: 2 };
+
+export interface SolanaDriverOptions {
+  chain: ChainKey;
+  rpcUrl: string;
+  /** More endpoints to fall back to when one rate-limits (HTTP 429) or fails. */
+  fallbackRpcUrls?: string[];
+  commitment: "confirmed" | "finalized";
+  /** Jupiter Metis Swap API root (default https://api.jup.ag/swap/v1). */
+  jupiterBaseUrl?: string;
+  jupiterApiKey?: string;
+  /**
+   * Minimum gap between Jupiter requests. Default 2100 ms without an API key (keyless is 0.5 RPS and
+   * returned 429 at 1.2 s spacing) and 1100 ms with one (the free tier is 1 RPS); 0 disables it.
+   */
+  jupiterMinIntervalMs?: number;
+  /** Cap on the priority fee of a "standard" swap (default 200_000 lamports); economy is capped at 10k, fast at 5x this. */
+  priorityFeeMaxLamports?: number;
+}
+
+/** Payload of every PreparedTx this driver builds: an unsigned wire transaction. */
+const TxPayload = z.object({
+  txBase64: z.string().min(1),
+  lastValidBlockHeight: z.coerce.number().int().nonnegative(),
+  /** Swaps only: the asset the wallet should receive, so simulate() can report the amount. */
+  outAsset: z.string().optional(),
+  /** Transfers only: the same transaction with a priority fee, which sign() picks by fee level. */
+  variants: z.object({ standard: z.string().min(1), fast: z.string().min(1) }).optional(),
+});
+type TxPayload = z.infer<typeof TxPayload>;
+
+const Int = z.union([z.number(), z.bigint()]).transform(Number);
+const MintInfo = z.object({
+  parsed: z.object({
+    type: z.literal("mint"),
+    info: z.looseObject({
+      decimals: Int,
+      mintAuthority: z.string().nullable(),
+      freezeAuthority: z.string().nullable(),
+      extensions: z.array(z.looseObject({ extension: z.string(), state: z.unknown().optional() })).optional(),
+    }),
+  }),
+});
+const TransferFeeState = z.looseObject({
+  newerTransferFee: z.looseObject({ transferFeeBasisPoints: Int }),
+  olderTransferFee: z.looseObject({ transferFeeBasisPoints: Int }),
+});
+const TokenAccountInfo = z.object({
+  parsed: z.object({ info: z.object({ tokenAmount: z.object({ amount: z.string() }) }) }),
+});
+
+interface MintDetails {
+  programId: Address;
+  decimals: number;
+  mintAuthority: string | null;
+  freezeAuthority: string | null;
+  extensions: Map<string, unknown>;
+}
+
+interface SignatureEntry {
+  signature: string;
+  slot: bigint;
+  failed: boolean;
+}
+
+export class SolanaDriver implements ChainDriver {
+  readonly chain: ChainKey;
+  readonly kind = "solana" as const;
+  private readonly rpc: Rpc<SolanaRpcApi>;
+  private readonly commitment: "confirmed" | "finalized";
+  private readonly jupiter: JupiterClient;
+  private readonly priorityFeeMaxLamports: number;
+  private readonly metaCache = new Map<string, TokenMeta>();
+  private readonly jupiterTokens = new Map<string, JupiterToken | null>();
+  private readonly swapFeeCache = new Map<FeeLevel, { fee: bigint; at: number }>();
+
+  constructor(options: SolanaDriverOptions) {
+    if (CHAINS[options.chain].kind !== "solana") throw new Error(`SolanaDriver cannot serve chain ${options.chain}`);
+    const priorityFee = options.priorityFeeMaxLamports ?? DEFAULT_PRIORITY_FEE_MAX_LAMPORTS;
+    if (!Number.isSafeInteger(priorityFee) || priorityFee < 0) throw new Error("priorityFeeMaxLamports must be a non-negative integer");
+    this.chain = options.chain;
+    this.rpc = createSolanaRpcFromTransport(failoverTransport([options.rpcUrl, ...(options.fallbackRpcUrls ?? [])]));
+    this.commitment = options.commitment;
+    this.priorityFeeMaxLamports = priorityFee;
+    this.jupiter = new JupiterClient({ baseUrl: options.jupiterBaseUrl, apiKey: options.jupiterApiKey, minIntervalMs: options.jupiterMinIntervalMs });
+  }
+
+  // ── heights ────────────────────────────────────────────────────────────────
+
+  async getSafeHeight(): Promise<bigint> {
+    return send(this.rpc.getSlot({ commitment: this.commitment }));
+  }
+
+  async getHead(): Promise<bigint> {
+    return send(this.rpc.getSlot({ commitment: "processed" }));
+  }
+
+  // ── deposits ───────────────────────────────────────────────────────────────
+
+  async scanDeposits(wallet: string, fromCursor: string | null, toHeight: bigint): Promise<ScanResult> {
+    assertAddress(wallet, "wallet");
+    const cursor = fromCursor === null ? null : decodeCursor(fromCursor);
+    const watched = await this.watchedAddresses(wallet);
+
+    if (cursor === null) {
+      // No history on the first run: remember where each address stands at toHeight.
+      const sigs: Record<string, string> = {};
+      await mapLimit(watched, TX_FETCH_CONCURRENCY, async (addr) => {
+        const newest = await this.newestSignatureUpTo(addr, toHeight);
+        if (newest) sigs[addr] = newest;
+      });
+      return { deposits: [], cursor: encodeCursor({ height: toHeight, sigs }) };
+    }
+
+    const nextSigs: Record<string, string> = {};
+    const candidates = new Map<string, SignatureEntry>();
+    const lists = await mapLimit(watched, TX_FETCH_CONCURRENCY, async (addr) => {
+      const known = cursor.sigs[addr];
+      const entries = await this.listSignatures(addr, known ? { until: known } : { afterSlot: cursor.height });
+      return { addr, known, entries };
+    });
+    for (const { addr, known, entries } of lists) {
+      // Signatures above toHeight are left for the next scan: the cursor must not move past them.
+      const settled = entries.filter((e) => e.slot <= toHeight);
+      const newest = settled[0]?.signature ?? known;
+      if (newest) nextSigs[addr] = newest;
+      for (const e of settled) if (!e.failed) candidates.set(e.signature, e);
+    }
+
+    const ordered = [...candidates.values()].sort((a, b) => (a.slot < b.slot ? -1 : a.slot > b.slot ? 1 : a.signature < b.signature ? -1 : 1));
+    const transactions = await mapLimit(ordered, TX_FETCH_CONCURRENCY, (e) => this.fetchTransaction(e.signature));
+    const deposits: DetectedDeposit[] = [];
+    ordered.forEach((e, i) => deposits.push(...extractDeposits(e.signature, transactions[i]!, wallet)));
+
+    const height = toHeight > cursor.height ? toHeight : cursor.height;
+    return { deposits, cursor: encodeCursor({ height, sigs: nextSigs }) };
+  }
+
+  /** The wallet plus its token accounts: a transfer into an existing token account never mentions the owner. */
+  private async watchedAddresses(wallet: string): Promise<string[]> {
+    const lists = await Promise.all(
+      [TOKEN_PROGRAM_ADDRESS, TOKEN_2022_PROGRAM].map((programId) =>
+        send(
+          this.rpc.getTokenAccountsByOwner(
+            address(wallet),
+            { programId: address(programId) },
+            { encoding: "base64", dataSlice: { offset: 0, length: 0 }, commitment: this.commitment },
+          ),
+        ),
+      ),
+    );
+    const accounts = lists.flatMap((l) => l.value.map((a) => a.pubkey as string));
+    return [wallet, ...[...new Set(accounts)].sort()];
+  }
+
+  /** Signatures newer than `until` (or above `afterSlot`), newest first. */
+  private async listSignatures(addr: string, bound: { until: string } | { afterSlot: bigint }): Promise<SignatureEntry[]> {
+    const out: SignatureEntry[] = [];
+    let before: ReturnType<typeof signature> | undefined;
+    for (;;) {
+      const page = await send(
+        this.rpc.getSignaturesForAddress(address(addr), {
+          commitment: this.commitment,
+          limit: SIGNATURE_PAGE,
+          ...("until" in bound ? { until: signature(bound.until) } : {}),
+          ...(before ? { before } : {}),
+        }),
+      );
+      for (const s of page) {
+        if ("afterSlot" in bound && s.slot <= bound.afterSlot) return out;
+        out.push({ signature: s.signature, slot: s.slot, failed: s.err !== null });
+      }
+      if (page.length < SIGNATURE_PAGE) return out;
+      before = page[page.length - 1]!.signature;
+    }
+  }
+
+  private async newestSignatureUpTo(addr: string, height: bigint): Promise<string | undefined> {
+    let before: ReturnType<typeof signature> | undefined;
+    for (;;) {
+      const page = await send(
+        this.rpc.getSignaturesForAddress(address(addr), { commitment: this.commitment, limit: 100, ...(before ? { before } : {}) }),
+      );
+      const hit = page.find((s) => s.slot <= height);
+      if (hit) return hit.signature;
+      if (page.length < 100) return undefined;
+      before = page[page.length - 1]!.signature;
+    }
+  }
+
+  private async fetchTransaction(sig: string): Promise<ParsedTransaction> {
+    // maxSupportedTransactionVersion 1 (not 0): mainnet carries v1 transactions, which the RPC refuses to return at 0.
+    const tx = await send(
+      this.rpc.getTransaction(signature(sig), { encoding: "jsonParsed", maxSupportedTransactionVersion: 1, commitment: this.commitment }),
+    );
+    if (!tx) throw new Error(`Transaction ${sig} is listed but not retrievable yet`);
+    return tx;
+  }
+
+  // ── balances & token metadata ──────────────────────────────────────────────
+
+  async getBalance(wallet: string, asset: string): Promise<bigint> {
+    assertAddress(wallet, "wallet");
+    if (asset === NATIVE) {
+      return send(this.rpc.getBalance(address(wallet), { commitment: this.commitment })).then((r) => r.value);
+    }
+    assertAddress(asset, "asset");
+    const { value } = await send(
+      this.rpc.getTokenAccountsByOwner(address(wallet), { mint: address(asset) }, { encoding: "jsonParsed", commitment: this.commitment }),
+    );
+    let total = 0n;
+    for (const account of value) total += BigInt(TokenAccountInfo.parse(account.account.data).parsed.info.tokenAmount.amount);
+    return total;
+  }
+
+  async getTokenMeta(asset: string): Promise<TokenMeta> {
+    if (asset === NATIVE) return { address: NATIVE, symbol: CHAINS[this.chain].nativeSymbol, name: "Solana", decimals: CHAINS[this.chain].nativeDecimals };
+    assertAddress(asset, "asset");
+    const cached = this.metaCache.get(asset);
+    if (cached) return cached;
+
+    const mint = await this.fetchMint(asset);
+    if (!mint) throw new Error(`${asset} is not a token mint on ${this.chain}`);
+    const listed = await this.lookupJupiterToken(asset);
+    const onChain = tokenMetadataExtension(mint);
+    const meta: TokenMeta = {
+      address: asset,
+      symbol: listed?.symbol ?? onChain?.symbol ?? shortMint(asset),
+      name: listed?.name ?? onChain?.name ?? shortMint(asset),
+      decimals: mint.decimals,
+    };
+    // A failed Jupiter lookup (undefined) is not cached, so the next call tries again.
+    if (listed !== undefined) this.metaCache.set(asset, meta);
+    return meta;
+  }
+
+  /** Jupiter's token list, best effort: undefined means "could not ask", null means "not listed". */
+  private async lookupJupiterToken(mint: string): Promise<JupiterToken | null | undefined> {
+    if (this.chain !== "solana") return null;
+    const cached = this.jupiterTokens.get(mint);
+    if (cached !== undefined) return cached;
+    try {
+      const token = await this.jupiter.findToken(mint);
+      this.jupiterTokens.set(mint, token);
+      return token;
+    } catch {
+      return undefined;
+    }
+  }
+
+  private async fetchMint(asset: string): Promise<MintDetails | null> {
+    const { value } = await send(this.rpc.getAccountInfo(address(asset), { encoding: "jsonParsed", commitment: this.commitment }));
+    if (!value || (value.owner !== TOKEN_PROGRAM_ADDRESS && value.owner !== TOKEN_2022_PROGRAM)) return null;
+    const parsed = MintInfo.safeParse(value.data);
+    if (!parsed.success) return null;
+    const { info } = parsed.data.parsed;
+    return {
+      programId: value.owner,
+      decimals: info.decimals,
+      mintAuthority: info.mintAuthority,
+      freezeAuthority: info.freezeAuthority,
+      extensions: new Map((info.extensions ?? []).map((e) => [e.extension, e.state])),
+    };
+  }
+
+  // ── swaps ──────────────────────────────────────────────────────────────────
+
+  async quote(req: SwapQuoteRequest): Promise<SwapQuote> {
+    this.assertJupiterAvailable();
+    const inputMint = toMint(req.assetIn);
+    const outputMint = toMint(req.assetOut);
+    assertAddress(inputMint, "assetIn");
+    assertAddress(outputMint, "assetOut");
+    if (inputMint === outputMint) throw new Error("assetIn and assetOut are the same asset");
+    if (req.amountIn <= 0n) throw new Error("amountIn must be positive");
+    if (!Number.isInteger(req.slippageBps) || req.slippageBps < 0 || req.slippageBps > 10_000) throw new Error("slippageBps must be an integer from 0 to 10000");
+
+    const { raw, data } = await this.jupiter.quote({ inputMint, outputMint, amount: req.amountIn, slippageBps: req.slippageBps });
+    if (data.inputMint !== inputMint || data.outputMint !== outputMint || data.inAmount !== req.amountIn.toString() || data.swapMode !== "ExactIn") {
+      throw new Error("Jupiter returned a quote for a different swap than requested");
+    }
+
+    // The floor the swap enforces comes from the aggregator too, and the engine's later checks compare against it: a
+    // response whose floor sits below what the requested slippage allows would let the swap pay out less than the strategy accepts.
+    const expectedOut = parseAmount(data.outAmount, "outAmount");
+    const minOut = parseAmount(data.otherAmountThreshold, "otherAmountThreshold");
+    const allowedFloor = (expectedOut * BigInt(10_000 - req.slippageBps)) / 10_000n;
+    if (minOut < allowedFloor) {
+      throw new Error(`Jupiter returned a minimum output of ${minOut}, below the ${allowedFloor} that ${req.slippageBps} bps of slippage allows; refusing the quote`);
+    }
+
+    // priceImpactPct is a fraction of 1 (0.38 = 38%), not a percentage.
+    const impact = Number(data.priceImpactPct);
+    return {
+      dex: "jupiter",
+      assetIn: req.assetIn,
+      assetOut: req.assetOut,
+      amountIn: req.amountIn,
+      expectedOut,
+      minOut,
+      priceImpactBps: Number.isFinite(impact) ? Math.round(Math.max(0, impact) * 10_000) : null,
+      route: this.describeRoute(req.assetIn, req.assetOut, data.routePlan.map((s) => s.swapInfo.label ?? "unknown")),
+      liquidityUsd: null,
+      gasEstimate: null,
+      payload: raw,
+      quotedAt: Date.now(),
+    };
+  }
+
+  private describeRoute(assetIn: string, assetOut: string, labels: string[]): string {
+    const symbol = (asset: string) => (asset === NATIVE ? "SOL" : (this.metaCache.get(asset)?.symbol ?? shortMint(asset)));
+    return `${symbol(assetIn)} → ${symbol(assetOut)} via ${[...new Set(labels)].join(", ")}`;
+  }
+
+  /** `assetOut: "native"` works as is: the quote routes to wSOL and /swap unwraps it into the wallet (wrapAndUnwrapSol). */
+  async buildSwap(quote: SwapQuote, wallet: string, recipient: string, opts?: FeeOptions): Promise<PreparedTx[]> {
+    this.assertJupiterAvailable();
+    assertAddress(wallet, "wallet");
+    // The tokens land in the wallet; forwarding to another address is a separate transfer.
+    if (recipient !== wallet) throw new Error("Jupiter swaps deliver to the swapping wallet; forward to the recipient with a separate transfer");
+    if (Date.now() - quote.quotedAt > QUOTE_MAX_AGE_MS) throw new Error("Quote is older than 30 seconds; request a new one");
+
+    const quoted = quote.payload as { inputMint?: unknown; outputMint?: unknown; inAmount?: unknown } | null;
+    if (quoted?.inputMint !== toMint(quote.assetIn) || quoted?.outputMint !== toMint(quote.assetOut) || quoted?.inAmount !== quote.amountIn.toString()) {
+      throw new Error("Quote payload does not match the quote it belongs to");
+    }
+
+    const priority = this.swapPriority(opts?.feeLevel ?? "standard");
+    const swap = await this.jupiter.swap({ quoteResponse: quote.payload, userPublicKey: wallet, priority });
+    if (swap.simulationError) throw new Error(`Jupiter simulated the swap and it fails: ${describeError(swap.simulationError)}`);
+
+    const decoded = decodeWireTransaction(swap.swapTransaction);
+    const signers = Object.keys(decoded.signatures);
+    if (signers.length !== 1 || signers[0] !== wallet) throw new Error("Jupiter returned a transaction that needs signers other than the wallet; refusing it");
+    // Never sign what isn't a plain swap: no transfers, approvals or authority changes towards anyone else.
+    await assertSafeSwap(swap.swapTransaction, { wallet, maxPriorityLamports: priority.maxLamports }).catch((err: unknown) => {
+      throw new Error(`Jupiter returned a transaction that fails the safety check: ${err instanceof Error ? err.message : String(err)}`);
+    });
+
+    const payload: TxPayload = { txBase64: swap.swapTransaction, lastValidBlockHeight: swap.lastValidBlockHeight, outAsset: quote.assetOut };
+    return [{ label: "swap", payload }];
+  }
+
+  private swapPriority(level: FeeLevel): { level: JupiterPriorityLevel; maxLamports: number } {
+    const cap = this.priorityFeeMaxLamports;
+    const maxLamports = level === "economy" ? Math.min(cap, ECONOMY_PRIORITY_CAP_LAMPORTS) : level === "fast" ? cap * FAST_PRIORITY_CAP_FACTOR : cap;
+    return { level: SWAP_PRIORITY_LEVEL[level], maxLamports };
+  }
+
+  /**
+   * The 5000-lamport signature fee plus the priority fee of a typical swap (100k CU) at `level`, read from
+   * Jupiter's own fee-market estimate and clamped to the level's cap. Only the fee: the rent for a token
+   * account the wallet may need to open (about 0.002 SOL, refundable) is not included. Cached for 30 s.
+   */
+  async estimateSwapFee(level: FeeLevel): Promise<bigint> {
+    const cached = this.swapFeeCache.get(level);
+    if (cached && Date.now() - cached.at < FEE_ESTIMATE_TTL_MS) return cached.fee;
+    // Devnet has no Jupiter and no fee market worth pricing.
+    if (this.chain !== "solana") return BASE_FEE_LAMPORTS;
+
+    const priority = this.swapPriority(level);
+    const { raw } = await this.jupiter.quote({ inputMint: WSOL_MINT, outputMint: USDC_MINT, amount: ESTIMATE_QUOTE_AMOUNT, slippageBps: 100 });
+    // Uncapped on purpose: the price is read here and capped below, since a capped price would read as the cap.
+    const swap = await this.jupiter.swap({
+      quoteResponse: raw,
+      userPublicKey: ESTIMATE_WALLET,
+      priority: { level: priority.level, maxLamports: 10_000_000 },
+      dynamicComputeUnitLimit: false,
+    });
+    const budget = swap.prioritizationType?.computeBudget;
+    const microLamportsPerCu = budget?.estimatedMicroLamports ?? budget?.microLamports;
+    if (microLamportsPerCu === undefined) throw new Error("Jupiter did not report a priority fee estimate");
+
+    const typicalPriority = (BigInt(Math.round(microLamportsPerCu)) * TYPICAL_SWAP_COMPUTE_UNITS + 999_999n) / 1_000_000n;
+    const capped = typicalPriority < BigInt(priority.maxLamports) ? typicalPriority : BigInt(priority.maxLamports);
+    const fee = this.orderedWithFreshLevels(level, BASE_FEE_LAMPORTS + capped);
+    this.swapFeeCache.set(level, { fee, at: Date.now() });
+    return fee;
+  }
+
+  /**
+   * Jupiter's fee-market reading swings between calls, so levels sampled a few seconds apart can come
+   * out inverted (economy above standard). Keep economy <= standard <= fast among the estimates still fresh.
+   */
+  private orderedWithFreshLevels(level: FeeLevel, fee: bigint): bigint {
+    const rank = FEE_LEVELS.indexOf(level);
+    const fresh = (other: FeeLevel) => {
+      const cached = this.swapFeeCache.get(other);
+      return cached && Date.now() - cached.at < FEE_ESTIMATE_TTL_MS ? cached.fee : undefined;
+    };
+    let result = fee;
+    for (const lower of FEE_LEVELS.slice(0, rank)) result = max(result, fresh(lower) ?? 0n);
+    for (const higher of FEE_LEVELS.slice(rank + 1)) {
+      const cap = fresh(higher);
+      if (cap !== undefined && cap < result) result = cap;
+    }
+    return result;
+  }
+
+  // ── transfers ──────────────────────────────────────────────────────────────
+
+  async buildTransfer(wallet: string, asset: string, to: string, amount: bigint): Promise<PreparedTx[]> {
+    assertAddress(wallet, "wallet");
+    assertAddress(to, "recipient");
+    if (amount <= 0n) throw new Error("Transfer amount must be positive");
+    const payer = createNoopSigner(address(wallet));
+
+    let instructions: Instruction[];
+    if (asset === NATIVE) {
+      instructions = [getTransferSolInstruction({ source: payer, destination: address(to), amount })];
+    } else {
+      assertAddress(asset, "asset");
+      const mint = await this.fetchMint(asset);
+      if (!mint) throw new Error(`${asset} is not a token mint on ${this.chain}`);
+      if (hookProgram(mint)) throw new Error("Tokens with a transfer hook need extra accounts and are not supported");
+      const [source] = await findAssociatedTokenPda({ owner: address(wallet), tokenProgram: mint.programId, mint: address(asset) });
+      const [destination] = await findAssociatedTokenPda({ owner: address(to), tokenProgram: mint.programId, mint: address(asset) });
+      instructions = [
+        getCreateAssociatedTokenIdempotentInstruction(
+          { payer, ata: destination, owner: address(to), mint: address(asset), tokenProgram: mint.programId },
+        ),
+        getTransferCheckedInstruction(
+          { source, mint: address(asset), destination, authority: payer, amount, decimals: mint.decimals },
+          { programAddress: mint.programId },
+        ),
+      ];
+    }
+
+    const { value: blockhash } = await send(this.rpc.getLatestBlockhash({ commitment: "confirmed" }));
+    const message = pipe(
+      createTransactionMessage({ version: 0 }),
+      (m) => setTransactionMessageFeePayer(address(wallet), m),
+      (m) => setTransactionMessageLifetimeUsingBlockhash(blockhash, m),
+      (m) => appendTransactionMessageInstructions(instructions, m),
+    );
+    // The fee level only arrives at sign(), so every level is compiled now (same blockhash) and sign() picks one.
+    const limit = asset === NATIVE ? TRANSFER_CU_LIMIT.native : TRANSFER_CU_LIMIT.token;
+    const compile = (price?: bigint) =>
+      getBase64EncodedWireTransaction(
+        compileTransaction(price === undefined ? message : setTransactionMessageComputeUnitPrice(price, setTransactionMessageComputeUnitLimit(limit, message))),
+      );
+    const payload: TxPayload = {
+      txBase64: compile(),
+      lastValidBlockHeight: Number(blockhash.lastValidBlockHeight),
+      variants: { standard: compile(TRANSFER_CU_PRICE.standard), fast: compile(TRANSFER_CU_PRICE.fast) },
+    };
+    return [{ label: "transfer", payload }];
+  }
+
+  // ── simulate / sign / broadcast / status ───────────────────────────────────
+
+  async simulate(tx: PreparedTx, wallet: string): Promise<SimulationResult> {
+    const payload = readPayload(tx);
+    const { value } = await send(
+      this.rpc.simulateTransaction(payload.txBase64 as Base64EncodedWireTransaction, {
+        encoding: "base64",
+        sigVerify: false,
+        replaceRecentBlockhash: true,
+        commitment: "confirmed",
+      }),
+    );
+
+    let fee: bigint | null = null;
+    try {
+      const messageBytes = Buffer.from(decodeWireTransaction(payload.txBase64).messageBytes).toString("base64");
+      const response = await send(this.rpc.getFeeForMessage(messageBytes as TransactionMessageBytesBase64, { commitment: "confirmed" }));
+      fee = response.value;
+    } catch {
+      // The blockhash may already be too old for a fee quote; the simulation's own fee is the fallback.
+    }
+    fee ??= value.fee;
+
+    let amountOut: bigint | null = null;
+    if (payload.outAsset && value.err === null && value.preBalances && value.postBalances) {
+      // The fee payer is the first account and is always the wallet in the transactions this driver builds.
+      amountOut = receivedAmount({ ...value, preBalances: value.preBalances, postBalances: value.postBalances }, wallet, payload.outAsset, 0, fee ?? 0n);
+    }
+    return { ok: value.err === null, error: value.err === null ? null : describeError(value.err), fee, amountOut, logs: value.logs ?? undefined };
+  }
+
+  /**
+   * Swaps already carry the priority fee Jupiter built into them (buildSwap's level), so `opts` only
+   * matters for transfers: economy signs the no-priority variant, standard (default) and fast the others.
+   */
+  async sign(tx: PreparedTx, key: SecretKey, opts?: FeeOptions): Promise<SignedTx> {
+    const payload = readPayload(tx);
+    const level = opts?.feeLevel ?? "standard";
+    const txBase64 = (level !== "economy" && payload.variants?.[level]) || payload.txBase64;
+    const signer = await createKeyPairSignerFromBytes(key);
+    const unsigned = decodeWireTransaction(txBase64);
+    const required = Object.keys(unsigned.signatures);
+    if (required[0] !== signer.address) throw new Error("This transaction was built for a different wallet than the key being used to sign it");
+    if (required.length !== 1) throw new Error("Transaction needs signatures from other accounts; refusing to sign it");
+
+    const signed = await signTransaction([signer.keyPair], unsigned);
+    return {
+      hash: getSignatureFromTransaction(signed),
+      raw: getBase64EncodedWireTransaction(signed),
+      validity: { lastValidHeight: String(payload.lastValidBlockHeight) },
+    };
+  }
+
+  async broadcast(signed: SignedTx): Promise<void> {
+    try {
+      await send(
+        this.rpc.sendTransaction(signed.raw as Base64EncodedWireTransaction, {
+          encoding: "base64",
+          skipPreflight: false,
+          maxRetries: 0n,
+          // The blockhash may be newer than finalized, so preflight against the same level it was fetched at.
+          preflightCommitment: "confirmed",
+        }),
+      );
+    } catch (err) {
+      if (!isAlreadyProcessed(err)) throw err;
+    }
+  }
+
+  async getTxStatus(signed: SignedTx, watch?: { owner: string; asset: string }): Promise<TxStatus> {
+    const sig = signature(signed.hash);
+    const lastValid = signed.validity.lastValidHeight === undefined ? null : BigInt(signed.validity.lastValidHeight);
+    // The block height is read before the status: a tx that lands in between then shows up in the status
+    // instead of being reported expired.
+    const height = lastValid === null ? null : await send(this.rpc.getBlockHeight({ commitment: this.commitment }));
+    const { value } = await send(this.rpc.getSignatureStatuses([sig], { searchTransactionHistory: true }));
+    const status = value[0];
+
+    if (!status) {
+      const expired = height !== null && lastValid !== null && height > lastValid + EXPIRY_MARGIN_BLOCKS;
+      return expired ? { state: "expired" } : { state: "pending" };
+    }
+    const level: Commitment = status.confirmationStatus ?? (status.confirmations === null ? "finalized" : "processed");
+    if (COMMITMENT_RANK[level] < COMMITMENT_RANK[this.commitment]) return { state: "pending" };
+
+    const tx = await send(this.rpc.getTransaction(sig, { encoding: "jsonParsed", maxSupportedTransactionVersion: 1, commitment: this.commitment }));
+    if (status.err !== null) return { state: "failed", fee: tx?.meta?.fee ?? null, error: describeError(status.err) };
+    if (!tx?.meta) return { state: "pending" };
+
+    let amountOut: bigint | null = null;
+    if (watch) {
+      const keys = tx.transaction.message.accountKeys;
+      const ownerIndex = keys.findIndex((k) => k.pubkey === watch.owner);
+      const paidFee = keys[0]?.pubkey === watch.owner ? tx.meta.fee : 0n;
+      amountOut = receivedAmount(tx.meta, watch.owner, watch.asset, ownerIndex >= 0 ? ownerIndex : null, paidFee);
+    }
+    return { state: "confirmed", fee: tx.meta.fee, height: status.slot, amountOut };
+  }
+
+  // ── token safety ───────────────────────────────────────────────────────────
+
+  async analyzeToken(asset: string): Promise<RiskFlag[]> {
+    if (asset === NATIVE) return [];
+    assertAddress(asset, "asset");
+    const mint = await this.fetchMint(asset);
+    if (!mint) return [{ code: "not_a_mint", severity: "danger", message: "This address is not an SPL token mint" }];
+
+    const flags: RiskFlag[] = [];
+    if (mint.mintAuthority) flags.push({ code: "mint_authority", severity: "warn", message: "Mint authority is not renounced: the supply can be inflated" });
+    if (mint.freezeAuthority) flags.push({ code: "freeze_authority", severity: "danger", message: "Freeze authority is set: the issuer can freeze token accounts, including this wallet's" });
+
+    const fee = TransferFeeState.safeParse(mint.extensions.get("transferFeeConfig"));
+    if (fee.success) {
+      const bps = Math.max(fee.data.newerTransferFee.transferFeeBasisPoints, fee.data.olderTransferFee.transferFeeBasisPoints);
+      if (bps > 0) flags.push({ code: "transfer_fee", severity: "warn", message: `Token-2022 transfer fee of ${bps / 100}% on every transfer` });
+    }
+    const delegate = z.looseObject({ delegate: z.string().nullable() }).safeParse(mint.extensions.get("permanentDelegate"));
+    if (delegate.success && delegate.data.delegate) {
+      flags.push({ code: "permanent_delegate", severity: "danger", message: "A permanent delegate can move or burn any holder's tokens" });
+    }
+    if (mint.extensions.has("nonTransferable")) flags.push({ code: "non_transferable", severity: "danger", message: "Token is non-transferable: it cannot be sold or forwarded" });
+    if (hookProgram(mint)) flags.push({ code: "transfer_hook", severity: "warn", message: "A transfer hook program runs on every transfer and can block it" });
+    const accountState = z.looseObject({ accountState: z.string() }).safeParse(mint.extensions.get("defaultAccountState"));
+    if (accountState.success && accountState.data.accountState === "frozen") {
+      flags.push({ code: "default_frozen", severity: "danger", message: "New token accounts start frozen until the issuer thaws them" });
+    }
+
+    if (this.chain === "solana") {
+      const listed = await this.lookupJupiterToken(asset);
+      if (listed && listed.topHoldersPercentage !== null && listed.topHoldersPercentage >= 50) {
+        flags.push({ code: "holder_concentration", severity: "warn", message: `Top holders own ${listed.topHoldersPercentage.toFixed(1)}% of the supply` });
+      }
+      if (listed?.suspicious) flags.push({ code: "flagged_suspicious", severity: "warn", message: "Jupiter flags this token as suspicious" });
+      const route = await this.checkSellRoute(asset, mint.decimals);
+      if (route) flags.push(route);
+    }
+    return flags;
+  }
+
+  /** A token Jupiter cannot route back to SOL or USDC cannot be sold. */
+  private async checkSellRoute(asset: string, decimals: number): Promise<RiskFlag | null> {
+    const oneToken = 10n ** BigInt(Math.min(decimals, 18));
+    for (const target of [WSOL_MINT, USDC_MINT]) {
+      if (target === asset) continue;
+      try {
+        await this.jupiter.quote({ inputMint: asset, outputMint: target, amount: oneToken, slippageBps: 500 });
+        return null;
+      } catch (err) {
+        if (err instanceof JupiterError && err.noRoute) continue;
+        return { code: "route_check_skipped", severity: "info", message: `Sell route could not be checked: ${err instanceof Error ? err.message : String(err)}` };
+      }
+    }
+    return { code: "no_sell_route", severity: "danger", message: "Jupiter has no route from this token back to SOL or USDC: it may be impossible to sell" };
+  }
+
+  // ── keys & addresses ───────────────────────────────────────────────────────
+
+  isValidAddress(addr: string): boolean {
+    return isValidSolanaAddress(addr);
+  }
+
+  addressFromSecret(key: SecretKey): string {
+    return addressFromSolanaSecret(key);
+  }
+
+  generateKey(): { address: string; secret: SecretKey } {
+    return generateSolanaKey();
+  }
+
+  parseSecret(input: string): SecretKey {
+    return parseSolanaSecret(input);
+  }
+
+  private assertJupiterAvailable(): void {
+    if (this.chain !== "solana") throw new Error("Jupiter supports mainnet only: swaps are not available on Solana devnet");
+  }
+}
+
+// ── helpers ──────────────────────────────────────────────────────────────────
+
+function send<T>(request: { send(options?: { abortSignal?: AbortSignal }): Promise<T> }): Promise<T> {
+  return request.send({ abortSignal: AbortSignal.timeout(RPC_TIMEOUT_MS) });
+}
+
+/** Runs `fn` over `items` with at most `limit` in flight; results keep the input order. */
+async function mapLimit<T, R>(items: readonly T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const i = next++;
+      results[i] = await fn(items[i]!);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return results;
+}
+
+function max(a: bigint, b: bigint): bigint {
+  return a > b ? a : b;
+}
+
+function assertAddress(value: string, label: string): void {
+  if (!isValidSolanaAddress(value)) throw new Error(`Invalid Solana address for ${label}`);
+}
+
+function toMint(asset: string): string {
+  return asset === NATIVE ? WSOL_MINT : asset;
+}
+
+function shortMint(mint: string): string {
+  return `${mint.slice(0, 4)}…${mint.slice(-4)}`;
+}
+
+function parseAmount(value: string, field: string): bigint {
+  if (!/^\d+$/.test(value)) throw new Error(`Jupiter returned an invalid ${field}`);
+  return BigInt(value);
+}
+
+function readPayload(tx: PreparedTx): TxPayload {
+  const parsed = TxPayload.safeParse(tx.payload);
+  if (!parsed.success) throw new Error("Prepared transaction has no Solana payload");
+  return parsed.data;
+}
+
+function decodeWireTransaction(base64: string) {
+  return getTransactionDecoder().decode(getBase64Encoder().encode(base64));
+}
+
+function hookProgram(mint: MintDetails): string | null {
+  const hook = z.looseObject({ programId: z.string().nullable() }).safeParse(mint.extensions.get("transferHook"));
+  return hook.success ? hook.data.programId : null;
+}
+
+function tokenMetadataExtension(mint: MintDetails): { symbol: string; name: string } | null {
+  const meta = z.looseObject({ symbol: z.string(), name: z.string() }).safeParse(mint.extensions.get("tokenMetadata"));
+  return meta.success && meta.data.symbol ? { symbol: meta.data.symbol, name: meta.data.name } : null;
+}
+
+function describeError(err: unknown): string {
+  // RPC integers arrive as bigint; small ones are shown as plain numbers (instruction index, custom error code).
+  return typeof err === "string" ? err : JSON.stringify(err, (_key, v) => (typeof v === "bigint" ? (v <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(v) : v.toString()) : v));
+}
+
+/** Re-sending a transaction that already landed fails preflight with "AlreadyProcessed"; for the engine that is success. */
+function isAlreadyProcessed(err: unknown, depth = 0): boolean {
+  if (depth > 3 || err === null || typeof err !== "object") return false;
+  const { message, context, cause } = err as { message?: unknown; context?: unknown; cause?: unknown };
+  const text = `${typeof message === "string" ? message : ""} ${context === undefined ? "" : describeError(context)}`;
+  return /already\s+(been\s+)?processed|AlreadyProcessed/i.test(text) || isAlreadyProcessed(cause, depth + 1);
+}
+
+/**
+ * Spreads requests over several RPC endpoints and, when one answers with an HTTP error (429 rate limit, 5xx) or
+ * a network failure, retries the same request on the next one. JSON-RPC errors are answers, not failures, and
+ * come back as is. Free public endpoints rate-limit hard, so one of them alone makes scans and balances flaky.
+ */
+function failoverTransport(urls: string[]): RpcTransport {
+  const transports = [...new Set(urls)].map((url) => createDefaultRpcTransport({ url }));
+  let next = 0;
+  return (async (config: Parameters<RpcTransport>[0]) => {
+    const start = next++ % transports.length;
+    let last: unknown;
+    for (let i = 0; i < transports.length; i++) {
+      try {
+        const res = await transports[(start + i) % transports.length]!(config);
+        // Some free endpoints answer a method they don't serve (or a rate limit) with a JSON-RPC error: try the next.
+        if (isEndpointRefusal(res) && i < transports.length - 1) {
+          last = null;
+          continue;
+        }
+        return res;
+      } catch (err) {
+        last = err;
+      }
+    }
+    throw last ?? new Error("Every Solana RPC endpoint refused the request");
+  }) as RpcTransport;
+}
+
+/** JSON-RPC answers that mean "not here" rather than "no": rate limits and methods a free endpoint won't serve. */
+function isEndpointRefusal(res: unknown): boolean {
+  const error = (res as { error?: { code?: number; message?: string } } | null)?.error;
+  if (!error) return false;
+  const msg = (error.message ?? "").toLowerCase();
+  return error.code === -32005 || error.code === -32029 || error.code === 429 || msg.includes("personal token") || msg.includes("api key") || msg.includes("too many requests") || msg.includes("rate limit");
+}

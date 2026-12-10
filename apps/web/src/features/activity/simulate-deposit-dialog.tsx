@@ -1,0 +1,125 @@
+import { normalizeDecimal } from "@/lib/format";
+import { useState, type FormEvent } from "react";
+import { toast } from "sonner";
+import { NATIVE, parseUnits } from "@accrue/shared";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import { Field, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
+import { Input } from "@/components/ui/input";
+import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Spinner } from "@/components/ui/spinner";
+import { ChainIcon } from "@/components/common/chain-icon";
+import { TokenPicker } from "@/components/common/token-picker";
+import { useSettings } from "@/hooks/use-settings";
+import { useSimulateDeposit } from "@/hooks/use-activity";
+import { useAssetMeta } from "@/hooks/use-tokens";
+import { useWallets } from "@/hooks/use-wallets";
+import { useT } from "@/lib/i18n";
+
+export function SimulateDepositDialog() {
+  const t = useT();
+  const [open, setOpen] = useState(false);
+  const wallets = useWallets();
+  const settings = useSettings();
+  const simulate = useSimulateDeposit();
+  const [walletId, setWalletId] = useState("");
+  const [asset, setAsset] = useState<string>(NATIVE);
+  const [amount, setAmount] = useState("");
+  const [error, setError] = useState<string | null>(null);
+
+  const eligible = (wallets.data ?? []).filter((w) => w.role === "deposit");
+  const wallet = eligible.find((w) => w.id === walletId);
+  const meta = useAssetMeta(wallet?.chain ?? "mock", wallet ? asset : null);
+
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    setError(null);
+    if (!wallet || !meta) {
+      setError(t("activity.sim.choose"));
+      return;
+    }
+    let base: bigint;
+    try {
+      base = parseUnits(normalizeDecimal(amount), meta.decimals);
+    } catch (err) {
+      setError(/decimal/i.test(err instanceof Error ? err.message : "") ? t("wallets.withdraw.tooManyDecimals", { max: meta.decimals }) : t("wallets.withdraw.invalidAmount"));
+      return;
+    }
+    if (base <= 0n) {
+      setError(t("wallets.withdraw.aboveZero"));
+      return;
+    }
+    try {
+      await simulate.mutateAsync({ walletId: wallet.id, asset, amount: base.toString() });
+      toast.success(t("activity.sim.created"), { description: t("activity.sim.createdDesc") });
+      setOpen(false);
+      setAmount("");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : t("activity.sim.failed"));
+    }
+  }
+
+  return (
+    <Dialog open={open} onOpenChange={(o) => { setOpen(o); if (!o) setError(null); }}>
+      <DialogTrigger asChild>
+        <Button variant="outline">
+          {t("activity.sim.trigger")}
+        </Button>
+      </DialogTrigger>
+      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle>{t("activity.sim.title")}</DialogTitle>
+          <DialogDescription>{t("activity.sim.desc")}</DialogDescription>
+        </DialogHeader>
+        <Alert variant={settings.data?.tradingMode === "live" ? "danger" : "info"}>
+          <AlertTitle className="text-sm font-semibold">{t("activity.sim.alertTitle")}</AlertTitle>
+          <AlertDescription>{settings.data?.tradingMode === "live" ? t("activity.sim.alertLive") : t("activity.sim.alertPaper")}
+          </AlertDescription>
+        </Alert>
+        <form onSubmit={(e) => void submit(e)} className="flex flex-col gap-5" noValidate>
+          <FieldGroup>
+            <Field>
+              <FieldLabel htmlFor="sim-wallet">{t("strategies.source.wallet")}</FieldLabel>
+              <Select value={walletId} onValueChange={(v) => { setWalletId(v); setAsset(NATIVE); }}>
+                <SelectTrigger id="sim-wallet" className="w-full">
+                  <SelectValue placeholder={t("activity.sim.chooseWallet")} />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectGroup>
+                    {eligible.map((w) => (
+                      <SelectItem key={w.id} value={w.id}>
+                        <span className="flex items-center gap-2">
+                          <ChainIcon chain={w.chain} size={14} />
+                          {w.label}
+                        </span>
+                      </SelectItem>
+                    ))}
+                  </SelectGroup>
+                </SelectContent>
+              </Select>
+            </Field>
+            <Field>
+              <FieldLabel htmlFor="sim-asset">{t("wallets.withdraw.asset")}</FieldLabel>
+              <TokenPicker id="sim-asset" chain={wallet?.chain} value={asset} allowNative onChange={setAsset} />
+            </Field>
+            <Field>
+              <FieldLabel htmlFor="sim-amount">{t("wallets.withdraw.amount")}</FieldLabel>
+              <Input id="sim-amount" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder={meta ? `0.0 ${meta.symbol}` : "0.0"} className="tabular-nums" autoComplete="off" />
+            </Field>
+          </FieldGroup>
+          {error && <FieldError role="alert">{error}</FieldError>}
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setOpen(false)}>
+              {t("common.cancel")}
+            </Button>
+            <Button type="submit" disabled={!wallet || !amount.trim() || simulate.isPending}>
+              {simulate.isPending && <Spinner data-icon="inline-start" />}
+              {t("activity.sim.trigger")}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}

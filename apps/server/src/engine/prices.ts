@@ -1,0 +1,75 @@
+import { NATIVE, toFloat, type ChainKey } from "@accrue/shared";
+import { MOCK_NATIVE_PRICE_USD, MOCK_TOKENS } from "../chains/mock/driver.ts";
+import type { TokenCatalog } from "../tokens/catalog.ts";
+
+/**
+ * Approximate USD prices for limits and reporting. Never used to size on-chain minimum outputs —
+ * those come from DEX quotes. Stablecoins are pinned at $1; everything else uses market data.
+ */
+const WRAPPED_NATIVE: Partial<Record<ChainKey, string>> = {
+  ethereum: "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2",
+  bsc: "0xbb4cdb9cbd36b01bd1cbaebf2de08d9173bc095c",
+  solana: "So11111111111111111111111111111111111111112",
+};
+
+export const STABLECOINS: Partial<Record<ChainKey, string[]>> = {
+  ethereum: [
+    "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48", // USDC
+    "0xdac17f958d2ee523a2206206994597c13d831ec7", // USDT
+    "0x6b175474e89094c44da98b954eedeac495271d0f", // DAI
+  ],
+  bsc: [
+    "0x55d398326f99059ff775485246999027b3197955", // USDT
+    "0x8ac76a51cc950d9822d68b83fe1ad97b32cd580d", // USDC
+    "0xc5f0f7b66764f6ec8c8dff7ba683102295e16409", // FDUSD
+  ],
+  solana: [
+    "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", // USDC
+    "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB", // USDT
+  ],
+  mock: [MOCK_TOKENS[0]!.address],
+};
+
+const TTL_MS = 5 * 60_000;
+
+export class PriceService {
+  private cache = new Map<string, { price: number | null; at: number }>();
+  private catalog: TokenCatalog;
+
+  constructor(catalog: TokenCatalog) {
+    this.catalog = catalog;
+  }
+
+  async priceUsd(chain: ChainKey, asset: string): Promise<number | null> {
+    if (chain === "mock") return asset === NATIVE ? MOCK_NATIVE_PRICE_USD : MOCK_TOKENS.find((t) => t.address === asset)?.priceUsd ?? null;
+    if (STABLECOINS[chain]?.includes(asset)) return 1;
+    const lookup = asset === NATIVE ? WRAPPED_NATIVE[chain] : asset;
+    if (!lookup) return null; // testnets: no meaningful USD price
+    const k = `${chain}:${lookup}`;
+    const hit = this.cache.get(k);
+    if (hit && Date.now() - hit.at < TTL_MS) return hit.price;
+    const price = await this.catalog.marketPrice(chain, lookup, TTL_MS);
+    this.cache.set(k, { price, at: Date.now() });
+    return price;
+  }
+
+  async valueUsd(chain: ChainKey, asset: string, amount: bigint): Promise<number | null> {
+    const price = await this.priceUsd(chain, asset);
+    if (price === null) return null;
+    const decimals = await this.catalog.decimals(chain, asset);
+    return toFloat(amount, decimals) * price;
+  }
+
+  /** Base-unit amount of `asset` worth `usd`, or null without a price. */
+  async amountForUsd(chain: ChainKey, asset: string, usd: number): Promise<bigint | null> {
+    const price = await this.priceUsd(chain, asset);
+    if (!price) return null;
+    const decimals = await this.catalog.decimals(chain, asset);
+    // 1e6 fixed-point keeps sub-cent precision without float overflow in BigInt conversion.
+    return (BigInt(Math.floor((usd / price) * 1e6)) * 10n ** BigInt(decimals)) / 1_000_000n;
+  }
+}
+
+export function isStable(chain: ChainKey, asset: string): boolean {
+  return STABLECOINS[chain]?.includes(asset) ?? false;
+}

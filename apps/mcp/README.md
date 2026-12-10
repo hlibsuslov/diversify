@@ -1,0 +1,142 @@
+# Accrue MCP server
+
+A stdio [Model Context Protocol](https://modelcontextprotocol.io) server that lets an AI client (Claude Code, Claude Desktop, any MCP client) inspect an Accrue engine, design baskets and strategies, and use its safety controls.
+
+It is a thin client of Accrue's local HTTP API. It holds no wallet keys, has no database access and no chain access: everything goes through `ACCRUE_URL` with an API key, so the engine's own authorisation, limits and audit log apply to every call. The server enforces the key's scope; this package only documents it.
+
+## Setup
+
+1. Make sure the server is running and dependencies are installed (`pnpm install` at the repo root). Node 24 or newer runs the `.ts` entry point directly, no build step.
+2. In the admin panel open **Settings > API keys** and create a key. Copy the secret when it is shown: it is displayed once. Pick the lowest scope that does the job:
+   - `read`: every read tool, quotes, previews and token analysis.
+   - `control`: also enable or disable strategies, emergency stop and resume.
+   - `admin`: also create, change and delete baskets and strategies, import tokens, change global settings, derive wallets, simulate deposits and spend a pot now.
+3. Register the server with your client (below).
+
+Environment:
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `ACCRUE_API_KEY` | required | Sent as `Authorization: Bearer <key>`. Never logged or echoed in errors. |
+| `ACCRUE_URL` | `http://127.0.0.1:8787` | Base URL of the Accrue server. Use `https` for anything that is not localhost: a warning is printed to stderr for plain http to a remote host. |
+
+### Claude Code
+
+```sh
+claude mcp add accrue \
+  --env ACCRUE_URL=http://127.0.0.1:8787 \
+  --env ACCRUE_API_KEY=<your key> \
+  -- node /path/to/accrue/apps/mcp/src/main.ts
+```
+
+The default scope stores the key in your private Claude Code config. Do not commit it to a shared `.mcp.json`; if you share one, reference the variable instead (`"ACCRUE_API_KEY": "${ACCRUE_API_KEY}"`).
+
+### Claude Desktop
+
+Add to `claude_desktop_config.json` (Settings > Developer > Edit Config), using an absolute path:
+
+```json
+{
+  "mcpServers": {
+    "accrue": {
+      "command": "node",
+      "args": ["/path/to/accrue/apps/mcp/src/main.ts"],
+      "env": {
+        "ACCRUE_URL": "http://127.0.0.1:8787",
+        "ACCRUE_API_KEY": "<your key>"
+      }
+    }
+  }
+}
+```
+
+Restart the client. Ask it to run `get_overview` to check the connection.
+
+## Tools
+
+Every result is a short text summary plus the complete data as `structuredContent`. Amounts are shown in human units using each asset's decimals; where a token's decimals are unknown they are shown as raw base units. Tools that take an amount accept human units (`"0.25"`) or exact base units.
+
+### Scope `read`
+
+| Tool | What it does |
+| --- | --- |
+| `get_overview` | Mode (paper/live), kill switch, vault, chain health, 24h counts, volume, fees. Start here. |
+| `get_settings` | Mode, kill switch, global limits, gas reserve and top-up, market-data sources. |
+| `list_chains` | Chains with health and available DEXes. |
+| `list_wallets` | Wallet ids, chains, public addresses, roles, key source. Never keys. |
+| `get_wallet_balances` | Balances of one wallet with USD values. |
+| `get_wallet_gas` | Native balance, reserve, swap fee per level (native and USD) and runway. |
+| `get_deposit_addresses` | Where to send money: per strategy its address, chain, basket and token count, gas runway, low flag and the native top-up to send first (Solana: about 0.003 SOL per new token account). Addresses with no strategy are flagged as not invested. |
+| `list_address_book` | The owner's allowed forward destinations. Read-only. |
+| `list_baskets` | Baskets with token weights. |
+| `list_strategies` / `get_strategy` | Strategies with schedule, rebalance, fee guard, stock rules and live state (pot, next run, why it waits). |
+| `preview_batch` | Live quotes for what the strategy would buy with its current pot, plus estimated fees. Nothing is executed. |
+| `search_tokens` / `get_token` | Token catalog: market data, asset class, risk flags, stock details (provider, halted, multiplier, premium). |
+| `refresh_token_analysis` | Re-fetch market data and re-run risk checks for one token. |
+| `list_deposits` / `list_executions` / `list_events` | Activity. |
+| `get_analytics` | Invested, value, PnL, fees and actual vs target weights by range. |
+| `quote_swap` | Price quote for a swap. Nothing is executed. |
+
+### Scope `control`
+
+| Tool | What it does |
+| --- | --- |
+| `set_strategy_enabled` | Enable or disable one strategy. Enabling can spend real funds in live mode. |
+| `emergency_stop` | Kill switch on: no new trades, new executions are held. Safe to call at any time. |
+| `resume_trading` | Kill switch off. The mode (paper or live) is unchanged. |
+
+### Scope `admin`
+
+| Tool | What it does |
+| --- | --- |
+| `create_basket` / `update_basket` / `delete_basket` | Manage baskets (tokens and weights in basis points summing to 10000). Updates merge: pass only what changes. |
+| `create_strategy` | Create a strategy. Always created disabled; there is no `enabled` field. |
+| `update_strategy` | Change a strategy. Omitted fields keep their value; never changes whether it is enabled. |
+| `delete_strategy` | Delete a strategy. Refused while it is enabled. |
+| `run_strategy_now` | Spend the pot immediately, ignoring schedule and fee guard. Requires `confirm: true`. |
+| `import_token` / `set_token_favorite` | Add a token to the catalog by address; bookmark a token. |
+| `update_settings` | Global caps, gas reserve and top-up, confirmations, deposit age guard, market-data sources. Nested values merge with the current ones. |
+| `derive_wallet` | Next wallet from the owner's recovery phrase. Returns the public address only. |
+| `simulate_deposit` | Fake deposit to exercise enabled strategies. Always paper-only. |
+
+Tool annotations tell the client what is safe to auto-approve: read tools are `readOnlyHint`; `emergency_stop` only restricts; tools that replace or delete configuration, enable strategies or spend are marked destructive.
+
+## Prompts and the guide
+
+- Resource `accrue://guide`: the safety model, concepts, how to choose assets (crypto liquidity of $250k or more and no high risk; for stocks provider, halted flag, market hours and premium), sizing for small deposits and the approval workflow.
+- Prompt `design_strategy` (arguments `budgetPerDeposit`, `chains`, `goals`): vet wallets, gas and tokens, build baskets, create the strategy disabled, verify it, present the plan and wait for explicit approval before enabling.
+- Prompt `review_portfolio` (argument `focus`): read-only review of wallets, gas, setup, results, failures and token risk, ending with a prioritised list of fixes for the owner to approve.
+
+Note that `preview_batch` needs money in the pot, and a strategy only receives deposits while it is enabled, so a brand-new disabled strategy has nothing to preview. The prompts tell the agent to check liquidity, impact and fees with `quote_swap` and `get_wallet_gas` first.
+
+## What is deliberately not here
+
+There is no tool to switch between paper and live mode, place a trade or withdraw, reveal or import keys or the recovery phrase, touch the vault, edit the address book, create or revoke API keys, or delete wallets. Those stay in the admin panel, behind the owner's sign-in and confirmations, and the server refuses them for every API key regardless of scope.
+
+Reasons:
+
+- An assistant reads untrusted text all the time: token names and symbols, event messages, web pages. Anything that can move funds from a chat is a path for prompt injection to move funds. A poisoned token description must never be able to exfiltrate funds or secrets.
+- What remains can only reduce activity (kill switch) or configure strategies within the owner's own limits. Bought tokens can only be forwarded to addresses the owner put in the address book. Going live needs a human, `ACCRUE_ALLOW_LIVE` on the server and a typed confirmation in the panel.
+- Strategies are created disabled and `create_strategy` and `update_strategy` cannot enable them. The guide and prompts require the agent to show the plan and get explicit approval before `set_strategy_enabled`.
+- Keys never leave the server, so a leaked MCP config cannot leak them. A leaked `read` key exposes balances and history; an `admin` key can also change configuration, so give it only to a client you trust and revoke any key in Settings > API keys.
+
+Tool output that comes from third parties (token names, risk messages, event text) is cleaned of control characters and length-limited, and the server's instructions tell the model to treat it as data.
+
+## Errors
+
+Failures come back as tool errors (`isError`) with a message the model can act on:
+
+- `401` bad or revoked key: check `ACCRUE_API_KEY`.
+- `403` key scope too low, or an action reserved for the owner.
+- `404` unknown id or token; `400` or `422` invalid input, with the server's message; `409` refused by the engine's state (kill switch on, empty pot, basket in use).
+- Cannot reach the server or timeout (15 s, up to 90 s for token analysis and previews): check that Accrue is running and `ACCRUE_URL`.
+- Unexpected response shape: the MCP server and the Accrue API are out of sync; update both.
+
+## Development
+
+```sh
+pnpm --filter @accrue/mcp exec tsc --noEmit
+pnpm --filter @accrue/mcp exec vitest run
+```
+
+Tests mock `fetch`, and some drive the server through an in-memory MCP client. Source: `src/main.ts` (stdio entry), `src/client.ts` (HTTP wrapper and error mapping), `src/toolkit.ts` (tool plumbing and asset lookup), `src/tools.ts` (read and control tools), `src/admin-tools.ts` (admin tools), `src/format.ts` (text summaries), `src/guide.ts` and `src/prompts.ts` (guide resource and prompts).

@@ -1,0 +1,92 @@
+# Changelog
+
+All notable changes to this project are documented in this file.
+
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows
+[Semantic Versioning](https://semver.org/spec/v2.0.0.html). While the major version is 0, a minor release
+may contain breaking changes; they are listed under **Changed** or **Removed** and called out in the release notes.
+How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
+
+## [Unreleased]
+
+## [0.1.0] - 2026-12-10
+
+First public release.
+
+### Added
+
+- **Deposit-triggered DCA.** Money sent to a strategy's own address is detected, credited to the strategy's pot in the
+  same database transaction as the deposit and the scan cursor, and spent on every deposit, once a day or when the pot
+  reaches an amount, only if the network fee is an acceptable share of the buy. A failed or gas-starved buy returns the
+  money to the pot with a cooldown instead of dropping it.
+- **Baskets.** Weighted baskets that mix top-1000 crypto and tokenized stocks (xStocks, Ondo) with a cash share kept
+  in stablecoins, sector rotation and buy-only rebalancing toward target weights. Stock legs can wait for US market
+  hours.
+- **Chains and DEXes.** Ethereum (Uniswap V3 and V2), BNB Smart Chain (PancakeSwap V3 and V2) and Solana (Jupiter).
+  Testnets (`sepolia`, `bsc-testnet`, `solana-devnet`) and an in-memory simulator chain. Chains are pluggable behind one
+  driver interface ([docs/CHAINS.md](docs/CHAINS.md)); RPC endpoints fail over and can be your own.
+- **Self-custody.** Keys are derived from a recovery phrase you back up, sealed with scrypt and AES-256-GCM bound to
+  each wallet, decrypted only to sign and never sent anywhere. One deposit address per strategy. No hosted backend,
+  account, token or telemetry. Sign-in with an EVM wallet (EIP-6963) or a Solana wallet (Wallet Standard); the first
+  sign-in with the one-time setup code makes that wallet the owner.
+- **Paper and live modes.** Paper by default: real deposits are detected and real DEX quotes are simulated against chain
+  state, but nothing is signed. Live needs `ACCRUE_ALLOW_LIVE=true` on the server and the owner's switch in the panel,
+  both re-checked right before every signature.
+- **Safety guards.** Per-trade, per-strategy and global USD caps, a gas reserve that is never spent, price impact,
+  slippage with `minOut` enforced on-chain, minimum liquidity, fee share and transaction simulation before signing;
+  a swap is refused when the simulated output is below `minOut`. On Solana only Jupiter swap instruction shapes are
+  signed, with a capped priority fee. Signed transactions are stored before they are broadcast, so a crash never causes
+  a second signature. Forwards and withdrawals go only to your address book or your own wallets, and adding a
+  destination needs the master password. Emergency stop from the panel, the CLI, MCP and Telegram.
+- **Activity trace.** The full path of every deposit in one timeline (deposit, batch, buys, delivery) with a grouped feed
+  and filters.
+- **Telegram bot.** Notifications, `/status`, `/addresses`, `/strategies`, `/stop` and `/resume`. The bot binds to its
+  owner with a one-time code (stored hashed, 15 minutes, single use).
+- **MCP server** (`apps/mcp`). Lets an AI agent inspect the engine, design baskets and strategies and use the
+  emergency stop, with `read`, `control` and `admin` key scopes. Strategies created through MCP start disabled. There are
+  no tools for live mode, trades, withdrawals, the address book or keys. Text that comes from chains and token lists is
+  marked as untrusted data.
+- **Data sources** (owner-only). Your own block explorers, contract checkers, RPC endpoints and the AI assistant that
+  token-check links open in. Token analysis is shown for information and does not block a purchase.
+- **Privacy mode.** Blurs amounts, addresses and QR codes in the panel.
+- **Passkey unlock.** Unlock the vault after a restart with a device-bound passkey (WebAuthn PRF) instead of typing the
+  master password ([docs/adr/0001-passkey-unlock.md](docs/adr/0001-passkey-unlock.md)).
+- **On-demand mode.** Run the engine only when you need it (`accrue-on-demand` Compose profile or
+  `ACCRUE_EXIT_WHEN_IDLE_SEC`): it catches up on missed blocks, answers `/api/ready` when done and stops itself when idle.
+- **Admin panel.** React panel with a home page of configurable widgets, strategy editor with Economy, Standard and Fast
+  presets, tokens page with sortable table and filters, wallets with receive QR and send with a confirm step, activity,
+  settings, API keys. English and Ukrainian.
+- **Basket edits on a running strategy.** Holdings, cost basis and PnL come from executed trades, so a token removed
+  from the basket keeps its row (target 0%) and adding it back continues the same position. Every change of tokens or
+  weights is recorded and shown as a timeline; unsigned buys of a removed token are cancelled and returned to the pot
+  exactly once.
+- **CLI** (`pnpm cli <status | kill | paper | reset-owner>`): status, emergency stop, back to paper mode and owner reset
+  without the panel.
+- **Deployment.** Docker image for linux/amd64 and linux/arm64 (runs on a Raspberry Pi), Compose file with a read-only
+  root filesystem, dropped capabilities and a health check, `/api/health` and `/api/ready` endpoints.
+- **Release pipeline.** Tagged releases build a multi-arch image published to `ghcr.io/hlibsuslov/diversify`, signed with
+  cosign (keyless) and shipped with an SBOM and build provenance.
+- **Experimental non-custodial vault** contracts (`contracts/`, Foundry). Unaudited; not for mainnet.
+- Documentation: architecture, chain-driver guide, non-custodial vault design, threat model, performance notes, security
+  policy, contributing guide and disclaimer.
+
+### Security
+
+- Telegram binding requires the one-time code; a username is only a hint.
+- Deposits are credited only up to a safe height: 12 confirmations on Ethereum, 15 on BNB Smart Chain (configurable) and
+  the finalized commitment on Solana. Native arrivals the engine cannot explain raise a warning.
+- Watch-only wallets never count as the engine's own transfer destinations.
+- Authorization is decided on the routed path, so percent-encoded or absolute-form request targets cannot skip sign-in
+  or the owner-only routes of API keys; the panel answers only to loopback names and `ACCRUE_ALLOWED_HOSTS` (DNS
+  rebinding); internal errors are not echoed to clients; frame, sniffing and referrer headers are set.
+- A replacement transaction reuses the nonce of the one it replaces, and a transaction is given up on only after
+  repeated checks, so a lagging RPC node cannot cause a second buy or withdrawal. The emergency stop is re-checked right
+  before signing and broadcasting; state changes are conditional, so a cancelled buy is never signed.
+- Jupiter quotes are checked against the strategy's slippage and independent prices; the global daily cap is reserved
+  before a buy starts; native output is measured, and a native forward never touches the gas reserve.
+- Token icons cannot be fetched from private IPv6 or IPv4-mapped addresses; third-party responses are size-capped;
+  a backup is restored only if every key matches its address and its KDF is not weaker than the current one.
+- Vulnerabilities are reported privately: see [SECURITY.md](SECURITY.md).
+
+[Unreleased]: https://github.com/hlibsuslov/diversify/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/hlibsuslov/diversify/releases/tag/v0.1.0

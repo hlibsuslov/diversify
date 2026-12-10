@@ -1,0 +1,73 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { FastifyInstance } from "fastify";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { buildServer } from "../src/api/http.ts";
+import { createApp, type App } from "../src/app.ts";
+import { loadConfig } from "../src/config.ts";
+
+let dir: string;
+let app: App | null = null;
+let server: FastifyInstance | null = null;
+
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), "accrue-headers-"));
+  mkdirSync(join(dir, "web"));
+  writeFileSync(join(dir, "web", "index.html"), "<!doctype html><title>accrue</title><script>/* boot */</script>");
+  vi.spyOn(console, "log").mockImplementation(() => undefined);
+});
+afterEach(async () => {
+  vi.restoreAllMocks();
+  await server?.close();
+  app?.stop();
+  app = null;
+  server = null;
+  rmSync(dir, { recursive: true, force: true });
+});
+
+async function boot(auth: "wallet" | "none"): Promise<FastifyInstance> {
+  app = await createApp(loadConfig({ ACCRUE_DATA_DIR: dir, ACCRUE_CHAINS: "mock", ACCRUE_AUTH: auth, ACCRUE_WEB_DIR: join(dir, "web") }));
+  server = await buildServer(app);
+  return server;
+}
+
+const hardened = {
+  "x-frame-options": "DENY",
+  "x-content-type-options": "nosniff",
+  "referrer-policy": "no-referrer",
+  "content-security-policy": "frame-ancestors 'none'",
+};
+
+describe("security headers", () => {
+  it("are on API answers, the web app, 401s and rejected hosts alike", async () => {
+    const s = await boot("wallet");
+    const answers = await Promise.all([
+      s.inject({ method: "GET", url: "/api/health" }),
+      s.inject({ method: "GET", url: "/" }),
+      s.inject({ method: "GET", url: "/some/client/route" }), // SPA fallback
+      s.inject({ method: "GET", url: "/api/wallets" }), // 401
+      s.inject({ method: "GET", url: "/api/health", headers: { host: "evil.example" } }), // 421
+    ]);
+    expect(answers.map((r) => r.statusCode)).toEqual([200, 200, 200, 401, 421]);
+    for (const res of answers) expect(res.headers).toMatchObject(hardened);
+  });
+
+  it("leave script-src alone: the web app's index.html has an inline boot script", async () => {
+    const s = await boot("wallet");
+    const csp = String((await s.inject({ method: "GET", url: "/" })).headers["content-security-policy"]);
+    expect(csp).not.toMatch(/script-src|default-src/);
+  });
+
+  it("keep an icon route's own stricter policy", async () => {
+    mkdirSync(join(dir, "icons"));
+    writeFileSync(join(dir, "icons", "mock_native.bin"), "<svg xmlns='http://www.w3.org/2000/svg'/>");
+    writeFileSync(join(dir, "icons", "mock_native.bin.json"), JSON.stringify({ type: "image/svg+xml" }));
+    const s = await boot("none");
+
+    const res = await s.inject({ method: "GET", url: "/api/tokens/mock/native/icon" });
+    expect(res.statusCode).toBe(200);
+    expect(res.headers["content-security-policy"]).toBe("default-src 'none'; style-src 'unsafe-inline'; sandbox");
+    expect(res.headers).toMatchObject({ "x-frame-options": "DENY", "x-content-type-options": "nosniff", "referrer-policy": "no-referrer" });
+  });
+});

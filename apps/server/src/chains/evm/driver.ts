@@ -1,0 +1,619 @@
+import { CHAINS, NATIVE } from "@accrue/shared";
+import type { ChainKey, ChainKind, ChainMeta, DexId } from "@accrue/shared";
+import {
+  TransactionReceiptNotFoundError,
+  bytesToHex,
+  hexToBytes,
+  hexToString,
+  isAddress,
+  keccak256,
+  parseTransaction,
+  recoverTransactionAddress,
+  toEventSelector,
+} from "viem";
+import type { Address, Hex, TransactionReceipt, TransactionSerialized } from "viem";
+import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
+import type {
+  ChainDriver,
+  FeeLevel,
+  FeeOptions,
+  PreparedTx,
+  RiskFlag,
+  ScanDepositsOptions,
+  ScanResult,
+  SecretKey,
+  SignedTx,
+  SimulationResult,
+  SwapQuote,
+  SwapQuoteRequest,
+  TokenMeta,
+  TxStatus,
+  VaultSupport,
+} from "../types.ts";
+import { erc20Abi, erc20Bytes32Abi, transferEvent, withdrawalEvent } from "./abis.ts";
+import { analyzeEvmToken } from "./analyze.ts";
+import { createEvmClient } from "./client.ts";
+import type { EvmClient } from "./client.ts";
+import { evmChainConfig, isEvmChainKey } from "./dexes.ts";
+import type { Dex, EvmChainConfig } from "./dexes.ts";
+import { NotTokenError, errorText, isExecutionFailure, revertReason } from "./errors.ts";
+import { FEE_CACHE_MS, TYPICAL_SWAP_GAS, feesFor, loadFeeSnapshot } from "./fees.ts";
+import type { FeeSnapshot } from "./fees.ts";
+import { candidatePaths, minOutFor, priceImpactBps, referenceAmount, toAddress } from "./math.ts";
+import { bestRoute, quoteRoute, routeLabel } from "./quote.ts";
+import type { RouteQuote } from "./quote.ts";
+import { scanDeposits } from "./scan.ts";
+import type { ScanLog, ScanOptions, ScanSource } from "./scan.ts";
+import { SWAP_DEADLINE_SECONDS, approveTx, checkedQuote, parseTxPayload, swapTx, transferTx } from "./swap.ts";
+import type { SwapPayload } from "./swap.ts";
+import { EvmVault } from "./vault.ts";
+
+export interface EvmDriverOptions {
+  chain: ChainKey;
+  rpcUrls: string[];
+  /** Blocks behind the head that count as final for deposits. */
+  confirmations: number;
+  /** Also detect incoming native-coin transfers by reading every block (default true). */
+  scanNative?: boolean;
+  /** Max block span of one eth_getLogs request (default 2000). */
+  maxLogBlocks?: number;
+  /** Max blocks read with full transactions per scanDeposits call (default 300). */
+  maxNativeBlocks?: number;
+  /** AccrueVaultFactory on this chain (env ACCRUE_VAULT_FACTORY_<CHAIN>); unset = vault mode not configured here. */
+  vaultFactory?: string;
+}
+
+const DEFAULT_FEE_LEVEL: FeeLevel = "standard";
+const GAS_BUFFER_NUM = 12n;
+const GAS_BUFFER_DEN = 10n;
+const ALREADY_KNOWN = /already known|known transaction|already imported|already in mempool|already exists/;
+const TRANSFER_TOPIC = toEventSelector(transferEvent);
+const WITHDRAWAL_TOPIC = toEventSelector(withdrawalEvent);
+const NONCE_TOO_LOW = /nonce too low|nonce is too low|nonce has already been used/;
+
+function accountFromSecret(key: SecretKey) {
+  if (key.length !== 32) throw new Error("EVM secret must be exactly 32 bytes");
+  return privateKeyToAccount(bytesToHex(key));
+}
+
+function parseVaultFactory(chain: ChainKey, value: string | undefined): Address | null {
+  const trimmed = value?.trim();
+  if (!trimmed) return null;
+  if (!isAddress(trimmed)) throw new Error(`EvmDriver(${chain}): vaultFactory is not a valid address`);
+  return trimmed.toLowerCase() as Address;
+}
+
+function topicAddress(topic: Hex): string {
+  return `0x${topic.slice(-40)}`.toLowerCase();
+}
+
+function shortAddress(address: string): string {
+  return `${address.slice(0, 6)}…${address.slice(-4)}`;
+}
+
+function bytes32ToString(value: Hex): string {
+  // eslint-disable-next-line no-control-regex
+  return hexToString(value, { size: 32 }).replace(/[\u0000-\u001f]/g, "").trim();
+}
+
+/** Adapts a viem client to the narrow interface the scanner reads. */
+/**
+ * Many public RPCs reject eth_getLogs without a contract filter. The first rejection switches this
+ * source to a filtered query over `watched()` (stablecoins, wrapped native, strategy trigger tokens),
+ * so deposits of those tokens are still seen; a private RPC keeps the unfiltered, catch-all query.
+ */
+function viemScanSource(client: EvmClient, watched: () => Address[]): ScanSource {
+  let filtered = false;
+  const query = async (wallet: Address, fromBlock: bigint, toBlock: bigint) => {
+    if (!filtered) {
+      try {
+        return await client.getLogs({ event: transferEvent, args: { to: wallet }, fromBlock, toBlock });
+      } catch {
+        filtered = true;
+      }
+    }
+    return client.getLogs({ address: watched(), event: transferEvent, args: { to: wallet }, fromBlock, toBlock });
+  };
+  return {
+    async getTransferLogs(wallet, fromBlock, toBlock): Promise<ScanLog[]> {
+      const logs = await query(wallet as Address, fromBlock, toBlock);
+      const out: ScanLog[] = [];
+      for (const log of logs) {
+        const fromTopic = log.topics[1];
+        // ERC-721 shares the Transfer signature but indexes the token id (4 topics, empty data): not a fungible deposit.
+        if (log.topics.length !== 3 || !fromTopic || log.data.length !== 66) continue;
+        out.push({
+          token: log.address,
+          txHash: log.transactionHash,
+          logIndex: log.logIndex,
+          blockNumber: log.blockNumber,
+          from: topicAddress(fromTopic),
+          amount: BigInt(log.data),
+        });
+      }
+      return out;
+    },
+    async getBlockWithTxs(blockNumber) {
+      const block = await client.getBlock({ blockNumber, includeTransactions: true });
+      return {
+        timestamp: block.timestamp,
+        transactions: block.transactions.map((t) => ({ hash: t.hash, from: t.from, to: t.to, value: t.value })),
+      };
+    },
+    async getBlockTimestamp(blockNumber) {
+      return (await client.getBlock({ blockNumber })).timestamp;
+    },
+    async getTx(hash) {
+      const tx = await client.getTransaction({ hash: hash as Hex });
+      return { from: tx.from, to: tx.to };
+    },
+    async getTxSucceeded(hash) {
+      return (await client.getTransactionReceipt({ hash: hash as Hex })).status === "success";
+    },
+    async getAccountState(wallet, blockNumber, { code }) {
+      const address = wallet as Address;
+      const [balance, nonce, bytecode] = await Promise.all([
+        client.getBalance({ address, blockNumber }),
+        client.getTransactionCount({ address, blockNumber }),
+        code ? client.getCode({ address, blockNumber }) : Promise.resolve("0x" as const),
+      ]);
+      return { balance, nonce, plain: code ? bytecode === undefined || bytecode === "0x" : null };
+    },
+  };
+}
+
+export class EvmDriver implements ChainDriver {
+  readonly chain: ChainKey;
+  readonly kind: ChainKind = "evm";
+  /** Non-custodial vault mode; `vault.factory()` is null until `vaultFactory` is configured. */
+  readonly vault: VaultSupport;
+
+  private readonly meta: ChainMeta;
+  private readonly cfg: EvmChainConfig;
+  private readonly client: EvmClient;
+  private readonly confirmations: bigint;
+  private readonly scanOptions: ScanOptions;
+  private readonly scanSource: ScanSource;
+  private readonly tokenMetaCache = new Map<string, TokenMeta>();
+
+  constructor(options: EvmDriverOptions) {
+    if (!isEvmChainKey(options.chain)) throw new Error(`EvmDriver does not support chain "${options.chain}"`);
+    const { confirmations } = options;
+    if (!Number.isInteger(confirmations) || confirmations < 0) {
+      throw new Error(`EvmDriver(${options.chain}): confirmations must be a non-negative integer`);
+    }
+    const maxLogBlocks = options.maxLogBlocks ?? 2000;
+    const maxNativeBlocks = options.maxNativeBlocks ?? 300;
+    if (!Number.isInteger(maxLogBlocks) || maxLogBlocks < 1 || !Number.isInteger(maxNativeBlocks) || maxNativeBlocks < 1) {
+      throw new Error(`EvmDriver(${options.chain}): maxLogBlocks and maxNativeBlocks must be positive integers`);
+    }
+
+    this.chain = options.chain;
+    this.meta = CHAINS[options.chain];
+    this.cfg = evmChainConfig(options.chain);
+    this.client = createEvmClient(options.chain, options.rpcUrls);
+    this.confirmations = BigInt(confirmations);
+    this.scanOptions = { scanNative: options.scanNative ?? true, maxLogBlocks, maxNativeBlocks };
+    this.vault = new EvmVault({
+      chainName: this.meta.name,
+      client: this.client,
+      cfg: this.cfg,
+      factory: parseVaultFactory(options.chain, options.vaultFactory),
+      factoryEnvName: `ACCRUE_VAULT_FACTORY_${options.chain.toUpperCase().replace(/-/g, "_")}`,
+    });
+    this.scanSource = viemScanSource(this.client, () => {
+      const base = [this.cfg.wrappedNative.address, ...this.cfg.stables.map((s) => s.address)];
+      return [...new Set([...base, ...this.extraWatched].map((a) => a.toLowerCase()))] as Address[];
+    });
+  }
+
+  private extraWatched: string[] = [];
+  /** Tokens whose deposits must be detected even when the RPC only allows address-filtered log queries. */
+  setWatchedTokens(assets: string[]): void {
+    this.extraWatched = assets.filter((a) => a !== NATIVE && isAddress(a, { strict: false }));
+  }
+
+  // --- heights and deposits -------------------------------------------------------------------
+
+  getHead(): Promise<bigint> {
+    return this.client.getBlockNumber({ cacheTime: 0 });
+  }
+
+  async getSafeHeight(): Promise<bigint> {
+    const safe = (await this.getHead()) - this.confirmations;
+    return safe > 0n ? safe : 0n;
+  }
+
+  scanDeposits(wallet: string, fromCursor: string | null, toHeight: bigint, opts?: ScanDepositsOptions): Promise<ScanResult> {
+    const ignoreSenders = opts?.ignoreSenders?.map(toAddress);
+    return scanDeposits(this.scanSource, this.scanOptions, toAddress(wallet), fromCursor, toHeight, { ignoreSenders, probe: opts?.probe });
+  }
+
+  // --- balances and token info ----------------------------------------------------------------
+
+  async getBalance(wallet: string, asset: string): Promise<bigint> {
+    const owner = toAddress(wallet);
+    if (asset === NATIVE) return this.client.getBalance({ address: owner });
+    return this.client.readContract({
+      address: toAddress(asset),
+      abi: erc20Abi,
+      functionName: "balanceOf",
+      args: [owner],
+    });
+  }
+
+  async getTokenMeta(asset: string): Promise<TokenMeta> {
+    if (asset === NATIVE) {
+      return { address: NATIVE, symbol: this.meta.nativeSymbol, name: this.meta.nativeSymbol, decimals: this.meta.nativeDecimals };
+    }
+    const address = toAddress(asset);
+    const cached = this.tokenMetaCache.get(address);
+    if (cached) return cached;
+
+    const [symbol, name, decimals, symbol32, name32] = await this.client.multicall({
+      allowFailure: true,
+      contracts: [
+        { address, abi: erc20Abi, functionName: "symbol" },
+        { address, abi: erc20Abi, functionName: "name" },
+        { address, abi: erc20Abi, functionName: "decimals" },
+        { address, abi: erc20Bytes32Abi, functionName: "symbol" },
+        { address, abi: erc20Bytes32Abi, functionName: "name" },
+      ],
+    });
+    if (decimals.status !== "success") {
+      throw new NotTokenError(`${address} is not an ERC-20 token on ${this.meta.name} (decimals() failed)`);
+    }
+    const text = (primary: typeof symbol, legacy: typeof symbol32): string => {
+      if (primary.status === "success") return String(primary.result);
+      return legacy.status === "success" ? bytes32ToString(legacy.result) : "";
+    };
+    const meta: TokenMeta = {
+      address,
+      symbol: text(symbol, symbol32) || "UNKNOWN",
+      name: text(name, name32) || "Unknown token",
+      decimals: decimals.result,
+    };
+    this.tokenMetaCache.set(address, meta);
+    return meta;
+  }
+
+  // --- quoting and building ---------------------------------------------------------------------
+
+  private enabledDexes(requested?: DexId[]): Dex[] {
+    const wanted = new Set<DexId>(requested ?? this.meta.dexes);
+    const dexes = this.cfg.dexes.filter((d) => wanted.has(d.id));
+    if (dexes.length === 0) throw new Error(`No supported DEX on ${this.meta.name} for: ${[...wanted].join(", ")}`);
+    return dexes;
+  }
+
+  private async symbolsOf(tokens: readonly Address[]): Promise<(token: Address) => string> {
+    const known = new Map<string, string>(
+      [this.cfg.wrappedNative, ...this.cfg.stables].map((t) => [t.address.toLowerCase(), t.symbol]),
+    );
+    await Promise.all(
+      tokens
+        .filter((t) => !known.has(t))
+        .map(async (t) => {
+          try {
+            known.set(t, (await this.getTokenMeta(t)).symbol);
+          } catch {
+            // Cosmetic only: the route label falls back to a shortened address.
+          }
+        }),
+    );
+    return (token) => known.get(token) ?? shortAddress(token);
+  }
+
+  async quote(req: SwapQuoteRequest): Promise<SwapQuote> {
+    if (req.amountIn <= 0n) throw new Error("amountIn must be positive");
+    const nativeIn = req.assetIn === NATIVE;
+    const nativeOut = req.assetOut === NATIVE;
+    const wrapped = toAddress(this.cfg.wrappedNative.address);
+    const tokenIn = nativeIn ? wrapped : toAddress(req.assetIn);
+    // Native output is routed to the wrapped coin, which the swap transaction unwraps for the recipient.
+    const tokenOut = nativeOut ? wrapped : toAddress(req.assetOut);
+    if (tokenIn === tokenOut) throw new Error("assetIn and assetOut are the same asset (wrapping is not a swap)");
+
+    const dexes = this.enabledDexes(req.dexes);
+    const intermediates = [wrapped, ...this.cfg.stables.map((s) => toAddress(s.address))];
+    const best = await bestRoute(this.client, dexes, candidatePaths(tokenIn, tokenOut, intermediates), req.amountIn);
+
+    const [priceImpact, symbolOf] = await Promise.all([
+      this.priceImpact(best, req.amountIn),
+      this.symbolsOf(best.route.tokens),
+    ]);
+    const payload: SwapPayload = {
+      v: 1,
+      kind: best.route.dex.kind,
+      path: best.route.tokens,
+      fees: best.route.fees,
+      nativeIn,
+      nativeOut,
+    };
+    return {
+      dex: best.route.dex.id,
+      assetIn: nativeIn ? NATIVE : tokenIn,
+      assetOut: nativeOut ? NATIVE : tokenOut,
+      amountIn: req.amountIn,
+      expectedOut: best.out,
+      minOut: minOutFor(best.out, req.slippageBps),
+      priceImpactBps: priceImpact,
+      route: routeLabel(best.route, symbolOf, nativeOut ? this.meta.nativeSymbol : undefined),
+      liquidityUsd: null,
+      gasEstimate: null,
+      payload,
+      quotedAt: Date.now(),
+    };
+  }
+
+  /** Re-quotes the winning route with a 1/1000 reference amount and compares the effective prices. */
+  private async priceImpact(best: RouteQuote, amountIn: bigint): Promise<number | null> {
+    const refIn = referenceAmount(amountIn);
+    try {
+      const refOut = await quoteRoute(this.client, best.route, refIn);
+      return priceImpactBps(amountIn, best.out, refIn, refOut);
+    } catch (err) {
+      if (isExecutionFailure(err)) return null;
+      throw err;
+    }
+  }
+
+  async buildSwap(quote: SwapQuote, wallet: string, recipient: string): Promise<PreparedTx[]> {
+    const { dex, payload } = checkedQuote(this.cfg, this.meta.name, quote);
+    const nativeIn = quote.assetIn === NATIVE;
+
+    const owner = toAddress(wallet);
+    const to = toAddress(recipient);
+    const txs: PreparedTx[] = [];
+
+    if (!nativeIn) {
+      const token = toAddress(quote.assetIn);
+      const allowance = await this.client.readContract({
+        address: token,
+        abi: erc20Abi,
+        functionName: "allowance",
+        args: [owner, dex.router],
+      });
+      if (allowance < quote.amountIn) {
+        // USDT-style tokens refuse approve(non-zero -> non-zero), so clear a stale allowance first.
+        if (allowance > 0n) txs.push(approveTx("approve-reset", token, dex.router, 0n, false));
+        txs.push(approveTx("approve", token, dex.router, quote.amountIn, txs.length > 0));
+      }
+    }
+    const deadline = BigInt(Math.floor(Date.now() / 1000) + SWAP_DEADLINE_SECONDS);
+    txs.push(
+      swapTx({ dex, payload, amountIn: quote.amountIn, minOut: quote.minOut, recipient: to, deadline }, txs.length > 0),
+    );
+    return txs;
+  }
+
+  async buildTransfer(wallet: string, asset: string, to: string, amount: bigint): Promise<PreparedTx[]> {
+    toAddress(wallet);
+    if (amount <= 0n) throw new Error("Transfer amount must be positive");
+    return [transferTx(asset === NATIVE ? NATIVE : toAddress(asset), toAddress(to), amount)];
+  }
+
+  // --- simulation, signing, broadcasting -----------------------------------------------------------
+
+  private feeCache: { at: number; snapshot: FeeSnapshot } | null = null;
+
+  /** One read of the fee market; `maxAgeMs` 0 forces a fresh read (signing), FEE_CACHE_MS allows reuse (estimates). */
+  private async feeSnapshot(maxAgeMs: number): Promise<FeeSnapshot> {
+    const cached = this.feeCache;
+    if (cached && Date.now() - cached.at <= maxAgeMs) return cached.snapshot;
+    const snapshot = await loadFeeSnapshot(this.client, this.cfg.feeModel);
+    this.feeCache = { at: Date.now(), snapshot };
+    return snapshot;
+  }
+
+  async estimateSwapFee(level: FeeLevel): Promise<bigint> {
+    return TYPICAL_SWAP_GAS * feesFor(await this.feeSnapshot(FEE_CACHE_MS), level).effectiveGasPrice;
+  }
+
+  async simulate(tx: PreparedTx, wallet: string): Promise<SimulationResult> {
+    const { to, data, value } = parseTxPayload(tx.payload);
+    // Vault mode: the operator sends the transaction, the wallet argument is only the vault that holds the funds.
+    const account = toAddress(tx.from ?? wallet);
+    try {
+      await this.client.call({ account, to, data, value });
+      const [gas, snapshot] = await Promise.all([
+        this.client.estimateGas({ account, to, data, value }),
+        this.feeSnapshot(0),
+      ]);
+      const { effectiveGasPrice } = feesFor(snapshot, DEFAULT_FEE_LEVEL);
+      return { ok: true, error: null, fee: gas * effectiveGasPrice, amountOut: null };
+    } catch (err) {
+      if (!isExecutionFailure(err)) throw err;
+      return { ok: false, error: revertReason(err), fee: null, amountOut: null };
+    }
+  }
+
+  /** `opts.feeLevel` picks the bid for inclusion (default "standard"); see fees.ts for what each level pays. */
+  async sign(tx: PreparedTx, key: SecretKey, opts?: FeeOptions): Promise<SignedTx> {
+    const account = accountFromSecret(key);
+    if (tx.from !== undefined && toAddress(tx.from) !== account.address.toLowerCase()) {
+      throw new Error(`This transaction must be signed by ${toAddress(tx.from)}, but the key belongs to ${account.address.toLowerCase()}`);
+    }
+    const { to, data, value, gas: fixedGas } = parseTxPayload(tx.payload);
+
+    const estimateGas = async (): Promise<bigint> => {
+      if (fixedGas !== undefined) return fixedGas;
+      try {
+        const estimate = await this.client.estimateGas({ account: account.address, to, data, value });
+        return (estimate * GAS_BUFFER_NUM) / GAS_BUFFER_DEN;
+      } catch (err) {
+        if (!isExecutionFailure(err)) throw err;
+        throw new Error(`Transaction would fail: ${revertReason(err)}`, { cause: err });
+      }
+    };
+    const [nonce, gas, snapshot] = await Promise.all([
+      opts?.nonce !== undefined ? Promise.resolve(opts.nonce) : this.client.getTransactionCount({ address: account.address, blockTag: "pending" }),
+      estimateGas(),
+      this.feeSnapshot(0),
+    ]);
+    const fees = feesFor(snapshot, opts?.feeLevel ?? DEFAULT_FEE_LEVEL);
+
+    const base = { chainId: this.cfg.evmChainId, nonce, gas, to, data, value };
+    const raw =
+      fees.type === "eip1559"
+        ? await account.signTransaction({
+            ...base,
+            type: "eip1559",
+            maxFeePerGas: fees.maxFeePerGas,
+            maxPriorityFeePerGas: fees.maxPriorityFeePerGas,
+          })
+        : await account.signTransaction({ ...base, type: "legacy", gasPrice: fees.gasPrice });
+    return { hash: keccak256(raw), raw, validity: { nonce } };
+  }
+
+  async broadcast(signed: SignedTx): Promise<void> {
+    try {
+      await this.client.sendRawTransaction({ serializedTransaction: signed.raw as TransactionSerialized });
+    } catch (err) {
+      const text = errorText(err);
+      if (ALREADY_KNOWN.test(text)) return;
+      if (NONCE_TOO_LOW.test(text) && (await this.receiptOrNull(signed.hash as Hex))) return;
+      throw err;
+    }
+  }
+
+  private async receiptOrNull(hash: Hex): Promise<TransactionReceipt | null> {
+    try {
+      return await this.client.getTransactionReceipt({ hash });
+    } catch (err) {
+      if (err instanceof TransactionReceiptNotFoundError) return null;
+      throw err;
+    }
+  }
+
+  async getTxStatus(signed: SignedTx, watch?: { owner: string; asset: string }): Promise<TxStatus> {
+    const hash = signed.hash as Hex;
+    let receipt = await this.receiptOrNull(hash);
+
+    if (!receipt) {
+      const raw = signed.raw as TransactionSerialized;
+      const nonce = signed.validity.nonce ?? parseTransaction(raw).nonce;
+      if (nonce === undefined) return { state: "pending" };
+      const sender = await recoverTransactionAddress({ serializedTransaction: raw });
+      // The nonce only counts as used once it is used at confirmation depth. Behind a load balancer the nonce read and the
+      // receipt read can hit different nodes: one already past our block, the other not yet, which would make a mined tx look
+      // replaced. A depth of `confirmations` blocks leaves every healthy node with the block and the receipt.
+      const head = await this.getHead();
+      const settledBlock = head > this.confirmations ? head - this.confirmations : 0n;
+      const settled = await this.client.getTransactionCount({ address: sender, blockNumber: settledBlock });
+      if (settled <= nonce) return { state: "pending" };
+      // The nonce is used: by us (mined between the two reads) or by another tx (ours can never land).
+      receipt = await this.receiptOrNull(hash);
+      if (!receipt) return { state: "expired" };
+    }
+
+    const fee = receipt.gasUsed * receipt.effectiveGasPrice;
+    if (receipt.status !== "success") {
+      return { state: "failed", fee, error: await this.failureReason(hash, receipt) };
+    }
+    return { state: "confirmed", fee, height: receipt.blockNumber, amountOut: await this.receivedAmount(receipt, fee, watch) };
+  }
+
+  /** What `watch.owner` received of `watch.asset` in this tx: ERC-20 Transfer logs, or for the native coin the unwrap event / balance change; null when it can't be measured. */
+  private async receivedAmount(receipt: TransactionReceipt, fee: bigint, watch?: { owner: string; asset: string }): Promise<bigint | null> {
+    if (!watch) return null;
+    if (watch.asset === NATIVE) return this.receivedNative(receipt, fee, toAddress(watch.owner));
+    const token = toAddress(watch.asset);
+    const owner = toAddress(watch.owner);
+    let total = 0n;
+    for (const log of receipt.logs) {
+      const [topic0, , toTopic] = log.topics;
+      if (log.address.toLowerCase() !== token || topic0 !== TRANSFER_TOPIC || log.topics.length !== 3 || !toTopic) continue;
+      if (topicAddress(toTopic) === owner) total += BigInt(log.data);
+    }
+    return total;
+  }
+
+  /**
+   * Native coin that reached `owner` in this tx. The router unwraps the swap output (a wrapped-native Withdrawal event) and
+   * sends the coin on, so the owner's balance moved by that much, plus the fee when the owner sent the tx itself. Both
+   * readings are upper bounds of what was bought (the event can include a router's other balance, the balance change a
+   * deposit landing in the same block), so the lower one is the amount. Null when neither can be read.
+   */
+  private async receivedNative(receipt: TransactionReceipt, fee: bigint, owner: Address): Promise<bigint | null> {
+    const wrapped = toAddress(this.cfg.wrappedNative.address);
+    let unwrapped: bigint | null = null;
+    for (const log of receipt.logs) {
+      if (log.address.toLowerCase() === wrapped && log.topics[0] === WITHDRAWAL_TOPIC) unwrapped = (unwrapped ?? 0n) + BigInt(log.data);
+    }
+    let moved: bigint | null = null;
+    try {
+      const [after, before] = await Promise.all([
+        this.client.getBalance({ address: owner, blockNumber: receipt.blockNumber }),
+        this.client.getBalance({ address: owner, blockNumber: receipt.blockNumber - 1n }),
+      ]);
+      moved = after - before + (receipt.from.toLowerCase() === owner ? fee : 0n);
+    } catch {
+      // Historical state may be pruned on this node; the unwrap event alone still bounds what was received.
+    }
+    const readings = [unwrapped, moved].filter((v): v is bigint => v !== null);
+    if (readings.length === 0) return null;
+    const lowest = readings.reduce((a, b) => (a < b ? a : b));
+    return lowest > 0n ? lowest : 0n;
+  }
+
+  /** Best effort: replay the failed tx just before its block to recover the revert reason. */
+  private async failureReason(hash: Hex, receipt: TransactionReceipt): Promise<string> {
+    try {
+      const tx = await this.client.getTransaction({ hash });
+      await this.client.call({
+        account: tx.from,
+        to: tx.to ?? undefined,
+        data: tx.input,
+        value: tx.value,
+        blockNumber: receipt.blockNumber - 1n,
+      });
+    } catch (err) {
+      if (isExecutionFailure(err)) return revertReason(err);
+    }
+    return "transaction reverted";
+  }
+
+  // --- token safety and keys ------------------------------------------------------------------------
+
+  analyzeToken(asset: string): Promise<RiskFlag[]> {
+    return analyzeEvmToken(
+      {
+        client: this.client,
+        config: this.cfg,
+        chainName: this.meta.name,
+        dexes: this.enabledDexes(),
+        getTokenMeta: (a) => this.getTokenMeta(a),
+      },
+      asset,
+    );
+  }
+
+  isValidAddress(address: string): boolean {
+    return isAddress(address);
+  }
+
+  addressFromSecret(key: SecretKey): string {
+    return accountFromSecret(key).address.toLowerCase();
+  }
+
+  generateKey(): { address: string; secret: SecretKey } {
+    const privateKey = generatePrivateKey();
+    return { address: privateKeyToAccount(privateKey).address.toLowerCase(), secret: hexToBytes(privateKey) };
+  }
+
+  parseSecret(input: string): SecretKey {
+    const hex = input.trim().replace(/^0x/i, "");
+    if (!/^[0-9a-fA-F]{64}$/.test(hex)) {
+      throw new Error("Invalid EVM private key: expected 32 bytes of hex (64 characters, optional 0x prefix)");
+    }
+    const secret = hexToBytes(`0x${hex}`);
+    try {
+      privateKeyToAccount(bytesToHex(secret));
+    } catch {
+      // Deliberately no cause: nothing derived from the key may reach logs.
+      throw new Error("Invalid EVM private key: not a valid secp256k1 scalar");
+    }
+    return secret;
+  }
+}

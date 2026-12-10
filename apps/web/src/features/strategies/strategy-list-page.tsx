@@ -1,0 +1,194 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Link, useSearchParams } from "react-router";
+import { PlusIcon, RepeatIcon, TriangleAlertIcon } from "lucide-react";
+import { toast } from "sonner";
+import type { Strategy } from "@accrue/shared";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
+import { ConfirmDialog } from "@/components/common/confirm-dialog";
+import { PageTitle, Toolbar } from "@/components/layout/sub-nav";
+import { EmptyState, ErrorState } from "@/components/common/states";
+import { useBaskets } from "@/hooks/use-baskets";
+import { useSettings } from "@/hooks/use-settings";
+import { useDeleteStrategy, useRunNow, useStrategies, useToggleStrategy } from "@/hooks/use-strategies";
+import { useVault } from "@/hooks/use-vault";
+import { useWallets } from "@/hooks/use-wallets";
+import { formatPct, formatUsd } from "@/lib/format";
+import { useRich, useT } from "@/lib/i18n";
+import { cn } from "@/lib/utils";
+import { StrategiesNav } from "./strategies-nav";
+import { StrategyCard } from "./strategy-card";
+import { StrategyDialog, type SheetTab, type SheetTarget } from "./strategy-dialog";
+import { FundDialog } from "./fund-dialog";
+
+/** Up to this many strategies the page shows the large cards. */
+const LARGE_MAX = 4;
+
+export default function StrategyListPage() {
+  const t = useT();
+  const rich = useRich();
+  const strategies = useStrategies();
+  const wallets = useWallets();
+  const baskets = useBaskets();
+  const settings = useSettings();
+  const vault = useVault();
+  const toggle = useToggleStrategy();
+  const remove = useDeleteStrategy();
+  const runNow = useRunNow();
+  const [target, setTarget] = useState<SheetTarget | null>(null);
+  const [deleting, setDeleting] = useState<Strategy | null>(null);
+  const [spending, setSpending] = useState<Strategy | null>(null);
+  const [funding, setFunding] = useState<Strategy | null>(null);
+  const [params, setParams] = useSearchParams();
+
+  // ?new=1 opens an empty editor (used by links from other places).
+  useEffect(() => {
+    if (params.get("new") !== "1" || !wallets.data) return;
+    setTarget({});
+    setParams({}, { replace: true });
+  }, [params, wallets.data, setParams]);
+
+  const walletTotals = useMemo(() => {
+    const totals = new Map<string, number>();
+    for (const s of strategies.data ?? []) if (s.enabled) totals.set(s.walletId, (totals.get(s.walletId) ?? 0) + s.percentBps / 100);
+    return totals;
+  }, [strategies.data]);
+
+  const overbooked = [...walletTotals].filter(([, total]) => total > 100);
+  const loading = strategies.isPending || wallets.isPending || baskets.isPending;
+  const error = strategies.error ?? wallets.error ?? baskets.error;
+  // Without any wallet a strategy can still start on a new address, as long as a recovery phrase exists.
+  const noWallets = wallets.data?.length === 0 && !vault.data?.hasSeed;
+  const live = settings.data?.tradingMode === "live";
+  const list = strategies.data ?? [];
+  // The editor has no Radix trigger, so remember what opened it and give focus back when it closes.
+  const opener = useRef<HTMLElement | null>(null);
+  const show = (next: SheetTarget) => {
+    opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    setTarget(next);
+  };
+  const hide = () => {
+    setTarget(null);
+    const el = opener.current;
+    if (el) requestAnimationFrame(() => el.isConnected && el.focus());
+  };
+  const open = (strategy: Strategy, tab?: SheetTab) => show({ strategy, ...(tab && { tab }) });
+  const toggleStrategy = (strategy: Strategy, enabled: boolean) => toggle.mutate({ id: strategy.id, enabled }, { onSuccess: () => toast.success(t(enabled ? "strategies.list.started" : "strategies.list.pausedToast", { name: strategy.name })) });
+  const walletLabel = (id: string) => wallets.data?.find((w) => w.id === id)?.label ?? t("strategies.list.unknownWallet");
+  // A short list gets big, informative cards; a long one a compact grid.
+  const large = list.length > 0 && list.length <= LARGE_MAX;
+
+  return (
+    <>
+      <PageTitle>{t("nav.strategies")}</PageTitle>
+      <Toolbar nav={<StrategiesNav />}>
+        <Button onClick={() => show({})} disabled={loading || noWallets}>
+          <PlusIcon data-icon="inline-start" />
+          {t("home.brief.newStrategy")}
+        </Button>
+      </Toolbar>
+      {overbooked.length > 0 && wallets.data && (
+        <Alert variant="warning">
+          <TriangleAlertIcon />
+          <AlertTitle>{t("strategies.list.overbookedTitle")}</AlertTitle>
+          <AlertDescription>
+            {overbooked.map(([id, total]) => (
+              <span key={id} className="block">
+                {rich("strategies.list.overbookedLine", { wallet: <strong>{wallets.data.find((w) => w.id === id)?.label ?? t("strategies.list.walletFallback")}</strong>, pct: formatPct(total, { digits: 1 }) })}
+              </span>
+            ))}
+          </AlertDescription>
+        </Alert>
+      )}
+      {loading ? (
+        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3" role="status" aria-label={t("home.brief.loading")}>
+          {[0, 1, 2].map((i) => (
+            <Skeleton key={i} className="h-44" />
+          ))}
+        </div>
+      ) : error ? (
+        <ErrorState
+          error={error}
+          onRetry={() => {
+            void strategies.refetch();
+            void wallets.refetch();
+            void baskets.refetch();
+          }}
+        />
+      ) : noWallets ? (
+        <EmptyState
+          icon={RepeatIcon}
+          title={t("strategies.list.addWalletFirst")}
+          description={t("strategies.list.needsWallet")}
+          action={
+            <Button asChild>
+              <Link to="/wallets">{t("strategies.list.goToWallets")}</Link>
+            </Button>
+          }
+        />
+      ) : list.length === 0 ? (
+        <EmptyState
+          icon={RepeatIcon}
+          title={t("home.brief.none")}
+          description={t("strategies.list.emptyDesc")}
+          action={
+            <Button onClick={() => show({})}>
+              <PlusIcon data-icon="inline-start" />
+              {t("home.brief.newStrategy")}
+            </Button>
+          }
+        />
+      ) : (
+        <div className={cn("grid gap-4", large ? (list.length === 1 ? "" : list.length === 3 ? "lg:grid-cols-2 xl:grid-cols-3" : "lg:grid-cols-2") : "md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4")}>
+          {list.map((s) => (
+            <StrategyCard
+              key={s.id}
+              strategy={s}
+              variant={large ? "large" : "compact"}
+              wallet={wallets.data?.find((w) => w.id === s.walletId)}
+              sharedWith={list.filter((o) => o.id !== s.id && o.walletId === s.walletId).length}
+              baskets={baskets.data ?? []}
+              walletLabel={walletLabel(s.walletId)}
+              onOpen={open}
+              onToggle={toggleStrategy}
+              onRunNow={setSpending}
+              onFund={setFunding}
+              onDelete={setDeleting}
+            />
+          ))}
+        </div>
+      )}
+      <StrategyDialog target={target} wallets={wallets.data ?? []} baskets={baskets.data ?? []} strategies={list} onClose={hide} onRunNow={setSpending} onFund={setFunding} onToggle={toggleStrategy} />
+      <FundDialog strategy={funding} live={live} onClose={() => setFunding(null)} />
+      <ConfirmDialog
+        open={deleting !== null}
+        onOpenChange={(o) => !o && setDeleting(null)}
+        title={t("strategies.list.deleteTitle", { name: deleting?.name ?? "" })}
+        description={t("strategies.list.deleteDesc")}
+        confirmLabel={t("strategies.list.deleteConfirm")}
+        destructive
+        pending={remove.isPending}
+        onConfirm={async () => {
+          if (!deleting) return;
+          await remove.mutateAsync(deleting.id);
+          toast.success(t("strategies.list.deleted"));
+        }}
+      />
+      <ConfirmDialog
+        open={spending !== null}
+        onOpenChange={(o) => !o && setSpending(null)}
+        title={t("strategies.list.spendTitle")}
+        description={t(live ? "strategies.list.spendLive" : "strategies.list.spendPaper", { amount: formatUsd(spending?.state.potUsd ?? 0) })}
+        confirmLabel={t("strategies.status.spendNow")}
+        destructive={live}
+        pending={runNow.isPending}
+        onConfirm={async () => {
+          if (!spending) return;
+          await runNow.mutateAsync(spending.id);
+          toast.success(t("strategies.list.batchStarted"), { description: t("strategies.list.followInActivity") });
+        }}
+      />
+    </>
+  );
+}

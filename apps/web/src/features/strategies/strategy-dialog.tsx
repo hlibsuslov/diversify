@@ -1,0 +1,277 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { CircleAlertIcon } from "lucide-react";
+import { toast } from "sonner";
+import { CASH, type Basket, type Strategy, type Wallet } from "@accrue/shared";
+import { Button } from "@/components/ui/button";
+import { Spinner } from "@/components/ui/spinner";
+import { TabsContent } from "@/components/ui/tabs";
+import { ConfirmDialog } from "@/components/common/confirm-dialog";
+import { classMix } from "@/features/baskets/stock-mix-note";
+import { useOverview } from "@/hooks/use-overview";
+import { useSettings } from "@/hooks/use-settings";
+import { useSaveStrategy } from "@/hooks/use-strategies";
+import { useTokensByAddress } from "@/hooks/use-tokens";
+import { useVault } from "@/hooks/use-vault";
+import { useCreateWallet } from "@/hooks/use-wallets";
+import { MAINNET_KEYS, ORDERED_CHAIN_KEYS } from "@/lib/chains";
+import { useT } from "@/lib/i18n";
+import { DepositAddress } from "./deposit-address";
+import { buildInput, draftFromStrategy, emptyDraft, type DraftErrors, type StrategyDraft } from "./strategy-draft";
+import { StrategyFields } from "./strategy-fields";
+import { StrategyOverview } from "./strategy-overview";
+import { StrategyPerformance } from "./strategy-performance";
+import { NewStrategyHeader, SettingsFooter, StrategyHeader, StrategyShell, type HeaderTab } from "./strategy-shell";
+import { autoStrategyName } from "./strategy-summary";
+
+/** "preview" opens the overview with the dry run already showing. */
+export type SheetTab = HeaderTab | "preview";
+
+export interface SheetTarget {
+  strategy?: Strategy;
+  tab?: SheetTab;
+  seed?: Partial<StrategyDraft>;
+}
+
+interface Props {
+  target: SheetTarget | null;
+  wallets: Wallet[];
+  baskets: Basket[];
+  strategies: Strategy[];
+  onClose: () => void;
+  onRunNow: (s: Strategy) => void;
+  onFund?: (s: Strategy) => void;
+  onToggle: (s: Strategy, enabled: boolean) => void;
+}
+
+export function StrategyDialog({ target, ...rest }: Props) {
+  return target ? <Editor key={target.strategy?.id ?? "new"} target={target} {...rest} /> : null;
+}
+
+/** Tokens of every basket a draft may buy (cash excluded). */
+function basketTokensOf(d: StrategyDraft, baskets: Basket[]): string[] {
+  const ids = d.allocMode === "basket" ? [d.basketId] : d.rotationBasketIds;
+  return [...new Set(baskets.filter((b) => ids.includes(b.id)).flatMap((b) => b.items.map((i) => i.token)))].filter((t) => t !== CASH);
+}
+
+function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFund, onToggle }: Props & { target: SheetTarget }) {
+  const t = useT();
+  const editing = target.strategy;
+  const initial = useMemo<StrategyDraft>(
+    () => (editing ? draftFromStrategy(editing) : { ...emptyDraft(wallets.length === 1 ? (wallets[0]?.id ?? "") : ""), ...target.seed }),
+    [editing, target.seed, wallets],
+  );
+  const [draft, setDraft] = useState<StrategyDraft>(initial);
+  /** Fields the person has edited: their errors show right away, the rest only after a first Save. */
+  const [touched, setTouched] = useState<ReadonlySet<keyof StrategyDraft>>(new Set());
+  const [attempted, setAttempted] = useState(false);
+  const [failedSaves, setFailedSaves] = useState(0);
+  const [formError, setFormError] = useState<string | null>(null);
+  const [saved, setSaved] = useState<Strategy | undefined>(editing);
+  /** The deposit wallet derived for this strategy; kept so a retry after a failed save does not derive a second one. */
+  const [created, setCreated] = useState<Wallet | undefined>();
+  const [tab, setTab] = useState<HeaderTab>(editing ? (target.tab === undefined || target.tab === "preview" ? "overview" : target.tab) : "settings");
+  const [previewOpen, setPreviewOpen] = useState(target.tab === "preview");
+  const [discarding, setDiscarding] = useState(false);
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const save = useSaveStrategy();
+  const createWallet = useCreateWallet();
+  const vault = useVault();
+  const overview = useOverview();
+  const settings = useSettings();
+
+  // A new address is derived from the recovery phrase. While the vault status loads, assume it exists.
+  const canDerive = vault.data?.hasSeed ?? vault.isPending;
+  const gasTopUp = settings.data?.gasTopUp.enabled ?? false;
+  const newAddressChains = useMemo(
+    () => (overview.data ? ORDERED_CHAIN_KEYS.filter((k) => overview.data.chains.some((c) => c.key === k && c.enabled)) : MAINNET_KEYS),
+    [overview.data],
+  );
+  const canChooseAddress = !saved;
+  const ownAddressOf = (d: StrategyDraft) => canChooseAddress && canDerive && d.addressMode === "new";
+  const newChainOf = (d: StrategyDraft) => (newAddressChains.includes(d.newChain) ? d.newChain : (newAddressChains[0] ?? d.newChain));
+  const chainOf = (d: StrategyDraft) => (ownAddressOf(d) ? newChainOf(d) : wallets.find((w) => w.id === d.walletId)?.chain);
+
+  // Keep the live status in sync with refetches while the window is open.
+  const live = saved ? (strategies.find((s) => s.id === saved.id) ?? saved) : undefined;
+  // A saved strategy is switched on and off from its header, not from the form, so that is the state the form goes by.
+  const enabled = live ? live.enabled : draft.enabled;
+
+  // What the form shows: the address choice and chain as they are actually available.
+  const ownAddress = ownAddressOf(draft);
+  const form: StrategyDraft = { ...draft, enabled, addressMode: ownAddress ? "new" : "existing", newChain: newChainOf(draft) };
+  const chain = chainOf(draft);
+  const depositWallet = live ? (wallets.find((w) => w.id === live.walletId) ?? (created?.id === live.walletId ? created : undefined)) : undefined;
+  const chainBaskets = useMemo(() => baskets.filter((b) => b.chain === chain), [baskets, chain]);
+  // Stock rules only matter when one of the baskets the strategy may buy holds a stock.
+  const stocks = classMix(useTokensByAddress(chain, basketTokensOf(draft, baskets)));
+  // The on/off switch lives in the header of a saved strategy, so it is not part of what "unsaved" means there.
+  const baseline = saved ? { ...draftFromStrategy(saved), enabled: draft.enabled } : initial;
+  const dirty = JSON.stringify(draft) !== JSON.stringify(baseline);
+  const otherPercent = strategies.filter((s) => s.walletId === draft.walletId && s.id !== saved?.id && s.enabled).reduce((sum, s) => sum + s.percentBps / 100, 0);
+  const pending = save.isPending || createWallet.isPending;
+
+  // Inline validation: the same checks as Save, shown for fields the person touched (all of them after a first Save).
+  const name = form.name.trim() || autoStrategyName(form, baskets);
+  const found = buildInput({ ...form, enabled, name }, chain).errors;
+  const errors: DraftErrors = attempted ? found : (Object.fromEntries(Object.entries(found).filter(([k]) => touched.has(k as keyof StrategyDraft))) as DraftErrors);
+  const errorCount = Object.keys(errors).length;
+
+  function change(patch: Partial<StrategyDraft>) {
+    setDraft((d) => {
+      const next = { ...d, ...patch };
+      // Tokens, baskets and DEX choices belong to one chain; do not carry them across.
+      return chainOf(next) !== chainOf(d) ? { ...next, basketId: "", rotationBasketIds: [], triggerTokens: [], dex: "auto", forwardTo: "" } : next;
+    });
+    setFormError(null);
+    setTouched((prev) => new Set([...prev, ...(Object.keys(patch) as (keyof StrategyDraft)[])]));
+  }
+
+  async function submit() {
+    setFormError(null);
+    setAttempted(true);
+    const { input } = buildInput({ ...form, enabled, name }, chain);
+    if (!input) {
+      // The footer says how many fields need attention and the first one takes focus: a toast would only cover the buttons.
+      setFailedSaves((n) => n + 1);
+      return;
+    }
+    try {
+      let walletId = input.walletId;
+      if (ownAddress) {
+        // First the strategy's own deposit address, derived from the recovery phrase and named after the strategy.
+        const reusable = created && created.chain === form.newChain ? created : undefined;
+        const fresh = reusable ?? (await createWallet.mutateAsync({ mode: "derive", chain: form.newChain, label: name.slice(0, 64), role: "deposit" }));
+        setCreated(fresh);
+        walletId = fresh.id;
+      }
+      const result = await save.mutateAsync({ id: saved?.id, input: { ...input, walletId } });
+      const isNew = !saved;
+      setSaved(result);
+      toast.success(isNew ? t("strategies.dialog.created") : t("strategies.dialog.updated"), { description: result.name });
+      if (isNew) {
+        setDraft(draftFromStrategy(result));
+        setTouched(new Set());
+        setAttempted(false);
+        // A new strategy needs funding first: show where to send it.
+        setTab("deposit");
+      } else {
+        onClose();
+      }
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : t("strategies.dialog.saveFailed"));
+    }
+  }
+
+  // After a failed Save, bring the first problem into view (rows inside Advanced open first, hence the short wait).
+  useEffect(() => {
+    if (failedSaves === 0) return;
+    const timer = window.setTimeout(() => {
+      const body = bodyRef.current;
+      const el = body?.querySelector<HTMLElement>('[aria-invalid="true"]') ?? body?.querySelector<HTMLElement>('[data-invalid="true"]');
+      el?.scrollIntoView({ block: "center", behavior: "smooth" });
+      el?.focus({ preventScroll: true });
+    }, 150);
+    return () => window.clearTimeout(timer);
+  }, [failedSaves]);
+
+  const requestClose = () => (dirty ? setDiscarding(true) : onClose());
+  const status = formError ? (
+    <p role="alert" className="flex items-start gap-2 text-destructive">
+      <CircleAlertIcon className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+      <span className="line-clamp-2">{formError}</span>
+    </p>
+  ) : errorCount > 0 ? (
+    <p className="flex items-center gap-2 text-destructive">
+      <CircleAlertIcon className="size-4 shrink-0" aria-hidden="true" />
+      {t.plural("strategies.dialog.fieldsNeedAttention", errorCount)}
+    </p>
+  ) : dirty ? (
+    <p className="flex items-center gap-2 text-muted-foreground">
+      <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-primary" />
+      {t("strategies.dialog.unsavedChanges")}
+    </p>
+  ) : null;
+
+  const current = live ?? saved;
+  const savedDraft = saved ? draftFromStrategy(saved) : undefined;
+  const sharedWith = current ? strategies.filter((o) => o.id !== current.id && o.walletId === current.walletId).length : 0;
+  return (
+    <>
+      <StrategyShell
+        onOpenChange={(open) => !open && requestClose()}
+        tab={tab}
+        onTabChange={(v) => setTab(v as HeaderTab)}
+        bodyRef={bodyRef}
+        header={
+          current ? (
+            <StrategyHeader
+              strategy={current}
+              walletLabel={depositWallet?.label ?? t("strategies.list.unknownWallet")}
+              onToggle={(on) => onToggle(current, on)}
+              onSpend={() => onRunNow(current)}
+              {...(onFund && { onFund: () => onFund(current) })}
+            />
+          ) : (
+            <NewStrategyHeader />
+          )
+        }
+        footer={
+          tab === "settings" ? (
+            <SettingsFooter status={status}>
+              <Button variant="outline" size="lg" onClick={requestClose}>
+                {saved && !dirty ? t("common.close") : t("common.cancel")}
+              </Button>
+              <Button size="lg" onClick={() => void submit()} disabled={pending || (Boolean(saved) && !dirty)}>
+                {pending && <Spinner data-icon="inline-start" />}
+                {saved ? t("strategies.dialog.saveChanges") : t("strategies.dialog.create")}
+              </Button>
+            </SettingsFooter>
+          ) : null
+        }
+      >
+        {current && (
+          <>
+            <TabsContent value="overview" className="mt-0">
+              <StrategyOverview strategy={current} baskets={baskets} previewOpen={previewOpen} onPreviewOpenChange={setPreviewOpen} dirty={dirty} />
+            </TabsContent>
+            <TabsContent value="deposit" className="mt-0">
+              {depositWallet ? (
+                <DepositAddress wallet={depositWallet} gasTopUp={gasTopUp} tokens={savedDraft ? basketTokensOf(savedDraft, baskets).length : 0} forwarding={savedDraft?.destMode === "forward"} sharedWith={sharedWith} />
+              ) : (
+                <p className="rounded-2xl border border-dashed p-5 text-sm text-muted-foreground">{t("strategies.deposit.missing")}</p>
+              )}
+            </TabsContent>
+            <TabsContent value="performance" className="mt-0">
+              <StrategyPerformance strategy={current} />
+            </TabsContent>
+          </>
+        )}
+        <TabsContent value="settings" className="mt-0">
+          <StrategyFields
+            draft={form}
+            errors={errors}
+            wallets={wallets}
+            baskets={chainBaskets}
+            chain={chain}
+            otherPercent={otherPercent}
+            stocks={stocks}
+            canChooseAddress={canChooseAddress}
+            canDeriveAddress={canDerive}
+            newAddressChains={newAddressChains}
+            gasTopUp={gasTopUp}
+            onChange={change}
+          />
+        </TabsContent>
+      </StrategyShell>
+      <ConfirmDialog
+        open={discarding}
+        onOpenChange={setDiscarding}
+        title={t("strategies.dialog.discardTitle")}
+        description={t("strategies.dialog.discardDesc")}
+        confirmLabel={t("strategies.dialog.discardConfirm")}
+        destructive
+        onConfirm={onClose}
+      />
+    </>
+  );
+}

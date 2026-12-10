@@ -1,0 +1,175 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { NATIVE, type Strategy, type Wallet } from "@accrue/shared";
+import { MOCK_TOKENS } from "../../src/chains/mock/driver.ts";
+import { buysMessage, depositMessage, esc, failuresMessage, killSwitchMessage, link } from "../../src/notify/telegram-format.ts";
+import { callback, configureAndBind, harness, message, OWNER, type Harness } from "./helpers.ts";
+
+const E18 = 10n ** 18n;
+const NOW = new Date("2026-12-09T09:00:00Z");
+
+describe("formatting", () => {
+  it("escapes every interpolated value for HTML parse mode", () => {
+    expect(esc(`<b>"Tom & Jerry"</b>`)).toBe("&lt;b&gt;&quot;Tom &amp; Jerry&quot;&lt;/b&gt;");
+    const m = depositMessage([{ amount: "1.5", symbol: "<X>", usdValue: 3000, walletLabel: "Main & <i>hot</i>", chainName: "Ethereum", txUrl: "https://etherscan.io/tx/0x1?a=1&b=<2>", pending: false, simulated: false }], NOW);
+    expect(m.text).toContain("Main &amp; &lt;i&gt;hot&lt;/i&gt;");
+    expect(m.text).toContain("&lt;X&gt;");
+    expect(m.text).toContain(`<a href="https://etherscan.io/tx/0x1?a=1&amp;b=&lt;2&gt;">`);
+    expect(m.text).not.toMatch(/<i>hot/);
+    expect(m.silent).toBe(true);
+  });
+
+  it("links only real https explorers", () => {
+    expect(link("#tx/0xabc", "tx")).toBe("");
+    expect(link("javascript:alert(1)", "tx")).toBe("");
+    expect(link("https://solscan.io/tx/1", "tx")).toContain("href");
+  });
+
+  it("marks paper trades and merges legs into one message", () => {
+    const leg = { amountIn: "50", symbolIn: "USDC", amountOut: "0.0007", symbolOut: "WBTC", route: "Uniswap v3", feeUsd: 0.4, txUrl: null, paper: true };
+    const m = buysMessage("BTC stack", "Ethereum", [leg, { ...leg, symbolOut: "ETH" }], NOW);
+    expect(m.text.split("\n")[0]).toBe("<b>✅ 2 buys confirmed · PAPER</b>");
+    expect(m.text).toContain("Fees $0.80");
+    const live = buysMessage("BTC stack", "Ethereum", [{ ...leg, paper: false }], NOW);
+    expect(live.text).not.toContain("PAPER");
+  });
+
+  it("failures ping, skips stay silent; reasons are escaped", () => {
+    const f = failuresMessage("S", "BSC", [{ what: "auto buy BNB → CAKE", reason: "price impact <3%> too high", skipped: false, paper: false, txUrl: null }], NOW);
+    expect(f.silent).toBe(false);
+    expect(f.text).toContain("price impact &lt;3%&gt; too high");
+    expect(failuresMessage("S", "BSC", [{ what: "x", reason: "y", skipped: true, paper: true, txUrl: null }], NOW).silent).toBe(true);
+    expect(killSwitchMessage(true, "<admin>", NOW).text).toContain("By &lt;admin&gt;");
+  });
+});
+
+describe("notifications from engine events", () => {
+  let h: Harness;
+  beforeEach(async () => {
+    h = await harness();
+    await configureAndBind(h);
+    h.bot.start();
+  });
+  afterEach(async () => {
+    await h.close();
+  });
+
+  async function wallet(): Promise<Wallet> {
+    const res = await h.call<Wallet>("POST", "/api/wallets", { mode: "generate", chain: "mock", label: "Deposits <main>" });
+    expect(res.status, res.raw).toBe(200);
+    h.app.chains.mock.injectDeposit(res.body.address, NATIVE, 1n * E18);
+    await h.app.monitor.tick("mock");
+    return res.body;
+  }
+
+  async function strategy(walletId: string): Promise<Strategy> {
+    const [, mBTC, mETH] = MOCK_TOKENS.map((t) => t.address);
+    const basket = await h.call<{ id: string }>("POST", "/api/baskets", { name: "Majors", chain: "mock", items: [{ token: mBTC, weightBps: 6000 }, { token: mETH, weightBps: 4000 }] });
+    expect(basket.status, basket.raw).toBe(200);
+    const res = await h.call<Strategy>("POST", "/api/strategies", { name: "Stack & hold", enabled: true, walletId, percentBps: 5000, allocation: { mode: "basket", basketId: basket.body.id }, maxAssetsPerBuy: 2 });
+    expect(res.status, res.raw).toBe(200);
+    return res.body;
+  }
+
+  it("reports deposit, batch and merged buys, marked PAPER, and honours toggles", async () => {
+    const w = await wallet();
+    await strategy(w.id);
+    await vi.waitFor(async () => {
+      await h.bot.flushBursts();
+      expect(h.tg.sent().some((s) => s.text.includes("Deposit received"))).toBe(true);
+    });
+    const deposit = h.tg.sent().find((s) => s.text.includes("Deposit received"))!;
+    expect(deposit.text).toContain("Deposits &lt;main&gt;");
+    expect(deposit.text).not.toContain("SIMULATED");
+    expect(deposit.text).not.toContain("<a href"); // simulator explorer links are not real URLs
+
+    const sim = await h.call("POST", "/api/deposits/simulate", { walletId: w.id, asset: NATIVE, amount: (2n * E18).toString() });
+    expect(sim.status, sim.raw).toBe(200);
+    await vi.waitFor(async () => {
+      await h.bot.flushBursts();
+      expect(h.tg.sent().filter((s) => s.text.includes("Deposit received"))).toHaveLength(2);
+    });
+    await h.app.scheduler.tick();
+    await vi.waitFor(() => expect(h.tg.sent().some((s) => s.text.includes("Batch planned"))).toBe(true));
+    const batch = h.tg.sent().find((s) => s.text.includes("Batch planned"))!;
+    expect(batch.text).toContain("PAPER");
+    expect(batch.text).toContain("Stack &amp; hold → Majors");
+    expect(batch.params.disable_notification).toBe(true);
+
+    const legs = h.app.store.listExecutions({ kind: "auto_buy", limit: 10, offset: 0 }).items;
+    expect(legs).toHaveLength(2);
+    for (const e of legs) await h.app.executor.drive(e.id);
+    await vi.waitFor(async () => {
+      await h.bot.flushBursts();
+      expect(h.tg.sent().some((s) => s.text.includes("buys confirmed"))).toBe(true);
+    });
+    const buys = h.tg.sent().filter((s) => s.text.includes("confirmed"));
+    expect(buys).toHaveLength(1);
+    expect(buys[0]!.text).toContain("2 buys confirmed · PAPER");
+
+    await h.call("PATCH", "/api/integrations/telegram", { notifications: { deposits: false } });
+    const count = h.tg.sent().length;
+    await h.call("POST", "/api/deposits/simulate", { walletId: w.id, asset: NATIVE, amount: E18.toString() });
+    await new Promise((r) => setTimeout(r, 50));
+    await h.bot.flushBursts();
+    expect(h.tg.sent().slice(count).some((s) => s.text.includes("Deposit received"))).toBe(false);
+  });
+
+  it("reports an emergency stop from the admin panel, but not its own", async () => {
+    await h.call("POST", "/api/settings/kill-switch", { on: true, reason: "<maintenance>" });
+    await vi.waitFor(() => expect(h.tg.sent().some((s) => s.text.includes("Emergency stop is ON"))).toBe(true));
+    const sent = h.tg.sent().find((s) => s.text.includes("Emergency stop is ON"))!;
+    expect(sent.params.disable_notification).toBe(false);
+    expect(sent.text).not.toContain("<maintenance>");
+
+    await h.bot.handleUpdate(message(OWNER, "/resume"));
+    const resume = (h.tg.sent().at(-1)!.params.reply_markup as { inline_keyboard: { callback_data: string }[][] }).inline_keyboard[0]![0]!;
+    const before = h.tg.sent().length;
+    await h.bot.handleUpdate(callback(OWNER, resume.callback_data));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(h.app.store.getSettings().killSwitch).toBe(false);
+    expect(h.tg.sent().length).toBe(before); // outcome is an edit of the confirm message, no echo
+  });
+
+  it("forwards an unexplained coin arrival to the owner, escaped and silent", async () => {
+    h.app.bus.log("warn", "monitor.unexplained", "1.5 ETH arrived on <Main> without a visible transfer (likely an internal transfer).", { walletId: "w", chain: "ethereum", amount: "1", height: "9" });
+    await vi.waitFor(() => expect(h.tg.sent().some((s) => s.text.includes("Unexplained arrival"))).toBe(true));
+    const sent = h.tg.sent().find((s) => s.text.includes("Unexplained arrival"))!;
+    expect(sent.text).toContain("1.5 ETH arrived on &lt;Main&gt; without a visible transfer");
+    expect(sent.text).not.toContain("<Main>");
+    expect(sent.params.disable_notification).toBe(true);
+  });
+
+  it("toggles a strategy through list → confirm → outcome", async () => {
+    const w = await wallet();
+    const s = await strategy(w.id);
+    await h.bot.handleUpdate(message(OWNER, "/strategies"));
+    const list = h.tg.sent().at(-1)!;
+    expect(list.text).toContain("Stack &amp; hold");
+    const kb = (list.params.reply_markup as { inline_keyboard: { text: string; callback_data: string }[][] }).inline_keyboard;
+    expect(kb[0]![0]).toMatchObject({ text: "Turn off: Stack & hold", callback_data: `st:t:${s.id}` });
+    expect(Buffer.byteLength(kb[0]![0]!.callback_data)).toBeLessThanOrEqual(64);
+
+    await h.bot.handleUpdate(callback(OWNER, `st:t:${s.id}`));
+    const confirm = h.tg.of("editMessageText").at(-1)!;
+    const yes = (confirm.reply_markup as { inline_keyboard: { callback_data: string; style?: string }[][] }).inline_keyboard[0]![0]!;
+    expect(yes.style).toBe("danger");
+    expect(Buffer.byteLength(yes.callback_data)).toBeLessThanOrEqual(64);
+    expect(h.app.store.getStrategy(s.id)!.enabled).toBe(true);
+
+    await h.bot.handleUpdate(callback(OWNER, yes.callback_data));
+    expect(h.app.store.getStrategy(s.id)!.enabled).toBe(false);
+    expect(String(h.tg.of("editMessageText").at(-1)!.text)).toContain("is now off");
+  });
+
+  it("sends the daily summary once at the configured UTC time", async () => {
+    const at = new Date();
+    const hhmm = `${String(at.getUTCHours()).padStart(2, "0")}:${String(at.getUTCMinutes()).padStart(2, "0")}`;
+    await h.call("PATCH", "/api/integrations/telegram", { notifications: { dailySummaryAtUtc: hhmm } });
+    expect(await h.bot.maybeDailySummary()).toBe(true);
+    expect(await h.bot.maybeDailySummary()).toBe(false);
+    const summary = h.tg.sent().at(-1)!;
+    expect(summary.text).toContain("Daily summary · PAPER");
+    expect(summary.text).toContain("PnL, all time");
+    expect(summary.params.disable_notification).toBe(true);
+  });
+});

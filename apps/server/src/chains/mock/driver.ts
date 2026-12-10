@@ -1,0 +1,232 @@
+import { createHash, randomBytes } from "node:crypto";
+import { NATIVE, type ChainKey } from "@accrue/shared";
+import type {
+  ChainDriver, DetectedDeposit, FeeLevel, FeeOptions, PreparedTx, RiskFlag, ScanResult, SecretKey, SignedTx, SimulationResult,
+  SwapQuote, SwapQuoteRequest, TokenMeta, TxStatus,
+} from "../types.ts";
+
+/**
+ * In-memory chain used by the "Simulator" network and the test suite. It behaves like a real chain
+ * from the engine's point of view (heights, deposits, constant-product pools, signing, receipts) so
+ * the whole pipeline, including the live code path, can run without touching real funds.
+ * Heights are unix milliseconds, so cursors stay valid across restarts. State is not persisted.
+ */
+export const MOCK_TOKENS: (TokenMeta & { priceUsd: number })[] = [
+  { address: "0x00000000000000000000000000000000000000a1", symbol: "mUSD", name: "Mock Dollar", decimals: 6, priceUsd: 1 },
+  { address: "0x00000000000000000000000000000000000000b2", symbol: "mBTC", name: "Mock Bitcoin", decimals: 8, priceUsd: 97_000 },
+  { address: "0x00000000000000000000000000000000000000c3", symbol: "mETH", name: "Mock Ether", decimals: 18, priceUsd: 3_600 },
+  { address: "0x00000000000000000000000000000000000000d4", symbol: "mDOGE", name: "Mock Doge", decimals: 8, priceUsd: 0.31 },
+  { address: "0x00000000000000000000000000000000000000e5", symbol: "mRUG", name: "Mock Honeypot", decimals: 18, priceUsd: 0.0001 },
+];
+export const MOCK_NATIVE_PRICE_USD = 600;
+const POOL_DEPTH_USD = 2_000_000;
+const FEE_PER_TX = 21_000n * 3_000_000_000n; // 0.000063 MOCK
+
+interface MockTx {
+  from: string;
+  height: bigint;
+  status: "confirmed" | "failed";
+  outs: { owner: string; asset: string; amount: bigint }[];
+}
+
+export class MockDriver implements ChainDriver {
+  readonly chain: ChainKey = "mock";
+  readonly kind = "mock" as const;
+  private balances = new Map<string, bigint>();
+  private deposits: (DetectedDeposit & { to: string })[] = [];
+  private txs = new Map<string, MockTx>();
+  private nonces = new Map<string, number>();
+  /** Signed but not (yet) broadcast: like an EVM tx whose nonce is still unused, it can still land. */
+  private signedOnly = new Set<string>();
+  /** Test hook: make the next broadcasts fail on-chain. */
+  failNextTxs = 0;
+
+  private lastHeight = 0n;
+  /** Unix ms, strictly increasing whenever something is written, so each deposit gets its own height. */
+  private height(): bigint {
+    const now = BigInt(Date.now());
+    return now > this.lastHeight ? now : this.lastHeight;
+  }
+  private nextHeight(): bigint {
+    this.lastHeight = this.height() + 1n;
+    return this.lastHeight;
+  }
+  async getHead(): Promise<bigint> {
+    return this.height();
+  }
+  async getSafeHeight(): Promise<bigint> {
+    return this.height();
+  }
+
+  /** Simulates an incoming transfer from an outside address. */
+  injectDeposit(to: string, asset: string, amount: bigint): string {
+    const txHash = `0x${randomBytes(32).toString("hex")}`;
+    const height = this.nextHeight();
+    this.deposits.push({ to: to.toLowerCase(), txHash, logIndex: asset === NATIVE ? -1 : 0, asset, amount, from: "0x000000000000000000000000000000000000beef", height, timestamp: Date.now() });
+    this.credit(to, asset, amount);
+    return txHash;
+  }
+
+  async scanDeposits(wallet: string, fromCursor: string | null, toHeight: bigint): Promise<ScanResult> {
+    const w = wallet.toLowerCase();
+    // Unlike real drivers the simulator replays from 0 on first scan: injected deposits must not be lost.
+    const from = fromCursor === null ? 0n : BigInt(fromCursor);
+    const deposits = this.deposits.filter((d) => d.to === w && d.height > from && d.height <= toHeight).map(({ to: _to, ...d }) => d);
+    return { deposits, cursor: toHeight.toString() };
+  }
+
+  async getBalance(wallet: string, asset: string): Promise<bigint> {
+    return this.balances.get(key(wallet, asset)) ?? 0n;
+  }
+  async getTokenMeta(asset: string): Promise<TokenMeta> {
+    if (asset === NATIVE) return { address: NATIVE, symbol: "MOCK", name: "Mock coin", decimals: 18 };
+    const t = MOCK_TOKENS.find((x) => x.address === asset.toLowerCase());
+    if (!t) throw new Error(`Unknown mock token ${asset}`);
+    return { address: t.address, symbol: t.symbol, name: t.name, decimals: t.decimals };
+  }
+
+  async quote(req: SwapQuoteRequest): Promise<SwapQuote> {
+    const expectedOut = this.amountOut(req.assetIn, req.assetOut, req.amountIn);
+    const spot = this.amountOut(req.assetIn, req.assetOut, req.amountIn / 1000n || 1n) * 1000n;
+    const impact = spot > 0n ? Number(((spot - expectedOut) * 10_000n) / spot) : null;
+    const inMeta = await this.getTokenMeta(req.assetIn);
+    const outMeta = await this.getTokenMeta(req.assetOut);
+    return {
+      dex: "mock", assetIn: req.assetIn, assetOut: req.assetOut, amountIn: req.amountIn, expectedOut,
+      minOut: (expectedOut * BigInt(10_000 - req.slippageBps)) / 10_000n, priceImpactBps: impact === null ? null : Math.max(0, impact),
+      route: `${inMeta.symbol} → ${outMeta.symbol} (mock pool)`, liquidityUsd: req.assetOut === MOCK_TOKENS[4]!.address ? 900 : POOL_DEPTH_USD,
+      gasEstimate: FEE_PER_TX, payload: { amountIn: req.amountIn.toString() }, quotedAt: Date.now(),
+    };
+  }
+
+  /** Test hook: fee multiplier, to simulate gas spikes. */
+  feeMultiplier = 1n;
+  async estimateSwapFee(level: FeeLevel): Promise<bigint> {
+    return FEE_PER_TX * { economy: 1n, standard: 2n, fast: 4n }[level] * this.feeMultiplier;
+  }
+
+  async buildSwap(quote: SwapQuote, wallet: string, recipient: string, _opts?: FeeOptions): Promise<PreparedTx[]> {
+    const swap = { type: "swap", from: wallet, to: recipient, assetIn: quote.assetIn, assetOut: quote.assetOut, amountIn: quote.amountIn.toString(), minOut: quote.minOut.toString() };
+    if (quote.assetIn === NATIVE) return [{ label: "swap", payload: swap }];
+    return [
+      { label: "approve", payload: { type: "approve", from: wallet } },
+      { label: "swap", payload: swap, dependsOnPrevious: true },
+    ];
+  }
+  async buildTransfer(wallet: string, asset: string, to: string, amount: bigint): Promise<PreparedTx[]> {
+    return [{ label: "transfer", payload: { type: "transfer", from: wallet, to, asset, amount: amount.toString() } }];
+  }
+
+  async simulate(tx: PreparedTx, wallet: string): Promise<SimulationResult> {
+    const p = tx.payload as Record<string, string>;
+    const native = await this.getBalance(wallet, NATIVE);
+    if (native < FEE_PER_TX) return { ok: false, error: "insufficient funds for gas", fee: FEE_PER_TX, amountOut: null };
+    if (p.type === "swap" || p.type === "transfer") {
+      const asset = p.type === "swap" ? p.assetIn! : p.asset!;
+      const need = BigInt(p.type === "swap" ? p.amountIn! : p.amount!) + (asset === NATIVE ? FEE_PER_TX : 0n);
+      if ((await this.getBalance(wallet, asset)) < need) return { ok: false, error: "transfer amount exceeds balance", fee: FEE_PER_TX, amountOut: null };
+    }
+    if (p.type === "swap") {
+      if (p.assetOut === MOCK_TOKENS[4]!.address) return { ok: false, error: "execution reverted: TRANSFER_FROM_FAILED (honeypot)", fee: FEE_PER_TX, amountOut: null };
+      const out = this.amountOut(p.assetIn!, p.assetOut!, BigInt(p.amountIn!));
+      if (out < BigInt(p.minOut!)) return { ok: false, error: "execution reverted: INSUFFICIENT_OUTPUT_AMOUNT", fee: FEE_PER_TX, amountOut: out };
+      return { ok: true, error: null, fee: FEE_PER_TX, amountOut: out };
+    }
+    return { ok: true, error: null, fee: FEE_PER_TX, amountOut: null };
+  }
+
+  async sign(tx: PreparedTx, key: SecretKey, _opts?: FeeOptions): Promise<SignedTx> {
+    const from = this.addressFromSecret(key);
+    const nonce = this.nonces.get(from) ?? 0;
+    this.nonces.set(from, nonce + 1);
+    const raw = Buffer.from(JSON.stringify({ ...(tx.payload as object), nonce, signer: from })).toString("base64");
+    const hash = `0x${createHash("sha256").update(raw).digest("hex")}`;
+    this.signedOnly.add(hash);
+    return { hash, raw, validity: { nonce } };
+  }
+
+  async broadcast(signed: SignedTx): Promise<void> {
+    if (this.txs.has(signed.hash)) return;
+    this.signedOnly.delete(signed.hash);
+    const p = JSON.parse(Buffer.from(signed.raw, "base64").toString()) as Record<string, string>;
+    const from = p.signer!;
+    const fail = this.failNextTxs > 0;
+    if (fail) this.failNextTxs--;
+    this.debit(from, NATIVE, FEE_PER_TX);
+    const outs: MockTx["outs"] = [];
+    if (!fail && p.type === "swap") {
+      const amountIn = BigInt(p.amountIn!);
+      const out = this.amountOut(p.assetIn!, p.assetOut!, amountIn);
+      this.debit(from, p.assetIn!, amountIn);
+      this.credit(p.to!, p.assetOut!, out);
+      outs.push({ owner: p.to!.toLowerCase(), asset: p.assetOut!, amount: out });
+    } else if (!fail && p.type === "transfer") {
+      this.debit(from, p.asset!, BigInt(p.amount!));
+      this.credit(p.to!, p.asset!, BigInt(p.amount!));
+      outs.push({ owner: p.to!.toLowerCase(), asset: p.asset!, amount: BigInt(p.amount!) });
+    }
+    this.txs.set(signed.hash, { from, height: this.nextHeight(), status: fail ? "failed" : "confirmed", outs });
+  }
+
+  async getTxStatus(signed: SignedTx, watch?: { owner: string; asset: string }): Promise<TxStatus> {
+    const t = this.txs.get(signed.hash);
+    if (!t) return this.signedOnly.has(signed.hash) ? { state: "pending" } : { state: "expired" };
+    if (t.status === "failed") return { state: "failed", fee: FEE_PER_TX, error: "execution reverted" };
+    const amountOut = watch ? t.outs.filter((o) => o.owner === watch.owner.toLowerCase() && o.asset === watch.asset).reduce((s, o) => s + o.amount, 0n) : null;
+    return { state: "confirmed", fee: FEE_PER_TX, height: t.height, amountOut };
+  }
+
+  async analyzeToken(asset: string): Promise<RiskFlag[]> {
+    if (asset === MOCK_TOKENS[4]!.address) {
+      return [
+        { code: "honeypot", severity: "danger", message: "Simulated sell reverts: tokens cannot be sold back" },
+        { code: "low_liquidity", severity: "warn", message: "Pool liquidity under $1,000" },
+      ];
+    }
+    return [];
+  }
+
+  isValidAddress(address: string): boolean {
+    return /^0x[0-9a-fA-F]{40}$/.test(address);
+  }
+  addressFromSecret(key: SecretKey): string {
+    if (key.length !== 32) throw new Error("Mock secret must be 32 bytes");
+    return `0x${createHash("sha256").update(key).digest("hex").slice(0, 40)}`;
+  }
+  generateKey(): { address: string; secret: SecretKey } {
+    const secret = new Uint8Array(randomBytes(32));
+    return { address: this.addressFromSecret(secret), secret };
+  }
+  parseSecret(input: string): SecretKey {
+    const hex = input.trim().replace(/^0x/, "");
+    if (!/^[0-9a-fA-F]{64}$/.test(hex)) throw new Error("Expected a 32-byte hex key");
+    return new Uint8Array(Buffer.from(hex, "hex"));
+  }
+
+  private priceOf(asset: string): number {
+    if (asset === NATIVE) return MOCK_NATIVE_PRICE_USD;
+    const t = MOCK_TOKENS.find((x) => x.address === asset.toLowerCase());
+    if (!t) throw new Error(`Unknown mock token ${asset}`);
+    return t.priceUsd;
+  }
+  private decimalsOf(asset: string): number {
+    return asset === NATIVE ? 18 : MOCK_TOKENS.find((x) => x.address === asset.toLowerCase())!.decimals;
+  }
+  /** Constant-product pool with POOL_DEPTH_USD on each side, 0.3% fee. */
+  private amountOut(assetIn: string, assetOut: string, amountIn: bigint): bigint {
+    const reserveIn = BigInt(Math.round((POOL_DEPTH_USD / this.priceOf(assetIn)) * 1e6)) * 10n ** BigInt(this.decimalsOf(assetIn)) / 1_000_000n;
+    const reserveOut = BigInt(Math.round((POOL_DEPTH_USD / this.priceOf(assetOut)) * 1e6)) * 10n ** BigInt(this.decimalsOf(assetOut)) / 1_000_000n;
+    const inWithFee = amountIn * 997n;
+    return (inWithFee * reserveOut) / (reserveIn * 1000n + inWithFee);
+  }
+  private credit(owner: string, asset: string, amount: bigint) {
+    const k = key(owner, asset);
+    this.balances.set(k, (this.balances.get(k) ?? 0n) + amount);
+  }
+  private debit(owner: string, asset: string, amount: bigint) {
+    const k = key(owner, asset);
+    this.balances.set(k, (this.balances.get(k) ?? 0n) - amount);
+  }
+}
+
+const key = (owner: string, asset: string) => `${owner.toLowerCase()}:${asset.toLowerCase()}`;

@@ -1,0 +1,146 @@
+import { UNTRUSTED_NOTE } from "../src/format.ts";
+import { vi } from "vitest";
+import { createClient, type AccrueClient } from "../src/client.ts";
+import { createTools } from "../src/tools.ts";
+
+export interface RecordedCall {
+  method: string;
+  path: string;
+  query: Record<string, string>;
+  body: unknown;
+  headers: Record<string, string>;
+}
+
+type Reply = { status?: number; body?: unknown; raw?: string };
+type Handler = Reply | ((call: RecordedCall) => Reply);
+
+/** A fake Accrue API: routes are keyed "METHOD /path" and every request is recorded. */
+export function fakeApi(routes: Record<string, Handler>) {
+  const calls: RecordedCall[] = [];
+  const fetchMock = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+    const url = new URL(String(input));
+    const call: RecordedCall = {
+      method: init?.method ?? "GET",
+      path: url.pathname,
+      query: Object.fromEntries(url.searchParams),
+      body: typeof init?.body === "string" ? JSON.parse(init.body) : undefined,
+      headers: (init?.headers ?? {}) as Record<string, string>,
+    };
+    calls.push(call);
+    const route = routes[`${call.method} ${call.path}`];
+    if (!route) return new Response(JSON.stringify({ error: "not_found", message: `no route ${call.method} ${call.path}` }), { status: 404 });
+    const reply = typeof route === "function" ? route(call) : route;
+    return new Response(reply.raw ?? JSON.stringify(reply.body ?? null), { status: reply.status ?? 200 });
+  });
+  const api: AccrueClient = createClient({ baseUrl: "http://accrue.test", apiKey: "test-key" }, fetchMock as unknown as typeof fetch);
+  return { api, calls, fetchMock };
+}
+
+export const overviewFixture = {
+  tradingMode: "paper",
+  killSwitch: false,
+  vault: { initialized: true, unlocked: true, autoUnlock: false, hasSeed: true, seedBackedUp: true, derivedWallets: 1, importedWallets: 0 },
+  chains: [
+    { key: "ethereum", kind: "evm", name: "Ethereum", nativeSymbol: "ETH", nativeDecimals: 18, testnet: false, enabled: true, rpcHost: "rpc.example", healthy: true, head: "100", lastError: null, lastCheckedAt: null, dexes: ["uniswap-v3"], vaultAvailable: false },
+    { key: "bsc", kind: "evm", name: "BNB Smart Chain", nativeSymbol: "BNB", nativeDecimals: 18, testnet: false, enabled: true, rpcHost: null, healthy: false, head: null, lastError: "rpc timeout", lastCheckedAt: null, dexes: ["pancake-v3"], vaultAvailable: false },
+  ],
+  counts: { wallets: 2, strategies: 3, activeStrategies: 1, deposits24h: 4, executions24h: 5, failed24h: 1, held: 0, inFlight: 0 },
+  volume24hUsd: 1234.5,
+  fees24hUsd: 3.21,
+};
+
+export const walletFixture = {
+  id: "w1",
+  chain: "ethereum",
+  address: "0x1111111111111111111111111111111111111111",
+  label: "Main",
+  role: "deposit",
+  hasKey: true,
+  keySource: "seed",
+  vault: null,
+  derivationPath: "m/44'/60'/0'/0/0",
+  enabled: true,
+  createdAt: "2026-01-01T00:00:00.000Z",
+};
+
+export const USDC = "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48";
+export const WETH = "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2";
+
+export const timestamps = { createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z" };
+
+export function tokenFixture(overrides: Record<string, unknown> = {}) {
+  return {
+    chain: "ethereum",
+    assetClass: "crypto",
+    stock: null,
+    address: USDC.toLowerCase(),
+    symbol: "USDC",
+    name: "USD Coin",
+    decimals: 6,
+    logoUrl: null,
+    sources: ["uniswap"],
+    verified: true,
+    favorite: false,
+    tags: [],
+    market: null,
+    risk: null,
+    rank: null,
+    updatedAt: timestamps.updatedAt,
+    ...overrides,
+  };
+}
+
+export const basketFixture = {
+  id: "b1",
+  name: "Blue chips",
+  chain: "ethereum",
+  description: "",
+  sector: "Blue chips",
+  items: [
+    { token: USDC.toLowerCase(), weightBps: 6000 },
+    { token: WETH.toLowerCase(), weightBps: 4000 },
+  ],
+  ...timestamps,
+};
+
+export function strategyFixture(overrides: Record<string, unknown> = {}) {
+  return {
+    id: "s1",
+    name: "Weekly blue chips",
+    enabled: false,
+    walletId: "w1",
+    chain: "ethereum",
+    triggerAssets: ["*"],
+    percentBps: 2500,
+    allocation: { mode: "basket", basketId: "b1" },
+    rebalance: "drift",
+    maxAssetsPerBuy: 1,
+    schedule: { mode: "per_deposit" },
+    minBatchUsd: null,
+    maxFeePct: 2,
+    feeLevel: "economy",
+    minDepositUsd: null,
+    minTradeUsd: null,
+    maxTradeUsd: null,
+    dailyCapUsd: null,
+    slippageBps: 100,
+    maxPriceImpactBps: 300,
+    minLiquidityUsd: null,
+    stockRules: { tradingHours: "market_hours", maxPremiumPct: 2 },
+    dex: "auto",
+    destination: { mode: "hold" },
+    state: { pot: [], potUsd: 0, activeBasketId: "b1", nextBasketAt: null, nextRunAt: null, lastBatchAt: null, waitingReason: null },
+    ...timestamps,
+    ...overrides,
+  };
+}
+
+export function tool(name: string) {
+  const found = createTools().find((t) => t.name === name);
+  if (!found) throw new Error(`no tool ${name}`);
+  return found;
+}
+
+export const textOf = (result: { content: unknown }) => (result.content as Array<{ text: string }>)[0]?.text ?? "";
+/** Tool text that carries untrusted values ends with the one-line warning. */
+export const noted = (text: string) => `${text}\n${UNTRUSTED_NOTE}`;

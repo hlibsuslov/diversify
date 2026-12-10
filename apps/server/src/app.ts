@@ -1,0 +1,152 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { setExplorerOverrides } from "@accrue/shared";
+import { Auth } from "./api/auth.ts";
+import { analytics } from "./api/routes-strategies.ts";
+import { ChainRegistry } from "./chains/registry.ts";
+import type { Config } from "./config.ts";
+import { closeDb, openDb } from "./db/db.ts";
+import { runMaintenance } from "./db/maintenance.ts";
+import { Store } from "./db/store.ts";
+import { EventBus } from "./engine/events.ts";
+import { Executor } from "./engine/executor.ts";
+import { DepositMonitor } from "./engine/monitor.ts";
+import { PriceService } from "./engine/prices.ts";
+import { Readiness } from "./engine/readiness.ts";
+import { BatchScheduler } from "./engine/scheduler.ts";
+import { TelegramBot } from "./notify/telegram.ts";
+import { TokenCatalog } from "./tokens/catalog.ts";
+import { Vault, type VaultHeader } from "./vault/vault.ts";
+
+export interface App {
+  config: Config;
+  store: Store;
+  bus: EventBus;
+  vault: Vault;
+  chains: ChainRegistry;
+  catalog: TokenCatalog;
+  prices: PriceService;
+  monitor: DepositMonitor;
+  executor: Executor;
+  scheduler: BatchScheduler;
+  readiness: Readiness;
+  auth: Auth;
+  /** Owner reports and emergency controls over Telegram; polls only once configured. */
+  telegram: TelegramBot;
+  autoUnlocked: boolean;
+  /** Starts background loops (monitor, executor, market data). Tests drive them manually instead. */
+  start(): Promise<void>;
+  /** Stops the loops and waits (up to the grace period) for scans and trade steps in progress; call before stop() on shutdown. */
+  drain(timeoutMs?: number): Promise<void>;
+  stop(): void;
+}
+
+/** Ranks barely move: an on-demand run (started now and then) refreshes them weekly, not at nearly every start. */
+const ON_DEMAND_RANKS_TTL_MS = 7 * 24 * 3_600_000;
+/** In on-demand mode the heavy token downloads wait for the catch-up; if that never finishes they start anyway after this. */
+const DEFERRED_SYNC_MAX_WAIT_MS = 10 * 60_000;
+
+export async function createApp(config: Config, opts: { dbPath?: string } = {}): Promise<App> {
+  const store = new Store(openDb(opts.dbPath ?? join(config.dataDir, "accrue.sqlite")));
+  // The owner's own block explorers apply to every link the server builds (Telegram messages).
+  setExplorerOverrides(store.getSettings().sources.explorers);
+  const bus = new EventBus(store);
+  const vault = new Vault(store.getKv<VaultHeader>("vault"));
+  vault.bindStore(store);
+  const chains = new ChainRegistry(config, store);
+  const catalog = new TokenCatalog(store, chains, bus, {
+    coingecko: { apiKey: config.coingeckoApiKey },
+    ...(config.mode === "on_demand" && { ranksTtlMs: ON_DEMAND_RANKS_TTL_MS }),
+  });
+  const prices = new PriceService(catalog);
+  const monitor = new DepositMonitor({ store, chains, bus, prices, catalog, pollMs: config.pollMs, pollIdleMs: config.pollIdleMs });
+  const readiness = new Readiness({ store, monitor, mode: config.mode });
+  const executor = new Executor({ store, chains, vault, bus, prices, catalog, config });
+  const scheduler = new BatchScheduler({ store, chains, bus, prices, catalog });
+  const auth = new Auth(store, config);
+
+  let autoUnlocked = false;
+  if (config.masterPasswordFile && vault.initialized) {
+    try {
+      await vault.unlock(readFileSync(config.masterPasswordFile, "utf8").trim());
+      autoUnlocked = true;
+    } catch (err) {
+      bus.log("error", "vault", `Auto-unlock from ACCRUE_MASTER_PASSWORD_FILE failed: ${(err as Error).message}`);
+    }
+  }
+
+  // Live mode can only persist while the operator allows it in the environment.
+  if (!config.allowLive && store.getSettings().tradingMode === "live") {
+    store.updateSettings({ tradingMode: "paper" });
+    bus.log("warn", "settings", "Trading mode reset to paper: ACCRUE_ALLOW_LIVE is not set");
+  }
+
+  const timers: NodeJS.Timeout[] = [];
+  const app: App = {
+    config, store, bus, vault, chains, catalog, prices, monitor, executor, scheduler, readiness, auth, autoUnlocked,
+    telegram: new TelegramBot({ config, store, bus, vault, chains, prices, scheduler, analytics: (includePaper) => analytics(app, "all", includePaper) }),
+    async start() {
+      const startedAt = Date.now();
+      const syncTokens = () => void catalog.bootstrap().catch((err) => bus.log("warn", "tokens", `Token bootstrap failed: ${(err as Error).message}`));
+      // Token lists download in the background; the API and the engine don't wait for them. An on-demand run first
+      // catches up with the chains (the work it was started for) and only then spends bandwidth on token lists.
+      if (config.mode === "always") syncTokens();
+      monitor.start();
+      executor.start();
+      scheduler.start();
+      readiness.markStarted();
+      let reported = false;
+      const watchReady = setInterval(() => {
+        const waited = Date.now() - startedAt;
+        if (!reported && readiness.report().ready) {
+          reported = true;
+          bus.log("info", "engine.ready", `Caught up with the chains in ${(waited / 1000).toFixed(1)} s`, { mode: config.mode });
+          if (config.mode === "on_demand") syncTokens();
+        } else if (!reported && config.mode === "on_demand" && waited > DEFERRED_SYNC_MAX_WAIT_MS) {
+          reported = true;
+          syncTokens();
+        }
+        if (reported) clearInterval(watchReady);
+      }, 1000);
+      timers.push(watchReady);
+      timers.push(setInterval(() => void catalog.refreshTracked(), 10 * 60_000));
+      // Runs daily in effect: syncRanks skips until the last success is a day old (a week in on-demand mode).
+      timers.push(setInterval(() => void catalog.syncRanks(), 3600_000));
+      const maintain = () => {
+        try {
+          const removed = runMaintenance(store, config);
+          if (removed > 0) console.log(`[maintenance] removed ${removed} old events`);
+        } catch (err) {
+          bus.log("warn", "maintenance", `Database upkeep failed: ${(err as Error).message}`);
+        }
+      };
+      maintain();
+      timers.push(setInterval(maintain, 3600_000));
+      app.telegram.start();
+    },
+    async drain(timeoutMs = config.shutdownGraceSec * 1000) {
+      app.telegram.stop();
+      monitor.stop();
+      executor.stop();
+      scheduler.stop();
+      for (const t of timers) clearInterval(t);
+      await Promise.all([monitor.drain(timeoutMs), executor.drain(timeoutMs), scheduler.drain(timeoutMs)]);
+    },
+    stop() {
+      app.telegram.stop();
+      monitor.stop();
+      executor.stop();
+      scheduler.stop();
+      for (const t of timers) clearInterval(t);
+      // Scan positions kept in memory go to the database, then the WAL is folded into the main file.
+      try {
+        monitor.flushCursors();
+      } catch {
+        // The database may already be closed (a second stop).
+      }
+      vault.lock();
+      closeDb(store.db);
+    },
+  };
+  return app;
+}

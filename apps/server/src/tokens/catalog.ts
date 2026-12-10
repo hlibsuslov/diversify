@@ -1,0 +1,301 @@
+import { CHAINS, NATIVE, normalizeAsset, type ChainKey, type Token, type TokenMarket, type TokenRisk } from "@accrue/shared";
+import { MOCK_TOKENS } from "../chains/mock/driver.ts";
+import type { ChainRegistry } from "../chains/registry.ts";
+import { errorMessage } from "../chains/registry.ts";
+import type { RiskFlag } from "../chains/types.ts";
+import type { Store } from "../db/store.ts";
+import type { EventBus } from "../engine/events.ts";
+import { fetchCoinGeckoTop, type CoinGeckoOptions, type RankedAsset, type RankedChain } from "./providers/coingecko.ts";
+import { fetchMarketData } from "./providers/dexscreener.ts";
+import { chunk } from "./providers/http.ts";
+import { fetchOndoReferencePrice, fetchOndoStocks } from "./providers/ondo.ts";
+import { fetchTokenList } from "./providers/tokenLists.ts";
+import { fetchXStockMultiplier, fetchXStockReferencePrice, fetchXStocks } from "./providers/xstocks.ts";
+
+const MARKET_STALE_MS = 10 * 60_000;
+const REFERENCE_TTL_MS = 5 * 60_000;
+/** CoinGecko ranks move slowly and the API is rate limited: refresh once a day. */
+const RANKS_TTL_MS = 24 * 3_600_000;
+const RANKS_SYNCED_KEY = "tokens.ranksSyncedAt";
+/** The downloaded ranking, kept until a sync finishes: an interrupted run (stopped container) resumes without the 4 MB download. */
+const RANKS_CACHE_KEY = "tokens.ranksTop";
+/** After a failed download CoinGecko is left alone for this long (the coin list alone is ~4 MB). */
+const RANKS_RETRY_MS = 6 * 3_600_000;
+const RANKS_FAILED_KEY = "tokens.ranksFailedAt";
+/** Tokenized-stock lists change slowly and cost ~8 MB: when a sync found nothing to store, don't repeat it at every start. */
+const STOCKS_RETRY_MS = 7 * 24 * 3_600_000;
+const STOCKS_SYNCED_KEY = "tokens.stocksSyncedAt";
+const RANKED_CHAINS: readonly RankedChain[] = ["ethereum", "bsc", "solana"];
+/** Issuer decimals (verified on-chain): xStocks 18 on EVM / 8 on Solana, Ondo 18 / 9. */
+const STOCK_DECIMALS = { xstocks: { evm: 18, solana: 8 }, ondo: { evm: 18, solana: 9 } } as const;
+
+/** Token catalog: token lists + on-chain metadata + market data + safety analysis, cached in SQLite. */
+export class TokenCatalog {
+  private store: Store;
+  private chains: ChainRegistry;
+  private bus: EventBus;
+  private coingecko: Omit<CoinGeckoOptions, "onError">;
+  private ranksTtlMs: number;
+  private ranksSync: Promise<number> | null = null;
+
+  constructor(store: Store, chains: ChainRegistry, bus: EventBus, opts: { coingecko?: Omit<CoinGeckoOptions, "onError">; ranksTtlMs?: number } = {}) {
+    this.store = store;
+    this.chains = chains;
+    this.bus = bus;
+    this.coingecko = opts.coingecko ?? {};
+    this.ranksTtlMs = opts.ranksTtlMs ?? RANKS_TTL_MS;
+  }
+
+  /** Seeds the simulator tokens and, if enabled, public token lists for empty chains. */
+  async bootstrap(): Promise<void> {
+    for (const t of MOCK_TOKENS) {
+      this.store.upsertTokenSeed({ chain: "mock", address: t.address, symbol: t.symbol, name: t.name, decimals: t.decimals, logoUrl: null, source: "simulator", verified: t.symbol !== "mRUG", tags: ["simulator"] });
+      this.store.setTokenMarket("mock", t.address, {
+        priceUsd: t.priceUsd, liquidityUsd: t.symbol === "mRUG" ? 900 : 2_000_000, volume24hUsd: 150_000, fdvUsd: null, marketCapUsd: null,
+        priceChange24hPct: 0, pairCreatedAt: null, topPairUrl: null, updatedAt: new Date().toISOString(),
+      });
+    }
+    if (!this.store.getSettings().marketData.tokenLists) return;
+    for (const chain of ["ethereum", "bsc", "solana"] as const) {
+      if (this.chains.enabled(chain) && this.store.countTokens(chain) === 0) await this.syncLists(chain).catch(() => undefined);
+    }
+    const hasStocks = this.store.queryTokens({ assetClass: "stock", sort: "updated", limit: 1, offset: 0 }).total > 0;
+    const stocksTried = this.store.getKv<string>(STOCKS_SYNCED_KEY);
+    if (!hasStocks && !(stocksTried && Date.now() - Date.parse(stocksTried) < STOCKS_RETRY_MS)) await this.syncStocks().catch(() => undefined);
+    await this.syncRanks();
+  }
+
+  async syncLists(chain?: ChainKey): Promise<number> {
+    const targets = chain ? [chain] : (["ethereum", "bsc", "solana", "sepolia"] as ChainKey[]).filter((c) => this.chains.enabled(c));
+    let added = 0;
+    for (const c of targets) {
+      const seeds = await fetchTokenList(c);
+      this.store.transaction(() => {
+        for (const s of seeds) if (this.store.upsertTokenSeed({ ...s, address: normalizeAsset(c, s.address) })) added++;
+      });
+      this.bus.log("info", "tokens.sync", `Token lists for ${CHAINS[c].name}: ${seeds.length} tokens`, { chain: c, count: seeds.length });
+    }
+    if (!chain || chain === "ethereum" || chain === "bsc" || chain === "solana") added += await this.syncStocks();
+    return added;
+  }
+
+  /**
+   * Tokenized stocks from the issuers' own lists (xStocks API, Ondo token list + verified Jupiter
+   * mints). Decimals are fixed per issuer and chain (checked on-chain during research) when the
+   * list omits them.
+   */
+  async syncStocks(): Promise<number> {
+    const [x, ondo] = await Promise.all([fetchXStocks().catch(() => []), fetchOndoStocks().catch(() => [])]);
+    let added = 0;
+    this.store.transaction(() => {
+      for (const s of [...x, ...ondo]) {
+        if (!this.chains.enabled(s.chain)) continue;
+        const address = normalizeAsset(s.chain, s.address);
+        const decimals = s.decimals ?? STOCK_DECIMALS[s.stock.provider][s.chain === "solana" ? "solana" : "evm"];
+        if (this.store.upsertTokenSeed({ ...s, address, decimals, tags: [...s.tags, "stock", s.stock.provider] })) added++;
+        const prev = this.store.getToken(s.chain, address)?.stock;
+        this.store.setTokenStock(s.chain, address, {
+          provider: s.stock.provider, ticker: s.stock.ticker, isin: s.stock.isin, halted: s.stock.halted,
+          multiplier: prev?.multiplier ?? null, referencePriceUsd: prev?.referencePriceUsd ?? null, referenceAt: prev?.referenceAt ?? null,
+        });
+      }
+    });
+    if (x.length + ondo.length > 0) this.store.setKv(STOCKS_SYNCED_KEY, new Date().toISOString());
+    this.bus.log("info", "tokens.stocks", `Tokenized stocks synced: ${x.length} xStocks, ${ondo.length} Ondo deployments`, { added });
+    return added;
+  }
+
+  /**
+   * CoinGecko top-1000 market-cap ranks, attached to each coin's canonical contract only (a look-alike
+   * with the same symbol stays unranked). Ranked contracts missing from the catalog are added from
+   * on-chain metadata first. Skips when the last successful run is under a day old unless `force`.
+   * Never throws: on failure it logs a warning and the previous ranks stay. Returns tokens ranked.
+   */
+  syncRanks(force = false): Promise<number> {
+    this.ranksSync ??= this.runRanksSync(force).finally(() => (this.ranksSync = null));
+    return this.ranksSync;
+  }
+
+  private async runRanksSync(force: boolean): Promise<number> {
+    const chains = RANKED_CHAINS.filter((c) => this.chains.enabled(c));
+    if (chains.length === 0 || !this.store.getSettings().marketData.tokenLists) return 0;
+    const last = this.store.getKv<string>(RANKS_SYNCED_KEY);
+    if (!force && last && Date.now() - Date.parse(last) < this.ranksTtlMs) return 0;
+    const failedAt = this.store.getKv<string>(RANKS_FAILED_KEY);
+    if (!force && failedAt && Date.now() - Date.parse(failedAt) < RANKS_RETRY_MS) return 0;
+
+    const errors: string[] = [];
+    try {
+      const top = (force ? null : this.cachedRanking()) ?? (await this.downloadRanking(errors));
+      if (!top) {
+        this.store.setKv(RANKS_FAILED_KEY, new Date().toISOString());
+        this.bus.log("warn", "tokens.ranks", `Market-cap ranks not updated, keeping the previous ones: ${errors.join("; ") || "no data"}`);
+        return 0;
+      }
+      const wanted = top.filter((r) => r.address !== NATIVE && chains.includes(r.chain));
+      const added = await this.addMissingRanked(wanted);
+      const ranked = this.store.setTokenRanks(wanted);
+      this.store.setKv(RANKS_SYNCED_KEY, new Date().toISOString());
+      this.store.setKv(RANKS_CACHE_KEY, null);
+      this.store.setKv(RANKS_FAILED_KEY, null);
+      this.bus.log("info", "tokens.ranks", `Market-cap ranks: ${ranked} tokens ranked, ${added} added from on-chain data`, { ranked, added });
+      return ranked;
+    } catch (err) {
+      this.bus.log("warn", "tokens.ranks", `Market-cap ranks failed, keeping the previous ones: ${errorMessage(err)}`);
+      return 0;
+    }
+  }
+
+  private async downloadRanking(errors: string[]): Promise<RankedRow[] | null> {
+    const top = await fetchCoinGeckoTop({ ...this.coingecko, onError: (m) => errors.push(m) });
+    if (!top) return null;
+    const rows = top.map(({ chain, address, rank, coingeckoId }): RankedRow => ({ chain, address, rank, coingeckoId }));
+    this.store.setKv(RANKS_CACHE_KEY, { at: new Date().toISOString(), ranked: rows });
+    return rows;
+  }
+
+  /** The ranking of an earlier run that did not finish (stopped while adding tokens), if it is still fresh. */
+  private cachedRanking(): RankedRow[] | null {
+    const cached = this.store.getKv<{ at: string; ranked: RankedRow[] }>(RANKS_CACHE_KEY);
+    return cached && Date.now() - Date.parse(cached.at) < this.ranksTtlMs ? cached.ranked : null;
+  }
+
+  /** Reads metadata on-chain for ranked contracts the lists lack; contracts that are not real tokens are skipped. */
+  private async addMissingRanked(ranked: readonly Pick<RankedAsset, "chain" | "address">[]): Promise<number> {
+    let added = 0;
+    for (const chain of RANKED_CHAINS) {
+      const have = this.store.tokenAddresses(chain);
+      const missing = ranked.filter((r) => r.chain === chain && !have.has(r.address));
+      // Solana lookups share Jupiter's request budget with trading, so they go one at a time.
+      for (const batch of chunk(missing, chain === "solana" ? 1 : 4)) {
+        const results = await Promise.all(batch.map((r) => this.ensure(chain, r.address).then(() => true, () => false)));
+        added += results.filter(Boolean).length;
+      }
+    }
+    return added;
+  }
+
+  /**
+   * Underlying share price (USD) and how many shares one whole token represents. EVM xStocks fold
+   * the corporate-action multiplier into balanceOf, so 1 token = 1 share there; Solana Token-2022
+   * mints keep raw balances, so shares = raw × multiplier.
+   */
+  async stockReference(chain: ChainKey, address: string): Promise<{ priceUsd: number; unitsPerToken: number } | null> {
+    const token = this.store.getToken(chain, address);
+    const stock = token?.stock;
+    if (!token || !stock) return null;
+    const fresh = stock.referenceAt && Date.now() - Date.parse(stock.referenceAt) < REFERENCE_TTL_MS;
+    let price = fresh ? stock.referencePriceUsd : null;
+    let multiplier = stock.multiplier;
+    if (price === null) {
+      price = stock.provider === "xstocks" ? await fetchXStockReferencePrice(token.symbol) : await fetchOndoReferencePrice(stock.ticker);
+      if (chain === "solana" && stock.provider === "xstocks") multiplier = (await fetchXStockMultiplier(token.symbol, "solana"))?.current ?? multiplier;
+      this.store.setTokenStock(chain, address, { ...stock, referencePriceUsd: price, referenceAt: new Date().toISOString(), multiplier });
+    }
+    if (price === null || price <= 0) return null;
+    return { priceUsd: price, unitsPerToken: chain === "solana" ? multiplier ?? 1 : 1 };
+  }
+
+  /** Returns the cached token, reading metadata on-chain on first use. */
+  async ensure(chain: ChainKey, address: string): Promise<Token> {
+    const addr = normalizeAsset(chain, address);
+    const existing = this.store.getToken(chain, addr);
+    if (existing) return existing;
+    const driver = this.chains.get(chain);
+    if (!driver.isValidAddress(addr)) throw new Error(`Invalid token address for ${CHAINS[chain].name}`);
+    const meta = await driver.getTokenMeta(addr);
+    this.store.upsertTokenSeed({ chain, address: addr, symbol: meta.symbol, name: meta.name, decimals: meta.decimals, logoUrl: null, source: "onchain", verified: false, tags: [] });
+    return this.store.getToken(chain, addr)!;
+  }
+
+  async decimals(chain: ChainKey, asset: string): Promise<number> {
+    if (asset === NATIVE) return CHAINS[chain].nativeDecimals;
+    return (await this.ensure(chain, asset)).decimals;
+  }
+  async symbol(chain: ChainKey, asset: string): Promise<string> {
+    if (asset === NATIVE) return CHAINS[chain].nativeSymbol;
+    return (await this.ensure(chain, asset).catch(() => null))?.symbol ?? `${asset.slice(0, 6)}…`;
+  }
+
+  /** USD price from cached market data, refreshed from DexScreener when stale. */
+  async marketPrice(chain: ChainKey, address: string, maxAgeMs = MARKET_STALE_MS): Promise<number | null> {
+    const t = this.store.getToken(chain, address);
+    const fresh = t?.market && Date.now() - Date.parse(t.market.updatedAt) < maxAgeMs;
+    if (fresh) return t.market!.priceUsd;
+    const m = await this.refreshMarket(chain, [address]).catch(() => new Map<string, TokenMarket>());
+    return m.get(address)?.priceUsd ?? t?.market?.priceUsd ?? null;
+  }
+
+  async refreshMarket(chain: ChainKey, addresses: string[]): Promise<Map<string, TokenMarket>> {
+    if (chain === "mock" || CHAINS[chain].testnet || !this.store.getSettings().marketData.dexscreener) return new Map();
+    const result = await fetchMarketData(chain, addresses);
+    for (const [address, market] of result) {
+      await this.ensure(chain, address).catch(() => undefined);
+      this.store.setTokenMarket(chain, address, market);
+    }
+    return result;
+  }
+
+  /** Full refresh: metadata, market data and safety analysis. */
+  async analyze(chain: ChainKey, address: string): Promise<Token> {
+    const token = await this.ensure(chain, address);
+    await this.refreshMarket(chain, [token.address]).catch((err) => this.bus.log("warn", "tokens.market", `Market data failed for ${token.symbol}: ${errorMessage(err)}`));
+    const fresh = this.store.getToken(chain, token.address)!;
+    let flags: RiskFlag[] = [];
+    try {
+      flags = await this.chains.get(chain).analyzeToken(token.address);
+    } catch (err) {
+      flags.push({ code: "analysis_failed", severity: "warn", message: `On-chain analysis failed: ${errorMessage(err)}` });
+    }
+    flags.push(...marketFlags(fresh.market));
+    this.store.setTokenRisk(chain, token.address, riskFrom(isTrustedIssuer(fresh) ? flags.map(asIssuerControl) : flags));
+    return this.store.getToken(chain, token.address)!;
+  }
+
+  /** Background upkeep: market data for favorites and strategy targets. */
+  async refreshTracked(): Promise<void> {
+    const byChain = new Map<ChainKey, string[]>();
+    for (const t of this.store.tokensToRefresh(200)) byChain.set(t.chain, [...(byChain.get(t.chain) ?? []), t.address]);
+    for (const [chain, addresses] of byChain) {
+      await this.refreshMarket(chain, addresses).catch((err) => this.bus.logThrottled(`market:${chain}`, 30 * 60_000, "warn", "tokens.market", `Market refresh failed: ${errorMessage(err)}`));
+    }
+  }
+}
+
+type RankedRow = Pick<RankedAsset, "chain" | "address" | "rank" | "coingeckoId">;
+
+export function marketFlags(m: TokenMarket | null): RiskFlag[] {
+  if (!m) return [{ code: "no_market_data", severity: "warn", message: "No DEX market data found for this token" }];
+  const flags: RiskFlag[] = [];
+  if (m.liquidityUsd !== null && m.liquidityUsd < 10_000) flags.push({ code: "very_low_liquidity", severity: "danger", message: `Liquidity is only $${Math.round(m.liquidityUsd).toLocaleString("en-US")}` });
+  else if (m.liquidityUsd !== null && m.liquidityUsd < 100_000) flags.push({ code: "low_liquidity", severity: "warn", message: `Liquidity under $100k ($${Math.round(m.liquidityUsd).toLocaleString("en-US")})` });
+  if (m.pairCreatedAt) {
+    const ageDays = (Date.now() - Date.parse(m.pairCreatedAt)) / 86_400_000;
+    if (ageDays < 3) flags.push({ code: "new_pair", severity: "warn", message: `Main pool is ${ageDays < 1 ? "less than a day" : `${Math.floor(ageDays)} days`} old` });
+  }
+  if (m.volume24hUsd !== null && m.volume24hUsd < 1_000) flags.push({ code: "low_volume", severity: "info", message: "Under $1k traded in 24h" });
+  return flags;
+}
+
+/**
+ * Regulated issuers keep controls on their tokens on purpose: xStocks and Ondo stocks, and USDC/USDT-style
+ * top coins, can freeze accounts or have a permanent delegate for compliance. Holding them means trusting the
+ * issuer anyway, so for these trusted assets those controls are shown as expected notes, not as alarms.
+ * Risk never gates a buy; this only keeps the displayed level honest.
+ */
+const ISSUER_CONTROLS = new Set(["freeze_authority", "permanent_delegate", "mint_authority", "transfer_hook", "default_frozen"]);
+const TRUSTED_STOCK_PROVIDERS = new Set(["xstocks", "ondo"]);
+
+export function isTrustedIssuer(t: Pick<Token, "assetClass" | "stock" | "rank">): boolean {
+  if (t.assetClass === "stock") return Boolean(t.stock && TRUSTED_STOCK_PROVIDERS.has(t.stock.provider));
+  return t.rank !== null && t.rank !== undefined;
+}
+
+export function asIssuerControl(f: RiskFlag): RiskFlag {
+  return ISSUER_CONTROLS.has(f.code) && f.severity !== "info" ? { ...f, severity: "info", message: `${f.message} (expected for this regulated issuer)` } : f;
+}
+
+export function riskFrom(flags: RiskFlag[]): TokenRisk {
+  const level = flags.some((f) => f.severity === "danger") ? "high" : flags.some((f) => f.severity === "warn") ? "medium" : "low";
+  return { level, flags, checkedAt: new Date().toISOString() };
+}

@@ -1,0 +1,257 @@
+import {
+  Analytics, AnalyticsQuery, applyBps, Balance, BaseUnits, CHAINS, ChainKey, Deposit, DepositQuery, Execution, ExecutionQuery, ManualTrade,
+  NATIVE, normalizeAsset, QuoteRequest, QuoteView, SimulateDeposit, Strategy, StrategyInput, toFloat, Token, TokenImport, TokenPage,
+  TokenPatch, TokenQuery, Wallet, WalletUpdate, Withdraw, type ChainKey as ChainKeyT,
+} from "@accrue/shared";
+import { z } from "zod";
+import type { App } from "../app.ts";
+import type { ChainDriver, SwapQuote } from "../chains/types.ts";
+import { publicExecution, publicWallet, type DepositRow, type ExecutionRow, type WalletRow } from "../db/store.ts";
+import { basketTokens } from "../engine/planner.ts";
+import { toDepositView } from "../engine/trace.ts";
+import { HttpError, requireAdmin, type ZodApi } from "./http.ts";
+import { registerActivityRoutes } from "./routes-activity.ts";
+import { isAllowedTransferDestination } from "../engine/address-book.ts";
+
+const Ok = z.object({ ok: z.literal(true) });
+const IdParam = z.object({ id: z.string() });
+const TokenParams = z.object({ chain: ChainKey, address: z.string() });
+const Page = <T extends z.ZodType>(item: T) => z.object({ items: z.array(item), total: z.number() });
+
+export function registerTradingRoutes(r: ZodApi, app: App): void {
+  const wallet = (id: string): WalletRow => {
+    const w = app.store.getWallet(id);
+    if (!w) throw new HttpError(404, "not_found", "Wallet not found");
+    return w;
+  };
+  const driver = (chain: ChainKeyT): ChainDriver => {
+    if (!app.chains.enabled(chain)) throw new HttpError(400, "chain_disabled", `${CHAINS[chain].name} is disabled on this server (ACCRUE_CHAINS)`);
+    return app.chains.get(chain);
+  };
+  const asset = (chain: ChainKeyT, a: string): string => {
+    if (a === NATIVE) return a;
+    if (!driver(chain).isValidAddress(a)) throw new HttpError(400, "bad_asset", `Invalid token address: ${a}`);
+    return normalizeAsset(chain, a);
+  };
+
+  // ---------------- wallets ----------------
+
+  r.get("/api/wallets", { schema: { response: { 200: z.array(Wallet) } } }, async () => app.store.listWallets().map(publicWallet));
+
+  // POST /api/wallets (all create modes) and POST /api/wallets/:id/reveal live in routes-keys.ts.
+
+  r.patch("/api/wallets/:id", { schema: { params: IdParam, body: WalletUpdate, response: { 200: Wallet } } }, async (req) => {
+    requireAdmin(req);
+    wallet(req.params.id);
+    app.store.updateWallet(req.params.id, req.body);
+    return publicWallet(wallet(req.params.id));
+  });
+
+  r.delete("/api/wallets/:id", { schema: { params: IdParam, response: { 200: Ok } } }, async (req) => {
+    requireAdmin(req);
+    const w = wallet(req.params.id);
+    const busy = app.store.executionsByStatus(["signed", "submitted"]).some((e) => e.walletId === w.id);
+    if (busy) throw new HttpError(409, "in_flight", "Wallet has transactions in flight; wait for them to settle");
+    app.store.deleteWallet(w.id);
+    app.bus.log("warn", "wallets", `Wallet '${w.label}' removed (${w.address})${w.hasKey ? " — its encrypted key was deleted" : ""}`);
+    return { ok: true as const };
+  });
+
+  r.get("/api/wallets/:id/balances", { schema: { params: IdParam, response: { 200: z.array(Balance) } } }, async (req) => {
+    const w = wallet(req.params.id);
+    const d = driver(w.chain);
+    const assets = new Set<string>([NATIVE]);
+    for (const s of app.store.listStrategies().filter((s) => s.walletId === w.id)) {
+      for (const t of basketTokens(app.store, s)) assets.add(t);
+      for (const t of s.triggerAssets) if (t !== "*") assets.add(normalizeAsset(w.chain, t));
+    }
+    const seen = app.store.db.prepare("SELECT DISTINCT asset FROM deposits WHERE wallet_id = ? UNION SELECT DISTINCT asset_out FROM executions WHERE wallet_id = ? AND asset_out IS NOT NULL").all(w.id, w.id) as { asset: string }[];
+    for (const row of seen) assets.add(row.asset);
+    const balances = await Promise.all(
+      [...assets].map(async (a) => {
+        try {
+          const amount = await d.getBalance(w.address, a);
+          const decimals = await app.catalog.decimals(w.chain, a);
+          return { asset: a, symbol: await app.catalog.symbol(w.chain, a), decimals, amount: amount.toString(), usdValue: await app.prices.valueUsd(w.chain, a, amount).catch(() => null) };
+        } catch {
+          return null;
+        }
+      }),
+    );
+    return balances.filter((b): b is NonNullable<typeof b> => b !== null && (b.asset === NATIVE || b.amount !== "0"));
+  });
+
+  // ---------------- tokens ----------------
+
+  r.get("/api/tokens", { schema: { querystring: TokenQuery, response: { 200: TokenPage } } }, async (req) => app.store.queryTokens(req.query));
+
+  r.get("/api/tokens/:chain/:address", { schema: { params: TokenParams, response: { 200: Token } } }, async (req) =>
+    app.catalog.ensure(req.params.chain, asset(req.params.chain, req.params.address)),
+  );
+
+  r.post("/api/tokens/import", { schema: { body: TokenImport, response: { 200: Token } } }, async (req) => {
+    const t = await app.catalog.analyze(req.body.chain, asset(req.body.chain, req.body.address));
+    app.bus.log("info", "tokens", `Imported ${t.symbol} on ${CHAINS[t.chain].name} (risk: ${t.risk?.level ?? "unknown"})`);
+    return t;
+  });
+
+  r.patch("/api/tokens/:chain/:address", { schema: { params: TokenParams, body: TokenPatch, response: { 200: Token } } }, async (req) => {
+    const addr = asset(req.params.chain, req.params.address);
+    await app.catalog.ensure(req.params.chain, addr);
+    app.store.patchToken(req.params.chain, addr, req.body);
+    return app.store.getToken(req.params.chain, addr)!;
+  });
+
+  r.post("/api/tokens/:chain/:address/refresh", { schema: { params: TokenParams, response: { 200: Token } } }, async (req) =>
+    app.catalog.analyze(req.params.chain, asset(req.params.chain, req.params.address)),
+  );
+
+  r.post("/api/tokens/sync", { schema: { body: z.object({ chain: ChainKey.optional() }).default({}), response: { 200: z.object({ added: z.number() }) } } }, async (req) => {
+    const added = await app.catalog.syncLists(req.body.chain);
+    // Ranks only refresh when a day old; the on-chain reads behind them can take minutes, so they run on.
+    void app.catalog.syncRanks();
+    return { added };
+  });
+
+  // ---------------- deposits ----------------
+
+  const depositView = (d: DepositRow): Deposit => toDepositView(app.store, d);
+
+  r.get("/api/deposits", { schema: { querystring: DepositQuery, response: { 200: Page(Deposit) } } }, async (req) => {
+    const page = app.store.listDeposits(req.query);
+    return { items: page.items.map(depositView), total: page.total };
+  });
+
+  r.post("/api/deposits/simulate", { schema: { body: SimulateDeposit, response: { 200: Deposit } } }, async (req) => {
+    requireAdmin(req);
+    const w = wallet(req.body.walletId);
+    const a = asset(w.chain, req.body.asset);
+    await app.catalog.decimals(w.chain, a);
+    if (w.chain === "mock") {
+      const txHash = app.chains.mock.injectDeposit(w.address, a, BigInt(req.body.amount));
+      await app.monitor.tick("mock");
+      const row = app.store.db.prepare("SELECT id FROM deposits WHERE tx_hash = ? AND wallet_id = ?").get(txHash, w.id) as { id: string } | undefined;
+      if (!row) throw new HttpError(409, "not_scanned", "The simulator deposit was not picked up (is the wallet enabled?)");
+      return depositView(app.store.getDeposit(row.id)!);
+    }
+    return depositView(app.monitor.simulate(w, a, BigInt(req.body.amount)));
+  });
+
+  // ---------------- executions ----------------
+
+  r.get("/api/executions", { schema: { querystring: ExecutionQuery, response: { 200: Page(Execution) } } }, async (req) => {
+    const page = app.store.listExecutions(req.query);
+    return { items: page.items.map(publicExecution), total: page.total };
+  });
+
+  const transition = (id: string, from: Execution["status"][], to: Execution["status"], verb: string) => {
+    const e = app.store.getExecution(id);
+    if (!e) throw new HttpError(404, "not_found", "Execution not found");
+    if (!from.includes(e.status)) throw new HttpError(409, "bad_state", `Can't ${verb} an execution that is ${e.status}`);
+    // A deferred buy already gave its money back to the pot (and the pot may have spent it again): running it too would pay twice.
+    if (verb === "retry" && app.store.hasReturnedCredit(id)) {
+      throw new HttpError(409, "returned_to_pot", "This buy was deferred and its money is back in the strategy's pot; it will be bought again from there. Retrying it would spend the money twice");
+    }
+    // Conditional on the status read above, so it can't overwrite a move the engine made in between.
+    const next = app.store.transitionExecution(id, from, { status: to, error: to === "cancelled" ? "Cancelled by operator" : null, nextAttemptAt: 0, ...(verb === "retry" ? { attempts: 0 } : {}) });
+    if (!next) throw new HttpError(409, "bad_state", `Can't ${verb} an execution that just changed state`);
+    app.bus.publish({ type: "execution", execution: publicExecution(next) });
+    app.bus.log("info", "executions", `Execution ${verb}: ${id}`);
+    return publicExecution(next);
+  };
+
+  registerActivityRoutes(r, app);
+
+  r.post("/api/executions/:id/retry", { schema: { params: IdParam, response: { 200: Execution } } }, async (req) => {
+    requireAdmin(req);
+    return transition(req.params.id, ["failed", "skipped"], "pending", "retry");
+  });
+  r.post("/api/executions/:id/cancel", { schema: { params: IdParam, response: { 200: Execution } } }, async (req) => {
+    requireAdmin(req);
+    return transition(req.params.id, ["pending", "held", "quoted"], "cancelled", "cancel");
+  });
+  r.post("/api/executions/:id/release", { schema: { params: IdParam, response: { 200: Execution } } }, async (req) => {
+    requireAdmin(req);
+    return transition(req.params.id, ["held"], "pending", "release");
+  });
+  r.post("/api/executions/release-all", { schema: { response: { 200: z.object({ count: z.number() }) } } }, async (req) => {
+    requireAdmin(req);
+    const held = app.store.executionsByStatus(["held"]);
+    for (const e of held) transition(e.id, ["held"], "pending", "release");
+    return { count: held.length };
+  });
+  r.post("/api/executions/cancel-held", { schema: { response: { 200: z.object({ count: z.number() }) } } }, async (req) => {
+    requireAdmin(req);
+    const held = app.store.executionsByStatus(["held"]);
+    for (const e of held) transition(e.id, ["held"], "cancelled", "cancel");
+    return { count: held.length };
+  });
+
+  // ---------------- manual trading & withdrawals ----------------
+
+  r.post("/api/trade/quote", { schema: { body: QuoteRequest, response: { 200: QuoteView } } }, async (req) => {
+    const w = wallet(req.body.walletId);
+    return quoteView(app, w, { assetIn: asset(w.chain, req.body.assetIn), assetOut: asset(w.chain, req.body.assetOut), amountIn: BigInt(req.body.amountIn), slippageBps: req.body.slippageBps, dex: req.body.dex, maxImpactBps: 500 });
+  });
+
+  r.post("/api/trade/execute", { schema: { body: ManualTrade, response: { 200: Execution } } }, async (req) => {
+    requireAdmin(req);
+    const w = wallet(req.body.walletId);
+    if (app.store.getSettings().killSwitch) throw new HttpError(409, "kill_switch", "Emergency stop is on");
+    const e = app.store.insertExecution({
+      kind: "manual_buy", mode: app.store.getSettings().tradingMode, status: "pending", chain: w.chain, walletId: w.id, depositId: null, strategyId: null,
+      parentId: null, assetIn: asset(w.chain, req.body.assetIn), assetOut: asset(w.chain, req.body.assetOut), amountIn: req.body.amountIn, toAddress: null,
+      params: { slippageBps: req.body.slippageBps, dex: req.body.dex, maxPriceImpactBps: 1_000 },
+    })!;
+    app.bus.log("info", "trade", `Manual trade queued on ${w.label}`, { executionId: e.id });
+    void app.executor.tick();
+    return publicExecution(e);
+  });
+
+  r.post("/api/withdraw", { schema: { body: Withdraw, response: { 200: Execution } } }, async (req) => {
+    requireAdmin(req);
+    const w = wallet(req.body.walletId);
+    if (!driver(w.chain).isValidAddress(req.body.to)) throw new HttpError(400, "bad_address", "Invalid destination address");
+    if (normalizeAsset(w.chain, req.body.to) === normalizeAsset(w.chain, w.address)) throw new HttpError(400, "same_wallet", "That is the same wallet");
+    if (!isAllowedTransferDestination(app.store, w.chain, req.body.to)) {
+      throw new HttpError(400, "not_in_address_book", `${req.body.to} is neither in the address book nor one of your wallets on ${CHAINS[w.chain].name}`);
+    }
+    const e = app.store.insertExecution({
+      kind: "withdraw", mode: app.store.getSettings().tradingMode, status: "pending", chain: w.chain, walletId: w.id, depositId: null, strategyId: null,
+      parentId: null, assetIn: asset(w.chain, req.body.asset), assetOut: null, amountIn: req.body.amount, toAddress: req.body.to,
+    })!;
+    app.bus.log("warn", "withdraw", `Withdrawal queued from ${w.label} to ${req.body.to}`, { executionId: e.id });
+    void app.executor.tick();
+    return publicExecution(e);
+  });
+}
+
+export async function quoteView(
+  app: App,
+  w: WalletRow,
+  q: { assetIn: string; assetOut: string; amountIn: bigint; slippageBps: number; dex: string; maxImpactBps: number },
+): Promise<QuoteView> {
+  if (q.amountIn <= 0n) throw new HttpError(400, "bad_amount", "Amount must be above zero");
+  const d = app.chains.get(w.chain);
+  let quote: SwapQuote;
+  try {
+    quote = await d.quote({ assetIn: q.assetIn, assetOut: q.assetOut, amountIn: q.amountIn, slippageBps: q.slippageBps, wallet: w.address, dexes: q.dex === "auto" ? undefined : [q.dex as SwapQuote["dex"]] });
+  } catch (err) {
+    throw new HttpError(422, "no_quote", `No quote: ${(err as Error).message}`);
+  }
+  const token = await app.catalog.ensure(w.chain, q.assetOut).catch(() => null);
+  const warnings: string[] = [];
+  if (quote.priceImpactBps !== null && quote.priceImpactBps > q.maxImpactBps) warnings.push(`Price impact ${(quote.priceImpactBps / 100).toFixed(2)}% is above the ${(q.maxImpactBps / 100).toFixed(2)}% limit`);
+  if (quote.priceImpactBps === null) warnings.push("Price impact unknown");
+  // Token risk is the owner's call; only thin liquidity is worth a warning here.
+  const liq = quote.liquidityUsd ?? token?.market?.liquidityUsd ?? null;
+  if (liq !== null && liq < 10_000) warnings.push(`Thin liquidity ($${Math.round(liq).toLocaleString("en-US")}): large buys may move the price`);
+  if (app.store.getSettings().tradingMode === "paper") warnings.push("Paper mode: nothing will be sent on-chain");
+  return {
+    dex: quote.dex, route: quote.route, amountIn: quote.amountIn.toString(), expectedOut: quote.expectedOut.toString(), minOut: quote.minOut.toString(),
+    priceImpactBps: quote.priceImpactBps, liquidityUsd: quote.liquidityUsd ?? token?.market?.liquidityUsd ?? null,
+    gasEstimate: quote.gasEstimate?.toString() ?? null, usdValueIn: await app.prices.valueUsd(w.chain, q.assetIn, q.amountIn).catch(() => null), warnings,
+  };
+}
+
+export type { ExecutionRow };
