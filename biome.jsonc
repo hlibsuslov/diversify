@@ -1,0 +1,199 @@
+{
+  "$schema": "./node_modules/@biomejs/biome/configuration_schema.json",
+  "vcs": { "enabled": true, "clientKind": "git", "useIgnoreFile": true },
+  "files": {
+    "ignoreUnknown": true,
+    "includes": [
+      "apps/**",
+      "packages/**",
+      "scripts/**",
+      "package.json",
+      "tsconfig.base.json",
+      "biome.jsonc",
+      "!**/dist",
+      "!**/coverage",
+      "!**/playwright-report",
+      "!**/test-results",
+      // Generated: `pnpm sync:vault-abi <tag>` writes it from a diversify-vaults release, and a test checks its sha256.
+      "!apps/server/src/chains/evm/vault-abi.ts",
+      // The v0.2.0 data fixture must stay byte for byte as 0.2.0 wrote it.
+      "!apps/server/test/fixtures",
+      // The pre-paint theme script carries the migration from the former storage keys; it is left as it is.
+      "!apps/web/index.html",
+      // Static images and brand files, not code.
+      "!apps/web/public",
+      "!**/*.md",
+      "!pnpm-lock.yaml"
+    ]
+  },
+  // Matches the code as it was written: 2 spaces, double quotes, semicolons, trailing commas, parenthesised arrow
+  // parameters. 160 columns gave the smallest diff of 120, 140 and 160 (see the pull request that added Biome).
+  "formatter": { "enabled": true, "indentStyle": "space", "indentWidth": 2, "lineEnding": "lf", "lineWidth": 160 },
+  "javascript": {
+    "formatter": {
+      "quoteStyle": "double",
+      "jsxQuoteStyle": "double",
+      "semicolons": "always",
+      "trailingCommas": "all",
+      "arrowParentheses": "always"
+    }
+  },
+  "css": { "parser": { "tailwindDirectives": true } },
+  // Sorting imports is off: it would reorder imports in 316 files, and imports with side effects (the stylesheet in
+  // apps/web/src/main.tsx sets the CSS cascade order) make reordering unsafe.
+  "assist": { "enabled": true, "actions": { "source": { "organizeImports": "off" } } },
+  "linter": {
+    "enabled": true,
+    "rules": {
+      "preset": "recommended",
+      "style": {
+        // `!` follows checks TypeScript cannot see (a Map lookup after has(), test fixtures); 800+ uses.
+        "noNonNullAssertion": "off",
+        // String concatenation is used where it reads better than a template; Biome's fix is not a safe one.
+        "useTemplate": "off"
+      },
+      "complexity": {
+        // Amounts are bigint, and Math.min/Math.max throw on bigint: the suggested rewrite is wrong for most of
+        // this code.
+        "useMathMinMax": "off",
+        // `a && a.b` and `a?.b` differ when `a` is 0n, "" or false; the rewrite is not a safe fix.
+        "useOptionalChain": "off",
+        // The store builds SQL filters with `cond && (where.push(...), args.push(...))` on purpose.
+        "noCommaOperator": "off"
+      },
+      "suspicious": {
+        // Index keys are used only in lists that never reorder (skeleton rows, word grids, chart legends).
+        "noArrayIndexKey": "off",
+        // `forEach((x) => list.push(x))` is the house style; TypeScript already rejects a `map` callback that returns
+        // nothing where a value is needed.
+        "useIterableCallbackReturn": "off",
+        // These regexes exist to strip control characters from untrusted names and messages.
+        "noControlCharactersInRegex": "off"
+      }
+    }
+  },
+  "overrides": [
+    {
+      // Money path: here only fixes that do not change executed code are allowed, so rules without such a fix are off.
+      "includes": [
+        "apps/server/src/engine/executor.ts",
+        "apps/server/src/engine/scheduler.ts",
+        "apps/server/src/engine/limits.ts",
+        "apps/server/src/engine/address-book.ts",
+        "apps/server/src/chains/**/driver.ts",
+        "apps/server/src/chains/**/swap*.ts",
+        "apps/server/src/chains/solana/swap-guard.ts",
+        "apps/server/src/vault/**",
+        "apps/server/src/api/auth.ts",
+        "apps/server/src/api/routes-keys.ts"
+      ],
+      "linter": {
+        "rules": {
+          "correctness": { "noUnusedVariables": "off", "noUnusedFunctionParameters": "off", "noVoidTypeReturn": "off" }
+        }
+      }
+    },
+    {
+      // Changing these elements or roles changes what the panel renders; the rules stay on for all other files.
+      "includes": [
+        "apps/web/src/components/layout/account-menu.tsx",
+        "apps/web/src/components/ui/field.tsx",
+        "apps/web/src/components/ui/input-group.tsx",
+        "apps/web/src/components/common/hint.tsx",
+        "apps/web/src/features/activity/activity-page.tsx",
+        "apps/web/src/features/auth/setup-flow.tsx",
+        "apps/web/src/features/auth/wallet-picker.tsx",
+        "apps/web/src/features/home/chain-health.tsx",
+        "apps/web/src/features/settings/api-keys-card.tsx",
+        "apps/web/src/features/settings/mcp-snippet.tsx",
+        "apps/web/src/features/settings/settings-form.tsx",
+        "apps/web/src/features/settings/sources-form.tsx",
+        "apps/web/src/features/strategies/summary-card.tsx",
+        "apps/web/src/features/tokens/token-filters.tsx",
+        "apps/web/src/features/wallets/reveal-key-dialog.tsx",
+        "apps/web/src/features/wallets/withdraw-dialog.tsx"
+      ],
+      "linter": {
+        "rules": {
+          "a11y": {
+            "useSemanticElements": "off",
+            "noNoninteractiveTabindex": "off",
+            "useAriaPropsSupportedByRole": "off",
+            "noNoninteractiveElementToInteractiveRole": "off",
+            "useKeyWithClickEvents": "off"
+          }
+        }
+      }
+    },
+    {
+      // The listed dependencies decide when these effects run (reset scroll on a new query, and so on); adding or
+      // removing one changes behaviour.
+      "includes": [
+        "apps/web/src/components/common/token-picker.tsx",
+        "apps/web/src/features/settings/settings-nav.tsx",
+        "apps/web/src/features/tokens/token-filters.tsx"
+      ],
+      "linter": { "rules": { "correctness": { "useExhaustiveDependencies": "off" } } }
+    },
+    {
+      // Lazy caches written as `cache.set(key, (value = make()))`.
+      "includes": ["apps/web/src/lib/format.ts", "apps/web/src/lib/i18n/core.ts", "apps/web/src/dev/mock.ts"],
+      "linter": { "rules": { "suspicious": { "noAssignInExpressions": "off" } } }
+    },
+    {
+      // The chart component writes its generated colour variables into a <style> element.
+      "includes": ["apps/web/src/components/ui/chart.tsx"],
+      "linter": { "rules": { "security": { "noDangerouslySetInnerHtml": "off" } } }
+    },
+    {
+      // Reduced-motion overrides must win over every component style.
+      "includes": ["apps/web/src/index.css"],
+      "linter": { "rules": { "complexity": { "noImportantStyles": "off" } } }
+    },
+    {
+      // Findings in existing code that need a hand edit, which the Biome pull request does not make. Tracked in
+      // https://github.com/hlibsuslov/diversify/issues/5; remove a file from these lists when it is fixed.
+      "includes": [
+        "apps/server/src/api/routes-trading.ts",
+        "apps/server/src/engine/planner.ts",
+        "apps/server/test/data-files.test.ts",
+        "apps/server/test/evm/direct.test.ts",
+        "apps/web/src/features/settings/sources-form.tsx",
+        "apps/web/src/features/wallets/wallet-card.tsx"
+      ],
+      "linter": { "rules": { "correctness": { "noUnusedImports": "off" } } }
+    },
+    {
+      "includes": ["apps/mcp/src/admin-tools.ts"],
+      "linter": { "rules": { "correctness": { "noUnusedVariables": "off" } } }
+    },
+    {
+      "includes": ["apps/web/src/features/strategies/advanced-settings.tsx", "apps/web/src/features/strategies/strategy-draft.ts"],
+      "linter": { "rules": { "correctness": { "noUnusedFunctionParameters": "off" } } }
+    },
+    {
+      "includes": ["apps/server/test/vault/passkeys.test.ts", "apps/web/src/dev/mock.ts"],
+      "linter": { "rules": { "suspicious": { "noExplicitAny": "off" } } }
+    },
+    {
+      "includes": ["apps/mcp/src/main.ts", "apps/mcp/src/tools.ts"],
+      "linter": { "rules": { "suspicious": { "noImplicitAnyLet": "off" } } }
+    },
+    {
+      "includes": ["apps/web/src/hooks/use-telegram.ts"],
+      "linter": { "rules": { "suspicious": { "noConfusingVoidType": "off" } } }
+    },
+    {
+      "includes": ["apps/mcp/test/tools.test.ts"],
+      "linter": { "rules": { "correctness": { "noUnsafeOptionalChaining": "off" } } }
+    },
+    {
+      "includes": ["apps/web/src/components/ui/field.tsx"],
+      "linter": { "rules": { "suspicious": { "noDoubleEquals": "off" } } }
+    },
+    {
+      "includes": ["apps/web/src/dev/mock.ts"],
+      "linter": { "rules": { "suspicious": { "noShadowRestrictedNames": "off" } } }
+    }
+  ]
+}
