@@ -8,7 +8,8 @@
     "start": "node --env-file-if-exists=../../.env src/main.ts",
     "cli": "node --env-file-if-exists=../../.env src/cli.ts",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:coverage": "vitest run --coverage"
   },
   "dependencies": {
     "@diversify/shared": "workspace:*",
@@ -29,6 +30,7 @@
   },
   "devDependencies": {
     "@types/node": "^26.0.0",
+    "@vitest/coverage-v8": "5.1.2",
     "typescript": "^7.0.2",
     "vitest": "^5.1.2"
   }

@@ -1,0 +1,1116 @@
+import { randomBytes, randomUUID } from "node:crypto";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { FastifyInstance } from "fastify";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { NATIVE, type ChainKey, type Strategy, type Wallet } from "@diversify/shared";
+import { buildServer } from "../src/api/http.ts";
+import { createApp, type App } from "../src/app.ts";
+import { MOCK_NATIVE_PRICE_USD, MOCK_TOKENS, MockDriver } from "../src/chains/mock/driver.ts";
+import { ChainRegistry } from "../src/chains/registry.ts";
+import type { PreparedTx, SimulationResult, SwapQuote, VaultState, VaultSupport } from "../src/chains/types.ts";
+import { loadConfig } from "../src/config.ts";
+import { setVaultMeta, type ExecutionRow, type NewExecution } from "../src/db/store.ts";
+import { BOOK_KEY } from "../src/engine/address-book.ts";
+import { Executor } from "../src/engine/executor.ts";
+import { walletAad } from "../src/vault/vault.ts";
+
+/**
+ * Every guard of the executor, each in both directions: one test where it fires (nothing is signed, or the money goes back to
+ * the pot) and one where it lets a sound trade through. The engine is driven through its public API on the simulator chain;
+ * "live" runs on a real network's code path (Sepolia) answered by an in-memory simulator, with outbound network refused.
+ *
+ * Apps are shared per block (the master-password KDF is slow): every test uses its own wallets and strategies, and the
+ * afterEach below puts settings and simulator hooks back and closes whatever a test left open.
+ */
+
+const E18 = 10n ** 18n;
+const [mUSD, mBTC, mETH, , mRUG] = MOCK_TOKENS.map((t) => t.address) as [string, string, string, string, string];
+const PASSWORD = "correct horse battery staple";
+const COLD = "0x1111111111111111111111111111111111111111"; // in the address book
+const STRANGER = "0x2222222222222222222222222222222222222222"; // never in the address book
+const OWNER = "0x3333333333333333333333333333333333333333";
+const FEE = 21_000n * 3_000_000_000n; // the simulator's fee per transaction
+const usd = (n: number) => BigInt(n) * 10n ** 6n;
+// Weekly: the scheduler never spends these pots on its own; each test queues the buy it needs.
+const WEEKLY = { mode: "interval", every: "week", atUtc: "00:00", weekday: 0 };
+const OPEN = ["pending", "quoted", "simulated", "signed", "submitted"];
+
+let app: App;
+let server: FastifyInstance;
+let defaults: ReturnType<App["store"]["getSettings"]>;
+/** Sepolia's code path served by this in-memory simulator, so "live" never reaches a real chain. */
+let testnet: MockDriver | null = null;
+let seq = 0;
+
+async function call<T>(method: "GET" | "POST" | "PATCH" | "PUT", url: string, body?: unknown): Promise<{ status: number; body: T }> {
+  const res = await server.inject({ method, url, payload: body as object });
+  return { status: res.statusCode, body: res.json() as T };
+}
+
+function routeTestnet(): void {
+  const sim = testnet;
+  if (!sim) return;
+  vi.spyOn(app.chains, "get").mockImplementation((chain) => (chain === "sepolia" ? sim : ChainRegistry.prototype.get.call(app.chains, chain)));
+  vi.stubGlobal("fetch", (input: unknown) => {
+    throw new Error(`no network in this test: fetch ${String(input)}`);
+  });
+}
+
+function onApp(opts: { env?: Record<string, string>; testnet?: boolean } = {}): void {
+  let dir = "";
+  beforeAll(async () => {
+    dir = mkdtempSync(join(tmpdir(), "diversify-executor-guards-"));
+    testnet = opts.testnet ? new MockDriver() : null;
+    const chains = opts.testnet ? "mock,sepolia" : "mock";
+    app = await createApp(loadConfig({ DIVERSIFY_DATA_DIR: dir, DIVERSIFY_CHAINS: chains, DIVERSIFY_AUTH: "none", ...opts.env }));
+    server = await buildServer(app);
+    defaults = app.store.getSettings();
+    routeTestnet();
+    expect((await call("POST", "/api/vault/init", { password: PASSWORD })).status).toBe(200);
+    addToBook(opts.testnet ? "sepolia" : "mock", COLD);
+  });
+  beforeEach(routeTestnet);
+  afterAll(async () => {
+    await server.close();
+    app.stop();
+    rmSync(dir, { recursive: true, force: true });
+  });
+}
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+  app.store.updateSettings(defaults);
+  const mock = app.chains.mock;
+  mock.feeMultiplier = 1n;
+  mock.failNextTxs = 0;
+  mock.directUnsupported.clear();
+  mock.recipientSetup.clear();
+  delete (mock as unknown as { vault?: VaultSupport }).vault;
+  // Nothing a test left open may be stepped by a later test's tick.
+  app.store.db.prepare(`UPDATE executions SET status = 'cancelled' WHERE status IN (${OPEN.map(() => "?").join(",")})`).run(...OPEN);
+});
+
+const sim = (chain: ChainKey): MockDriver => (chain === "mock" ? app.chains.mock : testnet!);
+
+/** A wallet with its gas money (and any tokens), recorded by a scan before any strategy exists: nobody's pot. */
+async function wallet(chain: ChainKey = "mock", holds: Record<string, bigint> = { [NATIVE]: E18 }): Promise<Wallet> {
+  const res = await call<Wallet>("POST", "/api/wallets", { mode: "generate", chain, label: `Wallet ${++seq}` });
+  expect(res.status, JSON.stringify(res.body)).toBe(200);
+  for (const [asset, amount] of Object.entries(holds)) if (amount > 0n) sim(chain).injectDeposit(res.body.address, asset, amount);
+  if (chain === "mock") await app.monitor.tick("mock");
+  return res.body;
+}
+
+async function strategy(w: Wallet, patch: Record<string, unknown> = {}, items = [{ token: mBTC, weightBps: 10_000 }]): Promise<Strategy> {
+  const basket = await call<{ id: string }>("POST", "/api/baskets", { name: `Basket ${++seq}`, chain: w.chain, items });
+  expect(basket.status, JSON.stringify(basket.body)).toBe(200);
+  const res = await call<Strategy>("POST", "/api/strategies", {
+    name: `Strategy ${seq}`,
+    enabled: true,
+    walletId: w.id,
+    percentBps: 10_000,
+    triggerAssets: [NATIVE],
+    allocation: { mode: "basket", basketId: basket.body.id },
+    schedule: WEEKLY,
+    ...patch,
+  });
+  expect(res.status, JSON.stringify(res.body)).toBe(200);
+  return res.body;
+}
+
+/** Queues an execution as the planner or the trade routes do (default: a manual buy of 0.1 coin of mBTC, $60). */
+function queue(w: { id: string; chain: ChainKey }, e: Partial<NewExecution> = {}): ExecutionRow {
+  const row = app.store.insertExecution({
+    kind: "manual_buy",
+    mode: "paper",
+    status: "pending",
+    chain: w.chain,
+    walletId: w.id,
+    depositId: null,
+    strategyId: null,
+    parentId: null,
+    assetIn: NATIVE,
+    assetOut: mBTC,
+    amountIn: (E18 / 10n).toString(),
+    toAddress: null,
+    params: {},
+    ...e,
+  });
+  expect(row).not.toBeNull();
+  return row!;
+}
+const autoBuy = (w: Wallet, s: Strategy, e: Partial<NewExecution> = {}) => queue(w, { kind: "auto_buy", strategyId: s.id, ...e });
+/**
+ * Puts an address in the book as the address-book route stores it; that route's password check is tested elsewhere and
+ * costs a KDF run.
+ */
+function addToBook(chain: ChainKey, address: string): void {
+  const book = app.store.getKv<unknown[]>(BOOK_KEY) ?? [];
+  app.store.setKv(BOOK_KEY, [...book, { id: randomUUID(), chain, address, label: `Recipient ${++seq}`, createdAt: new Date().toISOString() }]);
+}
+/** A fresh address in the book: its balances and the simulator's record of opened accounts start empty in every test and repeat. */
+function recipient(): string {
+  const address = `0x${randomBytes(20).toString("hex")}`;
+  addToBook("mock", address);
+  return address;
+}
+const drive = (id: string, steps?: number) => app.executor.drive(id, steps);
+const logged = (type: string, id: string) => app.store.listEvents({ type, limit: 1000 }).filter((ev) => ev.data?.executionId === id);
+const cooldown = (s: Strategy) => app.store.getKv<{ until: number; reason: string }>(`cooldown:${s.id}`);
+/** What the simulator was given to sign, decoded. */
+const signedPayload = (e: ExecutionRow, label = "swap") =>
+  JSON.parse(Buffer.from(e.txs.find((t) => t.label === label)!.signed.raw, "base64").toString()) as { signer: string; to: string; amount?: string };
+
+// =====================================================================================================================
+
+describe("executor guards on the simulator chain", () => {
+  onApp();
+
+  describe("price impact over the limit", () => {
+    it("refuses a manual buy over its limit: unsigned, nothing bought, and no pot to return the money to", async () => {
+      const w = await wallet("mock", { [NATIVE]: 500n * E18 });
+      const sign = vi.spyOn(app.chains.mock, "sign");
+      const e = queue(w, { amountIn: (400n * E18).toString(), params: { maxPriceImpactBps: 100 } }); // $240k into a $2M pool
+      const done = await drive(e.id);
+      expect(done.status).toBe("skipped");
+      expect(done.error).toMatch(/^Price impact \d+\.\d\d% exceeds the 1\.00% limit$/);
+      expect(app.store.hasReturnedCredit(e.id)).toBe(false);
+      expect(sign).not.toHaveBeenCalled();
+      expect(await app.chains.mock.getBalance(w.address, mBTC)).toBe(0n);
+    });
+
+    it("lets a manual buy within its limit through", async () => {
+      const w = await wallet("mock", { [NATIVE]: 500n * E18 });
+      const e = queue(w, { amountIn: E18.toString(), params: { maxPriceImpactBps: 100 } }); // $600: a few basis points
+      const done = await drive(e.id);
+      expect(done.status, done.error ?? "").toBe("confirmed");
+      expect(done.priceImpactBps).toBeLessThanOrEqual(100);
+    });
+  });
+
+  describe("an aggregator quote checked against our own prices", () => {
+    const jupiter = (shrink: bigint) => {
+      const real = app.chains.mock.quote.bind(app.chains.mock);
+      vi.spyOn(app.chains.mock, "quote").mockImplementation(async (req) => {
+        const q = await real(req);
+        return { ...q, dex: "jupiter", expectedOut: q.expectedOut / shrink, minOut: q.minOut / shrink };
+      });
+    };
+
+    it("refuses a manual buy quoted far below what the input is worth, without a pot to return to", async () => {
+      const w = await wallet();
+      jupiter(10n);
+      const sign = vi.spyOn(app.chains.mock, "sign");
+      const e = queue(w, { params: { maxPriceImpactBps: 1_000 } });
+      const done = await drive(e.id);
+      expect(done.status).toBe("skipped");
+      expect(done.error).toMatch(/^Quote pays \$\d+\.\d\d for \$60\.00, more than 10\.00% below our own prices$/);
+      expect(app.store.hasReturnedCredit(e.id)).toBe(false);
+      expect(sign).not.toHaveBeenCalled();
+    });
+
+    it("lets a fair quote through when we have no price of our own for the output: there is nothing to compare", async () => {
+      const w = await wallet();
+      jupiter(1n);
+      const valueUsd = app.prices.valueUsd.bind(app.prices);
+      vi.spyOn(app.prices, "valueUsd").mockImplementation(async (chain, asset, amount) => (asset === mBTC ? null : valueUsd(chain, asset, amount)));
+      const done = await drive(queue(w).id);
+      expect(done.status, done.error ?? "").toBe("confirmed");
+      expect(done.dex).toBe("jupiter");
+    });
+  });
+
+  describe("the network fee grew since the batch was planned", () => {
+    it("returns the leg to the pot, unsigned, and pauses the strategy", async () => {
+      const w = await wallet();
+      const s = await strategy(w); // maxFeePct 2: the guard allows 4% of the buy
+      const e = autoBuy(w, s);
+      app.chains.mock.feeMultiplier = 1_000n; // ~$37.80 for a $60 buy
+      const sign = vi.spyOn(app.chains.mock, "sign");
+      const done = await drive(e.id);
+      expect(done.status).toBe("skipped");
+      expect(done.error).toBe("Deferred: fee ~$37.80 is too high for a $60.00 buy; returned to the pot");
+      expect(app.store.hasReturnedCredit(e.id)).toBe(true);
+      expect(app.store.openCredits(s.id).map((c) => c.amount)).toEqual([e.amountIn]);
+      expect(cooldown(s)!.until).toBeGreaterThan(Date.now());
+      expect(sign).not.toHaveBeenCalled();
+    });
+
+    it("lets the buy through while the fee is a small share of it", async () => {
+      const w = await wallet();
+      const s = await strategy(w);
+      const done = await drive(autoBuy(w, s).id);
+      expect(done.status, done.error ?? "").toBe("confirmed");
+      expect(app.store.openCredits(s.id)).toEqual([]);
+    });
+
+    it("lets the buy through when the fee can't be estimated: the batch was already checked when it was planned", async () => {
+      const w = await wallet();
+      const s = await strategy(w);
+      vi.spyOn(app.chains.mock, "estimateSwapFee").mockRejectedValue(new Error("rpc: fee history unavailable"));
+      const done = await drive(autoBuy(w, s).id);
+      expect(done.status, done.error ?? "").toBe("confirmed");
+    });
+  });
+
+  describe("USD limits (limits.ts)", () => {
+    it("within the strategy's daily cap a buy goes through, shrunk to what is left of the day", async () => {
+      const w = await wallet();
+      const s = await strategy(w, { dailyCapUsd: 100 });
+      const first = await drive(autoBuy(w, s).id);
+      expect(first).toMatchObject({ status: "confirmed", usdValue: 60 });
+      const second = await drive(autoBuy(w, s).id);
+      expect(second.status, second.error ?? "").toBe("confirmed");
+      expect(second.usdValue).toBeCloseTo(40, 6);
+      expect(BigInt(second.amountIn)).toBeLessThan(E18 / 10n);
+    });
+
+    it("once the daily cap is reached a buy is skipped for good, not retried, and nothing is signed", async () => {
+      const w = await wallet();
+      const s = await strategy(w, { dailyCapUsd: 50 });
+      expect((await drive(autoBuy(w, s).id)).usdValue).toBeCloseTo(50, 6);
+      const sign = vi.spyOn(app.chains.mock, "sign");
+      const done = await drive(autoBuy(w, s).id);
+      expect(done).toMatchObject({ status: "skipped", error: "Daily cap of $50 reached", txs: [] });
+      expect(sign).not.toHaveBeenCalled();
+    });
+
+    it("the global max trade shrinks a manual buy", async () => {
+      const w = await wallet("mock", { [NATIVE]: E18, [mUSD]: usd(100) });
+      app.store.updateSettings({ globalMaxTradeUsd: 1 });
+      const done = await drive(queue(w, { assetIn: mUSD, amountIn: usd(50).toString() }).id);
+      expect(done.status, done.error ?? "").toBe("confirmed");
+      expect(done.usdValue).toBeCloseTo(1, 6);
+      expect(done.amountIn).toBe(usd(1).toString());
+    });
+
+    it("a gas top-up is not held to the global caps: the wallet must be able to pay its fees", async () => {
+      const w = await wallet("mock", { [NATIVE]: E18, [mUSD]: usd(100) });
+      app.store.updateSettings({ globalMaxTradeUsd: 1, globalDailyCapUsd: 1 });
+      const done = await drive(queue(w, { kind: "gas_topup", assetIn: mUSD, assetOut: NATIVE, amountIn: usd(50).toString() }).id);
+      expect(done.status, done.error ?? "").toBe("confirmed");
+      expect(done.amountIn).toBe(usd(50).toString());
+      expect(await app.chains.mock.getBalance(w.address, mUSD)).toBe(usd(50));
+    });
+
+    describe("the rent of the recipient's new account", () => {
+      /** A direct buy paid with mUSD to a recipient whose account must be opened first; the coin itself has no price. */
+      async function directWithRent() {
+        const w = await wallet("mock", { [NATIVE]: E18, [mUSD]: usd(100) });
+        const to = recipient();
+        app.chains.mock.recipientSetup.add(to);
+        const valueUsd = app.prices.valueUsd.bind(app.prices);
+        vi.spyOn(app.prices, "valueUsd").mockImplementation(async (chain, asset, amount) => (asset === NATIVE ? null : valueUsd(chain, asset, amount)));
+        const e = queue(w, { assetIn: mUSD, amountIn: usd(50).toString(), toAddress: to, params: { delivery: "direct_or_defer" } });
+        return { to, e };
+      }
+
+      it("stops a capped buy when the rent can't be priced: retried later, nothing signed", async () => {
+        const { to, e } = await directWithRent();
+        app.store.updateSettings({ globalMaxTradeUsd: 1_000 });
+        const sign = vi.spyOn(app.chains.mock, "sign");
+        const done = await drive(e.id, 1);
+        expect(done.status).toBe("pending");
+        expect(done.error).toBe("USD price unavailable; USD limits can't be checked (retrying)");
+        expect(sign).not.toHaveBeenCalled();
+        expect(await app.chains.mock.getBalance(to, mBTC)).toBe(0n);
+      });
+
+      it("lets an uncapped buy through: without a USD limit the rent needs no price", async () => {
+        const { to, e } = await directWithRent();
+        const done = await drive(e.id);
+        expect(done).toMatchObject({ status: "confirmed", delivery: "direct" });
+        expect(done.txs.map((t) => t.label)).toEqual(["create-account", "approve", "swap"]);
+        expect(await app.chains.mock.getBalance(to, mBTC)).toBe(BigInt(done.actualOut!));
+      });
+    });
+  });
+
+  describe("the strategy's minimum liquidity", () => {
+    it("skips a buy from a pool below the minimum, unsigned", async () => {
+      const w = await wallet();
+      const s = await strategy(w, { minLiquidityUsd: 5_000_000 }); // the simulator's pools hold $2M
+      const sign = vi.spyOn(app.chains.mock, "sign");
+      const done = await drive(autoBuy(w, s).id);
+      expect(done).toMatchObject({ status: "skipped", error: "Liquidity $2,000,000 is below the $5,000,000 minimum" });
+      expect(sign).not.toHaveBeenCalled();
+    });
+
+    it("skips a buy whose liquidity nobody can tell", async () => {
+      const w = await wallet();
+      const s = await strategy(w, { minLiquidityUsd: 1_000 });
+      const real = app.chains.mock.quote.bind(app.chains.mock);
+      vi.spyOn(app.chains.mock, "quote").mockImplementation(async (req) => ({ ...(await real(req)), liquidityUsd: null }));
+      const done = await drive(autoBuy(w, s).id);
+      expect(done).toMatchObject({ status: "skipped", error: "Liquidity unknown; strategy requires a minimum" });
+    });
+
+    it("lets a buy from a deep enough pool through", async () => {
+      const w = await wallet();
+      const s = await strategy(w, { minLiquidityUsd: 1_000_000 });
+      const done = await drive(autoBuy(w, s).id);
+      expect(done.status, done.error ?? "").toBe("confirmed");
+    });
+  });
+
+  describe("who the swap pays", () => {
+    const rewrite = (change: (tx: PreparedTx) => PreparedTx) => {
+      const build = app.chains.mock.buildSwap.bind(app.chains.mock);
+      vi.spyOn(app.chains.mock, "buildSwap").mockImplementation(async (q, wallet, recipient, o) =>
+        (await build(q, wallet, recipient, o)).map((t) => (t.label === "swap" ? change(t) : t)),
+      );
+    };
+
+    it("never signs a buy for the wallet whose swap would pay someone else", async () => {
+      const w = await wallet();
+      rewrite((t) => ({ ...t, recipient: STRANGER, payload: { ...(t.payload as object), to: STRANGER } }));
+      const sign = vi.spyOn(app.chains.mock, "sign");
+      const done = await drive(queue(w).id);
+      expect(done.status).toBe("failed");
+      expect(done.error).toBe(`The swap would pay ${STRANGER}, not ${w.address}; not signing`);
+      expect(sign).not.toHaveBeenCalled();
+      expect(await app.chains.mock.getBalance(STRANGER, mBTC)).toBe(0n);
+    });
+
+    it("lets a swap that doesn't name its recipient through when it is bought to the wallet itself", async () => {
+      const w = await wallet();
+      rewrite(({ recipient: _dropped, ...t }) => t);
+      const done = await drive(queue(w).id);
+      expect(done).toMatchObject({ status: "confirmed", delivery: "none" });
+      expect(await app.chains.mock.getBalance(w.address, mBTC)).toBe(BigInt(done.actualOut!));
+    });
+  });
+
+  describe("a direct route that fails for another reason", () => {
+    it("is retried, never taken for a route that can't pay the recipient: nothing is bought to the wallet instead", async () => {
+      const w = await wallet();
+      const build = app.chains.mock.buildSwap.bind(app.chains.mock);
+      vi.spyOn(app.chains.mock, "buildSwap").mockImplementation(async (q, wallet, recipient, o) => {
+        if (recipient !== wallet) throw new Error("rpc: connection reset");
+        return build(q, wallet, recipient, o);
+      });
+      const sign = vi.spyOn(app.chains.mock, "sign");
+      const e = queue(w, { toAddress: COLD, params: { delivery: "direct_or_forward" } }); // a fallback would be allowed
+      const done = await drive(e.id, 1);
+      expect(done.status).toBe("pending");
+      expect(done.error).toBe("rpc: connection reset (retrying)");
+      expect(vi.mocked(app.chains.mock.buildSwap).mock.calls.map((c) => c[2])).toEqual([COLD]);
+      expect(sign).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("a direct delivery short of the guaranteed minimum (a token that charges a transfer fee)", () => {
+    const deliveredShare = (pct: bigint) => {
+      const real = app.chains.mock.getTxStatus.bind(app.chains.mock);
+      vi.spyOn(app.chains.mock, "getTxStatus").mockImplementation(async (signed, watch) => {
+        const s = await real(signed, watch);
+        return s.state === "confirmed" && s.amountOut ? { ...s, amountOut: (s.amountOut * pct) / 100n } : s;
+      });
+    };
+
+    it("is recorded at what the recipient really received, with a warning", async () => {
+      const w = await wallet();
+      deliveredShare(90n); // the token kept 10%; slippage allowed 1%
+      const to = recipient();
+      const e = queue(w, { toAddress: to, params: { delivery: "direct_or_defer" } });
+      const done = await drive(e.id);
+      expect(done).toMatchObject({ status: "confirmed", delivery: "direct" });
+      expect(BigInt(done.actualOut!)).toBeLessThan(BigInt(done.minOut!));
+      // The simulator's pool paid in full; what the trade records is the share the recipient was measured to receive.
+      expect(BigInt(done.actualOut!)).toBe(((await app.chains.mock.getBalance(to, mBTC)) * 90n) / 100n);
+      const [warning, ...more] = logged("executor.short_delivery", e.id);
+      expect(more).toEqual([]);
+      expect(warning).toMatchObject({ level: "warn" });
+      expect(warning!.message).toMatch(/below the guaranteed minimum .*transfer fee/);
+    });
+
+    it("stays quiet when the recipient received at least the minimum", async () => {
+      const w = await wallet();
+      deliveredShare(100n);
+      const e = queue(w, { toAddress: COLD, params: { delivery: "direct_or_defer" } });
+      const done = await drive(e.id);
+      expect(done).toMatchObject({ status: "confirmed", delivery: "direct" });
+      expect(logged("executor.short_delivery", e.id)).toEqual([]);
+    });
+  });
+
+  describe("tokenized stocks", () => {
+    // mETH is the stock of this file (the simulator prices it at ~$3,600); no other test buys it.
+    const asStock = async (stock: { halted?: boolean; referencePriceUsd?: number }) => {
+      await app.catalog.ensure("mock", mETH);
+      app.store.setTokenStock("mock", mETH, {
+        provider: "xstocks",
+        ticker: "METH",
+        isin: null,
+        halted: stock.halted ?? false,
+        multiplier: null,
+        referencePriceUsd: stock.referencePriceUsd ?? 3_600,
+        referenceAt: new Date().toISOString(),
+      });
+    };
+    const stockStrategy = (w: Wallet, maxPremiumPct: number | null = 2) =>
+      strategy(w, { stockRules: { tradingHours: "any", maxPremiumPct } }, [{ token: mETH, weightBps: 10_000 }]);
+
+    it("a halted stock is never bought: an automatic buy goes back to the pot, unsigned", async () => {
+      const w = await wallet();
+      const s = await stockStrategy(w);
+      await asStock({ halted: true });
+      const sign = vi.spyOn(app.chains.mock, "sign");
+      const e = autoBuy(w, s, { assetOut: mETH });
+      const done = await drive(e.id);
+      expect(done).toMatchObject({ status: "skipped", error: "Deferred: METH: the issuer halted trading; returned to the pot" });
+      expect(app.store.hasReturnedCredit(e.id)).toBe(true);
+      expect(sign).not.toHaveBeenCalled();
+    });
+
+    it("a halted stock is never bought by hand either", async () => {
+      const w = await wallet();
+      await asStock({ halted: true });
+      const sign = vi.spyOn(app.chains.mock, "sign");
+      const e = queue(w, { assetOut: mETH });
+      const done = await drive(e.id);
+      expect(done).toMatchObject({ status: "skipped", error: "METH: the issuer halted trading" });
+      expect(app.store.hasReturnedCredit(e.id)).toBe(false);
+      expect(sign).not.toHaveBeenCalled();
+    });
+
+    it("a stock that trades is bought", async () => {
+      const w = await wallet();
+      await asStock({ halted: false });
+      const done = await drive(queue(w, { assetOut: mETH }).id);
+      expect(done.status, done.error ?? "").toBe("confirmed");
+      expect(await app.chains.mock.getBalance(w.address, mETH)).toBe(BigInt(done.actualOut!));
+    });
+
+    it("without a reference share price the premium can't be checked: back to the pot", async () => {
+      const w = await wallet();
+      const s = await stockStrategy(w);
+      await asStock({});
+      vi.spyOn(app.catalog, "stockReference").mockResolvedValue(null); // the issuer's price feed is down
+      const e = autoBuy(w, s, { assetOut: mETH });
+      const done = await drive(e.id);
+      expect(done).toMatchObject({ status: "skipped", error: "Deferred: METH: no reference share price to check the premium; returned to the pot" });
+      expect(app.store.hasReturnedCredit(e.id)).toBe(true);
+    });
+
+    it("a strategy without a premium limit buys whatever the premium", async () => {
+      const w = await wallet();
+      const s = await stockStrategy(w, null);
+      await asStock({ referencePriceUsd: 3_000 }); // the DEX is ~20% above the share
+      const reference = vi.spyOn(app.catalog, "stockReference");
+      const done = await drive(autoBuy(w, s, { assetOut: mETH }).id);
+      expect(done.status, done.error ?? "").toBe("confirmed");
+      expect(reference).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("the emergency stop in the executor's loop", () => {
+    it("leaves waiting buys and gas top-ups untouched while it is on, and still sends a withdrawal", async () => {
+      const a = await wallet();
+      const b = await wallet("mock", { [NATIVE]: E18, [mUSD]: usd(100) });
+      const c = await wallet();
+      const buy = queue(a);
+      const topUp = queue(b, { kind: "gas_topup", assetIn: mUSD, assetOut: NATIVE, amountIn: usd(10).toString() });
+      const withdraw = queue(c, { kind: "withdraw", assetOut: null, amountIn: (E18 / 100n).toString(), toAddress: COLD });
+      app.store.updateSettings({ killSwitch: true });
+      const quote = vi.spyOn(app.chains.mock, "quote");
+      await app.executor.tick();
+      expect(quote).not.toHaveBeenCalled();
+      for (const id of [buy.id, topUp.id]) expect(app.store.getExecution(id)).toMatchObject({ status: "pending", attempts: 0, error: null, txs: [] });
+      expect(app.store.getExecution(withdraw.id)!.status).toBe("submitted");
+      expect(await drive(withdraw.id)).toMatchObject({ status: "confirmed" });
+      expect(await app.chains.mock.getBalance(COLD, NATIVE)).toBeGreaterThanOrEqual(E18 / 100n);
+    });
+
+    it("starts the waiting buy at the next tick once it is off", async () => {
+      const w = await wallet();
+      const buy = queue(w);
+      app.store.updateSettings({ killSwitch: true });
+      await app.executor.tick();
+      expect(app.store.getExecution(buy.id)!.status).toBe("pending");
+      app.store.updateSettings({ killSwitch: false });
+      await app.executor.tick();
+      expect(app.store.getExecution(buy.id)!.status).toBe("submitted");
+    });
+  });
+
+  describe("where a transfer may go", () => {
+    const transfer = (w: Wallet, kind: "withdraw" | "forward", to: string) =>
+      queue(w, { kind, assetOut: null, amountIn: (E18 / 100n).toString(), toAddress: to });
+
+    it("a withdrawal to an address that is neither in the book nor one of ours is never signed", async () => {
+      const w = await wallet();
+      const sign = vi.spyOn(app.chains.mock, "sign");
+      const done = await drive(transfer(w, "withdraw", STRANGER).id);
+      expect(done).toMatchObject({ status: "failed", error: `Destination ${STRANGER} is not in the address book` });
+      expect(sign).not.toHaveBeenCalled();
+    });
+
+    it("a strategy forward goes only to the address book, not even to another wallet of ours", async () => {
+      const w = await wallet();
+      const own = await wallet();
+      const sign = vi.spyOn(app.chains.mock, "sign");
+      const done = await drive(transfer(w, "forward", own.address).id);
+      expect(done).toMatchObject({ status: "failed", error: `Destination ${own.address} is not in the address book` });
+      expect(sign).not.toHaveBeenCalled();
+    });
+
+    it("a withdrawal to the address book or to another wallet of ours goes out", async () => {
+      const w = await wallet();
+      const own = await wallet();
+      const before = await app.chains.mock.getBalance(own.address, NATIVE);
+      expect(await drive(transfer(w, "withdraw", COLD).id)).toMatchObject({ status: "confirmed" });
+      expect(await drive(transfer(w, "withdraw", own.address).id)).toMatchObject({ status: "confirmed" });
+      expect(await app.chains.mock.getBalance(own.address, NATIVE)).toBe(before + E18 / 100n);
+    });
+  });
+
+  describe("the wallet and the strategy behind a buy", () => {
+    it("a watch-only wallet is never asked to sign", async () => {
+      const address = `0x${randomBytes(20).toString("hex")}`;
+      const watched = await call<Wallet>("POST", "/api/wallets", { mode: "watch", chain: "mock", label: `Watched ${++seq}`, address });
+      expect(watched.status).toBe(200);
+      app.chains.mock.injectDeposit(address, NATIVE, E18);
+      await app.monitor.tick("mock");
+      const sign = vi.spyOn(app.chains.mock, "sign");
+      const done = await drive(queue(watched.body).id);
+      expect(done).toMatchObject({ status: "failed", error: "Watch-only wallet: import its private key to trade" });
+      expect(sign).not.toHaveBeenCalled();
+    });
+
+    it("a disabled wallet trades nothing", async () => {
+      const w = await wallet();
+      app.store.updateWallet(w.id, { enabled: false });
+      const quote = vi.spyOn(app.chains.mock, "quote");
+      const done = await drive(queue(w).id);
+      expect(done).toMatchObject({ status: "skipped", error: "Wallet is disabled" });
+      expect(quote).not.toHaveBeenCalled();
+    });
+
+    it("an automatic buy of a strategy switched off since it was planned is not made", async () => {
+      const w = await wallet();
+      const s = await strategy(w);
+      const e = autoBuy(w, s);
+      expect((await call("PATCH", `/api/strategies/${s.id}`, { enabled: false })).status).toBe(200);
+      const quote = vi.spyOn(app.chains.mock, "quote");
+      const done = await drive(e.id);
+      expect(done).toMatchObject({ status: "skipped", error: "Strategy was disabled or deleted" });
+      expect(quote).not.toHaveBeenCalled();
+    });
+
+    it("a route that returns nothing is not traded", async () => {
+      const w = await wallet();
+      const real = app.chains.mock.quote.bind(app.chains.mock);
+      vi.spyOn(app.chains.mock, "quote").mockImplementation(async (req) => ({ ...(await real(req)), expectedOut: 0n, minOut: 0n }));
+      const sign = vi.spyOn(app.chains.mock, "sign");
+      const done = await drive(queue(w).id);
+      expect(done).toMatchObject({ status: "skipped", error: "No route: the DEX returned zero output" });
+      expect(sign).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("what the wallet holds", () => {
+    it("never spends more of a token than the wallet holds: the buy shrinks to the balance", async () => {
+      const w = await wallet("mock", { [NATIVE]: E18, [mUSD]: usd(40) });
+      const done = await drive(queue(w, { assetIn: mUSD, amountIn: usd(100).toString() }).id);
+      expect(done.status, done.error ?? "").toBe("confirmed");
+      expect(done.amountIn).toBe(usd(40).toString());
+      expect(await app.chains.mock.getBalance(w.address, mUSD)).toBe(0n);
+    });
+
+    it("skips a token buy when the wallet holds none of the token", async () => {
+      const w = await wallet();
+      const done = await drive(queue(w, { assetIn: mUSD, amountIn: usd(100).toString() }).id);
+      expect(done).toMatchObject({ status: "skipped", error: "Token balance is zero" });
+    });
+  });
+
+  describe("the simulation right before signing", () => {
+    it("never signs a swap whose simulated output is below the quote's floor", async () => {
+      const w = await wallet();
+      const real = app.chains.mock.simulate.bind(app.chains.mock);
+      vi.spyOn(app.chains.mock, "simulate").mockImplementation(async (tx, from) => ({ ...(await real(tx, from)), amountOut: 1n }));
+      const sign = vi.spyOn(app.chains.mock, "sign");
+      const done = await drive(queue(w).id);
+      expect(done.status).toBe("failed");
+      expect(done.error).toMatch(/^Simulation returned 1 below the minimum \d+; not signing$/);
+      expect(sign).not.toHaveBeenCalled();
+    });
+
+    it("waits for gas money when the simulation runs out of it: not a failed attempt, retried in a few minutes", async () => {
+      const w = await wallet();
+      const outOfGas: SimulationResult = { ok: false, error: "insufficient funds for gas * price + value", fee: FEE, amountOut: null };
+      vi.spyOn(app.chains.mock, "simulate").mockResolvedValue(outOfGas);
+      const sign = vi.spyOn(app.chains.mock, "sign");
+      const before = Date.now();
+      const done = await drive(queue(w).id, 1);
+      expect(done).toMatchObject({ status: "pending", attempts: 0, error: "Waiting for MOCK on the wallet to pay network fees and account rent" });
+      expect(done.nextAttemptAt).toBeGreaterThanOrEqual(before + 5 * 60_000);
+      expect(sign).not.toHaveBeenCalled();
+    });
+
+    it("fails a trade whose simulation reverts for any other reason", async () => {
+      const w = await wallet();
+      vi.spyOn(app.chains.mock, "simulate").mockResolvedValue({ ok: false, error: "execution reverted: STF", fee: FEE, amountOut: null });
+      const sign = vi.spyOn(app.chains.mock, "sign");
+      const done = await drive(queue(w).id);
+      expect(done).toMatchObject({ status: "failed", error: "Simulation failed (swap): execution reverted: STF" });
+      expect(sign).not.toHaveBeenCalled();
+    });
+
+    it("is never followed by a signature once the execution was taken back meanwhile (a restart re-queued it)", async () => {
+      const w = await wallet();
+      const e = queue(w);
+      const restarted = new Executor({
+        store: app.store,
+        chains: app.chains,
+        vault: app.vault,
+        bus: app.bus,
+        prices: app.prices,
+        catalog: app.catalog,
+        config: app.config,
+      });
+      const real = app.chains.mock.simulate.bind(app.chains.mock);
+      vi.spyOn(app.chains.mock, "simulate").mockImplementationOnce(async (tx, from) => {
+        const result = await real(tx, from);
+        restarted.recover(); // puts every unsigned execution back to pending
+        return result;
+      });
+      const sign = vi.spyOn(app.chains.mock, "sign");
+      await drive(e.id, 1);
+      expect(sign).not.toHaveBeenCalled();
+      expect(app.store.getExecution(e.id)).toMatchObject({ status: "pending", error: "Restarted before signing; re-quoting", txs: [] });
+      expect(await restarted.drive(e.id)).toMatchObject({ status: "confirmed" });
+      expect(sign).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe("tracking what was sent", () => {
+    it("a transaction that reverts on chain fails the trade once: its fee is recorded, nothing is re-signed or forwarded", async () => {
+      const w = await wallet();
+      const e = queue(w, { toAddress: COLD }); // would be forwarded if it had bought anything
+      app.chains.mock.failNextTxs = 1;
+      const sign = vi.spyOn(app.chains.mock, "sign");
+      const done = await drive(e.id);
+      expect(done).toMatchObject({ status: "failed", error: "On-chain failure (swap): execution reverted", feeNative: FEE.toString(), actualOut: null });
+      expect(done.feeUsd).toBeCloseTo((Number(FEE) / 1e18) * MOCK_NATIVE_PRICE_USD, 9);
+      expect(done.txs.map((t) => t.state)).toEqual(["failed"]);
+      expect(sign).toHaveBeenCalledTimes(1);
+      expect(app.store.childExecutions([e.id])).toEqual([]);
+    });
+
+    it("an expired transaction on the last allowed attempt fails the trade instead of signing yet another", async () => {
+      const w = await wallet();
+      const e = queue(w);
+      expect((await drive(e.id, 1)).status).toBe("submitted");
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.spyOn(app.chains.mock, "getTxStatus").mockResolvedValue({ state: "expired" });
+      app.store.updateExecution(e.id, { attempts: 5 });
+      const sign = vi.spyOn(app.chains.mock, "sign");
+      for (let i = 0; i < 3; i++) {
+        await drive(e.id, 1); // three sightings, 15 s apart
+        vi.setSystemTime(Date.now() + 15_000);
+      }
+      const done = app.store.getExecution(e.id)!;
+      expect(done).toMatchObject({ status: "failed", error: "Transaction expired before inclusion (max attempts reached)" });
+      expect(done.txs.map((t) => t.state)).toEqual(["expired"]);
+      expect(sign).not.toHaveBeenCalled();
+    });
+
+    it("re-broadcasts a transaction still pending after 15 s, and not before", async () => {
+      const w = await wallet();
+      const e = queue(w);
+      expect((await drive(e.id, 1)).status).toBe("submitted");
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.spyOn(app.chains.mock, "getTxStatus").mockResolvedValue({ state: "pending" });
+      const broadcast = vi.spyOn(app.chains.mock, "broadcast");
+      await drive(e.id, 1);
+      expect(broadcast).not.toHaveBeenCalled();
+      vi.setSystemTime(Date.now() + 15_001);
+      await drive(e.id, 1);
+      expect(broadcast).toHaveBeenCalledTimes(1);
+      expect(broadcast.mock.calls[0]![0].hash).toBe(app.store.getExecution(e.id)!.txHash);
+    });
+  });
+
+  describe("vault wallets (the vault holds the money, the operator key signs)", () => {
+    /** A vault wallet as the vault routes store it: the address is the vault's, the sealed secret is the operator key. */
+    async function vaultWallet(opts: { deployed?: boolean; holds?: Record<string, bigint>; operatorGas?: bigint } = {}) {
+      const mock = app.chains.mock;
+      const { address: operator, secret } = mock.generateKey();
+      const id = randomUUID();
+      const address = `0x${randomBytes(20).toString("hex")}`;
+      const sealed = app.vault.encrypt(secret, walletAad({ id, chain: "mock", address }));
+      app.store.insertWallet({ id, chain: "mock", address, label: `Vault ${++seq}`, role: "deposit", secret: sealed, keySource: "contract" });
+      setVaultMeta(app.store, id, { owner: OWNER, operator, salt: "0x01", deployed: opts.deployed ?? true });
+      for (const [asset, amount] of Object.entries(opts.holds ?? { [NATIVE]: E18 })) if (amount > 0n) mock.injectDeposit(address, asset, amount);
+      const gas = opts.operatorGas ?? 10n * E18;
+      if (gas > 0n) mock.injectDeposit(operator, NATIVE, gas);
+      await app.monitor.tick("mock");
+      return { w: app.store.getWallet(id)!, operator };
+    }
+
+    /**
+     * The chain's vault support, faked: the vault answers with `state`; its swap is signed by the operator and pays the vault.
+     * (The simulator debits whoever signs, so the operator is given the coin; what matters here is who signs and who is paid.)
+     */
+    function installVault(operator: string, state: Partial<VaultState> = {}) {
+      const support = {
+        factory: () => null,
+        predict: async (): Promise<string> => {
+          throw new Error("not used by the executor");
+        },
+        readVault: vi.fn(
+          async (_vault: string, tokens: string[]): Promise<VaultState> => ({
+            deployed: true,
+            owner: OWNER,
+            operator,
+            paused: false,
+            allowedPools: [],
+            policies: tokens.map((token) => ({ token, maxPerTrade: 0n, maxPerDay: 0n, allowIn: true, allowOut: true, allowHop: true })),
+            ...state,
+          }),
+        ),
+        suggestPools: async () => [],
+        ownerTx: {} as VaultSupport["ownerTx"],
+        buildSwap: vi.fn(
+          async (q: SwapQuote, vault: string, op: string): Promise<PreparedTx[]> => [
+            {
+              label: "swap",
+              from: op,
+              recipient: vault,
+              payload: {
+                type: "swap",
+                from: op,
+                to: vault,
+                assetIn: q.assetIn,
+                assetOut: q.assetOut,
+                amountIn: q.amountIn.toString(),
+                minOut: q.minOut.toString(),
+              },
+            },
+          ],
+        ),
+        buildForward: vi.fn(
+          async (_vault: string, op: string, asset: string, to: string, amount: bigint): Promise<PreparedTx[]> => [
+            { label: "transfer", from: op, payload: { type: "transfer", from: op, to, asset, amount: amount.toString() } },
+          ],
+        ),
+      } satisfies VaultSupport;
+      (app.chains.mock as unknown as { vault?: VaultSupport }).vault = support;
+      return support;
+    }
+
+    const policy = (token: string, allow: { allowIn: boolean; allowOut: boolean }) => ({ token, maxPerTrade: 0n, maxPerDay: 0n, allowHop: true, ...allow });
+    const refusals: {
+      name: string;
+      status: "skipped" | "failed";
+      error: RegExp;
+      wallet?: Parameters<typeof vaultWallet>[0];
+      state?: (operator: string) => Partial<VaultState>;
+      noSupport?: true;
+      buy?: Partial<NewExecution>;
+    }[] = [
+      { name: "the network has no vault support", status: "failed", error: /^This network has no vault support configured$/, noSupport: true },
+      { name: "the vault isn't deployed yet", status: "skipped", error: /^The vault isn't deployed yet/, wallet: { deployed: false } },
+      { name: "the owner paused the service", status: "skipped", error: /^The vault owner paused the service$/, state: () => ({ paused: true }) },
+      { name: "the owner revoked the operator key", status: "skipped", error: /revoked this service's operator key/, state: () => ({ operator: STRANGER }) },
+      {
+        name: "the policy forbids spending the input",
+        status: "skipped",
+        error: /doesn't allow spending 0x0+a1/,
+        wallet: { holds: { [mUSD]: usd(100) } },
+        state: () => ({ policies: [policy(mUSD, { allowIn: false, allowOut: true }), policy(mBTC, { allowIn: true, allowOut: true })] }),
+        buy: { assetIn: mUSD, amountIn: usd(50).toString() },
+      },
+      {
+        name: "the policy forbids buying the output",
+        status: "skipped",
+        error: /doesn't allow buying 0x0+b2/,
+        state: () => ({ policies: [policy(mBTC, { allowIn: true, allowOut: false })] }),
+      },
+      {
+        name: "a gas top-up (the operator pays the gas)",
+        status: "skipped",
+        error: /^Gas top-ups don't apply to vault wallets/,
+        wallet: { holds: { [mUSD]: usd(100) } },
+        buy: { kind: "gas_topup", assetIn: mUSD, assetOut: NATIVE, amountIn: usd(10).toString() },
+      },
+      {
+        name: "the operator has no coin for fees",
+        status: "skipped",
+        error: /^Operator 0x[0-9a-f]{40} needs MOCK for network fees$/,
+        wallet: { operatorGas: 0n },
+      },
+      { name: "the vault is empty", status: "skipped", error: /^Vault balance is zero$/, wallet: { holds: {} } },
+    ];
+
+    it.each(refusals)("refuses, unsigned, when $name", async ({ status, error, wallet: setup, state, noSupport, buy }) => {
+      const { w, operator } = await vaultWallet(setup);
+      const support = noSupport ? null : installVault(operator, state?.(operator));
+      const sign = vi.spyOn(app.chains.mock, "sign");
+      const done = await drive(queue(w, buy).id);
+      expect(done.status).toBe(status);
+      expect(done.error).toMatch(error);
+      expect(support?.buildSwap ?? vi.fn()).not.toHaveBeenCalled();
+      expect(sign).not.toHaveBeenCalled();
+    });
+
+    it("lets an allowed buy through: quoted on V3 routes only, built by the vault, signed with the operator key, paid to the vault", async () => {
+      const { w, operator } = await vaultWallet(); // the vault holds 1 coin
+      const support = installVault(operator);
+      const quote = vi.spyOn(app.chains.mock, "quote");
+      const e = queue(w, { amountIn: (5n * E18).toString() });
+      const done = await drive(e.id);
+      expect(done.status, done.error ?? "").toBe("confirmed");
+      expect(done.amountIn).toBe(E18.toString()); // all of the vault's coin is spendable: the operator pays the gas
+      expect(quote.mock.calls[0]![0].dexes).toEqual(["uniswap-v3", "pancake-v3"]);
+      expect(support.readVault).toHaveBeenCalledWith(w.address, [mBTC]);
+      expect(support.buildSwap).toHaveBeenCalledWith(expect.objectContaining({ assetOut: mBTC }), w.address, operator);
+      expect(signedPayload(done).signer).toBe(operator);
+      expect(await app.chains.mock.getBalance(w.address, mBTC)).toBe(BigInt(done.actualOut!));
+    });
+
+    it("forwards the vault's whole coin balance: no gas reserve is kept back on a vault", async () => {
+      const { w, operator } = await vaultWallet();
+      const support = installVault(operator);
+      const e = queue(w, { kind: "forward", assetOut: null, amountIn: E18.toString(), toAddress: COLD });
+      const done = await drive(e.id);
+      expect(done.status, done.error ?? "").toBe("confirmed");
+      expect(support.buildForward).toHaveBeenCalledWith(w.address, operator, NATIVE, COLD, E18);
+      expect(signedPayload(done, "transfer")).toMatchObject({ signer: operator, to: COLD, amount: E18.toString() });
+    });
+  });
+});
+
+// =====================================================================================================================
+
+describe("stock trading hours (checked when the scheduler plans a batch)", () => {
+  onApp();
+
+  const SATURDAY = new Date("2026-12-12T16:00:00Z");
+  const MONDAY_OPEN = new Date("2026-12-14T15:00:00Z"); // 10:00 in New York
+
+  async function stockPot(tradingHours: "market_hours" | "any", items: { token: string; weightBps: number }[]) {
+    await app.catalog.ensure("mock", mETH);
+    app.store.setTokenStock("mock", mETH, {
+      provider: "xstocks",
+      ticker: "METH",
+      isin: null,
+      halted: false,
+      multiplier: null,
+      referencePriceUsd: 3_600,
+      referenceAt: new Date().toISOString(),
+    });
+    const w = await wallet();
+    const s = await strategy(
+      w,
+      { schedule: { mode: "per_deposit" }, rebalance: "weights", maxAssetsPerBuy: 5, stockRules: { tradingHours, maxPremiumPct: 2 } },
+      items,
+    );
+    expect((await call("POST", "/api/deposits/simulate", { walletId: w.id, asset: NATIVE, amount: E18.toString() })).status).toBe(200);
+    return s;
+  }
+  const planned = (s: Strategy) => app.store.listExecutions({ strategyId: s.id, limit: 10, offset: 0 }).items;
+
+  it("keeps a stock basket waiting while the US market is closed, and buys once it opens", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(SATURDAY);
+    const s = await stockPot("market_hours", [{ token: mETH, weightBps: 10_000 }]);
+    await app.scheduler.tick();
+    expect(planned(s)).toEqual([]);
+    expect(app.scheduler.state(app.store.getStrategy(s.id)!).waitingReason).toMatch(
+      /^US market closed: the basket holds stocks, buying resumes 2026-12-14 14:30 UTC$/,
+    );
+
+    vi.setSystemTime(MONDAY_OPEN);
+    await app.scheduler.tick();
+    expect(planned(s).map((e) => [e.kind, e.assetOut])).toEqual([["auto_buy", mETH]]);
+  });
+
+  it("buys a stock basket at any hour when the strategy allows it", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(SATURDAY);
+    const s = await stockPot("any", [{ token: mETH, weightBps: 10_000 }]);
+    await app.scheduler.tick();
+    expect(planned(s).map((e) => [e.kind, e.assetOut])).toEqual([["auto_buy", mETH]]);
+  });
+
+  // BUG (https://github.com/hlibsuslov/diversify/issues/9): scheduler.ts:215-218 holds back the whole batch of a basket holding any stock; the documented rule (shared StrategyInput.stockRules, the panel's "Crypto legs buy as usual", the MCP guide) is that only the stock legs wait.
+  it.fails("buys the crypto legs of a mixed basket while the US market is closed; only the stock legs wait", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(SATURDAY);
+    const s = await stockPot("market_hours", [
+      { token: mETH, weightBps: 5_000 },
+      { token: mBTC, weightBps: 5_000 },
+    ]);
+    await app.scheduler.tick();
+    expect(planned(s).map((e) => e.assetOut)).toEqual([mBTC]);
+  });
+});
+
+// =====================================================================================================================
+
+describe("paper and live on a real network's code path (Sepolia, answered by an in-memory simulator)", () => {
+  const paperNote = (id: string) => logged("executor.paper", id).map((ev) => ev.message.split(" — ")[0]);
+
+  describe("when the environment does not allow live trading", () => {
+    onApp({ testnet: true });
+
+    it("only paper-trades, even with the owner's switch on live: simulated, never signed", async () => {
+      const w = await wallet("sepolia");
+      app.store.updateSettings({ tradingMode: "live" }); // e.g. left on from a run that allowed it
+      const sign = vi.spyOn(testnet!, "sign");
+      const e = queue(w);
+      const done = await drive(e.id);
+      expect(done).toMatchObject({ status: "confirmed", mode: "paper", txs: [] });
+      expect(done.actualOut).toBe(done.expectedOut);
+      expect(paperNote(e.id)).toEqual(["Paper trade: simulated successfully"]);
+      expect(sign).not.toHaveBeenCalled();
+      expect(await testnet!.getBalance(w.address, mBTC)).toBe(0n);
+    });
+  });
+
+  describe("when the environment allows live trading", () => {
+    onApp({ env: { DIVERSIFY_ALLOW_LIVE: "true" }, testnet: true });
+    const live = () => app.store.updateSettings({ tradingMode: "live" });
+    const paper = () => app.store.updateSettings({ tradingMode: "paper" });
+
+    it("only paper-trades while the owner's switch is on paper", async () => {
+      const w = await wallet("sepolia");
+      const sign = vi.spyOn(testnet!, "sign");
+      const done = await drive(queue(w).id);
+      expect(done).toMatchObject({ status: "confirmed", mode: "paper", txs: [] });
+      expect(sign).not.toHaveBeenCalled();
+    });
+
+    it("signs and sends once the environment and the owner's switch both say live", async () => {
+      const w = await wallet("sepolia");
+      live();
+      const done = await drive(queue(w).id);
+      expect(done).toMatchObject({ status: "confirmed", mode: "live" });
+      expect(done.txs.map((t) => [t.label, t.state])).toEqual([["swap", "confirmed"]]);
+      expect(await testnet!.getBalance(w.address, mBTC)).toBe(BigInt(done.actualOut!));
+    });
+
+    it("stops before the simulation when the switch goes off while the trade is quoted", async () => {
+      const w = await wallet("sepolia");
+      live();
+      const real = testnet!.quote.bind(testnet!);
+      vi.spyOn(testnet!, "quote").mockImplementation(async (req) => {
+        paper();
+        return real(req);
+      });
+      const simulate = vi.spyOn(testnet!, "simulate");
+      const sign = vi.spyOn(testnet!, "sign");
+      const done = await drive(queue(w).id);
+      expect(done).toMatchObject({ status: "failed", error: "Live trading is not enabled" });
+      expect(simulate).not.toHaveBeenCalled();
+      expect(sign).not.toHaveBeenCalled();
+    });
+
+    it("never signs when the switch goes off during the simulation", async () => {
+      const w = await wallet("sepolia");
+      live();
+      const real = testnet!.simulate.bind(testnet!);
+      vi.spyOn(testnet!, "simulate").mockImplementation(async (tx, from) => {
+        paper();
+        return real(tx, from);
+      });
+      const sign = vi.spyOn(testnet!, "sign");
+      const done = await drive(queue(w).id);
+      expect(done).toMatchObject({ status: "failed", error: "Live trading is not enabled" });
+      expect(sign).not.toHaveBeenCalled();
+    });
+
+    it("parks a transaction signed just before the switch went off, and sends it once live is back on", async () => {
+      const w = await wallet("sepolia");
+      live();
+      const real = testnet!.sign.bind(testnet!);
+      const sign = vi.spyOn(testnet!, "sign").mockImplementation(async (tx, key, opts) => {
+        const signed = await real(tx, key, opts);
+        paper();
+        return signed;
+      });
+      const broadcast = vi.spyOn(testnet!, "broadcast");
+      const e = queue(w);
+      const parked = await drive(e.id, 1);
+      expect(parked).toMatchObject({ status: "signed", error: "Signed, not sent: live trading is off" });
+      expect(broadcast).not.toHaveBeenCalled();
+
+      sign.mockRestore();
+      live();
+      const done = await drive(e.id);
+      expect(done).toMatchObject({ status: "confirmed", mode: "live", txHash: parked.txHash });
+      expect(broadcast).toHaveBeenCalledTimes(1);
+    });
+
+    it("keeps the forward of a paper buy on paper, even after live was switched on", async () => {
+      const w = await wallet("sepolia");
+      const buy = await drive(queue(w, { toAddress: COLD }).id); // forward policy: bought to the wallet, then sent on
+      expect(buy).toMatchObject({ status: "confirmed", mode: "paper", delivery: "forward" });
+      const [child] = app.store.childExecutions([buy.id]);
+      expect(child).toMatchObject({ kind: "forward", mode: "paper", amountIn: buy.actualOut });
+      live();
+      const sign = vi.spyOn(testnet!, "sign");
+      const fwd = await drive(child!.id);
+      expect(fwd).toMatchObject({ status: "confirmed", mode: "paper", txs: [] });
+      expect(paperNote(child!.id)).toEqual(["Paper trade: quote only"]);
+      expect(sign).not.toHaveBeenCalled();
+      expect(await testnet!.getBalance(COLD, mBTC)).toBe(0n);
+    });
+
+    it("keeps money that only exists in a test on paper, whatever the switches say", async () => {
+      const w = await wallet("sepolia");
+      live();
+      const deposit = app.monitor.simulate(app.store.getWallet(w.id)!, NATIVE, E18);
+      expect(deposit.simulated).toBe(true);
+      const sign = vi.spyOn(testnet!, "sign");
+      const simulate = vi.spyOn(testnet!, "simulate");
+      const simulated = [
+        queue(w, { params: { simulated: true } }),
+        queue(w, { depositId: deposit.id }),
+        // Five times what the wallet really holds: only the simulated deposit is behind it.
+        queue(w, { kind: "withdraw", assetOut: null, amountIn: (5n * E18).toString(), toAddress: COLD, params: { simulated: true } }),
+      ];
+      for (const e of simulated) {
+        const done = await drive(e.id);
+        expect(done).toMatchObject({ status: "confirmed", mode: "paper", txs: [] });
+        expect(paperNote(e.id)).toEqual(["Paper trade: quote only"]);
+      }
+      expect(sign).not.toHaveBeenCalled();
+      expect(simulate).not.toHaveBeenCalled();
+    });
+
+    it("refuses a paper trade whose simulation fails, as a live one would be", async () => {
+      const w = await wallet("sepolia");
+      const done = await drive(queue(w, { assetOut: mRUG }).id); // the simulator's honeypot
+      expect(done).toMatchObject({ status: "failed", error: "Simulation failed: execution reverted: TRANSFER_FROM_FAILED (honeypot)" });
+    });
+
+    it("simulates the approval of a token buy and quotes the swap that depends on it", async () => {
+      const w = await wallet("sepolia", { [NATIVE]: E18, [mUSD]: usd(100) });
+      const e = queue(w, { assetIn: mUSD, amountIn: usd(50).toString() });
+      expect(await drive(e.id)).toMatchObject({ status: "confirmed", mode: "paper" });
+      expect(paperNote(e.id)).toEqual(["Paper trade: approve simulated, swap quoted"]);
+    });
+
+    it("leaves a paper trade cancelled while it was simulated as it is, quietly", async () => {
+      const w = await wallet("sepolia");
+      const e = queue(w);
+      const real = testnet!.simulate.bind(testnet!);
+      vi.spyOn(testnet!, "simulate").mockImplementation(async (tx, from) => {
+        expect((await call("POST", `/api/executions/${e.id}/cancel`)).status).toBe(200);
+        return real(tx, from);
+      });
+      const done = await drive(e.id);
+      expect(done).toMatchObject({ status: "cancelled", actualOut: null });
+      expect(logged("executor.paper", e.id)).toEqual([]);
+      expect(logged("executor.late", e.id)).toEqual([]);
+    });
+  });
+});

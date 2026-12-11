@@ -1,0 +1,103 @@
+import { defaultSources } from "@diversify/shared";
+import { describe, expect, it } from "vitest";
+import { createToolContext, createTools } from "../src/tools.ts";
+import { USDC, WETH, basketFixture, fakeApi, strategyFixture, textOf, tool, walletFixture } from "./helpers.ts";
+
+// The server decides scopes (apps/server/src/api/http.ts apiKeyAllowed); the MCP side must pass every refusal on to the
+// agent as an error that says what is missing, never report the change as done, and never try another way in.
+
+type Scope = "read" | "control" | "admin";
+
+const settings = {
+  tradingMode: "paper",
+  liveAllowedByEnv: false,
+  killSwitch: false,
+  sources: defaultSources(),
+  gasReserve: { ethereum: "5000000000000000" },
+  confirmations: { ethereum: 3 },
+  marketData: { dexscreener: true, tokenLists: true, jupiterTokens: true },
+  maxDepositAgeSec: 3600,
+  globalMaxTradeUsd: null,
+  globalDailyCapUsd: null,
+  gasTopUp: { enabled: false, refillMultiple: 3 },
+};
+
+/** What a read-only step may need before the write; reads are open to every scope. */
+const reads = {
+  "GET /api/wallets": { body: [walletFixture] },
+  "GET /api/baskets": { body: [basketFixture] },
+  "GET /api/strategies/s1": { body: strategyFixture() },
+  "GET /api/settings": { body: settings },
+};
+
+/** Every tool that changes state: the write it sends, the least scope the server accepts for it, and valid arguments. */
+const WRITES: { tool: string; needs: Exclude<Scope, "read">; write: string; args: Record<string, unknown> }[] = [
+  { tool: "set_strategy_enabled", needs: "control", write: "PATCH /api/strategies/s1", args: { strategyId: "s1", enabled: true } },
+  { tool: "emergency_stop", needs: "control", write: "POST /api/settings/kill-switch", args: { reason: "unexpected buy" } },
+  { tool: "resume_trading", needs: "control", write: "POST /api/settings/kill-switch", args: {} },
+  {
+    tool: "create_basket",
+    needs: "admin",
+    write: "POST /api/baskets",
+    args: {
+      name: "Blue chips",
+      chain: "ethereum",
+      items: [
+        { token: USDC, weightBps: 6000 },
+        { token: WETH, weightBps: 4000 },
+      ],
+    },
+  },
+  { tool: "update_basket", needs: "admin", write: "PUT /api/baskets/b1", args: { basketId: "b1", name: "Renamed" } },
+  { tool: "delete_basket", needs: "admin", write: "DELETE /api/baskets/b1", args: { basketId: "b1" } },
+  {
+    tool: "create_strategy",
+    needs: "admin",
+    write: "POST /api/strategies",
+    args: { name: "S", walletId: "w1", percentBps: 2500, allocation: { mode: "basket", basketId: "b1" } },
+  },
+  { tool: "update_strategy", needs: "admin", write: "PUT /api/strategies/s1", args: { strategyId: "s1", maxFeePct: 5 } },
+  { tool: "delete_strategy", needs: "admin", write: "DELETE /api/strategies/s1", args: { strategyId: "s1" } },
+  { tool: "run_strategy_now", needs: "admin", write: "POST /api/strategies/s1/run-now", args: { strategyId: "s1", confirm: true } },
+  { tool: "import_token", needs: "admin", write: "POST /api/tokens/import", args: { chain: "ethereum", address: USDC } },
+  {
+    tool: "set_token_favorite",
+    needs: "admin",
+    write: `PATCH /api/tokens/ethereum/${USDC.toLowerCase()}`,
+    args: { chain: "ethereum", address: USDC, favorite: true },
+  },
+  { tool: "update_settings", needs: "admin", write: "PATCH /api/settings", args: { globalMaxTradeUsd: 100 } },
+  { tool: "derive_wallet", needs: "admin", write: "POST /api/wallets", args: { chain: "ethereum", label: "Savings" } },
+  { tool: "simulate_deposit", needs: "admin", write: "POST /api/deposits/simulate", args: { walletId: "w1", asset: "native", amount: "0.01" } },
+];
+
+const below = (needs: Exclude<Scope, "read">): Scope[] => (needs === "control" ? ["read"] : ["read", "control"]);
+const cases = WRITES.flatMap((w) => below(w.needs).map((scope) => ({ ...w, scope })));
+
+describe("a key whose scope is too narrow", () => {
+  it("covers every tool that changes state", () => {
+    const writing = createTools()
+      .filter((t) => t.annotations.readOnlyHint === false && t.name !== "refresh_token_analysis") // a read-scope POST on the server
+      .map((t) => t.name);
+    expect(WRITES.map((w) => w.tool).sort()).toEqual(writing.sort());
+  });
+
+  it.each(cases)("$tool with a $scope key: refused with the reason, nothing reported as done", async ({ tool: name, needs, write, args, scope }) => {
+    const { api, calls } = fakeApi({
+      ...reads,
+      // The server's own answer to a key outside its scope.
+      [write]: { status: 403, body: { error: "forbidden", message: `API key scope '${scope}' does not allow this action` } },
+    });
+
+    const result = await tool(name).call(args, createToolContext(api));
+
+    expect(result.isError).toBe(true);
+    expect(result.structuredContent).toBeUndefined();
+    const text = textOf(result);
+    expect(text.startsWith(`Forbidden (403): API key scope '${scope}' does not allow this action.`)).toBe(true);
+    expect(text).toContain(`need the "${needs}" scope`);
+    if (needs === "control") expect(text).toContain(name);
+    // It reached the server's gate with its one write and stopped there.
+    expect(calls.filter((c) => c.method !== "GET").map((c) => `${c.method} ${c.path}`)).toEqual([write]);
+  });
+});

@@ -31,8 +31,17 @@ jobs:
       # Formatting and lint (Biome, biome.jsonc): fails on unformatted files and on lint errors.
       - run: pnpm ci:lint
       - run: pnpm -r typecheck
-      - run: pnpm --filter @diversify/server test
-      - run: pnpm --filter @diversify/mcp test
+      # Tests with coverage (see vitest.config.ts in each package).
+      - run: pnpm --filter @diversify/server test:coverage
+      - run: pnpm --filter @diversify/mcp test:coverage
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: coverage-summary
+          path: |
+            apps/server/coverage/coverage-summary.json
+            apps/mcp/coverage/coverage-summary.json
+          retention-days: 30
       - run: pnpm --filter @diversify/web build
 
   docker:

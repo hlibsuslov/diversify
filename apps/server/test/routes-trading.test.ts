@@ -1,0 +1,832 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { FastifyInstance } from "fastify";
+import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
+import { afterEach, beforeEach, describe, expect, it, type MockInstance, vi } from "vitest";
+import { NATIVE, type Balance, type Execution, type ExecutionStatus, type QuoteView, type Strategy, type Wallet } from "@diversify/shared";
+import { buildServer } from "../src/api/http.ts";
+import { createApp, type App } from "../src/app.ts";
+import { MOCK_TOKENS } from "../src/chains/mock/driver.ts";
+import { loadConfig } from "../src/config.ts";
+import type { ExecutionRow, NewExecution } from "../src/db/store.ts";
+
+// The trading routes (wallets, executions, manual trades, withdrawals) through HTTP, as the panel and API keys reach them.
+
+const E18 = 10n ** 18n;
+const [mUSD, mBTC, , , mRUG] = MOCK_TOKENS.map((t) => t.address) as [string, string, string, string, string];
+const PASSWORD = "correct horse battery staple";
+const COLD = "0x1111111111111111111111111111111111111111";
+const STRANGER = "0x2222222222222222222222222222222222222222";
+const STATUSES: ExecutionStatus[] = ["held", "pending", "quoted", "simulated", "signed", "submitted", "confirmed", "failed", "skipped", "cancelled"];
+
+type Method = "GET" | "POST" | "PATCH" | "DELETE";
+type Err = { error: string; message: string };
+
+let dir: string;
+let app: App;
+let server: FastifyInstance;
+let tick: MockInstance<App["executor"]["tick"]>;
+
+async function boot(env: Record<string, string> = {}) {
+  app = await createApp(loadConfig({ DIVERSIFY_DATA_DIR: dir, DIVERSIFY_CHAINS: "mock", DIVERSIFY_AUTH: "none", ...env }));
+  server = await buildServer(app);
+  // The trade and withdrawal routes start an executor pass in the background. Here they only queue: each test decides
+  // whether anything runs, and nothing is still running when the database closes.
+  tick = vi.spyOn(app.executor, "tick").mockResolvedValue(undefined);
+}
+
+async function call<T = unknown>(method: Method, url: string, body?: unknown, headers: Record<string, string> = {}): Promise<{ status: number; body: T }> {
+  const res = await server.inject({ method, url, payload: body as object, headers });
+  return { status: res.statusCode, body: res.json() as T };
+}
+
+async function apiKey(scope: "read" | "control" | "admin"): Promise<Record<string, string>> {
+  const res = await call<{ secret: string }>("POST", "/api/api-keys", { name: `${scope} agent`, scope });
+  expect(res.status).toBe(200);
+  return { authorization: `Bearer ${res.body.secret}` };
+}
+
+/** A wallet whose key the vault holds, with some native coin for gas. */
+async function keyedWallet(label = "Deposits", gas = 1n * E18): Promise<Wallet> {
+  if (!app.vault.initialized) expect((await call("POST", "/api/vault/init", { password: PASSWORD })).status).toBe(200);
+  const res = await call<Wallet>("POST", "/api/wallets", { mode: "generate", chain: "mock", label });
+  expect(res.status, JSON.stringify(res.body)).toBe(200);
+  if (gas > 0n) {
+    app.chains.mock.injectDeposit(res.body.address, NATIVE, gas);
+    await app.monitor.tick("mock");
+  }
+  return res.body;
+}
+
+/** A watch-only wallet: no key, no vault needed. */
+async function watchWallet(address: string, label = "Watched"): Promise<Wallet> {
+  const res = await call<Wallet>("POST", "/api/wallets", { mode: "watch", chain: "mock", label, address });
+  expect(res.status, JSON.stringify(res.body)).toBe(200);
+  return res.body;
+}
+
+async function strategy(walletId: string): Promise<Strategy> {
+  const basket = await call<{ id: string }>("POST", "/api/baskets", { name: "Basket", chain: "mock", items: [{ token: mBTC, weightBps: 10_000 }] });
+  expect(basket.status, JSON.stringify(basket.body)).toBe(200);
+  const res = await call<Strategy>("POST", "/api/strategies", {
+    name: "Stack",
+    enabled: true,
+    walletId,
+    percentBps: 5000,
+    triggerAssets: ["*", NATIVE],
+    allocation: { mode: "basket", basketId: basket.body.id },
+  });
+  expect(res.status, JSON.stringify(res.body)).toBe(200);
+  return res.body;
+}
+
+async function toBook(address: string): Promise<void> {
+  const res = await call("POST", "/api/address-book", { chain: "mock", address, label: "Cold wallet", password: PASSWORD });
+  expect(res.status, JSON.stringify(res.body)).toBe(200);
+}
+
+function addExecution(walletId: string, status: ExecutionStatus, over: Partial<NewExecution> = {}): ExecutionRow {
+  return app.store.insertExecution({
+    kind: "manual_buy",
+    mode: "paper",
+    status,
+    chain: "mock",
+    walletId,
+    depositId: null,
+    strategyId: null,
+    parentId: null,
+    assetIn: NATIVE,
+    assetOut: mBTC,
+    amountIn: "1000",
+    toAddress: null,
+    ...over,
+  })!;
+}
+
+const statusOf = (id: string) => app.store.getExecution(id)?.status ?? null;
+const executionCount = () => app.store.listExecutions({ limit: 1, offset: 0 }).total;
+const walletEvents = () => app.store.listEvents({ type: "wallets", limit: 10 }).map((e) => e.message);
+
+beforeEach(async () => {
+  dir = mkdtempSync(join(tmpdir(), "diversify-routes-trading-"));
+  await boot();
+});
+afterEach(async () => {
+  vi.restoreAllMocks();
+  await server.close();
+  app.stop();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+
+describe("DELETE /api/wallets/:id refuses", () => {
+  it("every API key, whatever its scope, and keeps the wallet, its key and its strategies", async () => {
+    const w = await keyedWallet();
+    const s = await strategy(w.id);
+    for (const scope of ["read", "control", "admin"] as const) {
+      const res = await call<Err>("DELETE", `/api/wallets/${w.id}`, undefined, await apiKey(scope));
+      expect(res.status, scope).toBe(403);
+      expect(res.body.error, scope).toBe("forbidden");
+    }
+    expect(app.store.getWallet(w.id)?.secret).toBeInstanceOf(Uint8Array);
+    expect(app.store.getStrategy(s.id)).not.toBeNull();
+    expect(walletEvents().some((m) => m.includes("removed"))).toBe(false);
+    // The same request from the owner goes through: what was refused is the key, not the request.
+    expect((await call("DELETE", `/api/wallets/${w.id}`)).status).toBe(200);
+  });
+
+  it("an unknown wallet id, and removes nothing", async () => {
+    const w = await keyedWallet();
+    const res = await call<Err>("DELETE", "/api/wallets/no-such-wallet");
+    expect(res.status).toBe(404);
+    expect(res.body.error).toBe("not_found");
+    expect(app.store.listWallets().map((x) => x.id)).toEqual([w.id]);
+  });
+
+  it.each(["signed", "submitted"] as const)("a wallet with a %s transaction: the record that tracks and re-broadcasts it must survive", async (status) => {
+    const w = await keyedWallet();
+    const s = await strategy(w.id);
+    const e = addExecution(w.id, status, { strategyId: s.id });
+    const res = await call<Err>("DELETE", `/api/wallets/${w.id}`);
+    expect(res.status).toBe(409);
+    expect(res.body.error).toBe("in_flight");
+    expect(app.store.getWallet(w.id)?.secret).toBeInstanceOf(Uint8Array);
+    expect(statusOf(e.id)).toBe(status);
+    expect(app.store.getStrategy(s.id)).not.toBeNull();
+  });
+
+  it("a request without a sign-in session, and an owner session from another origin", async () => {
+    await server.close();
+    app.stop();
+    await boot({ DIVERSIFY_AUTH: "wallet" });
+    const session = await ownerSession();
+    const w = (await call<Wallet>("POST", "/api/wallets", { mode: "watch", chain: "mock", label: "Watched", address: COLD }, session)).body;
+    expect(app.store.getWallet(w.id)).not.toBeNull();
+
+    expect((await call<Err>("DELETE", `/api/wallets/${w.id}`)).status).toBe(401);
+    const crossSite = await call<Err>("DELETE", `/api/wallets/${w.id}`, undefined, { ...session, origin: "http://evil.example" });
+    expect(crossSite.status).toBe(403);
+    expect(crossSite.body.error).toBe("bad_origin");
+    expect(app.store.getWallet(w.id)).not.toBeNull();
+
+    expect((await call("DELETE", `/api/wallets/${w.id}`, undefined, session)).status).toBe(200);
+    expect(app.store.getWallet(w.id)).toBeNull();
+  });
+});
+
+describe("DELETE /api/wallets/:id lets the owner", () => {
+  it("delete a wallet with a key: it leaves the list, its sealed key leaves the database, and the log says so", async () => {
+    const w = await keyedWallet();
+    const keep = await keyedWallet("Other");
+    const res = await call<{ ok: boolean }>("DELETE", `/api/wallets/${w.id}`);
+    expect(res).toEqual({ status: 200, body: { ok: true } });
+    expect((await call<Wallet[]>("GET", "/api/wallets")).body.map((x) => x.id)).toEqual([keep.id]);
+    expect(app.store.db.prepare("SELECT COUNT(*) AS n FROM wallets WHERE id = ?").get(w.id)).toEqual({ n: 0 });
+    expect(walletEvents()[0]).toBe(`Wallet 'Deposits' removed (${w.address}) — its encrypted key was deleted`);
+  });
+
+  it("delete a watch-only wallet; the log does not mention a key", async () => {
+    const w = await watchWallet(COLD);
+    expect((await call("DELETE", `/api/wallets/${w.id}`)).status).toBe(200);
+    expect(walletEvents()[0]).toBe(`Wallet 'Watched' removed (${COLD})`);
+  });
+
+  it("delete a wallet whose trades are not signed yet: they, its strategies and its deposits go with it; other wallets keep theirs", async () => {
+    const w = await keyedWallet();
+    const other = await keyedWallet("Other");
+    const s = await strategy(w.id);
+    const keep = await strategy(other.id);
+    const gone = STATUSES.filter((st) => st !== "signed" && st !== "submitted").map((st) => addExecution(w.id, st, { strategyId: s.id }));
+    const theirs = [addExecution(other.id, "pending", { strategyId: keep.id }), addExecution(other.id, "submitted")];
+    expect(app.store.listDeposits({ walletId: w.id, limit: 10, offset: 0 }).total).toBe(1); // the gas money
+
+    expect((await call("DELETE", `/api/wallets/${w.id}`)).status).toBe(200);
+    for (const e of gone) expect(app.store.getExecution(e.id), e.status).toBeNull();
+    expect(app.store.getStrategy(s.id)).toBeNull();
+    expect(app.store.listDeposits({ walletId: w.id, limit: 10, offset: 0 }).total).toBe(0);
+    // Another wallet's transaction in flight never blocks this one, and nothing of the other wallet changes.
+    expect(theirs.map((e) => statusOf(e.id))).toEqual(["pending", "submitted"]);
+    expect(app.store.getStrategy(keep.id)).not.toBeNull();
+    expect(app.store.getWallet(other.id)?.secret).toBeInstanceOf(Uint8Array);
+  });
+
+  it("delete a wallet that still holds funds: nothing is read on-chain, the funds stay at the address", async () => {
+    // The panel makes the owner confirm a backup or an empty wallet first; the server's guard is the owner session.
+    const w = await keyedWallet("Funded", 3n * E18);
+    app.chains.mock.injectDeposit(w.address, mUSD, 500n * 10n ** 6n);
+    const reads = vi.spyOn(app.chains.mock, "getBalance");
+    expect((await call("DELETE", `/api/wallets/${w.id}`)).status).toBe(200);
+    expect(reads).not.toHaveBeenCalled();
+    expect(await app.chains.mock.getBalance(w.address, NATIVE)).toBe(3n * E18);
+    expect(await app.chains.mock.getBalance(w.address, mUSD)).toBe(500n * 10n ** 6n);
+  });
+
+  it("delete a wallet while the vault is locked, and one on a chain this server no longer runs", async () => {
+    const w = await keyedWallet();
+    expect((await call("POST", "/api/vault/lock")).status).toBe(200);
+    expect((await call("DELETE", `/api/wallets/${w.id}`)).status).toBe(200);
+    expect(app.store.getWallet(w.id)).toBeNull();
+
+    const off = app.store.insertWallet({ id: "eth-wallet", chain: "ethereum", address: COLD, label: "Old", role: "deposit", secret: null });
+    expect((await call("DELETE", `/api/wallets/${off.id}`)).status).toBe(200);
+    expect(app.store.getWallet(off.id)).toBeNull();
+  });
+
+  it("delete the destination of a queued withdrawal: the withdrawal is then refused, not sent to an address whose key is gone", async () => {
+    const from = await keyedWallet("Hot");
+    const to = await keyedWallet("Spare", 0n);
+    const queued = await call<Execution>("POST", "/api/withdraw", {
+      walletId: from.id,
+      asset: NATIVE,
+      amount: (E18 / 10n).toString(),
+      to: to.address,
+      confirm: true,
+    });
+    expect(queued.status, JSON.stringify(queued.body)).toBe(200);
+
+    expect((await call("DELETE", `/api/wallets/${to.id}`)).status).toBe(200);
+    const done = await app.executor.drive(queued.body.id);
+    expect(done.status).toBe("failed");
+    expect(done.error).toMatch(/not in the address book/);
+    expect(await app.chains.mock.getBalance(to.address, NATIVE)).toBe(0n);
+  });
+
+  // The in-flight guard reads the persisted statuses only. While the executor is between "simulated" and "signed" (its
+  // sign() call awaits the key and, on real chains, the RPC), a delete goes through and the cascade removes the row the
+  // executor is about to write. Nothing is broadcast, and the executor's step must not fail on the vanished row (it used to
+  // read it in its error handler and reject the engine pass).
+  it("delete a wallet while the executor is signing for it, without the engine pass failing", async () => {
+    const w = await keyedWallet("Hot", 2n * E18);
+    const buy = await call<Execution>("POST", "/api/trade/execute", {
+      walletId: w.id,
+      assetIn: NATIVE,
+      assetOut: mBTC,
+      amountIn: (E18 / 10n).toString(),
+      confirm: true,
+    });
+    expect(buy.status, JSON.stringify(buy.body)).toBe(200);
+
+    const mock = app.chains.mock;
+    const sign = mock.sign.bind(mock);
+    let deleted = 0;
+    vi.spyOn(mock, "sign").mockImplementationOnce(async (tx, key, opts) => {
+      deleted = (await call("DELETE", `/api/wallets/${w.id}`)).status;
+      return sign(tx, key, opts);
+    });
+    const broadcast = vi.spyOn(mock, "broadcast");
+    tick.mockRestore();
+
+    await expect(app.executor.tick()).resolves.toBeUndefined();
+    // Either the delete waits for the signature to settle, or it wins and nothing signed for the deleted wallet is sent.
+    expect(deleted === 409 || broadcast.mock.calls.length === 0).toBe(true);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+
+describe("POST /api/executions/release-all and /api/executions/cancel-held", () => {
+  /** Three held executions over two wallets (a buy and a withdrawal among them), and one execution in every other status. */
+  async function everyStatus(): Promise<{ held: ExecutionRow[]; others: ExecutionRow[] }> {
+    const a = await watchWallet("0x" + "aa".repeat(20), "A");
+    const b = await watchWallet("0x" + "bb".repeat(20), "B");
+    const held = [addExecution(a.id, "held"), addExecution(b.id, "held"), addExecution(a.id, "held", { kind: "withdraw", assetOut: null, toAddress: COLD })];
+    for (const e of held) app.store.updateExecution(e.id, { error: "Held: emergency stop", nextAttemptAt: Date.now() + 3_600_000, attempts: 2 });
+    const others = STATUSES.filter((s) => s !== "held").map((s) => addExecution(a.id, s));
+    return { held, others };
+  }
+  const rows = (list: ExecutionRow[]) => list.map((e) => app.store.getExecution(e.id));
+  const published = () => {
+    const ids: string[] = [];
+    app.bus.subscribe((ev) => {
+      if (ev.type === "execution") ids.push(ev.execution.id);
+    });
+    return ids;
+  };
+
+  it("release-all moves every held execution to pending, due now, and leaves every other status as it was", async () => {
+    const { held, others } = await everyStatus();
+    const before = rows(others);
+    const events = published();
+
+    expect(await call("POST", "/api/executions/release-all")).toEqual({ status: 200, body: { count: 3 } });
+    for (const e of held) expect(app.store.getExecution(e.id)).toMatchObject({ status: "pending", error: null, nextAttemptAt: 0, attempts: 2 });
+    expect(rows(others)).toEqual(before);
+    expect(events.sort()).toEqual(held.map((e) => e.id).sort());
+    // Nothing is held any more: a second press releases nothing.
+    expect(await call("POST", "/api/executions/release-all")).toEqual({ status: 200, body: { count: 0 } });
+  });
+
+  it("cancel-held cancels every held execution and leaves every other status (pending ones included) as it was", async () => {
+    const { held, others } = await everyStatus();
+    const before = rows(others);
+    const events = published();
+
+    expect(await call("POST", "/api/executions/cancel-held")).toEqual({ status: 200, body: { count: 3 } });
+    for (const e of held) expect(app.store.getExecution(e.id)).toMatchObject({ status: "cancelled", error: "Cancelled by operator", nextAttemptAt: 0 });
+    expect(rows(others)).toEqual(before);
+    expect(events.sort()).toEqual(held.map((e) => e.id).sort());
+    expect(await call("POST", "/api/executions/cancel-held")).toEqual({ status: 200, body: { count: 0 } });
+    // Cancelled is final: a release afterwards finds nothing to release.
+    expect(await call("POST", "/api/executions/release-all")).toEqual({ status: 200, body: { count: 0 } });
+  });
+
+  it.each(["read", "control"] as const)("a %s API key can do neither, and nothing moves", async (scope) => {
+    const { held, others } = await everyStatus();
+    const auth = await apiKey(scope);
+    const before = rows([...held, ...others]);
+    for (const url of ["/api/executions/release-all", "/api/executions/cancel-held"]) {
+      const res = await call<Err>("POST", url, undefined, auth);
+      expect(res.status, url).toBe(403);
+      expect(res.body.error, url).toBe("forbidden");
+    }
+    expect(rows([...held, ...others])).toEqual(before);
+  });
+
+  it("an admin API key can do both, with the same effect as the owner", async () => {
+    const { held, others } = await everyStatus();
+    const before = rows(others);
+    const auth = await apiKey("admin");
+    expect(await call("POST", "/api/executions/release-all", undefined, auth)).toEqual({ status: 200, body: { count: 3 } });
+    expect(held.map((e) => statusOf(e.id))).toEqual(["pending", "pending", "pending"]);
+
+    for (const e of held) app.store.updateExecution(e.id, { status: "held" });
+    expect(await call("POST", "/api/executions/cancel-held", undefined, auth)).toEqual({ status: 200, body: { count: 3 } });
+    expect(held.map((e) => statusOf(e.id))).toEqual(["cancelled", "cancelled", "cancelled"]);
+    expect(rows(others)).toEqual(before);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+
+describe("POST /api/executions/:id/{retry,cancel,release}", () => {
+  const moves = [
+    { verb: "retry", from: ["failed", "skipped"], to: "pending" },
+    // Never once a transaction may be signed (simulated) or is out: cancelling those would forget money on its way.
+    { verb: "cancel", from: ["pending", "held", "quoted"], to: "cancelled" },
+    { verb: "release", from: ["held"], to: "pending" },
+  ] as const;
+
+  for (const m of moves) {
+    it(`${m.verb} moves only ${m.from.join(", ")} to ${m.to}; every other status is refused and left as it was`, async () => {
+      const w = await watchWallet(COLD);
+      for (const status of STATUSES) {
+        const e = addExecution(w.id, status);
+        app.store.updateExecution(e.id, { error: "earlier error", attempts: 3, nextAttemptAt: Date.now() + 3_600_000 });
+        const res = await call<Execution & Err>("POST", `/api/executions/${e.id}/${m.verb}`);
+        const row = app.store.getExecution(e.id)!;
+        if ((m.from as readonly string[]).includes(status)) {
+          expect(res.status, `${m.verb} ${status}`).toBe(200);
+          expect(res.body.status).toBe(m.to);
+          expect(row).toMatchObject({
+            status: m.to,
+            error: m.verb === "cancel" ? "Cancelled by operator" : null,
+            attempts: m.verb === "retry" ? 0 : 3,
+            nextAttemptAt: 0,
+          });
+        } else {
+          expect(res.status, `${m.verb} ${status}`).toBe(409);
+          expect(res.body).toEqual({ error: "bad_state", message: `Can't ${m.verb} an execution that is ${status}` });
+          expect(row).toMatchObject({ status, error: "earlier error", attempts: 3 });
+        }
+      }
+    });
+  }
+
+  it("answers 404 for an unknown execution", async () => {
+    for (const verb of ["retry", "cancel", "release"]) {
+      const res = await call<Err>("POST", `/api/executions/nope/${verb}`);
+      expect(res.status, verb).toBe(404);
+      expect(res.body.error).toBe("not_found");
+    }
+  });
+
+  it("refuses, without publishing anything, when the engine moved the execution between the read and the write", async () => {
+    const w = await watchWallet(COLD);
+    const e = addExecution(w.id, "pending");
+    const events: unknown[] = [];
+    app.bus.subscribe((ev) => {
+      if (ev.type === "execution") events.push(ev);
+    });
+    // The write is conditional on the status that was read; null is what it returns when the engine got there first.
+    vi.spyOn(app.store, "transitionExecution").mockReturnValueOnce(null);
+    const res = await call<Err>("POST", `/api/executions/${e.id}/cancel`);
+    expect(res.status).toBe(409);
+    expect(res.body.message).toMatch(/just changed state/);
+    expect(events).toEqual([]);
+  });
+
+  it("are not open to read or control API keys; an admin key may use them", async () => {
+    const w = await watchWallet(COLD);
+    for (const scope of ["read", "control"] as const) {
+      const auth = await apiKey(scope);
+      for (const [verb, status] of [
+        ["retry", "failed"],
+        ["cancel", "pending"],
+        ["release", "held"],
+      ] as const) {
+        const e = addExecution(w.id, status);
+        expect((await call("POST", `/api/executions/${e.id}/${verb}`, undefined, auth)).status, `${scope} ${verb}`).toBe(403);
+        expect(statusOf(e.id)).toBe(status);
+      }
+    }
+    const admin = await apiKey("admin");
+    const e = addExecution(w.id, "held");
+    expect((await call("POST", `/api/executions/${e.id}/release`, undefined, admin)).status).toBe(200);
+    expect(statusOf(e.id)).toBe("pending");
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+
+describe("the routes refuse a principal without the admin scope on their own", () => {
+  // Defense in depth: the onRequest gate already turns read and control keys away from these routes. Here a test hook
+  // lets a control-scope principal past that gate, so what is checked is the route's own requireAdmin.
+  it("for every state-changing trading route, and nothing changes", async () => {
+    server.addHook("preHandler", async (req) => {
+      if (req.headers["x-test-principal"] === "control") req.principal = { kind: "apikey", address: null, scope: "control" };
+    });
+    const w = await watchWallet(STRANGER);
+    const failed = addExecution(w.id, "failed");
+    const pending = addExecution(w.id, "pending");
+    const held = addExecution(w.id, "held");
+    const count = executionCount();
+    const control = { "x-test-principal": "control" };
+    for (const [method, url, body] of [
+      ["PATCH", `/api/wallets/${w.id}`, { label: "Renamed" }],
+      ["DELETE", `/api/wallets/${w.id}`, undefined],
+      ["POST", `/api/executions/${failed.id}/retry`, undefined],
+      ["POST", `/api/executions/${pending.id}/cancel`, undefined],
+      ["POST", `/api/executions/${held.id}/release`, undefined],
+      ["POST", "/api/executions/release-all", undefined],
+      ["POST", "/api/executions/cancel-held", undefined],
+      ["POST", "/api/trade/execute", { walletId: w.id, assetIn: NATIVE, assetOut: mBTC, amountIn: "1000", confirm: true }],
+      ["POST", "/api/withdraw", { walletId: w.id, asset: NATIVE, amount: "1000", to: COLD, confirm: true }],
+      ["POST", "/api/deposits/simulate", { walletId: w.id, asset: NATIVE, amount: "1000" }],
+    ] as const) {
+      const res = await call<Err>(method, url, body, control);
+      expect(res.status, `${method} ${url}`).toBe(403);
+      expect(res.body.error, `${method} ${url}`).toBe("forbidden");
+    }
+    expect(app.store.getWallet(w.id)).toMatchObject({ label: "Watched" });
+    expect([failed, pending, held].map((e) => statusOf(e.id))).toEqual(["failed", "pending", "held"]);
+    expect(executionCount()).toBe(count);
+    expect(app.store.listDeposits({ walletId: w.id, limit: 10, offset: 0 }).total).toBe(0);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+
+describe("wallets", () => {
+  it("are listed without their sealed keys, to any API key", async () => {
+    const w = await keyedWallet();
+    const res = await call<Wallet[]>("GET", "/api/wallets", undefined, await apiKey("read"));
+    expect(res.status).toBe(200);
+    expect(res.body).toHaveLength(1);
+    expect(res.body[0]).toMatchObject({ id: w.id, hasKey: true, keySource: "standalone" });
+    expect(Object.keys(res.body[0]!)).not.toContain("secret");
+    expect(Object.keys(res.body[0]!)).not.toContain("hdIndex");
+  });
+
+  it("are renamed and paused by the owner or an admin key, not by read or control keys", async () => {
+    const w = await watchWallet(COLD);
+    const renamed = await call<Wallet>("PATCH", `/api/wallets/${w.id}`, { label: "Savings" });
+    expect(renamed.status).toBe(200);
+    expect(renamed.body).toMatchObject({ label: "Savings", enabled: true });
+
+    for (const scope of ["read", "control"] as const) {
+      expect((await call("PATCH", `/api/wallets/${w.id}`, { enabled: false }, await apiKey(scope))).status, scope).toBe(403);
+    }
+    expect(app.store.getWallet(w.id)?.enabled).toBe(true);
+
+    const paused = await call<Wallet>("PATCH", `/api/wallets/${w.id}`, { enabled: false }, await apiKey("admin"));
+    expect(paused.status).toBe(200);
+    expect(paused.body).toMatchObject({ label: "Savings", enabled: false });
+    expect(app.store.getWallet(w.id)?.enabled).toBe(false);
+
+    expect((await call<Err>("PATCH", "/api/wallets/nope", { label: "x" })).status).toBe(404);
+    expect((await call<Err>("PATCH", `/api/wallets/${w.id}`, { label: "" })).status).toBe(400);
+  });
+
+  it("show the native balance always, and only the tokens with a balance that strategies, deposits or trades touched", async () => {
+    const w = await keyedWallet();
+    await strategy(w.id); // basket: mBTC, nothing held yet
+    app.chains.mock.injectDeposit(w.address, mUSD, 250n * 10n ** 6n);
+    await app.monitor.tick("mock");
+    // A token that only an execution delivered (no deposit of it was scanned): found through the executions' asset_out.
+    const mETH = MOCK_TOKENS[2]!.address;
+    addExecution(w.id, "confirmed", { assetOut: mETH });
+    app.chains.mock.injectDeposit(w.address, mETH, 5n * E18);
+
+    const res = await call<Balance[]>("GET", `/api/wallets/${w.id}/balances`, undefined, await apiKey("read"));
+    expect(res.status).toBe(200);
+    expect(Object.fromEntries(res.body.map((b) => [b.symbol, b.amount]))).toEqual({
+      MOCK: (1n * E18).toString(),
+      mUSD: (250n * 10n ** 6n).toString(),
+      mETH: (5n * E18).toString(),
+    });
+    expect(res.body.find((b) => b.symbol === "mUSD")).toMatchObject({ asset: mUSD, decimals: 6 });
+  });
+
+  it("drop a token whose balance can't be read instead of failing the whole list", async () => {
+    const w = await watchWallet(COLD);
+    app.chains.mock.injectDeposit(w.address, mUSD, 250n * 10n ** 6n);
+    await app.monitor.tick("mock");
+    const read = app.chains.mock.getBalance.bind(app.chains.mock);
+    vi.spyOn(app.chains.mock, "getBalance").mockImplementation(async (wallet, a) => {
+      if (a === mUSD) throw new Error("RPC timeout");
+      return read(wallet, a);
+    });
+    const res = await call<Balance[]>("GET", `/api/wallets/${w.id}/balances`);
+    expect(res.status).toBe(200);
+    expect(res.body.map((b) => b.asset)).toEqual([NATIVE]);
+  });
+
+  it("balances: 404 for an unknown wallet, 400 for a wallet on a chain this server doesn't run", async () => {
+    expect((await call<Err>("GET", "/api/wallets/nope/balances")).status).toBe(404);
+    const off = app.store.insertWallet({ id: "eth-wallet", chain: "ethereum", address: COLD, label: "Old", role: "deposit", secret: null });
+    const res = await call<Err>("GET", `/api/wallets/${off.id}/balances`);
+    expect(res.status).toBe(400);
+    expect(res.body.error).toBe("chain_disabled");
+  });
+});
+
+describe("GET /api/executions", () => {
+  it("filters by status, kind and wallet, pages newest first, and never exposes params, the quote or the signed transactions", async () => {
+    const a = await watchWallet(COLD, "A");
+    const b = await watchWallet(STRANGER, "B");
+    const held = addExecution(a.id, "held");
+    const out = addExecution(a.id, "pending", { kind: "withdraw", assetOut: null, toAddress: STRANGER });
+    const theirs = addExecution(b.id, "pending", { params: { slippageBps: 100 } });
+    const ids = async (query: string) => {
+      const res = await call<{ items: Execution[]; total: number }>("GET", `/api/executions?${query}`, undefined, await apiKey("read"));
+      expect(res.status, query).toBe(200);
+      for (const item of res.body.items) for (const hidden of ["params", "quote", "txs", "nextAttemptAt"]) expect(Object.keys(item)).not.toContain(hidden);
+      return { ids: res.body.items.map((e) => e.id), total: res.body.total };
+    };
+    expect(await ids("status=held")).toEqual({ ids: [held.id], total: 1 });
+    expect(await ids("kind=withdraw")).toEqual({ ids: [out.id], total: 1 });
+    expect(await ids(`walletId=${b.id}`)).toEqual({ ids: [theirs.id], total: 1 });
+    expect(await ids("limit=2")).toEqual({ ids: [theirs.id, out.id], total: 3 });
+    expect(await ids("limit=2&offset=2")).toEqual({ ids: [held.id], total: 3 });
+    expect((await call("GET", "/api/executions?status=lost")).status).toBe(400);
+  });
+});
+
+describe("deposits", () => {
+  it("a simulated deposit on a paused wallet is refused as not scanned, and none is recorded", async () => {
+    const w = await watchWallet(COLD);
+    expect((await call("PATCH", `/api/wallets/${w.id}`, { enabled: false })).status).toBe(200);
+    const res = await call<Err>("POST", "/api/deposits/simulate", { walletId: w.id, asset: NATIVE, amount: "1000" });
+    expect(res.status).toBe(409);
+    expect(res.body.error).toBe("not_scanned");
+    expect(app.store.listDeposits({ walletId: w.id, limit: 10, offset: 0 }).total).toBe(0);
+  });
+
+  it("are listed per wallet; an admin key may simulate one, a control key may not", async () => {
+    const a = await watchWallet(COLD, "A");
+    const b = await watchWallet(STRANGER, "B");
+    expect((await call("POST", "/api/deposits/simulate", { walletId: a.id, asset: mUSD, amount: "1000000" }, await apiKey("control"))).status).toBe(403);
+    const made = await call<{ id: string; walletId: string; amount: string }>(
+      "POST",
+      "/api/deposits/simulate",
+      { walletId: a.id, asset: mUSD, amount: "1000000" },
+      await apiKey("admin"),
+    );
+    expect(made.status, JSON.stringify(made.body)).toBe(200);
+    expect(made.body).toMatchObject({ walletId: a.id, amount: "1000000" });
+
+    const list = async (walletId: string) => (await call<{ items: { id: string }[]; total: number }>("GET", `/api/deposits?walletId=${walletId}`)).body;
+    expect(await list(a.id)).toEqual({ items: [expect.objectContaining({ id: made.body.id })], total: 1 });
+    expect(await list(b.id)).toEqual({ items: [], total: 0 });
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+
+describe("POST /api/trade/quote", () => {
+  it("quotes for any API key and queues nothing; the slippage and DEX choice reach the driver", async () => {
+    const w = await watchWallet(STRANGER);
+    const quote = vi.spyOn(app.chains.mock, "quote");
+    const body = { walletId: w.id, assetIn: NATIVE, assetOut: mBTC, amountIn: (E18 / 10n).toString(), slippageBps: 250 };
+    const res = await call<QuoteView>("POST", "/api/trade/quote", body, await apiKey("read"));
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(res.body).toMatchObject({ dex: "mock", amountIn: body.amountIn, liquidityUsd: 2_000_000 });
+    expect(BigInt(res.body.minOut)).toBeLessThan(BigInt(res.body.expectedOut));
+    expect(res.body.warnings).toEqual(["Paper mode: nothing will be sent on-chain"]);
+    expect(quote).toHaveBeenLastCalledWith(expect.objectContaining({ slippageBps: 250, wallet: w.address, dexes: undefined }));
+
+    expect((await call("POST", "/api/trade/quote", { ...body, dex: "mock" })).status).toBe(200);
+    expect(quote).toHaveBeenLastCalledWith(expect.objectContaining({ dexes: ["mock"] }));
+    expect(executionCount()).toBe(0);
+  });
+
+  it("warns about a price impact over 5%, thin liquidity and an unknown impact", async () => {
+    const w = await watchWallet(STRANGER);
+    const big = await call<QuoteView>("POST", "/api/trade/quote", { walletId: w.id, assetIn: NATIVE, assetOut: mBTC, amountIn: (400n * E18).toString() });
+    expect(big.status).toBe(200);
+    expect(big.body.warnings).toContainEqual(expect.stringMatching(/^Price impact \d+\.\d\d% is above the 5\.00% limit$/));
+
+    const thin = await call<QuoteView>("POST", "/api/trade/quote", { walletId: w.id, assetIn: NATIVE, assetOut: mRUG, amountIn: "1000" });
+    expect(thin.body.warnings).toContain("Thin liquidity ($900): large buys may move the price");
+
+    const real = app.chains.mock.quote.bind(app.chains.mock);
+    vi.spyOn(app.chains.mock, "quote").mockImplementationOnce(async (req) => ({ ...(await real(req)), priceImpactBps: null }));
+    const unknown = await call<QuoteView>("POST", "/api/trade/quote", { walletId: w.id, assetIn: NATIVE, assetOut: mBTC, amountIn: "1000" });
+    expect(unknown.body.warnings).toContain("Price impact unknown");
+  });
+
+  it("refuses an unknown wallet, a bad token address, a zero amount, a disabled chain, and a pair with no route", async () => {
+    const w = await watchWallet(STRANGER);
+    const q = { walletId: w.id, assetIn: NATIVE, assetOut: mBTC, amountIn: "1000" };
+    const expectErr = async (body: Record<string, unknown>, status: number, error: string) => {
+      const res = await call<Err>("POST", "/api/trade/quote", body);
+      expect(res.status, JSON.stringify(res.body)).toBe(status);
+      expect(res.body.error).toBe(error);
+      return res.body;
+    };
+    await expectErr({ ...q, walletId: "nope" }, 404, "not_found");
+    await expectErr({ ...q, assetOut: "0x1234" }, 400, "bad_asset");
+    await expectErr({ ...q, amountIn: "0" }, 400, "bad_amount");
+    app.store.insertWallet({ id: "eth-wallet", chain: "ethereum", address: COLD, label: "Old", role: "deposit", secret: null });
+    await expectErr({ ...q, walletId: "eth-wallet" }, 400, "chain_disabled");
+    vi.spyOn(app.chains.mock, "quote").mockRejectedValueOnce(new Error("no pool for this pair"));
+    expect((await expectErr(q, 422, "no_quote")).message).toBe("No quote: no pool for this pair");
+  });
+});
+
+describe("POST /api/trade/execute", () => {
+  const trade = (walletId: string, extra: Record<string, unknown> = {}) => ({
+    walletId,
+    assetIn: NATIVE,
+    assetOut: mBTC,
+    amountIn: (E18 / 10n).toString(),
+    slippageBps: 150,
+    confirm: true,
+    ...extra,
+  });
+
+  it("queues a pending manual buy that stays on the wallet, in the current mode, and starts the executor", async () => {
+    const w = await watchWallet(STRANGER);
+    const res = await call<Execution>("POST", "/api/trade/execute", trade(w.id));
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(res.body).toMatchObject({
+      kind: "manual_buy",
+      status: "pending",
+      mode: "paper",
+      walletId: w.id,
+      strategyId: null,
+      assetIn: NATIVE,
+      assetOut: mBTC,
+      amountIn: (E18 / 10n).toString(),
+      toAddress: null,
+      deliveryPolicy: null,
+    });
+    expect(app.store.getExecution(res.body.id)?.params).toEqual({ slippageBps: 150, dex: "auto", maxPriceImpactBps: 1_000 });
+    expect(tick).toHaveBeenCalledTimes(1);
+  });
+
+  it("is refused while the emergency stop is on, and queues nothing", async () => {
+    const w = await watchWallet(STRANGER);
+    app.store.updateSettings({ killSwitch: true });
+    const res = await call<Err>("POST", "/api/trade/execute", trade(w.id));
+    expect(res.status).toBe(409);
+    expect(res.body.error).toBe("kill_switch");
+    expect(executionCount()).toBe(0);
+    expect(tick).not.toHaveBeenCalled();
+  });
+
+  it("pays another address only for the owner and only to an address-book entry", async () => {
+    const w = await keyedWallet();
+    const booked = "0xabcdefabcdefabcdefabcdefabcdefabcdefabcd";
+    await toBook(booked);
+
+    const admin = await apiKey("admin");
+    const byKey = await call<Err>("POST", "/api/trade/execute", trade(w.id, { to: booked }), admin);
+    expect(byKey.status).toBe(403);
+    expect(byKey.body.error).toBe("owner_required");
+    expect((await call<Err>("POST", "/api/trade/execute", trade(w.id, { to: STRANGER }))).body.error).toBe("not_in_address_book");
+    expect((await call<Err>("POST", "/api/trade/execute", trade(w.id, { to: "not-an-address-at-all-1234" }))).body.error).toBe("bad_address");
+    expect(executionCount()).toBe(0);
+
+    // The book holds the lower-case form; the recipient is matched and stored in that form whatever case it was typed in.
+    const paid = await call<Execution>(
+      "POST",
+      "/api/trade/execute",
+      trade(w.id, { to: booked.toUpperCase().replace("0X", "0x"), delivery: "direct_or_forward" }),
+    );
+    expect(paid.status, JSON.stringify(paid.body)).toBe(200);
+    expect(paid.body).toMatchObject({ toAddress: booked, deliveryPolicy: "direct_or_forward" });
+    // Without a recipient an admin key may still buy to the wallet itself.
+    expect((await call("POST", "/api/trade/execute", trade(w.id), admin)).status).toBe(200);
+    expect(executionCount()).toBe(2);
+  });
+
+  it("needs confirm: true, a known wallet and valid tokens; read and control keys can't trade", async () => {
+    const w = await watchWallet(STRANGER);
+    expect((await call("POST", "/api/trade/execute", trade(w.id, { confirm: false }))).status).toBe(400);
+    expect((await call<Err>("POST", "/api/trade/execute", trade("nope"))).status).toBe(404);
+    expect((await call<Err>("POST", "/api/trade/execute", trade(w.id, { assetOut: "0x12" }))).body.error).toBe("bad_asset");
+    for (const scope of ["read", "control"] as const) {
+      expect((await call("POST", "/api/trade/execute", trade(w.id), await apiKey(scope))).status, scope).toBe(403);
+    }
+    expect(executionCount()).toBe(0);
+  });
+});
+
+describe("POST /api/withdraw", () => {
+  const withdraw = (walletId: string, to: string, extra: Record<string, unknown> = {}) => ({
+    walletId,
+    asset: NATIVE,
+    amount: (E18 / 10n).toString(),
+    to,
+    confirm: true,
+    ...extra,
+  });
+
+  it("is owner-only: no API key, whatever its scope, queues one that the owner may", async () => {
+    const w = await keyedWallet();
+    const spare = await keyedWallet("Spare", 0n);
+    for (const scope of ["read", "control", "admin"] as const) {
+      const res = await call<Err>("POST", "/api/withdraw", withdraw(w.id, spare.address), await apiKey(scope));
+      expect(res.status, scope).toBe(403);
+      expect(res.body.error, scope).toBe("forbidden");
+    }
+    expect(executionCount()).toBe(0);
+    expect(tick).not.toHaveBeenCalled();
+    expect((await call("POST", "/api/withdraw", withdraw(w.id, spare.address))).status).toBe(200);
+  });
+
+  it("queues a pending withdrawal to an address-book entry and starts the executor", async () => {
+    const w = await keyedWallet();
+    await toBook(COLD);
+    const res = await call<Execution>("POST", "/api/withdraw", withdraw(w.id, COLD, { asset: mUSD, amount: "5000000" }));
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(res.body).toMatchObject({
+      kind: "withdraw",
+      status: "pending",
+      mode: "paper",
+      walletId: w.id,
+      assetIn: mUSD,
+      assetOut: null,
+      amountIn: "5000000",
+      toAddress: COLD,
+    });
+    expect(tick).toHaveBeenCalledTimes(1);
+    expect(app.store.listEvents({ type: "withdraw", limit: 1 })[0]).toMatchObject({ level: "warn", message: `Withdrawal queued from Deposits to ${COLD}` });
+  });
+
+  it("goes to another wallet of this server only when it is enabled and its key is held here", async () => {
+    const w = await keyedWallet();
+    const spare = await keyedWallet("Spare", 0n);
+    const watched = await watchWallet(STRANGER);
+    expect((await call("POST", "/api/withdraw", withdraw(w.id, spare.address))).status).toBe(200);
+
+    // A watch-only wallet can be added without the master password: it is not "own", or a stolen session could route funds out.
+    const toWatched = await call<Err>("POST", "/api/withdraw", withdraw(w.id, watched.address));
+    expect(toWatched.status).toBe(400);
+    expect(toWatched.body.error).toBe("not_in_address_book");
+
+    expect((await call("PATCH", `/api/wallets/${spare.id}`, { enabled: false })).status).toBe(200);
+    expect((await call<Err>("POST", "/api/withdraw", withdraw(w.id, spare.address))).body.error).toBe("not_in_address_book");
+    expect(executionCount()).toBe(1);
+  });
+
+  it("refuses the wallet itself in any letter case, a stranger's address, a bad address, a bad token and an unknown wallet", async () => {
+    const w = await keyedWallet();
+    await toBook(COLD);
+    const same = await call<Err>("POST", "/api/withdraw", withdraw(w.id, w.address.toUpperCase().replace("0X", "0x")));
+    expect(same.status).toBe(400);
+    expect(same.body.error).toBe("same_wallet");
+    expect((await call<Err>("POST", "/api/withdraw", withdraw(w.id, STRANGER))).body.error).toBe("not_in_address_book");
+    expect((await call<Err>("POST", "/api/withdraw", withdraw(w.id, "not-an-address-at-all-1234"))).body.error).toBe("bad_address");
+    expect((await call<Err>("POST", "/api/withdraw", withdraw(w.id, COLD, { asset: "0x12" }))).body.error).toBe("bad_asset");
+    expect((await call<Err>("POST", "/api/withdraw", withdraw("nope", COLD))).status).toBe(404);
+    expect((await call("POST", "/api/withdraw", withdraw(w.id, COLD, { confirm: false }))).status).toBe(400);
+    expect(executionCount()).toBe(0);
+    expect(tick).not.toHaveBeenCalled();
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+
+/** Signs in the first owner wallet with the setup code and returns its session cookie. */
+async function ownerSession(): Promise<Record<string, string>> {
+  const account = privateKeyToAccount(generatePrivateKey());
+  const code = app.auth.issueSetupCode()!;
+  const ch = await call<{ message: string }>("POST", "/api/auth/challenge", { kind: "evm", address: account.address });
+  const res = await server.inject({
+    method: "POST",
+    url: "/api/auth/verify",
+    payload: {
+      kind: "evm",
+      address: account.address,
+      message: ch.body.message,
+      signature: await account.signMessage({ message: ch.body.message }),
+      setupCode: code,
+    },
+  });
+  expect(res.statusCode).toBe(200);
+  return { cookie: `diversify_session=${res.cookies.find((c) => c.name === "diversify_session")!.value}` };
+}
