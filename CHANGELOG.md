@@ -38,6 +38,12 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
   shows it first: a basket holds it as the wrapped token (WBNB, WETH), and the row says so. Tokens already in the basket
   are marked and can't be added twice. Recent is kept in this browser. The token fields of send, withdraw and the
   trigger assets keep the compact picker. Part of #28.
+- **Most tokens per batch: auto.** `maxAssetsPerBuy` also takes `"auto"`: as many tokens as the fee limit allows. In the
+  panel a blank field means auto, and new strategies start there. Numbers keep working as before; the API default is
+  still 1.
+- **Smallest buy at your limit.** The strategy dialog shows, under *Highest fee share*, the smallest buy that limit allows
+  and one buy's network fee, for the chain, the wallet and what the strategy pays with. It comes from
+  `GET /api/chains/:chain/buy-fee?walletId=`; MCP `get_wallet_gas` shows the same fee.
 
 ### Changed
 
@@ -50,6 +56,13 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
   remaining weights are measured against the whole portfolio. Strategies that catch up (`rebalance: "drift"`) measured
   them against the basket's tokens only, so after a removal their next batches are split differently. A rotation still
   catches up within its active basket only.
+- **The fee limit is per buy, and planned in.** `maxFeePct` now holds every buy: its network fee (the swap, plus the
+  approval a buy paid with a token sends first) may be at most that share of it. A batch is split into no more buys than
+  clear that, so a small pot buys fewer tokens and the rest next time; before, it was split over every token and the
+  small buys were sent back to the pot one by one. A pot too small for one buy waits, and says how much it holds and the
+  smallest buy. Run now is held to the limit too. A buy whose fee rose above the limit after planning still goes back to
+  the pot, at the limit itself rather than twice it. `minTradeUsd` now also means no buy below it: a batch smaller than
+  it waits instead of buying one leg. Part of #26.
 - Database schema 9: on the first start a migration adds a column to the trades table (`executions.not_before`). The
   schema only moves forward: to go back to an older version, restore the copy of the data directory you took before
   upgrading.
@@ -82,6 +95,15 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 
 ### Fixed
 
+- A small deposit into a large basket no longer turns into buys too small for their fee. In issue #26, $4.40 over seven
+  tokens planned seven buys of $0.29 to $0.99; five went back to the pot, and the next batch split them again, down to a
+  $0.003 leg that could never pass and buys that paid up to 12% in fees. Now that deposit buys the two largest tokens
+  (about $2.36 and $2.04, by their weights), and the next deposits buy the tokens it left out first (with catch-up off;
+  the other speeds already buy what is missing). Part of #26.
+- Gas top-ups: a top-up is taken only from a batch that buys something, is sized back to the reserve plus the fees of the
+  buys planned (it was the reserve plus 20 swaps), and its own swap and approval count in the batch's fee estimate. It
+  never makes another buy smaller than the fee limit allows, and vault wallets, whose operator pays the gas, get none.
+  Part of #26.
 - Strategies with stocks set to US market hours: outside the session the crypto legs of a mixed basket now buy as
   usual, and the stock legs are planned at the same time, at the same split, to buy when the market opens (the trade
   list shows them waiting, with the time). Before, the whole basket waited in the pot. A basket of stocks only still

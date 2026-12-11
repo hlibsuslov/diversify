@@ -774,3 +774,13 @@ describe("estimateSwapFee", () => {
     await expect(driver.estimateSwapFee("turbo" as never)).rejects.toThrow(/Unknown fee level/);
   });
 });
+
+describe("estimateApprovalFee", () => {
+  it("50k gas at the same price as a swap of the level, from the same read of the fee market", async () => {
+    const { driver, rpc } = await driverWith("ethereum", gasHandlers);
+    expect(await driver.estimateApprovalFee("economy")).toBe(50_000n * 1_010_000_000n);
+    expect(await driver.estimateApprovalFee("fast")).toBe(50_000n * 2_250_000_000n);
+    await driver.estimateSwapFee("standard");
+    expect(rpc.calls.filter((c) => c.method === "eth_feeHistory")).toHaveLength(1);
+  });
+});

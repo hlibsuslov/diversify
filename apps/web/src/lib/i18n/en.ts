@@ -652,9 +652,11 @@ export const en = {
     catchUp:
       "How much of each batch goes to the tokens furthest below their target weight; the rest is split by the weights. Off: always by the weights. Fast: all of it to the tokens under target until they reach it. Nothing is ever sold.",
     gasReserve: "Native coin kept in the wallet to pay network fees. Strategies never spend it.",
-    gasTopUp: "When the native balance falls below the gas reserve, part of the next batch is swapped into the native coin to refill it.",
+    gasTopUp:
+      "When the native balance falls below the gas reserve, part of the next batch that buys is swapped into the native coin: back to the reserve plus the fees of the buys it plans. Its own fee counts toward the fee limit.",
     feeLevel: "How much you pay for quick confirmation. Economy is the cheapest and usually fine for small, regular buys.",
-    maxFeePct: "If the expected network fee is above this share of the batch, the pot keeps waiting instead of paying a high fee.",
+    maxFeePct:
+      "No buy pays more than this share of it in network fees. A batch makes only as many buys as clear the limit, and a pot smaller than one such buy keeps waiting.",
     minBatch: "The pot is not spent until it holds at least this much.",
     slippage: "The worst price move you accept between quote and execution. A buy that would end up worse is cancelled.",
     priceImpact: "How far your own order moves the pool's price. Large orders in small pools have a high impact.",
@@ -783,6 +785,7 @@ export const en = {
       catchUp: "Catch-up {speed}",
       upTo: "{mode} · up to {count} token | {mode} · up to {count} tokens",
       upToUnknown: "{mode} · up to ? tokens",
+      upToAuto: "{mode} · as many tokens as the fee limit allows",
       costs: "≤{fee}% fee · {level}",
       protection: "{slippage}% slippage · ≤{impact}% impact",
       auto: "Auto",
@@ -803,7 +806,7 @@ export const en = {
       impact: "Use between 0.01% and 100%.",
       maxFee: "Use between 0.1% and 50%.",
       premium: "Use between 0.1% and 50%, or leave blank for no limit.",
-      maxAssets: "Use a whole number from 1 to 20.",
+      maxAssets: "Use a whole number from 1 to 20, or leave it blank for auto.",
       name: "Give the strategy a name.",
       wallet: "Choose the wallet that receives the deposits.",
       triggers: "Pick at least one token to pay with.",
@@ -986,9 +989,11 @@ export const en = {
       },
       copyCustom: "{pct} of each batch goes to the tokens furthest below their target, the rest by the weights. Nothing is sold.",
       mostTokens: "Most tokens per batch",
+      mostTokensAuto: "Auto",
     },
     costs: {
       maxFee: "Highest fee share",
+      smallestBuy: "Smallest buy at your limit: {amount} (network fee ~{fee} a buy)",
       minBatch: "Smallest batch",
       slippage: "Slippage",
       maxImpact: "Highest price impact",
@@ -1203,8 +1208,8 @@ export const en = {
     },
     help: {
       trigger: "The tokens sent to this address that pay for buys. Stablecoins by default.",
-      mostTokens: "The most tokens one batch may buy, from 1 to 20.",
-      maxFee: "The pot waits for cheaper gas if a buy would cost more than this share of it.",
+      mostTokens: "The most tokens one batch may buy, from 1 to 20. Blank: as many as the fee limit allows.",
+      maxFee: "No buy is planned whose network fee is more than this share of it: a small pot waits until it reaches the smallest buy.",
       minBatch: "Nothing is bought until the pot reaches this amount.",
       slippage: "How far the price may move while the swap confirms.",
       maxImpact: "Skips a swap that would move the pool price by more than this.",

@@ -149,6 +149,10 @@ export class MockDriver implements ChainDriver {
   async estimateSwapFee(level: FeeLevel): Promise<bigint> {
     return FEE_PER_TX * { economy: 1n, standard: 2n, fast: 4n }[level] * this.feeMultiplier;
   }
+  /** A swap paid with a token sends an approval first (buildSwap), and every simulated transaction costs the same. */
+  async estimateApprovalFee(level: FeeLevel): Promise<bigint> {
+    return this.estimateSwapFee(level);
+  }
   /** Every simulated transaction costs exactly FEE_PER_TX, and simulate() wants it on top of a native amount. */
   async estimateTransferFee(_wallet: string, _asset: string, _to: string, _level: FeeLevel): Promise<TransferFee> {
     return { fee: FEE_PER_TX, maxFee: FEE_PER_TX };

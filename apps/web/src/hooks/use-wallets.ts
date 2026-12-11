@@ -2,6 +2,8 @@ import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/rea
 import {
   TERMINAL_STATUSES,
   type Balance,
+  type BuyFee,
+  type ChainKey,
   type Deposit,
   type Execution,
   type GasStatus,
@@ -120,6 +122,17 @@ export function useWalletGas(walletId: string | undefined, enabled = true) {
     queryKey: qk.gas(walletId ?? ""),
     queryFn: () => api.get<GasStatus>(`/wallets/${walletId}/gas`),
     enabled: Boolean(walletId) && enabled,
+    staleTime: 60_000,
+    retry: false,
+  });
+}
+
+/** One buy's network fee on a chain, as the fee limit counts it; a vault wallet's buys cost more. */
+export function useBuyFee(chain: ChainKey | undefined, walletId: string | undefined) {
+  return useQuery({
+    queryKey: qk.buyFee(chain ?? "", walletId ?? ""),
+    queryFn: () => api.get<BuyFee>(`/chains/${chain}/buy-fee${walletId ? `?walletId=${encodeURIComponent(walletId)}` : ""}`),
+    enabled: Boolean(chain),
     staleTime: 60_000,
     retry: false,
   });

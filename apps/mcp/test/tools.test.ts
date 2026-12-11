@@ -131,9 +131,19 @@ describe("read tool handlers", () => {
 
     expect(text).toContain("off «Weekly blue chips» [id s1] ethereum: 25% of deposits -> basket «Blue chips»");
     expect(text).toContain("buys on every deposit; catch-up 100% (fast) of each batch to tokens under target, max 1 asset(s) per buy");
-    expect(text).toContain("fees: economy, wait while fee > 2% of batch");
+    expect(text).toContain("fees: economy, no buy with a network fee over 2% of it");
     expect(text).toContain("Pot: 0.005 ETH ($15.00)");
     expect(text).toContain("Waiting: «fee $0.84 > 2% of $15.00»");
+  });
+
+  it("list_strategies says what maxAssetsPerBuy auto means", async () => {
+    const { api } = fakeApi({
+      "GET /api/strategies": { body: [strategyFixture({ maxAssetsPerBuy: "auto" })] },
+      "GET /api/baskets": { body: [basketFixture] },
+    });
+    const text = textOf(await tool("list_strategies").call({}, createToolContext(api)));
+    expect(text).toContain("as many assets per buy as the fee limit allows");
+    expect(text).not.toContain("max auto");
   });
 
   it("preview_batch formats legs and explains an empty pot", async () => {
@@ -306,6 +316,30 @@ describe("read tool handlers", () => {
     expect(text).toContain("Native balance 0.02 ETH, reserve 0.005 ETH");
     expect(text).toContain("economy 0.001 ETH ($3.00)");
     expect(text).toContain("Runway: about 20 swaps");
+    // Without the buy-fee route (an older server) the swap fee still answers.
+    expect(text).not.toContain("One buy");
+  });
+
+  it("get_wallet_gas gives one buy's fee as the fee limit counts it, for the wallet", async () => {
+    const gas = {
+      native: "20000000000000000",
+      reserve: "5000000000000000",
+      swapFee: { economy: "1000000000000000", standard: "2000000000000000", fast: null },
+      swapFeeUsd: { economy: 0.02, standard: 0.04, fast: null },
+      runway: 20,
+      low: false,
+    };
+    const { api, calls } = fakeApi({
+      "GET /api/wallets": { body: [walletFixture] },
+      "GET /api/wallets/w1/gas": { body: gas },
+      "GET /api/chains/ethereum/buy-fee": {
+        body: { token: { economy: 0.024, standard: 0.048, fast: null }, native: { economy: 0.02, standard: 0.04, fast: null } },
+      },
+    });
+    const text = textOf(await tool("get_wallet_gas").call({ walletId: "w1" }, createToolContext(api)));
+    expect(text).toContain("One buy as the fee limit counts it: economy $0.024 with a token, $0.020 with ETH; standard $0.048 with a token");
+    expect(text).toContain("fast n/a with a token");
+    expect(calls.find((c) => c.path === "/api/chains/ethereum/buy-fee")?.query).toEqual({ walletId: "w1" });
   });
 
   it("list_deposits and list_executions read the server's paged { items, total } shape", async () => {

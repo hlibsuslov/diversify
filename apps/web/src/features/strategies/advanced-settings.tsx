@@ -142,7 +142,7 @@ export function AdvancedSettings({ draft, errors, chain, stocks, onChange }: Pro
       icon: FuelIcon,
       summary: costsSummary(draft),
       fields: ["maxFeePct", "minBatchUsd"],
-      body: <CostFields draft={draft} errors={errors} onChange={onChange} />,
+      body: <CostFields draft={draft} errors={errors} chain={chain} onChange={onChange} />,
     },
     {
       key: "protection",

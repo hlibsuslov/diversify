@@ -435,6 +435,10 @@ export function catchUpOf(input: { catchUpBps?: number | undefined; rebalance?: 
 /** The legacy `rebalance` value returned next to a catch-up speed. */
 export const rebalanceOf = (catchUpBps: number): Rebalance => (catchUpBps > 0 ? "drift" : "weights");
 
+/** Most tokens one batch buys: 1 to 20, or "auto" for as many as the fee limit allows. */
+export const MaxAssetsPerBuy = z.union([z.number().int().min(1).max(20), z.literal("auto")]);
+export type MaxAssetsPerBuy = z.infer<typeof MaxAssetsPerBuy>;
+
 export const StrategyInput = z.object({
   name: z.string().min(1).max(80),
   enabled: z.boolean().default(false),
@@ -451,8 +455,12 @@ export const StrategyInput = z.object({
   /** Older form of catchUpBps; ignored when catchUpBps is given. */
   rebalance: Rebalance.optional(),
   catchUpBps: CatchUpBps.optional(),
-  /** At most this many different tokens per batch (fee control). */
-  maxAssetsPerBuy: z.number().int().min(1).max(20).default(1),
+  /**
+   * At most this many different tokens per batch (fee control), or "auto": as many as the fee limit allows. Either way no
+   * buy is planned below the smallest one maxFeePct allows (its network fee over maxFeePct), so a batch makes at most
+   * batch / that many legs.
+   */
+  maxAssetsPerBuy: MaxAssetsPerBuy.default(1),
   schedule: Schedule.default({ mode: "per_deposit" }),
   /** Don't spend the pot until it holds at least this much. */
   minBatchUsd: Usd.default(null),
@@ -647,6 +655,17 @@ export const GasStatus = z.object({
 });
 export type GasStatus = z.infer<typeof GasStatus>;
 
+const FeeByLevel = z.object({ economy: Usd, standard: Usd, fast: Usd });
+/**
+ * One buy's network fee in USD, as the fee limit counts it: paid with a token (the approval it sends first, on chains that
+ * need one, included) or with the chain's coin, about 2.1 times as much from a vault wallet. A strategy's smallest buy is
+ * this over maxFeePct. Null where the fee or the coin's price is unknown.
+ */
+export const BuyFee = z.object({ token: FeeByLevel, native: FeeByLevel });
+export type BuyFee = z.infer<typeof BuyFee>;
+/** Whose buys: a vault wallet pays more for the same swap. Without one, a buy from a wallet of its own. */
+export const BuyFeeQuery = z.object({ walletId: Id.optional() });
+
 // ---------- Deposits ----------
 
 export const DepositStatus = z.enum(["pending", "confirmed", "ignored"]);
@@ -839,9 +858,11 @@ export const Settings = z.object({
   /** Upper bound for all trades per UTC day, USD. Null = none. */
   globalDailyCapUsd: Usd,
   /**
-   * Keep wallets fuelled: when a token batch runs and the native balance is below the gas reserve,
-   * swap enough of the batch to refill to reserve × refillMultiple. Needs some native coin to start —
-   * no transaction can pay its own first fee.
+   * Keep wallets fuelled: when a token batch that buys something runs and the native balance is below the gas reserve,
+   * swap enough of the batch to refill back to the reserve plus the fees of the swaps it plans (the refill's own
+   * included), never past reserve × refillMultiple nor 15% of the token, and never so much that a buy drops below the fee
+   * limit. Vault wallets get none: their operator pays the gas. Needs some native coin to start — no transaction can pay
+   * its own first fee.
    */
   gasTopUp: z.object({ enabled: z.boolean(), refillMultiple: z.number().min(1).max(10) }),
   /** The owner's own explorers, contract checkers, AI assistant and RPC nodes. Changed only through PATCH /api/settings/sources (owner session). */

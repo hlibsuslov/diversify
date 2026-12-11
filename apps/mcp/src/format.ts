@@ -17,6 +17,7 @@ import {
   type Deposit,
   type EventEntry,
   type Execution,
+  type BuyFee,
   type GasStatus,
   type Overview,
   type QuoteView,
@@ -217,8 +218,8 @@ export function catchUpText(catchUpBps: number): string {
 export function strategyLine(s: Strategy, baskets: readonly Basket[]): string {
   const parts = [
     `${s.enabled ? "ON " : "off"} ${untrusted(s.name, 60)} [id ${s.id}] ${s.chain}: ${bpsToPct(s.percentBps)} of deposits -> ${allocationText(s, baskets)}`,
-    `${scheduleText(s)}; ${catchUpText(s.catchUpBps)} of each batch to tokens under target, max ${s.maxAssetsPerBuy} asset(s) per buy`,
-    `fees: ${s.feeLevel}, wait while fee > ${s.maxFeePct}% of batch${s.minBatchUsd !== null ? `, min batch ${usd(s.minBatchUsd)}` : ""}`,
+    `${scheduleText(s)}; ${catchUpText(s.catchUpBps)} of each batch to tokens under target, ${s.maxAssetsPerBuy === "auto" ? "as many assets per buy as the fee limit allows" : `max ${s.maxAssetsPerBuy} asset(s) per buy`}`,
+    `fees: ${s.feeLevel}, no buy with a network fee over ${s.maxFeePct}% of it${s.minBatchUsd !== null ? `, min batch ${usd(s.minBatchUsd)}` : ""}`,
     `slippage ${bpsToPct(s.slippageBps)}, max impact ${bpsToPct(s.maxPriceImpactBps)}, dex ${s.dex}`,
     `stocks: ${s.stockRules.tradingHours === "market_hours" ? "market hours only" : "any time"}, max premium ${s.stockRules.maxPremiumPct === null ? "none" : `${s.stockRules.maxPremiumPct}%`}`,
     payingText(s),
@@ -441,13 +442,20 @@ export function addressBookText(entries: AddressBookEntry[]): string {
   );
 }
 
-export function gasText(g: GasStatus, chain: ChainKey): string {
+export function gasText(g: GasStatus, chain: ChainKey, buy: BuyFee | null = null): string {
   const native = nativeInfo(chain);
   const fee = (level: "economy" | "standard" | "fast") =>
     `${level} ${g.swapFee[level] === null ? "n/a" : units(g.swapFee[level], native)} (${usd(g.swapFeeUsd[level])})`;
+  // Fees of a few cents need more than cents to be read right: $0.024, not $0.02.
+  const small = (v: number | null) => (v === null ? "n/a" : v < 0.1 ? `$${v.toPrecision(2)}` : usd(v));
+  const perBuy = (level: "economy" | "standard" | "fast") =>
+    `${level} ${small(buy!.token[level])} with a token, ${small(buy!.native[level])} with ${native.symbol}`;
   return [
     `Native balance ${units(g.native, native)}, reserve ${units(g.reserve, native)}${g.low ? " - LOW: below the reserve, top the wallet up with the native coin" : ""}`,
     `Swap fee: ${fee("economy")}; ${fee("standard")}; ${fee("fast")}`,
+    ...(buy
+      ? [`One buy as the fee limit counts it: ${perBuy("economy")}; ${perBuy("standard")}; ${perBuy("fast")}. Smallest buy = this / (maxFeePct/100)`]
+      : []),
     `Runway: ${g.runway === null ? "unknown" : `about ${g.runway} swaps at economy level`}`,
   ].join("\n");
 }

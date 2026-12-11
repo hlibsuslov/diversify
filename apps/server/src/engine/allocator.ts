@@ -73,8 +73,20 @@ export interface SplitInput {
    */
   holdingsUsd: Map<string, number> | null;
   batchUsd: number | null;
-  maxAssets: number;
+  /** Most tokens in one batch (`maxAssetsPerBuy`); "auto": as many as the smallest leg allows. */
+  maxAssets: number | "auto";
+  /**
+   * The smallest leg, USD: the larger of the strategy's minimum trade and its fee floor. No leg is planned below it, at most
+   * floor(batchUsd / minLegUsd) legs are, and a batch smaller than it plans none. Null or 0: no minimum.
+   */
   minLegUsd: number | null;
+  /** At most this many legs, whatever the rest allows (a batch that also refills gas pays for that swap too). */
+  maxLegs?: number;
+  /**
+   * Catch-up off only: USD each token is owed by earlier batches that left it out (see owedAfter). It comes on top of the
+   * token's share of this batch, so the tokens left out go first.
+   */
+  owedUsd?: Map<string, number> | null;
 }
 
 /** Sum of what counts as held: the basket's tokens in basket order, then anything held outside the basket. */
@@ -86,6 +98,19 @@ function heldTotal(items: SplitInput["items"], holdings: Map<string, number>): n
   return total;
 }
 
+const catchUpOf = (input: SplitInput) => Math.min(10_000, Math.max(0, input.catchUpBps)) / 10_000;
+const assetCap = (maxAssets: SplitInput["maxAssets"]) => Math.max(1, maxAssets === "auto" ? Number.POSITIVE_INFINITY : maxAssets);
+
+/** Catch-up off: the tokens a batch may buy (the `maxAssets` highest weights) and their shares of `batchUsd` by weight. */
+function weightShares(input: SplitInput, batchUsd: number): Map<string, number> {
+  const top = input.items
+    .filter((i) => i.weightBps > 0)
+    .sort((a, b) => b.weightBps - a.weightBps)
+    .slice(0, assetCap(input.maxAssets));
+  const sum = top.reduce((s, i) => s + i.weightBps, 0);
+  return new Map(top.map((i) => [i.token, (i.weightBps / sum) * batchUsd]));
+}
+
 /**
  * Splits a batch of `batchUsd` across basket items: (1 − k) by target weight and k to the tokens under target, where
  * k = catchUpBps / 10000. Buy-only: the target value of a token after the buy is w·(H+B) and its deficit is
@@ -93,18 +118,23 @@ function heldTotal(items: SplitInput["items"], holdings: Map<string, number>): n
  * and are never bought). The catch-up part goes to the deficits proportionally; their sum is at least B, so it is always
  * absorbed. k = 0 is a split by weights, k = 1 sends everything to the deficits (what `rebalance: "drift"` was).
  * Without holdings data or a batch value the split is by weights.
- * Then keeps the `maxAssets` largest legs and drops legs under `minLegUsd`, renormalising.
+ * Then keeps the `maxAssets` largest legs. With k = 0 and `owedUsd`, a token's score is its share by weight plus what it is
+ * owed. At most `maxLegs` legs; with a minimum leg at most floor(batchUsd / minLegUsd), the smallest dropped until every
+ * leg clears the minimum, renormalising; a batch below the minimum gets no leg at all.
  */
 export function splitBatch(input: SplitInput): Leg[] {
   const { items } = input;
   const holdings = input.holdingsUsd;
   const totalHeld = holdings ? heldTotal(items, holdings) : 0;
   const current = (token: string) => (holdings && totalHeld > 0 ? Math.round(((holdings.get(token) ?? 0) / totalHeld) * 10_000) : null);
+  const batch = input.batchUsd;
+  const min = batch !== null && input.minLegUsd !== null && input.minLegUsd > 0 ? input.minLegUsd : null;
+  if (min !== null && batch! < min) return [];
 
-  const k = Math.min(10_000, Math.max(0, input.catchUpBps)) / 10_000;
+  const k = catchUpOf(input);
   let raw = items.map((i) => ({ token: i.token, score: i.weightBps }));
-  if (k > 0 && holdings && input.batchUsd !== null && input.batchUsd > 0) {
-    const after = totalHeld + input.batchUsd;
+  if (k > 0 && holdings && batch !== null && batch > 0) {
+    const after = totalHeld + batch;
     const deficits = items.map((i) => Math.max(0, (i.weightBps / 10_000) * after - (holdings.get(i.token) ?? 0)));
     const owed = deficits.reduce((s, d) => s + d, 0);
     // Scaled by the total deficit: score / sum = (1 − k)·w + k·deficit/owed, and k = 1 scores exactly the deficits.
@@ -114,13 +144,23 @@ export function splitBatch(input: SplitInput): Leg[] {
   raw = raw
     .filter((r) => r.score > 0)
     .sort((a, b) => b.score - a.score)
-    .slice(0, Math.max(1, input.maxAssets));
-  if (input.minLegUsd !== null && input.batchUsd !== null) {
-    // Drop the smallest legs until every remaining leg clears the minimum (always keep one).
+    .slice(0, assetCap(input.maxAssets));
+  if (k === 0 && input.owedUsd?.size && batch !== null && batch > 0) {
+    // Owed money is USD, so the shares by weight are too. The sort is stable: equal scores keep the basket's order.
+    const fair = weightShares(input, batch);
+    raw = raw
+      .map((r) => ({ token: r.token, score: (fair.get(r.token) ?? 0) + (input.owedUsd!.get(r.token) ?? 0) }))
+      .filter((r) => r.score > 0)
+      .sort((a, b) => b.score - a.score);
+  }
+  if (input.maxLegs !== undefined) raw = raw.slice(0, Math.max(1, input.maxLegs));
+  if (min !== null) {
+    // Drop the smallest legs until every remaining leg clears the minimum, as its share is stored: whole bps, rounded down.
+    // The legs then add up to the batch, so there are at most floor(batchUsd / minLegUsd) of them.
     while (raw.length > 1) {
       const sum = raw.reduce((s, r) => s + r.score, 0);
       const smallest = raw[raw.length - 1]!;
-      if ((smallest.score / sum) * input.batchUsd >= input.minLegUsd) break;
+      if ((Math.floor((smallest.score / sum) * 10_000) / 10_000) * batch! >= min) break;
       raw.pop();
     }
   }
@@ -171,9 +211,30 @@ export function batchesToTarget(input: SplitInput, limit = 1_000): number | null
   const held = new Map(input.holdingsUsd ?? []);
   for (let n = 0; n <= limit; n++) {
     if (onTarget(input.items, held)) return n;
-    for (const leg of splitBatch({ ...input, holdingsUsd: held })) held.set(leg.token, (held.get(leg.token) ?? 0) + (leg.shareBps / 10_000) * batch);
+    const legs = splitBatch({ ...input, holdingsUsd: held });
+    if (!legs.length) return null; // a batch below the smallest leg buys nothing, now or later
+    for (const leg of legs) held.set(leg.token, (held.get(leg.token) ?? 0) + (leg.shareBps / 10_000) * batch);
   }
   return null;
+}
+
+/**
+ * Catch-up off: what each token is owed after a batch of `batchUsd` split into `legs`, starting from `owed`. A token the
+ * batch could buy (one of the `maxAssets` highest weights) is owed its share by weight and what it was owed before, less
+ * what the batch gives it, never below 0; nothing else is owed anything. A batch that buys every token at its weight
+ * leaves nothing owed.
+ */
+export function owedAfter(input: SplitInput, legs: Leg[], owed: Map<string, number>): Map<string, number> {
+  const out = new Map<string, number>();
+  const batch = input.batchUsd;
+  if (catchUpOf(input) > 0 || batch === null || !(batch > 0)) return out;
+  const bought = new Map(legs.map((l) => [l.token, (l.shareBps / 10_000) * batch]));
+  for (const [token, fair] of weightShares(input, batch)) {
+    const left = (owed.get(token) ?? 0) + fair - (bought.get(token) ?? 0);
+    // Shares are whole bps: up to 2 bps of the batch (and under a cent) is rounding, not money a token waits for.
+    if (left > Math.max(0.01, batch * 2e-4)) out.set(token, left);
+  }
+  return out;
 }
 
 export interface SplitRow {

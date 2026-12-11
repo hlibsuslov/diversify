@@ -19,10 +19,11 @@ export function scheduleSummary(d: StrategyDraft): string {
 }
 
 export function batchSummary(d: StrategyDraft): string {
-  const n = Number(d.maxAssetsPerBuy);
   const preset = catchUpPreset(d.catchUpBps);
   const speed = preset ? lowerFirst(tNow(`strategies.batch.preset.${preset}`)) : formatPct(d.catchUpBps / 100, { digits: 0 });
   const mode = tNow("strategies.brief.catchUp", { speed });
+  if (!d.maxAssetsPerBuy.trim()) return tNow("strategies.brief.upToAuto", { mode });
+  const n = Number(d.maxAssetsPerBuy);
   return Number.isFinite(n) ? tNow.plural("strategies.brief.upTo", n, { mode }) : tNow("strategies.brief.upToUnknown", { mode });
 }
 

@@ -23,6 +23,7 @@ import {
   BasketChange,
   BasketInput,
   BatchPreview,
+  BuyFee,
   Deposit,
   EventEntry,
   Execution,
@@ -283,6 +284,15 @@ export const ROUTES: Record<string, RouteContract> = {
     declared: "z.array(Balance)",
     schema: z.array(Balance),
     samples: (s) => s.wallets.map((w) => ({ path: `/wallets/${w.id}/balances` })),
+  },
+  "GET /chains/:chain/buy-fee": {
+    declared: "BuyFee",
+    schema: BuyFee,
+    samples: (s) => [
+      { path: "/chains/ethereum/buy-fee" },
+      { path: "/chains/solana/buy-fee" },
+      ...s.wallets.map((w) => ({ path: `/chains/${w.chain}/buy-fee?walletId=${w.id}` })),
+    ],
   },
   "GET /wallets/:id/gas": {
     declared: "GasStatus",

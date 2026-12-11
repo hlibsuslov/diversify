@@ -33,6 +33,12 @@ A batch buys at most *Most tokens per batch* tokens (`maxAssetsPerBuy`), the one
 than the basket holds, Off buys the same highest-weighted tokens every time; choose Gently or Fast so the others get
 their turn.
 
+No buy is smaller than the fee limit allows: one buy's network fee over *Highest fee share* (`maxFeePct`). A $4.40 batch
+with a $0.024 fee and a 2% limit makes at most three buys of $1.20 or more, so the smallest shares are left out. Blank
+(`"auto"`) *Most tokens per batch* means as many tokens as that allows. With Off, a token left out is owed its share by
+weight and goes first in the next batches, so over time every token gets its weight; Gently and Fast need no such
+memory, as what you hold already shows what is missing.
+
 ## Examples
 
 You hold $500 of A and $500 of B (50/50), and change the basket to A 37.5%, B 37.5%, D 25%. Batches are $10.

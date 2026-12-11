@@ -1,5 +1,6 @@
 import { Input } from "@/components/ui/input";
 import { InputGroup, InputGroupAddon, InputGroupInput, InputGroupText } from "@/components/ui/input-group";
+import type { ReactNode } from "react";
 import { InfoHint } from "@/components/common/hint";
 import type { GlossaryTerm } from "@/lib/glossary";
 import { useT } from "@/lib/i18n";
@@ -13,7 +14,7 @@ interface FieldProps {
   /** A glossary term shows as an info icon next to the label. */
   term?: GlossaryTerm;
   /** One line on what the setting does. */
-  help?: string;
+  help?: ReactNode;
   placeholder?: string;
   onChange: (v: string) => void;
 }
@@ -68,7 +69,7 @@ export function PercentField({ id, label, term, help, value, error, placeholder,
   );
 }
 
-export function IntField({ id, label, term, help, value, error, onChange }: FieldProps) {
+export function IntField({ id, label, term, help, value, error, placeholder, onChange }: FieldProps) {
   return (
     <SettingRow id={id} label={label} labelExtra={extra(term)} help={help} error={error}>
       <Input
@@ -76,6 +77,7 @@ export function IntField({ id, label, term, help, value, error, onChange }: Fiel
         inputMode="numeric"
         value={value}
         onChange={(e) => onChange(e.target.value)}
+        placeholder={placeholder}
         aria-invalid={Boolean(error)}
         aria-describedby={describedBy(id, Boolean(error), Boolean(help))}
         autoComplete="off"

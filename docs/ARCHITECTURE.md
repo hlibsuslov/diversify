@@ -196,7 +196,7 @@ sequenceDiagram
     D-->>M: deposits, new cursor
     M->>DB: one transaction: deposit, a pot credit per matching strategy, cursor
     S->>DB: open credits (every 5 s)
-    Note over S: due? minimum batch? fee share of the pot? active basket, split into legs
+    Note over S: due? minimum batch? active basket, legs no smaller than the fee limit allows
     S->>DB: one transaction: consume the credits, batch, one pending buy per leg
     E->>DB: next due execution of each idle wallet (every 1.5 s)
     E->>D: balance, quote
@@ -244,10 +244,17 @@ sequenceDiagram
 ## Safety checks before a buy
 
 When the scheduler plans a batch: the strategy's schedule, the minimum deposit (smaller deposits are set aside as
-dust), the minimum batch, the network fee as a share of the pot (too large: keep accumulating), an active basket,
-US market hours for tokenized stocks if the strategy asks for them, and the minimum trade per leg. Outside the US
-session such a strategy's stock legs are planned with the rest of the batch but may not start before the next open; a
-batch of stock legs only keeps accumulating. Run now skips this check.
+dust), the minimum batch, an active basket, US market hours for tokenized stocks if the strategy asks for them, and the
+fee limit. One buy's network fee (`engine/fees.ts`: the swap, plus an approval when it pays with a token, about 2.1 times
+as much from a vault) over `maxFeePct` is the smallest leg; with the minimum trade, no leg is planned below it, and a
+batch makes at most batch / smallest leg legs (all the basket allows with `maxAssetsPerBuy` "auto"). A pot smaller than
+one leg keeps accumulating, with the amounts in the waiting reason, and so does a pot whose fee can't be estimated; an
+asset of the pot too small to pay for the legs stays in it. With catch-up off, the tokens a batch leaves out are owed
+their share (`owed:<strategy>`) and go first next time; a buy sent back to the pot is owed again. A gas top-up comes
+out of a batch that buys anything at all, sized back to the reserve plus the fees of the swaps planned; its own fee
+counts against the limit, and it never shrinks a leg below the smallest. Outside the US session a strategy's stock legs
+are planned with the rest of the batch but may not start before the next open; a batch of stock legs only keeps
+accumulating. Run now skips the market hours, not the fee limit.
 
 When the executor runs a buy, in this order (before any of it, and again right before signing, a stock buy of a
 strategy held to US market hours goes back to waiting for the next open while the market is closed, without using an
@@ -262,7 +269,8 @@ attempt; manual buys and Run now go ahead):
 5. price impact limit (back to the pot);
 6. tokenized stocks: trading halt, missing reference price, premium over the reference price (back to the pot);
 7. liquidity minimum (skipped);
-8. trade fee above twice the strategy's max fee share (back to the pot);
+8. fee limit: the fee now above `maxFeePct` of the buy, after a rise since it was planned (back to the pot, and owed to
+   its token when catch-up is off);
 9. delivery: whether the swap can pay the destination directly, and otherwise the strategy's policy (buy then send,
    or back to the pot); the recipient must be in the address book;
 10. paper: simulate (real deposits only), record, sign nothing;

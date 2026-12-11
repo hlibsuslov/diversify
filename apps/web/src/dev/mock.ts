@@ -632,7 +632,7 @@ function previewOf(s: Strategy): BatchPreview {
     s.catchUpBps > 0
       ? [...scored].sort((a, b) => a.current - a.it.weightBps - (b.current - b.it.weightBps))
       : [...scored].sort((a, b) => b.it.weightBps - a.it.weightBps)
-  ).slice(0, s.maxAssetsPerBuy);
+  ).slice(0, s.maxAssetsPerBuy === "auto" ? undefined : s.maxAssetsPerBuy);
   const weightSum = chosen.reduce((n, c) => n + c.it.weightBps, 0);
   const legs = chosen.map((c) => {
     const usd = s.catchUpBps > 0 ? total / chosen.length : (total * c.it.weightBps) / weightSum;
@@ -691,7 +691,7 @@ function mockHoldings(s: Strategy, bought: Items): Map<string, number> {
 }
 
 /** The allocator's split in short: (1 − k) by weight and k to the tokens under target, the largest legs kept. */
-function mockSplit(items: Items, held: Map<string, number>, catchUpBps: number, batch: number, maxAssets: number): Map<string, number> {
+function mockSplit(items: Items, held: Map<string, number>, catchUpBps: number, batch: number, maxAssets: number | "auto"): Map<string, number> {
   const total = [...held.values()].reduce((a, v) => a + v, 0);
   const deficits = items.map((i) => Math.max(0, (i.weightBps / 10_000) * (total + batch) - (held.get(i.token) ?? 0)));
   const owed = deficits.reduce((a, d) => a + d, 0);
@@ -700,7 +700,7 @@ function mockSplit(items: Items, held: Map<string, number>, catchUpBps: number, 
     .map((i, n) => ({ token: i.token, score: k > 0 && owed > 0 ? (1 - k) * (i.weightBps / 10_000) * owed + k * deficits[n]! : i.weightBps }))
     .filter((l) => l.score > 0)
     .sort((a, b) => b.score - a.score)
-    .slice(0, Math.max(1, maxAssets));
+    .slice(0, maxAssets === "auto" ? undefined : Math.max(1, maxAssets));
   const sum = legs.reduce((a, l) => a + l.score, 0);
   const shares = new Map(legs.map((l) => [l.token, Math.floor((l.score / sum) * 10_000)]));
   const first = legs[0];
@@ -1046,6 +1046,27 @@ route("GET", "/wallets/:id/gas", ({ params }) => {
   const w = find(db.wallets, params.id, "Wallet");
   if (!w.hasKey) throw new MockHttpError(400, "watch_only", "Watch-only wallets have no gas status.");
   return seed.buildGas(w.id);
+});
+// Dev data: one swap's fee per chain at each level; an EVM token buy approves first (about a third of a swap); 2.1x from a vault.
+const SWAP_FEE_USD: Partial<Record<ChainKey, [number, number, number]>> = {
+  ethereum: [0.31, 0.52, 0.9],
+  bsc: [0.03, 0.05, 0.08],
+  solana: [0.002, 0.004, 0.01],
+};
+route("GET", "/chains/:chain/buy-fee", ({ params, query }) => {
+  const chain = params.chain as ChainKey;
+  if (!(chain in CHAINS)) throw new MockHttpError(400, "bad_request", "Unknown chain");
+  const walletId = query.get("walletId");
+  const w = walletId ? find(db.wallets, walletId, "Wallet") : null;
+  const vault = w?.keySource === "contract" ? 2.1 : 1;
+  const approval = CHAINS[chain].kind === "solana" ? 0 : 1 / 3;
+  const [economy, standard, fast] = SWAP_FEE_USD[chain] ?? [0.02, 0.03, 0.05];
+  const levels = (k: number) => ({
+    economy: +(economy * k * vault).toFixed(6),
+    standard: +(standard * k * vault).toFixed(6),
+    fast: +(fast * k * vault).toFixed(6),
+  });
+  return { token: levels(1 + approval), native: levels(1) };
 });
 route("POST", "/wallets/:id/reveal", ({ params, body }) => {
   const w = find(db.wallets, params.id, "Wallet");

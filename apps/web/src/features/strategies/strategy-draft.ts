@@ -109,7 +109,8 @@ export const emptyDraft = (walletId = ""): StrategyDraft => ({
   rotationAnchor: todayUtc(),
   // A new strategy starts fresh: its buys follow the weights until the owner picks a catch-up speed.
   catchUpBps: CATCH_UP_PRESETS.off,
-  maxAssetsPerBuy: "20",
+  // Blank is "auto": as many tokens as the fee limit allows, never a buy below the smallest one it allows.
+  maxAssetsPerBuy: "",
   scheduleMode: "interval",
   every: "day",
   atUtc: "12:00",
@@ -158,7 +159,7 @@ export function draftFromStrategy(s: Strategy): StrategyDraft {
     rotationBasketIds: alloc.mode === "rotation" ? alloc.basketIds : [],
     rotationAnchor: alloc.mode === "rotation" ? alloc.anchor.slice(0, 10) : d.rotationAnchor,
     catchUpBps: s.catchUpBps,
-    maxAssetsPerBuy: String(s.maxAssetsPerBuy),
+    maxAssetsPerBuy: s.maxAssetsPerBuy === "auto" ? "" : String(s.maxAssetsPerBuy),
     scheduleMode: sched.mode,
     every: sched.mode === "interval" ? sched.every : d.every,
     atUtc: sched.mode === "interval" ? sched.atUtc : d.atUtc,
@@ -242,8 +243,8 @@ export function buildInput(d: StrategyDraft): { input: StrategyInput | null; err
   if (!Number.isFinite(maxFee) || maxFee < 0.1 || maxFee > 50) errors.maxFeePct = tNow("strategies.errors.maxFee");
   const premium = parseNum(d.stockPremium);
   if (premium !== null && (!Number.isFinite(premium) || premium < 0.1 || premium > 50)) errors.stockPremium = tNow("strategies.errors.premium");
-  const maxAssets = Number(d.maxAssetsPerBuy);
-  if (!Number.isInteger(maxAssets) || maxAssets < 1 || maxAssets > 20) errors.maxAssetsPerBuy = tNow("strategies.errors.maxAssets");
+  const maxAssets = d.maxAssetsPerBuy.trim() === "" ? "auto" : Number(d.maxAssetsPerBuy);
+  if (maxAssets !== "auto" && (!Number.isInteger(maxAssets) || maxAssets < 1 || maxAssets > 20)) errors.maxAssetsPerBuy = tNow("strategies.errors.maxAssets");
 
   if (!d.name.trim()) errors.name = tNow("strategies.errors.name");
   if (!ownAddress && !d.walletId) errors.walletId = tNow("strategies.errors.wallet");
