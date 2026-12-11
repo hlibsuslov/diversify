@@ -110,7 +110,7 @@ export interface FeeOptions {
 }
 
 /**
- * Non-custodial mode (contracts/src/AccrueVault.sol): funds sit in the user's own vault contract,
+ * Non-custodial mode (contracts/src/DiversifyVault.sol): funds sit in the user's own vault contract,
  * the server signs only as the vault's OPERATOR, and policy changes are transactions the OWNER signs
  * in their browser wallet. Drivers that support it expose `vault`.
  */

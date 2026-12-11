@@ -88,7 +88,7 @@ export interface Config {
   coingeckoApiKey: string | undefined;
   logLevel: string;
   rpc: Record<ChainKey, string[]>;
-  /** Deployed AccrueVaultFactory per EVM chain (non-custodial mode). Unset = mode unavailable there. */
+  /** Deployed DiversifyVaultFactory per EVM chain (non-custodial mode). Unset = mode unavailable there. */
   vaultFactory: Partial<Record<ChainKey, string>>;
   /** Former ACCRUE_* names in use, one line each: printed once at start-up. */
   deprecatedEnv: string[];

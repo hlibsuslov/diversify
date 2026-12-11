@@ -14,7 +14,7 @@ import type { V3Dex } from "../../src/chains/evm/dexes.ts";
 import { EvmDriver } from "../../src/chains/evm/index.ts";
 
 /**
- * End-to-end against a local anvil with the real compiled AccrueVaultFactory and the contracts' own mock router, pool
+ * End-to-end against a local anvil with the real compiled DiversifyVaultFactory and the contracts' own mock router, pool
  * factory, pool and WETH installed at the Sepolia addresses the driver is configured with. Needs
  * `$HOME/.foundry/bin/anvil` and `contracts/out` (run `forge build` in contracts/); skipped otherwise.
  * Nothing here touches a real network.
@@ -24,7 +24,7 @@ const ANVIL = join(homedir(), ".foundry", "bin", process.platform === "win32" ? 
 const OUT = fileURLToPath(new URL("../../../../contracts/out/", import.meta.url));
 const artifactPath = (file: string, name: string) => join(OUT, file, `${name}.json`);
 const needed = [
-  artifactPath("AccrueVaultFactory.sol", "AccrueVaultFactory"),
+  artifactPath("DiversifyVaultFactory.sol", "DiversifyVaultFactory"),
   artifactPath("Mocks.sol", "MockERC20"),
   artifactPath("Mocks.sol", "MockWETH"),
   artifactPath("Mocks.sol", "MockV3Router"),
@@ -154,7 +154,7 @@ describe.skipIf(!available)("vault mode end to end on local anvil", () => {
     const mockPoolFactory = load("Mocks.sol", "MockV3Factory");
     const mockPool = load("Mocks.sol", "MockV3Pool");
 
-    vaultFactory = await deploy(load("AccrueVaultFactory.sol", "AccrueVaultFactory"));
+    vaultFactory = await deploy(load("DiversifyVaultFactory.sol", "DiversifyVaultFactory"));
     tokb = await deploy(erc20, ["Cake", "CAKE", 18]);
     pool = await deploy(mockPool);
     await write(pool, mockPool, "setTick", [0, 1800]);

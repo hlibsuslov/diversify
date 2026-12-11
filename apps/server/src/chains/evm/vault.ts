@@ -33,7 +33,7 @@ export interface EvmVaultOptions {
   chainName: string;
   client: EvmClient;
   cfg: EvmChainConfig;
-  /** AccrueVaultFactory on this chain, null when vault mode is not configured here. */
+  /** DiversifyVaultFactory on this chain, null when vault mode is not configured here. */
   factory: Address | null;
   /** Shown in the "not configured" error, e.g. DIVERSIFY_VAULT_FACTORY_BSC_TESTNET. */
   factoryEnvName: string;
@@ -72,7 +72,7 @@ function shortAddress(address: string): string {
 }
 
 /**
- * Constructor arguments of `AccrueVaultFactory.create`. Fixed here, not by the caller: the wrapped native token of
+ * Constructor arguments of `DiversifyVaultFactory.create`. Fixed here, not by the caller: the wrapped native token of
  * the chain, no service fee (feeBps 0, no recipient), no unchecked (V2) routes, and as routers the chain's V3
  * routers with the struct shape each one needs (Uniswap SwapRouter02 = V3Router02; Pancake's classic SwapRouter,
  * the one in dexes.ts, = V3Classic).
@@ -105,7 +105,7 @@ export function buildInitParams(cfg: EvmChainConfig, init: VaultInit) {
 }
 
 /**
- * Non-custodial vault mode for one EVM chain (contracts/src/AccrueVault.sol). Owner actions are returned as unsigned
+ * Non-custodial vault mode for one EVM chain (contracts/src/DiversifyVault.sol). Owner actions are returned as unsigned
  * transactions for the user's wallet; operator actions are PreparedTx with `from` = operator and `to` = the vault.
  */
 export class EvmVault implements VaultSupport {

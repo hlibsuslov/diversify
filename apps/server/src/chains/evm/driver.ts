@@ -60,7 +60,7 @@ export interface EvmDriverOptions {
   maxLogBlocks?: number;
   /** Max blocks read with full transactions per scanDeposits call (default 300). */
   maxNativeBlocks?: number;
-  /** AccrueVaultFactory on this chain (env DIVERSIFY_VAULT_FACTORY_<CHAIN>); unset = vault mode not configured here. */
+  /** DiversifyVaultFactory on this chain (env DIVERSIFY_VAULT_FACTORY_<CHAIN>); unset = vault mode not configured here. */
   vaultFactory?: string;
 }
 
