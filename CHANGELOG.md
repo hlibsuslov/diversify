@@ -35,6 +35,17 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
   strategy form); other tokens can be added. The chain's coin (ETH, BNB, SOL) on a strategy wallet pays the network fees
   and funds buys only when it is chosen explicitly: "any token" no longer includes it, whatever the amount. Before, a
   native deposit above five gas reserves was spent on buys.
+- **The vault ABI comes from [diversify-vaults v0.1.0](https://github.com/hlibsuslov/diversify-vaults/releases/tag/v0.1.0).**
+  `apps/server/src/chains/evm/vault-abi.ts` is the release's file under a header with its tag, commit and sha256;
+  `pnpm sync:vault-abi <tag>` moves it to another release after checking it against the release manifest. The ABI
+  itself is unchanged.
+
+### Removed
+
+- `contracts/` in this repository: the vault contracts, their tests and the vendored libraries moved, with their
+  history, to [hlibsuslov/diversify-vaults](https://github.com/hlibsuslov/diversify-vaults). Foundry is no longer
+  needed to develop the app; the end-to-end vault test runs against a diversify-vaults build when
+  `DIVERSIFY_VAULTS_OUT` points at it.
 
 ### Deprecated
 
