@@ -83,7 +83,9 @@ function TransferForm({ wallet, initialTo, sweep, onClose }: { wallet: Wallet; i
 
   const tokens = (balances.data ?? []).filter((b) => b.asset !== NATIVE && b.amount !== "0");
   const native = (balances.data ?? []).find((b) => b.asset === NATIVE);
-  const [asset, setAsset] = useState<string>(tokens.length > 1 ? ALL : (tokens[0]?.asset ?? NATIVE));
+  // Until the owner picks, the choice follows the balances: they may still be loading when the form opens.
+  const [picked, setAsset] = useState<string | null>(null);
+  const asset = picked ?? (tokens.length > 1 ? ALL : (tokens[0]?.asset ?? NATIVE));
   const [amount, setAmount] = useState("");
   const [preset, setPreset] = useState<number | null>(null);
   const [to, setTo] = useState(initialTo ?? "");
