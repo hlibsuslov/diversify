@@ -13,7 +13,7 @@ export const VAULT_ROUTER_KIND = {
   v2: 3,
 } as const;
 
-export const accrueVaultAbi = [
+export const diversifyVaultAbi = [
   {
     "type": "function",
     "name": "acceptOwnership",
@@ -1563,7 +1563,7 @@ export const accrueVaultAbi = [
   }
 ] as const;
 
-export const accrueVaultFactoryAbi = [
+export const diversifyVaultFactoryAbi = [
   {
     "type": "function",
     "name": "create",

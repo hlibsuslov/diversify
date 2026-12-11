@@ -1,9 +1,9 @@
 import { BaseError, ContractFunctionRevertedError, decodeErrorResult } from "viem";
 import type { Abi } from "viem";
-import { accrueVaultAbi, accrueVaultFactoryAbi } from "./vault-abi.ts";
+import { diversifyVaultAbi, diversifyVaultFactoryAbi } from "./vault-abi.ts";
 
 /** Custom errors of the vault and its factory, so a revert reads "ExceedsMaxPerTrade(10, 5)" instead of a selector. */
-const KNOWN_ERRORS = [...accrueVaultAbi, ...accrueVaultFactoryAbi] as unknown as Abi;
+const KNOWN_ERRORS = [...diversifyVaultAbi, ...diversifyVaultFactoryAbi] as unknown as Abi;
 
 function formatDecoded(errorName: string, args: readonly unknown[] | undefined): string {
   const text = args?.map(String).join(", ") ?? "";

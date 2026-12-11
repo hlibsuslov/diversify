@@ -1,6 +1,6 @@
 import { UNTRUSTED_NOTE } from "../src/format.ts";
 import { vi } from "vitest";
-import { createClient, type AccrueClient } from "../src/client.ts";
+import { createClient, type DiversifyClient } from "../src/client.ts";
 import { createTools } from "../src/tools.ts";
 
 export interface RecordedCall {
@@ -32,7 +32,7 @@ export function fakeApi(routes: Record<string, Handler>) {
     const reply = typeof route === "function" ? route(call) : route;
     return new Response(reply.raw ?? JSON.stringify(reply.body ?? null), { status: reply.status ?? 200 });
   });
-  const api: AccrueClient = createClient({ baseUrl: "http://accrue.test", apiKey: "test-key" }, fetchMock as unknown as typeof fetch);
+  const api: DiversifyClient = createClient({ baseUrl: "http://accrue.test", apiKey: "test-key" }, fetchMock as unknown as typeof fetch);
   return { api, calls, fetchMock };
 }
 

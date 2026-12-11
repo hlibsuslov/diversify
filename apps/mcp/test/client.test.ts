@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
-import { AccrueApiError, ConfigError, createClient, isInsecureRemote, loadConfig, mapHttpError } from "../src/client.ts";
+import { DiversifyApiError, ConfigError, createClient, isInsecureRemote, loadConfig, mapHttpError } from "../src/client.ts";
 import { fakeApi } from "./helpers.ts";
 
 describe("loadConfig", () => {
@@ -39,7 +39,7 @@ describe("mapHttpError", () => {
     [409, body("already running"), "rejected", /rejected \(409\): already running/],
   ] as const)("maps HTTP %i to %s", (status, raw, kind, message) => {
     const error = mapHttpError(status, raw, null);
-    expect(error).toBeInstanceOf(AccrueApiError);
+    expect(error).toBeInstanceOf(DiversifyApiError);
     expect(error.kind).toBe(kind);
     expect(error.status).toBe(status);
     expect(error.message).toMatch(message);
@@ -83,11 +83,11 @@ describe("createClient", () => {
     const api = createClient({ baseUrl: "http://127.0.0.1:8787", apiKey: "super-secret" }, fetchMock as unknown as typeof fetch);
     const error = await api.get("/api/overview", z.unknown()).catch((e: unknown) => e);
 
-    expect(error).toBeInstanceOf(AccrueApiError);
-    expect((error as AccrueApiError).kind).toBe("network");
-    expect((error as AccrueApiError).message).toContain("ECONNREFUSED");
-    expect((error as AccrueApiError).message).toContain("http://127.0.0.1:8787");
-    expect((error as AccrueApiError).message).not.toContain("super-secret");
+    expect(error).toBeInstanceOf(DiversifyApiError);
+    expect((error as DiversifyApiError).kind).toBe("network");
+    expect((error as DiversifyApiError).message).toContain("ECONNREFUSED");
+    expect((error as DiversifyApiError).message).toContain("http://127.0.0.1:8787");
+    expect((error as DiversifyApiError).message).not.toContain("super-secret");
   });
 
   it("maps timeouts", async () => {

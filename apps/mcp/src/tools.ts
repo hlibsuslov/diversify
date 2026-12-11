@@ -24,7 +24,7 @@ import {
   Wallet,
   normalizeAsset,
 } from "@diversify/shared";
-import { AccrueApiError } from "./client.ts";
+import { DiversifyApiError } from "./client.ts";
 import { adminTools } from "./admin-tools.ts";
 import {
   addressBookText,
@@ -255,7 +255,7 @@ function readTools(): Tool[] {
         try {
           preview = await api.post(`/api/strategies/${encodeURIComponent(strategyId)}/preview`, {}, BatchPreview, { timeoutMs: 90_000 });
         } catch (error) {
-          if (error instanceof AccrueApiError && error.status === 409) {
+          if (error instanceof DiversifyApiError && error.status === 409) {
             throw new ToolError(
               `${error.message} A strategy only receives deposits while it is enabled, so a new disabled strategy has an empty pot. To check liquidity, price impact and fees before enabling, use quote_swap for a representative amount of each basket token and get_wallet_gas.`,
             );

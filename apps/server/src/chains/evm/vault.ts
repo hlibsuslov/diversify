@@ -19,7 +19,7 @@ import { bestRoute } from "./quote.ts";
 import type { Route } from "./quote.ts";
 import { checkedQuote } from "./swap.ts";
 import type { EvmTxPayload } from "./swap.ts";
-import { VAULT_ROUTER_KIND, accrueVaultAbi, accrueVaultFactoryAbi } from "./vault-abi.ts";
+import { VAULT_ROUTER_KIND, diversifyVaultAbi, diversifyVaultFactoryAbi } from "./vault-abi.ts";
 
 /** The vault's pool allowlist is read at most this often per pool while building swaps. */
 const POOL_CACHE_MS = 60_000;
@@ -122,28 +122,28 @@ export class EvmVault implements VaultSupport {
       setTokenPolicies: (vault, policies) =>
         this.unsigned(
           vault,
-          encodeFunctionData({ abi: accrueVaultAbi, functionName: "setTokenPolicies", args: [policies.map(toTokenConfig)] }),
+          encodeFunctionData({ abi: diversifyVaultAbi, functionName: "setTokenPolicies", args: [policies.map(toTokenConfig)] }),
         ),
       setDestination: (vault, destination, allowed) =>
         this.unsigned(
           vault,
-          encodeFunctionData({ abi: accrueVaultAbi, functionName: "setDestination", args: [toAddress(destination), allowed] }),
+          encodeFunctionData({ abi: diversifyVaultAbi, functionName: "setDestination", args: [toAddress(destination), allowed] }),
         ),
       setPools: (vault, pools, allowed) =>
         this.unsigned(
           vault,
-          encodeFunctionData({ abi: accrueVaultAbi, functionName: "setPools", args: [pools.map(toAddress), allowed] }),
+          encodeFunctionData({ abi: diversifyVaultAbi, functionName: "setPools", args: [pools.map(toAddress), allowed] }),
         ),
       setOperator: (vault, operator) =>
-        this.unsigned(vault, encodeFunctionData({ abi: accrueVaultAbi, functionName: "setOperator", args: [toAddress(operator)] })),
-      pause: (vault) => this.unsigned(vault, encodeFunctionData({ abi: accrueVaultAbi, functionName: "pause" })),
-      unpause: (vault) => this.unsigned(vault, encodeFunctionData({ abi: accrueVaultAbi, functionName: "unpause" })),
+        this.unsigned(vault, encodeFunctionData({ abi: diversifyVaultAbi, functionName: "setOperator", args: [toAddress(operator)] })),
+      pause: (vault) => this.unsigned(vault, encodeFunctionData({ abi: diversifyVaultAbi, functionName: "pause" })),
+      unpause: (vault) => this.unsigned(vault, encodeFunctionData({ abi: diversifyVaultAbi, functionName: "unpause" })),
       withdrawAll: (vault, tokens, to) => {
         const recipient = toAddress(to);
         if (recipient === zeroAddress) throw new Error("withdrawAll needs a recipient address");
         // Native coin is always included by the contract; "native" in the list is not a token.
         const list = tokens.filter((t) => t !== NATIVE).map(toAddress);
-        return this.unsigned(vault, encodeFunctionData({ abi: accrueVaultAbi, functionName: "withdrawAll", args: [list, recipient] }));
+        return this.unsigned(vault, encodeFunctionData({ abi: diversifyVaultAbi, functionName: "withdrawAll", args: [list, recipient] }));
       },
     };
   }
@@ -173,7 +173,7 @@ export class EvmVault implements VaultSupport {
   async predict(owner: string, salt: string): Promise<string> {
     const vault = await this.o.client.readContract({
       address: this.requireFactory(),
-      abi: accrueVaultFactoryAbi,
+      abi: diversifyVaultFactoryAbi,
       functionName: "predict",
       args: [toAddress(owner), toSalt(salt)],
     });
@@ -188,7 +188,7 @@ export class EvmVault implements VaultSupport {
     const wanted = [...new Set(tokens.filter((t) => t !== NATIVE).map(toAddress))];
     const queried = pools ? [...new Set(pools.map(toAddress))] : await this.suggestedPoolAddresses(wanted);
     const read = <F extends "owner" | "operator" | "paused">(functionName: F) =>
-      this.o.client.readContract({ address, abi: accrueVaultAbi, functionName });
+      this.o.client.readContract({ address, abi: diversifyVaultAbi, functionName });
     try {
       const [owner, operator, paused, policies, flags] = await Promise.all([
         read("owner"),
@@ -196,7 +196,7 @@ export class EvmVault implements VaultSupport {
         read("paused"),
         Promise.all(
           wanted.map((token) =>
-            this.o.client.readContract({ address, abi: accrueVaultAbi, functionName: "tokenPolicy", args: [token] }),
+            this.o.client.readContract({ address, abi: diversifyVaultAbi, functionName: "tokenPolicy", args: [token] }),
           ),
         ),
         this.allowedFlags(address, queried, 0),
@@ -236,7 +236,7 @@ export class EvmVault implements VaultSupport {
     }
     const fresh = await Promise.all(
       missing.map((pool) =>
-        this.o.client.readContract({ address: vault, abi: accrueVaultAbi, functionName: "allowedPool", args: [pool] }),
+        this.o.client.readContract({ address: vault, abi: diversifyVaultAbi, functionName: "allowedPool", args: [pool] }),
       ),
     );
     missing.forEach((pool, i) => {
@@ -330,7 +330,7 @@ export class EvmVault implements VaultSupport {
     if (await this.hasCode(predicted)) throw new Error(`A vault already exists at ${predicted}`);
     return this.unsigned(
       factory,
-      encodeFunctionData({ abi: accrueVaultFactoryAbi, functionName: "create", args: [ownerAddress, toSalt(salt), params] }),
+      encodeFunctionData({ abi: diversifyVaultFactoryAbi, functionName: "create", args: [ownerAddress, toSalt(salt), params] }),
     );
   }
 
@@ -347,7 +347,7 @@ export class EvmVault implements VaultSupport {
     if (asset === NATIVE) throw new Error("Vault mode cannot forward the native coin: only bought tokens are forwarded");
     if (amount <= 0n) throw new Error("Forward amount must be positive");
     const data = encodeFunctionData({
-      abi: accrueVaultAbi,
+      abi: diversifyVaultAbi,
       functionName: "forward",
       args: [toAddress(asset), amount, toAddress(to)],
     });
@@ -380,11 +380,11 @@ export class EvmVault implements VaultSupport {
     const [floorQuote, feeBps] = await Promise.all([
       client.readContract({
         address: vaultAddress,
-        abi: accrueVaultAbi,
+        abi: diversifyVaultAbi,
         functionName: "quoteV3",
         args: [toAddress(dex.router), path, quote.amountIn],
       }),
-      client.readContract({ address: vaultAddress, abi: accrueVaultAbi, functionName: "feeBps" }),
+      client.readContract({ address: vaultAddress, abi: diversifyVaultAbi, functionName: "feeBps" }),
     ]);
     const minOutFloor = floorQuote[1];
     // The vault swaps amountIn minus its service fee, so the quote (made for the full amount) overstates the output.
@@ -398,13 +398,13 @@ export class EvmVault implements VaultSupport {
     }
 
     const data = encodeFunctionData({
-      abi: accrueVaultAbi,
+      abi: diversifyVaultAbi,
       functionName: "swapV3",
       args: [toAddress(dex.router), path, quote.amountIn, minOut],
     });
     const txs: PreparedTx[] = [];
     if (nativeIn) {
-      const wrap = encodeFunctionData({ abi: accrueVaultAbi, functionName: "wrapNative", args: [quote.amountIn] });
+      const wrap = encodeFunctionData({ abi: diversifyVaultAbi, functionName: "wrapNative", args: [quote.amountIn] });
       txs.push(this.operatorTx("wrap", vaultAddress, operatorAddress, wrap, false));
     }
     txs.push(this.operatorTx("swap", vaultAddress, operatorAddress, data, txs.length > 0));
