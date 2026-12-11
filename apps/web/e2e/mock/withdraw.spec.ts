@@ -7,7 +7,11 @@ const OWN = ["Cold storage (watch)", "Daily stocks and blue chips", "Spare addre
 
 test("withdraw: the recipient is a saved address or one of your wallets, never a typed one", async ({ page }) => {
   await page.goto("/wallets");
-  await page.getByRole("button", { name: t("wallets.card.actions", { label: "Main deposits" }) }).click();
+  const actions = page.getByRole("button", { name: t("wallets.card.actions", { label: "Main deposits" }) });
+  await expect(actions).toBeVisible();
+  // The window picks what to send from the wallet's balances when it opens: let them load first.
+  await expect(page.getByRole("status", { name: t("wallets.card.loadingBalances") })).toHaveCount(0);
+  await actions.click();
   await page.getByRole("menuitem", { name: t("wallets.card.withdraw") }).click();
   const dialog = page.getByRole("dialog", { name: t("wallets.transfer.title", { label: "Main deposits" }) });
 
@@ -21,6 +25,10 @@ test("withdraw: the recipient is a saved address or one of your wallets, never a
     await expect(to.filter({ hasText: "BNB hardware wallet" })).toHaveCount(0);
     await expect(dialog.getByRole("textbox")).toHaveCount(0);
     await expect(dialog.getByRole("button", { name: t("wallets.transfer.review") })).toBeDisabled();
+    await expect(dialog.getByRole("radio", { name: new RegExp(`^${t("wallets.transfer.allTokens", { count: 2 }).replace(/[()]/g, "\\$&")}`) })).toHaveAttribute(
+      "aria-checked",
+      "true",
+    );
   });
 
   await test.step("sending to one of your wallets goes through", async () => {

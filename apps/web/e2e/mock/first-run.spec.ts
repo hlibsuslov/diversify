@@ -1,7 +1,8 @@
 import { expectCurrentPage } from "../support/app.ts";
 import { expect, test } from "../support/fixtures.ts";
-import { t, tPattern } from "../support/i18n.ts";
-import { MOCK_WALLET, words } from "../support/mock.ts";
+import { t } from "../support/i18n.ts";
+import { MOCK_WALLET } from "../support/mock.ts";
+import { askedPositions, wordBox, words } from "../support/setup.ts";
 import { installWallet } from "../support/wallet.ts";
 
 test("first run: setup code, master password, recovery phrase, then Home", async ({ page }) => {
@@ -54,10 +55,8 @@ test("first run: setup code, master password, recovery phrase, then Home", async
     await page.getByRole("button", { name: t("wallets.security.seed.written") }).click();
 
     // Three positions are asked, at random: read which from the labels ("Word 7").
-    const labels = page.getByText(new RegExp(`^${tPattern("wallets.security.seed.word").source}$`));
-    await expect(labels).toHaveCount(3);
-    const positions = (await labels.allInnerTexts()).map((label) => Number(/\d+/.exec(label)?.[0]));
-    const word = (n: number) => page.getByLabel(t("wallets.security.seed.word", { n }), { exact: true });
+    const positions = await askedPositions(page);
+    const word = (n: number) => wordBox(page, n);
     const confirm = page.getByRole("button", { name: t("wallets.security.seed.confirm") });
     await expect(confirm).toBeDisabled();
     for (const n of positions) await word(n).fill(phrase[n - 1]!);
@@ -70,11 +69,16 @@ test("first run: setup code, master password, recovery phrase, then Home", async
     await confirm.click();
   });
 
-  await test.step("destinations are optional; the last step leads Home", async () => {
+  await test.step("destinations: the saved ones are listed; the last step leads Home", async () => {
     await expect(page.getByRole("heading", { name: t("auth.setup.destinationsTitle") })).toBeVisible();
-    await page.getByRole("button", { name: t("common.skip") }).click();
+    // The dev mock already has saved addresses, so once they load the step offers Continue instead of Skip.
+    await expect(page.getByRole("status", { name: t("auth.setup.destinationsLoading") })).toHaveCount(0);
+    await expect(page.getByText(t("auth.setup.added")).first()).toBeVisible();
+    await page.getByRole("button", { name: t("common.continue") }).click();
     await expect(page.getByRole("heading", { name: t("auth.setup.doneTitle") })).toBeVisible();
-    await expect(page.getByRole("list", { name: t("auth.setup.doneSummary") })).toContainText(t("auth.setup.donePhrase"));
+    const summary = page.getByRole("list", { name: t("auth.setup.doneSummary") });
+    await expect(summary).toContainText(t("auth.setup.donePhrase"));
+    await expect(summary).not.toContainText(t("auth.setup.doneNoDestinations"));
     await page.getByRole("link", { name: t("auth.setup.goHome") }).click();
   });
 

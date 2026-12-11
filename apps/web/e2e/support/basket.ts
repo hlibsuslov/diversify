@@ -10,8 +10,11 @@ export function basketRow(dialog: Locator, n: number): Locator {
 export async function pickToken(page: Page, row: Locator, symbol: string): Promise<void> {
   // The picker shows "Choose token" or the chosen symbol and has no label of its own; it is the row's only combobox.
   await row.getByRole("combobox").click();
-  await page.getByRole("option", { name: new RegExp(`^${symbol} `) }).click();
+  const list = page.getByRole("listbox");
+  await list.getByRole("option", { name: new RegExp(`^${symbol} `) }).click();
   await expect(row.getByRole("combobox")).toContainText(symbol);
+  // The list fades out; the next picker must not find its options still there.
+  await expect(list).toHaveCount(0);
 }
 
 /** Sets a weight the way a person types it: the box commits on Enter. */
