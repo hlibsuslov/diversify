@@ -23,7 +23,7 @@ import type { ChainDriver } from "../chains/types.ts";
 import { publicWallet, type WalletRow } from "../db/store.ts";
 import { derivationPath } from "../vault/hd.ts";
 import { VaultError, walletAad, type VaultErrorCode } from "../vault/vault.ts";
-import { HttpError, requireAdmin, type ZodApi } from "./http.ts";
+import { HttpError, requireAdmin, requireOwner, type ZodApi } from "./http.ts";
 import { registerPasskeyRoutes } from "./routes-passkeys.ts";
 
 const Ok = z.object({ ok: z.literal(true) });
@@ -238,6 +238,10 @@ export function registerKeyRoutes(r: ZodApi, app: App): void {
   r.post("/api/wallets", { schema: { body: WalletCreate, response: { 200: Wallet } } }, async (req) => {
     requireAdmin(req);
     const body = req.body;
+    // A wallet can become a strategy's deposit address. An agent may add wallets whose keys the vault makes (derive,
+    // generate), but not an address it may control itself: a watch-only address, or a private key it already knows.
+    if (body.mode === "watch") requireOwner(req, "adding a watch-only address");
+    if (body.mode === "import") requireOwner(req, "importing a private key");
     const d = driver(body.chain);
     const kind = CHAINS[body.chain].kind;
     const id = randomUUID();
