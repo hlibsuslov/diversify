@@ -63,35 +63,52 @@ export interface Leg {
   currentWeightBps: number | null;
 }
 
-/**
- * Splits a batch of `batchUsd` across basket items.
- * - weights: by target weight.
- * - drift: buy-only rebalancing. Target value after the buy is w·(H+B); each token's deficit is
- *   max(0, w·(H+B) − h). The batch goes to deficits proportionally (all of it when the deficits
- *   exceed the batch). Falls back to weights without holdings data.
- * Then keeps the `maxAssets` largest legs and drops legs under `minLegUsd`, renormalising.
- */
-export function splitBatch(input: {
+export interface SplitInput {
   items: { token: string; weightBps: number }[];
-  mode: "weights" | "drift";
-  /** USD value of what this strategy holds per token (bought so far). Missing = 0. */
+  /** Catch-up speed, bps of the batch that goes to the tokens under target (CatchUpBps in @diversify/shared). */
+  catchUpBps: number;
+  /**
+   * USD value of what counts as held (H), per token: what this strategy bought, including tokens no longer in the basket
+   * (see holdingsInScope). Missing = 0. Null: no holdings data, the batch is split by weights.
+   */
   holdingsUsd: Map<string, number> | null;
   batchUsd: number | null;
   maxAssets: number;
   minLegUsd: number | null;
-}): Leg[] {
+}
+
+/** Sum of what counts as held: the basket's tokens in basket order, then anything held outside the basket. */
+function heldTotal(items: SplitInput["items"], holdings: Map<string, number>): number {
+  const listed = new Set(items.map((i) => i.token));
+  // Basket tokens first and in their order, so that without holdings outside the basket the sum is the one drift always made.
+  let total = items.reduce((s, i) => s + (holdings.get(i.token) ?? 0), 0);
+  for (const [token, usd] of holdings) if (!listed.has(token)) total += usd;
+  return total;
+}
+
+/**
+ * Splits a batch of `batchUsd` across basket items: (1 − k) by target weight and k to the tokens under target, where
+ * k = catchUpBps / 10000. Buy-only: the target value of a token after the buy is w·(H+B) and its deficit is
+ * max(0, w·(H+B) − h), with H everything that counts as held, tokens out of the basket included (they have no target
+ * and are never bought). The catch-up part goes to the deficits proportionally; their sum is at least B, so it is always
+ * absorbed. k = 0 is a split by weights, k = 1 sends everything to the deficits (what `rebalance: "drift"` was).
+ * Without holdings data or a batch value the split is by weights.
+ * Then keeps the `maxAssets` largest legs and drops legs under `minLegUsd`, renormalising.
+ */
+export function splitBatch(input: SplitInput): Leg[] {
   const { items } = input;
   const holdings = input.holdingsUsd;
-  const totalHeld = holdings ? items.reduce((s, i) => s + (holdings.get(i.token) ?? 0), 0) : 0;
+  const totalHeld = holdings ? heldTotal(items, holdings) : 0;
   const current = (token: string) => (holdings && totalHeld > 0 ? Math.round(((holdings.get(token) ?? 0) / totalHeld) * 10_000) : null);
 
-  let raw: { token: string; score: number }[];
-  if (input.mode === "drift" && holdings && input.batchUsd !== null && input.batchUsd > 0) {
+  const k = Math.min(10_000, Math.max(0, input.catchUpBps)) / 10_000;
+  let raw = items.map((i) => ({ token: i.token, score: i.weightBps }));
+  if (k > 0 && holdings && input.batchUsd !== null && input.batchUsd > 0) {
     const after = totalHeld + input.batchUsd;
-    raw = items.map((i) => ({ token: i.token, score: Math.max(0, (i.weightBps / 10_000) * after - (holdings.get(i.token) ?? 0)) }));
-    if (raw.every((r) => r.score <= 0)) raw = items.map((i) => ({ token: i.token, score: i.weightBps }));
-  } else {
-    raw = items.map((i) => ({ token: i.token, score: i.weightBps }));
+    const deficits = items.map((i) => Math.max(0, (i.weightBps / 10_000) * after - (holdings.get(i.token) ?? 0)));
+    const owed = deficits.reduce((s, d) => s + d, 0);
+    // Scaled by the total deficit: score / sum = (1 − k)·w + k·deficit/owed, and k = 1 scores exactly the deficits.
+    if (owed > 0) raw = items.map((i, n) => ({ token: i.token, score: (1 - k) * (i.weightBps / 10_000) * owed + k * deficits[n]! }));
   }
 
   raw = raw
@@ -118,6 +135,17 @@ export function splitBatch(input: {
   const remainder = 10_000 - legs.reduce((s, l) => s + l.shareBps, 0);
   if (legs[0]) legs[0].shareBps += remainder;
   return legs;
+}
+
+/**
+ * What counts as held (H) when a batch buys the active basket. One basket: everything the strategy bought, so a token
+ * taken out of the basket still counts and the weights are measured against the whole portfolio. A rotation: only the
+ * active basket's tokens. Each basket catches up on its own, and moving to the next basket is not a change of it.
+ */
+export function holdingsInScope(holdings: Map<string, number>, allocation: Allocation, activeTokens: Iterable<string>): Map<string, number> {
+  if (allocation.mode === "basket") return holdings;
+  const active = new Set(activeTokens);
+  return new Map([...holdings].filter(([token]) => active.has(token)));
 }
 
 /** Splits an integer amount by leg shares; the last leg takes the remainder so nothing is lost. */

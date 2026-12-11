@@ -227,7 +227,9 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
         "This strategy already has deposits or trades on its address, so it can't move to another one. Create a new strategy for that address; this one keeps its history.",
       );
     }
-    const s = app.store.saveStrategy(req.params.id, chain, normalize(chain, req.body));
+    // An edit that names neither the catch-up speed nor its older form leaves the split as it is.
+    const speed = req.body.catchUpBps === undefined && req.body.rebalance === undefined ? { catchUpBps: existing.catchUpBps } : {};
+    const s = app.store.saveStrategy(req.params.id, chain, normalize(chain, { ...req.body, ...speed }));
     app.bus.log("info", "strategies", `Strategy '${s.name}' updated`);
     const oldDest = describeDestination(existing.destination);
     const newDest = describeDestination(s.destination);

@@ -130,7 +130,7 @@ describe("read tool handlers", () => {
     const text = textOf(await tool("list_strategies").call({}, createToolContext(api)));
 
     expect(text).toContain("off «Weekly blue chips» [id s1] ethereum: 25% of deposits -> basket «Blue chips»");
-    expect(text).toContain("buys on every deposit; rebalance drift, max 1 asset(s) per buy");
+    expect(text).toContain("buys on every deposit; catch-up 100% (fast) of each batch to tokens under target, max 1 asset(s) per buy");
     expect(text).toContain("fees: economy, wait while fee > 2% of batch");
     expect(text).toContain("Pot: 0.005 ETH ($15.00)");
     expect(text).toContain("Waiting: «fee $0.84 > 2% of $15.00»");

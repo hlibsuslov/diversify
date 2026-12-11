@@ -1,5 +1,6 @@
 import {
   CASH,
+  CATCH_UP_PRESETS,
   CHAIN_STABLES,
   CHAINS,
   NATIVE,
@@ -207,10 +208,16 @@ export function payingText(s: Strategy): string {
   return list ? `pays with ${list} and also ${symbol} (spent on buys, not kept for fees)` : `pays with ${symbol} only (spent on buys, not kept for fees)`;
 }
 
+/** "catch-up 30% (gently)": how much of each batch goes to the tokens under target. */
+export function catchUpText(catchUpBps: number): string {
+  const preset = (Object.entries(CATCH_UP_PRESETS) as [string, number][]).find(([, bps]) => bps === catchUpBps)?.[0];
+  return `catch-up ${bpsToPct(catchUpBps)}${preset ? ` (${preset})` : ""}`;
+}
+
 export function strategyLine(s: Strategy, baskets: readonly Basket[]): string {
   const parts = [
     `${s.enabled ? "ON " : "off"} ${untrusted(s.name, 60)} [id ${s.id}] ${s.chain}: ${bpsToPct(s.percentBps)} of deposits -> ${allocationText(s, baskets)}`,
-    `${scheduleText(s)}; rebalance ${s.rebalance}, max ${s.maxAssetsPerBuy} asset(s) per buy`,
+    `${scheduleText(s)}; ${catchUpText(s.catchUpBps)} of each batch to tokens under target, max ${s.maxAssetsPerBuy} asset(s) per buy`,
     `fees: ${s.feeLevel}, wait while fee > ${s.maxFeePct}% of batch${s.minBatchUsd !== null ? `, min batch ${usd(s.minBatchUsd)}` : ""}`,
     `slippage ${bpsToPct(s.slippageBps)}, max impact ${bpsToPct(s.maxPriceImpactBps)}, dex ${s.dex}`,
     `stocks: ${s.stockRules.tradingHours === "market_hours" ? "market hours only" : "any time"}, max premium ${s.stockRules.maxPremiumPct === null ? "none" : `${s.stockRules.maxPremiumPct}%`}`,

@@ -377,12 +377,36 @@ export const FeeLevel = z.enum(["economy", "standard", "fast"]);
 export type FeeLevel = z.infer<typeof FeeLevel>;
 
 /**
- * weights: each buy is split by basket weights.
- * drift:   buy-only rebalancing — money goes to the assets furthest below their target weight
- *          (by current value of what this strategy bought), so the portfolio converges to the
- *          weights without ever selling. With maxAssetsPerBuy = 1 a small deposit is one swap.
+ * Catch-up speed: how much of each batch goes to the tokens furthest below their target, in bps (0…10000). A batch is
+ * split in two: (10000 − catchUpBps) by the basket's target weights, and catchUpBps to the tokens under target, in
+ * proportion to how far under they are. Buy-only: nothing is ever sold, a token over target just gets less.
+ * - 0 ("off", the default for new strategies): every batch is split by the weights, whatever is held.
+ * - 3000 ("gently"): every token keeps being bought; the holdings move to the weights over many batches.
+ * - 10000 ("fast"): all of the batch goes to the tokens under target, until they reach it.
+ * What is held is what this strategy bought, at today's prices. A token taken out of the basket still counts in the
+ * total (target 0%, never bought again), so the remaining weights are measured against the whole portfolio. In a
+ * rotation only the active basket's tokens count: each basket catches up on its own.
+ */
+export const CatchUpBps = z.number().int().min(0).max(10_000);
+export const CATCH_UP_PRESETS = { off: 0, gently: 3_000, fast: 10_000 } as const;
+export type CatchUpPreset = keyof typeof CATCH_UP_PRESETS;
+
+/**
+ * The older form of the catch-up speed, kept so clients written for it keep working: "weights" is catchUpBps 0, "drift"
+ * is catchUpBps 10000. On input catchUpBps wins when both are given; without either a new strategy starts at 0 and an
+ * edited one keeps its speed. On output it is "weights" at 0 and "drift" above 0.
  */
 export const Rebalance = z.enum(["weights", "drift"]);
+export type Rebalance = z.infer<typeof Rebalance>;
+
+/** The catch-up speed a strategy input asks for (see CatchUpBps and Rebalance). */
+export function catchUpOf(input: { catchUpBps?: number | undefined; rebalance?: Rebalance | undefined }): number {
+  if (input.catchUpBps !== undefined) return input.catchUpBps;
+  return input.rebalance === "drift" ? CATCH_UP_PRESETS.fast : CATCH_UP_PRESETS.off;
+}
+
+/** The legacy `rebalance` value returned next to a catch-up speed. */
+export const rebalanceOf = (catchUpBps: number): Rebalance => (catchUpBps > 0 ? "drift" : "weights");
 
 export const StrategyInput = z.object({
   name: z.string().min(1).max(80),
@@ -397,7 +421,9 @@ export const StrategyInput = z.object({
   /** Share of each deposit put into the pot, in basis points (2500 = 25%). */
   percentBps: Bps.refine((v) => v > 0, "Must be above 0"),
   allocation: Allocation,
-  rebalance: Rebalance.default("drift"),
+  /** Older form of catchUpBps; ignored when catchUpBps is given. */
+  rebalance: Rebalance.optional(),
+  catchUpBps: CatchUpBps.optional(),
   /** At most this many different tokens per batch (fee control). */
   maxAssetsPerBuy: z.number().int().min(1).max(20).default(1),
   schedule: Schedule.default({ mode: "per_deposit" }),
@@ -449,6 +475,9 @@ export type StrategyState = z.infer<typeof StrategyState>;
 export const Strategy = StrategyInput.extend({
   id: Id,
   chain: ChainKey,
+  /** Always both: the speed, and its older form for clients that only know that. */
+  rebalance: Rebalance,
+  catchUpBps: CatchUpBps,
   createdAt: Iso,
   updatedAt: Iso,
   state: StrategyState,

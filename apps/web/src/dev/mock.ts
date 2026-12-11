@@ -4,12 +4,14 @@
  */
 import {
   basketDiffIsEmpty,
+  catchUpOf,
   CHAINS,
   cleanSources,
   diffBasket,
   formatUnits,
   LIVE_CONFIRM_PHRASE,
   NATIVE,
+  rebalanceOf,
   toFloat,
   TRUSTED_RANK_MAX,
   type AddressBookEntry,
@@ -571,13 +573,13 @@ function previewOf(s: Strategy): BatchPreview {
   // Deterministic stand-in for "what you hold now" so the weights look plausible.
   const scored = basket.items.map((it, i) => ({ it, current: Math.max(100, it.weightBps + (((i * 7 + 3) % 9) - 4) * 100) }));
   const chosen = (
-    s.rebalance === "drift"
+    s.catchUpBps > 0
       ? [...scored].sort((a, b) => a.current - a.it.weightBps - (b.current - b.it.weightBps))
       : [...scored].sort((a, b) => b.it.weightBps - a.it.weightBps)
   ).slice(0, s.maxAssetsPerBuy);
   const weightSum = chosen.reduce((n, c) => n + c.it.weightBps, 0);
   const legs = chosen.map((c) => {
-    const usd = s.rebalance === "drift" ? total / chosen.length : (total * c.it.weightBps) / weightSum;
+    const usd = s.catchUpBps > 0 ? total / chosen.length : (total * c.it.weightBps) / weightSum;
     const amountIn = usdToBase(s.chain, potAsset, usd);
     let q: QuoteView | null = null;
     let error: string | null = null;
@@ -688,7 +690,18 @@ const saveStrategy = (existing: Strategy | undefined, body: Json): Strategy => {
   const w = find(db.wallets, body.walletId, "Wallet");
   const now = new Date().toISOString();
   const state = existing?.state ?? seed.emptyState();
-  const next = { ...(existing ?? { id: seed.newId("s"), createdAt: now }), ...body, chain: w.chain, updatedAt: now, state } as Strategy;
+  // As the server stores it: the speed decides (rebalance alone is mapped; neither is 0 when new, unchanged on an edit),
+  // and both are returned.
+  const catchUpBps = existing && body.catchUpBps === undefined && body.rebalance === undefined ? existing.catchUpBps : catchUpOf(body);
+  const next = {
+    ...(existing ?? { id: seed.newId("s"), createdAt: now }),
+    ...body,
+    catchUpBps,
+    rebalance: rebalanceOf(catchUpBps),
+    chain: w.chain,
+    updatedAt: now,
+    state,
+  } as Strategy;
   if (existing) db.strategies[db.strategies.indexOf(existing)] = next;
   else db.strategies.push(next);
   return withState(next);

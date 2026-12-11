@@ -80,7 +80,6 @@ describe("strategies", () => {
       triggerAssets: CHAIN_STABLES.ethereum.map((s) => s.address),
       percentBps: 2500,
       allocation: { mode: "basket", basketId: "b1" },
-      rebalance: "drift",
       maxAssetsPerBuy: 1,
       schedule: { mode: "per_deposit" },
       maxFeePct: 2,
@@ -89,6 +88,39 @@ describe("strategies", () => {
       destination: { mode: "hold" },
     });
     expect(textOf(result)).toContain("Strategy created DISABLED [id s1]");
+    // No speed given: the server starts the strategy with catch-up off.
+    const body = calls.find((c) => c.method === "POST")?.body as Record<string, unknown>;
+    expect(body).not.toHaveProperty("catchUpBps");
+    expect(body).not.toHaveProperty("rebalance");
+  });
+
+  it("create_strategy passes the catch-up speed, and the older rebalance, on to the server", async () => {
+    const { api, calls } = fakeApi({ "GET /api/wallets": { body: [walletFixture] }, "POST /api/strategies": { body: strategyFixture() } });
+    await tool("create_strategy").call({ ...input, catchUpBps: 3_000 }, createToolContext(api));
+    await tool("create_strategy").call({ ...input, rebalance: "drift" }, createToolContext(api));
+    const posts = calls.filter((c) => c.method === "POST").map((c) => c.body as Record<string, unknown>);
+    expect(posts[0]).toMatchObject({ catchUpBps: 3_000 });
+    expect(posts[1]).toMatchObject({ rebalance: "drift" });
+    expect(posts[1]).not.toHaveProperty("catchUpBps");
+    const bad = await tool("create_strategy").call({ ...input, catchUpBps: 10_001 }, createToolContext(api));
+    expect(bad.isError).toBe(true);
+  });
+
+  it("update_strategy: an older client changing only rebalance is not overridden by the current catch-up speed", async () => {
+    const current = strategyFixture({ rebalance: "drift", catchUpBps: 3_000 });
+    const { api, calls } = fakeApi({ "GET /api/strategies/s1": { body: current }, "PUT /api/strategies/s1": { body: current } });
+    const ctx = createToolContext(api);
+
+    await tool("update_strategy").call({ strategyId: "s1", rebalance: "weights" }, ctx);
+    const legacy = calls.filter((c) => c.method === "PUT")[0]?.body as Record<string, unknown>;
+    expect(legacy).toMatchObject({ rebalance: "weights" });
+    expect(legacy).not.toHaveProperty("catchUpBps");
+
+    // Any other change keeps the speed as it is; a new speed wins over the rebalance sent with it.
+    await tool("update_strategy").call({ strategyId: "s1", maxFeePct: 3 }, ctx);
+    expect(calls.filter((c) => c.method === "PUT")[1]?.body).toMatchObject({ catchUpBps: 3_000, maxFeePct: 3 });
+    await tool("update_strategy").call({ strategyId: "s1", rebalance: "weights", catchUpBps: 10_000 }, ctx);
+    expect(calls.filter((c) => c.method === "PUT")[2]?.body).toMatchObject({ catchUpBps: 10_000 });
   });
 
   it("create_strategy keeps the payment assets it is given and does not look the wallet up", async () => {

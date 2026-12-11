@@ -43,7 +43,7 @@ describe("guide and prompts", () => {
     expect(text.indexOf("set_strategy_enabled")).toBeGreaterThan(positions[8]! - 1);
     for (const needle of [
       "maxAssetsPerBuy 1",
-      'rebalance "drift"',
+      "catchUpBps 10000",
       "maxFeePct 2",
       "minBatchUsd",
       "$250,000",

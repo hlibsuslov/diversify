@@ -144,6 +144,7 @@ export function strategyFixture(overrides: Record<string, unknown> = {}) {
     percentBps: 2500,
     allocation: { mode: "basket", basketId: "b1" },
     rebalance: "drift",
+    catchUpBps: 10_000,
     maxAssetsPerBuy: 1,
     schedule: { mode: "per_deposit" },
     minBatchUsd: null,
