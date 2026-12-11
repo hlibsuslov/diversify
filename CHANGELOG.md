@@ -9,6 +9,11 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 
 ## [Unreleased]
 
+### Fixed
+
+- Deleting a wallet while the engine was preparing a trade for it no longer stops the engine: the trade's row is gone,
+  so the engine logs it and carries on. Before, the error handler read the missing row and the engine pass failed.
+
 ## [0.3.0-rc.1] - 2026-12-11
 
 **Upgrading from 0.2.x with Docker: stop the old stack with `docker compose down --remove-orphans` and follow

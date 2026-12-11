@@ -255,9 +255,9 @@ describe("DELETE /api/wallets/:id lets the owner", () => {
 
   // The in-flight guard reads the persisted statuses only. While the executor is between "simulated" and "signed" (its
   // sign() call awaits the key and, on real chains, the RPC), a delete goes through and the cascade removes the row the
-  // executor is about to write. Nothing is broadcast, but the executor's step then throws on the vanished row.
-  it.fails("delete a wallet while the executor is signing for it, without the engine pass failing", async () => {
-    // BUG: the delete removes the execution mid-sign; Executor.step's catch reads the vanished row (handleError(null)) and tick() rejects, an unhandled rejection in the engine loop.
+  // executor is about to write. Nothing is broadcast, and the executor's step must not fail on the vanished row (it used to
+  // read it in its error handler and reject the engine pass).
+  it("delete a wallet while the executor is signing for it, without the engine pass failing", async () => {
     const w = await keyedWallet("Hot", 2n * E18);
     const buy = await call<Execution>("POST", "/api/trade/execute", {
       walletId: w.id,

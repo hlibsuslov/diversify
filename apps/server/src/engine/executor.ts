@@ -151,7 +151,10 @@ export class Executor {
       if (e.status === "pending" || e.status === "quoted" || e.status === "simulated") await this.begin(e);
       else if (e.status === "signed" || e.status === "submitted") await this.track(e);
     } catch (err) {
-      this.handleError(this.store.getExecution(e.id)!, err);
+      const current = this.store.getExecution(e.id);
+      // Deleted while the step ran (its wallet was removed): there is nothing left to update, and the loop goes on.
+      if (current) this.handleError(current, err);
+      else this.bus.log("warn", "executor.gone", `Execution ${e.id} was deleted while it ran: ${errorMessage(err)}`, { executionId: e.id });
     } finally {
       this.reserved.delete(e.id);
     }
