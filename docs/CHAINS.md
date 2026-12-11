@@ -133,7 +133,7 @@ same addresses in the user's usual wallet.
 ### Optional: non-custodial vault
 
 `readonly vault?: VaultSupport` is present when the chain supports the vault contract mode
-(`contracts/src/DiversifyVault.sol`, experimental and unaudited). Funds sit in the user's contract, the server signs
+([`DiversifyVault.sol`](https://github.com/hlibsuslov/diversify-vaults/blob/v0.1.0/src/DiversifyVault.sol) in diversify-vaults, experimental and unaudited). Funds sit in the user's contract, the server signs
 only as operator, and owner actions are returned unsigned for the user's browser wallet. A new chain does not need
 it.
 

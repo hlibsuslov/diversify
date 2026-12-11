@@ -47,9 +47,12 @@ A breaking change is written under **Changed** or **Removed** in the changelog a
    pnpm --filter @diversify/server test
    pnpm --filter @diversify/mcp test
    pnpm --filter @diversify/web build
-   (cd contracts && forge test --no-match-path 'test/*.fork.t.sol')
+   pnpm sync:vault-abi --check   # vault-abi.ts is the diversify-vaults release it names
    docker build -t diversify:release-check .
    ```
+
+   The vault ABI must be pinned to the diversify-vaults release this version is meant to work with. To change it,
+   run `pnpm sync:vault-abi <tag>` in its own pull request before the release (releases: [diversify-vaults](https://github.com/hlibsuslov/diversify-vaults/releases)).
 
 6. **Merge** the release pull request (title `Release vVERSION`).
 7. **Tag the merge commit and push the tag.**
@@ -67,7 +70,7 @@ A breaking change is written under **Changed** or **Removed** in the changelog a
 
 `.github/workflows/release.yml`, triggered by a `v*.*.*` tag:
 
-1. **ci**: the same jobs as every pull request (typecheck, server and MCP tests, web build, contract tests, Docker build).
+1. **ci**: the same jobs as every pull request (typecheck, server and MCP tests, web build, Docker build).
 2. **version**: the tag is a semantic version, every `package.json` has that version, `CHANGELOG.md` has an entry for it,
    and the tagged commit is on `main`.
 3. **image**: builds `linux/amd64` and `linux/arm64`, pushes `ghcr.io/hlibsuslov/diversify` with the tags `X.Y.Z`,

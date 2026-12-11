@@ -11,7 +11,8 @@ pnpm --filter @diversify/web dev:mock   # UI with an in-memory API, no keys need
 pnpm dev                   # server + UI (paper mode, simulator chain)
 ```
 
-Requirements: Node 24+ (Node 26 recommended: the server runs TypeScript natively), pnpm, and Foundry for `contracts/`.
+Requirements: Node 24+ (Node 26 recommended: the server runs TypeScript natively) and pnpm. Foundry is needed only for
+the optional anvil vault test (below).
 
 ## Before you open a PR
 
@@ -20,13 +21,28 @@ pnpm -r typecheck
 pnpm --filter @diversify/server test
 pnpm --filter @diversify/mcp test
 pnpm --filter @diversify/web build
-(cd contracts && forge test)   # only if you touched contracts
 ```
 
 - One concern per PR. Describe what changes for the user and how you verified it.
 - Any change to how money moves (planner, scheduler, executor, chain drivers, transfers) needs a test in `apps/server/test/` that fails without your change.
 - No new dependency without a reason in the PR description.
 - UI text lives in `apps/web/src/lib/i18n/` — add every string to all languages (Ukrainian is typed against English, so a missing key fails the build).
+
+## Vault contracts
+
+The non-custodial vault contracts are in [hlibsuslov/diversify-vaults](https://github.com/hlibsuslov/diversify-vaults); contract changes go there. This repository
+pins their ABI: `apps/server/src/chains/evm/vault-abi.ts` is a release asset of diversify-vaults under a header with its
+sha256, and a server test fails if the file is edited by hand. To move to a new release: `pnpm sync:vault-abi <tag>`.
+
+The end-to-end vault test runs the server's vault mode against a local anvil and needs a diversify-vaults build:
+
+```sh
+git clone --recursive https://github.com/hlibsuslov/diversify-vaults.git ../diversify-vaults
+(cd ../diversify-vaults && forge build)
+DIVERSIFY_VAULTS_OUT=../diversify-vaults/out pnpm --filter @diversify/server exec vitest run test/evm/vault.anvil.test.ts
+```
+
+Without `DIVERSIFY_VAULTS_OUT` (or without anvil) the test is skipped and says why.
 
 ## Good first contributions
 
