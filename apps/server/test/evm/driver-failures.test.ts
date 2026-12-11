@@ -21,7 +21,8 @@ import { onFakeClock, startStallingRpc } from "./slow-rpc.ts";
  *   error on (the engine retries) instead of turning it into "would fail", "ok:false", "sent" or "expired".
  * - The nonce is the caller's (a replacement, nonce 0 included) or the node's pending count; the driver keeps none of its
  *   own, so a tx that was signed but never sent leaves no gap and two signed at once share one nonce (at most one lands).
- * - broadcast() reports success only when the node took the tx or the tx itself is on chain.
+ * - broadcast() reports success only when the node took the tx or the tx itself is on chain; a refusal keeps the node's own words
+ *   and the nonce (viem names every JSON-RPC -32000 "Missing or invalid parameters").
  * - "expired" only when the nonce is used at confirmation depth and the tx's own receipt is still missing on a second look.
  * - What a confirmed tx delivered is measured conservatively: only fungible Transfer logs to the owner, native coin the
  *   lower of two readings (the fee added back only for the sender), never below zero.
@@ -275,6 +276,20 @@ describe("broadcast", () => {
     });
     await expect(driver.broadcast(signed)).rejects.toThrow(/header not found/);
   });
+
+  it.each([["nonce too low: next nonce 6, tx nonce 5"], ["replacement transaction underpriced"], ["insufficient funds for gas * price + value: balance 0"]])(
+    "a refusal (JSON-RPC -32000 %j) keeps the node's words and the nonce, not only viem's 'Missing or invalid parameters'",
+    async (said) => {
+      const { driver } = await driverWith({
+        eth_sendRawTransaction: () => {
+          throw new RpcError(said);
+        },
+        eth_getTransactionReceipt: () => null,
+      });
+      const err = (await driver.broadcast(signed).catch((e: unknown) => e)) as Error;
+      expect(err.message).toBe(`Sending the transaction with nonce 5 failed: ${said} (Missing or invalid parameters)`);
+    },
+  );
 });
 
 describe("transaction status", () => {

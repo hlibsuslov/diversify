@@ -59,6 +59,23 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
   waits, and Run now still buys everything at once. Daily caps count a waiting stock leg on the day it can buy, not
   the day it was planned, and drift rebalancing counts the waiting stock legs, so the batches of a closed weekend do not
   keep adding to the stocks. Fixes #9.
+- EVM: when a node refuses to take a transaction, the trade's error now says what the node said and the nonce, for
+  example `Sending the transaction with nonce 5 failed: nonce too low: next nonce 6, tx nonce 5`. It said only
+  `Missing or invalid parameters`, which is viem's name for every JSON-RPC `-32000` answer. Part of #26.
+- EVM: an approval now covers every buy of the wallet from that token that is still to run (never more than the wallet
+  holds, never unlimited), and a buy uses an allowance only when it covers them all. Each buy approved its own amount, so
+  a later buy could spend an earlier one's allowance before that one's swap landed: the earlier swap then reverted and
+  still paid its fee, or paid for a second approval. A batch from one token now usually pays one approval per router
+  instead of one per leg. Part of #26.
+- EVM: the swap after its approval is simulated, and its gas estimated, at the approval's block, and signed with a nonce
+  above the approval's. Right after the approval's receipt, an RPC node one block behind saw no allowance yet, so a sound
+  buy failed with `Simulation failed (swap): STF` after paying for its approval, or it still counted the approval's nonce
+  as free and the swap was refused (`nonce too low`). Part of #26.
+- A wallet with a transaction a node may hold now starts nothing else until that transaction settles, also while the
+  engine waits to check or send it again. A retry after an RPC error, or the pause between two expiry checks, let the
+  wallet's next buy start: it signed on the same nonce and could spend the allowance the waiting swap relied on, which
+  is how a swap sat in *Signed* while later buys went through. A transaction only signed and held back by the emergency
+  stop or the live switch doesn't hold the wallet, so withdrawals still go out. Part of #26.
 
 ## [0.3.0-rc.2] - 2026-12-11
 

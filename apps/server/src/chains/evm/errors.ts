@@ -64,6 +64,19 @@ export function errorText(err: unknown): string {
   return parts.join(" | ").toLowerCase();
 }
 
+/**
+ * One line for an RPC failure: the node's own words (viem's `details`) with viem's summary after them. viem's summary alone
+ * names a JSON-RPC error by its code: every -32000 reads "Missing or invalid parameters", whether the node refused a stale
+ * nonce, an underpriced replacement or a transaction it can't pay for.
+ */
+export function rpcReason(err: unknown): string {
+  if (!(err instanceof BaseError)) return err instanceof Error ? err.message : String(err);
+  const summary = (err.shortMessage.split("\n")[0] ?? "").trim();
+  const said = (err.details?.split("\n")[0] ?? "").trim();
+  if (!said || said === summary) return summary;
+  return summary ? `${said} (${summary.replace(/\.$/, "")})` : said;
+}
+
 /** `err` and its causes, through viem errors, plain Errors and the raw JSON-RPC error object; at most 9 (a chain can loop). */
 function causeChain(err: unknown): unknown[] {
   const chain: unknown[] = [];

@@ -632,6 +632,21 @@ export class Store {
         .all(...statuses, Date.now(), limit) as Row[]
     ).map(executionRow);
   }
+  /**
+   * The wallet's buys that may still spend `asset` (planned, being prepared, or with a transaction in flight), `exceptId` left out:
+   * what a router's allowance has to keep covering for them (Executor.allowanceTarget).
+   */
+  openBuysFrom(walletId: string, asset: string, exceptId: string): ExecutionRow[] {
+    return (
+      this.db
+        .prepare(
+          `SELECT * FROM executions WHERE wallet_id = ? AND lower(asset_in) = lower(?) AND id != ?
+             AND kind IN ('auto_buy', 'manual_buy', 'gas_topup') AND status IN ('pending', 'quoted', 'simulated', 'signed', 'submitted')
+           ORDER BY created_at`,
+        )
+        .all(walletId, asset, exceptId) as Row[]
+    ).map(executionRow);
+  }
   executionsByStatus(statuses: ExecutionStatus[]): ExecutionRow[] {
     return (
       this.db.prepare(`SELECT * FROM executions WHERE status IN (${statuses.map(() => "?").join(",")}) ORDER BY created_at`).all(...statuses) as Row[]
@@ -1032,6 +1047,8 @@ export interface TxRecord {
   fee?: string;
   amountOut?: string | null;
   lastBroadcastAt?: number;
+  /** Unix ms of the first attempt to send it. From then on a node may hold it, even if that call failed (see Executor.tick). */
+  sentAt?: number;
   /**
    * The swap transaction only: how its output was routed when it was signed, and who it pays. Kept with the transaction, so a
    * tx that lands after it was given up on (or after a restart) is read by what it really was, not by what a later attempt chose.

@@ -55,13 +55,13 @@ export interface ChainDriver {
    * (unsupported router form, fee-on-transfer output under V3, Token-2022 extension, native SOL…) throws
    * DirectUnsupportedError; the engine then follows the owner's fallback policy. Never silently builds to `wallet`.
    */
-  buildSwap(quote: SwapQuote, wallet: string, recipient: string, opts?: FeeOptions): Promise<PreparedTx[]>;
+  buildSwap(quote: SwapQuote, wallet: string, recipient: string, opts?: SwapBuildOptions): Promise<PreparedTx[]>;
   buildTransfer(wallet: string, asset: string, to: string, amount: bigint): Promise<PreparedTx[]>;
 
   /** Dry run against current chain state (eth_call/estimateGas, simulateTransaction). */
-  simulate(tx: PreparedTx, wallet: string): Promise<SimulationResult>;
+  simulate(tx: PreparedTx, wallet: string, opts?: ReadOptions): Promise<SimulationResult>;
   /** Sign locally. Returns the hash before broadcast so the engine can persist it (idempotent recovery). */
-  sign(tx: PreparedTx, key: SecretKey, opts?: FeeOptions): Promise<SignedTx>;
+  sign(tx: PreparedTx, key: SecretKey, opts?: SignOptions): Promise<SignedTx>;
   /**
    * Expected network fee (native base units) of one typical swap at `level` under current conditions.
    * Used to batch small deposits until the fee is a sane share of the trade, and for "gas runway".
@@ -107,6 +107,35 @@ export interface FeeOptions {
    * expired must reuse its nonce, so at most one of the two can ever be mined. Other drivers ignore it.
    */
   nonce?: number;
+}
+
+export interface ReadOptions {
+  /**
+   * EVM only: read chain state (simulation, gas estimate) at this block: the block of the receipt the transaction depends on
+   * (the approval before its swap). A node behind that block answers an error, which is retried, instead of the state from
+   * before the approval, which would make a sound swap look like it fails ("STF"). Other drivers ignore it.
+   */
+  atBlock?: bigint;
+}
+
+export interface SignOptions extends FeeOptions, ReadOptions {
+  /**
+   * EVM only: never sign below this nonce. The transaction after one of ours that has a receipt (the swap after its approval)
+   * takes at least that one's nonce + 1, even when the node asked for the pending count hasn't seen the receipt's block yet and
+   * still counts that nonce as free (the transaction would be refused: "nonce too low"). Ignored when `nonce` is given.
+   */
+  minNonce?: number;
+}
+
+export interface SwapBuildOptions extends FeeOptions {
+  /**
+   * EVM, token input: the allowance the router must hold for this swap to go ahead without an approval, in the input
+   * token's base units: this swap plus every other open buy of the wallet from the same token, which may still spend the
+   * same allowance (allowances belong to the wallet and router, not to one buy). Below it, the swap is preceded by an
+   * approval of exactly this amount (after a reset to 0 when the allowance isn't 0), never an unlimited one. Default and
+   * minimum: the swap's own amount. Other drivers ignore it.
+   */
+  allowance?: bigint;
 }
 
 /**

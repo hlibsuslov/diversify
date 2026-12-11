@@ -17,14 +17,16 @@ import { DirectUnsupportedError } from "../types.ts";
 import type {
   ChainDriver,
   FeeLevel,
-  FeeOptions,
   PreparedTx,
+  ReadOptions,
   RiskFlag,
   ScanDepositsOptions,
   ScanResult,
   SecretKey,
+  SignOptions,
   SignedTx,
   SimulationResult,
+  SwapBuildOptions,
   SwapQuote,
   SwapQuoteRequest,
   TokenMeta,
@@ -38,7 +40,7 @@ import { createEvmClient } from "./client.ts";
 import type { EvmClient } from "./client.ts";
 import { evmChainConfig, isEvmChainKey } from "./dexes.ts";
 import type { Dex, EvmChainConfig } from "./dexes.ts";
-import { NotTokenError, errorText, isExecutionFailure, revertReason } from "./errors.ts";
+import { NotTokenError, errorText, isExecutionFailure, revertReason, rpcReason } from "./errors.ts";
 import { FEE_CACHE_MS, TYPICAL_SWAP_GAS, feesFor, loadFeeSnapshot } from "./fees.ts";
 import type { FeeSnapshot } from "./fees.ts";
 import { candidatePaths, minOutFor, priceImpactBps, referenceAmount, toAddress } from "./math.ts";
@@ -72,6 +74,17 @@ const ALREADY_KNOWN = /already known|known transaction|already imported|already 
 const TRANSFER_TOPIC = toEventSelector(transferEvent);
 const WITHDRAWAL_TOPIC = toEventSelector(withdrawalEvent);
 const NONCE_TOO_LOW = /nonce too low|nonce is too low|nonce has already been used/;
+
+/** Approvals are bounded by what the engine asks for; anything near 2^256 - 1 would be the "unlimited" approval this driver never makes. */
+const MAX_APPROVAL = 2n ** 255n;
+
+function nonceOf(raw: string): number | undefined {
+  try {
+    return parseTransaction(raw as TransactionSerialized).nonce;
+  } catch {
+    return undefined;
+  }
+}
 
 function accountFromSecret(key: SecretKey) {
   if (key.length !== 32) throw new Error("EVM secret must be exactly 32 bytes");
@@ -357,7 +370,7 @@ export class EvmDriver implements ChainDriver {
     }
   }
 
-  async buildSwap(quote: SwapQuote, wallet: string, recipient: string): Promise<PreparedTx[]> {
+  async buildSwap(quote: SwapQuote, wallet: string, recipient: string, opts?: SwapBuildOptions): Promise<PreparedTx[]> {
     const { dex, payload } = checkedQuote(this.cfg, this.meta.name, quote);
     const nativeIn = quote.assetIn === NATIVE;
 
@@ -376,16 +389,21 @@ export class EvmDriver implements ChainDriver {
 
     if (!nativeIn) {
       const token = toAddress(quote.assetIn);
+      // The allowance is the wallet's for this router, shared by every buy of the wallet from this token. A swap may use it only
+      // when it also covers the other open buys (opts.allowance), so it never spends an amount approved for one of them; otherwise
+      // it approves that total itself. Never less than this swap needs, never unlimited.
+      const need = opts?.allowance !== undefined && opts.allowance > quote.amountIn ? opts.allowance : quote.amountIn;
+      if (need >= MAX_APPROVAL) throw new Error("Refusing an unlimited approval");
       const allowance = await this.client.readContract({
         address: token,
         abi: erc20Abi,
         functionName: "allowance",
         args: [owner, dex.router],
       });
-      if (allowance < quote.amountIn) {
+      if (allowance < need) {
         // USDT-style tokens refuse approve(non-zero -> non-zero), so clear a stale allowance first.
         if (allowance > 0n) txs.push(approveTx("approve-reset", token, dex.router, 0n, false));
-        txs.push(approveTx("approve", token, dex.router, quote.amountIn, txs.length > 0));
+        txs.push(approveTx("approve", token, dex.router, need, txs.length > 0));
       }
     }
     const deadline = BigInt(Math.floor(Date.now() / 1000) + SWAP_DEADLINE_SECONDS);
@@ -437,13 +455,15 @@ export class EvmDriver implements ChainDriver {
     return { fee: gas * fees.effectiveGasPrice, maxFee: limit * (fees.type === "eip1559" ? fees.maxFeePerGas : fees.gasPrice) };
   }
 
-  async simulate(tx: PreparedTx, wallet: string): Promise<SimulationResult> {
+  async simulate(tx: PreparedTx, wallet: string, opts?: ReadOptions): Promise<SimulationResult> {
     const { to, data, value } = parseTxPayload(tx.payload);
     // Vault mode: the operator sends the transaction, the wallet argument is only the vault that holds the funds.
     const account = toAddress(tx.from ?? wallet);
+    // Pinned to the block the tx depends on (see ReadOptions): "latest" on a node one block behind is the state before it.
+    const blockNumber = opts?.atBlock;
     try {
-      await this.client.call({ account, to, data, value });
-      const [gas, snapshot] = await Promise.all([this.client.estimateGas({ account, to, data, value }), this.feeSnapshot(0)]);
+      await this.client.call({ account, to, data, value, blockNumber });
+      const [gas, snapshot] = await Promise.all([this.client.estimateGas({ account, to, data, value, blockNumber }), this.feeSnapshot(0)]);
       const { effectiveGasPrice } = feesFor(snapshot, DEFAULT_FEE_LEVEL);
       return { ok: true, error: null, fee: gas * effectiveGasPrice, amountOut: null };
     } catch (err) {
@@ -453,7 +473,7 @@ export class EvmDriver implements ChainDriver {
   }
 
   /** `opts.feeLevel` picks the bid for inclusion (default "standard"); see fees.ts for what each level pays. */
-  async sign(tx: PreparedTx, key: SecretKey, opts?: FeeOptions): Promise<SignedTx> {
+  async sign(tx: PreparedTx, key: SecretKey, opts?: SignOptions): Promise<SignedTx> {
     const account = accountFromSecret(key);
     if (tx.from !== undefined && toAddress(tx.from) !== account.address.toLowerCase()) {
       throw new Error(`This transaction must be signed by ${toAddress(tx.from)}, but the key belongs to ${account.address.toLowerCase()}`);
@@ -463,18 +483,19 @@ export class EvmDriver implements ChainDriver {
     const estimateGas = async (): Promise<bigint> => {
       if (fixedGas !== undefined) return fixedGas;
       try {
-        const estimate = await this.client.estimateGas({ account: account.address, to, data, value });
+        const estimate = await this.client.estimateGas({ account: account.address, to, data, value, blockNumber: opts?.atBlock });
         return (estimate * GAS_BUFFER_NUM) / GAS_BUFFER_DEN;
       } catch (err) {
         if (!isExecutionFailure(err)) throw err;
         throw new Error(`Transaction would fail: ${revertReason(err)}`, { cause: err });
       }
     };
-    const [nonce, gas, snapshot] = await Promise.all([
-      opts?.nonce !== undefined ? Promise.resolve(opts.nonce) : this.client.getTransactionCount({ address: account.address, blockTag: "pending" }),
-      estimateGas(),
-      this.feeSnapshot(0),
-    ]);
+    const nextNonce = async (): Promise<number> => {
+      if (opts?.nonce !== undefined) return opts.nonce;
+      const pending = await this.client.getTransactionCount({ address: account.address, blockTag: "pending" });
+      return opts?.minNonce !== undefined && opts.minNonce > pending ? opts.minNonce : pending;
+    };
+    const [nonce, gas, snapshot] = await Promise.all([nextNonce(), estimateGas(), this.feeSnapshot(0)]);
     const fees = feesFor(snapshot, opts?.feeLevel ?? DEFAULT_FEE_LEVEL);
 
     const base = { chainId: this.cfg.evmChainId, nonce, gas, to, data, value };
@@ -497,7 +518,10 @@ export class EvmDriver implements ChainDriver {
       const text = errorText(err);
       if (ALREADY_KNOWN.test(text)) return;
       if (NONCE_TOO_LOW.test(text) && (await this.receiptOrNull(signed.hash as Hex))) return;
-      throw err;
+      // viem names every JSON-RPC -32000 "Missing or invalid parameters", whatever the node refused ("nonce too low", "replacement
+      // transaction underpriced", "insufficient funds" …): the stored error keeps the node's own words and the nonce.
+      const nonce = signed.validity.nonce ?? nonceOf(signed.raw);
+      throw new Error(`Sending the transaction${nonce === undefined ? "" : ` with nonce ${nonce}`} failed: ${rpcReason(err)}`, { cause: err });
     }
   }
 

@@ -95,7 +95,11 @@ flowchart LR
   basket and, in one transaction, consumes the credits and inserts the batch with one `pending` buy per leg.
 - **Executor.** Every 1.5 seconds it starts at most one step per wallet, in-flight transactions first, so EVM nonces
   stay ordered; different wallets and chains run in parallel. A step quotes and checks a buy, signs, broadcasts or
-  tracks it.
+  tracks it. A wallet with a transaction a node may hold (sent, or a send tried) starts nothing else until it settles,
+  also while it waits for its next check; one only signed and parked by the switches doesn't hold the wallet. On EVM an
+  approval covers every open buy of the wallet from that token (at most its balance, never unlimited), and a swap uses an
+  allowance only when it covers them all, so no buy spends what another one's swap relies on. The swap after its
+  approval is simulated at the approval's block and signed above the approval's nonce.
 - **Prices.** Stablecoins count as $1; other tokens use the catalog's market data (DexScreener), cached for five
   minutes. These prices feed USD limits and checks that can only hold a buy back; they never set an amount or a
   minimum output.
@@ -122,7 +126,7 @@ strategy's delivery never becomes another strategy's deposit.
 | Batch | credits consumed + batch + one `pending` buy per leg, one transaction | a credit is spent once (the consumed count is checked); one buy per leg: UNIQUE(batch_id, asset_in, asset_out, kind) |
 | Quote / limits / guards / simulate | status `quoted` → `simulated` | on restart reset to `pending` (nothing signed yet) |
 | Hold back | a credit back to the pot, with the buy's id | the money returns once: UNIQUE(source_execution_id); a retry of that buy is refused |
-| Sign | raw tx stored, status `signed` | recovery point: re-broadcast, never re-sign |
+| Sign | raw tx stored, status `signed`; the first send attempt marked on it | recovery point: re-broadcast, never re-sign; once a send was tried the wallet waits for it |
 | Broadcast | `submitted` | re-broadcast while pending; `expired` only after three answers 15 s apart; the replacement reuses the nonce, and a tx that turns up after all is tracked again |
 | Confirm | `confirmed`, fee, measured output | forward child created once (UNIQUE(parent_id, kind)) |
 

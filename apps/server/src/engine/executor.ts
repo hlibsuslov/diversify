@@ -7,6 +7,8 @@ import {
   type DeliveryMode,
   type FeeLevel,
   type PreparedTx,
+  type SignOptions,
+  type SwapBuildOptions,
   type SwapQuote,
   type VaultSupport,
 } from "../chains/types.ts";
@@ -133,9 +135,20 @@ export class Executor {
   async tick(): Promise<void> {
     const killSwitch = this.store.getSettings().killSwitch;
     const due = this.store.dueExecutions(ACTIVE, 200);
+    // A wallet with a transaction a node may hold belongs to that execution until the transaction settles, due or not: between
+    // two checks of it (a retry after an RPC error, the gap between expiry checks) another execution of the wallet would read the
+    // pending nonce and the router's allowance as if that transaction did not exist, sign on the same nonce, and spend the
+    // allowance its swap relies on.
+    const held = new Set(
+      this.store
+        .executionsByStatus(IN_FLIGHT)
+        .filter(mayBeSent)
+        .map((e) => e.walletId),
+    );
     const firstPerWallet = new Map<string, ExecutionRow>();
     for (const e of due) {
       if (killSwitch && e.status === "pending" && (e.kind === "auto_buy" || e.kind === "manual_buy" || e.kind === "gas_topup")) continue;
+      if (!IN_FLIGHT.includes(e.status) && held.has(e.walletId)) continue;
       // In-flight work on a wallet goes first: nonces must stay ordered.
       const current = firstPerWallet.get(e.walletId);
       if (!current || (IN_FLIGHT.includes(e.status) && !IN_FLIGHT.includes(current.status))) firstPerWallet.set(e.walletId, e);
@@ -342,7 +355,8 @@ export class Executor {
     const isTopUp = e.kind === "gas_topup";
 
     let amountIn = BigInt(e.amountIn);
-    if (realFunds) amountIn = await this.clampToBalance(e, wallet, driver, amountIn);
+    let balanceIn: bigint | null = null;
+    if (realFunds) ({ amount: amountIn, balance: balanceIn } = await this.clampToBalance(e, wallet, driver, amountIn));
 
     const usdIn = await this.prices.valueUsd(e.chain, e.assetIn, amountIn).catch(() => null);
     // The rent of a recipient's account this buy already opened (a preparation that landed before it was quoted again) is money
@@ -439,6 +453,9 @@ export class Executor {
     let delivery: DeliveryMode = choice.mode;
     if (delivery === "direct") this.assertRecipientAllowed(e, strategy);
     let txs: PreparedTx[] = [];
+    const build: SwapBuildOptions = { feeLevel };
+    // A vault approves inside its own swap; a custodial wallet's approval is shared by its buys of the token (allowanceTarget).
+    if (balanceIn !== null && !vault && e.assetIn !== NATIVE) build.allowance = this.allowanceTarget(e, amountIn, balanceIn);
     if (realFunds) {
       if (vault) txs = await vault.support.buildSwap(quote, wallet.address, vault.operator);
       else if (delivery === "direct") {
@@ -446,7 +463,7 @@ export class Executor {
           const route = await buildDirectRoute(driver, quote, {
             wallet: wallet.address,
             recipient: e.toAddress!,
-            fee: { feeLevel },
+            fee: build,
             pinned: dex !== "auto",
             quoteRequest: { assetIn: e.assetIn, assetOut, amountIn, slippageBps, wallet: wallet.address },
             // A tokenized stock keeps its premium and market-hours checks on the first quote only: no second route for it.
@@ -468,11 +485,11 @@ export class Executor {
         } catch (err) {
           if (!(err instanceof DirectUnsupportedError)) throw err;
           delivery = this.directFallback(e, strategy, choice.policy, err.reason);
-          txs = await driver.buildSwap(quote, wallet.address, wallet.address, { feeLevel });
+          txs = await driver.buildSwap(quote, wallet.address, wallet.address, build);
           // The fallback adds a transfer the direct route would not have had: the strategy's fee limit covers the whole operation.
           if (checkFees) await guardFees({ transfers: 1 });
         }
-      } else txs = await driver.buildSwap(quote, wallet.address, wallet.address, { feeLevel });
+      } else txs = await driver.buildSwap(quote, wallet.address, wallet.address, build);
     }
     this.assertRecipients(e, wallet, txs, delivery);
     // Preparation steps (a token account opened for the recipient) are part of the operation too. Their rent is a deposit that stays on
@@ -503,6 +520,24 @@ export class Executor {
         delivery,
       },
     };
+  }
+
+  /**
+   * What the router's allowance must cover before this buy may use it without approving: its own amount and that of every other
+   * open buy of the wallet from the same token, at most what the wallet holds. An allowance belongs to the wallet and the router,
+   * not to one buy, so an approval of the buy's own amount alone could be spent by another buy before its swap lands (and the
+   * swap would revert, its approval paid for nothing). Approving the total once also spares the other buys their approvals.
+   * A leg waiting for the US session and money that only exists in a test are left out: they approve for themselves if they run.
+   */
+  private allowanceTarget(e: ExecutionRow, amountIn: bigint, balance: bigint): bigint {
+    const now = Date.now();
+    let total = amountIn;
+    for (const o of this.store.openBuysFrom(e.walletId, e.assetIn, e.id)) {
+      if ((o.notBefore !== null && Date.parse(o.notBefore) > now) || this.simulatedFunds(o)) continue;
+      total += BigInt(o.amountIn);
+    }
+    if (total <= balance) return total;
+    return balance > amountIn ? balance : amountIn;
   }
 
   /**
@@ -681,8 +716,8 @@ export class Executor {
     return { txs, patch: { amountIn: amount.toString(), usdValue: usd, route: `→ ${e.toAddress}` } };
   }
 
-  /** Never spend the gas reserve; never spend more than the wallet holds. */
-  private async clampToBalance(e: ExecutionRow, wallet: WalletRow, driver: ChainDriver, amount: bigint): Promise<bigint> {
+  /** Never spend the gas reserve; never spend more than the wallet holds. Also returns the balance of the input asset. */
+  private async clampToBalance(e: ExecutionRow, wallet: WalletRow, driver: ChainDriver, amount: bigint): Promise<{ amount: bigint; balance: bigint }> {
     const reserve = BigInt(this.store.getSettings().gasReserve[e.chain] ?? CHAINS[e.chain].defaultGasReserve);
     const vault = this.vaultContext(wallet, driver);
     if (vault) {
@@ -691,13 +726,13 @@ export class Executor {
       if (opNative < reserve / 4n) throw new SkipError(`Operator ${vault.operator} needs ${CHAINS[e.chain].nativeSymbol} for network fees`);
       const balance = await driver.getBalance(wallet.address, e.assetIn);
       if (balance <= 0n) throw new SkipError("Vault balance is zero");
-      return amount > balance ? balance : amount;
+      return { amount: amount > balance ? balance : amount, balance };
     }
     const native = await driver.getBalance(wallet.address, NATIVE);
     if (e.assetIn === NATIVE) {
       const available = native - reserve;
       if (available <= 0n) throw new SkipError(`Balance is within the gas reserve (${CHAINS[e.chain].nativeSymbol})`);
-      return amount > available ? available : amount;
+      return { amount: amount > available ? available : amount, balance: native };
     }
     if (native < reserve / 4n) {
       const reason = `Not enough ${CHAINS[e.chain].nativeSymbol} for network fees`;
@@ -707,7 +742,7 @@ export class Executor {
     }
     const balance = await driver.getBalance(wallet.address, e.assetIn);
     if (balance <= 0n) throw new SkipError("Token balance is zero");
-    return amount > balance ? balance : amount;
+    return { amount: amount > balance ? balance : amount, balance };
   }
 
   // ------------------------------------------------------------------ paper mode
@@ -736,10 +771,23 @@ export class Executor {
 
   // ------------------------------------------------------------------ live (and simulator) path
 
-  private async signAndSend(e: ExecutionRow, wallet: WalletRow, driver: ChainDriver, txs: PreparedTx[], index: number): Promise<void> {
+  /**
+   * `after`: the receipt of the transaction this one follows in the same operation (the approval before its swap). The swap is
+   * simulated and estimated at that block and signed above that nonce: a node one block behind the one that gave the receipt would
+   * otherwise see no allowance yet (a sound swap fails its simulation with "STF") and count the approval's nonce as still free
+   * (the swap is refused with "nonce too low").
+   */
+  private async signAndSend(
+    e: ExecutionRow,
+    wallet: WalletRow,
+    driver: ChainDriver,
+    txs: PreparedTx[],
+    index: number,
+    after?: { block: bigint; nonce: number | undefined },
+  ): Promise<void> {
     const tx = txs[index];
     if (!tx) throw new PermanentError("Nothing to sign");
-    const sim = await driver.simulate(tx, tx.from ?? wallet.address);
+    const sim = await driver.simulate(tx, tx.from ?? wallet.address, after ? { atBlock: after.block } : undefined);
     if (!sim.ok) {
       // Out of gas (fees, or rent for a token account) is not a broken trade: wait for the coin to arrive.
       if (await this.outOfGas(e, driver, sim.error))
@@ -779,9 +827,12 @@ export class Executor {
     }
     const feeLevel = this.feeLevel(e);
     const nonce = this.reusableNonce(e, tx.label);
-    const signed = await this.vault.withSecret(wallet.secret!, walletAad(wallet), (key) =>
-      driver.sign(tx, key, { feeLevel, ...(nonce !== undefined ? { nonce } : {}) }),
-    );
+    const signOpts: SignOptions = { feeLevel, ...(nonce !== undefined ? { nonce } : {}) };
+    if (after) {
+      signOpts.atBlock = after.block;
+      if (after.nonce !== undefined) signOpts.minNonce = after.nonce + 1;
+    }
+    const signed = await this.vault.withSecret(wallet.secret!, walletAad(wallet), (key) => driver.sign(tx, key, signOpts));
     const record: TxRecord = {
       label: tx.label,
       signed,
@@ -808,6 +859,9 @@ export class Executor {
         this.save(e, { error: `Signed, not sent: ${blocked}`, nextAttemptAt: Date.now() + 10_000 });
         return;
       }
+      // From the first attempt on, a node may hold the tx even when the call fails (a timeout, a refusal from one node of several):
+      // the wallet waits for it (tick()). Stored before the call, so a stop during it can't lose the mark.
+      if (record.sentAt === undefined) e = this.save(e, { txs: e.txs.map((t) => (t.signed.hash === record.signed.hash ? { ...t, sentAt: Date.now() } : t)) });
     }
     await driver.broadcast(record.signed);
     const txs = e.txs.map((t) => (t.signed.hash === record.signed.hash ? { ...t, state: "submitted" as const, lastBroadcastAt: Date.now() } : t));
@@ -910,7 +964,7 @@ export class Executor {
       // e.g. the swap after its approval: simulate and sign it now that the approval has landed.
       const wallet2 = this.store.getWallet(e.walletId)!;
       e = this.save(e, { txs, feeNative: fee, status: "simulated" });
-      await this.signAndSend(e, wallet2, driver, remaining, 0);
+      await this.signAndSend(e, wallet2, driver, remaining, 0, { block: status.height, nonce: record.signed.validity.nonce });
       return;
     }
     // A buy whose output could not be measured is credited with its guaranteed floor, never the quote's hope: a forward of
@@ -1057,6 +1111,15 @@ export class Executor {
     this.bus.publish({ type: "execution", execution: publicExecution(next) });
     return next;
   }
+}
+
+/**
+ * Whether a node may hold one of this in-flight execution's transactions: it was sent, or a send was tried (the node may have
+ * taken it although the call failed). A transaction only signed and parked by the switches (emergency stop, live trading off) never
+ * reached one: another execution of the wallet may still run, a withdrawal during the emergency stop included, and takes its nonce.
+ */
+function mayBeSent(e: ExecutionRow): boolean {
+  return e.status === "submitted" || e.txs.some((t) => t.state === "submitted" || (t.state === "signed" && t.sentAt !== undefined));
 }
 
 function isTransfer(e: ExecutionRow): boolean {
