@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { ChainLabel } from "@/components/common/chain-icon";
 import { CircleDollarSignIcon, PlusIcon, SplitIcon, Trash2Icon } from "lucide-react";
 import { toast } from "sonner";
@@ -21,44 +21,58 @@ import { useTokensByAddress } from "@/hooks/use-tokens";
 import { BasketEffect } from "./basket-effect";
 import { StockMixNote } from "./stock-mix-note";
 import { ORDERED_CHAIN_KEYS } from "@/lib/chains";
-import { normalizeDecimal } from "@/lib/format";
+import { formatPct, normalizeDecimal } from "@/lib/format";
 import { useT } from "@/lib/i18n";
 import { isStock } from "@/lib/stocks";
 import { isThinLiquidity } from "@/lib/token-check";
+import { cn } from "@/lib/utils";
 import { WeightBar } from "./weight-bar";
-import { addWeight, equalWeights, removeWeight, setWeight } from "./weight-math";
+import {
+  addRow,
+  allocated,
+  clampBps,
+  equalWeights,
+  fillRest,
+  keepRestInCash,
+  removeRow,
+  scaleTo100,
+  setWeight,
+  splitEqually,
+  TOTAL,
+  type WeightRow,
+} from "./weight-math";
 
 export interface BasketTarget {
   basket?: Basket;
   seed?: { chain?: ChainKey; token?: string };
 }
 
-interface Row {
-  /** Token address, or CASH for the share kept in stablecoins. */
-  token: string;
-  bps: number;
-}
-
 const MAX_ITEMS = 20;
-/** A stablecoin share starts small: it is a cushion, not the point of the basket. */
-const CASH_START_BPS = 1_000;
+
+/** A weight as people write it: "40%", "92.5%", "33.33%". */
+const pct = (bps: number) => formatPct(bps / 100, { digits: bps % 100 === 0 ? 0 : bps % 10 === 0 ? 1 : 2 });
 
 export function BasketDialog({ target, sectors, onClose }: { target: BasketTarget | null; sectors: string[]; onClose: () => void }) {
   return target ? <Editor key={target.basket?.id ?? "new"} target={target} sectors={sectors} onClose={onClose} /> : null;
 }
 
-/** Percent box that commits on blur or Enter, so typing "12." does not jump around. */
+/** Percent box that commits on blur or Enter, so typing "12." does not jump around. An empty box is a row at 0%. */
 function WeightInput({ label, bps, onCommit }: { label: string; bps: number; onCommit: (bps: number) => void }) {
+  const shown = bps === 0 ? "" : String(bps / 100);
   return (
     <InputGroup className="w-24 shrink-0">
       <InputGroupInput
         aria-label={label}
         inputMode="decimal"
         key={bps}
-        defaultValue={String(bps / 100)}
+        defaultValue={shown}
+        placeholder="0"
         onBlur={(e) => {
-          const v = Number(normalizeDecimal(e.target.value));
-          if (Number.isFinite(v) && v > 0 && Math.round(v * 100) !== bps) onCommit(v * 100);
+          const text = normalizeDecimal(e.currentTarget.value);
+          const v = text === "" ? 0 : Number(text);
+          if (Number.isFinite(v) && v >= 0 && clampBps(v * 100) !== bps) onCommit(v * 100);
+          // Nothing changed, or the text was not a number: show the row's weight again.
+          else e.currentTarget.value = shown;
         }}
         onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
         className="tabular-nums"
@@ -85,15 +99,16 @@ function Editor({ target, sectors, onClose }: { target: BasketTarget; sectors: s
   const [chain, setChain] = useState<ChainKey>(editing?.chain ?? target.seed?.chain ?? "ethereum");
   const [sector, setSector] = useState(editing?.sector ?? "");
   const [description, setDescription] = useState(editing?.description ?? "");
-  const [rows, setRows] = useState<Row[]>(() =>
+  const [rows, setRows] = useState<WeightRow[]>(() =>
     editing
-      ? editing.items.map((i) => ({ token: i.token, bps: i.weightBps }))
+      ? editing.items.map((i) => ({ token: i.token, bps: i.weightBps, edited: 0 }))
       : target.seed?.token
-        ? [{ token: target.seed.token, bps: 10_000 }]
-        : equalWeights(2).map((bps) => ({ token: "", bps })),
+        ? [{ token: target.seed.token, bps: TOTAL, edited: 0 }]
+        : equalWeights(2).map((bps) => ({ token: "", bps, edited: 0 })),
   );
   const [error, setError] = useState<string | null>(null);
   const save = useSaveBasket();
+  const statusRef = useRef<HTMLDivElement>(null);
 
   const known = useTokensByAddress(
     chain,
@@ -108,28 +123,31 @@ function Editor({ target, sectors, onClose }: { target: BasketTarget; sectors: s
   const tokenEntries = entries.filter((e) => e.row.token !== CASH);
   const full = rows.length >= MAX_ITEMS;
 
-  /** Same rows with new weights; `base` supplies the token of each position. */
-  const reweigh = (weights: number[], base: Row[]): Row[] => weights.map((bps, i) => ({ token: base[i]?.token ?? "", bps }));
-  const weightsOf = (r: Row[]) => r.map((x) => x.bps);
+  // The sum is free while editing; Save waits for exactly 100% with a share on every row.
+  const sumBps = allocated(rows);
+  const left = TOTAL - sumBps;
+  const emptyRow = rows.some((r) => r.bps === 0);
+  const ready = left === 0 && !emptyRow;
+  const status =
+    left > 0
+      ? t("baskets.dialog.allocated", { allocated: pct(sumBps), left: pct(left) })
+      : left < 0
+        ? t("baskets.dialog.over", { over: pct(-left) })
+        : t("baskets.dialog.allocatedAll", { allocated: pct(sumBps) });
 
-  const changeWeight = (i: number, bps: number) => setRows((r) => reweigh(setWeight(weightsOf(r), i, bps), r));
-  const addRow = (token: string, bps?: number) =>
-    setRows((r) => {
-      const base = [...r, { token, bps: 0 }];
-      const next = addWeight(weightsOf(r));
-      return reweigh(bps ? setWeight(next, r.length, bps) : next, base);
-    });
-  const removeRow = (i: number) =>
-    setRows((r) =>
-      reweigh(
-        removeWeight(weightsOf(r), i),
-        r.filter((_, j) => j !== i),
-      ),
-    );
+  const changeWeight = (i: number, bps: number) => setRows((r) => setWeight(r, i, bps));
+  const add = (token: string) => setRows((r) => addRow(r, token));
+  const remove = (i: number) => setRows((r) => removeRow(r, i));
   const setToken = (i: number, token: string) => setRows((r) => r.map((x, j) => (j === i ? { ...x, token } : x)));
+  /** A fix always brings the sum to 100%, so its button goes away: focus moves to the line that says so. */
+  const fix = (apply: (r: WeightRow[]) => WeightRow[]) => {
+    setRows(apply);
+    statusRef.current?.focus();
+  };
 
   async function submit() {
     setError(null);
+    if (!ready) return;
     if (rows.some((r) => !r.token)) return setError(t("baskets.dialog.chooseEveryRow"));
     if (rows.every((r) => r.token === CASH)) return setError(t("baskets.dialog.addOne"));
     const parsed = BasketInput.safeParse({
@@ -165,15 +183,20 @@ function Editor({ target, sectors, onClose }: { target: BasketTarget; sectors: s
       description={t("baskets.dialog.description")}
       footer={
         <>
-          {error && (
-            <FieldError className="mr-auto" role="alert">
-              {error}
-            </FieldError>
+          {(error || !ready) && (
+            <div className="mr-auto flex min-w-0 flex-col gap-1 sm:flex-1">
+              {error && <FieldError role="alert">{error}</FieldError>}
+              {!ready && (
+                <p id="b-save-reason" className="text-sm text-muted-foreground">
+                  {left !== 0 ? t("baskets.dialog.saveNeeds100") : t("baskets.dialog.saveNeedsShares")}
+                </p>
+              )}
+            </div>
           )}
           <Button variant="outline" onClick={onClose}>
             {t("common.cancel")}
           </Button>
-          <Button onClick={() => void submit()} disabled={save.isPending}>
+          <Button onClick={() => void submit()} disabled={save.isPending || !ready} aria-describedby={ready ? undefined : "b-save-reason b-alloc-status"}>
             {save.isPending && <Spinner data-icon="inline-start" />}
             {editing ? t("baskets.dialog.save") : t("baskets.dialog.create")}
           </Button>
@@ -259,7 +282,7 @@ function Editor({ target, sectors, onClose }: { target: BasketTarget; sectors: s
               variant="ghost"
               size="sm"
               className="-mr-2 text-muted-foreground"
-              onClick={() => setRows((r) => reweigh(equalWeights(r.length), r))}
+              onClick={() => setRows(splitEqually)}
               disabled={rows.length < 2}
             >
               <SplitIcon data-icon="inline-start" />
@@ -286,7 +309,7 @@ function Editor({ target, sectors, onClose }: { target: BasketTarget; sectors: s
                           className="flex-1"
                         />
                         <WeightInput label={t("baskets.dialog.rowWeightPercent", { n: i + 1 })} bps={row.bps} onCommit={(bps) => changeWeight(i, bps)} />
-                        <RemoveButton label={t("baskets.dialog.removeRow", { n: i + 1 })} disabled={rows.length === 1} onClick={() => removeRow(i)} />
+                        <RemoveButton label={t("baskets.dialog.removeRow", { n: i + 1 })} disabled={rows.length === 1} onClick={() => remove(i)} />
                       </div>
                       {meta && (
                         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
@@ -298,18 +321,18 @@ function Editor({ target, sectors, onClose }: { target: BasketTarget; sectors: s
                       )}
                       <Slider
                         aria-label={t("baskets.dialog.rowWeight", { n: i + 1 })}
-                        min={0.5}
+                        min={0}
                         max={100}
                         step={0.5}
                         value={[row.bps / 100]}
-                        onValueChange={([v]) => changeWeight(i, (v ?? 1) * 100)}
+                        onValueChange={([v]) => changeWeight(i, (v ?? 0) * 100)}
                       />
                     </li>
                   );
                 })}
               </ul>
             )}
-            {addButton(t("baskets.dialog.addToken"), () => addRow(""))}
+            {addButton(t("baskets.dialog.addToken"), () => add(""))}
             <StockMixNote tokens={known} />
           </div>
 
@@ -321,21 +344,53 @@ function Editor({ target, sectors, onClose }: { target: BasketTarget; sectors: s
                   {t("baskets.dialog.keepStable")}
                 </span>
                 <WeightInput label={t("baskets.dialog.stablePercent")} bps={cashEntry.row.bps} onCommit={(bps) => changeWeight(cashEntry.i, bps)} />
-                <RemoveButton label={t("baskets.dialog.removeStable")} disabled={rows.length === 1} onClick={() => removeRow(cashEntry.i)} />
+                <RemoveButton label={t("baskets.dialog.removeStable")} disabled={rows.length === 1} onClick={() => remove(cashEntry.i)} />
               </div>
               <Slider
                 aria-label={t("baskets.dialog.stableShare")}
-                min={0.5}
+                min={0}
                 max={100}
                 step={0.5}
                 value={[cashEntry.row.bps / 100]}
-                onValueChange={([v]) => changeWeight(cashEntry.i, (v ?? 1) * 100)}
+                onValueChange={([v]) => changeWeight(cashEntry.i, (v ?? 0) * 100)}
               />
             </div>
           ) : (
-            addButton(t("baskets.dialog.addStable"), () => addRow(CASH, CASH_START_BPS))
+            addButton(t("baskets.dialog.addStable"), () => add(CASH))
           )}
           {full && <p className="text-sm text-muted-foreground">{t("baskets.dialog.full", { max: MAX_ITEMS })}</p>}
+
+          <div className="flex flex-col gap-3 border-t pt-4">
+            <div
+              ref={statusRef}
+              id="b-alloc-status"
+              role="status"
+              aria-live="polite"
+              tabIndex={-1}
+              className="flex flex-col gap-1 rounded-sm text-sm outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+            >
+              <p className={cn("font-medium tabular-nums", left > 0 ? "text-warning" : left < 0 ? "text-danger" : "text-muted-foreground")}>{status}</p>
+              {emptyRow && <p className="text-muted-foreground">{t("baskets.dialog.emptyShare")}</p>}
+            </div>
+            {left !== 0 && (
+              <fieldset aria-label={t("baskets.dialog.fixes")} className="flex min-w-0 flex-wrap gap-2">
+                {left > 0 && tokenEntries.length > 0 && (
+                  <Button type="button" variant="outline" size="sm" onClick={() => fix(fillRest)}>
+                    {t("baskets.dialog.fillRest")}
+                  </Button>
+                )}
+                <Button type="button" variant="outline" size="sm" onClick={() => fix(scaleTo100)}>
+                  {t("baskets.dialog.scaleTo100")}
+                </Button>
+                {left > 0 && (Boolean(cashEntry) || !full) && (
+                  <Button type="button" variant="outline" size="sm" onClick={() => fix(keepRestInCash)}>
+                    <CircleDollarSignIcon data-icon="inline-start" />
+                    {t("baskets.dialog.keepRestStable")}
+                  </Button>
+                )}
+              </fieldset>
+            )}
+          </div>
           {editing && <BasketEffect basketId={editing.id} items={rows.map((r) => ({ token: r.token, weightBps: r.bps }))} />}
         </section>
       </FieldGroup>

@@ -27,3 +27,14 @@ export async function setWeight(dialog: Locator, n: number, percent: string): Pr
 export function weightOf(dialog: Locator, n: number): Locator {
   return dialog.getByLabel(t("baskets.dialog.rowWeightPercent", { n }), { exact: true });
 }
+
+/** The line under the weights that says what is allocated, what is left or how far over ("Allocated 90% · 10% left"). */
+export function allocation(dialog: Locator): Locator {
+  // The editor's only live status while nothing is being saved (the Save button's spinner is one too).
+  return dialog.getByRole("status");
+}
+
+/** One of the buttons that bring the weights to 100%: Fill the rest, Scale to 100%, Keep the rest in stablecoins. */
+export function weightFix(dialog: Locator, key: "fillRest" | "scaleTo100" | "keepRestStable"): Locator {
+  return dialog.getByRole("group", { name: t("baskets.dialog.fixes") }).getByRole("button", { name: t(`baskets.dialog.${key}`) });
+}
