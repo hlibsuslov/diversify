@@ -90,6 +90,7 @@ describe("bStocks in the catalog", () => {
   let enabled: ChainKey[];
   /** What Binance's list answers; null fails the request. */
   let list: { data: unknown[] } | null;
+  let fetchMock: ReturnType<typeof mockFetch>;
 
   beforeEach(() => {
     store = new Store(openDb(":memory:"));
@@ -98,7 +99,7 @@ describe("bStocks in the catalog", () => {
     const chains = { enabled: (c: ChainKey) => enabled.includes(c) } as unknown as ChainRegistry;
     catalog = new TokenCatalog(store, chains, new EventBus(store));
     vi.spyOn(console, "log").mockImplementation(() => undefined);
-    mockFetch((url) => {
+    fetchMock = mockFetch((url) => {
       if (url === BSTOCKS_LIST_URL) return list ? json(list) : json({}, 500);
       if (url === XSTOCKS_PRICE("SNXXx")) return json({ quote: 40 });
       if (url === XSTOCKS_PRICE("NVDAx")) return json({ quote: 180 });
@@ -120,10 +121,11 @@ describe("bStocks in the catalog", () => {
     expect(store.getToken("bsc", QQQB)).toBeNull();
   });
 
-  it("lists nothing on a chain that is off: bStocks are on BNB Chain only", async () => {
+  it("asks Binance nothing while BNB Chain is off: bStocks are on BNB Chain only", async () => {
     enabled = ["ethereum"];
     await catalog.syncStocks();
     expect(store.queryTokens({ assetClass: "stock", sort: "symbol", limit: 10, offset: 0 }).total).toBe(0);
+    expect(requestedUrls(fetchMock)).not.toContain(BSTOCKS_LIST_URL);
   });
 
   it("keeps them out of the trusted universe until it is known who can receive them", async () => {

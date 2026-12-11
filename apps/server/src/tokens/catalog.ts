@@ -113,7 +113,12 @@ export class TokenCatalog {
    * research) when the list omits them; a stock whose decimals nobody states is left out.
    */
   async syncStocks(): Promise<number> {
-    const [x, ondo, b] = await Promise.all([fetchXStocks().catch(() => []), fetchOndoStocks().catch(() => []), fetchBStocks().catch(() => [])]);
+    // bStocks are on BNB Chain only: no request to Binance's list when it is off.
+    const [x, ondo, b] = await Promise.all([
+      fetchXStocks().catch(() => []),
+      fetchOndoStocks().catch(() => []),
+      this.chains.enabled("bsc") ? fetchBStocks().catch(() => []) : [],
+    ]);
     let added = 0;
     this.store.transaction(() => {
       for (const s of [...x, ...ondo, ...b]) {
