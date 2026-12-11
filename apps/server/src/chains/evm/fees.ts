@@ -9,6 +9,9 @@ import type { FeeModel } from "./dexes.ts";
  */
 export const TYPICAL_SWAP_GAS = 150_000n;
 
+/** Typical gas of the ERC-20 approve() a token-paid swap sends first (USDT, USDC: 45k–50k for a fresh allowance). */
+export const TYPICAL_APPROVAL_GAS = 50_000n;
+
 /** estimateSwapFee() is cached this long; sign() always reads fresh fees. */
 export const FEE_CACHE_MS = 30_000;
 

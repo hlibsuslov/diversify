@@ -1,0 +1,205 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { FastifyInstance } from "fastify";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { NATIVE, type Strategy, type Wallet } from "@diversify/shared";
+import { buildServer } from "../src/api/http.ts";
+import { createApp, type App } from "../src/app.ts";
+import { MOCK_NATIVE_PRICE_USD, MOCK_TOKENS } from "../src/chains/mock/driver.ts";
+import { loadConfig } from "../src/config.ts";
+import type { ExecutionRow } from "../src/db/store.ts";
+
+/**
+ * Issue #26 replayed on the simulator: a 7-token basket, a $4.40 USDT deposit, a swap fee of about $0.02 and an approval of
+ * about $0.004. The fee limit is applied when the batch is planned, so no leg is ever planned that the executor would then
+ * send back to the pot.
+ */
+
+// The simulator has four tokens to buy; the basket of the issue has seven. These exist for this file only (each test file
+// runs in its own module graph), priced like the real ones.
+const ISSUE_TOKENS = [
+  ["AAVE", 300, 2250],
+  ["UNI", 9, 1950],
+  ["LINK", 23, 1450],
+  ["ENA", 0.6, 1450],
+  ["ONDO", 1.1, 1450],
+  ["LIT", 0.9, 770],
+  ["FT", 0.5, 680],
+] as const;
+const BASKET = ISSUE_TOKENS.map(([symbol, priceUsd, weightBps], i) => {
+  const address = `0x00000000000000000000000000000000000000f${i + 1}`;
+  MOCK_TOKENS.push({ address, symbol: `m${symbol}`, name: `Mock ${symbol}`, decimals: 18, priceUsd });
+  return { token: address, weightBps };
+});
+const [AAVE, UNI] = BASKET.map((b) => b.token);
+const mUSD = MOCK_TOKENS[0]!.address;
+const mBTC = MOCK_TOKENS[1]!.address;
+const E18 = 10n ** 18n;
+const PASSWORD = "correct horse battery staple";
+const usd = (n: number) => BigInt(Math.round(n * 1e6)); // mUSD has 6 decimals
+/** A fee of `usd` dollars in the simulator's coin. */
+const coin = (usd: number) => BigInt(Math.round((usd / MOCK_NATIVE_PRICE_USD) * 1e18));
+
+let app: App;
+let server: FastifyInstance;
+let dir = "";
+let seq = 0;
+
+beforeAll(async () => {
+  dir = mkdtempSync(join(tmpdir(), "diversify-fee-floor-"));
+  app = await createApp(loadConfig({ DIVERSIFY_DATA_DIR: dir, DIVERSIFY_CHAINS: "mock", DIVERSIFY_AUTH: "none" }));
+  server = await buildServer(app);
+  expect((await call("POST", "/api/vault/init", { password: PASSWORD })).status).toBe(200);
+});
+afterAll(async () => {
+  await server.close();
+  app.stop();
+  rmSync(dir, { recursive: true, force: true });
+});
+afterEach(() => vi.restoreAllMocks());
+
+async function call<T>(method: "GET" | "POST", url: string, body?: unknown): Promise<{ status: number; body: T }> {
+  const res = await server.inject({ method, url, payload: body as object });
+  return { status: res.statusCode, body: res.json() as T };
+}
+
+/** Today's mainnet fees of the issue: ~$0.02 a swap and ~$0.004 an approval, $0.024 a buy paid with a token. */
+function issueFees(swapUsd = 0.02, approvalUsd = 0.004): void {
+  vi.spyOn(app.chains.mock, "estimateSwapFee").mockResolvedValue(coin(swapUsd));
+  vi.spyOn(app.chains.mock, "estimateApprovalFee").mockResolvedValue(coin(approvalUsd));
+}
+
+/** A strategy's own wallet with 1 coin for gas (well above the reserve), recorded before the strategy exists. */
+async function wallet(): Promise<Wallet> {
+  const res = await call<Wallet>("POST", "/api/wallets", { mode: "generate", chain: "mock", label: `Wallet ${++seq}` });
+  expect(res.status, JSON.stringify(res.body)).toBe(200);
+  app.chains.mock.injectDeposit(res.body.address, NATIVE, E18);
+  await app.monitor.tick("mock");
+  return res.body;
+}
+
+async function strategy(w: Wallet, patch: Record<string, unknown> = {}, items: { token: string; weightBps: number }[] = BASKET): Promise<Strategy> {
+  const basket = await call<{ id: string }>("POST", "/api/baskets", { name: `Basket ${++seq}`, chain: "mock", items });
+  expect(basket.status, JSON.stringify(basket.body)).toBe(200);
+  const res = await call<Strategy>("POST", "/api/strategies", {
+    name: `WEB3 ${seq}`,
+    enabled: true,
+    walletId: w.id,
+    percentBps: 10_000,
+    triggerAssets: [mUSD],
+    allocation: { mode: "basket", basketId: basket.body.id },
+    schedule: { mode: "per_deposit" },
+    catchUpBps: 0,
+    maxAssetsPerBuy: 20,
+    maxFeePct: 2,
+    ...patch,
+  });
+  expect(res.status, JSON.stringify(res.body)).toBe(200);
+  return res.body;
+}
+
+/** A real deposit to the wallet, scanned and batched: the buys it planned. */
+async function deposit(w: Wallet, asset: string, amount: bigint): Promise<ExecutionRow[]> {
+  const before = new Set(app.store.listExecutions({ limit: 1000, offset: 0 }).items.map((e) => e.id));
+  app.chains.mock.injectDeposit(w.address, asset, amount);
+  await app.monitor.tick("mock");
+  await app.scheduler.tick();
+  // Largest first: the order the batch planned its legs in, whatever order they were written in.
+  return app.store
+    .listExecutions({ limit: 1000, offset: 0 })
+    .items.filter((e) => !before.has(e.id))
+    .map((e) => app.store.getExecution(e.id)!)
+    .sort((a, b) => (BigInt(b.amountIn) > BigInt(a.amountIn) ? 1 : BigInt(b.amountIn) < BigInt(a.amountIn) ? -1 : 0));
+}
+
+const waiting = async (s: Strategy) => (await call<Strategy>("GET", `/api/strategies/${s.id}`)).body.state.waitingReason;
+const amountUsd = (e: ExecutionRow) => Number(e.amountIn) / 1e6;
+
+describe("issue #26: a $4.40 deposit into a 7-token basket at ~$0.024 a buy", () => {
+  it("plans no leg below the fee floor ($0.024 at 2% = $1.20), and every leg it plans is bought: nothing goes back to the pot", async () => {
+    issueFees();
+    const w = await wallet();
+    const s = await strategy(w);
+    const legs = await deposit(w, mUSD, usd(4.4));
+
+    // Not seven legs of $0.29 to $0.99: the two largest weights, each well above $1.20.
+    expect(legs.map((e) => e.kind)).toEqual(["auto_buy", "auto_buy"]);
+    expect(legs.map((e) => e.assetOut)).toEqual([AAVE, UNI]);
+    for (const e of legs) expect(amountUsd(e)).toBeGreaterThanOrEqual(1.2);
+    expect(legs.reduce((sum, e) => sum + BigInt(e.amountIn), 0n)).toBe(usd(4.4));
+    const batch = app.store.getBatch(legs[0]!.batchId!)!;
+    expect(batch.plan.feeEstimateUsd).toBeCloseTo(2 * 0.024, 10);
+
+    for (const e of legs) {
+      const done = await app.executor.drive(e.id);
+      expect(done.status, done.error ?? "").toBe("confirmed");
+      expect(app.store.hasReturnedCredit(e.id)).toBe(false);
+    }
+    expect(app.store.openCredits(s.id)).toEqual([]);
+    expect(app.store.getKv(`cooldown:${s.id}`)).toBeNull();
+  });
+
+  it("at 1% the smallest buy is $2.40: the whole deposit is one leg", async () => {
+    issueFees();
+    const w = await wallet();
+    await strategy(w, { maxFeePct: 1 });
+    const legs = await deposit(w, mUSD, usd(4.4));
+    expect(legs.map((e) => [e.assetOut, e.amountIn])).toEqual([[AAVE, usd(4.4).toString()]]);
+  });
+
+  it("counts the approval: without it ($0.02 a buy) the floor is $1.00 and the same deposit makes three legs", async () => {
+    issueFees(0.02, 0);
+    const w = await wallet();
+    await strategy(w);
+    const legs = await deposit(w, mUSD, usd(4.4));
+    expect(legs).toHaveLength(3);
+    for (const e of legs) expect(amountUsd(e)).toBeGreaterThanOrEqual(1);
+  });
+});
+
+describe("a pot too small for one buy within the fee limit", () => {
+  it("waits, says how much one buy needs, and buys once the pot reaches it", async () => {
+    issueFees();
+    const w = await wallet();
+    const s = await strategy(w);
+    expect(await deposit(w, mUSD, usd(1))).toEqual([]);
+    expect(await waiting(s)).toBe("Accumulating: $1.00 in the pot, the smallest buy within the 2% fee limit is $1.20 (network fee ~$0.024 a buy)");
+    expect(app.store.openCredits(s.id)).toHaveLength(1);
+
+    const legs = await deposit(w, mUSD, usd(0.5));
+    expect(legs.map((e) => [e.assetOut, e.amountIn])).toEqual([[AAVE, usd(1.5).toString()]]);
+    expect(await waiting(s)).toBeNull();
+  });
+
+  it("holds a forced run to the fee limit too, with the same reason", async () => {
+    issueFees();
+    const w = await wallet();
+    const s = await strategy(w, { schedule: { mode: "interval", every: "week", atUtc: "00:00", weekday: 0 } });
+    expect(await deposit(w, mUSD, usd(1))).toEqual([]);
+    const res = await call<{ message: string }>("POST", `/api/strategies/${s.id}/run-now`);
+    expect(res.status).toBe(409);
+    expect(res.body.message).toMatch(/smallest buy within the 2% fee limit is \$1\.20/);
+  });
+
+  it("leaves a coin too small for a buy of its own in the pot, and spends the rest", async () => {
+    issueFees();
+    const w = await wallet();
+    const s = await strategy(w, { triggerAssets: [mUSD, mBTC] });
+    // $0.97 of mBTC can't pay for a buy of its own ($1.20); it waits while the $4.40 of mUSD is spent.
+    expect(await deposit(w, mBTC, 1_000n)).toEqual([]);
+    const legs = await deposit(w, mUSD, usd(4.4));
+    expect(legs.map((e) => e.assetIn)).toEqual([mUSD, mUSD]);
+    expect(app.store.openCredits(s.id).map((c) => c.asset)).toEqual([mBTC]);
+    await app.scheduler.tick();
+    expect(await waiting(s)).toMatch(/^Accumulating: \$0\.97 in the pot, the smallest buy within the 2% fee limit is \$1\.20/);
+  });
+
+  it("waits while the network fee can't be estimated, instead of buying without the limit", async () => {
+    vi.spyOn(app.chains.mock, "estimateSwapFee").mockRejectedValue(new Error("rpc: fee history unavailable"));
+    const w = await wallet();
+    const s = await strategy(w);
+    expect(await deposit(w, mUSD, usd(4.4))).toEqual([]);
+    expect(await waiting(s)).toMatch(/^Waiting for a network fee estimate to check the fee limit: rpc: fee history unavailable/);
+  });
+});

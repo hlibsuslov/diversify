@@ -74,6 +74,10 @@ export interface SplitInput {
   holdingsUsd: Map<string, number> | null;
   batchUsd: number | null;
   maxAssets: number;
+  /**
+   * The smallest leg, USD: the larger of the strategy's minimum trade and its fee floor. No leg is planned below it, at most
+   * floor(batchUsd / minLegUsd) legs are, and a batch smaller than it plans none. Null or 0: no minimum.
+   */
   minLegUsd: number | null;
 }
 
@@ -93,18 +97,22 @@ function heldTotal(items: SplitInput["items"], holdings: Map<string, number>): n
  * and are never bought). The catch-up part goes to the deficits proportionally; their sum is at least B, so it is always
  * absorbed. k = 0 is a split by weights, k = 1 sends everything to the deficits (what `rebalance: "drift"` was).
  * Without holdings data or a batch value the split is by weights.
- * Then keeps the `maxAssets` largest legs and drops legs under `minLegUsd`, renormalising.
+ * Then keeps the `maxAssets` largest legs. With a minimum leg: at most floor(batchUsd / minLegUsd) legs, the smallest
+ * dropped until every leg clears the minimum, renormalising; a batch below the minimum gets no leg at all.
  */
 export function splitBatch(input: SplitInput): Leg[] {
   const { items } = input;
   const holdings = input.holdingsUsd;
   const totalHeld = holdings ? heldTotal(items, holdings) : 0;
   const current = (token: string) => (holdings && totalHeld > 0 ? Math.round(((holdings.get(token) ?? 0) / totalHeld) * 10_000) : null);
+  const batch = input.batchUsd;
+  const min = batch !== null && input.minLegUsd !== null && input.minLegUsd > 0 ? input.minLegUsd : null;
+  if (min !== null && batch! < min) return [];
 
   const k = Math.min(10_000, Math.max(0, input.catchUpBps)) / 10_000;
   let raw = items.map((i) => ({ token: i.token, score: i.weightBps }));
-  if (k > 0 && holdings && input.batchUsd !== null && input.batchUsd > 0) {
-    const after = totalHeld + input.batchUsd;
+  if (k > 0 && holdings && batch !== null && batch > 0) {
+    const after = totalHeld + batch;
     const deficits = items.map((i) => Math.max(0, (i.weightBps / 10_000) * after - (holdings.get(i.token) ?? 0)));
     const owed = deficits.reduce((s, d) => s + d, 0);
     // Scaled by the total deficit: score / sum = (1 − k)·w + k·deficit/owed, and k = 1 scores exactly the deficits.
@@ -115,12 +123,14 @@ export function splitBatch(input: SplitInput): Leg[] {
     .filter((r) => r.score > 0)
     .sort((a, b) => b.score - a.score)
     .slice(0, Math.max(1, input.maxAssets));
-  if (input.minLegUsd !== null && input.batchUsd !== null) {
-    // Drop the smallest legs until every remaining leg clears the minimum (always keep one).
+  if (min !== null) {
+    // At most as many legs as the batch pays for at the minimum (the epsilon keeps 3.6 / 1.2 from counting as 2.999…).
+    raw = raw.slice(0, Math.max(1, Math.floor(batch! / min + 1e-9)));
+    // Drop the smallest legs until every remaining leg clears the minimum, as its share is stored: whole bps, rounded down.
     while (raw.length > 1) {
       const sum = raw.reduce((s, r) => s + r.score, 0);
       const smallest = raw[raw.length - 1]!;
-      if ((smallest.score / sum) * input.batchUsd >= input.minLegUsd) break;
+      if ((Math.floor((smallest.score / sum) * 10_000) / 10_000) * batch! >= min) break;
       raw.pop();
     }
   }
@@ -171,7 +181,9 @@ export function batchesToTarget(input: SplitInput, limit = 1_000): number | null
   const held = new Map(input.holdingsUsd ?? []);
   for (let n = 0; n <= limit; n++) {
     if (onTarget(input.items, held)) return n;
-    for (const leg of splitBatch({ ...input, holdingsUsd: held })) held.set(leg.token, (held.get(leg.token) ?? 0) + (leg.shareBps / 10_000) * batch);
+    const legs = splitBatch({ ...input, holdingsUsd: held });
+    if (!legs.length) return null; // a batch below the smallest leg buys nothing, now or later
+    for (const leg of legs) held.set(leg.token, (held.get(leg.token) ?? 0) + (leg.shareBps / 10_000) * batch);
   }
   return null;
 }

@@ -68,6 +68,11 @@ export interface ChainDriver {
    */
   estimateSwapFee(level: FeeLevel): Promise<bigint>;
   /**
+   * Expected network fee (native base units) of the approval a swap paid with a token sends first, at `level`. Absent on
+   * chains whose swaps need none (Solana).
+   */
+  estimateApprovalFee?(level: FeeLevel): Promise<bigint>;
+  /**
    * Network fee of a transfer of `asset` from `wallet` to `to`, signed at `level` under current conditions. The fee does not
    * depend on the amount, so drivers probe it with a 1-unit transfer.
    */

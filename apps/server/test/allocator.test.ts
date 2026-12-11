@@ -107,13 +107,47 @@ function randomCase(r: () => number): Omit<SplitInput, "catchUpBps"> {
 const share = (legs: Leg[], token: string) => legs.find((l) => l.token === token)?.shareBps ?? 0;
 const run = (input: Omit<SplitInput, "maxAssets" | "minLegUsd"> & Partial<SplitInput>) => splitBatch({ maxAssets: 20, minLegUsd: null, ...input });
 
+/** Whether every leg of the old split, as stored (whole bps), clears the minimum: there the new rule changes nothing. */
+const clearsMinimum = (legs: Leg[], c: Omit<SplitInput, "catchUpBps">) =>
+  c.minLegUsd === null || c.batchUsd === null || legs.every((l) => (l.shareBps / 10_000) * c.batchUsd! >= c.minLegUsd!);
+
 describe("catch-up speed", () => {
-  it("k = 0 is exactly the old split by weights, k = 10000 exactly the old drift (holdings of basket tokens only)", () => {
+  it("k = 0 is exactly the old split by weights, k = 10000 exactly the old drift, wherever the old split kept every leg at the minimum", () => {
     const r = prng(13);
+    let compared = 0;
     for (let n = 0; n < 5_000; n++) {
       const c = randomCase(r);
-      expect(splitBatch({ ...c, catchUpBps: 0 }), `case ${n}`).toEqual(legacySplitBatch({ ...c, mode: "weights" }));
-      expect(splitBatch({ ...c, catchUpBps: 10_000 }), `case ${n}`).toEqual(legacySplitBatch({ ...c, mode: "drift" }));
+      for (const [catchUpBps, mode] of [
+        [0, "weights"],
+        [10_000, "drift"],
+      ] as const) {
+        const legacy = legacySplitBatch({ ...c, mode });
+        if (!clearsMinimum(legacy, c)) continue;
+        compared++;
+        expect(splitBatch({ ...c, catchUpBps }), `case ${n}`).toEqual(legacy);
+      }
+    }
+    expect(compared).toBeGreaterThan(9_000);
+  });
+
+  it("never plans a leg below the minimum, nor more legs than the batch pays for at it, nor any leg for a batch below it", () => {
+    const r = prng(29);
+    for (let n = 0; n < 5_000; n++) {
+      const c = randomCase(r);
+      const min = c.minLegUsd;
+      const batch = c.batchUsd;
+      if (min === null || min <= 0 || batch === null) continue;
+      for (const catchUpBps of [0, 3_000, 10_000]) {
+        const legs = splitBatch({ ...c, catchUpBps });
+        if (batch < min) {
+          expect(legs, `case ${n}`).toEqual([]);
+          continue;
+        }
+        expect(legs.length, `case ${n}`).toBeGreaterThan(0);
+        expect(legs.length, `case ${n}`).toBeLessThanOrEqual(Math.floor(batch / min + 1e-9));
+        for (const l of legs) expect((l.shareBps / 10_000) * batch, `case ${n}`).toBeGreaterThanOrEqual(min);
+        expect(legs.reduce((s, l) => s + l.shareBps, 0)).toBe(10_000);
+      }
     }
   });
 
@@ -311,6 +345,8 @@ describe("batchesToTarget", () => {
     expect(batchesToTarget({ ...input, catchUpBps: 0 }, 95)).toBeNull();
     // Off with one token per buy: always the first of two equal weights, so b never gets anything.
     expect(batchesToTarget({ ...input, catchUpBps: 0, maxAssets: 1 })).toBeNull();
+    // A batch below the smallest leg buys nothing, so it never gets there.
+    expect(batchesToTarget({ ...input, minLegUsd: 150 })).toBeNull();
     // A removed token counts, and it is on target only at 2% or less: $400 of c is 2% of $20,000, 196 batches on.
     expect(
       batchesToTarget({
@@ -382,6 +418,32 @@ describe("splitBatch", () => {
     const legs = splitBatch({ items, catchUpBps: 0, holdingsUsd: null, batchUsd: 10, maxAssets: 20, minLegUsd: 2.5 });
     expect(legs.map((l) => l.token)).toEqual(["a", "b"]); // c would be $2 < $2.5
     expect(legs.reduce((s, l) => s + l.shareBps, 0)).toBe(10_000);
+  });
+
+  it("plans no leg at all for a batch below the minimum, where it used to plan one", () => {
+    expect(splitBatch({ items, catchUpBps: 0, holdingsUsd: null, batchUsd: 2.4, maxAssets: 20, minLegUsd: 2.5 })).toEqual([]);
+    expect(splitBatch({ items, catchUpBps: 0, holdingsUsd: null, batchUsd: 2.5, maxAssets: 20, minLegUsd: 2.5 }).map((l) => l.token)).toEqual(["a"]);
+  });
+
+  it("plans at most as many legs as the batch pays for at the minimum", () => {
+    // Seven equal weights, $4.40 and a $1.20 floor: three legs of $1.47, not seven of $0.63.
+    const seven = Array.from({ length: 7 }, (_, i) => ({ token: `t${i}`, weightBps: i === 0 ? 1_432 : 1_428 }));
+    const legs = splitBatch({ items: seven, catchUpBps: 0, holdingsUsd: null, batchUsd: 4.4, maxAssets: 20, minLegUsd: 1.2 });
+    expect(legs).toHaveLength(3);
+    expect(legs.every((l) => (l.shareBps / 10_000) * 4.4 >= 1.2)).toBe(true);
+    // Exactly three times the minimum still makes three, whatever the float division says.
+    expect(splitBatch({ items: seven, catchUpBps: 0, holdingsUsd: null, batchUsd: 0.3, maxAssets: 20, minLegUsd: 0.1 }).length).toBeLessThanOrEqual(3);
+  });
+
+  it("holds the smallest leg to the minimum as its share is stored, in whole bps", () => {
+    // Three equal scores: a third of $3 is exactly $1, but the stored share is 3333 bps, $0.9999, below a $1 minimum.
+    const thirds = [
+      { token: "a", weightBps: 3000 },
+      { token: "b", weightBps: 3000 },
+      { token: "c", weightBps: 3000 },
+    ];
+    const legs = splitBatch({ items: thirds, catchUpBps: 0, holdingsUsd: null, batchUsd: 3, maxAssets: 20, minLegUsd: 1 });
+    expect(legs.map((l) => l.token)).toEqual(["a", "b"]);
   });
 
   it("never loses base units when splitting amounts", () => {
