@@ -1,5 +1,5 @@
 import { CheckIcon, XIcon } from "lucide-react";
-import { CHAIN_STABLES, CHAINS, normalizeAsset, type ChainKey } from "@accrue/shared";
+import { CHAIN_STABLES, CHAINS, normalizeAsset, type ChainKey } from "@diversify/shared";
 import { Badge } from "@/components/ui/badge";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Field, FieldContent, FieldDescription, FieldLabel } from "@/components/ui/field";

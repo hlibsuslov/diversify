@@ -1,4 +1,4 @@
-import { AI_TEMPLATES, CHAINS, explorerName, explorerUrl, type BuiltinCheck, type ChainKey, type Sources, type Token } from "@accrue/shared";
+import { AI_TEMPLATES, CHAINS, explorerName, explorerUrl, type BuiltinCheck, type ChainKey, type Sources, type Token } from "@diversify/shared";
 
 /** Below this much DEX liquidity a normal buy can move the price noticeably. A warning, never a block. */
 export const THIN_LIQUIDITY_USD = 10_000;

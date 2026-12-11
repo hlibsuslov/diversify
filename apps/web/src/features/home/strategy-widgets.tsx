@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 import { Link } from "react-router";
 import { CalendarClockIcon, ClockIcon, PiggyBankIcon } from "lucide-react";
-import type { Strategy } from "@accrue/shared";
+import type { Strategy } from "@diversify/shared";
 import { Progress } from "@/components/ui/progress";
 import { ChainIcon } from "@/components/common/chain-icon";
 import { Surface } from "@/components/common/section";

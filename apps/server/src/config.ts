@@ -1,6 +1,6 @@
 import { resolve } from "node:path";
 import { z } from "zod";
-import { ChainKey } from "@accrue/shared";
+import { ChainKey } from "@diversify/shared";
 
 const bool = z
   .enum(["true", "false", "1", "0", "yes", "no"])

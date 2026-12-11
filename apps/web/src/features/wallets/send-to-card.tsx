@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Link } from "react-router";
-import type { AddressBookEntry, ChainKey, Wallet } from "@accrue/shared";
+import type { AddressBookEntry, ChainKey, Wallet } from "@diversify/shared";
 import { Button } from "@/components/ui/button";
 import { ChainIcon } from "@/components/common/chain-icon";
 import { SectionHead, Surface } from "@/components/common/section";

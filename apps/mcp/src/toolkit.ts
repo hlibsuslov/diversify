@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { CallToolResult, ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
-import { BaseUnits, NATIVE, Token, Wallet, normalizeAsset, parseUnits, type ChainKey } from "@accrue/shared";
+import { BaseUnits, NATIVE, Token, Wallet, normalizeAsset, parseUnits, type ChainKey } from "@diversify/shared";
 import { AccrueApiError, type AccrueClient } from "./client.ts";
 import { nativeInfo, untrusted, UNTRUSTED_NOTE, UNTRUSTED_OPEN, type AssetInfo, type AssetLookup } from "./format.ts";
 

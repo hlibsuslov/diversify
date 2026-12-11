@@ -1,6 +1,6 @@
 import { ArrowDownIcon, ArrowUpIcon, PlusIcon, RepeatIcon, ShoppingBasketIcon, XIcon } from "lucide-react";
 import { Link } from "react-router";
-import type { Basket, ChainKey } from "@accrue/shared";
+import type { Basket, ChainKey } from "@diversify/shared";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";

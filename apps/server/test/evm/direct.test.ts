@@ -1,7 +1,7 @@
 import { decodeFunctionData, getAddress, pad, toHex } from "viem";
 import type { Address, Hex } from "viem";
 import { afterEach, describe, expect, it } from "vitest";
-import type { ChainKey } from "@accrue/shared";
+import type { ChainKey } from "@diversify/shared";
 import { DirectUnsupportedError, type PreparedTx, type SignedTx, type SwapQuote } from "../../src/chains/types.ts";
 import { erc20Abi, swapRouter02Abi, swapRouterAbi, v2RouterAbi } from "../../src/chains/evm/abis.ts";
 import { EVM_CHAIN_CONFIG } from "../../src/chains/evm/dexes.ts";

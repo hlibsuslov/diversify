@@ -1,4 +1,4 @@
-import { NATIVE, toFloat, type ChainKey } from "@accrue/shared";
+import { NATIVE, toFloat, type ChainKey } from "@diversify/shared";
 import { MOCK_NATIVE_PRICE_USD, MOCK_TOKENS } from "../chains/mock/driver.ts";
 import type { TokenCatalog } from "../tokens/catalog.ts";
 

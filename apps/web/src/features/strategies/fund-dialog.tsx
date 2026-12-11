@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { CheckIcon, InboxIcon, TriangleAlertIcon } from "lucide-react";
 import { RadioGroup as RadioGroupPrimitive } from "radix-ui";
-import { formatUnits, parseUnits, type FundingSource, type Strategy } from "@accrue/shared";
+import { formatUnits, parseUnits, type FundingSource, type Strategy } from "@diversify/shared";
 import { Modal } from "@/components/common/modal";
 import { TokenIcon } from "@/components/common/token-icon";
 import { LoadingRows } from "@/components/common/states";

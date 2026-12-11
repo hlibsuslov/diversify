@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import type { TelegramSetupResult, TelegramStatus } from "@accrue/shared";
+import type { TelegramSetupResult, TelegramStatus } from "@diversify/shared";
 import { apiKeyAllowed } from "../../src/api/http.ts";
 import { OFFSET_KV, TELEGRAM_KV, type TelegramConfig } from "../../src/notify/telegram.ts";
 import { callback, configure, configureAndBind, harness, message, OWNER, STRANGER, TOKEN, type Harness } from "./helpers.ts";

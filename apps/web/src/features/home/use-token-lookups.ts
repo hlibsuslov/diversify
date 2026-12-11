@@ -1,5 +1,5 @@
 import { useQueries } from "@tanstack/react-query";
-import type { ChainKey, Token } from "@accrue/shared";
+import type { ChainKey, Token } from "@diversify/shared";
 import { api } from "@/lib/api";
 import { qk } from "@/lib/query-keys";
 

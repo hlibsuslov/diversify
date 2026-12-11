@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import { ClockIcon, EyeIcon, EyeOffIcon, SendIcon, WalletIcon } from "lucide-react";
-import type { Basket, Strategy } from "@accrue/shared";
+import type { Basket, Strategy } from "@diversify/shared";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
 import { CopyButton } from "@/components/common/copy-button";

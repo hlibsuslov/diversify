@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { ArrowLeftRightIcon, ChartCandlestickIcon, ChevronDownIcon, ClockIcon, FuelIcon, GaugeIcon, RotateCcwIcon, ShieldCheckIcon, SlidersHorizontalIcon, SplitIcon, type LucideIcon } from "lucide-react";
 import { Collapsible } from "radix-ui";
-import type { Basket, ChainKey } from "@accrue/shared";
+import type { Basket, ChainKey } from "@diversify/shared";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { useT } from "@/lib/i18n";

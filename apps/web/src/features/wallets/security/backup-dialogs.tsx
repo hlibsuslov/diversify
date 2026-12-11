@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { DownloadIcon, UploadIcon } from "lucide-react";
 import { toast } from "sonner";
-import { VaultBackup } from "@accrue/shared";
+import { VaultBackup } from "@diversify/shared";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";

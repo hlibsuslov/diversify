@@ -135,8 +135,8 @@ Failures come back as tool errors (`isError`) with a message the model can act o
 ## Development
 
 ```sh
-pnpm --filter @accrue/mcp exec tsc --noEmit
-pnpm --filter @accrue/mcp exec vitest run
+pnpm --filter @diversify/mcp exec tsc --noEmit
+pnpm --filter @diversify/mcp exec vitest run
 ```
 
 Tests mock `fetch`, and some drive the server through an in-memory MCP client. Source: `src/main.ts` (stdio entry), `src/client.ts` (HTTP wrapper and error mapping), `src/toolkit.ts` (tool plumbing and asset lookup), `src/tools.ts` (read and control tools), `src/admin-tools.ts` (admin tools), `src/format.ts` (text summaries), `src/guide.ts` and `src/prompts.ts` (guide resource and prompts).

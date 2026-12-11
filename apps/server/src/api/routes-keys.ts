@@ -3,7 +3,7 @@ import {
   CHAINS, normalizeAsset, PasswordChange, PasswordConfirm, RevealedKey, SeedCreate, SeedPhrase, VaultBackup, VaultPassword, VaultRestore,
   VaultStatus, Wallet, WalletCreate,
   type ChainKey,
-} from "@accrue/shared";
+} from "@diversify/shared";
 import { getBase58Decoder } from "@solana/kit";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";

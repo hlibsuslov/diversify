@@ -1,7 +1,7 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { ed25519 } from "@noble/curves/ed25519.js";
 import { verifyMessage, isAddress, getAddress } from "viem";
-import type { AuthAdmin } from "@accrue/shared";
+import type { AuthAdmin } from "@diversify/shared";
 import type { Config } from "../config.ts";
 import type { Store } from "../db/store.ts";
 

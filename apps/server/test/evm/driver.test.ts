@@ -10,7 +10,7 @@ import {
 } from "viem";
 import type { Hex, TransactionSerialized } from "viem";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { ChainKey } from "@accrue/shared";
+import type { ChainKey } from "@diversify/shared";
 import type { PreparedTx, SignedTx, SwapQuote } from "../../src/chains/types.ts";
 import { erc20Abi, swapRouter02Abi, swapRouterAbi, v2RouterAbi } from "../../src/chains/evm/abis.ts";
 import { EVM_CHAIN_CONFIG } from "../../src/chains/evm/dexes.ts";

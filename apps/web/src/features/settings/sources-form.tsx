@@ -4,7 +4,7 @@ import { toast } from "sonner";
 import {
   AI_TARGETS, BUILTIN_CHECKS, explorerPresetId, explorerPresets, isAiTemplate, isCheckerTemplate, isExplorerTemplate, isRpcUrl, SourcesPatch,
   type AiTarget, type BuiltinCheck, type ChainKey, type RpcTestResult, type Settings, type Sources,
-} from "@accrue/shared";
+} from "@diversify/shared";
 import { Button } from "@/components/ui/button";
 import { FieldError } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";

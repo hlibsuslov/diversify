@@ -44,9 +44,9 @@ A breaking change is written under **Changed** or **Removed** in the changelog a
    ```sh
    pnpm install --frozen-lockfile
    pnpm -r typecheck
-   pnpm --filter @accrue/server test
-   pnpm --filter @accrue/mcp test
-   pnpm --filter @accrue/web build
+   pnpm --filter @diversify/server test
+   pnpm --filter @diversify/mcp test
+   pnpm --filter @diversify/web build
    (cd contracts && forge test --no-match-path 'test/*.fork.t.sol')
    docker build -t diversify:release-check .
    ```

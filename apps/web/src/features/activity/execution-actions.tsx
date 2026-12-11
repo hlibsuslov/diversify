@@ -1,5 +1,5 @@
 import { EllipsisVerticalIcon, PlayIcon, RotateCcwIcon, XIcon } from "lucide-react";
-import type { Execution } from "@accrue/shared";
+import type { Execution } from "@diversify/shared";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { useT, type MessageKey } from "@/lib/i18n";

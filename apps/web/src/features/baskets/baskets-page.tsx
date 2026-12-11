@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router";
 import { PlusIcon, ShoppingBasketIcon } from "lucide-react";
 import { toast } from "sonner";
-import { ChainKey, type Basket } from "@accrue/shared";
+import { ChainKey, type Basket } from "@diversify/shared";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";

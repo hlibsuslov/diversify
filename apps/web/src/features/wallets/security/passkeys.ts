@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { VaultStatus } from "@accrue/shared";
+import type { VaultStatus } from "@diversify/shared";
 import { api } from "@/lib/api";
 import { qk } from "@/lib/query-keys";
 import { tNow } from "@/lib/i18n";

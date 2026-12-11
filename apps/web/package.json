@@ -1,5 +1,5 @@
 {
-  "name": "@accrue/web",
+  "name": "@diversify/web",
   "version": "0.2.0",
   "private": true,
   "type": "module",
@@ -12,7 +12,7 @@
     "test": "echo \"no tests\""
   },
   "dependencies": {
-    "@accrue/shared": "workspace:*",
+    "@diversify/shared": "workspace:*",
     "@fontsource-variable/inter": "^5.3.1",
     "@fontsource-variable/jetbrains-mono": "^5.3.1",
     "@noble/hashes": "^2.5.0",

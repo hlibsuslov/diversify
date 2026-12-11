@@ -1,5 +1,5 @@
 import { EventEmitter } from "node:events";
-import type { EventEntry, StreamEvent } from "@accrue/shared";
+import type { EventEntry, StreamEvent } from "@diversify/shared";
 import type { Store } from "../db/store.ts";
 
 /** Persistent audit log + in-process fan-out to SSE clients. */

@@ -1,6 +1,6 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type { z } from "zod";
-import type { AuthAdmin, AuthChallenge as AuthChallengeSchema } from "@accrue/shared";
+import type { AuthAdmin, AuthChallenge as AuthChallengeSchema } from "@diversify/shared";
 import { api, ApiError } from "@/lib/api";
 import { base58Encode } from "@/lib/base58";
 import { tNow } from "@/lib/i18n";

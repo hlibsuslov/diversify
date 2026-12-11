@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import type { TokenQuery } from "@accrue/shared";
+import type { TokenQuery } from "@diversify/shared";
 import { openDb, type Db } from "../../src/db/db.ts";
 import { tokenOrderBy } from "../../src/tokens/order.ts";
 

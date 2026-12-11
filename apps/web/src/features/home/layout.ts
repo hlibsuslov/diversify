@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { CHAINS, type ChainKey } from "@accrue/shared";
+import { CHAINS, type ChainKey } from "@diversify/shared";
 
 /**
  * What the Home screen shows, in which order and how wide. It lives in this browser's localStorage, so a layout

@@ -1,7 +1,7 @@
 import {
   batchHealth, CHAINS, legDelivery, NATIVE, normalizeAsset, toFloat,
   type ActivityTrace, type BatchSummary, type ChainKey, type Deposit, type TraceLeg, type TraceSource,
-} from "@accrue/shared";
+} from "@diversify/shared";
 import { publicExecution, type BatchCreditRow, type BatchRow, type DepositRow, type ExecutionRow, type Store, type StrategyRow, type WalletRow } from "../db/store.ts";
 import { addressBook } from "./address-book.ts";
 import type { PriceService } from "./prices.ts";

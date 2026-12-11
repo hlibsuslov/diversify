@@ -1,5 +1,5 @@
 import { useInfiniteQuery } from "@tanstack/react-query";
-import type { EventEntry } from "@accrue/shared";
+import type { EventEntry } from "@diversify/shared";
 import { api } from "@/lib/api";
 import { qk } from "@/lib/query-keys";
 import type { EventLevel } from "@/lib/types";

@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { normalizeAsset, type Wallet } from "@accrue/shared";
+import { normalizeAsset, type Wallet } from "@diversify/shared";
 import type { FastifyInstance } from "fastify";
 import { buildServer } from "../../src/api/http.ts";
 import { createApp, type App } from "../../src/app.ts";

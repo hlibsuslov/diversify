@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { FlaskConicalIcon, InfoIcon, TriangleAlertIcon, ZapIcon } from "lucide-react";
 import { toast } from "sonner";
-import { LIVE_CONFIRM_PHRASE, type Settings } from "@accrue/shared";
+import { LIVE_CONFIRM_PHRASE, type Settings } from "@diversify/shared";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 import { ConfirmDialog } from "@/components/common/confirm-dialog";

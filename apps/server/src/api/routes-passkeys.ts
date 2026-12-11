@@ -1,4 +1,4 @@
-import { PasswordConfirm, VaultStatus } from "@accrue/shared";
+import { PasswordConfirm, VaultStatus } from "@diversify/shared";
 import type { FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { App } from "../app.ts";

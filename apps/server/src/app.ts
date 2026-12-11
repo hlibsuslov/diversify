@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { setExplorerOverrides } from "@accrue/shared";
+import { setExplorerOverrides } from "@diversify/shared";
 import { Auth } from "./api/auth.ts";
 import { analytics } from "./api/routes-strategies.ts";
 import { ChainRegistry } from "./chains/registry.ts";

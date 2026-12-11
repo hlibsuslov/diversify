@@ -3,7 +3,7 @@ import {
   ApiKey, ApiKeyCreate, ApiKeyCreated, AuthAdmin, AuthChallenge, AuthChallengeRequest, AuthLinkRequest, AuthVerifyRequest, ChainStatus, EventEntry, EventQuery,
   KillSwitchChange, LIVE_CONFIRM_PHRASE, Overview, redactRpcUrl, RpcTestRequest, RpcTestResult, Session, Settings, SettingsPatch, SourcesPatch, TradingModeChange,
   cleanSources, setExplorerOverrides, type ChainKey, type Sources,
-} from "@accrue/shared";
+} from "@diversify/shared";
 import type { FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { App } from "../app.ts";

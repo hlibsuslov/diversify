@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { CircleAlertIcon } from "lucide-react";
 import { toast } from "sonner";
-import { CASH, type Basket, type Strategy, type Wallet } from "@accrue/shared";
+import { CASH, type Basket, type Strategy, type Wallet } from "@diversify/shared";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 import { TabsContent } from "@/components/ui/tabs";

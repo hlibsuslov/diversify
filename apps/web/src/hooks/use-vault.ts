@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { VaultBackup, VaultStatus } from "@accrue/shared";
+import type { VaultBackup, VaultStatus } from "@diversify/shared";
 import type { SeedCreate, SeedPhrase } from "@/lib/types";
 import { api } from "@/lib/api";
 import { qk } from "@/lib/query-keys";

@@ -1,4 +1,4 @@
-import { CHAIN_STABLES, CHAINS, NATIVE, normalizeAsset, type ChainKey, type Schedule, type Strategy } from "@accrue/shared";
+import { CHAIN_STABLES, CHAINS, NATIVE, normalizeAsset, type ChainKey, type Schedule, type Strategy } from "@diversify/shared";
 import { formatPct, formatUsd } from "@/lib/format";
 import { tNow } from "@/lib/i18n";
 

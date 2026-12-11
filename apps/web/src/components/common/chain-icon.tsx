@@ -5,7 +5,7 @@ import NetworkBinanceSmartChainTestnet from "@web3icons/react/icons/networks/Net
 import NetworkEthereum from "@web3icons/react/icons/networks/NetworkEthereum";
 import NetworkSepolia from "@web3icons/react/icons/networks/NetworkSepolia";
 import NetworkSolana from "@web3icons/react/icons/networks/NetworkSolana";
-import { CHAINS, type ChainKey } from "@accrue/shared";
+import { CHAINS, type ChainKey } from "@diversify/shared";
 import { cn } from "@/lib/utils";
 
 type IconComponent = ComponentType<{ size?: number; variant?: "branded" | "mono" | "background"; className?: string }>;

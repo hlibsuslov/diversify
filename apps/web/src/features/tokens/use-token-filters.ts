@@ -1,6 +1,6 @@
 import { useCallback, useMemo } from "react";
 import { useSearchParams } from "react-router";
-import { ChainKey, TOKEN_SORT_DEFAULT_DIR, type TokenQuery } from "@accrue/shared";
+import { ChainKey, TOKEN_SORT_DEFAULT_DIR, type TokenQuery } from "@diversify/shared";
 
 export const PAGE_SIZE = 50;
 export type SortKey = TokenQuery["sort"];

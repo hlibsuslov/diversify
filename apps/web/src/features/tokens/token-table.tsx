@@ -1,5 +1,5 @@
 import { ArrowDownIcon, ArrowUpIcon, BadgeCheckIcon, ChevronsUpDownIcon, StarIcon } from "lucide-react";
-import type { Token } from "@accrue/shared";
+import type { Token } from "@diversify/shared";
 import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { ChainBadge } from "@/components/common/chain-badge";

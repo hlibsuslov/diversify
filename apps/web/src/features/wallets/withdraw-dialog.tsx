@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { toast } from "sonner";
-import { CHAINS, formatUnits, NATIVE, parseUnits, type Wallet } from "@accrue/shared";
+import { CHAINS, formatUnits, NATIVE, parseUnits, type Wallet } from "@diversify/shared";
 import { Modal } from "@/components/common/modal";
 import { TokenIcon } from "@/components/common/token-icon";
 import { Button } from "@/components/ui/button";

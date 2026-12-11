@@ -1,4 +1,4 @@
-import { applyBps, CASH, CHAINS, NATIVE, normalizeAsset, type ChainKey } from "@accrue/shared";
+import { applyBps, CASH, CHAINS, NATIVE, normalizeAsset, type ChainKey } from "@diversify/shared";
 import type { DepositRow, Store, StrategyRow, WalletRow } from "../db/store.ts";
 
 /**

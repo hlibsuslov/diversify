@@ -29,9 +29,9 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm -r typecheck
-      - run: pnpm --filter @accrue/server test
-      - run: pnpm --filter @accrue/mcp test
-      - run: pnpm --filter @accrue/web build
+      - run: pnpm --filter @diversify/server test
+      - run: pnpm --filter @diversify/mcp test
+      - run: pnpm --filter @diversify/web build
 
   contracts:
     runs-on: ubuntu-latest

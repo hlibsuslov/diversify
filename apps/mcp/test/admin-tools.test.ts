@@ -1,4 +1,4 @@
-import { CHAIN_STABLES, defaultSources } from "@accrue/shared";
+import { CHAIN_STABLES, defaultSources } from "@diversify/shared";
 import { describe, expect, it } from "vitest";
 import { createToolContext } from "../src/tools.ts";
 import { USDC, WETH, basketFixture, fakeApi, noted, overviewFixture, strategyFixture, textOf, tokenFixture, tool, walletFixture } from "./helpers.ts";

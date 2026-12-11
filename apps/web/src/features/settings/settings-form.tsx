@@ -2,7 +2,7 @@ import { normalizeDecimal } from "@/lib/format";
 import { useMemo, useState, type ReactNode } from "react";
 import { ArrowDownToLineIcon, ChartCandlestickIcon, CheckCheckIcon, CoinsIcon, FuelIcon, GaugeIcon, ListIcon, TrendingUpIcon, type LucideIcon } from "lucide-react";
 import { toast } from "sonner";
-import { CHAINS, formatUnits, parseUnits, SettingsPatch, type ChainKey, type Settings } from "@accrue/shared";
+import { CHAINS, formatUnits, parseUnits, SettingsPatch, type ChainKey, type Settings } from "@diversify/shared";
 import { Button } from "@/components/ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput, InputGroupText } from "@/components/ui/input-group";
 import { Spinner } from "@/components/ui/spinner";

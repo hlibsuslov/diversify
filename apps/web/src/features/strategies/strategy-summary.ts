@@ -1,4 +1,4 @@
-import type { Basket, ChainKey } from "@accrue/shared";
+import type { Basket, ChainKey } from "@diversify/shared";
 import { withDollar } from "@/lib/format";
 import { tNow } from "@/lib/i18n";
 import { speedLabel } from "./speed-presets";

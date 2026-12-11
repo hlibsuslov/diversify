@@ -1,7 +1,7 @@
 import { normalizeDecimal } from "@/lib/format";
 import { useState, type FormEvent } from "react";
 import { toast } from "sonner";
-import { NATIVE, parseUnits } from "@accrue/shared";
+import { NATIVE, parseUnits } from "@diversify/shared";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";

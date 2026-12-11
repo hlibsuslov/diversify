@@ -1,4 +1,4 @@
-import { TOKEN_SORT_DEFAULT_DIR, type TokenQuery } from "@accrue/shared";
+import { TOKEN_SORT_DEFAULT_DIR, type TokenQuery } from "@diversify/shared";
 
 type Sort = TokenQuery["sort"];
 

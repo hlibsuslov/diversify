@@ -1,4 +1,4 @@
-import type { Basket } from "@accrue/shared";
+import type { Basket } from "@diversify/shared";
 import { formatDate } from "@/lib/format";
 import { useT } from "@/lib/i18n";
 import { rotationPosition, type Period } from "./rotation";

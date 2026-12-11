@@ -2,7 +2,7 @@ import {
   Analytics, AnalyticsQuery, applyBps, Balance, BaseUnits, CHAINS, ChainKey, Deposit, DepositQuery, Execution, ExecutionQuery, ManualTrade,
   NATIVE, normalizeAsset, QuoteRequest, QuoteView, SimulateDeposit, Strategy, StrategyInput, toFloat, Token, TokenImport, TokenPage,
   TokenPatch, TokenQuery, Wallet, WalletUpdate, Withdraw, type ChainKey as ChainKeyT,
-} from "@accrue/shared";
+} from "@diversify/shared";
 import { z } from "zod";
 import type { App } from "../app.ts";
 import type { ChainDriver, SwapQuote } from "../chains/types.ts";

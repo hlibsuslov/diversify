@@ -23,7 +23,7 @@ import {
   TokenPage,
   Wallet,
   normalizeAsset,
-} from "@accrue/shared";
+} from "@diversify/shared";
 import { AccrueApiError } from "./client.ts";
 import { adminTools } from "./admin-tools.ts";
 import {

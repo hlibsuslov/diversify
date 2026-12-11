@@ -1,5 +1,5 @@
 import { FuelIcon } from "lucide-react";
-import { CHAINS, formatUnits, type Wallet } from "@accrue/shared";
+import { CHAINS, formatUnits, type Wallet } from "@diversify/shared";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Hint } from "@/components/common/hint";

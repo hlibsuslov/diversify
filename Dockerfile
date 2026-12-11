@@ -9,7 +9,7 @@ COPY apps/web/package.json apps/web/
 COPY apps/mcp/package.json apps/mcp/
 RUN pnpm install --frozen-lockfile
 COPY . .
-RUN pnpm --filter @accrue/web build
+RUN pnpm --filter @diversify/web build
 
 # Production dependencies get their own stage, so pnpm and its store never reach the final image. Type declarations and
 # source maps are only for editors and debuggers (Node never loads them): dropping them halves node_modules (105 -> 57 MB).
@@ -20,7 +20,7 @@ COPY pnpm-lock.yaml pnpm-workspace.yaml package.json ./
 COPY packages/shared packages/shared
 COPY apps/server/package.json apps/server/
 COPY apps/mcp/package.json apps/mcp/
-RUN pnpm install --prod --frozen-lockfile --filter "@accrue/server..." --filter "@accrue/mcp..." \
+RUN pnpm install --prod --frozen-lockfile --filter "@diversify/server..." --filter "@diversify/mcp..." \
  && find node_modules -type f \( -name "*.d.ts" -o -name "*.d.mts" -o -name "*.d.cts" -o -name "*.map" \) -delete
 
 FROM node:26-slim AS runtime

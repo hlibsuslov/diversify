@@ -1,6 +1,6 @@
 import { useRef, useState, type ReactNode } from "react";
 import { FuelIcon, QrCodeIcon, TriangleAlertIcon } from "lucide-react";
-import { CHAINS, formatUnits, type Wallet } from "@accrue/shared";
+import { CHAINS, formatUnits, type Wallet } from "@diversify/shared";
 import { Skeleton } from "@/components/ui/skeleton";
 import { CopyButton, CopyTextButton } from "@/components/common/copy-button";
 import { Modal } from "@/components/common/modal";

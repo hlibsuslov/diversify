@@ -4,7 +4,7 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { cleanSources, defaultSources, explorerName, explorerPresetId, explorerPresets, explorerUrl, RpcTestResult, setExplorerOverrides, Settings, SourcesPatch } from "@accrue/shared";
+import { cleanSources, defaultSources, explorerName, explorerPresetId, explorerPresets, explorerUrl, RpcTestResult, setExplorerOverrides, Settings, SourcesPatch } from "@diversify/shared";
 import type { FastifyInstance } from "fastify";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { apiKeyAllowed, buildServer } from "../src/api/http.ts";

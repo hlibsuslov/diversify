@@ -1,4 +1,4 @@
-import type { Basket, Strategy } from "@accrue/shared";
+import type { Basket, Strategy } from "@diversify/shared";
 import { Badge } from "@/components/ui/badge";
 import { useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";

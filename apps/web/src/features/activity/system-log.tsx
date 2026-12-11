@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { ChevronRightIcon, ScrollTextIcon } from "lucide-react";
-import type { EventEntry } from "@accrue/shared";
+import type { EventEntry } from "@diversify/shared";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";

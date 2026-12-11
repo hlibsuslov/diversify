@@ -1,5 +1,5 @@
 import { CircleDollarSignIcon } from "lucide-react";
-import { CASH, type ChainKey } from "@accrue/shared";
+import { CASH, type ChainKey } from "@diversify/shared";
 import { AssetSymbol } from "@/components/common/token-amount";
 import { formatPct } from "@/lib/format";
 import { useT } from "@/lib/i18n";

@@ -1,4 +1,4 @@
-import { normalizeAsset, type AddressBookEntry, type ChainKey } from "@accrue/shared";
+import { normalizeAsset, type AddressBookEntry, type ChainKey } from "@diversify/shared";
 import type { Store } from "../db/store.ts";
 
 export const BOOK_KEY = "addressBook";

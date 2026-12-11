@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CHAINS } from "@accrue/shared";
+import { CHAINS } from "@diversify/shared";
 import { openDb } from "../src/db/db.ts";
 import { Store } from "../src/db/store.ts";
 

@@ -1,4 +1,4 @@
-import type { ChainKind } from "@accrue/shared";
+import type { ChainKind } from "@diversify/shared";
 import { ed25519 } from "@noble/curves/ed25519.js";
 import { hmac } from "@noble/hashes/hmac.js";
 import { sha512 } from "@noble/hashes/sha2.js";

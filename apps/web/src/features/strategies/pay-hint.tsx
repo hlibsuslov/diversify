@@ -1,4 +1,4 @@
-import { CHAINS, type ChainKey } from "@accrue/shared";
+import { CHAINS, type ChainKey } from "@diversify/shared";
 import { useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { payingList, payingWith } from "./strategy-words";

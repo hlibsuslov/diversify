@@ -1,7 +1,7 @@
 import { Link } from "react-router";
 import type { UseQueryResult } from "@tanstack/react-query";
 import { ArrowRightIcon, ClockIcon, PlusIcon, RepeatIcon } from "lucide-react";
-import type { Basket, Strategy } from "@accrue/shared";
+import type { Basket, Strategy } from "@diversify/shared";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";

@@ -1,4 +1,4 @@
-import { TelegramPatch, TelegramSetup, TelegramSetupResult, TelegramStatus } from "@accrue/shared";
+import { TelegramPatch, TelegramSetup, TelegramSetupResult, TelegramStatus } from "@diversify/shared";
 import { z } from "zod";
 import type { App } from "../app.ts";
 import { TelegramApiError } from "../notify/telegram.ts";

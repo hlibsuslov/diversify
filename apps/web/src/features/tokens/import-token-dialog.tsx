@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { ChainLabel } from "@/components/common/chain-icon";
 import { toast } from "sonner";
-import type { ChainKey, Token } from "@accrue/shared";
+import type { ChainKey, Token } from "@diversify/shared";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";

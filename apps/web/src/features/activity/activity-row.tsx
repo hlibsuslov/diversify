@@ -1,6 +1,6 @@
 import { ArrowDownToLineIcon, ChevronDownIcon, FuelIcon, RepeatIcon, SendIcon } from "lucide-react";
 import { useId, useState, type ComponentType, type SVGProps } from "react";
-import { type Execution } from "@accrue/shared";
+import { type Execution } from "@diversify/shared";
 import { Button } from "@/components/ui/button";
 import { Address } from "@/components/common/address";
 import { ChainIcon } from "@/components/common/chain-icon";

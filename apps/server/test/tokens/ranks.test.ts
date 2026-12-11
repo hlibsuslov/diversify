@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { ChainKey, StockInfo } from "@accrue/shared";
+import type { ChainKey, StockInfo } from "@diversify/shared";
 import type { ChainRegistry } from "../../src/chains/registry.ts";
 import { openDb } from "../../src/db/db.ts";
 import { Store } from "../../src/db/store.ts";

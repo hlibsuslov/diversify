@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router";
 import { ArrowDownToLineIcon, ArrowRightIcon, CheckIcon, ChevronRightIcon, ClipboardPasteIcon, InfoIcon, KeyRoundIcon, ListPlusIcon, WalletIcon, ZapIcon } from "lucide-react";
-import { CHAINS, type ChainKey } from "@accrue/shared";
+import { CHAINS, type ChainKey } from "@diversify/shared";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";

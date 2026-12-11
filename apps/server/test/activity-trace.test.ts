@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { FastifyInstance } from "fastify";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { legDelivery, NATIVE, type ActivityFeedPage, type ActivityTrace, type Execution, type Strategy, type StrategyFundResult, type Wallet } from "@accrue/shared";
+import { legDelivery, NATIVE, type ActivityFeedPage, type ActivityTrace, type Execution, type Strategy, type StrategyFundResult, type Wallet } from "@diversify/shared";
 import { buildServer } from "../src/api/http.ts";
 import { createApp, type App } from "../src/app.ts";
 import { MOCK_TOKENS } from "../src/chains/mock/driver.ts";

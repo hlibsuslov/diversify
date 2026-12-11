@@ -1,4 +1,4 @@
-import { CHAINS, normalizeAsset, type ChainKey, type DeliveryPolicy } from "@accrue/shared";
+import { CHAINS, normalizeAsset, type ChainKey, type DeliveryPolicy } from "@diversify/shared";
 import type { DeliveryMode } from "../chains/types.ts";
 import type { ExecutionRow, WalletRow } from "../db/store.ts";
 

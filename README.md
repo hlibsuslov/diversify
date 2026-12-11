@@ -174,7 +174,7 @@ Requires Node 24 or newer (26 recommended) and pnpm.
 
 ```bash
 pnpm install
-pnpm --filter @accrue/web build   # or `pnpm dev` for server + Vite with hot reload
+pnpm --filter @diversify/web build   # or `pnpm dev` for server + Vite with hot reload
 pnpm start                        # http://127.0.0.1:8787
 ```
 

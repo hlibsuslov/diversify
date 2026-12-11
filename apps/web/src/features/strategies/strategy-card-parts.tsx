@@ -1,6 +1,6 @@
 import { useRef } from "react";
 import { EllipsisVerticalIcon, EyeIcon, PencilIcon, PlayIcon, QrCodeIcon, Trash2Icon, WalletIcon, type LucideIcon } from "lucide-react";
-import type { Strategy } from "@accrue/shared";
+import type { Strategy } from "@diversify/shared";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Switch } from "@/components/ui/switch";

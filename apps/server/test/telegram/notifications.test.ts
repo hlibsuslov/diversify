@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { NATIVE, type Strategy, type Wallet } from "@accrue/shared";
+import { NATIVE, type Strategy, type Wallet } from "@diversify/shared";
 import { MOCK_TOKENS } from "../../src/chains/mock/driver.ts";
 import { buysMessage, depositMessage, esc, failuresMessage, killSwitchMessage, link } from "../../src/notify/telegram-format.ts";
 import { callback, configureAndBind, harness, message, OWNER, type Harness } from "./helpers.ts";

@@ -2,7 +2,7 @@ import { useEffect, useSyncExternalStore } from "react";
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router";
 import { toast } from "sonner";
-import { CHAINS, formatUnits, NATIVE, type Deposit, type Settings, type StreamEvent } from "@accrue/shared";
+import { CHAINS, formatUnits, NATIVE, type Deposit, type Settings, type StreamEvent } from "@diversify/shared";
 import { tNow } from "@/lib/i18n";
 import { qk } from "@/lib/query-keys";
 

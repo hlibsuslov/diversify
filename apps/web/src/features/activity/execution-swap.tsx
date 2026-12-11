@@ -1,5 +1,5 @@
 import { ArrowRightIcon } from "lucide-react";
-import type { Execution } from "@accrue/shared";
+import type { Execution } from "@diversify/shared";
 import { AssetSymbol, TokenAmount } from "@/components/common/token-amount";
 import { useT } from "@/lib/i18n";
 

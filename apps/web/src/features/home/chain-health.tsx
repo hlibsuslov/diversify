@@ -1,4 +1,4 @@
-import { CHAINS, type ChainStatus } from "@accrue/shared";
+import { CHAINS, type ChainStatus } from "@diversify/shared";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { ChainIcon } from "@/components/common/chain-icon";
 import { formatInt, timeAgo } from "@/lib/format";

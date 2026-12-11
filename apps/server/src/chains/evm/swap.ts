@@ -1,4 +1,4 @@
-import { NATIVE } from "@accrue/shared";
+import { NATIVE } from "@diversify/shared";
 import { encodeFunctionData, isHex } from "viem";
 import type { Address, Hex } from "viem";
 import { z } from "zod";

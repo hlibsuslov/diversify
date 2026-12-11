@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { PlusIcon, RepeatIcon, TriangleAlertIcon } from "lucide-react";
 import { toast } from "sonner";
-import type { Strategy } from "@accrue/shared";
+import type { Strategy } from "@diversify/shared";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";

@@ -4,7 +4,7 @@ import { request } from "node:https";
 import { BlockList, isIP } from "node:net";
 import { join } from "node:path";
 import { getAddress } from "viem";
-import { CHAINS, NATIVE, type ChainKey } from "@accrue/shared";
+import { CHAINS, NATIVE, type ChainKey } from "@diversify/shared";
 import type { Store } from "../db/store.ts";
 
 /**

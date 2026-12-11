@@ -1,5 +1,5 @@
 import { Fragment, type ReactNode } from "react";
-import { setExplorerOverrides } from "@accrue/shared";
+import { setExplorerOverrides } from "@diversify/shared";
 import { useSettings } from "@/hooks/use-settings";
 
 /**

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { CASH, CHAINS, NATIVE, type StrategyState } from "@accrue/shared";
+import { CASH, CHAINS, NATIVE, type StrategyState } from "@diversify/shared";
 import { errorMessage, type ChainRegistry } from "../chains/registry.ts";
 import type { FeeLevel } from "../chains/types.ts";
 import type { CreditRow, Store, StrategyRow } from "../db/store.ts";

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { AddressBookCreate, AddressBookEntry, CHAINS, ChainKey, NATIVE, normalizeAsset } from "@accrue/shared";
+import { AddressBookCreate, AddressBookEntry, CHAINS, ChainKey, NATIVE, normalizeAsset } from "@diversify/shared";
 import { z } from "zod";
 import type { App } from "../app.ts";
 import type { Store } from "../db/store.ts";

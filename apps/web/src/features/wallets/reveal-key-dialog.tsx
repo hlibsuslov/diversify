@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { EyeIcon, EyeOffIcon, TriangleAlertIcon } from "lucide-react";
-import type { Wallet } from "@accrue/shared";
+import type { Wallet } from "@diversify/shared";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";

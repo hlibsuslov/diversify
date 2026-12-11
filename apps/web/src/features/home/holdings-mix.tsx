@@ -1,6 +1,6 @@
 import { useMemo } from "react";
 import { PieChartIcon } from "lucide-react";
-import type { ChainKey } from "@accrue/shared";
+import type { ChainKey } from "@diversify/shared";
 import { Skeleton } from "@/components/ui/skeleton";
 import { SectionHead, Surface } from "@/components/common/section";
 import { ErrorState } from "@/components/common/states";

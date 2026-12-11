@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 import { RefreshCwIcon } from "lucide-react";
-import { CHAINS, type Strategy } from "@accrue/shared";
+import { CHAINS, type Strategy } from "@diversify/shared";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";

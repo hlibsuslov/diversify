@@ -4,7 +4,7 @@ import { join } from "node:path";
 import type { FastifyInstance } from "fastify";
 import { privateKeyToAccount, generatePrivateKey } from "viem/accounts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { NATIVE, type Execution, type FundingSource, type Strategy, type StrategyFundResult, type Wallet } from "@accrue/shared";
+import { NATIVE, type Execution, type FundingSource, type Strategy, type StrategyFundResult, type Wallet } from "@diversify/shared";
 import { buildServer } from "../src/api/http.ts";
 import { createApp, type App } from "../src/app.ts";
 import { MOCK_TOKENS } from "../src/chains/mock/driver.ts";

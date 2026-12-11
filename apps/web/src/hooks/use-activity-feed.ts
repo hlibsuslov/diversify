@@ -1,5 +1,5 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import type { ActivityFeedItem, ActivityFeedPage, ActivityFeedType, ChainKey } from "@accrue/shared";
+import type { ActivityFeedItem, ActivityFeedPage, ActivityFeedType, ChainKey } from "@diversify/shared";
 import { api } from "@/lib/api";
 import { qk } from "@/lib/query-keys";
 

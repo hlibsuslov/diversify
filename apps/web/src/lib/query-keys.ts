@@ -1,4 +1,4 @@
-import type { TokenQuery } from "@accrue/shared";
+import type { TokenQuery } from "@diversify/shared";
 
 /** Central query keys so mutations and the live stream can invalidate by prefix. */
 export const qk = {

@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useSearchParams } from "react-router";
 import { ActivityIcon, ScrollTextIcon } from "lucide-react";
 import { toast } from "sonner";
-import { ChainKey, type Execution } from "@accrue/shared";
+import { ChainKey, type Execution } from "@diversify/shared";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";

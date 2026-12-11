@@ -1,5 +1,5 @@
 /**
- * Types that @accrue/shared only exposes as zod schemas. They are derived from the schemas,
+ * Types that @diversify/shared only exposes as zod schemas. They are derived from the schemas,
  * never redefined, so the panel cannot drift from the server contract.
  */
 import type { z } from "zod";
@@ -18,7 +18,7 @@ import type {
   ExecutionKind as ExecutionKindSchema,
   StrategyPerformance as StrategyPerformanceSchema,
   TokenPage as TokenPageSchema,
-} from "@accrue/shared";
+} from "@diversify/shared";
 
 export type ApiKey = z.infer<typeof ApiKeySchema>;
 export type ApiKeyCreated = z.infer<typeof ApiKeyCreatedSchema>;

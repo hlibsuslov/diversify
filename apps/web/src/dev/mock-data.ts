@@ -1,5 +1,5 @@
 /** Seed data for the dev-only mock API. Never imported by production code. */
-import { CHAINS, defaultSources, defaultTriggerAssets, NATIVE, type AddressBookEntry, type Analytics, type Basket, type BasketChange, type ChainKey, type ChainStatus, type Deposit, type EventEntry, type Execution, type GasStatus, type Settings, type Strategy, type StrategyState, type TelegramStatus, type Token, type Wallet } from "@accrue/shared";
+import { CHAINS, defaultSources, defaultTriggerAssets, NATIVE, type AddressBookEntry, type Analytics, type Basket, type BasketChange, type ChainKey, type ChainStatus, type Deposit, type EventEntry, type Execution, type GasStatus, type Settings, type Strategy, type StrategyState, type TelegramStatus, type Token, type Wallet } from "@diversify/shared";
 import type { ApiKey } from "@/lib/types";
 
 export const NOW = Date.now();

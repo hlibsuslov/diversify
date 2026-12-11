@@ -1,5 +1,5 @@
-import { CHAINS, NATIVE } from "@accrue/shared";
-import type { ChainKey, ChainKind, ChainMeta, DexId } from "@accrue/shared";
+import { CHAINS, NATIVE } from "@diversify/shared";
+import type { ChainKey, ChainKind, ChainMeta, DexId } from "@diversify/shared";
 import {
   TransactionReceiptNotFoundError,
   bytesToHex,

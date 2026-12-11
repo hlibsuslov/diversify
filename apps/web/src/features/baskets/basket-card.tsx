@@ -1,5 +1,5 @@
 import { PencilIcon, Trash2Icon } from "lucide-react";
-import { CASH, type Basket } from "@accrue/shared";
+import { CASH, type Basket } from "@diversify/shared";
 import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { ChainBadge } from "@/components/common/chain-badge";

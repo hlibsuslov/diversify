@@ -1,4 +1,4 @@
-import { defaultTriggerAssets, NATIVE, StrategyInput, type Allocation, type ChainKey, type DeliveryPolicy, type DexId, type FeeLevel, type Schedule, type Strategy } from "@accrue/shared";
+import { defaultTriggerAssets, NATIVE, StrategyInput, type Allocation, type ChainKey, type DeliveryPolicy, type DexId, type FeeLevel, type Schedule, type Strategy } from "@diversify/shared";
 import { bpsToPct, pctToBps, normalizeDecimal } from "@/lib/format";
 import { tNow } from "@/lib/i18n";
 import type { Rebalance } from "@/lib/types";

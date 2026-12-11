@@ -1,7 +1,7 @@
 import { Link } from "react-router";
 import { ArrowRightIcon, KeyRoundIcon, SendIcon, TerminalIcon, TriangleAlertIcon } from "lucide-react";
 import { toast } from "sonner";
-import type { TelegramStatus } from "@accrue/shared";
+import type { TelegramStatus } from "@diversify/shared";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";

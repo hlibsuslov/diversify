@@ -1,6 +1,6 @@
 import { ArrowDownToLineIcon, QrCodeIcon, TriangleAlertIcon, WalletIcon } from "lucide-react";
 import { Link } from "react-router";
-import type { ChainKey, Wallet } from "@accrue/shared";
+import type { ChainKey, Wallet } from "@diversify/shared";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { InputGroup, InputGroupAddon, InputGroupInput, InputGroupText } from "@/components/ui/input-group";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";

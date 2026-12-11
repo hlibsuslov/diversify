@@ -1,4 +1,4 @@
-import { defaultSources } from "@accrue/shared";
+import { defaultSources } from "@diversify/shared";
 import { describe, expect, it } from "vitest";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";

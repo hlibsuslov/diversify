@@ -1,5 +1,5 @@
 {
-  "name": "accrue",
+  "name": "diversify",
   "private": true,
   "version": "0.2.0",
   "description": "Self-hosted multichain auto-buy engine: buys tokens on DEXes with a share of every incoming deposit.",
@@ -12,7 +12,7 @@
     "build": "pnpm -r build",
     "typecheck": "pnpm -r typecheck",
     "test": "pnpm -r test",
-    "start": "pnpm --filter @accrue/server start",
-    "cli": "pnpm --filter @accrue/server cli"
+    "start": "pnpm --filter @diversify/server start",
+    "cli": "pnpm --filter @diversify/server cli"
   }
 }

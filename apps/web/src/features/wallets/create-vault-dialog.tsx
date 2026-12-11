@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { CheckIcon, CircleIcon, TriangleAlertIcon } from "lucide-react";
 import { toast } from "sonner";
-import type { ChainKey } from "@accrue/shared";
+import type { ChainKey } from "@diversify/shared";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field";

@@ -1,4 +1,4 @@
-import type { ChainKey } from "@accrue/shared";
+import type { ChainKey } from "@diversify/shared";
 import { cn } from "@/lib/utils";
 import { TokenIcon, type TokenIconSize } from "./token-icon";
 

@@ -15,7 +15,7 @@ works inside the owner's limits: it cannot switch to live mode, withdraw, edit t
 (see [THREAT_MODEL.md](THREAT_MODEL.md)). A new chain driver extends this workspace. It must not widen it: every
 guarantee below exists so that the engine's rails keep holding on the new chain.
 
-Internal package names and environment variables use the `accrue` prefix (`@accrue/shared`, `ACCRUE_*`).
+Internal package names and environment variables use the `accrue` prefix (`@diversify/shared`, `ACCRUE_*`).
 
 ## The contract: `ChainDriver`
 

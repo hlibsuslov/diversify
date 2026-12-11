@@ -1,4 +1,4 @@
-import type { ChainKey, ChainKind, DexId } from "@accrue/shared";
+import type { ChainKey, ChainKind, DexId } from "@diversify/shared";
 
 /**
  * One implementation per chain family (EVM, Solana, mock). The engine never talks to RPCs directly.

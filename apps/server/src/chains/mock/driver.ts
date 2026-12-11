@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
-import { NATIVE, type ChainKey } from "@accrue/shared";
+import { NATIVE, type ChainKey } from "@diversify/shared";
 import {
   DirectUnsupportedError,
   type ChainDriver, type DetectedDeposit, type FeeLevel, type FeeOptions, type PreparedTx, type RiskFlag, type ScanResult, type SecretKey, type SignedTx, type SimulationResult,

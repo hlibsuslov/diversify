@@ -1,5 +1,5 @@
 {
-  "name": "@accrue/mcp",
+  "name": "@diversify/mcp",
   "version": "0.2.0",
   "private": true,
   "type": "module",
@@ -10,7 +10,7 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@accrue/shared": "workspace:*",
+    "@diversify/shared": "workspace:*",
     "@modelcontextprotocol/sdk": "^1.32.2",
     "zod": "^4.6.7"
   },

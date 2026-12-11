@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { type Strategy, type Wallet } from "@accrue/shared";
+import { type Strategy, type Wallet } from "@diversify/shared";
 import { MOCK_TOKENS } from "../../src/chains/mock/driver.ts";
 import { addressesMessages, CB, COMMANDS, gasNeed, statusMessage, type AddressBlock } from "../../src/notify/telegram-format.ts";
 import { callback, configureAndBind, harness, message, OWNER, STRANGER, type Harness } from "./helpers.ts";

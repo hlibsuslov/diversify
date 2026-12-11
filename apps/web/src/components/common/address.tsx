@@ -1,5 +1,5 @@
 import { ExternalLinkIcon } from "lucide-react";
-import { explorerUrl, type ChainKey } from "@accrue/shared";
+import { explorerUrl, type ChainKey } from "@diversify/shared";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { shortMiddle } from "@/lib/format";

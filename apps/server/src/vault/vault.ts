@@ -1,6 +1,6 @@
 import { createCipheriv, createDecipheriv, hkdfSync, randomBytes, randomUUID, scrypt as scryptCb, timingSafeEqual } from "node:crypto";
 import { promisify } from "node:util";
-import type { ChainKey, ChainKind, VaultBackup } from "@accrue/shared";
+import type { ChainKey, ChainKind, VaultBackup } from "@diversify/shared";
 import type { Store } from "../db/store.ts";
 import { addressOfSecret } from "./address.ts";
 import { deriveKey as deriveHdKey, generateMnemonic, indexFromPath, mnemonicToSeed, normalizeMnemonic, validateMnemonic } from "./hd.ts";

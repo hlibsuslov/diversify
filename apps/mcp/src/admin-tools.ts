@@ -15,7 +15,7 @@ import {
   WalletRole,
   defaultTriggerAssets,
   normalizeAsset,
-} from "@accrue/shared";
+} from "@diversify/shared";
 import { basketLine, strategyLine, untrusted, untrustedJson, tokenDetailText, units, usd, walletLine } from "./format.ts";
 import type { AccrueClient } from "./client.ts";
 import {

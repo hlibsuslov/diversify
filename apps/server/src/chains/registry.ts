@@ -1,4 +1,4 @@
-import { CHAINS, type ChainKey, type ChainStatus, type Sources } from "@accrue/shared";
+import { CHAINS, type ChainKey, type ChainStatus, type Sources } from "@diversify/shared";
 import type { Config } from "../config.ts";
 import type { Store } from "../db/store.ts";
 import { EvmDriver } from "./evm/driver.ts";

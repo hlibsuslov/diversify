@@ -1,4 +1,4 @@
-import { CHAINS, type ChainKey, type DexId } from "@accrue/shared";
+import { CHAINS, type ChainKey, type DexId } from "@diversify/shared";
 import { tNow } from "@/lib/i18n";
 
 export const CHAIN_KEYS = Object.keys(CHAINS) as ChainKey[];

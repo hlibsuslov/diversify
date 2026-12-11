@@ -25,7 +25,7 @@ import {
   type TokenQuery,
   type TokenRisk,
   type Wallet,
-} from "@accrue/shared";
+} from "@diversify/shared";
 import type { SignedTx } from "../chains/types.ts";
 import { type Db, tx } from "./db.ts";
 import { tokenOrderBy } from "../tokens/order.ts";

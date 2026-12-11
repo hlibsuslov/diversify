@@ -1,4 +1,4 @@
-import { ErrorBody } from "@accrue/shared";
+import { ErrorBody } from "@diversify/shared";
 import type { z } from "zod";
 
 const DEFAULT_URL = "http://127.0.0.1:8787";

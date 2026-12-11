@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { ChainKey } from "@accrue/shared";
+import type { ChainKey } from "@diversify/shared";
 import { cleanText, getJson, httpsUrlOrNull, LIST_MAX_BYTES, type ProviderOptions } from "./http.ts";
 
 /** A token as listed by a public token list, before on-chain or market enrichment. */

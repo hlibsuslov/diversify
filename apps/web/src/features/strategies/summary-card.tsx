@@ -1,4 +1,4 @@
-import { CHAINS, type Basket, type ChainKey, type Wallet } from "@accrue/shared";
+import { CHAINS, type Basket, type ChainKey, type Wallet } from "@diversify/shared";
 import { useT } from "@/lib/i18n";
 import type { StrategyDraft } from "./strategy-draft";
 import { describeStrategy } from "./strategy-summary";

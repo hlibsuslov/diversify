@@ -1,5 +1,5 @@
 import { keccak256, toHex } from "viem";
-import { CHAINS, NATIVE, normalizeAsset, OwnerTx, VaultOwnerAction, VaultPrepare, VaultPrepared, VaultView, type ChainKey } from "@accrue/shared";
+import { CHAINS, NATIVE, normalizeAsset, OwnerTx, VaultOwnerAction, VaultPrepare, VaultPrepared, VaultView, type ChainKey } from "@diversify/shared";
 import { z } from "zod";
 import type { App } from "../app.ts";
 import type { ChainDriver, UnsignedTxRequest, VaultSupport, VaultTokenPolicy } from "../chains/types.ts";

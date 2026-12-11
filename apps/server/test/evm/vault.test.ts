@@ -1,7 +1,7 @@
 import { decodeFunctionData, encodeErrorResult, getAddress, parseTransaction, zeroAddress } from "viem";
 import type { Abi, Hex } from "viem";
 import { afterEach, describe, expect, it } from "vitest";
-import type { ChainKey } from "@accrue/shared";
+import type { ChainKey } from "@diversify/shared";
 import type { PreparedTx, SwapQuote, VaultInit, VaultState as ReadState, VaultSupport } from "../../src/chains/types.ts";
 import { v3FactoryAbi, v3QuoterAbi, erc20Abi } from "../../src/chains/evm/abis.ts";
 import { EVM_CHAIN_CONFIG } from "../../src/chains/evm/dexes.ts";

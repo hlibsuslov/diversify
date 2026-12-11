@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { CircleDollarSignIcon } from "lucide-react";
-import { CASH, diffBasket, type BasketChange, type Strategy } from "@accrue/shared";
+import { CASH, diffBasket, type BasketChange, type Strategy } from "@diversify/shared";
 import { Button } from "@/components/ui/button";
 import { AssetSymbol } from "@/components/common/token-amount";
 import { useBasketChanges } from "@/hooks/use-baskets";
