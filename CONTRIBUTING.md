@@ -21,13 +21,61 @@ pnpm check                 # formatting and lint (Biome); `pnpm format` rewrites
 pnpm -r typecheck
 pnpm --filter @diversify/server test
 pnpm --filter @diversify/mcp test
+pnpm --filter @diversify/web test
 pnpm --filter @diversify/web build
+pnpm --filter @diversify/web test:e2e   # for changes to the panel; needs Chromium once (see below)
 ```
 
 - One concern per PR. Describe what changes for the user and how you verified it.
 - Any change to how money moves (planner, scheduler, executor, chain drivers, transfers) needs a test in `apps/server/test/` that fails without your change.
 - No new dependency without a reason in the PR description.
 - UI text lives in `apps/web/src/lib/i18n/` — add every string to all languages (Ukrainian is typed against English, so a missing key fails the build).
+
+## Testing the web panel
+
+Three layers, all in `apps/web`. CI runs every one of them.
+
+| Layer | What it catches | Run |
+|---|---|---|
+| Mock contract (vitest, no browser) | the dev mock answering something the real API would not | `pnpm --filter @diversify/web test` |
+| End to end on the dev mock (Playwright, projects `mock` and `mobile`) | broken screens and flows, in English and Ukrainian, on desktop and on a phone | `pnpm --filter @diversify/web test:e2e --project=mock --project=mobile` |
+| End to end on a real server (Playwright, project `real`) | the panel and the real API not working together: wallet sign-in, vault, deposits, emergency stop | `pnpm --filter @diversify/web test:e2e --project=real` |
+
+Install Chromium for Playwright once: `pnpm --filter @diversify/web exec playwright install chromium` (on Linux add
+`--with-deps`). `pnpm --filter @diversify/web test:e2e` runs all three projects; add `--headed` to watch, or `--ui` to
+pick tests and step through them.
+
+The `real` project builds the panel once, then every Playwright worker starts its own server: a temporary data
+directory, loopback, a free port, the simulator chain only, paper mode, and neither `.env` nor any `DIVERSIFY_` or
+`ACCRUE_` variable from your shell. The test wallet signs in for real, with anvil's public test keys
+(`e2e/real/wallets.ts`).
+
+### Adding a scenario
+
+- A mock route the mock contract does not know fails the test: add the route and the server's response schema to
+  `test/api-contract.ts`. When the mock disagrees with a schema, fix the mock, never the schema.
+- A new flow goes in `e2e/mock/` (or `e2e/real/` when it needs the real API), one independent `test` per scenario.
+  Import `test` and `expect` from `e2e/support/fixtures.ts`: any error in the browser console fails the test, unless
+  the test expects it with `consoleGuard.allow(/pattern/)`.
+- Find elements the way a person does: `getByRole` with the accessible name, then `getByLabel`, then `getByText`. Take
+  interface texts from the translations with `t()` from `e2e/support/i18n.ts`, never a copied string. A control without an
+  accessible name gets an `aria-label`; `data-testid` only where nothing else can name an element.
+- Wait for a state (`expect(...).toBeVisible()`, `expect.poll`), never for a time.
+- The dev mock starts over on every page load: navigate with the panel's links, not `page.goto`, when a test needs
+  what it made before. `?mock=` flags pick a starting state (see `src/dev/mock.ts`).
+
+### When a test fails
+
+The list reporter prints the error and the step. Failed tests keep a trace and a screenshot in `test-results/`, and
+the HTML report goes to `playwright-report/`:
+
+```sh
+pnpm --filter @diversify/web exec playwright show-report
+pnpm --filter @diversify/web exec playwright show-trace test-results/<test>/trace.zip
+```
+
+The trace replays the test step by step: the page at each action, the console, the network. In CI, a failed `e2e` job
+uploads `playwright-report` as an artifact; download it and run `show-report` on its folder.
 
 ## Vault contracts
 
