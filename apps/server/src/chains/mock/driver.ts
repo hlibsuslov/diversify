@@ -15,6 +15,7 @@ import {
   type SwapQuote,
   type SwapQuoteRequest,
   type TokenMeta,
+  type TransferFee,
   type TxStatus,
 } from "../types.ts";
 
@@ -147,6 +148,10 @@ export class MockDriver implements ChainDriver {
   feeMultiplier = 1n;
   async estimateSwapFee(level: FeeLevel): Promise<bigint> {
     return FEE_PER_TX * { economy: 1n, standard: 2n, fast: 4n }[level] * this.feeMultiplier;
+  }
+  /** Every simulated transaction costs exactly FEE_PER_TX, and simulate() wants it on top of a native amount. */
+  async estimateTransferFee(_wallet: string, _asset: string, _to: string, _level: FeeLevel): Promise<TransferFee> {
+    return { fee: FEE_PER_TX, maxFee: FEE_PER_TX };
   }
 
   async buildSwap(quote: SwapQuote, wallet: string, recipient: string, _opts?: FeeOptions): Promise<PreparedTx[]> {

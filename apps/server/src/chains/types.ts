@@ -67,6 +67,11 @@ export interface ChainDriver {
    * Used to batch small deposits until the fee is a sane share of the trade, and for "gas runway".
    */
   estimateSwapFee(level: FeeLevel): Promise<bigint>;
+  /**
+   * Network fee of a transfer of `asset` from `wallet` to `to`, signed at `level` under current conditions. The fee does not
+   * depend on the amount, so drivers probe it with a 1-unit transfer.
+   */
+  estimateTransferFee(wallet: string, asset: string, to: string, level: FeeLevel): Promise<TransferFee>;
   /** Broadcast a signed raw tx. Re-broadcasting an already known tx must not throw. */
   broadcast(signed: SignedTx): Promise<void>;
   /**
@@ -289,6 +294,17 @@ export class DirectUnsupportedError extends Error {
 
 /** How a buy's output reaches its recipient. direct: the swap pays the recipient. forward: buy to the wallet, then a transfer. none: stays on the wallet. */
 export type DeliveryMode = "direct" | "forward" | "none";
+
+/** Native base units. */
+export interface TransferFee {
+  /** What the transfer is expected to cost. */
+  fee: bigint;
+  /**
+   * What the balance must hold besides the amount for the network to accept the transfer, and the most it can cost. EVM: the gas
+   * limit sign() sets times the max fee per gas (the unspent part stays on the wallet). Solana and the simulator: the fee itself.
+   */
+  maxFee: bigint;
+}
 
 export interface SimulationResult {
   ok: boolean;

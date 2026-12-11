@@ -1,4 +1,4 @@
-import { CHAINS, NATIVE, type ExecutionStatus } from "@diversify/shared";
+import { CHAINS, formatUnits, NATIVE, type ExecutionStatus } from "@diversify/shared";
 import type { Config } from "../config.ts";
 import { errorMessage, type ChainRegistry } from "../chains/registry.ts";
 import {
@@ -45,6 +45,18 @@ const EXPIRY_CHECKS = 3;
 const EXPIRY_GAP_MS = 15_000;
 /** A preparation tx (a token account for the recipient) may send the buy back to quoting this many times; more means something keeps changing. */
 const MAX_REQUOTES = 2;
+/** What an execution signs at when neither it nor its strategy picks a fee level (manual withdrawals). */
+export const DEFAULT_FEE_LEVEL: FeeLevel = "standard";
+
+/**
+ * What a withdrawal of the chain's coin keeps on the wallet for its own network fee, next to the fee it is expected to cost.
+ * Solana and the simulator charge exactly the fee, and a Solana account must end at 0 or above its rent-exempt minimum, so
+ * exactly the fee stays there. EVM gas prices move before sign() reads them again: the most the network can ask, plus 30%.
+ */
+export async function nativeFeeReserve(driver: ChainDriver, wallet: string, to: string, level: FeeLevel): Promise<{ fee: bigint; reserve: bigint }> {
+  const { fee, maxFee } = await driver.estimateTransferFee(wallet, NATIVE, to, level);
+  return { fee, reserve: driver.kind === "evm" ? (maxFee * 13n) / 10n : maxFee };
+}
 
 interface Prepared {
   txs: PreparedTx[];
@@ -248,7 +260,7 @@ export class Executor {
     return (
       (e.params.feeLevel as FeeLevel | undefined) ??
       (e.strategyId ? (this.store.getStrategy(e.strategyId)?.feeLevel as FeeLevel | undefined) : undefined) ??
-      "standard"
+      DEFAULT_FEE_LEVEL
     );
   }
 
@@ -614,7 +626,10 @@ export class Executor {
     if (!allowed) throw new PermanentError(`Destination ${e.toAddress} is not in the address book`);
     const vault = this.vaultContext(wallet, driver);
     let amount = BigInt(e.amountIn);
-    if (e.mode === "live" || e.chain === "mock") {
+    // A withdrawal of the chain's coin pays its network fee out of the same balance (a vault's operator pays its own).
+    const paysOwnFee = e.kind === "withdraw" && e.assetIn === NATIVE && !vault;
+    // On paper too when the coin is real, so the record says what live would send.
+    if (e.mode === "live" || e.chain === "mock" || (paysOwnFee && !this.simulatedFunds(e))) {
       const balance = await driver.getBalance(wallet.address, e.assetIn);
       if (balance < amount) throw new PermanentError(`Balance ${balance} is below the transfer amount ${amount}`);
       // A strategy forwarding the native coin it bought never pays for it out of the gas reserve (a vault's operator pays gas, so its coin is all spendable).
@@ -623,6 +638,18 @@ export class Executor {
         const available = balance - reserve;
         if (available <= 0n) throw new SkipError(`Balance is within the gas reserve (${CHAINS[e.chain].nativeSymbol}); not forwarding it`);
         if (amount > available) amount = available;
+      }
+      // Asked for (nearly) all of it, such a withdrawal sends the balance minus the fee instead of a transfer that can't pay for itself.
+      if (paysOwnFee) {
+        const { reserve } = await nativeFeeReserve(driver, wallet.address, e.toAddress, this.feeLevel(e));
+        if (balance <= reserve) {
+          const coin = (v: bigint) => `${formatUnits(v, CHAINS[e.chain].nativeDecimals, CHAINS[e.chain].nativeDecimals)} ${CHAINS[e.chain].nativeSymbol}`;
+          throw new PermanentError(`The wallet holds ${coin(balance)}, not enough for this transfer's network fee (${coin(reserve)}); nothing was sent`);
+        }
+        if (amount > balance - reserve) {
+          amount = balance - reserve;
+          this.setParams(e, { note: "Sent balance minus the network fee" });
+        }
       }
     }
     const txs = vault
@@ -945,6 +972,10 @@ export class Executor {
   }
 
   private async outOfGas(e: ExecutionRow, driver: ChainDriver, error: string | null): Promise<boolean> {
+    // A withdrawal of the chain's coin is short of the very coin it sends: its own amount (with the fee, or what a Solana account
+    // must keep) is more than the wallet holds, and waiting for coin to arrive would keep it queued for ever. Not so for a vault,
+    // whose operator pays the gas.
+    if (e.kind === "withdraw" && e.assetIn === NATIVE && this.store.getWallet(e.walletId)?.keySource !== "contract") return false;
     const text = (error ?? "").toLowerCase();
     if (/insufficient(funds|lamports| funds)|insufficientfundsforrent|insufficientfundsforfee|"custom":1\b/.test(text)) return true;
     const wallet = this.store.getWallet(e.walletId);

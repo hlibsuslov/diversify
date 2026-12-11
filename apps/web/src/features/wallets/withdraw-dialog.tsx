@@ -1,29 +1,49 @@
-import { useMemo, useState } from "react";
-import { toast } from "sonner";
-import { CHAINS, formatUnits, NATIVE, parseUnits, type Wallet } from "@diversify/shared";
+import { useId, useState } from "react";
+import { CHAINS, type Execution, formatUnits, NATIVE, parseUnits, TERMINAL_STATUSES, toFloat, type Wallet, type WithdrawEstimate } from "@diversify/shared";
+import { Address } from "@/components/common/address";
+import { ChainIcon } from "@/components/common/chain-icon";
 import { Modal } from "@/components/common/modal";
 import { TokenIcon } from "@/components/common/token-icon";
 import { Button } from "@/components/ui/button";
-import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field";
-import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group";
+import { Field, FieldError, FieldLabel } from "@/components/ui/field";
+import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
 import { Spinner } from "@/components/ui/spinner";
 import { useAddressBook } from "@/hooks/use-address-book";
 import { useSettings } from "@/hooks/use-settings";
-import { useWalletBalances, useWallets, useWithdraw } from "@/hooks/use-wallets";
+import { useStrategies } from "@/hooks/use-strategies";
+import { useBalancesOf, useTrackedWithdrawals, useWalletBalances, useWallets, useWithdraw, useWithdrawEstimates } from "@/hooks/use-wallets";
 import { formatUsd, normalizeDecimal, shortMiddle } from "@/lib/format";
 import { useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
 /** "All tokens" sends every token the wallet holds, keeping the chain coin for fees. */
 const ALL = "__all__";
+const CHIPS = [25, 50, 75] as const;
+const MAX = 100;
 
 interface Destination {
   address: string;
   label: string;
   own: boolean;
+  /** Strategies that use this wallet (own wallets only). */
+  strategies: string[];
+  /** What the wallet holds, for the row (own wallets only; the server knows no balance for a saved address). */
+  balance: string | null;
 }
 
-/** Move funds from one wallet: to a saved address or to another of your wallets, one token or all of them, with a confirm step. */
+interface Planned {
+  asset: string;
+  symbol: string;
+  decimals: number;
+  amount: bigint;
+  usd: number | null;
+}
+
+interface Sent extends Planned {
+  queued: Execution;
+}
+
+/** Move funds from one wallet: to a saved address or to another of your wallets, one token or all of them, with a review step. */
 export function WithdrawDialog({ wallet, initialTo, onClose }: { wallet: Wallet | null; initialTo?: string | undefined; onClose: () => void }) {
   const t = useT();
   return (
@@ -33,12 +53,19 @@ export function WithdrawDialog({ wallet, initialTo, onClose }: { wallet: Wallet 
   );
 }
 
+/** Base units as a plain decimal for the amount field ("1234.5", no grouping). */
+const plain = (value: bigint, decimals: number) => formatUnits(value, decimals, decimals).replace(/,/g, "");
+
+/** A fee in two significant digits, rounded up so the shown fee is never below the real one. */
+function feeText(value: bigint, decimals: number): string {
+  const step = 10n ** BigInt(Math.max(0, value.toString().length - 2));
+  return formatUnits(((value + step - 1n) / step) * step, decimals, decimals);
+}
+
 function TransferForm({ wallet, initialTo, onClose }: { wallet: Wallet; initialTo: string | undefined; onClose: () => void }) {
   const t = useT();
   const chain = CHAINS[wallet.chain];
   const balances = useWalletBalances(wallet.id);
-  const wallets = useWallets();
-  const book = useAddressBook();
   const settings = useSettings();
   const withdraw = useWithdraw();
   const live = settings.data?.tradingMode === "live";
@@ -47,32 +74,29 @@ function TransferForm({ wallet, initialTo, onClose }: { wallet: Wallet; initialT
   const native = (balances.data ?? []).find((b) => b.asset === NATIVE);
   const [asset, setAsset] = useState<string>(tokens.length > 1 ? ALL : (tokens[0]?.asset ?? NATIVE));
   const [amount, setAmount] = useState("");
+  const [preset, setPreset] = useState<number | null>(null);
   const [to, setTo] = useState(initialTo ?? "");
-  const [step, setStep] = useState<"form" | "confirm">("form");
+  const [step, setStep] = useState<"form" | "review" | "status">("form");
   const [error, setError] = useState<string | null>(null);
+  const [sent, setSent] = useState<Sent[]>([]);
 
-  const destinations = useMemo<Destination[]>(() => {
-    const own = (wallets.data ?? [])
-      .filter((w) => w.chain === wallet.chain && w.enabled && w.id !== wallet.id)
-      .map((w) => ({ address: w.address, label: w.label, own: true }));
-    const saved = (book.data ?? []).filter((e) => e.chain === wallet.chain).map((e) => ({ address: e.address, label: e.label, own: false }));
-    return [...saved, ...own];
-  }, [wallets.data, book.data, wallet]);
-  const dest = destinations.find((d) => d.address.toLowerCase() === to.toLowerCase());
+  const { own, saved } = useDestinations(wallet);
+  const dest = [...own, ...saved].find((d) => d.address.toLowerCase() === to.toLowerCase());
 
   const selected = asset === ALL ? null : asset === NATIVE ? native : tokens.find((b) => b.asset === asset);
+  // A contract wallet's operator pays its fees: nothing to estimate, and all of it can be sent.
+  const assets = wallet.keySource === "contract" ? [] : asset === ALL ? tokens.map((b) => b.asset) : selected ? [selected.asset] : [];
+  const estimates = useWithdrawEstimates(wallet.id, assets, dest?.address);
+  const estimateOf = (a: string): WithdrawEstimate | undefined => estimates[assets.indexOf(a)]?.data;
+  const estimating = (a: string) => estimates[assets.indexOf(a)]?.isPending ?? false;
+
   // What will be sent: one row per token, amounts in base units.
-  const plan: { asset: string; symbol: string; decimals: number; amount: bigint; usd: number | null }[] = useMemo(() => {
-    if (asset === ALL) return tokens.map((b) => ({ asset: b.asset, symbol: b.symbol, decimals: b.decimals, amount: BigInt(b.amount), usd: b.usdValue }));
-    if (!selected) return [];
-    let base = 0n;
-    try {
-      base = parseUnits(normalizeDecimal(amount || "0"), selected.decimals);
-    } catch {
-      base = -1n;
-    }
-    return [{ asset: selected.asset, symbol: selected.symbol, decimals: selected.decimals, amount: base, usd: null }];
-  }, [asset, amount, selected, tokens]);
+  const plan: Planned[] =
+    asset === ALL
+      ? tokens.map((b) => ({ asset: b.asset, symbol: b.symbol, decimals: b.decimals, amount: BigInt(b.amount), usd: b.usdValue }))
+      : selected
+        ? [typed(selected, amount)]
+        : [];
 
   // Solana: each token sent to an address that never held it opens an account there, paid from this wallet.
   const solanaRent = wallet.chain === "solana" ? plan.filter((p) => p.asset !== NATIVE).length * 0.003 : 0;
@@ -85,64 +109,107 @@ function TransferForm({ wallet, initialTo, onClose }: { wallet: Wallet; initialT
       if (p.amount <= 0n) return setError(t("wallets.withdraw.aboveZero"));
       const have = (balances.data ?? []).find((b) => b.asset === p.asset);
       if (have && p.amount > BigInt(have.amount)) return setError(t("wallets.withdraw.aboveBalance"));
+      if (p.asset === NATIVE && estimateOf(NATIVE)?.max === "0") return setError(t("wallets.transfer.feeTakesAll"));
     }
-    setStep("confirm");
+    setStep("review");
   }
 
   async function send() {
     setError(null);
-    let sent = 0;
+    const queued: Sent[] = [];
     for (const p of plan) {
       try {
-        await withdraw.mutateAsync({ walletId: wallet.id, asset: p.asset, amount: p.amount.toString(), to: dest!.address });
-        sent++;
+        queued.push({ ...p, queued: await withdraw.mutateAsync({ walletId: wallet.id, asset: p.asset, amount: p.amount.toString(), to: dest!.address }) });
       } catch (err) {
         setError(`${p.symbol}: ${err instanceof Error ? err.message : t("wallets.withdraw.failed")}`);
         break;
       }
     }
-    if (sent > 0) {
-      toast.success(t.plural("wallets.transfer.queued", sent), {
-        description: live ? t("wallets.transfer.followActivity") : t("wallets.withdraw.noFundsMoved"),
-      });
-      if (sent === plan.length) onClose();
+    if (queued.length > 0) {
+      setSent(queued);
+      setStep("status");
     }
   }
 
-  if (step === "confirm" && dest) {
+  if (step === "status") return <SendStatus wallet={wallet} sent={sent} live={live} error={error} onClose={onClose} />;
+
+  if (step === "review" && dest) {
+    const nativeEstimate = estimateOf(NATIVE);
+    // The engine sends a native amount the fee doesn't fit beside as the balance minus the fee; the review says so up front.
+    const received = (p: Planned) => (p.asset === NATIVE && nativeEstimate && p.amount > BigInt(nativeEstimate.max) ? BigInt(nativeEstimate.max) : p.amount);
+    const clamped = plan.find((p) => received(p) !== p.amount);
+    const fees = plan.map((p) => estimateOf(p.asset));
+    const fee = fees.every((f) => f !== undefined) ? fees.reduce((sum, f) => sum + BigInt(f!.fee), 0n) : null;
+    const feeUsd = fees.every((f) => f?.feeUsd != null) ? fees.reduce((sum, f) => sum + (f?.feeUsd ?? 0), 0) : null;
     return (
       <div className="flex flex-col gap-5">
-        <div className="flex flex-col gap-1">
-          <p className="text-sm text-muted-foreground">{t("wallets.transfer.to")}</p>
-          <p className="font-medium">
-            {dest.label} {dest.own && <span className="text-xs font-normal text-muted-foreground">· {t("wallets.transfer.yourWallet")}</span>}
+        <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-3 text-sm">
+          <dt className="text-muted-foreground">{t("wallets.transfer.from")}</dt>
+          <dd className="flex min-w-0 flex-col">
+            <span className="font-medium">{wallet.label}</span>
+            <span className="font-mono text-xs text-muted-foreground">{shortMiddle(wallet.address, 6, 6)}</span>
+          </dd>
+          <dt className="text-muted-foreground">{t("wallets.transfer.to")}</dt>
+          <dd className="flex min-w-0 flex-col">
+            <span className="font-medium">
+              {dest.label} {dest.own && <span className="text-xs font-normal text-muted-foreground">· {t("wallets.transfer.yourWallet")}</span>}
+            </span>
+            <span className="font-mono text-xs break-all text-muted-foreground">{dest.address}</span>
+          </dd>
+          <dt className="text-muted-foreground">{t("wallets.transfer.received")}</dt>
+          <dd>
+            <ul className="flex flex-col gap-1.5">
+              {plan.map((p) => (
+                <li key={p.asset} className="flex items-center gap-2">
+                  <TokenIcon chain={wallet.chain} asset={p.asset} symbol={p.symbol} size="sm" />
+                  <span className="flex-1 font-medium tabular-nums">
+                    {formatUnits(received(p), p.decimals, 6)} {p.symbol}
+                  </span>
+                  {p.usd !== null && <span className="text-xs text-muted-foreground tabular-nums">{formatUsd(p.usd)}</span>}
+                </li>
+              ))}
+            </ul>
+          </dd>
+          <dt className="text-muted-foreground">{t("wallets.transfer.networkFee")}</dt>
+          <dd className="tabular-nums">
+            {fee === null ? (
+              <span className="text-muted-foreground">{t("wallets.transfer.feeUnknown")}</span>
+            ) : (
+              <>
+                {t("wallets.transfer.feeValue", { fee: feeText(fee, chain.nativeDecimals), symbol: chain.nativeSymbol })}
+                {feeUsd !== null && <span className="text-xs text-muted-foreground"> · {formatUsd(feeUsd)}</span>}
+              </>
+            )}
+          </dd>
+        </dl>
+        {clamped && (
+          <p className="text-sm text-muted-foreground">
+            {t("wallets.transfer.minusFee", { amount: formatUnits(received(clamped), clamped.decimals, 6), symbol: clamped.symbol })}
           </p>
-          <p className="font-mono text-xs break-all text-muted-foreground">{dest.address}</p>
-        </div>
-        <ul className="flex flex-col divide-y">
-          {plan.map((p) => (
-            <li key={p.asset} className="flex items-center gap-3 py-2.5">
-              <TokenIcon chain={wallet.chain} asset={p.asset} symbol={p.symbol} size="sm" />
-              <span className="flex-1 font-medium">{p.symbol}</span>
-              <span className="tabular-nums">{formatUnits(p.amount, p.decimals, 6)}</span>
-              {p.usd !== null && <span className="w-20 text-right text-xs text-muted-foreground tabular-nums">{formatUsd(p.usd)}</span>}
-            </li>
-          ))}
-        </ul>
+        )}
         {solanaRent > 0 && !dest.own && <p className="text-sm text-muted-foreground">{t("wallets.transfer.rentNote", { sol: solanaRent.toFixed(3) })}</p>}
-        <p className={cn("text-sm", live ? "text-destructive" : "text-muted-foreground")}>{live ? t("wallets.withdraw.live") : t("wallets.withdraw.paper")}</p>
+        <p className="text-sm text-muted-foreground">{live ? t("wallets.transfer.live") : t("wallets.withdraw.paper")}</p>
         {error && <FieldError role="alert">{error}</FieldError>}
         <div className="flex justify-end gap-2">
           <Button variant="outline" onClick={() => setStep("form")} disabled={withdraw.isPending}>
             {t("wallets.transfer.back")}
           </Button>
-          <Button variant={live ? "destructive" : "default"} onClick={() => void send()} disabled={withdraw.isPending}>
+          <Button onClick={() => void send()} disabled={withdraw.isPending}>
             {withdraw.isPending && <Spinner data-icon="inline-start" />}
             {t("wallets.transfer.confirm")}
           </Button>
         </div>
       </div>
     );
+  }
+
+  const estimate = selected ? estimateOf(selected.asset) : undefined;
+  // Without an estimate (the RPC is down) the whole balance is offered: the engine still takes the fee out of a native amount.
+  const sendable = selected ? (estimate ? BigInt(estimate.max) : BigInt(selected.amount)) : 0n;
+  function pick(pct: number) {
+    if (!selected) return;
+    setAmount(plain((sendable * BigInt(pct)) / 100n, selected.decimals));
+    setPreset(pct);
   }
 
   return (
@@ -163,6 +230,7 @@ function TransferForm({ wallet, initialTo, onClose }: { wallet: Wallet; initialT
               onClick={() => {
                 setAsset(b.asset);
                 setAmount("");
+                setPreset(null);
               }}
             >
               <TokenIcon chain={wallet.chain} asset={b.asset} symbol={b.symbol} size="sm" />
@@ -177,43 +245,59 @@ function TransferForm({ wallet, initialTo, onClose }: { wallet: Wallet; initialT
       {selected && (
         <Field>
           <FieldLabel htmlFor="transfer-amount">{t("wallets.withdraw.amount")}</FieldLabel>
-          <InputGroup>
+          <InputGroup className="h-14">
             <InputGroupInput
               id="transfer-amount"
               inputMode="decimal"
               value={amount}
-              onChange={(e) => setAmount(e.target.value)}
+              onChange={(e) => {
+                setAmount(e.target.value);
+                setPreset(null);
+              }}
               placeholder="0.0"
               autoComplete="off"
-              className="tabular-nums"
+              className="text-2xl tabular-nums md:text-2xl"
             />
-            <InputGroupAddon align="inline-end">
-              <InputGroupButton onClick={() => setAmount(formatUnits(selected.amount, selected.decimals, selected.decimals).replace(/,/g, ""))}>
-                {t("wallets.withdraw.max")}
-              </InputGroupButton>
+            <InputGroupAddon align="inline-end" className="gap-1.5 text-base text-foreground">
+              <TokenIcon chain={wallet.chain} asset={selected.asset} symbol={selected.symbol} size="sm" />
+              {selected.symbol}
             </InputGroupAddon>
           </InputGroup>
-          {asset === NATIVE && <FieldDescription>{t("wallets.withdraw.keepForFees", { symbol: chain.nativeSymbol })}</FieldDescription>}
+          <div className="flex items-center justify-between gap-3 text-xs text-muted-foreground tabular-nums">
+            <span>{plan[0] && plan[0].amount > 0n && plan[0].usd !== null ? `≈ ${formatUsd(plan[0].usd)}` : ""}</span>
+            <span>{t("wallets.transfer.balance", { amount: formatUnits(selected.amount, selected.decimals, 6), symbol: selected.symbol })}</span>
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {[...CHIPS, MAX].map((pct) => (
+              <Button
+                key={pct}
+                type="button"
+                size="xs"
+                variant={preset === pct ? "secondary" : "outline"}
+                aria-pressed={preset === pct}
+                aria-label={pct === MAX ? t("wallets.transfer.maxLabel") : t("wallets.transfer.chipLabel", { pct })}
+                disabled={estimating(selected.asset) || sendable <= 0n}
+                onClick={() => pick(pct)}
+              >
+                {pct === MAX ? t("wallets.withdraw.max") : t("wallets.transfer.chip", { pct })}
+              </Button>
+            ))}
+          </div>
+          {preset === MAX && selected.asset === NATIVE && estimate && (
+            <p className="text-xs text-muted-foreground tabular-nums">
+              {t("wallets.transfer.maxNote", {
+                amount: formatUnits(sendable, selected.decimals, 6),
+                symbol: selected.symbol,
+                fee: feeText(BigInt(estimate.fee), chain.nativeDecimals),
+              })}
+            </p>
+          )}
         </Field>
       )}
 
       <Field>
         <FieldLabel>{t("wallets.transfer.to")}</FieldLabel>
-        {destinations.length === 0 ? (
-          <p className="text-sm text-muted-foreground">{t("wallets.transfer.noDestinations")}</p>
-        ) : (
-          <ul className="flex flex-col gap-1" role="radiogroup" aria-label={t("wallets.transfer.to")}>
-            {destinations.map((d) => (
-              <Choice key={d.address} active={dest?.address === d.address} onClick={() => setTo(d.address)}>
-                <span className="flex min-w-0 flex-1 flex-col">
-                  <span className="font-medium">{d.label}</span>
-                  <span className="truncate font-mono text-xs text-muted-foreground">{shortMiddle(d.address, 6, 6)}</span>
-                </span>
-                <span className="text-xs text-muted-foreground">{d.own ? t("wallets.transfer.yourWallet") : t("wallets.transfer.saved")}</span>
-              </Choice>
-            ))}
-          </ul>
-        )}
+        <DestinationPicker chain={wallet.chain} own={own} saved={saved} value={dest?.address} onChange={setTo} />
       </Field>
 
       {error && <FieldError role="alert">{error}</FieldError>}
@@ -224,6 +308,169 @@ function TransferForm({ wallet, initialTo, onClose }: { wallet: Wallet; initialT
         <Button onClick={review} disabled={!dest || (selected !== null && selected !== undefined && !amount)}>
           {t("wallets.transfer.review")}
         </Button>
+      </div>
+    </div>
+  );
+}
+
+/** The typed amount of one token; an amount that doesn't parse is -1, which the review refuses. */
+function typed(b: { asset: string; symbol: string; decimals: number; amount: string; usdValue: number | null }, amount: string): Planned {
+  let base = -1n;
+  try {
+    base = parseUnits(normalizeDecimal(amount || "0"), b.decimals);
+  } catch {}
+  return { asset: b.asset, symbol: b.symbol, decimals: b.decimals, amount: base, usd: usdOf(b, base) };
+}
+
+/** USD value of `amount` at the price the balance was valued at; null when the balance has no USD value. */
+function usdOf(b: { amount: string; decimals: number; usdValue: number | null }, amount: bigint): number | null {
+  const held = toFloat(b.amount, b.decimals);
+  if (b.usdValue === null || held <= 0 || amount < 0n) return null;
+  return (b.usdValue / held) * toFloat(amount, b.decimals);
+}
+
+/**
+ * Where funds may go, as the server allows it: another enabled wallet on this chain whose key is held here (strategy wallets
+ * first), or a saved address on this chain. Never a typed address.
+ */
+function useDestinations(wallet: Wallet): { own: Destination[]; saved: Destination[] } {
+  const wallets = useWallets();
+  const book = useAddressBook();
+  const strategies = useStrategies();
+  const others = (wallets.data ?? []).filter((w) => w.chain === wallet.chain && w.enabled && w.id !== wallet.id && w.hasKey && w.keySource !== "watch");
+  const balances = useBalancesOf(others.map((w) => w.id));
+  const chain = CHAINS[wallet.chain];
+  const own = others
+    .map((w, i): Destination => {
+      const held = balances[i]?.data;
+      const usd = held?.some((b) => b.usdValue !== null) ? held.reduce((n, b) => n + (b.usdValue ?? 0), 0) : null;
+      const coin = held?.find((b) => b.asset === NATIVE);
+      return {
+        address: w.address,
+        label: w.label,
+        own: true,
+        strategies: (strategies.data ?? []).filter((s) => s.walletId === w.id).map((s) => s.name),
+        balance: usd !== null ? formatUsd(usd) : coin ? `${formatUnits(coin.amount, coin.decimals, 6)} ${chain.nativeSymbol}` : null,
+      };
+    })
+    .sort((a, b) => Number(b.strategies.length > 0) - Number(a.strategies.length > 0));
+  const saved = (book.data ?? [])
+    .filter((e) => e.chain === wallet.chain)
+    .map((e): Destination => ({ address: e.address, label: e.label, own: false, strategies: [], balance: null }));
+  return { own, saved };
+}
+
+function DestinationPicker({
+  chain,
+  own,
+  saved,
+  value,
+  onChange,
+}: {
+  chain: Wallet["chain"];
+  own: Destination[];
+  saved: Destination[];
+  value: string | undefined;
+  onChange: (address: string) => void;
+}) {
+  const t = useT();
+  const id = useId();
+  if (own.length + saved.length === 0) return <p className="text-sm text-muted-foreground">{t("wallets.transfer.noDestinations")}</p>;
+  const groups = [
+    { key: "own", title: t("wallets.transfer.ownWallets"), items: own },
+    { key: "saved", title: t("wallets.transfer.addressBook"), items: saved },
+  ].filter((g) => g.items.length > 0);
+  return (
+    <div className="flex flex-col gap-3" role="radiogroup" aria-label={t("wallets.transfer.to")}>
+      {groups.map((g) => (
+        <div key={g.key} className="flex flex-col gap-1">
+          <p id={`${id}-${g.key}`} className="px-3 text-xs font-medium text-muted-foreground">
+            {g.title}
+          </p>
+          <ul className="flex flex-col gap-1" aria-labelledby={`${id}-${g.key}`}>
+            {g.items.map((d) => (
+              <Choice key={d.address} active={value === d.address} onClick={() => onChange(d.address)}>
+                <span className="flex min-w-0 flex-1 flex-col">
+                  <span className="truncate font-medium">{d.label}</span>
+                  <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
+                    <ChainIcon chain={chain} size={12} />
+                    <span className="shrink-0 font-mono">{shortMiddle(d.address, 6, 4)}</span>
+                    {d.strategies.length > 0 && <span className="truncate">· {d.strategies.join(", ")}</span>}
+                  </span>
+                </span>
+                {d.balance && <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{d.balance}</span>}
+              </Choice>
+            ))}
+          </ul>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+const STEPS = ["queuedStep", "sentStep", "confirmedStep"] as const;
+
+/** Queued → sent → confirmed for each transfer, from its execution, with the explorer link; a failed or stuck one says why. */
+function SendStatus({ wallet, sent, live, error, onClose }: { wallet: Wallet; sent: Sent[]; live: boolean; error: string | null; onClose: () => void }) {
+  const t = useT();
+  const tracked = useTrackedWithdrawals(
+    wallet.id,
+    sent.map((s) => s.queued.id),
+  );
+  return (
+    <div className="flex flex-col gap-5">
+      <ul className="flex flex-col divide-y">
+        {sent.map((s) => {
+          const ex = tracked.data?.find((e) => e.id === s.queued.id) ?? s.queued;
+          const failed = TERMINAL_STATUSES.includes(ex.status) && ex.status !== "confirmed";
+          const stage = ex.status === "confirmed" ? 2 : ex.status === "signed" || ex.status === "submitted" ? 1 : 0;
+          const amount = BigInt(ex.amountIn);
+          return (
+            <li key={ex.id} className="flex flex-col gap-2 py-3 first:pt-0 last:pb-0">
+              <div className="flex items-center gap-2">
+                <TokenIcon chain={wallet.chain} asset={s.asset} symbol={s.symbol} size="sm" />
+                <span className="flex-1 font-medium tabular-nums">
+                  {formatUnits(amount, s.decimals, 6)} {s.symbol}
+                </span>
+                {ex.txHash && <Address value={ex.txHash} chain={ex.chain} kind="tx" />}
+              </div>
+              {failed ? (
+                <p className="text-sm text-danger">{t("wallets.transfer.failedBecause", { reason: ex.error ?? t(`status.execution.${ex.status}`) })}</p>
+              ) : (
+                <ol className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs" aria-label={t("wallets.transfer.progress")}>
+                  {STEPS.map((key, i) => (
+                    <li
+                      key={key}
+                      aria-current={i === stage ? "step" : undefined}
+                      className={cn("flex items-center gap-1.5", i <= stage ? "text-foreground" : "text-muted-foreground")}
+                    >
+                      {i > 0 && <span aria-hidden="true" className={cn("h-px w-5", i <= stage ? "bg-foreground/40" : "bg-border")} />}
+                      <span
+                        aria-hidden="true"
+                        className={cn(
+                          "size-2 rounded-full",
+                          i < stage || stage === 2 ? "bg-success" : i === stage ? "bg-primary motion-safe:animate-pulse" : "bg-border",
+                        )}
+                      />
+                      {t(`wallets.transfer.${key}`)}
+                    </li>
+                  ))}
+                </ol>
+              )}
+              {!failed && ex.error && <p className="text-xs text-muted-foreground">{t("wallets.transfer.stillWaiting", { reason: ex.error })}</p>}
+              {amount < s.amount && <p className="text-xs text-muted-foreground">{t("wallets.transfer.sentMinusFee")}</p>}
+            </li>
+          );
+        })}
+      </ul>
+      {error && (
+        <FieldError role="alert">
+          {t("wallets.transfer.someNotQueued")} {error}
+        </FieldError>
+      )}
+      <p className="text-sm text-muted-foreground">{live ? t("wallets.transfer.followActivity") : t("wallets.withdraw.noFundsMoved")}</p>
+      <div className="flex justify-end">
+        <Button onClick={onClose}>{t("common.done")}</Button>
       </div>
     </div>
   );

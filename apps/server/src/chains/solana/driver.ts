@@ -51,6 +51,7 @@ import {
   type SwapQuote,
   type SwapQuoteRequest,
   type TokenMeta,
+  type TransferFee,
   type TxStatus,
 } from "../types.ts";
 import { WSOL_MINT, extractDeposits, receivedAmount, type ParsedTransaction } from "./balances.ts";
@@ -680,6 +681,13 @@ export class SolanaDriver implements ChainDriver {
     return [{ label: "transfer", payload }];
   }
 
+  /** Exact: the fee of the transaction variant sign() picks for `level` (signature fee plus its priority fee). */
+  async estimateTransferFee(wallet: string, asset: string, to: string, level: FeeLevel): Promise<TransferFee> {
+    const [probe] = await this.buildTransfer(wallet, asset, to, 1n);
+    const fee = messageFeeLamports(decodeWireTransaction(variantFor(readPayload(probe!), level)));
+    return { fee, maxFee: fee };
+  }
+
   // ── simulate / sign / broadcast / status ───────────────────────────────────
 
   async simulate(tx: PreparedTx, wallet: string): Promise<SimulationResult> {
@@ -803,8 +811,7 @@ export class SolanaDriver implements ChainDriver {
    */
   async sign(tx: PreparedTx, key: SecretKey, opts?: FeeOptions): Promise<SignedTx> {
     const payload = readPayload(tx);
-    const level = opts?.feeLevel ?? "standard";
-    const txBase64 = (level !== "economy" && payload.variants?.[level]) || payload.txBase64;
+    const txBase64 = variantFor(payload, opts?.feeLevel ?? "standard");
     const signer = await createKeyPairSignerFromBytes(key);
     const unsigned = decodeWireTransaction(txBase64);
     const required = Object.keys(unsigned.signatures);
@@ -1071,6 +1078,11 @@ function readPayload(tx: PreparedTx): TxPayload {
   const parsed = TxPayload.safeParse(tx.payload);
   if (!parsed.success) throw new Error("Prepared transaction has no Solana payload");
   return parsed.data;
+}
+
+/** The transaction sign() signs at `level`: economy (and swaps, whose priority fee is built in) the plain one, the others their variant. */
+function variantFor(payload: TxPayload, level: FeeLevel): string {
+  return (level !== "economy" && payload.variants?.[level]) || payload.txBase64;
 }
 
 function decodeWireTransaction(base64: string) {

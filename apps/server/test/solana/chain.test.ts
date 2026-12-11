@@ -2,6 +2,7 @@ import { getBase58Encoder, getBase64Encoder, getTransactionDecoder } from "@sola
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { PreparedTx, SignedTx } from "../../src/chains/types.ts";
 import { generateSolanaKey } from "../../src/chains/solana/keys.ts";
+import { messageFeeLamports } from "../../src/chains/solana/swap-guard.ts";
 import { addr, driver, JUP, json, mockNetwork, parsedTx, rpcContext, sig, TOKEN_PROGRAM, USDC, WSOL } from "./helpers.ts";
 
 afterEach(() => {
@@ -418,6 +419,19 @@ describe("buildTransfer", () => {
     // The mint owner (Token-2022) is a static account of the message, and the legacy Token program is not.
     expect(wire.includes(Buffer.from(getBase58Encoder().encode(TOKEN_2022)))).toBe(true);
     expect(wire.includes(Buffer.from(getBase58Encoder().encode(TOKEN_PROGRAM)))).toBe(false);
+  });
+
+  it("estimates a transfer's fee exactly: the fee of the transaction sign() picks for the level", async () => {
+    mockNetwork({ rpc: { getLatestBlockhash: blockhash } });
+    const d = driver();
+    // 5000 per signature, plus 10k (standard) or 100k (fast) micro-lamports per CU over a 2,000-CU limit.
+    const fees = { economy: 5000n, standard: 5020n, fast: 5200n };
+    for (const level of ["economy", "standard", "fast"] as const) {
+      expect(await d.estimateTransferFee(WALLET.address, "native", addr(5), level), level).toEqual({ fee: fees[level], maxFee: fees[level] });
+      const [tx] = await d.buildTransfer(WALLET.address, "native", addr(5), 123_456n);
+      const signed = getTransactionDecoder().decode(getBase64Encoder().encode((await d.sign(tx!, WALLET.secret, { feeLevel: level })).raw));
+      expect(messageFeeLamports(signed), level).toBe(fees[level]);
+    }
   });
 
   it("refuses tokens with a transfer hook, bad addresses and non-positive amounts", async () => {

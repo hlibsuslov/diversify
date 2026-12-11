@@ -1068,6 +1068,7 @@ export function publicExecution(e: ExecutionRow): Execution {
     outMeasured: typeof params.outMeasured === "boolean" ? params.outMeasured : null,
     rentNative: sum(txs.filter((t) => t.state === "confirmed").map((t) => t.rentNative)),
     approveFeeNative: sum(txs.filter((t) => t.label.startsWith("approve") && t.fee !== undefined).map((t) => t.fee)),
+    note: typeof params.note === "string" ? params.note : null,
   };
 }
 

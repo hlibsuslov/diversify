@@ -20,12 +20,15 @@ import {
   Wallet,
   WalletUpdate,
   Withdraw,
+  WithdrawEstimate,
+  WithdrawEstimateQuery,
   type ChainKey as ChainKeyT,
 } from "@diversify/shared";
 import { z } from "zod";
 import type { App } from "../app.ts";
 import type { ChainDriver, SwapQuote } from "../chains/types.ts";
 import { publicExecution, publicWallet, type DepositRow, type ExecutionRow, type WalletRow } from "../db/store.ts";
+import { DEFAULT_FEE_LEVEL, nativeFeeReserve } from "../engine/executor.ts";
 import { basketTokens } from "../engine/planner.ts";
 import { toDepositView } from "../engine/trace.ts";
 import { HttpError, requireAdmin, requireOwner, type ZodApi } from "./http.ts";
@@ -302,6 +305,41 @@ export function registerTradingRoutes(r: ZodApi, app: App): void {
     void app.executor.tick();
     return publicExecution(e);
   });
+
+  // The Send dialog's fee line and Max: the same fee and reserve the executor uses when it prepares the withdrawal.
+  r.get(
+    "/api/wallets/:id/withdraw-estimate",
+    { schema: { params: IdParam, querystring: WithdrawEstimateQuery, response: { 200: WithdrawEstimate } } },
+    async (req) => {
+      requireAdmin(req);
+      const w = wallet(req.params.id);
+      if (w.keySource === "contract") throw new HttpError(400, "contract_wallet", "A contract wallet's operator pays its network fees");
+      const d = driver(w.chain);
+      const a = asset(w.chain, req.query.asset);
+      const to = req.query.to ?? w.address;
+      if (!d.isValidAddress(to)) throw new HttpError(400, "bad_address", "Invalid destination address");
+      let balance: bigint;
+      let estimate: { fee: bigint; reserve: bigint };
+      try {
+        [balance, estimate] = await Promise.all([
+          d.getBalance(w.address, a),
+          a === NATIVE
+            ? nativeFeeReserve(d, w.address, to, DEFAULT_FEE_LEVEL)
+            : d.estimateTransferFee(w.address, a, to, DEFAULT_FEE_LEVEL).then(({ fee }) => ({ fee, reserve: 0n })),
+        ]);
+      } catch (err) {
+        throw new HttpError(502, "no_estimate", `Can't estimate the network fee: ${(err as Error).message}`);
+      }
+      const max = balance > estimate.reserve ? balance - estimate.reserve : 0n;
+      return {
+        asset: a,
+        balance: balance.toString(),
+        fee: estimate.fee.toString(),
+        feeUsd: await app.prices.valueUsd(w.chain, NATIVE, estimate.fee).catch(() => null),
+        max: max.toString(),
+      };
+    },
+  );
 }
 
 export async function quoteView(

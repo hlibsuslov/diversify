@@ -28,6 +28,7 @@ import type {
   SwapQuote,
   SwapQuoteRequest,
   TokenMeta,
+  TransferFee,
   TxStatus,
   VaultSupport,
 } from "../types.ts";
@@ -424,6 +425,16 @@ export class EvmDriver implements ChainDriver {
 
   async estimateSwapFee(level: FeeLevel): Promise<bigint> {
     return TYPICAL_SWAP_GAS * feesFor(await this.feeSnapshot(FEE_CACHE_MS), level).effectiveGasPrice;
+  }
+
+  /** maxFee mirrors sign(): the node only accepts a tx whose sender holds value + gas limit × max fee per gas. */
+  async estimateTransferFee(wallet: string, asset: string, to: string, level: FeeLevel): Promise<TransferFee> {
+    const [probe] = await this.buildTransfer(wallet, asset, to, 1n);
+    const { to: target, data, value } = parseTxPayload(probe!.payload);
+    const [gas, snapshot] = await Promise.all([this.client.estimateGas({ account: toAddress(wallet), to: target, data, value }), this.feeSnapshot(0)]);
+    const fees = feesFor(snapshot, level);
+    const limit = (gas * GAS_BUFFER_NUM) / GAS_BUFFER_DEN;
+    return { fee: gas * fees.effectiveGasPrice, maxFee: limit * (fees.type === "eip1559" ? fees.maxFeePerGas : fees.gasPrice) };
   }
 
   async simulate(tx: PreparedTx, wallet: string): Promise<SimulationResult> {
