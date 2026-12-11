@@ -9,11 +9,11 @@ import { buildServer } from "../src/api/http.ts";
 import { createApp, type App } from "../src/app.ts";
 import { MOCK_NATIVE_PRICE_USD, MOCK_TOKENS, MockDriver } from "../src/chains/mock/driver.ts";
 import { ChainRegistry } from "../src/chains/registry.ts";
-import type { PreparedTx, SimulationResult, SwapQuote, VaultState, VaultSupport } from "../src/chains/types.ts";
+import type { ChainDriver, PreparedTx, SimulationResult, SwapQuote, VaultState, VaultSupport } from "../src/chains/types.ts";
 import { loadConfig } from "../src/config.ts";
-import { setVaultMeta, type ExecutionRow, type NewExecution } from "../src/db/store.ts";
+import { publicExecution, setVaultMeta, type ExecutionRow, type NewExecution } from "../src/db/store.ts";
 import { BOOK_KEY } from "../src/engine/address-book.ts";
-import { Executor } from "../src/engine/executor.ts";
+import { Executor, nativeFeeReserve } from "../src/engine/executor.ts";
 import { walletAad } from "../src/vault/vault.ts";
 
 /**
@@ -569,6 +569,70 @@ describe("executor guards on the simulator chain", () => {
     });
   });
 
+  describe("a withdrawal of the whole native balance (#11)", () => {
+    const withdraw = (w: Wallet, amount: bigint, to = COLD) => queue(w, { kind: "withdraw", assetOut: null, amountIn: amount.toString(), toAddress: to });
+    const LOW = E18 / 1000n; // under a quarter of the simulator's gas reserve: what used to read as "waiting for gas"
+
+    it("sends the balance minus the network fee, and the recipient receives exactly what was sent", async () => {
+      const w = await wallet();
+      const to = recipient();
+      const estimate = vi.spyOn(app.chains.mock, "estimateTransferFee");
+      const done = await drive(withdraw(w, E18, to).id);
+      expect(estimate).toHaveBeenCalledWith(w.address, NATIVE, to, "standard"); // the level it is then signed at
+      expect(done.status, done.error ?? "").toBe("confirmed");
+      expect(BigInt(done.amountIn)).toBeLessThan(E18);
+      expect(done).toMatchObject({ amountIn: (E18 - FEE).toString(), actualOut: (E18 - FEE).toString(), feeNative: FEE.toString() });
+      expect(await app.chains.mock.getBalance(to, NATIVE)).toBe(E18 - FEE);
+      expect(await app.chains.mock.getBalance(w.address, NATIVE)).toBe(0n);
+      expect(publicExecution(done).note).toBe("Sent balance minus the network fee");
+    });
+
+    it("keeps exactly the fee on Solana and the simulator, and 30% over the most the network can ask on EVM", async () => {
+      const driver = (kind: ChainDriver["kind"]) => ({ kind, estimateTransferFee: async () => ({ fee: 100n, maxFee: 200n }) }) as unknown as ChainDriver;
+      expect(await nativeFeeReserve(driver("evm"), OWNER, COLD, "standard")).toEqual({ fee: 100n, reserve: 260n });
+      expect(await nativeFeeReserve(driver("solana"), OWNER, COLD, "standard")).toEqual({ fee: 100n, reserve: 200n });
+      expect(await nativeFeeReserve(driver("mock"), OWNER, COLD, "standard")).toEqual({ fee: 100n, reserve: 200n });
+    });
+
+    it("leaves an amount that fits beside its fee as it is", async () => {
+      const w = await wallet();
+      const done = await drive(withdraw(w, E18 - FEE).id);
+      expect(done).toMatchObject({ status: "confirmed", amountIn: (E18 - FEE).toString() });
+      expect(publicExecution(done).note).toBeNull();
+    });
+
+    it("never stays pending when the amount is above the balance minus the fee", async () => {
+      const w = await wallet("mock", { [NATIVE]: LOW });
+      const done = await drive(withdraw(w, LOW).id);
+      expect(done, done.error ?? "").toMatchObject({ status: "confirmed", amountIn: (LOW - FEE).toString() });
+    });
+
+    it("fails with the reason, unsigned, when the balance doesn't cover the fee", async () => {
+      const w = await wallet("mock", { [NATIVE]: FEE });
+      const sign = vi.spyOn(app.chains.mock, "sign");
+      const done = await drive(withdraw(w, FEE).id);
+      expect(done).toMatchObject({
+        status: "failed",
+        error: "The wallet holds 0.000063 MOCK, not enough for this transfer's network fee (0.000063 MOCK); nothing was sent",
+      });
+      expect(sign).not.toHaveBeenCalled();
+      expect(await app.chains.mock.getBalance(w.address, NATIVE)).toBe(FEE);
+    });
+
+    it("fails instead of waiting for gas when the coin it sends is what it lacks", async () => {
+      // The fee came out higher than estimated (simulator), or the account rent didn't fit (Solana's answer): either way
+      // more coin is not what the withdrawal waits for.
+      const w = await wallet("mock", { [NATIVE]: LOW });
+      vi.spyOn(app.chains.mock, "estimateTransferFee").mockResolvedValue({ fee: FEE / 2n, maxFee: FEE / 2n });
+      expect(await drive(withdraw(w, LOW).id, 1)).toMatchObject({ status: "failed", error: "Simulation failed (transfer): transfer amount exceeds balance" });
+
+      const rich = await wallet();
+      const rent = "InsufficientFundsForRent { account_index: 0 }";
+      vi.spyOn(app.chains.mock, "simulate").mockResolvedValue({ ok: false, error: rent, fee: FEE, amountOut: null });
+      expect(await drive(withdraw(rich, E18 / 2n).id, 1)).toMatchObject({ status: "failed", error: `Simulation failed (transfer): ${rent}` });
+    });
+  });
+
   describe("the wallet and the strategy behind a buy", () => {
     it("a watch-only wallet is never asked to sign", async () => {
       const address = `0x${randomBytes(20).toString("hex")}`;
@@ -1090,6 +1154,14 @@ describe("paper and live on a real network's code path (Sepolia, answered by an 
       const w = await wallet("sepolia");
       const done = await drive(queue(w, { assetOut: mRUG }).id); // the simulator's honeypot
       expect(done).toMatchObject({ status: "failed", error: "Simulation failed: execution reverted: TRANSFER_FROM_FAILED (honeypot)" });
+    });
+
+    it("records a paper withdrawal of the whole coin balance as live would send it: the balance minus the fee (#11)", async () => {
+      const w = await wallet("sepolia");
+      const done = await drive(queue(w, { kind: "withdraw", assetOut: null, amountIn: E18.toString(), toAddress: COLD }).id);
+      expect(done, done.error ?? "").toMatchObject({ status: "confirmed", mode: "paper", txs: [], amountIn: (E18 - FEE).toString() });
+      expect(publicExecution(done).note).toBe("Sent balance minus the network fee");
+      expect(paperNote(done.id)).toEqual(["Paper trade: simulated successfully"]);
     });
 
     it("simulates the approval of a token buy and quotes the swap that depends on it", async () => {

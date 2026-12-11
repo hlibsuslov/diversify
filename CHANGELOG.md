@@ -27,6 +27,12 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
   while withdrawals and forwards still go out. The texts said new executions were "held", which agents read as the
   `held` status, and the review prompt sent them looking for `held` executions that no code creates any more; it now
   asks for `skipped` ones.
+- Sending a wallet's whole balance of the chain's coin sends the balance minus the network fee, and the transfer says
+  so ("Sent balance minus the network fee"); paper mode records the same amount. Before, the fee was not taken off:
+  on Solana the transfer waited for gas forever, elsewhere it failed. On EVM the engine keeps the most the network
+  can charge plus 30%; on Solana, exactly the fee. A balance that can't cover the fee fails at once with the amounts,
+  instead of waiting. The owner can ask for the fee and the most a transfer can send:
+  `GET /api/wallets/:id/withdraw-estimate` (owner session only). Fixes #11.
 
 ### Security
 

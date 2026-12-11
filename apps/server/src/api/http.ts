@@ -60,6 +60,7 @@ const OWNER_ONLY: [RegExp, RegExp][] = [
   [/.*/, /^\/api\/wallets\/[^/]+\/reveal$/],
   [/.*/, /^\/api\/settings\/trading-mode$/],
   [/.*/, /^\/api\/withdraw$/],
+  [/.*/, /^\/api\/wallets\/[^/]+\/withdraw-estimate$/],
   [/^(POST|PUT|PATCH|DELETE)$/, /^\/api\/address-book(\/|$)/],
   [/.*/, /^\/api\/api-keys(\/|$)/],
   [/^(POST|PUT|PATCH|DELETE)$/, /^\/api\/integrations(\/|$)/],

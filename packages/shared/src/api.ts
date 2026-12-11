@@ -632,6 +632,8 @@ export const Execution = z.object({
   rentNative: BaseUnits.nullable().optional(),
   /** The part of `feeNative` that paid for token approvals (EVM). */
   approveFeeNative: BaseUnits.nullable().optional(),
+  /** How the engine changed what was asked, e.g. "Sent balance minus the network fee" (then `amountIn` is what was sent). */
+  note: z.string().nullable().optional(),
 });
 export type Execution = z.infer<typeof Execution>;
 
@@ -694,6 +696,22 @@ export const Withdraw = z.object({
   to: z.string().min(20),
   confirm: z.literal(true),
 });
+/** Without `to`, the fee of a transfer to the wallet itself: it differs only for a recipient that runs code (EVM contracts). */
+export const WithdrawEstimateQuery = z.object({ asset: z.string(), to: z.string().min(20).optional() });
+export const WithdrawEstimate = z.object({
+  asset: z.string(),
+  /** What the wallet holds of `asset`, base units. */
+  balance: BaseUnits,
+  /** This transfer's expected network fee, in the chain's coin (base units). */
+  fee: BaseUnits,
+  feeUsd: Usd,
+  /**
+   * The most a withdrawal of `asset` can send: the balance, less what the engine keeps for the fee when `asset` is the chain's
+   * coin (on EVM chains more than `fee`, for gas price moves; the unspent part stays on the wallet). "0" when the fee takes it all.
+   */
+  max: BaseUnits,
+});
+export type WithdrawEstimate = z.infer<typeof WithdrawEstimate>;
 
 // ---------- Settings ----------
 

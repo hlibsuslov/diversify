@@ -4,10 +4,19 @@ import { join } from "node:path";
 import type { FastifyInstance } from "fastify";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { afterEach, beforeEach, describe, expect, it, type MockInstance, vi } from "vitest";
-import { NATIVE, type Balance, type Execution, type ExecutionStatus, type QuoteView, type Strategy, type Wallet } from "@diversify/shared";
+import {
+  NATIVE,
+  type Balance,
+  type Execution,
+  type ExecutionStatus,
+  type QuoteView,
+  type Strategy,
+  type Wallet,
+  type WithdrawEstimate,
+} from "@diversify/shared";
 import { buildServer } from "../src/api/http.ts";
 import { createApp, type App } from "../src/app.ts";
-import { MOCK_TOKENS } from "../src/chains/mock/driver.ts";
+import { MOCK_NATIVE_PRICE_USD, MOCK_TOKENS } from "../src/chains/mock/driver.ts";
 import { loadConfig } from "../src/config.ts";
 import type { ExecutionRow, NewExecution } from "../src/db/store.ts";
 
@@ -806,6 +815,45 @@ describe("POST /api/withdraw", () => {
     expect((await call("POST", "/api/withdraw", withdraw(w.id, COLD, { confirm: false }))).status).toBe(400);
     expect(executionCount()).toBe(0);
     expect(tick).not.toHaveBeenCalled();
+  });
+});
+
+describe("GET /api/wallets/:id/withdraw-estimate", () => {
+  const FEE = 21_000n * 3_000_000_000n; // the simulator's fee per transaction
+  const estimate = (walletId: string, query: string, headers?: Record<string, string>) =>
+    call<WithdrawEstimate & Err>("GET", `/api/wallets/${walletId}/withdraw-estimate?${query}`, undefined, headers);
+
+  it("answers the fee and the most a withdrawal can send: the coin less its fee, a token in full", async () => {
+    const w = await keyedWallet();
+    app.chains.mock.injectDeposit(w.address, mUSD, 5_000_000n);
+    const native = await estimate(w.id, "asset=native");
+    expect(native.status, JSON.stringify(native.body)).toBe(200);
+    expect(native.body).toEqual({ asset: NATIVE, balance: E18.toString(), fee: FEE.toString(), feeUsd: expect.any(Number), max: (E18 - FEE).toString() });
+    expect(native.body.feeUsd).toBeCloseTo((Number(FEE) / 1e18) * MOCK_NATIVE_PRICE_USD, 9);
+    const token = await estimate(w.id, `asset=${mUSD}&to=${COLD}`);
+    expect(token.body).toMatchObject({ asset: mUSD, balance: "5000000", fee: FEE.toString(), max: "5000000" });
+  });
+
+  it("answers 0 as the most when the fee takes the whole balance", async () => {
+    const w = await keyedWallet("Dust", FEE);
+    expect((await estimate(w.id, "asset=native")).body).toMatchObject({ balance: FEE.toString(), max: "0" });
+  });
+
+  it("is owner-only: no API key gets it, whatever its scope", async () => {
+    const w = await keyedWallet();
+    for (const scope of ["read", "control", "admin"] as const) {
+      const res = await estimate(w.id, "asset=native", await apiKey(scope));
+      expect(res.status, scope).toBe(403);
+      expect(res.body.error, scope).toBe("forbidden");
+    }
+  });
+
+  it("refuses an unknown wallet, a bad token and a bad address", async () => {
+    const w = await keyedWallet();
+    expect((await estimate("nope", "asset=native")).status).toBe(404);
+    expect((await estimate(w.id, "asset=0x12")).body.error).toBe("bad_asset");
+    expect((await estimate(w.id, "asset=native&to=not-an-address-at-all-1234")).body.error).toBe("bad_address");
+    expect((await estimate(w.id, "")).status).toBe(400);
   });
 });
 

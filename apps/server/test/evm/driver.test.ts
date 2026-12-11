@@ -504,6 +504,17 @@ describe("transfers", () => {
     await expect(driver.buildTransfer(KEY_ADDRESS, "native", "0x12", 1n)).rejects.toThrow();
     await expect(driver.buildTransfer(KEY_ADDRESS, "0xnope", OTHER, 1n)).rejects.toThrow();
   });
+
+  it("estimates a transfer's fee: gas at the effective price, and at most what sign() makes the balance cover", async () => {
+    const expected = { ethereum: 21_000n * 1_050_000_000n, bsc: 21_000n * 70_000_000n }; // 1 gwei base + 0.05 tip; BSC 0.07 gwei
+    for (const chain of ["ethereum", "bsc"] as const) {
+      const { driver } = await driverWith(chain, { eth_getTransactionCount: () => "0x0", ...gasHandlers });
+      const estimate = await driver.estimateTransferFee(KEY_ADDRESS, "native", OTHER, "standard");
+      const signed = parseTransaction((await driver.sign(transferTx(OTHER, 1n), driver.parseSecret(KEY_HEX))).raw as Hex);
+      // The node refuses a sender that doesn't hold value + gas limit x max fee per gas, however little the tx ends up paying.
+      expect(estimate, chain).toEqual({ fee: expected[chain], maxFee: signed.gas! * (signed.maxFeePerGas ?? signed.gasPrice!) });
+    }
+  });
 });
 
 describe("quote guards (no network needed)", () => {
