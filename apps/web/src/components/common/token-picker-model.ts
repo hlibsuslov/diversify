@@ -1,0 +1,180 @@
+/**
+ * What the token picker dialog shows, as plain data: which query each quick section asks, the chain's coin shown first,
+ * a stock's issuers grouped under its ticker, the selection and the tokens added recently. No React here, so it is
+ * tested on its own (test/token-picker.test.ts).
+ */
+import { CHAINS, stockCompany, WRAPPED_NATIVE, type ChainKey, type KeyValueStorage, type Token, type TokenQuery, type WrappedNative } from "@diversify/shared";
+
+export const PICKER_SECTIONS = ["all", "popular", "stocks", "stablecoins", "favorites", "recent"] as const;
+export type PickerSection = (typeof PICKER_SECTIONS)[number];
+
+/** "symbol" is shown as Name: a token's symbol is the name people search and sort by. */
+export const PICKER_SORTS = ["rank", "liquidity", "symbol"] as const;
+export type PickerSort = (typeof PICKER_SORTS)[number];
+
+/** EVM addresses are case-insensitive; Solana mints are not. */
+export const assetKey = (chain: ChainKey, address: string): string => (CHAINS[chain].kind === "solana" ? address : address.toLowerCase());
+
+/** Ranks exist only for tokens on real chains, and never for stocks: there the list falls back to liquidity. */
+export function effectiveSort(sort: PickerSort, section: PickerSection, ranked: boolean): PickerSort {
+  return sort === "rank" && (!ranked || section === "stocks") ? "liquidity" : sort;
+}
+
+/** "Top N only" applies to the lists the catalog draws up, not to the ones the owner made (favorites, recent). */
+export const sectionUsesTrust = (section: PickerSection): boolean => section !== "favorites" && section !== "recent";
+
+/**
+ * The catalog query behind a section, or null for Recent, which this browser keeps. Every list asks for the picker
+ * order (`relevance`): the closest matches first and a stock's issuers next to each other.
+ */
+export function sectionQuery(
+  section: PickerSection,
+  opts: { chain: ChainKey; q: string; sort: PickerSort; trusted: boolean; ranked: boolean; limit: number },
+): Omit<Partial<TokenQuery>, "offset"> | null {
+  if (section === "recent") return null;
+  const onlyTrusted = opts.ranked && opts.trusted && sectionUsesTrust(section);
+  return {
+    chain: opts.chain,
+    ...(opts.q && { q: opts.q }),
+    ...(section === "popular" && { assetClass: "crypto" as const, ...(opts.ranked ? { trusted: true } : { verified: true }) }),
+    ...(section === "stocks" && { assetClass: "stock" as const }),
+    ...(section === "stablecoins" && { stablecoin: true }),
+    ...(section === "favorites" && { favorite: true }),
+    ...(onlyTrusted && section !== "popular" && { trusted: true }),
+    relevance: true,
+    sort: effectiveSort(opts.sort, section, opts.ranked),
+    limit: opts.limit,
+  };
+}
+
+/** The chain's coin, which a basket holds as its wrapped token. */
+export interface NativeMatch extends WrappedNative {
+  /** "BNB", "ETH". */
+  coin: string;
+}
+
+/**
+ * The chain's coin when the search spells it ("bnb", "bn"): shown first and added as its wrapped token. EVM chains
+ * only: on Solana the engine's swaps unwrap wSOL into SOL, so a basket can't hold SOL that way (see WRAPPED_NATIVE).
+ */
+export function nativeMatch(chain: ChainKey, q: string): NativeMatch | null {
+  const wrapped = WRAPPED_NATIVE[chain];
+  const text = q.trim().toLowerCase();
+  if (!wrapped || !text) return null;
+  const coin = CHAINS[chain].nativeSymbol;
+  return coin.toLowerCase().startsWith(text) ? { ...wrapped, coin } : null;
+}
+
+export type PickerEntry =
+  /** The chain's coin; `token` is its wrapped token when the catalog has it at hand. */
+  | { kind: "native"; key: string; native: NativeMatch; token: Token | null }
+  | { kind: "token"; key: string; token: Token }
+  /** Two or more issuers of one stock, in the order the catalog gave them. */
+  | { kind: "stock"; key: string; ticker: string; company: string | null; tokens: Token[] };
+
+/** One row a person can pick: the coin or a token, in the order they are shown. */
+export interface PickerOption {
+  key: string;
+  address: string;
+  symbol: string;
+}
+
+/**
+ * Turns catalog rows into what the list shows: the coin first when the search asks for it (in place of its wrapped
+ * token), every stock's issuers under one heading at the place of the first of them, and each token once (offset
+ * paging can repeat a row when the catalog changes between pages). `exclude` drops tokens another list already shows.
+ */
+export function buildEntries(items: readonly Token[], opts: { native?: NativeMatch | null; exclude?: ReadonlySet<string> } = {}): PickerEntry[] {
+  const seen = new Set(opts.exclude);
+  const entries: PickerEntry[] = [];
+  const groups = new Map<string, Extract<PickerEntry, { kind: "stock" }>>();
+  const native = opts.native ?? null;
+  let wrapped: Token | null = null;
+  for (const token of items) {
+    const key = assetKey(token.chain, token.address);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    if (native && key === native.address) {
+      wrapped = token;
+      continue;
+    }
+    if (token.assetClass === "stock" && token.stock) {
+      const ticker = token.stock.ticker.toUpperCase();
+      const groupKey = `stock:${token.chain}:${ticker}`;
+      const group = groups.get(groupKey);
+      if (group) group.tokens.push(token);
+      else {
+        const created = { kind: "stock" as const, key: groupKey, ticker, company: stockCompany(ticker), tokens: [token] };
+        groups.set(groupKey, created);
+        entries.push(created);
+      }
+      continue;
+    }
+    entries.push({ kind: "token", key, token });
+  }
+  // A stock from one issuer is a plain row.
+  const shaped = entries.map(
+    (e): PickerEntry => (e.kind === "stock" && e.tokens.length === 1 ? { kind: "token", key: e.tokens[0]!.address, token: e.tokens[0]! } : e),
+  );
+  if (native && !opts.exclude?.has(native.address)) shaped.unshift({ kind: "native", key: `native:${native.address}`, native, token: wrapped });
+  return shaped;
+}
+
+/** The rows a person can pick, in the order shown: keyboard navigation walks this list. */
+export function optionsOf(entries: readonly PickerEntry[]): PickerOption[] {
+  return entries.flatMap((e): PickerOption[] => {
+    if (e.kind === "native") return [{ key: e.key, address: e.native.address, symbol: e.native.coin }];
+    if (e.kind === "token") return [{ key: e.key, address: e.token.address, symbol: e.token.symbol }];
+    return e.tokens.map((t) => ({ key: t.address, address: t.address, symbol: t.symbol }));
+  });
+}
+
+/** Search the lists the catalog does not draw up (Recent) the way the catalog searches: symbol, name or address. */
+export function matchesText(token: Pick<Token, "symbol" | "name" | "address">, q: string): boolean {
+  const text = q.trim().toLowerCase();
+  return !text || `${token.symbol} ${token.name} ${token.address}`.toLowerCase().includes(text);
+}
+
+/**
+ * Picks or unpicks a token. A token already in the basket can't be picked again, and no more can be picked than the
+ * basket has room for. Addresses are kept as given, in the order they were picked.
+ */
+export function toggleSelection(selected: readonly string[], address: string, opts: { chain: ChainKey; taken: ReadonlySet<string>; room: number }): string[] {
+  const key = assetKey(opts.chain, address);
+  if (opts.taken.has(key)) return [...selected];
+  if (selected.some((a) => assetKey(opts.chain, a) === key)) return selected.filter((a) => assetKey(opts.chain, a) !== key);
+  return selected.length >= opts.room ? [...selected] : [...selected, address];
+}
+
+const RECENT_KEY = "diversify-recent-tokens";
+export const MAX_RECENT = 12;
+
+function readAllRecent(storage: KeyValueStorage): Partial<Record<ChainKey, string[]>> {
+  try {
+    const raw = storage.getItem(RECENT_KEY);
+    const parsed: unknown = raw === null ? null : JSON.parse(raw);
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Partial<Record<ChainKey, string[]>>) : {};
+  } catch {
+    // Damaged text or storage blocked: start over.
+    return {};
+  }
+}
+
+/** Tokens added to baskets on this chain from this browser, newest first. */
+export function readRecent(storage: KeyValueStorage, chain: ChainKey): string[] {
+  const list = readAllRecent(storage)[chain];
+  return Array.isArray(list) ? list.filter((a): a is string => typeof a === "string").slice(0, MAX_RECENT) : [];
+}
+
+/** Remembers tokens just added, newest first, each once, at most MAX_RECENT per chain. */
+export function rememberRecent(storage: KeyValueStorage, chain: ChainKey, addresses: readonly string[]): void {
+  if (addresses.length === 0) return;
+  const all = readAllRecent(storage);
+  const keys = new Set(addresses.map((a) => assetKey(chain, a)));
+  const next = [...[...addresses].reverse(), ...readRecent(storage, chain).filter((a) => !keys.has(assetKey(chain, a)))].slice(0, MAX_RECENT);
+  try {
+    storage.setItem(RECENT_KEY, JSON.stringify({ ...all, [chain]: next }));
+  } catch {
+    // Storage blocked or full: Recent stays as it was.
+  }
+}

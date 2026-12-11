@@ -9,3 +9,23 @@ export function premiumPct(dexPriceUsd: number | null | undefined, referenceUsd:
   if (!dexPriceUsd || !referenceUsd) return null;
   return ((dexPriceUsd - referenceUsd) / referenceUsd) * 100;
 }
+
+/**
+ * How many shares one token counts as, by the rule the engine's premium check uses (TokenCatalog.stockReference): EVM
+ * xStocks and Ondo fold the multiplier into balances (1), Solana xStocks keep raw balances (the multiplier), and a
+ * bStock counts as min(1, multiplier), unknown without one.
+ */
+export function sharesPerToken(token: Pick<Token, "chain" | "stock">): number | null {
+  const s = token.stock;
+  if (!s) return null;
+  if (s.provider === "bstocks") return s.multiplier === null ? null : Math.min(1, s.multiplier);
+  return token.chain === "solana" ? (s.multiplier ?? 1) : 1;
+}
+
+/** The token's premium over the share price, per share, as the engine checks it; null when a price is missing. */
+export function stockPremiumPct(token: Pick<Token, "chain" | "stock" | "market">): number | null {
+  const shares = sharesPerToken(token);
+  const price = token.market?.priceUsd;
+  if (!shares || !price) return null;
+  return premiumPct(price / shares, token.stock?.referencePriceUsd);
+}

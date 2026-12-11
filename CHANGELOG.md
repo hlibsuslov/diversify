@@ -69,6 +69,8 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
   is added the same way, no longer at 10% taken from the others. The server's rule is unchanged: a basket that doesn't
   add up to 100% is never sent.
 - Binance-Peg tokens read "ETH (Binance-Peg)" instead of "Binance-Peg Ethereum Token" wherever token names are shown.
+- A tokenized stock's premium in its details counts shares per token the way the engine's premium check does: the
+  multiplier on Solana xStocks, and min(1, multiplier) on bStocks.
 
 ### Fixed
 

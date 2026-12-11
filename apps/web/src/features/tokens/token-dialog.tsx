@@ -8,7 +8,7 @@ import { Separator } from "@/components/ui/separator";
 import { Modal } from "@/components/common/modal";
 import { StockBadges } from "@/components/common/stock-badges";
 import { Alert, AlertDescription } from "@/components/ui/alert";
-import { PROVIDER_NAME, premiumPct } from "@/lib/stocks";
+import { PROVIDER_NAME, stockPremiumPct } from "@/lib/stocks";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { Address } from "@/components/common/address";
@@ -97,7 +97,7 @@ function StockSection({ token }: { token: Token }) {
   const s = token.stock;
   if (!s) return null;
   const dex = token.market?.priceUsd ?? null;
-  const premium = premiumPct(dex, s.referencePriceUsd);
+  const premium = stockPremiumPct(token);
   const tone = premium === null ? "" : Math.abs(premium) >= 5 ? "text-danger" : Math.abs(premium) >= 2 ? "text-warning" : "";
   return (
     <section className="flex flex-col gap-3" aria-labelledby="stock-heading">
