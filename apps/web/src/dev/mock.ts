@@ -4,6 +4,7 @@
  */
 import {
   basketDiffIsEmpty,
+  CASH,
   catchUpOf,
   CHAINS,
   cleanSources,
@@ -11,7 +12,9 @@ import {
   formatUnits,
   LIVE_CONFIRM_PHRASE,
   NATIVE,
+  ON_TARGET_BPS,
   rebalanceOf,
+  type SplitPreview,
   toFloat,
   TRUSTED_RANK_MAX,
   type AddressBookEntry,
@@ -623,6 +626,95 @@ function previewOf(s: Strategy): BatchPreview {
   };
 }
 
+type Items = Basket["items"];
+
+/** Plausible holdings of a strategy that has bought: about $400 spread around the stored weights; NVDA left the stocks basket. */
+function mockHoldings(s: Strategy, bought: Items): Map<string, number> {
+  const held = new Map<string, number>();
+  if (s.state.lastBatchAt === null) return held;
+  bought.forEach((it, i) => held.set(it.token, (400 * Math.max(100, it.weightBps + (((i * 7 + 3) % 9) - 4) * 150)) / 10_000));
+  if (s.id === "s_mix") held.set(seed.T.nvda, 30);
+  return held;
+}
+
+/** The allocator's split in short: (1 − k) by weight and k to the tokens under target, the largest legs kept. */
+function mockSplit(items: Items, held: Map<string, number>, catchUpBps: number, batch: number, maxAssets: number): Map<string, number> {
+  const total = [...held.values()].reduce((a, v) => a + v, 0);
+  const deficits = items.map((i) => Math.max(0, (i.weightBps / 10_000) * (total + batch) - (held.get(i.token) ?? 0)));
+  const owed = deficits.reduce((a, d) => a + d, 0);
+  const k = catchUpBps / 10_000;
+  const legs = items
+    .map((i, n) => ({ token: i.token, score: k > 0 && owed > 0 ? (1 - k) * (i.weightBps / 10_000) * owed + k * deficits[n]! : i.weightBps }))
+    .filter((l) => l.score > 0)
+    .sort((a, b) => b.score - a.score)
+    .slice(0, Math.max(1, maxAssets));
+  const sum = legs.reduce((a, l) => a + l.score, 0);
+  const shares = new Map(legs.map((l) => [l.token, Math.floor((l.score / sum) * 10_000)]));
+  const first = legs[0];
+  if (first) shares.set(first.token, shares.get(first.token)! + 10_000 - [...shares.values()].reduce((a, v) => a + v, 0));
+  return shares;
+}
+
+function onTargetMock(items: Items, held: Map<string, number>): boolean {
+  const total = [...held.values()].reduce((a, v) => a + v, 0);
+  if (total <= 0) return false;
+  const targets = new Map(items.map((i) => [i.token, i.weightBps]));
+  return [...new Set([...targets.keys(), ...held.keys()])].every(
+    (t) => Math.abs(((held.get(t) ?? 0) / total) * 10_000 - (targets.get(t) ?? 0)) <= ON_TARGET_BPS,
+  );
+}
+
+/** Stand-in for the engine's next-split preview (apps/server/src/engine/allocator.ts nextSplit). */
+function nextSplitOf(s: Strategy, proposed?: { id: string; items: Items }): SplitPreview {
+  const basket = db.baskets.find((b) => b.id === (proposed?.id ?? withState(s).state.activeBasketId ?? ""));
+  if (!basket) throw new MockHttpError(409, "no_basket", "The strategy has no active basket");
+  if (proposed && !(s.allocation.mode === "basket" ? [s.allocation.basketId] : s.allocation.basketIds).includes(proposed.id))
+    throw new MockHttpError(400, "bad_basket", "The strategy does not buy this basket");
+  const items = proposed?.items ?? basket.items;
+  const all = mockHoldings(s, basket.items);
+  // A rotation counts only the active basket's tokens.
+  const held = s.allocation.mode === "basket" ? all : new Map([...all].filter(([t]) => items.some((i) => i.token === t)));
+  const heldUsd = [...held.values()].reduce((a, v) => a + v, 0);
+  const pot = s.state.potUsd ?? 0;
+  const batchUsd = pot > 0 ? Math.max(pot, s.minBatchUsd ?? 0) : 15;
+  const shares = mockSplit(items, held, s.catchUpBps, batchUsd, s.maxAssetsPerBuy);
+  let batchesToTarget: number | null = null;
+  const sim = new Map(held);
+  for (let n = 0; n <= 1_000; n++) {
+    if (onTargetMock(items, sim)) {
+      batchesToTarget = n;
+      break;
+    }
+    for (const [t, bps] of mockSplit(items, sim, s.catchUpBps, batchUsd, s.maxAssetsPerBuy)) sim.set(t, (sim.get(t) ?? 0) + (bps / 10_000) * batchUsd);
+  }
+  const row = (token: string, target: number, inBasket: boolean): SplitPreview["rows"][number] => {
+    const valueUsd = held.get(token) ?? 0;
+    const now = heldUsd > 0 ? Math.round((valueUsd / heldUsd) * 10_000) : null;
+    const status = !inBasket ? "removed" : now === null ? null : Math.abs(now - target) <= ON_TARGET_BPS ? "on_target" : now < target ? "under" : "over";
+    return {
+      token,
+      symbol: token === CASH ? null : (tokenOf(s.chain, token)?.symbol ?? null),
+      targetWeightBps: target,
+      currentWeightBps: now,
+      valueUsd: Math.round(valueUsd * 100) / 100,
+      nextShareBps: shares.get(token) ?? 0,
+      inBasket,
+      status,
+    };
+  };
+  return {
+    basketId: basket.id,
+    catchUpBps: s.catchUpBps,
+    batchUsd,
+    heldUsd: Math.round(heldUsd * 100) / 100,
+    rows: [
+      ...items.map((i) => row(i.token, i.weightBps, true)),
+      ...[...held.keys()].filter((t) => !items.some((i) => i.token === t)).map((t) => row(t, 0, false)),
+    ],
+    batchesToTarget,
+  };
+}
+
 function runBatch(s: Strategy): number {
   const preview = previewOf(s);
   const batchId = seed.newId("batch");
@@ -715,6 +807,7 @@ route("DELETE", "/strategies/:id", ({ params }) => {
   return { ok: true };
 });
 route("POST", "/strategies/:id/preview", ({ params }) => previewOf(find(db.strategies, params.id, "Strategy")));
+route("POST", "/strategies/:id/next-split", ({ params, body }) => nextSplitOf(find(db.strategies, params.id, "Strategy"), body.basket));
 route("POST", "/strategies/:id/run-now", ({ params }) => {
   const s = find(db.strategies, params.id, "Strategy");
   if ((s.state.potUsd ?? 0) === 0) throw new MockHttpError(400, "empty_pot", "The pot is empty.");

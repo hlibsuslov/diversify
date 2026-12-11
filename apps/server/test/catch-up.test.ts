@@ -3,8 +3,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { FastifyInstance } from "fastify";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { NATIVE, type Strategy, type Wallet } from "@diversify/shared";
-import { buildServer } from "../src/api/http.ts";
+import { NATIVE, type SplitPreview, type Strategy, type Wallet } from "@diversify/shared";
+import { apiKeyAllowed, buildServer } from "../src/api/http.ts";
 import { createApp, type App } from "../src/app.ts";
 import { MOCK_TOKENS } from "../src/chains/mock/driver.ts";
 import { loadConfig } from "../src/config.ts";
@@ -252,6 +252,67 @@ describe("through the engine", () => {
     expect(spent(legs, mETH)).toBeCloseTo(50, 0);
     expect(spent(legs, mBTC)).toBeCloseTo(50, 0);
     expect(legs.every((l) => l.params.currentWeightBps === null)).toBe(true);
+  });
+
+  it("next-split: what the next buy is with the holdings now, for the saved basket or one about to be saved", async () => {
+    const w = await setupWallet();
+    const b = await newBasket([
+      { token: mBTC, weightBps: 5000 },
+      { token: mETH, weightBps: 2500 },
+      { token: mDOGE, weightBps: 2500 },
+    ]);
+    const other = await newBasket([{ token: mBTC, weightBps: 10_000 }]);
+    const s = await strategy(w.id, b, { catchUpBps: 10_000 });
+
+    // Nothing bought: no current weights, the split follows the weights, no batch to go by yet.
+    const before = await call<SplitPreview>("POST", `/api/strategies/${s.id}/next-split`, {});
+    expect(before.status, JSON.stringify(before.body)).toBe(200);
+    expect(before.body.heldUsd).toBe(0);
+    expect(before.body.batchUsd).toBeNull();
+    expect(before.body.rows.map((r) => [r.symbol, r.nextShareBps, r.status])).toEqual([
+      ["mBTC", 5000, null],
+      ["mETH", 2500, null],
+      ["mDOGE", 2500, null],
+    ]);
+
+    await buy(w.id, usd(100));
+    const now = await call<SplitPreview>("POST", `/api/strategies/${s.id}/next-split`, {});
+    expect(now.body.basketId).toBe(b);
+    expect(now.body.batchUsd).toBeCloseTo(100, 0);
+    expect(now.body.heldUsd).toBeCloseTo(100, -1);
+    expect(now.body.rows.every((r) => r.status === "on_target")).toBe(true);
+    expect(now.body.batchesToTarget).toBe(0);
+
+    // The same basket without DOGE, before it is saved: DOGE is kept and counted, BTC and ETH are under 50%.
+    const proposed = {
+      id: b,
+      items: [
+        { token: mBTC, weightBps: 5000 },
+        { token: mETH, weightBps: 5000 },
+      ],
+    };
+    const edit = await call<SplitPreview>("POST", `/api/strategies/${s.id}/next-split`, { basket: proposed });
+    expect(edit.status).toBe(200);
+    expect(edit.body.rows.map((r) => [r.symbol, r.inBasket, r.status])).toEqual([
+      ["mBTC", true, "on_target"],
+      ["mETH", true, "under"],
+      ["mDOGE", false, "removed"],
+    ]);
+    expect(edit.body.rows.find((r) => r.symbol === "mETH")!.nextShareBps).toBeGreaterThan(5000);
+    expect(edit.body.rows.find((r) => r.symbol === "mDOGE")!.nextShareBps).toBe(0);
+    // Nothing was saved.
+    expect(app.store.getBasket(b)!.items).toHaveLength(3);
+    // And the next real batch is the one the preview showed.
+    await editBasket(b, proposed.items);
+    const legs = await buy(w.id, usd(100));
+    for (const row of edit.body.rows.filter((r) => r.inBasket)) {
+      const token = row.symbol === "mBTC" ? mBTC : mETH;
+      expect(spent(legs, token)).toBeCloseTo(row.nextShareBps / 100, 0);
+    }
+
+    expect((await call("POST", `/api/strategies/${s.id}/next-split`, { basket: { id: other, items: proposed.items } })).status).toBe(400);
+    expect((await call("POST", "/api/strategies/nope/next-split", {})).status).toBe(404);
+    expect(apiKeyAllowed("read", "POST", `/api/strategies/${s.id}/next-split`)).toBe(true);
   });
 
   it("the stablecoin share converted from another token counts once, as cash, not again as that stablecoin", async () => {

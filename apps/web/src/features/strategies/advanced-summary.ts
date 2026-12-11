@@ -1,7 +1,7 @@
 import { dexName } from "@/lib/chains";
-import { withDollar, normalizeDecimal } from "@/lib/format";
+import { formatPct, withDollar, normalizeDecimal } from "@/lib/format";
 import { tNow } from "@/lib/i18n";
-import type { StrategyDraft } from "./strategy-draft";
+import { catchUpPreset, type StrategyDraft } from "./strategy-draft";
 import { lowerFirst, WEEKDAY_IDS } from "./strategy-words";
 
 /** One-line current values for the rows of Advanced settings. */
@@ -20,7 +20,9 @@ export function scheduleSummary(d: StrategyDraft): string {
 
 export function batchSummary(d: StrategyDraft): string {
   const n = Number(d.maxAssetsPerBuy);
-  const mode = d.rebalance === "drift" ? tNow("strategies.brief.rebalance") : tNow("strategies.brief.byWeights");
+  const preset = catchUpPreset(d.catchUpBps);
+  const speed = preset ? lowerFirst(tNow(`strategies.batch.preset.${preset}`)) : formatPct(d.catchUpBps / 100, { digits: 0 });
+  const mode = tNow("strategies.brief.catchUp", { speed });
   return Number.isFinite(n) ? tNow.plural("strategies.brief.upTo", n, { mode }) : tNow("strategies.brief.upToUnknown", { mode });
 }
 

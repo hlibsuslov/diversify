@@ -1,5 +1,5 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { FundingSource, Strategy, StrategyFundResult, StrategyInput } from "@diversify/shared";
+import type { FundingSource, SplitPreview, SplitPreviewRequest, Strategy, StrategyFundResult, StrategyInput } from "@diversify/shared";
 import type { BatchPreview } from "@/lib/types";
 import { api } from "@/lib/api";
 import { qk } from "@/lib/query-keys";
@@ -49,6 +49,20 @@ export function useStrategyPreview() {
   return useMutation({
     meta: { silent: true },
     mutationFn: (id: string) => api.post<BatchPreview>(`/strategies/${id}/preview`, {}),
+  });
+}
+
+/**
+ * What the next buys would be with what the strategy holds now, without quotes; with `basket`, one of its baskets as it is
+ * about to be saved. Under the strategies key, so a saved strategy or basket refreshes it.
+ */
+export function useNextSplit(strategyId: string | null, basket?: SplitPreviewRequest["basket"]) {
+  return useQuery({
+    queryKey: [...qk.strategies, "next-split", strategyId, basket ?? null],
+    queryFn: () => api.post<SplitPreview>(`/strategies/${strategyId}/next-split`, basket ? { basket } : {}),
+    enabled: Boolean(strategyId),
+    placeholderData: keepPreviousData,
+    staleTime: 15_000,
   });
 }
 

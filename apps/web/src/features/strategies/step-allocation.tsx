@@ -1,6 +1,6 @@
 import { ArrowDownIcon, ArrowUpIcon, PlusIcon, RepeatIcon, ShoppingBasketIcon, XIcon } from "lucide-react";
 import { Link } from "react-router";
-import type { Basket, ChainKey } from "@diversify/shared";
+import { CATCH_UP_PRESETS, type Basket, type CatchUpPreset, type ChainKey } from "@diversify/shared";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -8,10 +8,11 @@ import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectVa
 import { ToggleGroup } from "@/components/ui/toggle-group";
 import { InfoHint } from "@/components/common/hint";
 import { WeightBar } from "@/features/baskets/weight-bar";
+import { formatPct } from "@/lib/format";
 import { useRich, useT } from "@/lib/i18n";
 import type { Period } from "./rotation";
 import { RotationNote } from "./rotation-timeline";
-import type { DraftErrors, StrategyDraft } from "./strategy-draft";
+import { CATCH_UP_ORDER, catchUpPreset, type DraftErrors, type StrategyDraft } from "./strategy-draft";
 import { Step } from "./step-section";
 import { IntField } from "./step-fields";
 import { ChoiceCards, describedBy, SettingRow, SegmentItem } from "./strategy-ui";
@@ -24,11 +25,6 @@ interface Props {
   baskets: Basket[];
   onChange: (patch: Partial<StrategyDraft>) => void;
 }
-
-const REBALANCE_COPY = {
-  drift: "strategies.batch.copyDrift",
-  weights: "strategies.batch.copyWeights",
-} as const;
 
 export function StepAllocation({ draft, errors, chain, baskets, onChange }: Props) {
   const t = useT();
@@ -235,31 +231,31 @@ export function StepAllocation({ draft, errors, chain, baskets, onChange }: Prop
   );
 }
 
-/** How each batch is divided among the basket's tokens. */
+/** How each batch is divided among the basket's tokens: by the weights, and how fast holdings catch up with them. */
 export function BatchFields({ draft, errors, onChange }: Pick<Props, "draft" | "errors" | "onChange">) {
   const t = useT();
+  const preset = catchUpPreset(draft.catchUpBps);
   return (
     <>
       <SettingRow
-        label={<span id="rebalance-label">{t("strategies.batch.divide")}</span>}
-        labelExtra={<InfoHint term={draft.rebalance === "drift" ? "drift" : "weights"} />}
-        help={t(REBALANCE_COPY[draft.rebalance])}
+        label={<span id="catch-up-label">{t("strategies.batch.catchUp")}</span>}
+        labelExtra={<InfoHint term="catchUp" />}
+        help={preset ? t(`strategies.batch.copy.${preset}`) : t("strategies.batch.copyCustom", { pct: formatPct(draft.catchUpBps / 100, { digits: 0 }) })}
         layout="stack"
       >
         <ToggleGroup
           type="single"
           variant="outline"
-          value={draft.rebalance}
-          onValueChange={(v) => v && onChange({ rebalance: v as StrategyDraft["rebalance"] })}
-          aria-labelledby="rebalance-label"
+          value={preset ?? ""}
+          onValueChange={(v) => v && onChange({ catchUpBps: CATCH_UP_PRESETS[v as CatchUpPreset] })}
+          aria-labelledby="catch-up-label"
           className="w-full"
         >
-          <SegmentItem value="drift" className="flex-1">
-            {t("strategies.batch.rebalance")}
-          </SegmentItem>
-          <SegmentItem value="weights" className="flex-1">
-            {t("strategies.batch.byWeights")}
-          </SegmentItem>
+          {CATCH_UP_ORDER.map((p) => (
+            <SegmentItem key={p} value={p} className="flex-1">
+              {t(`strategies.batch.preset.${p}`)}
+            </SegmentItem>
+          ))}
         </ToggleGroup>
       </SettingRow>
       <IntField

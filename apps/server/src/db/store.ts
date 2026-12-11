@@ -456,6 +456,16 @@ export class Store {
       .get(strategyId, since) as Row;
     return Number(row.v);
   }
+  /** Average USD of a strategy's latest basket batches (simulated ones included); null without any priced batch. */
+  averageBatchUsd(strategyId: string, last: number): number | null {
+    const row = this.db
+      .prepare(
+        `SELECT AVG(total_usd) v FROM (SELECT total_usd FROM batches WHERE strategy_id = ? AND basket_id IS NOT NULL ORDER BY created_at DESC LIMIT ?)
+         WHERE total_usd IS NOT NULL`,
+      )
+      .get(strategyId, last) as Row;
+    return row.v === null ? null : Number(row.v);
+  }
   lastBatchAt(strategyId: string): string | null {
     const row = this.db
       .prepare("SELECT created_at FROM batches WHERE strategy_id = ? AND basket_id IS NOT NULL ORDER BY created_at DESC LIMIT 1")

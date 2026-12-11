@@ -1,8 +1,10 @@
 import {
+  CATCH_UP_PRESETS,
   defaultTriggerAssets,
   NATIVE,
   StrategyInput,
   type Allocation,
+  type CatchUpPreset,
   type ChainKey,
   type DeliveryPolicy,
   type DexId,
@@ -12,7 +14,6 @@ import {
 } from "@diversify/shared";
 import { bpsToPct, pctToBps, normalizeDecimal } from "@/lib/format";
 import { tNow } from "@/lib/i18n";
-import type { Rebalance } from "@/lib/types";
 import { DEFAULT_FEE, DEFAULT_TIMING, feePatch, timingPatch } from "./speed-presets";
 
 /** Form-friendly shape: numbers stay strings until submit so people can type freely. */
@@ -36,7 +37,8 @@ export interface StrategyDraft {
   rotationBasketIds: string[];
   /** YYYY-MM-DD, interpreted as 00:00 UTC. */
   rotationAnchor: string;
-  rebalance: Rebalance;
+  /** Share of each batch that goes to the tokens under target, bps (CatchUpBps). */
+  catchUpBps: number;
   maxAssetsPerBuy: string;
   scheduleMode: Schedule["mode"];
   every: "hour" | "day" | "week";
@@ -66,6 +68,11 @@ export interface StrategyDraft {
 }
 
 export type DraftErrors = Partial<Record<keyof StrategyDraft, string>>;
+
+export const CATCH_UP_ORDER: readonly CatchUpPreset[] = ["off", "gently", "fast"];
+
+/** The preset a catch-up speed matches, or null for a speed set another way (the API takes any value from 0 to 10000). */
+export const catchUpPreset = (bps: number): CatchUpPreset | null => CATCH_UP_ORDER.find((p) => CATCH_UP_PRESETS[p] === bps) ?? null;
 
 export const todayUtc = () => new Date().toISOString().slice(0, 10);
 
@@ -100,7 +107,8 @@ export const emptyDraft = (walletId = ""): StrategyDraft => ({
   rotationPeriod: "week",
   rotationBasketIds: [],
   rotationAnchor: todayUtc(),
-  rebalance: "drift",
+  // A new strategy starts fresh: its buys follow the weights until the owner picks a catch-up speed.
+  catchUpBps: CATCH_UP_PRESETS.off,
   maxAssetsPerBuy: "20",
   scheduleMode: "interval",
   every: "day",
@@ -149,7 +157,7 @@ export function draftFromStrategy(s: Strategy): StrategyDraft {
     rotationPeriod: alloc.mode === "rotation" ? alloc.period : d.rotationPeriod,
     rotationBasketIds: alloc.mode === "rotation" ? alloc.basketIds : [],
     rotationAnchor: alloc.mode === "rotation" ? alloc.anchor.slice(0, 10) : d.rotationAnchor,
-    rebalance: s.rebalance,
+    catchUpBps: s.catchUpBps,
     maxAssetsPerBuy: String(s.maxAssetsPerBuy),
     scheduleMode: sched.mode,
     every: sched.mode === "interval" ? sched.every : d.every,
@@ -259,7 +267,7 @@ export function buildInput(d: StrategyDraft): { input: StrategyInput | null; err
     triggerAssets: triggerAssets(d),
     percentBps: pctToBps(percent),
     allocation: allocationOf(d),
-    rebalance: d.rebalance,
+    catchUpBps: d.catchUpBps,
     maxAssetsPerBuy: maxAssets,
     schedule: scheduleOf(d),
     minBatchUsd: usd.minBatchUsd,

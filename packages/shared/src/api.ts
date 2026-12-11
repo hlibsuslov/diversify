@@ -484,6 +484,58 @@ export const Strategy = StrategyInput.extend({
 });
 export type Strategy = z.infer<typeof Strategy>;
 
+/** A token is on target while its share is within this many bps (2 percentage points) of its target weight. */
+export const ON_TARGET_BPS = 200;
+
+export const HoldingStatus = z.enum(["on_target", "under", "over", "removed"]);
+export type HoldingStatus = z.infer<typeof HoldingStatus>;
+
+/** Ask what a strategy's next buys would be; optionally with one of its baskets as it would be saved. */
+export const SplitPreviewRequest = z.object({
+  /** One of the strategy's baskets with the tokens and weights about to be saved. Left out: the active basket as it is. */
+  basket: z.object({ id: Id, items: BasketInput.shape.items }).optional(),
+});
+export type SplitPreviewRequest = z.infer<typeof SplitPreviewRequest>;
+
+/**
+ * What a strategy's next buys would be with what it holds now, worked out by the engine's own split at today's prices
+ * without quotes or fees. The rows are the basket's tokens, then what is held outside it (single basket only).
+ */
+export const SplitPreview = z.object({
+  basketId: Id,
+  catchUpBps: CatchUpBps,
+  /**
+   * The batch the split is worked out for, USD: the pot (at least the smallest batch the schedule spends), or with an
+   * empty pot the average of the latest batches. Null when neither is known: the split then follows the weights.
+   */
+  batchUsd: z.number().nullable(),
+  /** What counts as held, USD (see CatchUpBps). */
+  heldUsd: z.number(),
+  rows: z.array(
+    z.object({
+      token: z.string(),
+      symbol: z.string().nullable(),
+      targetWeightBps: z.number().int(),
+      /** Share of what counts as held, bps; null while nothing is held. */
+      currentWeightBps: z.number().int().nullable(),
+      valueUsd: z.number(),
+      /** Share of the next batch, bps; 0 = not bought in it. */
+      nextShareBps: z.number().int(),
+      /** False: taken out of the basket. Kept and counted in the total, never bought again. */
+      inBasket: z.boolean(),
+      /** Against the target, ±ON_TARGET_BPS; null while nothing is held. */
+      status: HoldingStatus.nullable(),
+    }),
+  ),
+  /**
+   * Batches of batchUsd until every row is within ON_TARGET_BPS of its target, if prices stayed where they are.
+   * 0 = on target now. Null = not within 1000 batches (catch-up off with fewer tokens per buy than the basket has never
+   * gets there), or no batch size to go by.
+   */
+  batchesToTarget: z.number().int().nullable(),
+});
+export type SplitPreview = z.infer<typeof SplitPreview>;
+
 /** What the next batch would buy right now, with live quotes. */
 /** Money already sitting on a strategy's wallet that is not promised to any pot or pending trade. */
 export const FundingSource = z.object({

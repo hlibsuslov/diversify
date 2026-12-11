@@ -1,4 +1,4 @@
-import type { Allocation, Schedule } from "@diversify/shared";
+import { type Allocation, type HoldingStatus, ON_TARGET_BPS, type Schedule } from "@diversify/shared";
 
 /**
  * Pure planning math for batches: which basket is active, when a schedule fires, and how a pot is
@@ -146,6 +146,66 @@ export function holdingsInScope(holdings: Map<string, number>, allocation: Alloc
   if (allocation.mode === "basket") return holdings;
   const active = new Set(activeTokens);
   return new Map([...holdings].filter(([token]) => active.has(token)));
+}
+
+/** Whether every token (held or listed) is within ON_TARGET_BPS of its target; a token out of the basket has a target of 0. */
+function onTarget(items: SplitInput["items"], held: Map<string, number>): boolean {
+  const total = heldTotal(items, held);
+  if (!(total > 0)) return false;
+  const targets = new Map(items.map((i) => [i.token, i.weightBps]));
+  for (const token of new Set([...targets.keys(), ...held.keys()])) {
+    const now = ((held.get(token) ?? 0) / total) * 10_000;
+    if (Math.abs(now - (targets.get(token) ?? 0)) > ON_TARGET_BPS) return false;
+  }
+  return true;
+}
+
+/**
+ * Batches of `batchUsd` until every token is on target, if prices stayed where they are and each batch were bought as
+ * split. 0 = on target now; null = not within `limit` batches, or no batch value to go by. An estimate for the panel:
+ * nothing in the engine waits for it.
+ */
+export function batchesToTarget(input: SplitInput, limit = 1_000): number | null {
+  const batch = input.batchUsd;
+  if (batch === null || !(batch > 0)) return null;
+  const held = new Map(input.holdingsUsd ?? []);
+  for (let n = 0; n <= limit; n++) {
+    if (onTarget(input.items, held)) return n;
+    for (const leg of splitBatch({ ...input, holdingsUsd: held })) held.set(leg.token, (held.get(leg.token) ?? 0) + (leg.shareBps / 10_000) * batch);
+  }
+  return null;
+}
+
+export interface SplitRow {
+  token: string;
+  targetWeightBps: number;
+  currentWeightBps: number | null;
+  valueUsd: number;
+  nextShareBps: number;
+  inBasket: boolean;
+  status: HoldingStatus | null;
+}
+
+/** The next batch's split shown per token: the basket's tokens in basket order, then what is held outside the basket. */
+export function nextSplit(input: SplitInput): { rows: SplitRow[]; heldUsd: number; batchesToTarget: number | null } {
+  const holdings = input.holdingsUsd ?? new Map<string, number>();
+  const heldUsd = heldTotal(input.items, holdings);
+  const shares = new Map(splitBatch(input).map((l) => [l.token, l.shareBps]));
+  const listed = new Set(input.items.map((i) => i.token));
+  const row = (token: string, targetWeightBps: number, inBasket: boolean): SplitRow => {
+    const valueUsd = holdings.get(token) ?? 0;
+    const currentWeightBps = heldUsd > 0 ? Math.round((valueUsd / heldUsd) * 10_000) : null;
+    let status: HoldingStatus | null = null;
+    if (!inBasket) status = "removed";
+    else if (currentWeightBps !== null)
+      status = Math.abs(currentWeightBps - targetWeightBps) <= ON_TARGET_BPS ? "on_target" : currentWeightBps < targetWeightBps ? "under" : "over";
+    return { token, targetWeightBps, currentWeightBps, valueUsd, nextShareBps: shares.get(token) ?? 0, inBasket, status };
+  };
+  const rows = [
+    ...input.items.map((i) => row(i.token, i.weightBps, true)),
+    ...[...holdings].filter(([token, usd]) => !listed.has(token) && usd > 0).map(([token]) => row(token, 0, false)),
+  ];
+  return { rows, heldUsd, batchesToTarget: batchesToTarget(input) };
 }
 
 /** Splits an integer amount by leg shares; the last leg takes the remainder so nothing is lost. */

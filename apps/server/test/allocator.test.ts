@@ -1,5 +1,16 @@
 import { describe, expect, it } from "vitest";
-import { activeBasket, holdingsInScope, intervalDue, nextIntervalRun, splitAmount, splitBatch, type Leg, type SplitInput } from "../src/engine/allocator.ts";
+import {
+  activeBasket,
+  batchesToTarget,
+  holdingsInScope,
+  intervalDue,
+  nextIntervalRun,
+  nextSplit,
+  splitAmount,
+  splitBatch,
+  type Leg,
+  type SplitInput,
+} from "../src/engine/allocator.ts";
 
 const items = [
   { token: "a", weightBps: 5000 },
@@ -207,6 +218,109 @@ describe("catch-up speed", () => {
     expect(legs.find((l) => l.token === "a")!.currentWeightBps).toBe(2222);
     // Without catch-up the removed token changes nothing in the split.
     expect(run({ items: basket, catchUpBps: 0, holdingsUsd: holdings, batchUsd: 90 }).map((l) => l.shareBps)).toEqual([5000, 5000]);
+  });
+});
+
+describe("nextSplit", () => {
+  // a on target, b over, d new, c taken out of the basket; e taken out and sold off elsewhere (nothing held).
+  const basket = [
+    { token: "a", weightBps: 4000 },
+    { token: "b", weightBps: 4000 },
+    { token: "d", weightBps: 2000 },
+  ];
+  const holdings = new Map([
+    ["a", 400],
+    ["b", 500],
+    ["c", 100],
+    ["e", 0],
+  ]);
+  const input: SplitInput = { items: basket, catchUpBps: 10_000, holdingsUsd: holdings, batchUsd: 100, maxAssets: 20, minLegUsd: null };
+
+  it("shows each token against its target, the basket first, then what is held outside it", () => {
+    const p = nextSplit(input);
+    expect(p.heldUsd).toBe(1000);
+    expect(p.rows.map((r) => [r.token, r.targetWeightBps, r.currentWeightBps, r.status, r.inBasket])).toEqual([
+      ["a", 4000, 4000, "on_target", true],
+      ["b", 4000, 5000, "over", true],
+      ["d", 2000, 0, "under", true],
+      ["c", 0, 1000, "removed", false],
+    ]);
+    // The next-buy column is the scheduler's own split.
+    const legs = splitBatch(input);
+    expect(p.rows.map((r) => r.nextShareBps)).toEqual(["a", "b", "d", "c"].map((t) => share(legs, t)));
+    expect(p.rows.find((r) => r.token === "d")!.nextShareBps).toBeGreaterThan(8000);
+  });
+
+  it("within 2 points of the target is on target, beyond it is not", () => {
+    const at = (a: number) =>
+      nextSplit({
+        ...input,
+        items: basket.slice(0, 2).map((i) => ({ ...i, weightBps: 5000 })),
+        holdingsUsd: new Map([
+          ["a", a],
+          ["b", 100 - a],
+        ]),
+      }).rows[0]!.status;
+    expect(at(52)).toBe("on_target");
+    expect(at(48)).toBe("on_target");
+    expect(at(52.5)).toBe("over");
+    expect(at(47.5)).toBe("under");
+  });
+
+  it("before the first buy nothing has a current weight or a status", () => {
+    const p = nextSplit({ ...input, holdingsUsd: null });
+    expect(p.heldUsd).toBe(0);
+    expect(p.rows.every((r) => r.currentWeightBps === null && r.status === null && r.inBasket)).toBe(true);
+    expect(p.rows.map((r) => r.nextShareBps)).toEqual([4000, 4000, 2000]);
+  });
+});
+
+describe("batchesToTarget", () => {
+  // $400 of a, a new b at 50/50, $100 a batch.
+  const input: SplitInput = {
+    items: [
+      { token: "a", weightBps: 5000 },
+      { token: "b", weightBps: 5000 },
+    ],
+    catchUpBps: 10_000,
+    holdingsUsd: new Map([["a", 400]]),
+    batchUsd: 100,
+    maxAssets: 20,
+    minLegUsd: null,
+  };
+  it("counts the batches until every token is within 2 points of its target", () => {
+    // Fast: b takes 4 whole batches. Off: a's share falls as 1/n and is at 52% after 96 batches.
+    expect(batchesToTarget(input)).toBe(4);
+    expect(batchesToTarget({ ...input, catchUpBps: 0 })).toBe(96);
+    const gently = batchesToTarget({ ...input, catchUpBps: 3_000 })!;
+    expect(gently).toBeGreaterThan(4);
+    expect(gently).toBeLessThan(96);
+  });
+  it("is 0 on target, and null without a batch value, past the limit, or when one token per buy never reaches the others", () => {
+    expect(
+      batchesToTarget({
+        ...input,
+        holdingsUsd: new Map([
+          ["a", 51],
+          ["b", 49],
+        ]),
+      }),
+    ).toBe(0);
+    expect(batchesToTarget({ ...input, batchUsd: null })).toBeNull();
+    expect(batchesToTarget({ ...input, batchUsd: 0 })).toBeNull();
+    expect(batchesToTarget({ ...input, catchUpBps: 0 }, 95)).toBeNull();
+    // Off with one token per buy: always the first of two equal weights, so b never gets anything.
+    expect(batchesToTarget({ ...input, catchUpBps: 0, maxAssets: 1 })).toBeNull();
+    // A removed token counts, and it is on target only at 2% or less: $400 of c is 2% of $20,000, 196 batches on.
+    expect(
+      batchesToTarget({
+        ...input,
+        holdingsUsd: new Map([
+          ["a", 0],
+          ["c", 400],
+        ]),
+      }),
+    ).toBe(196);
   });
 });
 

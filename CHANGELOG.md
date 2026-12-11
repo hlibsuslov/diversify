@@ -14,6 +14,10 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 - **Catch-up speed.** Each strategy has a catch-up speed (`catchUpBps`, 0 to 10000; *Catch up* Off, Gently or Fast in
   the panel): the share of each batch that goes to the tokens furthest below their target weight, the rest split by the
   weights. Buy-only, as before. New strategies start at Off. Closes #13.
+- **What the next buy will be.** `POST /api/strategies/:id/next-split` (read-only) works out the next batch's split for
+  what a strategy holds now and roughly how many batches until every token is on target. The basket editor shows it for
+  each strategy that buys the basket before you save, and *Holdings vs targets* in a strategy is now a table: target, share
+  now, share of the next buy and a note per token, under a line with the next buy's amount and split.
 
 ### Changed
 

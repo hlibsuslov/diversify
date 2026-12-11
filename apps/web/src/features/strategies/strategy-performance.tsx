@@ -5,10 +5,10 @@ import { ToggleGroup } from "@/components/ui/toggle-group";
 import { ErrorState } from "@/components/common/states";
 import { Stat, StatGrid } from "@/components/common/stat";
 import { FeesChart, VolumeChart } from "@/features/analytics/analytics-charts";
-import { HoldingsList } from "@/features/analytics/holdings-list";
 import { useAnalytics, type AnalyticsRange } from "@/hooks/use-analytics";
 import { formatPct, formatUsd } from "@/lib/format";
 import { useT, type MessageKey } from "@/lib/i18n";
+import { HoldingsTable } from "./holdings-table";
 import { SegmentItem } from "./strategy-ui";
 
 const RANGES: { value: AnalyticsRange; label: MessageKey }[] = [
@@ -18,7 +18,7 @@ const RANGES: { value: AnalyticsRange; label: MessageKey }[] = [
   { value: "all", label: "strategies.performance.rangeAll" },
 ];
 
-/** Results of this strategy: totals, what it holds against its targets, and the daily charts. */
+/** What this strategy holds against its targets and its next buy (all time), then its results for a period and the daily charts. */
 export function StrategyPerformance({ strategy }: { strategy: Strategy }) {
   const t = useT();
   const [range, setRange] = useState<AnalyticsRange>("30d");
@@ -28,6 +28,12 @@ export function StrategyPerformance({ strategy }: { strategy: Strategy }) {
 
   return (
     <div className="flex flex-col gap-5">
+      <section aria-labelledby="holdings-heading" className="flex flex-col gap-3">
+        <h3 id="holdings-heading" className="text-sm font-semibold">
+          {t("strategies.performance.holdings")}
+        </h3>
+        <HoldingsTable strategy={strategy} />
+      </section>
       <ToggleGroup
         type="single"
         variant="outline"
@@ -53,25 +59,17 @@ export function StrategyPerformance({ strategy }: { strategy: Strategy }) {
       ) : !row ? (
         <p className="rounded-lg border border-dashed p-4 text-sm text-muted-foreground">{t("strategies.performance.none")}</p>
       ) : (
-        <>
-          <StatGrid className="sm:grid-cols-4">
-            <Stat label={t("strategies.performance.invested")} value={formatUsd(row.investedUsd)} />
-            <Stat label={t("strategies.performance.value")} value={formatUsd(row.currentValueUsd)} />
-            <Stat
-              label={t("strategies.performance.profit")}
-              value={pnl === null ? "—" : `${pnl > 0 ? "+" : pnl < 0 ? "−" : ""}${formatUsd(Math.abs(pnl))}`}
-              tone={pnl === null || pnl === 0 ? "default" : pnl > 0 ? "success" : "danger"}
-              hint={row.pnlPct === null ? undefined : formatPct(row.pnlPct, { sign: true })}
-            />
-            <Stat label={t("strategies.performance.fees")} value={formatUsd(row.feesUsd)} hint={t.plural("strategies.performance.batches", row.buys)} />
-          </StatGrid>
-          <section aria-labelledby="holdings-heading" className="flex flex-col gap-3">
-            <h3 id="holdings-heading" className="text-sm font-semibold">
-              {t("strategies.performance.holdings")}
-            </h3>
-            <HoldingsList row={row} />
-          </section>
-        </>
+        <StatGrid className="sm:grid-cols-4">
+          <Stat label={t("strategies.performance.invested")} value={formatUsd(row.investedUsd)} />
+          <Stat label={t("strategies.performance.value")} value={formatUsd(row.currentValueUsd)} />
+          <Stat
+            label={t("strategies.performance.profit")}
+            value={pnl === null ? "—" : `${pnl > 0 ? "+" : pnl < 0 ? "−" : ""}${formatUsd(Math.abs(pnl))}`}
+            tone={pnl === null || pnl === 0 ? "default" : pnl > 0 ? "success" : "danger"}
+            hint={row.pnlPct === null ? undefined : formatPct(row.pnlPct, { sign: true })}
+          />
+          <Stat label={t("strategies.performance.fees")} value={formatUsd(row.feesUsd)} hint={t.plural("strategies.performance.batches", row.buys)} />
+        </StatGrid>
       )}
       {q.data && q.data.daily.some((d) => d.volumeUsd > 0 || d.feesUsd > 0) && (
         <section aria-labelledby="daily-heading" className="flex flex-col gap-3">
