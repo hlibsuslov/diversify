@@ -1,0 +1,48 @@
+import { expectCurrentPage, goTo, openAccountMenu } from "../support/app.ts";
+import { expect, test } from "../support/fixtures.ts";
+import { t } from "../support/i18n.ts";
+import { untranslatedKeys } from "../support/untranslated.ts";
+import { MOCK_WALLET } from "../support/mock.ts";
+import { installWallet } from "../support/wallet.ts";
+
+const PAGES = ["home", "strategies", "wallets", "activity", "settings"] as const;
+
+test("Ukrainian: the main pages show no untranslated keys", async ({ page }) => {
+  await page.goto("/");
+  await expectCurrentPage(page, "home");
+  const menu = await openAccountMenu(page);
+  await menu
+    .getByRole("radiogroup", { name: t("language.title") })
+    .getByRole("radio", { name: "Українська" })
+    .click();
+  await expect(page.locator("html")).toHaveAttribute("lang", "uk");
+  await page.keyboard.press("Escape");
+
+  for (const name of PAGES) {
+    await goTo(page, name, "uk");
+    await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+    // Wait for the data: a page still loading shows only skeletons.
+    await expect(page.locator("main [role=status]")).toHaveCount(0);
+    expect(await untranslatedKeys(page), `untranslated on ${name}`).toEqual([]);
+  }
+
+  await goTo(page, "strategies", "uk");
+  await page
+    .getByRole("button", { name: t("home.brief.newStrategy", undefined, "uk") })
+    .first()
+    .click();
+  await expect(page.getByRole("dialog", { name: t("strategies.dialog.newTitle", undefined, "uk") })).toBeVisible();
+  expect(await untranslatedKeys(page), "untranslated in the new strategy window").toEqual([]);
+});
+
+test("Ukrainian: the first sign-in screen shows no untranslated keys", async ({ page }) => {
+  await installWallet(page, MOCK_WALLET);
+  await page.goto("/?mock=setup,vault-new,noseed");
+  await page
+    .getByRole("radiogroup", { name: t("language.label") })
+    .getByRole("radio", { name: "Українська" })
+    .click();
+  await expect(page.getByRole("heading", { name: t("auth.signIn.setupTitle", undefined, "uk") })).toBeVisible();
+  await expect(page.getByRole("button", { name: MOCK_WALLET.name })).toBeVisible();
+  expect(await untranslatedKeys(page)).toEqual([]);
+});

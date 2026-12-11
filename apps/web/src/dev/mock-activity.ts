@@ -267,13 +267,14 @@ export function createActivityMock({ db, info }: Deps) {
       { out: T.bonk, usd: 20 },
     ],
   });
-  const skippedBuy = db.executions.find((e) => e.batchId === "batch_act_returned" && e.status === "skipped")!;
+  // Missing when ?mock=strategies-N leaves out s_sol; the batch below is then left out as well.
+  const skippedBuy = db.executions.find((e) => e.batchId === "batch_act_returned" && e.status === "skipped");
   addBatch({
     id: "batch_act_wallet",
     strategyId: s2,
     minsAgo: 19 * 60,
     sources: [
-      { kind: "returned", asset: NATIVE, usd: 40, from: skippedBuy.id, reason: "Price impact 4.80% exceeds the 3.00% limit" },
+      { kind: "returned", asset: NATIVE, usd: 40, from: skippedBuy?.id ?? "", reason: "Price impact 4.80% exceeds the 3.00% limit" },
       { kind: "wallet", asset: NATIVE, usd: 25 },
     ],
     legs: [

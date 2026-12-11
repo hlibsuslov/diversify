@@ -1,0 +1,590 @@
+/**
+ * Every route the dev mock answers, with the schema the server declares for its 200 response (`schema.response[200]`
+ * in apps/server/src/api). This is the one place that maps a route to a schema: mock-contract.test.ts fails when the
+ * mock answers a route that is missing here, when an entry here no longer matches the server's declaration, and when a
+ * mock response does not encode with the schema.
+ */
+import {
+  ActivityFeedPage,
+  ActivityTrace,
+  AddressBookCreate,
+  AddressBookEntry,
+  Analytics,
+  ApiKey,
+  ApiKeyCreate,
+  ApiKeyCreated,
+  AuthAdmin,
+  AuthChallenge,
+  AuthChallengeRequest,
+  AuthLinkRequest,
+  AuthVerifyRequest,
+  Balance,
+  Basket,
+  BasketChange,
+  BasketInput,
+  BatchPreview,
+  Deposit,
+  EventEntry,
+  Execution,
+  FundingSource,
+  GasStatus,
+  KillSwitchChange,
+  LIVE_CONFIRM_PHRASE,
+  ManualTrade,
+  NATIVE,
+  Overview,
+  PasswordChange,
+  PasswordConfirm,
+  QuoteRequest,
+  QuoteView,
+  RevealedKey,
+  RpcTestRequest,
+  RpcTestResult,
+  SeedCreate,
+  SeedPhrase,
+  Session,
+  Settings,
+  SettingsPatch,
+  SimulateDeposit,
+  SourcesPatch,
+  Strategy,
+  StrategyFund,
+  StrategyFundResult,
+  StrategyInput,
+  TelegramPatch,
+  TelegramSetup,
+  TelegramSetupResult,
+  TelegramStatus,
+  Token,
+  TokenImport,
+  TokenPage,
+  TokenPatch,
+  TradingModeChange,
+  VaultBackup,
+  VaultPassword,
+  VaultRestore,
+  VaultStatus,
+  Wallet,
+  WalletCreate,
+  WalletUpdate,
+  Withdraw,
+} from "@diversify/shared";
+import { z } from "zod";
+import type { MockCall } from "./mock-api.ts";
+
+// The server defines these next to its routes rather than in @diversify/shared.
+const Ok = z.object({ ok: z.literal(true) });
+const Page = <T extends z.ZodType>(item: T) => z.object({ items: z.array(item), total: z.number() });
+const Count = z.object({ count: z.number() });
+
+/** The mock's seeded data, read through the mock itself, to build requests that point at things that exist. */
+export interface Seed {
+  wallets: Wallet[];
+  strategies: Strategy[];
+  baskets: Basket[];
+  book: AddressBookEntry[];
+  executions: Execution[];
+  tokens: Token[];
+  feed: ActivityFeedPage;
+}
+
+export interface Sample {
+  path: string;
+  body?: unknown;
+}
+
+export interface RouteContract {
+  /** The server's `schema.response[200]` as written in its source; the test reads the source to check it. */
+  declared: string;
+  /** That schema, rebuilt from @diversify/shared. */
+  schema: z.ZodType;
+  /** The server routes this mock route stands for, when they are not "<method> /api<path>". */
+  server?: readonly string[];
+  /** The schema the server validates the request body with; every sample body must pass it. */
+  input?: z.ZodType;
+  /** Requests to send to a fresh mock, in order. Several when the response shape depends on the request. */
+  samples: (seed: Seed, call: MockCall) => Sample[] | Promise<Sample[]>;
+  /** Set when the mock refuses the route on purpose: the reason. Its answer must then be an error body. */
+  refuses?: string;
+}
+
+const EVM_ADDRESS = "0x1111111111111111111111111111111111111111";
+const PASSWORD = "correct horse battery staple";
+const SIGNATURE = `0x${"ab".repeat(65)}`;
+
+function pick<T>(items: readonly T[], what: string, test: (item: T) => boolean = () => true): T {
+  const item = items.find(test);
+  if (item === undefined) throw new Error(`The mock seed has no ${what}`);
+  return item;
+}
+
+const keyWallet = (s: Seed) => pick(s.wallets, "Ethereum wallet with a key", (w) => w.chain === "ethereum" && w.hasKey);
+const fundedStrategy = (s: Seed) => pick(s.strategies, "strategy with money in its pot", (st) => (st.state.potUsd ?? 0) > 0);
+const ethToken = (s: Seed) => pick(s.tokens, "Ethereum token", (t) => t.chain === "ethereum");
+const strategyInput = (s: Strategy) => StrategyInput.parse(s);
+const basketInput = (b: Basket) => BasketInput.parse(b);
+
+export const ROUTES: Record<string, RouteContract> = {
+  // ---------- auth (routes-admin.ts) ----------
+  "GET /auth/session": { declared: "Session", schema: Session, samples: () => [{ path: "/auth/session" }] },
+  "GET /auth/admins": { declared: "z.array(AuthAdmin)", schema: z.array(AuthAdmin), samples: () => [{ path: "/auth/admins" }] },
+  "POST /auth/link/challenge": {
+    declared: "AuthChallenge",
+    schema: AuthChallenge,
+    input: AuthChallengeRequest,
+    samples: () => [{ path: "/auth/link/challenge", body: { kind: "evm", address: EVM_ADDRESS } }],
+  },
+  "POST /auth/link/verify": {
+    declared: "z.array(AuthAdmin)",
+    schema: z.array(AuthAdmin),
+    input: AuthLinkRequest,
+    samples: () => [{ path: "/auth/link/verify", body: { kind: "evm", address: EVM_ADDRESS, message: "Link", signature: SIGNATURE } }],
+  },
+  "DELETE /auth/admins/:kind/:address": {
+    declared: "z.array(AuthAdmin)",
+    schema: z.array(AuthAdmin),
+    samples: async (_s, call) => {
+      await call("POST", "/auth/link/verify", { kind: "evm", address: EVM_ADDRESS, message: "Link", signature: SIGNATURE });
+      return [{ path: `/auth/admins/evm/${EVM_ADDRESS}` }];
+    },
+  },
+  "POST /auth/challenge": {
+    declared: "AuthChallenge",
+    schema: AuthChallenge,
+    input: AuthChallengeRequest,
+    samples: () => [{ path: "/auth/challenge", body: { kind: "evm", address: EVM_ADDRESS } }],
+  },
+  "POST /auth/verify": {
+    declared: "Session",
+    schema: Session,
+    input: AuthVerifyRequest,
+    samples: () => [{ path: "/auth/verify", body: { kind: "evm", address: EVM_ADDRESS, message: "Sign in", signature: SIGNATURE } }],
+  },
+  "POST /auth/logout": { declared: "Ok", schema: Ok, samples: () => [{ path: "/auth/logout", body: {} }] },
+
+  // ---------- vault and recovery phrase (routes-keys.ts) ----------
+  "GET /vault": { declared: "VaultStatus", schema: VaultStatus, samples: () => [{ path: "/vault" }] },
+  "POST /vault/init": {
+    declared: "VaultStatus",
+    schema: VaultStatus,
+    input: VaultPassword,
+    samples: () => [{ path: "/vault/init", body: { password: PASSWORD } }],
+  },
+  "POST /vault/unlock": {
+    declared: "VaultStatus",
+    schema: VaultStatus,
+    input: VaultPassword,
+    samples: () => [{ path: "/vault/unlock", body: { password: PASSWORD } }],
+  },
+  "POST /vault/lock": { declared: "VaultStatus", schema: VaultStatus, samples: () => [{ path: "/vault/lock", body: {} }] },
+  "POST /vault/seed": {
+    declared: "SeedPhrase",
+    schema: SeedPhrase,
+    input: SeedCreate,
+    samples: () => [
+      { path: "/vault/seed", body: { mode: "generate", words: 12 } },
+      { path: "/vault/seed", body: { mode: "import", mnemonic: "abandon ability able about above absent absorb abstract absurd abuse access accident" } },
+    ],
+  },
+  "POST /vault/seed/reveal": {
+    declared: "SeedPhrase",
+    schema: SeedPhrase,
+    input: PasswordConfirm,
+    samples: () => [{ path: "/vault/seed/reveal", body: { password: PASSWORD } }],
+  },
+  "POST /vault/seed/confirm-backup": { declared: "VaultStatus", schema: VaultStatus, samples: () => [{ path: "/vault/seed/confirm-backup", body: {} }] },
+  "POST /vault/password": {
+    declared: "Ok",
+    schema: Ok,
+    input: PasswordChange,
+    samples: () => [{ path: "/vault/password", body: { current: PASSWORD, next: `${PASSWORD} 2` } }],
+  },
+  "POST /vault/backup": {
+    declared: "VaultBackup",
+    schema: VaultBackup,
+    input: PasswordConfirm,
+    samples: () => [{ path: "/vault/backup", body: { password: PASSWORD } }],
+  },
+  "POST /vault/restore": {
+    declared: "VaultStatus",
+    schema: VaultStatus,
+    input: VaultRestore,
+    samples: async (_s, call) => {
+      const backup = await call("POST", "/vault/backup", { password: PASSWORD });
+      return [{ path: "/vault/restore", body: { backup: backup.body, password: PASSWORD } }];
+    },
+  },
+
+  // ---------- overview and settings (routes-admin.ts) ----------
+  "GET /overview": { declared: "Overview", schema: Overview, samples: () => [{ path: "/overview" }] },
+  "GET /settings": { declared: "Settings", schema: Settings, samples: () => [{ path: "/settings" }] },
+  "PATCH /settings": {
+    declared: "Settings",
+    schema: Settings,
+    input: SettingsPatch,
+    samples: () => [{ path: "/settings", body: { maxDepositAgeSec: 3600, globalDailyCapUsd: 500, gasTopUp: { enabled: true, refillMultiple: 3 } } }],
+  },
+  "PATCH /settings/sources": {
+    declared: "Settings",
+    schema: Settings,
+    input: SourcesPatch,
+    samples: () => [{ path: "/settings/sources", body: { rpc: { ethereum: ["https://rpc.example.org"] } } }],
+  },
+  "POST /settings/sources/rpc-test": {
+    declared: "RpcTestResult",
+    schema: RpcTestResult,
+    input: RpcTestRequest,
+    samples: () => [
+      { path: "/settings/sources/rpc-test", body: { chain: "ethereum", url: "https://rpc.example.org" } },
+      { path: "/settings/sources/rpc-test", body: { chain: "ethereum", url: "https://down.example.org" } },
+    ],
+  },
+  "POST /settings/trading-mode": {
+    declared: "Settings",
+    schema: Settings,
+    input: TradingModeChange,
+    samples: () => [
+      { path: "/settings/trading-mode", body: { mode: "live", confirmPhrase: LIVE_CONFIRM_PHRASE } },
+      { path: "/settings/trading-mode", body: { mode: "paper" } },
+    ],
+  },
+  "POST /settings/kill-switch": {
+    declared: "Settings",
+    schema: Settings,
+    input: KillSwitchChange,
+    samples: () => [{ path: "/settings/kill-switch", body: { on: true, reason: "Contract test" } }],
+  },
+
+  // ---------- wallets (routes-trading.ts, routes-keys.ts, routes-strategies.ts) ----------
+  "GET /wallets": { declared: "z.array(Wallet)", schema: z.array(Wallet), samples: () => [{ path: "/wallets" }] },
+  "POST /wallets": {
+    declared: "Wallet",
+    schema: Wallet,
+    input: WalletCreate,
+    samples: () => [
+      { path: "/wallets", body: { mode: "derive", chain: "ethereum", label: "Derived" } },
+      { path: "/wallets", body: { mode: "derive", chain: "solana", label: "Derived Solana" } },
+      { path: "/wallets", body: { mode: "generate", chain: "bsc", label: "Standalone" } },
+      { path: "/wallets", body: { mode: "watch", chain: "ethereum", label: "Watched", address: EVM_ADDRESS } },
+    ],
+  },
+  "PATCH /wallets/:id": {
+    declared: "Wallet",
+    schema: Wallet,
+    input: WalletUpdate,
+    samples: (s) => [{ path: `/wallets/${keyWallet(s).id}`, body: { label: "Renamed", enabled: false } }],
+  },
+  "DELETE /wallets/:id": { declared: "Ok", schema: Ok, samples: (s) => [{ path: `/wallets/${keyWallet(s).id}` }] },
+  "GET /wallets/:id/balances": {
+    declared: "z.array(Balance)",
+    schema: z.array(Balance),
+    samples: (s) => s.wallets.map((w) => ({ path: `/wallets/${w.id}/balances` })),
+  },
+  "GET /wallets/:id/gas": {
+    declared: "GasStatus",
+    schema: GasStatus,
+    samples: (s) => s.wallets.filter((w) => w.hasKey).map((w) => ({ path: `/wallets/${w.id}/gas` })),
+  },
+  "POST /wallets/:id/reveal": {
+    declared: "RevealedKey",
+    schema: RevealedKey,
+    input: PasswordConfirm,
+    samples: (s) => s.wallets.filter((w) => w.hasKey).map((w) => ({ path: `/wallets/${w.id}/reveal`, body: { password: PASSWORD } })),
+  },
+  "POST /vaults/prepare": {
+    declared: "VaultPrepared",
+    schema: z.unknown(),
+    refuses: "contract wallets need a browser wallet on a real chain",
+    samples: () => [{ path: "/vaults/prepare", body: { chain: "ethereum", label: "Vault", owner: EVM_ADDRESS } }],
+  },
+  "POST /withdraw": {
+    declared: "Execution",
+    schema: Execution,
+    input: Withdraw,
+    samples: (s) => {
+      const w = keyWallet(s);
+      const to = pick(s.book, "Ethereum address book entry", (e) => e.chain === w.chain).address;
+      return [{ path: "/withdraw", body: { walletId: w.id, asset: NATIVE, amount: "10000000000000000", to, confirm: true } }];
+    },
+  },
+
+  // ---------- tokens (routes-trading.ts) ----------
+  "GET /tokens": {
+    declared: "TokenPage",
+    schema: TokenPage,
+    samples: () => [
+      { path: "/tokens" },
+      { path: "/tokens?chain=ethereum&sort=volume&dir=asc&limit=5" },
+      { path: "/tokens?assetClass=stock&trusted=true" },
+      { path: "/tokens?q=usd&verified=true&maxRisk=medium&offset=2" },
+    ],
+  },
+  "POST /tokens/import": {
+    declared: "Token",
+    schema: Token,
+    input: TokenImport,
+    samples: (s) => [
+      { path: "/tokens/import", body: { chain: "ethereum", address: EVM_ADDRESS } },
+      { path: "/tokens/import", body: { chain: "ethereum", address: ethToken(s).address } },
+    ],
+  },
+  "POST /tokens/sync": {
+    declared: "z.object({ added: z.number() })",
+    schema: z.object({ added: z.number() }),
+    samples: () => [{ path: "/tokens/sync", body: {} }],
+  },
+  "GET /tokens/:chain/:address": {
+    declared: "Token",
+    schema: Token,
+    samples: (s) => s.tokens.map((t) => ({ path: `/tokens/${t.chain}/${encodeURIComponent(t.address)}` })),
+  },
+  "PATCH /tokens/:chain/:address": {
+    declared: "Token",
+    schema: Token,
+    input: TokenPatch,
+    samples: (s) => [{ path: `/tokens/ethereum/${ethToken(s).address}`, body: { favorite: true, tags: ["watch"] } }],
+  },
+  "POST /tokens/:chain/:address/refresh": {
+    declared: "Token",
+    schema: Token,
+    samples: async (s, call) => {
+      // A token without market data yet: the refresh fills it in.
+      const imported = await call("POST", "/tokens/import", { chain: "ethereum", address: EVM_ADDRESS });
+      expectOk(imported.status);
+      return [
+        { path: `/tokens/ethereum/${ethToken(s).address}/refresh`, body: {} },
+        { path: `/tokens/ethereum/${EVM_ADDRESS}/refresh`, body: {} },
+      ];
+    },
+  },
+
+  // ---------- baskets and strategies (routes-strategies.ts) ----------
+  "GET /baskets": { declared: "z.array(Basket)", schema: z.array(Basket), samples: () => [{ path: "/baskets" }] },
+  "POST /baskets": {
+    declared: "Basket",
+    schema: Basket,
+    input: BasketInput,
+    samples: (s) => [{ path: "/baskets", body: { name: "Contract test", chain: "ethereum", items: [{ token: ethToken(s).address, weightBps: 10_000 }] } }],
+  },
+  "PUT /baskets/:id": {
+    declared: "Basket",
+    schema: Basket,
+    input: BasketInput,
+    samples: (s) => {
+      const b = pick(s.baskets, "basket with two tokens", (x) => x.items.length >= 2);
+      const [first, ...rest] = b.items;
+      return [{ path: `/baskets/${b.id}`, body: { ...basketInput(b), items: [...rest, first] } }];
+    },
+  },
+  "DELETE /baskets/:id": {
+    declared: "Ok",
+    schema: Ok,
+    samples: async (s, call) => {
+      const created = await call("POST", "/baskets", { name: "Unused", chain: "ethereum", items: [{ token: ethToken(s).address, weightBps: 10_000 }] });
+      expectOk(created.status);
+      return [{ path: `/baskets/${(created.body as Basket).id}` }];
+    },
+  },
+  "GET /strategies": { declared: "z.array(Strategy)", schema: z.array(Strategy), samples: () => [{ path: "/strategies" }] },
+  "POST /strategies": {
+    declared: "Strategy",
+    schema: Strategy,
+    input: StrategyInput,
+    samples: (s) => s.strategies.map((st) => ({ path: "/strategies", body: { ...strategyInput(st), name: `${st.name} (copy)`, enabled: false } })),
+  },
+  "PUT /strategies/:id": {
+    declared: "Strategy",
+    schema: Strategy,
+    input: StrategyInput,
+    samples: (s) => s.strategies.map((st) => ({ path: `/strategies/${st.id}`, body: { ...strategyInput(st), name: `${st.name} (edited)` } })),
+  },
+  "PATCH /strategies/:id": {
+    declared: "Strategy",
+    schema: Strategy,
+    samples: (s) => s.strategies.map((st) => ({ path: `/strategies/${st.id}`, body: { enabled: !st.enabled } })),
+  },
+  "DELETE /strategies/:id": { declared: "Ok", schema: Ok, samples: (s) => [{ path: `/strategies/${pick(s.strategies, "strategy").id}` }] },
+  "GET /strategies/:id/basket-changes": {
+    declared: "z.array(BasketChange)",
+    schema: z.array(BasketChange),
+    samples: (s) => s.strategies.map((st) => ({ path: `/strategies/${st.id}/basket-changes` })),
+  },
+  "POST /strategies/:id/preview": {
+    declared: "BatchPreview",
+    schema: BatchPreview,
+    samples: (s) => s.strategies.map((st) => ({ path: `/strategies/${st.id}/preview`, body: {} })),
+  },
+  "POST /strategies/:id/run-now": {
+    declared: "z.object({ executions: z.number() })",
+    schema: z.object({ executions: z.number() }),
+    samples: (s) => [{ path: `/strategies/${fundedStrategy(s).id}/run-now`, body: {} }],
+  },
+  "GET /strategies/:id/funding": {
+    declared: "z.array(FundingSource)",
+    schema: z.array(FundingSource),
+    samples: (s) => s.strategies.map((st) => ({ path: `/strategies/${st.id}/funding` })),
+  },
+  "POST /strategies/:id/fund": {
+    declared: "StrategyFundResult",
+    schema: StrategyFundResult,
+    input: StrategyFund,
+    samples: (s) => {
+      const id = fundedStrategy(s).id;
+      return [
+        { path: `/strategies/${id}/fund`, body: { asset: NATIVE, amount: "max", runNow: false } },
+        { path: `/strategies/${id}/fund`, body: { asset: NATIVE, amount: "1000000", runNow: true } },
+      ];
+    },
+  },
+
+  // ---------- activity, deposits, executions (routes-activity.ts, routes-trading.ts) ----------
+  "GET /activity/feed": {
+    declared: "ActivityFeedPage",
+    schema: ActivityFeedPage,
+    samples: () => [{ path: "/activity/feed" }, { path: "/activity/feed?type=batches&limit=5" }, { path: "/activity/feed?type=deposits&chain=ethereum" }],
+  },
+  "GET /activity/trace/:id": {
+    declared: "ActivityTrace",
+    schema: ActivityTrace,
+    samples: (s) => s.feed.items.flatMap((item) => (item.kind === "batch" ? [{ path: `/activity/trace/${item.batch.id}` }] : [])),
+  },
+  "GET /deposits": {
+    declared: "Page(Deposit)",
+    schema: Page(Deposit),
+    samples: (s) => [{ path: "/deposits" }, { path: `/deposits?walletId=${keyWallet(s).id}&limit=3` }],
+  },
+  "POST /deposits/simulate": {
+    declared: "Deposit",
+    schema: Deposit,
+    input: SimulateDeposit,
+    samples: (s) => {
+      const w = fundedStrategy(s);
+      return [
+        { path: "/deposits/simulate", body: { walletId: w.walletId, asset: NATIVE, amount: "1000000000000000000" } },
+        ...w.triggerAssets
+          .filter((a) => a !== "*" && a !== NATIVE)
+          .map((asset) => ({ path: "/deposits/simulate", body: { walletId: w.walletId, asset, amount: "250000000" } })),
+      ];
+    },
+  },
+  "GET /executions": {
+    declared: "Page(Execution)",
+    schema: Page(Execution),
+    samples: () => [{ path: "/executions" }, { path: "/executions?status=held" }, { path: "/executions?kind=auto_buy&limit=2&offset=1" }],
+  },
+  "POST /executions/release-all": {
+    declared: "z.object({ count: z.number() })",
+    schema: Count,
+    samples: () => [{ path: "/executions/release-all", body: {} }],
+  },
+  "POST /executions/cancel-held": {
+    declared: "z.object({ count: z.number() })",
+    schema: Count,
+    samples: () => [{ path: "/executions/cancel-held", body: {} }],
+  },
+  "POST /executions/:id/:action": {
+    declared: "Execution",
+    schema: Execution,
+    server: ["POST /api/executions/:id/retry", "POST /api/executions/:id/cancel", "POST /api/executions/:id/release"],
+    samples: (s) => {
+      const id = pick(s.executions, "execution").id;
+      return ["retry", "release", "cancel"].map((action) => ({ path: `/executions/${id}/${action}`, body: {} }));
+    },
+  },
+
+  // ---------- manual trades (routes-trading.ts) ----------
+  "POST /trade/quote": {
+    declared: "QuoteView",
+    schema: QuoteView,
+    input: QuoteRequest,
+    samples: (s) => [
+      {
+        path: "/trade/quote",
+        body: { walletId: keyWallet(s).id, assetIn: NATIVE, assetOut: ethToken(s).address, amountIn: "10000000000000000", slippageBps: 100 },
+      },
+    ],
+  },
+  "POST /trade/execute": {
+    declared: "Execution",
+    schema: Execution,
+    input: ManualTrade,
+    samples: (s) => [
+      {
+        path: "/trade/execute",
+        body: { walletId: keyWallet(s).id, assetIn: NATIVE, assetOut: ethToken(s).address, amountIn: "10000000000000000", slippageBps: 100, confirm: true },
+      },
+    ],
+  },
+
+  // ---------- analytics, events, API keys (routes-strategies.ts, routes-admin.ts) ----------
+  "GET /analytics": {
+    declared: "Analytics",
+    schema: Analytics,
+    samples: () => [{ path: "/analytics" }, { path: "/analytics?range=7d&includePaper=false" }, { path: "/analytics?range=all" }],
+  },
+  "GET /events": { declared: "z.array(EventEntry)", schema: z.array(EventEntry), samples: () => [{ path: "/events" }, { path: "/events?level=warn&limit=5" }] },
+  "GET /api-keys": { declared: "z.array(ApiKey)", schema: z.array(ApiKey), samples: () => [{ path: "/api-keys" }] },
+  "POST /api-keys": {
+    declared: "ApiKeyCreated",
+    schema: ApiKeyCreated,
+    input: ApiKeyCreate,
+    samples: () => [{ path: "/api-keys", body: { name: "Agent", scope: "read" } }],
+  },
+  "DELETE /api-keys/:id": {
+    declared: "Ok",
+    schema: Ok,
+    samples: async (_s, call) => {
+      const keys = await call("GET", "/api-keys");
+      return [{ path: `/api-keys/${pick(keys.body as ApiKeyRow[], "API key").id}` }];
+    },
+  },
+
+  // ---------- address book and Telegram (routes-book.ts, routes-integrations.ts) ----------
+  "GET /address-book": { declared: "z.array(AddressBookEntry)", schema: z.array(AddressBookEntry), samples: () => [{ path: "/address-book" }] },
+  "POST /address-book": {
+    declared: "AddressBookEntry",
+    schema: AddressBookEntry,
+    input: AddressBookCreate,
+    samples: () => [{ path: "/address-book", body: { chain: "ethereum", address: EVM_ADDRESS, label: "Friend", password: PASSWORD } }],
+  },
+  "DELETE /address-book/:id": {
+    declared: "z.object({ ok: z.literal(true) })",
+    schema: Ok,
+    samples: async (_s, call) => {
+      const created = await call("POST", "/address-book", { chain: "ethereum", address: EVM_ADDRESS, label: "Unused", password: PASSWORD });
+      expectOk(created.status);
+      return [{ path: `/address-book/${(created.body as AddressBookEntry).id}` }];
+    },
+  },
+  "GET /integrations/telegram": { declared: "TelegramStatus", schema: TelegramStatus, samples: () => [{ path: "/integrations/telegram" }] },
+  "PUT /integrations/telegram": {
+    declared: "TelegramSetupResult",
+    schema: TelegramSetupResult,
+    input: TelegramSetup,
+    samples: () => [
+      {
+        path: "/integrations/telegram",
+        body: { botToken: `123456789:${"A".repeat(35)}`, ownerUsername: "@satoshi_owner", notifications: { deposits: false } },
+      },
+    ],
+  },
+  "POST /integrations/telegram/rebind": {
+    declared: "TelegramSetupResult",
+    schema: TelegramSetupResult,
+    samples: () => [{ path: "/integrations/telegram/rebind", body: {} }],
+  },
+  "PATCH /integrations/telegram": {
+    declared: "TelegramStatus",
+    schema: TelegramStatus,
+    input: TelegramPatch,
+    samples: () => [{ path: "/integrations/telegram", body: { ownerUsername: "new_owner", notifications: { lowGas: false } } }],
+  },
+  "DELETE /integrations/telegram": { declared: "TelegramStatus", schema: TelegramStatus, samples: () => [{ path: "/integrations/telegram" }] },
+  "POST /integrations/telegram/test": { declared: "Ok", schema: Ok, samples: () => [{ path: "/integrations/telegram/test", body: {} }] },
+};
+
+type ApiKeyRow = z.infer<typeof ApiKey>;
+
+function expectOk(status: number) {
+  if (status !== 200) throw new Error(`Preparing the request failed with HTTP ${status}`);
+}
