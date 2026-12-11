@@ -632,6 +632,21 @@ export class Store {
         .all(...statuses, Date.now(), limit) as Row[]
     ).map(executionRow);
   }
+  /**
+   * The wallet's buys that may still spend `asset` (planned, being prepared, or with a transaction in flight), `exceptId` left out:
+   * what a router's allowance has to keep covering for them (Executor.allowanceTarget).
+   */
+  openBuysFrom(walletId: string, asset: string, exceptId: string): ExecutionRow[] {
+    return (
+      this.db
+        .prepare(
+          `SELECT * FROM executions WHERE wallet_id = ? AND lower(asset_in) = lower(?) AND id != ?
+             AND kind IN ('auto_buy', 'manual_buy', 'gas_topup') AND status IN ('pending', 'quoted', 'simulated', 'signed', 'submitted')
+           ORDER BY created_at`,
+        )
+        .all(walletId, asset, exceptId) as Row[]
+    ).map(executionRow);
+  }
   executionsByStatus(statuses: ExecutionStatus[]): ExecutionRow[] {
     return (
       this.db.prepare(`SELECT * FROM executions WHERE status IN (${statuses.map(() => "?").join(",")}) ORDER BY created_at`).all(...statuses) as Row[]

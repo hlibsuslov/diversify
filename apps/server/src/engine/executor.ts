@@ -7,6 +7,7 @@ import {
   type DeliveryMode,
   type FeeLevel,
   type PreparedTx,
+  type SwapBuildOptions,
   type SwapQuote,
   type VaultSupport,
 } from "../chains/types.ts";
@@ -342,7 +343,8 @@ export class Executor {
     const isTopUp = e.kind === "gas_topup";
 
     let amountIn = BigInt(e.amountIn);
-    if (realFunds) amountIn = await this.clampToBalance(e, wallet, driver, amountIn);
+    let balanceIn: bigint | null = null;
+    if (realFunds) ({ amount: amountIn, balance: balanceIn } = await this.clampToBalance(e, wallet, driver, amountIn));
 
     const usdIn = await this.prices.valueUsd(e.chain, e.assetIn, amountIn).catch(() => null);
     // The rent of a recipient's account this buy already opened (a preparation that landed before it was quoted again) is money
@@ -439,6 +441,9 @@ export class Executor {
     let delivery: DeliveryMode = choice.mode;
     if (delivery === "direct") this.assertRecipientAllowed(e, strategy);
     let txs: PreparedTx[] = [];
+    const build: SwapBuildOptions = { feeLevel };
+    // A vault approves inside its own swap; a custodial wallet's approval is shared by its buys of the token (allowanceTarget).
+    if (balanceIn !== null && !vault && e.assetIn !== NATIVE) build.allowance = this.allowanceTarget(e, amountIn, balanceIn);
     if (realFunds) {
       if (vault) txs = await vault.support.buildSwap(quote, wallet.address, vault.operator);
       else if (delivery === "direct") {
@@ -446,7 +451,7 @@ export class Executor {
           const route = await buildDirectRoute(driver, quote, {
             wallet: wallet.address,
             recipient: e.toAddress!,
-            fee: { feeLevel },
+            fee: build,
             pinned: dex !== "auto",
             quoteRequest: { assetIn: e.assetIn, assetOut, amountIn, slippageBps, wallet: wallet.address },
             // A tokenized stock keeps its premium and market-hours checks on the first quote only: no second route for it.
@@ -468,11 +473,11 @@ export class Executor {
         } catch (err) {
           if (!(err instanceof DirectUnsupportedError)) throw err;
           delivery = this.directFallback(e, strategy, choice.policy, err.reason);
-          txs = await driver.buildSwap(quote, wallet.address, wallet.address, { feeLevel });
+          txs = await driver.buildSwap(quote, wallet.address, wallet.address, build);
           // The fallback adds a transfer the direct route would not have had: the strategy's fee limit covers the whole operation.
           if (checkFees) await guardFees({ transfers: 1 });
         }
-      } else txs = await driver.buildSwap(quote, wallet.address, wallet.address, { feeLevel });
+      } else txs = await driver.buildSwap(quote, wallet.address, wallet.address, build);
     }
     this.assertRecipients(e, wallet, txs, delivery);
     // Preparation steps (a token account opened for the recipient) are part of the operation too. Their rent is a deposit that stays on
@@ -503,6 +508,24 @@ export class Executor {
         delivery,
       },
     };
+  }
+
+  /**
+   * What the router's allowance must cover before this buy may use it without approving: its own amount and that of every other
+   * open buy of the wallet from the same token, at most what the wallet holds. An allowance belongs to the wallet and the router,
+   * not to one buy, so an approval of the buy's own amount alone could be spent by another buy before its swap lands (and the
+   * swap would revert, its approval paid for nothing). Approving the total once also spares the other buys their approvals.
+   * A leg waiting for the US session and money that only exists in a test are left out: they approve for themselves if they run.
+   */
+  private allowanceTarget(e: ExecutionRow, amountIn: bigint, balance: bigint): bigint {
+    const now = Date.now();
+    let total = amountIn;
+    for (const o of this.store.openBuysFrom(e.walletId, e.assetIn, e.id)) {
+      if ((o.notBefore !== null && Date.parse(o.notBefore) > now) || this.simulatedFunds(o)) continue;
+      total += BigInt(o.amountIn);
+    }
+    if (total <= balance) return total;
+    return balance > amountIn ? balance : amountIn;
   }
 
   /**
@@ -681,8 +704,8 @@ export class Executor {
     return { txs, patch: { amountIn: amount.toString(), usdValue: usd, route: `→ ${e.toAddress}` } };
   }
 
-  /** Never spend the gas reserve; never spend more than the wallet holds. */
-  private async clampToBalance(e: ExecutionRow, wallet: WalletRow, driver: ChainDriver, amount: bigint): Promise<bigint> {
+  /** Never spend the gas reserve; never spend more than the wallet holds. Also returns the balance of the input asset. */
+  private async clampToBalance(e: ExecutionRow, wallet: WalletRow, driver: ChainDriver, amount: bigint): Promise<{ amount: bigint; balance: bigint }> {
     const reserve = BigInt(this.store.getSettings().gasReserve[e.chain] ?? CHAINS[e.chain].defaultGasReserve);
     const vault = this.vaultContext(wallet, driver);
     if (vault) {
@@ -691,13 +714,13 @@ export class Executor {
       if (opNative < reserve / 4n) throw new SkipError(`Operator ${vault.operator} needs ${CHAINS[e.chain].nativeSymbol} for network fees`);
       const balance = await driver.getBalance(wallet.address, e.assetIn);
       if (balance <= 0n) throw new SkipError("Vault balance is zero");
-      return amount > balance ? balance : amount;
+      return { amount: amount > balance ? balance : amount, balance };
     }
     const native = await driver.getBalance(wallet.address, NATIVE);
     if (e.assetIn === NATIVE) {
       const available = native - reserve;
       if (available <= 0n) throw new SkipError(`Balance is within the gas reserve (${CHAINS[e.chain].nativeSymbol})`);
-      return amount > available ? available : amount;
+      return { amount: amount > available ? available : amount, balance: native };
     }
     if (native < reserve / 4n) {
       const reason = `Not enough ${CHAINS[e.chain].nativeSymbol} for network fees`;
@@ -707,7 +730,7 @@ export class Executor {
     }
     const balance = await driver.getBalance(wallet.address, e.assetIn);
     if (balance <= 0n) throw new SkipError("Token balance is zero");
-    return amount > balance ? balance : amount;
+    return { amount: amount > balance ? balance : amount, balance };
   }
 
   // ------------------------------------------------------------------ paper mode

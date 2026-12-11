@@ -55,7 +55,7 @@ export interface ChainDriver {
    * (unsupported router form, fee-on-transfer output under V3, Token-2022 extension, native SOL…) throws
    * DirectUnsupportedError; the engine then follows the owner's fallback policy. Never silently builds to `wallet`.
    */
-  buildSwap(quote: SwapQuote, wallet: string, recipient: string, opts?: FeeOptions): Promise<PreparedTx[]>;
+  buildSwap(quote: SwapQuote, wallet: string, recipient: string, opts?: SwapBuildOptions): Promise<PreparedTx[]>;
   buildTransfer(wallet: string, asset: string, to: string, amount: bigint): Promise<PreparedTx[]>;
 
   /** Dry run against current chain state (eth_call/estimateGas, simulateTransaction). */
@@ -107,6 +107,17 @@ export interface FeeOptions {
    * expired must reuse its nonce, so at most one of the two can ever be mined. Other drivers ignore it.
    */
   nonce?: number;
+}
+
+export interface SwapBuildOptions extends FeeOptions {
+  /**
+   * EVM, token input: the allowance the router must hold for this swap to go ahead without an approval, in the input
+   * token's base units: this swap plus every other open buy of the wallet from the same token, which may still spend the
+   * same allowance (allowances belong to the wallet and router, not to one buy). Below it, the swap is preceded by an
+   * approval of exactly this amount (after a reset to 0 when the allowance isn't 0), never an unlimited one. Default and
+   * minimum: the swap's own amount. Other drivers ignore it.
+   */
+  allowance?: bigint;
 }
 
 /**

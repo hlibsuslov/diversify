@@ -62,6 +62,11 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 - EVM: when a node refuses to take a transaction, the trade's error now says what the node said and the nonce, for
   example `Sending the transaction with nonce 5 failed: nonce too low: next nonce 6, tx nonce 5`. It said only
   `Missing or invalid parameters`, which is viem's name for every JSON-RPC `-32000` answer. Part of #26.
+- EVM: an approval now covers every buy of the wallet from that token that is still to run (never more than the wallet
+  holds, never unlimited), and a buy uses an allowance only when it covers them all. Each buy approved its own amount, so
+  a later buy could spend an earlier one's allowance before that one's swap landed: the earlier swap then reverted and
+  still paid its fee, or paid for a second approval. A batch from one token now usually pays one approval per router
+  instead of one per leg. Part of #26.
 
 ## [0.3.0-rc.2] - 2026-12-11
 

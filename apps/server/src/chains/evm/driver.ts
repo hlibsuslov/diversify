@@ -25,6 +25,7 @@ import type {
   SecretKey,
   SignedTx,
   SimulationResult,
+  SwapBuildOptions,
   SwapQuote,
   SwapQuoteRequest,
   TokenMeta,
@@ -72,6 +73,9 @@ const ALREADY_KNOWN = /already known|known transaction|already imported|already 
 const TRANSFER_TOPIC = toEventSelector(transferEvent);
 const WITHDRAWAL_TOPIC = toEventSelector(withdrawalEvent);
 const NONCE_TOO_LOW = /nonce too low|nonce is too low|nonce has already been used/;
+
+/** Approvals are bounded by what the engine asks for; anything near 2^256 - 1 would be the "unlimited" approval this driver never makes. */
+const MAX_APPROVAL = 2n ** 255n;
 
 function nonceOf(raw: string): number | undefined {
   try {
@@ -365,7 +369,7 @@ export class EvmDriver implements ChainDriver {
     }
   }
 
-  async buildSwap(quote: SwapQuote, wallet: string, recipient: string): Promise<PreparedTx[]> {
+  async buildSwap(quote: SwapQuote, wallet: string, recipient: string, opts?: SwapBuildOptions): Promise<PreparedTx[]> {
     const { dex, payload } = checkedQuote(this.cfg, this.meta.name, quote);
     const nativeIn = quote.assetIn === NATIVE;
 
@@ -384,16 +388,21 @@ export class EvmDriver implements ChainDriver {
 
     if (!nativeIn) {
       const token = toAddress(quote.assetIn);
+      // The allowance is the wallet's for this router, shared by every buy of the wallet from this token. A swap may use it only
+      // when it also covers the other open buys (opts.allowance), so it never spends an amount approved for one of them; otherwise
+      // it approves that total itself. Never less than this swap needs, never unlimited.
+      const need = opts?.allowance !== undefined && opts.allowance > quote.amountIn ? opts.allowance : quote.amountIn;
+      if (need >= MAX_APPROVAL) throw new Error("Refusing an unlimited approval");
       const allowance = await this.client.readContract({
         address: token,
         abi: erc20Abi,
         functionName: "allowance",
         args: [owner, dex.router],
       });
-      if (allowance < quote.amountIn) {
+      if (allowance < need) {
         // USDT-style tokens refuse approve(non-zero -> non-zero), so clear a stale allowance first.
         if (allowance > 0n) txs.push(approveTx("approve-reset", token, dex.router, 0n, false));
-        txs.push(approveTx("approve", token, dex.router, quote.amountIn, txs.length > 0));
+        txs.push(approveTx("approve", token, dex.router, need, txs.length > 0));
       }
     }
     const deadline = BigInt(Math.floor(Date.now() / 1000) + SWAP_DEADLINE_SECONDS);

@@ -1,4 +1,4 @@
-import { DirectUnsupportedError, type ChainDriver, type FeeOptions, type PreparedTx, type SwapQuote, type SwapQuoteRequest } from "../chains/types.ts";
+import { DirectUnsupportedError, type ChainDriver, type PreparedTx, type SwapBuildOptions, type SwapQuote, type SwapQuoteRequest } from "../chains/types.ts";
 
 /** Uniswap-style V3 routers check what the pool paid out; vaults accept only these (every hop is checked against its pool's TWAP). */
 export const V3_DEXES: SwapQuote["dex"][] = ["uniswap-v3", "pancake-v3"];
@@ -12,7 +12,7 @@ export interface DirectRouteRequest {
   quoteRequest: Omit<SwapQuoteRequest, "dexes">;
   /** The owner pinned a DEX: that one or none. */
   pinned: boolean;
-  fee?: FeeOptions;
+  fee?: SwapBuildOptions;
   /** Whether a V2 quote passes the same guards as the first one (price impact, liquidity). Nothing is signed or recorded by asking. */
   accept: (alternative: SwapQuote) => boolean;
 }
