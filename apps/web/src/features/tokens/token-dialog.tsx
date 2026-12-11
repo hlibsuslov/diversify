@@ -111,14 +111,20 @@ function StockSection({ token }: { token: Token }) {
         </Alert>
       )}
       <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-lg border bg-border">
-        <Metric label={t("tokens.dialog.sharePrice")} value={formatPriceUsd(s.referencePriceUsd)} hint={s.referenceAt ? t("tokens.dialog.providerQuote", { when: timeAgo(s.referenceAt) }) : t("tokens.dialog.noQuote")} />
+        <Metric
+          label={t("tokens.dialog.sharePrice")}
+          value={formatPriceUsd(s.referencePriceUsd)}
+          hint={s.referenceAt ? t("tokens.dialog.providerQuote", { when: timeAgo(s.referenceAt) }) : t("tokens.dialog.noQuote")}
+        />
         <Metric label={t("tokens.dialog.tokenPrice")} value={formatPriceUsd(dex)} hint={t("tokens.dialog.tokenPriceHint")} />
-        <Metric label={t("tokens.dialog.premium")} value={<span className={tone}>{premium === null ? "—" : formatPct(premium, { sign: true })}</span>} hint={premium === null ? t("tokens.dialog.needsBoth") : premium >= 0 ? t("tokens.dialog.above") : t("tokens.dialog.below")} />
+        <Metric
+          label={t("tokens.dialog.premium")}
+          value={<span className={tone}>{premium === null ? "—" : formatPct(premium, { sign: true })}</span>}
+          hint={premium === null ? t("tokens.dialog.needsBoth") : premium >= 0 ? t("tokens.dialog.above") : t("tokens.dialog.below")}
+        />
         <Metric label={t("tokens.dialog.provider")} value={PROVIDER_NAME[s.provider]} hint={s.isin ? t("tokens.dialog.isin", { isin: s.isin }) : s.ticker} />
       </dl>
-      {s.multiplier !== null && s.multiplier !== 1 && (
-        <p className="text-xs text-muted-foreground">{t("tokens.dialog.multiplier", { value: s.multiplier })}</p>
-      )}
+      {s.multiplier !== null && s.multiplier !== 1 && <p className="text-xs text-muted-foreground">{t("tokens.dialog.multiplier", { value: s.multiplier })}</p>}
       <p className="text-xs text-muted-foreground">{t("tokens.dialog.premiumNote")}</p>
     </section>
   );
@@ -152,12 +158,24 @@ function Body({ token }: { token: Token }) {
           <Metric
             label={t("tokens.table.price")}
             value={formatPriceUsd(m?.priceUsd)}
-            hint={change !== null && change !== undefined ? <span className={cn("font-medium", toneOf(change))}>{t("tokens.dialog.change24h", { pct: formatPct(change, { sign: true }) })}</span> : undefined}
+            hint={
+              change !== null && change !== undefined ? (
+                <span className={cn("font-medium", toneOf(change))}>{t("tokens.dialog.change24h", { pct: formatPct(change, { sign: true }) })}</span>
+              ) : undefined
+            }
           />
           <Metric label={t("tokens.dialog.liquidity")} value={formatCompactUsd(m?.liquidityUsd)} />
           <Metric label={t("tokens.dialog.volume")} value={formatCompactUsd(m?.volume24hUsd)} />
-          <Metric label={t("tokens.dialog.marketCap")} value={formatCompactUsd(m?.marketCapUsd)} hint={m?.fdvUsd != null ? t("tokens.dialog.fdvHint", { value: formatCompactUsd(m.fdvUsd) }) : undefined} />
-          <Metric label={t("tokens.dialog.pairAge")} value={formatAge(m?.pairCreatedAt)} hint={m?.pairCreatedAt ? t("tokens.dialog.since", { date: formatDate(m.pairCreatedAt) }) : undefined} />
+          <Metric
+            label={t("tokens.dialog.marketCap")}
+            value={formatCompactUsd(m?.marketCapUsd)}
+            hint={m?.fdvUsd != null ? t("tokens.dialog.fdvHint", { value: formatCompactUsd(m.fdvUsd) }) : undefined}
+          />
+          <Metric
+            label={t("tokens.dialog.pairAge")}
+            value={formatAge(m?.pairCreatedAt)}
+            hint={m?.pairCreatedAt ? t("tokens.dialog.since", { date: formatDate(m.pairCreatedAt) }) : undefined}
+          />
           <Metric label={t("tokens.dialog.marketData")} value={m ? timeAgo(m.updatedAt) : "—"} hint={t("tokens.dialog.lastUpdate")} />
         </dl>
         {!m && <p className="text-sm text-muted-foreground">{t("tokens.dialog.noMarket")}</p>}
@@ -193,13 +211,29 @@ function Body({ token }: { token: Token }) {
           <div className="flex flex-col gap-1.5">
             <dt className="text-xs text-muted-foreground">{t("tokens.dialog.sources")}</dt>
             <dd className="flex flex-wrap gap-1.5">
-              {token.sources.length ? token.sources.map((s) => <Badge key={s} variant="outline">{s}</Badge>) : <span className="text-sm text-muted-foreground">{t("tokens.dialog.noneRecorded")}</span>}
+              {token.sources.length ? (
+                token.sources.map((s) => (
+                  <Badge key={s} variant="outline">
+                    {s}
+                  </Badge>
+                ))
+              ) : (
+                <span className="text-sm text-muted-foreground">{t("tokens.dialog.noneRecorded")}</span>
+              )}
             </dd>
           </div>
           <div className="flex flex-col gap-1.5">
             <dt className="text-xs text-muted-foreground">{t("tokens.dialog.tags")}</dt>
             <dd className="flex flex-wrap gap-1.5">
-              {token.tags.length ? token.tags.map((tag) => <Badge key={tag} variant="secondary">{tag}</Badge>) : <span className="text-sm text-muted-foreground">{t("tokens.dialog.noTags")}</span>}
+              {token.tags.length ? (
+                token.tags.map((tag) => (
+                  <Badge key={tag} variant="secondary">
+                    {tag}
+                  </Badge>
+                ))
+              ) : (
+                <span className="text-sm text-muted-foreground">{t("tokens.dialog.noTags")}</span>
+              )}
             </dd>
           </div>
         </dl>
@@ -273,7 +307,12 @@ export function TokenDialog({ chain, address, onClose }: { chain: ChainKey | nul
               onClick={() =>
                 refresh.mutate(
                   { chain: token.chain, address: token.address },
-                  { onSuccess: (fresh) => toast.success(t("tokens.dialog.refreshed", { symbol: fresh.symbol }), { description: fresh.risk ? t.plural("tokens.dialog.flagsFound", contractNotes(fresh.risk).length) : undefined }) },
+                  {
+                    onSuccess: (fresh) =>
+                      toast.success(t("tokens.dialog.refreshed", { symbol: fresh.symbol }), {
+                        description: fresh.risk ? t.plural("tokens.dialog.flagsFound", contractNotes(fresh.risk).length) : undefined,
+                      }),
+                  },
                 )
               }
             >

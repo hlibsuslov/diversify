@@ -53,7 +53,10 @@ export function fakeTelegram(): FakeTelegram {
   }
 
   return {
-    fetch: fetchFn, calls, updates, next,
+    fetch: fetchFn,
+    calls,
+    updates,
+    next,
     sent: () => calls.filter((c) => c.method === "sendMessage").map((c) => ({ text: String(c.params.text), params: c.params })),
     of: (method) => calls.filter((c) => c.method === method).map((c) => c.params),
   };
@@ -61,10 +64,16 @@ export function fakeTelegram(): FakeTelegram {
 
 let seq = 1;
 export function message(from: { id: number; username?: string }, text: string, chatType = "private"): TgUpdate {
-  return { update_id: seq++, message: { message_id: seq, from: { ...from, is_bot: false }, chat: { id: chatType === "private" ? from.id : -100, type: chatType }, text } };
+  return {
+    update_id: seq++,
+    message: { message_id: seq, from: { ...from, is_bot: false }, chat: { id: chatType === "private" ? from.id : -100, type: chatType }, text },
+  };
 }
 export function callback(from: { id: number; username?: string }, data: string, messageId = 55): TgUpdate {
-  return { update_id: seq++, callback_query: { id: `cb${seq}`, from: { ...from, is_bot: false }, data, message: { message_id: messageId, chat: { id: from.id, type: "private" } } } };
+  return {
+    update_id: seq++,
+    callback_query: { id: `cb${seq}`, from: { ...from, is_bot: false }, data, message: { message_id: messageId, chat: { id: from.id, type: "private" } } },
+  };
 }
 
 export interface Harness {
@@ -87,7 +96,16 @@ export async function harness(opts: { unlock?: boolean } = {}): Promise<Harness>
   const sleeps: number[] = [];
   const newBot = (extra: TelegramOptions = {}) =>
     new TelegramBot(
-      { config: app.config, store: app.store, bus: app.bus, vault: app.vault, chains: app.chains, prices: app.prices, scheduler: app.scheduler, analytics: (p) => analytics(app, "all", p) },
+      {
+        config: app.config,
+        store: app.store,
+        bus: app.bus,
+        vault: app.vault,
+        chains: app.chains,
+        prices: app.prices,
+        scheduler: app.scheduler,
+        analytics: (p) => analytics(app, "all", p),
+      },
       { fetch: tg.fetch, minIntervalMs: 0, burstMs: 60_000, sleep: async (ms) => void sleeps.push(ms), ...extra },
     );
   app.telegram = newBot();
@@ -100,7 +118,12 @@ export async function harness(opts: { unlock?: boolean } = {}): Promise<Harness>
     if (res.status !== 200) throw new Error(res.raw);
   }
   return {
-    app, server, tg, sleeps, call, newBot,
+    app,
+    server,
+    tg,
+    sleeps,
+    call,
+    newBot,
     get bot() {
       return app.telegram;
     },

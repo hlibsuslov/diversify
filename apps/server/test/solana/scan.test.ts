@@ -24,7 +24,12 @@ function fakeNode(ledger: Ledger) {
       getTokenAccountsByOwner: ([owner, filter]) => {
         const programId = (filter as { programId: string }).programId;
         const accounts = programId === TOKEN_PROGRAM ? (ledger.tokenAccounts[owner as string] ?? []) : [];
-        return rpcContext(accounts.map((pubkey) => ({ pubkey, account: { data: ["", "base64"], executable: false, lamports: 2039280, owner: programId, rentEpoch: 0, space: 165 } })));
+        return rpcContext(
+          accounts.map((pubkey) => ({
+            pubkey,
+            account: { data: ["", "base64"], executable: false, lamports: 2039280, owner: programId, rentEpoch: 0, space: 165 },
+          })),
+        );
       },
       getSignaturesForAddress: ([address, config]) => {
         const { before, until, limit } = config as { before?: string; until?: string; limit?: number };
@@ -89,9 +94,12 @@ describe("scanDeposits", () => {
     expect(result.deposits).toEqual([]);
     expect(decodeCursor(result.cursor)).toEqual({ height: 100n, sigs: { [WALLET]: sig(12), [WALLET_ATA]: sig(21) } });
     expect(net.calls("getTransaction")).toHaveLength(0);
-    expect(net.calls("getTokenAccountsByOwner").map((c) => (c.params[1] as { programId: string }).programId).sort()).toEqual(
-      [TOKEN_PROGRAM, "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb"].sort(),
-    );
+    expect(
+      net
+        .calls("getTokenAccountsByOwner")
+        .map((c) => (c.params[1] as { programId: string }).programId)
+        .sort(),
+    ).toEqual([TOKEN_PROGRAM, "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb"].sort());
   });
 
   it("finds native and token-account deposits, skips the wallet's own swap, failures and anything above toHeight", async () => {
@@ -118,11 +126,21 @@ describe("scanDeposits", () => {
       [sig(33), 2, USDC, 250n, SENDER, 115n],
     ]);
     // The tx hit by both addresses is fetched once, the failed one never, the one above toHeight not yet.
-    expect(net.calls("getTransaction").map((c) => c.params[0]).sort()).toEqual([sig(31), sig(32), sig(33)].sort());
+    expect(
+      net
+        .calls("getTransaction")
+        .map((c) => c.params[0])
+        .sort(),
+    ).toEqual([sig(31), sig(32), sig(33)].sort());
     expect(net.calls("getTransaction")[0]!.params[1]).toMatchObject({ encoding: "jsonParsed", maxSupportedTransactionVersion: 1 });
     // Listing resumed after the stored signatures.
     const listings = net.calls("getSignaturesForAddress").map((c) => [c.params[0], (c.params[1] as { until?: string }).until]);
-    expect(listings).toEqual(expect.arrayContaining([[WALLET, sig(12)], [WALLET_ATA, sig(21)]]));
+    expect(listings).toEqual(
+      expect.arrayContaining([
+        [WALLET, sig(12)],
+        [WALLET_ATA, sig(21)],
+      ]),
+    );
     // The cursor stops at the newest settled signature, so the tx at slot 140 is picked up by the next scan.
     expect(decodeCursor(result.cursor)).toEqual({ height: 130n, sigs: { [WALLET]: sig(32), [WALLET_ATA]: sig(32) } });
 

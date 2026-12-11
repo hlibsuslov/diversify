@@ -9,7 +9,10 @@ export function useBaskets() {
 
 /** Edits of the baskets a strategy buys, newest first. Lives under the strategies key, so a saved strategy or basket refreshes it. */
 export function useBasketChanges(strategyId: string) {
-  return useQuery({ queryKey: [...qk.strategies, "basket-changes", strategyId], queryFn: () => api.get<BasketChange[]>(`/strategies/${strategyId}/basket-changes`) });
+  return useQuery({
+    queryKey: [...qk.strategies, "basket-changes", strategyId],
+    queryFn: () => api.get<BasketChange[]>(`/strategies/${strategyId}/basket-changes`),
+  });
 }
 
 export function useSaveBasket() {

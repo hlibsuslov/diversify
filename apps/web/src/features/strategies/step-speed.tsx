@@ -2,7 +2,18 @@ import { CalendarClockIcon, FuelIcon, LeafIcon, PiggyBankIcon, RocketIcon, Scale
 import { useT } from "@/lib/i18n";
 import type { StrategyDraft } from "./strategy-draft";
 import {
-  detectFee, detectTiming, FEE_ORDER, feeBlurb, feeLabel, feePatch, TIMING_ORDER, timingBlurb, timingLabel, timingPatch, type FeeId, type TimingId,
+  detectFee,
+  detectTiming,
+  FEE_ORDER,
+  feeBlurb,
+  feeLabel,
+  feePatch,
+  TIMING_ORDER,
+  timingBlurb,
+  timingLabel,
+  timingPatch,
+  type FeeId,
+  type TimingId,
 } from "./speed-presets";
 import { Step } from "./step-section";
 import { ChoiceCards } from "./strategy-ui";

@@ -1,7 +1,18 @@
 import { randomUUID } from "node:crypto";
 import {
-  CHAINS, normalizeAsset, PasswordChange, PasswordConfirm, RevealedKey, SeedCreate, SeedPhrase, VaultBackup, VaultPassword, VaultRestore,
-  VaultStatus, Wallet, WalletCreate,
+  CHAINS,
+  normalizeAsset,
+  PasswordChange,
+  PasswordConfirm,
+  RevealedKey,
+  SeedCreate,
+  SeedPhrase,
+  VaultBackup,
+  VaultPassword,
+  VaultRestore,
+  VaultStatus,
+  Wallet,
+  WalletCreate,
   type ChainKey,
 } from "@diversify/shared";
 import { getBase58Decoder } from "@solana/kit";
@@ -22,7 +33,13 @@ const sensitive = { rateLimit: { max: 5, timeWindow: "1 minute" } };
 const MAX_DERIVE_SKIPS = 20;
 
 const VAULT_ERROR_STATUS: Record<VaultErrorCode, number> = {
-  wrong_password: 401, wrong_passkey: 401, not_initialized: 409, seed_exists: 409, no_seed: 409, bad_mnemonic: 400, bad_backup: 400,
+  wrong_password: 401,
+  wrong_passkey: 401,
+  not_initialized: 409,
+  seed_exists: 409,
+  no_seed: 409,
+  bad_mnemonic: 400,
+  bad_backup: 400,
 };
 
 export function vaultStatus(app: App): VaultStatus {
@@ -39,7 +56,6 @@ export function vaultStatus(app: App): VaultStatus {
 }
 
 export function registerKeyRoutes(r: ZodApi, app: App): void {
-
   const driver = (chain: WalletCreate["chain"]): ChainDriver => {
     if (!app.chains.enabled(chain)) throw new HttpError(400, "chain_disabled", `${CHAINS[chain].name} is disabled on this server (DIVERSIFY_CHAINS)`);
     return app.chains.get(chain);
@@ -145,8 +161,14 @@ export function registerKeyRoutes(r: ZodApi, app: App): void {
 
   r.post("/api/vault/password", { config: sensitive, schema: { body: PasswordChange, response: { 200: Ok } } }, async (req) => {
     requireAdmin(req);
-    const { passkeysRemoved } = await confirmed(req, "Master password change refused: wrong password", () => app.vault.changePassword(req.body.current, req.body.next));
-    audit(req, app.autoUnlocked ? "Master password changed: update the DIVERSIFY_MASTER_PASSWORD_FILE file before the next restart" : "Master password changed", { passkeysRemoved });
+    const { passkeysRemoved } = await confirmed(req, "Master password change refused: wrong password", () =>
+      app.vault.changePassword(req.body.current, req.body.next),
+    );
+    audit(
+      req,
+      app.autoUnlocked ? "Master password changed: update the DIVERSIFY_MASTER_PASSWORD_FILE file before the next restart" : "Master password changed",
+      { passkeysRemoved },
+    );
     return { ok: true as const };
   });
 
@@ -167,7 +189,12 @@ export function registerKeyRoutes(r: ZodApi, app: App): void {
   // ---------------- wallets that hold keys ----------------
 
   /** Next unused seed address for a chain; synchronous from index pick to insert, so no races. */
-  const deriveWallet = (chain: ChainKey, label: string, role: "deposit" | "vault", id: string): { address: string; secret: Uint8Array; index: number; path: string } => {
+  const deriveWallet = (
+    chain: ChainKey,
+    label: string,
+    role: "deposit" | "vault",
+    id: string,
+  ): { address: string; secret: Uint8Array; index: number; path: string } => {
     if (!app.vault.hasSeed) throw new HttpError(409, "no_seed", "Create or import a recovery phrase first");
     const d = driver(chain);
     const kind = CHAINS[chain].kind;
@@ -193,7 +220,17 @@ export function registerKeyRoutes(r: ZodApi, app: App): void {
       const id = randomUUID();
       const label = `${CHAINS[chain].name} deposits`;
       const k = deriveWallet(chain, label, "deposit", id);
-      app.store.insertWallet({ id, chain, address: k.address, label, role: "deposit", secret: k.secret, keySource: "seed", derivationPath: k.path, hdIndex: k.index });
+      app.store.insertWallet({
+        id,
+        chain,
+        address: k.address,
+        label,
+        role: "deposit",
+        secret: k.secret,
+        keySource: "seed",
+        derivationPath: k.path,
+        hdIndex: k.index,
+      });
       app.bus.log("info", "wallets", `Deposit address created for ${CHAINS[chain].name}: ${k.address}`);
     }
   };
@@ -242,26 +279,38 @@ export function registerKeyRoutes(r: ZodApi, app: App): void {
     }
     if (taken(address)) throw new HttpError(409, "duplicate", "This wallet is already added");
     const w = app.store.insertWallet({
-      id, chain: body.chain, address, label: body.label, role: body.role, secret,
+      id,
+      chain: body.chain,
+      address,
+      label: body.label,
+      role: body.role,
+      secret,
       keySource: seedSlot ? "seed" : secret ? "standalone" : "watch",
-      derivationPath: seedSlot?.path ?? null, hdIndex: seedSlot?.index ?? null,
+      derivationPath: seedSlot?.path ?? null,
+      hdIndex: seedSlot?.index ?? null,
     });
     app.bus.log("info", "wallets", `Wallet '${body.label}' added (${body.mode}) on ${CHAINS[body.chain].name}: ${address}`);
     return publicWallet(w);
   });
 
-  r.post("/api/wallets/:id/reveal", { config: sensitive, schema: { params: z.object({ id: z.string() }), body: PasswordConfirm, response: { 200: RevealedKey } } }, async (req, reply) => {
-    requireAdmin(req);
-    const w = wallet(req.params.id);
-    if (!w.secret) throw new HttpError(409, "watch_only", "This wallet has no stored key");
-    const sealed = w.secret;
-    const solana = CHAINS[w.chain].kind === "solana";
-    const privateKey = await confirmed(req, "Private key reveal refused: wrong password", () =>
-      app.vault.revealSecret(req.body.password, sealed, walletAad(w), (raw) => (solana ? getBase58Decoder().decode(raw) : `0x${Buffer.from(raw).toString("hex")}`)),
-    );
-    audit(req, "Wallet private key revealed", { walletId: w.id, chain: w.chain, address: w.address });
-    return noStore(reply, { privateKey, format: solana ? ("base58" as const) : ("hex" as const) });
-  });
+  r.post(
+    "/api/wallets/:id/reveal",
+    { config: sensitive, schema: { params: z.object({ id: z.string() }), body: PasswordConfirm, response: { 200: RevealedKey } } },
+    async (req, reply) => {
+      requireAdmin(req);
+      const w = wallet(req.params.id);
+      if (!w.secret) throw new HttpError(409, "watch_only", "This wallet has no stored key");
+      const sealed = w.secret;
+      const solana = CHAINS[w.chain].kind === "solana";
+      const privateKey = await confirmed(req, "Private key reveal refused: wrong password", () =>
+        app.vault.revealSecret(req.body.password, sealed, walletAad(w), (raw) =>
+          solana ? getBase58Decoder().decode(raw) : `0x${Buffer.from(raw).toString("hex")}`,
+        ),
+      );
+      audit(req, "Wallet private key revealed", { walletId: w.id, chain: w.chain, address: w.address });
+      return noStore(reply, { privateKey, format: solana ? ("base58" as const) : ("hex" as const) });
+    },
+  );
 }
 
 /** One past the highest derived index on this chain, so an address that was ever handed out is not reused. */

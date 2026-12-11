@@ -1,4 +1,11 @@
-import { decompileTransactionMessage, getBase64Encoder, getCompiledTransactionMessageDecoder, getTransactionDecoder, getTransactionMessageComputeUnitLimit, getTransactionMessageComputeUnitPrice } from "@solana/kit";
+import {
+  decompileTransactionMessage,
+  getBase64Encoder,
+  getCompiledTransactionMessageDecoder,
+  getTransactionDecoder,
+  getTransactionMessageComputeUnitLimit,
+  getTransactionMessageComputeUnitPrice,
+} from "@solana/kit";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { FeeLevel, PreparedTx, SwapQuote } from "../../src/chains/types.ts";
 import { receivedAmount, WSOL_MINT } from "../../src/chains/solana/balances.ts";
@@ -131,12 +138,14 @@ describe("native output (gas top-up)", () => {
 });
 
 describe("estimateSwapFee", () => {
-  const jupiter = (priceMicroLamports: number | null, log: { url: string; init: RequestInit }[] = []) => (url: string, init: RequestInit) => {
-    log.push({ url, init });
-    if (url.includes("/quote")) return json(quoteResponse(WSOL, USDC, "100000000"));
-    const computeBudget = priceMicroLamports === null ? undefined : { microLamports: priceMicroLamports, estimatedMicroLamports: priceMicroLamports };
-    return json({ swapTransaction: "AAAA", lastValidBlockHeight: 1, prioritizationFeeLamports: 1, prioritizationType: computeBudget && { computeBudget } });
-  };
+  const jupiter =
+    (priceMicroLamports: number | null, log: { url: string; init: RequestInit }[] = []) =>
+    (url: string, init: RequestInit) => {
+      log.push({ url, init });
+      if (url.includes("/quote")) return json(quoteResponse(WSOL, USDC, "100000000"));
+      const computeBudget = priceMicroLamports === null ? undefined : { microLamports: priceMicroLamports, estimatedMicroLamports: priceMicroLamports };
+      return json({ swapTransaction: "AAAA", lastValidBlockHeight: 1, prioritizationFeeLamports: 1, prioritizationType: computeBudget && { computeBudget } });
+    };
 
   it("is the 5000-lamport signature fee plus the priority fee of a 100k-CU swap at Jupiter's price", async () => {
     const log: { url: string; init: RequestInit }[] = [];
@@ -185,7 +194,11 @@ describe("estimateSwapFee", () => {
         if (!url.endsWith("/swap")) return json(quoteResponse(WSOL, USDC, "100000000"));
         const level = JSON.parse(String(init.body)).prioritizationFeeLamports.priorityLevelWithMaxLamports.priorityLevel as string;
         const estimatedMicroLamports = price[level]!;
-        return json({ swapTransaction: "AAAA", lastValidBlockHeight: 1, prioritizationType: { computeBudget: { microLamports: estimatedMicroLamports, estimatedMicroLamports } } });
+        return json({
+          swapTransaction: "AAAA",
+          lastValidBlockHeight: 1,
+          prioritizationType: { computeBudget: { microLamports: estimatedMicroLamports, estimatedMicroLamports } },
+        });
       },
     });
     const d = driver();
@@ -244,7 +257,11 @@ describe("transfer fee levels", () => {
         getLatestBlockhash: () => rpcContext({ blockhash: addr(77), lastValidBlockHeight: 4242 }),
         getAccountInfo: () =>
           rpcContext({
-            data: { parsed: { type: "mint", info: { decimals: 6, supply: "1", isInitialized: true, mintAuthority: null, freezeAuthority: null } }, program: "spl-token", space: 82 },
+            data: {
+              parsed: { type: "mint", info: { decimals: 6, supply: "1", isInitialized: true, mintAuthority: null, freezeAuthority: null } },
+              program: "spl-token",
+              space: 82,
+            },
             executable: false,
             lamports: 1,
             owner: TOKEN_PROGRAM,
@@ -312,7 +329,10 @@ describe("Jupiter request spacing", () => {
   });
 
   it("defaults to 2.1 s without an API key and 1.1 s with one", async () => {
-    for (const [options, gap] of [[{}, 2_100], [{ jupiterApiKey: "k" }, 1_100]] as const) {
+    for (const [options, gap] of [
+      [{}, 2_100],
+      [{ jupiterApiKey: "k" }, 1_100],
+    ] as const) {
       vi.useFakeTimers();
       const net = mockNetwork({ http: reply });
       const d = driver({ jupiterMinIntervalMs: undefined, ...options });

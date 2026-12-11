@@ -45,9 +45,7 @@ export function tokenBalanceDeltas(meta: BalanceMeta, owner: string): TokenDelta
     const accountIndex = Number(b.accountIndex);
     rows.set(accountIndex, { mint: b.mint, pre: rows.get(accountIndex)?.pre ?? 0n, post: BigInt(b.uiTokenAmount.amount) });
   }
-  return [...rows]
-    .sort(([a], [b]) => a - b)
-    .map(([accountIndex, row]) => ({ accountIndex, mint: row.mint, delta: row.post - row.pre }));
+  return [...rows].sort(([a], [b]) => a - b).map(([accountIndex, row]) => ({ accountIndex, mint: row.mint, delta: row.post - row.pre }));
 }
 
 export function lamportDelta(meta: BalanceMeta, index: number): bigint | null {

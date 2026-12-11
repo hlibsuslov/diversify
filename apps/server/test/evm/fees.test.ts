@@ -151,8 +151,6 @@ describe("loadFeeSnapshot", () => {
   });
 
   it("refuses to price from an empty fee history", async () => {
-    await expect(loadFeeSnapshot(fake({ history: { baseFeePerGas: [], reward: undefined } }), { type: "eip1559" })).rejects.toThrow(
-      /eth_feeHistory/,
-    );
+    await expect(loadFeeSnapshot(fake({ history: { baseFeePerGas: [], reward: undefined } }), { type: "eip1559" })).rejects.toThrow(/eth_feeHistory/);
   });
 });

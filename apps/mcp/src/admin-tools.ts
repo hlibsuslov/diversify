@@ -98,7 +98,8 @@ const BASKET_DOCS = {
   chain: "Chain the basket buys on. Every token must be on this chain.",
   description: "Short description (up to 300 characters).",
   sector: 'Sector or theme label for grouping, e.g. "AI", "Blue chips", "US tech stocks".',
-  items: "1-20 tokens: [{token: address, weightBps}]. Weights are basis points and must add up to exactly 10000 (100%); each token once. Tokens are added to the catalog and risk-checked when the basket is saved.",
+  items:
+    "1-20 tokens: [{token: address, weightBps}]. Weights are basis points and must add up to exactly 10000 (100%); each token once. Tokens are added to the catalog and risk-checked when the basket is saved.",
 };
 
 function definedOnly(values: Record<string, unknown>): Record<string, unknown> {
@@ -199,7 +200,8 @@ export function adminTools(): Tool[] {
         const input = StrategyInput.safeParse({ ...args, triggerAssets: args.triggerAssets ?? ["*"], enabled: false });
         if (!input.success) throw new ToolError(`Invalid strategy: ${issuesText(input.error)}`);
         // Left out, the payment assets are the wallet chain's stablecoins.
-        const triggerAssets = args.triggerAssets === undefined ? defaultTriggerAssets((await findWallet(api, input.data.walletId)).chain) : input.data.triggerAssets;
+        const triggerAssets =
+          args.triggerAssets === undefined ? defaultTriggerAssets((await findWallet(api, input.data.walletId)).chain) : input.data.triggerAssets;
         const result = await api.post("/api/strategies", { ...input.data, triggerAssets }, z.unknown());
         const strategy = Strategy.safeParse(result);
         return {
@@ -226,7 +228,9 @@ export function adminTools(): Tool[] {
         const result = await api.put(`/api/strategies/${encodeURIComponent(strategyId)}`, merged.data, z.unknown());
         const strategy = Strategy.safeParse(result);
         return {
-          text: strategy.success ? `Strategy updated (${strategy.data.enabled ? "ENABLED" : "disabled"}).\n${strategyLine(strategy.data, [])}` : "Strategy updated.",
+          text: strategy.success
+            ? `Strategy updated (${strategy.data.enabled ? "ENABLED" : "disabled"}).\n${strategyLine(strategy.data, [])}`
+            : "Strategy updated.",
           data: { strategy: strategy.success ? strategy.data : result },
         };
       },
@@ -235,7 +239,8 @@ export function adminTools(): Tool[] {
     defineTool({
       name: "delete_strategy",
       title: "Delete a strategy",
-      description: "Delete a strategy. Refused here while it is enabled: disable it first (set_strategy_enabled) and check its pot with get_strategy. Needs the admin scope.",
+      description:
+        "Delete a strategy. Refused here while it is enabled: disable it first (set_strategy_enabled) and check its pot with get_strategy. Needs the admin scope.",
       inputSchema: { strategyId: idField("Strategy") },
       annotations: CHANGES,
       async run({ strategyId }, { api }) {
@@ -259,7 +264,9 @@ export function adminTools(): Tool[] {
       annotations: CHANGES,
       async run({ strategyId }, { api }) {
         const strategy = await currentStrategy(api, strategyId);
-        const result = await api.post(`/api/strategies/${encodeURIComponent(strategyId)}/run-now`, {}, z.object({ executions: z.number() }), { timeoutMs: 90_000 });
+        const result = await api.post(`/api/strategies/${encodeURIComponent(strategyId)}/run-now`, {}, z.object({ executions: z.number() }), {
+          timeoutMs: 90_000,
+        });
         let mode = "";
         try {
           mode = ` Engine mode: ${(await api.get("/api/overview", Overview)).tradingMode.toUpperCase()}.`;
@@ -295,7 +302,11 @@ export function adminTools(): Tool[] {
       name: "set_token_favorite",
       title: "Mark a token as favorite",
       description: "Set or clear the favorite flag of a catalog token (a bookmark in the admin panel; it has no trading effect). Needs the admin scope.",
-      inputSchema: { chain: ChainKey.describe("Chain key, e.g. ethereum, bsc, solana."), address: addressField, favorite: z.boolean().describe("true to mark, false to clear.") },
+      inputSchema: {
+        chain: ChainKey.describe("Chain key, e.g. ethereum, bsc, solana."),
+        address: addressField,
+        favorite: z.boolean().describe("true to mark, false to clear."),
+      },
       annotations: SAFE_WRITE,
       async run({ chain, address, favorite }, { api }) {
         const result = await api.patch(tokenPath(chain, address), { favorite }, z.unknown());
@@ -312,11 +323,24 @@ export function adminTools(): Tool[] {
       description:
         "Change global limits and engine options: global per-trade and daily USD caps, gas reserve per chain, gas top-up, confirmations, deposit age guard and market-data sources. Pass only what changes; nested objects are merged with the current values. Cannot change trading mode or the kill switch. Needs the admin scope.",
       inputSchema: {
-        globalMaxTradeUsd: z.number().nonnegative().nullable().optional().describe("Cap for any single trade in USD across all strategies; null removes the cap."),
+        globalMaxTradeUsd: z
+          .number()
+          .nonnegative()
+          .nullable()
+          .optional()
+          .describe("Cap for any single trade in USD across all strategies; null removes the cap."),
         globalDailyCapUsd: z.number().nonnegative().nullable().optional().describe("Cap for all trades per UTC day in USD; null removes the cap."),
-        gasReserve: z.record(z.string(), BaseUnits).optional().describe('Native coin kept untouched for fees, per chain, in base units, e.g. {"ethereum":"5000000000000000"}. Merged with the current map.'),
-        confirmations: z.record(z.string(), z.number().int().min(0).max(200)).optional().describe("Confirmations to wait per chain. Merged with the current map."),
-        maxDepositAgeSec: SettingsPatch.shape.maxDepositAgeSec.describe("Deposits older than this many seconds when first seen are recorded but not traded (min 60)."),
+        gasReserve: z
+          .record(z.string(), BaseUnits)
+          .optional()
+          .describe('Native coin kept untouched for fees, per chain, in base units, e.g. {"ethereum":"5000000000000000"}. Merged with the current map.'),
+        confirmations: z
+          .record(z.string(), z.number().int().min(0).max(200))
+          .optional()
+          .describe("Confirmations to wait per chain. Merged with the current map."),
+        maxDepositAgeSec: SettingsPatch.shape.maxDepositAgeSec.describe(
+          "Deposits older than this many seconds when first seen are recorded but not traded (min 60).",
+        ),
         marketData: z
           .object({ dexscreener: z.boolean().optional(), tokenLists: z.boolean().optional(), jupiterTokens: z.boolean().optional() })
           .optional()
@@ -390,4 +414,3 @@ export function adminTools(): Tool[] {
     }),
   ];
 }
-

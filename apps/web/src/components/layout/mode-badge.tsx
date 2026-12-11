@@ -17,7 +17,9 @@ export function ModeBadge() {
       aria-label={live ? t("mode.liveLabel") : t("mode.paperLabel")}
       className={cn(
         "inline-flex h-9 items-center gap-1.5 rounded-lg border px-3 text-xs font-semibold tracking-wider outline-none",
-        live ? "border-destructive bg-destructive text-destructive-foreground focus-visible:bg-destructive/85" : "border-border bg-muted text-foreground focus-visible:bg-accent",
+        live
+          ? "border-destructive bg-destructive text-destructive-foreground focus-visible:bg-destructive/85"
+          : "border-border bg-muted text-foreground focus-visible:bg-accent",
       )}
     >
       {live ? <ZapIcon className="size-3.5" aria-hidden="true" /> : <FlaskConicalIcon className="size-3.5" aria-hidden="true" />}

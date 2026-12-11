@@ -134,16 +134,35 @@ function checksum(address: string): string | null {
 
 const NON_PUBLIC = new BlockList();
 for (const [net, prefix] of [
-  ["0.0.0.0", 8], ["10.0.0.0", 8], ["100.64.0.0", 10], ["127.0.0.0", 8], ["169.254.0.0", 16], ["172.16.0.0", 12],
-  ["192.0.0.0", 24], ["192.0.2.0", 24], ["192.88.99.0", 24], ["192.168.0.0", 16], ["198.18.0.0", 15],
-  ["198.51.100.0", 24], ["203.0.113.0", 24], ["224.0.0.0", 4], ["240.0.0.0", 4],
-] as const) NON_PUBLIC.addSubnet(net, prefix, "ipv4");
+  ["0.0.0.0", 8],
+  ["10.0.0.0", 8],
+  ["100.64.0.0", 10],
+  ["127.0.0.0", 8],
+  ["169.254.0.0", 16],
+  ["172.16.0.0", 12],
+  ["192.0.0.0", 24],
+  ["192.0.2.0", 24],
+  ["192.88.99.0", 24],
+  ["192.168.0.0", 16],
+  ["198.18.0.0", 15],
+  ["198.51.100.0", 24],
+  ["203.0.113.0", 24],
+  ["224.0.0.0", 4],
+  ["240.0.0.0", 4],
+] as const)
+  NON_PUBLIC.addSubnet(net, prefix, "ipv4");
 for (const [net, prefix] of [
   ["::", 96], // unspecified, loopback and the deprecated IPv4-compatible form
   ["64:ff9b:1::", 48], // local-use NAT64
-  ["100::", 64], ["2001::", 23], ["2001:db8::", 32], // discard-only, IETF protocol assignments (incl. Teredo), documentation
-  ["fc00::", 7], ["fe80::", 10], ["fec0::", 10], ["ff00::", 8], // unique-local, link-local, site-local, multicast
-] as const) NON_PUBLIC.addSubnet(net, prefix, "ipv6");
+  ["100::", 64],
+  ["2001::", 23],
+  ["2001:db8::", 32], // discard-only, IETF protocol assignments (incl. Teredo), documentation
+  ["fc00::", 7],
+  ["fe80::", 10],
+  ["fec0::", 10],
+  ["ff00::", 8], // unique-local, link-local, site-local, multicast
+] as const)
+  NON_PUBLIC.addSubnet(net, prefix, "ipv6");
 
 /** The eight 16-bit groups of an IPv6 address (a trailing dotted quad is folded in), or null when it doesn't parse. */
 function ipv6Groups(ip: string): number[] | null {
@@ -180,7 +199,10 @@ function embeddedIpv4(g: number[]): string | null {
  * just wrap an IPv4 address are judged by the IPv4 inside; anything that isn't an IP literal counts as non-public.
  */
 export function isPrivateIp(ip: string): boolean {
-  const addr = ip.replace(/^\[|\]$/g, "").split("%")[0]!.toLowerCase();
+  const addr = ip
+    .replace(/^\[|\]$/g, "")
+    .split("%")[0]!
+    .toLowerCase();
   const family = isIP(addr);
   if (family === 4) return NON_PUBLIC.check(addr, "ipv4");
   if (family !== 6) return true;
@@ -191,11 +213,16 @@ export function isPrivateIp(ip: string): boolean {
 }
 
 /** DNS lookup that refuses non-public addresses; used by the socket itself, so no TOCTOU gap. */
-function publicLookup(hostname: string, options: object, cb: (err: NodeJS.ErrnoException | null, address: string | LookupAddress[], family?: number) => void): void {
+function publicLookup(
+  hostname: string,
+  options: object,
+  cb: (err: NodeJS.ErrnoException | null, address: string | LookupAddress[], family?: number) => void,
+): void {
   dnsLookup(hostname, { ...options, all: true }, (err, addresses) => {
     if (err) return cb(err, "");
     const list = addresses as LookupAddress[];
-    if (!list.length || list.some((a) => isPrivateIp(a.address))) return cb(Object.assign(new Error(`Refusing non-public address for ${hostname}`), { code: "EBLOCKED" }), "");
+    if (!list.length || list.some((a) => isPrivateIp(a.address)))
+      return cb(Object.assign(new Error(`Refusing non-public address for ${hostname}`), { code: "EBLOCKED" }), "");
     if ((options as { all?: boolean }).all) return cb(null, list);
     cb(null, list[0]!.address, list[0]!.family);
   });
@@ -208,29 +235,33 @@ export async function safeFetchImage(url: string, redirects = 2): Promise<Icon |
   const host = u.hostname.replace(/^\[|\]$/g, "");
   if (isIP(host) !== 0 && isPrivateIp(host)) return null;
   return new Promise((resolve, reject) => {
-    const req = request(u, { method: "GET", lookup: publicLookup as never, timeout: TIMEOUT_MS, headers: { accept: "image/*", "user-agent": `diversify-icons/${pkg.version}` } }, (res) => {
-      const status = res.statusCode ?? 0;
-      if (status >= 300 && status < 400 && res.headers.location && redirects > 0) {
-        res.resume();
-        return resolve(safeFetchImage(new URL(res.headers.location, u).toString(), redirects - 1));
-      }
-      const type = (res.headers["content-type"] ?? "").split(";")[0]!.trim().toLowerCase();
-      if (status !== 200 || !TYPES.has(type)) {
-        res.resume();
-        return resolve(null);
-      }
-      const chunks: Buffer[] = [];
-      let size = 0;
-      res.on("data", (c: Buffer) => {
-        size += c.length;
-        if (size > MAX_BYTES) {
-          req.destroy();
-          resolve(null);
-        } else chunks.push(c);
-      });
-      res.on("end", () => resolve({ type, body: Buffer.concat(chunks) }));
-      res.on("error", reject);
-    });
+    const req = request(
+      u,
+      { method: "GET", lookup: publicLookup as never, timeout: TIMEOUT_MS, headers: { accept: "image/*", "user-agent": `diversify-icons/${pkg.version}` } },
+      (res) => {
+        const status = res.statusCode ?? 0;
+        if (status >= 300 && status < 400 && res.headers.location && redirects > 0) {
+          res.resume();
+          return resolve(safeFetchImage(new URL(res.headers.location, u).toString(), redirects - 1));
+        }
+        const type = (res.headers["content-type"] ?? "").split(";")[0]!.trim().toLowerCase();
+        if (status !== 200 || !TYPES.has(type)) {
+          res.resume();
+          return resolve(null);
+        }
+        const chunks: Buffer[] = [];
+        let size = 0;
+        res.on("data", (c: Buffer) => {
+          size += c.length;
+          if (size > MAX_BYTES) {
+            req.destroy();
+            resolve(null);
+          } else chunks.push(c);
+        });
+        res.on("end", () => resolve({ type, body: Buffer.concat(chunks) }));
+        res.on("error", reject);
+      },
+    );
     req.on("timeout", () => req.destroy(new Error("timeout")));
     req.on("error", reject);
     req.end();

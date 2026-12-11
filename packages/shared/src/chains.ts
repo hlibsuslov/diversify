@@ -1,27 +1,12 @@
 import { z } from "zod";
 
-export const ChainKey = z.enum([
-  "ethereum",
-  "bsc",
-  "solana",
-  "sepolia",
-  "bsc-testnet",
-  "solana-devnet",
-  "mock",
-]);
+export const ChainKey = z.enum(["ethereum", "bsc", "solana", "sepolia", "bsc-testnet", "solana-devnet", "mock"]);
 export type ChainKey = z.infer<typeof ChainKey>;
 
 export const ChainKind = z.enum(["evm", "solana", "mock"]);
 export type ChainKind = z.infer<typeof ChainKind>;
 
-export const DexId = z.enum([
-  "uniswap-v2",
-  "uniswap-v3",
-  "pancake-v2",
-  "pancake-v3",
-  "jupiter",
-  "mock",
-]);
+export const DexId = z.enum(["uniswap-v2", "uniswap-v3", "pancake-v2", "pancake-v3", "jupiter", "mock"]);
 export type DexId = z.infer<typeof DexId>;
 
 /** Sentinel asset id for a chain's native coin (ETH, BNB, SOL). Token assets use their contract/mint address. */

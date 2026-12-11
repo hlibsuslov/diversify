@@ -1,8 +1,27 @@
 import {
-  batchHealth, CHAINS, legDelivery, NATIVE, normalizeAsset, toFloat,
-  type ActivityTrace, type BatchSummary, type ChainKey, type Deposit, type TraceLeg, type TraceSource,
+  batchHealth,
+  CHAINS,
+  legDelivery,
+  NATIVE,
+  normalizeAsset,
+  toFloat,
+  type ActivityTrace,
+  type BatchSummary,
+  type ChainKey,
+  type Deposit,
+  type TraceLeg,
+  type TraceSource,
 } from "@diversify/shared";
-import { publicExecution, type BatchCreditRow, type BatchRow, type DepositRow, type ExecutionRow, type Store, type StrategyRow, type WalletRow } from "../db/store.ts";
+import {
+  publicExecution,
+  type BatchCreditRow,
+  type BatchRow,
+  type DepositRow,
+  type ExecutionRow,
+  type Store,
+  type StrategyRow,
+  type WalletRow,
+} from "../db/store.ts";
 import { addressBook } from "./address-book.ts";
 import type { PriceService } from "./prices.ts";
 
@@ -39,7 +58,7 @@ export function batchIdFor(store: Store, id: string): string | null {
   if (store.getBatch(id)) return id;
   const e = store.getExecution(id);
   if (!e) return null;
-  return e.batchId ?? (e.parentId ? store.getExecution(e.parentId)?.batchId ?? null : null);
+  return e.batchId ?? (e.parentId ? (store.getExecution(e.parentId)?.batchId ?? null) : null);
 }
 
 export function toDepositView(store: Store, d: DepositRow): Deposit {
@@ -50,7 +69,11 @@ export function toDepositView(store: Store, d: DepositRow): Deposit {
 /** Name of a destination: the address-book label, or the label of one of the server's own wallets. */
 function destinationLabel(store: Store, chain: ChainKey, address: string): string | null {
   const a = normalizeAsset(chain, address);
-  return addressBook(store).find((e) => e.chain === chain && e.address === a)?.label ?? store.listWallets().find((w) => w.chain === chain && normalizeAsset(chain, w.address) === a)?.label ?? null;
+  return (
+    addressBook(store).find((e) => e.chain === chain && e.address === a)?.label ??
+    store.listWallets().find((w) => w.chain === chain && normalizeAsset(chain, w.address) === a)?.label ??
+    null
+  );
 }
 
 function deliveryOf(store: Store, l: Loaded, leg: ExecutionRow) {
@@ -64,7 +87,7 @@ function deliveryOf(store: Store, l: Loaded, leg: ExecutionRow) {
 }
 
 function decimalsOf(store: Store, chain: ChainKey, asset: string): number | null {
-  return asset === NATIVE ? CHAINS[chain].nativeDecimals : store.getToken(chain, asset)?.decimals ?? null;
+  return asset === NATIVE ? CHAINS[chain].nativeDecimals : (store.getToken(chain, asset)?.decimals ?? null);
 }
 
 /** USD per unit of what a buy received. Needs the buy's USD value and the token's decimals. */
@@ -77,7 +100,13 @@ function priceOf(store: Store, e: ExecutionRow): number | null {
 }
 
 /** What each credit was worth in USD: the deposit's stored value pro rata, else the returned buy's, else today's price. */
-async function sourceUsd(prices: Pick<PriceService, "valueUsd">, chain: ChainKey, c: BatchCreditRow, deposit: DepositRow | null, returnedFrom: ExecutionRow | null): Promise<number | null> {
+async function sourceUsd(
+  prices: Pick<PriceService, "valueUsd">,
+  chain: ChainKey,
+  c: BatchCreditRow,
+  deposit: DepositRow | null,
+  returnedFrom: ExecutionRow | null,
+): Promise<number | null> {
   const amount = BigInt(c.amount);
   if (deposit?.usdValue != null && BigInt(deposit.amount) > 0n) return (deposit.usdValue * Number((amount * 10_000n) / BigInt(deposit.amount))) / 10_000;
   if (returnedFrom?.usdValue != null && BigInt(returnedFrom.amountIn) === amount) return returnedFrom.usdValue;
@@ -99,7 +128,11 @@ export async function buildTrace(store: Store, prices: Pick<PriceService, "value
     const deposit = c.depositId ? store.getDeposit(c.depositId) : null;
     const returnedFrom = c.sourceExecutionId ? store.getExecution(c.sourceExecutionId) : null;
     sources.push({
-      id: c.id, kind: sourceKind(c), at: c.createdAt, asset: c.asset, amount: c.amount,
+      id: c.id,
+      kind: sourceKind(c),
+      at: c.createdAt,
+      asset: c.asset,
+      amount: c.amount,
       usdValue: await sourceUsd(prices, l.chain, c, deposit, returnedFrom),
       deposit: deposit ? toDepositView(store, deposit) : null,
       returnedFrom: c.sourceExecutionId,
@@ -111,13 +144,23 @@ export async function buildTrace(store: Store, prices: Pick<PriceService, "value
   const basket = batch.basketId ? store.getBasket(batch.basketId) : null;
   return {
     batch: {
-      id: batch.id, createdAt: batch.createdAt, chain: l.chain, strategyId: batch.strategyId, strategyName: strategy?.name ?? null,
-      walletId: wallet?.id ?? null, walletLabel: wallet?.label ?? null, walletAddress: wallet?.address ?? null,
-      basketId: batch.basketId, basketName: basket?.name ?? null,
-      simulated: batch.plan.simulated ?? false, totalUsd: batch.totalUsd,
+      id: batch.id,
+      createdAt: batch.createdAt,
+      chain: l.chain,
+      strategyId: batch.strategyId,
+      strategyName: strategy?.name ?? null,
+      walletId: wallet?.id ?? null,
+      walletLabel: wallet?.label ?? null,
+      walletAddress: wallet?.address ?? null,
+      basketId: batch.basketId,
+      basketName: basket?.name ?? null,
+      simulated: batch.plan.simulated ?? false,
+      totalUsd: batch.totalUsd,
       plan: {
         legs: (batch.plan.legs ?? []).map((p) => ({ asset: p.token, shareBps: p.shareBps, targetWeightBps: p.targetWeightBps })),
-        gasTopUp: batch.plan.gasTopUp ?? null, cashKeptUsd: batch.plan.cashKeptUsd ?? 0, feeEstimateUsd: batch.plan.feeEstimateUsd ?? null,
+        gasTopUp: batch.plan.gasTopUp ?? null,
+        cashKeptUsd: batch.plan.cashKeptUsd ?? 0,
+        feeEstimateUsd: batch.plan.feeEstimateUsd ?? null,
       },
     },
     sources,
@@ -141,7 +184,18 @@ export function summarizeBatch(store: Store, batchId: string): BatchSummary | nu
     grouped.set(`${kind}:${c.asset}`, g);
   }
 
-  const delivery = { mode: "none" as "direct" | "forward" | "hold" | "none", address: null as string | null, label: null as string | null, direct: 0, delivered: 0, inTransit: 0, waiting: 0, failed: 0, cancelled: 0, kept: 0 };
+  const delivery = {
+    mode: "none" as "direct" | "forward" | "hold" | "none",
+    address: null as string | null,
+    label: null as string | null,
+    direct: 0,
+    delivered: 0,
+    inTransit: 0,
+    waiting: 0,
+    failed: 0,
+    cancelled: 0,
+    kept: 0,
+  };
   for (const leg of buys) {
     const d = deliveryOf(store, l, leg);
     if (delivery.mode === "none" && d.mode !== "none") Object.assign(delivery, { mode: d.mode, address: d.address, label: d.label });
@@ -156,13 +210,22 @@ export function summarizeBatch(store: Store, batchId: string): BatchSummary | nu
 
   const all = [...l.executions, ...l.forwardOf.values()];
   return {
-    id: l.batch.id, createdAt: l.batch.createdAt, chain: l.chain, strategyId: l.batch.strategyId, strategyName: l.strategy?.name ?? null,
-    simulated: l.batch.plan.simulated ?? false, totalUsd: l.batch.totalUsd, health: batchHealth(all),
+    id: l.batch.id,
+    createdAt: l.batch.createdAt,
+    chain: l.chain,
+    strategyId: l.batch.strategyId,
+    strategyName: l.strategy?.name ?? null,
+    simulated: l.batch.plan.simulated ?? false,
+    totalUsd: l.batch.totalUsd,
+    health: batchHealth(all),
     sources: [...grouped.values()].map((g) => ({ ...g, amount: g.amount.toString() })),
     tokens: [...new Set(buys.map((e) => e.assetOut).filter((a): a is string => a !== null))],
     buys: { total: buys.length, confirmed: buys.filter((e) => e.status === "confirmed").length },
     gasTopUp: l.executions.some((e) => e.kind === "gas_topup"),
     delivery,
-    error: all.find((e) => e.status === "failed" && e.error)?.error ?? all.find((e) => (e.status === "skipped" || e.status === "cancelled") && e.error)?.error ?? null,
+    error:
+      all.find((e) => e.status === "failed" && e.error)?.error ??
+      all.find((e) => (e.status === "skipped" || e.status === "cancelled") && e.error)?.error ??
+      null,
   };
 }

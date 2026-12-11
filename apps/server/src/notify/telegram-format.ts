@@ -81,7 +81,9 @@ export function depositMessage(items: DepositItem[], now: Date): OutMessage {
       silent: true,
       text: join(
         `${header("💰", "Deposit received", tag)}\n<b>${esc(d.amount)} ${esc(d.symbol)}</b> · ${esc(usd(d.usdValue))}`,
-        [`Wallet: <b>${esc(d.walletLabel)}</b>`, `Chain: ${esc(d.chainName)}`, d.pending ? "Status: waiting for confirmations" : null].filter(Boolean).join("\n"),
+        [`Wallet: <b>${esc(d.walletLabel)}</b>`, `Chain: ${esc(d.chainName)}`, d.pending ? "Status: waiting for confirmations" : null]
+          .filter(Boolean)
+          .join("\n"),
         footer([link(d.txUrl, "Transaction"), esc(hhmm(now))].filter(Boolean).join(" · ")),
       ),
     };
@@ -91,7 +93,10 @@ export function depositMessage(items: DepositItem[], now: Date): OutMessage {
     silent: true,
     text: join(
       `${header("💰", `${items.length} deposits received`, tag)}\nTotal: <b>${esc(usd(total))}</b>`,
-      capped(items, (d) => `• ${esc(d.amount)} ${esc(d.symbol)} (${esc(usd(d.usdValue))}) → ${esc(d.walletLabel)}${d.txUrl ? ` · ${link(d.txUrl, "tx")}` : ""}`),
+      capped(
+        items,
+        (d) => `• ${esc(d.amount)} ${esc(d.symbol)} (${esc(usd(d.usdValue))}) → ${esc(d.walletLabel)}${d.txUrl ? ` · ${link(d.txUrl, "tx")}` : ""}`,
+      ),
       footer(esc(hhmm(now))),
     ),
   };
@@ -149,7 +154,14 @@ export function buysMessage(strategy: string | null, chainName: string, items: B
     text: join(
       `${header("✅", title, paper(isPaper))}\n${strategy ? `${esc(strategy)} · ` : ""}${esc(chainName)}`,
       capped(items, (i) => {
-        const meta = [i.route ? esc(i.route) : null, i.paidTo ? `paid straight to ${esc(i.paidTo)}` : null, i.feeUsd !== null ? `fee ${esc(usd(i.feeUsd))}` : null, link(i.txUrl, "tx") || null].filter(Boolean).join(" · ");
+        const meta = [
+          i.route ? esc(i.route) : null,
+          i.paidTo ? `paid straight to ${esc(i.paidTo)}` : null,
+          i.feeUsd !== null ? `fee ${esc(usd(i.feeUsd))}` : null,
+          link(i.txUrl, "tx") || null,
+        ]
+          .filter(Boolean)
+          .join(" · ");
         return `• ${esc(i.amountIn)} ${esc(i.symbolIn)} → <b>${i.measured === false ? "at least " : ""}${esc(i.amountOut)} ${esc(i.symbolOut)}</b>${meta ? `\n  ${meta}` : ""}`;
       }),
       footer(`${items.length > 1 && fees !== null ? `Fees ${esc(usd(fees))} · ` : ""}${esc(hhmm(now))}`),
@@ -169,9 +181,14 @@ export interface FailureItem {
 export function failuresMessage(strategy: string | null, chainName: string, items: FailureItem[], now: Date): OutMessage {
   const failed = items.filter((i) => !i.skipped).length;
   const isPaper = items.every((i) => i.paper);
-  const title = failed === 0
-    ? (items.length === 1 ? "Buy skipped" : `${items.length} buys skipped`)
-    : (items.length === 1 ? "Trade failed" : `${failed} of ${items.length} trades failed`);
+  const title =
+    failed === 0
+      ? items.length === 1
+        ? "Buy skipped"
+        : `${items.length} buys skipped`
+      : items.length === 1
+        ? "Trade failed"
+        : `${failed} of ${items.length} trades failed`;
   return {
     silent: failed === 0,
     text: join(
@@ -209,7 +226,11 @@ export function killSwitchMessage(on: boolean, by: string, now: Date): OutMessag
   return on
     ? {
         silent: false,
-        text: join(`${header("🛑", "Emergency stop is ON")}\nBy ${esc(by)}`, "No new trades run. Transactions already sent are still tracked.", footer(`Send /resume to trade again · ${esc(hhmm(now))}`)),
+        text: join(
+          `${header("🛑", "Emergency stop is ON")}\nBy ${esc(by)}`,
+          "No new trades run. Transactions already sent are still tracked.",
+          footer(`Send /resume to trade again · ${esc(hhmm(now))}`),
+        ),
       }
     : {
         silent: false,
@@ -252,7 +273,8 @@ export interface DailySummary {
 
 /** report-kpi, silent, one per day. */
 export function dailySummaryMessage(s: DailySummary, now: Date): OutMessage {
-  const conclusion = s.buys === 0 && s.deposits === 0 ? "A quiet day" : s.failed > 0 ? `${s.failed} failed trade${s.failed === 1 ? "" : "s"} need a look` : "Everything ran";
+  const conclusion =
+    s.buys === 0 && s.deposits === 0 ? "A quiet day" : s.failed > 0 ? `${s.failed} failed trade${s.failed === 1 ? "" : "s"} need a look` : "Everything ran";
   const pnl = s.pnlUsd === null ? "n/a" : `${signedUsd(s.pnlUsd)}${s.pnlPct !== null ? ` (${s.pnlPct >= 0 ? "+" : ""}${s.pnlPct.toFixed(1)}%)` : ""}`;
   return {
     silent: true,
@@ -330,9 +352,15 @@ export interface StatusView {
 }
 
 export function statusMessage(v: StatusView, now: Date): OutMessage {
-  const chains = v.chains.length ? capped(v.chains, (c) => `• ${esc(c.name)}: ${c.healthy ? "ok" : `down${c.error ? ` (${esc(truncate(c.error, 80))})` : ""}`}`) : "No chains enabled";
+  const chains = v.chains.length
+    ? capped(v.chains, (c) => `• ${esc(c.name)}: ${c.healthy ? "ok" : `down${c.error ? ` (${esc(truncate(c.error, 80))})` : ""}`}`)
+    : "No chains enabled";
   const pots = v.strategies.length
-    ? capped(v.strategies, (s) => `• ${esc(s.name)} (${s.enabled ? "on" : "off"}): ${s.potEmpty ? "pot empty" : `pot ${esc(usd(s.potUsd))}`}${s.waiting ? `, ${esc(truncate(s.waiting, 80))}` : ""}`)
+    ? capped(
+        v.strategies,
+        (s) =>
+          `• ${esc(s.name)} (${s.enabled ? "on" : "off"}): ${s.potEmpty ? "pot empty" : `pot ${esc(usd(s.potUsd))}`}${s.waiting ? `, ${esc(truncate(s.waiting, 80))}` : ""}`,
+      )
     : "No strategies yet";
   const buys = v.lastBuys.length ? v.lastBuys.map((b) => `• ${esc(hhmm(b.at))} ${esc(b.text)}${b.paper ? " (paper)" : ""}`).join("\n") : "None yet";
   return {
@@ -345,11 +373,13 @@ export function statusMessage(v: StatusView, now: Date): OutMessage {
       footer(`as of ${esc(hhmm(now))}`),
     ),
     keyboard: {
-      inline_keyboard: [[
-        { text: "Refresh", callback_data: CB.statusRefresh },
-        { text: "Strategies", callback_data: CB.strategies },
-        { text: "Addresses", callback_data: CB.addresses },
-      ]],
+      inline_keyboard: [
+        [
+          { text: "Refresh", callback_data: CB.statusRefresh },
+          { text: "Strategies", callback_data: CB.strategies },
+          { text: "Addresses", callback_data: CB.addresses },
+        ],
+      ],
     },
   };
 }
@@ -421,7 +451,8 @@ function addressBlock(b: AddressBlock): string {
     if (b.strategies.length > MAX_STRATEGIES_PER_ADDRESS) lines.push(`… and ${b.strategies.length - MAX_STRATEGIES_PER_ADDRESS} more`);
   }
   if (b.strategies.length === 0) lines.push("⚠️ <b>No strategy — money sent here is not invested.</b>");
-  else if (!running) lines.push(`⚠️ <b>${alone ? "Strategy is off" : "All strategies are off"} — money sent here is not invested</b> until you turn ${alone ? "it" : "one"} on.`);
+  else if (!running)
+    lines.push(`⚠️ <b>${alone ? "Strategy is off" : "All strategies are off"} — money sent here is not invested</b> until you turn ${alone ? "it" : "one"} on.`);
 
   const g = b.gas;
   if (g === "unavailable") lines.push("Gas: couldn't check right now");
@@ -445,11 +476,13 @@ function addressBlock(b: AddressBlock): string {
 export function addressesMessages(blocks: AddressBlock[], v: { paper: boolean }, now: Date): OutMessage[] {
   const tag = paper(v.paper);
   if (blocks.length === 0) {
-    return [{
-      silent: true,
-      text: join(header("📥", "Deposit addresses", tag), "No deposit addresses yet. Create a wallet in the admin panel → Wallets."),
-      keyboard: { inline_keyboard: [[{ text: "Refresh", callback_data: CB.addresses }]] },
-    }];
+    return [
+      {
+        silent: true,
+        text: join(header("📥", "Deposit addresses", tag), "No deposit addresses yet. Create a wallet in the admin panel → Wallets."),
+        keyboard: { inline_keyboard: [[{ text: "Refresh", callback_data: CB.addresses }]] },
+      },
+    ];
   }
   const rank = (b: AddressBlock) => (b.strategies.some((s) => s.enabled) ? 0 : b.strategies.length ? 1 : 2);
   const ordered = [...blocks].sort((a, b) => rank(a) - rank(b));
@@ -519,10 +552,12 @@ export function toggleConfirmMessage(s: { id: string; name: string; enabled: boo
       `<b>${esc(s.name)}</b>\n${next ? "New deposits will fill its pot again and it will buy on schedule." : "New deposits stop filling its pot. Its open pot stays until you turn it back on."}`,
     ),
     keyboard: {
-      inline_keyboard: [[
-        { text: next ? "Turn on" : "Turn off", callback_data: CB.toggleDo(s.id, next, issuedSec), style: next ? "success" : "danger" },
-        { text: "Cancel", callback_data: CB.strategies },
-      ]],
+      inline_keyboard: [
+        [
+          { text: next ? "Turn on" : "Turn off", callback_data: CB.toggleDo(s.id, next, issuedSec), style: next ? "success" : "danger" },
+          { text: "Cancel", callback_data: CB.strategies },
+        ],
+      ],
     },
   };
 }
@@ -531,13 +566,31 @@ export function killConfirmMessage(on: boolean, issuedSec: number): OutMessage {
   return on
     ? {
         silent: true,
-        text: join(header("🛑", "Emergency stop?"), "All new trades stop at once. Transactions already sent are still tracked.", footer("You can resume with /resume.")),
-        keyboard: { inline_keyboard: [[{ text: "Stop trading", callback_data: CB.killDo(true, issuedSec), style: "danger" }, { text: "Cancel", callback_data: CB.cancel }]] },
+        text: join(
+          header("🛑", "Emergency stop?"),
+          "All new trades stop at once. Transactions already sent are still tracked.",
+          footer("You can resume with /resume."),
+        ),
+        keyboard: {
+          inline_keyboard: [
+            [
+              { text: "Stop trading", callback_data: CB.killDo(true, issuedSec), style: "danger" },
+              { text: "Cancel", callback_data: CB.cancel },
+            ],
+          ],
+        },
       }
     : {
         silent: true,
         text: join(header("▶️", "Resume trading?"), "Strategies that are on will buy again with the next deposits and pots."),
-        keyboard: { inline_keyboard: [[{ text: "Resume trading", callback_data: CB.killDo(false, issuedSec), style: "success" }, { text: "Cancel", callback_data: CB.cancel }]] },
+        keyboard: {
+          inline_keyboard: [
+            [
+              { text: "Resume trading", callback_data: CB.killDo(false, issuedSec), style: "success" },
+              { text: "Cancel", callback_data: CB.cancel },
+            ],
+          ],
+        },
       };
 }
 

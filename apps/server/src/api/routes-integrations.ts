@@ -38,7 +38,11 @@ export function registerIntegrationRoutes(r: ZodApi, app: App): void {
     requireAdmin(req);
     if (!app.telegram.config()) throw new HttpError(409, "not_configured", "Set up the Telegram bot first");
     const res = app.telegram.rebind();
-    app.bus.log("warn", "telegram.audit", "Telegram bind link issued", { by: req.principal?.address ?? req.principal?.kind ?? "unknown", ip: req.ip, expiresAt: res.bind.expiresAt });
+    app.bus.log("warn", "telegram.audit", "Telegram bind link issued", {
+      by: req.principal?.address ?? req.principal?.kind ?? "unknown",
+      ip: req.ip,
+      expiresAt: res.bind.expiresAt,
+    });
     return res;
   });
 
@@ -61,7 +65,13 @@ export function registerIntegrationRoutes(r: ZodApi, app: App): void {
       await app.telegram.sendTest();
     } catch (err) {
       if (err instanceof Error && err.message === "Vault is locked") throw new HttpError(423, "vault_locked", "Unlock the vault first");
-      throw new HttpError(502, "telegram_error", err instanceof TelegramApiError && err.code === 403 ? "The owner blocked the bot. Open it and press Start." : "Telegram did not accept the test message");
+      throw new HttpError(
+        502,
+        "telegram_error",
+        err instanceof TelegramApiError && err.code === 403
+          ? "The owner blocked the bot. Open it and press Start."
+          : "Telegram did not accept the test message",
+      );
     }
     return { ok: true as const };
   });

@@ -20,7 +20,9 @@ export function ServiceIcon({ name, fallback: Fallback = GlobeIcon }: { name: st
   const src = serviceIconSrc(name);
   const [failed, setFailed] = useState(false);
   if (!src || failed) return <Fallback className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />;
-  return <img src={src} alt="" width={16} height={16} decoding="async" className="size-4 shrink-0 rounded-[3px] object-contain" onError={() => setFailed(true)} />;
+  return (
+    <img src={src} alt="" width={16} height={16} decoding="async" className="size-4 shrink-0 rounded-[3px] object-contain" onError={() => setFailed(true)} />
+  );
 }
 
 /** One line: icon, name, and a faint arrow that says the link leaves the app. */
@@ -34,7 +36,10 @@ function CheckLink({ href, label, children }: { href: string; label: string; chi
     >
       {children}
       <span className="min-w-0 flex-1 truncate">{label}</span>
-      <ArrowUpRightIcon className="size-3.5 shrink-0 text-muted-foreground/60 transition-colors group-hover/link:text-foreground group-focus-visible/link:text-foreground" aria-hidden="true" />
+      <ArrowUpRightIcon
+        className="size-3.5 shrink-0 text-muted-foreground/60 transition-colors group-hover/link:text-foreground group-focus-visible/link:text-foreground"
+        aria-hidden="true"
+      />
       <span className="sr-only">{t("tokens.check.newTab")}</span>
     </a>
   );

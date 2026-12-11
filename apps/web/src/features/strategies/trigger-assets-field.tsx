@@ -58,7 +58,16 @@ export function TriggerAssetsField({ chain, draft, error, onChange }: Props) {
             {(stables.length > 0 || others.length > 0) && (
               <div className="flex flex-wrap items-center gap-1.5">
                 {stables.length > 0 && (
-                  <ToggleGroup type="multiple" variant="outline" size="lg" spacing={1.5} value={stableOn} onValueChange={setStables} aria-label={t("strategies.trigger.stablecoins")} className="flex-wrap">
+                  <ToggleGroup
+                    type="multiple"
+                    variant="outline"
+                    size="lg"
+                    spacing={1.5}
+                    value={stableOn}
+                    onValueChange={setStables}
+                    aria-label={t("strategies.trigger.stablecoins")}
+                    className="flex-wrap"
+                  >
                     {stables.map((s) => (
                       <ToggleGroupItem key={s.address} value={s.address} className="gap-1.5">
                         {chain && <TokenIcon chain={chain} asset={s.address} symbol={s.symbol} size="xs" />}
@@ -93,7 +102,13 @@ export function TriggerAssetsField({ chain, draft, error, onChange }: Props) {
           </>
         )}
         <Field orientation="horizontal" className="items-start border-t pt-3">
-          <Checkbox id="trigger-native" className="mt-0.5" checked={draft.triggerNative} onCheckedChange={(v) => onChange({ triggerNative: v === true })} aria-describedby="trigger-native-help" />
+          <Checkbox
+            id="trigger-native"
+            className="mt-0.5"
+            checked={draft.triggerNative}
+            onCheckedChange={(v) => onChange({ triggerNative: v === true })}
+            aria-describedby="trigger-native-help"
+          />
           <FieldContent>
             <FieldLabel htmlFor="trigger-native" className="font-normal">
               {t("strategies.trigger.native", { symbol })}

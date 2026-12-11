@@ -102,7 +102,11 @@ export interface ExplorerPreset {
 }
 
 const same = (a: ExplorerTemplates, b: ExplorerTemplates) => a.tx === b.tx && a.address === b.address && a.token === b.token;
-const builtinTemplates = (chain: ChainKey): ExplorerTemplates => ({ tx: CHAINS[chain].explorerTx, address: CHAINS[chain].explorerAddress, token: CHAINS[chain].explorerToken });
+const builtinTemplates = (chain: ChainKey): ExplorerTemplates => ({
+  tx: CHAINS[chain].explorerTx,
+  address: CHAINS[chain].explorerAddress,
+  token: CHAINS[chain].explorerToken,
+});
 
 const BLOCKSCOUT_PUBLIC: Partial<Record<ChainKey, string>> = { ethereum: "https://eth.blockscout.com", sepolia: "https://eth-sepolia.blockscout.com" };
 
@@ -126,8 +130,24 @@ export function explorerPresets(chain: ChainKey): ExplorerPreset[] {
   }
   const cluster = meta.testnet ? "?cluster=devnet" : "";
   presets.push(
-    { id: "solanafm", name: "SolanaFM", templates: { tx: `https://solana.fm/tx/{}${meta.testnet ? "?cluster=devnet-solana" : ""}`, address: `https://solana.fm/address/{}${meta.testnet ? "?cluster=devnet-solana" : ""}`, token: `https://solana.fm/address/{}${meta.testnet ? "?cluster=devnet-solana" : ""}` } },
-    { id: "solana-explorer", name: "Solana Explorer", templates: { tx: `https://explorer.solana.com/tx/{}${cluster}`, address: `https://explorer.solana.com/address/{}${cluster}`, token: `https://explorer.solana.com/address/{}${cluster}` } },
+    {
+      id: "solanafm",
+      name: "SolanaFM",
+      templates: {
+        tx: `https://solana.fm/tx/{}${meta.testnet ? "?cluster=devnet-solana" : ""}`,
+        address: `https://solana.fm/address/{}${meta.testnet ? "?cluster=devnet-solana" : ""}`,
+        token: `https://solana.fm/address/{}${meta.testnet ? "?cluster=devnet-solana" : ""}`,
+      },
+    },
+    {
+      id: "solana-explorer",
+      name: "Solana Explorer",
+      templates: {
+        tx: `https://explorer.solana.com/tx/{}${cluster}`,
+        address: `https://explorer.solana.com/address/{}${cluster}`,
+        token: `https://explorer.solana.com/address/{}${cluster}`,
+      },
+    },
   );
   return presets;
 }
@@ -164,8 +184,16 @@ export const AI_TEMPLATES: Record<Exclude<AiTarget, "custom">, string> = {
 
 // ---------- Settings schema ----------
 
-const explorerTemplate = z.string().trim().max(300).refine(isExplorerTemplate, "Use https:// (http:// only for local hosts) and include {} where the value goes");
-const checkerTemplate = z.string().trim().max(500).refine(isCheckerTemplate, "Use https:// (http:// only for local hosts) and include {address}; {chain} and {chainId} are optional");
+const explorerTemplate = z
+  .string()
+  .trim()
+  .max(300)
+  .refine(isExplorerTemplate, "Use https:// (http:// only for local hosts) and include {} where the value goes");
+const checkerTemplate = z
+  .string()
+  .trim()
+  .max(500)
+  .refine(isCheckerTemplate, "Use https:// (http:// only for local hosts) and include {address}; {chain} and {chainId} are optional");
 const aiTemplate = z.string().trim().max(500).refine(isAiTemplate, "Use https:// (http:// only for local hosts) and include {prompt}");
 export const RpcUrl = z.string().trim().max(500).refine(isRpcUrl, "Use an https:// URL (http:// only for local hosts)");
 
@@ -221,7 +249,11 @@ export function cleanSources<T extends SourcesPatch>(s: T): T {
     out.explorers = Object.fromEntries(Object.entries(s.explorers).filter(([chain, t]) => !same(t, builtinTemplates(chain as ChainKey))));
   }
   if (s.rpc) {
-    out.rpc = Object.fromEntries(Object.entries(s.rpc).map(([chain, urls]) => [chain, [...new Set(urls)]] as const).filter(([, urls]) => urls.length > 0));
+    out.rpc = Object.fromEntries(
+      Object.entries(s.rpc)
+        .map(([chain, urls]) => [chain, [...new Set(urls)]] as const)
+        .filter(([, urls]) => urls.length > 0),
+    );
   }
   return out as T;
 }

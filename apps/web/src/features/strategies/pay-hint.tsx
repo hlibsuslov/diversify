@@ -9,7 +9,12 @@ export function PayHint({ chain, assets, className }: { chain: ChainKey; assets:
   const symbol = CHAINS[chain].nativeSymbol;
   const paying = payingWith(chain, assets);
   // The native coin has its own line, so the list names tokens only.
-  const named = payingList({ ...paying, native: false }, symbol, (n, other) => t.plural(other ? "strategies.words.otherTokens" : "strategies.words.tokens", n), t("strategies.summary.orJoin"));
+  const named = payingList(
+    { ...paying, native: false },
+    symbol,
+    (n, other) => t.plural(other ? "strategies.words.otherTokens" : "strategies.words.tokens", n),
+    t("strategies.summary.orJoin"),
+  );
   return (
     <div className={cn("flex flex-col gap-0.5 text-sm text-pretty", className)}>
       {paying.any ? <p>{t("strategies.deposit.payAny")}</p> : named && <p>{t("strategies.deposit.payWith", { assets: named })}</p>}

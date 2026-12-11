@@ -47,7 +47,12 @@ const passkeysKey = [...qk.vault, "passkeys"] as const;
 // ---------------- base64url <-> bytes ----------------
 
 function toBytes(s: string): Uint8Array<ArrayBuffer> {
-  const bin = atob(s.replace(/-/g, "+").replace(/_/g, "/").padEnd(Math.ceil(s.length / 4) * 4, "="));
+  const bin = atob(
+    s
+      .replace(/-/g, "+")
+      .replace(/_/g, "/")
+      .padEnd(Math.ceil(s.length / 4) * 4, "="),
+  );
   const out = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
   return out;
@@ -60,7 +65,11 @@ function toB64url(buf: ArrayBuffer | ArrayBufferView): string {
   return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
-const descriptor = (d: Descriptor): PublicKeyCredentialDescriptor => ({ type: "public-key", id: toBytes(d.id), transports: d.transports as AuthenticatorTransport[] });
+const descriptor = (d: Descriptor): PublicKeyCredentialDescriptor => ({
+  type: "public-key",
+  id: toBytes(d.id),
+  transports: d.transports as AuthenticatorTransport[],
+});
 
 // ---------------- browser support ----------------
 
@@ -101,7 +110,9 @@ async function getAssertion(rpId: string, challenge: string, credentials: Descri
       allowCredentials: credentials.map(descriptor),
       userVerification: "required",
       timeout: 120_000,
-      extensions: { prf: { evalByCredential: Object.fromEntries(Object.entries(salts).map(([id, salt]) => [id, { first: toBytes(salt) }])) } } as AuthenticationExtensionsClientInputs,
+      extensions: {
+        prf: { evalByCredential: Object.fromEntries(Object.entries(salts).map(([id, salt]) => [id, { first: toBytes(salt) }])) },
+      } as AuthenticationExtensionsClientInputs,
     },
   })) as PublicKeyCredential | null;
   if (!cred) throw new PasskeyClientError(tNow("security.passkeys.cancelled"));
@@ -138,7 +149,12 @@ async function registerPasskey(name: string, password: string): Promise<Passkey[
     // Second touch: get() with the PRF salt gives the secret that wraps the master key.
     const { credentialId: _, ...assertion } = await getAssertion(o.rpId, o.assertChallenge, [{ id: cred.id, transports }], { [cred.id]: o.prfSalt });
     return api.post<Passkey[]>("/vault/passkeys/register", {
-      name, credentialId: cred.id, clientDataJSON: toB64url(r.clientDataJSON), attestationObject: toB64url(r.attestationObject), transports, assertion,
+      name,
+      credentialId: cred.id,
+      clientDataJSON: toB64url(r.clientDataJSON),
+      attestationObject: toB64url(r.attestationObject),
+      transports,
+      assertion,
     });
   });
 }

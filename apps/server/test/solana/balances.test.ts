@@ -92,7 +92,13 @@ describe("extractDeposits", () => {
   });
 
   it("ignores failed transactions, debits, other owners' accounts and missing metadata", () => {
-    expect(extractDeposits(sig(7), asTx({ slot: 1, signers: [SENDER], others: [WALLET], pre: [sol(1), 0], post: [sol(1), 5], err: { InstructionError: [0, "Custom"] } }), WALLET)).toEqual([]);
+    expect(
+      extractDeposits(
+        sig(7),
+        asTx({ slot: 1, signers: [SENDER], others: [WALLET], pre: [sol(1), 0], post: [sol(1), 5], err: { InstructionError: [0, "Custom"] } }),
+        WALLET,
+      ),
+    ).toEqual([]);
     expect(extractDeposits(sig(8), asTx({ slot: 1, signers: [SENDER], others: [WALLET], pre: [sol(1), 9], post: [sol(1), 4] }), WALLET)).toEqual([]);
     const notOurs = asTx({
       slot: 1,

@@ -30,7 +30,13 @@ export function BasketMix({ strategy: s, baskets, limit = 6, heading = true }: {
   if (loaded || items.every((i) => i.token === CASH)) for (const i of items) share[kindOf(i.token)] += i.weightBps / 100;
   const kinds = (Object.keys(share) as Kind[]).filter((k) => share[k] > 0);
   const label: Record<Kind, string> = { crypto: t("strategies.cards.crypto"), stock: t("baskets.card.stocks"), cash: t("baskets.bar.stablecoins") };
-  const classBadge = !loaded ? null : share.stock === 0 ? t("strategies.cards.crypto") : share.crypto === 0 && share.cash === 0 ? t("baskets.card.stocks") : t("baskets.card.stocksCrypto");
+  const classBadge = !loaded
+    ? null
+    : share.stock === 0
+      ? t("strategies.cards.crypto")
+      : share.crypto === 0 && share.cash === 0
+        ? t("baskets.card.stocks")
+        : t("baskets.card.stocksCrypto");
 
   const title =
     s.allocation.mode === "basket"
@@ -54,7 +60,11 @@ export function BasketMix({ strategy: s, baskets, limit = 6, heading = true }: {
       </div>
       {kinds.length > 1 && (
         <div className="flex flex-col gap-1.5">
-          <div className="flex h-2 gap-px overflow-hidden rounded-full" role="img" aria-label={kinds.map((k) => `${label[k]} ${formatPct(share[k], { digits: 0 })}`).join(", ")}>
+          <div
+            className="flex h-2 gap-px overflow-hidden rounded-full"
+            role="img"
+            aria-label={kinds.map((k) => `${label[k]} ${formatPct(share[k], { digits: 0 })}`).join(", ")}
+          >
             {kinds.map((k) => (
               <span key={k} className={BAR_TONE[k]} style={{ width: `${share[k]}%` }} />
             ))}
@@ -86,7 +96,11 @@ export function BasketMix({ strategy: s, baskets, limit = 6, heading = true }: {
                   ) : (
                     <AssetSymbol chain={s.chain} asset={item.token} iconSize="md" className="min-w-0 gap-2" />
                   )}
-                  {loaded && kind === "stock" && <Badge variant="info" className="shrink-0">{t("status.stock")}</Badge>}
+                  {loaded && kind === "stock" && (
+                    <Badge variant="info" className="shrink-0">
+                      {t("status.stock")}
+                    </Badge>
+                  )}
                 </span>
                 <span className="h-1.5 overflow-hidden rounded-full bg-muted" aria-hidden="true">
                   <span className={cn("block h-full rounded-full", BAR_TONE[kind])} style={{ width: `${Math.max(6, (item.weightBps / top) * 100)}%` }} />

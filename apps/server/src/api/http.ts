@@ -5,8 +5,13 @@ import rateLimit from "@fastify/rate-limit";
 import fastifyStatic from "@fastify/static";
 import { serializerCompiler, validatorCompiler, type ZodTypeProvider } from "@fastify/type-provider-zod";
 import Fastify, {
-  type FastifyBaseLogger, type FastifyInstance, type FastifyReply, type FastifyRequest, type RawReplyDefaultExpression,
-  type RawRequestDefaultExpression, type RawServerDefault,
+  type FastifyBaseLogger,
+  type FastifyInstance,
+  type FastifyReply,
+  type FastifyRequest,
+  type RawReplyDefaultExpression,
+  type RawRequestDefaultExpression,
+  type RawServerDefault,
 } from "fastify";
 import { ZodError } from "zod";
 import type { App } from "../app.ts";
@@ -119,7 +124,8 @@ export async function buildServer(app: App): Promise<FastifyInstance> {
     if (err instanceof HttpError) return reply.code(err.status).send({ error: err.code, message: err.message });
     if (err instanceof AuthError) return reply.code(401).send({ error: "auth_failed", message: err.message });
     if (err instanceof VaultLockedError) return reply.code(423).send({ error: "vault_locked", message: err.message });
-    if (err instanceof ZodError) return reply.code(400).send({ error: "bad_request", message: err.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ") });
+    if (err instanceof ZodError)
+      return reply.code(400).send({ error: "bad_request", message: err.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ") });
     const e = err as { statusCode?: number; validation?: unknown; code?: string };
     if (e.validation || e.code === "FST_ERR_VALIDATION") return reply.code(400).send({ error: "bad_request", message: errorMessage(err) });
     if (e.statusCode && e.statusCode < 500) return reply.code(e.statusCode).send({ error: "bad_request", message: errorMessage(err) });
@@ -220,7 +226,11 @@ export function requireOwner(req: FastifyRequest, what: string): void {
 
 export function setSessionCookie(app: App, reply: FastifyReply, token: string): void {
   reply.setCookie(SESSION_COOKIE, token, {
-    httpOnly: true, sameSite: "strict", secure: app.config.cookieSecure, path: "/", maxAge: app.config.sessionHours * 3600,
+    httpOnly: true,
+    sameSite: "strict",
+    secure: app.config.cookieSecure,
+    path: "/",
+    maxAge: app.config.sessionHours * 3600,
   });
 }
 

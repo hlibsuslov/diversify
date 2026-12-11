@@ -65,7 +65,13 @@ describe("index.html boot script", () => {
   });
 
   it("does not throw when storage is blocked", () => {
-    const blocked = { getItem: () => { throw new Error("SecurityError"); }, setItem() {}, removeItem() {} };
+    const blocked = {
+      getItem: () => {
+        throw new Error("SecurityError");
+      },
+      setItem() {},
+      removeItem() {},
+    };
     expect(() => boot(blocked as unknown as ReturnType<typeof memoryStorage>)).not.toThrow();
   });
 });

@@ -20,8 +20,15 @@ export function WeightCompare({ targetBps, currentBps, muted = false, className 
   });
   return (
     <div className={cn("relative h-2 rounded-full bg-muted", className)} role="img" aria-label={label}>
-      {currentBps !== null && <span className={cn("absolute inset-y-0 left-0 rounded-full", muted ? "bg-muted-foreground/50" : "bg-primary")} style={{ width: `${Math.min(100, currentBps / 100)}%` }} />}
-      {targetBps !== null && <span className="absolute -top-1 -bottom-1 w-0.5 rounded-full bg-foreground" style={{ left: `calc(${Math.min(100, targetBps / 100)}% - 1px)` }} />}
+      {currentBps !== null && (
+        <span
+          className={cn("absolute inset-y-0 left-0 rounded-full", muted ? "bg-muted-foreground/50" : "bg-primary")}
+          style={{ width: `${Math.min(100, currentBps / 100)}%` }}
+        />
+      )}
+      {targetBps !== null && (
+        <span className="absolute -top-1 -bottom-1 w-0.5 rounded-full bg-foreground" style={{ left: `calc(${Math.min(100, targetBps / 100)}% - 1px)` }} />
+      )}
     </div>
   );
 }

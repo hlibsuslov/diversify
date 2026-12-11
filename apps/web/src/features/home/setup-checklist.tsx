@@ -9,7 +9,8 @@ import { getSetupFlag } from "@/features/auth/setup-flag";
 import { AddDestinationDialog } from "@/features/wallets/add-destination-dialog";
 import { SeedFlowDialog, type SeedFlowMode } from "@/features/wallets/security/seed-flow-dialog";
 
-const ROW = "-mx-2 flex items-center gap-2.5 rounded-lg px-2 py-1.5 text-sm text-muted-foreground transition-colors outline-none hover:bg-muted hover:text-foreground focus-visible:bg-muted focus-visible:text-foreground";
+const ROW =
+  "-mx-2 flex items-center gap-2.5 rounded-lg px-2 py-1.5 text-sm text-muted-foreground transition-colors outline-none hover:bg-muted hover:text-foreground focus-visible:bg-muted focus-visible:text-foreground";
 
 function Item({ children, to, onClick }: { children: ReactNode; to?: string; onClick?: () => void }) {
   const content = (

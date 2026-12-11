@@ -29,13 +29,19 @@ export function AddressBookSelect({ chain, value, onChange, id, invalid, placeho
 
   return (
     <>
-      <Select
-        value={selected?.address ?? ""}
-        onValueChange={(v) => (v === ADD ? setAdding(true) : onChange(v))}
-        disabled={!chain}
-      >
+      <Select value={selected?.address ?? ""} onValueChange={(v) => (v === ADD ? setAdding(true) : onChange(v))} disabled={!chain}>
         <SelectTrigger id={id} className="w-full" aria-invalid={invalid || undefined}>
-          <SelectValue placeholder={!chain ? t("pickers.chooseWalletFirst") : book.isPending ? t("pickers.loadingAddressBook") : entries.length === 0 ? t("pickers.noDestinationsOnChain") : (placeholder ?? t("pickers.chooseDestination"))}>
+          <SelectValue
+            placeholder={
+              !chain
+                ? t("pickers.chooseWalletFirst")
+                : book.isPending
+                  ? t("pickers.loadingAddressBook")
+                  : entries.length === 0
+                    ? t("pickers.noDestinationsOnChain")
+                    : (placeholder ?? t("pickers.chooseDestination"))
+            }
+          >
             {selected && (
               <span className="flex min-w-0 items-center gap-2">
                 <span className="truncate font-medium">{selected.label}</span>

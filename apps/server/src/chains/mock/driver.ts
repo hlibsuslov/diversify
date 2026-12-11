@@ -2,8 +2,20 @@ import { createHash, randomBytes } from "node:crypto";
 import { NATIVE, type ChainKey } from "@diversify/shared";
 import {
   DirectUnsupportedError,
-  type ChainDriver, type DetectedDeposit, type FeeLevel, type FeeOptions, type PreparedTx, type RiskFlag, type ScanResult, type SecretKey, type SignedTx, type SimulationResult,
-  type SwapQuote, type SwapQuoteRequest, type TokenMeta, type TxStatus,
+  type ChainDriver,
+  type DetectedDeposit,
+  type FeeLevel,
+  type FeeOptions,
+  type PreparedTx,
+  type RiskFlag,
+  type ScanResult,
+  type SecretKey,
+  type SignedTx,
+  type SimulationResult,
+  type SwapQuote,
+  type SwapQuoteRequest,
+  type TokenMeta,
+  type TxStatus,
 } from "../types.ts";
 
 /**
@@ -77,7 +89,16 @@ export class MockDriver implements ChainDriver {
   injectDeposit(to: string, asset: string, amount: bigint): string {
     const txHash = `0x${randomBytes(32).toString("hex")}`;
     const height = this.nextHeight();
-    this.deposits.push({ to: to.toLowerCase(), txHash, logIndex: asset === NATIVE ? -1 : 0, asset, amount, from: "0x000000000000000000000000000000000000beef", height, timestamp: Date.now() });
+    this.deposits.push({
+      to: to.toLowerCase(),
+      txHash,
+      logIndex: asset === NATIVE ? -1 : 0,
+      asset,
+      amount,
+      from: "0x000000000000000000000000000000000000beef",
+      height,
+      timestamp: Date.now(),
+    });
     this.credit(to, asset, amount);
     return txHash;
   }
@@ -107,10 +128,18 @@ export class MockDriver implements ChainDriver {
     const inMeta = await this.getTokenMeta(req.assetIn);
     const outMeta = await this.getTokenMeta(req.assetOut);
     return {
-      dex: "mock", assetIn: req.assetIn, assetOut: req.assetOut, amountIn: req.amountIn, expectedOut,
-      minOut: (expectedOut * BigInt(10_000 - req.slippageBps)) / 10_000n, priceImpactBps: impact === null ? null : Math.max(0, impact),
-      route: `${inMeta.symbol} → ${outMeta.symbol} (mock pool)`, liquidityUsd: req.assetOut === MOCK_TOKENS[4]!.address ? 900 : POOL_DEPTH_USD,
-      gasEstimate: FEE_PER_TX, payload: { amountIn: req.amountIn.toString() }, quotedAt: Date.now(),
+      dex: "mock",
+      assetIn: req.assetIn,
+      assetOut: req.assetOut,
+      amountIn: req.amountIn,
+      expectedOut,
+      minOut: (expectedOut * BigInt(10_000 - req.slippageBps)) / 10_000n,
+      priceImpactBps: impact === null ? null : Math.max(0, impact),
+      route: `${inMeta.symbol} → ${outMeta.symbol} (mock pool)`,
+      liquidityUsd: req.assetOut === MOCK_TOKENS[4]!.address ? 900 : POOL_DEPTH_USD,
+      gasEstimate: FEE_PER_TX,
+      payload: { amountIn: req.amountIn.toString() },
+      quotedAt: Date.now(),
     };
   }
 
@@ -125,10 +154,25 @@ export class MockDriver implements ChainDriver {
     if (recipient.toLowerCase() !== wallet.toLowerCase() && this.directUnsupported.has(quote.assetOut.toLowerCase())) {
       throw new DirectUnsupportedError("the simulated route can't pay a third party");
     }
-    const swap = { type: "swap", from: wallet, to: recipient, assetIn: quote.assetIn, assetOut: quote.assetOut, amountIn: quote.amountIn.toString(), minOut: quote.minOut.toString() };
+    const swap = {
+      type: "swap",
+      from: wallet,
+      to: recipient,
+      assetIn: quote.assetIn,
+      assetOut: quote.assetOut,
+      amountIn: quote.amountIn.toString(),
+      minOut: quote.minOut.toString(),
+    };
     const setup: PreparedTx[] =
       this.recipientSetup.has(recipient.toLowerCase()) && !this.prepared.has(key(recipient, quote.assetOut))
-        ? [{ label: "create-account", payload: { type: "prepare", from: wallet, recipient, asset: quote.assetOut }, requoteAfter: true, costs: { rentNative: MOCK_ACCOUNT_RENT.toString() } }]
+        ? [
+            {
+              label: "create-account",
+              payload: { type: "prepare", from: wallet, recipient, asset: quote.assetOut },
+              requoteAfter: true,
+              costs: { rentNative: MOCK_ACCOUNT_RENT.toString() },
+            },
+          ]
         : [];
     if (quote.assetIn === NATIVE) return [...setup, { label: "swap", payload: swap, recipient, ...(setup.length ? { dependsOnPrevious: true } : {}) }];
     return [
@@ -145,14 +189,16 @@ export class MockDriver implements ChainDriver {
     const p = tx.payload as Record<string, string>;
     const native = await this.getBalance(wallet, NATIVE);
     if (native < FEE_PER_TX) return { ok: false, error: "insufficient funds for gas", fee: FEE_PER_TX, amountOut: null };
-    if (p.type === "prepare" && native < FEE_PER_TX + MOCK_ACCOUNT_RENT) return { ok: false, error: "insufficient funds for rent", fee: FEE_PER_TX, amountOut: null };
+    if (p.type === "prepare" && native < FEE_PER_TX + MOCK_ACCOUNT_RENT)
+      return { ok: false, error: "insufficient funds for rent", fee: FEE_PER_TX, amountOut: null };
     if (p.type === "swap" || p.type === "transfer") {
       const asset = p.type === "swap" ? p.assetIn! : p.asset!;
       const need = BigInt(p.type === "swap" ? p.amountIn! : p.amount!) + (asset === NATIVE ? FEE_PER_TX : 0n);
       if ((await this.getBalance(wallet, asset)) < need) return { ok: false, error: "transfer amount exceeds balance", fee: FEE_PER_TX, amountOut: null };
     }
     if (p.type === "swap") {
-      if (p.assetOut === MOCK_TOKENS[4]!.address) return { ok: false, error: "execution reverted: TRANSFER_FROM_FAILED (honeypot)", fee: FEE_PER_TX, amountOut: null };
+      if (p.assetOut === MOCK_TOKENS[4]!.address)
+        return { ok: false, error: "execution reverted: TRANSFER_FROM_FAILED (honeypot)", fee: FEE_PER_TX, amountOut: null };
       const out = this.amountOut(p.assetIn!, p.assetOut!, BigInt(p.amountIn!));
       if (out < BigInt(p.minOut!)) return { ok: false, error: "execution reverted: INSUFFICIENT_OUTPUT_AMOUNT", fee: FEE_PER_TX, amountOut: out };
       return { ok: true, error: null, fee: FEE_PER_TX, amountOut: out };
@@ -199,7 +245,16 @@ export class MockDriver implements ChainDriver {
     // Like a real chain: what lands on someone other than the sender is an incoming transfer for that address's scan.
     for (const o of outs) {
       if (o.owner === from.toLowerCase()) continue;
-      this.deposits.push({ to: o.owner, txHash: signed.hash, logIndex: o.asset === NATIVE ? -1 : 0, asset: o.asset, amount: o.amount, from, height, timestamp: Date.now() });
+      this.deposits.push({
+        to: o.owner,
+        txHash: signed.hash,
+        logIndex: o.asset === NATIVE ? -1 : 0,
+        asset: o.asset,
+        amount: o.amount,
+        from,
+        height,
+        timestamp: Date.now(),
+      });
     }
   }
 
@@ -249,8 +304,8 @@ export class MockDriver implements ChainDriver {
   }
   /** Constant-product pool with POOL_DEPTH_USD on each side, 0.3% fee. */
   private amountOut(assetIn: string, assetOut: string, amountIn: bigint): bigint {
-    const reserveIn = BigInt(Math.round((POOL_DEPTH_USD / this.priceOf(assetIn)) * 1e6)) * 10n ** BigInt(this.decimalsOf(assetIn)) / 1_000_000n;
-    const reserveOut = BigInt(Math.round((POOL_DEPTH_USD / this.priceOf(assetOut)) * 1e6)) * 10n ** BigInt(this.decimalsOf(assetOut)) / 1_000_000n;
+    const reserveIn = (BigInt(Math.round((POOL_DEPTH_USD / this.priceOf(assetIn)) * 1e6)) * 10n ** BigInt(this.decimalsOf(assetIn))) / 1_000_000n;
+    const reserveOut = (BigInt(Math.round((POOL_DEPTH_USD / this.priceOf(assetOut)) * 1e6)) * 10n ** BigInt(this.decimalsOf(assetOut))) / 1_000_000n;
     const inWithFee = amountIn * 997n;
     return (inWithFee * reserveOut) / (reserveIn * 1000n + inWithFee);
   }

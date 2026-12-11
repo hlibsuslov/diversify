@@ -2,7 +2,28 @@
  * Dev-only in-memory API. Enabled with VITE_MOCK=1 (see main.tsx); never part of a production bundle.
  * Query flags on first load: ?mock=signin,setup,vault-new,vault-locked,live,kill,empty,error,bulk
  */
-import { basketDiffIsEmpty, CHAINS, cleanSources, diffBasket, LIVE_CONFIRM_PHRASE, NATIVE, TRUSTED_RANK_MAX, type AddressBookEntry, type Basket, type BasketChange, type ChainKey, type Deposit, type Execution, type QuoteView, type StreamEvent, type Strategy, type Token, VAULT_BACKUP_FORMAT, type VaultBackup, type Wallet } from "@diversify/shared";
+import {
+  basketDiffIsEmpty,
+  CHAINS,
+  cleanSources,
+  diffBasket,
+  LIVE_CONFIRM_PHRASE,
+  NATIVE,
+  TRUSTED_RANK_MAX,
+  type AddressBookEntry,
+  type Basket,
+  type BasketChange,
+  type ChainKey,
+  type Deposit,
+  type Execution,
+  type QuoteView,
+  type StreamEvent,
+  type Strategy,
+  type Token,
+  VAULT_BACKUP_FORMAT,
+  type VaultBackup,
+  type Wallet,
+} from "@diversify/shared";
 import type { BatchPreview } from "@/lib/types";
 import { setTokenIconResolver } from "@/components/common/token-icon";
 import * as seed from "./mock-data";
@@ -24,8 +45,22 @@ const flags = new Set((new URLSearchParams(window.location.search).get("mock") ?
 const empty = flags.has("empty");
 
 const db = {
-  session: { authenticated: !flags.has("signin") && !flags.has("setup"), address: seed.OWNER_ADDRESS as string | null, kind: "evm" as "evm" | "solana" | "local" | null, authMode: "wallet" as const, setupRequired: flags.has("setup") },
-  vault: { initialized: !flags.has("vault-new"), unlocked: !flags.has("vault-new") && !flags.has("vault-locked"), autoUnlock: false, hasSeed: !flags.has("noseed"), seedBackedUp: !flags.has("noseed") && !flags.has("unbacked"), derivedWallets: 2, importedWallets: 1 },
+  session: {
+    authenticated: !flags.has("signin") && !flags.has("setup"),
+    address: seed.OWNER_ADDRESS as string | null,
+    kind: "evm" as "evm" | "solana" | "local" | null,
+    authMode: "wallet" as const,
+    setupRequired: flags.has("setup"),
+  },
+  vault: {
+    initialized: !flags.has("vault-new"),
+    unlocked: !flags.has("vault-new") && !flags.has("vault-locked"),
+    autoUnlock: false,
+    hasSeed: !flags.has("noseed"),
+    seedBackedUp: !flags.has("noseed") && !flags.has("unbacked"),
+    derivedWallets: 2,
+    importedWallets: 1,
+  },
   settings: seed.buildSettings(),
   chains: seed.buildChains(),
   wallets: empty ? ([] as Wallet[]) : seed.buildWallets(),
@@ -35,7 +70,9 @@ const db = {
   baskets: empty ? ([] as Basket[]) : seed.buildBaskets(),
   basketChanges: empty ? ([] as BasketChange[]) : seed.buildBasketChanges(),
   // ?mock=strategies-2 keeps only the first two strategies (few strategies get the large cards).
-  strategies: empty ? ([] as Strategy[]) : seed.buildStrategies().slice(0, Number([...flags].find((f) => /^strategies-\d+$/.test(f))?.split("-")[1] ?? Infinity)),
+  strategies: empty
+    ? ([] as Strategy[])
+    : seed.buildStrategies().slice(0, Number([...flags].find((f) => /^strategies-\d+$/.test(f))?.split("-")[1] ?? Infinity)),
   ...(empty ? { deposits: [] as Deposit[], executions: [] as Execution[] } : seed.buildDepositsAndExecutions()),
   events: empty ? [] : seed.buildEvents(),
   apiKeys: empty ? [] : seed.buildApiKeys(),
@@ -89,7 +126,8 @@ const find = <T extends { id: string }>(list: T[], id: string | undefined, what:
 const tokenOf = (chain: string, address: string) => db.tokens.find((t) => t.chain === chain && t.address.toLowerCase() === address.toLowerCase());
 
 function assetInfo(chain: ChainKey, asset: string) {
-  if (asset === NATIVE) return { symbol: CHAINS[chain].nativeSymbol, decimals: CHAINS[chain].nativeDecimals, price: seed.NATIVE_PRICE[chain] ?? 1, liq: 100_000_000 };
+  if (asset === NATIVE)
+    return { symbol: CHAINS[chain].nativeSymbol, decimals: CHAINS[chain].nativeDecimals, price: seed.NATIVE_PRICE[chain] ?? 1, liq: 100_000_000 };
   const t = tokenOf(chain, asset);
   if (!t) throw new MockHttpError(400, "unknown_token", "Unknown token for this chain. Import it first.");
   return { symbol: t.symbol, decimals: t.decimals, price: t.market?.priceUsd ?? 1, liq: t.market?.liquidityUsd ?? 0 };
@@ -190,7 +228,11 @@ const page = <T>(items: T[], q: URLSearchParams, max = 100) => {
 route("GET", "/auth/session", () => db.session);
 const mockAdmins = [{ kind: "evm" as const, address: "0x71c7656ec7ab88b098defb751b7401b5f6d8976f", current: true, configured: false }];
 route("GET", "/auth/admins", () => mockAdmins);
-route("POST", "/auth/link/challenge", ({ body }) => ({ message: `Link this wallet to diversify\nAddress: ${body.address}\nNonce: ${seed.hex(16)}`, nonce: seed.hex(16), expiresAt: new Date(Date.now() + 300_000).toISOString() }));
+route("POST", "/auth/link/challenge", ({ body }) => ({
+  message: `Link this wallet to diversify\nAddress: ${body.address}\nNonce: ${seed.hex(16)}`,
+  nonce: seed.hex(16),
+  expiresAt: new Date(Date.now() + 300_000).toISOString(),
+}));
 route("POST", "/auth/link/verify", ({ body }) => {
   if (!mockAdmins.some((a) => a.address === body.address)) mockAdmins.push({ kind: body.kind, address: body.address, current: false, configured: false });
   return mockAdmins;
@@ -201,7 +243,11 @@ route("DELETE", "/auth/admins/:kind/:address", ({ params }) => {
   mockAdmins.splice(i, 1);
   return mockAdmins;
 });
-route("POST", "/auth/challenge", ({ body }) => ({ message: `Sign in to diversify\nAddress: ${body.address}\nNonce: ${seed.hex(16)}`, nonce: seed.hex(16), expiresAt: new Date(Date.now() + 300_000).toISOString() }));
+route("POST", "/auth/challenge", ({ body }) => ({
+  message: `Sign in to diversify\nAddress: ${body.address}\nNonce: ${seed.hex(16)}`,
+  nonce: seed.hex(16),
+  expiresAt: new Date(Date.now() + 300_000).toISOString(),
+}));
 route("POST", "/auth/verify", ({ body }) => {
   if (db.session.setupRequired && !body.setupCode) throw new MockHttpError(403, "setup_code_required", "Enter the setup code from the server log.");
   Object.assign(db.session, { authenticated: true, address: body.address, kind: body.kind, setupRequired: false });
@@ -285,12 +331,29 @@ route("POST", "/settings/kill-switch", ({ body }) => {
 route("GET", "/wallets", () => db.wallets);
 route("POST", "/wallets", ({ body }) => {
   const chain = body.chain as ChainKey;
-  const address = body.mode === "watch" ? body.address : CHAINS[chain].kind === "solana" ? Array.from({ length: 44 }, () => "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz123456789"[Math.floor(Math.random() * 57)]).join("") : `0x${seed.hex(40)}`;
+  const address =
+    body.mode === "watch"
+      ? body.address
+      : CHAINS[chain].kind === "solana"
+        ? Array.from({ length: 44 }, () => "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz123456789"[Math.floor(Math.random() * 57)]).join("")
+        : `0x${seed.hex(40)}`;
   const keySource = body.mode === "derive" ? "seed" : body.mode === "watch" ? "watch" : "standalone";
   if (body.mode === "derive" && !db.vault.hasSeed) throw new MockHttpError(400, "no_seed", "Create a recovery phrase first.");
   const index = db.wallets.filter((w) => w.keySource === "seed").length;
   const path = CHAINS[chain].kind === "solana" ? `m/44'/501'/${index}'/0'` : `m/44'/60'/0'/0/${index}`;
-  const w: Wallet = { id: seed.newId("w"), chain, address, label: body.label, role: body.role ?? "deposit", hasKey: body.mode !== "watch", keySource, derivationPath: keySource === "seed" ? path : null, vault: null, enabled: true, createdAt: new Date().toISOString() };
+  const w: Wallet = {
+    id: seed.newId("w"),
+    chain,
+    address,
+    label: body.label,
+    role: body.role ?? "deposit",
+    hasKey: body.mode !== "watch",
+    keySource,
+    derivationPath: keySource === "seed" ? path : null,
+    vault: null,
+    enabled: true,
+    createdAt: new Date().toISOString(),
+  };
   db.wallets.push(w);
   db.balances[w.id] = [];
   if (keySource === "seed") db.vault.derivedWallets += 1;
@@ -310,7 +373,8 @@ route("POST", "/vaults/prepare", () => {
 });
 route("POST", "/withdraw", ({ body }) => {
   const w = find(db.wallets, body.walletId, "Wallet");
-  if (!db.addressBook.some((e) => e.chain === w.chain && e.address.toLowerCase() === String(body.to).toLowerCase())) throw new MockHttpError(400, "not_in_address_book", `${body.to} is not in the address book for ${CHAINS[w.chain].name}. Add it there first.`);
+  if (!db.addressBook.some((e) => e.chain === w.chain && e.address.toLowerCase() === String(body.to).toLowerCase()))
+    throw new MockHttpError(400, "not_in_address_book", `${body.to} is not in the address book for ${CHAINS[w.chain].name}. Add it there first.`);
   return newExecution({ kind: "withdraw", chain: w.chain, walletId: w.id, assetIn: body.asset, amountIn: body.amount, toAddress: body.to });
 });
 
@@ -361,7 +425,24 @@ route("GET", "/tokens", ({ query: q }) => {
 route("POST", "/tokens/import", ({ body }) => {
   const existing = tokenOf(body.chain, body.address);
   if (existing) return existing;
-  const t: Token = { chain: body.chain, address: body.address, symbol: `TKN${seed.hex(2).toUpperCase()}`, name: "Imported token", decimals: 18, logoUrl: null, assetClass: "crypto", stock: null, sources: ["on-chain"], verified: false, favorite: false, tags: ["imported"], market: null, risk: null, rank: null, updatedAt: new Date().toISOString() };
+  const t: Token = {
+    chain: body.chain,
+    address: body.address,
+    symbol: `TKN${seed.hex(2).toUpperCase()}`,
+    name: "Imported token",
+    decimals: 18,
+    logoUrl: null,
+    assetClass: "crypto",
+    stock: null,
+    sources: ["on-chain"],
+    verified: false,
+    favorite: false,
+    tags: ["imported"],
+    market: null,
+    risk: null,
+    rank: null,
+    updatedAt: new Date().toISOString(),
+  };
   db.tokens.unshift(t);
   return t;
 });
@@ -380,9 +461,21 @@ route("POST", "/tokens/:chain/:address/refresh", ({ params }) => {
   const t = tokenOf(params.chain as string, params.address as string);
   if (!t) throw new MockHttpError(404, "not_found", "Token not found");
   const now = new Date().toISOString();
-  t.market = t.market ?? { priceUsd: 0.0123, liquidityUsd: 84_000, volume24hUsd: 210_000, fdvUsd: 1_200_000, marketCapUsd: 900_000, priceChange24hPct: 4.2, pairCreatedAt: now, topPairUrl: null, updatedAt: now };
+  t.market = t.market ?? {
+    priceUsd: 0.0123,
+    liquidityUsd: 84_000,
+    volume24hUsd: 210_000,
+    fdvUsd: 1_200_000,
+    marketCapUsd: 900_000,
+    priceChange24hPct: 4.2,
+    pairCreatedAt: now,
+    topPairUrl: null,
+    updatedAt: now,
+  };
   t.market.updatedAt = now;
-  t.risk = t.risk ? { ...t.risk, checkedAt: now } : { level: "medium", flags: [{ code: "low_liquidity", severity: "warn", message: "Pool liquidity is below $150K." }], checkedAt: now };
+  t.risk = t.risk
+    ? { ...t.risk, checkedAt: now }
+    : { level: "medium", flags: [{ code: "low_liquidity", severity: "warn", message: "Pool liquidity is below $150K." }], checkedAt: now };
   return t;
 });
 
@@ -396,7 +489,14 @@ function withState(s: Strategy): Strategy {
   const ms = PERIOD_MS[s.allocation.period];
   const n = Math.floor((Date.now() - anchor) / ms);
   const len = s.allocation.basketIds.length;
-  return { ...s, state: { ...s.state, activeBasketId: n < 0 ? null : (s.allocation.basketIds[n % len] ?? null), nextBasketAt: new Date(anchor + (Math.max(n, -1) + 1) * ms).toISOString() } };
+  return {
+    ...s,
+    state: {
+      ...s.state,
+      activeBasketId: n < 0 ? null : (s.allocation.basketIds[n % len] ?? null),
+      nextBasketAt: new Date(anchor + (Math.max(n, -1) + 1) * ms).toISOString(),
+    },
+  };
 }
 
 function usdToBase(chain: ChainKey, asset: string, usd: number): string {
@@ -410,8 +510,12 @@ function previewOf(s: Strategy): BatchPreview {
   const total = s.state.potUsd ?? 0;
   if (!basket || total === 0) return { basketId: basket?.id ?? "", totalUsd: total, feeEstimateUsd: 0, legs: [] };
   // Deterministic stand-in for "what you hold now" so the weights look plausible.
-  const scored = basket.items.map((it, i) => ({ it, current: Math.max(100, it.weightBps + ((i * 7 + 3) % 9 - 4) * 100) }));
-  const chosen = (s.rebalance === "drift" ? [...scored].sort((a, b) => a.current - a.it.weightBps - (b.current - b.it.weightBps)) : [...scored].sort((a, b) => b.it.weightBps - a.it.weightBps)).slice(0, s.maxAssetsPerBuy);
+  const scored = basket.items.map((it, i) => ({ it, current: Math.max(100, it.weightBps + (((i * 7 + 3) % 9) - 4) * 100) }));
+  const chosen = (
+    s.rebalance === "drift"
+      ? [...scored].sort((a, b) => a.current - a.it.weightBps - (b.current - b.it.weightBps))
+      : [...scored].sort((a, b) => b.it.weightBps - a.it.weightBps)
+  ).slice(0, s.maxAssetsPerBuy);
   const weightSum = chosen.reduce((n, c) => n + c.it.weightBps, 0);
   const legs = chosen.map((c) => {
     const usd = s.rebalance === "drift" ? total / chosen.length : (total * c.it.weightBps) / weightSum;
@@ -423,18 +527,37 @@ function previewOf(s: Strategy): BatchPreview {
     } catch (err) {
       error = err instanceof Error ? err.message : "No route";
     }
-    return { assetIn: potAsset, assetOut: c.it.token, symbolOut: tokenOf(s.chain, c.it.token)?.symbol ?? null, amountIn, usdValue: Math.round(usd * 100) / 100, targetWeightBps: c.it.weightBps, currentWeightBps: c.current, quote: q, error };
+    return {
+      assetIn: potAsset,
+      assetOut: c.it.token,
+      symbolOut: tokenOf(s.chain, c.it.token)?.symbol ?? null,
+      amountIn,
+      usdValue: Math.round(usd * 100) / 100,
+      targetWeightBps: c.it.weightBps,
+      currentWeightBps: c.current,
+      quote: q,
+      error,
+    };
   });
   const dest = s.destination;
   const policy = dest.mode === "forward" ? dest.delivery : null;
   const plan = dest.mode === "hold" ? ("none" as const) : policy === "forward" ? ("forward" as const) : ("direct" as const);
   const swapFeeUsd = Math.round(legs.length * 0.31 * 100) / 100;
   return {
-    basketId: basket.id, totalUsd: total, feeEstimateUsd: swapFeeUsd, legs,
+    basketId: basket.id,
+    totalUsd: total,
+    feeEstimateUsd: swapFeeUsd,
+    legs,
     delivery: {
-      chain: s.chain, source: db.wallets.find((w) => w.id === s.walletId)?.address ?? "", recipient: dest.mode === "forward" ? dest.address : null,
+      chain: s.chain,
+      source: db.wallets.find((w) => w.id === s.walletId)?.address ?? "",
+      recipient: dest.mode === "forward" ? dest.address : null,
       recipientLabel: dest.mode === "forward" ? (db.addressBook.find((e) => e.address.toLowerCase() === dest.address.toLowerCase())?.label ?? null) : null,
-      policy, plan, swapFeeUsd, forwardFeeUsd: dest.mode === "forward" ? Math.round(legs.length * 0.2 * 100) / 100 : null, transactions: legs.length * (plan === "forward" ? 2 : 1),
+      policy,
+      plan,
+      swapFeeUsd,
+      forwardFeeUsd: dest.mode === "forward" ? Math.round(legs.length * 0.2 * 100) / 100 : null,
+      transactions: legs.length * (plan === "forward" ? 2 : 1),
     },
   };
 }
@@ -443,7 +566,22 @@ function runBatch(s: Strategy): number {
   const preview = previewOf(s);
   const batchId = seed.newId("batch");
   for (const leg of preview.legs) {
-    newExecution({ kind: "auto_buy", chain: s.chain, walletId: s.walletId, strategyId: s.id, batchId, assetIn: leg.assetIn, assetOut: leg.assetOut, amountIn: leg.amountIn, expectedOut: leg.quote?.expectedOut ?? null, minOut: leg.quote?.minOut ?? null, dex: leg.quote?.dex ?? null, route: leg.quote?.route ?? null, priceImpactBps: leg.quote?.priceImpactBps ?? null, usdValue: leg.usdValue });
+    newExecution({
+      kind: "auto_buy",
+      chain: s.chain,
+      walletId: s.walletId,
+      strategyId: s.id,
+      batchId,
+      assetIn: leg.assetIn,
+      assetOut: leg.assetOut,
+      amountIn: leg.amountIn,
+      expectedOut: leg.quote?.expectedOut ?? null,
+      minOut: leg.quote?.minOut ?? null,
+      dex: leg.quote?.dex ?? null,
+      route: leg.quote?.route ?? null,
+      priceImpactBps: leg.quote?.priceImpactBps ?? null,
+      usdValue: leg.usdValue,
+    });
   }
   s.state = { ...s.state, pot: [], potUsd: 0, lastBatchAt: new Date().toISOString(), waitingReason: null };
   return preview.legs.length;
@@ -461,7 +599,15 @@ route("PUT", "/baskets/:id", ({ params, body }) => {
   const before = basket.items;
   Object.assign(basket, body, { updatedAt: new Date().toISOString() });
   const diff = diffBasket(basket.chain, before, basket.items);
-  if (!basketDiffIsEmpty(diff)) db.basketChanges.unshift({ id: Math.max(0, ...db.basketChanges.map((c) => c.id)) + 1, basketId: basket.id, basketName: basket.name, at: basket.updatedAt, before, after: basket.items });
+  if (!basketDiffIsEmpty(diff))
+    db.basketChanges.unshift({
+      id: Math.max(0, ...db.basketChanges.map((c) => c.id)) + 1,
+      basketId: basket.id,
+      basketName: basket.name,
+      at: basket.updatedAt,
+      before,
+      after: basket.items,
+    });
   return basket;
 });
 route("DELETE", "/baskets/:id", ({ params }) => {
@@ -505,12 +651,24 @@ route("GET", "/strategies/:id/funding", ({ params }) => {
   const usdc = s.chain === "solana" ? "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v" : "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48";
   return [
     { asset: usdc, symbol: "USDC", decimals: 6, balance: "152400000", reserved: "7400000", available: "145000000", availableUsd: 145 },
-    { asset: "native", symbol: s.chain === "solana" ? "SOL" : s.chain === "bsc" ? "BNB" : "ETH", decimals: s.chain === "solana" ? 9 : 18, balance: "90000000000000000", reserved: "30000000000000000", available: "60000000000000000", availableUsd: 37.2 },
+    {
+      asset: "native",
+      symbol: s.chain === "solana" ? "SOL" : s.chain === "bsc" ? "BNB" : "ETH",
+      decimals: s.chain === "solana" ? 9 : 18,
+      balance: "90000000000000000",
+      reserved: "30000000000000000",
+      available: "60000000000000000",
+      availableUsd: 37.2,
+    },
   ];
 });
 route("POST", "/strategies/:id/fund", ({ params, body }) => {
   const s = find(db.strategies, params.id, "Strategy");
-  return { added: body.amount === "max" ? "145000000" : body.amount, executions: body.runNow ? runBatch(s) : 0, waitingReason: body.runNow ? null : "Waits for the next daily buy" };
+  return {
+    added: body.amount === "max" ? "145000000" : body.amount,
+    executions: body.runNow ? runBatch(s) : 0,
+    waitingReason: body.runNow ? null : "Waits for the next daily buy",
+  };
 });
 
 // Activity
@@ -521,15 +679,38 @@ route("GET", "/activity/trace/:id", ({ params }) => {
   return trace;
 });
 const paged = <T>(items: T[], q: URLSearchParams) => ({ items: page(items, q, 100), total: items.length });
-route("GET", "/deposits", ({ query: q }) => paged(db.deposits.filter((d) => (!q.get("chain") || d.chain === q.get("chain")) && (!q.get("walletId") || d.walletId === q.get("walletId"))), q));
+route("GET", "/deposits", ({ query: q }) =>
+  paged(
+    db.deposits.filter((d) => (!q.get("chain") || d.chain === q.get("chain")) && (!q.get("walletId") || d.walletId === q.get("walletId"))),
+    q,
+  ),
+);
 route("POST", "/deposits/simulate", ({ body }) => {
   const w = find(db.wallets, body.walletId, "Wallet");
   const info = assetInfo(w.chain, body.asset);
   const usd = (Number(BigInt(body.amount) / 10n ** BigInt(Math.max(0, info.decimals - 6))) / 1e6) * info.price;
-  const dep: Deposit = { id: seed.newId("d"), chain: w.chain, walletId: w.id, txHash: `0x${seed.hex(64)}`, logIndex: 0, asset: body.asset, symbol: info.symbol, decimals: info.decimals, amount: body.amount, fromAddress: null, blockNumber: "0", status: "confirmed", usdValue: Math.round(usd * 100) / 100, simulated: true, detectedAt: new Date().toISOString() };
+  const dep: Deposit = {
+    id: seed.newId("d"),
+    chain: w.chain,
+    walletId: w.id,
+    txHash: `0x${seed.hex(64)}`,
+    logIndex: 0,
+    asset: body.asset,
+    symbol: info.symbol,
+    decimals: info.decimals,
+    amount: body.amount,
+    fromAddress: null,
+    blockNumber: "0",
+    status: "confirmed",
+    usdValue: Math.round(usd * 100) / 100,
+    simulated: true,
+    detectedAt: new Date().toISOString(),
+  };
   db.deposits.unshift(dep);
   emit({ type: "deposit", deposit: dep });
-  for (const s of db.strategies.filter((x) => x.enabled && x.walletId === w.id && (x.triggerAssets.includes(body.asset) || (x.triggerAssets.includes("*") && body.asset !== NATIVE)))) {
+  for (const s of db.strategies.filter(
+    (x) => x.enabled && x.walletId === w.id && (x.triggerAssets.includes(body.asset) || (x.triggerAssets.includes("*") && body.asset !== NATIVE)),
+  )) {
     const share = (BigInt(body.amount) * BigInt(s.percentBps)) / 10_000n;
     const entry = s.state.pot.find((p) => p.asset === body.asset);
     const addUsd = Math.round(((usd * s.percentBps) / 10_000) * 100) / 100;
@@ -546,7 +727,12 @@ route("POST", "/deposits/simulate", ({ body }) => {
 });
 route("GET", "/executions", ({ query: q }) =>
   paged(
-    db.executions.filter((e) => (["status", "kind", "chain"] as const).every((k) => !q.get(k) || e[k] === q.get(k)) && (!q.get("strategyId") || e.strategyId === q.get("strategyId")) && (!q.get("walletId") || e.walletId === q.get("walletId"))),
+    db.executions.filter(
+      (e) =>
+        (["status", "kind", "chain"] as const).every((k) => !q.get(k) || e[k] === q.get(k)) &&
+        (!q.get("strategyId") || e.strategyId === q.get("strategyId")) &&
+        (!q.get("walletId") || e.walletId === q.get("walletId")),
+    ),
     q,
   ),
 );
@@ -581,14 +767,34 @@ route("POST", "/trade/quote", ({ body }) => {
 route("POST", "/trade/execute", ({ body }) => {
   const w = find(db.wallets, body.walletId, "Wallet");
   const q = quote(w.chain, body.assetIn, body.assetOut, body.amountIn, body.slippageBps ?? 100);
-  return newExecution({ kind: "manual_buy", chain: w.chain, walletId: w.id, assetIn: body.assetIn, assetOut: body.assetOut, amountIn: body.amountIn, expectedOut: q.expectedOut, minOut: q.minOut, dex: q.dex, route: q.route, priceImpactBps: q.priceImpactBps, usdValue: q.usdValueIn });
+  return newExecution({
+    kind: "manual_buy",
+    chain: w.chain,
+    walletId: w.id,
+    assetIn: body.assetIn,
+    assetOut: body.assetOut,
+    amountIn: body.amountIn,
+    expectedOut: q.expectedOut,
+    minOut: q.minOut,
+    dex: q.dex,
+    route: q.route,
+    priceImpactBps: q.priceImpactBps,
+    usdValue: q.usdValueIn,
+  });
 });
 
 // Analytics, events, keys
-route("GET", "/analytics", ({ query: q }) => ({ ...seed.buildAnalytics((q.get("range") as "7d") ?? "30d", db.strategies, db.baskets), includePaper: q.get("includePaper") !== "false" }));
+route("GET", "/analytics", ({ query: q }) => ({
+  ...seed.buildAnalytics((q.get("range") as "7d") ?? "30d", db.strategies, db.baskets),
+  includePaper: q.get("includePaper") !== "false",
+}));
 route("GET", "/events", ({ query: q }) => {
   const before = q.get("beforeId") ? Number(q.get("beforeId")) : Infinity;
-  return page(db.events.filter((e) => e.id < before && (!q.get("level") || e.level === q.get("level"))), q, 100);
+  return page(
+    db.events.filter((e) => e.id < before && (!q.get("level") || e.level === q.get("level"))),
+    q,
+    100,
+  );
 });
 route("GET", "/api-keys", () => db.apiKeys);
 route("POST", "/api-keys", ({ body }) => {
@@ -601,7 +807,10 @@ route("DELETE", "/api-keys/:id", ({ params }) => {
 });
 
 // Gas, keys and recovery phrase
-const WORDS = "abandon ability able about above absent absorb abstract absurd abuse access accident account accuse achieve acid acoustic acquire across act action actor actress actual adapt add addict address adjust admit adult advance advice aerobic affair afford afraid again age agent agree ahead aim air airport aisle alarm album alcohol alert alien all alley allow almost alone alpha already also alter always amateur amazing among amount amused analyst anchor ancient anger angle angry animal ankle announce annual another answer antenna antique anxiety any apart apology appear apple approve april arch arctic area arena argue arm armed armor army around arrange arrest arrive arrow art artefact artist artwork ask aspect assault asset assist assume asthma athlete atom attack attend attitude attract auction audit august aunt author auto autumn average avocado avoid awake aware away awesome awful awkward axis".split(" ");
+const WORDS =
+  "abandon ability able about above absent absorb abstract absurd abuse access accident account accuse achieve acid acoustic acquire across act action actor actress actual adapt add addict address adjust admit adult advance advice aerobic affair afford afraid again age agent agree ahead aim air airport aisle alarm album alcohol alert alien all alley allow almost alone alpha already also alter always amateur amazing among amount amused analyst anchor ancient anger angle angry animal ankle announce annual another answer antenna antique anxiety any apart apology appear apple approve april arch arctic area arena argue arm armed armor army around arrange arrest arrive arrow art artefact artist artwork ask aspect assault asset assist assume asthma athlete atom attack attend attitude attract auction audit august aunt author auto autumn average avocado avoid awake aware away awesome awful awkward axis".split(
+    " ",
+  );
 let phrase: string[] = [];
 const makePhrase = (n: number) => Array.from({ length: n }, (_, i) => WORDS[(i * 7 + Math.floor(Math.random() * 40)) % WORDS.length] as string);
 route("GET", "/wallets/:id/gas", ({ params }) => {
@@ -612,7 +821,9 @@ route("GET", "/wallets/:id/gas", ({ params }) => {
 route("POST", "/wallets/:id/reveal", ({ params, body }) => {
   const w = find(db.wallets, params.id, "Wallet");
   if (body.password === "wrong") throw new MockHttpError(401, "bad_password", "That password is not correct.");
-  return CHAINS[w.chain].kind === "solana" ? { privateKey: `${seed.hex(10)}3xKq${seed.hex(20)}`.replace(/[0-9a-f]{4}/g, "Zq7K"), format: "base58" } : { privateKey: `0x${seed.hex(64)}`, format: "hex" };
+  return CHAINS[w.chain].kind === "solana"
+    ? { privateKey: `${seed.hex(10)}3xKq${seed.hex(20)}`.replace(/[0-9a-f]{4}/g, "Zq7K"), format: "base58" }
+    : { privateKey: `0x${seed.hex(64)}`, format: "hex" };
 });
 route("POST", "/vault/seed", ({ body }) => {
   phrase = body.mode === "import" ? String(body.mnemonic).split(/\s+/) : makePhrase(body.words ?? 24);
@@ -634,7 +845,14 @@ route("POST", "/vault/password", ({ body }) => {
 });
 route("POST", "/vault/backup", ({ body }) => {
   if (body.password === "wrong") throw new MockHttpError(401, "bad_password", "That password is not correct.");
-  const backup: VaultBackup = { format: VAULT_BACKUP_FORMAT, version: 1, createdAt: new Date().toISOString(), header: { kdf: "scrypt" }, seed: seed.hex(64), wallets: [] };
+  const backup: VaultBackup = {
+    format: VAULT_BACKUP_FORMAT,
+    version: 1,
+    createdAt: new Date().toISOString(),
+    header: { kdf: "scrypt" },
+    seed: seed.hex(64),
+    wallets: [],
+  };
   return backup;
 });
 route("POST", "/vault/restore", ({ body }) => {
@@ -664,19 +882,34 @@ route("GET", "/integrations/telegram", () => db.telegram);
 /** Demo bind link: the "owner" opens it a few seconds later. */
 function mockBind() {
   const expiresAt = new Date(Date.now() + 15 * 60_000).toISOString();
-  const code = Array.from(crypto.getRandomValues(new Uint8Array(18)), (b) => "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"[b % 64]).join("");
+  const code = Array.from(crypto.getRandomValues(new Uint8Array(18)), (b) => "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"[b % 64]).join(
+    "",
+  );
   db.telegram = { ...db.telegram, bindExpiresAt: expiresAt };
   clearTimeout(telegramTimer);
   telegramTimer = setTimeout(() => (db.telegram = { ...db.telegram, status: "active", boundUserId: "100200300", bindExpiresAt: null }), 7000);
   return { ...db.telegram, bind: { code, url: `https://t.me/${db.telegram.botUsername}?start=${code}`, expiresAt } };
 }
 route("PUT", "/integrations/telegram", ({ body }) => {
-  db.telegram = { ...db.telegram, configured: true, botUsername: "diversify_demo_bot", ownerUsername: String(body.ownerUsername).replace(/^@/, ""), status: "waiting_for_start", boundUserId: null, lastError: null, notifications: { ...db.telegram.notifications, ...body.notifications } };
+  db.telegram = {
+    ...db.telegram,
+    configured: true,
+    botUsername: "diversify_demo_bot",
+    ownerUsername: String(body.ownerUsername).replace(/^@/, ""),
+    status: "waiting_for_start",
+    boundUserId: null,
+    lastError: null,
+    notifications: { ...db.telegram.notifications, ...body.notifications },
+  };
   return mockBind();
 });
 route("POST", "/integrations/telegram/rebind", () => mockBind());
 route("PATCH", "/integrations/telegram", ({ body }) => {
-  db.telegram = { ...db.telegram, ...(body.ownerUsername && { ownerUsername: String(body.ownerUsername).replace(/^@/, "") }), notifications: { ...db.telegram.notifications, ...body.notifications } };
+  db.telegram = {
+    ...db.telegram,
+    ...(body.ownerUsername && { ownerUsername: String(body.ownerUsername).replace(/^@/, "") }),
+    notifications: { ...db.telegram.notifications, ...body.notifications },
+  };
   return db.telegram;
 });
 route("DELETE", "/integrations/telegram", () => {
@@ -691,7 +924,11 @@ route("POST", "/integrations/telegram/test", () => {
 // ---------- Install ----------
 
 const delay = (ms: number) => new Promise((r) => setTimeout(r, ms));
-const json = (data: unknown, status = 200) => new Response(data === undefined ? null : JSON.stringify(data), { status: data === undefined && status === 200 ? 204 : status, headers: { "Content-Type": "application/json" } });
+const json = (data: unknown, status = 200) =>
+  new Response(data === undefined ? null : JSON.stringify(data), {
+    status: data === undefined && status === 200 ? 204 : status,
+    headers: { "Content-Type": "application/json" },
+  });
 
 /** Colored discs with a letter, as data URLs, so icon rows look real in the mock. */
 function mockIcon(chain: ChainKey, asset: string): string {
@@ -713,7 +950,8 @@ export function installMock() {
     const method = (init?.method ?? "GET").toUpperCase();
     await delay(140 + Math.random() * 220);
     try {
-      if (flags.has("error") && !path.startsWith("/auth") && !path.startsWith("/vault")) throw new MockHttpError(500, "internal", "Mock server error: the database is unreachable.");
+      if (flags.has("error") && !path.startsWith("/auth") && !path.startsWith("/vault"))
+        throw new MockHttpError(500, "internal", "Mock server error: the database is unreachable.");
       for (const r of routes) {
         if (r.method !== method) continue;
         const m = r.re.exec(path);
@@ -731,4 +969,3 @@ export function installMock() {
   window.EventSource = MockEventSource as unknown as typeof EventSource;
   console.info("[diversify] mock API enabled", [...flags]);
 }
-

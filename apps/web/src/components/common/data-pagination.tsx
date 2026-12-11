@@ -21,7 +21,9 @@ export function DataPagination({ offset, limit, count, total, onChange }: DataPa
   return (
     <div className="flex items-center justify-between gap-3 text-xs text-muted-foreground">
       <span className="tabular-nums">
-        {total !== undefined ? t("common.pageRange", { from: formatInt(from), to: formatInt(to), total: formatInt(total) }) : `${formatInt(from)}–${formatInt(to)}`}
+        {total !== undefined
+          ? t("common.pageRange", { from: formatInt(from), to: formatInt(to), total: formatInt(total) })
+          : `${formatInt(from)}–${formatInt(to)}`}
       </span>
       <div className="flex items-center gap-1">
         <Button variant="outline" size="sm" disabled={offset === 0} onClick={() => onChange(Math.max(0, offset - limit))}>

@@ -11,7 +11,19 @@ import { cn } from "@/lib/utils";
  * Frame every block shares: the title above, one quiet action on the right. The section is a size container, so
  * a block answers to the width it was given (left column, right column or full width), not to the screen.
  */
-export function Widget({ id, title, description, action, children }: { id: string; title: ReactNode; description?: ReactNode; action?: ReactNode; children: ReactNode }) {
+export function Widget({
+  id,
+  title,
+  description,
+  action,
+  children,
+}: {
+  id: string;
+  title: ReactNode;
+  description?: ReactNode;
+  action?: ReactNode;
+  children: ReactNode;
+}) {
   return (
     <section aria-labelledby={id} className="@container flex min-w-0 flex-col gap-4">
       <SectionHead id={id} title={title} description={description} action={action} />
@@ -31,7 +43,17 @@ export function WidgetLink({ to, children }: { to: string; children: ReactNode }
   );
 }
 
-export function WidgetEmpty({ icon: Icon, title, description, action }: { icon: ComponentType<SVGProps<SVGSVGElement>>; title: string; description?: string; action?: ReactNode }) {
+export function WidgetEmpty({
+  icon: Icon,
+  title,
+  description,
+  action,
+}: {
+  icon: ComponentType<SVGProps<SVGSVGElement>>;
+  title: string;
+  description?: string;
+  action?: ReactNode;
+}) {
   return (
     <Surface className="flex flex-col items-center gap-3 px-6 py-10 text-center">
       <span className="flex size-12 items-center justify-center rounded-full bg-muted text-muted-foreground">

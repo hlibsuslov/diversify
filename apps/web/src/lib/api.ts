@@ -63,8 +63,7 @@ async function request<T>(method: string, path: string, opts: RequestOptions = {
     });
   } catch (err) {
     if (err instanceof DOMException && err.name === "AbortError") throw err;
-    throw new ApiError(0, "network", tNow("api.cannotReach"))
-;
+    throw new ApiError(0, "network", tNow("api.cannotReach"));
   }
   if (!res.ok) throw await parseError(res);
   if (res.status === 204) return undefined as T;
@@ -79,4 +78,3 @@ export const api = {
   patch: <T>(path: string, body?: unknown) => request<T>("PATCH", path, { body }),
   delete: <T>(path: string) => request<T>("DELETE", path),
 };
-

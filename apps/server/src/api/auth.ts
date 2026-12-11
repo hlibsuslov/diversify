@@ -65,7 +65,11 @@ export class Auth {
   /** Wallets that can sign in, for the owner's "Sign-in wallets" list. */
   adminList(current: Principal): AuthAdmin[] {
     const configured = this.configured();
-    return this.admins().map((a) => ({ ...a, current: current.kind === a.kind && current.address === a.address, configured: configured.some((c) => sameAdmin(c, a)) }));
+    return this.admins().map((a) => ({
+      ...a,
+      current: current.kind === a.kind && current.address === a.address,
+      configured: configured.some((c) => sameAdmin(c, a)),
+    }));
   }
 
   setupRequired(): boolean {
@@ -104,15 +108,27 @@ export class Auth {
     for (const [k, c] of this.challenges) if (c.expires < Date.now()) this.challenges.delete(k);
     // Bounded: unauthenticated callers can't grow this map without limit (Map keeps insertion order).
     while (this.challenges.size >= MAX_CHALLENGES) this.challenges.delete(this.challenges.keys().next().value!);
-    this.challenges.set(nonce, { message, kind, address: addr, expires: expires.getTime(), purpose: linkedBy ? "link" : "signin", by: linkedBy ? ownerKey(linkedBy) : null });
+    this.challenges.set(nonce, {
+      message,
+      kind,
+      address: addr,
+      expires: expires.getTime(),
+      purpose: linkedBy ? "link" : "signin",
+      by: linkedBy ? ownerKey(linkedBy) : null,
+    });
     return { message, nonce, expiresAt: expires.toISOString() };
   }
 
   /** Checks that the request answers a challenge we issued for this purpose, and that the wallet signed it. Single use. */
-  private async consume(req: { kind: Admin["kind"]; address: string; message: string; signature: string }, purpose: Purpose, by: string | null): Promise<string> {
+  private async consume(
+    req: { kind: Admin["kind"]; address: string; message: string; signature: string },
+    purpose: Purpose,
+    by: string | null,
+  ): Promise<string> {
     const nonce = /Nonce: ([0-9a-f]{32})/.exec(req.message)?.[1];
     const challenge = nonce ? this.challenges.get(nonce) : undefined;
-    if (!nonce || !challenge || challenge.message !== req.message || challenge.expires < Date.now()) throw new AuthError("Challenge expired or unknown; request a new one");
+    if (!nonce || !challenge || challenge.message !== req.message || challenge.expires < Date.now())
+      throw new AuthError("Challenge expired or unknown; request a new one");
     this.challenges.delete(nonce);
     const address = normalize(req.kind, req.address);
     if (challenge.kind !== req.kind || challenge.address !== address) throw new AuthError("Challenge was issued for another address");
@@ -124,11 +140,18 @@ export class Auth {
   }
 
   /** Verifies the signature over a challenge we issued; returns a new session token. */
-  async verify(req: { kind: Admin["kind"]; address: string; message: string; signature: string; setupCode?: string }): Promise<{ token: string; address: string }> {
+  async verify(req: {
+    kind: Admin["kind"];
+    address: string;
+    message: string;
+    signature: string;
+    setupCode?: string;
+  }): Promise<{ token: string; address: string }> {
     const address = await this.consume(req, "signin", null);
 
     if (this.setupRequired()) {
-      if (!this.setupCode || !req.setupCode || !safeEqual(req.setupCode.trim().toUpperCase(), this.setupCode)) throw new AuthError("Setup code is missing or wrong (see the server log)");
+      if (!this.setupCode || !req.setupCode || !safeEqual(req.setupCode.trim().toUpperCase(), this.setupCode))
+        throw new AuthError("Setup code is missing or wrong (see the server log)");
       this.store.setKv("admins", [{ kind: req.kind, address }]);
       this.setupCode = null;
     } else if (!this.admins().some((a) => a.kind === req.kind && a.address === address)) {
@@ -173,14 +196,20 @@ export class Auth {
     if (!admins.some((a) => sameAdmin(a, target))) throw new AdminError(404, "not_found", "That wallet is not linked");
     if (owner.kind === target.kind && owner.address === target.address) throw new AdminError(409, "current_wallet", "You are signed in with this wallet");
     if (admins.length <= 1) throw new AdminError(409, "last_owner", "At least one sign-in wallet is required");
-    if (this.configured().some((a) => sameAdmin(a, target))) throw new AdminError(409, "configured", "This wallet is set in DIVERSIFY_ADMIN_ADDRESSES; remove it there");
-    this.store.setKv("admins", (this.store.getKv<Admin[]>("admins") ?? []).filter((a) => !sameAdmin(a, target)));
+    if (this.configured().some((a) => sameAdmin(a, target)))
+      throw new AdminError(409, "configured", "This wallet is set in DIVERSIFY_ADMIN_ADDRESSES; remove it there");
+    this.store.setKv(
+      "admins",
+      (this.store.getKv<Admin[]>("admins") ?? []).filter((a) => !sameAdmin(a, target)),
+    );
     this.store.db.prepare("DELETE FROM sessions WHERE address = ? AND kind = ?").run(target.address, target.kind);
     return target;
   }
 
   apiKey(secret: string): Principal | null {
-    const row = this.store.db.prepare("SELECT id, scope FROM api_keys WHERE key_hash = ?").get(sha256(secret)) as { id: string; scope: "read" | "control" | "admin" } | undefined;
+    const row = this.store.db.prepare("SELECT id, scope FROM api_keys WHERE key_hash = ?").get(sha256(secret)) as
+      | { id: string; scope: "read" | "control" | "admin" }
+      | undefined;
     if (!row) return null;
     this.store.db.prepare("UPDATE api_keys SET last_used_at = ? WHERE id = ?").run(new Date().toISOString(), row.id);
     return { kind: "apikey", address: null, scope: row.scope };

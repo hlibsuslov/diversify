@@ -25,7 +25,10 @@ function PotRow({ strategy: s }: { strategy: Strategy }) {
   const pot = s.state.potUsd ?? 0;
   const floor = floorOf(s);
   const reason = s.enabled ? s.state.waitingReason : null;
-  const note = !s.enabled ? t("home.pots.paused") : (reason ?? (floor ? t("home.pots.progress", { target: formatUsd(floor) }) : s.state.nextRunAt ? t("home.pots.next", { when: timeUntil(s.state.nextRunAt) }) : null));
+  const note = !s.enabled
+    ? t("home.pots.paused")
+    : (reason ??
+      (floor ? t("home.pots.progress", { target: formatUsd(floor) }) : s.state.nextRunAt ? t("home.pots.next", { when: timeUntil(s.state.nextRunAt) }) : null));
   return (
     <li className={cn("flex flex-col gap-2.5 px-5 py-4 sm:px-6", !s.enabled && "bg-muted/30")}>
       <div className="flex items-center gap-3">
@@ -106,7 +109,10 @@ export function NextBuys() {
                 <ChainIcon chain={s.chain} size={24} />
                 <div className="flex min-w-0 flex-1 flex-col gap-0.5">
                   {/* Stretched link: the whole row opens Strategies. */}
-                  <Link to="/strategies" className="truncate text-base font-semibold outline-none after:absolute after:inset-0 focus-visible:after:bg-foreground/10">
+                  <Link
+                    to="/strategies"
+                    className="truncate text-base font-semibold outline-none after:absolute after:inset-0 focus-visible:after:bg-foreground/10"
+                  >
                     {s.name}
                   </Link>
                   <p className="truncate text-sm text-muted-foreground tabular-nums">{formatDateTime(s.state.nextRunAt)}</p>

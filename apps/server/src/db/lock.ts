@@ -25,12 +25,16 @@ export const LEGACY_LOCK_FILE = "accrue.lock";
  */
 export function acquireInstanceLock(dataDir: string): () => void {
   mkdirSync(dataDir, { recursive: true });
-  const releaseCurrent = acquireLockFile(join(dataDir, LOCK_FILE), (age, wait) =>
-    `Another diversify engine is using ${dataDir} (its lock was refreshed ${age} s ago). Stop it first; if none is running, start again in ${wait} s.`,
+  const releaseCurrent = acquireLockFile(
+    join(dataDir, LOCK_FILE),
+    (age, wait) =>
+      `Another diversify engine is using ${dataDir} (its lock was refreshed ${age} s ago). Stop it first; if none is running, start again in ${wait} s.`,
   );
   try {
-    const releaseLegacy = acquireLockFile(join(dataDir, LEGACY_LOCK_FILE), (age, wait) =>
-      `Another instance (older version) is running on ${dataDir}: its ${LEGACY_LOCK_FILE} was refreshed ${age} s ago. ` +
+    const releaseLegacy = acquireLockFile(
+      join(dataDir, LEGACY_LOCK_FILE),
+      (age, wait) =>
+        `Another instance (older version) is running on ${dataDir}: its ${LEGACY_LOCK_FILE} was refreshed ${age} s ago. ` +
         `Stop it first (Docker: \`docker compose down --remove-orphans\` with the old compose file, see UPGRADING.md); ` +
         `if none is running, start again in ${wait} s.`,
     );

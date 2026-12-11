@@ -2,8 +2,19 @@ import { randomBytes } from "node:crypto";
 import type { Store } from "../db/store.ts";
 import { PASSKEYS_KEY, VaultError, type Vault } from "./vault.ts";
 import {
-  authDataFromAttestation, b64url, checkAuthData, checkClientData, fromB64url, parseAuthData, relyingParty, sha256, SUPPORTED_ALGS,
-  verifySignature, WebAuthnError, type CoseAlg, type JsonWebKey,
+  authDataFromAttestation,
+  b64url,
+  checkAuthData,
+  checkClientData,
+  fromB64url,
+  parseAuthData,
+  relyingParty,
+  sha256,
+  SUPPORTED_ALGS,
+  verifySignature,
+  WebAuthnError,
+  type CoseAlg,
+  type JsonWebKey,
 } from "./webauthn.ts";
 
 /**
@@ -133,11 +144,24 @@ export class Passkeys {
       if (this.records().some((r) => r.id === input.credentialId)) throw new PasskeyError(409, "duplicate", "This passkey is already registered");
 
       const record: PasskeyRecord = {
-        id: input.credentialId, name: input.name, rpId: p.rpId, alg: ad.credential.alg, jwk: ad.credential.jwk, signCount: ad.signCount,
-        prfSalt: p.prfSalt!, wrapped: "", transports: input.transports.slice(0, 8), createdAt: new Date().toISOString(), lastUsedAt: null,
+        id: input.credentialId,
+        name: input.name,
+        rpId: p.rpId,
+        alg: ad.credential.alg,
+        jwk: ad.credential.jwk,
+        signCount: ad.signCount,
+        prfSalt: p.prfSalt!,
+        wrapped: "",
+        transports: input.transports.slice(0, 8),
+        createdAt: new Date().toISOString(),
+        lastUsedAt: null,
       };
       // The PRF comes from a get() with the new key: proves it signs, with UV, under the second challenge.
-      const { prf, signCount } = this.verifyAssertion(record, { credentialId: input.credentialId, ...input.assertion }, { challenge: p.assertChallenge!, origin: p.origin });
+      const { prf, signCount } = this.verifyAssertion(
+        record,
+        { credentialId: input.credentialId, ...input.assertion },
+        { challenge: p.assertChallenge!, origin: p.origin },
+      );
       record.signCount = signCount;
       try {
         if (!this.vault.unlocked) throw new PasskeyError(409, "vault_locked", "The vault was locked during registration");

@@ -78,7 +78,8 @@ export function useFunding(strategyId: string | null) {
 export function useFundStrategy() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, ...body }: { id: string; asset: string; amount: string; runNow: boolean }) => api.post<StrategyFundResult>(`/strategies/${id}/fund`, body),
+    mutationFn: ({ id, ...body }: { id: string; asset: string; amount: string; runNow: boolean }) =>
+      api.post<StrategyFundResult>(`/strategies/${id}/fund`, body),
     onSuccess: () =>
       Promise.all([
         qc.invalidateQueries({ queryKey: qk.strategies }),

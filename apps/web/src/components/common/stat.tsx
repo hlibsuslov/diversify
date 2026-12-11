@@ -23,7 +23,5 @@ export function Stat({ label, value, hint, tone = "default" }: StatProps) {
 
 /** Hairline-divided grid of stats inside one bordered surface. */
 export function StatGrid({ children, className }: { children: ReactNode; className?: string }) {
-  return (
-    <dl className={cn("grid grid-cols-2 gap-px overflow-hidden rounded-lg border bg-border", className)}>{children}</dl>
-  );
+  return <dl className={cn("grid grid-cols-2 gap-px overflow-hidden rounded-lg border bg-border", className)}>{children}</dl>;
 }

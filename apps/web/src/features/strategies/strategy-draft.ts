@@ -1,4 +1,15 @@
-import { defaultTriggerAssets, NATIVE, StrategyInput, type Allocation, type ChainKey, type DeliveryPolicy, type DexId, type FeeLevel, type Schedule, type Strategy } from "@diversify/shared";
+import {
+  defaultTriggerAssets,
+  NATIVE,
+  StrategyInput,
+  type Allocation,
+  type ChainKey,
+  type DeliveryPolicy,
+  type DexId,
+  type FeeLevel,
+  type Schedule,
+  type Strategy,
+} from "@diversify/shared";
 import { bpsToPct, pctToBps, normalizeDecimal } from "@/lib/format";
 import { tNow } from "@/lib/i18n";
 import type { Rebalance } from "@/lib/types";
@@ -70,7 +81,8 @@ function triggersOf(assets: readonly string[]): Triggers {
 }
 
 /** What a new strategy pays with on a chain: its stablecoins (any token where the chain has none). Nothing before a chain is known. */
-export const defaultTriggers = (chain: ChainKey | undefined): Triggers => (chain ? triggersOf(defaultTriggerAssets(chain)) : { triggerMode: "specific", triggerNative: false, triggerTokens: [] });
+export const defaultTriggers = (chain: ChainKey | undefined): Triggers =>
+  chain ? triggersOf(defaultTriggerAssets(chain)) : { triggerMode: "specific", triggerNative: false, triggerTokens: [] };
 
 const START_CHAIN: ChainKey = "ethereum";
 
@@ -196,7 +208,14 @@ export function buildInput(d: StrategyDraft, chain: ChainKey | undefined): { inp
   const errors: DraftErrors = {};
   const ownAddress = d.addressMode === "new";
   const usdFields = ["minBatchUsd", "minDepositUsd", "minTradeUsd", "maxTradeUsd", "dailyCapUsd", "minLiquidityUsd"] as const;
-  const usd: Record<(typeof usdFields)[number], number | null> = { minBatchUsd: null, minDepositUsd: null, minTradeUsd: null, maxTradeUsd: null, dailyCapUsd: null, minLiquidityUsd: null };
+  const usd: Record<(typeof usdFields)[number], number | null> = {
+    minBatchUsd: null,
+    minDepositUsd: null,
+    minTradeUsd: null,
+    maxTradeUsd: null,
+    dailyCapUsd: null,
+    minLiquidityUsd: null,
+  };
   for (const key of usdFields) {
     const n = parseNum(d[key]);
     if (n !== null && (!Number.isFinite(n) || n < 0)) errors[key] = tNow("strategies.errors.usdRange");

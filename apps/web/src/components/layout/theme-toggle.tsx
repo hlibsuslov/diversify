@@ -8,7 +8,12 @@ export function ThemeToggle() {
   const { resolved, setTheme } = useTheme();
   const t = useT();
   return (
-    <Button variant="ghost" size="icon" aria-label={resolved === "dark" ? t("theme.toLight") : t("theme.toDark")} onClick={() => setTheme(resolved === "dark" ? "light" : "dark")}>
+    <Button
+      variant="ghost"
+      size="icon"
+      aria-label={resolved === "dark" ? t("theme.toLight") : t("theme.toDark")}
+      onClick={() => setTheme(resolved === "dark" ? "light" : "dark")}
+    >
       {resolved === "dark" ? <MoonIcon /> : <SunIcon />}
     </Button>
   );

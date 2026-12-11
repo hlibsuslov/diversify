@@ -21,7 +21,11 @@ export function McpSnippet({ apiKey }: { apiKey?: string }) {
             {t("common.copy")}
           </CopyTextButton>
         </figcaption>
-        <pre tabIndex={0} className="overflow-x-auto rounded-b-xl px-4 outline-none focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:ring-inset py-3.5 font-mono text-xs leading-[1.7] sm:text-[0.8125rem]" aria-label={t("settings.mcp.commandLabel")}>
+        <pre
+          tabIndex={0}
+          className="overflow-x-auto rounded-b-xl px-4 outline-none focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:ring-inset py-3.5 font-mono text-xs leading-[1.7] sm:text-[0.8125rem]"
+          aria-label={t("settings.mcp.commandLabel")}
+        >
           <span className="font-semibold">claude mcp add diversify</span> <span className="text-muted-foreground">\</span>
           {"\n  "}
           <span className={flag}>--env</span> DIVERSIFY_URL={url} <span className="text-muted-foreground">\</span>

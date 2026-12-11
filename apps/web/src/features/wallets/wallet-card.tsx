@@ -120,7 +120,12 @@ export function WalletCard({ wallet, onWithdraw, onReveal }: { wallet: Wallet; o
             <Switch
               checked={wallet.enabled}
               disabled={update.isPending}
-              onCheckedChange={(enabled) => update.mutate({ id: wallet.id, enabled }, { onSuccess: () => toast.success(enabled ? t("wallets.card.enabled") : t("wallets.card.pausedToast")) })}
+              onCheckedChange={(enabled) =>
+                update.mutate(
+                  { id: wallet.id, enabled },
+                  { onSuccess: () => toast.success(enabled ? t("wallets.card.enabled") : t("wallets.card.pausedToast")) },
+                )
+              }
               aria-label={t(wallet.enabled ? "wallets.card.pause" : "wallets.card.enable", { label: wallet.label })}
             />
             <DropdownMenu>
@@ -149,7 +154,11 @@ export function WalletCard({ wallet, onWithdraw, onReveal }: { wallet: Wallet; o
           <span className="flex flex-wrap gap-1.5">
             <Badge variant="neutral">{wallet.role === "deposit" ? t("wallets.card.roleDeposit") : t("wallets.card.roleVault")}</Badge>
             <KeySourceBadge wallet={wallet} />
-            {wallet.vault && <Badge variant={wallet.vault.deployed ? "success" : "info"}>{wallet.vault.deployed ? t("wallets.card.vaultActive") : t("wallets.card.vaultConfirming")}</Badge>}
+            {wallet.vault && (
+              <Badge variant={wallet.vault.deployed ? "success" : "info"}>
+                {wallet.vault.deployed ? t("wallets.card.vaultActive") : t("wallets.card.vaultConfirming")}
+              </Badge>
+            )}
             {!wallet.enabled && <Badge variant="warning">{t("home.brief.paused")}</Badge>}
           </span>
           {wallet.derivationPath && <span className="font-mono text-xs break-all">{wallet.derivationPath}</span>}
@@ -189,4 +198,3 @@ export function WalletCard({ wallet, onWithdraw, onReveal }: { wallet: Wallet; o
     </Card>
   );
 }
-

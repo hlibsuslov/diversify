@@ -44,7 +44,12 @@ function AddressRow({ row }: { row: Row }) {
   const IdleIcon = idle === "paused" ? PauseCircleIcon : CircleDashedIcon;
   // Two lines on a wide row (name and address, then what it feeds and its gas); stacked in a narrow column.
   return (
-    <li className={cn("grid grid-cols-[2rem_minmax(0,1fr)] gap-x-3.5 gap-y-1.5 px-5 py-4 sm:px-6 @2xl:grid-cols-[2rem_minmax(0,1fr)_auto] @2xl:gap-x-4", idle && "bg-muted/30")}>
+    <li
+      className={cn(
+        "grid grid-cols-[2rem_minmax(0,1fr)] gap-x-3.5 gap-y-1.5 px-5 py-4 sm:px-6 @2xl:grid-cols-[2rem_minmax(0,1fr)_auto] @2xl:gap-x-4",
+        idle && "bg-muted/30",
+      )}
+    >
       <ChainIcon chain={wallet.chain} size={32} className="row-span-2 mt-0.5" />
       <p className="col-start-2 text-base font-semibold @2xl:row-start-1" title={name}>
         {name}
@@ -58,7 +63,10 @@ function AddressRow({ row }: { row: Row }) {
               {t(idle === "none" ? "home.addresses.unassigned" : "home.addresses.paused")}
             </span>
             {idle === "none" && (
-              <Link to="/strategies?new=1" className="rounded-sm font-medium underline underline-offset-4 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50">
+              <Link
+                to="/strategies?new=1"
+                className="rounded-sm font-medium underline underline-offset-4 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
+              >
                 {t("home.addresses.createStrategy")}
               </Link>
             )}
@@ -73,10 +81,22 @@ function AddressRow({ row }: { row: Row }) {
       <WalletAddress
         wallet={wallet}
         name={name}
-        note={idle ? <p className="text-center text-sm text-muted-foreground">{t(idle === "none" ? "home.addresses.unusedNote" : "home.addresses.pausedNote")}</p> : alone ? <PayHint chain={wallet.chain} assets={alone.triggerAssets} className="text-center" /> : undefined}
+        note={
+          idle ? (
+            <p className="text-center text-sm text-muted-foreground">{t(idle === "none" ? "home.addresses.unusedNote" : "home.addresses.pausedNote")}</p>
+          ) : alone ? (
+            <PayHint chain={wallet.chain} assets={alone.triggerAssets} className="text-center" />
+          ) : undefined
+        }
         className="col-start-2 -ml-1.5 self-start @2xl:col-start-3 @2xl:row-start-1 @2xl:ml-0 @2xl:justify-self-end"
       />
-      {!idle && <GasStatus wallet={wallet} className="col-start-2 justify-self-start @2xl:col-start-3 @2xl:row-start-2 @2xl:max-w-80 @2xl:items-end @2xl:justify-self-end @2xl:text-right" alignEnd />}
+      {!idle && (
+        <GasStatus
+          wallet={wallet}
+          className="col-start-2 justify-self-start @2xl:col-start-3 @2xl:row-start-2 @2xl:max-w-80 @2xl:items-end @2xl:justify-self-end @2xl:text-right"
+          alignEnd
+        />
+      )}
     </li>
   );
 }

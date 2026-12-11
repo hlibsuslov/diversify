@@ -27,7 +27,18 @@ interface ConfirmDialogProps {
 }
 
 /** Confirmation that stays open while the action runs, then closes on success. */
-export function ConfirmDialog({ open, onOpenChange, title, description, confirmLabel, destructive, pending, disabled, onConfirm, children }: ConfirmDialogProps) {
+export function ConfirmDialog({
+  open,
+  onOpenChange,
+  title,
+  description,
+  confirmLabel,
+  destructive,
+  pending,
+  disabled,
+  onConfirm,
+  children,
+}: ConfirmDialogProps) {
   const t = useT();
   async function confirm() {
     try {

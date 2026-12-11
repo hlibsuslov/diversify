@@ -53,8 +53,7 @@ function useExecutionsMutation<V, R>(fn: (v: V) => Promise<R>) {
 }
 
 export type ExecutionAction = "retry" | "cancel" | "release";
-export const useExecutionAction = () =>
-  useExecutionsMutation((v: { id: string; action: ExecutionAction }) => api.post(`/executions/${v.id}/${v.action}`));
+export const useExecutionAction = () => useExecutionsMutation((v: { id: string; action: ExecutionAction }) => api.post(`/executions/${v.id}/${v.action}`));
 export const useReleaseAll = () => useExecutionsMutation(() => api.post<{ count: number }>("/executions/release-all"));
 export const useCancelHeld = () => useExecutionsMutation(() => api.post<{ count: number }>("/executions/cancel-held"));
 
@@ -63,7 +62,12 @@ export function useSimulateDeposit() {
   return useMutation({
     meta: { silent: true },
     mutationFn: (v: { walletId: string; asset: string; amount: string }) => api.post<Deposit>("/deposits/simulate", v),
-    onSuccess: () => Promise.all([qc.invalidateQueries({ queryKey: qk.depositsAll }), qc.invalidateQueries({ queryKey: qk.activityFeedAll }), qc.invalidateQueries({ queryKey: qk.overview })]),
+    onSuccess: () =>
+      Promise.all([
+        qc.invalidateQueries({ queryKey: qk.depositsAll }),
+        qc.invalidateQueries({ queryKey: qk.activityFeedAll }),
+        qc.invalidateQueries({ queryKey: qk.overview }),
+      ]),
   });
 }
 

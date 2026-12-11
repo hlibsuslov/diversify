@@ -37,7 +37,11 @@ function StatusWidget() {
   const t = useT();
   const overview = useOverview();
   if (overview.isError) return <ErrorState error={overview.error} onRetry={() => void overview.refetch()} className="rounded-3xl" />;
-  return overview.data ? <HomeStatus overview={overview.data} /> : <Skeleton className="h-60 rounded-3xl" role="status" aria-label={t("home.loadingSummary")} />;
+  return overview.data ? (
+    <HomeStatus overview={overview.data} />
+  ) : (
+    <Skeleton className="h-60 rounded-3xl" role="status" aria-label={t("home.loadingSummary")} />
+  );
 }
 
 function NetworkWidget() {

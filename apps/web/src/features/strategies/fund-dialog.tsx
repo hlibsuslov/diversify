@@ -117,7 +117,10 @@ export function FundDialog({ strategy, live, onClose }: Props) {
                     <span className="tabular-nums">{shown(f)}</span>
                     {f.availableUsd !== null && <span className="text-xs text-muted-foreground tabular-nums">{formatUsd(f.availableUsd)}</span>}
                   </span>
-                  <span aria-hidden="true" className="flex size-4 shrink-0 items-center justify-center rounded-full border border-input text-primary-foreground group-data-[state=checked]/source:border-primary group-data-[state=checked]/source:bg-primary">
+                  <span
+                    aria-hidden="true"
+                    className="flex size-4 shrink-0 items-center justify-center rounded-full border border-input text-primary-foreground group-data-[state=checked]/source:border-primary group-data-[state=checked]/source:bg-primary"
+                  >
                     <RadioGroupPrimitive.Indicator>
                       <CheckIcon className="size-3" />
                     </RadioGroupPrimitive.Indicator>

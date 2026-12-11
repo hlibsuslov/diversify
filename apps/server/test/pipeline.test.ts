@@ -24,7 +24,12 @@ async function boot(env: Record<string, string> = {}) {
   server = await buildServer(app);
 }
 
-async function call<T>(method: "GET" | "POST" | "PATCH" | "PUT" | "DELETE", url: string, body?: unknown, headers: Record<string, string> = {}): Promise<{ status: number; body: T }> {
+async function call<T>(
+  method: "GET" | "POST" | "PATCH" | "PUT" | "DELETE",
+  url: string,
+  body?: unknown,
+  headers: Record<string, string> = {},
+): Promise<{ status: number; body: T }> {
   const res = await server.inject({ method, url, payload: body as object, headers });
   return { status: res.statusCode, body: res.json() as T };
 }
@@ -50,7 +55,13 @@ async function strategy(walletId: string, patch: Record<string, unknown> = {}): 
   const { targetToken, items, ...rest } = patch as { targetToken?: string; items?: { token: string; weightBps: number }[] };
   const basketId = await basket(items ?? [{ token: targetToken ?? mBTC!, weightBps: 10_000 }]);
   const res = await call<Strategy>("POST", "/api/strategies", {
-    name: "BTC stack", enabled: true, walletId, percentBps: 5000, triggerAssets: ["*", NATIVE], allocation: { mode: "basket", basketId }, ...rest,
+    name: "BTC stack",
+    enabled: true,
+    walletId,
+    percentBps: 5000,
+    triggerAssets: ["*", NATIVE],
+    allocation: { mode: "basket", basketId },
+    ...rest,
   });
   expect(res.status, JSON.stringify(res.body)).toBe(200);
   return res.body;
@@ -62,7 +73,10 @@ async function deposit(walletId: string, asset: string, amount: bigint): Promise
   const res = await call<{ id: string }>("POST", "/api/deposits/simulate", { walletId, asset, amount: amount.toString() });
   expect(res.status, JSON.stringify(res.body)).toBe(200);
   await app.scheduler.tick();
-  return app.store.listExecutions({ limit: 500, offset: 0 }).items.filter((e) => !before.has(e.id)).reverse();
+  return app.store
+    .listExecutions({ limit: 500, offset: 0 })
+    .items.filter((e) => !before.has(e.id))
+    .reverse();
 }
 
 beforeEach(async () => {
@@ -107,14 +121,21 @@ describe("deposit → buy pipeline (simulator)", () => {
     const [e] = await deposit(w.id, mUSD!, 1_000n * 10n ** 6n);
     const done = await app.executor.drive(e!.id);
     expect(done.status, done.error ?? "").toBe("confirmed");
-    expect(app.store.getExecution(e!.id)!.txs.map((t) => [t.label, t.state])).toEqual([["approve", "confirmed"], ["swap", "confirmed"]]);
+    expect(app.store.getExecution(e!.id)!.txs.map((t) => [t.label, t.state])).toEqual([
+      ["approve", "confirmed"],
+      ["swap", "confirmed"],
+    ]);
   });
 
   it("forwards exactly what was bought to the destination address", async () => {
     const w = await setupWallet();
     const dest = "0x1111111111111111111111111111111111111111";
     const rejected = await call("POST", "/api/strategies", {
-      name: "x", enabled: true, walletId: w.id, percentBps: 5000, allocation: { mode: "basket", basketId: await basket([{ token: mBTC!, weightBps: 10_000 }]) },
+      name: "x",
+      enabled: true,
+      walletId: w.id,
+      percentBps: 5000,
+      allocation: { mode: "basket", basketId: await basket([{ token: mBTC!, weightBps: 10_000 }]) },
       destination: { mode: "forward", address: dest },
     });
     expect(rejected.status).toBe(400); // not in the address book yet
@@ -250,8 +271,14 @@ describe("pots, baskets and schedules", () => {
   it("drift with one asset per buy spreads small deposits across the basket", async () => {
     const w = await setupWallet();
     await strategy(w.id, {
-      items: [{ token: mBTC!, weightBps: 5000 }, { token: mETH!, weightBps: 3000 }, { token: mDOGE!, weightBps: 2000 }],
-      rebalance: "drift", maxAssetsPerBuy: 1, percentBps: 10_000,
+      items: [
+        { token: mBTC!, weightBps: 5000 },
+        { token: mETH!, weightBps: 3000 },
+        { token: mDOGE!, weightBps: 2000 },
+      ],
+      rebalance: "drift",
+      maxAssetsPerBuy: 1,
+      percentBps: 10_000,
     });
     const bought: string[] = [];
     for (let i = 0; i < 4; i++) {
@@ -267,14 +294,33 @@ describe("pots, baskets and schedules", () => {
 
   it("weights mode splits one batch across all basket tokens", async () => {
     const w = await setupWallet();
-    await strategy(w.id, { items: [{ token: mBTC!, weightBps: 6000 }, { token: mETH!, weightBps: 4000 }], rebalance: "weights", maxAssetsPerBuy: 5, percentBps: 10_000 });
+    await strategy(w.id, {
+      items: [
+        { token: mBTC!, weightBps: 6000 },
+        { token: mETH!, weightBps: 4000 },
+      ],
+      rebalance: "weights",
+      maxAssetsPerBuy: 5,
+      percentBps: 10_000,
+    });
     const legs = await deposit(w.id, mUSD!, 100n * 10n ** 6n);
-    expect(legs.map((l) => [l.assetOut, l.amountIn])).toEqual([[mBTC, "60000000"], [mETH, "40000000"]]);
+    expect(legs.map((l) => [l.assetOut, l.amountIn])).toEqual([
+      [mBTC, "60000000"],
+      [mETH, "40000000"],
+    ]);
   });
 
   it("keeps a share in stablecoins instead of buying with everything", async () => {
     const w = await setupWallet();
-    const s = await strategy(w.id, { items: [{ token: mBTC!, weightBps: 8000 }, { token: "cash", weightBps: 2000 }], rebalance: "weights", maxAssetsPerBuy: 5, percentBps: 10_000 });
+    const s = await strategy(w.id, {
+      items: [
+        { token: mBTC!, weightBps: 8000 },
+        { token: "cash", weightBps: 2000 },
+      ],
+      rebalance: "weights",
+      maxAssetsPerBuy: 5,
+      percentBps: 10_000,
+    });
     // A stablecoin deposit: 80% buys BTC, 20% simply stays as mUSD.
     const stableLegs = await deposit(w.id, mUSD!, 100n * 10n ** 6n);
     expect(stableLegs.map((l) => [l.assetOut, l.amountIn])).toEqual([[mBTC, "80000000"]]);
@@ -326,7 +372,10 @@ describe("pots, baskets and schedules", () => {
     const memes = await basket([{ token: mDOGE!, weightBps: 10_000 }], "Memes");
     const anchor = new Date(Date.now() - 8 * 86_400_000).toISOString(); // started 8 days ago → week 2
     const res = await call<Strategy>("POST", "/api/strategies", {
-      name: "Sector of the week", enabled: true, walletId: w.id, percentBps: 10_000,
+      name: "Sector of the week",
+      enabled: true,
+      walletId: w.id,
+      percentBps: 10_000,
       allocation: { mode: "rotation", period: "week", basketIds: [ai, memes], anchor },
     });
     expect(res.body.state.activeBasketId).toBe(memes);
@@ -410,12 +459,16 @@ describe("spending money already on the wallet", () => {
   it("treats a small coin transfer as gas money, not as a deposit to invest", async () => {
     const w = await setupWallet();
     const s = await strategy(w.id, { ...weekly, triggerAssets: ["*"] });
-    app.chains.mock.injectDeposit(w.address, NATIVE, (app.store.getSettings().gasReserve.mock ? BigInt(app.store.getSettings().gasReserve.mock!) : 10n ** 16n) * 2n);
+    app.chains.mock.injectDeposit(
+      w.address,
+      NATIVE,
+      (app.store.getSettings().gasReserve.mock ? BigInt(app.store.getSettings().gasReserve.mock!) : 10n ** 16n) * 2n,
+    );
     await app.monitor.tick("mock");
     expect(app.store.openCredits(s.id)).toHaveLength(0);
   });
 
-  it("never spends the chain's coin under \"any token\", whatever the amount: it pays the network fees", async () => {
+  it('never spends the chain\'s coin under "any token", whatever the amount: it pays the network fees', async () => {
     const w = await setupWallet();
     const s = await strategy(w.id, { ...weekly, triggerAssets: ["*"] });
     // 0.08 SOL was sent to pay fees and got bought with: far above five gas reserves.
@@ -438,7 +491,13 @@ describe("spending money already on the wallet", () => {
     expect(other.status).toBe(200);
     const ok = await call("POST", "/api/withdraw", { walletId: w.id, asset: NATIVE, amount: "1000", to: other.body.address, confirm: true });
     expect(ok.status, JSON.stringify(ok.body)).toBe(200);
-    const stranger = await call("POST", "/api/withdraw", { walletId: w.id, asset: NATIVE, amount: "1000", to: "0x2222222222222222222222222222222222222222", confirm: true });
+    const stranger = await call("POST", "/api/withdraw", {
+      walletId: w.id,
+      asset: NATIVE,
+      amount: "1000",
+      to: "0x2222222222222222222222222222222222222222",
+      confirm: true,
+    });
     expect(stranger.status).toBe(400);
     const self = await call("POST", "/api/withdraw", { walletId: w.id, asset: NATIVE, amount: "1000", to: w.address, confirm: true });
     expect(self.status).toBe(400);
@@ -463,7 +522,15 @@ describe("spending money already on the wallet", () => {
 describe("tokenized stocks", () => {
   const mETH = MOCK_TOKENS[2]!.address; // trades at ~$3,600 in the simulator
   const asStock = (referencePriceUsd: number, halted = false) =>
-    app.store.setTokenStock("mock", mETH, { provider: "xstocks", ticker: "METH", isin: null, halted, multiplier: null, referencePriceUsd, referenceAt: new Date().toISOString() });
+    app.store.setTokenStock("mock", mETH, {
+      provider: "xstocks",
+      ticker: "METH",
+      isin: null,
+      halted,
+      multiplier: null,
+      referencePriceUsd,
+      referenceAt: new Date().toISOString(),
+    });
 
   it("buys when the DEX price is close to the share price", async () => {
     const w = await setupWallet();
@@ -568,7 +635,11 @@ describe("wallet sign-in", () => {
     const signIn = async (setupCode?: string) => {
       const ch = await call<{ message: string }>("POST", "/api/auth/challenge", { kind: "evm", address: account.address });
       const signature = await account.signMessage({ message: ch.body.message });
-      return server.inject({ method: "POST", url: "/api/auth/verify", payload: { kind: "evm", address: account.address, message: ch.body.message, signature, setupCode } });
+      return server.inject({
+        method: "POST",
+        url: "/api/auth/verify",
+        payload: { kind: "evm", address: account.address, message: ch.body.message, signature, setupCode },
+      });
     };
 
     expect((await signIn("WRONG-CODE")).statusCode).toBe(401);
@@ -582,7 +653,11 @@ describe("wallet sign-in", () => {
     // A second wallet is not an owner.
     const other = privateKeyToAccount(generatePrivateKey());
     const ch = await call<{ message: string }>("POST", "/api/auth/challenge", { kind: "evm", address: other.address });
-    const res = await server.inject({ method: "POST", url: "/api/auth/verify", payload: { kind: "evm", address: other.address, message: ch.body.message, signature: await other.signMessage({ message: ch.body.message }) } });
+    const res = await server.inject({
+      method: "POST",
+      url: "/api/auth/verify",
+      payload: { kind: "evm", address: other.address, message: ch.body.message, signature: await other.signMessage({ message: ch.body.message }) },
+    });
     expect(res.statusCode).toBe(401);
   });
 
@@ -591,7 +666,11 @@ describe("wallet sign-in", () => {
     const account = privateKeyToAccount(generatePrivateKey());
     const ch = await call<{ message: string }>("POST", "/api/auth/challenge", { kind: "evm", address: account.address });
     const signature = await account.signMessage({ message: ch.body.message });
-    const ok = await server.inject({ method: "POST", url: "/api/auth/verify", payload: { kind: "evm", address: account.address, message: ch.body.message, signature, setupCode: code } });
+    const ok = await server.inject({
+      method: "POST",
+      url: "/api/auth/verify",
+      payload: { kind: "evm", address: account.address, message: ch.body.message, signature, setupCode: code },
+    });
     const token = ok.cookies.find((c) => c.name === "diversify_session")!.value;
 
     // A browser signed in under 0.2 holds the session as accrue_session.
@@ -612,14 +691,19 @@ describe("wallet sign-in", () => {
 
     const out = await server.inject({ method: "POST", url: "/api/auth/logout", headers: { cookie: `accrue_session=${token}; diversify_session=${token}` } });
     expect(out.statusCode).toBe(200);
-    expect(out.cookies.map((c) => [c.name, c.value]).sort()).toEqual([["accrue_session", ""], ["diversify_session", ""]]);
+    expect(out.cookies.map((c) => [c.name, c.value]).sort()).toEqual([
+      ["accrue_session", ""],
+      ["diversify_session", ""],
+    ]);
     expect((await call("GET", "/api/overview", undefined, { cookie: `diversify_session=${token}` })).status).toBe(401);
     expect((await call("GET", "/api/overview", undefined, { cookie: `accrue_session=${token}` })).status).toBe(401);
   });
 
   it("limits API keys to their scope", async () => {
     const { createHash } = await import("node:crypto");
-    app.store.db.prepare("INSERT INTO api_keys (id, name, scope, key_hash, created_at) VALUES ('k', 'mcp', 'read', ?, ?)").run(createHash("sha256").update("acr_test").digest("hex"), new Date().toISOString());
+    app.store.db
+      .prepare("INSERT INTO api_keys (id, name, scope, key_hash, created_at) VALUES ('k', 'mcp', 'read', ?, ?)")
+      .run(createHash("sha256").update("acr_test").digest("hex"), new Date().toISOString());
     const auth = { authorization: "Bearer acr_test" };
     expect((await call("GET", "/api/overview", undefined, auth)).status).toBe(200);
     expect((await call("POST", "/api/settings/kill-switch", { on: true }, auth)).status).toBe(403);
@@ -628,7 +712,9 @@ describe("wallet sign-in", () => {
 
   it("lets an admin key configure, but never touch keys, live mode, withdrawals or the address book", async () => {
     const { createHash } = await import("node:crypto");
-    app.store.db.prepare("INSERT INTO api_keys (id, name, scope, key_hash, created_at) VALUES ('a', 'agent', 'admin', ?, ?)").run(createHash("sha256").update("acr_admin").digest("hex"), new Date().toISOString());
+    app.store.db
+      .prepare("INSERT INTO api_keys (id, name, scope, key_hash, created_at) VALUES ('a', 'agent', 'admin', ?, ?)")
+      .run(createHash("sha256").update("acr_admin").digest("hex"), new Date().toISOString());
     const auth = { authorization: "Bearer acr_admin" };
     expect((await call("PATCH", "/api/settings", { maxDepositAgeSec: 600 }, auth)).status).toBe(200);
     expect((await call("POST", "/api/baskets", { name: "B", chain: "mock", items: [{ token: mBTC, weightBps: 10_000 }] }, auth)).status).toBe(200);

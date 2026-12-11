@@ -26,7 +26,11 @@ export function AppShell() {
       <header className="sticky top-0 z-30 border-b border-border/60 bg-background/85 backdrop-blur-md">
         {/* Logo left, tabs truly centered, account actions right. On phones the tabs move to the bottom bar. */}
         <div className={cn(FRAME, "grid h-16 grid-cols-[1fr_auto] items-center gap-4 md:grid-cols-[1fr_auto_1fr]")}>
-          <Link to="/" aria-label={t("shell.homeLabel")} className="-ml-2 flex items-center justify-self-start rounded-lg px-2 py-1.5 outline-none focus-visible:bg-foreground/10">
+          <Link
+            to="/"
+            aria-label={t("shell.homeLabel")}
+            className="-ml-2 flex items-center justify-self-start rounded-lg px-2 py-1.5 outline-none focus-visible:bg-foreground/10"
+          >
             <LogoMark className="h-10" />
           </Link>
           <TopTabs className="hidden md:flex" />

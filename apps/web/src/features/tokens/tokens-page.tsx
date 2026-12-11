@@ -58,22 +58,30 @@ export default function TokensPage() {
     <>
       <PageTitle>{t("strategies.nav.tokens")}</PageTitle>
       <Toolbar nav={<StrategiesNav />}>
-          <ImportTokenDialog defaultChain={filters.chain} onImported={open} />
-          <Button
-            variant="outline"
-            disabled={sync.isPending}
-            onClick={() =>
-              sync.mutate(
-                { ...(filters.chain && { chain: filters.chain }) },
-                { onSuccess: ({ added }) => toast.success(added > 0 ? t.plural("tokens.page.added", added) : t("tokens.page.upToDate")) },
-              )
-            }
-          >
-            {sync.isPending ? <Spinner data-icon="inline-start" /> : <RefreshCwIcon data-icon="inline-start" />}
-            {t("tokens.page.sync")}
-          </Button>
+        <ImportTokenDialog defaultChain={filters.chain} onImported={open} />
+        <Button
+          variant="outline"
+          disabled={sync.isPending}
+          onClick={() =>
+            sync.mutate(
+              { ...(filters.chain && { chain: filters.chain }) },
+              { onSuccess: ({ added }) => toast.success(added > 0 ? t.plural("tokens.page.added", added) : t("tokens.page.upToDate")) },
+            )
+          }
+        >
+          {sync.isPending ? <Spinner data-icon="inline-start" /> : <RefreshCwIcon data-icon="inline-start" />}
+          {t("tokens.page.sync")}
+        </Button>
       </Toolbar>
-      <TokenFilterBar filters={filters} tags={tags} activeCount={activeCount} panelCount={panelCount} total={tokens.data?.total} onChange={update} onClear={clear} />
+      <TokenFilterBar
+        filters={filters}
+        tags={tags}
+        activeCount={activeCount}
+        panelCount={panelCount}
+        total={tokens.data?.total}
+        onChange={update}
+        onClear={clear}
+      />
 
       {tokens.isPending ? (
         <div className="flex flex-col gap-2" role="status" aria-label={t("tokens.page.loading")}>
@@ -89,7 +97,11 @@ export default function TokensPage() {
             icon={SearchXIcon}
             title={t("tokens.page.noMatch")}
             description={t("tokens.page.noMatchDesc")}
-            action={<Button variant="outline" onClick={clear}>{t("tokens.page.clearFilters")}</Button>}
+            action={
+              <Button variant="outline" onClick={clear}>
+                {t("tokens.page.clearFilters")}
+              </Button>
+            }
           />
         ) : (
           <EmptyState
@@ -121,7 +133,13 @@ export default function TokensPage() {
               selected={selected ? `${selected.chain}:${selected.address}` : null}
             />
           </div>
-          <DataPagination offset={filters.page * PAGE_SIZE} limit={PAGE_SIZE} count={tokens.data.items.length} total={tokens.data.total} onChange={(offset) => update({ page: offset / PAGE_SIZE })} />
+          <DataPagination
+            offset={filters.page * PAGE_SIZE}
+            limit={PAGE_SIZE}
+            count={tokens.data.items.length}
+            total={tokens.data.total}
+            onChange={(offset) => update({ page: offset / PAGE_SIZE })}
+          />
         </div>
       )}
       <TokenDialog chain={selected?.chain ?? null} address={selected?.address ?? null} onClose={close} />

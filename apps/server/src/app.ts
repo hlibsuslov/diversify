@@ -83,7 +83,19 @@ export async function createApp(config: Config, opts: { dbPath?: string } = {}):
 
   const timers: NodeJS.Timeout[] = [];
   const app: App = {
-    config, store, bus, vault, chains, catalog, prices, monitor, executor, scheduler, readiness, auth, autoUnlocked,
+    config,
+    store,
+    bus,
+    vault,
+    chains,
+    catalog,
+    prices,
+    monitor,
+    executor,
+    scheduler,
+    readiness,
+    auth,
+    autoUnlocked,
     telegram: new TelegramBot({ config, store, bus, vault, chains, prices, scheduler, analytics: (includePaper) => analytics(app, "all", includePaper) }),
     async start() {
       const startedAt = Date.now();

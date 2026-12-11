@@ -28,7 +28,14 @@ export function QrCode({ value, label, className }: { value: string; label: stri
   if (!path) return null;
   const total = path.size + QUIET * 2;
   return (
-    <svg data-private viewBox={`0 0 ${total} ${total}`} role="img" aria-label={label} shapeRendering="crispEdges" className={cn("block aspect-square w-full rounded-2xl bg-white", className)}>
+    <svg
+      data-private
+      viewBox={`0 0 ${total} ${total}`}
+      role="img"
+      aria-label={label}
+      shapeRendering="crispEdges"
+      className={cn("block aspect-square w-full rounded-2xl bg-white", className)}
+    >
       <path d={path.d} transform={`translate(${QUIET} ${QUIET})`} className="fill-[oklch(0.22_0.05_262)]" />
     </svg>
   );

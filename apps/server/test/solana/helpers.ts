@@ -1,6 +1,18 @@
 import {
-  AccountRole, address, appendTransactionMessageInstructions, compileTransaction, compressTransactionMessageUsingAddressLookupTables, createTransactionMessage, getAddressEncoder,
-  getBase58Decoder, getBase64EncodedWireTransaction, pipe, setTransactionMessageFeePayer, setTransactionMessageLifetimeUsingBlockhash, type Blockhash, type Instruction,
+  AccountRole,
+  address,
+  appendTransactionMessageInstructions,
+  compileTransaction,
+  compressTransactionMessageUsingAddressLookupTables,
+  createTransactionMessage,
+  getAddressEncoder,
+  getBase58Decoder,
+  getBase64EncodedWireTransaction,
+  pipe,
+  setTransactionMessageFeePayer,
+  setTransactionMessageLifetimeUsingBlockhash,
+  type Blockhash,
+  type Instruction,
 } from "@solana/kit";
 import { vi } from "vitest";
 import { SolanaDriver, type SolanaDriverOptions } from "../../src/chains/solana/driver.ts";
@@ -148,8 +160,16 @@ export const sigInfo = (signature: string, slot: number, err: unknown = null) =>
  */
 export async function jupiterLikeTx(wallet: string, extra: import("@solana/kit").Instruction[] = [], priceMicroLamports = 1_000n): Promise<string> {
   const kit = await import("@solana/kit");
-  const u32 = (n: number) => { const b = new Uint8Array(4); new DataView(b.buffer).setUint32(0, n, true); return b; };
-  const u64 = (n: bigint) => { const b = new Uint8Array(8); new DataView(b.buffer).setBigUint64(0, n, true); return b; };
+  const u32 = (n: number) => {
+    const b = new Uint8Array(4);
+    new DataView(b.buffer).setUint32(0, n, true);
+    return b;
+  };
+  const u64 = (n: bigint) => {
+    const b = new Uint8Array(8);
+    new DataView(b.buffer).setBigUint64(0, n, true);
+    return b;
+  };
   const cb = kit.address("ComputeBudget111111111111111111111111111111");
   const instructions: import("@solana/kit").Instruction[] = [
     { programAddress: cb, data: Uint8Array.from([2, ...u32(200_000)]) },
@@ -184,7 +204,17 @@ export function parsedMint(opts: { program?: string; extensions?: { extension: s
   const program = opts.program ?? TOKEN_PROGRAM;
   return {
     data: {
-      parsed: { type: "mint", info: { decimals: opts.decimals ?? 6, supply: "1000000000", isInitialized: true, mintAuthority: null, freezeAuthority: null, ...(opts.extensions ? { extensions: opts.extensions } : {}) } },
+      parsed: {
+        type: "mint",
+        info: {
+          decimals: opts.decimals ?? 6,
+          supply: "1000000000",
+          isInitialized: true,
+          mintAuthority: null,
+          freezeAuthority: null,
+          ...(opts.extensions ? { extensions: opts.extensions } : {}),
+        },
+      },
       program: program === TOKEN_PROGRAM ? "spl-token" : "spl-token-2022",
       space: 82,
     },
@@ -197,7 +227,14 @@ export function parsedMint(opts: { program?: string; extensions?: { extension: s
 }
 
 /** getAccountInfo(jsonParsed) value of a token account. */
-export function parsedTokenAccount(opts: { program?: string; mint: string; owner: string; state?: string; amount?: bigint; extensions?: { extension: string }[] }) {
+export function parsedTokenAccount(opts: {
+  program?: string;
+  mint: string;
+  owner: string;
+  state?: string;
+  amount?: bigint;
+  extensions?: { extension: string }[];
+}) {
   const program = opts.program ?? TOKEN_PROGRAM;
   return {
     data: {
@@ -224,7 +261,15 @@ export function parsedTokenAccount(opts: { program?: string; mint: string; owner
 }
 
 /** What getMultipleAccounts / the simulation return (base64) for a token account. */
-export function rawTokenAccount(opts: { program?: string; mint: string; owner: string; amount?: bigint; state?: number; delegate?: string; lamports?: number }) {
+export function rawTokenAccount(opts: {
+  program?: string;
+  mint: string;
+  owner: string;
+  amount?: bigint;
+  state?: number;
+  delegate?: string;
+  lamports?: number;
+}) {
   const data = new Uint8Array(165);
   data.set(getAddressEncoder().encode(address(opts.mint)), 0);
   data.set(getAddressEncoder().encode(address(opts.owner)), 32);
@@ -234,13 +279,34 @@ export function rawTokenAccount(opts: { program?: string; mint: string; owner: s
     data.set(getAddressEncoder().encode(address(opts.delegate)), 76);
   }
   data[108] = opts.state ?? 1;
-  return { lamports: opts.lamports ?? 2_039_280, owner: opts.program ?? TOKEN_PROGRAM, data: [Buffer.from(data).toString("base64"), "base64"] as [string, string], executable: false, rentEpoch: 0, space: 165 };
+  return {
+    lamports: opts.lamports ?? 2_039_280,
+    owner: opts.program ?? TOKEN_PROGRAM,
+    data: [Buffer.from(data).toString("base64"), "base64"] as [string, string],
+    executable: false,
+    rentEpoch: 0,
+    space: 165,
+  };
 }
 
-export const rawSystemAccount = (lamports: number) => ({ lamports, owner: SYSTEM_PROGRAM, data: ["", "base64"] as [string, string], executable: false, rentEpoch: 0, space: 0 });
+export const rawSystemAccount = (lamports: number) => ({
+  lamports,
+  owner: SYSTEM_PROGRAM,
+  data: ["", "base64"] as [string, string],
+  executable: false,
+  rentEpoch: 0,
+  space: 0,
+});
 
 /** getAccountInfo(jsonParsed) of an address that holds lamports only (someone pre-funded the associated-account address). */
-export const prefundedSystemAccount = (lamports = 890_880) => ({ data: ["", "base64"], executable: false, lamports, owner: SYSTEM_PROGRAM, rentEpoch: 0, space: 0 });
+export const prefundedSystemAccount = (lamports = 890_880) => ({
+  data: ["", "base64"],
+  executable: false,
+  lamports,
+  owner: SYSTEM_PROGRAM,
+  rentEpoch: 0,
+  space: 0,
+});
 
 const DISCRIMINATORS = {
   route: [229, 23, 203, 151, 122, 227, 173, 42],
@@ -291,16 +357,37 @@ export async function jupiterRouteTx(o: RouteTxOptions): Promise<string> {
   const absent = JUPITER_PROGRAM;
   const authority = o.authority ?? o.wallet;
   // The program id stands in for an absent optional account, and a program can never be writable.
-  const role = (a: string, writable: boolean) => ({ address: address(a), role: writable && a !== JUPITER_PROGRAM ? AccountRole.WRITABLE : AccountRole.READONLY });
+  const role = (a: string, writable: boolean) => ({
+    address: address(a),
+    role: writable && a !== JUPITER_PROGRAM ? AccountRole.WRITABLE : AccountRole.READONLY,
+  });
   const authorityMeta = { address: address(authority), role: authority === o.wallet ? AccountRole.WRITABLE_SIGNER : AccountRole.READONLY };
   const accounts = shared
     ? [
-        role(TOKEN_PROGRAM, false), role(addr(73), false), authorityMeta, role(o.source, true), role(addr(74), true), role(o.destination, true), role(o.destination, true),
-        role(o.sourceMint ?? addr(1), false), role(o.destinationMint, false), role(o.platformFee ?? absent, false), role(absent, false), role(addr(76), false), role(JUPITER_PROGRAM, false),
+        role(TOKEN_PROGRAM, false),
+        role(addr(73), false),
+        authorityMeta,
+        role(o.source, true),
+        role(addr(74), true),
+        role(o.destination, true),
+        role(o.destination, true),
+        role(o.sourceMint ?? addr(1), false),
+        role(o.destinationMint, false),
+        role(o.platformFee ?? absent, false),
+        role(absent, false),
+        role(addr(76), false),
+        role(JUPITER_PROGRAM, false),
       ]
     : [
-        role(TOKEN_PROGRAM, false), authorityMeta, role(o.source, true), role(o.userDestination ?? o.destination, true), role(o.destination, true), role(o.destinationMint, false),
-        role(o.platformFee ?? absent, true), role(addr(76), false), role(JUPITER_PROGRAM, false),
+        role(TOKEN_PROGRAM, false),
+        authorityMeta,
+        role(o.source, true),
+        role(o.userDestination ?? o.destination, true),
+        role(o.destination, true),
+        role(o.destinationMint, false),
+        role(o.platformFee ?? absent, true),
+        role(addr(76), false),
+        role(JUPITER_PROGRAM, false),
       ];
   const routePlan = o.routePlan ?? [1, 0, 0, 0, 0, 100, 0, 1]; // one step: Swap::Saber, 100%, input 0 -> output 1
   const data = Uint8Array.from([
@@ -322,7 +409,15 @@ export async function jupiterRouteTx(o: RouteTxOptions): Promise<string> {
     ...(o.before ?? []),
     route,
     ...(o.twice ? [route] : []),
-    ...(o.extraSigner ? [{ programAddress: address(MEMO_PROGRAM), accounts: [{ address: address(o.extraSigner), role: AccountRole.READONLY_SIGNER }], data: new Uint8Array() } as Instruction] : []),
+    ...(o.extraSigner
+      ? [
+          {
+            programAddress: address(MEMO_PROGRAM),
+            accounts: [{ address: address(o.extraSigner), role: AccountRole.READONLY_SIGNER }],
+            data: new Uint8Array(),
+          } as Instruction,
+        ]
+      : []),
     ...(o.after ?? []),
   ];
   let message = pipe(
@@ -331,7 +426,8 @@ export async function jupiterRouteTx(o: RouteTxOptions): Promise<string> {
     (m) => setTransactionMessageLifetimeUsingBlockhash({ blockhash: addr(77) as Blockhash, lastValidBlockHeight: 4242n }, m),
     (m) => appendTransactionMessageInstructions(instructions, m),
   );
-  if (o.lookup) message = compressTransactionMessageUsingAddressLookupTables(message, { [address(addr(90))]: o.lookup.map((a) => address(a)) }) as typeof message;
+  if (o.lookup)
+    message = compressTransactionMessageUsingAddressLookupTables(message, { [address(addr(90))]: o.lookup.map((a) => address(a)) }) as typeof message;
   return getBase64EncodedWireTransaction(compileTransaction(message));
 }
 
@@ -339,10 +435,17 @@ export const MEMO_PROGRAM = "MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr";
 
 /** The instructions Jupiter adds around a swap whose input is native SOL: open the wallet's wSOL account, fund and sync it, close it afterwards. */
 export function wsolWrap(wallet: string, wsolAta: string, lamports: bigint): { before: Instruction[]; after: Instruction[] } {
-  const w = (a: string, writable = true, signer = false) => ({ address: address(a), role: signer ? AccountRole.WRITABLE_SIGNER : writable ? AccountRole.WRITABLE : AccountRole.READONLY });
+  const w = (a: string, writable = true, signer = false) => ({
+    address: address(a),
+    role: signer ? AccountRole.WRITABLE_SIGNER : writable ? AccountRole.WRITABLE : AccountRole.READONLY,
+  });
   return {
     before: [
-      { programAddress: address(ATA_PROGRAM), accounts: [w(wallet, true, true), w(wsolAta), w(wallet, false), w(WSOL, false), w(SYSTEM_PROGRAM, false), w(TOKEN_PROGRAM, false)], data: Uint8Array.from([1]) },
+      {
+        programAddress: address(ATA_PROGRAM),
+        accounts: [w(wallet, true, true), w(wsolAta), w(wallet, false), w(WSOL, false), w(SYSTEM_PROGRAM, false), w(TOKEN_PROGRAM, false)],
+        data: Uint8Array.from([1]),
+      },
       { programAddress: address(SYSTEM_PROGRAM), accounts: [w(wallet, true, true), w(wsolAta)], data: Uint8Array.from([2, 0, 0, 0, ...u8s(lamports, 8)]) },
       { programAddress: address(TOKEN_PROGRAM), accounts: [w(wsolAta)], data: Uint8Array.from([17]) },
     ],
@@ -381,8 +484,12 @@ export function createAtaIdempotent(payer: string, ata: string, owner: string, m
   return {
     programAddress: address(ATA_PROGRAM),
     accounts: [
-      w(payer, AccountRole.WRITABLE_SIGNER), w(ata, AccountRole.WRITABLE), w(owner, AccountRole.READONLY), w(mint, AccountRole.READONLY),
-      w(SYSTEM_PROGRAM, AccountRole.READONLY), w(tokenProgram, AccountRole.READONLY),
+      w(payer, AccountRole.WRITABLE_SIGNER),
+      w(ata, AccountRole.WRITABLE),
+      w(owner, AccountRole.READONLY),
+      w(mint, AccountRole.READONLY),
+      w(SYSTEM_PROGRAM, AccountRole.READONLY),
+      w(tokenProgram, AccountRole.READONLY),
     ],
     data: Uint8Array.from([1]),
   };

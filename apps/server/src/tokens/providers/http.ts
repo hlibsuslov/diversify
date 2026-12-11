@@ -113,7 +113,10 @@ export function chunk<T>(items: readonly T[], size: number): T[][] {
 
 /** Strips control, format (bidi override, zero-width) and other invisible characters from third-party text. */
 export function cleanText(value: string, maxLength: number): string {
-  return value.replace(/[\p{C}\p{Zl}\p{Zp}]/gu, "").trim().slice(0, maxLength);
+  return value
+    .replace(/[\p{C}\p{Zl}\p{Zp}]/gu, "")
+    .trim()
+    .slice(0, maxLength);
 }
 
 export function httpsUrlOrNull(value: string | null | undefined): string | null {

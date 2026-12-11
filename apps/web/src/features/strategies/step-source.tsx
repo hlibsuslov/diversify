@@ -50,7 +50,13 @@ export function StepSource({ draft, errors, chain, wallets, otherPercent, canCho
             label={t("strategies.source.addressLabel")}
             columns={2}
             choices={[
-              { value: "new", icon: QrCodeIcon, label: t("strategies.source.newAddress"), hint: canDeriveAddress ? t("strategies.source.newAddressNote") : t("strategies.source.needsPhrase"), disabled: !canDeriveAddress },
+              {
+                value: "new",
+                icon: QrCodeIcon,
+                label: t("strategies.source.newAddress"),
+                hint: canDeriveAddress ? t("strategies.source.newAddressNote") : t("strategies.source.needsPhrase"),
+                disabled: !canDeriveAddress,
+              },
               { value: "existing", icon: WalletIcon, label: t("strategies.source.existing"), hint: t("strategies.settings.existingHint") },
             ]}
           />
@@ -63,7 +69,11 @@ export function StepSource({ draft, errors, chain, wallets, otherPercent, canCho
       )}
 
       {ownAddress ? (
-        <SettingRow label={t("strategies.source.network")} help={gasTopUp ? t("strategies.source.gasTopUp") : t("strategies.settings.networkHelp")} layout="stack">
+        <SettingRow
+          label={t("strategies.source.network")}
+          help={gasTopUp ? t("strategies.source.gasTopUp") : t("strategies.settings.networkHelp")}
+          layout="stack"
+        >
           <ChoiceCards
             value={draft.newChain}
             onValueChange={(newChain) => onChange({ newChain })}
@@ -76,7 +86,12 @@ export function StepSource({ draft, errors, chain, wallets, otherPercent, canCho
         <>
           <SettingRow id="s-wallet" label={t("strategies.source.wallet")} help={t("strategies.settings.walletHelp")} error={errors.walletId} layout="stack">
             <Select value={draft.walletId} onValueChange={(walletId) => onChange({ walletId })}>
-              <SelectTrigger id="s-wallet" className="w-full" aria-invalid={Boolean(errors.walletId)} aria-describedby={describedBy("s-wallet", Boolean(errors.walletId), true)}>
+              <SelectTrigger
+                id="s-wallet"
+                className="w-full"
+                aria-invalid={Boolean(errors.walletId)}
+                aria-describedby={describedBy("s-wallet", Boolean(errors.walletId), true)}
+              >
                 <SelectValue placeholder={t("strategies.source.chooseWallet")} />
               </SelectTrigger>
               <SelectContent>
@@ -94,17 +109,45 @@ export function StepSource({ draft, errors, chain, wallets, otherPercent, canCho
             </Select>
             {!canChooseAddress && <p className="mt-2 text-xs text-muted-foreground">{t("strategies.source.walletLocked")}</p>}
           </SettingRow>
-          <SettingRow id="s-percent" label={t("strategies.source.share")} labelExtra={<InfoHint term="pot" />} help={t("strategies.settings.shareHelp")} error={errors.percent} layout="stack">
+          <SettingRow
+            id="s-percent"
+            label={t("strategies.source.share")}
+            labelExtra={<InfoHint term="pot" />}
+            help={t("strategies.settings.shareHelp")}
+            error={errors.percent}
+            layout="stack"
+          >
             <div className="flex items-center gap-4">
-              <Slider aria-label={t("strategies.source.shareAria")} min={0} max={100} step={0.5} value={[sliderValue]} onValueChange={([v]) => onChange({ percent: String(v ?? 0) })} className="flex-1" />
+              <Slider
+                aria-label={t("strategies.source.shareAria")}
+                min={0}
+                max={100}
+                step={0.5}
+                value={[sliderValue]}
+                onValueChange={([v]) => onChange({ percent: String(v ?? 0) })}
+                className="flex-1"
+              />
               <InputGroup className="w-24 shrink-0">
-                <InputGroupInput id="s-percent" inputMode="decimal" value={draft.percent} onChange={(e) => onChange({ percent: e.target.value })} aria-invalid={Boolean(errors.percent)} aria-describedby={describedBy("s-percent", Boolean(errors.percent), true)} className="tabular-nums" autoComplete="off" />
+                <InputGroupInput
+                  id="s-percent"
+                  inputMode="decimal"
+                  value={draft.percent}
+                  onChange={(e) => onChange({ percent: e.target.value })}
+                  aria-invalid={Boolean(errors.percent)}
+                  aria-describedby={describedBy("s-percent", Boolean(errors.percent), true)}
+                  className="tabular-nums"
+                  autoComplete="off"
+                />
                 <InputGroupAddon align="inline-end">
                   <InputGroupText>%</InputGroupText>
                 </InputGroupAddon>
               </InputGroup>
             </div>
-            {otherPercent > 0 && <p className="mt-2 text-xs text-muted-foreground tabular-nums">{t("strategies.source.others", { pct: formatPct(otherPercent, { digits: 1 }) })}</p>}
+            {otherPercent > 0 && (
+              <p className="mt-2 text-xs text-muted-foreground tabular-nums">
+                {t("strategies.source.others", { pct: formatPct(otherPercent, { digits: 1 }) })}
+              </p>
+            )}
           </SettingRow>
           {total > 100 && (
             <Alert variant="warning">

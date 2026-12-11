@@ -26,7 +26,21 @@ interface Props extends CardActions {
 
 /** One strategy at a glance. The whole card opens the strategy; the switch and menu stay their own controls. */
 export function StrategyCard({ variant = "compact", wallet, sharedWith = 0, ...props }: Props) {
-  if (variant === "large") return <StrategyCardLarge strategy={props.strategy} baskets={props.baskets} wallet={wallet} walletLabel={props.walletLabel} sharedWith={sharedWith} onOpen={props.onOpen} onToggle={props.onToggle} onRunNow={props.onRunNow} onFund={props.onFund} onDelete={props.onDelete} />;
+  if (variant === "large")
+    return (
+      <StrategyCardLarge
+        strategy={props.strategy}
+        baskets={props.baskets}
+        wallet={wallet}
+        walletLabel={props.walletLabel}
+        sharedWith={sharedWith}
+        onOpen={props.onOpen}
+        onToggle={props.onToggle}
+        onRunNow={props.onRunNow}
+        onFund={props.onFund}
+        onDelete={props.onDelete}
+      />
+    );
   return <CompactCard {...props} />;
 }
 
@@ -86,7 +100,12 @@ function CompactCard({ strategy: s, baskets, walletLabel, ...actions }: Omit<Pro
               <span className="text-xs text-muted-foreground">{t("home.brief.paused")}</span>
             )}
           </div>
-          {target !== null && <Progress value={Math.min(100, (pot / Math.max(target, 0.01)) * 100)} aria-label={t("strategies.status.potProgress", { pot: formatUsd(pot), target: formatUsd(target) })} />}
+          {target !== null && (
+            <Progress
+              value={Math.min(100, (pot / Math.max(target, 0.01)) * 100)}
+              aria-label={t("strategies.status.potProgress", { pot: formatUsd(pot), target: formatUsd(target) })}
+            />
+          )}
           {s.state.waitingReason && <p className="text-xs text-info">{s.state.waitingReason}</p>}
         </div>
       </CardContent>

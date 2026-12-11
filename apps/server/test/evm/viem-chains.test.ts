@@ -7,7 +7,12 @@ import { VIEM_CHAINS } from "../../src/chains/evm/client.ts";
  * equal to viem's own in everything the client uses.
  */
 describe("own viem chain definitions", () => {
-  const pairs = [["ethereum", mainnet], ["bsc", bsc], ["sepolia", sepolia], ["bsc-testnet", bscTestnet]] as const;
+  const pairs = [
+    ["ethereum", mainnet],
+    ["bsc", bsc],
+    ["sepolia", sepolia],
+    ["bsc-testnet", bscTestnet],
+  ] as const;
 
   for (const [key, viem] of pairs) {
     it(`${key} matches viem's definition`, () => {

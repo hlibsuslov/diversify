@@ -103,7 +103,13 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
   const ownAddress = ownAddressOf(draft);
   const chain = chainOf(draft);
   const triggersTouched = TRIGGER_KEYS.some((k) => touched.has(k));
-  const form: StrategyDraft = { ...draft, enabled, addressMode: ownAddress ? "new" : "existing", newChain: newChainOf(draft), ...(!saved && !triggersTouched && defaultTriggers(chain)) };
+  const form: StrategyDraft = {
+    ...draft,
+    enabled,
+    addressMode: ownAddress ? "new" : "existing",
+    newChain: newChainOf(draft),
+    ...(!saved && !triggersTouched && defaultTriggers(chain)),
+  };
   const depositWallet = live ? (wallets.find((w) => w.id === live.walletId) ?? (created?.id === live.walletId ? created : undefined)) : undefined;
   const chainBaskets = useMemo(() => baskets.filter((b) => b.chain === chain), [baskets, chain]);
   // Stock rules only matter when one of the baskets the strategy may buy holds a stock.
@@ -111,13 +117,17 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
   // The on/off switch lives in the header of a saved strategy, so it is not part of what "unsaved" means there.
   const baseline = saved ? { ...draftFromStrategy(saved), enabled: draft.enabled } : initial;
   const dirty = JSON.stringify(draft) !== JSON.stringify(baseline);
-  const otherPercent = strategies.filter((s) => s.walletId === draft.walletId && s.id !== saved?.id && s.enabled).reduce((sum, s) => sum + s.percentBps / 100, 0);
+  const otherPercent = strategies
+    .filter((s) => s.walletId === draft.walletId && s.id !== saved?.id && s.enabled)
+    .reduce((sum, s) => sum + s.percentBps / 100, 0);
   const pending = save.isPending || createWallet.isPending;
 
   // Inline validation: the same checks as Save, shown for fields the person touched (all of them after a first Save).
   const name = form.name.trim() || autoStrategyName(form, baskets);
   const found = buildInput({ ...form, enabled, name }, chain).errors;
-  const errors: DraftErrors = attempted ? found : (Object.fromEntries(Object.entries(found).filter(([k]) => touched.has(k as keyof StrategyDraft))) as DraftErrors);
+  const errors: DraftErrors = attempted
+    ? found
+    : (Object.fromEntries(Object.entries(found).filter(([k]) => touched.has(k as keyof StrategyDraft))) as DraftErrors);
   const errorCount = Object.keys(errors).length;
 
   function change(patch: Partial<StrategyDraft>) {
@@ -126,7 +136,9 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
       // The first edit of the payment tokens starts from what the form was showing.
       const next = { ...(editsTriggers && !saved && !triggersTouched ? { ...d, ...defaultTriggers(chainOf(d)) } : d), ...patch };
       // Tokens, baskets and DEX choices belong to one chain; do not carry them across. Payment goes back to the new chain's stablecoins.
-      return chainOf(next) !== chainOf(d) ? { ...next, basketId: "", rotationBasketIds: [], ...defaultTriggers(chainOf(next)), dex: "auto", forwardTo: "" } : next;
+      return chainOf(next) !== chainOf(d)
+        ? { ...next, basketId: "", rotationBasketIds: [], ...defaultTriggers(chainOf(next)), dex: "auto", forwardTo: "" }
+        : next;
     });
     setFormError(null);
     // The "pick at least one" error hangs on triggerMode, so editing any payment field counts as touching it.
@@ -243,7 +255,14 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
             </TabsContent>
             <TabsContent value="deposit" className="mt-0">
               {depositWallet ? (
-                <DepositAddress wallet={depositWallet} triggerAssets={current.triggerAssets} gasTopUp={gasTopUp} tokens={savedDraft ? basketTokensOf(savedDraft, baskets).length : 0} forwarding={savedDraft?.destMode === "forward" && savedDraft.delivery !== "direct_or_defer"} sharedWith={sharedWith} />
+                <DepositAddress
+                  wallet={depositWallet}
+                  triggerAssets={current.triggerAssets}
+                  gasTopUp={gasTopUp}
+                  tokens={savedDraft ? basketTokensOf(savedDraft, baskets).length : 0}
+                  forwarding={savedDraft?.destMode === "forward" && savedDraft.delivery !== "direct_or_defer"}
+                  sharedWith={sharedWith}
+                />
               ) : (
                 <p className="rounded-2xl border border-dashed p-5 text-sm text-muted-foreground">{t("strategies.deposit.missing")}</p>
               )}

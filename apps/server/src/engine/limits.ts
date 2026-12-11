@@ -18,9 +18,7 @@ export interface LimitInput {
   globalSpentTodayUsd: number;
 }
 
-export type LimitResult =
-  | { ok: true; amountIn: bigint; usdIn: number | null; notes: string[] }
-  | { ok: false; reason: string; retryable: boolean };
+export type LimitResult = { ok: true; amountIn: bigint; usdIn: number | null; notes: string[] } | { ok: false; reason: string; retryable: boolean };
 
 export function applyLimits(i: LimitInput): LimitResult {
   const usdLimits = [i.minDepositUsd, i.minTradeUsd, i.maxTradeUsd, i.dailyCapUsd, i.globalMaxTradeUsd, i.globalDailyCapUsd];

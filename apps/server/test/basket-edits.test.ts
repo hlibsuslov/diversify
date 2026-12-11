@@ -50,7 +50,15 @@ async function newBasket(items: Item[], name = "Basket"): Promise<string> {
 async function strategyOn(walletId: string, items: Item[], patch: Record<string, unknown> = {}): Promise<{ strategy: Strategy; basketId: string }> {
   const basketId = await newBasket(items);
   const res = await call<Strategy>("POST", "/api/strategies", {
-    name: "Stack", enabled: true, walletId, percentBps: 10_000, triggerAssets: ["*", NATIVE], allocation: { mode: "basket", basketId }, rebalance: "weights", maxAssetsPerBuy: 5, ...patch,
+    name: "Stack",
+    enabled: true,
+    walletId,
+    percentBps: 10_000,
+    triggerAssets: ["*", NATIVE],
+    allocation: { mode: "basket", basketId },
+    rebalance: "weights",
+    maxAssetsPerBuy: 5,
+    ...patch,
   });
   expect(res.status, JSON.stringify(res.body)).toBe(200);
   return { strategy: res.body, basketId };
@@ -58,7 +66,14 @@ async function strategyOn(walletId: string, items: Item[], patch: Record<string,
 
 async function editBasket(id: string, items: Item[], patch: Record<string, unknown> = {}) {
   const current = app.store.getBasket(id)!;
-  return call<{ id: string }>("PUT", `/api/baskets/${id}`, { name: current.name, chain: current.chain, description: current.description, sector: current.sector, items, ...patch });
+  return call<{ id: string }>("PUT", `/api/baskets/${id}`, {
+    name: current.name,
+    chain: current.chain,
+    description: current.description,
+    sector: current.sector,
+    items,
+    ...patch,
+  });
 }
 
 /** Simulates a deposit and lets the scheduler spend the pot; returns the new executions, oldest first. */
@@ -66,7 +81,10 @@ async function deposit(walletId: string, asset: string, amount: bigint): Promise
   const before = new Set(app.store.listExecutions({ limit: 500, offset: 0 }).items.map((e) => e.id));
   expect((await call("POST", "/api/deposits/simulate", { walletId, asset, amount: amount.toString() })).status).toBe(200);
   await app.scheduler.tick();
-  return app.store.listExecutions({ limit: 500, offset: 0 }).items.filter((e) => !before.has(e.id)).reverse();
+  return app.store
+    .listExecutions({ limit: 500, offset: 0 })
+    .items.filter((e) => !before.has(e.id))
+    .reverse();
 }
 
 async function settle(legs: Execution[]): Promise<void> {
@@ -80,7 +98,14 @@ async function performance(strategyId: string): Promise<StrategyPerformance> {
 }
 
 const holding = (p: StrategyPerformance, token: string) => p.holdings.find((h) => h.token === token);
-const credits = (strategyId: string) => app.store.db.prepare("SELECT * FROM credits WHERE strategy_id = ?").all(strategyId) as { id: string; amount: string; asset: string; batch_id: string | null; source_execution_id: string | null }[];
+const credits = (strategyId: string) =>
+  app.store.db.prepare("SELECT * FROM credits WHERE strategy_id = ?").all(strategyId) as {
+    id: string;
+    amount: string;
+    asset: string;
+    batch_id: string | null;
+    source_execution_id: string | null;
+  }[];
 
 beforeEach(async () => {
   dir = mkdtempSync(join(tmpdir(), "diversify-basket-"));
@@ -97,7 +122,10 @@ afterEach(async () => {
 describe("a token removed from the basket", () => {
   it("keeps its holding, cost and profit in the statistics, marked as removed, with a target of 0%", async () => {
     const w = await setupWallet();
-    const { strategy, basketId } = await strategyOn(w.id, [{ token: mBTC, weightBps: 5000 }, { token: mETH, weightBps: 5000 }]);
+    const { strategy, basketId } = await strategyOn(w.id, [
+      { token: mBTC, weightBps: 5000 },
+      { token: mETH, weightBps: 5000 },
+    ]);
     await settle(await deposit(w.id, mUSD, usd(100)));
     const before = await performance(strategy.id);
     expect(holding(before, mETH)).toMatchObject({ inBasket: true, targetWeightBps: 5000 });
@@ -120,7 +148,14 @@ describe("a token removed from the basket", () => {
 
   it("continues the same position when it is added back: one row, one cost basis, drift counts what is already held", async () => {
     const w = await setupWallet();
-    const { strategy, basketId } = await strategyOn(w.id, [{ token: mBTC, weightBps: 5000 }, { token: mETH, weightBps: 5000 }], { rebalance: "drift" });
+    const { strategy, basketId } = await strategyOn(
+      w.id,
+      [
+        { token: mBTC, weightBps: 5000 },
+        { token: mETH, weightBps: 5000 },
+      ],
+      { rebalance: "drift" },
+    );
     await settle(await deposit(w.id, mUSD, usd(100))); // $50 each
     const firstEth = BigInt(holding(await performance(strategy.id), mETH)!.acquired);
 
@@ -129,7 +164,10 @@ describe("a token removed from the basket", () => {
     expect(onlyBtc!.assetOut).toBe(mBTC);
     await settle([onlyBtc!]);
 
-    await editBasket(basketId, [{ token: mBTC, weightBps: 5000 }, { token: mETH, weightBps: 5000 }]);
+    await editBasket(basketId, [
+      { token: mBTC, weightBps: 5000 },
+      { token: mETH, weightBps: 5000 },
+    ]);
     const [back] = await deposit(w.id, mUSD, usd(50));
     // $150 of BTC against $50 of ETH: the underweight ETH gets the whole batch, and its weight counts the earlier position.
     expect(back!.assetOut).toBe(mETH);
@@ -150,17 +188,33 @@ describe("a token removed from the basket", () => {
 
   it("is the same token whatever the case of its address or the symbol the catalog shows", async () => {
     const w = await setupWallet();
-    const { strategy, basketId } = await strategyOn(w.id, [{ token: mBTC, weightBps: 5000 }, { token: mETH, weightBps: 5000 }]);
+    const { strategy, basketId } = await strategyOn(w.id, [
+      { token: mBTC, weightBps: 5000 },
+      { token: mETH, weightBps: 5000 },
+    ]);
     await settle(await deposit(w.id, mUSD, usd(100)));
 
     // The same address written in capitals is no change at all.
     const before = app.store.basketChanges([basketId], "mock", 10).length;
-    await editBasket(basketId, [{ token: mBTC, weightBps: 5000 }, { token: `0x${mETH.slice(2).toUpperCase()}`, weightBps: 5000 }]);
+    await editBasket(basketId, [
+      { token: mBTC, weightBps: 5000 },
+      { token: `0x${mETH.slice(2).toUpperCase()}`, weightBps: 5000 },
+    ]);
     expect(app.store.getBasket(basketId)!.items.map((i) => i.token)).toEqual([mBTC, mETH]);
     expect(app.store.basketChanges([basketId], "mock", 10)).toHaveLength(before);
 
     // A basket saved long ago with a checksummed address still lines up with the trades.
-    app.store.db.prepare("UPDATE baskets SET config = ? WHERE id = ?").run(JSON.stringify({ description: "", sector: "", items: [{ token: mBTC, weightBps: 5000 }, { token: `0x${mETH.slice(2).toUpperCase()}`, weightBps: 5000 }] }), basketId);
+    app.store.db.prepare("UPDATE baskets SET config = ? WHERE id = ?").run(
+      JSON.stringify({
+        description: "",
+        sector: "",
+        items: [
+          { token: mBTC, weightBps: 5000 },
+          { token: `0x${mETH.slice(2).toUpperCase()}`, weightBps: 5000 },
+        ],
+      }),
+      basketId,
+    );
     // The catalog renames the token.
     app.store.db.prepare("UPDATE tokens SET symbol = 'mETH2', name = 'Renamed' WHERE chain = 'mock' AND address = ?").run(mETH);
 
@@ -176,7 +230,12 @@ describe("a token removed from the basket", () => {
     const a = await newBasket([{ token: mBTC, weightBps: 10_000 }], "A");
     const b = await newBasket([{ token: mETH, weightBps: 10_000 }], "B");
     const res = await call<Strategy>("POST", "/api/strategies", {
-      name: "Rotation", enabled: true, walletId: w.id, percentBps: 10_000, rebalance: "weights", maxAssetsPerBuy: 5,
+      name: "Rotation",
+      enabled: true,
+      walletId: w.id,
+      percentBps: 10_000,
+      rebalance: "weights",
+      maxAssetsPerBuy: 5,
       allocation: { mode: "rotation", period: "week", basketIds: [a, b], anchor: new Date().toISOString() },
     });
     expect(res.status, JSON.stringify(res.body)).toBe(200);
@@ -188,7 +247,10 @@ describe("a token removed from the basket", () => {
     expect(holding(p, mBTC)).toMatchObject({ inBasket: false, targetWeightBps: 0 });
     expect(holding(p, mDOGE)).toMatchObject({ inBasket: true, targetWeightBps: 10_000 });
     // Basket B is not active, but still lists ETH: a token of another slot is not "removed".
-    await editBasket(b, [{ token: mETH, weightBps: 9_999 }, { token: mBTC, weightBps: 1 }]);
+    await editBasket(b, [
+      { token: mETH, weightBps: 9_999 },
+      { token: mBTC, weightBps: 1 },
+    ]);
     expect(holding(await performance(res.body.id), mBTC)).toMatchObject({ inBasket: true, targetWeightBps: 0 });
   });
 });
@@ -196,14 +258,34 @@ describe("a token removed from the basket", () => {
 describe("a weight change in the middle of a batch", () => {
   it("leaves the planned buys alone and applies from the next batch", async () => {
     const w = await setupWallet();
-    const { strategy, basketId } = await strategyOn(w.id, [{ token: mBTC, weightBps: 6000 }, { token: mETH, weightBps: 4000 }]);
+    const { strategy, basketId } = await strategyOn(w.id, [
+      { token: mBTC, weightBps: 6000 },
+      { token: mETH, weightBps: 4000 },
+    ]);
     const first = await deposit(w.id, mUSD, usd(100));
     expect(Object.fromEntries(first.map((l) => [l.assetOut, l.amountIn]))).toEqual({ [mBTC]: usd(60).toString(), [mETH]: usd(40).toString() });
 
-    expect((await editBasket(basketId, [{ token: mBTC, weightBps: 2000 }, { token: mETH, weightBps: 8000 }])).status).toBe(200);
+    expect(
+      (
+        await editBasket(basketId, [
+          { token: mBTC, weightBps: 2000 },
+          { token: mETH, weightBps: 8000 },
+        ])
+      ).status,
+    ).toBe(200);
 
     for (const l of first) expect(app.store.getExecution(l.id)).toMatchObject({ status: "pending", amountIn: l.amountIn });
-    expect(app.store.getBatch(first[0]!.batchId!)!.plan.legs!.map((l) => [l.token, l.targetWeightBps]).sort()).toEqual([[mBTC, 6000], [mETH, 4000]].sort());
+    expect(
+      app.store
+        .getBatch(first[0]!.batchId!)!
+        .plan.legs!.map((l) => [l.token, l.targetWeightBps])
+        .sort(),
+    ).toEqual(
+      [
+        [mBTC, 6000],
+        [mETH, 4000],
+      ].sort(),
+    );
     expect(credits(strategy.id).filter((c) => c.source_execution_id)).toHaveLength(0);
     await settle(first);
 
@@ -215,7 +297,10 @@ describe("a weight change in the middle of a batch", () => {
 describe("a batch that is being planned while the basket is edited", () => {
   it("starts over with the new basket instead of buying a token that was just removed", async () => {
     const w = await setupWallet();
-    const { strategy, basketId } = await strategyOn(w.id, [{ token: mBTC, weightBps: 6000 }, { token: mETH, weightBps: 4000 }]);
+    const { strategy, basketId } = await strategyOn(w.id, [
+      { token: mBTC, weightBps: 6000 },
+      { token: mETH, weightBps: 4000 },
+    ]);
     expect((await call("POST", "/api/deposits/simulate", { walletId: w.id, asset: mUSD, amount: usd(100).toString() })).status).toBe(200);
     // The edit lands while the scheduler waits for the network fee estimate.
     const estimate = app.chains.mock.estimateSwapFee.bind(app.chains.mock);
@@ -243,7 +328,10 @@ describe("a buy that is planned but not signed for a token that leaves the baske
 
   it("is cancelled and its money goes back to the pot exactly once, then buys the current basket", async () => {
     const w = await setupWallet();
-    const { strategy, basketId } = await strategyOn(w.id, [{ token: mBTC, weightBps: 6000 }, { token: mETH, weightBps: 4000 }]);
+    const { strategy, basketId } = await strategyOn(w.id, [
+      { token: mBTC, weightBps: 6000 },
+      { token: mETH, weightBps: 4000 },
+    ]);
     const legs = await deposit(w.id, mUSD, usd(100));
     const eth = ids(legs, mETH);
     const btc = ids(legs, mBTC);
@@ -274,11 +362,22 @@ describe("a buy that is planned but not signed for a token that leaves the baske
 
   it("is not returned twice when the engine already gave the money back by itself", async () => {
     const w = await setupWallet();
-    const { strategy, basketId } = await strategyOn(w.id, [{ token: mBTC, weightBps: 6000 }, { token: mETH, weightBps: 4000 }]);
+    const { strategy, basketId } = await strategyOn(w.id, [
+      { token: mBTC, weightBps: 6000 },
+      { token: mETH, weightBps: 4000 },
+    ]);
     const legs = await deposit(w.id, mUSD, usd(100));
     const eth = app.store.getExecution(ids(legs, mETH))!;
     // What Executor.deferToPot does the moment before it throws.
-    app.store.addCredit({ strategyId: strategy.id, walletId: w.id, depositId: null, sourceExecutionId: eth.id, asset: eth.assetIn, amount: eth.amountIn, note: "Returned: fee too high" });
+    app.store.addCredit({
+      strategyId: strategy.id,
+      walletId: w.id,
+      depositId: null,
+      sourceExecutionId: eth.id,
+      asset: eth.assetIn,
+      amount: eth.amountIn,
+      note: "Returned: fee too high",
+    });
 
     await editBasket(basketId, [{ token: mBTC, weightBps: 10_000 }]);
 
@@ -288,7 +387,10 @@ describe("a buy that is planned but not signed for a token that leaves the baske
 
   it("leaves a buy that is already being signed or sent to finish", async () => {
     const w = await setupWallet();
-    const { strategy, basketId } = await strategyOn(w.id, [{ token: mBTC, weightBps: 6000 }, { token: mETH, weightBps: 4000 }]);
+    const { strategy, basketId } = await strategyOn(w.id, [
+      { token: mBTC, weightBps: 6000 },
+      { token: mETH, weightBps: 4000 },
+    ]);
     const legs = await deposit(w.id, mUSD, usd(100));
     const eth = ids(legs, mETH);
     app.store.updateExecution(eth, { status: "simulated" });
@@ -299,7 +401,10 @@ describe("a buy that is planned but not signed for a token that leaves the baske
     expect(credits(strategy.id).filter((c) => c.source_execution_id)).toHaveLength(0);
     for (const status of ["signed", "submitted"] as const) {
       app.store.updateExecution(eth, { status });
-      await editBasket(basketId, [{ token: mBTC, weightBps: 9_000 }, { token: mETH, weightBps: 1_000 }]);
+      await editBasket(basketId, [
+        { token: mBTC, weightBps: 9_000 },
+        { token: mETH, weightBps: 1_000 },
+      ]);
       await editBasket(basketId, [{ token: mBTC, weightBps: 10_000 }]);
       expect(app.store.getExecution(eth)!.status).toBe(status);
     }
@@ -308,15 +413,31 @@ describe("a buy that is planned but not signed for a token that leaves the baske
 
   it("keeps a buy for a token that another basket of the same strategy still lists, and other strategies' buys", async () => {
     const w = await setupWallet();
-    const a = await newBasket([{ token: mBTC, weightBps: 5000 }, { token: mETH, weightBps: 5000 }], "A");
+    const a = await newBasket(
+      [
+        { token: mBTC, weightBps: 5000 },
+        { token: mETH, weightBps: 5000 },
+      ],
+      "A",
+    );
     const b = await newBasket([{ token: mETH, weightBps: 10_000 }], "B");
     const res = await call<Strategy>("POST", "/api/strategies", {
-      name: "Rotation", enabled: true, walletId: w.id, percentBps: 5000, rebalance: "weights", maxAssetsPerBuy: 5,
+      name: "Rotation",
+      enabled: true,
+      walletId: w.id,
+      percentBps: 5000,
+      rebalance: "weights",
+      maxAssetsPerBuy: 5,
       allocation: { mode: "rotation", period: "week", basketIds: [a, b], anchor: new Date().toISOString() },
     });
     expect(res.status, JSON.stringify(res.body)).toBe(200);
     const other = await call<Strategy>("POST", "/api/strategies", {
-      name: "Other", enabled: true, walletId: w.id, percentBps: 5000, rebalance: "weights", maxAssetsPerBuy: 5,
+      name: "Other",
+      enabled: true,
+      walletId: w.id,
+      percentBps: 5000,
+      rebalance: "weights",
+      maxAssetsPerBuy: 5,
       allocation: { mode: "basket", basketId: await newBasket([{ token: mDOGE, weightBps: 10_000 }], "C") },
     });
     expect(other.status).toBe(200);
@@ -330,14 +451,22 @@ describe("a buy that is planned but not signed for a token that leaves the baske
     // Basket A loses BTC (swapped for DOGE): the strategy's BTC buy goes back, the other strategy keeps its own.
     await editBasket(a, [{ token: mDOGE, weightBps: 10_000 }]);
     const status = (l: Execution) => app.store.getExecution(l.id)!.status;
-    expect(mine.map((l) => [l.assetOut, status(l)]).sort()).toEqual([[mBTC, "cancelled"], [mETH, "pending"]].sort());
+    expect(mine.map((l) => [l.assetOut, status(l)]).sort()).toEqual(
+      [
+        [mBTC, "cancelled"],
+        [mETH, "pending"],
+      ].sort(),
+    );
     expect(legs.filter((l) => l.strategyId === other.body.id).map(status)).toEqual(["pending"]);
     expect(credits(res.body.id).filter((c) => c.source_execution_id)).toHaveLength(1);
   });
 
   it("returns the stablecoin share's conversion when the share is dropped, and keeps the rest", async () => {
     const w = await setupWallet();
-    const { strategy, basketId } = await strategyOn(w.id, [{ token: mBTC, weightBps: 7000 }, { token: CASH, weightBps: 3000 }]);
+    const { strategy, basketId } = await strategyOn(w.id, [
+      { token: mBTC, weightBps: 7000 },
+      { token: CASH, weightBps: 3000 },
+    ]);
     const legs = await deposit(w.id, NATIVE, 1n * E18);
     const cashLeg = legs.find((l) => l.assetOut === mUSD)!;
     expect(app.store.getExecution(cashLeg.id)!.params.cash).toBe(true);
@@ -350,10 +479,24 @@ describe("a buy that is planned but not signed for a token that leaves the baske
 
   it("is only cancelled, not returned, when it was bought with simulated money", async () => {
     const w = await setupWallet();
-    const { strategy, basketId } = await strategyOn(w.id, [{ token: mBTC, weightBps: 6000 }, { token: mETH, weightBps: 4000 }]);
+    const { strategy, basketId } = await strategyOn(w.id, [
+      { token: mBTC, weightBps: 6000 },
+      { token: mETH, weightBps: 4000 },
+    ]);
     const fake = app.store.insertExecution({
-      kind: "auto_buy", mode: "paper", status: "pending", chain: "mock", walletId: w.id, depositId: null, strategyId: strategy.id, parentId: null,
-      assetIn: mUSD, assetOut: mETH, amountIn: usd(10).toString(), toAddress: null, params: { simulated: true },
+      kind: "auto_buy",
+      mode: "paper",
+      status: "pending",
+      chain: "mock",
+      walletId: w.id,
+      depositId: null,
+      strategyId: strategy.id,
+      parentId: null,
+      assetIn: mUSD,
+      assetOut: mETH,
+      amountIn: usd(10).toString(),
+      toAddress: null,
+      params: { simulated: true },
     })!;
 
     await editBasket(basketId, [{ token: mBTC, weightBps: 10_000 }]);
@@ -364,7 +507,10 @@ describe("a buy that is planned but not signed for a token that leaves the baske
 
   it("is also returned when the strategy is switched to another basket", async () => {
     const w = await setupWallet();
-    const { strategy } = await strategyOn(w.id, [{ token: mBTC, weightBps: 6000 }, { token: mETH, weightBps: 4000 }]);
+    const { strategy } = await strategyOn(w.id, [
+      { token: mBTC, weightBps: 6000 },
+      { token: mETH, weightBps: 4000 },
+    ]);
     const legs = await deposit(w.id, mUSD, usd(100));
     const next = await newBasket([{ token: mBTC, weightBps: 10_000 }], "Only BTC");
 
@@ -383,16 +529,39 @@ describe("the history of basket edits", () => {
 
   it("records each edit of tokens or weights, newest first, and logs an event", async () => {
     const w = await setupWallet();
-    const { strategy, basketId } = await strategyOn(w.id, [{ token: mBTC, weightBps: 5000 }, { token: mETH, weightBps: 5000 }]);
+    const { strategy, basketId } = await strategyOn(w.id, [
+      { token: mBTC, weightBps: 5000 },
+      { token: mETH, weightBps: 5000 },
+    ]);
     expect(await changes(strategy.id)).toEqual([]);
 
-    await editBasket(basketId, [{ token: mBTC, weightBps: 7000 }, { token: mETH, weightBps: 3000 }]);
+    await editBasket(basketId, [
+      { token: mBTC, weightBps: 7000 },
+      { token: mETH, weightBps: 3000 },
+    ]);
     await editBasket(basketId, [{ token: mBTC, weightBps: 10_000 }]);
 
     const list = await changes(strategy.id);
     expect(list).toHaveLength(2);
-    expect(list[0]).toMatchObject({ basketId, basketName: "Basket", before: [{ token: mBTC, weightBps: 7000 }, { token: mETH, weightBps: 3000 }], after: [{ token: mBTC, weightBps: 10_000 }] });
-    expect(list[1]).toMatchObject({ before: [{ token: mBTC, weightBps: 5000 }, { token: mETH, weightBps: 5000 }], after: [{ token: mBTC, weightBps: 7000 }, { token: mETH, weightBps: 3000 }] });
+    expect(list[0]).toMatchObject({
+      basketId,
+      basketName: "Basket",
+      before: [
+        { token: mBTC, weightBps: 7000 },
+        { token: mETH, weightBps: 3000 },
+      ],
+      after: [{ token: mBTC, weightBps: 10_000 }],
+    });
+    expect(list[1]).toMatchObject({
+      before: [
+        { token: mBTC, weightBps: 5000 },
+        { token: mETH, weightBps: 5000 },
+      ],
+      after: [
+        { token: mBTC, weightBps: 7000 },
+        { token: mETH, weightBps: 3000 },
+      ],
+    });
     expect(Date.parse(list[0]!.at)).toBeGreaterThanOrEqual(Date.parse(list[1]!.at));
 
     const events = app.store.listEvents({ type: "baskets", limit: 10 }).filter((e) => /changed/.test(e.message));
@@ -404,8 +573,18 @@ describe("the history of basket edits", () => {
 
   it("is not written for a rename, a new description or the same items in another order", async () => {
     const w = await setupWallet();
-    const { strategy, basketId } = await strategyOn(w.id, [{ token: mBTC, weightBps: 5000 }, { token: mETH, weightBps: 5000 }]);
-    await editBasket(basketId, [{ token: mETH, weightBps: 5000 }, { token: mBTC, weightBps: 5000 }], { name: "Renamed", description: "now with words" });
+    const { strategy, basketId } = await strategyOn(w.id, [
+      { token: mBTC, weightBps: 5000 },
+      { token: mETH, weightBps: 5000 },
+    ]);
+    await editBasket(
+      basketId,
+      [
+        { token: mETH, weightBps: 5000 },
+        { token: mBTC, weightBps: 5000 },
+      ],
+      { name: "Renamed", description: "now with words" },
+    );
     expect(await changes(strategy.id)).toEqual([]);
     expect(app.store.listEvents({ type: "baskets", limit: 10 }).filter((e) => /changed/.test(e.message))).toHaveLength(0);
   });
@@ -416,12 +595,21 @@ describe("the history of basket edits", () => {
     const b = await newBasket([{ token: mETH, weightBps: 10_000 }], "B");
     const spare = await newBasket([{ token: mDOGE, weightBps: 10_000 }], "Spare");
     const rotation = await call<Strategy>("POST", "/api/strategies", {
-      name: "Rotation", enabled: false, walletId: w.id, percentBps: 5000,
+      name: "Rotation",
+      enabled: false,
+      walletId: w.id,
+      percentBps: 5000,
       allocation: { mode: "rotation", period: "week", basketIds: [a, b], anchor: new Date().toISOString() },
     });
     expect(rotation.status).toBe(200);
-    await editBasket(a, [{ token: mBTC, weightBps: 9000 }, { token: mDOGE, weightBps: 1000 }]);
-    await editBasket(b, [{ token: mETH, weightBps: 9000 }, { token: mDOGE, weightBps: 1000 }]);
+    await editBasket(a, [
+      { token: mBTC, weightBps: 9000 },
+      { token: mDOGE, weightBps: 1000 },
+    ]);
+    await editBasket(b, [
+      { token: mETH, weightBps: 9000 },
+      { token: mDOGE, weightBps: 1000 },
+    ]);
     await editBasket(spare, [{ token: mBTC, weightBps: 10_000 }]);
 
     expect((await changes(rotation.body.id)).map((c) => c.basketName)).toEqual(["B", "A"]);
@@ -464,7 +652,10 @@ describe("edits that would break a strategy's statistics", () => {
 describe("the stablecoin share in the statistics", () => {
   it("counts once, and stays visible after the share is taken out of the basket", async () => {
     const w = await setupWallet();
-    const { strategy, basketId } = await strategyOn(w.id, [{ token: mBTC, weightBps: 7000 }, { token: CASH, weightBps: 3000 }]);
+    const { strategy, basketId } = await strategyOn(w.id, [
+      { token: mBTC, weightBps: 7000 },
+      { token: CASH, weightBps: 3000 },
+    ]);
     await settle(await deposit(w.id, mUSD, usd(100))); // $70 of BTC, $30 stays as mUSD
     await settle((await deposit(w.id, NATIVE, 1n * E18)).filter((l) => l.kind === "auto_buy")); // $600: BTC and a converted stablecoin share
 

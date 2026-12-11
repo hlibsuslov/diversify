@@ -171,13 +171,9 @@ export function swapCall(call: SwapCall): { to: Address; data: Hex; value: bigin
   const exact = encodeFunctionData({
     abi: swapRouter02Abi,
     functionName: "exactInput",
-    args: [
-      { path: encodedPath, recipient: payload.nativeOut ? ADDRESS_THIS : recipient, amountIn, amountOutMinimum: minOut },
-    ],
+    args: [{ path: encodedPath, recipient: payload.nativeOut ? ADDRESS_THIS : recipient, amountIn, amountOutMinimum: minOut }],
   });
-  const steps = payload.nativeOut
-    ? [exact, encodeFunctionData({ abi: swapRouter02Abi, functionName: "unwrapWETH9", args: [minOut, recipient] })]
-    : [exact];
+  const steps = payload.nativeOut ? [exact, encodeFunctionData({ abi: swapRouter02Abi, functionName: "unwrapWETH9", args: [minOut, recipient] })] : [exact];
   const data = encodeFunctionData({ abi: swapRouter02Abi, functionName: "multicall", args: [deadline, steps] });
   return { to: dex.router, data, value };
 }

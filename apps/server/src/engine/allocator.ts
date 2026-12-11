@@ -94,7 +94,10 @@ export function splitBatch(input: {
     raw = items.map((i) => ({ token: i.token, score: i.weightBps }));
   }
 
-  raw = raw.filter((r) => r.score > 0).sort((a, b) => b.score - a.score).slice(0, Math.max(1, input.maxAssets));
+  raw = raw
+    .filter((r) => r.score > 0)
+    .sort((a, b) => b.score - a.score)
+    .slice(0, Math.max(1, input.maxAssets));
   if (input.minLegUsd !== null && input.batchUsd !== null) {
     // Drop the smallest legs until every remaining leg clears the minimum (always keep one).
     while (raw.length > 1) {

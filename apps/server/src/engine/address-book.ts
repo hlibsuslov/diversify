@@ -19,7 +19,9 @@ export function inAddressBook(store: Store, chain: ChainKey, address: string): b
  */
 export function isOwnWallet(store: Store, chain: ChainKey, address: string): boolean {
   const a = normalizeAsset(chain, address);
-  return store.listWallets().some((w) => w.chain === chain && w.enabled && w.secret !== null && w.keySource !== "watch" && normalizeAsset(chain, w.address) === a);
+  return store
+    .listWallets()
+    .some((w) => w.chain === chain && w.enabled && w.secret !== null && w.keySource !== "watch" && normalizeAsset(chain, w.address) === a);
 }
 
 /** Where a manual transfer may go: the owner's address book, or one of the server's own wallets. */

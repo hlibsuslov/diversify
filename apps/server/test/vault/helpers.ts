@@ -35,7 +35,9 @@ export async function boot(reuseDir?: string): Promise<Rig> {
   const app = await createApp(config);
   const server = await buildServer(app);
   return {
-    app, server, dir,
+    app,
+    server,
+    dir,
     async call(method, url, body, headers = {}) {
       const res = await server.inject({ method, url, payload: body as object, headers });
       return { status: res.statusCode, body: res.json() as never };

@@ -41,7 +41,14 @@ export function WalletAddress({ wallet, name, note, className }: { wallet: Walle
         </button>
         <CopyButton value={wallet.address} label={t("home.deposit.copy", { chain: chain.name })} className="size-8 [&_svg:not([class*='size-'])]:size-4" />
       </span>
-      <Modal open={open} onOpenChange={onOpenChange} title={name} description={t("strategies.deposit.onlyChain", { chain: chainShortName(wallet.chain) })} size="sm" bodyClassName="p-6">
+      <Modal
+        open={open}
+        onOpenChange={onOpenChange}
+        title={name}
+        description={t("strategies.deposit.onlyChain", { chain: chainShortName(wallet.chain) })}
+        size="sm"
+        bodyClassName="p-6"
+      >
         <div className="flex flex-col items-center gap-5">
           <div className="w-56 max-w-full">
             <QrCode value={wallet.address} label={t("strategies.deposit.qr", { chain: chain.name })} className="ring-1 ring-foreground/10" />

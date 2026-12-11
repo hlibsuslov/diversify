@@ -31,12 +31,7 @@ export interface ChainDriver {
    * wrapNative transactions that fill it are sent by the operator, and counting their output as a
    * deposit would trigger another purchase (a buy loop).
    */
-  scanDeposits(
-    wallet: string,
-    fromCursor: string | null,
-    toHeight: bigint,
-    opts?: ScanDepositsOptions,
-  ): Promise<ScanResult>;
+  scanDeposits(wallet: string, fromCursor: string | null, toHeight: bigint, opts?: ScanDepositsOptions): Promise<ScanResult>;
   /**
    * Optional hint: token assets whose deposits matter (strategy triggers). Drivers that cannot scan
    * every token (EVM on public RPCs that reject unfiltered log queries) watch at least these.

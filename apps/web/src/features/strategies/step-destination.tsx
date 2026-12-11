@@ -31,8 +31,20 @@ export function StepDestination({ chain, draft, errors, onChange }: Props) {
       />
       {draft.destMode === "forward" && (
         <>
-          <SettingRow id="s-forward" label={t("strategies.destination.sendTo")} help={t("strategies.settings.forwardHelp")} error={errors.forwardTo} layout="stack">
-            <AddressBookSelect id="s-forward" chain={chain} value={draft.forwardTo} onChange={(forwardTo) => onChange({ forwardTo })} invalid={Boolean(errors.forwardTo)} />
+          <SettingRow
+            id="s-forward"
+            label={t("strategies.destination.sendTo")}
+            help={t("strategies.settings.forwardHelp")}
+            error={errors.forwardTo}
+            layout="stack"
+          >
+            <AddressBookSelect
+              id="s-forward"
+              chain={chain}
+              value={draft.forwardTo}
+              onChange={(forwardTo) => onChange({ forwardTo })}
+              invalid={Boolean(errors.forwardTo)}
+            />
           </SettingRow>
           {draft.legacyForward && draft.delivery === "forward" && (
             <Alert variant="info">
@@ -48,9 +60,24 @@ export function StepDestination({ chain, draft, errors, onChange }: Props) {
               label={t("strategies.destination.delivery.aria")}
               columns={3}
               choices={[
-                { value: "direct_or_forward", icon: CornerDownRightIcon, label: t("strategies.destination.delivery.direct_or_forward"), hint: t("strategies.destination.delivery.direct_or_forward_hint") },
-                { value: "direct_or_defer", icon: ZapIcon, label: t("strategies.destination.delivery.direct_or_defer"), hint: t("strategies.destination.delivery.direct_or_defer_hint") },
-                { value: "forward", icon: ArrowRightLeftIcon, label: t("strategies.destination.delivery.forward"), hint: t("strategies.destination.delivery.forward_hint") },
+                {
+                  value: "direct_or_forward",
+                  icon: CornerDownRightIcon,
+                  label: t("strategies.destination.delivery.direct_or_forward"),
+                  hint: t("strategies.destination.delivery.direct_or_forward_hint"),
+                },
+                {
+                  value: "direct_or_defer",
+                  icon: ZapIcon,
+                  label: t("strategies.destination.delivery.direct_or_defer"),
+                  hint: t("strategies.destination.delivery.direct_or_defer_hint"),
+                },
+                {
+                  value: "forward",
+                  icon: ArrowRightLeftIcon,
+                  label: t("strategies.destination.delivery.forward"),
+                  hint: t("strategies.destination.delivery.forward_hint"),
+                },
               ]}
             />
             <p className="text-xs text-muted-foreground">{t("strategies.destination.delivery.once")}</p>

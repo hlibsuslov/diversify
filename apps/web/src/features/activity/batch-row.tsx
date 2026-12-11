@@ -52,7 +52,11 @@ export function BatchRow({ batch, onAction }: Props) {
           <span className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-sm font-medium">
             <Funding batch={batch} />
             <Arrow />
-            <span>{unfinished ? t("activity.trace.row.buysDone", { done: batch.buys.confirmed, total: batch.buys.total }) : t.plural("activity.trace.row.buys", batch.buys.total)}</span>
+            <span>
+              {unfinished
+                ? t("activity.trace.row.buysDone", { done: batch.buys.confirmed, total: batch.buys.total })
+                : t.plural("activity.trace.row.buys", batch.buys.total)}
+            </span>
             <DeliveryLine batch={batch} />
           </span>
           <span className="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
@@ -62,7 +66,9 @@ export function BatchRow({ batch, onAction }: Props) {
               {batch.simulated && t("activity.paperSuffix")}
             </span>
           </span>
-          {showError && <span className={cn("line-clamp-2 text-xs break-words", batch.health === "failed" ? "text-danger" : "text-muted-foreground")}>{batch.error}</span>}
+          {showError && (
+            <span className={cn("line-clamp-2 text-xs break-words", batch.health === "failed" ? "text-danger" : "text-muted-foreground")}>{batch.error}</span>
+          )}
           <span className="mt-0.5 flex items-center gap-2 sm:hidden">
             <Totals batch={batch} />
           </span>
@@ -139,7 +145,8 @@ function DeliveryLine({ batch }: { batch: BatchSummary }) {
     const pending = d.waiting + d.inTransit;
     if (d.failed > 0) [tone, text] = ["danger", t("activity.trace.row.deliveryFailed", { dest })];
     else if (pending > 0) [tone, text] = ["muted", t("activity.trace.row.willPayDirect", { dest })];
-    else if (d.delivered > 0) [tone, text] = ["success", d.direct === d.delivered ? t("activity.trace.row.paidDirect", { dest }) : t("activity.trace.row.deliveredTo", { dest })];
+    else if (d.delivered > 0)
+      [tone, text] = ["success", d.direct === d.delivered ? t("activity.trace.row.paidDirect", { dest }) : t("activity.trace.row.deliveredTo", { dest })];
   } else if (d.mode === "forward") {
     const expected = d.delivered + d.inTransit + d.waiting + d.failed;
     if (d.failed > 0) [tone, text] = ["danger", t("activity.trace.row.deliveryFailed", { dest })];
@@ -153,11 +160,25 @@ function DeliveryLine({ batch }: { batch: BatchSummary }) {
   if (!tone || !text) return null;
 
   const icon: ReactNode =
-    tone === "success" ? <CheckIcon className="size-3.5" /> : tone === "danger" ? <TriangleAlertIcon className="size-3.5" /> : <ClockIcon className="size-3.5" />;
+    tone === "success" ? (
+      <CheckIcon className="size-3.5" />
+    ) : tone === "danger" ? (
+      <TriangleAlertIcon className="size-3.5" />
+    ) : (
+      <ClockIcon className="size-3.5" />
+    );
   return (
     <>
       <Arrow />
-      <span className={cn("inline-flex items-center gap-1", tone === "success" && "text-success", tone === "danger" && "text-danger", tone === "info" && "text-info", tone === "muted" && "text-muted-foreground")}>
+      <span
+        className={cn(
+          "inline-flex items-center gap-1",
+          tone === "success" && "text-success",
+          tone === "danger" && "text-danger",
+          tone === "info" && "text-info",
+          tone === "muted" && "text-muted-foreground",
+        )}
+      >
         {text}
         {icon}
       </span>

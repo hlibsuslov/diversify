@@ -26,7 +26,11 @@ export default function SourcesSection() {
 
   const status = overview.data?.chains ?? [];
   const chains = s
-    ? ORDERED_CHAIN_KEYS.filter((k) => CHAINS[k].kind !== "mock" && (status.length === 0 ? MAINNET_KEYS.includes(k) : status.some((c) => c.key === k && c.enabled) || k in s.sources.explorers || k in s.sources.rpc)).map((key) => ({
+    ? ORDERED_CHAIN_KEYS.filter(
+        (k) =>
+          CHAINS[k].kind !== "mock" &&
+          (status.length === 0 ? MAINNET_KEYS.includes(k) : status.some((c) => c.key === k && c.enabled) || k in s.sources.explorers || k in s.sources.rpc),
+      ).map((key) => ({
         key,
         rpcHost: status.find((c) => c.key === key)?.rpcHost ?? null,
       }))

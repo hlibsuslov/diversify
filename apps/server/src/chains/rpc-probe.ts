@@ -53,7 +53,8 @@ export async function probeRpc(chain: ChainKey, url: string): Promise<RpcTestRes
     if (meta.kind === "evm") {
       const [id, head] = await Promise.all([call(url, "eth_chainId"), timed(url, "eth_blockNumber")]);
       const chainId = typeof id === "string" ? Number.parseInt(id, 16) : NaN;
-      if (chainId !== meta.evmChainId) throw new ProbeError(`Wrong network: chain id ${Number.isFinite(chainId) ? chainId : "unknown"}, expected ${meta.evmChainId} (${meta.name})`);
+      if (chainId !== meta.evmChainId)
+        throw new ProbeError(`Wrong network: chain id ${Number.isFinite(chainId) ? chainId : "unknown"}, expected ${meta.evmChainId} (${meta.name})`);
       if (typeof head.result !== "string" || !/^0x[0-9a-f]+$/i.test(head.result)) throw new ProbeError("Unexpected block number");
       return { ok: true, blockHeight: BigInt(head.result).toString(), latencyMs: head.ms, error: null };
     }

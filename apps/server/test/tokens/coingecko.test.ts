@@ -16,7 +16,13 @@ const BNB_ERC20 = "0xB8c77482e45F1F44dE1745F52C74426C631bDD52";
 const FAKE_USDC = "0xffffffffffffffffffffffffffffffffffffffff";
 
 const market = (id: string, symbol: string, rank: number | null, extra: Record<string, unknown> = {}) => ({
-  id, symbol, name: id, image: `https://assets.example/${id}.png`, market_cap: 1_000_000 - (rank ?? 0), market_cap_rank: rank, ...extra,
+  id,
+  symbol,
+  name: id,
+  image: `https://assets.example/${id}.png`,
+  market_cap: 1_000_000 - (rank ?? 0),
+  market_cap_rank: rank,
+  ...extra,
 });
 
 const MARKETS = [
@@ -30,8 +36,23 @@ const MARKETS = [
 
 const COIN_LIST = [
   { id: "bitcoin", symbol: "btc", name: "Bitcoin", platforms: {} },
-  { id: "ethereum", symbol: "eth", name: "Ethereum", platforms: { "binance-smart-chain": "0x2170ed0880ac9a755fd29b2688956bd959f933f8", ethereum: "0x1111111111111111111111111111111111111111" } },
-  { id: "usd-coin", symbol: "usdc", name: "USDC", platforms: { ethereum: USDC_ETH_MIXED, solana: USDC_SOL, tron: "TEkxiTehnzSmSe2XqrBj4w32RUN966rdz8", "polygon-pos": "0x3c499c542cef5e3811e1192ce70d8cc03d5c3359" } },
+  {
+    id: "ethereum",
+    symbol: "eth",
+    name: "Ethereum",
+    platforms: { "binance-smart-chain": "0x2170ed0880ac9a755fd29b2688956bd959f933f8", ethereum: "0x1111111111111111111111111111111111111111" },
+  },
+  {
+    id: "usd-coin",
+    symbol: "usdc",
+    name: "USDC",
+    platforms: {
+      ethereum: USDC_ETH_MIXED,
+      solana: USDC_SOL,
+      tron: "TEkxiTehnzSmSe2XqrBj4w32RUN966rdz8",
+      "polygon-pos": "0x3c499c542cef5e3811e1192ce70d8cc03d5c3359",
+    },
+  },
   { id: "binancecoin", symbol: "bnb", name: "BNB", platforms: { ethereum: BNB_ERC20, "binance-smart-chain": "0x4444444444444444444444444444444444444444" } },
   { id: "solana", symbol: "sol", name: "Solana", platforms: {} },
   { id: "outsider", symbol: "out", name: "Outsider", platforms: { ethereum: "0x5555555555555555555555555555555555555555" } },
@@ -46,8 +67,14 @@ describe("mapRankedAssets", () => {
     const usdc = ranked.filter((r) => r.coingeckoId === "usd-coin");
     expect(usdc.map(keyOf)).toEqual([`ethereum:${USDC_ETH_MIXED.toLowerCase()}`, `solana:${USDC_SOL}`]);
     expect(usdc[0]).toEqual({
-      chain: "ethereum", address: USDC_ETH_MIXED.toLowerCase(), coingeckoId: "usd-coin", rank: 4,
-      symbol: "USDC", name: "usd-coin", logoUrl: "https://assets.example/usd-coin.png", marketCapUsd: 999_996,
+      chain: "ethereum",
+      address: USDC_ETH_MIXED.toLowerCase(),
+      coingeckoId: "usd-coin",
+      rank: 4,
+      symbol: "USDC",
+      name: "usd-coin",
+      logoUrl: "https://assets.example/usd-coin.png",
+      marketCapUsd: 999_996,
     });
   });
 
@@ -61,7 +88,11 @@ describe("mapRankedAssets", () => {
   it("maps ETH, BNB and SOL to native on their own chains and skips wrapper contracts listed there", () => {
     const ranked = mapRankedAssets(MARKETS, COIN_LIST);
     const natives = ranked.filter((r) => r.address === NATIVE).map((r) => [r.chain, r.symbol, r.rank]);
-    expect(natives).toEqual([["ethereum", "ETH", 2], ["bsc", "BNB", 5], ["solana", "SOL", 7]]);
+    expect(natives).toEqual([
+      ["ethereum", "ETH", 2],
+      ["bsc", "BNB", 5],
+      ["solana", "SOL", 7],
+    ]);
     // ETH's contract on Ethereum and BNB's on BSC are not "the" coin; Binance-Peg ETH on BSC and BNB's ERC-20 are.
     expect(ranked.some((r) => r.address === "0x1111111111111111111111111111111111111111")).toBe(false);
     expect(ranked.some((r) => r.address === "0x4444444444444444444444444444444444444444")).toBe(false);
@@ -80,7 +111,10 @@ describe("mapRankedAssets", () => {
     const shared = "0x6666666666666666666666666666666666666666";
     const ranked = mapRankedAssets(
       [market("first", "aaa", null), market("second", "bbb", 9)],
-      [{ id: "second", platforms: { ethereum: shared } }, { id: "first", platforms: { ethereum: shared } }],
+      [
+        { id: "second", platforms: { ethereum: shared } },
+        { id: "first", platforms: { ethereum: shared } },
+      ],
     );
     expect(ranked).toHaveLength(1);
     expect(ranked[0]).toMatchObject({ coingeckoId: "first", rank: 1 });

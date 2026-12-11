@@ -179,9 +179,7 @@ export async function scanDeposits(
       return hits.map((t) => ({ tx: t, height, timestamp: Number(block.timestamp) * 1000 }));
     });
 
-    const confirmed = await mapLimit(perBlock.flat(), LOOKUP_CONCURRENCY, async (hit) =>
-      (await source.getTxSucceeded(hit.tx.hash)) ? hit : null,
-    );
+    const confirmed = await mapLimit(perBlock.flat(), LOOKUP_CONCURRENCY, async (hit) => ((await source.getTxSucceeded(hit.tx.hash)) ? hit : null));
     for (const hit of confirmed) {
       if (!hit) continue;
       received += hit.tx.value;

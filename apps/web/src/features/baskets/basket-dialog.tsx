@@ -94,7 +94,10 @@ function Editor({ target, sectors, onClose }: { target: BasketTarget; sectors: s
   const [error, setError] = useState<string | null>(null);
   const save = useSaveBasket();
 
-  const known = useTokensByAddress(chain, rows.map((r) => r.token).filter((t) => t && t !== CASH));
+  const known = useTokensByAddress(
+    chain,
+    rows.map((r) => r.token).filter((t) => t && t !== CASH),
+  );
   const byAddress = new Map(known.map((t) => [t.address.toLowerCase(), t]));
   // Test chains have no market-cap ranking, so nothing there counts as unranked.
   const ranked = !CHAINS[chain].testnet;
@@ -115,14 +118,26 @@ function Editor({ target, sectors, onClose }: { target: BasketTarget; sectors: s
       const next = addWeight(weightsOf(r));
       return reweigh(bps ? setWeight(next, r.length, bps) : next, base);
     });
-  const removeRow = (i: number) => setRows((r) => reweigh(removeWeight(weightsOf(r), i), r.filter((_, j) => j !== i)));
+  const removeRow = (i: number) =>
+    setRows((r) =>
+      reweigh(
+        removeWeight(weightsOf(r), i),
+        r.filter((_, j) => j !== i),
+      ),
+    );
   const setToken = (i: number, token: string) => setRows((r) => r.map((x, j) => (j === i ? { ...x, token } : x)));
 
   async function submit() {
     setError(null);
     if (rows.some((r) => !r.token)) return setError(t("baskets.dialog.chooseEveryRow"));
     if (rows.every((r) => r.token === CASH)) return setError(t("baskets.dialog.addOne"));
-    const parsed = BasketInput.safeParse({ name: name.trim(), chain, description: description.trim(), sector: sector.trim(), items: rows.map((r) => ({ token: r.token, weightBps: r.bps })) });
+    const parsed = BasketInput.safeParse({
+      name: name.trim(),
+      chain,
+      description: description.trim(),
+      sector: sector.trim(),
+      items: rows.map((r) => ({ token: r.token, weightBps: r.bps })),
+    });
     if (!parsed.success) return setError(parsed.error.issues[0]?.message ?? t("strategies.errors.checkForm"));
     try {
       await save.mutateAsync({ id: editing?.id, input: parsed.data });
@@ -168,7 +183,14 @@ function Editor({ target, sectors, onClose }: { target: BasketTarget; sectors: s
         <FieldGroup className="gap-4">
           <Field data-invalid={Boolean(error && !name.trim()) || undefined}>
             <FieldLabel htmlFor="b-name">{t("baskets.dialog.name")}</FieldLabel>
-            <Input id="b-name" value={name} maxLength={60} onChange={(e) => setName(e.target.value)} placeholder={t("baskets.dialog.namePlaceholder")} autoComplete="off" />
+            <Input
+              id="b-name"
+              value={name}
+              maxLength={60}
+              onChange={(e) => setName(e.target.value)}
+              placeholder={t("baskets.dialog.namePlaceholder")}
+              autoComplete="off"
+            />
           </Field>
           <div className="grid gap-4 sm:grid-cols-2">
             <Field>
@@ -197,7 +219,15 @@ function Editor({ target, sectors, onClose }: { target: BasketTarget; sectors: s
             </Field>
             <Field>
               <FieldLabel htmlFor="b-sector">{t("baskets.dialog.sector")}</FieldLabel>
-              <Input id="b-sector" list="b-sectors" value={sector} maxLength={40} onChange={(e) => setSector(e.target.value)} placeholder={t("baskets.dialog.sectorPlaceholder")} autoComplete="off" />
+              <Input
+                id="b-sector"
+                list="b-sectors"
+                value={sector}
+                maxLength={40}
+                onChange={(e) => setSector(e.target.value)}
+                placeholder={t("baskets.dialog.sectorPlaceholder")}
+                autoComplete="off"
+              />
               <datalist id="b-sectors">
                 {sectors.map((s) => (
                   <option key={s} value={s} />
@@ -207,7 +237,14 @@ function Editor({ target, sectors, onClose }: { target: BasketTarget; sectors: s
           </div>
           <Field>
             <FieldLabel htmlFor="b-desc">{t("baskets.dialog.descriptionLabel")}</FieldLabel>
-            <Textarea id="b-desc" value={description} maxLength={300} rows={2} onChange={(e) => setDescription(e.target.value)} placeholder={t("baskets.dialog.optional")} />
+            <Textarea
+              id="b-desc"
+              value={description}
+              maxLength={300}
+              rows={2}
+              onChange={(e) => setDescription(e.target.value)}
+              placeholder={t("baskets.dialog.optional")}
+            />
           </Field>
         </FieldGroup>
 
@@ -216,7 +253,14 @@ function Editor({ target, sectors, onClose }: { target: BasketTarget; sectors: s
             <h3 id="b-alloc" className="text-base font-semibold">
               {t("baskets.dialog.weights")}
             </h3>
-            <Button type="button" variant="ghost" size="sm" className="-mr-2 text-muted-foreground" onClick={() => setRows((r) => reweigh(equalWeights(r.length), r))} disabled={rows.length < 2}>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="-mr-2 text-muted-foreground"
+              onClick={() => setRows((r) => reweigh(equalWeights(r.length), r))}
+              disabled={rows.length < 2}
+            >
               <SplitIcon data-icon="inline-start" />
               {t("baskets.dialog.splitEqually")}
             </Button>
@@ -251,7 +295,14 @@ function Editor({ target, sectors, onClose }: { target: BasketTarget; sectors: s
                           <ContractCheckMenu token={meta} />
                         </div>
                       )}
-                      <Slider aria-label={t("baskets.dialog.rowWeight", { n: i + 1 })} min={0.5} max={100} step={0.5} value={[row.bps / 100]} onValueChange={([v]) => changeWeight(i, (v ?? 1) * 100)} />
+                      <Slider
+                        aria-label={t("baskets.dialog.rowWeight", { n: i + 1 })}
+                        min={0.5}
+                        max={100}
+                        step={0.5}
+                        value={[row.bps / 100]}
+                        onValueChange={([v]) => changeWeight(i, (v ?? 1) * 100)}
+                      />
                     </li>
                   );
                 })}
@@ -271,13 +322,19 @@ function Editor({ target, sectors, onClose }: { target: BasketTarget; sectors: s
                 <WeightInput label={t("baskets.dialog.stablePercent")} bps={cashEntry.row.bps} onCommit={(bps) => changeWeight(cashEntry.i, bps)} />
                 <RemoveButton label={t("baskets.dialog.removeStable")} disabled={rows.length === 1} onClick={() => removeRow(cashEntry.i)} />
               </div>
-              <Slider aria-label={t("baskets.dialog.stableShare")} min={0.5} max={100} step={0.5} value={[cashEntry.row.bps / 100]} onValueChange={([v]) => changeWeight(cashEntry.i, (v ?? 1) * 100)} />
+              <Slider
+                aria-label={t("baskets.dialog.stableShare")}
+                min={0.5}
+                max={100}
+                step={0.5}
+                value={[cashEntry.row.bps / 100]}
+                onValueChange={([v]) => changeWeight(cashEntry.i, (v ?? 1) * 100)}
+              />
             </div>
           ) : (
             addButton(t("baskets.dialog.addStable"), () => addRow(CASH, CASH_START_BPS))
           )}
           {full && <p className="text-sm text-muted-foreground">{t("baskets.dialog.full", { max: MAX_ITEMS })}</p>}
-
         </section>
       </FieldGroup>
     </Modal>

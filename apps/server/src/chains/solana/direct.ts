@@ -198,7 +198,8 @@ export function proveDirectDelivery(input: DirectProofInput): DirectProof {
   // A deposit that lands between our read and the simulation must not be counted as swap output: the higher starting balance wins.
   const startAmount = input.recipientBefore !== null && input.recipientBefore > outPre.amount ? input.recipientBefore : outPre.amount;
   const received = outPost.amount - startAmount;
-  if (received < intent.minOut) return refuse(`The recipient would receive ${received}, below the approved minimum ${intent.minOut}`, received > 0n ? received : 0n);
+  if (received < intent.minOut)
+    return refuse(`The recipient would receive ${received}, below the approved minimum ${intent.minOut}`, received > 0n ? received : 0n);
 
   // Wallet: its system account is still a plain account, and its input account keeps its authorities.
   if (!walletBefore || !walletAfter) return refuse("The wallet's account cannot be read");
@@ -209,16 +210,20 @@ export function proveDirectDelivery(input: DirectProofInput): DirectProof {
     const postIn = parseTokenAccountBase(inAfter.data);
     if (!preIn || !postIn) return refuse("The wallet's input token account cannot be read");
     if (preIn.owner !== wallet || preIn.mint !== intent.inputMint) return refuse("The wallet's input token account is not its own account of the input mint");
-    if (inAfter.owner !== inBefore.owner || !sameAuthorities(inBefore.data, inAfter.data)) return refuse("The swap changes the owner or authorities of the wallet's input token account");
-    if (preIn.amount - postIn.amount > intent.amountIn) return refuse(`The swap takes ${preIn.amount - postIn.amount} from the wallet, above the approved ${intent.amountIn}`, received);
+    if (inAfter.owner !== inBefore.owner || !sameAuthorities(inBefore.data, inAfter.data))
+      return refuse("The swap changes the owner or authorities of the wallet's input token account");
+    if (preIn.amount - postIn.amount > intent.amountIn)
+      return refuse(`The swap takes ${preIn.amount - postIn.amount} from the wallet, above the approved ${intent.amountIn}`, received);
   }
 
   // The wallet's own account for the output mint stays the wallet's: its owner is the wallet, it never loses tokens, and the
   // rent of opening it is a deposit on an account the wallet owns, not a fee.
   if (ownAfter) {
     const own = parseTokenAccountBase(ownAfter.data);
-    if (!own || ownAfter.owner !== intent.outputTokenProgram || own.owner !== wallet || own.mint !== intent.outputMint) return refuse("The wallet's own account for the output mint is not what it should be after the swap");
-    if (ownBefore && !sameAuthorities(ownBefore.data, ownAfter.data)) return refuse("The swap changes the authorities of the wallet's own account for the output mint");
+    if (!own || ownAfter.owner !== intent.outputTokenProgram || own.owner !== wallet || own.mint !== intent.outputMint)
+      return refuse("The wallet's own account for the output mint is not what it should be after the swap");
+    if (ownBefore && !sameAuthorities(ownBefore.data, ownAfter.data))
+      return refuse("The swap changes the authorities of the wallet's own account for the output mint");
     const ownPre = ownBefore ? parseTokenAccountBase(ownBefore.data) : null;
     if (ownPre && own.amount < ownPre.amount) return refuse("The swap takes tokens out of the wallet's own account for the output mint");
   }
@@ -227,7 +232,8 @@ export function proveDirectDelivery(input: DirectProofInput): DirectProof {
   const heldBefore = walletBefore.lamports + (inputIsWsol ? (inBefore?.lamports ?? 0n) : 0n) + (ownBefore?.lamports ?? 0n);
   const heldAfter = walletAfter.lamports + (inputIsWsol ? (inAfter?.lamports ?? 0n) : 0n) + (ownAfter?.lamports ?? 0n);
   const allowedDrop = input.fee + (inputIsWsol ? intent.amountIn : 0n);
-  if (heldBefore - heldAfter > allowedDrop) return refuse(`The wallet's SOL would fall by ${heldBefore - heldAfter}, above the fee and input allowed (${allowedDrop})`, received);
+  if (heldBefore - heldAfter > allowedDrop)
+    return refuse(`The wallet's SOL would fall by ${heldBefore - heldAfter}, above the fee and input allowed (${allowedDrop})`, received);
 
   // Every other token account of the wallet is untouched; the input mint's accounts together give at most the input, and the
   // output mint's accounts may keep dust from routing but never lose tokens.
@@ -238,7 +244,8 @@ export function proveDirectDelivery(input: DirectProofInput): DirectProof {
       if (row.delta < 0n) return refuse(`The swap takes ${-row.delta} of ${row.mint} the wallet already held`, received);
     } else if (row.delta !== 0n) return refuse(`The swap changes the wallet's balance of ${row.mint}`, received);
   }
-  if (!inputIsWsol && -inputMintDelta > intent.amountIn) return refuse(`The wallet's ${intent.inputMint} balance falls by ${-inputMintDelta}, above the approved ${intent.amountIn}`, received);
+  if (!inputIsWsol && -inputMintDelta > intent.amountIn)
+    return refuse(`The wallet's ${intent.inputMint} balance falls by ${-inputMintDelta}, above the approved ${intent.amountIn}`, received);
 
   return { ok: true, amountOut: received };
 }
@@ -262,7 +269,11 @@ export function inspectSignedTransaction(raw: string): SignedShape | null {
     const keys = msg.staticAccounts.map(String);
     const instructions = msg.instructions.map((ins) => ({ program: keys[ins.programAddressIndex] ?? "", accounts: [...(ins.accountIndices ?? [])] }));
     const programs = new Set(instructions.map((i) => i.program));
-    const kind = programs.has(PROGRAMS.jupiter) ? "swap" : programs.has(PROGRAMS.ata) && [...programs].every((p) => p === PROGRAMS.ata || p === PROGRAMS.computeBudget) ? "prep" : "other";
+    const kind = programs.has(PROGRAMS.jupiter)
+      ? "swap"
+      : programs.has(PROGRAMS.ata) && [...programs].every((p) => p === PROGRAMS.ata || p === PROGRAMS.computeBudget)
+        ? "prep"
+        : "other";
     return { kind, keys, instructions };
   } catch {
     return null;

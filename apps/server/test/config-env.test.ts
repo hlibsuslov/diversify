@@ -31,10 +31,14 @@ describe("former ACCRUE_* environment variables", () => {
 
   it("never print secret values in a conflict: API keys, secret files and RPC URLs show as set", () => {
     const secrets = {
-      DIVERSIFY_JUPITER_API_KEY: "jup-new", ACCRUE_JUPITER_API_KEY: "jup-old",
-      DIVERSIFY_COINGECKO_API_KEY: "cg-new", ACCRUE_COINGECKO_API_KEY: "cg-old",
-      DIVERSIFY_MASTER_PASSWORD_FILE: "/run/secrets/new", ACCRUE_MASTER_PASSWORD_FILE: "/run/secrets/old",
-      DIVERSIFY_RPC_ETHEREUM: "https://eth.example/v2/new-key", ACCRUE_RPC_ETHEREUM: "https://eth.example/v2/old-key",
+      DIVERSIFY_JUPITER_API_KEY: "jup-new",
+      ACCRUE_JUPITER_API_KEY: "jup-old",
+      DIVERSIFY_COINGECKO_API_KEY: "cg-new",
+      ACCRUE_COINGECKO_API_KEY: "cg-old",
+      DIVERSIFY_MASTER_PASSWORD_FILE: "/run/secrets/new",
+      ACCRUE_MASTER_PASSWORD_FILE: "/run/secrets/old",
+      DIVERSIFY_RPC_ETHEREUM: "https://eth.example/v2/new-key",
+      ACCRUE_RPC_ETHEREUM: "https://eth.example/v2/old-key",
     };
     let message = "";
     try {
@@ -51,8 +55,10 @@ describe("former ACCRUE_* environment variables", () => {
 
   it("cover the per-chain RPC and vault factory variables", () => {
     const c = loadConfig({
-      ACCRUE_RPC_BSC: "https://a.example,https://b.example", ACCRUE_RPC_SOLANA_DEVNET: "https://dev.example",
-      ACCRUE_VAULT_FACTORY_BSC_TESTNET: "0x00000000000000000000000000000000000000aa", DIVERSIFY_VAULT_FACTORY_SEPOLIA: "0x00000000000000000000000000000000000000bb",
+      ACCRUE_RPC_BSC: "https://a.example,https://b.example",
+      ACCRUE_RPC_SOLANA_DEVNET: "https://dev.example",
+      ACCRUE_VAULT_FACTORY_BSC_TESTNET: "0x00000000000000000000000000000000000000aa",
+      DIVERSIFY_VAULT_FACTORY_SEPOLIA: "0x00000000000000000000000000000000000000bb",
     });
     expect(c.rpc.bsc).toEqual(["https://a.example", "https://b.example"]);
     expect(c.rpc["solana-devnet"]).toEqual(["https://dev.example"]);
@@ -82,7 +88,9 @@ describe("former ACCRUE_* environment variables", () => {
     expect(c.dataDir).toMatch(/[\\/]data$/);
     expect(c.deprecatedEnv).toEqual(["ACCRUE_PORT is deprecated, use DIVERSIFY_PORT (support ends in 0.4.0)"]);
     // A data directory of one's own under the old name differs from the image default: refused, nothing is touched.
-    expect(() => loadConfig({ ...image, ...oldCompose, ACCRUE_DATA_DIR: "/data/engine" })).toThrow(/DIVERSIFY_DATA_DIR="\/data" and ACCRUE_DATA_DIR="\/data\/engine" differ/);
+    expect(() => loadConfig({ ...image, ...oldCompose, ACCRUE_DATA_DIR: "/data/engine" })).toThrow(
+      /DIVERSIFY_DATA_DIR="\/data" and ACCRUE_DATA_DIR="\/data\/engine" differ/,
+    );
   });
 
   it("has one helper for single reads outside the config (log level)", () => {

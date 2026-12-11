@@ -35,7 +35,10 @@ function LegRow({ leg, chain, policy }: { leg: Leg; chain: Strategy["chain"]; po
       <div className="flex flex-col gap-1">
         <WeightCompare targetBps={leg.targetWeightBps} currentBps={leg.currentWeightBps} />
         <p className="text-xs text-muted-foreground tabular-nums">
-          {t("strategies.preview.holding", { current: leg.currentWeightBps === null ? "—" : formatPct(leg.currentWeightBps / 100, { digits: 1 }), target: formatPct(leg.targetWeightBps / 100, { digits: 1 }) })}
+          {t("strategies.preview.holding", {
+            current: leg.currentWeightBps === null ? "—" : formatPct(leg.currentWeightBps / 100, { digits: 1 }),
+            target: formatPct(leg.targetWeightBps / 100, { digits: 1 }),
+          })}
         </p>
       </div>
       {leg.error ? (
@@ -43,7 +46,10 @@ function LegRow({ leg, chain, policy }: { leg: Leg; chain: Strategy["chain"]; po
       ) : q ? (
         <div className="flex flex-col gap-1 text-sm">
           <p>
-            {rich("strategies.preview.expect", { amount: <TokenAmount chain={chain} asset={leg.assetOut} amount={q.expectedOut} className="font-medium" />, dex: dexName(q.dex) })}
+            {rich("strategies.preview.expect", {
+              amount: <TokenAmount chain={chain} asset={leg.assetOut} amount={q.expectedOut} className="font-medium" />,
+              dex: dexName(q.dex),
+            })}
             {q.priceImpactBps !== null && t("strategies.preview.impact", { pct: formatPct(q.priceImpactBps / 100) })}
           </p>
           <p className="text-xs text-muted-foreground">
@@ -55,7 +61,9 @@ function LegRow({ leg, chain, policy }: { leg: Leg; chain: Strategy["chain"]; po
             </p>
           ))}
           {leg.directBlocked && (
-            <p className="text-xs text-warning">{t(policy === "direct_or_forward" ? "strategies.preview.sendOn" : "strategies.preview.waiting", { reason: leg.directBlocked })}</p>
+            <p className="text-xs text-warning">
+              {t(policy === "direct_or_forward" ? "strategies.preview.sendOn" : "strategies.preview.waiting", { reason: leg.directBlocked })}
+            </p>
           )}
         </div>
       ) : (
@@ -70,7 +78,12 @@ function DeliveryBlock({ delivery: d }: { delivery: Delivery }) {
   const t = useT();
   const rows: [string, React.ReactNode][] = [
     [t("strategies.preview.delivery.network"), CHAINS[d.chain].name],
-    [t("strategies.preview.delivery.source"), <span key="a" className="font-mono text-xs">{shortMiddle(d.source, 6, 5)}</span>],
+    [
+      t("strategies.preview.delivery.source"),
+      <span key="a" className="font-mono text-xs">
+        {shortMiddle(d.source, 6, 5)}
+      </span>,
+    ],
     [
       t("strategies.preview.delivery.recipient"),
       d.recipient ? (
@@ -83,7 +96,9 @@ function DeliveryBlock({ delivery: d }: { delivery: Delivery }) {
       ),
     ],
     [t("strategies.preview.delivery.swapFee"), formatUsd(d.swapFeeUsd)],
-    ...(d.recipient && d.forwardFeeUsd !== null && d.plan !== "direct" ? ([[t("strategies.preview.delivery.forwardFee"), formatUsd(d.forwardFeeUsd)]] as [string, React.ReactNode][]) : []),
+    ...(d.recipient && d.forwardFeeUsd !== null && d.plan !== "direct"
+      ? ([[t("strategies.preview.delivery.forwardFee"), formatUsd(d.forwardFeeUsd)]] as [string, React.ReactNode][])
+      : []),
     [t("strategies.preview.delivery.transactions"), String(d.transactions)],
   ];
   return (
@@ -146,21 +161,22 @@ export function StrategyPreview({ strategy }: { strategy: Strategy }) {
               <dt className="text-xs text-muted-foreground">{t("strategies.preview.fee")}</dt>
               <dd className="text-lg font-semibold tabular-nums">
                 {formatUsd(data.feeEstimateUsd)}
-                {feePct !== null && <span className="ml-1.5 text-xs font-normal text-muted-foreground">{t("strategies.preview.feeShare", { pct: formatPct(feePct, { digits: 1 }) })}</span>}
+                {feePct !== null && (
+                  <span className="ml-1.5 text-xs font-normal text-muted-foreground">
+                    {t("strategies.preview.feeShare", { pct: formatPct(feePct, { digits: 1 }) })}
+                  </span>
+                )}
               </dd>
             </div>
           </dl>
           {feePct !== null && feePct > strategy.maxFeePct && (
             <Alert variant="warning">
-              <AlertDescription>
-                {t("strategies.preview.feeAbove", { pct: formatPct(strategy.maxFeePct, { digits: 1 }) })}
-              </AlertDescription>
+              <AlertDescription>{t("strategies.preview.feeAbove", { pct: formatPct(strategy.maxFeePct, { digits: 1 }) })}</AlertDescription>
             </Alert>
           )}
           {data.delivery && <DeliveryBlock delivery={data.delivery} />}
           {data.legs.length === 0 ? (
             <p className="rounded-lg border border-dashed p-4 text-sm text-muted-foreground">{t("strategies.preview.nothing")}</p>
-
           ) : (
             <ul className="flex flex-col gap-2">
               {data.legs.map((leg) => (

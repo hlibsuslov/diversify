@@ -73,7 +73,10 @@ export function formatPriceUsd(value: number | null | undefined): string {
   }
   const [mantissa = "", exp = "0"] = value.toExponential(3).split("e");
   const zeros = -Number(exp) - 1;
-  const subscript = String(zeros).split("").map((d) => SUBSCRIPT[Number(d)]).join("");
+  const subscript = String(zeros)
+    .split("")
+    .map((d) => SUBSCRIPT[Number(d)])
+    .join("");
   return usdText(`0.0${subscript}${mantissa.replace(".", "").replace(/0+$/, "") || "0"}`);
 }
 

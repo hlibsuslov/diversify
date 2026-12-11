@@ -36,7 +36,11 @@ describe("baskets", () => {
     const ok = await tool("update_basket").call({ basketId: "b1", name: "Renamed" }, ctx);
 
     expect(calls.find((c) => c.method === "PUT")?.body).toEqual({
-      name: "Renamed", chain: "ethereum", description: "", sector: "Blue chips", items: basketFixture.items,
+      name: "Renamed",
+      chain: "ethereum",
+      description: "",
+      sector: "Blue chips",
+      items: basketFixture.items,
     });
     expect(textOf(ok)).toContain("Basket updated.");
 
@@ -95,12 +99,15 @@ describe("strategies", () => {
   });
 
   it("create_strategy pays with any token (never the native coin) on a chain with no known stablecoin", async () => {
-    const { api, calls } = fakeApi({ "GET /api/wallets": { body: [{ ...walletFixture, chain: "bsc-testnet" }] }, "POST /api/strategies": { body: strategyFixture() } });
+    const { api, calls } = fakeApi({
+      "GET /api/wallets": { body: [{ ...walletFixture, chain: "bsc-testnet" }] },
+      "POST /api/strategies": { body: strategyFixture() },
+    });
     await tool("create_strategy").call(input, createToolContext(api));
     expect(calls.find((c) => c.method === "POST")?.body).toMatchObject({ triggerAssets: ["*"] });
   });
 
-  it("describes what pays for buys and that the native coin is never in \"*\"", () => {
+  it('describes what pays for buys and that the native coin is never in "*"', () => {
     const docs = (tool("create_strategy").inputSchema.triggerAssets as { description?: string }).description ?? "";
     expect(docs).toMatch(/USDC and USDT/);
     expect(docs).toMatch(/"\*" for any token except the native coin/);
@@ -197,8 +204,14 @@ describe("strategies", () => {
   });
 
   it("admin tools explain a read-scope key's 403", async () => {
-    const { api } = fakeApi({ "GET /api/wallets": { body: [walletFixture] }, "POST /api/strategies": { status: 403, body: { error: "forbidden", message: "API key scope 'read' does not allow this action" } } });
-    const result = await tool("create_strategy").call({ name: "x", walletId: "w1", percentBps: 100, allocation: { mode: "basket", basketId: "b1" } }, createToolContext(api));
+    const { api } = fakeApi({
+      "GET /api/wallets": { body: [walletFixture] },
+      "POST /api/strategies": { status: 403, body: { error: "forbidden", message: "API key scope 'read' does not allow this action" } },
+    });
+    const result = await tool("create_strategy").call(
+      { name: "x", walletId: "w1", percentBps: 100, allocation: { mode: "basket", basketId: "b1" } },
+      createToolContext(api),
+    );
     expect(textOf(result)).toMatch(/scope 'read' does not allow this action.*"admin" scope/);
   });
 });
@@ -222,9 +235,16 @@ describe("tokens, settings, wallets and test deposits", () => {
 
   it("update_settings merges nested values with the current ones and sends only what changed", async () => {
     const current = {
-      tradingMode: "paper", liveAllowedByEnv: false, killSwitch: false, sources: defaultSources(),
-      gasReserve: { ethereum: "5000000000000000", bsc: "5000000000000000" }, confirmations: { ethereum: 3 },
-      marketData: { dexscreener: true, tokenLists: true, jupiterTokens: true }, maxDepositAgeSec: 3600, globalMaxTradeUsd: null, globalDailyCapUsd: null,
+      tradingMode: "paper",
+      liveAllowedByEnv: false,
+      killSwitch: false,
+      sources: defaultSources(),
+      gasReserve: { ethereum: "5000000000000000", bsc: "5000000000000000" },
+      confirmations: { ethereum: 3 },
+      marketData: { dexscreener: true, tokenLists: true, jupiterTokens: true },
+      maxDepositAgeSec: 3600,
+      globalMaxTradeUsd: null,
+      globalDailyCapUsd: null,
       gasTopUp: { enabled: false, refillMultiple: 3 },
     };
     const { api, calls } = fakeApi({ "GET /api/settings": { body: current }, "PATCH /api/settings": { body: current } });
@@ -266,8 +286,21 @@ describe("tokens, settings, wallets and test deposits", () => {
 
   it("simulate_deposit converts the amount and labels the deposit paper-only", async () => {
     const deposit = {
-      id: "d9", chain: "ethereum", walletId: "w1", txHash: "0xsim", logIndex: -1, asset: "native", symbol: "ETH", decimals: 18, amount: "10000000000000000",
-      fromAddress: null, blockNumber: "1", status: "confirmed", usdValue: 30, simulated: true, detectedAt: "2026-01-01T00:00:00.000Z",
+      id: "d9",
+      chain: "ethereum",
+      walletId: "w1",
+      txHash: "0xsim",
+      logIndex: -1,
+      asset: "native",
+      symbol: "ETH",
+      decimals: 18,
+      amount: "10000000000000000",
+      fromAddress: null,
+      blockNumber: "1",
+      status: "confirmed",
+      usdValue: 30,
+      simulated: true,
+      detectedAt: "2026-01-01T00:00:00.000Z",
     };
     const { api, calls } = fakeApi({ "GET /api/wallets": { body: [walletFixture] }, "POST /api/deposits/simulate": { body: deposit } });
     const result = await tool("simulate_deposit").call({ walletId: "w1", asset: "native", amount: "0.01" }, createToolContext(api));

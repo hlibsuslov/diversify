@@ -1,7 +1,15 @@
 import { CHAINS, NATIVE, type ExecutionStatus } from "@diversify/shared";
 import type { Config } from "../config.ts";
 import { errorMessage, type ChainRegistry } from "../chains/registry.ts";
-import { DirectUnsupportedError, type ChainDriver, type DeliveryMode, type FeeLevel, type PreparedTx, type SwapQuote, type VaultSupport } from "../chains/types.ts";
+import {
+  DirectUnsupportedError,
+  type ChainDriver,
+  type DeliveryMode,
+  type FeeLevel,
+  type PreparedTx,
+  type SwapQuote,
+  type VaultSupport,
+} from "../chains/types.ts";
 import { publicExecution, type ExecutionPatch, type ExecutionRow, type Store, type TxRecord, type WalletRow } from "../db/store.ts";
 import type { TokenCatalog } from "../tokens/catalog.ts";
 import { walletAad, type Vault } from "../vault/vault.ts";
@@ -200,7 +208,12 @@ export class Executor {
       if (status.state === "expired") continue;
       const txs = e.txs.map((x, i) => (i === index ? { ...x, state: "submitted" as const, expiredChecks: undefined, lastExpiredCheckAt: undefined } : x));
       if (!this.advance(e, PRE_SIGN, { status: "submitted", txs, error: null, nextAttemptAt: 0 })) return true; // cancelled meanwhile: nothing more to do
-      this.bus.log("warn", "executor.revived", `${t.label} ${t.signed.hash} looked expired but is ${status.state}; tracking it again instead of signing a replacement`, { executionId: e.id });
+      this.bus.log(
+        "warn",
+        "executor.revived",
+        `${t.label} ${t.signed.hash} looked expired but is ${status.state}; tracking it again instead of signing a replacement`,
+        { executionId: e.id },
+      );
       return true;
     }
     return false;
@@ -229,7 +242,11 @@ export class Executor {
   }
 
   private feeLevel(e: ExecutionRow): FeeLevel {
-    return (e.params.feeLevel as FeeLevel | undefined) ?? (e.strategyId ? (this.store.getStrategy(e.strategyId)?.feeLevel as FeeLevel | undefined) : undefined) ?? "standard";
+    return (
+      (e.params.feeLevel as FeeLevel | undefined) ??
+      (e.strategyId ? (this.store.getStrategy(e.strategyId)?.feeLevel as FeeLevel | undefined) : undefined) ??
+      "standard"
+    );
   }
 
   /** Vault wallets (non-custodial): the wallet address is the vault, the sealed secret is the operator key. */
@@ -242,11 +259,15 @@ export class Executor {
 
   /** Fail early with an actionable message instead of a revert when the owner's policy lags behind the basket. */
   private async assertVaultAllows(wallet: WalletRow, vault: { support: VaultSupport; operator: string }, assetIn: string, assetOut: string): Promise<void> {
-    const state = await vault.support.readVault(wallet.address, [assetIn, assetOut].filter((a) => a !== NATIVE));
+    const state = await vault.support.readVault(
+      wallet.address,
+      [assetIn, assetOut].filter((a) => a !== NATIVE),
+    );
     if (state.paused) throw new SkipError("The vault owner paused the service");
     if (state.operator?.toLowerCase() !== vault.operator.toLowerCase()) throw new SkipError("The vault owner revoked this service's operator key");
     const policy = (t: string) => state.policies.find((p) => p.token.toLowerCase() === t.toLowerCase());
-    if (assetIn !== NATIVE && !policy(assetIn)?.allowIn) throw new SkipError(`The vault doesn't allow spending ${assetIn}; ask the owner to sign a policy update`);
+    if (assetIn !== NATIVE && !policy(assetIn)?.allowIn)
+      throw new SkipError(`The vault doesn't allow spending ${assetIn}; ask the owner to sign a policy update`);
     if (!policy(assetOut)?.allowOut) throw new SkipError(`The vault doesn't allow buying ${assetOut}; sign the policy update in Wallets`);
   }
 
@@ -289,8 +310,8 @@ export class Executor {
     const usdIn = await this.prices.valueUsd(e.chain, e.assetIn, amountIn).catch(() => null);
     // The rent of a recipient's account this buy already opened (a preparation that landed before it was quoted again) is money
     // the operation has spent: it comes out of what the trade may still spend under the USD caps, so input plus rent stays within them.
-    const maxTradeUsd = e.kind === "auto_buy" ? strategy?.maxTradeUsd ?? null : null;
-    const dailyCapUsd = e.kind === "auto_buy" ? strategy?.dailyCapUsd ?? null : null;
+    const maxTradeUsd = e.kind === "auto_buy" ? (strategy?.maxTradeUsd ?? null) : null;
+    const dailyCapUsd = e.kind === "auto_buy" ? (strategy?.dailyCapUsd ?? null) : null;
     const globalMaxTradeUsd = isTopUp ? null : settings.globalMaxTradeUsd;
     const globalDailyCapUsd = isTopUp ? null : settings.globalDailyCapUsd;
     const capped = [maxTradeUsd, dailyCapUsd, globalMaxTradeUsd, globalDailyCapUsd].some((v) => v !== null);
@@ -341,7 +362,11 @@ export class Executor {
     if (vault && assetOut === NATIVE) throw new SkipError("Gas top-ups don't apply to vault wallets: the operator pays gas");
     if (vault) await this.assertVaultAllows(wallet, vault, e.assetIn, assetOut);
     let quote = await driver.quote({
-      assetIn: e.assetIn, assetOut, amountIn, slippageBps, wallet: wallet.address,
+      assetIn: e.assetIn,
+      assetOut,
+      amountIn,
+      slippageBps,
+      wallet: wallet.address,
       // Vaults only accept V3 routes: every hop is checked against its pool's TWAP on-chain.
       dexes: vault ? V3_DEXES.filter((d) => dex === "auto" || d === dex) : dex === "auto" ? undefined : [dex as SwapQuote["dex"]],
     });
@@ -356,10 +381,14 @@ export class Executor {
     }
     if (checked?.assetClass === "stock") await this.stockGuard(e, checked, quote, limits.usdIn, strategy);
     const liquidity = quote.liquidityUsd ?? checked?.market?.liquidityUsd ?? null;
-    const minLiquidity = isTopUp ? null : strategy?.minLiquidityUsd ?? null;
+    const minLiquidity = isTopUp ? null : (strategy?.minLiquidityUsd ?? null);
     const tooThin = (usd: number | null) => minLiquidity !== null && (usd === null || usd < minLiquidity);
     if (minLiquidity !== null && (liquidity === null || liquidity < minLiquidity)) {
-      throw new SkipError(liquidity === null ? "Liquidity unknown; strategy requires a minimum" : `Liquidity $${Math.round(liquidity).toLocaleString("en-US")} is below the $${minLiquidity.toLocaleString("en-US")} minimum`);
+      throw new SkipError(
+        liquidity === null
+          ? "Liquidity unknown; strategy requires a minimum"
+          : `Liquidity $${Math.round(liquidity).toLocaleString("en-US")} is below the $${minLiquidity.toLocaleString("en-US")} minimum`,
+      );
     }
 
     // A simulated deposit has no funds behind it; aggregators (Jupiter) refuse to build a tx for an
@@ -378,14 +407,25 @@ export class Executor {
       else if (delivery === "direct") {
         try {
           const route = await buildDirectRoute(driver, quote, {
-            wallet: wallet.address, recipient: e.toAddress!, fee: { feeLevel }, pinned: dex !== "auto",
+            wallet: wallet.address,
+            recipient: e.toAddress!,
+            fee: { feeLevel },
+            pinned: dex !== "auto",
             quoteRequest: { assetIn: e.assetIn, assetOut, amountIn, slippageBps, wallet: wallet.address },
             // A tokenized stock keeps its premium and market-hours checks on the first quote only: no second route for it.
-            accept: (alt) => checked?.assetClass !== "stock" && (alt.priceImpactBps === null || alt.priceImpactBps <= maxImpact) && !tooThin(alt.liquidityUsd ?? checked?.market?.liquidityUsd ?? null),
+            accept: (alt) =>
+              checked?.assetClass !== "stock" &&
+              (alt.priceImpactBps === null || alt.priceImpactBps <= maxImpact) &&
+              !tooThin(alt.liquidityUsd ?? checked?.market?.liquidityUsd ?? null),
           });
           txs = route.txs;
           if (route.quote !== quote) {
-            this.bus.log("info", "executor.direct_v2", `${quote.dex} can't pay ${shortAddress(e.toAddress!)} directly; buying through ${route.quote.dex} instead`, { executionId: e.id, strategyId: e.strategyId });
+            this.bus.log(
+              "info",
+              "executor.direct_v2",
+              `${quote.dex} can't pay ${shortAddress(e.toAddress!)} directly; buying through ${route.quote.dex} instead`,
+              { executionId: e.id, strategyId: e.strategyId },
+            );
             quote = route.quote;
           }
         } catch (err) {
@@ -415,8 +455,14 @@ export class Executor {
     return {
       txs,
       patch: {
-        amountIn: amountIn.toString(), expectedOut: quote.expectedOut.toString(), minOut: quote.minOut.toString(),
-        dex: quote.dex, route: quote.route, priceImpactBps: quote.priceImpactBps, usdValue: limits.usdIn, quote: serialize(quote),
+        amountIn: amountIn.toString(),
+        expectedOut: quote.expectedOut.toString(),
+        minOut: quote.minOut.toString(),
+        dex: quote.dex,
+        route: quote.route,
+        priceImpactBps: quote.priceImpactBps,
+        usdValue: limits.usdIn,
+        quote: serialize(quote),
         delivery,
       },
     };
@@ -430,7 +476,12 @@ export class Executor {
   private directFallback(e: ExecutionRow, strategy: StrategyRow | null, policy: string, reason: string): DeliveryMode {
     const to = shortAddress(e.toAddress ?? "");
     if (policy === "direct_or_forward") {
-      this.bus.log("info", "executor.direct_fallback", `Direct delivery to ${to} isn't available on this route (${reason}); buying to the wallet and forwarding`, { executionId: e.id, strategyId: e.strategyId });
+      this.bus.log(
+        "info",
+        "executor.direct_fallback",
+        `Direct delivery to ${to} isn't available on this route (${reason}); buying to the wallet and forwarding`,
+        { executionId: e.id, strategyId: e.strategyId },
+      );
       return "forward";
     }
     const why = `direct delivery to ${to} isn't available on this route (${reason}) and this strategy doesn't allow buying first and sending on`;
@@ -487,10 +538,20 @@ export class Executor {
    * (gas spike), give the money back to the pot instead of overpaying. Twice the strategy's limit,
    * because the scheduler already checked the batch as a whole.
    */
-  private async feeGuard(e: ExecutionRow, driver: ChainDriver, level: FeeLevel, maxFeePct: number, usdIn: number, extra: { transfers?: number } = {}): Promise<void> {
+  private async feeGuard(
+    e: ExecutionRow,
+    driver: ChainDriver,
+    level: FeeLevel,
+    maxFeePct: number,
+    usdIn: number,
+    extra: { transfers?: number } = {},
+  ): Promise<void> {
     const isVault = this.store.getWallet(e.walletId)?.keySource === "contract";
     // Every transfer the operation adds (a forward after a direct route fell back) costs at most about what a swap does: a safe upper bound.
-    const fee = await driver.estimateSwapFee(level).then((f) => (isVault ? (f * 21n) / 10n : f) * BigInt(1 + (extra.transfers ?? 0))).catch(() => null);
+    const fee = await driver
+      .estimateSwapFee(level)
+      .then((f) => (isVault ? (f * 21n) / 10n : f) * BigInt(1 + (extra.transfers ?? 0)))
+      .catch(() => null);
     const feeUsd = fee === null ? null : await this.prices.valueUsd(e.chain, NATIVE, fee).catch(() => null);
     if (feeUsd === null || feeUsd <= ((2 * maxFeePct) / 100) * usdIn) return;
     this.deferToPot(e, `fee ~$${feeUsd.toFixed(2)} is too high for a $${usdIn.toFixed(2)} buy`, 5 * 60_000);
@@ -528,7 +589,15 @@ export class Executor {
   /** Gives the leg's money back to the strategy's pot and pauses its batching for a while. */
   private deferToPot(e: ExecutionRow, reason: string, cooldownMs: number): never {
     this.store.transaction(() => {
-      this.store.addCredit({ strategyId: e.strategyId!, walletId: e.walletId, depositId: null, sourceExecutionId: e.id, asset: e.assetIn, amount: e.amountIn, note: `Returned: ${reason}` });
+      this.store.addCredit({
+        strategyId: e.strategyId!,
+        walletId: e.walletId,
+        depositId: null,
+        sourceExecutionId: e.id,
+        asset: e.assetIn,
+        amount: e.amountIn,
+        note: `Returned: ${reason}`,
+      });
       this.store.setKv(`cooldown:${e.strategyId}`, { until: Date.now() + cooldownMs, reason });
     });
     throw new SkipError(`Deferred: ${reason}; returned to the pot`);
@@ -553,7 +622,9 @@ export class Executor {
         if (amount > available) amount = available;
       }
     }
-    const txs = vault ? await vault.support.buildForward(wallet.address, vault.operator, e.assetIn, e.toAddress, amount) : await driver.buildTransfer(wallet.address, e.assetIn, e.toAddress, amount);
+    const txs = vault
+      ? await vault.support.buildForward(wallet.address, vault.operator, e.assetIn, e.toAddress, amount)
+      : await driver.buildTransfer(wallet.address, e.assetIn, e.toAddress, amount);
     const usd = await this.prices.valueUsd(e.chain, e.assetIn, amount).catch(() => null);
     return { txs, patch: { amountIn: amount.toString(), usdValue: usd, route: `→ ${e.toAddress}` } };
   }
@@ -596,7 +667,13 @@ export class Executor {
     if (first && !this.simulatedFunds(e) && !e.parentId) {
       const sim = await driver.simulate(first, first.from ?? wallet.address);
       if (!sim.ok) throw new PermanentError(`Simulation failed: ${sim.error}`);
-      note = txs.length > 1 ? `Paper trade: ${first.label} simulated, ${txs.slice(1).map((t) => t.label).join(", ")} quoted` : "Paper trade: simulated successfully";
+      note =
+        txs.length > 1
+          ? `Paper trade: ${first.label} simulated, ${txs
+              .slice(1)
+              .map((t) => t.label)
+              .join(", ")} quoted`
+          : "Paper trade: simulated successfully";
     }
     const out = isTransfer(e) ? e.amountIn : e.expectedOut;
     const filled = this.advance(e, ["quoted"], { status: "confirmed", actualOut: out, error: null });
@@ -613,7 +690,8 @@ export class Executor {
     const sim = await driver.simulate(tx, tx.from ?? wallet.address);
     if (!sim.ok) {
       // Out of gas (fees, or rent for a token account) is not a broken trade: wait for the coin to arrive.
-      if (await this.outOfGas(e, driver, sim.error)) throw new WaitForGasError(`Waiting for ${CHAINS[e.chain].nativeSymbol} on the wallet to pay network fees and account rent`);
+      if (await this.outOfGas(e, driver, sim.error))
+        throw new WaitForGasError(`Waiting for ${CHAINS[e.chain].nativeSymbol} on the wallet to pay network fees and account rent`);
       throw new PermanentError(`Simulation failed (${tx.label}): ${sim.error}`);
     }
     // The simulated result must honour the quote's floor: a route that would deliver less than minOut is never signed.
@@ -625,7 +703,12 @@ export class Executor {
     // (or, for the swap after its approval, while the approval was mined). The trade goes back to waiting; nothing is signed.
     const stopped = this.emergencyStopped(e);
     if (stopped) {
-      this.advance(e, ["simulated"], { status: "pending", error: `Not signed: ${stopped}`, attempts: Math.max(0, e.attempts - 1), nextAttemptAt: Date.now() + 10_000 });
+      this.advance(e, ["simulated"], {
+        status: "pending",
+        error: `Not signed: ${stopped}`,
+        attempts: Math.max(0, e.attempts - 1),
+        nextAttemptAt: Date.now() + 10_000,
+      });
       return;
     }
     // A cancel (or anything else) that took the execution out of "simulated" while the simulation ran wins over signing.
@@ -640,10 +723,16 @@ export class Executor {
     }
     const feeLevel = this.feeLevel(e);
     const nonce = this.reusableNonce(e, tx.label);
-    const signed = await this.vault.withSecret(wallet.secret!, walletAad(wallet), (key) => driver.sign(tx, key, { feeLevel, ...(nonce !== undefined ? { nonce } : {}) }));
+    const signed = await this.vault.withSecret(wallet.secret!, walletAad(wallet), (key) =>
+      driver.sign(tx, key, { feeLevel, ...(nonce !== undefined ? { nonce } : {}) }),
+    );
     const record: TxRecord = {
-      label: tx.label, signed, state: "signed",
-      ...(tx.label === "swap" && !isTransfer(e) && e.delivery ? { delivery: e.delivery, recipient: e.delivery === "direct" ? e.toAddress! : wallet.address } : {}),
+      label: tx.label,
+      signed,
+      state: "signed",
+      ...(tx.label === "swap" && !isTransfer(e) && e.delivery
+        ? { delivery: e.delivery, recipient: e.delivery === "direct" ? e.toAddress! : wallet.address }
+        : {}),
       ...(tx.requoteAfter ? { requoteAfter: true } : {}),
       ...(tx.costs?.rentNative ? { rentNative: tx.costs.rentNative } : {}),
     };
@@ -667,7 +756,11 @@ export class Executor {
     await driver.broadcast(record.signed);
     const txs = e.txs.map((t) => (t.signed.hash === record.signed.hash ? { ...t, state: "submitted" as const, lastBroadcastAt: Date.now() } : t));
     this.save(e, { status: "submitted", txs });
-    this.bus.log("info", "executor.broadcast", `${record.label} sent: ${record.signed.hash}`, { executionId: e.id, chain: e.chain, txHash: record.signed.hash });
+    this.bus.log("info", "executor.broadcast", `${record.label} sent: ${record.signed.hash}`, {
+      executionId: e.id,
+      chain: e.chain,
+      txHash: record.signed.hash,
+    });
   }
 
   private async track(e: ExecutionRow): Promise<void> {
@@ -740,10 +833,19 @@ export class Executor {
       // quoted and built again instead of signing the txs prepared before. Not a failed attempt.
       const requotes = Number(e.params.requotes ?? 0) + 1;
       if (requotes > MAX_REQUOTES) {
-        this.save(e, { txs, feeNative: fee, status: "failed", error: `The route kept needing preparation steps (${record.label}); stopped after ${MAX_REQUOTES}` });
+        this.save(e, {
+          txs,
+          feeNative: fee,
+          status: "failed",
+          error: `The route kept needing preparation steps (${record.label}); stopped after ${MAX_REQUOTES}`,
+        });
         return;
       }
-      this.saveWithParams(e, { txs, feeNative: fee, status: "pending", error: null, attempts: Math.max(0, e.attempts - 1), nextAttemptAt: 0 }, { requotes, remaining: [] });
+      this.saveWithParams(
+        e,
+        { txs, feeNative: fee, status: "pending", error: null, attempts: Math.max(0, e.attempts - 1), nextAttemptAt: 0 },
+        { requotes, remaining: [] },
+      );
       this.bus.log("info", "executor.requote", `${record.label} confirmed; quoting the buy again`, { executionId: e.id, txHash: record.signed.hash });
       return;
     }
@@ -759,18 +861,33 @@ export class Executor {
     // the bought amount must not be able to exceed what actually arrived.
     const out = status.amountOut ?? (isTransfer(e) ? BigInt(e.amountIn) : null);
     // Only a measured amount is a receipt. Without one the guaranteed minimum is stored and flagged as such.
-    e = this.saveWithParams(e, {
-      txs, feeNative: fee,
-      status: "confirmed", actualOut: out?.toString() ?? e.minOut ?? e.expectedOut, error: null,
-      // The mode of the tx that landed, which may differ from the latest prepared one (an earlier attempt that turned up after all).
-      ...(!isTransfer(e) && record.delivery ? { delivery: record.delivery } : {}),
-    }, isTransfer(e) ? {} : { outMeasured: status.amountOut !== null && status.amountOut !== undefined });
+    e = this.saveWithParams(
+      e,
+      {
+        txs,
+        feeNative: fee,
+        status: "confirmed",
+        actualOut: out?.toString() ?? e.minOut ?? e.expectedOut,
+        error: null,
+        // The mode of the tx that landed, which may differ from the latest prepared one (an earlier attempt that turned up after all).
+        ...(!isTransfer(e) && record.delivery ? { delivery: record.delivery } : {}),
+      },
+      isTransfer(e) ? {} : { outMeasured: status.amountOut !== null && status.amountOut !== undefined },
+    );
     await this.recordFeeUsd(e);
     if (e.delivery === "direct" && e.minOut && out !== null && out < BigInt(e.minOut)) {
       // The router enforced the minimum on what the pool paid, the recipient got less: a token that takes a fee when it moves.
-      this.bus.log("warn", "executor.short_delivery", `The recipient received ${out} of ${e.assetOut}, below the guaranteed minimum ${e.minOut}: the token probably charges a transfer fee`, { executionId: e.id, txHash: record.signed.hash });
+      this.bus.log(
+        "warn",
+        "executor.short_delivery",
+        `The recipient received ${out} of ${e.assetOut}, below the guaranteed minimum ${e.minOut}: the token probably charges a transfer fee`,
+        { executionId: e.id, txHash: record.signed.hash },
+      );
     }
-    this.bus.log("info", "executor.confirmed", `${e.kind} confirmed: ${e.route ?? ""} ${record.signed.hash}`, { executionId: e.id, txHash: record.signed.hash });
+    this.bus.log("info", "executor.confirmed", `${e.kind} confirmed: ${e.route ?? ""} ${record.signed.hash}`, {
+      executionId: e.id,
+      txHash: record.signed.hash,
+    });
     this.afterConfirmed(e);
   }
 
@@ -790,8 +907,18 @@ export class Executor {
     if ((e.kind !== "auto_buy" && e.kind !== "manual_buy") || !e.toAddress || !e.actualOut || BigInt(e.actualOut) <= 0n) return;
     if (e.delivery === "direct" || e.delivery === "none") return;
     const child = this.store.insertExecution({
-      kind: "forward", mode: e.mode, status: "pending", chain: e.chain, walletId: e.walletId, depositId: null,
-      strategyId: e.strategyId, parentId: e.id, assetIn: e.assetOut!, assetOut: null, amountIn: e.actualOut, toAddress: e.toAddress,
+      kind: "forward",
+      mode: e.mode,
+      status: "pending",
+      chain: e.chain,
+      walletId: e.walletId,
+      depositId: null,
+      strategyId: e.strategyId,
+      parentId: e.id,
+      assetIn: e.assetOut!,
+      assetOut: null,
+      amountIn: e.actualOut,
+      toAddress: e.toAddress,
     });
     if (child) this.bus.publish({ type: "execution", execution: publicExecution(child) });
   }
@@ -840,7 +967,14 @@ export class Executor {
     if (err instanceof WaitForGasError) {
       // Not a failed attempt: retried every few minutes for as long as it takes, nothing is lost meanwhile.
       this.save(e, { status: "pending", error: message, attempts: Math.max(0, e.attempts - 1), nextAttemptAt: Date.now() + GAS_WAIT_MS });
-      this.bus.logThrottled(`gas:${e.walletId}`, 30 * 60_000, "warn", "executor.gas", `${message}. Send a little ${CHAINS[e.chain].nativeSymbol} to the wallet.`, { executionId: e.id, walletId: e.walletId });
+      this.bus.logThrottled(
+        `gas:${e.walletId}`,
+        30 * 60_000,
+        "warn",
+        "executor.gas",
+        `${message}. Send a little ${CHAINS[e.chain].nativeSymbol} to the wallet.`,
+        { executionId: e.id, walletId: e.walletId },
+      );
       return;
     }
     if (err instanceof SkipError) {

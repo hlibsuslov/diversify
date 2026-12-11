@@ -94,7 +94,9 @@ function shortAddress(address: string): string {
 
 function bytes32ToString(value: Hex): string {
   // eslint-disable-next-line no-control-regex
-  return hexToString(value, { size: 32 }).replace(/[\u0000-\u001f]/g, "").trim();
+  return hexToString(value, { size: 32 })
+    .replace(/[\u0000-\u001f]/g, "")
+    .trim();
 }
 
 /** Adapts a viem client to the narrow interface the scanner reads. */
@@ -288,9 +290,7 @@ export class EvmDriver implements ChainDriver {
   }
 
   private async symbolsOf(tokens: readonly Address[]): Promise<(token: Address) => string> {
-    const known = new Map<string, string>(
-      [this.cfg.wrappedNative, ...this.cfg.stables].map((t) => [t.address.toLowerCase(), t.symbol]),
-    );
+    const known = new Map<string, string>([this.cfg.wrappedNative, ...this.cfg.stables].map((t) => [t.address.toLowerCase(), t.symbol]));
     await Promise.all(
       tokens
         .filter((t) => !known.has(t))
@@ -319,10 +319,7 @@ export class EvmDriver implements ChainDriver {
     const intermediates = [wrapped, ...this.cfg.stables.map((s) => toAddress(s.address))];
     const best = await bestRoute(this.client, dexes, candidatePaths(tokenIn, tokenOut, intermediates), req.amountIn);
 
-    const [priceImpact, symbolOf] = await Promise.all([
-      this.priceImpact(best, req.amountIn),
-      this.symbolsOf(best.route.tokens),
-    ]);
+    const [priceImpact, symbolOf] = await Promise.all([this.priceImpact(best, req.amountIn), this.symbolsOf(best.route.tokens)]);
     const payload: SwapPayload = {
       v: 1,
       kind: best.route.dex.kind,
@@ -435,10 +432,7 @@ export class EvmDriver implements ChainDriver {
     const account = toAddress(tx.from ?? wallet);
     try {
       await this.client.call({ account, to, data, value });
-      const [gas, snapshot] = await Promise.all([
-        this.client.estimateGas({ account, to, data, value }),
-        this.feeSnapshot(0),
-      ]);
+      const [gas, snapshot] = await Promise.all([this.client.estimateGas({ account, to, data, value }), this.feeSnapshot(0)]);
       const { effectiveGasPrice } = feesFor(snapshot, DEFAULT_FEE_LEVEL);
       return { ok: true, error: null, fee: gas * effectiveGasPrice, amountOut: null };
     } catch (err) {

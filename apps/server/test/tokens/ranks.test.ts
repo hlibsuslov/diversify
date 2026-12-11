@@ -23,13 +23,28 @@ function seed(store: Store, address: string, symbol: string, over: { chain?: Cha
   store.upsertTokenSeed({ chain, address, symbol, name: symbol, decimals: 18, logoUrl: null, source: "uniswap", verified: over.verified ?? false, tags: [] });
   if (over.liquidity !== undefined) {
     store.setTokenMarket(chain, address, {
-      priceUsd: 1, liquidityUsd: over.liquidity, volume24hUsd: null, fdvUsd: null, marketCapUsd: null, priceChange24hPct: null,
-      pairCreatedAt: null, topPairUrl: null, updatedAt: new Date().toISOString(),
+      priceUsd: 1,
+      liquidityUsd: over.liquidity,
+      volume24hUsd: null,
+      fdvUsd: null,
+      marketCapUsd: null,
+      priceChange24hPct: null,
+      pairCreatedAt: null,
+      topPairUrl: null,
+      updatedAt: new Date().toISOString(),
     });
   }
 }
 
-const stock = (provider: StockInfo["provider"], halted = false): StockInfo => ({ provider, ticker: "TSLA", isin: null, halted, multiplier: null, referencePriceUsd: null, referenceAt: null });
+const stock = (provider: StockInfo["provider"], halted = false): StockInfo => ({
+  provider,
+  ticker: "TSLA",
+  isin: null,
+  halted,
+  multiplier: null,
+  referencePriceUsd: null,
+  referenceAt: null,
+});
 
 describe("token ranks in the store", () => {
   let store: Store;

@@ -58,6 +58,11 @@ export function sourceWords(s: Strategy): string {
   const symbol = CHAINS[s.chain].nativeSymbol;
   const paying = payingWith(s.chain, s.triggerAssets);
   if (paying.any) return tNow(paying.native ? "strategies.words.shareOfEvery" : "strategies.words.shareOfAnyToken", { share, symbol });
-  const assets = payingList(paying, symbol, (n, other) => tNow.plural(other ? "strategies.words.otherTokens" : "strategies.words.tokens", n), tNow("strategies.words.assetJoin"));
+  const assets = payingList(
+    paying,
+    symbol,
+    (n, other) => tNow.plural(other ? "strategies.words.otherTokens" : "strategies.words.tokens", n),
+    tNow("strategies.words.assetJoin"),
+  );
   return tNow("strategies.words.shareOfAssets", { share, assets });
 }

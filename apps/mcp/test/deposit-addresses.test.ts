@@ -10,15 +10,29 @@ const MINT_B = "XsDoVfqeBukxuZHWhdvWHBhgEHjGNst4MLodqsJHzoB";
 const solWallet = { ...walletFixture, id: "ws", chain: "solana", address: SOL_ADDR, label: "Sol deposits", derivationPath: null };
 const spare = { ...walletFixture, id: "w2", chain: "bsc", address: "0x2222222222222222222222222222222222222222", label: "Spare" };
 const mockWallet = { ...walletFixture, id: "wm", chain: "mock", address: "0x3333333333333333333333333333333333333333", label: "Sim" };
-const solBasket = { ...basketFixture, id: "bs", name: "US tech", chain: "solana", items: [{ token: MINT_A, weightBps: 5000 }, { token: MINT_B, weightBps: 4000 }, { token: "cash", weightBps: 1000 }] };
+const solBasket = {
+  ...basketFixture,
+  id: "bs",
+  name: "US tech",
+  chain: "solana",
+  items: [
+    { token: MINT_A, weightBps: 5000 },
+    { token: MINT_B, weightBps: 4000 },
+    { token: "cash", weightBps: 1000 },
+  ],
+};
 const strategies = [
   strategyFixture({ id: "s1", name: "Stocks weekly", enabled: true, walletId: "ws", chain: "solana", allocation: { mode: "basket", basketId: "bs" } }),
   strategyFixture({ id: "s2", name: "Blue chips", enabled: false }),
   strategyFixture({ id: "s3", name: "Sim", enabled: true, walletId: "wm", chain: "mock" }),
 ];
 const gas = (native: string, reserve: string, low: boolean) => ({
-  native, reserve, low, runway: 12,
-  swapFee: { economy: "5000", standard: null, fast: null }, swapFeeUsd: { economy: 0.001, standard: null, fast: null },
+  native,
+  reserve,
+  low,
+  runway: 12,
+  swapFee: { economy: "5000", standard: null, fast: null },
+  swapFeeUsd: { economy: 0.001, standard: null, fast: null },
 });
 
 describe("gasNeed", () => {
@@ -32,16 +46,34 @@ describe("gasNeed", () => {
 describe("deposit address report", () => {
   const baskets = [basketFixture, solBasket] as never[];
   const report = depositAddressReport([walletFixture, solWallet, spare, mockWallet] as never[], strategies as never[], baskets, (id) =>
-    id === "ws" ? { gas: gas("2000000", "1000000", false) } : id === "w2" ? { error: "rpc timeout" } : { gas: gas("10000000000000000", "1000000000000000", false) },
+    id === "ws"
+      ? { gas: gas("2000000", "1000000", false) }
+      : id === "w2"
+        ? { error: "rpc timeout" }
+        : { gas: gas("10000000000000000", "1000000000000000", false) },
   );
 
   it("lists each real strategy with address, basket token count (cash excluded) and gas top-up", () => {
     expect(report.strategies.map((s) => s.strategyId)).toEqual(["s1", "s2"]);
     const s1 = report.strategies[0]!;
-    expect(s1).toMatchObject({ name: "Stocks weekly", enabled: true, invested: true, chain: "solana", address: SOL_ADDR, explorerUrl: expect.stringContaining(SOL_ADDR) });
+    expect(s1).toMatchObject({
+      name: "Stocks weekly",
+      enabled: true,
+      invested: true,
+      chain: "solana",
+      address: SOL_ADDR,
+      explorerUrl: expect.stringContaining(SOL_ADDR),
+    });
     expect(s1.basket).toMatchObject({ mode: "basket", names: ["US tech"], tokens: 2 });
     // 0.005 fees + 2 x 0.003 accounts = 0.011 SOL needed, 0.002 held.
-    expect(s1.gas).toMatchObject({ symbol: "SOL", low: true, recommendedTopUp: "9000000", recommendedTopUpFormatted: "0.009", newTokenAccounts: 2, runway: 12 });
+    expect(s1.gas).toMatchObject({
+      symbol: "SOL",
+      low: true,
+      recommendedTopUp: "9000000",
+      recommendedTopUpFormatted: "0.009",
+      newTokenAccounts: 2,
+      runway: 12,
+    });
     expect(report.strategies[1]).toMatchObject({ enabled: false, invested: false, chain: "ethereum" });
     expect(report.strategies[1]!.gas).toMatchObject({ low: false, recommendedTopUp: "0" });
   });
@@ -56,8 +88,10 @@ describe("deposit address report", () => {
     // What to send: a strategy left on the old "*" setting says plainly that the native coin is not spent.
     expect(text).toContain("(2 tokens); pays with any token (SOL is kept for fees, never spent);");
     expect(text).toContain(`LOW: send ~0.009 SOL to ${SOL_ADDR} first (fees and 2 new token accounts)`);
-    expect(text).toContain('«Blue chips» [id s2] OFF: money sent here is NOT invested until it is enabled');
-    expect(text).toContain('«Spare» [wallet w2] bsc 0x2222222222222222222222222222222222222222: NO STRATEGY, money sent here is NOT invested; gas: unavailable («rpc timeout»)');
+    expect(text).toContain("«Blue chips» [id s2] OFF: money sent here is NOT invested until it is enabled");
+    expect(text).toContain(
+      "«Spare» [wallet w2] bsc 0x2222222222222222222222222222222222222222: NO STRATEGY, money sent here is NOT invested; gas: unavailable («rpc timeout»)",
+    );
     expect(text).not.toContain("Sim");
   });
 });

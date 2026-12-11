@@ -12,14 +12,9 @@ export const erc20Abi = parseAbi([
 ]);
 
 /** Pre-standard tokens (MKR, SAI, ...) return bytes32 from symbol() and name(). */
-export const erc20Bytes32Abi = parseAbi([
-  "function symbol() view returns (bytes32)",
-  "function name() view returns (bytes32)",
-]);
+export const erc20Bytes32Abi = parseAbi(["function symbol() view returns (bytes32)", "function name() view returns (bytes32)"]);
 
-export const transferEvent = parseAbiItem(
-  "event Transfer(address indexed from, address indexed to, uint256 value)",
-);
+export const transferEvent = parseAbiItem("event Transfer(address indexed from, address indexed to, uint256 value)");
 
 /** Uniswap V2 Router02 and PancakeSwap V2 Router share this surface. */
 export const v2RouterAbi = parseAbi([
@@ -34,9 +29,7 @@ export const v3QuoterAbi = parseAbi([
   "function quoteExactInput(bytes path, uint256 amountIn) returns (uint256 amountOut, uint160[] sqrtPriceX96AfterList, uint32[] initializedTicksCrossedList, uint256 gasEstimate)",
 ]);
 
-export const v3FactoryAbi = parseAbi([
-  "function getPool(address tokenA, address tokenB, uint24 fee) view returns (address pool)",
-]);
+export const v3FactoryAbi = parseAbi(["function getPool(address tokenA, address tokenB, uint24 fee) view returns (address pool)"]);
 
 /** Uniswap SwapRouter02: no deadline in the struct, deadline goes through multicall(deadline, data). */
 export const swapRouter02Abi = parseAbi([

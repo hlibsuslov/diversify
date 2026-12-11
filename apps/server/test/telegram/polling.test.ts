@@ -42,7 +42,9 @@ describe("long polling", () => {
 
 describe("rate limits", () => {
   it("waits retry_after on 429 and then delivers once", async () => {
-    h.tg.next.set("sendMessage", [{ status: 429, body: { ok: false, error_code: 429, description: "Too Many Requests: retry after 3", parameters: { retry_after: 3 } } }]);
+    h.tg.next.set("sendMessage", [
+      { status: 429, body: { ok: false, error_code: 429, description: "Too Many Requests: retry after 3", parameters: { retry_after: 3 } } },
+    ]);
     const before = h.tg.sent().length;
     await h.bot.handleUpdate(message(OWNER, "/help"));
     expect(h.sleeps).toContain(3000);

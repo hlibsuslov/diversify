@@ -49,9 +49,7 @@ export function ImportTokenDialog({ defaultChain, onImported }: { defaultChain: 
       }}
     >
       <DialogTrigger asChild>
-        <Button variant="outline">
-          {t("tokens.import.trigger")}
-        </Button>
+        <Button variant="outline">{t("tokens.import.trigger")}</Button>
       </DialogTrigger>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
@@ -79,7 +77,15 @@ export function ImportTokenDialog({ defaultChain, onImported }: { defaultChain: 
             </Field>
             <Field data-invalid={Boolean(error) || undefined}>
               <FieldLabel htmlFor="import-address">{t("tokens.import.address")}</FieldLabel>
-              <Input id="import-address" value={address} onChange={(e) => setAddress(e.target.value)} className="font-mono" spellCheck={false} autoComplete="off" aria-invalid={Boolean(error)} />
+              <Input
+                id="import-address"
+                value={address}
+                onChange={(e) => setAddress(e.target.value)}
+                className="font-mono"
+                spellCheck={false}
+                autoComplete="off"
+                aria-invalid={Boolean(error)}
+              />
               <FieldDescription>{t("tokens.import.addressHelp")}</FieldDescription>
               {error && <FieldError>{error}</FieldError>}
             </Field>

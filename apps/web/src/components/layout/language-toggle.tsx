@@ -6,9 +6,24 @@ export function LanguageToggle() {
   const { locale, setLocale } = useLocale();
   const t = useT();
   return (
-    <ToggleGroup type="single" variant="outline" size="sm" spacing={0} value={locale} aria-label={t("language.label")} onValueChange={(next) => next && setLocale(next as Locale)}>
+    <ToggleGroup
+      type="single"
+      variant="outline"
+      size="sm"
+      spacing={0}
+      value={locale}
+      aria-label={t("language.label")}
+      onValueChange={(next) => next && setLocale(next as Locale)}
+    >
       {LOCALES.map((l) => (
-        <ToggleGroupItem key={l} value={l} lang={l} aria-label={LOCALE_NAME[l]} title={LOCALE_NAME[l]} className="px-2.5 text-xs font-semibold dark:data-[state=on]:text-link">
+        <ToggleGroupItem
+          key={l}
+          value={l}
+          lang={l}
+          aria-label={LOCALE_NAME[l]}
+          title={LOCALE_NAME[l]}
+          className="px-2.5 text-xs font-semibold dark:data-[state=on]:text-link"
+        >
           {LOCALE_CODE[l]}
         </ToggleGroupItem>
       ))}

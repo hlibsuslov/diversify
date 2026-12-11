@@ -38,11 +38,20 @@ function EventRow({ event }: { event: EventEntry }) {
       <p className="text-sm break-words">{event.message}</p>
       {hasData && (
         <div>
-          <button type="button" aria-expanded={open} onClick={() => setOpen((o) => !o)} className="inline-flex items-center gap-1 rounded-sm text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:bg-accent">
+          <button
+            type="button"
+            aria-expanded={open}
+            onClick={() => setOpen((o) => !o)}
+            className="inline-flex items-center gap-1 rounded-sm text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:bg-accent"
+          >
             <ChevronRightIcon className={cn("size-3 transition-transform", open && "rotate-90")} aria-hidden="true" />
             {t("activity.log.details")}
           </button>
-          {open && <pre className="mt-1.5 max-h-64 overflow-auto rounded-md bg-muted p-3 font-mono text-xs break-words whitespace-pre-wrap">{JSON.stringify(event.data, null, 2)}</pre>}
+          {open && (
+            <pre className="mt-1.5 max-h-64 overflow-auto rounded-md bg-muted p-3 font-mono text-xs break-words whitespace-pre-wrap">
+              {JSON.stringify(event.data, null, 2)}
+            </pre>
+          )}
         </div>
       )}
     </li>
@@ -57,7 +66,14 @@ export function SystemLog() {
   const rows = events.data?.pages.flat() ?? [];
   return (
     <div className="flex flex-col gap-4">
-      <ToggleGroup type="single" variant="outline" value={level} onValueChange={(v) => v && setLevel(v as EventLevel | "all")} aria-label={t("activity.log.filter")} className="self-start">
+      <ToggleGroup
+        type="single"
+        variant="outline"
+        value={level}
+        onValueChange={(v) => v && setLevel(v as EventLevel | "all")}
+        aria-label={t("activity.log.filter")}
+        className="self-start"
+      >
         {LEVELS.map((l) => (
           <ToggleGroupItem key={l.value} value={l.value} className="px-2.5">
             {l.value === "all" ? t("tokens.filters.all") : l.label}

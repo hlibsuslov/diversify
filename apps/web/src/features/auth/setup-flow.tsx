@@ -1,6 +1,18 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router";
-import { ArrowDownToLineIcon, ArrowRightIcon, ArrowUpRightIcon, CheckIcon, ChevronRightIcon, ClipboardPasteIcon, InfoIcon, KeyRoundIcon, ListPlusIcon, WalletIcon, ZapIcon } from "lucide-react";
+import {
+  ArrowDownToLineIcon,
+  ArrowRightIcon,
+  ArrowUpRightIcon,
+  CheckIcon,
+  ChevronRightIcon,
+  ClipboardPasteIcon,
+  InfoIcon,
+  KeyRoundIcon,
+  ListPlusIcon,
+  WalletIcon,
+  ZapIcon,
+} from "lucide-react";
 import { CHAINS, type ChainKey } from "@diversify/shared";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -96,7 +108,11 @@ function StepHeader({ steps, index }: { steps: StepId[]; index: number }) {
   return (
     <ol className="mx-auto flex w-40 gap-1.5" aria-label={t("auth.setup.progress")}>
       {steps.map((id, i) => (
-        <li key={id} aria-current={i === index ? "step" : undefined} className={cn("h-1 flex-1 rounded-full transition-colors duration-500", i <= index || finished ? "bg-primary" : "bg-border")}>
+        <li
+          key={id}
+          aria-current={i === index ? "step" : undefined}
+          className={cn("h-1 flex-1 rounded-full transition-colors duration-500", i <= index || finished ? "bg-primary" : "bg-border")}
+        >
           <span className="sr-only">
             {t(LABELS[id])}
             {(i < index || finished) && t("auth.setup.stepDoneSr")}
@@ -129,11 +145,18 @@ function PasswordStep() {
   const t = useT();
   return (
     <>
-      <Heading step="password" title={t("auth.vault.createTitle")}>{t("auth.vault.createDesc")}</Heading>
+      <Heading step="password" title={t("auth.vault.createTitle")}>
+        {t("auth.vault.createDesc")}
+      </Heading>
       <CreatePasswordForm />
       <p className="text-sm text-balance text-muted-foreground">
         {t("auth.setup.upgradeNote")}{" "}
-        <a href={UPGRADE_GUIDE} target="_blank" rel="noreferrer noopener" className="inline-flex items-center gap-1 rounded-sm font-medium text-link underline-offset-4 outline-none hover:underline focus-visible:bg-accent">
+        <a
+          href={UPGRADE_GUIDE}
+          target="_blank"
+          rel="noreferrer noopener"
+          className="inline-flex items-center gap-1 rounded-sm font-medium text-link underline-offset-4 outline-none hover:underline focus-visible:bg-accent"
+        >
           {t("auth.setup.upgradeGuide")}
           <ArrowUpRightIcon className="size-3.5" aria-hidden="true" />
           <span className="sr-only">{t("auth.picker.newTab")}</span>
@@ -146,7 +169,19 @@ function PasswordStep() {
 // ---------- 2. Bot wallets (recovery phrase) ----------
 
 /** A choice that explains itself: title, one line, and where it leads. */
-function Option({ icon: Icon, title, description, badge, onClick }: { icon: typeof KeyRoundIcon; title: string; description: string; badge?: ReactNode; onClick: () => void }) {
+function Option({
+  icon: Icon,
+  title,
+  description,
+  badge,
+  onClick,
+}: {
+  icon: typeof KeyRoundIcon;
+  title: string;
+  description: string;
+  badge?: ReactNode;
+  onClick: () => void;
+}) {
   return (
     <button
       type="button"
@@ -181,7 +216,9 @@ function PhraseStep({ next, onLater }: { next: () => void; onLater: () => void }
   if (v?.hasSeed) {
     return (
       <>
-        <Heading step="phrase" title={t("auth.setup.phraseTitle")}>{v.seedBackedUp ? t("auth.setup.phraseBackedUp") : t("auth.setup.phraseNotBackedUp")}</Heading>
+        <Heading step="phrase" title={t("auth.setup.phraseTitle")}>
+          {v.seedBackedUp ? t("auth.setup.phraseBackedUp") : t("auth.setup.phraseNotBackedUp")}
+        </Heading>
         <Actions>
           {!v.seedBackedUp && (
             <Button variant="outline" size="lg" className="h-10" onClick={() => setMode("backup")}>
@@ -198,9 +235,17 @@ function PhraseStep({ next, onLater }: { next: () => void; onLater: () => void }
 
   return (
     <>
-      <Heading step="phrase" title={t("auth.setup.phraseTitle")}>{t("auth.setup.phraseIntro")}</Heading>
+      <Heading step="phrase" title={t("auth.setup.phraseTitle")}>
+        {t("auth.setup.phraseIntro")}
+      </Heading>
       <div className="flex flex-col gap-2.5">
-        <Option icon={KeyRoundIcon} title={t("auth.setup.createPhrase")} description={t("auth.setup.createPhraseDesc")} badge={<Badge variant="info">{t("auth.setup.recommended")}</Badge>} onClick={() => setMode("create")} />
+        <Option
+          icon={KeyRoundIcon}
+          title={t("auth.setup.createPhrase")}
+          description={t("auth.setup.createPhraseDesc")}
+          badge={<Badge variant="info">{t("auth.setup.recommended")}</Badge>}
+          onClick={() => setMode("create")}
+        />
         <Option icon={ClipboardPasteIcon} title={t("auth.setup.havePhrase")} description={t("auth.setup.havePhraseDesc")} onClick={() => setMode("import")} />
       </div>
       {wallet && (
@@ -236,7 +281,9 @@ function DestinationsStep({ next }: { next: () => void }) {
 
   return (
     <>
-      <Heading step="destinations" title={t("auth.setup.destinationsTitle")}>{t("auth.setup.destinationsDesc")}</Heading>
+      <Heading step="destinations" title={t("auth.setup.destinationsTitle")}>
+        {t("auth.setup.destinationsDesc")}
+      </Heading>
       {book.isError ? (
         <ErrorState error={book.error} onRetry={() => void book.refetch()} title={t("auth.setup.destinationsLoadError")} />
       ) : !chains || book.isPending ? (

@@ -43,8 +43,15 @@ async function ownerSession(account: Evm): Promise<Record<string, string>> {
   const code = app.auth.issueSetupCode()!;
   const ch = await call<{ message: string }>("POST", "/api/auth/challenge", { kind: "evm", address: account.address });
   const res = await server.inject({
-    method: "POST", url: "/api/auth/verify",
-    payload: { kind: "evm", address: account.address, message: ch.body.message, signature: await account.signMessage({ message: ch.body.message }), setupCode: code },
+    method: "POST",
+    url: "/api/auth/verify",
+    payload: {
+      kind: "evm",
+      address: account.address,
+      message: ch.body.message,
+      signature: await account.signMessage({ message: ch.body.message }),
+      setupCode: code,
+    },
   });
   expect(res.statusCode).toBe(200);
   return { cookie: `diversify_session=${res.cookies.find((c) => c.name === "diversify_session")!.value}` };
@@ -110,14 +117,18 @@ describe("linking sign-in wallets", () => {
     const eth = evm();
     const session = await ownerSession(eth);
     const sol = solana();
-    app.store.db.prepare("INSERT INTO api_keys (id, name, scope, key_hash, created_at) VALUES ('a', 'agent', 'admin', ?, ?)").run(createHash("sha256").update("acr_admin").digest("hex"), new Date().toISOString());
+    app.store.db
+      .prepare("INSERT INTO api_keys (id, name, scope, key_hash, created_at) VALUES ('a', 'agent', 'admin', ?, ?)")
+      .run(createHash("sha256").update("acr_admin").digest("hex"), new Date().toISOString());
     const key = { authorization: "Bearer acr_admin" };
     const body = { kind: "solana", address: sol.address };
     const target = `/api/auth/admins/evm/${eth.address.toLowerCase()}`;
 
     for (const [method, url, payload] of [
-      ["POST", "/api/auth/link/challenge", body], ["POST", "/api/auth/link/verify", { ...body, message: "x", signature: "x" }],
-      ["GET", "/api/auth/admins", undefined], ["DELETE", target, undefined],
+      ["POST", "/api/auth/link/challenge", body],
+      ["POST", "/api/auth/link/verify", { ...body, message: "x", signature: "x" }],
+      ["GET", "/api/auth/admins", undefined],
+      ["DELETE", target, undefined],
     ] as const) {
       expect((await call(method, url, payload, {})).status, `anonymous ${method} ${url}`).toBe(401);
       expect((await call(method, url, payload, key)).status, `admin key ${method} ${url}`).toBe(403);
@@ -130,7 +141,12 @@ describe("linking sign-in wallets", () => {
     const ch = await call<{ message: string }>("POST", "/api/auth/link/challenge", { kind: "solana", address: sol.address }, session);
     const secondSession = await signInAs("solana", second);
     const other = { cookie: `diversify_session=${secondSession.cookies.find((c) => c.name === "diversify_session")!.value}` };
-    const stolen = await call("POST", "/api/auth/link/verify", { kind: "solana", address: sol.address, message: ch.body.message, signature: sol.sign(ch.body.message) }, other);
+    const stolen = await call(
+      "POST",
+      "/api/auth/link/verify",
+      { kind: "solana", address: sol.address, message: ch.body.message, signature: sol.sign(ch.body.message) },
+      other,
+    );
     expect(stolen.status).toBe(400);
     expect(storedAdmins()).toHaveLength(2);
   });
@@ -150,16 +166,31 @@ describe("linking sign-in wallets", () => {
 
     const ch = await call<{ message: string }>("POST", "/api/auth/link/challenge", { kind: "solana", address: sol.address }, session);
     const imposter = solana();
-    const forged = await call("POST", "/api/auth/link/verify", { kind: "solana", address: sol.address, message: ch.body.message, signature: imposter.sign(ch.body.message) }, session);
+    const forged = await call(
+      "POST",
+      "/api/auth/link/verify",
+      { kind: "solana", address: sol.address, message: ch.body.message, signature: imposter.sign(ch.body.message) },
+      session,
+    );
     expect(forged.status).toBe(400);
 
     // The challenge is single use, even after a failed attempt.
-    const replay = await call("POST", "/api/auth/link/verify", { kind: "solana", address: sol.address, message: ch.body.message, signature: sol.sign(ch.body.message) }, session);
+    const replay = await call(
+      "POST",
+      "/api/auth/link/verify",
+      { kind: "solana", address: sol.address, message: ch.body.message, signature: sol.sign(ch.body.message) },
+      session,
+    );
     expect(replay.status).toBe(400);
 
     // A sign-in challenge can't be used to link.
     const signin = await call<{ message: string }>("POST", "/api/auth/challenge", { kind: "solana", address: sol.address });
-    const wrongKind = await call("POST", "/api/auth/link/verify", { kind: "solana", address: sol.address, message: signin.body.message, signature: sol.sign(signin.body.message) }, session);
+    const wrongKind = await call(
+      "POST",
+      "/api/auth/link/verify",
+      { kind: "solana", address: sol.address, message: signin.body.message, signature: sol.sign(signin.body.message) },
+      session,
+    );
     expect(wrongKind.status).toBe(400);
     expect(storedAdmins()).toHaveLength(1);
 
@@ -173,7 +204,11 @@ describe("linking sign-in wallets", () => {
     const session = await ownerSession(evm());
     const sol = solana();
     const ch = await call<{ message: string }>("POST", "/api/auth/link/challenge", { kind: "solana", address: sol.address }, session);
-    const res = await server.inject({ method: "POST", url: "/api/auth/verify", payload: { kind: "solana", address: sol.address, message: ch.body.message, signature: sol.sign(ch.body.message) } });
+    const res = await server.inject({
+      method: "POST",
+      url: "/api/auth/verify",
+      payload: { kind: "solana", address: sol.address, message: ch.body.message, signature: sol.sign(ch.body.message) },
+    });
     expect(res.statusCode).toBe(401);
   });
 
@@ -251,7 +286,10 @@ describe("unlinking sign-in wallets", () => {
     expect(signin.statusCode).toBe(200);
     const session = { cookie: `diversify_session=${signin.cookies.find((c) => c.name === "diversify_session")!.value}` };
     const linked = await link(session, "solana", sol);
-    expect(linked.body.map((a) => [a.address, a.configured])).toEqual([[configured.address.toLowerCase(), true], [sol.address, false]]);
+    expect(linked.body.map((a) => [a.address, a.configured])).toEqual([
+      [configured.address.toLowerCase(), true],
+      [sol.address, false],
+    ]);
 
     const solSession = { cookie: `diversify_session=${(await signInAs("solana", sol)).cookies.find((c) => c.name === "diversify_session")!.value}` };
     const res = await call<{ error: string }>("DELETE", `/api/auth/admins/evm/${configured.address}`, undefined, solSession);

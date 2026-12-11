@@ -11,7 +11,12 @@ import { Store } from "../src/db/store.ts";
 
 const SERVER = fileURLToPath(new URL("..", import.meta.url));
 const WALLET = {
-  id: "w1", chain: "mock" as const, address: "0x00000000000000000000000000000000000000aa", label: "Kept", role: "deposit" as const, secret: null,
+  id: "w1",
+  chain: "mock" as const,
+  address: "0x00000000000000000000000000000000000000aa",
+  label: "Kept",
+  role: "deposit" as const,
+  secret: null,
 };
 
 let dir: string;
@@ -54,7 +59,14 @@ function startEngine(dataDir: string): Promise<{ stdout: string; stderr: string 
   return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, ["src/main.ts"], {
       cwd: SERVER,
-      env: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, DIVERSIFY_DATA_DIR: dataDir, DIVERSIFY_PORT: "0", DIVERSIFY_CHAINS: "mock", DIVERSIFY_AUTH: "wallet" },
+      env: {
+        PATH: process.env.PATH,
+        SystemRoot: process.env.SystemRoot,
+        DIVERSIFY_DATA_DIR: dataDir,
+        DIVERSIFY_PORT: "0",
+        DIVERSIFY_CHAINS: "mock",
+        DIVERSIFY_AUTH: "wallet",
+      },
     });
     let stdout = "";
     let stderr = "";

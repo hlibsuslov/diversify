@@ -1,14 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {
-  candidatePaths,
-  encodeV3Path,
-  feeCombinations,
-  feeLabel,
-  minOutFor,
-  priceImpactBps,
-  referenceAmount,
-  toAddress,
-} from "../../src/chains/evm/math.ts";
+import { candidatePaths, encodeV3Path, feeCombinations, feeLabel, minOutFor, priceImpactBps, referenceAmount, toAddress } from "../../src/chains/evm/math.ts";
 
 const WETH = "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2";
 const USDC = "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48";
@@ -20,15 +11,11 @@ describe("encodeV3Path", () => {
   });
 
   it("packs a two-hop path with different fees", () => {
-    expect(encodeV3Path([USDC, WETH, DAI], [500, 10000])).toBe(
-      `0x${USDC.slice(2)}0001f4${WETH.slice(2)}002710${DAI.slice(2)}`,
-    );
+    expect(encodeV3Path([USDC, WETH, DAI], [500, 10000])).toBe(`0x${USDC.slice(2)}0001f4${WETH.slice(2)}002710${DAI.slice(2)}`);
   });
 
   it("accepts checksummed input and lowercases it", () => {
-    expect(encodeV3Path(["0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2", USDC], [100])).toBe(
-      `0x${WETH.slice(2)}000064${USDC.slice(2)}`,
-    );
+    expect(encodeV3Path(["0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2", USDC], [100])).toBe(`0x${WETH.slice(2)}000064${USDC.slice(2)}`);
   });
 
   it("rejects a fee count that does not match the hops", () => {
@@ -106,8 +93,14 @@ describe("route helpers", () => {
   });
 
   it("feeCombinations is the cartesian product of per-hop fees", () => {
-    expect(feeCombinations([[500, 3000], [100]])).toEqual([[500, 100], [3000, 100]]);
-    expect(feeCombinations([[500], [100, 2500]])).toEqual([[500, 100], [500, 2500]]);
+    expect(feeCombinations([[500, 3000], [100]])).toEqual([
+      [500, 100],
+      [3000, 100],
+    ]);
+    expect(feeCombinations([[500], [100, 2500]])).toEqual([
+      [500, 100],
+      [500, 2500],
+    ]);
     expect(feeCombinations([[500]])).toEqual([[500]]);
   });
 

@@ -39,10 +39,20 @@ async function setupWallet(label = "Deposits"): Promise<Wallet> {
 
 async function strategy(walletId: string, patch: Record<string, unknown> = {}): Promise<Strategy> {
   const { targetToken, items, ...rest } = patch as { targetToken?: string; items?: { token: string; weightBps: number }[] };
-  const basket = await call<{ id: string }>("POST", "/api/baskets", { name: "Test basket", chain: "mock", items: items ?? [{ token: targetToken ?? mBTC, weightBps: 10_000 }] });
+  const basket = await call<{ id: string }>("POST", "/api/baskets", {
+    name: "Test basket",
+    chain: "mock",
+    items: items ?? [{ token: targetToken ?? mBTC, weightBps: 10_000 }],
+  });
   expect(basket.status, JSON.stringify(basket.body)).toBe(200);
   const res = await call<Strategy>("POST", "/api/strategies", {
-    name: "BTC stack", enabled: true, walletId, percentBps: 5000, triggerAssets: ["*", NATIVE], allocation: { mode: "basket", basketId: basket.body.id }, ...rest,
+    name: "BTC stack",
+    enabled: true,
+    walletId,
+    percentBps: 5000,
+    triggerAssets: ["*", NATIVE],
+    allocation: { mode: "basket", basketId: basket.body.id },
+    ...rest,
   });
   expect(res.status, JSON.stringify(res.body)).toBe(200);
   return res.body;
@@ -54,7 +64,10 @@ async function deposit(walletId: string, asset: string, amount: bigint): Promise
   const res = await call("POST", "/api/deposits/simulate", { walletId, asset, amount: amount.toString() });
   expect(res.status, JSON.stringify(res.body)).toBe(200);
   await app.scheduler.tick();
-  return app.store.listExecutions({ limit: 500, offset: 0 }).items.filter((e) => !before.has(e.id)).reverse();
+  return app.store
+    .listExecutions({ limit: 500, offset: 0 })
+    .items.filter((e) => !before.has(e.id))
+    .reverse();
 }
 
 beforeEach(async () => {
@@ -133,7 +146,10 @@ describe("a transaction that looks expired (EVM false-expiry double buy)", () =>
 
   it("starts the count again when a node answers anything but expired", async () => {
     const { id } = await submitted();
-    vi.spyOn(app.chains.mock, "getTxStatus").mockResolvedValueOnce({ state: "expired" }).mockResolvedValueOnce({ state: "pending" }).mockResolvedValueOnce({ state: "expired" });
+    vi.spyOn(app.chains.mock, "getTxStatus")
+      .mockResolvedValueOnce({ state: "expired" })
+      .mockResolvedValueOnce({ state: "pending" })
+      .mockResolvedValueOnce({ state: "expired" });
     await app.executor.drive(id, 1);
     later(id);
     await app.executor.drive(id, 1);
@@ -152,7 +168,15 @@ describe("a transaction that looks expired (EVM false-expiry double buy)", () =>
     expect(app.store.getExecution(id)!.txs[0]!.expiredChecks).toBe(2);
 
     // A fresh process over the same database: the two sightings are in the stored tx, the third one finishes the count.
-    const restarted = new Executor({ store: app.store, chains: app.chains, vault: app.vault, bus: app.bus, prices: app.prices, catalog: app.catalog, config: app.config });
+    const restarted = new Executor({
+      store: app.store,
+      chains: app.chains,
+      vault: app.vault,
+      bus: app.bus,
+      prices: app.prices,
+      catalog: app.catalog,
+      config: app.config,
+    });
     restarted.recover();
     later(id);
     await restarted.drive(id, 1);
@@ -316,8 +340,18 @@ describe("cancelling while the engine waits on the network", () => {
   it("moves an execution only from the state it was read in", async () => {
     const w = await setupWallet();
     const row = app.store.insertExecution({
-      kind: "withdraw", mode: "paper", status: "pending", chain: "mock", walletId: w.id, depositId: null, strategyId: null, parentId: null,
-      assetIn: NATIVE, assetOut: null, amountIn: "1", toAddress: null,
+      kind: "withdraw",
+      mode: "paper",
+      status: "pending",
+      chain: "mock",
+      walletId: w.id,
+      depositId: null,
+      strategyId: null,
+      parentId: null,
+      assetIn: NATIVE,
+      assetOut: null,
+      amountIn: "1",
+      toAddress: null,
     })!;
     expect(app.store.transitionExecution(row.id, ["quoted", "simulated"], { status: "confirmed" })).toBeNull();
     expect(app.store.getExecution(row.id)!.status).toBe("pending");
@@ -400,7 +434,10 @@ describe("/fund with two requests at once", () => {
     });
 
     const body = { asset: mUSD, amount: "max", runNow: false };
-    const [x, y] = await Promise.all([call<StrategyFundResult>("POST", `/api/strategies/${s.id}/fund`, body), call<StrategyFundResult>("POST", `/api/strategies/${s.id}/fund`, body)]);
+    const [x, y] = await Promise.all([
+      call<StrategyFundResult>("POST", `/api/strategies/${s.id}/fund`, body),
+      call<StrategyFundResult>("POST", `/api/strategies/${s.id}/fund`, body),
+    ]);
     expect([x.status, y.status].sort()).toEqual([200, 400]);
     const credits = app.store.db.prepare("SELECT amount FROM credits WHERE strategy_id = ?").all(s.id) as { amount: string }[];
     expect(credits.map((c) => c.amount)).toEqual([usd(100).toString()]);
@@ -413,8 +450,13 @@ describe("a stablecoin share next to a basket leg for the same stablecoin", () =
   it("is merged into one trade instead of being dropped with its credits consumed", async () => {
     const w = await setupWallet();
     await strategy(w.id, {
-      percentBps: 10_000, maxAssetsPerBuy: 5,
-      items: [{ token: mBTC, weightBps: 4000 }, { token: mUSD, weightBps: 3000 }, { token: CASH, weightBps: 3000 }],
+      percentBps: 10_000,
+      maxAssetsPerBuy: 5,
+      items: [
+        { token: mBTC, weightBps: 4000 },
+        { token: mUSD, weightBps: 3000 },
+        { token: CASH, weightBps: 3000 },
+      ],
     });
     const created = await deposit(w.id, NATIVE, 2n * E18);
     const buys = created.filter((x) => x.kind === "auto_buy");
@@ -445,8 +487,19 @@ describe("forwarding the native coin that was bought", () => {
   it("never forwards more than was measured: an unmeasurable output counts at its guaranteed floor", async () => {
     const { w, s } = await withForwardingStrategy();
     const buy = app.store.insertExecution({
-      kind: "auto_buy", mode: "paper", status: "pending", chain: "mock", walletId: w.id, depositId: null, strategyId: s.id, parentId: null,
-      assetIn: mUSD, assetOut: NATIVE, amountIn: usd(100).toString(), toAddress: dest, params: {},
+      kind: "auto_buy",
+      mode: "paper",
+      status: "pending",
+      chain: "mock",
+      walletId: w.id,
+      depositId: null,
+      strategyId: s.id,
+      parentId: null,
+      assetIn: mUSD,
+      assetOut: NATIVE,
+      amountIn: usd(100).toString(),
+      toAddress: dest,
+      params: {},
     })!;
     const mock = app.chains.mock;
     const real = mock.getTxStatus.bind(mock);
@@ -471,8 +524,18 @@ describe("forwarding the native coin that was bought", () => {
     const { w, s } = await withForwardingStrategy();
     const forward = (amount: bigint) =>
       app.store.insertExecution({
-        kind: "forward", mode: "paper", status: "pending", chain: "mock", walletId: w.id, depositId: null, strategyId: s.id, parentId: null,
-        assetIn: NATIVE, assetOut: null, amountIn: amount.toString(), toAddress: dest,
+        kind: "forward",
+        mode: "paper",
+        status: "pending",
+        chain: "mock",
+        walletId: w.id,
+        depositId: null,
+        strategyId: s.id,
+        parentId: null,
+        assetIn: NATIVE,
+        assetOut: null,
+        amountIn: amount.toString(),
+        toAddress: dest,
       })!;
     const reserve = (n: bigint) => app.store.updateSettings({ gasReserve: { ...app.store.getSettings().gasReserve, mock: n.toString() } });
 
@@ -483,7 +546,7 @@ describe("forwarding the native coin that was bought", () => {
     expect(await app.chains.mock.getBalance(dest, NATIVE)).toBe((6n * E18) / 10n);
 
     reserve(5n * E18); // nothing is free at all
-    const stuck = await app.executor.drive(forward(1n * E18 / 10n).id);
+    const stuck = await app.executor.drive(forward((1n * E18) / 10n).id);
     expect(stuck.status).toBe("skipped");
     expect(stuck.error).toMatch(/gas reserve/);
   });

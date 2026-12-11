@@ -62,9 +62,7 @@ async function discoverV3Routes(client: EvmClient, dex: V3Dex, paths: readonly A
     const hopFees = tokens.slice(0, -1).map((token, i) => feesByPair.get(pairKey(token, tokens[i + 1] as Address)) ?? []);
     if (hopFees.some((fees) => fees.length === 0)) continue;
     for (const fees of feeCombinations(hopFees)) {
-      const hopPools = fees.map(
-        (fee, i) => poolByPairFee.get(`${pairKey(tokens[i] as Address, tokens[i + 1] as Address)}@${fee}`) as Address,
-      );
+      const hopPools = fees.map((fee, i) => poolByPairFee.get(`${pairKey(tokens[i] as Address, tokens[i + 1] as Address)}@${fee}`) as Address);
       routes.push({ dex, tokens, fees, pools: hopPools });
     }
   }
@@ -120,9 +118,7 @@ export async function bestRoute(
   }
   if (routeFilter) routes = await routeFilter(routes);
 
-  const quoted = await Promise.allSettled(
-    routes.map(async (route): Promise<RouteQuote> => ({ route, out: await quoteRoute(client, route, amountIn) })),
-  );
+  const quoted = await Promise.allSettled(routes.map(async (route): Promise<RouteQuote> => ({ route, out: await quoteRoute(client, route, amountIn) })));
   let best: RouteQuote | null = null;
   for (const result of quoted) {
     if (result.status === "rejected") failures.push(result.reason);

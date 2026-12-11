@@ -10,7 +10,21 @@ const NOW = new Date("2026-12-09T09:00:00Z");
 describe("formatting", () => {
   it("escapes every interpolated value for HTML parse mode", () => {
     expect(esc(`<b>"Tom & Jerry"</b>`)).toBe("&lt;b&gt;&quot;Tom &amp; Jerry&quot;&lt;/b&gt;");
-    const m = depositMessage([{ amount: "1.5", symbol: "<X>", usdValue: 3000, walletLabel: "Main & <i>hot</i>", chainName: "Ethereum", txUrl: "https://etherscan.io/tx/0x1?a=1&b=<2>", pending: false, simulated: false }], NOW);
+    const m = depositMessage(
+      [
+        {
+          amount: "1.5",
+          symbol: "<X>",
+          usdValue: 3000,
+          walletLabel: "Main & <i>hot</i>",
+          chainName: "Ethereum",
+          txUrl: "https://etherscan.io/tx/0x1?a=1&b=<2>",
+          pending: false,
+          simulated: false,
+        },
+      ],
+      NOW,
+    );
     expect(m.text).toContain("Main &amp; &lt;i&gt;hot&lt;/i&gt;");
     expect(m.text).toContain("&lt;X&gt;");
     expect(m.text).toContain(`<a href="https://etherscan.io/tx/0x1?a=1&amp;b=&lt;2&gt;">`);
@@ -44,7 +58,12 @@ describe("formatting", () => {
   });
 
   it("failures ping, skips stay silent; reasons are escaped", () => {
-    const f = failuresMessage("S", "BSC", [{ what: "auto buy BNB → CAKE", reason: "price impact <3%> too high", skipped: false, paper: false, txUrl: null }], NOW);
+    const f = failuresMessage(
+      "S",
+      "BSC",
+      [{ what: "auto buy BNB → CAKE", reason: "price impact <3%> too high", skipped: false, paper: false, txUrl: null }],
+      NOW,
+    );
     expect(f.silent).toBe(false);
     expect(f.text).toContain("price impact &lt;3%&gt; too high");
     expect(failuresMessage("S", "BSC", [{ what: "x", reason: "y", skipped: true, paper: true, txUrl: null }], NOW).silent).toBe(true);
@@ -73,9 +92,24 @@ describe("notifications from engine events", () => {
 
   async function strategy(walletId: string): Promise<Strategy> {
     const [, mBTC, mETH] = MOCK_TOKENS.map((t) => t.address);
-    const basket = await h.call<{ id: string }>("POST", "/api/baskets", { name: "Majors", chain: "mock", items: [{ token: mBTC, weightBps: 6000 }, { token: mETH, weightBps: 4000 }] });
+    const basket = await h.call<{ id: string }>("POST", "/api/baskets", {
+      name: "Majors",
+      chain: "mock",
+      items: [
+        { token: mBTC, weightBps: 6000 },
+        { token: mETH, weightBps: 4000 },
+      ],
+    });
     expect(basket.status, basket.raw).toBe(200);
-    const res = await h.call<Strategy>("POST", "/api/strategies", { name: "Stack & hold", enabled: true, walletId, percentBps: 5000, triggerAssets: ["*", NATIVE], allocation: { mode: "basket", basketId: basket.body.id }, maxAssetsPerBuy: 2 });
+    const res = await h.call<Strategy>("POST", "/api/strategies", {
+      name: "Stack & hold",
+      enabled: true,
+      walletId,
+      percentBps: 5000,
+      triggerAssets: ["*", NATIVE],
+      allocation: { mode: "basket", basketId: basket.body.id },
+      maxAssetsPerBuy: 2,
+    });
     expect(res.status, res.raw).toBe(200);
     return res.body;
   }
@@ -121,7 +155,12 @@ describe("notifications from engine events", () => {
     await h.call("POST", "/api/deposits/simulate", { walletId: w.id, asset: NATIVE, amount: E18.toString() });
     await new Promise((r) => setTimeout(r, 50));
     await h.bot.flushBursts();
-    expect(h.tg.sent().slice(count).some((s) => s.text.includes("Deposit received"))).toBe(false);
+    expect(
+      h.tg
+        .sent()
+        .slice(count)
+        .some((s) => s.text.includes("Deposit received")),
+    ).toBe(false);
   });
 
   it("reports an emergency stop from the admin panel, but not its own", async () => {
@@ -141,7 +180,12 @@ describe("notifications from engine events", () => {
   });
 
   it("forwards an unexplained coin arrival to the owner, escaped and silent", async () => {
-    h.app.bus.log("warn", "monitor.unexplained", "1.5 ETH arrived on <Main> without a visible transfer (likely an internal transfer).", { walletId: "w", chain: "ethereum", amount: "1", height: "9" });
+    h.app.bus.log("warn", "monitor.unexplained", "1.5 ETH arrived on <Main> without a visible transfer (likely an internal transfer).", {
+      walletId: "w",
+      chain: "ethereum",
+      amount: "1",
+      height: "9",
+    });
     await vi.waitFor(() => expect(h.tg.sent().some((s) => s.text.includes("Unexplained arrival"))).toBe(true));
     const sent = h.tg.sent().find((s) => s.text.includes("Unexplained arrival"))!;
     expect(sent.text).toContain("1.5 ETH arrived on &lt;Main&gt; without a visible transfer");

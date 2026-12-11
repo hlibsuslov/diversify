@@ -28,7 +28,15 @@ export function StrategyPerformance({ strategy }: { strategy: Strategy }) {
 
   return (
     <div className="flex flex-col gap-5">
-      <ToggleGroup type="single" variant="outline" size="sm" value={range} onValueChange={(v) => v && setRange(v as AnalyticsRange)} aria-label={t("strategies.performance.rangeLabel")} className="self-start">
+      <ToggleGroup
+        type="single"
+        variant="outline"
+        size="sm"
+        value={range}
+        onValueChange={(v) => v && setRange(v as AnalyticsRange)}
+        aria-label={t("strategies.performance.rangeLabel")}
+        className="self-start"
+      >
         {RANGES.map((r) => (
           <SegmentItem key={r.value} value={r.value} className="px-3">
             {t(r.label)}

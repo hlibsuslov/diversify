@@ -26,7 +26,9 @@ interface Props {
 export function AddDestinationDialog({ open, onOpenChange, chain: fixedChain, onAdded }: Props) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-md">{open && <Form fixedChain={fixedChain} onClose={() => onOpenChange(false)} onAdded={onAdded} />}</DialogContent>
+      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-md">
+        {open && <Form fixedChain={fixedChain} onClose={() => onOpenChange(false)} onAdded={onAdded} />}
+      </DialogContent>
     </Dialog>
   );
 }
@@ -77,7 +79,14 @@ function Form({ fixedChain, onClose, onAdded }: { fixedChain: ChainKey | undefin
           <div className="grid gap-4 sm:grid-cols-2">
             <Field>
               <FieldLabel htmlFor="dest-chain">{t("wallets.addDest.chain")}</FieldLabel>
-              <Select value={chain} onValueChange={(v) => { setChain(v as ChainKey); setConfirm(""); }} disabled={Boolean(fixedChain)}>
+              <Select
+                value={chain}
+                onValueChange={(v) => {
+                  setChain(v as ChainKey);
+                  setConfirm("");
+                }}
+                disabled={Boolean(fixedChain)}
+              >
                 <SelectTrigger id="dest-chain" className="w-full">
                   <SelectValue />
                 </SelectTrigger>
@@ -94,7 +103,14 @@ function Form({ fixedChain, onClose, onAdded }: { fixedChain: ChainKey | undefin
             </Field>
             <Field>
               <FieldLabel htmlFor="dest-label">{t("wallets.addDest.name")}</FieldLabel>
-              <Input id="dest-label" value={label} maxLength={64} onChange={(e) => setLabel(e.target.value)} placeholder={t("wallets.addDest.namePlaceholder")} autoComplete="off" />
+              <Input
+                id="dest-label"
+                value={label}
+                maxLength={64}
+                onChange={(e) => setLabel(e.target.value)}
+                placeholder={t("wallets.addDest.namePlaceholder")}
+                autoComplete="off"
+              />
             </Field>
           </div>
           <Field data-invalid={check?.level === "error" || undefined}>
@@ -102,7 +118,10 @@ function Form({ fixedChain, onClose, onAdded }: { fixedChain: ChainKey | undefin
             <Input
               id="dest-address"
               value={address}
-              onChange={(e) => { setAddress(e.target.value); setConfirm(""); }}
+              onChange={(e) => {
+                setAddress(e.target.value);
+                setConfirm("");
+              }}
               className="font-mono"
               spellCheck={false}
               autoComplete="off"
@@ -112,7 +131,13 @@ function Form({ fixedChain, onClose, onAdded }: { fixedChain: ChainKey | undefin
             <p id="dest-check" className={cn("flex items-start gap-1.5 text-xs", check ? TONE[check.level] : "text-muted-foreground")} aria-live="polite">
               {check ? (
                 <>
-                  {check.level === "ok" ? <CheckCircle2Icon className="mt-0.5 size-3.5 shrink-0" /> : check.level === "warn" ? <TriangleAlertIcon className="mt-0.5 size-3.5 shrink-0" /> : <CircleAlertIcon className="mt-0.5 size-3.5 shrink-0" />}
+                  {check.level === "ok" ? (
+                    <CheckCircle2Icon className="mt-0.5 size-3.5 shrink-0" />
+                  ) : check.level === "warn" ? (
+                    <TriangleAlertIcon className="mt-0.5 size-3.5 shrink-0" />
+                  ) : (
+                    <CircleAlertIcon className="mt-0.5 size-3.5 shrink-0" />
+                  )}
                   {check.message}
                 </>
               ) : (
@@ -127,7 +152,16 @@ function Form({ fixedChain, onClose, onAdded }: { fixedChain: ChainKey | undefin
                 {value.slice(0, -4)}
                 <strong className="text-foreground">{last4}</strong>
               </p>
-              <Input id="dest-confirm" value={confirm} onChange={(e) => setConfirm(e.target.value)} maxLength={4} className="w-28 font-mono" autoComplete="off" spellCheck={false} placeholder="····" />
+              <Input
+                id="dest-confirm"
+                value={confirm}
+                onChange={(e) => setConfirm(e.target.value)}
+                maxLength={4}
+                className="w-28 font-mono"
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="····"
+              />
               <FieldDescription>{t("wallets.addDest.tip")}</FieldDescription>
             </Field>
           )}

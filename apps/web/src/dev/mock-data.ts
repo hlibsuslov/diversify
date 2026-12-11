@@ -1,5 +1,26 @@
 /** Seed data for the dev-only mock API. Never imported by production code. */
-import { CHAINS, defaultSources, defaultTriggerAssets, NATIVE, type AddressBookEntry, type Analytics, type Basket, type BasketChange, type ChainKey, type ChainStatus, type Deposit, type EventEntry, type Execution, type GasStatus, type Settings, type Strategy, type StrategyState, type TelegramStatus, type Token, type Wallet } from "@diversify/shared";
+import {
+  CHAINS,
+  defaultSources,
+  defaultTriggerAssets,
+  NATIVE,
+  type AddressBookEntry,
+  type Analytics,
+  type Basket,
+  type BasketChange,
+  type ChainKey,
+  type ChainStatus,
+  type Deposit,
+  type EventEntry,
+  type Execution,
+  type GasStatus,
+  type Settings,
+  type Strategy,
+  type StrategyState,
+  type TelegramStatus,
+  type Token,
+  type Wallet,
+} from "@diversify/shared";
 import type { ApiKey } from "@/lib/types";
 
 export const NOW = Date.now();
@@ -24,7 +45,15 @@ const B58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
 const b58 = (n: number) => Array.from({ length: n }, () => B58[Math.floor(rand() * B58.length)]).join("");
 export const newId = (prefix: string) => `${prefix}_${hex(8)}`;
 
-export const NATIVE_PRICE: Partial<Record<ChainKey, number>> = { ethereum: 3412.5, sepolia: 3412.5, bsc: 618.2, "bsc-testnet": 618.2, solana: 187.4, "solana-devnet": 187.4, mock: 1 };
+export const NATIVE_PRICE: Partial<Record<ChainKey, number>> = {
+  ethereum: 3412.5,
+  sepolia: 3412.5,
+  bsc: 618.2,
+  "bsc-testnet": 618.2,
+  solana: 187.4,
+  "solana-devnet": 187.4,
+  mock: 1,
+};
 
 // ---------- Tokens ----------
 
@@ -53,34 +82,502 @@ interface Seed {
 }
 
 const CURATED: Seed[] = [
-  { chain: "ethereum", symbol: "WETH", name: "Wrapped Ether", address: "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2", decimals: 18, rank: 30, price: 3412.5, change: 1.8, liq: 412_000_000, vol: 890_000_000, mcap: null, fdv: null, ageDays: 2400, level: "low", verified: true, tags: ["blue-chip", "wrapped"], favorite: true },
-  { chain: "ethereum", symbol: "USDC", name: "USD Coin", address: "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48", decimals: 6, rank: 4, price: 1.0, change: 0.01, liq: 520_000_000, vol: 1_200_000_000, mcap: 41_000_000_000, fdv: 41_000_000_000, ageDays: 2500, level: "low", verified: true, tags: ["stablecoin"] },
-  { chain: "ethereum", symbol: "USDT", name: "Tether USD", address: "0xdac17f958d2ee523a2206206994597c13d831ec7", decimals: 6, rank: 3, price: 1.0, change: -0.02, liq: 380_000_000, vol: 2_100_000_000, mcap: 98_000_000_000, fdv: 98_000_000_000, ageDays: 2800, level: "low", verified: true, tags: ["stablecoin"] },
-  { chain: "ethereum", symbol: "LINK", name: "Chainlink", address: "0x514910771af9ca656af840dff83e8264ecf986ca", decimals: 18, rank: 15, price: 18.74, change: 3.42, liq: 62_000_000, vol: 148_000_000, mcap: 11_700_000_000, fdv: 18_700_000_000, ageDays: 2300, level: "low", verified: true, tags: ["oracle", "blue-chip"], favorite: true },
-  { chain: "ethereum", symbol: "UNI", name: "Uniswap", address: "0x1f9840a85d5af5bf1d1762f925bdaddc4201f984", decimals: 18, rank: 38, price: 9.12, change: -2.15, liq: 38_000_000, vol: 71_000_000, mcap: 5_500_000_000, fdv: 9_100_000_000, ageDays: 2200, level: "low", verified: true, tags: ["dex", "governance"] },
-  { chain: "ethereum", symbol: "AAVE", name: "Aave", address: "0x7fc66500c84a76ad7e9c93437bfc5ac33e2ddae9", decimals: 18, rank: 47, price: 286.4, change: 0.9, liq: 24_000_000, vol: 52_000_000, mcap: 4_300_000_000, fdv: 4_580_000_000, ageDays: 2100, level: "low", verified: true, tags: ["lending", "governance"] },
-  { chain: "ethereum", symbol: "PEPE", name: "Pepe", address: "0x6982508145454ce325ddbe47a25d4ec3d2311933", decimals: 18, rank: 40, price: 0.00001184, change: 11.6, liq: 21_500_000, vol: 410_000_000, mcap: 4_980_000_000, fdv: 4_980_000_000, ageDays: 1330, level: "medium", verified: true, tags: ["meme"], flags: [["owner_renounced", "info", "Contract ownership is renounced."], ["holder_concentration", "warn", "Top 10 holders own 31% of the supply."]] },
-  { chain: "ethereum", symbol: "SHIB", name: "Shiba Inu", address: "0x95ad61b0a150d79219dcf64e1e6cc01f0b64c4ce", decimals: 18, rank: 20, price: 0.00002631, change: -4.4, liq: 18_300_000, vol: 205_000_000, mcap: 15_500_000_000, fdv: 15_500_000_000, ageDays: 1900, level: "low", verified: true, tags: ["meme"] },
-  { chain: "ethereum", symbol: "ZKAI", name: "ZeroKnowledge AI", address: "0x3b7e1d5a9c2f4086be71d0a6f95c2e48a1d7b3c9", decimals: 18, price: 0.0482, change: 62.4, liq: 148_000, vol: 912_000, mcap: 1_900_000, fdv: 48_200_000, ageDays: 3, level: "high", verified: false, tags: ["ai", "new"], flags: [["new_pair", "warn", "Trading pair was created 3 days ago."], ["owner_can_mint", "danger", "The owner can mint new tokens without limit."], ["liquidity_unlocked", "danger", "92% of pool liquidity is not locked."], ["sell_tax", "warn", "Sell tax of 6% detected in simulation."]] },
-  { chain: "bsc", symbol: "WBNB", name: "Wrapped BNB", address: "0xbb4cdb9cbd36b01bd1cbaebf2de08d9173bc095c", decimals: 18, rank: 25, price: 618.2, change: 0.7, liq: 240_000_000, vol: 410_000_000, mcap: null, fdv: null, ageDays: 1900, level: "low", verified: true, tags: ["blue-chip", "wrapped"] },
-  { chain: "bsc", symbol: "USDT", name: "Tether USD (BSC)", address: "0x55d398326f99059ff775485246999027b3197955", decimals: 18, rank: 3, price: 1.0, change: 0.0, liq: 190_000_000, vol: 640_000_000, mcap: null, fdv: null, ageDays: 1800, level: "low", verified: true, tags: ["stablecoin"] },
-  { chain: "bsc", symbol: "CAKE", name: "PancakeSwap Token", address: "0x0e09fabb73bd3ade0a17ecc321fd13a19e81ce82", decimals: 18, rank: 120, price: 2.64, change: -1.2, liq: 31_000_000, vol: 44_000_000, mcap: 760_000_000, fdv: 1_050_000_000, ageDays: 1900, level: "low", verified: true, tags: ["dex"], favorite: true },
-  { chain: "bsc", symbol: "XVS", name: "Venus", address: "0xcf6bb5389c92bdda8a3747ddb454cb7a64626c63", decimals: 18, rank: 640, price: 8.31, change: 2.2, liq: 4_100_000, vol: 6_300_000, mcap: 140_000_000, fdv: 240_000_000, ageDays: 1800, level: "low", verified: true, tags: ["lending"] },
-  { chain: "bsc", symbol: "MOONPUP", name: "Moon Pup", address: "0x91a4c0d3e7b5f2186a9d4c03e8b7f15a62d90e4b", decimals: 9, price: 0.00000042, change: -38.7, liq: 31_000, vol: 188_000, mcap: 420_000, fdv: 420_000, ageDays: 9, level: "high", verified: false, tags: ["meme", "new"], flags: [["honeypot_suspect", "danger", "Simulated sells reverted. This may be a honeypot."], ["sell_tax", "danger", "Sell tax of 24% detected."], ["low_liquidity", "warn", "Pool liquidity is below $50K."]] },
-  { chain: "solana", symbol: "SOL", name: "Wrapped SOL", address: "So11111111111111111111111111111111111111112", decimals: 9, rank: 7, price: 187.4, change: 2.6, liq: 310_000_000, vol: 1_400_000_000, mcap: null, fdv: null, ageDays: 1500, level: "low", verified: true, tags: ["blue-chip", "wrapped"] },
-  { chain: "solana", symbol: "USDC", name: "USD Coin", address: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", decimals: 6, rank: 4, price: 1.0, change: 0.0, liq: 280_000_000, vol: 1_050_000_000, mcap: null, fdv: null, ageDays: 1500, level: "low", verified: true, tags: ["stablecoin"] },
-  { chain: "solana", symbol: "JUP", name: "Jupiter", address: "JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN", decimals: 6, rank: 80, price: 0.84, change: 5.3, liq: 22_000_000, vol: 61_000_000, mcap: 1_130_000_000, fdv: 8_400_000_000, ageDays: 690, level: "low", verified: true, tags: ["dex", "governance"], favorite: true },
-  { chain: "solana", symbol: "BONK", name: "Bonk", address: "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263", decimals: 5, rank: 70, price: 0.00003411, change: 8.9, liq: 14_800_000, vol: 98_000_000, mcap: 2_660_000_000, fdv: 3_100_000_000, ageDays: 1080, level: "low", verified: true, tags: ["meme"] },
-  { chain: "solana", symbol: "WIF", name: "dogwifhat", address: "EKpQGSJtjMFqKZ9KQanSqYXRcF8fBopzLHYxdM65zcjm", decimals: 6, rank: 90, price: 2.18, change: -6.1, liq: 19_400_000, vol: 142_000_000, mcap: 2_180_000_000, fdv: 2_180_000_000, ageDays: 750, level: "medium", verified: true, tags: ["meme"], flags: [["holder_concentration", "warn", "Top 10 holders own 27% of the supply."]] },
-  { chain: "solana", symbol: "RAYD", name: "Raydium Dust", address: "7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU", decimals: 6, price: 0.0061, change: 140.2, liq: 62_000, vol: 1_840_000, mcap: 610_000, fdv: 6_100_000, ageDays: 1, level: "high", verified: false, tags: ["new"], flags: [["new_pair", "warn", "Trading pair was created 1 day ago."], ["mint_authority", "danger", "Mint authority is not renounced."], ["freeze_authority", "danger", "A freeze authority can lock holders' tokens."]] },
-  { chain: "ethereum", symbol: "TSLAx", name: "Tesla xStock", address: "0x8ad3c73f833d3f9a523ab01476625f269aeb7cf0", decimals: 18, price: 342.8, change: 1.2, liq: 3_200_000, vol: 1_100_000, mcap: null, fdv: null, ageDays: 330, level: "low", verified: true, tags: ["stock", "xstocks"], stock: { provider: "xstocks", ticker: "TSLA", isin: "US88160R1014", halted: false, referencePriceUsd: 341.2 } },
-  { chain: "ethereum", symbol: "AAPLon", name: "Apple (Ondo Global Markets)", address: "0x14c3abf95cb9c93a8b82c1cdcb76d72cb87b2d4c", decimals: 18, price: 231.4, change: -0.4, liq: 4_800_000, vol: 1_700_000, mcap: null, fdv: null, ageDays: 280, level: "low", verified: true, tags: ["stock", "ondo"], stock: { provider: "ondo", ticker: "AAPL", isin: "US0378331005", halted: false, referencePriceUsd: 230.0 } },
-  { chain: "ethereum", symbol: "NVDAon", name: "NVIDIA (Ondo Global Markets)", address: "0xa9ee28c80f960b889dfbd1902055218cba016f75", decimals: 18, price: 141.9, change: 3.1, liq: 2_100_000, vol: 2_400_000, mcap: null, fdv: null, ageDays: 280, level: "medium", verified: true, tags: ["stock", "ondo"], stock: { provider: "ondo", ticker: "NVDA", isin: "US67066G1040", halted: true, referencePriceUsd: 138.4 }, flags: [["issuer_halt", "danger", "The issuer has halted minting and redemptions."]] },
-  { chain: "solana", symbol: "TSLAx", name: "Tesla xStock", address: "XsDoVfqeBukxuZHWhdvWHBhgEHjGNst4MLodqsJHzoB", decimals: 8, price: 342.5, change: 1.1, liq: 2_600_000, vol: 900_000, mcap: null, fdv: null, ageDays: 330, level: "low", verified: true, tags: ["stock", "xstocks"], stock: { provider: "xstocks", ticker: "TSLA", isin: "US88160R1014", halted: false, referencePriceUsd: 341.2 } },
-  { chain: "sepolia", symbol: "WETH", name: "Wrapped Ether (Sepolia)", address: "0xfff9976782d46cc05630d1f6ebab18b2324d6b14", decimals: 18, price: 3412.5, change: 0, liq: 900_000, vol: 12_000, mcap: null, fdv: null, ageDays: 400, level: "unknown", verified: true, tags: ["testnet"] },
+  {
+    chain: "ethereum",
+    symbol: "WETH",
+    name: "Wrapped Ether",
+    address: "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2",
+    decimals: 18,
+    rank: 30,
+    price: 3412.5,
+    change: 1.8,
+    liq: 412_000_000,
+    vol: 890_000_000,
+    mcap: null,
+    fdv: null,
+    ageDays: 2400,
+    level: "low",
+    verified: true,
+    tags: ["blue-chip", "wrapped"],
+    favorite: true,
+  },
+  {
+    chain: "ethereum",
+    symbol: "USDC",
+    name: "USD Coin",
+    address: "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48",
+    decimals: 6,
+    rank: 4,
+    price: 1.0,
+    change: 0.01,
+    liq: 520_000_000,
+    vol: 1_200_000_000,
+    mcap: 41_000_000_000,
+    fdv: 41_000_000_000,
+    ageDays: 2500,
+    level: "low",
+    verified: true,
+    tags: ["stablecoin"],
+  },
+  {
+    chain: "ethereum",
+    symbol: "USDT",
+    name: "Tether USD",
+    address: "0xdac17f958d2ee523a2206206994597c13d831ec7",
+    decimals: 6,
+    rank: 3,
+    price: 1.0,
+    change: -0.02,
+    liq: 380_000_000,
+    vol: 2_100_000_000,
+    mcap: 98_000_000_000,
+    fdv: 98_000_000_000,
+    ageDays: 2800,
+    level: "low",
+    verified: true,
+    tags: ["stablecoin"],
+  },
+  {
+    chain: "ethereum",
+    symbol: "LINK",
+    name: "Chainlink",
+    address: "0x514910771af9ca656af840dff83e8264ecf986ca",
+    decimals: 18,
+    rank: 15,
+    price: 18.74,
+    change: 3.42,
+    liq: 62_000_000,
+    vol: 148_000_000,
+    mcap: 11_700_000_000,
+    fdv: 18_700_000_000,
+    ageDays: 2300,
+    level: "low",
+    verified: true,
+    tags: ["oracle", "blue-chip"],
+    favorite: true,
+  },
+  {
+    chain: "ethereum",
+    symbol: "UNI",
+    name: "Uniswap",
+    address: "0x1f9840a85d5af5bf1d1762f925bdaddc4201f984",
+    decimals: 18,
+    rank: 38,
+    price: 9.12,
+    change: -2.15,
+    liq: 38_000_000,
+    vol: 71_000_000,
+    mcap: 5_500_000_000,
+    fdv: 9_100_000_000,
+    ageDays: 2200,
+    level: "low",
+    verified: true,
+    tags: ["dex", "governance"],
+  },
+  {
+    chain: "ethereum",
+    symbol: "AAVE",
+    name: "Aave",
+    address: "0x7fc66500c84a76ad7e9c93437bfc5ac33e2ddae9",
+    decimals: 18,
+    rank: 47,
+    price: 286.4,
+    change: 0.9,
+    liq: 24_000_000,
+    vol: 52_000_000,
+    mcap: 4_300_000_000,
+    fdv: 4_580_000_000,
+    ageDays: 2100,
+    level: "low",
+    verified: true,
+    tags: ["lending", "governance"],
+  },
+  {
+    chain: "ethereum",
+    symbol: "PEPE",
+    name: "Pepe",
+    address: "0x6982508145454ce325ddbe47a25d4ec3d2311933",
+    decimals: 18,
+    rank: 40,
+    price: 0.00001184,
+    change: 11.6,
+    liq: 21_500_000,
+    vol: 410_000_000,
+    mcap: 4_980_000_000,
+    fdv: 4_980_000_000,
+    ageDays: 1330,
+    level: "medium",
+    verified: true,
+    tags: ["meme"],
+    flags: [
+      ["owner_renounced", "info", "Contract ownership is renounced."],
+      ["holder_concentration", "warn", "Top 10 holders own 31% of the supply."],
+    ],
+  },
+  {
+    chain: "ethereum",
+    symbol: "SHIB",
+    name: "Shiba Inu",
+    address: "0x95ad61b0a150d79219dcf64e1e6cc01f0b64c4ce",
+    decimals: 18,
+    rank: 20,
+    price: 0.00002631,
+    change: -4.4,
+    liq: 18_300_000,
+    vol: 205_000_000,
+    mcap: 15_500_000_000,
+    fdv: 15_500_000_000,
+    ageDays: 1900,
+    level: "low",
+    verified: true,
+    tags: ["meme"],
+  },
+  {
+    chain: "ethereum",
+    symbol: "ZKAI",
+    name: "ZeroKnowledge AI",
+    address: "0x3b7e1d5a9c2f4086be71d0a6f95c2e48a1d7b3c9",
+    decimals: 18,
+    price: 0.0482,
+    change: 62.4,
+    liq: 148_000,
+    vol: 912_000,
+    mcap: 1_900_000,
+    fdv: 48_200_000,
+    ageDays: 3,
+    level: "high",
+    verified: false,
+    tags: ["ai", "new"],
+    flags: [
+      ["new_pair", "warn", "Trading pair was created 3 days ago."],
+      ["owner_can_mint", "danger", "The owner can mint new tokens without limit."],
+      ["liquidity_unlocked", "danger", "92% of pool liquidity is not locked."],
+      ["sell_tax", "warn", "Sell tax of 6% detected in simulation."],
+    ],
+  },
+  {
+    chain: "bsc",
+    symbol: "WBNB",
+    name: "Wrapped BNB",
+    address: "0xbb4cdb9cbd36b01bd1cbaebf2de08d9173bc095c",
+    decimals: 18,
+    rank: 25,
+    price: 618.2,
+    change: 0.7,
+    liq: 240_000_000,
+    vol: 410_000_000,
+    mcap: null,
+    fdv: null,
+    ageDays: 1900,
+    level: "low",
+    verified: true,
+    tags: ["blue-chip", "wrapped"],
+  },
+  {
+    chain: "bsc",
+    symbol: "USDT",
+    name: "Tether USD (BSC)",
+    address: "0x55d398326f99059ff775485246999027b3197955",
+    decimals: 18,
+    rank: 3,
+    price: 1.0,
+    change: 0.0,
+    liq: 190_000_000,
+    vol: 640_000_000,
+    mcap: null,
+    fdv: null,
+    ageDays: 1800,
+    level: "low",
+    verified: true,
+    tags: ["stablecoin"],
+  },
+  {
+    chain: "bsc",
+    symbol: "CAKE",
+    name: "PancakeSwap Token",
+    address: "0x0e09fabb73bd3ade0a17ecc321fd13a19e81ce82",
+    decimals: 18,
+    rank: 120,
+    price: 2.64,
+    change: -1.2,
+    liq: 31_000_000,
+    vol: 44_000_000,
+    mcap: 760_000_000,
+    fdv: 1_050_000_000,
+    ageDays: 1900,
+    level: "low",
+    verified: true,
+    tags: ["dex"],
+    favorite: true,
+  },
+  {
+    chain: "bsc",
+    symbol: "XVS",
+    name: "Venus",
+    address: "0xcf6bb5389c92bdda8a3747ddb454cb7a64626c63",
+    decimals: 18,
+    rank: 640,
+    price: 8.31,
+    change: 2.2,
+    liq: 4_100_000,
+    vol: 6_300_000,
+    mcap: 140_000_000,
+    fdv: 240_000_000,
+    ageDays: 1800,
+    level: "low",
+    verified: true,
+    tags: ["lending"],
+  },
+  {
+    chain: "bsc",
+    symbol: "MOONPUP",
+    name: "Moon Pup",
+    address: "0x91a4c0d3e7b5f2186a9d4c03e8b7f15a62d90e4b",
+    decimals: 9,
+    price: 0.00000042,
+    change: -38.7,
+    liq: 31_000,
+    vol: 188_000,
+    mcap: 420_000,
+    fdv: 420_000,
+    ageDays: 9,
+    level: "high",
+    verified: false,
+    tags: ["meme", "new"],
+    flags: [
+      ["honeypot_suspect", "danger", "Simulated sells reverted. This may be a honeypot."],
+      ["sell_tax", "danger", "Sell tax of 24% detected."],
+      ["low_liquidity", "warn", "Pool liquidity is below $50K."],
+    ],
+  },
+  {
+    chain: "solana",
+    symbol: "SOL",
+    name: "Wrapped SOL",
+    address: "So11111111111111111111111111111111111111112",
+    decimals: 9,
+    rank: 7,
+    price: 187.4,
+    change: 2.6,
+    liq: 310_000_000,
+    vol: 1_400_000_000,
+    mcap: null,
+    fdv: null,
+    ageDays: 1500,
+    level: "low",
+    verified: true,
+    tags: ["blue-chip", "wrapped"],
+  },
+  {
+    chain: "solana",
+    symbol: "USDC",
+    name: "USD Coin",
+    address: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+    decimals: 6,
+    rank: 4,
+    price: 1.0,
+    change: 0.0,
+    liq: 280_000_000,
+    vol: 1_050_000_000,
+    mcap: null,
+    fdv: null,
+    ageDays: 1500,
+    level: "low",
+    verified: true,
+    tags: ["stablecoin"],
+  },
+  {
+    chain: "solana",
+    symbol: "JUP",
+    name: "Jupiter",
+    address: "JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN",
+    decimals: 6,
+    rank: 80,
+    price: 0.84,
+    change: 5.3,
+    liq: 22_000_000,
+    vol: 61_000_000,
+    mcap: 1_130_000_000,
+    fdv: 8_400_000_000,
+    ageDays: 690,
+    level: "low",
+    verified: true,
+    tags: ["dex", "governance"],
+    favorite: true,
+  },
+  {
+    chain: "solana",
+    symbol: "BONK",
+    name: "Bonk",
+    address: "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263",
+    decimals: 5,
+    rank: 70,
+    price: 0.00003411,
+    change: 8.9,
+    liq: 14_800_000,
+    vol: 98_000_000,
+    mcap: 2_660_000_000,
+    fdv: 3_100_000_000,
+    ageDays: 1080,
+    level: "low",
+    verified: true,
+    tags: ["meme"],
+  },
+  {
+    chain: "solana",
+    symbol: "WIF",
+    name: "dogwifhat",
+    address: "EKpQGSJtjMFqKZ9KQanSqYXRcF8fBopzLHYxdM65zcjm",
+    decimals: 6,
+    rank: 90,
+    price: 2.18,
+    change: -6.1,
+    liq: 19_400_000,
+    vol: 142_000_000,
+    mcap: 2_180_000_000,
+    fdv: 2_180_000_000,
+    ageDays: 750,
+    level: "medium",
+    verified: true,
+    tags: ["meme"],
+    flags: [["holder_concentration", "warn", "Top 10 holders own 27% of the supply."]],
+  },
+  {
+    chain: "solana",
+    symbol: "RAYD",
+    name: "Raydium Dust",
+    address: "7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU",
+    decimals: 6,
+    price: 0.0061,
+    change: 140.2,
+    liq: 62_000,
+    vol: 1_840_000,
+    mcap: 610_000,
+    fdv: 6_100_000,
+    ageDays: 1,
+    level: "high",
+    verified: false,
+    tags: ["new"],
+    flags: [
+      ["new_pair", "warn", "Trading pair was created 1 day ago."],
+      ["mint_authority", "danger", "Mint authority is not renounced."],
+      ["freeze_authority", "danger", "A freeze authority can lock holders' tokens."],
+    ],
+  },
+  {
+    chain: "ethereum",
+    symbol: "TSLAx",
+    name: "Tesla xStock",
+    address: "0x8ad3c73f833d3f9a523ab01476625f269aeb7cf0",
+    decimals: 18,
+    price: 342.8,
+    change: 1.2,
+    liq: 3_200_000,
+    vol: 1_100_000,
+    mcap: null,
+    fdv: null,
+    ageDays: 330,
+    level: "low",
+    verified: true,
+    tags: ["stock", "xstocks"],
+    stock: { provider: "xstocks", ticker: "TSLA", isin: "US88160R1014", halted: false, referencePriceUsd: 341.2 },
+  },
+  {
+    chain: "ethereum",
+    symbol: "AAPLon",
+    name: "Apple (Ondo Global Markets)",
+    address: "0x14c3abf95cb9c93a8b82c1cdcb76d72cb87b2d4c",
+    decimals: 18,
+    price: 231.4,
+    change: -0.4,
+    liq: 4_800_000,
+    vol: 1_700_000,
+    mcap: null,
+    fdv: null,
+    ageDays: 280,
+    level: "low",
+    verified: true,
+    tags: ["stock", "ondo"],
+    stock: { provider: "ondo", ticker: "AAPL", isin: "US0378331005", halted: false, referencePriceUsd: 230.0 },
+  },
+  {
+    chain: "ethereum",
+    symbol: "NVDAon",
+    name: "NVIDIA (Ondo Global Markets)",
+    address: "0xa9ee28c80f960b889dfbd1902055218cba016f75",
+    decimals: 18,
+    price: 141.9,
+    change: 3.1,
+    liq: 2_100_000,
+    vol: 2_400_000,
+    mcap: null,
+    fdv: null,
+    ageDays: 280,
+    level: "medium",
+    verified: true,
+    tags: ["stock", "ondo"],
+    stock: { provider: "ondo", ticker: "NVDA", isin: "US67066G1040", halted: true, referencePriceUsd: 138.4 },
+    flags: [["issuer_halt", "danger", "The issuer has halted minting and redemptions."]],
+  },
+  {
+    chain: "solana",
+    symbol: "TSLAx",
+    name: "Tesla xStock",
+    address: "XsDoVfqeBukxuZHWhdvWHBhgEHjGNst4MLodqsJHzoB",
+    decimals: 8,
+    price: 342.5,
+    change: 1.1,
+    liq: 2_600_000,
+    vol: 900_000,
+    mcap: null,
+    fdv: null,
+    ageDays: 330,
+    level: "low",
+    verified: true,
+    tags: ["stock", "xstocks"],
+    stock: { provider: "xstocks", ticker: "TSLA", isin: "US88160R1014", halted: false, referencePriceUsd: 341.2 },
+  },
+  {
+    chain: "sepolia",
+    symbol: "WETH",
+    name: "Wrapped Ether (Sepolia)",
+    address: "0xfff9976782d46cc05630d1f6ebab18b2324d6b14",
+    decimals: 18,
+    price: 3412.5,
+    change: 0,
+    liq: 900_000,
+    vol: 12_000,
+    mcap: null,
+    fdv: null,
+    ageDays: 400,
+    level: "unknown",
+    verified: true,
+    tags: ["testnet"],
+  },
 ];
 
-const MEME_WORDS = ["Orbit", "Pixel", "Nova", "Quark", "Drift", "Ember", "Lumen", "Cipher", "Atlas", "Ripple", "Vector", "Helio", "Mosaic", "Tundra", "Zenith", "Saga", "Pulse", "Fable", "Glyph", "Harbor"];
+const MEME_WORDS = [
+  "Orbit",
+  "Pixel",
+  "Nova",
+  "Quark",
+  "Drift",
+  "Ember",
+  "Lumen",
+  "Cipher",
+  "Atlas",
+  "Ripple",
+  "Vector",
+  "Helio",
+  "Mosaic",
+  "Tundra",
+  "Zenith",
+  "Saga",
+  "Pulse",
+  "Fable",
+  "Glyph",
+  "Harbor",
+];
 
 function generated(): Seed[] {
   const out: Seed[] = [];
@@ -106,7 +603,12 @@ function generated(): Seed[] {
       level,
       verified: level === "low" && rand() > 0.35,
       tags: rand() > 0.5 ? [pick(["defi", "gaming", "ai", "meme", "infra"] as const)] : [],
-      flags: level === "high" ? [["low_liquidity", "warn", "Pool liquidity is below $150K."]] : level === "medium" ? [["holder_concentration", "warn", "Top 10 holders own 35% of the supply."]] : [],
+      flags:
+        level === "high"
+          ? [["low_liquidity", "warn", "Pool liquidity is below $150K."]]
+          : level === "medium"
+            ? [["holder_concentration", "warn", "Top 10 holders own 35% of the supply."]]
+            : [],
     });
     // Established generated tokens count as ranked; the rest stand in for look-alikes and fresh launches.
     const added = out[out.length - 1] as Seed;
@@ -140,7 +642,11 @@ export function buildTokens(): Token[] {
       topPairUrl: null,
       updatedAt: iso(Math.round(rand() * 20) * MIN),
     },
-    risk: { level: s.level, flags: (s.flags ?? []).map(([code, severity, message]) => ({ code, severity, message })), checkedAt: iso(Math.round(1 + rand() * 40) * MIN) },
+    risk: {
+      level: s.level,
+      flags: (s.flags ?? []).map(([code, severity, message]) => ({ code, severity, message })),
+      checkedAt: iso(Math.round(1 + rand() * 40) * MIN),
+    },
     rank: s.rank ?? null,
     updatedAt: iso(5 * MIN),
   }));
@@ -154,7 +660,7 @@ export function buildTokens(): Token[] {
  */
 export function buildBulkTokens(count: number): Token[] {
   const next = rng(77);
-  const at = <T,>(arr: readonly T[]): T => arr[Math.floor(next() * arr.length)] as T;
+  const at = <T>(arr: readonly T[]): T => arr[Math.floor(next() * arr.length)] as T;
   const text = (n: number) => Array.from({ length: n }, () => String.fromCharCode(65 + Math.floor(next() * 26))).join("");
   const chains: ChainKey[] = ["ethereum", "bsc", "solana"];
   const out: Token[] = [];
@@ -169,7 +675,9 @@ export function buildBulkTokens(count: number): Token[] {
       chain,
       address: chain === "solana" ? b58(44) : `0x${hex(40)}`,
       symbol: stock ? `${ticker}${provider === "xstocks" ? "x" : "on"}` : `${ticker}${i % 11 === 0 ? "2" : ""}`,
-      name: stock ? `${ticker} ${provider === "xstocks" ? "xStock" : "(Ondo Global Markets)"}` : `${at(MEME_WORDS)} ${at(["Coin", "Protocol", "Finance", "Swap"])}`,
+      name: stock
+        ? `${ticker} ${provider === "xstocks" ? "xStock" : "(Ondo Global Markets)"}`
+        : `${at(MEME_WORDS)} ${at(["Coin", "Protocol", "Finance", "Swap"])}`,
       decimals: chain === "solana" ? 8 : 18,
       logoUrl: null,
       assetClass: stock ? "stock" : "crypto",
@@ -177,11 +685,15 @@ export function buildBulkTokens(count: number): Token[] {
       sources: ["tokenlist"],
       verified: true,
       favorite: false,
-      tags: stock ? ["stock", provider === "xstocks" ? "xstocks" : "ondo"] : rank ? ["top1000"] : [at(["community", "meme", "token-2022", "launchpad"] as const)],
+      tags: stock
+        ? ["stock", provider === "xstocks" ? "xstocks" : "ondo"]
+        : rank
+          ? ["top1000"]
+          : [at(["community", "meme", "token-2022", "launchpad"] as const)],
       market: null,
       risk: null,
       rank,
-      updatedAt: iso(Math.round(next() * 40) * DAY / 4),
+      updatedAt: iso((Math.round(next() * 40) * DAY) / 4),
     });
   }
   return out;
@@ -193,13 +705,85 @@ export const OWNER_ADDRESS = "0x71C7656EC7ab88b098defB751B7401B5f6d8976F";
 
 export function buildWallets(): Wallet[] {
   return [
-    { id: "w_eth1", chain: "ethereum", address: "0x8c3F2a6B9D41e07a5E2cF0b17d9A4E63b5f1A2d7", label: "Main deposits", role: "deposit", hasKey: true, keySource: "seed", derivationPath: "m/44'/60'/0'/0/0", vault: null, enabled: true, createdAt: iso(40 * DAY) },
-    { id: "w_bsc1", chain: "bsc", address: "0x2B9e04C7a1D5F83e6b0A9c47D2e18F5a3C6b7E90", label: "BSC deposits", role: "deposit", hasKey: true, keySource: "standalone", derivationPath: null, vault: null, enabled: true, createdAt: iso(31 * DAY) },
-    { id: "w_sol1", chain: "solana", address: "9wB4kQz7Hn2VfLd8X3sTpYc6RaMeU1gJoNvK5iDhZtEq", label: "Solana deposits", role: "deposit", hasKey: true, keySource: "seed", derivationPath: "m/44'/501'/0'/0'", vault: null, enabled: true, createdAt: iso(22 * DAY) },
-    { id: "w_eth2", chain: "ethereum", address: "0x5aD3b8E1c72F94a06dB3e5C1f8A790d24B6c3E1f", label: "Cold storage (watch)", role: "vault", hasKey: false, keySource: "watch", derivationPath: null, vault: null, enabled: true, createdAt: iso(60 * DAY) },
+    {
+      id: "w_eth1",
+      chain: "ethereum",
+      address: "0x8c3F2a6B9D41e07a5E2cF0b17d9A4E63b5f1A2d7",
+      label: "Main deposits",
+      role: "deposit",
+      hasKey: true,
+      keySource: "seed",
+      derivationPath: "m/44'/60'/0'/0/0",
+      vault: null,
+      enabled: true,
+      createdAt: iso(40 * DAY),
+    },
+    {
+      id: "w_bsc1",
+      chain: "bsc",
+      address: "0x2B9e04C7a1D5F83e6b0A9c47D2e18F5a3C6b7E90",
+      label: "BSC deposits",
+      role: "deposit",
+      hasKey: true,
+      keySource: "standalone",
+      derivationPath: null,
+      vault: null,
+      enabled: true,
+      createdAt: iso(31 * DAY),
+    },
+    {
+      id: "w_sol1",
+      chain: "solana",
+      address: "9wB4kQz7Hn2VfLd8X3sTpYc6RaMeU1gJoNvK5iDhZtEq",
+      label: "Solana deposits",
+      role: "deposit",
+      hasKey: true,
+      keySource: "seed",
+      derivationPath: "m/44'/501'/0'/0'",
+      vault: null,
+      enabled: true,
+      createdAt: iso(22 * DAY),
+    },
+    {
+      id: "w_eth2",
+      chain: "ethereum",
+      address: "0x5aD3b8E1c72F94a06dB3e5C1f8A790d24B6c3E1f",
+      label: "Cold storage (watch)",
+      role: "vault",
+      hasKey: false,
+      keySource: "watch",
+      derivationPath: null,
+      vault: null,
+      enabled: true,
+      createdAt: iso(60 * DAY),
+    },
     // A strategy's own derived address, and a spare derived address that no strategy feeds.
-    { id: "w_eth_mix", chain: "ethereum", address: "0xA41c9e07B3d5F6812e0c7a94D5b3E8f2C1a6D0b3", label: "Daily stocks and blue chips", role: "deposit", hasKey: true, keySource: "seed", derivationPath: "m/44'/60'/0'/0/1", vault: null, enabled: true, createdAt: iso(9 * DAY) },
-    { id: "w_eth_spare", chain: "ethereum", address: "0x3e7B52a9C1f40d86E5b2a7C93D0f18e6A4b9c5D2", label: "Spare address", role: "deposit", hasKey: true, keySource: "seed", derivationPath: "m/44'/60'/0'/0/2", vault: null, enabled: true, createdAt: iso(4 * DAY) },
+    {
+      id: "w_eth_mix",
+      chain: "ethereum",
+      address: "0xA41c9e07B3d5F6812e0c7a94D5b3E8f2C1a6D0b3",
+      label: "Daily stocks and blue chips",
+      role: "deposit",
+      hasKey: true,
+      keySource: "seed",
+      derivationPath: "m/44'/60'/0'/0/1",
+      vault: null,
+      enabled: true,
+      createdAt: iso(9 * DAY),
+    },
+    {
+      id: "w_eth_spare",
+      chain: "ethereum",
+      address: "0x3e7B52a9C1f40d86E5b2a7C93D0f18e6A4b9c5D2",
+      label: "Spare address",
+      role: "deposit",
+      hasKey: true,
+      keySource: "seed",
+      derivationPath: "m/44'/60'/0'/0/2",
+      vault: null,
+      enabled: true,
+      createdAt: iso(4 * DAY),
+    },
   ];
 }
 
@@ -246,14 +830,42 @@ export function buildBaskets(): Basket[] {
     updatedAt: iso(3 * DAY),
   });
   return [
-    mk("b_blue", "Blue chips", "ethereum", "Blue chips", "Large, liquid tokens with deep pools.", [[T.link, 4000], [T.uni, 3000], [T.aave, 3000]]),
-    mk("b_defi", "DeFi core", "ethereum", "DeFi", "Lending and exchange governance tokens.", [[T.uni, 5000], [T.aave, 5000]]),
-    mk("b_memes", "Memes", "ethereum", "Memes", "High volatility. Small weights only.", [[T.pepe, 6000], [T.shib, 4000]]),
-    mk("b_ai", "AI starter", "ethereum", "AI", "Early AI-themed tokens. Check risk flags first.", [[T.link, 5000], [T.zkai, 5000]]),
-    mk("b_stocks", "Tokenized stocks", "ethereum", "Stocks", "Tesla, Apple and NVIDIA as on-chain tokens.", [[T.tsla, 5000], [T.aapl, 3000], [T.nvda, 2000]]),
-    mk("b_mix", "Stocks and blue chips", "ethereum", "Stocks", "One stock, one big tech token and LINK.", [[T.tsla, 3000], [T.aapl, 2000], [T.link, 5000]]),
-    mk("b_bsc", "BNB DeFi", "bsc", "DeFi", "PancakeSwap and Venus.", [[T.cake, 6000], [T.xvs, 4000]]),
-    mk("b_sol", "Solana majors", "solana", "Memes", "Jupiter plus the two biggest memes.", [[T.jup, 5000], [T.bonk, 3000], [T.wif, 2000]]),
+    mk("b_blue", "Blue chips", "ethereum", "Blue chips", "Large, liquid tokens with deep pools.", [
+      [T.link, 4000],
+      [T.uni, 3000],
+      [T.aave, 3000],
+    ]),
+    mk("b_defi", "DeFi core", "ethereum", "DeFi", "Lending and exchange governance tokens.", [
+      [T.uni, 5000],
+      [T.aave, 5000],
+    ]),
+    mk("b_memes", "Memes", "ethereum", "Memes", "High volatility. Small weights only.", [
+      [T.pepe, 6000],
+      [T.shib, 4000],
+    ]),
+    mk("b_ai", "AI starter", "ethereum", "AI", "Early AI-themed tokens. Check risk flags first.", [
+      [T.link, 5000],
+      [T.zkai, 5000],
+    ]),
+    mk("b_stocks", "Tokenized stocks", "ethereum", "Stocks", "Tesla, Apple and NVIDIA as on-chain tokens.", [
+      [T.tsla, 5000],
+      [T.aapl, 3000],
+      [T.nvda, 2000],
+    ]),
+    mk("b_mix", "Stocks and blue chips", "ethereum", "Stocks", "One stock, one big tech token and LINK.", [
+      [T.tsla, 3000],
+      [T.aapl, 2000],
+      [T.link, 5000],
+    ]),
+    mk("b_bsc", "BNB DeFi", "bsc", "DeFi", "PancakeSwap and Venus.", [
+      [T.cake, 6000],
+      [T.xvs, 4000],
+    ]),
+    mk("b_sol", "Solana majors", "solana", "Memes", "Jupiter plus the two biggest memes.", [
+      [T.jup, 5000],
+      [T.bonk, 3000],
+      [T.wif, 2000],
+    ]),
   ];
 }
 
@@ -266,23 +878,157 @@ export function buildBalances(): Record<string, { asset: string; symbol: string;
     usdValue: Math.round(human * price * 100) / 100,
   });
   return {
-    w_eth1: [mk(NATIVE, "ETH", 18, 1.284, 3412.5), mk("0x514910771af9ca656af840dff83e8264ecf986ca", "LINK", 18, 412.6, 18.74), mk("0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48", "USDC", 6, 1850.4, 1)],
+    w_eth1: [
+      mk(NATIVE, "ETH", 18, 1.284, 3412.5),
+      mk("0x514910771af9ca656af840dff83e8264ecf986ca", "LINK", 18, 412.6, 18.74),
+      mk("0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48", "USDC", 6, 1850.4, 1),
+    ],
     w_bsc1: [mk(NATIVE, "BNB", 18, 4.12, 618.2), mk("0x0e09fabb73bd3ade0a17ecc321fd13a19e81ce82", "CAKE", 18, 260.3, 2.64)],
     w_sol1: [mk(NATIVE, "SOL", 9, 38.6, 187.4), mk("JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN", "JUP", 6, 3120.75, 0.84)],
     w_eth2: [mk(NATIVE, "ETH", 18, 12.5, 3412.5)],
   };
 }
 
-export const emptyState = (over: Partial<StrategyState> = {}): StrategyState => ({ pot: [], potUsd: 0, activeBasketId: null, nextBasketAt: null, nextRunAt: null, lastBatchAt: null, waitingReason: null, ...over });
+export const emptyState = (over: Partial<StrategyState> = {}): StrategyState => ({
+  pot: [],
+  potUsd: 0,
+  activeBasketId: null,
+  nextBasketAt: null,
+  nextRunAt: null,
+  lastBatchAt: null,
+  waitingReason: null,
+  ...over,
+});
 
 export function buildStrategies(): Strategy[] {
-  const base = { stockRules: { tradingHours: "market_hours" as const, maxPremiumPct: 2 }, rebalance: "drift" as const, maxAssetsPerBuy: 1, minBatchUsd: null, maxFeePct: 2, feeLevel: "economy" as const, minDepositUsd: null, minTradeUsd: null, maxTradeUsd: null, dailyCapUsd: null, slippageBps: 100, maxPriceImpactBps: 300, minLiquidityUsd: null, dex: "auto" as const, destination: { mode: "hold" as const } };
+  const base = {
+    stockRules: { tradingHours: "market_hours" as const, maxPremiumPct: 2 },
+    rebalance: "drift" as const,
+    maxAssetsPerBuy: 1,
+    minBatchUsd: null,
+    maxFeePct: 2,
+    feeLevel: "economy" as const,
+    minDepositUsd: null,
+    minTradeUsd: null,
+    maxTradeUsd: null,
+    dailyCapUsd: null,
+    slippageBps: 100,
+    maxPriceImpactBps: 300,
+    minLiquidityUsd: null,
+    dex: "auto" as const,
+    destination: { mode: "hold" as const },
+  };
   return [
-    { ...base, id: "s_week", name: "Weekly rotation from ETH and USDC", enabled: true, walletId: "w_eth1", chain: "ethereum", triggerAssets: ["native", T.usdc], percentBps: 2500, allocation: { mode: "rotation", period: "week", basketIds: ["b_blue", "b_memes", "b_defi"], anchor: new Date(NOW - 17 * DAY).toISOString().slice(0, 10) + "T00:00:00.000Z" }, schedule: { mode: "interval", every: "week", atUtc: "12:00", weekday: 1 }, minBatchUsd: 10, minLiquidityUsd: 1_000_000, dailyCapUsd: 200, dex: "uniswap-v3", createdAt: iso(30 * DAY), updatedAt: iso(2 * DAY), state: emptyState({ pot: [{ asset: NATIVE, symbol: "ETH", decimals: 18, amount: "2168000000000000", usdValue: 7.4 }], potUsd: 7.4, nextRunAt: new Date(NOW + 2 * DAY).toISOString(), lastBatchAt: iso(5 * DAY), waitingReason: "fee $0.31 is 4.2% of the $7.40 pot (limit 2%)" }) },
-    { ...base, id: "s_mix", name: "Daily stocks and blue chips", enabled: true, walletId: "w_eth_mix", chain: "ethereum", triggerAssets: defaultTriggerAssets("ethereum"), percentBps: 1500, allocation: { mode: "basket", basketId: "b_mix" }, schedule: { mode: "interval", every: "day", atUtc: "14:35", weekday: 1 }, maxAssetsPerBuy: 2, rebalance: "weights", stockRules: { tradingHours: "market_hours" as const, maxPremiumPct: 2 }, createdAt: iso(9 * DAY), updatedAt: iso(1 * DAY), state: emptyState({ pot: [{ asset: NATIVE, symbol: "ETH", decimals: 18, amount: "1400000000000000", usdValue: 4.8 }], potUsd: 4.8, nextRunAt: new Date(NOW + 20 * HOUR).toISOString(), lastBatchAt: iso(1 * DAY), waitingReason: "US market closed. Stock legs resume Monday 14:30 UTC; crypto legs buy as usual." }) },
-    { ...base, id: "s_daily", name: "Daily BNB DeFi", enabled: true, walletId: "w_bsc1", chain: "bsc", triggerAssets: ["native"], percentBps: 3000, allocation: { mode: "basket", basketId: "b_bsc" }, schedule: { mode: "interval", every: "day", atUtc: "12:00", weekday: 1 }, maxAssetsPerBuy: 2, rebalance: "weights", slippageBps: 150, createdAt: iso(20 * DAY), updatedAt: iso(5 * DAY), state: emptyState({ pot: [{ asset: NATIVE, symbol: "BNB", decimals: 18, amount: "3400000000000000", usdValue: 2.1 }], potUsd: 2.1, nextRunAt: new Date(NOW + 5 * HOUR).toISOString(), lastBatchAt: iso(19 * HOUR) }) },
-    { ...base, id: "s_sol", name: "Solana majors at $20", enabled: true, walletId: "w_sol1", chain: "solana", triggerAssets: ["*", NATIVE], percentBps: 5000, allocation: { mode: "basket", basketId: "b_sol" }, schedule: { mode: "threshold", minBatchUsd: 20 }, maxAssetsPerBuy: 3, dex: "jupiter", createdAt: iso(12 * DAY), updatedAt: iso(1 * DAY), state: emptyState({ pot: [{ asset: NATIVE, symbol: "SOL", decimals: 9, amount: "75800000", usdValue: 14.2 }], potUsd: 14.2, lastBatchAt: iso(3 * DAY) }) },
-    { ...base, id: "s_fwd", name: "Forward blue chips to cold storage", enabled: false, walletId: "w_eth1", chain: "ethereum", triggerAssets: ["*"], percentBps: 1000, allocation: { mode: "basket", basketId: "b_blue" }, schedule: { mode: "per_deposit" }, destination: { mode: "forward", address: "0x5aD3b8E1c72F94a06dB3e5C1f8A790d24B6c3E1f", delivery: "forward" }, createdAt: iso(28 * DAY), updatedAt: iso(9 * DAY), state: emptyState() },
+    {
+      ...base,
+      id: "s_week",
+      name: "Weekly rotation from ETH and USDC",
+      enabled: true,
+      walletId: "w_eth1",
+      chain: "ethereum",
+      triggerAssets: ["native", T.usdc],
+      percentBps: 2500,
+      allocation: {
+        mode: "rotation",
+        period: "week",
+        basketIds: ["b_blue", "b_memes", "b_defi"],
+        anchor: new Date(NOW - 17 * DAY).toISOString().slice(0, 10) + "T00:00:00.000Z",
+      },
+      schedule: { mode: "interval", every: "week", atUtc: "12:00", weekday: 1 },
+      minBatchUsd: 10,
+      minLiquidityUsd: 1_000_000,
+      dailyCapUsd: 200,
+      dex: "uniswap-v3",
+      createdAt: iso(30 * DAY),
+      updatedAt: iso(2 * DAY),
+      state: emptyState({
+        pot: [{ asset: NATIVE, symbol: "ETH", decimals: 18, amount: "2168000000000000", usdValue: 7.4 }],
+        potUsd: 7.4,
+        nextRunAt: new Date(NOW + 2 * DAY).toISOString(),
+        lastBatchAt: iso(5 * DAY),
+        waitingReason: "fee $0.31 is 4.2% of the $7.40 pot (limit 2%)",
+      }),
+    },
+    {
+      ...base,
+      id: "s_mix",
+      name: "Daily stocks and blue chips",
+      enabled: true,
+      walletId: "w_eth_mix",
+      chain: "ethereum",
+      triggerAssets: defaultTriggerAssets("ethereum"),
+      percentBps: 1500,
+      allocation: { mode: "basket", basketId: "b_mix" },
+      schedule: { mode: "interval", every: "day", atUtc: "14:35", weekday: 1 },
+      maxAssetsPerBuy: 2,
+      rebalance: "weights",
+      stockRules: { tradingHours: "market_hours" as const, maxPremiumPct: 2 },
+      createdAt: iso(9 * DAY),
+      updatedAt: iso(1 * DAY),
+      state: emptyState({
+        pot: [{ asset: NATIVE, symbol: "ETH", decimals: 18, amount: "1400000000000000", usdValue: 4.8 }],
+        potUsd: 4.8,
+        nextRunAt: new Date(NOW + 20 * HOUR).toISOString(),
+        lastBatchAt: iso(1 * DAY),
+        waitingReason: "US market closed. Stock legs resume Monday 14:30 UTC; crypto legs buy as usual.",
+      }),
+    },
+    {
+      ...base,
+      id: "s_daily",
+      name: "Daily BNB DeFi",
+      enabled: true,
+      walletId: "w_bsc1",
+      chain: "bsc",
+      triggerAssets: ["native"],
+      percentBps: 3000,
+      allocation: { mode: "basket", basketId: "b_bsc" },
+      schedule: { mode: "interval", every: "day", atUtc: "12:00", weekday: 1 },
+      maxAssetsPerBuy: 2,
+      rebalance: "weights",
+      slippageBps: 150,
+      createdAt: iso(20 * DAY),
+      updatedAt: iso(5 * DAY),
+      state: emptyState({
+        pot: [{ asset: NATIVE, symbol: "BNB", decimals: 18, amount: "3400000000000000", usdValue: 2.1 }],
+        potUsd: 2.1,
+        nextRunAt: new Date(NOW + 5 * HOUR).toISOString(),
+        lastBatchAt: iso(19 * HOUR),
+      }),
+    },
+    {
+      ...base,
+      id: "s_sol",
+      name: "Solana majors at $20",
+      enabled: true,
+      walletId: "w_sol1",
+      chain: "solana",
+      triggerAssets: ["*", NATIVE],
+      percentBps: 5000,
+      allocation: { mode: "basket", basketId: "b_sol" },
+      schedule: { mode: "threshold", minBatchUsd: 20 },
+      maxAssetsPerBuy: 3,
+      dex: "jupiter",
+      createdAt: iso(12 * DAY),
+      updatedAt: iso(1 * DAY),
+      state: emptyState({ pot: [{ asset: NATIVE, symbol: "SOL", decimals: 9, amount: "75800000", usdValue: 14.2 }], potUsd: 14.2, lastBatchAt: iso(3 * DAY) }),
+    },
+    {
+      ...base,
+      id: "s_fwd",
+      name: "Forward blue chips to cold storage",
+      enabled: false,
+      walletId: "w_eth1",
+      chain: "ethereum",
+      triggerAssets: ["*"],
+      percentBps: 1000,
+      allocation: { mode: "basket", basketId: "b_blue" },
+      schedule: { mode: "per_deposit" },
+      destination: { mode: "forward", address: "0x5aD3b8E1c72F94a06dB3e5C1f8A790d24B6c3E1f", delivery: "forward" },
+      createdAt: iso(28 * DAY),
+      updatedAt: iso(9 * DAY),
+      state: emptyState(),
+    },
   ] as Strategy[];
 }
 
@@ -357,7 +1103,14 @@ export function buildDepositsAndExecutions(): { deposits: Deposit[]; executions:
       txHash: status === "confirmed" ? (spec.wallet.chain === "solana" ? b58(88) : `0x${hex(64)}`) : null,
       feeNative: status === "confirmed" ? "2100000000000000" : null,
       feeUsd: status === "confirmed" ? Math.round((0.8 + rand() * 5) * 100) / 100 : null,
-      error: status === "failed" ? pick(["Price impact 4.8% exceeds the strategy limit of 3.0%.", "Quote expired before the transaction was mined (slippage).", "RPC returned: nonce too low"]) : null,
+      error:
+        status === "failed"
+          ? pick([
+              "Price impact 4.8% exceeds the strategy limit of 3.0%.",
+              "Quote expired before the transaction was mined (slippage).",
+              "RPC returned: nonce too low",
+            ])
+          : null,
       attempts: status === "failed" ? 2 : 1,
       createdAt: dep.detectedAt,
       updatedAt: dep.detectedAt,
@@ -368,19 +1121,145 @@ export function buildDepositsAndExecutions(): { deposits: Deposit[]; executions:
   return { deposits, executions };
 }
 
-const fakeHash = (n: number, solana = false) => (solana ? `${"5Kq9xZ".repeat(15)}${n.toString().padStart(4, "0")}`.slice(0, 88) : `0x${n.toString(16).padStart(2, "0")}${"c0ffee11".repeat(7)}${"ab".repeat(3)}`);
+const fakeHash = (n: number, solana = false) =>
+  solana
+    ? `${"5Kq9xZ".repeat(15)}${n.toString().padStart(4, "0")}`.slice(0, 88)
+    : `0x${n.toString(16).padStart(2, "0")}${"c0ffee11".repeat(7)}${"ab".repeat(3)}`;
 const baseUnits = (human: number, decimals: number) => (BigInt(Math.round(human * 1e6)) * 10n ** BigInt(Math.max(0, decimals - 6))).toString();
 
 function recentBuys(): Execution[] {
-  type Spec = { wallet: string; chain: ChainKey; strategy: string; dex: string; inAsset: string; inSymbol: string; inDecimals: number; inPrice: number; out: string; outSymbol: string; outDecimals: number; outPrice: number; usd: number; minsAgo: number; status?: Execution["status"]; mode?: Execution["mode"] };
+  type Spec = {
+    wallet: string;
+    chain: ChainKey;
+    strategy: string;
+    dex: string;
+    inAsset: string;
+    inSymbol: string;
+    inDecimals: number;
+    inPrice: number;
+    out: string;
+    outSymbol: string;
+    outDecimals: number;
+    outPrice: number;
+    usd: number;
+    minsAgo: number;
+    status?: Execution["status"];
+    mode?: Execution["mode"];
+  };
   const specs: Spec[] = [
-    { wallet: "w_eth1", chain: "ethereum", strategy: "s_mix", dex: "uniswap-v3", inAsset: NATIVE, inSymbol: "ETH", inDecimals: 18, inPrice: 3412.5, out: T.tsla, outSymbol: "TSLAx", outDecimals: 18, outPrice: 342.8, usd: 14.12, minsAgo: 9, status: "submitted" },
-    { wallet: "w_eth1", chain: "ethereum", strategy: "s_week", dex: "uniswap-v3", inAsset: NATIVE, inSymbol: "ETH", inDecimals: 18, inPrice: 3412.5, out: T.link, outSymbol: "LINK", outDecimals: 18, outPrice: 18.74, usd: 277.74, minsAgo: 38 },
-    { wallet: "w_eth1", chain: "ethereum", strategy: "s_week", dex: "uniswap-v3", inAsset: T.usdc, inSymbol: "USDC", inDecimals: 6, inPrice: 1, out: T.uni, outSymbol: "UNI", outDecimals: 18, outPrice: 9.12, usd: 195.17, minsAgo: 125 },
-    { wallet: "w_bsc1", chain: "bsc", strategy: "s_daily", dex: "pancake-v3", inAsset: NATIVE, inSymbol: "BNB", inDecimals: 18, inPrice: 618.2, out: T.cake, outSymbol: "CAKE", outDecimals: 18, outPrice: 2.64, usd: 168.7, minsAgo: 300 },
-    { wallet: "w_sol1", chain: "solana", strategy: "s_sol", dex: "jupiter", inAsset: NATIVE, inSymbol: "SOL", inDecimals: 9, inPrice: 187.4, out: T.jup, outSymbol: "JUP", outDecimals: 6, outPrice: 0.84, usd: 346.5, minsAgo: 540 },
-    { wallet: "w_eth1", chain: "ethereum", strategy: "s_mix", dex: "uniswap-v3", inAsset: NATIVE, inSymbol: "ETH", inDecimals: 18, inPrice: 3412.5, out: T.aapl, outSymbol: "AAPLon", outDecimals: 18, outPrice: 231.4, usd: 87.93, minsAgo: 1200 },
-    { wallet: "w_eth1", chain: "ethereum", strategy: "s_week", dex: "uniswap-v3", inAsset: T.usdc, inSymbol: "USDC", inDecimals: 6, inPrice: 1, out: T.aave, outSymbol: "AAVE", outDecimals: 18, outPrice: 286.4, usd: 148.93, minsAgo: 1700 },
+    {
+      wallet: "w_eth1",
+      chain: "ethereum",
+      strategy: "s_mix",
+      dex: "uniswap-v3",
+      inAsset: NATIVE,
+      inSymbol: "ETH",
+      inDecimals: 18,
+      inPrice: 3412.5,
+      out: T.tsla,
+      outSymbol: "TSLAx",
+      outDecimals: 18,
+      outPrice: 342.8,
+      usd: 14.12,
+      minsAgo: 9,
+      status: "submitted",
+    },
+    {
+      wallet: "w_eth1",
+      chain: "ethereum",
+      strategy: "s_week",
+      dex: "uniswap-v3",
+      inAsset: NATIVE,
+      inSymbol: "ETH",
+      inDecimals: 18,
+      inPrice: 3412.5,
+      out: T.link,
+      outSymbol: "LINK",
+      outDecimals: 18,
+      outPrice: 18.74,
+      usd: 277.74,
+      minsAgo: 38,
+    },
+    {
+      wallet: "w_eth1",
+      chain: "ethereum",
+      strategy: "s_week",
+      dex: "uniswap-v3",
+      inAsset: T.usdc,
+      inSymbol: "USDC",
+      inDecimals: 6,
+      inPrice: 1,
+      out: T.uni,
+      outSymbol: "UNI",
+      outDecimals: 18,
+      outPrice: 9.12,
+      usd: 195.17,
+      minsAgo: 125,
+    },
+    {
+      wallet: "w_bsc1",
+      chain: "bsc",
+      strategy: "s_daily",
+      dex: "pancake-v3",
+      inAsset: NATIVE,
+      inSymbol: "BNB",
+      inDecimals: 18,
+      inPrice: 618.2,
+      out: T.cake,
+      outSymbol: "CAKE",
+      outDecimals: 18,
+      outPrice: 2.64,
+      usd: 168.7,
+      minsAgo: 300,
+    },
+    {
+      wallet: "w_sol1",
+      chain: "solana",
+      strategy: "s_sol",
+      dex: "jupiter",
+      inAsset: NATIVE,
+      inSymbol: "SOL",
+      inDecimals: 9,
+      inPrice: 187.4,
+      out: T.jup,
+      outSymbol: "JUP",
+      outDecimals: 6,
+      outPrice: 0.84,
+      usd: 346.5,
+      minsAgo: 540,
+    },
+    {
+      wallet: "w_eth1",
+      chain: "ethereum",
+      strategy: "s_mix",
+      dex: "uniswap-v3",
+      inAsset: NATIVE,
+      inSymbol: "ETH",
+      inDecimals: 18,
+      inPrice: 3412.5,
+      out: T.aapl,
+      outSymbol: "AAPLon",
+      outDecimals: 18,
+      outPrice: 231.4,
+      usd: 87.93,
+      minsAgo: 1200,
+    },
+    {
+      wallet: "w_eth1",
+      chain: "ethereum",
+      strategy: "s_week",
+      dex: "uniswap-v3",
+      inAsset: T.usdc,
+      inSymbol: "USDC",
+      inDecimals: 6,
+      inPrice: 1,
+      out: T.aave,
+      outSymbol: "AAVE",
+      outDecimals: 18,
+      outPrice: 286.4,
+      usd: 148.93,
+      minsAgo: 1700,
+    },
   ];
   return specs.map((x, i) => {
     const status = x.status ?? "confirmed";
@@ -434,7 +1313,14 @@ export function buildEvents(): EventEntry[] {
   ];
   return Array.from({ length: 140 }, (_, i) => {
     const [level, type, message] = kinds[(i * 5) % kinds.length] as (typeof kinds)[number];
-    return { id: 1000 - i, ts: iso(i * 9 * MIN + Math.round(rand() * 5 * MIN)), level, type, message, data: i % 3 === 0 ? { chain: pick(["ethereum", "bsc", "solana"] as const), latencyMs: Math.round(80 + rand() * 900), attempt: 1 } : null };
+    return {
+      id: 1000 - i,
+      ts: iso(i * 9 * MIN + Math.round(rand() * 5 * MIN)),
+      level,
+      type,
+      message,
+      data: i % 3 === 0 ? { chain: pick(["ethereum", "bsc", "solana"] as const), latencyMs: Math.round(80 + rand() * 900), attempt: 1 } : null,
+    };
   });
 }
 
@@ -446,7 +1332,15 @@ export function buildApiKeys(): ApiKey[] {
 }
 
 export function buildChains(): ChainStatus[] {
-  const mk = (key: ChainKey, healthy: boolean, head: string, host: string | null, lastError: string | null, enabled = true, vaultAvailable = false): ChainStatus => ({
+  const mk = (
+    key: ChainKey,
+    healthy: boolean,
+    head: string,
+    host: string | null,
+    lastError: string | null,
+    enabled = true,
+    vaultAvailable = false,
+  ): ChainStatus => ({
     key,
     kind: CHAINS[key].kind,
     name: CHAINS[key].name,
@@ -493,7 +1387,13 @@ export function buildAnalytics(range: Analytics["range"], strategies: Strategy[]
     const d = new Date(NOW - (days - 1 - i) * DAY);
     const buys = Math.round(r() * 3);
     const volume = buys === 0 ? 0 : Math.round((8 + r() * 60) * 100) / 100;
-    return { day: d.toISOString().slice(0, 10), buys, volumeUsd: volume, feesUsd: Math.round(buys * (0.25 + r() * 0.5) * 100) / 100, failed: r() > 0.93 ? 1 : 0 };
+    return {
+      day: d.toISOString().slice(0, 10),
+      buys,
+      volumeUsd: volume,
+      feesUsd: Math.round(buys * (0.25 + r() * 0.5) * 100) / 100,
+      failed: r() > 0.93 ? 1 : 0,
+    };
   });
   const invested = daily.reduce((s, d) => s + d.volumeUsd, 0);
   const rows = strategies.slice(0, 3).map((s, i) => {
@@ -502,7 +1402,12 @@ export function buildAnalytics(range: Analytics["range"], strategies: Strategy[]
     const value = Math.round(inv * (1 + pnlPct / 100) * 100) / 100;
     const basketId = s.allocation.mode === "basket" ? s.allocation.basketId : s.allocation.basketIds[0];
     const basket = baskets.find((b) => b.id === basketId);
-    const drift = [[-6, 3, 3], [4, -4], [2, -1, -1]][i] ?? [];
+    const drift =
+      [
+        [-6, 3, 3],
+        [4, -4],
+        [2, -1, -1],
+      ][i] ?? [];
     const holdings = (basket?.items ?? []).map((it, k) => {
       const actual = Math.max(100, it.weightBps + (drift[k] ?? 0) * 100);
       const meta = CURATED.find((c) => c.address.toLowerCase() === it.token.toLowerCase());
@@ -525,12 +1430,29 @@ export function buildAnalytics(range: Analytics["range"], strategies: Strategy[]
       const nvda = CURATED.find((c) => c.address.toLowerCase() === T.nvda);
       const investedUsd = Math.round(inv * 0.07 * 100) / 100;
       holdings.push({
-        token: T.nvda, symbol: nvda?.symbol ?? null, decimals: nvda?.decimals ?? 18,
+        token: T.nvda,
+        symbol: nvda?.symbol ?? null,
+        decimals: nvda?.decimals ?? 18,
         acquired: (BigInt(Math.round((investedUsd / (nvda?.price ?? 1)) * 1e6)) * 10n ** BigInt(Math.max(0, (nvda?.decimals ?? 18) - 6))).toString(),
-        investedUsd, valueUsd: Math.round(investedUsd * (1 + pnlPct / 100) * 100) / 100, weightBps: 700, targetWeightBps: 0, inBasket: false,
+        investedUsd,
+        valueUsd: Math.round(investedUsd * (1 + pnlPct / 100) * 100) / 100,
+        weightBps: 700,
+        targetWeightBps: 0,
+        inBasket: false,
       });
     }
-    return { strategyId: s.id, name: s.name, chain: s.chain, buys: 18 - i * 5, investedUsd: inv, currentValueUsd: value, pnlUsd: Math.round((value - inv) * 100) / 100, pnlPct, feesUsd: Math.round(inv * 0.012 * 100) / 100, holdings };
+    return {
+      strategyId: s.id,
+      name: s.name,
+      chain: s.chain,
+      buys: 18 - i * 5,
+      investedUsd: inv,
+      currentValueUsd: value,
+      pnlUsd: Math.round((value - inv) * 100) / 100,
+      pnlPct,
+      feesUsd: Math.round(inv * 0.012 * 100) / 100,
+      holdings,
+    };
   });
   const totalValue = rows.reduce((s, x) => s + (x.currentValueUsd ?? 0), 0);
   const invTotal = rows.reduce((s, x) => s + x.investedUsd, 0);
@@ -539,7 +1461,13 @@ export function buildAnalytics(range: Analytics["range"], strategies: Strategy[]
     includePaper: true,
     daily,
     strategies: rows,
-    totals: { investedUsd: invTotal, currentValueUsd: totalValue, pnlUsd: Math.round((totalValue - invTotal) * 100) / 100, feesUsd: Math.round(daily.reduce((s, d) => s + d.feesUsd, 0) * 100) / 100, successRate: 0.94 },
+    totals: {
+      investedUsd: invTotal,
+      currentValueUsd: totalValue,
+      pnlUsd: Math.round((totalValue - invTotal) * 100) / 100,
+      feesUsd: Math.round(daily.reduce((s, d) => s + d.feesUsd, 0) * 100) / 100,
+      successRate: 0.94,
+    },
   };
 }
 
@@ -548,9 +1476,27 @@ export function buildBasketChanges(): BasketChange[] {
   const line = (token: string, weightBps: number) => ({ token, weightBps });
   const base = { basketId: "b_mix", basketName: "Stocks and blue chips" };
   return [
-    { ...base, id: 4, at: iso(5 * DAY), before: [line(T.tsla, 4000), line(T.aapl, 2000), line(T.nvda, 1000), line(T.link, 3000)], after: [line(T.tsla, 3000), line(T.aapl, 2000), line(T.link, 5000)] },
-    { ...base, id: 3, at: iso(9 * DAY), before: [line(T.tsla, 5000), line(T.aapl, 3000), line(T.link, 2000)], after: [line(T.tsla, 4000), line(T.aapl, 2000), line(T.nvda, 1000), line(T.link, 3000)] },
-    { ...base, id: 2, at: iso(12 * DAY), before: [line(T.tsla, 5000), line(T.aapl, 5000)], after: [line(T.tsla, 5000), line(T.aapl, 3000), line(T.link, 2000)] },
+    {
+      ...base,
+      id: 4,
+      at: iso(5 * DAY),
+      before: [line(T.tsla, 4000), line(T.aapl, 2000), line(T.nvda, 1000), line(T.link, 3000)],
+      after: [line(T.tsla, 3000), line(T.aapl, 2000), line(T.link, 5000)],
+    },
+    {
+      ...base,
+      id: 3,
+      at: iso(9 * DAY),
+      before: [line(T.tsla, 5000), line(T.aapl, 3000), line(T.link, 2000)],
+      after: [line(T.tsla, 4000), line(T.aapl, 2000), line(T.nvda, 1000), line(T.link, 3000)],
+    },
+    {
+      ...base,
+      id: 2,
+      at: iso(12 * DAY),
+      before: [line(T.tsla, 5000), line(T.aapl, 5000)],
+      after: [line(T.tsla, 5000), line(T.aapl, 3000), line(T.link, 2000)],
+    },
     { ...base, id: 1, at: iso(14 * DAY), before: [line(T.tsla, 10_000)], after: [line(T.tsla, 5000), line(T.aapl, 5000)] },
   ];
 }

@@ -3,7 +3,19 @@ import type { LucideIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 /** One numbered step with its icon on a vertical rail, so a short list reads as a single path. Goes inside an <ol>. */
-export function RailStep({ n, icon: Icon, title, last = false, children }: { n: number; icon: LucideIcon; title: string; last?: boolean; children?: ReactNode }) {
+export function RailStep({
+  n,
+  icon: Icon,
+  title,
+  last = false,
+  children,
+}: {
+  n: number;
+  icon: LucideIcon;
+  title: string;
+  last?: boolean;
+  children?: ReactNode;
+}) {
   return (
     <li className="grid grid-cols-[2rem_1fr] gap-x-3">
       <div className="flex flex-col items-center gap-1">

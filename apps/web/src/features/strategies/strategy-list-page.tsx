@@ -74,7 +74,11 @@ export default function StrategyListPage() {
     if (el) requestAnimationFrame(() => el.isConnected && el.focus());
   };
   const open = (strategy: Strategy, tab?: SheetTab) => show({ strategy, ...(tab && { tab }) });
-  const toggleStrategy = (strategy: Strategy, enabled: boolean) => toggle.mutate({ id: strategy.id, enabled }, { onSuccess: () => toast.success(t(enabled ? "strategies.list.started" : "strategies.list.pausedToast", { name: strategy.name })) });
+  const toggleStrategy = (strategy: Strategy, enabled: boolean) =>
+    toggle.mutate(
+      { id: strategy.id, enabled },
+      { onSuccess: () => toast.success(t(enabled ? "strategies.list.started" : "strategies.list.pausedToast", { name: strategy.name })) },
+    );
   const walletLabel = (id: string) => wallets.data?.find((w) => w.id === id)?.label ?? t("strategies.list.unknownWallet");
   // A short list gets big, informative cards; a long one a compact grid.
   const large = list.length > 0 && list.length <= LARGE_MAX;
@@ -95,7 +99,10 @@ export default function StrategyListPage() {
           <AlertDescription>
             {overbooked.map(([id, total]) => (
               <span key={id} className="block">
-                {rich("strategies.list.overbookedLine", { wallet: <strong>{wallets.data.find((w) => w.id === id)?.label ?? t("strategies.list.walletFallback")}</strong>, pct: formatPct(total, { digits: 1 }) })}
+                {rich("strategies.list.overbookedLine", {
+                  wallet: <strong>{wallets.data.find((w) => w.id === id)?.label ?? t("strategies.list.walletFallback")}</strong>,
+                  pct: formatPct(total, { digits: 1 }),
+                })}
               </span>
             ))}
           </AlertDescription>
@@ -140,7 +147,18 @@ export default function StrategyListPage() {
           }
         />
       ) : (
-        <div className={cn("grid gap-4", large ? (list.length === 1 ? "" : list.length === 3 ? "lg:grid-cols-2 xl:grid-cols-3" : "lg:grid-cols-2") : "md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4")}>
+        <div
+          className={cn(
+            "grid gap-4",
+            large
+              ? list.length === 1
+                ? ""
+                : list.length === 3
+                  ? "lg:grid-cols-2 xl:grid-cols-3"
+                  : "lg:grid-cols-2"
+              : "md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4",
+          )}
+        >
           {list.map((s) => (
             <StrategyCard
               key={s.id}
@@ -159,7 +177,16 @@ export default function StrategyListPage() {
           ))}
         </div>
       )}
-      <StrategyDialog target={target} wallets={wallets.data ?? []} baskets={baskets.data ?? []} strategies={list} onClose={hide} onRunNow={setSpending} onFund={setFunding} onToggle={toggleStrategy} />
+      <StrategyDialog
+        target={target}
+        wallets={wallets.data ?? []}
+        baskets={baskets.data ?? []}
+        strategies={list}
+        onClose={hide}
+        onRunNow={setSpending}
+        onFund={setFunding}
+        onToggle={toggleStrategy}
+      />
       <FundDialog strategy={funding} live={live} onClose={() => setFunding(null)} />
       <ConfirmDialog
         open={deleting !== null}

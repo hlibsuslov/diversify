@@ -46,10 +46,8 @@ export function useWithdraw() {
   const qc = useQueryClient();
   return useMutation({
     meta: { silent: true },
-    mutationFn: (v: { walletId: string; asset: string; amount: string; to: string }) =>
-      api.post<Execution>("/withdraw", { ...v, confirm: true }),
-    onSuccess: (_d, v) =>
-      Promise.all([qc.invalidateQueries({ queryKey: qk.balances(v.walletId) }), qc.invalidateQueries({ queryKey: qk.executionsAll })]),
+    mutationFn: (v: { walletId: string; asset: string; amount: string; to: string }) => api.post<Execution>("/withdraw", { ...v, confirm: true }),
+    onSuccess: (_d, v) => Promise.all([qc.invalidateQueries({ queryKey: qk.balances(v.walletId) }), qc.invalidateQueries({ queryKey: qk.executionsAll })]),
   });
 }
 

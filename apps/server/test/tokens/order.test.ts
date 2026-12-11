@@ -19,7 +19,17 @@ let seq = 0;
 function add(r: Row): void {
   db.prepare(
     "INSERT INTO tokens (chain, address, symbol, name, decimals, verified, favorite, liquidity_usd, mcap_rank, updated_at) VALUES (?, ?, ?, ?, 18, ?, ?, ?, ?, ?)",
-  ).run(r.chain ?? "ethereum", r.address ?? `0x${String(++seq).padStart(40, "0")}`, r.symbol, r.symbol, r.verified ?? 0, r.favorite ?? 0, r.liq ?? null, r.rank ?? null, "2026-01-01T00:00:00.000Z");
+  ).run(
+    r.chain ?? "ethereum",
+    r.address ?? `0x${String(++seq).padStart(40, "0")}`,
+    r.symbol,
+    r.symbol,
+    r.verified ?? 0,
+    r.favorite ?? 0,
+    r.liq ?? null,
+    r.rank ?? null,
+    "2026-01-01T00:00:00.000Z",
+  );
 }
 
 const order = (sort: TokenQuery["sort"], dir?: TokenQuery["dir"], limit = 100) =>
@@ -67,7 +77,10 @@ describe("tokenOrderBy", () => {
     add({ symbol: "same", chain: "solana", address: "a", liq: 5 });
     add({ symbol: "alpha", liq: 5 });
     const rows = (dir: "asc" | "desc") =>
-      db.prepare(`SELECT chain, address FROM tokens ORDER BY ${tokenOrderBy("liquidity", dir)}`).all().map((r) => `${(r as { chain: string }).chain}:${(r as { address: string }).address.slice(-1)}`);
+      db
+        .prepare(`SELECT chain, address FROM tokens ORDER BY ${tokenOrderBy("liquidity", dir)}`)
+        .all()
+        .map((r) => `${(r as { chain: string }).chain}:${(r as { address: string }).address.slice(-1)}`);
     expect(rows("desc")).toEqual(rows("asc"));
     expect(rows("desc")).toEqual(["ethereum:1", "ethereum:z", "solana:a", "solana:b"]);
   });
@@ -81,7 +94,12 @@ describe("tokenOrderBy", () => {
   it("orders 10,000 tokens by every sort in well under 100 ms", () => {
     db.exec("BEGIN");
     for (let i = 0; i < 10_000; i++) {
-      add({ symbol: `T${(i * 7919) % 10_000}`, chain: ["ethereum", "bsc", "solana"][i % 3] as string, liq: i % 900 === 0 ? i : null, rank: i % 9 === 0 ? i : null });
+      add({
+        symbol: `T${(i * 7919) % 10_000}`,
+        chain: ["ethereum", "bsc", "solana"][i % 3] as string,
+        liq: i % 900 === 0 ? i : null,
+        rank: i % 9 === 0 ? i : null,
+      });
     }
     db.exec("COMMIT");
     const sorts: TokenQuery["sort"][] = ["liquidity", "volume", "marketCap", "change24h", "rank", "symbol", "updated"];

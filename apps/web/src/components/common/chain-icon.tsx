@@ -26,7 +26,11 @@ export function ChainIcon({ chain, size = 16, className }: { chain: ChainKey; si
   const testnet = CHAINS[chain].testnet;
   if (!Icon) {
     return (
-      <span className={cn("inline-flex shrink-0 items-center justify-center rounded-full bg-muted text-muted-foreground", className)} style={{ width: size, height: size }} aria-hidden="true">
+      <span
+        className={cn("inline-flex shrink-0 items-center justify-center rounded-full bg-muted text-muted-foreground", className)}
+        style={{ width: size, height: size }}
+        aria-hidden="true"
+      >
         <FlaskConicalIcon style={{ width: size * 0.6, height: size * 0.6 }} />
       </span>
     );

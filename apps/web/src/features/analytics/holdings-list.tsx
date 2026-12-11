@@ -35,7 +35,11 @@ export function HoldingsList({ row }: { row: StrategyPerformance }) {
       {[...row.holdings]
         .sort((a, b) => (b.valueUsd ?? 0) - (a.valueUsd ?? 0))
         .map((h) => (
-          <li key={h.token} data-removed={h.inBasket ? undefined : "true"} className="grid items-center gap-x-4 gap-y-2 py-3 first:pt-0 last:pb-0 sm:grid-cols-[8rem_1fr_6rem]">
+          <li
+            key={h.token}
+            data-removed={h.inBasket ? undefined : "true"}
+            className="grid items-center gap-x-4 gap-y-2 py-3 first:pt-0 last:pb-0 sm:grid-cols-[8rem_1fr_6rem]"
+          >
             <div className="flex min-w-0 flex-col">
               <span className="flex items-center gap-2 font-medium">
                 <TokenIcon chain={row.chain} asset={h.token} symbol={h.symbol} size="sm" className={cn(!h.inBasket && "opacity-70")} />
@@ -49,7 +53,11 @@ export function HoldingsList({ row }: { row: StrategyPerformance }) {
               <WeightCompare targetBps={h.targetWeightBps} currentBps={h.weightBps} muted={!h.inBasket} />
               <p className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-muted-foreground tabular-nums">
                 {!h.inBasket && <Badge variant="neutral">{t("analytics.removed")}</Badge>}
-                {t("analytics.holdingOf", { weight: h.weightBps === null ? "—" : formatPct(h.weightBps / 100, { digits: 1 }), target: h.targetWeightBps === null ? t("analytics.noTarget") : formatPct(h.targetWeightBps / 100, { digits: 1 }) })} &middot; <Drift holding={h} />
+                {t("analytics.holdingOf", {
+                  weight: h.weightBps === null ? "—" : formatPct(h.weightBps / 100, { digits: 1 }),
+                  target: h.targetWeightBps === null ? t("analytics.noTarget") : formatPct(h.targetWeightBps / 100, { digits: 1 }),
+                })}{" "}
+                &middot; <Drift holding={h} />
               </p>
             </div>
             <div className="flex flex-col sm:items-end">

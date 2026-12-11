@@ -57,8 +57,18 @@ describe("derive mode", () => {
       expect(w.keySource).toBe("seed");
       expect(w.hasKey).toBe(true);
     }
-    expect(rig.wallets().filter((w) => w.chain === "ethereum").map((w) => w.hdIndex)).toEqual([0, 1, 2]);
-    expect(rig.wallets().filter((w) => w.chain === "solana").map((w) => w.hdIndex)).toEqual([0, 1]);
+    expect(
+      rig
+        .wallets()
+        .filter((w) => w.chain === "ethereum")
+        .map((w) => w.hdIndex),
+    ).toEqual([0, 1, 2]);
+    expect(
+      rig
+        .wallets()
+        .filter((w) => w.chain === "solana")
+        .map((w) => w.hdIndex),
+    ).toEqual([0, 1]);
     for (const w of rig.wallets()) expect(await addressOfSealedKey(rig.app, w)).toBe(w.address);
 
     const status = await rig.call<VaultStatus>("GET", "/api/vault");
@@ -158,7 +168,10 @@ describe("recovery phrase", () => {
     const rig = await fresh();
     expect(await rig.call("POST", "/api/vault/seed/confirm-backup", {})).toMatchObject({ status: 409, body: { error: "no_seed" } });
     rig.app.vault.lock();
-    expect(await rig.call("POST", "/api/vault/seed", { mode: "generate", createDepositWallets: false })).toMatchObject({ status: 423, body: { error: "vault_locked" } });
+    expect(await rig.call("POST", "/api/vault/seed", { mode: "generate", createDepositWallets: false })).toMatchObject({
+      status: 423,
+      body: { error: "vault_locked" },
+    });
   });
 });
 
@@ -204,13 +217,15 @@ describe("reveal", () => {
     await rig.call("POST", `/api/wallets/${evm.id}/reveal`, { password: PASSWORD });
 
     const events = audit(rig);
-    expect(events.map((e) => e.message).sort()).toEqual([
-      "Private key reveal refused: wrong password",
-      "Recovery phrase imported",
-      "Recovery phrase reveal refused: wrong password",
-      "Recovery phrase revealed",
-      "Wallet private key revealed",
-    ].sort());
+    expect(events.map((e) => e.message).sort()).toEqual(
+      [
+        "Private key reveal refused: wrong password",
+        "Recovery phrase imported",
+        "Recovery phrase reveal refused: wrong password",
+        "Recovery phrase revealed",
+        "Wallet private key revealed",
+      ].sort(),
+    );
     expect(events.every((e) => e.level === "warn")).toBe(true);
 
     const everything = JSON.stringify(rig.app.store.listEvents({ limit: 500 }));
@@ -401,10 +416,16 @@ describe("backup and restore", () => {
     const b = await fresh({ vault: false });
 
     const res = await b.call<VaultStatus>("POST", "/api/vault/restore", { backup, password: PASSWORD });
-    expect(res).toMatchObject({ status: 200, body: { initialized: true, unlocked: true, hasSeed: true, seedBackedUp: true, derivedWallets: 4, importedWallets: 1 } });
+    expect(res).toMatchObject({
+      status: 200,
+      body: { initialized: true, unlocked: true, hasSeed: true, seedBackedUp: true, derivedWallets: 4, importedWallets: 1 },
+    });
     expect(b.app.store.getKv("vault")).toEqual(backup.header); // header adopted as-is
 
-    const byAddress = (rig: Rig) => Object.fromEntries(rig.wallets().map((w) => [w.address, { id: w.id, source: w.keySource, path: w.derivationPath, hd: w.hdIndex, label: w.label, role: w.role }]));
+    const byAddress = (rig: Rig) =>
+      Object.fromEntries(
+        rig.wallets().map((w) => [w.address, { id: w.id, source: w.keySource, path: w.derivationPath, hd: w.hdIndex, label: w.label, role: w.role }]),
+      );
     expect(byAddress(b)).toEqual(byAddress(a));
     for (const w of b.wallets().filter((x) => x.secret)) expect(await addressOfSealedKey(b.app, w)).toBe(w.address);
 
@@ -444,7 +465,8 @@ describe("backup and restore", () => {
   it("refuses a backup whose key stretching is weaker than the app's own, before any key is derived", async () => {
     const { backup } = await source();
     const b = await fresh({ vault: false });
-    const restore = (header: Record<string, unknown>) => b.app.vault.restoreBackup({ ...structuredClone(backup), header: { ...backup.header, ...header } }, PASSWORD);
+    const restore = (header: Record<string, unknown>) =>
+      b.app.vault.restoreBackup({ ...structuredClone(backup), header: { ...backup.header, ...header } }, PASSWORD);
 
     // bad_backup, not wrong_password: a header that would derive a different key is turned away before that happens.
     for (const weak of [{ n: 2 ** 14 }, { n: 2 ** 16 }, { r: 1 }, { n: 2 ** 14, r: 1 }]) {
@@ -475,7 +497,8 @@ describe("backup and restore", () => {
       const target = forged.wallets.find((w) => w.chain === chain && w.secret)!;
       reseal(target, a.app.chains.get(chain).generateKey().secret);
       await expect(b.app.vault.restoreBackup(forged, PASSWORD), chain).rejects.toMatchObject({
-        code: "bad_backup", message: expect.stringContaining(`'${target.label}'`),
+        code: "bad_backup",
+        message: expect.stringContaining(`'${target.label}'`),
       });
     }
 

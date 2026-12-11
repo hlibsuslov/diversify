@@ -33,17 +33,50 @@ interface Props {
  * The settings of a strategy as cards: name, deposits, what to buy, when, network fee, where the tokens go, the
  * collapsed Advanced rows, and the plain-words summary. A saved strategy is switched on and off from its header.
  */
-export function StrategyFields({ draft, errors, wallets, baskets, chain, otherPercent, stocks, canChooseAddress, canDeriveAddress, newAddressChains, gasTopUp, onChange }: Props) {
+export function StrategyFields({
+  draft,
+  errors,
+  wallets,
+  baskets,
+  chain,
+  otherPercent,
+  stocks,
+  canChooseAddress,
+  canDeriveAddress,
+  newAddressChains,
+  gasTopUp,
+  onChange,
+}: Props) {
   const t = useT();
   const wallet = wallets.find((w) => w.id === draft.walletId);
   return (
     <div className="flex flex-col gap-4">
       <section className="rounded-2xl border bg-card p-4 sm:p-5">
         <SettingRow id="s-name" label={t("strategies.advanced.name")} help={t("strategies.settings.nameHelp")} error={errors.name} layout="stack">
-          <Input id="s-name" value={draft.name} maxLength={80} onChange={(e) => onChange({ name: e.target.value })} placeholder={autoStrategyName(draft, baskets)} aria-invalid={Boolean(errors.name)} aria-describedby={describedBy("s-name", Boolean(errors.name), true)} autoComplete="off" />
+          <Input
+            id="s-name"
+            value={draft.name}
+            maxLength={80}
+            onChange={(e) => onChange({ name: e.target.value })}
+            placeholder={autoStrategyName(draft, baskets)}
+            aria-invalid={Boolean(errors.name)}
+            aria-describedby={describedBy("s-name", Boolean(errors.name), true)}
+            autoComplete="off"
+          />
         </SettingRow>
       </section>
-      <StepSource draft={draft} errors={errors} chain={chain} wallets={wallets} otherPercent={otherPercent} canChooseAddress={canChooseAddress} canDeriveAddress={canDeriveAddress} chains={newAddressChains} gasTopUp={gasTopUp} onChange={onChange} />
+      <StepSource
+        draft={draft}
+        errors={errors}
+        chain={chain}
+        wallets={wallets}
+        otherPercent={otherPercent}
+        canChooseAddress={canChooseAddress}
+        canDeriveAddress={canDeriveAddress}
+        chains={newAddressChains}
+        gasTopUp={gasTopUp}
+        onChange={onChange}
+      />
       <StepAllocation draft={draft} errors={errors} chain={chain} baskets={baskets} onChange={onChange} />
       <StepSpeed draft={draft} onChange={onChange} />
       <StepDestination chain={chain} draft={draft} errors={errors} onChange={onChange} />
@@ -52,7 +85,13 @@ export function StrategyFields({ draft, errors, wallets, baskets, chain, otherPe
         <Heading>{t("strategies.summary.label")}</Heading>
         <SummaryCard draft={draft} wallet={wallet} chain={chain} baskets={baskets} />
         {canChooseAddress && (
-          <SettingRow id="s-enabled" label={t("strategies.fields.startCollecting")} help={t("strategies.settings.startHelp")} className="border-t pt-4" controlClassName="sm:flex sm:justify-end">
+          <SettingRow
+            id="s-enabled"
+            label={t("strategies.fields.startCollecting")}
+            help={t("strategies.settings.startHelp")}
+            className="border-t pt-4"
+            controlClassName="sm:flex sm:justify-end"
+          >
             <Switch id="s-enabled" checked={draft.enabled} onCheckedChange={(enabled) => onChange({ enabled })} aria-describedby="s-enabled-help" />
           </SettingRow>
         )}

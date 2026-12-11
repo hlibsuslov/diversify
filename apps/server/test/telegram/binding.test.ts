@@ -16,7 +16,13 @@ describe("telegram setup routes", () => {
   it("validates the token with getMe, seals it and never returns it", async () => {
     const put = await h.call<TelegramStatus>("PUT", "/api/integrations/telegram", { botToken: TOKEN, ownerUsername: "@Owner_Name" });
     expect(put.status).toBe(200);
-    expect(put.body).toMatchObject({ configured: true, botUsername: "diversify_test_bot", ownerUsername: "owner_name", status: "waiting_for_start", boundUserId: null });
+    expect(put.body).toMatchObject({
+      configured: true,
+      botUsername: "diversify_test_bot",
+      ownerUsername: "owner_name",
+      status: "waiting_for_start",
+      boundUserId: null,
+    });
     expect(put.raw).not.toContain(TOKEN);
     expect(h.tg.of("getMe")).toHaveLength(1);
 

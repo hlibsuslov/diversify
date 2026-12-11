@@ -53,18 +53,36 @@ function Form({ onClose }: { onClose: () => void }) {
         <FieldGroup>
           <Field data-invalid={change.isError || undefined}>
             <FieldLabel htmlFor="pw-current">{t("wallets.security.password.current")}</FieldLabel>
-            <Input id="pw-current" type="password" autoComplete="current-password" value={current} onChange={(e) => setCurrent(e.target.value)} aria-invalid={change.isError} />
+            <Input
+              id="pw-current"
+              type="password"
+              autoComplete="current-password"
+              value={current}
+              onChange={(e) => setCurrent(e.target.value)}
+              aria-invalid={change.isError}
+            />
             {change.isError && <FieldError>{change.error.message}</FieldError>}
           </Field>
           <Field data-invalid={tooShort || undefined}>
             <FieldLabel htmlFor="pw-next">{t("wallets.security.password.next")}</FieldLabel>
             <Input id="pw-next" type="password" autoComplete="new-password" value={next} onChange={(e) => setNext(e.target.value)} aria-invalid={tooShort} />
             <PasswordStrength password={next} />
-            {tooShort ? <FieldError>{t("auth.password.tooShort", { min: MIN })}</FieldError> : <FieldDescription>{t("wallets.security.password.nextHelp", { min: MIN })}</FieldDescription>}
+            {tooShort ? (
+              <FieldError>{t("auth.password.tooShort", { min: MIN })}</FieldError>
+            ) : (
+              <FieldDescription>{t("wallets.security.password.nextHelp", { min: MIN })}</FieldDescription>
+            )}
           </Field>
           <Field data-invalid={mismatch || undefined}>
             <FieldLabel htmlFor="pw-confirm">{t("wallets.security.password.confirm")}</FieldLabel>
-            <Input id="pw-confirm" type="password" autoComplete="new-password" value={confirm} onChange={(e) => setConfirm(e.target.value)} aria-invalid={mismatch} />
+            <Input
+              id="pw-confirm"
+              type="password"
+              autoComplete="new-password"
+              value={confirm}
+              onChange={(e) => setConfirm(e.target.value)}
+              aria-invalid={mismatch}
+            />
             {mismatch && <FieldError>{t("auth.password.mismatch")}</FieldError>}
           </Field>
         </FieldGroup>

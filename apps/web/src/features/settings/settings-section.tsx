@@ -7,7 +7,17 @@ import { SettingsNav, SETTINGS_PAGES } from "./settings-nav";
 type IconSource = ComponentType<SVGProps<SVGSVGElement>> | string;
 
 /** A square tile for a line icon, or for a brand image saved under public/services (a string path). */
-export function SettingsIcon({ icon: Icon, size = "md", tone, className }: { icon: IconSource; size?: "md" | "lg"; tone?: "danger" | undefined; className?: string }) {
+export function SettingsIcon({
+  icon: Icon,
+  size = "md",
+  tone,
+  className,
+}: {
+  icon: IconSource;
+  size?: "md" | "lg";
+  tone?: "danger" | undefined;
+  className?: string;
+}) {
   const lg = size === "lg";
   const brand = typeof Icon === "string";
   return (
@@ -95,7 +105,8 @@ export function SettingsSection({
   );
 }
 
-export const SURFACE = "overflow-hidden rounded-2xl bg-card shadow-xs ring-1 ring-foreground/10 group-data-[tone=danger]/section:ring-2 group-data-[tone=danger]/section:ring-destructive/60";
+export const SURFACE =
+  "overflow-hidden rounded-2xl bg-card shadow-xs ring-1 ring-foreground/10 group-data-[tone=danger]/section:ring-2 group-data-[tone=danger]/section:ring-destructive/60";
 
 /** Rows of one section in a single rounded surface, divided by hairlines. */
 export function SettingsGroup({ children, className, list }: { children: ReactNode; className?: string; list?: boolean }) {
@@ -144,7 +155,11 @@ export function SettingsRow({
         )}
         {help && <p className="text-sm text-muted-foreground">{help}</p>}
       </div>
-      {children && <div className={cn("flex min-w-0 items-center gap-2", inline ? "shrink-0 justify-end" : "w-full justify-start sm:w-auto sm:shrink-0 sm:justify-end")}>{children}</div>}
+      {children && (
+        <div className={cn("flex min-w-0 items-center gap-2", inline ? "shrink-0 justify-end" : "w-full justify-start sm:w-auto sm:shrink-0 sm:justify-end")}>
+          {children}
+        </div>
+      )}
       {error && <FieldError className="basis-full">{error}</FieldError>}
     </Tag>
   );

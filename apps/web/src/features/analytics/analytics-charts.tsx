@@ -22,7 +22,10 @@ export function VolumeChart({ data }: { data: Analytics["daily"] }) {
             <CartesianGrid vertical={false} />
             <XAxis dataKey="day" tickLine={false} axisLine={false} tickMargin={8} minTickGap={24} tickFormatter={formatDay} />
             <YAxis tickLine={false} axisLine={false} width={48} tickFormatter={axisMoney} />
-            <ChartTooltip cursor={{ fill: "var(--muted)" }} content={<ChartTooltipContent labelFormatter={(_, p) => formatDay(String(p[0]?.payload?.day ?? ""))} formatter={(v) => formatUsd(Number(v))} />} />
+            <ChartTooltip
+              cursor={{ fill: "var(--muted)" }}
+              content={<ChartTooltipContent labelFormatter={(_, p) => formatDay(String(p[0]?.payload?.day ?? ""))} formatter={(v) => formatUsd(Number(v))} />}
+            />
             <Bar dataKey="volumeUsd" fill="var(--color-volumeUsd)" radius={[3, 3, 0, 0]} maxBarSize={28} />
           </BarChart>
         </ChartContainer>
@@ -45,8 +48,15 @@ export function FeesChart({ data }: { data: Analytics["daily"] }) {
           <LineChart data={data} margin={{ left: 0, right: 8, top: 8 }}>
             <CartesianGrid vertical={false} />
             <XAxis dataKey="day" tickLine={false} axisLine={false} tickMargin={8} minTickGap={24} tickFormatter={formatDay} />
-            <YAxis tickLine={false} axisLine={false} width={48} tickFormatter={(v: number) => (v === 0 ? withDollar("0") : formatUsd(v).replace(/[.,]00(?!\d)/, ""))} />
-            <ChartTooltip content={<ChartTooltipContent labelFormatter={(_, p) => formatDay(String(p[0]?.payload?.day ?? ""))} formatter={(v) => formatUsd(Number(v))} />} />
+            <YAxis
+              tickLine={false}
+              axisLine={false}
+              width={48}
+              tickFormatter={(v: number) => (v === 0 ? withDollar("0") : formatUsd(v).replace(/[.,]00(?!\d)/, ""))}
+            />
+            <ChartTooltip
+              content={<ChartTooltipContent labelFormatter={(_, p) => formatDay(String(p[0]?.payload?.day ?? ""))} formatter={(v) => formatUsd(Number(v))} />}
+            />
             <Line dataKey="feesUsd" type="monotone" stroke="var(--color-feesUsd)" strokeWidth={2} dot={false} />
           </LineChart>
         </ChartContainer>

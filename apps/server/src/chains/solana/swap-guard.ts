@@ -143,7 +143,14 @@ const JUPITER_LAYOUTS: readonly JupiterLayout[] = [
 const SWAP_VARIANTS = 229;
 const FIXED_PAYLOADS: ReadonlyArray<readonly [bytes: number, tags: readonly number[]]> = [
   // bool / Side / one-byte enum
-  [1, [8, 12, 15, 16, 17, 18, 21, 23, 24, 27, 28, 39, 58, 60, 61, 64, 85, 89, 94, 95, 104, 106, 107, 110, 116, 117, 119, 121, 125, 127, 129, 132, 136, 141, 145, 151, 152, 153, 160, 162, 164, 165, 166, 168, 170, 171, 172, 174, 177, 178, 181, 182, 184, 189, 192, 193, 194, 196, 197, 199, 203, 204, 205, 206, 208, 209, 213, 215, 225, 226]],
+  [
+    1,
+    [
+      8, 12, 15, 16, 17, 18, 21, 23, 24, 27, 28, 39, 58, 60, 61, 64, 85, 89, 94, 95, 104, 106, 107, 110, 116, 117, 119, 121, 125, 127, 129, 132, 136, 141, 145,
+      151, 152, 153, 160, 162, 164, 165, 166, 168, 170, 171, 172, 174, 177, 178, 181, 182, 184, 189, 192, 193, 194, 196, 197, 199, 203, 204, 205, 206, 208, 209,
+      213, 215, 225, 226,
+    ],
+  ],
   [2, [71, 86, 155, 167, 187, 191]],
   [3, [42]],
   [4, [33, 41]],
@@ -210,7 +217,8 @@ function parseJupiterArgs(data: ReadonlyUint8Array, layout: JupiterLayout): Jupi
     if (tag === undefined || payload === null) throw unsupported(`route step ${i + 1} uses a swap variant (${tag ?? "none"}) whose size is not known`);
     offset += 1 + payload + 3; // the tag, its payload, then percent, input index and output index
   }
-  if (data.length - offset !== ARGS_BYTES) throw unsupported(`the arguments do not end the data (${data.length - offset} bytes follow the route plan, ${ARGS_BYTES} expected)`);
+  if (data.length - offset !== ARGS_BYTES)
+    throw unsupported(`the arguments do not end the data (${data.length - offset} bytes follow the route plan, ${ARGS_BYTES} expected)`);
   return {
     inAmount: readU64(data, offset),
     quotedOut: readU64(data, offset + 8),
@@ -286,12 +294,14 @@ export async function assertSafeSwapTransaction(tx: Pick<Transaction, "messageBy
       case PROGRAMS.token:
       case PROGRAMS.token2022: {
         if (data[0] === TOKEN_SYNC_NATIVE) {
-          if (direct && (!inputIsWsol || program !== PROGRAMS.token || at(acc[0]) !== wsolAta)) throw new SwapGuardError("Sync of an account other than the wallet's wrapped-SOL account");
+          if (direct && (!inputIsWsol || program !== PROGRAMS.token || at(acc[0]) !== wsolAta))
+            throw new SwapGuardError("Sync of an account other than the wallet's wrapped-SOL account");
           break;
         }
         if (data[0] === TOKEN_CLOSE_ACCOUNT) {
           if (at(acc[1]) !== wallet || at(acc[2]) !== wallet) throw new SwapGuardError("Account close sends the balance to someone else");
-          if (direct && (!inputIsWsol || program !== PROGRAMS.token || at(acc[0]) !== wsolAta)) throw new SwapGuardError("Close of an account other than the wallet's wrapped-SOL account");
+          if (direct && (!inputIsWsol || program !== PROGRAMS.token || at(acc[0]) !== wsolAta))
+            throw new SwapGuardError("Close of an account other than the wallet's wrapped-SOL account");
           break;
         }
         throw new SwapGuardError(`Unexpected token instruction ${data[0] ?? "?"} (transfer/approve/authority changes are not allowed)`);
@@ -320,9 +330,17 @@ interface ExpectedRouteAccounts {
 async function expectedRouteAccounts(wallet: string, direct: DirectSwapIntent): Promise<ExpectedRouteAccounts> {
   if (direct.outputMint === WSOL_MINT) throw new SwapGuardError("Wrapped or native SOL output cannot be delivered directly", "unsupported");
   const [source] = await findAssociatedTokenPda({ owner: address(wallet), mint: address(direct.inputMint), tokenProgram: address(direct.inputTokenProgram) });
-  const [destination] = await findAssociatedTokenPda({ owner: address(direct.recipient), mint: address(direct.outputMint), tokenProgram: address(direct.outputTokenProgram) });
+  const [destination] = await findAssociatedTokenPda({
+    owner: address(direct.recipient),
+    mint: address(direct.outputMint),
+    tokenProgram: address(direct.outputTokenProgram),
+  });
   if (destination !== direct.destinationAta) throw new SwapGuardError("The expected destination is not the recipient's canonical token account");
-  const [ownOutput] = await findAssociatedTokenPda({ owner: address(wallet), mint: address(direct.outputMint), tokenProgram: address(direct.outputTokenProgram) });
+  const [ownOutput] = await findAssociatedTokenPda({
+    owner: address(wallet),
+    mint: address(direct.outputMint),
+    tokenProgram: address(direct.outputTokenProgram),
+  });
   return { source, destination, ownOutput };
 }
 
@@ -346,21 +364,26 @@ function checkJupiterRoute(
   };
 
   if (need(layout.authority, "The transfer authority") !== wallet) throw new SwapGuardError(`Jupiter ${layout.name}: the transfer authority is not the wallet`);
-  if (need(layout.source, "The source account") !== expected.source) throw new SwapGuardError(`Jupiter ${layout.name}: the source is not the wallet's token account for the input mint`);
+  if (need(layout.source, "The source account") !== expected.source)
+    throw new SwapGuardError(`Jupiter ${layout.name}: the source is not the wallet's token account for the input mint`);
   const destination = need(layout.destination, "The destination account");
-  if (destination !== expected.destination) throw new SwapGuardError(`Jupiter ${layout.name}: the destination ${destination} is not the recipient's token account`);
+  if (destination !== expected.destination)
+    throw new SwapGuardError(`Jupiter ${layout.name}: the destination ${destination} is not the recipient's token account`);
   if (layout.userDestination !== undefined) {
     // The output goes through the wallet's own account for the mint, or straight to the recipient's; never through anyone else's.
     const own = need(layout.userDestination, "The user destination account");
-    if (own !== expected.ownOutput && own !== expected.destination) throw new SwapGuardError(`Jupiter ${layout.name}: the user destination ${own} is neither the wallet's nor the recipient's token account`);
+    if (own !== expected.ownOutput && own !== expected.destination)
+      throw new SwapGuardError(`Jupiter ${layout.name}: the user destination ${own} is neither the wallet's nor the recipient's token account`);
   }
   const staticOrUnknown = (position: number): string | null => at(acc[position]);
   const sourceMint = layout.sourceMint === undefined ? null : staticOrUnknown(layout.sourceMint);
   if (sourceMint !== null && sourceMint !== direct.inputMint) throw new SwapGuardError(`Jupiter ${layout.name}: the source mint is not the input mint`);
   const destinationMint = staticOrUnknown(layout.destinationMint);
-  if (destinationMint !== null && destinationMint !== direct.outputMint) throw new SwapGuardError(`Jupiter ${layout.name}: the destination mint is not the output mint`);
+  if (destinationMint !== null && destinationMint !== direct.outputMint)
+    throw new SwapGuardError(`Jupiter ${layout.name}: the destination mint is not the output mint`);
   // An optional account that is absent is encoded as the program's own id.
-  if (need(layout.platformFee, "The platform fee account") !== PROGRAMS.jupiter) throw new SwapGuardError(`Jupiter ${layout.name}: a platform fee account is set`);
+  if (need(layout.platformFee, "The platform fee account") !== PROGRAMS.jupiter)
+    throw new SwapGuardError(`Jupiter ${layout.name}: a platform fee account is set`);
 
   const { inAmount, quotedOut, slippageBps, platformFeeBps } = parseJupiterArgs(data, layout);
   if (inAmount !== direct.amountIn) throw new SwapGuardError(`Jupiter ${layout.name}: swaps ${inAmount} instead of ${direct.amountIn}`);
@@ -368,7 +391,8 @@ function checkJupiterRoute(
   if (slippageBps > 10_000n) throw new SwapGuardError(`Jupiter ${layout.name}: slippage of ${slippageBps} bps is out of range`);
   // The program enforces quotedOut x (1 - slippage). Jupiter rounds its own quoted minimum up and this figure down, so one unit of slack.
   const threshold = (quotedOut * (10_000n - slippageBps)) / 10_000n;
-  if (threshold + 1n < direct.minOut) throw new SwapGuardError(`Jupiter ${layout.name}: enforces a minimum output of ${threshold}, below the ${direct.minOut} that was approved`);
+  if (threshold + 1n < direct.minOut)
+    throw new SwapGuardError(`Jupiter ${layout.name}: enforces a minimum output of ${threshold}, below the ${direct.minOut} that was approved`);
 }
 
 export interface RecipientAccountIntent {
@@ -405,7 +429,8 @@ export async function assertSafeRecipientAccountTx(tx: Pick<Transaction, "messag
     else if (program === PROGRAMS.computeBudget && data[0] === CB_SET_PRICE) microLamports = readU64(data, 1);
     else if (program === PROGRAMS.ata && data.length === 1 && data[0] === ATA_CREATE_IDEMPOTENT) {
       const expected = [intent.wallet, intent.ata, intent.recipient, intent.mint, PROGRAMS.system, intent.tokenProgram];
-      if (acc.length !== expected.length || expected.some((key, i) => acc[i] !== key)) throw new SwapGuardError("The token account instruction names other accounts than intended");
+      if (acc.length !== expected.length || expected.some((key, i) => acc[i] !== key))
+        throw new SwapGuardError("The token account instruction names other accounts than intended");
       creates++;
     } else {
       throw new SwapGuardError(`Unexpected instruction in the token account transaction (program ${program ?? "?"})`);

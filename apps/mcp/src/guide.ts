@@ -4,7 +4,11 @@ export const LEGACY_GUIDE_URI = "accrue://guide";
 
 /** What an owner typed into a prompt argument: one line, bounded. */
 function clean(value: string | undefined, fallback: string): string {
-  const text = (value ?? "").replace(/[\p{C}\p{Zl}\p{Zp}]/gu, " ").replace(/\s+/g, " ").trim().slice(0, 300);
+  const text = (value ?? "")
+    .replace(/[\p{C}\p{Zl}\p{Zp}]/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 300);
   return text || fallback;
 }
 

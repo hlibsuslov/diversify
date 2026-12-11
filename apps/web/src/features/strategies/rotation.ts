@@ -32,4 +32,3 @@ export function rotationPosition(anchor: Date, now: Date, period: Period, length
   if (n < 0) return { current: -1, next: 0, nextSwitch: anchor };
   return { current: n % length, next: (n + 1) % length, nextSwitch: periodStart(anchor, n + 1, period) };
 }
-

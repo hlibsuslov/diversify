@@ -124,9 +124,11 @@ export function StrategiesBrief({ strategies, baskets }: { strategies: UseQueryR
             ))}
           </ul>
           {more > 0 && (
-            <Link to="/strategies" className="block border-t border-border/70 px-7 py-3.5 text-center text-sm font-medium text-muted-foreground outline-none transition-colors hover:bg-muted/50 hover:text-foreground focus-visible:bg-foreground/10">
+            <Link
+              to="/strategies"
+              className="block border-t border-border/70 px-7 py-3.5 text-center text-sm font-medium text-muted-foreground outline-none transition-colors hover:bg-muted/50 hover:text-foreground focus-visible:bg-foreground/10"
+            >
               {t.plural("home.brief.more", more)}
-
             </Link>
           )}
         </Surface>

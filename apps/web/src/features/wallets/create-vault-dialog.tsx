@@ -29,7 +29,13 @@ function Progress({ current }: { current: VaultStep }) {
       {STEPS.map((s, i) => (
         <li key={s.step} aria-current={i === at ? "step" : undefined} className={cn("flex items-center gap-3 text-base", i > at && "text-muted-foreground")}>
           <span className="flex size-6 items-center justify-center">
-            {i < at ? <CheckIcon className="size-5 text-success" aria-hidden="true" /> : i === at ? <Spinner className="size-5" /> : <CircleIcon className="size-4" aria-hidden="true" />}
+            {i < at ? (
+              <CheckIcon className="size-5 text-success" aria-hidden="true" />
+            ) : i === at ? (
+              <Spinner className="size-5" />
+            ) : (
+              <CircleIcon className="size-4" aria-hidden="true" />
+            )}
           </span>
           {t(s.label)}
         </li>
@@ -58,7 +64,9 @@ export function CreateVaultDialog({ chain, onClose }: { chain: ChainKey | null; 
     if (!chain || busy || !label.trim()) return;
     try {
       const { confirmed } = await create.mutateAsync({ chain, label: label.trim(), onStep: setStep });
-      toast.success(confirmed ? t("wallets.vault.ready") : t("wallets.vault.created"), { description: confirmed ? undefined : t("wallets.vault.stillConfirming") });
+      toast.success(confirmed ? t("wallets.vault.ready") : t("wallets.vault.created"), {
+        description: confirmed ? undefined : t("wallets.vault.stillConfirming"),
+      });
       create.reset();
       onClose();
     } catch {

@@ -37,7 +37,8 @@ describe("the direct swap guard against recorded Jupiter responses", () => {
     destinationAta: c.destinationTokenAccount,
     ...over,
   });
-  const check = (c: Recorded, intent: DirectSwapIntent, wallet = c.wallet) => assertSafeSwap(c.swapTransaction, { wallet, maxPriorityLamports: 200_000, direct: intent });
+  const check = (c: Recorded, intent: DirectSwapIntent, wallet = c.wallet) =>
+    assertSafeSwap(c.swapTransaction, { wallet, maxPriorityLamports: 200_000, direct: intent });
 
   it("has recordings of an SPL output, a SOL input and a Token-2022 output", () => {
     expect(cases.map((c) => c.name)).toEqual(["usdcjup", "sol", "pyusd"]);
@@ -50,7 +51,9 @@ describe("the direct swap guard against recorded Jupiter responses", () => {
 
   it.each(cases.map((c) => [c.name, c] as const))("rejects %s when it is judged against another recipient, amount, minimum or wallet", async (_name, c) => {
     const other = addr(66);
-    await expect(check(c, intentOf(c, { recipient: other, destinationAta: await pda(other, c.outputMint, c.outputTokenProgram) }))).rejects.toBeInstanceOf(SwapGuardError);
+    await expect(check(c, intentOf(c, { recipient: other, destinationAta: await pda(other, c.outputMint, c.outputTokenProgram) }))).rejects.toBeInstanceOf(
+      SwapGuardError,
+    );
     await expect(check(c, intentOf(c, { amountIn: BigInt(c.inAmount) - 1n }))).rejects.toBeInstanceOf(SwapGuardError);
     await expect(check(c, intentOf(c, { minOut: BigInt(c.otherAmountThreshold) * 2n }))).rejects.toBeInstanceOf(SwapGuardError);
     await expect(check(c, intentOf(c), addr(9))).rejects.toBeInstanceOf(SwapGuardError);

@@ -49,7 +49,15 @@ export default function SecurityPage() {
         <ul className="divide-y divide-border/70 overflow-hidden rounded-3xl bg-card ring-1 ring-foreground/10">
           <Row
             title={<Hint term="recoveryPhrase">{t("wallets.security.phraseTitle")}</Hint>}
-            status={!v.hasSeed ? <Badge variant="neutral">{t("wallets.security.notSetUp")}</Badge> : v.seedBackedUp ? <Badge variant="success">{t("wallets.security.backedUp")}</Badge> : <Badge variant="warning">{t("wallets.security.notBackedUp")}</Badge>}
+            status={
+              !v.hasSeed ? (
+                <Badge variant="neutral">{t("wallets.security.notSetUp")}</Badge>
+              ) : v.seedBackedUp ? (
+                <Badge variant="success">{t("wallets.security.backedUp")}</Badge>
+              ) : (
+                <Badge variant="warning">{t("wallets.security.notBackedUp")}</Badge>
+              )
+            }
             description={
               v.hasSeed
                 ? `${t.plural("wallets.security.derivedWallets", v.derivedWallets)}${v.importedWallets > 0 ? `, ${t.plural("wallets.security.importedKeys", v.importedWallets)}` : ""}.`
@@ -90,8 +98,16 @@ export default function SecurityPage() {
               {t("wallets.security.restore")}
             </Button>
           </Row>
-          <Row title={t("wallets.security.vaultTitle")} status={<Badge variant={v.unlocked ? "success" : "neutral"}>{v.unlocked ? t("wallets.security.unlocked") : t("wallets.security.locked")}</Badge>} description={v.autoUnlock ? t("wallets.security.autoUnlock") : t("wallets.security.lockHint")}>
-            <Button variant="outline" disabled={lock.isPending || v.autoUnlock || !v.unlocked} onClick={() => lock.mutate(undefined, { onSuccess: () => toast.success(t("account.vaultLocked")) })}>
+          <Row
+            title={t("wallets.security.vaultTitle")}
+            status={<Badge variant={v.unlocked ? "success" : "neutral"}>{v.unlocked ? t("wallets.security.unlocked") : t("wallets.security.locked")}</Badge>}
+            description={v.autoUnlock ? t("wallets.security.autoUnlock") : t("wallets.security.lockHint")}
+          >
+            <Button
+              variant="outline"
+              disabled={lock.isPending || v.autoUnlock || !v.unlocked}
+              onClick={() => lock.mutate(undefined, { onSuccess: () => toast.success(t("account.vaultLocked")) })}
+            >
               <LockKeyholeIcon data-icon="inline-start" />
               {t("wallets.security.lock")}
             </Button>

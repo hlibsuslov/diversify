@@ -24,9 +24,11 @@ export function batchSummary(d: StrategyDraft): string {
   return Number.isFinite(n) ? tNow.plural("strategies.brief.upTo", n, { mode }) : tNow("strategies.brief.upToUnknown", { mode });
 }
 
-export const costsSummary = (d: StrategyDraft) => tNow("strategies.brief.costs", { fee: d.maxFeePct.trim() || "?", level: lowerFirst(tNow(`strategies.speed.${d.feeLevel}`)) });
+export const costsSummary = (d: StrategyDraft) =>
+  tNow("strategies.brief.costs", { fee: d.maxFeePct.trim() || "?", level: lowerFirst(tNow(`strategies.speed.${d.feeLevel}`)) });
 
-export const protectionSummary = (d: StrategyDraft) => tNow("strategies.brief.protection", { slippage: d.slippagePct.trim() || "?", impact: d.maxImpactPct.trim() || "?" });
+export const protectionSummary = (d: StrategyDraft) =>
+  tNow("strategies.brief.protection", { slippage: d.slippagePct.trim() || "?", impact: d.maxImpactPct.trim() || "?" });
 
 export const venueSummary = (d: StrategyDraft) => (d.dex === "auto" ? tNow("strategies.brief.auto") : dexName(d.dex));
 

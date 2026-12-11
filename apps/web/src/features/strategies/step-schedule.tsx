@@ -25,8 +25,20 @@ export function ScheduleFields({ draft, errors, onChange }: Props) {
   const t = useT();
   return (
     <>
-      <SettingRow label={<span id="schedule-label">{t("strategies.scheduleForm.spend")}</span>} labelExtra={<InfoHint term="pot" />} help={t(MODE_COPY[draft.scheduleMode])} layout="stack">
-        <ToggleGroup type="single" variant="outline" value={draft.scheduleMode} onValueChange={(v) => v && onChange({ scheduleMode: v as StrategyDraft["scheduleMode"] })} aria-labelledby="schedule-label" className="w-full">
+      <SettingRow
+        label={<span id="schedule-label">{t("strategies.scheduleForm.spend")}</span>}
+        labelExtra={<InfoHint term="pot" />}
+        help={t(MODE_COPY[draft.scheduleMode])}
+        layout="stack"
+      >
+        <ToggleGroup
+          type="single"
+          variant="outline"
+          value={draft.scheduleMode}
+          onValueChange={(v) => v && onChange({ scheduleMode: v as StrategyDraft["scheduleMode"] })}
+          aria-labelledby="schedule-label"
+          className="w-full"
+        >
           <SegmentItem value="per_deposit" className="flex-1 px-1.5">
             {t("strategies.scheduleForm.eachDeposit")}
           </SegmentItem>
@@ -75,12 +87,30 @@ export function ScheduleFields({ draft, errors, onChange }: Props) {
           )}
           {draft.every !== "hour" && (
             <SettingRow id="s-at" label={t("strategies.scheduleForm.atUtc")} error={errors.atUtc}>
-              <Input id="s-at" type="time" value={draft.atUtc} onChange={(e) => onChange({ atUtc: e.target.value })} aria-invalid={Boolean(errors.atUtc)} aria-describedby={describedBy("s-at", Boolean(errors.atUtc), false)} className="tabular-nums" />
+              <Input
+                id="s-at"
+                type="time"
+                value={draft.atUtc}
+                onChange={(e) => onChange({ atUtc: e.target.value })}
+                aria-invalid={Boolean(errors.atUtc)}
+                aria-describedby={describedBy("s-at", Boolean(errors.atUtc), false)}
+                className="tabular-nums"
+              />
             </SettingRow>
           )}
         </>
       )}
-      {draft.scheduleMode === "threshold" && <UsdField id="s-threshold" label={t("strategies.scheduleForm.potReaches")} help={t("strategies.help.potReaches")} value={draft.thresholdUsd} error={errors.thresholdUsd} placeholder="25" onChange={(thresholdUsd) => onChange({ thresholdUsd })} />}
+      {draft.scheduleMode === "threshold" && (
+        <UsdField
+          id="s-threshold"
+          label={t("strategies.scheduleForm.potReaches")}
+          help={t("strategies.help.potReaches")}
+          value={draft.thresholdUsd}
+          error={errors.thresholdUsd}
+          placeholder="25"
+          onChange={(thresholdUsd) => onChange({ thresholdUsd })}
+        />
+      )}
     </>
   );
 }

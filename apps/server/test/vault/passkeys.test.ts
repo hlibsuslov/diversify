@@ -159,7 +159,12 @@ describe("passkey vault unlock", () => {
   });
 
   it("is out of reach for API keys", () => {
-    for (const [m, p] of [["GET", "/api/vault/passkeys"], ["POST", "/api/vault/passkeys/unlock"], ["POST", "/api/vault/passkeys/register/options"], ["DELETE", "/api/vault/passkeys/abc"]]) {
+    for (const [m, p] of [
+      ["GET", "/api/vault/passkeys"],
+      ["POST", "/api/vault/passkeys/unlock"],
+      ["POST", "/api/vault/passkeys/register/options"],
+      ["DELETE", "/api/vault/passkeys/abc"],
+    ]) {
       expect(apiKeyAllowed("admin", m!, p!)).toBe(false);
     }
   });

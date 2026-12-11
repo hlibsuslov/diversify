@@ -18,7 +18,12 @@ interface Props {
 
 export function BasketCard({ basket, usedBy, onEdit, onDelete }: Props) {
   const t = useT();
-  const mix = classMix(useTokensByAddress(basket.chain, basket.items.map((i) => i.token).filter((t) => t !== CASH)));
+  const mix = classMix(
+    useTokensByAddress(
+      basket.chain,
+      basket.items.map((i) => i.token).filter((t) => t !== CASH),
+    ),
+  );
   return (
     <Card className="min-w-0">
       <CardHeader>

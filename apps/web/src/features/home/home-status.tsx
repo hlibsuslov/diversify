@@ -63,7 +63,11 @@ export function HomeStatus({ overview }: { overview: Overview }) {
     const since = Date.now() - 30 * DAY_MS;
     const recent = deposits.data.items.filter((d) => d.status !== "ignored" && Date.parse(d.detectedAt) >= since);
     // The list is capped; when it is full of recent rows the count is a floor.
-    return { count: recent.length, usd: recent.reduce((n, d) => n + (d.usdValue ?? 0), 0), more: deposits.data.total > deposits.data.items.length && recent.length === deposits.data.items.length };
+    return {
+      count: recent.length,
+      usd: recent.reduce((n, d) => n + (d.usdValue ?? 0), 0),
+      more: deposits.data.total > deposits.data.items.length && recent.length === deposits.data.items.length,
+    };
   }, [deposits.data]);
 
   const loadingStats = analytics.isPending;
@@ -72,7 +76,10 @@ export function HomeStatus({ overview }: { overview: Overview }) {
   return (
     <Surface className="flex flex-col divide-y overflow-hidden">
       <p className="flex items-center gap-3 p-6 text-xl font-medium md:px-8 md:py-7 md:text-2xl">
-        <span aria-hidden="true" className={cn("size-3 shrink-0 rounded-full", pulse.tone === "ok" ? "bg-success" : pulse.tone === "warn" ? "bg-warning" : "bg-danger")} />
+        <span
+          aria-hidden="true"
+          className={cn("size-3 shrink-0 rounded-full", pulse.tone === "ok" ? "bg-success" : pulse.tone === "warn" ? "bg-warning" : "bg-danger")}
+        />
         {pulse.text}
       </p>
       <dl aria-label={t("home.stats.label")} className="grid grid-cols-2 gap-x-6 gap-y-7 p-6 sm:grid-cols-3 md:p-8 lg:grid-cols-6">

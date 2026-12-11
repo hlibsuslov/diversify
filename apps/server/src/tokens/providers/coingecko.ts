@@ -104,7 +104,11 @@ export function mapRankedAssets(markets: readonly unknown[], coinList: readonly 
     if ((out.get(key)?.rank ?? Infinity) <= rank) return;
     const symbol = cleanText(coin.symbol, 32).toUpperCase();
     out.set(key, {
-      chain, address, coingeckoId: id, rank, symbol,
+      chain,
+      address,
+      coingeckoId: id,
+      rank,
+      symbol,
       name: cleanText(coin.name, 100) || symbol,
       logoUrl: httpsUrlOrNull(coin.image),
       marketCapUsd: coin.market_cap ?? null,
