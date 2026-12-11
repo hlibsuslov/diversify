@@ -4,6 +4,7 @@ import {
   defaultSources,
   defaultTriggerAssets,
   NATIVE,
+  readableTokenName,
   type AddressBookEntry,
   type Analytics,
   type Basket,
@@ -15,6 +16,7 @@ import {
   type Execution,
   type GasStatus,
   type Settings,
+  type StockProvider,
   type Strategy,
   type StrategyState,
   type TelegramStatus,
@@ -78,7 +80,7 @@ interface Seed {
   favorite?: boolean;
   /** Market-cap rank of the canonical contract; omitted = not ranked. */
   rank?: number;
-  stock?: { provider: "xstocks" | "ondo"; ticker: string; isin: string | null; halted: boolean; referencePriceUsd: number | null };
+  stock?: { provider: StockProvider; ticker: string; isin: string | null; halted: boolean; referencePriceUsd: number | null };
 }
 
 const CURATED: Seed[] = [
@@ -617,12 +619,94 @@ function generated(): Seed[] {
   return out;
 }
 
-export function buildTokens(): Token[] {
-  return [...CURATED, ...generated()].map((s) => ({
+/** A made-up address for the demo tokens below: "de" for demo, then the number. Never a real contract. */
+const demo = (n: number) => `0xde${String(n).padStart(38, "0")}`;
+
+/**
+ * NVIDIA on BNB Chain from all three issuers, and a Binance-Peg token, for the token picker's grouped search. The addresses
+ * are made up (see `demo`): real bStocks addresses come only from Binance's list, through the server.
+ */
+const DEMO_BSC: Seed[] = [
+  {
+    chain: "bsc",
+    symbol: "NVDAB",
+    name: "NVIDIA (bStocks)",
+    address: demo(1),
+    decimals: 18,
+    price: 179.6,
+    change: 2.4,
+    liq: 2_400_000,
+    vol: 3_100_000,
+    mcap: null,
+    fdv: null,
+    ageDays: 170,
+    level: "unknown",
+    verified: true,
+    tags: ["stock", "bstocks"],
+    stock: { provider: "bstocks", ticker: "NVDA", isin: null, halted: false, referencePriceUsd: 179.1 },
+  },
+  {
+    chain: "bsc",
+    symbol: "NVDAon",
+    name: "NVIDIA (Ondo Tokenized)",
+    address: demo(2),
+    decimals: 18,
+    price: 179.9,
+    change: 2.5,
+    liq: 1_200_000,
+    vol: 800_000,
+    mcap: null,
+    fdv: null,
+    ageDays: 280,
+    level: "low",
+    verified: true,
+    tags: ["stock", "ondo"],
+    stock: { provider: "ondo", ticker: "NVDA", isin: null, halted: false, referencePriceUsd: 179.1 },
+  },
+  {
+    chain: "bsc",
+    symbol: "NVDAx",
+    name: "NVIDIA xStock",
+    address: demo(3),
+    decimals: 18,
+    price: 180.4,
+    change: 2.6,
+    liq: 650_000,
+    vol: 420_000,
+    mcap: null,
+    fdv: null,
+    ageDays: 330,
+    level: "low",
+    verified: true,
+    tags: ["stock", "xstocks"],
+    stock: { provider: "xstocks", ticker: "NVDA", isin: "US67066G1040", halted: false, referencePriceUsd: 179.1 },
+  },
+  {
+    chain: "bsc",
+    symbol: "ETH",
+    name: "Binance-Peg Ethereum Token",
+    address: demo(4),
+    decimals: 18,
+    rank: 31,
+    price: 3410.8,
+    change: 1.7,
+    liq: 96_000_000,
+    vol: 210_000_000,
+    mcap: null,
+    fdv: null,
+    ageDays: 1900,
+    level: "low",
+    verified: true,
+    tags: ["bridged"],
+  },
+];
+
+function toToken(s: Seed, r: () => number): Token {
+  return {
     chain: s.chain,
     address: s.address,
     symbol: s.symbol,
-    name: s.name,
+    name: readableTokenName(s.symbol, s.name),
     decimals: s.decimals,
     logoUrl: null,
     assetClass: s.stock ? ("stock" as const) : ("crypto" as const),
@@ -640,16 +724,21 @@ export function buildTokens(): Token[] {
       priceChange24hPct: s.change,
       pairCreatedAt: iso(s.ageDays * DAY),
       topPairUrl: null,
-      updatedAt: iso(Math.round(rand() * 20) * MIN),
+      updatedAt: iso(Math.round(r() * 20) * MIN),
     },
     risk: {
       level: s.level,
       flags: (s.flags ?? []).map(([code, severity, message]) => ({ code, severity, message })),
-      checkedAt: iso(Math.round(1 + rand() * 40) * MIN),
+      checkedAt: iso(Math.round(1 + r() * 40) * MIN),
     },
     rank: s.rank ?? null,
     updatedAt: iso(5 * MIN),
-  }));
+  };
+}
+
+export function buildTokens(): Token[] {
+  // The demo tokens take no numbers from the shared generator, so every other seed value stays as it was.
+  return [...[...CURATED, ...generated()].map((s) => toToken(s, rand)), ...DEMO_BSC.map((s) => toToken(s, () => 0.5))];
 }
 
 /**

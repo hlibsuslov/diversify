@@ -7,7 +7,7 @@ import {
   diffBasket,
   mergeSources,
   rebalanceOf,
-  TRUSTED_RANK_MAX,
+  readableTokenName,
   type Basket,
   type BasketChange,
   type BasketInput,
@@ -30,7 +30,8 @@ import {
 } from "@diversify/shared";
 import type { SignedTx } from "../chains/types.ts";
 import { type Db, tx } from "./db.ts";
-import { tokenOrderBy } from "../tokens/order.ts";
+import { relevanceOrderBy, STOCK_GROUP_KEY, tokenOrderBy } from "../tokens/order.ts";
+import { stablecoinCondition, tokenSearch, trustedCondition, type SqlPart } from "../tokens/search.ts";
 
 type Row = Record<string, unknown>;
 const now = () => new Date().toISOString();
@@ -245,14 +246,20 @@ export class Store {
   countTokens(chain: ChainKey): number {
     return Number((this.db.prepare("SELECT COUNT(*) c FROM tokens WHERE chain = ?").get(chain) as Row).c);
   }
-  queryTokens(q: TokenQuery): { items: Token[]; total: number } {
+  /**
+   * One page of the catalog. With `trusted` and a search, `hidden` says how many more tokens match outside the trusted universe.
+   * The picker order (`relevance`) puts the closest matches first and keeps each stock's issuers together; see tokens/search.ts.
+   */
+  queryTokens(q: TokenQuery): { items: Token[]; total: number; hidden?: number } {
     const where: string[] = [];
     const args: (string | number)[] = [];
+    const text = q.q?.trim() ?? "";
+    let tier: SqlPart = { sql: "0", args: [] };
     if (q.chain) where.push("chain = ?"), args.push(q.chain);
-    if (q.q) {
-      const like = `%${q.q.replace(/[%_]/g, "")}%`;
-      where.push("(symbol LIKE ? OR name LIKE ? OR address = ?)");
-      args.push(like, like, q.q.trim().startsWith("0x") ? q.q.trim().toLowerCase() : q.q.trim());
+    if (text) {
+      const search = tokenSearch(text, q.chain);
+      where.push(search.where.sql), args.push(...search.where.args);
+      tier = search.tier;
     }
     if (q.verified) where.push("verified = 1");
     if (q.favorite) where.push("favorite = 1");
@@ -265,16 +272,29 @@ export class Store {
     }
     if (q.tag) where.push("EXISTS (SELECT 1 FROM json_each(tokens.tags) WHERE value = ?)"), args.push(q.tag);
     if (q.assetClass) where.push("asset_class = ?"), args.push(q.assetClass);
-    if (q.trusted) {
-      where.push(
-        "(mcap_rank <= ? OR (asset_class = 'stock' AND json_extract(stock, '$.provider') IN ('xstocks', 'ondo') AND COALESCE(json_extract(stock, '$.halted'), 0) = 0))",
-      );
-      args.push(TRUSTED_RANK_MAX);
+    if (q.stablecoin) {
+      const stable = stablecoinCondition(q.chain);
+      where.push(stable.sql), args.push(...stable.args);
     }
+    const count = (conds: string[], values: (string | number)[]) =>
+      Number((this.db.prepare(`SELECT COUNT(*) c FROM tokens ${conds.length ? `WHERE ${conds.join(" AND ")}` : ""}`).get(...values) as Row).c);
+    const all = { where: [...where], args: [...args] };
+    const trusted = trustedCondition();
+    if (q.trusted) where.push(trusted.sql), args.push(...trusted.args);
+    if (q.untrusted) where.push(`NOT ${trusted.sql}`), args.push(...trusted.args);
     const w = where.length ? `WHERE ${where.join(" AND ")}` : "";
-    const total = Number((this.db.prepare(`SELECT COUNT(*) c FROM tokens ${w}`).get(...args) as Row).c);
-    const rows = this.db.prepare(`SELECT * FROM tokens ${w} ORDER BY ${tokenOrderBy(q.sort, q.dir)} LIMIT ? OFFSET ?`).all(...args, q.limit, q.offset) as Row[];
-    return { items: rows.map(tokenRow), total };
+    const total = count(where, args);
+    const rows = (
+      q.relevance
+        ? this.db
+            .prepare(
+              `SELECT * FROM (SELECT *, ${tier.sql} AS match_tier, ${STOCK_GROUP_KEY} AS group_key FROM tokens ${w}) ORDER BY ${relevanceOrderBy(q.sort, q.dir)} LIMIT ? OFFSET ?`,
+            )
+            .all(...tier.args, ...args, q.limit, q.offset)
+        : this.db.prepare(`SELECT * FROM tokens ${w} ORDER BY ${tokenOrderBy(q.sort, q.dir)} LIMIT ? OFFSET ?`).all(...args, q.limit, q.offset)
+    ) as Row[];
+    const page = { items: rows.map(tokenRow), total };
+    return q.trusted && !q.untrusted && text ? { ...page, hidden: count(all.where, all.args) - total } : page;
   }
   /**
    * Tokens worth keeping market data fresh for: favorites, strategy targets, and everything a strategy has bought. The last
@@ -934,7 +954,7 @@ function tokenRow(r: Row): Token {
     stock: json(r.stock, null),
     address: String(r.address),
     symbol: String(r.symbol),
-    name: String(r.name),
+    name: readableTokenName(String(r.symbol), String(r.name)),
     decimals: Number(r.decimals),
     logoUrl: str(r.logo_url),
     sources: json(r.sources, []),

@@ -1,0 +1,135 @@
+{
+  "code": "000000",
+  "message": null,
+  "messageDetail": null,
+  "data": [
+    {
+      "chainId": "56",
+      "contractAddress": "0x00000000000000000000000000000000B5700001",
+      "symbol": "NVDAB",
+      "ticker": "NVDA",
+      "type": 3,
+      "assetType": 1,
+      "multiplier": "1.001901611752538141",
+      "cs": "NVDABUSDT",
+      "asset": "NVDAB",
+      "lastUpdateTime": 1796190079011,
+      "d": 18
+    },
+    {
+      "chainId": "56",
+      "contractAddress": "0x00000000000000000000000000000000b5700002",
+      "symbol": "SNXXB",
+      "ticker": "SNXX",
+      "type": 3,
+      "assetType": 3,
+      "multiplier": "0.125",
+      "cs": "SNXXBUSDT",
+      "asset": "SNXXB",
+      "d": 18
+    },
+    {
+      "chainId": "56",
+      "contractAddress": "0x00000000000000000000000000000000b5700003",
+      "symbol": "BRKBB",
+      "ticker": "BRK.B",
+      "type": 3,
+      "assetType": 1,
+      "multiplier": "1",
+      "cs": "BRKBBUSDT",
+      "asset": "BRKBB",
+      "d": 18
+    },
+    {
+      "chainId": "56",
+      "contractAddress": "0x00000000000000000000000000000000b5700004",
+      "symbol": "TENCENTB",
+      "ticker": "00700",
+      "type": 3,
+      "multiplier": "1",
+      "cs": "TENCENTBUSDT",
+      "asset": "TENCENTB",
+      "d": 18
+    },
+    {
+      "chainId": "56",
+      "contractAddress": "0x00000000000000000000000000000000b5700005",
+      "symbol": "NVDAon",
+      "ticker": "NVDA",
+      "type": 3,
+      "assetType": 1,
+      "multiplier": "1",
+      "d": 18
+    },
+    {
+      "chainId": "56",
+      "contractAddress": "0x00000000000000000000000000000000b5700006",
+      "symbol": "TSLAon",
+      "ticker": "TSLA",
+      "type": 1,
+      "assetType": 1,
+      "multiplier": "1",
+      "d": 18
+    },
+    {
+      "chainId": "CT_501",
+      "contractAddress": "Xs0000000000000000000000000000000000000000B57",
+      "symbol": "TSLAx",
+      "ticker": "TSLA",
+      "type": 2,
+      "assetType": 1,
+      "multiplier": "1",
+      "d": 8
+    },
+    {
+      "chainId": "1",
+      "contractAddress": "0x00000000000000000000000000000000b5700007",
+      "symbol": "MUB",
+      "ticker": "MU",
+      "type": 3,
+      "multiplier": "1",
+      "d": 18
+    },
+    {
+      "chainId": "56",
+      "contractAddress": "not-an-address",
+      "symbol": "MUB",
+      "ticker": "MU",
+      "type": 3,
+      "multiplier": "1",
+      "d": 18
+    },
+    {
+      "chainId": "56",
+      "contractAddress": "0x00000000000000000000000000000000b5700008",
+      "symbol": "ZZZZB",
+      "ticker": "ZZZZ",
+      "type": 3,
+      "multiplier": "-2",
+      "d": 18
+    },
+    {
+      "chainId": "56",
+      "contractAddress": "0x00000000000000000000000000000000b5700009",
+      "symbol": "QQQB",
+      "ticker": "QQQ",
+      "type": 3,
+      "assetType": 3,
+      "multiplier": "1.000724838657573033",
+      "cs": "QQQBUSDT",
+      "asset": "QQQB"
+    },
+    { "chainId": "56", "symbol": "AAPLB", "ticker": "AAPL", "type": 3 },
+    "garbage",
+    {
+      "chainId": "56",
+      "contractAddress": "0x00000000000000000000000000000000B5700001",
+      "symbol": "NVDAB",
+      "ticker": "NVDA",
+      "type": 3,
+      "multiplier": "1",
+      "d": 18
+    }
+  ],
+  "success": true
+}

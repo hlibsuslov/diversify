@@ -19,6 +19,17 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
   what a strategy holds now and roughly how many batches until every token is on target. The basket editor shows it for
   each strategy that buys the basket before you save, and *Holdings vs targets* in a strategy is now a table: target, share
   now, share of the next buy and a note per token, under a line with the next buy's amount and split.
+- **bStocks.** Binance's tokenized US stocks on BNB Chain are a third stock issuer in the token catalog
+  (`stock.provider: "bstocks"`), read from Binance's own list on www.binance.com together with the other stock lists.
+  They follow the same stock rules as xStocks and Ondo: US market hours, the premium limit against the share price
+  xStocks quotes, and a halt. They are not in the trusted universe yet (whether any wallet may receive them is still
+  open), so *Top 1000 only* lists them apart. Hong Kong listings in the same list are left out: the stock rules know US
+  hours only. Part of #28.
+- **Token search finds what people mean.** A company name finds its stock from every issuer ("nvidia" finds NVDA), and
+  `GET /api/tokens` takes `relevance=true` for the picker order: the chain's coin as its wrapped token first ("bnb" finds
+  WBNB), then exact symbols and named stocks, with the issuers of one stock listed together. `untrusted=true` lists what
+  `trusted` leaves out, `stablecoin=true` lists dollar stablecoins, and with `trusted` and `q` the answer says how many
+  matches it hid (`hidden`). MCP `search_tokens` uses the new order.
 
 ### Changed
 
@@ -57,6 +68,7 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
   new token takes what is left, or starts empty; a removed token's share becomes what is left, and the stablecoin share
   is added the same way, no longer at 10% taken from the others. The server's rule is unchanged: a basket that doesn't
   add up to 100% is never sent.
+- Binance-Peg tokens read "ETH (Binance-Peg)" instead of "Binance-Peg Ethereum Token" wherever token names are shown.
 
 ### Fixed
 

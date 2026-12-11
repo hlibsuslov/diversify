@@ -1,10 +1,21 @@
-import { CHAINS, NATIVE, normalizeAsset, type ChainKey, type Token, type TokenMarket, type TokenRisk } from "@diversify/shared";
+import {
+  CHAINS,
+  NATIVE,
+  normalizeAsset,
+  TRUSTED_STOCK_PROVIDERS,
+  type ChainKey,
+  type StockProvider,
+  type Token,
+  type TokenMarket,
+  type TokenRisk,
+} from "@diversify/shared";
 import { MOCK_TOKENS } from "../chains/mock/driver.ts";
 import type { ChainRegistry } from "../chains/registry.ts";
 import { errorMessage } from "../chains/registry.ts";
 import type { RiskFlag } from "../chains/types.ts";
 import type { Store } from "../db/store.ts";
 import type { EventBus } from "../engine/events.ts";
+import { fetchBStocks } from "./providers/bstocks.ts";
 import { fetchCoinGeckoTop, type CoinGeckoOptions, type RankedAsset, type RankedChain } from "./providers/coingecko.ts";
 import { fetchMarketData } from "./providers/dexscreener.ts";
 import { chunk } from "./providers/http.ts";
@@ -26,8 +37,8 @@ const RANKS_FAILED_KEY = "tokens.ranksFailedAt";
 const STOCKS_RETRY_MS = 7 * 24 * 3_600_000;
 const STOCKS_SYNCED_KEY = "tokens.stocksSyncedAt";
 const RANKED_CHAINS: readonly RankedChain[] = ["ethereum", "bsc", "solana"];
-/** Issuer decimals (verified on-chain): xStocks 18 on EVM / 8 on Solana, Ondo 18 / 9. */
-const STOCK_DECIMALS = { xstocks: { evm: 18, solana: 8 }, ondo: { evm: 18, solana: 9 } } as const;
+/** Issuer decimals (verified on-chain) for lists that leave them out: xStocks 18 on EVM / 8 on Solana, Ondo 18 / 9. Binance's bStocks list carries its own. */
+const STOCK_DECIMALS: Partial<Record<StockProvider, { evm: number; solana: number }>> = { xstocks: { evm: 18, solana: 8 }, ondo: { evm: 18, solana: 9 } };
 
 /** Token catalog: token lists + on-chain metadata + market data + safety analysis, cached in SQLite. */
 export class TokenCatalog {
@@ -98,32 +109,33 @@ export class TokenCatalog {
 
   /**
    * Tokenized stocks from the issuers' own lists (xStocks API, Ondo token list + verified Jupiter
-   * mints). Decimals are fixed per issuer and chain (checked on-chain during research) when the
-   * list omits them.
+   * mints, Binance's bStocks list). Decimals are fixed per issuer and chain (checked on-chain during
+   * research) when the list omits them; a stock whose decimals nobody states is left out.
    */
   async syncStocks(): Promise<number> {
-    const [x, ondo] = await Promise.all([fetchXStocks().catch(() => []), fetchOndoStocks().catch(() => [])]);
+    const [x, ondo, b] = await Promise.all([fetchXStocks().catch(() => []), fetchOndoStocks().catch(() => []), fetchBStocks().catch(() => [])]);
     let added = 0;
     this.store.transaction(() => {
-      for (const s of [...x, ...ondo]) {
+      for (const s of [...x, ...ondo, ...b]) {
         if (!this.chains.enabled(s.chain)) continue;
         const address = normalizeAsset(s.chain, s.address);
-        const decimals = s.decimals ?? STOCK_DECIMALS[s.stock.provider][s.chain === "solana" ? "solana" : "evm"];
-        if (this.store.upsertTokenSeed({ ...s, address, decimals, tags: [...s.tags, "stock", s.stock.provider] })) added++;
+        const decimals = s.decimals ?? STOCK_DECIMALS[s.stock.provider]?.[s.chain === "solana" ? "solana" : "evm"];
+        if (decimals === undefined) continue;
+        if (this.store.upsertTokenSeed({ ...s, address, decimals, tags: [...new Set([...s.tags, "stock", s.stock.provider])] })) added++;
         const prev = this.store.getToken(s.chain, address)?.stock;
         this.store.setTokenStock(s.chain, address, {
           provider: s.stock.provider,
           ticker: s.stock.ticker,
           isin: s.stock.isin,
           halted: s.stock.halted,
-          multiplier: prev?.multiplier ?? null,
+          multiplier: s.stock.multiplier ?? prev?.multiplier ?? null,
           referencePriceUsd: prev?.referencePriceUsd ?? null,
           referenceAt: prev?.referenceAt ?? null,
         });
       }
     });
-    if (x.length + ondo.length > 0) this.store.setKv(STOCKS_SYNCED_KEY, new Date().toISOString());
-    this.bus.log("info", "tokens.stocks", `Tokenized stocks synced: ${x.length} xStocks, ${ondo.length} Ondo deployments`, { added });
+    if (x.length + ondo.length + b.length > 0) this.store.setKv(STOCKS_SYNCED_KEY, new Date().toISOString());
+    this.bus.log("info", "tokens.stocks", `Tokenized stocks synced: ${x.length} xStocks, ${ondo.length} Ondo deployments, ${b.length} bStocks`, { added });
     return added;
   }
 
@@ -207,7 +219,14 @@ export class TokenCatalog {
   /**
    * Underlying share price (USD) and how many shares one whole token represents. EVM xStocks fold
    * the corporate-action multiplier into balanceOf, so 1 token = 1 share there; Solana Token-2022
-   * mints keep raw balances, so shares = raw × multiplier.
+   * mints keep raw balances, so shares = raw × multiplier. Ondo and bStocks take the share price
+   * xStocks quotes for the same ticker.
+   *
+   * bStocks: it is not documented whether balanceOf folds Binance's multiplier in, so one token
+   * counts as min(1, multiplier) shares, which is right or too few either way: the premium check
+   * can only come out higher than the real premium and hold a buy back, never let one through. The
+   * multiplier is read again from Binance's list with every new reference price; when the list
+   * can't say, there is no reference.
    */
   async stockReference(chain: ChainKey, address: string): Promise<{ priceUsd: number; unitsPerToken: number } | null> {
     const token = this.store.getToken(chain, address);
@@ -219,9 +238,11 @@ export class TokenCatalog {
     if (price === null) {
       price = stock.provider === "xstocks" ? await fetchXStockReferencePrice(token.symbol) : await fetchOndoReferencePrice(stock.ticker);
       if (chain === "solana" && stock.provider === "xstocks") multiplier = (await fetchXStockMultiplier(token.symbol, "solana"))?.current ?? multiplier;
+      if (stock.provider === "bstocks") multiplier = (await fetchBStocks({ timeoutMs: 10_000 })).find((b) => b.address === address)?.stock.multiplier ?? null;
       this.store.setTokenStock(chain, address, { ...stock, referencePriceUsd: price, referenceAt: new Date().toISOString(), multiplier });
     }
     if (price === null || price <= 0) return null;
+    if (stock.provider === "bstocks") return multiplier === null ? null : { priceUsd: price, unitsPerToken: Math.min(1, multiplier) };
     return { priceUsd: price, unitsPerToken: chain === "solana" ? (multiplier ?? 1) : 1 };
   }
 
@@ -330,10 +351,10 @@ export function marketFlags(m: TokenMarket | null): RiskFlag[] {
  * Risk never gates a buy; this only keeps the displayed level honest.
  */
 const ISSUER_CONTROLS = new Set(["freeze_authority", "permanent_delegate", "mint_authority", "transfer_hook", "default_frozen"]);
-const TRUSTED_STOCK_PROVIDERS = new Set(["xstocks", "ondo"]);
+const TRUSTED_PROVIDERS = new Set<string>(TRUSTED_STOCK_PROVIDERS);
 
 export function isTrustedIssuer(t: Pick<Token, "assetClass" | "stock" | "rank">): boolean {
-  if (t.assetClass === "stock") return Boolean(t.stock && TRUSTED_STOCK_PROVIDERS.has(t.stock.provider));
+  if (t.assetClass === "stock") return Boolean(t.stock && TRUSTED_PROVIDERS.has(t.stock.provider));
   return t.rank !== null && t.rank !== undefined;
 }
 

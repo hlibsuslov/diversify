@@ -24,7 +24,7 @@ We aim to acknowledge within 72 hours and to ship a fix for critical issues with
 ## Out of scope
 
 - Losses from your own strategy choices, market moves, slippage you configured, or tokens you chose to buy.
-- Third-party services (RPC providers, Jupiter, DEXes, xStocks/Ondo).
+- Third-party services (RPC providers, Jupiter, DEXes, xStocks/Ondo/Binance's bStocks).
 - Running the panel exposed to the internet against the documentation (it is meant for localhost or a private network such as Tailscale/WireGuard).
 
 ## Hardening checklist for operators

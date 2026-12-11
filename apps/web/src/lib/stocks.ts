@@ -1,6 +1,6 @@
 import type { StockInfo, Token } from "@diversify/shared";
 
-export const PROVIDER_NAME: Record<StockInfo["provider"], string> = { xstocks: "xStocks", ondo: "Ondo" };
+export const PROVIDER_NAME: Record<StockInfo["provider"], string> = { xstocks: "xStocks", ondo: "Ondo", bstocks: "bStocks" };
 
 export const isStock = (t: Pick<Token, "assetClass"> | undefined | null): boolean => t?.assetClass === "stock";
 

@@ -203,9 +203,13 @@ export const TokenMarket = z.object({
 });
 export type TokenMarket = z.infer<typeof TokenMarket>;
 
-/** Tokenized equity details (xStocks, Ondo Global Markets). */
+/** Issuers of tokenized stocks: xStocks (Backed), Ondo Global Markets, and Binance's bStocks (BNB Chain only). */
+export const StockProvider = z.enum(["xstocks", "ondo", "bstocks"]);
+export type StockProvider = z.infer<typeof StockProvider>;
+
+/** Tokenized equity details (xStocks, Ondo Global Markets, bStocks). */
 export const StockInfo = z.object({
-  provider: z.enum(["xstocks", "ondo"]),
+  provider: StockProvider,
   /** Underlying ticker, e.g. TSLA. */
   ticker: z.string(),
   isin: z.string().nullable(),
@@ -247,6 +251,11 @@ export type Token = z.infer<typeof Token>;
 
 /** The trusted universe: the top N crypto assets by market cap, plus stocks from trusted issuers. */
 export const TRUSTED_RANK_MAX = 1000;
+/**
+ * Stock issuers whose tokens belong to the trusted universe. bStocks are listed but left out until it is known whether any
+ * wallet can receive them: their transfers may carry holder or region rules.
+ */
+export const TRUSTED_STOCK_PROVIDERS: readonly StockProvider[] = ["xstocks", "ondo"];
 
 export const TokenQuery = z.object({
   chain: ChainKey.optional(),
@@ -258,8 +267,18 @@ export const TokenQuery = z.object({
   maxRisk: z.enum(["low", "medium", "high"]).optional(),
   tag: z.string().optional(),
   assetClass: AssetClass.optional(),
-  /** Only the trusted universe: rank <= TRUSTED_RANK_MAX, or a tokenized stock from xStocks / Ondo that is not halted. */
+  /** Only the trusted universe: rank <= TRUSTED_RANK_MAX, or a tokenized stock from a trusted issuer that is not halted. */
   trusted: z.coerce.boolean().optional(),
+  /** Only what `trusted` leaves out: the matches a picker lists apart, under "not in the top 1000". */
+  untrusted: z.coerce.boolean().optional(),
+  /** Only dollar stablecoins: the ones the engine prices at $1, and tokens a list tags "stablecoin". */
+  stablecoin: z.coerce.boolean().optional(),
+  /**
+   * Picker order. With q: the closest matches first (the chain's coin as its wrapped token, then an exact symbol or the stocks
+   * a ticker or company name names, then symbols and names that start with q). With or without q, the issuers of one stock on
+   * one chain follow each other, where the group's first row would be. The chosen sort orders everything within that.
+   */
+  relevance: z.coerce.boolean().optional(),
   sort: z.enum(["liquidity", "volume", "marketCap", "change24h", "symbol", "updated", "rank", "price", "chain", "pairAge"]).default("liquidity"),
   /** Direction of the shown value. Left out, each sort runs its natural way (see TOKEN_SORT_DEFAULT_DIR). Rows with no value always come last. */
   dir: z.enum(["asc", "desc"]).optional(),
@@ -284,7 +303,12 @@ export const TOKEN_SORT_DEFAULT_DIR: Record<TokenSort, "asc" | "desc"> = {
 };
 export const TokenImport = z.object({ chain: ChainKey, address: z.string().min(20) });
 export const TokenPatch = z.object({ favorite: z.boolean().optional(), tags: z.array(z.string()).optional() });
-export const TokenPage = z.object({ items: z.array(Token), total: z.number() });
+export const TokenPage = z.object({
+  items: z.array(Token),
+  total: z.number(),
+  /** With `trusted` and q: how many more tokens match outside the trusted universe (ask again with `untrusted` to list them). */
+  hidden: z.number().int().min(0).optional(),
+});
 
 // ---------- Strategies ----------
 

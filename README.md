@@ -34,7 +34,7 @@ stocks on DEXes and sends it to your cold wallet.**
 
 - **Deposit-triggered DCA.** Not "every Monday" but "money arrived, buy with it": salary, cashback or freelance
   payments sent to a strategy's address are invested automatically, in full or as a set share.
-- **Baskets, not single pairs.** Weighted baskets that mix top-1000 crypto and tokenized stocks (xStocks, Ondo),
+- **Baskets, not single pairs.** Weighted baskets that mix top-1000 crypto and tokenized stocks (xStocks, Ondo, bStocks),
   sector rotation, buy-only rebalancing toward target weights at a speed you choose
   ([basket changes](docs/BASKET_CHANGES.md)), and a "keep in stablecoins" share.
 - **Your server, your keys.** Runs on a Raspberry Pi or a VPS. Keys are encrypted on your machine and sign locally.

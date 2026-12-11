@@ -25,6 +25,8 @@ describe("trusted issuers", () => {
 
   it("does not trust unknown stock providers or unranked tokens", () => {
     expect(isTrustedIssuer(stock("someone") as Parameters<typeof isTrustedIssuer>[0])).toBe(false);
+    // Listed, but not trusted until it is known whether any wallet can receive them.
+    expect(isTrustedIssuer(stock("bstocks") as Parameters<typeof isTrustedIssuer>[0])).toBe(false);
     expect(isTrustedIssuer({ assetClass: "crypto", rank: null, stock: null })).toBe(false);
     expect(isTrustedIssuer({ assetClass: "crypto", rank: 3, stock: null })).toBe(true);
   });

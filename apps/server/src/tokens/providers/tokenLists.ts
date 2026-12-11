@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { ChainKey } from "@diversify/shared";
+import type { ChainKey, StockProvider } from "@diversify/shared";
 import { cleanText, getJson, httpsUrlOrNull, LIST_MAX_BYTES, type ProviderOptions } from "./http.ts";
 
 /** A token as listed by a public token list, before on-chain or market enrichment. */
@@ -18,16 +18,18 @@ export interface TokenSeed {
   tags: string[];
 }
 
-/** A tokenized stock or ETF (xStocks, Ondo Global Markets). Decimals are null when the provider does not report them. */
+/** A tokenized stock or ETF (xStocks, Ondo Global Markets, bStocks). Decimals are null when the provider does not report them. */
 export type StockSeed = Omit<TokenSeed, "decimals"> & {
   decimals: number | null;
   stock: {
-    provider: "xstocks" | "ondo";
+    provider: StockProvider;
     /** Underlying ticker, e.g. TSLA. */
     ticker: string;
     isin: string | null;
     /** The issuer halted trading or minting: never buy while true. */
     halted: boolean;
+    /** Corporate-action multiplier when the list carries one (bStocks); otherwise it is read later or stays unknown. */
+    multiplier?: number | null;
   };
 };
 
