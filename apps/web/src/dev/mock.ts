@@ -7,8 +7,10 @@ import {
   CHAINS,
   cleanSources,
   diffBasket,
+  formatUnits,
   LIVE_CONFIRM_PHRASE,
   NATIVE,
+  toFloat,
   TRUSTED_RANK_MAX,
   type AddressBookEntry,
   type Basket,
@@ -161,10 +163,11 @@ function quote(chain: ChainKey, assetIn: string, assetOut: string, amountIn: str
   };
 }
 
-function settle(ex: Execution, to: Execution["status"], delay = 1400) {
+function settle(ex: Execution, to: Execution["status"], delay = 1400, error?: string) {
   setTimeout(() => {
     ex.status = to;
     ex.updatedAt = new Date().toISOString();
+    if (error) ex.error = error;
     if (to === "confirmed") {
       ex.actualOut = ex.expectedOut;
       ex.txHash = `0x${seed.hex(64)}`;
@@ -174,7 +177,7 @@ function settle(ex: Execution, to: Execution["status"], delay = 1400) {
   }, delay);
 }
 
-function newExecution(partial: Partial<Execution> & Pick<Execution, "chain" | "walletId" | "assetIn" | "amountIn" | "kind">): Execution {
+function newExecution(partial: Partial<Execution> & Pick<Execution, "chain" | "walletId" | "assetIn" | "amountIn" | "kind">, failWith?: string): Execution {
   const now = new Date().toISOString();
   const ex: Execution = {
     id: seed.newId("x"),
@@ -204,7 +207,10 @@ function newExecution(partial: Partial<Execution> & Pick<Execution, "chain" | "w
   };
   db.executions.unshift(ex);
   emit({ type: "execution", execution: { ...ex } });
-  if (ex.status === "pending") settle(ex, "confirmed");
+  if (ex.status === "pending") {
+    if (failWith) settle(ex, "failed", 1400, failWith);
+    else settle(ex, "confirmed");
+  }
   return ex;
 }
 
@@ -368,19 +374,67 @@ route("DELETE", "/wallets/:id", ({ params }) => {
   db.strategies = db.strategies.filter((s) => s.walletId !== params.id);
   return { ok: true };
 });
-route("GET", "/wallets/:id/balances", ({ params }) => db.balances[params.id as string] ?? []);
+route("GET", "/wallets/:id/balances", ({ params }) => {
+  const rows = db.balances[params.id as string] ?? [];
+  const w = db.wallets.find((x) => x.id === params.id);
+  // Like the server: the chain's coin is always listed, even at zero.
+  if (!w || rows.some((b) => b.asset === NATIVE)) return rows;
+  return [{ asset: NATIVE, symbol: CHAINS[w.chain].nativeSymbol, decimals: CHAINS[w.chain].nativeDecimals, amount: "0", usdValue: 0 }, ...rows];
+});
 // Contract wallets need a real browser wallet on a real chain, so the mock only explains itself.
 route("POST", "/vaults/prepare", () => {
   throw new MockHttpError(400, "mock_mode", "Contract wallets cannot be created in mock mode.");
 });
+/** About what the networks charge for a transfer; on EVM the engine keeps the most the network can ask plus a margin. */
+function mockTransferFee(chain: ChainKey, asset: string): { fee: bigint; reserve: bigint } {
+  if (CHAINS[chain].kind === "solana") {
+    const fee = asset === NATIVE ? 5_020n : 5_800n;
+    return { fee, reserve: fee };
+  }
+  const fee = (asset === NATIVE ? 21_000n : 52_000n) * 2_000_000_000n; // at 2 gwei
+  return { fee, reserve: fee * 3n };
+}
+/** The fee of a transfer from `w` and the most it can send: the balance, less the fee reserve for the chain's coin. */
+function mockEstimate(w: Wallet, asset: string) {
+  const held = (db.balances[w.id] ?? []).find((b) => b.asset.toLowerCase() === asset.toLowerCase());
+  const balance = BigInt(held?.amount ?? "0");
+  const { fee, reserve } = mockTransferFee(w.chain, asset);
+  const keep = asset === NATIVE ? reserve : 0n;
+  return { balance, fee, keep, max: balance > keep ? balance - keep : 0n };
+}
+route("GET", "/wallets/:id/withdraw-estimate", ({ params, query }) => {
+  const w = find(db.wallets, params.id, "Wallet");
+  const asset = query.get("asset") ?? NATIVE;
+  if (asset !== NATIVE) assetInfo(w.chain, asset);
+  const e = mockEstimate(w, asset);
+  const usd = toFloat(e.fee, CHAINS[w.chain].nativeDecimals) * (seed.NATIVE_PRICE[w.chain] ?? 0);
+  return { asset, balance: e.balance.toString(), fee: e.fee.toString(), feeUsd: Math.round(usd * 10_000) / 10_000, max: e.max.toString() };
+});
 route("POST", "/withdraw", ({ body }) => {
   const w = find(db.wallets, body.walletId, "Wallet");
   const to = String(body.to).toLowerCase();
-  // Same rule as the server: a saved address or another of your wallets on the same chain.
+  // Same rule as the server: a saved address, or another enabled wallet on the same chain whose key is held here.
   if (to === w.address.toLowerCase()) throw new MockHttpError(400, "same_wallet", "That is the same wallet");
-  if (![...db.addressBook, ...db.wallets].some((e) => e.chain === w.chain && e.address.toLowerCase() === to))
+  const own = db.wallets.filter((o) => o.enabled && o.hasKey && o.keySource !== "watch");
+  if (![...db.addressBook, ...own].some((e) => e.chain === w.chain && e.address.toLowerCase() === to))
     throw new MockHttpError(400, "not_in_address_book", `${body.to} is neither in the address book nor one of your wallets on ${CHAINS[w.chain].name}`);
-  return newExecution({ kind: "withdraw", chain: w.chain, walletId: w.id, assetIn: body.asset, amountIn: body.amount, toAddress: body.to });
+  // Same as the engine: the chain's coin pays its own fee, so an amount the fee doesn't fit beside sends the balance minus the fee.
+  let amount = BigInt(body.amount);
+  let note: string | null = null;
+  let failWith: string | undefined;
+  if (body.asset === NATIVE) {
+    const e = mockEstimate(w, NATIVE);
+    const coin = (v: bigint) => `${formatUnits(v, CHAINS[w.chain].nativeDecimals, CHAINS[w.chain].nativeDecimals)} ${CHAINS[w.chain].nativeSymbol}`;
+    if (e.max === 0n) failWith = `The wallet holds ${coin(e.balance)}, not enough for this transfer's network fee (${coin(e.keep)}); nothing was sent`;
+    else if (amount > e.max) {
+      amount = e.max;
+      note = "Sent balance minus the network fee";
+    }
+  }
+  return newExecution(
+    { kind: "withdraw", chain: w.chain, walletId: w.id, assetIn: body.asset, amountIn: amount.toString(), toAddress: body.to, ...(note ? { note } : {}) },
+    failWith,
+  );
 });
 
 // Tokens

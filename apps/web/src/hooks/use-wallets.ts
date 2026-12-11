@@ -1,6 +1,6 @@
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { Balance, Execution, GasStatus, Wallet, WalletCreate } from "@diversify/shared";
-import type { RevealedKey } from "@/lib/types";
+import { TERMINAL_STATUSES, type Balance, type Execution, type GasStatus, type Wallet, type WalletCreate, type WithdrawEstimate } from "@diversify/shared";
+import type { Page, RevealedKey } from "@/lib/types";
 import { api } from "@/lib/api";
 import { qk } from "@/lib/query-keys";
 
@@ -14,6 +14,13 @@ export function useWalletBalances(walletId: string | undefined) {
     queryFn: () => api.get<Balance[]>(`/wallets/${walletId}/balances`),
     enabled: Boolean(walletId),
     staleTime: 30_000,
+  });
+}
+
+/** Balances of several wallets at once, sharing the cache of useWalletBalances. */
+export function useBalancesOf(walletIds: string[]) {
+  return useQueries({
+    queries: walletIds.map((id) => ({ queryKey: qk.balances(id), queryFn: () => api.get<Balance[]>(`/wallets/${id}/balances`), staleTime: 30_000 })),
   });
 }
 
@@ -48,6 +55,34 @@ export function useWithdraw() {
     meta: { silent: true },
     mutationFn: (v: { walletId: string; asset: string; amount: string; to: string }) => api.post<Execution>("/withdraw", { ...v, confirm: true }),
     onSuccess: (_d, v) => Promise.all([qc.invalidateQueries({ queryKey: qk.balances(v.walletId) }), qc.invalidateQueries({ queryKey: qk.executionsAll })]),
+  });
+}
+
+/** Network fee and the most that can be sent, per asset, as the engine will reserve them (see GET /api/wallets/:id/withdraw-estimate). */
+export function useWithdrawEstimates(walletId: string, assets: string[], to: string | undefined) {
+  return useQueries({
+    queries: assets.map((asset) => ({
+      queryKey: [...qk.balances(walletId), "estimate", asset, to ?? ""],
+      queryFn: () => api.get<WithdrawEstimate>(`/wallets/${walletId}/withdraw-estimate`, { asset, to }),
+      staleTime: 30_000,
+      // Picking a destination asks again (a contract recipient costs more gas); the last answer for the same asset stands in meanwhile.
+      placeholderData: (previous: WithdrawEstimate | undefined) => (previous?.asset === asset ? previous : undefined),
+      retry: false,
+    })),
+  });
+}
+
+/** The withdrawals just queued, refreshed by the live stream and, until every one has settled, every few seconds. */
+export function useTrackedWithdrawals(walletId: string, ids: string[]) {
+  return useQuery({
+    queryKey: qk.executions({ walletId, kind: "withdraw", tracked: ids }),
+    queryFn: ({ signal }) => api.get<Page<Execution>>("/executions", { walletId, kind: "withdraw", limit: 50 }, signal),
+    enabled: ids.length > 0,
+    select: (page) => page.items.filter((e) => ids.includes(e.id)),
+    refetchInterval: (query) => {
+      const items = query.state.data?.items.filter((e) => ids.includes(e.id)) ?? [];
+      return items.length === ids.length && items.every((e) => TERMINAL_STATUSES.includes(e.status)) ? false : 3_000;
+    },
   });
 }
 

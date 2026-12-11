@@ -68,6 +68,8 @@ import {
   WalletCreate,
   WalletUpdate,
   Withdraw,
+  WithdrawEstimate,
+  WithdrawEstimateQuery,
 } from "@diversify/shared";
 import { z } from "zod";
 import type { MockCall } from "./mock-api.ts";
@@ -304,7 +306,25 @@ export const ROUTES: Record<string, RouteContract> = {
     samples: (s) => {
       const w = keyWallet(s);
       const to = pick(s.book, "Ethereum address book entry", (e) => e.chain === w.chain).address;
-      return [{ path: "/withdraw", body: { walletId: w.id, asset: NATIVE, amount: "10000000000000000", to, confirm: true } }];
+      return [
+        { path: "/withdraw", body: { walletId: w.id, asset: NATIVE, amount: "10000000000000000", to, confirm: true } },
+        // More than the balance less the fee: sent as the balance minus the fee, with a note.
+        { path: "/withdraw", body: { walletId: w.id, asset: NATIVE, amount: "1000000000000000000000", to, confirm: true } },
+      ];
+    },
+  },
+  "GET /wallets/:id/withdraw-estimate": {
+    declared: "WithdrawEstimate",
+    schema: WithdrawEstimate,
+    samples: (s) => {
+      const w = keyWallet(s);
+      const to = pick(s.book, "Ethereum address book entry", (e) => e.chain === w.chain).address;
+      const queries: Record<string, string>[] = [{ asset: NATIVE }, { asset: NATIVE, to }, { asset: ethToken(s).address, to }];
+      for (const q of queries) WithdrawEstimateQuery.parse(q);
+      return [
+        ...queries.map((q) => ({ path: `/wallets/${w.id}/withdraw-estimate?${new URLSearchParams(q)}` })),
+        ...s.wallets.filter((x) => x.hasKey && x.id !== w.id).map((x) => ({ path: `/wallets/${x.id}/withdraw-estimate?asset=${NATIVE}` })),
+      ];
     },
   },
 

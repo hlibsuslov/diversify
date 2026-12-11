@@ -9,6 +9,14 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 
 ## [Unreleased]
 
+### Changed
+
+- The panel's Send dialog: one large amount field with its USD value and the balance under it, 25/50/75% and *Max*
+  (which takes this transfer's network fee off the chain's coin and says so); destinations grouped as *Your wallets*
+  (strategy wallets first, with the strategy and the balance) and *Address book*; a review of from, to, the amount
+  received and the network fee; and after sending, each transfer's progress (queued, sent, confirmed) with its explorer
+  link, or why it failed. Watch-only wallets are no longer offered as destinations; the server never accepted them.
+
 ### Fixed
 
 - Deleting a wallet while the engine was preparing a trade for it no longer stops the engine: the trade's row is gone,
