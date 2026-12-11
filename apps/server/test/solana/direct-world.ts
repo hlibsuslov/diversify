@@ -3,7 +3,7 @@ import { address, getBase64Encoder, getTransactionDecoder } from "@solana/kit";
 import { findAssociatedTokenPda } from "@solana-program/token";
 import { expect, vi } from "vitest";
 import { generateSolanaKey } from "../../src/chains/solana/keys.ts";
-import { SolanaDriver } from "../../src/chains/solana/driver.ts";
+import type { SolanaDriver } from "../../src/chains/solana/driver.ts";
 import type { PreparedTx, SwapQuote } from "../../src/chains/types.ts";
 import {
   addr,

@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { CHAINS, formatUnits, normalizeAsset, type ChainKey } from "@diversify/shared";
 import { errorMessage, type ChainRegistry } from "../chains/registry.ts";
 import type { ScanResult } from "../chains/types.ts";
-import { type DepositRow, type ExecutionRow, type Store, type WalletRow } from "../db/store.ts";
+import type { DepositRow, ExecutionRow, Store, WalletRow } from "../db/store.ts";
 import type { TokenCatalog } from "../tokens/catalog.ts";
 import type { EventBus } from "./events.ts";
 import { planDeposit } from "./planner.ts";
