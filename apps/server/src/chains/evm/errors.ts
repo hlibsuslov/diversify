@@ -1,4 +1,4 @@
-import { BaseError, ContractFunctionRevertedError, decodeErrorResult } from "viem";
+import { BaseError, ContractFunctionRevertedError, ContractFunctionZeroDataError, HttpRequestError, RpcRequestError, decodeErrorResult } from "viem";
 import type { Abi } from "viem";
 import { diversifyVaultAbi, diversifyVaultFactoryAbi } from "./vault-abi.ts";
 
@@ -64,10 +64,30 @@ export function errorText(err: unknown): string {
   return parts.join(" | ").toLowerCase();
 }
 
-/** The call ran and failed deterministically (revert, no data from a missing contract, no funds), not an RPC outage. */
+/** `err` and its causes, through viem errors, plain Errors and the raw JSON-RPC error object; at most 9 (a chain can loop). */
+function causeChain(err: unknown): unknown[] {
+  const chain: unknown[] = [];
+  for (let e = err; e !== null && e !== undefined && chain.length < 9; e = (e as { cause?: unknown }).cause) chain.push(e);
+  return chain;
+}
+
+/**
+ * The call ran and failed deterministically (revert, no data from a missing contract, no funds), not an RPC outage.
+ * Judged on what the node answered, never on viem's own wording: viem calls any JSON-RPC -32603 from a contract read
+ * "reverted" (ContractFunctionRevertedError, with the node's message as its reason), an overloaded node's internal
+ * error included. Anything the node did not say failed in execution is an outage, to retry.
+ */
 export function isExecutionFailure(err: unknown): boolean {
-  if (err instanceof BaseError && err.walk((e) => e instanceof ContractFunctionRevertedError)) return true;
-  return /revert|returned no data|insufficient funds|gas required exceeds|out of gas|invalid opcode/.test(errorText(err));
+  const chain = causeChain(err);
+  // An HTTP error status is a failing node or the proxy in front of it, whatever its body says (viem retries it too).
+  if (chain.some((e) => (e instanceof HttpRequestError || e instanceof RpcRequestError) && (e.status === 429 || (e.status ?? 0) >= 500))) return false;
+  // Revert bytes come only from the EVM: on the node's error, or in a provider's { data } wrapper (Hardhat, MetaMask).
+  if (chain.some((e) => revertDataOf(e) !== null || revertDataOf((e as { data?: unknown } | null)?.data) !== null)) return true;
+  // A read that returned "0x": no contract at the address.
+  if (chain.some((e) => e instanceof ContractFunctionZeroDataError)) return true;
+  // The node's message (`details` of viem errors, the message of plain ones), not viem's summaries ("… reverted.").
+  const said = chain.map((e) => (e instanceof BaseError ? e.details : e instanceof Error ? e.message : typeof e === "string" ? e : ""));
+  return /revert|insufficient funds|gas required exceeds|out of gas|invalid opcode/.test(said.join(" | ").toLowerCase());
 }
 
 function revertDataOf(e: unknown): string | null {
