@@ -19,6 +19,10 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
   ("New ones start paused"). It started on, so a strategy saved as the form opened began collecting at once.
 - Token icon downloads now give up after 10 seconds in total, redirects included, so a slow host cannot hold a download
   open. Fixes #8.
+- EVM: a node's internal error (`-32603`) on the reference quote no longer switches off the price-impact limit for that
+  buy; the quote fails and is retried. An RPC error now counts as a revert only when the node says so (revert data, or a
+  message that the call reverted), so a failing node also no longer reads as "no route" or as a failed simulation, and an
+  HTTP 5xx or 429 answer is always retried. Fixes #7.
 
 ### Security
 

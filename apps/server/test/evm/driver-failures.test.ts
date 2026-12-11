@@ -549,16 +549,18 @@ describe("error classification (errors.ts)", () => {
     const wrapped = new Error("Swap step failed", { cause: inner });
     expect(errorText(wrapped)).toMatch(/^swap step failed \| .*stf/);
     expect(isExecutionFailure(wrapped)).toBe(true);
+    expect(isExecutionFailure(new Error("Swap step failed", { cause: new Error("execution reverted: STF") }))).toBe(true);
     expect(isExecutionFailure(new Error("Swap step failed", { cause: new Error("ECONNRESET") }))).toBe(false);
   });
 
-  it("errorText stops on a cause chain that loops back on itself", () => {
+  it("errorText and isExecutionFailure stop on a cause chain that loops back on itself", () => {
     const a = new Error("A") as Error & { cause?: unknown };
     const b = new Error("B", { cause: a });
     a.cause = b;
     const text = errorText(a);
     expect(text.startsWith("a | b | a")).toBe(true);
     expect(text.split(" | ").length).toBeLessThanOrEqual(10);
+    expect(isExecutionFailure(a)).toBe(false);
   });
 
   it("values that are not errors still produce text, and a reason is one line of at most 300 characters", () => {

@@ -1,4 +1,5 @@
 import { createServer } from "node:http";
+import type { ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 
 /** Throw from a handler to answer with a JSON-RPC error (viem maps code 3 to a revert, -32000 to InvalidInput). */
@@ -9,6 +10,19 @@ export class RpcError extends Error {
     super(message);
     this.code = code;
     this.data = data;
+  }
+}
+
+/**
+ * Throw from a handler to fail the HTTP request instead of answering it: an error status with a body (text, or JSON for
+ * an object: a failing node, or the proxy or rate limiter in front of it), a reset connection, or no answer at all (the
+ * client gives up on its own timeout).
+ */
+export class HttpFailure extends Error {
+  readonly failure: { status: number; body: unknown } | "reset" | "silence";
+  constructor(failure: HttpFailure["failure"]) {
+    super(typeof failure === "string" ? failure : `HTTP ${failure.status}`);
+    this.failure = failure;
   }
 }
 
@@ -41,12 +55,28 @@ export async function startFakeRpc(handlers: Record<string, RpcHandler>): Promis
     }
   };
 
+  const silent: ServerResponse[] = [];
   const server = createServer((req, res) => {
     let body = "";
     req.on("data", (chunk) => (body += chunk));
     req.on("end", () => {
       const parsed = JSON.parse(body);
-      const response = Array.isArray(parsed) ? parsed.map(answer) : answer(parsed);
+      let response: unknown;
+      try {
+        response = Array.isArray(parsed) ? parsed.map(answer) : answer(parsed);
+      } catch (err) {
+        if (!(err instanceof HttpFailure)) throw err;
+        const { failure } = err;
+        if (failure === "reset") req.socket.resetAndDestroy();
+        else if (failure === "silence") silent.push(res);
+        else {
+          const text = typeof failure.body === "string";
+          res.statusCode = failure.status;
+          res.setHeader("content-type", text ? "text/plain" : "application/json");
+          res.end(text ? failure.body : JSON.stringify(failure.body));
+        }
+        return;
+      }
       res.setHeader("content-type", "application/json");
       res.end(JSON.stringify(response));
     });
@@ -57,7 +87,10 @@ export async function startFakeRpc(handlers: Record<string, RpcHandler>): Promis
   return {
     url: `http://127.0.0.1:${port}`,
     calls,
-    close: () => new Promise<void>((resolve, reject) => server.close((err) => (err ? reject(err) : resolve()))),
+    close: () => {
+      for (const res of silent.splice(0)) res.destroy();
+      return new Promise<void>((resolve, reject) => server.close((err) => (err ? reject(err) : resolve())));
+    },
   };
 }
 

@@ -227,8 +227,7 @@ describe("price impact", () => {
     await expect(driver.quote(buy())).rejects.toThrow(/header not found/);
   });
 
-  // BUG (https://github.com/hlibsuslov/diversify/issues/7): errors.ts isExecutionFailure takes a contract read's JSON-RPC -32603 "internal error" for a revert (viem wraps it in ContractFunctionRevertedError), so the impact comes back null and the executor's impact limit is skipped
-  it.fails("a node's -32603 internal error on the reference trade fails the quote too", async () => {
+  it("a node's -32603 internal error on the reference trade fails the quote too", async () => {
     const { driver } = await driverWith(
       market({
         v3: (x) => {
