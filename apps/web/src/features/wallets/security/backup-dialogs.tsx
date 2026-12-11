@@ -57,7 +57,14 @@ function DownloadForm({ onClose }: { onClose: () => void }) {
       <form onSubmit={submit} className="flex flex-col gap-5" noValidate>
         <Field data-invalid={backup.isError || undefined}>
           <FieldLabel htmlFor="backup-password">{t("auth.vault.masterPassword")}</FieldLabel>
-          <Input id="backup-password" type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} aria-invalid={backup.isError} />
+          <Input
+            id="backup-password"
+            type="password"
+            autoComplete="current-password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            aria-invalid={backup.isError}
+          />
           {backup.isError && <FieldError>{backup.error.message}</FieldError>}
         </Field>
         <DialogFooter>
@@ -119,12 +126,28 @@ function RestoreForm({ onClose }: { onClose: () => void }) {
         <FieldGroup>
           <Field data-invalid={Boolean(fileError) || undefined}>
             <FieldLabel htmlFor="restore-file">{t("wallets.security.backup.file")}</FieldLabel>
-            <Input id="restore-file" type="file" accept="application/json,.json" onChange={(e) => { setFile(e.target.files?.[0] ?? null); setFileError(null); }} aria-invalid={Boolean(fileError)} />
+            <Input
+              id="restore-file"
+              type="file"
+              accept="application/json,.json"
+              onChange={(e) => {
+                setFile(e.target.files?.[0] ?? null);
+                setFileError(null);
+              }}
+              aria-invalid={Boolean(fileError)}
+            />
             {fileError && <FieldError>{fileError}</FieldError>}
           </Field>
           <Field data-invalid={restore.isError || undefined}>
             <FieldLabel htmlFor="restore-password">{t("wallets.security.backup.filePassword")}</FieldLabel>
-            <Input id="restore-password" type="password" autoComplete="off" value={password} onChange={(e) => setPassword(e.target.value)} aria-invalid={restore.isError} />
+            <Input
+              id="restore-password"
+              type="password"
+              autoComplete="off"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              aria-invalid={restore.isError}
+            />
             {restore.isError ? <FieldError>{restore.error.message}</FieldError> : <FieldDescription>{t("wallets.security.backup.fileHelp")}</FieldDescription>}
           </Field>
         </FieldGroup>

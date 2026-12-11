@@ -54,7 +54,15 @@ export function useCreateVault() {
   const qc = useQueryClient();
   return useMutation({
     meta: { silent: true },
-    mutationFn: async ({ chain, label, onStep }: { chain: ChainKey; label: string; onStep: (step: VaultStep) => void }): Promise<{ wallet: Wallet; confirmed: boolean }> => {
+    mutationFn: async ({
+      chain,
+      label,
+      onStep,
+    }: {
+      chain: ChainKey;
+      label: string;
+      onStep: (step: VaultStep) => void;
+    }): Promise<{ wallet: Wallet; confirmed: boolean }> => {
       const eth = window.ethereum;
       if (!eth) throw new VaultFlowError(tNow("auth.walletErrors.noEvm"));
 
@@ -76,7 +84,10 @@ export function useCreateVault() {
       try {
         onStep("sign");
         await switchChain(eth, chain, createTx.chainId);
-        hash = (await eth.request({ method: "eth_sendTransaction", params: [{ from: owner, to: createTx.to, data: createTx.data, value: hex(BigInt(createTx.value)) }] })) as string;
+        hash = (await eth.request({
+          method: "eth_sendTransaction",
+          params: [{ from: owner, to: createTx.to, data: createTx.data, value: hex(BigInt(createTx.value)) }],
+        })) as string;
       } catch (err) {
         // Nothing was sent, so nothing was deployed: drop the draft wallet instead of leaving it in the list.
         await api.delete(`/wallets/${wallet.id}`).catch(() => undefined);

@@ -3,10 +3,28 @@ import { address, getBase64Encoder, getTransactionDecoder } from "@solana/kit";
 import { findAssociatedTokenPda } from "@solana-program/token";
 import { expect, vi } from "vitest";
 import { generateSolanaKey } from "../../src/chains/solana/keys.ts";
-import { SolanaDriver } from "../../src/chains/solana/driver.ts";
+import type { SolanaDriver } from "../../src/chains/solana/driver.ts";
 import type { PreparedTx, SwapQuote } from "../../src/chains/types.ts";
 import {
-  addr, createAtaIdempotent, driver, JUP, json, TOKEN_PROGRAM, jupiterRouteTx, mockNetwork, parsedMint, parsedTokenAccount, rawSystemAccount, rawTokenAccount, RpcError, rpcContext, simulation, tokenEntry, USDC, WSOL, wsolWrap,
+  addr,
+  createAtaIdempotent,
+  driver,
+  JUP,
+  json,
+  TOKEN_PROGRAM,
+  jupiterRouteTx,
+  mockNetwork,
+  parsedMint,
+  parsedTokenAccount,
+  rawSystemAccount,
+  rawTokenAccount,
+  RpcError,
+  rpcContext,
+  simulation,
+  tokenEntry,
+  USDC,
+  WSOL,
+  wsolWrap,
   type RouteTxOptions,
 } from "./helpers.ts";
 
@@ -112,7 +130,12 @@ export async function world(options: WorldOptions = {}): Promise<World> {
   const parsed = new Map<string, unknown>([
     [JUP, options.outMint ?? parsedMint()],
     [USDC, parsedMint()],
-    [outAta, options.recipientAccount === undefined ? parsedTokenAccount({ program: outProgram, mint: JUP, owner: B, amount: BigInt(OUT_BEFORE) }) : options.recipientAccount],
+    [
+      outAta,
+      options.recipientAccount === undefined
+        ? parsedTokenAccount({ program: outProgram, mint: JUP, owner: B, amount: BigInt(OUT_BEFORE) })
+        : options.recipientAccount,
+    ],
   ]);
   const raw = new Map<string, unknown>([
     [A, rawSystemAccount(WALLET_LAMPORTS)],
@@ -135,7 +158,8 @@ export async function world(options: WorldOptions = {}): Promise<World> {
     sent: [],
     swapBodies: () => w.net.httpCalls.filter((c) => c.url.endsWith("/swap")).map((c) => JSON.parse(String(c.init.body)) as Record<string, unknown>),
   };
-  const guard = (method: string, fn: (params: unknown[]) => unknown) => (params: unknown[]) => (w.failing.has(method) ? new RpcError(-32000, `${method} is unavailable`) : fn(params));
+  const guard = (method: string, fn: (params: unknown[]) => unknown) => (params: unknown[]) =>
+    w.failing.has(method) ? new RpcError(-32000, `${method} is unavailable`) : fn(params);
   w.net = mockNetwork({
     rpc: {
       getAccountInfo: guard("getAccountInfo", ([a]) => rpcContext(parsed.get(a as string) ?? null)),
@@ -149,7 +173,10 @@ export async function world(options: WorldOptions = {}): Promise<World> {
         return "signature";
       },
     },
-    http: async (url) => (url.endsWith("/swap") ? json({ swapTransaction: await w.swapTransaction(), lastValidBlockHeight: 479_999_000, simulationError: w.jupiterSimulationError }) : json({ error: `unexpected request ${url}` }, 500)),
+    http: async (url) =>
+      url.endsWith("/swap")
+        ? json({ swapTransaction: await w.swapTransaction(), lastValidBlockHeight: 479_999_000, simulationError: w.jupiterSimulationError })
+        : json({ error: `unexpected request ${url}` }, 500),
   });
   return w;
 }
@@ -204,7 +231,8 @@ export async function deliver(d: SolanaDriver, txs: PreparedTx[], minOut = MIN_O
   for (const tx of txs) {
     const sim = await d.simulate(tx, A);
     if (!sim.ok) throw new Error(`Simulation failed (${tx.label}): ${sim.error}`);
-    if (tx.label === "swap" && sim.amountOut !== null && sim.amountOut < minOut) throw new Error(`Simulation returned ${sim.amountOut} below the minimum ${minOut}; not signing`);
+    if (tx.label === "swap" && sim.amountOut !== null && sim.amountOut < minOut)
+      throw new Error(`Simulation returned ${sim.amountOut} below the minimum ${minOut}; not signing`);
     await d.broadcast(await d.sign(tx, KEY.secret));
   }
 }

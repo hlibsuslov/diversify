@@ -108,8 +108,17 @@ export function CreatePasswordForm() {
           )}
         </Field>
 
-        <label htmlFor="vault-understood" className={cn("flex cursor-pointer items-start gap-3 rounded-xl bg-warning-soft p-3.5 transition-shadow", missingAck && "ring-2 ring-destructive/50")}>
-          <Checkbox id="vault-understood" className="mt-0.5" aria-invalid={missingAck || undefined} checked={understood} onCheckedChange={(v) => setUnderstood(v === true)} />
+        <label
+          htmlFor="vault-understood"
+          className={cn("flex cursor-pointer items-start gap-3 rounded-xl bg-warning-soft p-3.5 transition-shadow", missingAck && "ring-2 ring-destructive/50")}
+        >
+          <Checkbox
+            id="vault-understood"
+            className="mt-0.5"
+            aria-invalid={missingAck || undefined}
+            checked={understood}
+            onCheckedChange={(v) => setUnderstood(v === true)}
+          />
           <span className="flex flex-col gap-0.5 text-sm leading-snug">
             <span className="font-medium">{t("auth.vault.noRecovery")}</span>
             <span className="text-foreground/75">{t("auth.vault.noRecoveryHint")}</span>

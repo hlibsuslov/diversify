@@ -37,7 +37,7 @@ export type TxFees = Eip1559Fees | LegacyFees;
 
 /** One read of the fee market; levels are derived from it without more RPC calls. */
 export type FeeSnapshot =
-  | { model: "eip1559"; /** Base fee of the next block. */ baseFee: bigint; tips: Record<FeeLevel, bigint> }
+  | { model: "eip1559" /** Base fee of the next block. */; baseFee: bigint; tips: Record<FeeLevel, bigint> }
   | { model: "gas-price"; prices: Record<FeeLevel, bigint> };
 
 export function median(values: readonly bigint[]): bigint {

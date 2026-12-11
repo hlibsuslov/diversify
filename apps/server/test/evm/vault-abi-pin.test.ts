@@ -34,10 +34,7 @@ function release(manifest: Record<string, unknown> = {}) {
   const [, tag, commit] = header!;
   const files = { "vault-abi.ts": sha256(releaseFile) };
   writeFileSync(join(dir, "vault-abi.ts"), releaseFile);
-  writeFileSync(
-    join(dir, "manifest.json"),
-    JSON.stringify({ name: "diversify-vaults", version: tag!.slice(1), commit, files, ...manifest }),
-  );
+  writeFileSync(join(dir, "manifest.json"), JSON.stringify({ name: "diversify-vaults", version: tag!.slice(1), commit, files, ...manifest }));
   return tag!;
 }
 

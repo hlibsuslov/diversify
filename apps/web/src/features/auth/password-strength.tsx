@@ -5,7 +5,13 @@ interface Strength {
   score: 0 | 1 | 2 | 3 | 4;
 }
 
-const LABEL: Record<Strength["score"], MessageKey | null> = { 0: null, 1: "auth.password.weak", 2: "auth.password.fair", 3: "auth.password.good", 4: "auth.password.strong" };
+const LABEL: Record<Strength["score"], MessageKey | null> = {
+  0: null,
+  1: "auth.password.weak",
+  2: "auth.password.fair",
+  3: "auth.password.good",
+  4: "auth.password.strong",
+};
 
 /** Cheap local heuristic: length dominates, character variety adds a little. Not a security guarantee. */
 export function measureStrength(pw: string): Strength {

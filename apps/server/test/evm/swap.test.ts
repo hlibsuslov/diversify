@@ -71,9 +71,7 @@ describe("V3 swap calldata", () => {
     const call = swapCall({ dex: pancake, payload, ...base });
     const decoded = decodeFunctionData({ abi: swapRouterAbi, data: call.data });
     expect(decoded.functionName).toBe("exactInput");
-    expect(lower(decoded.args)).toEqual(
-      lower([{ path, recipient: RECIPIENT, deadline: DEADLINE, amountIn: 1_000_000n, amountOutMinimum: 990_000n }]),
-    );
+    expect(lower(decoded.args)).toEqual(lower([{ path, recipient: RECIPIENT, deadline: DEADLINE, amountIn: 1_000_000n, amountOutMinimum: 990_000n }]));
   });
 
   it("native input rides on msg.value for both router kinds", () => {
@@ -84,9 +82,7 @@ describe("V3 swap calldata", () => {
 
   it("refuses a payload of the wrong family", () => {
     expect(() => swapCall({ dex: dex("ethereum", "uniswap-v2"), payload, ...base })).toThrow(/V2/);
-    expect(() => swapCall({ dex: dex("ethereum", "uniswap-v3"), payload: { ...payload, kind: "v2", fees: [] }, ...base })).toThrow(
-      /V3/,
-    );
+    expect(() => swapCall({ dex: dex("ethereum", "uniswap-v3"), payload: { ...payload, kind: "v2", fees: [] }, ...base })).toThrow(/V3/);
   });
 });
 

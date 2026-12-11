@@ -57,9 +57,20 @@ export class SoftAuthenticator {
   private cose(): Map<number, Cbor> {
     const jwk = this.keys.publicKey.export({ format: "jwk" });
     if (this.alg === "ES256") {
-      return new Map<number, Cbor>([[1, 2], [3, -7], [-1, 1], [-2, Buffer.from(jwk.x!, "base64url")], [-3, Buffer.from(jwk.y!, "base64url")]]);
+      return new Map<number, Cbor>([
+        [1, 2],
+        [3, -7],
+        [-1, 1],
+        [-2, Buffer.from(jwk.x!, "base64url")],
+        [-3, Buffer.from(jwk.y!, "base64url")],
+      ]);
     }
-    return new Map<number, Cbor>([[1, 1], [3, -8], [-1, 6], [-2, Buffer.from(jwk.x!, "base64url")]]);
+    return new Map<number, Cbor>([
+      [1, 1],
+      [3, -8],
+      [-1, 6],
+      [-2, Buffer.from(jwk.x!, "base64url")],
+    ]);
   }
 
   private authData(rpId: string, attested: boolean): Buffer {
@@ -90,7 +101,13 @@ export class SoftAuthenticator {
   }
 
   create(rpId: string, challenge: string, origin: string) {
-    const attestationObject = encodeCbor(new Map<string, Cbor>([["fmt", "none"], ["attStmt", new Map()], ["authData", this.authData(rpId, true)]]));
+    const attestationObject = encodeCbor(
+      new Map<string, Cbor>([
+        ["fmt", "none"],
+        ["attStmt", new Map()],
+        ["authData", this.authData(rpId, true)],
+      ]),
+    );
     return { credentialId: this.id, clientDataJSON: b64u(this.clientData("webauthn.create", challenge, origin)), attestationObject: b64u(attestationObject) };
   }
 
@@ -99,6 +116,12 @@ export class SoftAuthenticator {
     const clientDataJSON = this.clientData("webauthn.get", challenge, origin);
     const data = Buffer.concat([authenticatorData, sha256(clientDataJSON)]);
     const signature = this.alg === "ES256" ? sign("sha256", data, this.keys.privateKey) : sign(null, data, this.keys.privateKey);
-    return { credentialId: this.id, clientDataJSON: b64u(clientDataJSON), authenticatorData: b64u(authenticatorData), signature: b64u(signature), prf: b64u(this.prf(prfSalt)) };
+    return {
+      credentialId: this.id,
+      clientDataJSON: b64u(clientDataJSON),
+      authenticatorData: b64u(authenticatorData),
+      signature: b64u(signature),
+      prf: b64u(this.prf(prfSalt)),
+    };
   }
 }

@@ -173,13 +173,15 @@ function readTools(): Tool[] {
         const ids = new Set([...probe.strategies.map((s) => s.walletId), ...probe.notInvested.map((w) => w.walletId)]);
         const gas = new Map<string, GasResult>();
         await Promise.all(
-          wallets.filter((w) => ids.has(w.id) && w.hasKey).map(async (w) => {
-            try {
-              gas.set(w.id, { gas: await api.get(`/api/wallets/${encodeURIComponent(w.id)}/gas`, GasStatus, { timeoutMs: 30_000 }) });
-            } catch (error) {
-              gas.set(w.id, { error: error instanceof Error ? error.message : String(error) });
-            }
-          }),
+          wallets
+            .filter((w) => ids.has(w.id) && w.hasKey)
+            .map(async (w) => {
+              try {
+                gas.set(w.id, { gas: await api.get(`/api/wallets/${encodeURIComponent(w.id)}/gas`, GasStatus, { timeoutMs: 30_000 }) });
+              } catch (error) {
+                gas.set(w.id, { error: error instanceof Error ? error.message : String(error) });
+              }
+            }),
         );
         const report = depositAddressReport(wallets, strategies, baskets, (id) => gas.get(id) ?? null);
         return { text: depositAddressesText(report), data: report };
@@ -262,7 +264,12 @@ function readTools(): Tool[] {
           }
           throw error;
         }
-        const lookup = await resolveAssets(preview.legs.flatMap((l) => [{ chain: strategy.chain, asset: l.assetIn }, { chain: strategy.chain, asset: l.assetOut }]));
+        const lookup = await resolveAssets(
+          preview.legs.flatMap((l) => [
+            { chain: strategy.chain, asset: l.assetIn },
+            { chain: strategy.chain, asset: l.assetOut },
+          ]),
+        );
         return {
           text: `Strategy ${untrusted(strategy.name, 60)} (${strategy.chain}, ${strategy.enabled ? "enabled" : "disabled"})\n${batchPreviewText(preview, strategy.chain, lookup)}`,
           data: { strategyId, chain: strategy.chain, preview },
@@ -282,7 +289,10 @@ function readTools(): Tool[] {
         verifiedOnly: z.boolean().optional().describe("Only tokens from curated lists."),
         minLiquidityUsd: z.number().min(0).optional().describe("Minimum liquidity of the top pair, in USD."),
         maxRisk: z.enum(["low", "medium", "high"]).optional().describe("Highest acceptable risk level."),
-        sort: z.enum(["liquidity", "volume", "marketCap", "change24h", "symbol", "updated"]).default("liquidity").describe("Sort order (default liquidity, highest first)."),
+        sort: z
+          .enum(["liquidity", "volume", "marketCap", "change24h", "symbol", "updated"])
+          .default("liquidity")
+          .describe("Sort order (default liquidity, highest first)."),
         limit: limitField(20, 100),
       },
       annotations: READ_ONLY,
@@ -335,7 +345,8 @@ function readTools(): Tool[] {
     defineTool({
       name: "list_deposits",
       title: "Recent deposits",
-      description: "Most recent incoming deposits detected on the watched wallets, newest first, with amount, USD value, confirmation status and whether it was simulated.",
+      description:
+        "Most recent incoming deposits detected on the watched wallets, newest first, with amount, USD value, confirmation status and whether it was simulated.",
       inputSchema: { limit: limitField(20, 100) },
       annotations: READ_ONLY,
       async run({ limit }, { api, resolveAssets }) {
@@ -363,7 +374,8 @@ function readTools(): Tool[] {
     defineTool({
       name: "get_analytics",
       title: "Performance analytics",
-      description: "Invested amount, current value, PnL and fees overall and per strategy (with actual vs target weight per holding), plus a daily series, for a time range.",
+      description:
+        "Invested amount, current value, PnL and fees overall and per strategy (with actual vs target weight per holding), plus a daily series, for a time range.",
       inputSchema: { range: z.enum(["7d", "30d", "90d", "all"]).default("30d").describe("Time range (default 30d).") },
       annotations: READ_ONLY,
       async run({ range }, { api }) {
@@ -396,7 +408,10 @@ function readTools(): Tool[] {
         assetOut: assetField("Asset to buy"),
         ...amountFields,
         slippageBps: z.number().int().min(1).max(5000).optional().describe("Slippage tolerance in basis points (100 = 1%). Server default if omitted."),
-        dex: z.union([z.literal("auto"), DexId]).optional().describe('DEX to use, or "auto" for the best quote (default).'),
+        dex: z
+          .union([z.literal("auto"), DexId])
+          .optional()
+          .describe('DEX to use, or "auto" for the best quote (default).'),
       },
       annotations: READ_ONLY,
       async run(a, { api, resolveAssets }) {
@@ -442,7 +457,10 @@ function readTools(): Tool[] {
         if (enabled) {
           try {
             const overview = await api.get("/api/overview", Overview);
-            warning = overview.tradingMode === "live" ? " The engine is in LIVE mode: this strategy can now spend real funds." : " The engine is in paper mode: trades are simulated.";
+            warning =
+              overview.tradingMode === "live"
+                ? " The engine is in LIVE mode: this strategy can now spend real funds."
+                : " The engine is in paper mode: trades are simulated.";
             if (overview.killSwitch) warning += " The kill switch is ON, so nothing trades until it is switched off.";
           } catch {
             // The strategy is already enabled; the mode note is only a courtesy.

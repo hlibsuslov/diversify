@@ -2,7 +2,18 @@ import { getBase58Decoder, getBase64Encoder, getCompiledTransactionMessageDecode
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DirectUnsupportedError, type PreparedTx } from "../../src/chains/types.ts";
 import {
-  A, ATTACKER, B, deliver, exampleRent, expectNothingSigned, makeQuote, messageBytesOf, pda, verifySignature, watchedDriver, world,
+  A,
+  ATTACKER,
+  B,
+  deliver,
+  exampleRent,
+  expectNothingSigned,
+  makeQuote,
+  messageBytesOf,
+  pda,
+  verifySignature,
+  watchedDriver,
+  world,
 } from "./direct-world.ts";
 import { addr, ATA_PROGRAM, JUP, parsedMint, parsedTokenAccount, prefundedSystemAccount, TOKEN_2022, TOKEN_PROGRAM, USDC, WSOL } from "./helpers.ts";
 
@@ -26,7 +37,16 @@ describe("direct delivery: the recipient's account exists (SPL)", () => {
     expect(txs[0]!.costs).toBeUndefined();
     expect(txs[0]!.payload).toMatchObject({
       outAsset: JUP,
-      direct: { recipient: B, destinationAta: w.outAta, inputMint: USDC, outputMint: JUP, amountIn: "10000000", minOut: "3027005", inputTokenProgram: TOKEN_PROGRAM, outputTokenProgram: TOKEN_PROGRAM },
+      direct: {
+        recipient: B,
+        destinationAta: w.outAta,
+        inputMint: USDC,
+        outputMint: JUP,
+        amountIn: "10000000",
+        minOut: "3027005",
+        inputTokenProgram: TOKEN_PROGRAM,
+        outputTokenProgram: TOKEN_PROGRAM,
+      },
     });
     const body = w.swapBodies()[0]!;
     expect(body).toMatchObject({ userPublicKey: A, destinationTokenAccount: w.outAta, wrapAndUnwrapSol: true });
@@ -45,7 +65,10 @@ describe("direct delivery: the recipient's account exists (SPL)", () => {
     const sim = await d.simulate(tx!, A);
 
     expect(sim).toMatchObject({ ok: true, error: null, fee: 5200n, amountOut: BigInt(3_100_000) });
-    const [txBase64, config] = w.net.calls("simulateTransaction")[0]!.params as [string, { accounts: { addresses: string[]; encoding: string }; sigVerify: boolean; replaceRecentBlockhash: boolean }];
+    const [txBase64, config] = w.net.calls("simulateTransaction")[0]!.params as [
+      string,
+      { accounts: { addresses: string[]; encoding: string }; sigVerify: boolean; replaceRecentBlockhash: boolean },
+    ];
     expect(txBase64).toBe((tx!.payload as { txBase64: string }).txBase64);
     expect(config.accounts).toEqual({ addresses: [w.inAta, A, w.outAta, w.ownOutAta], encoding: "base64" });
     expect(config).toMatchObject({ sigVerify: false, replaceRecentBlockhash: true });
@@ -105,7 +128,9 @@ describe("direct delivery: the recipient's account is missing", () => {
     expect(w.net.calls("getMinimumBalanceForRentExemption")[0]!.params[0]).toBe(165);
 
     // It is the wallet's own, narrow transaction: one idempotent ATA creation naming the recipient as owner.
-    const msg = getCompiledTransactionMessageDecoder().decode(getTransactionDecoder().decode(getBase64Encoder().encode((txs[0]!.payload as { txBase64: string }).txBase64)).messageBytes);
+    const msg = getCompiledTransactionMessageDecoder().decode(
+      getTransactionDecoder().decode(getBase64Encoder().encode((txs[0]!.payload as { txBase64: string }).txBase64)).messageBytes,
+    );
     if (!("instructions" in msg)) throw new Error("unexpected message version");
     const keys = msg.staticAccounts.map(String);
     const create = msg.instructions.find((i) => keys[i.programAddressIndex] === ATA_PROGRAM)!;
@@ -159,7 +184,13 @@ describe("direct delivery: the recipient's account is missing", () => {
   });
 
   it("works for Token-2022 with harmless extensions, sized for the extra bytes of the associated account", async () => {
-    const harmless = parsedMint({ program: TOKEN_2022, extensions: [{ extension: "metadataPointer", state: {} }, { extension: "tokenMetadata", state: { name: "x", symbol: "X" } }] });
+    const harmless = parsedMint({
+      program: TOKEN_2022,
+      extensions: [
+        { extension: "metadataPointer", state: {} },
+        { extension: "tokenMetadata", state: { name: "x", symbol: "X" } },
+      ],
+    });
     const w = await world({ recipientAccount: null, outMint: harmless, outProgram: TOKEN_2022 });
     const [tx] = await watchedDriver().d.buildSwap(makeQuote(), A, B);
     expect(tx).toMatchObject({ label: "create-recipient-account", requoteAfter: true, costs: { rentNative: String(exampleRent(170)) } });
@@ -176,7 +207,11 @@ describe("direct delivery: what the recipient's account must be", () => {
     ["not initialized", parsedTokenAccount({ mint: JUP, owner: B, state: "uninitialized" }), /uninitialized/],
     ["held by the other token program", parsedTokenAccount({ mint: JUP, owner: B, program: TOKEN_2022 }), /held by program/],
     ["held by an unrelated program", { ...parsedTokenAccount({ mint: JUP, owner: B }), owner: addr(55) }, /held by program/],
-    ["not a token account at all", { data: ["AAAA", "base64"], executable: false, lamports: 1, owner: TOKEN_PROGRAM, rentEpoch: 0, space: 4 }, /could not be read/],
+    [
+      "not a token account at all",
+      { data: ["AAAA", "base64"], executable: false, lamports: 1, owner: TOKEN_PROGRAM, rentEpoch: 0, space: 4 },
+      /could not be read/,
+    ],
   ];
   it.each(cases)("refuses an account that is %s", async (_name, account, reason) => {
     const w = await world({ recipientAccount: account });
@@ -192,7 +227,11 @@ describe("direct delivery: what the recipient's account must be", () => {
     // The canonical address under Token-2022 differs from the SPL one: the lookup must use the mint's real program.
     const ata22 = await pda(B, JUP, TOKEN_2022);
     expect(ata22).not.toBe(await pda(B, JUP));
-    const w = await world({ outMint: t22, outProgram: TOKEN_2022, recipientAccount: parsedTokenAccount({ program: TOKEN_2022, mint: JUP, owner: B, extensions: [{ extension: "memoTransfer" }] }) });
+    const w = await world({
+      outMint: t22,
+      outProgram: TOKEN_2022,
+      recipientAccount: parsedTokenAccount({ program: TOKEN_2022, mint: JUP, owner: B, extensions: [{ extension: "memoTransfer" }] }),
+    });
     await expect(watchedDriver().d.buildSwap(makeQuote(), A, B)).rejects.toEqual(refusal(/memoTransfer/));
 
     w.parsed.set(ata22, parsedTokenAccount({ program: TOKEN_2022, mint: JUP, owner: B, extensions: [{ extension: "immutableOwner" }] }));
@@ -205,7 +244,11 @@ describe("direct delivery: what the recipient's account must be", () => {
 describe("direct delivery: Token-2022 mints", () => {
   const ext = (extension: string, state: unknown = {}) => parsedMint({ program: TOKEN_2022, extensions: [{ extension, state }] });
   const unsupported: [string, unknown, RegExp][] = [
-    ["a transfer fee", ext("transferFeeConfig", { newerTransferFee: { transferFeeBasisPoints: 0 }, olderTransferFee: { transferFeeBasisPoints: 0 } }), /transfer fee/],
+    [
+      "a transfer fee",
+      ext("transferFeeConfig", { newerTransferFee: { transferFeeBasisPoints: 0 }, olderTransferFee: { transferFeeBasisPoints: 0 } }),
+      /transfer fee/,
+    ],
     ["a transfer hook", ext("transferHook", { programId: addr(44) }), /transfer hook/],
     ["non-transferable", ext("nonTransferable"), /non-transferable/],
     ["confidential transfers", ext("confidentialTransferMint"), /confidential/],
@@ -214,7 +257,17 @@ describe("direct delivery: Token-2022 mints", () => {
     ["a pausable mint", ext("pausableConfig"), /paused/],
     ["interest-bearing display amounts", ext("interestBearingConfig"), /interest-bearing/],
     ["an extension nobody has heard of", ext("quantumBlockchain"), /unknown Token-2022 mint extension "quantumBlockchain"/],
-    ["a harmless extension next to a transfer fee", parsedMint({ program: TOKEN_2022, extensions: [{ extension: "metadataPointer", state: {} }, { extension: "transferFeeConfig", state: {} }] }), /transfer fee/],
+    [
+      "a harmless extension next to a transfer fee",
+      parsedMint({
+        program: TOKEN_2022,
+        extensions: [
+          { extension: "metadataPointer", state: {} },
+          { extension: "transferFeeConfig", state: {} },
+        ],
+      }),
+      /transfer fee/,
+    ],
   ];
   it.each(unsupported)("refuses a mint with %s", async (_name, mint, reason) => {
     const w = await world({ outMint: mint });
@@ -227,9 +280,19 @@ describe("direct delivery: Token-2022 mints", () => {
   });
 
   it("accepts metadata, group and mint-close extensions and a default state of initialized", async () => {
-    for (const extension of [{ extension: "metadataPointer" }, { extension: "tokenMetadata" }, { extension: "groupPointer" }, { extension: "mintCloseAuthority" }, { extension: "defaultAccountState", state: { accountState: "initialized" } }]) {
+    for (const extension of [
+      { extension: "metadataPointer" },
+      { extension: "tokenMetadata" },
+      { extension: "groupPointer" },
+      { extension: "mintCloseAuthority" },
+      { extension: "defaultAccountState", state: { accountState: "initialized" } },
+    ]) {
       const mint = parsedMint({ program: TOKEN_2022, extensions: [extension] });
-      await world({ outMint: mint, outProgram: TOKEN_2022, recipientAccount: parsedTokenAccount({ program: TOKEN_2022, mint: JUP, owner: B, extensions: [{ extension: "immutableOwner" }] }) });
+      await world({
+        outMint: mint,
+        outProgram: TOKEN_2022,
+        recipientAccount: parsedTokenAccount({ program: TOKEN_2022, mint: JUP, owner: B, extensions: [{ extension: "immutableOwner" }] }),
+      });
       const [tx] = await watchedDriver().d.buildSwap(makeQuote(), A, B);
       expect(tx, extension.extension).toMatchObject({ label: "swap" });
     }
@@ -246,7 +309,10 @@ describe("direct delivery: Token-2022 mints", () => {
 });
 
 describe("direct delivery: native SOL and wrapped SOL", () => {
-  it.each([["native", "native"], ["the wSOL mint", WSOL]])("refuses %s as the output before touching the network", async (_name, assetOut) => {
+  it.each([
+    ["native", "native"],
+    ["the wSOL mint", WSOL],
+  ])("refuses %s as the output before touching the network", async (_name, assetOut) => {
     const w = await world();
     const { d, sign, broadcast } = watchedDriver();
     await expect(d.buildSwap(makeQuote({ assetOut }), A, B)).rejects.toEqual(refusal(/native SOL delivery unverified/));
@@ -296,4 +362,3 @@ describe("direct delivery: where it cannot run", () => {
     expect(w.swapBodies()).toHaveLength(0);
   });
 });
-

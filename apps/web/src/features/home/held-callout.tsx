@@ -20,9 +20,7 @@ export function HeldCallout({ held, killSwitch, live }: { held: number; killSwit
         <PauseCircleIcon />
         <AlertTitle className="text-sm font-semibold">{t.plural("home.held.title", held)}</AlertTitle>
         <AlertDescription className="flex flex-wrap items-center justify-between gap-3">
-          <span>
-            {killSwitch ? t("home.held.createdOn") : t("home.held.createdWas")}
-          </span>
+          <span>{killSwitch ? t("home.held.createdOn") : t("home.held.createdWas")}</span>
           <span className="flex gap-2">
             <Button size="sm" variant="outline" onClick={() => setDialog("cancel")}>
               {t("home.held.cancelAll")}

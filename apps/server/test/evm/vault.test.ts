@@ -66,9 +66,7 @@ describe("buildInitParams", () => {
       destinations: [OWNER],
       pools: ["0x00000000000000000000000000000000000000b1"],
     });
-    expect(params.tokens).toEqual([
-      { token: TOKA, policy: { maxPerTrade: 10n, maxPerDay: 30n, allowIn: true, allowOut: false, allowHop: false } },
-    ]);
+    expect(params.tokens).toEqual([{ token: TOKA, policy: { maxPerTrade: 10n, maxPerDay: 30n, allowIn: true, allowOut: false, allowHop: false } }]);
   });
 
   it("routers are the chain's V3 routers with the right struct kind (Uniswap SwapRouter02, Pancake classic)", () => {
@@ -78,15 +76,15 @@ describe("buildInitParams", () => {
     expect(buildInitParams(SEPOLIA, init).routers.map((r) => r.kind)).toEqual([VAULT_ROUTER_KIND.v3Router02]);
     for (const chain of ["bsc", "bsc-testnet"] as const) {
       const routers = buildInitParams(cfgOf(chain), init).routers;
-      expect(routers).toEqual([
-        { router: "0x1b81d678ffb9c0263b24a97847620c99d213eb14", kind: VAULT_ROUTER_KIND.v3Classic },
-      ]);
+      expect(routers).toEqual([{ router: "0x1b81d678ffb9c0263b24a97847620c99d213eb14", kind: VAULT_ROUTER_KIND.v3Classic }]);
     }
   });
 
   it("never lists V2 routers (they need unchecked routes, which stay off)", () => {
     for (const chain of ["ethereum", "bsc", "sepolia", "bsc-testnet"] as const) {
-      const v2 = cfgOf(chain).dexes.filter((d) => d.kind === "v2").map((d) => lower(d.router));
+      const v2 = cfgOf(chain)
+        .dexes.filter((d) => d.kind === "v2")
+        .map((d) => lower(d.router));
       for (const r of buildInitParams(cfgOf(chain), init).routers) expect(v2).not.toContain(r.router);
     }
   });
@@ -216,8 +214,7 @@ const vaultOf = (driver: EvmDriver) => {
 };
 
 /** EvmVault.readVault takes an optional third argument (the pools to check) that the shared interface leaves out. */
-const readWithPools = (vault: VaultSupport) =>
-  vault.readVault.bind(vault) as (vault: string, tokens: string[], pools?: string[]) => Promise<ReadState>;
+const readWithPools = (vault: VaultSupport) => vault.readVault.bind(vault) as (vault: string, tokens: string[], pools?: string[]) => Promise<ReadState>;
 
 // --- configuration and owner transactions -----------------------------------------------------------------------
 
@@ -226,9 +223,7 @@ describe("vault support: configuration", () => {
     const url = "http://127.0.0.1:1";
     expect(new EvmDriver({ chain: "bsc", rpcUrls: [url], confirmations: 1 }).vault?.factory()).toBeNull();
     expect(new EvmDriver({ chain: "bsc", rpcUrls: [url], confirmations: 1, vaultFactory: "" }).vault?.factory()).toBeNull();
-    expect(
-      new EvmDriver({ chain: "bsc", rpcUrls: [url], confirmations: 1, vaultFactory: ` ${getAddress(FACTORY)} ` }).vault?.factory(),
-    ).toBe(FACTORY);
+    expect(new EvmDriver({ chain: "bsc", rpcUrls: [url], confirmations: 1, vaultFactory: ` ${getAddress(FACTORY)} ` }).vault?.factory()).toBe(FACTORY);
     expect(() => new EvmDriver({ chain: "bsc", rpcUrls: [url], confirmations: 1, vaultFactory: "0x12" })).toThrow(/vaultFactory/);
   });
 
@@ -303,9 +298,7 @@ describe("vault support: owner transactions", () => {
       vault.ownerTx.setTokenPolicies(VAULT, [{ token: TOKB, maxPerTrade: 5n, maxPerDay: 9n, allowIn: true, allowOut: false, allowHop: true }]),
     );
     expect(policies.functionName).toBe("setTokenPolicies");
-    expect(policies.args).toEqual([
-      [{ token: getAddress(TOKB), policy: { maxPerTrade: 5n, maxPerDay: 9n, allowIn: true, allowOut: false, allowHop: true } }],
-    ]);
+    expect(policies.args).toEqual([[{ token: getAddress(TOKB), policy: { maxPerTrade: 5n, maxPerDay: 9n, allowIn: true, allowOut: false, allowHop: true } }]]);
 
     expect(check(vault.ownerTx.setDestination(VAULT, OWNER, true))).toMatchObject({
       functionName: "setDestination",
@@ -518,7 +511,11 @@ describe("vault support: buildSwap / buildForward", () => {
   it("only V3: a V2 quote is refused with the V3 DEXes to ask for; native output is refused", async () => {
     const { vault } = await setup("sepolia", newWorld());
     await expect(
-      vault.buildSwap(quote({ dex: "uniswap-v2", payload: { v: 1, kind: "v2", path: [TOKA, TOKB], fees: [], nativeIn: false, nativeOut: false } }), VAULT, OPERATOR),
+      vault.buildSwap(
+        quote({ dex: "uniswap-v2", payload: { v: 1, kind: "v2", path: [TOKA, TOKB], fees: [], nativeIn: false, nativeOut: false } }),
+        VAULT,
+        OPERATOR,
+      ),
     ).rejects.toThrow(/V3 routes only.*dexes: \[uniswap-v3\]/);
     await expect(
       vault.buildSwap(

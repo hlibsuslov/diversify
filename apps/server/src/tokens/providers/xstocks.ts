@@ -96,7 +96,12 @@ export async function fetchXStocks(opts: XStocksOptions = {}): Promise<StockSeed
   const seeds = new Map<string, StockSeed>();
   for (let page = 0; page < MAX_PAGES; page++) {
     await waitForSlot(opts.minIntervalMs ?? DEFAULT_MIN_INTERVAL_MS);
-    const res = await getJson(`${BASE_URL}/api/v1/token?pageSize=${PAGE_SIZE}&page=${page}`, TokenPageResponse, "xstocks", opts.timeoutMs ?? DEFAULT_TIMEOUT_MS);
+    const res = await getJson(
+      `${BASE_URL}/api/v1/token?pageSize=${PAGE_SIZE}&page=${page}`,
+      TokenPageResponse,
+      "xstocks",
+      opts.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+    );
     if (!res.ok) {
       opts.onError?.(res.error);
       break;
@@ -117,13 +122,7 @@ export interface XStockMultiplier {
   reason: string | null;
 }
 
-async function getAssetJson<S extends z.ZodType>(
-  symbol: string,
-  path: string,
-  schema: S,
-  label: string,
-  opts: XStocksOptions,
-): Promise<z.output<S> | null> {
+async function getAssetJson<S extends z.ZodType>(symbol: string, path: string, schema: S, label: string, opts: XStocksOptions): Promise<z.output<S> | null> {
   if (!SYMBOL.test(symbol)) return null;
   await waitForSlot(opts.minIntervalMs ?? DEFAULT_MIN_INTERVAL_MS);
   const res = await getJson(`${BASE_URL}/api/v2/public/assets/${encodeURIComponent(symbol)}/${path}`, schema, label, opts.timeoutMs ?? 10_000);

@@ -4,7 +4,16 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { FastifyInstance } from "fastify";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { legDelivery, NATIVE, type ActivityFeedPage, type ActivityTrace, type Execution, type Strategy, type StrategyFundResult, type Wallet } from "@diversify/shared";
+import {
+  legDelivery,
+  NATIVE,
+  type ActivityFeedPage,
+  type ActivityTrace,
+  type Execution,
+  type Strategy,
+  type StrategyFundResult,
+  type Wallet,
+} from "@diversify/shared";
 import { buildServer } from "../src/api/http.ts";
 import { createApp, type App } from "../src/app.ts";
 import { MOCK_TOKENS } from "../src/chains/mock/driver.ts";
@@ -20,7 +29,12 @@ let dir: string;
 let app: App;
 let server: FastifyInstance;
 
-async function call<T>(method: "GET" | "POST" | "PATCH", url: string, body?: unknown, headers: Record<string, string> = {}): Promise<{ status: number; body: T }> {
+async function call<T>(
+  method: "GET" | "POST" | "PATCH",
+  url: string,
+  body?: unknown,
+  headers: Record<string, string> = {},
+): Promise<{ status: number; body: T }> {
   const res = await server.inject({ method, url, payload: body as object, headers });
   return { status: res.statusCode, body: res.json() as T };
 }
@@ -40,10 +54,23 @@ async function addDestination(label = "Cold wallet"): Promise<void> {
 
 /** A two-token basket strategy that spends everything it is given at once. */
 async function strategy(walletId: string, patch: Record<string, unknown> = {}): Promise<Strategy> {
-  const basket = await call<{ id: string }>("POST", "/api/baskets", { name: "Majors", chain: "mock", items: [{ token: mBTC, weightBps: 6000 }, { token: mETH, weightBps: 4000 }] });
+  const basket = await call<{ id: string }>("POST", "/api/baskets", {
+    name: "Majors",
+    chain: "mock",
+    items: [
+      { token: mBTC, weightBps: 6000 },
+      { token: mETH, weightBps: 4000 },
+    ],
+  });
   const res = await call<Strategy>("POST", "/api/strategies", {
-    name: "Majors stack", enabled: true, walletId, percentBps: 10_000, allocation: { mode: "basket", basketId: basket.body.id },
-    rebalance: "weights", maxAssetsPerBuy: 5, ...patch,
+    name: "Majors stack",
+    enabled: true,
+    walletId,
+    percentBps: 10_000,
+    allocation: { mode: "basket", basketId: basket.body.id },
+    rebalance: "weights",
+    maxAssetsPerBuy: 5,
+    ...patch,
   });
   expect(res.status, JSON.stringify(res.body)).toBe(200);
   return res.body;
@@ -55,7 +82,10 @@ async function deposit(walletId: string, asset: string, amount: bigint): Promise
   const res = await call<{ txHash: string }>("POST", "/api/deposits/simulate", { walletId, asset, amount: amount.toString() });
   expect(res.status, JSON.stringify(res.body)).toBe(200);
   await app.scheduler.tick();
-  const buys = app.store.listExecutions({ limit: 500, offset: 0 }).items.filter((e) => !before.has(e.id)).reverse();
+  const buys = app.store
+    .listExecutions({ limit: 500, offset: 0 })
+    .items.filter((e) => !before.has(e.id))
+    .reverse();
   return { txHash: res.body.txHash, buys };
 }
 
@@ -93,9 +123,20 @@ describe("activity trace: deposit → batch → buys → forwards", () => {
     expect(t.sources[0]!.deposit).toMatchObject({ txHash, asset: mUSD, symbol: "mUSD", simulated: false });
     expect(t.sources[0]!.usdValue).toBeCloseTo(100, 1);
 
-    expect(t.batch).toMatchObject({ id: buys[0]!.batchId, strategyId: s.id, strategyName: "Majors stack", basketName: "Majors", walletLabel: "Deposits", chain: "mock", simulated: false });
+    expect(t.batch).toMatchObject({
+      id: buys[0]!.batchId,
+      strategyId: s.id,
+      strategyName: "Majors stack",
+      basketName: "Majors",
+      walletLabel: "Deposits",
+      chain: "mock",
+      simulated: false,
+    });
     expect(t.batch.totalUsd).toBeCloseTo(100, 1);
-    expect(t.batch.plan.legs.map((l) => [l.asset, l.shareBps])).toEqual([[mBTC, 6000], [mETH, 4000]]);
+    expect(t.batch.plan.legs.map((l) => [l.asset, l.shareBps])).toEqual([
+      [mBTC, 6000],
+      [mETH, 4000],
+    ]);
 
     const buyLegs = t.legs.filter((l) => l.execution.kind === "auto_buy");
     expect(buyLegs.map((l) => l.execution.id).sort()).toEqual(buys.map((b) => b.id).sort());
@@ -135,7 +176,10 @@ describe("activity trace: deposit → batch → buys → forwards", () => {
     app.store.updateExecution(forwards[0]!.id, { status: "failed", error: "RPC down" });
     app.store.updateExecution(forwards[1]!.id, { status: "cancelled", error: "Cancelled by operator" });
     t = await trace(buys[0]!.id);
-    expect(t.legs.map((l) => [l.delivery.state, l.delivery.reason]).sort()).toEqual([["cancelled", "Cancelled by operator"], ["failed", "RPC down"]]);
+    expect(t.legs.map((l) => [l.delivery.state, l.delivery.reason]).sort()).toEqual([
+      ["cancelled", "Cancelled by operator"],
+      ["failed", "RPC down"],
+    ]);
     expect(t.health).toBe("partial");
   });
 
@@ -158,7 +202,10 @@ describe("activity trace: deposit → batch → buys → forwards", () => {
     const { buys } = await deposit(w.id, mUSD, usd(100));
     for (const b of buys) app.store.updateExecution(b.id, { status: "failed", error: "No route" });
     const t = await trace(buys[0]!.id);
-    expect(t.legs.map((l) => [l.delivery.state, l.delivery.reason])).toEqual([["cancelled", "No route"], ["cancelled", "No route"]]);
+    expect(t.legs.map((l) => [l.delivery.state, l.delivery.reason])).toEqual([
+      ["cancelled", "No route"],
+      ["cancelled", "No route"],
+    ]);
     expect(t.health).toBe("failed");
   });
 });
@@ -217,7 +264,13 @@ describe("activity trace: errors and access", () => {
   it("answers 404 for an unknown id and for a transaction with no batch", async () => {
     const w = await setupWallet();
     expect((await call("GET", "/api/activity/trace/nope")).status).toBe(404);
-    const manual = await call<Execution>("POST", "/api/trade/execute", { walletId: w.id, assetIn: NATIVE, assetOut: mBTC, amountIn: (E18 / 10n).toString(), confirm: true });
+    const manual = await call<Execution>("POST", "/api/trade/execute", {
+      walletId: w.id,
+      assetIn: NATIVE,
+      assetOut: mBTC,
+      amountIn: (E18 / 10n).toString(),
+      confirm: true,
+    });
     expect(manual.status, JSON.stringify(manual.body)).toBe(200);
     const res = await call<{ error: string }>("GET", `/api/activity/trace/${manual.body.id}`);
     expect(res.status).toBe(404);
@@ -228,7 +281,9 @@ describe("activity trace: errors and access", () => {
     const w = await setupWallet();
     await strategy(w.id);
     const { buys } = await deposit(w.id, mUSD, usd(100));
-    app.store.db.prepare("INSERT INTO api_keys (id, name, scope, key_hash, created_at) VALUES ('k', 'mcp', 'read', ?, ?)").run(createHash("sha256").update("acr_read").digest("hex"), new Date().toISOString());
+    app.store.db
+      .prepare("INSERT INTO api_keys (id, name, scope, key_hash, created_at) VALUES ('k', 'mcp', 'read', ?, ?)")
+      .run(createHash("sha256").update("acr_read").digest("hex"), new Date().toISOString());
     const auth = { authorization: "Bearer acr_read" };
     expect((await call("GET", `/api/activity/trace/${buys[0]!.id}`, undefined, auth)).status).toBe(200);
     expect((await call("GET", "/api/activity/feed", undefined, auth)).status).toBe(200);
@@ -242,14 +297,25 @@ describe("activity feed", () => {
     const s = await strategy(w.id, { destination: { mode: "forward", address: COLD } });
     const { buys } = await deposit(w.id, mUSD, usd(100));
     for (const b of buys) await app.executor.drive(b.id);
-    const manual = await call<Execution>("POST", "/api/trade/execute", { walletId: w.id, assetIn: NATIVE, assetOut: mBTC, amountIn: (E18 / 10n).toString(), confirm: true });
+    const manual = await call<Execution>("POST", "/api/trade/execute", {
+      walletId: w.id,
+      assetIn: NATIVE,
+      assetOut: mBTC,
+      amountIn: (E18 / 10n).toString(),
+      confirm: true,
+    });
 
     const all = await feed();
     expect(all.items.map((i) => i.kind).sort()).toEqual(["batch", "deposit", "execution"]);
     const batch = all.items.find((i) => i.kind === "batch")!;
     if (batch.kind !== "batch") throw new Error("unreachable");
     expect(batch.batch).toMatchObject({
-      id: buys[0]!.batchId, strategyId: s.id, strategyName: "Majors stack", health: "in_progress", gasTopUp: false, buys: { total: 2, confirmed: 2 },
+      id: buys[0]!.batchId,
+      strategyId: s.id,
+      strategyName: "Majors stack",
+      health: "in_progress",
+      gasTopUp: false,
+      buys: { total: 2, confirmed: 2 },
       sources: [{ kind: "deposit", asset: mUSD, amount: usd(100).toString(), count: 1 }],
       delivery: { mode: "forward", address: COLD, label: "Cold wallet", inTransit: 2, delivered: 0 },
     });
@@ -309,9 +375,22 @@ describe("activity feed", () => {
 describe("legDelivery before a buy is quoted", () => {
   const WALLET = "0x00000000000000000000000000000000000000aa";
   const leg = (over: Partial<Parameters<typeof legDelivery>[0]> = {}): Parameters<typeof legDelivery>[0] => ({
-    kind: "auto_buy", status: "pending", chain: "mock", toAddress: COLD, error: null, delivery: null, outMeasured: null, deliveryPolicy: "direct_or_defer", ...over,
+    kind: "auto_buy",
+    status: "pending",
+    chain: "mock",
+    toAddress: COLD,
+    error: null,
+    delivery: null,
+    outMeasured: null,
+    deliveryPolicy: "direct_or_defer",
+    ...over,
   });
-  const names = (over: Partial<Parameters<typeof legDelivery>[2]> = {}): Parameters<typeof legDelivery>[2] => ({ destination: "Cold", walletLabel: "Deposits", walletAddress: WALLET, ...over });
+  const names = (over: Partial<Parameters<typeof legDelivery>[2]> = {}): Parameters<typeof legDelivery>[2] => ({
+    destination: "Cold",
+    walletLabel: "Deposits",
+    walletAddress: WALLET,
+    ...over,
+  });
 
   it("shows the plan the engine would choose: direct for another recipient under a direct policy", () => {
     expect(legDelivery(leg(), null, names())).toMatchObject({ mode: "direct", state: "waiting", address: COLD });
@@ -320,19 +399,30 @@ describe("legDelivery before a buy is quoted", () => {
   });
 
   it("does not call it direct when the recipient is the wallet itself (any case) or the wallet is a contract vault", () => {
-    expect(legDelivery(leg({ toAddress: WALLET.toUpperCase().replace("0X", "0x") }), null, names())).toMatchObject({ mode: "hold", state: "waiting", address: WALLET });
+    expect(legDelivery(leg({ toAddress: WALLET.toUpperCase().replace("0X", "0x") }), null, names())).toMatchObject({
+      mode: "hold",
+      state: "waiting",
+      address: WALLET,
+    });
     expect(legDelivery(leg(), null, names({ walletIsVault: true }))).toMatchObject({ mode: "forward", state: "waiting", address: COLD });
   });
 
   it("shows a buy that was put back in the pot because it can't be paid directly as waiting, with the reason, not as cancelled", () => {
-    const why = "Deferred: direct delivery to 0x1111…1111 isn't available on this route (uniswap-v3 can't prove the recipient receives the full amount) and this strategy doesn't allow buying first and sending on; returned to the pot";
+    const why =
+      "Deferred: direct delivery to 0x1111…1111 isn't available on this route (uniswap-v3 can't prove the recipient receives the full amount) and this strategy doesn't allow buying first and sending on; returned to the pot";
     expect(legDelivery(leg({ delivery: null, status: "skipped", error: why }), null, names())).toMatchObject({ mode: "direct", state: "waiting", reason: why });
     // anything else that stopped a buy is still a cancelled delivery
-    expect(legDelivery(leg({ status: "skipped", error: "Not bought: the recipient is no longer in the address book" }), null, names())).toMatchObject({ mode: "direct", state: "cancelled" });
+    expect(legDelivery(leg({ status: "skipped", error: "Not bought: the recipient is no longer in the address book" }), null, names())).toMatchObject({
+      mode: "direct",
+      state: "cancelled",
+    });
   });
 
   it("trusts the mode that was stored with the buy once there is one", () => {
-    expect(legDelivery(leg({ delivery: "direct", status: "confirmed", outMeasured: true }), null, names({ walletIsVault: true }))).toMatchObject({ mode: "direct", state: "delivered" });
+    expect(legDelivery(leg({ delivery: "direct", status: "confirmed", outMeasured: true }), null, names({ walletIsVault: true }))).toMatchObject({
+      mode: "direct",
+      state: "delivered",
+    });
     expect(legDelivery(leg({ delivery: "none", status: "confirmed" }), null, names())).toMatchObject({ mode: "hold", state: "kept" });
   });
 });

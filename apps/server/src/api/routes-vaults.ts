@@ -30,7 +30,8 @@ const WRAPPED: Partial<Record<ChainKey, string>> = {
 export function registerVaultRoutes(r: ZodApi, app: App): void {
   const support = (chain: ChainKey): { driver: ChainDriver; vault: VaultSupport } => {
     const driver = app.chains.get(chain);
-    if (!driver.vault || !driver.vault.factory()) throw new HttpError(400, "vault_unavailable", `Vaults aren't available on ${CHAINS[chain].name} (no factory configured)`);
+    if (!driver.vault || !driver.vault.factory())
+      throw new HttpError(400, "vault_unavailable", `Vaults aren't available on ${CHAINS[chain].name} (no factory configured)`);
     return { driver, vault: driver.vault };
   };
   const vaultWallet = (id: string): { wallet: WalletRow; meta: VaultMeta } => {
@@ -74,7 +75,12 @@ export function registerVaultRoutes(r: ZodApi, app: App): void {
     if (state.deployed !== meta.deployed) setVaultMeta(app.store, wallet.id, { ...meta, deployed: state.deployed });
     const allowed = new Set(state.policies.filter((p) => p.allowOut).map((p) => p.token.toLowerCase()));
     return {
-      walletId: wallet.id, address: wallet.address, owner: meta.owner, operator: meta.operator, deployed: state.deployed, paused: state.paused,
+      walletId: wallet.id,
+      address: wallet.address,
+      owner: meta.owner,
+      operator: meta.operator,
+      deployed: state.deployed,
+      paused: state.paused,
       operatorActive: state.operator?.toLowerCase() === meta.operator.toLowerCase(),
       missingTokens: state.deployed ? [...wanted].filter((t) => !allowed.has(t.toLowerCase())) : [...wanted],
     };
@@ -104,8 +110,15 @@ export function registerVaultRoutes(r: ZodApi, app: App): void {
     setVaultMeta(app.store, id, { owner, operator: normalizeAsset(chain, op.address), salt, deployed: false, ...caps });
 
     const createTx = await vault.ownerTx.create(owner, salt, {
-      operator: op.address, guardian: null, maxSlippageBps: caps.maxSlippageBps, twapWindowSec: 1800,
-      tokens: await policies(wallet, caps), destinations: [], pools: await pools(vault, wallet), gasRefundCapPerTx: 0n, gasRefundCapPerDay: 0n,
+      operator: op.address,
+      guardian: null,
+      maxSlippageBps: caps.maxSlippageBps,
+      twapWindowSec: 1800,
+      tokens: await policies(wallet, caps),
+      destinations: [],
+      pools: await pools(vault, wallet),
+      gasRefundCapPerTx: 0n,
+      gasRefundCapPerDay: 0n,
     });
     app.bus.log("info", "vaults", `Vault prepared for ${owner} on ${CHAINS[chain].name}: ${address} (operator ${op.address})`);
     return { wallet: publicWallet(app.store.getWallet(id)!), createTx: ownerTx(createTx, "Create your diversify vault (you stay its owner)") };
@@ -116,9 +129,17 @@ export function registerVaultRoutes(r: ZodApi, app: App): void {
     return view(wallet, meta);
   });
 
-  r.post("/api/vaults/:id/owner-tx", { schema: { params: z.object({ id: z.string() }), body: VaultOwnerAction, response: { 200: z.object({ txs: z.array(OwnerTx) }) } } }, async (req) => ({ txs: await ownerAction(req) }));
+  r.post(
+    "/api/vaults/:id/owner-tx",
+    { schema: { params: z.object({ id: z.string() }), body: VaultOwnerAction, response: { 200: z.object({ txs: z.array(OwnerTx) }) } } },
+    async (req) => ({ txs: await ownerAction(req) }),
+  );
 
-  const ownerAction = async (req: { principal: unknown; params: { id: string }; body: z.infer<typeof VaultOwnerAction> }): Promise<z.infer<typeof OwnerTx>[]> => {
+  const ownerAction = async (req: {
+    principal: unknown;
+    params: { id: string };
+    body: z.infer<typeof VaultOwnerAction>;
+  }): Promise<z.infer<typeof OwnerTx>[]> => {
     requireAdmin(req as Parameters<typeof requireAdmin>[0]);
     const { wallet, meta } = vaultWallet(req.params.id);
     const { vault, driver } = support(wallet.chain);
@@ -127,7 +148,10 @@ export function registerVaultRoutes(r: ZodApi, app: App): void {
       case "sync_policy": {
         const caps = { maxTradeUsd: meta.maxTradeUsd ?? 100, maxDayUsd: meta.maxDayUsd ?? 500, maxSlippageBps: meta.maxSlippageBps ?? 150 };
         return [
-          ownerTx(vault.ownerTx.setTokenPolicies(wallet.address, await policies(wallet, caps)), "Allow the vault to buy your basket tokens (caps in USD converted at current prices)"),
+          ownerTx(
+            vault.ownerTx.setTokenPolicies(wallet.address, await policies(wallet, caps)),
+            "Allow the vault to buy your basket tokens (caps in USD converted at current prices)",
+          ),
           ownerTx(vault.ownerTx.setPools(wallet.address, await pools(vault, wallet), true), "Allow routing through these liquid pools only"),
         ];
       }
@@ -136,16 +160,29 @@ export function registerVaultRoutes(r: ZodApi, app: App): void {
       case "unpause":
         return [ownerTx(vault.ownerTx.unpause(wallet.address), "Resume the service")];
       case "revoke_operator":
-        return [ownerTx(vault.ownerTx.setOperator(wallet.address, "0x0000000000000000000000000000000000000000"), "Revoke this service's access to your vault permanently")];
+        return [
+          ownerTx(
+            vault.ownerTx.setOperator(wallet.address, "0x0000000000000000000000000000000000000000"),
+            "Revoke this service's access to your vault permanently",
+          ),
+        ];
       case "withdraw_all": {
         if (!driver.isValidAddress(a.to)) throw new HttpError(400, "bad_address", "Invalid address");
-        const tokens = new Set<string>([...(await policies(wallet, { maxTradeUsd: 1, maxDayUsd: 1, maxSlippageBps: 100 }).catch(() => [])).map((p) => p.token)]);
+        const tokens = new Set<string>([
+          ...(await policies(wallet, { maxTradeUsd: 1, maxDayUsd: 1, maxSlippageBps: 100 }).catch(() => [])).map((p) => p.token),
+        ]);
         return [ownerTx(vault.ownerTx.withdrawAll(wallet.address, [...tokens], a.to), "Withdraw everything from the vault to your address")];
       }
       case "set_destination": {
         // Vault destinations mirror the server's address book: the owner signs each one on-chain too.
-        if (a.allowed && !inAddressBook(app.store, wallet.chain, a.destination)) throw new HttpError(400, "not_in_address_book", "Add the address to the address book first");
-        return [ownerTx(vault.ownerTx.setDestination(wallet.address, a.destination, a.allowed), a.allowed ? "Allow forwarding bought tokens to this address" : "Remove this forwarding address")];
+        if (a.allowed && !inAddressBook(app.store, wallet.chain, a.destination))
+          throw new HttpError(400, "not_in_address_book", "Add the address to the address book first");
+        return [
+          ownerTx(
+            vault.ownerTx.setDestination(wallet.address, a.destination, a.allowed),
+            a.allowed ? "Allow forwarding bought tokens to this address" : "Remove this forwarding address",
+          ),
+        ];
       }
     }
   };

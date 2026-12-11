@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { type Strategy, type Wallet } from "@diversify/shared";
+import type { Strategy, Wallet } from "@diversify/shared";
 import { MOCK_TOKENS } from "../../src/chains/mock/driver.ts";
 import { addressesMessages, CB, COMMANDS, gasNeed, statusMessage, type AddressBlock } from "../../src/notify/telegram-format.ts";
 import { callback, configureAndBind, harness, message, OWNER, STRANGER, type Harness } from "./helpers.ts";
@@ -9,7 +9,10 @@ const SOL_ADDR = "7EcDhSYGxXyscszYEp35KHN8vvw3svAuLKTzXwCFLtV";
 
 function block(over: Partial<AddressBlock> = {}): AddressBlock {
   return {
-    walletLabel: "Main", chainName: "Solana", address: SOL_ADDR, explorerUrl: `https://solscan.io/account/${SOL_ADDR}`,
+    walletLabel: "Main",
+    chainName: "Solana",
+    address: SOL_ADDR,
+    explorerUrl: `https://solscan.io/account/${SOL_ADDR}`,
     strategies: [{ name: "Stocks <weekly>", enabled: true, basket: "US tech", tokens: 5 }],
     gas: { balance: "0.002", symbol: "SOL", runway: 400, topUp: "0.018", newAccounts: 5 },
     ...over,
@@ -60,10 +63,20 @@ describe("addresses message", () => {
   });
 
   it("lists every strategy on a shared address and handles missing gas", () => {
-    const text = addressesMessages([
-      block({ strategies: [{ name: "A", enabled: true, basket: "X → Y", tokens: 3 }, { name: "B", enabled: false, basket: "Z", tokens: 1 }], gas: "unavailable" }),
-      block({ walletLabel: "Watch", gas: null, explorerUrl: "#address/x" }),
-    ], { paper: true }, NOW)[0]!.text;
+    const text = addressesMessages(
+      [
+        block({
+          strategies: [
+            { name: "A", enabled: true, basket: "X → Y", tokens: 3 },
+            { name: "B", enabled: false, basket: "Z", tokens: 1 },
+          ],
+          gas: "unavailable",
+        }),
+        block({ walletLabel: "Watch", gas: null, explorerUrl: "#address/x" }),
+      ],
+      { paper: true },
+      NOW,
+    )[0]!.text;
     expect(text.split("\n")[0]).toBe("<b>📥 Deposit addresses · PAPER</b>");
     expect(text).toContain("Paper mode: buys are simulated");
     expect(text).toContain("Shared by 2 strategies, each takes its share:\n• A → X → Y · 3 tokens\n• B → Z · 1 token (off)");
@@ -107,8 +120,21 @@ describe("/addresses in the bot", () => {
     const wallet = (await h.call<Wallet>("POST", "/api/wallets", { mode: "generate", chain: "mock", label: "Deposits" })).body;
     const spare = (await h.call<Wallet>("POST", "/api/wallets", { mode: "generate", chain: "mock", label: "Spare" })).body;
     const [, mBTC, mETH] = MOCK_TOKENS.map((t) => t.address);
-    const basket = await h.call<{ id: string }>("POST", "/api/baskets", { name: "Majors", chain: "mock", items: [{ token: mBTC, weightBps: 6000 }, { token: mETH, weightBps: 4000 }] });
-    const s = await h.call<Strategy>("POST", "/api/strategies", { name: "Stack", enabled: true, walletId: wallet.id, percentBps: 5000, allocation: { mode: "basket", basketId: basket.body.id } });
+    const basket = await h.call<{ id: string }>("POST", "/api/baskets", {
+      name: "Majors",
+      chain: "mock",
+      items: [
+        { token: mBTC, weightBps: 6000 },
+        { token: mETH, weightBps: 4000 },
+      ],
+    });
+    const s = await h.call<Strategy>("POST", "/api/strategies", {
+      name: "Stack",
+      enabled: true,
+      walletId: wallet.id,
+      percentBps: 5000,
+      allocation: { mode: "basket", basketId: basket.body.id },
+    });
     expect(s.status, s.raw).toBe(200);
     return { wallet, spare };
   }

@@ -1,5 +1,10 @@
 import { CHAINS, NATIVE, type ChainKey } from "@diversify/shared";
-import { TOKEN_PROGRAM_ADDRESS, findAssociatedTokenPda, getCreateAssociatedTokenIdempotentInstruction, getTransferCheckedInstruction } from "@solana-program/token";
+import {
+  TOKEN_PROGRAM_ADDRESS,
+  findAssociatedTokenPda,
+  getCreateAssociatedTokenIdempotentInstruction,
+  getTransferCheckedInstruction,
+} from "@solana-program/token";
 import { getTransferSolInstruction } from "@solana-program/system";
 import {
   address,
@@ -33,17 +38,41 @@ import {
 import { z } from "zod";
 import {
   DirectUnsupportedError,
-  type ChainDriver, type DetectedDeposit, type FeeLevel, type FeeOptions, type PreparedTx, type RiskFlag, type ScanResult, type SecretKey, type SignedTx,
-  type SimulationResult, type SwapQuote, type SwapQuoteRequest, type TokenMeta, type TxStatus,
+  type ChainDriver,
+  type DetectedDeposit,
+  type FeeLevel,
+  type FeeOptions,
+  type PreparedTx,
+  type RiskFlag,
+  type ScanResult,
+  type SecretKey,
+  type SignedTx,
+  type SimulationResult,
+  type SwapQuote,
+  type SwapQuoteRequest,
+  type TokenMeta,
+  type TxStatus,
 } from "../types.ts";
 import { WSOL_MINT, extractDeposits, receivedAmount, type ParsedTransaction } from "./balances.ts";
 import { decodeCursor, encodeCursor } from "./cursor.ts";
 import {
-  assertDeliverableMint, classifyRecipientAccount, inspectSignedTransaction, measureRecipientDelivery, proveDirectDelivery, recipientAccountSize, staticAccountKeys,
-  type AccountSnapshot, type RpcAccountValue,
+  assertDeliverableMint,
+  classifyRecipientAccount,
+  inspectSignedTransaction,
+  measureRecipientDelivery,
+  proveDirectDelivery,
+  recipientAccountSize,
+  staticAccountKeys,
+  type AccountSnapshot,
+  type RpcAccountValue,
 } from "./direct.ts";
 import {
-  SwapGuardError, assertSafeRecipientAccountTx, assertSafeSwap, assertSafeSwapTransaction, messageFeeLamports, type DirectSwapIntent,
+  SwapGuardError,
+  assertSafeRecipientAccountTx,
+  assertSafeSwap,
+  assertSafeSwapTransaction,
+  messageFeeLamports,
+  type DirectSwapIntent,
 } from "./swap-guard.ts";
 import { JupiterClient, JupiterError, type JupiterPriorityLevel, type JupiterToken } from "./jupiter.ts";
 import { addressFromSolanaSecret, generateSolanaKey, isValidSolanaAddress, parseSolanaSecret } from "./keys.ts";
@@ -295,9 +324,7 @@ export class SolanaDriver implements ChainDriver {
   private async newestSignatureUpTo(addr: string, height: bigint): Promise<string | undefined> {
     let before: ReturnType<typeof signature> | undefined;
     for (;;) {
-      const page = await send(
-        this.rpc.getSignaturesForAddress(address(addr), { commitment: this.commitment, limit: 100, ...(before ? { before } : {}) }),
-      );
+      const page = await send(this.rpc.getSignaturesForAddress(address(addr), { commitment: this.commitment, limit: 100, ...(before ? { before } : {}) }));
       const hit = page.find((s) => s.slot <= height);
       if (hit) return hit.signature;
       if (page.length < 100) return undefined;
@@ -307,9 +334,7 @@ export class SolanaDriver implements ChainDriver {
 
   private async fetchTransaction(sig: string): Promise<ParsedTransaction> {
     // maxSupportedTransactionVersion 1 (not 0): mainnet carries v1 transactions, which the RPC refuses to return at 0.
-    const tx = await send(
-      this.rpc.getTransaction(signature(sig), { encoding: "jsonParsed", maxSupportedTransactionVersion: 1, commitment: this.commitment }),
-    );
+    const tx = await send(this.rpc.getTransaction(signature(sig), { encoding: "jsonParsed", maxSupportedTransactionVersion: 1, commitment: this.commitment }));
     if (!tx) throw new Error(`Transaction ${sig} is listed but not retrievable yet`);
     return tx;
   }
@@ -390,7 +415,8 @@ export class SolanaDriver implements ChainDriver {
     assertAddress(outputMint, "assetOut");
     if (inputMint === outputMint) throw new Error("assetIn and assetOut are the same asset");
     if (req.amountIn <= 0n) throw new Error("amountIn must be positive");
-    if (!Number.isInteger(req.slippageBps) || req.slippageBps < 0 || req.slippageBps > 10_000) throw new Error("slippageBps must be an integer from 0 to 10000");
+    if (!Number.isInteger(req.slippageBps) || req.slippageBps < 0 || req.slippageBps > 10_000)
+      throw new Error("slippageBps must be an integer from 0 to 10000");
 
     const { raw, data } = await this.jupiter.quote({ inputMint, outputMint, amount: req.amountIn, slippageBps: req.slippageBps });
     if (data.inputMint !== inputMint || data.outputMint !== outputMint || data.inAmount !== req.amountIn.toString() || data.swapMode !== "ExactIn") {
@@ -403,7 +429,9 @@ export class SolanaDriver implements ChainDriver {
     const minOut = parseAmount(data.otherAmountThreshold, "otherAmountThreshold");
     const allowedFloor = (expectedOut * BigInt(10_000 - req.slippageBps)) / 10_000n;
     if (minOut < allowedFloor) {
-      throw new Error(`Jupiter returned a minimum output of ${minOut}, below the ${allowedFloor} that ${req.slippageBps} bps of slippage allows; refusing the quote`);
+      throw new Error(
+        `Jupiter returned a minimum output of ${minOut}, below the ${allowedFloor} that ${req.slippageBps} bps of slippage allows; refusing the quote`,
+      );
     }
 
     // priceImpactPct is a fraction of 1 (0.38 = 38%), not a percentage.
@@ -416,7 +444,11 @@ export class SolanaDriver implements ChainDriver {
       expectedOut,
       minOut,
       priceImpactBps: Number.isFinite(impact) ? Math.round(Math.max(0, impact) * 10_000) : null,
-      route: this.describeRoute(req.assetIn, req.assetOut, data.routePlan.map((s) => s.swapInfo.label ?? "unknown")),
+      route: this.describeRoute(
+        req.assetIn,
+        req.assetOut,
+        data.routePlan.map((s) => s.swapInfo.label ?? "unknown"),
+      ),
       liquidityUsd: null,
       gasEstimate: null,
       payload: raw,
@@ -476,7 +508,9 @@ export class SolanaDriver implements ChainDriver {
    */
   private async buildDirectSwap(quote: SwapQuote, wallet: string, recipient: string, opts?: FeeOptions): Promise<PreparedTx[]> {
     if (quote.assetOut === NATIVE || quote.assetOut === WSOL_MINT) {
-      throw new DirectUnsupportedError("native SOL delivery unverified: Jupiter's nativeDestinationAccount needs instructionVersion V2, which the v1 API reference does not document");
+      throw new DirectUnsupportedError(
+        "native SOL delivery unverified: Jupiter's nativeDestinationAccount needs instructionVersion V2, which the v1 API reference does not document",
+      );
     }
     const quoted = quote.payload as { swapMode?: unknown; otherAmountThreshold?: unknown };
     if (quoted.swapMode !== "ExactIn") throw new DirectUnsupportedError("only exact-input quotes can be delivered directly");
@@ -540,7 +574,13 @@ export class SolanaDriver implements ChainDriver {
       send(this.rpc.getMinimumBalanceForRentExemption(BigInt(recipientAccountSize(tokenProgram)), { commitment: this.commitment })),
       send(this.rpc.getLatestBlockhash({ commitment: "confirmed" })),
     ]);
-    const create = getCreateAssociatedTokenIdempotentInstruction({ payer: createNoopSigner(address(wallet)), ata: address(ata), owner: address(recipient), mint: address(mint), tokenProgram });
+    const create = getCreateAssociatedTokenIdempotentInstruction({
+      payer: createNoopSigner(address(wallet)),
+      ata: address(ata),
+      owner: address(recipient),
+      mint: address(mint),
+      tokenProgram,
+    });
     const payload: TxPayload = {
       ...compileWithFeeVariants(buildMessage(wallet, blockhash, [create]), TRANSFER_CU_LIMIT.token),
       lastValidBlockHeight: Number(blockhash.lastValidBlockHeight),
@@ -624,9 +664,7 @@ export class SolanaDriver implements ChainDriver {
       const [source] = await findAssociatedTokenPda({ owner: address(wallet), tokenProgram: mint.programId, mint: address(asset) });
       const [destination] = await findAssociatedTokenPda({ owner: address(to), tokenProgram: mint.programId, mint: address(asset) });
       instructions = [
-        getCreateAssociatedTokenIdempotentInstruction(
-          { payer, ata: destination, owner: address(to), mint: address(asset), tokenProgram: mint.programId },
-        ),
+        getCreateAssociatedTokenIdempotentInstruction({ payer, ata: destination, owner: address(to), mint: address(asset), tokenProgram: mint.programId }),
         getTransferCheckedInstruction(
           { source, mint: address(asset), destination, authority: payer, amount, decimals: mint.decimals },
           { programAddress: mint.programId },
@@ -700,8 +738,16 @@ export class SolanaDriver implements ChainDriver {
       return refused(`Safety check failed: ${err instanceof Error ? err.message : String(err)}`);
     }
 
-    const [inputAta] = await findAssociatedTokenPda({ owner: address(wallet), mint: address(intent.inputMint), tokenProgram: address(intent.inputTokenProgram) });
-    const [ownOutputAta] = await findAssociatedTokenPda({ owner: address(wallet), mint: address(intent.outputMint), tokenProgram: address(intent.outputTokenProgram) });
+    const [inputAta] = await findAssociatedTokenPda({
+      owner: address(wallet),
+      mint: address(intent.inputMint),
+      tokenProgram: address(intent.inputTokenProgram),
+    });
+    const [ownOutputAta] = await findAssociatedTokenPda({
+      owner: address(wallet),
+      mint: address(intent.outputMint),
+      tokenProgram: address(intent.outputTokenProgram),
+    });
     const tracked = [inputAta, address(wallet), address(intent.destinationAta), ownOutputAta];
     const before = await send(this.rpc.getMultipleAccounts(tracked, { encoding: "base64", commitment: "confirmed" }));
     const { value } = await send(
@@ -725,7 +771,8 @@ export class SolanaDriver implements ChainDriver {
     const logs = value.logs ?? undefined;
     if (value.err !== null) return { ok: false, error: describeError(value.err), fee, amountOut: null, logs };
 
-    if (!value.accounts || value.accounts.length !== tracked.length) throw new Error("The RPC did not return the simulated accounts; delivery cannot be proven");
+    if (!value.accounts || value.accounts.length !== tracked.length)
+      throw new Error("The RPC did not return the simulated accounts; delivery cannot be proven");
     if (!value.preBalances || !value.postBalances || !value.preTokenBalances || !value.postTokenBalances) {
       throw new Error("The RPC did not return balances for the simulation; delivery cannot be proven");
     }
@@ -739,7 +786,12 @@ export class SolanaDriver implements ChainDriver {
       fee: messageFeeLamports(unsigned),
       before: before.value.map(snapshotOf),
       after: value.accounts.map(snapshotOf),
-      balances: { preBalances: value.preBalances, postBalances: value.postBalances, preTokenBalances: value.preTokenBalances, postTokenBalances: value.postTokenBalances },
+      balances: {
+        preBalances: value.preBalances,
+        postBalances: value.postBalances,
+        preTokenBalances: value.preTokenBalances,
+        postTokenBalances: value.postTokenBalances,
+      },
       recipientBefore,
     });
     return { ok: proof.ok, error: proof.ok ? null : proof.error, fee, amountOut: proof.amountOut, logs };
@@ -760,10 +812,18 @@ export class SolanaDriver implements ChainDriver {
     if (required.length !== 1) throw new Error("Transaction needs signatures from other accounts; refusing to sign it");
     // The bytes checked here are the bytes signed below: the same decoded message, not a second decode of the string.
     if (payload.direct) {
-      await assertSafeSwapTransaction(unsigned, { wallet: signer.address, maxPriorityLamports: payload.direct.maxPriorityLamports, direct: directIntent(payload.direct) }).catch(refuseToSign);
+      await assertSafeSwapTransaction(unsigned, {
+        wallet: signer.address,
+        maxPriorityLamports: payload.direct.maxPriorityLamports,
+        direct: directIntent(payload.direct),
+      }).catch(refuseToSign);
     }
     if (payload.prep) {
-      await assertSafeRecipientAccountTx(unsigned, { wallet: signer.address, ...payload.prep, maxPriorityLamports: RECIPIENT_ACCOUNT_MAX_PRIORITY_LAMPORTS }).catch(refuseToSign);
+      await assertSafeRecipientAccountTx(unsigned, {
+        wallet: signer.address,
+        ...payload.prep,
+        maxPriorityLamports: RECIPIENT_ACCOUNT_MAX_PRIORITY_LAMPORTS,
+      }).catch(refuseToSign);
     }
 
     const signed = await signTransaction([signer.keyPair], unsigned);
@@ -839,7 +899,12 @@ export class SolanaDriver implements ChainDriver {
 
     const flags: RiskFlag[] = [];
     if (mint.mintAuthority) flags.push({ code: "mint_authority", severity: "warn", message: "Mint authority is not renounced: the supply can be inflated" });
-    if (mint.freezeAuthority) flags.push({ code: "freeze_authority", severity: "danger", message: "Freeze authority is set: the issuer can freeze token accounts, including this wallet's" });
+    if (mint.freezeAuthority)
+      flags.push({
+        code: "freeze_authority",
+        severity: "danger",
+        message: "Freeze authority is set: the issuer can freeze token accounts, including this wallet's",
+      });
 
     const fee = TransferFeeState.safeParse(mint.extensions.get("transferFeeConfig"));
     if (fee.success) {
@@ -850,7 +915,8 @@ export class SolanaDriver implements ChainDriver {
     if (delegate.success && delegate.data.delegate) {
       flags.push({ code: "permanent_delegate", severity: "danger", message: "A permanent delegate can move or burn any holder's tokens" });
     }
-    if (mint.extensions.has("nonTransferable")) flags.push({ code: "non_transferable", severity: "danger", message: "Token is non-transferable: it cannot be sold or forwarded" });
+    if (mint.extensions.has("nonTransferable"))
+      flags.push({ code: "non_transferable", severity: "danger", message: "Token is non-transferable: it cannot be sold or forwarded" });
     if (hookProgram(mint)) flags.push({ code: "transfer_hook", severity: "warn", message: "A transfer hook program runs on every transfer and can block it" });
     const accountState = z.looseObject({ accountState: z.string() }).safeParse(mint.extensions.get("defaultAccountState"));
     if (accountState.success && accountState.data.accountState === "frozen") {
@@ -879,7 +945,11 @@ export class SolanaDriver implements ChainDriver {
         return null;
       } catch (err) {
         if (err instanceof JupiterError && err.noRoute) continue;
-        return { code: "route_check_skipped", severity: "info", message: `Sell route could not be checked: ${err instanceof Error ? err.message : String(err)}` };
+        return {
+          code: "route_check_skipped",
+          severity: "info",
+          message: `Sell route could not be checked: ${err instanceof Error ? err.message : String(err)}`,
+        };
       }
     }
     return { code: "no_sell_route", severity: "danger", message: "Jupiter has no route from this token back to SOL or USDC: it may be impossible to sell" };
@@ -946,7 +1016,9 @@ type CompilableMessage = ReturnType<typeof buildMessage>;
 function compileWithFeeVariants(message: CompilableMessage, computeUnitLimit: number): Pick<TxPayload, "txBase64" | "variants"> {
   const compile = (price?: bigint) =>
     getBase64EncodedWireTransaction(
-      compileTransaction(price === undefined ? message : setTransactionMessageComputeUnitPrice(price, setTransactionMessageComputeUnitLimit(computeUnitLimit, message))),
+      compileTransaction(
+        price === undefined ? message : setTransactionMessageComputeUnitPrice(price, setTransactionMessageComputeUnitLimit(computeUnitLimit, message)),
+      ),
     );
   return { txBase64: compile(), variants: { standard: compile(TRANSFER_CU_PRICE.standard), fast: compile(TRANSFER_CU_PRICE.fast) } };
 }
@@ -1017,7 +1089,9 @@ function tokenMetadataExtension(mint: MintDetails): { symbol: string; name: stri
 
 function describeError(err: unknown): string {
   // RPC integers arrive as bigint; small ones are shown as plain numbers (instruction index, custom error code).
-  return typeof err === "string" ? err : JSON.stringify(err, (_key, v) => (typeof v === "bigint" ? (v <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(v) : v.toString()) : v));
+  return typeof err === "string"
+    ? err
+    : JSON.stringify(err, (_key, v) => (typeof v === "bigint" ? (v <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(v) : v.toString()) : v));
 }
 
 /** Re-sending a transaction that already landed fails preflight with "AlreadyProcessed"; for the engine that is success. */
@@ -1061,5 +1135,13 @@ function isEndpointRefusal(res: unknown): boolean {
   const error = (res as { error?: { code?: number; message?: string } } | null)?.error;
   if (!error) return false;
   const msg = (error.message ?? "").toLowerCase();
-  return error.code === -32005 || error.code === -32029 || error.code === 429 || msg.includes("personal token") || msg.includes("api key") || msg.includes("too many requests") || msg.includes("rate limit");
+  return (
+    error.code === -32005 ||
+    error.code === -32029 ||
+    error.code === 429 ||
+    msg.includes("personal token") ||
+    msg.includes("api key") ||
+    msg.includes("too many requests") ||
+    msg.includes("rate limit")
+  );
 }

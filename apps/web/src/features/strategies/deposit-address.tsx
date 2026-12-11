@@ -64,7 +64,12 @@ export function DepositAddress({ wallet, triggerAssets, gasTopUp, tokens = 0, fo
               {wallet.chain !== "mock" && (
                 <>
                   <Button asChild variant="outline" size="icon-lg">
-                    <a href={explorerUrl(wallet.chain, "address", wallet.address)} target="_blank" rel="noreferrer noopener" aria-label={t("explorer.openAddress")}>
+                    <a
+                      href={explorerUrl(wallet.chain, "address", wallet.address)}
+                      target="_blank"
+                      rel="noreferrer noopener"
+                      aria-label={t("explorer.openAddress")}
+                    >
                       <ExternalLinkIcon />
                     </a>
                   </Button>
@@ -97,23 +102,31 @@ function GasNeed({ wallet, tokens, forwarding, topUp }: { wallet: Wallet; tokens
   if (!gas.data) return <p className="px-1 text-sm text-muted-foreground">{t("home.addresses.gasUnavailable")}</p>;
   const meta = CHAINS[wallet.chain];
   const have = BigInt(gas.data.native);
-  const need =
-    wallet.chain === "solana"
-      ? SOL_FEES_LAMPORTS + SOL_ACCOUNT_LAMPORTS * BigInt(tokens) * (forwarding ? 2n : 1n)
-      : BigInt(gas.data.reserve);
+  const need = wallet.chain === "solana" ? SOL_FEES_LAMPORTS + SOL_ACCOUNT_LAMPORTS * BigInt(tokens) * (forwarding ? 2n : 1n) : BigInt(gas.data.reserve);
   const short = need > have ? need - have : 0n;
   const fmt = (v: bigint) => formatUnits(v, meta.nativeDecimals, 4);
   return (
-    <section aria-label={t("strategies.deposit.gasTitle")} className={cn("flex flex-col gap-2 rounded-2xl border p-4 sm:p-5", short > 0n ? "border-warning/40 bg-warning-soft/60" : "bg-card")}>
+    <section
+      aria-label={t("strategies.deposit.gasTitle")}
+      className={cn("flex flex-col gap-2 rounded-2xl border p-4 sm:p-5", short > 0n ? "border-warning/40 bg-warning-soft/60" : "bg-card")}
+    >
       <div className="flex items-center justify-between gap-3 text-sm">
         <p className="flex items-center gap-2 font-medium">
           <span aria-hidden="true" className={cn("size-2 rounded-full", short > 0n ? "bg-warning" : "bg-success")} />
           {t("strategies.deposit.gasTitle")}
         </p>
-        <p className="text-muted-foreground tabular-nums">{t("strategies.deposit.gasHaveNeed", { have: fmt(have), need: fmt(need), symbol: meta.nativeSymbol })}</p>
+        <p className="text-muted-foreground tabular-nums">
+          {t("strategies.deposit.gasHaveNeed", { have: fmt(have), need: fmt(need), symbol: meta.nativeSymbol })}
+        </p>
       </div>
-      {short > 0n ? <p className="text-sm font-medium text-warning">{t("strategies.deposit.gasSend", { amount: fmt(short), symbol: meta.nativeSymbol })}</p> : <p className="text-sm text-muted-foreground">{t("strategies.deposit.gasOk")}</p>}
-      {wallet.chain === "solana" && tokens > 0 && <p className="text-xs text-muted-foreground">{t("strategies.deposit.gasWhy", { tokens, sides: forwarding ? 2 : 1 })}</p>}
+      {short > 0n ? (
+        <p className="text-sm font-medium text-warning">{t("strategies.deposit.gasSend", { amount: fmt(short), symbol: meta.nativeSymbol })}</p>
+      ) : (
+        <p className="text-sm text-muted-foreground">{t("strategies.deposit.gasOk")}</p>
+      )}
+      {wallet.chain === "solana" && tokens > 0 && (
+        <p className="text-xs text-muted-foreground">{t("strategies.deposit.gasWhy", { tokens, sides: forwarding ? 2 : 1 })}</p>
+      )}
       {topUp && <p className="text-xs text-muted-foreground">{t("strategies.source.gasTopUp")}</p>}
     </section>
   );

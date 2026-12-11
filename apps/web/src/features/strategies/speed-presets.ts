@@ -47,7 +47,8 @@ function timingMatches(d: StrategyDraft, v: TimingValues): boolean {
   if (v.scheduleMode === "threshold") return sameNumber(d.thresholdUsd, v.thresholdUsd);
   return true;
 }
-const feeMatches = (d: StrategyDraft, v: FeeValues) => d.feeLevel === v.feeLevel && sameNumber(d.maxFeePct, v.maxFeePct) && sameNumber(d.slippagePct, v.slippagePct);
+const feeMatches = (d: StrategyDraft, v: FeeValues) =>
+  d.feeLevel === v.feeLevel && sameNumber(d.maxFeePct, v.maxFeePct) && sameNumber(d.slippagePct, v.slippagePct);
 
 export const detectTiming = (d: StrategyDraft): TimingId | "custom" => TIMING_ORDER.find((id) => timingMatches(d, TIMING_PRESETS[id])) ?? "custom";
 export const detectFee = (d: StrategyDraft): FeeId | "custom" => FEE_ORDER.find((id) => feeMatches(d, FEE_PRESETS[id])) ?? "custom";

@@ -44,7 +44,13 @@ export function TelegramCard() {
 
   return (
     <>
-      <SettingsSection id="telegram" icon="/services/telegram.svg" title={t("settings.telegram.title")} badge={badge && <Badge variant={badge.variant}>{t(badge.label)}</Badge>} description={t("settings.telegram.desc")}>
+      <SettingsSection
+        id="telegram"
+        icon="/services/telegram.svg"
+        title={t("settings.telegram.title")}
+        badge={badge && <Badge variant={badge.variant}>{t(badge.label)}</Badge>}
+        description={t("settings.telegram.desc")}
+      >
         {tg.isPending ? (
           <Skeleton className="h-28 w-full rounded-2xl" role="status" aria-label={t("settings.telegram.loading")} />
         ) : tg.isError ? (
@@ -95,7 +101,12 @@ function SetupForm({ status, onDone, onCancel }: { status: TelegramStatus | unde
         <p className="text-sm text-muted-foreground">
           {rich("settings.telegram.setupIntro", {
             botfather: (
-              <a href="https://t.me/BotFather" target="_blank" rel="noreferrer noopener" className="rounded-sm font-medium text-link underline underline-offset-2 outline-none focus-visible:bg-accent">
+              <a
+                href="https://t.me/BotFather"
+                target="_blank"
+                rel="noreferrer noopener"
+                className="rounded-sm font-medium text-link underline underline-offset-2 outline-none focus-visible:bg-accent"
+              >
                 @BotFather
               </a>
             ),
@@ -105,13 +116,39 @@ function SetupForm({ status, onDone, onCancel }: { status: TelegramStatus | unde
         <FieldGroup>
           <Field data-invalid={Boolean(errors.botToken) || undefined}>
             <FieldLabel htmlFor="tg-token">{t("settings.telegram.botToken")}</FieldLabel>
-            <Input id="tg-token" type="password" value={botToken} onChange={(e) => setBotToken(e.target.value)} autoComplete="new-password" spellCheck={false} data-1p-ignore data-lpignore="true" className="font-mono" aria-invalid={Boolean(errors.botToken)} placeholder="123456789:AA..." />
+            <Input
+              id="tg-token"
+              type="password"
+              value={botToken}
+              onChange={(e) => setBotToken(e.target.value)}
+              autoComplete="new-password"
+              spellCheck={false}
+              data-1p-ignore
+              data-lpignore="true"
+              className="font-mono"
+              aria-invalid={Boolean(errors.botToken)}
+              placeholder="123456789:AA..."
+            />
             {errors.botToken ? <FieldError>{errors.botToken}</FieldError> : <FieldDescription>{t("settings.telegram.tokenHelp")}</FieldDescription>}
           </Field>
           <Field data-invalid={Boolean(errors.ownerUsername) || undefined}>
             <FieldLabel htmlFor="tg-owner">{t("settings.telegram.username")}</FieldLabel>
-            <Input id="tg-owner" value={owner} onChange={(e) => setOwner(e.target.value)} autoComplete="off" spellCheck={false} autoCapitalize="off" aria-invalid={Boolean(errors.ownerUsername)} placeholder="@yourname" className="sm:max-w-xs" />
-            {errors.ownerUsername ? <FieldError>{errors.ownerUsername}</FieldError> : <FieldDescription>{t("settings.telegram.usernameHelp")}</FieldDescription>}
+            <Input
+              id="tg-owner"
+              value={owner}
+              onChange={(e) => setOwner(e.target.value)}
+              autoComplete="off"
+              spellCheck={false}
+              autoCapitalize="off"
+              aria-invalid={Boolean(errors.ownerUsername)}
+              placeholder="@yourname"
+              className="sm:max-w-xs"
+            />
+            {errors.ownerUsername ? (
+              <FieldError>{errors.ownerUsername}</FieldError>
+            ) : (
+              <FieldDescription>{t("settings.telegram.usernameHelp")}</FieldDescription>
+            )}
           </Field>
         </FieldGroup>
         {errors.form && (
@@ -151,7 +188,16 @@ function OwnerRow({ current }: { current: string }) {
   return (
     <SettingsRow label={t("settings.telegram.ownerUsername")} help={t("settings.telegram.usernameHelp")} htmlFor="tg-owner-edit" error={error ?? undefined}>
       <form onSubmit={submit} className="flex w-full gap-2 sm:w-auto" noValidate>
-        <Input id="tg-owner-edit" value={value} onChange={(e) => setValue(e.target.value)} autoComplete="off" spellCheck={false} autoCapitalize="off" aria-invalid={Boolean(error)} className="min-w-0 flex-1 sm:w-44 sm:flex-none" />
+        <Input
+          id="tg-owner-edit"
+          value={value}
+          onChange={(e) => setValue(e.target.value)}
+          autoComplete="off"
+          spellCheck={false}
+          autoCapitalize="off"
+          aria-invalid={Boolean(error)}
+          className="min-w-0 flex-1 sm:w-44 sm:flex-none"
+        />
         <Button type="submit" variant="outline" disabled={patch.isPending || value.trim() === current}>
           {t("settings.telegram.saveUsername")}
         </Button>
@@ -166,7 +212,11 @@ function RemoveButton({ label, className }: { label?: string; className?: string
   const [open, setOpen] = useState(false);
   return (
     <>
-      <Button variant="ghost" className={cn("text-destructive hover:bg-destructive/10 hover:text-destructive focus-visible:bg-destructive/10", className)} onClick={() => setOpen(true)}>
+      <Button
+        variant="ghost"
+        className={cn("text-destructive hover:bg-destructive/10 hover:text-destructive focus-visible:bg-destructive/10", className)}
+        onClick={() => setOpen(true)}
+      >
         {label ?? t("settings.telegram.disconnectBot")}
       </Button>
       <ConfirmDialog
@@ -279,7 +329,10 @@ function Connected({ status, onReplace }: { status: TelegramStatus; onReplace: (
               <span className="inline-flex items-start gap-2 font-normal">
                 <CheckCircle2Icon className="mt-0.5 size-4 shrink-0 text-success" aria-hidden="true" />
                 <span>
-                  {t("settings.telegram.linked", { bot: status.botUsername ? handle(status.botUsername) : t("settings.telegram.yourBot"), owner: status.ownerUsername ? handle(status.ownerUsername) : t("settings.telegram.yourAccount") })}
+                  {t("settings.telegram.linked", {
+                    bot: status.botUsername ? handle(status.botUsername) : t("settings.telegram.yourBot"),
+                    owner: status.ownerUsername ? handle(status.ownerUsername) : t("settings.telegram.yourAccount"),
+                  })}
                 </span>
               </span>
             }

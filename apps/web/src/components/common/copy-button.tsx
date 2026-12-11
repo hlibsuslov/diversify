@@ -23,7 +23,19 @@ async function writeClipboard(text: string): Promise<void> {
 }
 
 /** Same copy action as a labelled button: "Copy address" turns into "Copied". */
-export function CopyTextButton({ value, children, size = "lg", variant = "default", className }: { value: string; children?: string; size?: "default" | "lg"; variant?: "default" | "outline" | "secondary"; className?: string }) {
+export function CopyTextButton({
+  value,
+  children,
+  size = "lg",
+  variant = "default",
+  className,
+}: {
+  value: string;
+  children?: string;
+  size?: "default" | "lg";
+  variant?: "default" | "outline" | "secondary";
+  className?: string;
+}) {
   const t = useT();
   const [copied, setCopied] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -64,7 +76,14 @@ export function CopyButton({ value, label, className }: { value: string; label?:
   }
 
   return (
-    <Button type="button" variant="ghost" size="icon-xs" className={className} aria-label={copied ? t("common.copied") : (label ?? t("common.copy"))} onClick={() => void copy()}>
+    <Button
+      type="button"
+      variant="ghost"
+      size="icon-xs"
+      className={className}
+      aria-label={copied ? t("common.copied") : (label ?? t("common.copy"))}
+      onClick={() => void copy()}
+    >
       {copied ? <CheckIcon className="text-success" /> : <CopyIcon />}
     </Button>
   );

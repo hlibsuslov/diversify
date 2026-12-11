@@ -2,7 +2,8 @@
 .DS_Store
 Thumbs.db
 desktop.ini
-.vscode/
+.vscode/*
+!.vscode/extensions.json
 .idea/
 *.swp
 

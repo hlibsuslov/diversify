@@ -11,7 +11,7 @@ describe("what a strategy pays with", () => {
     expect(payingText(strategy([usdc, usdt.toUpperCase().replace("0X", "0x")]))).toBe("pays with USDC, USDT (ETH is kept for fees, never spent)");
   });
 
-  it("reads \"*\" as any token, not the native coin", () => {
+  it('reads "*" as any token, not the native coin', () => {
     expect(payingText(strategy(["*"]))).toBe("pays with any token (ETH is kept for fees, never spent)");
   });
 

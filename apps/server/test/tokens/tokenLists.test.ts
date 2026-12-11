@@ -17,12 +17,27 @@ describe("fetchTokenList: Ethereum / Sepolia (Uniswap default list)", () => {
     name: "Uniswap Labs Default",
     tokens: [
       { chainId: 1, address: WETH_MIXED, name: "Wrapped Ether", symbol: "WETH", decimals: 18, logoURI: "https://example.com/weth.png" },
-      { chainId: 1, address: PEPE, name: "Pepe", symbol: "PEPE", decimals: 18, logoURI: "ipfs://QmXttGpZrECX5qCyXbBQiqgQNytVGeZW5Anewvh2jc4psg", tags: ["Meme", "meme"] },
+      {
+        chainId: 1,
+        address: PEPE,
+        name: "Pepe",
+        symbol: "PEPE",
+        decimals: 18,
+        logoURI: "ipfs://QmXttGpZrECX5qCyXbBQiqgQNytVGeZW5Anewvh2jc4psg",
+        tags: ["Meme", "meme"],
+      },
       { chainId: 1, address: "0x1111111111111111111111111111111111111111", name: "No logo", symbol: "NL", decimals: 6 },
       { chainId: 56, address: "0x2222222222222222222222222222222222222222", name: "On BSC", symbol: "BSC", decimals: 18 },
       { chainId: 1, address: "not-an-address", name: "Broken", symbol: "BAD", decimals: 18 },
       { chainId: 1, address: "0x3333333333333333333333333333333333333333", name: "Bad decimals", symbol: "BD", decimals: -1 },
-      { chainId: 1, address: "0x4444444444444444444444444444444444444444", name: "Http logo", symbol: "HL", decimals: 18, logoURI: "http://insecure.example/x.png" },
+      {
+        chainId: 1,
+        address: "0x4444444444444444444444444444444444444444",
+        name: "Http logo",
+        symbol: "HL",
+        decimals: 18,
+        logoURI: "http://insecure.example/x.png",
+      },
       { chainId: 1, address: "0x5555555555555555555555555555555555555555", name: "Spoof", symbol: "\u202ETEST\u200B", decimals: 18 },
       { chainId: 11155111, address: "0x1f9840a85d5aF5bf1D1762F925BDADdC4201F984", name: "Uniswap", symbol: "UNI", decimals: 18 },
     ],
@@ -63,7 +78,14 @@ describe("fetchTokenList: BSC", () => {
       json({
         name: "PancakeSwap Extended",
         tokens: [
-          { chainId: 56, address: "0x0E09FaBB73Bd3Ade0a17ECC321fD13a19e81cE82", name: "PancakeSwap Token", symbol: "CAKE", decimals: 18, logoURI: "https://tokens.pancakeswap.finance/images/cake.png" },
+          {
+            chainId: 56,
+            address: "0x0E09FaBB73Bd3Ade0a17ECC321fD13a19e81cE82",
+            name: "PancakeSwap Token",
+            symbol: "CAKE",
+            decimals: 18,
+            logoURI: "https://tokens.pancakeswap.finance/images/cake.png",
+          },
           { chainId: 8453, address: "0x6666666666666666666666666666666666666666", name: "Base token", symbol: "BASE", decimals: 18 },
         ],
       }),
@@ -83,7 +105,16 @@ describe("fetchTokenList: Solana (Jupiter verified)", () => {
   it("maps Jupiter tokens, drops the verified tag and skips deprecated or invalid entries", async () => {
     const fetchMock = mockFetch(() =>
       json([
-        { id: SOL, name: "Wrapped SOL", symbol: "SOL", icon: "https://static.jup.ag/sol.webp", decimals: 9, isVerified: true, tags: ["verified", "community"], usdPrice: 60 },
+        {
+          id: SOL,
+          name: "Wrapped SOL",
+          symbol: "SOL",
+          icon: "https://static.jup.ag/sol.webp",
+          decimals: 9,
+          isVerified: true,
+          tags: ["verified", "community"],
+          usdPrice: 60,
+        },
         { id: USDC, name: "USD Coin", symbol: "USDC", decimals: 6, isVerified: true, tags: ["verified", "stable"] },
         { id: "5ngSwzPywJiTmdBoTpMUJaDBtFhaT4HDfeELkNP7eHr8", name: "Old", symbol: "OLD", decimals: 6, tags: ["verified", "deprecated"] },
         { id: "short", name: "Bad mint", symbol: "BAD", decimals: 6 },
@@ -136,11 +167,7 @@ describe("fetchTokenList: failures and edge cases", () => {
   });
 
   it("keeps the working source when another one fails", async () => {
-    mockFetch((url) =>
-      url === CG_ETH
-        ? json({}, 500)
-        : json({ tokens: [{ chainId: 1, address: PEPE, name: "Pepe", symbol: "PEPE", decimals: 18 }] }),
-    );
+    mockFetch((url) => (url === CG_ETH ? json({}, 500) : json({ tokens: [{ chainId: 1, address: PEPE, name: "Pepe", symbol: "PEPE", decimals: 18 }] })));
     const { errors, onError } = errorCollector();
     const seeds = await fetchTokenList("ethereum", { onError, includeCoinGecko: true });
     expect(seeds.map((s) => s.symbol)).toEqual(["PEPE"]);

@@ -267,9 +267,9 @@ export class Vault {
       const header = newHeader(newKey, salt);
       const phrase = store.getKv<string>(SEED_KEY);
       const seedSealed = phrase === null ? null : reseal(oldKey, newKey, Buffer.from(phrase, "base64"), SEED_AAD).toString("base64");
-      const wallets = store.listWallets().flatMap((w) =>
-        w.secret ? [{ id: w.id, secret: reseal(oldKey, newKey!, Buffer.from(w.secret), walletAad(w)) }] : [],
-      );
+      const wallets = store
+        .listWallets()
+        .flatMap((w) => (w.secret ? [{ id: w.id, secret: reseal(oldKey, newKey!, Buffer.from(w.secret), walletAad(w)) }] : []));
       const passkeysRemoved = store.getKv<unknown[]>(PASSKEYS_KEY)?.length ?? 0;
       store.transaction(() => {
         store.setKv(HEADER_KEY, header);
@@ -305,8 +305,13 @@ export class Vault {
       header: { ...header },
       seed: store.getKv<string>(SEED_KEY),
       wallets: store.listWallets().map((w) => ({
-        id: w.id, chain: w.chain, address: w.address, label: w.label, role: w.role,
-        secret: w.secret ? Buffer.from(w.secret).toString("base64") : null, derivationPath: w.derivationPath,
+        id: w.id,
+        chain: w.chain,
+        address: w.address,
+        label: w.label,
+        role: w.role,
+        secret: w.secret ? Buffer.from(w.secret).toString("base64") : null,
+        derivationPath: w.derivationPath,
       })),
     };
   }
@@ -377,9 +382,15 @@ export class Vault {
         // Derived wallets stay "seed" wallets only if their phrase is the one this vault holds.
         const fromSeed = secret !== null && index !== null && seedUsable;
         rows.push({
-          id, chain: bw.chain, address: bw.address, label: bw.label, role: bw.role, secret,
+          id,
+          chain: bw.chain,
+          address: bw.address,
+          label: bw.label,
+          role: bw.role,
+          secret,
           keySource: secret === null ? "watch" : fromSeed ? "seed" : "standalone",
-          derivationPath: fromSeed ? bw.derivationPath : null, hdIndex: fromSeed ? index : null,
+          derivationPath: fromSeed ? bw.derivationPath : null,
+          hdIndex: fromSeed ? index : null,
         });
       }
 

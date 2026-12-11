@@ -42,7 +42,10 @@ export function AccountMenu() {
   const phraseTodo = vault.data && (!vault.data.hasSeed ? t("account.createPhrase") : !vault.data.seedBackedUp ? t("account.backUpPhrase") : null);
   const live = settings.data?.tradingMode === "live";
   const segment = (active: boolean) =>
-    cn("flex h-8 flex-1 items-center justify-center gap-1.5 rounded-md text-xs outline-none", active ? "bg-background font-medium text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground focus-visible:text-foreground");
+    cn(
+      "flex h-8 flex-1 items-center justify-center gap-1.5 rounded-md text-xs outline-none",
+      active ? "bg-background font-medium text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground focus-visible:text-foreground",
+    );
   return (
     <>
       <DropdownMenu>
@@ -52,7 +55,10 @@ export function AccountMenu() {
               <UserRoundIcon className="size-4" aria-hidden="true" />
               <span
                 aria-hidden="true"
-                className={cn("absolute -right-0.5 -bottom-0.5 size-2.5 rounded-full ring-2 ring-background", killSwitch.on ? "bg-danger" : live ? "bg-warning" : "bg-muted-foreground/50")}
+                className={cn(
+                  "absolute -right-0.5 -bottom-0.5 size-2.5 rounded-full ring-2 ring-background",
+                  killSwitch.on ? "bg-danger" : live ? "bg-warning" : "bg-muted-foreground/50",
+                )}
               />
             </span>
             <span className="hidden font-mono text-xs lg:inline">{address ? shortMiddle(address, 6, 4) : kind}</span>
@@ -75,7 +81,10 @@ export function AccountMenu() {
               {live ? t("mode.live") : t("mode.paper")}
             </Link>
             <span className="inline-flex items-center gap-1.5 text-muted-foreground">
-              <span aria-hidden="true" className={`size-1.5 rounded-full ${stream === "open" ? "bg-success" : stream === "connecting" ? "bg-warning" : "bg-danger"}`} />
+              <span
+                aria-hidden="true"
+                className={`size-1.5 rounded-full ${stream === "open" ? "bg-success" : stream === "connecting" ? "bg-warning" : "bg-danger"}`}
+              />
               {stream === "open" ? t("account.liveOn") : stream === "connecting" ? t("account.liveConnecting") : t("account.liveOff")}
             </span>
           </div>
@@ -104,22 +113,48 @@ export function AccountMenu() {
               <LockKeyholeIcon /> {t("account.lockVault")}
             </DropdownMenuItem>
           )}
-          <DropdownMenuItem disabled={!killSwitch.ready} onSelect={killSwitch.openDialog} className={killSwitch.on ? undefined : "text-danger focus:text-danger"}>
+          <DropdownMenuItem
+            disabled={!killSwitch.ready}
+            onSelect={killSwitch.openDialog}
+            className={killSwitch.on ? undefined : "text-danger focus:text-danger"}
+          >
             {killSwitch.on ? <PlayIcon /> : <OctagonXIcon className="text-danger" />}
             {killSwitch.on ? t("killSwitch.resume") : t("killSwitch.stopTitle")}
           </DropdownMenuItem>
           <DropdownMenuSeparator className="my-2" />
           <div className="flex flex-col gap-2 px-2 pb-1">
             <div className="flex rounded-lg bg-muted p-1" role="radiogroup" aria-label={t("theme.title")}>
-              {([["light", SunIcon], ["dark", MoonIcon], ["system", MonitorIcon]] as const).map(([v, Icon]) => (
-                <button key={v} type="button" role="radio" aria-checked={theme === v} aria-label={t(`theme.${v}`)} onClick={() => setTheme(v as Theme)} className={segment(theme === v)}>
+              {(
+                [
+                  ["light", SunIcon],
+                  ["dark", MoonIcon],
+                  ["system", MonitorIcon],
+                ] as const
+              ).map(([v, Icon]) => (
+                <button
+                  key={v}
+                  type="button"
+                  role="radio"
+                  aria-checked={theme === v}
+                  aria-label={t(`theme.${v}`)}
+                  onClick={() => setTheme(v as Theme)}
+                  className={segment(theme === v)}
+                >
                   <Icon className="size-3.5" aria-hidden="true" />
                 </button>
               ))}
             </div>
             <div className="flex rounded-lg bg-muted p-1" role="radiogroup" aria-label={t("language.title")}>
               {LOCALES.map((l) => (
-                <button key={l} type="button" role="radio" aria-checked={locale === l} lang={l} onClick={() => setLocale(l as Locale)} className={segment(locale === l)}>
+                <button
+                  key={l}
+                  type="button"
+                  role="radio"
+                  aria-checked={locale === l}
+                  lang={l}
+                  onClick={() => setLocale(l as Locale)}
+                  className={segment(locale === l)}
+                >
                   {LOCALE_NAME[l]}
                 </button>
               ))}

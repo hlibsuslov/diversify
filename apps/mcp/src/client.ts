@@ -59,17 +59,7 @@ export function isInsecureRemote(baseUrl: string): boolean {
   return url.protocol === "http:" && !loopback;
 }
 
-export type ApiErrorKind =
-  | "auth"
-  | "forbidden"
-  | "not_found"
-  | "invalid"
-  | "rejected"
-  | "rate_limited"
-  | "server"
-  | "network"
-  | "timeout"
-  | "protocol";
+export type ApiErrorKind = "auth" | "forbidden" | "not_found" | "invalid" | "rejected" | "rate_limited" | "server" | "network" | "timeout" | "protocol";
 
 /** Every failure of a call to the diversify API, with a message that is safe and useful to show to the model. */
 export class DiversifyApiError extends Error {

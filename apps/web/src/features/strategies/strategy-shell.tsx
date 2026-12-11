@@ -49,10 +49,12 @@ export function StrategyShell({ onOpenChange, tab, onTabChange, header, footer, 
   );
 }
 
-const TAB_LIST = "group-data-horizontal/tabs:h-10 h-10 w-full justify-start gap-0 overflow-x-auto rounded-none border-b bg-transparent p-0 px-2 [scrollbar-width:none] sm:gap-1 sm:px-4";
+const TAB_LIST =
+  "group-data-horizontal/tabs:h-10 h-10 w-full justify-start gap-0 overflow-x-auto rounded-none border-b bg-transparent p-0 px-2 [scrollbar-width:none] sm:gap-1 sm:px-4";
 const TAB = "h-full flex-none rounded-none px-2 text-[0.8125rem] sm:px-3 sm:text-sm group-data-horizontal/tabs:after:-bottom-px after:bg-primary";
 /** Two halves on a phone (a long label wraps instead of pushing the other button to its own row), side by side from sm up. */
-const ACTION = "h-auto min-h-9 flex-1 px-2 py-1.5 text-[0.8125rem] leading-tight whitespace-normal sm:h-9 sm:flex-none sm:px-2.5 sm:py-0 sm:text-sm sm:whitespace-nowrap";
+const ACTION =
+  "h-auto min-h-9 flex-1 px-2 py-1.5 text-[0.8125rem] leading-tight whitespace-normal sm:h-9 sm:flex-none sm:px-2.5 sm:py-0 sm:text-sm sm:whitespace-nowrap";
 
 export type HeaderTab = "overview" | "deposit" | "settings" | "performance";
 
@@ -85,7 +87,12 @@ export function StrategyHeader({ strategy: s, walletLabel, onToggle, onSpend, on
             <StatusPill strategy={s} />
           </DialogDescription>
         </div>
-        <Switch className="mt-1.5" checked={s.enabled} onCheckedChange={onToggle} aria-label={t(s.enabled ? "home.brief.pause" : "home.brief.start", { name: s.name })} />
+        <Switch
+          className="mt-1.5"
+          checked={s.enabled}
+          onCheckedChange={onToggle}
+          aria-label={t(s.enabled ? "home.brief.pause" : "home.brief.start", { name: s.name })}
+        />
       </div>
       <div className="flex gap-2 px-4 sm:px-6">
         <Button variant="outline" className={ACTION} disabled={empty} onClick={onSpend} aria-label={t("strategies.card.spendPot")}>

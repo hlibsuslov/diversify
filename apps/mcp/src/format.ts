@@ -42,7 +42,10 @@ export function nativeInfo(chain: ChainKey): AssetInfo {
 
 /** Text that originates from third parties (token names, event messages): strip invisible characters, cap length. */
 export function safeText(value: string, max = 80): string {
-  const clean = value.replace(/[\p{C}\p{Zl}\p{Zp}]/gu, " ").replace(/\s+/g, " ").trim();
+  const clean = value
+    .replace(/[\p{C}\p{Zl}\p{Zp}]/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim();
   return clean.length > max ? `${clean.slice(0, max - 1)}...` : clean;
 }
 
@@ -160,7 +163,10 @@ export function basketLine(b: Basket, lookup: AssetLookup): string {
 }
 
 export function basketsText(baskets: Basket[], lookup: AssetLookup): string {
-  return lines("Baskets", baskets.map((b) => basketLine(b, lookup)));
+  return lines(
+    "Baskets",
+    baskets.map((b) => basketLine(b, lookup)),
+  );
 }
 
 function allocationText(s: Strategy, baskets: readonly Basket[]): string {
@@ -222,7 +228,14 @@ export function strategyLine(s: Strategy, baskets: readonly Basket[]): string {
 export function strategyStateText(s: Strategy, lookup: AssetLookup): string {
   const st = s.state;
   const pot = st.pot.length
-    ? st.pot.map((p) => units(p.amount, p.decimals !== null && p.symbol ? { symbol: p.symbol, decimals: p.decimals } : p.asset === NATIVE ? nativeInfo(s.chain) : lookup(s.chain, p.asset))).join(", ")
+    ? st.pot
+        .map((p) =>
+          units(
+            p.amount,
+            p.decimals !== null && p.symbol ? { symbol: p.symbol, decimals: p.decimals } : p.asset === NATIVE ? nativeInfo(s.chain) : lookup(s.chain, p.asset),
+          ),
+        )
+        .join(", ")
     : "empty";
   const out = [`Pot: ${pot} (${usd(st.potUsd)})`];
   if (st.nextRunAt) out.push(`Next scheduled run: ${st.nextRunAt}`);
@@ -259,7 +272,10 @@ export function batchPreviewText(p: z.infer<typeof BatchPreview>, chain: ChainKe
   const delivery = d
     ? `\nDelivery on ${CHAINS[d.chain].name}: ${d.recipient ? `${d.plan === "direct" ? "the swap pays" : d.plan === "forward" ? "bought to the wallet, then forwarded to" : "kept on the wallet, not sent to"} ${d.recipientLabel ? `${untrusted(d.recipientLabel, 40)} ` : ""}${shortAddress(d.recipient)}` : "tokens stay on the wallet"}; spending wallet ${shortAddress(d.source)}; ${d.transactions} transaction(s) planned (approvals not counted); ${d.plan === "direct" ? `no forward step (a separate transfer would add about ${usd(d.forwardFeeUsd)})` : d.forwardFeeUsd !== null ? `forwards add about ${usd(d.forwardFeeUsd)}` : ""}.`
     : "";
-  return `${head}${delivery}\n${lines("Legs", p.legs.map((l) => legLine(l, chain, lookup)))}\nThis is a preview; nothing was executed.`;
+  return `${head}${delivery}\n${lines(
+    "Legs",
+    p.legs.map((l) => legLine(l, chain, lookup)),
+  )}\nThis is a preview; nothing was executed.`;
 }
 
 // ---------- tokens ----------
@@ -271,7 +287,9 @@ function stockTag(t: Token): string {
 
 function tokenLine(t: Token): string {
   const m = t.market;
-  const market = m ? `price ${usd(m.priceUsd)}, liquidity ${usd(m.liquidityUsd)}, vol24h ${usd(m.volume24hUsd)}, 24h ${pct(m.priceChange24hPct)}` : "no market data";
+  const market = m
+    ? `price ${usd(m.priceUsd)}, liquidity ${usd(m.liquidityUsd)}, vol24h ${usd(m.volume24hUsd)}, 24h ${pct(m.priceChange24hPct)}`
+    : "no market data";
   return `${untrusted(t.symbol, 24)} (${untrusted(t.name, 40)}) ${t.chain} ${t.address}${stockTag(t)} - ${t.verified ? "verified" : "unverified"}, risk ${t.risk?.level ?? "unchecked"}; ${market}`;
 }
 
@@ -280,17 +298,26 @@ export function tokensText(items: Token[], total: number): string {
 }
 
 export function tokenDetailText(t: Token): string {
-  const out = [tokenLine(t), `Class: ${t.assetClass} | decimals: ${t.decimals} | sources: ${t.sources.join(", ") || "n/a"}${t.tags.length ? ` | tags: ${t.tags.map((x) => untrusted(x, 24)).join(", ")}` : ""}${t.favorite ? " | favorite" : ""}`];
+  const out = [
+    tokenLine(t),
+    `Class: ${t.assetClass} | decimals: ${t.decimals} | sources: ${t.sources.join(", ") || "n/a"}${t.tags.length ? ` | tags: ${t.tags.map((x) => untrusted(x, 24)).join(", ")}` : ""}${t.favorite ? " | favorite" : ""}`,
+  ];
   if (t.market) {
-    out.push(`FDV ${usd(t.market.fdvUsd)}, market cap ${usd(t.market.marketCapUsd)}, pair created ${t.market.pairCreatedAt ?? "n/a"}, updated ${t.market.updatedAt}`);
+    out.push(
+      `FDV ${usd(t.market.fdvUsd)}, market cap ${usd(t.market.marketCapUsd)}, pair created ${t.market.pairCreatedAt ?? "n/a"}, updated ${t.market.updatedAt}`,
+    );
   }
   if (t.stock) {
     const s = t.stock;
     const reference = s.referencePriceUsd !== null ? `${usd(s.referencePriceUsd)}${s.referenceAt ? ` at ${s.referenceAt}` : ""}` : "n/a";
     const price = t.market?.priceUsd;
     const premium =
-      price !== null && price !== undefined && s.referencePriceUsd ? `, DEX premium about ${pct((price / (s.referencePriceUsd * (s.multiplier ?? 1)) - 1) * 100)}` : "";
-    out.push(`Stock: ${untrusted(s.ticker, 16)} via ${s.provider}, ISIN ${s.isin ?? "n/a"}, ${s.halted ? "TRADING HALTED by the issuer (do not buy)" : "not halted"}, multiplier ${s.multiplier ?? "n/a"}, share reference price ${reference}${premium}`);
+      price !== null && price !== undefined && s.referencePriceUsd
+        ? `, DEX premium about ${pct((price / (s.referencePriceUsd * (s.multiplier ?? 1)) - 1) * 100)}`
+        : "";
+    out.push(
+      `Stock: ${untrusted(s.ticker, 16)} via ${s.provider}, ISIN ${s.isin ?? "n/a"}, ${s.halted ? "TRADING HALTED by the issuer (do not buy)" : "not halted"}, multiplier ${s.multiplier ?? "n/a"}, share reference price ${reference}${premium}`,
+    );
   }
   if (t.risk) {
     out.push(`Risk checked ${t.risk.checkedAt}: ${t.risk.level}`);
@@ -307,7 +334,12 @@ export function depositsText(deposits: Deposit[], total: number, lookup: AssetLo
   return lines(
     `Deposits (${deposits.length} of ${total})`,
     deposits.map((d) => {
-      const info = d.asset === NATIVE ? nativeInfo(d.chain) : d.decimals !== null && d.symbol ? { symbol: untrusted(d.symbol, 24), decimals: d.decimals } : lookup(d.chain, d.asset);
+      const info =
+        d.asset === NATIVE
+          ? nativeInfo(d.chain)
+          : d.decimals !== null && d.symbol
+            ? { symbol: untrusted(d.symbol, 24), decimals: d.decimals }
+            : lookup(d.chain, d.asset);
       return `${d.detectedAt} ${d.chain} +${units(d.amount, info)} (${usd(d.usdValue)}) ${d.status}${d.simulated ? " SIMULATED" : ""} tx ${shortAddress(d.txHash)} [id ${d.id}]`;
     }),
   );
@@ -320,7 +352,9 @@ export function executionsText(executions: Execution[], total: number, lookup: A
     executions.map((e) => {
       // A confirmed amount that no receipt proved is the guaranteed minimum, and says so; a direct buy says it paid its recipient itself.
       const unproven = e.actualOut !== null && e.outMeasured === false;
-      const out = e.assetOut ? ` -> ${units(e.actualOut ?? e.expectedOut, info(e.chain, e.assetOut))}${e.actualOut === null && e.expectedOut !== null ? " (expected)" : unproven ? " (guaranteed minimum, not measured)" : ""}${e.delivery === "direct" && e.toAddress ? ` paid straight to ${shortAddress(e.toAddress)}` : ""}` : "";
+      const out = e.assetOut
+        ? ` -> ${units(e.actualOut ?? e.expectedOut, info(e.chain, e.assetOut))}${e.actualOut === null && e.expectedOut !== null ? " (expected)" : unproven ? " (guaranteed minimum, not measured)" : ""}${e.delivery === "direct" && e.toAddress ? ` paid straight to ${shortAddress(e.toAddress)}` : ""}`
+        : "";
       const via = e.dex ? ` via ${e.dex}` : "";
       const err = e.error ? ` | error: ${untrusted(e.error, 160)}` : "";
       return `${e.createdAt} ${e.mode.toUpperCase()} ${e.kind} ${e.status} ${e.chain}: ${units(e.amountIn, info(e.chain, e.assetIn))}${out}${via} (${usd(e.usdValue)})${e.txHash ? ` tx ${shortAddress(e.txHash)}` : ""}${err} [id ${e.id}]`;
@@ -336,7 +370,10 @@ export function analyticsText(a: Analytics): string {
   ].join("\n");
   const rows = a.strategies.map((s) => {
     const holdings = s.holdings
-      .map((h) => `${h.symbol ? untrusted(h.symbol, 24) : shortAddress(h.token)} ${h.weightBps === null ? "n/a" : bpsToPct(h.weightBps)}/${h.targetWeightBps === null ? "n/a" : bpsToPct(h.targetWeightBps)}${h.inBasket ? "" : " (removed from basket, still held)"}`)
+      .map(
+        (h) =>
+          `${h.symbol ? untrusted(h.symbol, 24) : shortAddress(h.token)} ${h.weightBps === null ? "n/a" : bpsToPct(h.weightBps)}/${h.targetWeightBps === null ? "n/a" : bpsToPct(h.targetWeightBps)}${h.inBasket ? "" : " (removed from basket, still held)"}`,
+      )
       .join(", ");
     return `${untrusted(s.name, 60)} [${s.chain}]: ${s.buys} buys, invested ${usd(s.investedUsd)}, value ${usd(s.currentValueUsd)}, PnL ${usd(s.pnlUsd)} (${pct(s.pnlPct)}), fees ${usd(s.feesUsd)}${holdings ? `; holdings (actual/target): ${holdings}` : ""}`;
   });
@@ -344,7 +381,10 @@ export function analyticsText(a: Analytics): string {
 }
 
 export function eventsText(events: EventEntry[]): string {
-  return lines("Events (newest first as returned by the server)", events.map((e) => `${e.ts} ${e.level.toUpperCase()} ${safeText(e.type, 40)}: ${untrusted(e.message, 200)}`));
+  return lines(
+    "Events (newest first as returned by the server)",
+    events.map((e) => `${e.ts} ${e.level.toUpperCase()} ${safeText(e.type, 40)}: ${untrusted(e.message, 200)}`),
+  );
 }
 
 export function quoteText(q: QuoteView, assetIn: AssetInfo | null, assetOut: AssetInfo | null): string {
@@ -367,23 +407,33 @@ export function settingsText(s: Settings): string {
       return meta ? `${chain} ${formatUnits(amount, meta.nativeDecimals, 6)} ${meta.nativeSymbol}` : `${chain} ${amount}`;
     })
     .join(", ");
-  const sources = Object.entries(s.marketData).map(([name, on]) => `${name} ${on ? "on" : "off"}`).join(", ");
+  const sources = Object.entries(s.marketData)
+    .map(([name, on]) => `${name} ${on ? "on" : "off"}`)
+    .join(", ");
   return [
     `Mode: ${s.tradingMode.toUpperCase()} (live allowed by server env: ${s.liveAllowedByEnv ? "yes" : "no"}) | Kill switch: ${s.killSwitch ? "ON" : "off"}`,
     `Global limits: max trade ${s.globalMaxTradeUsd === null ? "none" : usd(s.globalMaxTradeUsd)}, daily cap ${s.globalDailyCapUsd === null ? "none" : usd(s.globalDailyCapUsd)}`,
     `Gas reserve: ${reserve || "defaults"} | gas top-up: ${s.gasTopUp.enabled ? `on (refill to x${s.gasTopUp.refillMultiple})` : "off"}`,
-    `Confirmations: ${Object.entries(s.confirmations).map(([c, n]) => `${c} ${n}`).join(", ") || "defaults"} | max deposit age ${s.maxDepositAgeSec} s`,
+    `Confirmations: ${
+      Object.entries(s.confirmations)
+        .map(([c, n]) => `${c} ${n}`)
+        .join(", ") || "defaults"
+    } | max deposit age ${s.maxDepositAgeSec} s`,
     `Market data sources (only public token addresses are sent): ${sources}`,
   ].join("\n");
 }
 
 export function addressBookText(entries: AddressBookEntry[]): string {
-  return lines("Address book (the only allowed forward destinations)", entries.map((e) => `${untrusted(e.label, 40)} [id ${e.id}] ${e.chain} ${e.address}`));
+  return lines(
+    "Address book (the only allowed forward destinations)",
+    entries.map((e) => `${untrusted(e.label, 40)} [id ${e.id}] ${e.chain} ${e.address}`),
+  );
 }
 
 export function gasText(g: GasStatus, chain: ChainKey): string {
   const native = nativeInfo(chain);
-  const fee = (level: "economy" | "standard" | "fast") => `${level} ${g.swapFee[level] === null ? "n/a" : units(g.swapFee[level], native)} (${usd(g.swapFeeUsd[level])})`;
+  const fee = (level: "economy" | "standard" | "fast") =>
+    `${level} ${g.swapFee[level] === null ? "n/a" : units(g.swapFee[level], native)} (${usd(g.swapFeeUsd[level])})`;
   return [
     `Native balance ${units(g.native, native)}, reserve ${units(g.reserve, native)}${g.low ? " - LOW: below the reserve, top the wallet up with the native coin" : ""}`,
     `Swap fee: ${fee("economy")}; ${fee("standard")}; ${fee("fast")}`,
@@ -450,7 +500,12 @@ export type DepositAddressReport = {
 export type GasResult = { gas: GasStatus } | { error: string } | null;
 
 /** Builds the report from API data. Mock (simulator) wallets are left out, as in the admin panel. */
-export function depositAddressReport(wallets: Wallet[], strategies: Strategy[], baskets: readonly Basket[], gasOf: (walletId: string) => GasResult): DepositAddressReport {
+export function depositAddressReport(
+  wallets: Wallet[],
+  strategies: Strategy[],
+  baskets: readonly Basket[],
+  gasOf: (walletId: string) => GasResult,
+): DepositAddressReport {
   const real = (chain: ChainKey) => CHAINS[chain].kind !== "mock";
   const walletById = new Map(wallets.map((w) => [w.id, w]));
   const basketIds = (s: Strategy) => (s.allocation.mode === "basket" ? [s.allocation.basketId] : s.allocation.basketIds);
@@ -471,9 +526,13 @@ export function depositAddressReport(wallets: Wallet[], strategies: Strategy[], 
     return {
       gasError: null,
       gas: {
-        symbol: meta.nativeSymbol, native: r.gas.native, nativeFormatted: formatUnits(r.gas.native, meta.nativeDecimals, 6),
-        runway: r.gas.runway, low: r.gas.low || short > 0n,
-        recommendedTopUp: short.toString(), recommendedTopUpFormatted: formatUnits(short, meta.nativeDecimals, 6),
+        symbol: meta.nativeSymbol,
+        native: r.gas.native,
+        nativeFormatted: formatUnits(r.gas.native, meta.nativeDecimals, 6),
+        runway: r.gas.runway,
+        low: r.gas.low || short > 0n,
+        recommendedTopUp: short.toString(),
+        recommendedTopUpFormatted: formatUnits(short, meta.nativeDecimals, 6),
         newTokenAccounts: solana ? tokens * (forwarding ? 2 : 1) : 0,
       },
     };
@@ -484,17 +543,36 @@ export function depositAddressReport(wallets: Wallet[], strategies: Strategy[], 
     const w = walletById.get(s.walletId)!;
     const ids = basketIds(s);
     report.strategies.push({
-      strategyId: s.id, name: s.name, enabled: s.enabled, invested: s.enabled && w.enabled, chain: s.chain, walletId: w.id, address: w.address,
+      strategyId: s.id,
+      name: s.name,
+      enabled: s.enabled,
+      invested: s.enabled && w.enabled,
+      chain: s.chain,
+      walletId: w.id,
+      address: w.address,
       explorerUrl: explorerUrl(w.chain, "address", w.address),
       sharedWith: owned.filter((o) => o.walletId === w.id && o.id !== s.id).map((o) => o.name),
       paysWith: payingText(s),
-      basket: { mode: s.allocation.mode, basketIds: ids, names: ids.map((id) => baskets.find((b) => b.id === id)?.name ?? `[missing basket ${id}]`), activeBasketId: s.state.activeBasketId, tokens: tokensOf(ids).size },
+      basket: {
+        mode: s.allocation.mode,
+        basketIds: ids,
+        names: ids.map((id) => baskets.find((b) => b.id === id)?.name ?? `[missing basket ${id}]`),
+        activeBasketId: s.state.activeBasketId,
+        tokens: tokensOf(ids).size,
+      },
       ...gasFor(w),
     });
   }
   for (const w of wallets) {
     if (w.role !== "deposit" || !w.enabled || !real(w.chain) || owned.some((s) => s.walletId === w.id)) continue;
-    report.notInvested.push({ walletId: w.id, label: w.label, chain: w.chain, address: w.address, explorerUrl: explorerUrl(w.chain, "address", w.address), ...gasFor(w) });
+    report.notInvested.push({
+      walletId: w.id,
+      label: w.label,
+      chain: w.chain,
+      address: w.address,
+      explorerUrl: explorerUrl(w.chain, "address", w.address),
+      ...gasFor(w),
+    });
   }
   return report;
 }
@@ -503,22 +581,33 @@ function addressGasText(g: AddressGas | null, gasError: string | null, address: 
   if (gasError) return `gas: unavailable (${untrusted(gasError, 100)})`;
   if (!g) return "gas: not paid from this address";
   const runway = g.runway === null ? "runway unknown" : `about ${g.runway} swaps`;
-  const top = g.recommendedTopUp !== "0"
-    ? `; LOW: send ~${g.recommendedTopUpFormatted} ${g.symbol} to ${address} first${g.newTokenAccounts ? ` (fees and ${g.newTokenAccounts} new token accounts)` : " (fee reserve)"}`
-    : g.low ? "; LOW: below the reserve" : "; ok";
+  const top =
+    g.recommendedTopUp !== "0"
+      ? `; LOW: send ~${g.recommendedTopUpFormatted} ${g.symbol} to ${address} first${g.newTokenAccounts ? ` (fees and ${g.newTokenAccounts} new token accounts)` : " (fee reserve)"}`
+      : g.low
+        ? "; LOW: below the reserve"
+        : "; ok";
   return `gas: ${g.nativeFormatted} ${g.symbol}, ${runway}${top}`;
 }
 
 export function depositAddressesText(r: DepositAddressReport): string {
   const rows = r.strategies.map((s) => {
-    const basket = s.basket.mode === "basket" ? `basket ${untrusted(s.basket.names[0] ?? "?", 40)}` : `rotation ${s.basket.names.map((n) => `${untrusted(n, 30)}`).join(" > ")}`;
+    const basket =
+      s.basket.mode === "basket"
+        ? `basket ${untrusted(s.basket.names[0] ?? "?", 40)}`
+        : `rotation ${s.basket.names.map((n) => `${untrusted(n, 30)}`).join(" > ")}`;
     const state = s.invested ? "ON" : s.enabled ? "ON (wallet disabled): NOT invested" : "OFF: money sent here is NOT invested until it is enabled";
     const shared = s.sharedWith.length ? `; shares the address with ${s.sharedWith.map((n) => `${untrusted(n, 40)}`).join(", ")}` : "";
     return `- ${untrusted(s.name, 60)} [id ${s.strategyId}] ${state}; ${s.chain} ${s.address} -> ${basket} (${s.basket.tokens} tokens)${shared}; ${s.paysWith}; ${addressGasText(s.gas, s.gasError, s.address)}; ${s.explorerUrl}`;
   });
-  const idle = r.notInvested.map((w) => `- ${untrusted(w.label, 40)} [wallet ${w.walletId}] ${w.chain} ${w.address}: NO STRATEGY, money sent here is NOT invested; ${addressGasText(w.gas, w.gasError, w.address)}`);
+  const idle = r.notInvested.map(
+    (w) =>
+      `- ${untrusted(w.label, 40)} [wallet ${w.walletId}] ${w.chain} ${w.address}: NO STRATEGY, money sent here is NOT invested; ${addressGasText(w.gas, w.gasError, w.address)}`,
+  );
   const parts = [lines(`Deposit addresses by strategy (${r.strategies.length})`, rows)];
   if (idle.length) parts.push(lines(`Addresses with no strategy (${idle.length})`, idle));
-  parts.push("Send each address only what its strategy pays with ('pays with'). The chain's native coin on a strategy address is kept for network fees and is not invested unless the strategy lists it. Addresses are public; this list contains no keys.");
+  parts.push(
+    "Send each address only what its strategy pays with ('pays with'). The chain's native coin on a strategy address is kept for network fees and is not invested unless the strategy lists it. Addresses are public; this list contains no keys.",
+  );
   return parts.join("\n");
 }

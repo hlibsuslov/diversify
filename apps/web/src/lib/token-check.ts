@@ -31,7 +31,9 @@ const encode = (value: string) => encodeURIComponent(value);
 function fillChecker(template: string, { chain, address }: Pick<CheckableToken, "chain" | "address">): string | null {
   const chainId = CHAINS[chain].evmChainId;
   if (template.includes("{chainId}") && chainId === undefined) return null;
-  return template.replace(/\{(address|chain|chainId)\}/g, (_, name: string) => encode(name === "address" ? address : name === "chain" ? chain : String(chainId)));
+  return template.replace(/\{(address|chain|chainId)\}/g, (_, name: string) =>
+    encode(name === "address" ? address : name === "chain" ? chain : String(chainId)),
+  );
 }
 
 /**
@@ -64,12 +66,16 @@ export function contractLinks({ chain, address }: Pick<CheckableToken, "chain" |
 
 /** Token names and symbols are written by whoever deployed the token: flatten and cap them before they enter a prompt. */
 function untrusted(value: string, max: number): string {
-  return value.replace(/[\s\u0000-\u001f\u007f]+/g, " ").trim().slice(0, max);
+  return value
+    .replace(/[\s\u0000-\u001f\u007f]+/g, " ")
+    .trim()
+    .slice(0, max);
 }
 
 const REVIEW_POINTS: Record<"evm" | "solana", string> = {
   evm: "owner/admin privileges (owner(), roles, who holds them), mint, blacklist or whitelist, pause and trading-restriction functions",
-  solana: "mint authority and freeze authority (are they renounced?), and any Token-2022 extensions: permanent delegate, transfer hook, transfer fee, default-frozen accounts",
+  solana:
+    "mint authority and freeze authority (are they renounced?), and any Token-2022 extensions: permanent delegate, transfer hook, transfer fee, default-frozen accounts",
 };
 
 /** The review prompt: English, under ~1500 characters. */
@@ -88,7 +94,9 @@ export function contractReviewPrompt(token: CheckableToken): string {
     "",
     "Please check:",
     `1. Privileges: ${REVIEW_POINTS[kind]}.`,
-    kind === "evm" ? "2. Whether it is an upgradeable proxy, and who can upgrade it." : "2. Whether anyone can still change the mint's authorities or the token's metadata.",
+    kind === "evm"
+      ? "2. Whether it is an upgradeable proxy, and who can upgrade it."
+      : "2. Whether anyone can still change the mint's authorities or the token's metadata.",
     "3. Buy/sell taxes, trading limits, and any sign that selling can be blocked (honeypot).",
     "4. Liquidity (size, who holds the LP, whether it is locked) and how concentrated the top holders are.",
     "5. Who issues it. If it is a tokenized stock or other real-world asset (for example xStocks or Ondo), name the issuer, what backs it, and what the issuer can do to my balance.",

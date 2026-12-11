@@ -48,7 +48,10 @@ export function TelegramIntegration() {
     bot && { label: t("settings.integrations.factBot"), value: bot },
     owner && status.status === "active" && { label: t("settings.integrations.factBound"), value: owner },
     owner && status.status === "waiting_for_start" && { label: t("settings.integrations.factWaitingFor"), value: owner },
-    status.status === "active" && { label: t("settings.integrations.factReports"), value: t("settings.integrations.reportsOn", { on: flags.filter(Boolean).length, total: flags.length }) },
+    status.status === "active" && {
+      label: t("settings.integrations.factReports"),
+      value: t("settings.integrations.reportsOn", { on: flags.filter(Boolean).length, total: flags.length }),
+    },
   ].filter((f): f is { label: string; value: string } => Boolean(f));
 
   const sendTest = (
@@ -141,7 +144,10 @@ export function AgentsIntegration() {
       : [
           { label: t("settings.integrations.factKeys"), value: t.plural("settings.integrations.keysCount", list.length) },
           { label: t("settings.integrations.factAccess"), value: scopes.map((s) => <ScopeBadge key={s.value} scope={s.value} />) },
-          { label: t("settings.integrations.factLastActivity"), value: last ? timeAgo(last) : <span className="font-normal text-muted-foreground">{t("settings.keys.never")}</span> },
+          {
+            label: t("settings.integrations.factLastActivity"),
+            value: last ? timeAgo(last) : <span className="font-normal text-muted-foreground">{t("settings.keys.never")}</span>,
+          },
         ];
 
   return (
@@ -149,7 +155,9 @@ export function AgentsIntegration() {
       tile={<BrandTile src="/services/mcp.svg" corner="/services/claude.png" />}
       name={t("settings.integrations.agentsName")}
       tagline={t("settings.integrations.agentsTagline")}
-      status={<StatusBadge tone={last ? "success" : "neutral"}>{last ? t("settings.integrations.connected") : t("settings.integrations.notConnected")}</StatusBadge>}
+      status={
+        <StatusBadge tone={last ? "success" : "neutral"}>{last ? t("settings.integrations.connected") : t("settings.integrations.notConnected")}</StatusBadge>
+      }
       facts={facts}
       actions={
         list.length === 0 ? (

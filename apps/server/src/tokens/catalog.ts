@@ -49,10 +49,27 @@ export class TokenCatalog {
   /** Seeds the simulator tokens and, if enabled, public token lists for empty chains. */
   async bootstrap(): Promise<void> {
     for (const t of MOCK_TOKENS) {
-      this.store.upsertTokenSeed({ chain: "mock", address: t.address, symbol: t.symbol, name: t.name, decimals: t.decimals, logoUrl: null, source: "simulator", verified: t.symbol !== "mRUG", tags: ["simulator"] });
+      this.store.upsertTokenSeed({
+        chain: "mock",
+        address: t.address,
+        symbol: t.symbol,
+        name: t.name,
+        decimals: t.decimals,
+        logoUrl: null,
+        source: "simulator",
+        verified: t.symbol !== "mRUG",
+        tags: ["simulator"],
+      });
       this.store.setTokenMarket("mock", t.address, {
-        priceUsd: t.priceUsd, liquidityUsd: t.symbol === "mRUG" ? 900 : 2_000_000, volume24hUsd: 150_000, fdvUsd: null, marketCapUsd: null,
-        priceChange24hPct: 0, pairCreatedAt: null, topPairUrl: null, updatedAt: new Date().toISOString(),
+        priceUsd: t.priceUsd,
+        liquidityUsd: t.symbol === "mRUG" ? 900 : 2_000_000,
+        volume24hUsd: 150_000,
+        fdvUsd: null,
+        marketCapUsd: null,
+        priceChange24hPct: 0,
+        pairCreatedAt: null,
+        topPairUrl: null,
+        updatedAt: new Date().toISOString(),
       });
     }
     if (!this.store.getSettings().marketData.tokenLists) return;
@@ -95,8 +112,13 @@ export class TokenCatalog {
         if (this.store.upsertTokenSeed({ ...s, address, decimals, tags: [...s.tags, "stock", s.stock.provider] })) added++;
         const prev = this.store.getToken(s.chain, address)?.stock;
         this.store.setTokenStock(s.chain, address, {
-          provider: s.stock.provider, ticker: s.stock.ticker, isin: s.stock.isin, halted: s.stock.halted,
-          multiplier: prev?.multiplier ?? null, referencePriceUsd: prev?.referencePriceUsd ?? null, referenceAt: prev?.referenceAt ?? null,
+          provider: s.stock.provider,
+          ticker: s.stock.ticker,
+          isin: s.stock.isin,
+          halted: s.stock.halted,
+          multiplier: prev?.multiplier ?? null,
+          referencePriceUsd: prev?.referencePriceUsd ?? null,
+          referenceAt: prev?.referenceAt ?? null,
         });
       }
     });
@@ -168,7 +190,14 @@ export class TokenCatalog {
       const missing = ranked.filter((r) => r.chain === chain && !have.has(r.address));
       // Solana lookups share Jupiter's request budget with trading, so they go one at a time.
       for (const batch of chunk(missing, chain === "solana" ? 1 : 4)) {
-        const results = await Promise.all(batch.map((r) => this.ensure(chain, r.address).then(() => true, () => false)));
+        const results = await Promise.all(
+          batch.map((r) =>
+            this.ensure(chain, r.address).then(
+              () => true,
+              () => false,
+            ),
+          ),
+        );
         added += results.filter(Boolean).length;
       }
     }
@@ -193,7 +222,7 @@ export class TokenCatalog {
       this.store.setTokenStock(chain, address, { ...stock, referencePriceUsd: price, referenceAt: new Date().toISOString(), multiplier });
     }
     if (price === null || price <= 0) return null;
-    return { priceUsd: price, unitsPerToken: chain === "solana" ? multiplier ?? 1 : 1 };
+    return { priceUsd: price, unitsPerToken: chain === "solana" ? (multiplier ?? 1) : 1 };
   }
 
   /** Returns the cached token, reading metadata on-chain on first use. */
@@ -204,7 +233,17 @@ export class TokenCatalog {
     const driver = this.chains.get(chain);
     if (!driver.isValidAddress(addr)) throw new Error(`Invalid token address for ${CHAINS[chain].name}`);
     const meta = await driver.getTokenMeta(addr);
-    this.store.upsertTokenSeed({ chain, address: addr, symbol: meta.symbol, name: meta.name, decimals: meta.decimals, logoUrl: null, source: "onchain", verified: false, tags: [] });
+    this.store.upsertTokenSeed({
+      chain,
+      address: addr,
+      symbol: meta.symbol,
+      name: meta.name,
+      decimals: meta.decimals,
+      logoUrl: null,
+      source: "onchain",
+      verified: false,
+      tags: [],
+    });
     return this.store.getToken(chain, addr)!;
   }
 
@@ -239,7 +278,9 @@ export class TokenCatalog {
   /** Full refresh: metadata, market data and safety analysis. */
   async analyze(chain: ChainKey, address: string): Promise<Token> {
     const token = await this.ensure(chain, address);
-    await this.refreshMarket(chain, [token.address]).catch((err) => this.bus.log("warn", "tokens.market", `Market data failed for ${token.symbol}: ${errorMessage(err)}`));
+    await this.refreshMarket(chain, [token.address]).catch((err) =>
+      this.bus.log("warn", "tokens.market", `Market data failed for ${token.symbol}: ${errorMessage(err)}`),
+    );
     const fresh = this.store.getToken(chain, token.address)!;
     let flags: RiskFlag[] = [];
     try {
@@ -257,7 +298,9 @@ export class TokenCatalog {
     const byChain = new Map<ChainKey, string[]>();
     for (const t of this.store.tokensToRefresh(200)) byChain.set(t.chain, [...(byChain.get(t.chain) ?? []), t.address]);
     for (const [chain, addresses] of byChain) {
-      await this.refreshMarket(chain, addresses).catch((err) => this.bus.logThrottled(`market:${chain}`, 30 * 60_000, "warn", "tokens.market", `Market refresh failed: ${errorMessage(err)}`));
+      await this.refreshMarket(chain, addresses).catch((err) =>
+        this.bus.logThrottled(`market:${chain}`, 30 * 60_000, "warn", "tokens.market", `Market refresh failed: ${errorMessage(err)}`),
+      );
     }
   }
 }
@@ -267,11 +310,14 @@ type RankedRow = Pick<RankedAsset, "chain" | "address" | "rank" | "coingeckoId">
 export function marketFlags(m: TokenMarket | null): RiskFlag[] {
   if (!m) return [{ code: "no_market_data", severity: "warn", message: "No DEX market data found for this token" }];
   const flags: RiskFlag[] = [];
-  if (m.liquidityUsd !== null && m.liquidityUsd < 10_000) flags.push({ code: "very_low_liquidity", severity: "danger", message: `Liquidity is only $${Math.round(m.liquidityUsd).toLocaleString("en-US")}` });
-  else if (m.liquidityUsd !== null && m.liquidityUsd < 100_000) flags.push({ code: "low_liquidity", severity: "warn", message: `Liquidity under $100k ($${Math.round(m.liquidityUsd).toLocaleString("en-US")})` });
+  if (m.liquidityUsd !== null && m.liquidityUsd < 10_000)
+    flags.push({ code: "very_low_liquidity", severity: "danger", message: `Liquidity is only $${Math.round(m.liquidityUsd).toLocaleString("en-US")}` });
+  else if (m.liquidityUsd !== null && m.liquidityUsd < 100_000)
+    flags.push({ code: "low_liquidity", severity: "warn", message: `Liquidity under $100k ($${Math.round(m.liquidityUsd).toLocaleString("en-US")})` });
   if (m.pairCreatedAt) {
     const ageDays = (Date.now() - Date.parse(m.pairCreatedAt)) / 86_400_000;
-    if (ageDays < 3) flags.push({ code: "new_pair", severity: "warn", message: `Main pool is ${ageDays < 1 ? "less than a day" : `${Math.floor(ageDays)} days`} old` });
+    if (ageDays < 3)
+      flags.push({ code: "new_pair", severity: "warn", message: `Main pool is ${ageDays < 1 ? "less than a day" : `${Math.floor(ageDays)} days`} old` });
   }
   if (m.volume24hUsd !== null && m.volume24hUsd < 1_000) flags.push({ code: "low_volume", severity: "info", message: "Under $1k traded in 24h" });
   return flags;

@@ -3,7 +3,10 @@
   "version": "0.3.0-rc.1",
   "private": true,
   "type": "module",
-  "bin": { "diversify-mcp": "./src/main.ts", "accrue-mcp": "./src/legacy-bin.ts" },
+  "bin": {
+    "diversify-mcp": "./src/main.ts",
+    "accrue-mcp": "./src/legacy-bin.ts"
+  },
   "scripts": {
     "start": "node src/main.ts",
     "typecheck": "tsc --noEmit",
@@ -14,5 +17,9 @@
     "@modelcontextprotocol/sdk": "^1.32.2",
     "zod": "^4.6.7"
   },
-  "devDependencies": { "@types/node": "^26.0.0", "typescript": "^7.0.2", "vitest": "^5.1.2" }
+  "devDependencies": {
+    "@types/node": "^26.0.0",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
 }

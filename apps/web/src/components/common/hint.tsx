@@ -11,7 +11,13 @@ export function Hint({ term, children, className }: { term: GlossaryTerm; childr
   return (
     <Tooltip>
       <TooltipTrigger asChild>
-        <span tabIndex={0} className={cn("cursor-help rounded-sm underline decoration-muted-foreground/60 decoration-dotted underline-offset-4 outline-none focus-visible:bg-accent", className)}>
+        <span
+          tabIndex={0}
+          className={cn(
+            "cursor-help rounded-sm underline decoration-muted-foreground/60 decoration-dotted underline-offset-4 outline-none focus-visible:bg-accent",
+            className,
+          )}
+        >
           {children}
         </span>
       </TooltipTrigger>
@@ -26,7 +32,11 @@ export function InfoHint({ term, label }: { term: GlossaryTerm; label?: string }
   return (
     <Tooltip>
       <TooltipTrigger asChild>
-        <button type="button" aria-label={label ?? t("common.whatIsThis", { text: t(`glossary.${term}`) })} className="inline-flex size-4 items-center justify-center rounded-full text-muted-foreground outline-none hover:text-foreground focus-visible:bg-accent">
+        <button
+          type="button"
+          aria-label={label ?? t("common.whatIsThis", { text: t(`glossary.${term}`) })}
+          className="inline-flex size-4 items-center justify-center rounded-full text-muted-foreground outline-none hover:text-foreground focus-visible:bg-accent"
+        >
           <InfoIcon className="size-3.5" aria-hidden="true" />
         </button>
       </TooltipTrigger>

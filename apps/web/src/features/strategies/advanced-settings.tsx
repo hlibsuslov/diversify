@@ -1,5 +1,17 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { ArrowLeftRightIcon, ChartCandlestickIcon, ChevronDownIcon, ClockIcon, FuelIcon, GaugeIcon, RotateCcwIcon, ShieldCheckIcon, SlidersHorizontalIcon, SplitIcon, type LucideIcon } from "lucide-react";
+import {
+  ArrowLeftRightIcon,
+  ChartCandlestickIcon,
+  ChevronDownIcon,
+  ClockIcon,
+  FuelIcon,
+  GaugeIcon,
+  RotateCcwIcon,
+  ShieldCheckIcon,
+  SlidersHorizontalIcon,
+  SplitIcon,
+  type LucideIcon,
+} from "lucide-react";
 import { Collapsible } from "radix-ui";
 import type { Basket, ChainKey } from "@diversify/shared";
 import { Badge } from "@/components/ui/badge";
@@ -46,13 +58,30 @@ function baselineOf(draft: StrategyDraft): StrategyDraft {
 
 const differs = (a: StrategyDraft, b: StrategyDraft, fields: (keyof StrategyDraft)[]) => fields.some((f) => JSON.stringify(a[f]) !== JSON.stringify(b[f]));
 
-function Row({ section, open, invalid, changed, onOpenChange, onReset }: { section: Section; open: boolean; invalid: boolean; changed: boolean; onOpenChange: (open: boolean) => void; onReset: () => void }) {
+function Row({
+  section,
+  open,
+  invalid,
+  changed,
+  onOpenChange,
+  onReset,
+}: {
+  section: Section;
+  open: boolean;
+  invalid: boolean;
+  changed: boolean;
+  onOpenChange: (open: boolean) => void;
+  onReset: () => void;
+}) {
   const t = useT();
   const Icon = section.icon;
   return (
     <Collapsible.Root open={open} onOpenChange={onOpenChange} className="group/row">
       <Collapsible.Trigger asChild>
-        <button type="button" className="flex min-h-14 w-full items-center gap-3 px-4 py-2.5 text-left outline-none transition-colors hover:bg-muted/50 focus-visible:bg-accent/60 focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-inset sm:px-5">
+        <button
+          type="button"
+          className="flex min-h-14 w-full items-center gap-3 px-4 py-2.5 text-left outline-none transition-colors hover:bg-muted/50 focus-visible:bg-accent/60 focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-inset sm:px-5"
+        >
           <Icon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
           <span className="shrink-0 text-sm font-medium">{section.title}</span>
           {changed && !invalid && (
@@ -61,7 +90,9 @@ function Row({ section, open, invalid, changed, onOpenChange, onReset }: { secti
               <span className="sr-only">{t("strategies.settings.changedRow")}</span>
             </span>
           )}
-          <span className={cn("ml-auto min-w-0 truncate text-sm tabular-nums", invalid ? "font-medium text-destructive" : "text-muted-foreground")}>{invalid ? t("strategies.advanced.needsAttention") : section.summary}</span>
+          <span className={cn("ml-auto min-w-0 truncate text-sm tabular-nums", invalid ? "font-medium text-destructive" : "text-muted-foreground")}>
+            {invalid ? t("strategies.advanced.needsAttention") : section.summary}
+          </span>
           <ChevronDownIcon className="size-4 shrink-0 text-muted-foreground transition-transform group-data-[state=open]/row:rotate-180" aria-hidden="true" />
         </button>
       </Collapsible.Trigger>
@@ -89,13 +120,66 @@ export function AdvancedSettings({ draft, errors, chain, baskets, stocks, onChan
   const [openRows, setOpenRows] = useState<string[]>([]);
 
   const sections: Section[] = [
-    { key: "schedule", title: t("strategies.advanced.schedule"), icon: ClockIcon, summary: scheduleSummary(draft), fields: ["scheduleMode", "every", "atUtc", "weekday", "thresholdUsd"], body: <ScheduleFields draft={draft} errors={errors} onChange={onChange} /> },
-    { key: "batch", title: t("strategies.advanced.batch"), icon: SplitIcon, summary: batchSummary(draft), fields: ["rebalance", "maxAssetsPerBuy"], body: <BatchFields draft={draft} errors={errors} onChange={onChange} /> },
-    { key: "costs", title: t("strategies.advanced.costs"), icon: FuelIcon, summary: costsSummary(draft), fields: ["maxFeePct", "minBatchUsd"], body: <CostFields draft={draft} errors={errors} onChange={onChange} /> },
-    { key: "protection", title: t("strategies.advanced.protection"), icon: ShieldCheckIcon, summary: protectionSummary(draft), fields: ["slippagePct", "maxImpactPct", "minLiquidityUsd"], body: <ProtectionFields draft={draft} errors={errors} onChange={onChange} /> },
-    { key: "venue", title: t("strategies.advanced.venue"), icon: ArrowLeftRightIcon, summary: venueSummary(draft), fields: ["dex"], body: <VenueFields draft={draft} chain={chain} onChange={onChange} /> },
-    ...(stocks.hasStocks ? [{ key: "stocks", title: t("strategies.advanced.stocks"), icon: ChartCandlestickIcon, summary: stocksSummary(draft), fields: ["stockHours", "stockPremium"] as (keyof StrategyDraft)[], body: <StockFields draft={draft} errors={errors} stocks={stocks} onChange={onChange} /> }] : []),
-    { key: "limits", title: t("strategies.advanced.limits"), icon: GaugeIcon, summary: limitsSummary(draft), fields: ["minDepositUsd", "dailyCapUsd", "minTradeUsd", "maxTradeUsd"], body: <LimitFields draft={draft} errors={errors} onChange={onChange} /> },
+    {
+      key: "schedule",
+      title: t("strategies.advanced.schedule"),
+      icon: ClockIcon,
+      summary: scheduleSummary(draft),
+      fields: ["scheduleMode", "every", "atUtc", "weekday", "thresholdUsd"],
+      body: <ScheduleFields draft={draft} errors={errors} onChange={onChange} />,
+    },
+    {
+      key: "batch",
+      title: t("strategies.advanced.batch"),
+      icon: SplitIcon,
+      summary: batchSummary(draft),
+      fields: ["rebalance", "maxAssetsPerBuy"],
+      body: <BatchFields draft={draft} errors={errors} onChange={onChange} />,
+    },
+    {
+      key: "costs",
+      title: t("strategies.advanced.costs"),
+      icon: FuelIcon,
+      summary: costsSummary(draft),
+      fields: ["maxFeePct", "minBatchUsd"],
+      body: <CostFields draft={draft} errors={errors} onChange={onChange} />,
+    },
+    {
+      key: "protection",
+      title: t("strategies.advanced.protection"),
+      icon: ShieldCheckIcon,
+      summary: protectionSummary(draft),
+      fields: ["slippagePct", "maxImpactPct", "minLiquidityUsd"],
+      body: <ProtectionFields draft={draft} errors={errors} onChange={onChange} />,
+    },
+    {
+      key: "venue",
+      title: t("strategies.advanced.venue"),
+      icon: ArrowLeftRightIcon,
+      summary: venueSummary(draft),
+      fields: ["dex"],
+      body: <VenueFields draft={draft} chain={chain} onChange={onChange} />,
+    },
+    ...(stocks.hasStocks
+      ? [
+          {
+            key: "stocks",
+            title: t("strategies.advanced.stocks"),
+            icon: ChartCandlestickIcon,
+            summary: stocksSummary(draft),
+            fields: ["stockHours", "stockPremium"] as (keyof StrategyDraft)[],
+            body: <StockFields draft={draft} errors={errors} stocks={stocks} onChange={onChange} />,
+          },
+        ]
+      : []),
+    {
+      key: "limits",
+      title: t("strategies.advanced.limits"),
+      icon: GaugeIcon,
+      summary: limitsSummary(draft),
+      fields: ["minDepositUsd", "dailyCapUsd", "minTradeUsd", "maxTradeUsd"],
+      body: <LimitFields draft={draft} errors={errors} onChange={onChange} />,
+    },
   ];
 
   const baseline = baselineOf(draft);
@@ -115,7 +199,10 @@ export function AdvancedSettings({ draft, errors, chain, baskets, stocks, onChan
   return (
     <Collapsible.Root open={open} onOpenChange={setOpen} className="overflow-hidden rounded-2xl border bg-card">
       <Collapsible.Trigger asChild>
-        <button type="button" className="group/adv flex w-full items-center gap-3 p-4 text-left outline-none transition-colors hover:bg-muted/40 focus-visible:bg-accent/50 focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-inset sm:p-5">
+        <button
+          type="button"
+          className="group/adv flex w-full items-center gap-3 p-4 text-left outline-none transition-colors hover:bg-muted/40 focus-visible:bg-accent/50 focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-inset sm:p-5"
+        >
           <IconTile icon={SlidersHorizontalIcon} />
           <span className="flex min-w-0 flex-1 flex-col gap-0.5">
             <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-base leading-snug font-semibold">

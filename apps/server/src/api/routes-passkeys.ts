@@ -11,9 +11,20 @@ import { vaultStatus } from "./routes-keys.ts";
  * which OWNER_ONLY keeps away from API keys. Registration re-checks the master password.
  */
 
-const b64 = z.string().min(1).max(4096).regex(/^[A-Za-z0-9_-]+$/);
+const b64 = z
+  .string()
+  .min(1)
+  .max(4096)
+  .regex(/^[A-Za-z0-9_-]+$/);
 const Assertion = z.object({ clientDataJSON: b64, authenticatorData: b64, signature: b64, prf: b64 });
-const PasskeyView = z.object({ id: z.string(), name: z.string(), rpId: z.string(), createdAt: z.string(), lastUsedAt: z.string().nullable(), usableHere: z.boolean() });
+const PasskeyView = z.object({
+  id: z.string(),
+  name: z.string(),
+  rpId: z.string(),
+  createdAt: z.string(),
+  lastUsedAt: z.string().nullable(),
+  usableHere: z.boolean(),
+});
 const PasskeyList = z.array(PasskeyView);
 const Descriptor = z.object({ id: z.string(), transports: z.array(z.string()) });
 
@@ -59,8 +70,13 @@ export function registerPasskeyRoutes(r: ZodApi, app: App, audit: (req: FastifyR
         body: PasswordConfirm,
         response: {
           200: z.object({
-            rpId: z.string(), challenge: z.string(), assertChallenge: z.string(), prfSalt: z.string(), userId: z.string(),
-            algs: z.array(z.number()), excludeCredentials: z.array(Descriptor),
+            rpId: z.string(),
+            challenge: z.string(),
+            assertChallenge: z.string(),
+            prfSalt: z.string(),
+            userId: z.string(),
+            algs: z.array(z.number()),
+            excludeCredentials: z.array(Descriptor),
           }),
         },
       },
@@ -83,8 +99,12 @@ export function registerPasskeyRoutes(r: ZodApi, app: App, audit: (req: FastifyR
       config: sensitive,
       schema: {
         body: z.object({
-          name: z.string().trim().min(1).max(64), credentialId: b64, clientDataJSON: b64, attestationObject: b64,
-          transports: z.array(z.string().max(32)).max(8).default([]), assertion: Assertion,
+          name: z.string().trim().min(1).max(64),
+          credentialId: b64,
+          clientDataJSON: b64,
+          attestationObject: b64,
+          transports: z.array(z.string().max(32)).max(8).default([]),
+          assertion: Assertion,
         }),
         response: { 200: PasskeyList },
       },

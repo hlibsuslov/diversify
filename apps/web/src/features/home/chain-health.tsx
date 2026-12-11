@@ -18,16 +18,18 @@ export function ChainHealth({ chains }: { chains: ChainStatus[] }) {
           <li key={c.key}>
             <Tooltip>
               <TooltipTrigger asChild>
-                <span tabIndex={0} className="inline-flex items-center gap-2 rounded-full px-2 py-1 outline-none focus-visible:bg-foreground/10" aria-label={t("home.health.state", { name: c.name, state })}>
+                <span
+                  tabIndex={0}
+                  className="inline-flex items-center gap-2 rounded-full px-2 py-1 outline-none focus-visible:bg-foreground/10"
+                  aria-label={t("home.health.state", { name: c.name, state })}
+                >
                   <span aria-hidden="true" className={cn("size-2 rounded-full", c.healthy ? "bg-success" : "bg-danger")} />
                   <ChainIcon chain={c.key} size={16} />
                   <span className={cn(!c.healthy && "font-medium text-danger")}>{c.name.replace("BNB Smart Chain", "BNB Chain")}</span>
                 </span>
               </TooltipTrigger>
               <TooltipContent className="max-w-64 text-left leading-snug">
-                <span className="block font-medium">
-                  {t("home.health.state", { name: c.name, state })}
-                </span>
+                <span className="block font-medium">{t("home.health.state", { name: c.name, state })}</span>
                 {c.head && (
                   <span className="block text-xs opacity-80">
                     {t(CHAINS[c.key].kind === "solana" ? "home.health.slot" : "home.health.block", { n: formatInt(Number(c.head)) })}

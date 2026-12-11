@@ -36,7 +36,11 @@ function PotCard({ strategy }: { strategy: Strategy }) {
   const target = potTarget(strategy);
   const pot = state.potUsd ?? 0;
   const empty = state.pot.length === 0 || pot === 0;
-  const nextBuy = !strategy.enabled ? t("home.brief.paused") : state.nextRunAt ? `${timeUntil(state.nextRunAt)} · ${formatDateTime(state.nextRunAt)}` : scheduleWords(strategy.schedule);
+  const nextBuy = !strategy.enabled
+    ? t("home.brief.paused")
+    : state.nextRunAt
+      ? `${timeUntil(state.nextRunAt)} · ${formatDateTime(state.nextRunAt)}`
+      : scheduleWords(strategy.schedule);
   return (
     <section aria-label={t("strategies.status.pot")} className={cn(CARD, "gap-5")}>
       <div className="flex flex-col gap-2">
@@ -45,10 +49,18 @@ function PotCard({ strategy }: { strategy: Strategy }) {
         </Heading>
         <p className="flex flex-wrap items-baseline gap-x-3 text-4xl leading-none font-semibold tracking-tight tabular-nums">
           {formatUsd(pot)}
-          {target !== null && <span className="text-sm font-normal tracking-normal text-muted-foreground">{t("strategies.status.ofTarget", { target: formatUsd(target) })}</span>}
+          {target !== null && (
+            <span className="text-sm font-normal tracking-normal text-muted-foreground">{t("strategies.status.ofTarget", { target: formatUsd(target) })}</span>
+          )}
         </p>
       </div>
-      {target !== null && <Progress className="h-2" value={Math.min(100, (pot / Math.max(target, 0.01)) * 100)} aria-label={t("strategies.status.potProgress", { pot: formatUsd(pot), target: formatUsd(target) })} />}
+      {target !== null && (
+        <Progress
+          className="h-2"
+          value={Math.min(100, (pot / Math.max(target, 0.01)) * 100)}
+          aria-label={t("strategies.status.potProgress", { pot: formatUsd(pot), target: formatUsd(target) })}
+        />
+      )}
       {state.waitingReason ? (
         <p className="flex items-start gap-2 rounded-lg bg-info-soft px-3 py-2 text-sm text-info">
           <ClockIcon className="mt-0.5 size-4 shrink-0" aria-hidden="true" />

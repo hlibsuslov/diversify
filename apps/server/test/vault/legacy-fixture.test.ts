@@ -22,8 +22,15 @@ const BACKUP_PASSWORD = "fixture-backup-v0.2.0";
 const header = read<VaultHeader>("header.json");
 const seed = read<{ sealed: string; mnemonic: string }>("seed.json");
 const wallet = read<{
-  id: string; chain: "ethereum"; address: string; label: string; role: "deposit"; secret: string;
-  keySource: "seed"; derivationPath: string; hdIndex: number;
+  id: string;
+  chain: "ethereum";
+  address: string;
+  label: string;
+  role: "deposit";
+  secret: string;
+  keySource: "seed";
+  derivationPath: string;
+  hdIndex: number;
 }>("wallet.json");
 const passkey = read<{ credentialId: string; prfOutput: string; prfSalt: string; wrapped: string }>("passkey.json");
 const backupFile = read<Record<string, unknown>>("backup.json");
@@ -66,7 +73,10 @@ describe("vault written by v0.2.0", () => {
   it("unlocks with the old passkey wrap", () => {
     const { vault } = legacyVault();
     vault.unlockWithPasskey(
-      Buffer.from(passkey.prfOutput, "hex"), Buffer.from(passkey.prfSalt, "hex"), passkey.credentialId, Buffer.from(passkey.wrapped, "base64"),
+      Buffer.from(passkey.prfOutput, "hex"),
+      Buffer.from(passkey.prfSalt, "hex"),
+      passkey.credentialId,
+      Buffer.from(passkey.wrapped, "base64"),
     );
     expect(vault.unlocked).toBe(true);
   });

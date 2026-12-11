@@ -62,7 +62,14 @@ export function TokenPicker({ chain, value, onChange, allowNative = false, asset
   const onlyTrusted = ranked && trusted;
   const cls = assetClass ?? (filter === "all" ? undefined : filter);
   const list = useInfiniteTokens(
-    { ...(chain && { chain }), ...(cls && { assetClass: cls }), ...(onlyTrusted && { trusted: true }), ...(q && { q }), sort: cls === "stock" ? "liquidity" : "rank", limit: PAGE_SIZE },
+    {
+      ...(chain && { chain }),
+      ...(cls && { assetClass: cls }),
+      ...(onlyTrusted && { trusted: true }),
+      ...(q && { q }),
+      sort: cls === "stock" ? "liquidity" : "rank",
+      limit: PAGE_SIZE,
+    },
     { enabled: open && Boolean(chain) },
   );
   const importToken = useImportToken();
@@ -147,7 +154,14 @@ export function TokenPicker({ chain, value, onChange, allowNative = false, asset
           {(!assetClass || ranked) && (
             <div className="flex items-center justify-between gap-2 p-1 pb-0">
               {!assetClass ? (
-                <ToggleGroup type="single" variant="outline" size="sm" value={filter} onValueChange={(v) => v && setFilter(v as ClassFilter)} aria-label={t("pickers.assetClass")}>
+                <ToggleGroup
+                  type="single"
+                  variant="outline"
+                  size="sm"
+                  value={filter}
+                  onValueChange={(v) => v && setFilter(v as ClassFilter)}
+                  aria-label={t("pickers.assetClass")}
+                >
                   <ToggleGroupItem value="all">{t("pickers.all")}</ToggleGroupItem>
                   <ToggleGroupItem value="crypto">{t("pickers.crypto")}</ToggleGroupItem>
                   <ToggleGroupItem value="stock">{t("pickers.stocks")}</ToggleGroupItem>
@@ -156,7 +170,14 @@ export function TokenPicker({ chain, value, onChange, allowNative = false, asset
                 <span />
               )}
               {ranked && (
-                <Toggle variant="outline" size="sm" pressed={trusted} onPressedChange={changeTrusted} aria-label={t("pickers.topOnlyLabel", { n: TRUSTED_RANK_MAX })} title={t("pickers.topOnlyLabel", { n: TRUSTED_RANK_MAX })}>
+                <Toggle
+                  variant="outline"
+                  size="sm"
+                  pressed={trusted}
+                  onPressedChange={changeTrusted}
+                  aria-label={t("pickers.topOnlyLabel", { n: TRUSTED_RANK_MAX })}
+                  title={t("pickers.topOnlyLabel", { n: TRUSTED_RANK_MAX })}
+                >
                   <ShieldCheckIcon />
                   {t("pickers.topOnly", { n: TRUSTED_RANK_MAX })}
                 </Toggle>
@@ -171,7 +192,11 @@ export function TokenPicker({ chain, value, onChange, allowNative = false, asset
               </div>
             )}
             {list.isError && items.length === 0 && <p className="p-3 text-xs text-danger">{t("pickers.tokensLoadError")}</p>}
-            {!list.isFetching && !list.isError && !showNative && !canImport && items.length === 0 &&
+            {!list.isFetching &&
+              !list.isError &&
+              !showNative &&
+              !canImport &&
+              items.length === 0 &&
               (onlyTrusted ? (
                 <div className="flex flex-col items-center gap-2 p-4 text-center text-sm text-muted-foreground">
                   <p>{t("pickers.noTopMatch", { n: TRUSTED_RANK_MAX })}</p>
@@ -193,19 +218,33 @@ export function TokenPicker({ chain, value, onChange, allowNative = false, asset
                   </CommandItem>
                 )}
                 {items.map((t) => (
-                  <TokenOption key={t.address} token={t} warnUnranked={ranked} selected={value?.toLowerCase() === t.address.toLowerCase()} onSelect={() => pick(t.address)} />
+                  <TokenOption
+                    key={t.address}
+                    token={t}
+                    warnUnranked={ranked}
+                    selected={value?.toLowerCase() === t.address.toLowerCase()}
+                    onSelect={() => pick(t.address)}
+                  />
                 ))}
               </CommandGroup>
             )}
             {hasNextPage && (
-              <div ref={setSentinel} className="flex min-h-px items-center justify-center gap-2 py-2 text-xs text-muted-foreground" role={isFetchingNextPage ? "status" : undefined}>
+              <div
+                ref={setSentinel}
+                className="flex min-h-px items-center justify-center gap-2 py-2 text-xs text-muted-foreground"
+                role={isFetchingNextPage ? "status" : undefined}
+              >
                 {isFetchingNextPage && (
                   <>
                     <Spinner /> {t("common.loadingMore")}
                   </>
                 )}
                 {isFetchNextPageError && (
-                  <button type="button" className="rounded-sm px-1 underline underline-offset-2 hover:text-foreground focus-visible:bg-muted" onClick={() => void fetchNextPage()}>
+                  <button
+                    type="button"
+                    className="rounded-sm px-1 underline underline-offset-2 hover:text-foreground focus-visible:bg-muted"
+                    onClick={() => void fetchNextPage()}
+                  >
                     {t("pickers.loadMoreFailed")}
                   </button>
                 )}
@@ -254,11 +293,25 @@ function TokenOption({ token, warnUnranked, selected, onSelect }: { token: Token
               {t("status.stock")} &middot; {PROVIDER_NAME[stock.provider]}
             </Badge>
           )}
-          {stock?.halted && <Badge variant="danger" className={BADGE}>{t("status.halted")}</Badge>}
-          {token.verified && token.rank === null && !stock && <Badge variant="info" className={BADGE}>{t("pickers.verified")}</Badge>}
-          {warnUnranked && token.assetClass === "crypto" && token.rank === null && <Badge variant="warning" className={BADGE}>{t("pickers.notTop", { n: TRUSTED_RANK_MAX })}</Badge>}
+          {stock?.halted && (
+            <Badge variant="danger" className={BADGE}>
+              {t("status.halted")}
+            </Badge>
+          )}
+          {token.verified && token.rank === null && !stock && (
+            <Badge variant="info" className={BADGE}>
+              {t("pickers.verified")}
+            </Badge>
+          )}
+          {warnUnranked && token.assetClass === "crypto" && token.rank === null && (
+            <Badge variant="warning" className={BADGE}>
+              {t("pickers.notTop", { n: TRUSTED_RANK_MAX })}
+            </Badge>
+          )}
         </span>
-        <span className="truncate text-xs text-muted-foreground">{t("pickers.tokenMeta", { name: token.name, liquidity: formatCompactUsd(token.market?.liquidityUsd) })}</span>
+        <span className="truncate text-xs text-muted-foreground">
+          {t("pickers.tokenMeta", { name: token.name, liquidity: formatCompactUsd(token.market?.liquidityUsd) })}
+        </span>
         {notes.length > 0 && <span className="truncate text-xs text-muted-foreground">{t("pickers.notes", { list: notes.join(", ") })}</span>}
         {isThinLiquidity(token) && <span className="text-xs text-warning">{t("pickers.thinLiquidity")}</span>}
       </span>

@@ -150,7 +150,13 @@ export default function ActivityPage() {
             icon={ActivityIcon}
             title={filtered ? t("activity.nothingMatches") : t("activity.noActivity")}
             description={filtered ? t("activity.tryOther") : t("activity.noActivityDesc")}
-            action={filtered ? <Button variant="outline" onClick={() => setParams({}, { replace: true })}>{t("tokens.page.clearFilters")}</Button> : undefined}
+            action={
+              filtered ? (
+                <Button variant="outline" onClick={() => setParams({}, { replace: true })}>
+                  {t("tokens.page.clearFilters")}
+                </Button>
+              ) : undefined
+            }
           />
         ) : (
           <div className="flex flex-col gap-4" aria-busy={feed.isFetching}>
@@ -175,7 +181,13 @@ export default function ActivityPage() {
           open={pending !== null}
           onOpenChange={(o) => !o && setPending(null)}
           title={pending ? t(ACTION_COPY[pending.action].title) : ""}
-          description={pending?.ex.mode === "live" && pending.action !== "cancel" ? t("activity.liveWarning") : pending?.action === "cancel" ? t("activity.cancelWarning") : undefined}
+          description={
+            pending?.ex.mode === "live" && pending.action !== "cancel"
+              ? t("activity.liveWarning")
+              : pending?.action === "cancel"
+                ? t("activity.cancelWarning")
+                : undefined
+          }
           confirmLabel={pending ? t(ACTION_COPY[pending.action].label) : t("activity.confirm")}
           destructive={pending?.action === "cancel" || pending?.ex.mode === "live"}
           pending={act.isPending}

@@ -4,7 +4,18 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { cleanSources, defaultSources, explorerName, explorerPresetId, explorerPresets, explorerUrl, RpcTestResult, setExplorerOverrides, Settings, SourcesPatch } from "@diversify/shared";
+import {
+  cleanSources,
+  defaultSources,
+  explorerName,
+  explorerPresetId,
+  explorerPresets,
+  explorerUrl,
+  RpcTestResult,
+  setExplorerOverrides,
+  Settings,
+  SourcesPatch,
+} from "@diversify/shared";
 import type { FastifyInstance } from "fastify";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { apiKeyAllowed, buildServer } from "../src/api/http.ts";
@@ -20,7 +31,9 @@ describe("explorerUrl overrides", () => {
 
   it("uses the built-in explorer until the owner sets one, then every call site follows", () => {
     expect(explorerUrl("ethereum", "tx", "0xabc")).toBe("https://etherscan.io/tx/0xabc");
-    setExplorerOverrides({ ethereum: { tx: "http://localhost:5100/tx/{}", address: "http://localhost:5100/address/{}", token: "http://localhost:5100/address/{}" } });
+    setExplorerOverrides({
+      ethereum: { tx: "http://localhost:5100/tx/{}", address: "http://localhost:5100/address/{}", token: "http://localhost:5100/address/{}" },
+    });
     expect(explorerUrl("ethereum", "tx", "0xabc")).toBe("http://localhost:5100/tx/0xabc");
     expect(explorerUrl("ethereum", "token", ADDR)).toBe(`http://localhost:5100/address/${ADDR}`);
     expect(explorerUrl("bsc", "tx", "0xabc")).toBe("https://bscscan.com/tx/0xabc");
@@ -133,13 +146,20 @@ async function boot(env: Record<string, string> = {}) {
   server = await buildServer(app);
 }
 
-async function call<T = unknown>(method: "GET" | "POST" | "PATCH", url: string, body?: unknown, headers: Record<string, string> = {}): Promise<{ status: number; body: T }> {
+async function call<T = unknown>(
+  method: "GET" | "POST" | "PATCH",
+  url: string,
+  body?: unknown,
+  headers: Record<string, string> = {},
+): Promise<{ status: number; body: T }> {
   const res = await server.inject({ method, url, payload: body as object, headers });
   return { status: res.statusCode, body: res.json() as T };
 }
 
 function addKey(scope: "read" | "admin", secret: string) {
-  app.store.db.prepare("INSERT INTO api_keys (id, name, scope, key_hash, created_at) VALUES (?, ?, ?, ?, ?)").run(secret, "agent", scope, createHash("sha256").update(secret).digest("hex"), new Date().toISOString());
+  app.store.db
+    .prepare("INSERT INTO api_keys (id, name, scope, key_hash, created_at) VALUES (?, ?, ?, ?, ?)")
+    .run(secret, "agent", scope, createHash("sha256").update(secret).digest("hex"), new Date().toISOString());
   return { authorization: `Bearer ${secret}` };
 }
 
@@ -226,7 +246,13 @@ describe("saving data sources", () => {
 
   it("rejects invalid sources and leaves the saved ones alone", async () => {
     expect((await call("PATCH", "/api/settings/sources", { rpc: { ethereum: ["http://node.example.com"] } })).status).toBe(400);
-    expect((await call("PATCH", "/api/settings/sources", { explorers: { ethereum: { tx: "https://x.example/", address: "https://x.example/{}", token: "https://x.example/{}" } } })).status).toBe(400);
+    expect(
+      (
+        await call("PATCH", "/api/settings/sources", {
+          explorers: { ethereum: { tx: "https://x.example/", address: "https://x.example/{}", token: "https://x.example/{}" } },
+        })
+      ).status,
+    ).toBe(400);
     expect((await call<Settings>("GET", "/api/settings")).body.sources).toEqual(defaultSources());
     expect(app.store.listEvents({ type: "settings.audit", limit: 10 })).toHaveLength(0);
   });
@@ -258,7 +284,12 @@ describe("data sources are owner-only", () => {
 
   it("ignores sources sent through the general settings patch", async () => {
     const admin = addKey("admin", "acr_admin");
-    const res = await call<Settings>("PATCH", "/api/settings", { maxDepositAgeSec: 600, sources: { ...defaultSources(), rpc: { ethereum: ["https://evil.example"] } } }, admin);
+    const res = await call<Settings>(
+      "PATCH",
+      "/api/settings",
+      { maxDepositAgeSec: 600, sources: { ...defaultSources(), rpc: { ethereum: ["https://evil.example"] } } },
+      admin,
+    );
     expect(res.status).toBe(200);
     expect(res.body.maxDepositAgeSec).toBe(600);
     expect(app.chains.rpcUrls("ethereum")).toEqual(["https://ethereum-rpc.publicnode.com"]);
@@ -282,7 +313,11 @@ async function fakeNode(results: Record<string, unknown>): Promise<string> {
     req.on("end", () => {
       const { id, method } = JSON.parse(raw) as { id: number; method: string };
       res.setHeader("content-type", "application/json");
-      res.end(JSON.stringify(method in results ? { jsonrpc: "2.0", id, result: results[method] } : { jsonrpc: "2.0", id, error: { code: -32601, message: "no such method" } }));
+      res.end(
+        JSON.stringify(
+          method in results ? { jsonrpc: "2.0", id, result: results[method] } : { jsonrpc: "2.0", id, error: { code: -32601, message: "no such method" } },
+        ),
+      );
     });
   });
   await new Promise<void>((resolve) => rpcServer!.listen(0, "127.0.0.1", resolve));

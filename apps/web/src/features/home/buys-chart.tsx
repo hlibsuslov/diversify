@@ -38,7 +38,10 @@ export default function BuysChart() {
             <BarChart data={daily} margin={{ left: 0, right: 0, top: 4, bottom: 0 }}>
               <CartesianGrid vertical={false} />
               <XAxis dataKey="day" tickLine={false} axisLine={false} tickMargin={8} minTickGap={36} tickFormatter={formatDay} />
-              <ChartTooltip cursor={{ fill: "var(--muted)" }} content={<ChartTooltipContent labelFormatter={(_, p) => formatDay(String(p[0]?.payload?.day ?? ""))} />} />
+              <ChartTooltip
+                cursor={{ fill: "var(--muted)" }}
+                content={<ChartTooltipContent labelFormatter={(_, p) => formatDay(String(p[0]?.payload?.day ?? ""))} />}
+              />
               <Bar dataKey="buys" fill="var(--color-buys)" radius={[3, 3, 0, 0]} maxBarSize={18} />
             </BarChart>
           </ChartContainer>

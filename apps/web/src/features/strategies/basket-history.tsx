@@ -99,7 +99,14 @@ export function BasketHistory({ strategy }: { strategy: Strategy }) {
         ))}
       </ol>
       {list.length > SHOWN && (
-        <Button type="button" variant="ghost" size="sm" className="-ml-2 self-start text-muted-foreground" onClick={() => setAll((v) => !v)} aria-expanded={all}>
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          className="-ml-2 self-start text-muted-foreground"
+          onClick={() => setAll((v) => !v)}
+          aria-expanded={all}
+        >
           {all ? t("strategies.basketHistory.showLess") : t("strategies.basketHistory.showAll", { count: list.length })}
         </Button>
       )}

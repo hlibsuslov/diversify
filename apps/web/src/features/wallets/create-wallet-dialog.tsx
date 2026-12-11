@@ -68,7 +68,11 @@ export function CreateWalletDialog({ defaultChain, trigger }: { defaultChain?: C
     }
     const base = { chain, label: label.trim(), role };
     const candidate =
-      mode === "derive" || mode === "generate" ? { mode, ...base } : mode === "import" ? { mode, ...base, privateKey: privateKey.trim() } : { mode, ...base, address: address.trim() };
+      mode === "derive" || mode === "generate"
+        ? { mode, ...base }
+        : mode === "import"
+          ? { mode, ...base, privateKey: privateKey.trim() }
+          : { mode, ...base, address: address.trim() };
     const parsed = WalletCreate.safeParse(candidate);
     if (!parsed.success) {
       setError(parsed.error.issues[0]?.message ?? t("wallets.create.checkForm"));
@@ -92,20 +96,20 @@ export function CreateWalletDialog({ defaultChain, trigger }: { defaultChain?: C
         if (!next) reset();
       }}
     >
-      <DialogTrigger asChild>
-        {trigger ?? (
-          <Button>
-            {t("wallets.create.add")}
-          </Button>
-        )}
-      </DialogTrigger>
+      <DialogTrigger asChild>{trigger ?? <Button>{t("wallets.create.add")}</Button>}</DialogTrigger>
       <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-md">
         <DialogHeader>
           <DialogTitle>{t("wallets.create.add")}</DialogTitle>
           <DialogDescription>{t(MODE_HELP[mode])}</DialogDescription>
         </DialogHeader>
         <form onSubmit={(e) => void submit(e)} className="flex flex-col gap-5" noValidate autoComplete="off">
-          <Tabs value={mode} onValueChange={(v) => { setMode(v as Mode); setError(null); }}>
+          <Tabs
+            value={mode}
+            onValueChange={(v) => {
+              setMode(v as Mode);
+              setError(null);
+            }}
+          >
             <TabsList className="w-full">
               <TabsTrigger value="derive">{t("wallets.create.tabDerive")}</TabsTrigger>
               <TabsTrigger value="generate">{t("wallets.create.tabGenerate")}</TabsTrigger>
@@ -163,7 +167,14 @@ export function CreateWalletDialog({ defaultChain, trigger }: { defaultChain?: C
             </div>
             <Field>
               <FieldLabel htmlFor="wallet-label">{t("wallets.create.label")}</FieldLabel>
-              <Input id="wallet-label" value={label} maxLength={64} onChange={(e) => setLabel(e.target.value)} placeholder={t("wallets.create.labelPlaceholder")} autoComplete="off" />
+              <Input
+                id="wallet-label"
+                value={label}
+                maxLength={64}
+                onChange={(e) => setLabel(e.target.value)}
+                placeholder={t("wallets.create.labelPlaceholder")}
+                autoComplete="off"
+              />
             </Field>
             {mode === "import" && (
               <>
@@ -193,7 +204,14 @@ export function CreateWalletDialog({ defaultChain, trigger }: { defaultChain?: C
             {mode === "watch" && (
               <Field>
                 <FieldLabel htmlFor="wallet-address">{t("wallets.create.address")}</FieldLabel>
-                <Input id="wallet-address" value={address} onChange={(e) => setAddress(e.target.value)} spellCheck={false} autoComplete="off" className="font-mono" />
+                <Input
+                  id="wallet-address"
+                  value={address}
+                  onChange={(e) => setAddress(e.target.value)}
+                  spellCheck={false}
+                  autoComplete="off"
+                  className="font-mono"
+                />
               </Field>
             )}
           </FieldGroup>

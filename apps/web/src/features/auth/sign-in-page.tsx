@@ -1,5 +1,16 @@
 import { useEffect, useRef, useState } from "react";
-import { BanIcon, BellRingIcon, ClipboardPasteIcon, KeyRoundIcon, ShieldCheckIcon, TerminalIcon, TriangleAlertIcon, UserRoundXIcon, WalletIcon, type LucideIcon } from "lucide-react";
+import {
+  BanIcon,
+  BellRingIcon,
+  ClipboardPasteIcon,
+  KeyRoundIcon,
+  ShieldCheckIcon,
+  TerminalIcon,
+  TriangleAlertIcon,
+  UserRoundXIcon,
+  WalletIcon,
+  type LucideIcon,
+} from "lucide-react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";

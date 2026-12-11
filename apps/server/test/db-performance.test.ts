@@ -7,8 +7,15 @@ import { runMaintenance } from "../src/db/maintenance.ts";
 import { Store } from "../src/db/store.ts";
 
 const NEW_INDEXES = [
-  "executions_strategy", "executions_unbatched", "executions_kind", "executions_acquired", "executions_cash",
-  "credits_batch", "deposits_wallet", "events_level", "events_type",
+  "executions_strategy",
+  "executions_unbatched",
+  "executions_kind",
+  "executions_acquired",
+  "executions_cash",
+  "credits_batch",
+  "deposits_wallet",
+  "events_level",
+  "events_type",
 ];
 
 let store: Store;
@@ -21,18 +28,44 @@ function seedBase(): void {
   walletId = "w1";
   store.insertWallet({ id: walletId, chain: "solana", address: "Wallet1111111111111111111111111111111111111", label: "w", role: "deposit", secret: null });
   strategyId = "s1";
-  db.prepare("INSERT INTO strategies (id, wallet_id, chain, name, enabled, config, created_at, updated_at) VALUES (?, ?, 'solana', 's', 1, '{}', ?, ?)").run(strategyId, walletId, new Date().toISOString(), new Date().toISOString());
+  db.prepare("INSERT INTO strategies (id, wallet_id, chain, name, enabled, config, created_at, updated_at) VALUES (?, ?, 'solana', 's', 1, '{}', ?, ?)").run(
+    strategyId,
+    walletId,
+    new Date().toISOString(),
+    new Date().toISOString(),
+  );
 }
 
 /** A trade row with a chosen creation time and status; goes through the real insert so the unique indexes apply. */
-function addExecution(over: { kind?: "auto_buy" | "manual_buy" | "forward"; status?: string; createdAt?: string; usd?: number; batchId?: string | null; strategy?: string | null; params?: object; assetOut?: string }) {
+function addExecution(over: {
+  kind?: "auto_buy" | "manual_buy" | "forward";
+  status?: string;
+  createdAt?: string;
+  usd?: number;
+  batchId?: string | null;
+  strategy?: string | null;
+  params?: object;
+  assetOut?: string;
+}) {
   const kind = over.kind ?? "auto_buy";
   const id = `e${++seq}`;
   const at = over.createdAt ?? new Date().toISOString();
   db.prepare(
     `INSERT INTO executions (id, kind, mode, status, chain, wallet_id, strategy_id, batch_id, asset_in, asset_out, amount_in, actual_out, usd_value, params, created_at, updated_at)
      VALUES (?, ?, 'paper', ?, 'solana', ?, ?, ?, 'USDC', ?, '100', '90', ?, ?, ?, ?)`,
-  ).run(id, kind, over.status ?? "confirmed", walletId, over.strategy === undefined ? strategyId : over.strategy, over.batchId ?? null, over.assetOut ?? `T${seq}`, over.usd ?? 1, JSON.stringify(over.params ?? {}), at, at);
+  ).run(
+    id,
+    kind,
+    over.status ?? "confirmed",
+    walletId,
+    over.strategy === undefined ? strategyId : over.strategy,
+    over.batchId ?? null,
+    over.assetOut ?? `T${seq}`,
+    over.usd ?? 1,
+    JSON.stringify(over.params ?? {}),
+    at,
+    at,
+  );
   return id;
 }
 
@@ -121,7 +154,11 @@ describe("hot queries use an index", () => {
 
   it("the overview's 24-hour sums are bounded by time, not by status", () => {
     const since = new Date(Date.now() - 86_400_000).toISOString();
-    const plans = plansOf(() => db.prepare("SELECT COALESCE(SUM(usd_value),0) FROM executions WHERE kind IN ('auto_buy','manual_buy') AND status = 'confirmed' AND created_at >= ?").get(since));
+    const plans = plansOf(() =>
+      db
+        .prepare("SELECT COALESCE(SUM(usd_value),0) FROM executions WHERE kind IN ('auto_buy','manual_buy') AND status = 'confirmed' AND created_at >= ?")
+        .get(since),
+    );
     expect(plans.join("\n")).toMatch(/executions_(kind|created)\b.*created_at>/);
   });
 
@@ -192,7 +229,9 @@ describe("spentTodayUsd", () => {
     addExecution({ createdAt: at, usd: 2, kind: "manual_buy", status: "submitted" });
     for (const status of ["failed", "skipped", "cancelled", "held"]) addExecution({ createdAt: at, usd: 50, status });
     addExecution({ createdAt: at, usd: 70, kind: "forward" });
-    db.prepare("INSERT INTO strategies (id, wallet_id, chain, name, enabled, config, created_at, updated_at) VALUES ('s2', ?, 'solana', 's2', 1, '{}', ?, ?)").run(walletId, at, at);
+    db.prepare(
+      "INSERT INTO strategies (id, wallet_id, chain, name, enabled, config, created_at, updated_at) VALUES ('s2', ?, 'solana', 's2', 1, '{}', ?, ?)",
+    ).run(walletId, at, at);
     addExecution({ createdAt: at, usd: 9, strategy: "s2" });
     expect(store.spentTodayUsd(strategyId)).toBe(3);
     expect(store.spentTodayUsd()).toBe(12);

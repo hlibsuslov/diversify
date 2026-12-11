@@ -26,7 +26,12 @@ export function feedKey(item: FeedItem): string {
 export function useActivityFeed(filters: FeedFilters, count: number) {
   const q = useQuery({
     queryKey: qk.activityFeed({ ...filters, limit: count }),
-    queryFn: ({ signal }) => api.get<ActivityFeedPage>("/activity/feed", { type: filters.type, chain: filters.chain, strategyId: filters.strategyId, limit: count, offset: 0 }, signal),
+    queryFn: ({ signal }) =>
+      api.get<ActivityFeedPage>(
+        "/activity/feed",
+        { type: filters.type, chain: filters.chain, strategyId: filters.strategyId, limit: count, offset: 0 },
+        signal,
+      ),
     placeholderData: keepPreviousData,
   });
   return {

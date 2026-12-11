@@ -46,7 +46,10 @@ export function Toolbar({ nav, children }: { nav?: ReactNode; children?: ReactNo
 export function PageHeader({ title, back }: { title: string; back: { to: string; label: string } }) {
   return (
     <div className="flex flex-col gap-3">
-      <Link to={back.to} className="inline-flex w-fit items-center gap-1.5 rounded-lg py-1 pr-2 text-sm text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:bg-foreground/10">
+      <Link
+        to={back.to}
+        className="inline-flex w-fit items-center gap-1.5 rounded-lg py-1 pr-2 text-sm text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:bg-foreground/10"
+      >
         <ArrowLeftIcon className="size-4" aria-hidden="true" />
         {back.label}
       </Link>

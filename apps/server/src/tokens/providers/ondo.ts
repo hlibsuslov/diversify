@@ -68,10 +68,7 @@ export async function fetchOndoStocks(opts: OndoOptions = {}): Promise<StockSeed
  * Pass the xStocks symbols you already know (from fetchXStocks) to skip the request for tickers
  * xStocks does not list. Null when there is no reference.
  */
-export async function fetchOndoReferencePrice(
-  ticker: string,
-  opts: XStocksOptions & { xStockSymbols?: ReadonlySet<string> } = {},
-): Promise<number | null> {
+export async function fetchOndoReferencePrice(ticker: string, opts: XStocksOptions & { xStockSymbols?: ReadonlySet<string> } = {}): Promise<number | null> {
   const symbol = `${ticker}x`;
   if (opts.xStockSymbols && !opts.xStockSymbols.has(symbol)) return null;
   return fetchXStockReferencePrice(symbol, opts);

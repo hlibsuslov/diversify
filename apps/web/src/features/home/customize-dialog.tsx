@@ -4,7 +4,20 @@ import { Button } from "@/components/ui/button";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Modal } from "@/components/common/modal";
 import { useT } from "@/lib/i18n";
-import { addWidget, isDefaultLayout, moveWidget, placements, removeWidget, resetLayout, resizeWidget, sizesOf, useHomeLayout, WIDGET_IDS, type WidgetId, type WidgetSize } from "./layout";
+import {
+  addWidget,
+  isDefaultLayout,
+  moveWidget,
+  placements,
+  removeWidget,
+  resetLayout,
+  resizeWidget,
+  sizesOf,
+  useHomeLayout,
+  WIDGET_IDS,
+  type WidgetId,
+  type WidgetSize,
+} from "./layout";
 import { WIDGETS } from "./widgets";
 
 const SIZE_ORDER: readonly WidgetSize[] = ["compact", "wide"];
@@ -129,13 +142,36 @@ function CustomizeDialog({ open, onOpenChange }: { open: boolean; onOpenChange: 
                         </ToggleGroup>
                       )}
                       <span className="ml-auto flex gap-1 sm:ml-0">
-                        <Button variant="ghost" size="icon" data-act="up" disabled={i === 0} aria-label={t("home.customize.up", { name })} title={t("home.customize.up", { name })} onClick={() => move(id, -1)}>
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          data-act="up"
+                          disabled={i === 0}
+                          aria-label={t("home.customize.up", { name })}
+                          title={t("home.customize.up", { name })}
+                          onClick={() => move(id, -1)}
+                        >
                           <ArrowUpIcon />
                         </Button>
-                        <Button variant="ghost" size="icon" data-act="down" disabled={i === items.length - 1} aria-label={t("home.customize.down", { name })} title={t("home.customize.down", { name })} onClick={() => move(id, 1)}>
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          data-act="down"
+                          disabled={i === items.length - 1}
+                          aria-label={t("home.customize.down", { name })}
+                          title={t("home.customize.down", { name })}
+                          onClick={() => move(id, 1)}
+                        >
                           <ArrowDownIcon />
                         </Button>
-                        <Button variant="ghost" size="icon" data-act="hide" aria-label={t("home.customize.hide", { name })} title={t("home.customize.hide", { name })} onClick={() => hide(id)}>
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          data-act="hide"
+                          aria-label={t("home.customize.hide", { name })}
+                          title={t("home.customize.hide", { name })}
+                          onClick={() => hide(id)}
+                        >
                           <EyeOffIcon />
                         </Button>
                       </span>

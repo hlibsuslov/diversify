@@ -47,8 +47,11 @@ export function creditMissedDeposits(store: Store, s: StrategyRow, createdAt: st
 }
 
 /** Every token any basket of this strategy can buy (all rotation slots). */
-export function basketTokens(store: Store, s: { chain: Parameters<typeof normalizeAsset>[0]; allocation: { mode: string; basketId?: string; basketIds?: string[] } }): Set<string> {
-  const ids = s.allocation.mode === "basket" ? [s.allocation.basketId!] : s.allocation.basketIds ?? [];
+export function basketTokens(
+  store: Store,
+  s: { chain: Parameters<typeof normalizeAsset>[0]; allocation: { mode: string; basketId?: string; basketIds?: string[] } },
+): Set<string> {
+  const ids = s.allocation.mode === "basket" ? [s.allocation.basketId!] : (s.allocation.basketIds ?? []);
   const out = new Set<string>();
   for (const id of ids) for (const item of store.getBasket(id)?.items ?? []) if (item.token !== CASH) out.add(normalizeAsset(s.chain, item.token));
   return out;
@@ -56,7 +59,6 @@ export function basketTokens(store: Store, s: { chain: Parameters<typeof normali
 
 /** Whether any basket of this strategy keeps a share in stablecoins. */
 export function basketKeepsCash(store: Store, s: { allocation: { mode: string; basketId?: string; basketIds?: string[] } }): boolean {
-  const ids = s.allocation.mode === "basket" ? [s.allocation.basketId!] : s.allocation.basketIds ?? [];
+  const ids = s.allocation.mode === "basket" ? [s.allocation.basketId!] : (s.allocation.basketIds ?? []);
   return ids.some((id) => store.getBasket(id)?.items.some((item) => item.token === CASH));
 }
-

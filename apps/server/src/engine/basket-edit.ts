@@ -33,10 +33,22 @@ export function returnRemovedLegs(store: Store, bus: EventBus, s: StrategyRow): 
     const next = store.transaction(() => {
       // Conditional on the status read above: a step the engine took in between wins, and then nothing is returned.
       const simulated = e.params.simulated === true;
-      const moved = store.transitionExecution(e.id, UNSIGNED, { status: "cancelled", error: `Cancelled: ${REMOVED_FROM_BASKET}${simulated ? "" : "; the money went back to the pot"}`, nextAttemptAt: 0 });
+      const moved = store.transitionExecution(e.id, UNSIGNED, {
+        status: "cancelled",
+        error: `Cancelled: ${REMOVED_FROM_BASKET}${simulated ? "" : "; the money went back to the pot"}`,
+        nextAttemptAt: 0,
+      });
       // Money of a simulated deposit has nothing behind it: back in the pot it would read as real and spend the wallet's own balance.
       if (moved && !simulated) {
-        store.addCredit({ strategyId: s.id, walletId: moved.walletId, depositId: null, sourceExecutionId: moved.id, asset: moved.assetIn, amount: moved.amountIn, note: `Returned: ${REMOVED_FROM_BASKET}` });
+        store.addCredit({
+          strategyId: s.id,
+          walletId: moved.walletId,
+          depositId: null,
+          sourceExecutionId: moved.id,
+          asset: moved.assetIn,
+          amount: moved.amountIn,
+          note: `Returned: ${REMOVED_FROM_BASKET}`,
+        });
       }
       return moved;
     });

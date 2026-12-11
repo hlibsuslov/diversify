@@ -94,7 +94,12 @@ function WatchlistEditor({ open, onOpenChange, lookups }: { open: boolean; onOpe
                   <TokenIcon chain={ref.chain} asset={ref.address} symbol={token?.symbol} size="md" />
                   <span className="min-w-0 flex-1 truncate text-sm font-medium">{token?.symbol ?? shortMiddle(ref.address, 6, 4)}</span>
                   <ChainIcon chain={ref.chain} size={16} />
-                  <Button variant="ghost" size="icon" aria-label={t("home.watch.remove", { symbol: token?.symbol ?? shortMiddle(ref.address, 6, 4) })} onClick={() => unwatchToken(ref)}>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    aria-label={t("home.watch.remove", { symbol: token?.symbol ?? shortMiddle(ref.address, 6, 4) })}
+                    onClick={() => unwatchToken(ref)}
+                  >
                     <XIcon />
                   </Button>
                 </li>

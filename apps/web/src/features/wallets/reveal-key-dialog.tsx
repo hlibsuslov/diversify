@@ -64,7 +64,9 @@ function RevealForm({ wallet, onClose }: { wallet: Wallet; onClose: () => void }
     <>
       <DialogHeader>
         <DialogTitle>{t("wallets.reveal.title")}</DialogTitle>
-        <DialogDescription>{t(wallet.keySource === "seed" ? "wallets.reveal.fromPhrase" : "wallets.reveal.standalone", { label: wallet.label })}</DialogDescription>
+        <DialogDescription>
+          {t(wallet.keySource === "seed" ? "wallets.reveal.fromPhrase" : "wallets.reveal.standalone", { label: wallet.label })}
+        </DialogDescription>
       </DialogHeader>
       <Alert variant="warning">
         <TriangleAlertIcon />
@@ -82,7 +84,15 @@ function RevealForm({ wallet, onClose }: { wallet: Wallet; onClose: () => void }
             <span className="tabular-nums" role="timer">
               {t("wallets.reveal.hidesIn", { seconds: secondsLeft })}
             </span>
-            <Button type="button" variant="ghost" size="sm" onClick={() => { clearInterval(timer.current); setSecret(null); }}>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => {
+                clearInterval(timer.current);
+                setSecret(null);
+              }}
+            >
               <EyeOffIcon data-icon="inline-start" />
               {t("wallets.reveal.hideNow")}
             </Button>
@@ -92,7 +102,15 @@ function RevealForm({ wallet, onClose }: { wallet: Wallet; onClose: () => void }
         <form onSubmit={(e) => void submit(e)} className="flex flex-col gap-4">
           <Field data-invalid={reveal.isError || undefined}>
             <FieldLabel htmlFor="reveal-password">{t("auth.vault.masterPassword")}</FieldLabel>
-            <Input id="reveal-password" type="password" autoComplete="current-password" autoFocus value={password} onChange={(e) => setPassword(e.target.value)} aria-invalid={reveal.isError} />
+            <Input
+              id="reveal-password"
+              type="password"
+              autoComplete="current-password"
+              autoFocus
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              aria-invalid={reveal.isError}
+            />
             {reveal.isError && <FieldError>{reveal.error.message}</FieldError>}
           </Field>
           <DialogFooter>

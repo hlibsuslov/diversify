@@ -51,7 +51,19 @@ function LastBuy({ ex }: { ex: Execution }) {
  * The last few buys of a strategy, newest first, each with its delivery state.
  * `className` and `listClassName` let a card lay the list out in columns.
  */
-export function LastBuys({ strategy: s, count = 3, className, listClassName, skeletonClassName }: { strategy: Strategy; count?: number; className?: string; listClassName?: string; skeletonClassName?: string }) {
+export function LastBuys({
+  strategy: s,
+  count = 3,
+  className,
+  listClassName,
+  skeletonClassName,
+}: {
+  strategy: Strategy;
+  count?: number;
+  className?: string;
+  listClassName?: string;
+  skeletonClassName?: string;
+}) {
   const t = useT();
   const q = useExecutions({ strategyId: s.id, limit: 12, offset: 0 });
   const buys = (q.data?.items ?? []).filter((e) => BUY_KINDS.includes(e.kind)).slice(0, count);

@@ -2,10 +2,29 @@ import { AccountRole, address, type Instruction } from "@solana/kit";
 import { findAssociatedTokenPda } from "@solana-program/token";
 import { beforeAll, describe, expect, it } from "vitest";
 import {
-  assertSafeRecipientAccountTx, assertSafeSwap, messageFeeLamports, PROGRAMS, SwapGuardError, type DirectSwapIntent, type SwapGuardOptions,
+  assertSafeRecipientAccountTx,
+  assertSafeSwap,
+  messageFeeLamports,
+  PROGRAMS,
+  SwapGuardError,
+  type DirectSwapIntent,
+  type SwapGuardOptions,
 } from "../../src/chains/solana/swap-guard.ts";
 import { getTransactionDecoder, getBase64Encoder } from "@solana/kit";
-import { addr, ATA_PROGRAM, createAtaIdempotent, jupiterRouteTx, JUP, SYSTEM_PROGRAM, TOKEN_2022, TOKEN_PROGRAM, USDC, WSOL, wsolWrap, type RouteTxOptions } from "./helpers.ts";
+import {
+  addr,
+  ATA_PROGRAM,
+  createAtaIdempotent,
+  jupiterRouteTx,
+  JUP,
+  SYSTEM_PROGRAM,
+  TOKEN_2022,
+  TOKEN_PROGRAM,
+  USDC,
+  WSOL,
+  wsolWrap,
+  type RouteTxOptions,
+} from "./helpers.ts";
 
 const A = addr(9);
 const B = addr(8);
@@ -27,19 +46,39 @@ beforeAll(async () => {
   destAta = await pda(B, JUP);
   ownOutAta = await pda(A, JUP);
   attackerAta = await pda(ATTACKER, JUP);
-  intent = { recipient: B, inputMint: USDC, inputTokenProgram: TOKEN_PROGRAM, outputMint: JUP, outputTokenProgram: TOKEN_PROGRAM, amountIn: AMOUNT_IN, minOut: MIN_OUT, destinationAta: destAta };
+  intent = {
+    recipient: B,
+    inputMint: USDC,
+    inputTokenProgram: TOKEN_PROGRAM,
+    outputMint: JUP,
+    outputTokenProgram: TOKEN_PROGRAM,
+    amountIn: AMOUNT_IN,
+    minOut: MIN_OUT,
+    destinationAta: destAta,
+  };
 });
 
 const opts = (over: Partial<SwapGuardOptions> = {}): SwapGuardOptions => ({ wallet: A, maxPriorityLamports: 200_000, direct: intent, ...over });
 /** What Jupiter returns with destinationTokenAccount set: the wallet's own output account is opened and routed through, the recipient's is the destination. */
 const route = (over: Partial<RouteTxOptions> = {}) =>
   jupiterRouteTx({
-    wallet: A, source: sourceAta, destination: destAta, userDestination: ownOutAta, sourceMint: USDC, destinationMint: JUP, inAmount: AMOUNT_IN, quotedOut: QUOTED_OUT,
-    before: [createAtaIdempotent(A, ownOutAta, A, JUP)], ...over,
+    wallet: A,
+    source: sourceAta,
+    destination: destAta,
+    userDestination: ownOutAta,
+    sourceMint: USDC,
+    destinationMint: JUP,
+    inAmount: AMOUNT_IN,
+    quotedOut: QUOTED_OUT,
+    before: [createAtaIdempotent(A, ownOutAta, A, JUP)],
+    ...over,
   });
 
 async function failure(tx: Promise<string>, options: SwapGuardOptions = opts()): Promise<SwapGuardError> {
-  const err = await assertSafeSwap(await tx, options).then(() => null, (e: unknown) => e);
+  const err = await assertSafeSwap(await tx, options).then(
+    () => null,
+    (e: unknown) => e,
+  );
   expect(err, "the guard should have rejected this transaction").toBeInstanceOf(SwapGuardError);
   return err as SwapGuardError;
 }
@@ -65,8 +104,12 @@ describe("direct swap guard: what is accepted", () => {
     const wrap = wsolWrap(A, wsolAta, AMOUNT_IN);
     const solIntent: DirectSwapIntent = { ...intent, inputMint: WSOL };
     const own = createAtaIdempotent(A, ownOutAta, A, JUP);
-    await expect(assertSafeSwap(await route({ source: wsolAta, sourceMint: WSOL, before: [...wrap.before, own], after: wrap.after }), opts({ direct: solIntent }))).resolves.toBeUndefined();
-    await expect(assertSafeSwap(await route({ source: wsolAta, sourceMint: WSOL, form: "shared", ...wrap }), opts({ direct: solIntent }))).resolves.toBeUndefined();
+    await expect(
+      assertSafeSwap(await route({ source: wsolAta, sourceMint: WSOL, before: [...wrap.before, own], after: wrap.after }), opts({ direct: solIntent })),
+    ).resolves.toBeUndefined();
+    await expect(
+      assertSafeSwap(await route({ source: wsolAta, sourceMint: WSOL, form: "shared", ...wrap }), opts({ direct: solIntent })),
+    ).resolves.toBeUndefined();
   });
 
   it("accepts a Token-2022 output and input when the intent names those programs", async () => {
@@ -74,7 +117,18 @@ describe("direct swap guard: what is accepted", () => {
     const source22 = await pda(A, USDC, TOKEN_2022);
     const t22: DirectSwapIntent = { ...intent, inputTokenProgram: TOKEN_2022, outputTokenProgram: TOKEN_2022, destinationAta: dest22 };
     const own22 = await pda(A, JUP, TOKEN_2022);
-    await expect(assertSafeSwap(await route({ form: "shared", source: source22, destination: dest22, userDestination: own22, before: [createAtaIdempotent(A, own22, A, JUP, TOKEN_2022)] }), opts({ direct: t22 }))).resolves.toBeUndefined();
+    await expect(
+      assertSafeSwap(
+        await route({
+          form: "shared",
+          source: source22,
+          destination: dest22,
+          userDestination: own22,
+          before: [createAtaIdempotent(A, own22, A, JUP, TOKEN_2022)],
+        }),
+        opts({ direct: t22 }),
+      ),
+    ).resolves.toBeUndefined();
     // Under Token-2022 the wallet's SPL-token account for the mint is not its account for this output.
     expect((await failure(route({ source: source22, destination: dest22 }), opts({ direct: t22 }))).kind).toBe("unsafe");
   });
@@ -123,7 +177,10 @@ describe("direct swap guard: destination", () => {
 
   it("refuses to deliver wrapped SOL, and a destination that is not the canonical account of the intent", async () => {
     const wsolDest = await pda(B, WSOL);
-    const err = await failure(route({ destination: wsolDest, destinationMint: WSOL }), opts({ direct: { ...intent, outputMint: WSOL, destinationAta: wsolDest } }));
+    const err = await failure(
+      route({ destination: wsolDest, destinationMint: WSOL }),
+      opts({ direct: { ...intent, outputMint: WSOL, destinationAta: wsolDest } }),
+    );
     expect(err.kind).toBe("unsupported");
     const wrong = await failure(route(), opts({ direct: { ...intent, destinationAta: attackerAta } }));
     expect(wrong.message).toMatch(/canonical/);
@@ -147,7 +204,15 @@ describe("direct swap guard: who pays and signs", () => {
   });
 
   it("rejects a fee payer other than the wallet", async () => {
-    const other = await jupiterRouteTx({ wallet: ATTACKER, source: sourceAta, destination: destAta, sourceMint: USDC, destinationMint: JUP, inAmount: AMOUNT_IN, quotedOut: QUOTED_OUT });
+    const other = await jupiterRouteTx({
+      wallet: ATTACKER,
+      source: sourceAta,
+      destination: destAta,
+      sourceMint: USDC,
+      destinationMint: JUP,
+      inAmount: AMOUNT_IN,
+      quotedOut: QUOTED_OUT,
+    });
     await expect(assertSafeSwap(other, opts())).rejects.toThrow(/fee payer/);
   });
 });
@@ -183,7 +248,15 @@ describe("direct swap guard: amounts, fees and the Jupiter instruction", () => {
   });
 
   it("rejects a transaction with no Jupiter route, or with two", async () => {
-    const none = await jupiterRouteTx({ wallet: A, source: sourceAta, destination: destAta, destinationMint: JUP, inAmount: AMOUNT_IN, quotedOut: QUOTED_OUT, form: "unknown" });
+    const none = await jupiterRouteTx({
+      wallet: A,
+      source: sourceAta,
+      destination: destAta,
+      destinationMint: JUP,
+      inAmount: AMOUNT_IN,
+      quotedOut: QUOTED_OUT,
+      form: "unknown",
+    });
     expect((await failure(Promise.resolve(none))).kind).toBe("unsupported");
     expect((await failure(route({ twice: true }))).message).toMatch(/exactly one/);
   });
@@ -278,7 +351,14 @@ describe("direct swap guard: everything else the transaction could do", () => {
   it("rejects creating a token account for the recipient, or for anyone, inside the swap", async () => {
     const createFor = (owner: string, ata: string, mint = JUP): Instruction => ({
       programAddress: address(ATA_PROGRAM),
-      accounts: [w(A, AccountRole.WRITABLE_SIGNER), w(ata), w(owner, AccountRole.READONLY), w(mint, AccountRole.READONLY), w(SYSTEM_PROGRAM, AccountRole.READONLY), w(TOKEN_PROGRAM, AccountRole.READONLY)],
+      accounts: [
+        w(A, AccountRole.WRITABLE_SIGNER),
+        w(ata),
+        w(owner, AccountRole.READONLY),
+        w(mint, AccountRole.READONLY),
+        w(SYSTEM_PROGRAM, AccountRole.READONLY),
+        w(TOKEN_PROGRAM, AccountRole.READONLY),
+      ],
       data: Uint8Array.from([1]),
     });
     expect((await failure(route({ before: [createFor(B, destAta)] }))).message).toMatch(/someone else/);
@@ -291,24 +371,42 @@ describe("direct swap guard: everything else the transaction could do", () => {
 
   it("rejects token transfers, approvals, authority changes and closes", async () => {
     for (const op of [3, 4, 6, 7, 12, 13]) {
-      const ix: Instruction = { programAddress: address(PROGRAMS.token), accounts: [w(sourceAta), w(destAta), w(A, AccountRole.WRITABLE_SIGNER)], data: Uint8Array.from([op, ...u64(1n)]) };
+      const ix: Instruction = {
+        programAddress: address(PROGRAMS.token),
+        accounts: [w(sourceAta), w(destAta), w(A, AccountRole.WRITABLE_SIGNER)],
+        data: Uint8Array.from([op, ...u64(1n)]),
+      };
       expect((await failure(route({ after: [ix] }))).message, `op ${op}`).toMatch(/Unexpected token instruction/);
     }
-    const close: Instruction = { programAddress: address(PROGRAMS.token), accounts: [w(sourceAta), w(A, AccountRole.WRITABLE_SIGNER), w(A, AccountRole.WRITABLE_SIGNER)], data: Uint8Array.from([9]) };
+    const close: Instruction = {
+      programAddress: address(PROGRAMS.token),
+      accounts: [w(sourceAta), w(A, AccountRole.WRITABLE_SIGNER), w(A, AccountRole.WRITABLE_SIGNER)],
+      data: Uint8Array.from([9]),
+    };
     expect((await failure(route({ after: [close] }))).message).toMatch(/Close of an account/);
-    const toAttacker: Instruction = { programAddress: address(PROGRAMS.token), accounts: [w(sourceAta), w(ATTACKER), w(A, AccountRole.WRITABLE_SIGNER)], data: Uint8Array.from([9]) };
+    const toAttacker: Instruction = {
+      programAddress: address(PROGRAMS.token),
+      accounts: [w(sourceAta), w(ATTACKER), w(A, AccountRole.WRITABLE_SIGNER)],
+      data: Uint8Array.from([9]),
+    };
     expect((await failure(route({ after: [toAttacker] }))).message).toMatch(/someone else/);
   });
 
   it("rejects any SOL transfer when the input is not SOL, and a wrapped-SOL transfer above the input", async () => {
-    const ix = (to: string, amount: bigint): Instruction => ({ programAddress: address(SYSTEM_PROGRAM), accounts: [w(A, AccountRole.WRITABLE_SIGNER), w(to)], data: Uint8Array.from([...u32(2), ...u64(amount)]) });
+    const ix = (to: string, amount: bigint): Instruction => ({
+      programAddress: address(SYSTEM_PROGRAM),
+      accounts: [w(A, AccountRole.WRITABLE_SIGNER), w(to)],
+      data: Uint8Array.from([...u32(2), ...u64(amount)]),
+    });
     const wsolAta = await pda(A, WSOL);
     expect((await failure(route({ after: [ix(wsolAta, 1n)] }))).message).toMatch(/larger than the amount|wrapped-SOL/);
     expect((await failure(route({ after: [ix(ATTACKER, 1n)] }))).message).toMatch(/wrapped-SOL account/);
 
     const solIntent: DirectSwapIntent = { ...intent, inputMint: WSOL };
     const wrap = wsolWrap(A, wsolAta, AMOUNT_IN + 1n);
-    expect((await failure(route({ source: wsolAta, sourceMint: WSOL, form: "shared", ...wrap }), opts({ direct: solIntent }))).message).toMatch(/larger than the amount/);
+    expect((await failure(route({ source: wsolAta, sourceMint: WSOL, form: "shared", ...wrap }), opts({ direct: solIntent }))).message).toMatch(
+      /larger than the amount/,
+    );
   });
 
   it("rejects closing a wrapped-SOL account into someone else, and syncing or closing any other account", async () => {
@@ -316,12 +414,22 @@ describe("direct swap guard: everything else the transaction could do", () => {
     const solIntent: DirectSwapIntent = { ...intent, inputMint: WSOL };
     const base = { source: wsolAta, sourceMint: WSOL, form: "shared" as const };
     const wrap = wsolWrap(A, wsolAta, AMOUNT_IN);
-    const closeTo = (dest: string): Instruction => ({ programAddress: address(PROGRAMS.token), accounts: [w(wsolAta), w(dest), w(A, AccountRole.WRITABLE_SIGNER)], data: Uint8Array.from([9]) });
+    const closeTo = (dest: string): Instruction => ({
+      programAddress: address(PROGRAMS.token),
+      accounts: [w(wsolAta), w(dest), w(A, AccountRole.WRITABLE_SIGNER)],
+      data: Uint8Array.from([9]),
+    });
     expect((await failure(route({ ...base, before: wrap.before, after: [closeTo(ATTACKER)] }), opts({ direct: solIntent }))).message).toMatch(/someone else/);
-    const closeOther: Instruction = { programAddress: address(PROGRAMS.token), accounts: [w(await pda(A, USDC)), w(A, AccountRole.WRITABLE_SIGNER), w(A, AccountRole.WRITABLE_SIGNER)], data: Uint8Array.from([9]) };
+    const closeOther: Instruction = {
+      programAddress: address(PROGRAMS.token),
+      accounts: [w(await pda(A, USDC)), w(A, AccountRole.WRITABLE_SIGNER), w(A, AccountRole.WRITABLE_SIGNER)],
+      data: Uint8Array.from([9]),
+    };
     expect((await failure(route({ ...base, before: wrap.before, after: [closeOther] }), opts({ direct: solIntent }))).message).toMatch(/Close of an account/);
     const syncOther: Instruction = { programAddress: address(PROGRAMS.token), accounts: [w(destAta)], data: Uint8Array.from([17]) };
-    expect((await failure(route({ ...base, before: [...wrap.before, syncOther], after: wrap.after }), opts({ direct: solIntent }))).message).toMatch(/Sync of an account/);
+    expect((await failure(route({ ...base, before: [...wrap.before, syncOther], after: wrap.after }), opts({ direct: solIntent }))).message).toMatch(
+      /Sync of an account/,
+    );
   });
 
   it("rejects programs outside the allowlist", async () => {
@@ -332,13 +440,23 @@ describe("direct swap guard: everything else the transaction could do", () => {
 
 describe("recipient account transaction guard", () => {
   const intentFor = async (over: Partial<Parameters<typeof assertSafeRecipientAccountTx>[1]> = {}) => ({
-    wallet: A, recipient: B, mint: JUP, tokenProgram: TOKEN_PROGRAM, ata: destAta, maxPriorityLamports: 8_000, ...over,
+    wallet: A,
+    recipient: B,
+    mint: JUP,
+    tokenProgram: TOKEN_PROGRAM,
+    ata: destAta,
+    maxPriorityLamports: 8_000,
+    ...over,
   });
   const createIx = (over: { owner?: string; ata?: string; data?: number[]; payer?: string } = {}): Instruction => ({
     programAddress: address(ATA_PROGRAM),
     accounts: [
-      w(over.payer ?? A, AccountRole.WRITABLE_SIGNER), w(over.ata ?? destAta), w(over.owner ?? B, AccountRole.READONLY), w(JUP, AccountRole.READONLY),
-      w(SYSTEM_PROGRAM, AccountRole.READONLY), w(TOKEN_PROGRAM, AccountRole.READONLY),
+      w(over.payer ?? A, AccountRole.WRITABLE_SIGNER),
+      w(over.ata ?? destAta),
+      w(over.owner ?? B, AccountRole.READONLY),
+      w(JUP, AccountRole.READONLY),
+      w(SYSTEM_PROGRAM, AccountRole.READONLY),
+      w(TOKEN_PROGRAM, AccountRole.READONLY),
     ],
     data: Uint8Array.from(over.data ?? [1]),
   });
@@ -347,7 +465,12 @@ describe("recipient account transaction guard", () => {
     const kit = await import("@solana/kit");
     const cb = kit.address(PROGRAMS.computeBudget);
     const all: Instruction[] = [
-      ...(price > 0n ? [{ programAddress: cb, data: Uint8Array.from([2, 128, 56, 1, 0]) } as Instruction, { programAddress: cb, data: Uint8Array.from([3, ...Array.from({ length: 8 }, (_, i) => Number((price >> BigInt(8 * i)) & 0xffn))]) } as Instruction] : []),
+      ...(price > 0n
+        ? [
+            { programAddress: cb, data: Uint8Array.from([2, 128, 56, 1, 0]) } as Instruction,
+            { programAddress: cb, data: Uint8Array.from([3, ...Array.from({ length: 8 }, (_, i) => Number((price >> BigInt(8 * i)) & 0xffn))]) } as Instruction,
+          ]
+        : []),
       ...instructions,
     ];
     const message = kit.pipe(
@@ -365,13 +488,23 @@ describe("recipient account transaction guard", () => {
   });
 
   it("rejects the plain (non-idempotent) form, another owner, another address, and a second instruction", async () => {
-    const check = async (tx: Awaited<ReturnType<typeof messageOf>>, over = {}) => expect(assertSafeRecipientAccountTx(tx, await intentFor(over))).rejects.toBeInstanceOf(SwapGuardError);
+    const check = async (tx: Awaited<ReturnType<typeof messageOf>>, over = {}) =>
+      expect(assertSafeRecipientAccountTx(tx, await intentFor(over))).rejects.toBeInstanceOf(SwapGuardError);
     await check(await messageOf([createIx({ data: [0] })]));
     await check(await messageOf([createIx({ data: [] })]));
     await check(await messageOf([createIx({ owner: ATTACKER })]));
     await check(await messageOf([createIx({ ata: attackerAta })]));
     await check(await messageOf([createIx(), createIx()]));
-    await check(await messageOf([createIx(), { programAddress: address(SYSTEM_PROGRAM), accounts: [w(A, AccountRole.WRITABLE_SIGNER), w(ATTACKER)], data: Uint8Array.from([2, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0]) }]));
+    await check(
+      await messageOf([
+        createIx(),
+        {
+          programAddress: address(SYSTEM_PROGRAM),
+          accounts: [w(A, AccountRole.WRITABLE_SIGNER), w(ATTACKER)],
+          data: Uint8Array.from([2, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0]),
+        },
+      ]),
+    );
     await check(await messageOf([createIx()], A), { recipient: ATTACKER });
     await check(await messageOf([createIx()], A), { ata: attackerAta });
   });
@@ -390,4 +523,3 @@ describe("messageFeeLamports", () => {
     expect(messageFeeLamports(tx2)).toBe(5001n);
   });
 });
-

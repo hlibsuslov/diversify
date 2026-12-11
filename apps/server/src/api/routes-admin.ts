@@ -1,8 +1,31 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import {
-  ApiKey, ApiKeyCreate, ApiKeyCreated, AuthAdmin, AuthChallenge, AuthChallengeRequest, AuthLinkRequest, AuthVerifyRequest, ChainStatus, EventEntry, EventQuery,
-  KillSwitchChange, LIVE_CONFIRM_PHRASE, Overview, redactRpcUrl, RpcTestRequest, RpcTestResult, Session, Settings, SettingsPatch, SourcesPatch, TradingModeChange,
-  cleanSources, setExplorerOverrides, type ChainKey, type Sources,
+  ApiKey,
+  ApiKeyCreate,
+  ApiKeyCreated,
+  AuthAdmin,
+  AuthChallenge,
+  AuthChallengeRequest,
+  AuthLinkRequest,
+  AuthVerifyRequest,
+  ChainStatus,
+  EventEntry,
+  EventQuery,
+  KillSwitchChange,
+  LIVE_CONFIRM_PHRASE,
+  Overview,
+  redactRpcUrl,
+  RpcTestRequest,
+  RpcTestResult,
+  Session,
+  Settings,
+  SettingsPatch,
+  SourcesPatch,
+  TradingModeChange,
+  cleanSources,
+  setExplorerOverrides,
+  type ChainKey,
+  type Sources,
 } from "@diversify/shared";
 import type { FastifyRequest } from "fastify";
 import { z } from "zod";
@@ -139,7 +162,10 @@ export function registerAdminRoutes(r: ZodApi, app: App): void {
         held: one("SELECT COUNT(*) FROM executions WHERE status = 'held'"),
         inFlight: one("SELECT COUNT(*) FROM executions WHERE status IN ('pending','quoted','simulated','signed','submitted')"),
       },
-      volume24hUsd: one("SELECT COALESCE(SUM(usd_value),0) FROM executions WHERE kind IN ('auto_buy','manual_buy') AND status = 'confirmed' AND created_at >= ?", since),
+      volume24hUsd: one(
+        "SELECT COALESCE(SUM(usd_value),0) FROM executions WHERE kind IN ('auto_buy','manual_buy') AND status = 'confirmed' AND created_at >= ?",
+        since,
+      ),
       fees24hUsd: one("SELECT COALESCE(SUM(fee_usd),0) FROM executions WHERE created_at >= ?", since),
     };
   });
@@ -148,8 +174,15 @@ export function registerAdminRoutes(r: ZodApi, app: App): void {
 
   r.get("/api/stream", async (req, reply) => {
     reply.hijack();
-    reply.raw.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache, no-transform", connection: "keep-alive", "x-accel-buffering": "no" });
-    reply.raw.write(`data: ${JSON.stringify({ type: "state", tradingMode: app.store.getSettings().tradingMode, killSwitch: app.store.getSettings().killSwitch })}\n\n`);
+    reply.raw.writeHead(200, {
+      "content-type": "text/event-stream",
+      "cache-control": "no-cache, no-transform",
+      connection: "keep-alive",
+      "x-accel-buffering": "no",
+    });
+    reply.raw.write(
+      `data: ${JSON.stringify({ type: "state", tradingMode: app.store.getSettings().tradingMode, killSwitch: app.store.getSettings().killSwitch })}\n\n`,
+    );
     const unsubscribe = app.bus.subscribe((e) => reply.raw.write(`data: ${JSON.stringify(e)}\n\n`));
     const ping = setInterval(() => reply.raw.write(": ping\n\n"), 20_000);
     req.raw.on("close", () => {
@@ -189,21 +222,28 @@ export function registerAdminRoutes(r: ZodApi, app: App): void {
     }
     // Hosts only: the URLs may carry API keys.
     app.bus.log("warn", "settings.audit", `Data sources changed: ${changed.join(", ")}`, {
-      by: req.principal?.address ?? "local", ip: req.ip, changed,
+      by: req.principal?.address ?? "local",
+      ip: req.ip,
+      changed,
       rpcHosts: Object.fromEntries(Object.entries(next.rpc).map(([chain, urls]) => [chain, urls.map(hostOf)])),
     });
     return settingsView(app, req.principal);
   });
 
-  r.post("/api/settings/sources/rpc-test", { config: { rateLimit: { max: 30, timeWindow: "1 minute" } }, schema: { body: RpcTestRequest, response: { 200: RpcTestResult } } }, async (req) => {
-    requireOwner(req);
-    return probeRpc(req.body.chain, req.body.url);
-  });
+  r.post(
+    "/api/settings/sources/rpc-test",
+    { config: { rateLimit: { max: 30, timeWindow: "1 minute" } }, schema: { body: RpcTestRequest, response: { 200: RpcTestResult } } },
+    async (req) => {
+      requireOwner(req);
+      return probeRpc(req.body.chain, req.body.url);
+    },
+  );
 
   r.post("/api/settings/trading-mode", { config: authLimit, schema: { body: TradingModeChange, response: { 200: Settings } } }, async (req) => {
     requireAdmin(req);
     if (req.body.mode === "live") {
-      if (!app.config.allowLive) throw new HttpError(403, "live_disabled", "Live trading is disabled on this server. Set DIVERSIFY_ALLOW_LIVE=true and restart.");
+      if (!app.config.allowLive)
+        throw new HttpError(403, "live_disabled", "Live trading is disabled on this server. Set DIVERSIFY_ALLOW_LIVE=true and restart.");
       if (req.body.confirmPhrase !== LIVE_CONFIRM_PHRASE) throw new HttpError(400, "confirm_phrase", `Type exactly: ${LIVE_CONFIRM_PHRASE}`);
       if (!app.vault.unlocked) throw new HttpError(423, "vault_locked", "Unlock the vault before enabling live trading");
     }
@@ -217,8 +257,12 @@ export function registerAdminRoutes(r: ZodApi, app: App): void {
   r.post("/api/settings/kill-switch", { schema: { body: KillSwitchChange, response: { 200: Settings } } }, async (req) => {
     app.store.updateSettings({ killSwitch: req.body.on });
     const s = app.store.getSettings();
-    const who = req.principal?.kind === "apikey" ? "API key" : req.principal?.address ?? "local";
-    app.bus.log(req.body.on ? "error" : "warn", "kill-switch", req.body.on ? `EMERGENCY STOP by ${who}${req.body.reason ? `: ${req.body.reason}` : ""}` : `Trading resumed by ${who}`);
+    const who = req.principal?.kind === "apikey" ? "API key" : (req.principal?.address ?? "local");
+    app.bus.log(
+      req.body.on ? "error" : "warn",
+      "kill-switch",
+      req.body.on ? `EMERGENCY STOP by ${who}${req.body.reason ? `: ${req.body.reason}` : ""}` : `Trading resumed by ${who}`,
+    );
     app.bus.publish({ type: "state", tradingMode: s.tradingMode, killSwitch: s.killSwitch });
     return settingsView(app, req.principal);
   });
@@ -227,8 +271,14 @@ export function registerAdminRoutes(r: ZodApi, app: App): void {
 
   r.get("/api/api-keys", { schema: { response: { 200: z.array(ApiKey) } } }, async (req) => {
     requireAdmin(req);
-    return (app.store.db.prepare("SELECT id, name, scope, created_at, last_used_at FROM api_keys ORDER BY created_at").all() as Record<string, string | null>[]).map((k) => ({
-      id: k.id!, name: k.name!, scope: k.scope as "read" | "control" | "admin", createdAt: k.created_at!, lastUsedAt: k.last_used_at ?? null,
+    return (
+      app.store.db.prepare("SELECT id, name, scope, created_at, last_used_at FROM api_keys ORDER BY created_at").all() as Record<string, string | null>[]
+    ).map((k) => ({
+      id: k.id!,
+      name: k.name!,
+      scope: k.scope as "read" | "control" | "admin",
+      createdAt: k.created_at!,
+      lastUsedAt: k.last_used_at ?? null,
     }));
   });
 
@@ -237,7 +287,9 @@ export function registerAdminRoutes(r: ZodApi, app: App): void {
     const id = randomUUID();
     const secret = `acr_${randomBytes(24).toString("base64url")}`;
     const createdAt = new Date().toISOString();
-    app.store.db.prepare("INSERT INTO api_keys (id, name, scope, key_hash, created_at) VALUES (?, ?, ?, ?, ?)").run(id, req.body.name, req.body.scope, sha256(secret), createdAt);
+    app.store.db
+      .prepare("INSERT INTO api_keys (id, name, scope, key_hash, created_at) VALUES (?, ?, ?, ?, ?)")
+      .run(id, req.body.name, req.body.scope, sha256(secret), createdAt);
     app.bus.log("info", "api-keys", `API key '${req.body.name}' created (${req.body.scope})`);
     return { id, name: req.body.name, scope: req.body.scope, createdAt, lastUsedAt: null, secret };
   });

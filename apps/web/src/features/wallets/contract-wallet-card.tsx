@@ -65,7 +65,12 @@ export function ContractWalletCard({ chains, status, wallets }: { chains: ChainK
                 <VaultState vaults={vaults} />
               </div>
               {available && (
-                <Button variant="outline" className="h-10 shrink-0 rounded-xl px-4 text-sm" onClick={() => setCreating(chain)} aria-label={t("wallets.contract.createAria", { chain: chainShortName(chain) })}>
+                <Button
+                  variant="outline"
+                  className="h-10 shrink-0 rounded-xl px-4 text-sm"
+                  onClick={() => setCreating(chain)}
+                  aria-label={t("wallets.contract.createAria", { chain: chainShortName(chain) })}
+                >
                   {t("wallets.contract.create")}
                 </Button>
               )}

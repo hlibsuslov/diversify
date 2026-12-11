@@ -42,7 +42,13 @@ function SortableHead({ label, name, sortKey, sort, dir, onSort, className, alig
           )}
         >
           {label}
-          <Icon className={cn("shrink-0", isActive ? "size-3.5" : "size-3 opacity-40 transition-opacity group-hover/sort:opacity-80 group-focus-visible/sort:opacity-80")} aria-hidden="true" />
+          <Icon
+            className={cn(
+              "shrink-0",
+              isActive ? "size-3.5" : "size-3 opacity-40 transition-opacity group-hover/sort:opacity-80 group-focus-visible/sort:opacity-80",
+            )}
+            aria-hidden="true"
+          />
         </button>
       </div>
     </TableHead>
@@ -51,7 +57,11 @@ function SortableHead({ label, name, sortKey, sort, dir, onSort, className, alig
 
 function Change({ value }: { value: number | null | undefined }) {
   if (value === null || value === undefined) return <span className="text-muted-foreground">{"—"}</span>;
-  return <span className={cn("tabular-nums", value > 0 ? "text-success" : value < 0 ? "text-danger" : "text-muted-foreground")}>{formatPct(value, { sign: true })}</span>;
+  return (
+    <span className={cn("tabular-nums", value > 0 ? "text-success" : value < 0 ? "text-danger" : "text-muted-foreground")}>
+      {formatPct(value, { sign: true })}
+    </span>
+  );
 }
 
 function FavoriteButton({ token }: { token: Token }) {
@@ -131,7 +141,9 @@ export function TokenTable({ tokens, sort, dir, onSort, onOpen, selected }: Toke
                         {tk.symbol}
                         {tk.verified && <BadgeCheckIcon className="size-3.5 text-info" aria-label={t("tokens.table.verified")} />}
                       </span>
-                      <span className="max-w-[9rem] truncate text-xs text-muted-foreground @min-[520px]:max-w-[11rem] @min-[940px]:max-w-[14rem]">{tk.name}</span>
+                      <span className="max-w-[9rem] truncate text-xs text-muted-foreground @min-[520px]:max-w-[11rem] @min-[940px]:max-w-[14rem]">
+                        {tk.name}
+                      </span>
                       {tk.assetClass === "stock" && (
                         <span className="mt-1">
                           <StockBadges token={tk} />
@@ -155,7 +167,10 @@ export function TokenTable({ tokens, sort, dir, onSort, onOpen, selected }: Toke
                 <TableCell className="hidden text-right @min-[520px]:table-cell">
                   <Change value={m?.priceChange24hPct} />
                 </TableCell>
-                <TableCell className={cn("hidden text-right tabular-nums @min-[700px]:table-cell", isThinLiquidity(tk) && "text-warning")} title={isThinLiquidity(tk) ? t("pickers.thinLiquidity") : undefined}>
+                <TableCell
+                  className={cn("hidden text-right tabular-nums @min-[700px]:table-cell", isThinLiquidity(tk) && "text-warning")}
+                  title={isThinLiquidity(tk) ? t("pickers.thinLiquidity") : undefined}
+                >
                   {formatCompactUsd(m?.liquidityUsd)}
                 </TableCell>
                 <TableCell className="hidden text-right tabular-nums @min-[700px]:table-cell">{formatCompactUsd(m?.volume24hUsd)}</TableCell>

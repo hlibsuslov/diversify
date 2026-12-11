@@ -34,21 +34,50 @@ const shortChain = (chain: ChainKey) => CHAINS[chain].name.replace(" (testnet)",
 /** A heading tied to the control below it, so a screen reader announces "Chain, group" rather than a bare set of buttons. */
 function useHeading() {
   const id = useId();
-  return { id, heading: (text: string) => <span id={id} className="text-xs font-medium text-muted-foreground">{text}</span> };
+  return {
+    id,
+    heading: (text: string) => (
+      <span id={id} className="text-xs font-medium text-muted-foreground">
+        {text}
+      </span>
+    ),
+  };
 }
 
 /** The toggle's own lit state is primary-on-tint, which falls short of AA contrast on the dark popover, so the lit choice keeps normal text and shows itself by border and tint. */
 function Choice({ className, ...props }: React.ComponentProps<typeof ToggleGroupItem>) {
-  return <ToggleGroupItem className={cn("data-[state=on]:border-primary data-[state=on]:bg-primary/15 data-[state=on]:text-foreground", className)} {...props} />;
+  return (
+    <ToggleGroupItem className={cn("data-[state=on]:border-primary data-[state=on]:bg-primary/15 data-[state=on]:text-foreground", className)} {...props} />
+  );
 }
 
 /** One choice out of a few, as a row of toggles that wraps. Picking the lit one again changes nothing. */
-function ChoiceGroup({ title, value, onChange, children, className }: { title: string; value: string; onChange: (value: string) => void; children: ReactNode; className?: string }) {
+function ChoiceGroup({
+  title,
+  value,
+  onChange,
+  children,
+  className,
+}: {
+  title: string;
+  value: string;
+  onChange: (value: string) => void;
+  children: ReactNode;
+  className?: string;
+}) {
   const { id, heading } = useHeading();
   return (
     <div className="flex flex-col gap-2">
       {heading(title)}
-      <ToggleGroup type="single" variant="outline" spacing={1.5} value={value} onValueChange={(v) => v && onChange(v)} aria-labelledby={id} className={className ?? "w-full flex-wrap"}>
+      <ToggleGroup
+        type="single"
+        variant="outline"
+        spacing={1.5}
+        value={value}
+        onValueChange={(v) => v && onChange(v)}
+        aria-labelledby={id}
+        className={className ?? "w-full flex-wrap"}
+      >
         {children}
       </ToggleGroup>
     </div>
@@ -95,7 +124,12 @@ function FiltersPanel({ filters, tags, count, total, onChange, onReset, triggerR
           )}
         </Button>
       </PopoverTrigger>
-      <PopoverContent align="start" collisionPadding={12} className="max-h-(--radix-popover-content-available-height) w-[min(26rem,calc(100vw-1.5rem))] gap-0 overflow-hidden p-0" aria-label={t("tokens.filters.label")}>
+      <PopoverContent
+        align="start"
+        collisionPadding={12}
+        className="max-h-(--radix-popover-content-available-height) w-[min(26rem,calc(100vw-1.5rem))] gap-0 overflow-hidden p-0"
+        aria-label={t("tokens.filters.label")}
+      >
         <div className="flex items-center justify-between gap-2 border-b py-2 pr-2.5 pl-4">
           <span className="font-medium">{t("tokens.filters.button")}</span>
           <Button variant="ghost" size="sm" disabled={count === 0} onClick={onReset}>
@@ -104,13 +138,28 @@ function FiltersPanel({ filters, tags, count, total, onChange, onReset, triggerR
         </div>
 
         <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto overscroll-contain px-4 py-4">
-          <ChoiceGroup title={t("tokens.filters.assetClass")} value={filters.assetClass} onChange={(v) => onChange({ assetClass: v as TokenFilters["assetClass"] })} className="w-full">
-            <Choice value="all" className="flex-1">{t("tokens.filters.all")}</Choice>
-            <Choice value="crypto" className="flex-1">{t("tokens.filters.crypto")}</Choice>
-            <Choice value="stock" className="flex-1">{t("tokens.filters.stocks")}</Choice>
+          <ChoiceGroup
+            title={t("tokens.filters.assetClass")}
+            value={filters.assetClass}
+            onChange={(v) => onChange({ assetClass: v as TokenFilters["assetClass"] })}
+            className="w-full"
+          >
+            <Choice value="all" className="flex-1">
+              {t("tokens.filters.all")}
+            </Choice>
+            <Choice value="crypto" className="flex-1">
+              {t("tokens.filters.crypto")}
+            </Choice>
+            <Choice value="stock" className="flex-1">
+              {t("tokens.filters.stocks")}
+            </Choice>
           </ChoiceGroup>
 
-          <ChoiceGroup title={t("tokens.filters.chain")} value={filters.chain ?? ANY} onChange={(v) => onChange({ chain: v === ANY ? undefined : (v as ChainKey) })}>
+          <ChoiceGroup
+            title={t("tokens.filters.chain")}
+            value={filters.chain ?? ANY}
+            onChange={(v) => onChange({ chain: v === ANY ? undefined : (v as ChainKey) })}
+          >
             <Choice value={ANY}>{t("tokens.filters.all")}</Choice>
             {CHAIN_CHOICES.map((chain) => (
               <Choice key={chain} value={chain}>
@@ -127,7 +176,11 @@ function FiltersPanel({ filters, tags, count, total, onChange, onReset, triggerR
             <CheckRow label={t("tokens.filters.favoritesOnly")} checked={filters.favorite} onChange={(favorite) => onChange({ favorite })} />
           </div>
 
-          <ChoiceGroup title={t("tokens.filters.maxRisk")} value={filters.maxRisk ?? ANY} onChange={(v) => onChange({ maxRisk: v === ANY ? undefined : (v as MaxRisk) })}>
+          <ChoiceGroup
+            title={t("tokens.filters.maxRisk")}
+            value={filters.maxRisk ?? ANY}
+            onChange={(v) => onChange({ maxRisk: v === ANY ? undefined : (v as MaxRisk) })}
+          >
             <Choice value={ANY}>{t("tokens.filters.any")}</Choice>
             {RISK_OPTIONS.map((o) => (
               <Choice key={o.value} value={o.value}>
@@ -136,7 +189,11 @@ function FiltersPanel({ filters, tags, count, total, onChange, onReset, triggerR
             ))}
           </ChoiceGroup>
 
-          <ChoiceGroup title={t("tokens.filters.minLiquidity")} value={liquidity} onChange={(v) => onChange({ minLiquidityUsd: v === ANY ? undefined : Number(v) })}>
+          <ChoiceGroup
+            title={t("tokens.filters.minLiquidity")}
+            value={liquidity}
+            onChange={(v) => onChange({ minLiquidityUsd: v === ANY ? undefined : Number(v) })}
+          >
             <Choice value={ANY}>{t("tokens.filters.any")}</Choice>
             {LIQUIDITY_STEPS.map((n) => (
               <Choice key={n} value={String(n)} className="tabular-nums">
@@ -200,14 +257,34 @@ interface Chip {
 function activeChips(f: TokenFilters, t: Translate): Chip[] {
   const named = (name: MessageKey, value: string) => t("tokens.filters.chip", { name: t(name), value });
   const chips: Chip[] = [];
-  if (f.assetClass !== "all") chips.push({ key: "class", label: named("tokens.filters.assetClass", t(f.assetClass === "stock" ? "tokens.filters.stocks" : "tokens.filters.crypto")), remove: { assetClass: "all" } });
+  if (f.assetClass !== "all")
+    chips.push({
+      key: "class",
+      label: named("tokens.filters.assetClass", t(f.assetClass === "stock" ? "tokens.filters.stocks" : "tokens.filters.crypto")),
+      remove: { assetClass: "all" },
+    });
   if (f.chain) chips.push({ key: "chain", label: named("tokens.filters.chain", shortChain(f.chain)), remove: { chain: undefined } });
   if (f.trusted) chips.push({ key: "top", label: t("tokens.filters.topChip", { n: TRUSTED_RANK_MAX }), remove: { trusted: false } });
   if (f.verified) chips.push({ key: "verified", label: t("tokens.filters.verified"), remove: { verified: false } });
   if (f.favorite) chips.push({ key: "favorite", label: t("tokens.filters.favorites"), remove: { favorite: false } });
-  if (f.maxRisk) chips.push({ key: "risk", label: named("tokens.filters.maxRisk", t(RISK_OPTIONS.find((o) => o.value === f.maxRisk)!.label)), remove: { maxRisk: undefined } });
-  if (f.minLiquidityUsd) chips.push({ key: "liq", label: t("tokens.filters.liquidityAtLeast", { amount: formatCompactUsd(f.minLiquidityUsd) }), remove: { minLiquidityUsd: undefined } });
-  if (f.minVolume24hUsd) chips.push({ key: "vol", label: t("tokens.filters.volumeAtLeast", { amount: formatCompactUsd(f.minVolume24hUsd) }), remove: { minVolume24hUsd: undefined } });
+  if (f.maxRisk)
+    chips.push({
+      key: "risk",
+      label: named("tokens.filters.maxRisk", t(RISK_OPTIONS.find((o) => o.value === f.maxRisk)!.label)),
+      remove: { maxRisk: undefined },
+    });
+  if (f.minLiquidityUsd)
+    chips.push({
+      key: "liq",
+      label: t("tokens.filters.liquidityAtLeast", { amount: formatCompactUsd(f.minLiquidityUsd) }),
+      remove: { minLiquidityUsd: undefined },
+    });
+  if (f.minVolume24hUsd)
+    chips.push({
+      key: "vol",
+      label: t("tokens.filters.volumeAtLeast", { amount: formatCompactUsd(f.minVolume24hUsd) }),
+      remove: { minVolume24hUsd: undefined },
+    });
   if (f.tag) chips.push({ key: "tag", label: named("tokens.filters.tag", f.tag), remove: { tag: undefined } });
   return chips;
 }
@@ -253,7 +330,18 @@ export function TokenFilterBar({ filters, tags, activeCount, panelCount, total, 
     (buttons && buttons.length > 0 ? buttons[Math.min(at, buttons.length - 1)] : triggerRef.current)?.focus();
   }, [chips.length]);
 
-  const resetPanel = () => onChange({ assetClass: "all", chain: undefined, trusted: false, verified: false, favorite: false, maxRisk: undefined, minLiquidityUsd: undefined, minVolume24hUsd: undefined, tag: undefined });
+  const resetPanel = () =>
+    onChange({
+      assetClass: "all",
+      chain: undefined,
+      trusted: false,
+      verified: false,
+      favorite: false,
+      maxRisk: undefined,
+      minLiquidityUsd: undefined,
+      minVolume24hUsd: undefined,
+      tag: undefined,
+    });
   const flip: SortDir = filters.dir === "asc" ? "desc" : "asc";
   const DirIcon = filters.dir === "asc" ? ArrowUpIcon : ArrowDownIcon;
 
@@ -264,7 +352,15 @@ export function TokenFilterBar({ filters, tags, activeCount, panelCount, total, 
           <InputGroupAddon>
             <SearchIcon />
           </InputGroupAddon>
-          <InputGroupInput type="search" placeholder={t("tokens.filters.searchPlaceholder")} aria-label={t("tokens.filters.search")} value={search} onChange={(e) => setSearch(e.target.value)} autoComplete="off" spellCheck={false} />
+          <InputGroupInput
+            type="search"
+            placeholder={t("tokens.filters.searchPlaceholder")}
+            aria-label={t("tokens.filters.search")}
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            autoComplete="off"
+            spellCheck={false}
+          />
         </InputGroup>
         <FiltersPanel filters={filters} tags={tags} count={panelCount} total={total} onChange={onChange} onReset={resetPanel} triggerRef={triggerRef} />
         {/* The table headers sort on wide screens; narrow ones hide most columns, so the choice moves here. */}
@@ -286,7 +382,13 @@ export function TokenFilterBar({ filters, tags, activeCount, panelCount, total, 
               </SelectGroup>
             </SelectContent>
           </Select>
-          <Button variant="outline" size="icon" title={t(filters.dir === "desc" ? "tokens.filters.sortToAsc" : "tokens.filters.sortToDesc")} aria-label={t(filters.dir === "desc" ? "tokens.filters.sortToAsc" : "tokens.filters.sortToDesc")} onClick={() => onChange({ dir: flip })}>
+          <Button
+            variant="outline"
+            size="icon"
+            title={t(filters.dir === "desc" ? "tokens.filters.sortToAsc" : "tokens.filters.sortToDesc")}
+            aria-label={t(filters.dir === "desc" ? "tokens.filters.sortToAsc" : "tokens.filters.sortToDesc")}
+            onClick={() => onChange({ dir: flip })}
+          >
             <DirIcon />
           </Button>
         </div>

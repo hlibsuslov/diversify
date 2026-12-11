@@ -44,7 +44,13 @@ switch (command) {
     break;
   case "status": {
     const s = store.getSettings();
-    console.log(JSON.stringify({ tradingMode: s.tradingMode, killSwitch: s.killSwitch, wallets: store.listWallets().length, strategies: store.listStrategies().length }, null, 2));
+    console.log(
+      JSON.stringify(
+        { tradingMode: s.tradingMode, killSwitch: s.killSwitch, wallets: store.listWallets().length, strategies: store.listStrategies().length },
+        null,
+        2,
+      ),
+    );
     break;
   }
   default:

@@ -2,10 +2,13 @@ import { resolve } from "node:path";
 import { z } from "zod";
 import { ChainKey, resolveEnv } from "@diversify/shared";
 
-const bool = z
-  .enum(["true", "false", "1", "0", "yes", "no"])
-  .transform((v) => v === "true" || v === "1" || v === "yes");
-const list = z.string().transform((v) => v.split(",").map((s) => s.trim()).filter(Boolean));
+const bool = z.enum(["true", "false", "1", "0", "yes", "no"]).transform((v) => v === "true" || v === "1" || v === "yes");
+const list = z.string().transform((v) =>
+  v
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean),
+);
 
 /** Public endpoints are fine for monitoring and testing; use your own RPC for production volume. */
 const DEFAULT_RPC: Record<ChainKey, string[]> = {
@@ -108,7 +111,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   return {
     host: e.DIVERSIFY_HOST,
     allowedHosts: [
-      ...(e.DIVERSIFY_ALLOWED_HOSTS ?? "").split(",").map((h) => h.trim()).filter(Boolean),
+      ...(e.DIVERSIFY_ALLOWED_HOSTS ?? "")
+        .split(",")
+        .map((h) => h.trim())
+        .filter(Boolean),
       ...(["0.0.0.0", "::"].includes(e.DIVERSIFY_HOST) ? [] : [e.DIVERSIFY_HOST]),
     ],
     port: e.DIVERSIFY_PORT,
@@ -133,8 +139,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     coingeckoApiKey: e.DIVERSIFY_COINGECKO_API_KEY,
     logLevel: e.DIVERSIFY_LOG_LEVEL,
     vaultFactory: {
-      ethereum: e.DIVERSIFY_VAULT_FACTORY_ETHEREUM, bsc: e.DIVERSIFY_VAULT_FACTORY_BSC,
-      sepolia: e.DIVERSIFY_VAULT_FACTORY_SEPOLIA, "bsc-testnet": e.DIVERSIFY_VAULT_FACTORY_BSC_TESTNET,
+      ethereum: e.DIVERSIFY_VAULT_FACTORY_ETHEREUM,
+      bsc: e.DIVERSIFY_VAULT_FACTORY_BSC,
+      sepolia: e.DIVERSIFY_VAULT_FACTORY_SEPOLIA,
+      "bsc-testnet": e.DIVERSIFY_VAULT_FACTORY_BSC_TESTNET,
     },
     rpc: {
       ethereum: e.DIVERSIFY_RPC_ETHEREUM ?? DEFAULT_RPC.ethereum,

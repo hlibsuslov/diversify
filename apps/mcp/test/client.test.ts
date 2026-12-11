@@ -128,7 +128,10 @@ describe("createClient", () => {
     await expect(html.api.get("/api/a", z.unknown())).rejects.toMatchObject({ kind: "protocol", message: expect.stringContaining("non-JSON") });
 
     const wrong = fakeApi({ "GET /api/b": { body: { items: [] } } });
-    await expect(wrong.api.get("/api/b", z.array(z.string()))).rejects.toMatchObject({ kind: "protocol", message: expect.stringContaining("unexpected response") });
+    await expect(wrong.api.get("/api/b", z.array(z.string()))).rejects.toMatchObject({
+      kind: "protocol",
+      message: expect.stringContaining("unexpected response"),
+    });
   });
 
   it("refuses redirects so the key cannot be forwarded", async () => {

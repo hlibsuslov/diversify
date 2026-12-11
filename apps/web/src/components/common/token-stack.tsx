@@ -11,7 +11,19 @@ const LOOK: Record<TokenIconSize, { overlap: string; chip: string }> = {
 };
 
 /** Overlapping icons for a basket's tokens, capped with a "+N" chip. */
-export function TokenStack({ chain, tokens, max = 4, size = "sm", className }: { chain: ChainKey; tokens: string[]; max?: number; size?: TokenIconSize; className?: string }) {
+export function TokenStack({
+  chain,
+  tokens,
+  max = 4,
+  size = "sm",
+  className,
+}: {
+  chain: ChainKey;
+  tokens: string[];
+  max?: number;
+  size?: TokenIconSize;
+  className?: string;
+}) {
   const shown = tokens.slice(0, max);
   const rest = tokens.length - shown.length;
   const look = LOOK[size];
@@ -20,7 +32,16 @@ export function TokenStack({ chain, tokens, max = 4, size = "sm", className }: {
       {shown.map((t) => (
         <TokenIcon key={t} chain={chain} asset={t} symbol={null} size={size} className="border-2 border-card" />
       ))}
-      {rest > 0 && <span className={cn("z-10 inline-flex items-center justify-center rounded-full border-2 border-card bg-muted font-semibold text-muted-foreground", look.chip)}>+{rest}</span>}
+      {rest > 0 && (
+        <span
+          className={cn(
+            "z-10 inline-flex items-center justify-center rounded-full border-2 border-card bg-muted font-semibold text-muted-foreground",
+            look.chip,
+          )}
+        >
+          +{rest}
+        </span>
+      )}
     </span>
   );
 }

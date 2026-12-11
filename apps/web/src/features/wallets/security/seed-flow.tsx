@@ -121,7 +121,14 @@ export function SeedFlow({ mode, onClose, inline = false, onBackedUp, onLater }:
           {mode === "create" && (
             <Field>
               <FieldLabel id="words-label">{t("wallets.security.seed.length")}</FieldLabel>
-              <ToggleGroup type="single" variant="outline" value={count} onValueChange={(v) => v && setCount(v as "12" | "24")} aria-labelledby="words-label" className="w-full">
+              <ToggleGroup
+                type="single"
+                variant="outline"
+                value={count}
+                onValueChange={(v) => v && setCount(v as "12" | "24")}
+                aria-labelledby="words-label"
+                className="w-full"
+              >
                 <ToggleGroupItem value="12" className="flex-1">
                   {t("wallets.security.seed.words12")}
                 </ToggleGroupItem>
@@ -135,14 +142,31 @@ export function SeedFlow({ mode, onClose, inline = false, onBackedUp, onLater }:
           {mode === "import" && (
             <Field>
               <FieldLabel htmlFor="seed-import">{t("wallets.security.seed.yourPhrase")}</FieldLabel>
-              <Textarea id="seed-import" value={typed} onChange={(e) => setTyped(e.target.value)} rows={3} spellCheck={false} autoComplete="off" autoCapitalize="off" className="font-mono" placeholder={t("wallets.security.seed.placeholder")} />
+              <Textarea
+                id="seed-import"
+                value={typed}
+                onChange={(e) => setTyped(e.target.value)}
+                rows={3}
+                spellCheck={false}
+                autoComplete="off"
+                autoCapitalize="off"
+                className="font-mono"
+                placeholder={t("wallets.security.seed.placeholder")}
+              />
               <FieldDescription>{t("wallets.security.seed.phraseHelp")}</FieldDescription>
             </Field>
           )}
           {mode === "backup" && (
             <Field>
               <FieldLabel htmlFor="seed-password">{t("auth.vault.masterPassword")}</FieldLabel>
-              <Input id="seed-password" type="password" autoComplete="current-password" autoFocus value={password} onChange={(e) => setPassword(e.target.value)} />
+              <Input
+                id="seed-password"
+                type="password"
+                autoComplete="current-password"
+                autoFocus
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+              />
             </Field>
           )}
           {error && <FieldError role="alert">{error}</FieldError>}
@@ -152,7 +176,11 @@ export function SeedFlow({ mode, onClose, inline = false, onBackedUp, onLater }:
             </Button>
             <Button type="submit" disabled={pending || (mode === "import" && !typed.trim()) || (mode === "backup" && !password)}>
               {pending && <Spinner data-icon="inline-start" />}
-              {mode === "create" ? t("wallets.security.seed.submitCreate") : mode === "import" ? t("wallets.security.seed.submitImport") : t("wallets.security.seed.submitShow")}
+              {mode === "create"
+                ? t("wallets.security.seed.submitCreate")
+                : mode === "import"
+                  ? t("wallets.security.seed.submitImport")
+                  : t("wallets.security.seed.submitShow")}
             </Button>
           </Actions>
         </form>
@@ -212,7 +240,23 @@ export function SeedFlow({ mode, onClose, inline = false, onBackedUp, onLater }:
   );
 }
 
-function Verify({ inline, words, pending, error, onBack, onLater, onVerified }: { inline: boolean; words: string[]; pending: boolean; error: string | null; onBack: () => void; onLater: (() => void) | undefined; onVerified: () => Promise<void> }) {
+function Verify({
+  inline,
+  words,
+  pending,
+  error,
+  onBack,
+  onLater,
+  onVerified,
+}: {
+  inline: boolean;
+  words: string[];
+  pending: boolean;
+  error: string | null;
+  onBack: () => void;
+  onLater: (() => void) | undefined;
+  onVerified: () => Promise<void>;
+}) {
   const t = useT();
   const positions = useMemo(() => pickPositions(words.length), [words.length]);
   const [answers, setAnswers] = useState<Record<number, string>>({});
@@ -269,7 +313,6 @@ function Verify({ inline, words, pending, error, onBack, onLater, onVerified }: 
         <Button type="submit" disabled={pending || positions.some((p) => !(answers[p] ?? "").trim())}>
           {pending && <Spinner data-icon="inline-start" />}
           {t("wallets.security.seed.confirm")}
-
         </Button>
       </Actions>
     </form>

@@ -1,6 +1,16 @@
 import { normalizeDecimal } from "@/lib/format";
 import { useMemo, useState, type ReactNode } from "react";
-import { ArrowDownToLineIcon, ChartCandlestickIcon, CheckCheckIcon, CoinsIcon, FuelIcon, GaugeIcon, ListIcon, TrendingUpIcon, type LucideIcon } from "lucide-react";
+import {
+  ArrowDownToLineIcon,
+  ChartCandlestickIcon,
+  CheckCheckIcon,
+  CoinsIcon,
+  FuelIcon,
+  GaugeIcon,
+  ListIcon,
+  TrendingUpIcon,
+  type LucideIcon,
+} from "lucide-react";
 import { toast } from "sonner";
 import { CHAINS, formatUnits, parseUnits, SettingsPatch, type ChainKey, type Settings } from "@diversify/shared";
 import { Button } from "@/components/ui/button";
@@ -104,7 +114,12 @@ export function SettingsForm({ settings, part, children }: Props) {
       }
       const multiple = Number(form.gasTopUp.multiple);
       if (!Number.isFinite(multiple) || multiple < 1 || multiple > 10) found.gasMultiple = t("settings.form.oneToTen");
-      Object.assign(out, { globalMaxTradeUsd: maxTrade, globalDailyCapUsd: dailyCap, gasReserve: { ...settings.gasReserve, ...gasReserve }, gasTopUp: { enabled: form.gasTopUp.enabled, refillMultiple: multiple } });
+      Object.assign(out, {
+        globalMaxTradeUsd: maxTrade,
+        globalDailyCapUsd: dailyCap,
+        gasReserve: { ...settings.gasReserve, ...gasReserve },
+        gasTopUp: { enabled: form.gasTopUp.enabled, refillMultiple: multiple },
+      });
     } else {
       const age = Number(form.maxDepositAgeSec);
       if (!Number.isInteger(age) || age < 60) found.maxDepositAgeSec = t("settings.form.seconds60");
@@ -130,14 +145,28 @@ export function SettingsForm({ settings, part, children }: Props) {
           <SettingsSection icon={GaugeIcon} title={t("settings.form.limitsTitle")} description={t("settings.form.limitsDesc")}>
             <SettingsGroup>
               <SettingsRow label={t("settings.form.maxSwap")} help={t("settings.form.maxSwapHelp")} htmlFor="g-max-trade" error={errors.globalMaxTradeUsd}>
-                <UsdInput id="g-max-trade" value={form.globalMaxTradeUsd} invalid={Boolean(errors.globalMaxTradeUsd)} onChange={(globalMaxTradeUsd) => patch({ globalMaxTradeUsd })} />
+                <UsdInput
+                  id="g-max-trade"
+                  value={form.globalMaxTradeUsd}
+                  invalid={Boolean(errors.globalMaxTradeUsd)}
+                  onChange={(globalMaxTradeUsd) => patch({ globalMaxTradeUsd })}
+                />
               </SettingsRow>
               <SettingsRow label={t("settings.form.dailyTotal")} help={t("settings.form.perUtcDay")} htmlFor="g-daily" error={errors.globalDailyCapUsd}>
-                <UsdInput id="g-daily" value={form.globalDailyCapUsd} invalid={Boolean(errors.globalDailyCapUsd)} onChange={(globalDailyCapUsd) => patch({ globalDailyCapUsd })} />
+                <UsdInput
+                  id="g-daily"
+                  value={form.globalDailyCapUsd}
+                  invalid={Boolean(errors.globalDailyCapUsd)}
+                  onChange={(globalDailyCapUsd) => patch({ globalDailyCapUsd })}
+                />
               </SettingsRow>
             </SettingsGroup>
           </SettingsSection>
-          <SettingsSection icon={FuelIcon} title={<Hint term="gasReserve">{t("settings.form.gasReserve")}</Hint>} description={t("settings.form.gasReserveDesc")}>
+          <SettingsSection
+            icon={FuelIcon}
+            title={<Hint term="gasReserve">{t("settings.form.gasReserve")}</Hint>}
+            description={t("settings.form.gasReserveDesc")}
+          >
             <SettingsGroup list>
               {keys.map((k) => (
                 <SettingsRow as="li" inline key={k} label={<ChainName chain={k} />} error={errors[`gas.${k}`]}>
@@ -184,11 +213,23 @@ export function SettingsForm({ settings, part, children }: Props) {
           <SettingsSection icon={ArrowDownToLineIcon} title={t("settings.form.depositsTitle")} description={t("settings.form.depositsDesc")}>
             <SettingsGroup>
               <SettingsRow label={t("settings.form.ignoreOlder")} help={t("settings.form.ignoreHelp")} htmlFor="g-age" error={errors.maxDepositAgeSec}>
-                <NumberInput id="g-age" mode="numeric" value={form.maxDepositAgeSec} invalid={Boolean(errors.maxDepositAgeSec)} suffix={t("settings.form.seconds")} wide onChange={(maxDepositAgeSec) => patch({ maxDepositAgeSec })} />
+                <NumberInput
+                  id="g-age"
+                  mode="numeric"
+                  value={form.maxDepositAgeSec}
+                  invalid={Boolean(errors.maxDepositAgeSec)}
+                  suffix={t("settings.form.seconds")}
+                  wide
+                  onChange={(maxDepositAgeSec) => patch({ maxDepositAgeSec })}
+                />
               </SettingsRow>
             </SettingsGroup>
           </SettingsSection>
-          <SettingsSection icon={CheckCheckIcon} title={<Hint term="confirmations">{t("settings.form.confirmationsTitle")}</Hint>} description={t("settings.form.confirmationsDesc")}>
+          <SettingsSection
+            icon={CheckCheckIcon}
+            title={<Hint term="confirmations">{t("settings.form.confirmationsTitle")}</Hint>}
+            description={t("settings.form.confirmationsDesc")}
+          >
             <SettingsGroup list>
               {keys.map((k) => (
                 <SettingsRow as="li" inline key={k} label={<ChainName chain={k} />} error={errors[`conf.${k}`]}>
@@ -208,8 +249,19 @@ export function SettingsForm({ settings, part, children }: Props) {
           <SettingsSection icon={TrendingUpIcon} title={t("settings.form.marketTitle")} description={t("settings.form.marketDesc")}>
             <SettingsGroup list>
               {MARKET_SOURCES.map((s) => (
-                <SettingsRow as="li" inline key={s.key} htmlFor={`md-${s.key}`} label={<ServiceName name={s.label ? t(s.label) : (s.name ?? s.key)} icon={s.icon} />} help={t(s.description)}>
-                  <Switch id={`md-${s.key}`} checked={form.marketData[s.key]} onCheckedChange={(v) => patch({ marketData: { ...form.marketData, [s.key]: v } })} />
+                <SettingsRow
+                  as="li"
+                  inline
+                  key={s.key}
+                  htmlFor={`md-${s.key}`}
+                  label={<ServiceName name={s.label ? t(s.label) : (s.name ?? s.key)} icon={s.icon} />}
+                  help={t(s.description)}
+                >
+                  <Switch
+                    id={`md-${s.key}`}
+                    checked={form.marketData[s.key]}
+                    onCheckedChange={(v) => patch({ marketData: { ...form.marketData, [s.key]: v } })}
+                  />
                 </SettingsRow>
               ))}
             </SettingsGroup>
@@ -218,10 +270,20 @@ export function SettingsForm({ settings, part, children }: Props) {
       )}
       {children}
       {dirty && (
-        <div className="sticky bottom-20 z-20 flex flex-wrap items-center justify-between gap-3 rounded-2xl border bg-card p-3 pl-4 shadow-lg md:bottom-4" role="region" aria-label={t("settings.form.unsaved")}>
+        <div
+          className="sticky bottom-20 z-20 flex flex-wrap items-center justify-between gap-3 rounded-2xl border bg-card p-3 pl-4 shadow-lg md:bottom-4"
+          role="region"
+          aria-label={t("settings.form.unsaved")}
+        >
           <span className="text-sm font-medium">{t("settings.form.unsaved")}</span>
           <span className="flex gap-2">
-            <Button variant="outline" onClick={() => { setForm(initial); setErrors({}); }}>
+            <Button
+              variant="outline"
+              onClick={() => {
+                setForm(initial);
+                setErrors({});
+              }}
+            >
               {t("settings.form.discard")}
             </Button>
             <Button onClick={save} disabled={update.isPending}>
@@ -245,10 +307,36 @@ export function ChainName({ chain }: { chain: ChainKey }) {
 }
 
 /** A number with a unit on its right. The label is for screen readers; the row already names it. */
-function NumberInput({ id, label, mode, value, invalid, suffix, wide, onChange }: { id: string; label?: string; mode: "decimal" | "numeric"; value: string; invalid: boolean; suffix: string; wide?: boolean; onChange: (v: string) => void }) {
+function NumberInput({
+  id,
+  label,
+  mode,
+  value,
+  invalid,
+  suffix,
+  wide,
+  onChange,
+}: {
+  id: string;
+  label?: string;
+  mode: "decimal" | "numeric";
+  value: string;
+  invalid: boolean;
+  suffix: string;
+  wide?: boolean;
+  onChange: (v: string) => void;
+}) {
   return (
     <InputGroup className={wide ? "w-full sm:w-56" : "w-40 sm:w-44"}>
-      <InputGroupInput id={id} aria-label={label} inputMode={mode} value={value} onChange={(e) => onChange(e.target.value)} className="tabular-nums" aria-invalid={invalid} />
+      <InputGroupInput
+        id={id}
+        aria-label={label}
+        inputMode={mode}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        className="tabular-nums"
+        aria-invalid={invalid}
+      />
       <InputGroupAddon align="inline-end">
         <InputGroupText>{suffix}</InputGroupText>
       </InputGroupAddon>
@@ -263,7 +351,15 @@ function UsdInput({ id, value, invalid, onChange }: { id: string; value: string;
       <InputGroupAddon>
         <InputGroupText>$</InputGroupText>
       </InputGroupAddon>
-      <InputGroupInput id={id} inputMode="decimal" value={value} onChange={(e) => onChange(e.target.value)} placeholder={t("strategies.fields.noLimit")} className="tabular-nums" aria-invalid={invalid} />
+      <InputGroupInput
+        id={id}
+        inputMode="decimal"
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        placeholder={t("strategies.fields.noLimit")}
+        className="tabular-nums"
+        aria-invalid={invalid}
+      />
     </InputGroup>
   );
 }

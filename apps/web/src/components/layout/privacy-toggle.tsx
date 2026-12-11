@@ -13,7 +13,14 @@ export function PrivacyToggle() {
   return (
     <Tooltip>
       <TooltipTrigger asChild>
-        <Button variant="ghost" size="icon" aria-pressed={on} aria-label={label} onClick={() => setOn(!on)} className={on ? "text-primary" : "text-muted-foreground"}>
+        <Button
+          variant="ghost"
+          size="icon"
+          aria-pressed={on}
+          aria-label={label}
+          onClick={() => setOn(!on)}
+          className={on ? "text-primary" : "text-muted-foreground"}
+        >
           {on ? <EyeOffIcon /> : <EyeIcon />}
         </Button>
       </TooltipTrigger>

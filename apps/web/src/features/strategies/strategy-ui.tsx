@@ -74,13 +74,20 @@ export function ChoiceCards<T extends string>({
             key={c.value}
             value={c.value}
             disabled={c.disabled}
-            className={cn("group/choice relative flex min-w-0 gap-3 rounded-xl border bg-background p-3 pr-9 text-left outline-none transition-colors hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring/60 disabled:pointer-events-none disabled:opacity-50 data-[state=checked]:border-primary data-[state=checked]:bg-primary/5 data-[state=checked]:ring-1 data-[state=checked]:ring-primary dark:data-[state=checked]:bg-primary/15", compact ? "items-center" : "items-start sm:flex-col sm:gap-2.5")}
+            className={cn(
+              "group/choice relative flex min-w-0 gap-3 rounded-xl border bg-background p-3 pr-9 text-left outline-none transition-colors hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring/60 disabled:pointer-events-none disabled:opacity-50 data-[state=checked]:border-primary data-[state=checked]:bg-primary/5 data-[state=checked]:ring-1 data-[state=checked]:ring-primary dark:data-[state=checked]:bg-primary/15",
+              compact ? "items-center" : "items-start sm:flex-col sm:gap-2.5",
+            )}
           >
-            {c.leading ?? (Icon && (
-              <span aria-hidden="true" className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground transition-colors group-data-[state=checked]/choice:bg-primary group-data-[state=checked]/choice:text-primary-foreground">
-                <Icon className="size-4" />
-              </span>
-            ))}
+            {c.leading ??
+              (Icon && (
+                <span
+                  aria-hidden="true"
+                  className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground transition-colors group-data-[state=checked]/choice:bg-primary group-data-[state=checked]/choice:text-primary-foreground"
+                >
+                  <Icon className="size-4" />
+                </span>
+              ))}
             <span className="flex min-w-0 flex-col gap-0.5">
               <span className="text-sm leading-snug font-medium">{c.label}</span>
               {c.hint && <span className="text-xs leading-snug text-muted-foreground">{c.hint}</span>}
@@ -116,7 +123,14 @@ interface RowProps {
 export function SettingRow({ id, label, labelExtra, help, error, layout = "side", controlClassName, className, children }: RowProps) {
   const side = layout === "side";
   return (
-    <div data-invalid={Boolean(error) || undefined} className={cn("flex flex-col gap-2.5 data-[invalid=true]:text-destructive", side && "sm:grid sm:grid-cols-[minmax(0,1fr)_12rem] sm:items-center sm:gap-x-6 sm:gap-y-1.5", className)}>
+    <div
+      data-invalid={Boolean(error) || undefined}
+      className={cn(
+        "flex flex-col gap-2.5 data-[invalid=true]:text-destructive",
+        side && "sm:grid sm:grid-cols-[minmax(0,1fr)_12rem] sm:items-center sm:gap-x-6 sm:gap-y-1.5",
+        className,
+      )}
+    >
       <div className="flex min-w-0 flex-col gap-0.5">
         <FieldLabel htmlFor={id} className="items-center">
           {label}
@@ -139,7 +153,8 @@ export function SettingRow({ id, label, labelExtra, help, error, layout = "side"
 }
 
 /** The ids a control should reference so screen readers read the help and the error with it. */
-export const describedBy = (id: string, hasError: boolean, hasHelp: boolean): string | undefined => (hasError ? `${id}-error` : hasHelp ? `${id}-help` : undefined);
+export const describedBy = (id: string, hasError: boolean, hasHelp: boolean): string | undefined =>
+  hasError ? `${id}-error` : hasHelp ? `${id}-help` : undefined;
 
 /** An option of a segmented control. The library's selected style is primary on a primary tint, which is too faint in dark mode. */
 export function SegmentItem({ className, ...props }: ComponentProps<typeof ToggleGroupItem>) {

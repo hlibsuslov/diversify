@@ -1,6 +1,6 @@
 import { ArrowDownToLineIcon, ChevronDownIcon, FuelIcon, RepeatIcon, SendIcon } from "lucide-react";
 import { useId, useState, type ComponentType, type SVGProps } from "react";
-import { type Execution } from "@diversify/shared";
+import type { Execution } from "@diversify/shared";
 import { Button } from "@/components/ui/button";
 import { Address } from "@/components/common/address";
 import { ChainIcon } from "@/components/common/chain-icon";
@@ -21,7 +21,14 @@ export interface Lookups {
   destination: (address: string | null) => string | undefined;
 }
 
-const ICON: Record<string, ComponentType<SVGProps<SVGSVGElement>>> = { deposit: ArrowDownToLineIcon, auto_buy: RepeatIcon, manual_buy: RepeatIcon, forward: SendIcon, withdraw: SendIcon, gas_topup: FuelIcon };
+const ICON: Record<string, ComponentType<SVGProps<SVGSVGElement>>> = {
+  deposit: ArrowDownToLineIcon,
+  auto_buy: RepeatIcon,
+  manual_buy: RepeatIcon,
+  forward: SendIcon,
+  withdraw: SendIcon,
+  gas_topup: FuelIcon,
+};
 
 interface Props {
   item: Exclude<FeedItem, { kind: "batch" }>;
@@ -73,7 +80,10 @@ export function ActivityRow({ item, lookups, compact = false, onAction }: Props)
       const dest = lookups.destination(ex.toAddress);
       title = (
         <span className="inline-flex flex-wrap items-center gap-x-1.5">
-          {rich(ex.kind === "forward" ? "activity.sent" : "activity.withdrew", { amount: <TokenAmount chain={ex.chain} asset={ex.assetIn} amount={ex.amountIn} />, dest: dest ?? t("activity.anAddress") })}
+          {rich(ex.kind === "forward" ? "activity.sent" : "activity.withdrew", {
+            amount: <TokenAmount chain={ex.chain} asset={ex.assetIn} amount={ex.amountIn} />,
+            dest: dest ?? t("activity.anAddress"),
+          })}
         </span>
       );
     } else if (ex.kind === "gas_topup") {
@@ -136,11 +146,20 @@ export function ActivityRow({ item, lookups, compact = false, onAction }: Props)
         {(onAction || traceable) && (
           <div className="flex shrink-0 items-center">
             {traceable && (
-              <Button variant="ghost" size="icon-sm" aria-expanded={open} aria-controls={panelId} aria-label={t("activity.trace.pathOf")} onClick={() => setOpen((v) => !v)}>
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                aria-expanded={open}
+                aria-controls={panelId}
+                aria-label={t("activity.trace.pathOf")}
+                onClick={() => setOpen((v) => !v)}
+              >
                 <ChevronDownIcon className={cn("transition-transform", open && "rotate-180")} />
               </Button>
             )}
-            {onAction && <div className="flex size-7 items-center justify-center">{execution && <ExecutionActions execution={execution} onAction={onAction} />}</div>}
+            {onAction && (
+              <div className="flex size-7 items-center justify-center">{execution && <ExecutionActions execution={execution} onAction={onAction} />}</div>
+            )}
           </div>
         )}
       </div>

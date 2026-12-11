@@ -43,7 +43,11 @@ export function SimulateDepositDialog() {
     try {
       base = parseUnits(normalizeDecimal(amount), meta.decimals);
     } catch (err) {
-      setError(/decimal/i.test(err instanceof Error ? err.message : "") ? t("wallets.withdraw.tooManyDecimals", { max: meta.decimals }) : t("wallets.withdraw.invalidAmount"));
+      setError(
+        /decimal/i.test(err instanceof Error ? err.message : "")
+          ? t("wallets.withdraw.tooManyDecimals", { max: meta.decimals })
+          : t("wallets.withdraw.invalidAmount"),
+      );
       return;
     }
     if (base <= 0n) {
@@ -61,11 +65,15 @@ export function SimulateDepositDialog() {
   }
 
   return (
-    <Dialog open={open} onOpenChange={(o) => { setOpen(o); if (!o) setError(null); }}>
+    <Dialog
+      open={open}
+      onOpenChange={(o) => {
+        setOpen(o);
+        if (!o) setError(null);
+      }}
+    >
       <DialogTrigger asChild>
-        <Button variant="outline">
-          {t("activity.sim.trigger")}
-        </Button>
+        <Button variant="outline">{t("activity.sim.trigger")}</Button>
       </DialogTrigger>
       <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-md">
         <DialogHeader>
@@ -74,14 +82,19 @@ export function SimulateDepositDialog() {
         </DialogHeader>
         <Alert variant={settings.data?.tradingMode === "live" ? "danger" : "info"}>
           <AlertTitle className="text-sm font-semibold">{t("activity.sim.alertTitle")}</AlertTitle>
-          <AlertDescription>{settings.data?.tradingMode === "live" ? t("activity.sim.alertLive") : t("activity.sim.alertPaper")}
-          </AlertDescription>
+          <AlertDescription>{settings.data?.tradingMode === "live" ? t("activity.sim.alertLive") : t("activity.sim.alertPaper")}</AlertDescription>
         </Alert>
         <form onSubmit={(e) => void submit(e)} className="flex flex-col gap-5" noValidate>
           <FieldGroup>
             <Field>
               <FieldLabel htmlFor="sim-wallet">{t("strategies.source.wallet")}</FieldLabel>
-              <Select value={walletId} onValueChange={(v) => { setWalletId(v); setAsset(NATIVE); }}>
+              <Select
+                value={walletId}
+                onValueChange={(v) => {
+                  setWalletId(v);
+                  setAsset(NATIVE);
+                }}
+              >
                 <SelectTrigger id="sim-wallet" className="w-full">
                   <SelectValue placeholder={t("activity.sim.chooseWallet")} />
                 </SelectTrigger>
@@ -105,7 +118,15 @@ export function SimulateDepositDialog() {
             </Field>
             <Field>
               <FieldLabel htmlFor="sim-amount">{t("wallets.withdraw.amount")}</FieldLabel>
-              <Input id="sim-amount" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder={meta ? `0.0 ${meta.symbol}` : "0.0"} className="tabular-nums" autoComplete="off" />
+              <Input
+                id="sim-amount"
+                inputMode="decimal"
+                value={amount}
+                onChange={(e) => setAmount(e.target.value)}
+                placeholder={meta ? `0.0 ${meta.symbol}` : "0.0"}
+                className="tabular-nums"
+                autoComplete="off"
+              />
             </Field>
           </FieldGroup>
           {error && <FieldError role="alert">{error}</FieldError>}

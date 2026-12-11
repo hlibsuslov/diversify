@@ -37,10 +37,7 @@ function option(args, name) {
 }
 
 function headerFor(tag, commit, hash) {
-  return (
-    `// Generated in ${REPO} ${tag} (${commit}), sha256 ${hash}.\n` +
-    `// Do not edit by hand. Update with: pnpm sync:vault-abi <tag>\n`
-  );
+  return `// Generated in ${REPO} ${tag} (${commit}), sha256 ${hash}.\n` + `// Do not edit by hand. Update with: pnpm sync:vault-abi <tag>\n`;
 }
 
 /** Splits a pinned file into its header fields and the release file it carries. */
@@ -106,9 +103,7 @@ async function sync(tag, from, out) {
 
   let files;
   try {
-    files = from
-      ? Object.fromEntries(ASSETS.map((name) => [name, readFileSync(join(from, name))]))
-      : await download(tag);
+    files = from ? Object.fromEntries(ASSETS.map((name) => [name, readFileSync(join(from, name))])) : await download(tag);
   } catch (error) {
     fail(error.message);
   }

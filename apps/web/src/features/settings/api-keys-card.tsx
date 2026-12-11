@@ -37,7 +37,15 @@ export function ApiKeysCard() {
   function submit(e: FormEvent) {
     e.preventDefault();
     if (!name.trim()) return;
-    create.mutate({ name: name.trim(), scope }, { onSuccess: (k) => { setCreated(k); setName(""); } });
+    create.mutate(
+      { name: name.trim(), scope },
+      {
+        onSuccess: (k) => {
+          setCreated(k);
+          setName("");
+        },
+      },
+    );
   }
 
   return (
@@ -46,11 +54,26 @@ export function ApiKeysCard() {
         <form onSubmit={submit} className="flex flex-col gap-5">
           <Field>
             <FieldLabel htmlFor="key-name">{t("settings.keys.name")}</FieldLabel>
-            <Input id="key-name" value={name} maxLength={64} onChange={(e) => setName(e.target.value)} placeholder={t("settings.keys.namePlaceholder")} autoComplete="off" />
+            <Input
+              id="key-name"
+              value={name}
+              maxLength={64}
+              onChange={(e) => setName(e.target.value)}
+              placeholder={t("settings.keys.namePlaceholder")}
+              autoComplete="off"
+            />
           </Field>
           <Field>
             <FieldLabel id="key-scope-label">{t("settings.keys.access")}</FieldLabel>
-            <ToggleGroup type="single" variant="outline" size="lg" value={scope} onValueChange={(v) => v && setScope(v as ApiKeyScope)} aria-labelledby="key-scope-label" className="w-full sm:max-w-md">
+            <ToggleGroup
+              type="single"
+              variant="outline"
+              size="lg"
+              value={scope}
+              onValueChange={(v) => v && setScope(v as ApiKeyScope)}
+              aria-labelledby="key-scope-label"
+              className="w-full sm:max-w-md"
+            >
               {SCOPES.map((s) => (
                 <ToggleGroupItem key={s.value} value={s.value} className="flex-1 px-2 dark:data-[state=on]:text-foreground">
                   <s.icon data-icon="inline-start" aria-hidden="true" />
@@ -112,10 +135,20 @@ export function ApiKeysCard() {
                   <TableCell className="py-3">
                     <ScopeBadge scope={k.scope} />
                   </TableCell>
-                  <TableCell className="hidden py-3 whitespace-nowrap text-muted-foreground tabular-nums md:table-cell">{formatDateTime(k.createdAt)}</TableCell>
-                  <TableCell className={cn("hidden py-3 whitespace-nowrap sm:table-cell", !k.lastUsedAt && "text-muted-foreground")}>{k.lastUsedAt ? timeAgo(k.lastUsedAt) : t("settings.keys.never")}</TableCell>
+                  <TableCell className="hidden py-3 whitespace-nowrap text-muted-foreground tabular-nums md:table-cell">
+                    {formatDateTime(k.createdAt)}
+                  </TableCell>
+                  <TableCell className={cn("hidden py-3 whitespace-nowrap sm:table-cell", !k.lastUsedAt && "text-muted-foreground")}>
+                    {k.lastUsedAt ? timeAgo(k.lastUsedAt) : t("settings.keys.never")}
+                  </TableCell>
                   <TableCell className="py-2 pr-3 text-right sm:pr-4">
-                    <Button variant="ghost" size="icon" className="text-muted-foreground hover:text-destructive" aria-label={t("settings.keys.revokeAria", { name: k.name })} onClick={() => setRevoking(k)}>
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      className="text-muted-foreground hover:text-destructive"
+                      aria-label={t("settings.keys.revokeAria", { name: k.name })}
+                      onClick={() => setRevoking(k)}
+                    >
                       <Trash2Icon />
                     </Button>
                   </TableCell>
@@ -137,10 +170,18 @@ export function ApiKeysCard() {
               <Field>
                 <FieldLabel htmlFor="key-secret">{created.name}</FieldLabel>
                 <div className="flex items-center gap-1 rounded-md border bg-muted px-3 py-2">
-                  <input id="key-secret" readOnly value={created.secret} onFocus={(e) => e.currentTarget.select()} className="min-w-0 flex-1 bg-transparent font-mono text-xs outline-none" />
+                  <input
+                    id="key-secret"
+                    readOnly
+                    value={created.secret}
+                    onFocus={(e) => e.currentTarget.select()}
+                    className="min-w-0 flex-1 bg-transparent font-mono text-xs outline-none"
+                  />
                   <CopyButton value={created.secret} label={t("settings.keys.copyKey")} />
                 </div>
-                <FieldDescription>{t("settings.keys.lostHint", { scope: t(SCOPES.find((s) => s.value === created.scope)?.label ?? "settings.keys.scopeRead") })}</FieldDescription>
+                <FieldDescription>
+                  {t("settings.keys.lostHint", { scope: t(SCOPES.find((s) => s.value === created.scope)?.label ?? "settings.keys.scopeRead") })}
+                </FieldDescription>
               </Field>
               <Field>
                 <FieldLabel>{t("settings.keys.addToClaude")}</FieldLabel>
@@ -149,9 +190,7 @@ export function ApiKeysCard() {
             </FieldGroup>
           )}
           <DialogFooter>
-            <Button onClick={() => setCreated(null)}>
-              {t("settings.keys.copied")}
-            </Button>
+            <Button onClick={() => setCreated(null)}>{t("settings.keys.copied")}</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
@@ -168,7 +207,6 @@ export function ApiKeysCard() {
           if (!revoking) return;
           await remove.mutateAsync(revoking.id);
           toast.success(t("settings.keys.revoked"));
-
         }}
       />
     </SettingsSection>

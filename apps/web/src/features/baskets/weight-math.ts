@@ -25,7 +25,10 @@ export function scaleTo(values: number[], total: number): number[] {
 }
 
 export function equalWeights(n: number): number[] {
-  return scaleTo(Array.from({ length: n }, () => 1), TOTAL);
+  return scaleTo(
+    Array.from({ length: n }, () => 1),
+    TOTAL,
+  );
 }
 
 /** Set one weight; the others rescale proportionally so the sum stays at 100%. */

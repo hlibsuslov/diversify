@@ -159,10 +159,13 @@ export class BatchScheduler {
     const keep: CreditRow[] = [];
     for (const c of credits) {
       const d = c.depositId ? this.store.getDeposit(c.depositId) : null;
-      const usd = d ? d.usdValue ?? (await this.prices.valueUsd(d.chain, d.asset, BigInt(d.amount)).catch(() => null)) : null;
+      const usd = d ? (d.usdValue ?? (await this.prices.valueUsd(d.chain, d.asset, BigInt(d.amount)).catch(() => null))) : null;
       if (d && usd !== null && usd < s.minDepositUsd) {
         this.store.consumeCredits([c.id], `ignored:${c.id}`);
-        this.bus.log("info", "scheduler.dust", `${s.name}: deposit of $${usd.toFixed(2)} ignored (below $${s.minDepositUsd})`, { strategyId: s.id, depositId: d.id });
+        this.bus.log("info", "scheduler.dust", `${s.name}: deposit of $${usd.toFixed(2)} ignored (below $${s.minDepositUsd})`, {
+          strategyId: s.id,
+          depositId: d.id,
+        });
       } else keep.push(c);
     }
     return keep;
@@ -174,7 +177,10 @@ export class BatchScheduler {
     const sim: CreditRow[] = [];
     for (const c of credits) (c.depositId && this.store.getDeposit(c.depositId)?.simulated ? sim : real).push(c);
     const out: PotGroup[] = [];
-    for (const [simulated, list] of [[false, real], [true, sim]] as const) {
+    for (const [simulated, list] of [
+      [false, real],
+      [true, sim],
+    ] as const) {
       if (!list.length) continue;
       const byAsset = new Map<string, bigint>();
       for (const c of list) byAsset.set(c.asset, (byAsset.get(c.asset) ?? 0n) + BigInt(c.amount));
@@ -212,7 +218,14 @@ export class BatchScheduler {
     }
 
     const holdings = s.rebalance === "drift" ? await this.holdingsUsd(s) : null;
-    const legs = splitBatch({ items: basket.items, mode: s.rebalance, holdingsUsd: holdings, batchUsd: usd, maxAssets: s.maxAssetsPerBuy, minLegUsd: s.minTradeUsd });
+    const legs = splitBatch({
+      items: basket.items,
+      mode: s.rebalance,
+      holdingsUsd: holdings,
+      batchUsd: usd,
+      maxAssets: s.maxAssetsPerBuy,
+      minLegUsd: s.minTradeUsd,
+    });
     if (!legs.length) return "Nothing to buy";
 
     // Fee guard: the expected network cost must be a small share of what we spend.
@@ -222,7 +235,7 @@ export class BatchScheduler {
         const driver = this.chains.get(s.chain);
         // A swap through a vault costs about twice the gas of a direct router swap (policy checks, TWAP reads).
         const isVault = this.store.getWallet(s.walletId)?.keySource === "contract";
-        const perSwap = (await driver.estimateSwapFee(s.feeLevel as FeeLevel)) * (isVault ? 21n : 10n) / 10n;
+        const perSwap = ((await driver.estimateSwapFee(s.feeLevel as FeeLevel)) * (isVault ? 21n : 10n)) / 10n;
         const perSwapUsd = await this.prices.valueUsd(s.chain, NATIVE, perSwap);
         if (perSwapUsd !== null) {
           let swaps = 0;
@@ -292,25 +305,49 @@ export class BatchScheduler {
     const batchId = randomUUID();
     const ids: string[] = [];
     const strategyFields = {
-      chain: s.chain, walletId: s.walletId, depositId: null, strategyId: s.id, parentId: null, batchId,
+      chain: s.chain,
+      walletId: s.walletId,
+      depositId: null,
+      strategyId: s.id,
+      parentId: null,
+      batchId,
       toAddress: s.destination.mode === "forward" ? s.destination.address : null,
     };
     this.store.transaction(() => {
       // An edit of the basket can land while the plan waits for prices and fees. Buys planned from the old basket would then
       // include a token that was just taken out (and slip past the cleanup of unsigned buys), so the plan starts over.
       if (JSON.stringify(this.store.getBasket(plan.basketId)?.items) !== plan.basketItems) throw new Error("Basket changed while planning; will retry");
-      const taken = this.store.consumeCredits(group.credits.map((c) => c.id), batchId);
+      const taken = this.store.consumeCredits(
+        group.credits.map((c) => c.id),
+        batchId,
+      );
       if (taken !== group.credits.length) throw new Error("Pot changed while planning; will retry");
       const pot = new Map(plan.pot);
       if (plan.gasTopUp) pot.set(plan.gasTopUp.asset, pot.get(plan.gasTopUp.asset)! - plan.gasTopUp.amount);
       this.store.insertBatch({
-        id: batchId, strategyId: s.id, basketId: plan.basketId, totalUsd: plan.totalUsd,
-        plan: { legs: plan.legs, feeEstimateUsd: plan.feeEstimateUsd, simulated: group.simulated, cashKeptUsd: group.simulated ? 0 : plan.cashKeptUsd, gasTopUp: plan.gasTopUp?.amount.toString() ?? null, pot: Object.fromEntries([...pot].map(([a, v]) => [a, v.toString()])) },
+        id: batchId,
+        strategyId: s.id,
+        basketId: plan.basketId,
+        totalUsd: plan.totalUsd,
+        plan: {
+          legs: plan.legs,
+          feeEstimateUsd: plan.feeEstimateUsd,
+          simulated: group.simulated,
+          cashKeptUsd: group.simulated ? 0 : plan.cashKeptUsd,
+          gasTopUp: plan.gasTopUp?.amount.toString() ?? null,
+          pot: Object.fromEntries([...pot].map(([a, v]) => [a, v.toString()])),
+        },
       });
       if (plan.gasTopUp) {
         const e = this.store.insertExecution({
-          ...strategyFields, toAddress: null, kind: "gas_topup", mode: "paper", status: "pending",
-          assetIn: plan.gasTopUp.asset, assetOut: NATIVE, amountIn: plan.gasTopUp.amount.toString(),
+          ...strategyFields,
+          toAddress: null,
+          kind: "gas_topup",
+          mode: "paper",
+          status: "pending",
+          assetIn: plan.gasTopUp.asset,
+          assetOut: NATIVE,
+          amountIn: plan.gasTopUp.amount.toString(),
           params: { feeLevel: s.feeLevel, slippageBps: Math.max(s.slippageBps, 100) },
         });
         if (e) ids.push(e.id);
@@ -339,10 +376,20 @@ export class BatchScheduler {
         for (const [assetOut, buy] of buys) {
           const merged = buy.leg.token !== CASH && buy.cashIn > 0n;
           const e = this.store.insertExecution({
-            ...strategyFields, kind: "auto_buy", mode: "paper", status: "pending", assetIn: asset, assetOut, amountIn: buy.amount.toString(),
+            ...strategyFields,
+            kind: "auto_buy",
+            mode: "paper",
+            status: "pending",
+            assetIn: asset,
+            assetOut,
+            amountIn: buy.amount.toString(),
             params: {
-              simulated: group.simulated, feeLevel: s.feeLevel, targetWeightBps: buy.leg.targetWeightBps, currentWeightBps: buy.leg.currentWeightBps,
-              cash: buy.leg.token === CASH, ...(merged ? { cashMergedIn: buy.cashIn.toString() } : {}),
+              simulated: group.simulated,
+              feeLevel: s.feeLevel,
+              targetWeightBps: buy.leg.targetWeightBps,
+              currentWeightBps: buy.leg.currentWeightBps,
+              cash: buy.leg.token === CASH,
+              ...(merged ? { cashMergedIn: buy.cashIn.toString() } : {}),
               // The owner's delivery policy as it is now, copied like to_address: a later edit of the strategy never changes a buy already planned.
               ...(strategyFields.toAddress ? { delivery: s.destination.mode === "forward" ? (s.destination.delivery ?? "forward") : "forward" } : {}),
             },
@@ -354,9 +401,16 @@ export class BatchScheduler {
     });
     for (const id of ids) this.bus.publish({ type: "execution", execution: publicExecution(this.store.getExecution(id)!) });
     const basket = this.store.getBasket(plan.basketId);
-    this.bus.log("info", "scheduler.batch", `${s.name}: batch ${plan.totalUsd !== null ? `$${plan.totalUsd.toFixed(2)} ` : ""}→ ${basket?.name ?? "basket"} (${plan.legs.length} token${plan.legs.length > 1 ? "s" : ""})${group.simulated ? " [simulated]" : ""}`, {
-      strategyId: s.id, batchId, legs: plan.legs.map((l) => l.token),
-    });
+    this.bus.log(
+      "info",
+      "scheduler.batch",
+      `${s.name}: batch ${plan.totalUsd !== null ? `$${plan.totalUsd.toFixed(2)} ` : ""}→ ${basket?.name ?? "basket"} (${plan.legs.length} token${plan.legs.length > 1 ? "s" : ""})${group.simulated ? " [simulated]" : ""}`,
+      {
+        strategyId: s.id,
+        batchId,
+        legs: plan.legs.map((l) => l.token),
+      },
+    );
     return ids;
   }
 }

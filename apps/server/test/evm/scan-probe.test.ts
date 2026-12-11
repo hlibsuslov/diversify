@@ -25,7 +25,14 @@ interface World {
   senders: Map<string, string>;
 }
 const emptyWorld = (over: Partial<World> = {}): World => ({
-  blocks: new Map(), failed: new Set(), contract: false, opening: 5n, internal: new Map(), logs: [], senders: new Map(), ...over,
+  blocks: new Map(),
+  failed: new Set(),
+  contract: false,
+  opening: 5n,
+  internal: new Map(),
+  logs: [],
+  senders: new Map(),
+  ...over,
 });
 
 /** The wallet's balance and nonce after `block`, derived from the transactions: what a real node would answer. */
@@ -230,7 +237,14 @@ describe("EVM scan: coin balance probe", () => {
 });
 
 describe("EVM scan: the coin probe never hides token deposits", () => {
-  const transfer = (n: number, blockNumber: bigint, amount: bigint): ScanLog => ({ token: TOKEN, txHash: hash(n), logIndex: n, blockNumber, from: OTHER, amount });
+  const transfer = (n: number, blockNumber: bigint, amount: bigint): ScanLog => ({
+    token: TOKEN,
+    txHash: hash(n),
+    logIndex: n,
+    blockNumber,
+    from: OTHER,
+    amount,
+  });
   const addTransfer = (world: World, n: number, blockNumber: bigint, amount: bigint) => {
     world.logs.push(transfer(n, blockNumber, amount));
     world.senders.set(hash(n), OTHER);
@@ -399,7 +413,8 @@ describe("EVM scan: the probe never changes what is found", () => {
             txs.push(tx(id, OTHER, WALLET, BigInt(1 + Math.floor(rand() * 9))));
             if (rand() < 0.15) world.failed.add(hash(id));
             else incoming.add(hash(id));
-          } else if (r < 0.65) txs.push(tx(id, WALLET, OTHER, BigInt(Math.floor(rand() * 3)))); // own transaction
+          } else if (r < 0.65)
+            txs.push(tx(id, WALLET, OTHER, BigInt(Math.floor(rand() * 3)))); // own transaction
           else txs.push(tx(id, OTHER, OTHER, 5n)); // unrelated
         }
         world.blocks.set(b, txs);
@@ -431,10 +446,12 @@ describe("EVM scan: the probe never changes what is found", () => {
 
       const full = await run(false);
       const probed = await run(true);
-      const expected = [...incoming].filter((h) => {
-        const height = [...world.blocks].find(([, txs]) => txs.some((t) => t.hash === h))![0];
-        return height > 1n; // the wallet is baselined at block 1: earlier history is not scanned
-      }).sort();
+      const expected = [...incoming]
+        .filter((h) => {
+          const height = [...world.blocks].find(([, txs]) => txs.some((t) => t.hash === h))![0];
+          return height > 1n; // the wallet is baselined at block 1: earlier history is not scanned
+        })
+        .sort();
       expect(probed.found, `seed ${seed}`).toEqual(full.found);
       expect(full.found, `seed ${seed}`).toEqual(expected);
       expect(probed.blocks, `seed ${seed}`).toBeLessThanOrEqual(full.blocks);

@@ -35,7 +35,14 @@ function blockNetwork() {
     throw new Error(`offline test: ${what}`);
   };
   vi.stubGlobal("fetch", (input: unknown) => refuse(`fetch ${String(input)}`));
-  vi.stubGlobal("WebSocket", class { constructor(url: unknown) { refuse(`websocket ${String(url)}`); } });
+  vi.stubGlobal(
+    "WebSocket",
+    class {
+      constructor(url: unknown) {
+        refuse(`websocket ${String(url)}`);
+      }
+    },
+  );
   vi.spyOn(dns, "lookup").mockImplementation(((host: string) => refuse(`dns.lookup ${host}`)) as never);
   vi.spyOn(dns, "resolve").mockImplementation(((host: string) => refuse(`dns.resolve ${host}`)) as never);
   vi.spyOn(dns.promises, "lookup").mockImplementation((async (host: string) => refuse(`dns.promises.lookup ${host}`)) as never);
@@ -62,10 +69,24 @@ async function setup(): Promise<{ wallet: Wallet; strategy: Strategy }> {
   app.chains.mock.injectDeposit(wallet.address, NATIVE, 1n * E18);
   await app.monitor.tick("mock");
   expect((await call("POST", "/api/address-book", { chain: "mock", address: COLD, label: "Cold", password: PASSWORD })).status).toBe(200);
-  const basket = await call<{ id: string }>("POST", "/api/baskets", { name: "Two", chain: "mock", items: [{ token: mBTC, weightBps: 5000 }, { token: mETH, weightBps: 5000 }] });
+  const basket = await call<{ id: string }>("POST", "/api/baskets", {
+    name: "Two",
+    chain: "mock",
+    items: [
+      { token: mBTC, weightBps: 5000 },
+      { token: mETH, weightBps: 5000 },
+    ],
+  });
   const strategy = await call<Strategy>("POST", "/api/strategies", {
-    name: "Offline stack", enabled: true, walletId: wallet.id, percentBps: 10_000, triggerAssets: ["*", NATIVE], rebalance: "weights", maxAssetsPerBuy: 5,
-    allocation: { mode: "basket", basketId: basket.body.id }, destination: { mode: "forward", address: COLD, delivery: "direct_or_defer" },
+    name: "Offline stack",
+    enabled: true,
+    walletId: wallet.id,
+    percentBps: 10_000,
+    triggerAssets: ["*", NATIVE],
+    rebalance: "weights",
+    maxAssetsPerBuy: 5,
+    allocation: { mode: "basket", basketId: basket.body.id },
+    destination: { mode: "forward", address: COLD, delivery: "direct_or_defer" },
   });
   expect(strategy.status, JSON.stringify(strategy.body)).toBe(200);
   return { wallet, strategy: strategy.body };

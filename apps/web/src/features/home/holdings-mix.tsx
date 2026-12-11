@@ -64,7 +64,10 @@ export function HoldingsMix() {
             {shown.map((m) => {
               const pct = (m.value / total) * 100;
               return (
-                <li key={`${m.chain}:${m.token}`} className="grid grid-cols-[1.5rem_minmax(0,5.5rem)_minmax(0,1fr)_3rem] items-center gap-3 text-sm sm:grid-cols-[1.5rem_minmax(0,6rem)_minmax(0,1fr)_3rem]">
+                <li
+                  key={`${m.chain}:${m.token}`}
+                  className="grid grid-cols-[1.5rem_minmax(0,5.5rem)_minmax(0,1fr)_3rem] items-center gap-3 text-sm sm:grid-cols-[1.5rem_minmax(0,6rem)_minmax(0,1fr)_3rem]"
+                >
                   <TokenIcon chain={m.chain} asset={m.token} symbol={m.symbol} size="md" />
                   <span className="truncate font-medium">{m.symbol}</span>
                   <span className="h-2 overflow-hidden rounded-full bg-muted" aria-hidden="true">

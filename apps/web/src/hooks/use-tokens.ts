@@ -1,4 +1,13 @@
-import { keepPreviousData, useInfiniteQuery, useMutation, useQueries, useQuery, useQueryClient, type InfiniteData, type QueryClient } from "@tanstack/react-query";
+import {
+  keepPreviousData,
+  useInfiniteQuery,
+  useMutation,
+  useQueries,
+  useQuery,
+  useQueryClient,
+  type InfiniteData,
+  type QueryClient,
+} from "@tanstack/react-query";
 import { CHAINS, NATIVE, type ChainKey, type Token, type TokenQuery } from "@diversify/shared";
 import { api } from "@/lib/api";
 import { qk } from "@/lib/query-keys";
@@ -108,7 +117,10 @@ export function useAssetMeta(chain: ChainKey, asset: string | null | undefined):
 }
 
 function patchCachedTokens(qc: QueryClient, chain: string, address: string, patch: Partial<Token>) {
-  const patchPage = (page: TokenPage): TokenPage => ({ ...page, items: page.items.map((t) => (t.chain === chain && t.address === address ? { ...t, ...patch } : t)) });
+  const patchPage = (page: TokenPage): TokenPage => ({
+    ...page,
+    items: page.items.map((t) => (t.chain === chain && t.address === address ? { ...t, ...patch } : t)),
+  });
   qc.setQueryData<Token>(qk.token(chain, address), (old) => (old ? { ...old, ...patch } : old));
   qc.setQueriesData<TokenPage>({ queryKey: LIST_KEY }, (old) => (old ? patchPage(old) : old));
   qc.setQueriesData<InfiniteData<TokenPage>>({ queryKey: PAGED_KEY }, (old) => (old ? { ...old, pages: old.pages.map(patchPage) } : old));
@@ -117,8 +129,7 @@ function patchCachedTokens(qc: QueryClient, chain: string, address: string, patc
 export function useToggleFavorite() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (t: { chain: ChainKey; address: string; favorite: boolean }) =>
-      api.patch<Token>(`/tokens/${t.chain}/${t.address}`, { favorite: t.favorite }),
+    mutationFn: (t: { chain: ChainKey; address: string; favorite: boolean }) => api.patch<Token>(`/tokens/${t.chain}/${t.address}`, { favorite: t.favorite }),
     onMutate: (t) => patchCachedTokens(qc, t.chain, t.address, { favorite: t.favorite }),
     onError: (_e, t) => patchCachedTokens(qc, t.chain, t.address, { favorite: !t.favorite }),
     onSettled: () => invalidateTokenLists(qc),

@@ -48,7 +48,10 @@ function IconImage({ src, symbol, px, className }: { src: string; symbol: string
 
   return (
     <span
-      className={cn("relative inline-flex shrink-0 items-center justify-center overflow-hidden rounded-full bg-muted font-semibold text-muted-foreground select-none", className)}
+      className={cn(
+        "relative inline-flex shrink-0 items-center justify-center overflow-hidden rounded-full bg-muted font-semibold text-muted-foreground select-none",
+        className,
+      )}
       style={{ width: px, height: px, fontSize: Math.max(8, Math.round(px * 0.4)) }}
       aria-hidden="true"
     >

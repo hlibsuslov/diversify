@@ -24,7 +24,14 @@ const ready = async () => {
 };
 
 function addMockWallet(a: App) {
-  return a.store.insertWallet({ id: "w1", chain: "mock", address: "0x00000000000000000000000000000000000000f1", label: "Deposits", role: "deposit", secret: null });
+  return a.store.insertWallet({
+    id: "w1",
+    chain: "mock",
+    address: "0x00000000000000000000000000000000000000f1",
+    label: "Deposits",
+    role: "deposit",
+    secret: null,
+  });
 }
 
 beforeEach(() => {
@@ -46,11 +53,25 @@ afterEach(async () => {
 describe("config", () => {
   it("defaults keep the always-on behaviour and add idle polling, retention and a shutdown grace period", () => {
     const c = loadConfig({});
-    expect(c).toMatchObject({ mode: "always", pollMs: 4000, pollIdleMs: 20_000, exitWhenIdleSec: 0, shutdownGraceSec: 20, eventRetentionDays: 30, eventMaxRows: 50_000 });
+    expect(c).toMatchObject({
+      mode: "always",
+      pollMs: 4000,
+      pollIdleMs: 20_000,
+      exitWhenIdleSec: 0,
+      shutdownGraceSec: 20,
+      eventRetentionDays: 30,
+      eventMaxRows: 50_000,
+    });
   });
 
   it("reads the on-demand settings", () => {
-    const c = loadConfig({ DIVERSIFY_MODE: "on_demand", DIVERSIFY_EXIT_WHEN_IDLE_SEC: "30", DIVERSIFY_POLL_IDLE_MS: "60000", DIVERSIFY_EVENT_RETENTION_DAYS: "7", DIVERSIFY_EVENT_MAX_ROWS: "2000" });
+    const c = loadConfig({
+      DIVERSIFY_MODE: "on_demand",
+      DIVERSIFY_EXIT_WHEN_IDLE_SEC: "30",
+      DIVERSIFY_POLL_IDLE_MS: "60000",
+      DIVERSIFY_EVENT_RETENTION_DAYS: "7",
+      DIVERSIFY_EVENT_MAX_ROWS: "2000",
+    });
     expect(c).toMatchObject({ mode: "on_demand", exitWhenIdleSec: 30, pollIdleMs: 60_000, eventRetentionDays: 7, eventMaxRows: 2000 });
   });
 
@@ -107,7 +128,11 @@ describe("/api/ready", () => {
 
     addMockWallet(app);
     await app.monitor.tick("mock"); // a wallet that was never scanned would make the engine "not ready"
-    app.store.db.prepare("INSERT INTO executions (id, kind, mode, status, chain, wallet_id, asset_in, amount_in, created_at, updated_at) VALUES ('x', 'auto_buy', 'paper', 'pending', 'mock', 'w1', 'native', '1', ?, ?)").run(new Date().toISOString(), new Date().toISOString());
+    app.store.db
+      .prepare(
+        "INSERT INTO executions (id, kind, mode, status, chain, wallet_id, asset_in, amount_in, created_at, updated_at) VALUES ('x', 'auto_buy', 'paper', 'pending', 'mock', 'w1', 'native', '1', ?, ?)",
+      )
+      .run(new Date().toISOString(), new Date().toISOString());
     expect(app.readiness.report()).toMatchObject({ idle: false, idleForSec: 0, activeExecutions: 1 });
     app.store.db.prepare("UPDATE executions SET status = 'confirmed'").run();
     expect(app.readiness.report().idle).toBe(false); // the quiet period starts over
@@ -164,7 +189,10 @@ describe("start-up work in on-demand mode", () => {
 describe("shutdown", () => {
   it("drain stops every loop for good and waits for work in progress", async () => {
     vi.useFakeTimers();
-    vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 500 })));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response("{}", { status: 500 })),
+    );
     const { app } = await boot({ DIVERSIFY_AUTH: "none" });
     const executorTick = vi.spyOn(app.executor, "tick");
     const schedulerTick = vi.spyOn(app.scheduler, "tick");

@@ -32,9 +32,18 @@ function PotAndRules({ strategy: s }: { strategy: Strategy }) {
         <Heading>{t("strategies.status.pot")}</Heading>
         <p className="text-3xl leading-none font-semibold tracking-tight tabular-nums">
           {formatUsd(pot)}
-          {target !== null && <span className="ml-2 text-sm font-normal tracking-normal text-muted-foreground">{t("strategies.status.ofTarget", { target: formatUsd(target) })}</span>}
+          {target !== null && (
+            <span className="ml-2 text-sm font-normal tracking-normal text-muted-foreground">
+              {t("strategies.status.ofTarget", { target: formatUsd(target) })}
+            </span>
+          )}
         </p>
-        {target !== null && <Progress value={Math.min(100, (pot / Math.max(target, 0.01)) * 100)} aria-label={t("strategies.status.potProgress", { pot: formatUsd(pot), target: formatUsd(target) })} />}
+        {target !== null && (
+          <Progress
+            value={Math.min(100, (pot / Math.max(target, 0.01)) * 100)}
+            aria-label={t("strategies.status.potProgress", { pot: formatUsd(pot), target: formatUsd(target) })}
+          />
+        )}
         {next && (
           <p className="flex items-center gap-1.5 text-sm text-muted-foreground">
             <ClockIcon className="size-4 shrink-0" aria-hidden="true" />
@@ -64,7 +73,17 @@ function PotAndRules({ strategy: s }: { strategy: Strategy }) {
 }
 
 /** Where deposits go, how much gas that address has, and where the bought tokens end up. */
-function AddressAndDestination({ strategy: s, wallet, walletLabel, sharedWith }: { strategy: Strategy; wallet: Wallet | undefined; walletLabel: string; sharedWith: number }) {
+function AddressAndDestination({
+  strategy: s,
+  wallet,
+  walletLabel,
+  sharedWith,
+}: {
+  strategy: Strategy;
+  wallet: Wallet | undefined;
+  walletLabel: string;
+  sharedWith: number;
+}) {
   const t = useT();
   const book = useAddressBook();
   const dest = s.destination;
@@ -123,11 +142,20 @@ interface Props extends CardActions {
 export function StrategyCardLarge({ strategy: s, baskets, wallet, walletLabel, sharedWith, ...actions }: Props) {
   const t = useT();
   return (
-    <Surface className={cn("@container relative flex min-w-0 cursor-pointer flex-col gap-6 p-5 transition-colors hover:ring-foreground/25 sm:p-6", !s.enabled && "bg-muted/40")}>
+    <Surface
+      className={cn(
+        "@container relative flex min-w-0 cursor-pointer flex-col gap-6 p-5 transition-colors hover:ring-foreground/25 sm:p-6",
+        !s.enabled && "bg-muted/40",
+      )}
+    >
       <header className="flex items-start gap-3.5">
         <ChainIcon chain={s.chain} size={36} className="mt-0.5" />
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <button type="button" onClick={() => actions.onOpen(s)} className={cn(OPEN_LINK, "line-clamp-2 text-lg leading-snug font-semibold after:rounded-3xl")}>
+          <button
+            type="button"
+            onClick={() => actions.onOpen(s)}
+            className={cn(OPEN_LINK, "line-clamp-2 text-lg leading-snug font-semibold after:rounded-3xl")}
+          >
             {s.name}
           </button>
           <p className="flex items-center gap-2 text-sm text-muted-foreground">
@@ -143,7 +171,12 @@ export function StrategyCardLarge({ strategy: s, baskets, wallet, walletLabel, s
         <BasketMix strategy={s} baskets={baskets} />
         <PotAndRules strategy={s} />
         <AddressAndDestination strategy={s} wallet={wallet} walletLabel={walletLabel} sharedWith={sharedWith} />
-        <LastBuys strategy={s} className="@5xl:col-span-3 @5xl:border-t @5xl:pt-6" listClassName="@5xl:grid @5xl:grid-cols-3 @5xl:gap-x-10" skeletonClassName="@5xl:grid @5xl:grid-cols-3" />
+        <LastBuys
+          strategy={s}
+          className="@5xl:col-span-3 @5xl:border-t @5xl:pt-6"
+          listClassName="@5xl:grid @5xl:grid-cols-3 @5xl:gap-x-10"
+          skeletonClassName="@5xl:grid @5xl:grid-cols-3"
+        />
       </div>
       <footer className="relative z-10 mt-auto flex flex-wrap items-center justify-end gap-2 border-t pt-5">
         <Button variant="outline" onClick={() => actions.onOpen(s, "settings")}>

@@ -141,7 +141,13 @@ describe("fetchMarketData", () => {
     const fetchMock = mockFetch((url) => {
       call++;
       if (call === 2) return json({ message: "slow down" }, 429);
-      return json(url.split("/").pop()!.split(",").map((base) => pair({ base })));
+      return json(
+        url
+          .split("/")
+          .pop()!
+          .split(",")
+          .map((base) => pair({ base })),
+      );
     });
     const { errors, onError } = errorCollector();
     const market = await fetchMarketData("ethereum", addresses, { ...FAST, onError });
@@ -154,7 +160,17 @@ describe("fetchMarketData", () => {
   it("continues with the next batch after another HTTP error", async () => {
     const addresses = Array.from({ length: 31 }, (_, i) => `0x${(i + 1).toString(16).padStart(40, "0")}`);
     let call = 0;
-    mockFetch((url) => (++call === 1 ? json({}, 500) : json(url.split("/").pop()!.split(",").map((base) => pair({ base })))));
+    mockFetch((url) =>
+      ++call === 1
+        ? json({}, 500)
+        : json(
+            url
+              .split("/")
+              .pop()!
+              .split(",")
+              .map((base) => pair({ base })),
+          ),
+    );
     const { errors, onError } = errorCollector();
     const market = await fetchMarketData("ethereum", addresses, { ...FAST, onError });
     expect(market.size).toBe(1);

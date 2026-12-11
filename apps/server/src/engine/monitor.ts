@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { CHAINS, formatUnits, normalizeAsset, type ChainKey } from "@diversify/shared";
 import { errorMessage, type ChainRegistry } from "../chains/registry.ts";
 import type { ScanResult } from "../chains/types.ts";
-import { type DepositRow, type ExecutionRow, type Store, type WalletRow } from "../db/store.ts";
+import type { DepositRow, ExecutionRow, Store, WalletRow } from "../db/store.ts";
 import type { TokenCatalog } from "../tokens/catalog.ts";
 import type { EventBus } from "./events.ts";
 import { planDeposit } from "./planner.ts";
@@ -159,8 +159,26 @@ export class DepositMonitor {
       if (!this.chains.enabled(chain)) continue;
       const wallets = this.depositWallets(chain).length;
       const s = this.state(chain);
-      const state: ChainSync["state"] = wallets === 0 ? "no_wallets" : s.error ? "error" : s.lastTickAt === null ? "starting" : s.behind ? "catching_up" : s.caughtUp ? "caught_up" : "starting";
-      out.push({ chain, wallets, state, lag: s.lag.toString(), lastTickAt: s.lastTickAt === null ? null : new Date(s.lastTickAt).toISOString(), error: s.error });
+      const state: ChainSync["state"] =
+        wallets === 0
+          ? "no_wallets"
+          : s.error
+            ? "error"
+            : s.lastTickAt === null
+              ? "starting"
+              : s.behind
+                ? "catching_up"
+                : s.caughtUp
+                  ? "caught_up"
+                  : "starting";
+      out.push({
+        chain,
+        wallets,
+        state,
+        lag: s.lag.toString(),
+        lastTickAt: s.lastTickAt === null ? null : new Date(s.lastTickAt).toISOString(),
+        error: s.error,
+      });
     }
     return out;
   }
@@ -180,7 +198,10 @@ export class DepositMonitor {
 
   private schedule(chain: ChainKey, delay: number): void {
     if (this.stopped) return;
-    this.timers.set(chain, setTimeout(() => void this.loop(chain), delay));
+    this.timers.set(
+      chain,
+      setTimeout(() => void this.loop(chain), delay),
+    );
   }
 
   private async loop(chain: ChainKey): Promise<void> {
@@ -243,7 +264,12 @@ export class DepositMonitor {
       const driver = this.chains.get(chain);
       if (driver.setWatchedTokens) {
         const ids = new Set(wallets.map((w) => w.id));
-        driver.setWatchedTokens(this.store.listStrategies().filter((s) => ids.has(s.walletId)).flatMap((s) => s.triggerAssets.filter((a) => a !== "*")));
+        driver.setWatchedTokens(
+          this.store
+            .listStrategies()
+            .filter((s) => ids.has(s.walletId))
+            .flatMap((s) => s.triggerAssets.filter((a) => a !== "*")),
+        );
       }
       const safe = await driver.getSafeHeight();
       this.chains.reportOk(chain, safe);
@@ -255,7 +281,10 @@ export class DepositMonitor {
         } catch (err) {
           ok = false;
           state.error = errorMessage(err);
-          this.bus.logThrottled(`scan:${wallet.id}`, 60_000, "warn", "monitor.scan", `Scan failed for ${wallet.label}: ${errorMessage(err)}`, { walletId: wallet.id, chain });
+          this.bus.logThrottled(`scan:${wallet.id}`, 60_000, "warn", "monitor.scan", `Scan failed for ${wallet.label}: ${errorMessage(err)}`, {
+            walletId: wallet.id,
+            chain,
+          });
         }
       }
     } catch (err) {
@@ -276,7 +305,11 @@ export class DepositMonitor {
     } else {
       state.caughtUp = false;
     }
-    if (behind && ok && lag > 0n) this.bus.logThrottled(`catchup:${chain}`, 30_000, "info", "monitor.catchup", `${CHAINS[chain].name}: catching up, ${lag.toString()} blocks behind`, { chain, lag: lag.toString() });
+    if (behind && ok && lag > 0n)
+      this.bus.logThrottled(`catchup:${chain}`, 30_000, "info", "monitor.catchup", `${CHAINS[chain].name}: catching up, ${lag.toString()} blocks behind`, {
+        chain,
+        lag: lag.toString(),
+      });
     return { ok, behind };
   }
 
@@ -312,11 +345,23 @@ export class DepositMonitor {
         const ours = this.ownDelivery(wallet.chain, d.txHash);
         const ignored = stale || ours !== null;
         const row = this.store.insertDeposit({
-          chain: wallet.chain, walletId: wallet.id, txHash: d.txHash, logIndex: d.logIndex, asset: normalizeAsset(wallet.chain, d.asset),
-          amount: d.amount.toString(), fromAddress: d.from, blockNumber: d.height.toString(), blockTime: d.timestamp,
+          chain: wallet.chain,
+          walletId: wallet.id,
+          txHash: d.txHash,
+          logIndex: d.logIndex,
+          asset: normalizeAsset(wallet.chain, d.asset),
+          amount: d.amount.toString(),
+          fromAddress: d.from,
+          blockNumber: d.height.toString(),
+          blockTime: d.timestamp,
           status: ignored ? "ignored" : "confirmed",
-          note: ours ? `Delivered by your own ${ours.kind === "forward" ? "transfer" : "buy"}; not a deposit` : stale ? "Older than the max deposit age when first seen" : null,
-          usdValue: null, simulated: false,
+          note: ours
+            ? `Delivered by your own ${ours.kind === "forward" ? "transfer" : "buy"}; not a deposit`
+            : stale
+              ? "Older than the max deposit age when first seen"
+              : null,
+          usdValue: null,
+          simulated: false,
         });
         if (!row) continue; // already known: dedupe
         if (ours) own.set(row.id, ours);
@@ -334,7 +379,13 @@ export class DepositMonitor {
     this.warnUnexplained(wallet, result);
     for (const d of rows) {
       const ours = own.get(d.id);
-      if (ours) this.bus.log("info", "monitor.own_delivery", `${wallet.label}: ${d.amount} of ${d.asset} arrived from your own ${ours.kind === "forward" ? "transfer" : "buy"} ${d.txHash}; not counted as a deposit`, { walletId: wallet.id, depositId: d.id, executionId: ours.id, chain: wallet.chain, txHash: d.txHash });
+      if (ours)
+        this.bus.log(
+          "info",
+          "monitor.own_delivery",
+          `${wallet.label}: ${d.amount} of ${d.asset} arrived from your own ${ours.kind === "forward" ? "transfer" : "buy"} ${d.txHash}; not counted as a deposit`,
+          { walletId: wallet.id, depositId: d.id, executionId: ours.id, chain: wallet.chain, txHash: d.txHash },
+        );
       else await this.announce(wallet, d);
     }
     return cursorLag(result.cursor, safe);
@@ -353,7 +404,10 @@ export class DepositMonitor {
     const meta = CHAINS[wallet.chain];
     const amount = formatUnits(found.amount, meta.nativeDecimals);
     this.bus.logThrottled(
-      `unexplained:${wallet.id}`, UNEXPLAINED_THROTTLE_MS, "warn", "monitor.unexplained",
+      `unexplained:${wallet.id}`,
+      UNEXPLAINED_THROTTLE_MS,
+      "warn",
+      "monitor.unexplained",
       `${amount} ${meta.nativeSymbol} arrived on ${wallet.label} without a visible transfer (likely an internal transfer). It was not invested automatically — use 'Use wallet balance' to invest it.`,
       { walletId: wallet.id, chain: wallet.chain, amount: found.amount.toString(), height: found.height.toString() },
     );
@@ -379,9 +433,19 @@ export class DepositMonitor {
   simulate(wallet: WalletRow, asset: string, amount: bigint): DepositRow {
     const row = this.store.transaction(() => {
       const d = this.store.insertDeposit({
-        chain: wallet.chain, walletId: wallet.id, txHash: `sim:${randomUUID()}`, logIndex: 0, asset: normalizeAsset(wallet.chain, asset),
-        amount: amount.toString(), fromAddress: null, blockNumber: "0", blockTime: Date.now(), status: "confirmed", note: "Simulated deposit",
-        usdValue: null, simulated: true,
+        chain: wallet.chain,
+        walletId: wallet.id,
+        txHash: `sim:${randomUUID()}`,
+        logIndex: 0,
+        asset: normalizeAsset(wallet.chain, asset),
+        amount: amount.toString(),
+        fromAddress: null,
+        blockNumber: "0",
+        blockTime: Date.now(),
+        status: "confirmed",
+        note: "Simulated deposit",
+        usdValue: null,
+        simulated: true,
       })!;
       planDeposit(this.store, wallet, d); // pots fed by simulated deposits are always spent as paper trades
       return d;
@@ -398,8 +462,17 @@ export class DepositMonitor {
     const decimals = await this.catalog.decimals(d.chain, d.asset).catch(() => null);
     const amount = decimals === null ? d.amount : formatUnits(d.amount, decimals);
     const symbol = await this.catalog.symbol(d.chain, d.asset);
-    this.bus.log("info", "deposit", `${d.simulated ? "Simulated deposit" : "Deposit"} on ${wallet.label}: ${amount} ${symbol}${usd !== null ? ` (~$${usd.toFixed(2)})` : ""}`, {
-      depositId: d.id, walletId: wallet.id, chain: d.chain, txHash: d.txHash, status: d.status,
-    });
+    this.bus.log(
+      "info",
+      "deposit",
+      `${d.simulated ? "Simulated deposit" : "Deposit"} on ${wallet.label}: ${amount} ${symbol}${usd !== null ? ` (~$${usd.toFixed(2)})` : ""}`,
+      {
+        depositId: d.id,
+        walletId: wallet.id,
+        chain: d.chain,
+        txHash: d.txHash,
+        status: d.status,
+      },
+    );
   }
 }

@@ -36,7 +36,12 @@ async function boot() {
   server = await buildServer(app);
 }
 
-async function call<T>(method: "GET" | "POST" | "PATCH" | "PUT" | "DELETE", url: string, body?: unknown, headers: Record<string, string> = {}): Promise<{ status: number; body: T }> {
+async function call<T>(
+  method: "GET" | "POST" | "PATCH" | "PUT" | "DELETE",
+  url: string,
+  body?: unknown,
+  headers: Record<string, string> = {},
+): Promise<{ status: number; body: T }> {
   const res = await server.inject({ method, url, payload: body as object, headers });
   return { status: res.statusCode, body: res.json() as T };
 }
@@ -68,8 +73,15 @@ const direct = (address = COLD, delivery: "direct_or_defer" | "direct_or_forward
 async function strategy(walletId: string, patch: Record<string, unknown> = {}): Promise<Strategy> {
   const { items, ...rest } = patch as { items?: { token: string; weightBps: number }[] };
   const res = await call<Strategy>("POST", "/api/strategies", {
-    name: "Stack", enabled: true, walletId, percentBps: 10_000, triggerAssets: ["*", NATIVE], rebalance: "weights", maxAssetsPerBuy: 5,
-    allocation: { mode: "basket", basketId: await basket(items ?? [{ token: mBTC, weightBps: 10_000 }]) }, ...rest,
+    name: "Stack",
+    enabled: true,
+    walletId,
+    percentBps: 10_000,
+    triggerAssets: ["*", NATIVE],
+    rebalance: "weights",
+    maxAssetsPerBuy: 5,
+    allocation: { mode: "basket", basketId: await basket(items ?? [{ token: mBTC, weightBps: 10_000 }]) },
+    ...rest,
   });
   expect(res.status, JSON.stringify(res.body)).toBe(200);
   return res.body;
@@ -80,7 +92,10 @@ async function deposit(walletId: string, asset: string, amount: bigint): Promise
   const res = await call("POST", "/api/deposits/simulate", { walletId, asset, amount: amount.toString() });
   expect(res.status, JSON.stringify(res.body)).toBe(200);
   await app.scheduler.tick();
-  return app.store.listExecutions({ limit: 500, offset: 0 }).items.filter((e) => !before.has(e.id)).reverse();
+  return app.store
+    .listExecutions({ limit: 500, offset: 0 })
+    .items.filter((e) => !before.has(e.id))
+    .reverse();
 }
 
 const balance = (who: string, asset: string) => app.chains.mock.getBalance(who, asset);
@@ -89,11 +104,17 @@ const open = () => app.store.executionsByStatus(["pending", "quoted", "simulated
 /** The swap transaction the simulator was given, decoded: where it pays and who signed it. */
 const decoded = (e: ExecutionRow) => {
   const swap = [...e.txs].reverse().find((t) => t.label === "swap")!;
-  return { ...(JSON.parse(Buffer.from(swap.signed.raw, "base64").toString()) as { to: string; signer: string; type: string; amountIn: string; minOut: string }), record: swap };
+  return {
+    ...(JSON.parse(Buffer.from(swap.signed.raw, "base64").toString()) as { to: string; signer: string; type: string; amountIn: string; minOut: string }),
+    record: swap,
+  };
 };
-const newExecutor = () => new Executor({ store: app.store, chains: app.chains, vault: app.vault, bus: app.bus, prices: app.prices, catalog: app.catalog, config: app.config });
+const newExecutor = () =>
+  new Executor({ store: app.store, chains: app.chains, vault: app.vault, bus: app.bus, prices: app.prices, catalog: app.catalog, config: app.config });
 const addApiKey = (scope: "read" | "control" | "admin", secret: string) => {
-  app.store.db.prepare("INSERT INTO api_keys (id, name, scope, key_hash, created_at) VALUES (?, ?, ?, ?, ?)").run(`k-${secret}`, "agent", scope, createHash("sha256").update(secret).digest("hex"), new Date().toISOString());
+  app.store.db
+    .prepare("INSERT INTO api_keys (id, name, scope, key_hash, created_at) VALUES (?, ?, ?, ?, ?)")
+    .run(`k-${secret}`, "agent", scope, createHash("sha256").update(secret).digest("hex"), new Date().toISOString());
   return { authorization: `Bearer ${secret}` };
 };
 
@@ -110,8 +131,12 @@ afterEach(async () => {
 
 describe("chooseDelivery", () => {
   const wallet = { address: "0x00000000000000000000000000000000000000aa" };
-  const buy = (toAddress: string | null, delivery?: string, kind: "auto_buy" | "manual_buy" | "gas_topup" | "forward" = "auto_buy") =>
-    ({ kind, toAddress, chain: "mock" as const, params: delivery ? { delivery } : {} });
+  const buy = (toAddress: string | null, delivery?: string, kind: "auto_buy" | "manual_buy" | "gas_topup" | "forward" = "auto_buy") => ({
+    kind,
+    toAddress,
+    chain: "mock" as const,
+    params: delivery ? { delivery } : {},
+  });
 
   it("is direct only for a buy with another recipient under a direct policy", () => {
     expect(chooseDelivery(buy(COLD, "direct_or_defer"), wallet, false)).toEqual({ mode: "direct", policy: "direct_or_defer" });
@@ -172,25 +197,47 @@ describe("a direct buy", () => {
   it("asks the driver for the recipient on every leg of a basket and on a manual buy, and a manual buy without a recipient is what it was", async () => {
     const w = await setupWallet();
     await toBook(COLD);
-    await strategy(w.id, { destination: direct(), items: [{ token: mBTC, weightBps: 6000 }, { token: mETH, weightBps: 4000 }] });
+    await strategy(w.id, {
+      destination: direct(),
+      items: [
+        { token: mBTC, weightBps: 6000 },
+        { token: mETH, weightBps: 4000 },
+      ],
+    });
     const legs = await deposit(w.id, NATIVE, 2n * E18);
     expect(legs).toHaveLength(2);
     const done = [];
     for (const l of legs) done.push(await app.executor.drive(l.id));
-    expect(done.map((d) => [d.status, d.delivery])).toEqual([["confirmed", "direct"], ["confirmed", "direct"]]);
+    expect(done.map((d) => [d.status, d.delivery])).toEqual([
+      ["confirmed", "direct"],
+      ["confirmed", "direct"],
+    ]);
     expect(await balance(COLD, mBTC)).toBe(BigInt(done[0]!.actualOut!));
     expect(await balance(COLD, mETH)).toBe(BigInt(done[1]!.actualOut!));
     expect(app.chains.mock.swapCalls.every((c) => c.recipient === COLD && c.wallet === w.address)).toBe(true);
     expect(forwards().total).toBe(0);
 
-    const manual = await call<Execution>("POST", "/api/trade/execute", { walletId: w.id, assetIn: NATIVE, assetOut: mBTC, amountIn: (E18 / 10n).toString(), confirm: true, to: COLD });
+    const manual = await call<Execution>("POST", "/api/trade/execute", {
+      walletId: w.id,
+      assetIn: NATIVE,
+      assetOut: mBTC,
+      amountIn: (E18 / 10n).toString(),
+      confirm: true,
+      to: COLD,
+    });
     expect(manual.status, JSON.stringify(manual.body)).toBe(200);
     const bought = await app.executor.drive(manual.body.id);
     expect(bought).toMatchObject({ kind: "manual_buy", status: "confirmed", delivery: "direct", toAddress: COLD });
     expect(await balance(COLD, mBTC)).toBe(BigInt(done[0]!.actualOut!) + BigInt(bought.actualOut!));
     expect(forwards().total).toBe(0);
 
-    const plain = await call<Execution>("POST", "/api/trade/execute", { walletId: w.id, assetIn: NATIVE, assetOut: mBTC, amountIn: (E18 / 10n).toString(), confirm: true });
+    const plain = await call<Execution>("POST", "/api/trade/execute", {
+      walletId: w.id,
+      assetIn: NATIVE,
+      assetOut: mBTC,
+      amountIn: (E18 / 10n).toString(),
+      confirm: true,
+    });
     const kept = await app.executor.drive(plain.body.id);
     expect(kept).toMatchObject({ status: "confirmed", delivery: "none", toAddress: null });
     expect(await balance(w.address, mBTC)).toBe(BigInt(kept.actualOut!));
@@ -240,8 +287,22 @@ describe("a direct buy", () => {
     const w1 = await setupWallet("One");
     const w2 = await setupWallet("Two");
     await toBook(COLD);
-    await strategy(w1.id, { name: "One", destination: direct(), items: [{ token: mBTC, weightBps: 5000 }, { token: mETH, weightBps: 5000 }] });
-    await strategy(w2.id, { name: "Two", destination: direct(), items: [{ token: mBTC, weightBps: 5000 }, { token: mETH, weightBps: 5000 }] });
+    await strategy(w1.id, {
+      name: "One",
+      destination: direct(),
+      items: [
+        { token: mBTC, weightBps: 5000 },
+        { token: mETH, weightBps: 5000 },
+      ],
+    });
+    await strategy(w2.id, {
+      name: "Two",
+      destination: direct(),
+      items: [
+        { token: mBTC, weightBps: 5000 },
+        { token: mETH, weightBps: 5000 },
+      ],
+    });
     await deposit(w1.id, NATIVE, 2n * E18);
     await deposit(w2.id, NATIVE, 2n * E18);
     expect(open()).toHaveLength(4);
@@ -363,7 +424,14 @@ describe("a route that can't deliver directly follows the owner's policy", () =>
     await toBook(COLD);
     app.chains.mock.directUnsupported.add(mBTC);
     const signed = sign();
-    const res = await call<Execution>("POST", "/api/trade/execute", { walletId: w.id, assetIn: NATIVE, assetOut: mBTC, amountIn: (E18 / 10n).toString(), confirm: true, to: COLD });
+    const res = await call<Execution>("POST", "/api/trade/execute", {
+      walletId: w.id,
+      assetIn: NATIVE,
+      assetOut: mBTC,
+      amountIn: (E18 / 10n).toString(),
+      confirm: true,
+      to: COLD,
+    });
     const done = await app.executor.drive(res.body.id);
     expect(done.status).toBe("skipped");
     expect(done.error).toMatch(/direct delivery/);
@@ -411,7 +479,15 @@ describe("a V3 route that can't pay the recipient", () => {
     const w = await setupWallet();
     await toBook(COLD);
     const asked = routerKinds();
-    const res = await call<Execution>("POST", "/api/trade/execute", { walletId: w.id, assetIn: NATIVE, assetOut: mBTC, amountIn: (E18 / 10n).toString(), confirm: true, to: COLD, dex: "uniswap-v3" });
+    const res = await call<Execution>("POST", "/api/trade/execute", {
+      walletId: w.id,
+      assetIn: NATIVE,
+      assetOut: mBTC,
+      amountIn: (E18 / 10n).toString(),
+      confirm: true,
+      to: COLD,
+      dex: "uniswap-v3",
+    });
     expect(res.status, JSON.stringify(res.body)).toBe(200);
     const signed = sign();
     const done = await app.executor.drive(res.body.id);
@@ -499,8 +575,19 @@ describe("the recipient is checked again before anything is signed", () => {
     const id = await toBook(COLD);
     // queued as the manual-trade route queues it (the route would also start the executor at once)
     const queued = app.store.insertExecution({
-      kind: "manual_buy", mode: "paper", status: "pending", chain: "mock", walletId: w.id, depositId: null, strategyId: null, parentId: null,
-      assetIn: NATIVE, assetOut: mBTC, amountIn: (E18 / 10n).toString(), toAddress: COLD, params: { delivery: "direct_or_defer" },
+      kind: "manual_buy",
+      mode: "paper",
+      status: "pending",
+      chain: "mock",
+      walletId: w.id,
+      depositId: null,
+      strategyId: null,
+      parentId: null,
+      assetIn: NATIVE,
+      assetOut: mBTC,
+      amountIn: (E18 / 10n).toString(),
+      toAddress: COLD,
+      params: { delivery: "direct_or_defer" },
     })!;
     expect((await call("DELETE", `/api/address-book/${id}`)).status).toBe(200);
     const signed = vi.spyOn(app.chains.mock, "sign");
@@ -666,8 +753,18 @@ describe("records from before direct delivery keep their meaning", () => {
     const [child] = app.store.childExecutions([e!.id]);
     expect(child).toBeDefined();
     const again = app.store.insertExecution({
-      kind: "forward", mode: done.mode, status: "pending", chain: "mock", walletId: w.id, depositId: null, strategyId: done.strategyId, parentId: e!.id,
-      assetIn: mBTC, assetOut: null, amountIn: done.actualOut!, toAddress: COLD,
+      kind: "forward",
+      mode: done.mode,
+      status: "pending",
+      chain: "mock",
+      walletId: w.id,
+      depositId: null,
+      strategyId: done.strategyId,
+      parentId: e!.id,
+      assetIn: mBTC,
+      assetOut: null,
+      amountIn: done.actualOut!,
+      toAddress: COLD,
     });
     expect(again).toBeNull();
     expect(app.store.childExecutions([e!.id])).toHaveLength(1);
@@ -697,8 +794,19 @@ describe("records from before direct delivery keep their meaning", () => {
     await toBook(COLD);
     const s = await strategy(w.id, { destination: direct(COLD, "forward") });
     const legacy = app.store.insertExecution({
-      kind: "auto_buy", mode: "paper", status: "pending", chain: "mock", walletId: w.id, depositId: null, strategyId: s.id, parentId: null,
-      assetIn: NATIVE, assetOut: mBTC, amountIn: E18.toString(), toAddress: COLD, params: {},
+      kind: "auto_buy",
+      mode: "paper",
+      status: "pending",
+      chain: "mock",
+      walletId: w.id,
+      depositId: null,
+      strategyId: s.id,
+      parentId: null,
+      assetIn: NATIVE,
+      assetOut: mBTC,
+      amountIn: E18.toString(),
+      toAddress: COLD,
+      params: {},
     })!;
     expect(legacy.delivery).toBeNull();
     const done = await app.executor.drive(legacy.id);
@@ -712,16 +820,29 @@ describe("records from before direct delivery keep their meaning", () => {
   it("the activity trace reads a legacy forward as before, and a direct buy as delivered with no forward", async () => {
     const w = await setupWallet();
     await toBook(COLD);
-    await strategy(w.id, { destination: direct(COLD, "direct_or_defer"), items: [{ token: mBTC, weightBps: 5000 }, { token: mETH, weightBps: 5000 }] });
+    await strategy(w.id, {
+      destination: direct(COLD, "direct_or_defer"),
+      items: [
+        { token: mBTC, weightBps: 5000 },
+        { token: mETH, weightBps: 5000 },
+      ],
+    });
     const legs = await deposit(w.id, NATIVE, 2n * E18);
     for (const l of legs) await app.executor.drive(l.id);
     const batchId = legs[0]!.batchId!;
-    const trace = await call<{ legs: { delivery: { mode: string; state: string; measured?: boolean | null; execution: unknown } }[] }>("GET", `/api/activity/trace/${batchId}`);
+    const trace = await call<{ legs: { delivery: { mode: string; state: string; measured?: boolean | null; execution: unknown } }[] }>(
+      "GET",
+      `/api/activity/trace/${batchId}`,
+    );
     expect(trace.status).toBe(200);
     expect(trace.body.legs.map((l) => [l.delivery.mode, l.delivery.state, l.delivery.measured, l.delivery.execution])).toEqual([
-      ["direct", "delivered", true, null], ["direct", "delivered", true, null],
+      ["direct", "delivered", true, null],
+      ["direct", "delivered", true, null],
     ]);
-    const feed = await call<{ items: { kind: string; batch?: { delivery: { mode: string; direct?: number; delivered: number } } }[] }>("GET", "/api/activity/feed?type=all");
+    const feed = await call<{ items: { kind: string; batch?: { delivery: { mode: string; direct?: number; delivered: number } } }[] }>(
+      "GET",
+      "/api/activity/feed?type=all",
+    );
     expect(feed.body.items.find((i) => i.kind === "batch")!.batch!.delivery).toMatchObject({ mode: "direct", direct: 2, delivered: 2 });
   });
 });
@@ -742,7 +863,11 @@ describe("own deliveries are not deposits", () => {
 
     await app.monitor.tick("mock");
     await app.scheduler.tick();
-    const seen = app.store.db.prepare("SELECT status, note, asset FROM deposits WHERE wallet_id = ? AND tx_hash = ?").all(b.id, done.txHash) as { status: string; note: string; asset: string }[];
+    const seen = app.store.db.prepare("SELECT status, note, asset FROM deposits WHERE wallet_id = ? AND tx_hash = ?").all(b.id, done.txHash) as {
+      status: string;
+      note: string;
+      asset: string;
+    }[];
     expect(seen).toEqual([{ status: "ignored", note: "Delivered by your own buy; not a deposit", asset: mBTC }]);
     expect(app.store.openCredits(bStrategy.id)).toHaveLength(0);
     expect(app.store.listExecutions({ strategyId: bStrategy.id, limit: 10, offset: 0 }).total).toBe(0);
@@ -765,7 +890,13 @@ describe("own deliveries are not deposits", () => {
     expect((await app.executor.drive(child!.id)).status).toBe("confirmed");
     await app.monitor.tick("mock");
     expect(app.store.openCredits(bStrategy.id)).toHaveLength(0);
-    expect((app.store.db.prepare("SELECT status FROM deposits WHERE wallet_id = ? AND tx_hash = ?").get(b.id, app.store.getExecution(child!.id)!.txHash) as { status: string }).status).toBe("ignored");
+    expect(
+      (
+        app.store.db.prepare("SELECT status FROM deposits WHERE wallet_id = ? AND tx_hash = ?").get(b.id, app.store.getExecution(child!.id)!.txHash) as {
+          status: string;
+        }
+      ).status,
+    ).toBe("ignored");
   });
 
   it("finds our transaction by any of its hashes, including an earlier attempt", async () => {
@@ -792,7 +923,10 @@ describe("preparing the recipient's account first", () => {
     const nativeBefore = await balance(w.address, NATIVE);
     const done = await app.executor.drive(e!.id);
     expect(done).toMatchObject({ status: "confirmed", delivery: "direct" });
-    expect(done.txs.map((t) => [t.label, t.state])).toEqual([["create-account", "confirmed"], ["swap", "confirmed"]]);
+    expect(done.txs.map((t) => [t.label, t.state])).toEqual([
+      ["create-account", "confirmed"],
+      ["swap", "confirmed"],
+    ]);
     expect(done.params.requotes).toBe(1);
     expect(app.chains.mock.swapCalls.filter((c) => c.recipient === COLD)).toHaveLength(2); // built, prepared, built again
     const view = publicExecution(done);
@@ -863,7 +997,14 @@ describe("preparing the recipient's account first", () => {
     await toBook(COLD);
     app.chains.mock.recipientSetup.add(COLD);
     app.store.updateSettings({ globalMaxTradeUsd: 10 });
-    const manual = (usd: number) => ({ walletId: w.id, assetIn: NATIVE, assetOut: mBTC, amountIn: ((BigInt(usd * 100) * E18) / 60_000n).toString(), confirm: true, to: COLD });
+    const manual = (usd: number) => ({
+      walletId: w.id,
+      assetIn: NATIVE,
+      assetOut: mBTC,
+      amountIn: ((BigInt(usd * 100) * E18) / 60_000n).toString(),
+      confirm: true,
+      to: COLD,
+    });
     const res = await call<Execution>("POST", "/api/trade/execute", manual(10));
     expect(res.status, JSON.stringify(res.body)).toBe(200);
     const done = await app.executor.drive(res.body.id);
@@ -903,7 +1044,10 @@ describe("preparing the recipient's account first", () => {
     expect(left.txs.some((t) => t.state === "signed" || t.state === "submitted")).toBe(true);
     const done = await app.executor.drive(e!.id);
     expect(done.status, done.error ?? "").toBe("confirmed");
-    expect(done.txs.map((t) => [t.label, t.state])).toEqual([["create-account", "confirmed"], ["swap", "confirmed"]]);
+    expect(done.txs.map((t) => [t.label, t.state])).toEqual([
+      ["create-account", "confirmed"],
+      ["swap", "confirmed"],
+    ]);
     expect(await balance(COLD, mBTC)).toBe(BigInt(done.actualOut!));
   });
 
@@ -920,7 +1064,12 @@ describe("preparing the recipient's account first", () => {
       const statement = run(sql);
       if (/UPDATE executions SET params = \?/.test(sql)) {
         wrote.push(sql);
-        return { ...statement, run: () => { throw new Error("killed"); } } as unknown as typeof statement;
+        return {
+          ...statement,
+          run: () => {
+            throw new Error("killed");
+          },
+        } as unknown as typeof statement;
       }
       return statement;
     }) as typeof db.prepare);
@@ -975,7 +1124,13 @@ describe("who may decide where the money goes", () => {
     // other edits with the destination unchanged still work for an admin key
     expect((await call("PUT", `/api/strategies/${s.id}`, edit(direct(COLD, "direct_or_defer"), "Renamed"), admin)).status).toBe(200);
     // a new strategy may start on hold, but not with a destination
-    const body = { name: "New", enabled: false, walletId: w.id, percentBps: 5000, allocation: { mode: "basket", basketId: await basket([{ token: mBTC, weightBps: 10_000 }], "B2") } };
+    const body = {
+      name: "New",
+      enabled: false,
+      walletId: w.id,
+      percentBps: 5000,
+      allocation: { mode: "basket", basketId: await basket([{ token: mBTC, weightBps: 10_000 }], "B2") },
+    };
     expect((await call("POST", "/api/strategies", { ...body, destination: direct() }, admin)).status).toBe(403);
     expect((await call("POST", "/api/strategies", body, admin)).status).toBe(200);
     expect((await call("POST", "/api/strategies", { ...body, destination: direct() }, {})).status).toBe(200); // the owner
@@ -1012,10 +1167,19 @@ describe("who may decide where the money goes", () => {
 
   it("a manual buy can only be paid to an address in the book", async () => {
     const w = await setupWallet();
-    const res = await call<{ error: string }>("POST", "/api/trade/execute", { walletId: w.id, assetIn: NATIVE, assetOut: mBTC, amountIn: "1000", confirm: true, to: COLD });
+    const res = await call<{ error: string }>("POST", "/api/trade/execute", {
+      walletId: w.id,
+      assetIn: NATIVE,
+      assetOut: mBTC,
+      amountIn: "1000",
+      confirm: true,
+      to: COLD,
+    });
     expect(res.status).toBe(400);
     expect(res.body.error).toBe("not_in_address_book");
-    expect((await call("POST", "/api/trade/execute", { walletId: w.id, assetIn: NATIVE, assetOut: mBTC, amountIn: "1000", confirm: true, to: "nope" }, {})).status).toBe(400);
+    expect(
+      (await call("POST", "/api/trade/execute", { walletId: w.id, assetIn: NATIVE, assetOut: mBTC, amountIn: "1000", confirm: true, to: "nope" }, {})).status,
+    ).toBe(400);
   });
 
   it("the preview names the recipient, the plan and what an extra transfer would add", async () => {
@@ -1024,15 +1188,30 @@ describe("who may decide where the money goes", () => {
     // a weekly schedule: the deposit waits in the pot, which is what a preview is made from
     const s = await strategy(w.id, { destination: direct(), schedule: { mode: "interval", every: "week", atUtc: "12:00", weekday: 1 } });
     await deposit(w.id, NATIVE, 2n * E18);
-    const preview = await call<{ delivery: { source: string; recipient: string; recipientLabel: string; policy: string; plan: string; transactions: number; forwardFeeUsd: number | null } }>("POST", `/api/strategies/${s.id}/preview`);
+    const preview = await call<{
+      delivery: { source: string; recipient: string; recipientLabel: string; policy: string; plan: string; transactions: number; forwardFeeUsd: number | null };
+    }>("POST", `/api/strategies/${s.id}/preview`);
     expect(preview.status, JSON.stringify(preview.body)).toBe(200);
-    expect(preview.body.delivery).toMatchObject({ source: w.address, recipient: COLD, recipientLabel: "Ledger", policy: "direct_or_defer", plan: "direct", transactions: 1 });
+    expect(preview.body.delivery).toMatchObject({
+      source: w.address,
+      recipient: COLD,
+      recipientLabel: "Ledger",
+      policy: "direct_or_defer",
+      plan: "direct",
+      transactions: 1,
+    });
     expect(preview.body.delivery.forwardFeeUsd).toBeGreaterThan(0);
     expect(preview.body.delivery).toMatchObject({ setupTransactions: 0 }); // the simulator's recipient needs no account
   });
 
   it("the preview says a direct buy on Solana may need one more transaction per token to open the recipient's token account", () => {
     expect(accountSetupTransactions("solana", "direct", 3)).toBe(3);
-    for (const [chain, mode] of [["solana", "forward"], ["solana", "none"], ["ethereum", "direct"], ["mock", "direct"]] as const) expect(accountSetupTransactions(chain, mode, 3), `${chain} ${mode}`).toBe(0);
+    for (const [chain, mode] of [
+      ["solana", "forward"],
+      ["solana", "none"],
+      ["ethereum", "direct"],
+      ["mock", "direct"],
+    ] as const)
+      expect(accountSetupTransactions(chain, mode, 3), `${chain} ${mode}`).toBe(0);
   });
 });

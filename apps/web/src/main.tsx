@@ -25,10 +25,13 @@ const SPLASH_MIN_MS = 2000;
 function hideSplash() {
   const boot = document.getElementById("boot");
   if (!boot) return;
-  window.setTimeout(() => {
-    boot.classList.add("hide");
-    window.setTimeout(() => boot.remove(), 400);
-  }, Math.max(0, SPLASH_MIN_MS - performance.now()));
+  window.setTimeout(
+    () => {
+      boot.classList.add("hide");
+      window.setTimeout(() => boot.remove(), 400);
+    },
+    Math.max(0, SPLASH_MIN_MS - performance.now()),
+  );
 }
 
 void start().finally(hideSplash);

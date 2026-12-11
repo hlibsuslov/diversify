@@ -4,7 +4,11 @@ import { asIssuerControl, isTrustedIssuer, riskFrom } from "../../src/tokens/cat
 const freeze = { code: "freeze_authority", severity: "danger" as const, message: "Freeze authority is set" };
 const delegate = { code: "permanent_delegate", severity: "danger" as const, message: "A permanent delegate can move or burn any holder's tokens" };
 const noRoute = { code: "no_sell_route", severity: "danger" as const, message: "No route back" };
-const stock = (provider: string) => ({ assetClass: "stock" as const, rank: null, stock: { provider, ticker: "NVDA", isin: null, halted: false, multiplier: null, referencePriceUsd: null, referenceAt: null } });
+const stock = (provider: string) => ({
+  assetClass: "stock" as const,
+  rank: null,
+  stock: { provider, ticker: "NVDA", isin: null, halted: false, multiplier: null, referencePriceUsd: null, referenceAt: null },
+});
 
 describe("trusted issuers", () => {
   it("treats xStocks and Ondo issuer controls as expected, not as high risk", () => {

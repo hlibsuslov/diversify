@@ -20,12 +20,19 @@ export function GasLine({ wallet }: { wallet: Wallet }) {
       <span className="inline-flex items-start gap-1.5">
         <FuelIcon className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
         <span>
-        <Hint term="gasReserve">{t("wallets.gas.gas")}</Hint>: <span className="tabular-nums text-foreground">{formatUnits(g.native, meta.nativeDecimals, 5)} {meta.nativeSymbol}</span>
-        {g.runway !== null && <> &asymp; <span className="tabular-nums">{t.plural("wallets.gas.runway", g.runway)}</span></>}
+          <Hint term="gasReserve">{t("wallets.gas.gas")}</Hint>:{" "}
+          <span className="tabular-nums text-foreground">
+            {formatUnits(g.native, meta.nativeDecimals, 5)} {meta.nativeSymbol}
+          </span>
+          {g.runway !== null && (
+            <>
+              {" "}
+              &asymp; <span className="tabular-nums">{t.plural("wallets.gas.runway", g.runway)}</span>
+            </>
+          )}
         </span>
       </span>
-      {g.low && <Badge variant="danger">{t("home.lowGas.title")}</Badge>
-}
+      {g.low && <Badge variant="danger">{t("home.lowGas.title")}</Badge>}
     </p>
   );
 }

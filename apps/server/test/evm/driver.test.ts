@@ -1,13 +1,4 @@
-import {
-  decodeFunctionData,
-  encodeErrorResult,
-  getAddress,
-  keccak256,
-  pad,
-  parseTransaction,
-  recoverTransactionAddress,
-  toHex,
-} from "viem";
+import { decodeFunctionData, encodeErrorResult, getAddress, keccak256, pad, parseTransaction, recoverTransactionAddress, toHex } from "viem";
 import type { Hex, TransactionSerialized } from "viem";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ChainKey } from "@diversify/shared";
@@ -38,8 +29,7 @@ async function driverWith(chain: ChainKey, handlers: Record<string, RpcHandler>,
   return { driver: new EvmDriver({ chain, rpcUrls: [rpc.url], confirmations }), rpc };
 }
 
-const offlineDriver = (chain: ChainKey = "ethereum") =>
-  new EvmDriver({ chain, rpcUrls: [UNREACHABLE], confirmations: 3 });
+const offlineDriver = (chain: ChainKey = "ethereum") => new EvmDriver({ chain, rpcUrls: [UNREACHABLE], confirmations: 3 });
 
 const uint = (n: bigint): Hex => pad(toHex(n), { size: 32 });
 
@@ -156,9 +146,7 @@ describe("sign", () => {
       maxFeePerGas: 2_050_000_000n, // 2 * 1 gwei base fee + 0.05 gwei tip
       maxPriorityFeePerGas: 50_000_000n,
     });
-    expect(await recoverTransactionAddress({ serializedTransaction: signed.raw as TransactionSerialized })).toBe(
-      "0x7E5F4552091A69125d5DfCb7b8C2659029395Bdf",
-    );
+    expect(await recoverTransactionAddress({ serializedTransaction: signed.raw as TransactionSerialized })).toBe("0x7E5F4552091A69125d5DfCb7b8C2659029395Bdf");
     expect(signed.hash).toBe(keccak256(signed.raw as Hex));
     expect(signed.validity).toEqual({ nonce: 7 });
     const nonceCall = rpc.calls.find((c) => c.method === "eth_getTransactionCount");
@@ -224,9 +212,7 @@ describe("sign", () => {
 
   it("rejects an unknown fee level", async () => {
     const { driver } = await driverWith("ethereum", { eth_getTransactionCount: () => "0x0", ...gasHandlers });
-    await expect(
-      driver.sign(transferTx(OTHER, 1n), driver.parseSecret(KEY_HEX), { feeLevel: "turbo" as never }),
-    ).rejects.toThrow(/Unknown fee level/);
+    await expect(driver.sign(transferTx(OTHER, 1n), driver.parseSecret(KEY_HEX), { feeLevel: "turbo" as never })).rejects.toThrow(/Unknown fee level/);
   });
 
   it("honours an explicit gas limit and skips estimation", async () => {
@@ -457,7 +443,10 @@ describe("getTxStatus", () => {
     const hex = (n: bigint) => `0x${n.toString(16)}`;
     const fee = 21_000n * 1_000_000_000n;
     const E18 = 10n ** 18n;
-    const balances = (before: bigint, after: bigint): RpcHandler => ([, block]) => hex(block === "0x64" ? after : before);
+    const balances =
+      (before: bigint, after: bigint): RpcHandler =>
+      ([, block]) =>
+        hex(block === "0x64" ? after : before);
     const receiptFrom = (from: string, wad: bigint) => rpcReceipt({ from, logs: [unwrap(wad)] });
     const watch = { owner: KEY_ADDRESS, asset: "native" };
 
@@ -609,7 +598,9 @@ describe("buildSwap", () => {
     await expect(d.buildSwap(v3({ dex: "pancake-v3" }), KEY_ADDRESS, OTHER)).rejects.toThrow(/not configured/);
     await expect(d.buildSwap(v3({ assetOut: OTHER }), KEY_ADDRESS, OTHER)).rejects.toThrow(/does not match/);
     await expect(d.buildSwap(v3({ payload: { v: 1, kind: "v3" } }), KEY_ADDRESS, OTHER)).rejects.toThrow();
-    await expect(d.buildSwap(v3({ payload: { v: 1, kind: "v2", path: [WETH, USDC], fees: [], nativeIn: true, nativeOut: false } }), KEY_ADDRESS, OTHER)).rejects.toThrow(/payload is v2/);
+    await expect(
+      d.buildSwap(v3({ payload: { v: 1, kind: "v2", path: [WETH, USDC], fees: [], nativeIn: true, nativeOut: false } }), KEY_ADDRESS, OTHER),
+    ).rejects.toThrow(/payload is v2/);
     await expect(d.buildSwap(v3(), "0x12", OTHER)).rejects.toThrow(/Invalid EVM address/);
   });
 

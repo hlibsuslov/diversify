@@ -10,12 +10,19 @@ const items = [
 describe("splitBatch", () => {
   it("splits by weights", () => {
     const legs = splitBatch({ items, mode: "weights", holdingsUsd: null, batchUsd: 100, maxAssets: 20, minLegUsd: null });
-    expect(legs.map((l) => [l.token, l.shareBps])).toEqual([["a", 5000], ["b", 3000], ["c", 2000]]);
+    expect(legs.map((l) => [l.token, l.shareBps])).toEqual([
+      ["a", 5000],
+      ["b", 3000],
+      ["c", 2000],
+    ]);
   });
 
   it("drift sends money to the most underweight token", () => {
     // Held: a $50, b $50, c $0 — c is 20% target but 0% actual.
-    const holdings = new Map([["a", 50], ["b", 50]]);
+    const holdings = new Map([
+      ["a", 50],
+      ["b", 50],
+    ]);
     const legs = splitBatch({ items, mode: "drift", holdingsUsd: holdings, batchUsd: 10, maxAssets: 1, minLegUsd: null });
     expect(legs).toHaveLength(1);
     expect(legs[0]).toMatchObject({ token: "c", shareBps: 10_000, targetWeightBps: 2000, currentWeightBps: 0 });

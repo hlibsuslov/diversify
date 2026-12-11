@@ -86,9 +86,18 @@ export class ChainRegistry {
       const h = this.health.get(key);
       const rpc = this.rpcUrls(key, own)[0];
       return {
-        key, kind: meta.kind, name: meta.name, nativeSymbol: meta.nativeSymbol, nativeDecimals: meta.nativeDecimals,
-        testnet: meta.testnet, enabled: this.enabled(key), rpcHost: rpc ? safeHost(rpc) : key === "mock" ? "in-memory" : null,
-        healthy: h?.healthy ?? false, head: h?.head ?? null, lastError: h?.lastError ?? null, lastCheckedAt: h?.lastCheckedAt ?? null,
+        key,
+        kind: meta.kind,
+        name: meta.name,
+        nativeSymbol: meta.nativeSymbol,
+        nativeDecimals: meta.nativeDecimals,
+        testnet: meta.testnet,
+        enabled: this.enabled(key),
+        rpcHost: rpc ? safeHost(rpc) : key === "mock" ? "in-memory" : null,
+        healthy: h?.healthy ?? false,
+        head: h?.head ?? null,
+        lastError: h?.lastError ?? null,
+        lastCheckedAt: h?.lastCheckedAt ?? null,
         dexes: meta.dexes,
         vaultAvailable: Boolean(this.config.vaultFactory[key]?.trim()),
       };
@@ -106,6 +115,6 @@ function safeHost(url: string): string {
 }
 
 export function errorMessage(err: unknown): string {
-  const msg = err instanceof Error ? (err as Error & { shortMessage?: string }).shortMessage ?? err.message : String(err);
+  const msg = err instanceof Error ? ((err as Error & { shortMessage?: string }).shortMessage ?? err.message) : String(err);
   return msg.length > 500 ? `${msg.slice(0, 500)}…` : msg;
 }

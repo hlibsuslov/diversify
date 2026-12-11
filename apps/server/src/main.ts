@@ -46,7 +46,9 @@ console.log(`\n${line}\n diversify is running at http://${config.host === "0.0.0
 console.log(` Trading mode: ${app.store.getSettings().tradingMode.toUpperCase()}   Live trading allowed by env: ${config.allowLive ? "YES" : "no"}`);
 console.log(` Vault: ${app.vault.initialized ? (app.vault.unlocked ? "unlocked" : "locked") : "not created yet"}   Chains: ${config.chains.join(", ")}`);
 if (config.mode === "on_demand") {
-  console.log(` Mode: on demand — readiness at /api/ready${config.exitWhenIdleSec > 0 ? `, exits once idle for ${Math.max(config.exitWhenIdleSec, IDLE_SETTLE_MS / 1000)} s` : ""}`);
+  console.log(
+    ` Mode: on demand — readiness at /api/ready${config.exitWhenIdleSec > 0 ? `, exits once idle for ${Math.max(config.exitWhenIdleSec, IDLE_SETTLE_MS / 1000)} s` : ""}`,
+  );
 }
 const code = app.auth.issueSetupCode();
 if (code) console.log(` First sign-in setup code: ${code}  (makes the signing wallet the owner)`);
@@ -62,10 +64,13 @@ async function shutdown(reason: string): Promise<void> {
   if (closing) return;
   closing = true;
   console.log(`${reason}, shutting down…`);
-  const hardStop = setTimeout(() => {
-    console.error("Shutdown took too long, exiting");
-    process.exit(1);
-  }, (config.shutdownGraceSec + 10) * 1000);
+  const hardStop = setTimeout(
+    () => {
+      console.error("Shutdown took too long, exiting");
+      process.exit(1);
+    },
+    (config.shutdownGraceSec + 10) * 1000,
+  );
   hardStop.unref();
   await app.drain();
   const closed = server.close();

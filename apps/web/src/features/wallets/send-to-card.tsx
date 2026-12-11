@@ -68,14 +68,22 @@ export function SendToCard({ chains, wallets, book }: { chains: ChainKey[]; wall
                   disabled={!from}
                   title={from ? undefined : t("wallets.send.noKeyWallet")}
                   onClick={() => from && setSending({ wallet: from, to: first.address })}
-                  aria-label={t("wallets.send.sendAria", { from: from?.label ?? t("wallets.send.walletFallback"), to: first.label, chain: chainShortName(chain) })}
+                  aria-label={t("wallets.send.sendAria", {
+                    from: from?.label ?? t("wallets.send.walletFallback"),
+                    to: first.label,
+                    chain: chainShortName(chain),
+                  })}
                 >
                   {t("wallets.send.send")}
                 </Button>
               ) : (
-                <Button variant="outline" className="h-10 rounded-xl px-4 text-sm" onClick={() => setAdding(chain)} aria-label={t("wallets.send.addAria", { chain: chainShortName(chain) })}>
+                <Button
+                  variant="outline"
+                  className="h-10 rounded-xl px-4 text-sm"
+                  onClick={() => setAdding(chain)}
+                  aria-label={t("wallets.send.addAria", { chain: chainShortName(chain) })}
+                >
                   {t("common.add")}
-
                 </Button>
               )}
             </li>

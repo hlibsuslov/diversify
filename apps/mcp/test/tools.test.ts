@@ -10,14 +10,41 @@ import { USDC, WETH, basketFixture, fakeApi, noted, overviewFixture, strategyFix
 const usdcToken = tokenFixture();
 
 const READ_TOOLS = [
-  "get_overview", "get_settings", "list_chains", "list_wallets", "get_wallet_balances", "get_wallet_gas", "get_deposit_addresses", "list_address_book", "list_baskets",
-  "list_strategies", "get_strategy", "preview_batch", "search_tokens", "get_token", "refresh_token_analysis", "list_deposits", "list_executions",
-  "get_analytics", "list_events", "quote_swap",
+  "get_overview",
+  "get_settings",
+  "list_chains",
+  "list_wallets",
+  "get_wallet_balances",
+  "get_wallet_gas",
+  "get_deposit_addresses",
+  "list_address_book",
+  "list_baskets",
+  "list_strategies",
+  "get_strategy",
+  "preview_batch",
+  "search_tokens",
+  "get_token",
+  "refresh_token_analysis",
+  "list_deposits",
+  "list_executions",
+  "get_analytics",
+  "list_events",
+  "quote_swap",
 ];
 const CONTROL_TOOLS = ["set_strategy_enabled", "emergency_stop", "resume_trading"];
 const ADMIN_TOOLS = [
-  "create_basket", "update_basket", "delete_basket", "create_strategy", "update_strategy", "delete_strategy", "run_strategy_now",
-  "import_token", "set_token_favorite", "update_settings", "derive_wallet", "simulate_deposit",
+  "create_basket",
+  "update_basket",
+  "delete_basket",
+  "create_strategy",
+  "update_strategy",
+  "delete_strategy",
+  "run_strategy_now",
+  "import_token",
+  "set_token_favorite",
+  "update_settings",
+  "derive_wallet",
+  "simulate_deposit",
 ];
 
 describe("tool catalog", () => {
@@ -85,14 +112,24 @@ describe("read tool handlers", () => {
   });
 
   it("list_strategies names baskets and shows the live state", async () => {
-    const strategy = strategyFixture({ state: { pot: [{ asset: "native", symbol: "ETH", decimals: 18, amount: "5000000000000000", usdValue: 15 }], potUsd: 15, activeBasketId: "b1", nextBasketAt: null, nextRunAt: null, lastBatchAt: null, waitingReason: "fee $0.84 > 2% of $15.00" } });
+    const strategy = strategyFixture({
+      state: {
+        pot: [{ asset: "native", symbol: "ETH", decimals: 18, amount: "5000000000000000", usdValue: 15 }],
+        potUsd: 15,
+        activeBasketId: "b1",
+        nextBasketAt: null,
+        nextRunAt: null,
+        lastBatchAt: null,
+        waitingReason: "fee $0.84 > 2% of $15.00",
+      },
+    });
     const { api } = fakeApi({
       "GET /api/strategies": { body: [strategy] },
       "GET /api/baskets": { body: [basketFixture] },
     });
     const text = textOf(await tool("list_strategies").call({}, createToolContext(api)));
 
-    expect(text).toContain('off «Weekly blue chips» [id s1] ethereum: 25% of deposits -> basket «Blue chips»');
+    expect(text).toContain("off «Weekly blue chips» [id s1] ethereum: 25% of deposits -> basket «Blue chips»");
     expect(text).toContain("buys on every deposit; rebalance drift, max 1 asset(s) per buy");
     expect(text).toContain("fees: economy, wait while fee > 2% of batch");
     expect(text).toContain("Pot: 0.005 ETH ($15.00)");
@@ -101,14 +138,34 @@ describe("read tool handlers", () => {
 
   it("preview_batch formats legs and explains an empty pot", async () => {
     const quote = {
-      dex: "uniswap-v3", route: "WETH -> USDC", amountIn: "250000000000000000", expectedOut: "750000000", minOut: "742500000",
-      priceImpactBps: 4, liquidityUsd: null, gasEstimate: null, usdValueIn: 750, warnings: [],
+      dex: "uniswap-v3",
+      route: "WETH -> USDC",
+      amountIn: "250000000000000000",
+      expectedOut: "750000000",
+      minOut: "742500000",
+      priceImpactBps: 4,
+      liquidityUsd: null,
+      gasEstimate: null,
+      usdValueIn: 750,
+      warnings: [],
     };
     const preview = {
       basketId: "b1",
       totalUsd: 10,
       feeEstimateUsd: 0.15,
-      legs: [{ assetIn: "native", assetOut: USDC.toLowerCase(), symbolOut: "USDC", amountIn: "3300000000000000", usdValue: 10, targetWeightBps: 6000, currentWeightBps: 4000, quote, error: null }],
+      legs: [
+        {
+          assetIn: "native",
+          assetOut: USDC.toLowerCase(),
+          symbolOut: "USDC",
+          amountIn: "3300000000000000",
+          usdValue: 10,
+          targetWeightBps: 6000,
+          currentWeightBps: 4000,
+          quote,
+          error: null,
+        },
+      ],
     };
     const routes = {
       "GET /api/strategies/s1": { body: strategyFixture() },
@@ -138,8 +195,26 @@ describe("read tool handlers", () => {
       assetClass: "stock",
       symbol: "TSLAx",
       name: "Tesla xStock",
-      stock: { provider: "xstocks", ticker: "TSLA", isin: "CH1436219252", halted: true, multiplier: 1, referencePriceUsd: 350, referenceAt: "2026-12-09T20:00:00.000Z" },
-      market: { priceUsd: 357, liquidityUsd: 90_000, volume24hUsd: 1000, fdvUsd: null, marketCapUsd: null, priceChange24hPct: 1, pairCreatedAt: null, topPairUrl: null, updatedAt: "2026-12-09T20:00:00.000Z" },
+      stock: {
+        provider: "xstocks",
+        ticker: "TSLA",
+        isin: "CH1436219252",
+        halted: true,
+        multiplier: 1,
+        referencePriceUsd: 350,
+        referenceAt: "2026-12-09T20:00:00.000Z",
+      },
+      market: {
+        priceUsd: 357,
+        liquidityUsd: 90_000,
+        volume24hUsd: 1000,
+        fdvUsd: null,
+        marketCapUsd: null,
+        priceChange24hPct: 1,
+        pairCreatedAt: null,
+        topPairUrl: null,
+        updatedAt: "2026-12-09T20:00:00.000Z",
+      },
     });
     const { api } = fakeApi({ [`GET /api/tokens/ethereum/${USDC.toLowerCase()}`]: { body: stock } });
     const text = textOf(await tool("get_token").call({ chain: "ethereum", address: USDC }, createToolContext(api)));
@@ -232,15 +307,51 @@ describe("read tool handlers", () => {
 
   it("list_deposits and list_executions read the server's paged { items, total } shape", async () => {
     const deposit = {
-      id: "d1", chain: "ethereum", walletId: "w1", txHash: "0xabc0000000000000000000000000000000000000000000000000000000000001", logIndex: -1,
-      asset: "native", symbol: "ETH", decimals: 18, amount: "500000000000000000", fromAddress: null, blockNumber: "1", status: "confirmed",
-      usdValue: 1500, simulated: false, detectedAt: "2026-01-01T00:00:00.000Z",
+      id: "d1",
+      chain: "ethereum",
+      walletId: "w1",
+      txHash: "0xabc0000000000000000000000000000000000000000000000000000000000001",
+      logIndex: -1,
+      asset: "native",
+      symbol: "ETH",
+      decimals: 18,
+      amount: "500000000000000000",
+      fromAddress: null,
+      blockNumber: "1",
+      status: "confirmed",
+      usdValue: 1500,
+      simulated: false,
+      detectedAt: "2026-01-01T00:00:00.000Z",
     };
     const execution = {
-      id: "e1", kind: "auto_buy", mode: "paper", status: "confirmed", chain: "ethereum", walletId: "w1", depositId: "d1", strategyId: "s1", batchId: "bt1", parentId: null,
-      assetIn: "native", assetOut: USDC.toLowerCase(), amountIn: "125000000000000000", expectedOut: "375000000", minOut: "371000000", actualOut: "374000000",
-      toAddress: null, dex: "uniswap-v3", route: null, priceImpactBps: 3, usdValue: 375, txHash: null, feeNative: null, feeUsd: null, error: null,
-      attempts: 1, createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z",
+      id: "e1",
+      kind: "auto_buy",
+      mode: "paper",
+      status: "confirmed",
+      chain: "ethereum",
+      walletId: "w1",
+      depositId: "d1",
+      strategyId: "s1",
+      batchId: "bt1",
+      parentId: null,
+      assetIn: "native",
+      assetOut: USDC.toLowerCase(),
+      amountIn: "125000000000000000",
+      expectedOut: "375000000",
+      minOut: "371000000",
+      actualOut: "374000000",
+      toAddress: null,
+      dex: "uniswap-v3",
+      route: null,
+      priceImpactBps: 3,
+      usdValue: 375,
+      txHash: null,
+      feeNative: null,
+      feeUsd: null,
+      error: null,
+      attempts: 1,
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:00.000Z",
     };
     const { api, calls } = fakeApi({
       "GET /api/deposits": { body: { items: [deposit], total: 41 } },
@@ -263,12 +374,24 @@ describe("read tool handlers", () => {
 
   it("list_address_book and get_settings summarise their data", async () => {
     const settings = {
-      tradingMode: "paper", liveAllowedByEnv: false, killSwitch: false, sources: defaultSources(), gasReserve: { ethereum: "5000000000000000" }, confirmations: { ethereum: 3 },
-      marketData: { dexscreener: true, tokenLists: true, jupiterTokens: false }, maxDepositAgeSec: 3600, globalMaxTradeUsd: 250, globalDailyCapUsd: null,
+      tradingMode: "paper",
+      liveAllowedByEnv: false,
+      killSwitch: false,
+      sources: defaultSources(),
+      gasReserve: { ethereum: "5000000000000000" },
+      confirmations: { ethereum: 3 },
+      marketData: { dexscreener: true, tokenLists: true, jupiterTokens: false },
+      maxDepositAgeSec: 3600,
+      globalMaxTradeUsd: 250,
+      globalDailyCapUsd: null,
       gasTopUp: { enabled: true, refillMultiple: 3 },
     };
     const { api } = fakeApi({
-      "GET /api/address-book": { body: [{ id: "a1", chain: "ethereum", address: "0x2222222222222222222222222222222222222222", label: "Cold wallet", createdAt: "2026-01-01T00:00:00.000Z" }] },
+      "GET /api/address-book": {
+        body: [
+          { id: "a1", chain: "ethereum", address: "0x2222222222222222222222222222222222222222", label: "Cold wallet", createdAt: "2026-01-01T00:00:00.000Z" },
+        ],
+      },
       "GET /api/settings": { body: settings },
     });
     const ctx = createToolContext(api);
@@ -352,7 +475,16 @@ describe("over the MCP protocol", () => {
     expect(tools).toHaveLength(createTools().length);
     const search = tools.find((t) => t.name === "search_tokens");
     expect(search?.annotations?.readOnlyHint).toBe(true);
-    expect(Object.keys(search?.inputSchema.properties ?? {})).toEqual(["query", "chain", "assetClass", "verifiedOnly", "minLiquidityUsd", "maxRisk", "sort", "limit"]);
+    expect(Object.keys(search?.inputSchema.properties ?? {})).toEqual([
+      "query",
+      "chain",
+      "assetClass",
+      "verifiedOnly",
+      "minLiquidityUsd",
+      "maxRisk",
+      "sort",
+      "limit",
+    ]);
     expect(tools.find((t) => t.name === "get_overview")?.inputSchema.type).toBe("object");
     expect(tools.find((t) => t.name === "emergency_stop")?.inputSchema.required).toEqual(["reason"]);
   });

@@ -139,7 +139,17 @@ function injectedEvm(): EvmWallet | null {
   if (!provider) return null;
   const flags = provider as unknown as Record<string, unknown>;
   // Several wallets claim isMetaMask for compatibility, so the specific flags come first.
-  const name = flags.isRabby ? "Rabby" : flags.isPhantom ? "Phantom" : flags.isCoinbaseWallet ? "Coinbase Wallet" : flags.isBraveWallet ? "Brave Wallet" : flags.isMetaMask ? "MetaMask" : null;
+  const name = flags.isRabby
+    ? "Rabby"
+    : flags.isPhantom
+      ? "Phantom"
+      : flags.isCoinbaseWallet
+        ? "Coinbase Wallet"
+        : flags.isBraveWallet
+          ? "Brave Wallet"
+          : flags.isMetaMask
+            ? "MetaMask"
+            : null;
   return { id: "evm:injected", kind: "evm", name, icon: null, provider };
 }
 

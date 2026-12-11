@@ -37,7 +37,14 @@ export function useKillSwitchDialog() {
       {!on && (
         <Field>
           <FieldLabel htmlFor="kill-reason">{t("killSwitch.reasonLabel")}</FieldLabel>
-          <Input id="kill-reason" value={reason} maxLength={200} onChange={(e) => setReason(e.target.value)} placeholder={t("killSwitch.reasonPlaceholder")} autoComplete="off" />
+          <Input
+            id="kill-reason"
+            value={reason}
+            maxLength={200}
+            onChange={(e) => setReason(e.target.value)}
+            placeholder={t("killSwitch.reasonPlaceholder")}
+            autoComplete="off"
+          />
           <FieldDescription>{t("killSwitch.reasonHelp")}</FieldDescription>
         </Field>
       )}

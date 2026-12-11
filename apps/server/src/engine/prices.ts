@@ -41,7 +41,7 @@ export class PriceService {
   }
 
   async priceUsd(chain: ChainKey, asset: string): Promise<number | null> {
-    if (chain === "mock") return asset === NATIVE ? MOCK_NATIVE_PRICE_USD : MOCK_TOKENS.find((t) => t.address === asset)?.priceUsd ?? null;
+    if (chain === "mock") return asset === NATIVE ? MOCK_NATIVE_PRICE_USD : (MOCK_TOKENS.find((t) => t.address === asset)?.priceUsd ?? null);
     if (STABLECOINS[chain]?.includes(asset)) return 1;
     const lookup = asset === NATIVE ? WRAPPED_NATIVE[chain] : asset;
     if (!lookup) return null; // testnets: no meaningful USD price

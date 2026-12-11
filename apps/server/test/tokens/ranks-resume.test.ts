@@ -11,7 +11,11 @@ const USDC = "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48";
 const NEW_TOKEN = "0x7777777777777777777777777777777777777777";
 
 const filler = Array.from({ length: 120 }, (_, i) => ({ id: `filler-${i}`, symbol: `f${i}`, name: `Filler ${i}`, market_cap_rank: 100 + i }));
-const markets = [{ id: "usd-coin", symbol: "usdc", name: "USDC", market_cap_rank: 4 }, { id: "newcoin", symbol: "new", name: "New", market_cap_rank: 10 }, ...filler];
+const markets = [
+  { id: "usd-coin", symbol: "usdc", name: "USDC", market_cap_rank: 4 },
+  { id: "newcoin", symbol: "new", name: "New", market_cap_rank: 10 },
+  ...filler,
+];
 const coinList = [
   { id: "usd-coin", platforms: { ethereum: USDC } },
   { id: "newcoin", platforms: { ethereum: NEW_TOKEN } },
@@ -33,7 +37,10 @@ function build(ranksTtlMs?: number) {
     },
   };
   const chains = { enabled: (c: ChainKey) => c === "ethereum", get: () => driver } as unknown as ChainRegistry;
-  return new TokenCatalog(store, chains, new EventBus(store), { coingecko: { minIntervalMs: 0, retryDelayMs: 0, top: 250 }, ...(ranksTtlMs && { ranksTtlMs }) });
+  return new TokenCatalog(store, chains, new EventBus(store), {
+    coingecko: { minIntervalMs: 0, retryDelayMs: 0, top: 250 },
+    ...(ranksTtlMs && { ranksTtlMs }),
+  });
 }
 
 const coingeckoRequests = () => requestedUrls(fetchMock).filter((u) => u.includes("coingecko")).length;
@@ -56,7 +63,17 @@ beforeEach(() => {
   });
   vi.spyOn(console, "warn").mockImplementation(() => undefined);
   vi.spyOn(console, "log").mockImplementation(() => undefined);
-  store.upsertTokenSeed({ chain: "ethereum", address: USDC, symbol: "USDC", name: "USDC", decimals: 6, logoUrl: null, source: "uniswap", verified: false, tags: [] });
+  store.upsertTokenSeed({
+    chain: "ethereum",
+    address: USDC,
+    symbol: "USDC",
+    name: "USDC",
+    decimals: 6,
+    logoUrl: null,
+    source: "uniswap",
+    verified: false,
+    tags: [],
+  });
   catalog = build();
 });
 afterEach(() => {

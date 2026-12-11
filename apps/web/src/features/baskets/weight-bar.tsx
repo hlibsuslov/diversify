@@ -30,9 +30,16 @@ export function WeightBar({ chain, items, size = "md", legendLimit, className }:
   const hidden = items.length - shown.length;
   return (
     <div className={cn("flex flex-col gap-2", className)}>
-      <div className={cn("flex w-full gap-px overflow-hidden rounded-md bg-card", size === "sm" ? "h-2" : "h-3")} role="img" aria-label={t("baskets.bar.weights", { list: items.map((i) => formatPct(i.bps / 100, { digits: 1 })).join(", ") })}>
+      <div
+        className={cn("flex w-full gap-px overflow-hidden rounded-md bg-card", size === "sm" ? "h-2" : "h-3")}
+        role="img"
+        aria-label={t("baskets.bar.weights", { list: items.map((i) => formatPct(i.bps / 100, { digits: 1 })).join(", ") })}
+      >
         {items.map((item, i) => (
-          <span key={`${item.token ?? "empty"}-${i}`} style={{ width: `${item.bps / 100}%`, background: item.token ? segmentColor(i, items.length) : "var(--muted)" }} />
+          <span
+            key={`${item.token ?? "empty"}-${i}`}
+            style={{ width: `${item.bps / 100}%`, background: item.token ? segmentColor(i, items.length) : "var(--muted)" }}
+          />
         ))}
       </div>
       <ul className="flex flex-wrap gap-x-3 gap-y-1 text-xs">

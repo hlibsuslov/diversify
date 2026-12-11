@@ -60,9 +60,18 @@ function ForgotPassword() {
       >
         {t("auth.vault.forgot")}
       </button>
-      <div id="forgot-note" hidden={!open} className="flex flex-col items-center gap-2 text-center text-sm text-balance text-muted-foreground motion-safe:animate-in motion-safe:fade-in">
+      <div
+        id="forgot-note"
+        hidden={!open}
+        className="flex flex-col items-center gap-2 text-center text-sm text-balance text-muted-foreground motion-safe:animate-in motion-safe:fade-in"
+      >
         <p>{t("auth.vault.forgotNote")}</p>
-        <a href={RECOVERY_GUIDE} target="_blank" rel="noreferrer noopener" className="inline-flex items-center gap-1 rounded-sm font-medium text-link underline-offset-4 outline-none hover:underline focus-visible:bg-accent">
+        <a
+          href={RECOVERY_GUIDE}
+          target="_blank"
+          rel="noreferrer noopener"
+          className="inline-flex items-center gap-1 rounded-sm font-medium text-link underline-offset-4 outline-none hover:underline focus-visible:bg-accent"
+        >
           {t("auth.vault.recoveryGuide")}
           <ArrowUpRightIcon className="size-3.5" aria-hidden="true" />
           <span className="sr-only">{t("auth.picker.newTab")}</span>
@@ -173,13 +182,26 @@ export function UnlockVault() {
 
             <Button type="submit" size="lg" className={cn("h-11 w-full rounded-xl text-sm", opened && "disabled:opacity-100")} disabled={busy || wait > 0}>
               {unlock.isPending ? <Spinner data-icon="inline-start" /> : null}
-              {opened ? t("auth.vault.unlocked") : wait > 0 ? t("auth.vault.retryIn", { seconds: wait }) : unlock.isPending ? t("auth.vault.unlocking") : t("auth.vault.unlock")}
+              {opened
+                ? t("auth.vault.unlocked")
+                : wait > 0
+                  ? t("auth.vault.retryIn", { seconds: wait })
+                  : unlock.isPending
+                    ? t("auth.vault.unlocking")
+                    : t("auth.vault.unlock")}
             </Button>
           </form>
 
           {canUsePasskey && (
             <div className="flex flex-col gap-1.5">
-              <Button type="button" variant="ghost" size="lg" className="h-11 w-full rounded-xl text-sm text-muted-foreground hover:text-foreground" disabled={busy} onClick={() => withPasskey.mutate()}>
+              <Button
+                type="button"
+                variant="ghost"
+                size="lg"
+                className="h-11 w-full rounded-xl text-sm text-muted-foreground hover:text-foreground"
+                disabled={busy}
+                onClick={() => withPasskey.mutate()}
+              >
                 {withPasskey.isPending ? <Spinner data-icon="inline-start" /> : <FingerprintIcon data-icon="inline-start" />}
                 {t("security.passkeys.unlock")}
               </Button>

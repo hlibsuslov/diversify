@@ -7,7 +7,19 @@ export function Surface({ className, ...props }: ComponentProps<"div">) {
 }
 
 /** Section title on the left (with an optional one-line subtitle), one quiet action on the right. */
-export function SectionHead({ title, description, action, id, className }: { title: ReactNode; description?: ReactNode; action?: ReactNode; id?: string; className?: string }) {
+export function SectionHead({
+  title,
+  description,
+  action,
+  id,
+  className,
+}: {
+  title: ReactNode;
+  description?: ReactNode;
+  action?: ReactNode;
+  id?: string;
+  className?: string;
+}) {
   const heading = (
     <h2 id={id} className="text-xl font-semibold tracking-tight">
       {title}

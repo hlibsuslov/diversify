@@ -1,15 +1,7 @@
 import { NATIVE } from "@diversify/shared";
 import { encodeFunctionData, zeroAddress } from "viem";
 import type { Address, Hex } from "viem";
-import type {
-  PreparedTx,
-  SwapQuote,
-  UnsignedTxRequest,
-  VaultInit,
-  VaultState,
-  VaultSupport,
-  VaultTokenPolicy,
-} from "../types.ts";
+import type { PreparedTx, SwapQuote, UnsignedTxRequest, VaultInit, VaultState, VaultSupport, VaultTokenPolicy } from "../types.ts";
 import { erc20Abi, v3FactoryAbi } from "./abis.ts";
 import type { EvmClient } from "./client.ts";
 import type { EvmChainConfig, V3Dex } from "./dexes.ts";
@@ -121,20 +113,11 @@ export class EvmVault implements VaultSupport {
     this.ownerTx = {
       create: (owner, salt, init) => this.createTx(owner, salt, init),
       setTokenPolicies: (vault, policies) =>
-        this.unsigned(
-          vault,
-          encodeFunctionData({ abi: diversifyVaultAbi, functionName: "setTokenPolicies", args: [policies.map(toTokenConfig)] }),
-        ),
+        this.unsigned(vault, encodeFunctionData({ abi: diversifyVaultAbi, functionName: "setTokenPolicies", args: [policies.map(toTokenConfig)] })),
       setDestination: (vault, destination, allowed) =>
-        this.unsigned(
-          vault,
-          encodeFunctionData({ abi: diversifyVaultAbi, functionName: "setDestination", args: [toAddress(destination), allowed] }),
-        ),
+        this.unsigned(vault, encodeFunctionData({ abi: diversifyVaultAbi, functionName: "setDestination", args: [toAddress(destination), allowed] })),
       setPools: (vault, pools, allowed) =>
-        this.unsigned(
-          vault,
-          encodeFunctionData({ abi: diversifyVaultAbi, functionName: "setPools", args: [pools.map(toAddress), allowed] }),
-        ),
+        this.unsigned(vault, encodeFunctionData({ abi: diversifyVaultAbi, functionName: "setPools", args: [pools.map(toAddress), allowed] })),
       setOperator: (vault, operator) =>
         this.unsigned(vault, encodeFunctionData({ abi: diversifyVaultAbi, functionName: "setOperator", args: [toAddress(operator)] })),
       pause: (vault) => this.unsigned(vault, encodeFunctionData({ abi: diversifyVaultAbi, functionName: "pause" })),
@@ -188,18 +171,13 @@ export class EvmVault implements VaultSupport {
     }
     const wanted = [...new Set(tokens.filter((t) => t !== NATIVE).map(toAddress))];
     const queried = pools ? [...new Set(pools.map(toAddress))] : await this.suggestedPoolAddresses(wanted);
-    const read = <F extends "owner" | "operator" | "paused">(functionName: F) =>
-      this.o.client.readContract({ address, abi: diversifyVaultAbi, functionName });
+    const read = <F extends "owner" | "operator" | "paused">(functionName: F) => this.o.client.readContract({ address, abi: diversifyVaultAbi, functionName });
     try {
       const [owner, operator, paused, policies, flags] = await Promise.all([
         read("owner"),
         read("operator"),
         read("paused"),
-        Promise.all(
-          wanted.map((token) =>
-            this.o.client.readContract({ address, abi: diversifyVaultAbi, functionName: "tokenPolicy", args: [token] }),
-          ),
-        ),
+        Promise.all(wanted.map((token) => this.o.client.readContract({ address, abi: diversifyVaultAbi, functionName: "tokenPolicy", args: [token] }))),
         this.allowedFlags(address, queried, 0),
       ]);
       return {
@@ -236,9 +214,7 @@ export class EvmVault implements VaultSupport {
       else missing.push(pool);
     }
     const fresh = await Promise.all(
-      missing.map((pool) =>
-        this.o.client.readContract({ address: vault, abi: diversifyVaultAbi, functionName: "allowedPool", args: [pool] }),
-      ),
+      missing.map((pool) => this.o.client.readContract({ address: vault, abi: diversifyVaultAbi, functionName: "allowedPool", args: [pool] })),
     );
     missing.forEach((pool, i) => {
       const allowed = fresh[i] === true;
@@ -275,9 +251,7 @@ export class EvmVault implements VaultSupport {
     hubs.forEach((a, i) => hubs.slice(i + 1).forEach((b) => addPair(a, b, a)));
 
     const dexes = cfg.dexes.filter((d): d is V3Dex => d.kind === "v3");
-    const lookups = dexes.flatMap((dex) =>
-      [...pairs.values()].flatMap((pair) => dex.feeTiers.map((fee) => ({ dex, pair, fee }))),
-    );
+    const lookups = dexes.flatMap((dex) => [...pairs.values()].flatMap((pair) => dex.feeTiers.map((fee) => ({ dex, pair, fee }))));
     if (lookups.length === 0) return [];
     const found = await client.multicall({
       allowFailure: false,
@@ -329,19 +303,14 @@ export class EvmVault implements VaultSupport {
     }
     const predicted = toAddress(await this.predict(ownerAddress, salt));
     if (await this.hasCode(predicted)) throw new Error(`A vault already exists at ${predicted}`);
-    return this.unsigned(
-      factory,
-      encodeFunctionData({ abi: diversifyVaultFactoryAbi, functionName: "create", args: [ownerAddress, toSalt(salt), params] }),
-    );
+    return this.unsigned(factory, encodeFunctionData({ abi: diversifyVaultFactoryAbi, functionName: "create", args: [ownerAddress, toSalt(salt), params] }));
   }
 
   // --- operator transactions ------------------------------------------------------------------------------
 
   private operatorTx(label: string, vault: Address, operator: Address, data: Hex, dependsOnPrevious: boolean): PreparedTx {
     const payload: EvmTxPayload = { to: vault, data, value: "0" };
-    return dependsOnPrevious
-      ? { label, payload, from: operator, dependsOnPrevious: true }
-      : { label, payload, from: operator };
+    return dependsOnPrevious ? { label, payload, from: operator, dependsOnPrevious: true } : { label, payload, from: operator };
   }
 
   async buildForward(vault: string, operator: string, asset: string, to: string, amount: bigint): Promise<PreparedTx[]> {
@@ -368,7 +337,10 @@ export class EvmVault implements VaultSupport {
       throw new Error("Vault mode cannot output the native coin: request a token as assetOut (or top up gas from the owner's wallet)");
     }
     if (dex.kind !== "v3" || payload.kind !== "v3") {
-      const v3 = cfg.dexes.filter((d) => d.kind === "v3").map((d) => d.id).join(", ");
+      const v3 = cfg.dexes
+        .filter((d) => d.kind === "v3")
+        .map((d) => d.id)
+        .join(", ");
       throw new Error(`Vault mode supports V3 routes only, but the quote is from ${dex.id}; quote with dexes: [${v3}]`);
     }
     const vaultAddress = toAddress(vault);
@@ -448,7 +420,11 @@ export class EvmVault implements VaultSupport {
     try {
       const best = await bestRoute(client, [dex], candidatePaths(tokenIn, tokenOut, intermediates), quote.amountIn, async (routes) => {
         found = routes;
-        const flags = await this.allowedFlags(vault, routes.flatMap((r) => r.pools), POOL_CACHE_MS);
+        const flags = await this.allowedFlags(
+          vault,
+          routes.flatMap((r) => r.pools),
+          POOL_CACHE_MS,
+        );
         const allowed = routes.filter((r) => r.pools.every((pool) => flags.get(pool) === true));
         kept = allowed.length;
         return allowed;

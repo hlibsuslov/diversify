@@ -72,9 +72,18 @@ describe("fetchXStocks", () => {
   it("walks every page until hasNextPage is false and skips malformed nodes and addresses", async () => {
     const fetchMock = mockFetch((url) => {
       const page = Number(new URL(url).searchParams.get("page"));
-      const node = page === 0
-        ? xNode()
-        : xNode({ symbol: "AAPLx", name: "Apple xStock", underlyingSymbol: "AAPL", deployments: [{ address: "not-an-address", network: "Ethereum" }, { address: "0x3333333333333333333333333333333333333333", network: "Ethereum" }] });
+      const node =
+        page === 0
+          ? xNode()
+          : xNode({
+              symbol: "AAPLx",
+              name: "Apple xStock",
+              underlyingSymbol: "AAPL",
+              deployments: [
+                { address: "not-an-address", network: "Ethereum" },
+                { address: "0x3333333333333333333333333333333333333333", network: "Ethereum" },
+              ],
+            });
       return json({ nodes: [node, { broken: true }], page: { currentPage: page, hasNextPage: page < 1 } });
     });
     const seeds = await fetchXStocks(FAST);
@@ -145,7 +154,15 @@ describe("fetchOndoStocks", () => {
     name: "Ondo Tokenized Stocks List",
     tokens: [
       { chainId: 1, address: "0xAcE8E719899F6E91831B18AE746C9A965c2119F1", name: "Ondo U.S. Dollar Token", symbol: "USDon", decimals: 18, tags: ["ondo"] },
-      { chainId: 1, address: "0x9DCf7f739B8C0270E2FC0Cc8D0DaBe355a150dBa", name: "iShares Russell 2000 Value ETF (Ondo Tokenized)", symbol: "IWNon", decimals: 18, logoURI: "https://cdn.ondo.finance/iwnon.png", tags: ["ondo"] },
+      {
+        chainId: 1,
+        address: "0x9DCf7f739B8C0270E2FC0Cc8D0DaBe355a150dBa",
+        name: "iShares Russell 2000 Value ETF (Ondo Tokenized)",
+        symbol: "IWNon",
+        decimals: 18,
+        logoURI: "https://cdn.ondo.finance/iwnon.png",
+        tags: ["ondo"],
+      },
       { chainId: 56, address: "0x3807562A482B824C08A564DFefcc471806d3E00a", name: "NVIDIA (Ondo Tokenized)", symbol: "NVDAon", decimals: 18, tags: ["ondo"] },
       { chainId: 1, address: "0x4444444444444444444444444444444444444444", name: "Ondo U.S. Dollar Yield", symbol: "USDY", decimals: 18, tags: ["ondo"] },
       { chainId: 137, address: "0x5555555555555555555555555555555555555555", name: "Polygon token", symbol: "POLYon", decimals: 18 },
@@ -154,7 +171,15 @@ describe("fetchOndoStocks", () => {
   const NVDA_SOL = "gEGtLTPNQ7jcg25zTetkbmF7teoDLcrfTnQfmn2ondo";
   const CLONE = "FakeNVDAondo1111111111111111111111111111111";
   const jupiter = [
-    { id: NVDA_SOL, name: "NVIDIA (Ondo Tokenized)", symbol: "NVDAon", icon: "https://static.jup.ag/nvda.webp", decimals: 9, isVerified: true, tags: ["verified", "ondo", "stocks"] },
+    {
+      id: NVDA_SOL,
+      name: "NVIDIA (Ondo Tokenized)",
+      symbol: "NVDAon",
+      icon: "https://static.jup.ag/nvda.webp",
+      decimals: 9,
+      isVerified: true,
+      tags: ["verified", "ondo", "stocks"],
+    },
     { id: CLONE, name: "NVIDIA (Ondo Tokenized)", symbol: "NVDAon", decimals: 9, isVerified: false, tags: ["ondo"] },
     { id: "So11111111111111111111111111111111111111112", name: "Wrapped SOL", symbol: "SOL", decimals: 9, isVerified: true, tags: ["verified"] },
   ];
@@ -183,8 +208,28 @@ describe("fetchOndoStocks", () => {
   it("reuses already fetched Solana seeds instead of downloading Jupiter again", async () => {
     const fetchMock = mockFetch((url) => (url === ONDO_LIST ? json(ondoList) : json(jupiter)));
     const solanaTokens = [
-      { chain: "solana" as const, address: NVDA_SOL, symbol: "NVDAon", name: "NVIDIA", decimals: 9, logoUrl: null, source: "jupiter", verified: true, tags: ["ondo"] },
-      { chain: "solana" as const, address: CLONE, symbol: "NVDAon", name: "Clone", decimals: 9, logoUrl: null, source: "jupiter", verified: false, tags: ["ondo"] },
+      {
+        chain: "solana" as const,
+        address: NVDA_SOL,
+        symbol: "NVDAon",
+        name: "NVIDIA",
+        decimals: 9,
+        logoUrl: null,
+        source: "jupiter",
+        verified: true,
+        tags: ["ondo"],
+      },
+      {
+        chain: "solana" as const,
+        address: CLONE,
+        symbol: "NVDAon",
+        name: "Clone",
+        decimals: 9,
+        logoUrl: null,
+        source: "jupiter",
+        verified: false,
+        tags: ["ondo"],
+      },
     ];
     const seeds = await fetchOndoStocks({ solanaTokens });
 

@@ -9,7 +9,8 @@ export function registerPrompts(server: McpServer): void {
     GUIDE_URI,
     {
       title: "diversify guide and safety model",
-      description: "How to configure diversify safely: what a key can and cannot do, concepts, asset selection, sizing for small deposits and the approval workflow.",
+      description:
+        "How to configure diversify safely: what a key can and cannot do, concepts, asset selection, sizing for small deposits and the approval workflow.",
       mimeType: "text/markdown",
     },
     async (uri) => ({ contents: [{ uri: uri.href, mimeType: "text/markdown", text: GUIDE }] }),
@@ -44,7 +45,8 @@ export function registerPrompts(server: McpServer): void {
     "review_portfolio",
     {
       title: "Review the portfolio",
-      description: "Read-only review of wallets, gas, baskets, strategies, results, failures and token risk, ending with a prioritised list of fixes for the owner to approve.",
+      description:
+        "Read-only review of wallets, gas, baskets, strategies, results, failures and token risk, ending with a prioritised list of fixes for the owner to approve.",
       argsSchema: { focus: z.string().optional().describe('Optional focus, e.g. "fees" or "the Solana strategy".') },
     },
     (args) => ({

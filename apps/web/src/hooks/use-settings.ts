@@ -26,8 +26,7 @@ function useSettingsMutation<V>(fn: (v: V) => Promise<unknown>) {
 
 export const useUpdateSettings = () => useSettingsMutation((patch: SettingsPatchInput) => api.patch("/settings", patch));
 
-export const useSetTradingMode = () =>
-  useSettingsMutation((v: { mode: "paper" | "live"; confirmPhrase?: string }) => api.post("/settings/trading-mode", v));
+export const useSetTradingMode = () => useSettingsMutation((v: { mode: "paper" | "live"; confirmPhrase?: string }) => api.post("/settings/trading-mode", v));
 
 export const useSetKillSwitch = () => useSettingsMutation((v: { on: boolean; reason?: string }) => api.post("/settings/kill-switch", v));
 

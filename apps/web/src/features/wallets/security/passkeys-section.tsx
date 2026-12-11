@@ -36,7 +36,12 @@ export function PasskeysSection({ unlocked }: { unlocked: boolean }) {
       {list.length > 0 && (
         <ul className="divide-y divide-border/70 border-t border-border/70">
           {list.map((p) => (
-            <PasskeyRow key={p.id} passkey={p} removing={remove.isPending && remove.variables === p.id} onRemove={() => remove.mutate(p.id, { onSuccess: () => toast.success(t("security.passkeys.removed")) })} />
+            <PasskeyRow
+              key={p.id}
+              passkey={p}
+              removing={remove.isPending && remove.variables === p.id}
+              onRemove={() => remove.mutate(p.id, { onSuccess: () => toast.success(t("security.passkeys.removed")) })}
+            />
           ))}
         </ul>
       )}
@@ -108,11 +113,25 @@ function AddForm({ onClose }: { onClose: () => void }) {
         <FieldGroup>
           <Field>
             <FieldLabel htmlFor="passkey-name">{t("security.passkeys.name")}</FieldLabel>
-            <Input id="passkey-name" maxLength={64} value={name} onChange={(e) => setName(e.target.value)} placeholder={t("security.passkeys.namePlaceholder")} autoFocus />
+            <Input
+              id="passkey-name"
+              maxLength={64}
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder={t("security.passkeys.namePlaceholder")}
+              autoFocus
+            />
           </Field>
           <Field data-invalid={register.isError || undefined}>
             <FieldLabel htmlFor="passkey-password">{t("auth.vault.masterPassword")}</FieldLabel>
-            <Input id="passkey-password" type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} aria-invalid={register.isError} />
+            <Input
+              id="passkey-password"
+              type="password"
+              autoComplete="current-password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              aria-invalid={register.isError}
+            />
             {register.isError ? <FieldError>{register.error.message}</FieldError> : <FieldDescription>{t("security.passkeys.addHelp")}</FieldDescription>}
           </Field>
         </FieldGroup>

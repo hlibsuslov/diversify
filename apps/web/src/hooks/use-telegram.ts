@@ -58,7 +58,13 @@ export function usePatchTelegram() {
       await qc.cancelQueries({ queryKey: qk.telegram });
       const previous = qc.getQueryData<TelegramStatus>(qk.telegram);
       qc.setQueryData<TelegramStatus>(qk.telegram, (old) =>
-        old ? { ...old, ...(v.ownerUsername && { ownerUsername: v.ownerUsername.replace(/^@/, "") }), notifications: { ...old.notifications, ...v.notifications } } : old,
+        old
+          ? {
+              ...old,
+              ...(v.ownerUsername && { ownerUsername: v.ownerUsername.replace(/^@/, "") }),
+              notifications: { ...old.notifications, ...v.notifications },
+            }
+          : old,
       );
       return { previous };
     },

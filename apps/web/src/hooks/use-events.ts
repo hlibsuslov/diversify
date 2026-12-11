@@ -10,8 +10,7 @@ export function useEvents(level: EventLevel | undefined) {
   return useInfiniteQuery({
     queryKey: qk.events({ level: level ?? null }),
     initialPageParam: undefined as number | undefined,
-    queryFn: async ({ pageParam, signal }) =>
-      api.get<EventEntry[]>("/events", { level, limit: PAGE_SIZE, beforeId: pageParam }, signal),
+    queryFn: async ({ pageParam, signal }) => api.get<EventEntry[]>("/events", { level, limit: PAGE_SIZE, beforeId: pageParam }, signal),
     getNextPageParam: (last) => (last.length < PAGE_SIZE ? undefined : last.at(-1)?.id),
   });
 }

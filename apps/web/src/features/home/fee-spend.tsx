@@ -19,7 +19,10 @@ function MonthBar({ label, value, max, muted }: { label: string; value: number; 
     <div className="grid grid-cols-[6.5rem_minmax(0,1fr)_4.5rem] items-center gap-3 text-sm">
       <span className="truncate text-muted-foreground">{label}</span>
       <span className="h-2 overflow-hidden rounded-full bg-muted" aria-hidden="true">
-        <span className={cn("block h-full rounded-full", muted ? "bg-muted-foreground/40" : "bg-primary")} style={{ width: `${max > 0 ? Math.max(2, (value / max) * 100) : 0}%` }} />
+        <span
+          className={cn("block h-full rounded-full", muted ? "bg-muted-foreground/40" : "bg-primary")}
+          style={{ width: `${max > 0 ? Math.max(2, (value / max) * 100) : 0}%` }}
+        />
       </span>
       <span className="text-right font-medium tabular-nums">{formatUsd(value)}</span>
     </div>
@@ -34,7 +37,8 @@ export function FeeSpend() {
   const months = useMemo(() => {
     const daily = analytics.data?.daily;
     if (!daily) return null;
-    const sum = (key: string) => daily.filter((d) => d.day.startsWith(key)).reduce((n, d) => ({ fees: n.fees + d.feesUsd, buys: n.buys + d.buys }), { fees: 0, buys: 0 });
+    const sum = (key: string) =>
+      daily.filter((d) => d.day.startsWith(key)).reduce((n, d) => ({ fees: n.fees + d.feesUsd, buys: n.buys + d.buys }), { fees: 0, buys: 0 });
     return { now: sum(monthKey(0)), last: sum(monthKey(1)) };
   }, [analytics.data]);
 
@@ -53,7 +57,9 @@ export function FeeSpend() {
             </p>
             <p className="text-3xl leading-none font-semibold tracking-tight tabular-nums">{formatUsd(months.now.fees)}</p>
             <p className="text-sm text-muted-foreground">
-              {months.now.buys > 0 ? t.plural("home.fees.summary", months.now.buys, { avg: formatUsd(months.now.fees / months.now.buys) }) : t("home.fees.none")}
+              {months.now.buys > 0
+                ? t.plural("home.fees.summary", months.now.buys, { avg: formatUsd(months.now.fees / months.now.buys) })
+                : t("home.fees.none")}
             </p>
           </div>
           <div className="flex min-w-0 flex-1 flex-col gap-3 border-t border-border/70 pt-5 @2xl:border-t-0 @2xl:pt-0">

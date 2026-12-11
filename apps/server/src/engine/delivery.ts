@@ -24,7 +24,11 @@ export interface DeliveryChoice {
  *   through its own forward route: its swap needs the output to land in the vault so its balance checks (TWAP, minOut) hold.
  * - direct: the swap itself pays the recipient. The driver may still refuse (DirectUnsupportedError); the policy then decides.
  */
-export function chooseDelivery(e: Pick<ExecutionRow, "kind" | "toAddress" | "chain" | "params">, wallet: Pick<WalletRow, "address">, isVault: boolean): DeliveryChoice {
+export function chooseDelivery(
+  e: Pick<ExecutionRow, "kind" | "toAddress" | "chain" | "params">,
+  wallet: Pick<WalletRow, "address">,
+  isVault: boolean,
+): DeliveryChoice {
   const policy = deliveryPolicyOf(e);
   if ((e.kind !== "auto_buy" && e.kind !== "manual_buy") || !e.toAddress) return { mode: "none", policy };
   if (sameAddress(e.chain, e.toAddress, wallet.address)) return { mode: "none", policy };

@@ -56,14 +56,68 @@ const CASES: Case[] = [
   { name: "PancakeSwap V2 token → token", chain: "bsc", dex: "pancake-v2", kind: "v2", path: [BUSD_LIKE, TOKEN], fees: [], nativeIn: false, nativeOut: false },
   { name: "PancakeSwap V2 coin → token", chain: "bsc", dex: "pancake-v2", kind: "v2", path: [WBNB, TOKEN], fees: [], nativeIn: true, nativeOut: false },
   { name: "PancakeSwap V2 token → coin", chain: "bsc", dex: "pancake-v2", kind: "v2", path: [TOKEN, WBNB], fees: [], nativeIn: false, nativeOut: true },
-  { name: "Uniswap V3 token → token (stablecoin out)", chain: "ethereum", dex: "uniswap-v3", kind: "v3", path: [TOKEN, USDC], fees: [3000], nativeIn: false, nativeOut: false },
-  { name: "Uniswap V3 coin → token (stablecoin out)", chain: "ethereum", dex: "uniswap-v3", kind: "v3", path: [WETH, USDC], fees: [500], nativeIn: true, nativeOut: false },
+  {
+    name: "Uniswap V3 token → token (stablecoin out)",
+    chain: "ethereum",
+    dex: "uniswap-v3",
+    kind: "v3",
+    path: [TOKEN, USDC],
+    fees: [3000],
+    nativeIn: false,
+    nativeOut: false,
+  },
+  {
+    name: "Uniswap V3 coin → token (stablecoin out)",
+    chain: "ethereum",
+    dex: "uniswap-v3",
+    kind: "v3",
+    path: [WETH, USDC],
+    fees: [500],
+    nativeIn: true,
+    nativeOut: false,
+  },
   { name: "Uniswap V3 token → coin", chain: "ethereum", dex: "uniswap-v3", kind: "v3", path: [USDC, WETH], fees: [500], nativeIn: false, nativeOut: true },
-  { name: "Uniswap V3 multi-hop", chain: "ethereum", dex: "uniswap-v3", kind: "v3", path: [TOKEN, WETH, USDC], fees: [3000, 500], nativeIn: false, nativeOut: false },
-  { name: "PancakeSwap V3 token → token (stablecoin out)", chain: "bsc", dex: "pancake-v3", kind: "v3", path: [TOKEN, BUSD_LIKE], fees: [2500], nativeIn: false, nativeOut: false },
-  { name: "PancakeSwap V3 coin → token (stablecoin out)", chain: "bsc", dex: "pancake-v3", kind: "v3", path: [WBNB, BUSD_LIKE], fees: [500], nativeIn: true, nativeOut: false },
+  {
+    name: "Uniswap V3 multi-hop",
+    chain: "ethereum",
+    dex: "uniswap-v3",
+    kind: "v3",
+    path: [TOKEN, WETH, USDC],
+    fees: [3000, 500],
+    nativeIn: false,
+    nativeOut: false,
+  },
+  {
+    name: "PancakeSwap V3 token → token (stablecoin out)",
+    chain: "bsc",
+    dex: "pancake-v3",
+    kind: "v3",
+    path: [TOKEN, BUSD_LIKE],
+    fees: [2500],
+    nativeIn: false,
+    nativeOut: false,
+  },
+  {
+    name: "PancakeSwap V3 coin → token (stablecoin out)",
+    chain: "bsc",
+    dex: "pancake-v3",
+    kind: "v3",
+    path: [WBNB, BUSD_LIKE],
+    fees: [500],
+    nativeIn: true,
+    nativeOut: false,
+  },
   { name: "PancakeSwap V3 token → coin", chain: "bsc", dex: "pancake-v3", kind: "v3", path: [BUSD_LIKE, WBNB], fees: [500], nativeIn: false, nativeOut: true },
-  { name: "PancakeSwap V3 multi-hop", chain: "bsc", dex: "pancake-v3", kind: "v3", path: [TOKEN, WBNB, BUSD_LIKE], fees: [2500, 500], nativeIn: false, nativeOut: false },
+  {
+    name: "PancakeSwap V3 multi-hop",
+    chain: "bsc",
+    dex: "pancake-v3",
+    kind: "v3",
+    path: [TOKEN, WBNB, BUSD_LIKE],
+    fees: [2500, 500],
+    nativeIn: false,
+    nativeOut: false,
+  },
 ];
 
 const AMOUNT_IN = 5_000_000n;
@@ -72,7 +126,13 @@ const quoteOf = (c: Case): SwapQuote => ({
   dex: c.dex,
   assetIn: c.nativeIn ? "native" : c.path[0]!,
   assetOut: c.nativeOut ? "native" : c.path.at(-1)!,
-  amountIn: AMOUNT_IN, expectedOut: 5_000_000n, minOut: MIN_OUT, priceImpactBps: 1, route: c.name, liquidityUsd: null, gasEstimate: null,
+  amountIn: AMOUNT_IN,
+  expectedOut: 5_000_000n,
+  minOut: MIN_OUT,
+  priceImpactBps: 1,
+  route: c.name,
+  liquidityUsd: null,
+  gasEstimate: null,
   payload: { v: 1, kind: c.kind, path: c.path, fees: c.fees, nativeIn: c.nativeIn, nativeOut: c.nativeOut },
   quotedAt: Date.now(),
 });
@@ -86,7 +146,12 @@ function decodeSwap(c: Case, tx: PreparedTx): { to: string; paid: string[]; amou
     const args = d.args as unknown as unknown[];
     const i = c.nativeIn ? 0 : 1; // [amountIn?, amountOutMin, path, to, deadline]
     return {
-      to, paid: [lower(args[i + 2])], amountIn: c.nativeIn ? null : (args[0] as bigint), minOut: args[i] as bigint, deadline: args[i + 3] as bigint, value,
+      to,
+      paid: [lower(args[i + 2])],
+      amountIn: c.nativeIn ? null : (args[0] as bigint),
+      minOut: args[i] as bigint,
+      deadline: args[i + 3] as bigint,
+      value,
     };
   }
   if (c.dex === "uniswap-v3") {
@@ -108,7 +173,7 @@ function decodeSwap(c: Case, tx: PreparedTx): { to: string; paid: string[]; amou
   }
   // PancakeSwap V3 (classic SwapRouter): the deadline is inside the struct; native out is multicall([exactInput to the router, unwrapWETH9])
   const top = decodeFunctionData({ abi: swapRouterAbi, data });
-  const calls = top.functionName === "multicall" ? ((top.args as unknown as [Hex[]])[0]) : [data];
+  const calls = top.functionName === "multicall" ? (top.args as unknown as [Hex[]])[0] : [data];
   const paid: string[] = [];
   let amountIn: bigint | null = null;
   let minOut = 0n;
@@ -214,7 +279,10 @@ describe("V3 pays a third party only for tokens that can't change their own tran
   it("never builds a half answer: a refused route returns no transactions at all", async () => {
     const { driver } = await driverWith("ethereum", world({ owner: "active" }));
     let built: PreparedTx[] | null = null;
-    await driver.buildSwap(toToken(), A, B).then((t) => (built = t), () => undefined);
+    await driver.buildSwap(toToken(), A, B).then(
+      (t) => (built = t),
+      () => undefined,
+    );
     expect(built).toBeNull();
   });
 
@@ -243,12 +311,23 @@ describe("what arrived is measured where it was paid", () => {
   const TRANSFER = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
   const topic = (address: string) => pad(address as Hex, { size: 32 });
   const log = (address: string, to: string, value: bigint) => ({
-    address, topics: [TRANSFER, topic(A), topic(to)], data: uint(value), blockNumber: "0x64", transactionHash: HASH_A, transactionIndex: "0x0",
-    blockHash: `0x${"b".repeat(64)}`, logIndex: "0x0", removed: false,
+    address,
+    topics: [TRANSFER, topic(A), topic(to)],
+    data: uint(value),
+    blockNumber: "0x64",
+    transactionHash: HASH_A,
+    transactionIndex: "0x0",
+    blockHash: `0x${"b".repeat(64)}`,
+    logIndex: "0x0",
+    removed: false,
   });
 
   it("watching the recipient counts its Transfer logs only; the wallet's own are not the receipt", async () => {
-    const gas = { eth_feeHistory: () => rpcFeeHistory(1_000_000_000n, [0n, 50_000_000n, 1_000_000_000n]), eth_estimateGas: () => "0x5208", eth_getTransactionCount: () => "0x7" };
+    const gas = {
+      eth_feeHistory: () => rpcFeeHistory(1_000_000_000n, [0n, 50_000_000n, 1_000_000_000n]),
+      eth_estimateGas: () => "0x5208",
+      eth_getTransactionCount: () => "0x7",
+    };
     const signing = await driverWith("ethereum", gas);
     const signed: SignedTx = {
       ...(await signing.driver.sign({ label: "transfer", payload: { to: B, data: "0x", value: "1" } }, signing.driver.parseSecret(`0x${"0".repeat(63)}1`))),

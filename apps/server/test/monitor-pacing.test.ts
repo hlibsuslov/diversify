@@ -4,7 +4,15 @@ import type { ChainDriver, ScanResult } from "../src/chains/types.ts";
 import { openDb } from "../src/db/db.ts";
 import { Store } from "../src/db/store.ts";
 import { EventBus } from "../src/engine/events.ts";
-import { ACTIVE_WINDOW_MS, CATCH_UP_DELAY_MS, CURSOR_PERSIST_MS, cursorLag, DepositMonitor, nextPollDelay, UNEXPLAINED_THROTTLE_MS } from "../src/engine/monitor.ts";
+import {
+  ACTIVE_WINDOW_MS,
+  CATCH_UP_DELAY_MS,
+  CURSOR_PERSIST_MS,
+  cursorLag,
+  DepositMonitor,
+  nextPollDelay,
+  UNEXPLAINED_THROTTLE_MS,
+} from "../src/engine/monitor.ts";
 import type { PriceService } from "../src/engine/prices.ts";
 import type { TokenCatalog } from "../src/tokens/catalog.ts";
 
@@ -44,14 +52,36 @@ const WALLET = "0x1111111111111111111111111111111111111111";
 interface Harness {
   store: Store;
   monitor: DepositMonitor;
-  driver: { scanCalls: (string | null)[]; probesSeen: (string | null | undefined)[]; withProbe: boolean; safe: bigint; head: bigint; fail: boolean; found: ScanResult["deposits"]; unexplained: ScanResult["unexplained"]; delayMs: number; scanDeposits: ChainDriver["scanDeposits"]; getSafeHeight: ChainDriver["getSafeHeight"]; ticks: number };
+  driver: {
+    scanCalls: (string | null)[];
+    probesSeen: (string | null | undefined)[];
+    withProbe: boolean;
+    safe: bigint;
+    head: bigint;
+    fail: boolean;
+    found: ScanResult["deposits"];
+    unexplained: ScanResult["unexplained"];
+    delayMs: number;
+    scanDeposits: ChainDriver["scanDeposits"];
+    getSafeHeight: ChainDriver["getSafeHeight"];
+    ticks: number;
+  };
 }
 
 /** A monitor over a scripted chain: it scans `maxStep` blocks per call towards `safe` and reports `found` once. */
 function harness(opts: { pollMs?: number; pollIdleMs?: number; maxStep?: bigint } = {}): Harness {
   const store = new Store(openDb(":memory:"));
   const driver: Harness["driver"] = {
-    scanCalls: [], probesSeen: [], withProbe: false, safe: 1000n, head: 1000n, fail: false, found: [], unexplained: undefined, delayMs: 0, ticks: 0,
+    scanCalls: [],
+    probesSeen: [],
+    withProbe: false,
+    safe: 1000n,
+    head: 1000n,
+    fail: false,
+    found: [],
+    unexplained: undefined,
+    delayMs: 0,
+    ticks: 0,
     async getSafeHeight() {
       driver.ticks++;
       if (driver.fail) throw new Error("rpc down");
@@ -73,15 +103,36 @@ function harness(opts: { pollMs?: number; pollIdleMs?: number; maxStep?: bigint 
       return { deposits, cursor: cursor.toString(), ...probe(cursor.toString()), ...(unexplained ? { unexplained } : {}) };
     },
   };
-  const chains = { enabled: (c: string) => c === "ethereum", get: () => driver, reportOk: () => undefined, reportError: () => undefined } as unknown as ChainRegistry;
+  const chains = {
+    enabled: (c: string) => c === "ethereum",
+    get: () => driver,
+    reportOk: () => undefined,
+    reportError: () => undefined,
+  } as unknown as ChainRegistry;
   const prices = { valueUsd: async () => null } as unknown as PriceService;
   const catalog = { decimals: async () => 18, symbol: async () => "TKN" } as unknown as TokenCatalog;
-  const monitor = new DepositMonitor({ store, chains, bus: new EventBus(store), prices, catalog, pollMs: opts.pollMs ?? 1000, pollIdleMs: opts.pollIdleMs ?? 8000 });
+  const monitor = new DepositMonitor({
+    store,
+    chains,
+    bus: new EventBus(store),
+    prices,
+    catalog,
+    pollMs: opts.pollMs ?? 1000,
+    pollIdleMs: opts.pollIdleMs ?? 8000,
+  });
   store.insertWallet({ id: "w1", chain: "ethereum", address: WALLET, label: "ETH", role: "deposit", secret: null });
   return { store, monitor, driver };
 }
 
-const deposit = (hash: string, height = 950n) => ({ txHash: hash, logIndex: 0, asset: "native", amount: 10n ** 18n, from: "0x2222222222222222222222222222222222222222", height, timestamp: Date.now() });
+const deposit = (hash: string, height = 950n) => ({
+  txHash: hash,
+  logIndex: 0,
+  asset: "native",
+  amount: 10n ** 18n,
+  from: "0x2222222222222222222222222222222222222222",
+  height,
+  timestamp: Date.now(),
+});
 
 beforeEach(() => {
   vi.spyOn(console, "log").mockImplementation(() => undefined);
@@ -197,8 +248,12 @@ describe("driver probe", () => {
 
     const chains = { enabled: () => true, get: () => first.driver, reportOk: () => undefined, reportError: () => undefined } as unknown as ChainRegistry;
     const restarted = new DepositMonitor({
-      store: first.store, chains, bus: new EventBus(first.store), prices: { valueUsd: async () => null } as unknown as PriceService,
-      catalog: { decimals: async () => 18, symbol: async () => "TKN" } as unknown as TokenCatalog, pollMs: 1000,
+      store: first.store,
+      chains,
+      bus: new EventBus(first.store),
+      prices: { valueUsd: async () => null } as unknown as PriceService,
+      catalog: { decimals: async () => 18, symbol: async () => "TKN" } as unknown as TokenCatalog,
+      pollMs: 1000,
     });
     first.driver.safe = 1200n;
     await restarted.tick("ethereum");
@@ -297,7 +352,11 @@ describe("polling loop", () => {
     vi.useFakeTimers();
     const { store, monitor, driver } = harness({ pollMs: 1000, pollIdleMs: 8000 });
     await monitor.tick("ethereum");
-    store.db.prepare("INSERT INTO executions (id, kind, mode, status, chain, wallet_id, asset_in, amount_in, created_at, updated_at) VALUES ('x', 'auto_buy', 'live', 'submitted', 'ethereum', 'w1', 'native', '1', ?, ?)").run(new Date().toISOString(), new Date().toISOString());
+    store.db
+      .prepare(
+        "INSERT INTO executions (id, kind, mode, status, chain, wallet_id, asset_in, amount_in, created_at, updated_at) VALUES ('x', 'auto_buy', 'live', 'submitted', 'ethereum', 'w1', 'native', '1', ?, ?)",
+      )
+      .run(new Date().toISOString(), new Date().toISOString());
     monitor.start();
     await vi.advanceTimersByTimeAsync(ACTIVE_WINDOW_MS + 1000);
     expect(await ticksIn(driver, 10_000)).toBeGreaterThanOrEqual(9);

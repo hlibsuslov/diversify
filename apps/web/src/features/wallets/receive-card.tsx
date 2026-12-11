@@ -82,7 +82,10 @@ export function ReceiveCard({ wallets, chains }: { wallets: Wallet[]; chains: Ch
           className="flex-1 gap-6"
         >
           {chains.length > 1 && (
-            <TabsList aria-label={t("wallets.chainLabel")} className="group-data-horizontal/tabs:h-auto w-full max-w-full justify-start gap-1 overflow-x-auto rounded-full p-1">
+            <TabsList
+              aria-label={t("wallets.chainLabel")}
+              className="group-data-horizontal/tabs:h-auto w-full max-w-full justify-start gap-1 overflow-x-auto rounded-full p-1"
+            >
               {chains.map((key) => (
                 <TabsTrigger key={key} value={key} className="h-10 flex-1 shrink-0 rounded-full px-2 text-[13px] data-active:shadow-sm sm:px-4 sm:text-[15px]">
                   <ChainIcon chain={key} size={18} />

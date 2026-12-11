@@ -6,7 +6,7 @@ export function formatUnits(value: string | bigint, decimals: number, maxFractio
   const abs = negative ? -v : v;
   const base = 10n ** BigInt(decimals);
   const whole = abs / base;
-  let fraction = (abs % base).toString().padStart(decimals, "0").slice(0, maxFraction).replace(/0+$/, "");
+  const fraction = (abs % base).toString().padStart(decimals, "0").slice(0, maxFraction).replace(/0+$/, "");
   const wholeStr = whole.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ",");
   return `${negative ? "-" : ""}${wholeStr}${fraction ? `.${fraction}` : ""}`;
 }

@@ -24,8 +24,24 @@ export function CostFields({ draft, errors, onChange }: Props) {
   const t = useT();
   return (
     <>
-      <PercentField id="s-max-fee" label={t("strategies.costs.maxFee")} term="maxFeePct" help={t("strategies.help.maxFee")} value={draft.maxFeePct} error={errors.maxFeePct} onChange={(maxFeePct) => onChange({ maxFeePct })} />
-      <UsdField id="s-min-batch" label={t("strategies.costs.minBatch")} term="minBatch" help={t("strategies.help.minBatch")} value={draft.minBatchUsd} error={errors.minBatchUsd} onChange={(minBatchUsd) => onChange({ minBatchUsd })} />
+      <PercentField
+        id="s-max-fee"
+        label={t("strategies.costs.maxFee")}
+        term="maxFeePct"
+        help={t("strategies.help.maxFee")}
+        value={draft.maxFeePct}
+        error={errors.maxFeePct}
+        onChange={(maxFeePct) => onChange({ maxFeePct })}
+      />
+      <UsdField
+        id="s-min-batch"
+        label={t("strategies.costs.minBatch")}
+        term="minBatch"
+        help={t("strategies.help.minBatch")}
+        value={draft.minBatchUsd}
+        error={errors.minBatchUsd}
+        onChange={(minBatchUsd) => onChange({ minBatchUsd })}
+      />
     </>
   );
 }
@@ -35,9 +51,33 @@ export function ProtectionFields({ draft, errors, onChange }: Props) {
   const t = useT();
   return (
     <>
-      <PercentField id="s-slippage" label={t("strategies.costs.slippage")} term="slippage" help={t("strategies.help.slippage")} value={draft.slippagePct} error={errors.slippagePct} onChange={(slippagePct) => onChange({ slippagePct })} />
-      <PercentField id="s-impact" label={t("strategies.costs.maxImpact")} term="priceImpact" help={t("strategies.help.maxImpact")} value={draft.maxImpactPct} error={errors.maxImpactPct} onChange={(maxImpactPct) => onChange({ maxImpactPct })} />
-      <UsdField id="s-min-liq" label={t("strategies.costs.minPool")} term="liquidity" help={t("strategies.help.minPool")} value={draft.minLiquidityUsd} error={errors.minLiquidityUsd} onChange={(minLiquidityUsd) => onChange({ minLiquidityUsd })} />
+      <PercentField
+        id="s-slippage"
+        label={t("strategies.costs.slippage")}
+        term="slippage"
+        help={t("strategies.help.slippage")}
+        value={draft.slippagePct}
+        error={errors.slippagePct}
+        onChange={(slippagePct) => onChange({ slippagePct })}
+      />
+      <PercentField
+        id="s-impact"
+        label={t("strategies.costs.maxImpact")}
+        term="priceImpact"
+        help={t("strategies.help.maxImpact")}
+        value={draft.maxImpactPct}
+        error={errors.maxImpactPct}
+        onChange={(maxImpactPct) => onChange({ maxImpactPct })}
+      />
+      <UsdField
+        id="s-min-liq"
+        label={t("strategies.costs.minPool")}
+        term="liquidity"
+        help={t("strategies.help.minPool")}
+        value={draft.minLiquidityUsd}
+        error={errors.minLiquidityUsd}
+        onChange={(minLiquidityUsd) => onChange({ minLiquidityUsd })}
+      />
     </>
   );
 }
@@ -86,7 +126,15 @@ export function StockFields({ draft, errors, stocks, onChange }: Props & { stock
           </SelectContent>
         </Select>
       </SettingRow>
-      <PercentField id="s-stock-premium" label={t("strategies.costs.premium")} help={t("strategies.help.stockPremium")} placeholder={t("strategies.fields.noLimit")} value={draft.stockPremium} error={errors.stockPremium} onChange={(stockPremium) => onChange({ stockPremium })} />
+      <PercentField
+        id="s-stock-premium"
+        label={t("strategies.costs.premium")}
+        help={t("strategies.help.stockPremium")}
+        placeholder={t("strategies.fields.noLimit")}
+        value={draft.stockPremium}
+        error={errors.stockPremium}
+        onChange={(stockPremium) => onChange({ stockPremium })}
+      />
     </>
   );
 }
@@ -96,10 +144,38 @@ export function LimitFields({ draft, errors, onChange }: Props) {
   const t = useT();
   return (
     <>
-      <UsdField id="s-min-deposit" label={t("strategies.costs.minDeposit")} help={t("strategies.help.minDeposit")} value={draft.minDepositUsd} error={errors.minDepositUsd} onChange={(minDepositUsd) => onChange({ minDepositUsd })} />
-      <UsdField id="s-daily" label={t("strategies.costs.dailyCap")} help={t("strategies.help.dailyCap")} value={draft.dailyCapUsd} error={errors.dailyCapUsd} onChange={(dailyCapUsd) => onChange({ dailyCapUsd })} />
-      <UsdField id="s-min-trade" label={t("strategies.costs.minSwap")} help={t("strategies.help.minSwap")} value={draft.minTradeUsd} error={errors.minTradeUsd} onChange={(minTradeUsd) => onChange({ minTradeUsd })} />
-      <UsdField id="s-max-trade" label={t("strategies.costs.maxSwap")} help={t("strategies.help.maxSwap")} value={draft.maxTradeUsd} error={errors.maxTradeUsd} onChange={(maxTradeUsd) => onChange({ maxTradeUsd })} />
+      <UsdField
+        id="s-min-deposit"
+        label={t("strategies.costs.minDeposit")}
+        help={t("strategies.help.minDeposit")}
+        value={draft.minDepositUsd}
+        error={errors.minDepositUsd}
+        onChange={(minDepositUsd) => onChange({ minDepositUsd })}
+      />
+      <UsdField
+        id="s-daily"
+        label={t("strategies.costs.dailyCap")}
+        help={t("strategies.help.dailyCap")}
+        value={draft.dailyCapUsd}
+        error={errors.dailyCapUsd}
+        onChange={(dailyCapUsd) => onChange({ dailyCapUsd })}
+      />
+      <UsdField
+        id="s-min-trade"
+        label={t("strategies.costs.minSwap")}
+        help={t("strategies.help.minSwap")}
+        value={draft.minTradeUsd}
+        error={errors.minTradeUsd}
+        onChange={(minTradeUsd) => onChange({ minTradeUsd })}
+      />
+      <UsdField
+        id="s-max-trade"
+        label={t("strategies.costs.maxSwap")}
+        help={t("strategies.help.maxSwap")}
+        value={draft.maxTradeUsd}
+        error={errors.maxTradeUsd}
+        onChange={(maxTradeUsd) => onChange({ maxTradeUsd })}
+      />
     </>
   );
 }

@@ -112,7 +112,16 @@ export default function BasketsPage() {
           }
         />
       ) : groups.length === 0 ? (
-        <EmptyState icon={ShoppingBasketIcon} title={t("baskets.page.noneOnChain")} description={t("baskets.page.noneOnChainDesc")} action={<Button variant="outline" onClick={() => setChain(undefined)}>{t("baskets.page.showAll")}</Button>} />
+        <EmptyState
+          icon={ShoppingBasketIcon}
+          title={t("baskets.page.noneOnChain")}
+          description={t("baskets.page.noneOnChainDesc")}
+          action={
+            <Button variant="outline" onClick={() => setChain(undefined)}>
+              {t("baskets.page.showAll")}
+            </Button>
+          }
+        />
       ) : (
         <div className="flex flex-col gap-8">
           {groups.map(([sector, items]) => (

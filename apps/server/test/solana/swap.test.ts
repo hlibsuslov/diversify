@@ -23,7 +23,11 @@ const JUPITER_QUOTE = {
   platformFee: null,
   priceImpactPct: "0.0136239010734408",
   routePlan: [
-    { swapInfo: { ammKey: addr(20), label: "Meteora DLMM", inputMint: WSOL, outputMint: USDC, inAmount: "10000000", outAmount: "620010" }, percent: 100, bps: null },
+    {
+      swapInfo: { ammKey: addr(20), label: "Meteora DLMM", inputMint: WSOL, outputMint: USDC, inAmount: "10000000", outAmount: "620010" },
+      percent: 100,
+      bps: null,
+    },
     { swapInfo: { ammKey: addr(21), label: "Raydium", inputMint: USDC, outputMint: JUP, inAmount: "620010", outAmount: "3057580" }, percent: 100, bps: null },
     { swapInfo: { ammKey: addr(22), label: "Meteora DLMM", inputMint: JUP, outputMint: JUP, inAmount: "1", outAmount: "1" }, percent: 100, bps: null },
   ],
@@ -166,12 +170,16 @@ describe("buildSwap", () => {
   it("posts the quote and the public key, and returns one unsigned transaction", async () => {
     const q = await quoted();
     const swapTransaction = await unsignedFor(WALLET.address);
-    const net = mockNetwork({ http: () => json({ swapTransaction, lastValidBlockHeight: 479_999_000, prioritizationFeeLamports: 9999, simulationError: null }) });
+    const net = mockNetwork({
+      http: () => json({ swapTransaction, lastValidBlockHeight: 479_999_000, prioritizationFeeLamports: 9999, simulationError: null }),
+    });
 
     const txs = await driver().buildSwap(q, WALLET.address, WALLET.address);
 
     // A swap to the wallet itself: no direct-delivery intent, no destination account, and the tx states who it pays.
-    expect(txs).toEqual([{ label: "swap", payload: { txBase64: swapTransaction, lastValidBlockHeight: 479_999_000, outAsset: JUP }, recipient: WALLET.address }]);
+    expect(txs).toEqual([
+      { label: "swap", payload: { txBase64: swapTransaction, lastValidBlockHeight: 479_999_000, outAsset: JUP }, recipient: WALLET.address },
+    ]);
     const call = net.httpCalls[0]!;
     expect(call.url).toBe("https://api.jup.ag/swap/v1/swap");
     expect(call.init.method).toBe("POST");
@@ -286,7 +294,10 @@ describe("sign / broadcast", () => {
     const signed = await driver().sign(tx, WALLET.secret);
     const net = mockNetwork({ rpc: { sendTransaction: () => signed.hash } });
     await driver().broadcast(signed);
-    expect(net.calls("sendTransaction")[0]!.params).toEqual([signed.raw, { encoding: "base64", skipPreflight: false, maxRetries: 0, preflightCommitment: "confirmed" }]);
+    expect(net.calls("sendTransaction")[0]!.params).toEqual([
+      signed.raw,
+      { encoding: "base64", skipPreflight: false, maxRetries: 0, preflightCommitment: "confirmed" },
+    ]);
   });
 
   it("treats an already processed transaction as success and rethrows real failures", async () => {

@@ -40,7 +40,19 @@ export function TokenAmount({ chain, asset, amount, maxFraction = 6, icon = true
 }
 
 /** A token's icon and symbol. */
-export function AssetSymbol({ chain, asset, icon = true, iconSize = "xs", className }: { chain: ChainKey; asset: string | null | undefined; icon?: boolean; iconSize?: TokenIconSize; className?: string }) {
+export function AssetSymbol({
+  chain,
+  asset,
+  icon = true,
+  iconSize = "xs",
+  className,
+}: {
+  chain: ChainKey;
+  asset: string | null | undefined;
+  icon?: boolean;
+  iconSize?: TokenIconSize;
+  className?: string;
+}) {
   const { meta, pending } = useAssetMetaState(chain, asset);
   if (!asset) return <span className="text-muted-foreground">{"—"}</span>;
   return (

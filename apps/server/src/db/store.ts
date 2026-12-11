@@ -83,9 +83,7 @@ export class Store {
     return row ? (JSON.parse(String(row.value)) as T) : null;
   }
   setKv(key: string, value: unknown): void {
-    this.db
-      .prepare("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
-      .run(key, JSON.stringify(value));
+    this.db.prepare("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(key, JSON.stringify(value));
   }
 
   getSettings(): Omit<Settings, "liveAllowedByEnv"> {
@@ -116,12 +114,21 @@ export class Store {
     return row ? walletRow(row) : null;
   }
   insertWallet(w: {
-    id: string; chain: ChainKey; address: string; label: string; role: Wallet["role"]; secret: Uint8Array | null;
-    keySource?: Wallet["keySource"]; derivationPath?: string | null; hdIndex?: number | null;
+    id: string;
+    chain: ChainKey;
+    address: string;
+    label: string;
+    role: Wallet["role"];
+    secret: Uint8Array | null;
+    keySource?: Wallet["keySource"];
+    derivationPath?: string | null;
+    hdIndex?: number | null;
   }): WalletRow {
     const keySource = w.keySource ?? (w.secret ? "standalone" : "watch");
     this.db
-      .prepare("INSERT INTO wallets (id, chain, address, label, role, secret, enabled, created_at, key_source, derivation_path, hd_index) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)")
+      .prepare(
+        "INSERT INTO wallets (id, chain, address, label, role, secret, enabled, created_at, key_source, derivation_path, hd_index) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)",
+      )
       .run(w.id, w.chain, w.address, w.label, w.role, w.secret, now(), keySource, w.derivationPath ?? null, w.hdIndex ?? null);
     return this.getWallet(w.id)!;
   }
@@ -143,17 +150,31 @@ export class Store {
   }
   setCursor(walletId: string, cursor: string): void {
     this.db
-      .prepare("INSERT INTO cursors (wallet_id, cursor, updated_at) VALUES (?, ?, ?) ON CONFLICT(wallet_id) DO UPDATE SET cursor = excluded.cursor, updated_at = excluded.updated_at")
+      .prepare(
+        "INSERT INTO cursors (wallet_id, cursor, updated_at) VALUES (?, ?, ?) ON CONFLICT(wallet_id) DO UPDATE SET cursor = excluded.cursor, updated_at = excluded.updated_at",
+      )
       .run(walletId, cursor, now());
   }
 
   // ---------------- tokens ----------------
 
-  upsertTokenSeed(t: { chain: ChainKey; address: string; symbol: string; name: string; decimals: number; logoUrl: string | null; source: string; verified: boolean; tags: string[] }): boolean {
+  upsertTokenSeed(t: {
+    chain: ChainKey;
+    address: string;
+    symbol: string;
+    name: string;
+    decimals: number;
+    logoUrl: string | null;
+    source: string;
+    verified: boolean;
+    tags: string[];
+  }): boolean {
     const existing = this.db.prepare("SELECT sources, tags, verified FROM tokens WHERE chain = ? AND address = ?").get(t.chain, t.address) as Row | undefined;
     if (!existing) {
       this.db
-        .prepare("INSERT INTO tokens (chain, address, symbol, name, decimals, logo_url, sources, verified, tags, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+        .prepare(
+          "INSERT INTO tokens (chain, address, symbol, name, decimals, logo_url, sources, verified, tags, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        )
         .run(t.chain, t.address, t.symbol, t.name, t.decimals, t.logoUrl, JSON.stringify([t.source]), t.verified ? 1 : 0, JSON.stringify(t.tags), now());
       return true;
     }
@@ -167,7 +188,9 @@ export class Store {
   }
   setTokenMarket(chain: ChainKey, address: string, m: TokenMarket): void {
     this.db
-      .prepare("UPDATE tokens SET market = ?, liquidity_usd = ?, volume24h_usd = ?, market_cap_usd = ?, change24h = ?, updated_at = ? WHERE chain = ? AND address = ?")
+      .prepare(
+        "UPDATE tokens SET market = ?, liquidity_usd = ?, volume24h_usd = ?, market_cap_usd = ?, change24h = ?, updated_at = ? WHERE chain = ? AND address = ?",
+      )
       .run(JSON.stringify(m), m.liquidityUsd, m.volume24hUsd, m.marketCapUsd ?? m.fdvUsd, m.priceChange24hPct, now(), chain, address);
   }
   /** Marks a token as a tokenized stock (or updates its stock details: halt flag, multiplier, reference price). */
@@ -205,7 +228,9 @@ export class Store {
     return new Set((this.db.prepare("SELECT address FROM tokens WHERE chain = ?").all(chain) as Row[]).map((r) => String(r.address)));
   }
   setTokenRisk(chain: ChainKey, address: string, r: TokenRisk): void {
-    this.db.prepare("UPDATE tokens SET risk = ?, risk_level = ?, updated_at = ? WHERE chain = ? AND address = ?").run(JSON.stringify(r), r.level, now(), chain, address);
+    this.db
+      .prepare("UPDATE tokens SET risk = ?, risk_level = ?, updated_at = ? WHERE chain = ? AND address = ?")
+      .run(JSON.stringify(r), r.level, now(), chain, address);
   }
   patchToken(chain: ChainKey, address: string, p: { favorite?: boolean; tags?: string[] }): void {
     if (p.favorite !== undefined) this.db.prepare("UPDATE tokens SET favorite = ? WHERE chain = ? AND address = ?").run(p.favorite ? 1 : 0, chain, address);
@@ -221,7 +246,7 @@ export class Store {
   queryTokens(q: TokenQuery): { items: Token[]; total: number } {
     const where: string[] = [];
     const args: (string | number)[] = [];
-    if (q.chain) (where.push("chain = ?"), args.push(q.chain));
+    if (q.chain) where.push("chain = ?"), args.push(q.chain);
     if (q.q) {
       const like = `%${q.q.replace(/[%_]/g, "")}%`;
       where.push("(symbol LIKE ? OR name LIKE ? OR address = ?)");
@@ -229,24 +254,24 @@ export class Store {
     }
     if (q.verified) where.push("verified = 1");
     if (q.favorite) where.push("favorite = 1");
-    if (q.minLiquidityUsd !== undefined) (where.push("liquidity_usd >= ?"), args.push(q.minLiquidityUsd));
-    if (q.minVolume24hUsd !== undefined) (where.push("volume24h_usd >= ?"), args.push(q.minVolume24hUsd));
+    if (q.minLiquidityUsd !== undefined) where.push("liquidity_usd >= ?"), args.push(q.minLiquidityUsd);
+    if (q.minVolume24hUsd !== undefined) where.push("volume24h_usd >= ?"), args.push(q.minVolume24hUsd);
     if (q.maxRisk) {
       const allowed = { low: ["low"], medium: ["low", "medium"], high: ["low", "medium", "high"] }[q.maxRisk];
       where.push(`risk_level IN (${allowed.map(() => "?").join(",")})`);
       args.push(...allowed);
     }
-    if (q.tag) (where.push("EXISTS (SELECT 1 FROM json_each(tokens.tags) WHERE value = ?)"), args.push(q.tag));
-    if (q.assetClass) (where.push("asset_class = ?"), args.push(q.assetClass));
+    if (q.tag) where.push("EXISTS (SELECT 1 FROM json_each(tokens.tags) WHERE value = ?)"), args.push(q.tag);
+    if (q.assetClass) where.push("asset_class = ?"), args.push(q.assetClass);
     if (q.trusted) {
-      where.push("(mcap_rank <= ? OR (asset_class = 'stock' AND json_extract(stock, '$.provider') IN ('xstocks', 'ondo') AND COALESCE(json_extract(stock, '$.halted'), 0) = 0))");
+      where.push(
+        "(mcap_rank <= ? OR (asset_class = 'stock' AND json_extract(stock, '$.provider') IN ('xstocks', 'ondo') AND COALESCE(json_extract(stock, '$.halted'), 0) = 0))",
+      );
       args.push(TRUSTED_RANK_MAX);
     }
     const w = where.length ? `WHERE ${where.join(" AND ")}` : "";
     const total = Number((this.db.prepare(`SELECT COUNT(*) c FROM tokens ${w}`).get(...args) as Row).c);
-    const rows = this.db
-      .prepare(`SELECT * FROM tokens ${w} ORDER BY ${tokenOrderBy(q.sort, q.dir)} LIMIT ? OFFSET ?`)
-      .all(...args, q.limit, q.offset) as Row[];
+    const rows = this.db.prepare(`SELECT * FROM tokens ${w} ORDER BY ${tokenOrderBy(q.sort, q.dir)} LIMIT ? OFFSET ?`).all(...args, q.limit, q.offset) as Row[];
     return { items: rows.map(tokenRow), total };
   }
   /**
@@ -301,7 +326,11 @@ export class Store {
   /** Whether money has ever moved through this strategy: credits, batches or trades. Its address can't change after that. */
   strategyHasHistory(id: string): boolean {
     const any = (sql: string) => this.db.prepare(sql).get(id) !== undefined;
-    return any("SELECT 1 FROM credits WHERE strategy_id = ? LIMIT 1") || any("SELECT 1 FROM batches WHERE strategy_id = ? LIMIT 1") || any("SELECT 1 FROM executions WHERE strategy_id = ? LIMIT 1");
+    return (
+      any("SELECT 1 FROM credits WHERE strategy_id = ? LIMIT 1") ||
+      any("SELECT 1 FROM batches WHERE strategy_id = ? LIMIT 1") ||
+      any("SELECT 1 FROM executions WHERE strategy_id = ? LIMIT 1")
+    );
   }
 
   // ---------------- baskets ----------------
@@ -331,7 +360,9 @@ export class Store {
       });
     }
     const newId = randomUUID();
-    this.db.prepare("INSERT INTO baskets (id, chain, name, config, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)").run(newId, chain, name, JSON.stringify(config), t, t);
+    this.db
+      .prepare("INSERT INTO baskets (id, chain, name, config, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)")
+      .run(newId, chain, name, JSON.stringify(config), t, t);
     return this.getBasket(newId)!;
   }
   deleteBasket(id: string): void {
@@ -348,24 +379,43 @@ export class Store {
       )
       .all(...basketIds, chain, limit) as Row[];
     return rows.map((r) => ({
-      id: Number(r.id), basketId: String(r.basket_id), basketName: String(r.name), at: String(r.at),
-      before: json(r.items_before, []), after: json(r.items_after, []),
+      id: Number(r.id),
+      basketId: String(r.basket_id),
+      basketName: String(r.name),
+      at: String(r.at),
+      before: json(r.items_before, []),
+      after: json(r.items_after, []),
     }));
   }
 
   // ---------------- pots (credits) and batches ----------------
 
   /** Insert-if-absent: one credit per (deposit, strategy) — the deposit double-processing guard. */
-  addCredit(c: { strategyId: string; walletId: string; depositId: string | null; sourceExecutionId?: string | null; asset: string; amount: string; note?: string | null }): boolean {
+  addCredit(c: {
+    strategyId: string;
+    walletId: string;
+    depositId: string | null;
+    sourceExecutionId?: string | null;
+    asset: string;
+    amount: string;
+    note?: string | null;
+  }): boolean {
     const res = this.db
-      .prepare("INSERT OR IGNORE INTO credits (id, strategy_id, wallet_id, deposit_id, source_execution_id, asset, amount, note, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
+      .prepare(
+        "INSERT OR IGNORE INTO credits (id, strategy_id, wallet_id, deposit_id, source_execution_id, asset, amount, note, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      )
       .run(randomUUID(), c.strategyId, c.walletId, c.depositId, c.sourceExecutionId ?? null, c.asset, c.amount, c.note ?? null, now());
     return res.changes > 0;
   }
   openCredits(strategyId: string): CreditRow[] {
     return (this.db.prepare("SELECT * FROM credits WHERE strategy_id = ? AND batch_id IS NULL ORDER BY created_at").all(strategyId) as Row[]).map((r) => ({
-      id: String(r.id), strategyId: String(r.strategy_id), walletId: String(r.wallet_id), depositId: str(r.deposit_id),
-      asset: String(r.asset), amount: String(r.amount), createdAt: String(r.created_at),
+      id: String(r.id),
+      strategyId: String(r.strategy_id),
+      walletId: String(r.wallet_id),
+      depositId: str(r.deposit_id),
+      asset: String(r.asset),
+      amount: String(r.amount),
+      createdAt: String(r.created_at),
     }));
   }
   /** Marks credits as spent (or ignored). Only credits still open are taken: a batch can't double-spend. */
@@ -376,13 +426,17 @@ export class Store {
     return n;
   }
   insertBatch(b: { id: string; strategyId: string; basketId: string | null; totalUsd: number | null; plan: unknown }): void {
-    this.db.prepare("INSERT INTO batches (id, strategy_id, basket_id, total_usd, plan, created_at) VALUES (?, ?, ?, ?, ?, ?)").run(b.id, b.strategyId, b.basketId, b.totalUsd, JSON.stringify(b.plan), now());
+    this.db
+      .prepare("INSERT INTO batches (id, strategy_id, basket_id, total_usd, plan, created_at) VALUES (?, ?, ?, ?, ?, ?)")
+      .run(b.id, b.strategyId, b.basketId, b.totalUsd, JSON.stringify(b.plan), now());
   }
   /** USD a strategy keeps in stablecoins ("Keep in stablecoins" basket share): kept as-is + converted. */
   cashHeldUsd(strategyId: string): number {
     const kept = this.db.prepare("SELECT COALESCE(SUM(json_extract(plan, '$.cashKeptUsd')), 0) v FROM batches WHERE strategy_id = ?").get(strategyId) as Row;
     const converted = this.db
-      .prepare("SELECT COALESCE(SUM(usd_value), 0) v FROM executions WHERE strategy_id = ? AND kind = 'auto_buy' AND status = 'confirmed' AND json_extract(params, '$.cash') = 1")
+      .prepare(
+        "SELECT COALESCE(SUM(usd_value), 0) v FROM executions WHERE strategy_id = ? AND kind = 'auto_buy' AND status = 'confirmed' AND json_extract(params, '$.cash') = 1",
+      )
       .get(strategyId) as Row;
     return Number(kept.v) + Number(converted.v);
   }
@@ -398,13 +452,17 @@ export class Store {
     return Number(row.v);
   }
   lastBatchAt(strategyId: string): string | null {
-    const row = this.db.prepare("SELECT created_at FROM batches WHERE strategy_id = ? AND basket_id IS NOT NULL ORDER BY created_at DESC LIMIT 1").get(strategyId) as Row | undefined;
+    const row = this.db
+      .prepare("SELECT created_at FROM batches WHERE strategy_id = ? AND basket_id IS NOT NULL ORDER BY created_at DESC LIMIT 1")
+      .get(strategyId) as Row | undefined;
     return row ? String(row.created_at) : null;
   }
   /** Sum of tokens a strategy has bought (confirmed buys), per token — the basis for drift rebalancing. */
   acquiredByToken(strategyId: string): Map<string, { acquired: bigint; investedUsd: number }> {
     const rows = this.db
-      .prepare("SELECT asset_out, actual_out, usd_value FROM executions WHERE strategy_id = ? AND kind = 'auto_buy' AND status = 'confirmed' AND asset_out IS NOT NULL")
+      .prepare(
+        "SELECT asset_out, actual_out, usd_value FROM executions WHERE strategy_id = ? AND kind = 'auto_buy' AND status = 'confirmed' AND asset_out IS NOT NULL",
+      )
       .all(strategyId) as { asset_out: string; actual_out: string | null; usd_value: number | null }[];
     const out = new Map<string, { acquired: bigint; investedUsd: number }>();
     for (const r of rows) {
@@ -424,7 +482,23 @@ export class Store {
         `INSERT OR IGNORE INTO deposits (id, chain, wallet_id, tx_hash, log_index, asset, amount, from_address, block_number, block_time, status, note, usd_value, simulated, detected_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
-      .run(id, d.chain, d.walletId, d.txHash, d.logIndex, d.asset, d.amount, d.fromAddress, d.blockNumber, d.blockTime, d.status, d.note, d.usdValue, d.simulated ? 1 : 0, now());
+      .run(
+        id,
+        d.chain,
+        d.walletId,
+        d.txHash,
+        d.logIndex,
+        d.asset,
+        d.amount,
+        d.fromAddress,
+        d.blockNumber,
+        d.blockTime,
+        d.status,
+        d.note,
+        d.usdValue,
+        d.simulated ? 1 : 0,
+        now(),
+      );
     return res.changes === 0 ? null : this.getDeposit(id);
   }
   getDeposit(id: string): DepositRow | null {
@@ -437,8 +511,8 @@ export class Store {
   listDeposits(q: { chain?: ChainKey; walletId?: string; limit: number; offset: number }): { items: DepositRow[]; total: number } {
     const where: string[] = [];
     const args: string[] = [];
-    if (q.chain) (where.push("chain = ?"), args.push(q.chain));
-    if (q.walletId) (where.push("wallet_id = ?"), args.push(q.walletId));
+    if (q.chain) where.push("chain = ?"), args.push(q.chain);
+    if (q.walletId) where.push("wallet_id = ?"), args.push(q.walletId);
     const w = where.length ? `WHERE ${where.join(" AND ")}` : "";
     const total = Number((this.db.prepare(`SELECT COUNT(*) c FROM deposits ${w}`).get(...args) as Row).c);
     const rows = this.db.prepare(`SELECT * FROM deposits ${w} ORDER BY detected_at DESC LIMIT ? OFFSET ?`).all(...args, q.limit, q.offset) as Row[];
@@ -456,7 +530,25 @@ export class Store {
         `INSERT OR IGNORE INTO executions (id, kind, mode, status, chain, wallet_id, deposit_id, strategy_id, batch_id, parent_id, asset_in, asset_out, amount_in, to_address, params, created_at, updated_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
-      .run(id, e.kind, e.mode, e.status, e.chain, e.walletId, e.depositId, e.strategyId, e.batchId ?? null, e.parentId, e.assetIn, e.assetOut, e.amountIn, e.toAddress, JSON.stringify(e.params ?? {}), t, t);
+      .run(
+        id,
+        e.kind,
+        e.mode,
+        e.status,
+        e.chain,
+        e.walletId,
+        e.depositId,
+        e.strategyId,
+        e.batchId ?? null,
+        e.parentId,
+        e.assetIn,
+        e.assetOut,
+        e.amountIn,
+        e.toAddress,
+        JSON.stringify(e.params ?? {}),
+        t,
+        t,
+      );
     return res.changes === 0 ? null : this.getExecution(id);
   }
   getExecution(id: string): ExecutionRow | null {
@@ -478,10 +570,25 @@ export class Store {
     const cols: string[] = [];
     const args: (string | number | null)[] = [];
     const map: Record<keyof ExecutionPatch, string> = {
-      status: "status", mode: "mode", amountIn: "amount_in", expectedOut: "expected_out", minOut: "min_out",
-      actualOut: "actual_out", dex: "dex", route: "route", priceImpactBps: "price_impact_bps", usdValue: "usd_value",
-      quote: "quote", txs: "txs", txHash: "tx_hash", feeNative: "fee_native", feeUsd: "fee_usd", error: "error",
-      attempts: "attempts", nextAttemptAt: "next_attempt_at", delivery: "delivery",
+      status: "status",
+      mode: "mode",
+      amountIn: "amount_in",
+      expectedOut: "expected_out",
+      minOut: "min_out",
+      actualOut: "actual_out",
+      dex: "dex",
+      route: "route",
+      priceImpactBps: "price_impact_bps",
+      usdValue: "usd_value",
+      quote: "quote",
+      txs: "txs",
+      txHash: "tx_hash",
+      feeNative: "fee_native",
+      feeUsd: "fee_usd",
+      error: "error",
+      attempts: "attempts",
+      nextAttemptAt: "next_attempt_at",
+      delivery: "delivery",
     };
     for (const [k, v] of Object.entries(patch) as [keyof ExecutionPatch, unknown][]) {
       cols.push(`${map[k]} = ?`);
@@ -494,12 +601,16 @@ export class Store {
   }
   /** Executions due for processing, oldest first. */
   dueExecutions(statuses: ExecutionStatus[], limit = 50): ExecutionRow[] {
-    return (this.db
-      .prepare(`SELECT * FROM executions WHERE status IN (${statuses.map(() => "?").join(",")}) AND next_attempt_at <= ? ORDER BY created_at LIMIT ?`)
-      .all(...statuses, Date.now(), limit) as Row[]).map(executionRow);
+    return (
+      this.db
+        .prepare(`SELECT * FROM executions WHERE status IN (${statuses.map(() => "?").join(",")}) AND next_attempt_at <= ? ORDER BY created_at LIMIT ?`)
+        .all(...statuses, Date.now(), limit) as Row[]
+    ).map(executionRow);
   }
   executionsByStatus(statuses: ExecutionStatus[]): ExecutionRow[] {
-    return (this.db.prepare(`SELECT * FROM executions WHERE status IN (${statuses.map(() => "?").join(",")}) ORDER BY created_at`).all(...statuses) as Row[]).map(executionRow);
+    return (
+      this.db.prepare(`SELECT * FROM executions WHERE status IN (${statuses.map(() => "?").join(",")}) ORDER BY created_at`).all(...statuses) as Row[]
+    ).map(executionRow);
   }
   /**
    * The buy or transfer of ours that sent a transaction with this hash. The latest hash of an execution is indexed; the others
@@ -515,23 +626,36 @@ export class Store {
       .get(since, chain, hash) as Row | undefined;
     return row ? executionRow(row) : null;
   }
-  listExecutions(q: { status?: string; kind?: string; chain?: string; strategyId?: string; walletId?: string; limit: number; offset: number }): { items: ExecutionRow[]; total: number } {
+  listExecutions(q: { status?: string; kind?: string; chain?: string; strategyId?: string; walletId?: string; limit: number; offset: number }): {
+    items: ExecutionRow[];
+    total: number;
+  } {
     const where: string[] = [];
     const args: string[] = [];
-    for (const [col, val] of [["status", q.status], ["kind", q.kind], ["chain", q.chain], ["strategy_id", q.strategyId], ["wallet_id", q.walletId]] as const) {
-      if (val) (where.push(`${col} = ?`), args.push(val));
+    for (const [col, val] of [
+      ["status", q.status],
+      ["kind", q.kind],
+      ["chain", q.chain],
+      ["strategy_id", q.strategyId],
+      ["wallet_id", q.walletId],
+    ] as const) {
+      if (val) where.push(`${col} = ?`), args.push(val);
     }
     const w = where.length ? `WHERE ${where.join(" AND ")}` : "";
     const total = Number((this.db.prepare(`SELECT COUNT(*) c FROM executions ${w}`).get(...args) as Row).c);
-    const rows = this.db.prepare(`SELECT * FROM executions ${w} ORDER BY created_at DESC, rowid DESC LIMIT ? OFFSET ?`).all(...args, q.limit, q.offset) as Row[];
+    const rows = this.db
+      .prepare(`SELECT * FROM executions ${w} ORDER BY created_at DESC, rowid DESC LIMIT ? OFFSET ?`)
+      .all(...args, q.limit, q.offset) as Row[];
     return { items: rows.map(executionRow), total };
   }
   /** Executions that are not finished (pending … submitted), optionally on one chain. */
   activeExecutionCount(chain?: ChainKey): number {
     const statuses = "('pending','quoted','simulated','signed','submitted')";
-    const row = (chain
-      ? this.db.prepare(`SELECT COUNT(*) c FROM executions WHERE status IN ${statuses} AND chain = ?`).get(chain)
-      : this.db.prepare(`SELECT COUNT(*) c FROM executions WHERE status IN ${statuses}`).get()) as Row;
+    const row = (
+      chain
+        ? this.db.prepare(`SELECT COUNT(*) c FROM executions WHERE status IN ${statuses} AND chain = ?`).get(chain)
+        : this.db.prepare(`SELECT COUNT(*) c FROM executions WHERE status IN ${statuses}`).get()
+    ) as Row;
     return Number(row.c);
   }
   /**
@@ -562,14 +686,28 @@ export class Store {
   getBatch(id: string): BatchRow | null {
     const row = this.db.prepare("SELECT * FROM batches WHERE id = ?").get(id) as Row | undefined;
     return row
-      ? { id: String(row.id), strategyId: String(row.strategy_id), basketId: str(row.basket_id), totalUsd: num(row.total_usd), plan: json(row.plan, {}), createdAt: String(row.created_at) }
+      ? {
+          id: String(row.id),
+          strategyId: String(row.strategy_id),
+          basketId: str(row.basket_id),
+          totalUsd: num(row.total_usd),
+          plan: json(row.plan, {}),
+          createdAt: String(row.created_at),
+        }
       : null;
   }
   /** Every credit a batch spent: deposits, wallet top-ups and returned money. */
   batchCredits(batchId: string): BatchCreditRow[] {
     return (this.db.prepare("SELECT * FROM credits WHERE batch_id = ? ORDER BY created_at, rowid").all(batchId) as Row[]).map((r) => ({
-      id: String(r.id), strategyId: String(r.strategy_id), walletId: String(r.wallet_id), depositId: str(r.deposit_id),
-      sourceExecutionId: str(r.source_execution_id), asset: String(r.asset), amount: String(r.amount), note: str(r.note), createdAt: String(r.created_at),
+      id: String(r.id),
+      strategyId: String(r.strategy_id),
+      walletId: String(r.wallet_id),
+      depositId: str(r.deposit_id),
+      sourceExecutionId: str(r.source_execution_id),
+      asset: String(r.asset),
+      amount: String(r.amount),
+      note: str(r.note),
+      createdAt: String(r.created_at),
     }));
   }
   /** The buys (and gas top-up) a batch created, in the order they were planned. */
@@ -579,14 +717,24 @@ export class Store {
   /** Transfers created after the given executions confirmed (at most one forward per parent). */
   childExecutions(parentIds: string[]): ExecutionRow[] {
     if (parentIds.length === 0) return [];
-    return (this.db.prepare(`SELECT * FROM executions WHERE parent_id IN (${parentIds.map(() => "?").join(",")}) ORDER BY created_at, rowid`).all(...parentIds) as Row[]).map(executionRow);
+    return (
+      this.db
+        .prepare(`SELECT * FROM executions WHERE parent_id IN (${parentIds.map(() => "?").join(",")}) ORDER BY created_at, rowid`)
+        .all(...parentIds) as Row[]
+    ).map(executionRow);
   }
   /**
    * The timeline as references, newest first. Grouped views (everything, buys, failed) show one entry per
    * batch plus whatever has no batch: deposits not yet spent, manual trades, withdrawals. Deposit,
    * forward and withdrawal views list those events one by one.
    */
-  activityFeed(q: { type: "all" | "deposit" | "buy" | "forward" | "withdraw" | "failed"; chain?: string | undefined; strategyId?: string | undefined; limit: number; offset: number }): { items: FeedRef[]; total: number } {
+  activityFeed(q: {
+    type: "all" | "deposit" | "buy" | "forward" | "withdraw" | "failed";
+    chain?: string | undefined;
+    strategyId?: string | undefined;
+    limit: number;
+    offset: number;
+  }): { items: FeedRef[]; total: number } {
     const selects: string[] = [];
     const args: (string | number)[] = [];
     const add = (sql: string, params: string[]) => (selects.push(sql), args.push(...params));
@@ -595,22 +743,26 @@ export class Store {
     if (!flat) {
       const where = ["1 = 1"];
       const p: string[] = [];
-      if (q.chain) (where.push("s.chain = ?"), p.push(q.chain));
-      if (q.strategyId) (where.push("b.strategy_id = ?"), p.push(q.strategyId));
-      if (q.type === "failed") where.push("EXISTS (SELECT 1 FROM executions x WHERE x.status = 'failed' AND (x.batch_id = b.id OR x.parent_id IN (SELECT id FROM executions WHERE batch_id = b.id)))");
+      if (q.chain) where.push("s.chain = ?"), p.push(q.chain);
+      if (q.strategyId) where.push("b.strategy_id = ?"), p.push(q.strategyId);
+      if (q.type === "failed")
+        where.push(
+          "EXISTS (SELECT 1 FROM executions x WHERE x.status = 'failed' AND (x.batch_id = b.id OR x.parent_id IN (SELECT id FROM executions WHERE batch_id = b.id)))",
+        );
       add(`SELECT 'batch' AS kind, b.id AS id, b.created_at AS at FROM batches b JOIN strategies s ON s.id = b.strategy_id WHERE ${where.join(" AND ")}`, p);
     }
 
     if (q.type === "all" || q.type === "deposit") {
       const where = ["1 = 1"];
       const p: string[] = [];
-      if (q.chain) (where.push("d.chain = ?"), p.push(q.chain));
+      if (q.chain) where.push("d.chain = ?"), p.push(q.chain);
       // A deposit that already funded a batch is shown inside that batch; with a strategy chosen, "already" means that strategy's batch.
-      const spent = (strategy: boolean) => `EXISTS (SELECT 1 FROM credits c JOIN batches bb ON bb.id = c.batch_id WHERE c.deposit_id = d.id${strategy ? " AND c.strategy_id = ?" : ""})`;
+      const spent = (strategy: boolean) =>
+        `EXISTS (SELECT 1 FROM credits c JOIN batches bb ON bb.id = c.batch_id WHERE c.deposit_id = d.id${strategy ? " AND c.strategy_id = ?" : ""})`;
       if (q.strategyId) {
         where.push("EXISTS (SELECT 1 FROM credits c WHERE c.deposit_id = d.id AND c.strategy_id = ?)");
         p.push(q.strategyId);
-        if (q.type === "all") (where.push(`NOT ${spent(true)}`), p.push(q.strategyId));
+        if (q.type === "all") where.push(`NOT ${spent(true)}`), p.push(q.strategyId);
       } else if (q.type === "all") where.push(`NOT ${spent(false)}`);
       add(`SELECT 'deposit' AS kind, d.id AS id, d.detected_at AS at FROM deposits d WHERE ${where.join(" AND ")}`, p);
     }
@@ -618,9 +770,9 @@ export class Store {
     if (q.type !== "deposit") {
       const where = ["1 = 1"];
       const p: string[] = [];
-      if (q.chain) (where.push("e.chain = ?"), p.push(q.chain));
-      if (q.strategyId) (where.push("e.strategy_id = ?"), p.push(q.strategyId));
-      if (q.type === "forward" || q.type === "withdraw") (where.push("e.kind = ?"), p.push(q.type));
+      if (q.chain) where.push("e.chain = ?"), p.push(q.chain);
+      if (q.strategyId) where.push("e.strategy_id = ?"), p.push(q.strategyId);
+      if (q.type === "forward" || q.type === "withdraw") where.push("e.kind = ?"), p.push(q.type);
       else {
         where.push("e.batch_id IS NULL", "NOT EXISTS (SELECT 1 FROM executions pe WHERE pe.id = e.parent_id AND pe.batch_id IS NOT NULL)");
         if (q.type === "buy") where.push("e.kind IN ('auto_buy', 'manual_buy', 'gas_topup')");
@@ -639,18 +791,25 @@ export class Store {
 
   insertEvent(level: EventEntry["level"], type: string, message: string, data: Record<string, unknown> | null): EventEntry {
     const ts = now();
-    const res = this.db.prepare("INSERT INTO events (ts, level, type, message, data) VALUES (?, ?, ?, ?, ?)").run(ts, level, type, message, data ? JSON.stringify(data) : null);
+    const res = this.db
+      .prepare("INSERT INTO events (ts, level, type, message, data) VALUES (?, ?, ?, ?, ?)")
+      .run(ts, level, type, message, data ? JSON.stringify(data) : null);
     return { id: Number(res.lastInsertRowid), ts, level, type, message, data };
   }
   listEvents(q: { level?: string; type?: string; limit: number; beforeId?: number }): EventEntry[] {
     const where: string[] = [];
     const args: (string | number)[] = [];
-    if (q.level) (where.push("level = ?"), args.push(q.level));
-    if (q.type) (where.push("type = ?"), args.push(q.type));
-    if (q.beforeId) (where.push("id < ?"), args.push(q.beforeId));
+    if (q.level) where.push("level = ?"), args.push(q.level);
+    if (q.type) where.push("type = ?"), args.push(q.type);
+    if (q.beforeId) where.push("id < ?"), args.push(q.beforeId);
     const w = where.length ? `WHERE ${where.join(" AND ")}` : "";
     return (this.db.prepare(`SELECT * FROM events ${w} ORDER BY id DESC LIMIT ?`).all(...args, q.limit) as Row[]).map((r) => ({
-      id: Number(r.id), ts: String(r.ts), level: r.level as EventEntry["level"], type: String(r.type), message: String(r.message), data: json(r.data, null),
+      id: Number(r.id),
+      ts: String(r.ts),
+      level: r.level as EventEntry["level"],
+      type: String(r.type),
+      message: String(r.message),
+      data: json(r.data, null),
     }));
   }
   /**
@@ -703,9 +862,19 @@ export function setVaultMeta(store: Store, walletId: string, meta: VaultMeta): v
 function walletRow(r: Row): WalletRow {
   const secret = r.secret ? new Uint8Array(r.secret as Uint8Array) : null;
   return {
-    id: String(r.id), chain: r.chain as ChainKey, address: String(r.address), label: String(r.label), role: r.role as Wallet["role"],
-    hasKey: secret !== null, keySource: r.key_source as Wallet["keySource"], derivationPath: str(r.derivation_path), vault: vaultView(r.vault),
-    enabled: Boolean(r.enabled), createdAt: String(r.created_at), secret, hdIndex: num(r.hd_index),
+    id: String(r.id),
+    chain: r.chain as ChainKey,
+    address: String(r.address),
+    label: String(r.label),
+    role: r.role as Wallet["role"],
+    hasKey: secret !== null,
+    keySource: r.key_source as Wallet["keySource"],
+    derivationPath: str(r.derivation_path),
+    vault: vaultView(r.vault),
+    enabled: Boolean(r.enabled),
+    createdAt: String(r.created_at),
+    secret,
+    hdIndex: num(r.hd_index),
   };
 }
 export function publicWallet(w: WalletRow): Wallet {
@@ -715,9 +884,22 @@ export function publicWallet(w: WalletRow): Wallet {
 
 function tokenRow(r: Row): Token {
   return {
-    chain: r.chain as ChainKey, assetClass: (r.asset_class ?? "crypto") as Token["assetClass"], stock: json(r.stock, null), address: String(r.address), symbol: String(r.symbol), name: String(r.name), decimals: Number(r.decimals),
-    logoUrl: str(r.logo_url), sources: json(r.sources, []), verified: Boolean(r.verified), favorite: Boolean(r.favorite),
-    tags: json(r.tags, []), market: json(r.market, null), risk: json(r.risk, null), rank: num(r.mcap_rank), updatedAt: String(r.updated_at),
+    chain: r.chain as ChainKey,
+    assetClass: (r.asset_class ?? "crypto") as Token["assetClass"],
+    stock: json(r.stock, null),
+    address: String(r.address),
+    symbol: String(r.symbol),
+    name: String(r.name),
+    decimals: Number(r.decimals),
+    logoUrl: str(r.logo_url),
+    sources: json(r.sources, []),
+    verified: Boolean(r.verified),
+    favorite: Boolean(r.favorite),
+    tags: json(r.tags, []),
+    market: json(r.market, null),
+    risk: json(r.risk, null),
+    rank: num(r.mcap_rank),
+    updatedAt: String(r.updated_at),
   };
 }
 
@@ -768,10 +950,19 @@ function strategyRow(r: Row): StrategyRow {
   const config = json<Omit<StrategyInput, "name" | "enabled" | "walletId">>(r.config, {} as never);
   // Configs saved before direct delivery have no policy: they keep buying to the wallet and forwarding afterwards.
   const destination: StrategyInput["destination"] =
-    config.destination?.mode === "forward" ? { ...config.destination, delivery: config.destination.delivery ?? "forward" } : (config.destination ?? { mode: "hold" });
+    config.destination?.mode === "forward"
+      ? { ...config.destination, delivery: config.destination.delivery ?? "forward" }
+      : (config.destination ?? { mode: "hold" });
   return {
-    ...config, destination, id: String(r.id), name: String(r.name), enabled: Boolean(r.enabled), walletId: String(r.wallet_id), chain: r.chain as ChainKey,
-    createdAt: String(r.created_at), updatedAt: String(r.updated_at),
+    ...config,
+    destination,
+    id: String(r.id),
+    name: String(r.name),
+    enabled: Boolean(r.enabled),
+    walletId: String(r.wallet_id),
+    chain: r.chain as ChainKey,
+    createdAt: String(r.created_at),
+    updatedAt: String(r.updated_at),
   };
 }
 
@@ -781,10 +972,21 @@ export interface DepositRow extends Omit<Deposit, "symbol" | "decimals"> {
 }
 function depositRow(r: Row): DepositRow {
   return {
-    id: String(r.id), chain: r.chain as ChainKey, walletId: String(r.wallet_id), txHash: String(r.tx_hash), logIndex: Number(r.log_index),
-    asset: String(r.asset), amount: String(r.amount), fromAddress: str(r.from_address), blockNumber: String(r.block_number),
-    blockTime: num(r.block_time), status: r.status as Deposit["status"], note: str(r.note), usdValue: num(r.usd_value),
-    simulated: Boolean(r.simulated), detectedAt: String(r.detected_at),
+    id: String(r.id),
+    chain: r.chain as ChainKey,
+    walletId: String(r.wallet_id),
+    txHash: String(r.tx_hash),
+    logIndex: Number(r.log_index),
+    asset: String(r.asset),
+    amount: String(r.amount),
+    fromAddress: str(r.from_address),
+    blockNumber: String(r.block_number),
+    blockTime: num(r.block_time),
+    status: r.status as Deposit["status"],
+    note: str(r.note),
+    usdValue: num(r.usd_value),
+    simulated: Boolean(r.simulated),
+    detectedAt: String(r.detected_at),
   };
 }
 
@@ -819,14 +1021,39 @@ export interface ExecutionRow extends Execution {
 }
 function executionRow(r: Row): ExecutionRow {
   return {
-    id: String(r.id), kind: r.kind as Execution["kind"], mode: r.mode as Execution["mode"], status: r.status as ExecutionStatus,
-    chain: r.chain as ChainKey, walletId: String(r.wallet_id), depositId: str(r.deposit_id), strategyId: str(r.strategy_id), batchId: str(r.batch_id),
-    parentId: str(r.parent_id), assetIn: String(r.asset_in), assetOut: str(r.asset_out), amountIn: String(r.amount_in),
-    expectedOut: str(r.expected_out), minOut: str(r.min_out), actualOut: str(r.actual_out), toAddress: str(r.to_address),
-    dex: str(r.dex), route: str(r.route), priceImpactBps: num(r.price_impact_bps), usdValue: num(r.usd_value),
-    txHash: str(r.tx_hash), feeNative: str(r.fee_native), feeUsd: num(r.fee_usd), error: str(r.error), attempts: Number(r.attempts),
-    createdAt: String(r.created_at), updatedAt: String(r.updated_at), delivery: (str(r.delivery) as DeliveryMode | null),
-    params: json(r.params, {}), quote: json(r.quote, null), txs: json(r.txs, []), nextAttemptAt: Number(r.next_attempt_at),
+    id: String(r.id),
+    kind: r.kind as Execution["kind"],
+    mode: r.mode as Execution["mode"],
+    status: r.status as ExecutionStatus,
+    chain: r.chain as ChainKey,
+    walletId: String(r.wallet_id),
+    depositId: str(r.deposit_id),
+    strategyId: str(r.strategy_id),
+    batchId: str(r.batch_id),
+    parentId: str(r.parent_id),
+    assetIn: String(r.asset_in),
+    assetOut: str(r.asset_out),
+    amountIn: String(r.amount_in),
+    expectedOut: str(r.expected_out),
+    minOut: str(r.min_out),
+    actualOut: str(r.actual_out),
+    toAddress: str(r.to_address),
+    dex: str(r.dex),
+    route: str(r.route),
+    priceImpactBps: num(r.price_impact_bps),
+    usdValue: num(r.usd_value),
+    txHash: str(r.tx_hash),
+    feeNative: str(r.fee_native),
+    feeUsd: num(r.fee_usd),
+    error: str(r.error),
+    attempts: Number(r.attempts),
+    createdAt: String(r.created_at),
+    updatedAt: String(r.updated_at),
+    delivery: str(r.delivery) as DeliveryMode | null,
+    params: json(r.params, {}),
+    quote: json(r.quote, null),
+    txs: json(r.txs, []),
+    nextAttemptAt: Number(r.next_attempt_at),
   };
 }
 export function publicExecution(e: ExecutionRow): Execution {

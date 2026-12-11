@@ -2,9 +2,42 @@ import { AccountRole, address } from "@solana/kit";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DirectUnsupportedError, type PreparedTx } from "../../src/chains/types.ts";
 import {
-  A, AMOUNT_IN, ATTACKER, B, deliver, expectNothingSigned, FEE, KEY, makeQuote, okSimulation, OUT_BEFORE, OWN_ACCOUNT_RENT, pda, QUOTED_OUT, RECEIVED, routeTx, watchedDriver, WALLET_LAMPORTS, world, type World,
+  A,
+  AMOUNT_IN,
+  ATTACKER,
+  B,
+  deliver,
+  expectNothingSigned,
+  FEE,
+  KEY,
+  makeQuote,
+  okSimulation,
+  OUT_BEFORE,
+  OWN_ACCOUNT_RENT,
+  pda,
+  QUOTED_OUT,
+  RECEIVED,
+  routeTx,
+  watchedDriver,
+  WALLET_LAMPORTS,
+  world,
+  type World,
 } from "./direct-world.ts";
-import { addr, driver, JUP, mockNetwork, parsedTx, rawSystemAccount, rawTokenAccount, rpcContext, sig, tokenEntry, TOKEN_PROGRAM, USDC, type RouteTxOptions } from "./helpers.ts";
+import {
+  addr,
+  driver,
+  JUP,
+  mockNetwork,
+  parsedTx,
+  rawSystemAccount,
+  rawTokenAccount,
+  rpcContext,
+  sig,
+  tokenEntry,
+  TOKEN_PROGRAM,
+  USDC,
+  type RouteTxOptions,
+} from "./helpers.ts";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -21,7 +54,12 @@ const refusal = (reason: RegExp) => expect.objectContaining({ name: "DirectUnsup
 const hostileRoute = (w: World, over: Partial<RouteTxOptions>) => routeTx(w, over);
 
 describe("an untrusted aggregator answer is refused before anything is signed", () => {
-  type Hostile = [name: string, change: (w: World) => Promise<Partial<RouteTxOptions>> | Partial<RouteTxOptions>, kind: "refused" | "unsupported", message: RegExp];
+  type Hostile = [
+    name: string,
+    change: (w: World) => Promise<Partial<RouteTxOptions>> | Partial<RouteTxOptions>,
+    kind: "refused" | "unsupported",
+    message: RegExp,
+  ];
   const cases: Hostile[] = [
     ["a substituted recipient", async () => ({ destination: await pda(ATTACKER, JUP) }), "refused", /destination .* is not the recipient's token account/],
     ["a user destination of someone else's", async () => ({ userDestination: await pda(ATTACKER, JUP) }), "refused", /user destination/],
@@ -44,7 +82,11 @@ describe("an untrusted aggregator answer is refused before anything is signed", 
     const { d, sign, broadcast } = watchedDriver();
 
     const err = await d.buildSwap(makeQuote(), A, B).then(
-      (txs) => deliver(d, txs).then(() => null, (e: unknown) => e),
+      (txs) =>
+        deliver(d, txs).then(
+          () => null,
+          (e: unknown) => e,
+        ),
       (e: unknown) => e,
     );
 
@@ -95,7 +137,12 @@ describe("the simulation proof", () => {
     return { w, d, sign, broadcast, txs, result: await d.simulate(txs[0]!, A) };
   };
   const post = (inAmount: bigint, lamports: number, outAmount: bigint, extra: Record<string, unknown> = {}) => ({
-    accounts: [rawTokenAccount({ mint: USDC, owner: A, amount: inAmount, ...extra }), rawSystemAccount(lamports), rawTokenAccount({ mint: JUP, owner: B, amount: outAmount }), OWN_OUT],
+    accounts: [
+      rawTokenAccount({ mint: USDC, owner: A, amount: inAmount, ...extra }),
+      rawSystemAccount(lamports),
+      rawTokenAccount({ mint: JUP, owner: B, amount: outAmount }),
+      OWN_OUT,
+    ],
   });
 
   it("passes when the recipient gains what it should and the wallet only pays the input and the fee", async () => {
@@ -139,11 +186,15 @@ describe("the simulation proof", () => {
 
   it("refuses when the wallet's input account changes owner or gets a delegate", async () => {
     expect((await sim(post(40_000_000n, OK_LAMPORTS, BigInt(OUT_BEFORE + RECEIVED), { delegate: ATTACKER }))).result.error).toMatch(/owner or authorities/);
-    expect((await sim(post(40_000_000n, OK_LAMPORTS, BigInt(OUT_BEFORE + RECEIVED), { owner: ATTACKER }))).result.error).toMatch(/owner or authorities|not its own account/);
+    expect((await sim(post(40_000_000n, OK_LAMPORTS, BigInt(OUT_BEFORE + RECEIVED), { owner: ATTACKER }))).result.error).toMatch(
+      /owner or authorities|not its own account/,
+    );
   });
 
   it("refuses when the recipient's account is not the right account after the swap", async () => {
-    const withOut = (account: unknown) => ({ accounts: [rawTokenAccount({ mint: USDC, owner: A, amount: 40_000_000n }), rawSystemAccount(OK_LAMPORTS), account, OWN_OUT] });
+    const withOut = (account: unknown) => ({
+      accounts: [rawTokenAccount({ mint: USDC, owner: A, amount: 40_000_000n }), rawSystemAccount(OK_LAMPORTS), account, OWN_OUT],
+    });
     const gained = BigInt(OUT_BEFORE + RECEIVED);
     expect((await sim(withOut(rawTokenAccount({ mint: JUP, owner: ATTACKER, amount: gained })))).result.error).toMatch(/right mint and owner after/);
     expect((await sim(withOut(rawTokenAccount({ mint: USDC, owner: B, amount: gained })))).result.error).toMatch(/right mint and owner after/);
@@ -158,11 +209,22 @@ describe("the simulation proof", () => {
     expect(dust.result).toMatchObject({ ok: true });
 
     const heldBefore = (w: World) => w.raw.set(w.ownOutAta, rawTokenAccount({ mint: JUP, owner: A, amount: 1_000n, lamports: OWN_ACCOUNT_RENT }));
-    const taken = await sim({ preTokenBalances: [tokenEntry(1, USDC, A, 50_000_000), tokenEntry(2, JUP, B, OUT_BEFORE), tokenEntry(3, JUP, A, 1_000)] }, false, heldBefore);
+    const taken = await sim(
+      { preTokenBalances: [tokenEntry(1, USDC, A, 50_000_000), tokenEntry(2, JUP, B, OUT_BEFORE), tokenEntry(3, JUP, A, 1_000)] },
+      false,
+      heldBefore,
+    );
     expect(taken.result.ok).toBe(false);
     expect(taken.result.error).toMatch(/takes 1000 of .* the wallet already held|takes tokens out of the wallet/);
 
-    const otherOwner = await sim({ accounts: [rawTokenAccount({ mint: USDC, owner: A, amount: 40_000_000n }), rawSystemAccount(OK_LAMPORTS), rawTokenAccount({ mint: JUP, owner: B, amount: BigInt(OUT_BEFORE + RECEIVED) }), rawTokenAccount({ mint: JUP, owner: ATTACKER, amount: 0n, lamports: OWN_ACCOUNT_RENT })] });
+    const otherOwner = await sim({
+      accounts: [
+        rawTokenAccount({ mint: USDC, owner: A, amount: 40_000_000n }),
+        rawSystemAccount(OK_LAMPORTS),
+        rawTokenAccount({ mint: JUP, owner: B, amount: BigInt(OUT_BEFORE + RECEIVED) }),
+        rawTokenAccount({ mint: JUP, owner: ATTACKER, amount: 0n, lamports: OWN_ACCOUNT_RENT }),
+      ],
+    });
     expect(otherOwner.result.error).toMatch(/own account for the output mint is not what it should be/);
   });
 
@@ -216,7 +278,17 @@ describe("the simulation proof", () => {
     expect(result).toMatchObject({ ok: true, amountOut: BigInt(RECEIVED) });
     expect(txs[0]!.payload).toMatchObject({ direct: { inputMint: "So11111111111111111111111111111111111111112", inputTokenProgram: TOKEN_PROGRAM } });
 
-    const tooMuch = await sim({ accounts: [null, rawSystemAccount(OK_LAMPORTS - Number(AMOUNT_IN) - 1), rawTokenAccount({ mint: JUP, owner: B, amount: BigInt(OUT_BEFORE + RECEIVED) }), OWN_OUT] }, true);
+    const tooMuch = await sim(
+      {
+        accounts: [
+          null,
+          rawSystemAccount(OK_LAMPORTS - Number(AMOUNT_IN) - 1),
+          rawTokenAccount({ mint: JUP, owner: B, amount: BigInt(OUT_BEFORE + RECEIVED) }),
+          OWN_OUT,
+        ],
+      },
+      true,
+    );
     expect(tooMuch.result.error).toMatch(/SOL would fall/);
   });
 });
@@ -227,11 +299,29 @@ describe("signing", () => {
     const { d } = watchedDriver();
     const [tx] = await d.buildSwap(makeQuote(), A, B);
     const withTx = (txBase64: string): PreparedTx => ({ ...tx!, payload: { ...(tx!.payload as object), txBase64 } });
-    await expect(d.sign(withTx(await hostileRoute(w, { destination: await pda(ATTACKER, JUP) })), KEY.secret)).rejects.toThrow(/Refusing to sign: .*destination/);
+    await expect(d.sign(withTx(await hostileRoute(w, { destination: await pda(ATTACKER, JUP) })), KEY.secret)).rejects.toThrow(
+      /Refusing to sign: .*destination/,
+    );
     await expect(d.sign(withTx(await hostileRoute(w, { priceMicroLamports: 50_000_000_000n })), KEY.secret)).rejects.toThrow(/Refusing to sign: Priority fee/);
     await expect(d.sign(withTx(await hostileRoute(w, { inAmount: AMOUNT_IN * 2n })), KEY.secret)).rejects.toThrow(/Refusing to sign: .*instead of/);
     // Real arguments in front, a copy of the approved ones at the end: the program would honour the front.
-    await expect(d.sign(withTx(await hostileRoute(w, { slippageBps: 10_000, trailing: [...Array.from({ length: 8 }, (_, i) => Number((AMOUNT_IN >> BigInt(8 * i)) & 0xffn)), ...Array.from({ length: 8 }, (_, i) => Number((QUOTED_OUT >> BigInt(8 * i)) & 0xffn)), 100, 0, 0] })), KEY.secret)).rejects.toThrow(/Refusing to sign: .*do not end the data/);
+    await expect(
+      d.sign(
+        withTx(
+          await hostileRoute(w, {
+            slippageBps: 10_000,
+            trailing: [
+              ...Array.from({ length: 8 }, (_, i) => Number((AMOUNT_IN >> BigInt(8 * i)) & 0xffn)),
+              ...Array.from({ length: 8 }, (_, i) => Number((QUOTED_OUT >> BigInt(8 * i)) & 0xffn)),
+              100,
+              0,
+              0,
+            ],
+          }),
+        ),
+        KEY.secret,
+      ),
+    ).rejects.toThrow(/Refusing to sign: .*do not end the data/);
     expect(w.net.calls("sendTransaction")).toHaveLength(0);
   });
 
@@ -240,7 +330,9 @@ describe("signing", () => {
     const { d } = watchedDriver();
     const [prep] = await d.buildSwap(makeQuote(), A, B);
     const swapTx = await hostileRoute(w, {});
-    await expect(d.sign({ ...prep!, payload: { ...(prep!.payload as object), txBase64: swapTx, variants: undefined } }, KEY.secret)).rejects.toThrow(/Refusing to sign/);
+    await expect(d.sign({ ...prep!, payload: { ...(prep!.payload as object), txBase64: swapTx, variants: undefined } }, KEY.secret)).rejects.toThrow(
+      /Refusing to sign/,
+    );
   });
 
   it("signs the recipient-account transaction at every fee level, each within its cap", async () => {
@@ -305,8 +397,16 @@ describe("what landed: measuring the recipient's gain", () => {
 
   it("ignores another mint and the wallet's own accounts", async () => {
     const { measure } = await confirmedSwap({
-      preTokens: [{ accountIndex: 2, mint: JUP, owner: B, amount: OUT_BEFORE }, { accountIndex: 1, mint: USDC, owner: B, amount: 5 }, { accountIndex: 3, mint: JUP, owner: A, amount: 9 }],
-      postTokens: [{ accountIndex: 2, mint: JUP, owner: B, amount: OUT_BEFORE + RECEIVED }, { accountIndex: 1, mint: USDC, owner: B, amount: 500 }, { accountIndex: 3, mint: JUP, owner: A, amount: 90 }],
+      preTokens: [
+        { accountIndex: 2, mint: JUP, owner: B, amount: OUT_BEFORE },
+        { accountIndex: 1, mint: USDC, owner: B, amount: 5 },
+        { accountIndex: 3, mint: JUP, owner: A, amount: 9 },
+      ],
+      postTokens: [
+        { accountIndex: 2, mint: JUP, owner: B, amount: OUT_BEFORE + RECEIVED },
+        { accountIndex: 1, mint: USDC, owner: B, amount: 500 },
+        { accountIndex: 3, mint: JUP, owner: A, amount: 90 },
+      ],
     });
     expect(await measure()).toMatchObject({ amountOut: BigInt(RECEIVED) });
   });
@@ -318,8 +418,14 @@ describe("what landed: measuring the recipient's gain", () => {
 
   it("returns null when two accounts of the recipient for this mint changed", async () => {
     const { measure } = await confirmedSwap({
-      preTokens: [{ accountIndex: 2, mint: JUP, owner: B, amount: OUT_BEFORE }, { accountIndex: 3, mint: JUP, owner: B, amount: 0 }],
-      postTokens: [{ accountIndex: 2, mint: JUP, owner: B, amount: OUT_BEFORE + RECEIVED }, { accountIndex: 3, mint: JUP, owner: B, amount: 12 }],
+      preTokens: [
+        { accountIndex: 2, mint: JUP, owner: B, amount: OUT_BEFORE },
+        { accountIndex: 3, mint: JUP, owner: B, amount: 0 },
+      ],
+      postTokens: [
+        { accountIndex: 2, mint: JUP, owner: B, amount: OUT_BEFORE + RECEIVED },
+        { accountIndex: 3, mint: JUP, owner: B, amount: 12 },
+      ],
     });
     expect(await measure()).toMatchObject({ state: "confirmed", amountOut: null });
   });
@@ -361,7 +467,14 @@ describe("what landed: measuring the recipient's gain", () => {
   it("for a native amount credited to a recipient who did not pay the fee, adds no fee back", async () => {
     await world();
     const [tx] = await watchedDriver().d.buildSwap(makeQuote(), A, B);
-    const landed = parsedTx({ slot: 600, fee: 5200, signers: [A], others: [B], pre: [WALLET_LAMPORTS, 1_000_000], post: [WALLET_LAMPORTS - 5200 - 80_000, 1_080_000] });
+    const landed = parsedTx({
+      slot: 600,
+      fee: 5200,
+      signers: [A],
+      others: [B],
+      pre: [WALLET_LAMPORTS, 1_000_000],
+      post: [WALLET_LAMPORTS - 5200 - 80_000, 1_080_000],
+    });
     mockNetwork({ rpc: { getBlockHeight: () => 10, getSignatureStatuses: () => rpcContext([status]), getTransaction: () => landed } });
     const signed = { hash: sig(6), raw: (tx!.payload as { txBase64: string }).txBase64, validity: { lastValidHeight: "5000" } };
     expect(await driver().getTxStatus(signed, { owner: B, asset: "native" })).toMatchObject({ state: "confirmed", amountOut: 80_000n });

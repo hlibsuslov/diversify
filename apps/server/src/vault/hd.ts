@@ -68,7 +68,10 @@ export function deriveEvmKey(seed: Uint8Array, index: number): Uint8Array {
 /** 64-byte Solana secret (private seed || public key) at m/44'/501'/{index}'/0'. */
 export function deriveSolanaKey(seed: Uint8Array, index: number): Uint8Array {
   assertIndex(index);
-  const node = slip10Ed25519(seed, [44, 501, index, 0].map((i) => i + HARDENED));
+  const node = slip10Ed25519(
+    seed,
+    [44, 501, index, 0].map((i) => i + HARDENED),
+  );
   try {
     const secret = new Uint8Array(64);
     secret.set(node.key, 0);

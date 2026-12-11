@@ -28,7 +28,8 @@ export class WalletSignInError extends Error {
 const toHex = (bytes: Uint8Array) => `0x${Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("")}`;
 
 /** Kept for the vault-create dialog, which talks to window.ethereum directly. */
-export const hasWallet = (kind: WalletKind) => (kind === "evm" ? Boolean(window.ethereum) : Boolean(window.phantom?.solana ?? window.solana) || discoveredWallets().some((w) => w.kind === "solana"));
+export const hasWallet = (kind: WalletKind) =>
+  kind === "evm" ? Boolean(window.ethereum) : Boolean(window.phantom?.solana ?? window.solana) || discoveredWallets().some((w) => w.kind === "solana");
 
 /** Map failures (EIP-1193 code 4001, wallet "User rejected", server auth errors) to plain language. */
 function explain(err: unknown): WalletSignInError {
@@ -39,7 +40,8 @@ function explain(err: unknown): WalletSignInError {
     return new WalletSignInError("generic", err.message);
   }
   const e = err as { code?: number; message?: string } | undefined;
-  if (e?.code === 4001 || /reject|denied|cancel|declin|user closed/i.test(e?.message ?? "")) return new WalletSignInError("rejected", tNow("auth.walletErrors.rejected"));
+  if (e?.code === 4001 || /reject|denied|cancel|declin|user closed/i.test(e?.message ?? ""))
+    return new WalletSignInError("rejected", tNow("auth.walletErrors.rejected"));
   if (e?.code === -32002) return new WalletSignInError("pending", tNow("auth.walletErrors.pending"));
   return new WalletSignInError("generic", err instanceof Error && err.message ? err.message : tNow("auth.walletErrors.generic"));
 }

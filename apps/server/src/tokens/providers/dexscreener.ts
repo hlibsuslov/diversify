@@ -78,9 +78,7 @@ function parsePairs(raw: readonly unknown[]): Pair[] {
 function isBetterPair(candidate: Pair, current: Pair): boolean {
   const liquidity = (p: Pair) => finiteOrNull(p.liquidity?.usd) ?? -1;
   const volume = (p: Pair) => finiteOrNull(p.volume?.h24) ?? -1;
-  return liquidity(candidate) !== liquidity(current)
-    ? liquidity(candidate) > liquidity(current)
-    : volume(candidate) > volume(current);
+  return liquidity(candidate) !== liquidity(current) ? liquidity(candidate) > liquidity(current) : volume(candidate) > volume(current);
 }
 
 function toMarket(pair: Pair, now: Date): TokenMarket {
@@ -120,11 +118,7 @@ function bestPairs(pairs: readonly Pair[], chainOf: (pair: Pair) => ChainKey | u
  * pair are absent from the result. Never throws; problems go to `opts.onError`. A 429 stops the
  * remaining batches. Chains DexScreener does not cover (testnets, mock) return an empty map.
  */
-export async function fetchMarketData(
-  chain: ChainKey,
-  addresses: readonly string[],
-  opts: DexScreenerOptions = {},
-): Promise<Map<string, TokenMarket>> {
+export async function fetchMarketData(chain: ChainKey, addresses: readonly string[], opts: DexScreenerOptions = {}): Promise<Map<string, TokenMarket>> {
   const result = new Map<string, TokenMarket>();
   const dexChain = DEXSCREENER_CHAIN[chain];
   if (!dexChain) return result;
@@ -160,12 +154,7 @@ export async function searchTokens(query: string, opts: SearchOptions = {}): Pro
   if (q.length < 2 || q.length > 100) return [];
 
   await waitForSlot(opts.minIntervalMs ?? DEFAULT_MIN_INTERVAL_MS);
-  const res = await getJson(
-    `${BASE_URL}/latest/dex/search?q=${encodeURIComponent(q)}`,
-    SearchResponse,
-    "dexscreener",
-    opts.timeoutMs ?? DEFAULT_TIMEOUT_MS,
-  );
+  const res = await getJson(`${BASE_URL}/latest/dex/search?q=${encodeURIComponent(q)}`, SearchResponse, "dexscreener", opts.timeoutMs ?? DEFAULT_TIMEOUT_MS);
   if (!res.ok) {
     opts.onError?.(res.error);
     return [];

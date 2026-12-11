@@ -1,7 +1,33 @@
 import {
-  Analytics, AnalyticsQuery, applyBps, Balance, BaseUnits, CHAINS, ChainKey, Deposit, DepositQuery, Execution, ExecutionQuery, ManualTrade,
-  NATIVE, normalizeAsset, QuoteRequest, QuoteView, SimulateDeposit, Strategy, StrategyInput, toFloat, Token, TokenImport, TokenPage,
-  TokenPatch, TokenQuery, Wallet, WalletUpdate, Withdraw, type ChainKey as ChainKeyT,
+  Analytics,
+  AnalyticsQuery,
+  applyBps,
+  Balance,
+  BaseUnits,
+  CHAINS,
+  ChainKey,
+  Deposit,
+  DepositQuery,
+  Execution,
+  ExecutionQuery,
+  ManualTrade,
+  NATIVE,
+  normalizeAsset,
+  QuoteRequest,
+  QuoteView,
+  SimulateDeposit,
+  Strategy,
+  StrategyInput,
+  toFloat,
+  Token,
+  TokenImport,
+  TokenPage,
+  TokenPatch,
+  TokenQuery,
+  Wallet,
+  WalletUpdate,
+  Withdraw,
+  type ChainKey as ChainKeyT,
 } from "@diversify/shared";
 import { z } from "zod";
 import type { App } from "../app.ts";
@@ -66,14 +92,24 @@ export function registerTradingRoutes(r: ZodApi, app: App): void {
       for (const t of basketTokens(app.store, s)) assets.add(t);
       for (const t of s.triggerAssets) if (t !== "*") assets.add(normalizeAsset(w.chain, t));
     }
-    const seen = app.store.db.prepare("SELECT DISTINCT asset FROM deposits WHERE wallet_id = ? UNION SELECT DISTINCT asset_out FROM executions WHERE wallet_id = ? AND asset_out IS NOT NULL").all(w.id, w.id) as { asset: string }[];
+    const seen = app.store.db
+      .prepare(
+        "SELECT DISTINCT asset FROM deposits WHERE wallet_id = ? UNION SELECT DISTINCT asset_out FROM executions WHERE wallet_id = ? AND asset_out IS NOT NULL",
+      )
+      .all(w.id, w.id) as { asset: string }[];
     for (const row of seen) assets.add(row.asset);
     const balances = await Promise.all(
       [...assets].map(async (a) => {
         try {
           const amount = await d.getBalance(w.address, a);
           const decimals = await app.catalog.decimals(w.chain, a);
-          return { asset: a, symbol: await app.catalog.symbol(w.chain, a), decimals, amount: amount.toString(), usdValue: await app.prices.valueUsd(w.chain, a, amount).catch(() => null) };
+          return {
+            asset: a,
+            symbol: await app.catalog.symbol(w.chain, a),
+            decimals,
+            amount: amount.toString(),
+            usdValue: await app.prices.valueUsd(w.chain, a, amount).catch(() => null),
+          };
         } catch {
           return null;
         }
@@ -107,12 +143,16 @@ export function registerTradingRoutes(r: ZodApi, app: App): void {
     app.catalog.analyze(req.params.chain, asset(req.params.chain, req.params.address)),
   );
 
-  r.post("/api/tokens/sync", { schema: { body: z.object({ chain: ChainKey.optional() }).default({}), response: { 200: z.object({ added: z.number() }) } } }, async (req) => {
-    const added = await app.catalog.syncLists(req.body.chain);
-    // Ranks only refresh when a day old; the on-chain reads behind them can take minutes, so they run on.
-    void app.catalog.syncRanks();
-    return { added };
-  });
+  r.post(
+    "/api/tokens/sync",
+    { schema: { body: z.object({ chain: ChainKey.optional() }).default({}), response: { 200: z.object({ added: z.number() }) } } },
+    async (req) => {
+      const added = await app.catalog.syncLists(req.body.chain);
+      // Ranks only refresh when a day old; the on-chain reads behind them can take minutes, so they run on.
+      void app.catalog.syncRanks();
+      return { added };
+    },
+  );
 
   // ---------------- deposits ----------------
 
@@ -151,10 +191,19 @@ export function registerTradingRoutes(r: ZodApi, app: App): void {
     if (!from.includes(e.status)) throw new HttpError(409, "bad_state", `Can't ${verb} an execution that is ${e.status}`);
     // A deferred buy already gave its money back to the pot (and the pot may have spent it again): running it too would pay twice.
     if (verb === "retry" && app.store.hasReturnedCredit(id)) {
-      throw new HttpError(409, "returned_to_pot", "This buy was deferred and its money is back in the strategy's pot; it will be bought again from there. Retrying it would spend the money twice");
+      throw new HttpError(
+        409,
+        "returned_to_pot",
+        "This buy was deferred and its money is back in the strategy's pot; it will be bought again from there. Retrying it would spend the money twice",
+      );
     }
     // Conditional on the status read above, so it can't overwrite a move the engine made in between.
-    const next = app.store.transitionExecution(id, from, { status: to, error: to === "cancelled" ? "Cancelled by operator" : null, nextAttemptAt: 0, ...(verb === "retry" ? { attempts: 0 } : {}) });
+    const next = app.store.transitionExecution(id, from, {
+      status: to,
+      error: to === "cancelled" ? "Cancelled by operator" : null,
+      nextAttemptAt: 0,
+      ...(verb === "retry" ? { attempts: 0 } : {}),
+    });
     if (!next) throw new HttpError(409, "bad_state", `Can't ${verb} an execution that just changed state`);
     app.bus.publish({ type: "execution", execution: publicExecution(next) });
     app.bus.log("info", "executions", `Execution ${verb}: ${id}`);
@@ -192,7 +241,14 @@ export function registerTradingRoutes(r: ZodApi, app: App): void {
 
   r.post("/api/trade/quote", { schema: { body: QuoteRequest, response: { 200: QuoteView } } }, async (req) => {
     const w = wallet(req.body.walletId);
-    return quoteView(app, w, { assetIn: asset(w.chain, req.body.assetIn), assetOut: asset(w.chain, req.body.assetOut), amountIn: BigInt(req.body.amountIn), slippageBps: req.body.slippageBps, dex: req.body.dex, maxImpactBps: 500 });
+    return quoteView(app, w, {
+      assetIn: asset(w.chain, req.body.assetIn),
+      assetOut: asset(w.chain, req.body.assetOut),
+      amountIn: BigInt(req.body.amountIn),
+      slippageBps: req.body.slippageBps,
+      dex: req.body.dex,
+      maxImpactBps: 500,
+    });
   });
 
   r.post("/api/trade/execute", { schema: { body: ManualTrade, response: { 200: Execution } } }, async (req) => {
@@ -208,8 +264,18 @@ export function registerTradingRoutes(r: ZodApi, app: App): void {
       assertInAddressBook(app.store, w.chain, to);
     }
     const e = app.store.insertExecution({
-      kind: "manual_buy", mode: app.store.getSettings().tradingMode, status: "pending", chain: w.chain, walletId: w.id, depositId: null, strategyId: null,
-      parentId: null, assetIn: asset(w.chain, req.body.assetIn), assetOut: asset(w.chain, req.body.assetOut), amountIn: req.body.amountIn, toAddress: to,
+      kind: "manual_buy",
+      mode: app.store.getSettings().tradingMode,
+      status: "pending",
+      chain: w.chain,
+      walletId: w.id,
+      depositId: null,
+      strategyId: null,
+      parentId: null,
+      assetIn: asset(w.chain, req.body.assetIn),
+      assetOut: asset(w.chain, req.body.assetOut),
+      amountIn: req.body.amountIn,
+      toAddress: to,
       params: { slippageBps: req.body.slippageBps, dex: req.body.dex, maxPriceImpactBps: 1_000, ...(to ? { delivery: req.body.delivery } : {}) },
     })!;
     app.bus.log("info", "trade", `Manual trade queued on ${w.label}`, { executionId: e.id });
@@ -226,8 +292,18 @@ export function registerTradingRoutes(r: ZodApi, app: App): void {
       throw new HttpError(400, "not_in_address_book", `${req.body.to} is neither in the address book nor one of your wallets on ${CHAINS[w.chain].name}`);
     }
     const e = app.store.insertExecution({
-      kind: "withdraw", mode: app.store.getSettings().tradingMode, status: "pending", chain: w.chain, walletId: w.id, depositId: null, strategyId: null,
-      parentId: null, assetIn: asset(w.chain, req.body.asset), assetOut: null, amountIn: req.body.amount, toAddress: req.body.to,
+      kind: "withdraw",
+      mode: app.store.getSettings().tradingMode,
+      status: "pending",
+      chain: w.chain,
+      walletId: w.id,
+      depositId: null,
+      strategyId: null,
+      parentId: null,
+      assetIn: asset(w.chain, req.body.asset),
+      assetOut: null,
+      amountIn: req.body.amount,
+      toAddress: req.body.to,
     })!;
     app.bus.log("warn", "withdraw", `Withdrawal queued from ${w.label} to ${req.body.to}`, { executionId: e.id });
     void app.executor.tick();
@@ -244,22 +320,37 @@ export async function quoteView(
   const d = app.chains.get(w.chain);
   let quote: SwapQuote;
   try {
-    quote = await d.quote({ assetIn: q.assetIn, assetOut: q.assetOut, amountIn: q.amountIn, slippageBps: q.slippageBps, wallet: w.address, dexes: q.dex === "auto" ? undefined : [q.dex as SwapQuote["dex"]] });
+    quote = await d.quote({
+      assetIn: q.assetIn,
+      assetOut: q.assetOut,
+      amountIn: q.amountIn,
+      slippageBps: q.slippageBps,
+      wallet: w.address,
+      dexes: q.dex === "auto" ? undefined : [q.dex as SwapQuote["dex"]],
+    });
   } catch (err) {
     throw new HttpError(422, "no_quote", `No quote: ${(err as Error).message}`);
   }
   const token = await app.catalog.ensure(w.chain, q.assetOut).catch(() => null);
   const warnings: string[] = [];
-  if (quote.priceImpactBps !== null && quote.priceImpactBps > q.maxImpactBps) warnings.push(`Price impact ${(quote.priceImpactBps / 100).toFixed(2)}% is above the ${(q.maxImpactBps / 100).toFixed(2)}% limit`);
+  if (quote.priceImpactBps !== null && quote.priceImpactBps > q.maxImpactBps)
+    warnings.push(`Price impact ${(quote.priceImpactBps / 100).toFixed(2)}% is above the ${(q.maxImpactBps / 100).toFixed(2)}% limit`);
   if (quote.priceImpactBps === null) warnings.push("Price impact unknown");
   // Token risk is the owner's call; only thin liquidity is worth a warning here.
   const liq = quote.liquidityUsd ?? token?.market?.liquidityUsd ?? null;
   if (liq !== null && liq < 10_000) warnings.push(`Thin liquidity ($${Math.round(liq).toLocaleString("en-US")}): large buys may move the price`);
   if (app.store.getSettings().tradingMode === "paper") warnings.push("Paper mode: nothing will be sent on-chain");
   return {
-    dex: quote.dex, route: quote.route, amountIn: quote.amountIn.toString(), expectedOut: quote.expectedOut.toString(), minOut: quote.minOut.toString(),
-    priceImpactBps: quote.priceImpactBps, liquidityUsd: quote.liquidityUsd ?? token?.market?.liquidityUsd ?? null,
-    gasEstimate: quote.gasEstimate?.toString() ?? null, usdValueIn: await app.prices.valueUsd(w.chain, q.assetIn, q.amountIn).catch(() => null), warnings,
+    dex: quote.dex,
+    route: quote.route,
+    amountIn: quote.amountIn.toString(),
+    expectedOut: quote.expectedOut.toString(),
+    minOut: quote.minOut.toString(),
+    priceImpactBps: quote.priceImpactBps,
+    liquidityUsd: quote.liquidityUsd ?? token?.market?.liquidityUsd ?? null,
+    gasEstimate: quote.gasEstimate?.toString() ?? null,
+    usdValueIn: await app.prices.valueUsd(w.chain, q.assetIn, q.amountIn).catch(() => null),
+    warnings,
   };
 }
 

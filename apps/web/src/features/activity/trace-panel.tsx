@@ -1,6 +1,16 @@
 import type { ReactNode } from "react";
 import { ArrowDownToLineIcon, ArrowRightIcon, FuelIcon, Undo2Icon, WalletIcon } from "lucide-react";
-import { batchHealth, CASH, NATIVE, type ActivityTrace, type BatchHealth, type Execution, type TraceDelivery, type TraceLeg, type TraceSource } from "@diversify/shared";
+import {
+  batchHealth,
+  CASH,
+  NATIVE,
+  type ActivityTrace,
+  type BatchHealth,
+  type Execution,
+  type TraceDelivery,
+  type TraceLeg,
+  type TraceSource,
+} from "@diversify/shared";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -22,7 +32,15 @@ type OnAction = (ex: Execution, action: RowAction) => void;
 
 const DOT: Record<Tone, string> = { success: "bg-success", warning: "bg-warning", danger: "bg-danger", info: "bg-info", neutral: "bg-muted-foreground/40" };
 export const HEALTH_TONE: Record<BatchHealth, Tone> = { completed: "success", in_progress: "info", partial: "warning", failed: "danger", stopped: "neutral" };
-const DELIVERY_TONE: Record<TraceDelivery["state"], Tone> = { delivered: "success", kept: "success", in_transit: "info", waiting: "neutral", failed: "danger", cancelled: "neutral", none: "neutral" };
+const DELIVERY_TONE: Record<TraceDelivery["state"], Tone> = {
+  delivered: "success",
+  kept: "success",
+  in_transit: "info",
+  waiting: "neutral",
+  failed: "danger",
+  cancelled: "neutral",
+  none: "neutral",
+};
 
 function deliveryTone(deliveries: TraceDelivery[]): Tone {
   const states = new Set(deliveries.map((d) => d.state));
@@ -82,7 +100,15 @@ function Timeline({ trace, onAction }: { trace: ActivityTrace; onAction: OnActio
         )}
       </Step>
 
-      <Step title={t("activity.trace.batch")} tone="neutral" meta={<time dateTime={batch.createdAt} className="text-xs text-muted-foreground tabular-nums">{formatDateTime(batch.createdAt)}</time>}>
+      <Step
+        title={t("activity.trace.batch")}
+        tone="neutral"
+        meta={
+          <time dateTime={batch.createdAt} className="text-xs text-muted-foreground tabular-nums">
+            {formatDateTime(batch.createdAt)}
+          </time>
+        }
+      >
         <BatchInfo trace={trace} note={testNote} />
       </Step>
 
@@ -149,7 +175,10 @@ function SourceRow({ source: s, chain }: { source: TraceSource; chain: ActivityT
         {s.usdValue !== null && <span className="text-muted-foreground tabular-nums">{formatUsd(s.usdValue)}</span>}
         {d && pct < 99.99 && (
           <span className="text-xs text-muted-foreground">
-            {rich("activity.trace.src.partOf", { pct: formatPct(pct, { digits: Number.isInteger(pct) ? 0 : 1 }), amount: <TokenAmount chain={chain} asset={d.asset} amount={d.amount} icon={false} /> })}
+            {rich("activity.trace.src.partOf", {
+              pct: formatPct(pct, { digits: Number.isInteger(pct) ? 0 : 1 }),
+              amount: <TokenAmount chain={chain} asset={d.asset} amount={d.amount} icon={false} />,
+            })}
           </span>
         )}
       </div>
@@ -164,10 +193,16 @@ function SourceRow({ source: s, chain }: { source: TraceSource; chain: ActivityT
             {t("activity.trace.src.tx")} <Address value={d.txHash} chain={d.chain} kind="tx" head={6} tail={4} />
           </span>
         )}
-        {d && <time dateTime={d.detectedAt} className="tabular-nums">{formatDateTime(d.detectedAt)}</time>}
+        {d && (
+          <time dateTime={d.detectedAt} className="tabular-nums">
+            {formatDateTime(d.detectedAt)}
+          </time>
+        )}
         {d?.simulated && <span>{t("activity.trace.src.test")}</span>}
         {s.kind === "wallet" && <span>{t("activity.trace.src.walletNote")}</span>}
-        {s.kind === "returned" && <span className="break-words">{s.reason ? t("activity.trace.src.returnedWhy", { reason: s.reason }) : t("activity.trace.src.returnedNoReason")}</span>}
+        {s.kind === "returned" && (
+          <span className="break-words">{s.reason ? t("activity.trace.src.returnedWhy", { reason: s.reason }) : t("activity.trace.src.returnedNoReason")}</span>
+        )}
       </div>
     </li>
   );
@@ -199,7 +234,11 @@ function BatchInfo({ trace, note }: { trace: ActivityTrace; note: string | null 
         <ul className="flex flex-wrap gap-1.5">
           {plan.legs.map((l) => (
             <li key={l.asset} className="inline-flex items-center gap-1.5 rounded-md bg-muted px-1.5 py-0.5 text-xs">
-              {l.asset === CASH ? <span className="font-medium">{t("activity.trace.plan.stablecoins")}</span> : <AssetSymbol chain={batch.chain} asset={l.asset} />}
+              {l.asset === CASH ? (
+                <span className="font-medium">{t("activity.trace.plan.stablecoins")}</span>
+              ) : (
+                <AssetSymbol chain={batch.chain} asset={l.asset} />
+              )}
               <span className="text-muted-foreground tabular-nums">{formatPct(l.shareBps / 100, { digits: l.shareBps % 100 === 0 ? 0 : 1 })}</span>
             </li>
           ))}
@@ -234,7 +273,11 @@ function LegRow({ leg, onAction }: { leg: TraceLeg; onAction: OnAction | undefin
           {ex.dex && <span>{dexName(ex.dex)}</span>}
           {ex.usdValue !== null && <span className="tabular-nums">{formatUsd(ex.usdValue)}</span>}
           {ex.feeUsd !== null && <span className="tabular-nums">{t("activity.trace.leg.fee", { amount: formatUsd(ex.feeUsd) })}</span>}
-          {ex.approveFeeNative && <span className="tabular-nums">{rich("activity.trace.leg.approve", { amount: <TokenAmount chain={ex.chain} asset={NATIVE} amount={ex.approveFeeNative} icon={false} /> })}</span>}
+          {ex.approveFeeNative && (
+            <span className="tabular-nums">
+              {rich("activity.trace.leg.approve", { amount: <TokenAmount chain={ex.chain} asset={NATIVE} amount={ex.approveFeeNative} icon={false} /> })}
+            </span>
+          )}
           {ex.rentNative && (
             <span className="tabular-nums" title={t("activity.trace.direct.rentNote")}>
               {rich("activity.trace.leg.rent", { amount: <TokenAmount chain={ex.chain} asset={NATIVE} amount={ex.rentNative} icon={false} /> })}
@@ -293,17 +336,31 @@ function DirectRow({ leg, chain }: { leg: TraceLeg; chain: ActivityTrace["batch"
         <div className="flex flex-wrap items-center gap-x-1.5 text-sm font-medium">
           {amount ?? <AssetSymbol chain={chain} asset={ex.assetOut} />}
           <ArrowRightIcon className="size-3 text-muted-foreground" aria-label={t("activity.arrowTo")} />
-          {d.label ? <span>{d.label}</span> : d.address ? <Address value={d.address} chain={chain} kind="address" head={6} tail={4} className="font-normal" /> : <span>{t("activity.trace.delivery.unnamed")}</span>}
+          {d.label ? (
+            <span>{d.label}</span>
+          ) : d.address ? (
+            <Address value={d.address} chain={chain} kind="address" head={6} tail={4} className="font-normal" />
+          ) : (
+            <span>{t("activity.trace.delivery.unnamed")}</span>
+          )}
         </div>
         <p className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-xs text-muted-foreground">
           {d.label && d.address && <Address value={d.address} chain={chain} kind="address" head={6} tail={4} />}
           <span>{t("activity.trace.direct.noTransfer")}</span>
           {done && out && ex.assetOut && (
-            <span>{rich(d.measured === false ? "activity.trace.direct.minimum" : "activity.trace.direct.received", { amount: <TokenAmount chain={chain} asset={ex.assetOut} amount={out} icon={false} /> })}</span>
+            <span>
+              {rich(d.measured === false ? "activity.trace.direct.minimum" : "activity.trace.direct.received", {
+                amount: <TokenAmount chain={chain} asset={ex.assetOut} amount={out} icon={false} />,
+              })}
+            </span>
           )}
           {ex.txHash && <Address value={ex.txHash} chain={chain} kind="tx" head={6} tail={4} />}
         </p>
-        {d.reason && <p className={cn("line-clamp-3 text-xs break-words", d.state === "cancelled" || d.state === "waiting" ? "text-muted-foreground" : "text-danger")}>{d.reason}</p>}
+        {d.reason && (
+          <p className={cn("line-clamp-3 text-xs break-words", d.state === "cancelled" || d.state === "waiting" ? "text-muted-foreground" : "text-danger")}>
+            {d.reason}
+          </p>
+        )}
       </div>
       <DeliveryBadge state={d.state} />
     </li>
@@ -321,7 +378,13 @@ function ForwardRow({ leg, chain, onAction }: { leg: TraceLeg; chain: ActivityTr
         <div className="flex flex-wrap items-center gap-x-1.5 text-sm font-medium">
           {out ? <TokenAmount chain={chain} asset={leg.execution.assetOut} amount={out} /> : <AssetSymbol chain={chain} asset={leg.execution.assetOut} />}
           <ArrowRightIcon className="size-3 text-muted-foreground" aria-label={t("activity.arrowTo")} />
-          {d.label ? <span>{d.label}</span> : d.address ? <Address value={d.address} chain={chain} kind="address" head={6} tail={4} className="font-normal" /> : <span>{t("activity.trace.delivery.unnamed")}</span>}
+          {d.label ? (
+            <span>{d.label}</span>
+          ) : d.address ? (
+            <Address value={d.address} chain={chain} kind="address" head={6} tail={4} className="font-normal" />
+          ) : (
+            <span>{t("activity.trace.delivery.unnamed")}</span>
+          )}
         </div>
         <p className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-xs text-muted-foreground">
           {d.label && d.address && <Address value={d.address} chain={chain} kind="address" head={6} tail={4} />}

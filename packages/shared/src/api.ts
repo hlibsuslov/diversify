@@ -89,10 +89,17 @@ export const VaultBackup = z.object({
   createdAt: Iso,
   header: z.record(z.string(), z.unknown()),
   seed: z.string().nullable(),
-  wallets: z.array(z.object({
-    id: z.string(), chain: ChainKey, address: z.string(), label: z.string(), role: z.enum(["deposit", "vault"]),
-    secret: z.string().nullable(), derivationPath: z.string().nullable(),
-  })),
+  wallets: z.array(
+    z.object({
+      id: z.string(),
+      chain: ChainKey,
+      address: z.string(),
+      label: z.string(),
+      role: z.enum(["deposit", "vault"]),
+      secret: z.string().nullable(),
+      derivationPath: z.string().nullable(),
+    }),
+  ),
 });
 export type VaultBackup = z.infer<typeof VaultBackup>;
 export const VaultRestore = z.object({ backup: VaultBackup, password: z.string().min(1) });
@@ -307,7 +314,10 @@ export const BasketInput = z.object({
   description: z.string().max(300).default(""),
   /** Sector / theme label for grouping (e.g. "AI", "Memes", "Blue chips"). */
   sector: z.string().max(40).default(""),
-  items: z.array(BasketItem).min(1).max(20)
+  items: z
+    .array(BasketItem)
+    .min(1)
+    .max(20)
     .refine((items) => items.reduce((s, i) => s + i.weightBps, 0) === 10_000, "Weights must add up to 100%")
     .refine((items) => new Set(items.map((i) => i.token.toLowerCase())).size === items.length, "Each token once"),
 });
@@ -352,7 +362,10 @@ export const Schedule = z.discriminatedUnion("mode", [
     mode: z.literal("interval"),
     every: z.enum(["hour", "day", "week"]),
     /** "HH:MM" UTC for day/week. */
-    atUtc: z.string().regex(/^\d{2}:\d{2}$/).default("12:00"),
+    atUtc: z
+      .string()
+      .regex(/^\d{2}:\d{2}$/)
+      .default("12:00"),
     /** 0 = Sunday … 6 = Saturday, for week. */
     weekday: z.number().int().min(0).max(6).default(1),
   }),
@@ -406,10 +419,12 @@ export const StrategyInput = z.object({
    * an anchor, so by default stock legs wait for the session (crypto legs still buy), and every
    * stock buy must be within maxPremiumPct of the underlying share price.
    */
-  stockRules: z.object({
-    tradingHours: z.enum(["market_hours", "any"]).default("market_hours"),
-    maxPremiumPct: z.number().min(0.1).max(50).nullable().default(2),
-  }).default({ tradingHours: "market_hours", maxPremiumPct: 2 }),
+  stockRules: z
+    .object({
+      tradingHours: z.enum(["market_hours", "any"]).default("market_hours"),
+      maxPremiumPct: z.number().min(0.1).max(50).nullable().default(2),
+    })
+    .default({ tradingHours: "market_hours", maxPremiumPct: 2 }),
   /** "auto" picks the best quote across the chain's DEXes. */
   dex: z.union([z.literal("auto"), DexId]).default("auto"),
   destination: Destination.default({ mode: "hold" }),
@@ -470,36 +485,46 @@ export const BatchPreview = z.object({
   basketId: Id,
   totalUsd: z.number().nullable(),
   feeEstimateUsd: z.number().nullable(),
-  legs: z.array(z.object({
-    assetIn: z.string(), assetOut: z.string(), symbolOut: z.string().nullable(), amountIn: BaseUnits, usdValue: Usd,
-    targetWeightBps: z.number(), currentWeightBps: z.number().nullable(),
-    quote: z.lazy(() => QuoteView).nullable(), error: z.string().nullable(),
-    /** Why this leg can't be paid to the recipient directly right now (the owner's policy then applies: wait, or buy and send on); null when it can. */
-    directBlocked: z.string().nullable().optional(),
-  })),
+  legs: z.array(
+    z.object({
+      assetIn: z.string(),
+      assetOut: z.string(),
+      symbolOut: z.string().nullable(),
+      amountIn: BaseUnits,
+      usdValue: Usd,
+      targetWeightBps: z.number(),
+      currentWeightBps: z.number().nullable(),
+      quote: z.lazy(() => QuoteView).nullable(),
+      error: z.string().nullable(),
+      /** Why this leg can't be paid to the recipient directly right now (the owner's policy then applies: wait, or buy and send on); null when it can. */
+      directBlocked: z.string().nullable().optional(),
+    }),
+  ),
   /** Where the bought tokens go and what getting them there costs, so the owner sees the whole operation before it runs. */
-  delivery: z.object({
-    chain: ChainKey,
-    /** The strategy wallet: it spends the input and signs. */
-    source: z.string(),
-    /** Who receives the output: the destination, or null when the tokens stay on the wallet. */
-    recipient: z.string().nullable(),
-    recipientLabel: z.string().nullable(),
-    policy: DeliveryPolicy.nullable(),
-    /** What the engine tries first: direct (the swap pays the recipient), forward (buy to the wallet, send on), none (stay on the wallet). */
-    plan: DeliveryMode,
-    /** Estimated network fees of the buys themselves (swaps and token approvals), USD. */
-    swapFeeUsd: z.number().nullable(),
-    /** What one extra transfer per bought token would add: paid only on the forward path (never on a direct delivery), USD. */
-    forwardFeeUsd: z.number().nullable(),
-    /** Transactions the owner's wallet signs for this batch on the planned path (approvals included only when known). */
-    transactions: z.number().int(),
-    /**
-     * The most transactions a direct delivery can add for opening the recipient's token account (Solana: one per bought token whose
-     * account the recipient doesn't have yet; the plan can't tell which without reading the chain). 0 where no setup exists.
-     */
-    setupTransactions: z.number().int().optional(),
-  }).optional(),
+  delivery: z
+    .object({
+      chain: ChainKey,
+      /** The strategy wallet: it spends the input and signs. */
+      source: z.string(),
+      /** Who receives the output: the destination, or null when the tokens stay on the wallet. */
+      recipient: z.string().nullable(),
+      recipientLabel: z.string().nullable(),
+      policy: DeliveryPolicy.nullable(),
+      /** What the engine tries first: direct (the swap pays the recipient), forward (buy to the wallet, send on), none (stay on the wallet). */
+      plan: DeliveryMode,
+      /** Estimated network fees of the buys themselves (swaps and token approvals), USD. */
+      swapFeeUsd: z.number().nullable(),
+      /** What one extra transfer per bought token would add: paid only on the forward path (never on a direct delivery), USD. */
+      forwardFeeUsd: z.number().nullable(),
+      /** Transactions the owner's wallet signs for this batch on the planned path (approvals included only when known). */
+      transactions: z.number().int(),
+      /**
+       * The most transactions a direct delivery can add for opening the recipient's token account (Solana: one per bought token whose
+       * account the recipient doesn't have yet; the plan can't tell which without reading the chain). 0 where no setup exists.
+       */
+      setupTransactions: z.number().int().optional(),
+    })
+    .optional(),
 });
 
 /** Gas health of a wallet: how many swaps its native balance still pays for. */
@@ -739,19 +764,33 @@ export const StrategyPerformance = z.object({
    * happened, not from the current basket: a token taken out of the basket stays here (inBasket false, target 0%) for as long as it
    * was bought, and adding it back continues the same row. targetWeightBps is null only when the strategy has no basket to compare with.
    */
-  holdings: z.array(z.object({
-    token: z.string(), symbol: z.string().nullable(), decimals: z.number().nullable(), acquired: BaseUnits,
-    investedUsd: z.number(), valueUsd: z.number().nullable(), weightBps: z.number().nullable(), targetWeightBps: z.number().nullable(),
-    /** In one of the strategy's baskets now (any rotation slot). False = removed from the basket but still held. */
-    inBasket: z.boolean(),
-  })),
+  holdings: z.array(
+    z.object({
+      token: z.string(),
+      symbol: z.string().nullable(),
+      decimals: z.number().nullable(),
+      acquired: BaseUnits,
+      investedUsd: z.number(),
+      valueUsd: z.number().nullable(),
+      weightBps: z.number().nullable(),
+      targetWeightBps: z.number().nullable(),
+      /** In one of the strategy's baskets now (any rotation slot). False = removed from the basket but still held. */
+      inBasket: z.boolean(),
+    }),
+  ),
 });
 export const Analytics = z.object({
   range: z.enum(["7d", "30d", "90d", "all"]),
   includePaper: z.boolean(),
   daily: z.array(z.object({ day: z.string(), buys: z.number(), volumeUsd: z.number(), feesUsd: z.number(), failed: z.number() })),
   strategies: z.array(StrategyPerformance),
-  totals: z.object({ investedUsd: z.number(), currentValueUsd: z.number().nullable(), pnlUsd: z.number().nullable(), feesUsd: z.number(), successRate: z.number().nullable() }),
+  totals: z.object({
+    investedUsd: z.number(),
+    currentValueUsd: z.number().nullable(),
+    pnlUsd: z.number().nullable(),
+    feesUsd: z.number(),
+    successRate: z.number().nullable(),
+  }),
 });
 export type Analytics = z.infer<typeof Analytics>;
 export const AnalyticsQuery = z.object({
@@ -841,7 +880,10 @@ export const TelegramSetup = z.object({
   ownerUsername: z.string().regex(/^@?[A-Za-z0-9_]{5,32}$/, "Telegram username, 5–32 letters, digits or _"),
   notifications: TelegramNotifications.partial().optional(),
 });
-export const TelegramPatch = z.object({ ownerUsername: TelegramSetup.shape.ownerUsername.optional(), notifications: TelegramNotifications.partial().optional() });
+export const TelegramPatch = z.object({
+  ownerUsername: TelegramSetup.shape.ownerUsername.optional(),
+  notifications: TelegramNotifications.partial().optional(),
+});
 export const ApiKey = z.object({ id: Id, name: z.string(), scope: ApiKeyScope, createdAt: Iso, lastUsedAt: Iso.nullable() });
 export const ApiKeyCreate = z.object({ name: z.string().min(1).max(64), scope: ApiKeyScope });
 /** Returned once at creation; only a hash is stored. */

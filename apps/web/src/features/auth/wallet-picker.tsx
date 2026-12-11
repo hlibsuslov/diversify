@@ -82,11 +82,29 @@ function GroupTitle({ kind, id }: { kind: WalletKind; id: string }) {
   );
 }
 
-function WalletRow({ wallet, pending, disabled, onSelect }: { wallet: DiscoveredWallet; pending: boolean; disabled: boolean; onSelect: (wallet: DiscoveredWallet) => void }) {
+function WalletRow({
+  wallet,
+  pending,
+  disabled,
+  onSelect,
+}: {
+  wallet: DiscoveredWallet;
+  pending: boolean;
+  disabled: boolean;
+  onSelect: (wallet: DiscoveredWallet) => void;
+}) {
   const t = useT();
   const label = wallet.name ?? t(wallet.kind === "evm" ? "auth.picker.browserWallet" : "auth.picker.solanaWallet");
   return (
-    <Button type="button" variant="outline" size="lg" className="h-11 w-full min-w-0 gap-3 px-3 focus-visible:ring-2 focus-visible:ring-ring/60" disabled={disabled} aria-busy={pending || undefined} onClick={() => onSelect(wallet)}>
+    <Button
+      type="button"
+      variant="outline"
+      size="lg"
+      className="h-11 w-full min-w-0 gap-3 px-3 focus-visible:ring-2 focus-visible:ring-ring/60"
+      disabled={disabled}
+      aria-busy={pending || undefined}
+      onClick={() => onSelect(wallet)}
+    >
       <WalletLogo name={wallet.name} icon={wallet.icon} size={24} />
       <span className="min-w-0 flex-1 truncate text-left">{label}</span>
       {pending ? (
@@ -101,7 +119,19 @@ function WalletRow({ wallet, pending, disabled, onSelect }: { wallet: Discovered
   );
 }
 
-function Group({ kind, wallets, pendingId, disabled, onSelect }: { kind: WalletKind; wallets: DiscoveredWallet[]; pendingId: string | null; disabled: boolean; onSelect: (wallet: DiscoveredWallet) => void }) {
+function Group({
+  kind,
+  wallets,
+  pendingId,
+  disabled,
+  onSelect,
+}: {
+  kind: WalletKind;
+  wallets: DiscoveredWallet[];
+  pendingId: string | null;
+  disabled: boolean;
+  onSelect: (wallet: DiscoveredWallet) => void;
+}) {
   const t = useT();
   const id = useId();
   const recommended = RECOMMENDED[kind];
@@ -113,7 +143,10 @@ function Group({ kind, wallets, pendingId, disabled, onSelect }: { kind: WalletK
       ) : (
         <p className="text-xs text-muted-foreground">
           {t(kind === "evm" ? "auth.picker.noEvm" : "auth.picker.noSolana")}{" "}
-          <ExternalLink href={INSTALL[recommended].href} className="inline-flex items-center gap-1 rounded-sm font-medium text-link underline-offset-2 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring/60">
+          <ExternalLink
+            href={INSTALL[recommended].href}
+            className="inline-flex items-center gap-1 rounded-sm font-medium text-link underline-offset-2 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring/60"
+          >
             {t(INSTALL[recommended].label)}
             <ExternalLinkIcon className="size-3" aria-hidden="true" />
           </ExternalLink>
@@ -127,7 +160,15 @@ function Group({ kind, wallets, pendingId, disabled, onSelect }: { kind: WalletK
  * The wallets installed in this browser, one button each with the icon the wallet announced, grouped by chain.
  * Shared by sign-in and by "add a wallet" in the account menu. The caller decides what choosing one does.
  */
-export function WalletPicker({ onSelect, pendingId = null, disabled = false }: { onSelect: (wallet: DiscoveredWallet) => void; pendingId?: string | null; disabled?: boolean }) {
+export function WalletPicker({
+  onSelect,
+  pendingId = null,
+  disabled = false,
+}: {
+  onSelect: (wallet: DiscoveredWallet) => void;
+  pendingId?: string | null;
+  disabled?: boolean;
+}) {
   const t = useT();
   const { wallets, scanning } = useWalletScan();
   const busy = disabled || pendingId !== null;

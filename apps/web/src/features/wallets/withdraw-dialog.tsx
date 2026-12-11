@@ -102,7 +102,9 @@ function TransferForm({ wallet, initialTo, onClose }: { wallet: Wallet; initialT
       }
     }
     if (sent > 0) {
-      toast.success(t.plural("wallets.transfer.queued", sent), { description: live ? t("wallets.transfer.followActivity") : t("wallets.withdraw.noFundsMoved") });
+      toast.success(t.plural("wallets.transfer.queued", sent), {
+        description: live ? t("wallets.transfer.followActivity") : t("wallets.withdraw.noFundsMoved"),
+      });
       if (sent === plan.length) onClose();
     }
   }
@@ -155,7 +157,14 @@ function TransferForm({ wallet, initialTo, onClose }: { wallet: Wallet; initialT
             </Choice>
           )}
           {[...tokens, ...(native ? [native] : [])].map((b) => (
-            <Choice key={b.asset} active={asset === b.asset} onClick={() => { setAsset(b.asset); setAmount(""); }}>
+            <Choice
+              key={b.asset}
+              active={asset === b.asset}
+              onClick={() => {
+                setAsset(b.asset);
+                setAmount("");
+              }}
+            >
               <TokenIcon chain={wallet.chain} asset={b.asset} symbol={b.symbol} size="sm" />
               <span className="flex-1 font-medium">{b.symbol}</span>
               <span className="text-sm tabular-nums">{formatUnits(b.amount, b.decimals, 6)}</span>
@@ -169,9 +178,19 @@ function TransferForm({ wallet, initialTo, onClose }: { wallet: Wallet; initialT
         <Field>
           <FieldLabel htmlFor="transfer-amount">{t("wallets.withdraw.amount")}</FieldLabel>
           <InputGroup>
-            <InputGroupInput id="transfer-amount" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="0.0" autoComplete="off" className="tabular-nums" />
+            <InputGroupInput
+              id="transfer-amount"
+              inputMode="decimal"
+              value={amount}
+              onChange={(e) => setAmount(e.target.value)}
+              placeholder="0.0"
+              autoComplete="off"
+              className="tabular-nums"
+            />
             <InputGroupAddon align="inline-end">
-              <InputGroupButton onClick={() => setAmount(formatUnits(selected.amount, selected.decimals, selected.decimals).replace(/,/g, ""))}>{t("wallets.withdraw.max")}</InputGroupButton>
+              <InputGroupButton onClick={() => setAmount(formatUnits(selected.amount, selected.decimals, selected.decimals).replace(/,/g, ""))}>
+                {t("wallets.withdraw.max")}
+              </InputGroupButton>
             </InputGroupAddon>
           </InputGroup>
           {asset === NATIVE && <FieldDescription>{t("wallets.withdraw.keepForFees", { symbol: chain.nativeSymbol })}</FieldDescription>}
@@ -218,7 +237,10 @@ function Choice({ active, onClick, children }: { active: boolean; onClick: () =>
         role="radio"
         aria-checked={active}
         onClick={onClick}
-        className={cn("flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left outline-none hover:bg-muted focus-visible:bg-muted", active && "bg-primary/10")}
+        className={cn(
+          "flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left outline-none hover:bg-muted focus-visible:bg-muted",
+          active && "bg-primary/10",
+        )}
       >
         {children}
       </button>

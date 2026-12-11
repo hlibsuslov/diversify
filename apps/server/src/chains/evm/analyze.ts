@@ -73,10 +73,7 @@ export async function analyzeEvmToken(ctx: AnalyzeContext, asset: string): Promi
     flags.push({
       code: "owner",
       severity: "info",
-      message:
-        BigInt(owner) === 0n
-          ? "Has owner() and ownership is renounced"
-          : `Has owner() = ${owner}; privileged functions may exist`,
+      message: BigInt(owner) === 0n ? "Has owner() and ownership is renounced" : `Has owner() = ${owner}; privileged functions may exist`,
     });
   }
 

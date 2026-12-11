@@ -1,9 +1,34 @@
 import { useState } from "react";
-import { CheckCircle2Icon, CompassIcon, ExternalLinkIcon, FileCodeIcon, PlusIcon, ScanSearchIcon, ServerIcon, SparklesIcon, Trash2Icon, XCircleIcon, type LucideIcon } from "lucide-react";
+import {
+  CheckCircle2Icon,
+  CompassIcon,
+  ExternalLinkIcon,
+  FileCodeIcon,
+  PlusIcon,
+  ScanSearchIcon,
+  ServerIcon,
+  SparklesIcon,
+  Trash2Icon,
+  XCircleIcon,
+  type LucideIcon,
+} from "lucide-react";
 import { toast } from "sonner";
 import {
-  AI_TARGETS, BUILTIN_CHECKS, explorerPresetId, explorerPresets, isAiTemplate, isCheckerTemplate, isExplorerTemplate, isRpcUrl, SourcesPatch,
-  type AiTarget, type BuiltinCheck, type ChainKey, type RpcTestResult, type Settings, type Sources,
+  AI_TARGETS,
+  BUILTIN_CHECKS,
+  explorerPresetId,
+  explorerPresets,
+  isAiTemplate,
+  isCheckerTemplate,
+  isExplorerTemplate,
+  isRpcUrl,
+  SourcesPatch,
+  type AiTarget,
+  type BuiltinCheck,
+  type ChainKey,
+  type RpcTestResult,
+  type Settings,
+  type Sources,
 } from "@diversify/shared";
 import { Button } from "@/components/ui/button";
 import { FieldError } from "@/components/ui/field";
@@ -47,10 +72,20 @@ function toForm(s: Sources, chains: ChainKey[]): FormState {
     explorers[chain] = own ? { preset: explorerPresetId(chain, own), ...own } : { preset: "default", ...explorerPresets(chain)[0]!.templates };
     rpc[chain] = (s.rpc[chain] ?? []).join("\n");
   }
-  return { explorers, disabled: s.checkers.disabled, custom: s.checkers.custom, ai: { target: s.aiAssistant.target, customTemplate: s.aiAssistant.customTemplate ?? "" }, rpc };
+  return {
+    explorers,
+    disabled: s.checkers.disabled,
+    custom: s.checkers.custom,
+    ai: { target: s.aiAssistant.target, customTemplate: s.aiAssistant.customTemplate ?? "" },
+    rpc,
+  };
 }
 
-const lines = (text: string) => text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+const lines = (text: string) =>
+  text
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
 const hostOf = (url: string) => {
   try {
     return new URL(url).host;
@@ -106,7 +141,8 @@ export function SourcesForm({ settings, chains }: Props) {
           continue;
         }
         const templates = { tx: f.tx.trim(), address: f.address.trim(), token: f.token.trim() };
-        for (const [kind, value] of Object.entries(templates)) if (!isExplorerTemplate(value)) found[`ex.${chain}.${kind}`] = t("settings.sources.invalidTemplate");
+        for (const [kind, value] of Object.entries(templates))
+          if (!isExplorerTemplate(value)) found[`ex.${chain}.${kind}`] = t("settings.sources.invalidTemplate");
         explorers[chain] = templates;
       }
       out.explorers = explorers;
@@ -142,7 +178,10 @@ export function SourcesForm({ settings, chains }: Props) {
     if (Object.keys(found).length > 0) return void toast.error(t("settings.form.notSaved"), { description: t("settings.sources.fixFields") });
     const parsed = SourcesPatch.safeParse(out);
     if (!parsed.success) return void toast.error(t("settings.form.notSaved"), { description: parsed.error.issues[0]?.message });
-    update.mutate(parsed.data, { onSuccess: () => toast.success(t("settings.form.saved")), onError: (e) => toast.error(t("settings.form.notSaved"), { description: e.message }) });
+    update.mutate(parsed.data, {
+      onSuccess: () => toast.success(t("settings.form.saved")),
+      onError: (e) => toast.error(t("settings.form.notSaved"), { description: e.message }),
+    });
   }
 
   const toggle = (id: BuiltinCheck, on: boolean) => patch({ disabled: on ? form.disabled.filter((d) => d !== id) : [...form.disabled, id] });
@@ -209,11 +248,24 @@ export function SourcesForm({ settings, chains }: Props) {
       <SettingsSection id="checkers" icon={ScanSearchIcon} title={t("settings.sources.checksTitle")} description={t("settings.sources.checksDesc")}>
         <SettingsGroup list>
           {BUILTIN_ROWS.map((r) => (
-            <SettingsRow as="li" inline key={r.id} htmlFor={`chk-${r.id}`} label={<ServiceName name={r.label ? t(r.label) : (r.name ?? r.id)} icon={r.icon} />} help={t(r.help)}>
+            <SettingsRow
+              as="li"
+              inline
+              key={r.id}
+              htmlFor={`chk-${r.id}`}
+              label={<ServiceName name={r.label ? t(r.label) : (r.name ?? r.id)} icon={r.icon} />}
+              help={t(r.help)}
+            >
               <Switch id={`chk-${r.id}`} checked={!form.disabled.includes(r.id)} onCheckedChange={(on) => toggle(r.id, on)} />
             </SettingsRow>
           ))}
-          <SettingsRow as="li" inline htmlFor="chk-ai" label={<ServiceName name={t("settings.sources.aiTitle")} icon={SparklesIcon} />} help={t("settings.sources.aiHelp")}>
+          <SettingsRow
+            as="li"
+            inline
+            htmlFor="chk-ai"
+            label={<ServiceName name={t("settings.sources.aiTitle")} icon={SparklesIcon} />}
+            help={t("settings.sources.aiHelp")}
+          >
             <Switch id="chk-ai" checked={aiOn} onCheckedChange={(on) => toggle("ai", on)} />
           </SettingsRow>
           {aiOn && (
@@ -258,7 +310,14 @@ export function SourcesForm({ settings, chains }: Props) {
           {form.custom.map((c, i) => (
             <li key={c.id} className="flex flex-col gap-2 px-4 py-3.5 sm:flex-row sm:items-start sm:px-5">
               <div className="flex flex-col gap-1 sm:w-40 sm:shrink-0">
-                <Input value={c.name} onChange={(e) => setCustom(i, { name: e.target.value })} placeholder={t("settings.sources.checkerName")} maxLength={40} aria-label={t("settings.sources.checkerName")} aria-invalid={Boolean(errors[`ck.${i}.name`])} />
+                <Input
+                  value={c.name}
+                  onChange={(e) => setCustom(i, { name: e.target.value })}
+                  placeholder={t("settings.sources.checkerName")}
+                  maxLength={40}
+                  aria-label={t("settings.sources.checkerName")}
+                  aria-invalid={Boolean(errors[`ck.${i}.name`])}
+                />
                 {errors[`ck.${i}.name`] && <FieldError>{errors[`ck.${i}.name`]}</FieldError>}
               </div>
               <div className="flex min-w-0 flex-1 flex-col gap-1">
@@ -274,14 +333,27 @@ export function SourcesForm({ settings, chains }: Props) {
                 />
                 {errors[`ck.${i}.url`] && <FieldError>{errors[`ck.${i}.url`]}</FieldError>}
               </div>
-              <Button type="button" variant="ghost" size="icon" className="self-end text-muted-foreground sm:self-start" aria-label={t("settings.sources.removeChecker", { name: c.name || String(i + 1) })} onClick={() => patch({ custom: form.custom.filter((_, j) => j !== i) })}>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                className="self-end text-muted-foreground sm:self-start"
+                aria-label={t("settings.sources.removeChecker", { name: c.name || String(i + 1) })}
+                onClick={() => patch({ custom: form.custom.filter((_, j) => j !== i) })}
+              >
                 <Trash2Icon />
               </Button>
             </li>
           ))}
           <li className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-5">
             <p className="min-w-0 flex-1 basis-56 text-sm text-muted-foreground">{t("settings.sources.customHelp")}</p>
-            <Button type="button" variant="outline" size="sm" disabled={form.custom.length >= MAX_CUSTOM} onClick={() => patch({ custom: [...form.custom, { id: nid(), name: "", urlTemplate: "" }] })}>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={form.custom.length >= MAX_CUSTOM}
+              onClick={() => patch({ custom: [...form.custom, { id: nid(), name: "", urlTemplate: "" }] })}
+            >
               <PlusIcon data-icon="inline-start" />
               {t("settings.sources.addChecker")}
             </Button>
@@ -292,7 +364,14 @@ export function SourcesForm({ settings, chains }: Props) {
       <SettingsSection id="rpc" icon={ServerIcon} title={t("settings.sources.rpcTitle")} description={t("settings.sources.rpcDesc")}>
         <SettingsGroup list>
           {chains.map((c) => (
-            <RpcRow key={c.key} chain={c.key} using={c.rpcHost} value={form.rpc[c.key] ?? ""} error={errors[`rpc.${c.key}`]} onChange={(v) => patch({ rpc: { ...form.rpc, [c.key]: v } })} />
+            <RpcRow
+              key={c.key}
+              chain={c.key}
+              using={c.rpcHost}
+              value={form.rpc[c.key] ?? ""}
+              error={errors[`rpc.${c.key}`]}
+              onChange={(v) => patch({ rpc: { ...form.rpc, [c.key]: v } })}
+            />
           ))}
           <li>
             <SettingsNote>{t("settings.sources.rpcNote")}</SettingsNote>
@@ -301,10 +380,20 @@ export function SourcesForm({ settings, chains }: Props) {
       </SettingsSection>
 
       {dirty && (
-        <div className="sticky bottom-20 z-20 flex flex-wrap items-center justify-between gap-3 rounded-2xl border bg-card p-3 pl-4 shadow-lg md:bottom-4" role="region" aria-label={t("settings.form.unsaved")}>
+        <div
+          className="sticky bottom-20 z-20 flex flex-wrap items-center justify-between gap-3 rounded-2xl border bg-card p-3 pl-4 shadow-lg md:bottom-4"
+          role="region"
+          aria-label={t("settings.form.unsaved")}
+        >
           <span className="text-sm font-medium">{t("settings.form.unsaved")}</span>
           <span className="flex gap-2">
-            <Button variant="outline" onClick={() => { setForm(initial); setErrors({}); }}>
+            <Button
+              variant="outline"
+              onClick={() => {
+                setForm(initial);
+                setErrors({});
+              }}
+            >
               {t("settings.form.discard")}
             </Button>
             <Button onClick={save} disabled={update.isPending}>
@@ -324,7 +413,19 @@ interface Probe {
 }
 
 /** The URLs of one chain, one per line, with a Test button that pings each without saving. */
-function RpcRow({ chain, using, value, error, onChange }: { chain: ChainKey; using: string | null; value: string; error: string | undefined; onChange: (v: string) => void }) {
+function RpcRow({
+  chain,
+  using,
+  value,
+  error,
+  onChange,
+}: {
+  chain: ChainKey;
+  using: string | null;
+  value: string;
+  error: string | undefined;
+  onChange: (v: string) => void;
+}) {
   const t = useT();
   const test = useTestRpc();
   const [probes, setProbes] = useState<Probe[] | null>(null);
@@ -379,12 +480,18 @@ function RpcRow({ chain, using, value, error, onChange }: { chain: ChainKey; usi
         <ul className="flex flex-col gap-1 text-xs" aria-live="polite">
           {probes.map((p, i) => (
             <li key={i} className="flex min-w-0 items-start gap-2">
-              {p.result.ok ? <CheckCircle2Icon className="mt-px size-3.5 shrink-0 text-success" aria-hidden="true" /> : <XCircleIcon className="mt-px size-3.5 shrink-0 text-destructive" aria-hidden="true" />}
+              {p.result.ok ? (
+                <CheckCircle2Icon className="mt-px size-3.5 shrink-0 text-success" aria-hidden="true" />
+              ) : (
+                <XCircleIcon className="mt-px size-3.5 shrink-0 text-destructive" aria-hidden="true" />
+              )}
               <span className="min-w-0 [overflow-wrap:anywhere]">
                 <span className="font-mono">{p.host}</span>
                 <span className="text-muted-foreground">
                   {" · "}
-                  {p.result.ok ? t("settings.sources.rpcOk", { block: Number(p.result.blockHeight).toLocaleString(), ms: p.result.latencyMs ?? 0 }) : p.result.error}
+                  {p.result.ok
+                    ? t("settings.sources.rpcOk", { block: Number(p.result.blockHeight).toLocaleString(), ms: p.result.latencyMs ?? 0 })
+                    : p.result.error}
                 </span>
               </span>
             </li>

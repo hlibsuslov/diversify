@@ -6,7 +6,9 @@
   "license": "MIT",
   "type": "module",
   "packageManager": "pnpm@12.26.0",
-  "engines": { "node": ">=24" },
+  "engines": {
+    "node": ">=24"
+  },
   "scripts": {
     "dev": "pnpm -r --parallel --filter ./apps/server --filter ./apps/web dev",
     "build": "pnpm -r build",
@@ -14,6 +16,13 @@
     "test": "pnpm -r test",
     "start": "pnpm --filter @diversify/server start",
     "cli": "pnpm --filter @diversify/server cli",
-    "sync:vault-abi": "node scripts/sync-vault-abi.mjs"
+    "sync:vault-abi": "node scripts/sync-vault-abi.mjs",
+    "format": "biome format --write",
+    "lint": "biome lint",
+    "check": "biome check",
+    "ci:lint": "biome ci"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.10"
   }
 }

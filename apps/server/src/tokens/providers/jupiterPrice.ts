@@ -34,10 +34,7 @@ function finiteOrNull(value: number | null | undefined): number | null {
  * USD prices for Solana mints (public mint addresses only). Mints Jupiter has no price for are absent
  * from the result. Never throws; problems go to `opts.onError`. A 429 stops the remaining batches.
  */
-export async function fetchJupiterPrices(
-  mints: readonly string[],
-  opts: JupiterPriceOptions = {},
-): Promise<Map<string, JupiterPrice>> {
+export async function fetchJupiterPrices(mints: readonly string[], opts: JupiterPriceOptions = {}): Promise<Map<string, JupiterPrice>> {
   const result = new Map<string, JupiterPrice>();
   const wanted = [...new Set(mints)].filter((m) => SOLANA_ADDRESS.test(m));
 

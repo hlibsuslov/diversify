@@ -272,7 +272,9 @@ describe("scanDeposits: vault mode (operator-sent transactions are not deposits)
     chain.senders.set(hash(110), OPERATOR);
     chain.targets.set(hash(110), VAULT);
     const { source } = fakeSource(chain);
-    const result = await scanDeposits(source, options({ scanNative: false }), VAULT, "100", 101n, { ignoreSenders: [OPERATOR.toUpperCase().replace("0X", "0x")] });
+    const result = await scanDeposits(source, options({ scanNative: false }), VAULT, "100", 101n, {
+      ignoreSenders: [OPERATOR.toUpperCase().replace("0X", "0x")],
+    });
     expect(result.deposits).toEqual([]);
   });
 

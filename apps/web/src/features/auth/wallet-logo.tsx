@@ -15,7 +15,11 @@ const bundledFor = (name: string | null): BundledWallet | null => {
 
 function Tile({ size, className, children }: { size: number; className?: string; children: ReactNode }) {
   return (
-    <span className={cn("inline-flex shrink-0 items-center justify-center overflow-hidden rounded-[22%]", className)} style={{ width: size, height: size }} aria-hidden="true">
+    <span
+      className={cn("inline-flex shrink-0 items-center justify-center overflow-hidden rounded-[22%]", className)}
+      style={{ width: size, height: size }}
+      aria-hidden="true"
+    >
       {children}
     </span>
   );

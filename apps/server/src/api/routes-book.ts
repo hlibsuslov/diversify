@@ -42,7 +42,10 @@ export function registerBookRoutes(r: ZodApi, app: App): void {
     if (!entry) throw new HttpError(404, "not_found", "Not in the address book");
     const users = app.store.listStrategies().filter((s) => s.destination.mode === "forward" && s.destination.address === entry.address);
     if (users.length) throw new HttpError(409, "in_use", `Strategies forward to it: ${users.map((s) => s.name).join(", ")}`);
-    app.store.setKv(BOOK_KEY, book.filter((e) => e.id !== entry.id));
+    app.store.setKv(
+      BOOK_KEY,
+      book.filter((e) => e.id !== entry.id),
+    );
     app.bus.log("warn", "address-book", `Address removed from the book: ${entry.label} ${entry.address}`);
     return { ok: true as const };
   });
@@ -53,12 +56,14 @@ export function registerBookRoutes(r: ZodApi, app: App): void {
     const asset = address === NATIVE ? NATIVE : normalizeAsset(chain, address);
     const icon = await icons.get(chain, asset);
     if (!icon) return reply.code(404).header("cache-control", "public, max-age=3600").send({ error: "not_found", message: "No icon" });
-    return reply
-      .header("content-type", icon.type)
-      .header("cache-control", "public, max-age=604800, immutable")
-      .header("x-content-type-options", "nosniff")
-      // SVGs are served from our origin: forbid scripts if someone opens one directly.
-      .header("content-security-policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox")
-      .send(icon.body);
+    return (
+      reply
+        .header("content-type", icon.type)
+        .header("cache-control", "public, max-age=604800, immutable")
+        .header("x-content-type-options", "nosniff")
+        // SVGs are served from our origin: forbid scripts if someone opens one directly.
+        .header("content-security-policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox")
+        .send(icon.body)
+    );
   });
 }

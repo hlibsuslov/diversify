@@ -124,7 +124,18 @@ describe("simulate", () => {
     return { ...tx!, payload: { ...(tx!.payload as object), ...(outAsset ? { outAsset } : {}) } };
   };
   const simulation = (over: Record<string, unknown> = {}) =>
-    rpcContext({ err: null, logs: ["Program log: ok"], accounts: null, unitsConsumed: 1234, fee: 6000, preBalances: [sol(1), 1], postBalances: [sol(1) - 6000 + 90_000, 1], preTokenBalances: [], postTokenBalances: [], ...over });
+    rpcContext({
+      err: null,
+      logs: ["Program log: ok"],
+      accounts: null,
+      unitsConsumed: 1234,
+      fee: 6000,
+      preBalances: [sol(1), 1],
+      postBalances: [sol(1) - 6000 + 90_000, 1],
+      preTokenBalances: [],
+      postTokenBalances: [],
+      ...over,
+    });
 
   it("simulates without signature verification and with a replaced blockhash", async () => {
     const tx = await payload();
@@ -148,7 +159,9 @@ describe("simulate", () => {
         simulateTransaction: () =>
           simulation({
             preTokenBalances: [{ accountIndex: 1, mint: JUP, owner: wallet, uiTokenAmount: { amount: "10", decimals: 6, uiAmount: 0, uiAmountString: "0" } }],
-            postTokenBalances: [{ accountIndex: 1, mint: JUP, owner: wallet, uiTokenAmount: { amount: "3057590", decimals: 6, uiAmount: 3, uiAmountString: "3" } }],
+            postTokenBalances: [
+              { accountIndex: 1, mint: JUP, owner: wallet, uiTokenAmount: { amount: "3057590", decimals: 6, uiAmount: 3, uiAmountString: "3" } },
+            ],
           }),
         getFeeForMessage: () => rpcContext(5000),
       },
@@ -173,7 +186,11 @@ describe("balances", () => {
   const tokenAccount = (pubkey: string, amount: string) => ({
     pubkey,
     account: {
-      data: { parsed: { info: { mint: USDC, owner: OWNER, tokenAmount: { amount, decimals: 6, uiAmount: 1, uiAmountString: "1" } }, type: "account" }, program: "spl-token", space: 165 },
+      data: {
+        parsed: { info: { mint: USDC, owner: OWNER, tokenAmount: { amount, decimals: 6, uiAmount: 1, uiAmountString: "1" } }, type: "account" },
+        program: "spl-token",
+        space: 165,
+      },
       executable: false,
       lamports: 2039280,
       owner: TOKEN_PROGRAM,
@@ -202,7 +219,11 @@ describe("balances", () => {
 
 const mintAccount = (info: Record<string, unknown>, owner = TOKEN_PROGRAM) =>
   rpcContext({
-    data: { parsed: { type: "mint", info: { decimals: 6, supply: "1000000000", isInitialized: true, mintAuthority: null, freezeAuthority: null, ...info } }, program: "spl-token", space: 82 },
+    data: {
+      parsed: { type: "mint", info: { decimals: 6, supply: "1000000000", isInitialized: true, mintAuthority: null, freezeAuthority: null, ...info } },
+      program: "spl-token",
+      space: 82,
+    },
     executable: false,
     lamports: 1461600,
     owner,
@@ -210,7 +231,8 @@ const mintAccount = (info: Record<string, unknown>, owner = TOKEN_PROGRAM) =>
     space: 82,
   });
 
-const jupiterListing = (extra: Record<string, unknown> = {}) => json([{ id: JUP, name: "Jupiter", symbol: "JUP", decimals: 6, audit: { topHoldersPercentage: 14.9 }, ...extra }]);
+const jupiterListing = (extra: Record<string, unknown> = {}) =>
+  json([{ id: JUP, name: "Jupiter", symbol: "JUP", decimals: 6, audit: { topHoldersPercentage: 14.9 }, ...extra }]);
 
 describe("getTokenMeta", () => {
   it("reads decimals on-chain and symbol/name from Jupiter, caching the result", async () => {
@@ -257,9 +279,23 @@ describe("getTokenMeta", () => {
 });
 
 describe("analyzeToken", () => {
-  const routeFound = () => json({ inputMint: JUP, outputMint: WSOL, inAmount: "1000000", outAmount: "1", otherAmountThreshold: "1", swapMode: "ExactIn", slippageBps: 500, priceImpactPct: "0", routePlan: [{ swapInfo: { label: "Raydium" } }] });
+  const routeFound = () =>
+    json({
+      inputMint: JUP,
+      outputMint: WSOL,
+      inAmount: "1000000",
+      outAmount: "1",
+      otherAmountThreshold: "1",
+      swapMode: "ExactIn",
+      slippageBps: 500,
+      priceImpactPct: "0",
+      routePlan: [{ swapInfo: { label: "Raydium" } }],
+    });
   const noRoute = () => json({ error: "No routes found", errorCode: "NO_ROUTES_FOUND" }, 400);
-  const http = (quote: () => Response, listing: () => Response = () => jupiterListing()) => (url: string) => (url.includes("/tokens/") ? listing() : quote());
+  const http =
+    (quote: () => Response, listing: () => Response = () => jupiterListing()) =>
+    (url: string) =>
+      url.includes("/tokens/") ? listing() : quote();
   const codes = (flags: { code: string }[]) => flags.map((f) => f.code);
 
   it("returns nothing for a clean token with a sell route, and nothing for the native coin", async () => {
@@ -271,12 +307,22 @@ describe("analyzeToken", () => {
   it("flags mint and freeze authorities", async () => {
     mockNetwork({ rpc: { getAccountInfo: () => mintAccount({ mintAuthority: addr(8), freezeAuthority: addr(9) }) }, http: http(routeFound) });
     const flags = await driver().analyzeToken(JUP);
-    expect(flags.map((f) => [f.code, f.severity])).toEqual([["mint_authority", "warn"], ["freeze_authority", "danger"]]);
+    expect(flags.map((f) => [f.code, f.severity])).toEqual([
+      ["mint_authority", "warn"],
+      ["freeze_authority", "danger"],
+    ]);
   });
 
   it("flags Token-2022 extensions: transfer fee, permanent delegate, non-transferable, hook, default-frozen", async () => {
     const extensions = [
-      { extension: "transferFeeConfig", state: { newerTransferFee: { epoch: 9, maximumFee: 1000, transferFeeBasisPoints: 250 }, olderTransferFee: { epoch: 1, maximumFee: 0, transferFeeBasisPoints: 100 }, withheldAmount: 0 } },
+      {
+        extension: "transferFeeConfig",
+        state: {
+          newerTransferFee: { epoch: 9, maximumFee: 1000, transferFeeBasisPoints: 250 },
+          olderTransferFee: { epoch: 1, maximumFee: 0, transferFeeBasisPoints: 100 },
+          withheldAmount: 0,
+        },
+      },
       { extension: "permanentDelegate", state: { delegate: addr(8) } },
       { extension: "nonTransferable" },
       { extension: "transferHook", state: { authority: addr(8), programId: addr(9) } },
@@ -297,7 +343,13 @@ describe("analyzeToken", () => {
 
   it("ignores inert extensions: a zero transfer fee, no delegate, a hook without a program", async () => {
     const extensions = [
-      { extension: "transferFeeConfig", state: { newerTransferFee: { epoch: 1, maximumFee: 0, transferFeeBasisPoints: 0 }, olderTransferFee: { epoch: 1, maximumFee: 0, transferFeeBasisPoints: 0 } } },
+      {
+        extension: "transferFeeConfig",
+        state: {
+          newerTransferFee: { epoch: 1, maximumFee: 0, transferFeeBasisPoints: 0 },
+          olderTransferFee: { epoch: 1, maximumFee: 0, transferFeeBasisPoints: 0 },
+        },
+      },
       { extension: "permanentDelegate", state: { delegate: null } },
       { extension: "transferHook", state: { authority: addr(8), programId: null } },
     ];
@@ -327,7 +379,10 @@ describe("analyzeToken", () => {
   });
 
   it("flags concentrated holders and Jupiter's suspicious marker when the token list is reachable", async () => {
-    mockNetwork({ rpc: { getAccountInfo: () => mintAccount({}) }, http: http(routeFound, () => jupiterListing({ audit: { topHoldersPercentage: 83.5, isSus: true } })) });
+    mockNetwork({
+      rpc: { getAccountInfo: () => mintAccount({}) },
+      http: http(routeFound, () => jupiterListing({ audit: { topHoldersPercentage: 83.5, isSus: true } })),
+    });
     expect(codes(await driver().analyzeToken(JUP))).toEqual(["holder_concentration", "flagged_suspicious"]);
   });
 
@@ -366,7 +421,12 @@ describe("buildTransfer", () => {
   });
 
   it("refuses tokens with a transfer hook, bad addresses and non-positive amounts", async () => {
-    mockNetwork({ rpc: { getLatestBlockhash: blockhash, getAccountInfo: () => mintAccount({ extensions: [{ extension: "transferHook", state: { programId: addr(9), authority: null } }] }, TOKEN_2022) } });
+    mockNetwork({
+      rpc: {
+        getLatestBlockhash: blockhash,
+        getAccountInfo: () => mintAccount({ extensions: [{ extension: "transferHook", state: { programId: addr(9), authority: null } }] }, TOKEN_2022),
+      },
+    });
     const d = driver();
     await expect(d.buildTransfer(WALLET.address, USDC, addr(5), 1n)).rejects.toThrow(/transfer hook/);
     await expect(d.buildTransfer(WALLET.address, "native", "nope", 1n)).rejects.toThrow(/Invalid Solana address/);
