@@ -279,6 +279,40 @@ describe("executor guards on the simulator chain", () => {
       expect(sign).not.toHaveBeenCalled();
     });
 
+    // A buy planned on one day to run on a later one (a stock leg planned while the US market is closed) spends on the later day,
+    // so that day's caps must see it. The dates are past weekends, apart from each other: no other test's buys share their days.
+    it("a buy planned on Saturday to run on Monday counts toward Monday's daily cap, not Saturday's", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date("2026-12-05T16:00:00Z")); // Saturday
+      const w = await wallet();
+      const s = await strategy(w, { dailyCapUsd: 100 });
+      const delayed = autoBuy(w, s, { notBefore: "2026-12-07T14:30:00.000Z" });
+      vi.setSystemTime(new Date("2026-12-07T15:00:00Z")); // Monday
+      const monday = autoBuy(w, s);
+      expect(await drive(delayed.id)).toMatchObject({ status: "confirmed", usdValue: 60 });
+      const second = await drive(monday.id);
+      expect(second.status, second.error ?? "").toBe("confirmed");
+      expect(second.usdValue).toBeCloseTo(40, 6);
+      expect(app.store.spentTodayUsd(s.id)).toBeCloseTo(100, 6);
+      vi.setSystemTime(new Date("2026-12-05T20:00:00Z"));
+      expect(app.store.spentTodayUsd(s.id)).toBe(0);
+    });
+
+    it("the global daily cap sees a buy planned on Saturday on Monday too", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date("2026-11-21T16:00:00Z")); // Saturday
+      const w = await wallet();
+      const s = await strategy(w);
+      const delayed = autoBuy(w, s, { notBefore: "2026-11-23T14:30:00.000Z" });
+      vi.setSystemTime(new Date("2026-11-23T15:00:00Z")); // Monday
+      // $100 on top of what that Monday has spent already: the global cap counts every strategy's buys, a repeat's included.
+      app.store.updateSettings({ globalDailyCapUsd: app.store.spentTodayUsd() + 100 });
+      expect(await drive(delayed.id)).toMatchObject({ status: "confirmed", usdValue: 60 });
+      const manual = await drive(queue(w).id);
+      expect(manual.status, manual.error ?? "").toBe("confirmed");
+      expect(manual.usdValue).toBeCloseTo(40, 6);
+    });
+
     it("the global max trade shrinks a manual buy", async () => {
       const w = await wallet("mock", { [NATIVE]: E18, [mUSD]: usd(100) });
       app.store.updateSettings({ globalMaxTradeUsd: 1 });
@@ -953,67 +987,348 @@ describe("executor guards on the simulator chain", () => {
 
 // =====================================================================================================================
 
-describe("stock trading hours (checked when the scheduler plans a batch)", () => {
+describe("stock trading hours: stock legs buy during the US session, the rest of the basket as usual", () => {
   onApp();
 
   const SATURDAY = new Date("2026-12-12T16:00:00Z");
   const MONDAY_OPEN = new Date("2026-12-14T15:00:00Z"); // 10:00 in New York
+  const OPENS = "2026-12-14T14:30:00.000Z"; // the first session after SATURDAY
+  const WAITS = "Waiting for the US market to open (stock leg): buys from 2026-12-14 14:30 UTC";
+  const HALF = [
+    { token: mETH, weightBps: 5_000 },
+    { token: mBTC, weightBps: 5_000 },
+  ];
 
-  async function stockPot(tradingHours: "market_hours" | "any", items: { token: string; weightBps: number }[]) {
+  beforeEach(() => {
+    // Every test starts on a Saturday, with the market closed.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(SATURDAY);
+    // The issuer's share price would be fetched once the stored one is five minutes old, and these tests jump days.
+    vi.spyOn(app.catalog, "stockReference").mockResolvedValue({ priceUsd: 3_600, unitsPerToken: 1 });
+  });
+  afterEach(() => {
+    // A strategy left on would spend its pot again at a later test's tick.
+    for (const st of app.store.listStrategies()) app.store.setStrategyEnabled(st.id, false);
+  });
+
+  async function markStock(halted = false) {
     await app.catalog.ensure("mock", mETH);
     app.store.setTokenStock("mock", mETH, {
       provider: "xstocks",
       ticker: "METH",
       isin: null,
-      halted: false,
+      halted,
       multiplier: null,
       referencePriceUsd: 3_600,
       referenceAt: new Date().toISOString(),
     });
+  }
+  const deposit = async (s: Strategy, amount = E18) =>
+    expect((await call("POST", "/api/deposits/simulate", { walletId: s.walletId, asset: NATIVE, amount: amount.toString() })).status).toBe(200);
+  /** A strategy that spends each deposit at once, with one deposit of 1 coin ($600) in its pot. */
+  async function stockPot(tradingHours: "market_hours" | "any", items: { token: string; weightBps: number }[], patch: Record<string, unknown> = {}) {
+    await markStock();
     const w = await wallet();
     const s = await strategy(
       w,
-      { schedule: { mode: "per_deposit" }, rebalance: "weights", maxAssetsPerBuy: 5, stockRules: { tradingHours, maxPremiumPct: 2 } },
+      { schedule: { mode: "per_deposit" }, rebalance: "weights", maxAssetsPerBuy: 5, stockRules: { tradingHours, maxPremiumPct: 2 }, ...patch },
       items,
     );
-    expect((await call("POST", "/api/deposits/simulate", { walletId: w.id, asset: NATIVE, amount: E18.toString() })).status).toBe(200);
+    await deposit(s);
     return s;
   }
-  const planned = (s: Strategy) => app.store.listExecutions({ strategyId: s.id, limit: 10, offset: 0 }).items;
+  const planned = (s: Strategy) => app.store.listExecutions({ strategyId: s.id, limit: 50, offset: 0 }).items;
+  const legOf = (s: Strategy, token: string, batchId?: string) => planned(s).find((e) => e.assetOut === token && (!batchId || e.batchId === batchId))!;
+  /** What the executor's loop would pick up now. */
+  const dueNow = (s: Strategy) => app.store.dueExecutions(["pending"], 200).filter((e) => e.strategyId === s.id);
+  const waitingReason = (s: Strategy) => app.scheduler.state(app.store.getStrategy(s.id)!).waitingReason;
+  const at = (iso: string | Date) => vi.setSystemTime(new Date(iso));
 
   it("keeps a stock basket waiting while the US market is closed, and buys once it opens", async () => {
-    vi.useFakeTimers({ toFake: ["Date"] });
-    vi.setSystemTime(SATURDAY);
     const s = await stockPot("market_hours", [{ token: mETH, weightBps: 10_000 }]);
     await app.scheduler.tick();
     expect(planned(s)).toEqual([]);
-    expect(app.scheduler.state(app.store.getStrategy(s.id)!).waitingReason).toMatch(
-      /^US market closed: the basket holds stocks, buying resumes 2026-12-14 14:30 UTC$/,
-    );
+    expect(waitingReason(s)).toMatch(/^US market closed: the basket holds stocks, buying resumes 2026-12-14 14:30 UTC$/);
 
-    vi.setSystemTime(MONDAY_OPEN);
+    at(MONDAY_OPEN);
     await app.scheduler.tick();
     expect(planned(s).map((e) => [e.kind, e.assetOut])).toEqual([["auto_buy", mETH]]);
+  });
+
+  it("keeps a mixed basket waiting too when every leg of the batch is a stock", async () => {
+    const s = await stockPot(
+      "market_hours",
+      [
+        { token: mETH, weightBps: 7_000 },
+        { token: mBTC, weightBps: 3_000 },
+      ],
+      { maxAssetsPerBuy: 1 },
+    );
+    await app.scheduler.tick();
+    expect(planned(s)).toEqual([]);
+    expect(waitingReason(s)).toMatch(/^US market closed: the basket holds stocks, buying resumes 2026-12-14 14:30 UTC$/);
   });
 
   it("buys a stock basket at any hour when the strategy allows it", async () => {
-    vi.useFakeTimers({ toFake: ["Date"] });
-    vi.setSystemTime(SATURDAY);
     const s = await stockPot("any", [{ token: mETH, weightBps: 10_000 }]);
     await app.scheduler.tick();
-    expect(planned(s).map((e) => [e.kind, e.assetOut])).toEqual([["auto_buy", mETH]]);
+    expect(planned(s).map((e) => [e.kind, e.assetOut, e.notBefore, e.nextAttemptAt])).toEqual([["auto_buy", mETH, null, 0]]);
   });
 
-  // BUG (https://github.com/hlibsuslov/diversify/issues/9): scheduler.ts:215-218 holds back the whole batch of a basket holding any stock; the documented rule (shared StrategyInput.stockRules, the panel's "Crypto legs buy as usual", the MCP guide) is that only the stock legs wait.
-  it.fails("buys the crypto legs of a mixed basket while the US market is closed; only the stock legs wait", async () => {
-    vi.useFakeTimers({ toFake: ["Date"] });
-    vi.setSystemTime(SATURDAY);
-    const s = await stockPot("market_hours", [
-      { token: mETH, weightBps: 5_000 },
-      { token: mBTC, weightBps: 5_000 },
-    ]);
+  it("buys the crypto legs of a mixed basket while the US market is closed; only the stock legs wait", async () => {
+    const s = await stockPot("market_hours", HALF);
     await app.scheduler.tick();
-    expect(planned(s).map((e) => e.assetOut)).toEqual([mBTC]);
+    expect(dueNow(s).map((e) => e.assetOut)).toEqual([mBTC]);
+    expect(legOf(s, mETH)).toMatchObject({
+      kind: "auto_buy",
+      status: "pending",
+      amountIn: (E18 / 2n).toString(),
+      notBefore: OPENS,
+      nextAttemptAt: Date.parse(OPENS),
+      error: WAITS,
+    });
+    expect(legOf(s, mBTC)).toMatchObject({ amountIn: (E18 / 2n).toString(), notBefore: null, nextAttemptAt: 0, error: null });
+    // The whole pot was spent, the stock's half included; the strategy itself is not waiting.
+    expect(app.store.openCredits(s.id)).toEqual([]);
+    expect(waitingReason(s)).toBeNull();
+  });
+
+  it("weights: over two batches while closed the stock legs keep their share, and the crypto legs never get it", async () => {
+    const s = await stockPot("market_hours", HALF);
+    await app.scheduler.tick();
+    at("2026-12-12T18:00:00Z");
+    await deposit(s, E18 / 5n);
+    await app.scheduler.tick();
+    const batches = [...new Set(planned(s).map((e) => e.batchId!))];
+    expect(batches).toHaveLength(2);
+    const amounts = batches.map((b) => [BigInt(legOf(s, mETH, b).amountIn), BigInt(legOf(s, mBTC, b).amountIn)]).sort((a, b) => (a[0]! > b[0]! ? -1 : 1));
+    expect(amounts).toEqual([
+      [E18 / 2n, E18 / 2n],
+      [E18 / 10n, E18 / 10n],
+    ]);
+    expect(
+      planned(s)
+        .filter((e) => e.assetOut === mETH)
+        .map((e) => [e.status, e.notBefore]),
+    ).toEqual([
+      ["pending", OPENS],
+      ["pending", OPENS],
+    ]);
+  });
+
+  it("drift: the stock legs waiting for the open count as held, so later batches while closed don't send the stock its deficit again", async () => {
+    // Another strategy's stock leg waits as well: it is that strategy's money, not this one's.
+    await app.scheduler.run(app.store.getStrategy((await stockPot("market_hours", HALF)).id)!, false);
+    const s = await stockPot("market_hours", HALF, { rebalance: "drift" });
+    const stockShares: number[] = [];
+    for (let i = 0; i < 3; i++) {
+      if (i > 0) {
+        at(new Date(SATURDAY.getTime() + i * 3_600_000));
+        await deposit(s);
+      }
+      await app.scheduler.tick();
+      // the crypto leg buys at once, so the next batch sees it held
+      for (const e of dueNow(s)) expect((await drive(e.id)).status).toBe("confirmed");
+      const batch = planned(s)[0]!.batchId!;
+      const stock = Number(BigInt(legOf(s, mETH, batch).amountIn));
+      const crypto = Number(BigInt(legOf(s, mBTC, batch).amountIn));
+      stockShares.push(stock / (stock + crypto));
+    }
+    // Without them the second batch would give the stock 75%, the third about 83%.
+    for (const share of stockShares) expect(share).toBeGreaterThan(0.45), expect(share).toBeLessThan(0.55);
+  });
+
+  it("drift: a buy planned to run at once and not bought yet is still left out of the holdings, as before", async () => {
+    at(MONDAY_OPEN);
+    const s = await stockPot("market_hours", HALF, { rebalance: "drift" });
+    await app.scheduler.tick();
+    expect(await drive(legOf(s, mBTC).id)).toMatchObject({ status: "confirmed" }); // the stock leg stays pending, not started
+    at("2026-12-14T15:05:00Z");
+    await deposit(s);
+    await app.scheduler.tick();
+    const batch = planned(s)[0]!.batchId!;
+    const stock = Number(BigInt(legOf(s, mETH, batch).amountIn));
+    const crypto = Number(BigInt(legOf(s, mBTC, batch).amountIn));
+    expect(stock / (stock + crypto)).toBeGreaterThan(0.7);
+  });
+
+  it("a stock leg planned on Saturday counts toward the daily cap of Monday, where it buys, and not of Saturday", async () => {
+    const s = await stockPot("market_hours", HALF, { dailyCapUsd: 400 });
+    await app.scheduler.tick();
+    expect(await drive(legOf(s, mBTC).id)).toMatchObject({ status: "confirmed", usdValue: 300 });
+    const waiting = legOf(s, mETH);
+
+    at(MONDAY_OPEN);
+    await deposit(s);
+    await app.scheduler.tick();
+    expect(await drive(waiting.id)).toMatchObject({ status: "confirmed", usdValue: 300 });
+    const monday = planned(s).filter((e) => e.batchId !== waiting.batchId);
+    expect(monday).toHaveLength(2);
+    const done = [];
+    for (const e of monday.reverse()) done.push(await drive(e.id));
+    expect(done.map((e) => e.status).sort()).toEqual(["confirmed", "skipped"]);
+    expect(done.find((e) => e.status === "confirmed")!.usdValue).toBeCloseTo(100, 6);
+    expect(done.find((e) => e.status === "skipped")!.error).toBe("Daily cap of $400 reached");
+    expect(app.store.spentTodayUsd(s.id)).toBeCloseTo(400, 6);
+    at(SATURDAY);
+    expect(app.store.spentTodayUsd(s.id)).toBeCloseTo(300, 6);
+  });
+
+  it("a forced run plans every leg now and buys the stock at once, as before", async () => {
+    const s = await stockPot("market_hours", HALF);
+    expect(await app.scheduler.run(app.store.getStrategy(s.id)!, true)).toHaveLength(2);
+    expect(
+      dueNow(s)
+        .map((e) => e.assetOut)
+        .sort(),
+    ).toEqual([mBTC, mETH].sort());
+    const stock = legOf(s, mETH);
+    expect(stock).toMatchObject({ notBefore: null, nextAttemptAt: 0, error: null, params: { forced: true } });
+    expect(await drive(stock.id)).toMatchObject({ status: "confirmed", attempts: 1 });
+  });
+
+  it("a waiting stock leg is not started before the open, waits out the emergency stop, and is bought once both allow it", async () => {
+    const s = await stockPot("market_hours", HALF);
+    await app.scheduler.tick();
+    const stock = legOf(s, mETH);
+    const quote = vi.spyOn(app.chains.mock, "quote");
+    const quoted = (token: string) => quote.mock.calls.filter(([q]) => q.assetOut === token).length;
+    for (let i = 0; i < 3; i++) await app.executor.tick();
+    expect(app.store.getExecution(legOf(s, mBTC).id)!.status).toBe("confirmed");
+    expect(quoted(mETH)).toBe(0);
+    expect(app.store.getExecution(stock.id)).toMatchObject({ status: "pending", attempts: 0, txs: [] });
+
+    at(MONDAY_OPEN);
+    app.store.updateSettings({ killSwitch: true });
+    await app.executor.tick();
+    expect(quoted(mETH)).toBe(0);
+    app.store.updateSettings({ killSwitch: false });
+    for (let i = 0; i < 3 && app.store.getExecution(stock.id)!.status !== "confirmed"; i++) await app.executor.tick();
+    expect(app.store.getExecution(stock.id)).toMatchObject({ status: "confirmed", attempts: 1 });
+    expect(quoted(mETH)).toBe(1);
+  });
+
+  it("taking the stock out of the basket cancels its waiting leg and returns its money to the pot, once", async () => {
+    const s = await stockPot("market_hours", HALF);
+    await app.scheduler.tick();
+    const stock = legOf(s, mETH);
+    const basketId = (s.allocation as { basketId: string }).basketId;
+    const edit = async (items: { token: string; weightBps: number }[]) => {
+      const b = app.store.getBasket(basketId)!;
+      expect((await call("PUT", `/api/baskets/${basketId}`, { name: b.name, chain: b.chain, items })).status).toBe(200);
+      await app.scheduler.drain(5_000);
+    };
+    await edit([{ token: mBTC, weightBps: 10_000 }]);
+    expect(app.store.getExecution(stock.id)).toMatchObject({
+      status: "cancelled",
+      error: "Cancelled: removed from the basket; the money went back to the pot",
+    });
+    await edit([
+      { token: mBTC, weightBps: 9_000 },
+      { token: mUSD, weightBps: 1_000 },
+    ]);
+    expect(app.store.db.prepare("SELECT asset, amount FROM credits WHERE source_execution_id = ?").all(stock.id)).toEqual([
+      { asset: NATIVE, amount: stock.amountIn },
+    ]);
+  });
+
+  it("an operator's cancel drops a waiting stock leg for good: as for any buy, its money does not go back to the pot", async () => {
+    const s = await stockPot("market_hours", HALF);
+    await app.scheduler.tick();
+    const stock = legOf(s, mETH);
+    expect((await call("POST", `/api/executions/${stock.id}/cancel`)).status).toBe(200);
+    expect(app.store.getExecution(stock.id)).toMatchObject({ status: "cancelled", error: "Cancelled by operator" });
+    expect(app.store.hasReturnedCredit(stock.id)).toBe(false);
+  });
+
+  it("a waiting stock leg of a strategy switched off before the open is skipped at the open, as any buy of a disabled strategy", async () => {
+    const s = await stockPot("market_hours", HALF);
+    await app.scheduler.tick();
+    const stock = legOf(s, mETH);
+    expect((await call("PATCH", `/api/strategies/${s.id}`, { enabled: false })).status).toBe(200);
+    at(MONDAY_OPEN);
+    expect(await drive(stock.id)).toMatchObject({ status: "skipped", error: "Strategy was disabled or deleted" });
+    expect(app.store.hasReturnedCredit(stock.id)).toBe(false);
+  });
+
+  it("a waiting stock leg whose issuer halts trading before the open goes back to the pot at the open, unsigned", async () => {
+    const s = await stockPot("market_hours", HALF);
+    await app.scheduler.tick();
+    const stock = legOf(s, mETH);
+    await markStock(true);
+    at(MONDAY_OPEN);
+    const sign = vi.spyOn(app.chains.mock, "sign");
+    expect(await drive(stock.id)).toMatchObject({ status: "skipped", error: "Deferred: METH: the issuer halted trading; returned to the pot" });
+    expect(app.store.hasReturnedCredit(stock.id)).toBe(true);
+    expect(sign).not.toHaveBeenCalled();
+  });
+
+  describe("the executor's own check (a stock buy that comes due while the market is closed all the same)", () => {
+    async function setup(tradingHours: "market_hours" | "any" = "market_hours") {
+      await markStock();
+      const w = await wallet();
+      return { w, s: await strategy(w, { stockRules: { tradingHours, maxPremiumPct: 2 } }, HALF) };
+    }
+
+    it("pushes it to the open: not quoted, not signed, no attempt used, and counted on the day it can run", async () => {
+      const { w, s } = await setup();
+      const e = autoBuy(w, s, { assetOut: mETH }); // planned during the session and retried, or a holiday the calendar does not know
+      const quote = vi.spyOn(app.chains.mock, "quote");
+      await app.executor.tick();
+      expect(app.store.getExecution(e.id)).toMatchObject({
+        status: "pending",
+        attempts: 0,
+        nextAttemptAt: Date.parse(OPENS),
+        notBefore: OPENS,
+        error: WAITS,
+        txs: [],
+      });
+      expect(quote).not.toHaveBeenCalled();
+      at(MONDAY_OPEN);
+      expect(await drive(e.id)).toMatchObject({ status: "confirmed", attempts: 1, usdValue: 60 });
+      expect(app.store.spentTodayUsd(s.id)).toBeCloseTo(60, 6);
+    });
+
+    it("checks again right before signing: a market that closed during the quote puts the buy back unsigned, its attempt given back", async () => {
+      at("2026-12-14T20:59:00Z"); // Monday 15:59 in New York
+      const { w, s } = await setup();
+      const e = autoBuy(w, s, { assetOut: mETH });
+      const mock = app.chains.mock;
+      const real = mock.quote.bind(mock);
+      vi.spyOn(mock, "quote").mockImplementation(async (req) => {
+        at("2026-12-14T21:00:00Z"); // 16:00: closed
+        return real(req);
+      });
+      const sign = vi.spyOn(mock, "sign");
+      await app.executor.tick();
+      expect(app.store.getExecution(e.id)).toMatchObject({
+        status: "pending",
+        attempts: 0,
+        notBefore: "2026-12-15T14:30:00.000Z",
+        nextAttemptAt: Date.parse("2026-12-15T14:30:00.000Z"),
+        txs: [],
+      });
+      expect(sign).not.toHaveBeenCalled();
+    });
+
+    it("leaves manual buys and the buys of a forced run alone: the owner asked for them", async () => {
+      const { w, s } = await setup();
+      expect(await drive(queue(w, { assetOut: mETH }).id)).toMatchObject({ status: "confirmed" });
+      expect(await drive(autoBuy(w, s, { assetOut: mETH, params: { forced: true } }).id)).toMatchObject({ status: "confirmed" });
+    });
+
+    it("leaves crypto buys alone, and the stock buys of a strategy that allows any time", async () => {
+      const { w, s } = await setup();
+      expect(await drive(autoBuy(w, s, { assetOut: mBTC }).id)).toMatchObject({ status: "confirmed" });
+      const any = await setup("any");
+      expect(await drive(autoBuy(any.w, any.s, { assetOut: mETH }).id)).toMatchObject({ status: "confirmed" });
+    });
+
+    it("skips the stock buy of a disabled strategy when it comes due instead of holding it for the open", async () => {
+      const { w, s } = await setup();
+      app.store.setStrategyEnabled(s.id, false);
+      expect(await drive(autoBuy(w, s, { assetOut: mETH }).id, 2)).toMatchObject({ status: "skipped", error: "Strategy was disabled or deleted" });
+    });
   });
 });
 

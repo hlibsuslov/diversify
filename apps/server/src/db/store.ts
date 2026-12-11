@@ -527,8 +527,8 @@ export class Store {
     const t = now();
     const res = this.db
       .prepare(
-        `INSERT OR IGNORE INTO executions (id, kind, mode, status, chain, wallet_id, deposit_id, strategy_id, batch_id, parent_id, asset_in, asset_out, amount_in, to_address, params, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT OR IGNORE INTO executions (id, kind, mode, status, chain, wallet_id, deposit_id, strategy_id, batch_id, parent_id, asset_in, asset_out, amount_in, to_address, params, not_before, next_attempt_at, error, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         id,
@@ -546,6 +546,9 @@ export class Store {
         e.amountIn,
         e.toAddress,
         JSON.stringify(e.params ?? {}),
+        e.notBefore ?? null,
+        e.nextAttemptAt ?? 0,
+        e.error ?? null,
         t,
         t,
       );
@@ -588,6 +591,7 @@ export class Store {
       error: "error",
       attempts: "attempts",
       nextAttemptAt: "next_attempt_at",
+      notBefore: "not_before",
       delivery: "delivery",
     };
     for (const [k, v] of Object.entries(patch) as [keyof ExecutionPatch, unknown][]) {
@@ -659,22 +663,27 @@ export class Store {
     return Number(row.c);
   }
   /**
-   * USD spent today (UTC) by non-failed buys, optionally for one strategy. A created_at range, not substr():
-   * timestamps are ISO strings, so the range is the same set of rows but can use the created_at/strategy indexes
-   * instead of reading every trade ever made. `excludeIds` leaves executions out: the ones whose spend the engine
-   * holds in memory (reserved) instead, and the one being sized, which must not count against itself.
+   * USD spent today (UTC) by non-failed buys, optionally for one strategy. A buy counts on the day it may first run:
+   * its not_before when it has one (planned now to run later, e.g. a stock leg waiting for the US market to open),
+   * otherwise its created_at. Counting a delayed buy on the day it was planned would leave the day it actually spends
+   * without it, and the caps of that day would not hold. Ranges, not substr(): timestamps are ISO strings, so each half
+   * reads its own index (created_at/strategy, not_before) instead of every trade ever made. The second half names its index:
+   * without statistics the planner prefers an equality on strategy_id or kind, which reads the whole history of either.
+   * `excludeIds` leaves executions out: the ones whose spend the engine holds in memory (reserved) instead, and the one being
+   * sized, which must not count against itself.
    */
   spentTodayUsd(strategyId?: string, excludeIds: readonly string[] = []): number {
     const start = new Date();
     start.setUTCHours(0, 0, 0, 0);
     const from = start.toISOString();
     const to = new Date(start.getTime() + 86_400_000).toISOString();
-    const sql = `SELECT COALESCE(SUM(usd_value), 0) s FROM executions
-      WHERE kind IN ('auto_buy','manual_buy') AND status NOT IN ('failed','skipped','cancelled','held')
-      AND created_at >= ? AND created_at < ? ${strategyId ? "AND strategy_id = ?" : ""}
-      ${excludeIds.length ? `AND id NOT IN (${excludeIds.map(() => "?").join(",")})` : ""}`;
-    const args = [from, to, ...(strategyId ? [strategyId] : []), ...excludeIds];
-    return Number((this.db.prepare(sql).get(...args) as Row).s);
+    const rest = `kind IN ('auto_buy','manual_buy') AND status NOT IN ('failed','skipped','cancelled','held')
+      ${strategyId ? "AND strategy_id = ?" : ""} ${excludeIds.length ? `AND id NOT IN (${excludeIds.map(() => "?").join(",")})` : ""}`;
+    const sql = `SELECT
+      (SELECT COALESCE(SUM(usd_value), 0) FROM executions WHERE created_at >= ? AND created_at < ? AND not_before IS NULL AND ${rest}) +
+      (SELECT COALESCE(SUM(usd_value), 0) FROM executions INDEXED BY executions_not_before WHERE not_before >= ? AND not_before < ? AND ${rest}) s`;
+    const filter = [...(strategyId ? [strategyId] : []), ...excludeIds];
+    return Number((this.db.prepare(sql).get(from, to, ...filter, from, to, ...filter) as Row).s);
   }
   /** Whether the money of this execution was given back to its strategy's pot (deferred); spending it again would pay twice. */
   hasReturnedCredit(executionId: string): boolean {
@@ -1018,6 +1027,8 @@ export interface ExecutionRow extends Execution {
   quote: unknown;
   txs: TxRecord[];
   nextAttemptAt: number;
+  /** Planned now, may not run before this time (ISO); the daily caps count it on this day. Null: may run at once. */
+  notBefore: string | null;
 }
 function executionRow(r: Row): ExecutionRow {
   return {
@@ -1054,10 +1065,11 @@ function executionRow(r: Row): ExecutionRow {
     quote: json(r.quote, null),
     txs: json(r.txs, []),
     nextAttemptAt: Number(r.next_attempt_at),
+    notBefore: str(r.not_before),
   };
 }
 export function publicExecution(e: ExecutionRow): Execution {
-  const { params, quote: _q, txs, nextAttemptAt: _n, ...rest } = e;
+  const { params, quote: _q, txs, nextAttemptAt: _n, notBefore: _b, ...rest } = e;
   const sum = (values: (string | undefined)[]): string | null => {
     const known = values.filter((v): v is string => v !== undefined);
     return known.length ? known.reduce((a, v) => a + BigInt(v), 0n).toString() : null;
@@ -1087,6 +1099,12 @@ export interface NewExecution {
   amountIn: string;
   toAddress: string | null;
   params?: Record<string, unknown>;
+  /** See ExecutionRow.notBefore. */
+  notBefore?: string | null;
+  /** Unix ms; the executor does not pick the execution up before it. */
+  nextAttemptAt?: number;
+  /** Why it waits, for the owner (shown with the execution). */
+  error?: string | null;
 }
 export interface ExecutionPatch {
   status: ExecutionStatus;
@@ -1107,6 +1125,7 @@ export interface ExecutionPatch {
   error: string | null;
   attempts: number;
   nextAttemptAt: number;
+  notBefore: string | null;
   /** The mode this buy's output is routed with, written with the quote before anything is signed. */
   delivery: DeliveryMode | null;
 }

@@ -256,6 +256,13 @@ const MIGRATIONS: string[] = [
   ALTER TABLE executions ADD COLUMN delivery TEXT;
   CREATE INDEX executions_tx_hash ON executions (tx_hash) WHERE tx_hash IS NOT NULL;
   `,
+  // v9: buys planned now that may not run before a later time (a stock leg planned while the US market is closed). The daily caps
+  // count such a buy on the UTC day of not_before (ISO, like created_at), the day it can spend, not the day it was planned. NULL =
+  // may run at once, counted on created_at. The partial index holds only those buys, for the daily-cap sums.
+  `
+  ALTER TABLE executions ADD COLUMN not_before TEXT;
+  CREATE INDEX executions_not_before ON executions (not_before) WHERE not_before IS NOT NULL;
+  `,
 ];
 
 export function openDb(path: string): Db {

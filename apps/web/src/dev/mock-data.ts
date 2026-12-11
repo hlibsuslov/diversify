@@ -970,7 +970,6 @@ export function buildStrategies(): Strategy[] {
         potUsd: 4.8,
         nextRunAt: new Date(NOW + 20 * HOUR).toISOString(),
         lastBatchAt: iso(1 * DAY),
-        waitingReason: "US market closed. Stock legs resume Monday 14:30 UTC; crypto legs buy as usual.",
       }),
     },
     {
