@@ -31,6 +31,7 @@ type Lookup = (hostname: string, options: { all?: boolean }, cb: LookupCallback)
 interface Outgoing {
   url: string;
   timeout: number | undefined;
+  signal: AbortSignal | undefined;
   headers: Record<string, string>;
   address: string | null;
 }
@@ -50,7 +51,10 @@ const wire = vi.hoisted(() => {
       cb(null, answer[0]?.address ?? "", answer[0]?.family);
     });
   };
-  /** Socket timeouts are not driven by fake timers, so the timeout tests shrink the code's own value instead. */
+  /**
+   * Socket timeouts are not driven by fake timers, so the idle-timeout tests shrink the code's own value instead, and
+   * the deadline tests pass their own short deadline.
+   */
   return { dns, resolve, port: 0, timeoutScale: 1, requests: [] as Outgoing[] };
 });
 
@@ -65,7 +69,13 @@ vi.mock("node:https", async (importOriginal) => {
   const http = await import("node:http");
   const { isIP } = await import("node:net");
   const request = (url: URL, options: RequestOptions, onResponse: (res: IncomingMessage) => void) => {
-    const hop: Outgoing = { url: url.toString(), timeout: options.timeout, headers: { ...(options.headers as Record<string, string>) }, address: null };
+    const hop: Outgoing = {
+      url: url.toString(),
+      timeout: options.timeout,
+      signal: options.signal,
+      headers: { ...(options.headers as Record<string, string>) },
+      address: null,
+    };
     wire.requests.push(hop);
     // Node connects to an IP literal without any lookup, as it would over https.
     const literal = isIP(url.hostname.replace(/^\[|\]$/g, "")) !== 0;
@@ -153,7 +163,7 @@ afterEach(() => {
 // ---------------- safeFetchImage ----------------
 
 describe("safeFetchImage: every resolved address must be public", () => {
-  it("fetches an image from a public host, asking for images only and with a bounded timeout", async () => {
+  it("fetches an image from a public host, asking for images only and with a bounded timeout and a deadline", async () => {
     host("cdn.test", [PUBLIC]);
     site.set("cdn.test/logo.png", image("image/png"));
 
@@ -163,6 +173,7 @@ describe("safeFetchImage: every resolved address must be public", () => {
     expect(wire.requests[0]!.headers["user-agent"]).toMatch(/^diversify-icons\//);
     expect(wire.requests[0]!.timeout).toBeGreaterThan(0);
     expect(wire.requests[0]!.timeout).toBeLessThanOrEqual(10_000);
+    expect(wire.requests[0]!.signal).toBeInstanceOf(AbortSignal);
   });
 
   it.each([
@@ -388,24 +399,47 @@ describe("safeFetchImage: size and time limits", () => {
     await expect(safeFetchImage("https://cdn.test/stalled.png")).rejects.toThrow();
   });
 
-  // BUG (https://github.com/hlibsuslov/diversify/issues/8): TIMEOUT_MS (icons.ts:240) is the socket's idle timeout, so a host that sends a byte now and then holds the fetch open indefinitely.
-  it.fails("gives up on a host that trickles its answer for longer than the timeout", { timeout: 5_000 }, async () => {
-    wire.timeoutScale = 0.025; // the code's 6 s becomes 150 ms
+  /** Passed in place of the code's own deadline, so these tests take a fraction of a second. */
+  const DEADLINE_MS = 250;
+  const timedOut = { name: "AbortError", cause: { name: "TimeoutError" } };
+
+  it("gives up on a host that trickles its answer for longer than the deadline, and hangs up on it", { timeout: 5_000 }, async () => {
+    let closed: (early: boolean) => void;
+    const hungUp = new Promise<boolean>((ok) => {
+      closed = ok;
+    });
     site.set("cdn.test/trickle.png", (_req, res) => {
       res.writeHead(200, { "content-type": "image/png" });
+      res.on("close", () => closed(!res.writableFinished));
       const started = performance.now();
-      // A byte every 10 ms, never idle for 150 ms, for four times the timeout.
+      // A byte every 10 ms, never idle long enough for the idle timeout, for four times the deadline.
       const drip = setInterval(() => {
         if (res.destroyed) return clearInterval(drip);
         res.write(Buffer.from([0]));
-        if (performance.now() - started > 600) {
+        if (performance.now() - started > 4 * DEADLINE_MS) {
           clearInterval(drip);
           res.end();
         }
       }, 10);
     });
 
-    await expect(safeFetchImage("https://cdn.test/trickle.png")).rejects.toThrow("timeout");
+    await expect(safeFetchImage("https://cdn.test/trickle.png", AbortSignal.timeout(DEADLINE_MS))).rejects.toMatchObject(timedOut);
+    expect(await hungUp).toBe(true);
+  });
+
+  it("counts the deadline across redirects, so hops that are each quick cannot add up to a slow download", { timeout: 5_000 }, async () => {
+    // Every hop answers well inside the deadline; the three together take almost twice as long.
+    const slow =
+      (handler: Handler): Handler =>
+      (req, res) =>
+        void setTimeout(() => res.destroyed || handler(req, res), 0.6 * DEADLINE_MS);
+    site.set("cdn.test/1", slow(redirect("/2")));
+    site.set("cdn.test/2", slow(redirect("/3")));
+    site.set("cdn.test/3", slow(image("image/png")));
+    const deadline = AbortSignal.timeout(DEADLINE_MS);
+
+    await expect(safeFetchImage("https://cdn.test/1", deadline)).rejects.toMatchObject(timedOut);
+    for (const hop of wire.requests) expect(hop.signal).toBe(deadline);
   });
 });
 

@@ -17,6 +17,8 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
   bytes. The check counted bytes, so a padded 1024-bit key could be registered.
 - The panel's new-strategy form starts with *Start collecting deposits* off, as the Strategies page and the API say
   ("New ones start paused"). It started on, so a strategy saved as the form opened began collecting at once.
+- Token icon downloads now give up after 10 seconds in total, redirects included, so a slow host cannot hold a download
+  open. Fixes #8.
 
 ### Security
 
