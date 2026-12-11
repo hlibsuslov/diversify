@@ -232,7 +232,11 @@ export function strategyStateText(s: Strategy, lookup: AssetLookup): string {
         .map((p) =>
           units(
             p.amount,
-            p.decimals !== null && p.symbol ? { symbol: p.symbol, decimals: p.decimals } : p.asset === NATIVE ? nativeInfo(s.chain) : lookup(s.chain, p.asset),
+            p.decimals !== null && p.symbol
+              ? { symbol: p.asset === NATIVE ? p.symbol : untrusted(p.symbol, 24), decimals: p.decimals }
+              : p.asset === NATIVE
+                ? nativeInfo(s.chain)
+                : lookup(s.chain, p.asset),
           ),
         )
         .join(", ")

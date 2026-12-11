@@ -16,6 +16,12 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 - A passkey with an RSA key is refused when its modulus is shorter than 2048 bits even if it is padded with leading zero
   bytes. The check counted bytes, so a padded 1024-bit key could be registered.
 
+### Security
+
+- MCP: a token symbol in a strategy's pot reaches the agent marked as untrusted text («…», on one line), like every
+  other third-party name. `list_strategies` and `get_strategy` printed it raw, so a token deployer could put lines
+  into the agent's context that looked like they came from the server.
+
 ## [0.3.0-rc.1] - 2026-12-11
 
 **Upgrading from 0.2.x with Docker: stop the old stack with `docker compose down --remove-orphans` and follow

@@ -14,8 +14,7 @@ function withPot(symbol: string) {
 }
 
 describe("token symbols in a strategy's pot", () => {
-  // BUG: format.ts:235 strategyStateText passes the server's pot symbol to units() without untrusted(), so list_strategies and get_strategy print it as raw lines.
-  it.fails("reach the agent only inside «…», as one line", async () => {
+  it("reach the agent only inside «…», as one line", async () => {
     const strategy = withPot(HOSTILE);
     const { api } = fakeApi({
       "GET /api/strategies": { body: [strategy] },
