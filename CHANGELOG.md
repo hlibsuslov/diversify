@@ -9,6 +9,8 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 
 ## [Unreleased]
 
+## [0.3.0-rc.1] - 2026-12-11
+
 **Upgrading from 0.2.x with Docker: stop the old stack with `docker compose down --remove-orphans` and follow
 [UPGRADING.md](UPGRADING.md) before starting 0.3, or the panel will start with an empty data volume.**
 
@@ -165,6 +167,7 @@ First public release.
   a backup is restored only if every key matches its address and its KDF is not weaker than the current one.
 - Vulnerabilities are reported privately: see [SECURITY.md](SECURITY.md).
 
-[Unreleased]: https://github.com/hlibsuslov/diversify/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/hlibsuslov/diversify/compare/v0.3.0-rc.1...HEAD
+[0.3.0-rc.1]: https://github.com/hlibsuslov/diversify/compare/v0.2.0...v0.3.0-rc.1
 [0.2.0]: https://github.com/hlibsuslov/diversify/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/hlibsuslov/diversify/releases/tag/v0.1.0
