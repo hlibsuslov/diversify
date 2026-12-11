@@ -1,5 +1,5 @@
 import { decodeFunctionData, getAddress, pad, toHex } from "viem";
-import type { Address, Hex } from "viem";
+import type { Hex } from "viem";
 import { afterEach, describe, expect, it } from "vitest";
 import type { ChainKey } from "@diversify/shared";
 import { DirectUnsupportedError, type PreparedTx, type SignedTx, type SwapQuote } from "../../src/chains/types.ts";

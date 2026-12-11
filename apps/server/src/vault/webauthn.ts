@@ -14,9 +14,10 @@ export class WebAuthnError extends Error {
   }
 }
 
-const fail = (message: string): never => {
+// A declaration, not an arrow: TypeScript only ends a branch at a call to a `never` function declared this way.
+function fail(message: string): never {
   throw new WebAuthnError(message);
-};
+}
 
 // ---------------- base64url ----------------
 
@@ -212,7 +213,7 @@ export function checkClientData(clientDataJSON: Uint8Array, expect: { type: "web
   try {
     cd = JSON.parse(Buffer.from(clientDataJSON).toString("utf8"));
   } catch {
-    return fail("Client data is not JSON");
+    fail("Client data is not JSON");
   }
   if (cd.type !== expect.type) fail("Wrong ceremony type");
   if (cd.challenge !== expect.challenge) fail("Challenge mismatch");

@@ -124,7 +124,7 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
 
   // Inline validation: the same checks as Save, shown for fields the person touched (all of them after a first Save).
   const name = form.name.trim() || autoStrategyName(form, baskets);
-  const found = buildInput({ ...form, enabled, name }, chain).errors;
+  const found = buildInput({ ...form, enabled, name }).errors;
   const errors: DraftErrors = attempted
     ? found
     : (Object.fromEntries(Object.entries(found).filter(([k]) => touched.has(k as keyof StrategyDraft))) as DraftErrors);
@@ -148,7 +148,7 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
   async function submit() {
     setFormError(null);
     setAttempted(true);
-    const { input } = buildInput({ ...form, enabled, name }, chain);
+    const { input } = buildInput({ ...form, enabled, name });
     if (!input) {
       // The footer says how many fields need attention and the first one takes focus: a toast would only cover the buttons.
       setFailedSaves((n) => n + 1);

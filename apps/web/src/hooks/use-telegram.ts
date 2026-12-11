@@ -36,7 +36,7 @@ function useBindMutation<V>(fn: (v: V) => Promise<TelegramSetupResult>, silent =
   });
 }
 
-function useTelegramMutation<V>(fn: (v: V) => Promise<TelegramStatus | void>, silent = false) {
+function useTelegramMutation<V>(fn: (v: V) => Promise<unknown>, silent = false) {
   const qc = useQueryClient();
   return useMutation({
     meta: { silent },

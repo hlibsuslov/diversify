@@ -189,12 +189,7 @@ export function registerKeyRoutes(r: ZodApi, app: App): void {
   // ---------------- wallets that hold keys ----------------
 
   /** Next unused seed address for a chain; synchronous from index pick to insert, so no races. */
-  const deriveWallet = (
-    chain: ChainKey,
-    label: string,
-    role: "deposit" | "vault",
-    id: string,
-  ): { address: string; secret: Uint8Array; index: number; path: string } => {
+  const deriveWallet = (chain: ChainKey, id: string): { address: string; secret: Uint8Array; index: number; path: string } => {
     if (!app.vault.hasSeed) throw new HttpError(409, "no_seed", "Create or import a recovery phrase first");
     const d = driver(chain);
     const kind = CHAINS[chain].kind;
@@ -219,7 +214,7 @@ export function registerKeyRoutes(r: ZodApi, app: App): void {
       if (!app.chains.enabled(chain) || app.store.listWallets().some((w) => w.chain === chain && w.role === "deposit")) continue;
       const id = randomUUID();
       const label = `${CHAINS[chain].name} deposits`;
-      const k = deriveWallet(chain, label, "deposit", id);
+      const k = deriveWallet(chain, id);
       app.store.insertWallet({
         id,
         chain,
@@ -243,7 +238,6 @@ export function registerKeyRoutes(r: ZodApi, app: App): void {
     if (body.mode === "watch") requireOwner(req, "adding a watch-only address");
     if (body.mode === "import") requireOwner(req, "importing a private key");
     const d = driver(body.chain);
-    const kind = CHAINS[body.chain].kind;
     const id = randomUUID();
     const taken = (address: string) => app.store.listWallets().some((w) => w.chain === body.chain && w.address === address);
     let address: string;
@@ -258,7 +252,7 @@ export function registerKeyRoutes(r: ZodApi, app: App): void {
       let raw: Uint8Array | null = null;
       try {
         if (body.mode === "derive") {
-          const k = deriveWallet(body.chain, body.label, body.role, id);
+          const k = deriveWallet(body.chain, id);
           address = k.address;
           secret = k.secret;
           seedSlot = { index: k.index, path: k.path };

@@ -17,13 +17,20 @@ let dir: string;
 let app: App;
 let server: FastifyInstance;
 
-async function call<T = any>(method: "GET" | "POST" | "DELETE", url: string, body?: unknown, headers: Record<string, string> = HOST) {
+/** What these tests read from an answer: an error, or a field of the one they expect. */
+type Answer = { error?: string; message?: string; unlocked?: boolean };
+
+async function call<T = Answer>(method: "GET" | "POST" | "DELETE", url: string, body?: unknown, headers: Record<string, string> = HOST) {
   const res = await server.inject({ method, url, payload: body as object, headers });
   return { status: res.statusCode, body: res.json() as T };
 }
 
 async function register(auth: SoftAuthenticator, name = "YubiKey", password = PASSWORD) {
-  const opts = await call("POST", "/api/vault/passkeys/register/options", { password });
+  const opts = await call<Answer & { rpId: string; challenge: string; assertChallenge: string; prfSalt: string }>(
+    "POST",
+    "/api/vault/passkeys/register/options",
+    { password },
+  );
   if (opts.status !== 200) return opts;
   const o = opts.body;
   const created = auth.create(o.rpId, o.challenge, ORIGIN);
@@ -66,7 +73,7 @@ describe("passkey vault unlock", () => {
     expect(reg.status).toBe(200);
     expect(reg.body).toMatchObject([{ id: auth.id, name: "YubiKey", rpId: "localhost", usableHere: true }]);
     // Same-origin GETs carry no Origin header: the host name comes from Host.
-    expect((await call("GET", "/api/vault/passkeys", undefined, { host: "localhost:8787" })).body[0].usableHere).toBe(true);
+    expect((await call<{ usableHere: boolean }[]>("GET", "/api/vault/passkeys", undefined, { host: "localhost:8787" })).body[0]?.usableHere).toBe(true);
     const stored = app.store.getKv<{ prfSalt: string }[]>("vault.passkeys")!;
     const prf = auth.prf(stored[0]!.prfSalt);
     for (const enc of ["base64", "base64url", "hex"] as const) expect(JSON.stringify(stored)).not.toContain(prf.toString(enc));

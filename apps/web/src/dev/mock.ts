@@ -415,11 +415,11 @@ route("GET", "/tokens", ({ query: q }) => {
   const sort = value[q.get("sort") ?? ""] ? (q.get("sort") as string) : "liquidity";
   const natural = sort === "rank" || sort === "symbol" ? "asc" : "desc";
   const sign = (q.get("dir") ?? natural) === "asc" ? 1 : -1;
-  const valueOf = value[sort]!;
+  const keyOf = value[sort]!;
   const byText = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
   items = [...items].sort((a, b) => {
-    const x = valueOf(a);
-    const y = valueOf(b);
+    const x = keyOf(a);
+    const y = keyOf(b);
     if ((x ?? null) !== null && (y ?? null) !== null && x !== y) return (x! < y! ? -1 : 1) * sign;
     if ((x ?? null) === null && (y ?? null) !== null) return 1;
     if ((x ?? null) !== null && (y ?? null) === null) return -1;
