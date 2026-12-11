@@ -141,9 +141,9 @@ export function DepositAddresses() {
         <Surface className="flex flex-col items-center gap-4 px-6 py-10 text-center">
           <p className="text-muted-foreground">{t("home.deposit.noAddress")}</p>
           <Button asChild size="lg">
-            <Link to="/wallets">
+            <Link to="/strategies?new=1">
               <PlusIcon data-icon="inline-start" />
-              {t("home.deposit.create")}
+              {t("home.addresses.createStrategy")}
             </Link>
           </Button>
         </Surface>

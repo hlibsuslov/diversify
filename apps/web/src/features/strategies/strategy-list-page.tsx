@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { PlusIcon, RepeatIcon, TriangleAlertIcon } from "lucide-react";
 import { toast } from "sonner";
-import type { Strategy } from "@diversify/shared";
+import type { Strategy, Wallet } from "@diversify/shared";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -11,12 +11,14 @@ import { PageTitle, Toolbar } from "@/components/layout/sub-nav";
 import { EmptyState, ErrorState } from "@/components/common/states";
 import { useBaskets } from "@/hooks/use-baskets";
 import { useSettings } from "@/hooks/use-settings";
-import { useDeleteStrategy, useRunNow, useStrategies, useToggleStrategy } from "@/hooks/use-strategies";
+import { useRunNow, useStrategies, useToggleStrategy } from "@/hooks/use-strategies";
 import { useVault } from "@/hooks/use-vault";
 import { useWallets } from "@/hooks/use-wallets";
 import { formatPct, formatUsd } from "@/lib/format";
 import { useRich, useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
+import { WithdrawDialog } from "@/features/wallets/withdraw-dialog";
+import { DeleteStrategyDialog } from "./delete-strategy-dialog";
 import { StrategiesNav } from "./strategies-nav";
 import { StrategyCard } from "./strategy-card";
 import { StrategyDialog, type SheetTab, type SheetTarget } from "./strategy-dialog";
@@ -34,18 +36,19 @@ export default function StrategyListPage() {
   const settings = useSettings();
   const vault = useVault();
   const toggle = useToggleStrategy();
-  const remove = useDeleteStrategy();
   const runNow = useRunNow();
   const [target, setTarget] = useState<SheetTarget | null>(null);
   const [deleting, setDeleting] = useState<Strategy | null>(null);
   const [spending, setSpending] = useState<Strategy | null>(null);
   const [funding, setFunding] = useState<Strategy | null>(null);
+  const [sweeping, setSweeping] = useState<Wallet | null>(null);
   const [params, setParams] = useSearchParams();
 
-  // ?new=1 opens an empty editor (used by links from other places).
+  // ?new=1 opens an empty editor (used by links from other places); with &wallet=<id> it starts on that wallet's address.
   useEffect(() => {
     if (params.get("new") !== "1" || !wallets.data) return;
-    setTarget({});
+    const walletId = params.get("wallet");
+    setTarget(walletId && wallets.data.some((w) => w.id === walletId) ? { seed: { addressMode: "existing", walletId } } : {});
     setParams({}, { replace: true });
   }, [params, wallets.data, setParams]);
 
@@ -80,6 +83,9 @@ export default function StrategyListPage() {
       { onSuccess: () => toast.success(t(enabled ? "strategies.list.started" : "strategies.list.pausedToast", { name: strategy.name })) },
     );
   const walletLabel = (id: string) => wallets.data?.find((w) => w.id === id)?.label ?? t("strategies.list.unknownWallet");
+  // The wallet a deleted strategy leaves without any strategy: shared wallets stay invested by the others.
+  const leftAlone =
+    deleting && !list.some((o) => o.id !== deleting.id && o.walletId === deleting.walletId) ? wallets.data?.find((w) => w.id === deleting.walletId) : undefined;
   // A short list gets big, informative cards; a long one a compact grid.
   const large = list.length > 0 && list.length <= LARGE_MAX;
 
@@ -188,20 +194,8 @@ export default function StrategyListPage() {
         onToggle={toggleStrategy}
       />
       <FundDialog strategy={funding} live={live} onClose={() => setFunding(null)} />
-      <ConfirmDialog
-        open={deleting !== null}
-        onOpenChange={(o) => !o && setDeleting(null)}
-        title={t("strategies.list.deleteTitle", { name: deleting?.name ?? "" })}
-        description={t("strategies.list.deleteDesc")}
-        confirmLabel={t("strategies.list.deleteConfirm")}
-        destructive
-        pending={remove.isPending}
-        onConfirm={async () => {
-          if (!deleting) return;
-          await remove.mutateAsync(deleting.id);
-          toast.success(t("strategies.list.deleted"));
-        }}
-      />
+      <DeleteStrategyDialog key={deleting?.id ?? ""} strategy={deleting} wallet={leftAlone} onClose={() => setDeleting(null)} onSweep={setSweeping} />
+      <WithdrawDialog wallet={sweeping} sweep onClose={() => setSweeping(null)} />
       <ConfirmDialog
         open={spending !== null}
         onOpenChange={(o) => !o && setSpending(null)}

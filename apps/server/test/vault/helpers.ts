@@ -57,7 +57,7 @@ export async function initVault(rig: Rig, password = PASSWORD): Promise<void> {
 }
 
 export async function importSeed(rig: Rig, mnemonic = ABANDON): Promise<void> {
-  const res = await rig.call("POST", "/api/vault/seed", { mode: "import", mnemonic, createDepositWallets: false });
+  const res = await rig.call("POST", "/api/vault/seed", { mode: "import", mnemonic });
   if (res.status !== 200) throw new Error(`seed import failed: ${JSON.stringify(res.body)}`);
 }
 

@@ -1,4 +1,4 @@
-import type { Execution } from "@diversify/shared";
+import type { Execution, Wallet } from "@diversify/shared";
 import { expectCurrentPage, goTo, openAccountMenu } from "../support/app.ts";
 import { basketRow, pickToken } from "../support/basket.ts";
 import { t } from "../support/i18n.ts";
@@ -31,7 +31,10 @@ test("owner: sign-in, vault, strategy, deposits, emergency stop, lock and sign-o
     expect(await api(page, "GET", "/api/auth/session")).toMatchObject({ authenticated: true, setupRequired: false, address: OWNER.address.toLowerCase() });
   });
 
-  await test.step("master password and a checked recovery phrase", () => finishFirstRun(page, PASSWORD));
+  await test.step("master password and a checked recovery phrase; no wallet is made until a strategy needs one", async () => {
+    await finishFirstRun(page, PASSWORD);
+    expect(await api(page, "GET", "/api/wallets")).toEqual([]);
+  });
 
   await test.step("a basket on the simulator chain", async () => {
     await goTo(page, "strategies");
@@ -84,6 +87,10 @@ test("owner: sign-in, vault, strategy, deposits, emergency stop, lock and sign-o
     await page.getByRole("switch", { name: t("home.brief.start", { name: STRATEGY }) }).click();
     await expect(page.getByRole("switch", { name: t("home.brief.pause", { name: STRATEGY }) })).toBeChecked();
     expect((await strategyNamed(page, STRATEGY)).enabled).toBe(true);
+
+    // Its address is the phrase's account at index 1: index 0 is never handed to a strategy.
+    const { walletId } = await strategyNamed(page, STRATEGY);
+    expect((await api<Wallet[]>(page, "GET", "/api/wallets")).map((w) => [w.id, w.derivationPath])).toEqual([[walletId, "m/44'/60'/0'/0/1"]]);
   });
 
   const executions = async () => {

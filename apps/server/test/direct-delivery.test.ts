@@ -899,6 +899,30 @@ describe("own deliveries are not deposits", () => {
     ).toBe("ignored");
   });
 
+  it("a sweep from a wallet no strategy uses is a deposit for the strategy whose wallet it reaches", async () => {
+    // The panel's Sweep is a withdrawal between own wallets: unlike a buy or a forward, it is the owner's own move, and
+    // the strategy on the receiving address invests it.
+    const spare = await setupWallet("No strategy here");
+    const target = await setupWallet("Strategy wallet");
+    const running = await strategy(target.id, { name: "Running", items: [{ token: mETH, weightBps: 10_000 }] });
+    app.chains.mock.injectDeposit(spare.address, mUSD, 100n * 10n ** 6n);
+    await app.monitor.tick("mock");
+    expect(app.store.openCredits(running.id)).toHaveLength(0);
+
+    const sweep = await call<Execution>("POST", "/api/withdraw", { walletId: spare.id, asset: mUSD, amount: "100000000", to: target.address, confirm: true });
+    expect(sweep.status, JSON.stringify(sweep.body)).toBe(200);
+    const done = await app.executor.drive(sweep.body.id);
+    expect(done.status).toBe("confirmed");
+    expect(await balance(target.address, mUSD)).toBe(100n * 10n ** 6n);
+
+    await app.monitor.tick("mock");
+    const seen = app.store.db
+      .prepare("SELECT status, from_address AS fromAddress FROM deposits WHERE wallet_id = ? AND tx_hash = ?")
+      .all(target.id, done.txHash);
+    expect(seen).toEqual([{ status: "confirmed", fromAddress: spare.address }]);
+    expect(app.store.openCredits(running.id).map((c) => [c.asset, c.amount])).toEqual([[mUSD, "100000000"]]);
+  });
+
   it("finds our transaction by any of its hashes, including an earlier attempt", async () => {
     const w = await setupWallet();
     await toBook(COLD);
@@ -910,6 +934,49 @@ describe("own deliveries are not deposits", () => {
     expect(app.store.executionByTxHash("mock", swap.signed.hash)?.id).toBe(buy!.id); // the indexed latest hash
     expect(app.store.executionByTxHash("mock", approve.signed.hash)?.id).toBe(buy!.id); // an earlier tx of the same buy
     expect(app.store.executionByTxHash("mock", `0x${"ab".repeat(32)}`)).toBeNull();
+  });
+});
+
+describe("a deleted strategy's funds", () => {
+  it("stay on its wallet with the key, fund nothing that arrives there later, and can be swept to another strategy", async () => {
+    // The panel asks the owner what to do with them (sweep, or keep them unassigned) and relies on exactly this.
+    const old = await setupWallet("Old strategy");
+    const target = await setupWallet("Strategy wallet");
+    const gone = await strategy(old.id, { name: "Gone" });
+    const running = await strategy(target.id, { name: "Running", items: [{ token: mETH, weightBps: 10_000 }] });
+    app.chains.mock.injectDeposit(old.address, mUSD, 100n * 10n ** 6n);
+    await app.monitor.tick("mock");
+    expect(app.store.openCredits(gone.id)).toHaveLength(1);
+
+    expect((await call("DELETE", `/api/strategies/${gone.id}`)).status).toBe(200);
+    expect((await call<Strategy[]>("GET", "/api/strategies")).body.map((s) => s.walletId)).toEqual([target.id]);
+    expect((await call<Wallet[]>("GET", "/api/wallets")).body.find((w) => w.id === old.id)).toMatchObject({
+      address: old.address,
+      hasKey: true,
+      enabled: true,
+    });
+    expect(await balance(old.address, mUSD)).toBe(100n * 10n ** 6n);
+
+    // Unassigned: a deposit is still recorded, but no strategy is credited and nothing is bought.
+    app.chains.mock.injectDeposit(old.address, mUSD, 50n * 10n ** 6n);
+    await app.monitor.tick("mock");
+    await app.scheduler.tick();
+    const later = app.store.db
+      .prepare(
+        "SELECT d.status, COUNT(c.id) AS credits FROM deposits d LEFT JOIN credits c ON c.deposit_id = d.id WHERE d.wallet_id = ? AND d.asset = ? GROUP BY d.id ORDER BY d.detected_at",
+      )
+      .all(old.id, mUSD);
+    expect(later).toEqual([
+      { status: "confirmed", credits: 0 },
+      { status: "confirmed", credits: 0 },
+    ]);
+    expect(app.store.listExecutions({ walletId: old.id, limit: 10, offset: 0 }).total).toBe(0);
+
+    const sweep = await call<Execution>("POST", "/api/withdraw", { walletId: old.id, asset: mUSD, amount: "150000000", to: target.address, confirm: true });
+    expect(sweep.status, JSON.stringify(sweep.body)).toBe(200);
+    expect((await app.executor.drive(sweep.body.id)).status).toBe("confirmed");
+    await app.monitor.tick("mock");
+    expect(app.store.openCredits(running.id).map((c) => [c.asset, c.amount])).toEqual([[mUSD, "150000000"]]);
   });
 });
 

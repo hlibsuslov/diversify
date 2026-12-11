@@ -340,6 +340,8 @@ route("POST", "/settings/kill-switch", ({ body }) => {
 });
 
 // Wallets
+const hdIndexOf = (path: string | null): number =>
+  Number((path && (/^m\/44'\/60'\/0'\/0\/(\d+)$/.exec(path) ?? /^m\/44'\/501'\/(\d+)'\/0'$/.exec(path))?.[1]) ?? -1);
 route("GET", "/wallets", () => db.wallets);
 route("POST", "/wallets", ({ body }) => {
   const chain = body.chain as ChainKey;
@@ -351,7 +353,8 @@ route("POST", "/wallets", ({ body }) => {
         : `0x${seed.hex(40)}`;
   const keySource = body.mode === "derive" ? "seed" : body.mode === "watch" ? "watch" : "standalone";
   if (body.mode === "derive" && !db.vault.hasSeed) throw new MockHttpError(400, "no_seed", "Create a recovery phrase first.");
-  const index = db.wallets.filter((w) => w.keySource === "seed").length;
+  // As the server counts: one past the highest index on this chain, and never index 0.
+  const index = Math.max(0, ...db.wallets.filter((w) => w.chain === chain).map((w) => hdIndexOf(w.derivationPath))) + 1;
   const path = CHAINS[chain].kind === "solana" ? `m/44'/501'/${index}'/0'` : `m/44'/60'/0'/0/${index}`;
   const w: Wallet = {
     id: seed.newId("w"),
@@ -780,6 +783,13 @@ route("GET", "/strategies/:id/basket-changes", ({ params }) => {
 });
 const saveStrategy = (existing: Strategy | undefined, body: Json): Strategy => {
   const w = find(db.wallets, body.walletId, "Wallet");
+  // Same rule as the server: a strategy's pot and trades belong to the address it runs on.
+  if (existing && existing.walletId !== w.id && (existing.state.pot.length > 0 || db.executions.some((e) => e.strategyId === existing.id)))
+    throw new MockHttpError(
+      409,
+      "wallet_locked",
+      "This strategy already has deposits or trades on its address, so it can't move to another one. Create a new strategy for that address; this one keeps its history.",
+    );
   const now = new Date().toISOString();
   const state = existing?.state ?? seed.emptyState();
   // As the server stores it: the speed decides (rebalance alone is mapped; neither is 0 when new, unchanged on an edit),

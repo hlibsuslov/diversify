@@ -1,15 +1,19 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { CHAINS, type ChainKey, type Wallet } from "@diversify/shared";
 import { Button } from "@/components/ui/button";
+import { Field, FieldLabel } from "@/components/ui/field";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Switch } from "@/components/ui/switch";
 import { PageTitle } from "@/components/layout/sub-nav";
 import { SectionHead } from "@/components/common/section";
 import { ErrorState } from "@/components/common/states";
 import { useAddressBook } from "@/hooks/use-address-book";
 import { useOverview } from "@/hooks/use-overview";
-import { useWallets } from "@/hooks/use-wallets";
+import { useStrategies } from "@/hooks/use-strategies";
+import { useEmptyUnused, useWallets } from "@/hooks/use-wallets";
 import { MAINNET_KEYS, ORDERED_CHAIN_KEYS } from "@/lib/chains";
 import { useT } from "@/lib/i18n";
+import { AttachDialog } from "./attach-dialog";
 import { ContractWalletCard } from "./contract-wallet-card";
 import { CreateWalletDialog } from "./create-wallet-dialog";
 import { ReceiveCard } from "./receive-card";
@@ -17,6 +21,7 @@ import { RevealKeyDialog } from "./reveal-key-dialog";
 import { SecuritySummary } from "./security-summary";
 import { SendToCard } from "./send-to-card";
 import { WalletCard } from "./wallet-card";
+import { groupWallets, isIndexZero } from "./wallet-groups";
 import { WithdrawDialog } from "./withdraw-dialog";
 
 /** Networks the panel works with: the enabled ones, or (while that is unknown) the ones that already have a wallet. */
@@ -26,31 +31,74 @@ function usableChains(enabled: ChainKey[] | null, wallets: Wallet[]): ChainKey[]
   return keys.filter(real);
 }
 
+/** One kind of wallet on the page: a heading with its count and what it means, then the cards. */
+function WalletGroup({
+  id,
+  title,
+  description,
+  count,
+  action,
+  children,
+}: {
+  id: string;
+  title: string;
+  description: string;
+  count: number;
+  action?: ReactNode;
+  children: ReactNode;
+}) {
+  const headingId = `wallets-group-${id}`;
+  return (
+    <section aria-labelledby={headingId} className="flex flex-col gap-3">
+      <div className="flex flex-wrap items-end justify-between gap-x-4 gap-y-2">
+        <div className="flex min-w-0 flex-col gap-0.5">
+          <h3 className="flex items-baseline gap-2 text-base font-semibold">
+            <span id={headingId}>{title}</span>
+            <span className="text-sm font-normal text-muted-foreground">{count}</span>
+          </h3>
+          <p className="text-sm text-muted-foreground">{description}</p>
+        </div>
+        {action}
+      </div>
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-4 lg:grid-cols-2 lg:gap-6">{children}</div>
+    </section>
+  );
+}
+
 export default function WalletsPage() {
   const t = useT();
   const wallets = useWallets();
+  const strategies = useStrategies();
   const overview = useOverview();
   const book = useAddressBook();
-  const [withdrawFrom, setWithdrawFrom] = useState<Wallet | null>(null);
+  const [sending, setSending] = useState<{ wallet: Wallet; sweep: boolean } | null>(null);
+  const [attaching, setAttaching] = useState<Wallet | null>(null);
   const [revealing, setRevealing] = useState<Wallet | null>(null);
+  const [showEmpty, setShowEmpty] = useState(false);
 
   const enabled = overview.data ? ORDERED_CHAIN_KEYS.filter((k) => overview.data.chains.some((c) => c.key === k && c.enabled)) : null;
   const chains = usableChains(enabled, wallets.data ?? []);
+  const groups = groupWallets(wallets.data ?? [], strategies.data ?? []);
+  // The index-0 wallets older versions created at setup: those that never received anything stay out of the way.
+  const empty = useEmptyUnused(groups.unassigned.filter(isIndexZero));
+  const unassigned = showEmpty ? groups.unassigned : groups.unassigned.filter((w) => !empty.has(w.id));
+  const failed = wallets.isError ? wallets : strategies.isError ? strategies : null;
+  const send = (wallet: Wallet) => setSending({ wallet, sweep: false });
 
   return (
     <>
       <PageTitle>{t("nav.wallets")}</PageTitle>
-      {wallets.isPending || (overview.isPending && !wallets.isError) ? (
+      {failed ? (
+        <ErrorState error={failed.error} onRetry={() => void failed.refetch()} className="rounded-3xl" />
+      ) : !wallets.data || !strategies.data || overview.isPending ? (
         <div className="grid grid-cols-[minmax(0,1fr)] gap-6 lg:grid-cols-2 lg:gap-8" role="status" aria-label={t("wallets.page.loading")}>
           <Skeleton className="h-[26rem] rounded-3xl" />
           <Skeleton className="h-[26rem] rounded-3xl" />
         </div>
-      ) : wallets.isError ? (
-        <ErrorState error={wallets.error} onRetry={() => void wallets.refetch()} className="rounded-3xl" />
       ) : (
         <>
           <div className="grid grid-cols-[minmax(0,1fr)] gap-6 lg:grid-cols-2 lg:gap-8">
-            <ReceiveCard wallets={wallets.data} chains={chains} />
+            <ReceiveCard wallets={wallets.data} strategies={strategies.data} chains={chains} />
             {book.isError ? (
               <ErrorState error={book.error} onRetry={() => void book.refetch()} title={t("wallets.page.destinationsUnavailable")} className="rounded-3xl" />
             ) : book.data ? (
@@ -61,7 +109,7 @@ export default function WalletsPage() {
           </div>
 
           {wallets.data.length > 0 && (
-            <section aria-labelledby="wallets-all" className="flex flex-col gap-4">
+            <section aria-labelledby="wallets-all" className="flex flex-col gap-6">
               <SectionHead
                 id="wallets-all"
                 title={
@@ -80,11 +128,61 @@ export default function WalletsPage() {
                   />
                 }
               />
-              <div className="grid grid-cols-[minmax(0,1fr)] gap-4 lg:grid-cols-2 lg:gap-6">
-                {wallets.data.map((w) => (
-                  <WalletCard key={w.id} wallet={w} onWithdraw={setWithdrawFrom} onReveal={setRevealing} />
-                ))}
-              </div>
+              {groups.strategies.length > 0 && (
+                <WalletGroup
+                  id="strategies"
+                  title={t("wallets.groups.strategies")}
+                  description={t("wallets.groups.strategiesDesc")}
+                  count={groups.strategies.length}
+                >
+                  {groups.strategies.map(({ wallet, strategies: using }) => (
+                    <WalletCard key={wallet.id} wallet={wallet} strategies={using} onWithdraw={send} onReveal={setRevealing} />
+                  ))}
+                </WalletGroup>
+              )}
+              {groups.unassigned.length > 0 && (
+                <WalletGroup
+                  id="unassigned"
+                  title={t("wallets.groups.unassigned")}
+                  description={t("wallets.groups.unassignedDesc")}
+                  count={groups.unassigned.length}
+                  action={
+                    empty.size > 0 && (
+                      <Field orientation="horizontal" className="w-auto">
+                        <Switch id="wallets-show-empty" checked={showEmpty} onCheckedChange={setShowEmpty} />
+                        <FieldLabel htmlFor="wallets-show-empty" className="font-normal">
+                          {t.plural("wallets.groups.showEmpty", empty.size)}
+                        </FieldLabel>
+                      </Field>
+                    )
+                  }
+                >
+                  {unassigned.map((w) => (
+                    <WalletCard
+                      key={w.id}
+                      wallet={w}
+                      onWithdraw={send}
+                      onReveal={setRevealing}
+                      onAttach={setAttaching}
+                      onSweep={(wallet) => setSending({ wallet, sweep: true })}
+                    />
+                  ))}
+                </WalletGroup>
+              )}
+              {groups.watch.length > 0 && (
+                <WalletGroup id="watch" title={t("wallets.groups.watch")} description={t("wallets.groups.watchDesc")} count={groups.watch.length}>
+                  {groups.watch.map((w) => (
+                    <WalletCard key={w.id} wallet={w} onWithdraw={send} onReveal={setRevealing} />
+                  ))}
+                </WalletGroup>
+              )}
+              {groups.vaults.length > 0 && (
+                <WalletGroup id="vaults" title={t("wallets.groups.vaults")} description={t("wallets.groups.vaultsDesc")} count={groups.vaults.length}>
+                  {groups.vaults.map((w) => (
+                    <WalletCard key={w.id} wallet={w} onWithdraw={send} onReveal={setRevealing} />
+                  ))}
+                </WalletGroup>
+              )}
             </section>
           )}
 
@@ -93,7 +191,8 @@ export default function WalletsPage() {
           <SecuritySummary />
         </>
       )}
-      <WithdrawDialog wallet={withdrawFrom} onClose={() => setWithdrawFrom(null)} />
+      <WithdrawDialog wallet={sending?.wallet ?? null} sweep={sending?.sweep} onClose={() => setSending(null)} />
+      <AttachDialog wallet={attaching} strategies={strategies.data ?? []} wallets={wallets.data ?? []} onClose={() => setAttaching(null)} />
       <RevealKeyDialog wallet={revealing} onClose={() => setRevealing(null)} />
     </>
   );

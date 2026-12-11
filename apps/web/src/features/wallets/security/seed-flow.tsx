@@ -83,13 +83,13 @@ export function SeedFlow({ mode, onClose, inline = false, onBackedUp, onLater }:
     setError(null);
     try {
       if (mode === "create") {
-        const res = await create.mutateAsync({ mode: "generate", words: count === "12" ? 12 : 24, createDepositWallets: true });
+        const res = await create.mutateAsync({ mode: "generate", words: count === "12" ? 12 : 24 });
         setWords(splitWords(res.mnemonic));
         setStep("write");
       } else if (mode === "import") {
         const list = splitWords(typed);
         if (![12, 15, 18, 21, 24].includes(list.length)) return setError(t("wallets.security.seed.wordCount"));
-        await create.mutateAsync({ mode: "import", mnemonic: list.join(" "), createDepositWallets: true });
+        await create.mutateAsync({ mode: "import", mnemonic: list.join(" ") });
         setWords(list);
         setStep("verify");
         setTyped("");

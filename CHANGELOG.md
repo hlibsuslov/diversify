@@ -34,6 +34,22 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 - Database schema 9: on the first start a migration adds a column to the trades table (`executions.not_before`). The
   schema only moves forward: to go back to an older version, restore the copy of the data directory you took before
   upgrading.
+- Setting up the recovery phrase no longer creates the "Ethereum deposits", "BNB Smart Chain deposits" and "Solana
+  deposits" wallets. Each strategy gets an address of its own when you create it, and that is where you send its money.
+- New addresses start at index 1 of the recovery phrase (`m/44'/60'/0'/0/1`, `m/44'/501'/1'/0'`): index 0 is the account
+  other wallet apps show first for the same phrase, so it is never given to a strategy. Wallets you already have keep
+  their keys and derivation paths, an index-0 wallet included; nothing is deleted.
+- The Wallets page lists wallets by strategy: each strategy's deposit address, with its gas and holdings, under the
+  strategy's name. A wallet with a key that no strategy uses, such as an index-0 "deposits" wallet from an earlier
+  version, shows under *Unassigned* with its balance: money there is not invested. *Attach to a strategy* moves a
+  strategy without deposits or trades to that address, or starts a new strategy on it; *Sweep* opens Send with a
+  strategy's wallet picked as the destination. An index-0 wallet that is empty and never received anything is hidden
+  behind a switch that shows empty addresses. Watch-only wallets and vaults have groups of their own.
+- *Receive* on the Wallets page offers only the addresses strategies use. With no strategy on a network, it and Home
+  point you to creating one instead of creating a bare address.
+- Deleting a strategy whose address still holds funds, and that no other strategy uses, asks what to do with them:
+  sweep them (Send opens after the delete) or keep them on the address, which then shows under *Unassigned*. The server
+  deletes a strategy as before: its wallet, key and funds stay.
 
 ### Fixed
 
