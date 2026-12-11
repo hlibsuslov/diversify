@@ -155,9 +155,8 @@ export function splitBatch(input: SplitInput): Leg[] {
   }
   if (input.maxLegs !== undefined) raw = raw.slice(0, Math.max(1, input.maxLegs));
   if (min !== null) {
-    // At most as many legs as the batch pays for at the minimum (the epsilon keeps 3.6 / 1.2 from counting as 2.999…).
-    raw = raw.slice(0, Math.max(1, Math.floor(batch! / min + 1e-9)));
     // Drop the smallest legs until every remaining leg clears the minimum, as its share is stored: whole bps, rounded down.
+    // The legs then add up to the batch, so there are at most floor(batchUsd / minLegUsd) of them.
     while (raw.length > 1) {
       const sum = raw.reduce((s, r) => s + r.score, 0);
       const smallest = raw[raw.length - 1]!;
