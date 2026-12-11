@@ -81,16 +81,22 @@ function issueFees(swapUsd = 0.02, approvalUsd = 0.004): void {
 async function wallet(gas = E18): Promise<Wallet> {
   const res = await call<Wallet>("POST", "/api/wallets", { mode: "generate", chain: "mock", label: `Wallet ${++seq}` });
   expect(res.status, JSON.stringify(res.body)).toBe(200);
-  app.chains.mock.injectDeposit(res.body.address, NATIVE, gas);
+  if (gas > 0n) app.chains.mock.injectDeposit(res.body.address, NATIVE, gas);
   await app.monitor.tick("mock");
   return res.body;
 }
 
-/** The wallet of the issue: 0.00046 coin, just under a 0.0005 reserve (mainnet's), after the first batch's fees. */
-async function lowOnGas(): Promise<Wallet> {
-  app.store.updateSettings({ gasReserve: { ...app.store.getSettings().gasReserve, mock: "500000000000000" } });
-  return wallet(460_000_000_000_000n);
+/** A wallet holding `native` of the coin, below a gas reserve of `reserve` (base units; the coin is $600). */
+async function belowReserve(native: bigint, reserve: bigint): Promise<Wallet> {
+  app.store.updateSettings({ gasReserve: { ...app.store.getSettings().gasReserve, mock: reserve.toString() } });
+  return wallet(native);
 }
+
+/** The wallet of the issue: 0.00046 coin, just under a 0.0005 reserve (mainnet's), after the first batch's fees. */
+const lowOnGas = () => belowReserve(460_000_000_000_000n, 500_000_000_000_000n);
+
+/** Seven tokens of (nearly) equal weight: how many legs a batch makes depends on the floor and the fee budget alone. */
+const EVEN = BASKET.map((b, i) => ({ token: b.token, weightBps: i < 6 ? 1430 : 1420 }));
 
 async function strategy(w: Wallet, patch: Record<string, unknown> = {}, items: { token: string; weightBps: number }[] = BASKET): Promise<Strategy> {
   const basket = await call<{ id: string }>("POST", "/api/baskets", { name: `Basket ${++seq}`, chain: "mock", items });
@@ -270,6 +276,44 @@ describe("a gas refill from the batch", () => {
     const all = await deposit(w, mUSD, usd(1.25));
     expect(all.map((e) => [e.kind, e.amountIn])).toEqual([["auto_buy", usd(1.25).toString()]]);
     expect(app.store.getBatch(all[0]!.batchId!)!.plan.feeEstimateUsd).toBeCloseTo(0.024, 10);
+  });
+
+  it("its fee comes out of the batch's fee budget: fewer legs than the floor alone would allow", async () => {
+    issueFees();
+    const w = await lowOnGas();
+    await strategy(w, {}, EVEN);
+    // $5.50 at $1.20 a buy makes four legs. A $0.144 refill leaves $5.36, still four legs by the floor, but 2% of $5.50 is
+    // $0.11: the refill's $0.024 and four legs' $0.096 would be $0.12. Three legs fit.
+    const all = await deposit(w, mUSD, usd(5.5));
+    expect(all.filter((e) => e.kind === "gas_topup")).toHaveLength(1);
+    const legs = all.filter((e) => e.kind === "auto_buy");
+    expect(legs).toHaveLength(3);
+    for (const e of legs) expect(amountUsd(e)).toBeGreaterThanOrEqual(1.2);
+    const fee = app.store.getBatch(legs[0]!.batchId!)!.plan.feeEstimateUsd!;
+    expect(fee).toBeCloseTo(4 * 0.024, 10);
+    expect(fee).toBeLessThanOrEqual(0.02 * 5.5);
+  });
+
+  it("a large refill leaves fewer legs, each still at the floor", async () => {
+    issueFees();
+    // No coin at all and a 0.003 reserve: the refill takes its 15% cap, $1.44 of $9.60.
+    const w = await belowReserve(0n, 3_000_000_000_000_000n);
+    await strategy(w, {}, EVEN);
+    const all = await deposit(w, mUSD, usd(9.6));
+    expect(all.find((e) => e.kind === "gas_topup")!.amountIn).toBe(usd(1.44).toString());
+    // $8.16 left: six legs of $1.36, not seven of $1.17 (the fee budget alone would allow seven).
+    const legs = all.filter((e) => e.kind === "auto_buy");
+    expect(legs).toHaveLength(6);
+    for (const e of legs) expect(amountUsd(e)).toBeGreaterThanOrEqual(1.2);
+  });
+
+  it("is left out when what it leaves is below the strategy's minimum trade", async () => {
+    issueFees();
+    const w = await belowReserve(0n, 1_000_000_000_000_000n);
+    await strategy(w, { minTradeUsd: 5 });
+    // $5.50 is one $5 trade; a $0.65 refill would leave $4.85. The batch buys without it.
+    const all = await deposit(w, mUSD, usd(5.5));
+    expect(all.map((e) => [e.kind, e.amountIn])).toEqual([["auto_buy", usd(5.5).toString()]]);
   });
 
   it("is never bought from a batch that buys nothing", async () => {
