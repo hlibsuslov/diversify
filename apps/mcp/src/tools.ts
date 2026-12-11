@@ -477,13 +477,13 @@ function readTools(): Tool[] {
       name: "emergency_stop",
       title: "Emergency stop (kill switch on)",
       description:
-        "Switch the kill switch ON: the engine stops placing trades and new executions are held until trading is resumed. Use at the first sign of trouble. Requires an API key with the control scope. Safe to call repeatedly.",
+        "Switch the kill switch ON: the engine starts no new buys or gas top-ups (they wait as pending, and one already signed is not sent) until trading is resumed; withdrawals and forwards of what was already bought still go out. Use at the first sign of trouble. Requires an API key with the control scope. Safe to call repeatedly.",
       inputSchema: { reason: z.string().min(1).max(200).describe("Why trading is being stopped (logged in the event log).") },
       annotations: SAFE_WRITE,
       async run({ reason }, { api }) {
         const result = await api.post("/api/settings/kill-switch", { on: true, reason }, z.unknown());
         return {
-          text: `Kill switch is ON. New executions are held until trading is resumed. Reason: ${safeText(reason, 200)}`,
+          text: `Kill switch is ON. New buys wait as pending until trading is resumed. Reason: ${safeText(reason, 200)}`,
           data: { killSwitch: true, reason, result },
         };
       },

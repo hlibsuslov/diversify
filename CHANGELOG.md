@@ -23,6 +23,10 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
   buy; the quote fails and is retried. An RPC error now counts as a revert only when the node says so (revert data, or a
   message that the call reverted), so a failing node also no longer reads as "no route" or as a failed simulation, and an
   HTTP 5xx or 429 answer is always retried. Fixes #7.
+- MCP: the kill switch is described as it works: new buys and gas top-ups wait as `pending` (a signed one is not sent),
+  while withdrawals and forwards still go out. The texts said new executions were "held", which agents read as the
+  `held` status, and the review prompt sent them looking for `held` executions that no code creates any more; it now
+  asks for `skipped` ones.
 
 ### Security
 
