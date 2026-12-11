@@ -533,7 +533,7 @@ describe("over the MCP protocol", () => {
     expect(prompts.find((p) => p.name === "design_strategy")?.arguments?.map((a) => a.name)).toEqual(["budgetPerDeposit", "chains", "goals"]);
 
     const design = await client.getPrompt({ name: "design_strategy", arguments: { budgetPerDeposit: "10 USD", chains: "solana, bsc" } });
-    const text = (design.messages[0]?.content as { text: string }).text;
+    const text = (design.messages[0]?.content as { text: string } | undefined)?.text ?? "";
     expect(design.messages[0]?.role).toBe("user");
     expect(text).toContain("Budget per deposit: 10 USD");
     expect(text).toContain("Chains: solana, bsc");

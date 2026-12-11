@@ -253,7 +253,7 @@ function readTools(): Tool[] {
       annotations: READ_ONLY,
       async run({ strategyId }, { api, resolveAssets }) {
         const strategy = await api.get(`/api/strategies/${encodeURIComponent(strategyId)}`, Strategy);
-        let preview;
+        let preview: z.infer<typeof BatchPreview>;
         try {
           preview = await api.post(`/api/strategies/${encodeURIComponent(strategyId)}/preview`, {}, BatchPreview, { timeoutMs: 90_000 });
         } catch (error) {

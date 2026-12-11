@@ -146,54 +146,15 @@
       "linter": { "rules": { "security": { "noDangerouslySetInnerHtml": "off" } } }
     },
     {
-      // Reduced-motion overrides must win over every component style.
-      "includes": ["apps/web/src/index.css"],
-      "linter": { "rules": { "complexity": { "noImportantStyles": "off" } } }
-    },
-    {
-      // Findings in existing code that need a hand edit, which the Biome pull request does not make. Tracked in
-      // https://github.com/hlibsuslov/diversify/issues/5; remove a file from these lists when it is fixed.
-      "includes": [
-        "apps/server/src/api/routes-trading.ts",
-        "apps/server/src/engine/planner.ts",
-        "apps/server/test/data-files.test.ts",
-        "apps/server/test/evm/direct.test.ts",
-        "apps/web/src/features/settings/sources-form.tsx",
-        "apps/web/src/features/wallets/wallet-card.tsx"
-      ],
-      "linter": { "rules": { "correctness": { "noUnusedImports": "off" } } }
-    },
-    {
-      "includes": ["apps/mcp/src/admin-tools.ts"],
-      "linter": { "rules": { "correctness": { "noUnusedVariables": "off" } } }
-    },
-    {
-      "includes": ["apps/web/src/features/strategies/advanced-settings.tsx", "apps/web/src/features/strategies/strategy-draft.ts"],
-      "linter": { "rules": { "correctness": { "noUnusedFunctionParameters": "off" } } }
-    },
-    {
-      "includes": ["apps/server/test/vault/passkeys.test.ts", "apps/web/src/dev/mock.ts"],
+      // The dev mock reads request bodies as loose JSON, as the server does before its zod schemas; the mock contract
+      // test (apps/web/test) checks every answer against those schemas instead.
+      "includes": ["apps/web/src/dev/mock.ts"],
       "linter": { "rules": { "suspicious": { "noExplicitAny": "off" } } }
     },
     {
-      "includes": ["apps/mcp/src/main.ts", "apps/mcp/src/tools.ts"],
-      "linter": { "rules": { "suspicious": { "noImplicitAnyLet": "off" } } }
-    },
-    {
-      "includes": ["apps/web/src/hooks/use-telegram.ts"],
-      "linter": { "rules": { "suspicious": { "noConfusingVoidType": "off" } } }
-    },
-    {
-      "includes": ["apps/mcp/test/tools.test.ts"],
-      "linter": { "rules": { "correctness": { "noUnsafeOptionalChaining": "off" } } }
-    },
-    {
-      "includes": ["apps/web/src/components/ui/field.tsx"],
-      "linter": { "rules": { "suspicious": { "noDoubleEquals": "off" } } }
-    },
-    {
-      "includes": ["apps/web/src/dev/mock.ts"],
-      "linter": { "rules": { "suspicious": { "noShadowRestrictedNames": "off" } } }
+      // Reduced-motion overrides must win over every component style.
+      "includes": ["apps/web/src/index.css"],
+      "linter": { "rules": { "complexity": { "noImportantStyles": "off" } } }
     }
   ]
 }

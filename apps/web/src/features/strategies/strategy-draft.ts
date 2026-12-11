@@ -205,7 +205,7 @@ export const NEW_ADDRESS_WALLET = "new-address";
  * Validates the draft and builds the payload; errors are keyed by draft field.
  * With a new address the share is 100% (everything sent there belongs to the strategy) and `walletId` is NEW_ADDRESS_WALLET.
  */
-export function buildInput(d: StrategyDraft, chain: ChainKey | undefined): { input: StrategyInput | null; errors: DraftErrors } {
+export function buildInput(d: StrategyDraft): { input: StrategyInput | null; errors: DraftErrors } {
   const errors: DraftErrors = {};
   const ownAddress = d.addressMode === "new";
   const usdFields = ["minBatchUsd", "minDepositUsd", "minTradeUsd", "maxTradeUsd", "dailyCapUsd", "minLiquidityUsd"] as const;

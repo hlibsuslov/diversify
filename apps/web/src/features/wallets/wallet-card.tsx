@@ -12,7 +12,6 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { Address } from "@/components/common/address";
-import { Hint } from "@/components/common/hint";
 import { TokenIcon } from "@/components/common/token-icon";
 import { ChainBadge } from "@/components/common/chain-badge";
 import { ConfirmDialog } from "@/components/common/confirm-dialog";

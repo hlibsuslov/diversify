@@ -114,7 +114,7 @@ function Row({
 }
 
 /** Every detailed setting as an expandable row with its current value; a dot marks what differs from the default. */
-export function AdvancedSettings({ draft, errors, chain, baskets, stocks, onChange }: Props) {
+export function AdvancedSettings({ draft, errors, chain, stocks, onChange }: Props) {
   const t = useT();
   const [open, setOpen] = useState(false);
   const [openRows, setOpenRows] = useState<string[]>([]);

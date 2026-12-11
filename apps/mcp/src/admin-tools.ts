@@ -38,8 +38,6 @@ import {
 
 // ---------- field definitions ----------
 
-const S = StrategyInput.shape;
-
 /** Descriptions the model sees for every strategy field. */
 const STRATEGY_DOCS: Record<string, string> = {
   name: "Strategy name, up to 80 characters.",

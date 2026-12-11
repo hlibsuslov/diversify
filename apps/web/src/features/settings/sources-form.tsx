@@ -15,7 +15,6 @@ import {
 import { toast } from "sonner";
 import {
   AI_TARGETS,
-  BUILTIN_CHECKS,
   explorerPresetId,
   explorerPresets,
   isAiTemplate,
