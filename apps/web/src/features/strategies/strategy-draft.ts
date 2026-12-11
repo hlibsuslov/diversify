@@ -88,7 +88,8 @@ const START_CHAIN: ChainKey = "ethereum";
 
 export const emptyDraft = (walletId = ""): StrategyDraft => ({
   name: "",
-  enabled: true,
+  // New strategies start paused, as the panel and the API say; the owner switches collecting on.
+  enabled: false,
   addressMode: "new",
   newChain: START_CHAIN,
   walletId,

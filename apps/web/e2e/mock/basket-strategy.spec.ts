@@ -61,9 +61,8 @@ test("basket and strategy: weights stay at 100%, the strategy pays with stableco
     await dialog.getByRole("combobox", { name: new RegExp(`^${t("strategies.allocation.basket")}`) }).click();
     await page.getByRole("option", { name: "E2E blue chips" }).click();
 
+    // A new strategy starts paused: the switch is off and is left off.
     const start = dialog.getByRole("switch", { name: t("strategies.fields.startCollecting") });
-    await expect(start).toBeChecked();
-    await start.click();
     await expect(start).not.toBeChecked();
 
     await dialog.getByRole("button", { name: t("strategies.dialog.create") }).click();
@@ -80,10 +79,8 @@ test("basket and strategy: weights stay at 100%, the strategy pays with stableco
 });
 
 test("a new strategy starts paused unless switched on", async ({ page }) => {
-  // BUG: the panel says new strategies start paused ("New ones start paused." on the empty Strategies page, and the
-  // API's StrategyInput defaults `enabled` to false), but the form's "Start collecting deposits" switch starts on, so
-  // a strategy saved as it opens is enabled at once. The form or the text is wrong; drop test.fail() once they agree.
-  test.fail();
+  // The panel says new strategies start paused ("New ones start paused." on the empty Strategies page) and the API's
+  // StrategyInput defaults `enabled` to false: the form's "Start collecting deposits" switch must start off too.
   await page.goto("/strategies");
   await page
     .getByRole("button", { name: t("home.brief.newStrategy") })

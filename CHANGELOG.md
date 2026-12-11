@@ -15,6 +15,8 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
   so the engine logs it and carries on. Before, the error handler read the missing row and the engine pass failed.
 - A passkey with an RSA key is refused when its modulus is shorter than 2048 bits even if it is padded with leading zero
   bytes. The check counted bytes, so a padded 1024-bit key could be registered.
+- The panel's new-strategy form starts with *Start collecting deposits* off, as the Strategies page and the API say
+  ("New ones start paused"). It started on, so a strategy saved as the form opened began collecting at once.
 
 ### Security
 

@@ -73,7 +73,8 @@ test("owner: sign-in, vault, strategy, deposits, emergency stop, lock and sign-o
     );
     await dialog.getByRole("combobox", { name: new RegExp(`^${t("strategies.allocation.basket")}`) }).click();
     await page.getByRole("option", { name: BASKET }).click();
-    await dialog.getByRole("switch", { name: t("strategies.fields.startCollecting") }).click();
+    // New strategies start paused: the switch is off and is left off.
+    await expect(dialog.getByRole("switch", { name: t("strategies.fields.startCollecting") })).not.toBeChecked();
     await dialog.getByRole("button", { name: t("strategies.dialog.create") }).click();
     const saved = page.getByRole("dialog", { name: STRATEGY });
     await expect(saved.getByRole("switch", { name: t("home.brief.start", { name: STRATEGY }) })).not.toBeChecked();
