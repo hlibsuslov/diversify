@@ -231,8 +231,8 @@ Shutdown grace and event-log retention: see [.env.example](.env.example).
 - **Token choice is yours.** The engine shows a token's analysis but does not block a purchase on it; you evaluate
   the contract. Only execution-quality guards stop a trade.
 
-Threats, mitigations and known gaps: [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md). Custody options:
-[docs/NON_CUSTODIAL.md](docs/NON_CUSTODIAL.md). Reporting vulnerabilities: [SECURITY.md](SECURITY.md).
+Threats, mitigations and known gaps: [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md). Custody options and the
+experimental non-custodial vault: [diversify-vaults](https://github.com/hlibsuslov/diversify-vaults). Reporting vulnerabilities: [SECURITY.md](SECURITY.md).
 
 ## AI agents (MCP) and Telegram
 
@@ -274,8 +274,11 @@ packages/shared   zod contracts shared by server, panel and MCP
 apps/server       Fastify API, engine (monitor, planner, scheduler, executor), chain drivers, vault, SQLite
 apps/web          React admin panel
 apps/mcp          MCP server
-contracts         experimental non-custodial vault (unaudited)
+scripts           maintenance scripts (vault ABI pin, diagram, screenshots)
 ```
+
+The experimental non-custodial vault contracts (unaudited) live in [hlibsuslov/diversify-vaults](https://github.com/hlibsuslov/diversify-vaults); the server
+pins their ABI from a release (`pnpm sync:vault-abi <tag>`).
 
 ## Roadmap
 

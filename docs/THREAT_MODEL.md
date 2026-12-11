@@ -223,7 +223,8 @@ checker links and the "Ask ChatGPT" prompt are not in the panel yet.
    prefer manual unlock; when used, keep it on a separate, permission-restricted secret mount.
 10. **Telegram binding by username.** Until the owner presses Start, whoever controls that username binds the bot.
     Recommendation: bind with a one-time code shown in the panel.
-11. **Smart contracts** in `contracts/` are unaudited; the vault mode must not be used on mainnet before an audit.
+11. **Smart contracts** in [diversify-vaults](https://github.com/hlibsuslov/diversify-vaults/tree/v0.1.0) are unaudited; the vault mode must not be used on mainnet
+    before an audit.
 12. **No reorg rollback for deposits (TODO).** The EVM scan trusts the heights it reads once they are `confirmations`
     deep (default 12 on Ethereum, 15 on BNB Chain) and stores only a block number as the cursor, no block hashes. A
     reorg deeper than that would leave a credited deposit that no longer exists on the canonical chain, and the pot would

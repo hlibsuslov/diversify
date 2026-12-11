@@ -17,7 +17,9 @@ We aim to acknowledge within 72 hours and to ship a fix for critical issues with
 - Moving funds: the executor, address-book enforcement, transfers, limits, the live-trading gates.
 - Token safety checks that could be bypassed into a harmful trade.
 - The MCP server and Telegram bot acting beyond what the owner allowed.
-- Smart contracts in `contracts/` (experimental, unaudited, not deployed on mainnet).
+- How the server uses the vault contracts (vault mode in `apps/server`). The contracts themselves (experimental,
+  unaudited, not deployed on mainnet) are in [diversify-vaults](https://github.com/hlibsuslov/diversify-vaults): report contract issues
+  [there](https://github.com/hlibsuslov/diversify-vaults/security/advisories/new).
 
 ## Out of scope
 

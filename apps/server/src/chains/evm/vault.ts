@@ -105,8 +105,9 @@ export function buildInitParams(cfg: EvmChainConfig, init: VaultInit) {
 }
 
 /**
- * Non-custodial vault mode for one EVM chain (contracts/src/DiversifyVault.sol). Owner actions are returned as unsigned
- * transactions for the user's wallet; operator actions are PreparedTx with `from` = operator and `to` = the vault.
+ * Non-custodial vault mode for one EVM chain (DiversifyVault.sol in hlibsuslov/diversify-vaults). Owner actions are
+ * returned as unsigned transactions for the user's wallet; operator actions are PreparedTx with `from` = operator and
+ * `to` = the vault.
  */
 export class EvmVault implements VaultSupport {
   readonly ownerTx: VaultSupport["ownerTx"];
