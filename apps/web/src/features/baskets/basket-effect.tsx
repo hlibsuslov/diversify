@@ -43,7 +43,8 @@ export function BasketEffect({ basketId, items }: { basketId: string; items: Bas
   const settled = useDebounced(valid ? JSON.stringify(items) : null, 400);
   const proposed = useMemo(() => (settled ? (JSON.parse(settled) as BasketItem[]) : null), [settled]);
   const users = (strategies.data ?? []).filter((s) => buys(s, basketId));
-  if (users.length === 0 || !proposed) return null;
+  // While the weights don't add up, say nothing at once: the last valid answer would describe another basket.
+  if (users.length === 0 || !proposed || !valid) return null;
   return (
     <section aria-labelledby="b-effect" className="flex flex-col gap-2 rounded-lg bg-muted/50 p-3 text-sm">
       <h4 id="b-effect" className="font-medium">

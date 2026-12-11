@@ -50,6 +50,13 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 - Deleting a strategy whose address still holds funds, and that no other strategy uses, asks what to do with them:
   sweep them (Send opens after the delete) or keep them on the address, which then shows under *Unassigned*. The server
   deletes a strategy as before: its wallet, key and funds stay.
+- **The basket editor no longer keeps the weights at 100% by itself.** A line under the weights says "Allocated 90% ·
+  10% left" or "Over by 5%", and *Save* waits, with the reason, until the weights add up to exactly 100% and every row
+  has a share. Buttons close the gap when you ask: *Fill the rest* (equally among the token rows you haven't set, or to
+  the one you set last), *Scale to 100%* (in proportion) and *Keep the rest in stablecoins*; *Split equally* stays. A
+  new token takes what is left, or starts empty; a removed token's share becomes what is left, and the stablecoin share
+  is added the same way, no longer at 10% taken from the others. The server's rule is unchanged: a basket that doesn't
+  add up to 100% is never sent.
 
 ### Fixed
 
@@ -76,6 +83,8 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
   wallet's next buy start: it signed on the same nonce and could spend the allowance the waiting swap relied on, which
   is how a swap sat in *Signed* while later buys went through. A transaction only signed and held back by the emergency
   stop or the live switch doesn't hold the wallet, so withdrawals still go out. Part of #26.
+- Basket editor: setting a weight, by its box or its slider, no longer rescales every other row, so a split such as
+  40 / 30 / 20 / 10 stays as typed instead of moving each time another row is set. Fixes #27.
 
 ## [0.3.0-rc.2] - 2026-12-11
 

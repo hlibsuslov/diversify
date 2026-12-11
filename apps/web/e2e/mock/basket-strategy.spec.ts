@@ -1,17 +1,18 @@
-import { basketRow, pickToken, setWeight, weightOf } from "../support/basket.ts";
+import { allocation, basketRow, pickToken, setWeight, weightFix, weightOf } from "../support/basket.ts";
 import { expect, test } from "../support/fixtures.ts";
 import { t, tPattern } from "../support/i18n.ts";
 
-test("basket and strategy: weights stay at 100%, the strategy pays with stablecoins and is saved paused", async ({ page }) => {
+test("basket and strategy: a basket saves at 100%, the strategy pays with stablecoins and is saved paused", async ({ page }) => {
   await page.goto("/strategies/baskets");
 
-  await test.step("basket: every row needs a token, weights always add up to 100%", async () => {
+  await test.step("basket: every row needs a token, and Create waits until the weights add up to 100%", async () => {
     await page
       .getByRole("button", { name: t("baskets.page.newBasket") })
       .first()
       .click();
     const dialog = page.getByRole("dialog", { name: t("baskets.dialog.newTitle") });
-    await dialog.getByRole("button", { name: t("baskets.dialog.create") }).click();
+    const create = dialog.getByRole("button", { name: t("baskets.dialog.create") });
+    await create.click();
     await expect(dialog.getByRole("alert")).toHaveText(t("baskets.dialog.chooseEveryRow"));
 
     await dialog.getByRole("textbox", { name: t("baskets.dialog.name") }).fill("E2E blue chips");
@@ -20,18 +21,23 @@ test("basket and strategy: weights stay at 100%, the strategy pays with stableco
     await expect(weightOf(dialog, 1)).toHaveValue("50");
     await expect(weightOf(dialog, 2)).toHaveValue("50");
 
-    // A weight is never taken alone: the other rows make up the rest, so the total cannot leave 100%.
+    // An edit changes its own row only: the editor says how far off the total is, and Create waits.
     await setWeight(dialog, 1, "70");
+    await expect(weightOf(dialog, 2)).toHaveValue("50");
+    await expect(allocation(dialog)).toHaveText(t("baskets.dialog.over", { over: "20%" }));
+    await expect(create).toBeDisabled();
+    await expect(dialog.getByText(t("baskets.dialog.saveNeeds100"))).toBeVisible();
+    await setWeight(dialog, 2, "20");
+    await expect(weightOf(dialog, 1)).toHaveValue("70");
+    await expect(allocation(dialog)).toHaveText(t("baskets.dialog.allocated", { allocated: "90%", left: "10%" }));
+    // Both rows were set by hand, so the rest goes to the one set last.
+    await weightFix(dialog, "fillRest").click();
     await expect(weightOf(dialog, 2)).toHaveValue("30");
-    await setWeight(dialog, 2, "150");
-    await expect(weightOf(dialog, 2)).toHaveValue("99.99");
-    await expect(weightOf(dialog, 1)).toHaveValue("0.01");
-    await dialog.getByRole("button", { name: t("baskets.dialog.splitEqually") }).click();
-    await expect(weightOf(dialog, 1)).toHaveValue("50");
-    await setWeight(dialog, 1, "70");
-    await expect(weightOf(dialog, 2)).toHaveValue("30");
+    await expect(weightOf(dialog, 1)).toHaveValue("70");
+    await expect(allocation(dialog)).toHaveText(t("baskets.dialog.allocatedAll", { allocated: "100%" }));
+    await expect(create).toBeEnabled();
 
-    await dialog.getByRole("button", { name: t("baskets.dialog.create") }).click();
+    await create.click();
     await expect(dialog).toBeHidden();
     await expect(page.getByText(t("baskets.dialog.created"))).toBeVisible();
     await expect(page.getByRole("button", { name: t("baskets.card.edit", { name: "E2E blue chips" }) })).toBeVisible();
@@ -119,8 +125,13 @@ test("basket change: the editor says what the next buys favour before saving, th
     const favour = tPattern("baskets.dialog.effectFavour");
     await expect(effect).toContainText(strategy);
     await expect(effect).toContainText(favour);
-    // A weight changed in the form is worked out again, without saving.
+    // Only a basket that adds up to 100% is worked out; a weight changed in the form is, once it does, without saving.
     await setWeight(dialog, 1, "10");
+    await expect(effect).toBeHidden();
+    await weightFix(dialog, "fillRest").click();
+    await expect(weightOf(dialog, 2)).toHaveValue("30");
+    await expect(weightOf(dialog, 3)).toHaveValue("60");
+    await expect(effect).toContainText(strategy);
     await expect(effect).toContainText(favour);
     await page.keyboard.press("Escape");
     await expect(dialog).toBeHidden();
