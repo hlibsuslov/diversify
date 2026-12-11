@@ -227,17 +227,49 @@ describe("executor guards on the simulator chain", () => {
   describe("the network fee grew since the batch was planned", () => {
     it("returns the leg to the pot, unsigned, and pauses the strategy", async () => {
       const w = await wallet();
-      const s = await strategy(w); // maxFeePct 2: the guard allows 4% of the buy
+      const s = await strategy(w); // maxFeePct 2
       const e = autoBuy(w, s);
       app.chains.mock.feeMultiplier = 1_000n; // ~$37.80 for a $60 buy
       const sign = vi.spyOn(app.chains.mock, "sign");
       const done = await drive(e.id);
       expect(done.status).toBe("skipped");
-      expect(done.error).toBe("Deferred: fee ~$37.80 is too high for a $60.00 buy; returned to the pot");
+      expect(done.error).toBe("Deferred: fee ~$37.80 is too high for a $60.00 buy (over the 2% limit); returned to the pot");
       expect(app.store.hasReturnedCredit(e.id)).toBe(true);
       expect(app.store.openCredits(s.id).map((c) => c.amount)).toEqual([e.amountIn]);
       expect(cooldown(s)!.until).toBeGreaterThan(Date.now());
       expect(sign).not.toHaveBeenCalled();
+    });
+
+    it("holds the leg to the strategy's limit itself, not to twice it", async () => {
+      const w = await wallet();
+      const s = await strategy(w); // maxFeePct 2
+      const e = autoBuy(w, s);
+      app.chains.mock.feeMultiplier = 48n; // ~$1.81 for a $60 buy: 3%, which the guard used to allow (up to 4%)
+      const done = await drive(e.id);
+      expect(done.status).toBe("skipped");
+      expect(done.error).toBe("Deferred: fee ~$1.81 is too high for a $60.00 buy (over the 2% limit); returned to the pot");
+      expect(app.store.hasReturnedCredit(e.id)).toBe(true);
+    });
+
+    it("lets a buy through just within the limit", async () => {
+      const w = await wallet();
+      const s = await strategy(w, { maxFeePct: 3.2 });
+      app.chains.mock.feeMultiplier = 50n; // $1.89 for a $60 buy: 3.15%
+      const done = await drive(autoBuy(w, s).id);
+      expect(done.status, done.error ?? "").toBe("confirmed");
+    });
+
+    it("counts the approval a buy paid with a token sends first", async () => {
+      // A $3 buy of mUSD: the swap alone is 1.26% of it, with its approval 2.52%, over the 2% limit.
+      const w = await wallet("mock", { [NATIVE]: E18, [mUSD]: usd(3) });
+      const s = await strategy(w, { triggerAssets: [mUSD] });
+      const e = autoBuy(w, s, { assetIn: mUSD, amountIn: usd(3).toString() });
+      const done = await drive(e.id);
+      expect(done.status).toBe("skipped");
+      expect(done.error).toBe("Deferred: fee ~$0.076 is too high for a $3.00 buy (over the 2% limit); returned to the pot");
+      // Paid with the coin, the same buy needs no approval and goes through.
+      const coinPaid = await drive(autoBuy(w, s, { amountIn: (E18 / 200n).toString() }).id); // $3
+      expect(coinPaid.status, coinPaid.error ?? "").toBe("confirmed");
     });
 
     it("lets the buy through while the fee is a small share of it", async () => {

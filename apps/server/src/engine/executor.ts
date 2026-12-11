@@ -19,6 +19,7 @@ import type { EventBus } from "./events.ts";
 import { inAddressBook, isAllowedTransferDestination } from "./address-book.ts";
 import { buildDirectRoute, V3_DEXES } from "./direct-route.ts";
 import { chooseDelivery, sameAddress, shortAddress } from "./delivery.ts";
+import { buyFee, usdText } from "./fees.ts";
 import { applyLimits } from "./limits.ts";
 import { isUsMarketOpen, nextUsMarketOpen, stockLegWaits } from "./market-hours.ts";
 import { toFloat, type Token } from "@diversify/shared";
@@ -606,9 +607,9 @@ export class Executor {
   }
 
   /**
-   * Last check before anything is built: if the fee for this leg jumped since the batch was planned
-   * (gas spike), give the money back to the pot instead of overpaying. Twice the strategy's limit,
-   * because the scheduler already checked the batch as a whole.
+   * Last check before anything is built. The scheduler planned no leg whose fee is over the strategy's limit, by the same
+   * rule (buyFee); a leg that is over it now met a fee spike since, and its money goes back to the pot instead of
+   * overpaying. maxFeePct is a hard cap: never more than it, by any factor.
    */
   private async feeGuard(
     e: ExecutionRow,
@@ -618,15 +619,12 @@ export class Executor {
     usdIn: number,
     extra: { transfers?: number } = {},
   ): Promise<void> {
-    const isVault = this.store.getWallet(e.walletId)?.keySource === "contract";
+    const vault = this.store.getWallet(e.walletId)?.keySource === "contract";
     // Every transfer the operation adds (a forward after a direct route fell back) costs at most about what a swap does: a safe upper bound.
-    const fee = await driver
-      .estimateSwapFee(level)
-      .then((f) => (isVault ? (f * 21n) / 10n : f) * BigInt(1 + (extra.transfers ?? 0)))
-      .catch(() => null);
+    const fee = await buyFee(driver, level, e.assetIn, { vault, transfers: extra.transfers }).catch(() => null);
     const feeUsd = fee === null ? null : await this.prices.valueUsd(e.chain, NATIVE, fee).catch(() => null);
-    if (feeUsd === null || feeUsd <= ((2 * maxFeePct) / 100) * usdIn) return;
-    this.deferToPot(e, `fee ~$${feeUsd.toFixed(2)} is too high for a $${usdIn.toFixed(2)} buy`, 5 * 60_000);
+    if (feeUsd === null || feeUsd <= (maxFeePct / 100) * usdIn) return;
+    this.deferToPot(e, `fee ~${usdText(feeUsd)} is too high for a ${usdText(usdIn)} buy (over the ${maxFeePct}% limit)`, 5 * 60_000);
   }
 
   /**

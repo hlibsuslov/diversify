@@ -361,7 +361,7 @@ describe("a route that can't deliver directly follows the owner's policy", () =>
   it("the fallback's forward counts against the strategy's fee limit: too dear, the money goes back to the pot unsigned", async () => {
     const w = await setupWallet();
     await toBook(COLD);
-    const s = await strategy(w.id, { destination: direct(COLD, "direct_or_forward"), maxFeePct: 5, triggerAssets: [NATIVE] });
+    const s = await strategy(w.id, { destination: direct(COLD, "direct_or_forward"), maxFeePct: 10, triggerAssets: [NATIVE] });
     app.chains.mock.directUnsupported.add(mBTC);
     const [e] = await deposit(w.id, NATIVE, E18 / 600n); // about $1
     expect(e).toBeDefined();
@@ -1009,7 +1009,7 @@ describe("preparing the recipient's account first", () => {
     await toBook(COLD);
     await strategy(w.id, { destination: direct(), maxFeePct: 2, triggerAssets: [NATIVE] });
     app.chains.mock.recipientSetup.add(COLD);
-    const [e] = await deposit(w.id, NATIVE, (15n * E18) / 600n); // about $15: $0.60 of rent is 4% of the buy, the fee limit is 2% (4% with the guard's factor)
+    const [e] = await deposit(w.id, NATIVE, (15n * E18) / 600n); // about $15: $0.60 of rent is 4% of the buy, twice the 2% fee limit
     const done = await app.executor.drive(e!.id);
     expect(done.status, done.error ?? "").toBe("confirmed");
     expect(done.txs.map((t) => t.label)).toEqual(["create-account", "swap"]);
@@ -1023,7 +1023,7 @@ describe("preparing the recipient's account first", () => {
     const s = await strategy(w.id, { destination: direct(), maxFeePct: 1, triggerAssets: [NATIVE] });
     app.chains.mock.recipientSetup.add(COLD);
     const [e] = await deposit(w.id, NATIVE, (15n * E18) / 600n); // $15: the swap fee is 0.5% of it when planned
-    app.chains.mock.feeMultiplier = 10n; // and 5% after the spike, above the guard's 2%
+    app.chains.mock.feeMultiplier = 10n; // and 2.5% after the spike, above the 1% limit
     const signed = vi.spyOn(app.chains.mock, "sign");
     const done = await app.executor.drive(e!.id);
     expect(done.status).toBe("skipped");
