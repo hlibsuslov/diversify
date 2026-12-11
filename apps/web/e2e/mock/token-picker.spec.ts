@@ -1,0 +1,104 @@
+import { basketRow, pickerOption, tokenPicker, weightOf } from "../support/basket.ts";
+import { expect, test } from "../support/fixtures.ts";
+import { t, tPlural } from "../support/i18n.ts";
+
+// Issue #28: the basket's token picker. On BNB Chain, "bnb" finds the chain's coin first (a basket holds it as WBNB),
+// "nvidia" finds NVIDIA from every issuer under one heading, and several tokens are added in one go.
+
+test("token picker: the coin first, a stock from every issuer, three tokens added at once", async ({ page }) => {
+  await page.goto("/strategies/baskets");
+  await page
+    .getByRole("button", { name: t("baskets.page.newBasket") })
+    .first()
+    .click();
+  const dialog = page.getByRole("dialog", { name: t("baskets.dialog.newTitle") });
+  await dialog.getByRole("textbox", { name: t("baskets.dialog.name") }).fill("E2E picker");
+  await dialog.getByRole("combobox", { name: t("baskets.dialog.chain") }).click();
+  await page.getByRole("option", { name: "BNB Chain" }).click();
+
+  await dialog.getByRole("button", { name: t("baskets.dialog.addToken") }).click();
+  const picker = tokenPicker(page);
+  const search = picker.getByRole("combobox", { name: t("pickers.dialog.search") });
+  // The search box has the focus, so typing starts at once.
+  await expect(search).toBeFocused();
+  const add = (n: number) => picker.getByRole("button", { name: tPlural("pickers.dialog.add", n) });
+
+  await test.step('"bnb" shows BNB first, held as WBNB, and Enter picks it', async () => {
+    await search.fill("bnb");
+    const first = picker.getByRole("option").first();
+    await expect(first).toContainText(t("pickers.dialog.heldAs", { wrapped: "WBNB", coin: "BNB" }));
+    await expect(first).toHaveAccessibleName(/^BNB /);
+    // WBNB is the coin's row, not a second one.
+    await expect(pickerOption(picker, "WBNB")).toHaveCount(0);
+    await search.press("Enter");
+    await expect(first).toHaveAttribute("aria-selected", "true");
+    await expect(add(1)).toBeEnabled();
+  });
+
+  await test.step('"nvidia" lists NVIDIA under one heading; the bStock waits under "not top 1000"', async () => {
+    await search.fill("nvidia");
+    const group = (issuers: number) =>
+      picker.getByRole("group", {
+        name: `${t("pickers.dialog.stockGroup", { name: "NVIDIA", ticker: "NVDA" })} · ${tPlural("pickers.dialog.issuers", issuers)}`,
+      });
+    await expect(group(2).getByRole("option")).toHaveCount(2);
+    await expect(pickerOption(group(2), "NVDAon")).toContainText("Ondo");
+    await expect(pickerOption(group(2), "NVDAx")).toContainText("xStocks");
+    const hidden = picker.getByRole("group", { name: new RegExp(`^${tPlural("pickers.dialog.hidden", 1, { n: 1000 })}`) });
+    await expect(pickerOption(hidden, "NVDAB")).toContainText("bStocks");
+
+    // Without the filter, the three issuers are one group.
+    const topOnly = picker.getByRole("button", { name: t("pickers.topOnlyLabel", { n: 1000 }) });
+    await topOnly.click();
+    await expect(topOnly).toHaveAttribute("aria-pressed", "false");
+    await expect(group(3).getByRole("option")).toHaveCount(3);
+    await pickerOption(group(3), "NVDAB").click();
+    await expect(pickerOption(group(3), "NVDAB")).toHaveAttribute("aria-selected", "true");
+    // Back on, for the next picker: "Top 1000 only" is remembered.
+    await topOnly.click();
+    await expect(topOnly).toHaveAttribute("aria-pressed", "true");
+  });
+
+  await test.step("the details of a row open with the Right arrow", async () => {
+    await search.fill("cake");
+    const cake = pickerOption(picker, "CAKE");
+    await expect(picker.getByRole("option").first()).toHaveAccessibleName(/^CAKE /);
+    await search.press("ArrowRight");
+    await expect(cake).toContainText(t("pickers.dialog.detailsNoNotes"));
+    await search.press("Enter");
+    await expect(cake).toHaveAttribute("aria-selected", "true");
+  });
+
+  await test.step("three tokens are added in one go: two fill the empty rows, the third is a new row", async () => {
+    await add(3).click();
+    await expect(picker).toBeHidden();
+    await expect(basketRow(dialog, 1).getByRole("combobox")).toContainText("WBNB");
+    await expect(basketRow(dialog, 1)).toContainText(t("baskets.dialog.heldAsWrapped", { coin: "BNB", wrapped: "WBNB" }));
+    await expect(basketRow(dialog, 2).getByRole("combobox")).toContainText("NVDAB");
+    await expect(basketRow(dialog, 3).getByRole("combobox")).toContainText("CAKE");
+    // The new row starts empty: the two rows already there hold 100%.
+    await expect(weightOf(dialog, 3)).toHaveValue("");
+  });
+
+  await test.step("a token already in the basket is marked and can't be added twice", async () => {
+    await dialog.getByRole("button", { name: t("baskets.dialog.addToken") }).click();
+    await search.fill("cake");
+    const cake = pickerOption(picker, "CAKE");
+    await expect(cake).toContainText(t("pickers.dialog.inBasket"));
+    await expect(cake).toBeDisabled();
+    // The keyboard can't pick it either.
+    await expect(picker.getByRole("option").first()).toHaveAccessibleName(/^CAKE /);
+    await search.press("Enter");
+    await expect(cake).toHaveAttribute("aria-selected", "false");
+    await expect(picker.getByRole("button", { name: t("pickers.dialog.addNone") })).toBeDisabled();
+    // Recent remembers the tokens just added on this network.
+    await search.fill("");
+    await picker.getByRole("radio", { name: t("pickers.dialog.recent") }).click();
+    await expect(pickerOption(picker, "CAKE")).toBeVisible();
+    await expect(pickerOption(picker, "NVDAB")).toBeVisible();
+    await expect(pickerOption(picker, "WBNB")).toBeVisible();
+    await picker.getByRole("button", { name: t("common.cancel") }).click();
+    await expect(picker).toBeHidden();
+    await expect(dialog).toBeVisible();
+  });
+});

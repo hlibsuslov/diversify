@@ -15,8 +15,12 @@ import {
   ON_TARGET_BPS,
   rebalanceOf,
   type SplitPreview,
+  CHAIN_STABLES,
+  stockTickersFor,
   toFloat,
   TRUSTED_RANK_MAX,
+  TRUSTED_STOCK_PROVIDERS,
+  WRAPPED_NATIVE,
   type AddressBookEntry,
   type Basket,
   type BasketChange,
@@ -448,22 +452,46 @@ route("POST", "/withdraw", ({ body }) => {
 // Tokens
 const RISK_RANK: Record<string, number> = { low: 1, medium: 2, high: 3 };
 /** Mirrors the server: top-ranked crypto, or a stock from a trusted issuer that is not halted. */
-const isTrusted = (t: Token) => (t.rank !== null && t.rank <= TRUSTED_RANK_MAX) || (t.assetClass === "stock" && t.stock !== null && !t.stock.halted);
+const isTrusted = (t: Token) =>
+  (t.rank !== null && t.rank <= TRUSTED_RANK_MAX) ||
+  (t.assetClass === "stock" && t.stock !== null && TRUSTED_STOCK_PROVIDERS.includes(t.stock.provider) && !t.stock.halted);
+const isStable = (t: Token) => CHAIN_STABLES[t.chain].some((s) => s.address === t.address.toLowerCase()) || t.tags.includes("stablecoin");
 route("GET", "/tokens", ({ query: q }) => {
-  const text = q.get("q")?.toLowerCase();
-  let items = db.tokens.filter((t) => {
-    if (q.get("chain") && t.chain !== q.get("chain")) return false;
+  const text = q.get("q")?.trim() ?? "";
+  const lower = text.toLowerCase();
+  const chain = q.get("chain");
+  // The same search as the server (tokens/search.ts): substring, exact address, a stock's ticker or company name, the coin's wrapped token.
+  const tickers = text ? stockTickersFor(text) : [];
+  const coins = new Set(
+    Object.entries(WRAPPED_NATIVE)
+      .filter(([c]) => text && (!chain || c === chain) && CHAINS[c as ChainKey].nativeSymbol.toLowerCase() === lower)
+      .map(([c, w]) => `${c}:${w!.address}`),
+  );
+  const isCoin = (t: Token) => coins.has(`${t.chain}:${t.address.toLowerCase()}`);
+  const isNamedStock = (t: Token) => t.stock !== null && tickers.includes(t.stock.ticker.toUpperCase());
+  const tierOf = (t: Token) => {
+    if (!text) return 0;
+    const symbol = t.symbol.toLowerCase();
+    if (isCoin(t)) return 0;
+    if (symbol === lower || isNamedStock(t)) return 1;
+    return symbol.startsWith(lower) || t.name.toLowerCase().startsWith(lower) ? 2 : 3;
+  };
+  const matches = db.tokens.filter((t) => {
+    if (chain && t.chain !== chain) return false;
     if (q.get("assetClass") && t.assetClass !== q.get("assetClass")) return false;
-    if (text && !`${t.symbol} ${t.name} ${t.address}`.toLowerCase().includes(text)) return false;
+    if (text && !`${t.symbol} ${t.name} ${t.address}`.toLowerCase().includes(lower) && !isNamedStock(t) && !isCoin(t)) return false;
     if (q.get("verified") === "true" && !t.verified) return false;
     if (q.get("favorite") === "true" && !t.favorite) return false;
     if (q.get("minLiquidityUsd") && (t.market?.liquidityUsd ?? 0) < Number(q.get("minLiquidityUsd"))) return false;
     if (q.get("minVolume24hUsd") && (t.market?.volume24hUsd ?? 0) < Number(q.get("minVolume24hUsd"))) return false;
     if (q.get("maxRisk") && (RISK_RANK[t.risk?.level ?? ""] ?? 99) > (RISK_RANK[q.get("maxRisk") as string] ?? 0)) return false;
     if (q.get("tag") && !t.tags.includes(q.get("tag") as string)) return false;
-    if (q.get("trusted") === "true" && !isTrusted(t)) return false;
+    if (q.get("stablecoin") === "true" && !isStable(t)) return false;
     return true;
   });
+  const trusted = q.get("trusted") === "true";
+  const untrusted = q.get("untrusted") === "true";
+  let items = matches.filter((t) => (!trusted || isTrusted(t)) && (!untrusted || !isTrusted(t)));
   // Same rules as the server: the chosen sort alone decides, tokens without a value come last in either direction, ties fall back to symbol, chain, address.
   const value: Record<string, (t: Token) => number | string | null | undefined> = {
     liquidity: (t) => t.market?.liquidityUsd,
@@ -479,15 +507,37 @@ route("GET", "/tokens", ({ query: q }) => {
   const sign = (q.get("dir") ?? natural) === "asc" ? 1 : -1;
   const keyOf = value[sort]!;
   const byText = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
-  items = [...items].sort((a, b) => {
-    const x = keyOf(a);
-    const y = keyOf(b);
+  const byValue = (x: number | string | null | undefined, y: number | string | null | undefined) => {
     if ((x ?? null) !== null && (y ?? null) !== null && x !== y) return (x! < y! ? -1 : 1) * sign;
     if ((x ?? null) === null && (y ?? null) !== null) return 1;
     if ((x ?? null) !== null && (y ?? null) === null) return -1;
-    return byText(a.symbol.toLowerCase(), b.symbol.toLowerCase()) || byText(a.chain, b.chain) || byText(a.address, b.address);
-  });
-  return { items: page(items, q, 100), total: items.length };
+    return 0;
+  };
+  const plain = (a: Token, b: Token) =>
+    byValue(keyOf(a), keyOf(b)) || byText(a.symbol.toLowerCase(), b.symbol.toLowerCase()) || byText(a.chain, b.chain) || byText(a.address, b.address);
+  if (q.get("relevance") === "true") {
+    // The picker order: closest matches first, then each stock's issuers together where the group's best row would be.
+    const groupOf = (t: Token) => `${tierOf(t)} ${t.stock ? `stock ${t.chain} ${t.stock.ticker.toUpperCase()}` : `token ${t.chain} ${t.address}`}`;
+    const groups = new Map<string, Token[]>();
+    for (const t of items) groups.set(groupOf(t), [...(groups.get(groupOf(t)) ?? []), t]);
+    const lead = new Map([...groups].map(([key, members]) => [key, [...members].sort(plain)[0]!]));
+    const firstSymbol = new Map([...groups].map(([key, members]) => [key, members.map((m) => m.symbol.toLowerCase()).sort()[0]!]));
+    items = [...items].sort((a, b) => {
+      const ga = groupOf(a);
+      const gb = groupOf(b);
+      return (
+        tierOf(a) - tierOf(b) ||
+        byValue(keyOf(lead.get(ga)!), keyOf(lead.get(gb)!)) ||
+        byText(firstSymbol.get(ga)!, firstSymbol.get(gb)!) ||
+        byText(ga, gb) ||
+        plain(a, b)
+      );
+    });
+  } else {
+    items = [...items].sort(plain);
+  }
+  const hidden = trusted && !untrusted && text ? { hidden: matches.length - items.length } : {};
+  return { items: page(items, q, 100), total: items.length, ...hidden };
 });
 route("POST", "/tokens/import", ({ body }) => {
   const existing = tokenOf(body.chain, body.address);

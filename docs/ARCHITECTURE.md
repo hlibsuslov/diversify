@@ -57,7 +57,7 @@ only an API key and reaches nothing but the HTTP API.
 Outbound calls besides the chains' RPC endpoints: the Jupiter API (Solana quotes, swap transactions and token
 search), DexScreener (market data for the token catalog), CoinGecko (market-cap ranking and token lists), the Telegram
 Bot API (only once the bot is set up), the Uniswap, PancakeSwap and Jupiter token lists, the xStocks and Ondo APIs
-(tokenized stocks and their reference prices) and token icon hosts. A full cycle on the simulator chain makes no
+and Binance's list of bStocks (tokenized stocks and their reference prices) and token icon hosts. A full cycle on the simulator chain makes no
 outbound call.
 
 ### Inside the engine

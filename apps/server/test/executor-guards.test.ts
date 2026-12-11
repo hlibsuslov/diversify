@@ -531,6 +531,63 @@ describe("executor guards on the simulator chain", () => {
       expect(app.store.hasReturnedCredit(e.id)).toBe(true);
     });
 
+    describe("a bStock: Binance's list says how many shares one token is", () => {
+      /** mETH listed as a bStock; Binance's list gives its multiplier, or fails (null), and xStocks quotes its share. */
+      const asBStock = async (multiplier: string | null, sharePriceUsd: number) => {
+        await app.catalog.ensure("mock", mETH);
+        app.store.setTokenStock("mock", mETH, {
+          provider: "bstocks",
+          ticker: "METH",
+          isin: null,
+          halted: false,
+          multiplier: 1,
+          referencePriceUsd: null,
+          referenceAt: null,
+        });
+        vi.stubGlobal("fetch", async (input: unknown) => {
+          const url = String(input);
+          if (url.startsWith("https://www.binance.com/")) {
+            return multiplier === null
+              ? new Response(null, { status: 503 })
+              : Response.json({ data: [{ chainId: "56", contractAddress: mETH, symbol: "METHB", ticker: "METH", type: 3, multiplier, d: 18 }] });
+          }
+          if (url === "https://api.xstocks.fi/api/v2/public/assets/METHx/price-data") return Response.json({ quote: sharePriceUsd });
+          throw new Error(`no such request in this test: ${url}`);
+        });
+      };
+
+      it("an eighth of a share per token: ~$3,600 a token is ~$28,800 a share, far above a $20,000 share, so back to the pot", async () => {
+        const w = await wallet();
+        const s = await stockStrategy(w);
+        await asBStock("0.125", 20_000);
+        const sign = vi.spyOn(app.chains.mock, "sign");
+        const e = autoBuy(w, s, { assetOut: mETH });
+        const done = await drive(e.id);
+        expect(done.status).toBe("skipped");
+        expect(done.error).toMatch(/^Deferred: METH: DEX price is 4\d\.\d\d% above the share price \(\$20000\.00\), limit 2%; returned to the pot$/);
+        expect(app.store.hasReturnedCredit(e.id)).toBe(true);
+        expect(sign).not.toHaveBeenCalled();
+      });
+
+      it("the same token at a $30,000 share is a fair price: bought", async () => {
+        const w = await wallet();
+        const s = await stockStrategy(w);
+        await asBStock("0.125", 30_000);
+        const done = await drive(autoBuy(w, s, { assetOut: mETH }).id);
+        expect(done.status, done.error ?? "").toBe("confirmed");
+      });
+
+      it("when the list can't say, the premium can't be checked: back to the pot", async () => {
+        const w = await wallet();
+        const s = await stockStrategy(w);
+        await asBStock(null, 3_600);
+        const e = autoBuy(w, s, { assetOut: mETH });
+        const done = await drive(e.id);
+        expect(done).toMatchObject({ status: "skipped", error: "Deferred: METH: no reference share price to check the premium; returned to the pot" });
+        expect(app.store.hasReturnedCredit(e.id)).toBe(true);
+      });
+    });
+
     it("a strategy without a premium limit buys whatever the premium", async () => {
       const w = await wallet();
       const s = await stockStrategy(w, null);

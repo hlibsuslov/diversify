@@ -279,13 +279,16 @@ describe("read tool handlers", () => {
     const { api, calls } = fakeApi({ "GET /api/tokens": { body: { items: [usdcToken], total: 1 } } });
     const ctx = createToolContext(api);
 
+    // A search asks for the closest matches first ("nvidia" finds NVDA from every issuer).
     const result = await tool("search_tokens").call({ query: "usdc", chain: "ethereum", verifiedOnly: false }, ctx);
-    expect(calls[0]?.query).toEqual({ q: "usdc", chain: "ethereum", sort: "liquidity", limit: "20" });
+    expect(calls[0]?.query).toEqual({ q: "usdc", chain: "ethereum", sort: "liquidity", limit: "20", relevance: "true" });
     expect(result.structuredContent).toEqual({ items: [usdcToken], total: 1 });
     expect(textOf(result)).toContain("«USDC» («USD Coin») ethereum");
 
     await tool("search_tokens").call({ verifiedOnly: true, minLiquidityUsd: 1000, assetClass: "stock", maxRisk: "medium" }, ctx);
     expect(calls[1]?.query).toMatchObject({ verified: "true", minLiquidityUsd: "1000", assetClass: "stock", maxRisk: "medium" });
+    // Without a search the chosen sort alone decides: no relevance flag, which would also read "false" as true.
+    expect(calls[1]?.query).not.toHaveProperty("relevance");
   });
 
   it("get_wallet_gas reports runway and fee levels", async () => {

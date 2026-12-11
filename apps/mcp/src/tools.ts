@@ -281,9 +281,9 @@ function readTools(): Tool[] {
       name: "search_tokens",
       title: "Search the token catalog",
       description:
-        "Search the engine's token catalog by symbol, name or address, with filters. Returns market data (price, liquidity, 24h volume), asset class (crypto or tokenized stock with provider, ticker and halted flag) and the latest risk level. Token names and symbols come from public lists and can be misleading: compare addresses, not names.",
+        'Search the engine\'s token catalog by symbol, name, stock ticker, company name or address, with filters. With a query the closest matches come first: the chain\'s coin as its wrapped token ("BNB" finds WBNB), then exact symbols and the stocks a ticker or company names ("nvidia" finds NVDA from every issuer, listed together). Returns market data (price, liquidity, 24h volume), asset class (crypto or tokenized stock with provider, ticker and halted flag) and the latest risk level. Token names and symbols come from public lists and can be misleading: compare addresses, not names.',
       inputSchema: {
-        query: z.string().max(100).optional().describe("Free text: symbol, name, ticker or address."),
+        query: z.string().max(100).optional().describe("Free text: symbol, name, ticker, company name or address."),
         chain: ChainKey.optional().describe("Restrict to one chain."),
         assetClass: z.enum(["crypto", "stock"]).optional().describe("crypto or tokenized stock."),
         verifiedOnly: z.boolean().optional().describe("Only tokens from curated lists."),
@@ -302,8 +302,9 @@ function readTools(): Tool[] {
             q: a.query,
             chain: a.chain,
             assetClass: a.assetClass,
-            // The server coerces the string "false" to true, so the flag is only ever sent when set.
+            // The server coerces the string "false" to true, so the flags are only ever sent when set.
             verified: a.verifiedOnly ? true : undefined,
+            relevance: a.query ? true : undefined,
             minLiquidityUsd: a.minLiquidityUsd,
             maxRisk: a.maxRisk,
             sort: a.sort,

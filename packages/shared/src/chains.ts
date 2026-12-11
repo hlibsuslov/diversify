@@ -167,6 +167,25 @@ export const CHAIN_STABLES: Record<ChainKey, readonly ChainStable[]> = {
   mock: [{ address: "0x00000000000000000000000000000000000000a1", symbol: "mUSD" }],
 };
 
+export interface WrappedNative {
+  /** Canonical asset id (lowercase). */
+  address: string;
+  symbol: string;
+}
+
+/**
+ * The token a chain's coin is wrapped as, where a basket can hold it: a basket holds tokens, never the coin itself (the coin
+ * pays the network fees), so picking BNB for a basket adds WBNB. Addresses as in the server's chain config
+ * (apps/server/src/chains/evm/dexes.ts). EVM only: on Solana the engine's Jupiter swaps unwrap wSOL into the wallet's SOL
+ * (wrapAndUnwrapSol), so a basket could not keep wSOL apart from the coin that pays the fees.
+ */
+export const WRAPPED_NATIVE: Partial<Record<ChainKey, WrappedNative>> = {
+  ethereum: { address: "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2", symbol: "WETH" },
+  bsc: { address: "0xbb4cdb9cbd36b01bd1cbaebf2de08d9173bc095c", symbol: "WBNB" },
+  sepolia: { address: "0xfff9976782d46cc05630d1f6ebab18b2324d6b14", symbol: "WETH" },
+  "bsc-testnet": { address: "0xae13d989dac2f0debff460ac112a837c89baa7cd", symbol: "WBNB" },
+};
+
 /** What a new strategy on this chain pays with: its stablecoins, or any token (never the native coin) where the chain has none. */
 export function defaultTriggerAssets(chain: ChainKey): string[] {
   const stables = CHAIN_STABLES[chain];

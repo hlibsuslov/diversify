@@ -2,7 +2,7 @@ import { useRef, useState } from "react";
 import { ChainLabel } from "@/components/common/chain-icon";
 import { CircleDollarSignIcon, PlusIcon, SplitIcon, Trash2Icon } from "lucide-react";
 import { toast } from "sonner";
-import { BasketInput, CASH, CHAINS, TRUSTED_RANK_MAX, type Basket, type ChainKey } from "@diversify/shared";
+import { BasketInput, CASH, CHAINS, TRUSTED_RANK_MAX, WRAPPED_NATIVE, type Basket, type ChainKey } from "@diversify/shared";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Field, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
@@ -15,6 +15,7 @@ import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
 import { ContractCheckMenu } from "@/components/common/contract-check";
 import { TokenPicker } from "@/components/common/token-picker";
+import { TokenPickerDialog } from "@/components/common/token-picker-dialog";
 import { StockBadges } from "@/components/common/stock-badges";
 import { useSaveBasket } from "@/hooks/use-baskets";
 import { useTokensByAddress } from "@/hooks/use-tokens";
@@ -27,6 +28,7 @@ import { isStock } from "@/lib/stocks";
 import { isThinLiquidity } from "@/lib/token-check";
 import { cn } from "@/lib/utils";
 import { WeightBar } from "./weight-bar";
+import { addTokens, roomFor } from "./add-tokens";
 import {
   addRow,
   allocated,
@@ -109,6 +111,7 @@ function Editor({ target, sectors, onClose }: { target: BasketTarget; sectors: s
   const [error, setError] = useState<string | null>(null);
   const save = useSaveBasket();
   const statusRef = useRef<HTMLDivElement>(null);
+  const [picking, setPicking] = useState(false);
 
   const known = useTokensByAddress(
     chain,
@@ -137,6 +140,7 @@ function Editor({ target, sectors, onClose }: { target: BasketTarget; sectors: s
 
   const changeWeight = (i: number, bps: number) => setRows((r) => setWeight(r, i, bps));
   const add = (token: string) => setRows((r) => addRow(r, token));
+  const wrapped = WRAPPED_NATIVE[chain];
   const remove = (i: number) => setRows((r) => removeRow(r, i));
   const setToken = (i: number, token: string) => setRows((r) => r.map((x, j) => (j === i ? { ...x, token } : x)));
   /** A fix always brings the sum to 100%, so its button goes away: focus moves to the line that says so. */
@@ -316,6 +320,11 @@ function Editor({ target, sectors, onClose }: { target: BasketTarget; sectors: s
                           {isStock(meta) && <StockBadges token={meta} />}
                           {ranked && !isStock(meta) && meta.rank === null && <Badge variant="warning">{t("pickers.notTop", { n: TRUSTED_RANK_MAX })}</Badge>}
                           {isThinLiquidity(meta) && <span className="text-xs text-warning">{t("pickers.thinLiquidity")}</span>}
+                          {wrapped?.address === row.token.toLowerCase() && (
+                            <span className="text-xs text-muted-foreground">
+                              {t("baskets.dialog.heldAsWrapped", { coin: CHAINS[chain].nativeSymbol, wrapped: wrapped.symbol })}
+                            </span>
+                          )}
                           <ContractCheckMenu token={meta} />
                         </div>
                       )}
@@ -332,7 +341,16 @@ function Editor({ target, sectors, onClose }: { target: BasketTarget; sectors: s
                 })}
               </ul>
             )}
-            {addButton(t("baskets.dialog.addToken"), () => add(""))}
+            {addButton(t("baskets.dialog.addToken"), () => setPicking(true))}
+            <TokenPickerDialog
+              open={picking}
+              onOpenChange={setPicking}
+              chain={chain}
+              taken={rows.map((r) => r.token).filter((token) => token && token !== CASH)}
+              room={roomFor(rows, MAX_ITEMS)}
+              max={MAX_ITEMS}
+              onAdd={(tokens) => setRows((r) => addTokens(r, tokens))}
+            />
             <StockMixNote tokens={known} />
           </div>
 

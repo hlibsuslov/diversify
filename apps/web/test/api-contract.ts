@@ -339,6 +339,12 @@ export const ROUTES: Record<string, RouteContract> = {
       { path: "/tokens?chain=ethereum&sort=volume&dir=asc&limit=5" },
       { path: "/tokens?assetClass=stock&trusted=true" },
       { path: "/tokens?q=usd&verified=true&maxRisk=medium&offset=2" },
+      // The basket's token picker: the closest matches first, what "Top 1000 only" hides, and its quick sections.
+      { path: "/tokens?chain=bsc&q=nvidia&trusted=true&relevance=true&sort=liquidity&limit=50" },
+      { path: "/tokens?chain=bsc&q=nvidia&untrusted=true&relevance=true&sort=liquidity&limit=50" },
+      { path: "/tokens?chain=bsc&q=bnb&trusted=true&relevance=true&sort=rank&limit=50" },
+      { path: "/tokens?chain=bsc&assetClass=stock&relevance=true&sort=liquidity&limit=50" },
+      { path: "/tokens?chain=ethereum&stablecoin=true&sort=rank" },
     ],
   },
   "POST /tokens/import": {
