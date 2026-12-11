@@ -1,10 +1,10 @@
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { DataDirError, dataDirState, migrateDataFiles } from "../src/db/data-files.ts";
+import { DataDirError, dataDirState, emptyDataDirWarning, migrateDataFiles } from "../src/db/data-files.ts";
 import { openDb } from "../src/db/db.ts";
 import { acquireInstanceLock, InstanceLockedError } from "../src/db/lock.ts";
 import { Store } from "../src/db/store.ts";
@@ -29,13 +29,13 @@ afterEach(() => {
  * accrue.sqlite as an engine before 0.3 leaves it when it stops without a checkpoint (crash, power cut): the last
  * writes are only in accrue.sqlite-wal. Made by copying the files of a database that is still open.
  */
-function legacyDataDir(): void {
+function legacyDataDir(target = dir): void {
   const db = openDb(join(source, "accrue.sqlite"));
   const store = new Store(db);
   store.setKv("vault", { marker: "from 0.2" });
   store.insertWallet(WALLET);
-  copyFileSync(join(source, "accrue.sqlite"), join(dir, "accrue.sqlite"));
-  copyFileSync(join(source, "accrue.sqlite-wal"), join(dir, "accrue.sqlite-wal"));
+  copyFileSync(join(source, "accrue.sqlite"), join(target, "accrue.sqlite"));
+  copyFileSync(join(source, "accrue.sqlite-wal"), join(target, "accrue.sqlite-wal"));
   db.close();
 }
 
@@ -48,6 +48,31 @@ const read = () => {
     store.db.close();
   }
 };
+
+/** Starts the real engine (src/main.ts) on a free port, waits for its banner and stops it. */
+function startEngine(dataDir: string): Promise<{ stdout: string; stderr: string }> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, ["src/main.ts"], {
+      cwd: SERVER,
+      env: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, DIVERSIFY_DATA_DIR: dataDir, DIVERSIFY_PORT: "0", DIVERSIFY_CHAINS: "mock", DIVERSIFY_AUTH: "wallet" },
+    });
+    let stdout = "";
+    let stderr = "";
+    const timer = setTimeout(() => {
+      child.kill();
+      reject(new Error(`engine did not start in time\n${stdout}\n${stderr}`));
+    }, 30_000);
+    child.stdout.on("data", (chunk: Buffer) => {
+      stdout += chunk.toString();
+      if (stdout.includes("is running at")) child.kill();
+    });
+    child.stderr.on("data", (chunk: Buffer) => (stderr += chunk.toString()));
+    child.on("exit", () => {
+      clearTimeout(timer);
+      resolve({ stdout, stderr });
+    });
+  });
+}
 
 describe("data file from before the rename", () => {
   it("moves to diversify.sqlite with the writes that were still in the WAL", () => {
@@ -76,6 +101,12 @@ describe("data file from before the rename", () => {
     expect(files()).toEqual([]);
   });
 
+  it("warns at start-up that an empty data directory may be a new Docker volume next to the old one", () => {
+    expect(emptyDataDirWarning("/data")).toBe(
+      "No data found in /data. If you are upgrading from accrue 0.2.x with Docker, your data is in the old volume: see UPGRADING.md",
+    );
+  });
+
   it("refuses when both files are there and touches neither", () => {
     legacyDataDir();
     new Store(openDb(join(dir, "diversify.sqlite"))).db.close();
@@ -92,6 +123,24 @@ describe("data file from before the rename", () => {
     // The order of main.ts: both locks first, the migration only with both held.
     expect(() => acquireInstanceLock(dir)).toThrow(InstanceLockedError);
     expect(files()).toEqual(["accrue.lock", "accrue.sqlite", "accrue.sqlite-wal"]);
+  });
+
+  it("is migrated by the engine at start-up, which warns only when there is no data at all", async () => {
+    const empty = await startEngine(dir);
+    expect(empty.stderr).toContain(emptyDataDirWarning(dir));
+    expect(empty.stdout).not.toContain("Migrated data file");
+
+    const upgraded = mkdtempSync(join(tmpdir(), "diversify-files-up-"));
+    try {
+      legacyDataDir(upgraded);
+      const run = await startEngine(upgraded);
+      expect(run.stdout).toContain("Migrated data file accrue.sqlite -> diversify.sqlite");
+      expect(run.stderr).not.toContain("No data found");
+      expect(readdirSync(upgraded)).toContain("diversify.sqlite");
+      expect(readdirSync(upgraded)).not.toContain("accrue.sqlite");
+    } finally {
+      rmSync(upgraded, { recursive: true, force: true });
+    }
   });
 
   it("is migrated by the CLI the same way", () => {

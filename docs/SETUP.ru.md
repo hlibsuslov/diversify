@@ -16,14 +16,15 @@ Jupiter на заданный процент. Всё работает на ва�
 ```bash
 cp .env.example .env              # ACCRUE_ALLOW_LIVE оставить false
 docker compose up -d --build
-docker compose logs accrue        # в логе будет одноразовый setup-код
+docker compose logs diversify     # в логе будет одноразовый setup-код
 ```
 
 Панель: http://127.0.0.1:8787. Порт открыт только на локальном интерфейсе. С другого компьютера —
 через SSH-туннель: `ssh -L 8787:127.0.0.1:8787 user@server`, затем http://127.0.0.1:8787 у себя.
 
-Обновление: `git pull && docker compose up -d --build`. Данные лежат в томе `accrue-data` и переживают
-пересборку. Резервная копия: `docker run --rm -v accrue_accrue-data:/d -v "$PWD":/b alpine tar czf /b/accrue-backup.tgz -C /d .`
+Обновление: `git pull && docker compose up -d --build`. Данные лежат в томе `diversify-data` и переживают
+пересборку. Обновляетесь с 0.2.x (тогда проект назывался accrue)? Сначала прочитайте [UPGRADING.md](../UPGRADING.md):
+у тома новое имя. Резервная копия: `docker run --rm -v diversify-data:/d -v "$PWD":/b alpine tar czf /b/diversify-backup.tgz -C /d .`
 (в архиве база с зашифрованными ключами — храните её как секрет).
 
 ### Вариант B — Node.js
@@ -48,7 +49,7 @@ pnpm start                        # http://127.0.0.1:8787
    невозможно** — без пароля ключи из базы не расшифровать.
 
 Владельцев можно задать заранее: `ACCRUE_ADMIN_ADDRESSES=0x…,Solana…` в `.env`.
-Потеряли кошелёк владельца: `pnpm cli reset-owner` (в Docker: `docker compose exec accrue node apps/server/src/cli.ts reset-owner`), перезапуск, новый setup-код.
+Потеряли кошелёк владельца: `pnpm cli reset-owner` (в Docker: `docker compose exec diversify node apps/server/src/cli.ts reset-owner`), перезапуск, новый setup-код.
 
 ## 3. Настройка
 

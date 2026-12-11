@@ -140,9 +140,11 @@ the default. Details: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md); the image is
 
 ### Docker Compose
 
+Upgrading from 0.2? Read [UPGRADING.md](UPGRADING.md) first: the data volume has a new name.
+
 ```bash
 git clone https://github.com/hlibsuslov/diversify && cd diversify && cp .env.example .env && docker compose up -d --build
-docker compose logs accrue   # copy the one-time setup code
+docker compose logs diversify   # copy the one-time setup code
 ```
 
 Open http://127.0.0.1:8787, connect an EVM wallet (MetaMask or any EIP-1193 wallet) or Phantom, and enter the setup
@@ -163,7 +165,7 @@ curl -fs http://127.0.0.1:8787/api/ready          # 200 once it has caught up wi
 docker compose --profile on-demand stop           # stop; waits for work in progress, loses nothing
 
 # or let it stop itself once there is nothing left to do
-docker compose --profile on-demand run --rm --service-ports -e ACCRUE_EXIT_WHEN_IDLE_SEC=30 accrue-on-demand
+docker compose --profile on-demand run --rm --service-ports -e DIVERSIFY_EXIT_WHEN_IDLE_SEC=30 diversify-on-demand
 ```
 
 Measurements behind this mode (RPC calls, catch-up after a gap, memory): [docs/PERFORMANCE.md](docs/PERFORMANCE.md).

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router";
-import { ArrowDownToLineIcon, ArrowRightIcon, CheckIcon, ChevronRightIcon, ClipboardPasteIcon, InfoIcon, KeyRoundIcon, ListPlusIcon, WalletIcon, ZapIcon } from "lucide-react";
+import { ArrowDownToLineIcon, ArrowRightIcon, ArrowUpRightIcon, CheckIcon, ChevronRightIcon, ClipboardPasteIcon, InfoIcon, KeyRoundIcon, ListPlusIcon, WalletIcon, ZapIcon } from "lucide-react";
 import { CHAINS, type ChainKey } from "@diversify/shared";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -22,6 +22,9 @@ import { QuietShell } from "./auth-layout";
 import { CreatePasswordForm } from "./create-password-form";
 import { RailStep } from "./rail-step";
 import { getSetupFlag, setSetupFlag } from "./setup-flag";
+
+/** Docker upgrades from 0.2.x mount a new, empty volume unless the old data is brought along: what to do then. */
+const UPGRADE_GUIDE = "https://github.com/hlibsuslov/diversify/blob/main/UPGRADING.md";
 
 type StepId = "password" | "phrase" | "destinations" | "done";
 /** One path: password, bot wallets, where bought assets go, done. Sign-in wallets are managed from the account menu. */
@@ -128,6 +131,14 @@ function PasswordStep() {
     <>
       <Heading step="password" title={t("auth.vault.createTitle")}>{t("auth.vault.createDesc")}</Heading>
       <CreatePasswordForm />
+      <p className="text-sm text-balance text-muted-foreground">
+        {t("auth.setup.upgradeNote")}{" "}
+        <a href={UPGRADE_GUIDE} target="_blank" rel="noreferrer noopener" className="inline-flex items-center gap-1 rounded-sm font-medium text-link underline-offset-4 outline-none hover:underline focus-visible:bg-accent">
+          {t("auth.setup.upgradeGuide")}
+          <ArrowUpRightIcon className="size-3.5" aria-hidden="true" />
+          <span className="sr-only">{t("auth.picker.newTab")}</span>
+        </a>
+      </p>
     </>
   );
 }

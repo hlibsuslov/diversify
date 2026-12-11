@@ -22,6 +22,14 @@ export function dataDirState(dataDir: string): "empty" | "current" | "legacy" | 
 }
 
 /**
+ * Logged when the engine starts without a database. On a first install that is expected; after an upgrade from 0.2.x
+ * with Docker it usually means the new compose file mounted a new, empty volume while the wallets are in the old one.
+ */
+export function emptyDataDirWarning(dataDir: string): string {
+  return `No data found in ${dataDir}. If you are upgrading from accrue 0.2.x with Docker, your data is in the old volume: see UPGRADING.md`;
+}
+
+/**
  * Renames the database of a version before the rename (accrue.sqlite, with its -wal and -shm) to diversify.sqlite.
  * The caller holds both instance locks (acquireInstanceLock): no engine, old or new, has the database open. Returns the
  * line to log when a file was migrated, null when there was nothing to do; calling it again is harmless.

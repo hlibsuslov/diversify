@@ -120,10 +120,10 @@ docker compose --profile on-demand stop
 One command that starts, works and stops by itself once nothing is left to do (caught up, no unfinished trade for 30 s):
 
 ```sh
-docker compose --profile on-demand run --rm --service-ports -e ACCRUE_EXIT_WHEN_IDLE_SEC=30 accrue-on-demand
+docker compose --profile on-demand run --rm --service-ports -e DIVERSIFY_EXIT_WHEN_IDLE_SEC=30 diversify-on-demand
 ```
 
-Never run `accrue` and `accrue-on-demand` together (same data volume): the second refuses to start. What
+Never run `diversify` and `diversify-on-demand` together (same data volume): the second refuses to start. What
 `ACCRUE_MODE=on_demand` changes: token lists and ranks are downloaded after the catch-up (ranks weekly, not daily);
 nothing else - trading rules, limits and live-mode switches are identical. `/api/ready` is public and carries states
 and block counts only. Due batches are created by the first scheduler pass after the catch-up; "idle" additionally means

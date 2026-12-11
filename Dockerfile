@@ -26,7 +26,7 @@ RUN pnpm install --prod --frozen-lockfile --filter "@diversify/server..." --filt
 FROM node:26-slim AS runtime
 RUN mkdir /data && chown node:node /data
 WORKDIR /app
-ENV NODE_ENV=production ACCRUE_HOST=0.0.0.0 ACCRUE_DATA_DIR=/data
+ENV NODE_ENV=production DIVERSIFY_HOST=0.0.0.0 DIVERSIFY_DATA_DIR=/data
 COPY --from=deps /app ./
 COPY apps/server/src apps/server/src
 COPY apps/mcp/src apps/mcp/src

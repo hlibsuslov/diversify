@@ -312,6 +312,8 @@ export const uk: typeof en = {
       stepOf: "Крок {n} із {total}",
       passwordTitle: "Створіть пароль",
       passwordDesc: "Він шифрує всі ключі, які diversify зберігає на цьому сервері, тож скопійований диск без нього марний.",
+      upgradeNote: "Оновлюєтеся з accrue 0.2 у Docker і очікували тут свої гаманці? Вони в старому томі даних: поки не створюйте новий пароль.",
+      upgradeGuide: "Як їх перенести",
       phraseTitle: "Гаманці бота",
       phraseBackedUp: "Створено, резервну копію збережено.",
       phraseNotBackedUp: "Створено, резервної копії ще немає.",

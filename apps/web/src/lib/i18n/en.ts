@@ -314,6 +314,8 @@ export const en = {
       stepOf: "Step {n} of {total}",
       passwordTitle: "Set a password",
       passwordDesc: "It encrypts every key diversify stores on this server, so a copied disk is useless without it.",
+      upgradeNote: "Upgrading from accrue 0.2 with Docker and expected your wallets here? They are in the old data volume: do not set a new password yet.",
+      upgradeGuide: "How to bring them over",
       phraseTitle: "Bot wallets",
       phraseBackedUp: "Created and backed up.",
       phraseNotBackedUp: "Created, not backed up yet.",
