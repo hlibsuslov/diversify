@@ -10,10 +10,10 @@
 **Self-hosted DCA engine: when money lands on a strategy's address, it buys your basket of crypto and tokenized
 stocks on DEXes and sends it to your cold wallet.**
 
-[![License: MIT](https://img.shields.io/badge/license-MIT-2350d6.svg)](LICENSE)
 [![CI](https://github.com/hlibsuslov/diversify/actions/workflows/ci.yml/badge.svg)](https://github.com/hlibsuslov/diversify/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/hlibsuslov/diversify?color=2350d6&include_prereleases)](https://github.com/hlibsuslov/diversify/releases)
-[![Node 26](https://img.shields.io/badge/node-26-2350d6.svg?logo=nodedotjs&logoColor=white)](#manual-node)
+[![License: MIT](https://img.shields.io/badge/license-MIT-2350d6.svg)](LICENSE)
+[![Node 24+](https://img.shields.io/badge/node-24%2B-2350d6.svg?logo=nodedotjs&logoColor=white)](#manual-node)
 [![Docker](https://img.shields.io/badge/docker-compose-2350d6.svg?logo=docker&logoColor=white)](#docker-compose)
 
 [Quick start](#quick-start) · [How it works](#how-it-works) · [Security](#safety-model) · [Docs](docs/ARCHITECTURE.md)
@@ -165,9 +165,11 @@ buy can be retried in *Activity*. Paper mode is the default. Details: [docs/ARCH
 
 ## Quick start
 
-### Docker Compose
+> [!NOTE]
+> **Upgrading from 0.2?** Read [UPGRADING.md](UPGRADING.md) first. The project was called accrue; with Docker the data
+> volume has a new name and needs one manual step.
 
-Upgrading from 0.2? Read [UPGRADING.md](UPGRADING.md) first: the data volume has a new name.
+### Docker Compose
 
 ```bash
 git clone https://github.com/hlibsuslov/diversify && cd diversify && cp .env.example .env && docker compose up -d --build
@@ -228,19 +230,24 @@ Set in `.env` (see [.env.example](.env.example)); everything else is in the pane
 | `DIVERSIFY_AUTH` | `wallet` | `wallet` sign-in, or `none` (allowed only on a loopback host). |
 | `DIVERSIFY_ADMIN_ADDRESSES` | empty | Owner wallets. Otherwise the first sign-in with the setup code becomes the owner. |
 | `DIVERSIFY_HOST` / `DIVERSIFY_PORT` | `127.0.0.1` / `8787` | Listen address. |
+| `DIVERSIFY_ALLOWED_HOSTS` | empty | Extra host names the panel answers to, comma-separated (a Tailscale or LAN name). Loopback and `DIVERSIFY_HOST` always work; any other name gets `421`. |
 | `DIVERSIFY_DATA_DIR` | `./data` | SQLite database location. |
+| `DIVERSIFY_WEB_DIR` | the built `apps/web/dist` | Where the panel's files are served from. |
 | `DIVERSIFY_MASTER_PASSWORD_FILE` | unset | Auto-unlock after restart. Without it the engine waits for you to unlock. |
 | `DIVERSIFY_MODE` | `always` | `always` (a service that stays up) or `on_demand` (catch up with the chains first, readiness at `GET /api/ready`). |
 | `DIVERSIFY_EXIT_WHEN_IDLE_SEC` | `0` | In on-demand runs, exit after this many seconds with nothing left to do (`0` = never). |
 | `DIVERSIFY_POLL_MS` / `DIVERSIFY_POLL_IDLE_MS` | `4000` / `20000` | Deposit scan interval while active, and while nothing is happening. |
 | `DIVERSIFY_SESSION_HOURS` | `12` | Owner session lifetime. |
 | `DIVERSIFY_COOKIE_SECURE` | `false` | Set `true` behind HTTPS. |
-| `DIVERSIFY_JUPITER_URL` / `DIVERSIFY_JUPITER_API_KEY` | free endpoint | Jupiter API for Solana swaps. |
+| `DIVERSIFY_SHUTDOWN_GRACE_SEC` | `20` | How long a stop waits for scans and trade steps in progress. |
+| `DIVERSIFY_EVENT_RETENTION_DAYS` / `DIVERSIFY_EVENT_MAX_ROWS` | `30` / `50000` | Event log retention; audit entries are trimmed only by the row cap. |
+| `DIVERSIFY_JUPITER_URL` / `DIVERSIFY_JUPITER_API_KEY` | `https://api.jup.ag/swap/v1`, no key | Jupiter API for Solana swaps. Without a key it is rate-limited. |
 | `DIVERSIFY_COINGECKO_API_KEY` | unset | Optional key for the top-1000 market-cap sync. |
-| `DIVERSIFY_VAULT_FACTORY_<CHAIN>` | unset | Experimental non-custodial vault factory (EVM). Unaudited; not for mainnet. |
+| `DIVERSIFY_VAULT_FACTORY_<CHAIN>` | unset | [Vault](#non-custodial-vaults-experimental) factory per EVM chain (`_ETHEREUM`, `_BSC`, `_SEPOLIA`, `_BSC_TESTNET`). Unaudited; testnets only. |
 | `DIVERSIFY_LOG_LEVEL` | `info` | `trace` … `error`. |
 
-Shutdown grace and event-log retention: see [.env.example](.env.example).
+Upgrading from 0.2: the former `ACCRUE_*` names still work as fallbacks until 0.4.0, with a warning at start-up; see
+[UPGRADING.md](UPGRADING.md).
 
 ## Safety model
 
@@ -277,8 +284,18 @@ Shutdown grace and event-log retention: see [.env.example](.env.example).
 - **Token choice is yours.** The engine shows a token's analysis but does not block a purchase on it; you evaluate
   the contract. Only execution-quality guards stop a trade.
 
-Threats, mitigations and known gaps: [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md). Custody options and the
-experimental non-custodial vault: [diversify-vaults](https://github.com/hlibsuslov/diversify-vaults). Reporting vulnerabilities: [SECURITY.md](SECURITY.md).
+Threats, mitigations and known gaps: [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md). Reporting vulnerabilities:
+[SECURITY.md](SECURITY.md).
+
+## Non-custodial vaults (experimental)
+
+A strategy wallet on an EVM chain can be a vault contract that your own wallet owns. diversify then holds only an
+operator key: it swaps inside the vault's on-chain policy through V3 pools, pays the gas and forwards to addresses you
+allowed, but it cannot withdraw. The mode turns on for a chain when `DIVERSIFY_VAULT_FACTORY_<CHAIN>` points at a
+deployed `DiversifyVaultFactory`. The contracts are unaudited and for testnets only; they live in
+[diversify-vaults](https://github.com/hlibsuslov/diversify-vaults#readme).
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/hlibsuslov/diversify-vaults/v0.1.1/docs/media/how-it-works-dark.svg"><img alt="How a vault works. 1, your wallet is the owner and sets the rules. It calls 2, the factory, which creates 3, your vault: a minimal clone at an address known in advance, holding your funds and the on-chain policy. The service's operator key signs swaps that the vault sends to 4, a DEX, only through allowed pools and above a price floor; the bought tokens come back into the vault. The operator then forwards them to 5, you or an address you allowed. The owner can withdraw everything at any time, even when the vault is paused. The operator can trade and forward only inside the policy and cannot withdraw." src="https://raw.githubusercontent.com/hlibsuslov/diversify-vaults/v0.1.1/docs/media/how-it-works.svg"></picture>
 
 ## AI agents (MCP) and Telegram
 
@@ -320,24 +337,35 @@ Different tools for different needs; this is what each is built around.
 ## Project layout
 
 ```
-packages/shared   zod contracts shared by server, panel and MCP
-apps/server       Fastify API, engine (monitor, planner, scheduler, executor), chain drivers, vault, SQLite
-apps/web          React admin panel
-apps/mcp          MCP server
-scripts           maintenance scripts (vault ABI pin, diagram, screenshots)
+apps/
+  server/
+    src/api       Fastify routes, wallet sign-in, API-key scopes
+    src/engine    deposit monitor, planner, scheduler, executor, prices, delivery
+    src/chains    drivers: evm (Uniswap, PancakeSwap), solana (Jupiter), mock (simulator)
+    src/vault     encrypted keys (scrypt + AES-256-GCM)
+    src/db        SQLite store (node:sqlite)
+    src/tokens    token catalog, token lists, market data
+    src/notify    Telegram bot
+    test/         vitest suites
+  web/            React panel (Vite)
+  mcp/            MCP server for AI agents
+packages/shared   zod API contracts shared by server, panel and MCP
+docs/             architecture, threat model, chains, direct delivery, recovery, releasing
+scripts/          vault ABI sync, README diagram, screenshot framing
 ```
 
-The experimental non-custodial vault contracts (unaudited) live in [hlibsuslov/diversify-vaults](https://github.com/hlibsuslov/diversify-vaults); the server
-pins their ABI from a release (`pnpm sync:vault-abi <tag>`).
+The experimental non-custodial vault contracts (unaudited) live in
+[hlibsuslov/diversify-vaults](https://github.com/hlibsuslov/diversify-vaults); the server pins their ABI from a release
+(`pnpm sync:vault-abi <tag>`).
 
 ## Roadmap
 
 - More chains: Base, Arbitrum, Polygon (EVM configs); TON, Sui, Tron (new drivers). See [docs/CHAINS.md](docs/CHAINS.md).
-- Signed multi-arch images (amd64, arm64) with SBOM; a short, readable install script; Umbrel and Start9 packages.
+- A short, readable install script; Umbrel and Start9 packages.
 - Strategy templates and new strategy types: value averaging, buy the dip, take profit into stablecoins.
 - Non-custodial vault mode with a hardware wallet as owner, after an external audit.
-- Hardening from the [threat model](docs/THREAT_MODEL.md): re-authentication for address-book changes, per-key
-  ceilings for API keys, private transaction submission on Ethereum.
+- Hardening from the [threat model](docs/THREAT_MODEL.md): a delay and a notification for address-book changes,
+  per-key ceilings for API keys, private transaction submission on Ethereum.
 - More languages for the panel.
 
 ## Contributing, security and disclaimer
