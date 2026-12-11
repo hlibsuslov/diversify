@@ -120,7 +120,7 @@ export function overviewText(o: Overview): string {
   const unhealthy = enabled.filter((c) => !c.healthy);
   const vault = !o.vault.initialized ? "not initialised" : o.vault.unlocked ? "unlocked" : "LOCKED";
   const out = [
-    `Mode: ${o.tradingMode.toUpperCase()} | Kill switch: ${o.killSwitch ? "ON (new trades are held)" : "off"} | Vault: ${vault}`,
+    `Mode: ${o.tradingMode.toUpperCase()} | Kill switch: ${o.killSwitch ? "ON (no new buys)" : "off"} | Vault: ${vault}`,
     `Chains: ${enabled.length - unhealthy.length}/${enabled.length} enabled chains healthy${unhealthy.length ? ` (unhealthy: ${unhealthy.map((c) => `${c.key}${c.lastError ? ` - ${untrusted(c.lastError, 100)}` : ""}`).join("; ")})` : ""}`,
     `Wallets: ${o.counts.wallets} | Strategies: ${o.counts.activeStrategies} active of ${o.counts.strategies}`,
     `Last 24h: ${o.counts.deposits24h} deposits, ${o.counts.executions24h} executions (${o.counts.failed24h} failed), volume ${usd(o.volume24hUsd)}, fees ${usd(o.fees24hUsd)}`,
