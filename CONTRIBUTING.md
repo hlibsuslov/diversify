@@ -17,6 +17,7 @@ the optional anvil vault test (below).
 ## Before you open a PR
 
 ```sh
+pnpm check                 # formatting and lint (Biome); `pnpm format` rewrites the files
 pnpm -r typecheck
 pnpm --filter @diversify/server test
 pnpm --filter @diversify/mcp test
@@ -54,6 +55,19 @@ Without `DIVERSIFY_VAULTS_OUT` (or without anvil) the test is skipped and says w
 ## Code style
 
 TypeScript, strict. Node runs `.ts` directly, so: no enums, no namespaces, no constructor parameter properties, relative imports end in `.ts`. Comments explain *why*, not *what*.
+
+Formatting and lint come from [Biome](https://biomejs.dev), configured in `biome.jsonc`; CI runs `pnpm ci:lint` and fails on
+unformatted files or lint errors.
+
+- `pnpm format` formats everything; `pnpm lint` lints; `pnpm check` does both without writing.
+- Editor: install the Biome extension (VS Code: `biomejs.biome`, recommended in `.vscode/extensions.json`) and make it
+  the default formatter with format on save. Other editors: <https://biomejs.dev/guides/editors/first-party-extensions/>.
+- A branch started before Biome was added: run `pnpm format` and commit before you rebase, so the rebase does not
+  conflict on formatting.
+- `git blame` skips the formatting commit when `.git-blame-ignore-revs` is set:
+  `git config blame.ignoreRevsFile .git-blame-ignore-revs` (GitHub does this on its own).
+- A rule that does not fit a file is turned off in `biome.jsonc` with a comment that says why, not with a suppression
+  comment in the code.
 
 ## Security issues
 
