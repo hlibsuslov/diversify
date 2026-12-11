@@ -74,26 +74,6 @@
   },
   "overrides": [
     {
-      // Money path: here only fixes that do not change executed code are allowed, so rules without such a fix are off.
-      "includes": [
-        "apps/server/src/engine/executor.ts",
-        "apps/server/src/engine/scheduler.ts",
-        "apps/server/src/engine/limits.ts",
-        "apps/server/src/engine/address-book.ts",
-        "apps/server/src/chains/**/driver.ts",
-        "apps/server/src/chains/**/swap*.ts",
-        "apps/server/src/chains/solana/swap-guard.ts",
-        "apps/server/src/vault/**",
-        "apps/server/src/api/auth.ts",
-        "apps/server/src/api/routes-keys.ts"
-      ],
-      "linter": {
-        "rules": {
-          "correctness": { "noUnusedVariables": "off", "noUnusedFunctionParameters": "off", "noVoidTypeReturn": "off" }
-        }
-      }
-    },
-    {
       // Changing these elements or roles changes what the panel renders; the rules stay on for all other files.
       "includes": [
         "apps/web/src/components/layout/account-menu.tsx",
