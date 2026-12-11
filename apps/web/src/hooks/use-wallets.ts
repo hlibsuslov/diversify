@@ -1,5 +1,14 @@
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
-import { TERMINAL_STATUSES, type Balance, type Execution, type GasStatus, type Wallet, type WalletCreate, type WithdrawEstimate } from "@diversify/shared";
+import {
+  TERMINAL_STATUSES,
+  type Balance,
+  type Deposit,
+  type Execution,
+  type GasStatus,
+  type Wallet,
+  type WalletCreate,
+  type WithdrawEstimate,
+} from "@diversify/shared";
 import type { Page, RevealedKey } from "@/lib/types";
 import { api } from "@/lib/api";
 import { qk } from "@/lib/query-keys";
@@ -22,6 +31,26 @@ export function useBalancesOf(walletIds: string[]) {
   return useQueries({
     queries: walletIds.map((id) => ({ queryKey: qk.balances(id), queryFn: () => api.get<Balance[]>(`/wallets/${id}/balances`), staleTime: 30_000 })),
   });
+}
+
+/**
+ * Which of these wallets are proven empty and unused: every balance is zero and no deposit or trade ever touched them.
+ * A wallet whose answers are still loading, or failed, is not in the set: it is never hidden on a guess.
+ */
+export function useEmptyUnused(wallets: Wallet[]): Set<string> {
+  const first = (walletId: string) => ({ walletId, limit: 1, offset: 0 });
+  const balances = useBalancesOf(wallets.map((w) => w.id));
+  const deposits = useQueries({
+    queries: wallets.map((w) => ({ queryKey: qk.deposits(first(w.id)), queryFn: () => api.get<Page<Deposit>>("/deposits", first(w.id)) })),
+  });
+  const executions = useQueries({
+    queries: wallets.map((w) => ({ queryKey: qk.executions(first(w.id)), queryFn: () => api.get<Page<Execution>>("/executions", first(w.id)) })),
+  });
+  return new Set(
+    wallets
+      .filter((_, i) => balances[i]?.data?.every((b) => b.amount === "0") && deposits[i]?.data?.total === 0 && executions[i]?.data?.total === 0)
+      .map((w) => w.id),
+  );
 }
 
 export function useCreateWallet() {

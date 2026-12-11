@@ -1,6 +1,7 @@
 import { useState } from "react";
+import { Link } from "react-router";
 import { ExternalLinkIcon } from "lucide-react";
-import { CHAINS, explorerUrl, type ChainKey, type Wallet } from "@diversify/shared";
+import { CHAINS, explorerUrl, type ChainKey, type Strategy, type Wallet } from "@diversify/shared";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -11,17 +12,26 @@ import { SectionHead, Surface } from "@/components/common/section";
 import { SourcesGear } from "@/components/common/sources-gear";
 import { useT } from "@/lib/i18n";
 import { chainShortName } from "./chain-names";
-import { CreateWalletDialog } from "./create-wallet-dialog";
 import { QrCode } from "./qr-code";
+import { groupWallets, type StrategyWallet } from "./wallet-groups";
 
-/** The deposit addresses of one chain, enabled first. Vault-role wallets hold bought tokens and don't take deposits. */
-function depositWallets(wallets: Wallet[], chain: ChainKey): Wallet[] {
-  return wallets.filter((w) => w.chain === chain && w.role === "deposit").sort((a, b) => Number(b.enabled) - Number(a.enabled));
+/**
+ * The deposit addresses of one chain: the strategies' own, enabled first. A wallet no strategy uses is not offered,
+ * since money sent there is not invested. Vault-role wallets hold bought tokens and don't take deposits.
+ */
+function depositWallets(wallets: Wallet[], strategies: Strategy[], chain: ChainKey): StrategyWallet[] {
+  return groupWallets(
+    wallets.filter((w) => w.chain === chain && w.role === "deposit"),
+    strategies,
+  ).strategies.sort((a, b) => Number(b.wallet.enabled) - Number(a.wallet.enabled));
 }
 
+const nameOf = ({ strategies }: StrategyWallet) => strategies.map((s) => s.name).join(" · ");
+
 /** QR and address as one centered stack; side by side once the card is wide enough (container query on the card). */
-function AddressPanel({ wallet }: { wallet: Wallet }) {
+function AddressPanel({ option }: { option: StrategyWallet }) {
   const t = useT();
+  const { wallet } = option;
   const chain = CHAINS[wallet.chain];
   return (
     <div className="flex flex-col items-center gap-6 text-center @md:flex-row @md:gap-8 @md:text-left">
@@ -31,7 +41,7 @@ function AddressPanel({ wallet }: { wallet: Wallet }) {
       <div className="flex w-full min-w-0 flex-1 flex-col items-center gap-4 @md:items-start">
         <div className="flex flex-col items-center gap-1.5 @md:items-start">
           <p className="flex flex-wrap items-center justify-center gap-2 text-sm text-muted-foreground @md:justify-start">
-            <span className="min-w-0 [overflow-wrap:anywhere]">{wallet.label}</span>
+            <span className="min-w-0 [overflow-wrap:anywhere]">{nameOf(option)}</span>
             {wallet.keySource === "contract" && <Badge variant="info">{t("wallets.contract.title")}</Badge>}
             {!wallet.enabled && <Badge variant="warning">{t("home.brief.paused")}</Badge>}
           </p>
@@ -59,13 +69,13 @@ function AddressPanel({ wallet }: { wallet: Wallet }) {
 }
 
 /** Primary block one: where to send money. One address with a QR per chain. */
-export function ReceiveCard({ wallets, chains }: { wallets: Wallet[]; chains: ChainKey[] }) {
+export function ReceiveCard({ wallets, strategies, chains }: { wallets: Wallet[]; strategies: Strategy[]; chains: ChainKey[] }) {
   const t = useT();
   const [picked, setPicked] = useState<ChainKey | null>(null);
   const [walletId, setWalletId] = useState<string | null>(null);
   const chain = picked && chains.includes(picked) ? picked : chains[0];
-  const options = chain ? depositWallets(wallets, chain) : [];
-  const wallet = options.find((w) => w.id === walletId) ?? options[0];
+  const options = chain ? depositWallets(wallets, strategies, chain) : [];
+  const option = options.find((o) => o.wallet.id === walletId) ?? options[0];
 
   return (
     <Surface className="@container flex flex-col gap-6 p-5 sm:p-6 lg:p-8">
@@ -95,42 +105,36 @@ export function ReceiveCard({ wallets, chains }: { wallets: Wallet[]; chains: Ch
             </TabsList>
           )}
           <TabsContent value={chain} className="flex flex-1 flex-col justify-center gap-6 text-base">
-            {wallet ? (
+            {option ? (
               <>
                 {options.length > 1 && (
-                  <Select value={wallet.id} onValueChange={setWalletId}>
+                  <Select value={option.wallet.id} onValueChange={setWalletId}>
                     <SelectTrigger aria-label={t("wallets.receive.whichAddress")} className="h-10 w-full">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
                       <SelectGroup>
-                        {options.map((w) => (
-                          <SelectItem key={w.id} value={w.id}>
-                            {w.label}
+                        {options.map((o) => (
+                          <SelectItem key={o.wallet.id} value={o.wallet.id}>
+                            {nameOf(o)}
                           </SelectItem>
                         ))}
                       </SelectGroup>
                     </SelectContent>
                   </Select>
                 )}
-                <AddressPanel key={wallet.id} wallet={wallet} />
+                <AddressPanel key={option.wallet.id} option={option} />
               </>
             ) : (
               <div className="flex flex-col items-center gap-4 py-6 text-center">
                 <ChainIcon chain={chain} size={40} />
                 <div className="flex flex-col gap-1">
-                  <p className="text-lg font-semibold">{t("wallets.receive.noAddress", { chain: chainShortName(chain) })}</p>
-                  <p className="text-sm text-muted-foreground">{t("wallets.receive.createToReceive")}</p>
+                  <p className="text-lg font-semibold">{t("wallets.receive.noStrategy", { chain: chainShortName(chain) })}</p>
+                  <p className="text-sm text-muted-foreground">{t("wallets.receive.strategyToReceive")}</p>
                 </div>
-                <CreateWalletDialog
-                  key={chain}
-                  defaultChain={chain}
-                  trigger={
-                    <Button size="lg" className="h-11 rounded-xl px-5 text-base">
-                      {t("home.deposit.create")}
-                    </Button>
-                  }
-                />
+                <Button asChild size="lg" className="h-11 rounded-xl px-5 text-base">
+                  <Link to="/strategies?new=1">{t("home.brief.newStrategy")}</Link>
+                </Button>
               </div>
             )}
           </TabsContent>

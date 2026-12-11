@@ -43,12 +43,23 @@ interface Sent extends Planned {
   queued: Execution;
 }
 
+interface Props {
+  wallet: Wallet | null;
+  initialTo?: string | undefined;
+  /**
+   * Empties a wallet no strategy uses: among your own wallets only strategy wallets are offered, and the first of them
+   * is picked until the owner chooses another destination.
+   */
+  sweep?: boolean | undefined;
+  onClose: () => void;
+}
+
 /** Move funds from one wallet: to a saved address or to another of your wallets, one token or all of them, with a review step. */
-export function WithdrawDialog({ wallet, initialTo, onClose }: { wallet: Wallet | null; initialTo?: string | undefined; onClose: () => void }) {
+export function WithdrawDialog({ wallet, initialTo, sweep = false, onClose }: Props) {
   const t = useT();
   return (
     <Modal open={wallet !== null} onOpenChange={(o) => !o && onClose()} size="sm" title={wallet ? t("wallets.transfer.title", { label: wallet.label }) : ""}>
-      {wallet && <TransferForm key={`${wallet.id}:${initialTo ?? ""}`} wallet={wallet} initialTo={initialTo} onClose={onClose} />}
+      {wallet && <TransferForm key={`${wallet.id}:${initialTo ?? ""}:${sweep}`} wallet={wallet} initialTo={initialTo} sweep={sweep} onClose={onClose} />}
     </Modal>
   );
 }
@@ -62,7 +73,7 @@ function feeText(value: bigint, decimals: number): string {
   return formatUnits(((value + step - 1n) / step) * step, decimals, decimals);
 }
 
-function TransferForm({ wallet, initialTo, onClose }: { wallet: Wallet; initialTo: string | undefined; onClose: () => void }) {
+function TransferForm({ wallet, initialTo, sweep, onClose }: { wallet: Wallet; initialTo: string | undefined; sweep: boolean; onClose: () => void }) {
   const t = useT();
   const chain = CHAINS[wallet.chain];
   const balances = useWalletBalances(wallet.id);
@@ -80,8 +91,10 @@ function TransferForm({ wallet, initialTo, onClose }: { wallet: Wallet; initialT
   const [error, setError] = useState<string | null>(null);
   const [sent, setSent] = useState<Sent[]>([]);
 
-  const { own, saved } = useDestinations(wallet);
-  const dest = [...own, ...saved].find((d) => d.address.toLowerCase() === to.toLowerCase());
+  const { own, saved } = useDestinations(wallet, sweep);
+  // A sweep starts on the first strategy wallet (they come first) until the owner picks another destination.
+  const chosen = to || (sweep ? (own[0]?.address ?? "") : "");
+  const dest = [...own, ...saved].find((d) => d.address.toLowerCase() === chosen.toLowerCase());
 
   const selected = asset === ALL ? null : asset === NATIVE ? native : tokens.find((b) => b.asset === asset);
   // A contract wallet's operator pays its fees: nothing to estimate, and all of it can be sent.
@@ -214,6 +227,7 @@ function TransferForm({ wallet, initialTo, onClose }: { wallet: Wallet; initialT
 
   return (
     <div className="flex flex-col gap-5">
+      {sweep && <p className="text-sm text-muted-foreground">{t("wallets.transfer.sweepNote")}</p>}
       <Field>
         <FieldLabel>{t("wallets.transfer.what")}</FieldLabel>
         <ul className="flex flex-col gap-1" role="radiogroup" aria-label={t("wallets.transfer.what")}>
@@ -331,9 +345,10 @@ function usdOf(b: { amount: string; decimals: number; usdValue: number | null },
 
 /**
  * Where funds may go, as the server allows it: another enabled wallet on this chain whose key is held here (strategy wallets
- * first), or a saved address on this chain. Never a typed address.
+ * first), or a saved address on this chain. Never a typed address. A sweep moves money to where it is invested, so it
+ * offers only strategy wallets among your own, never another wallet no strategy uses.
  */
-function useDestinations(wallet: Wallet): { own: Destination[]; saved: Destination[] } {
+function useDestinations(wallet: Wallet, sweep: boolean): { own: Destination[]; saved: Destination[] } {
   const wallets = useWallets();
   const book = useAddressBook();
   const strategies = useStrategies();
@@ -353,6 +368,7 @@ function useDestinations(wallet: Wallet): { own: Destination[]; saved: Destinati
         balance: usd !== null ? formatUsd(usd) : coin ? `${formatUnits(coin.amount, coin.decimals, 6)} ${chain.nativeSymbol}` : null,
       };
     })
+    .filter((d) => !sweep || d.strategies.length > 0)
     .sort((a, b) => Number(b.strategies.length > 0) - Number(a.strategies.length > 0));
   const saved = (book.data ?? [])
     .filter((e) => e.chain === wallet.chain)

@@ -42,10 +42,11 @@ export default function StrategyListPage() {
   const [funding, setFunding] = useState<Strategy | null>(null);
   const [params, setParams] = useSearchParams();
 
-  // ?new=1 opens an empty editor (used by links from other places).
+  // ?new=1 opens an empty editor (used by links from other places); with &wallet=<id> it starts on that wallet's address.
   useEffect(() => {
     if (params.get("new") !== "1" || !wallets.data) return;
-    setTarget({});
+    const walletId = params.get("wallet");
+    setTarget(walletId && wallets.data.some((w) => w.id === walletId) ? { seed: { addressMode: "existing", walletId } } : {});
     setParams({}, { replace: true });
   }, [params, wallets.data, setParams]);
 

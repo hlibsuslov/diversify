@@ -784,18 +784,33 @@ export function buildWallets(): Wallet[] {
       enabled: true,
       createdAt: iso(4 * DAY),
     },
+    // What setup made in older versions: an index-0 address per chain. This one never received anything.
+    {
+      id: "w_bsc0",
+      chain: "bsc",
+      address: "0x4D1b6E0a92C37f58B1e3d0A7c95F2b84E6a13C07",
+      label: "BNB Smart Chain deposits",
+      role: "deposit",
+      hasKey: true,
+      keySource: "seed",
+      derivationPath: "m/44'/60'/0'/0/0",
+      vault: null,
+      enabled: true,
+      createdAt: iso(45 * DAY),
+    },
   ];
 }
 
 export function buildGas(walletId: string): GasStatus {
-  const low = walletId === "w_bsc1" || walletId === "w_eth_spare";
-  const native = walletId === "w_bsc1" ? "4000000000000000" : walletId === "w_eth_spare" ? "0" : walletId === "w_sol1" ? "38600000000" : "1284000000000000000";
+  const empty = walletId === "w_eth_spare" || walletId === "w_bsc0";
+  const low = walletId === "w_bsc1" || empty;
+  const native = walletId === "w_bsc1" ? "4000000000000000" : empty ? "0" : walletId === "w_sol1" ? "38600000000" : "1284000000000000000";
   return {
     native,
     reserve: walletId === "w_sol1" ? "20000000" : "5000000000000000",
     swapFee: { economy: "310000000000000", standard: "520000000000000", fast: "900000000000000" },
     swapFeeUsd: { economy: 0.31, standard: 0.52, fast: 0.9 },
-    runway: walletId === "w_eth_spare" ? 0 : low ? 12 : walletId === "w_sol1" ? 7700 : 4140,
+    runway: empty ? 0 : low ? 12 : walletId === "w_sol1" ? 7700 : 4140,
     low,
   };
 }
@@ -886,6 +901,10 @@ export function buildBalances(): Record<string, { asset: string; symbol: string;
     w_bsc1: [mk(NATIVE, "BNB", 18, 4.12, 618.2), mk("0x0e09fabb73bd3ade0a17ecc321fd13a19e81ce82", "CAKE", 18, 260.3, 2.64)],
     w_sol1: [mk(NATIVE, "SOL", 9, 38.6, 187.4), mk("JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN", "JUP", 6, 3120.75, 0.84)],
     w_eth2: [mk(NATIVE, "ETH", 18, 12.5, 3412.5)],
+    w_eth_mix: [mk(NATIVE, "ETH", 18, 1.284, 3412.5), mk("0x514910771af9ca656af840dff83e8264ecf986ca", "LINK", 18, 18.5, 18.74)],
+    // No strategy uses it, so these dollars are not invested: the Wallets page offers to sweep or attach them.
+    w_eth_spare: [mk(NATIVE, "ETH", 18, 0, 3412.5), mk("0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48", "USDC", 6, 240.5, 1)],
+    w_bsc0: [mk(NATIVE, "BNB", 18, 0, 618.2)],
   };
 }
 

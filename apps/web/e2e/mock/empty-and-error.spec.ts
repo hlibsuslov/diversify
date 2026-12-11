@@ -16,7 +16,7 @@ test("?mock=empty: every page explains that there is nothing yet", async ({ page
   await expect(main.getByText(t("strategies.list.emptyDesc"))).toBeVisible();
 
   await goTo(page, "wallets");
-  await expect(main.getByText(t("wallets.receive.noAddress", { chain: "Ethereum" }))).toBeVisible();
+  await expect(main.getByText(t("wallets.receive.noStrategy", { chain: "Ethereum" }))).toBeVisible();
 
   await goTo(page, "activity");
   await expect(main.getByText(t("activity.noActivity"))).toBeVisible();

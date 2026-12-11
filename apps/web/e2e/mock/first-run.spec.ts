@@ -49,9 +49,21 @@ test("first run: setup code, master password, recovery phrase, then Home", async
   await test.step("recovery phrase: write it down, then prove it", async () => {
     await expect(page.getByRole("heading", { name: t("auth.setup.phraseTitle") })).toBeVisible();
     await page.getByRole("button", { name: new RegExp(t("auth.setup.createPhrase")) }).click();
+    // What the panel asks the API for, read off the mock's fetch: the phrase alone, no wallet.
+    await page.evaluate(() => {
+      const sent: unknown[] = [];
+      Object.assign(window, { seedRequests: sent });
+      const mock = window.fetch;
+      window.fetch = (input, init) => {
+        if (String(input) === "/api/vault/seed") sent.push(JSON.parse(String(init?.body)));
+        return mock(input, init);
+      };
+    });
     await page.getByRole("button", { name: t("wallets.security.seed.submitCreate") }).click();
     const phrase = await words(page);
     expect(phrase).toHaveLength(24);
+    // Each strategy derives its own address when it is created; setup no longer asks for deposit wallets.
+    expect(await page.evaluate(() => (window as unknown as { seedRequests: unknown[] }).seedRequests)).toEqual([{ mode: "generate", words: 24 }]);
     await page.getByRole("button", { name: t("wallets.security.seed.written") }).click();
 
     // Three positions are asked, at random: read which from the labels ("Word 7").

@@ -1,10 +1,10 @@
 import { useState } from "react";
-import { EllipsisVerticalIcon, KeyRoundIcon, SendIcon, Trash2Icon } from "lucide-react";
+import { EllipsisVerticalIcon, KeyRoundIcon, LinkIcon, SendIcon, Trash2Icon } from "lucide-react";
 import { toast } from "sonner";
-import { formatUnits, type Balance, type Wallet } from "@diversify/shared";
+import { formatUnits, type Balance, type Strategy, type Wallet } from "@diversify/shared";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Field, FieldLabel } from "@/components/ui/field";
@@ -92,12 +92,24 @@ function KeySourceBadge({ wallet }: { wallet: Wallet }) {
   );
 }
 
-export function WalletCard({ wallet, onWithdraw, onReveal }: { wallet: Wallet; onWithdraw: (w: Wallet) => void; onReveal: (w: Wallet) => void }) {
+interface WalletCardProps {
+  wallet: Wallet;
+  /** The strategies that take deposits at this address: the card is named after them. */
+  strategies?: Strategy[] | undefined;
+  onWithdraw: (w: Wallet) => void;
+  onReveal: (w: Wallet) => void;
+  /** For a wallet no strategy uses: the two ways to put its money to work. */
+  onAttach?: ((w: Wallet) => void) | undefined;
+  onSweep?: ((w: Wallet) => void) | undefined;
+}
+
+export function WalletCard({ wallet, strategies, onWithdraw, onReveal, onAttach, onSweep }: WalletCardProps) {
   const t = useT();
   const update = useUpdateWallet();
   const remove = useDeleteWallet();
   const [deleting, setDeleting] = useState(false);
   const [ack, setAck] = useState(false);
+  const title = strategies?.length ? strategies.map((s) => s.name).join(" · ") : wallet.label;
 
   return (
     <Card className={cn("min-w-0 rounded-3xl [--card-spacing:--spacing(5)] sm:[--card-spacing:--spacing(6)]", !wallet.enabled && "opacity-75")}>
@@ -105,13 +117,13 @@ export function WalletCard({ wallet, onWithdraw, onReveal }: { wallet: Wallet; o
         {/* Title block takes what is left; the actions wrap onto their own line instead of pushing past the card edge. */}
         <div className="flex min-w-0 flex-wrap items-start justify-between gap-x-3 gap-y-2">
           <CardTitle className="flex min-w-0 flex-1 basis-44 flex-wrap items-center gap-x-2 gap-y-1">
-            <span className="line-clamp-2 min-w-0 [overflow-wrap:anywhere]" title={wallet.label}>
-              {wallet.label}
+            <span className="line-clamp-2 min-w-0 [overflow-wrap:anywhere]" title={title}>
+              {title}
             </span>
             <ChainBadge chain={wallet.chain} />
           </CardTitle>
           <div className="flex shrink-0 items-center gap-1">
-            {wallet.hasKey && (
+            {wallet.hasKey && !onSweep && (
               <Button variant="outline" size="sm" className="mr-1 h-8" onClick={() => onWithdraw(wallet)}>
                 {t("wallets.transfer.button")}
               </Button>
@@ -149,6 +161,7 @@ export function WalletCard({ wallet, onWithdraw, onReveal }: { wallet: Wallet; o
           </div>
         </div>
         <CardDescription className="flex min-w-0 flex-col gap-1.5">
+          {title !== wallet.label && <span className="[overflow-wrap:anywhere]">{t("wallets.card.walletLabel", { label: wallet.label })}</span>}
           <Address value={wallet.address} chain={wallet.chain} head={10} tail={8} />
           <span className="flex flex-wrap gap-1.5">
             <Badge variant="neutral">{wallet.role === "deposit" ? t("wallets.card.roleDeposit") : t("wallets.card.roleVault")}</Badge>
@@ -168,6 +181,22 @@ export function WalletCard({ wallet, onWithdraw, onReveal }: { wallet: Wallet; o
         <p className="mb-2 text-xs font-medium text-muted-foreground">{t("wallets.card.balances")}</p>
         <BalanceList wallet={wallet} />
       </CardContent>
+      {(onSweep || onAttach) && (
+        <CardFooter className="flex flex-wrap gap-2">
+          {onSweep && wallet.hasKey && (
+            <Button variant="outline" size="sm" onClick={() => onSweep(wallet)} aria-label={t("wallets.card.sweepAria", { label: wallet.label })}>
+              <SendIcon data-icon="inline-start" />
+              {t("wallets.card.sweep")}
+            </Button>
+          )}
+          {onAttach && (
+            <Button variant="outline" size="sm" onClick={() => onAttach(wallet)} aria-label={t("wallets.card.attachAria", { label: wallet.label })}>
+              <LinkIcon data-icon="inline-start" />
+              {t("wallets.card.attach")}
+            </Button>
+          )}
+        </CardFooter>
+      )}
       <ConfirmDialog
         open={deleting}
         onOpenChange={(o) => {

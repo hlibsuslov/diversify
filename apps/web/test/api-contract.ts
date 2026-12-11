@@ -418,7 +418,17 @@ export const ROUTES: Record<string, RouteContract> = {
     declared: "Strategy",
     schema: Strategy,
     input: StrategyInput,
-    samples: (s) => s.strategies.map((st) => ({ path: `/strategies/${st.id}`, body: { ...strategyInput(st), name: `${st.name} (edited)` } })),
+    samples: async (s, call) => {
+      // Attaching a wallet no strategy uses: a strategy with no deposits or trades yet moves to it.
+      const spare = pick(s.wallets, "wallet no strategy uses", (w) => w.hasKey && w.keySource === "seed" && !s.strategies.some((st) => st.walletId === w.id));
+      const fresh = pick(s.strategies, "strategy on the spare wallet's chain", (st) => st.chain === spare.chain);
+      const made = await call("POST", "/strategies", { ...strategyInput(fresh), name: "No history yet", enabled: false });
+      const moved = made.body as Strategy;
+      return [
+        ...s.strategies.map((st) => ({ path: `/strategies/${st.id}`, body: { ...strategyInput(st), name: `${st.name} (edited)` } })),
+        { path: `/strategies/${moved.id}`, body: { ...strategyInput(moved), walletId: spare.id } },
+      ];
+    },
   },
   "PATCH /strategies/:id": {
     declared: "Strategy",

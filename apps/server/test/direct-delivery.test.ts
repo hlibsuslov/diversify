@@ -899,6 +899,30 @@ describe("own deliveries are not deposits", () => {
     ).toBe("ignored");
   });
 
+  it("a sweep from a wallet no strategy uses is a deposit for the strategy whose wallet it reaches", async () => {
+    // The panel's Sweep is a withdrawal between own wallets: unlike a buy or a forward, it is the owner's own move, and
+    // the strategy on the receiving address invests it.
+    const spare = await setupWallet("No strategy here");
+    const target = await setupWallet("Strategy wallet");
+    const running = await strategy(target.id, { name: "Running", items: [{ token: mETH, weightBps: 10_000 }] });
+    app.chains.mock.injectDeposit(spare.address, mUSD, 100n * 10n ** 6n);
+    await app.monitor.tick("mock");
+    expect(app.store.openCredits(running.id)).toHaveLength(0);
+
+    const sweep = await call<Execution>("POST", "/api/withdraw", { walletId: spare.id, asset: mUSD, amount: "100000000", to: target.address, confirm: true });
+    expect(sweep.status, JSON.stringify(sweep.body)).toBe(200);
+    const done = await app.executor.drive(sweep.body.id);
+    expect(done.status).toBe("confirmed");
+    expect(await balance(target.address, mUSD)).toBe(100n * 10n ** 6n);
+
+    await app.monitor.tick("mock");
+    const seen = app.store.db
+      .prepare("SELECT status, from_address AS fromAddress FROM deposits WHERE wallet_id = ? AND tx_hash = ?")
+      .all(target.id, done.txHash);
+    expect(seen).toEqual([{ status: "confirmed", fromAddress: spare.address }]);
+    expect(app.store.openCredits(running.id).map((c) => [c.asset, c.amount])).toEqual([[mUSD, "100000000"]]);
+  });
+
   it("finds our transaction by any of its hashes, including an earlier attempt", async () => {
     const w = await setupWallet();
     await toBook(COLD);
