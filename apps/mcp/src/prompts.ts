@@ -1,6 +1,6 @@
 import { z } from "zod";
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { GUIDE, GUIDE_URI, designStrategyText, reviewPortfolioText } from "./guide.ts";
+import { ResourceTemplate, type McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { GUIDE, GUIDE_URI, LEGACY_GUIDE_URI, designStrategyText, reviewPortfolioText } from "./guide.ts";
 
 /** Registers the guide resource and the two workflow prompts. */
 export function registerPrompts(server: McpServer): void {
@@ -12,6 +12,13 @@ export function registerPrompts(server: McpServer): void {
       description: "How to configure Accrue safely: what a key can and cannot do, concepts, asset selection, sizing for small deposits and the approval workflow.",
       mimeType: "text/markdown",
     },
+    async (uri) => ({ contents: [{ uri: uri.href, mimeType: "text/markdown", text: GUIDE }] }),
+  );
+  // The former address answers too until 0.4.0. A template without a list callback is readable but absent from resources/list.
+  server.registerResource(
+    "guide-former-address",
+    new ResourceTemplate(LEGACY_GUIDE_URI, { list: undefined }),
+    { title: "Former address of the guide", description: `Same text as ${GUIDE_URI}; kept until 0.4.0.`, mimeType: "text/markdown" },
     async (uri) => ({ contents: [{ uri: uri.href, mimeType: "text/markdown", text: GUIDE }] }),
   );
 

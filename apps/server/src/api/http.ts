@@ -12,7 +12,7 @@ import { ZodError } from "zod";
 import type { App } from "../app.ts";
 import { errorMessage } from "../chains/registry.ts";
 import { VaultLockedError } from "../vault/vault.ts";
-import { AuthError, SESSION_COOKIE, type Principal } from "./auth.ts";
+import { AuthError, LEGACY_SESSION_COOKIE, SESSION_COOKIE, type Principal } from "./auth.ts";
 import { registerAdminRoutes } from "./routes-admin.ts";
 import { registerIntegrationRoutes } from "./routes-integrations.ts";
 import { registerKeyRoutes } from "./routes-keys.ts";
@@ -93,7 +93,7 @@ export async function buildServer(app: App): Promise<FastifyInstance> {
     const path = canonicalPath(req);
     if (path === null) return reply.code(400).send({ error: "bad_request", message: "Malformed path" });
     if (!path.startsWith("/api/")) return;
-    req.principal = authenticate(app, req);
+    req.principal = authenticate(app, req, reply);
     if (PUBLIC.has(path)) return;
     if (!req.principal) return reply.code(401).send({ error: "unauthorized", message: "Sign in required" });
     if (req.principal.kind === "apikey" && !apiKeyAllowed(req.principal.scope, req.method, path)) {
@@ -149,11 +149,21 @@ export async function buildServer(app: App): Promise<FastifyInstance> {
   return server;
 }
 
-function authenticate(app: App, req: FastifyRequest): Principal | null {
+function authenticate(app: App, req: FastifyRequest, reply: FastifyReply): Principal | null {
   const header = req.headers.authorization;
   if (header?.startsWith("Bearer ")) return app.auth.apiKey(header.slice(7).trim());
   if (app.auth.mode === "none") return { kind: "local", address: null, scope: "admin" };
-  return app.auth.session(req.cookies[SESSION_COOKIE]);
+  const token = req.cookies[SESSION_COOKIE];
+  if (token !== undefined) return app.auth.session(token);
+  // A session from before the rename: still valid until 0.4.0, and moved to the current cookie on first use.
+  const legacy = req.cookies[LEGACY_SESSION_COOKIE];
+  if (legacy === undefined) return null;
+  const principal = app.auth.session(legacy);
+  if (principal) {
+    setSessionCookie(app, reply, legacy);
+    clearSessionCookie(app, reply, LEGACY_SESSION_COOKIE);
+  }
+  return principal;
 }
 
 /**
@@ -212,4 +222,9 @@ export function setSessionCookie(app: App, reply: FastifyReply, token: string): 
   reply.setCookie(SESSION_COOKIE, token, {
     httpOnly: true, sameSite: "strict", secure: app.config.cookieSecure, path: "/", maxAge: app.config.sessionHours * 3600,
   });
+}
+
+/** Removes a session cookie (the current or the former one), with the attributes it was set with. */
+export function clearSessionCookie(app: App, reply: FastifyReply, name: string): void {
+  reply.clearCookie(name, { httpOnly: true, sameSite: "strict", secure: app.config.cookieSecure, path: "/" });
 }

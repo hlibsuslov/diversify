@@ -204,7 +204,7 @@ describe("shutdown", () => {
     const first = app.store.getCursor("w1");
     app.stop();
     app.stop();
-    const wal = join(dir, "accrue.sqlite-wal");
+    const wal = join(dir, "diversify.sqlite-wal");
     expect(!existsSync(wal) || statSync(wal).size === 0).toBe(true);
 
     const reopened = await createApp(loadConfig({ DIVERSIFY_DATA_DIR: dir, DIVERSIFY_CHAINS: "mock", DIVERSIFY_AUTH: "none" }));

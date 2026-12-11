@@ -47,7 +47,7 @@ async function ownerSession(account: Evm): Promise<Record<string, string>> {
     payload: { kind: "evm", address: account.address, message: ch.body.message, signature: await account.signMessage({ message: ch.body.message }), setupCode: code },
   });
   expect(res.statusCode).toBe(200);
-  return { cookie: `accrue_session=${res.cookies.find((c) => c.name === "accrue_session")!.value}` };
+  return { cookie: `diversify_session=${res.cookies.find((c) => c.name === "diversify_session")!.value}` };
 }
 
 async function signInAs(kind: "evm" | "solana", wallet: Evm | Sol) {
@@ -93,7 +93,7 @@ describe("linking sign-in wallets", () => {
 
     const res = await signInAs("solana", sol);
     expect(res.statusCode).toBe(200);
-    const solSession = { cookie: `accrue_session=${res.cookies.find((c) => c.name === "accrue_session")!.value}` };
+    const solSession = { cookie: `diversify_session=${res.cookies.find((c) => c.name === "diversify_session")!.value}` };
     const list = await call<AuthAdmin[]>("GET", "/api/auth/admins", undefined, solSession);
     expect(list.body.find((a) => a.current)?.address).toBe(sol.address);
   });
@@ -129,7 +129,7 @@ describe("linking sign-in wallets", () => {
     await link(session, "solana", second);
     const ch = await call<{ message: string }>("POST", "/api/auth/link/challenge", { kind: "solana", address: sol.address }, session);
     const secondSession = await signInAs("solana", second);
-    const other = { cookie: `accrue_session=${secondSession.cookies.find((c) => c.name === "accrue_session")!.value}` };
+    const other = { cookie: `diversify_session=${secondSession.cookies.find((c) => c.name === "diversify_session")!.value}` };
     const stolen = await call("POST", "/api/auth/link/verify", { kind: "solana", address: sol.address, message: ch.body.message, signature: sol.sign(ch.body.message) }, other);
     expect(stolen.status).toBe(400);
     expect(storedAdmins()).toHaveLength(2);
@@ -196,7 +196,7 @@ describe("unlinking sign-in wallets", () => {
     const sol = solana();
     await link(session, "solana", sol);
     const res = await signInAs("solana", sol);
-    const solSession = { cookie: `accrue_session=${res.cookies.find((c) => c.name === "accrue_session")!.value}` };
+    const solSession = { cookie: `diversify_session=${res.cookies.find((c) => c.name === "diversify_session")!.value}` };
     expect((await call("GET", "/api/overview", undefined, solSession)).status).toBe(200);
 
     const removed = await call<AuthAdmin[]>("DELETE", `/api/auth/admins/solana/${sol.address}`, undefined, session);
@@ -215,7 +215,7 @@ describe("unlinking sign-in wallets", () => {
 
     const sol = solana();
     await link(session, "solana", sol);
-    const solSession = { cookie: `accrue_session=${(await signInAs("solana", sol)).cookies.find((c) => c.name === "accrue_session")!.value}` };
+    const solSession = { cookie: `diversify_session=${(await signInAs("solana", sol)).cookies.find((c) => c.name === "diversify_session")!.value}` };
     // Each wallet may remove the other, never itself.
     expect((await call("DELETE", `/api/auth/admins/solana/${sol.address}`, undefined, solSession)).status).toBe(409);
     expect((await call("DELETE", `/api/auth/admins/evm/${eth.address.toLowerCase()}`, undefined, solSession)).status).toBe(200);
@@ -249,11 +249,11 @@ describe("unlinking sign-in wallets", () => {
     // Sign in with the configured wallet, link a second one, then try to unlink the configured one from it.
     const signin = await signInAs("evm", configured);
     expect(signin.statusCode).toBe(200);
-    const session = { cookie: `accrue_session=${signin.cookies.find((c) => c.name === "accrue_session")!.value}` };
+    const session = { cookie: `diversify_session=${signin.cookies.find((c) => c.name === "diversify_session")!.value}` };
     const linked = await link(session, "solana", sol);
     expect(linked.body.map((a) => [a.address, a.configured])).toEqual([[configured.address.toLowerCase(), true], [sol.address, false]]);
 
-    const solSession = { cookie: `accrue_session=${(await signInAs("solana", sol)).cookies.find((c) => c.name === "accrue_session")!.value}` };
+    const solSession = { cookie: `diversify_session=${(await signInAs("solana", sol)).cookies.find((c) => c.name === "diversify_session")!.value}` };
     const res = await call<{ error: string }>("DELETE", `/api/auth/admins/evm/${configured.address}`, undefined, solSession);
     expect(res.status).toBe(409);
     expect(res.body.error).toBe("configured");

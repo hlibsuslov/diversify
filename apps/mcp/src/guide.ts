@@ -1,4 +1,6 @@
-export const GUIDE_URI = "accrue://guide";
+export const GUIDE_URI = "diversify://guide";
+/** The guide's address before the rename. Still readable until 0.4.0 (configured agents may have it), but not listed. */
+export const LEGACY_GUIDE_URI = "accrue://guide";
 
 /** What an owner typed into a prompt argument: one line, bounded. */
 function clean(value: string | undefined, fallback: string): string {

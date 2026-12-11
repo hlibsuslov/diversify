@@ -2,6 +2,7 @@ import { EnvConflictError } from "@diversify/shared";
 import { createApp } from "./app.ts";
 import { buildServer } from "./api/http.ts";
 import { loadConfig, type Config } from "./config.ts";
+import { DataDirError, migrateDataFiles } from "./db/data-files.ts";
 import { acquireInstanceLock, InstanceLockedError } from "./db/lock.ts";
 import { IDLE_SETTLE_MS } from "./engine/readiness.ts";
 
@@ -24,6 +25,15 @@ try {
   process.exit(1);
 }
 process.on("exit", releaseLock);
+// With both locks held no engine has the database open: a data directory from before the rename can be migrated now.
+try {
+  const migrated = migrateDataFiles(config.dataDir);
+  if (migrated) console.log(migrated);
+} catch (err) {
+  if (!(err instanceof DataDirError)) throw err;
+  console.error(err.message);
+  process.exit(1);
+}
 const app = await createApp(config);
 const server = await buildServer(app);
 

@@ -1,13 +1,32 @@
-import { join } from "node:path";
 import { loadConfig } from "./config.ts";
+import { DataDirError, dataDirState, dbPath, migrateDataFiles } from "./db/data-files.ts";
 import { openDb } from "./db/db.ts";
+import { acquireInstanceLock, InstanceLockedError } from "./db/lock.ts";
 import { Store } from "./db/store.ts";
 
 /** Maintenance commands that need direct access to the data directory. */
 const [command] = process.argv.slice(2);
 const config = loadConfig();
 if (config.deprecatedEnv.length > 0) console.warn(config.deprecatedEnv.join("\n"));
-const store = new Store(openDb(join(config.dataDir, "accrue.sqlite")));
+
+// The commands work next to a running engine, so they take no lock, except for the one-time rename of a database from
+// before 0.3: that needs both instance locks, exactly as at the engine's start.
+if (["legacy", "both"].includes(dataDirState(config.dataDir))) {
+  try {
+    const release = acquireInstanceLock(config.dataDir);
+    try {
+      const migrated = migrateDataFiles(config.dataDir);
+      if (migrated) console.log(migrated);
+    } finally {
+      release();
+    }
+  } catch (err) {
+    if (!(err instanceof DataDirError || err instanceof InstanceLockedError)) throw err;
+    console.error(err.message);
+    process.exit(1);
+  }
+}
+const store = new Store(openDb(dbPath(config.dataDir)));
 
 switch (command) {
   case "reset-owner":

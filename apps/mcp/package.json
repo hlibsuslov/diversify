@@ -3,7 +3,7 @@
   "version": "0.2.0",
   "private": true,
   "type": "module",
-  "bin": { "accrue-mcp": "./src/main.ts" },
+  "bin": { "diversify-mcp": "./src/main.ts", "accrue-mcp": "./src/legacy-bin.ts" },
   "scripts": {
     "start": "node src/main.ts",
     "typecheck": "tsc --noEmit",

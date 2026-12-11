@@ -1,7 +1,9 @@
 import { createContext, use, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { readStored as readSetting } from "@diversify/shared";
 
 export type Theme = "light" | "dark" | "system";
-const STORAGE_KEY = "accrue-theme";
+/** Also read by the inline script in index.html, which moves a value saved as "accrue-theme" before the first paint. */
+const STORAGE_KEY = "diversify-theme";
 
 interface ThemeContextValue {
   theme: Theme;
@@ -13,7 +15,7 @@ const ThemeContext = createContext<ThemeContextValue | null>(null);
 
 function readStored(): Theme {
   try {
-    const v = localStorage.getItem(STORAGE_KEY);
+    const v = readSetting(localStorage, STORAGE_KEY);
     return v === "light" || v === "dark" ? v : "system";
   } catch {
     return "system";
