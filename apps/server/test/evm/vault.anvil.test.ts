@@ -3,8 +3,7 @@ import type { ChildProcess } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { homedir } from "node:os";
-import { join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { join, resolve } from "node:path";
 import { createPublicClient, createWalletClient, http, pad, toHex, zeroAddress } from "viem";
 import type { Abi, Hex } from "viem";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -15,13 +14,15 @@ import { EvmDriver } from "../../src/chains/evm/index.ts";
 
 /**
  * End-to-end against a local anvil with the real compiled DiversifyVaultFactory and the contracts' own mock router, pool
- * factory, pool and WETH installed at the Sepolia addresses the driver is configured with. Needs
- * `$HOME/.foundry/bin/anvil` and `contracts/out` (run `forge build` in contracts/); skipped otherwise.
+ * factory, pool and WETH installed at the Sepolia addresses the driver is configured with. The contracts live in
+ * hlibsuslov/diversify-vaults: needs `$HOME/.foundry/bin/anvil` and DIVERSIFY_VAULTS_OUT pointing at the `out/` directory
+ * of a `forge build` there (a relative path is taken from where pnpm was started); skipped otherwise.
  * Nothing here touches a real network.
  */
 
 const ANVIL = join(homedir(), ".foundry", "bin", process.platform === "win32" ? "anvil.exe" : "anvil");
-const OUT = fileURLToPath(new URL("../../../../contracts/out/", import.meta.url));
+const OUT_ENV = process.env.DIVERSIFY_VAULTS_OUT;
+const OUT = OUT_ENV ? resolve(process.env.INIT_CWD ?? process.cwd(), OUT_ENV) : "";
 const artifactPath = (file: string, name: string) => join(OUT, file, `${name}.json`);
 const needed = [
   artifactPath("DiversifyVaultFactory.sol", "DiversifyVaultFactory"),
@@ -31,7 +32,15 @@ const needed = [
   artifactPath("Mocks.sol", "MockV3Factory"),
   artifactPath("Mocks.sol", "MockV3Pool"),
 ];
-const available = existsSync(ANVIL) && needed.every(existsSync);
+const missing = needed.find((file) => !existsSync(file));
+const skipReason = !OUT_ENV
+  ? "set DIVERSIFY_VAULTS_OUT to the out/ directory of a diversify-vaults build to run this test"
+  : missing
+    ? `${missing} not found: run \`forge build\` in diversify-vaults and point DIVERSIFY_VAULTS_OUT at its out/`
+    : !existsSync(ANVIL)
+      ? `anvil not found at ${ANVIL} (install Foundry)`
+      : "";
+const available = skipReason === "";
 
 interface Artifact {
   abi: Abi;
@@ -72,7 +81,7 @@ async function freePort(): Promise<number> {
   });
 }
 
-describe.skipIf(!available)("vault mode end to end on local anvil", () => {
+describe.skipIf(!available)(`vault mode end to end on local anvil${available ? "" : ` (skipped: ${skipReason})`}`, () => {
   let anvil: ChildProcess;
   let url = "";
   let rpcId = 0;
