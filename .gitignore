@@ -28,6 +28,12 @@ target/
 bin/
 obj/
 
+# Playwright output (apps/web)
+apps/web/playwright-report/
+apps/web/test-results/
+apps/web/blob-report/
+apps/web/playwright/.cache/
+
 # Logs / temp
 *.log
 *.tmp

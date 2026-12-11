@@ -1,0 +1,26 @@
+import { expect, type Locator, type Page } from "@playwright/test";
+import { t } from "./i18n.ts";
+
+/** One token row of the basket editor, found by its weight box ("Weight of row 2, percent"). */
+export function basketRow(dialog: Locator, n: number): Locator {
+  return dialog.getByRole("listitem").filter({ has: dialog.page().getByLabel(t("baskets.dialog.rowWeightPercent", { n }), { exact: true }) });
+}
+
+/** Picks a token in a row of the basket editor by its symbol. */
+export async function pickToken(page: Page, row: Locator, symbol: string): Promise<void> {
+  // The picker shows "Choose token" or the chosen symbol and has no label of its own; it is the row's only combobox.
+  await row.getByRole("combobox").click();
+  await page.getByRole("option", { name: new RegExp(`^${symbol} `) }).click();
+  await expect(row.getByRole("combobox")).toContainText(symbol);
+}
+
+/** Sets a weight the way a person types it: the box commits on Enter. */
+export async function setWeight(dialog: Locator, n: number, percent: string): Promise<void> {
+  const box = dialog.getByLabel(t("baskets.dialog.rowWeightPercent", { n }), { exact: true });
+  await box.fill(percent);
+  await box.press("Enter");
+}
+
+export function weightOf(dialog: Locator, n: number): Locator {
+  return dialog.getByLabel(t("baskets.dialog.rowWeightPercent", { n }), { exact: true });
+}

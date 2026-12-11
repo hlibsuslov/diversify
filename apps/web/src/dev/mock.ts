@@ -375,8 +375,11 @@ route("POST", "/vaults/prepare", () => {
 });
 route("POST", "/withdraw", ({ body }) => {
   const w = find(db.wallets, body.walletId, "Wallet");
-  if (!db.addressBook.some((e) => e.chain === w.chain && e.address.toLowerCase() === String(body.to).toLowerCase()))
-    throw new MockHttpError(400, "not_in_address_book", `${body.to} is not in the address book for ${CHAINS[w.chain].name}. Add it there first.`);
+  const to = String(body.to).toLowerCase();
+  // Same rule as the server: a saved address or another of your wallets on the same chain.
+  if (to === w.address.toLowerCase()) throw new MockHttpError(400, "same_wallet", "That is the same wallet");
+  if (![...db.addressBook, ...db.wallets].some((e) => e.chain === w.chain && e.address.toLowerCase() === to))
+    throw new MockHttpError(400, "not_in_address_book", `${body.to} is neither in the address book nor one of your wallets on ${CHAINS[w.chain].name}`);
   return newExecution({ kind: "withdraw", chain: w.chain, walletId: w.id, assetIn: body.asset, amountIn: body.amount, toAddress: body.to });
 });
 
