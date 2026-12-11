@@ -571,8 +571,8 @@ describe("COSE keys", () => {
     expect(verifySignature(alg, imported, Buffer.concat([data, Buffer.from([0])]), signature)).toBe(false);
   });
 
-  // BUG: webauthn.ts:125 counts the bytes of n, so a 1024-bit modulus with leading zero bytes passes as 2048 bits.
-  it.fails("refuses a short RSA modulus padded with leading zero bytes", () => {
+  // The length check counts bits: a 1024-bit modulus padded with leading zero bytes to 256 bytes is still too short.
+  it("refuses a short RSA modulus padded with leading zero bytes", () => {
     const { publicKey } = generateKeyPairSync("rsa", { modulusLength: 1024 });
     const n = Buffer.from(publicKey.export({ format: "jwk" }).n!, "base64url");
     const padded = new Map<number, Cbor>([

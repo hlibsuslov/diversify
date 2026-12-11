@@ -122,7 +122,10 @@ export function coseToJwk(cose: Cbor): { alg: CoseAlg; jwk: JsonWebKey } {
   }
   if (alg === -257 && kty === 3) {
     const n = bytes(-1);
-    if (Buffer.from(n, "base64url").length < 256) fail("RSA key shorter than 2048 bits");
+    // Bits, not bytes: leading zero bytes would let a short modulus pass as a long one.
+    const modulus = Buffer.from(n, "base64url");
+    const bits = modulus.length ? BigInt(`0x${modulus.toString("hex")}`).toString(2).length : 0;
+    if (bits < 2048) fail("RSA key shorter than 2048 bits");
     return { alg, jwk: { kty: "RSA", n, e: bytes(-2) } };
   }
   return fail("Unsupported public key algorithm");

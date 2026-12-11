@@ -13,6 +13,8 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 
 - Deleting a wallet while the engine was preparing a trade for it no longer stops the engine: the trade's row is gone,
   so the engine logs it and carries on. Before, the error handler read the missing row and the engine pass failed.
+- A passkey with an RSA key is refused when its modulus is shorter than 2048 bits even if it is padded with leading zero
+  bytes. The check counted bytes, so a padded 1024-bit key could be registered.
 
 ## [0.3.0-rc.1] - 2026-12-11
 
