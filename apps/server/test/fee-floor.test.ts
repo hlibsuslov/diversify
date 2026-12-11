@@ -32,7 +32,7 @@ const BASKET = ISSUE_TOKENS.map(([symbol, priceUsd, weightBps], i) => {
   MOCK_TOKENS.push({ address, symbol: `m${symbol}`, name: `Mock ${symbol}`, decimals: 18, priceUsd });
   return { token: address, weightBps };
 });
-const [AAVE, UNI] = BASKET.map((b) => b.token);
+const [AAVE, UNI, LINK, ENA, ONDO] = BASKET.map((b) => b.token);
 const mUSD = MOCK_TOKENS[0]!.address;
 const mBTC = MOCK_TOKENS[1]!.address;
 const E18 = 10n ** 18n;
@@ -155,6 +155,64 @@ describe("issue #26: a $4.40 deposit into a 7-token basket at ~$0.024 a buy", ()
     const legs = await deposit(w, mUSD, usd(4.4));
     expect(legs).toHaveLength(3);
     for (const e of legs) expect(amountUsd(e)).toBeGreaterThanOrEqual(1);
+  });
+});
+
+describe("catch-up off remembers the tokens a batch left out", () => {
+  it("the next deposit buys the tokens the last one left out, and within a few deposits every token is bought", async () => {
+    issueFees();
+    const w = await wallet();
+    const s = await strategy(w);
+    const bought: string[][] = [];
+    for (let n = 0; n < 6; n++) {
+      const legs = await deposit(w, mUSD, usd(4.4));
+      for (const e of legs) expect(amountUsd(e)).toBeGreaterThanOrEqual(1.2);
+      bought.push(legs.map((e) => e.assetOut!));
+      for (const e of legs) expect((await app.executor.drive(e.id)).status).toBe("confirmed");
+    }
+    expect(bought[0]).toEqual([AAVE, UNI]);
+    expect(new Set(bought[1])).toEqual(new Set([LINK, ENA, ONDO]));
+    expect(new Set(bought.flat())).toEqual(new Set(BASKET.map((b) => b.token)));
+    expect(app.store.openCredits(s.id)).toEqual([]);
+  });
+
+  it("a buy sent back to the pot goes first in the next batch", async () => {
+    issueFees();
+    const w = await wallet();
+    const s = await strategy(w, { maxFeePct: 1 }); // $2.40 a buy: one leg per $4.40 deposit
+    const [first] = await deposit(w, mUSD, usd(4.4));
+    expect(first!.assetOut).toBe(AAVE);
+    expect((await app.executor.drive(first!.id)).status).toBe("confirmed");
+    const [second] = await deposit(w, mUSD, usd(4.4));
+    expect(second!.assetOut).toBe(UNI); // owed since the first deposit
+    // A fee spike while UNI's buy waited: it goes back to the pot unbought.
+    issueFees(0.2, 0.04);
+    const deferred = await app.executor.drive(second!.id);
+    expect(deferred.status).toBe("skipped");
+    expect(app.store.hasReturnedCredit(second!.id)).toBe(true);
+    issueFees();
+    app.store.setKv(`cooldown:${s.id}`, { until: 0, reason: "over" });
+
+    // $8.80 now: by weight AAVE would lead, but UNI is owed the $4.40 it didn't get.
+    const legs = await deposit(w, mUSD, usd(4.4));
+    expect(legs[0]!.assetOut).toBe(UNI);
+    expect(legs.map((e) => e.assetOut)).toContain(AAVE);
+    for (const e of legs) expect(amountUsd(e)).toBeGreaterThanOrEqual(2.4);
+  });
+
+  it("simulated deposits neither use nor change what is owed", async () => {
+    issueFees();
+    const w = await wallet();
+    const s = await strategy(w);
+    await deposit(w, mUSD, usd(4.4));
+    const owed = app.store.getKv(`owed:${s.id}`);
+    expect(owed).not.toEqual({});
+    // A test deposit (the API's simulated deposit on a real chain): paper money, planned without fees, all seven tokens.
+    app.monitor.simulate(app.store.getWallet(w.id)!, mUSD, usd(4.4));
+    await app.scheduler.tick();
+    const paper = app.store.listExecutions({ limit: 1000, offset: 0 }).items.filter((e) => e.strategyId === s.id && e.status === "pending");
+    expect(paper.length).toBeGreaterThanOrEqual(7);
+    expect(app.store.getKv(`owed:${s.id}`)).toEqual(owed);
   });
 });
 

@@ -6,6 +6,7 @@ import {
   intervalDue,
   nextIntervalRun,
   nextSplit,
+  owedAfter,
   splitAmount,
   splitBatch,
   type Leg,
@@ -449,6 +450,93 @@ describe("splitBatch", () => {
   it("never loses base units when splitting amounts", () => {
     const parts = splitAmount(1_000_000_007n, [{ shareBps: 3333 }, { shareBps: 3333 }, { shareBps: 3334 }]);
     expect(parts.reduce((s, p) => s + p, 0n)).toBe(1_000_000_007n);
+  });
+});
+
+describe("what catch-up off owes the tokens a fee floor leaves out", () => {
+  // The basket of issue #26: seven tokens, a $4.40 batch and a $1.20 smallest leg.
+  const issue = [
+    { token: "AAVE", weightBps: 2250 },
+    { token: "UNI", weightBps: 1950 },
+    { token: "LINK", weightBps: 1450 },
+    { token: "ENA", weightBps: 1450 },
+    { token: "ONDO", weightBps: 1450 },
+    { token: "LIT", weightBps: 770 },
+    { token: "FT", weightBps: 680 },
+  ];
+  const batch = (owedUsd: Map<string, number>, extra: Partial<SplitInput> = {}): SplitInput => ({
+    items: issue,
+    catchUpBps: 0,
+    holdingsUsd: null,
+    batchUsd: 4.4,
+    maxAssets: 20,
+    minLegUsd: 1.2,
+    owedUsd,
+    ...extra,
+  });
+  /** Batches in a row, each owing what the one before left out: the USD each token got, and every leg. */
+  const run = (n: number, extra: Partial<SplitInput> = {}) => {
+    let owed = new Map<string, number>();
+    const got = new Map<string, number>();
+    const legs: number[] = [];
+    for (let i = 0; i < n; i++) {
+      const input = batch(owed, extra);
+      const split = splitBatch(input);
+      for (const l of split) {
+        const usd = (l.shareBps / 10_000) * 4.4;
+        got.set(l.token, (got.get(l.token) ?? 0) + usd);
+        legs.push(usd);
+      }
+      owed = owedAfter(input, split, owed);
+    }
+    return { got, legs, owed };
+  };
+
+  it("the tokens a batch left out go first in the next one", () => {
+    const first = splitBatch(batch(new Map()));
+    expect(first.map((l) => l.token)).toEqual(["AAVE", "UNI"]);
+    const owed = owedAfter(batch(new Map()), first, new Map());
+    // Each token left out is owed its share by weight; the two bought got more than theirs and are owed nothing.
+    expect([...owed.keys()]).toEqual(["LINK", "ENA", "ONDO", "LIT", "FT"]);
+    expect(owed.get("LINK")).toBeCloseTo(0.145 * 4.4, 10);
+    expect(splitBatch(batch(owed)).map((l) => l.token)).toEqual(["LINK", "ENA", "ONDO"]);
+  });
+
+  it("buys every token within a few batches, never a leg below the floor, and over many batches by the weights", () => {
+    const short = run(6);
+    expect([...short.got.keys()].sort()).toEqual(issue.map((i) => i.token).sort());
+    const long = run(400);
+    for (const usd of long.legs) expect(usd).toBeGreaterThanOrEqual(1.2);
+    const total = 400 * 4.4;
+    for (const i of issue) expect(long.got.get(i.token)! / total, i.token).toBeCloseTo(i.weightBps / 10_000, 2);
+  });
+
+  it("without catch-up memory the same tokens are bought every time (what the owed map fixes)", () => {
+    const tokens = new Set<string>();
+    for (let n = 0; n < 6; n++) for (const l of splitBatch(batch(new Map()))) tokens.add(l.token);
+    expect([...tokens]).toEqual(["AAVE", "UNI"]);
+  });
+
+  it("owes nothing when the batch buys every token by its weight, and the split stays exactly by weight", () => {
+    const input = batch(new Map(), { batchUsd: 100 });
+    const legs = splitBatch(input);
+    expect(legs).toHaveLength(7);
+    expect(owedAfter(input, legs, new Map())).toEqual(new Map());
+    expect(legs.map((l) => l.shareBps)).toEqual(issue.map((i) => i.weightBps));
+  });
+
+  it("with fewer tokens per batch than the basket holds, only those are owed: the others were never going to be bought", () => {
+    const input = batch(new Map(), { maxAssets: 3 });
+    const legs = splitBatch(input);
+    expect(legs.map((l) => l.token)).toEqual(["AAVE", "UNI"]);
+    expect([...owedAfter(input, legs, new Map()).keys()]).toEqual(["LINK"]);
+  });
+
+  it("is only for catch-up off: a catch-up speed remembers through what is held", () => {
+    const input = batch(new Map([["FT", 50]]), { catchUpBps: 3_000 });
+    expect(owedAfter(input, splitBatch(input), new Map([["FT", 50]]))).toEqual(new Map());
+    // And the owed map changes nothing in its split.
+    expect(splitBatch(input)).toEqual(splitBatch({ ...input, owedUsd: null }));
   });
 });
 

@@ -5,10 +5,11 @@ import type { FeeLevel } from "../chains/types.ts";
 import type { CreditRow, Store, StrategyRow } from "../db/store.ts";
 import { publicExecution } from "../db/store.ts";
 import type { TokenCatalog } from "../tokens/catalog.ts";
-import { activeBasket, holdingsInScope, intervalDue, nextIntervalRun, splitAmount, splitBatch, type Leg, type SplitInput } from "./allocator.ts";
+import { activeBasket, holdingsInScope, intervalDue, nextIntervalRun, owedAfter, splitAmount, splitBatch, type Leg, type SplitInput } from "./allocator.ts";
 import type { EventBus } from "./events.ts";
 import { buyFee, feeFloor, minBuyUsd, usdText, type AssetFee } from "./fees.ts";
 import { isUsMarketOpen, nextUsMarketOpen, stockLegWaits, utcMinute } from "./market-hours.ts";
+import { readOwed, writeOwed } from "./owed.ts";
 import { isStable, STABLECOINS, type PriceService } from "./prices.ts";
 
 interface PotGroup {
@@ -33,6 +34,13 @@ export interface BatchPlan {
   pot: Map<string, bigint>;
   /** The credits behind `pot`, consumed by the batch. */
   credits: CreditRow[];
+  /** USD of each asset of `pot`; null without prices. */
+  potUsd: Map<string, number> | null;
+  /**
+   * What the batch does to what each token is owed (catch-up off, real money only): the split it was planned with, applied
+   * when it is committed; "clear" when a catch-up speed (holdings) remembers instead; null leaves it alone.
+   */
+  owed: SplitInput | "clear" | null;
   gasTopUp: { asset: string; amount: bigint } | null;
   /** USD of stablecoin inputs that the "keep in stablecoins" share leaves untouched. */
   cashKeptUsd: number;
@@ -248,6 +256,8 @@ export class BatchScheduler {
     const credits = spend ? group.credits.filter((c) => spend.has(c.asset)) : group.credits;
     const spendFees = fees?.filter((f) => spend?.has(f.asset)) ?? null;
     const batchUsd = spendFees ? spendFees.reduce((sum, f) => sum + f.usd, 0) : usd;
+    // Catch-up off has no holdings to remember a token the floor left out: what it is owed does (real money only).
+    const owes = spendFees !== null && s.catchUpBps === 0;
     const input: SplitInput = {
       items: basket.items,
       catchUpBps: s.catchUpBps,
@@ -255,6 +265,7 @@ export class BatchScheduler {
       batchUsd,
       maxAssets: s.maxAssetsPerBuy,
       minLegUsd: Math.max(s.minTradeUsd ?? 0, floor?.minLegUsd ?? 0) || null,
+      owedUsd: owes ? readOwed(this.store, s.id) : null,
     };
     const legs = splitBatch(input);
     if (!legs.length) {
@@ -296,6 +307,8 @@ export class BatchScheduler {
       legs,
       pot,
       credits,
+      potUsd: spendFees ? new Map(spendFees.map((f) => [f.asset, f.usd])) : null,
+      owed: owes ? input : spendFees ? "clear" : null,
       gasTopUp,
       cashKeptUsd,
       waitForOpen,
@@ -401,8 +414,17 @@ export class BatchScheduler {
         batchId,
       );
       if (taken !== plan.credits.length) throw new Error("Pot changed while planning; will retry");
+      // Read and written inside the transaction: a buy sent back to the pot meanwhile has added to it (oweReturned).
+      if (plan.owed === "clear") writeOwed(this.store, s.id, new Map());
+      else if (plan.owed) writeOwed(this.store, s.id, owedAfter(plan.owed, plan.legs, readOwed(this.store, s.id)));
       const pot = new Map(plan.pot);
       if (plan.gasTopUp) pot.set(plan.gasTopUp.asset, pot.get(plan.gasTopUp.asset)! - plan.gasTopUp.amount);
+      // What a part of an asset was worth when planned: a buy that goes back to the pot is owed that much (oweReturned).
+      const plannedUsd = (asset: string, part: bigint) => {
+        const usd = plan.potUsd?.get(asset);
+        const all = plan.pot.get(asset);
+        return usd === undefined || !all ? null : (usd * Number(part)) / Number(all);
+      };
       this.store.insertBatch({
         id: batchId,
         strategyId: s.id,
@@ -455,6 +477,7 @@ export class BatchScheduler {
         for (const [assetOut, buy] of buys) {
           const merged = buy.leg.token !== CASH && buy.cashIn > 0n;
           const opens = plan.waitForOpen?.tokens.has(buy.leg.token) ? plan.waitForOpen.at : null;
+          const usd = plannedUsd(asset, buy.amount);
           const e = this.store.insertExecution({
             ...strategyFields,
             kind: "auto_buy",
@@ -470,6 +493,9 @@ export class BatchScheduler {
               currentWeightBps: buy.leg.currentWeightBps,
               cash: buy.leg.token === CASH,
               ...(merged ? { cashMergedIn: buy.cashIn.toString() } : {}),
+              // The leg as the basket names it and what it was worth: owed again if it goes back to the pot.
+              legToken: buy.leg.token,
+              ...(usd !== null ? { plannedUsd: usd } : {}),
               // The owner's delivery policy as it is now, copied like to_address: a later edit of the strategy never changes a buy already planned.
               ...(strategyFields.toAddress ? { delivery: s.destination.mode === "forward" ? (s.destination.delivery ?? "forward") : "forward" } : {}),
               // Run now: the owner's explicit choice, which the executor's market-hours check leaves alone (as the planner did).

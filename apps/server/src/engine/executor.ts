@@ -20,6 +20,7 @@ import { inAddressBook, isAllowedTransferDestination } from "./address-book.ts";
 import { buildDirectRoute, V3_DEXES } from "./direct-route.ts";
 import { chooseDelivery, sameAddress, shortAddress } from "./delivery.ts";
 import { buyFee, usdText } from "./fees.ts";
+import { oweReturned } from "./owed.ts";
 import { applyLimits } from "./limits.ts";
 import { isUsMarketOpen, nextUsMarketOpen, stockLegWaits } from "./market-hours.ts";
 import { toFloat, type Token } from "@diversify/shared";
@@ -656,7 +657,7 @@ export class Executor {
     throw new SkipError(reason);
   }
 
-  /** Gives the leg's money back to the strategy's pot and pauses its batching for a while. */
+  /** Gives the leg's money back to the strategy's pot and pauses its batching for a while; its token goes first next time. */
   private deferToPot(e: ExecutionRow, reason: string, cooldownMs: number): never {
     this.store.transaction(() => {
       this.store.addCredit({
@@ -668,6 +669,7 @@ export class Executor {
         amount: e.amountIn,
         note: `Returned: ${reason}`,
       });
+      oweReturned(this.store, e);
       this.store.setKv(`cooldown:${e.strategyId}`, { until: Date.now() + cooldownMs, reason });
     });
     throw new SkipError(`Deferred: ${reason}; returned to the pot`);
