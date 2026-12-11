@@ -78,9 +78,13 @@ export const SeedPhrase = z.object({ mnemonic: z.string() });
 export const PasswordConfirm = z.object({ password: z.string().min(1) });
 export const PasswordChange = z.object({ current: z.string().min(1), next: z.string().min(12, "Use at least 12 characters") });
 export const RevealedKey = z.object({ privateKey: z.string(), format: z.enum(["hex", "base58"]) });
+/** The `format` field of every vault backup file. Older versions restore only files that carry it. */
+// Frozen identifier from the project's former name ("accrue"). It is part of stored data and key derivation:
+// changing it makes existing vaults, passkeys or backups unreadable. Do not rename.
+export const VAULT_BACKUP_FORMAT = "accrue-vault-backup";
 /** Encrypted backup file: ciphertexts + KDF header only, useless without the master password. */
 export const VaultBackup = z.object({
-  format: z.literal("accrue-vault-backup"),
+  format: z.literal(VAULT_BACKUP_FORMAT),
   version: z.literal(1),
   createdAt: Iso,
   header: z.record(z.string(), z.unknown()),

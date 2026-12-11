@@ -1,6 +1,6 @@
 import { createCipheriv, createDecipheriv, hkdfSync, randomBytes, randomUUID, scrypt as scryptCb, timingSafeEqual } from "node:crypto";
 import { promisify } from "node:util";
-import type { ChainKey, ChainKind, VaultBackup } from "@diversify/shared";
+import { VAULT_BACKUP_FORMAT, type ChainKey, type ChainKind, type VaultBackup } from "@diversify/shared";
 import type { Store } from "../db/store.ts";
 import { addressOfSecret } from "./address.ts";
 import { deriveKey as deriveHdKey, generateMnemonic, indexFromPath, mnemonicToSeed, normalizeMnemonic, validateMnemonic } from "./hd.ts";
@@ -26,7 +26,14 @@ export interface VaultHeader {
 const KDF = { n: 2 ** 17, r: 8, p: 1 };
 /** What a restored header may ask for at most (memory: 128 * n * r bytes must fit deriveKey's maxmem). */
 const MAX_KDF = { n: 2 ** 17, r: 8, p: 4 };
+/** Sealed into every vault header under the master key: opening it proves the password. */
+// Frozen identifier from the project's former name ("accrue"). It is part of stored data and key derivation:
+// changing it makes existing vaults, passkeys or backups unreadable. Do not rename.
 const CHECK_PLAINTEXT = Buffer.from("accrue-vault-check-v1");
+/** HKDF `info` of the key that wraps the master key for a passkey (see passkeyKek). */
+// Frozen identifier from the project's former name ("accrue"). It is part of stored data and key derivation:
+// changing it makes existing vaults, passkeys or backups unreadable. Do not rename.
+const PASSKEY_KEK_INFO = "accrue/vault-kek/v1";
 const VERSION = 1;
 const HEADER_KEY = "vault";
 const SEED_KEY = "vault.seed";
@@ -292,7 +299,7 @@ export class Vault {
     const header = this.requireHeader();
     (await openKey(password, header)).fill(0);
     return {
-      format: "accrue-vault-backup",
+      format: VAULT_BACKUP_FORMAT,
       version: 1,
       createdAt: new Date().toISOString(),
       header: { ...header },
@@ -454,7 +461,7 @@ function checkKey(key: Buffer, header: VaultHeader): boolean {
 /** 32-byte wrapping key from an authenticator's PRF output (HKDF-SHA256, per-credential salt). */
 function passkeyKek(prfOutput: Uint8Array, prfSalt: Uint8Array): Buffer {
   if (prfOutput.length !== 32) throw new VaultError("wrong_passkey", "Passkey returned no usable PRF output");
-  return Buffer.from(hkdfSync("sha256", prfOutput, prfSalt, "accrue/vault-kek/v1", 32));
+  return Buffer.from(hkdfSync("sha256", prfOutput, prfSalt, PASSKEY_KEK_INFO, 32));
 }
 
 /**

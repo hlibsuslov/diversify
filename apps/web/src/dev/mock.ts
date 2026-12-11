@@ -2,7 +2,7 @@
  * Dev-only in-memory API. Enabled with VITE_MOCK=1 (see main.tsx); never part of a production bundle.
  * Query flags on first load: ?mock=signin,setup,vault-new,vault-locked,live,kill,empty,error,bulk
  */
-import { basketDiffIsEmpty, CHAINS, cleanSources, diffBasket, LIVE_CONFIRM_PHRASE, NATIVE, TRUSTED_RANK_MAX, type AddressBookEntry, type Basket, type BasketChange, type ChainKey, type Deposit, type Execution, type QuoteView, type StreamEvent, type Strategy, type Token, type VaultBackup, type Wallet } from "@diversify/shared";
+import { basketDiffIsEmpty, CHAINS, cleanSources, diffBasket, LIVE_CONFIRM_PHRASE, NATIVE, TRUSTED_RANK_MAX, type AddressBookEntry, type Basket, type BasketChange, type ChainKey, type Deposit, type Execution, type QuoteView, type StreamEvent, type Strategy, type Token, VAULT_BACKUP_FORMAT, type VaultBackup, type Wallet } from "@diversify/shared";
 import type { BatchPreview } from "@/lib/types";
 import { setTokenIconResolver } from "@/components/common/token-icon";
 import * as seed from "./mock-data";
@@ -634,7 +634,7 @@ route("POST", "/vault/password", ({ body }) => {
 });
 route("POST", "/vault/backup", ({ body }) => {
   if (body.password === "wrong") throw new MockHttpError(401, "bad_password", "That password is not correct.");
-  const backup: VaultBackup = { format: "accrue-vault-backup", version: 1, createdAt: new Date().toISOString(), header: { kdf: "scrypt" }, seed: seed.hex(64), wallets: [] };
+  const backup: VaultBackup = { format: VAULT_BACKUP_FORMAT, version: 1, createdAt: new Date().toISOString(), header: { kdf: "scrypt" }, seed: seed.hex(64), wallets: [] };
   return backup;
 });
 route("POST", "/vault/restore", ({ body }) => {
