@@ -50,7 +50,7 @@ One execution at a time per wallet keeps EVM nonces ordered; different wallets a
 
 ## Modes
 - `paper` (default): real quotes and, where balances exist, real simulations; nothing signed.
-- `live`: requires `ACCRUE_ALLOW_LIVE=true` **and** the panel switch with a confirmation phrase; the executor
+- `live`: requires `DIVERSIFY_ALLOW_LIVE=true` **and** the panel switch with a confirmation phrase; the executor
   re-checks both right before signing. Simulated deposits are always paper.
 - Simulator chain: full pipeline including signing against in-memory pools; never real funds.
 

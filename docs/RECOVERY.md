@@ -7,7 +7,7 @@ that makes a copied database useless to a thief (see [THREAT_MODEL.md](THREAT_MO
 ## First, look for the password itself
 
 - A password manager or a note where you wrote it down.
-- If you enabled auto-unlock, the password is in the file that `ACCRUE_MASTER_PASSWORD_FILE` points to on the server.
+- If you enabled auto-unlock, the password is in the file that `DIVERSIFY_MASTER_PASSWORD_FILE` points to on the server.
 - A passkey registered earlier (Security, Passkeys) unlocks the vault from that browser without typing the password.
 
 ## If it is really gone

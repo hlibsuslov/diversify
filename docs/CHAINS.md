@@ -15,8 +15,6 @@ works inside the owner's limits: it cannot switch to live mode, withdraw, edit t
 (see [THREAT_MODEL.md](THREAT_MODEL.md)). A new chain driver extends this workspace. It must not widen it: every
 guarantee below exists so that the engine's rails keep holding on the new chain.
 
-Internal package names and environment variables use the `accrue` prefix (`@diversify/shared`, `ACCRUE_*`).
-
 ## The contract: `ChainDriver`
 
 Source: `apps/server/src/chains/types.ts`. One implementation per chain family (`EvmDriver`, `SolanaDriver`,
@@ -146,8 +144,8 @@ it.
    explorer URL templates, `defaultConfirmations`, `defaultGasReserve`). Check `normalizeAsset` for the chain's
    address case rules. The API, panel and MCP server type against this package.
 2. **Config** `apps/server/src/config.ts`: `DEFAULT_RPC` entry (public endpoint, monitoring only),
-   `ACCRUE_RPC_<CHAIN>` env var and the `rpc` map; `ACCRUE_VAULT_FACTORY_<CHAIN>` only if the vault mode applies.
-   Document the variables in `.env.example`. Users enable the chain with `ACCRUE_CHAINS`.
+   `DIVERSIFY_RPC_<CHAIN>` env var and the `rpc` map; `DIVERSIFY_VAULT_FACTORY_<CHAIN>` only if the vault mode applies.
+   Document the variables in `.env.example`. Users enable the chain with `DIVERSIFY_CHAINS`.
 3. **Registry** `apps/server/src/chains/registry.ts`: `create()` builds drivers lazily (no RPC traffic for chains
    without wallets) and passes confirmations from settings. A new family needs a branch here.
 4. **EVM chains** need no new driver: add the key to `EvmChainKey` and an `EVM_CHAIN_CONFIG` entry in
@@ -183,7 +181,7 @@ against it. The executor never sends simulator transactions to a real network, a
 ## Checklist
 
 - [ ] `ChainKey`, `CHAINS` entry, `DexId`s; `normalizeAsset` correct for the address format.
-- [ ] Config: default RPC, `ACCRUE_RPC_<CHAIN>`, `.env.example`; README configuration table.
+- [ ] Config: default RPC, `DIVERSIFY_RPC_<CHAIN>`, `.env.example`; README configuration table.
 - [ ] Driver (or EVM config entry) implementing every method above; registry branch for a new family.
 - [ ] `defaultConfirmations` justified by the chain's reorg/finality model; `defaultGasReserve` covers ~20+ economy
       swaps plus any rent/storage deposits.
