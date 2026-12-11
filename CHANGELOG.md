@@ -71,6 +71,11 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
   above the approval's. Right after the approval's receipt, an RPC node one block behind saw no allowance yet, so a sound
   buy failed with `Simulation failed (swap): STF` after paying for its approval, or it still counted the approval's nonce
   as free and the swap was refused (`nonce too low`). Part of #26.
+- A wallet with a transaction a node may hold now starts nothing else until that transaction settles, also while the
+  engine waits to check or send it again. A retry after an RPC error, or the pause between two expiry checks, let the
+  wallet's next buy start: it signed on the same nonce and could spend the allowance the waiting swap relied on, which
+  is how a swap sat in *Signed* while later buys went through. A transaction only signed and held back by the emergency
+  stop or the live switch doesn't hold the wallet, so withdrawals still go out. Part of #26.
 
 ## [0.3.0-rc.2] - 2026-12-11
 

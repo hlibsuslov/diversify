@@ -1047,6 +1047,8 @@ export interface TxRecord {
   fee?: string;
   amountOut?: string | null;
   lastBroadcastAt?: number;
+  /** Unix ms of the first attempt to send it. From then on a node may hold it, even if that call failed (see Executor.tick). */
+  sentAt?: number;
   /**
    * The swap transaction only: how its output was routed when it was signed, and who it pays. Kept with the transaction, so a
    * tx that lands after it was given up on (or after a restart) is read by what it really was, not by what a later attempt chose.

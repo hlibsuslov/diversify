@@ -135,9 +135,20 @@ export class Executor {
   async tick(): Promise<void> {
     const killSwitch = this.store.getSettings().killSwitch;
     const due = this.store.dueExecutions(ACTIVE, 200);
+    // A wallet with a transaction a node may hold belongs to that execution until the transaction settles, due or not: between
+    // two checks of it (a retry after an RPC error, the gap between expiry checks) another execution of the wallet would read the
+    // pending nonce and the router's allowance as if that transaction did not exist, sign on the same nonce, and spend the
+    // allowance its swap relies on.
+    const held = new Set(
+      this.store
+        .executionsByStatus(IN_FLIGHT)
+        .filter(mayBeSent)
+        .map((e) => e.walletId),
+    );
     const firstPerWallet = new Map<string, ExecutionRow>();
     for (const e of due) {
       if (killSwitch && e.status === "pending" && (e.kind === "auto_buy" || e.kind === "manual_buy" || e.kind === "gas_topup")) continue;
+      if (!IN_FLIGHT.includes(e.status) && held.has(e.walletId)) continue;
       // In-flight work on a wallet goes first: nonces must stay ordered.
       const current = firstPerWallet.get(e.walletId);
       if (!current || (IN_FLIGHT.includes(e.status) && !IN_FLIGHT.includes(current.status))) firstPerWallet.set(e.walletId, e);
@@ -848,6 +859,9 @@ export class Executor {
         this.save(e, { error: `Signed, not sent: ${blocked}`, nextAttemptAt: Date.now() + 10_000 });
         return;
       }
+      // From the first attempt on, a node may hold the tx even when the call fails (a timeout, a refusal from one node of several):
+      // the wallet waits for it (tick()). Stored before the call, so a stop during it can't lose the mark.
+      if (record.sentAt === undefined) e = this.save(e, { txs: e.txs.map((t) => (t.signed.hash === record.signed.hash ? { ...t, sentAt: Date.now() } : t)) });
     }
     await driver.broadcast(record.signed);
     const txs = e.txs.map((t) => (t.signed.hash === record.signed.hash ? { ...t, state: "submitted" as const, lastBroadcastAt: Date.now() } : t));
@@ -1097,6 +1111,15 @@ export class Executor {
     this.bus.publish({ type: "execution", execution: publicExecution(next) });
     return next;
   }
+}
+
+/**
+ * Whether a node may hold one of this in-flight execution's transactions: it was sent, or a send was tried (the node may have
+ * taken it although the call failed). A transaction only signed and parked by the switches (emergency stop, live trading off) never
+ * reached one: another execution of the wallet may still run, a withdrawal during the emergency stop included, and takes its nonce.
+ */
+function mayBeSent(e: ExecutionRow): boolean {
+  return e.status === "submitted" || e.txs.some((t) => t.state === "submitted" || (t.state === "signed" && t.sentAt !== undefined));
 }
 
 function isTransfer(e: ExecutionRow): boolean {

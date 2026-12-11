@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,11 +11,15 @@ import { MOCK_TOKENS } from "../src/chains/mock/driver.ts";
 import type { PreparedTx } from "../src/chains/types.ts";
 import { loadConfig } from "../src/config.ts";
 import type { ExecutionRow, NewExecution } from "../src/db/store.ts";
+import { BOOK_KEY } from "../src/engine/address-book.ts";
 
 /**
  * Issue #26, "Failures in the same run": two buys of one wallet and the router allowance and nonces they share. On the
  * simulator chain, which here keeps ERC-20 style allowances (approve sets one per wallet and token, a swap spends it or reverts):
  *
+ * - A wallet with a transaction a node may hold starts nothing else, also while that transaction waits for its next check
+ *   (LIT: its swap refused once by the RPC, then FT signed next to it and spent its allowance). A transaction only signed and
+ *   parked by the emergency stop never reached a node: it doesn't hold the wallet, so a withdrawal still goes out.
  * - An approval covers every open buy of the wallet from that token (at most its balance), and a buy uses an allowance only when it
  *   covers them all: a buy whose swap had to wait after its approval keeps its share, and nobody approves twice.
  * - The swap after its approval is simulated and estimated at the approval's block and signed above the approval's nonce (ENA).
@@ -23,6 +28,7 @@ import type { ExecutionRow, NewExecution } from "../src/db/store.ts";
 const E18 = 10n ** 18n;
 const [mUSD, mBTC, mETH, mDOGE] = MOCK_TOKENS.map((t) => t.address) as [string, string, string, string];
 const PASSWORD = "correct horse battery staple";
+const COLD = "0x1111111111111111111111111111111111111111";
 const OPEN = ["pending", "quoted", "simulated", "signed", "submitted"];
 const usd = (n: number) => BigInt(n) * 10n ** 6n;
 
@@ -39,6 +45,7 @@ beforeAll(async () => {
   defaults = app.store.getSettings();
   const init = await server.inject({ method: "POST", url: "/api/vault/init", payload: { password: PASSWORD } });
   expect(init.statusCode).toBe(200);
+  app.store.setKv(BOOK_KEY, [{ id: randomUUID(), chain: "mock", address: COLD, label: "Cold", createdAt: new Date().toISOString() }]);
 });
 afterEach(() => {
   vi.restoreAllMocks();
@@ -86,13 +93,26 @@ function buy(w: Wallet, assetOut: string, amount: bigint, e: Partial<NewExecutio
 }
 
 const get = (e: { id: string }) => app.store.getExecution(e.id)!;
+const terminal = (e: { id: string }) => !OPEN.includes(get(e).status);
+
+/** Ticks the executor until every one of `es` is settled, each retry made due at once (no waiting out backoffs). */
+async function settle(...es: { id: string }[]): Promise<void> {
+  for (let i = 0; i < 40 && !es.every(terminal); i++) {
+    for (const e of es) if (!terminal(e)) app.store.updateExecution(e.id, { nextAttemptAt: 0 });
+    await app.executor.tick();
+  }
+  expect(es.map((e) => get(e).status)).toEqual(es.map(() => "confirmed"));
+}
 
 /**
  * The simulator with ERC-20 allowances, built like the EVM driver: a swap from a token goes alone when the allowance covers what
  * the engine asks for (`allowance`, default its own amount), else after an approval of that; a swap the allowance can't pay
- * reverts on chain. `failFirstSimulation` makes the first simulation of the matching swap an RPC failure (retried later).
+ * reverts on chain. `refuseFirstSend` makes the RPC refuse the first send of the matching tx (the node took nothing), and
+ * `failFirstSimulation` makes the first simulation of the matching swap an RPC failure (retried later).
  */
-function withAllowances(hooks: { failFirstSimulation?: (tx: Record<string, string>) => boolean } = {}) {
+function withAllowances(
+  hooks: { refuseFirstSend?: (tx: Record<string, string>) => boolean; failFirstSimulation?: (tx: Record<string, string>) => boolean } = {},
+) {
   const mock = app.chains.mock;
   const held = new Map<string, bigint>();
   const key = (owner: string, token: string) => `${owner.toLowerCase()}:${token.toLowerCase()}`;
@@ -101,6 +121,7 @@ function withAllowances(hooks: { failFirstSimulation?: (tx: Record<string, strin
   const build = mock.buildSwap.bind(mock);
   const simulate = mock.simulate.bind(mock);
   const send = mock.broadcast.bind(mock);
+  let refused = false;
   let failed = false;
 
   vi.spyOn(mock, "buildSwap").mockImplementation(async (quote, owner, recipient, opts) => {
@@ -127,6 +148,10 @@ function withAllowances(hooks: { failFirstSimulation?: (tx: Record<string, strin
   vi.spyOn(mock, "broadcast").mockImplementation(async (signed) => {
     if (!sent.has(signed.hash)) {
       const p = JSON.parse(Buffer.from(signed.raw, "base64").toString()) as Record<string, string>;
+      if (!refused && hooks.refuseFirstSend?.(p)) {
+        refused = true;
+        throw new Error("Missing or invalid parameters.");
+      }
       sent.add(signed.hash);
       if (p.type === "approve") {
         held.set(key(p.from!, p.token!), BigInt(p.amount!));
@@ -145,6 +170,52 @@ function withAllowances(hooks: { failFirstSimulation?: (tx: Record<string, strin
 }
 
 // =====================================================================================================================
+
+describe("a wallet with a transaction a node may hold starts nothing else", () => {
+  it("LIT/FT: while LIT's swap waits to be sent again after the RPC refused it, FT neither signs nor touches the allowance", async () => {
+    const w = await wallet();
+    const chain = withAllowances({ refuseFirstSend: (tx) => tx.type === "swap" && tx.assetOut === mBTC });
+    const lit = buy(w, mBTC, usd(30));
+    const ft = buy(w, mETH, usd(25));
+
+    for (let i = 0; i < 5 && get(lit).status !== "signed"; i++) await app.executor.tick();
+    expect(get(lit)).toMatchObject({ status: "signed", error: expect.stringMatching(/Missing or invalid parameters/) });
+    expect(get(lit).nextAttemptAt).toBeGreaterThan(Date.now()); // waiting for its retry: not due, and not among the due rows
+
+    for (let i = 0; i < 3; i++) await app.executor.tick();
+    expect(get(ft)).toMatchObject({ status: "pending", attempts: 0, txs: [] });
+
+    await settle(lit, ft);
+    expect(chain.reverted).toEqual([]);
+    expect(get(lit).txs.map((t) => [t.label, t.state])).toEqual([
+      ["approve", "confirmed"],
+      ["swap", "confirmed"],
+    ]);
+    // FT began only once LIT's swap had landed, and found its own share of the one approval.
+    expect(get(ft).txs.map((t) => t.label)).toEqual(["swap"]);
+    expect(chain.approvals).toEqual([usd(55)]);
+  });
+
+  it("a swap signed but parked by the emergency stop was never sent: a withdrawal from the wallet still goes out", async () => {
+    const w = await wallet();
+    const mock = app.chains.mock;
+    const sign = mock.sign.bind(mock);
+    vi.spyOn(mock, "sign").mockImplementationOnce(async (tx, key, opts) => {
+      const signed = await sign(tx, key, opts);
+      app.store.updateSettings({ killSwitch: true }); // between the signature and the first send
+      return signed;
+    });
+    const parked = buy(w, mBTC, usd(30));
+    await app.executor.tick();
+    expect(get(parked)).toMatchObject({ status: "signed", error: "Signed, not sent: emergency stop is on" });
+    expect(get(parked).txs[0]?.sentAt).toBeUndefined();
+
+    const withdraw = buy(w, mBTC, E18 / 100n, { kind: "withdraw", assetIn: NATIVE, assetOut: null, toAddress: COLD });
+    for (let i = 0; i < 4 && !terminal(withdraw); i++) await app.executor.tick();
+    expect(get(withdraw).status).toBe("confirmed");
+    expect(get(parked).status).toBe("signed");
+  });
+});
 
 describe("an approval covers every open buy of the wallet from that token", () => {
   it("the allowance asked for is this buy and the wallet's other open buys from the token that may run now", async () => {
