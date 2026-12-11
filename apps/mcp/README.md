@@ -4,6 +4,19 @@ A stdio [Model Context Protocol](https://modelcontextprotocol.io) server that le
 
 It is a thin client of diversify's local HTTP API. It holds no wallet keys, has no database access and no chain access: everything goes through `DIVERSIFY_URL` with an API key, so the engine's own authorisation, limits and audit log apply to every call. The server enforces the key's scope; this package only documents it.
 
+```mermaid
+flowchart LR
+    agent["AI agent<br>(MCP client)"] -- stdio --> mcp["diversify-mcp<br>holds no keys, no database,<br>no chain access"]
+    mcp -- "HTTP + API key" --> api{"diversify API<br>checks the key's scope"}
+    api --> read["read: overview, wallets, balances,<br>address book, strategies, tokens,<br>activity, quotes, batch previews"]
+    api --> control["control: + strategy on and off,<br>emergency stop and resume"]
+    api --> admin["admin: + baskets, strategies, settings,<br>token import, new derived wallets,<br>simulated deposits, run a strategy now"]
+    api -. "403 for every key" .-> owner["Owner only: live mode, withdrawals,<br>address-book changes, keys and the vault,<br>API keys, integrations, deleting wallets,<br>sign-in wallets, data sources,<br>a strategy's destination"]
+```
+
+Each scope includes the one above it. The owner-only list is `OWNER_ONLY` and `requireOwner` in
+`apps/server/src/api/http.ts`; see [What is deliberately not here](#what-is-deliberately-not-here).
+
 ## Setup
 
 1. Make sure the server is running and dependencies are installed (`pnpm install` at the repo root). Node 24 or newer runs the `.ts` entry point directly, no build step.
@@ -86,7 +99,7 @@ Every result is a short text summary plus the complete data as `structuredConten
 | Tool | What it does |
 | --- | --- |
 | `set_strategy_enabled` | Enable or disable one strategy. Enabling can spend real funds in live mode. |
-| `emergency_stop` | Kill switch on: no new trades, new executions are held. Safe to call at any time. |
+| `emergency_stop` | Kill switch on: no new batches; pending buys and gas top-ups wait, and nothing is signed or sent for them. Transactions already sent are tracked; forwards and withdrawals go on. Safe to call at any time. |
 | `resume_trading` | Kill switch off. The mode (paper or live) is unchanged. |
 
 ### Scope `admin`
@@ -115,12 +128,12 @@ Note that `preview_batch` needs money in the pot, and a strategy only receives d
 
 ## What is deliberately not here
 
-There is no tool to switch between paper and live mode, place a trade or withdraw, reveal or import keys or the recovery phrase, touch the vault, edit the address book, create or revoke API keys, or delete wallets. Those stay in the admin panel, behind the owner's sign-in and confirmations, and the server refuses them for every API key regardless of scope.
+There is no tool to switch between paper and live mode, place a trade or withdraw, reveal or import keys or the recovery phrase, touch the vault, edit the address book, create or revoke API keys, or delete wallets. Those stay in the admin panel, behind the owner's sign-in and confirmations. The server refuses live mode, withdrawals, revealing keys, the vault, address-book changes, API keys, deleting wallets and a strategy's destination for every API key regardless of scope. Two of them are open to an `admin` key over the HTTP API, outside this MCP server: a manual buy into the wallet itself (never to another address) and creating or importing a wallet.
 
 Reasons:
 
 - An assistant reads untrusted text all the time: token names and symbols, event messages, web pages. Anything that can move funds from a chat is a path for prompt injection to move funds. A poisoned token description must never be able to exfiltrate funds or secrets.
-- What remains can only reduce activity (kill switch) or configure strategies within the owner's own limits. Bought tokens can only be forwarded to addresses the owner put in the address book. Going live needs a human, `DIVERSIFY_ALLOW_LIVE` on the server and a typed confirmation in the panel.
+- What remains can only reduce activity (kill switch) or configure strategies within the owner's own limits. Bought tokens can only be forwarded to addresses the owner put in the address book, and only the owner sets a strategy's destination. Going live needs a human, `DIVERSIFY_ALLOW_LIVE` on the server and a typed confirmation in the panel.
 - Strategies are created disabled and `create_strategy` and `update_strategy` cannot enable them. The guide and prompts require the agent to show the plan and get explicit approval before `set_strategy_enabled`.
 - Keys never leave the server, so a leaked MCP config cannot leak them. A leaked `read` key exposes balances and history; an `admin` key can also change configuration, so give it only to a client you trust and revoke any key in Settings > API keys.
 
