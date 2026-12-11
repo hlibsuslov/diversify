@@ -1282,7 +1282,8 @@ export const en = {
       editNote:
         "Changes apply from the next batch. A token you remove stays in the results of the strategies that bought it, and buys not signed yet for it go back to the pot.",
       splitEqually: "Split equally",
-      addToken: "Add token",
+      addToken: "Add tokens…",
+      heldAsWrapped: "{coin} · held as {wrapped} (wrapped {coin})",
       keepStable: "Keep in stablecoins",
       stablePercent: "Share kept in stablecoins, percent",
       removeStable: "Remove the stablecoin share",

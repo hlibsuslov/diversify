@@ -30,6 +30,14 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
   WBNB), then exact symbols and named stocks, with the issuers of one stock listed together. `untrusted=true` lists what
   `trusted` leaves out, `stablecoin=true` lists dollar stablecoins, and with `trusted` and `q` the answer says how many
   matches it hid (`hidden`). MCP `search_tokens` uses the new order.
+- **Token picker for baskets.** *Add tokens…* in the basket editor opens a wide picker (a sheet on a phone) to pick several
+  tokens and add them in one go: search by symbol, company name or address, quick sections (Popular, Stocks,
+  Stablecoins, Favorites, Recent), sort by rank, liquidity or name, and the keyboard from the search box (arrows, Enter,
+  Right arrow for a row's details). A stock's issuers are listed under one heading, each with its liquidity and premium,
+  and what *Top 1000 only* hides is listed after the rest, with how many. Searching the chain's coin ("BNB", "ETH")
+  shows it first: a basket holds it as the wrapped token (WBNB, WETH), and the row says so. Tokens already in the basket
+  are marked and can't be added twice. Recent is kept in this browser. The token fields of send, withdraw and the
+  trigger assets keep the compact picker. Part of #28.
 
 ### Changed
 

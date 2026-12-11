@@ -1,4 +1,4 @@
-import { allocation, basketRow, pickToken, setWeight, weightFix, weightOf } from "../support/basket.ts";
+import { addTokens, allocation, basketRow, pickToken, setWeight, weightFix, weightOf } from "../support/basket.ts";
 import { expect, test } from "../support/fixtures.ts";
 import { t } from "../support/i18n.ts";
 
@@ -18,7 +18,7 @@ test("a custom split stays as typed: 40 / 30 / 20 / 10", async ({ page }) => {
   await pickToken(page, basketRow(dialog, 2), "UNI");
 
   await test.step("a token added at 100% starts empty, and the editor asks for its share", async () => {
-    await dialog.getByRole("button", { name: t("baskets.dialog.addToken") }).click();
+    await addTokens(page, dialog, ["AAVE"]);
     await expect(weightOf(dialog, 3)).toHaveValue("");
     await expect(weightOf(dialog, 1)).toHaveValue("50");
     await expect(weightOf(dialog, 2)).toHaveValue("50");
@@ -26,10 +26,10 @@ test("a custom split stays as typed: 40 / 30 / 20 / 10", async ({ page }) => {
     await expect(allocation(dialog)).toContainText(t("baskets.dialog.emptyShare"));
     await expect(create).toBeDisabled();
     await expect(dialog.getByText(t("baskets.dialog.saveNeedsShares"))).toBeVisible();
-    await dialog.getByRole("button", { name: t("baskets.dialog.addToken") }).click();
+    await addTokens(page, dialog, ["PEPE"]);
     await expect(weightOf(dialog, 4)).toHaveValue("");
-    await pickToken(page, basketRow(dialog, 3), "AAVE");
-    await pickToken(page, basketRow(dialog, 4), "PEPE");
+    await expect(basketRow(dialog, 3).getByRole("combobox")).toContainText("AAVE");
+    await expect(basketRow(dialog, 4).getByRole("combobox")).toContainText("PEPE");
   });
 
   await test.step("each weight stays where it was typed; the line under them follows the total", async () => {
