@@ -632,7 +632,7 @@ function previewOf(s: Strategy): BatchPreview {
     s.catchUpBps > 0
       ? [...scored].sort((a, b) => a.current - a.it.weightBps - (b.current - b.it.weightBps))
       : [...scored].sort((a, b) => b.it.weightBps - a.it.weightBps)
-  ).slice(0, s.maxAssetsPerBuy);
+  ).slice(0, s.maxAssetsPerBuy === "auto" ? undefined : s.maxAssetsPerBuy);
   const weightSum = chosen.reduce((n, c) => n + c.it.weightBps, 0);
   const legs = chosen.map((c) => {
     const usd = s.catchUpBps > 0 ? total / chosen.length : (total * c.it.weightBps) / weightSum;
@@ -691,7 +691,7 @@ function mockHoldings(s: Strategy, bought: Items): Map<string, number> {
 }
 
 /** The allocator's split in short: (1 − k) by weight and k to the tokens under target, the largest legs kept. */
-function mockSplit(items: Items, held: Map<string, number>, catchUpBps: number, batch: number, maxAssets: number): Map<string, number> {
+function mockSplit(items: Items, held: Map<string, number>, catchUpBps: number, batch: number, maxAssets: number | "auto"): Map<string, number> {
   const total = [...held.values()].reduce((a, v) => a + v, 0);
   const deficits = items.map((i) => Math.max(0, (i.weightBps / 10_000) * (total + batch) - (held.get(i.token) ?? 0)));
   const owed = deficits.reduce((a, d) => a + d, 0);
@@ -700,7 +700,7 @@ function mockSplit(items: Items, held: Map<string, number>, catchUpBps: number, 
     .map((i, n) => ({ token: i.token, score: k > 0 && owed > 0 ? (1 - k) * (i.weightBps / 10_000) * owed + k * deficits[n]! : i.weightBps }))
     .filter((l) => l.score > 0)
     .sort((a, b) => b.score - a.score)
-    .slice(0, Math.max(1, maxAssets));
+    .slice(0, maxAssets === "auto" ? undefined : Math.max(1, maxAssets));
   const sum = legs.reduce((a, l) => a + l.score, 0);
   const shares = new Map(legs.map((l) => [l.token, Math.floor((l.score / sum) * 10_000)]));
   const first = legs[0];

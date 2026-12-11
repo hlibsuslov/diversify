@@ -255,7 +255,7 @@ export class BatchScheduler {
       if (typeof f === "string") return f;
       fees = f;
     }
-    const legsWanted = Math.max(1, Math.min(basket.items.length, s.maxAssetsPerBuy));
+    const legsWanted = Math.max(1, s.maxAssetsPerBuy === "auto" ? basket.items.length : Math.min(basket.items.length, s.maxAssetsPerBuy));
     const floor = fees ? feeFloor(fees, s.maxFeePct, legsWanted) : null;
     if (fees && !floor) return this.tooSmall(s, fees);
     const spend = floor ? new Set(floor.spend) : null;

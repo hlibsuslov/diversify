@@ -49,13 +49,15 @@ const STRATEGY_DOCS: Record<string, string> = {
   allocation:
     'What to buy: {"mode":"basket","basketId":"..."} or a rotation {"mode":"rotation","period":"day"|"week"|"month","basketIds":[2-12 ids],"anchor":"ISO date, slot 0 starts here"}. Baskets must be on the wallet\'s chain.',
   catchUpBps:
-    "Catch-up speed, basis points of each batch (0-10000) that go to the tokens furthest below their target weight; the rest is split by the weights. Buy-only, never sells. 0 (off, the default for new strategies): every batch by weights, whatever is held. 3000 (gently): every token keeps being bought and the holdings move to the weights over many batches. 10000 (fast): all of each batch to the tokens under target; with maxAssetsPerBuy 1 a small deposit is one swap into the most underweight token. With maxAssetsPerBuy below the number of basket tokens use more than 0, or every batch buys the same highest-weighted tokens. A token taken out of the basket still counts in what is held. Wins over rebalance.",
+    "Catch-up speed, basis points of each batch (0-10000) that go to the tokens furthest below their target weight; the rest is split by the weights. Buy-only, never sells. 0 (off, the default for new strategies): every batch by weights, whatever is held. 3000 (gently): every token keeps being bought and the holdings move to the weights over many batches. 10000 (fast): all of each batch to the tokens under target; with maxAssetsPerBuy 1 a small deposit is one swap into the most underweight token. With maxAssetsPerBuy below the number of basket tokens use more than 0, or every batch buys the same highest-weighted tokens. At 0, the tokens a small batch leaves out to stay within the fee limit are owed their share and go first in the next batches. A token taken out of the basket still counts in what is held. Wins over rebalance.",
   rebalance: 'Older form of catchUpBps, still accepted: "weights" = 0, "drift" = 10000. Ignored when catchUpBps is given.',
-  maxAssetsPerBuy: "At most this many different tokens per batch (1-20, default 1). Fewer swaps means lower fees.",
+  maxAssetsPerBuy:
+    'At most this many different tokens per batch (1-20, default 1), or "auto": as many as the fee limit allows. Either way no buy is planned below the smallest one maxFeePct allows (one buy\'s network fee divided by maxFeePct/100), so a small batch makes fewer, larger swaps.',
   schedule:
     'When the pot is spent: {"mode":"per_deposit"} (default) | {"mode":"interval","every":"hour"|"day"|"week","atUtc":"HH:MM","weekday":0-6} | {"mode":"threshold","minBatchUsd":N}.',
   minBatchUsd: "Do not spend the pot until it holds at least this many USD (null = no minimum). Applies to every schedule.",
-  maxFeePct: "Keep accumulating while the expected network fee exceeds this percent of the batch (0.1-50, default 2).",
+  maxFeePct:
+    "No buy is planned whose network fee (the swap, plus an approval when it pays with a token) is above this percent of it (0.1-50, default 2). A pot smaller than that smallest buy keeps accumulating and waitingReason gives the numbers; a buy whose fee rose above the limit after planning goes back to the pot.",
   feeLevel: 'Network fee level: "economy" (default, cheapest), "standard" or "fast".',
   minDepositUsd: "Ignore deposits below this many USD (dust and spam). Null = none.",
   minTradeUsd: "Smallest single swap in USD. Null = none.",

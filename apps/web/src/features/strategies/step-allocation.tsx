@@ -262,6 +262,7 @@ export function BatchFields({ draft, errors, onChange }: Pick<Props, "draft" | "
         id="s-max-assets"
         label={t("strategies.batch.mostTokens")}
         help={t("strategies.help.mostTokens")}
+        placeholder={t("strategies.batch.mostTokensAuto")}
         value={draft.maxAssetsPerBuy}
         error={errors.maxAssetsPerBuy}
         onChange={(maxAssetsPerBuy) => onChange({ maxAssetsPerBuy })}

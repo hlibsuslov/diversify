@@ -171,6 +171,36 @@ describe("issue #26: a $4.40 deposit into a 7-token basket at ~$0.024 a buy", ()
   });
 });
 
+describe('maxAssetsPerBuy "auto"', () => {
+  it("is saved and read back as auto, and makes as many legs as the fee limit allows", async () => {
+    issueFees();
+    const w = await wallet();
+    const s = await strategy(w, { maxAssetsPerBuy: "auto" });
+    expect(s.maxAssetsPerBuy).toBe("auto");
+    expect(app.store.getStrategy(s.id)!.maxAssetsPerBuy).toBe("auto");
+    // $4.40 at $1.20 a buy: two legs, as in the issue.
+    expect((await deposit(w, mUSD, usd(4.4))).map((e) => e.assetOut)).toEqual([AAVE, UNI]);
+    // $20 pays for all seven at their weights (the smallest, 6.8%, is $1.36).
+    const legs = await deposit(w, mUSD, usd(20));
+    expect(legs).toHaveLength(7);
+    for (const e of legs) expect(amountUsd(e)).toBeGreaterThanOrEqual(1.2);
+  });
+
+  it("is refused in any other spelling, and numbers keep their range", async () => {
+    const w = await wallet();
+    for (const maxAssetsPerBuy of ["Auto", "max", 0, 21, 2.5]) {
+      const basket = await call<{ id: string }>("POST", "/api/baskets", { name: `Basket ${++seq}`, chain: "mock", items: BASKET });
+      const res = await call("POST", "/api/strategies", {
+        name: `Bad ${seq}`,
+        walletId: w.id,
+        allocation: { mode: "basket", basketId: basket.body.id },
+        maxAssetsPerBuy,
+      });
+      expect(res.status, String(maxAssetsPerBuy)).toBe(400);
+    }
+  });
+});
+
 describe("a gas refill from the batch", () => {
   it("issue #26 with the wallet low on gas: the refill is sized for the swaps planned and counted in the fee estimate, and nothing is sent back", async () => {
     issueFees();

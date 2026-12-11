@@ -131,9 +131,19 @@ describe("read tool handlers", () => {
 
     expect(text).toContain("off «Weekly blue chips» [id s1] ethereum: 25% of deposits -> basket «Blue chips»");
     expect(text).toContain("buys on every deposit; catch-up 100% (fast) of each batch to tokens under target, max 1 asset(s) per buy");
-    expect(text).toContain("fees: economy, wait while fee > 2% of batch");
+    expect(text).toContain("fees: economy, no buy with a network fee over 2% of it");
     expect(text).toContain("Pot: 0.005 ETH ($15.00)");
     expect(text).toContain("Waiting: «fee $0.84 > 2% of $15.00»");
+  });
+
+  it("list_strategies says what maxAssetsPerBuy auto means", async () => {
+    const { api } = fakeApi({
+      "GET /api/strategies": { body: [strategyFixture({ maxAssetsPerBuy: "auto" })] },
+      "GET /api/baskets": { body: [basketFixture] },
+    });
+    const text = textOf(await tool("list_strategies").call({}, createToolContext(api)));
+    expect(text).toContain("as many assets per buy as the fee limit allows");
+    expect(text).not.toContain("max auto");
   });
 
   it("preview_batch formats legs and explains an empty pot", async () => {

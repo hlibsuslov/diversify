@@ -435,6 +435,10 @@ export function catchUpOf(input: { catchUpBps?: number | undefined; rebalance?: 
 /** The legacy `rebalance` value returned next to a catch-up speed. */
 export const rebalanceOf = (catchUpBps: number): Rebalance => (catchUpBps > 0 ? "drift" : "weights");
 
+/** Most tokens one batch buys: 1 to 20, or "auto" for as many as the fee limit allows. */
+export const MaxAssetsPerBuy = z.union([z.number().int().min(1).max(20), z.literal("auto")]);
+export type MaxAssetsPerBuy = z.infer<typeof MaxAssetsPerBuy>;
+
 export const StrategyInput = z.object({
   name: z.string().min(1).max(80),
   enabled: z.boolean().default(false),
@@ -451,8 +455,12 @@ export const StrategyInput = z.object({
   /** Older form of catchUpBps; ignored when catchUpBps is given. */
   rebalance: Rebalance.optional(),
   catchUpBps: CatchUpBps.optional(),
-  /** At most this many different tokens per batch (fee control). */
-  maxAssetsPerBuy: z.number().int().min(1).max(20).default(1),
+  /**
+   * At most this many different tokens per batch (fee control), or "auto": as many as the fee limit allows. Either way no
+   * buy is planned below the smallest one maxFeePct allows (its network fee over maxFeePct), so a batch makes at most
+   * batch / that many legs.
+   */
+  maxAssetsPerBuy: MaxAssetsPerBuy.default(1),
   schedule: Schedule.default({ mode: "per_deposit" }),
   /** Don't spend the pot until it holds at least this much. */
   minBatchUsd: Usd.default(null),

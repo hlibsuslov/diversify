@@ -68,7 +68,7 @@ export function PercentField({ id, label, term, help, value, error, placeholder,
   );
 }
 
-export function IntField({ id, label, term, help, value, error, onChange }: FieldProps) {
+export function IntField({ id, label, term, help, value, error, placeholder, onChange }: FieldProps) {
   return (
     <SettingRow id={id} label={label} labelExtra={extra(term)} help={help} error={error}>
       <Input
@@ -76,6 +76,7 @@ export function IntField({ id, label, term, help, value, error, onChange }: Fiel
         inputMode="numeric"
         value={value}
         onChange={(e) => onChange(e.target.value)}
+        placeholder={placeholder}
         aria-invalid={Boolean(error)}
         aria-describedby={describedBy(id, Boolean(error), Boolean(help))}
         autoComplete="off"

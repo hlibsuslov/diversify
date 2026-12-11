@@ -79,7 +79,8 @@ function prng(seed: number): () => number {
 }
 
 /** A random basket (weights sum to 10000) with holdings of its own tokens only, as the old split saw them. */
-function randomCase(r: () => number): Omit<SplitInput, "catchUpBps"> {
+/** The old split knew only numeric caps: a random case has one. */
+function randomCase(r: () => number): Omit<SplitInput, "catchUpBps"> & { maxAssets: number } {
   const n = 1 + Math.floor(r() * 8);
   const cuts = Array.from({ length: n - 1 }, () => 1 + Math.floor(r() * 9_999)).sort((x, y) => x - y);
   const bounds = [0, ...cuts, 10_000];
@@ -450,6 +451,26 @@ describe("splitBatch", () => {
   it("never loses base units when splitting amounts", () => {
     const parts = splitAmount(1_000_000_007n, [{ shareBps: 3333 }, { shareBps: 3333 }, { shareBps: 3334 }]);
     expect(parts.reduce((s, p) => s + p, 0n)).toBe(1_000_000_007n);
+  });
+});
+
+describe('maxAssets "auto"', () => {
+  it("is as many tokens as the minimum leg allows: the same split as no cap at all", () => {
+    const r = prng(41);
+    for (let n = 0; n < 2_000; n++) {
+      const c = randomCase(r);
+      for (const catchUpBps of [0, 3_000, 10_000]) {
+        expect(splitBatch({ ...c, catchUpBps, maxAssets: "auto" }), `case ${n}`).toEqual(splitBatch({ ...c, catchUpBps, maxAssets: 1_000 }));
+      }
+    }
+  });
+
+  it("buys every token of a basket bigger than 20 when the batch pays for it", () => {
+    const items = Array.from({ length: 25 }, (_, i) => ({ token: `t${i}`, weightBps: 400 }));
+    expect(run({ items, catchUpBps: 0, holdingsUsd: null, batchUsd: 1_000, maxAssets: "auto", minLegUsd: 5 })).toHaveLength(25);
+    expect(run({ items, catchUpBps: 0, holdingsUsd: null, batchUsd: 1_000, maxAssets: 20, minLegUsd: 5 })).toHaveLength(20);
+    // The floor still caps it: $40 at $5 a leg is eight legs.
+    expect(run({ items, catchUpBps: 0, holdingsUsd: null, batchUsd: 40, maxAssets: "auto", minLegUsd: 5 })).toHaveLength(8);
   });
 });
 

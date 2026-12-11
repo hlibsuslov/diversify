@@ -73,7 +73,8 @@ export interface SplitInput {
    */
   holdingsUsd: Map<string, number> | null;
   batchUsd: number | null;
-  maxAssets: number;
+  /** Most tokens in one batch (`maxAssetsPerBuy`); "auto": as many as the smallest leg allows. */
+  maxAssets: number | "auto";
   /**
    * The smallest leg, USD: the larger of the strategy's minimum trade and its fee floor. No leg is planned below it, at most
    * floor(batchUsd / minLegUsd) legs are, and a batch smaller than it plans none. Null or 0: no minimum.
@@ -98,13 +99,14 @@ function heldTotal(items: SplitInput["items"], holdings: Map<string, number>): n
 }
 
 const catchUpOf = (input: SplitInput) => Math.min(10_000, Math.max(0, input.catchUpBps)) / 10_000;
+const assetCap = (maxAssets: SplitInput["maxAssets"]) => Math.max(1, maxAssets === "auto" ? Number.POSITIVE_INFINITY : maxAssets);
 
 /** Catch-up off: the tokens a batch may buy (the `maxAssets` highest weights) and their shares of `batchUsd` by weight. */
 function weightShares(input: SplitInput, batchUsd: number): Map<string, number> {
   const top = input.items
     .filter((i) => i.weightBps > 0)
     .sort((a, b) => b.weightBps - a.weightBps)
-    .slice(0, Math.max(1, input.maxAssets));
+    .slice(0, assetCap(input.maxAssets));
   const sum = top.reduce((s, i) => s + i.weightBps, 0);
   return new Map(top.map((i) => [i.token, (i.weightBps / sum) * batchUsd]));
 }
@@ -142,7 +144,7 @@ export function splitBatch(input: SplitInput): Leg[] {
   raw = raw
     .filter((r) => r.score > 0)
     .sort((a, b) => b.score - a.score)
-    .slice(0, Math.max(1, input.maxAssets));
+    .slice(0, assetCap(input.maxAssets));
   if (k === 0 && input.owedUsd?.size && batch !== null && batch > 0) {
     // Owed money is USD, so the shares by weight are too. The sort is stable: equal scores keep the basket's order.
     const fair = weightShares(input, batch);
