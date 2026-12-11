@@ -35,7 +35,8 @@ stocks on DEXes and sends it to your cold wallet.**
 - **Deposit-triggered DCA.** Not "every Monday" but "money arrived, buy with it": salary, cashback or freelance
   payments sent to a strategy's address are invested automatically, in full or as a set share.
 - **Baskets, not single pairs.** Weighted baskets that mix top-1000 crypto and tokenized stocks (xStocks, Ondo),
-  sector rotation, buy-only rebalancing toward target weights, and a "keep in stablecoins" share.
+  sector rotation, buy-only rebalancing toward target weights at a speed you choose
+  ([basket changes](docs/BASKET_CHANGES.md)), and a "keep in stablecoins" share.
 - **Your server, your keys.** Runs on a Raspberry Pi or a VPS. Keys are encrypted on your machine and sign locally.
   No hosted backend, no account, no token, no telemetry.
 - **Paper first, live on purpose.** Live trading needs a server flag *and* the owner's switch in the panel, both
@@ -350,7 +351,7 @@ apps/
   web/            React panel (Vite)
   mcp/            MCP server for AI agents
 packages/shared   zod API contracts shared by server, panel and MCP
-docs/             architecture, threat model, chains, direct delivery, recovery, releasing
+docs/             architecture, threat model, chains, direct delivery, basket changes, recovery, releasing
 scripts/          vault ABI sync, README diagram, screenshot framing
 ```
 
