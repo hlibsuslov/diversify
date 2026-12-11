@@ -41,7 +41,8 @@ import {
 /** Descriptions the model sees for every strategy field. */
 const STRATEGY_DOCS: Record<string, string> = {
   name: "Strategy name, up to 80 characters.",
-  walletId: "Deposit wallet the strategy runs on (list_wallets). Its chain decides which baskets can be used.",
+  walletId:
+    "Deposit wallet the strategy runs on: normally a new one from derive_wallet, since each strategy has an address of its own (list_wallets shows the existing ones). Its chain decides which baskets can be used.",
   triggerAssets:
     'What pays for the buys: token addresses, "*" for any token except the native coin, and "native" for the chain\'s coin (ETH, BNB, SOL). Leave it out and the strategy pays with the wallet chain\'s USDC and USDT (any token on a chain with no listed stablecoin). The native coin on a wallet pays the network fees, so "*" never spends it and "native" should be listed only when the owner asks for it.',
   percentBps: "Share of each deposit put into the pot, in basis points (2500 = 25%, 10000 = 100%).",
@@ -375,7 +376,7 @@ export function adminTools(): Tool[] {
       name: "derive_wallet",
       title: "Derive a new wallet",
       description:
-        "Create the next wallet from the owner's recovery phrase for a chain (EVM or Solana). The key stays encrypted in the vault and is never shown. Returns the public address for the human to fund. Needs the admin scope and an unlocked vault with a phrase.",
+        "Create the next wallet from the owner's recovery phrase for a chain (EVM or Solana), usually the address of a new strategy. The key stays encrypted in the vault and is never shown. Returns the public address for the human to fund. Needs the admin scope and an unlocked vault with a phrase.",
       inputSchema: {
         chain: ChainKey.describe("Chain the wallet is for."),
         label: z.string().min(1).max(64).describe("Name shown in the admin panel."),

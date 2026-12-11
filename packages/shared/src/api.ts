@@ -68,10 +68,13 @@ export const VaultStatus = z.object({
 });
 export type VaultStatus = z.infer<typeof VaultStatus>;
 export const VaultPassword = z.object({ password: z.string().min(12, "Use at least 12 characters") });
-/** Create a phrase (words: 12 or 24) or import an existing one. Returns the phrase once on create. */
+/**
+ * Create a phrase (words: 12 or 24) or import an existing one. Returns the phrase once on create. No wallet is created:
+ * each strategy derives its own address when it is made.
+ */
 export const SeedCreate = z.discriminatedUnion("mode", [
-  z.object({ mode: z.literal("generate"), words: z.union([z.literal(12), z.literal(24)]).default(24), createDepositWallets: z.boolean().default(true) }),
-  z.object({ mode: z.literal("import"), mnemonic: z.string().min(20), createDepositWallets: z.boolean().default(true) }),
+  z.object({ mode: z.literal("generate"), words: z.union([z.literal(12), z.literal(24)]).default(24) }),
+  z.object({ mode: z.literal("import"), mnemonic: z.string().min(20) }),
 ]);
 export const SeedPhrase = z.object({ mnemonic: z.string() });
 /** Sensitive reads and changes re-ask the master password even inside a session. */

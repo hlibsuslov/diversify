@@ -1,18 +1,26 @@
+import { randomUUID } from "node:crypto";
 import { rmSync } from "node:fs";
-import { VaultBackup, type VaultStatus } from "@diversify/shared";
+import { CHAINS, normalizeAsset, type Strategy, VaultBackup, type VaultStatus, type Wallet } from "@diversify/shared";
 import { getBase58Encoder } from "@solana/kit";
 import { privateKeyToAddress } from "viem/accounts";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { deriveEvmKey, mnemonicToSeed } from "../../src/vault/hd.ts";
+import { MOCK_TOKENS } from "../../src/chains/mock/driver.ts";
+import type { WalletRow } from "../../src/db/store.ts";
+import { derivationPath, deriveEvmKey, mnemonicToSeed } from "../../src/vault/hd.ts";
 import { walletAad } from "../../src/vault/vault.ts";
 import { ABANDON, addressOfSealedKey, addWallet, boot, importSeed, initVault, LEGAL, OTHER_PASSWORD, PASSWORD, type Rig } from "./helpers.ts";
 
 const EVM0 = "0x9858effd232b4033e47d90003d41ec34ecaeda94";
 const EVM1 = "0x6fac4d18c912343bf86fa7049364dd4e424ab9c0";
 const EVM2 = "0xb6716976a3ebe8d39aceb04372f22ff8e6802d7a";
+const EVM3 = "0xf3f50213c1d2e255e4b2bad430f8a38eef8d718e";
 const EVM0_KEY = "0x1ab42cc412b618bdea3a599e3c9bae199ebf030895b039e9db1e30dafb12b727";
+const EVM1_KEY = "0x9a983cb3d832fbde5ab49d692b7a8bf5b5d232479c99333d0fc8e1d21f1b55b6";
 const SOL0 = "HAgk14JpMQLgt6rVgv7cBQFJWFto5Dqxi472uT3DKpqk";
 const SOL1 = "Hh8QwFUA6MtVu1qAoq12ucvFHNwCcVTV7hpWjeY1Hztb";
+const SOL2 = "7WktogJEd2wQ9eH2oWusmcoFTgeYi6rS632UviTBJ2jm";
+/** First 32 bytes (the ed25519 seed) of the Solana key at index 1. */
+const SOL1_SEED = "ba5e7b6e3680b4eb81db8e54c8e466b2e9a899355888403355d858ab985d2fc4";
 
 type SeedPhrase = { mnemonic: string };
 type RevealedKey = { privateKey: string; format: "hex" | "base58" };
@@ -36,22 +44,22 @@ const audit = (rig: Rig) => rig.app.store.listEvents({ type: "vault.audit", limi
 const hex = (b: Uint8Array) => Buffer.from(b).toString("hex");
 
 describe("derive mode", () => {
-  it("creates sequential addresses for evm, solana and mock, each chain counting from zero", async () => {
+  it("creates sequential addresses for evm, solana and mock, each chain counting from one: index 0 is never handed out", async () => {
     const rig = await fresh({ seed: ABANDON });
 
     const evm = [await derive(rig, "ethereum"), await derive(rig, "ethereum"), await derive(rig, "ethereum")];
-    expect(evm.map((w) => w.address)).toEqual([EVM0, EVM1, EVM2]);
-    expect(evm.map((w) => w.derivationPath)).toEqual(["m/44'/60'/0'/0/0", "m/44'/60'/0'/0/1", "m/44'/60'/0'/0/2"]);
+    expect(evm.map((w) => w.address)).toEqual([EVM1, EVM2, EVM3]);
+    expect(evm.map((w) => w.derivationPath)).toEqual(["m/44'/60'/0'/0/1", "m/44'/60'/0'/0/2", "m/44'/60'/0'/0/3"]);
 
     const sol = [await derive(rig, "solana"), await derive(rig, "solana")];
-    expect(sol.map((w) => w.address)).toEqual([SOL0, SOL1]);
-    expect(sol.map((w) => w.derivationPath)).toEqual(["m/44'/501'/0'/0'", "m/44'/501'/1'/0'"]);
+    expect(sol.map((w) => w.address)).toEqual([SOL1, SOL2]);
+    expect(sol.map((w) => w.derivationPath)).toEqual(["m/44'/501'/1'/0'", "m/44'/501'/2'/0'"]);
 
     // Mock addresses come from MockDriver.addressFromSecret over the EVM-path key.
     const seed = mnemonicToSeed(ABANDON);
     const mock = [await derive(rig, "mock"), await derive(rig, "mock")];
-    expect(mock.map((w) => w.address)).toEqual([0, 1].map((i) => rig.app.chains.mock.addressFromSecret(deriveEvmKey(seed, i))));
-    expect(mock.map((w) => w.derivationPath)).toEqual(["m/44'/60'/0'/0/0", "m/44'/60'/0'/0/1"]);
+    expect(mock.map((w) => w.address)).toEqual([1, 2].map((i) => rig.app.chains.mock.addressFromSecret(deriveEvmKey(seed, i))));
+    expect(mock.map((w) => w.derivationPath)).toEqual(["m/44'/60'/0'/0/1", "m/44'/60'/0'/0/2"]);
 
     for (const w of [...evm, ...sol, ...mock]) {
       expect(w.keySource).toBe("seed");
@@ -62,13 +70,13 @@ describe("derive mode", () => {
         .wallets()
         .filter((w) => w.chain === "ethereum")
         .map((w) => w.hdIndex),
-    ).toEqual([0, 1, 2]);
+    ).toEqual([1, 2, 3]);
     expect(
       rig
         .wallets()
         .filter((w) => w.chain === "solana")
         .map((w) => w.hdIndex),
-    ).toEqual([0, 1]);
+    ).toEqual([1, 2]);
     for (const w of rig.wallets()) expect(await addressOfSealedKey(rig.app, w)).toBe(w.address);
 
     const status = await rig.call<VaultStatus>("GET", "/api/vault");
@@ -77,10 +85,10 @@ describe("derive mode", () => {
 
   it("steps over an address that already exists as a standalone wallet", async () => {
     const rig = await fresh({ seed: ABANDON });
-    await addWallet(rig, { mode: "import", chain: "ethereum", privateKey: EVM0_KEY });
+    await addWallet(rig, { mode: "import", chain: "ethereum", privateKey: EVM1_KEY });
     const w = await derive(rig, "ethereum");
-    expect(w.address).toBe(EVM1);
-    expect(w.derivationPath).toBe("m/44'/60'/0'/0/1");
+    expect(w.address).toBe(EVM2);
+    expect(w.derivationPath).toBe("m/44'/60'/0'/0/2");
   });
 
   it("needs a recovery phrase and an unlocked vault", async () => {
@@ -120,15 +128,97 @@ describe("derive mode", () => {
   });
 });
 
+describe("index 0: no wallet at setup, never handed to a strategy, kept where it exists", () => {
+  /** The "<Chain> deposits" wallet an older version created at index 0 when the phrase was set up, made the way it did. */
+  function legacyDepositWallet(rig: Rig, chain: "ethereum" | "solana"): WalletRow {
+    const id = randomUUID();
+    const kind = CHAINS[chain].kind;
+    const raw = rig.app.vault.deriveSecret(kind, 0);
+    try {
+      const address = normalizeAsset(chain, rig.app.chains.get(chain).addressFromSecret(raw));
+      const secret = rig.app.vault.encrypt(raw, walletAad({ id, chain, address }));
+      const label = `${CHAINS[chain].name} deposits`;
+      return rig.app.store.insertWallet({
+        id,
+        chain,
+        address,
+        label,
+        role: "deposit",
+        secret,
+        keySource: "seed",
+        derivationPath: derivationPath(kind, 0),
+        hdIndex: 0,
+      });
+    } finally {
+      raw.fill(0);
+    }
+  }
+
+  it("creating or importing the phrase adds no wallet on any chain, even when an older panel asks for deposit wallets", async () => {
+    // Ethereum and Solana are enabled here: an older version gave each of them an index-0 wallet at this point.
+    const made = await fresh();
+    expect((await made.call("POST", "/api/vault/seed", { mode: "generate", words: 12, createDepositWallets: true })).status).toBe(200);
+    const imported = await fresh();
+    expect((await imported.call("POST", "/api/vault/seed", { mode: "import", mnemonic: ABANDON, createDepositWallets: true })).status).toBe(200);
+
+    for (const rig of [made, imported]) {
+      expect(rig.wallets()).toEqual([]);
+      expect((await rig.call<Wallet[]>("GET", "/api/wallets")).body).toEqual([]);
+      expect((await rig.call<VaultStatus>("GET", "/api/vault")).body).toMatchObject({ hasSeed: true, derivedWallets: 0 });
+    }
+  });
+
+  it("gives the first strategy of a fresh vault the address at index 1", async () => {
+    const rig = await fresh({ seed: ABANDON });
+    // A strategy with a new address, as the panel makes it: derive the wallet, then create the strategy on it.
+    const wallet = await derive(rig, "mock");
+    const basket = await rig.call<{ id: string }>("POST", "/api/baskets", {
+      name: "B",
+      chain: "mock",
+      items: [{ token: MOCK_TOKENS[1]!.address, weightBps: 10_000 }],
+    });
+    expect(basket.status, JSON.stringify(basket.body)).toBe(200);
+    const strategy = await rig.call<Strategy>("POST", "/api/strategies", {
+      name: "First",
+      walletId: wallet.id,
+      percentBps: 5000,
+      allocation: { mode: "basket", basketId: basket.body.id },
+    });
+    expect(strategy.status, JSON.stringify(strategy.body)).toBe(200);
+
+    const row = rig.app.store.getWallet(strategy.body.walletId)!;
+    expect(row).toMatchObject({ hdIndex: 1, derivationPath: "m/44'/60'/0'/0/1" });
+    expect(row.address).toBe(rig.app.chains.mock.addressFromSecret(deriveEvmKey(mnemonicToSeed(ABANDON), 1)));
+  });
+
+  it("keeps an index-0 wallet made by an older version as it was, and derives after it", async () => {
+    const rig = await fresh({ seed: ABANDON });
+    const legacy = [legacyDepositWallet(rig, "ethereum"), legacyDepositWallet(rig, "solana")];
+    expect(legacy.map((w) => w.address)).toEqual([EVM0, SOL0]);
+    const before = rig.wallets();
+
+    const next = [await derive(rig, "ethereum"), await derive(rig, "solana")];
+    expect(next.map((w) => w.address)).toEqual([EVM1, SOL1]);
+    expect(next.map((w) => w.derivationPath)).toEqual(["m/44'/60'/0'/0/1", "m/44'/501'/1'/0'"]);
+
+    // Same id, address, label, path, index and sealed key; the key still opens, and the wallet is listed with the others.
+    const kept = rig.wallets().filter((w) => legacy.some((l) => l.id === w.id));
+    expect(kept).toEqual(before);
+    for (const w of kept) expect(await addressOfSealedKey(rig.app, w)).toBe(w.address);
+    const listed = (await rig.call<Wallet[]>("GET", "/api/wallets")).body.map((w) => `${w.label} ${w.derivationPath}`);
+    expect(listed.sort()).toEqual(["Ethereum deposits m/44'/60'/0'/0/0", "Solana deposits m/44'/501'/0'/0'", "w m/44'/501'/1'/0'", "w m/44'/60'/0'/0/1"]);
+  });
+});
+
 describe("recovery phrase", () => {
   it("generates a phrase once, refuses a second one, and tracks the backup flag", async () => {
     const rig = await fresh();
-    const made = await rig.call<SeedPhrase>("POST", "/api/vault/seed", { mode: "generate", createDepositWallets: false });
+    const made = await rig.call<SeedPhrase>("POST", "/api/vault/seed", { mode: "generate" });
     expect(made.status).toBe(200);
     expect(made.body.mnemonic.split(" ")).toHaveLength(24);
     expect((await rig.call<VaultStatus>("GET", "/api/vault")).body).toMatchObject({ hasSeed: true, seedBackedUp: false });
 
-    const again = await rig.call<{ error: string }>("POST", "/api/vault/seed", { mode: "generate", words: 12, createDepositWallets: false });
+    const again = await rig.call<{ error: string }>("POST", "/api/vault/seed", { mode: "generate", words: 12 });
     expect(again).toMatchObject({ status: 409, body: { error: "seed_exists" } });
 
     const confirmed = await rig.call<VaultStatus>("POST", "/api/vault/seed/confirm-backup", {});
@@ -141,7 +231,7 @@ describe("recovery phrase", () => {
 
   it("generates 12-word phrases on request", async () => {
     const rig = await fresh();
-    const made = await rig.call<SeedPhrase>("POST", "/api/vault/seed", { mode: "generate", words: 12, createDepositWallets: false });
+    const made = await rig.call<SeedPhrase>("POST", "/api/vault/seed", { mode: "generate", words: 12 });
     expect(made.body.mnemonic.split(" ")).toHaveLength(12);
   });
 
@@ -151,10 +241,10 @@ describe("recovery phrase", () => {
     expect(bad).toMatchObject({ status: 400, body: { error: "bad_mnemonic" } });
     expect((await rig.call<VaultStatus>("GET", "/api/vault")).body.hasSeed).toBe(false);
 
-    const ok = await rig.call<SeedPhrase>("POST", "/api/vault/seed", { mode: "import", mnemonic: `  ${ABANDON.toUpperCase()}  `, createDepositWallets: false });
+    const ok = await rig.call<SeedPhrase>("POST", "/api/vault/seed", { mode: "import", mnemonic: `  ${ABANDON.toUpperCase()}  ` });
     expect(ok).toMatchObject({ status: 200, body: { mnemonic: "" } });
     expect((await rig.call<VaultStatus>("GET", "/api/vault")).body).toMatchObject({ hasSeed: true, seedBackedUp: true });
-    expect((await derive(rig, "ethereum")).address).toBe(EVM0);
+    expect((await derive(rig, "ethereum")).address).toBe(EVM1);
   });
 
   it("is stored sealed, never as plaintext", async () => {
@@ -168,7 +258,7 @@ describe("recovery phrase", () => {
     const rig = await fresh();
     expect(await rig.call("POST", "/api/vault/seed/confirm-backup", {})).toMatchObject({ status: 409, body: { error: "no_seed" } });
     rig.app.vault.lock();
-    expect(await rig.call("POST", "/api/vault/seed", { mode: "generate", createDepositWallets: false })).toMatchObject({
+    expect(await rig.call("POST", "/api/vault/seed", { mode: "generate" })).toMatchObject({
       status: 423,
       body: { error: "vault_locked" },
     });
@@ -196,14 +286,14 @@ describe("reveal", () => {
     expect(wrong).toMatchObject({ status: 401, body: { error: "wrong_password" } });
 
     const e = await rig.call<RevealedKey>("POST", `/api/wallets/${evm.id}/reveal`, { password: PASSWORD });
-    expect(e).toMatchObject({ status: 200, body: { format: "hex", privateKey: EVM0_KEY } });
+    expect(e).toMatchObject({ status: 200, body: { format: "hex", privateKey: EVM1_KEY } });
 
     const s = await rig.call<RevealedKey>("POST", `/api/wallets/${sol.id}/reveal`, { password: PASSWORD });
     expect(s.body.format).toBe("base58");
     const bytes = Uint8Array.from(getBase58Encoder().encode(s.body.privateKey));
     expect(bytes).toHaveLength(64);
-    expect(hex(bytes.slice(0, 32))).toBe("37df573b3ac4ad5b522e064e25b63ea16bcbe79d449e81a0268d1047948bb445");
-    expect(rig.app.chains.get("solana").addressFromSecret(bytes)).toBe(SOL0);
+    expect(hex(bytes.slice(0, 32))).toBe(SOL1_SEED);
+    expect(rig.app.chains.get("solana").addressFromSecret(bytes)).toBe(SOL1);
 
     expect(await rig.call("POST", `/api/wallets/${watch.id}/reveal`, { password: PASSWORD })).toMatchObject({ status: 409, body: { error: "watch_only" } });
   });
@@ -230,10 +320,10 @@ describe("reveal", () => {
 
     const everything = JSON.stringify(rig.app.store.listEvents({ limit: 500 }));
     expect(everything).not.toContain("abandon");
-    expect(everything).not.toContain(EVM0_KEY.slice(2));
+    expect(everything).not.toContain(EVM1_KEY.slice(2));
     expect(everything).not.toContain(PASSWORD);
     const revealed = events.find((e) => e.message === "Wallet private key revealed");
-    expect(revealed?.data).toMatchObject({ walletId: evm.id, chain: "ethereum", address: EVM0 });
+    expect(revealed?.data).toMatchObject({ walletId: evm.id, chain: "ethereum", address: EVM1 });
   });
 
   it("allows five attempts a minute on a sensitive route", async () => {
@@ -285,7 +375,7 @@ describe("master password change", () => {
 
     // The same key bytes come back out: the wallet still signs as the same account.
     const key = await rig.call<RevealedKey>("POST", `/api/wallets/${evm.id}/reveal`, { password: OTHER_PASSWORD });
-    expect(key.body.privateKey).toBe(EVM0_KEY);
+    expect(key.body.privateKey).toBe(EVM1_KEY);
     expect((await rig.call("POST", `/api/wallets/${evm.id}/reveal`, { password: PASSWORD })).status).toBe(401);
 
     rig.app.vault.lock();
@@ -372,7 +462,7 @@ describe("master password change", () => {
       expect(second.app.vault.hasSeed).toBe(true);
       await expect(second.app.vault.unlock(PASSWORD)).rejects.toThrow("Wrong master password");
       await second.app.vault.unlock(OTHER_PASSWORD);
-      expect(await addressOfSealedKey(second.app, second.wallets()[0]!)).toBe(EVM0);
+      expect(await addressOfSealedKey(second.app, second.wallets()[0]!)).toBe(EVM1);
       expect(await second.app.vault.revealSeed(OTHER_PASSWORD)).toBe(ABANDON);
     } finally {
       await Promise.all(rigs.splice(0).map((r) => r.close()));
@@ -404,7 +494,7 @@ describe("backup and restore", () => {
     expect(backup.seed).not.toBeNull();
 
     const text = JSON.stringify(backup);
-    for (const secret of [ABANDON, "abandon", EVM0_KEY.slice(2), PASSWORD]) expect(text).not.toContain(secret);
+    for (const secret of [ABANDON, "abandon", EVM1_KEY.slice(2), PASSWORD]) expect(text).not.toContain(secret);
 
     const wrong = await rig.call("POST", "/api/vault/backup", { password: "definitely not it" });
     expect(wrong).toMatchObject({ status: 401, body: { error: "wrong_password" } });
@@ -433,8 +523,8 @@ describe("backup and restore", () => {
     await b.app.vault.unlock(PASSWORD);
     expect(await b.app.vault.revealSeed(PASSWORD)).toBe(ABANDON);
 
-    // Derivation carries on where the source stopped: the third Ethereum account.
-    expect((await derive(b, "ethereum")).address).toBe(EVM2);
+    // Derivation carries on where the source stopped (it derived indexes 1 and 2): the account at index 3.
+    expect((await derive(b, "ethereum")).address).toBe(EVM3);
     expect(audit(b)[0]).toMatchObject({ message: "Vault restored from backup", data: { restored: 6, skipped: 0, seedAdopted: true } });
   });
 
@@ -571,7 +661,7 @@ describe("backup and restore", () => {
     expect(restored.filter((w) => w.keySource === "standalone")).toHaveLength(5);
     expect(restored.every((w) => w.derivationPath === null && w.hdIndex === null)).toBe(true);
     for (const w of d.wallets().filter((x) => x.secret)) expect(await addressOfSealedKey(d.app, w)).toBe(w.address);
-    expect((await derive(d, "ethereum")).derivationPath).toBe("m/44'/60'/0'/0/1"); // its own counter is untouched
+    expect((await derive(d, "ethereum")).derivationPath).toBe("m/44'/60'/0'/0/2"); // its own counter is untouched
   });
 
   it("gives a restored wallet a new id when the old one is taken, and the key still opens", async () => {
@@ -605,6 +695,7 @@ function snapshotState(rig: Rig) {
   };
 }
 
+/** The Ethereum address of the first account a strategy can get from this phrase (index 1; index 0 is reserved). */
 function addressFromPhrase(mnemonic: string): string {
-  return privateKeyToAddress(`0x${hex(deriveEvmKey(mnemonicToSeed(mnemonic), 0))}`).toLowerCase();
+  return privateKeyToAddress(`0x${hex(deriveEvmKey(mnemonicToSeed(mnemonic), 1))}`).toLowerCase();
 }

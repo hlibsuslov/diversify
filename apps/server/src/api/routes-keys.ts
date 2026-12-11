@@ -127,12 +127,10 @@ export function registerKeyRoutes(r: ZodApi, app: App): void {
       if (body.mode === "generate") {
         const mnemonic = app.vault.createSeed(body.words);
         audit(req, "Recovery phrase created", { words: body.words });
-        if (body.createDepositWallets) deriveMissingDepositWallets();
         return noStore(reply, { mnemonic });
       }
       app.vault.importSeed(body.mnemonic);
       audit(req, "Recovery phrase imported");
-      if (body.createDepositWallets) deriveMissingDepositWallets();
       return noStore(reply, { mnemonic: "" }); // the owner just typed it: it is not echoed back
     } catch (err) {
       throw toHttp(err);
@@ -205,28 +203,6 @@ export function registerKeyRoutes(r: ZodApi, app: App): void {
       }
       if (skips >= MAX_DERIVE_SKIPS) throw new HttpError(409, "no_free_index", "No free address found near the next index");
       index++;
-    }
-  };
-
-  /** "3 in": right after the phrase exists, every enabled mainnet chain gets its deposit address. */
-  const deriveMissingDepositWallets = (): void => {
-    for (const chain of ["ethereum", "bsc", "solana"] as const) {
-      if (!app.chains.enabled(chain) || app.store.listWallets().some((w) => w.chain === chain && w.role === "deposit")) continue;
-      const id = randomUUID();
-      const label = `${CHAINS[chain].name} deposits`;
-      const k = deriveWallet(chain, id);
-      app.store.insertWallet({
-        id,
-        chain,
-        address: k.address,
-        label,
-        role: "deposit",
-        secret: k.secret,
-        keySource: "seed",
-        derivationPath: k.path,
-        hdIndex: k.index,
-      });
-      app.bus.log("info", "wallets", `Deposit address created for ${CHAINS[chain].name}: ${k.address}`);
     }
   };
 
@@ -311,9 +287,16 @@ export function registerKeyRoutes(r: ZodApi, app: App): void {
   );
 }
 
+/**
+ * Index 0 is never handed out: it is the address every wallet app shows first for the same phrase, so the owner may use
+ * it for other things, and money sent there out of habit must not feed a strategy. The vault still derives it for
+ * recovery, and an index-0 wallet created by an older version keeps working.
+ */
+const FIRST_FREE_INDEX = 1;
+
 /** One past the highest derived index on this chain, so an address that was ever handed out is not reused. */
 function nextHdIndex(app: App, chain: WalletCreate["chain"]): number {
-  let max = -1;
+  let max = FIRST_FREE_INDEX - 1;
   for (const w of app.store.listWallets()) if (w.chain === chain && w.hdIndex !== null && w.hdIndex > max) max = w.hdIndex;
   return max + 1;
 }
