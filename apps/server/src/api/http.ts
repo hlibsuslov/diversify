@@ -55,6 +55,8 @@ const PUBLIC = new Set(["/api/health", "/api/ready", "/api/auth/session", "/api/
  */
 const OWNER_ONLY: [RegExp, RegExp][] = [
   [/.*/, /^\/api\/vault(\/|$)/],
+  // Non-custodial vaults: preparing one names its owner, who can withdraw everything from it.
+  [/.*/, /^\/api\/vaults(\/|$)/],
   [/.*/, /^\/api\/wallets\/[^/]+\/reveal$/],
   [/.*/, /^\/api\/settings\/trading-mode$/],
   [/.*/, /^\/api\/withdraw$/],

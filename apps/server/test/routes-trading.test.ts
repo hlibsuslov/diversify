@@ -830,3 +830,58 @@ async function ownerSession(): Promise<Record<string, string>> {
   expect(res.statusCode).toBe(200);
   return { cookie: `diversify_session=${res.cookies.find((c) => c.name === "diversify_session")!.value}` };
 }
+
+// ---------------------------------------------------------------------------------------------------------------------
+
+describe("addresses an API key cannot bring in", () => {
+  // A strategy's deposit address is where the owner sends money. An agent's key may derive or generate wallets (the vault
+  // holds their keys) but must not register an address it controls: a watch-only address, an imported key it knows, or a
+  // non-custodial vault with an owner of its choice.
+  it("refuses watch-only and imported wallets from an admin key, and lets it derive and generate", async () => {
+    await call("POST", "/api/vault/init", { password: PASSWORD });
+    const agent = await apiKey("admin");
+    const watch = await call<{ error: string }>("POST", "/api/wallets", { mode: "watch", chain: "mock", label: "Agent's", address: COLD }, agent);
+    expect(watch.status).toBe(403);
+    expect(watch.body.error).toBe("owner_required");
+    const imported = await call<{ error: string }>(
+      "POST",
+      "/api/wallets",
+      { mode: "import", chain: "mock", label: "Agent's", privateKey: `0x${"11".repeat(32)}` },
+      agent,
+    );
+    expect(imported.status).toBe(403);
+    expect(imported.body.error).toBe("owner_required");
+    expect(app.store.listWallets()).toHaveLength(0);
+
+    // Keys the vault makes stay open to the agent: a generated wallet is created, a derived one is refused only for the
+    // missing recovery phrase in this test, never for the key.
+    const generated = await call<Wallet>("POST", "/api/wallets", { mode: "generate", chain: "mock", label: "Agent generated" }, agent);
+    expect(generated.status, JSON.stringify(generated.body)).toBe(200);
+    const derived = await call<{ error: string }>("POST", "/api/wallets", { mode: "derive", chain: "mock", label: "Agent derived" }, agent);
+    expect(derived.body.error).toBe("no_seed");
+  });
+
+  it("still lets the owner add watch-only and imported wallets", async () => {
+    await call("POST", "/api/vault/init", { password: PASSWORD });
+    expect((await call("POST", "/api/wallets", { mode: "watch", chain: "mock", label: "Cold", address: COLD })).status).toBe(200);
+    const imported = await call("POST", "/api/wallets", { mode: "import", chain: "mock", label: "Imported", privateKey: `0x${"11".repeat(32)}` });
+    expect(imported.status, JSON.stringify(imported.body)).toBe(200);
+  });
+
+  it("keeps every non-custodial vault route owner-only, for every key scope", async () => {
+    await call("POST", "/api/vault/init", { password: PASSWORD });
+    for (const scope of ["read", "control", "admin"] as const) {
+      const key = await apiKey(scope);
+      for (const [method, url] of [
+        ["POST", "/api/vaults/prepare"],
+        ["GET", "/api/vaults/some-id"],
+        ["POST", "/api/vaults/some-id/owner-tx"],
+      ] as const) {
+        const res = await call(method, url, method === "POST" ? {} : undefined, key);
+        expect(res.status, `${scope} ${method} ${url}`).toBe(403);
+      }
+    }
+    // The owner's own session reaches the routes (and gets their own answers, not the scope refusal).
+    expect((await call("POST", "/api/vaults/prepare", {})).status).not.toBe(403);
+  });
+});

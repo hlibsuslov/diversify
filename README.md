@@ -311,8 +311,8 @@ API with an API key from *Settings → API keys*:
 
 Strategies created through MCP start disabled, and enabling them is a separate step the bundled prompts tie to your
 explicit approval. There are no tools for live mode, trades, withdrawals, address-book changes or keys. The server
-refuses live mode, withdrawals, address-book changes, keys and a strategy's destination for every key; an `admin` key
-could still place a manual buy into the wallet itself through the HTTP API. Setup and tool list:
+refuses live mode, withdrawals, address-book changes, keys, watch-only and imported wallets, vaults and a strategy's
+destination for every key; an `admin` key could still place a manual buy into the wallet itself through the HTTP API. Setup and tool list:
 [apps/mcp/README.md](apps/mcp/README.md).
 
 ### Telegram bot

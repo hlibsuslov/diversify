@@ -22,6 +22,10 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 
 ### Security
 
+- API keys can no longer add a wallet whose address they might control: registering a watch-only address and importing
+  a private key now need the owner's session, and every non-custodial vault route (`/api/vaults/…`) is owner-only, as
+  `/api/vault/…` already was. A strategy's deposit address can therefore only be a wallet whose key the vault made or
+  the owner added. Agents can still derive and generate wallets.
 - MCP: a token symbol in a strategy's pot reaches the agent marked as untrusted text («…», on one line), like every
   other third-party name. `list_strategies` and `get_strategy` printed it raw, so a token deployer could put lines
   into the agent's context that looked like they came from the server.
