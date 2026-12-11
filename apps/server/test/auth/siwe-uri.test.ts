@@ -26,7 +26,7 @@ afterEach(async () => {
 });
 
 async function message(env: Record<string, string>, host: string): Promise<string> {
-  app = await createApp(loadConfig({ ACCRUE_DATA_DIR: dir, ACCRUE_CHAINS: "mock", ACCRUE_AUTH: "wallet", ...env }));
+  app = await createApp(loadConfig({ DIVERSIFY_DATA_DIR: dir, DIVERSIFY_CHAINS: "mock", DIVERSIFY_AUTH: "wallet", ...env }));
   server = await buildServer(app);
   const res = await server.inject({ method: "POST", url: "/api/auth/challenge", headers: { host }, payload: { kind: "evm", address: ADDRESS } });
   expect(res.statusCode).toBe(200);
@@ -40,8 +40,8 @@ describe("sign-in message", () => {
     expect(text).toContain("\nURI: http://localhost:8787\n");
   });
 
-  it("uses https when the instance is served over HTTPS (ACCRUE_COOKIE_SECURE)", async () => {
-    const text = await message({ ACCRUE_COOKIE_SECURE: "true", ACCRUE_ALLOWED_HOSTS: "accrue.example.com" }, "accrue.example.com");
+  it("uses https when the instance is served over HTTPS (DIVERSIFY_COOKIE_SECURE)", async () => {
+    const text = await message({ DIVERSIFY_COOKIE_SECURE: "true", DIVERSIFY_ALLOWED_HOSTS: "accrue.example.com" }, "accrue.example.com");
     expect(text).toContain("accrue.example.com wants you to sign in");
     expect(text).toContain("\nURI: https://accrue.example.com\n");
   });

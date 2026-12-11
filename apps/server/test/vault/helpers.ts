@@ -31,7 +31,7 @@ export interface Rig {
 /** An app on the mock + EVM + Solana chains with no network: only derivation and the vault are exercised. */
 export async function boot(reuseDir?: string): Promise<Rig> {
   const dir = reuseDir ?? mkdtempSync(join(tmpdir(), "accrue-vault-"));
-  const config = loadConfig({ ACCRUE_DATA_DIR: dir, ACCRUE_CHAINS: "mock,ethereum,solana", ACCRUE_AUTH: "none" });
+  const config = loadConfig({ DIVERSIFY_DATA_DIR: dir, DIVERSIFY_CHAINS: "mock,ethereum,solana", DIVERSIFY_AUTH: "none" });
   const app = await createApp(config);
   const server = await buildServer(app);
   return {

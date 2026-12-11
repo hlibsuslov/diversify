@@ -26,7 +26,7 @@ export function registerTradingRoutes(r: ZodApi, app: App): void {
     return w;
   };
   const driver = (chain: ChainKeyT): ChainDriver => {
-    if (!app.chains.enabled(chain)) throw new HttpError(400, "chain_disabled", `${CHAINS[chain].name} is disabled on this server (ACCRUE_CHAINS)`);
+    if (!app.chains.enabled(chain)) throw new HttpError(400, "chain_disabled", `${CHAINS[chain].name} is disabled on this server (DIVERSIFY_CHAINS)`);
     return app.chains.get(chain);
   };
   const asset = (chain: ChainKeyT, a: string): string => {

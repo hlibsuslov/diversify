@@ -80,7 +80,7 @@ export interface Harness {
 
 export async function harness(opts: { unlock?: boolean } = {}): Promise<Harness> {
   const dir = mkdtempSync(join(tmpdir(), "accrue-tg-"));
-  const config = loadConfig({ ACCRUE_DATA_DIR: dir, ACCRUE_CHAINS: "mock", ACCRUE_AUTH: "none" });
+  const config = loadConfig({ DIVERSIFY_DATA_DIR: dir, DIVERSIFY_CHAINS: "mock", DIVERSIFY_AUTH: "none" });
   const app = await createApp(config);
   const server = await buildServer(app);
   const tg = fakeTelegram();

@@ -47,7 +47,7 @@ const audits = () => app.store.listEvents({ type: "vault.audit", limit: 50 }).ma
 
 beforeEach(async () => {
   dir = mkdtempSync(join(tmpdir(), "accrue-passkeys-"));
-  app = await createApp(loadConfig({ ACCRUE_DATA_DIR: dir, ACCRUE_CHAINS: "mock", ACCRUE_AUTH: "none" }));
+  app = await createApp(loadConfig({ DIVERSIFY_DATA_DIR: dir, DIVERSIFY_CHAINS: "mock", DIVERSIFY_AUTH: "none" }));
   server = await buildServer(app);
   expect((await call("POST", "/api/vault/init", { password: PASSWORD })).status).toBe(200);
 });

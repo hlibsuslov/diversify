@@ -200,7 +200,7 @@ export function registerAdminRoutes(r: ZodApi, app: App): void {
   r.post("/api/settings/trading-mode", { config: authLimit, schema: { body: TradingModeChange, response: { 200: Settings } } }, async (req) => {
     requireAdmin(req);
     if (req.body.mode === "live") {
-      if (!app.config.allowLive) throw new HttpError(403, "live_disabled", "Live trading is disabled on this server. Set ACCRUE_ALLOW_LIVE=true and restart.");
+      if (!app.config.allowLive) throw new HttpError(403, "live_disabled", "Live trading is disabled on this server. Set DIVERSIFY_ALLOW_LIVE=true and restart.");
       if (req.body.confirmPhrase !== LIVE_CONFIRM_PHRASE) throw new HttpError(400, "confirm_phrase", `Type exactly: ${LIVE_CONFIRM_PHRASE}`);
       if (!app.vault.unlocked) throw new HttpError(423, "vault_locked", "Unlock the vault before enabling live trading");
     }

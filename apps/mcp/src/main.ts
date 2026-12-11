@@ -27,6 +27,7 @@ try {
   fail(error instanceof ConfigError ? error.message : String(error));
 }
 
+for (const line of config.deprecatedEnv) process.stderr.write(`accrue-mcp: warning: ${line}\n`);
 if (isInsecureRemote(config.baseUrl)) {
   process.stderr.write(`accrue-mcp: warning: ${config.baseUrl} is plain http on a non-local host, so the API key travels unencrypted. Use https.\n`);
 }

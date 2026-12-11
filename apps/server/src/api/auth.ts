@@ -168,7 +168,7 @@ export class Auth {
     if (!admins.some((a) => sameAdmin(a, target))) throw new AdminError(404, "not_found", "That wallet is not linked");
     if (owner.kind === target.kind && owner.address === target.address) throw new AdminError(409, "current_wallet", "You are signed in with this wallet");
     if (admins.length <= 1) throw new AdminError(409, "last_owner", "At least one sign-in wallet is required");
-    if (this.configured().some((a) => sameAdmin(a, target))) throw new AdminError(409, "configured", "This wallet is set in ACCRUE_ADMIN_ADDRESSES; remove it there");
+    if (this.configured().some((a) => sameAdmin(a, target))) throw new AdminError(409, "configured", "This wallet is set in DIVERSIFY_ADMIN_ADDRESSES; remove it there");
     this.store.setKv("admins", (this.store.getKv<Admin[]>("admins") ?? []).filter((a) => !sameAdmin(a, target)));
     this.store.db.prepare("DELETE FROM sessions WHERE address = ? AND kind = ?").run(target.address, target.kind);
     return target;

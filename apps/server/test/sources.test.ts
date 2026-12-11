@@ -129,7 +129,7 @@ let server: FastifyInstance;
 let rpcServer: Server | null = null;
 
 async function boot(env: Record<string, string> = {}) {
-  app = await createApp(loadConfig({ ACCRUE_DATA_DIR: dir, ACCRUE_CHAINS: "mock,ethereum,bsc", ACCRUE_AUTH: "none", ...env }));
+  app = await createApp(loadConfig({ DIVERSIFY_DATA_DIR: dir, DIVERSIFY_CHAINS: "mock,ethereum,bsc", DIVERSIFY_AUTH: "none", ...env }));
   server = await buildServer(app);
 }
 
@@ -157,11 +157,11 @@ afterEach(async () => {
 });
 
 describe("RPC precedence and driver reset", () => {
-  it("prefers the owner's endpoints over ACCRUE_RPC_* over the defaults", async () => {
+  it("prefers the owner's endpoints over DIVERSIFY_RPC_* over the defaults", async () => {
     expect(app.chains.rpcUrls("ethereum")).toEqual(["https://ethereum-rpc.publicnode.com"]);
     await server.close();
     app.stop();
-    await boot({ ACCRUE_RPC_ETHEREUM: "https://env.example/rpc" });
+    await boot({ DIVERSIFY_RPC_ETHEREUM: "https://env.example/rpc" });
     expect(app.chains.rpcUrls("ethereum")).toEqual(["https://env.example/rpc"]);
     expect(app.chains.status().find((c) => c.key === "ethereum")?.rpcHost).toBe("env.example");
 

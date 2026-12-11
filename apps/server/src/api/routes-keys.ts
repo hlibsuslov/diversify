@@ -41,7 +41,7 @@ export function vaultStatus(app: App): VaultStatus {
 export function registerKeyRoutes(r: ZodApi, app: App): void {
 
   const driver = (chain: WalletCreate["chain"]): ChainDriver => {
-    if (!app.chains.enabled(chain)) throw new HttpError(400, "chain_disabled", `${CHAINS[chain].name} is disabled on this server (ACCRUE_CHAINS)`);
+    if (!app.chains.enabled(chain)) throw new HttpError(400, "chain_disabled", `${CHAINS[chain].name} is disabled on this server (DIVERSIFY_CHAINS)`);
     return app.chains.get(chain);
   };
   const wallet = (id: string): WalletRow => {
@@ -146,7 +146,7 @@ export function registerKeyRoutes(r: ZodApi, app: App): void {
   r.post("/api/vault/password", { config: sensitive, schema: { body: PasswordChange, response: { 200: Ok } } }, async (req) => {
     requireAdmin(req);
     const { passkeysRemoved } = await confirmed(req, "Master password change refused: wrong password", () => app.vault.changePassword(req.body.current, req.body.next));
-    audit(req, app.autoUnlocked ? "Master password changed: update the ACCRUE_MASTER_PASSWORD_FILE file before the next restart" : "Master password changed", { passkeysRemoved });
+    audit(req, app.autoUnlocked ? "Master password changed: update the DIVERSIFY_MASTER_PASSWORD_FILE file before the next restart" : "Master password changed", { passkeysRemoved });
     return { ok: true as const };
   });
 

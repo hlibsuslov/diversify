@@ -1,4 +1,4 @@
-import { ErrorBody } from "@diversify/shared";
+import { EnvConflictError, ErrorBody, resolveEnv, type ResolvedEnv } from "@diversify/shared";
 import type { z } from "zod";
 
 const DEFAULT_URL = "http://127.0.0.1:8787";
@@ -17,25 +17,39 @@ export class ConfigError extends Error {
   }
 }
 
-/** Reads ACCRUE_URL (default http://127.0.0.1:8787) and ACCRUE_API_KEY (required). */
-export function loadConfig(env: Record<string, string | undefined>): ClientConfig {
-  const apiKey = env.ACCRUE_API_KEY?.trim();
+/** Environment variables the MCP server reads; until 0.4.0 their former ACCRUE_* names work too (with a warning). */
+const ENV_NAMES = ["DIVERSIFY_URL", "DIVERSIFY_API_KEY"] as const;
+
+/**
+ * Reads DIVERSIFY_URL (default http://127.0.0.1:8787) and DIVERSIFY_API_KEY (required), or their former names
+ * ACCRUE_URL and ACCRUE_API_KEY. `deprecatedEnv` lists the former names in use, for one warning on stderr.
+ */
+export function loadConfig(env: Record<string, string | undefined>): ClientConfig & { deprecatedEnv: string[] } {
+  let resolved: ResolvedEnv<(typeof ENV_NAMES)[number]>;
+  try {
+    resolved = resolveEnv(ENV_NAMES, env);
+  } catch (error) {
+    if (error instanceof EnvConflictError) throw new ConfigError(error.message);
+    throw error;
+  }
+  const { values, deprecated } = resolved;
+  const apiKey = values.DIVERSIFY_API_KEY?.trim();
   if (!apiKey) {
     throw new ConfigError(
-      "ACCRUE_API_KEY is not set. Create an API key in the Accrue admin panel under Settings > API keys and pass it in the MCP server's environment.",
+      "DIVERSIFY_API_KEY is not set. Create an API key in the Accrue admin panel under Settings > API keys and pass it in the MCP server's environment.",
     );
   }
-  const rawUrl = env.ACCRUE_URL?.trim() || DEFAULT_URL;
+  const rawUrl = values.DIVERSIFY_URL?.trim() || DEFAULT_URL;
   let url: URL;
   try {
     url = new URL(rawUrl);
   } catch {
-    throw new ConfigError(`ACCRUE_URL is not a valid URL: ${rawUrl}`);
+    throw new ConfigError(`DIVERSIFY_URL is not a valid URL: ${rawUrl}`);
   }
   if (url.protocol !== "http:" && url.protocol !== "https:") {
-    throw new ConfigError(`ACCRUE_URL must start with http:// or https://, got ${url.protocol}//`);
+    throw new ConfigError(`DIVERSIFY_URL must start with http:// or https://, got ${url.protocol}//`);
   }
-  return { baseUrl: url.origin + url.pathname.replace(/\/+$/, ""), apiKey };
+  return { baseUrl: url.origin + url.pathname.replace(/\/+$/, ""), apiKey, deprecatedEnv: deprecated };
 }
 
 /** True when sending the API key to this URL would expose it on the network in clear text. */
@@ -106,7 +120,7 @@ export function mapHttpError(status: number, raw: string, retryAfter: string | n
   if (status === 401) {
     return new DiversifyApiError(
       "auth",
-      "Authentication failed (401): the API key was rejected. Check ACCRUE_API_KEY or create a new key in the admin panel under Settings > API keys.",
+      "Authentication failed (401): the API key was rejected. Check DIVERSIFY_API_KEY or create a new key in the admin panel under Settings > API keys.",
       status,
     );
   }
@@ -165,7 +179,7 @@ export function createClient(config: ClientConfig, fetchImpl: typeof fetch = (..
       const cause = error instanceof Error && error.cause instanceof Error ? error.cause.message : error instanceof Error ? error.message : "unknown error";
       throw new DiversifyApiError(
         "network",
-        `Cannot reach Accrue at ${config.baseUrl} (${cause}). Check that the server is running and ACCRUE_URL is correct.`,
+        `Cannot reach Accrue at ${config.baseUrl} (${cause}). Check that the server is running and DIVERSIFY_URL is correct.`,
       );
     }
 

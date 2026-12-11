@@ -6,6 +6,7 @@ import { Store } from "./db/store.ts";
 /** Maintenance commands that need direct access to the data directory. */
 const [command] = process.argv.slice(2);
 const config = loadConfig();
+if (config.deprecatedEnv.length > 0) console.warn(config.deprecatedEnv.join("\n"));
 const store = new Store(openDb(join(config.dataDir, "accrue.sqlite")));
 
 switch (command) {

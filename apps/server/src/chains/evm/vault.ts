@@ -35,7 +35,7 @@ export interface EvmVaultOptions {
   cfg: EvmChainConfig;
   /** AccrueVaultFactory on this chain, null when vault mode is not configured here. */
   factory: Address | null;
-  /** Shown in the "not configured" error, e.g. ACCRUE_VAULT_FACTORY_BSC_TESTNET. */
+  /** Shown in the "not configured" error, e.g. DIVERSIFY_VAULT_FACTORY_BSC_TESTNET. */
   factoryEnvName: string;
 }
 

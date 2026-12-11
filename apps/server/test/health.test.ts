@@ -22,7 +22,7 @@ afterEach(() => {
 });
 
 it("/api/health reports the version from package.json, so a release bumps it in one place", async () => {
-  app = await createApp(loadConfig({ ACCRUE_DATA_DIR: dir, ACCRUE_CHAINS: "mock", ACCRUE_AUTH: "wallet" }));
+  app = await createApp(loadConfig({ DIVERSIFY_DATA_DIR: dir, DIVERSIFY_CHAINS: "mock", DIVERSIFY_AUTH: "wallet" }));
   const server = await buildServer(app);
   const res = await server.inject({ method: "GET", url: "/api/health" });
   await server.close();

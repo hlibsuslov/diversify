@@ -1,10 +1,20 @@
+import { EnvConflictError } from "@diversify/shared";
 import { createApp } from "./app.ts";
 import { buildServer } from "./api/http.ts";
-import { loadConfig } from "./config.ts";
+import { loadConfig, type Config } from "./config.ts";
 import { acquireInstanceLock, InstanceLockedError } from "./db/lock.ts";
 import { IDLE_SETTLE_MS } from "./engine/readiness.ts";
 
-const config = loadConfig();
+let config: Config;
+try {
+  config = loadConfig();
+} catch (err) {
+  if (!(err instanceof EnvConflictError)) throw err;
+  console.error(err.message);
+  process.exit(1);
+}
+if (config.deprecatedEnv.length > 0) console.warn(config.deprecatedEnv.join("\n"));
+
 let releaseLock: () => void;
 try {
   releaseLock = acquireInstanceLock(config.dataDir);
@@ -29,7 +39,7 @@ if (config.mode === "on_demand") {
 }
 const code = app.auth.issueSetupCode();
 if (code) console.log(` First sign-in setup code: ${code}  (makes the signing wallet the owner)`);
-if (config.authMode === "none") console.log(" WARNING: ACCRUE_AUTH=none — anyone with access to this port is an admin");
+if (config.authMode === "none") console.log(" WARNING: DIVERSIFY_AUTH=none — anyone with access to this port is an admin");
 console.log(`${line}\n`);
 
 let closing = false;

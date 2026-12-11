@@ -87,7 +87,7 @@ export async function buildServer(app: App): Promise<FastifyInstance> {
     if (!req.url.startsWith("/")) return reply.code(400).send({ error: "bad_request", message: "Bad request target" });
     // DNS rebinding: a hostile page re-pointed at this box sends its own Host. Only names the owner allows pass.
     if (!hostAllowed(req.headers.host, app.config.allowedHosts)) {
-      return reply.code(421).send({ error: "host_not_allowed", message: "Unknown host name. Add it to ACCRUE_ALLOWED_HOSTS." });
+      return reply.code(421).send({ error: "host_not_allowed", message: "Unknown host name. Add it to DIVERSIFY_ALLOWED_HOSTS." });
     }
     // Decide on the path the ROUTER will use, never on the raw URL: "/%61pi/vault" routes to "/api/vault".
     const path = canonicalPath(req);
@@ -171,7 +171,7 @@ function canonicalPath(req: FastifyRequest): string | null {
   }
 }
 
-/** Loopback names always pass; anything else must be listed in ACCRUE_ALLOWED_HOSTS (case-insensitive, any port). */
+/** Loopback names always pass; anything else must be listed in DIVERSIFY_ALLOWED_HOSTS (case-insensitive, any port). */
 export function hostAllowed(hostHeader: string | undefined, allowed: string[]): boolean {
   if (!hostHeader) return false;
   let name = hostHeader.toLowerCase();

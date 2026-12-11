@@ -3,8 +3,12 @@ import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
 
-// Default server address. Point the dev proxy at another backend with ACCRUE_API_TARGET=http://127.0.0.1:8790.
-const API_TARGET = process.env.ACCRUE_API_TARGET ?? "http://127.0.0.1:8787";
+// Default server address. Point the dev proxy at another backend with DIVERSIFY_API_TARGET=http://127.0.0.1:8790.
+// The former name ACCRUE_API_TARGET still works until 0.4.0.
+if (process.env.ACCRUE_API_TARGET !== undefined && process.env.DIVERSIFY_API_TARGET === undefined) {
+  console.warn("ACCRUE_API_TARGET is deprecated, use DIVERSIFY_API_TARGET (support ends in 0.4.0)");
+}
+const API_TARGET = process.env.DIVERSIFY_API_TARGET ?? process.env.ACCRUE_API_TARGET ?? "http://127.0.0.1:8787";
 
 export default defineConfig({
   plugins: [react(), tailwindcss()],

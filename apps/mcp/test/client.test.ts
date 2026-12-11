@@ -4,16 +4,41 @@ import { DiversifyApiError, ConfigError, createClient, isInsecureRemote, loadCon
 import { fakeApi } from "./helpers.ts";
 
 describe("loadConfig", () => {
-  it("requires ACCRUE_API_KEY and defaults the URL", () => {
+  it("requires DIVERSIFY_API_KEY and defaults the URL", () => {
     expect(() => loadConfig({})).toThrow(ConfigError);
-    expect(() => loadConfig({ ACCRUE_API_KEY: "  " })).toThrow(/ACCRUE_API_KEY/);
-    expect(loadConfig({ ACCRUE_API_KEY: "k" })).toEqual({ baseUrl: "http://127.0.0.1:8787", apiKey: "k" });
+    expect(() => loadConfig({ DIVERSIFY_API_KEY: "  " })).toThrow(/DIVERSIFY_API_KEY/);
+    expect(loadConfig({ DIVERSIFY_API_KEY: "k" })).toEqual({ baseUrl: "http://127.0.0.1:8787", apiKey: "k", deprecatedEnv: [] });
   });
 
   it("normalises the URL and rejects bad ones", () => {
-    expect(loadConfig({ ACCRUE_API_KEY: "k", ACCRUE_URL: "https://accrue.example.com/base/" }).baseUrl).toBe("https://accrue.example.com/base");
-    expect(() => loadConfig({ ACCRUE_API_KEY: "k", ACCRUE_URL: "not a url" })).toThrow(/valid URL/);
-    expect(() => loadConfig({ ACCRUE_API_KEY: "k", ACCRUE_URL: "ftp://host" })).toThrow(/http/);
+    expect(loadConfig({ DIVERSIFY_API_KEY: "k", DIVERSIFY_URL: "https://accrue.example.com/base/" }).baseUrl).toBe("https://accrue.example.com/base");
+    expect(() => loadConfig({ DIVERSIFY_API_KEY: "k", DIVERSIFY_URL: "not a url" })).toThrow(/valid URL/);
+    expect(() => loadConfig({ DIVERSIFY_API_KEY: "k", DIVERSIFY_URL: "ftp://host" })).toThrow(/http/);
+  });
+
+  it("still reads the former ACCRUE_* names, with a deprecation line for each", () => {
+    expect(loadConfig({ ACCRUE_API_KEY: "k", ACCRUE_URL: "http://10.0.0.2:8787" })).toEqual({
+      baseUrl: "http://10.0.0.2:8787",
+      apiKey: "k",
+      deprecatedEnv: [
+        "ACCRUE_URL is deprecated, use DIVERSIFY_URL (support ends in 0.4.0)",
+        "ACCRUE_API_KEY is deprecated, use DIVERSIFY_API_KEY (support ends in 0.4.0)",
+      ],
+    });
+    // The same value under both names is no conflict and no warning.
+    expect(loadConfig({ DIVERSIFY_API_KEY: "k", ACCRUE_API_KEY: "k" }).deprecatedEnv).toEqual([]);
+  });
+
+  it("refuses two different values for one setting and never prints the key", () => {
+    const run = () => loadConfig({ DIVERSIFY_API_KEY: "new-secret", ACCRUE_API_KEY: "old-secret", DIVERSIFY_URL: "http://a:1", ACCRUE_URL: "http://b:2" });
+    expect(run).toThrow(ConfigError);
+    expect(run).toThrow(/DIVERSIFY_URL="http:\/\/a:1" and ACCRUE_URL="http:\/\/b:2" differ/);
+    expect(run).toThrow(/DIVERSIFY_API_KEY \(set\) and ACCRUE_API_KEY \(set\) differ/);
+    try {
+      run();
+    } catch (error) {
+      expect((error as Error).message).not.toMatch(/new-secret|old-secret/);
+    }
   });
 
   it("flags plain http to non-local hosts", () => {
@@ -28,7 +53,7 @@ describe("mapHttpError", () => {
   const body = (message: string) => JSON.stringify({ error: "x", message });
 
   it.each([
-    [401, "", "auth", /Authentication failed.*ACCRUE_API_KEY/],
+    [401, "", "auth", /Authentication failed.*DIVERSIFY_API_KEY/],
     [403, body("scope read"), "forbidden", /Forbidden \(403\): scope read.*control/],
     [404, body("no such wallet"), "not_found", /Not found: no such wallet/],
     [400, body("bad amount"), "invalid", /Invalid request \(400\): bad amount/],

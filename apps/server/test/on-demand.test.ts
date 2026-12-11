@@ -13,7 +13,7 @@ let app: App | null = null;
 let server: FastifyInstance | null = null;
 
 async function boot(env: Record<string, string> = {}) {
-  app = await createApp(loadConfig({ ACCRUE_DATA_DIR: dir, ACCRUE_CHAINS: "mock", ACCRUE_AUTH: "wallet", ...env }));
+  app = await createApp(loadConfig({ DIVERSIFY_DATA_DIR: dir, DIVERSIFY_CHAINS: "mock", DIVERSIFY_AUTH: "wallet", ...env }));
   server = await buildServer(app);
   return { app, server };
 }
@@ -50,16 +50,16 @@ describe("config", () => {
   });
 
   it("reads the on-demand settings", () => {
-    const c = loadConfig({ ACCRUE_MODE: "on_demand", ACCRUE_EXIT_WHEN_IDLE_SEC: "30", ACCRUE_POLL_IDLE_MS: "60000", ACCRUE_EVENT_RETENTION_DAYS: "7", ACCRUE_EVENT_MAX_ROWS: "2000" });
+    const c = loadConfig({ DIVERSIFY_MODE: "on_demand", DIVERSIFY_EXIT_WHEN_IDLE_SEC: "30", DIVERSIFY_POLL_IDLE_MS: "60000", DIVERSIFY_EVENT_RETENTION_DAYS: "7", DIVERSIFY_EVENT_MAX_ROWS: "2000" });
     expect(c).toMatchObject({ mode: "on_demand", exitWhenIdleSec: 30, pollIdleMs: 60_000, eventRetentionDays: 7, eventMaxRows: 2000 });
   });
 
   it("the idle poll interval can never be faster than the base one", () => {
-    expect(loadConfig({ ACCRUE_POLL_MS: "10000", ACCRUE_POLL_IDLE_MS: "5000" }).pollIdleMs).toBe(10_000);
+    expect(loadConfig({ DIVERSIFY_POLL_MS: "10000", DIVERSIFY_POLL_IDLE_MS: "5000" }).pollIdleMs).toBe(10_000);
   });
 
   it("rejects an unknown mode", () => {
-    expect(() => loadConfig({ ACCRUE_MODE: "sometimes" })).toThrow();
+    expect(() => loadConfig({ DIVERSIFY_MODE: "sometimes" })).toThrow();
   });
 });
 
@@ -126,7 +126,7 @@ describe("start-up work in on-demand mode", () => {
   it("an always-on engine starts the token downloads at once", async () => {
     vi.useFakeTimers();
     const fetchMock = stubFetch();
-    const { app } = await boot({ ACCRUE_AUTH: "none" });
+    const { app } = await boot({ DIVERSIFY_AUTH: "none" });
     await app.start();
     await vi.advanceTimersByTimeAsync(10);
     expect(fetchMock).toHaveBeenCalled();
@@ -136,7 +136,7 @@ describe("start-up work in on-demand mode", () => {
   it("an on-demand engine catches up first and only then downloads token lists", async () => {
     vi.useFakeTimers();
     const fetchMock = stubFetch();
-    const { app } = await boot({ ACCRUE_AUTH: "none", ACCRUE_MODE: "on_demand" });
+    const { app } = await boot({ DIVERSIFY_AUTH: "none", DIVERSIFY_MODE: "on_demand" });
     await app.start();
     await vi.advanceTimersByTimeAsync(500);
     expect(fetchMock).not.toHaveBeenCalled();
@@ -149,7 +149,7 @@ describe("start-up work in on-demand mode", () => {
   it("an on-demand engine that never catches up (RPC down) still syncs the tokens after a while", async () => {
     vi.useFakeTimers();
     const fetchMock = stubFetch();
-    const { app } = await boot({ ACCRUE_AUTH: "none", ACCRUE_MODE: "on_demand" });
+    const { app } = await boot({ DIVERSIFY_AUTH: "none", DIVERSIFY_MODE: "on_demand" });
     addMockWallet(app);
     vi.spyOn(app.chains.mock, "getSafeHeight").mockRejectedValue(new Error("down"));
     await app.start();
@@ -165,7 +165,7 @@ describe("shutdown", () => {
   it("drain stops every loop for good and waits for work in progress", async () => {
     vi.useFakeTimers();
     vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 500 })));
-    const { app } = await boot({ ACCRUE_AUTH: "none" });
+    const { app } = await boot({ DIVERSIFY_AUTH: "none" });
     const executorTick = vi.spyOn(app.executor, "tick");
     const schedulerTick = vi.spyOn(app.scheduler, "tick");
     await app.start();
@@ -179,7 +179,7 @@ describe("shutdown", () => {
 
   it("the executor waits for a step in progress and gives up at the timeout", async () => {
     vi.useRealTimers();
-    const { app } = await boot({ ACCRUE_AUTH: "none" });
+    const { app } = await boot({ DIVERSIFY_AUTH: "none" });
     const busy = (app.executor as unknown as { busy: Set<string> }).busy;
     busy.add("wallet-1");
     setTimeout(() => busy.delete("wallet-1"), 120);
@@ -196,7 +196,7 @@ describe("shutdown", () => {
   });
 
   it("stop writes held scan positions, folds the WAL into the database file and may be called twice", async () => {
-    const { app } = await boot({ ACCRUE_AUTH: "none" });
+    const { app } = await boot({ DIVERSIFY_AUTH: "none" });
     addMockWallet(app);
     await app.monitor.tick("mock"); // baseline: stored
     await new Promise((resolve) => setTimeout(resolve, 5)); // the simulator's heights are milliseconds
@@ -207,7 +207,7 @@ describe("shutdown", () => {
     const wal = join(dir, "accrue.sqlite-wal");
     expect(!existsSync(wal) || statSync(wal).size === 0).toBe(true);
 
-    const reopened = await createApp(loadConfig({ ACCRUE_DATA_DIR: dir, ACCRUE_CHAINS: "mock", ACCRUE_AUTH: "none" }));
+    const reopened = await createApp(loadConfig({ DIVERSIFY_DATA_DIR: dir, DIVERSIFY_CHAINS: "mock", DIVERSIFY_AUTH: "none" }));
     try {
       expect(Number(reopened.store.getCursor("w1"))).toBeGreaterThan(Number(first));
     } finally {

@@ -192,7 +192,7 @@ export const Sources = z.object({
   aiAssistant: z
     .object({ target: z.enum(AI_TARGETS), customTemplate: aiTemplate.nullable() })
     .refine((a) => a.target !== "custom" || a.customTemplate !== null, "A custom assistant needs a template with {prompt}"),
-  /** Per chain, RPC URLs tried in order. They win over ACCRUE_RPC_* and the built-in defaults. Missing chain = environment/defaults. */
+  /** Per chain, RPC URLs tried in order. They win over DIVERSIFY_RPC_* and the built-in defaults. Missing chain = environment/defaults. */
   rpc: z.partialRecord(ChainKey, z.array(RpcUrl).max(5)).refine(notMock, "The simulator has no RPC"),
 });
 export type Sources = z.infer<typeof Sources>;

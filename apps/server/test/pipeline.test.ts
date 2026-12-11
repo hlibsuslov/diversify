@@ -19,7 +19,7 @@ let app: App;
 let server: FastifyInstance;
 
 async function boot(env: Record<string, string> = {}) {
-  const config = loadConfig({ ACCRUE_DATA_DIR: dir, ACCRUE_CHAINS: "mock", ACCRUE_AUTH: "none", ...env });
+  const config = loadConfig({ DIVERSIFY_DATA_DIR: dir, DIVERSIFY_CHAINS: "mock", DIVERSIFY_AUTH: "none", ...env });
   app = await createApp(config);
   server = await buildServer(app);
 }
@@ -529,7 +529,7 @@ describe("safety switches", () => {
   it("requires the exact confirmation phrase when live is allowed", async () => {
     await server.close();
     app.stop();
-    await boot({ ACCRUE_ALLOW_LIVE: "true" });
+    await boot({ DIVERSIFY_ALLOW_LIVE: "true" });
     await call("POST", "/api/vault/init", { password: PASSWORD });
     expect((await call("POST", "/api/settings/trading-mode", { mode: "live", confirmPhrase: "yes" })).status).toBe(400);
     expect((await call("POST", "/api/settings/trading-mode", { mode: "live", confirmPhrase: "I understand real funds will be spent" })).status).toBe(200);
@@ -549,7 +549,7 @@ describe("wallet sign-in", () => {
   beforeEach(async () => {
     await server.close();
     app.stop();
-    await boot({ ACCRUE_AUTH: "wallet" });
+    await boot({ DIVERSIFY_AUTH: "wallet" });
   });
 
   it("cannot be bypassed with percent-encoded paths, absolute-form targets or a foreign Host", async () => {

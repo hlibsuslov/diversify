@@ -27,7 +27,7 @@ afterEach(async () => {
 });
 
 async function boot(auth: "wallet" | "none"): Promise<FastifyInstance> {
-  app = await createApp(loadConfig({ ACCRUE_DATA_DIR: dir, ACCRUE_CHAINS: "mock", ACCRUE_AUTH: auth, ACCRUE_WEB_DIR: join(dir, "web") }));
+  app = await createApp(loadConfig({ DIVERSIFY_DATA_DIR: dir, DIVERSIFY_CHAINS: "mock", DIVERSIFY_AUTH: auth, DIVERSIFY_WEB_DIR: join(dir, "web") }));
   server = await buildServer(app);
   return server;
 }

@@ -71,14 +71,14 @@ export async function createApp(config: Config, opts: { dbPath?: string } = {}):
       await vault.unlock(readFileSync(config.masterPasswordFile, "utf8").trim());
       autoUnlocked = true;
     } catch (err) {
-      bus.log("error", "vault", `Auto-unlock from ACCRUE_MASTER_PASSWORD_FILE failed: ${(err as Error).message}`);
+      bus.log("error", "vault", `Auto-unlock from DIVERSIFY_MASTER_PASSWORD_FILE failed: ${(err as Error).message}`);
     }
   }
 
   // Live mode can only persist while the operator allows it in the environment.
   if (!config.allowLive && store.getSettings().tradingMode === "live") {
     store.updateSettings({ tradingMode: "paper" });
-    bus.log("warn", "settings", "Trading mode reset to paper: ACCRUE_ALLOW_LIVE is not set");
+    bus.log("warn", "settings", "Trading mode reset to paper: DIVERSIFY_ALLOW_LIVE is not set");
   }
 
   const timers: NodeJS.Timeout[] = [];

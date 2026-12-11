@@ -21,7 +21,7 @@ let app: App;
 let server: FastifyInstance;
 
 async function boot(env: Record<string, string> = {}) {
-  app = await createApp(loadConfig({ ACCRUE_DATA_DIR: dir, ACCRUE_CHAINS: "mock", ACCRUE_AUTH: "wallet", ...env }));
+  app = await createApp(loadConfig({ DIVERSIFY_DATA_DIR: dir, DIVERSIFY_CHAINS: "mock", DIVERSIFY_AUTH: "wallet", ...env }));
   server = await buildServer(app);
 }
 
@@ -138,7 +138,7 @@ describe("linking sign-in wallets", () => {
   it("is refused without a wallet sign-in (no-login local mode)", async () => {
     await server.close();
     app.stop();
-    await boot({ ACCRUE_AUTH: "none" });
+    await boot({ DIVERSIFY_AUTH: "none" });
     expect((await call("GET", "/api/auth/admins")).status).toBe(403);
     expect((await call("POST", "/api/auth/link/challenge", { kind: "solana", address: solana().address })).status).toBe(403);
   });
@@ -239,11 +239,11 @@ describe("unlinking sign-in wallets", () => {
     expect((await call("DELETE", "/api/auth/admins/evm/not-an-address-not-an-address", undefined, session)).status).toBe(400);
   });
 
-  it("keeps wallets from ACCRUE_ADMIN_ADDRESSES in the list but out of reach", async () => {
+  it("keeps wallets from DIVERSIFY_ADMIN_ADDRESSES in the list but out of reach", async () => {
     await server.close();
     app.stop();
     const configured = evm();
-    await boot({ ACCRUE_ADMIN_ADDRESSES: configured.address });
+    await boot({ DIVERSIFY_ADMIN_ADDRESSES: configured.address });
     expect(app.auth.setupRequired()).toBe(false);
     const sol = solana();
     // Sign in with the configured wallet, link a second one, then try to unlink the configured one from it.

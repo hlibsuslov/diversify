@@ -234,7 +234,7 @@ describe("vault support: configuration", () => {
 
   it("predict and create explain the missing configuration", async () => {
     const driver = new EvmDriver({ chain: "bsc-testnet", rpcUrls: ["http://127.0.0.1:1"], confirmations: 1 });
-    await expect(vaultOf(driver).predict(OWNER, SALT)).rejects.toThrow(/ACCRUE_VAULT_FACTORY_BSC_TESTNET/);
+    await expect(vaultOf(driver).predict(OWNER, SALT)).rejects.toThrow(/DIVERSIFY_VAULT_FACTORY_BSC_TESTNET/);
   });
 });
 
