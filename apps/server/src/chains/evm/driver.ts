@@ -38,7 +38,7 @@ import { createEvmClient } from "./client.ts";
 import type { EvmClient } from "./client.ts";
 import { evmChainConfig, isEvmChainKey } from "./dexes.ts";
 import type { Dex, EvmChainConfig } from "./dexes.ts";
-import { NotTokenError, errorText, isExecutionFailure, revertReason } from "./errors.ts";
+import { NotTokenError, errorText, isExecutionFailure, revertReason, rpcReason } from "./errors.ts";
 import { FEE_CACHE_MS, TYPICAL_SWAP_GAS, feesFor, loadFeeSnapshot } from "./fees.ts";
 import type { FeeSnapshot } from "./fees.ts";
 import { candidatePaths, minOutFor, priceImpactBps, referenceAmount, toAddress } from "./math.ts";
@@ -72,6 +72,14 @@ const ALREADY_KNOWN = /already known|known transaction|already imported|already 
 const TRANSFER_TOPIC = toEventSelector(transferEvent);
 const WITHDRAWAL_TOPIC = toEventSelector(withdrawalEvent);
 const NONCE_TOO_LOW = /nonce too low|nonce is too low|nonce has already been used/;
+
+function nonceOf(raw: string): number | undefined {
+  try {
+    return parseTransaction(raw as TransactionSerialized).nonce;
+  } catch {
+    return undefined;
+  }
+}
 
 function accountFromSecret(key: SecretKey) {
   if (key.length !== 32) throw new Error("EVM secret must be exactly 32 bytes");
@@ -497,7 +505,10 @@ export class EvmDriver implements ChainDriver {
       const text = errorText(err);
       if (ALREADY_KNOWN.test(text)) return;
       if (NONCE_TOO_LOW.test(text) && (await this.receiptOrNull(signed.hash as Hex))) return;
-      throw err;
+      // viem names every JSON-RPC -32000 "Missing or invalid parameters", whatever the node refused ("nonce too low", "replacement
+      // transaction underpriced", "insufficient funds" …): the stored error keeps the node's own words and the nonce.
+      const nonce = signed.validity.nonce ?? nonceOf(signed.raw);
+      throw new Error(`Sending the transaction${nonce === undefined ? "" : ` with nonce ${nonce}`} failed: ${rpcReason(err)}`, { cause: err });
     }
   }
 

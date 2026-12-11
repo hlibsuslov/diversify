@@ -59,6 +59,9 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
   waits, and Run now still buys everything at once. Daily caps count a waiting stock leg on the day it can buy, not
   the day it was planned, and drift rebalancing counts the waiting stock legs, so the batches of a closed weekend do not
   keep adding to the stocks. Fixes #9.
+- EVM: when a node refuses to take a transaction, the trade's error now says what the node said and the nonce, for
+  example `Sending the transaction with nonce 5 failed: nonce too low: next nonce 6, tx nonce 5`. It said only
+  `Missing or invalid parameters`, which is viem's name for every JSON-RPC `-32000` answer. Part of #26.
 
 ## [0.3.0-rc.2] - 2026-12-11
 
