@@ -3,7 +3,7 @@ import { ChainKey, normalizeAsset } from "./chains.ts";
 import { BaseUnits, Deposit, Execution, type ExecutionStatus } from "./api.ts";
 
 /**
- * The path of money through Accrue: what funded a batch, what the batch bought, and where each
+ * The path of money through diversify: what funded a batch, what the batch bought, and where each
  * purchase went afterwards. The server builds these views from its tables; the helpers at the
  * bottom are the rules that turn raw executions into plain states, shared so the panel and the
  * dev mock read them the same way.

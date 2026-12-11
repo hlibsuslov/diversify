@@ -1727,7 +1727,7 @@ export const en = {
       nameRequired: "Give it a name",
       invalidChecker: "Use https:// (http:// only for local hosts) and include {address}",
       rpcTitle: "RPC nodes",
-      rpcDesc: "Your own nodes come first, ahead of ACCRUE_RPC_* and the built-in public endpoints. A change applies to that chain right away.",
+      rpcDesc: "Your own nodes come first, ahead of DIVERSIFY_RPC_* and the built-in public endpoints. A change applies to that chain right away.",
       rpcFor: "RPC URLs for {chain}",
       rpcPlaceholder: "One URL per line, tried in order. Empty = default.",
       rpcUsing: "In use: {host}",

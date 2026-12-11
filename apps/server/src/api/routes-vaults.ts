@@ -90,7 +90,7 @@ export function registerVaultRoutes(r: ZodApi, app: App): void {
 
     // A dedicated operator key per vault: revoking or rotating one never affects other vaults.
     const op = driver.generateKey();
-    const salt = keccak256(toHex(`accrue:${owner}:${Date.now()}`));
+    const salt = keccak256(toHex(`diversify:${owner}:${Date.now()}`));
     const address = normalizeAsset(chain, await vault.predict(owner, salt));
     const id = crypto.randomUUID();
     let secret: Uint8Array;
@@ -108,7 +108,7 @@ export function registerVaultRoutes(r: ZodApi, app: App): void {
       tokens: await policies(wallet, caps), destinations: [], pools: await pools(vault, wallet), gasRefundCapPerTx: 0n, gasRefundCapPerDay: 0n,
     });
     app.bus.log("info", "vaults", `Vault prepared for ${owner} on ${CHAINS[chain].name}: ${address} (operator ${op.address})`);
-    return { wallet: publicWallet(app.store.getWallet(id)!), createTx: ownerTx(createTx, "Create your Accrue vault (you stay its owner)") };
+    return { wallet: publicWallet(app.store.getWallet(id)!), createTx: ownerTx(createTx, "Create your diversify vault (you stay its owner)") };
   });
 
   r.get("/api/vaults/:id", { schema: { params: z.object({ id: z.string() }), response: { 200: VaultView } } }, async (req) => {

@@ -144,7 +144,7 @@ function addKey(scope: "read" | "admin", secret: string) {
 }
 
 beforeEach(async () => {
-  dir = mkdtempSync(join(tmpdir(), "accrue-sources-"));
+  dir = mkdtempSync(join(tmpdir(), "diversify-sources-"));
   await boot();
 });
 afterEach(async () => {

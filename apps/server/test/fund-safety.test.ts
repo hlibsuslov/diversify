@@ -58,7 +58,7 @@ async function deposit(walletId: string, asset: string, amount: bigint): Promise
 }
 
 beforeEach(async () => {
-  dir = mkdtempSync(join(tmpdir(), "accrue-fund-safety-"));
+  dir = mkdtempSync(join(tmpdir(), "diversify-fund-safety-"));
   app = await createApp(loadConfig({ DIVERSIFY_DATA_DIR: dir, DIVERSIFY_CHAINS: "mock", DIVERSIFY_AUTH: "none" }));
   server = await buildServer(app);
 });

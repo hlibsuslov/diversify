@@ -12,9 +12,9 @@ let app: App | null = null;
 let server: FastifyInstance | null = null;
 
 beforeEach(() => {
-  dir = mkdtempSync(join(tmpdir(), "accrue-headers-"));
+  dir = mkdtempSync(join(tmpdir(), "diversify-headers-"));
   mkdirSync(join(dir, "web"));
-  writeFileSync(join(dir, "web", "index.html"), "<!doctype html><title>accrue</title><script>/* boot */</script>");
+  writeFileSync(join(dir, "web", "index.html"), "<!doctype html><title>diversify</title><script>/* boot */</script>");
   vi.spyOn(console, "log").mockImplementation(() => undefined);
 });
 afterEach(async () => {

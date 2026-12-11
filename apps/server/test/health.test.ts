@@ -11,7 +11,7 @@ let dir: string;
 let app: App | null = null;
 
 beforeEach(() => {
-  dir = mkdtempSync(join(tmpdir(), "accrue-health-"));
+  dir = mkdtempSync(join(tmpdir(), "diversify-health-"));
   vi.spyOn(console, "log").mockImplementation(() => undefined);
 });
 afterEach(() => {

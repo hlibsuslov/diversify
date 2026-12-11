@@ -8,8 +8,8 @@ export function registerPrompts(server: McpServer): void {
     "guide",
     GUIDE_URI,
     {
-      title: "Accrue guide and safety model",
-      description: "How to configure Accrue safely: what a key can and cannot do, concepts, asset selection, sizing for small deposits and the approval workflow.",
+      title: "diversify guide and safety model",
+      description: "How to configure diversify safely: what a key can and cannot do, concepts, asset selection, sizing for small deposits and the approval workflow.",
       mimeType: "text/markdown",
     },
     async (uri) => ({ contents: [{ uri: uri.href, mimeType: "text/markdown", text: GUIDE }] }),
@@ -35,7 +35,7 @@ export function registerPrompts(server: McpServer): void {
       },
     },
     (args) => ({
-      description: "Design a new Accrue strategy",
+      description: "Design a new diversify strategy",
       messages: [{ role: "user", content: { type: "text", text: designStrategyText(args) } }],
     }),
   );
@@ -48,7 +48,7 @@ export function registerPrompts(server: McpServer): void {
       argsSchema: { focus: z.string().optional().describe('Optional focus, e.g. "fees" or "the Solana strategy".') },
     },
     (args) => ({
-      description: "Review the Accrue setup",
+      description: "Review the diversify setup",
       messages: [{ role: "user", content: { type: "text", text: reviewPortfolioText(args) } }],
     }),
   );

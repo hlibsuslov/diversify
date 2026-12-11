@@ -385,7 +385,7 @@ describe("vault support: readVault", () => {
     const rpc = await startFakeRpc(fake.handlers);
     servers.push(rpc);
     const driver = new EvmDriver({ chain: "sepolia", rpcUrls: [rpc.url], confirmations: 1, vaultFactory: FACTORY });
-    await expect(readWithPools(vaultOf(driver))(VAULT, [], [])).rejects.toThrow(/not an Accrue vault/);
+    await expect(readWithPools(vaultOf(driver))(VAULT, [], [])).rejects.toThrow(/not a diversify vault/);
   });
 });
 

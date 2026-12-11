@@ -36,7 +36,7 @@ export function loadConfig(env: Record<string, string | undefined>): ClientConfi
   const apiKey = values.DIVERSIFY_API_KEY?.trim();
   if (!apiKey) {
     throw new ConfigError(
-      "DIVERSIFY_API_KEY is not set. Create an API key in the Accrue admin panel under Settings > API keys and pass it in the MCP server's environment.",
+      "DIVERSIFY_API_KEY is not set. Create an API key in the diversify admin panel under Settings > API keys and pass it in the MCP server's environment.",
     );
   }
   const rawUrl = values.DIVERSIFY_URL?.trim() || DEFAULT_URL;
@@ -71,7 +71,7 @@ export type ApiErrorKind =
   | "timeout"
   | "protocol";
 
-/** Every failure of a call to the Accrue API, with a message that is safe and useful to show to the model. */
+/** Every failure of a call to the diversify API, with a message that is safe and useful to show to the model. */
 export class DiversifyApiError extends Error {
   readonly kind: ApiErrorKind;
   readonly status: number | null;
@@ -135,9 +135,9 @@ export function mapHttpError(status: number, raw: string, retryAfter: string | n
   if (status === 400 || status === 422) return new DiversifyApiError("invalid", `Invalid request (${status})${detail}`, status);
   if (status === 429) {
     const wait = retryAfter ? ` Retry after ${retryAfter} s.` : "";
-    return new DiversifyApiError("rate_limited", `Rate limited by the Accrue API (429).${wait}`, status);
+    return new DiversifyApiError("rate_limited", `Rate limited by the diversify API (429).${wait}`, status);
   }
-  if (status >= 500) return new DiversifyApiError("server", `Accrue server error (${status})${detail}`, status);
+  if (status >= 500) return new DiversifyApiError("server", `diversify server error (${status})${detail}`, status);
   return new DiversifyApiError("rejected", `Request rejected (${status})${detail}`, status);
 }
 
@@ -174,12 +174,12 @@ export function createClient(config: ClientConfig, fetchImpl: typeof fetch = (..
       text = await res.text();
     } catch (error) {
       if (error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError")) {
-        throw new DiversifyApiError("timeout", `Accrue did not answer ${label} within ${Math.round(timeoutMs / 1000)} s.`);
+        throw new DiversifyApiError("timeout", `diversify did not answer ${label} within ${Math.round(timeoutMs / 1000)} s.`);
       }
       const cause = error instanceof Error && error.cause instanceof Error ? error.cause.message : error instanceof Error ? error.message : "unknown error";
       throw new DiversifyApiError(
         "network",
-        `Cannot reach Accrue at ${config.baseUrl} (${cause}). Check that the server is running and DIVERSIFY_URL is correct.`,
+        `Cannot reach diversify at ${config.baseUrl} (${cause}). Check that the server is running and DIVERSIFY_URL is correct.`,
       );
     }
 
@@ -197,7 +197,7 @@ export function createClient(config: ClientConfig, fetchImpl: typeof fetch = (..
       const where = issue && issue.path.length > 0 ? `${issue.path.join(".")}: ` : "";
       throw new DiversifyApiError(
         "protocol",
-        `${label} returned an unexpected response (${where}${issue?.message ?? "invalid"}). The MCP server and the Accrue API may be out of sync.`,
+        `${label} returned an unexpected response (${where}${issue?.message ?? "invalid"}). The MCP server and the diversify API may be out of sync.`,
         res.status,
       );
     }

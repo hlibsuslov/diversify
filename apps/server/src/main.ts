@@ -42,7 +42,7 @@ await app.start();
 await server.listen({ host: config.host, port: config.port });
 
 const line = "─".repeat(64);
-console.log(`\n${line}\n Accrue is running at http://${config.host === "0.0.0.0" ? "localhost" : config.host}:${config.port}`);
+console.log(`\n${line}\n diversify is running at http://${config.host === "0.0.0.0" ? "localhost" : config.host}:${config.port}`);
 console.log(` Trading mode: ${app.store.getSettings().tradingMode.toUpperCase()}   Live trading allowed by env: ${config.allowLive ? "YES" : "no"}`);
 console.log(` Vault: ${app.vault.initialized ? (app.vault.unlocked ? "unlocked" : "locked") : "not created yet"}   Chains: ${config.chains.join(", ")}`);
 if (config.mode === "on_demand") {

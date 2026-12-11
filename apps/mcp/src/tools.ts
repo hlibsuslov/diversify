@@ -82,7 +82,7 @@ function readTools(): Tool[] {
       name: "get_overview",
       title: "Engine overview",
       description:
-        "Current state of the Accrue engine: trading mode (paper or live), kill switch, vault lock state, per-chain health, counts of wallets, strategies, deposits and executions, and 24h volume and fees. Call this first to know whether trades are real.",
+        "Current state of the diversify engine: trading mode (paper or live), kill switch, vault lock state, per-chain health, counts of wallets, strategies, deposits and executions, and 24h volume and fees. Call this first to know whether trades are real.",
       inputSchema: {},
       annotations: READ_ONLY,
       async run(_args, { api }) {

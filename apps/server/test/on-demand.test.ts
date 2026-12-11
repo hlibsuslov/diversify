@@ -28,7 +28,7 @@ function addMockWallet(a: App) {
 }
 
 beforeEach(() => {
-  dir = mkdtempSync(join(tmpdir(), "accrue-od-"));
+  dir = mkdtempSync(join(tmpdir(), "diversify-od-"));
   vi.spyOn(console, "log").mockImplementation(() => undefined);
   vi.spyOn(console, "warn").mockImplementation(() => undefined);
 });

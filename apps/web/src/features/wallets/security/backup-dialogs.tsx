@@ -41,7 +41,7 @@ function DownloadForm({ onClose }: { onClose: () => void }) {
     e.preventDefault();
     backup.mutate(password, {
       onSuccess: (data) => {
-        download(`accrue-vault-backup-${new Date().toISOString().slice(0, 10)}.json`, data);
+        download(`diversify-vault-backup-${new Date().toISOString().slice(0, 10)}.json`, data);
         toast.success(t("wallets.security.backup.downloaded"), { description: t("wallets.security.backup.downloadedDesc") });
         onClose();
       },

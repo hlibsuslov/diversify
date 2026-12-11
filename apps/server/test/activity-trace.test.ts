@@ -63,7 +63,7 @@ const trace = async (id: string) => (await call<ActivityTrace>("GET", `/api/acti
 const feed = async (query = "") => (await call<ActivityFeedPage>("GET", `/api/activity/feed${query}`)).body;
 
 beforeEach(async () => {
-  dir = mkdtempSync(join(tmpdir(), "accrue-trace-"));
+  dir = mkdtempSync(join(tmpdir(), "diversify-trace-"));
   app = await createApp(loadConfig({ DIVERSIFY_DATA_DIR: dir, DIVERSIFY_CHAINS: "mock", DIVERSIFY_AUTH: "none" }));
   server = await buildServer(app);
 });

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
-import { DEFAULT_MAX_BYTES, getJson } from "../../src/tokens/providers/http.ts";
+import { DEFAULT_MAX_BYTES, getJson, USER_AGENT } from "../../src/tokens/providers/http.ts";
 import { mockFetch } from "./mockFetch.ts";
 
 afterEach(() => {
@@ -51,5 +51,15 @@ describe("getJson default size cap", () => {
     expect((await getJson("https://x.example/doc", Doc, "doc", 5_000)).ok).toBe(false);
     const raised = await getJson("https://x.example/doc", Doc, "doc", 5_000, { maxBytes: DEFAULT_MAX_BYTES * 2 });
     expect(raised.ok && raised.data.items[0]!.length).toBe(DEFAULT_MAX_BYTES + MIB);
+  });
+});
+
+describe("getJson identity", () => {
+  it("introduces itself as diversify/<version>", async () => {
+    const fetchMock = mockFetch(() => new Response(JSON.stringify({ items: [] }), { status: 200, headers: { "content-type": "application/json" } }));
+    await getJson("https://provider.example/list", Doc, "test", 1000);
+    const headers = (fetchMock.mock.calls[0] as unknown as [string, RequestInit])[1].headers as Record<string, string>;
+    expect(headers["user-agent"]).toMatch(/^diversify\/\d+\.\d+\.\d+/);
+    expect(USER_AGENT).toBe(headers["user-agent"]);
   });
 });

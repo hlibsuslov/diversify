@@ -98,7 +98,7 @@ const addApiKey = (scope: "read" | "control" | "admin", secret: string) => {
 };
 
 beforeEach(async () => {
-  dir = mkdtempSync(join(tmpdir(), "accrue-direct-"));
+  dir = mkdtempSync(join(tmpdir(), "diversify-direct-"));
   await boot();
 });
 afterEach(async () => {

@@ -66,7 +66,7 @@ async function deposit(walletId: string, asset: string, amount: bigint): Promise
 }
 
 beforeEach(async () => {
-  dir = mkdtempSync(join(tmpdir(), "accrue-test-"));
+  dir = mkdtempSync(join(tmpdir(), "diversify-test-"));
   await boot();
 });
 afterEach(async () => {

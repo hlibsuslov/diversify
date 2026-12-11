@@ -190,7 +190,7 @@ const page = <T>(items: T[], q: URLSearchParams, max = 100) => {
 route("GET", "/auth/session", () => db.session);
 const mockAdmins = [{ kind: "evm" as const, address: "0x71c7656ec7ab88b098defb751b7401b5f6d8976f", current: true, configured: false }];
 route("GET", "/auth/admins", () => mockAdmins);
-route("POST", "/auth/link/challenge", ({ body }) => ({ message: `Link this wallet to Accrue\nAddress: ${body.address}\nNonce: ${seed.hex(16)}`, nonce: seed.hex(16), expiresAt: new Date(Date.now() + 300_000).toISOString() }));
+route("POST", "/auth/link/challenge", ({ body }) => ({ message: `Link this wallet to diversify\nAddress: ${body.address}\nNonce: ${seed.hex(16)}`, nonce: seed.hex(16), expiresAt: new Date(Date.now() + 300_000).toISOString() }));
 route("POST", "/auth/link/verify", ({ body }) => {
   if (!mockAdmins.some((a) => a.address === body.address)) mockAdmins.push({ kind: body.kind, address: body.address, current: false, configured: false });
   return mockAdmins;
@@ -201,7 +201,7 @@ route("DELETE", "/auth/admins/:kind/:address", ({ params }) => {
   mockAdmins.splice(i, 1);
   return mockAdmins;
 });
-route("POST", "/auth/challenge", ({ body }) => ({ message: `Sign in to Accrue\nAddress: ${body.address}\nNonce: ${seed.hex(16)}`, nonce: seed.hex(16), expiresAt: new Date(Date.now() + 300_000).toISOString() }));
+route("POST", "/auth/challenge", ({ body }) => ({ message: `Sign in to diversify\nAddress: ${body.address}\nNonce: ${seed.hex(16)}`, nonce: seed.hex(16), expiresAt: new Date(Date.now() + 300_000).toISOString() }));
 route("POST", "/auth/verify", ({ body }) => {
   if (db.session.setupRequired && !body.setupCode) throw new MockHttpError(403, "setup_code_required", "Enter the setup code from the server log.");
   Object.assign(db.session, { authenticated: true, address: body.address, kind: body.kind, setupRequired: false });
@@ -671,7 +671,7 @@ function mockBind() {
   return { ...db.telegram, bind: { code, url: `https://t.me/${db.telegram.botUsername}?start=${code}`, expiresAt } };
 }
 route("PUT", "/integrations/telegram", ({ body }) => {
-  db.telegram = { ...db.telegram, configured: true, botUsername: "accrue_demo_bot", ownerUsername: String(body.ownerUsername).replace(/^@/, ""), status: "waiting_for_start", boundUserId: null, lastError: null, notifications: { ...db.telegram.notifications, ...body.notifications } };
+  db.telegram = { ...db.telegram, configured: true, botUsername: "diversify_demo_bot", ownerUsername: String(body.ownerUsername).replace(/^@/, ""), status: "waiting_for_start", boundUserId: null, lastError: null, notifications: { ...db.telegram.notifications, ...body.notifications } };
   return mockBind();
 });
 route("POST", "/integrations/telegram/rebind", () => mockBind());
@@ -729,6 +729,6 @@ export function installMock() {
     }
   };
   window.EventSource = MockEventSource as unknown as typeof EventSource;
-  console.info("[accrue] mock API enabled", [...flags]);
+  console.info("[diversify] mock API enabled", [...flags]);
 }
 

@@ -568,7 +568,7 @@ export function buildTelegram(status: TelegramStatus["status"]): TelegramStatus 
   const on = status !== "off";
   return {
     configured: on,
-    botUsername: on ? "accrue_demo_bot" : null,
+    botUsername: on ? "diversify_demo_bot" : null,
     ownerUsername: on ? "satoshi_owner" : null,
     status,
     boundUserId: status === "active" || status === "error" ? "100200300" : null,

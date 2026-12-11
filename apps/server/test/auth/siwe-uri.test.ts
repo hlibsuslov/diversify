@@ -13,7 +13,7 @@ let app: App | null = null;
 let server: FastifyInstance | null = null;
 
 beforeEach(() => {
-  dir = mkdtempSync(join(tmpdir(), "accrue-siwe-"));
+  dir = mkdtempSync(join(tmpdir(), "diversify-siwe-"));
   vi.spyOn(console, "log").mockImplementation(() => undefined);
 });
 afterEach(async () => {
@@ -41,8 +41,8 @@ describe("sign-in message", () => {
   });
 
   it("uses https when the instance is served over HTTPS (DIVERSIFY_COOKIE_SECURE)", async () => {
-    const text = await message({ DIVERSIFY_COOKIE_SECURE: "true", DIVERSIFY_ALLOWED_HOSTS: "accrue.example.com" }, "accrue.example.com");
-    expect(text).toContain("accrue.example.com wants you to sign in");
-    expect(text).toContain("\nURI: https://accrue.example.com\n");
+    const text = await message({ DIVERSIFY_COOKIE_SECURE: "true", DIVERSIFY_ALLOWED_HOSTS: "diversify.example.com" }, "diversify.example.com");
+    expect(text).toContain("diversify.example.com wants you to sign in");
+    expect(text).toContain("\nURI: https://diversify.example.com\n");
   });
 });

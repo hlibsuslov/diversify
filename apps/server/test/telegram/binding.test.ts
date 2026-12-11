@@ -16,7 +16,7 @@ describe("telegram setup routes", () => {
   it("validates the token with getMe, seals it and never returns it", async () => {
     const put = await h.call<TelegramStatus>("PUT", "/api/integrations/telegram", { botToken: TOKEN, ownerUsername: "@Owner_Name" });
     expect(put.status).toBe(200);
-    expect(put.body).toMatchObject({ configured: true, botUsername: "accrue_test_bot", ownerUsername: "owner_name", status: "waiting_for_start", boundUserId: null });
+    expect(put.body).toMatchObject({ configured: true, botUsername: "diversify_test_bot", ownerUsername: "owner_name", status: "waiting_for_start", boundUserId: null });
     expect(put.raw).not.toContain(TOKEN);
     expect(h.tg.of("getMe")).toHaveLength(1);
 
@@ -89,7 +89,7 @@ describe("binding and authorization", () => {
 
   it("returns a t.me deep link with the code", async () => {
     const put = await h.call<TelegramSetupResult>("PUT", "/api/integrations/telegram", { botToken: TOKEN, ownerUsername: "@owner_name" });
-    expect(put.body.bind!.url).toBe(`https://t.me/accrue_test_bot?start=${put.body.bind!.code}`);
+    expect(put.body.bind!.url).toBe(`https://t.me/diversify_test_bot?start=${put.body.bind!.code}`);
   });
 
   it("username-only /start, wrong codes, groups and strangers bind nothing and get no reply", async () => {
@@ -223,7 +223,7 @@ describe("binding and authorization", () => {
 
   it("/status and /help answer the owner, unknown text gets a hint", async () => {
     await h.bot.handleUpdate(message(OWNER, `/start ${code}`));
-    await h.bot.handleUpdate(message(OWNER, "/status@accrue_test_bot"));
+    await h.bot.handleUpdate(message(OWNER, "/status@diversify_test_bot"));
     expect(h.tg.sent().at(-1)!.text).toContain("Status · PAPER");
     await h.bot.handleUpdate(message(OWNER, "/help"));
     expect(h.tg.sent().at(-1)!.text).toContain("never moves funds");

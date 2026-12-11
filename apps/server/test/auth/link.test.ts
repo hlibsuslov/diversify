@@ -68,7 +68,7 @@ const storedAdmins = () => app.store.getKv<{ kind: string; address: string }[]>(
 const audits = () => app.store.listEvents({ type: "auth.audit", limit: 50 });
 
 beforeEach(async () => {
-  dir = mkdtempSync(join(tmpdir(), "accrue-auth-"));
+  dir = mkdtempSync(join(tmpdir(), "diversify-auth-"));
   await boot();
 });
 

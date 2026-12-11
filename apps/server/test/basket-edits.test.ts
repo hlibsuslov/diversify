@@ -83,7 +83,7 @@ const holding = (p: StrategyPerformance, token: string) => p.holdings.find((h) =
 const credits = (strategyId: string) => app.store.db.prepare("SELECT * FROM credits WHERE strategy_id = ?").all(strategyId) as { id: string; amount: string; asset: string; batch_id: string | null; source_execution_id: string | null }[];
 
 beforeEach(async () => {
-  dir = mkdtempSync(join(tmpdir(), "accrue-basket-"));
+  dir = mkdtempSync(join(tmpdir(), "diversify-basket-"));
   app = await createApp(loadConfig({ DIVERSIFY_DATA_DIR: dir, DIVERSIFY_CHAINS: "mock", DIVERSIFY_AUTH: "none" }));
   server = await buildServer(app);
 });

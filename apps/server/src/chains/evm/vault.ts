@@ -217,7 +217,7 @@ export class EvmVault implements VaultSupport {
         allowedPools: queried.filter((pool) => flags.get(pool) === true),
       };
     } catch (err) {
-      if (isExecutionFailure(err)) throw new Error(`${address} has code but is not an Accrue vault`, { cause: err });
+      if (isExecutionFailure(err)) throw new Error(`${address} has code but is not a diversify vault`, { cause: err });
       throw err;
     }
   }

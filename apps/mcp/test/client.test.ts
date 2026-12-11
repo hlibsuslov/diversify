@@ -11,7 +11,7 @@ describe("loadConfig", () => {
   });
 
   it("normalises the URL and rejects bad ones", () => {
-    expect(loadConfig({ DIVERSIFY_API_KEY: "k", DIVERSIFY_URL: "https://accrue.example.com/base/" }).baseUrl).toBe("https://accrue.example.com/base");
+    expect(loadConfig({ DIVERSIFY_API_KEY: "k", DIVERSIFY_URL: "https://diversify.example.com/base/" }).baseUrl).toBe("https://diversify.example.com/base");
     expect(() => loadConfig({ DIVERSIFY_API_KEY: "k", DIVERSIFY_URL: "not a url" })).toThrow(/valid URL/);
     expect(() => loadConfig({ DIVERSIFY_API_KEY: "k", DIVERSIFY_URL: "ftp://host" })).toThrow(/http/);
   });
@@ -44,7 +44,7 @@ describe("loadConfig", () => {
   it("flags plain http to non-local hosts", () => {
     expect(isInsecureRemote("http://127.0.0.1:8787")).toBe(false);
     expect(isInsecureRemote("http://localhost:8787")).toBe(false);
-    expect(isInsecureRemote("https://accrue.example.com")).toBe(false);
+    expect(isInsecureRemote("https://diversify.example.com")).toBe(false);
     expect(isInsecureRemote("http://192.168.1.10:8787")).toBe(true);
   });
 });

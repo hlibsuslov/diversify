@@ -72,7 +72,7 @@ async function setup(): Promise<{ wallet: Wallet; strategy: Strategy }> {
 }
 
 beforeEach(async () => {
-  dir = mkdtempSync(join(tmpdir(), "accrue-offline-"));
+  dir = mkdtempSync(join(tmpdir(), "diversify-offline-"));
   vi.spyOn(console, "log").mockImplementation(() => undefined);
   blockNetwork();
   await boot();

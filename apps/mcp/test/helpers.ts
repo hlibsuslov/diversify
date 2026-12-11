@@ -14,7 +14,7 @@ export interface RecordedCall {
 type Reply = { status?: number; body?: unknown; raw?: string };
 type Handler = Reply | ((call: RecordedCall) => Reply);
 
-/** A fake Accrue API: routes are keyed "METHOD /path" and every request is recorded. */
+/** A fake diversify API: routes are keyed "METHOD /path" and every request is recorded. */
 export function fakeApi(routes: Record<string, Handler>) {
   const calls: RecordedCall[] = [];
   const fetchMock = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
@@ -32,7 +32,7 @@ export function fakeApi(routes: Record<string, Handler>) {
     const reply = typeof route === "function" ? route(call) : route;
     return new Response(reply.raw ?? JSON.stringify(reply.body ?? null), { status: reply.status ?? 200 });
   });
-  const api: DiversifyClient = createClient({ baseUrl: "http://accrue.test", apiKey: "test-key" }, fetchMock as unknown as typeof fetch);
+  const api: DiversifyClient = createClient({ baseUrl: "http://diversify.test", apiKey: "test-key" }, fetchMock as unknown as typeof fetch);
   return { api, calls, fetchMock };
 }
 

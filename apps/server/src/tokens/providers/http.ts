@@ -1,4 +1,8 @@
 import type { z } from "zod";
+import pkg from "../../../package.json" with { type: "json" };
+
+/** Sent with every request to a market-data provider, so they can tell this client apart. */
+export const USER_AGENT = `diversify/${pkg.version}`;
 
 export interface ProviderOptions {
   /** Receives a short message for every failed request or unexpected response. Providers never throw. */
@@ -66,7 +70,7 @@ export async function getJson<S extends z.ZodType>(
   let status: number;
   try {
     const res = await fetch(url, {
-      headers: { accept: "application/json", "user-agent": "accrue", ...extra.headers },
+      headers: { accept: "application/json", "user-agent": USER_AGENT, ...extra.headers },
       signal: AbortSignal.timeout(timeoutMs),
     });
     status = res.status;

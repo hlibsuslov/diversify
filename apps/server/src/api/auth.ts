@@ -91,8 +91,8 @@ export class Auth {
       kind === "evm" ? getAddress(addr) : addr,
       "",
       linkedBy
-        ? "Link this wallet as another owner of the Accrue admin panel. This request does not trigger a transaction or cost any fees."
-        : "Sign in to the Accrue admin panel. This request does not trigger a transaction or cost any fees.",
+        ? "Link this wallet as another owner of diversify. This request does not trigger a transaction or cost any fees."
+        : "Sign in to diversify. This request does not trigger a transaction or cost any fees.",
       "",
       `URI: ${this.config.cookieSecure ? "https" : "http"}://${host}`,
       "Version: 1",

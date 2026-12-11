@@ -1,6 +1,6 @@
 import { tNow } from "./i18n";
 
-/** Small typed fetch client for the Accrue server. All routes live under /api. */
+/** Small typed fetch client for the diversify server. All routes live under /api. */
 
 export class ApiError extends Error {
   readonly status: number;

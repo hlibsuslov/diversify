@@ -75,7 +75,7 @@ describe("generateSolanaKey", () => {
     expect(isValidSolanaAddress(a.address)).toBe(true);
     expect(parseSolanaSecret(base58(a.secret))).toEqual(a.secret);
     // The key really signs for the address it reports.
-    const message = new TextEncoder().encode("accrue");
+    const message = new TextEncoder().encode("diversify");
     const signature = ed25519.sign(message, a.secret.slice(0, 32));
     expect(ed25519.verify(signature, message, a.secret.slice(32))).toBe(true);
   });

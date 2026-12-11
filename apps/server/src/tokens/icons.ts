@@ -5,6 +5,7 @@ import { BlockList, isIP } from "node:net";
 import { join } from "node:path";
 import { getAddress } from "viem";
 import { CHAINS, NATIVE, type ChainKey } from "@diversify/shared";
+import pkg from "../../package.json" with { type: "json" };
 import type { Store } from "../db/store.ts";
 
 /**
@@ -207,7 +208,7 @@ export async function safeFetchImage(url: string, redirects = 2): Promise<Icon |
   const host = u.hostname.replace(/^\[|\]$/g, "");
   if (isIP(host) !== 0 && isPrivateIp(host)) return null;
   return new Promise((resolve, reject) => {
-    const req = request(u, { method: "GET", lookup: publicLookup as never, timeout: TIMEOUT_MS, headers: { accept: "image/*", "user-agent": "accrue-icons" } }, (res) => {
+    const req = request(u, { method: "GET", lookup: publicLookup as never, timeout: TIMEOUT_MS, headers: { accept: "image/*", "user-agent": `diversify-icons/${pkg.version}` } }, (res) => {
       const status = res.statusCode ?? 0;
       if (status >= 300 && status < 400 && res.headers.location && redirects > 0) {
         res.resume();
