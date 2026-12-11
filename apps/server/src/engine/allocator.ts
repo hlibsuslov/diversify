@@ -79,6 +79,8 @@ export interface SplitInput {
    * floor(batchUsd / minLegUsd) legs are, and a batch smaller than it plans none. Null or 0: no minimum.
    */
   minLegUsd: number | null;
+  /** At most this many legs, whatever the rest allows (a batch that also refills gas pays for that swap too). */
+  maxLegs?: number;
   /**
    * Catch-up off only: USD each token is owed by earlier batches that left it out (see owedAfter). It comes on top of the
    * token's share of this batch, so the tokens left out go first.
@@ -115,8 +117,8 @@ function weightShares(input: SplitInput, batchUsd: number): Map<string, number> 
  * absorbed. k = 0 is a split by weights, k = 1 sends everything to the deficits (what `rebalance: "drift"` was).
  * Without holdings data or a batch value the split is by weights.
  * Then keeps the `maxAssets` largest legs. With k = 0 and `owedUsd`, a token's score is its share by weight plus what it is
- * owed. With a minimum leg: at most floor(batchUsd / minLegUsd) legs, the smallest dropped until every leg clears the
- * minimum, renormalising; a batch below the minimum gets no leg at all.
+ * owed. At most `maxLegs` legs; with a minimum leg at most floor(batchUsd / minLegUsd), the smallest dropped until every
+ * leg clears the minimum, renormalising; a batch below the minimum gets no leg at all.
  */
 export function splitBatch(input: SplitInput): Leg[] {
   const { items } = input;
@@ -149,6 +151,7 @@ export function splitBatch(input: SplitInput): Leg[] {
       .filter((r) => r.score > 0)
       .sort((a, b) => b.score - a.score);
   }
+  if (input.maxLegs !== undefined) raw = raw.slice(0, Math.max(1, input.maxLegs));
   if (min !== null) {
     // At most as many legs as the batch pays for at the minimum (the epsilon keeps 3.6 / 1.2 from counting as 2.999…).
     raw = raw.slice(0, Math.max(1, Math.floor(batch! / min + 1e-9)));

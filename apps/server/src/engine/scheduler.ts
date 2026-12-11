@@ -7,7 +7,7 @@ import { publicExecution } from "../db/store.ts";
 import type { TokenCatalog } from "../tokens/catalog.ts";
 import { activeBasket, holdingsInScope, intervalDue, nextIntervalRun, owedAfter, splitAmount, splitBatch, type Leg, type SplitInput } from "./allocator.ts";
 import type { EventBus } from "./events.ts";
-import { buyFee, feeFloor, minBuyUsd, usdText, type AssetFee } from "./fees.ts";
+import { buyFee, feeFloor, legFloor, minBuyUsd, usdText, type AssetFee } from "./fees.ts";
 import { isUsMarketOpen, nextUsMarketOpen, stockLegWaits, utcMinute } from "./market-hours.ts";
 import { readOwed, writeOwed } from "./owed.ts";
 import { isStable, STABLECOINS, type PriceService } from "./prices.ts";
@@ -48,16 +48,23 @@ export interface BatchPlan {
   waitForOpen: { at: Date; tokens: Set<string> } | null;
 }
 
-/**
- * Spends strategy pots. Every few seconds, for each enabled strategy with open credits: is it due
- * (schedule, minimum batch), is the expected fee an acceptable share, which basket is active, how
- * should the money split (weights or drift)? Then, in one DB transaction, the credits are consumed
- * and the buy executions created — a credit can only ever be consumed once.
- */
-/** Swaps of headroom bought on top of the reserve when gas is refilled. */
-const GAS_CUSHION_SWAPS = 20n;
 /** A refill takes at most this share of a batch (15%), so small deposits still mostly buy the basket. */
 const GAS_MAX_SHARE_BPS = 1_500n;
+
+interface GasRefill {
+  asset: string;
+  amount: bigint;
+  usd: number;
+  /** Network fee of the refill's own swap (and approval), USD. */
+  feeUsd: number;
+}
+
+/**
+ * Spends strategy pots. Every few seconds, for each enabled strategy with open credits: is it due
+ * (schedule, minimum batch), which basket is active, how should the money split (weights or drift),
+ * and which legs are worth their network fee? Then, in one DB transaction, the credits are consumed
+ * and the buy executions created — a credit can only ever be consumed once.
+ */
 
 export class BatchScheduler {
   private store: Store;
@@ -258,7 +265,7 @@ export class BatchScheduler {
     const batchUsd = spendFees ? spendFees.reduce((sum, f) => sum + f.usd, 0) : usd;
     // Catch-up off has no holdings to remember a token the floor left out: what it is owed does (real money only).
     const owes = spendFees !== null && s.catchUpBps === 0;
-    const input: SplitInput = {
+    let input: SplitInput = {
       items: basket.items,
       catchUpBps: s.catchUpBps,
       holdingsUsd: holdings,
@@ -267,10 +274,37 @@ export class BatchScheduler {
       minLegUsd: Math.max(s.minTradeUsd ?? 0, floor?.minLegUsd ?? 0) || null,
       owedUsd: owes ? readOwed(this.store, s.id) : null,
     };
-    const legs = splitBatch(input);
+    let legs = splitBatch(input);
     if (!legs.length) {
       if (batchUsd === null || input.minLegUsd === null || batchUsd >= input.minLegUsd) return "Nothing to buy";
       return `Accumulating: ${usdText(batchUsd)} in the pot, below the ${usdText(s.minTradeUsd ?? 0)} minimum trade`;
+    }
+
+    // A gas refill comes out of the batch first, and its own swap counts against the batch's fee limit. The legs are planned
+    // again from what is left, each still at the floor, with the refill's fee taken from the batch's fee budget. If no leg
+    // fits then, the batch runs without the refill: it is never bought from a batch that buys nothing.
+    const legFeeUsd = spendFees?.reduce((sum, f) => sum + f.feeUsd, 0) ?? 0;
+    let gasTopUp: BatchPlan["gasTopUp"] = null;
+    let refillFeeUsd = 0;
+    const refill = spendFees && batchUsd !== null ? await this.gasTopUp(s, pot, legs.length, spendFees) : null;
+    if (refill && spendFees && batchUsd !== null) {
+      const rest = spendFees.map((f) => (f.asset === refill.asset ? { ...f, usd: f.usd - refill.usd } : f));
+      const budget = legFeeUsd > 0 ? Math.floor(((s.maxFeePct / 100) * batchUsd - refill.feeUsd) / legFeeUsd + 1e-9) : undefined;
+      if (rest.every((f) => f.usd > 0) && (budget === undefined || budget >= 1)) {
+        const refilled: SplitInput = {
+          ...input,
+          batchUsd: batchUsd - refill.usd,
+          minLegUsd: Math.max(s.minTradeUsd ?? 0, legFloor(rest, s.maxFeePct)) || null,
+          ...(budget !== undefined ? { maxLegs: budget } : {}),
+        };
+        const refilledLegs = splitBatch(refilled);
+        if (refilledLegs.length) {
+          input = refilled;
+          legs = refilledLegs;
+          gasTopUp = { asset: refill.asset, amount: refill.amount };
+          refillFeeUsd = refill.feeUsd;
+        }
+      }
     }
 
     // Stock legs buy only during the US session (tradingHours "market_hours"); the others buy as usual. Outside it the batch is
@@ -285,10 +319,9 @@ export class BatchScheduler {
       if (stocks.length > 0) waitForOpen = { at: opens, tokens: new Set(stocks) };
     }
 
-    // One swap per leg and spent asset: within the limit by construction, reported with the batch.
-    const feeEstimateUsd = spendFees ? legs.length * spendFees.reduce((sum, f) => sum + f.feeUsd, 0) : null;
+    // One swap per leg and spent asset (each within the limit by construction), and the refill's: reported with the batch.
+    const feeEstimateUsd = spendFees ? legs.length * legFeeUsd + refillFeeUsd : null;
 
-    const gasTopUp = group.simulated ? null : await this.gasTopUp(s, pot);
     // Stablecoin inputs routed to the cash leg simply stay in the wallet: remember their value.
     const cashLeg = legs.find((l) => l.token === CASH);
     let cashKeptUsd = 0;
@@ -366,31 +399,46 @@ export class BatchScheduler {
     return out;
   }
 
-  /** Carves a gas refill out of a token pot when the wallet runs low on the native coin. */
-  private async gasTopUp(s: StrategyRow, pot: Map<string, bigint>): Promise<{ asset: string; amount: bigint } | null> {
+  /**
+   * A refill of the native coin, carved out of the batch's largest token when the wallet is below its gas reserve. Sized for
+   * the swaps that are planned: back to the reserve plus what the batch's `legs` buys and the refill's own swap and approval
+   * will spend, never past reserve × refillMultiple and never more than GAS_MAX_SHARE_BPS of that token. Vault wallets get
+   * none: their operator pays the gas.
+   */
+  private async gasTopUp(s: StrategyRow, pot: Map<string, bigint>, legs: number, fees: AssetFee[]): Promise<GasRefill | null> {
     const settings = this.store.getSettings();
     if (!settings.gasTopUp.enabled) return null;
     const tokenAssets = [...pot.entries()].filter(([a]) => a !== NATIVE).sort((a, b) => (a[1] > b[1] ? -1 : 1));
     const largest = tokenAssets[0];
     if (!largest) return null; // native pots pay their own gas
     const wallet = this.store.getWallet(s.walletId)!;
+    if (wallet.keySource === "contract") return null;
     const driver = this.chains.get(s.chain);
     const reserve = BigInt(settings.gasReserve[s.chain] ?? CHAINS[s.chain].defaultGasReserve);
     const native = await driver.getBalance(wallet.address, NATIVE);
     if (native >= reserve) return null;
-    // Refill by what swaps actually cost: back to the reserve plus a cushion of swaps at this strategy's fee level,
-    // never past reserve × refillMultiple, and never more than a small slice of the batch.
-    const perSwap = await driver.estimateSwapFee(s.feeLevel as FeeLevel).catch(() => 0n);
+    let spent: bigint;
+    try {
+      const level = s.feeLevel as FeeLevel;
+      spent = await buyFee(driver, level, largest[0], { vault: false });
+      for (const asset of pot.keys()) spent += BigInt(legs) * (await buyFee(driver, level, asset, { vault: false }));
+    } catch {
+      return null;
+    }
     const ceiling = (reserve * BigInt(Math.round(settings.gasTopUp.refillMultiple * 100))) / 100n;
-    const wanted = reserve + perSwap * GAS_CUSHION_SWAPS;
+    const wanted = reserve + spent;
     const target = wanted < ceiling ? wanted : ceiling;
+    if (target <= native) return null;
     const needUsd = await this.prices.valueUsd(s.chain, NATIVE, target - native);
     if (needUsd === null) return null;
     const amount = await this.prices.amountForUsd(s.chain, largest[0], needUsd);
     if (amount === null || amount <= 0n) return null;
     const cap = (largest[1] * GAS_MAX_SHARE_BPS) / 10_000n;
     const capped = amount > cap ? cap : amount;
-    return capped > 0n ? { asset: largest[0], amount: capped } : null;
+    if (capped <= 0n) return null;
+    const usd = await this.prices.valueUsd(s.chain, largest[0], capped);
+    const feeUsd = fees.find((f) => f.asset === largest[0])?.feeUsd;
+    return usd === null || feeUsd === undefined ? null : { asset: largest[0], amount: capped, usd, feeUsd };
   }
 
   private commit(s: StrategyRow, group: PotGroup, plan: BatchPlan, forced: boolean): string[] {

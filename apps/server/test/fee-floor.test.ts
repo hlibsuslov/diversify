@@ -1,3 +1,4 @@
+import { randomBytes, randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,7 +9,8 @@ import { buildServer } from "../src/api/http.ts";
 import { createApp, type App } from "../src/app.ts";
 import { MOCK_NATIVE_PRICE_USD, MOCK_TOKENS } from "../src/chains/mock/driver.ts";
 import { loadConfig } from "../src/config.ts";
-import type { ExecutionRow } from "../src/db/store.ts";
+import { setVaultMeta, type ExecutionRow } from "../src/db/store.ts";
+import { walletAad } from "../src/vault/vault.ts";
 
 /**
  * Issue #26 replayed on the simulator: a 7-token basket, a $4.40 USDT deposit, a swap fee of about $0.02 and an approval of
@@ -43,6 +45,7 @@ const coin = (usd: number) => BigInt(Math.round((usd / MOCK_NATIVE_PRICE_USD) * 
 
 let app: App;
 let server: FastifyInstance;
+let defaults: ReturnType<App["store"]["getSettings"]>;
 let dir = "";
 let seq = 0;
 
@@ -50,6 +53,7 @@ beforeAll(async () => {
   dir = mkdtempSync(join(tmpdir(), "diversify-fee-floor-"));
   app = await createApp(loadConfig({ DIVERSIFY_DATA_DIR: dir, DIVERSIFY_CHAINS: "mock", DIVERSIFY_AUTH: "none" }));
   server = await buildServer(app);
+  defaults = app.store.getSettings();
   expect((await call("POST", "/api/vault/init", { password: PASSWORD })).status).toBe(200);
 });
 afterAll(async () => {
@@ -57,7 +61,10 @@ afterAll(async () => {
   app.stop();
   rmSync(dir, { recursive: true, force: true });
 });
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.restoreAllMocks();
+  app.store.updateSettings(defaults);
+});
 
 async function call<T>(method: "GET" | "POST", url: string, body?: unknown): Promise<{ status: number; body: T }> {
   const res = await server.inject({ method, url, payload: body as object });
@@ -70,13 +77,19 @@ function issueFees(swapUsd = 0.02, approvalUsd = 0.004): void {
   vi.spyOn(app.chains.mock, "estimateApprovalFee").mockResolvedValue(coin(approvalUsd));
 }
 
-/** A strategy's own wallet with 1 coin for gas (well above the reserve), recorded before the strategy exists. */
-async function wallet(): Promise<Wallet> {
+/** A strategy's own wallet with `gas` of the coin (1 by default, well above the reserve), recorded before the strategy exists. */
+async function wallet(gas = E18): Promise<Wallet> {
   const res = await call<Wallet>("POST", "/api/wallets", { mode: "generate", chain: "mock", label: `Wallet ${++seq}` });
   expect(res.status, JSON.stringify(res.body)).toBe(200);
-  app.chains.mock.injectDeposit(res.body.address, NATIVE, E18);
+  app.chains.mock.injectDeposit(res.body.address, NATIVE, gas);
   await app.monitor.tick("mock");
   return res.body;
+}
+
+/** The wallet of the issue: 0.00046 coin, just under a 0.0005 reserve (mainnet's), after the first batch's fees. */
+async function lowOnGas(): Promise<Wallet> {
+  app.store.updateSettings({ gasReserve: { ...app.store.getSettings().gasReserve, mock: "500000000000000" } });
+  return wallet(460_000_000_000_000n);
 }
 
 async function strategy(w: Wallet, patch: Record<string, unknown> = {}, items: { token: string; weightBps: number }[] = BASKET): Promise<Strategy> {
@@ -155,6 +168,67 @@ describe("issue #26: a $4.40 deposit into a 7-token basket at ~$0.024 a buy", ()
     const legs = await deposit(w, mUSD, usd(4.4));
     expect(legs).toHaveLength(3);
     for (const e of legs) expect(amountUsd(e)).toBeGreaterThanOrEqual(1);
+  });
+});
+
+describe("a gas refill from the batch", () => {
+  it("issue #26 with the wallet low on gas: the refill is sized for the swaps planned and counted in the fee estimate, and nothing is sent back", async () => {
+    issueFees();
+    const w = await lowOnGas();
+    const s = await strategy(w);
+    const all = await deposit(w, mUSD, usd(4.4));
+    const topUp = all.find((e) => e.kind === "gas_topup")!;
+    const legs = all.filter((e) => e.kind === "auto_buy");
+
+    // Back to the reserve plus three buys at $0.024 (two legs and the refill itself): 0.00016 coin, $0.096. Not reserve + 20 swaps ($0.42).
+    expect(topUp).toMatchObject({ assetIn: mUSD, assetOut: NATIVE, amountIn: usd(0.096).toString() });
+    expect(legs.map((e) => e.assetOut)).toEqual([AAVE, UNI]);
+    for (const e of legs) expect(amountUsd(e)).toBeGreaterThanOrEqual(1.2);
+    // The refill's own swap and approval are in the estimate, and the whole batch stays within 2% of $4.40.
+    const batch = app.store.getBatch(legs[0]!.batchId!)!;
+    expect(batch.plan.feeEstimateUsd).toBeCloseTo(3 * 0.024, 10);
+    expect(batch.plan.feeEstimateUsd!).toBeLessThanOrEqual(0.02 * 4.4);
+
+    for (const e of all) expect((await app.executor.drive(e.id)).status).toBe("confirmed");
+    expect(all.some((e) => app.store.hasReturnedCredit(e.id))).toBe(false);
+    expect(app.store.openCredits(s.id)).toEqual([]);
+  });
+
+  it("never takes so much that a leg drops below the floor: a batch with room for one leg runs without the refill", async () => {
+    issueFees();
+    const w = await lowOnGas();
+    await strategy(w);
+    // $1.25 is one leg at $1.20; a refill of $0.096 would leave $1.15, and its fee would take the batch over 2% too.
+    const all = await deposit(w, mUSD, usd(1.25));
+    expect(all.map((e) => [e.kind, e.amountIn])).toEqual([["auto_buy", usd(1.25).toString()]]);
+    expect(app.store.getBatch(all[0]!.batchId!)!.plan.feeEstimateUsd).toBeCloseTo(0.024, 10);
+  });
+
+  it("is never bought from a batch that buys nothing", async () => {
+    issueFees();
+    const w = await lowOnGas();
+    const s = await strategy(w);
+    expect(await deposit(w, mUSD, usd(1))).toEqual([]);
+    expect(await waiting(s)).toMatch(/^Accumulating: \$1\.00 in the pot/);
+  });
+
+  it("is not planned for a vault wallet, whose operator pays the gas; a vault's buy costs about 2.1 times as much", async () => {
+    issueFees();
+    const { address: operator, secret } = app.chains.mock.generateKey();
+    const id = randomUUID();
+    const address = `0x${randomBytes(20).toString("hex")}`;
+    const sealed = app.vault.encrypt(secret, walletAad({ id, chain: "mock", address }));
+    app.store.insertWallet({ id, chain: "mock", address, label: `Vault ${++seq}`, role: "deposit", secret: sealed, keySource: "contract" });
+    setVaultMeta(app.store, id, { owner: "0x3333333333333333333333333333333333333333", operator, salt: "0x01", deployed: true });
+    const vault = (await call<Wallet[]>("GET", "/api/wallets")).body.find((x) => x.id === id)!;
+    await strategy(vault);
+    // The vault holds no coin, far below the reserve: a refill would be planned, and then refused by the executor.
+    const all = await deposit(vault, mUSD, usd(10));
+    expect(all.length).toBeGreaterThan(0);
+    expect(all.every((e) => e.kind === "auto_buy")).toBe(true);
+    // $0.024 × 2.1 = $0.0504 a buy: at 2% the smallest is $2.52, so $10 makes at most three legs.
+    expect(all.length).toBeLessThanOrEqual(3);
+    for (const e of all) expect(amountUsd(e)).toBeGreaterThanOrEqual(2.52);
   });
 });
 
