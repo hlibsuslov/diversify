@@ -47,6 +47,8 @@ import {
   SettingsPatch,
   SimulateDeposit,
   SourcesPatch,
+  SplitPreview,
+  SplitPreviewRequest,
   Strategy,
   StrategyFund,
   StrategyFundResult,
@@ -433,6 +435,25 @@ export const ROUTES: Record<string, RouteContract> = {
     declared: "BatchPreview",
     schema: BatchPreview,
     samples: (s) => s.strategies.map((st) => ({ path: `/strategies/${st.id}/preview`, body: {} })),
+  },
+  "POST /strategies/:id/next-split": {
+    declared: "SplitPreview",
+    schema: SplitPreview,
+    input: SplitPreviewRequest,
+    samples: (s) => {
+      // Every strategy as it is, and one with its basket as an edit would save it: the weights of the first two tokens swapped.
+      const st = pick(s.strategies, "strategy on one basket of two or more tokens", (x) => {
+        const a = x.allocation;
+        return a.mode === "basket" && (s.baskets.find((b) => b.id === a.basketId)?.items.length ?? 0) >= 2;
+      });
+      const basketId = st.allocation.mode === "basket" ? st.allocation.basketId : "";
+      const [first, second, ...rest] = pick(s.baskets, "the strategy's basket", (b) => b.id === basketId).items;
+      const items = [{ ...first!, weightBps: second!.weightBps }, { ...second!, weightBps: first!.weightBps }, ...rest];
+      return [
+        ...s.strategies.map((x) => ({ path: `/strategies/${x.id}/next-split`, body: {} })),
+        { path: `/strategies/${st.id}/next-split`, body: { basket: { id: basketId, items } } },
+      ];
+    },
   },
   "POST /strategies/:id/run-now": {
     declared: "z.object({ executions: z.number() })",

@@ -47,8 +47,9 @@ const STRATEGY_DOCS: Record<string, string> = {
   percentBps: "Share of each deposit put into the pot, in basis points (2500 = 25%, 10000 = 100%).",
   allocation:
     'What to buy: {"mode":"basket","basketId":"..."} or a rotation {"mode":"rotation","period":"day"|"week"|"month","basketIds":[2-12 ids],"anchor":"ISO date, slot 0 starts here"}. Baskets must be on the wallet\'s chain.',
-  rebalance:
-    '"drift" (default): buy-only rebalancing, money goes to the assets furthest below target weight, never sells; with maxAssetsPerBuy 1 a small deposit is one swap. "weights": every batch is split by basket weights.',
+  catchUpBps:
+    "Catch-up speed, basis points of each batch (0-10000) that go to the tokens furthest below their target weight; the rest is split by the weights. Buy-only, never sells. 0 (off, the default for new strategies): every batch by weights, whatever is held. 3000 (gently): every token keeps being bought and the holdings move to the weights over many batches. 10000 (fast): all of each batch to the tokens under target; with maxAssetsPerBuy 1 a small deposit is one swap into the most underweight token. With maxAssetsPerBuy below the number of basket tokens use more than 0, or every batch buys the same highest-weighted tokens. A token taken out of the basket still counts in what is held. Wins over rebalance.",
+  rebalance: 'Older form of catchUpBps, still accepted: "weights" = 0, "drift" = 10000. Ignored when catchUpBps is given.',
   maxAssetsPerBuy: "At most this many different tokens per batch (1-20, default 1). Fewer swaps means lower fees.",
   schedule:
     'When the pot is spent: {"mode":"per_deposit"} (default) | {"mode":"interval","every":"hour"|"day"|"week","atUtc":"HH:MM","weekday":0-6} | {"mode":"threshold","minBatchUsd":N}.',
@@ -221,7 +222,10 @@ export function adminTools(): Tool[] {
       async run(args, { api }) {
         const { strategyId, ...changes } = args as { strategyId: string } & Record<string, unknown>;
         const current = await currentStrategy(api, strategyId);
-        const merged = StrategyInput.safeParse({ ...StrategyInput.parse(current), ...definedOnly(changes) });
+        const base: Record<string, unknown> = StrategyInput.parse(current);
+        // A caller that changes only `rebalance` means that: the current speed would otherwise win over it.
+        if (changes.rebalance !== undefined && changes.catchUpBps === undefined) delete base.catchUpBps;
+        const merged = StrategyInput.safeParse({ ...base, ...definedOnly(changes) });
         if (!merged.success) throw new ToolError(`Invalid strategy: ${issuesText(merged.error)}`);
         const result = await api.put(`/api/strategies/${encodeURIComponent(strategyId)}`, merged.data, z.unknown());
         const strategy = Strategy.safeParse(result);

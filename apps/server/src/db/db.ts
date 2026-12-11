@@ -263,6 +263,13 @@ const MIGRATIONS: string[] = [
   ALTER TABLE executions ADD COLUMN not_before TEXT;
   CREATE INDEX executions_not_before ON executions (not_before) WHERE not_before IS NOT NULL;
   `,
+  // v10: catch-up speed. Strategies keep the split they had: rebalance "weights" is catch-up 0, "drift" (also the old default,
+  // so a config without the field) is 10000, every batch to the tokens under target. New strategies start at 0.
+  `
+  UPDATE strategies
+  SET config = json_set(config, '$.catchUpBps', CASE WHEN json_extract(config, '$.rebalance') = 'weights' THEN 0 ELSE 10000 END)
+  WHERE json_type(config, '$.catchUpBps') IS NULL;
+  `,
 ];
 
 export function openDb(path: string): Db {

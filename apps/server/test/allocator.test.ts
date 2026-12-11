@@ -1,5 +1,16 @@
 import { describe, expect, it } from "vitest";
-import { activeBasket, intervalDue, nextIntervalRun, splitAmount, splitBatch } from "../src/engine/allocator.ts";
+import {
+  activeBasket,
+  batchesToTarget,
+  holdingsInScope,
+  intervalDue,
+  nextIntervalRun,
+  nextSplit,
+  splitAmount,
+  splitBatch,
+  type Leg,
+  type SplitInput,
+} from "../src/engine/allocator.ts";
 
 const items = [
   { token: "a", weightBps: 5000 },
@@ -7,9 +18,337 @@ const items = [
   { token: "c", weightBps: 2000 },
 ];
 
+/** splitBatch as released in 0.3.0-rc.1, before the catch-up speed: the reference for k = 0 and k = 10000. Do not edit. */
+function legacySplitBatch(input: {
+  items: { token: string; weightBps: number }[];
+  mode: "weights" | "drift";
+  holdingsUsd: Map<string, number> | null;
+  batchUsd: number | null;
+  maxAssets: number;
+  minLegUsd: number | null;
+}): Leg[] {
+  const { items } = input;
+  const holdings = input.holdingsUsd;
+  const totalHeld = holdings ? items.reduce((s, i) => s + (holdings.get(i.token) ?? 0), 0) : 0;
+  const current = (token: string) => (holdings && totalHeld > 0 ? Math.round(((holdings.get(token) ?? 0) / totalHeld) * 10_000) : null);
+
+  let raw: { token: string; score: number }[];
+  if (input.mode === "drift" && holdings && input.batchUsd !== null && input.batchUsd > 0) {
+    const after = totalHeld + input.batchUsd;
+    raw = items.map((i) => ({ token: i.token, score: Math.max(0, (i.weightBps / 10_000) * after - (holdings.get(i.token) ?? 0)) }));
+    if (raw.every((r) => r.score <= 0)) raw = items.map((i) => ({ token: i.token, score: i.weightBps }));
+  } else {
+    raw = items.map((i) => ({ token: i.token, score: i.weightBps }));
+  }
+
+  raw = raw
+    .filter((r) => r.score > 0)
+    .sort((a, b) => b.score - a.score)
+    .slice(0, Math.max(1, input.maxAssets));
+  if (input.minLegUsd !== null && input.batchUsd !== null) {
+    while (raw.length > 1) {
+      const sum = raw.reduce((s, r) => s + r.score, 0);
+      const smallest = raw[raw.length - 1]!;
+      if ((smallest.score / sum) * input.batchUsd >= input.minLegUsd) break;
+      raw.pop();
+    }
+  }
+  const sum = raw.reduce((s, r) => s + r.score, 0);
+  const legs = raw.map((r) => ({
+    token: r.token,
+    shareBps: Math.floor((r.score / sum) * 10_000),
+    targetWeightBps: items.find((i) => i.token === r.token)!.weightBps,
+    currentWeightBps: current(r.token),
+  }));
+  const remainder = 10_000 - legs.reduce((s, l) => s + l.shareBps, 0);
+  if (legs[0]) legs[0].shareBps += remainder;
+  return legs;
+}
+
+/** Deterministic pseudo-random numbers (mulberry32), so a failing case can be replayed. */
+function prng(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4_294_967_296;
+  };
+}
+
+/** A random basket (weights sum to 10000) with holdings of its own tokens only, as the old split saw them. */
+function randomCase(r: () => number): Omit<SplitInput, "catchUpBps"> {
+  const n = 1 + Math.floor(r() * 8);
+  const cuts = Array.from({ length: n - 1 }, () => 1 + Math.floor(r() * 9_999)).sort((x, y) => x - y);
+  const bounds = [0, ...cuts, 10_000];
+  const weights = bounds.slice(1).map((b, i) => b - bounds[i]!);
+  // Equal cuts would make a 0 weight, which a basket can't have: the largest weight pays for the lift.
+  const fixed = weights.map((w) => Math.max(1, w));
+  const largest = fixed.indexOf(Math.max(...fixed));
+  fixed[largest]! -= fixed.reduce((s, w) => s + w, 0) - 10_000;
+  const basket = fixed.map((weightBps, i) => ({ token: `t${i}`, weightBps }));
+  const kind = r();
+  let holdings: Map<string, number> | null = null;
+  if (kind > 0.15) {
+    holdings = new Map();
+    for (const it of basket) {
+      const x = r();
+      if (x < 0.2) continue; // never bought
+      holdings.set(it.token, x < 0.3 ? 0 : Math.round(r() * 1_000_000) / 100);
+    }
+  }
+  const b = r();
+  const batchUsd = b < 0.05 ? null : b < 0.1 ? 0 : Math.round(r() * 50_000) / 100;
+  const minLegUsd = r() < 0.5 ? null : Math.round(r() * 2_000) / 100;
+  return { items: basket, holdingsUsd: holdings, batchUsd, maxAssets: 1 + Math.floor(r() * 20), minLegUsd };
+}
+
+const share = (legs: Leg[], token: string) => legs.find((l) => l.token === token)?.shareBps ?? 0;
+const run = (input: Omit<SplitInput, "maxAssets" | "minLegUsd"> & Partial<SplitInput>) => splitBatch({ maxAssets: 20, minLegUsd: null, ...input });
+
+describe("catch-up speed", () => {
+  it("k = 0 is exactly the old split by weights, k = 10000 exactly the old drift (holdings of basket tokens only)", () => {
+    const r = prng(13);
+    for (let n = 0; n < 5_000; n++) {
+      const c = randomCase(r);
+      expect(splitBatch({ ...c, catchUpBps: 0 }), `case ${n}`).toEqual(legacySplitBatch({ ...c, mode: "weights" }));
+      expect(splitBatch({ ...c, catchUpBps: 10_000 }), `case ${n}`).toEqual(legacySplitBatch({ ...c, mode: "drift" }));
+    }
+  });
+
+  it("splits (1 − k) by weight and k to the tokens under target", () => {
+    // $900 held: a and b exactly on 50/50, c nothing. c added at 20% (a 40%, b 40%).
+    const added = [
+      { token: "a", weightBps: 4000 },
+      { token: "b", weightBps: 4000 },
+      { token: "c", weightBps: 2000 },
+    ];
+    const holdings = new Map([
+      ["a", 450],
+      ["b", 450],
+    ]);
+    // After a $100 batch c should hold $200; a and b, $400 each, are over target already.
+    const at = (catchUpBps: number) => run({ items: added, catchUpBps, holdingsUsd: holdings, batchUsd: 100 });
+    expect(share(at(0), "c")).toBe(2000);
+    expect(share(at(10_000), "c")).toBe(10_000);
+    // 0.7 · 20% + 0.3 · 100%; a and b keep being bought: 0.7 · 40% each.
+    const gently = at(3_000);
+    expect(share(gently, "c")).toBeCloseTo(4400, -1);
+    expect(share(gently, "a")).toBeCloseTo(2800, -1);
+    expect(share(gently, "b")).toBeCloseTo(2800, -1);
+    expect(gently.reduce((s, l) => s + l.shareBps, 0)).toBe(10_000);
+  });
+
+  it("treats a speed outside 0…10000 as the nearest end", () => {
+    const holdings = new Map([
+      ["a", 100],
+      ["b", 10],
+    ]);
+    const input = { items, holdingsUsd: holdings, batchUsd: 10 };
+    expect(run({ ...input, catchUpBps: -5 })).toEqual(run({ ...input, catchUpBps: 0 }));
+    expect(run({ ...input, catchUpBps: 20_000 })).toEqual(run({ ...input, catchUpBps: 10_000 }));
+  });
+
+  it("adding a token: at full speed it takes whole batches until it reaches its weight, gently it takes a part", () => {
+    // $1,000 in a and b; d is added at 25%. The issue's example: about the next $330 all go to d at full speed.
+    const basket = [
+      { token: "a", weightBps: 3750 },
+      { token: "b", weightBps: 3750 },
+      { token: "d", weightBps: 2500 },
+    ];
+    const held = (catchUpBps: number) => {
+      const h = new Map([
+        ["a", 500],
+        ["b", 500],
+      ]);
+      let onlyD = 0;
+      for (let i = 0; i < 60; i++) {
+        const legs = run({ items: basket, catchUpBps, holdingsUsd: h, batchUsd: 10 });
+        if (legs.length === 1 && legs[0]!.token === "d") onlyD += 10;
+        for (const l of legs) h.set(l.token, (h.get(l.token) ?? 0) + (l.shareBps / 10_000) * 10);
+      }
+      return { h, onlyD };
+    };
+    const fast = held(10_000);
+    expect(fast.onlyD).toBeGreaterThanOrEqual(320);
+    expect(fast.onlyD).toBeLessThanOrEqual(340);
+    // Gently every token keeps being bought, and d still gets more than its 25%.
+    const gently = held(3_000);
+    expect(gently.onlyD).toBe(0);
+    expect(gently.h.get("d")!).toBeGreaterThan(0.25 * 600);
+    expect(gently.h.get("a")!).toBeGreaterThan(500);
+  });
+
+  it("reweighting: a weight raised catches up, a weight lowered is bought less, never sold", () => {
+    const basket = [
+      { token: "a", weightBps: 7000 },
+      { token: "b", weightBps: 3000 },
+    ];
+    const holdings = new Map([
+      ["a", 500],
+      ["b", 500],
+    ]);
+    // Was 50/50. After $100, a should hold $770 and b $330; b is over target already.
+    expect(run({ items: basket, catchUpBps: 10_000, holdingsUsd: holdings, batchUsd: 100 }).map((l) => [l.token, l.shareBps])).toEqual([["a", 10_000]]);
+    const gently = run({ items: basket, catchUpBps: 3_000, holdingsUsd: holdings, batchUsd: 100 });
+    expect(share(gently, "a")).toBeCloseTo(7900, -1); // 0.7 · 70% + 0.3 · 100%
+    expect(share(gently, "b")).toBeCloseTo(2100, -1); // 0.7 · 30%
+    expect(run({ items: basket, catchUpBps: 0, holdingsUsd: holdings, batchUsd: 100 }).map((l) => l.shareBps)).toEqual([7000, 3000]);
+  });
+
+  it("removing a token: it is never bought, and it still counts in what is held", () => {
+    // c was taken out; a and b are 50/50 now. Held: a $200, b $400, c $300.
+    const basket = [
+      { token: "a", weightBps: 5000 },
+      { token: "b", weightBps: 5000 },
+    ];
+    const holdings = new Map([
+      ["a", 200],
+      ["b", 400],
+      ["c", 300],
+    ]);
+    const legs = run({ items: basket, catchUpBps: 10_000, holdingsUsd: holdings, batchUsd: 90 });
+    expect(legs.map((l) => l.token)).not.toContain("c");
+    // Against the whole $990 after the buy each should hold $495: a is $295 short, b $95. Leaving c out ($690 after the
+    // buy, $345 each) would send everything to a.
+    expect(share(legs, "a")).toBeCloseTo((295 / 390) * 10_000, -1);
+    expect(share(legs, "b")).toBeCloseTo((95 / 390) * 10_000, -1);
+    // Its share of what is held is measured against all of it too: a is 200 of 900.
+    expect(legs.find((l) => l.token === "a")!.currentWeightBps).toBe(2222);
+    // Without catch-up the removed token changes nothing in the split.
+    expect(run({ items: basket, catchUpBps: 0, holdingsUsd: holdings, batchUsd: 90 }).map((l) => l.shareBps)).toEqual([5000, 5000]);
+  });
+});
+
+describe("nextSplit", () => {
+  // a on target, b over, d new, c taken out of the basket; e taken out and sold off elsewhere (nothing held).
+  const basket = [
+    { token: "a", weightBps: 4000 },
+    { token: "b", weightBps: 4000 },
+    { token: "d", weightBps: 2000 },
+  ];
+  const holdings = new Map([
+    ["a", 400],
+    ["b", 500],
+    ["c", 100],
+    ["e", 0],
+  ]);
+  const input: SplitInput = { items: basket, catchUpBps: 10_000, holdingsUsd: holdings, batchUsd: 100, maxAssets: 20, minLegUsd: null };
+
+  it("shows each token against its target, the basket first, then what is held outside it", () => {
+    const p = nextSplit(input);
+    expect(p.heldUsd).toBe(1000);
+    expect(p.rows.map((r) => [r.token, r.targetWeightBps, r.currentWeightBps, r.status, r.inBasket])).toEqual([
+      ["a", 4000, 4000, "on_target", true],
+      ["b", 4000, 5000, "over", true],
+      ["d", 2000, 0, "under", true],
+      ["c", 0, 1000, "removed", false],
+    ]);
+    // The next-buy column is the scheduler's own split.
+    const legs = splitBatch(input);
+    expect(p.rows.map((r) => r.nextShareBps)).toEqual(["a", "b", "d", "c"].map((t) => share(legs, t)));
+    expect(p.rows.find((r) => r.token === "d")!.nextShareBps).toBeGreaterThan(8000);
+  });
+
+  it("within 2 points of the target is on target, beyond it is not", () => {
+    const at = (a: number) =>
+      nextSplit({
+        ...input,
+        items: basket.slice(0, 2).map((i) => ({ ...i, weightBps: 5000 })),
+        holdingsUsd: new Map([
+          ["a", a],
+          ["b", 100 - a],
+        ]),
+      }).rows[0]!.status;
+    expect(at(52)).toBe("on_target");
+    expect(at(48)).toBe("on_target");
+    expect(at(52.5)).toBe("over");
+    expect(at(47.5)).toBe("under");
+  });
+
+  it("before the first buy nothing has a current weight or a status", () => {
+    const p = nextSplit({ ...input, holdingsUsd: null });
+    expect(p.heldUsd).toBe(0);
+    expect(p.rows.every((r) => r.currentWeightBps === null && r.status === null && r.inBasket)).toBe(true);
+    expect(p.rows.map((r) => r.nextShareBps)).toEqual([4000, 4000, 2000]);
+  });
+});
+
+describe("batchesToTarget", () => {
+  // $400 of a, a new b at 50/50, $100 a batch.
+  const input: SplitInput = {
+    items: [
+      { token: "a", weightBps: 5000 },
+      { token: "b", weightBps: 5000 },
+    ],
+    catchUpBps: 10_000,
+    holdingsUsd: new Map([["a", 400]]),
+    batchUsd: 100,
+    maxAssets: 20,
+    minLegUsd: null,
+  };
+  it("counts the batches until every token is within 2 points of its target", () => {
+    // Fast: b takes 4 whole batches. Off: a's share falls as 1/n and is at 52% after 96 batches.
+    expect(batchesToTarget(input)).toBe(4);
+    expect(batchesToTarget({ ...input, catchUpBps: 0 })).toBe(96);
+    const gently = batchesToTarget({ ...input, catchUpBps: 3_000 })!;
+    expect(gently).toBeGreaterThan(4);
+    expect(gently).toBeLessThan(96);
+  });
+  it("is 0 on target, and null without a batch value, past the limit, or when one token per buy never reaches the others", () => {
+    expect(
+      batchesToTarget({
+        ...input,
+        holdingsUsd: new Map([
+          ["a", 51],
+          ["b", 49],
+        ]),
+      }),
+    ).toBe(0);
+    expect(batchesToTarget({ ...input, batchUsd: null })).toBeNull();
+    expect(batchesToTarget({ ...input, batchUsd: 0 })).toBeNull();
+    expect(batchesToTarget({ ...input, catchUpBps: 0 }, 95)).toBeNull();
+    // Off with one token per buy: always the first of two equal weights, so b never gets anything.
+    expect(batchesToTarget({ ...input, catchUpBps: 0, maxAssets: 1 })).toBeNull();
+    // A removed token counts, and it is on target only at 2% or less: $400 of c is 2% of $20,000, 196 batches on.
+    expect(
+      batchesToTarget({
+        ...input,
+        holdingsUsd: new Map([
+          ["a", 0],
+          ["c", 400],
+        ]),
+      }),
+    ).toBe(196);
+  });
+});
+
+describe("holdingsInScope", () => {
+  const holdings = new Map([
+    ["a", 100],
+    ["x", 900],
+  ]);
+  it("one basket: everything the strategy bought counts, tokens out of the basket included", () => {
+    expect(holdingsInScope(holdings, { mode: "basket", basketId: "b1" }, ["a", "b"])).toEqual(holdings);
+  });
+  it("a rotation catches up within the active basket only", () => {
+    const rotation = { mode: "rotation" as const, period: "week" as const, basketIds: ["b1", "b2"], anchor: "2026-12-07T00:00:00.000Z" };
+    const scoped = holdingsInScope(holdings, rotation, ["a", "b"]);
+    expect([...scoped]).toEqual([["a", 100]]);
+    // a holds $100, b nothing: the next $100 all goes to b. With x (another slot's token) counted it would be split 45/55.
+    const basket = [
+      { token: "a", weightBps: 5000 },
+      { token: "b", weightBps: 5000 },
+    ];
+    expect(run({ items: basket, catchUpBps: 10_000, holdingsUsd: scoped, batchUsd: 100 }).map((l) => [l.token, l.shareBps])).toEqual([["b", 10_000]]);
+    expect(share(run({ items: basket, catchUpBps: 10_000, holdingsUsd: holdings, batchUsd: 100 }), "b")).toBeCloseTo(5500, -1);
+  });
+});
+
 describe("splitBatch", () => {
   it("splits by weights", () => {
-    const legs = splitBatch({ items, mode: "weights", holdingsUsd: null, batchUsd: 100, maxAssets: 20, minLegUsd: null });
+    const legs = splitBatch({ items, catchUpBps: 0, holdingsUsd: null, batchUsd: 100, maxAssets: 20, minLegUsd: null });
     expect(legs.map((l) => [l.token, l.shareBps])).toEqual([
       ["a", 5000],
       ["b", 3000],
@@ -23,7 +362,7 @@ describe("splitBatch", () => {
       ["a", 50],
       ["b", 50],
     ]);
-    const legs = splitBatch({ items, mode: "drift", holdingsUsd: holdings, batchUsd: 10, maxAssets: 1, minLegUsd: null });
+    const legs = splitBatch({ items, catchUpBps: 10_000, holdingsUsd: holdings, batchUsd: 10, maxAssets: 1, minLegUsd: null });
     expect(legs).toHaveLength(1);
     expect(legs[0]).toMatchObject({ token: "c", shareBps: 10_000, targetWeightBps: 2000, currentWeightBps: 0 });
   });
@@ -31,7 +370,7 @@ describe("splitBatch", () => {
   it("drift converges to target weights over repeated $10 buys", () => {
     const holdings = new Map<string, number>();
     for (let i = 0; i < 100; i++) {
-      const [leg] = splitBatch({ items, mode: "drift", holdingsUsd: holdings, batchUsd: 10, maxAssets: 1, minLegUsd: null });
+      const [leg] = splitBatch({ items, catchUpBps: 10_000, holdingsUsd: holdings, batchUsd: 10, maxAssets: 1, minLegUsd: null });
       holdings.set(leg!.token, (holdings.get(leg!.token) ?? 0) + 10);
     }
     expect(holdings.get("a")).toBeCloseTo(500, -1);
@@ -40,7 +379,7 @@ describe("splitBatch", () => {
   });
 
   it("keeps the largest legs and drops dust legs", () => {
-    const legs = splitBatch({ items, mode: "weights", holdingsUsd: null, batchUsd: 10, maxAssets: 20, minLegUsd: 2.5 });
+    const legs = splitBatch({ items, catchUpBps: 0, holdingsUsd: null, batchUsd: 10, maxAssets: 20, minLegUsd: 2.5 });
     expect(legs.map((l) => l.token)).toEqual(["a", "b"]); // c would be $2 < $2.5
     expect(legs.reduce((s, l) => s + l.shareBps, 0)).toBe(10_000);
   });

@@ -13,6 +13,8 @@ import {
   GasStatus,
   NATIVE,
   normalizeAsset,
+  SplitPreview,
+  SplitPreviewRequest,
   Strategy,
   StrategyFund,
   StrategyFundResult,
@@ -30,6 +32,7 @@ import type { StrategyRow, WalletRow } from "../db/store.ts";
 import { HttpError, isOwner, requireAdmin, requireOwner, type ZodApi } from "./http.ts";
 import { assertInAddressBook } from "./routes-book.ts";
 import { quoteView } from "./routes-trading.ts";
+import { holdingsInScope, nextSplit } from "../engine/allocator.ts";
 import { returnRemovedLegs } from "../engine/basket-edit.ts";
 import { basketKeepsCash, basketTokens, creditMissedDeposits } from "../engine/planner.ts";
 import { addressBook } from "../engine/address-book.ts";
@@ -227,7 +230,9 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
         "This strategy already has deposits or trades on its address, so it can't move to another one. Create a new strategy for that address; this one keeps its history.",
       );
     }
-    const s = app.store.saveStrategy(req.params.id, chain, normalize(chain, req.body));
+    // An edit that names neither the catch-up speed nor its older form leaves the split as it is.
+    const speed = req.body.catchUpBps === undefined && req.body.rebalance === undefined ? { catchUpBps: existing.catchUpBps } : {};
+    const s = app.store.saveStrategy(req.params.id, chain, normalize(chain, { ...req.body, ...speed }));
     app.bus.log("info", "strategies", `Strategy '${s.name}' updated`);
     const oldDest = describeDestination(existing.destination);
     const newDest = describeDestination(s.destination);
@@ -471,6 +476,60 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
       delivery: await previewDelivery(s, w, legs.length, plan.feeEstimateUsd),
     };
   });
+
+  /**
+   * What the next buys would be with what the strategy holds now: the engine's own split for its catch-up speed, at today's
+   * prices, without quotes or fees. With `basket`, one of the strategy's baskets as it is about to be saved (it is then taken
+   * as the active one). Reads only.
+   */
+  r.post(
+    "/api/strategies/:id/next-split",
+    { schema: { params: IdParam, body: SplitPreviewRequest, response: { 200: SplitPreview } } },
+    async (req): Promise<SplitPreview> => {
+      const s = strategyOr404(req.params.id);
+      const proposed = req.body.basket;
+      if (proposed && !basketIdsOf(s.allocation).includes(proposed.id)) throw new HttpError(400, "bad_basket", "The strategy does not buy this basket");
+      const basketId = proposed?.id ?? app.scheduler.state(s).activeBasketId;
+      const basket = basketId ? app.store.getBasket(basketId) : null;
+      if (!basket) throw new HttpError(409, "no_basket", "The strategy has no active basket");
+      const items = (proposed?.items ?? basket.items).map((i) => ({
+        token: i.token === CASH ? CASH : normalizeAsset(s.chain, i.token),
+        weightBps: i.weightBps,
+      }));
+      const holdings = holdingsInScope(
+        await app.scheduler.holdingsUsd(s),
+        s.allocation,
+        items.map((i) => i.token),
+      );
+      const batchUsd = await nextBatchUsd(s);
+      const split = nextSplit({ items, catchUpBps: s.catchUpBps, holdingsUsd: holdings, batchUsd, maxAssets: s.maxAssetsPerBuy, minLegUsd: s.minTradeUsd });
+      return {
+        basketId: basket.id,
+        catchUpBps: s.catchUpBps,
+        batchUsd,
+        heldUsd: split.heldUsd,
+        rows: split.rows.map((row) => ({ ...row, symbol: row.token === CASH ? null : (app.store.getToken(s.chain, row.token)?.symbol ?? null) })),
+        batchesToTarget: split.batchesToTarget,
+      };
+    },
+  );
+
+  /**
+   * The batch a split preview is worked out for, USD: the real pot (at least the smallest batch the schedule spends), or
+   * with an empty pot the average of the latest batches, else that smallest batch. Null when none of them is known.
+   */
+  const nextBatchUsd = async (s: StrategyRow): Promise<number | null> => {
+    let pot = 0;
+    for (const c of app.store.openCredits(s.id)) {
+      if (c.depositId && app.store.getDeposit(c.depositId)?.simulated) continue;
+      const usd = await app.prices.valueUsd(s.chain, c.asset, BigInt(c.amount)).catch(() => null);
+      if (usd === null) return null;
+      pot += usd;
+    }
+    const smallest = Math.max(s.schedule.mode === "threshold" ? s.schedule.minBatchUsd : 0, s.minBatchUsd ?? 0);
+    if (pot > 0) return Math.max(pot, smallest);
+    return app.store.averageBatchUsd(s.id, 10) ?? (smallest > 0 ? smallest : null);
+  };
 
   /**
    * Where the batch's output goes and what that costs in transactions. Reads only: the plan is what the engine tries first

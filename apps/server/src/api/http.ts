@@ -74,7 +74,12 @@ export function apiKeyAllowed(scope: Principal["scope"], method: string, url: st
   const path = url.split("?")[0]!;
   if (OWNER_ONLY.some(([m, p]) => m.test(method) && p.test(path))) return false;
   if (method === "GET") return true;
-  const readPosts = [/^\/api\/trade\/quote$/, /^\/api\/strategies\/[^/]+\/preview$/, /^\/api\/tokens\/[^/]+\/[^/]+\/refresh$/];
+  const readPosts = [
+    /^\/api\/trade\/quote$/,
+    /^\/api\/strategies\/[^/]+\/preview$/,
+    /^\/api\/strategies\/[^/]+\/next-split$/,
+    /^\/api\/tokens\/[^/]+\/[^/]+\/refresh$/,
+  ];
   if (method === "POST" && readPosts.some((r) => r.test(path))) return true;
   if (scope === "admin") return true;
   if (scope !== "control") return false;

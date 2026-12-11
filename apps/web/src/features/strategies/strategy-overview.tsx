@@ -12,6 +12,7 @@ import { useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { BasketHistory } from "./basket-history";
 import { BasketMix } from "./basket-mix";
+import { NextBuyLine } from "./holdings-table";
 import { LastBuys } from "./last-buys";
 import { StrategyPreview } from "./strategy-preview";
 import { potTarget } from "./strategy-state";
@@ -145,6 +146,7 @@ export function StrategyOverview({ strategy, baskets, previewOpen, onPreviewOpen
       <div className="grid gap-4 md:grid-cols-2 md:items-start">
         <section aria-label={t("strategies.cards.buys")} className={CARD}>
           <BasketMix strategy={strategy} baskets={baskets} limit={8} />
+          <NextBuyLine strategy={strategy} />
           <BasketHistory strategy={strategy} />
         </section>
         <div className="flex min-w-0 flex-col gap-4">

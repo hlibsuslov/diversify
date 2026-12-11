@@ -1,10 +1,12 @@
 import { randomUUID } from "node:crypto";
 import {
   basketDiffIsEmpty,
+  catchUpOf,
   CHAINS,
   defaultSources,
   diffBasket,
   mergeSources,
+  rebalanceOf,
   TRUSTED_RANK_MAX,
   type Basket,
   type BasketChange,
@@ -304,7 +306,10 @@ export class Store {
   }
   saveStrategy(id: string | null, chain: ChainKey, input: StrategyInput): StrategyRow {
     const t = now();
-    const { name, enabled, walletId, ...config } = input;
+    const { name, enabled, walletId, ...rest } = input;
+    // Stored resolved, both forms: the speed decides, `rebalance` is what older clients read back.
+    const catchUpBps = catchUpOf(rest);
+    const config = { ...rest, catchUpBps, rebalance: rebalanceOf(catchUpBps) };
     if (id) {
       this.db
         .prepare("UPDATE strategies SET wallet_id = ?, chain = ?, name = ?, enabled = ?, config = ?, updated_at = ? WHERE id = ?")
@@ -451,19 +456,35 @@ export class Store {
       .get(strategyId, since) as Row;
     return Number(row.v);
   }
+  /** Average USD of a strategy's latest basket batches (simulated ones included); null without any priced batch. */
+  averageBatchUsd(strategyId: string, last: number): number | null {
+    const row = this.db
+      .prepare(
+        `SELECT AVG(total_usd) v FROM (SELECT total_usd FROM batches WHERE strategy_id = ? AND basket_id IS NOT NULL ORDER BY created_at DESC LIMIT ?)
+         WHERE total_usd IS NOT NULL`,
+      )
+      .get(strategyId, last) as Row;
+    return row.v === null ? null : Number(row.v);
+  }
   lastBatchAt(strategyId: string): string | null {
     const row = this.db
       .prepare("SELECT created_at FROM batches WHERE strategy_id = ? AND basket_id IS NOT NULL ORDER BY created_at DESC LIMIT 1")
       .get(strategyId) as Row | undefined;
     return row ? String(row.created_at) : null;
   }
-  /** Sum of tokens a strategy has bought (confirmed buys), per token — the basis for drift rebalancing. */
+  /**
+   * Sum of tokens a strategy has bought (confirmed buys), per token: the basis for the catch-up split. Conversions of the
+   * "keep in stablecoins" share are left out: they count as cash (cashHeldUsd), or the same dollars would count twice once
+   * that stablecoin is held outside the basket. By rowid, so the holdings still come from the covering index.
+   */
   acquiredByToken(strategyId: string): Map<string, { acquired: bigint; investedUsd: number }> {
     const rows = this.db
       .prepare(
-        "SELECT asset_out, actual_out, usd_value FROM executions WHERE strategy_id = ? AND kind = 'auto_buy' AND status = 'confirmed' AND asset_out IS NOT NULL",
+        `SELECT asset_out, actual_out, usd_value FROM executions
+         WHERE strategy_id = ? AND kind = 'auto_buy' AND status = 'confirmed' AND asset_out IS NOT NULL
+           AND rowid NOT IN (SELECT rowid FROM executions WHERE strategy_id = ? AND kind = 'auto_buy' AND status = 'confirmed' AND json_extract(params, '$.cash') = 1)`,
       )
-      .all(strategyId) as { asset_out: string; actual_out: string | null; usd_value: number | null }[];
+      .all(strategyId, strategyId) as { asset_out: string; actual_out: string | null; usd_value: number | null }[];
     const out = new Map<string, { acquired: bigint; investedUsd: number }>();
     for (const r of rows) {
       const cur = out.get(r.asset_out) ?? { acquired: 0n, investedUsd: 0 };
@@ -962,8 +983,12 @@ function strategyRow(r: Row): StrategyRow {
     config.destination?.mode === "forward"
       ? { ...config.destination, delivery: config.destination.delivery ?? "forward" }
       : (config.destination ?? { mode: "hold" });
+  // Every row has catchUpBps since migration v9; resolving again only guards a config written around it.
+  const catchUpBps = catchUpOf(config);
   return {
     ...config,
+    catchUpBps,
+    rebalance: rebalanceOf(catchUpBps),
     destination,
     id: String(r.id),
     name: String(r.name),

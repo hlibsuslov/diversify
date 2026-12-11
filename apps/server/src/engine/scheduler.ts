@@ -1,11 +1,11 @@
 import { randomUUID } from "node:crypto";
-import { CASH, CHAINS, NATIVE, type StrategyState } from "@diversify/shared";
+import { CASH, CHAINS, NATIVE, normalizeAsset, type StrategyState } from "@diversify/shared";
 import { errorMessage, type ChainRegistry } from "../chains/registry.ts";
 import type { FeeLevel } from "../chains/types.ts";
 import type { CreditRow, Store, StrategyRow } from "../db/store.ts";
 import { publicExecution } from "../db/store.ts";
 import type { TokenCatalog } from "../tokens/catalog.ts";
-import { activeBasket, intervalDue, nextIntervalRun, splitAmount, splitBatch, type Leg } from "./allocator.ts";
+import { activeBasket, holdingsInScope, intervalDue, nextIntervalRun, splitAmount, splitBatch, type Leg } from "./allocator.ts";
 import type { EventBus } from "./events.ts";
 import { isUsMarketOpen, nextUsMarketOpen, stockLegWaits, utcMinute } from "./market-hours.ts";
 import { isStable, STABLECOINS, type PriceService } from "./prices.ts";
@@ -215,10 +215,18 @@ export class BatchScheduler {
     const basket = active ? this.store.getBasket(active.basketId) : null;
     if (!basket) return "The active basket no longer exists";
 
-    const holdings = s.rebalance === "drift" ? await this.holdingsUsd(s) : null;
+    // Without catch-up the split is by weights alone: no holdings are read (or priced).
+    const holdings =
+      s.catchUpBps > 0
+        ? holdingsInScope(
+            await this.holdingsUsd(s),
+            s.allocation,
+            basket.items.map((i) => i.token),
+          )
+        : null;
     const legs = splitBatch({
       items: basket.items,
-      mode: s.rebalance,
+      catchUpBps: s.catchUpBps,
       holdingsUsd: holdings,
       batchUsd: usd,
       maxAssets: s.maxAssetsPerBuy,
@@ -283,12 +291,16 @@ export class BatchScheduler {
     };
   }
 
-  /** Value (USD) of what this strategy has bought so far, per token — the drift baseline. */
-  private async holdingsUsd(s: StrategyRow): Promise<Map<string, number>> {
+  /**
+   * Value (USD) of what this strategy has bought so far, per token, tokens no longer in its baskets included: the catch-up
+   * baseline. A position is the chain and the token address, so taking a token out and adding it back continues it.
+   */
+  async holdingsUsd(s: StrategyRow): Promise<Map<string, number>> {
     const out = new Map<string, number>();
     for (const [token, h] of this.store.acquiredByToken(s.id)) {
       const v = await this.prices.valueUsd(s.chain, token, h.acquired).catch(() => null);
-      out.set(token, v ?? h.investedUsd); // no price: fall back to cost basis
+      const key = normalizeAsset(s.chain, token);
+      out.set(key, (out.get(key) ?? 0) + (v ?? h.investedUsd)); // no price: fall back to cost basis
     }
     out.set(CASH, this.store.cashHeldUsd(s.id));
     // Stock legs planned and waiting for the US market to open are money already given to their token. Left out, every batch while

@@ -9,8 +9,28 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 
 ## [Unreleased]
 
+### Added
+
+- **Catch-up speed.** Each strategy has a catch-up speed (`catchUpBps`, 0 to 10000; *Catch up* Off, Gently or Fast in
+  the panel): the share of each batch that goes to the tokens furthest below their target weight, the rest split by the
+  weights. Buy-only, as before. New strategies start at Off. What happens when you change a basket:
+  [docs/BASKET_CHANGES.md](docs/BASKET_CHANGES.md). Closes #13.
+- **What the next buy will be.** `POST /api/strategies/:id/next-split` (read-only) works out the next batch's split for
+  what a strategy holds now and roughly how many batches until every token is on target. The basket editor shows it for
+  each strategy that buys the basket before you save, and *Holdings vs targets* in a strategy is now a table: target, share
+  now, share of the next buy and a note per token, under a line with the next buy's amount and split.
+
 ### Changed
 
+- **`rebalance` became the catch-up speed.** Existing strategies keep their split: a database migration sets
+  `rebalance: "drift"` (also the default until now) to catch-up 10000 and `"weights"` to 0. `rebalance` is still
+  accepted and returned (`"drift"` above 0): on input `catchUpBps` wins when both are given, an edit with neither keeps the
+  speed, and a new strategy with neither starts at 0, where it was `"drift"`. MCP `create_strategy` and `update_strategy`
+  take `catchUpBps`, and `list_strategies` shows it.
+- **A token taken out of a basket still counts in what a strategy holds**, with a target of 0%, and is never bought. The
+  remaining weights are measured against the whole portfolio. Strategies that catch up (`rebalance: "drift"`) measured
+  them against the basket's tokens only, so after a removal their next batches are split differently. A rotation still
+  catches up within its active basket only.
 - Database schema 9: on the first start a migration adds a column to the trades table (`executions.not_before`). The
   schema only moves forward: to go back to an older version, restore the copy of the data directory you took before
   upgrading.

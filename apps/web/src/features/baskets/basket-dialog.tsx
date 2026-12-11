@@ -18,6 +18,7 @@ import { TokenPicker } from "@/components/common/token-picker";
 import { StockBadges } from "@/components/common/stock-badges";
 import { useSaveBasket } from "@/hooks/use-baskets";
 import { useTokensByAddress } from "@/hooks/use-tokens";
+import { BasketEffect } from "./basket-effect";
 import { StockMixNote } from "./stock-mix-note";
 import { ORDERED_CHAIN_KEYS } from "@/lib/chains";
 import { normalizeDecimal } from "@/lib/format";
@@ -335,6 +336,7 @@ function Editor({ target, sectors, onClose }: { target: BasketTarget; sectors: s
             addButton(t("baskets.dialog.addStable"), () => addRow(CASH, CASH_START_BPS))
           )}
           {full && <p className="text-sm text-muted-foreground">{t("baskets.dialog.full", { max: MAX_ITEMS })}</p>}
+          {editing && <BasketEffect basketId={editing.id} items={rows.map((r) => ({ token: r.token, weightBps: r.bps }))} />}
         </section>
       </FieldGroup>
     </Modal>

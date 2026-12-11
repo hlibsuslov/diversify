@@ -9,7 +9,6 @@ import type {
   ApiKeyScope as ApiKeyScopeSchema,
   BatchPreview as BatchPreviewSchema,
   PotEntry as PotEntrySchema,
-  Rebalance as RebalanceSchema,
   RevealedKey as RevealedKeySchema,
   SeedCreate as SeedCreateSchema,
   SeedPhrase as SeedPhraseSchema,
@@ -30,7 +29,6 @@ export type StrategyPerformance = z.infer<typeof StrategyPerformanceSchema>;
 export type TokenPage = z.infer<typeof TokenPageSchema>;
 export type BatchPreview = z.infer<typeof BatchPreviewSchema>;
 export type PotEntry = z.infer<typeof PotEntrySchema>;
-export type Rebalance = z.infer<typeof RebalanceSchema>;
 export type RevealedKey = z.infer<typeof RevealedKeySchema>;
 export type SeedCreate = z.infer<typeof SeedCreateSchema>;
 export type SeedPhrase = z.infer<typeof SeedPhraseSchema>;

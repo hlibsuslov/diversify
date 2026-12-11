@@ -133,7 +133,7 @@ export function AdvancedSettings({ draft, errors, chain, stocks, onChange }: Pro
       title: t("strategies.advanced.batch"),
       icon: SplitIcon,
       summary: batchSummary(draft),
-      fields: ["rebalance", "maxAssetsPerBuy"],
+      fields: ["catchUpBps", "maxAssetsPerBuy"],
       body: <BatchFields draft={draft} errors={errors} onChange={onChange} />,
     },
     {

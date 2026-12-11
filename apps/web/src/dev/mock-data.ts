@@ -904,6 +904,7 @@ export function buildStrategies(): Strategy[] {
   const base = {
     stockRules: { tradingHours: "market_hours" as const, maxPremiumPct: 2 },
     rebalance: "drift" as const,
+    catchUpBps: 10_000,
     maxAssetsPerBuy: 1,
     minBatchUsd: null,
     maxFeePct: 2,
@@ -961,7 +962,8 @@ export function buildStrategies(): Strategy[] {
       allocation: { mode: "basket", basketId: "b_mix" },
       schedule: { mode: "interval", every: "day", atUtc: "14:35", weekday: 1 },
       maxAssetsPerBuy: 2,
-      rebalance: "weights",
+      // Catches up gently after NVDA left its basket.
+      catchUpBps: 3_000,
       stockRules: { tradingHours: "market_hours" as const, maxPremiumPct: 2 },
       createdAt: iso(9 * DAY),
       updatedAt: iso(1 * DAY),
@@ -985,6 +987,7 @@ export function buildStrategies(): Strategy[] {
       schedule: { mode: "interval", every: "day", atUtc: "12:00", weekday: 1 },
       maxAssetsPerBuy: 2,
       rebalance: "weights",
+      catchUpBps: 0,
       slippageBps: 150,
       createdAt: iso(20 * DAY),
       updatedAt: iso(5 * DAY),
