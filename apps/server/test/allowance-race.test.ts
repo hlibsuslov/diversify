@@ -17,6 +17,7 @@ import type { ExecutionRow, NewExecution } from "../src/db/store.ts";
  *
  * - An approval covers every open buy of the wallet from that token (at most its balance), and a buy uses an allowance only when it
  *   covers them all: a buy whose swap had to wait after its approval keeps its share, and nobody approves twice.
+ * - The swap after its approval is simulated and estimated at the approval's block and signed above the approval's nonce (ENA).
  */
 
 const E18 = 10n ** 18n;
@@ -193,5 +194,25 @@ describe("an approval covers every open buy of the wallet from that token", () =
     expect(get(lit).txs.map((t) => t.label)).toEqual(["approve", "swap"]);
     expect(chain.approvals).toEqual([usd(55)]);
     expect(chain.reverted).toEqual([]);
+  });
+});
+
+describe("the swap after its approval reads the chain after it (ENA)", () => {
+  it("simulated and estimated at the approval's block, signed above the approval's nonce", async () => {
+    const w = await wallet();
+    const mock = app.chains.mock;
+    const simulate = vi.spyOn(mock, "simulate");
+    const sign = vi.spyOn(mock, "sign");
+    const done = await app.executor.drive(buy(w, mBTC, usd(30)).id);
+    expect(done.status).toBe("confirmed");
+    const approval = done.txs.find((t) => t.label === "approve")!;
+    const landed = await mock.getTxStatus(approval.signed);
+    if (landed.state !== "confirmed") throw new Error(`approval is ${landed.state}`);
+
+    const args = (calls: unknown[][], label: string) => calls.find(([tx]) => (tx as PreparedTx).label === label)?.[2];
+    expect(args(simulate.mock.calls, "approve")).toBeUndefined();
+    expect(args(simulate.mock.calls, "swap")).toEqual({ atBlock: landed.height });
+    expect(args(sign.mock.calls, "approve")).toEqual({ feeLevel: "standard" });
+    expect(args(sign.mock.calls, "swap")).toEqual({ feeLevel: "standard", atBlock: landed.height, minNonce: approval.signed.validity.nonce! + 1 });
   });
 });

@@ -96,7 +96,8 @@ flowchart LR
 - **Executor.** Every 1.5 seconds it starts at most one step per wallet, in-flight transactions first, so EVM nonces
   stay ordered; different wallets and chains run in parallel. A step quotes and checks a buy, signs, broadcasts or
   tracks it. On EVM an approval covers every open buy of the wallet from that token (at most its balance, never unlimited), and a swap uses an
-  allowance only when it covers them all, so no buy spends what another one's swap relies on.
+  allowance only when it covers them all, so no buy spends what another one's swap relies on. The swap after its
+  approval is simulated at the approval's block and signed above the approval's nonce.
 - **Prices.** Stablecoins count as $1; other tokens use the catalog's market data (DexScreener), cached for five
   minutes. These prices feed USD limits and checks that can only hold a buy back; they never set an amount or a
   minimum output.

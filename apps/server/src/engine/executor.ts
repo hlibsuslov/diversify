@@ -7,6 +7,7 @@ import {
   type DeliveryMode,
   type FeeLevel,
   type PreparedTx,
+  type SignOptions,
   type SwapBuildOptions,
   type SwapQuote,
   type VaultSupport,
@@ -759,10 +760,23 @@ export class Executor {
 
   // ------------------------------------------------------------------ live (and simulator) path
 
-  private async signAndSend(e: ExecutionRow, wallet: WalletRow, driver: ChainDriver, txs: PreparedTx[], index: number): Promise<void> {
+  /**
+   * `after`: the receipt of the transaction this one follows in the same operation (the approval before its swap). The swap is
+   * simulated and estimated at that block and signed above that nonce: a node one block behind the one that gave the receipt would
+   * otherwise see no allowance yet (a sound swap fails its simulation with "STF") and count the approval's nonce as still free
+   * (the swap is refused with "nonce too low").
+   */
+  private async signAndSend(
+    e: ExecutionRow,
+    wallet: WalletRow,
+    driver: ChainDriver,
+    txs: PreparedTx[],
+    index: number,
+    after?: { block: bigint; nonce: number | undefined },
+  ): Promise<void> {
     const tx = txs[index];
     if (!tx) throw new PermanentError("Nothing to sign");
-    const sim = await driver.simulate(tx, tx.from ?? wallet.address);
+    const sim = await driver.simulate(tx, tx.from ?? wallet.address, after ? { atBlock: after.block } : undefined);
     if (!sim.ok) {
       // Out of gas (fees, or rent for a token account) is not a broken trade: wait for the coin to arrive.
       if (await this.outOfGas(e, driver, sim.error))
@@ -802,9 +816,12 @@ export class Executor {
     }
     const feeLevel = this.feeLevel(e);
     const nonce = this.reusableNonce(e, tx.label);
-    const signed = await this.vault.withSecret(wallet.secret!, walletAad(wallet), (key) =>
-      driver.sign(tx, key, { feeLevel, ...(nonce !== undefined ? { nonce } : {}) }),
-    );
+    const signOpts: SignOptions = { feeLevel, ...(nonce !== undefined ? { nonce } : {}) };
+    if (after) {
+      signOpts.atBlock = after.block;
+      if (after.nonce !== undefined) signOpts.minNonce = after.nonce + 1;
+    }
+    const signed = await this.vault.withSecret(wallet.secret!, walletAad(wallet), (key) => driver.sign(tx, key, signOpts));
     const record: TxRecord = {
       label: tx.label,
       signed,
@@ -933,7 +950,7 @@ export class Executor {
       // e.g. the swap after its approval: simulate and sign it now that the approval has landed.
       const wallet2 = this.store.getWallet(e.walletId)!;
       e = this.save(e, { txs, feeNative: fee, status: "simulated" });
-      await this.signAndSend(e, wallet2, driver, remaining, 0);
+      await this.signAndSend(e, wallet2, driver, remaining, 0, { block: status.height, nonce: record.signed.validity.nonce });
       return;
     }
     // A buy whose output could not be measured is credited with its guaranteed floor, never the quote's hope: a forward of

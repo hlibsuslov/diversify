@@ -17,12 +17,13 @@ import { DirectUnsupportedError } from "../types.ts";
 import type {
   ChainDriver,
   FeeLevel,
-  FeeOptions,
   PreparedTx,
+  ReadOptions,
   RiskFlag,
   ScanDepositsOptions,
   ScanResult,
   SecretKey,
+  SignOptions,
   SignedTx,
   SimulationResult,
   SwapBuildOptions,
@@ -454,13 +455,15 @@ export class EvmDriver implements ChainDriver {
     return { fee: gas * fees.effectiveGasPrice, maxFee: limit * (fees.type === "eip1559" ? fees.maxFeePerGas : fees.gasPrice) };
   }
 
-  async simulate(tx: PreparedTx, wallet: string): Promise<SimulationResult> {
+  async simulate(tx: PreparedTx, wallet: string, opts?: ReadOptions): Promise<SimulationResult> {
     const { to, data, value } = parseTxPayload(tx.payload);
     // Vault mode: the operator sends the transaction, the wallet argument is only the vault that holds the funds.
     const account = toAddress(tx.from ?? wallet);
+    // Pinned to the block the tx depends on (see ReadOptions): "latest" on a node one block behind is the state before it.
+    const blockNumber = opts?.atBlock;
     try {
-      await this.client.call({ account, to, data, value });
-      const [gas, snapshot] = await Promise.all([this.client.estimateGas({ account, to, data, value }), this.feeSnapshot(0)]);
+      await this.client.call({ account, to, data, value, blockNumber });
+      const [gas, snapshot] = await Promise.all([this.client.estimateGas({ account, to, data, value, blockNumber }), this.feeSnapshot(0)]);
       const { effectiveGasPrice } = feesFor(snapshot, DEFAULT_FEE_LEVEL);
       return { ok: true, error: null, fee: gas * effectiveGasPrice, amountOut: null };
     } catch (err) {
@@ -470,7 +473,7 @@ export class EvmDriver implements ChainDriver {
   }
 
   /** `opts.feeLevel` picks the bid for inclusion (default "standard"); see fees.ts for what each level pays. */
-  async sign(tx: PreparedTx, key: SecretKey, opts?: FeeOptions): Promise<SignedTx> {
+  async sign(tx: PreparedTx, key: SecretKey, opts?: SignOptions): Promise<SignedTx> {
     const account = accountFromSecret(key);
     if (tx.from !== undefined && toAddress(tx.from) !== account.address.toLowerCase()) {
       throw new Error(`This transaction must be signed by ${toAddress(tx.from)}, but the key belongs to ${account.address.toLowerCase()}`);
@@ -480,18 +483,19 @@ export class EvmDriver implements ChainDriver {
     const estimateGas = async (): Promise<bigint> => {
       if (fixedGas !== undefined) return fixedGas;
       try {
-        const estimate = await this.client.estimateGas({ account: account.address, to, data, value });
+        const estimate = await this.client.estimateGas({ account: account.address, to, data, value, blockNumber: opts?.atBlock });
         return (estimate * GAS_BUFFER_NUM) / GAS_BUFFER_DEN;
       } catch (err) {
         if (!isExecutionFailure(err)) throw err;
         throw new Error(`Transaction would fail: ${revertReason(err)}`, { cause: err });
       }
     };
-    const [nonce, gas, snapshot] = await Promise.all([
-      opts?.nonce !== undefined ? Promise.resolve(opts.nonce) : this.client.getTransactionCount({ address: account.address, blockTag: "pending" }),
-      estimateGas(),
-      this.feeSnapshot(0),
-    ]);
+    const nextNonce = async (): Promise<number> => {
+      if (opts?.nonce !== undefined) return opts.nonce;
+      const pending = await this.client.getTransactionCount({ address: account.address, blockTag: "pending" });
+      return opts?.minNonce !== undefined && opts.minNonce > pending ? opts.minNonce : pending;
+    };
+    const [nonce, gas, snapshot] = await Promise.all([nextNonce(), estimateGas(), this.feeSnapshot(0)]);
     const fees = feesFor(snapshot, opts?.feeLevel ?? DEFAULT_FEE_LEVEL);
 
     const base = { chainId: this.cfg.evmChainId, nonce, gas, to, data, value };

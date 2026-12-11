@@ -67,6 +67,10 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
   a later buy could spend an earlier one's allowance before that one's swap landed: the earlier swap then reverted and
   still paid its fee, or paid for a second approval. A batch from one token now usually pays one approval per router
   instead of one per leg. Part of #26.
+- EVM: the swap after its approval is simulated, and its gas estimated, at the approval's block, and signed with a nonce
+  above the approval's. Right after the approval's receipt, an RPC node one block behind saw no allowance yet, so a sound
+  buy failed with `Simulation failed (swap): STF` after paying for its approval, or it still counted the approval's nonce
+  as free and the swap was refused (`nonce too low`). Part of #26.
 
 ## [0.3.0-rc.2] - 2026-12-11
 
