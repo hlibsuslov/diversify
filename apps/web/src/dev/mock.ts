@@ -251,10 +251,11 @@ route("POST", "/auth/challenge", ({ body }) => ({
 route("POST", "/auth/verify", ({ body }) => {
   if (db.session.setupRequired && !body.setupCode) throw new MockHttpError(403, "setup_code_required", "Enter the setup code from the server log.");
   Object.assign(db.session, { authenticated: true, address: body.address, kind: body.kind, setupRequired: false });
-  return { ok: true };
+  return db.session;
 });
 route("POST", "/auth/logout", () => {
   db.session.authenticated = false;
+  return { ok: true };
 });
 route("GET", "/vault", () => db.vault);
 route("POST", "/vault/init", ({ body }) => {
@@ -365,6 +366,7 @@ route("DELETE", "/wallets/:id", ({ params }) => {
   find(db.wallets, params.id, "Wallet");
   db.wallets = db.wallets.filter((w) => w.id !== params.id);
   db.strategies = db.strategies.filter((s) => s.walletId !== params.id);
+  return { ok: true };
 });
 route("GET", "/wallets/:id/balances", ({ params }) => db.balances[params.id as string] ?? []);
 // Contract wallets need a real browser wallet on a real chain, so the mock only explains itself.
@@ -590,7 +592,8 @@ function runBatch(s: Strategy): number {
 route("GET", "/baskets", () => db.baskets);
 route("POST", "/baskets", ({ body }) => {
   const now = new Date().toISOString();
-  const b = { ...body, id: seed.newId("b"), createdAt: now, updatedAt: now } as Basket;
+  // The server fills in the optional fields the same way (BasketInput defaults).
+  const b = { description: "", sector: "", ...body, id: seed.newId("b"), createdAt: now, updatedAt: now } as Basket;
   db.baskets.push(b);
   return b;
 });
@@ -615,6 +618,7 @@ route("DELETE", "/baskets/:id", ({ params }) => {
   const used = db.strategies.find((s) => (s.allocation.mode === "basket" ? [s.allocation.basketId] : s.allocation.basketIds).includes(params.id as string));
   if (used) throw new MockHttpError(409, "basket_in_use", `"${used.name}" still uses this basket. Pick another basket there first.`);
   db.baskets = db.baskets.filter((b) => b.id !== params.id);
+  return { ok: true };
 });
 
 route("GET", "/strategies", () => db.strategies.map(withState));
@@ -638,6 +642,7 @@ route("PATCH", "/strategies/:id", ({ params, body }) => withState(Object.assign(
 route("DELETE", "/strategies/:id", ({ params }) => {
   find(db.strategies, params.id, "Strategy");
   db.strategies = db.strategies.filter((s) => s.id !== params.id);
+  return { ok: true };
 });
 route("POST", "/strategies/:id/preview", ({ params }) => previewOf(find(db.strategies, params.id, "Strategy")));
 route("POST", "/strategies/:id/run-now", ({ params }) => {
@@ -804,6 +809,7 @@ route("POST", "/api-keys", ({ body }) => {
 });
 route("DELETE", "/api-keys/:id", ({ params }) => {
   db.apiKeys = db.apiKeys.filter((k) => k.id !== params.id);
+  return { ok: true };
 });
 
 // Gas, keys and recovery phrase
@@ -842,6 +848,7 @@ route("POST", "/vault/seed/confirm-backup", () => {
 });
 route("POST", "/vault/password", ({ body }) => {
   if (body.current === "wrong") throw new MockHttpError(401, "bad_password", "The current password is not correct.");
+  return { ok: true };
 });
 route("POST", "/vault/backup", ({ body }) => {
   if (body.password === "wrong") throw new MockHttpError(401, "bad_password", "That password is not correct.");
@@ -875,6 +882,7 @@ route("DELETE", "/address-book/:id", ({ params }) => {
   const users = db.strategies.filter((s) => s.destination.mode === "forward" && s.destination.address.toLowerCase() === entry.address.toLowerCase());
   if (users.length) throw new MockHttpError(409, "in_use", `Strategies forward to it: ${users.map((s) => s.name).join(", ")}`);
   db.addressBook = db.addressBook.filter((e) => e.id !== entry.id);
+  return { ok: true };
 });
 
 let telegramTimer: ReturnType<typeof setTimeout> | undefined;
@@ -915,6 +923,7 @@ route("PATCH", "/integrations/telegram", ({ body }) => {
 route("DELETE", "/integrations/telegram", () => {
   clearTimeout(telegramTimer);
   db.telegram = seed.buildTelegram("off");
+  return db.telegram;
 });
 route("POST", "/integrations/telegram/test", () => {
   if (db.telegram.status === "error") throw new MockHttpError(502, "telegram_error", "Telegram answered: 401 Unauthorized (bot token revoked).");
