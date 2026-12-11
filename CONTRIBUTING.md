@@ -77,6 +77,39 @@ pnpm --filter @diversify/web exec playwright show-trace test-results/<test>/trac
 The trace replays the test step by step: the page at each action, the console, the network. In CI, a failed `e2e` job
 uploads `playwright-report` as an artifact; download it and run `show-report` on its folder.
 
+## CI and releases
+
+CI (`.github/workflows/ci.yml`) runs on every pull request and every push to `main`. A tag `vX.Y.Z` on `main` runs
+`.github/workflows/release.yml`, which first runs the same CI jobs. How to cut a release: [docs/RELEASING.md](docs/RELEASING.md).
+
+```mermaid
+flowchart LR
+    pr([Pull request or push to main])
+    subgraph ci["CI: ci.yml"]
+        app["app: Biome, typecheck,<br>server and MCP tests with coverage,<br>web mock contract, web build"]
+        e2e["e2e: Playwright on the dev mock,<br>a phone viewport and a real server"]
+        docker["docker: build the image"]
+        app --> e2e
+    end
+    pr --> app
+    pr --> docker
+    ci --> merge([Merge to main])
+    merge --> tag([Tag vX.Y.Z on main])
+    subgraph rel["Release: release.yml"]
+        rci["ci: the CI jobs again"]
+        ver["version: tag, every package.json<br>and CHANGELOG agree; tag on main"]
+        img["image: linux/amd64 and arm64,<br>pushed to ghcr.io"]
+        sign["cosign: sign the digest"]
+        sbom["SBOM (SPDX), attested to the image"]
+        gh["GitHub Release: notes,<br>image digest, SBOM"]
+        rci --> img
+        ver --> img
+        img --> sign --> sbom --> gh
+    end
+    tag --> rci
+    tag --> ver
+```
+
 ## Vault contracts
 
 The non-custodial vault contracts are in [hlibsuslov/diversify-vaults](https://github.com/hlibsuslov/diversify-vaults); contract changes go there. This repository
