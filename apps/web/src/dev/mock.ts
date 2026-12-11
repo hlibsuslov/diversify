@@ -1047,6 +1047,27 @@ route("GET", "/wallets/:id/gas", ({ params }) => {
   if (!w.hasKey) throw new MockHttpError(400, "watch_only", "Watch-only wallets have no gas status.");
   return seed.buildGas(w.id);
 });
+// Dev data: one swap's fee per chain at each level; an EVM token buy approves first (about a third of a swap); 2.1x from a vault.
+const SWAP_FEE_USD: Partial<Record<ChainKey, [number, number, number]>> = {
+  ethereum: [0.31, 0.52, 0.9],
+  bsc: [0.03, 0.05, 0.08],
+  solana: [0.002, 0.004, 0.01],
+};
+route("GET", "/chains/:chain/buy-fee", ({ params, query }) => {
+  const chain = params.chain as ChainKey;
+  if (!(chain in CHAINS)) throw new MockHttpError(400, "bad_request", "Unknown chain");
+  const walletId = query.get("walletId");
+  const w = walletId ? find(db.wallets, walletId, "Wallet") : null;
+  const vault = w?.keySource === "contract" ? 2.1 : 1;
+  const approval = CHAINS[chain].kind === "solana" ? 0 : 1 / 3;
+  const [economy, standard, fast] = SWAP_FEE_USD[chain] ?? [0.02, 0.03, 0.05];
+  const levels = (k: number) => ({
+    economy: +(economy * k * vault).toFixed(6),
+    standard: +(standard * k * vault).toFixed(6),
+    fast: +(fast * k * vault).toFixed(6),
+  });
+  return { token: levels(1 + approval), native: levels(1) };
+});
 route("POST", "/wallets/:id/reveal", ({ params, body }) => {
   const w = find(db.wallets, params.id, "Wallet");
   if (body.password === "wrong") throw new MockHttpError(401, "bad_password", "That password is not correct.");

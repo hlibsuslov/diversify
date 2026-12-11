@@ -14,6 +14,7 @@ import {
   EventLevel,
   Execution,
   ExecutionStatus,
+  BuyFee,
   GasStatus,
   Overview,
   QuoteView,
@@ -145,13 +146,18 @@ function readTools(): Tool[] {
       name: "get_wallet_gas",
       title: "Wallet gas health",
       description:
-        "How many swaps a wallet's native balance still pays for: native balance, configured reserve, estimated swap fee per fee level (native and USD) and the runway. Use the economy fee in USD to size minBatchUsd.",
+        "How many swaps a wallet's native balance still pays for: native balance, configured reserve, estimated swap fee per fee level (native and USD), the runway, and one buy's fee as the fee limit counts it (paid with a token, its approval included, or with the native coin). A strategy's smallest buy is that fee divided by maxFeePct/100: use it to size minBatchUsd.",
       inputSchema: { walletId: idField("Wallet") },
       annotations: READ_ONLY,
       async run({ walletId }, { api }) {
         const wallet = await findWallet(api, walletId);
         const gas = await api.get(`/api/wallets/${encodeURIComponent(walletId)}/gas`, GasStatus, { timeoutMs: 30_000 });
-        return { text: `${wallet.chain} wallet ${untrusted(wallet.label, 40)}\n${gasText(gas, wallet.chain)}`, data: { walletId, chain: wallet.chain, gas } };
+        // A server from before the fee limit counted approvals has no such route: the swap fee alone still answers.
+        const buy = await api.get(`/api/chains/${wallet.chain}/buy-fee`, BuyFee, { query: { walletId }, timeoutMs: 30_000 }).catch(() => null);
+        return {
+          text: `${wallet.chain} wallet ${untrusted(wallet.label, 40)}\n${gasText(gas, wallet.chain, buy)}`,
+          data: { walletId, chain: wallet.chain, gas, buyFee: buy },
+        };
       },
     }),
 

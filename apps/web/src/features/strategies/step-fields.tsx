@@ -1,5 +1,6 @@
 import { Input } from "@/components/ui/input";
 import { InputGroup, InputGroupAddon, InputGroupInput, InputGroupText } from "@/components/ui/input-group";
+import type { ReactNode } from "react";
 import { InfoHint } from "@/components/common/hint";
 import type { GlossaryTerm } from "@/lib/glossary";
 import { useT } from "@/lib/i18n";
@@ -13,7 +14,7 @@ interface FieldProps {
   /** A glossary term shows as an info icon next to the label. */
   term?: GlossaryTerm;
   /** One line on what the setting does. */
-  help?: string;
+  help?: ReactNode;
   placeholder?: string;
   onChange: (v: string) => void;
 }

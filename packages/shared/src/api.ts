@@ -655,6 +655,17 @@ export const GasStatus = z.object({
 });
 export type GasStatus = z.infer<typeof GasStatus>;
 
+const FeeByLevel = z.object({ economy: Usd, standard: Usd, fast: Usd });
+/**
+ * One buy's network fee in USD, as the fee limit counts it: paid with a token (the approval it sends first, on chains that
+ * need one, included) or with the chain's coin, about 2.1 times as much from a vault wallet. A strategy's smallest buy is
+ * this over maxFeePct. Null where the fee or the coin's price is unknown.
+ */
+export const BuyFee = z.object({ token: FeeByLevel, native: FeeByLevel });
+export type BuyFee = z.infer<typeof BuyFee>;
+/** Whose buys: a vault wallet pays more for the same swap. Without one, a buy from a wallet of its own. */
+export const BuyFeeQuery = z.object({ walletId: Id.optional() });
+
 // ---------- Deposits ----------
 
 export const DepositStatus = z.enum(["pending", "confirmed", "ignored"]);

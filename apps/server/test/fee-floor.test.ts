@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { FastifyInstance } from "fastify";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { NATIVE, type Strategy, type Wallet } from "@diversify/shared";
+import { NATIVE, type BuyFee, type Strategy, type Wallet } from "@diversify/shared";
 import { buildServer } from "../src/api/http.ts";
 import { createApp, type App } from "../src/app.ts";
 import { MOCK_NATIVE_PRICE_USD, MOCK_TOKENS } from "../src/chains/mock/driver.ts";
@@ -198,6 +198,42 @@ describe('maxAssetsPerBuy "auto"', () => {
       });
       expect(res.status, String(maxAssetsPerBuy)).toBe(400);
     }
+  });
+});
+
+describe("what the panel shows as one buy's fee", () => {
+  it("counts the approval a token buy sends first, and 2.1 times as much from a vault", async () => {
+    issueFees();
+    const own = await wallet();
+    const res = await call<BuyFee>("GET", `/api/chains/mock/buy-fee?walletId=${own.id}`);
+    expect(res.status).toBe(200);
+    expect(res.body.token.economy).toBeCloseTo(0.024, 10);
+    expect(res.body.native.economy).toBeCloseTo(0.02, 10);
+    // Without a wallet (a new address): a wallet of its own.
+    expect((await call<BuyFee>("GET", "/api/chains/mock/buy-fee")).body).toEqual(res.body);
+
+    const { address: operator, secret } = app.chains.mock.generateKey();
+    const id = randomUUID();
+    const address = `0x${randomBytes(20).toString("hex")}`;
+    app.store.insertWallet({
+      id,
+      chain: "mock",
+      address,
+      label: `Vault ${++seq}`,
+      role: "deposit",
+      secret: app.vault.encrypt(secret, walletAad({ id, chain: "mock", address })),
+      keySource: "contract",
+    });
+    setVaultMeta(app.store, id, { owner: "0x3333333333333333333333333333333333333333", operator, salt: "0x01", deployed: true });
+    expect((await call<BuyFee>("GET", `/api/chains/mock/buy-fee?walletId=${id}`)).body.token.economy).toBeCloseTo(0.0504, 10);
+  });
+
+  it("knows no fee it can't estimate, and no wallet or chain it doesn't run", async () => {
+    vi.spyOn(app.chains.mock, "estimateSwapFee").mockRejectedValue(new Error("rpc down"));
+    expect((await call<BuyFee>("GET", "/api/chains/mock/buy-fee")).body.token).toEqual({ economy: null, standard: null, fast: null });
+    expect((await call("GET", "/api/chains/mock/buy-fee?walletId=nope")).status).toBe(404);
+    expect((await call("GET", "/api/chains/ethereum/buy-fee")).status).toBe(404);
+    expect((await call("GET", "/api/chains/nowhere/buy-fee")).status).toBe(400);
   });
 });
 

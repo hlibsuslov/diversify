@@ -113,6 +113,29 @@ test("a new strategy does not catch up unless asked: the Each batch setting star
   await expect(dialog.getByText(t("strategies.batch.copy.gently"))).toBeVisible();
 });
 
+test("the fee limit shows the smallest buy it allows, and a new strategy buys as many tokens as that allows", async ({ page }) => {
+  await page.goto("/strategies");
+  await page
+    .getByRole("button", { name: t("home.brief.newStrategy") })
+    .first()
+    .click();
+  const dialog = page.getByRole("dialog", { name: t("strategies.dialog.newTitle") });
+  await dialog.getByRole("button", { name: new RegExp(`^${t("strategies.advanced.title")}`) }).click();
+  await expect(dialog.getByText(t("strategies.brief.upToAuto", { mode: t("strategies.brief.catchUp", { speed: "off" }) }))).toBeVisible();
+  await dialog.getByRole("button", { name: new RegExp(`^${t("strategies.advanced.batch")}`) }).click();
+  const most = dialog.getByRole("textbox", { name: t("strategies.batch.mostTokens") });
+  await expect(most).toHaveValue("");
+  await expect(most).toHaveAttribute("placeholder", t("strategies.batch.mostTokensAuto"));
+
+  // Ethereum in the dev data: a $0.31 swap and its approval, paid with USDC or USDT. At 2% the smallest buy is $20.67.
+  await dialog.getByRole("button", { name: new RegExp(`^${t("strategies.advanced.costs")}`) }).click();
+  const limit = dialog.getByRole("textbox", { name: new RegExp(`^${t("strategies.costs.maxFee")}`) });
+  await limit.fill("2");
+  await expect(dialog.getByText(t("strategies.costs.smallestBuy", { amount: "$20.67", fee: "$0.41" }))).toBeVisible();
+  await limit.fill("4");
+  await expect(dialog.getByText(t("strategies.costs.smallestBuy", { amount: "$10.33", fee: "$0.41" }))).toBeVisible();
+});
+
 test("basket change: the editor says what the next buys favour before saving, the strategy shows holdings against targets", async ({ page }) => {
   // A seeded strategy that catches up gently and holds NVDA, which has left its basket.
   const strategy = "Daily stocks and blue chips";

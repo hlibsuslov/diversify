@@ -7,7 +7,10 @@ import {
   CASH,
   BasketInput,
   BatchPreview,
+  BuyFee,
+  BuyFeeQuery,
   CHAINS,
+  ChainKey,
   diffBasket,
   FundingSource,
   GasStatus,
@@ -21,7 +24,6 @@ import {
   StrategyInput,
   toFloat,
   type BasketDiff,
-  type ChainKey,
   type StrategyState,
 } from "@diversify/shared";
 import type { FastifyRequest } from "fastify";
@@ -38,6 +40,10 @@ import { basketKeepsCash, basketTokens, creditMissedDeposits } from "../engine/p
 import { addressBook } from "../engine/address-book.ts";
 import { accountSetupTransactions, chooseDelivery, sameAddress } from "../engine/delivery.ts";
 import { buildDirectRoute } from "../engine/direct-route.ts";
+import { buyFee } from "../engine/fees.ts";
+
+/** Stands for any token a strategy pays with, where only "not the native coin" matters. */
+const ANY_TOKEN = "token";
 
 const Ok = z.object({ ok: z.literal(true) });
 const IdParam = z.object({ id: z.string() });
@@ -618,6 +624,31 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
       low: native < reserve,
     };
   });
+
+  // The panel's "smallest buy at your limit": one buy's fee as the scheduler and the executor count it (engine/fees.ts).
+  r.get(
+    "/api/chains/:chain/buy-fee",
+    { schema: { params: z.object({ chain: ChainKey }), querystring: BuyFeeQuery, response: { 200: BuyFee } } },
+    async (req) => {
+      const { chain } = req.params;
+      if (!app.chains.enabled(chain)) throw new HttpError(404, "not_found", "Chain not enabled");
+      const w = req.query.walletId ? app.store.getWallet(req.query.walletId) : null;
+      if (req.query.walletId && w?.chain !== chain) throw new HttpError(404, "not_found", "Wallet not found");
+      const d = app.chains.get(chain);
+      const vault = w?.keySource === "contract";
+      const usd = async (level: FeeLevel, asset: string) => {
+        const fee = await buyFee(d, level, asset, { vault }).catch(() => null);
+        return fee === null ? null : app.prices.valueUsd(chain, NATIVE, fee).catch(() => null);
+      };
+      const levels = async (asset: string) => ({
+        economy: await usd("economy", asset),
+        standard: await usd("standard", asset),
+        fast: await usd("fast", asset),
+      });
+      // Any asset but the coin counts as a token here: what matters is that it is approved before the swap.
+      return { token: await levels(ANY_TOKEN), native: await levels(NATIVE) };
+    },
+  );
 
   // ---------------- analytics ----------------
 

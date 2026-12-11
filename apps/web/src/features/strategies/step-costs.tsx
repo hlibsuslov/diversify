@@ -1,7 +1,9 @@
 import type { ChainKey, DexId } from "@diversify/shared";
 import { CHAINS } from "@diversify/shared";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { useBuyFee } from "@/hooks/use-wallets";
 import { dexName } from "@/lib/chains";
+import { formatPriceUsd, formatUsd } from "@/lib/format";
 import { useT } from "@/lib/i18n";
 import type { DraftErrors, StrategyDraft } from "./strategy-draft";
 import { PercentField, UsdField } from "./step-fields";
@@ -19,16 +21,43 @@ interface Props {
   onChange: (patch: Partial<StrategyDraft>) => void;
 }
 
+/**
+ * The smallest buy the fee limit allows: one buy's network fee over the limit, the fee of what the strategy pays with (a
+ * token's includes its approval). Null until both are known.
+ */
+function useSmallestBuy(draft: StrategyDraft, chain: ChainKey | undefined): { amountUsd: number; feeUsd: number } | null {
+  const fee = useBuyFee(chain, draft.addressMode === "existing" ? draft.walletId || undefined : undefined);
+  const paysWithToken = draft.triggerMode === "any" || draft.triggerTokens.length > 0;
+  const feeUsd = fee.data?.[paysWithToken ? "token" : "native"][draft.feeLevel] ?? null;
+  const pct = Number(draft.maxFeePct);
+  if (feeUsd === null || !Number.isFinite(pct) || pct <= 0) return null;
+  return { amountUsd: feeUsd / (pct / 100), feeUsd };
+}
+
 /** Network fees: when the pot should wait instead of paying. The fee level itself is the "Network fee" choice. */
-export function CostFields({ draft, errors, onChange }: Props) {
+export function CostFields({ draft, errors, chain, onChange }: Props & { chain: ChainKey | undefined }) {
   const t = useT();
+  const smallest = useSmallestBuy(draft, chain);
   return (
     <>
       <PercentField
         id="s-max-fee"
         label={t("strategies.costs.maxFee")}
         term="maxFeePct"
-        help={t("strategies.help.maxFee")}
+        help={
+          <>
+            {t("strategies.help.maxFee")}
+            {smallest && (
+              <span className="mt-1 block text-foreground">
+                {t("strategies.costs.smallestBuy", {
+                  amount: formatUsd(smallest.amountUsd),
+                  // Cents hide a fee below ten cents ($0.024 is not "$0.02"): those keep their digits.
+                  fee: smallest.feeUsd >= 0.1 ? formatUsd(smallest.feeUsd) : formatPriceUsd(smallest.feeUsd),
+                })}
+              </span>
+            )}
+          </>
+        }
         value={draft.maxFeePct}
         error={errors.maxFeePct}
         onChange={(maxFeePct) => onChange({ maxFeePct })}

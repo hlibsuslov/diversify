@@ -14,6 +14,7 @@ export const qk = {
   strategies: ["strategies"] as const,
   baskets: ["baskets"] as const,
   gas: (walletId: string) => ["wallets", walletId, "gas"] as const,
+  buyFee: (chain: string, walletId: string) => ["chains", chain, "buy-fee", walletId] as const,
   deposits: (q: object) => ["deposits", q] as const,
   depositsAll: ["deposits"] as const,
   executions: (q: object) => ["executions", q] as const,
