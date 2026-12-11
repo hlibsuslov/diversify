@@ -1,10 +1,10 @@
 import { readFileSync } from "node:fs";
-import { join } from "node:path";
-import { setExplorerOverrides } from "@accrue/shared";
+import { setExplorerOverrides } from "@diversify/shared";
 import { Auth } from "./api/auth.ts";
 import { analytics } from "./api/routes-strategies.ts";
 import { ChainRegistry } from "./chains/registry.ts";
 import type { Config } from "./config.ts";
+import { dbPath } from "./db/data-files.ts";
 import { closeDb, openDb } from "./db/db.ts";
 import { runMaintenance } from "./db/maintenance.ts";
 import { Store } from "./db/store.ts";
@@ -47,7 +47,7 @@ const ON_DEMAND_RANKS_TTL_MS = 7 * 24 * 3_600_000;
 const DEFERRED_SYNC_MAX_WAIT_MS = 10 * 60_000;
 
 export async function createApp(config: Config, opts: { dbPath?: string } = {}): Promise<App> {
-  const store = new Store(openDb(opts.dbPath ?? join(config.dataDir, "accrue.sqlite")));
+  const store = new Store(openDb(opts.dbPath ?? dbPath(config.dataDir)));
   // The owner's own block explorers apply to every link the server builds (Telegram messages).
   setExplorerOverrides(store.getSettings().sources.explorers);
   const bus = new EventBus(store);
@@ -71,14 +71,14 @@ export async function createApp(config: Config, opts: { dbPath?: string } = {}):
       await vault.unlock(readFileSync(config.masterPasswordFile, "utf8").trim());
       autoUnlocked = true;
     } catch (err) {
-      bus.log("error", "vault", `Auto-unlock from ACCRUE_MASTER_PASSWORD_FILE failed: ${(err as Error).message}`);
+      bus.log("error", "vault", `Auto-unlock from DIVERSIFY_MASTER_PASSWORD_FILE failed: ${(err as Error).message}`);
     }
   }
 
   // Live mode can only persist while the operator allows it in the environment.
   if (!config.allowLive && store.getSettings().tradingMode === "live") {
     store.updateSettings({ tradingMode: "paper" });
-    bus.log("warn", "settings", "Trading mode reset to paper: ACCRUE_ALLOW_LIVE is not set");
+    bus.log("warn", "settings", "Trading mode reset to paper: DIVERSIFY_ALLOW_LIVE is not set");
   }
 
   const timers: NodeJS.Timeout[] = [];

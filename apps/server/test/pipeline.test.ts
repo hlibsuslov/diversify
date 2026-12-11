@@ -4,7 +4,7 @@ import { join } from "node:path";
 import type { FastifyInstance } from "fastify";
 import { privateKeyToAccount, generatePrivateKey } from "viem/accounts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { NATIVE, type Execution, type FundingSource, type Strategy, type StrategyFundResult, type Wallet } from "@accrue/shared";
+import { NATIVE, type Execution, type FundingSource, type Strategy, type StrategyFundResult, type Wallet } from "@diversify/shared";
 import { buildServer } from "../src/api/http.ts";
 import { createApp, type App } from "../src/app.ts";
 import { MOCK_TOKENS } from "../src/chains/mock/driver.ts";
@@ -19,7 +19,7 @@ let app: App;
 let server: FastifyInstance;
 
 async function boot(env: Record<string, string> = {}) {
-  const config = loadConfig({ ACCRUE_DATA_DIR: dir, ACCRUE_CHAINS: "mock", ACCRUE_AUTH: "none", ...env });
+  const config = loadConfig({ DIVERSIFY_DATA_DIR: dir, DIVERSIFY_CHAINS: "mock", DIVERSIFY_AUTH: "none", ...env });
   app = await createApp(config);
   server = await buildServer(app);
 }
@@ -66,7 +66,7 @@ async function deposit(walletId: string, asset: string, amount: bigint): Promise
 }
 
 beforeEach(async () => {
-  dir = mkdtempSync(join(tmpdir(), "accrue-test-"));
+  dir = mkdtempSync(join(tmpdir(), "diversify-test-"));
   await boot();
 });
 afterEach(async () => {
@@ -529,7 +529,7 @@ describe("safety switches", () => {
   it("requires the exact confirmation phrase when live is allowed", async () => {
     await server.close();
     app.stop();
-    await boot({ ACCRUE_ALLOW_LIVE: "true" });
+    await boot({ DIVERSIFY_ALLOW_LIVE: "true" });
     await call("POST", "/api/vault/init", { password: PASSWORD });
     expect((await call("POST", "/api/settings/trading-mode", { mode: "live", confirmPhrase: "yes" })).status).toBe(400);
     expect((await call("POST", "/api/settings/trading-mode", { mode: "live", confirmPhrase: "I understand real funds will be spent" })).status).toBe(200);
@@ -549,7 +549,7 @@ describe("wallet sign-in", () => {
   beforeEach(async () => {
     await server.close();
     app.stop();
-    await boot({ ACCRUE_AUTH: "wallet" });
+    await boot({ DIVERSIFY_AUTH: "wallet" });
   });
 
   it("cannot be bypassed with percent-encoded paths, absolute-form targets or a foreign Host", async () => {
@@ -574,9 +574,9 @@ describe("wallet sign-in", () => {
     expect((await signIn("WRONG-CODE")).statusCode).toBe(401);
     const ok = await signIn(code);
     expect(ok.statusCode).toBe(200);
-    const cookie = ok.cookies.find((c) => c.name === "accrue_session")!;
+    const cookie = ok.cookies.find((c) => c.name === "diversify_session")!;
     expect(cookie.httpOnly).toBe(true);
-    const overview = await call("GET", "/api/overview", undefined, { cookie: `accrue_session=${cookie.value}` });
+    const overview = await call("GET", "/api/overview", undefined, { cookie: `diversify_session=${cookie.value}` });
     expect(overview.status).toBe(200);
 
     // A second wallet is not an owner.
@@ -584,6 +584,37 @@ describe("wallet sign-in", () => {
     const ch = await call<{ message: string }>("POST", "/api/auth/challenge", { kind: "evm", address: other.address });
     const res = await server.inject({ method: "POST", url: "/api/auth/verify", payload: { kind: "evm", address: other.address, message: ch.body.message, signature: await other.signMessage({ message: ch.body.message }) } });
     expect(res.statusCode).toBe(401);
+  });
+
+  it("accepts the session cookie from before the rename, moves it to the new name, and logout clears both", async () => {
+    const code = app.auth.issueSetupCode()!;
+    const account = privateKeyToAccount(generatePrivateKey());
+    const ch = await call<{ message: string }>("POST", "/api/auth/challenge", { kind: "evm", address: account.address });
+    const signature = await account.signMessage({ message: ch.body.message });
+    const ok = await server.inject({ method: "POST", url: "/api/auth/verify", payload: { kind: "evm", address: account.address, message: ch.body.message, signature, setupCode: code } });
+    const token = ok.cookies.find((c) => c.name === "diversify_session")!.value;
+
+    // A browser signed in under 0.2 holds the session as accrue_session.
+    const res = await server.inject({ method: "GET", url: "/api/overview", headers: { cookie: `accrue_session=${token}` } });
+    expect(res.statusCode).toBe(200);
+    expect(res.cookies.find((c) => c.name === "diversify_session")).toMatchObject({ value: token, httpOnly: true, sameSite: "Strict", path: "/" });
+    const dropped = res.cookies.find((c) => c.name === "accrue_session")!;
+    expect(dropped.value).toBe("");
+    expect(dropped.expires!.getTime()).toBeLessThan(Date.now());
+    // Under the new name it is a normal session: nothing more to move.
+    const again = await server.inject({ method: "GET", url: "/api/overview", headers: { cookie: `diversify_session=${token}` } });
+    expect(again.statusCode).toBe(200);
+    expect(again.cookies).toEqual([]);
+    // An unknown token under the old name is no session.
+    const forged = await server.inject({ method: "GET", url: "/api/overview", headers: { cookie: "accrue_session=forged" } });
+    expect(forged.statusCode).toBe(401);
+    expect(forged.cookies).toEqual([]);
+
+    const out = await server.inject({ method: "POST", url: "/api/auth/logout", headers: { cookie: `accrue_session=${token}; diversify_session=${token}` } });
+    expect(out.statusCode).toBe(200);
+    expect(out.cookies.map((c) => [c.name, c.value]).sort()).toEqual([["accrue_session", ""], ["diversify_session", ""]]);
+    expect((await call("GET", "/api/overview", undefined, { cookie: `diversify_session=${token}` })).status).toBe(401);
+    expect((await call("GET", "/api/overview", undefined, { cookie: `accrue_session=${token}` })).status).toBe(401);
   });
 
   it("limits API keys to their scope", async () => {

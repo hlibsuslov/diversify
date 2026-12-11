@@ -1,0 +1,26 @@
+{
+  "format": "accrue-vault-backup",
+  "version": 1,
+  "createdAt": "2026-12-11T07:56:34.605Z",
+  "header": {
+    "v": 1,
+    "kdf": "scrypt",
+    "n": 131072,
+    "r": 8,
+    "p": 1,
+    "salt": "tBkCT+BNvLv6mN4Ll1Ft7g==",
+    "check": "AQysfquzv/O2PRQnGswFmtkaiq/nSFrNRHRBoP9NuECMC0muno9B11eAvwad6q+oRcA="
+  },
+  "seed": "AV9i0Zy0LwVlG+IDJk9s6zvMTefUGFD1yr7+cZ7c8WYm4La2WUThLotrtE0l5pWC0RF9azrZKiNrnY99sMItcJShylrqB/RVUAx+0SzVFPRpdKyI30diY9MH95uj3kAM4H36k/LFiBTvlSaDaWnjMKSbfdcRphjRDZY=",
+  "wallets": [
+    {
+      "id": "0f1c2b3a-4d5e-4f60-8a7b-9c0d1e2f3a4b",
+      "chain": "ethereum",
+      "address": "0x9858effd232b4033e47d90003d41ec34ecaeda94",
+      "label": "Fixture wallet",
+      "role": "deposit",
+      "secret": "Ac4LKxgwD0RBQ0TvUbvPRnZd34L4bUYv82zjScW01G4u35Rpkr9yovXIK9JxtFywXZYSsSrnhF0C5OTjTA==",
+      "derivationPath": "m/44'/60'/0'/0/0"
+    }
+  ]
+}

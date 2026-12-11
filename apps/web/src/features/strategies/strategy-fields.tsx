@@ -1,4 +1,4 @@
-import type { Basket, ChainKey, Wallet } from "@accrue/shared";
+import type { Basket, ChainKey, Wallet } from "@diversify/shared";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { useT } from "@/lib/i18n";

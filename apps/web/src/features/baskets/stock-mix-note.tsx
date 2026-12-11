@@ -1,5 +1,5 @@
 import { InfoIcon } from "lucide-react";
-import type { Token } from "@accrue/shared";
+import type { Token } from "@diversify/shared";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { useT } from "@/lib/i18n";
 import { isStock } from "@/lib/stocks";

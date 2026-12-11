@@ -6,7 +6,7 @@ export function McpSnippet({ apiKey }: { apiKey?: string }) {
   const t = useT();
   const url = typeof window === "undefined" ? "http://127.0.0.1:8787" : window.location.origin;
   const key = apiKey ?? "<your key>";
-  const text = `claude mcp add accrue \\\n  --env ACCRUE_URL=${url} \\\n  --env ACCRUE_API_KEY=${key} \\\n  -- node /path/to/accrue/apps/mcp/src/main.ts`;
+  const text = `claude mcp add diversify \\\n  --env DIVERSIFY_URL=${url} \\\n  --env DIVERSIFY_API_KEY=${key} \\\n  -- node /path/to/diversify/apps/mcp/src/main.ts`;
   const flag = "text-link";
   const keyClass = apiKey ? "break-all" : "rounded bg-warning-soft px-1 text-warning";
   return (
@@ -22,13 +22,13 @@ export function McpSnippet({ apiKey }: { apiKey?: string }) {
           </CopyTextButton>
         </figcaption>
         <pre tabIndex={0} className="overflow-x-auto rounded-b-xl px-4 outline-none focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:ring-inset py-3.5 font-mono text-xs leading-[1.7] sm:text-[0.8125rem]" aria-label={t("settings.mcp.commandLabel")}>
-          <span className="font-semibold">claude mcp add accrue</span> <span className="text-muted-foreground">\</span>
+          <span className="font-semibold">claude mcp add diversify</span> <span className="text-muted-foreground">\</span>
           {"\n  "}
-          <span className={flag}>--env</span> ACCRUE_URL={url} <span className="text-muted-foreground">\</span>
+          <span className={flag}>--env</span> DIVERSIFY_URL={url} <span className="text-muted-foreground">\</span>
           {"\n  "}
-          <span className={flag}>--env</span> ACCRUE_API_KEY=<span className={keyClass}>{key}</span> <span className="text-muted-foreground">\</span>
+          <span className={flag}>--env</span> DIVERSIFY_API_KEY=<span className={keyClass}>{key}</span> <span className="text-muted-foreground">\</span>
           {"\n  "}
-          <span className={flag}>--</span> node /path/to/accrue/apps/mcp/src/main.ts
+          <span className={flag}>--</span> node /path/to/diversify/apps/mcp/src/main.ts
         </pre>
       </figure>
       <p className="text-xs text-muted-foreground">{t("settings.mcp.note")}</p>

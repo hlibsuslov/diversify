@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { normalizeAsset, type ChainKey, type TokenMarket } from "@accrue/shared";
+import { normalizeAsset, type ChainKey, type TokenMarket } from "@diversify/shared";
 import { chunk, cleanText, createPacer, getJson, httpsUrlOrNull, type ProviderOptions } from "./http.ts";
 import type { TokenSeed } from "./tokenLists.ts";
 

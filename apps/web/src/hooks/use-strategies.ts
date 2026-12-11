@@ -1,5 +1,5 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { FundingSource, Strategy, StrategyFundResult, StrategyInput } from "@accrue/shared";
+import type { FundingSource, Strategy, StrategyFundResult, StrategyInput } from "@diversify/shared";
 import type { BatchPreview } from "@/lib/types";
 import { api } from "@/lib/api";
 import { qk } from "@/lib/query-keys";

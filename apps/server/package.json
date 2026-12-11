@@ -1,5 +1,5 @@
 {
-  "name": "@accrue/server",
+  "name": "@diversify/server",
   "version": "0.2.0",
   "private": true,
   "type": "module",
@@ -11,7 +11,7 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@accrue/shared": "workspace:*",
+    "@diversify/shared": "workspace:*",
     "@fastify/cookie": "^11.1.5",
     "@fastify/rate-limit": "^11.3.0",
     "@fastify/static": "^11.0.0",

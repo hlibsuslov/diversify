@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { FastifyInstance } from "fastify";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { NATIVE, type Execution, type Strategy, type Wallet } from "@accrue/shared";
+import { NATIVE, type Execution, type Strategy, type Wallet } from "@diversify/shared";
 import { buildServer } from "../src/api/http.ts";
 import { createApp, type App } from "../src/app.ts";
 import { MOCK_ACCOUNT_RENT, MOCK_TOKENS } from "../src/chains/mock/driver.ts";
@@ -32,7 +32,7 @@ let app: App;
 let server: FastifyInstance;
 
 async function boot() {
-  app = await createApp(loadConfig({ ACCRUE_DATA_DIR: dir, ACCRUE_CHAINS: "mock", ACCRUE_AUTH: "none" }));
+  app = await createApp(loadConfig({ DIVERSIFY_DATA_DIR: dir, DIVERSIFY_CHAINS: "mock", DIVERSIFY_AUTH: "none" }));
   server = await buildServer(app);
 }
 
@@ -98,7 +98,7 @@ const addApiKey = (scope: "read" | "control" | "admin", secret: string) => {
 };
 
 beforeEach(async () => {
-  dir = mkdtempSync(join(tmpdir(), "accrue-direct-"));
+  dir = mkdtempSync(join(tmpdir(), "diversify-direct-"));
   await boot();
 });
 afterEach(async () => {

@@ -140,9 +140,11 @@ the default. Details: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md); the image is
 
 ### Docker Compose
 
+Upgrading from 0.2? Read [UPGRADING.md](UPGRADING.md) first: the data volume has a new name.
+
 ```bash
 git clone https://github.com/hlibsuslov/diversify && cd diversify && cp .env.example .env && docker compose up -d --build
-docker compose logs accrue   # copy the one-time setup code
+docker compose logs diversify   # copy the one-time setup code
 ```
 
 Open http://127.0.0.1:8787, connect an EVM wallet (MetaMask or any EIP-1193 wallet) or Phantom, and enter the setup
@@ -163,7 +165,7 @@ curl -fs http://127.0.0.1:8787/api/ready          # 200 once it has caught up wi
 docker compose --profile on-demand stop           # stop; waits for work in progress, loses nothing
 
 # or let it stop itself once there is nothing left to do
-docker compose --profile on-demand run --rm --service-ports -e ACCRUE_EXIT_WHEN_IDLE_SEC=30 accrue-on-demand
+docker compose --profile on-demand run --rm --service-ports -e DIVERSIFY_EXIT_WHEN_IDLE_SEC=30 diversify-on-demand
 ```
 
 Measurements behind this mode (RPC calls, catch-up after a gap, memory): [docs/PERFORMANCE.md](docs/PERFORMANCE.md).
@@ -174,15 +176,13 @@ Requires Node 24 or newer (26 recommended) and pnpm.
 
 ```bash
 pnpm install
-pnpm --filter @accrue/web build   # or `pnpm dev` for server + Vite with hot reload
+pnpm --filter @diversify/web build   # or `pnpm dev` for server + Vite with hot reload
 pnpm start                        # http://127.0.0.1:8787
 ```
 
-Internal package names, the Docker service and environment variables use the `accrue` prefix.
-
 ### Try it without funds
 
-1. **Simulator:** add `mock` to `ACCRUE_CHAINS`, create a wallet on *Simulator*, simulate a native deposit for gas,
+1. **Simulator:** add `mock` to `DIVERSIFY_CHAINS`, create a wallet on *Simulator*, simulate a native deposit for gas,
    create a strategy, simulate another deposit and watch it go quote → sign → confirm → forward.
 2. **Paper mode on real chains** (the default): real deposits are detected, quoted on the real DEXes and simulated
    against chain state; nothing is signed.
@@ -195,29 +195,29 @@ Set in `.env` (see [.env.example](.env.example)); everything else is in the pane
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `ACCRUE_ALLOW_LIVE` | `false` | Server-side gate for real transactions. Live also needs the panel switch. |
-| `ACCRUE_CHAINS` | `ethereum,bsc,solana` | Enabled chains: `ethereum`, `bsc`, `solana`, `sepolia`, `bsc-testnet`, `solana-devnet`, `mock` (simulator). |
-| `ACCRUE_RPC_<CHAIN>` | public endpoints | Your RPC URLs, comma-separated for fallback (`ACCRUE_RPC_ETHEREUM`, `_BSC`, `_SOLANA`, `_SEPOLIA`, `_BSC_TESTNET`, `_SOLANA_DEVNET`). Public endpoints are rate-limited; use your own for production. |
-| `ACCRUE_AUTH` | `wallet` | `wallet` sign-in, or `none` (allowed only on a loopback host). |
-| `ACCRUE_ADMIN_ADDRESSES` | empty | Owner wallets. Otherwise the first sign-in with the setup code becomes the owner. |
-| `ACCRUE_HOST` / `ACCRUE_PORT` | `127.0.0.1` / `8787` | Listen address. |
-| `ACCRUE_DATA_DIR` | `./data` | SQLite database location. |
-| `ACCRUE_MASTER_PASSWORD_FILE` | unset | Auto-unlock after restart. Without it the engine waits for you to unlock. |
-| `ACCRUE_MODE` | `always` | `always` (a service that stays up) or `on_demand` (catch up with the chains first, readiness at `GET /api/ready`). |
-| `ACCRUE_EXIT_WHEN_IDLE_SEC` | `0` | In on-demand runs, exit after this many seconds with nothing left to do (`0` = never). |
-| `ACCRUE_POLL_MS` / `ACCRUE_POLL_IDLE_MS` | `4000` / `20000` | Deposit scan interval while active, and while nothing is happening. |
-| `ACCRUE_SESSION_HOURS` | `12` | Owner session lifetime. |
-| `ACCRUE_COOKIE_SECURE` | `false` | Set `true` behind HTTPS. |
-| `ACCRUE_JUPITER_URL` / `ACCRUE_JUPITER_API_KEY` | free endpoint | Jupiter API for Solana swaps. |
-| `ACCRUE_COINGECKO_API_KEY` | unset | Optional key for the top-1000 market-cap sync. |
-| `ACCRUE_VAULT_FACTORY_<CHAIN>` | unset | Experimental non-custodial vault factory (EVM). Unaudited; not for mainnet. |
-| `ACCRUE_LOG_LEVEL` | `info` | `trace` … `error`. |
+| `DIVERSIFY_ALLOW_LIVE` | `false` | Server-side gate for real transactions. Live also needs the panel switch. |
+| `DIVERSIFY_CHAINS` | `ethereum,bsc,solana` | Enabled chains: `ethereum`, `bsc`, `solana`, `sepolia`, `bsc-testnet`, `solana-devnet`, `mock` (simulator). |
+| `DIVERSIFY_RPC_<CHAIN>` | public endpoints | Your RPC URLs, comma-separated for fallback (`DIVERSIFY_RPC_ETHEREUM`, `_BSC`, `_SOLANA`, `_SEPOLIA`, `_BSC_TESTNET`, `_SOLANA_DEVNET`). Public endpoints are rate-limited; use your own for production. |
+| `DIVERSIFY_AUTH` | `wallet` | `wallet` sign-in, or `none` (allowed only on a loopback host). |
+| `DIVERSIFY_ADMIN_ADDRESSES` | empty | Owner wallets. Otherwise the first sign-in with the setup code becomes the owner. |
+| `DIVERSIFY_HOST` / `DIVERSIFY_PORT` | `127.0.0.1` / `8787` | Listen address. |
+| `DIVERSIFY_DATA_DIR` | `./data` | SQLite database location. |
+| `DIVERSIFY_MASTER_PASSWORD_FILE` | unset | Auto-unlock after restart. Without it the engine waits for you to unlock. |
+| `DIVERSIFY_MODE` | `always` | `always` (a service that stays up) or `on_demand` (catch up with the chains first, readiness at `GET /api/ready`). |
+| `DIVERSIFY_EXIT_WHEN_IDLE_SEC` | `0` | In on-demand runs, exit after this many seconds with nothing left to do (`0` = never). |
+| `DIVERSIFY_POLL_MS` / `DIVERSIFY_POLL_IDLE_MS` | `4000` / `20000` | Deposit scan interval while active, and while nothing is happening. |
+| `DIVERSIFY_SESSION_HOURS` | `12` | Owner session lifetime. |
+| `DIVERSIFY_COOKIE_SECURE` | `false` | Set `true` behind HTTPS. |
+| `DIVERSIFY_JUPITER_URL` / `DIVERSIFY_JUPITER_API_KEY` | free endpoint | Jupiter API for Solana swaps. |
+| `DIVERSIFY_COINGECKO_API_KEY` | unset | Optional key for the top-1000 market-cap sync. |
+| `DIVERSIFY_VAULT_FACTORY_<CHAIN>` | unset | Experimental non-custodial vault factory (EVM). Unaudited; not for mainnet. |
+| `DIVERSIFY_LOG_LEVEL` | `info` | `trace` … `error`. |
 
 Shutdown grace and event-log retention: see [.env.example](.env.example).
 
 ## Safety model
 
-- **Paper by default.** Live trading needs `ACCRUE_ALLOW_LIVE=true` on the server **and** the owner turning it on in
+- **Paper by default.** Live trading needs `DIVERSIFY_ALLOW_LIVE=true` on the server **and** the owner turning it on in
   the panel; both are re-checked right before every signature.
 - **Keys.** scrypt-derived master key, AES-256-GCM per key bound to its wallet; decrypted only to sign. Never sent
   anywhere.

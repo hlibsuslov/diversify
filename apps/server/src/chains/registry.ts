@@ -1,4 +1,4 @@
-import { CHAINS, type ChainKey, type ChainStatus, type Sources } from "@accrue/shared";
+import { CHAINS, type ChainKey, type ChainStatus, type Sources } from "@diversify/shared";
 import type { Config } from "../config.ts";
 import type { Store } from "../db/store.ts";
 import { EvmDriver } from "./evm/driver.ts";
@@ -31,7 +31,7 @@ export class ChainRegistry {
   }
 
   get(chain: ChainKey): ChainDriver {
-    if (!this.enabled(chain)) throw new Error(`Chain ${chain} is disabled (ACCRUE_CHAINS)`);
+    if (!this.enabled(chain)) throw new Error(`Chain ${chain} is disabled (DIVERSIFY_CHAINS)`);
     let d = this.drivers.get(chain);
     if (!d) {
       d = this.create(chain);
@@ -56,7 +56,7 @@ export class ChainRegistry {
     });
   }
 
-  /** RPC endpoints for a chain: the owner's own (Settings › Data sources), else ACCRUE_RPC_*, else the public defaults. */
+  /** RPC endpoints for a chain: the owner's own (Settings › Data sources), else DIVERSIFY_RPC_*, else the public defaults. */
   rpcUrls(chain: ChainKey, own: Sources["rpc"] = this.store.getSettings().sources.rpc): string[] {
     const urls = own[chain];
     return urls && urls.length > 0 ? urls : this.config.rpc[chain];

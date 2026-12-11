@@ -1,5 +1,5 @@
-import type { ChainKey, DexId } from "@accrue/shared";
-import { CHAINS } from "@accrue/shared";
+import type { ChainKey, DexId } from "@diversify/shared";
+import { CHAINS } from "@diversify/shared";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { dexName } from "@/lib/chains";
 import { useT } from "@/lib/i18n";

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { CHAINS, type ChainKey } from "@accrue/shared";
+import { CHAINS, type ChainKey } from "@diversify/shared";
 import { privateKeyToAddress } from "viem/accounts";
 import { addressFromSolanaSecret } from "../chains/solana/keys.ts";
 

@@ -12,9 +12,9 @@ let app: App | null = null;
 let server: FastifyInstance | null = null;
 
 beforeEach(() => {
-  dir = mkdtempSync(join(tmpdir(), "accrue-headers-"));
+  dir = mkdtempSync(join(tmpdir(), "diversify-headers-"));
   mkdirSync(join(dir, "web"));
-  writeFileSync(join(dir, "web", "index.html"), "<!doctype html><title>accrue</title><script>/* boot */</script>");
+  writeFileSync(join(dir, "web", "index.html"), "<!doctype html><title>diversify</title><script>/* boot */</script>");
   vi.spyOn(console, "log").mockImplementation(() => undefined);
 });
 afterEach(async () => {
@@ -27,7 +27,7 @@ afterEach(async () => {
 });
 
 async function boot(auth: "wallet" | "none"): Promise<FastifyInstance> {
-  app = await createApp(loadConfig({ ACCRUE_DATA_DIR: dir, ACCRUE_CHAINS: "mock", ACCRUE_AUTH: auth, ACCRUE_WEB_DIR: join(dir, "web") }));
+  app = await createApp(loadConfig({ DIVERSIFY_DATA_DIR: dir, DIVERSIFY_CHAINS: "mock", DIVERSIFY_AUTH: auth, DIVERSIFY_WEB_DIR: join(dir, "web") }));
   server = await buildServer(app);
   return server;
 }

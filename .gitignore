@@ -33,7 +33,7 @@ obj/
 *.bak
 
 
-# Accrue runtime data (database, encrypted keystore, secrets)
+# diversify runtime data (database, encrypted keystore, secrets)
 data/
 secrets/
 *.sqlite

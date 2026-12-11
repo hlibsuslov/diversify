@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { ArrowDownIcon, ArrowDownUpIcon, ArrowUpIcon, SearchIcon, SlidersHorizontalIcon, XIcon } from "lucide-react";
-import { CHAINS, TRUSTED_RANK_MAX, type ChainKey } from "@accrue/shared";
+import { CHAINS, TRUSTED_RANK_MAX, type ChainKey } from "@diversify/shared";
 import { ChainIcon } from "@/components/common/chain-icon";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";

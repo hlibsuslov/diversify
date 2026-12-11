@@ -1,6 +1,6 @@
 import { useId, useState, type ReactNode } from "react";
 import { ArrowRightIcon, CheckIcon, ChevronDownIcon, ClockIcon, RepeatIcon, TriangleAlertIcon } from "lucide-react";
-import type { BatchSummary, Execution } from "@accrue/shared";
+import type { BatchSummary, Execution } from "@diversify/shared";
 import { Badge } from "@/components/ui/badge";
 import { ChainIcon } from "@/components/common/chain-icon";
 import { TokenAmount } from "@/components/common/token-amount";

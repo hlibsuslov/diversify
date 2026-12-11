@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ed25519 } from "@noble/curves/ed25519.js";
 import { getBase58Decoder } from "@solana/kit";
-import type { AuthAdmin } from "@accrue/shared";
+import type { AuthAdmin } from "@diversify/shared";
 import type { FastifyInstance } from "fastify";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -21,7 +21,7 @@ let app: App;
 let server: FastifyInstance;
 
 async function boot(env: Record<string, string> = {}) {
-  app = await createApp(loadConfig({ ACCRUE_DATA_DIR: dir, ACCRUE_CHAINS: "mock", ACCRUE_AUTH: "wallet", ...env }));
+  app = await createApp(loadConfig({ DIVERSIFY_DATA_DIR: dir, DIVERSIFY_CHAINS: "mock", DIVERSIFY_AUTH: "wallet", ...env }));
   server = await buildServer(app);
 }
 
@@ -47,7 +47,7 @@ async function ownerSession(account: Evm): Promise<Record<string, string>> {
     payload: { kind: "evm", address: account.address, message: ch.body.message, signature: await account.signMessage({ message: ch.body.message }), setupCode: code },
   });
   expect(res.statusCode).toBe(200);
-  return { cookie: `accrue_session=${res.cookies.find((c) => c.name === "accrue_session")!.value}` };
+  return { cookie: `diversify_session=${res.cookies.find((c) => c.name === "diversify_session")!.value}` };
 }
 
 async function signInAs(kind: "evm" | "solana", wallet: Evm | Sol) {
@@ -68,7 +68,7 @@ const storedAdmins = () => app.store.getKv<{ kind: string; address: string }[]>(
 const audits = () => app.store.listEvents({ type: "auth.audit", limit: 50 });
 
 beforeEach(async () => {
-  dir = mkdtempSync(join(tmpdir(), "accrue-auth-"));
+  dir = mkdtempSync(join(tmpdir(), "diversify-auth-"));
   await boot();
 });
 
@@ -93,7 +93,7 @@ describe("linking sign-in wallets", () => {
 
     const res = await signInAs("solana", sol);
     expect(res.statusCode).toBe(200);
-    const solSession = { cookie: `accrue_session=${res.cookies.find((c) => c.name === "accrue_session")!.value}` };
+    const solSession = { cookie: `diversify_session=${res.cookies.find((c) => c.name === "diversify_session")!.value}` };
     const list = await call<AuthAdmin[]>("GET", "/api/auth/admins", undefined, solSession);
     expect(list.body.find((a) => a.current)?.address).toBe(sol.address);
   });
@@ -129,7 +129,7 @@ describe("linking sign-in wallets", () => {
     await link(session, "solana", second);
     const ch = await call<{ message: string }>("POST", "/api/auth/link/challenge", { kind: "solana", address: sol.address }, session);
     const secondSession = await signInAs("solana", second);
-    const other = { cookie: `accrue_session=${secondSession.cookies.find((c) => c.name === "accrue_session")!.value}` };
+    const other = { cookie: `diversify_session=${secondSession.cookies.find((c) => c.name === "diversify_session")!.value}` };
     const stolen = await call("POST", "/api/auth/link/verify", { kind: "solana", address: sol.address, message: ch.body.message, signature: sol.sign(ch.body.message) }, other);
     expect(stolen.status).toBe(400);
     expect(storedAdmins()).toHaveLength(2);
@@ -138,7 +138,7 @@ describe("linking sign-in wallets", () => {
   it("is refused without a wallet sign-in (no-login local mode)", async () => {
     await server.close();
     app.stop();
-    await boot({ ACCRUE_AUTH: "none" });
+    await boot({ DIVERSIFY_AUTH: "none" });
     expect((await call("GET", "/api/auth/admins")).status).toBe(403);
     expect((await call("POST", "/api/auth/link/challenge", { kind: "solana", address: solana().address })).status).toBe(403);
   });
@@ -196,7 +196,7 @@ describe("unlinking sign-in wallets", () => {
     const sol = solana();
     await link(session, "solana", sol);
     const res = await signInAs("solana", sol);
-    const solSession = { cookie: `accrue_session=${res.cookies.find((c) => c.name === "accrue_session")!.value}` };
+    const solSession = { cookie: `diversify_session=${res.cookies.find((c) => c.name === "diversify_session")!.value}` };
     expect((await call("GET", "/api/overview", undefined, solSession)).status).toBe(200);
 
     const removed = await call<AuthAdmin[]>("DELETE", `/api/auth/admins/solana/${sol.address}`, undefined, session);
@@ -215,7 +215,7 @@ describe("unlinking sign-in wallets", () => {
 
     const sol = solana();
     await link(session, "solana", sol);
-    const solSession = { cookie: `accrue_session=${(await signInAs("solana", sol)).cookies.find((c) => c.name === "accrue_session")!.value}` };
+    const solSession = { cookie: `diversify_session=${(await signInAs("solana", sol)).cookies.find((c) => c.name === "diversify_session")!.value}` };
     // Each wallet may remove the other, never itself.
     expect((await call("DELETE", `/api/auth/admins/solana/${sol.address}`, undefined, solSession)).status).toBe(409);
     expect((await call("DELETE", `/api/auth/admins/evm/${eth.address.toLowerCase()}`, undefined, solSession)).status).toBe(200);
@@ -239,21 +239,21 @@ describe("unlinking sign-in wallets", () => {
     expect((await call("DELETE", "/api/auth/admins/evm/not-an-address-not-an-address", undefined, session)).status).toBe(400);
   });
 
-  it("keeps wallets from ACCRUE_ADMIN_ADDRESSES in the list but out of reach", async () => {
+  it("keeps wallets from DIVERSIFY_ADMIN_ADDRESSES in the list but out of reach", async () => {
     await server.close();
     app.stop();
     const configured = evm();
-    await boot({ ACCRUE_ADMIN_ADDRESSES: configured.address });
+    await boot({ DIVERSIFY_ADMIN_ADDRESSES: configured.address });
     expect(app.auth.setupRequired()).toBe(false);
     const sol = solana();
     // Sign in with the configured wallet, link a second one, then try to unlink the configured one from it.
     const signin = await signInAs("evm", configured);
     expect(signin.statusCode).toBe(200);
-    const session = { cookie: `accrue_session=${signin.cookies.find((c) => c.name === "accrue_session")!.value}` };
+    const session = { cookie: `diversify_session=${signin.cookies.find((c) => c.name === "diversify_session")!.value}` };
     const linked = await link(session, "solana", sol);
     expect(linked.body.map((a) => [a.address, a.configured])).toEqual([[configured.address.toLowerCase(), true], [sol.address, false]]);
 
-    const solSession = { cookie: `accrue_session=${(await signInAs("solana", sol)).cookies.find((c) => c.name === "accrue_session")!.value}` };
+    const solSession = { cookie: `diversify_session=${(await signInAs("solana", sol)).cookies.find((c) => c.name === "diversify_session")!.value}` };
     const res = await call<{ error: string }>("DELETE", `/api/auth/admins/evm/${configured.address}`, undefined, solSession);
     expect(res.status).toBe(409);
     expect(res.body.error).toBe("configured");

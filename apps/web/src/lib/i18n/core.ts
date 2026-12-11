@@ -1,3 +1,4 @@
+import { readStored } from "@diversify/shared";
 import { en } from "./en";
 import { uk } from "./uk";
 
@@ -66,7 +67,7 @@ function makeTranslate(localeOf: () => Locale): Translate {
   return Object.assign(t, { plural });
 }
 
-const STORAGE_KEY = "accrue-locale";
+const STORAGE_KEY = "diversify-locale";
 
 function isLocale(value: unknown): value is Locale {
   return value === "en" || value === "uk";
@@ -75,7 +76,7 @@ function isLocale(value: unknown): value is Locale {
 /** Saved choice first, then the browser language; English otherwise. */
 function detectLocale(): Locale {
   try {
-    const saved = localStorage.getItem(STORAGE_KEY);
+    const saved = readStored(localStorage, STORAGE_KEY);
     if (isLocale(saved)) return saved;
   } catch {
     // Storage can be blocked; fall through to the browser language.

@@ -12,7 +12,7 @@ rails that protect funds and keys hold even if that operator is careless, compro
 |---|---|---|
 | Wallet private keys and the recovery phrase | `wallets` and `settings` tables, sealed with the vault key; decrypted in memory only for signing or an owner-confirmed reveal | Every wallet drained |
 | Funds on deposit wallets (and in vault contracts) | On-chain | Bad trades, theft through a transfer |
-| Master password / vault key | Owner's head; optionally `ACCRUE_MASTER_PASSWORD_FILE`; derived key in process memory while unlocked | Key decryption |
+| Master password / vault key | Owner's head; optionally `DIVERSIFY_MASTER_PASSWORD_FILE`; derived key in process memory while unlocked | Key decryption |
 | Owner sessions | httpOnly cookie, server-side session table | Full owner powers until expiry |
 | API keys | SHA-256 hash in `api_keys`; plaintext in the MCP client's config | Powers of the key's scope |
 | Telegram bot token | Sealed in the vault | Read the bot's messages (balances, deposit addresses) and impersonate the bot to the owner; commands are only accepted from the bound Telegram account |
@@ -49,7 +49,7 @@ rails that protect funds and keys hold even if that operator is careless, compro
 
 ### Authentication and authorization (`api/http.ts`, `api/auth.ts`)
 
-- Binds to `127.0.0.1` by default; Docker publishes on loopback only. `ACCRUE_AUTH=none` is refused unless the host
+- Binds to `127.0.0.1` by default; Docker publishes on loopback only. `DIVERSIFY_AUTH=none` is refused unless the host
   is loopback.
 - Owner sign-in by wallet signature (EVM message / Solana ed25519); the first owner needs the one-time setup code
   printed in the server log. Sessions are httpOnly, `SameSite=Strict` cookies; non-GET cookie requests must pass an
@@ -57,7 +57,7 @@ rails that protect funds and keys hold even if that operator is careless, compro
 - **Request target and Host** (`onRequest` hook). Authorization is decided on the path the router actually matched
   (the route pattern, else the percent-decoded path), never on the raw URL, so `/%61pi/vault` cannot slip past the
   owner-only and public-route lists. Absolute-form targets (`GET http://x/api/...`) are refused with 400. The `Host`
-  header must be a loopback name or listed in `ACCRUE_ALLOWED_HOSTS` (421 otherwise), which stops DNS-rebinding
+  header must be a loopback name or listed in `DIVERSIFY_ALLOWED_HOSTS` (421 otherwise), which stops DNS-rebinding
   pages from reaching the panel through a browser that the owner is signed in on.
 - **Response headers** (`onSend` hook), on every answer including errors and the web app: `X-Frame-Options: DENY`
   and `Content-Security-Policy: frame-ancestors 'none'` (no clickjacking of the panel), `X-Content-Type-Options:
@@ -65,7 +65,7 @@ rails that protect funds and keys hold even if that operator is careless, compro
   carries a small inline boot script. The token-icon route keeps its own, stricter `default-src 'none'; sandbox`
   policy because SVGs are served from the panel's origin.
 - **Sign-in message**: the SIWE domain is the (allowlisted) `Host` header, and the `URI` uses `https` when
-  `ACCRUE_COOKIE_SECURE=true` and `http` otherwise, so the signed text states the scheme the panel is served on.
+  `DIVERSIFY_COOKIE_SECURE=true` and `http` otherwise, so the signed text states the scheme the panel is served on.
 - **Owner-only routes**, refused to every API key regardless of scope: the vault, key and phrase reveal, the trading
   mode, withdrawals, address-book writes, API-key management, integration writes, deleting wallets, and linking
   sign-in wallets (`OWNER_ONLY` in `api/http.ts`).
@@ -84,7 +84,7 @@ rails that protect funds and keys hold even if that operator is careless, compro
 
 ### Live gates and the kill switch
 
-- Real transactions need `ACCRUE_ALLOW_LIVE=true` on the server **and** the owner switching it on in the panel (owner-only, one explicit action)
+- Real transactions need `DIVERSIFY_ALLOW_LIVE=true` on the server **and** the owner switching it on in the panel (owner-only, one explicit action)
   phrase (owner session only). The executor re-checks both right before signing (`assertLiveAllowed`) and again
   before the first broadcast of a transaction signed earlier (`firstSendBlocked`).
 - Simulated deposits and the simulator chain are always paper.
@@ -134,7 +134,7 @@ checker links and the "Ask ChatGPT" prompt are not in the panel yet.
 - Every state change is persisted before the side effect that follows. The signed raw transaction is stored before
   broadcast: after a crash it is re-broadcast or proven expired, never signed twice. `expired` is reported only when
   provable (EVM nonce consumed, Solana blockhash past its last valid height).
-- Without `ACCRUE_MASTER_PASSWORD_FILE` the engine waits for the owner to unlock after a reboot.
+- Without `DIVERSIFY_MASTER_PASSWORD_FILE` the engine waits for the owner to unlock after a reboot.
 - Lost owner wallet: `pnpm cli reset-owner` (needs shell access to the box).
 
 ### MCP server and AI agents (`apps/mcp`)
@@ -177,7 +177,7 @@ checker links and the "Ask ChatGPT" prompt are not in the panel yet.
 | Actor | What they could try | What stops it | Residual risk |
 |---|---|---|---|
 | Network attacker | Reach the panel | Loopback bind, wallet sign-in, rate limits, origin check, SameSite | Panel exposed by the operator against the docs; plain HTTP to a remote MCP URL (the MCP server warns) |
-| Hostile web page | DNS-rebind to the panel, frame it, reach an owner-only route through an encoded path | Host allowlist, `frame-ancestors 'none'` / `X-Frame-Options`, authorization on the router's canonical path, SameSite and origin check | Every name in `ACCRUE_ALLOWED_HOSTS` is trusted; the check does not replace the loopback bind |
+| Hostile web page | DNS-rebind to the panel, frame it, reach an owner-only route through an encoded path | Host allowlist, `frame-ancestors 'none'` / `X-Frame-Options`, authorization on the router's canonical path, SameSite and origin check | Every name in `DIVERSIFY_ALLOWED_HOSTS` is trusted; the check does not replace the loopback bind |
 | Hostile token list or logo URL | Make the server fetch an internal address (SSRF), or an oversized body | Public-address check on IP literals and on every DNS answer, https only, size and redirect caps, image types only | Requests to public hosts still leave from the owner's IP |
 | Hostile backup file | Plant a key under another address, adopt a cheap KDF | Address-from-key check, KDF floor and ceiling, whole-backup refusal | A backup that contains a non-custodial vault wallet is refused too: its sealed key is the operator key, which does not derive the vault contract's address (see gap 14) |
 | Telegram account takeover | Resume trading, enable strategies, read balances and deposit addresses | Binding to the user id, expiring confirmations, live gates, limits, address-book allowlist | Can turn on any strategy the owner already configured; protect the Telegram account (2FA) |
@@ -190,7 +190,7 @@ checker links and the "Ask ChatGPT" prompt are not in the panel yet.
 | Prompt-injected agent (`read`) | Exfiltrate data | Owner-only routes; no secrets via API | Balances, addresses and history are readable |
 | Prompt-injected agent (`control`) | Start spending | Live gates; limits; destinations | Can enable a disabled strategy without human approval (approval is a prompt convention, not enforced) |
 | Prompt-injected agent (`admin`) | Raise caps, loosen slippage/impact, pick junk tokens, spend the pot now | Funds stay on the owner's wallets or go to the address book; live gates | Value loss through bad trades within whatever caps the agent itself set; it can change global caps |
-| Stolen session | Act as owner | Session expiry, password confirmation for key reveal, vault export and password change | Can add an address to the address book and withdraw to it, and switch to live if `ACCRUE_ALLOW_LIVE=true` |
+| Stolen session | Act as owner | Session expiry, password confirmation for key reveal, vault export and password change | Can add an address to the address book and withdraw to it, and switch to live if `DIVERSIFY_ALLOW_LIVE=true` |
 | Physical / root access | Read disk, memory | Vault encryption at rest | Unlocked key in memory; the password file if auto-unlock is used; `reset-owner` via CLI |
 
 ## Known gaps and recommendations
@@ -244,7 +244,7 @@ checker links and the "Ask ChatGPT" prompt are not in the panel yet.
     restore today).
 15. ~~Authorization decided on the raw URL.~~ **Fixed:** the owner-only and public-route checks use the path the router
     matched (so encoded or alternative spellings of `/api/...` cannot bypass them), absolute-form request targets are
-    refused, and the `Host` header must be loopback or in `ACCRUE_ALLOWED_HOSTS` (DNS rebinding).
+    refused, and the `Host` header must be loopback or in `DIVERSIFY_ALLOWED_HOSTS` (DNS rebinding).
 16. ~~Logo fetcher bypass through IPv6.~~ **Fixed:** bracketed IPv6 literals were never range-checked and IPv4-mapped
     (`::ffff:7f00:1`) and NAT64 forms were not unwrapped, so `https://[::1]/...` reached loopback without passing the
     DNS guard. All provider responses are now size-capped while streaming.
@@ -253,6 +253,6 @@ checker links and the "Ask ChatGPT" prompt are not in the panel yet.
     `index.html` would need a nonce or hash first).
 18. ~~Restore trusted the backup.~~ **Fixed:** weak scrypt parameters and keys that do not match their address are
     refused (see gap 14 for the one legitimate exception it also blocks). The sign-in message's URI scheme follows
-    `ACCRUE_COOKIE_SECURE`.
+    `DIVERSIFY_COOKIE_SECURE`.
 
 Report vulnerabilities privately as described in [SECURITY.md](../SECURITY.md).

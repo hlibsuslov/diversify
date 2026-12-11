@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { FastifyInstance } from "fastify";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { CASH, NATIVE, type Analytics, type BasketChange, type Execution, type Strategy, type Wallet } from "@accrue/shared";
+import { CASH, NATIVE, type Analytics, type BasketChange, type Execution, type Strategy, type Wallet } from "@diversify/shared";
 import { buildServer } from "../src/api/http.ts";
 import { createApp, type App } from "../src/app.ts";
 import { MOCK_TOKENS } from "../src/chains/mock/driver.ts";
@@ -83,8 +83,8 @@ const holding = (p: StrategyPerformance, token: string) => p.holdings.find((h) =
 const credits = (strategyId: string) => app.store.db.prepare("SELECT * FROM credits WHERE strategy_id = ?").all(strategyId) as { id: string; amount: string; asset: string; batch_id: string | null; source_execution_id: string | null }[];
 
 beforeEach(async () => {
-  dir = mkdtempSync(join(tmpdir(), "accrue-basket-"));
-  app = await createApp(loadConfig({ ACCRUE_DATA_DIR: dir, ACCRUE_CHAINS: "mock", ACCRUE_AUTH: "none" }));
+  dir = mkdtempSync(join(tmpdir(), "diversify-basket-"));
+  app = await createApp(loadConfig({ DIVERSIFY_DATA_DIR: dir, DIVERSIFY_CHAINS: "mock", DIVERSIFY_AUTH: "none" }));
   server = await buildServer(app);
 });
 afterEach(async () => {

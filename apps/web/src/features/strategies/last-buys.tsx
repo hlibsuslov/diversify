@@ -1,5 +1,5 @@
 import { CheckIcon } from "lucide-react";
-import { NATIVE, formatUnits, type Execution, type Strategy } from "@accrue/shared";
+import { NATIVE, formatUnits, type Execution, type Strategy } from "@diversify/shared";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ExecutionStatusBadge } from "@/components/common/status-badges";
 import { TokenIcon } from "@/components/common/token-icon";

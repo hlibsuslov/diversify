@@ -1,4 +1,4 @@
-import { NATIVE } from "@accrue/shared";
+import { NATIVE } from "@diversify/shared";
 import type { DetectedDeposit } from "../types.ts";
 
 export const WSOL_MINT = "So11111111111111111111111111111111111111112";

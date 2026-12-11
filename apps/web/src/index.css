@@ -7,7 +7,7 @@
 @custom-variant dark (&:is(.dark *));
 
 /*
- * Accrue design tokens: "financial blue".
+ * diversify design tokens: "financial blue".
  * Cool near-white surfaces, deep navy text, one confident blue as the only accent,
  * slate neutrals. Green / amber / red are reserved for status and never decorate.
  * Contrast pairs were chosen for WCAG AA (4.5:1 text, 3:1 UI) in both themes.

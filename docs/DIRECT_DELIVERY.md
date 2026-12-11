@@ -33,7 +33,7 @@ and never looked up again, not even as "the last address".
 |---|---|
 | no destination (hold), gas top-up, anything that is not a buy | `none` |
 | destination = the strategy wallet (A = B, any letter case) | `none`, no self-transfer |
-| contract vault wallet (AccrueVault), any policy | `forward`: the vault can only pay out through its own route; its ABI and checks are untouched |
+| contract vault wallet (DiversifyVault), any policy | `forward`: the vault can only pay out through its own route; its ABI and checks are untouched |
 | policy `forward`, or a row planned before policies existed | `forward` |
 | policy `direct_*` | `direct`, then the fallback column above if the driver throws `DirectUnsupportedError` |
 | manual buy with `to` (owner session only, address book only) | `direct`; policy `direct_or_defer` (the buy is refused) unless the request says `direct_or_forward` |
@@ -56,7 +56,7 @@ measured where it was paid.
 | | ERC-20 | native | V3 | yes | `multicall[exactInput(recipient = router), unwrapWETH9(minOut, B)]` (SwapRouter02 uses the `address(2)` sentinel); `minOut` is enforced twice |
 | | any | any, multi-hop | V3 | same rule as above | encoded path, only the final recipient changes |
 | Token input (any route above) | ERC-20 | | | unchanged | the approval stays the wallet's own (spender = router, exact amount, USDT-style reset first when needed); it is a separate fee line, not part of the swap |
-| Contract vault (AccrueVault) | any | any | V3 through the vault | no, stays `forward` | the vault's swap needs the output in its own balance (TWAP, `minOut`). A variant with an on-chain allowlisted recipient and a net-balance check would need a new contract version, an audit and a migration; it is described here and not built |
+| Contract vault (DiversifyVault) | any | any | V3 through the vault | no, stays `forward` | the vault's swap needs the output in its own balance (TWAP, `minOut`). A variant with an on-chain allowlisted recipient and a net-balance check would need a new contract version, an audit and a migration; it is described here and not built |
 | Simulator (`mock`) | any | any | in-memory pool | yes | outputs are credited to the recipient and show up as transfers in the recipient's scan, like on a real chain |
 | Solana, SPL token | | | Jupiter | see the Solana section | |
 | Solana, native SOL | | | Jupiter | see the Solana section | |

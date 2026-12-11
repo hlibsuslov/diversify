@@ -1,7 +1,7 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { ed25519 } from "@noble/curves/ed25519.js";
 import { verifyMessage, isAddress, getAddress } from "viem";
-import type { AuthAdmin } from "@accrue/shared";
+import type { AuthAdmin } from "@diversify/shared";
 import type { Config } from "../config.ts";
 import type { Store } from "../db/store.ts";
 
@@ -22,7 +22,12 @@ const ownerKey = (p: Pick<Principal, "kind" | "address">) => `${p.kind}:${p.addr
 
 const CHALLENGE_TTL_MS = 5 * 60_000;
 const MAX_CHALLENGES = 256;
-export const SESSION_COOKIE = "accrue_session";
+export const SESSION_COOKIE = "diversify_session";
+/**
+ * Session cookie of versions before 0.3 (the project's former name). Accepted until 0.4.0 so an upgrade does not sign
+ * anyone out: a valid one is replaced by SESSION_COOKIE on the next request (see http.ts).
+ */
+export const LEGACY_SESSION_COOKIE = "accrue_session";
 
 export const sha256 = (s: string) => createHash("sha256").update(s).digest("hex");
 
@@ -86,8 +91,8 @@ export class Auth {
       kind === "evm" ? getAddress(addr) : addr,
       "",
       linkedBy
-        ? "Link this wallet as another owner of the Accrue admin panel. This request does not trigger a transaction or cost any fees."
-        : "Sign in to the Accrue admin panel. This request does not trigger a transaction or cost any fees.",
+        ? "Link this wallet as another owner of diversify. This request does not trigger a transaction or cost any fees."
+        : "Sign in to diversify. This request does not trigger a transaction or cost any fees.",
       "",
       `URI: ${this.config.cookieSecure ? "https" : "http"}://${host}`,
       "Version: 1",
@@ -168,7 +173,7 @@ export class Auth {
     if (!admins.some((a) => sameAdmin(a, target))) throw new AdminError(404, "not_found", "That wallet is not linked");
     if (owner.kind === target.kind && owner.address === target.address) throw new AdminError(409, "current_wallet", "You are signed in with this wallet");
     if (admins.length <= 1) throw new AdminError(409, "last_owner", "At least one sign-in wallet is required");
-    if (this.configured().some((a) => sameAdmin(a, target))) throw new AdminError(409, "configured", "This wallet is set in ACCRUE_ADMIN_ADDRESSES; remove it there");
+    if (this.configured().some((a) => sameAdmin(a, target))) throw new AdminError(409, "configured", "This wallet is set in DIVERSIFY_ADMIN_ADDRESSES; remove it there");
     this.store.setKv("admins", (this.store.getKv<Admin[]>("admins") ?? []).filter((a) => !sameAdmin(a, target)));
     this.store.db.prepare("DELETE FROM sessions WHERE address = ? AND kind = ?").run(target.address, target.kind);
     return target;

@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 import { Link } from "react-router";
 import { ArrowRightIcon, CircleDashedIcon, PauseCircleIcon, PlusIcon } from "lucide-react";
-import { CHAINS, type Strategy, type Wallet } from "@accrue/shared";
+import { CHAINS, type Strategy, type Wallet } from "@diversify/shared";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ChainIcon } from "@/components/common/chain-icon";

@@ -1,5 +1,5 @@
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { Balance, Execution, GasStatus, Wallet, WalletCreate } from "@accrue/shared";
+import type { Balance, Execution, GasStatus, Wallet, WalletCreate } from "@diversify/shared";
 import type { RevealedKey } from "@/lib/types";
 import { api } from "@/lib/api";
 import { qk } from "@/lib/query-keys";

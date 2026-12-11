@@ -1,5 +1,5 @@
 import { rmSync } from "node:fs";
-import { VaultBackup, type VaultStatus } from "@accrue/shared";
+import { VaultBackup, type VaultStatus } from "@diversify/shared";
 import { getBase58Encoder } from "@solana/kit";
 import { privateKeyToAddress } from "viem/accounts";
 import { afterEach, describe, expect, it, vi } from "vitest";

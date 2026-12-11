@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { CHAINS, type ChainKey, type Wallet } from "@accrue/shared";
+import { CHAINS, type ChainKey, type Wallet } from "@diversify/shared";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { PageTitle } from "@/components/layout/sub-nav";

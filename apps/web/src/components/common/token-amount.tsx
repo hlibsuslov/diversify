@@ -1,4 +1,4 @@
-import { formatUnits, type ChainKey } from "@accrue/shared";
+import { formatUnits, type ChainKey } from "@diversify/shared";
 import { useAssetMetaState } from "@/hooks/use-tokens";
 import { cn } from "@/lib/utils";
 import { TokenIcon, type TokenIconSize } from "./token-icon";

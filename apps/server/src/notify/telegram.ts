@@ -1,5 +1,5 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
-import { CASH, CHAINS, explorerUrl, formatUnits, NATIVE, type Analytics, type ChainKey, type StreamEvent, type TelegramBind, type TelegramNotifications, type TelegramStatus } from "@accrue/shared";
+import { CASH, CHAINS, explorerUrl, formatUnits, NATIVE, type Analytics, type ChainKey, type StreamEvent, type TelegramBind, type TelegramNotifications, type TelegramStatus } from "@diversify/shared";
 import type { ChainRegistry } from "../chains/registry.ts";
 import type { Config } from "../config.ts";
 import type { ExecutionRow, Store } from "../db/store.ts";

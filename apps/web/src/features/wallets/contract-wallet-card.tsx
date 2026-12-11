@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { FlaskConicalIcon } from "lucide-react";
-import { CHAINS, type ChainKey, type ChainStatus, type Wallet } from "@accrue/shared";
+import { CHAINS, type ChainKey, type ChainStatus, type Wallet } from "@diversify/shared";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ChainIcon } from "@/components/common/chain-icon";

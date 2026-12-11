@@ -12,7 +12,7 @@ import { WalletPicker } from "./wallet-picker";
 import { useWalletSignIn, type SignInFailure } from "./wallet-signin";
 
 /** The container name from docker-compose.yml. Printed once at start, so plain `docker logs` finds the code. */
-const LOG_COMMAND = "docker logs accrue";
+const LOG_COMMAND = "docker logs diversify";
 /** Three groups of four hex characters. Only used for a soft hint: the server decides what is valid. */
 const CODE_SHAPE = /^[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}$/i;
 

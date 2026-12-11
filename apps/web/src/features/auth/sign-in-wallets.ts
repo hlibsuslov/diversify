@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { AuthAdmin } from "@accrue/shared";
+import type { AuthAdmin } from "@diversify/shared";
 import { api } from "@/lib/api";
 
 /** Not under "session": sign-out clears everything except that prefix, and this list belongs to one owner. */

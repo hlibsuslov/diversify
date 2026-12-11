@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { defaultSources, type RpcTestRequest, type RpcTestResult, type Settings, type SourcesPatch } from "@accrue/shared";
+import { defaultSources, type RpcTestRequest, type RpcTestResult, type Settings, type SourcesPatch } from "@diversify/shared";
 import { api } from "@/lib/api";
 import { qk } from "@/lib/query-keys";
 

@@ -29,5 +29,5 @@ We aim to acknowledge within 72 hours and to ship a fix for critical issues with
 
 - Keep the panel on `127.0.0.1` or a private network; never publish the port.
 - Use a strong master password; back up the recovery phrase offline.
-- Leave `ACCRUE_ALLOW_LIVE=false` until you have tested in paper mode, then set per-trade and daily limits.
+- Leave `DIVERSIFY_ALLOW_LIVE=false` until you have tested in paper mode, then set per-trade and daily limits.
 - Use your own RPC keys; keep the server and images updated.

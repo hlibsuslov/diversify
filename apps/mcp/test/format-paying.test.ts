@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CHAIN_STABLES } from "@accrue/shared";
+import { CHAIN_STABLES } from "@diversify/shared";
 import { payingText, strategyLine } from "../src/format.ts";
 import { strategyFixture } from "./helpers.ts";
 

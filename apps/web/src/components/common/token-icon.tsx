@@ -1,5 +1,5 @@
 import { useEffect, useState, type ComponentType } from "react";
-import { NATIVE, type ChainKey } from "@accrue/shared";
+import { NATIVE, type ChainKey } from "@diversify/shared";
 import { cn } from "@/lib/utils";
 import { fallbackIconLoader } from "./token-icon-fallback";
 

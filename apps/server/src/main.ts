@@ -1,10 +1,21 @@
+import { EnvConflictError } from "@diversify/shared";
 import { createApp } from "./app.ts";
 import { buildServer } from "./api/http.ts";
-import { loadConfig } from "./config.ts";
+import { loadConfig, type Config } from "./config.ts";
+import { DataDirError, dataDirState, emptyDataDirWarning, migrateDataFiles } from "./db/data-files.ts";
 import { acquireInstanceLock, InstanceLockedError } from "./db/lock.ts";
 import { IDLE_SETTLE_MS } from "./engine/readiness.ts";
 
-const config = loadConfig();
+let config: Config;
+try {
+  config = loadConfig();
+} catch (err) {
+  if (!(err instanceof EnvConflictError)) throw err;
+  console.error(err.message);
+  process.exit(1);
+}
+if (config.deprecatedEnv.length > 0) console.warn(config.deprecatedEnv.join("\n"));
+
 let releaseLock: () => void;
 try {
   releaseLock = acquireInstanceLock(config.dataDir);
@@ -14,6 +25,16 @@ try {
   process.exit(1);
 }
 process.on("exit", releaseLock);
+// With both locks held no engine has the database open: a data directory from before the rename can be migrated now.
+try {
+  if (dataDirState(config.dataDir) === "empty") console.warn(emptyDataDirWarning(config.dataDir));
+  const migrated = migrateDataFiles(config.dataDir);
+  if (migrated) console.log(migrated);
+} catch (err) {
+  if (!(err instanceof DataDirError)) throw err;
+  console.error(err.message);
+  process.exit(1);
+}
 const app = await createApp(config);
 const server = await buildServer(app);
 
@@ -21,7 +42,7 @@ await app.start();
 await server.listen({ host: config.host, port: config.port });
 
 const line = "─".repeat(64);
-console.log(`\n${line}\n Accrue is running at http://${config.host === "0.0.0.0" ? "localhost" : config.host}:${config.port}`);
+console.log(`\n${line}\n diversify is running at http://${config.host === "0.0.0.0" ? "localhost" : config.host}:${config.port}`);
 console.log(` Trading mode: ${app.store.getSettings().tradingMode.toUpperCase()}   Live trading allowed by env: ${config.allowLive ? "YES" : "no"}`);
 console.log(` Vault: ${app.vault.initialized ? (app.vault.unlocked ? "unlocked" : "locked") : "not created yet"}   Chains: ${config.chains.join(", ")}`);
 if (config.mode === "on_demand") {
@@ -29,7 +50,7 @@ if (config.mode === "on_demand") {
 }
 const code = app.auth.issueSetupCode();
 if (code) console.log(` First sign-in setup code: ${code}  (makes the signing wallet the owner)`);
-if (config.authMode === "none") console.log(" WARNING: ACCRUE_AUTH=none — anyone with access to this port is an admin");
+if (config.authMode === "none") console.log(" WARNING: DIVERSIFY_AUTH=none — anyone with access to this port is an admin");
 console.log(`${line}\n`);
 
 let closing = false;

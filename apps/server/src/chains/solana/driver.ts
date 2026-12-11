@@ -1,4 +1,4 @@
-import { CHAINS, NATIVE, type ChainKey } from "@accrue/shared";
+import { CHAINS, NATIVE, type ChainKey } from "@diversify/shared";
 import { TOKEN_PROGRAM_ADDRESS, findAssociatedTokenPda, getCreateAssociatedTokenIdempotentInstruction, getTransferCheckedInstruction } from "@solana-program/token";
 import { getTransferSolInstruction } from "@solana-program/system";
 import {

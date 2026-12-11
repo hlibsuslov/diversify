@@ -71,7 +71,7 @@ describe("schema v6", () => {
   });
 
   it("upgrades a v5 database in place and keeps its data", () => {
-    const dir = mkdtempSync(join(tmpdir(), "accrue-mig-"));
+    const dir = mkdtempSync(join(tmpdir(), "diversify-mig-"));
     try {
       const path = join(dir, "old.sqlite");
       const first = openDb(path);
@@ -259,7 +259,7 @@ describe("event retention", () => {
 
 describe("closing", () => {
   it("folds the WAL into the main file so the data directory is self-contained", () => {
-    const dir = mkdtempSync(join(tmpdir(), "accrue-close-"));
+    const dir = mkdtempSync(join(tmpdir(), "diversify-close-"));
     try {
       const path = join(dir, "a.sqlite");
       const file = openDb(path);

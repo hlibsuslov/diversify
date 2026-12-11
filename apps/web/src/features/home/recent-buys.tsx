@@ -1,6 +1,6 @@
 import { Link } from "react-router";
 import { ArrowRightIcon, CheckIcon, ExternalLinkIcon, ReceiptTextIcon } from "lucide-react";
-import { explorerUrl, formatUnits, NATIVE, type Execution } from "@accrue/shared";
+import { explorerUrl, formatUnits, NATIVE, type Execution } from "@diversify/shared";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ChainIcon } from "@/components/common/chain-icon";

@@ -1,6 +1,6 @@
 import { useMemo } from "react";
 import { FuelIcon } from "lucide-react";
-import type { Strategy, Wallet } from "@accrue/shared";
+import type { Strategy, Wallet } from "@diversify/shared";
 import { ChainIcon } from "@/components/common/chain-icon";
 import { Surface } from "@/components/common/section";
 import { ErrorState } from "@/components/common/states";

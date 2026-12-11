@@ -1,6 +1,6 @@
 import type { ReactNode, Ref } from "react";
 import { PlayIcon, RepeatIcon, WalletIcon } from "lucide-react";
-import type { Strategy } from "@accrue/shared";
+import type { Strategy } from "@diversify/shared";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Switch } from "@/components/ui/switch";

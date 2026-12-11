@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { DownloadIcon, UploadIcon } from "lucide-react";
 import { toast } from "sonner";
-import { VaultBackup } from "@accrue/shared";
+import { VaultBackup } from "@diversify/shared";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
@@ -41,7 +41,7 @@ function DownloadForm({ onClose }: { onClose: () => void }) {
     e.preventDefault();
     backup.mutate(password, {
       onSuccess: (data) => {
-        download(`accrue-vault-backup-${new Date().toISOString().slice(0, 10)}.json`, data);
+        download(`diversify-vault-backup-${new Date().toISOString().slice(0, 10)}.json`, data);
         toast.success(t("wallets.security.backup.downloaded"), { description: t("wallets.security.backup.downloadedDesc") });
         onClose();
       },

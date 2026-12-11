@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { Strategy } from "@accrue/shared";
+import type { Strategy } from "@diversify/shared";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ToggleGroup } from "@/components/ui/toggle-group";
 import { ErrorState } from "@/components/common/states";

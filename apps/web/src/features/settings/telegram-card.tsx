@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { BellRingIcon, CheckCircle2Icon, ExternalLinkIcon, LinkIcon, SendIcon, TriangleAlertIcon } from "lucide-react";
 import { toast } from "sonner";
-import { TelegramPatch, TelegramSetup, type TelegramNotifications, type TelegramStatus } from "@accrue/shared";
+import { TelegramPatch, TelegramSetup, type TelegramNotifications, type TelegramStatus } from "@diversify/shared";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";

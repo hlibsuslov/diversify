@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { CHAINS, formatUnits, normalizeAsset, type ChainKey } from "@accrue/shared";
+import { CHAINS, formatUnits, normalizeAsset, type ChainKey } from "@diversify/shared";
 import { errorMessage, type ChainRegistry } from "../chains/registry.ts";
 import type { ScanResult } from "../chains/types.ts";
 import { type DepositRow, type ExecutionRow, type Store, type WalletRow } from "../db/store.ts";

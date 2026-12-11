@@ -18,7 +18,7 @@ describe("guide and prompts", () => {
     expect(GUIDE).toMatch(/Never ask for, accept or repeat keys/);
     expect(GUIDE).toMatch(/Always create strategies disabled/);
     expect(GUIDE).toMatch(/explicitly approved/);
-    expect(GUIDE_URI).toBe("accrue://guide");
+    expect(GUIDE_URI).toBe("diversify://guide");
   });
 
   it("design_strategy covers the whole workflow in order and ends with approval", () => {

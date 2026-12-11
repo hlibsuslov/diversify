@@ -1,5 +1,5 @@
-import type { ChainKey } from "@accrue/shared";
-import { CHAINS } from "@accrue/shared";
+import type { ChainKey } from "@diversify/shared";
+import { CHAINS } from "@diversify/shared";
 import { Badge } from "@/components/ui/badge";
 import { useT } from "@/lib/i18n";
 import { ChainIcon } from "./chain-icon";

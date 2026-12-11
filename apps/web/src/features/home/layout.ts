@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { CHAINS, type ChainKey } from "@accrue/shared";
+import { CHAINS, readStored, type ChainKey } from "@diversify/shared";
 
 /**
  * What the Home screen shows, in which order and how wide. It lives in this browser's localStorage, so a layout
@@ -72,7 +72,7 @@ function createStore<T>(key: string, fallback: T, parse: (raw: unknown) => T | n
 
   function load(): T {
     try {
-      const raw = localStorage.getItem(key);
+      const raw = readStored(localStorage, key);
       if (raw !== null) return parse(JSON.parse(raw)) ?? fallback;
     } catch {
       /* storage blocked or the saved text is damaged: start from the default */
@@ -150,8 +150,8 @@ function parseWatchlist(raw: unknown): Watchlist | null {
   return { v: 1, tokens };
 }
 
-const layoutStore = createStore<HomeLayout>("accrue-home-layout", DEFAULT_LAYOUT, parseLayout);
-const watchStore = createStore<Watchlist>("accrue-home-watchlist", { v: 1, tokens: [] }, parseWatchlist);
+const layoutStore = createStore<HomeLayout>("diversify-home-layout", DEFAULT_LAYOUT, parseLayout);
+const watchStore = createStore<Watchlist>("diversify-home-watchlist", { v: 1, tokens: [] }, parseWatchlist);
 
 // ---------- layout ----------
 

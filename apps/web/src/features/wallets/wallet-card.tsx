@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { EllipsisVerticalIcon, KeyRoundIcon, SendIcon, Trash2Icon } from "lucide-react";
 import { toast } from "sonner";
-import { formatUnits, type Balance, type Wallet } from "@accrue/shared";
+import { formatUnits, type Balance, type Wallet } from "@diversify/shared";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";

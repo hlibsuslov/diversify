@@ -271,7 +271,7 @@ export function dailySummaryMessage(s: DailySummary, now: Date): OutMessage {
 }
 
 export function testMessage(now: Date): OutMessage {
-  return { silent: false, text: join(header("👋", "Test message"), "Reports from Accrue will arrive in this chat.", footer(esc(hhmm(now)))) };
+  return { silent: false, text: join(header("👋", "Test message"), "Reports from diversify will arrive in this chat.", footer(esc(hhmm(now)))) };
 }
 
 // ------------------------------------------------------------------ commands
@@ -289,7 +289,7 @@ export function welcomeMessage(): OutMessage {
   return {
     silent: true,
     text: join(
-      `${header("🤖", "Accrue is connected")}\nReports go to this chat only.`,
+      `${header("🤖", "diversify is connected")}\nReports go to this chat only.`,
       COMMANDS.map((c) => `/${c.command} — ${esc(c.description.toLowerCase())}`).join("\n"),
       footer("Choose which reports you get in the admin panel → Integrations."),
     ),

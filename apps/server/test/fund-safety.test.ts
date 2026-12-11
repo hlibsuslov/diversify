@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { FastifyInstance } from "fastify";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { CASH, NATIVE, type Execution, type StrategyFundResult, type Strategy, type Wallet } from "@accrue/shared";
+import { CASH, NATIVE, type Execution, type StrategyFundResult, type Strategy, type Wallet } from "@diversify/shared";
 import { buildServer } from "../src/api/http.ts";
 import { createApp, type App } from "../src/app.ts";
 import { MOCK_TOKENS } from "../src/chains/mock/driver.ts";
@@ -58,8 +58,8 @@ async function deposit(walletId: string, asset: string, amount: bigint): Promise
 }
 
 beforeEach(async () => {
-  dir = mkdtempSync(join(tmpdir(), "accrue-fund-safety-"));
-  app = await createApp(loadConfig({ ACCRUE_DATA_DIR: dir, ACCRUE_CHAINS: "mock", ACCRUE_AUTH: "none" }));
+  dir = mkdtempSync(join(tmpdir(), "diversify-fund-safety-"));
+  app = await createApp(loadConfig({ DIVERSIFY_DATA_DIR: dir, DIVERSIFY_CHAINS: "mock", DIVERSIFY_AUTH: "none" }));
   server = await buildServer(app);
 });
 afterEach(async () => {

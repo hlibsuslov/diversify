@@ -3,13 +3,13 @@ import {
   ApiKey, ApiKeyCreate, ApiKeyCreated, AuthAdmin, AuthChallenge, AuthChallengeRequest, AuthLinkRequest, AuthVerifyRequest, ChainStatus, EventEntry, EventQuery,
   KillSwitchChange, LIVE_CONFIRM_PHRASE, Overview, redactRpcUrl, RpcTestRequest, RpcTestResult, Session, Settings, SettingsPatch, SourcesPatch, TradingModeChange,
   cleanSources, setExplorerOverrides, type ChainKey, type Sources,
-} from "@accrue/shared";
+} from "@diversify/shared";
 import type { FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { App } from "../app.ts";
 import { probeRpc } from "../chains/rpc-probe.ts";
-import { AdminError, AuthError, SESSION_COOKIE, sha256, type Principal } from "./auth.ts";
-import { HttpError, requireAdmin, setSessionCookie, type ZodApi } from "./http.ts";
+import { AdminError, AuthError, LEGACY_SESSION_COOKIE, SESSION_COOKIE, sha256, type Principal } from "./auth.ts";
+import { clearSessionCookie, HttpError, requireAdmin, setSessionCookie, type ZodApi } from "./http.ts";
 import { vaultStatus } from "./routes-keys.ts";
 import pkg from "../../package.json" with { type: "json" };
 
@@ -81,8 +81,11 @@ export function registerAdminRoutes(r: ZodApi, app: App): void {
   });
 
   r.post("/api/auth/logout", { schema: { response: { 200: Ok } } }, async (req, reply) => {
+    // Both cookies: a session from before the rename may still be in the browser under its former name.
     app.auth.logout(req.cookies[SESSION_COOKIE]);
-    reply.clearCookie(SESSION_COOKIE, { path: "/" });
+    app.auth.logout(req.cookies[LEGACY_SESSION_COOKIE]);
+    clearSessionCookie(app, reply, SESSION_COOKIE);
+    clearSessionCookie(app, reply, LEGACY_SESSION_COOKIE);
     return { ok: true as const };
   });
 
@@ -200,7 +203,7 @@ export function registerAdminRoutes(r: ZodApi, app: App): void {
   r.post("/api/settings/trading-mode", { config: authLimit, schema: { body: TradingModeChange, response: { 200: Settings } } }, async (req) => {
     requireAdmin(req);
     if (req.body.mode === "live") {
-      if (!app.config.allowLive) throw new HttpError(403, "live_disabled", "Live trading is disabled on this server. Set ACCRUE_ALLOW_LIVE=true and restart.");
+      if (!app.config.allowLive) throw new HttpError(403, "live_disabled", "Live trading is disabled on this server. Set DIVERSIFY_ALLOW_LIVE=true and restart.");
       if (req.body.confirmPhrase !== LIVE_CONFIRM_PHRASE) throw new HttpError(400, "confirm_phrase", `Type exactly: ${LIVE_CONFIRM_PHRASE}`);
       if (!app.vault.unlocked) throw new HttpError(423, "vault_locked", "Unlock the vault before enabling live trading");
     }

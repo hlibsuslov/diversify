@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import { ListPlusIcon, StarIcon, XIcon } from "lucide-react";
-import { CHAINS, type ChainKey } from "@accrue/shared";
+import { CHAINS, type ChainKey } from "@diversify/shared";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";

@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { FlaskConicalIcon, InfoIcon, TriangleAlertIcon, ZapIcon } from "lucide-react";
 import { toast } from "sonner";
-import { LIVE_CONFIRM_PHRASE, type Settings } from "@accrue/shared";
+import { LIVE_CONFIRM_PHRASE, type Settings } from "@diversify/shared";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 import { ConfirmDialog } from "@/components/common/confirm-dialog";
@@ -62,7 +62,7 @@ export function TradingModeCard({ settings }: { settings: Settings }) {
         {!live && !settings.liveAllowedByEnv && (
           <SettingsNote>
             <InfoIcon className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-            <span>{rich("settings.mode.envOff", { env: <code className="font-mono text-xs text-foreground">ACCRUE_ALLOW_LIVE=true</code> })}</span>
+            <span>{rich("settings.mode.envOff", { env: <code className="font-mono text-xs text-foreground">DIVERSIFY_ALLOW_LIVE=true</code> })}</span>
           </SettingsNote>
         )}
       </SettingsGroup>

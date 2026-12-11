@@ -1,4 +1,4 @@
-import type { Allocation, Schedule } from "@accrue/shared";
+import type { Allocation, Schedule } from "@diversify/shared";
 
 /**
  * Pure planning math for batches: which basket is active, when a schedule fires, and how a pot is

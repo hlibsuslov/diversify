@@ -1,6 +1,6 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type { z } from "zod";
-import { CHAINS, type ChainKey, type VaultPrepared, type Wallet } from "@accrue/shared";
+import { CHAINS, type ChainKey, type VaultPrepared, type Wallet } from "@diversify/shared";
 import { api, ApiError } from "@/lib/api";
 import { tNow } from "@/lib/i18n";
 

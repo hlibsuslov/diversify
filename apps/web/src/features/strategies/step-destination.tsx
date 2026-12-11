@@ -1,5 +1,5 @@
 import { ArrowRightLeftIcon, CornerDownRightIcon, SendIcon, VaultIcon, WalletIcon, ZapIcon } from "lucide-react";
-import type { ChainKey, DeliveryPolicy } from "@accrue/shared";
+import type { ChainKey, DeliveryPolicy } from "@diversify/shared";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { AddressBookSelect } from "@/components/common/address-book-select";
 import { useT } from "@/lib/i18n";

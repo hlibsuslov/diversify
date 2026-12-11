@@ -36,7 +36,7 @@ export const Session = z.object({
 export type Session = z.infer<typeof Session>;
 /** Adding a sign-in wallet: same request as a sign-in, signed by the new wallet, sent from an owner session. */
 export const AuthLinkRequest = AuthVerifyRequest.omit({ setupCode: true });
-/** A wallet that can sign in. `configured` ones come from ACCRUE_ADMIN_ADDRESSES and can't be unlinked here. */
+/** A wallet that can sign in. `configured` ones come from DIVERSIFY_ADMIN_ADDRESSES and can't be unlinked here. */
 export const AuthAdmin = z.object({
   kind: z.enum(["evm", "solana"]),
   address: z.string(),
@@ -57,7 +57,7 @@ export type AuthAdmin = z.infer<typeof AuthAdmin>;
 export const VaultStatus = z.object({
   initialized: z.boolean(),
   unlocked: z.boolean(),
-  /** Unlocked automatically from ACCRUE_MASTER_PASSWORD_FILE at boot. */
+  /** Unlocked automatically from DIVERSIFY_MASTER_PASSWORD_FILE at boot. */
   autoUnlock: z.boolean(),
   /** A recovery phrase exists; new wallets are derived from it. */
   hasSeed: z.boolean(),
@@ -78,9 +78,13 @@ export const SeedPhrase = z.object({ mnemonic: z.string() });
 export const PasswordConfirm = z.object({ password: z.string().min(1) });
 export const PasswordChange = z.object({ current: z.string().min(1), next: z.string().min(12, "Use at least 12 characters") });
 export const RevealedKey = z.object({ privateKey: z.string(), format: z.enum(["hex", "base58"]) });
+/** The `format` field of every vault backup file. Older versions restore only files that carry it. */
+// Frozen identifier from the project's former name ("accrue"). It is part of stored data and key derivation:
+// changing it makes existing vaults, passkeys or backups unreadable. Do not rename.
+export const VAULT_BACKUP_FORMAT = "accrue-vault-backup";
 /** Encrypted backup file: ciphertexts + KDF header only, useless without the master password. */
 export const VaultBackup = z.object({
-  format: z.literal("accrue-vault-backup"),
+  format: z.literal(VAULT_BACKUP_FORMAT),
   version: z.literal(1),
   createdAt: Iso,
   header: z.record(z.string(), z.unknown()),
@@ -109,7 +113,7 @@ export const ChainStatus = z.object({
   lastError: z.string().nullable(),
   lastCheckedAt: Iso.nullable(),
   dexes: z.array(DexId),
-  /** A vault factory is configured for this chain (ACCRUE_VAULT_FACTORY_*), so non-custodial vaults can be created here. */
+  /** A vault factory is configured for this chain (DIVERSIFY_VAULT_FACTORY_*), so non-custodial vaults can be created here. */
   vaultAvailable: z.boolean(),
 });
 export type ChainStatus = z.infer<typeof ChainStatus>;
@@ -670,7 +674,7 @@ export const Withdraw = z.object({
 
 export const Settings = z.object({
   tradingMode: z.enum(["paper", "live"]),
-  /** Server env ACCRUE_ALLOW_LIVE=true. Without it live mode cannot be enabled. */
+  /** Server env DIVERSIFY_ALLOW_LIVE=true. Without it live mode cannot be enabled. */
   liveAllowedByEnv: z.boolean(),
   killSwitch: z.boolean(),
   gasReserve: z.record(z.string(), BaseUnits),

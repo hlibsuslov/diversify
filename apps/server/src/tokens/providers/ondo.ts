@@ -1,4 +1,4 @@
-import type { ChainKey } from "@accrue/shared";
+import type { ChainKey } from "@diversify/shared";
 import { getJson, type ProviderOptions } from "./http.ts";
 import { fetchXStockReferencePrice, type XStocksOptions } from "./xstocks.ts";
 import { EvmListFile, fetchTokenList, parseEvmTokens, type EvmListSource, type StockSeed, type TokenSeed } from "./tokenLists.ts";

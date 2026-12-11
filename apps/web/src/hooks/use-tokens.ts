@@ -1,5 +1,5 @@
 import { keepPreviousData, useInfiniteQuery, useMutation, useQueries, useQuery, useQueryClient, type InfiniteData, type QueryClient } from "@tanstack/react-query";
-import { CHAINS, NATIVE, type ChainKey, type Token, type TokenQuery } from "@accrue/shared";
+import { CHAINS, NATIVE, type ChainKey, type Token, type TokenQuery } from "@diversify/shared";
 import { api } from "@/lib/api";
 import { qk } from "@/lib/query-keys";
 import type { TokenPage } from "@/lib/types";

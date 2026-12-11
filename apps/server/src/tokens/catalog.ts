@@ -1,4 +1,4 @@
-import { CHAINS, NATIVE, normalizeAsset, type ChainKey, type Token, type TokenMarket, type TokenRisk } from "@accrue/shared";
+import { CHAINS, NATIVE, normalizeAsset, type ChainKey, type Token, type TokenMarket, type TokenRisk } from "@diversify/shared";
 import { MOCK_TOKENS } from "../chains/mock/driver.ts";
 import type { ChainRegistry } from "../chains/registry.ts";
 import { errorMessage } from "../chains/registry.ts";

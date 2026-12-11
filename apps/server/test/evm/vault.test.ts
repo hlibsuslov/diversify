@@ -1,7 +1,7 @@
 import { decodeFunctionData, encodeErrorResult, getAddress, parseTransaction, zeroAddress } from "viem";
 import type { Abi, Hex } from "viem";
 import { afterEach, describe, expect, it } from "vitest";
-import type { ChainKey } from "@accrue/shared";
+import type { ChainKey } from "@diversify/shared";
 import type { PreparedTx, SwapQuote, VaultInit, VaultState as ReadState, VaultSupport } from "../../src/chains/types.ts";
 import { v3FactoryAbi, v3QuoterAbi, erc20Abi } from "../../src/chains/evm/abis.ts";
 import { EVM_CHAIN_CONFIG } from "../../src/chains/evm/dexes.ts";
@@ -11,7 +11,7 @@ import { EvmDriver } from "../../src/chains/evm/index.ts";
 import { encodeV3Path } from "../../src/chains/evm/math.ts";
 import { parseTxPayload } from "../../src/chains/evm/swap.ts";
 import { buildInitParams, toSalt } from "../../src/chains/evm/vault.ts";
-import { VAULT_ROUTER_KIND, accrueVaultAbi, accrueVaultFactoryAbi } from "../../src/chains/evm/vault-abi.ts";
+import { VAULT_ROUTER_KIND, diversifyVaultAbi, diversifyVaultFactoryAbi } from "../../src/chains/evm/vault-abi.ts";
 import { fakeChain } from "./fake-chain.ts";
 import type { FakeContract } from "./fake-chain.ts";
 import { RpcError, rpcFeeHistory, startFakeRpc } from "./fake-rpc.ts";
@@ -161,7 +161,7 @@ function contractsOf(world: World): { contracts: Record<string, FakeContract>; w
       },
     },
     [FACTORY]: {
-      abi: accrueVaultFactoryAbi as Abi,
+      abi: diversifyVaultFactoryAbi as Abi,
       fns: { predict: () => VAULT, implementation: () => "0x1234567890123456789012345678901234567890" },
     },
     [WETH]: { abi: erc20Abi as Abi, fns: { balanceOf: ([pool]) => world.balances.get(`${WETH}/${lower(String(pool))}`) ?? 0n } },
@@ -169,7 +169,7 @@ function contractsOf(world: World): { contracts: Record<string, FakeContract>; w
   };
   if (world.vaultDeployed) {
     contracts[VAULT] = {
-      abi: accrueVaultAbi as Abi,
+      abi: diversifyVaultAbi as Abi,
       fns: {
         owner: () => OWNER,
         operator: () => world.vault.operator,
@@ -184,7 +184,7 @@ function contractsOf(world: World): { contracts: Record<string, FakeContract>; w
           throw new RpcError(
             "execution reverted",
             3,
-            encodeErrorResult({ abi: accrueVaultAbi, errorName: "DestinationNotAllowed", args: [to as `0x${string}`] }),
+            encodeErrorResult({ abi: diversifyVaultAbi, errorName: "DestinationNotAllowed", args: [to as `0x${string}`] }),
           );
         },
       },
@@ -234,7 +234,7 @@ describe("vault support: configuration", () => {
 
   it("predict and create explain the missing configuration", async () => {
     const driver = new EvmDriver({ chain: "bsc-testnet", rpcUrls: ["http://127.0.0.1:1"], confirmations: 1 });
-    await expect(vaultOf(driver).predict(OWNER, SALT)).rejects.toThrow(/ACCRUE_VAULT_FACTORY_BSC_TESTNET/);
+    await expect(vaultOf(driver).predict(OWNER, SALT)).rejects.toThrow(/DIVERSIFY_VAULT_FACTORY_BSC_TESTNET/);
   });
 });
 
@@ -262,7 +262,7 @@ describe("vault support: owner transactions", () => {
     const { vault } = await setup("sepolia", world);
     const tx = await vault.ownerTx.create(OWNER, SALT, init);
     expect(tx).toMatchObject({ chainId: 11155111, to: FACTORY, value: "0" });
-    const decoded = decodeFunctionData({ abi: accrueVaultFactoryAbi, data: tx.data as Hex });
+    const decoded = decodeFunctionData({ abi: diversifyVaultFactoryAbi, data: tx.data as Hex });
     expect(decoded.functionName).toBe("create");
     const [owner, salt, params] = decoded.args as unknown as [string, string, Record<string, unknown>];
     expect(lower(owner)).toBe(OWNER);
@@ -293,7 +293,7 @@ describe("vault support: owner transactions", () => {
 
   it("encodes every owner action as plain calldata to the vault, value 0, chain id of the chain", async () => {
     const { vault } = await setup("sepolia", newWorld());
-    const decode = (data: string) => decodeFunctionData({ abi: accrueVaultAbi, data: data as Hex });
+    const decode = (data: string) => decodeFunctionData({ abi: diversifyVaultAbi, data: data as Hex });
     const check = (tx: { chainId: number; to: string; data: string; value: string }) => {
       expect(tx).toMatchObject({ chainId: 11155111, to: VAULT, value: "0" });
       return decode(tx.data);
@@ -385,7 +385,7 @@ describe("vault support: readVault", () => {
     const rpc = await startFakeRpc(fake.handlers);
     servers.push(rpc);
     const driver = new EvmDriver({ chain: "sepolia", rpcUrls: [rpc.url], confirmations: 1, vaultFactory: FACTORY });
-    await expect(readWithPools(vaultOf(driver))(VAULT, [], [])).rejects.toThrow(/not an Accrue vault/);
+    await expect(readWithPools(vaultOf(driver))(VAULT, [], [])).rejects.toThrow(/not a diversify vault/);
   });
 });
 
@@ -455,7 +455,7 @@ describe("vault support: buildSwap / buildForward", () => {
     if (allowed) world.vault.allowed.add(POOL(1));
   };
   const decodeSwap = (tx: PreparedTx) =>
-    decodeFunctionData({ abi: accrueVaultAbi, data: parseTxPayload(tx.payload).data }) as unknown as { functionName: string; args: unknown[] };
+    decodeFunctionData({ abi: diversifyVaultAbi, data: parseTxPayload(tx.payload).data }) as unknown as { functionName: string; args: unknown[] };
 
   it("token input: one swapV3 sent by the operator to the vault, through the quote's allowlisted route", async () => {
     const world = newWorld();

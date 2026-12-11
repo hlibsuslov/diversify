@@ -1,5 +1,5 @@
 /** Seed data for the dev-only mock API. Never imported by production code. */
-import { CHAINS, defaultSources, defaultTriggerAssets, NATIVE, type AddressBookEntry, type Analytics, type Basket, type BasketChange, type ChainKey, type ChainStatus, type Deposit, type EventEntry, type Execution, type GasStatus, type Settings, type Strategy, type StrategyState, type TelegramStatus, type Token, type Wallet } from "@accrue/shared";
+import { CHAINS, defaultSources, defaultTriggerAssets, NATIVE, type AddressBookEntry, type Analytics, type Basket, type BasketChange, type ChainKey, type ChainStatus, type Deposit, type EventEntry, type Execution, type GasStatus, type Settings, type Strategy, type StrategyState, type TelegramStatus, type Token, type Wallet } from "@diversify/shared";
 import type { ApiKey } from "@/lib/types";
 
 export const NOW = Date.now();
@@ -568,7 +568,7 @@ export function buildTelegram(status: TelegramStatus["status"]): TelegramStatus 
   const on = status !== "off";
   return {
     configured: on,
-    botUsername: on ? "accrue_demo_bot" : null,
+    botUsername: on ? "diversify_demo_bot" : null,
     ownerUsername: on ? "satoshi_owner" : null,
     status,
     boundUserId: status === "active" || status === "error" ? "100200300" : null,

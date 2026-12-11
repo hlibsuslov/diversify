@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import type { Overview } from "@accrue/shared";
+import type { Overview } from "@diversify/shared";
 import { api } from "@/lib/api";
 import { qk } from "@/lib/query-keys";
 

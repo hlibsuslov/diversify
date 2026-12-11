@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { Basket, BasketChange, BasketInput } from "@accrue/shared";
+import type { Basket, BasketChange, BasketInput } from "@diversify/shared";
 import { api } from "@/lib/api";
 import { qk } from "@/lib/query-keys";
 

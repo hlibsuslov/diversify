@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { CheckIcon, ChevronsUpDownIcon, DownloadIcon, ShieldCheckIcon } from "lucide-react";
-import { CHAINS, NATIVE, TRUSTED_RANK_MAX, type ChainKey, type Token } from "@accrue/shared";
+import { CHAINS, NATIVE, TRUSTED_RANK_MAX, type ChainKey, type Token } from "@diversify/shared";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";

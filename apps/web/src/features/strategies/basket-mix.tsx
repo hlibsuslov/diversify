@@ -1,5 +1,5 @@
 import { CircleDollarSignIcon } from "lucide-react";
-import { CASH, type Basket, type Strategy } from "@accrue/shared";
+import { CASH, type Basket, type Strategy } from "@diversify/shared";
 import { Badge } from "@/components/ui/badge";
 import { AssetSymbol } from "@/components/common/token-amount";
 import { useTokensByAddress } from "@/hooks/use-tokens";

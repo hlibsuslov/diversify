@@ -1,5 +1,5 @@
 import { ClockIcon } from "lucide-react";
-import { CASH, type Basket, type Strategy, type Wallet } from "@accrue/shared";
+import { CASH, type Basket, type Strategy, type Wallet } from "@diversify/shared";
 import { Card, CardContent } from "@/components/ui/card";
 import { Progress } from "@/components/ui/progress";
 import { ChainIcon } from "@/components/common/chain-icon";

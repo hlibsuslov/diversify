@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { ArrowDownToLineIcon, ArrowRightIcon, FuelIcon, Undo2Icon, WalletIcon } from "lucide-react";
-import { batchHealth, CASH, NATIVE, type ActivityTrace, type BatchHealth, type Execution, type TraceDelivery, type TraceLeg, type TraceSource } from "@accrue/shared";
+import { batchHealth, CASH, NATIVE, type ActivityTrace, type BatchHealth, type Execution, type TraceDelivery, type TraceLeg, type TraceSource } from "@diversify/shared";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";

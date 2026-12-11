@@ -1,4 +1,6 @@
-export const GUIDE_URI = "accrue://guide";
+export const GUIDE_URI = "diversify://guide";
+/** The guide's address before the rename. Still readable until 0.4.0 (configured agents may have it), but not listed. */
+export const LEGACY_GUIDE_URI = "accrue://guide";
 
 /** What an owner typed into a prompt argument: one line, bounded. */
 function clean(value: string | undefined, fallback: string): string {
@@ -6,9 +8,9 @@ function clean(value: string | undefined, fallback: string): string {
   return text || fallback;
 }
 
-export const GUIDE = `# Accrue: guide for AI agents
+export const GUIDE = `# diversify: guide for AI agents
 
-Accrue is a self-hosted engine that buys tokens (crypto and tokenized stocks) with a share of every deposit that arrives in its wallets. You reach it through an API key. This guide is the safe way to use it.
+diversify is a self-hosted engine that buys tokens (crypto and tokenized stocks) with a share of every deposit that arrives in its wallets. You reach it through an API key. This guide is the safe way to use it.
 
 ## Safety model
 
@@ -69,7 +71,7 @@ Be short and concrete: numbers in USD, token symbols with their chain, what you 
 `;
 
 export function designStrategyText(args: { budgetPerDeposit?: string | undefined; chains?: string | undefined; goals?: string | undefined }): string {
-  return `You are helping the owner design a new Accrue auto-buy strategy.
+  return `You are helping the owner design a new diversify auto-buy strategy.
 
 Owner's inputs
 - Budget per deposit: ${clean(args.budgetPerDeposit, "not given, ask for it (about $10 is typical)")}
@@ -90,7 +92,7 @@ Read the resource ${GUIDE_URI} first if you have not: it holds the safety model 
 }
 
 export function reviewPortfolioText(args: { focus?: string | undefined }): string {
-  return `You are reviewing the owner's Accrue setup and holdings.
+  return `You are reviewing the owner's diversify setup and holdings.
 
 Focus: ${clean(args.focus, "everything: risks first, then efficiency")}
 

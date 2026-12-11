@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { ChainKey } from "@accrue/shared";
+import type { ChainKey } from "@diversify/shared";
 import { cleanText, createPacer, getJson, httpsUrlOrNull, type ProviderOptions } from "./http.ts";
 import type { StockSeed } from "./tokenLists.ts";
 

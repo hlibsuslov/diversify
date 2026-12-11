@@ -71,8 +71,8 @@ token log limit), four log queries at a time. Anything else - a deposit, an outg
 blocks exactly as before. Tests: 150 random chains compared with the full scan (same deposits, fewer reads), and the
 check fails when the nonce or the balance comparison is removed.
 
-**Polling (`engine/monitor.ts`).** Base rate (`ACCRUE_POLL_MS`, 4 s) for 2 minutes after start, after a deposit and
-while a trade on that chain is open; idle rate (`ACCRUE_POLL_IDLE_MS`, 20 s) otherwise; immediately again while a chain
+**Polling (`engine/monitor.ts`).** Base rate (`DIVERSIFY_POLL_MS`, 4 s) for 2 minutes after start, after a deposit and
+while a trade on that chain is open; idle rate (`DIVERSIFY_POLL_IDLE_MS`, 20 s) otherwise; immediately again while a chain
 is behind; exponential back-off (to the idle rate) while the RPC fails. A wallet added while the chain is idle is
 scanned within 3 s. The scan position is written when a deposit is found, at the first scan, and at most once a minute
 otherwise (and on shutdown). Losing it only re-scans a few blocks, and deposits are deduplicated on insert, so nothing
@@ -88,9 +88,9 @@ can be processed twice.
 * `synchronous = FULL` (was NORMAL): a signed transaction is stored before it is broadcast, and that record has to survive
   a power cut, otherwise a restart could sign the same buy again. The cost is small now that the cursor is not written on
   every poll. `journal_size_limit` 8 MB; on stop the WAL is folded into the main file.
-* Event retention at start and hourly: `ACCRUE_EVENT_RETENTION_DAYS` (30) and `ACCRUE_EVENT_MAX_ROWS` (50,000);
+* Event retention at start and hourly: `DIVERSIFY_EVENT_RETENTION_DAYS` (30) and `DIVERSIFY_EVENT_MAX_ROWS` (50,000);
   `*.audit` entries (sign-in wallets, data sources) are only trimmed by the row cap.
-* One engine per data directory (`accrue.lock`, refreshed every 5 s, stale after 20 s): a second container on the same
+* One engine per data directory (`diversify.lock`, refreshed every 5 s, stale after 20 s): a second container on the same
   volume refuses to start instead of trading twice.
 
 **Start-up and tokens.** Own chain definitions instead of `viem/chains` (test compares them with viem's). The downloaded
@@ -98,7 +98,7 @@ ranking is kept until the sync finishes, so an interrupted start resumes without
 pauses CoinGecko for 6 hours; a stock sync that got data is not repeated for 7 days.
 
 **Shutdown.** `SIGTERM`: loops stop first (they no longer re-arm), scans and trade steps in progress finish (up to
-`ACCRUE_SHUTDOWN_GRACE_SEC`, 20 s), held scan positions are written, event streams are closed, the WAL is checkpointed.
+`DIVERSIFY_SHUTDOWN_GRACE_SEC`, 20 s), held scan positions are written, event streams are closed, the WAL is checkpointed.
 A signed transaction is stored before it is sent, so a hard kill loses nothing either; it only costs a re-scan.
 
 **Docker.** Production dependencies are installed in their own stage (no pnpm in the final image), without `*.d.ts` and
@@ -120,11 +120,11 @@ docker compose --profile on-demand stop
 One command that starts, works and stops by itself once nothing is left to do (caught up, no unfinished trade for 30 s):
 
 ```sh
-docker compose --profile on-demand run --rm --service-ports -e ACCRUE_EXIT_WHEN_IDLE_SEC=30 accrue-on-demand
+docker compose --profile on-demand run --rm --service-ports -e DIVERSIFY_EXIT_WHEN_IDLE_SEC=30 diversify-on-demand
 ```
 
-Never run `accrue` and `accrue-on-demand` together (same data volume): the second refuses to start. What
-`ACCRUE_MODE=on_demand` changes: token lists and ranks are downloaded after the catch-up (ranks weekly, not daily);
+Never run `diversify` and `diversify-on-demand` together (same data volume): the second refuses to start. What
+`DIVERSIFY_MODE=on_demand` changes: token lists and ranks are downloaded after the catch-up (ranks weekly, not daily);
 nothing else - trading rules, limits and live-mode switches are identical. `/api/ready` is public and carries states
 and block counts only. Due batches are created by the first scheduler pass after the catch-up; "idle" additionally means
 no unfinished trade for 12 s, so a batch committed by the scheduler has started before the engine reports idle.
@@ -132,7 +132,7 @@ no unfinished trade for 12 s, so a batch committed by the scheduler has started 
 **Memory (Raspberry Pi and other small hosts).** Measured: 130-135 MB resident idle (150-230 MB with all three chains
 running), 400 MB peak during the very first start while token lists are downloaded and parsed once, 370 MB with
 `--max-old-space-size=160`. `mem_limit: 512m` is comfortable; the commented `NODE_OPTIONS=--max-old-space-size=192` in
-`docker-compose.yml` keeps the heap small. Prefer your own RPC key (`ACCRUE_RPC_*`): public nodes rate-limit, and
+`docker-compose.yml` keeps the heap small. Prefer your own RPC key (`DIVERSIFY_RPC_*`): public nodes rate-limit, and
 Solana's per-token-account calls are what they dislike most.
 
 ## Left (ranked)

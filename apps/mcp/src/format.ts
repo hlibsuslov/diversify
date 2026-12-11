@@ -23,7 +23,7 @@ import {
   type Strategy,
   type Token,
   type Wallet,
-} from "@accrue/shared";
+} from "@diversify/shared";
 import type { z } from "zod";
 
 export interface AssetInfo {

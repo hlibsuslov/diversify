@@ -5,7 +5,8 @@ import { useEffect, useSyncExternalStore } from "react";
  * app. It is a class on <html> (set before first paint by index.html), so every screen follows it without changes:
  * numbers use `tabular-nums`, addresses `font-mono`, and anything else sensitive carries `data-private`.
  */
-const KEY = "accrue-privacy";
+/** Read only by the inline script in index.html (before the first paint), which also moves a value saved as "accrue-privacy". */
+const KEY = "diversify-privacy";
 const listeners = new Set<() => void>();
 
 function read(): boolean {

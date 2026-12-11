@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { NATIVE, TRUSTED_RANK_MAX, type ChainKey } from "@accrue/shared";
+import { NATIVE, TRUSTED_RANK_MAX, type ChainKey } from "@diversify/shared";
 import { cleanText, createPacer, getJson, httpsUrlOrNull, type JsonResult, type ProviderOptions } from "./http.ts";
 
 export interface CoinGeckoOptions extends ProviderOptions {

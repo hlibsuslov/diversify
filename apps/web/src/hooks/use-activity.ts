@@ -1,5 +1,5 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { ActivityTrace, Deposit, Execution, ExecutionStatus, ChainKey } from "@accrue/shared";
+import type { ActivityTrace, Deposit, Execution, ExecutionStatus, ChainKey } from "@diversify/shared";
 import { api } from "@/lib/api";
 import { qk } from "@/lib/query-keys";
 import type { ExecutionKind, Page } from "@/lib/types";

@@ -1,4 +1,4 @@
-import type { ChainKey, DexId } from "@accrue/shared";
+import type { ChainKey, DexId } from "@diversify/shared";
 import type { Address } from "viem";
 
 /**

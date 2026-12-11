@@ -23,8 +23,8 @@ import {
   TokenPage,
   Wallet,
   normalizeAsset,
-} from "@accrue/shared";
-import { AccrueApiError } from "./client.ts";
+} from "@diversify/shared";
+import { DiversifyApiError } from "./client.ts";
 import { adminTools } from "./admin-tools.ts";
 import {
   addressBookText,
@@ -82,7 +82,7 @@ function readTools(): Tool[] {
       name: "get_overview",
       title: "Engine overview",
       description:
-        "Current state of the Accrue engine: trading mode (paper or live), kill switch, vault lock state, per-chain health, counts of wallets, strategies, deposits and executions, and 24h volume and fees. Call this first to know whether trades are real.",
+        "Current state of the diversify engine: trading mode (paper or live), kill switch, vault lock state, per-chain health, counts of wallets, strategies, deposits and executions, and 24h volume and fees. Call this first to know whether trades are real.",
       inputSchema: {},
       annotations: READ_ONLY,
       async run(_args, { api }) {
@@ -255,7 +255,7 @@ function readTools(): Tool[] {
         try {
           preview = await api.post(`/api/strategies/${encodeURIComponent(strategyId)}/preview`, {}, BatchPreview, { timeoutMs: 90_000 });
         } catch (error) {
-          if (error instanceof AccrueApiError && error.status === 409) {
+          if (error instanceof DiversifyApiError && error.status === 409) {
             throw new ToolError(
               `${error.message} A strategy only receives deposits while it is enabled, so a new disabled strategy has an empty pot. To check liquidity, price impact and fees before enabling, use quote_swap for a representative amount of each basket token and get_wallet_gas.`,
             );

@@ -115,7 +115,7 @@ change revokes all passkeys.
 
 Requiring a passkey in addition to the wallet signature would harden the session. It adds no new path to
 the keys, so it is not a threat; but it adds a lockout risk (lost passkey = no session, and there is no
-recovery channel other than editing `ACCRUE_ADMIN_ADDRESSES` on the host), and the sensitive actions
+recovery channel other than editing `DIVERSIFY_ADMIN_ADDRESSES` on the host), and the sensitive actions
 already require the master password. Passkey *instead of* the wallet would add a second, independent way
 to obtain a session, i.e. a new path: not acceptable without a reason.
 
@@ -128,7 +128,9 @@ to obtain a session, i.e. a new path: not acceptable without a reason.
   ES256 with DER signatures, Ed25519, RS256), all in `vault/webauthn.ts` with unit tests against a software
   authenticator. `@simplewebauthn/server` would add several transitive packages (ASN.1, CBOR, base64) for
   attestation formats we deliberately do not verify (`attestation: "none"`).
-- **KEK** = `HKDF-SHA256(ikm = prf_output, salt = per-credential salt, info = "accrue/vault-kek/v1")`.
+- **KEK** = `HKDF-SHA256(ikm = prf_output, salt = per-credential salt, info = "accrue/vault-kek/v1")`. The `info`
+  string keeps the project's former name: it is a frozen identifier (changing it would make every registered passkey
+  unusable), see `PASSKEY_KEK_INFO` in `apps/server/src/vault/vault.ts`.
   Wrap = the vault's normal AES-256-GCM seal of the 32-byte master key with
   AAD `passkey:v1:<credentialId>:<header.salt>`.
 - **Storage**: `settings` key `vault.passkeys` (credential id, name, RP ID, public JWK, alg, counter, PRF salt,

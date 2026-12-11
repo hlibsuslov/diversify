@@ -1,4 +1,4 @@
-import type { StockInfo, Token } from "@accrue/shared";
+import type { StockInfo, Token } from "@diversify/shared";
 
 export const PROVIDER_NAME: Record<StockInfo["provider"], string> = { xstocks: "xStocks", ondo: "Ondo" };
 

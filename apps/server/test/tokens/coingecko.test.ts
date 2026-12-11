@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { NATIVE } from "@accrue/shared";
+import { NATIVE } from "@diversify/shared";
 import { fetchCoinGeckoTop, mapRankedAssets } from "../../src/tokens/providers/coingecko.ts";
 import { getJson } from "../../src/tokens/providers/http.ts";
 import { errorCollector, json, mockFetch, requestedUrls } from "./mockFetch.ts";

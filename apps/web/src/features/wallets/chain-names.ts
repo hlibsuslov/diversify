@@ -1,4 +1,4 @@
-import { CHAINS, type ChainKey } from "@accrue/shared";
+import { CHAINS, type ChainKey } from "@diversify/shared";
 import { tNow } from "@/lib/i18n";
 
 /** "BNB Smart Chain (testnet)" reads as "BNB Chain" in buttons and tabs. */

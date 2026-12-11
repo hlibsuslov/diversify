@@ -1,25 +1,50 @@
 import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
-import { AccrueApiError, ConfigError, createClient, isInsecureRemote, loadConfig, mapHttpError } from "../src/client.ts";
+import { DiversifyApiError, ConfigError, createClient, isInsecureRemote, loadConfig, mapHttpError } from "../src/client.ts";
 import { fakeApi } from "./helpers.ts";
 
 describe("loadConfig", () => {
-  it("requires ACCRUE_API_KEY and defaults the URL", () => {
+  it("requires DIVERSIFY_API_KEY and defaults the URL", () => {
     expect(() => loadConfig({})).toThrow(ConfigError);
-    expect(() => loadConfig({ ACCRUE_API_KEY: "  " })).toThrow(/ACCRUE_API_KEY/);
-    expect(loadConfig({ ACCRUE_API_KEY: "k" })).toEqual({ baseUrl: "http://127.0.0.1:8787", apiKey: "k" });
+    expect(() => loadConfig({ DIVERSIFY_API_KEY: "  " })).toThrow(/DIVERSIFY_API_KEY/);
+    expect(loadConfig({ DIVERSIFY_API_KEY: "k" })).toEqual({ baseUrl: "http://127.0.0.1:8787", apiKey: "k", deprecatedEnv: [] });
   });
 
   it("normalises the URL and rejects bad ones", () => {
-    expect(loadConfig({ ACCRUE_API_KEY: "k", ACCRUE_URL: "https://accrue.example.com/base/" }).baseUrl).toBe("https://accrue.example.com/base");
-    expect(() => loadConfig({ ACCRUE_API_KEY: "k", ACCRUE_URL: "not a url" })).toThrow(/valid URL/);
-    expect(() => loadConfig({ ACCRUE_API_KEY: "k", ACCRUE_URL: "ftp://host" })).toThrow(/http/);
+    expect(loadConfig({ DIVERSIFY_API_KEY: "k", DIVERSIFY_URL: "https://diversify.example.com/base/" }).baseUrl).toBe("https://diversify.example.com/base");
+    expect(() => loadConfig({ DIVERSIFY_API_KEY: "k", DIVERSIFY_URL: "not a url" })).toThrow(/valid URL/);
+    expect(() => loadConfig({ DIVERSIFY_API_KEY: "k", DIVERSIFY_URL: "ftp://host" })).toThrow(/http/);
+  });
+
+  it("still reads the former ACCRUE_* names, with a deprecation line for each", () => {
+    expect(loadConfig({ ACCRUE_API_KEY: "k", ACCRUE_URL: "http://10.0.0.2:8787" })).toEqual({
+      baseUrl: "http://10.0.0.2:8787",
+      apiKey: "k",
+      deprecatedEnv: [
+        "ACCRUE_URL is deprecated, use DIVERSIFY_URL (support ends in 0.4.0)",
+        "ACCRUE_API_KEY is deprecated, use DIVERSIFY_API_KEY (support ends in 0.4.0)",
+      ],
+    });
+    // The same value under both names is no conflict and no warning.
+    expect(loadConfig({ DIVERSIFY_API_KEY: "k", ACCRUE_API_KEY: "k" }).deprecatedEnv).toEqual([]);
+  });
+
+  it("refuses two different values for one setting and never prints the key", () => {
+    const run = () => loadConfig({ DIVERSIFY_API_KEY: "new-secret", ACCRUE_API_KEY: "old-secret", DIVERSIFY_URL: "http://a:1", ACCRUE_URL: "http://b:2" });
+    expect(run).toThrow(ConfigError);
+    expect(run).toThrow(/DIVERSIFY_URL="http:\/\/a:1" and ACCRUE_URL="http:\/\/b:2" differ/);
+    expect(run).toThrow(/DIVERSIFY_API_KEY \(set\) and ACCRUE_API_KEY \(set\) differ/);
+    try {
+      run();
+    } catch (error) {
+      expect((error as Error).message).not.toMatch(/new-secret|old-secret/);
+    }
   });
 
   it("flags plain http to non-local hosts", () => {
     expect(isInsecureRemote("http://127.0.0.1:8787")).toBe(false);
     expect(isInsecureRemote("http://localhost:8787")).toBe(false);
-    expect(isInsecureRemote("https://accrue.example.com")).toBe(false);
+    expect(isInsecureRemote("https://diversify.example.com")).toBe(false);
     expect(isInsecureRemote("http://192.168.1.10:8787")).toBe(true);
   });
 });
@@ -28,7 +53,7 @@ describe("mapHttpError", () => {
   const body = (message: string) => JSON.stringify({ error: "x", message });
 
   it.each([
-    [401, "", "auth", /Authentication failed.*ACCRUE_API_KEY/],
+    [401, "", "auth", /Authentication failed.*DIVERSIFY_API_KEY/],
     [403, body("scope read"), "forbidden", /Forbidden \(403\): scope read.*control/],
     [404, body("no such wallet"), "not_found", /Not found: no such wallet/],
     [400, body("bad amount"), "invalid", /Invalid request \(400\): bad amount/],
@@ -39,7 +64,7 @@ describe("mapHttpError", () => {
     [409, body("already running"), "rejected", /rejected \(409\): already running/],
   ] as const)("maps HTTP %i to %s", (status, raw, kind, message) => {
     const error = mapHttpError(status, raw, null);
-    expect(error).toBeInstanceOf(AccrueApiError);
+    expect(error).toBeInstanceOf(DiversifyApiError);
     expect(error.kind).toBe(kind);
     expect(error.status).toBe(status);
     expect(error.message).toMatch(message);
@@ -83,11 +108,11 @@ describe("createClient", () => {
     const api = createClient({ baseUrl: "http://127.0.0.1:8787", apiKey: "super-secret" }, fetchMock as unknown as typeof fetch);
     const error = await api.get("/api/overview", z.unknown()).catch((e: unknown) => e);
 
-    expect(error).toBeInstanceOf(AccrueApiError);
-    expect((error as AccrueApiError).kind).toBe("network");
-    expect((error as AccrueApiError).message).toContain("ECONNREFUSED");
-    expect((error as AccrueApiError).message).toContain("http://127.0.0.1:8787");
-    expect((error as AccrueApiError).message).not.toContain("super-secret");
+    expect(error).toBeInstanceOf(DiversifyApiError);
+    expect((error as DiversifyApiError).kind).toBe("network");
+    expect((error as DiversifyApiError).message).toContain("ECONNREFUSED");
+    expect((error as DiversifyApiError).message).toContain("http://127.0.0.1:8787");
+    expect((error as DiversifyApiError).message).not.toContain("super-secret");
   });
 
   it("maps timeouts", async () => {

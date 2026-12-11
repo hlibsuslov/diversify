@@ -1,41 +1,45 @@
-# Accrue — local deployment. The panel is published on 127.0.0.1 only; reach it from another
+# diversify — local deployment. The panel is published on 127.0.0.1 only; reach it from another
 # machine through an SSH tunnel or a VPN, never by exposing the port to the internet.
+#
+# Upgrading from 0.2.x (when the project was called accrue)? Read UPGRADING.md first: stop the old stack with
+# `docker compose down --remove-orphans` before pulling, and bring your data volume along, or the panel starts empty.
 #
 # Two ways to run it (never both at once: they share the data volume, and a second engine on the same
 # database is refused at start-up):
-#   always on      docker compose up -d --build                      (service `accrue`)
-#   only when needed (laptop)                                        (service `accrue-on-demand`)
+#   always on      docker compose up -d --build                      (service `diversify`)
+#   only when needed (laptop)                                        (service `diversify-on-demand`)
 #       docker compose --profile on-demand up -d --wait              start; returns when the container is up
 #       curl -fs http://127.0.0.1:8787/api/ready                     200 once it has caught up with the chains
 #       docker compose --profile on-demand stop                      stop (waits for work in progress, loses nothing)
 #     or let it stop itself once there is nothing left to do:
-#       docker compose --profile on-demand run --rm --service-ports -e ACCRUE_EXIT_WHEN_IDLE_SEC=30 accrue-on-demand
+#       docker compose --profile on-demand run --rm --service-ports -e DIVERSIFY_EXIT_WHEN_IDLE_SEC=30 diversify-on-demand
 #   Details and measurements: docs/PERFORMANCE.md
+name: diversify
 services:
-  accrue:
+  diversify:
     build: .
-    image: accrue:local
-    container_name: accrue
+    image: diversify:local
+    container_name: diversify
     restart: unless-stopped
     ports:
-      - "127.0.0.1:${ACCRUE_PORT:-8787}:8787"
+      - "127.0.0.1:${DIVERSIFY_PORT:-8787}:8787"
     env_file:
       - path: .env
         required: false
     environment:
-      ACCRUE_HOST: 0.0.0.0
-      ACCRUE_PORT: 8787
-      ACCRUE_DATA_DIR: /data
+      DIVERSIFY_HOST: 0.0.0.0
+      DIVERSIFY_PORT: 8787
+      DIVERSIFY_DATA_DIR: /data
       # Unattended restarts: uncomment together with the `secrets` blocks below so the vault unlocks
       # itself after a reboot. Without it the engine waits until you unlock it in the panel.
-      # ACCRUE_MASTER_PASSWORD_FILE: /run/secrets/master_password
+      # DIVERSIFY_MASTER_PASSWORD_FILE: /run/secrets/master_password
       # Small boxes (Raspberry Pi 4 GB and below): keep the JavaScript heap small. Measured: ~130-230 MB resident when
       # idle, ~400 MB peak during the very first start (token lists are downloaded once).
       # NODE_OPTIONS: --max-old-space-size=192
     # secrets:
     #   - master_password
     volumes:
-      - accrue-data:/data
+      - diversify-data:/data
     read_only: true
     tmpfs:
       - /tmp
@@ -43,7 +47,7 @@ services:
       - no-new-privileges:true
     cap_drop:
       - ALL
-    # Time for scans and trade steps in progress to finish and for the database to be closed cleanly (ACCRUE_SHUTDOWN_GRACE_SEC is 20 s).
+    # Time for scans and trade steps in progress to finish and for the database to be closed cleanly (DIVERSIFY_SHUTDOWN_GRACE_SEC is 20 s).
     stop_grace_period: 40s
     # A hard ceiling for small boxes: the engine needs well under 512 MB. Uncomment together with NODE_OPTIONS above.
     # mem_limit: 512m
@@ -52,17 +56,20 @@ services:
       options: { max-size: "10m", max-file: "5" }
 
   # Same image, same data, started only when you ask for it. No restart policy: when you stop it, it stays stopped.
-  accrue-on-demand:
+  diversify-on-demand:
     extends:
-      service: accrue
+      service: diversify
     profiles: ["on-demand"]
-    container_name: accrue-on-demand
+    container_name: diversify-on-demand
     restart: "no"
     environment:
-      ACCRUE_MODE: on_demand
+      DIVERSIFY_MODE: on_demand
 
 volumes:
-  accrue-data:
+  # A fixed name, so the volume no longer depends on the folder the project was cloned into. To keep using the volume
+  # of a 0.2.x installation instead of copying it (UPGRADING.md, option B), set DIVERSIFY_DATA_VOLUME in .env.
+  diversify-data:
+    name: ${DIVERSIFY_DATA_VOLUME:-diversify-data}
 
 # secrets:
 #   master_password:

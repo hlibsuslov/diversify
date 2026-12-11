@@ -7,7 +7,7 @@ Thanks for helping. diversify moves real money, so the bar is "small, tested, ex
 ```sh
 corepack enable            # pnpm via corepack
 pnpm install
-pnpm --filter @accrue/web dev:mock   # UI with an in-memory API, no keys needed
+pnpm --filter @diversify/web dev:mock   # UI with an in-memory API, no keys needed
 pnpm dev                   # server + UI (paper mode, simulator chain)
 ```
 
@@ -17,9 +17,9 @@ Requirements: Node 24+ (Node 26 recommended: the server runs TypeScript natively
 
 ```sh
 pnpm -r typecheck
-pnpm --filter @accrue/server test
-pnpm --filter @accrue/mcp test
-pnpm --filter @accrue/web build
+pnpm --filter @diversify/server test
+pnpm --filter @diversify/mcp test
+pnpm --filter @diversify/web build
 (cd contracts && forge test)   # only if you touched contracts
 ```
 

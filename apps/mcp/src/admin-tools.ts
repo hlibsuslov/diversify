@@ -15,9 +15,9 @@ import {
   WalletRole,
   defaultTriggerAssets,
   normalizeAsset,
-} from "@accrue/shared";
+} from "@diversify/shared";
 import { basketLine, strategyLine, untrusted, untrustedJson, tokenDetailText, units, usd, walletLine } from "./format.ts";
-import type { AccrueClient } from "./client.ts";
+import type { DiversifyClient } from "./client.ts";
 import {
   ADDS,
   CHANGES,
@@ -105,11 +105,11 @@ function definedOnly(values: Record<string, unknown>): Record<string, unknown> {
   return Object.fromEntries(Object.entries(values).filter(([, v]) => v !== undefined));
 }
 
-async function currentStrategy(api: AccrueClient, id: string) {
+async function currentStrategy(api: DiversifyClient, id: string) {
   return api.get(`/api/strategies/${encodeURIComponent(id)}`, Strategy);
 }
 
-async function currentBasket(api: AccrueClient, id: string) {
+async function currentBasket(api: DiversifyClient, id: string) {
   const baskets = await api.get("/api/baskets", z.array(Basket));
   const basket = baskets.find((b) => b.id === id);
   if (!basket) throw new ToolError(`No basket with id ${id}. Use list_baskets to see ids.`);

@@ -1,6 +1,6 @@
 import { useMemo } from "react";
 import { TrendingUpIcon } from "lucide-react";
-import { NATIVE } from "@accrue/shared";
+import { NATIVE } from "@diversify/shared";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ChainIcon } from "@/components/common/chain-icon";
 import { Surface } from "@/components/common/section";

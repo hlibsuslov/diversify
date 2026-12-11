@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { AddressBookCreate, AddressBookEntry } from "@accrue/shared";
+import type { AddressBookCreate, AddressBookEntry } from "@diversify/shared";
 import type { z } from "zod";
 import { api } from "@/lib/api";
 import { qk } from "@/lib/query-keys";

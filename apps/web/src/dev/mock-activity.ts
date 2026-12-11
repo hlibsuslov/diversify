@@ -6,7 +6,7 @@ import {
   batchHealth, CHAINS, legDelivery, NATIVE,
   type ActivityFeedItem, type ActivityFeedPage, type ActivityTrace, type AddressBookEntry, type BatchSummary, type Basket, type ChainKey, type Deposit,
   type Execution, type Strategy, type TraceSource, type Wallet,
-} from "@accrue/shared";
+} from "@diversify/shared";
 import { hex, iso, T } from "./mock-data";
 
 const MIN = 60_000;

@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { CallToolResult, ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
-import { BaseUnits, NATIVE, Token, Wallet, normalizeAsset, parseUnits, type ChainKey } from "@accrue/shared";
-import { AccrueApiError, type AccrueClient } from "./client.ts";
+import { BaseUnits, NATIVE, Token, Wallet, normalizeAsset, parseUnits, type ChainKey } from "@diversify/shared";
+import { DiversifyApiError, type DiversifyClient } from "./client.ts";
 import { nativeInfo, untrusted, UNTRUSTED_NOTE, UNTRUSTED_OPEN, type AssetInfo, type AssetLookup } from "./format.ts";
 
 // ---------- tool plumbing ----------
@@ -16,7 +16,7 @@ export interface ToolOutput {
 }
 
 export interface ToolContext {
-  api: AccrueClient;
+  api: DiversifyClient;
   resolveAssets: AssetResolver;
 }
 
@@ -75,7 +75,7 @@ export function defineTool<S extends Shape>(def: ToolDef<S>): Tool {
         const out = await def.run(parsed.data, ctx);
         return { content: [{ type: "text", text: withUntrustedNote(out.text) }], structuredContent: out.data };
       } catch (error) {
-        if (error instanceof AccrueApiError || error instanceof ToolError) return errorResult(error.message);
+        if (error instanceof DiversifyApiError || error instanceof ToolError) return errorResult(error.message);
         return errorResult(`Unexpected error: ${error instanceof Error ? error.message : String(error)}`);
       }
     },
@@ -106,7 +106,7 @@ export function tokenPath(chain: ChainKey, address: string): string {
  * Resolves token symbols and decimals through GET /api/tokens/:chain/:address. A token that cannot be
  * looked up only means its amounts are shown as raw base units. Successful lookups are cached.
  */
-export function createAssetResolver(api: AccrueClient): AssetResolver {
+export function createAssetResolver(api: DiversifyClient): AssetResolver {
   const known = new Map<string, AssetInfo>();
   const keyOf = (chain: ChainKey, asset: string) => `${chain}:${normalizeAsset(chain, asset)}`;
 
@@ -130,11 +130,11 @@ export function createAssetResolver(api: AccrueClient): AssetResolver {
   };
 }
 
-export function createToolContext(api: AccrueClient): ToolContext {
+export function createToolContext(api: DiversifyClient): ToolContext {
   return { api, resolveAssets: createAssetResolver(api) };
 }
 
-export async function findWallet(api: AccrueClient, walletId: string): Promise<z.output<typeof Wallet>> {
+export async function findWallet(api: DiversifyClient, walletId: string): Promise<z.output<typeof Wallet>> {
   const wallets = await api.get("/api/wallets", z.array(Wallet));
   const wallet = wallets.find((w) => w.id === walletId);
   if (!wallet) throw new ToolError(`No wallet with id ${walletId}. Use list_wallets to see ids.`);

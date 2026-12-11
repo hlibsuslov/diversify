@@ -1,5 +1,5 @@
 import { useMemo, type ReactNode } from "react";
-import type { Overview } from "@accrue/shared";
+import type { Overview } from "@diversify/shared";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Surface } from "@/components/common/section";
 import { useDeposits } from "@/hooks/use-activity";

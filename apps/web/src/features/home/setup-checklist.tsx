@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { Link } from "react-router";
-import type { AddressBookEntry } from "@accrue/shared";
+import type { AddressBookEntry } from "@diversify/shared";
 import { useAddressBook } from "@/hooks/use-address-book";
 import { useVault } from "@/hooks/use-vault";
 import { useT } from "@/lib/i18n";

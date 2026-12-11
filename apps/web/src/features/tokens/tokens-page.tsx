@@ -1,7 +1,7 @@
 import { useMemo, useRef } from "react";
 import { CoinsIcon, RefreshCwIcon, SearchXIcon } from "lucide-react";
 import { toast } from "sonner";
-import type { ChainKey, Token } from "@accrue/shared";
+import type { ChainKey, Token } from "@diversify/shared";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";

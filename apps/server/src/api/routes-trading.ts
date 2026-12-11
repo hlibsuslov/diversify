@@ -2,7 +2,7 @@ import {
   Analytics, AnalyticsQuery, applyBps, Balance, BaseUnits, CHAINS, ChainKey, Deposit, DepositQuery, Execution, ExecutionQuery, ManualTrade,
   NATIVE, normalizeAsset, QuoteRequest, QuoteView, SimulateDeposit, Strategy, StrategyInput, toFloat, Token, TokenImport, TokenPage,
   TokenPatch, TokenQuery, Wallet, WalletUpdate, Withdraw, type ChainKey as ChainKeyT,
-} from "@accrue/shared";
+} from "@diversify/shared";
 import { z } from "zod";
 import type { App } from "../app.ts";
 import type { ChainDriver, SwapQuote } from "../chains/types.ts";
@@ -26,7 +26,7 @@ export function registerTradingRoutes(r: ZodApi, app: App): void {
     return w;
   };
   const driver = (chain: ChainKeyT): ChainDriver => {
-    if (!app.chains.enabled(chain)) throw new HttpError(400, "chain_disabled", `${CHAINS[chain].name} is disabled on this server (ACCRUE_CHAINS)`);
+    if (!app.chains.enabled(chain)) throw new HttpError(400, "chain_disabled", `${CHAINS[chain].name} is disabled on this server (DIVERSIFY_CHAINS)`);
     return app.chains.get(chain);
   };
   const asset = (chain: ChainKeyT, a: string): string => {

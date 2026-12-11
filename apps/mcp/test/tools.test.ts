@@ -1,4 +1,4 @@
-import { defaultSources } from "@accrue/shared";
+import { defaultSources } from "@diversify/shared";
 import { describe, expect, it } from "vitest";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
@@ -336,7 +336,7 @@ describe("control tool handlers", () => {
 describe("over the MCP protocol", () => {
   async function connect(routes: Parameters<typeof fakeApi>[0]) {
     const { api, calls } = fakeApi(routes);
-    const server = new McpServer({ name: "accrue", version: "0.0.0" });
+    const server = new McpServer({ name: "diversify", version: "0.0.0" });
     registerTools(server, createToolContext(api));
     registerPrompts(server);
     const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
@@ -392,8 +392,8 @@ describe("over the MCP protocol", () => {
     const { client } = await connect({});
 
     const { resources } = await client.listResources();
-    expect(resources.map((r) => r.uri)).toEqual(["accrue://guide"]);
-    const guide = await client.readResource({ uri: "accrue://guide" });
+    expect(resources.map((r) => r.uri)).toEqual(["diversify://guide"]);
+    const guide = await client.readResource({ uri: "diversify://guide" });
     expect((guide.contents[0] as { text: string }).text).toContain("What no key can ever do");
 
     const { prompts } = await client.listPrompts();
@@ -405,5 +405,14 @@ describe("over the MCP protocol", () => {
     expect(design.messages[0]?.role).toBe("user");
     expect(text).toContain("Budget per deposit: 10 USD");
     expect(text).toContain("Chains: solana, bsc");
+  });
+
+  it("still answers the guide's address from before the rename, without listing it", async () => {
+    const { client } = await connect({});
+    const current = await client.readResource({ uri: "diversify://guide" });
+    const former = await client.readResource({ uri: "accrue://guide" });
+    expect((former.contents[0] as { text: string }).text).toBe((current.contents[0] as { text: string }).text);
+    expect(former.contents[0]?.uri).toBe("accrue://guide");
+    expect((await client.listResources()).resources.map((r) => r.uri)).not.toContain("accrue://guide");
   });
 });

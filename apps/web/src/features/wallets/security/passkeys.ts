@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { VaultStatus } from "@accrue/shared";
+import type { VaultStatus } from "@diversify/shared";
 import { api } from "@/lib/api";
 import { qk } from "@/lib/query-keys";
 import { tNow } from "@/lib/i18n";
@@ -120,8 +120,8 @@ async function registerPasskey(name: string, password: string): Promise<Passkey[
   return ceremony(async () => {
     const cred = (await navigator.credentials.create({
       publicKey: {
-        rp: { id: o.rpId, name: "Accrue" },
-        user: { id: toBytes(o.userId), name: `accrue-vault@${o.rpId}`, displayName: "Accrue vault" },
+        rp: { id: o.rpId, name: "diversify" },
+        user: { id: toBytes(o.userId), name: `diversify-vault@${o.rpId}`, displayName: "diversify vault" },
         challenge: toBytes(o.challenge),
         pubKeyCredParams: o.algs.map((alg) => ({ type: "public-key" as const, alg })),
         excludeCredentials: o.excludeCredentials.map(descriptor),

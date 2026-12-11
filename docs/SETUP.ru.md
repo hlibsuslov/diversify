@@ -1,11 +1,11 @@
-# Accrue — развёртывание, настройка и тестирование
+# diversify — развёртывание, настройка и тестирование
 
-Accrue — локальная система автопокупки токенов: следит за вашими депозитными кошельками в Ethereum,
+diversify — локальная система автопокупки токенов: следит за вашими депозитными кошельками в Ethereum,
 BNB Smart Chain и Solana и с каждого поступления покупает выбранные токены через Uniswap, PancakeSwap или
 Jupiter на заданный процент. Всё работает на вашем сервере: база SQLite, ключи зашифрованы и
 подписываются локально, облачного бэкенда нет.
 
-> **Реальные сделки выключены.** Они возможны только когда одновременно: `ACCRUE_ALLOW_LIVE=true` в `.env`
+> **Реальные сделки выключены.** Они возможны только когда одновременно: `DIVERSIFY_ALLOW_LIVE=true` в `.env`
 > и в админке включён режим LIVE с вводом фразы подтверждения. До этого система работает в бумажном
 > режиме: находит депозиты, получает котировки, симулирует, но ничего не подписывает.
 
@@ -14,16 +14,17 @@ Jupiter на заданный процент. Всё работает на ва�
 ### Вариант A — Docker (рекомендуется для постоянной работы)
 
 ```bash
-cp .env.example .env              # ACCRUE_ALLOW_LIVE оставить false
+cp .env.example .env              # DIVERSIFY_ALLOW_LIVE оставить false
 docker compose up -d --build
-docker compose logs accrue        # в логе будет одноразовый setup-код
+docker compose logs diversify     # в логе будет одноразовый setup-код
 ```
 
 Панель: http://127.0.0.1:8787. Порт открыт только на локальном интерфейсе. С другого компьютера —
 через SSH-туннель: `ssh -L 8787:127.0.0.1:8787 user@server`, затем http://127.0.0.1:8787 у себя.
 
-Обновление: `git pull && docker compose up -d --build`. Данные лежат в томе `accrue-data` и переживают
-пересборку. Резервная копия: `docker run --rm -v accrue_accrue-data:/d -v "$PWD":/b alpine tar czf /b/accrue-backup.tgz -C /d .`
+Обновление: `git pull && docker compose up -d --build`. Данные лежат в томе `diversify-data` и переживают
+пересборку. Обновляетесь с 0.2.x (тогда проект назывался accrue)? Сначала прочитайте [UPGRADING.md](../UPGRADING.md):
+у тома новое имя. Резервная копия: `docker run --rm -v diversify-data:/d -v "$PWD":/b alpine tar czf /b/diversify-backup.tgz -C /d .`
 (в архиве база с зашифрованными ключами — храните её как секрет).
 
 ### Вариант B — Node.js
@@ -32,7 +33,7 @@ docker compose logs accrue        # в логе будет одноразовы�
 
 ```bash
 pnpm install
-pnpm --filter @accrue/web build
+pnpm --filter @diversify/web build
 pnpm start                        # http://127.0.0.1:8787
 ```
 
@@ -47,8 +48,8 @@ pnpm start                        # http://127.0.0.1:8787
 3. Создайте мастер-пароль хранилища (от 12 символов). Им шифруются приватные ключи. **Восстановить его
    невозможно** — без пароля ключи из базы не расшифровать.
 
-Владельцев можно задать заранее: `ACCRUE_ADMIN_ADDRESSES=0x…,Solana…` в `.env`.
-Потеряли кошелёк владельца: `pnpm cli reset-owner` (в Docker: `docker compose exec accrue node apps/server/src/cli.ts reset-owner`), перезапуск, новый setup-код.
+Владельцев можно задать заранее: `DIVERSIFY_ADMIN_ADDRESSES=0x…,Solana…` в `.env`.
+Потеряли кошелёк владельца: `pnpm cli reset-owner` (в Docker: `docker compose exec diversify node apps/server/src/cli.ts reset-owner`), перезапуск, новый setup-код.
 
 ## 3. Настройка
 
@@ -95,7 +96,7 @@ pnpm start                        # http://127.0.0.1:8787
 
 ### RPC
 Публичные RPC подходят для проверки, для постоянной работы укажите свои в `.env`
-(`ACCRUE_RPC_ETHEREUM`, `ACCRUE_RPC_BSC`, `ACCRUE_RPC_SOLANA`; можно несколько через запятую — резерв).
+(`DIVERSIFY_RPC_ETHEREUM`, `DIVERSIFY_RPC_BSC`, `DIVERSIFY_RPC_SOLANA`; можно несколько через запятую — резерв).
 Публичный RPC Solana для круглосуточного мониторинга не годится — возьмите Helius, QuickNode и т.п.
 
 ## 4. Тестирование
@@ -120,13 +121,13 @@ pnpm typecheck
 подписываются. Кнопка Simulate deposit в реальной сети всегда даёт бумажную сделку, даже в режиме LIVE.
 
 ### Тестнеты
-`ACCRUE_CHAINS=sepolia,bsc-testnet,solana-devnet,mock` — тестовые монеты с кранов. Jupiter работает только
+`DIVERSIFY_CHAINS=sepolia,bsc-testnet,solana-devnet,mock` — тестовые монеты с кранов. Jupiter работает только
 в mainnet: на devnet доступны мониторинг и переводы.
 
 ## 5. Включение реальных сделок (только когда будете готовы)
 
 1. Проверьте всё в бумажном режиме и на малых суммах.
-2. `.env`: `ACCRUE_ALLOW_LIVE=true`, перезапуск.
+2. `.env`: `DIVERSIFY_ALLOW_LIVE=true`, перезапуск.
 3. Settings → Trading mode → LIVE, введите фразу `I understand real funds will be spent`.
 4. Для автозапуска после перезагрузки сервера: пароль в `secrets/master_password.txt`, раскомментируйте
    блоки `secrets` в `docker-compose.yml`. Иначе после рестарта движок ждёт разблокировки в панели.
@@ -141,7 +142,7 @@ Settings → API keys → создать ключ (`read` — только чт�
 аварийная остановка). Подключение к Claude Code:
 
 ```bash
-claude mcp add accrue --env ACCRUE_API_KEY=acr_… -- node /путь/к/accrue/apps/mcp/src/main.ts
+claude mcp add diversify --env DIVERSIFY_API_KEY=acr_… -- node /путь/к/diversify/apps/mcp/src/main.ts
 ```
 
 Подробности — `apps/mcp/README.md`. Через MCP нельзя управлять ключами, выводить средства, торговать

@@ -1,16 +1,16 @@
 {
-  "name": "@accrue/mcp",
+  "name": "@diversify/mcp",
   "version": "0.2.0",
   "private": true,
   "type": "module",
-  "bin": { "accrue-mcp": "./src/main.ts" },
+  "bin": { "diversify-mcp": "./src/main.ts", "accrue-mcp": "./src/legacy-bin.ts" },
   "scripts": {
     "start": "node src/main.ts",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
   },
   "dependencies": {
-    "@accrue/shared": "workspace:*",
+    "@diversify/shared": "workspace:*",
     "@modelcontextprotocol/sdk": "^1.32.2",
     "zod": "^4.6.7"
   },

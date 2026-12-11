@@ -1,4 +1,4 @@
-import { CHAINS, type ChainKey, type RpcTestResult } from "@accrue/shared";
+import { CHAINS, type ChainKey, type RpcTestResult } from "@diversify/shared";
 
 const TIMEOUT_MS = 8_000;
 

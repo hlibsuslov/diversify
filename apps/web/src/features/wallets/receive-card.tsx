@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { ExternalLinkIcon } from "lucide-react";
-import { CHAINS, explorerUrl, type ChainKey, type Wallet } from "@accrue/shared";
+import { CHAINS, explorerUrl, type ChainKey, type Wallet } from "@diversify/shared";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";

@@ -1,4 +1,4 @@
-import { ErrorBody } from "@accrue/shared";
+import { EnvConflictError, ErrorBody, resolveEnv, type ResolvedEnv } from "@diversify/shared";
 import type { z } from "zod";
 
 const DEFAULT_URL = "http://127.0.0.1:8787";
@@ -17,25 +17,39 @@ export class ConfigError extends Error {
   }
 }
 
-/** Reads ACCRUE_URL (default http://127.0.0.1:8787) and ACCRUE_API_KEY (required). */
-export function loadConfig(env: Record<string, string | undefined>): ClientConfig {
-  const apiKey = env.ACCRUE_API_KEY?.trim();
+/** Environment variables the MCP server reads; until 0.4.0 their former ACCRUE_* names work too (with a warning). */
+const ENV_NAMES = ["DIVERSIFY_URL", "DIVERSIFY_API_KEY"] as const;
+
+/**
+ * Reads DIVERSIFY_URL (default http://127.0.0.1:8787) and DIVERSIFY_API_KEY (required), or their former names
+ * ACCRUE_URL and ACCRUE_API_KEY. `deprecatedEnv` lists the former names in use, for one warning on stderr.
+ */
+export function loadConfig(env: Record<string, string | undefined>): ClientConfig & { deprecatedEnv: string[] } {
+  let resolved: ResolvedEnv<(typeof ENV_NAMES)[number]>;
+  try {
+    resolved = resolveEnv(ENV_NAMES, env);
+  } catch (error) {
+    if (error instanceof EnvConflictError) throw new ConfigError(error.message);
+    throw error;
+  }
+  const { values, deprecated } = resolved;
+  const apiKey = values.DIVERSIFY_API_KEY?.trim();
   if (!apiKey) {
     throw new ConfigError(
-      "ACCRUE_API_KEY is not set. Create an API key in the Accrue admin panel under Settings > API keys and pass it in the MCP server's environment.",
+      "DIVERSIFY_API_KEY is not set. Create an API key in the diversify admin panel under Settings > API keys and pass it in the MCP server's environment.",
     );
   }
-  const rawUrl = env.ACCRUE_URL?.trim() || DEFAULT_URL;
+  const rawUrl = values.DIVERSIFY_URL?.trim() || DEFAULT_URL;
   let url: URL;
   try {
     url = new URL(rawUrl);
   } catch {
-    throw new ConfigError(`ACCRUE_URL is not a valid URL: ${rawUrl}`);
+    throw new ConfigError(`DIVERSIFY_URL is not a valid URL: ${rawUrl}`);
   }
   if (url.protocol !== "http:" && url.protocol !== "https:") {
-    throw new ConfigError(`ACCRUE_URL must start with http:// or https://, got ${url.protocol}//`);
+    throw new ConfigError(`DIVERSIFY_URL must start with http:// or https://, got ${url.protocol}//`);
   }
-  return { baseUrl: url.origin + url.pathname.replace(/\/+$/, ""), apiKey };
+  return { baseUrl: url.origin + url.pathname.replace(/\/+$/, ""), apiKey, deprecatedEnv: deprecated };
 }
 
 /** True when sending the API key to this URL would expose it on the network in clear text. */
@@ -57,14 +71,14 @@ export type ApiErrorKind =
   | "timeout"
   | "protocol";
 
-/** Every failure of a call to the Accrue API, with a message that is safe and useful to show to the model. */
-export class AccrueApiError extends Error {
+/** Every failure of a call to the diversify API, with a message that is safe and useful to show to the model. */
+export class DiversifyApiError extends Error {
   readonly kind: ApiErrorKind;
   readonly status: number | null;
 
   constructor(kind: ApiErrorKind, message: string, status: number | null = null) {
     super(message);
-    this.name = "AccrueApiError";
+    this.name = "DiversifyApiError";
     this.kind = kind;
     this.status = status;
   }
@@ -77,7 +91,7 @@ export interface RequestOptions {
   timeoutMs?: number;
 }
 
-export interface AccrueClient {
+export interface DiversifyClient {
   get<S extends z.ZodType>(path: string, schema: S, opts?: RequestOptions): Promise<z.output<S>>;
   post<S extends z.ZodType>(path: string, body: unknown, schema: S, opts?: RequestOptions): Promise<z.output<S>>;
   patch<S extends z.ZodType>(path: string, body: unknown, schema: S, opts?: RequestOptions): Promise<z.output<S>>;
@@ -100,34 +114,34 @@ function serverMessage(raw: string): string {
   return snippet(raw);
 }
 
-export function mapHttpError(status: number, raw: string, retryAfter: string | null): AccrueApiError {
+export function mapHttpError(status: number, raw: string, retryAfter: string | null): DiversifyApiError {
   const message = serverMessage(raw);
   const detail = message ? `: ${message}` : "";
   if (status === 401) {
-    return new AccrueApiError(
+    return new DiversifyApiError(
       "auth",
-      "Authentication failed (401): the API key was rejected. Check ACCRUE_API_KEY or create a new key in the admin panel under Settings > API keys.",
+      "Authentication failed (401): the API key was rejected. Check DIVERSIFY_API_KEY or create a new key in the admin panel under Settings > API keys.",
       status,
     );
   }
   if (status === 403) {
-    return new AccrueApiError(
+    return new DiversifyApiError(
       "forbidden",
       `Forbidden (403)${detail}. This API key's scope does not allow the action: set_strategy_enabled, emergency_stop and resume_trading need the "control" scope, and the create, update, delete, import, settings, wallet and run tools need the "admin" scope. Some actions are reserved for the owner and no key can do them.`,
       status,
     );
   }
-  if (status === 404) return new AccrueApiError("not_found", `Not found${detail || ": the requested resource does not exist"}`, status);
-  if (status === 400 || status === 422) return new AccrueApiError("invalid", `Invalid request (${status})${detail}`, status);
+  if (status === 404) return new DiversifyApiError("not_found", `Not found${detail || ": the requested resource does not exist"}`, status);
+  if (status === 400 || status === 422) return new DiversifyApiError("invalid", `Invalid request (${status})${detail}`, status);
   if (status === 429) {
     const wait = retryAfter ? ` Retry after ${retryAfter} s.` : "";
-    return new AccrueApiError("rate_limited", `Rate limited by the Accrue API (429).${wait}`, status);
+    return new DiversifyApiError("rate_limited", `Rate limited by the diversify API (429).${wait}`, status);
   }
-  if (status >= 500) return new AccrueApiError("server", `Accrue server error (${status})${detail}`, status);
-  return new AccrueApiError("rejected", `Request rejected (${status})${detail}`, status);
+  if (status >= 500) return new DiversifyApiError("server", `diversify server error (${status})${detail}`, status);
+  return new DiversifyApiError("rejected", `Request rejected (${status})${detail}`, status);
 }
 
-export function createClient(config: ClientConfig, fetchImpl: typeof fetch = (...args) => fetch(...args)): AccrueClient {
+export function createClient(config: ClientConfig, fetchImpl: typeof fetch = (...args) => fetch(...args)): DiversifyClient {
   async function request<S extends z.ZodType>(
     method: "GET" | "POST" | "PATCH" | "PUT" | "DELETE",
     path: string,
@@ -160,12 +174,12 @@ export function createClient(config: ClientConfig, fetchImpl: typeof fetch = (..
       text = await res.text();
     } catch (error) {
       if (error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError")) {
-        throw new AccrueApiError("timeout", `Accrue did not answer ${label} within ${Math.round(timeoutMs / 1000)} s.`);
+        throw new DiversifyApiError("timeout", `diversify did not answer ${label} within ${Math.round(timeoutMs / 1000)} s.`);
       }
       const cause = error instanceof Error && error.cause instanceof Error ? error.cause.message : error instanceof Error ? error.message : "unknown error";
-      throw new AccrueApiError(
+      throw new DiversifyApiError(
         "network",
-        `Cannot reach Accrue at ${config.baseUrl} (${cause}). Check that the server is running and ACCRUE_URL is correct.`,
+        `Cannot reach diversify at ${config.baseUrl} (${cause}). Check that the server is running and DIVERSIFY_URL is correct.`,
       );
     }
 
@@ -175,15 +189,15 @@ export function createClient(config: ClientConfig, fetchImpl: typeof fetch = (..
     try {
       json = text === "" ? null : JSON.parse(text);
     } catch {
-      throw new AccrueApiError("protocol", `${label} returned a non-JSON response: ${snippet(text)}`, res.status);
+      throw new DiversifyApiError("protocol", `${label} returned a non-JSON response: ${snippet(text)}`, res.status);
     }
     const parsed = schema.safeParse(json);
     if (!parsed.success) {
       const issue = parsed.error.issues[0];
       const where = issue && issue.path.length > 0 ? `${issue.path.join(".")}: ` : "";
-      throw new AccrueApiError(
+      throw new DiversifyApiError(
         "protocol",
-        `${label} returned an unexpected response (${where}${issue?.message ?? "invalid"}). The MCP server and the Accrue API may be out of sync.`,
+        `${label} returned an unexpected response (${where}${issue?.message ?? "invalid"}). The MCP server and the diversify API may be out of sync.`,
         res.status,
       );
     }

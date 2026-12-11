@@ -1,0 +1,11 @@
+{
+  "id": "0f1c2b3a-4d5e-4f60-8a7b-9c0d1e2f3a4b",
+  "chain": "ethereum",
+  "address": "0x9858effd232b4033e47d90003d41ec34ecaeda94",
+  "label": "Fixture wallet",
+  "role": "deposit",
+  "secret": "AVHifcM2wlAyDfnSmPnhlHdK409HHlePtH0114lU399ErjpN/hPm/0GgjIwPDAIIXwkZ74qTXyNUYjDaSA==",
+  "keySource": "seed",
+  "derivationPath": "m/44'/60'/0'/0/0",
+  "hdIndex": 0
+}

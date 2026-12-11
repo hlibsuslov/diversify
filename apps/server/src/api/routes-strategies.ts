@@ -2,7 +2,7 @@ import {
   Analytics, AnalyticsQuery, Basket, BasketChange, basketDiffIsEmpty, CASH, BasketInput, BatchPreview, CHAINS, diffBasket, FundingSource, GasStatus, NATIVE, normalizeAsset, Strategy, StrategyFund,
   StrategyFundResult, StrategyInput,
   toFloat, type BasketDiff, type ChainKey, type StrategyState,
-} from "@accrue/shared";
+} from "@diversify/shared";
 import type { FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { App } from "../app.ts";

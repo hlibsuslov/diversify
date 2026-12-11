@@ -1,4 +1,4 @@
-import { CHAINS } from "@accrue/shared";
+import { CHAINS } from "@diversify/shared";
 import { getAddress } from "viem";
 import { describe, expect, it } from "vitest";
 import { EVM_CHAIN_CONFIG, evmChainConfig, isEvmChainKey } from "../../src/chains/evm/dexes.ts";

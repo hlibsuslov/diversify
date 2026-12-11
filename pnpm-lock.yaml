@@ -187,7 +187,7 @@ importers:
 
   apps/mcp:
     dependencies:
-      '@accrue/shared':
+      '@diversify/shared':
         specifier: workspace:*
         version: link:../../packages/shared
       '@modelcontextprotocol/sdk':
@@ -209,7 +209,7 @@ importers:
 
   apps/server:
     dependencies:
-      '@accrue/shared':
+      '@diversify/shared':
         specifier: workspace:*
         version: link:../../packages/shared
       '@fastify/cookie':
@@ -267,7 +267,7 @@ importers:
 
   apps/web:
     dependencies:
-      '@accrue/shared':
+      '@diversify/shared':
         specifier: workspace:*
         version: link:../../packages/shared
       '@fontsource-variable/inter':

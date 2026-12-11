@@ -1,5 +1,5 @@
 import { ExternalLinkIcon, TriangleAlertIcon } from "lucide-react";
-import { CHAINS, explorerUrl, formatUnits, type Wallet } from "@accrue/shared";
+import { CHAINS, explorerUrl, formatUnits, type Wallet } from "@diversify/shared";
 import { useWalletGas } from "@/hooks/use-wallets";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";

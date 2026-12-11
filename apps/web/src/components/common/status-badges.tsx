@@ -1,4 +1,4 @@
-import type { ExecutionStatus, TokenRisk } from "@accrue/shared";
+import type { ExecutionStatus, TokenRisk } from "@diversify/shared";
 import { Badge } from "@/components/ui/badge";
 import { tNow, useT, type MessageKey } from "@/lib/i18n";
 import type { DepositStatus, EventLevel, ExecutionKind } from "@/lib/types";

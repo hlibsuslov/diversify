@@ -2,7 +2,7 @@ import { useState } from "react";
 import { ChainLabel } from "@/components/common/chain-icon";
 import { CircleDollarSignIcon, PlusIcon, SplitIcon, Trash2Icon } from "lucide-react";
 import { toast } from "sonner";
-import { BasketInput, CASH, CHAINS, TRUSTED_RANK_MAX, type Basket, type ChainKey } from "@accrue/shared";
+import { BasketInput, CASH, CHAINS, TRUSTED_RANK_MAX, type Basket, type ChainKey } from "@diversify/shared";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Field, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";

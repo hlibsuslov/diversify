@@ -1,4 +1,4 @@
-import { ActivityFeedPage, ActivityFeedQuery, ActivityTrace, type ActivityFeedItem } from "@accrue/shared";
+import { ActivityFeedPage, ActivityFeedQuery, ActivityTrace, type ActivityFeedItem } from "@diversify/shared";
 import { z } from "zod";
 import type { App } from "../app.ts";
 import { publicExecution } from "../db/store.ts";

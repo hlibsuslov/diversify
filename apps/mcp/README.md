@@ -1,8 +1,8 @@
-# Accrue MCP server
+# diversify MCP server
 
-A stdio [Model Context Protocol](https://modelcontextprotocol.io) server that lets an AI client (Claude Code, Claude Desktop, any MCP client) inspect an Accrue engine, design baskets and strategies, and use its safety controls.
+A stdio [Model Context Protocol](https://modelcontextprotocol.io) server that lets an AI client (Claude Code, Claude Desktop, any MCP client) inspect a diversify engine, design baskets and strategies, and use its safety controls.
 
-It is a thin client of Accrue's local HTTP API. It holds no wallet keys, has no database access and no chain access: everything goes through `ACCRUE_URL` with an API key, so the engine's own authorisation, limits and audit log apply to every call. The server enforces the key's scope; this package only documents it.
+It is a thin client of diversify's local HTTP API. It holds no wallet keys, has no database access and no chain access: everything goes through `DIVERSIFY_URL` with an API key, so the engine's own authorisation, limits and audit log apply to every call. The server enforces the key's scope; this package only documents it.
 
 ## Setup
 
@@ -17,19 +17,23 @@ Environment:
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `ACCRUE_API_KEY` | required | Sent as `Authorization: Bearer <key>`. Never logged or echoed in errors. |
-| `ACCRUE_URL` | `http://127.0.0.1:8787` | Base URL of the Accrue server. Use `https` for anything that is not localhost: a warning is printed to stderr for plain http to a remote host. |
+| `DIVERSIFY_API_KEY` | required | Sent as `Authorization: Bearer <key>`. Never logged or echoed in errors. |
+| `DIVERSIFY_URL` | `http://127.0.0.1:8787` | Base URL of the diversify server. Use `https` for anything that is not localhost: a warning is printed to stderr for plain http to a remote host. |
+
+Upgrading from 0.2 (when the project was called accrue): the former names `ACCRUE_API_KEY`, `ACCRUE_URL`, the `accrue-mcp`
+command and the `accrue://guide` resource keep working until 0.4.0, with a warning on stderr. See
+[UPGRADING.md](../../UPGRADING.md).
 
 ### Claude Code
 
 ```sh
-claude mcp add accrue \
-  --env ACCRUE_URL=http://127.0.0.1:8787 \
-  --env ACCRUE_API_KEY=<your key> \
-  -- node /path/to/accrue/apps/mcp/src/main.ts
+claude mcp add diversify \
+  --env DIVERSIFY_URL=http://127.0.0.1:8787 \
+  --env DIVERSIFY_API_KEY=<your key> \
+  -- node /path/to/diversify/apps/mcp/src/main.ts
 ```
 
-The default scope stores the key in your private Claude Code config. Do not commit it to a shared `.mcp.json`; if you share one, reference the variable instead (`"ACCRUE_API_KEY": "${ACCRUE_API_KEY}"`).
+The default scope stores the key in your private Claude Code config. Do not commit it to a shared `.mcp.json`; if you share one, reference the variable instead (`"DIVERSIFY_API_KEY": "${DIVERSIFY_API_KEY}"`).
 
 ### Claude Desktop
 
@@ -38,12 +42,12 @@ Add to `claude_desktop_config.json` (Settings > Developer > Edit Config), using 
 ```json
 {
   "mcpServers": {
-    "accrue": {
+    "diversify": {
       "command": "node",
-      "args": ["/path/to/accrue/apps/mcp/src/main.ts"],
+      "args": ["/path/to/diversify/apps/mcp/src/main.ts"],
       "env": {
-        "ACCRUE_URL": "http://127.0.0.1:8787",
-        "ACCRUE_API_KEY": "<your key>"
+        "DIVERSIFY_URL": "http://127.0.0.1:8787",
+        "DIVERSIFY_API_KEY": "<your key>"
       }
     }
   }
@@ -103,7 +107,7 @@ Tool annotations tell the client what is safe to auto-approve: read tools are `r
 
 ## Prompts and the guide
 
-- Resource `accrue://guide`: the safety model, concepts, how to choose assets (crypto liquidity of $250k or more and no high risk; for stocks provider, halted flag, market hours and premium), sizing for small deposits and the approval workflow.
+- Resource `diversify://guide`: the safety model, concepts, how to choose assets (crypto liquidity of $250k or more and no high risk; for stocks provider, halted flag, market hours and premium), sizing for small deposits and the approval workflow.
 - Prompt `design_strategy` (arguments `budgetPerDeposit`, `chains`, `goals`): vet wallets, gas and tokens, build baskets, create the strategy disabled, verify it, present the plan and wait for explicit approval before enabling.
 - Prompt `review_portfolio` (argument `focus`): read-only review of wallets, gas, setup, results, failures and token risk, ending with a prioritised list of fixes for the owner to approve.
 
@@ -116,7 +120,7 @@ There is no tool to switch between paper and live mode, place a trade or withdra
 Reasons:
 
 - An assistant reads untrusted text all the time: token names and symbols, event messages, web pages. Anything that can move funds from a chat is a path for prompt injection to move funds. A poisoned token description must never be able to exfiltrate funds or secrets.
-- What remains can only reduce activity (kill switch) or configure strategies within the owner's own limits. Bought tokens can only be forwarded to addresses the owner put in the address book. Going live needs a human, `ACCRUE_ALLOW_LIVE` on the server and a typed confirmation in the panel.
+- What remains can only reduce activity (kill switch) or configure strategies within the owner's own limits. Bought tokens can only be forwarded to addresses the owner put in the address book. Going live needs a human, `DIVERSIFY_ALLOW_LIVE` on the server and a typed confirmation in the panel.
 - Strategies are created disabled and `create_strategy` and `update_strategy` cannot enable them. The guide and prompts require the agent to show the plan and get explicit approval before `set_strategy_enabled`.
 - Keys never leave the server, so a leaked MCP config cannot leak them. A leaked `read` key exposes balances and history; an `admin` key can also change configuration, so give it only to a client you trust and revoke any key in Settings > API keys.
 
@@ -126,17 +130,17 @@ Tool output that comes from third parties (token names, risk messages, event tex
 
 Failures come back as tool errors (`isError`) with a message the model can act on:
 
-- `401` bad or revoked key: check `ACCRUE_API_KEY`.
+- `401` bad or revoked key: check `DIVERSIFY_API_KEY`.
 - `403` key scope too low, or an action reserved for the owner.
 - `404` unknown id or token; `400` or `422` invalid input, with the server's message; `409` refused by the engine's state (kill switch on, empty pot, basket in use).
-- Cannot reach the server or timeout (15 s, up to 90 s for token analysis and previews): check that Accrue is running and `ACCRUE_URL`.
-- Unexpected response shape: the MCP server and the Accrue API are out of sync; update both.
+- Cannot reach the server or timeout (15 s, up to 90 s for token analysis and previews): check that diversify is running and `DIVERSIFY_URL`.
+- Unexpected response shape: the MCP server and the diversify API are out of sync; update both.
 
 ## Development
 
 ```sh
-pnpm --filter @accrue/mcp exec tsc --noEmit
-pnpm --filter @accrue/mcp exec vitest run
+pnpm --filter @diversify/mcp exec tsc --noEmit
+pnpm --filter @diversify/mcp exec vitest run
 ```
 
 Tests mock `fetch`, and some drive the server through an in-memory MCP client. Source: `src/main.ts` (stdio entry), `src/client.ts` (HTTP wrapper and error mapping), `src/toolkit.ts` (tool plumbing and asset lookup), `src/tools.ts` (read and control tools), `src/admin-tools.ts` (admin tools), `src/format.ts` (text summaries), `src/guide.ts` and `src/prompts.ts` (guide resource and prompts).

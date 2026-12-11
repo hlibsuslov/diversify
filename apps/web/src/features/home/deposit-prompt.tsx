@@ -1,6 +1,6 @@
 import { Link } from "react-router";
 import { ArrowDownToLineIcon, ArrowRightIcon } from "lucide-react";
-import { CHAINS, type Wallet } from "@accrue/shared";
+import { CHAINS, type Wallet } from "@diversify/shared";
 import { Button } from "@/components/ui/button";
 import { ChainIcon } from "@/components/common/chain-icon";
 import { CopyButton } from "@/components/common/copy-button";

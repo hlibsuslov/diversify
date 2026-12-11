@@ -1,4 +1,4 @@
-import { CHAINS, NATIVE, type ExecutionStatus } from "@accrue/shared";
+import { CHAINS, NATIVE, type ExecutionStatus } from "@diversify/shared";
 import type { Config } from "../config.ts";
 import { errorMessage, type ChainRegistry } from "../chains/registry.ts";
 import { DirectUnsupportedError, type ChainDriver, type DeliveryMode, type FeeLevel, type PreparedTx, type SwapQuote, type VaultSupport } from "../chains/types.ts";
@@ -10,7 +10,7 @@ import { inAddressBook, isAllowedTransferDestination } from "./address-book.ts";
 import { buildDirectRoute, V3_DEXES } from "./direct-route.ts";
 import { chooseDelivery, sameAddress, shortAddress } from "./delivery.ts";
 import { applyLimits } from "./limits.ts";
-import { toFloat, type Token } from "@accrue/shared";
+import { toFloat, type Token } from "@diversify/shared";
 import type { StrategyRow } from "../db/store.ts";
 import type { PriceService } from "./prices.ts";
 

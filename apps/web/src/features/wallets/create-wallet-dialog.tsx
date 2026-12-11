@@ -2,7 +2,7 @@ import { useState, type FormEvent, type ReactNode } from "react";
 import { ChainLabel } from "@/components/common/chain-icon";
 import { InfoIcon, TriangleAlertIcon } from "lucide-react";
 import { toast } from "sonner";
-import { WalletCreate, type ChainKey } from "@accrue/shared";
+import { WalletCreate, type ChainKey } from "@diversify/shared";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";

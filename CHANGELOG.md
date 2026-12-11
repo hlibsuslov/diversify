@@ -9,12 +9,42 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 
 ## [Unreleased]
 
+**Upgrading from 0.2.x with Docker: stop the old stack with `docker compose down --remove-orphans` and follow
+[UPGRADING.md](UPGRADING.md) before starting 0.3, or the panel will start with an empty data volume.**
+
 ### Changed
 
+- **The project is called diversify everywhere.** Up to 0.2.x it was called accrue. What an existing installation
+  wrote carries over by itself. Your vault, passkeys and backup files are unchanged and open in both versions. Steps
+  and a way back: [UPGRADING.md](UPGRADING.md).
+  - Environment variables: `DIVERSIFY_*` (for example `DIVERSIFY_PORT`, `DIVERSIFY_RPC_BSC`).
+  - Database file: `diversify.sqlite`, renamed from `accrue.sqlite` on the first start, before it is opened
+    (`Migrated data file accrue.sqlite -> diversify.sqlite`). If both files are present the engine refuses to start
+    and changes nothing.
+  - Lock file `diversify.lock`; session cookie `diversify_session`. Signed-in sessions and browser settings (theme,
+    privacy mode, language, Home layout) carry over.
+  - Docker: compose project `diversify`, services `diversify` and `diversify-on-demand`, image `diversify:local`,
+    data volume `diversify-data` (another one can be chosen with `DIVERSIFY_DATA_VOLUME`). An engine started on an
+    empty data directory says where 0.2.x data is.
+  - MCP: command `diversify-mcp`, server name `diversify`, resource `diversify://guide`.
+  - Workspace packages `@diversify/*`.
+  - Vault contracts `DiversifyVault` and `DiversifyVaultFactory`, with the same bytecode as before: deployed vaults
+    are unaffected.
+  - User-Agent `diversify/<version>` (`diversify-icons/<version>` for token icons).
 - **Strategies pay in dollars by default.** A new strategy is funded by the chain's USDC and USDT ("Pays with" in the
   strategy form); other tokens can be added. The chain's coin (ETH, BNB, SOL) on a strategy wallet pays the network fees
   and funds buys only when it is chosen explicitly: "any token" no longer includes it, whatever the amount. Before, a
   native deposit above five gas reserves was spent on buys.
+
+### Deprecated
+
+The former names keep working until 0.4.0:
+
+- `ACCRUE_*` environment variables, with one warning at start-up that lists each name and its replacement. Both
+  names set to different values stop the start-up with an error naming both.
+- The `accrue_session` cookie: accepted once and replaced by `diversify_session`.
+- The `accrue-mcp` command and the `accrue://guide` resource (readable, no longer listed).
+- `accrue.lock`: the engine also holds it, so a 0.2.x engine started by mistake on the same data refuses to start.
 
 ## [0.2.0] - 2026-12-10
 

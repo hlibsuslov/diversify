@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { BookUserIcon, Trash2Icon } from "lucide-react";
 import { toast } from "sonner";
-import type { AddressBookEntry, ChainKey } from "@accrue/shared";
+import type { AddressBookEntry, ChainKey } from "@diversify/shared";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Address } from "@/components/common/address";

@@ -1,7 +1,7 @@
 import { useNavigate } from "react-router";
 import { BadgeCheckIcon, ExternalLinkIcon, InfoIcon, RefreshCwIcon, StarIcon, TriangleAlertIcon } from "lucide-react";
 import { toast } from "sonner";
-import type { ChainKey, Token } from "@accrue/shared";
+import type { ChainKey, Token } from "@diversify/shared";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";

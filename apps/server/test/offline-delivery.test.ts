@@ -6,7 +6,7 @@ import { join } from "node:path";
 import tls from "node:tls";
 import type { FastifyInstance } from "fastify";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { NATIVE, type Execution, type Strategy, type Wallet } from "@accrue/shared";
+import { NATIVE, type Execution, type Strategy, type Wallet } from "@diversify/shared";
 import { buildServer } from "../src/api/http.ts";
 import { createApp, type App } from "../src/app.ts";
 import { MOCK_TOKENS } from "../src/chains/mock/driver.ts";
@@ -46,7 +46,7 @@ function blockNetwork() {
 
 async function boot() {
   // Every outside data source switched off, as in an isolated install; only the simulator chain is enabled.
-  app = await createApp(loadConfig({ ACCRUE_DATA_DIR: dir, ACCRUE_CHAINS: "mock", ACCRUE_AUTH: "none" }));
+  app = await createApp(loadConfig({ DIVERSIFY_DATA_DIR: dir, DIVERSIFY_CHAINS: "mock", DIVERSIFY_AUTH: "none" }));
   app.store.updateSettings({ marketData: { dexscreener: false, tokenLists: false, jupiterTokens: false } });
   server = await buildServer(app);
 }
@@ -72,7 +72,7 @@ async function setup(): Promise<{ wallet: Wallet; strategy: Strategy }> {
 }
 
 beforeEach(async () => {
-  dir = mkdtempSync(join(tmpdir(), "accrue-offline-"));
+  dir = mkdtempSync(join(tmpdir(), "diversify-offline-"));
   vi.spyOn(console, "log").mockImplementation(() => undefined);
   blockNetwork();
   await boot();

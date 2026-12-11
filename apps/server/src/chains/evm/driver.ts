@@ -1,5 +1,5 @@
-import { CHAINS, NATIVE } from "@accrue/shared";
-import type { ChainKey, ChainKind, ChainMeta, DexId } from "@accrue/shared";
+import { CHAINS, NATIVE } from "@diversify/shared";
+import type { ChainKey, ChainKind, ChainMeta, DexId } from "@diversify/shared";
 import {
   TransactionReceiptNotFoundError,
   bytesToHex,
@@ -60,7 +60,7 @@ export interface EvmDriverOptions {
   maxLogBlocks?: number;
   /** Max blocks read with full transactions per scanDeposits call (default 300). */
   maxNativeBlocks?: number;
-  /** AccrueVaultFactory on this chain (env ACCRUE_VAULT_FACTORY_<CHAIN>); unset = vault mode not configured here. */
+  /** DiversifyVaultFactory on this chain (env DIVERSIFY_VAULT_FACTORY_<CHAIN>); unset = vault mode not configured here. */
   vaultFactory?: string;
 }
 
@@ -200,7 +200,7 @@ export class EvmDriver implements ChainDriver {
       client: this.client,
       cfg: this.cfg,
       factory: parseVaultFactory(options.chain, options.vaultFactory),
-      factoryEnvName: `ACCRUE_VAULT_FACTORY_${options.chain.toUpperCase().replace(/-/g, "_")}`,
+      factoryEnvName: `DIVERSIFY_VAULT_FACTORY_${options.chain.toUpperCase().replace(/-/g, "_")}`,
     });
     this.scanSource = viemScanSource(this.client, () => {
       const base = [this.cfg.wrappedNative.address, ...this.cfg.stables.map((s) => s.address)];

@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 import { useLocation } from "react-router";
-import { CHAINS } from "@accrue/shared";
+import { CHAINS } from "@diversify/shared";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ErrorState } from "@/components/common/states";
 import { useOverview } from "@/hooks/use-overview";

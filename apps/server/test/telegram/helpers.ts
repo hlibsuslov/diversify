@@ -42,7 +42,7 @@ export function fakeTelegram(): FakeTelegram {
   }) as typeof fetch;
 
   async function defaults(method: string, signal?: AbortSignal): Promise<Reply> {
-    if (method === "getMe") return { body: { ok: true, result: { id: 123456789, is_bot: true, username: "accrue_test_bot" } } };
+    if (method === "getMe") return { body: { ok: true, result: { id: 123456789, is_bot: true, username: "diversify_test_bot" } } };
     if (method === "sendMessage") return { body: { ok: true, result: { message_id: ++messageId } } };
     if (method === "getUpdates") {
       const batch = updates.shift();
@@ -79,8 +79,8 @@ export interface Harness {
 }
 
 export async function harness(opts: { unlock?: boolean } = {}): Promise<Harness> {
-  const dir = mkdtempSync(join(tmpdir(), "accrue-tg-"));
-  const config = loadConfig({ ACCRUE_DATA_DIR: dir, ACCRUE_CHAINS: "mock", ACCRUE_AUTH: "none" });
+  const dir = mkdtempSync(join(tmpdir(), "diversify-tg-"));
+  const config = loadConfig({ DIVERSIFY_DATA_DIR: dir, DIVERSIFY_CHAINS: "mock", DIVERSIFY_AUTH: "none" });
   const app = await createApp(config);
   const server = await buildServer(app);
   const tg = fakeTelegram();

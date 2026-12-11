@@ -2,8 +2,8 @@
 
 ## How I verified it
 - [ ] `pnpm -r typecheck`
-- [ ] `pnpm --filter @accrue/server test` (money paths have a test that fails without this change)
-- [ ] `pnpm --filter @accrue/web build`
+- [ ] `pnpm --filter @diversify/server test` (money paths have a test that fails without this change)
+- [ ] `pnpm --filter @diversify/web build`
 - [ ] UI strings added to every language
 
 ## Risk

@@ -1,5 +1,5 @@
 import { TriangleAlertIcon } from "lucide-react";
-import type { Token } from "@accrue/shared";
+import type { Token } from "@diversify/shared";
 import { Badge } from "@/components/ui/badge";
 import { useT } from "@/lib/i18n";
 import { PROVIDER_NAME } from "@/lib/stocks";
