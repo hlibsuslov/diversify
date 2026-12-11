@@ -527,8 +527,8 @@ export class Store {
     const t = now();
     const res = this.db
       .prepare(
-        `INSERT OR IGNORE INTO executions (id, kind, mode, status, chain, wallet_id, deposit_id, strategy_id, batch_id, parent_id, asset_in, asset_out, amount_in, to_address, params, not_before, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT OR IGNORE INTO executions (id, kind, mode, status, chain, wallet_id, deposit_id, strategy_id, batch_id, parent_id, asset_in, asset_out, amount_in, to_address, params, not_before, next_attempt_at, error, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         id,
@@ -547,6 +547,8 @@ export class Store {
         e.toAddress,
         JSON.stringify(e.params ?? {}),
         e.notBefore ?? null,
+        e.nextAttemptAt ?? 0,
+        e.error ?? null,
         t,
         t,
       );
@@ -589,6 +591,7 @@ export class Store {
       error: "error",
       attempts: "attempts",
       nextAttemptAt: "next_attempt_at",
+      notBefore: "not_before",
       delivery: "delivery",
     };
     for (const [k, v] of Object.entries(patch) as [keyof ExecutionPatch, unknown][]) {
@@ -1098,6 +1101,10 @@ export interface NewExecution {
   params?: Record<string, unknown>;
   /** See ExecutionRow.notBefore. */
   notBefore?: string | null;
+  /** Unix ms; the executor does not pick the execution up before it. */
+  nextAttemptAt?: number;
+  /** Why it waits, for the owner (shown with the execution). */
+  error?: string | null;
 }
 export interface ExecutionPatch {
   status: ExecutionStatus;
@@ -1118,6 +1125,7 @@ export interface ExecutionPatch {
   error: string | null;
   attempts: number;
   nextAttemptAt: number;
+  notBefore: string | null;
   /** The mode this buy's output is routed with, written with the quote before anything is signed. */
   delivery: DeliveryMode | null;
 }

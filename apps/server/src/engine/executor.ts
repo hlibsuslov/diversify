@@ -18,6 +18,7 @@ import { inAddressBook, isAllowedTransferDestination } from "./address-book.ts";
 import { buildDirectRoute, V3_DEXES } from "./direct-route.ts";
 import { chooseDelivery, sameAddress, shortAddress } from "./delivery.ts";
 import { applyLimits } from "./limits.ts";
+import { isUsMarketOpen, nextUsMarketOpen, stockLegWaits } from "./market-hours.ts";
 import { toFloat, type Token } from "@diversify/shared";
 import type { StrategyRow } from "../db/store.ts";
 import type { PriceService } from "./prices.ts";
@@ -180,6 +181,8 @@ export class Executor {
     if (!wallet.enabled) throw new SkipError("Wallet is disabled");
     const driver = this.chains.get(e.chain);
     if (await this.reviveExpired(e, driver)) return;
+    const opens = this.stockSessionClosed(e);
+    if (opens) return this.waitForSession(e, PRE_SIGN, opens, e.attempts);
     const mode = this.modeFor(e);
     // Every move before signing is conditional on the status: a cancel that lands while an RPC call is awaited must win.
     const started = this.advance(e, PRE_SIGN, { mode, attempts: e.attempts + 1 });
@@ -284,6 +287,25 @@ export class Executor {
     if (assetIn !== NATIVE && !policy(assetIn)?.allowIn)
       throw new SkipError(`The vault doesn't allow spending ${assetIn}; ask the owner to sign a policy update`);
     if (!policy(assetOut)?.allowOut) throw new SkipError(`The vault doesn't allow buying ${assetOut}; sign the policy update in Wallets`);
+  }
+
+  /**
+   * When a stock buy may not start now because its strategy buys stocks only during the US session: the next open, else null.
+   * The scheduler plans those legs to start at the open; this holds any that comes due while the market is closed all the same
+   * (a retry, a leg planned during the session, a holiday the calendar gets wrong). A manual buy and a run the owner forced are
+   * the owner's explicit choice and go ahead; a disabled or deleted strategy's buy is left to prepareBuy, which skips it.
+   */
+  private stockSessionClosed(e: ExecutionRow): Date | null {
+    if (e.kind !== "auto_buy" || e.params.forced === true) return null;
+    const strategy = e.strategyId ? this.store.getStrategy(e.strategyId) : null;
+    if (!strategy?.enabled || strategy.stockRules?.tradingHours === "any") return null;
+    if (this.store.getToken(e.chain, e.assetOut!)?.assetClass !== "stock") return null;
+    return isUsMarketOpen() ? null : nextUsMarketOpen();
+  }
+
+  /** Back to waiting for the session: not a failed attempt, and the daily caps count the buy on the day it can run. */
+  private waitForSession(e: ExecutionRow, from: ExecutionStatus[], opens: Date, attempts: number): void {
+    this.advance(e, from, { status: "pending", error: stockLegWaits(opens), attempts, nextAttemptAt: opens.getTime(), notBefore: opens.toISOString() });
   }
 
   /** The emergency stop halts buys (and gas top-ups); withdrawals and forwards of what was already bought stay possible. */
@@ -741,6 +763,10 @@ export class Executor {
       });
       return;
     }
+    // The same last look for a stock buy that must wait for the US session: the market may have closed while it was quoted (or
+    // while its approval was mined). Nothing is signed, and the attempt is given back.
+    const opens = this.stockSessionClosed(e);
+    if (opens) return this.waitForSession(e, ["simulated"], opens, Math.max(0, e.attempts - 1));
     // A cancel (or anything else) that took the execution out of "simulated" while the simulation ran wins over signing.
     if (this.store.getExecution(e.id)?.status !== "simulated") return;
     // Last look at where the output goes, right before the key is used: the owner may have taken the recipient out of the

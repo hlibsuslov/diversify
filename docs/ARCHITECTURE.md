@@ -160,7 +160,7 @@ stateDiagram-v2
     simulated --> failed: simulation fails or is below minOut, or live is off
     simulated --> skipped: recipient left the address book
     quoted --> pending: restart
-    simulated --> pending: kill switch, no gas, or restart
+    simulated --> pending: kill switch, no gas, market closed, or restart
     pending --> cancelled: cancel, or the token left the basket
     quoted --> cancelled: cancel, or the token left the basket
     held --> cancelled: cancel, or the token left the basket
@@ -241,9 +241,13 @@ sequenceDiagram
 
 When the scheduler plans a batch: the strategy's schedule, the minimum deposit (smaller deposits are set aside as
 dust), the minimum batch, the network fee as a share of the pot (too large: keep accumulating), an active basket,
-US market hours for tokenized stocks if the strategy asks for them, and the minimum trade per leg.
+US market hours for tokenized stocks if the strategy asks for them, and the minimum trade per leg. Outside the US
+session such a strategy's stock legs are planned with the rest of the batch but may not start before the next open; a
+batch of stock legs only keeps accumulating. Run now skips this check.
 
-When the executor runs a buy, in this order:
+When the executor runs a buy, in this order (before any of it, and again right before signing, a stock buy of a
+strategy held to US market hours goes back to waiting for the next open while the market is closed, without using an
+attempt; manual buys and Run now go ahead):
 
 1. gas reserve and balance clamp (no coin for fees: back to the pot);
 2. USD limits: max trade, global max trade, daily cap, global daily cap (a limit set but no price: retry later; a cap

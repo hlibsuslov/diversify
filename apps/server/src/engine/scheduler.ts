@@ -7,7 +7,7 @@ import { publicExecution } from "../db/store.ts";
 import type { TokenCatalog } from "../tokens/catalog.ts";
 import { activeBasket, intervalDue, nextIntervalRun, splitAmount, splitBatch, type Leg } from "./allocator.ts";
 import type { EventBus } from "./events.ts";
-import { isUsMarketOpen, nextUsMarketOpen } from "./market-hours.ts";
+import { isUsMarketOpen, nextUsMarketOpen, stockLegWaits, utcMinute } from "./market-hours.ts";
 import { isStable, STABLECOINS, type PriceService } from "./prices.ts";
 
 /** Extra fee factor for token inputs: the first swap of a token also needs an approval (EVM). */
@@ -31,6 +31,8 @@ export interface BatchPlan {
   gasTopUp: { asset: string; amount: bigint } | null;
   /** USD of stablecoin inputs that the "keep in stablecoins" share leaves untouched. */
   cashKeptUsd: number;
+  /** Stock legs planned while the US market is closed: their buys may not start before the session opens (`at`). */
+  waitForOpen: { at: Date; tokens: Set<string> } | null;
 }
 
 /**
@@ -117,7 +119,7 @@ export class BatchScheduler {
         this.wait(s, plan);
         continue;
       }
-      created.push(...this.commit(s, group, plan));
+      created.push(...this.commit(s, group, plan, force));
       this.wait(s, null);
     }
     return created;
@@ -212,10 +214,6 @@ export class BatchScheduler {
     const active = safeActive(s, new Date());
     const basket = active ? this.store.getBasket(active.basketId) : null;
     if (!basket) return "The active basket no longer exists";
-    if (!force && s.stockRules.tradingHours === "market_hours" && !isUsMarketOpen()) {
-      const hasStocks = basket.items.some((i) => this.store.getToken(s.chain, i.token)?.assetClass === "stock");
-      if (hasStocks) return `US market closed: the basket holds stocks, buying resumes ${nextUsMarketOpen().toISOString().slice(0, 16).replace("T", " ")} UTC`;
-    }
 
     const holdings = s.rebalance === "drift" ? await this.holdingsUsd(s) : null;
     const legs = splitBatch({
@@ -227,6 +225,18 @@ export class BatchScheduler {
       minLegUsd: s.minTradeUsd,
     });
     if (!legs.length) return "Nothing to buy";
+
+    // Stock legs buy only during the US session (tradingHours "market_hours"); the others buy as usual. Outside it the batch is
+    // planned as always, and its stock legs become buys that may not start before the open: their share is spent on them, so the
+    // batches of a closed weekend can't move it to the crypto legs. A batch of stock legs only waits in the pot, as it always
+    // did. A run the owner forces skips this, like the schedule, the minimum batch and the fee guard.
+    let waitForOpen: BatchPlan["waitForOpen"] = null;
+    if (!force && s.stockRules.tradingHours === "market_hours" && !isUsMarketOpen()) {
+      const stocks = legs.filter((l) => this.store.getToken(s.chain, l.token)?.assetClass === "stock").map((l) => l.token);
+      const opens = nextUsMarketOpen();
+      if (stocks.length === legs.length) return `US market closed: the basket holds stocks, buying resumes ${utcMinute(opens)} UTC`;
+      if (stocks.length > 0) waitForOpen = { at: opens, tokens: new Set(stocks) };
+    }
 
     // Fee guard: the expected network cost must be a small share of what we spend.
     let feeEstimateUsd: number | null = null;
@@ -260,7 +270,17 @@ export class BatchScheduler {
         cashKeptUsd += (await this.prices.valueUsd(s.chain, asset, (amount * BigInt(cashLeg.shareBps)) / 10_000n).catch(() => null)) ?? 0;
       }
     }
-    return { basketId: basket.id, basketItems: JSON.stringify(basket.items), totalUsd: usd, feeEstimateUsd, legs, pot: group.byAsset, gasTopUp, cashKeptUsd };
+    return {
+      basketId: basket.id,
+      basketItems: JSON.stringify(basket.items),
+      totalUsd: usd,
+      feeEstimateUsd,
+      legs,
+      pot: group.byAsset,
+      gasTopUp,
+      cashKeptUsd,
+      waitForOpen,
+    };
   }
 
   /** Value (USD) of what this strategy has bought so far, per token — the drift baseline. */
@@ -271,6 +291,14 @@ export class BatchScheduler {
       out.set(token, v ?? h.investedUsd); // no price: fall back to cost basis
     }
     out.set(CASH, this.store.cashHeldUsd(s.id));
+    // Stock legs planned and waiting for the US market to open are money already given to their token. Left out, every batch while
+    // the market is closed would find the stock as far below its weight as before and send it the same deficit again. Only those:
+    // a buy planned to run at once is held a moment later, and is read from the confirmed buys like before.
+    for (const e of this.store.executionsByStatus(["pending", "quoted", "simulated"])) {
+      if (e.strategyId !== s.id || e.notBefore === null || e.assetOut === null) continue;
+      const v = await this.prices.valueUsd(s.chain, e.assetIn, BigInt(e.amountIn)).catch(() => null);
+      out.set(e.assetOut, (out.get(e.assetOut) ?? 0) + (v ?? 0));
+    }
     return out;
   }
 
@@ -301,7 +329,7 @@ export class BatchScheduler {
     return capped > 0n ? { asset: largest[0], amount: capped } : null;
   }
 
-  private commit(s: StrategyRow, group: PotGroup, plan: BatchPlan): string[] {
+  private commit(s: StrategyRow, group: PotGroup, plan: BatchPlan, forced: boolean): string[] {
     const batchId = randomUUID();
     const ids: string[] = [];
     const strategyFields = {
@@ -375,6 +403,7 @@ export class BatchScheduler {
         });
         for (const [assetOut, buy] of buys) {
           const merged = buy.leg.token !== CASH && buy.cashIn > 0n;
+          const opens = plan.waitForOpen?.tokens.has(buy.leg.token) ? plan.waitForOpen.at : null;
           const e = this.store.insertExecution({
             ...strategyFields,
             kind: "auto_buy",
@@ -392,7 +421,11 @@ export class BatchScheduler {
               ...(merged ? { cashMergedIn: buy.cashIn.toString() } : {}),
               // The owner's delivery policy as it is now, copied like to_address: a later edit of the strategy never changes a buy already planned.
               ...(strategyFields.toAddress ? { delivery: s.destination.mode === "forward" ? (s.destination.delivery ?? "forward") : "forward" } : {}),
+              // Run now: the owner's explicit choice, which the executor's market-hours check leaves alone (as the planner did).
+              ...(forced ? { forced: true } : {}),
             },
+            // A stock leg waiting for the session; the daily caps count it on the day it can run.
+            ...(opens ? { notBefore: opens.toISOString(), nextAttemptAt: opens.getTime(), error: stockLegWaits(opens) } : {}),
           });
           if (!e) throw new Error(`Batch leg ${asset} → ${assetOut} already exists; refusing to drop it while the pot is spent`);
           ids.push(e.id);
@@ -401,10 +434,13 @@ export class BatchScheduler {
     });
     for (const id of ids) this.bus.publish({ type: "execution", execution: publicExecution(this.store.getExecution(id)!) });
     const basket = this.store.getBasket(plan.basketId);
+    const waiting = plan.waitForOpen
+      ? `; ${plan.waitForOpen.tokens.size} stock leg${plan.waitForOpen.tokens.size > 1 ? "s wait" : " waits"} for the US market to open (${utcMinute(plan.waitForOpen.at)} UTC)`
+      : "";
     this.bus.log(
       "info",
       "scheduler.batch",
-      `${s.name}: batch ${plan.totalUsd !== null ? `$${plan.totalUsd.toFixed(2)} ` : ""}→ ${basket?.name ?? "basket"} (${plan.legs.length} token${plan.legs.length > 1 ? "s" : ""})${group.simulated ? " [simulated]" : ""}`,
+      `${s.name}: batch ${plan.totalUsd !== null ? `$${plan.totalUsd.toFixed(2)} ` : ""}→ ${basket?.name ?? "basket"} (${plan.legs.length} token${plan.legs.length > 1 ? "s" : ""}${waiting})${group.simulated ? " [simulated]" : ""}`,
       {
         strategyId: s.id,
         batchId,

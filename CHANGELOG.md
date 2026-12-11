@@ -15,6 +15,15 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
   schema only moves forward: to go back to an older version, restore the copy of the data directory you took before
   upgrading.
 
+### Fixed
+
+- Strategies with stocks set to US market hours: outside the session the crypto legs of a mixed basket now buy as
+  usual, and the stock legs are planned at the same time, at the same split, to buy when the market opens (the trade
+  list shows them waiting, with the time). Before, the whole basket waited in the pot. A basket of stocks only still
+  waits, and Run now still buys everything at once. Daily caps count a waiting stock leg on the day it can buy, not
+  the day it was planned, and drift rebalancing counts the waiting stock legs, so the batches of a closed weekend do not
+  keep adding to the stocks. Fixes #9.
+
 ## [0.3.0-rc.2] - 2026-12-11
 
 ### Changed

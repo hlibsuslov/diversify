@@ -53,6 +53,12 @@ export function isUsMarketOpen(at: Date = new Date()): boolean {
   return minutes >= 9 * 60 + 30 && minutes < close;
 }
 
+/** "2026-12-14 14:30", the way the engine's messages give a time (UTC). */
+export const utcMinute = (at: Date): string => at.toISOString().slice(0, 16).replace("T", " ");
+
+/** Why a planned stock buy is waiting, shown with the execution. */
+export const stockLegWaits = (opens: Date): string => `Waiting for the US market to open (stock leg): buys from ${utcMinute(opens)} UTC`;
+
 /** Next session open after `from` (searches up to two weeks ahead). */
 export function nextUsMarketOpen(from: Date = new Date()): Date {
   let t = new Date(Math.ceil(from.getTime() / 60_000) * 60_000);
