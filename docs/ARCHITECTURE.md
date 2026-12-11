@@ -8,21 +8,97 @@
 
 ## Components
 
-```
-               ┌──────────────── apps/server ────────────────┐
- web (React) ─►│ Fastify API ─ auth (wallet sign-in, API keys)│
- mcp (stdio) ─►│     │                                        │
-               │     ├─ DepositMonitor ─┐                     │
-               │     ├─ Executor ───────┼─► ChainRegistry ─► EvmDriver (viem: Uniswap/Pancake V2+V3)
-               │     ├─ TokenCatalog    │                  ─► SolanaDriver (@solana/kit + Jupiter API)
-               │     ├─ PriceService    │                  ─► MockDriver (simulator)
-               │     └─ Vault (scrypt + AES-256-GCM)        │
-               │  Store (node:sqlite, WAL)                   │
-               └─────────────────────────────────────────────┘
+```mermaid
+flowchart LR
+    web["apps/web<br>React panel"]
+    mcp["apps/mcp<br>MCP server (stdio)"]
+    shared["packages/shared<br>zod contracts"]
+    subgraph server["apps/server"]
+        api["api<br>Fastify, sign-in, API keys"]
+        engine["engine<br>monitor, planner, scheduler,<br>executor, prices, delivery"]
+        vault["vault<br>scrypt + AES-256-GCM"]
+        chains["chains<br>evm, solana, mock"]
+        tokens["tokens<br>catalog, lists, market data"]
+        db[("db<br>SQLite (node:sqlite, WAL)")]
+        notify["notify<br>Telegram bot"]
+    end
+    rpc["EVM and Solana RPC"]
+    jup["Jupiter API"]
+    dexs["DexScreener"]
+    cg["CoinGecko"]
+    tg["Telegram Bot API"]
+    web -- "HTTP, session cookie" --> api
+    mcp -- "HTTP, API key" --> api
+    web -.-> shared
+    mcp -.-> shared
+    api -.-> shared
+    api --> engine
+    api --> vault
+    api --> db
+    engine --> chains
+    engine --> tokens
+    engine --> vault
+    engine --> db
+    notify --> engine
+    notify --> db
+    notify --> tg
+    tokens --> chains
+    tokens --> dexs
+    tokens --> cg
+    tokens --> jup
+    chains --> rpc
+    chains --> jup
 ```
 
 `packages/shared` holds every API contract as a zod schema; the server validates with them, the panel and
-the MCP server type against them.
+the MCP server type against them. The panel signs in with a wallet and holds a session cookie; the MCP server holds
+only an API key and reaches nothing but the HTTP API.
+
+Outbound calls besides the chains' RPC endpoints: the Jupiter API (Solana quotes, swap transactions and token
+search), DexScreener (market data for the token catalog), CoinGecko (market-cap ranking and token lists), the Telegram
+Bot API (only once the bot is set up), the Uniswap, PancakeSwap and Jupiter token lists, the xStocks and Ondo APIs
+(tokenized stocks and their reference prices) and token icon hosts. A full cycle on the simulator chain makes no
+outbound call.
+
+### Inside the engine
+
+```mermaid
+flowchart LR
+    drv["chains<br>driver per chain"]
+    mon["monitor<br>DepositMonitor"]
+    pla["planner<br>planDeposit"]
+    db[("db")]
+    sch["scheduler<br>BatchScheduler"]
+    exe["executor<br>Executor"]
+    del["delivery<br>chooseDelivery"]
+    pri["prices<br>PriceService"]
+    tok["tokens<br>catalog"]
+    vault["vault"]
+    drv -- "deposits up to the safe height" --> mon
+    mon --> pla
+    pla -- "deposit, pot credits, cursor:<br>one transaction" --> db
+    db -- "open credits" --> sch
+    sch -- "batch: one pending buy per leg" --> db
+    db -- "due executions,<br>one per wallet" --> exe
+    exe -- "direct, forward or none" --> del
+    exe -- "USD values" --> pri
+    sch -- "USD values" --> pri
+    pri -- "market prices" --> tok
+    exe -- "sign" --> vault
+    exe -- "quote, simulate, broadcast, status" --> drv
+```
+
+- **Monitor.** One loop per chain, every `DIVERSIFY_POLL_MS` (slower while idle). It scans each deposit wallet from
+  its cursor to the chain's safe height. In one database transaction it stores the deposits, credits each matching
+  strategy's pot (`planDeposit`) and moves the cursor.
+- **Scheduler.** Every 5 seconds, per strategy: it checks the schedule and the pot, splits the pot over the active
+  basket and, in one transaction, consumes the credits and inserts the batch with one `pending` buy per leg.
+- **Executor.** Every 1.5 seconds it starts at most one step per wallet, in-flight transactions first, so EVM nonces
+  stay ordered; different wallets and chains run in parallel. A step quotes and checks a buy, signs, broadcasts or
+  tracks it.
+- **Prices.** Stablecoins count as $1; other tokens use the catalog's market data (DexScreener), cached for five
+  minutes. These prices feed USD limits and checks that can only hold a buy back; they never set an amount or a
+  minimum output.
 
 ## Chain drivers
 `ChainDriver` (`apps/server/src/chains/types.ts`) is the only place that knows about RPCs, DEXes and
@@ -35,37 +111,166 @@ Drivers must:
 - return the hash from `sign()` before broadcast, accept re-broadcasts, and report `expired` only when a
   transaction can provably never land (EVM nonce consumed by another tx, Solana blockhash expired).
 
+The monitor also drops what the engine itself delivered to a watched wallet (a direct buy or a forward), so one
+strategy's delivery never becomes another strategy's deposit.
+
 ## Data flow and guarantees
 
 | Step | Persisted state | Guarantee |
 |---|---|---|
-| Scan | deposits + planned executions + cursor, one transaction | no deposit lost or planned twice |
-| Plan | `executions` UNIQUE(deposit_id, strategy_id, kind) | idempotent across rescans/restarts |
-| Quote / limits / risk / simulate | status `quoted` → `simulated` | on restart reset to `pending` (nothing signed yet) |
+| Scan | deposits + pot credits + cursor, one transaction | no deposit lost or credited twice: deposits UNIQUE(chain, wallet_id, tx_hash, log_index), credits UNIQUE(deposit_id, strategy_id) |
+| Batch | credits consumed + batch + one `pending` buy per leg, one transaction | a credit is spent once (the consumed count is checked); one buy per leg: UNIQUE(batch_id, asset_in, asset_out, kind) |
+| Quote / limits / guards / simulate | status `quoted` → `simulated` | on restart reset to `pending` (nothing signed yet) |
+| Hold back | a credit back to the pot, with the buy's id | the money returns once: UNIQUE(source_execution_id); a retry of that buy is refused |
 | Sign | raw tx stored, status `signed` | recovery point: re-broadcast, never re-sign |
-| Broadcast | `submitted` | re-broadcast while pending; `expired` → safe retry from scratch |
-| Confirm | `confirmed`, fee, actual output | forward child created once (UNIQUE(parent_id, kind)) |
+| Broadcast | `submitted` | re-broadcast while pending; `expired` only after three answers 15 s apart; the replacement reuses the nonce, and a tx that turns up after all is tracked again |
+| Confirm | `confirmed`, fee, measured output | forward child created once (UNIQUE(parent_id, kind)) |
 
-One execution at a time per wallet keeps EVM nonces ordered; different wallets and chains run in parallel.
+### Execution states
+
+The values of `ExecutionStatus` (`packages/shared/src/api.ts`) and the moves between them in `executor.ts`,
+`scheduler.ts`, `basket-edit.ts` and `routes-trading.ts`. The path of a buy that goes through:
+
+```mermaid
+stateDiagram-v2
+    direction LR
+    [*] --> pending: planned
+    held --> pending: release
+    pending --> quoted: quote and guards pass
+    quoted --> confirmed: paper, nothing signed
+    quoted --> simulated: live, or the simulator
+    simulated --> signed: simulation ≥ minOut, switches on
+    signed --> submitted: broadcast
+    submitted --> simulated: approval landed, swap next
+    submitted --> confirmed: receipt
+    confirmed --> [*]
+```
+
+Executions are created as `pending`: batch legs and gas top-ups by the scheduler, manual buys and withdrawals by the
+API, forwards by the executor after a confirmed buy. A signed transaction stays `signed` while the kill switch or the
+live switches block its first broadcast. No current code creates `held`; the API can still release or cancel one.
+
+Errors, restarts and the operator's actions:
+
+```mermaid
+stateDiagram-v2
+    pending --> skipped: a guard refuses
+    pending --> failed: permanent error, or 5th attempt
+    quoted --> failed: simulation fails, or live is off
+    simulated --> failed: simulation fails or is below minOut, or live is off
+    simulated --> skipped: recipient left the address book
+    quoted --> pending: restart
+    simulated --> pending: kill switch, no gas, or restart
+    pending --> cancelled: cancel, or the token left the basket
+    quoted --> cancelled: cancel, or the token left the basket
+    held --> cancelled: cancel, or the token left the basket
+    pending --> submitted: an expired tx turned up after all
+    submitted --> pending: expired 3 times, or a preparation tx landed
+    submitted --> failed: reverted, expired at the 5th attempt, or preparation repeats
+    failed --> pending: retry
+    skipped --> pending: retry, unless the money went back to the pot
+```
+
+A guard that holds a buy back (no gas for fees, price impact, independent price, stock rules, fee, no direct route,
+recipient removed) returns the money to the pot as a credit before the buy is marked `skipped`; such a buy can't be
+retried, because the pot will buy again. Other errors before signing retry with a growing delay. Once a transaction is
+`signed` or `submitted`, an error keeps the status and tracking goes on.
+
+### One deposit, from detection to delivery
+
+```mermaid
+sequenceDiagram
+    participant C as Chain (RPC, DEX)
+    participant D as Chain driver
+    participant M as DepositMonitor
+    participant DB as SQLite
+    participant S as BatchScheduler
+    participant E as Executor
+    participant V as Vault
+    M->>D: scanDeposits(cursor, safe height)
+    D->>C: blocks and logs up to the safe height
+    D-->>M: deposits, new cursor
+    M->>DB: one transaction: deposit, a pot credit per matching strategy, cursor
+    S->>DB: open credits (every 5 s)
+    Note over S: due? minimum batch? fee share of the pot? active basket, split into legs
+    S->>DB: one transaction: consume the credits, batch, one pending buy per leg
+    E->>DB: next due execution of each idle wallet (every 1.5 s)
+    E->>D: balance, quote
+    Note over E: gas reserve, USD limits, independent price (Jupiter), price impact, stock rules, liquidity, fee, delivery
+    E->>DB: quoted: amounts, minOut, delivery
+    alt paper
+        E->>D: simulate (real deposits only)
+        E->>DB: confirmed, nothing signed
+    else live (or the simulator)
+        E->>DB: simulated
+        E->>D: simulate: output ≥ minOut?
+        Note over E: live switches and kill switch checked again
+        E->>V: withSecret: decrypt the wallet's key for one signature
+        E->>D: sign
+        E->>DB: signed: raw transaction stored before it is sent
+        Note over E: live switches and kill switch checked again
+        E->>D: broadcast
+        D->>C: send
+        E->>DB: submitted
+        loop until a receipt
+            E->>D: status (re-broadcast while pending)
+        end
+        D-->>E: confirmed, fee, amount received
+        E->>DB: confirmed, measured output
+    end
+    alt direct
+        Note over E,C: the swap itself paid B: nothing follows
+    else buy, then send
+        E->>DB: forward execution: the amount received, to B
+        Note over E,C: the forward is a transfer A → B: address book checked again, signed, sent, confirmed the same way
+    else no destination
+        Note over E,C: the tokens stay on A
+    end
+```
 
 ## Modes
-- `paper` (default): real quotes and, where balances exist, real simulations; nothing signed.
-- `live`: requires `DIVERSIFY_ALLOW_LIVE=true` **and** the panel switch with a confirmation phrase; the executor
-  re-checks both right before signing. Simulated deposits are always paper.
+- `paper` (default): real quotes and, for real deposits, a simulation of the first transaction against chain state;
+  nothing signed. The buy is recorded as confirmed with the quoted output; its forward is quote only.
+- `live`: requires `DIVERSIFY_ALLOW_LIVE=true` **and** the panel switch (owner session, confirmation phrase, unlocked
+  vault). The executor re-checks both before a buy is marked `simulated`, right before signing and before a signed
+  transaction is first broadcast. A start without the flag switches the panel back to paper. Simulated deposits are
+  always paper, and a forward takes the mode of its buy.
 - Simulator chain: full pipeline including signing against in-memory pools; never real funds.
 
 ## Safety checks before a buy
-gas reserve → balance clamp → USD limits (min deposit, min/max trade, daily caps, global caps) → DEX quote →
-price impact limit (over the limit: back to the pot, retried later) → liquidity minimum → transaction simulation → sign.
+
+When the scheduler plans a batch: the strategy's schedule, the minimum deposit (smaller deposits are set aside as
+dust), the minimum batch, the network fee as a share of the pot (too large: keep accumulating), an active basket,
+US market hours for tokenized stocks if the strategy asks for them, and the minimum trade per leg.
+
+When the executor runs a buy, in this order:
+
+1. gas reserve and balance clamp (no coin for fees: back to the pot);
+2. USD limits: max trade, global max trade, daily cap, global daily cap (a limit set but no price: retry later; a cap
+   spent: skipped);
+3. DEX quote (zero output: skipped);
+4. independent price, Jupiter quotes only: the output must be worth at least the input minus the max price impact, at
+   our own USD prices (otherwise back to the pot);
+5. price impact limit (back to the pot);
+6. tokenized stocks: trading halt, missing reference price, premium over the reference price (back to the pot);
+7. liquidity minimum (skipped);
+8. trade fee above twice the strategy's max fee share (back to the pot);
+9. delivery: whether the swap can pay the destination directly, and otherwise the strategy's policy (buy then send,
+   or back to the pot); the recipient must be in the address book;
+10. paper: simulate (real deposits only), record, sign nothing;
+11. live and simulator: simulate, the simulated output must reach `minOut`, both live switches and the kill switch are
+    checked again, sign; the switches are checked again before the first broadcast.
 
 Token risk is not a gate: contract flags (freeze authority, permanent delegate, proxy, …) are stored and shown
 as notes, and the panel links every token to checkers (explorer, RugCheck/GoPlus/TokenSniffer, a prefilled
 ChatGPT review). Deciding whether a contract is acceptable is the owner's call.
 
 ## Security model
-- Threat: someone on the network reaching the panel → loopback bind, wallet sign-in, SameSite=Strict cookie,
-  origin check, rate-limited auth, narrow API-key scopes.
+- Threat: someone on the network reaching the panel → loopback bind, host allowlist against DNS rebinding, wallet
+  sign-in, SameSite=Strict cookie, origin check, rate-limited auth, narrow API-key scopes.
 - Threat: database copied → keys are useless without the master password (scrypt N=2^17).
-- Threat: third-party data poisoning (token lists, market data) → used for display and USD limits only;
-  amounts and minimum outputs always come from on-chain quotes; the DEX router addresses are pinned in code.
+- Threat: third-party data poisoning (token lists, market data) → used for display, USD limits and checks that can
+  only hold a buy back. Amounts and minimum outputs come from DEX quotes: on-chain quoter contracts on EVM, with the
+  router addresses pinned in code; on Solana, the Jupiter API, whose quote is checked against our own prices and whose
+  transaction is inspected and simulated before signing.
 - Not covered: a compromised host OS (it can read the unlocked key from memory). Keep the server minimal.
