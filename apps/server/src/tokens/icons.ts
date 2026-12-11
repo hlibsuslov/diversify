@@ -12,10 +12,16 @@ import type { Store } from "../db/store.ts";
  * Token logos, fetched by the server and cached on disk so the browser never talks to third-party
  * hosts. Logo URLs come from third-party token lists, so every fetch is hardened against SSRF:
  * https only, every resolved IP must be public (checked inside the socket's DNS lookup, which also
- * defeats DNS rebinding), ≤ 2 redirects, ≤ 512 KB, image content types only.
+ * defeats DNS rebinding), ≤ 2 redirects, ≤ 512 KB, ≤ 10 s in all, image content types only.
  */
 const MAX_BYTES = 512 * 1024;
+/** Socket idle timeout. */
 const TIMEOUT_MS = 6000;
+/**
+ * One deadline for the whole download: DNS, connect, every redirect hop and the body. The idle timeout alone lets a host
+ * that sends a byte every few seconds hold a download, and every request waiting for that icon, open for days.
+ */
+const DEADLINE_MS = 10_000;
 const MISS_TTL_MS = 24 * 3600_000;
 const TYPES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif", "image/svg+xml"]);
 
@@ -228,7 +234,8 @@ function publicLookup(
   });
 }
 
-export async function safeFetchImage(url: string, redirects = 2): Promise<Icon | null> {
+/** `deadline` is shared by every hop; when it fires, the request in flight is aborted and its socket destroyed. */
+export async function safeFetchImage(url: string, deadline = AbortSignal.timeout(DEADLINE_MS), redirects = 2): Promise<Icon | null> {
   const u = new URL(url);
   if (u.protocol !== "https:" || u.username || u.password) return null;
   // URL keeps the brackets of an IPv6 literal ("[::1]"), and Node connects to a literal without ever calling the DNS guard.
@@ -237,12 +244,18 @@ export async function safeFetchImage(url: string, redirects = 2): Promise<Icon |
   return new Promise((resolve, reject) => {
     const req = request(
       u,
-      { method: "GET", lookup: publicLookup as never, timeout: TIMEOUT_MS, headers: { accept: "image/*", "user-agent": `diversify-icons/${pkg.version}` } },
+      {
+        method: "GET",
+        lookup: publicLookup as never,
+        timeout: TIMEOUT_MS,
+        signal: deadline,
+        headers: { accept: "image/*", "user-agent": `diversify-icons/${pkg.version}` },
+      },
       (res) => {
         const status = res.statusCode ?? 0;
         if (status >= 300 && status < 400 && res.headers.location && redirects > 0) {
           res.resume();
-          return resolve(safeFetchImage(new URL(res.headers.location, u).toString(), redirects - 1));
+          return resolve(safeFetchImage(new URL(res.headers.location, u).toString(), deadline, redirects - 1));
         }
         const type = (res.headers["content-type"] ?? "").split(";")[0]!.trim().toLowerCase();
         if (status !== 200 || !TYPES.has(type)) {
