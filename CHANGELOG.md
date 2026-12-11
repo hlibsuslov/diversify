@@ -9,6 +9,12 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 
 ## [Unreleased]
 
+### Changed
+
+- Database schema 9: on the first start a migration adds a column to the trades table (`executions.not_before`). The
+  schema only moves forward: to go back to an older version, restore the copy of the data directory you took before
+  upgrading.
+
 ## [0.3.0-rc.2] - 2026-12-11
 
 ### Changed

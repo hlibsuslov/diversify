@@ -46,13 +46,14 @@ function addExecution(over: {
   strategy?: string | null;
   params?: object;
   assetOut?: string;
+  notBefore?: string;
 }) {
   const kind = over.kind ?? "auto_buy";
   const id = `e${++seq}`;
   const at = over.createdAt ?? new Date().toISOString();
   db.prepare(
-    `INSERT INTO executions (id, kind, mode, status, chain, wallet_id, strategy_id, batch_id, asset_in, asset_out, amount_in, actual_out, usd_value, params, created_at, updated_at)
-     VALUES (?, ?, 'paper', ?, 'solana', ?, ?, ?, 'USDC', ?, '100', '90', ?, ?, ?, ?)`,
+    `INSERT INTO executions (id, kind, mode, status, chain, wallet_id, strategy_id, batch_id, asset_in, asset_out, amount_in, actual_out, usd_value, params, not_before, created_at, updated_at)
+     VALUES (?, ?, 'paper', ?, 'solana', ?, ?, ?, 'USDC', ?, '100', '90', ?, ?, ?, ?, ?)`,
   ).run(
     id,
     kind,
@@ -63,6 +64,7 @@ function addExecution(over: {
     over.assetOut ?? `T${seq}`,
     over.usd ?? 1,
     JSON.stringify(over.params ?? {}),
+    over.notBefore ?? null,
     at,
     at,
   );
@@ -100,7 +102,7 @@ describe("schema v6", () => {
   it("creates the new indexes on a fresh database", () => {
     const names = (db.prepare("SELECT name FROM sqlite_master WHERE type = 'index'").all() as { name: string }[]).map((r) => r.name);
     for (const index of NEW_INDEXES) expect(names).toContain(index);
-    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 8 });
+    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 9 });
   });
 
   it("upgrades a v5 database in place and keeps its data", () => {
@@ -114,6 +116,8 @@ describe("schema v6", () => {
       first.exec("DROP TABLE basket_revisions"); // added by v7, after the version this test pretends to upgrade from
       first.exec("DROP INDEX executions_tx_hash"); // v8: the delivery column and its tx_hash index
       first.exec("ALTER TABLE executions DROP COLUMN delivery");
+      first.exec("DROP INDEX executions_not_before"); // v9: the not_before column and its index
+      first.exec("ALTER TABLE executions DROP COLUMN not_before");
       first.exec("PRAGMA user_version = 5");
       closeDb(first);
 
@@ -122,6 +126,60 @@ describe("schema v6", () => {
       for (const index of NEW_INDEXES) expect(names).toContain(index);
       expect(new Store(upgraded).listWallets().map((w) => w.label)).toEqual(["kept"]);
       expect(upgraded.prepare("SELECT name FROM pragma_table_info('executions') WHERE name = 'delivery'").all()).toHaveLength(1);
+      closeDb(upgraded);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("upgrades a v8 database: its trades keep counting on the day they were created, and a delayed buy can be stored", () => {
+    const dir = mkdtempSync(join(tmpdir(), "diversify-mig-"));
+    try {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date("2026-12-14T15:00:00.000Z"));
+      const path = join(dir, "v8.sqlite");
+      // A v8 file: the same schema without what v9 adds, with a trade of today in it.
+      const first = openDb(path);
+      first.exec("DROP INDEX executions_not_before");
+      first.exec("ALTER TABLE executions DROP COLUMN not_before");
+      first.exec("PRAGMA user_version = 8");
+      const old = new Store(first);
+      old.insertWallet({ id: "w1", chain: "solana", address: "A".repeat(44), label: "kept", role: "deposit", secret: null });
+      first
+        .prepare(
+          "INSERT INTO strategies (id, wallet_id, chain, name, enabled, config, created_at, updated_at) VALUES ('s1', 'w1', 'solana', 's', 1, '{}', ?, ?)",
+        )
+        .run("2026-12-01T00:00:00.000Z", "2026-12-01T00:00:00.000Z");
+      first
+        .prepare(
+          `INSERT INTO executions (id, kind, mode, status, chain, wallet_id, strategy_id, asset_in, asset_out, amount_in, usd_value, params, created_at, updated_at)
+           VALUES ('old', 'auto_buy', 'paper', 'confirmed', 'solana', 'w1', 's1', 'USDC', 'T', '100', 25, '{}', ?, ?)`,
+        )
+        .run("2026-12-14T10:00:00.000Z", "2026-12-14T10:00:00.000Z");
+      closeDb(first);
+
+      const upgraded = openDb(path);
+      expect(upgraded.prepare("PRAGMA user_version").get()).toEqual({ user_version: 9 });
+      expect(upgraded.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'executions_not_before'").all()).toHaveLength(1);
+      const s = new Store(upgraded);
+      expect(s.getExecution("old")).toMatchObject({ status: "confirmed", usdValue: 25, notBefore: null });
+      expect(s.spentTodayUsd("s1")).toBe(25);
+      const delayed = s.insertExecution({
+        kind: "auto_buy",
+        mode: "paper",
+        status: "pending",
+        chain: "solana",
+        walletId: "w1",
+        depositId: null,
+        strategyId: "s1",
+        parentId: null,
+        assetIn: "USDC",
+        assetOut: "T",
+        amountIn: "100",
+        toAddress: null,
+        notBefore: "2026-12-15T14:30:00.000Z",
+      });
+      expect(delayed?.notBefore).toBe("2026-12-15T14:30:00.000Z");
       closeDb(upgraded);
     } finally {
       rmSync(dir, { recursive: true, force: true });
@@ -166,6 +224,10 @@ describe("hot queries use an index", () => {
     const plans = plansOf(() => (store.spentTodayUsd(strategyId), store.spentTodayUsd()));
     noScan(plans);
     expect(plans.join("\n")).toMatch(/executions_(strategy|created)/);
+    // the buys that wait for a later day are found through their own small index, and no half reads a strategy's (or every
+    // buy's) whole history through an index bounded by strategy or kind alone
+    expect(plans.join("\n")).toContain("executions_not_before (not_before>? AND not_before<?)");
+    expect(plans.join("\n")).not.toMatch(/USING INDEX executions_(strategy|kind) \((strategy_id|kind)=\?\)$/m);
   });
 
   it("per-token holdings of a strategy read the covering index only", () => {
@@ -219,6 +281,59 @@ describe("spentTodayUsd", () => {
     addExecution({ createdAt: "2026-06-16T00:00:00.000Z", usd: 1000 });
     expect(store.spentTodayUsd(strategyId)).toBe(3);
     expect(store.spentTodayUsd()).toBe(3);
+  });
+
+  it("counts a buy planned to run later on the day it may first run, not on the day it was planned", () => {
+    vi.useFakeTimers();
+    const SATURDAY = "2026-12-12T16:00:00.000Z";
+    const MONDAY_OPEN = "2026-12-14T14:30:00.000Z";
+    addExecution({ createdAt: SATURDAY, notBefore: MONDAY_OPEN, usd: 60 }); // a stock leg planned while the US market was closed
+    addExecution({ createdAt: SATURDAY, usd: 5 }); // the crypto leg of the same batch
+    addExecution({ createdAt: "2026-12-14T15:00:00.000Z", usd: 7 });
+    vi.setSystemTime(new Date("2026-12-12T20:00:00.000Z"));
+    expect(store.spentTodayUsd(strategyId)).toBe(5);
+    expect(store.spentTodayUsd()).toBe(5);
+    vi.setSystemTime(new Date("2026-12-14T18:00:00.000Z"));
+    expect(store.spentTodayUsd(strategyId)).toBe(67);
+    expect(store.spentTodayUsd()).toBe(67);
+  });
+
+  it("a delayed buy counts on its day exactly: first and last millisecond in, neighbouring days out", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-06-15T12:00:00.000Z"));
+    const before = "2026-06-01T00:00:00.000Z";
+    addExecution({ createdAt: before, notBefore: "2026-06-14T23:59:59.999Z", usd: 100 });
+    addExecution({ createdAt: before, notBefore: "2026-06-15T00:00:00.000Z", usd: 1 });
+    addExecution({ createdAt: before, notBefore: "2026-06-15T23:59:59.999Z", usd: 2 });
+    addExecution({ createdAt: before, notBefore: "2026-06-16T00:00:00.000Z", usd: 1000 });
+    // planned today to run on another day: not today's
+    addExecution({ createdAt: "2026-06-15T09:00:00.000Z", notBefore: "2026-06-16T13:30:00.000Z", usd: 10_000 });
+    expect(store.spentTodayUsd(strategyId)).toBe(3);
+    expect(store.spentTodayUsd()).toBe(3);
+  });
+
+  it("a delayed buy that slips past its day stays counted on the day it was due", () => {
+    vi.useFakeTimers();
+    // due Monday, still not bought on Tuesday (the emergency stop was on, say): Monday carries it, Tuesday does not see it
+    addExecution({ createdAt: "2026-12-12T16:00:00.000Z", notBefore: "2026-12-14T14:30:00.000Z", usd: 60, status: "pending" });
+    vi.setSystemTime(new Date("2026-12-15T15:00:00.000Z"));
+    expect(store.spentTodayUsd(strategyId)).toBe(0);
+    vi.setSystemTime(new Date("2026-12-14T15:00:00.000Z"));
+    expect(store.spentTodayUsd(strategyId)).toBe(60);
+  });
+
+  it("leaves out a delayed buy that failed, was skipped or cancelled, is not a buy, belongs to no strategy (strategy caps), or is being sized", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-14T15:00:00.000Z"));
+    const due = { createdAt: "2026-12-12T16:00:00.000Z", notBefore: "2026-12-14T14:30:00.000Z" };
+    const sizing = addExecution({ ...due, usd: 1000 });
+    addExecution({ ...due, usd: 4 });
+    for (const status of ["failed", "skipped", "cancelled", "held"]) addExecution({ ...due, usd: 50, status });
+    addExecution({ ...due, usd: 70, kind: "forward" });
+    addExecution({ ...due, usd: 9, kind: "manual_buy", strategy: null }); // nobody's strategy: global caps only
+    expect(store.spentTodayUsd(strategyId, [sizing])).toBe(4);
+    expect(store.spentTodayUsd(undefined, [sizing])).toBe(13);
+    expect(store.spentTodayUsd(strategyId)).toBe(1004);
   });
 
   it("skips failed, skipped, cancelled and held trades, other strategies and non-buys", () => {

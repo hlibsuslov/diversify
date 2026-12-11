@@ -279,6 +279,40 @@ describe("executor guards on the simulator chain", () => {
       expect(sign).not.toHaveBeenCalled();
     });
 
+    // A buy planned on one day to run on a later one (a stock leg planned while the US market is closed) spends on the later day,
+    // so that day's caps must see it. The dates are past weekends, apart from each other: no other test's buys share their days.
+    it("a buy planned on Saturday to run on Monday counts toward Monday's daily cap, not Saturday's", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date("2026-12-05T16:00:00Z")); // Saturday
+      const w = await wallet();
+      const s = await strategy(w, { dailyCapUsd: 100 });
+      const delayed = autoBuy(w, s, { notBefore: "2026-12-07T14:30:00.000Z" });
+      vi.setSystemTime(new Date("2026-12-07T15:00:00Z")); // Monday
+      const monday = autoBuy(w, s);
+      expect(await drive(delayed.id)).toMatchObject({ status: "confirmed", usdValue: 60 });
+      const second = await drive(monday.id);
+      expect(second.status, second.error ?? "").toBe("confirmed");
+      expect(second.usdValue).toBeCloseTo(40, 6);
+      expect(app.store.spentTodayUsd(s.id)).toBeCloseTo(100, 6);
+      vi.setSystemTime(new Date("2026-12-05T20:00:00Z"));
+      expect(app.store.spentTodayUsd(s.id)).toBe(0);
+    });
+
+    it("the global daily cap sees a buy planned on Saturday on Monday too", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date("2026-11-21T16:00:00Z")); // Saturday
+      const w = await wallet();
+      const s = await strategy(w);
+      const delayed = autoBuy(w, s, { notBefore: "2026-11-23T14:30:00.000Z" });
+      vi.setSystemTime(new Date("2026-11-23T15:00:00Z")); // Monday
+      // $100 on top of what that Monday has spent already: the global cap counts every strategy's buys, a repeat's included.
+      app.store.updateSettings({ globalDailyCapUsd: app.store.spentTodayUsd() + 100 });
+      expect(await drive(delayed.id)).toMatchObject({ status: "confirmed", usdValue: 60 });
+      const manual = await drive(queue(w).id);
+      expect(manual.status, manual.error ?? "").toBe("confirmed");
+      expect(manual.usdValue).toBeCloseTo(40, 6);
+    });
+
     it("the global max trade shrinks a manual buy", async () => {
       const w = await wallet("mock", { [NATIVE]: E18, [mUSD]: usd(100) });
       app.store.updateSettings({ globalMaxTradeUsd: 1 });
