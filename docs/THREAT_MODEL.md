@@ -72,9 +72,11 @@ rails that protect funds and keys hold even if that operator is careless, compro
   `api/http.ts`). A strategy's destination and delivery policy, and a manual buy paid to another address, need the
   owner's session too (`requireOwner`).
 - **API key scopes**: `read` (reads, quotes, previews, analysis), `control` (plus strategy on/off and the kill
-  switch), `admin` (everything else that is not owner-only: baskets, strategies, settings, token import, creating,
-  importing and editing wallets, preparing vault wallets, simulated deposits, spending a pot or the wallet balance
-  now, retrying and cancelling executions, manual buys into the wallet itself). Keys are stored hashed.
+  switch), `admin` (everything else that is not owner-only: baskets, strategies, settings, token import, deriving,
+  generating and editing wallets, simulated deposits, spending a pot or the wallet balance now, retrying and
+  cancelling executions, manual buys into the wallet itself). Watch-only and imported wallets and every
+  `/api/vaults/…` route need the owner's session, so an agent cannot bring in an address it controls. Keys are stored
+  hashed.
 
 ### Moving funds out
 
@@ -207,7 +209,7 @@ taxes or freezes transfers, will be bought if the user chose it.
 | Compromised Jupiter | Hostile swap transaction, low quote | Quote/payload match check; swap guard (only the instruction shapes a Jupiter swap uses, value only to the wallet or the saved recipient); quote checked against our own prices; transaction must need only the wallet's signature; simulation before signing, output at least `minOut` | The Jupiter program's inner (CPI) behaviour is trusted; a quote low by less than the price-impact limit passes |
 | Prompt-injected agent (`read`) | Exfiltrate data | Owner-only routes; no secrets via API | Balances, addresses and history are readable |
 | Prompt-injected agent (`control`) | Start spending | Live gates; limits; destinations | Can enable a disabled strategy without human approval (approval is a prompt convention, not enforced) |
-| Prompt-injected agent (`admin`) | Raise caps, loosen slippage/impact, pick junk tokens, spend the pot now | Funds stay on the owner's wallets or go to the address book; destinations are owner-only; live gates | Value loss through bad trades within whatever caps the agent itself set; it can change global caps. It can also register wallets (a watch-only address of its choice included) and build a strategy on one, so a strategy's deposit address is only as trustworthy as the wallet behind it |
+| Prompt-injected agent (`admin`) | Raise caps, loosen slippage/impact, pick junk tokens, spend the pot now | Funds stay on the owner's wallets or go to the address book; destinations are owner-only; live gates | Value loss through bad trades within whatever caps the agent itself set; it can change global caps. It can build a strategy on any wallet, but it can only add wallets whose keys the vault makes (derived or generated); watch-only addresses, imported keys and vaults are owner-only |
 | Stolen session | Act as owner | Session expiry, password confirmation for key reveal, vault export, password change and new address-book entries | Can withdraw to existing address-book entries and own wallets, and switch to live if `DIVERSIFY_ALLOW_LIVE=true` |
 | Physical / root access | Read disk, memory | Vault encryption at rest | Unlocked key in memory; the password file if auto-unlock is used; `reset-owner` via CLI |
 

@@ -11,7 +11,7 @@ flowchart LR
     api --> read["read: overview, wallets, balances,<br>address book, strategies, tokens,<br>activity, quotes, batch previews"]
     api --> control["control: + strategy on and off,<br>emergency stop and resume"]
     api --> admin["admin: + baskets, strategies, settings,<br>token import, new derived wallets,<br>simulated deposits, run a strategy now"]
-    api -. "403 for every key" .-> owner["Owner only: live mode, withdrawals,<br>address-book changes, keys and the vault,<br>API keys, integrations, deleting wallets,<br>sign-in wallets, data sources,<br>a strategy's destination"]
+    api -. "403 for every key" .-> owner["Owner only: live mode, withdrawals,<br>address-book changes, keys and the vault,<br>watch-only and imported wallets, vaults,<br>API keys, integrations, deleting wallets,<br>sign-in wallets, data sources,<br>a strategy's destination"]
 ```
 
 Each scope includes the one above it. The owner-only list is `OWNER_ONLY` and `requireOwner` in
@@ -128,7 +128,7 @@ Note that `preview_batch` needs money in the pot, and a strategy only receives d
 
 ## What is deliberately not here
 
-There is no tool to switch between paper and live mode, place a trade or withdraw, reveal or import keys or the recovery phrase, touch the vault, edit the address book, create or revoke API keys, or delete wallets. Those stay in the admin panel, behind the owner's sign-in and confirmations. The server refuses live mode, withdrawals, revealing keys, the vault, address-book changes, API keys, deleting wallets and a strategy's destination for every API key regardless of scope. Two of them are open to an `admin` key over the HTTP API, outside this MCP server: a manual buy into the wallet itself (never to another address) and creating or importing a wallet.
+There is no tool to switch between paper and live mode, place a trade or withdraw, reveal or import keys or the recovery phrase, touch the vault, edit the address book, create or revoke API keys, or delete wallets. Those stay in the admin panel, behind the owner's sign-in and confirmations. The server refuses live mode, withdrawals, revealing keys, the vault, non-custodial vaults, address-book changes, API keys, watch-only and imported wallets, deleting wallets and a strategy's destination for every API key regardless of scope. Two related actions are open to an `admin` key over the HTTP API, outside this MCP server: a manual buy into the wallet itself (never to another address), and creating a wallet whose key the vault makes (derived or generated).
 
 Reasons:
 
