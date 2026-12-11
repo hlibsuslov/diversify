@@ -140,6 +140,8 @@ describe("issue #26: a $4.40 deposit into a 7-token basket at ~$0.024 a buy", ()
     expect(legs.map((e) => e.kind)).toEqual(["auto_buy", "auto_buy"]);
     expect(legs.map((e) => e.assetOut)).toEqual([AAVE, UNI]);
     for (const e of legs) expect(amountUsd(e)).toBeGreaterThanOrEqual(1.2);
+    // Split between the two by their weights (22.5 : 19.5).
+    expect(legs.map((e) => amountUsd(e))).toEqual([expect.closeTo(2.36, 2), expect.closeTo(2.04, 2)]);
     expect(legs.reduce((sum, e) => sum + BigInt(e.amountIn), 0n)).toBe(usd(4.4));
     const batch = app.store.getBatch(legs[0]!.batchId!)!;
     expect(batch.plan.feeEstimateUsd).toBeCloseTo(2 * 0.024, 10);
