@@ -107,7 +107,9 @@ export function SettingsForm({ settings, part, children }: Props) {
       const gasReserve: Record<string, string> = {};
       for (const k of keys) {
         try {
-          gasReserve[k] = parseUnits(normalizeDecimal(form.gas[k] ?? ""), CHAINS[k].nativeDecimals).toString();
+          const reserve = parseUnits(normalizeDecimal(form.gas[k] ?? ""), CHAINS[k].nativeDecimals);
+          if (reserve <= 0n) found[`gas.${k}`] = t("settings.form.aboveZero");
+          gasReserve[k] = reserve.toString();
         } catch {
           found[`gas.${k}`] = t("settings.form.invalidAmount");
         }

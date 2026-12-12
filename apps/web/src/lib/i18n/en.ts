@@ -1976,6 +1976,7 @@ export const en = {
     },
     form: {
       blankOrMore: "Enter 0 or more, or leave blank.",
+      aboveZero: "Enter an amount above 0.",
       invalidAmount: "Invalid amount.",
       oneToTen: "Use a number from 1 to 10.",
       seconds60: "Whole seconds, at least 60.",

@@ -355,6 +355,8 @@ export class Executor {
     const assetOut = e.assetOut!;
     const realFunds = !this.simulatedFunds(e);
     const isTopUp = e.kind === "gas_topup";
+    // The daily caps count a buy on the day it spends, whatever day it was planned for.
+    this.store.countOnToday(e.id);
 
     let amountIn = BigInt(e.amountIn);
     let balanceIn: bigint | null = null;
@@ -363,10 +365,12 @@ export class Executor {
     const usdIn = await this.prices.valueUsd(e.chain, e.assetIn, amountIn).catch(() => null);
     // The rent of a recipient's account this buy already opened (a preparation that landed before it was quoted again) is money
     // the operation has spent: it comes out of what the trade may still spend under the USD caps, so input plus rent stays within them.
+    // A gas top-up is not a trade the owner sized, so the per-trade caps leave it alone; it is still money spent, so it counts
+    // toward the daily caps like any buy.
     const maxTradeUsd = e.kind === "auto_buy" ? (strategy?.maxTradeUsd ?? null) : null;
-    const dailyCapUsd = e.kind === "auto_buy" ? (strategy?.dailyCapUsd ?? null) : null;
+    const dailyCapUsd = e.kind === "auto_buy" || isTopUp ? (strategy?.dailyCapUsd ?? null) : null;
     const globalMaxTradeUsd = isTopUp ? null : settings.globalMaxTradeUsd;
-    const globalDailyCapUsd = isTopUp ? null : settings.globalDailyCapUsd;
+    const globalDailyCapUsd = settings.globalDailyCapUsd;
     const capped = [maxTradeUsd, dailyCapUsd, globalMaxTradeUsd, globalDailyCapUsd].some((v) => v !== null);
     const rentUsd = async (rent: bigint): Promise<number> => {
       if (rent <= 0n) return 0;
@@ -401,7 +405,7 @@ export class Executor {
     const limits = sizeTrade(amountIn, usdIn, rentPaidUsd);
     if (!limits.ok) throw limits.retryable ? new Error(limits.reason) : new SkipError(limits.reason);
     amountIn = limits.amountIn;
-    if (!isTopUp && limits.usdIn !== null) this.reserved.set(e.id, { usd: limits.usdIn, strategyId: strategy?.id ?? null });
+    if (limits.usdIn !== null) this.reserved.set(e.id, { usd: limits.usdIn, strategyId: strategy?.id ?? null });
 
     // The token's risk flags are stored for the owner to read; they never stop a buy. The refresh also
     // keeps the market data (liquidity, price) the guards below rely on from going stale.

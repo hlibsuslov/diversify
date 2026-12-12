@@ -261,7 +261,7 @@ export function adminTools(): Tool[] {
       name: "run_strategy_now",
       title: "Spend a strategy's pot now",
       description:
-        "Spend the strategy's pot immediately, ignoring its schedule, minimum batch and fee guard. In live mode this trades real funds. Refused while the kill switch is on or the pot is empty. Run preview_batch first, show the result to the human and call this only after explicit approval. Needs the admin scope.",
+        "Spend the strategy's pot immediately, ignoring its schedule, minimum batch and fee guard. Stock legs of a strategy that buys stocks during the US session only still wait for the open. In live mode this trades real funds. Refused while the kill switch is on or the pot is empty. Run preview_batch first, show the result to the human and call this only after explicit approval. Needs the admin scope.",
       inputSchema: {
         strategyId: idField("Strategy"),
         confirm: z.literal(true).describe("Must be true: confirms the human approved spending the pot now."),
@@ -336,9 +336,14 @@ export function adminTools(): Tool[] {
           .describe("Cap for any single trade in USD across all strategies; null removes the cap."),
         globalDailyCapUsd: z.number().nonnegative().nullable().optional().describe("Cap for all trades per UTC day in USD; null removes the cap."),
         gasReserve: z
-          .record(z.string(), BaseUnits)
+          .record(
+            z.string(),
+            BaseUnits.refine((v) => BigInt(v) > 0n, "must be above 0"),
+          )
           .optional()
-          .describe('Native coin kept untouched for fees, per chain, in base units, e.g. {"ethereum":"5000000000000000"}. Merged with the current map.'),
+          .describe(
+            'Native coin kept untouched for fees, per chain, in base units and above 0, e.g. {"ethereum":"5000000000000000"}. Merged with the current map.',
+          ),
         confirmations: z
           .record(z.string(), z.number().int().min(0).max(200))
           .optional()

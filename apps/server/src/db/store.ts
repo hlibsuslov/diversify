@@ -719,7 +719,7 @@ export class Store {
     return Number(row.c);
   }
   /**
-   * USD spent today (UTC) by non-failed buys, optionally for one strategy. A buy counts on the day it may first run:
+   * USD spent today (UTC) by non-failed buys and gas top-ups, optionally for one strategy. A buy counts on the day it may first run:
    * its not_before when it has one (planned now to run later, e.g. a stock leg waiting for the US market to open),
    * otherwise its created_at. Counting a delayed buy on the day it was planned would leave the day it actually spends
    * without it, and the caps of that day would not hold. Ranges, not substr(): timestamps are ISO strings, so each half
@@ -733,7 +733,7 @@ export class Store {
     start.setUTCHours(0, 0, 0, 0);
     const from = start.toISOString();
     const to = new Date(start.getTime() + 86_400_000).toISOString();
-    const rest = `kind IN ('auto_buy','manual_buy') AND status NOT IN ('failed','skipped','cancelled','held')
+    const rest = `kind IN ('auto_buy','manual_buy','gas_topup') AND status NOT IN ('failed','skipped','cancelled','held')
       ${strategyId ? "AND strategy_id = ?" : ""} ${excludeIds.length ? `AND id NOT IN (${excludeIds.map(() => "?").join(",")})` : ""}`;
     const sql = `SELECT
       (SELECT COALESCE(SUM(usd_value), 0) FROM executions WHERE created_at >= ? AND created_at < ? AND not_before IS NULL AND ${rest}) +
@@ -741,6 +741,18 @@ export class Store {
     const filter = [...(strategyId ? [strategyId] : []), ...excludeIds];
     return Number((this.db.prepare(sql).get(from, to, ...filter, from, to, ...filter) as Row).s);
   }
+  /**
+   * A buy sized on a later UTC day than the one it counts on (planned before midnight, or a stock leg held past its open by the
+   * emergency stop) moves to today: its not_before becomes now, so spentTodayUsd counts it on the day it actually spends.
+   */
+  countOnToday(executionId: string): void {
+    const start = new Date();
+    start.setUTCHours(0, 0, 0, 0);
+    this.db
+      .prepare("UPDATE executions SET not_before = ? WHERE id = ? AND COALESCE(not_before, created_at) < ?")
+      .run(new Date().toISOString(), executionId, start.toISOString());
+  }
+
   /** Whether the money of this execution was given back to its strategy's pot (deferred); spending it again would pay twice. */
   hasReturnedCredit(executionId: string): boolean {
     return this.db.prepare("SELECT 1 FROM credits WHERE source_execution_id = ?").get(executionId) !== undefined;

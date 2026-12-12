@@ -869,7 +869,11 @@ export const Settings = z.object({
   sources: Sources,
 });
 export type Settings = z.infer<typeof Settings>;
-export const SettingsPatch = Settings.omit({ tradingMode: true, liveAllowedByEnv: true, killSwitch: true, sources: true }).partial();
+/** A gas reserve above zero: at 0 a buy could spend the wallet's last coin and leave it unable to pay any fee. */
+const GasReserve = BaseUnits.refine((v) => BigInt(v) > 0n, "The gas reserve must be above 0");
+export const SettingsPatch = Settings.omit({ tradingMode: true, liveAllowedByEnv: true, killSwitch: true, sources: true })
+  .extend({ gasReserve: z.record(z.string(), GasReserve) })
+  .partial();
 export const LIVE_CONFIRM_PHRASE = "I understand real funds will be spent";
 export const TradingModeChange = z.object({ mode: z.enum(["paper", "live"]), confirmPhrase: z.string().optional() });
 export const KillSwitchChange = z.object({ on: z.boolean(), reason: z.string().max(200).optional() });

@@ -37,10 +37,14 @@ import { quoteView } from "./routes-trading.ts";
 import { holdingsInScope, nextSplit } from "../engine/allocator.ts";
 import { returnRemovedLegs } from "../engine/basket-edit.ts";
 import { basketKeepsCash, basketTokens, creditMissedDeposits } from "../engine/planner.ts";
+import type { RunForce } from "../engine/scheduler.ts";
 import { addressBook } from "../engine/address-book.ts";
 import { accountSetupTransactions, chooseDelivery, sameAddress } from "../engine/delivery.ts";
 import { buildDirectRoute } from "../engine/direct-route.ts";
 import { buyFee } from "../engine/fees.ts";
+
+/** Who forces a run decides whether it may buy stock legs outside the US session: only the owner's own session may. */
+const forcedBy = (req: FastifyRequest): RunForce => (isOwner(req) ? "owner" : "agent");
 
 /** Stands for any token a strategy pays with, where only "not the native coin" matters. */
 const ANY_TOKEN = "token";
@@ -307,7 +311,7 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
     requireAdmin(req);
     if (app.store.getSettings().killSwitch) throw new HttpError(409, "kill_switch", "Emergency stop is on");
     const s = strategyOr404(req.params.id);
-    const ids = await app.scheduler.run(s, true);
+    const ids = await app.scheduler.run(s, forcedBy(req));
     if (!ids.length) throw new HttpError(409, "nothing_to_do", app.scheduler.state(s).waitingReason ?? "The pot is empty");
     void app.executor.tick();
     return { executions: ids.length };
@@ -426,7 +430,7 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
     });
     let executions = 0;
     if (req.body.runNow) {
-      const ids = await app.scheduler.run(s, true);
+      const ids = await app.scheduler.run(s, forcedBy(req));
       executions = ids.length;
       if (executions) void app.executor.tick();
     }

@@ -150,6 +150,17 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 - Basket editor: setting a weight, by its box or its slider, no longer rescales every other row, so a split such as
   40 / 30 / 20 / 10 stays as typed instead of moving each time another row is set. Fixes #27.
 
+### Security
+
+From a review of the money path and the API-key rails (2026-12-12), see `docs/THREAT_MODEL.md` gaps 20 to 23:
+
+- The daily caps count a buy on the UTC day it is sized, so a buy held past midnight (emergency stop, retries, a stock
+  leg waiting past its open) can no longer spend on a day that doesn't count it.
+- Gas top-ups count toward the strategy and global daily caps; the per-trade caps still leave them alone.
+- A run that an API key forces (`run-now`, *fund and run*) keeps stock legs waiting for the US session; only the
+  owner's session may buy them outside it.
+- `PATCH /api/settings` refuses a gas reserve of 0, and the settings form says so.
+
 ## [0.3.0-rc.2] - 2026-12-11
 
 ### Changed

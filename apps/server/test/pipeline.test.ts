@@ -390,6 +390,22 @@ describe("pots, baskets and schedules", () => {
     const res = await call<{ executions: number }>("POST", `/api/strategies/${s.id}/run-now`);
     expect(res.body.executions).toBe(1);
   });
+
+  it("tells the scheduler who forced a run: only the owner's may buy stock legs outside the US session", async () => {
+    const { createHash } = await import("node:crypto");
+    app.store.db
+      .prepare("INSERT INTO api_keys (id, name, scope, key_hash, created_at) VALUES ('rn', 'agent', 'admin', ?, ?)")
+      .run(createHash("sha256").update("acr_runnow").digest("hex"), new Date().toISOString());
+    const w = await setupWallet();
+    const s = await strategy(w.id, { schedule: { mode: "interval", every: "week", atUtc: "00:00", weekday: 0 } });
+    const run = vi.spyOn(app.scheduler, "run");
+    await deposit(w.id, NATIVE, 1n * E18);
+    expect((await call("POST", `/api/strategies/${s.id}/run-now`)).status).toBe(200);
+    expect(run).toHaveBeenLastCalledWith(expect.objectContaining({ id: s.id }), "owner");
+    await deposit(w.id, NATIVE, 1n * E18);
+    expect((await call("POST", `/api/strategies/${s.id}/run-now`, undefined, { authorization: "Bearer acr_runnow" })).status).toBe(200);
+    expect(run).toHaveBeenLastCalledWith(expect.objectContaining({ id: s.id }), "agent");
+  });
 });
 
 describe("spending money already on the wallet", () => {
@@ -587,6 +603,12 @@ describe("signed-but-unsent transactions", () => {
 });
 
 describe("safety switches", () => {
+  it("refuses a gas reserve of 0, which would let a buy spend the wallet's last coin", async () => {
+    expect((await call("PATCH", "/api/settings", { gasReserve: { mock: "0" } })).status).toBe(400);
+    expect((await call("PATCH", "/api/settings", { gasReserve: { mock: "1000" } })).status).toBe(200);
+    expect(app.store.getSettings().gasReserve.mock).toBe("1000");
+  });
+
   it("refuses live mode unless the environment allows it", async () => {
     const res = await call<{ error: string }>("POST", "/api/settings/trading-mode", { mode: "live", confirmPhrase: "I understand real funds will be spent" });
     expect(res.status).toBe(403);

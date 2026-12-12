@@ -1986,6 +1986,7 @@ export const uk: typeof en = {
     },
     form: {
       blankOrMore: "Введіть 0 або більше чи залиште порожнім.",
+      aboveZero: "Введіть суму, більшу за 0.",
       invalidAmount: "Некоректна сума.",
       oneToTen: "Вкажіть число від 1 до 10.",
       seconds60: "Цілі секунди, щонайменше 60.",

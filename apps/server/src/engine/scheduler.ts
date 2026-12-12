@@ -48,6 +48,9 @@ export interface BatchPlan {
   waitForOpen: { at: Date; tokens: Set<string> } | null;
 }
 
+/** Why a pot is spent: on its schedule (false), or now because the owner or an API key asked for it. */
+export type RunForce = false | "owner" | "agent";
+
 /** A refill takes at most this share of a batch (15%), so small deposits still mostly buy the basket. */
 const GAS_MAX_SHARE_BPS = 1_500n;
 
@@ -125,8 +128,12 @@ export class BatchScheduler {
     }
   }
 
-  /** Spends the pot of one strategy if due (or now, with force). Returns created execution ids. */
-  async run(s: StrategyRow, force: boolean): Promise<string[]> {
+  /**
+   * Spends the pot of one strategy if due, or now when forced. Returns created execution ids. Who forced it matters: a run the
+   * owner forces also buys stock legs outside the US session; one an API key forces keeps them waiting for the open, so an
+   * agent can't move a stock buy out of the session the owner chose.
+   */
+  async run(s: StrategyRow, force: RunForce): Promise<string[]> {
     const wallet = this.store.getWallet(s.walletId);
     if (!wallet?.enabled) return this.wait(s, "Wallet is disabled");
     const credits = await this.filterDust(s, this.store.openCredits(s.id));
@@ -134,12 +141,12 @@ export class BatchScheduler {
 
     const created: string[] = [];
     for (const group of await this.groups(s, credits)) {
-      const plan = await this.plan(s, group, force);
+      const plan = await this.plan(s, group, force !== false, force === "owner");
       if (typeof plan === "string") {
         this.wait(s, plan);
         continue;
       }
-      created.push(...this.commit(s, group, plan, force));
+      created.push(...this.commit(s, group, plan, force === "owner"));
       this.wait(s, null);
     }
     return created;
@@ -151,7 +158,7 @@ export class BatchScheduler {
     const groups = await this.groups(s, credits);
     const group = groups.find((g) => !g.simulated) ?? groups[0];
     if (!group) return "The pot is empty";
-    return this.plan(s, group, true);
+    return this.plan(s, group, true, true);
   }
 
   state(s: StrategyRow): Omit<StrategyState, "pot" | "potUsd"> {
@@ -218,7 +225,7 @@ export class BatchScheduler {
     return out;
   }
 
-  private async plan(s: StrategyRow, group: PotGroup, force: boolean): Promise<BatchPlan | string> {
+  private async plan(s: StrategyRow, group: PotGroup, force: boolean, ownerForced: boolean): Promise<BatchPlan | string> {
     const usd = group.usd;
     const potLabel = usd === null ? "the pot" : `$${usd.toFixed(2)}`;
     if (!force) {
@@ -310,9 +317,10 @@ export class BatchScheduler {
     // Stock legs buy only during the US session (tradingHours "market_hours"); the others buy as usual. Outside it the batch is
     // planned as always, and its stock legs become buys that may not start before the open: their share is spent on them, so the
     // batches of a closed weekend can't move it to the crypto legs. A batch of stock legs only waits in the pot, as it always
-    // did. A run the owner forces skips this, like the schedule and the minimum batch (not the fee limit).
+    // did. A run the owner forces skips this, like the schedule and the minimum batch (not the fee limit); a run an API key
+    // forces does not.
     let waitForOpen: BatchPlan["waitForOpen"] = null;
-    if (!force && s.stockRules.tradingHours === "market_hours" && !isUsMarketOpen()) {
+    if (!ownerForced && s.stockRules.tradingHours === "market_hours" && !isUsMarketOpen()) {
       const stocks = legs.filter((l) => this.store.getToken(s.chain, l.token)?.assetClass === "stock").map((l) => l.token);
       const opens = nextUsMarketOpen();
       if (stocks.length === legs.length) return `US market closed: the basket holds stocks, buying resumes ${utcMinute(opens)} UTC`;

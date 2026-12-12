@@ -247,7 +247,7 @@ describe("activity trace: what funded the batch", () => {
     expect(skipped.legs[0]!.execution.error).toMatch(/returned to the pot/);
 
     app.store.setKv(`cooldown:${s.id}`, { until: 0, reason: "" });
-    await app.scheduler.run(app.store.getStrategy(s.id)!, true);
+    await app.scheduler.run(app.store.getStrategy(s.id)!, "owner");
     const retry = app.store.listExecutions({ kind: "auto_buy", limit: 10, offset: 0 }).items.find((e) => e.batchId !== heldBack[0]!.batchId)!;
     const t = await trace(retry.id);
     expect(t.sources.length).toBeGreaterThan(0);

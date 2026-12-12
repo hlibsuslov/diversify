@@ -354,13 +354,37 @@ describe("executor guards on the simulator chain", () => {
       expect(done.amountIn).toBe(usd(1).toString());
     });
 
-    it("a gas top-up is not held to the global caps: the wallet must be able to pay its fees", async () => {
+    it("a gas top-up is not held to the per-trade cap, but counts toward the daily cap like any buy", async () => {
       const w = await wallet("mock", { [NATIVE]: E18, [mUSD]: usd(100) });
-      app.store.updateSettings({ globalMaxTradeUsd: 1, globalDailyCapUsd: 1 });
+      // Earlier tests in this file spent today too: the cap leaves this test $60 on top of that.
+      const before = app.store.spentTodayUsd();
+      app.store.updateSettings({ globalMaxTradeUsd: 1, globalDailyCapUsd: before + 60 });
       const done = await drive(queue(w, { kind: "gas_topup", assetIn: mUSD, assetOut: NATIVE, amountIn: usd(50).toString() }).id);
       expect(done.status, done.error ?? "").toBe("confirmed");
       expect(done.amountIn).toBe(usd(50).toString());
-      expect(await app.chains.mock.getBalance(w.address, mUSD)).toBe(usd(50));
+      expect(app.store.spentTodayUsd() - before).toBeCloseTo(50, 6);
+      // Only $10 of the day's $60 is left, for a buy and for another top-up alike.
+      const next = await drive(queue(w, { kind: "gas_topup", assetIn: mUSD, assetOut: NATIVE, amountIn: usd(30).toString() }).id);
+      expect(next.status, next.error ?? "").toBe("confirmed");
+      expect(next.usdValue).toBeCloseTo(10, 6);
+      expect(app.store.spentTodayUsd() - before).toBeCloseTo(60, 6);
+    });
+
+    it("a buy planned before midnight and run after it counts toward the day it runs", async () => {
+      const w = await wallet("mock", { [NATIVE]: E18, [mUSD]: usd(100) });
+      vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-15T23:59:00Z") });
+      try {
+        app.store.updateSettings({ globalDailyCapUsd: 30 });
+        const late = queue(w, { assetIn: mUSD, amountIn: usd(20).toString() });
+        vi.setSystemTime(new Date("2026-12-16T00:01:00Z"));
+        expect((await drive(late.id)).status).toBe("confirmed");
+        expect(app.store.spentTodayUsd()).toBeCloseTo(20, 6);
+        // The day's cap holds it and the next buy together.
+        const next = await drive(queue(w, { assetIn: mUSD, amountIn: usd(20).toString() }).id);
+        expect(next.usdValue).toBeCloseTo(10, 6);
+      } finally {
+        vi.useRealTimers();
+      }
     });
 
     describe("the rent of the recipient's new account", () => {
@@ -1263,9 +1287,27 @@ describe("stock trading hours: stock legs buy during the US session, the rest of
     expect(app.store.spentTodayUsd(s.id)).toBeCloseTo(300, 6);
   });
 
+  it("a run an API key forces keeps the stock legs waiting for the open: only the owner may buy them outside the session", async () => {
+    const s = await stockPot("market_hours", HALF);
+    expect(await app.scheduler.run(app.store.getStrategy(s.id)!, "agent")).toHaveLength(2);
+    expect(dueNow(s).map((e) => e.assetOut)).toEqual([mBTC]);
+    const stock = legOf(s, mETH);
+    expect(stock.notBefore).toBe(OPENS);
+    expect(stock.params.forced).toBeUndefined();
+  });
+
+  it("a stock leg held past its open counts toward the day it buys, not the day it could first run", async () => {
+    const s = await stockPot("market_hours", HALF);
+    await app.scheduler.tick();
+    const waiting = legOf(s, mETH);
+    at(new Date(MONDAY_OPEN.getTime() + 86_400_000)); // Tuesday: the emergency stop or a retry kept it waiting
+    expect(await drive(waiting.id)).toMatchObject({ status: "confirmed", usdValue: 300 });
+    expect(app.store.spentTodayUsd(s.id)).toBeCloseTo(300, 6);
+  });
+
   it("a forced run plans every leg now and buys the stock at once, as before", async () => {
     const s = await stockPot("market_hours", HALF);
-    expect(await app.scheduler.run(app.store.getStrategy(s.id)!, true)).toHaveLength(2);
+    expect(await app.scheduler.run(app.store.getStrategy(s.id)!, "owner")).toHaveLength(2);
     expect(
       dueNow(s)
         .map((e) => e.assetOut)

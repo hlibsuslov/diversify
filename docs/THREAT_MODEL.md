@@ -87,7 +87,10 @@ rails that protect funds and keys hold even if that operator is careless, compro
   that pays a saved address directly is checked again right before signing. Adding an entry needs the master
   password (`api/routes-book.ts`).
 - Forwards send exactly the amount the confirmed buy received, never the wallet balance.
-- EVM approvals are for the exact `amountIn`, not unlimited.
+- EVM approvals are never unlimited. An allowance belongs to the wallet and the pinned router, so a buy approves its own
+  `amountIn` plus that of the other open buys of the same wallet from the same token, at most the balance
+  (`allowanceTarget` in `engine/executor.ts`); only the wallet can make the router spend it. What a cancelled or failed
+  buy leaves stays approved until the next approval of that token resets it.
 
 ### Live gates and the kill switch
 
@@ -105,7 +108,13 @@ rails that protect funds and keys hold even if that operator is careless, compro
 
 - Per strategy: share of each deposit, max trade, daily cap (USD), minimum batch, max fee share of a trade
   (`maxFeePct`), slippage, max price impact, minimum liquidity, stock premium and halt rules.
-- Global: max trade, daily cap, gas reserve per chain (never spent), max deposit age.
+- Global: max trade, daily cap, gas reserve per chain, max deposit age. The gas reserve must be above 0 and is never
+  spent by buys, gas top-ups or forwards; the owner's withdrawal of the whole native balance sends it too, keeping only
+  that transfer's fee (sweeping a wallet is the point of it).
+- The daily caps count buys and gas top-ups on the UTC day they are sized, whatever day they were planned for; the
+  per-trade caps leave gas top-ups alone (they are at most 15% of a batch).
+- A run forced from the owner's session may buy stock legs outside the US session; one an API key forces keeps them
+  waiting for the open, like a scheduled run.
 - When a USD limit is set and no price is available, the trade waits instead of running unchecked.
 
 ### Execution quality
@@ -280,5 +289,16 @@ taxes or freezes transfers, will be bought if the user chose it.
 19. ~~Restore trusted the backup.~~ **Fixed:** weak scrypt parameters and keys that do not match their address are
     refused (see gap 15 for the one legitimate exception it also blocks). The sign-in message's URI scheme follows
     `DIVERSIFY_COOKIE_SECURE`.
+
+20. ~~Daily caps missed late buys.~~ **Fixed** (review of 2026-12-12): a buy counted on the day it was planned for, so
+    one held past midnight (by the emergency stop, a retry or a stock leg waiting past its open) spent on a day that did
+    not count it. It now counts on the day it is sized (`countOnToday` in `db/store.ts`).
+21. ~~An API key could force stock legs out of the US session.~~ **Fixed:** `run-now` and *fund and run* by an API key
+    plan stock legs for the open; only the owner's session skips the session rule. Halt and premium rules applied
+    either way.
+22. ~~Gas top-ups outside every cap.~~ **Fixed:** top-ups count toward the strategy and global daily caps (not the
+    per-trade caps).
+23. ~~A gas reserve of 0.~~ **Fixed:** `PATCH /api/settings` refuses it (an `admin` key could set it and let buys spend the
+    wallet's last coin, leaving it unable to pay fees).
 
 Report vulnerabilities privately as described in [SECURITY.md](../SECURITY.md).
