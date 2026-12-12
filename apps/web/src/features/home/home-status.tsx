@@ -1,5 +1,4 @@
 import { useMemo, type ReactNode } from "react";
-import { Link } from "react-router";
 import type { Overview } from "@diversify/shared";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Surface } from "@/components/common/section";
@@ -33,18 +32,16 @@ export function HomeStatus({ overview }: { overview: Overview }) {
   const t = useT();
   const analytics = useAnalytics("30d", true);
   const deposits = useDeposits({ limit: 500, offset: 0 });
-  const { failed24h, held, activeStrategies, strategies } = overview.counts;
+  const { activeStrategies, strategies } = overview.counts;
 
-  const attention = failed24h + held;
+  // Failed and held buys have their own lines at the top of Home; this pill says only whether buying runs.
   const pulse: Pulse = overview.killSwitch
     ? { tone: "stop", text: t("home.pulse.stopped") }
     : !overview.vault.unlocked && overview.vault.initialized
       ? { tone: "warn", text: t("home.pulse.locked") }
-      : attention > 0
-        ? { tone: "warn", text: t.plural("home.pulse.attention", attention) }
-        : activeStrategies === 0
-          ? { tone: "warn", text: t("home.pulse.noStrategies") }
-          : { tone: "ok", text: t.plural("home.pulse.ok", activeStrategies) };
+      : activeStrategies === 0
+        ? { tone: "warn", text: t("home.pulse.noStrategies") }
+        : { tone: "ok", text: t.plural("home.pulse.ok", activeStrategies) };
 
   const a = analytics.data;
   const totals = useMemo(
@@ -70,12 +67,6 @@ export function HomeStatus({ overview }: { overview: Overview }) {
   }, [deposits.data]);
 
   const loadingStats = analytics.isPending;
-  const pill = (
-    <>
-      <span aria-hidden="true" className={cn("size-1.5 shrink-0 rounded-full", PULSE_DOT[pulse.tone], pulse.tone !== "ok" && "animate-pulse")} />
-      <span className="truncate">{pulse.text}</span>
-    </>
-  );
   const pillClass = cn(
     "inline-flex h-6 max-w-full items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium",
     pulse.tone === "ok" ? "text-muted-foreground" : pulse.tone === "warn" ? "border-warning/40 text-warning" : "border-danger/40 text-danger",
@@ -87,13 +78,10 @@ export function HomeStatus({ overview }: { overview: Overview }) {
         <h2 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
           {t("home.stats.label")} · {t("home.stats.last30")}
         </h2>
-        {attention > 0 && !overview.killSwitch ? (
-          <Link to="/activity" className={cn(pillClass, "outline-none hover:bg-warning/10 focus-visible:ring-2 focus-visible:ring-ring/50")}>
-            {pill}
-          </Link>
-        ) : (
-          <p className={pillClass}>{pill}</p>
-        )}
+        <p className={pillClass}>
+          <span aria-hidden="true" className={cn("size-1.5 shrink-0 rounded-full", PULSE_DOT[pulse.tone], pulse.tone !== "ok" && "animate-pulse")} />
+          <span className="truncate">{pulse.text}</span>
+        </p>
       </div>
       <dl aria-label={t("home.stats.label")} className="grid grid-cols-2 gap-x-5 gap-y-4 sm:grid-cols-3 lg:grid-cols-5">
         <Stat

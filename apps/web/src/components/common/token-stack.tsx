@@ -1,4 +1,5 @@
 import type { ChainKey } from "@diversify/shared";
+import { useTokensByAddress } from "@/hooks/use-tokens";
 import { cn } from "@/lib/utils";
 import { TokenIcon, type TokenIconSize } from "./token-icon";
 
@@ -25,12 +26,15 @@ export function TokenStack({
   className?: string;
 }) {
   const shown = tokens.slice(0, max);
+  // The symbol lets an icon fall back to the token's mark or its initials when there is no logo.
+  const known = useTokensByAddress(chain, shown);
+  const symbolOf = (address: string) => known.find((k) => k.address.toLowerCase() === address.toLowerCase())?.symbol ?? null;
   const rest = tokens.length - shown.length;
   const look = LOOK[size];
   return (
     <span className={cn("inline-flex items-center", look.overlap, className)} aria-hidden="true">
       {shown.map((t) => (
-        <TokenIcon key={t} chain={chain} asset={t} symbol={null} size={size} className="border-2 border-card" />
+        <TokenIcon key={t} chain={chain} asset={t} symbol={symbolOf(t)} size={size} className="border-2 border-card" />
       ))}
       {rest > 0 && (
         <span

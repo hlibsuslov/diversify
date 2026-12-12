@@ -3,7 +3,7 @@
     py -3 scripts/frame-screenshots.py     # docs/media/framed/<name>.png and <name>-dark.png
 
 Raw captures live in docs/media/screens/<name>.png and <name>-dark.png (1440x900 viewport, device scale 2, from the
-mock UI). Each one gets rounded corners, a hairline border and a faint shadow on a transparent canvas, so it sits on
+mock UI), taken by `node apps/web/scripts/capture-screens.mjs` while `pnpm --filter @diversify/web dev:mock` runs. Each one gets rounded corners, a hairline border and a faint shadow on a transparent canvas, so it sits on
 GitHub's light or dark page without a background of its own. The Home capture doubles as the README hero.
 Requires Pillow.
 """

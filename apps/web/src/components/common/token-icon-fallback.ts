@@ -22,6 +22,7 @@ const LOADERS: Record<string, Loader> = {
   PEPE: () => import("@web3icons/react/icons/tokens/TokenPEPE"),
   SHIB: () => import("@web3icons/react/icons/tokens/TokenSHIB"),
   WBTC: () => import("@web3icons/react/icons/tokens/TokenWBTC"),
+  XVS: () => import("@web3icons/react/icons/tokens/TokenXVS"),
 };
 const ALIAS: Record<string, string> = { WETH: "ETH", WBNB: "BNB", WSOL: "SOL" };
 

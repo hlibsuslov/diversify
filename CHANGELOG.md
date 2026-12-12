@@ -102,6 +102,13 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
   "Offline", no longer "Live updates", which read like live trading), groups the vault and sign-in items under
   *Security*, and names the theme and language switches.
 - Strategies, Baskets and Tokens are tabs on a line, with icons; strategy cards are bigger, two per row.
+- **Failed buys get one small line at the top of Home** ("3 buys failed · Review"), in the middle of the row with
+  *Customize*. *Review* opens Activity filtered to failures; it, or closing the line, marks them seen in this browser,
+  and the line stays away until a new buy fails. The status pill in the numbers block no longer counts them.
+- README screenshots retaken for the new interface, with token icons. `node apps/web/scripts/capture-screens.mjs`
+  takes them from the mock panel; `scripts/frame-screenshots.py` frames them as before.
+- Overlapping token icons (a basket's tokens on cards and lists) fall back to the token's mark or initials when there
+  is no logo, instead of "?". The mock panel now shows the bundled marks, as the app does when the server has no logo.
 - Binance-Peg tokens read "ETH (Binance-Peg)" instead of "Binance-Peg Ethereum Token" wherever token names are shown.
 - A tokenized stock's premium in its details counts shares per token the way the engine's premium check does: the
   multiplier on Solana xStocks, and min(1, multiplier) on bStocks.

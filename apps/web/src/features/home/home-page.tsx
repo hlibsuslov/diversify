@@ -5,6 +5,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { useOverview } from "@/hooks/use-overview";
 import { useT } from "@/lib/i18n";
 import { CustomizeHome } from "./customize-dialog";
+import { AttentionNotice } from "./attention-notice";
 import { HeldCallout } from "./held-callout";
 import { arrange, useHomeLayout, type WidgetId } from "./layout";
 import { SetupChecklist } from "./setup-checklist";
@@ -36,12 +37,16 @@ export default function HomePage() {
   return (
     <>
       <PageTitle>{t("nav.home")}</PageTitle>
-      <div className="-my-2 flex items-start justify-between gap-4">
-        <div className="min-w-0 flex-1">
-          <SetupChecklist />
+      {/* The line that needs an answer sits in the middle of the top row, Customize at its end. */}
+      <div className="-my-2 grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 sm:grid-cols-[1fr_auto_1fr]">
+        <div className="min-w-0 max-sm:col-span-2 max-sm:row-start-2 sm:col-start-2">
+          {overview.data && <AttentionNotice failed24h={overview.data.counts.failed24h} />}
         </div>
-        <CustomizeHome />
+        <div className="col-start-2 row-start-1 justify-self-end sm:col-start-3">
+          <CustomizeHome />
+        </div>
       </div>
+      <SetupChecklist />
       {overview.data && <HeldCallout held={overview.data.counts.held} killSwitch={overview.data.killSwitch} live={overview.data.tradingMode === "live"} />}
       {blocks.length === 0 && <WidgetEmpty icon={LayoutDashboardIcon} title={t("home.customize.emptyTitle")} description={t("home.customize.emptyDesc")} />}
       {blocks.map((block) =>

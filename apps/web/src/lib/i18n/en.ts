@@ -568,9 +568,13 @@ export const en = {
       bought: "Bought",
       failures: "{count} failure, last 24 hours | {count} failures, last 24 hours",
     },
+    attention: {
+      failed: "{count} buy failed | {count} buys failed",
+      review: "Review",
+      dismiss: "Mark as seen",
+    },
     pulse: {
       ok: "Everything runs. {count} strategy is buying. | Everything runs. {count} strategies are buying.",
-      attention: "{count} buy needs your attention | {count} buys need your attention",
       stopped: "Emergency stop is on. Nothing is bought.",
       locked: "Vault is locked. Unlock it to keep buying.",
       noStrategies: "No strategy is on yet.",

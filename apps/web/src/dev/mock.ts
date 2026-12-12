@@ -37,6 +37,7 @@ import {
 } from "@diversify/shared";
 import type { BatchPreview } from "@/lib/types";
 import { setTokenIconResolver } from "@/components/common/token-icon";
+import { fallbackIconLoader } from "@/components/common/token-icon-fallback";
 import * as seed from "./mock-data";
 import { createActivityMock } from "./mock-activity";
 
@@ -1184,8 +1185,13 @@ const json = (data: unknown, status = 200) =>
   });
 
 /** Colored discs with a letter, as data URLs, so icon rows look real in the mock. */
+/**
+ * The mock has no logo proxy. A symbol with a bundled mark gets a logo that fails to load, so the app falls back to
+ * the mark as it does when the server has no logo; anything else gets a coloured initials badge.
+ */
 function mockIcon(chain: ChainKey, asset: string): string {
   const symbol = asset === NATIVE ? CHAINS[chain].nativeSymbol : (tokenOf(chain, asset)?.symbol ?? "?");
+  if (fallbackIconLoader(symbol)) return "data:,";
   let hash = 0;
   for (const c of asset) hash = (hash * 31 + c.charCodeAt(0)) | 0;
   const hue = 215 + (Math.abs(hash) % 50) - 20;
