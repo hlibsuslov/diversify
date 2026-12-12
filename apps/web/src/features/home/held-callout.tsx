@@ -1,12 +1,12 @@
 import { useState } from "react";
 import { PauseCircleIcon } from "lucide-react";
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/common/confirm-dialog";
 import { useCancelHeld, useReleaseAll } from "@/hooks/use-activity";
 import { useT } from "@/lib/i18n";
 import { toast } from "sonner";
 
+/** One quiet line while executions wait after an emergency stop: what and why, then cancel (secondary) or release (primary), both confirmed. */
 export function HeldCallout({ held, killSwitch, live }: { held: number; killSwitch: boolean; live: boolean }) {
   const t = useT();
   const [dialog, setDialog] = useState<"release" | "cancel" | null>(null);
@@ -16,21 +16,24 @@ export function HeldCallout({ held, killSwitch, live }: { held: number; killSwit
 
   return (
     <>
-      <Alert variant="warning" className="rounded-2xl px-4 py-3">
-        <PauseCircleIcon />
-        <AlertTitle className="text-sm font-semibold">{t.plural("home.held.title", held)}</AlertTitle>
-        <AlertDescription className="flex flex-wrap items-center justify-between gap-3">
-          <span>{killSwitch ? t("home.held.createdOn") : t("home.held.createdWas")}</span>
-          <span className="flex gap-2">
-            <Button size="sm" variant="outline" onClick={() => setDialog("cancel")}>
-              {t("home.held.cancelAll")}
-            </Button>
-            <Button size="sm" disabled={killSwitch} onClick={() => setDialog("release")} title={killSwitch ? t("home.held.resumeFirst") : undefined}>
-              {t("home.held.releaseAll")}
-            </Button>
-          </span>
-        </AlertDescription>
-      </Alert>
+      <section
+        aria-label={t.plural("home.held.title", held)}
+        className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border border-warning/30 bg-warning/8 py-1.5 pr-1.5 pl-3 text-sm"
+      >
+        <PauseCircleIcon className="size-4 shrink-0 text-warning" aria-hidden="true" />
+        <p className="min-w-0 flex-1 truncate">
+          <span className="font-medium">{t.plural("home.held.title", held)}</span>
+          <span className="text-muted-foreground"> · {killSwitch ? t("home.held.createdOn") : t("home.held.createdWas")}</span>
+        </p>
+        <span className="flex shrink-0 gap-1">
+          <Button size="sm" variant="ghost" className="text-muted-foreground" onClick={() => setDialog("cancel")}>
+            {t("home.held.cancelAll")}
+          </Button>
+          <Button size="sm" disabled={killSwitch} onClick={() => setDialog("release")} title={killSwitch ? t("home.held.resumeFirst") : undefined}>
+            {t("home.held.releaseAll")}
+          </Button>
+        </span>
+      </section>
       <ConfirmDialog
         open={dialog === "release"}
         onOpenChange={(o) => !o && setDialog(null)}

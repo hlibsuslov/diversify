@@ -1,22 +1,24 @@
 /**
- * Tokens picked in the token picker dialog (issue #28) join the basket the way the weight editor adds a row (issue #27):
- * rows still waiting for a token come first, then each new row takes what is left or starts empty.
+ * Tokens picked in the token picker dialog join the basket the way the weight editor adds a row: rows still waiting
+ * for a token come first and keep their share, then each new row gets an equal share from the rows not pinned.
  */
 import { describe, expect, it } from "vitest";
 import { addTokens, roomFor } from "../src/features/baskets/add-tokens.ts";
-import type { WeightRow } from "../src/features/baskets/weight-math.ts";
+import { allocated, type WeightRow } from "../src/features/baskets/weight-math.ts";
 
-const row = (token: string, bps: number, edited = 0): WeightRow => ({ token, bps, edited });
+const row = (token: string, bps: number, pinned = 0): WeightRow => ({ token, bps, pinned });
 
 describe("adding picked tokens to a basket", () => {
-  it("fills the rows waiting for a token first, keeping their shares, then adds new rows that start empty", () => {
+  it("fills the rows waiting for a token first, keeping their shares, then adds rows with an equal share", () => {
     // A new basket: two empty rows at 50% each.
-    expect(addTokens([row("", 5000), row("", 5000)], ["0xa", "0xb", "0xc"])).toEqual([row("0xa", 5000), row("0xb", 5000), row("0xc", 0)]);
+    expect(addTokens([row("", 5000), row("", 5000)], ["0xa", "0xb", "0xc"])).toEqual([row("0xa", 3334), row("0xb", 3333), row("0xc", 3333)]);
   });
 
-  it("gives the first new row what is left, if anything is", () => {
-    expect(addTokens([row("0xa", 6000, 1)], ["0xb", "0xc"])).toEqual([row("0xa", 6000, 1), row("0xb", 4000), row("0xc", 0)]);
-    expect(addTokens([row("0xa", 6000)], [])).toEqual([row("0xa", 6000)]);
+  it("keeps a pinned share and adds nothing for no tokens", () => {
+    const rows = addTokens([row("0xa", 6000, 1), row("0xb", 4000)], ["0xc"]);
+    expect(rows).toEqual([row("0xa", 6000, 1), row("0xb", 667), row("0xc", 3333)]);
+    expect(allocated(rows)).toBe(10_000);
+    expect(addTokens([row("0xa", 10_000)], [])).toEqual([row("0xa", 10_000)]);
   });
 
   it("has room for the free places plus the rows still waiting for a token", () => {

@@ -1,9 +1,8 @@
-import { addTokens, allocation, basketRow, pickToken, setWeight, weightFix, weightOf } from "../support/basket.ts";
+import { addTokens, basketRow, pickToken, pinOf, removeRow, setWeight, weightOf } from "../support/basket.ts";
 import { expect, test } from "../support/fixtures.ts";
 import { t } from "../support/i18n.ts";
 
-// Issue #27: an edit changes only its own row; the total comes back to 100% only through the buttons, and the basket is
-// saved only at exactly 100% with a share on every row.
+// The weights always add up to 100%. A weight you type is pinned and stays as typed; the rows not pinned make room.
 
 test("a custom split stays as typed: 40 / 30 / 20 / 10", async ({ page }) => {
   await page.goto("/strategies/baskets");
@@ -17,30 +16,20 @@ test("a custom split stays as typed: 40 / 30 / 20 / 10", async ({ page }) => {
   await pickToken(page, basketRow(dialog, 1), "LINK");
   await pickToken(page, basketRow(dialog, 2), "UNI");
 
-  await test.step("a token added at 100% starts empty, and the editor asks for its share", async () => {
-    await addTokens(page, dialog, ["AAVE"]);
-    await expect(weightOf(dialog, 3)).toHaveValue("");
-    await expect(weightOf(dialog, 1)).toHaveValue("50");
-    await expect(weightOf(dialog, 2)).toHaveValue("50");
-    await expect(allocation(dialog)).toContainText(t("baskets.dialog.allocatedAll", { allocated: "100%" }));
-    await expect(allocation(dialog)).toContainText(t("baskets.dialog.emptyShare"));
-    await expect(create).toBeDisabled();
-    await expect(dialog.getByText(t("baskets.dialog.saveNeedsShares"))).toBeVisible();
-    await addTokens(page, dialog, ["PEPE"]);
-    await expect(weightOf(dialog, 4)).toHaveValue("");
+  await test.step("added tokens get an equal share", async () => {
+    await addTokens(page, dialog, ["AAVE", "PEPE"]);
+    for (const n of [1, 2, 3, 4]) await expect(weightOf(dialog, n)).toHaveValue("25");
     await expect(basketRow(dialog, 3).getByRole("combobox")).toContainText("AAVE");
     await expect(basketRow(dialog, 4).getByRole("combobox")).toContainText("PEPE");
   });
 
-  await test.step("each weight stays where it was typed; the line under them follows the total", async () => {
+  await test.step("each typed weight stays; the rows not set yet make room", async () => {
     await setWeight(dialog, 1, "40");
-    await expect(allocation(dialog)).toContainText(t("baskets.dialog.allocated", { allocated: "90%", left: "10%" }));
+    for (const n of [2, 3, 4]) await expect(weightOf(dialog, n)).toHaveValue("20");
     await setWeight(dialog, 2, "30");
-    await expect(allocation(dialog)).toContainText(t("baskets.dialog.allocated", { allocated: "70%", left: "30%" }));
+    await expect(weightOf(dialog, 1)).toHaveValue("40");
+    await expect(weightOf(dialog, 3)).toHaveValue("15");
     await setWeight(dialog, 3, "20");
-    await setWeight(dialog, 4, "10");
-    // Setting the first row again moves nothing else.
-    await setWeight(dialog, 1, "40");
     for (const [n, value] of [
       [1, "40"],
       [2, "30"],
@@ -48,8 +37,9 @@ test("a custom split stays as typed: 40 / 30 / 20 / 10", async ({ page }) => {
       [4, "10"],
     ] as const)
       await expect(weightOf(dialog, n)).toHaveValue(value);
-    await expect(allocation(dialog)).toHaveText(t("baskets.dialog.allocatedAll", { allocated: "100%" }));
-    await expect(dialog.getByRole("group", { name: t("baskets.dialog.fixes") })).toHaveCount(0);
+    await expect(pinOf(dialog, "LINK")).toHaveAttribute("aria-pressed", "true");
+    await expect(pinOf(dialog, "PEPE")).toHaveAttribute("aria-pressed", "false");
+    await expect(create).toBeEnabled();
   });
 
   await test.step("the basket is saved with those weights", async () => {
@@ -60,56 +50,42 @@ test("a custom split stays as typed: 40 / 30 / 20 / 10", async ({ page }) => {
   });
 });
 
-test("what is left or over: the buttons bring the weights to 100%, and Save waits for them", async ({ page }) => {
+test("pins and removing a row keep the total at 100%", async ({ page }) => {
   // Seeded: TSLA 30%, AAPL 20%, LINK 50%.
   await page.goto("/strategies/baskets");
   await page.getByRole("button", { name: t("baskets.card.edit", { name: "Stocks and blue chips" }) }).click();
   const dialog = page.getByRole("dialog", { name: t("baskets.dialog.editTitle") });
   const save = dialog.getByRole("button", { name: t("baskets.dialog.save") });
-  const stable = dialog.getByLabel(t("baskets.dialog.stablePercent"), { exact: true });
 
-  await test.step("a removed token's share becomes what is left, and nothing else moves", async () => {
-    await dialog.getByRole("button", { name: t("baskets.dialog.removeRow", { n: 2 }) }).click();
+  await test.step("a pinned row keeps its share while the others move", async () => {
+    await pinOf(dialog, "TSLAx").click();
+    await expect(pinOf(dialog, "TSLAx")).toHaveAttribute("aria-pressed", "true");
+    await setWeight(dialog, 2, "40");
     await expect(weightOf(dialog, 1)).toHaveValue("30");
-    await expect(weightOf(dialog, 2)).toHaveValue("50");
-    await expect(allocation(dialog)).toHaveText(t("baskets.dialog.allocated", { allocated: "80%", left: "20%" }));
-    await expect(save).toBeDisabled();
-    await expect(dialog.getByText(t("baskets.dialog.saveNeeds100"))).toBeVisible();
+    await expect(weightOf(dialog, 3)).toHaveValue("30");
   });
 
-  await test.step("Keep the rest in stablecoins adds a stablecoin share with what is left", async () => {
-    await weightFix(dialog, "keepRestStable").click();
-    await expect(stable).toHaveValue("20");
-    await expect(allocation(dialog)).toHaveText(t("baskets.dialog.allocatedAll", { allocated: "100%" }));
-    // The button is gone with the gap it closed: focus lands on the line that says so.
-    await expect(allocation(dialog)).toBeFocused();
-    await expect(save).toBeEnabled();
-  });
-
-  await test.step("over 100%: Scale to 100% keeps the proportions; Fill the rest is not offered", async () => {
-    await stable.fill("30");
-    await stable.press("Enter");
-    await expect(allocation(dialog)).toHaveText(t("baskets.dialog.over", { over: "10%" }));
-    await expect(save).toBeDisabled();
-    await expect(weightFix(dialog, "fillRest")).toHaveCount(0);
-    await expect(weightFix(dialog, "keepRestStable")).toHaveCount(0);
-    await weightFix(dialog, "scaleTo100").click();
-    await expect(weightOf(dialog, 1)).toHaveValue("27.27");
-    await expect(weightOf(dialog, 2)).toHaveValue("45.46");
-    await expect(stable).toHaveValue("27.27");
-    await expect(allocation(dialog)).toHaveText(t("baskets.dialog.allocatedAll", { allocated: "100%" }));
-  });
-
-  await test.step("under 100%: Fill the rest gives what is left to the token rows not set by hand", async () => {
-    await setWeight(dialog, 1, "20");
-    await expect(allocation(dialog)).toHaveText(t("baskets.dialog.allocated", { allocated: "92.73%", left: "7.27%" }));
-    await weightFix(dialog, "fillRest").click();
-    // LINK was never set by hand; TSLA and the stablecoin share stay as they are.
-    await expect(weightOf(dialog, 2)).toHaveValue("52.73");
-    await expect(weightOf(dialog, 1)).toHaveValue("20");
-    await expect(stable).toHaveValue("27.27");
+  await test.step("a removed row's share goes to the rows not pinned", async () => {
+    await removeRow(dialog, "LINK", t("baskets.dialog.removeRow", { n: 3 }));
+    // Both rows left are pinned (AAPLon was set by hand): the one pinned first, TSLAx, takes the share and is freed.
+    await expect(weightOf(dialog, 1)).toHaveValue("60");
+    await expect(weightOf(dialog, 2)).toHaveValue("40");
+    await expect(pinOf(dialog, "TSLAx")).toHaveAttribute("aria-pressed", "false");
     await save.click();
     await expect(dialog).toBeHidden();
-    await expect(page.getByText(t("baskets.dialog.updated"))).toBeVisible();
   });
+});
+
+test("a stablecoin share starts at 10% and the others make room", async ({ page }) => {
+  await page.goto("/strategies/baskets");
+  await page.getByRole("button", { name: t("baskets.card.edit", { name: "Stocks and blue chips" }) }).click();
+  const dialog = page.getByRole("dialog", { name: t("baskets.dialog.editTitle") });
+  await dialog.getByRole("button", { name: t("baskets.dialog.addStable") }).click();
+  await expect(dialog.getByLabel(t("baskets.dialog.stablePercent"), { exact: true })).toHaveValue("10");
+  await expect(weightOf(dialog, 1)).toHaveValue("27");
+  await expect(weightOf(dialog, 2)).toHaveValue("18");
+  await expect(weightOf(dialog, 3)).toHaveValue("45");
+  await dialog.getByRole("button", { name: t("baskets.dialog.save") }).click();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByText(t("baskets.dialog.updated"))).toBeVisible();
 });

@@ -1,11 +1,11 @@
-import { allocation, basketRow, pickToken, setWeight, weightFix, weightOf } from "../support/basket.ts";
+import { basketRow, pickToken, pinOf, setWeight, weightOf } from "../support/basket.ts";
 import { expect, test } from "../support/fixtures.ts";
 import { t, tPattern } from "../support/i18n.ts";
 
 test("basket and strategy: a basket saves at 100%, the strategy pays with stablecoins and is saved paused", async ({ page }) => {
   await page.goto("/strategies/baskets");
 
-  await test.step("basket: every row needs a token, and Create waits until the weights add up to 100%", async () => {
+  await test.step("basket: every row needs a token, and the weights always add up to 100%", async () => {
     await page
       .getByRole("button", { name: t("baskets.page.newBasket") })
       .first()
@@ -21,20 +21,11 @@ test("basket and strategy: a basket saves at 100%, the strategy pays with stable
     await expect(weightOf(dialog, 1)).toHaveValue("50");
     await expect(weightOf(dialog, 2)).toHaveValue("50");
 
-    // An edit changes its own row only: the editor says how far off the total is, and Create waits.
+    // A typed weight is pinned, and the other row makes room for it.
     await setWeight(dialog, 1, "70");
-    await expect(weightOf(dialog, 2)).toHaveValue("50");
-    await expect(allocation(dialog)).toHaveText(t("baskets.dialog.over", { over: "20%" }));
-    await expect(create).toBeDisabled();
-    await expect(dialog.getByText(t("baskets.dialog.saveNeeds100"))).toBeVisible();
-    await setWeight(dialog, 2, "20");
-    await expect(weightOf(dialog, 1)).toHaveValue("70");
-    await expect(allocation(dialog)).toHaveText(t("baskets.dialog.allocated", { allocated: "90%", left: "10%" }));
-    // Both rows were set by hand, so the rest goes to the one set last.
-    await weightFix(dialog, "fillRest").click();
     await expect(weightOf(dialog, 2)).toHaveValue("30");
-    await expect(weightOf(dialog, 1)).toHaveValue("70");
-    await expect(allocation(dialog)).toHaveText(t("baskets.dialog.allocatedAll", { allocated: "100%" }));
+    await expect(pinOf(dialog, "LINK")).toHaveAttribute("aria-pressed", "true");
+    await expect(pinOf(dialog, "UNI")).toHaveAttribute("aria-pressed", "false");
     await expect(create).toBeEnabled();
 
     await create.click();
@@ -148,12 +139,10 @@ test("basket change: the editor says what the next buys favour before saving, th
     const favour = tPattern("baskets.dialog.effectFavour");
     await expect(effect).toContainText(strategy);
     await expect(effect).toContainText(favour);
-    // Only a basket that adds up to 100% is worked out; a weight changed in the form is, once it does, without saving.
+    // A weight changed in the form is worked out at once, without saving: the other rows make room in proportion.
     await setWeight(dialog, 1, "10");
-    await expect(effect).toBeHidden();
-    await weightFix(dialog, "fillRest").click();
-    await expect(weightOf(dialog, 2)).toHaveValue("30");
-    await expect(weightOf(dialog, 3)).toHaveValue("60");
+    await expect(weightOf(dialog, 2)).toHaveValue("25.71");
+    await expect(weightOf(dialog, 3)).toHaveValue("64.29");
     await expect(effect).toContainText(strategy);
     await expect(effect).toContainText(favour);
     await page.keyboard.press("Escape");

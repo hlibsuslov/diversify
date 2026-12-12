@@ -2,8 +2,8 @@ import { addRow, type WeightRow } from "./weight-math";
 
 /**
  * Tokens picked in the token picker dialog, added to the basket in the order they were picked. Rows still waiting for a
- * token get one first, keeping their share; every other token comes as a new row the way `addRow` adds one: it takes
- * what is left, or starts empty and waits for a share.
+ * token get one first, keeping their share; every other token comes as a new row the way `addRow` adds one: an equal
+ * share of the new total, taken from the rows not pinned.
  */
 export function addTokens(rows: readonly WeightRow[], tokens: readonly string[]): WeightRow[] {
   let next = [...rows];

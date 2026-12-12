@@ -156,13 +156,7 @@ export default function StrategyListPage() {
         <div
           className={cn(
             "grid gap-4",
-            large
-              ? list.length === 1
-                ? ""
-                : list.length === 3
-                  ? "lg:grid-cols-2 xl:grid-cols-3"
-                  : "lg:grid-cols-2"
-              : "md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4",
+            large ? (list.length === 1 ? "" : list.length === 3 ? "lg:grid-cols-2 xl:grid-cols-3" : "lg:grid-cols-2") : "md:grid-cols-2 2xl:grid-cols-3",
           )}
         >
           {list.map((s) => (

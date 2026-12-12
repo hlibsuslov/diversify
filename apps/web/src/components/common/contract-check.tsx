@@ -76,8 +76,8 @@ export function ContractCheck({ token, className }: { token: CheckableToken; cla
 /** Events in a portaled menu still bubble through React parents; keep them from selecting the row the menu sits in. */
 const keepInside = (e: SyntheticEvent) => e.stopPropagation();
 
-/** The same links in a compact menu, for rows (token picker, basket items). Safe to put inside a selectable row. */
-export function ContractCheckMenu({ token, iconOnly = false }: { token: CheckableToken; iconOnly?: boolean }) {
+/** The checker links as menu items, for any dropdown (the compact menu below, a row's "more" menu). */
+export function ContractCheckItems({ token }: { token: CheckableToken }) {
   const t = useT();
   const label = useLinkLabel();
   const sources = useSources();
@@ -85,6 +85,44 @@ export function ContractCheckMenu({ token, iconOnly = false }: { token: Checkabl
   const links = contractLinks(token, sources.checkers);
   const ai = aiReviewUrl(token, sources);
   const aiName = aiAssistantName(sources.aiAssistant);
+  return (
+    <>
+      {ai && (
+        <>
+          <DropdownMenuItem asChild>
+            <a href={ai} {...NEW_TAB}>
+              <ServiceIcon name={aiName} fallback={SparklesIcon} />
+              <span className="flex-1">{t("settings.sources.askAi", { name: aiName })}</span>
+              <ArrowUpRightIcon className="size-3.5 text-muted-foreground/60" aria-hidden="true" />
+            </a>
+          </DropdownMenuItem>
+          {links.length > 0 && <DropdownMenuSeparator />}
+        </>
+      )}
+      {links.map((link) => (
+        <DropdownMenuItem key={link.id} asChild>
+          <a href={link.url} {...NEW_TAB}>
+            <ServiceIcon name={link.name} />
+            <span className="flex-1">{label(link)}</span>
+            <ArrowUpRightIcon className="size-3.5 text-muted-foreground/60" aria-hidden="true" />
+          </a>
+        </DropdownMenuItem>
+      ))}
+      <DropdownMenuSeparator />
+      <DropdownMenuItem asChild className="text-muted-foreground">
+        <Link to="/settings/sources#checkers">
+          <SettingsIcon />
+          {t("settings.sources.gear.checkers")}
+        </Link>
+      </DropdownMenuItem>
+    </>
+  );
+}
+
+/** The same links in a compact menu, for rows (token picker, basket items). Safe to put inside a selectable row. */
+export function ContractCheckMenu({ token, iconOnly = false }: { token: CheckableToken; iconOnly?: boolean }) {
+  const t = useT();
+  if (!isCheckable(token.chain)) return null;
   const name = t("tokens.check.menuLabel", { symbol: token.symbol });
   return (
     <DropdownMenu>
@@ -104,34 +142,7 @@ export function ContractCheckMenu({ token, iconOnly = false }: { token: Checkabl
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-auto min-w-48" onClick={keepInside} onKeyDown={keepInside}>
-        {ai && (
-          <>
-            <DropdownMenuItem asChild>
-              <a href={ai} {...NEW_TAB}>
-                <ServiceIcon name={aiName} fallback={SparklesIcon} />
-                <span className="flex-1">{t("settings.sources.askAi", { name: aiName })}</span>
-                <ArrowUpRightIcon className="size-3.5 text-muted-foreground/60" aria-hidden="true" />
-              </a>
-            </DropdownMenuItem>
-            {links.length > 0 && <DropdownMenuSeparator />}
-          </>
-        )}
-        {links.map((link) => (
-          <DropdownMenuItem key={link.id} asChild>
-            <a href={link.url} {...NEW_TAB}>
-              <ServiceIcon name={link.name} />
-              <span className="flex-1">{label(link)}</span>
-              <ArrowUpRightIcon className="size-3.5 text-muted-foreground/60" aria-hidden="true" />
-            </a>
-          </DropdownMenuItem>
-        ))}
-        <DropdownMenuSeparator />
-        <DropdownMenuItem asChild className="text-muted-foreground">
-          <Link to="/settings/sources#checkers">
-            <SettingsIcon />
-            {t("settings.sources.gear.checkers")}
-          </Link>
-        </DropdownMenuItem>
+        <ContractCheckItems token={token} />
       </DropdownMenuContent>
     </DropdownMenu>
   );

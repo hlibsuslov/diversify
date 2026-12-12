@@ -48,15 +48,15 @@ test("token picker: the coin first, a stock from every issuer, three tokens adde
     await expect(pickerOption(hidden, "NVDAB")).toContainText("bStocks");
 
     // Without the filter, the three issuers are one group.
-    const topOnly = picker.getByRole("button", { name: t("pickers.topOnlyLabel", { n: 1000 }) });
+    const topOnly = picker.getByRole("switch", { name: t("pickers.topOnlyLabel", { n: 1000 }) });
     await topOnly.click();
-    await expect(topOnly).toHaveAttribute("aria-pressed", "false");
+    await expect(topOnly).toHaveAttribute("aria-checked", "false");
     await expect(group(3).getByRole("option")).toHaveCount(3);
     await pickerOption(group(3), "NVDAB").click();
     await expect(pickerOption(group(3), "NVDAB")).toHaveAttribute("aria-selected", "true");
     // Back on, for the next picker: "Top 1000 only" is remembered.
     await topOnly.click();
-    await expect(topOnly).toHaveAttribute("aria-pressed", "true");
+    await expect(topOnly).toHaveAttribute("aria-checked", "true");
   });
 
   await test.step("the details of a row open with the Right arrow", async () => {
@@ -70,14 +70,18 @@ test("token picker: the coin first, a stock from every issuer, three tokens adde
   });
 
   await test.step("three tokens are added in one go: two fill the empty rows, the third is a new row", async () => {
+    // The picked tokens wait as chips above the footer.
+    await expect(picker.getByRole("list", { name: t("pickers.dialog.picked") }).getByRole("listitem")).toHaveCount(3);
     await add(3).click();
     await expect(picker).toBeHidden();
     await expect(basketRow(dialog, 1).getByRole("combobox")).toContainText("WBNB");
     await expect(basketRow(dialog, 1)).toContainText(t("baskets.dialog.heldAsWrapped", { coin: "BNB", wrapped: "WBNB" }));
     await expect(basketRow(dialog, 2).getByRole("combobox")).toContainText("NVDAB");
     await expect(basketRow(dialog, 3).getByRole("combobox")).toContainText("CAKE");
-    // The new row starts empty: the two rows already there hold 100%.
-    await expect(weightOf(dialog, 3)).toHaveValue("");
+    // The new row gets an equal share; the weights still add up to 100%.
+    await expect(weightOf(dialog, 1)).toHaveValue("33.34");
+    await expect(weightOf(dialog, 2)).toHaveValue("33.33");
+    await expect(weightOf(dialog, 3)).toHaveValue("33.33");
   });
 
   await test.step("a token already in the basket is marked and can't be added twice", async () => {

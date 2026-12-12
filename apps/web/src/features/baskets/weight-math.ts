@@ -1,120 +1,136 @@
 import { CASH } from "@diversify/shared";
 
 /**
- * Basket weights are integers in basis points. A basket is saved only when they add up to exactly 10,000 (100%), but
- * while it is being edited the sum is free: an edit changes its own row and nothing else, and the sum is brought back
- * to 100% only by a button the user presses (fill the rest, scale, split equally, keep the rest in stablecoins).
+ * Basket weights are integers in basis points and always add up to exactly 10,000 (100%). Setting a weight pins that row:
+ * the rows not pinned make room for it, in proportion to their shares, so a split typed row by row (40, then 30, then
+ * 20) stays as typed. Only when the unpinned rows can't make room does the row pinned longest ago give way, and that
+ * row is unpinned. Adding and removing rows works the same way.
  */
 export const TOTAL = 10_000;
+
+/** A new stablecoin share starts at 10% (or less, when the basket is split into more than ten rows). */
+const CASH_SHARE = 1_000;
 
 /** One row of the basket editor. */
 export interface WeightRow {
   /** Token address, CASH for the share kept in stablecoins, or "" until a token is chosen. */
   token: string;
   bps: number;
-  /** Order of the user's last edit of this row in this session (a growing counter), 0 if not set by hand. */
-  edited: number;
+  /** Order in which the user pinned this row (a growing counter), 0 when the row is free to make room for others. */
+  pinned: number;
 }
 
 const sum = (values: readonly number[]) => values.reduce((a, b) => a + b, 0);
 
 export const allocated = (rows: readonly WeightRow[]): number => sum(rows.map((r) => r.bps));
 
-/** What is still to be allocated; negative when the rows add up to more than 100%. */
-export const remainder = (rows: readonly WeightRow[]): number => TOTAL - allocated(rows);
-
-/** Exactly 100%, and every row has a share: the only state that can be saved. */
-export const isComplete = (rows: readonly WeightRow[]): boolean => remainder(rows) === 0 && rows.every((r) => r.bps > 0);
+/** Every row has a share (the sum is 100% by construction): the only state that can be saved. */
+export const isComplete = (rows: readonly WeightRow[]): boolean => rows.length > 0 && allocated(rows) === TOTAL && rows.every((r) => r.bps > 0);
 
 /** A typed or dragged weight as whole bps between 0 and 100%. */
 export const clampBps = (bps: number): number => (Number.isFinite(bps) ? Math.min(TOTAL, Math.max(0, Math.round(bps))) : 0);
 
 /**
- * Scale values proportionally to a new total (largest remainder). An entry at 0 stays at 0; any other entry keeps at
- * least 1, so a share the user gave never disappears. All zeros split the total equally.
+ * Split `total` over the entries in proportion to their values, in whole units (largest remainder). Entries at 0 stay
+ * at 0 unless every entry is 0, in which case the total is split equally.
  */
-function scaleTo(values: readonly number[], total: number): number[] {
+export function distribute(values: readonly number[], total: number): number[] {
   const n = values.length;
   if (n === 0) return [];
   const base = sum(values);
-  if (base <= 0) return scaleTo(new Array<number>(n).fill(1), total);
+  if (base <= 0) return distribute(new Array<number>(n).fill(1), total);
   const raw = values.map((v) => (v / base) * total);
-  const out = raw.map((r, i) => (values[i]! > 0 ? Math.max(1, Math.floor(r)) : 0));
-  let diff = total - sum(out);
-  const order = raw
-    .map((r, i) => ({ i, frac: r - Math.floor(r) }))
-    .filter(({ i }) => values[i]! > 0)
-    .sort((a, b) => b.frac - a.frac);
-  for (let k = 0; diff > 0; k++, diff--) out[order[k % order.length]!.i]! += 1;
-  // The minimum of 1 can overshoot; shave the largest entries.
-  while (diff < 0) {
-    const big = out.indexOf(Math.max(...out));
-    if (out[big]! <= 1) break;
-    out[big]! -= 1;
-    diff++;
-  }
+  const out = raw.map(Math.floor);
+  const order = raw.map((r, i) => ({ i, frac: r - Math.floor(r) })).sort((a, b) => b.frac - a.frac || a.i - b.i);
+  for (let k = 0, diff = total - sum(out); diff > 0; k++, diff--) out[order[k % n]!.i]! += 1;
   return out;
 }
 
 export function equalWeights(n: number): number[] {
-  return scaleTo(
-    Array.from({ length: n }, () => 1),
-    TOTAL,
-  );
+  return distribute(new Array<number>(n).fill(1), TOTAL);
 }
 
-/** The user sets one row, by its box or its slider: only that row changes. */
+const nextStamp = (rows: readonly WeightRow[]) => Math.max(0, ...rows.map((r) => r.pinned)) + 1;
+
+/**
+ * Give row `index` exactly `bps` and bring the sum back to 100% with the other rows. The free rows take the change in
+ * proportion to their shares. Pinned rows keep theirs, unless there is no free row or the free rows can't shrink
+ * enough: then the pins give way one at a time, the one pinned longest ago first, each by only as much as is needed,
+ * and a pin that gives way is freed. `pin` is the stamp the row gets (0 leaves it free).
+ */
+function place(rows: readonly WeightRow[], index: number, bps: number, pin: number): WeightRow[] {
+  if (rows.length === 1) return [{ ...rows[0]!, bps: TOTAL, pinned: pin }];
+  const value = clampBps(bps);
+  const next = rows.map((r, i) => (i === index ? { ...r, bps: value, pinned: pin } : { ...r }));
+  const others = next.filter((_, i) => i !== index);
+  const free = others.filter((r) => r.pinned === 0);
+  const pinned = others.filter((r) => r.pinned > 0).sort((a, b) => a.pinned - b.pinned);
+  const freeSum = sum(free.map((r) => r.bps));
+  let change = TOTAL - value - sum(others.map((r) => r.bps));
+
+  if (change >= 0 || freeSum + change >= 0) {
+    // The free rows take the whole change; with none, the oldest pin takes it and is freed.
+    const takers = free.length > 0 ? free : pinned.slice(0, 1);
+    const shares = distribute(
+      takers.map((r) => r.bps),
+      sum(takers.map((r) => r.bps)) + change,
+    );
+    takers.forEach((r, k) => Object.assign(r, { bps: shares[k], pinned: 0 }));
+    return next;
+  }
+  // Shrinking by more than the free rows hold: they go to 0, then the pins give way one at a time, oldest first.
+  change += freeSum;
+  for (const r of free) r.bps = 0;
+  for (const r of pinned) {
+    if (change === 0) break;
+    const take = Math.min(r.bps, -change);
+    if (take === 0) continue;
+    Object.assign(r, { bps: r.bps - take, pinned: 0 });
+    change += take;
+  }
+  return next;
+}
+
+/** The user sets one row, by its box or its slider: it gets exactly that and is pinned; the rest make room. */
 export function setWeight(rows: readonly WeightRow[], index: number, bps: number): WeightRow[] {
-  const stamp = Math.max(0, ...rows.map((r) => r.edited)) + 1;
-  return rows.map((r, i) => (i === index ? { ...r, bps: clampBps(bps), edited: stamp } : r));
+  return place(rows, index, bps, nextStamp(rows));
 }
 
-/** A new row takes what is left, if anything is; otherwise it starts empty and waits for a share. */
-export function addRow(rows: readonly WeightRow[], token: string): WeightRow[] {
-  return [...rows, { token, bps: Math.max(0, remainder(rows)), edited: 0 }];
-}
-
-/** A removed row's share becomes "left": it is not spread over the other rows. */
-export function removeRow(rows: readonly WeightRow[], index: number): WeightRow[] {
-  return rows.filter((_, i) => i !== index);
+/** Pin a row at its share, or free it to make room for the others again. */
+export function togglePin(rows: readonly WeightRow[], index: number): WeightRow[] {
+  const stamp = nextStamp(rows);
+  return rows.map((r, i) => (i === index ? { ...r, pinned: r.pinned > 0 ? 0 : stamp } : r));
 }
 
 /**
- * Fill the rest: what is left goes equally to the token rows the user has not set, or, when every token row is set, to
- * the one set last. Indivisible bps go one each to the first of those rows. The stablecoin share is filled only by
- * `keepRestInCash`, so the two buttons never do the same thing.
+ * A new row gets an equal share of the new total (a stablecoin row 10%), and the free rows make room for it. The new
+ * row itself is not pinned.
  */
-export function fillRest(rows: readonly WeightRow[]): WeightRow[] {
-  const rest = remainder(rows);
-  const tokens = rows.map((r, i) => ({ r, i })).filter(({ r }) => r.token !== CASH);
-  if (rest <= 0 || tokens.length === 0) return [...rows];
-  const untouched = tokens.filter(({ r }) => r.edited === 0);
-  const targets = untouched.length > 0 ? untouched : [tokens.reduce((a, b) => (b.r.edited > a.r.edited ? b : a))];
-  const each = Math.floor(rest / targets.length);
-  const extra = rest - each * targets.length;
-  const add = new Map(targets.map(({ i }, k) => [i, each + (k < extra ? 1 : 0)]));
-  return rows.map((r, i) => (add.has(i) ? { ...r, bps: r.bps + add.get(i)! } : r));
+export function addRow(rows: readonly WeightRow[], token: string): WeightRow[] {
+  const grown = [...rows, { token, bps: 0, pinned: 0 }];
+  const share = Math.round(TOTAL / grown.length);
+  return place(grown, grown.length - 1, token === CASH ? Math.min(CASH_SHARE, share) : share, 0);
 }
 
-/** Scale to 100%: every row in proportion to its share now. */
-export function scaleTo100(rows: readonly WeightRow[]): WeightRow[] {
-  const scaled = scaleTo(
-    rows.map((r) => r.bps),
-    TOTAL,
+/** A removed row's share goes to the free rows, in proportion; when every row left is pinned, the oldest pin takes it. */
+export function removeRow(rows: readonly WeightRow[], index: number): WeightRow[] {
+  const left = rows.filter((_, i) => i !== index);
+  if (left.length === 0) return left;
+  const free = left.flatMap((r, i) => (r.pinned === 0 ? [i] : []));
+  if (free.length === 0) {
+    const oldest = left.reduce((a, r, i) => (r.pinned < left[a]!.pinned ? i : a), 0);
+    return left.map((r, i) => (i === oldest ? { ...r, bps: r.bps + (TOTAL - allocated(left)), pinned: 0 } : r));
+  }
+  const kept = sum(left.filter((r) => r.pinned > 0).map((r) => r.bps));
+  const shares = distribute(
+    free.map((i) => left[i]!.bps),
+    TOTAL - kept,
   );
-  return rows.map((r, i) => ({ ...r, bps: scaled[i]! }));
+  return left.map((r, i) => (r.pinned === 0 ? { ...r, bps: shares[free.indexOf(i)]! } : r));
 }
 
-/** Split equally: every row the same share. The button set every row, so none counts as set by hand any more. */
+/** Split equally: every row the same share, and nothing pinned any more. */
 export function splitEqually(rows: readonly WeightRow[]): WeightRow[] {
   const equal = equalWeights(rows.length);
-  return rows.map((r, i) => ({ ...r, bps: equal[i]!, edited: 0 }));
-}
-
-/** Keep the rest in stablecoins: what is left goes to the stablecoin share, which is added if the basket has none. */
-export function keepRestInCash(rows: readonly WeightRow[]): WeightRow[] {
-  const rest = remainder(rows);
-  if (rest <= 0) return [...rows];
-  const cash = rows.findIndex((r) => r.token === CASH);
-  return cash < 0 ? addRow(rows, CASH) : rows.map((r, i) => (i === cash ? { ...r, bps: r.bps + rest } : r));
+  return rows.map((r, i) => ({ ...r, bps: equal[i]!, pinned: 0 }));
 }

@@ -1,10 +1,20 @@
-import { useRef, useState } from "react";
+import { useState, type ReactNode } from "react";
 import { ChainLabel } from "@/components/common/chain-icon";
-import { CircleDollarSignIcon, PlusIcon, SplitIcon, Trash2Icon } from "lucide-react";
+import { CircleDollarSignIcon, EllipsisIcon, LockIcon, LockOpenIcon, PlusIcon, ScanSearchIcon, SplitIcon, Trash2Icon } from "lucide-react";
 import { toast } from "sonner";
-import { BasketInput, CASH, CHAINS, TRUSTED_RANK_MAX, WRAPPED_NATIVE, type Basket, type ChainKey } from "@diversify/shared";
+import { BasketInput, CASH, CHAINS, TRUSTED_RANK_MAX, WRAPPED_NATIVE, type Basket, type ChainKey, type Token } from "@diversify/shared";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Field, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { InputGroup, InputGroupAddon, InputGroupInput, InputGroupText } from "@/components/ui/input-group";
@@ -13,7 +23,8 @@ import { Modal } from "@/components/common/modal";
 import { Slider } from "@/components/ui/slider";
 import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
-import { ContractCheckMenu } from "@/components/common/contract-check";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { ContractCheckItems } from "@/components/common/contract-check";
 import { TokenPicker } from "@/components/common/token-picker";
 import { TokenPickerDialog } from "@/components/common/token-picker-dialog";
 import { StockBadges } from "@/components/common/stock-badges";
@@ -22,27 +33,14 @@ import { useTokensByAddress } from "@/hooks/use-tokens";
 import { BasketEffect } from "./basket-effect";
 import { StockMixNote } from "./stock-mix-note";
 import { ORDERED_CHAIN_KEYS } from "@/lib/chains";
-import { formatPct, normalizeDecimal } from "@/lib/format";
+import { normalizeDecimal } from "@/lib/format";
 import { useT } from "@/lib/i18n";
 import { isStock } from "@/lib/stocks";
-import { isThinLiquidity } from "@/lib/token-check";
+import { isCheckable, isThinLiquidity } from "@/lib/token-check";
 import { cn } from "@/lib/utils";
 import { WeightBar } from "./weight-bar";
 import { addTokens, roomFor } from "./add-tokens";
-import {
-  addRow,
-  allocated,
-  clampBps,
-  equalWeights,
-  fillRest,
-  keepRestInCash,
-  removeRow,
-  scaleTo100,
-  setWeight,
-  splitEqually,
-  TOTAL,
-  type WeightRow,
-} from "./weight-math";
+import { addRow, clampBps, equalWeights, isComplete, removeRow, setWeight, splitEqually, togglePin, TOTAL, type WeightRow } from "./weight-math";
 
 export interface BasketTarget {
   basket?: Basket;
@@ -50,9 +48,6 @@ export interface BasketTarget {
 }
 
 const MAX_ITEMS = 20;
-
-/** A weight as people write it: "40%", "92.5%", "33.33%". */
-const pct = (bps: number) => formatPct(bps / 100, { digits: bps % 100 === 0 ? 0 : bps % 10 === 0 ? 1 : 2 });
 
 export function BasketDialog({ target, sectors, onClose }: { target: BasketTarget | null; sectors: string[]; onClose: () => void }) {
   return target ? <Editor key={target.basket?.id ?? "new"} target={target} sectors={sectors} onClose={onClose} /> : null;
@@ -62,13 +57,14 @@ export function BasketDialog({ target, sectors, onClose }: { target: BasketTarge
 function WeightInput({ label, bps, onCommit }: { label: string; bps: number; onCommit: (bps: number) => void }) {
   const shown = bps === 0 ? "" : String(bps / 100);
   return (
-    <InputGroup className="w-24 shrink-0">
+    <InputGroup className="w-[5.5rem] shrink-0">
       <InputGroupInput
         aria-label={label}
         inputMode="decimal"
         key={bps}
         defaultValue={shown}
         placeholder="0"
+        onFocus={(e) => e.currentTarget.select()}
         onBlur={(e) => {
           const text = normalizeDecimal(e.currentTarget.value);
           const v = text === "" ? 0 : Number(text);
@@ -77,7 +73,7 @@ function WeightInput({ label, bps, onCommit }: { label: string; bps: number; onC
           else e.currentTarget.value = shown;
         }}
         onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
-        className="tabular-nums"
+        className="text-right tabular-nums"
       />
       <InputGroupAddon align="inline-end">
         <InputGroupText>%</InputGroupText>
@@ -86,11 +82,89 @@ function WeightInput({ label, bps, onCommit }: { label: string; bps: number; onC
   );
 }
 
-function RemoveButton({ label, disabled, onClick }: { label: string; disabled: boolean; onClick: () => void }) {
+/** Pinned rows keep their share when other weights change; setting a weight pins it, this button frees it again. */
+function PinButton({ label, pinned, onClick }: { label: string; pinned: boolean; onClick: () => void }) {
+  const t = useT();
   return (
-    <Button type="button" variant="ghost" size="icon" aria-label={label} disabled={disabled} onClick={onClick}>
-      <Trash2Icon />
-    </Button>
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          aria-label={label}
+          aria-pressed={pinned}
+          onClick={onClick}
+          className={cn(pinned ? "text-foreground" : "text-muted-foreground/60")}
+        >
+          {pinned ? <LockIcon /> : <LockOpenIcon />}
+        </Button>
+      </TooltipTrigger>
+      <TooltipContent>{pinned ? t("baskets.dialog.pinnedTip") : t("baskets.dialog.freeTip")}</TooltipContent>
+    </Tooltip>
+  );
+}
+
+/** The rest of a row's actions: check the contract, remove the row. */
+function RowMenu({
+  label,
+  token,
+  removeLabel,
+  canRemove,
+  onRemove,
+}: {
+  label: string;
+  token?: Token;
+  removeLabel: string;
+  canRemove: boolean;
+  onRemove: () => void;
+}) {
+  const t = useT();
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button type="button" variant="ghost" size="icon-sm" aria-label={label} className="text-muted-foreground">
+          <EllipsisIcon />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="min-w-52">
+        {token && isCheckable(token.chain) && (
+          <>
+            <DropdownMenuSub>
+              <DropdownMenuSubTrigger>
+                <ScanSearchIcon />
+                {t("tokens.check.title")}
+              </DropdownMenuSubTrigger>
+              <DropdownMenuSubContent className="min-w-52">
+                <ContractCheckItems token={token} />
+              </DropdownMenuSubContent>
+            </DropdownMenuSub>
+            <DropdownMenuSeparator />
+          </>
+        )}
+        <DropdownMenuItem variant="destructive" disabled={!canRemove} onSelect={onRemove}>
+          <Trash2Icon />
+          {removeLabel}
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+/**
+ * One basket row on one line: what it holds, a slider, the exact percent, the pin and a menu. On a phone the slider
+ * moves to its own line under the rest.
+ */
+function WeightRowLayout({ lead, slider, input, pin, menu, notes }: Record<"lead" | "slider" | "input" | "pin" | "menu", ReactNode> & { notes?: ReactNode }) {
+  return (
+    <div className="grid grid-cols-[minmax(0,1fr)_auto_auto_auto] items-center gap-x-1.5 gap-y-2 sm:grid-cols-[13rem_minmax(0,1fr)_auto_auto_auto] sm:gap-x-2">
+      <div className="min-w-0 sm:row-start-1">{lead}</div>
+      <div className="col-span-4 row-start-2 px-1 sm:col-span-1 sm:col-start-2 sm:row-start-1">{slider}</div>
+      <div className="sm:col-start-3 sm:row-start-1">{input}</div>
+      <div className="sm:col-start-4 sm:row-start-1">{pin}</div>
+      <div className="sm:col-start-5 sm:row-start-1">{menu}</div>
+      {notes && <div className="col-span-4 -mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 sm:col-span-5">{notes}</div>}
+    </div>
   );
 }
 
@@ -103,14 +177,13 @@ function Editor({ target, sectors, onClose }: { target: BasketTarget; sectors: s
   const [description, setDescription] = useState(editing?.description ?? "");
   const [rows, setRows] = useState<WeightRow[]>(() =>
     editing
-      ? editing.items.map((i) => ({ token: i.token, bps: i.weightBps, edited: 0 }))
+      ? editing.items.map((i) => ({ token: i.token, bps: i.weightBps, pinned: 0 }))
       : target.seed?.token
-        ? [{ token: target.seed.token, bps: TOTAL, edited: 0 }]
-        : equalWeights(2).map((bps) => ({ token: "", bps, edited: 0 })),
+        ? [{ token: target.seed.token, bps: TOTAL, pinned: 0 }]
+        : equalWeights(2).map((bps) => ({ token: "", bps, pinned: 0 })),
   );
   const [error, setError] = useState<string | null>(null);
   const save = useSaveBasket();
-  const statusRef = useRef<HTMLDivElement>(null);
   const [picking, setPicking] = useState(false);
 
   const known = useTokensByAddress(
@@ -121,33 +194,20 @@ function Editor({ target, sectors, onClose }: { target: BasketTarget; sectors: s
   // Test chains have no market-cap ranking, so nothing there counts as unranked.
   const ranked = !CHAINS[chain].testnet;
 
-  const entries = rows.map((row, i) => ({ row, i }));
+  // The stablecoin share is always listed last.
+  const entries = rows.map((row, i) => ({ row, i })).sort((a, b) => Number(a.row.token === CASH) - Number(b.row.token === CASH));
   const cashEntry = entries.find((e) => e.row.token === CASH);
-  const tokenEntries = entries.filter((e) => e.row.token !== CASH);
   const full = rows.length >= MAX_ITEMS;
 
-  // The sum is free while editing; Save waits for exactly 100% with a share on every row.
-  const sumBps = allocated(rows);
-  const left = TOTAL - sumBps;
-  const emptyRow = rows.some((r) => r.bps === 0);
-  const ready = left === 0 && !emptyRow;
-  const status =
-    left > 0
-      ? t("baskets.dialog.allocated", { allocated: pct(sumBps), left: pct(left) })
-      : left < 0
-        ? t("baskets.dialog.over", { over: pct(-left) })
-        : t("baskets.dialog.allocatedAll", { allocated: pct(sumBps) });
+  // The weights always add up to 100%; a row pushed down to 0% still needs a share before Save.
+  const ready = isComplete(rows);
 
   const changeWeight = (i: number, bps: number) => setRows((r) => setWeight(r, i, bps));
   const add = (token: string) => setRows((r) => addRow(r, token));
   const wrapped = WRAPPED_NATIVE[chain];
   const remove = (i: number) => setRows((r) => removeRow(r, i));
+  const pin = (i: number) => setRows((r) => togglePin(r, i));
   const setToken = (i: number, token: string) => setRows((r) => r.map((x, j) => (j === i ? { ...x, token } : x)));
-  /** A fix always brings the sum to 100%, so its button goes away: focus moves to the line that says so. */
-  const fix = (apply: (r: WeightRow[]) => WeightRow[]) => {
-    setRows(apply);
-    statusRef.current?.focus();
-  };
 
   async function submit() {
     setError(null);
@@ -171,18 +231,11 @@ function Editor({ target, sectors, onClose }: { target: BasketTarget; sectors: s
     }
   }
 
-  const addButton = (label: string, onClick: () => void) => (
-    <Button type="button" variant="ghost" size="sm" className="-ml-2 self-start text-muted-foreground" disabled={full} onClick={onClick}>
-      <PlusIcon data-icon="inline-start" />
-      {label}
-    </Button>
-  );
-
   return (
     <Modal
       open
       onOpenChange={(o) => !o && onClose()}
-      size="md"
+      size="lg"
       title={editing ? t("baskets.dialog.editTitle") : t("baskets.dialog.newTitle")}
       description={t("baskets.dialog.description")}
       footer={
@@ -192,7 +245,7 @@ function Editor({ target, sectors, onClose }: { target: BasketTarget; sectors: s
               {error && <FieldError role="alert">{error}</FieldError>}
               {!ready && (
                 <p id="b-save-reason" className="text-sm text-muted-foreground">
-                  {left !== 0 ? t("baskets.dialog.saveNeeds100") : t("baskets.dialog.saveNeedsShares")}
+                  {t("baskets.dialog.saveNeedsShares")}
                 </p>
               )}
             </div>
@@ -200,7 +253,7 @@ function Editor({ target, sectors, onClose }: { target: BasketTarget; sectors: s
           <Button variant="outline" onClick={onClose}>
             {t("common.cancel")}
           </Button>
-          <Button onClick={() => void submit()} disabled={save.isPending || !ready} aria-describedby={ready ? undefined : "b-save-reason b-alloc-status"}>
+          <Button onClick={() => void submit()} disabled={save.isPending || !ready} aria-describedby={ready ? undefined : "b-save-reason"}>
             {save.isPending && <Spinner data-icon="inline-start" />}
             {editing ? t("baskets.dialog.save") : t("baskets.dialog.create")}
           </Button>
@@ -276,139 +329,131 @@ function Editor({ target, sectors, onClose }: { target: BasketTarget; sectors: s
           </Field>
         </FieldGroup>
 
-        <section className="flex flex-col gap-6" aria-labelledby="b-alloc">
-          <div className="flex items-center justify-between gap-2">
-            <h3 id="b-alloc" className="text-base font-semibold">
-              {t("baskets.dialog.weights")}
-            </h3>
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              className="-mr-2 text-muted-foreground"
-              onClick={() => setRows(splitEqually)}
-              disabled={rows.length < 2}
-            >
-              <SplitIcon data-icon="inline-start" />
-              {t("baskets.dialog.splitEqually")}
-            </Button>
+        <section className="flex flex-col gap-4" aria-labelledby="b-alloc" aria-describedby="b-alloc-hint">
+          <div className="flex flex-col gap-1">
+            <div className="flex items-center justify-between gap-2">
+              <h3 id="b-alloc" className="text-base font-semibold">
+                {t("baskets.dialog.weights")}
+              </h3>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="-mr-2 text-muted-foreground"
+                onClick={() => setRows(splitEqually)}
+                disabled={rows.length < 2}
+              >
+                <SplitIcon data-icon="inline-start" />
+                {t("baskets.dialog.splitEqually")}
+              </Button>
+            </div>
+            <p id="b-alloc-hint" className="text-sm text-muted-foreground">
+              {t("baskets.dialog.weightsHint")}
+            </p>
+            {editing && <p className="text-sm text-muted-foreground">{t("baskets.dialog.editNote")}</p>}
           </div>
-          {editing && <p className="-mt-3 text-sm text-muted-foreground">{t("baskets.dialog.editNote")}</p>}
           <WeightBar chain={chain} items={rows.map((r) => ({ token: r.token || null, bps: r.bps }))} />
 
-          <div className="flex flex-col gap-4">
-            {tokenEntries.length > 0 && (
-              <ul className="flex flex-col gap-4">
-                {tokenEntries.map(({ row, i }) => {
-                  const meta = byAddress.get(row.token.toLowerCase());
-                  return (
-                    <li key={i} className="flex flex-col gap-2">
-                      <div className="flex items-center gap-2">
+          <ul className="flex flex-col gap-3">
+            {entries.map(({ row, i }) => {
+              const cash = row.token === CASH;
+              const meta = cash ? undefined : byAddress.get(row.token.toLowerCase());
+              const name = cash ? t("baskets.bar.stablecoins") : (meta?.symbol ?? t("baskets.dialog.rowN", { n: i + 1 }));
+              const heldAsWrapped = wrapped?.address === row.token.toLowerCase();
+              const unranked = Boolean(meta && ranked && !isStock(meta) && meta.rank === null);
+              const notes = meta && (isStock(meta) || unranked || isThinLiquidity(meta) || heldAsWrapped) && (
+                <>
+                  {isStock(meta) && <StockBadges token={meta} />}
+                  {unranked && <Badge variant="warning">{t("pickers.notTop", { n: TRUSTED_RANK_MAX })}</Badge>}
+                  {isThinLiquidity(meta) && <span className="text-xs text-warning">{t("pickers.thinLiquidity")}</span>}
+                  {heldAsWrapped && wrapped && (
+                    <span className="text-xs text-muted-foreground">
+                      {t("baskets.dialog.heldAsWrapped", { coin: CHAINS[chain].nativeSymbol, wrapped: wrapped.symbol })}
+                    </span>
+                  )}
+                </>
+              );
+              return (
+                <li key={i} data-pinned={row.pinned > 0 || undefined}>
+                  <WeightRowLayout
+                    lead={
+                      cash ? (
+                        <span className="flex h-8 min-w-0 items-center gap-2 rounded-md border border-dashed px-2.5 text-sm font-medium">
+                          <CircleDollarSignIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+                          <span className="truncate">{t("baskets.bar.stablecoins")}</span>
+                        </span>
+                      ) : (
                         <TokenPicker
                           chain={chain}
                           value={row.token || null}
                           onChange={(token) => setToken(i, token)}
                           invalid={Boolean(error) && !row.token}
                           placeholder={t("baskets.dialog.chooseToken")}
-                          className="flex-1"
                         />
-                        <WeightInput label={t("baskets.dialog.rowWeightPercent", { n: i + 1 })} bps={row.bps} onCommit={(bps) => changeWeight(i, bps)} />
-                        <RemoveButton label={t("baskets.dialog.removeRow", { n: i + 1 })} disabled={rows.length === 1} onClick={() => remove(i)} />
-                      </div>
-                      {meta && (
-                        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                          {isStock(meta) && <StockBadges token={meta} />}
-                          {ranked && !isStock(meta) && meta.rank === null && <Badge variant="warning">{t("pickers.notTop", { n: TRUSTED_RANK_MAX })}</Badge>}
-                          {isThinLiquidity(meta) && <span className="text-xs text-warning">{t("pickers.thinLiquidity")}</span>}
-                          {wrapped?.address === row.token.toLowerCase() && (
-                            <span className="text-xs text-muted-foreground">
-                              {t("baskets.dialog.heldAsWrapped", { coin: CHAINS[chain].nativeSymbol, wrapped: wrapped.symbol })}
-                            </span>
-                          )}
-                          <ContractCheckMenu token={meta} />
-                        </div>
-                      )}
+                      )
+                    }
+                    slider={
                       <Slider
-                        aria-label={t("baskets.dialog.rowWeight", { n: i + 1 })}
+                        aria-label={cash ? t("baskets.dialog.stableShare") : t("baskets.dialog.rowWeight", { n: i + 1 })}
                         min={0}
                         max={100}
                         step={0.5}
                         value={[row.bps / 100]}
                         onValueChange={([v]) => changeWeight(i, (v ?? 0) * 100)}
                       />
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
-            {addButton(t("baskets.dialog.addToken"), () => setPicking(true))}
-            <TokenPickerDialog
-              open={picking}
-              onOpenChange={setPicking}
-              chain={chain}
-              taken={rows.map((r) => r.token).filter((token) => token && token !== CASH)}
-              room={roomFor(rows, MAX_ITEMS)}
-              max={MAX_ITEMS}
-              onAdd={(tokens) => setRows((r) => addTokens(r, tokens))}
-            />
-            <StockMixNote tokens={known} />
-          </div>
+                    }
+                    input={
+                      <WeightInput
+                        label={cash ? t("baskets.dialog.stablePercent") : t("baskets.dialog.rowWeightPercent", { n: i + 1 })}
+                        bps={row.bps}
+                        onCommit={(bps) => changeWeight(i, bps)}
+                      />
+                    }
+                    pin={<PinButton label={t("baskets.dialog.pin", { name })} pinned={row.pinned > 0} onClick={() => pin(i)} />}
+                    menu={
+                      <RowMenu
+                        label={t("baskets.dialog.rowActions", { name })}
+                        token={meta}
+                        removeLabel={cash ? t("baskets.dialog.removeStable") : t("baskets.dialog.removeRow", { n: i + 1 })}
+                        canRemove={rows.length > 1}
+                        onRemove={() => remove(i)}
+                      />
+                    }
+                    notes={notes || undefined}
+                  />
+                </li>
+              );
+            })}
+          </ul>
 
-          {cashEntry ? (
-            <div className="flex flex-col gap-2">
-              <div className="flex items-center gap-2">
-                <span className="flex h-8 min-w-0 flex-1 items-center gap-2 text-sm font-medium">
-                  <CircleDollarSignIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-                  {t("baskets.dialog.keepStable")}
-                </span>
-                <WeightInput label={t("baskets.dialog.stablePercent")} bps={cashEntry.row.bps} onCommit={(bps) => changeWeight(cashEntry.i, bps)} />
-                <RemoveButton label={t("baskets.dialog.removeStable")} disabled={rows.length === 1} onClick={() => remove(cashEntry.i)} />
-              </div>
-              <Slider
-                aria-label={t("baskets.dialog.stableShare")}
-                min={0}
-                max={100}
-                step={0.5}
-                value={[cashEntry.row.bps / 100]}
-                onValueChange={([v]) => changeWeight(cashEntry.i, (v ?? 0) * 100)}
-              />
-            </div>
-          ) : (
-            addButton(t("baskets.dialog.addStable"), () => add(CASH))
-          )}
+          <div className="flex flex-wrap gap-2">
+            <Button type="button" variant="outline" size="sm" disabled={full} onClick={() => setPicking(true)}>
+              <PlusIcon data-icon="inline-start" />
+              {t("baskets.dialog.addToken")}
+            </Button>
+            {!cashEntry && (
+              <Button type="button" variant="ghost" size="sm" className="text-muted-foreground" disabled={full} onClick={() => add(CASH)}>
+                <CircleDollarSignIcon data-icon="inline-start" />
+                {t("baskets.dialog.addStable")}
+              </Button>
+            )}
+          </div>
+          <TokenPickerDialog
+            open={picking}
+            onOpenChange={setPicking}
+            chain={chain}
+            taken={rows.map((r) => r.token).filter((token) => token && token !== CASH)}
+            room={roomFor(rows, MAX_ITEMS)}
+            max={MAX_ITEMS}
+            onAdd={(tokens) => setRows((r) => addTokens(r, tokens))}
+          />
+          <StockMixNote tokens={known} />
           {full && <p className="text-sm text-muted-foreground">{t("baskets.dialog.full", { max: MAX_ITEMS })}</p>}
-
-          <div className="flex flex-col gap-3 border-t pt-4">
-            <div
-              ref={statusRef}
-              id="b-alloc-status"
-              role="status"
-              aria-live="polite"
-              tabIndex={-1}
-              className="flex flex-col gap-1 rounded-sm text-sm outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
-            >
-              <p className={cn("font-medium tabular-nums", left > 0 ? "text-warning" : left < 0 ? "text-danger" : "text-muted-foreground")}>{status}</p>
-              {emptyRow && <p className="text-muted-foreground">{t("baskets.dialog.emptyShare")}</p>}
-            </div>
-            {left !== 0 && (
-              <fieldset aria-label={t("baskets.dialog.fixes")} className="flex min-w-0 flex-wrap gap-2">
-                {left > 0 && tokenEntries.length > 0 && (
-                  <Button type="button" variant="outline" size="sm" onClick={() => fix(fillRest)}>
-                    {t("baskets.dialog.fillRest")}
-                  </Button>
-                )}
-                <Button type="button" variant="outline" size="sm" onClick={() => fix(scaleTo100)}>
-                  {t("baskets.dialog.scaleTo100")}
-                </Button>
-                {left > 0 && (Boolean(cashEntry) || !full) && (
-                  <Button type="button" variant="outline" size="sm" onClick={() => fix(keepRestInCash)}>
-                    <CircleDollarSignIcon data-icon="inline-start" />
-                    {t("baskets.dialog.keepRestStable")}
-                  </Button>
-                )}
-              </fieldset>
-            )}
-          </div>
+          {!ready && (
+            <p role="status" className="text-sm text-warning">
+              {t("baskets.dialog.emptyShare")}
+            </p>
+          )}
           {editing && <BasketEffect basketId={editing.id} items={rows.map((r) => ({ token: r.token, weightBps: r.bps }))} />}
         </section>
       </FieldGroup>

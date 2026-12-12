@@ -28,15 +28,15 @@ export function weightOf(dialog: Locator, n: number): Locator {
   return dialog.getByLabel(t("baskets.dialog.rowWeightPercent", { n }), { exact: true });
 }
 
-/** The line under the weights that says what is allocated, what is left or how far over ("Allocated 90% · 10% left"). */
-export function allocation(dialog: Locator): Locator {
-  // The editor's only live status while nothing is being saved (the Save button's spinner is one too).
-  return dialog.getByRole("status");
+/** The pin of a row, by what the row holds (a token symbol, or "Stablecoins"): pressed while the row keeps its share. */
+export function pinOf(dialog: Locator, name: string): Locator {
+  return dialog.getByRole("button", { name: t("baskets.dialog.pin", { name }), exact: true });
 }
 
-/** One of the buttons that bring the weights to 100%: Fill the rest, Scale to 100%, Keep the rest in stablecoins. */
-export function weightFix(dialog: Locator, key: "fillRest" | "scaleTo100" | "keepRestStable"): Locator {
-  return dialog.getByRole("group", { name: t("baskets.dialog.fixes") }).getByRole("button", { name: t(`baskets.dialog.${key}`) });
+/** Removes a row through its "More for …" menu; `removeLabel` is the menu item's name. */
+export async function removeRow(dialog: Locator, name: string, removeLabel: string): Promise<void> {
+  await dialog.getByRole("button", { name: t("baskets.dialog.rowActions", { name }), exact: true }).click();
+  await dialog.page().getByRole("menuitem", { name: removeLabel }).click();
 }
 
 /** The token picker dialog the basket editor opens with "Add tokens…". */

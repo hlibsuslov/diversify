@@ -59,45 +59,45 @@ function CompactCard({ strategy: s, baskets, walletLabel, ...actions }: Omit<Pro
   const next = nextBuyText(s, t);
 
   return (
-    <Card size="sm" className={cn("relative min-w-0 cursor-pointer transition-colors hover:ring-foreground/25", !s.enabled && "bg-muted/40")}>
-      <CardContent className="flex flex-col gap-3">
-        <div className="flex items-start gap-2">
-          <ChainIcon chain={s.chain} size={20} className="mt-0.5" />
-          <div className="flex min-w-0 flex-1 flex-col">
-            <button type="button" onClick={() => actions.onOpen(s)} className={cn(OPEN_LINK, "truncate text-sm font-semibold after:rounded-xl")}>
+    <Card className={cn("relative h-full min-w-0 cursor-pointer transition-colors hover:ring-foreground/25", !s.enabled && "bg-muted/40")}>
+      <CardContent className="flex h-full flex-col gap-4">
+        <div className="flex items-start gap-3">
+          <ChainIcon chain={s.chain} size={24} className="mt-0.5" />
+          <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+            <button type="button" onClick={() => actions.onOpen(s)} className={cn(OPEN_LINK, "truncate text-base font-semibold after:rounded-xl")}>
               {s.name}
             </button>
-            <span className="truncate text-xs text-muted-foreground">{walletLabel}</span>
+            <span className="truncate text-sm text-muted-foreground">{walletLabel}</span>
           </div>
           <CardControls strategy={s} {...actions} />
         </div>
 
-        <div className="flex items-center gap-2.5">
+        <div className="flex items-center gap-3 rounded-lg bg-muted/50 px-3 py-2.5">
           <TokenStack chain={s.chain} tokens={active?.items.map((i) => i.token).filter((t) => t !== CASH) ?? []} />
-          <span className="truncate text-sm">{buys}</span>
+          <span className="truncate text-sm font-medium">{buys}</span>
         </div>
 
-        <p className="text-xs text-muted-foreground">
+        <p className="text-sm text-muted-foreground">
           {sourceWords(s)} &middot; {scheduleWords(s.schedule)}
           {s.allocation.mode === "rotation" && <> &middot; {t(`strategies.switchesEvery.${s.allocation.period}`)}</>}
         </p>
 
-        <div className="flex flex-col gap-1.5">
+        <div className="mt-auto flex flex-col gap-2">
           <div className="flex items-baseline justify-between gap-2 text-sm">
             <span className="tabular-nums">
-              <span className="font-semibold">{formatUsd(pot)}</span>
+              <span className="text-lg font-semibold">{formatUsd(pot)}</span>
               {target !== null && <span className="text-muted-foreground"> {t("strategies.status.ofTarget", { target: formatUsd(target) })}</span>}
               <span className="text-xs text-muted-foreground"> {t("home.brief.inPot")}</span>
             </span>
             {s.enabled ? (
               next && (
-                <span className="flex items-center gap-1 text-xs text-muted-foreground">
+                <span className="flex items-center gap-1 text-sm text-muted-foreground">
                   <ClockIcon className="size-3.5" aria-hidden="true" />
                   {next}
                 </span>
               )
             ) : (
-              <span className="text-xs text-muted-foreground">{t("home.brief.paused")}</span>
+              <span className="text-sm text-muted-foreground">{t("home.brief.paused")}</span>
             )}
           </div>
           {target !== null && (
