@@ -59,12 +59,11 @@ test("token picker: the coin first, a stock from every issuer, three tokens adde
     await expect(topOnly).toHaveAttribute("aria-checked", "true");
   });
 
-  await test.step("the details of a row open with the Right arrow", async () => {
+  await test.step("rows carry no details to open: the arrows move and Enter picks", async () => {
     await search.fill("cake");
     const cake = pickerOption(picker, "CAKE");
     await expect(picker.getByRole("option").first()).toHaveAccessibleName(/^CAKE /);
-    await search.press("ArrowRight");
-    await expect(cake).toContainText(t("pickers.dialog.detailsNoNotes"));
+    await expect(picker.getByRole("button", { name: /details/i })).toHaveCount(0);
     await search.press("Enter");
     await expect(cake).toHaveAttribute("aria-selected", "true");
   });
@@ -101,7 +100,7 @@ test("token picker: the coin first, a stock from every issuer, three tokens adde
     await expect(pickerOption(picker, "CAKE")).toBeVisible();
     await expect(pickerOption(picker, "NVDAB")).toBeVisible();
     await expect(pickerOption(picker, "WBNB")).toBeVisible();
-    await picker.getByRole("button", { name: t("common.cancel") }).click();
+    await page.keyboard.press("Escape");
     await expect(picker).toBeHidden();
     await expect(dialog).toBeVisible();
   });

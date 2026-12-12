@@ -110,7 +110,7 @@
       // keeps the focus and points at the active row with aria-activedescendant, so the rows are divs with the option
       // role, picked by click or by Enter in the search box. There is no native element for a multi-select list with
       // rich rows.
-      "includes": ["apps/web/src/components/common/token-picker-dialog.tsx"],
+      "includes": ["apps/web/src/components/common/asset-picker.tsx"],
       "linter": {
         "rules": {
           "a11y": {
@@ -125,8 +125,7 @@
       // The listed dependencies decide when these effects run (reset scroll on a new query, and so on); adding or
       // removing one changes behaviour.
       "includes": [
-        "apps/web/src/components/common/token-picker.tsx",
-        "apps/web/src/components/common/token-picker-dialog.tsx",
+        "apps/web/src/components/common/asset-picker.tsx",
         "apps/web/src/features/settings/settings-nav.tsx",
         "apps/web/src/features/tokens/token-filters.tsx"
       ],

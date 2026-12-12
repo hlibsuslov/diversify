@@ -66,7 +66,7 @@ export default function BasketsPage() {
   return (
     <>
       <PageTitle>{t("strategies.nav.baskets")}</PageTitle>
-      <Toolbar nav={<StrategiesNav />}>
+      <Toolbar tabs nav={<StrategiesNav />}>
         <Button onClick={() => setTarget({})}>
           <PlusIcon data-icon="inline-start" />
           {t("baskets.page.newBasket")}

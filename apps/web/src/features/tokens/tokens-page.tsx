@@ -57,7 +57,7 @@ export default function TokensPage() {
   return (
     <>
       <PageTitle>{t("strategies.nav.tokens")}</PageTitle>
-      <Toolbar nav={<StrategiesNav />}>
+      <Toolbar tabs nav={<StrategiesNav />}>
         <ImportTokenDialog defaultChain={filters.chain} onImported={open} />
         <Button
           variant="outline"

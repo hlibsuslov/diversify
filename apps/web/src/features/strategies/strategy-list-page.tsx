@@ -92,7 +92,7 @@ export default function StrategyListPage() {
   return (
     <>
       <PageTitle>{t("nav.strategies")}</PageTitle>
-      <Toolbar nav={<StrategiesNav />}>
+      <Toolbar tabs nav={<StrategiesNav />}>
         <Button onClick={() => show({})} disabled={loading || noWallets}>
           <PlusIcon data-icon="inline-start" />
           {t("home.brief.newStrategy")}

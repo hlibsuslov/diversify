@@ -3,7 +3,17 @@
  * a stock's issuers grouped under its ticker, the selection and the tokens added recently. No React here, so it is
  * tested on its own (test/token-picker.test.ts).
  */
-import { CHAINS, stockCompany, WRAPPED_NATIVE, type ChainKey, type KeyValueStorage, type Token, type TokenQuery, type WrappedNative } from "@diversify/shared";
+import {
+  CHAINS,
+  NATIVE,
+  stockCompany,
+  WRAPPED_NATIVE,
+  type ChainKey,
+  type KeyValueStorage,
+  type Token,
+  type TokenQuery,
+  type WrappedNative,
+} from "@diversify/shared";
 
 export const PICKER_SECTIONS = ["all", "popular", "stocks", "stablecoins", "favorites", "recent"] as const;
 export type PickerSection = (typeof PICKER_SECTIONS)[number];
@@ -63,6 +73,16 @@ export function nativeMatch(chain: ChainKey, q: string): NativeMatch | null {
   if (!wrapped || !text) return null;
   const coin = CHAINS[chain].nativeSymbol;
   return coin.toLowerCase().startsWith(text) ? { ...wrapped, coin } : null;
+}
+
+/**
+ * The chain's coin itself (NATIVE), for places that move the coin rather than buy it (send, a simulated deposit):
+ * offered first with no search, or when the search spells it. Works on every chain, Solana included.
+ */
+export function coinMatch(chain: ChainKey, q: string): NativeMatch | null {
+  const coin = CHAINS[chain].nativeSymbol;
+  const text = q.trim().toLowerCase();
+  return !text || coin.toLowerCase().startsWith(text) ? { address: NATIVE, symbol: coin, coin } : null;
 }
 
 export type PickerEntry =

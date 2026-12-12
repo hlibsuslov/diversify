@@ -1,3 +1,4 @@
+import { CoinsIcon, RepeatIcon, ShoppingBasketIcon } from "lucide-react";
 import { SubNav } from "@/components/layout/sub-nav";
 import { useT } from "@/lib/i18n";
 
@@ -8,9 +9,9 @@ export function StrategiesNav() {
     <SubNav
       label={t("strategies.nav.label")}
       items={[
-        { to: "/strategies", label: t("strategies.nav.strategies"), end: true },
-        { to: "/strategies/baskets", label: t("strategies.nav.baskets") },
-        { to: "/strategies/tokens", label: t("strategies.nav.tokens") },
+        { to: "/strategies", label: t("strategies.nav.strategies"), end: true, icon: RepeatIcon },
+        { to: "/strategies/baskets", label: t("strategies.nav.baskets"), icon: ShoppingBasketIcon },
+        { to: "/strategies/tokens", label: t("strategies.nav.tokens"), icon: CoinsIcon },
       ]}
     />
   );

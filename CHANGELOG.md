@@ -33,11 +33,10 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 - **Token picker for baskets.** *Add tokens…* in the basket editor opens a wide picker (a sheet on a phone) to pick several
   tokens and add them in one go: search by symbol, company name or address, quick sections (Popular, Stocks,
   Stablecoins, Favorites, Recent), sort by rank, liquidity or name, and the keyboard from the search box (arrows, Enter,
-  Right arrow for a row's details). A stock's issuers are listed under one heading, each with its liquidity and premium,
+  Ctrl+Enter to add). A stock's issuers are listed under one heading, each with its liquidity and premium,
   and what *Top 1000 only* hides is listed after the rest, with how many. Searching the chain's coin ("BNB", "ETH")
   shows it first: a basket holds it as the wrapped token (WBNB, WETH), and the row says so. Tokens already in the basket
-  are marked and can't be added twice. Recent is kept in this browser. The token fields of send, withdraw and the
-  trigger assets keep the compact picker. Part of #28.
+  are marked and can't be added twice. Recent is kept in this browser. Part of #28.
 - **Most tokens per batch: auto.** `maxAssetsPerBuy` also takes `"auto"`: as many tokens as the fee limit allows. In the
   panel a blank field means auto, and new strategies start there. Numbers keep working as before; the API default is
   still 1.
@@ -82,13 +81,27 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 - Deleting a strategy whose address still holds funds, and that no other strategy uses, asks what to do with them:
   sweep them (Send opens after the delete) or keep them on the address, which then shows under *Unassigned*. The server
   deletes a strategy as before: its wallet, key and funds stay.
-- **The basket editor no longer keeps the weights at 100% by itself.** A line under the weights says "Allocated 90% ·
-  10% left" or "Over by 5%", and *Save* waits, with the reason, until the weights add up to exactly 100% and every row
-  has a share. Buttons close the gap when you ask: *Fill the rest* (equally among the token rows you haven't set, or to
-  the one you set last), *Scale to 100%* (in proportion) and *Keep the rest in stablecoins*; *Split equally* stays. A
-  new token takes what is left, or starts empty; a removed token's share becomes what is left, and the stablecoin share
-  is added the same way, no longer at 10% taken from the others. The server's rule is unchanged: a basket that doesn't
-  add up to 100% is never sent.
+- **Basket weights always add up to 100%, and a weight you type stays.** Typing a weight (or dragging its slider) pins
+  that row (a lock next to it); the rows not pinned make room in proportion to their shares, so 40, then 30, then 20
+  gives 40 / 30 / 20 / 10. When only pinned rows are left to give, the one pinned longest ago gives way, by only as much
+  as needed, and is unpinned. A pin can be set or taken off by hand; *Split equally* takes every pin off. A new token
+  gets an equal share of the new total, a stablecoin share starts at 10%, and a removed token's share goes to the rows
+  not pinned. The "Allocated · left" line and the *Fill the rest* / *Scale to 100%* / *Keep the rest in stablecoins*
+  buttons are gone. The server's rule is unchanged.
+- **The basket editor is one line per token**: the token, its slider, the exact percent, the pin, and a menu with the
+  contract checks and *Remove*. Name, chain, description and sector sit in a compact grid above.
+- **One token picker everywhere.** Choosing one token (a basket row, send, a simulated deposit, the trigger assets, the
+  watchlist) opens the same picker as *Add tokens…*: search, sections with icons, one sort menu, a *Top 1000 only*
+  switch. A row shows the symbol, name and issuer, liquidity (and a stock's premium), and only the warnings that change
+  a decision: halted, outside the top 1000, thin liquidity and contract notes, the last two as one mark. The rows no
+  longer open to details. Picked tokens wait as chips above *Add N tokens*.
+- **Home's top is a compact block of five numbers** for the last 30 days (bought, success rate with failures, average
+  fee with its share of volume, active strategies, deposits) and a small status pill instead of a large heading; *Tokens
+  held* is left to *What you hold*. Held executions are one line with *Cancel all* and *Release all*, both confirmed.
+- The account menu shows the trading mode and the connection as two pills under the address ("Synced", "Reconnecting…",
+  "Offline", no longer "Live updates", which read like live trading), groups the vault and sign-in items under
+  *Security*, and names the theme and language switches.
+- Strategies, Baskets and Tokens are tabs on a line, with icons; strategy cards are bigger, two per row.
 - Binance-Peg tokens read "ETH (Binance-Peg)" instead of "Binance-Peg Ethereum Token" wherever token names are shown.
 - A tokenized stock's premium in its details counts shares per token the way the engine's premium check does: the
   multiplier on Solana xStocks, and min(1, multiplier) on bStocks.

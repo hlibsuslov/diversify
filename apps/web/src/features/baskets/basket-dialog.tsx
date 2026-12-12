@@ -22,11 +22,10 @@ import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectVa
 import { Modal } from "@/components/common/modal";
 import { Slider } from "@/components/ui/slider";
 import { Spinner } from "@/components/ui/spinner";
-import { Textarea } from "@/components/ui/textarea";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { ContractCheckItems } from "@/components/common/contract-check";
 import { TokenPicker } from "@/components/common/token-picker";
-import { TokenPickerDialog } from "@/components/common/token-picker-dialog";
+import { AssetPicker } from "@/components/common/asset-picker";
 import { StockBadges } from "@/components/common/stock-badges";
 import { useSaveBasket } from "@/hooks/use-baskets";
 import { useTokensByAddress } from "@/hooks/use-tokens";
@@ -48,6 +47,7 @@ export interface BasketTarget {
 }
 
 const MAX_ITEMS = 20;
+const LABEL = "text-xs font-normal text-muted-foreground";
 
 export function BasketDialog({ target, sectors, onClose }: { target: BasketTarget | null; sectors: string[]; onClose: () => void }) {
   return target ? <Editor key={target.basket?.id ?? "new"} target={target} sectors={sectors} onClose={onClose} /> : null;
@@ -57,7 +57,7 @@ export function BasketDialog({ target, sectors, onClose }: { target: BasketTarge
 function WeightInput({ label, bps, onCommit }: { label: string; bps: number; onCommit: (bps: number) => void }) {
   const shown = bps === 0 ? "" : String(bps / 100);
   return (
-    <InputGroup className="w-[5.5rem] shrink-0">
+    <InputGroup className="w-20 shrink-0 sm:w-[5.5rem]">
       <InputGroupInput
         aria-label={label}
         inputMode="decimal"
@@ -260,10 +260,12 @@ function Editor({ target, sectors, onClose }: { target: BasketTarget; sectors: s
         </>
       }
     >
-      <FieldGroup className="gap-8">
-        <FieldGroup className="gap-4">
-          <Field data-invalid={Boolean(error && !name.trim()) || undefined}>
-            <FieldLabel htmlFor="b-name">{t("baskets.dialog.name")}</FieldLabel>
+      <FieldGroup className="gap-6">
+        <div className="grid gap-x-3 gap-y-3 sm:grid-cols-3">
+          <Field className="gap-1.5 sm:col-span-2" data-invalid={Boolean(error && !name.trim()) || undefined}>
+            <FieldLabel htmlFor="b-name" className={LABEL}>
+              {t("baskets.dialog.name")}
+            </FieldLabel>
             <Input
               id="b-name"
               value={name}
@@ -273,66 +275,70 @@ function Editor({ target, sectors, onClose }: { target: BasketTarget; sectors: s
               autoComplete="off"
             />
           </Field>
-          <div className="grid gap-4 sm:grid-cols-2">
-            <Field>
-              <FieldLabel htmlFor="b-chain">{t("baskets.dialog.chain")}</FieldLabel>
-              <Select
-                value={chain}
-                disabled={Boolean(editing)}
-                onValueChange={(v) => {
-                  setChain(v as ChainKey);
-                  setRows((r) => r.map((x) => (x.token === CASH ? x : { ...x, token: "" })));
-                }}
-              >
-                <SelectTrigger id="b-chain" className="w-full">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectGroup>
-                    {ORDERED_CHAIN_KEYS.map((k) => (
-                      <SelectItem key={k} value={k}>
-                        <ChainLabel chain={k} short />
-                      </SelectItem>
-                    ))}
-                  </SelectGroup>
-                </SelectContent>
-              </Select>
-            </Field>
-            <Field>
-              <FieldLabel htmlFor="b-sector">{t("baskets.dialog.sector")}</FieldLabel>
-              <Input
-                id="b-sector"
-                list="b-sectors"
-                value={sector}
-                maxLength={40}
-                onChange={(e) => setSector(e.target.value)}
-                placeholder={t("baskets.dialog.sectorPlaceholder")}
-                autoComplete="off"
-              />
-              <datalist id="b-sectors">
-                {sectors.map((s) => (
-                  <option key={s} value={s} />
-                ))}
-              </datalist>
-            </Field>
-          </div>
-          <Field>
-            <FieldLabel htmlFor="b-desc">{t("baskets.dialog.descriptionLabel")}</FieldLabel>
-            <Textarea
+          <Field className="gap-1.5">
+            <FieldLabel htmlFor="b-chain" className={LABEL}>
+              {t("baskets.dialog.chain")}
+            </FieldLabel>
+            <Select
+              value={chain}
+              disabled={Boolean(editing)}
+              onValueChange={(v) => {
+                setChain(v as ChainKey);
+                setRows((r) => r.map((x) => (x.token === CASH ? x : { ...x, token: "" })));
+              }}
+            >
+              <SelectTrigger id="b-chain" className="w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectGroup>
+                  {ORDERED_CHAIN_KEYS.map((k) => (
+                    <SelectItem key={k} value={k}>
+                      <ChainLabel chain={k} short />
+                    </SelectItem>
+                  ))}
+                </SelectGroup>
+              </SelectContent>
+            </Select>
+          </Field>
+          <Field className="gap-1.5 sm:col-span-2">
+            <FieldLabel htmlFor="b-desc" className={LABEL}>
+              {t("baskets.dialog.descriptionLabel")}
+            </FieldLabel>
+            <Input
               id="b-desc"
               value={description}
               maxLength={300}
-              rows={2}
               onChange={(e) => setDescription(e.target.value)}
               placeholder={t("baskets.dialog.optional")}
+              autoComplete="off"
             />
           </Field>
-        </FieldGroup>
+          <Field className="gap-1.5">
+            <FieldLabel htmlFor="b-sector" className={LABEL}>
+              {t("baskets.dialog.sector")}
+            </FieldLabel>
+            <Input
+              id="b-sector"
+              list="b-sectors"
+              value={sector}
+              maxLength={40}
+              onChange={(e) => setSector(e.target.value)}
+              placeholder={t("baskets.dialog.sectorPlaceholder")}
+              autoComplete="off"
+            />
+            <datalist id="b-sectors">
+              {sectors.map((s) => (
+                <option key={s} value={s} />
+              ))}
+            </datalist>
+          </Field>
+        </div>
 
         <section className="flex flex-col gap-4" aria-labelledby="b-alloc" aria-describedby="b-alloc-hint">
-          <div className="flex flex-col gap-1">
+          <div className="flex flex-col gap-0.5 border-t pt-4">
             <div className="flex items-center justify-between gap-2">
-              <h3 id="b-alloc" className="text-base font-semibold">
+              <h3 id="b-alloc" className="text-sm font-medium">
                 {t("baskets.dialog.weights")}
               </h3>
               <Button
@@ -347,10 +353,10 @@ function Editor({ target, sectors, onClose }: { target: BasketTarget; sectors: s
                 {t("baskets.dialog.splitEqually")}
               </Button>
             </div>
-            <p id="b-alloc-hint" className="text-sm text-muted-foreground">
+            <p id="b-alloc-hint" className="text-xs text-muted-foreground">
               {t("baskets.dialog.weightsHint")}
+              {editing && <> {t("baskets.dialog.editNote")}</>}
             </p>
-            {editing && <p className="text-sm text-muted-foreground">{t("baskets.dialog.editNote")}</p>}
           </div>
           <WeightBar chain={chain} items={rows.map((r) => ({ token: r.token || null, bps: r.bps }))} />
 
@@ -389,6 +395,7 @@ function Editor({ target, sectors, onClose }: { target: BasketTarget; sectors: s
                           onChange={(token) => setToken(i, token)}
                           invalid={Boolean(error) && !row.token}
                           placeholder={t("baskets.dialog.chooseToken")}
+                          wrappedCoin
                         />
                       )
                     }
@@ -438,14 +445,19 @@ function Editor({ target, sectors, onClose }: { target: BasketTarget; sectors: s
               </Button>
             )}
           </div>
-          <TokenPickerDialog
+          <AssetPicker
             open={picking}
             onOpenChange={setPicking}
             chain={chain}
-            taken={rows.map((r) => r.token).filter((token) => token && token !== CASH)}
-            room={roomFor(rows, MAX_ITEMS)}
-            max={MAX_ITEMS}
-            onAdd={(tokens) => setRows((r) => addTokens(r, tokens))}
+            title={t("pickers.dialog.title")}
+            coin="wrapped"
+            selection={{
+              mode: "multi",
+              taken: rows.map((r) => r.token).filter((token) => token && token !== CASH),
+              room: roomFor(rows, MAX_ITEMS),
+              max: MAX_ITEMS,
+              onAdd: (tokens) => setRows((r) => addTokens(r, tokens)),
+            }}
           />
           <StockMixNote tokens={known} />
           {full && <p className="text-sm text-muted-foreground">{t("baskets.dialog.full", { max: MAX_ITEMS })}</p>}
