@@ -1198,7 +1198,7 @@ function isAlreadyProcessed(err: unknown, depth = 0): boolean {
  * the same signed transaction (same signature), which a chain accepts at most once.
  */
 export class RpcPool {
-  readonly endpoints: { url: string; label: string; breaker: Breaker; send: RpcTransport; nextFreeAt: number }[];
+  readonly endpoints: { url: string; label: string; breaker: Breaker; send: RpcTransport; nextFreeAt: number; waiting: number }[];
   private next = 0;
   private random: () => number;
   /** Rounds over all endpoints before a request fails: the first, then this many more after a growing, jittered pause. */
@@ -1222,16 +1222,26 @@ export class RpcPool {
       breaker: new Breaker({ ...(opts.random ? { random: opts.random } : {}) }),
       send: create(url),
       nextFreeAt: 0,
+      waiting: 0,
     }));
   }
 
   /** Waits for the endpoint's turn: requests to one endpoint start at least minIntervalMs apart. */
-  private async pace(endpoint: { nextFreeAt: number }): Promise<void> {
+  private async pace(endpoint: { nextFreeAt: number; waiting: number }): Promise<void> {
     if (this.minIntervalMs <= 0) return;
     const now = Date.now();
+    // The queue is never longer than the requests waiting in it: a slot further ahead means the clock went back, and the old slots
+    // would stall every request for that long.
+    if (endpoint.nextFreeAt - now > (endpoint.waiting + 1) * this.minIntervalMs) endpoint.nextFreeAt = now;
     const wait = endpoint.nextFreeAt - now;
     endpoint.nextFreeAt = Math.max(now, endpoint.nextFreeAt) + this.minIntervalMs;
-    if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
+    if (wait <= 0) return;
+    endpoint.waiting++;
+    try {
+      await new Promise((resolve) => setTimeout(resolve, wait));
+    } finally {
+      endpoint.waiting--;
+    }
   }
 
   /** Closed circuits first, round-robin; then the open ones, the one that reopens soonest first. */

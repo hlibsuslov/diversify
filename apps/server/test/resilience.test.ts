@@ -213,3 +213,23 @@ describe("createPacer", () => {
     }
   });
 });
+
+describe("RpcPool pacing and the clock", () => {
+  it("a clock set back doesn't stall requests behind the old slots", async () => {
+    const real = Date.now;
+    let now = 5_000_000;
+    Date.now = () => now;
+    try {
+      const p = new RpcPool(["https://a.example/"], { minIntervalMs: 50, create: () => (async () => ({ result: 1 })) as never });
+      await p.transport({ payload: {} } as never);
+      now += 600_000;
+      await p.transport({ payload: {} } as never);
+      now -= 3_600_000;
+      const t0 = real();
+      await p.transport({ payload: {} } as never);
+      expect(real() - t0).toBeLessThan(40);
+    } finally {
+      Date.now = real;
+    }
+  });
+});

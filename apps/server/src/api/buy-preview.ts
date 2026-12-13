@@ -63,7 +63,18 @@ export async function checkBuys(app: App, s: StrategyRow, w: WalletRow, plan: Ba
       out.push({ ...base, quote: null, error: message, check: { ok: false, code: "no_quote", reason: message } });
       continue;
     }
+    // Without the token's data the stock checks can't run: say so, never pass the leg on what wasn't checked (the executor fails
+    // its step the same way and tries again).
     const token = await app.catalog.ensure(s.chain, buy.token).catch(() => null);
+    if (!token) {
+      out.push({
+        ...base,
+        quote: view,
+        error: null,
+        check: { ok: false, code: "token_metadata_unavailable", reason: "the token's data can't be read right now" },
+      });
+      continue;
+    }
     let verdict = await checkQuote(
       { prices: app.prices, catalog: app.catalog },
       { chain: s.chain, quote, usdIn: base.usdValue, token, strategy: s, maxImpactBps: s.maxPriceImpactBps, minLiquidityUsd: s.minLiquidityUsd },
