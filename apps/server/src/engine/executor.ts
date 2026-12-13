@@ -225,7 +225,14 @@ export class Executor {
       if (e.status === "pending" || e.status === "quoted" || e.status === "simulated") await this.begin(e);
       else if (e.status === "signed" || e.status === "submitted") await this.track(e);
     } catch (err) {
-      const current = this.store.getExecution(e.id);
+      let current: ExecutionRow | null;
+      try {
+        current = this.store.getExecution(e.id);
+      } catch {
+        // The database closed under a running step (a shutdown past its grace period): nothing can be recorded, and nothing was
+        // half-written, since every transition is persisted before its side effect.
+        return;
+      }
       // Deleted while the step ran (its wallet was removed): there is nothing left to update, and the loop goes on.
       if (current) this.handleError(current, err);
       else this.bus.log("warn", "executor.gone", `Execution ${e.id} was deleted while it ran: ${errorMessage(err)}`, { executionId: e.id });
@@ -332,7 +339,10 @@ export class Executor {
     if (e.chain === "mock") return "paper"; // the simulator runs the full pipeline but never touches real funds
     if (this.simulatedFunds(e)) return "paper";
     if (e.parentId) return this.store.getExecution(e.parentId)?.mode ?? "paper";
-    return this.config.allowLive && this.store.getSettings().tradingMode === "live" ? "live" : "paper";
+    const live = this.config.allowLive && this.store.getSettings().tradingMode === "live";
+    // A one-time run's buys keep the mode they were confirmed in: paper stays paper; live goes live only while live is still on.
+    if (e.params.runMode === "paper") return "paper";
+    return live ? "live" : "paper";
   }
 
   /** Money that only exists in a test: a simulated deposit or a batch fed by simulated deposits. */

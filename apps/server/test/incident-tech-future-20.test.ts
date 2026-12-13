@@ -193,6 +193,9 @@ beforeEach(async () => {
   });
 });
 afterEach(async () => {
+  // A route may have started an executor tick in the background (execute_run): let it finish before the database closes.
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  await app.executor.drain(5_000);
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   vi.useRealTimers();
@@ -1059,6 +1062,47 @@ describe("one-time run of Tech Future 20: preflight, plan, confirm, execute, rep
     expect((await call<R>("GET", `/api/runs/${run.id}`)).body.status).toBe("superseded");
     expect(app.store.listExecutions({ kind: "auto_buy", limit: 10, offset: 0 }).total).toBe(0);
     expect(app.store.openCredits(s.id)).toEqual([]);
+  });
+
+  it("a basket or strategy edit after the confirmation is a different plan: refused, nothing bought (Codex review)", async () => {
+    const { s } = await offStrategyWithBalance();
+    const basketId = (s.allocation as { basketId: string }).basketId;
+    const first = (await prepare(s.id)).body;
+    await call("POST", `/api/runs/${first.id}/confirm`, { planHash: first.planHash });
+    // Same tokens, other weights: the confirmed tokens would get other amounts.
+    const items = TICKERS.map((t, i) => ({ token: tokenOf(t), weightBps: i === 0 ? 500 + 19 * 25 : 475 }));
+    expect(
+      (await server.inject({ method: "PUT", url: `/api/baskets/${basketId}`, payload: { name: "Tech Future 20", chain: "mock", items } })).statusCode,
+    ).toBe(200);
+    const res = await call<{ error: string; message: string }>("POST", `/api/runs/${first.id}/execute`);
+    expect(res.body).toMatchObject({ error: "plan_changed", message: expect.stringMatching(/basket changed|would now get/) });
+
+    const second = (await prepare(s.id)).body;
+    await call("POST", `/api/runs/${second.id}/confirm`, { planHash: second.planHash });
+    const { allocation, ...rest } = app.store.getStrategy(s.id)!;
+    const put = await server.inject({
+      method: "PUT",
+      url: `/api/strategies/${s.id}`,
+      payload: { ...rest, allocation, slippageBps: 300, enabled: false, walletId: rest.walletId } as object,
+    });
+    expect(put.statusCode, put.body).toBe(200);
+    expect((await call<{ error: string; message: string }>("POST", `/api/runs/${second.id}/execute`)).body).toMatchObject({
+      error: "plan_changed",
+      message: expect.stringMatching(/settings changed/),
+    });
+    expect(app.store.listExecutions({ kind: "auto_buy", limit: 10, offset: 0 }).total).toBe(0);
+  });
+
+  it("two executes at once start one batch, and the run's buys keep the mode they were confirmed in", async () => {
+    const { s } = await offStrategyWithBalance();
+    const run = (await prepare(s.id)).body;
+    await call("POST", `/api/runs/${run.id}/confirm`, { planHash: run.planHash });
+    const [a, b] = await Promise.all([call<R>("POST", `/api/runs/${run.id}/execute`), call<R>("POST", `/api/runs/${run.id}/execute`)]);
+    expect(a.body.batchId).toBe(b.body.batchId);
+    const legs = app.store.listExecutions({ kind: "auto_buy", limit: 100, offset: 0 }).items;
+    expect(legs).toHaveLength(20);
+    expect(app.store.db.prepare("SELECT COUNT(*) n FROM credits WHERE strategy_id = ? AND note LIKE 'One-time run%'").get(s.id)).toEqual({ n: 1 });
+    for (const e of legs) expect(app.store.getExecution(e.id)!.params).toMatchObject({ runId: run.id, runMode: "paper" });
   });
 
   it("a plan expires: no confirmation or execution after ten minutes", async () => {

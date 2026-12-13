@@ -122,6 +122,9 @@ interface StoredRunPlan {
   feeEstimateUsd: number | null;
   preflight: Preflight;
   ownerForced: boolean;
+  /** What the plan was made from: a change of either after the confirmation needs a new plan (the money would go elsewhere). */
+  strategyUpdatedAt: string;
+  basketItems: string;
 }
 
 function report(app: App, batchId: string): NonNullable<Run["report"]> {
@@ -147,7 +150,7 @@ function report(app: App, batchId: string): NonNullable<Run["report"]> {
       actualOut: e.actualOut,
       txHash: e.txHash,
       feeUsd: e.feeUsd,
-      error: e.error,
+      error: e.error === null ? null : redactSecrets(e.error),
     })),
     confirmed: legs.filter((e) => e.status === "confirmed").length,
     spent: spent.toString(),
@@ -199,6 +202,28 @@ function materialChange(bounds: RunBounds, plan: BatchPlan): string | null {
   if (bounds.maxFeesUsd !== null && plan.feeEstimateUsd !== null && plan.feeEstimateUsd > bounds.maxFeesUsd) {
     return `network fees are now ~$${plan.feeEstimateUsd.toFixed(4)}, over the confirmed $${bounds.maxFeesUsd.toFixed(4)}`;
   }
+  return null;
+}
+
+/** Whether each token still gets exactly the amount (and the buy or keep) the owner confirmed. */
+function splitChange(confirmed: Run["legs"], plan: BatchPlan): string | null {
+  const now = new Map<string, { amount: bigint; kept: boolean }>();
+  for (const b of batchBuys(plan)) {
+    const cur = now.get(b.token);
+    now.set(b.token, { amount: (cur?.amount ?? 0n) + b.amount, kept: b.kept });
+  }
+  const was = new Map<string, { amount: bigint; kept: boolean }>();
+  for (const l of confirmed) {
+    const cur = was.get(l.token);
+    was.set(l.token, { amount: (cur?.amount ?? 0n) + BigInt(l.amountIn), kept: l.action === "kept" });
+  }
+  for (const [token, w] of was) {
+    const n = now.get(token);
+    if (!n) return `${token} would no longer be bought or kept`;
+    if (n.amount !== w.amount) return `${token} would now get ${n.amount} instead of ${w.amount} (base units)`;
+    if (n.kept !== w.kept) return `${token} would now be ${n.kept ? "kept" : "bought"} instead of ${w.kept ? "kept" : "bought"}`;
+  }
+  for (const token of now.keys()) if (!was.has(token)) return `the plan would now also include ${token}`;
   return null;
 }
 
@@ -312,7 +337,15 @@ export function registerRunRoutes(r: ZodApi, app: App): void {
       expiresAt: new Date(expiresAt).toISOString(),
     };
     const planHash = hashPlan({ id, strategyId: s.id, bounds, legs: legs.map((l) => [l.token, l.amountIn, l.action]) });
-    const stored: StoredRunPlan = { bounds, legs, feeEstimateUsd: plan.feeEstimateUsd, preflight: check, ownerForced };
+    const stored: StoredRunPlan = {
+      bounds,
+      legs,
+      feeEstimateUsd: plan.feeEstimateUsd,
+      preflight: check,
+      ownerForced,
+      strategyUpdatedAt: s.updatedAt,
+      basketItems: plan.basketItems,
+    };
     app.store.insertRun({ id, strategyId: s.id, plan: stored, planHash, expiresAt, createdBy: who(req) });
     app.bus.log("info", "run.planned", `${s.name}: one-time run planned (${legs.filter((l) => l.action === "buy").length} buys)`, {
       runId: id,
@@ -382,32 +415,47 @@ export function registerRunRoutes(r: ZodApi, app: App): void {
     const w = app.store.getWallet(s.walletId)!;
     const amount = BigInt(view.bounds.amount);
     const batch = await walletTurn(w.id, async () => {
+      // A second execute that waited for this turn behind the first finds the run started: nothing more to do, the same answer.
+      if (app.store.getRun(view.id)?.status !== "confirmed") return null;
       // The wallet's free balance is read inside its turn, like a funding: what another request credited is already counted.
       const source = (await fundingSources(app, s)).find((f) => f.asset === view.bounds.asset);
       if (!source || BigInt(source.available) < amount) supersede(`only ${source?.available ?? "0"} of the asset is free on the wallet now`);
       const plan = await app.scheduler.planRun(s, virtualCredit(view.id, s, view.bounds.asset, amount), stored.ownerForced);
       if (typeof plan === "string") supersede(plan);
       const p = plan as BatchPlan;
-      const changed = materialChange(view.bounds, p);
+      // The confirmation covers exactly this plan: the same strategy settings (slippage, impact, DEX, destination, weights), the same
+      // basket, and the same amount for each token. Anything else is a different plan.
+      if (s.updatedAt !== stored.strategyUpdatedAt) supersede("the strategy's settings changed since the confirmation");
+      if (p.basketItems !== stored.basketItems) supersede("the basket changed since the confirmation");
+      const changed = materialChange(view.bounds, p) ?? splitChange(stored.legs, p);
       if (changed) supersede(changed);
-      return app.store.transaction(() => {
-        // Still confirmed (a second execute that got here first has moved it): then nothing is credited or planned twice.
-        if (!app.store.transitionRun(view.id, ["confirmed"], { status: "executing" })) return null;
-        const creditId = `run-${view.id}`;
-        app.store.addCredit({
-          id: creditId,
-          strategyId: s.id,
-          walletId: w.id,
-          depositId: null,
-          asset: view.bounds.asset,
-          amount: amount.toString(),
-          note: `One-time run ${view.id}`,
+      // A basket edit or a pot change that lands while this plan was made rolls the whole commit back (nothing credited, the run
+      // still confirmed): the caller is told to plan again rather than given a server error.
+      const commit = () =>
+        app.store.transaction(() => {
+          // Still confirmed (a second execute that got here first has moved it): then nothing is credited or planned twice.
+          if (!app.store.transitionRun(view.id, ["confirmed"], { status: "executing" })) return null;
+          const creditId = `run-${view.id}`;
+          app.store.addCredit({
+            id: creditId,
+            strategyId: s.id,
+            walletId: w.id,
+            depositId: null,
+            asset: view.bounds.asset,
+            amount: amount.toString(),
+            note: `One-time run ${view.id}`,
+          });
+          p.credits = app.store.openCredits(s.id).filter((c) => c.id === creditId);
+          const committed = app.scheduler.commitRun(s, p, view.id, stored.ownerForced, view.bounds.mode);
+          app.store.transitionRun(view.id, ["executing"], { status: "executing", batchId: committed.batchId });
+          return committed;
         });
-        p.credits = app.store.openCredits(s.id).filter((c) => c.id === creditId);
-        const committed = app.scheduler.commitRun(s, p, view.id, stored.ownerForced);
-        app.store.transitionRun(view.id, ["executing"], { status: "executing", batchId: committed.batchId });
-        return committed;
-      });
+      try {
+        return commit();
+      } catch (err) {
+        if (err instanceof HttpError) throw err;
+        return supersede(err instanceof Error ? err.message : String(err));
+      }
     });
     if (batch) {
       app.bus.log("info", "run.executing", `${s.name}: one-time run ${view.id} started (${batch.ids.length} executions)`, {

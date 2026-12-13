@@ -765,15 +765,21 @@ export class BatchScheduler {
   }
 
   /** Commits a one-time run's plan as one batch; its buys carry the run's id (they run even while the strategy is off). */
-  commitRun(s: StrategyRow, plan: BatchPlan, runId: string, ownerForced: boolean): { batchId: string; ids: string[] } {
-    return this.commitBatch(s, false, plan, ownerForced, runId);
+  commitRun(s: StrategyRow, plan: BatchPlan, runId: string, ownerForced: boolean, mode: "paper" | "live"): { batchId: string; ids: string[] } {
+    return this.commitBatch(s, false, plan, ownerForced, { id: runId, mode });
   }
 
   private commit(s: StrategyRow, group: PotGroup, plan: BatchPlan, forced: boolean): string[] {
     return this.commitBatch(s, group.simulated, plan, forced, null).ids;
   }
 
-  private commitBatch(s: StrategyRow, simulated: boolean, plan: BatchPlan, forced: boolean, runId: string | null): { batchId: string; ids: string[] } {
+  private commitBatch(
+    s: StrategyRow,
+    simulated: boolean,
+    plan: BatchPlan,
+    forced: boolean,
+    run: { id: string; mode: "paper" | "live" } | null,
+  ): { batchId: string; ids: string[] } {
     const group = { simulated };
     const batchId = randomUUID();
     const ids: string[] = [];
@@ -923,7 +929,8 @@ export class BatchScheduler {
               // The owner's delivery policy as it is now, copied like to_address: a later edit of the strategy never changes a buy already planned.
               ...(strategyFields.toAddress ? { delivery: s.destination.mode === "forward" ? (s.destination.delivery ?? "forward") : "forward" } : {}),
               // A one-time run the owner (or an agent) confirmed: its buys go ahead while the strategy itself is off.
-              ...(runId ? { runId } : {}),
+              // …in the mode it was confirmed for: a run confirmed on paper never trades live after a switch, and the reverse.
+              ...(run ? { runId: run.id, runMode: run.mode } : {}),
               // Run now: the owner's explicit choice, which the executor's market-hours check leaves alone (as the planner did).
               ...(forced ? { forced: true } : {}),
             },
