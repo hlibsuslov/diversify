@@ -37,7 +37,7 @@ import { quoteView } from "./routes-trading.ts";
 import { holdingsInScope, nextSplit } from "../engine/allocator.ts";
 import { returnRemovedLegs } from "../engine/basket-edit.ts";
 import { basketKeepsCash, basketTokens, creditMissedDeposits } from "../engine/planner.ts";
-import type { RunForce } from "../engine/scheduler.ts";
+import { batchBuys, type RunForce } from "../engine/scheduler.ts";
 import { addressBook } from "../engine/address-book.ts";
 import { accountSetupTransactions, chooseDelivery, sameAddress } from "../engine/delivery.ts";
 import { buildDirectRoute } from "../engine/direct-route.ts";
@@ -445,10 +445,9 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
     const w = app.store.getWallet(s.walletId)!;
     const legs: z.infer<typeof BatchPreview>["legs"] = [];
     const planned = plannedDelivery(s, w);
-    for (const [assetIn, amount] of plan.pot) {
-      const shares = plan.legs.map((l) => (amount * BigInt(l.shareBps)) / 10_000n);
-      for (const [i, leg] of plan.legs.entries()) {
-        const amountIn = shares[i]!;
+    for (const buy of batchBuys(plan)) {
+      {
+        const { assetIn, leg, amount: amountIn } = buy;
         const base = {
           assetIn,
           assetOut: leg.token,
@@ -458,6 +457,11 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
           targetWeightBps: leg.targetWeightBps,
           currentWeightBps: leg.currentWeightBps,
         };
+        // A held leg buys nothing now: its share stays in the pot for the token (policy "keep"). No quote is asked for it.
+        if (buy.kept) {
+          legs.push({ ...base, quote: null, error: "Kept in the pot for this token: it can't be bought right now" });
+          continue;
+        }
         try {
           const quote = await quoteView(app, w, {
             assetIn,

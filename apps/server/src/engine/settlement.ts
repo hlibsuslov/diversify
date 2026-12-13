@@ -68,6 +68,10 @@ export function settleUnspent(store: Store, e: ExecutionRow, reason: string, opt
   if (spend.kind === "uncertain") return { returned: 0n, held: spend.reason };
   const refund = potAmount(e) - unbackedAmount(e) - spend.amount;
   if (refund <= 0n) return { returned: 0n, held: "nothing left over" };
+  // Policy "keep": the money of a basket token's buy stays its own (reserved for the token) instead of going to the whole pot.
+  const strategy = store.getStrategy(e.strategyId!)!;
+  const legToken = typeof e.params.legToken === "string" ? e.params.legToken : e.assetOut;
+  const reservedFor = strategy.unavailableFunds !== "redistribute" && e.kind === "auto_buy" && e.params.cash !== true && legToken ? legToken : null;
   const added = store.addCredit({
     strategyId: e.strategyId!,
     walletId: e.walletId,
@@ -77,9 +81,10 @@ export function settleUnspent(store: Store, e: ExecutionRow, reason: string, opt
     amount: refund.toString(),
     note: `Returned: ${reason}`,
     simulated: e.params.simulated === true,
+    reservedFor,
   });
   if (!added) return { returned: 0n, held: "already returned" };
-  // A buy that bought nothing leaves its token owed (catch-up off); a partial one bought its token, and the rest is just money.
-  if (spend.amount === 0n) oweReturned(store, e);
+  // A buy that bought nothing leaves its token owed (catch-up off, money not reserved for it); a partial one bought its token.
+  if (spend.amount === 0n && reservedFor === null) oweReturned(store, e);
   return { returned: refund };
 }

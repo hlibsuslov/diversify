@@ -159,6 +159,8 @@ export const AssetReadiness = z.object({
   nextCheckAt: z.string().nullable(),
   /** USD the token is owed by earlier batches that left it out (catch-up off). */
   owedUsd: z.number().nullable(),
+  /** Money in the pot reserved for this token (policy "keep"), per input asset: spent on it as soon as it can be bought. */
+  kept: z.array(z.object({ asset: z.string(), amount: BaseUnits })),
   reference: z
     .object({
       priceUsd: z.number(),

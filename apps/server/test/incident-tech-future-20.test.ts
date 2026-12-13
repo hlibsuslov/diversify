@@ -233,7 +233,7 @@ describe("Tech Future 20: a 3.80 USDT deposit into 20 tokenized stocks", () => {
     expect(await app.chains.mock.getBalance(w.address, mUSD)).toBe(b.available);
   });
 
-  it("asks Jupiter about INTUx once, sets it aside, and plans the returned money without it while it stays owed", async () => {
+  it("asks Jupiter about INTUx once, sets it aside, and keeps its share in the pot for it: nothing moves to the other tokens", async () => {
     const w = await setupWallet();
     const s = await techFuture20(w.id);
     await driveAll(await depositUsdt(w, DEPOSIT));
@@ -242,17 +242,53 @@ describe("Tech Future 20: a 3.80 USDT deposit into 20 tokenized stocks", () => {
     const status = app.store.getAssetStatus("mock", INTU)!;
     expect(status).toMatchObject({ state: "unavailable", reasonCode: "not_tradable", errorClass: "asset", failures: 1 });
     expect(status.nextCheckAt - Date.now()).toBeGreaterThanOrEqual(54 * 60_000); // an hour, ±10%
+    const keptForIntu = () =>
+      app.store
+        .openCredits(s.id)
+        .filter((c) => c.reservedFor === INTU)
+        .reduce((sum, c) => sum + BigInt(c.amount), 0n);
+    expect(keptForIntu()).toBe(190_000n); // its 5% of 3.80, back in the pot, reserved for it
 
-    // The next batch spends the returned money on what can be bought; INTUx gets no leg but keeps its weight: it is owed.
-    const again = await depositUsdt(w, 0n + 1_000_000n);
+    // The next deposit is split by the weights as always: every other token gets exactly its 5%, INTUx's 5% joins its reserve.
+    const again = (await depositUsdt(w, 1_000_000n)).filter((e) => e.kind === "auto_buy");
     expect(again.some((e) => e.assetOut === INTU)).toBe(false);
-    const owed = app.store.getKv<Record<string, number>>(`owed:${s.id}`) ?? {};
-    expect(owed[INTU]).toBeGreaterThan(0.19);
+    for (const e of again.filter((x) => !["NOW", "IBM", "ORCL", "CRM"].some((t) => x.assetOut === tokenOf(t)))) expect(e.amountIn).toBe("50000");
+    expect(keptForIntu()).toBe(240_000n);
+    expect(app.store.getKv<Record<string, number>>(`owed:${s.id}`)?.[INTU]).toBeUndefined();
     await driveAll(again);
     expect(quoteCalls.filter((a) => a === INTU)).toHaveLength(1);
     const b = books(s.id);
     expect(b.spent + b.available + b.inFlight).toBe(DEPOSIT + 1_000_000n);
     expect(b.orphaned).toBe(0n);
+    expect(b.unexplained).toBe(0n);
+
+    // Once INTUx can be bought again, its whole reserve buys it, in a batch of its own: no new deposit needed.
+    app.store.db.exec("DELETE FROM asset_status");
+    vi.spyOn(app.chains.mock, "quote").mockImplementation(async (req) => {
+      quoteCalls.push(req.assetOut);
+      return (await import("../src/chains/mock/driver.ts")).MockDriver.prototype.quote.call(app.chains.mock, req);
+    });
+    await app.scheduler.tick();
+    const intu = app.store.listExecutions({ kind: "auto_buy", limit: 200, offset: 0 }).items.filter((e) => e.assetOut === INTU && e.status === "pending");
+    expect(intu.map((e) => e.amountIn)).toEqual(["240000"]);
+    expect((await app.executor.drive(intu[0]!.id)).status).toBe("confirmed");
+    expect(keptForIntu()).toBe(0n);
+    expect(books(s.id).unexplained).toBe(0n);
+  });
+
+  it("with unavailableFunds 'redistribute' the batch spends INTUx's share on the others, and INTUx is owed it", async () => {
+    const w = await setupWallet();
+    const s = await techFuture20(w.id, { unavailableFunds: "redistribute" });
+    await driveAll(await depositUsdt(w, DEPOSIT));
+    const again = await depositUsdt(w, 1_000_000n);
+    expect(again.some((e) => e.assetOut === INTU)).toBe(false);
+    const owed = app.store.getKv<Record<string, number>>(`owed:${s.id}`) ?? {};
+    expect(owed[INTU]).toBeGreaterThan(0.19);
+    expect(app.store.openCredits(s.id).some((c) => c.reservedFor !== null)).toBe(false);
+    await driveAll(again);
+    const b = books(s.id);
+    expect(b.spent + b.available + b.inFlight).toBe(DEPOSIT + 1_000_000n);
+    expect(b.unexplained).toBe(0n);
   });
 
   it("a buy of INTUx planned before it was set aside goes back to the pot without a quote", async () => {
@@ -620,7 +656,7 @@ describe("the books an older engine left: nine INTUx buys failed without giving 
 });
 
 describe("micro-buys and the rent of token accounts", () => {
-  it("opens only the accounts the wallet's coin can pay for; the other tokens wait for coin and stay owed", async () => {
+  it("opens only the accounts the wallet's coin can pay for; the other tokens' shares wait in the pot for them", async () => {
     const w = await setupWallet(); // 1 coin of gas money
     const s = await techFuture20(w.id);
     app.chains.mock.accountRent = 2n * 10n ** 17n; // 0.2 coin per new token account: four fit in what the wallet can spare
@@ -629,9 +665,12 @@ describe("micro-buys and the rent of token accounts", () => {
     expect(legs.length).toBeGreaterThan(0);
     const batch = app.store.listEvents({ type: "scheduler.batch", limit: 5 })[0]!;
     expect(batch.message).toMatch(/tokens wait for MOCK to open their accounts/);
-    const owed = app.store.getKv<Record<string, number>>(`owed:${s.id}`) ?? {};
+    // Each buy is exactly its token's 5% (nothing moved to it from the tokens that wait); each waiting token keeps its 5% in the pot.
+    for (const e of legs) expect(e.amountIn).toBe("190000");
     const waiting = TICKERS.map(tokenOf).filter((t) => !legs.some((l) => l.assetOut === t));
-    for (const t of waiting) expect(owed[t]).toBeGreaterThan(0);
+    const kept = app.store.openCredits(s.id).filter((c) => c.reservedFor !== null);
+    expect(kept.map((c) => c.reservedFor).sort()).toEqual([...waiting].sort());
+    expect(kept.every((c) => c.amount === "190000")).toBe(true);
 
     const nativeBefore = await app.chains.mock.getBalance(w.address, NATIVE);
     const done = await driveAll(legs);
@@ -641,12 +680,14 @@ describe("micro-buys and the rent of token accounts", () => {
     expect(done.filter((e) => e.status === "failed")).toEqual([]);
     expect(books(s.id).orphaned).toBe(0n);
 
-    // Coin arrives: the next deposit's batch opens the accounts of the tokens that waited, owed ones first.
+    // Coin arrives: the next batch opens the accounts of the tokens that waited and spends what was kept for them on them.
     app.chains.mock.injectDeposit(w.address, NATIVE, 10n * E18);
     await app.monitor.tick("mock");
     const next = (await depositUsdt(w, DEPOSIT)).filter((e) => e.kind === "auto_buy");
-    expect(next.length).toBeGreaterThan(legs.length);
-    expect(next.every((e) => waiting.includes(e.assetOut!) || legs.some((l) => l.assetOut === e.assetOut))).toBe(true);
+    expect(next).toHaveLength(20);
+    for (const t of waiting) expect(next.find((e) => e.assetOut === t)!.amountIn).toBe("380000"); // its 5% now and the 5% kept
+    expect(app.store.openCredits(s.id).filter((c) => c.reservedFor !== null)).toEqual([]);
+    expect(books(s.id).unexplained).toBe(0n);
   });
 
   it("a pot too small for any account the wallet can open keeps accumulating, with the amounts in the reason", async () => {
@@ -699,9 +740,10 @@ describe("readiness, the way the owner and an agent see it", () => {
     for (const t of THIN) expect(of(t).state).toBe("low_liquidity");
     expect(of("AAPL").reference).toMatchObject({ priceUsd: 200, source: "xstocks", quoteTime: null });
     expect(of("AAPL").lastExecution).toMatchObject({ status: "confirmed" });
-    const ready = res.body.assets.filter((a) => a.state === "ready");
-    expect(ready.length).toBeGreaterThan(0);
-    expect(ready.every((a) => a.plannedUsd !== null && a.plannedUsd > 0)).toBe(true);
+    // What was held back is kept for each token that couldn't be bought, and the pot says so.
+    expect(of("INTU").kept).toEqual([{ asset: mUSD, amount: "190000" }]);
+    expect(res.body.potReason).toMatch(/the pot's money is kept for .*INTUx/);
+    expect(res.body.assets.filter((a) => a.state === "ready")).toEqual([]);
     expect(res.body.funds).toEqual([{ asset: mUSD, available: heldBack.toString(), reserved: "0" }]);
 
     const providers = await call<import("@diversify/shared").ProviderStatus[]>("GET", "/api/diagnostics/providers");
@@ -743,6 +785,8 @@ describe("readiness states, one by one", () => {
       setAside: [],
       rentNative: 0n,
       rentWaits: [tokenOf("NVDA")],
+      held: [],
+      reserved: new Map(),
     };
     const r = strategyReadiness(app.store, health, s, plan);
     const of = (ticker: string) => r.assets.find((a) => a.token === tokenOf(ticker))!;

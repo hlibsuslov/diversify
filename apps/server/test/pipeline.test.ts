@@ -201,7 +201,7 @@ describe("deposit → buy pipeline (simulator)", () => {
     expect(state.potUsd).toBeCloseTo(200_000, 0);
     await app.scheduler.tick();
     // The token is set aside with the reason; the money waits in the pot until its next check.
-    expect(app.scheduler.state(app.store.getStrategy(s.id)!).waitingReason).toMatch(/no token of the basket can be bought right now/);
+    expect(app.scheduler.state(app.store.getStrategy(s.id)!).waitingReason).toMatch(/the pot's money is kept for .* until it can be bought/);
   });
 
   it("still buys when the price impact is within the strategy limit", async () => {
@@ -577,7 +577,7 @@ describe("tokenized stocks", () => {
     expect(state.potUsd).toBeCloseTo(100, 0); // money is back in the pot
     await app.scheduler.tick();
     // The token is set aside with the reason; the money waits in the pot until its next check.
-    expect(app.scheduler.state(app.store.getStrategy(s.id)!).waitingReason).toMatch(/no token of the basket can be bought right now/); // cooldown, no busy loop
+    expect(app.scheduler.state(app.store.getStrategy(s.id)!).waitingReason).toMatch(/the pot's money is kept for .* until it can be bought/); // cooldown, no busy loop
   });
 
   it("never buys a halted stock", async () => {

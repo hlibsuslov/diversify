@@ -426,12 +426,29 @@ export class Store {
     note?: string | null;
     /** Money of a simulated deposit: it stays in batches of its own and is never mixed with real money. */
     simulated?: boolean;
+    /** Kept for this token: only a leg of it spends the money (strategy policy unavailableFunds "keep"). */
+    reservedFor?: string | null;
+    /** The batch that left this money in the pot for a token it couldn't buy. */
+    sourceBatchId?: string | null;
   }): boolean {
     const res = this.db
       .prepare(
-        "INSERT OR IGNORE INTO credits (id, strategy_id, wallet_id, deposit_id, source_execution_id, asset, amount, note, simulated, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT OR IGNORE INTO credits (id, strategy_id, wallet_id, deposit_id, source_execution_id, asset, amount, note, simulated, reserved_for, source_batch_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
       )
-      .run(randomUUID(), c.strategyId, c.walletId, c.depositId, c.sourceExecutionId ?? null, c.asset, c.amount, c.note ?? null, c.simulated ? 1 : 0, now());
+      .run(
+        randomUUID(),
+        c.strategyId,
+        c.walletId,
+        c.depositId,
+        c.sourceExecutionId ?? null,
+        c.asset,
+        c.amount,
+        c.note ?? null,
+        c.simulated ? 1 : 0,
+        c.reservedFor ?? null,
+        c.sourceBatchId ?? null,
+        now(),
+      );
     return res.changes > 0;
   }
   openCredits(strategyId: string): CreditRow[] {
@@ -443,6 +460,7 @@ export class Store {
       asset: String(r.asset),
       amount: String(r.amount),
       simulated: Boolean(r.simulated),
+      reservedFor: str(r.reserved_for),
       createdAt: String(r.created_at),
     }));
   }
@@ -827,6 +845,7 @@ export class Store {
       amount: String(r.amount),
       note: str(r.note),
       simulated: Boolean(r.simulated),
+      reservedFor: str(r.reserved_for),
       createdAt: String(r.created_at),
     }));
   }
@@ -1032,6 +1051,8 @@ export interface CreditRow {
   amount: string;
   /** Test money (a simulated deposit, or a simulated buy that gave its money back). */
   simulated: boolean;
+  /** The token this money is kept for (policy "keep"), or null: any leg may spend it. */
+  reservedFor: string | null;
   createdAt: string;
 }
 
@@ -1079,6 +1100,9 @@ function strategyRow(r: Row): StrategyRow {
   const catchUpBps = catchUpOf(config);
   return {
     ...config,
+    // Configs from before these policies: money of a token that can't be bought stays for it; closed-market stock buys wait.
+    unavailableFunds: config.unavailableFunds ?? "keep",
+    stockRules: { ...config.stockRules, closedMarket: config.stockRules?.closedMarket ?? "wait" },
     catchUpBps,
     rebalance: rebalanceOf(catchUpBps),
     destination,
