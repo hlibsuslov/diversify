@@ -87,6 +87,11 @@ export interface SplitInput {
    * token's share of this batch, so the tokens left out go first.
    */
   owedUsd?: Map<string, number> | null;
+  /**
+   * Tokens that can't be bought right now (no route, no reference price, …): they keep their weight, so what they are owed or
+   * how far they are below target is still worked out, but no leg buys them and their share goes to the others in this batch.
+   */
+  exclude?: ReadonlySet<string>;
 }
 
 /** Sum of what counts as held: the basket's tokens in basket order, then anything held outside the basket. */
@@ -142,7 +147,7 @@ export function splitBatch(input: SplitInput): Leg[] {
   }
 
   raw = raw
-    .filter((r) => r.score > 0)
+    .filter((r) => r.score > 0 && !input.exclude?.has(r.token))
     .sort((a, b) => b.score - a.score)
     .slice(0, assetCap(input.maxAssets));
   if (k === 0 && input.owedUsd?.size && batch !== null && batch > 0) {

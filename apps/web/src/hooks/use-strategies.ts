@@ -1,5 +1,5 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { FundingSource, SplitPreview, SplitPreviewRequest, Strategy, StrategyFundResult, StrategyInput } from "@diversify/shared";
+import type { FundingSource, SplitPreview, SplitPreviewRequest, Strategy, StrategyFundResult, StrategyInput, StrategyReadiness } from "@diversify/shared";
 import type { BatchPreview } from "@/lib/types";
 import { api } from "@/lib/api";
 import { qk } from "@/lib/query-keys";
@@ -77,6 +77,15 @@ export function useRunNow() {
         qc.invalidateQueries({ queryKey: qk.executionsAll }),
         qc.invalidateQueries({ queryKey: qk.overview }),
       ]),
+  });
+}
+
+/** Where each basket token stands for the next batch (ready, waiting and why), refreshed every minute. Reads only: no quotes. */
+export function useStrategyReadiness(strategyId: string) {
+  return useQuery({
+    queryKey: [...qk.strategies, "readiness", strategyId],
+    queryFn: () => api.get<StrategyReadiness>(`/strategies/${strategyId}/readiness`),
+    refetchInterval: 60_000,
   });
 }
 

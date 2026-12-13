@@ -30,6 +30,10 @@ const READ_TOOLS = [
   "get_analytics",
   "list_events",
   "quote_swap",
+  "get_strategy_readiness",
+  "list_unavailable_tokens",
+  "get_reconciliation",
+  "get_provider_status",
 ];
 const CONTROL_TOOLS = ["set_strategy_enabled", "emergency_stop", "resume_trading"];
 const ADMIN_TOOLS = [

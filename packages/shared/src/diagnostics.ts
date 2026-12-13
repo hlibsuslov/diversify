@@ -1,0 +1,183 @@
+import { z } from "zod";
+import { BaseUnits } from "./api.ts";
+import { ChainKey } from "./chains.ts";
+
+/** Whether a token can be bought on its chain right now (the engine's per-token availability). */
+export const AssetStatus = z.object({
+  chain: ChainKey,
+  asset: z.string(),
+  symbol: z.string().nullable(),
+  state: z.enum(["available", "unavailable"]),
+  /** no_route, not_tradable, quote_rejected, low_liquidity, price_impact, independent_price, premium, halted, no_reference_price, simulation_failed, reverted */
+  reasonCode: z.string().nullable(),
+  reason: z.string().nullable(),
+  /** transient, infrastructure, asset, market, financial, permanent */
+  errorClass: z.string().nullable(),
+  failures: z.number().int().nonnegative(),
+  /** ISO time of the next check; null when available. */
+  nextCheckAt: z.string().nullable(),
+  lastFailureAt: z.string().nullable(),
+  lastSuccessAt: z.string().nullable(),
+});
+export type AssetStatus = z.infer<typeof AssetStatus>;
+
+export const LegAudit = z.object({
+  executionId: z.string(),
+  strategyId: z.string(),
+  batchId: z.string().nullable(),
+  kind: z.string(),
+  status: z.string(),
+  asset: z.string(),
+  assetOut: z.string().nullable(),
+  planned: BaseUnits,
+  spent: BaseUnits,
+  returned: BaseUnits,
+  unbacked: BaseUnits,
+  inFlight: BaseUnits,
+  orphaned: BaseUnits,
+  uncertain: z.string().nullable(),
+  txHash: z.string().nullable(),
+  error: z.string().nullable(),
+  createdAt: z.string(),
+});
+export type LegAudit = z.infer<typeof LegAudit>;
+
+const SignedUnits = z.string().regex(/^-?\d+$/);
+
+/** One input asset of a strategy's books: deposited = available + ignored + spent + inFlight + cashKept + unbacked + orphaned + unexplained. */
+export const AssetLedger = z.object({
+  asset: z.string(),
+  deposited: BaseUnits,
+  available: BaseUnits,
+  ignored: BaseUnits,
+  spent: BaseUnits,
+  inFlight: BaseUnits,
+  cashKept: BaseUnits,
+  unbacked: BaseUnits,
+  orphaned: BaseUnits,
+  returned: BaseUnits,
+  unexplained: SignedUnits,
+});
+
+export const StrategyReconciliation = z.object({
+  strategyId: z.string(),
+  name: z.string(),
+  chain: ChainKey,
+  walletId: z.string(),
+  assets: z.array(AssetLedger),
+  orphans: z.array(LegAudit),
+  uncertain: z.array(LegAudit),
+  balanced: z.boolean(),
+});
+
+export const WalletCheck = z.object({
+  walletId: z.string(),
+  chain: ChainKey,
+  asset: z.string(),
+  claimed: BaseUnits,
+  balance: BaseUnits.nullable(),
+  shortfall: BaseUnits.nullable(),
+  error: z.string().nullable(),
+});
+
+export const ReconciliationReport = z.object({
+  generatedAt: z.string(),
+  strategies: z.array(StrategyReconciliation),
+  wallets: z.array(WalletCheck),
+  balanced: z.boolean(),
+});
+export type ReconciliationReport = z.infer<typeof ReconciliationReport>;
+
+export const RepairItem = z.object({ executionId: z.string(), strategyId: z.string(), asset: z.string(), amount: BaseUnits, reason: z.string() });
+export const RepairResult = z.object({
+  dryRun: z.boolean(),
+  items: z.array(RepairItem),
+  skipped: z.array(z.object({ executionId: z.string(), reason: z.string() })),
+  applied: z.number().int().nonnegative(),
+});
+export type RepairResult = z.infer<typeof RepairResult>;
+
+/** The phrase the owner types to let a repair write credits back to the pots. */
+export const REPAIR_CONFIRMATION = "RETURN TO POT";
+export const RepairRequest = z.strictObject({
+  /** The buys to repair, from a dry run: nothing else is touched. */
+  executionIds: z.array(z.string().min(1).max(64)).min(1).max(500),
+  /**
+   * Buys among executionIds whose swap was given up as expired, which the owner checked on an explorer and found never landed.
+   * Without this an expired swap is never repaired: the RPC's "expired" is not a proof.
+   */
+  expiredVerified: z.array(z.string().min(1).max(64)).max(500).optional(),
+  confirm: z.literal(REPAIR_CONFIRMATION),
+});
+
+/** A source of reference prices and how it is doing. */
+export const ProviderStatus = z.object({
+  id: z.string(),
+  kind: z.enum(["reference_price", "rpc", "aggregator"]),
+  label: z.string(),
+  configured: z.boolean(),
+  state: z.enum(["healthy", "degraded", "open", "disabled"]),
+  consecutiveFailures: z.number().int().nonnegative(),
+  lastError: z.string().nullable(),
+  lastSuccessAt: z.string().nullable(),
+  /** ISO time until which it is skipped (circuit open), or null. */
+  openUntil: z.string().nullable(),
+});
+export type ProviderStatus = z.infer<typeof ProviderStatus>;
+
+/**
+ * Where one basket token stands right now, the way the next batch sees it: the same rules the scheduler and the executor apply.
+ * ready: planned in the next batch. accumulating: the pot is still too small, or the token waits for a later batch.
+ * awaiting_session: a stock outside the US session. low_liquidity: the pool is too thin for the strategy's limits.
+ * needs_native: the wallet needs the chain's coin for the token's account rent. no_reference_price: no current share price.
+ * no_route: the aggregator can't route it. deferred: set aside for another reason. infrastructure_error: an outside service failed.
+ */
+export const AssetReadinessState = z.enum([
+  "ready",
+  "accumulating",
+  "awaiting_session",
+  "low_liquidity",
+  "needs_native",
+  "no_reference_price",
+  "no_route",
+  "deferred",
+  "infrastructure_error",
+]);
+export type AssetReadinessState = z.infer<typeof AssetReadinessState>;
+
+export const AssetReadiness = z.object({
+  token: z.string(),
+  symbol: z.string().nullable(),
+  weightBps: z.number().int(),
+  state: AssetReadinessState,
+  reason: z.string().nullable(),
+  /** USD the next batch plans for it (ready only). */
+  plannedUsd: z.number().nullable(),
+  /** Account rent its buy would lock, native base units (a refundable deposit); null when none or unknown. */
+  rentNative: BaseUnits.nullable(),
+  /** ISO time of the next check of a token set aside, or of the session's open. */
+  nextCheckAt: z.string().nullable(),
+  /** USD the token is owed by earlier batches that left it out (catch-up off). */
+  owedUsd: z.number().nullable(),
+  reference: z
+    .object({
+      priceUsd: z.number(),
+      source: z.string(),
+      /** When the source set the price (null: it doesn't say) and when it was fetched. */
+      quoteTime: z.string().nullable(),
+      fetchedAt: z.string(),
+    })
+    .nullable(),
+  lastExecution: z.object({ id: z.string(), status: z.string(), error: z.string().nullable(), at: z.string() }).nullable(),
+});
+export type AssetReadiness = z.infer<typeof AssetReadiness>;
+
+export const StrategyReadiness = z.object({
+  strategyId: z.string(),
+  /** Why the pot waits as a whole (schedule, minimum batch, fee floor), or null when a batch would be planned now. */
+  potReason: z.string().nullable(),
+  /** Per input asset: what the pot holds (available) and what open buys hold (reserved). */
+  funds: z.array(z.object({ asset: z.string(), available: BaseUnits, reserved: BaseUnits })),
+  assets: z.array(AssetReadiness),
+});
+export type StrategyReadiness = z.infer<typeof StrategyReadiness>;

@@ -103,6 +103,12 @@ flowchart LR
 - **Prices.** Stablecoins count as $1; other tokens use the catalog's market data (DexScreener), cached for five
   minutes. These prices feed USD limits and checks that can only hold a buy back; they never set an amount or a
   minimum output.
+- **Reference share prices** (tokenized stocks, `tokens/reference-prices.ts`). The issuer's API and, with
+  `DIVERSIFY_PYTH_API_KEY`, Pyth's `Equity.US.<TICKER>/USD` feeds; never the token's own pool or feed. A quote counts when
+  its source set it within five minutes (Pyth), or (the issuer, which gives no time) when it was fetched within five
+  minutes during the US session. Current quotes more than 2% apart, or a Pyth confidence wider than 1%, give no reference.
+  Per source: a one-minute cache, a rate limit and a circuit breaker; the last good quote is kept and never overwritten by
+  an empty answer. The premium check holds a buy back (the token waits) whenever there is no current reference.
 
 ## Chain drivers
 `ChainDriver` (`apps/server/src/chains/types.ts`) is the only place that knows about RPCs, DEXes and
@@ -125,7 +131,7 @@ strategy's delivery never becomes another strategy's deposit.
 | Scan | deposits + pot credits + cursor, one transaction | no deposit lost or credited twice: deposits UNIQUE(chain, wallet_id, tx_hash, log_index), credits UNIQUE(deposit_id, strategy_id) |
 | Batch | credits consumed + batch + one `pending` buy per leg, one transaction | a credit is spent once (the consumed count is checked); one buy per leg: UNIQUE(batch_id, asset_in, asset_out, kind) |
 | Quote / limits / guards / simulate | status `quoted` → `simulated` | on restart reset to `pending` (nothing signed yet) |
-| Hold back | a credit back to the pot, with the buy's id | the money returns once: UNIQUE(source_execution_id); a retry of that buy is refused |
+| Settle | final status and the unspent rest of the buy's pot share as one credit, one transaction (`engine/settlement.ts`) | planned = spent + returned + unbacked; the money returns once: UNIQUE(source_execution_id); never while a tx may still land; a buy whose money is back never runs, and a retry is refused |
 | Sign | raw tx stored, status `signed`; the first send attempt marked on it | recovery point: re-broadcast, never re-sign; once a send was tried the wallet waits for it |
 | Broadcast | `submitted` | re-broadcast while pending; `expired` only after three answers 15 s apart; the replacement reuses the nonce, and a tx that turns up after all is tracked again |
 | Confirm | `confirmed`, fee, measured output | forward child created once (UNIQUE(parent_id, kind)) |
@@ -175,10 +181,17 @@ stateDiagram-v2
     skipped --> pending: retry, unless the money went back to the pot
 ```
 
-A guard that holds a buy back (no gas for fees, price impact, independent price, stock rules, fee, no direct route,
-recipient removed) returns the money to the pot as a credit before the buy is marked `skipped`; such a buy can't be
-retried, because the pot will buy again. Other errors before signing retry with a growing delay. Once a transaction is
-`signed` or `submitted`, an error keeps the status and tracking goes on.
+Every batch buy (and gas top-up) settles against the pot share it was given (`params.potAmountIn`): when it ends without
+spending (`failed`, `skipped`, `cancelled`, reverted or expired on chain) the money goes back to the pot as one credit in
+the same transaction as its final status; a confirmed buy the caps made smaller gives back the rest. Such a buy can't be
+retried, because the pot will buy again. Errors are classified (`engine/failure.ts`): a token that can't be bought (no
+route, not tradable, thin pool, price impact, premium, no reference price, halt, failed simulation) is set aside in
+`asset_status` with a growing, jittered wait (`engine/asset-health.ts`); the scheduler gives it no leg until its next
+check and keeps its weight (it is owed what it missed), and a buy of it already planned goes back without a quote.
+Reasons of the strategy or wallet (fee limit, caps, gas, recipient) pause the strategy instead. Rate limits and outages
+retry with a 30 s jittered backoff; after five attempts the money goes back. 30 buys in an hour with none confirmed pause
+the strategy (retry storm). Once a transaction is `signed` or `submitted`, an error keeps the status and tracking goes on.
+The books can be checked at any time: `GET /api/diagnostics/reconciliation`, `pnpm cli reconcile`.
 
 ### One deposit, from detection to delivery
 

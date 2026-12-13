@@ -92,6 +92,11 @@ afterEach(() => {
   delete (mock as unknown as { vault?: VaultSupport }).vault;
   // Nothing a test left open may be stepped by a later test's tick.
   app.store.db.prepare(`UPDATE executions SET status = 'cancelled' WHERE status IN (${OPEN.map(() => "?").join(",")})`).run(...OPEN);
+  // A token a test set aside (no route, a halt, a thin pool) is available again for the next test.
+  app.store.db.exec("DELETE FROM asset_status");
+  // Reference prices: what one test's sources answered is not another's.
+  app.catalog.references.clearCache();
+  app.store.db.exec("DELETE FROM settings WHERE key LIKE 'refprice:%' OR key LIKE 'refmult:%'");
 });
 
 const sim = (chain: ChainKey): MockDriver => (chain === "mock" ? app.chains.mock : testnet!);
@@ -307,7 +312,10 @@ describe("executor guards on the simulator chain", () => {
       expect((await drive(autoBuy(w, s).id)).usdValue).toBeCloseTo(50, 6);
       const sign = vi.spyOn(app.chains.mock, "sign");
       const done = await drive(autoBuy(w, s).id);
-      expect(done).toMatchObject({ status: "skipped", error: "Daily cap of $50 reached", txs: [] });
+      expect(done).toMatchObject({ status: "skipped", error: "Deferred: Daily cap of $50 reached; returned to the pot", txs: [] });
+      // The money is back in the pot once, and the strategy waits for the next UTC day instead of planning it again at once.
+      expect(app.store.hasReturnedCredit(done.id)).toBe(true);
+      expect(cooldown(s)!.until).toBeGreaterThan(Date.now());
       expect(sign).not.toHaveBeenCalled();
     });
 
@@ -426,7 +434,7 @@ describe("executor guards on the simulator chain", () => {
       const s = await strategy(w, { minLiquidityUsd: 5_000_000 }); // the simulator's pools hold $2M
       const sign = vi.spyOn(app.chains.mock, "sign");
       const done = await drive(autoBuy(w, s).id);
-      expect(done).toMatchObject({ status: "skipped", error: "Liquidity $2,000,000 is below the $5,000,000 minimum" });
+      expect(done).toMatchObject({ status: "skipped", error: "Deferred: Liquidity $2,000,000 is below the $5,000,000 minimum; returned to the pot" });
       expect(sign).not.toHaveBeenCalled();
     });
 
@@ -436,7 +444,7 @@ describe("executor guards on the simulator chain", () => {
       const real = app.chains.mock.quote.bind(app.chains.mock);
       vi.spyOn(app.chains.mock, "quote").mockImplementation(async (req) => ({ ...(await real(req)), liquidityUsd: null }));
       const done = await drive(autoBuy(w, s).id);
-      expect(done).toMatchObject({ status: "skipped", error: "Liquidity unknown; strategy requires a minimum" });
+      expect(done).toMatchObject({ status: "skipped", error: "Deferred: Liquidity unknown; strategy requires a minimum; returned to the pot" });
     });
 
     it("lets a buy from a deep enough pool through", async () => {
@@ -588,6 +596,11 @@ describe("executor guards on the simulator chain", () => {
     });
 
     describe("a bStock: Binance's list says how many shares one token is", () => {
+      // The issuer's price API gives no quote time: its quote counts as the share price only while the US session is open.
+      beforeEach(() => {
+        vi.useFakeTimers({ toFake: ["Date"] });
+        vi.setSystemTime(new Date("2026-12-16T15:00:00Z")); // a Wednesday, 10:00 in New York
+      });
       /** mETH listed as a bStock; Binance's list gives its multiplier, or fails (null), and xStocks quotes its share. */
       const asBStock = async (multiplier: string | null, sharePriceUsd: number) => {
         await app.catalog.ensure("mock", mETH);
@@ -1281,7 +1294,7 @@ describe("stock trading hours: stock legs buy during the US session, the rest of
     for (const e of monday.reverse()) done.push(await drive(e.id));
     expect(done.map((e) => e.status).sort()).toEqual(["confirmed", "skipped"]);
     expect(done.find((e) => e.status === "confirmed")!.usdValue).toBeCloseTo(100, 6);
-    expect(done.find((e) => e.status === "skipped")!.error).toBe("Daily cap of $400 reached");
+    expect(done.find((e) => e.status === "skipped")!.error).toBe("Deferred: Daily cap of $400 reached; returned to the pot");
     expect(app.store.spentTodayUsd(s.id)).toBeCloseTo(400, 6);
     at(SATURDAY);
     expect(app.store.spentTodayUsd(s.id)).toBeCloseTo(300, 6);
@@ -1363,23 +1376,26 @@ describe("stock trading hours: stock legs buy during the US session, the rest of
     ]);
   });
 
-  it("an operator's cancel drops a waiting stock leg for good: as for any buy, its money does not go back to the pot", async () => {
+  it("an operator's cancel drops a waiting stock leg for good, and its money goes back to the pot once", async () => {
     const s = await stockPot("market_hours", HALF);
     await app.scheduler.tick();
     const stock = legOf(s, mETH);
     expect((await call("POST", `/api/executions/${stock.id}/cancel`)).status).toBe(200);
     expect(app.store.getExecution(stock.id)).toMatchObject({ status: "cancelled", error: "Cancelled by operator" });
-    expect(app.store.hasReturnedCredit(stock.id)).toBe(false);
+    // Nothing was signed: the leg's money is back in the pot, exactly once (a second cancel is refused).
+    expect(app.store.returnedCredit(stock.id)).toMatchObject({ amount: stock.amountIn });
+    expect((await call("POST", `/api/executions/${stock.id}/cancel`)).status).toBe(409);
   });
 
-  it("a waiting stock leg of a strategy switched off before the open is skipped at the open, as any buy of a disabled strategy", async () => {
+  it("a waiting stock leg of a strategy switched off before the open is skipped at the open, its money back in the pot", async () => {
     const s = await stockPot("market_hours", HALF);
     await app.scheduler.tick();
     const stock = legOf(s, mETH);
     expect((await call("PATCH", `/api/strategies/${s.id}`, { enabled: false })).status).toBe(200);
     at(MONDAY_OPEN);
     expect(await drive(stock.id)).toMatchObject({ status: "skipped", error: "Strategy was disabled or deleted" });
-    expect(app.store.hasReturnedCredit(stock.id)).toBe(false);
+    // The money waits in the pot of the switched-off strategy: back in the books, never lost from them.
+    expect(app.store.returnedCredit(stock.id)).toMatchObject({ amount: stock.amountIn });
   });
 
   it("a waiting stock leg whose issuer halts trading before the open goes back to the pot at the open, unsigned", async () => {

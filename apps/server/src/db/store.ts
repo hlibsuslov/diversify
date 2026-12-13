@@ -424,12 +424,14 @@ export class Store {
     asset: string;
     amount: string;
     note?: string | null;
+    /** Money of a simulated deposit: it stays in batches of its own and is never mixed with real money. */
+    simulated?: boolean;
   }): boolean {
     const res = this.db
       .prepare(
-        "INSERT OR IGNORE INTO credits (id, strategy_id, wallet_id, deposit_id, source_execution_id, asset, amount, note, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT OR IGNORE INTO credits (id, strategy_id, wallet_id, deposit_id, source_execution_id, asset, amount, note, simulated, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
       )
-      .run(randomUUID(), c.strategyId, c.walletId, c.depositId, c.sourceExecutionId ?? null, c.asset, c.amount, c.note ?? null, now());
+      .run(randomUUID(), c.strategyId, c.walletId, c.depositId, c.sourceExecutionId ?? null, c.asset, c.amount, c.note ?? null, c.simulated ? 1 : 0, now());
     return res.changes > 0;
   }
   openCredits(strategyId: string): CreditRow[] {
@@ -440,6 +442,7 @@ export class Store {
       depositId: str(r.deposit_id),
       asset: String(r.asset),
       amount: String(r.amount),
+      simulated: Boolean(r.simulated),
       createdAt: String(r.created_at),
     }));
   }
@@ -757,6 +760,45 @@ export class Store {
   hasReturnedCredit(executionId: string): boolean {
     return this.db.prepare("SELECT 1 FROM credits WHERE source_execution_id = ?").get(executionId) !== undefined;
   }
+  /** The credit that gave this execution's money back to the pot, or null. */
+  returnedCredit(executionId: string): { asset: string; amount: string; createdAt: string } | null {
+    const r = this.db.prepare("SELECT asset, amount, created_at FROM credits WHERE source_execution_id = ?").get(executionId) as Row | undefined;
+    return r ? { asset: String(r.asset), amount: String(r.amount), createdAt: String(r.created_at) } : null;
+  }
+
+  // ---------------- asset availability ----------------
+
+  getAssetStatus(chain: ChainKey, asset: string): AssetStatusRow | null {
+    const r = this.db.prepare("SELECT * FROM asset_status WHERE chain = ? AND asset = ?").get(chain, asset) as Row | undefined;
+    return r ? assetStatusRow(r) : null;
+  }
+  listAssetStatus(chain?: ChainKey): AssetStatusRow[] {
+    const rows = chain
+      ? this.db.prepare("SELECT * FROM asset_status WHERE chain = ? ORDER BY updated_at DESC").all(chain)
+      : this.db.prepare("SELECT * FROM asset_status ORDER BY updated_at DESC").all();
+    return (rows as Row[]).map(assetStatusRow);
+  }
+  putAssetStatus(s: AssetStatusRow): void {
+    this.db
+      .prepare(
+        `INSERT INTO asset_status (chain, asset, state, reason_code, reason, error_class, failures, next_check_at, last_failure_at, last_success_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT (chain, asset) DO UPDATE SET state = excluded.state, reason_code = excluded.reason_code, reason = excluded.reason,
+           error_class = excluded.error_class, failures = excluded.failures, next_check_at = excluded.next_check_at,
+           last_failure_at = excluded.last_failure_at, last_success_at = excluded.last_success_at, updated_at = excluded.updated_at`,
+      )
+      .run(s.chain, s.asset, s.state, s.reasonCode, s.reason, s.errorClass, s.failures, s.nextCheckAt, s.lastFailureAt, s.lastSuccessAt, s.updatedAt);
+  }
+  /** Buys of a strategy created and confirmed since `since` (ISO): what the retry-storm check compares. */
+  buyOutcomesSince(strategyId: string, since: string): { created: number; confirmed: number } {
+    const r = this.db
+      .prepare(
+        `SELECT COUNT(*) created, COALESCE(SUM(status = 'confirmed'), 0) confirmed FROM executions
+         WHERE strategy_id = ? AND created_at >= ? AND kind IN ('auto_buy', 'gas_topup')`,
+      )
+      .get(strategyId, since) as Row;
+    return { created: Number(r.created), confirmed: Number(r.confirmed) };
+  }
 
   // ---------------- activity: batches and their paths ----------------
 
@@ -784,6 +826,7 @@ export class Store {
       asset: String(r.asset),
       amount: String(r.amount),
       note: str(r.note),
+      simulated: Boolean(r.simulated),
       createdAt: String(r.created_at),
     }));
   }
@@ -987,6 +1030,8 @@ export interface CreditRow {
   depositId: string | null;
   asset: string;
   amount: string;
+  /** Test money (a simulated deposit, or a simulated buy that gave its money back). */
+  simulated: boolean;
   createdAt: string;
 }
 
@@ -1202,4 +1247,38 @@ export interface ExecutionPatch {
   notBefore: string | null;
   /** The mode this buy's output is routed with, written with the quote before anything is signed. */
   delivery: DeliveryMode | null;
+}
+
+/** Whether a token can be bought on a chain right now (see engine/asset-health.ts). */
+export interface AssetStatusRow {
+  chain: ChainKey;
+  asset: string;
+  state: "available" | "unavailable";
+  /** Machine-readable reason (no_route, no_reference_price, price_impact, …), null when available. */
+  reasonCode: string | null;
+  reason: string | null;
+  /** The failure class of the last error (see engine/errors.ts). */
+  errorClass: string | null;
+  /** Consecutive failures; reset by a confirmed buy. Sets the backoff. */
+  failures: number;
+  /** Unix ms: no buy of it is planned before this. */
+  nextCheckAt: number;
+  lastFailureAt: string | null;
+  lastSuccessAt: string | null;
+  updatedAt: string;
+}
+function assetStatusRow(r: Row): AssetStatusRow {
+  return {
+    chain: r.chain as ChainKey,
+    asset: String(r.asset),
+    state: r.state === "unavailable" ? "unavailable" : "available",
+    reasonCode: str(r.reason_code),
+    reason: str(r.reason),
+    errorClass: str(r.error_class),
+    failures: Number(r.failures),
+    nextCheckAt: Number(r.next_check_at),
+    lastFailureAt: str(r.last_failure_at),
+    lastSuccessAt: str(r.last_success_at),
+    updatedAt: String(r.updated_at),
+  };
 }

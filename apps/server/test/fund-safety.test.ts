@@ -380,14 +380,37 @@ describe("retrying a deferred buy", () => {
     expect(state.potUsd).toBeCloseTo(200_000, 0);
   });
 
-  it("still retries a skip that returned nothing to the pot", async () => {
+  it("a plain skip of a batch buy gives its money back too, once, and pauses the strategy instead of planning it again at once", async () => {
     const w = await setupWallet();
-    await strategy(w.id, { percentBps: 10_000, triggerAssets: [NATIVE] });
+    const s = await strategy(w.id, { percentBps: 10_000, triggerAssets: [NATIVE] });
     app.store.updateSettings({ gasReserve: { ...app.store.getSettings().gasReserve, mock: (5n * E18).toString() } });
     const [e] = await deposit(w.id, NATIVE, 2n * E18);
     expect((await app.executor.drive(e!.id)).status).toBe("skipped"); // balance within the gas reserve
-    expect(app.store.hasReturnedCredit(e!.id)).toBe(false);
-    const retry = await call<Execution>("POST", `/api/executions/${e!.id}/retry`);
+    expect(app.store.returnedCredit(e!.id)).toMatchObject({ asset: NATIVE, amount: e!.amountIn });
+    expect((await call("POST", `/api/executions/${e!.id}/retry`)).status).toBe(409);
+    expect(app.store.getKv<{ until: number }>(`cooldown:${s.id}`)!.until).toBeGreaterThan(Date.now());
+  });
+
+  it("still retries a skipped manual buy: it never took money from a pot", async () => {
+    const w = await setupWallet();
+    app.store.updateSettings({ gasReserve: { ...app.store.getSettings().gasReserve, mock: (5n * E18).toString() } });
+    const e = app.store.insertExecution({
+      kind: "manual_buy",
+      mode: "paper",
+      status: "pending",
+      chain: "mock",
+      walletId: w.id,
+      depositId: null,
+      strategyId: null,
+      parentId: null,
+      assetIn: NATIVE,
+      assetOut: mBTC,
+      amountIn: (E18 / 10n).toString(),
+      toAddress: null,
+    })!;
+    expect((await app.executor.drive(e.id)).status).toBe("skipped"); // balance within the gas reserve
+    expect(app.store.hasReturnedCredit(e.id)).toBe(false);
+    const retry = await call<Execution>("POST", `/api/executions/${e.id}/retry`);
     expect(retry.status).toBe(200);
     expect(retry.body.status).toBe("pending");
   });
@@ -579,5 +602,32 @@ describe("an aggregator quote checked against our own prices", () => {
   it("buys when the quote agrees with our prices", async () => {
     const { id } = await quoted(1n);
     expect((await app.executor.drive(id)).status).toBe("confirmed");
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+
+describe("a token the aggregator can't route (the Tech Future 20 incident)", () => {
+  it("gives the buy's money back to the pot after one quote, instead of five retries and a failure that keeps it", async () => {
+    const { JupiterError } = await import("../src/chains/solana/jupiter.ts");
+    const w = await setupWallet();
+    const s = await strategy(w.id, { percentBps: 10_000, triggerAssets: [mUSD] });
+    app.chains.mock.injectDeposit(w.address, mUSD, usd(100));
+    await app.monitor.tick("mock");
+    await app.scheduler.tick();
+    const [leg] = app.store.listExecutions({ kind: "auto_buy", limit: 10, offset: 0 }).items;
+    let quotes = 0;
+    vi.spyOn(app.chains.mock, "quote").mockImplementation(async () => {
+      quotes++;
+      throw new JupiterError("Jupiter quote failed (HTTP 400): The token is not tradable", 400, "TOKEN_NOT_TRADABLE");
+    });
+    for (let i = 0; i < 10 && ["pending", "quoted"].includes(app.store.getExecution(leg!.id)!.status); i++) {
+      app.store.updateExecution(leg!.id, { nextAttemptAt: 0 });
+      await app.executor.drive(leg!.id, 1);
+    }
+    expect(quotes).toBe(1);
+    expect(app.store.hasReturnedCredit(leg!.id)).toBe(true);
+    const pot = app.store.openCredits(s.id).reduce((sum, c) => sum + BigInt(c.amount), 0n);
+    expect(pot).toBe(usd(100));
   });
 });

@@ -46,7 +46,11 @@ const MultiplierResponse = z.object({
   activationDateTime: z.number().nullish(),
   reason: z.string().nullish(),
 });
-const PriceResponse = z.object({ quote: z.number().positive() });
+/**
+ * The API answers `{"quote": null}` when it has no price (seen on weekends and for assets it doesn't price): that is "no quote", not
+ * a malformed response. A zero or negative quote is never a price.
+ */
+const PriceResponse = z.object({ quote: z.number().positive().nullable() });
 
 const waitForSlot = createPacer();
 
@@ -147,6 +151,26 @@ export async function fetchXStockMultiplier(symbol: string, chain: XStockChain, 
 
 /** Last reference price of the underlying share in USD (what the token should trade near). Null when unknown or on failure. */
 export async function fetchXStockReferencePrice(symbol: string, opts: XStocksOptions = {}): Promise<number | null> {
-  const data = await getAssetJson(symbol, "price-data", PriceResponse, "xstocks-price", opts);
-  return data ? data.quote : null;
+  const res = await readXStockPrice(symbol, opts);
+  return res.ok ? res.quote : null;
+}
+
+/**
+ * The reference price with the difference that matters to a caller that keeps a last good price: `quote: null` is the API saying it
+ * has no price now (keep the last one), `ok: false` is a failure (count it against the source). The API gives no quote time.
+ */
+export async function readXStockPrice(symbol: string, opts: XStocksOptions = {}): Promise<{ ok: true; quote: number | null } | { ok: false; error: string }> {
+  if (!SYMBOL.test(symbol)) return { ok: true, quote: null };
+  await waitForSlot(opts.minIntervalMs ?? DEFAULT_MIN_INTERVAL_MS);
+  const res = await getJson(
+    `${BASE_URL}/api/v2/public/assets/${encodeURIComponent(symbol)}/price-data`,
+    PriceResponse,
+    "xstocks-price",
+    opts.timeoutMs ?? 10_000,
+  );
+  if (res.ok) return { ok: true, quote: res.data.quote };
+  // A symbol xStocks does not know is an answer, not a failure.
+  if (res.status === 404) return { ok: true, quote: null };
+  opts.onError?.(res.error);
+  return { ok: false, error: res.error };
 }

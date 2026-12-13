@@ -1,6 +1,7 @@
 import { publicExecution, type ExecutionRow, type Store, type StrategyRow } from "../db/store.ts";
 import type { EventBus } from "./events.ts";
 import { basketKeepsCash, basketTokens } from "./planner.ts";
+import { settleUnspent } from "./settlement.ts";
 
 /**
  * What an edit of a strategy's basket does to work already planned.
@@ -32,24 +33,13 @@ export function returnRemovedLegs(store: Store, bus: EventBus, s: StrategyRow): 
   for (const e of gone) {
     const next = store.transaction(() => {
       // Conditional on the status read above: a step the engine took in between wins, and then nothing is returned.
-      const simulated = e.params.simulated === true;
       const moved = store.transitionExecution(e.id, UNSIGNED, {
         status: "cancelled",
-        error: `Cancelled: ${REMOVED_FROM_BASKET}${simulated ? "" : "; the money went back to the pot"}`,
+        error: `Cancelled: ${REMOVED_FROM_BASKET}; the money went back to the pot`,
         nextAttemptAt: 0,
       });
-      // Money of a simulated deposit has nothing behind it: back in the pot it would read as real and spend the wallet's own balance.
-      if (moved && !simulated) {
-        store.addCredit({
-          strategyId: s.id,
-          walletId: moved.walletId,
-          depositId: null,
-          sourceExecutionId: moved.id,
-          asset: moved.assetIn,
-          amount: moved.amountIn,
-          note: `Returned: ${REMOVED_FROM_BASKET}`,
-        });
-      }
+      // Money of a simulated deposit goes back as simulated money (credits.simulated): it never reads as real.
+      if (moved) settleUnspent(store, moved, REMOVED_FROM_BASKET);
       return moved;
     });
     if (!next) continue;

@@ -3,6 +3,11 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import {
   Analytics,
   AddressBookEntry,
+  AssetStatus,
+  ProviderStatus,
+  ReconciliationReport,
+  RepairResult,
+  StrategyReadiness,
   Balance,
   Basket,
   BatchPreview,
@@ -401,6 +406,111 @@ function readTools(): Tool[] {
       async run({ level, limit }, { api }) {
         const events = await api.get("/api/events", z.array(EventEntry), { query: { level, limit } });
         return { text: eventsText(events), data: { events } };
+      },
+    }),
+
+    defineTool({
+      name: "get_strategy_readiness",
+      title: "Readiness of each basket token",
+      description:
+        "Per basket token, what the strategy's next batch will do and why, by the engine's own rules (no quotes are made): ready (planned now, with the USD planned), accumulating, awaiting_session (a stock outside the US session), low_liquidity, needs_native (the wallet needs the chain's coin for the token's account rent), no_reference_price, no_route (the aggregator can't route it), deferred, infrastructure_error. Tokens set aside show when they are checked again. Also the reference share price used (source, quote time, fetch time), what each token is owed, its latest buy, and the pot's available and reserved funds.",
+      inputSchema: { strategyId: idField("Strategy") },
+      annotations: READ_ONLY,
+      async run({ strategyId }, { api }) {
+        const r = await api.get(`/api/strategies/${encodeURIComponent(strategyId)}/readiness`, StrategyReadiness, { timeoutMs: 60_000 });
+        const lines = r.assets.map((a) => {
+          const name = a.symbol ? untrusted(a.symbol, 24) : a.token;
+          const bits = [
+            `${name} ${(a.weightBps / 100).toFixed(2)}%: ${a.state}`,
+            a.plannedUsd !== null ? `$${a.plannedUsd.toFixed(2)} planned` : null,
+            a.reason ? untrusted(a.reason, 200) : null,
+            a.nextCheckAt ? `next check ${a.nextCheckAt}` : null,
+            a.owedUsd ? `owed $${a.owedUsd.toFixed(2)}` : null,
+            a.reference
+              ? `reference $${a.reference.priceUsd.toFixed(2)} from ${a.reference.source} (quoted ${a.reference.quoteTime ?? "time unknown"}, fetched ${a.reference.fetchedAt})`
+              : null,
+          ].filter((b) => b !== null);
+          return `- ${bits.join("; ")}`;
+        });
+        const funds = r.funds.map((f) => `${f.asset}: available ${f.available}, reserved ${f.reserved} (base units)`);
+        return {
+          text: [`Pot: ${r.potReason ? untrusted(r.potReason, 300) : "a batch would be planned now"}`, ...funds, ...lines].join("\n"),
+          data: { readiness: r },
+        };
+      },
+    }),
+
+    defineTool({
+      name: "list_unavailable_tokens",
+      title: "Tokens set aside",
+      description:
+        "Tokens the engine has set aside because they can't be bought right now (no route, token not tradable, no reference price, thin pool, halt, closed session, failed simulation), with the failure class, the number of failures in a row and when each is checked again. While set aside a token gets no buy and costs no quotes; its basket weight is kept and it is owed what it missed.",
+      inputSchema: {},
+      annotations: READ_ONLY,
+      async run(_args, { api }) {
+        const rows = (await api.get("/api/diagnostics/assets", z.array(AssetStatus))).filter((a) => a.state === "unavailable");
+        const text = rows.length
+          ? rows
+              .map(
+                (a) =>
+                  `- ${a.chain} ${a.symbol ? untrusted(a.symbol, 24) : a.asset}: ${a.reasonCode} (${a.errorClass}), ${a.failures} in a row, next check ${a.nextCheckAt}; ${untrusted(a.reason ?? "", 200)}`,
+              )
+              .join("\n")
+          : "No token is set aside.";
+        return { text, data: { tokens: rows } };
+      },
+    }),
+
+    defineTool({
+      name: "get_reconciliation",
+      title: "Reconcile the pots",
+      description:
+        "Checks every strategy's books (real money only): deposited = available + ignored dust + spent + in flight + kept as cash + unbacked + orphaned + unexplained, per input asset. Orphaned is money a settled buy neither spent nor returned to the pot; the dry-run repair plan lists it. With onchain=true it also checks that each wallet holds what its pots claim. Read-only: applying a repair needs the owner's session in the panel.",
+      inputSchema: { onchain: z.boolean().optional().describe("Also read wallet balances on chain (RPC calls).") },
+      annotations: READ_ONLY,
+      async run({ onchain }, { api }) {
+        const report = await api.get("/api/diagnostics/reconciliation", ReconciliationReport, {
+          query: { onchain: onchain ? "true" : undefined },
+          timeoutMs: 60_000,
+        });
+        const plan = await api.get("/api/diagnostics/reconciliation/repair-plan", RepairResult);
+        const lines = [`Books ${report.balanced ? "balanced" : "NOT balanced"} (${report.generatedAt})`];
+        for (const st of report.strategies) {
+          lines.push(
+            `${untrusted(st.name, 60)}: ${st.balanced ? "balanced" : "not balanced"}, ${st.orphans.length} orphaned buy(s), ${st.uncertain.length} awaiting a transaction outcome`,
+          );
+          for (const a of st.assets) {
+            lines.push(
+              `  ${a.asset}: deposited ${a.deposited}, available ${a.available}, spent ${a.spent}, in flight ${a.inFlight}, cash ${a.cashKept}, unbacked ${a.unbacked}, orphaned ${a.orphaned}, unexplained ${a.unexplained}`,
+            );
+          }
+        }
+        for (const w of report.wallets.filter((x) => x.shortfall !== "0")) {
+          lines.push(
+            `Wallet ${w.walletId} ${w.asset}: pots claim ${w.claimed}, balance ${w.balance ?? "unknown"}${w.error ? ` (${untrusted(w.error, 120)})` : ""}`,
+          );
+        }
+        lines.push(`Repair plan (dry run): ${plan.items.length} buy(s) to return to their pots`);
+        return { text: lines.join("\n"), data: { report, plan } };
+      },
+    }),
+
+    defineTool({
+      name: "get_provider_status",
+      title: "Outside providers",
+      description:
+        "Health of the outside services the engine depends on: reference price sources for tokenized stocks (the issuer API, Pyth when configured) and each Solana RPC endpoint (host only). healthy, degraded (failing, still used), open (skipped until openUntil after repeated failures), disabled (not configured).",
+      inputSchema: {},
+      annotations: READ_ONLY,
+      async run(_args, { api }) {
+        const rows = await api.get("/api/diagnostics/providers", z.array(ProviderStatus));
+        const text = rows
+          .map(
+            (p) =>
+              `- ${p.kind} ${untrusted(p.label, 60)}: ${p.state}${p.consecutiveFailures ? `, ${p.consecutiveFailures} failure(s) in a row` : ""}${p.openUntil ? `, skipped until ${p.openUntil}` : ""}${p.lastError ? `; last error ${untrusted(p.lastError, 160)}` : ""}`,
+          )
+          .join("\n");
+        return { text: text || "No provider in use yet.", data: { providers: rows } };
       },
     }),
 

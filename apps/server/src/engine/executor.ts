@@ -19,8 +19,10 @@ import type { EventBus } from "./events.ts";
 import { inAddressBook, isAllowedTransferDestination } from "./address-book.ts";
 import { buildDirectRoute, V3_DEXES } from "./direct-route.ts";
 import { chooseDelivery, sameAddress, shortAddress } from "./delivery.ts";
+import { AssetHealth } from "./asset-health.ts";
+import { backoffMs, classifyFailure, type FailureClass } from "./failure.ts";
 import { buyFee, usdText } from "./fees.ts";
-import { oweReturned } from "./owed.ts";
+import { isPotFunded, potAmount, settleUnspent } from "./settlement.ts";
 import { applyLimits } from "./limits.ts";
 import { isUsMarketOpen, nextUsMarketOpen, stockLegWaits } from "./market-hours.ts";
 import { toFloat, type Token } from "@diversify/shared";
@@ -29,8 +31,30 @@ import type { PriceService } from "./prices.ts";
 
 /** Policy outcome: the trade is deliberately not made (limits, price impact, liquidity). */
 export class SkipError extends Error {}
-/** Will not succeed by retrying (bad config, revert in simulation, watch-only wallet). */
-export class PermanentError extends Error {}
+/** Will not succeed by retrying (bad config, revert in simulation, watch-only wallet). `code` names an asset-level cause, if any. */
+export class PermanentError extends Error {
+  readonly code: string | null;
+  constructor(message: string, code: string | null = null) {
+    super(message);
+    this.code = code;
+  }
+}
+/** What waits after a buy went back to the pot: its token (the rest of the basket goes on), or the whole strategy. */
+export type Hold =
+  | { scope: "asset"; code: string; class: FailureClass; untilMs?: number }
+  | { scope: "strategy"; cooldownMs: number }
+  /** Nothing new waits: the token was already set aside when the buy came due. */
+  | { scope: "none" };
+/** The buy is not made now and its money goes back to the pot, together with its final status (see Executor.finish). */
+export class DeferError extends SkipError {
+  readonly reason: string;
+  readonly hold: Hold;
+  constructor(reason: string, hold: Hold) {
+    super(`Deferred: ${reason}; returned to the pot`);
+    this.reason = reason;
+    this.hold = hold;
+  }
+}
 /** The wallet lacks the chain coin for fees or account rent: wait for it instead of failing. */
 export class WaitForGasError extends Error {}
 
@@ -39,6 +63,14 @@ const IN_FLIGHT: ExecutionStatus[] = ["signed", "submitted"];
 /** Before anything is signed an operator may still cancel; from "simulated" on, the engine owns the execution. */
 const PRE_SIGN: ExecutionStatus[] = ["pending", "quoted", "simulated"];
 const MAX_ATTEMPTS = 5;
+/** First retry delay of an error that may pass, and of an outside service that is down or rate-limiting. */
+const RETRY_BASE_MS = 5_000;
+const INFRA_RETRY_BASE_MS = 30_000;
+const RETRY_CAP_MS = 300_000;
+/** A buy given up on after its retries (an outside service kept failing) pauses its strategy this long. */
+const EXHAUSTED_COOLDOWN_MS = 5 * 60_000;
+/** A buy skipped for a reason of the strategy or wallet (not of its token) pauses the strategy this long once its money is back. */
+const SKIP_COOLDOWN_MS = 10 * 60_000;
 const GAS_WAIT_MS = 5 * 60_000;
 const REBROADCAST_MS = 15_000;
 const ANALYSIS_MAX_AGE_MS = 24 * 3600_000;
@@ -91,8 +123,19 @@ export class Executor {
   private prices: PriceService;
   private catalog: TokenCatalog;
   private config: Config;
+  readonly health: AssetHealth;
 
-  constructor(deps: { store: Store; chains: ChainRegistry; vault: Vault; bus: EventBus; prices: PriceService; catalog: TokenCatalog; config: Config }) {
+  constructor(deps: {
+    store: Store;
+    chains: ChainRegistry;
+    vault: Vault;
+    bus: EventBus;
+    prices: PriceService;
+    catalog: TokenCatalog;
+    config: Config;
+    health?: AssetHealth;
+  }) {
+    this.health = deps.health ?? new AssetHealth(deps.store);
     this.store = deps.store;
     this.chains = deps.chains;
     this.vault = deps.vault;
@@ -196,13 +239,27 @@ export class Executor {
     if (!wallet.enabled) throw new SkipError("Wallet is disabled");
     const driver = this.chains.get(e.chain);
     if (await this.reviveExpired(e, driver)) return;
+    // Its money is back in the pot already (an older engine, or an operator, returned it): running it too would spend it twice.
+    if (isPotFunded(e) && this.store.hasReturnedCredit(e.id)) {
+      this.advance(e, PRE_SIGN, { status: "skipped", error: "Not bought: its money was already returned to the pot" });
+      return;
+    }
     const opens = this.stockSessionClosed(e);
     if (opens) return this.waitForSession(e, PRE_SIGN, opens, e.attempts);
+    // A token set aside (no route, no reference price, …) is not asked about again before its next check: the buy goes straight
+    // back to the pot, so one token that can't be bought costs no quotes and holds up nothing else.
+    const blocked = e.kind === "auto_buy" && isPotFunded(e) && e.txs.length === 0 && e.assetOut ? this.health.blocked(e.chain, e.assetOut) : null;
+    if (blocked) {
+      const until = new Date(blocked.nextCheckAt).toISOString().slice(0, 16).replace("T", " ");
+      throw new DeferError(`${blocked.reason ?? "the token can't be bought right now"} (checked again after ${until} UTC)`, { scope: "none" });
+    }
     const mode = this.modeFor(e);
     // Every move before signing is conditional on the status: a cancel that lands while an RPC call is awaited must win.
     const started = this.advance(e, PRE_SIGN, { mode, attempts: e.attempts + 1 });
     if (!started) return;
     e = started;
+    // What the pot handed this buy, before anything (limits, the balance) changes its amount: what settles against it later.
+    if (isPotFunded(e) && e.params.potAmountIn === undefined) this.setParams(e, { potAmountIn: e.amountIn });
 
     const prepared = isTransfer(e) ? await this.prepareTransfer(e, wallet, driver) : await this.prepareBuy(e, wallet, driver);
     const quoted = this.advance(e, PRE_SIGN, { ...prepared.patch, status: "quoted", error: null });
@@ -403,7 +460,12 @@ export class Executor {
       });
     };
     const limits = sizeTrade(amountIn, usdIn, rentPaidUsd);
-    if (!limits.ok) throw limits.retryable ? new Error(limits.reason) : new SkipError(limits.reason);
+    if (!limits.ok) {
+      if (limits.retryable) throw new Error(limits.reason);
+      // A daily cap that is spent opens again at the next UTC midnight: the strategy waits for it instead of planning the money again.
+      if (isPotFunded(e) && /daily cap/i.test(limits.reason)) this.deferToPot(e, limits.reason, { scope: "strategy", cooldownMs: msToNextUtcDay() });
+      throw new SkipError(limits.reason);
+    }
     amountIn = limits.amountIn;
     if (limits.usdIn !== null) this.reserved.set(e.id, { usd: limits.usdIn, strategyId: strategy?.id ?? null });
 
@@ -427,13 +489,16 @@ export class Executor {
       // Vaults only accept V3 routes: every hop is checked against its pool's TWAP on-chain.
       dexes: vault ? V3_DEXES.filter((d) => dex === "auto" || d === dex) : dex === "auto" ? undefined : [dex as SwapQuote["dex"]],
     });
-    if (quote.expectedOut <= 0n) throw new SkipError("No route: the DEX returned zero output");
+    if (quote.expectedOut <= 0n) {
+      if (e.kind === "auto_buy" && strategy) this.deferToPot(e, "no route: the DEX returned zero output", { scope: "asset", code: "no_route", class: "asset" });
+      throw new SkipError("No route: the DEX returned zero output");
+    }
     const maxImpact = strategy?.maxPriceImpactBps ?? Number(e.params.maxPriceImpactBps ?? 500);
     await this.independentPriceGuard(e, quote, maxImpact, strategy);
     if (quote.priceImpactBps !== null && quote.priceImpactBps > maxImpact) {
       // The pool is too thin for this trade: the money goes back to the pot and the strategy retries later.
       const reason = `Price impact ${(quote.priceImpactBps / 100).toFixed(2)}% exceeds the ${(maxImpact / 100).toFixed(2)}% limit`;
-      if (e.kind === "auto_buy" && strategy) this.deferToPot(e, reason, 15 * 60_000);
+      if (e.kind === "auto_buy" && strategy) this.deferToPot(e, reason, { scope: "asset", code: "price_impact", class: "market" });
       throw new SkipError(reason);
     }
     if (checked?.assetClass === "stock") await this.stockGuard(e, checked, quote, limits.usdIn, strategy);
@@ -441,11 +506,12 @@ export class Executor {
     const minLiquidity = isTopUp ? null : (strategy?.minLiquidityUsd ?? null);
     const tooThin = (usd: number | null) => minLiquidity !== null && (usd === null || usd < minLiquidity);
     if (minLiquidity !== null && (liquidity === null || liquidity < minLiquidity)) {
-      throw new SkipError(
+      const why =
         liquidity === null
           ? "Liquidity unknown; strategy requires a minimum"
-          : `Liquidity $${Math.round(liquidity).toLocaleString("en-US")} is below the $${minLiquidity.toLocaleString("en-US")} minimum`,
-      );
+          : `Liquidity $${Math.round(liquidity).toLocaleString("en-US")} is below the $${minLiquidity.toLocaleString("en-US")} minimum`;
+      if (e.kind === "auto_buy" && strategy) this.deferToPot(e, why, { scope: "asset", code: "low_liquidity", class: "market" });
+      throw new SkipError(why);
     }
 
     // A simulated deposit has no funds behind it; aggregators (Jupiter) refuse to build a tx for an
@@ -507,7 +573,7 @@ export class Executor {
       const fit = sizeTrade(amountIn, limits.usdIn, rentPaidUsd + rentNowUsd);
       if (!fit.ok) {
         const why = `the recipient's token account needs ~$${rentNowUsd.toFixed(2)} of rent, which doesn't fit the spending limits (${fit.reason})`;
-        if (e.kind === "auto_buy" && strategy) this.deferToPot(e, why, 30 * 60_000);
+        if (e.kind === "auto_buy" && strategy) this.deferToPot(e, why, { scope: "strategy", cooldownMs: 30 * 60_000 });
         throw new SkipError(`Not bought: ${why}`);
       }
     }
@@ -563,7 +629,7 @@ export class Executor {
       return "forward";
     }
     const why = `direct delivery to ${to} isn't available on this route (${reason}) and this strategy doesn't allow buying first and sending on`;
-    if (e.kind === "auto_buy" && strategy) this.deferToPot(e, why, 30 * 60_000);
+    if (e.kind === "auto_buy" && strategy) this.deferToPot(e, why, { scope: "strategy", cooldownMs: 30 * 60_000 });
     throw new SkipError(`Not bought: ${why}`);
   }
 
@@ -571,7 +637,7 @@ export class Executor {
   private assertRecipientAllowed(e: ExecutionRow, strategy: StrategyRow | null): void {
     if (!e.toAddress || inAddressBook(this.store, e.chain, e.toAddress)) return;
     const why = `the recipient ${shortAddress(e.toAddress)} is no longer in the address book`;
-    if (e.kind === "auto_buy" && strategy) this.deferToPot(e, why, 30 * 60_000);
+    if (e.kind === "auto_buy" && strategy) this.deferToPot(e, why, { scope: "strategy", cooldownMs: 30 * 60_000 });
     throw new PermanentError(`Not bought: ${why}`);
   }
 
@@ -607,7 +673,7 @@ export class Executor {
     if (inUsd === null || outUsd === null || inUsd <= 0) return;
     if (outUsd >= inUsd * (1 - maxImpactBps / 10_000)) return;
     const reason = `Quote pays $${outUsd.toFixed(2)} for $${inUsd.toFixed(2)}, more than ${(maxImpactBps / 100).toFixed(2)}% below our own prices`;
-    if (e.kind === "auto_buy" && strategy) this.deferToPot(e, reason, 15 * 60_000);
+    if (e.kind === "auto_buy" && strategy) this.deferToPot(e, reason, { scope: "asset", code: "independent_price", class: "market" });
     throw new SkipError(reason);
   }
 
@@ -629,7 +695,10 @@ export class Executor {
     const fee = await buyFee(driver, level, e.assetIn, { vault, transfers: extra.transfers }).catch(() => null);
     const feeUsd = fee === null ? null : await this.prices.valueUsd(e.chain, NATIVE, fee).catch(() => null);
     if (feeUsd === null || feeUsd <= (maxFeePct / 100) * usdIn) return;
-    this.deferToPot(e, `fee ~${usdText(feeUsd)} is too high for a ${usdText(usdIn)} buy (over the ${maxFeePct}% limit)`, 5 * 60_000);
+    this.deferToPot(e, `fee ~${usdText(feeUsd)} is too high for a ${usdText(usdIn)} buy (over the ${maxFeePct}% limit)`, {
+      scope: "strategy",
+      cooldownMs: 5 * 60_000,
+    });
   }
 
   /**
@@ -642,41 +711,48 @@ export class Executor {
     const auto = e.kind === "auto_buy" && strategy !== null;
     if (stock.halted) {
       const reason = `${stock.ticker}: the issuer halted trading`;
-      if (auto) this.deferToPot(e, reason, 30 * 60_000);
+      if (auto) this.deferToPot(e, reason, { scope: "asset", code: "halted", class: "market" });
       throw new SkipError(reason);
     }
     const maxPremium = strategy?.stockRules?.maxPremiumPct ?? null;
     if (maxPremium === null || usdIn === null || quote.expectedOut <= 0n) return;
     const ref = await this.catalog.stockReference(e.chain, token.address).catch(() => null);
     if (ref === null) {
-      const reason = `${stock.ticker}: no reference share price to check the premium`;
-      if (auto) this.deferToPot(e, reason, 10 * 60_000);
+      // Why there is none decides how long the token waits: the session's open, or the usual growing wait.
+      const why = this.catalog.referenceFailure(e.chain, token.address);
+      const reason =
+        why && why.code !== "no_reference_price" ? `${stock.ticker}: ${why.reason}` : `${stock.ticker}: no reference share price to check the premium`;
+      const code = why?.code === "session_closed" ? "session_closed" : why?.code === "diverged" ? "reference_diverged" : "no_reference_price";
+      if (auto) this.deferToPot(e, reason, { scope: "asset", code, class: "market", ...(why?.untilMs !== undefined ? { untilMs: why.untilMs } : {}) });
       throw new SkipError(reason);
     }
     const shares = toFloat(quote.expectedOut, token.decimals) * ref.unitsPerToken;
     const premiumPct = (usdIn / shares / ref.priceUsd - 1) * 100;
+    // What the check was made against, kept with the buy: the source, when the source set the price and when it was fetched.
+    this.setParams(e, {
+      reference: {
+        priceUsd: ref.priceUsd,
+        unitsPerToken: ref.unitsPerToken,
+        premiumPct: Math.round(premiumPct * 100) / 100,
+        source: ref.quote?.source ?? null,
+        quoteTime: ref.quote?.quoteTime ?? null,
+        fetchedAt: ref.quote?.fetchedAt ?? null,
+        confirmedBy: (ref.others ?? []).map((q) => q.source),
+      },
+    });
     if (premiumPct <= maxPremium) return;
     const reason = `${stock.ticker}: DEX price is ${premiumPct.toFixed(2)}% above the share price ($${ref.priceUsd.toFixed(2)}), limit ${maxPremium}%`;
-    if (auto) this.deferToPot(e, reason, 15 * 60_000);
+    if (auto) this.deferToPot(e, reason, { scope: "asset", code: "premium", class: "market" });
     throw new SkipError(reason);
   }
 
-  /** Gives the leg's money back to the strategy's pot and pauses its batching for a while; its token goes first next time. */
-  private deferToPot(e: ExecutionRow, reason: string, cooldownMs: number): never {
-    this.store.transaction(() => {
-      this.store.addCredit({
-        strategyId: e.strategyId!,
-        walletId: e.walletId,
-        depositId: null,
-        sourceExecutionId: e.id,
-        asset: e.assetIn,
-        amount: e.amountIn,
-        note: `Returned: ${reason}`,
-      });
-      oweReturned(this.store, e);
-      this.store.setKv(`cooldown:${e.strategyId}`, { until: Date.now() + cooldownMs, reason });
-    });
-    throw new SkipError(`Deferred: ${reason}; returned to the pot`);
+  /**
+   * Gives the leg's money back to the strategy's pot and sets aside what has to wait: the token (the rest of the basket goes on),
+   * or the whole strategy. The money moves in the same transaction as the buy's final status (handleError, finish), never before:
+   * a stop in between would leave the money in the pot and the buy runnable, and both would be spent.
+   */
+  private deferToPot(_e: ExecutionRow, reason: string, hold: Hold): never {
+    throw new DeferError(reason, hold);
   }
 
   private async prepareTransfer(e: ExecutionRow, wallet: WalletRow, driver: ChainDriver): Promise<Prepared> {
@@ -736,17 +812,29 @@ export class Executor {
     if (e.assetIn === NATIVE) {
       const available = native - reserve;
       if (available <= 0n) throw new SkipError(`Balance is within the gas reserve (${CHAINS[e.chain].nativeSymbol})`);
+      if (amount > available) this.noteUnbacked(e, available);
       return { amount: amount > available ? available : amount, balance: native };
     }
     if (native < reserve / 4n) {
       const reason = `Not enough ${CHAINS[e.chain].nativeSymbol} for network fees`;
       // Pot money stays in the pot and is retried once the wallet has gas; nothing silently drops out of it.
-      if (e.strategyId && !e.parentId) this.deferToPot(e, reason, 10 * 60_000);
+      if (isPotFunded(e)) this.deferToPot(e, reason, { scope: "strategy", cooldownMs: 10 * 60_000 });
       throw new SkipError(reason);
     }
     const balance = await driver.getBalance(wallet.address, e.assetIn);
     if (balance <= 0n) throw new SkipError("Token balance is zero");
+    if (amount > balance) this.noteUnbacked(e, balance);
     return { amount: amount > balance ? balance : amount, balance };
+  }
+
+  /**
+   * The pot handed this buy more than the wallet holds (money left the wallet some other way). What is missing can't go back to
+   * the pot when the buy settles: it is recorded as unbacked, for the reconciliation report, instead of being credited again.
+   */
+  private noteUnbacked(e: ExecutionRow, available: bigint): void {
+    if (!isPotFunded(e)) return;
+    const missing = potAmount(this.store.getExecution(e.id) ?? e) - available;
+    if (missing > 0n) this.setParams(e, { unbackedAmount: missing.toString() });
   }
 
   // ------------------------------------------------------------------ paper mode
@@ -757,7 +845,7 @@ export class Executor {
     // Simulated deposits and forwards of paper buys have no real balance behind them: quote only.
     if (first && !this.simulatedFunds(e) && !e.parentId) {
       const sim = await driver.simulate(first, first.from ?? wallet.address);
-      if (!sim.ok) throw new PermanentError(`Simulation failed: ${sim.error}`);
+      if (!sim.ok) throw new PermanentError(`Simulation failed: ${sim.error}`, "simulation_failed");
       note =
         txs.length > 1
           ? `Paper trade: ${first.label} simulated, ${txs
@@ -767,7 +855,12 @@ export class Executor {
           : "Paper trade: simulated successfully";
     }
     const out = isTransfer(e) ? e.amountIn : e.expectedOut;
-    const filled = this.advance(e, ["quoted"], { status: "confirmed", actualOut: out, error: null });
+    // Confirmed together with what the pot gets back of it (a buy the limits made smaller than its share), in one transaction.
+    const filled = this.store.transaction(() => {
+      const row = this.advance(e, ["quoted"], { status: "confirmed", actualOut: out, error: null });
+      if (row) settleUnspent(this.store, row, "left over after a smaller buy");
+      return row;
+    });
     if (!filled) return; // cancelled while the simulation ran
     this.bus.log("info", "executor.paper", `${note} — ${filled.route ?? filled.kind}`, { executionId: filled.id });
     this.afterConfirmed(filled);
@@ -796,11 +889,11 @@ export class Executor {
       // Out of gas (fees, or rent for a token account) is not a broken trade: wait for the coin to arrive.
       if (await this.outOfGas(e, driver, sim.error))
         throw new WaitForGasError(`Waiting for ${CHAINS[e.chain].nativeSymbol} on the wallet to pay network fees and account rent`);
-      throw new PermanentError(`Simulation failed (${tx.label}): ${sim.error}`);
+      throw new PermanentError(`Simulation failed (${tx.label}): ${sim.error}`, "simulation_failed");
     }
     // The simulated result must honour the quote's floor: a route that would deliver less than minOut is never signed.
     if (!isTransfer(e) && tx.label === "swap" && sim.amountOut !== null && e.minOut !== null && sim.amountOut < BigInt(e.minOut)) {
-      throw new PermanentError(`Simulation returned ${sim.amountOut} below the minimum ${e.minOut}; not signing`);
+      throw new PermanentError(`Simulation returned ${sim.amountOut} below the minimum ${e.minOut}; not signing`, "simulation_failed");
     }
     this.assertLiveAllowed(e);
     // Last look before the key is used: the emergency stop may have been switched on while the quote and simulation ran
@@ -922,7 +1015,11 @@ export class Executor {
       // one did land after all, begin() finds it again before signing anything.
       const txs = mark({ state: "expired", expiredChecks: seen, lastExpiredCheckAt: now });
       if (e.attempts >= MAX_ATTEMPTS) {
-        this.save(e, { status: "failed", txs, error: "Transaction expired before inclusion (max attempts reached)" });
+        this.finish(
+          e,
+          { status: "failed", txs, error: "Transaction expired before inclusion (max attempts reached)" },
+          "the transaction expired before inclusion",
+        );
       } else {
         this.save(e, { status: "pending", txs, error: "Transaction expired before inclusion; retrying", nextAttemptAt: Date.now() + 5_000 });
       }
@@ -933,7 +1030,14 @@ export class Executor {
     const fee = (BigInt(e.feeNative ?? "0") + (status.fee ?? 0n)).toString();
     if (status.state === "failed") {
       const txs = mark({ state: "failed", fee: status.fee?.toString() });
-      e = this.save(e, { status: "failed", txs, feeNative: fee, error: `On-chain failure (${record.label}): ${status.error}` });
+      // A reverted transaction spent its fee, never its input: the buy's money goes back to the pot with its final status.
+      e = this.finish(
+        e,
+        { status: "failed", txs, feeNative: fee, error: `On-chain failure (${record.label}): ${status.error}` },
+        `${record.label} reverted on chain`,
+      ).row;
+      if (e.kind === "auto_buy" && record.label === "swap")
+        this.applyHold(e, { scope: "asset", code: "reverted", class: "market" }, `swap reverted: ${status.error}`);
       this.bus.log("error", "executor.failed", `${record.label} reverted: ${status.error}`, { executionId: e.id, txHash: record.signed.hash });
       await this.recordFeeUsd(e);
       return;
@@ -947,12 +1051,11 @@ export class Executor {
       // quoted and built again instead of signing the txs prepared before. Not a failed attempt.
       const requotes = Number(e.params.requotes ?? 0) + 1;
       if (requotes > MAX_REQUOTES) {
-        this.save(e, {
-          txs,
-          feeNative: fee,
-          status: "failed",
-          error: `The route kept needing preparation steps (${record.label}); stopped after ${MAX_REQUOTES}`,
-        });
+        this.finish(
+          e,
+          { txs, feeNative: fee, status: "failed", error: `The route kept needing preparation steps (${record.label}); stopped after ${MAX_REQUOTES}` },
+          "the route kept needing preparation steps",
+        );
         return;
       }
       this.saveWithParams(
@@ -975,19 +1078,25 @@ export class Executor {
     // the bought amount must not be able to exceed what actually arrived.
     const out = status.amountOut ?? (isTransfer(e) ? BigInt(e.amountIn) : null);
     // Only a measured amount is a receipt. Without one the guaranteed minimum is stored and flagged as such.
-    e = this.saveWithParams(
-      e,
-      {
-        txs,
-        feeNative: fee,
-        status: "confirmed",
-        actualOut: out?.toString() ?? e.minOut ?? e.expectedOut,
-        error: null,
-        // The mode of the tx that landed, which may differ from the latest prepared one (an earlier attempt that turned up after all).
-        ...(!isTransfer(e) && record.delivery ? { delivery: record.delivery } : {}),
-      },
-      isTransfer(e) ? {} : { outMeasured: status.amountOut !== null && status.amountOut !== undefined },
-    );
+    const confirmed = e;
+    // Confirmed together with what the pot gets back of it (a buy the limits made smaller than its share), in one transaction.
+    e = this.store.transaction(() => {
+      const row = this.saveWithParams(
+        confirmed,
+        {
+          txs,
+          feeNative: fee,
+          status: "confirmed",
+          actualOut: out?.toString() ?? confirmed.minOut ?? confirmed.expectedOut,
+          error: null,
+          // The mode of the tx that landed, which may differ from the latest prepared one (an earlier attempt that turned up after all).
+          ...(!isTransfer(confirmed) && record.delivery ? { delivery: record.delivery } : {}),
+        },
+        isTransfer(confirmed) ? {} : { outMeasured: status.amountOut !== null && status.amountOut !== undefined },
+      );
+      settleUnspent(this.store, row, "left over after a smaller buy");
+      return row;
+    });
     await this.recordFeeUsd(e);
     if (e.delivery === "direct" && e.minOut && out !== null && out < BigInt(e.minOut)) {
       // The router enforced the minimum on what the pool paid, the recipient got less: a token that takes a fee when it moves.
@@ -1018,6 +1127,7 @@ export class Executor {
    * At most one forward per buy is also guaranteed by the unique index executions_parent_kind.
    */
   private afterConfirmed(e: ExecutionRow): void {
+    if (e.kind === "auto_buy" && e.assetOut) this.health.recordSuccess(e.chain, e.assetOut);
     if ((e.kind !== "auto_buy" && e.kind !== "manual_buy") || !e.toAddress || !e.actualOut || BigInt(e.actualOut) <= 0n) return;
     if (e.delivery === "direct" || e.delivery === "none") return;
     const child = this.store.insertExecution({
@@ -1082,6 +1192,12 @@ export class Executor {
       this.bus.logThrottled(`track:${e.id}`, 60_000, "warn", "executor.track", `Tracking ${e.id}: ${message}`, { executionId: e.id });
       return;
     }
+    if (err instanceof DeferError) {
+      this.finish(e, { status: "skipped", error: message }, err.reason);
+      this.applyHold(e, err.hold, err.reason);
+      this.bus.log("info", "executor.skipped", message, { executionId: e.id, strategyId: e.strategyId });
+      return;
+    }
     if (err instanceof WaitForGasError) {
       // Not a failed attempt: retried every few minutes for as long as it takes, nothing is lost meanwhile.
       this.save(e, { status: "pending", error: message, attempts: Math.max(0, e.attempts - 1), nextAttemptAt: Date.now() + GAS_WAIT_MS });
@@ -1096,18 +1212,80 @@ export class Executor {
       return;
     }
     if (err instanceof SkipError) {
-      this.save(e, { status: "skipped", error: message });
+      // A skip that gave money back to the pot (gas reserve, vault policy, …) pauses the strategy: planned again at once, the same
+      // money would meet the same refusal every few seconds.
+      if (this.finish(e, { status: "skipped", error: message }, message).returned > 0n) {
+        this.applyHold(e, { scope: "strategy", cooldownMs: SKIP_COOLDOWN_MS }, message);
+      }
       this.bus.log("info", "executor.skipped", message, { executionId: e.id, strategyId: e.strategyId });
       return;
     }
-    if (err instanceof PermanentError || e.attempts >= MAX_ATTEMPTS) {
-      this.save(e, { status: "failed", error: message });
+    const failure = classifyFailure(err);
+    const autoBuy = e.kind === "auto_buy" && isPotFunded(e) && e.assetOut !== null;
+    // The token itself can't be bought (no route, not tradable): asking again in a few seconds can't change that. The buy goes back
+    // to the pot at once, the token is set aside with a growing wait, and the rest of the basket goes on.
+    if (autoBuy && !(err instanceof PermanentError) && failure.class === "asset" && !failure.retryable) {
+      const reason = `${failure.code === "not_tradable" ? "the token is not tradable" : "no route"}: ${message}`;
+      this.finish(e, { status: "skipped", error: `Deferred: ${reason}; returned to the pot` }, reason);
+      this.applyHold(e, { scope: "asset", code: failure.code, class: failure.class }, reason);
+      this.bus.log("info", "executor.skipped", `Deferred: ${reason}`, { executionId: e.id, strategyId: e.strategyId });
+      return;
+    }
+    if (err instanceof PermanentError || !failure.retryable || e.attempts >= MAX_ATTEMPTS) {
+      this.finish(e, { status: "failed", error: message }, message);
+      if (autoBuy && err instanceof PermanentError && err.code) {
+        this.applyHold(e, { scope: "asset", code: err.code, class: "asset" }, message);
+      } else if (isPotFunded(e) && !(err instanceof PermanentError)) {
+        // An outside service kept failing through every retry: the strategy pauses before it plans the money again.
+        this.applyHold(e, { scope: "strategy", cooldownMs: EXHAUSTED_COOLDOWN_MS }, message);
+      }
       this.bus.log("error", "executor.failed", message, { executionId: e.id, strategyId: e.strategyId });
       return;
     }
-    const backoff = Math.min(300_000, 5_000 * 2 ** Math.max(0, e.attempts - 1));
+    const base = failure.class === "infrastructure" ? INFRA_RETRY_BASE_MS : RETRY_BASE_MS;
+    const backoff = backoffMs(base, e.attempts, RETRY_CAP_MS);
     this.save(e, { status: "pending", error: `${message} (retrying)`, nextAttemptAt: Date.now() + backoff });
     this.bus.logThrottled(`retry:${e.id}`, 30_000, "warn", "executor.retry", `Attempt ${e.attempts} failed: ${message}`, { executionId: e.id });
+  }
+
+  /**
+   * Moves a buy to its final status and, in the same database transaction, gives the pot back whatever it did not spend (see
+   * settlement.ts). A stop between the two writes would otherwise leave the money returned while the buy can still run.
+   */
+  private finish(e: ExecutionRow, patch: Partial<ExecutionPatch>, reason: string): { row: ExecutionRow; returned: bigint } {
+    let returned = 0n;
+    const next = this.store.transaction(() => {
+      const row = this.store.updateExecution(e.id, patch);
+      returned = settleUnspent(this.store, row, reason).returned;
+      return row;
+    });
+    this.bus.publish({ type: "execution", execution: publicExecution(next) });
+    if (returned > 0n && next.status !== "skipped") {
+      this.bus.log("info", "executor.returned", `${next.kind} ${next.id}: ${returned} of ${next.assetIn} returned to the pot`, {
+        executionId: next.id,
+        strategyId: next.strategyId,
+      });
+    }
+    return { row: next, returned };
+  }
+
+  /** What waits after a buy went back to the pot: its token (asset health) or the strategy (a cooldown of its batching). */
+  private applyHold(e: ExecutionRow, hold: Hold, reason: string): void {
+    if (hold.scope === "none") return;
+    if (hold.scope === "asset") {
+      if (!e.assetOut) return;
+      this.health.recordFailure(e.chain, e.assetOut, {
+        code: hold.code,
+        class: hold.class,
+        reason,
+        ...(hold.untilMs !== undefined ? { untilMs: hold.untilMs } : {}),
+      });
+      return;
+    }
+    if (!e.strategyId) return;
+    const current = this.store.getKv<{ until: number; reason: string }>(`cooldown:${e.strategyId}`);
+    const until = Date.now() + hold.cooldownMs;
+    if (!current || current.until < until) this.store.setKv(`cooldown:${e.strategyId}`, { until, reason });
   }
 
   private save(e: ExecutionRow, patch: Partial<ExecutionPatch>): ExecutionRow {
@@ -1124,6 +1302,10 @@ export class Executor {
  */
 function mayBeSent(e: ExecutionRow): boolean {
   return e.status === "submitted" || e.txs.some((t) => t.state === "submitted" || (t.state === "signed" && t.sentAt !== undefined));
+}
+
+function msToNextUtcDay(now = new Date()): number {
+  return Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1) - now.getTime();
 }
 
 function isTransfer(e: ExecutionRow): boolean {

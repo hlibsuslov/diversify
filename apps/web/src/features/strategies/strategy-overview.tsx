@@ -1,3 +1,4 @@
+import { TokenReadiness } from "./token-readiness";
 import { useEffect, useRef } from "react";
 import { ClockIcon, EyeIcon, EyeOffIcon, SendIcon, WalletIcon } from "lucide-react";
 import type { Basket, Strategy } from "@diversify/shared";
@@ -156,6 +157,9 @@ export function StrategyOverview({ strategy, baskets, previewOpen, onPreviewOpen
           <DestinationCard strategy={strategy} />
         </div>
       </div>
+      <section aria-label={t("strategies.readiness.title")} className={CARD}>
+        <TokenReadiness strategy={strategy} />
+      </section>
       <section ref={preview} aria-label={t("strategies.overview.previewTitle")} className={cn(CARD, "scroll-mt-2")}>
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex min-w-0 flex-col gap-0.5">

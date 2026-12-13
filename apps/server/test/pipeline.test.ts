@@ -200,7 +200,8 @@ describe("deposit → buy pipeline (simulator)", () => {
     const state = (await call<Strategy>("GET", `/api/strategies/${s.id}`)).body.state;
     expect(state.potUsd).toBeCloseTo(200_000, 0);
     await app.scheduler.tick();
-    expect(app.scheduler.state(app.store.getStrategy(s.id)!).waitingReason).toMatch(/Paused until/);
+    // The token is set aside with the reason; the money waits in the pot until its next check.
+    expect(app.scheduler.state(app.store.getStrategy(s.id)!).waitingReason).toMatch(/no token of the basket can be bought right now/);
   });
 
   it("still buys when the price impact is within the strategy limit", async () => {
@@ -537,6 +538,14 @@ describe("spending money already on the wallet", () => {
 
 describe("tokenized stocks", () => {
   const mETH = MOCK_TOKENS[2]!.address; // trades at ~$3,600 in the simulator
+  // The issuer's price API gives no quote time: its quote counts as the share price only while the US session is open.
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-16T15:00:00Z")); // a Wednesday, 10:00 in New York
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
   const asStock = (referencePriceUsd: number, halted = false) =>
     app.store.setTokenStock("mock", mETH, {
       provider: "xstocks",
@@ -567,7 +576,8 @@ describe("tokenized stocks", () => {
     const state = (await call<Strategy>("GET", `/api/strategies/${s.id}`)).body.state;
     expect(state.potUsd).toBeCloseTo(100, 0); // money is back in the pot
     await app.scheduler.tick();
-    expect(app.scheduler.state(app.store.getStrategy(s.id)!).waitingReason).toMatch(/Paused until/); // cooldown, no busy loop
+    // The token is set aside with the reason; the money waits in the pot until its next check.
+    expect(app.scheduler.state(app.store.getStrategy(s.id)!).waitingReason).toMatch(/no token of the basket can be bought right now/); // cooldown, no busy loop
   });
 
   it("never buys a halted stock", async () => {

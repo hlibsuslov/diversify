@@ -73,6 +73,12 @@ export interface ChainDriver {
    */
   estimateApprovalFee?(level: FeeLevel): Promise<bigint>;
   /**
+   * Native base units the wallet has to lock before it can receive `asset`: the rent of its token account on Solana, 0 once the
+   * account exists. A refundable deposit (it comes back when the account is closed), not a fee: it is planned against the wallet's
+   * coin, never against the fee limit. Absent on chains without per-token accounts (EVM).
+   */
+  accountSetupCost?(wallet: string, asset: string): Promise<bigint>;
+  /**
    * Network fee of a transfer of `asset` from `wallet` to `to`, signed at `level` under current conditions. The fee does not
    * depend on the amount, so drivers probe it with a 1-unit transfer.
    */

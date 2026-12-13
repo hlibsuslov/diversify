@@ -19,9 +19,10 @@ import { fetchBStocks } from "./providers/bstocks.ts";
 import { fetchCoinGeckoTop, type CoinGeckoOptions, type RankedAsset, type RankedChain } from "./providers/coingecko.ts";
 import { fetchMarketData } from "./providers/dexscreener.ts";
 import { chunk } from "./providers/http.ts";
-import { fetchOndoReferencePrice, fetchOndoStocks } from "./providers/ondo.ts";
+import { fetchOndoStocks } from "./providers/ondo.ts";
 import { fetchTokenList } from "./providers/tokenLists.ts";
-import { fetchXStockMultiplier, fetchXStockReferencePrice, fetchXStocks } from "./providers/xstocks.ts";
+import { fetchXStockMultiplier, fetchXStocks } from "./providers/xstocks.ts";
+import { PythReference, ReferencePriceService, XStocksReference, type ReferenceFailureCode, type ReferenceQuote } from "./reference-prices.ts";
 
 const MARKET_STALE_MS = 10 * 60_000;
 const REFERENCE_TTL_MS = 5 * 60_000;
@@ -48,8 +49,17 @@ export class TokenCatalog {
   private coingecko: Omit<CoinGeckoOptions, "onError">;
   private ranksTtlMs: number;
   private ranksSync: Promise<number> | null = null;
+  /** Reference share prices of tokenized stocks: the issuer API, and Pyth with an API key (see reference-prices.ts). */
+  readonly references: ReferencePriceService;
+  private referenceFailures = new Map<string, { code: ReferenceFailureCode; reason: string; untilMs?: number }>();
 
-  constructor(store: Store, chains: ChainRegistry, bus: EventBus, opts: { coingecko?: Omit<CoinGeckoOptions, "onError">; ranksTtlMs?: number } = {}) {
+  constructor(
+    store: Store,
+    chains: ChainRegistry,
+    bus: EventBus,
+    opts: { coingecko?: Omit<CoinGeckoOptions, "onError">; ranksTtlMs?: number; pyth?: { apiKey?: string; baseUrl?: string } } = {},
+  ) {
+    this.references = new ReferencePriceService(store, [new XStocksReference(), new PythReference(opts.pyth ?? {})]);
     this.store = store;
     this.chains = chains;
     this.bus = bus;
@@ -233,22 +243,38 @@ export class TokenCatalog {
    * multiplier is read again from Binance's list with every new reference price; when the list
    * can't say, there is no reference.
    */
-  async stockReference(chain: ChainKey, address: string): Promise<{ priceUsd: number; unitsPerToken: number } | null> {
+  async stockReference(chain: ChainKey, address: string): Promise<StockReference | null> {
+    const key = `${chain}:${address}`;
     const token = this.store.getToken(chain, address);
     const stock = token?.stock;
     if (!token || !stock) return null;
-    const fresh = stock.referenceAt && Date.now() - Date.parse(stock.referenceAt) < REFERENCE_TTL_MS;
-    let price = fresh ? stock.referencePriceUsd : null;
-    let multiplier = stock.multiplier;
-    if (price === null) {
-      price = stock.provider === "xstocks" ? await fetchXStockReferencePrice(token.symbol) : await fetchOndoReferencePrice(stock.ticker);
-      if (chain === "solana" && stock.provider === "xstocks") multiplier = (await fetchXStockMultiplier(token.symbol, "solana"))?.current ?? multiplier;
-      if (stock.provider === "bstocks") multiplier = (await fetchBStocks({ timeoutMs: 10_000 })).find((b) => b.address === address)?.stock.multiplier ?? null;
-      this.store.setTokenStock(chain, address, { ...stock, referencePriceUsd: price, referenceAt: new Date().toISOString(), multiplier });
+    const check = await this.references.check(token);
+    if (!check.ok) {
+      this.referenceFailures.set(key, { code: check.code, reason: check.reason, ...(check.untilMs !== undefined ? { untilMs: check.untilMs } : {}) });
+      return null;
     }
-    if (price === null || price <= 0) return null;
-    if (stock.provider === "bstocks") return multiplier === null ? null : { priceUsd: price, unitsPerToken: Math.min(1, multiplier) };
-    return { priceUsd: price, unitsPerToken: chain === "solana" ? (multiplier ?? 1) : 1 };
+    this.referenceFailures.delete(key);
+    // The corporate-action multiplier is read again at most every REFERENCE_TTL_MS; a failed read keeps the one known (never null for it).
+    let multiplier = this.store.getToken(chain, address)?.stock?.multiplier ?? stock.multiplier;
+    const multiplierAt = this.store.getKv<number>(`refmult:${key}`) ?? 0;
+    if (Date.now() - multiplierAt >= REFERENCE_TTL_MS && (stock.provider === "bstocks" || (chain === "solana" && stock.provider === "xstocks"))) {
+      if (stock.provider === "xstocks") multiplier = (await fetchXStockMultiplier(token.symbol, "solana"))?.current ?? multiplier;
+      else multiplier = (await fetchBStocks({ timeoutMs: 10_000 })).find((b) => b.address === address)?.stock.multiplier ?? null;
+      const current = this.store.getToken(chain, address)?.stock ?? stock;
+      this.store.setTokenStock(chain, address, { ...current, multiplier });
+      this.store.setKv(`refmult:${key}`, Date.now());
+    }
+    const unitsPerToken = stock.provider === "bstocks" ? (multiplier === null ? null : Math.min(1, multiplier)) : chain === "solana" ? (multiplier ?? 1) : 1;
+    if (unitsPerToken === null) {
+      this.referenceFailures.set(key, { code: "no_reference_price", reason: "how many shares one token is can't be told (no multiplier)" });
+      return null;
+    }
+    return { priceUsd: check.quote.priceUsd, unitsPerToken, quote: check.quote, others: check.others };
+  }
+
+  /** Why the last stockReference of this token found none (session closed, sources disagree, …), or null. */
+  referenceFailure(chain: ChainKey, address: string): { code: ReferenceFailureCode; reason: string; untilMs?: number } | null {
+    return this.referenceFailures.get(`${chain}:${address}`) ?? null;
   }
 
   /** Returns the cached token, reading metadata on-chain on first use. */
@@ -370,4 +396,15 @@ export function asIssuerControl(f: RiskFlag): RiskFlag {
 export function riskFrom(flags: RiskFlag[]): TokenRisk {
   const level = flags.some((f) => f.severity === "danger") ? "high" : flags.some((f) => f.severity === "warn") ? "medium" : "low";
   return { level, flags, checkedAt: new Date().toISOString() };
+}
+
+/** A reference share price fit to check a buy against, with where it came from and how old it is. */
+export interface StockReference {
+  priceUsd: number;
+  /** Shares one token counts as (corporate-action multiplier). */
+  unitsPerToken: number;
+  /** The quote used (absent when a test supplies only the numbers). */
+  quote?: ReferenceQuote;
+  /** Other current quotes that agreed with it. */
+  others?: ReferenceQuote[];
 }

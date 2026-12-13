@@ -11,6 +11,22 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 
 ### Added
 
+- **Readiness of every basket token.** `GET /api/strategies/:id/readiness` says per token what the next batch does and why
+  (ready, accumulating, awaiting the session, thin pool, coin needed for account rent, no reference price, no route,
+  deferred, infrastructure error), with the planned amount, the next check, what it is owed, the reference price used
+  (source, quote time, fetch time) and the pot's available and reserved funds. MCP: `get_strategy_readiness`.
+- **Diagnostics and reconciliation.** `GET /api/diagnostics/assets` (tokens set aside), `/providers` (reference price
+  sources and Solana RPC endpoints), `/reconciliation` (every pot's books, with `onchain=true` against wallet balances) and
+  `/reconciliation/repair-plan` (dry run). `POST /api/diagnostics/reconciliation/repair` returns orphaned money to the pots:
+  owner session only, the buys from the dry run, the phrase `RETURN TO POT`. CLI: `pnpm cli reconcile`,
+  `pnpm cli reconcile-repair <ids…> "RETURN TO POT"`, `pnpm cli backup <file>`. MCP: `list_unavailable_tokens`,
+  `get_reconciliation`, `get_provider_status`.
+- **Pyth as a second reference price.** With `DIVERSIFY_PYTH_API_KEY`, Pyth's US equity feeds back up and cross-check the
+  issuer's share price.
+- **Token-account rent in planning.** A token new to a Solana wallet needs a token account; its rent (a refundable
+  deposit, not a fee) is planned against the wallet's SOL. Tokens whose account the wallet can't pay for yet wait and stay
+  owed; a gas refill is sized to cover the rent.
+
 - **Catch-up speed.** Each strategy has a catch-up speed (`catchUpBps`, 0 to 10000; *Catch up* Off, Gently or Fast in
   the panel): the share of each batch that goes to the tokens furthest below their target weight, the rest split by the
   weights. Buy-only, as before. New strategies start at Off. What happens when you change a basket:
@@ -114,6 +130,24 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
   multiplier on Solana xStocks, and min(1, multiplier) on bStocks.
 
 ### Fixed
+
+- **Money of a failed buy is no longer lost from the pot.** A batch buy that ends without spending (failed after its
+  retries, skipped, cancelled by the operator, reverted on chain, expired) gives its money back to the pot in the same
+  database transaction as its final status, exactly once; a buy the limits made smaller gives back the rest when it is
+  confirmed. A buy whose swap was given up as expired is the exception: the RPC's "expired" is not a proof,
+  so its money waits for the owner to verify the swap on an explorer (repair with `expiredVerified`). Before, failed buys and operator cancels kept their share: in the Tech Future 20 incident nine INTUx buys took
+  0.630202 USDT out of the pot with no transaction behind them. Existing records: see
+  [docs/incidents/2026-12-tech-future-20.md](docs/incidents/2026-12-tech-future-20.md).
+- **No retry storms on a token that can't be bought.** Errors are classified; a token Jupiter can't route
+  (`TOKEN_NOT_TRADABLE`, no route) is quoted once and set aside with a growing wait (1 h, 2 h, … up to a day) instead of
+  five quotes per buy and a new buy every batch, and the rest of the basket goes on. Price impact, premium, missing
+  reference price, thin pools and halts set aside the token, not the whole strategy. A strategy that plans 30 buys in an
+  hour with none confirmed is paused.
+- **xStocks reference prices.** `{"quote": null}` is read as "no price now", not as a broken answer, and never replaces the
+  last good price. The issuer's quote has no time, so it counts as current only during the US session: outside it, a stock
+  buy with a premium limit waits for the open.
+- **Simulated money returned to a pot stays simulated** (migration v11): before, it came back as real money.
+- **Solana RPC endpoints have their own health**: three failures in a row skip an endpoint for a growing wait.
 
 - A small deposit into a large basket no longer turns into buys too small for their fee. In issue #26, $4.40 over seven
   tokens planned seven buys of $0.29 to $0.99; five went back to the pot, and the next batch split them again, down to a

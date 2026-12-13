@@ -30,6 +30,7 @@ import type { ChainDriver, SwapQuote } from "../chains/types.ts";
 import { publicExecution, publicWallet, type DepositRow, type ExecutionRow, type WalletRow } from "../db/store.ts";
 import { DEFAULT_FEE_LEVEL, nativeFeeReserve } from "../engine/executor.ts";
 import { basketTokens } from "../engine/planner.ts";
+import { settleUnspent } from "../engine/settlement.ts";
 import { toDepositView } from "../engine/trace.ts";
 import { HttpError, requireAdmin, requireOwner, type ZodApi } from "./http.ts";
 import { assertInAddressBook } from "./routes-book.ts";
@@ -193,12 +194,17 @@ export function registerTradingRoutes(r: ZodApi, app: App): void {
         "This buy was deferred and its money is back in the strategy's pot; it will be bought again from there. Retrying it would spend the money twice",
       );
     }
-    // Conditional on the status read above, so it can't overwrite a move the engine made in between.
-    const next = app.store.transitionExecution(id, from, {
-      status: to,
-      error: to === "cancelled" ? "Cancelled by operator" : null,
-      nextAttemptAt: 0,
-      ...(verb === "retry" ? { attempts: 0 } : {}),
+    // Conditional on the status read above, so it can't overwrite a move the engine made in between. A cancelled batch buy gives its
+    // money back to the pot in the same transaction (nothing was signed: only unsigned states can be cancelled).
+    const next = app.store.transaction(() => {
+      const moved = app.store.transitionExecution(id, from, {
+        status: to,
+        error: to === "cancelled" ? "Cancelled by operator" : null,
+        nextAttemptAt: 0,
+        ...(verb === "retry" ? { attempts: 0 } : {}),
+      });
+      if (moved && to === "cancelled") settleUnspent(app.store, moved, "cancelled by the operator");
+      return moved;
     });
     if (!next) throw new HttpError(409, "bad_state", `Can't ${verb} an execution that just changed state`);
     app.bus.publish({ type: "execution", execution: publicExecution(next) });
