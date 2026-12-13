@@ -41,6 +41,12 @@ export interface ChainDriver {
   readonly vault?: VaultSupport;
 
   getBalance(wallet: string, asset: string): Promise<bigint>;
+  /**
+   * Everything the wallet holds, in as few reads as the chain allows: the native coin and every token account it owns (Solana: both
+   * token programs, SPL Token and Token-2022). An asset missing from the map holds nothing. Throws when any part can't be read:
+   * never a partial answer, so a failed read is never taken for an empty balance. Optional: chains without it are read per asset.
+   */
+  getWalletBalances?(wallet: string): Promise<Map<string, bigint>>;
   getTokenMeta(asset: string): Promise<TokenMeta>;
 
   /** Best quote across `dexes` (or the chain's defaults). Must not need a secret key. */
@@ -67,6 +73,8 @@ export interface ChainDriver {
    * Used to batch small deposits until the fee is a sane share of the trade, and for "gas runway".
    */
   estimateSwapFee(level: FeeLevel): Promise<bigint>;
+  /** The same estimate split into the base fee and the priority fee, and whether it is a stale fallback (Solana). */
+  estimateSwapFeeDetail?(level: FeeLevel): Promise<{ total: bigint; base: bigint; priority: bigint; stale: boolean; at: number }>;
   /**
    * Expected network fee (native base units) of the approval a swap paid with a token sends first, at `level`. Absent on
    * chains whose swaps need none (Solana).
