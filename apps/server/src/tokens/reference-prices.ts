@@ -40,7 +40,9 @@ export interface ReferenceQuote {
   confidencePct: number | null;
 }
 
-export type ReferenceFailureCode = "no_reference_price" | "session_closed" | "diverged";
+export type ReferenceFailureCode = "no_reference_price" | "session_closed" | "diverged" | "corporate_action";
+/** A last close is taken for the price outside the session only this long after it was set (a weekend and a holiday). */
+export const LAST_CLOSE_MAX_AGE_MS = 4 * 24 * 3_600_000;
 export type ReferenceCheck =
   | { ok: true; quote: ReferenceQuote; others: ReferenceQuote[] }
   | { ok: false; code: ReferenceFailureCode; reason: string; untilMs?: number };
@@ -169,8 +171,12 @@ export class ReferencePriceService {
     for (const p of providers) this.breakers.set(p.id, new Breaker({ ...(opts.random ? { random: opts.random } : {}) }));
   }
 
-  /** A current, agreed reference price of the token's share, or why there is none. */
-  async check(token: Token): Promise<ReferenceCheck> {
+  /**
+   * A current, agreed reference price of the token's share, or why there is none. With `allowLastClose` (the strategy's explicit
+   * closedMarket "last_close" policy) a closed market falls back to the last quote taken during a session, at most four days old,
+   * marked as such: the premium is still checked, against that close.
+   */
+  async check(token: Token, opts: { allowLastClose?: boolean } = {}): Promise<ReferenceCheck> {
     const now = this.now();
     const open = isUsMarketOpen(new Date(now));
     const fresh: ReferenceQuote[] = [];
@@ -187,6 +193,13 @@ export class ReferencePriceService {
       if (last && this.current(last, now, open)) fresh.push(last);
     }
     if (fresh.length === 0) {
+      if (!open && opts.allowLastClose) {
+        const last = this.lastGood(token);
+        const inSession = last && isUsMarketOpen(new Date(last.quoteTime ?? last.fetchedAt));
+        if (last && inSession && now - (last.quoteTime ?? last.fetchedAt) <= LAST_CLOSE_MAX_AGE_MS) {
+          return { ok: true, quote: { ...last, source: `last_close:${last.source}` }, others: [] };
+        }
+      }
       if (!open) {
         return {
           ok: false,

@@ -25,6 +25,8 @@ const POLICY: Record<string, { base: number; cap: number }> = {
   no_reference_price: { base: 10 * MINUTE, cap: 2 * 60 * MINUTE },
   reference_diverged: { base: 10 * MINUTE, cap: 2 * 60 * MINUTE },
   session_closed: { base: 60 * MINUTE, cap: 24 * 60 * MINUTE },
+  corporate_action: { base: 60 * MINUTE, cap: 6 * 60 * MINUTE },
+  liquidity_unknown: { base: 10 * MINUTE, cap: 2 * 60 * MINUTE },
   simulation_failed: { base: 30 * MINUTE, cap: 12 * 60 * MINUTE },
   reverted: { base: 30 * MINUTE, cap: 12 * 60 * MINUTE },
 };

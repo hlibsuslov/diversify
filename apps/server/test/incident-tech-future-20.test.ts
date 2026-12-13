@@ -1132,3 +1132,36 @@ describe("one-time run of Tech Future 20: preflight, plan, confirm, execute, rep
     expect((await call("POST", "/api/runs", { strategyId: s.id, asset: mUSD, amount: "max" }, auth)).status).toBe(403);
   });
 });
+
+describe("the closed stock market, by the strategy's explicit policy", () => {
+  const SATURDAY = new Date("2026-12-19T15:00:00Z");
+  const FRIDAY_SESSION = Date.parse("2026-12-18T20:55:00Z"); // 15:55 in New York, just before the close
+  /** Each token's last price from Friday's session, as the service keeps it. */
+  const fridayCloses = () => {
+    for (const t of TICKERS) {
+      app.store.setKv(`refprice:mock:${tokenOf(t)}`, { priceUsd: 200, source: "xstocks", quoteTime: null, fetchedAt: FRIDAY_SESSION, confidencePct: null });
+    }
+  };
+
+  it("'wait' (the default): on Saturday stock buys wait for Monday's open, their money kept for them", async () => {
+    const w = await setupWallet();
+    const s = await techFuture20(w.id, { maxPriceImpactBps: 300 }); // tradingHours "any", closedMarket "wait"
+    fridayCloses();
+    vi.setSystemTime(SATURDAY);
+    const done = await driveAll((await depositUsdt(w, DEPOSIT)).filter((e) => e.assetOut === tokenOf("AAPL")));
+    expect(done[0]!.error).toMatch(/the US market is closed and the last close is not a current price/);
+    expect(app.store.getAssetStatus("mock", tokenOf("AAPL"))!.nextCheckAt).toBe(Date.parse("2026-12-21T14:30:00Z"));
+    expect(app.store.openCredits(s.id).find((c) => c.reservedFor === tokenOf("AAPL"))?.amount).toBe("190000");
+  });
+
+  it("'last_close': on Saturday the premium is checked against Friday's close, and the buy goes through", async () => {
+    const w = await setupWallet();
+    await techFuture20(w.id, { maxPriceImpactBps: 300, stockRules: { tradingHours: "any", maxPremiumPct: 1, closedMarket: "last_close" } });
+    fridayCloses();
+    vi.setSystemTime(SATURDAY);
+    const [aapl] = await driveAll((await depositUsdt(w, DEPOSIT)).filter((e) => e.assetOut === tokenOf("AAPL")));
+    expect(aapl!.status, aapl!.error ?? "").toBe("confirmed");
+    expect(aapl!.params.reference).toMatchObject({ priceUsd: 200, source: "last_close:xstocks" });
+    expect((aapl!.params.reference as { premiumPct: number }).premiumPct).toBeLessThanOrEqual(1);
+  });
+});

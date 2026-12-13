@@ -243,12 +243,12 @@ export class TokenCatalog {
    * multiplier is read again from Binance's list with every new reference price; when the list
    * can't say, there is no reference.
    */
-  async stockReference(chain: ChainKey, address: string): Promise<StockReference | null> {
+  async stockReference(chain: ChainKey, address: string, opts: { allowLastClose?: boolean } = {}): Promise<StockReference | null> {
     const key = `${chain}:${address}`;
     const token = this.store.getToken(chain, address);
     const stock = token?.stock;
     if (!token || !stock) return null;
-    const check = await this.references.check(token);
+    const check = await this.references.check(token, opts);
     if (!check.ok) {
       this.referenceFailures.set(key, { code: check.code, reason: check.reason, ...(check.untilMs !== undefined ? { untilMs: check.untilMs } : {}) });
       return null;
@@ -258,11 +258,26 @@ export class TokenCatalog {
     let multiplier = this.store.getToken(chain, address)?.stock?.multiplier ?? stock.multiplier;
     const multiplierAt = this.store.getKv<number>(`refmult:${key}`) ?? 0;
     if (Date.now() - multiplierAt >= REFERENCE_TTL_MS && (stock.provider === "bstocks" || (chain === "solana" && stock.provider === "xstocks"))) {
-      if (stock.provider === "xstocks") multiplier = (await fetchXStockMultiplier(token.symbol, "solana"))?.current ?? multiplier;
-      else multiplier = (await fetchBStocks({ timeoutMs: 10_000 })).find((b) => b.address === address)?.stock.multiplier ?? null;
+      if (stock.provider === "xstocks") {
+        const m = await fetchXStockMultiplier(token.symbol, "solana");
+        multiplier = m?.current ?? multiplier;
+        // An announced change (split, dividend reinvestment) and when it applies: around that moment the share count is unsure.
+        this.store.setKv(`refaction:${key}`, m?.next && m.activation ? { next: m.next, at: toEpochMs(m.activation), reason: m.reason } : null);
+      } else multiplier = (await fetchBStocks({ timeoutMs: 10_000 })).find((b) => b.address === address)?.stock.multiplier ?? null;
       const current = this.store.getToken(chain, address)?.stock ?? stock;
       this.store.setTokenStock(chain, address, { ...current, multiplier });
       this.store.setKv(`refmult:${key}`, Date.now());
+    }
+    // Within CORPORATE_ACTION_WINDOW_MS of a multiplier change the token is worth an unsure number of shares: the premium can't be
+    // checked, so the buy waits until the change has applied.
+    const action = this.store.getKv<{ next: number; at: number; reason: string | null }>(`refaction:${key}`);
+    if (action && Math.abs(Date.now() - action.at) <= CORPORATE_ACTION_WINDOW_MS) {
+      this.referenceFailures.set(key, {
+        code: "corporate_action",
+        reason: `a corporate action changes the shares per token to ${action.next} at ${new Date(action.at).toISOString()}${action.reason ? ` (${action.reason})` : ""}; buys wait until it applied`,
+        untilMs: action.at + CORPORATE_ACTION_WINDOW_MS,
+      });
+      return null;
     }
     const unitsPerToken = stock.provider === "bstocks" ? (multiplier === null ? null : Math.min(1, multiplier)) : chain === "solana" ? (multiplier ?? 1) : 1;
     if (unitsPerToken === null) {
@@ -407,4 +422,12 @@ export interface StockReference {
   quote?: ReferenceQuote;
   /** Other current quotes that agreed with it. */
   others?: ReferenceQuote[];
+}
+
+/** Around an announced multiplier change, this long before and after, a stock buy waits. */
+const CORPORATE_ACTION_WINDOW_MS = 2 * 3_600_000;
+
+/** The xStocks API gives the activation time without a unit: seconds or milliseconds since the epoch. */
+function toEpochMs(value: number): number {
+  return value < 1e12 ? value * 1000 : value;
 }

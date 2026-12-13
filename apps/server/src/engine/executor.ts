@@ -522,7 +522,12 @@ export class Executor {
         liquidity === null
           ? "Liquidity unknown; strategy requires a minimum"
           : `Liquidity $${Math.round(liquidity).toLocaleString("en-US")} is below the $${minLiquidity.toLocaleString("en-US")} minimum`;
-      if (e.kind === "auto_buy" && strategy) this.deferToPot(e, why, { scope: "asset", code: "low_liquidity", class: "market" });
+      // No liquidity figure is missing data, not a thin pool: it waits a shorter while and reads as a data problem, never as "too thin".
+      const hold =
+        liquidity === null
+          ? ({ scope: "asset", code: "liquidity_unknown", class: "infrastructure" } as const)
+          : ({ scope: "asset", code: "low_liquidity", class: "market" } as const);
+      if (e.kind === "auto_buy" && strategy) this.deferToPot(e, why, hold);
       throw new SkipError(why);
     }
 
@@ -728,13 +733,22 @@ export class Executor {
     }
     const maxPremium = strategy?.stockRules?.maxPremiumPct ?? null;
     if (maxPremium === null || usdIn === null || quote.expectedOut <= 0n) return;
-    const ref = await this.catalog.stockReference(e.chain, token.address).catch(() => null);
+    // The owner's policy for a closed market (stockRules.closedMarket): wait for a current price, or check against the last close.
+    const allowLastClose = strategy?.stockRules?.closedMarket === "last_close" && strategy.stockRules.tradingHours === "any";
+    const ref = await this.catalog.stockReference(e.chain, token.address, { allowLastClose }).catch(() => null);
     if (ref === null) {
       // Why there is none decides how long the token waits: the session's open, or the usual growing wait.
       const why = this.catalog.referenceFailure(e.chain, token.address);
       const reason =
         why && why.code !== "no_reference_price" ? `${stock.ticker}: ${why.reason}` : `${stock.ticker}: no reference share price to check the premium`;
-      const code = why?.code === "session_closed" ? "session_closed" : why?.code === "diverged" ? "reference_diverged" : "no_reference_price";
+      const code =
+        why?.code === "session_closed"
+          ? "session_closed"
+          : why?.code === "diverged"
+            ? "reference_diverged"
+            : why?.code === "corporate_action"
+              ? "corporate_action"
+              : "no_reference_price";
       if (auto) this.deferToPot(e, reason, { scope: "asset", code, class: "market", ...(why?.untilMs !== undefined ? { untilMs: why.untilMs } : {}) });
       throw new SkipError(reason);
     }

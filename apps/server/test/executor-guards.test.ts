@@ -445,6 +445,8 @@ describe("executor guards on the simulator chain", () => {
       vi.spyOn(app.chains.mock, "quote").mockImplementation(async (req) => ({ ...(await real(req)), liquidityUsd: null }));
       const done = await drive(autoBuy(w, s).id);
       expect(done).toMatchObject({ status: "skipped", error: "Deferred: Liquidity unknown; strategy requires a minimum; returned to the pot" });
+      // Missing data is not a thin pool: a short wait, classed as a data problem.
+      expect(app.store.getAssetStatus("mock", mBTC)).toMatchObject({ reasonCode: "liquidity_unknown", errorClass: "infrastructure" });
     });
 
     it("lets a buy from a deep enough pool through", async () => {

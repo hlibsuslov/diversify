@@ -203,3 +203,65 @@ describe("Pyth (Hermes)", () => {
     expect(seen[1]!.url).toContain("ids%5B%5D=bb");
   });
 });
+
+describe("closed market policy and corporate actions", () => {
+  it("with closedMarket 'last_close' a closed market uses the last quote taken in a session, at most four days old", async () => {
+    const issuer = scripted("issuer", [{ price: 600 }, null, null, null]);
+    const svc = service(issuer);
+    expect((await svc.check(token)).ok).toBe(true); // Wednesday session: stored as the last good quote
+    now = SATURDAY;
+    expect(await svc.check(token)).toMatchObject({ ok: false, code: "session_closed" }); // the default: wait
+    now = SATURDAY + 2 * MIN;
+    expect(await svc.check(token, { allowLastClose: true })).toMatchObject({ ok: true, quote: { priceUsd: 600, source: "last_close:issuer" } });
+    now = SESSION + 5 * 24 * 3_600_000 - 2 * 3_600_000; // Monday 08:00 in New York, before the open: that close is five days old
+    expect(await svc.check(token, { allowLastClose: true })).toMatchObject({ ok: false, code: "session_closed" });
+  });
+
+  it("a quote taken outside the session is never a last close", async () => {
+    now = SATURDAY;
+    const svc = service(scripted("issuer", [null]));
+    store.setKv(`refprice:${token.chain}:${token.address}`, {
+      priceUsd: 600,
+      source: "issuer",
+      quoteTime: null,
+      fetchedAt: SATURDAY - 60_000,
+      confidencePct: null,
+    });
+    expect(await svc.check(token, { allowLastClose: true })).toMatchObject({ ok: false, code: "session_closed" });
+  });
+
+  it("around an announced multiplier change a stock buy waits: the shares per token are unsure", async () => {
+    const { TokenCatalog } = await import("../src/tokens/catalog.ts");
+    const { EventBus } = await import("../src/engine/events.ts");
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(SESSION);
+    try {
+      store.upsertTokenSeed({
+        chain: "solana",
+        address: token.address,
+        symbol: "INTUx",
+        name: "Intuit xStock",
+        decimals: 8,
+        logoUrl: null,
+        source: "xstocks",
+        verified: true,
+        tags: [],
+      });
+      store.setTokenStock("solana", token.address, token.stock!);
+      const activation = Math.floor(SESSION / 1000) + 3600; // in an hour, in seconds
+      vi.stubGlobal("fetch", async (input: unknown) => {
+        const url = String(input);
+        if (url.includes("/price-data")) return Response.json({ quote: 600 });
+        if (url.includes("/multiplier"))
+          return Response.json({ currentMultiplier: 1, newMultiplier: 1.0123, activationDateTime: activation, reason: "dividend" });
+        return new Response("", { status: 404 });
+      });
+      const catalog = new TokenCatalog(store, {} as never, new EventBus(store));
+      expect(await catalog.stockReference("solana", token.address)).toBeNull();
+      expect(catalog.referenceFailure("solana", token.address)).toMatchObject({ code: "corporate_action", untilMs: activation * 1000 + 2 * 3_600_000 });
+      expect(catalog.referenceFailure("solana", token.address)!.reason).toMatch(/changes the shares per token to 1.0123 .*dividend/);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
