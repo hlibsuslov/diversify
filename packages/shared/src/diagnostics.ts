@@ -119,3 +119,60 @@ export const ProviderStatus = z.object({
   openUntil: z.string().nullable(),
 });
 export type ProviderStatus = z.infer<typeof ProviderStatus>;
+
+/**
+ * Where one basket token stands right now, the way the next batch sees it: the same rules the scheduler and the executor apply.
+ * ready: planned in the next batch. accumulating: the pot is still too small, or the token waits for a later batch.
+ * awaiting_session: a stock outside the US session. low_liquidity: the pool is too thin for the strategy's limits.
+ * needs_native: the wallet needs the chain's coin for the token's account rent. no_reference_price: no current share price.
+ * no_route: the aggregator can't route it. deferred: set aside for another reason. infrastructure_error: an outside service failed.
+ */
+export const AssetReadinessState = z.enum([
+  "ready",
+  "accumulating",
+  "awaiting_session",
+  "low_liquidity",
+  "needs_native",
+  "no_reference_price",
+  "no_route",
+  "deferred",
+  "infrastructure_error",
+]);
+export type AssetReadinessState = z.infer<typeof AssetReadinessState>;
+
+export const AssetReadiness = z.object({
+  token: z.string(),
+  symbol: z.string().nullable(),
+  weightBps: z.number().int(),
+  state: AssetReadinessState,
+  reason: z.string().nullable(),
+  /** USD the next batch plans for it (ready only). */
+  plannedUsd: z.number().nullable(),
+  /** Account rent its buy would lock, native base units (a refundable deposit); null when none or unknown. */
+  rentNative: BaseUnits.nullable(),
+  /** ISO time of the next check of a token set aside, or of the session's open. */
+  nextCheckAt: z.string().nullable(),
+  /** USD the token is owed by earlier batches that left it out (catch-up off). */
+  owedUsd: z.number().nullable(),
+  reference: z
+    .object({
+      priceUsd: z.number(),
+      source: z.string(),
+      /** When the source set the price (null: it doesn't say) and when it was fetched. */
+      quoteTime: z.string().nullable(),
+      fetchedAt: z.string(),
+    })
+    .nullable(),
+  lastExecution: z.object({ id: z.string(), status: z.string(), error: z.string().nullable(), at: z.string() }).nullable(),
+});
+export type AssetReadiness = z.infer<typeof AssetReadiness>;
+
+export const StrategyReadiness = z.object({
+  strategyId: z.string(),
+  /** Why the pot waits as a whole (schedule, minimum batch, fee floor), or null when a batch would be planned now. */
+  potReason: z.string().nullable(),
+  /** Per input asset: what the pot holds (available) and what open buys hold (reserved). */
+  funds: z.array(z.object({ asset: z.string(), available: BaseUnits, reserved: BaseUnits })),
+  assets: z.array(AssetReadiness),
+});
+export type StrategyReadiness = z.infer<typeof StrategyReadiness>;

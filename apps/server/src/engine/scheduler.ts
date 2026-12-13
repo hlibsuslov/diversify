@@ -186,6 +186,17 @@ export class BatchScheduler {
     return this.plan(s, group, true, true);
   }
 
+  /**
+   * Read-only: the batch the scheduler would plan now on its own (schedule, minimum batch and US session included), from the real
+   * money of the pot, or why it would wait. What the readiness of each token is worked out from.
+   */
+  async scheduledPlan(s: StrategyRow): Promise<BatchPlan | string> {
+    const groups = await this.groups(s, this.store.openCredits(s.id));
+    const group = groups.find((g) => !g.simulated);
+    if (!group) return "The pot is empty";
+    return this.plan(s, group, false, false);
+  }
+
   state(s: StrategyRow): Omit<StrategyState, "pot" | "potUsd"> {
     const now = new Date();
     const active = safeActive(s, now);
@@ -283,7 +294,12 @@ export class BatchScheduler {
 
     // Tokens set aside (no route, no reference price, a halt, …) get no leg until their next check; they keep their weight. Simulated
     // money skips this: it never asks the DEX for a route that could fail.
-    const setAside = group.simulated ? [] : this.setAside(s, basket.items.map((i) => i.token));
+    const setAside = group.simulated
+      ? []
+      : this.setAside(
+          s,
+          basket.items.map((i) => i.token),
+        );
     const exclude = new Set(setAside.map((a) => a.token));
     if (basket.items.length > 0 && basket.items.every((i) => exclude.has(i.token) || i.weightBps <= 0)) {
       return `Waiting: no token of the basket can be bought right now (${setAside.map((a) => a.text).join("; ")})`;

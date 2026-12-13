@@ -3,13 +3,7 @@ import type { Token } from "@diversify/shared";
 import { openDb } from "../src/db/db.ts";
 import { Store } from "../src/db/store.ts";
 import { fetchXStockReferencePrice, readXStockPrice } from "../src/tokens/providers/xstocks.ts";
-import {
-  MAX_CONFIDENCE_PCT,
-  MAX_DIVERGENCE_PCT,
-  PythReference,
-  ReferencePriceService,
-  type ReferenceProvider,
-} from "../src/tokens/reference-prices.ts";
+import { MAX_CONFIDENCE_PCT, MAX_DIVERGENCE_PCT, PythReference, ReferencePriceService, type ReferenceProvider } from "../src/tokens/reference-prices.ts";
 
 /**
  * The reference price service decides whether a buy of a tokenized stock has a price to be checked against. Every rule is
@@ -98,7 +92,10 @@ describe("ReferencePriceService", () => {
 
   it("falls back to the second source when the first is down, and back again when it recovers", async () => {
     const issuer = scripted("issuer", [new Error("HTTP 503"), { price: 601 }]);
-    const pyth = scripted("pyth", [{ price: 600, quoteTime: SESSION - 2_000, conf: 0.2 }, { price: 600.5, quoteTime: now, conf: 0.2 }]);
+    const pyth = scripted("pyth", [
+      { price: 600, quoteTime: SESSION - 2_000, conf: 0.2 },
+      { price: 600.5, quoteTime: now, conf: 0.2 },
+    ]);
     const svc = service(issuer, pyth);
     expect(await svc.check(token)).toMatchObject({ ok: true, quote: { source: "pyth", priceUsd: 600, quoteTime: SESSION - 2_000 } });
     now += 2 * MIN; // past the one-minute cache

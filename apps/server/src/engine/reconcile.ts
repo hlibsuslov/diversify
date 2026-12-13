@@ -185,8 +185,10 @@ export function reconcileStrategy(store: Store, strategyId: string): StrategyRec
   if (!s) return null;
   const buckets = new Map<string, Bucket>();
   const bucket = (asset: string) => {
-    let b = buckets.get(asset);
-    if (!b) buckets.set(asset, (b = emptyBucket()));
+    const found = buckets.get(asset);
+    if (found) return found;
+    const b = emptyBucket();
+    buckets.set(asset, b);
     return b;
   };
 

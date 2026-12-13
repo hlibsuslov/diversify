@@ -162,7 +162,12 @@ export async function fetchXStockReferencePrice(symbol: string, opts: XStocksOpt
 export async function readXStockPrice(symbol: string, opts: XStocksOptions = {}): Promise<{ ok: true; quote: number | null } | { ok: false; error: string }> {
   if (!SYMBOL.test(symbol)) return { ok: true, quote: null };
   await waitForSlot(opts.minIntervalMs ?? DEFAULT_MIN_INTERVAL_MS);
-  const res = await getJson(`${BASE_URL}/api/v2/public/assets/${encodeURIComponent(symbol)}/price-data`, PriceResponse, "xstocks-price", opts.timeoutMs ?? 10_000);
+  const res = await getJson(
+    `${BASE_URL}/api/v2/public/assets/${encodeURIComponent(symbol)}/price-data`,
+    PriceResponse,
+    "xstocks-price",
+    opts.timeoutMs ?? 10_000,
+  );
   if (res.ok) return { ok: true, quote: res.data.quote };
   // A symbol xStocks does not know is an answer, not a failure.
   if (res.status === 404) return { ok: true, quote: null };

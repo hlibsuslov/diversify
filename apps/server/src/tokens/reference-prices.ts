@@ -87,7 +87,9 @@ export class XStocksReference implements ReferenceProvider {
 const PythFeeds = z.array(z.looseObject({ id: z.string(), attributes: z.looseObject({ symbol: z.string().optional() }) }));
 const PythLatest = z.looseObject({
   parsed: z
-    .array(z.looseObject({ id: z.string(), price: z.looseObject({ price: z.string(), conf: z.string(), expo: z.number().int(), publish_time: z.number().int() }) }))
+    .array(
+      z.looseObject({ id: z.string(), price: z.looseObject({ price: z.string(), conf: z.string(), expo: z.number().int(), publish_time: z.number().int() }) }),
+    )
     .nullable(),
 });
 const TICKER = /^[A-Z0-9.]{1,12}$/;

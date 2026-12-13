@@ -23,7 +23,14 @@ function creditStrategy(store: Store, s: StrategyRow, wallet: WalletRow, deposit
   if (deposit.asset === NATIVE && !triggers.includes(NATIVE)) return false;
   const amount = applyBps(BigInt(deposit.amount), s.percentBps);
   if (amount <= 0n) return false;
-  return store.addCredit({ strategyId: s.id, walletId: wallet.id, depositId: deposit.id, asset: deposit.asset, amount: amount.toString(), simulated: deposit.simulated });
+  return store.addCredit({
+    strategyId: s.id,
+    walletId: wallet.id,
+    depositId: deposit.id,
+    asset: deposit.asset,
+    amount: amount.toString(),
+    simulated: deposit.simulated,
+  });
 }
 
 /**

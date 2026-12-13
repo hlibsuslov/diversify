@@ -71,12 +71,13 @@ describe("RpcPool", () => {
     const calls: string[] = [];
     const p = new RpcPool(Object.keys(scripts), {
       random: () => 0.5,
-      create: (url) => (async () => {
-        calls.push(url);
-        const r = scripts[url]!();
-        if (r instanceof Error) throw r;
-        return r;
-      }) as never,
+      create: (url) =>
+        (async () => {
+          calls.push(url);
+          const r = scripts[url]!();
+          if (r instanceof Error) throw r;
+          return r;
+        }) as never,
     });
     const send = () => p.transport({ payload: { method: "getHealth" } } as never) as Promise<Reply>;
     return { p, calls, send };

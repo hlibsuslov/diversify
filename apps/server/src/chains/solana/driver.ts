@@ -1171,7 +1171,9 @@ export class RpcPool {
     const start = this.next++ % n;
     const rotated = Array.from({ length: n }, (_, i) => (start + i) % n);
     const closed = rotated.filter((i) => this.endpoints[i]!.breaker.canTry(now));
-    const open = rotated.filter((i) => !this.endpoints[i]!.breaker.canTry(now)).sort((a, b) => this.endpoints[a]!.breaker.openUntil - this.endpoints[b]!.breaker.openUntil);
+    const open = rotated
+      .filter((i) => !this.endpoints[i]!.breaker.canTry(now))
+      .sort((a, b) => this.endpoints[a]!.breaker.openUntil - this.endpoints[b]!.breaker.openUntil);
     return [...closed, ...open];
   }
 

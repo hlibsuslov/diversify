@@ -1,0 +1,140 @@
+import { CASH, type AssetReadiness, type AssetReadinessState, type StrategyReadiness } from "@diversify/shared";
+import type { Store, StrategyRow } from "../db/store.ts";
+import type { AssetHealth } from "./asset-health.ts";
+import { readOwed } from "./owed.ts";
+import { potAmount } from "./settlement.ts";
+import type { BatchPlan } from "./scheduler.ts";
+import { activeBasket } from "./allocator.ts";
+
+/**
+ * Where each basket token of a strategy stands, from the same sources the engine acts on: the plan the scheduler would make now
+ * (not forced: the schedule and the US session count), the tokens set aside (asset health), the reference prices kept, the owed
+ * amounts and the token's latest buy. Nothing here quotes or writes; it explains what the next batch will do and why.
+ */
+
+const ACTIVE = ["pending", "quoted", "simulated", "signed", "submitted", "held"];
+
+/** How a reason a token was set aside reads as a readiness state. */
+function stateOfHold(code: string | null, errorClass: string | null): AssetReadinessState {
+  if (errorClass === "infrastructure") return "infrastructure_error";
+  switch (code) {
+    case "no_route":
+    case "not_tradable":
+    case "quote_rejected":
+      return "no_route";
+    case "low_liquidity":
+    case "price_impact":
+      return "low_liquidity";
+    case "no_reference_price":
+    case "reference_diverged":
+      return "no_reference_price";
+    case "session_closed":
+      return "awaiting_session";
+    default:
+      return "deferred";
+  }
+}
+
+interface StoredReference {
+  priceUsd: number;
+  source: string;
+  quoteTime: number | null;
+  fetchedAt: number;
+}
+
+export function strategyReadiness(store: Store, health: AssetHealth, s: StrategyRow, plan: BatchPlan | string): StrategyReadiness {
+  const now = Date.now();
+  let basketId: string | null = null;
+  try {
+    basketId = activeBasket(s.allocation, new Date(now)).basketId;
+  } catch {
+    basketId = null;
+  }
+  const items = (basketId ? store.getBasket(basketId)?.items : null) ?? [];
+  const owed = s.catchUpBps === 0 ? readOwed(store, s.id) : new Map<string, number>();
+  const potReason = typeof plan === "string" ? plan : null;
+  const planned = typeof plan === "string" ? null : plan;
+
+  const assets: AssetReadiness[] = items.map((item) => {
+    const token = item.token;
+    const known = token === CASH ? null : store.getToken(s.chain, token);
+    const ref = token === CASH ? null : store.getKv<StoredReference>(`refprice:${s.chain}:${token}`);
+    const last = store.db
+      .prepare("SELECT id, status, error, updated_at FROM executions WHERE strategy_id = ? AND asset_out = ? ORDER BY created_at DESC LIMIT 1")
+      .get(s.id, token) as { id: string; status: string; error: string | null; updated_at: string } | undefined;
+    const base: Omit<AssetReadiness, "state" | "reason" | "plannedUsd" | "nextCheckAt"> = {
+      token,
+      symbol: token === CASH ? "cash" : (known?.symbol ?? null),
+      weightBps: item.weightBps,
+      rentNative: null,
+      owedUsd: owed.get(token) ?? null,
+      reference: ref
+        ? {
+            priceUsd: ref.priceUsd,
+            source: ref.source,
+            quoteTime: ref.quoteTime === null ? null : new Date(ref.quoteTime).toISOString(),
+            fetchedAt: new Date(ref.fetchedAt).toISOString(),
+          }
+        : null,
+      lastExecution: last ? { id: last.id, status: last.status, error: last.error, at: last.updated_at } : null,
+    };
+    const hold = token === CASH ? null : health.blocked(s.chain, token, now);
+    if (hold) {
+      return {
+        ...base,
+        state: stateOfHold(hold.reasonCode, hold.errorClass),
+        reason: hold.reason,
+        plannedUsd: null,
+        nextCheckAt: new Date(hold.nextCheckAt).toISOString(),
+      };
+    }
+    if (planned?.rentWaits.includes(token)) {
+      return { ...base, state: "needs_native", reason: "the wallet needs coin for this token's account rent", plannedUsd: null, nextCheckAt: null };
+    }
+    const leg = planned?.legs.find((l) => l.token === token);
+    if (leg && planned) {
+      const usd = planned.totalUsd === null ? null : (leg.shareBps / 10_000) * planned.totalUsd;
+      if (planned.waitForOpen?.tokens.has(token)) {
+        return {
+          ...base,
+          state: "awaiting_session",
+          reason: "a stock leg buys during the US session",
+          plannedUsd: usd,
+          nextCheckAt: planned.waitForOpen.at.toISOString(),
+        };
+      }
+      return { ...base, state: "ready", reason: null, plannedUsd: usd, nextCheckAt: null };
+    }
+    if (potReason && /US market closed/.test(potReason)) {
+      return { ...base, state: "awaiting_session", reason: potReason, plannedUsd: null, nextCheckAt: null };
+    }
+    return {
+      ...base,
+      state: "accumulating",
+      reason: potReason ?? "waits for a later batch (the batch's token limit or the smallest leg the fees allow)",
+      plannedUsd: null,
+      nextCheckAt: null,
+    };
+  });
+
+  // Funds: the open credits (real money) and what open buys of the strategy hold, per input asset.
+  const funds = new Map<string, { available: bigint; reserved: bigint }>();
+  const fund = (asset: string) => {
+    const found = funds.get(asset);
+    if (found) return found;
+    const f = { available: 0n, reserved: 0n };
+    funds.set(asset, f);
+    return f;
+  };
+  for (const c of store.openCredits(s.id)) if (!c.simulated) fund(c.asset).available += BigInt(c.amount);
+  for (const e of store.executionsByStatus(ACTIVE as never)) {
+    if (e.strategyId !== s.id || (e.kind !== "auto_buy" && e.kind !== "gas_topup") || e.params.simulated === true) continue;
+    fund(e.assetIn).reserved += potAmount(e);
+  }
+  return {
+    strategyId: s.id,
+    potReason,
+    funds: [...funds].map(([asset, f]) => ({ asset, available: f.available.toString(), reserved: f.reserved.toString() })),
+    assets,
+  };
+}

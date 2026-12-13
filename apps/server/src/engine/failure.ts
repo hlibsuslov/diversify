@@ -23,7 +23,8 @@ export interface Failure {
 /** Jupiter answers 400 with these codes when the pair has no route at all, or the token is not tradable. */
 const NOT_TRADABLE = new Set(["TOKEN_NOT_TRADABLE"]);
 
-const INFRA_TEXT = /\b(429|502|503|504)\b|rate.?limit|too many requests|timed? ?out|timeout|ECONNRESET|ECONNREFUSED|ENOTFOUND|EAI_AGAIN|fetch failed|socket hang up|network/i;
+const INFRA_TEXT =
+  /\b(429|502|503|504)\b|rate.?limit|too many requests|timed? ?out|timeout|ECONNRESET|ECONNREFUSED|ENOTFOUND|EAI_AGAIN|fetch failed|socket hang up|network/i;
 
 export function classifyFailure(err: unknown): Failure {
   if (err instanceof JupiterError) {

@@ -431,18 +431,7 @@ export class Store {
       .prepare(
         "INSERT OR IGNORE INTO credits (id, strategy_id, wallet_id, deposit_id, source_execution_id, asset, amount, note, simulated, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
       )
-      .run(
-        randomUUID(),
-        c.strategyId,
-        c.walletId,
-        c.depositId,
-        c.sourceExecutionId ?? null,
-        c.asset,
-        c.amount,
-        c.note ?? null,
-        c.simulated ? 1 : 0,
-        now(),
-      );
+      .run(randomUUID(), c.strategyId, c.walletId, c.depositId, c.sourceExecutionId ?? null, c.asset, c.amount, c.note ?? null, c.simulated ? 1 : 0, now());
     return res.changes > 0;
   }
   openCredits(strategyId: string): CreditRow[] {
@@ -798,19 +787,7 @@ export class Store {
            error_class = excluded.error_class, failures = excluded.failures, next_check_at = excluded.next_check_at,
            last_failure_at = excluded.last_failure_at, last_success_at = excluded.last_success_at, updated_at = excluded.updated_at`,
       )
-      .run(
-        s.chain,
-        s.asset,
-        s.state,
-        s.reasonCode,
-        s.reason,
-        s.errorClass,
-        s.failures,
-        s.nextCheckAt,
-        s.lastFailureAt,
-        s.lastSuccessAt,
-        s.updatedAt,
-      );
+      .run(s.chain, s.asset, s.state, s.reasonCode, s.reason, s.errorClass, s.failures, s.nextCheckAt, s.lastFailureAt, s.lastSuccessAt, s.updatedAt);
   }
   /** Buys of a strategy created and confirmed since `since` (ISO): what the retry-storm check compares. */
   buyOutcomesSince(strategyId: string, since: string): { created: number; confirmed: number } {

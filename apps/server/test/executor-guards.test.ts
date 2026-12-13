@@ -596,11 +596,11 @@ describe("executor guards on the simulator chain", () => {
     });
 
     describe("a bStock: Binance's list says how many shares one token is", () => {
-    // The issuer's price API gives no quote time: its quote counts as the share price only while the US session is open.
-    beforeEach(() => {
-      vi.useFakeTimers({ toFake: ["Date"] });
-      vi.setSystemTime(new Date("2026-12-16T15:00:00Z")); // a Wednesday, 10:00 in New York
-    });
+      // The issuer's price API gives no quote time: its quote counts as the share price only while the US session is open.
+      beforeEach(() => {
+        vi.useFakeTimers({ toFake: ["Date"] });
+        vi.setSystemTime(new Date("2026-12-16T15:00:00Z")); // a Wednesday, 10:00 in New York
+      });
       /** mETH listed as a bStock; Binance's list gives its multiplier, or fails (null), and xStocks quotes its share. */
       const asBStock = async (multiplier: string | null, sharePriceUsd: number) => {
         await app.catalog.ensure("mock", mETH);

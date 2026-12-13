@@ -695,7 +695,10 @@ export class Executor {
     const fee = await buyFee(driver, level, e.assetIn, { vault, transfers: extra.transfers }).catch(() => null);
     const feeUsd = fee === null ? null : await this.prices.valueUsd(e.chain, NATIVE, fee).catch(() => null);
     if (feeUsd === null || feeUsd <= (maxFeePct / 100) * usdIn) return;
-    this.deferToPot(e, `fee ~${usdText(feeUsd)} is too high for a ${usdText(usdIn)} buy (over the ${maxFeePct}% limit)`, { scope: "strategy", cooldownMs: 5 * 60_000 });
+    this.deferToPot(e, `fee ~${usdText(feeUsd)} is too high for a ${usdText(usdIn)} buy (over the ${maxFeePct}% limit)`, {
+      scope: "strategy",
+      cooldownMs: 5 * 60_000,
+    });
   }
 
   /**
@@ -718,9 +721,7 @@ export class Executor {
       // Why there is none decides how long the token waits: the session's open, or the usual growing wait.
       const why = this.catalog.referenceFailure(e.chain, token.address);
       const reason =
-        why && why.code !== "no_reference_price"
-          ? `${stock.ticker}: ${why.reason}`
-          : `${stock.ticker}: no reference share price to check the premium`;
+        why && why.code !== "no_reference_price" ? `${stock.ticker}: ${why.reason}` : `${stock.ticker}: no reference share price to check the premium`;
       const code = why?.code === "session_closed" ? "session_closed" : why?.code === "diverged" ? "reference_diverged" : "no_reference_price";
       if (auto) this.deferToPot(e, reason, { scope: "asset", code, class: "market", ...(why?.untilMs !== undefined ? { untilMs: why.untilMs } : {}) });
       throw new SkipError(reason);
@@ -1014,7 +1015,11 @@ export class Executor {
       // one did land after all, begin() finds it again before signing anything.
       const txs = mark({ state: "expired", expiredChecks: seen, lastExpiredCheckAt: now });
       if (e.attempts >= MAX_ATTEMPTS) {
-        this.finish(e, { status: "failed", txs, error: "Transaction expired before inclusion (max attempts reached)" }, "the transaction expired before inclusion");
+        this.finish(
+          e,
+          { status: "failed", txs, error: "Transaction expired before inclusion (max attempts reached)" },
+          "the transaction expired before inclusion",
+        );
       } else {
         this.save(e, { status: "pending", txs, error: "Transaction expired before inclusion; retrying", nextAttemptAt: Date.now() + 5_000 });
       }
@@ -1026,8 +1031,13 @@ export class Executor {
     if (status.state === "failed") {
       const txs = mark({ state: "failed", fee: status.fee?.toString() });
       // A reverted transaction spent its fee, never its input: the buy's money goes back to the pot with its final status.
-      e = this.finish(e, { status: "failed", txs, feeNative: fee, error: `On-chain failure (${record.label}): ${status.error}` }, `${record.label} reverted on chain`).row;
-      if (e.kind === "auto_buy" && record.label === "swap") this.applyHold(e, { scope: "asset", code: "reverted", class: "market" }, `swap reverted: ${status.error}`);
+      e = this.finish(
+        e,
+        { status: "failed", txs, feeNative: fee, error: `On-chain failure (${record.label}): ${status.error}` },
+        `${record.label} reverted on chain`,
+      ).row;
+      if (e.kind === "auto_buy" && record.label === "swap")
+        this.applyHold(e, { scope: "asset", code: "reverted", class: "market" }, `swap reverted: ${status.error}`);
       this.bus.log("error", "executor.failed", `${record.label} reverted: ${status.error}`, { executionId: e.id, txHash: record.signed.hash });
       await this.recordFeeUsd(e);
       return;
@@ -1264,7 +1274,12 @@ export class Executor {
     if (hold.scope === "none") return;
     if (hold.scope === "asset") {
       if (!e.assetOut) return;
-      this.health.recordFailure(e.chain, e.assetOut, { code: hold.code, class: hold.class, reason, ...(hold.untilMs !== undefined ? { untilMs: hold.untilMs } : {}) });
+      this.health.recordFailure(e.chain, e.assetOut, {
+        code: hold.code,
+        class: hold.class,
+        reason,
+        ...(hold.untilMs !== undefined ? { untilMs: hold.untilMs } : {}),
+      });
       return;
     }
     if (!e.strategyId) return;
