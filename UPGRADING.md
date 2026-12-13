@@ -19,10 +19,13 @@ What changes for a running installation:
 
 ### Steps (Docker Compose, a server or a laptop)
 
-1. **Back up the database**, with the old version still running: `pnpm cli backup /path/diversify-before-upgrade.sqlite`
-   (Docker: `docker compose exec diversify node src/cli.ts backup /data/diversify-before-upgrade.sqlite`, then copy it
-   out of the volume).
-2. **Stop new buys:** `pnpm cli kill` (or the emergency stop in the panel). Leave the trading mode as it is.
+1. **Stop new buys** with the version still running: `pnpm cli kill` (Docker:
+   `docker compose exec diversify node apps/server/src/cli.ts kill`) or the emergency stop in the panel. Leave the
+   trading mode as it is. Wait until no execution is `signed` or `submitted` (Activity, or MCP `list_executions`).
+2. **Back up the database.** Versions before this one have no backup command: stop the engine
+   (`docker compose stop diversify`) and copy the data file with its WAL out of the volume, e.g.
+   `docker compose cp diversify:/data/diversify.sqlite ./backup/` (and `diversify.sqlite-wal` if it exists).
+   From this version on: `node apps/server/src/cli.ts backup /data/<file>` makes a consistent copy while it runs.
 3. **Deploy** the new version the usual way (`git pull`, then `docker compose up -d --build`, or the image tag).
 4. **Check the start-up log**: no migration error, the version you deployed.
 5. **Check the providers:** `GET /api/diagnostics/providers` (MCP `get_provider_status`): xStocks healthy; Pyth
