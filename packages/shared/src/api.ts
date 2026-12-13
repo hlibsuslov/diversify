@@ -626,8 +626,15 @@ export const BatchPreview = z.object({
       error: z.string().nullable(),
       /** Why this leg can't be paid to the recipient directly right now (the owner's policy then applies: wait, or buy and send on); null when it can. */
       directBlocked: z.string().nullable().optional(),
+      /** The executor's own checks on this quote: what it would do with the buy now. */
+      check: z.object({ ok: z.boolean(), code: z.string().nullable(), reason: z.string().nullable() }).nullable().optional(),
     }),
   ),
+  /** What the batch costs in the chain's coin: fees spent, rent locked (refundable), and whether the wallet has enough of it. */
+  costs: z
+    .lazy(() => BatchCosts)
+    .nullable()
+    .optional(),
   /** Where the bought tokens go and what getting them there costs, so the owner sees the whole operation before it runs. */
   delivery: z
     .object({
@@ -1092,3 +1099,39 @@ export const VaultView = z.object({
   /** Tokens strategies want to buy that the vault doesn't allow yet: the owner must sign sync_policy. */
   missingTokens: z.array(z.string()),
 });
+
+/** The verdict of the executor's own checks (buy-checks) on one planned buy, as a preview or a run plan shows it. */
+export const BuyCheck = z.object({
+  ok: z.boolean(),
+  /** price_impact, independent_price, premium, halted, no_reference_price, session_closed, liquidity_unknown, low_liquidity, fee_limit, no_route, kept, session_wait, … */
+  code: z.string().nullable(),
+  reason: z.string().nullable(),
+});
+export type BuyCheck = z.infer<typeof BuyCheck>;
+
+/**
+ * Everything a batch costs in the chain's coin, split into what is gone (network fees: the base fee and the priority fee) and what
+ * comes back (rent locked in new token accounts, refundable when an account is closed), next to the reserve the wallet keeps.
+ */
+export const BatchCosts = z.object({
+  swaps: z.number().int(),
+  /** Network fees of all the batch's transactions (approvals included): spent for good. */
+  networkFeeNative: BaseUnits,
+  networkFeeUsd: z.number().nullable(),
+  /** Of a typical swap: the base fee and the priority fee (null where the chain doesn't split them). */
+  baseFeePerSwapNative: BaseUnits.nullable(),
+  priorityFeePerSwapNative: BaseUnits.nullable(),
+  /** The fee estimate is a recent one reused because a fresh one couldn't be had. */
+  feeEstimateStale: z.boolean(),
+  /** Rent of the token accounts the batch opens: a deposit, refundable when an account is closed. */
+  rentNative: BaseUnits,
+  rentUsd: z.number().nullable(),
+  newAccounts: z.number().int(),
+  /** The coin the wallet keeps for fees (gas reserve setting). */
+  reserveNative: BaseUnits,
+  /** The wallet's coin now; null when it couldn't be read. */
+  nativeBalance: BaseUnits.nullable(),
+  /** Coin missing for the batch's fees and rent above the floor the engine keeps (a quarter of the reserve); "0" when enough. */
+  nativeShortfall: BaseUnits.nullable(),
+});
+export type BatchCosts = z.infer<typeof BatchCosts>;

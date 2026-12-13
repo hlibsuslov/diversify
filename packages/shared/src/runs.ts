@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { BaseUnits, FundingSource } from "./api.ts";
+import { BaseUnits, BatchCosts, BuyCheck, FundingSource } from "./api.ts";
 import { ChainKey } from "./chains.ts";
 import { StrategyReadiness } from "./diagnostics.ts";
 
@@ -28,6 +28,24 @@ export const Preflight = z.object({
   /** What the wallet holds that no pot or open trade claims, per asset. */
   funding: z.array(FundingSource),
   readiness: StrategyReadiness,
+  /**
+   * How many tokens a batch buys and why: the basket's size, the strategy's maxAssetsPerBuy, and what the fee limit allows for the
+   * money at hand. A note says what limits it and what would change that.
+   */
+  allocation: z
+    .object({
+      basketTokens: z.number().int(),
+      maxAssetsPerBuy: z.union([z.number().int(), z.literal("auto")]),
+      /** The smallest buy the fee limit allows, USD; null when it can't be told. */
+      smallestBuyUsd: z.number().nullable(),
+      /** USD the estimate is for: the pot, else the strategy's free balance on the wallet. */
+      forUsd: z.number().nullable(),
+      /** Tokens one batch of forUsd can buy within the fee limit. */
+      feasibleTokens: z.number().int().nullable(),
+      limitedBy: z.enum(["setting", "fees", "basket", "unknown"]),
+      note: z.string(),
+    })
+    .optional(),
   blockers: z.array(Blocker),
 });
 export type Preflight = z.infer<typeof Preflight>;
@@ -63,6 +81,8 @@ export const RunPlanLeg = z.object({
   reason: z.string().nullable(),
   expectedOut: BaseUnits.nullable(),
   priceImpactBps: z.number().nullable(),
+  /** The executor's own checks on the quote (buy-checks): ok, or what it would do instead and why. */
+  check: BuyCheck.nullable().optional(),
 });
 
 export const RunReportLeg = z.object({
@@ -100,6 +120,7 @@ export const Run = z.object({
   bounds: RunBounds,
   legs: z.array(RunPlanLeg),
   feeEstimateUsd: z.number().nullable(),
+  costs: BatchCosts.nullable().optional(),
   preflight: Preflight,
   batchId: z.string().nullable(),
   error: z.string().nullable(),

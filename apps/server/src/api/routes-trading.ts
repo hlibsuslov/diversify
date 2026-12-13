@@ -326,6 +326,15 @@ export async function quoteView(
   w: WalletRow,
   q: { assetIn: string; assetOut: string; amountIn: bigint; slippageBps: number; dex: string; maxImpactBps: number },
 ): Promise<QuoteView> {
+  return (await quoteWithView(app, w, q)).view;
+}
+
+/** A quote as the API shows it, with the driver's quote itself (what the executor's checks run on). */
+export async function quoteWithView(
+  app: App,
+  w: WalletRow,
+  q: { assetIn: string; assetOut: string; amountIn: bigint; slippageBps: number; dex: string; maxImpactBps: number },
+): Promise<{ quote: SwapQuote; view: QuoteView }> {
   if (q.amountIn <= 0n) throw new HttpError(400, "bad_amount", "Amount must be above zero");
   const d = app.chains.get(w.chain);
   let quote: SwapQuote;
@@ -350,7 +359,7 @@ export async function quoteView(
   const liq = quote.liquidityUsd ?? token?.market?.liquidityUsd ?? null;
   if (liq !== null && liq < 10_000) warnings.push(`Thin liquidity ($${Math.round(liq).toLocaleString("en-US")}): large buys may move the price`);
   if (app.store.getSettings().tradingMode === "paper") warnings.push("Paper mode: nothing will be sent on-chain");
-  return {
+  const view: QuoteView = {
     dex: quote.dex,
     route: quote.route,
     amountIn: quote.amountIn.toString(),
@@ -362,6 +371,7 @@ export async function quoteView(
     usdValueIn: await app.prices.valueUsd(w.chain, q.assetIn, q.amountIn).catch(() => null),
     warnings,
   };
+  return { quote, view };
 }
 
 export type { ExecutionRow };

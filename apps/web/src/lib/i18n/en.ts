@@ -1137,6 +1137,7 @@ export const en = {
       failed: "Couldn't load the basket changes.",
     },
     preview: {
+      heldBack: "Not bought now: {reason}",
       holding: "Holding {current} · target {target}",
       expect: "Expect about {amount} via {dex}",
       impact: " · impact {pct}",

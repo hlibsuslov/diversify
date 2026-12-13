@@ -1209,3 +1209,74 @@ describe("the closed stock market, by the strategy's explicit policy", () => {
     expect((aapl!.params.reference as { premiumPct: number }).premiumPct).toBeLessThanOrEqual(1);
   });
 });
+
+describe("preview and executor share their checks", () => {
+  it("what preview_batch says each buy will do is what the executor then does, with every cost in the chain's coin", async () => {
+    const w = await setupWallet();
+    const s = await techFuture20(w.id, { enabled: false });
+    app.chains.mock.accountRent = 2n * 10n ** 15n; // 0.002 coin per new token account (refundable)
+    app.store.addCredit({ strategyId: s.id, walletId: w.id, depositId: null, asset: mUSD, amount: DEPOSIT.toString(), note: "From wallet balance" });
+    app.chains.mock.injectDeposit(w.address, mUSD, DEPOSIT);
+    const res = await call<import("zod").infer<typeof import("@diversify/shared").BatchPreview>>("POST", `/api/strategies/${s.id}/preview`);
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    const leg = (t: string) => res.body.legs.find((l) => l.assetOut === tokenOf(t))!;
+    expect(res.body.legs).toHaveLength(20);
+    expect(leg("AAPL").check).toEqual({ ok: true, code: null, reason: null });
+    expect(leg("INTU").check).toMatchObject({ ok: false, code: "no_quote" });
+    for (const t of NO_REFERENCE) expect(leg(t).check).toMatchObject({ ok: false, code: "no_reference_price" });
+    for (const t of THIN) expect(leg(t).check).toMatchObject({ ok: false, code: "price_impact" });
+    // Costs: fees spent (base + priority where the chain splits them) apart from rent locked in 20 new accounts.
+    expect(res.body.costs).toMatchObject({ swaps: 20, newAccounts: 20, rentNative: (20n * 2n * 10n ** 15n).toString(), nativeShortfall: "0" });
+    expect(BigInt(res.body.costs!.networkFeeNative)).toBeGreaterThan(0n);
+
+    // The executor agrees, buy by buy.
+    await app.store.setStrategyEnabled(s.id, true);
+    await app.scheduler.run(app.store.getStrategy(s.id)!, "owner");
+    const done = await driveAll(app.store.listExecutions({ kind: "auto_buy", limit: 50, offset: 0 }).items.map((e) => app.store.getExecution(e.id)!));
+    for (const l of res.body.legs) {
+      const e = done.find((x) => x.assetOut === l.assetOut)!;
+      expect(e.status === "confirmed", `${l.symbolOut}: preview ${JSON.stringify(l.check)}, executor ${e.status} ${e.error}`).toBe(l.check!.ok);
+    }
+  });
+});
+
+describe("preflight: how many tokens one batch can buy, and the books against the chain", () => {
+  it("says the strategy's setting limits the batch to 4 of 20 tokens when the fees would allow all 20", async () => {
+    const w = await setupWallet();
+    const s = await techFuture20(w.id, { enabled: false, maxAssetsPerBuy: 4 });
+    app.chains.mock.injectDeposit(w.address, mUSD, DEPOSIT);
+    await app.monitor.tick("mock");
+    const pre = (await call<import("@diversify/shared").Preflight>("GET", `/api/strategies/${s.id}/preflight`)).body;
+    expect(pre.allocation).toMatchObject({ basketTokens: 20, maxAssetsPerBuy: 4, feasibleTokens: 20, limitedBy: "setting" });
+    expect(pre.allocation!.forUsd).toBeCloseTo(3.8, 6);
+    expect(pre.allocation!.note).toMatch(/maxAssetsPerBuy 4 limits each batch to 4 of the basket's 20 tokens; the fee limit would allow 20/);
+  });
+
+  it("blocks with pot_exceeds_balance when the pots claim more than the wallet holds", async () => {
+    const w = await setupWallet();
+    const s = await techFuture20(w.id, { enabled: false });
+    app.store.addCredit({ strategyId: s.id, walletId: w.id, depositId: null, asset: mUSD, amount: DEPOSIT.toString(), note: "From wallet balance" });
+    // The wallet holds nothing of it: the money left some other way.
+    const pre = (await call<import("@diversify/shared").Preflight>("GET", `/api/strategies/${s.id}/preflight`)).body;
+    expect(pre.blockers.find((b) => b.code === "pot_exceeds_balance")).toMatchObject({ nextAction: expect.stringMatching(/get_reconciliation/) });
+  });
+});
+
+describe("tokenized stocks on a weekend: the protection holds, preview and executor agree", () => {
+  it("with no current reference price, every stock leg is shown and treated as waiting for the session, its money kept", async () => {
+    const w = await setupWallet();
+    const s = await techFuture20(w.id, { enabled: false, maxPriceImpactBps: 300 }); // trading hours "any", closedMarket "wait"
+    vi.setSystemTime(new Date("2026-12-19T15:00:00Z")); // Saturday
+    app.store.addCredit({ strategyId: s.id, walletId: w.id, depositId: null, asset: mUSD, amount: DEPOSIT.toString(), note: "From wallet balance" });
+    app.chains.mock.injectDeposit(w.address, mUSD, DEPOSIT);
+    const preview = (await call<import("zod").infer<typeof import("@diversify/shared").BatchPreview>>("POST", `/api/strategies/${s.id}/preview`)).body;
+    const quoted = preview.legs.filter((l) => l.assetOut !== INTU);
+    expect(quoted.every((l) => l.check?.ok === false && l.check.code === "session_closed")).toBe(true);
+    await app.store.setStrategyEnabled(s.id, true);
+    await app.scheduler.run(app.store.getStrategy(s.id)!, "owner");
+    const done = await driveAll(app.store.listExecutions({ kind: "auto_buy", limit: 50, offset: 0 }).items.map((e) => app.store.getExecution(e.id)!));
+    expect(done.filter((e) => e.status === "confirmed")).toEqual([]); // nothing bought without a current share price
+    expect(books(s.id).available).toBe(DEPOSIT); // every unit still there, kept for its token
+    expect(app.store.openCredits(s.id).every((c) => c.reservedFor !== null)).toBe(true);
+  });
+});

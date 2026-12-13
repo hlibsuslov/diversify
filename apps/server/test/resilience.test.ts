@@ -192,3 +192,24 @@ describe("RpcPool retries and pacing", () => {
     expect(starts[3]! - starts[0]!).toBeGreaterThanOrEqual(80);
   });
 });
+
+describe("createPacer", () => {
+  it("spaces calls, and a clock that went back doesn't make callers wait for the old slots", async () => {
+    const { createPacer } = await import("../src/tokens/providers/http.ts");
+    const pace = createPacer();
+    const real = Date.now;
+    let now = 1_000_000;
+    Date.now = () => now;
+    try {
+      await pace(100); // slot at 1_000_000
+      now += 60_000; // a minute later...
+      await pace(100);
+      now -= 3_600_000; // ...then the clock is set back an hour
+      const t0 = real();
+      await pace(100);
+      expect(real() - t0).toBeLessThan(50); // not an hour's wait
+    } finally {
+      Date.now = real;
+    }
+  });
+});

@@ -1142,6 +1142,7 @@ export const uk: typeof en = {
       failed: "Не вдалося завантажити зміни кошика.",
     },
     preview: {
+      heldBack: "Зараз не купується: {reason}",
       holding: "Зараз {current} · ціль {target}",
       expect: "Очікується близько {amount} через {dex}",
       impact: " · вплив {pct}",

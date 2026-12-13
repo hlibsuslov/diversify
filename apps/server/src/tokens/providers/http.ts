@@ -97,11 +97,22 @@ export async function getJson<S extends z.ZodType>(
  */
 export function createPacer(): (minIntervalMs: number) => Promise<void> {
   let nextFreeAt = 0;
+  let waiting = 0;
   return async (minIntervalMs) => {
     const now = Date.now();
+    // The queue is never longer than the callers waiting in it: a slot further ahead means the clock went back (NTP, a manual
+    // change), and the old slots would make every caller wait that long.
+    if (nextFreeAt - now > (waiting + 1) * minIntervalMs) nextFreeAt = now;
     const start = Math.max(now, nextFreeAt);
     nextFreeAt = start + minIntervalMs;
-    if (start > now) await new Promise<void>((resolve) => setTimeout(resolve, start - now));
+    if (start > now) {
+      waiting++;
+      try {
+        await new Promise<void>((resolve) => setTimeout(resolve, start - now));
+      } finally {
+        waiting--;
+      }
+    }
   };
 }
 
