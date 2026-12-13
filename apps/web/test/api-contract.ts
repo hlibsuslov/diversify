@@ -54,6 +54,7 @@ import {
   StrategyFund,
   StrategyFundResult,
   StrategyInput,
+  StrategyReadiness,
   TelegramPatch,
   TelegramSetup,
   TelegramSetupResult,
@@ -452,6 +453,11 @@ export const ROUTES: Record<string, RouteContract> = {
     samples: (s) => s.strategies.map((st) => ({ path: `/strategies/${st.id}`, body: { enabled: !st.enabled } })),
   },
   "DELETE /strategies/:id": { declared: "Ok", schema: Ok, samples: (s) => [{ path: `/strategies/${pick(s.strategies, "strategy").id}` }] },
+  "GET /strategies/:id/readiness": {
+    declared: "StrategyReadiness",
+    schema: StrategyReadiness,
+    samples: (s) => s.strategies.map((st) => ({ path: `/strategies/${st.id}/readiness` })),
+  },
   "GET /strategies/:id/basket-changes": {
     declared: "z.array(BasketChange)",
     schema: z.array(BasketChange),

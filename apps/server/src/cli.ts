@@ -3,9 +3,11 @@ import { DataDirError, dataDirState, dbPath, migrateDataFiles } from "./db/data-
 import { openDb } from "./db/db.ts";
 import { acquireInstanceLock, InstanceLockedError } from "./db/lock.ts";
 import { Store } from "./db/store.ts";
+import { REPAIR_CONFIRMATION } from "@diversify/shared";
+import { reconcile, repairOrphans } from "./engine/reconcile.ts";
 
 /** Maintenance commands that need direct access to the data directory. */
-const [command] = process.argv.slice(2);
+const [command, ...args] = process.argv.slice(2);
 const config = loadConfig();
 if (config.deprecatedEnv.length > 0) console.warn(config.deprecatedEnv.join("\n"));
 
@@ -53,8 +55,38 @@ switch (command) {
     );
     break;
   }
+  case "backup": {
+    // A consistent copy of the live database (VACUUM INTO reads one snapshot), safe while the engine runs. Take one before an upgrade.
+    const target = args[0];
+    if (!target) {
+      console.error("Usage: pnpm cli backup <file>");
+      process.exitCode = 1;
+      break;
+    }
+    store.db.prepare("VACUUM INTO ?").run(target);
+    console.log(`Database copied to ${target}`);
+    break;
+  }
+  case "reconcile": {
+    // Read-only: every pot's books and the repair a dry run proposes. Nothing changes.
+    const report = await reconcile(store);
+    console.log(JSON.stringify({ report, plan: repairOrphans(store, null, { dryRun: true }) }, null, 2));
+    break;
+  }
+  case "reconcile-repair": {
+    // Returns orphaned money to the pots: only the buys named (from the dry run), only with the confirmation phrase.
+    const confirm = args.at(-1);
+    const ids = args.slice(0, -1);
+    if (confirm !== REPAIR_CONFIRMATION || ids.length === 0) {
+      console.error(`Usage: pnpm cli reconcile-repair <executionId>... "${REPAIR_CONFIRMATION}"   (run "pnpm cli reconcile" first)`);
+      process.exitCode = 1;
+      break;
+    }
+    console.log(JSON.stringify(repairOrphans(store, null, { dryRun: false, only: ids }), null, 2));
+    break;
+  }
   default:
-    console.log("Usage: pnpm cli <reset-owner | kill | paper | status>");
+    console.log("Usage: pnpm cli <reset-owner | kill | paper | status | backup <file> | reconcile | reconcile-repair <ids...> <phrase>>");
     process.exitCode = command ? 1 : 0;
 }
 store.db.close();

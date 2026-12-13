@@ -827,6 +827,37 @@ route("DELETE", "/baskets/:id", ({ params }) => {
 });
 
 route("GET", "/strategies", () => db.strategies.map(withState));
+// Readiness of each basket token: ready while the pot holds money, accumulating otherwise; a halted stock is set aside.
+route("GET", "/strategies/:id/readiness", ({ params }) => {
+  const s = withState(find(db.strategies, params.id, "Strategy"));
+  const basketId = s.allocation.mode === "basket" ? s.allocation.basketId : s.allocation.basketIds[0];
+  const items = db.baskets.find((b) => b.id === basketId)?.items ?? [];
+  const potUsd = s.state.potUsd ?? 0;
+  const assets = items.map((i) => {
+    const token = i.token === CASH ? null : db.tokens.find((t) => t.chain === s.chain && t.address === i.token);
+    const halted = token?.stock?.halted === true;
+    const state = halted ? ("deferred" as const) : potUsd > 0 ? ("ready" as const) : ("accumulating" as const);
+    return {
+      token: i.token,
+      symbol: i.token === CASH ? "cash" : (token?.symbol ?? null),
+      weightBps: i.weightBps,
+      state,
+      reason: halted ? "the issuer halted trading" : state === "accumulating" ? "The pot is empty" : null,
+      plannedUsd: state === "ready" ? (potUsd * i.weightBps) / 10_000 : null,
+      rentNative: null,
+      nextCheckAt: halted ? new Date(Date.now() + 30 * 60_000).toISOString() : null,
+      owedUsd: null,
+      reference: null,
+      lastExecution: null,
+    };
+  });
+  return {
+    strategyId: s.id,
+    potReason: potUsd > 0 ? null : "The pot is empty",
+    funds: s.state.pot.map((p) => ({ asset: p.asset, available: p.amount, reserved: "0" })),
+    assets,
+  };
+});
 route("GET", "/strategies/:id/basket-changes", ({ params }) => {
   const s = find(db.strategies, params.id, "Strategy");
   const ids = s.allocation.mode === "basket" ? [s.allocation.basketId] : s.allocation.basketIds;
