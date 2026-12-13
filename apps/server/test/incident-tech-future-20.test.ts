@@ -193,6 +193,9 @@ beforeEach(async () => {
   });
 });
 afterEach(async () => {
+  // A route may have started an executor tick in the background (execute_run): let it finish before the database closes.
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  await app.executor.drain(5_000);
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   vi.useRealTimers();
@@ -233,7 +236,7 @@ describe("Tech Future 20: a 3.80 USDT deposit into 20 tokenized stocks", () => {
     expect(await app.chains.mock.getBalance(w.address, mUSD)).toBe(b.available);
   });
 
-  it("asks Jupiter about INTUx once, sets it aside, and plans the returned money without it while it stays owed", async () => {
+  it("asks Jupiter about INTUx once, sets it aside, and keeps its share in the pot for it: nothing moves to the other tokens", async () => {
     const w = await setupWallet();
     const s = await techFuture20(w.id);
     await driveAll(await depositUsdt(w, DEPOSIT));
@@ -242,17 +245,53 @@ describe("Tech Future 20: a 3.80 USDT deposit into 20 tokenized stocks", () => {
     const status = app.store.getAssetStatus("mock", INTU)!;
     expect(status).toMatchObject({ state: "unavailable", reasonCode: "not_tradable", errorClass: "asset", failures: 1 });
     expect(status.nextCheckAt - Date.now()).toBeGreaterThanOrEqual(54 * 60_000); // an hour, ±10%
+    const keptForIntu = () =>
+      app.store
+        .openCredits(s.id)
+        .filter((c) => c.reservedFor === INTU)
+        .reduce((sum, c) => sum + BigInt(c.amount), 0n);
+    expect(keptForIntu()).toBe(190_000n); // its 5% of 3.80, back in the pot, reserved for it
 
-    // The next batch spends the returned money on what can be bought; INTUx gets no leg but keeps its weight: it is owed.
-    const again = await depositUsdt(w, 0n + 1_000_000n);
+    // The next deposit is split by the weights as always: every other token gets exactly its 5%, INTUx's 5% joins its reserve.
+    const again = (await depositUsdt(w, 1_000_000n)).filter((e) => e.kind === "auto_buy");
     expect(again.some((e) => e.assetOut === INTU)).toBe(false);
-    const owed = app.store.getKv<Record<string, number>>(`owed:${s.id}`) ?? {};
-    expect(owed[INTU]).toBeGreaterThan(0.19);
+    for (const e of again.filter((x) => !["NOW", "IBM", "ORCL", "CRM"].some((t) => x.assetOut === tokenOf(t)))) expect(e.amountIn).toBe("50000");
+    expect(keptForIntu()).toBe(240_000n);
+    expect(app.store.getKv<Record<string, number>>(`owed:${s.id}`)?.[INTU]).toBeUndefined();
     await driveAll(again);
     expect(quoteCalls.filter((a) => a === INTU)).toHaveLength(1);
     const b = books(s.id);
     expect(b.spent + b.available + b.inFlight).toBe(DEPOSIT + 1_000_000n);
     expect(b.orphaned).toBe(0n);
+    expect(b.unexplained).toBe(0n);
+
+    // Once INTUx can be bought again, its whole reserve buys it, in a batch of its own: no new deposit needed.
+    app.store.db.exec("DELETE FROM asset_status");
+    vi.spyOn(app.chains.mock, "quote").mockImplementation(async (req) => {
+      quoteCalls.push(req.assetOut);
+      return (await import("../src/chains/mock/driver.ts")).MockDriver.prototype.quote.call(app.chains.mock, req);
+    });
+    await app.scheduler.tick();
+    const intu = app.store.listExecutions({ kind: "auto_buy", limit: 200, offset: 0 }).items.filter((e) => e.assetOut === INTU && e.status === "pending");
+    expect(intu.map((e) => e.amountIn)).toEqual(["240000"]);
+    expect((await app.executor.drive(intu[0]!.id)).status).toBe("confirmed");
+    expect(keptForIntu()).toBe(0n);
+    expect(books(s.id).unexplained).toBe(0n);
+  });
+
+  it("with unavailableFunds 'redistribute' the batch spends INTUx's share on the others, and INTUx is owed it", async () => {
+    const w = await setupWallet();
+    const s = await techFuture20(w.id, { unavailableFunds: "redistribute" });
+    await driveAll(await depositUsdt(w, DEPOSIT));
+    const again = await depositUsdt(w, 1_000_000n);
+    expect(again.some((e) => e.assetOut === INTU)).toBe(false);
+    const owed = app.store.getKv<Record<string, number>>(`owed:${s.id}`) ?? {};
+    expect(owed[INTU]).toBeGreaterThan(0.19);
+    expect(app.store.openCredits(s.id).some((c) => c.reservedFor !== null)).toBe(false);
+    await driveAll(again);
+    const b = books(s.id);
+    expect(b.spent + b.available + b.inFlight).toBe(DEPOSIT + 1_000_000n);
+    expect(b.unexplained).toBe(0n);
   });
 
   it("a buy of INTUx planned before it was set aside goes back to the pot without a quote", async () => {
@@ -620,7 +659,7 @@ describe("the books an older engine left: nine INTUx buys failed without giving 
 });
 
 describe("micro-buys and the rent of token accounts", () => {
-  it("opens only the accounts the wallet's coin can pay for; the other tokens wait for coin and stay owed", async () => {
+  it("opens only the accounts the wallet's coin can pay for; the other tokens' shares wait in the pot for them", async () => {
     const w = await setupWallet(); // 1 coin of gas money
     const s = await techFuture20(w.id);
     app.chains.mock.accountRent = 2n * 10n ** 17n; // 0.2 coin per new token account: four fit in what the wallet can spare
@@ -629,9 +668,12 @@ describe("micro-buys and the rent of token accounts", () => {
     expect(legs.length).toBeGreaterThan(0);
     const batch = app.store.listEvents({ type: "scheduler.batch", limit: 5 })[0]!;
     expect(batch.message).toMatch(/tokens wait for MOCK to open their accounts/);
-    const owed = app.store.getKv<Record<string, number>>(`owed:${s.id}`) ?? {};
+    // Each buy is exactly its token's 5% (nothing moved to it from the tokens that wait); each waiting token keeps its 5% in the pot.
+    for (const e of legs) expect(e.amountIn).toBe("190000");
     const waiting = TICKERS.map(tokenOf).filter((t) => !legs.some((l) => l.assetOut === t));
-    for (const t of waiting) expect(owed[t]).toBeGreaterThan(0);
+    const kept = app.store.openCredits(s.id).filter((c) => c.reservedFor !== null);
+    expect(kept.map((c) => c.reservedFor).sort()).toEqual([...waiting].sort());
+    expect(kept.every((c) => c.amount === "190000")).toBe(true);
 
     const nativeBefore = await app.chains.mock.getBalance(w.address, NATIVE);
     const done = await driveAll(legs);
@@ -641,12 +683,14 @@ describe("micro-buys and the rent of token accounts", () => {
     expect(done.filter((e) => e.status === "failed")).toEqual([]);
     expect(books(s.id).orphaned).toBe(0n);
 
-    // Coin arrives: the next deposit's batch opens the accounts of the tokens that waited, owed ones first.
+    // Coin arrives: the next batch opens the accounts of the tokens that waited and spends what was kept for them on them.
     app.chains.mock.injectDeposit(w.address, NATIVE, 10n * E18);
     await app.monitor.tick("mock");
     const next = (await depositUsdt(w, DEPOSIT)).filter((e) => e.kind === "auto_buy");
-    expect(next.length).toBeGreaterThan(legs.length);
-    expect(next.every((e) => waiting.includes(e.assetOut!) || legs.some((l) => l.assetOut === e.assetOut))).toBe(true);
+    expect(next).toHaveLength(20);
+    for (const t of waiting) expect(next.find((e) => e.assetOut === t)!.amountIn).toBe("380000"); // its 5% now and the 5% kept
+    expect(app.store.openCredits(s.id).filter((c) => c.reservedFor !== null)).toEqual([]);
+    expect(books(s.id).unexplained).toBe(0n);
   });
 
   it("a pot too small for any account the wallet can open keeps accumulating, with the amounts in the reason", async () => {
@@ -699,9 +743,10 @@ describe("readiness, the way the owner and an agent see it", () => {
     for (const t of THIN) expect(of(t).state).toBe("low_liquidity");
     expect(of("AAPL").reference).toMatchObject({ priceUsd: 200, source: "xstocks", quoteTime: null });
     expect(of("AAPL").lastExecution).toMatchObject({ status: "confirmed" });
-    const ready = res.body.assets.filter((a) => a.state === "ready");
-    expect(ready.length).toBeGreaterThan(0);
-    expect(ready.every((a) => a.plannedUsd !== null && a.plannedUsd > 0)).toBe(true);
+    // What was held back is kept for each token that couldn't be bought, and the pot says so.
+    expect(of("INTU").kept).toEqual([{ asset: mUSD, amount: "190000" }]);
+    expect(res.body.potReason).toMatch(/the pot's money is kept for .*INTUx/);
+    expect(res.body.assets.filter((a) => a.state === "ready")).toEqual([]);
     expect(res.body.funds).toEqual([{ asset: mUSD, available: heldBack.toString(), reserved: "0" }]);
 
     const providers = await call<import("@diversify/shared").ProviderStatus[]>("GET", "/api/diagnostics/providers");
@@ -743,6 +788,8 @@ describe("readiness states, one by one", () => {
       setAside: [],
       rentNative: 0n,
       rentWaits: [tokenOf("NVDA")],
+      held: [],
+      reserved: new Map(),
     };
     const r = strategyReadiness(app.store, health, s, plan);
     const of = (ticker: string) => r.assets.find((a) => a.token === tokenOf(ticker))!;
@@ -910,5 +957,255 @@ describe("a swap given up as expired (Codex review: an RPC's 'expired' is not a 
     });
     expect(again.body.applied).toBe(0);
     expect(app.store.openCredits(s.id).map((c) => c.amount)).toEqual(["500000"]);
+  });
+});
+
+describe("a locked vault", () => {
+  it("plans nothing it couldn't sign, keeps a planned buy waiting without attempts or quotes, and goes on once unlocked", async () => {
+    const w = await setupWallet();
+    const s = await techFuture20(w.id);
+    const planned = (await depositUsdt(w, DEPOSIT)).find((e) => e.assetOut === tokenOf("AAPL"))!;
+    app.vault.lock();
+    // A new deposit is not planned: the money stays in the pot, nothing queues up.
+    expect(await depositUsdt(w, 1_000_000n)).toEqual([]);
+    expect(app.scheduler.state(app.store.getStrategy(s.id)!).waitingReason).toMatch(/The vault is locked/);
+    // A buy planned before waits: no quote, no attempt used, checked again in a minute.
+    const calls = quoteCalls.length;
+    for (let i = 0; i < 5; i++) {
+      app.store.updateExecution(planned.id, { nextAttemptAt: 0 });
+      await app.executor.drive(planned.id, 1);
+    }
+    expect(app.store.getExecution(planned.id)).toMatchObject({ status: "pending", attempts: 0, error: expect.stringMatching(/vault to be unlocked/) });
+    expect(quoteCalls.length).toBe(calls);
+    await app.vault.unlock(PASSWORD);
+    app.store.updateExecution(planned.id, { nextAttemptAt: 0 });
+    expect((await app.executor.drive(planned.id)).status).toBe("confirmed");
+  });
+});
+
+describe("one-time run of Tech Future 20: preflight, plan, confirm, execute, report", () => {
+  type R = import("@diversify/shared").Run;
+  /** A switched-off Tech Future 20 and 3.80 USDT on its wallet that no pot claims. */
+  async function offStrategyWithBalance() {
+    const w = await setupWallet();
+    const s = await techFuture20(w.id, { enabled: false });
+    app.chains.mock.injectDeposit(w.address, mUSD, DEPOSIT);
+    await app.monitor.tick("mock"); // seen as a deposit, credited to no pot: the strategy is off
+    return { w, s };
+  }
+  const prepare = (strategyId: string, amount: string = DEPOSIT.toString()) =>
+    call<R & { error?: string; nextAction?: string }>("POST", "/api/runs", { strategyId, asset: mUSD, amount });
+
+  it("buys every token that can be bought at its weight, keeps the rest for later, and reports each buy and what went back", async () => {
+    const { w, s } = await offStrategyWithBalance();
+    const pre = await call<import("@diversify/shared").Preflight>("GET", `/api/strategies/${s.id}/preflight`);
+    expect(pre.status).toBe(200);
+    expect(pre.body).toMatchObject({ tradingMode: "paper", signs: true, killSwitch: false, vaultUnlocked: true, blockers: [] });
+    expect(pre.body.funding.find((f) => f.asset === mUSD)).toMatchObject({ available: DEPOSIT.toString() });
+
+    const planned = await prepare(s.id);
+    expect(planned.status, JSON.stringify(planned.body)).toBe(200);
+    const run = planned.body;
+    expect(run).toMatchObject({ status: "planned", bounds: { asset: mUSD, amount: DEPOSIT.toString(), mode: "paper" } });
+    expect(run.legs).toHaveLength(20);
+    expect(run.legs.every((l) => l.amountIn === "190000")).toBe(true); // 5% each: the target weights
+    expect(run.legs.find((l) => l.token === INTU)!.reason).toMatch(/no quote now: .*TOKEN_NOT_TRADABLE|not tradable/);
+    expect(run.bounds.tokens).toHaveLength(20);
+    expect(run.bounds.maxFeesUsd).toBeGreaterThan(run.feeEstimateUsd!);
+    // Planning moves nothing: no credit, no execution.
+    expect(app.store.openCredits(s.id)).toEqual([]);
+    expect(app.store.listExecutions({ kind: "auto_buy", limit: 10, offset: 0 }).total).toBe(0);
+
+    expect((await call("POST", `/api/runs/${run.id}/execute`)).status).toBe(409); // not confirmed yet
+    const wrong = await call<{ error: string; nextAction: string }>("POST", `/api/runs/${run.id}/confirm`, { planHash: "0".repeat(64) });
+    expect(wrong).toMatchObject({ status: 409, body: { error: "plan_mismatch", nextAction: expect.any(String) } });
+    expect((await call<R>("POST", `/api/runs/${run.id}/confirm`, { planHash: run.planHash })).body.status).toBe("confirmed");
+    const started = await call<R>("POST", `/api/runs/${run.id}/execute`);
+    expect(started.status).toBe(200);
+    expect(started.body.status).toBe("executing");
+    const again = await call<R>("POST", `/api/runs/${run.id}/execute`);
+    expect(again.body.batchId).toBe(started.body.batchId); // a second execute starts nothing new
+    const legs = app.store.batchExecutions(started.body.batchId!);
+    expect(legs).toHaveLength(20);
+    await driveAll(legs);
+
+    const done = (await call<R>("GET", `/api/runs/${run.id}`)).body;
+    expect(done.status).toBe("done");
+    expect(done.report).toMatchObject({
+      done: true,
+      confirmed: 15,
+      spent: (15n * 190_000n).toString(),
+      returnedToPot: (5n * 190_000n).toString(),
+      inFlight: "0",
+    });
+    for (const l of done.report!.legs.filter((x) => x.status === "confirmed")) expect(l.txHash).toMatch(/^0x/);
+    expect(done.report!.legs.find((l) => l.token === INTU)!.error).toMatch(/not tradable/);
+    // The strategy stayed off; what couldn't be bought waits in its pot, each part kept for its token.
+    expect(app.store.getStrategy(s.id)!.enabled).toBe(false);
+    expect(app.store.openCredits(s.id).every((c) => c.reservedFor !== null)).toBe(true);
+    // The books and the chain agree: the wallet holds exactly what the pot still claims.
+    const { reconcile } = await import("../src/engine/reconcile.ts");
+    const rec = await reconcile(app.store, app.chains);
+    expect(rec.strategies.find((x) => x.strategyId === s.id)).toMatchObject({ balanced: true });
+    expect(rec.wallets.find((x) => x.walletId === w.id && x.asset === mUSD)).toMatchObject({ claimed: "950000", balance: "950000", shortfall: "0" });
+  });
+
+  it("refuses to execute what changed materially since the confirmation, and asks for a new plan", async () => {
+    const { s } = await offStrategyWithBalance();
+    const run = (await prepare(s.id)).body;
+    await call("POST", `/api/runs/${run.id}/confirm`, { planHash: run.planHash });
+    app.chains.mock.feeDivisor = 10n; // fees ×100 since the plan
+    const res = await call<{ error: string; message: string; nextAction: string }>("POST", `/api/runs/${run.id}/execute`);
+    expect(res.status).toBe(409);
+    expect(res.body).toMatchObject({ error: "plan_changed", nextAction: expect.stringMatching(/prepare_run/) });
+    expect(res.body.message).toMatch(/network fees are now|fee limit|smallest buy/);
+    expect((await call<R>("GET", `/api/runs/${run.id}`)).body.status).toBe("superseded");
+    expect(app.store.listExecutions({ kind: "auto_buy", limit: 10, offset: 0 }).total).toBe(0);
+    expect(app.store.openCredits(s.id)).toEqual([]);
+  });
+
+  it("a basket or strategy edit after the confirmation is a different plan: refused, nothing bought (Codex review)", async () => {
+    const { s } = await offStrategyWithBalance();
+    const basketId = (s.allocation as { basketId: string }).basketId;
+    const first = (await prepare(s.id)).body;
+    await call("POST", `/api/runs/${first.id}/confirm`, { planHash: first.planHash });
+    // Same tokens, other weights: the confirmed tokens would get other amounts.
+    const items = TICKERS.map((t, i) => ({ token: tokenOf(t), weightBps: i === 0 ? 500 + 19 * 25 : 475 }));
+    expect(
+      (await server.inject({ method: "PUT", url: `/api/baskets/${basketId}`, payload: { name: "Tech Future 20", chain: "mock", items } })).statusCode,
+    ).toBe(200);
+    const res = await call<{ error: string; message: string }>("POST", `/api/runs/${first.id}/execute`);
+    expect(res.body).toMatchObject({ error: "plan_changed", message: expect.stringMatching(/basket changed|would now get/) });
+
+    const second = (await prepare(s.id)).body;
+    await call("POST", `/api/runs/${second.id}/confirm`, { planHash: second.planHash });
+    const { allocation, ...rest } = app.store.getStrategy(s.id)!;
+    const put = await server.inject({
+      method: "PUT",
+      url: `/api/strategies/${s.id}`,
+      payload: { ...rest, allocation, slippageBps: 300, enabled: false, walletId: rest.walletId } as object,
+    });
+    expect(put.statusCode, put.body).toBe(200);
+    expect((await call<{ error: string; message: string }>("POST", `/api/runs/${second.id}/execute`)).body).toMatchObject({
+      error: "plan_changed",
+      message: expect.stringMatching(/settings changed/),
+    });
+    expect(app.store.listExecutions({ kind: "auto_buy", limit: 10, offset: 0 }).total).toBe(0);
+  });
+
+  it("two executes at once start one batch, and the run's buys keep the mode they were confirmed in", async () => {
+    const { s } = await offStrategyWithBalance();
+    const run = (await prepare(s.id)).body;
+    await call("POST", `/api/runs/${run.id}/confirm`, { planHash: run.planHash });
+    const [a, b] = await Promise.all([call<R>("POST", `/api/runs/${run.id}/execute`), call<R>("POST", `/api/runs/${run.id}/execute`)]);
+    expect(a.body.batchId).toBe(b.body.batchId);
+    const legs = app.store.listExecutions({ kind: "auto_buy", limit: 100, offset: 0 }).items;
+    expect(legs).toHaveLength(20);
+    expect(app.store.db.prepare("SELECT COUNT(*) n FROM credits WHERE strategy_id = ? AND note LIKE 'One-time run%'").get(s.id)).toEqual({ n: 1 });
+    for (const e of legs) expect(app.store.getExecution(e.id)!.params).toMatchObject({ runId: run.id, runMode: "paper" });
+  });
+
+  it("a plan expires: no confirmation or execution after ten minutes", async () => {
+    const { s } = await offStrategyWithBalance();
+    const run = (await prepare(s.id)).body;
+    vi.setSystemTime(Date.now() + 11 * 60_000);
+    const res = await call<{ error: string }>("POST", `/api/runs/${run.id}/confirm`, { planHash: run.planHash });
+    expect(res).toMatchObject({ status: 409, body: { error: "run_expired" } });
+  });
+
+  it("a live plan needs the owner's acknowledgement that real funds move", async () => {
+    const { s } = await offStrategyWithBalance();
+    (app.config as { allowLive: boolean }).allowLive = true;
+    app.store.updateSettings({ tradingMode: "live" });
+    const run = (await prepare(s.id)).body;
+    expect(run.bounds.mode).toBe("live");
+    const res = await call<{ error: string }>("POST", `/api/runs/${run.id}/confirm`, { planHash: run.planHash });
+    expect(res).toMatchObject({ status: 409, body: { error: "live_not_acknowledged" } });
+    expect((await call<R>("POST", `/api/runs/${run.id}/confirm`, { planHash: run.planHash, acknowledgeLive: true })).body.status).toBe("confirmed");
+    // Switched back to paper before it ran: the confirmation was for live, so it needs a new plan.
+    app.store.updateSettings({ tradingMode: "paper" });
+    expect((await call<{ error: string }>("POST", `/api/runs/${run.id}/execute`)).body.error).toBe("plan_changed");
+  });
+
+  it("says what blocks a run and what to do: a locked vault, the emergency stop, an RPC that can't read balances", async () => {
+    const { s } = await offStrategyWithBalance();
+    app.vault.lock();
+    const locked = await prepare(s.id);
+    expect(locked).toMatchObject({ status: 409, body: { error: "vault_locked", nextAction: expect.stringMatching(/unlocks the vault/) } });
+    await app.vault.unlock(PASSWORD);
+    app.store.updateSettings({ killSwitch: true });
+    expect((await prepare(s.id)).body).toMatchObject({ error: "kill_switch", nextAction: expect.any(String) });
+    app.store.updateSettings({ killSwitch: false });
+    vi.spyOn(app.chains.mock, "getBalance").mockRejectedValue(new Error("fetch failed: ECONNRESET at https://rpc.example/?api-key=SECRET"));
+    const down = await prepare(s.id);
+    expect(down).toMatchObject({ status: 503, body: { error: "balances_unavailable", nextAction: expect.stringMatching(/Retry/) } });
+    expect(JSON.stringify(down.body)).not.toContain("SECRET");
+  });
+
+  it("survives a restart in the middle of the run: the buys go on, the report is the same", async () => {
+    const { s } = await offStrategyWithBalance();
+    const run = (await prepare(s.id)).body;
+    await call("POST", `/api/runs/${run.id}/confirm`, { planHash: run.planHash });
+    const batchId = (await call<R>("POST", `/api/runs/${run.id}/execute`)).body.batchId!;
+    const legs = app.store.batchExecutions(batchId);
+    await driveAll(legs.slice(0, 7)); // part of it, then the server stops
+    const { Executor } = await import("../src/engine/executor.ts");
+    const restarted = new Executor({
+      store: app.store,
+      chains: app.chains,
+      vault: app.vault,
+      bus: app.bus,
+      prices: app.prices,
+      catalog: app.catalog,
+      config: app.config,
+      health: app.executor.health,
+    });
+    restarted.recover();
+    for (const e of legs.slice(7)) await restarted.drive(e.id);
+    const done = (await call<R>("GET", `/api/runs/${run.id}`)).body;
+    expect(done.report).toMatchObject({ done: true, confirmed: 15 });
+    expect(BigInt(done.report!.spent) + BigInt(done.report!.returnedToPot)).toBe(DEPOSIT);
+    expect(books(s.id).orphaned).toBe(0n);
+  });
+
+  it("an API key with the read scope can preflight and read runs, never prepare, confirm or execute one", async () => {
+    const { s } = await offStrategyWithBalance();
+    const key = await call<{ secret: string }>("POST", "/api/api-keys", { name: "reader", scope: "read" });
+    const auth = { authorization: `Bearer ${key.body.secret}` };
+    expect((await call("GET", `/api/strategies/${s.id}/preflight`, undefined, auth)).status).toBe(200);
+    expect((await call("POST", "/api/runs", { strategyId: s.id, asset: mUSD, amount: "max" }, auth)).status).toBe(403);
+  });
+});
+
+describe("the closed stock market, by the strategy's explicit policy", () => {
+  const SATURDAY = new Date("2026-12-19T15:00:00Z");
+  const FRIDAY_SESSION = Date.parse("2026-12-18T20:55:00Z"); // 15:55 in New York, just before the close
+  /** Each token's last price from Friday's session, as the service keeps it. */
+  const fridayCloses = () => {
+    for (const t of TICKERS) {
+      app.store.setKv(`refprice:mock:${tokenOf(t)}`, { priceUsd: 200, source: "xstocks", quoteTime: null, fetchedAt: FRIDAY_SESSION, confidencePct: null });
+    }
+  };
+
+  it("'wait' (the default): on Saturday stock buys wait for Monday's open, their money kept for them", async () => {
+    const w = await setupWallet();
+    const s = await techFuture20(w.id, { maxPriceImpactBps: 300 }); // tradingHours "any", closedMarket "wait"
+    fridayCloses();
+    vi.setSystemTime(SATURDAY);
+    const done = await driveAll((await depositUsdt(w, DEPOSIT)).filter((e) => e.assetOut === tokenOf("AAPL")));
+    expect(done[0]!.error).toMatch(/the US market is closed and the last close is not a current price/);
+    expect(app.store.getAssetStatus("mock", tokenOf("AAPL"))!.nextCheckAt).toBe(Date.parse("2026-12-21T14:30:00Z"));
+    expect(app.store.openCredits(s.id).find((c) => c.reservedFor === tokenOf("AAPL"))?.amount).toBe("190000");
+  });
+
+  it("'last_close': on Saturday the premium is checked against Friday's close, and the buy goes through", async () => {
+    const w = await setupWallet();
+    await techFuture20(w.id, { maxPriceImpactBps: 300, stockRules: { tradingHours: "any", maxPremiumPct: 1, closedMarket: "last_close" } });
+    fridayCloses();
+    vi.setSystemTime(SATURDAY);
+    const [aapl] = await driveAll((await depositUsdt(w, DEPOSIT)).filter((e) => e.assetOut === tokenOf("AAPL")));
+    expect(aapl!.status, aapl!.error ?? "").toBe("confirmed");
+    expect(aapl!.params.reference).toMatchObject({ priceUsd: 200, source: "last_close:xstocks" });
+    expect((aapl!.params.reference as { premiumPct: number }).premiumPct).toBeLessThanOrEqual(1);
   });
 });

@@ -167,7 +167,7 @@ export function AdvancedSettings({ draft, errors, chain, stocks, onChange }: Pro
             title: t("strategies.advanced.stocks"),
             icon: ChartCandlestickIcon,
             summary: stocksSummary(draft),
-            fields: ["stockHours", "stockPremium"] as (keyof StrategyDraft)[],
+            fields: ["stockHours", "stockPremium", "stockClosedMarket"] as (keyof StrategyDraft)[],
             body: <StockFields draft={draft} errors={errors} stocks={stocks} onChange={onChange} />,
           },
         ]
@@ -177,7 +177,7 @@ export function AdvancedSettings({ draft, errors, chain, stocks, onChange }: Pro
       title: t("strategies.advanced.limits"),
       icon: GaugeIcon,
       summary: limitsSummary(draft),
-      fields: ["minDepositUsd", "dailyCapUsd", "minTradeUsd", "maxTradeUsd"],
+      fields: ["minDepositUsd", "dailyCapUsd", "minTradeUsd", "maxTradeUsd", "unavailableFunds"],
       body: <LimitFields draft={draft} errors={errors} onChange={onChange} />,
     },
   ];

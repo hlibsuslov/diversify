@@ -1010,6 +1010,12 @@ export const en = {
       hours: "Trading hours",
       usOnly: "US market hours only",
       anyTime: "Any time",
+      closedMarket: "When the market is closed",
+      closedWait: "Wait for the session",
+      closedLastClose: "Check against the last close",
+      unavailable: "Tokens that can't be bought now",
+      unavailableKeep: "Keep their share in the pot",
+      unavailableRedistribute: "Buy the other tokens with it",
       premium: "Highest premium",
       minDeposit: "Smallest deposit",
       dailyCap: "Daily cap",
@@ -1240,6 +1246,10 @@ export const en = {
       minPool: "Skips tokens whose pool holds less than this.",
       dex: "The exchange that runs the swaps. Auto picks the best quote.",
       stockHours: "When stock tokens may be bought.",
+      closedMarket:
+        "Outside the US session there is no current share price. Wait for the open, or check the premium against the last price of the latest session.",
+      unavailableFunds:
+        "A token with no route, no reference price or no coin for its account: keep its share for it until it can be bought, or spend it on the other tokens now.",
       stockPremium: "Skips a stock buy priced above the market by more than this.",
       minDeposit: "Smaller deposits are ignored.",
       dailyCap: "The most this strategy buys in one day.",

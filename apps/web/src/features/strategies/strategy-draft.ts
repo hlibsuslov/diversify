@@ -49,6 +49,10 @@ export interface StrategyDraft {
   maxFeePct: string;
   feeLevel: FeeLevel;
   stockHours: "market_hours" | "any";
+  /** With stockHours "any": outside the session, wait for a current price or check against the last close. */
+  stockClosedMarket: "wait" | "last_close";
+  /** The share of a token that can't be bought: kept in the pot for it, or spent on the others. */
+  unavailableFunds: "keep" | "redistribute";
   /** Percent; blank = no limit. */
   stockPremium: string;
   minDepositUsd: string;
@@ -121,6 +125,8 @@ export const emptyDraft = (walletId = ""): StrategyDraft => ({
   feeLevel: "economy",
   stockHours: "market_hours",
   stockPremium: "2",
+  stockClosedMarket: "wait",
+  unavailableFunds: "keep",
   minDepositUsd: "",
   minTradeUsd: "",
   maxTradeUsd: "",
@@ -170,6 +176,8 @@ export function draftFromStrategy(s: Strategy): StrategyDraft {
     feeLevel: s.feeLevel,
     stockHours: s.stockRules.tradingHours,
     stockPremium: str(s.stockRules.maxPremiumPct),
+    stockClosedMarket: s.stockRules.closedMarket ?? "wait",
+    unavailableFunds: s.unavailableFunds ?? "keep",
     minDepositUsd: str(s.minDepositUsd),
     minTradeUsd: str(s.minTradeUsd),
     maxTradeUsd: str(s.maxTradeUsd),
@@ -274,7 +282,8 @@ export function buildInput(d: StrategyDraft): { input: StrategyInput | null; err
     minBatchUsd: usd.minBatchUsd,
     maxFeePct: maxFee,
     feeLevel: d.feeLevel,
-    stockRules: { tradingHours: d.stockHours, maxPremiumPct: premium },
+    stockRules: { tradingHours: d.stockHours, maxPremiumPct: premium, closedMarket: d.stockClosedMarket },
+    unavailableFunds: d.unavailableFunds,
     minDepositUsd: usd.minDepositUsd,
     minTradeUsd: usd.minTradeUsd,
     maxTradeUsd: usd.maxTradeUsd,

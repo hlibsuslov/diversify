@@ -55,6 +55,12 @@ export function strategyReadiness(store: Store, health: AssetHealth, s: Strategy
   const potReason = typeof plan === "string" ? plan : null;
   const planned = typeof plan === "string" ? null : plan;
 
+  const open = store.openCredits(s.id).filter((c) => !c.simulated);
+  const keptFor = (token: string) => {
+    const byAsset = new Map<string, bigint>();
+    for (const c of open) if (c.reservedFor === token) byAsset.set(c.asset, (byAsset.get(c.asset) ?? 0n) + BigInt(c.amount));
+    return [...byAsset].map(([asset, amount]) => ({ asset, amount: amount.toString() }));
+  };
   const assets: AssetReadiness[] = items.map((item) => {
     const token = item.token;
     const known = token === CASH ? null : store.getToken(s.chain, token);
@@ -68,6 +74,7 @@ export function strategyReadiness(store: Store, health: AssetHealth, s: Strategy
       weightBps: item.weightBps,
       rentNative: null,
       owedUsd: owed.get(token) ?? null,
+      kept: keptFor(token),
       reference: ref
         ? {
             priceUsd: ref.priceUsd,
@@ -126,7 +133,7 @@ export function strategyReadiness(store: Store, health: AssetHealth, s: Strategy
     funds.set(asset, f);
     return f;
   };
-  for (const c of store.openCredits(s.id)) if (!c.simulated) fund(c.asset).available += BigInt(c.amount);
+  for (const c of open) fund(c.asset).available += BigInt(c.amount);
   for (const e of store.executionsByStatus(ACTIVE as never)) {
     if (e.strategyId !== s.id || (e.kind !== "auto_buy" && e.kind !== "gas_topup") || e.params.simulated === true) continue;
     fund(e.assetIn).reserved += potAmount(e);

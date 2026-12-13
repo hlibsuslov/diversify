@@ -155,6 +155,24 @@ export function StockFields({ draft, errors, stocks, onChange }: Props & { stock
           </SelectContent>
         </Select>
       </SettingRow>
+      {draft.stockHours === "any" && (
+        <SettingRow id="s-stock-closed" label={t("strategies.costs.closedMarket")} help={t("strategies.help.closedMarket")}>
+          <Select
+            value={draft.stockClosedMarket}
+            onValueChange={(stockClosedMarket) => onChange({ stockClosedMarket: stockClosedMarket as StrategyDraft["stockClosedMarket"] })}
+          >
+            <SelectTrigger id="s-stock-closed" className="w-full">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectGroup>
+                <SelectItem value="wait">{t("strategies.costs.closedWait")}</SelectItem>
+                <SelectItem value="last_close">{t("strategies.costs.closedLastClose")}</SelectItem>
+              </SelectGroup>
+            </SelectContent>
+          </Select>
+        </SettingRow>
+      )}
       <PercentField
         id="s-stock-premium"
         label={t("strategies.costs.premium")}
@@ -173,6 +191,22 @@ export function LimitFields({ draft, errors, onChange }: Props) {
   const t = useT();
   return (
     <>
+      <SettingRow id="s-unavailable" label={t("strategies.costs.unavailable")} help={t("strategies.help.unavailableFunds")}>
+        <Select
+          value={draft.unavailableFunds}
+          onValueChange={(unavailableFunds) => onChange({ unavailableFunds: unavailableFunds as StrategyDraft["unavailableFunds"] })}
+        >
+          <SelectTrigger id="s-unavailable" className="w-full">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectGroup>
+              <SelectItem value="keep">{t("strategies.costs.unavailableKeep")}</SelectItem>
+              <SelectItem value="redistribute">{t("strategies.costs.unavailableRedistribute")}</SelectItem>
+            </SelectGroup>
+          </SelectContent>
+        </Select>
+      </SettingRow>
       <UsdField
         id="s-min-deposit"
         label={t("strategies.costs.minDeposit")}

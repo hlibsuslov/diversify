@@ -426,12 +426,31 @@ export class Store {
     note?: string | null;
     /** Money of a simulated deposit: it stays in batches of its own and is never mixed with real money. */
     simulated?: boolean;
+    /** Kept for this token: only a leg of it spends the money (strategy policy unavailableFunds "keep"). */
+    reservedFor?: string | null;
+    /** The batch that left this money in the pot for a token it couldn't buy. */
+    sourceBatchId?: string | null;
+    /** The credit's id, when the caller needs to refer to it (a one-time run spends exactly this credit). */
+    id?: string;
   }): boolean {
     const res = this.db
       .prepare(
-        "INSERT OR IGNORE INTO credits (id, strategy_id, wallet_id, deposit_id, source_execution_id, asset, amount, note, simulated, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT OR IGNORE INTO credits (id, strategy_id, wallet_id, deposit_id, source_execution_id, asset, amount, note, simulated, reserved_for, source_batch_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
       )
-      .run(randomUUID(), c.strategyId, c.walletId, c.depositId, c.sourceExecutionId ?? null, c.asset, c.amount, c.note ?? null, c.simulated ? 1 : 0, now());
+      .run(
+        c.id ?? randomUUID(),
+        c.strategyId,
+        c.walletId,
+        c.depositId,
+        c.sourceExecutionId ?? null,
+        c.asset,
+        c.amount,
+        c.note ?? null,
+        c.simulated ? 1 : 0,
+        c.reservedFor ?? null,
+        c.sourceBatchId ?? null,
+        now(),
+      );
     return res.changes > 0;
   }
   openCredits(strategyId: string): CreditRow[] {
@@ -443,6 +462,7 @@ export class Store {
       asset: String(r.asset),
       amount: String(r.amount),
       simulated: Boolean(r.simulated),
+      reservedFor: str(r.reserved_for),
       createdAt: String(r.created_at),
     }));
   }
@@ -766,6 +786,37 @@ export class Store {
     return r ? { asset: String(r.asset), amount: String(r.amount), createdAt: String(r.created_at) } : null;
   }
 
+  // ---------------- one-time runs ----------------
+
+  insertRun(r: { id: string; strategyId: string; plan: unknown; planHash: string; expiresAt: number; createdBy: string }): void {
+    const t = now();
+    this.db
+      .prepare(
+        "INSERT INTO runs (id, strategy_id, status, plan, plan_hash, expires_at, created_by, created_at, updated_at) VALUES (?, ?, 'planned', ?, ?, ?, ?, ?, ?)",
+      )
+      .run(r.id, r.strategyId, JSON.stringify(r.plan), r.planHash, r.expiresAt, r.createdBy, t, t);
+  }
+  getRun(id: string): RunRow | null {
+    const r = this.db.prepare("SELECT * FROM runs WHERE id = ?").get(id) as Row | undefined;
+    return r ? runRow(r) : null;
+  }
+  listRuns(strategyId: string | null, limit: number): RunRow[] {
+    const rows = strategyId
+      ? this.db.prepare("SELECT * FROM runs WHERE strategy_id = ? ORDER BY created_at DESC LIMIT ?").all(strategyId, limit)
+      : this.db.prepare("SELECT * FROM runs ORDER BY created_at DESC LIMIT ?").all(limit);
+    return (rows as Row[]).map(runRow);
+  }
+  /** Moves a run on only from the given statuses: two requests for one run can't both confirm or execute it. */
+  transitionRun(id: string, from: readonly string[], patch: { status: string; confirmedBy?: string; batchId?: string; error?: string | null }): boolean {
+    const res = this.db
+      .prepare(
+        `UPDATE runs SET status = ?, confirmed_by = COALESCE(?, confirmed_by), batch_id = COALESCE(?, batch_id), error = ?, updated_at = ?
+         WHERE id = ? AND status IN (${from.map(() => "?").join(",")})`,
+      )
+      .run(patch.status, patch.confirmedBy ?? null, patch.batchId ?? null, patch.error ?? null, now(), id, ...from);
+    return Number(res.changes) > 0;
+  }
+
   // ---------------- asset availability ----------------
 
   getAssetStatus(chain: ChainKey, asset: string): AssetStatusRow | null {
@@ -827,6 +878,7 @@ export class Store {
       amount: String(r.amount),
       note: str(r.note),
       simulated: Boolean(r.simulated),
+      reservedFor: str(r.reserved_for),
       createdAt: String(r.created_at),
     }));
   }
@@ -1032,6 +1084,8 @@ export interface CreditRow {
   amount: string;
   /** Test money (a simulated deposit, or a simulated buy that gave its money back). */
   simulated: boolean;
+  /** The token this money is kept for (policy "keep"), or null: any leg may spend it. */
+  reservedFor: string | null;
   createdAt: string;
 }
 
@@ -1079,6 +1133,9 @@ function strategyRow(r: Row): StrategyRow {
   const catchUpBps = catchUpOf(config);
   return {
     ...config,
+    // Configs from before these policies: money of a token that can't be bought stays for it; closed-market stock buys wait.
+    unavailableFunds: config.unavailableFunds ?? "keep",
+    stockRules: { ...config.stockRules, closedMarket: config.stockRules?.closedMarket ?? "wait" },
     catchUpBps,
     rebalance: rebalanceOf(catchUpBps),
     destination,
@@ -1279,6 +1336,37 @@ function assetStatusRow(r: Row): AssetStatusRow {
     nextCheckAt: Number(r.next_check_at),
     lastFailureAt: str(r.last_failure_at),
     lastSuccessAt: str(r.last_success_at),
+    updatedAt: String(r.updated_at),
+  };
+}
+
+export interface RunRow {
+  id: string;
+  strategyId: string;
+  status: "planned" | "confirmed" | "executing" | "done" | "expired" | "superseded";
+  plan: Record<string, unknown>;
+  planHash: string;
+  expiresAt: number;
+  createdBy: string;
+  confirmedBy: string | null;
+  batchId: string | null;
+  error: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+function runRow(r: Row): RunRow {
+  return {
+    id: String(r.id),
+    strategyId: String(r.strategy_id),
+    status: r.status as RunRow["status"],
+    plan: json(r.plan, {}),
+    planHash: String(r.plan_hash),
+    expiresAt: Number(r.expires_at),
+    createdBy: String(r.created_by),
+    confirmedBy: str(r.confirmed_by),
+    batchId: str(r.batch_id),
+    error: str(r.error),
+    createdAt: String(r.created_at),
     updatedAt: String(r.updated_at),
   };
 }

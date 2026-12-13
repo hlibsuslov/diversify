@@ -476,6 +476,12 @@ export const StrategyInput = z.object({
   maxPriceImpactBps: z.number().int().min(1).max(10_000).default(300),
   minLiquidityUsd: Usd.default(null),
   /**
+   * The share of a basket token that can't be bought when a batch is planned (no route, no current reference price, no coin
+   * for its account yet): "keep" leaves it in the pot, reserved for that token, until it can be bought; "redistribute" lets the
+   * batch spend it on the other tokens (the token is then owed it, or caught up by holdings).
+   */
+  unavailableFunds: z.enum(["keep", "redistribute"]).default("keep"),
+  /**
    * Extra rules for tokenized stocks in the basket. Outside US market hours DEX prices drift without
    * an anchor, so by default stock legs wait for the session (crypto legs still buy), and every
    * stock buy must be within maxPremiumPct of the underlying share price.
@@ -484,8 +490,14 @@ export const StrategyInput = z.object({
     .object({
       tradingHours: z.enum(["market_hours", "any"]).default("market_hours"),
       maxPremiumPct: z.number().min(0.1).max(50).nullable().default(2),
+      /**
+       * With tradingHours "any", what a stock buy outside the US session is checked against: "wait" for a current share price
+       * (none exists while the market is closed, so the buy waits for the open), or "last_close": the share's last price from
+       * the latest session, within maxPremiumPct. The premium check itself is never skipped.
+       */
+      closedMarket: z.enum(["wait", "last_close"]).default("wait"),
     })
-    .default({ tradingHours: "market_hours", maxPremiumPct: 2 }),
+    .default({ tradingHours: "market_hours", maxPremiumPct: 2, closedMarket: "wait" }),
   /** "auto" picks the best quote across the chain's DEXes. */
   dex: z.union([z.literal("auto"), DexId]).default("auto"),
   destination: Destination.default({ mode: "hold" }),
@@ -1040,7 +1052,8 @@ export const ApiKeyCreate = z.object({ name: z.string().min(1).max(64), scope: A
 /** Returned once at creation; only a hash is stored. */
 export const ApiKeyCreated = ApiKey.extend({ secret: z.string() });
 
-export const ErrorBody = z.object({ error: z.string(), message: z.string() });
+/** Every error the API answers: a stable code, a message, and (when there is one) what the caller can do about it. */
+export const ErrorBody = z.object({ error: z.string(), message: z.string(), nextAction: z.string().optional() });
 
 // ---------- Non-custodial vaults (connect a wallet instead of handing over keys) ----------
 

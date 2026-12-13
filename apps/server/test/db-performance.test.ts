@@ -102,7 +102,7 @@ describe("schema v6", () => {
   it("creates the new indexes on a fresh database", () => {
     const names = (db.prepare("SELECT name FROM sqlite_master WHERE type = 'index'").all() as { name: string }[]).map((r) => r.name);
     for (const index of NEW_INDEXES) expect(names).toContain(index);
-    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 11 });
+    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 12 });
   });
 
   it("upgrades a v5 database in place and keeps its data", () => {
@@ -118,6 +118,7 @@ describe("schema v6", () => {
       first.exec("ALTER TABLE executions DROP COLUMN delivery");
       first.exec("DROP INDEX executions_not_before"); // v9: the not_before column and its index
       first.exec("ALTER TABLE executions DROP COLUMN not_before");
+      first.exec("DROP INDEX credits_reserved; ALTER TABLE credits DROP COLUMN reserved_for; ALTER TABLE credits DROP COLUMN source_batch_id; DROP TABLE runs"); // v12
       first.exec("ALTER TABLE credits DROP COLUMN simulated; DROP TABLE asset_status"); // v11: credits.simulated, asset availability
       first.exec("PRAGMA user_version = 5");
       closeDb(first);
@@ -143,6 +144,7 @@ describe("schema v6", () => {
       const first = openDb(path);
       first.exec("DROP INDEX executions_not_before");
       first.exec("ALTER TABLE executions DROP COLUMN not_before");
+      first.exec("DROP INDEX credits_reserved; ALTER TABLE credits DROP COLUMN reserved_for; ALTER TABLE credits DROP COLUMN source_batch_id; DROP TABLE runs"); // v12
       first.exec("ALTER TABLE credits DROP COLUMN simulated; DROP TABLE asset_status"); // v11
       first.exec("PRAGMA user_version = 8");
       const old = new Store(first);
@@ -161,7 +163,7 @@ describe("schema v6", () => {
       closeDb(first);
 
       const upgraded = openDb(path);
-      expect(upgraded.prepare("PRAGMA user_version").get()).toEqual({ user_version: 11 });
+      expect(upgraded.prepare("PRAGMA user_version").get()).toEqual({ user_version: 12 });
       expect(upgraded.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'executions_not_before'").all()).toHaveLength(1);
       const s = new Store(upgraded);
       expect(s.getExecution("old")).toMatchObject({ status: "confirmed", usdValue: 25, notBefore: null });

@@ -27,6 +27,7 @@ import { registerVaultRoutes } from "./routes-vaults.ts";
 import { registerStrategyRoutes } from "./routes-strategies.ts";
 import { registerTradingRoutes } from "./routes-trading.ts";
 import { registerDiagnosticsRoutes } from "./routes-diagnostics.ts";
+import { registerRunRoutes } from "./routes-runs.ts";
 
 declare module "fastify" {
   interface FastifyRequest {
@@ -38,10 +39,13 @@ export type ZodApi = FastifyInstance<RawServerDefault, RawRequestDefaultExpressi
 export class HttpError extends Error {
   status: number;
   code: string;
-  constructor(status: number, code: string, message: string) {
+  /** What the caller (a person or an agent) can do about it, when there is something to do. */
+  nextAction: string | null;
+  constructor(status: number, code: string, message: string, nextAction: string | null = null) {
     super(message);
     this.status = status;
     this.code = code;
+    this.nextAction = nextAction;
   }
 }
 
@@ -132,9 +136,13 @@ export async function buildServer(app: App): Promise<FastifyInstance> {
   });
 
   server.setErrorHandler((err, req, reply) => {
-    if (err instanceof HttpError) return reply.code(err.status).send({ error: err.code, message: err.message });
+    if (err instanceof HttpError)
+      return reply.code(err.status).send({ error: err.code, message: err.message, ...(err.nextAction ? { nextAction: err.nextAction } : {}) });
     if (err instanceof AuthError) return reply.code(401).send({ error: "auth_failed", message: err.message });
-    if (err instanceof VaultLockedError) return reply.code(423).send({ error: "vault_locked", message: err.message });
+    if (err instanceof VaultLockedError)
+      return reply
+        .code(423)
+        .send({ error: "vault_locked", message: err.message, nextAction: "The owner unlocks the vault in the panel; nothing can be signed until then." });
     if (err instanceof ZodError)
       return reply.code(400).send({ error: "bad_request", message: err.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ") });
     const e = err as { statusCode?: number; validation?: unknown; code?: string };
@@ -151,6 +159,7 @@ export async function buildServer(app: App): Promise<FastifyInstance> {
   registerKeyRoutes(api, app);
   registerTradingRoutes(api, app);
   registerDiagnosticsRoutes(api, app);
+  registerRunRoutes(api, app);
   registerStrategyRoutes(api, app);
   registerIntegrationRoutes(api, app);
   registerBookRoutes(api, app);

@@ -296,6 +296,31 @@ const MIGRATIONS: string[] = [
     PRIMARY KEY (chain, asset)
   );
   `,
+  // v12: money kept for a token, and one-time runs.
+  // credits.reserved_for: a token this money waits for (strategy policy unavailableFunds "keep"): only a leg of that token spends it.
+  // credits.source_batch_id: the batch that left this money in the pot for a token it couldn't buy (internal: not a deposit).
+  // runs: a one-time run of a strategy's basket: planned with bounds, confirmed once, executed as one batch.
+  `
+  ALTER TABLE credits ADD COLUMN reserved_for TEXT;
+  ALTER TABLE credits ADD COLUMN source_batch_id TEXT;
+  CREATE INDEX credits_reserved ON credits (strategy_id, reserved_for) WHERE batch_id IS NULL AND reserved_for IS NOT NULL;
+
+  CREATE TABLE runs (
+    id TEXT PRIMARY KEY,
+    strategy_id TEXT NOT NULL REFERENCES strategies(id) ON DELETE CASCADE,
+    status TEXT NOT NULL CHECK (status IN ('planned', 'confirmed', 'executing', 'done', 'expired', 'superseded')),
+    plan TEXT NOT NULL,
+    plan_hash TEXT NOT NULL,
+    expires_at INTEGER NOT NULL,
+    created_by TEXT NOT NULL,
+    confirmed_by TEXT,
+    batch_id TEXT,
+    error TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+  CREATE INDEX runs_strategy ON runs (strategy_id, created_at DESC);
+  `,
 ];
 
 export function openDb(path: string): Db {

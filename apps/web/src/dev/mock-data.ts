@@ -1010,7 +1010,8 @@ export const emptyState = (over: Partial<StrategyState> = {}): StrategyState => 
 
 export function buildStrategies(): Strategy[] {
   const base = {
-    stockRules: { tradingHours: "market_hours" as const, maxPremiumPct: 2 },
+    stockRules: { tradingHours: "market_hours" as const, maxPremiumPct: 2, closedMarket: "wait" as const },
+    unavailableFunds: "keep" as const,
     rebalance: "drift" as const,
     catchUpBps: 10_000,
     maxAssetsPerBuy: 1,
@@ -1072,7 +1073,8 @@ export function buildStrategies(): Strategy[] {
       maxAssetsPerBuy: 2,
       // Catches up gently after NVDA left its basket.
       catchUpBps: 3_000,
-      stockRules: { tradingHours: "market_hours" as const, maxPremiumPct: 2 },
+      stockRules: { tradingHours: "market_hours" as const, maxPremiumPct: 2, closedMarket: "wait" as const },
+      unavailableFunds: "keep" as const,
       createdAt: iso(9 * DAY),
       updatedAt: iso(1 * DAY),
       state: emptyState({

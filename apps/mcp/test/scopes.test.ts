@@ -69,6 +69,9 @@ const WRITES: { tool: string; needs: Exclude<Scope, "read">; write: string; args
   { tool: "update_settings", needs: "admin", write: "PATCH /api/settings", args: { globalMaxTradeUsd: 100 } },
   { tool: "derive_wallet", needs: "admin", write: "POST /api/wallets", args: { chain: "ethereum", label: "Savings" } },
   { tool: "simulate_deposit", needs: "admin", write: "POST /api/deposits/simulate", args: { walletId: "w1", asset: "native", amount: "0.01" } },
+  { tool: "prepare_run", needs: "admin", write: "POST /api/runs", args: { strategyId: "s1", asset: USDC, amount: "max" } },
+  { tool: "confirm_run", needs: "admin", write: "POST /api/runs/r1/confirm", args: { runId: "r1", planHash: "a".repeat(64) } },
+  { tool: "execute_run", needs: "admin", write: "POST /api/runs/r1/execute", args: { runId: "r1" } },
 ];
 
 const below = (needs: Exclude<Scope, "read">): Scope[] => (needs === "control" ? ["read"] : ["read", "control"]);
@@ -92,7 +95,10 @@ describe("a key whose scope is too narrow", () => {
     const result = await tool(name).call(args, createToolContext(api));
 
     expect(result.isError).toBe(true);
-    expect(result.structuredContent).toBeUndefined();
+    // Machine-readable: the code, that repeating it can't help, and what to do instead. Never a result that reads as done.
+    expect(result.structuredContent).toEqual({
+      error: expect.objectContaining({ code: "forbidden", kind: "forbidden", status: 403, retryable: false, nextAction: expect.stringMatching(/scope/) }),
+    });
     const text = textOf(result);
     expect(text.startsWith(`Forbidden (403): API key scope '${scope}' does not allow this action.`)).toBe(true);
     expect(text).toContain(`need the "${needs}" scope`);

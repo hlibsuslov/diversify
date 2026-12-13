@@ -34,6 +34,8 @@ const READ_TOOLS = [
   "list_unavailable_tokens",
   "get_reconciliation",
   "get_provider_status",
+  "preflight_strategy",
+  "get_run_status",
 ];
 const CONTROL_TOOLS = ["set_strategy_enabled", "emergency_stop", "resume_trading"];
 const ADMIN_TOOLS = [
@@ -49,6 +51,9 @@ const ADMIN_TOOLS = [
   "update_settings",
   "derive_wallet",
   "simulate_deposit",
+  "prepare_run",
+  "confirm_run",
+  "execute_run",
 ];
 
 describe("tool catalog", () => {
@@ -57,7 +62,12 @@ describe("tool catalog", () => {
   it("exposes the agreed tools and nothing that moves funds, reveals keys or changes the mode", () => {
     expect(tools.map((t) => t.name).sort()).toEqual([...READ_TOOLS, ...CONTROL_TOOLS, ...ADMIN_TOOLS].sort());
     for (const t of tools) expect(t.name).toMatch(/^[a-z]+(_[a-z]+)+$/);
-    expect(tools.some((t) => /withdraw|trade|live|reveal|export|mode|api_key|address_book_(add|create|delete)|execute/.test(t.name))).toBe(false);
+    // execute_run is the one exception: it buys only the strategy's own basket, within bounds the human confirmed for that run
+    // (like run_strategy_now spends a pot); no tool executes an arbitrary trade, transfer or transaction.
+    const allowed = new Set(["execute_run"]);
+    expect(
+      tools.some((t) => !allowed.has(t.name) && /withdraw|trade|live|reveal|export|mode|api_key|address_book_(add|create|delete)|execute/.test(t.name)),
+    ).toBe(false);
   });
 
   it("declares read-only and destructive hints", () => {

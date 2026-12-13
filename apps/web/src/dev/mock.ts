@@ -847,6 +847,7 @@ route("GET", "/strategies/:id/readiness", ({ params }) => {
       rentNative: null,
       nextCheckAt: halted ? new Date(Date.now() + 30 * 60_000).toISOString() : null,
       owedUsd: null,
+      kept: [],
       reference: null,
       lastExecution: null,
     };

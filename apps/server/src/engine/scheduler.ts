@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { CASH, CHAINS, formatUnits, NATIVE, normalizeAsset, type StrategyState } from "@diversify/shared";
+import { CASH, CHAINS, formatUnits, NATIVE, normalizeAsset, type ChainKey, type StrategyState } from "@diversify/shared";
 import { errorMessage, type ChainRegistry } from "../chains/registry.ts";
 import type { FeeLevel } from "../chains/types.ts";
 import type { CreditRow, Store, StrategyRow } from "../db/store.ts";
@@ -53,6 +53,13 @@ export interface BatchPlan {
   rentNative: bigint;
   /** Tokens left out of this batch because the wallet's coin can't pay for their accounts yet. */
   rentWaits: string[];
+  /**
+   * Legs that get no buy now (set aside, or no coin for their account) while the policy keeps their money: their share stays in
+   * the pot, reserved for the token (unavailableFunds "keep").
+   */
+  held: string[];
+  /** Money already reserved for a token (an earlier batch kept it) that this batch spends on that token's buy. */
+  reserved: Map<string, CreditRow[]>;
 }
 
 /** Why a pot is spent: on its schedule (false), or now because the owner or an API key asked for it. */
@@ -94,13 +101,24 @@ export class BatchScheduler {
   private prices: PriceService;
   private catalog: TokenCatalog;
   private health: AssetHealth | null;
+  private cantSign: (chain: ChainKey) => boolean;
   private waiting = new Map<string, string | null>();
   private timer: NodeJS.Timeout | null = null;
   private stopped = true;
   private running = false;
 
-  constructor(deps: { store: Store; chains: ChainRegistry; bus: EventBus; prices: PriceService; catalog: TokenCatalog; health?: AssetHealth }) {
+  constructor(deps: {
+    store: Store;
+    chains: ChainRegistry;
+    bus: EventBus;
+    prices: PriceService;
+    catalog: TokenCatalog;
+    health?: AssetHealth;
+    /** Whether buys on this chain would have to be signed now and the vault is locked (see app.ts). */
+    cantSign?: (chain: ChainKey) => boolean;
+  }) {
     this.health = deps.health ?? null;
+    this.cantSign = deps.cantSign ?? (() => false);
     this.store = deps.store;
     this.chains = deps.chains;
     this.bus = deps.bus;
@@ -166,6 +184,11 @@ export class BatchScheduler {
 
     const created: string[] = [];
     for (const group of await this.groups(s, credits)) {
+      // Buys that would wait unsigned behind a locked vault are not planned: the money stays in the pot, nothing queues up.
+      if (!group.simulated && this.cantSign(s.chain)) {
+        this.wait(s, "The vault is locked: buys can't be signed until it is unlocked; the money stays in the pot");
+        continue;
+      }
       const plan = await this.plan(s, group, force !== false, force === "owner");
       if (typeof plan === "string") {
         this.wait(s, plan);
@@ -258,22 +281,125 @@ export class BatchScheduler {
       [false, real],
       [true, sim],
     ] as const) {
-      if (!list.length) continue;
-      const byAsset = new Map<string, bigint>();
-      for (const c of list) byAsset.set(c.asset, (byAsset.get(c.asset) ?? 0n) + BigInt(c.amount));
-      let usdByAsset: Map<string, number> | null = new Map();
-      for (const [asset, amount] of byAsset) {
-        const v = await this.prices.valueUsd(s.chain, asset, amount).catch(() => null);
-        if (v === null) usdByAsset = null;
-        else usdByAsset?.set(asset, v);
-      }
-      const usd = usdByAsset ? [...usdByAsset.values()].reduce((sum, v) => sum + v, 0) : null;
-      out.push({ simulated, credits: list, byAsset, usdByAsset, usd });
+      if (list.length) out.push(await this.potOf(s, list, simulated));
     }
     return out;
   }
 
+  /** Credits as a pot: per asset, with USD values (null when one has no price). */
+  private async potOf(s: StrategyRow, credits: CreditRow[], simulated: boolean): Promise<PotGroup> {
+    const byAsset = new Map<string, bigint>();
+    for (const c of credits) byAsset.set(c.asset, (byAsset.get(c.asset) ?? 0n) + BigInt(c.amount));
+    let usdByAsset: Map<string, number> | null = new Map();
+    for (const [asset, amount] of byAsset) {
+      const v = await this.prices.valueUsd(s.chain, asset, amount).catch(() => null);
+      if (v === null) usdByAsset = null;
+      else usdByAsset?.set(asset, v);
+    }
+    const usd = usdByAsset ? [...usdByAsset.values()].reduce((sum, v) => sum + v, 0) : null;
+    return { simulated, credits, byAsset, usdByAsset, usd };
+  }
+
+  /**
+   * Plans a batch from the pot. Money reserved for a token (policy "keep": an earlier batch couldn't buy it) is spent only on that
+   * token, once it can be bought and the reserve is worth a buy within the fee limit; the rest of the pot is split as usual. Money
+   * reserved for a token no longer in the basket is free again.
+   */
   private async plan(s: StrategyRow, group: PotGroup, force: boolean, ownerForced: boolean): Promise<BatchPlan | string> {
+    const keep = s.unavailableFunds !== "redistribute";
+    const reservedAll = group.credits.filter((c) => c.reservedFor !== null);
+    if (reservedAll.length === 0) return this.planFree(s, group, force, ownerForced, keep);
+    const active = safeActive(s, new Date());
+    const basket = active ? this.store.getBasket(active.basketId) : null;
+    if (!basket) return "The active basket no longer exists";
+    const listed = new Set(basket.items.map((i) => i.token));
+    const freeCredits = group.credits.filter((c) => c.reservedFor === null || !listed.has(c.reservedFor) || c.reservedFor === CASH);
+    const base =
+      freeCredits.length > 0 ? await this.planFree(s, await this.potOf(s, freeCredits, group.simulated), force, ownerForced, keep) : "The pot is empty";
+    const held = new Set(typeof base === "string" ? [] : [...base.held, ...base.setAside]);
+    const ready = await this.reservedReady(
+      s,
+      group.simulated,
+      reservedAll.filter((c) => listed.has(c.reservedFor!) && c.reservedFor !== CASH && !held.has(c.reservedFor!)),
+      ownerForced,
+    );
+    if (ready.size === 0) {
+      if (freeCredits.length > 0) return base;
+      // Only reserved money, none of it spendable now: say for which tokens it waits, and why.
+      const waiting = [...new Set(reservedAll.map((c) => c.reservedFor!))];
+      const holds = group.simulated ? [] : this.setAside(s, waiting);
+      const names = waiting.map((t) => this.store.getToken(s.chain, t)?.symbol ?? t.slice(0, 6));
+      return `Waiting: the pot's money is kept for ${names.join(", ")} until ${waiting.length > 1 ? "they" : "it"} can be bought${holds.length ? ` (${holds.map((h) => h.text).join("; ")})` : ""}`;
+    }
+    const legOf = (token: string): Leg => ({
+      token,
+      shareBps: 0,
+      targetWeightBps: basket.items.find((i) => i.token === token)?.weightBps ?? 0,
+      currentWeightBps: null,
+    });
+    const reservedUsd = async () => {
+      let sum = 0;
+      for (const credits of ready.values())
+        for (const c of credits) sum += (await this.prices.valueUsd(s.chain, c.asset, BigInt(c.amount)).catch(() => null)) ?? 0;
+      return sum;
+    };
+    if (typeof base !== "string") {
+      const legs = [...base.legs, ...[...ready.keys()].filter((t) => !base.legs.some((l) => l.token === t)).map(legOf)];
+      return { ...base, legs, reserved: ready, totalUsd: base.totalUsd === null ? null : base.totalUsd + (await reservedUsd()) };
+    }
+    // Nothing free to plan now: a batch of the reserves alone.
+    const fees = await this.assetFees(s, new Map([...ready.values()].flat().map((c) => [c.asset, 0])));
+    const feeUsd = typeof fees === "string" ? null : fees.reduce((sum, f) => sum + f.feeUsd, 0);
+    return {
+      basketId: basket.id,
+      basketItems: JSON.stringify(basket.items),
+      totalUsd: await reservedUsd(),
+      feeEstimateUsd: feeUsd === null ? null : feeUsd * ready.size,
+      minLegUsd: null,
+      legs: [...ready.keys()].map(legOf),
+      pot: new Map(),
+      credits: [],
+      potUsd: null,
+      owed: null,
+      gasTopUp: null,
+      cashKeptUsd: 0,
+      waitForOpen: null,
+      setAside: [],
+      rentNative: 0n,
+      rentWaits: [],
+      held: [],
+      reserved: ready,
+    };
+  }
+
+  /**
+   * The reserved credits that can be spent now, per token: the token isn't set aside, a stock is in its session (or the owner forced
+   * the run), and the reserve of each input asset is worth a buy within the fee limit (simulated money pays no fees).
+   */
+  private async reservedReady(s: StrategyRow, simulated: boolean, credits: CreditRow[], ownerForced: boolean): Promise<Map<string, CreditRow[]>> {
+    const out = new Map<string, CreditRow[]>();
+    const byToken = new Map<string, CreditRow[]>();
+    for (const c of credits) byToken.set(c.reservedFor!, [...(byToken.get(c.reservedFor!) ?? []), c]);
+    const closed = !ownerForced && s.stockRules.tradingHours === "market_hours" && !isUsMarketOpen();
+    for (const [token, list] of byToken) {
+      if (!simulated && this.health?.blocked(s.chain, token)) continue;
+      if (closed && this.store.getToken(s.chain, token)?.assetClass === "stock") continue;
+      if (simulated) {
+        out.set(token, list);
+        continue;
+      }
+      const pot = await this.potOf(s, list, false);
+      if (!pot.usdByAsset) continue;
+      const fees = await this.assetFees(s, pot.usdByAsset);
+      if (typeof fees === "string") continue;
+      const fine = new Set(fees.filter((f) => f.usd >= minBuyUsd(f.feeUsd, s.maxFeePct)).map((f) => f.asset));
+      const spend = list.filter((c) => fine.has(c.asset));
+      if (spend.length) out.set(token, spend);
+    }
+    return out;
+  }
+
+  private async planFree(s: StrategyRow, group: PotGroup, force: boolean, ownerForced: boolean, keep: boolean): Promise<BatchPlan | string> {
     const usd = group.usd;
     const potLabel = usd === null ? "the pot" : `$${usd.toFixed(2)}`;
     if (!force) {
@@ -341,7 +467,9 @@ export class BatchScheduler {
       maxAssets: s.maxAssetsPerBuy,
       minLegUsd: Math.max(s.minTradeUsd ?? 0, floor?.minLegUsd ?? 0) || null,
       owedUsd: owes ? readOwed(this.store, s.id) : null,
-      ...(exclude.size ? { exclude } : {}),
+      // Policy "redistribute": a token set aside gets no leg and its share goes to the others. "keep": it keeps its leg, which
+      // buys nothing now: its money stays in the pot, reserved for it (held below).
+      ...(!keep && exclude.size ? { exclude } : {}),
     };
     let legs = splitBatch(input);
     if (!legs.length) {
@@ -386,7 +514,7 @@ export class BatchScheduler {
     let rentNative = 0n;
     let rentWaits: string[] = [];
     if (rentOf && rentWanted > 0n) {
-      const fitted = await this.fitRent(s, input, legs, rentOf, pot, gasTopUp ? (refill?.nativeOut ?? 0n) : 0n);
+      const fitted = await this.fitRent(s, input, legs, rentOf, pot, gasTopUp ? (refill?.nativeOut ?? 0n) : 0n, keep);
       if (typeof fitted === "string") return fitted;
       ({ input, legs, rent: rentNative, waits: rentWaits } = fitted);
     }
@@ -396,16 +524,26 @@ export class BatchScheduler {
     // batches of a closed weekend can't move it to the crypto legs. A batch of stock legs only waits in the pot, as it always
     // did. A run the owner forces skips this, like the schedule and the minimum batch (not the fee limit); a run an API key
     // forces does not.
+    // Policy "keep": the legs of tokens set aside or waiting for coin buy nothing now; their share stays in the pot for them.
+    const held = keep ? legs.filter((l) => exclude.has(l.token) || rentWaits.includes(l.token)).map((l) => l.token) : [];
+    const buying = legs.filter((l) => !held.includes(l.token));
+    if (buying.length === 0) {
+      const why = [
+        ...setAside.map((a) => a.text),
+        ...(rentWaits.length ? [`${rentWaits.length} token(s) wait for ${CHAINS[s.chain].nativeSymbol} for their accounts`] : []),
+      ];
+      return `Waiting: no token of this batch can be bought right now (${why.join("; ")}); the money stays in the pot`;
+    }
     let waitForOpen: BatchPlan["waitForOpen"] = null;
     if (!ownerForced && s.stockRules.tradingHours === "market_hours" && !isUsMarketOpen()) {
-      const stocks = legs.filter((l) => this.store.getToken(s.chain, l.token)?.assetClass === "stock").map((l) => l.token);
+      const stocks = buying.filter((l) => this.store.getToken(s.chain, l.token)?.assetClass === "stock").map((l) => l.token);
       const opens = nextUsMarketOpen();
-      if (stocks.length === legs.length) return `US market closed: the basket holds stocks, buying resumes ${utcMinute(opens)} UTC`;
+      if (stocks.length === buying.length) return `US market closed: the basket holds stocks, buying resumes ${utcMinute(opens)} UTC`;
       if (stocks.length > 0) waitForOpen = { at: opens, tokens: new Set(stocks) };
     }
 
     // One swap per leg and spent asset (each within the limit by construction), and the refill's: reported with the batch.
-    const feeEstimateUsd = spendFees ? legs.length * legFeeUsd + refillFeeUsd : null;
+    const feeEstimateUsd = spendFees ? buying.length * legFeeUsd + refillFeeUsd : null;
 
     // Stablecoin inputs routed to the cash leg simply stay in the wallet: remember their value.
     const cashLeg = legs.find((l) => l.token === CASH);
@@ -433,6 +571,8 @@ export class BatchScheduler {
       setAside: setAside.map((a) => a.token),
       rentNative,
       rentWaits,
+      held,
+      reserved: new Map(),
     };
   }
 
@@ -462,6 +602,7 @@ export class BatchScheduler {
     rent: Map<string, bigint>,
     pot: Map<string, bigint>,
     refillNative: bigint,
+    keep = false,
   ): Promise<{ input: SplitInput; legs: Leg[]; rent: bigint; waits: string[] } | string> {
     const driver = this.chains.get(s.chain);
     const wallet = this.store.getWallet(s.walletId)!;
@@ -489,16 +630,19 @@ export class BatchScheduler {
         else out.push(l.token);
       }
       if (out.length === 0) return { input: exclude.size ? { ...input, exclude } : input, legs, rent: used, waits };
+      const noRoom = () => {
+        const coin = CHAINS[s.chain].nativeSymbol;
+        const each = formatUnits([...rent.values()].find((v) => v > 0n) ?? 0n, CHAINS[s.chain].nativeDecimals, 6);
+        return `Waiting for ${coin}: each token new to the wallet needs ~${each} ${coin} of account rent (a refundable deposit), more than the wallet can spare above its gas reserve`;
+      };
+      // Policy "keep": the legs stay as split; the ones that don't fit are held (their money stays in the pot for them).
+      if (keep) return out.length === legs.length ? noRoom() : { input, legs, rent: used, waits: out };
       for (const t of out) {
         exclude.add(t);
         waits.push(t);
       }
       const next = splitBatch({ ...input, exclude });
-      if (next.length === 0) {
-        const coin = CHAINS[s.chain].nativeSymbol;
-        const each = formatUnits([...rent.values()].find((v) => v > 0n) ?? 0n, CHAINS[s.chain].nativeDecimals, 6);
-        return `Waiting for ${coin}: each token new to the wallet needs ~${each} ${coin} of account rent (a refundable deposit), more than the wallet can spare above its gas reserve`;
-      }
+      if (next.length === 0) return noRoom();
       legs = next;
     }
     return { input: { ...input, exclude }, legs, rent: 0n, waits };
@@ -612,7 +756,31 @@ export class BatchScheduler {
     return usd === null || feeUsd === undefined ? null : { asset: largest[0], amount: capped, usd, feeUsd, nativeOut };
   }
 
+  /**
+   * A one-time run's plan: the batch the strategy's rules make of `credit` alone (money of the wallet not yet in the pot), as a run
+   * forced now (schedule and minimum batch skipped; fee limit, set-aside tokens and, unless the owner forced it, the US session kept).
+   */
+  async planRun(s: StrategyRow, credit: CreditRow, ownerForced: boolean): Promise<BatchPlan | string> {
+    return this.plan(s, await this.potOf(s, [credit], false), true, ownerForced);
+  }
+
+  /** Commits a one-time run's plan as one batch; its buys carry the run's id (they run even while the strategy is off). */
+  commitRun(s: StrategyRow, plan: BatchPlan, runId: string, ownerForced: boolean, mode: "paper" | "live"): { batchId: string; ids: string[] } {
+    return this.commitBatch(s, false, plan, ownerForced, { id: runId, mode });
+  }
+
   private commit(s: StrategyRow, group: PotGroup, plan: BatchPlan, forced: boolean): string[] {
+    return this.commitBatch(s, group.simulated, plan, forced, null).ids;
+  }
+
+  private commitBatch(
+    s: StrategyRow,
+    simulated: boolean,
+    plan: BatchPlan,
+    forced: boolean,
+    run: { id: string; mode: "paper" | "live" } | null,
+  ): { batchId: string; ids: string[] } {
+    const group = { simulated };
     const batchId = randomUUID();
     const ids: string[] = [];
     const strategyFields = {
@@ -628,11 +796,13 @@ export class BatchScheduler {
       // An edit of the basket can land while the plan waits for prices and fees. Buys planned from the old basket would then
       // include a token that was just taken out (and slip past the cleanup of unsigned buys), so the plan starts over.
       if (JSON.stringify(this.store.getBasket(plan.basketId)?.items) !== plan.basketItems) throw new Error("Basket changed while planning; will retry");
+      const reservedCredits = [...plan.reserved.values()].flat();
+      const spent = [...plan.credits, ...reservedCredits];
       const taken = this.store.consumeCredits(
-        plan.credits.map((c) => c.id),
+        spent.map((c) => c.id),
         batchId,
       );
-      if (taken !== plan.credits.length) throw new Error("Pot changed while planning; will retry");
+      if (taken !== spent.length) throw new Error("Pot changed while planning; will retry");
       // Read and written inside the transaction: a buy sent back to the pot meanwhile has added to it (oweReturned).
       if (plan.owed === "clear") writeOwed(this.store, s.id, new Map());
       else if (plan.owed) writeOwed(this.store, s.id, owedAfter(plan.owed, plan.legs, readOwed(this.store, s.id)));
@@ -656,6 +826,8 @@ export class BatchScheduler {
           cashKeptUsd: group.simulated ? 0 : plan.cashKeptUsd,
           gasTopUp: plan.gasTopUp?.amount.toString() ?? null,
           pot: Object.fromEntries([...pot].map(([a, v]) => [a, v.toString()])),
+          ...(plan.held.length ? { held: plan.held } : {}),
+          ...(reservedCredits.length ? { reservedSpent: reservedCredits.map((c) => ({ token: c.reservedFor, asset: c.asset, amount: c.amount })) } : {}),
         },
       });
       if (plan.gasTopUp) {
@@ -672,15 +844,24 @@ export class BatchScheduler {
         });
         if (e) ids.push(e.id);
       }
+      type Buy = { leg: Leg; amount: bigint; cashIn: bigint };
+      const buysByAsset = new Map<string, Map<string, Buy>>();
+      const kept = new Map<string, bigint>(); // `${token}\u0000${asset}` → amount reserved for the token
       for (const [asset, amount] of pot) {
         const parts = splitAmount(amount, plan.legs);
         // One trade per (input, output): the unique index executions_batch_leg allows no more, and would drop a second one
         // silently while its credits stay consumed. The "keep in stablecoins" leg converts into the chain's default stablecoin,
         // which a basket leg can buy as well; their money is merged into the basket leg's trade.
-        const buys = new Map<string, { leg: Leg; amount: bigint; cashIn: bigint }>();
+        const buys = new Map<string, Buy>();
+        buysByAsset.set(asset, buys);
         plan.legs.forEach((leg, i) => {
           const part = parts[i]!;
           if (part <= 0n) return;
+          if (plan.held.includes(leg.token)) {
+            const k = `${leg.token}\u0000${asset}`;
+            kept.set(k, (kept.get(k) ?? 0n) + part);
+            return;
+          }
           let assetOut = leg.token;
           if (leg.token === CASH) {
             // "Keep in stablecoins": a stablecoin input simply stays where it is; anything else is
@@ -693,6 +874,34 @@ export class BatchScheduler {
           const cashIn = (leg.token === CASH ? part : 0n) + (same?.cashIn ?? 0n);
           buys.set(assetOut, { leg: same && leg.token === CASH ? same.leg : leg, amount: part + (same?.amount ?? 0n), cashIn });
         });
+      }
+      // Money an earlier batch kept for a token: spent on that token's buy of the same input, in this batch.
+      for (const [token, credits] of plan.reserved) {
+        const leg = plan.legs.find((l) => l.token === token)!;
+        for (const c of credits) {
+          const buys = buysByAsset.get(c.asset) ?? new Map<string, Buy>();
+          buysByAsset.set(c.asset, buys);
+          const same = buys.get(token);
+          buys.set(token, { leg: same?.leg ?? leg, amount: (same?.amount ?? 0n) + BigInt(c.amount), cashIn: same?.cashIn ?? 0n });
+        }
+      }
+      // The share of a token held back stays in the pot, reserved for it: a credit of this batch's, never a deposit.
+      for (const [k, amount] of kept) {
+        const [token, asset] = k.split("\u0000") as [string, string];
+        const symbol = this.store.getToken(s.chain, token)?.symbol ?? token.slice(0, 6);
+        this.store.addCredit({
+          strategyId: s.id,
+          walletId: s.walletId,
+          depositId: null,
+          asset,
+          amount: amount.toString(),
+          note: `Kept for ${symbol}: it can't be bought right now`,
+          simulated: group.simulated,
+          reservedFor: token,
+          sourceBatchId: batchId,
+        });
+      }
+      for (const [asset, buys] of buysByAsset) {
         for (const [assetOut, buy] of buys) {
           const merged = buy.leg.token !== CASH && buy.cashIn > 0n;
           const opens = plan.waitForOpen?.tokens.has(buy.leg.token) ? plan.waitForOpen.at : null;
@@ -712,11 +921,16 @@ export class BatchScheduler {
               currentWeightBps: buy.leg.currentWeightBps,
               cash: buy.leg.token === CASH,
               ...(merged ? { cashMergedIn: buy.cashIn.toString() } : {}),
+              // What the pot handed it: what settles against it (settlement.ts).
+              potAmountIn: buy.amount.toString(),
               // The leg as the basket names it and what it was worth: owed again if it goes back to the pot.
               legToken: buy.leg.token,
               ...(usd !== null ? { plannedUsd: usd } : {}),
               // The owner's delivery policy as it is now, copied like to_address: a later edit of the strategy never changes a buy already planned.
               ...(strategyFields.toAddress ? { delivery: s.destination.mode === "forward" ? (s.destination.delivery ?? "forward") : "forward" } : {}),
+              // A one-time run the owner (or an agent) confirmed: its buys go ahead while the strategy itself is off.
+              // …in the mode it was confirmed for: a run confirmed on paper never trades live after a switch, and the reverse.
+              ...(run ? { runId: run.id, runMode: run.mode } : {}),
               // Run now: the owner's explicit choice, which the executor's market-hours check leaves alone (as the planner did).
               ...(forced ? { forced: true } : {}),
             },
@@ -748,8 +962,33 @@ export class BatchScheduler {
         legs: plan.legs.map((l) => l.token),
       },
     );
-    return ids;
+    return { batchId, ids };
   }
+}
+
+/**
+ * The buys a plan makes, per input asset and token, the way commit() makes them (before the "keep in stablecoins" merge): each
+ * leg's part of the pot (after a gas refill), plus what was reserved for its token. `kept`: the part stays in the pot for the
+ * token (a held leg) instead of buying it.
+ */
+export function batchBuys(plan: BatchPlan): { assetIn: string; token: string; amount: bigint; leg: Leg; kept: boolean }[] {
+  const out: { assetIn: string; token: string; amount: bigint; leg: Leg; kept: boolean }[] = [];
+  for (const [asset, total] of plan.pot) {
+    const amount = plan.gasTopUp?.asset === asset ? total - plan.gasTopUp.amount : total;
+    const parts = splitAmount(amount, plan.legs);
+    plan.legs.forEach((leg, i) => {
+      if (parts[i]! > 0n) out.push({ assetIn: asset, token: leg.token, amount: parts[i]!, leg, kept: plan.held.includes(leg.token) });
+    });
+  }
+  for (const [token, credits] of plan.reserved) {
+    const leg = plan.legs.find((l) => l.token === token)!;
+    for (const c of credits) {
+      const same = out.find((b) => b.assetIn === c.asset && b.token === token && !b.kept);
+      if (same) same.amount += BigInt(c.amount);
+      else out.push({ assetIn: c.asset, token, amount: BigInt(c.amount), leg, kept: false });
+    }
+  }
+  return out;
 }
 
 function safeActive(s: StrategyRow, now: Date) {

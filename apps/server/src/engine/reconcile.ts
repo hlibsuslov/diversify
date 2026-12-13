@@ -178,6 +178,7 @@ interface CreditDbRow {
   amount: string;
   deposit_id: string | null;
   source_execution_id: string | null;
+  source_batch_id: string | null;
   batch_id: string | null;
 }
 
@@ -194,12 +195,13 @@ export function reconcileStrategy(store: Store, strategyId: string): StrategyRec
   };
 
   const credits = store.db
-    .prepare("SELECT asset, amount, deposit_id, source_execution_id, batch_id FROM credits WHERE strategy_id = ? AND simulated = 0")
+    .prepare("SELECT asset, amount, deposit_id, source_execution_id, source_batch_id, batch_id FROM credits WHERE strategy_id = ? AND simulated = 0")
     .all(strategyId) as unknown as CreditDbRow[];
   for (const c of credits) {
     const b = bucket(c.asset);
     const amount = BigInt(c.amount);
-    if (c.source_execution_id === null) b.deposited += amount;
+    // Money a buy gave back, or a batch kept for a token, came out of the pot before: only the rest came in from outside.
+    if (c.source_execution_id === null && c.source_batch_id === null) b.deposited += amount;
     if (c.batch_id === null) b.available += amount;
     else if (c.batch_id.startsWith("ignored:")) b.ignored += amount;
     else b.consumed += amount;
