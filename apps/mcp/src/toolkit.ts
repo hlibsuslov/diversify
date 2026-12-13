@@ -41,14 +41,37 @@ export interface ToolDef<S extends Shape> {
 
 /** A problem with the caller's input that the model can fix. */
 export class ToolError extends Error {
-  constructor(message: string) {
+  readonly nextAction: string | null;
+  constructor(message: string, nextAction: string | null = null) {
     super(message);
     this.name = "ToolError";
+    this.nextAction = nextAction;
   }
 }
 
-export function errorResult(message: string): CallToolResult {
-  return { isError: true, content: [{ type: "text", text: withUntrustedNote(message) }] };
+/**
+ * A failure the agent can act on without parsing prose: structuredContent.error carries a stable code, the HTTP status, whether
+ * repeating the same call later can help, and the next action; the text says the same for a person.
+ */
+export function errorResult(
+  message: string,
+  error: { code: string; kind?: string; status?: number | null; retryable?: boolean; nextAction?: string | null } = { code: "error" },
+): CallToolResult {
+  const next = error.nextAction ? `\nNext: ${error.nextAction}` : "";
+  return {
+    isError: true,
+    content: [{ type: "text", text: withUntrustedNote(`${message}${next}`) }],
+    structuredContent: {
+      error: {
+        code: error.code,
+        kind: error.kind ?? error.code,
+        status: error.status ?? null,
+        message,
+        retryable: error.retryable ?? false,
+        nextAction: error.nextAction ?? null,
+      },
+    },
+  };
 }
 
 export function issuesText(error: z.ZodError): string {
@@ -70,13 +93,27 @@ export function defineTool<S extends Shape>(def: ToolDef<S>): Tool {
     annotations: def.annotations,
     async call(rawArgs, ctx) {
       const parsed = schema.safeParse(rawArgs ?? {});
-      if (!parsed.success) return errorResult(`Invalid arguments: ${issuesText(parsed.error)}`);
+      if (!parsed.success) {
+        return errorResult(`Invalid arguments: ${issuesText(parsed.error)}`, {
+          code: "invalid_arguments",
+          nextAction: "Fix the arguments as listed and call again.",
+        });
+      }
       try {
         const out = await def.run(parsed.data, ctx);
         return { content: [{ type: "text", text: withUntrustedNote(out.text) }], structuredContent: out.data };
       } catch (error) {
-        if (error instanceof DiversifyApiError || error instanceof ToolError) return errorResult(error.message);
-        return errorResult(`Unexpected error: ${error instanceof Error ? error.message : String(error)}`);
+        if (error instanceof DiversifyApiError) {
+          return errorResult(error.message, {
+            code: error.code ?? error.kind,
+            kind: error.kind,
+            status: error.status,
+            retryable: error.retryable,
+            nextAction: error.nextAction,
+          });
+        }
+        if (error instanceof ToolError) return errorResult(error.message, { code: "invalid_input", nextAction: error.nextAction });
+        return errorResult(`Unexpected error: ${error instanceof Error ? error.message : String(error)}`, { code: "unexpected" });
       }
     },
   };

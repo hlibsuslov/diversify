@@ -65,12 +65,23 @@ export type ApiErrorKind = "auth" | "forbidden" | "not_found" | "invalid" | "rej
 export class DiversifyApiError extends Error {
   readonly kind: ApiErrorKind;
   readonly status: number | null;
+  /** The API's own error code (plan_changed, vault_locked, …), when it gave one. */
+  readonly code: string | null;
+  /** What to do about it, from the API or worked out from the kind of failure. */
+  readonly nextAction: string | null;
 
-  constructor(kind: ApiErrorKind, message: string, status: number | null = null) {
+  constructor(kind: ApiErrorKind, message: string, status: number | null = null, extra: { code?: string | null; nextAction?: string | null } = {}) {
     super(message);
     this.name = "DiversifyApiError";
     this.kind = kind;
     this.status = status;
+    this.code = extra.code ?? null;
+    this.nextAction = extra.nextAction ?? null;
+  }
+
+  /** Worth retrying the same call later, unchanged. */
+  get retryable(): boolean {
+    return this.kind === "rate_limited" || this.kind === "server" || this.kind === "network" || this.kind === "timeout" || this.status === 423;
   }
 }
 
@@ -94,18 +105,45 @@ function snippet(text: string): string {
   return flat.length > 200 ? `${flat.slice(0, 200)}...` : flat;
 }
 
-function serverMessage(raw: string): string {
+function serverBody(raw: string): { message: string; code: string | null; nextAction: string | null } {
   try {
     const parsed = ErrorBody.safeParse(JSON.parse(raw));
-    if (parsed.success) return parsed.data.message || parsed.data.error;
+    if (parsed.success) return { message: parsed.data.message || parsed.data.error, code: parsed.data.error, nextAction: parsed.data.nextAction ?? null };
   } catch {
     // Not JSON: fall through to the raw text.
   }
-  return snippet(raw);
+  return { message: snippet(raw), code: null, nextAction: null };
 }
 
 export function mapHttpError(status: number, raw: string, retryAfter: string | null): DiversifyApiError {
-  const message = serverMessage(raw);
+  const body = serverBody(raw);
+  const err = mapStatus(status, body.message, retryAfter);
+  return new DiversifyApiError(err.kind, err.message, err.status, { code: body.code, nextAction: body.nextAction ?? defaultNextAction(err.kind, retryAfter) });
+}
+
+/** What an agent can do about a failure the API gave no advice for. */
+function defaultNextAction(kind: ApiErrorKind, retryAfter: string | null): string | null {
+  switch (kind) {
+    case "auth":
+      return "Check DIVERSIFY_API_KEY, or ask the owner for a new key.";
+    case "forbidden":
+      return "Ask the owner for a key with the needed scope, or for the owner to do it in the panel.";
+    case "not_found":
+      return "List the resources again to get valid ids.";
+    case "invalid":
+      return "Fix the arguments as the message says and call again.";
+    case "rate_limited":
+      return `Retry after ${retryAfter ?? "a few"} seconds.`;
+    case "server":
+    case "network":
+    case "timeout":
+      return "Retry the same call later; if it keeps failing, check get_provider_status.";
+    default:
+      return null;
+  }
+}
+
+function mapStatus(status: number, message: string, retryAfter: string | null): DiversifyApiError {
   const detail = message ? `: ${message}` : "";
   if (status === 401) {
     return new DiversifyApiError(
@@ -164,12 +202,16 @@ export function createClient(config: ClientConfig, fetchImpl: typeof fetch = (..
       text = await res.text();
     } catch (error) {
       if (error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError")) {
-        throw new DiversifyApiError("timeout", `diversify did not answer ${label} within ${Math.round(timeoutMs / 1000)} s.`);
+        throw new DiversifyApiError("timeout", `diversify did not answer ${label} within ${Math.round(timeoutMs / 1000)} s.`, null, {
+          nextAction: "Read the state before repeating a change (for a run: get_run_status); then retry.",
+        });
       }
       const cause = error instanceof Error && error.cause instanceof Error ? error.cause.message : error instanceof Error ? error.message : "unknown error";
       throw new DiversifyApiError(
         "network",
         `Cannot reach diversify at ${config.baseUrl} (${cause}). Check that the server is running and DIVERSIFY_URL is correct.`,
+        null,
+        { nextAction: "Check that the server is running and DIVERSIFY_URL is right, then retry." },
       );
     }
 

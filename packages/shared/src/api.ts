@@ -1052,7 +1052,8 @@ export const ApiKeyCreate = z.object({ name: z.string().min(1).max(64), scope: A
 /** Returned once at creation; only a hash is stored. */
 export const ApiKeyCreated = ApiKey.extend({ secret: z.string() });
 
-export const ErrorBody = z.object({ error: z.string(), message: z.string() });
+/** Every error the API answers: a stable code, a message, and (when there is one) what the caller can do about it. */
+export const ErrorBody = z.object({ error: z.string(), message: z.string(), nextAction: z.string().optional() });
 
 // ---------- Non-custodial vaults (connect a wallet instead of handing over keys) ----------
 

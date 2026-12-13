@@ -32,6 +32,7 @@ import {
 } from "@diversify/shared";
 import { DiversifyApiError } from "./client.ts";
 import { adminTools } from "./admin-tools.ts";
+import { runAdminTools, runReadTools } from "./run-tools.ts";
 import {
   addressBookText,
   analyticsText,
@@ -426,6 +427,7 @@ function readTools(): Tool[] {
             a.reason ? untrusted(a.reason, 200) : null,
             a.nextCheckAt ? `next check ${a.nextCheckAt}` : null,
             a.owedUsd ? `owed $${a.owedUsd.toFixed(2)}` : null,
+            a.kept.length ? `kept in the pot for it: ${a.kept.map((k) => `${k.amount} of ${k.asset}`).join(", ")} (base units)` : null,
             a.reference
               ? `reference $${a.reference.priceUsd.toFixed(2)} from ${a.reference.source} (quoted ${a.reference.quoteTime ?? "time unknown"}, fetched ${a.reference.fetchedAt})`
               : null,
@@ -629,7 +631,7 @@ function readTools(): Tool[] {
 }
 
 export function createTools(): Tool[] {
-  return [...readTools(), ...adminTools()];
+  return [...readTools(), ...runReadTools(), ...adminTools(), ...runAdminTools()];
 }
 
 /** Registers every tool on an MCP server. */
