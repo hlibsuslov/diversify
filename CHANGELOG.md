@@ -11,6 +11,21 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 
 ### Added
 
+- **One-time runs.** Buy one batch of a strategy's basket with money already on its wallet, without switching the strategy
+  on: `GET /api/strategies/:id/preflight` (mode, emergency stop, vault, chain, free balances, each token's readiness, every
+  blocker with a next action), `POST /api/runs` (the plan with its bounds: amount, tokens, most network fees, mode, a
+  10-minute expiry, and a hash), `POST /api/runs/:id/confirm` (that hash, once; a live plan needs `acknowledgeLive`),
+  `POST /api/runs/:id/execute` (only within the bounds, otherwise `plan_changed`), `GET /api/runs/:id` (status and report:
+  each buy, its transaction, why one was skipped, what went back to the pot). MCP: `preflight_strategy`, `prepare_run`,
+  `confirm_run`, `execute_run`, `get_run_status`. See [docs/ONE_TIME_RUNS.md](docs/ONE_TIME_RUNS.md).
+- **Machine-readable MCP errors.** Every tool error has `structuredContent.error`: `code`, `kind`, `status`, `retryable` and
+  `nextAction`; API errors carry `nextAction` where there is one.
+- **`unavailableFunds`** (strategy): `keep` (default) leaves the share of a token that can't be bought in the pot,
+  reserved for it, and spends it on that token once it can be bought; `redistribute` spends it on the other tokens (the
+  token is then owed it). In the panel under Advanced settings › Limits.
+- **`stockRules.closedMarket`**: `wait` (default) or `last_close`, which, with trading hours "any", checks the premium of a
+  stock buy outside the US session against the last price of the latest session (at most four days old).
+
 - **Readiness of every basket token.** `GET /api/strategies/:id/readiness` says per token what the next batch does and why
   (ready, accumulating, awaiting the session, thin pool, coin needed for account rent, no reference price, no route,
   deferred, infrastructure error), with the planned amount, the next check, what it is owed, the reference price used
@@ -130,6 +145,12 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
   multiplier on Solana xStocks, and min(1, multiplier) on bStocks.
 
 ### Fixed
+
+- **A locked vault no longer queues buys.** Buys that would need a signature are not planned while it is locked, and one
+  already planned waits without quotes or attempts until it is unlocked.
+- **Missing liquidity data is not a thin pool**: it waits a short while as a data problem (`liquidity_unknown`).
+- **Stock buys wait around a corporate action**: within two hours of an announced xStocks multiplier change.
+- **Balance read errors no longer show RPC URLs**, and every stored or shown error text has URLs cut to their host.
 
 - **Money of a failed buy is no longer lost from the pot.** A batch buy that ends without spending (failed after its
   retries, skipped, cancelled by the operator, reverted on chain, expired) gives its money back to the pot in the same
