@@ -26,6 +26,7 @@ import { registerBookRoutes } from "./routes-book.ts";
 import { registerVaultRoutes } from "./routes-vaults.ts";
 import { registerStrategyRoutes } from "./routes-strategies.ts";
 import { registerTradingRoutes } from "./routes-trading.ts";
+import { registerDiagnosticsRoutes } from "./routes-diagnostics.ts";
 
 declare module "fastify" {
   interface FastifyRequest {
@@ -67,6 +68,8 @@ const OWNER_ONLY: [RegExp, RegExp][] = [
   [/^DELETE$/, /^\/api\/wallets\/[^/]+$/],
   [/.*/, /^\/api\/auth\/(link|admins)(\/|$)/],
   [/^(POST|PUT|PATCH|DELETE)$/, /^\/api\/settings\/sources(\/|$)/],
+  // Writes credits back to the pots: the owner's decision after reading the dry run.
+  [/^POST$/, /^\/api\/diagnostics\/reconciliation\/repair$/],
 ];
 
 /** read: reads, quotes and analysis. control: + strategy on/off and the kill switch. admin: + configuration. */
@@ -147,6 +150,7 @@ export async function buildServer(app: App): Promise<FastifyInstance> {
   registerReadyRoute(api, app);
   registerKeyRoutes(api, app);
   registerTradingRoutes(api, app);
+  registerDiagnosticsRoutes(api, app);
   registerStrategyRoutes(api, app);
   registerIntegrationRoutes(api, app);
   registerBookRoutes(api, app);

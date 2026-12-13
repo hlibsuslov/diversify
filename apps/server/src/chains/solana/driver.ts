@@ -75,6 +75,8 @@ import {
   messageFeeLamports,
   type DirectSwapIntent,
 } from "./swap-guard.ts";
+import type { ProviderStatus } from "@diversify/shared";
+import { Breaker } from "../../lib/backoff.ts";
 import { JupiterClient, JupiterError, type JupiterPriorityLevel, type JupiterToken } from "./jupiter.ts";
 import { addressFromSolanaSecret, generateSolanaKey, isValidSolanaAddress, parseSolanaSecret } from "./keys.ts";
 
@@ -214,6 +216,8 @@ export class SolanaDriver implements ChainDriver {
   readonly chain: ChainKey;
   readonly kind = "solana" as const;
   private readonly rpc: Rpc<SolanaRpcApi>;
+  /** The RPC endpoints and their health (see RpcPool). */
+  readonly rpcPool: RpcPool;
   private readonly commitment: "confirmed" | "finalized";
   private readonly jupiter: JupiterClient;
   private readonly priorityFeeMaxLamports: number;
@@ -226,7 +230,8 @@ export class SolanaDriver implements ChainDriver {
     const priorityFee = options.priorityFeeMaxLamports ?? DEFAULT_PRIORITY_FEE_MAX_LAMPORTS;
     if (!Number.isSafeInteger(priorityFee) || priorityFee < 0) throw new Error("priorityFeeMaxLamports must be a non-negative integer");
     this.chain = options.chain;
-    this.rpc = createSolanaRpcFromTransport(failoverTransport([options.rpcUrl, ...(options.fallbackRpcUrls ?? [])]));
+    this.rpcPool = new RpcPool([options.rpcUrl, ...(options.fallbackRpcUrls ?? [])]);
+    this.rpc = createSolanaRpcFromTransport(this.rpcPool.transport);
     this.commitment = options.commitment;
     this.priorityFeeMaxLamports = priorityFee;
     this.jupiter = new JupiterClient({ baseUrl: options.jupiterBaseUrl, apiKey: options.jupiterApiKey, minIntervalMs: options.jupiterMinIntervalMs });
@@ -1115,31 +1120,90 @@ function isAlreadyProcessed(err: unknown, depth = 0): boolean {
 }
 
 /**
- * Spreads requests over several RPC endpoints and, when one answers with an HTTP error (429 rate limit, 5xx) or
- * a network failure, retries the same request on the next one. JSON-RPC errors are answers, not failures, and
- * come back as is. Free public endpoints rate-limit hard, so one of them alone makes scans and balances flaky.
+ * Several RPC endpoints, each with its own health. Requests go round-robin over the endpoints whose circuit is closed; when one
+ * answers with an HTTP error (429 rate limit, 5xx), a network failure or a refusal (a method a free endpoint won't serve), the same
+ * request is retried on the next one and the failure counts against that endpoint. Three failures in a row skip it for a growing,
+ * jittered wait. When every endpoint is skipped they are still tried, the one that has waited longest first: a request is never
+ * refused only because the endpoints were unhealthy a moment ago. JSON-RPC errors that are answers come back as they are.
+ *
+ * Reads only: nothing is re-sent here that could spend twice. A broadcast that fails on one endpoint and is retried on another is
+ * the same signed transaction (same signature), which a chain accepts at most once.
  */
-function failoverTransport(urls: string[]): RpcTransport {
-  const transports = [...new Set(urls)].map((url) => createDefaultRpcTransport({ url }));
-  let next = 0;
-  return (async (config: Parameters<RpcTransport>[0]) => {
-    const start = next++ % transports.length;
-    let last: unknown;
-    for (let i = 0; i < transports.length; i++) {
+export class RpcPool {
+  readonly endpoints: { url: string; label: string; breaker: Breaker; send: RpcTransport }[];
+  private next = 0;
+
+  constructor(urls: string[], opts: { random?: () => number; create?: (url: string) => RpcTransport } = {}) {
+    const create = opts.create ?? ((url: string) => createDefaultRpcTransport({ url }));
+    this.endpoints = [...new Set(urls)].map((url) => ({
+      url,
+      label: endpointLabel(url),
+      breaker: new Breaker({ ...(opts.random ? { random: opts.random } : {}) }),
+      send: create(url),
+    }));
+  }
+
+  /** Closed circuits first, round-robin; then the open ones, the one that reopens soonest first. */
+  order(now = Date.now()): number[] {
+    const n = this.endpoints.length;
+    const start = this.next++ % n;
+    const rotated = Array.from({ length: n }, (_, i) => (start + i) % n);
+    const closed = rotated.filter((i) => this.endpoints[i]!.breaker.canTry(now));
+    const open = rotated.filter((i) => !this.endpoints[i]!.breaker.canTry(now)).sort((a, b) => this.endpoints[a]!.breaker.openUntil - this.endpoints[b]!.breaker.openUntil);
+    return [...closed, ...open];
+  }
+
+  readonly transport = (async (config: Parameters<RpcTransport>[0]) => {
+    const order = this.order();
+    let last: unknown = null;
+    for (const [k, i] of order.entries()) {
+      const endpoint = this.endpoints[i]!;
       try {
-        const res = await transports[(start + i) % transports.length]!(config);
+        const res = await endpoint.send(config);
         // Some free endpoints answer a method they don't serve (or a rate limit) with a JSON-RPC error: try the next.
-        if (isEndpointRefusal(res) && i < transports.length - 1) {
-          last = null;
-          continue;
+        if (isEndpointRefusal(res)) {
+          endpoint.breaker.failure("refused the request (rate limit or method not served)");
+          if (k < order.length - 1) continue;
+          return res;
         }
+        endpoint.breaker.success();
         return res;
       } catch (err) {
+        endpoint.breaker.failure(scrubUrls(err instanceof Error ? err.message : String(err)));
         last = err;
       }
     }
     throw last ?? new Error("Every Solana RPC endpoint refused the request");
   }) as RpcTransport;
+
+  status(chain: string): ProviderStatus[] {
+    const now = Date.now();
+    return this.endpoints.map((e, i) => ({
+      id: `rpc:${chain}:${i}`,
+      kind: "rpc" as const,
+      label: e.label,
+      configured: true,
+      state: e.breaker.state(now),
+      consecutiveFailures: e.breaker.failures,
+      lastError: e.breaker.lastError,
+      lastSuccessAt: e.breaker.lastSuccessAt === null ? null : new Date(e.breaker.lastSuccessAt).toISOString(),
+      openUntil: e.breaker.openUntil > now ? new Date(e.breaker.openUntil).toISOString() : null,
+    }));
+  }
+}
+
+/** Error texts can quote the endpoint: every URL in them is cut down to its host, so no API key in a path or query is shown. */
+function scrubUrls(text: string): string {
+  return text.replace(/https?:\/\/[^\s"'<>]+/g, (url) => endpointLabel(url));
+}
+
+/** The host only: RPC URLs often carry an API key in their path or query, which must never be shown. */
+function endpointLabel(url: string): string {
+  try {
+    return new URL(url).host;
+  } catch {
+    return "rpc";
+  }
 }
 
 /** JSON-RPC answers that mean "not here" rather than "no": rate limits and methods a free endpoint won't serve. */

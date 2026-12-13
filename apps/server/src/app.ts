@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
-import { setExplorerOverrides } from "@diversify/shared";
+import { AssetHealth } from "./engine/asset-health.ts";
+import { setExplorerOverrides, type ProviderStatus } from "@diversify/shared";
 import { Auth } from "./api/auth.ts";
 import { analytics } from "./api/routes-strategies.ts";
 import { ChainRegistry } from "./chains/registry.ts";
@@ -34,6 +35,8 @@ export interface App {
   /** Owner reports and emergency controls over Telegram; polls only once configured. */
   telegram: TelegramBot;
   autoUnlocked: boolean;
+  /** Health of the outside providers the engine depends on: reference prices, RPC endpoints. */
+  providerStatus(): ProviderStatus[];
   /** Starts background loops (monitor, executor, market data). Tests drive them manually instead. */
   start(): Promise<void>;
   /** Stops the loops and waits (up to the grace period) for scans and trade steps in progress; call before stop() on shutdown. */
@@ -56,13 +59,15 @@ export async function createApp(config: Config, opts: { dbPath?: string } = {}):
   const chains = new ChainRegistry(config, store);
   const catalog = new TokenCatalog(store, chains, bus, {
     coingecko: { apiKey: config.coingeckoApiKey },
+    pyth: { apiKey: config.pythApiKey, ...(config.pythUrl ? { baseUrl: config.pythUrl } : {}) },
     ...(config.mode === "on_demand" && { ranksTtlMs: ON_DEMAND_RANKS_TTL_MS }),
   });
   const prices = new PriceService(catalog);
   const monitor = new DepositMonitor({ store, chains, bus, prices, catalog, pollMs: config.pollMs, pollIdleMs: config.pollIdleMs });
   const readiness = new Readiness({ store, monitor, mode: config.mode });
-  const executor = new Executor({ store, chains, vault, bus, prices, catalog, config });
-  const scheduler = new BatchScheduler({ store, chains, bus, prices, catalog });
+  const health = new AssetHealth(store);
+  const executor = new Executor({ store, chains, vault, bus, prices, catalog, config, health });
+  const scheduler = new BatchScheduler({ store, chains, bus, prices, catalog, health });
   const auth = new Auth(store, config);
 
   let autoUnlocked = false;
@@ -96,6 +101,7 @@ export async function createApp(config: Config, opts: { dbPath?: string } = {}):
     readiness,
     auth,
     autoUnlocked,
+    providerStatus: () => [...catalog.references.status(), ...chains.providerStatus()],
     telegram: new TelegramBot({ config, store, bus, vault, chains, prices, scheduler, analytics: (includePaper) => analytics(app, "all", includePaper) }),
     async start() {
       const startedAt = Date.now();

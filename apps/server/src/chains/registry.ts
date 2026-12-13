@@ -1,4 +1,4 @@
-import { CHAINS, type ChainKey, type ChainStatus, type Sources } from "@diversify/shared";
+import { CHAINS, type ChainKey, type ChainStatus, type ProviderStatus, type Sources } from "@diversify/shared";
 import type { Config } from "../config.ts";
 import type { Store } from "../db/store.ts";
 import { EvmDriver } from "./evm/driver.ts";
@@ -77,6 +77,13 @@ export class ChainRegistry {
   reportError(chain: ChainKey, err: unknown): void {
     const prev = this.health.get(chain);
     this.health.set(chain, { healthy: false, head: prev?.head ?? null, lastError: errorMessage(err), lastCheckedAt: new Date().toISOString() });
+  }
+
+  /** Health of each RPC endpoint of the chains in use (Solana: per-endpoint circuit breakers). */
+  providerStatus(): ProviderStatus[] {
+    const out: ProviderStatus[] = [];
+    for (const [chain, driver] of this.drivers) if (driver instanceof SolanaDriver) out.push(...driver.rpcPool.status(chain));
+    return out;
   }
 
   status(): ChainStatus[] {

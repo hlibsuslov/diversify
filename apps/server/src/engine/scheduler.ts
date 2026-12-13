@@ -5,6 +5,7 @@ import type { FeeLevel } from "../chains/types.ts";
 import type { CreditRow, Store, StrategyRow } from "../db/store.ts";
 import { publicExecution } from "../db/store.ts";
 import type { TokenCatalog } from "../tokens/catalog.ts";
+import type { AssetHealth } from "./asset-health.ts";
 import { activeBasket, holdingsInScope, intervalDue, nextIntervalRun, owedAfter, splitAmount, splitBatch, type Leg, type SplitInput } from "./allocator.ts";
 import type { EventBus } from "./events.ts";
 import { buyFee, feeFloor, legFloor, minBuyUsd, usdText, type AssetFee } from "./fees.ts";
@@ -51,6 +52,15 @@ export interface BatchPlan {
 /** Why a pot is spent: on its schedule (false), or now because the owner or an API key asked for it. */
 export type RunForce = false | "owner" | "agent";
 
+/**
+ * Retry storm: this many buys planned within the window and none confirmed means the strategy keeps planning money that can't be
+ * spent (every token refused, an outage the per-token checks don't cover). It is paused for STORM_PAUSE_MS, and again for as long as
+ * the window still shows the storm; the money stays in the pot. A confirmed buy ends it.
+ */
+export const STORM_WINDOW_MS = 60 * 60_000;
+export const STORM_MIN_BUYS = 30;
+export const STORM_PAUSE_MS = 60 * 60_000;
+
 /** A refill takes at most this share of a batch (15%), so small deposits still mostly buy the basket. */
 const GAS_MAX_SHARE_BPS = 1_500n;
 
@@ -75,12 +85,14 @@ export class BatchScheduler {
   private bus: EventBus;
   private prices: PriceService;
   private catalog: TokenCatalog;
+  private health: AssetHealth | null;
   private waiting = new Map<string, string | null>();
   private timer: NodeJS.Timeout | null = null;
   private stopped = true;
   private running = false;
 
-  constructor(deps: { store: Store; chains: ChainRegistry; bus: EventBus; prices: PriceService; catalog: TokenCatalog }) {
+  constructor(deps: { store: Store; chains: ChainRegistry; bus: EventBus; prices: PriceService; catalog: TokenCatalog; health?: AssetHealth }) {
+    this.health = deps.health ?? null;
     this.store = deps.store;
     this.chains = deps.chains;
     this.bus = deps.bus;
@@ -116,6 +128,11 @@ export class BatchScheduler {
         const cooldown = this.store.getKv<{ until: number; reason: string }>(`cooldown:${s.id}`);
         if (cooldown && cooldown.until > Date.now()) {
           this.waiting.set(s.id, `Paused until ${new Date(cooldown.until).toISOString().slice(11, 16)} UTC: ${cooldown.reason}`);
+          continue;
+        }
+        const storm = this.retryStorm(s);
+        if (storm) {
+          this.waiting.set(s.id, storm);
           continue;
         }
         await this.run(s, false).catch((err) => {
@@ -177,6 +194,18 @@ export class BatchScheduler {
 
   // -------------------------------------------------------------------------------------------
 
+  /** Pauses a strategy caught in a retry storm (see STORM_MIN_BUYS) and says why; null when there is none. */
+  private retryStorm(s: StrategyRow): string | null {
+    const now = Date.now();
+    const { created, confirmed } = this.store.buyOutcomesSince(s.id, new Date(now - STORM_WINDOW_MS).toISOString());
+    if (created < STORM_MIN_BUYS || confirmed > 0) return null;
+    const until = now + STORM_PAUSE_MS;
+    const reason = `retry storm: ${created} buys planned in the last hour and none went through; the money stays in the pot`;
+    this.store.setKv(`cooldown:${s.id}`, { until, reason });
+    this.bus.logThrottled(`storm:${s.id}`, STORM_PAUSE_MS, "warn", "scheduler.retry_storm", `${s.name}: ${reason}`, { strategyId: s.id, created });
+    return `Paused until ${new Date(until).toISOString().slice(11, 16)} UTC: ${reason}`;
+  }
+
   private wait(s: StrategyRow, reason: string | null): string[] {
     this.waiting.set(s.id, reason);
     return [];
@@ -204,7 +233,7 @@ export class BatchScheduler {
   private async groups(s: StrategyRow, credits: CreditRow[]): Promise<PotGroup[]> {
     const real: CreditRow[] = [];
     const sim: CreditRow[] = [];
-    for (const c of credits) (c.depositId && this.store.getDeposit(c.depositId)?.simulated ? sim : real).push(c);
+    for (const c of credits) (c.simulated || (c.depositId && this.store.getDeposit(c.depositId)?.simulated) ? sim : real).push(c);
     const out: PotGroup[] = [];
     for (const [simulated, list] of [
       [false, real],
@@ -244,6 +273,14 @@ export class BatchScheduler {
     const basket = active ? this.store.getBasket(active.basketId) : null;
     if (!basket) return "The active basket no longer exists";
 
+    // Tokens set aside (no route, no reference price, a halt, …) get no leg until their next check; they keep their weight. Simulated
+    // money skips this: it never asks the DEX for a route that could fail.
+    const setAside = group.simulated ? [] : this.setAside(s, basket.items.map((i) => i.token));
+    const exclude = new Set(setAside.map((a) => a.token));
+    if (basket.items.length > 0 && basket.items.every((i) => exclude.has(i.token) || i.weightBps <= 0)) {
+      return `Waiting: no token of the basket can be bought right now (${setAside.map((a) => a.text).join("; ")})`;
+    }
+
     // Without catch-up the split is by weights alone: no holdings are read (or priced).
     const holdings =
       s.catchUpBps > 0
@@ -280,6 +317,7 @@ export class BatchScheduler {
       maxAssets: s.maxAssetsPerBuy,
       minLegUsd: Math.max(s.minTradeUsd ?? 0, floor?.minLegUsd ?? 0) || null,
       owedUsd: owes ? readOwed(this.store, s.id) : null,
+      ...(exclude.size ? { exclude } : {}),
     };
     let legs = splitBatch(input);
     if (!legs.length) {
@@ -354,6 +392,19 @@ export class BatchScheduler {
       cashKeptUsd,
       waitForOpen,
     };
+  }
+
+  /** The basket's tokens that are set aside right now, each with why and until when (asset health). */
+  private setAside(s: StrategyRow, tokens: string[]): { token: string; text: string }[] {
+    if (!this.health) return [];
+    const out: { token: string; text: string }[] = [];
+    for (const token of tokens) {
+      const status = this.health.blocked(s.chain, token);
+      if (!status) continue;
+      const symbol = this.store.getToken(s.chain, token)?.symbol ?? token.slice(0, 6);
+      out.push({ token, text: `${symbol}: ${status.reason ?? status.reasonCode ?? "unavailable"}, next check ${utcMinute(new Date(status.nextCheckAt))} UTC` });
+    }
+    return out;
   }
 
   /**

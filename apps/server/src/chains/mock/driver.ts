@@ -32,6 +32,19 @@ export const MOCK_TOKENS: (TokenMeta & { priceUsd: number })[] = [
   { address: "0x00000000000000000000000000000000000000d4", symbol: "mDOGE", name: "Mock Doge", decimals: 8, priceUsd: 0.31 },
   { address: "0x00000000000000000000000000000000000000e5", symbol: "mRUG", name: "Mock Honeypot", decimals: 18, priceUsd: 0.0001 },
 ];
+/**
+ * Test hook: more simulator tokens (a 20-token basket, a thin pool). Registered per process (each test file runs in its own),
+ * read wherever MOCK_TOKENS is: the driver, the price service. `poolDepthUsd` overrides the pool depth of that token.
+ */
+const EXTRA_TOKENS: (TokenMeta & { priceUsd: number; poolDepthUsd?: number })[] = [];
+export function registerMockToken(t: TokenMeta & { priceUsd: number; poolDepthUsd?: number }): void {
+  const address = t.address.toLowerCase();
+  if (!findMockToken(address)) EXTRA_TOKENS.push({ ...t, address });
+}
+export function findMockToken(address: string): (TokenMeta & { priceUsd: number; poolDepthUsd?: number }) | undefined {
+  const a = address.toLowerCase();
+  return MOCK_TOKENS.find((x) => x.address === a) ?? EXTRA_TOKENS.find((x) => x.address === a);
+}
 export const MOCK_NATIVE_PRICE_USD = 600;
 const POOL_DEPTH_USD = 2_000_000;
 const FEE_PER_TX = 21_000n * 3_000_000_000n; // 0.000063 MOCK
@@ -117,7 +130,7 @@ export class MockDriver implements ChainDriver {
   }
   async getTokenMeta(asset: string): Promise<TokenMeta> {
     if (asset === NATIVE) return { address: NATIVE, symbol: "MOCK", name: "Mock coin", decimals: 18 };
-    const t = MOCK_TOKENS.find((x) => x.address === asset.toLowerCase());
+    const t = findMockToken(asset);
     if (!t) throw new Error(`Unknown mock token ${asset}`);
     return { address: t.address, symbol: t.symbol, name: t.name, decimals: t.decimals };
   }
@@ -137,7 +150,7 @@ export class MockDriver implements ChainDriver {
       minOut: (expectedOut * BigInt(10_000 - req.slippageBps)) / 10_000n,
       priceImpactBps: impact === null ? null : Math.max(0, impact),
       route: `${inMeta.symbol} → ${outMeta.symbol} (mock pool)`,
-      liquidityUsd: req.assetOut === MOCK_TOKENS[4]!.address ? 900 : POOL_DEPTH_USD,
+      liquidityUsd: req.assetOut === MOCK_TOKENS[4]!.address ? 900 : this.depthOf(req.assetOut),
       gasEstimate: FEE_PER_TX,
       payload: { amountIn: req.amountIn.toString() },
       quotedAt: Date.now(),
@@ -146,8 +159,10 @@ export class MockDriver implements ChainDriver {
 
   /** Test hook: fee multiplier, to simulate gas spikes. */
   feeMultiplier = 1n;
+  /** Test hook: fee divisor, for a chain whose fees are a tiny share of a few dollars (Solana). Estimates only. */
+  feeDivisor = 1n;
   async estimateSwapFee(level: FeeLevel): Promise<bigint> {
-    return FEE_PER_TX * { economy: 1n, standard: 2n, fast: 4n }[level] * this.feeMultiplier;
+    return (FEE_PER_TX * { economy: 1n, standard: 2n, fast: 4n }[level] * this.feeMultiplier) / this.feeDivisor;
   }
   /** A swap paid with a token sends an approval first (buildSwap), and every simulated transaction costs the same. */
   async estimateApprovalFee(level: FeeLevel): Promise<bigint> {
@@ -304,17 +319,24 @@ export class MockDriver implements ChainDriver {
 
   private priceOf(asset: string): number {
     if (asset === NATIVE) return MOCK_NATIVE_PRICE_USD;
-    const t = MOCK_TOKENS.find((x) => x.address === asset.toLowerCase());
+    const t = findMockToken(asset);
     if (!t) throw new Error(`Unknown mock token ${asset}`);
     return t.priceUsd;
   }
   private decimalsOf(asset: string): number {
-    return asset === NATIVE ? 18 : MOCK_TOKENS.find((x) => x.address === asset.toLowerCase())!.decimals;
+    if (asset === NATIVE) return 18;
+    const t = findMockToken(asset);
+    if (!t) throw new Error(`Unknown mock token ${asset}`);
+    return t.decimals;
   }
-  /** Constant-product pool with POOL_DEPTH_USD on each side, 0.3% fee. */
+  private depthOf(asset: string): number {
+    return (asset === NATIVE ? undefined : findMockToken(asset)?.poolDepthUsd) ?? POOL_DEPTH_USD;
+  }
+  /** Constant-product pool with POOL_DEPTH_USD on each side (or a registered token's own depth: the thinner side sets it), 0.3% fee. */
   private amountOut(assetIn: string, assetOut: string, amountIn: bigint): bigint {
-    const reserveIn = (BigInt(Math.round((POOL_DEPTH_USD / this.priceOf(assetIn)) * 1e6)) * 10n ** BigInt(this.decimalsOf(assetIn))) / 1_000_000n;
-    const reserveOut = (BigInt(Math.round((POOL_DEPTH_USD / this.priceOf(assetOut)) * 1e6)) * 10n ** BigInt(this.decimalsOf(assetOut))) / 1_000_000n;
+    const depth = Math.min(this.depthOf(assetIn), this.depthOf(assetOut));
+    const reserveIn = (BigInt(Math.round((depth / this.priceOf(assetIn)) * 1e6)) * 10n ** BigInt(this.decimalsOf(assetIn))) / 1_000_000n;
+    const reserveOut = (BigInt(Math.round((depth / this.priceOf(assetOut)) * 1e6)) * 10n ** BigInt(this.decimalsOf(assetOut))) / 1_000_000n;
     const inWithFee = amountIn * 997n;
     return (inWithFee * reserveOut) / (reserveIn * 1000n + inWithFee);
   }

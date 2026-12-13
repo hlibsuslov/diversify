@@ -477,7 +477,7 @@ describe("a buy that is planned but not signed for a token that leaves the baske
     expect(credits(strategy.id).filter((c) => c.source_execution_id === cashLeg.id)).toHaveLength(1);
   });
 
-  it("is only cancelled, not returned, when it was bought with simulated money", async () => {
+  it("goes back as simulated money when it was bought with simulated money: never as real money", async () => {
     const w = await setupWallet();
     const { strategy, basketId } = await strategyOn(w.id, [
       { token: mBTC, weightBps: 6000 },
@@ -502,7 +502,9 @@ describe("a buy that is planned but not signed for a token that leaves the baske
     await editBasket(basketId, [{ token: mBTC, weightBps: 10_000 }]);
 
     expect(app.store.getExecution(fake.id)!.status).toBe("cancelled");
-    expect(credits(strategy.id)).toEqual([]);
+    expect(credits(strategy.id)).toMatchObject([{ source_execution_id: fake.id, amount: usd(10).toString(), simulated: 1 }]);
+    // It stays test money: a batch of it is simulated, never paid from the wallet's real balance.
+    expect(app.store.openCredits(strategy.id).every((c) => c.simulated)).toBe(true);
   });
 
   it("is also returned when the strategy is switched to another basket", async () => {

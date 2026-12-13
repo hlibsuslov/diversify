@@ -1,0 +1,281 @@
+import type { ProviderStatus, StockInfo, Token } from "@diversify/shared";
+import { z } from "zod";
+import type { Store } from "../db/store.ts";
+import { Breaker } from "../lib/backoff.ts";
+import { isUsMarketOpen, nextUsMarketOpen } from "../engine/market-hours.ts";
+import { createPacer, getJson } from "./providers/http.ts";
+import { readXStockPrice } from "./providers/xstocks.ts";
+
+/**
+ * Reference prices of the shares behind tokenized stocks, from several independent sources.
+ *
+ * - Sources: the issuer's own API (xStocks; Ondo tokens use the xStocks price of the same share) and, when an API key is configured,
+ *   Pyth's US equity feeds (Equity.US.<TICKER>/USD). Never the token's own pool or a feed of the token (Pyth's Crypto.<X>X/USD):
+ *   a price can't vouch for itself.
+ * - A quote has two times: when the source set it (Pyth's publish_time) and when it was fetched. The issuer API gives no quote time,
+ *   so its quote counts as current only while the US session is open; outside it, it is the last close, which is not a price for a
+ *   token that trades around the clock. Pyth's equity feed stops publishing outside the session, so its quote ages out by itself.
+ * - Two current quotes that disagree by more than MAX_DIVERGENCE_PCT mean one is wrong: no reference (the buy waits).
+ * - A Pyth quote whose confidence interval is wider than MAX_CONFIDENCE_PCT of the price is not used.
+ * - The last good quote of each token is kept (never overwritten by an empty answer) and reused while it is still current.
+ * - Each source has a rate limit, a short cache, and a circuit breaker: consecutive failures skip it for a growing, jittered wait.
+ *
+ * The result is deterministic for the same quotes and clock: no model or heuristic decides whether a price is fair.
+ */
+
+export const MAX_QUOTE_AGE_MS = 5 * 60_000;
+export const MAX_DIVERGENCE_PCT = 2;
+export const MAX_CONFIDENCE_PCT = 1;
+const CACHE_MS = 60_000;
+
+export interface ReferenceQuote {
+  /** USD per share of the underlying. */
+  priceUsd: number;
+  source: string;
+  /** Unix ms when the source set the price; null when it doesn't say (the issuer API). */
+  quoteTime: number | null;
+  /** Unix ms when it was fetched. */
+  fetchedAt: number;
+  /** Confidence interval as a share of the price, percent; null when the source gives none. */
+  confidencePct: number | null;
+}
+
+export type ReferenceFailureCode = "no_reference_price" | "session_closed" | "diverged";
+export type ReferenceCheck =
+  | { ok: true; quote: ReferenceQuote; others: ReferenceQuote[] }
+  | { ok: false; code: ReferenceFailureCode; reason: string; untilMs?: number };
+
+interface RawQuote {
+  priceUsd: number;
+  quoteTime: number | null;
+  confidencePct: number | null;
+}
+
+export interface ReferenceProvider {
+  readonly id: string;
+  readonly label: string;
+  readonly configured: boolean;
+  supports(token: Token): boolean;
+  /** Null: the source has no price for it right now (an answer, not a failure). Throws on failure. */
+  fetch(token: Token): Promise<RawQuote | null>;
+}
+
+/** The xStocks symbol whose price stands for this token's share: its own (xStocks) or `${ticker}x` (Ondo, bStocks). */
+function issuerSymbol(token: Token): string | null {
+  const stock = token.stock;
+  if (!stock) return null;
+  if (stock.provider === "xstocks") return token.symbol;
+  return stock.ticker ? `${stock.ticker}x` : null;
+}
+
+export class XStocksReference implements ReferenceProvider {
+  readonly id = "xstocks";
+  readonly label = "xStocks (issuer API)";
+  readonly configured = true;
+  supports(token: Token): boolean {
+    return issuerSymbol(token) !== null;
+  }
+  async fetch(token: Token): Promise<RawQuote | null> {
+    const symbol = issuerSymbol(token);
+    if (!symbol) return null;
+    const res = await readXStockPrice(symbol, { timeoutMs: 10_000 });
+    if (!res.ok) throw new Error(res.error);
+    return res.quote === null ? null : { priceUsd: res.quote, quoteTime: null, confidencePct: null };
+  }
+}
+
+const PythFeeds = z.array(z.looseObject({ id: z.string(), attributes: z.looseObject({ symbol: z.string().optional() }) }));
+const PythLatest = z.looseObject({
+  parsed: z
+    .array(z.looseObject({ id: z.string(), price: z.looseObject({ price: z.string(), conf: z.string(), expo: z.number().int(), publish_time: z.number().int() }) }))
+    .nullable(),
+});
+const TICKER = /^[A-Z0-9.]{1,12}$/;
+
+/**
+ * Pyth US equity feeds through Hermes. Hermes requires an API key for prices (Authorization: Bearer); without one this source is
+ * listed as not configured and never called. Only `Equity.US.<TICKER>/USD` is used: the share itself, not the token.
+ */
+export class PythReference implements ReferenceProvider {
+  readonly id = "pyth";
+  readonly label = "Pyth (US equity feeds)";
+  readonly configured: boolean;
+  private baseUrl: string;
+  private apiKey: string | undefined;
+  private feedIds = new Map<string, string | null>();
+  private pace = createPacer();
+
+  constructor(opts: { apiKey?: string; baseUrl?: string }) {
+    this.apiKey = opts.apiKey || undefined;
+    this.baseUrl = (opts.baseUrl ?? "https://pyth.dourolabs.app/hermes").replace(/\/+$/, "");
+    this.configured = this.apiKey !== undefined;
+  }
+  supports(token: Token): boolean {
+    return this.configured && TICKER.test(token.stock?.ticker ?? "");
+  }
+  private headers(): Record<string, string> {
+    return this.apiKey ? { authorization: `Bearer ${this.apiKey}` } : {};
+  }
+  private async feedId(ticker: string): Promise<string | null> {
+    if (this.feedIds.has(ticker)) return this.feedIds.get(ticker)!;
+    await this.pace(200);
+    const url = `${this.baseUrl}/v2/price_feeds?${new URLSearchParams({ query: ticker, asset_type: "equity" })}`;
+    const res = await getJson(url, PythFeeds, "pyth-feeds", 10_000, { headers: this.headers() });
+    if (!res.ok) throw new Error(res.error);
+    const id = res.data.find((f) => f.attributes.symbol === `Equity.US.${ticker}/USD`)?.id ?? null;
+    this.feedIds.set(ticker, id);
+    return id;
+  }
+  async fetch(token: Token): Promise<RawQuote | null> {
+    const ticker = token.stock?.ticker ?? "";
+    if (!this.configured || !TICKER.test(ticker)) return null;
+    const id = await this.feedId(ticker);
+    if (!id) return null;
+    await this.pace(200);
+    const url = `${this.baseUrl}/v2/updates/price/latest?${new URLSearchParams({ "ids[]": id, parsed: "true" })}`;
+    const res = await getJson(url, PythLatest, "pyth-price", 10_000, { headers: this.headers() });
+    if (!res.ok) throw new Error(res.error);
+    const p = res.data.parsed?.find((x) => x.id.replace(/^0x/, "") === id.replace(/^0x/, ""))?.price;
+    if (!p) return null;
+    const scale = 10 ** p.expo;
+    const price = Number(p.price) * scale;
+    if (!(price > 0) || !Number.isFinite(price)) return null;
+    return { priceUsd: price, quoteTime: p.publish_time * 1000, confidencePct: ((Number(p.conf) * scale) / price) * 100 };
+  }
+}
+
+interface Stored {
+  priceUsd: number;
+  source: string;
+  quoteTime: number | null;
+  fetchedAt: number;
+  confidencePct: number | null;
+}
+
+export class ReferencePriceService {
+  private store: Store;
+  private providers: ReferenceProvider[];
+  private breakers = new Map<string, Breaker>();
+  private cache = new Map<string, { quote: RawQuote | null; at: number }>();
+  private now: () => number;
+
+  constructor(store: Store, providers: ReferenceProvider[], opts: { now?: () => number; random?: () => number } = {}) {
+    this.store = store;
+    this.providers = providers;
+    this.now = opts.now ?? (() => Date.now());
+    for (const p of providers) this.breakers.set(p.id, new Breaker({ ...(opts.random ? { random: opts.random } : {}) }));
+  }
+
+  /** A current, agreed reference price of the token's share, or why there is none. */
+  async check(token: Token): Promise<ReferenceCheck> {
+    const now = this.now();
+    const open = isUsMarketOpen(new Date(now));
+    const fresh: ReferenceQuote[] = [];
+    for (const provider of this.providers) {
+      if (!provider.configured || !provider.supports(token)) continue;
+      const raw = await this.read(provider, token, now);
+      if (!raw) continue;
+      const quote: ReferenceQuote = { ...raw, source: provider.id, fetchedAt: raw.fetchedAt };
+      if (this.current(quote, now, open) && (quote.confidencePct === null || quote.confidencePct <= MAX_CONFIDENCE_PCT)) fresh.push(quote);
+    }
+    // Nothing current from any source right now: the last good quote, if it is still current itself.
+    if (fresh.length === 0) {
+      const last = this.lastGood(token);
+      if (last && this.current(last, now, open)) fresh.push(last);
+    }
+    if (fresh.length === 0) {
+      if (!open) {
+        return {
+          ok: false,
+          code: "session_closed",
+          reason: "the US market is closed and the last close is not a current price; waiting for the session",
+          untilMs: nextUsMarketOpen(new Date(now)).getTime(),
+        };
+      }
+      return { ok: false, code: "no_reference_price", reason: "no current reference share price from any source" };
+    }
+    const prices = fresh.map((q) => q.priceUsd);
+    const spreadPct = (Math.max(...prices) / Math.min(...prices) - 1) * 100;
+    if (fresh.length > 1 && spreadPct > MAX_DIVERGENCE_PCT) {
+      const detail = fresh.map((q) => `${q.source} $${q.priceUsd.toFixed(2)}`).join(", ");
+      return { ok: false, code: "diverged", reason: `reference prices disagree by ${spreadPct.toFixed(2)}% (${detail})` };
+    }
+    const [quote, ...others] = fresh as [ReferenceQuote, ...ReferenceQuote[]];
+    this.remember(token, quote);
+    return { ok: true, quote, others };
+  }
+
+  /** Whether a quote can stand for the price now: set recently by its source, or (no quote time) fetched recently during the session. */
+  private current(q: { quoteTime: number | null; fetchedAt: number }, now: number, open: boolean): boolean {
+    if (q.quoteTime !== null) return now - q.quoteTime <= MAX_QUOTE_AGE_MS;
+    return open && now - q.fetchedAt <= MAX_QUOTE_AGE_MS;
+  }
+
+  private async read(provider: ReferenceProvider, token: Token, now: number): Promise<(RawQuote & { fetchedAt: number }) | null> {
+    const key = `${provider.id}:${token.chain}:${token.address}`;
+    const hit = this.cache.get(key);
+    if (hit && now - hit.at < CACHE_MS) return hit.quote && { ...hit.quote, fetchedAt: hit.at };
+    const breaker = this.breakers.get(provider.id)!;
+    if (!breaker.canTry(now)) return null;
+    try {
+      const quote = await provider.fetch(token);
+      breaker.success(now);
+      this.cache.set(key, { quote, at: now });
+      return quote && { ...quote, fetchedAt: now };
+    } catch (err) {
+      breaker.failure(err instanceof Error ? err.message : String(err), now);
+      return null;
+    }
+  }
+
+  private lastGood(token: Token): ReferenceQuote | null {
+    const s = this.store.getKv<Stored>(`refprice:${token.chain}:${token.address}`);
+    if (s) return { ...s };
+    // A price stored with the token before this service existed: the issuer's, fetched at referenceAt, with no quote time.
+    const stock = token.stock;
+    if (stock?.referencePriceUsd && stock.referencePriceUsd > 0 && stock.referenceAt) {
+      return { priceUsd: stock.referencePriceUsd, source: "stored", quoteTime: null, fetchedAt: Date.parse(stock.referenceAt), confidencePct: null };
+    }
+    return null;
+  }
+
+  /** Keeps the last good quote; an empty answer never replaces it. The token's stock info shows it in the panel. */
+  private remember(token: Token, q: ReferenceQuote): void {
+    this.store.setKv(`refprice:${token.chain}:${token.address}`, {
+      priceUsd: q.priceUsd,
+      source: q.source,
+      quoteTime: q.quoteTime,
+      fetchedAt: q.fetchedAt,
+      confidencePct: q.confidencePct,
+    } satisfies Stored);
+    const stock = this.store.getToken(token.chain, token.address)?.stock;
+    if (stock) {
+      const info: StockInfo = { ...stock, referencePriceUsd: q.priceUsd, referenceAt: new Date(q.quoteTime ?? q.fetchedAt).toISOString() };
+      this.store.setTokenStock(token.chain, token.address, info);
+    }
+  }
+
+  /** Forgets the cached answers and the sources' health (tests; a change of providers). Stored last good quotes stay. */
+  clearCache(): void {
+    this.cache.clear();
+    for (const id of this.breakers.keys()) this.breakers.set(id, new Breaker());
+  }
+
+  status(): ProviderStatus[] {
+    const now = this.now();
+    return this.providers.map((p) => {
+      const b = this.breakers.get(p.id)!;
+      return {
+        id: p.id,
+        kind: "reference_price" as const,
+        label: p.label,
+        configured: p.configured,
+        state: p.configured ? b.state(now) : ("disabled" as const),
+        consecutiveFailures: b.failures,
+        lastError: b.lastError,
+        lastSuccessAt: b.lastSuccessAt === null ? null : new Date(b.lastSuccessAt).toISOString(),
+        openUntil: b.openUntil > now ? new Date(b.openUntil).toISOString() : null,
+      };
+    });
+  }
+}

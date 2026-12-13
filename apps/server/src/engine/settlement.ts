@@ -1,0 +1,79 @@
+import type { ExecutionRow, Store } from "../db/store.ts";
+import { oweReturned } from "./owed.ts";
+
+/**
+ * Where the pot money of a buy ends up. A batch takes money out of the pot (its credits are consumed) and hands each buy its
+ * part; when the buy settles, every unit of that part is in exactly one place:
+ *
+ *   planned (params.potAmountIn) = spent (the swap that landed, or a paper fill)
+ *                                + returned (one credit back to the pot, UNIQUE(source_execution_id))
+ *                                + unbacked (params.unbackedAmount: the pot claimed more than the wallet held)
+ *
+ * While a transaction of the buy is signed or submitted, nothing is settled: it may still land, and returning its money then
+ * would spend it twice. Call settleUnspent in the same database transaction that moves the buy to its final status, so a
+ * stop between the two writes can't leave the money returned while the buy is still runnable.
+ */
+
+/** Pot money: a strategy's batch buy or gas top-up. Manual buys, withdrawals and forwards spend the wallet, not a pot. */
+export function isPotFunded(e: ExecutionRow): boolean {
+  return (e.kind === "auto_buy" || e.kind === "gas_topup") && e.strategyId !== null && e.parentId === null;
+}
+
+export type SpendState = { kind: "spent"; amount: bigint } | { kind: "uncertain"; reason: string };
+
+/**
+ * How much of the input a buy has spent, as far as can be proven. A swap that landed spent its amount; a paper fill spent it
+ * on paper. A reverted swap, an expired one, an approval or an account opened for the recipient spend none of the input.
+ */
+export function spendState(e: ExecutionRow): SpendState {
+  const open = e.txs.find((t) => t.state === "signed" || t.state === "submitted");
+  if (open) return { kind: "uncertain", reason: `${open.label} ${open.signed.hash} is ${open.state}` };
+  if (e.status === "confirmed") return { kind: "spent", amount: BigInt(e.amountIn) };
+  const landed = e.txs.some((t) => t.label === "swap" && t.state === "confirmed");
+  if (landed) return { kind: "uncertain", reason: "a swap landed but the buy is not confirmed" };
+  return { kind: "spent", amount: 0n };
+}
+
+/** What the pot handed this buy: recorded when it was planned, or (older rows) its amount before anything changed it. */
+export function potAmount(e: ExecutionRow): bigint {
+  const planned = e.params.potAmountIn;
+  return typeof planned === "string" && /^\d+$/.test(planned) ? BigInt(planned) : BigInt(e.amountIn);
+}
+
+export function unbackedAmount(e: ExecutionRow): bigint {
+  const v = e.params.unbackedAmount;
+  return typeof v === "string" && /^\d+$/.test(v) ? BigInt(v) : 0n;
+}
+
+export interface Settlement {
+  returned: bigint;
+  /** Why nothing was returned, when nothing was. */
+  held?: string;
+}
+
+/**
+ * Gives back to the pot what a settled buy did not spend, once. Safe to call again: the credit is unique per execution.
+ * Money of a simulated deposit goes back as simulated money. A buy whose strategy is gone has no pot to go back to.
+ */
+export function settleUnspent(store: Store, e: ExecutionRow, reason: string): Settlement {
+  if (!isPotFunded(e)) return { returned: 0n, held: "not pot money" };
+  if (!store.getStrategy(e.strategyId!)) return { returned: 0n, held: "the strategy was deleted" };
+  const spend = spendState(e);
+  if (spend.kind === "uncertain") return { returned: 0n, held: spend.reason };
+  const refund = potAmount(e) - unbackedAmount(e) - spend.amount;
+  if (refund <= 0n) return { returned: 0n, held: "nothing left over" };
+  const added = store.addCredit({
+    strategyId: e.strategyId!,
+    walletId: e.walletId,
+    depositId: null,
+    sourceExecutionId: e.id,
+    asset: e.assetIn,
+    amount: refund.toString(),
+    note: `Returned: ${reason}`,
+    simulated: e.params.simulated === true,
+  });
+  if (!added) return { returned: 0n, held: "already returned" };
+  // A buy that bought nothing leaves its token owed (catch-up off); a partial one bought its token, and the rest is just money.
+  if (spend.amount === 0n) oweReturned(store, e);
+  return { returned: refund };
+}

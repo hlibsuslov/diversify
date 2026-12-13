@@ -23,6 +23,7 @@ const XSTOCKS_PRICE = (symbol: string) => `https://api.xstocks.fi/api/v2/public/
 afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+  vi.useRealTimers();
 });
 
 describe("parseBStocks", () => {
@@ -93,6 +94,9 @@ describe("bStocks in the catalog", () => {
   let fetchMock: ReturnType<typeof mockFetch>;
 
   beforeEach(() => {
+    // The issuer's price API gives no quote time: its quote counts as the share price only while the US session is open.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-16T15:00:00Z")); // a Wednesday, 10:00 in New York
     store = new Store(openDb(":memory:"));
     enabled = ["bsc"];
     list = LIST;
@@ -140,18 +144,17 @@ describe("bStocks in the catalog", () => {
   it("checks the premium against xStocks' share price, counting min(1, multiplier) shares per token", async () => {
     await catalog.syncStocks();
     // An eighth of a share per token: counting a whole share would make the token look 8 times cheaper than it is.
-    expect(await catalog.stockReference("bsc", SNXXB)).toEqual({ priceUsd: 40, unitsPerToken: 0.125 });
+    expect(await catalog.stockReference("bsc", SNXXB)).toMatchObject({ priceUsd: 40, unitsPerToken: 0.125, quote: { source: "xstocks" } });
     // Just over one share (reinvested dividends): one, so the check never comes out lower than the real premium.
-    expect(await catalog.stockReference("bsc", NVDAB)).toEqual({ priceUsd: 180, unitsPerToken: 1 });
+    expect(await catalog.stockReference("bsc", NVDAB)).toMatchObject({ priceUsd: 180, unitsPerToken: 1 });
   });
 
-  it("reads the multiplier again with each new reference price, and has no reference when the list can't say", async () => {
+  it("reads the multiplier again once its last reading is five minutes old, and has no reference when the list can't say", async () => {
     await catalog.syncStocks();
     list = { data: LIST.data.map((e) => (typeof e === "object" && e && "symbol" in e && e.symbol === "SNXXB" ? { ...e, multiplier: "0.1" } : e)) };
     expect((await catalog.stockReference("bsc", SNXXB))?.unitsPerToken).toBe(0.1);
 
-    const stale = store.getToken("bsc", SNXXB)!.stock!;
-    store.setTokenStock("bsc", SNXXB, { ...stale, referenceAt: new Date(Date.now() - 3_600_000).toISOString() });
+    vi.setSystemTime(new Date(Date.now() + 6 * 60_000));
     list = null;
     expect(await catalog.stockReference("bsc", SNXXB)).toBeNull();
     expect(store.getToken("bsc", SNXXB)?.stock?.multiplier).toBeNull();

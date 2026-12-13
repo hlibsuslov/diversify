@@ -270,6 +270,32 @@ const MIGRATIONS: string[] = [
   SET config = json_set(config, '$.catchUpBps', CASE WHEN json_extract(config, '$.rebalance') = 'weights' THEN 0 ELSE 10000 END)
   WHERE json_type(config, '$.catchUpBps') IS NULL;
   `,
+  // v11: fund integrity and per-asset availability.
+  // credits.simulated: money that only exists in a test stays test money when a buy gives it back to the pot. Before this, a
+  // returned credit had no deposit and read as real money. Existing rows are marked from their deposit or from the buy that
+  // returned them (additive: older code ignores the column).
+  // asset_status: whether a token can be bought on a chain right now, why not, and when to look again (see engine/asset-health.ts).
+  `
+  ALTER TABLE credits ADD COLUMN simulated INTEGER NOT NULL DEFAULT 0;
+  UPDATE credits SET simulated = 1 WHERE deposit_id IN (SELECT id FROM deposits WHERE simulated = 1);
+  UPDATE credits SET simulated = 1
+    WHERE source_execution_id IN (SELECT id FROM executions WHERE json_extract(params, '$.simulated') = 1);
+
+  CREATE TABLE asset_status (
+    chain TEXT NOT NULL,
+    asset TEXT NOT NULL,
+    state TEXT NOT NULL CHECK (state IN ('available', 'unavailable')),
+    reason_code TEXT,
+    reason TEXT,
+    error_class TEXT,
+    failures INTEGER NOT NULL DEFAULT 0,
+    next_check_at INTEGER NOT NULL DEFAULT 0,
+    last_failure_at TEXT,
+    last_success_at TEXT,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (chain, asset)
+  );
+  `,
 ];
 
 export function openDb(path: string): Db {
