@@ -430,13 +430,15 @@ export class Store {
     reservedFor?: string | null;
     /** The batch that left this money in the pot for a token it couldn't buy. */
     sourceBatchId?: string | null;
+    /** The credit's id, when the caller needs to refer to it (a one-time run spends exactly this credit). */
+    id?: string;
   }): boolean {
     const res = this.db
       .prepare(
         "INSERT OR IGNORE INTO credits (id, strategy_id, wallet_id, deposit_id, source_execution_id, asset, amount, note, simulated, reserved_for, source_batch_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
       )
       .run(
-        randomUUID(),
+        c.id ?? randomUUID(),
         c.strategyId,
         c.walletId,
         c.depositId,
@@ -782,6 +784,37 @@ export class Store {
   returnedCredit(executionId: string): { asset: string; amount: string; createdAt: string } | null {
     const r = this.db.prepare("SELECT asset, amount, created_at FROM credits WHERE source_execution_id = ?").get(executionId) as Row | undefined;
     return r ? { asset: String(r.asset), amount: String(r.amount), createdAt: String(r.created_at) } : null;
+  }
+
+  // ---------------- one-time runs ----------------
+
+  insertRun(r: { id: string; strategyId: string; plan: unknown; planHash: string; expiresAt: number; createdBy: string }): void {
+    const t = now();
+    this.db
+      .prepare(
+        "INSERT INTO runs (id, strategy_id, status, plan, plan_hash, expires_at, created_by, created_at, updated_at) VALUES (?, ?, 'planned', ?, ?, ?, ?, ?, ?)",
+      )
+      .run(r.id, r.strategyId, JSON.stringify(r.plan), r.planHash, r.expiresAt, r.createdBy, t, t);
+  }
+  getRun(id: string): RunRow | null {
+    const r = this.db.prepare("SELECT * FROM runs WHERE id = ?").get(id) as Row | undefined;
+    return r ? runRow(r) : null;
+  }
+  listRuns(strategyId: string | null, limit: number): RunRow[] {
+    const rows = strategyId
+      ? this.db.prepare("SELECT * FROM runs WHERE strategy_id = ? ORDER BY created_at DESC LIMIT ?").all(strategyId, limit)
+      : this.db.prepare("SELECT * FROM runs ORDER BY created_at DESC LIMIT ?").all(limit);
+    return (rows as Row[]).map(runRow);
+  }
+  /** Moves a run on only from the given statuses: two requests for one run can't both confirm or execute it. */
+  transitionRun(id: string, from: readonly string[], patch: { status: string; confirmedBy?: string; batchId?: string; error?: string | null }): boolean {
+    const res = this.db
+      .prepare(
+        `UPDATE runs SET status = ?, confirmed_by = COALESCE(?, confirmed_by), batch_id = COALESCE(?, batch_id), error = ?, updated_at = ?
+         WHERE id = ? AND status IN (${from.map(() => "?").join(",")})`,
+      )
+      .run(patch.status, patch.confirmedBy ?? null, patch.batchId ?? null, patch.error ?? null, now(), id, ...from);
+    return Number(res.changes) > 0;
   }
 
   // ---------------- asset availability ----------------
@@ -1303,6 +1336,37 @@ function assetStatusRow(r: Row): AssetStatusRow {
     nextCheckAt: Number(r.next_check_at),
     lastFailureAt: str(r.last_failure_at),
     lastSuccessAt: str(r.last_success_at),
+    updatedAt: String(r.updated_at),
+  };
+}
+
+export interface RunRow {
+  id: string;
+  strategyId: string;
+  status: "planned" | "confirmed" | "executing" | "done" | "expired" | "superseded";
+  plan: Record<string, unknown>;
+  planHash: string;
+  expiresAt: number;
+  createdBy: string;
+  confirmedBy: string | null;
+  batchId: string | null;
+  error: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+function runRow(r: Row): RunRow {
+  return {
+    id: String(r.id),
+    strategyId: String(r.strategy_id),
+    status: r.status as RunRow["status"],
+    plan: json(r.plan, {}),
+    planHash: String(r.plan_hash),
+    expiresAt: Number(r.expires_at),
+    createdBy: String(r.created_by),
+    confirmedBy: str(r.confirmed_by),
+    batchId: str(r.batch_id),
+    error: str(r.error),
+    createdAt: String(r.created_at),
     updatedAt: String(r.updated_at),
   };
 }

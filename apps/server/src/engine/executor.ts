@@ -14,7 +14,7 @@ import {
 } from "../chains/types.ts";
 import { publicExecution, type ExecutionPatch, type ExecutionRow, type Store, type TxRecord, type WalletRow } from "../db/store.ts";
 import type { TokenCatalog } from "../tokens/catalog.ts";
-import { walletAad, type Vault } from "../vault/vault.ts";
+import { VaultLockedError, walletAad, type Vault } from "../vault/vault.ts";
 import type { EventBus } from "./events.ts";
 import { inAddressBook, isAllowedTransferDestination } from "./address-book.ts";
 import { buildDirectRoute, V3_DEXES } from "./direct-route.ts";
@@ -72,6 +72,9 @@ const EXHAUSTED_COOLDOWN_MS = 5 * 60_000;
 /** A buy skipped for a reason of the strategy or wallet (not of its token) pauses the strategy this long once its money is back. */
 const SKIP_COOLDOWN_MS = 10 * 60_000;
 const GAS_WAIT_MS = 5 * 60_000;
+/** A buy that needs a signature checks again this often while the vault is locked. */
+const VAULT_WAIT_MS = 60_000;
+const VAULT_WAIT = "Waiting for the vault to be unlocked: nothing can be signed while it is locked";
 const REBROADCAST_MS = 15_000;
 const ANALYSIS_MAX_AGE_MS = 24 * 3600_000;
 /**
@@ -254,6 +257,13 @@ export class Executor {
       throw new DeferError(`${blocked.reason ?? "the token can't be bought right now"} (checked again after ${until} UTC)`, { scope: "none" });
     }
     const mode = this.modeFor(e);
+    // A buy that will be signed waits while the vault is locked, without quoting and without using an attempt: nothing can sign
+    // it, and asking the DEX meanwhile only spends its rate limit. It goes on by itself once the vault is unlocked.
+    if ((mode === "live" || e.chain === "mock") && wallet.secret && !this.vault.unlocked) {
+      this.advance(e, PRE_SIGN, { status: "pending", error: VAULT_WAIT, nextAttemptAt: Date.now() + VAULT_WAIT_MS });
+      this.bus.logThrottled("vault:locked", 30 * 60_000, "warn", "executor.vault_locked", `${VAULT_WAIT}.`, { executionId: e.id });
+      return;
+    }
     // Every move before signing is conditional on the status: a cancel that lands while an RPC call is awaited must win.
     const started = this.advance(e, PRE_SIGN, { mode, attempts: e.attempts + 1 });
     if (!started) return;
@@ -370,7 +380,7 @@ export class Executor {
   private stockSessionClosed(e: ExecutionRow): Date | null {
     if (e.kind !== "auto_buy" || e.params.forced === true) return null;
     const strategy = e.strategyId ? this.store.getStrategy(e.strategyId) : null;
-    if (!strategy?.enabled || strategy.stockRules?.tradingHours === "any") return null;
+    if (!(strategy?.enabled || (strategy && typeof e.params.runId === "string")) || strategy.stockRules?.tradingHours === "any") return null;
     if (this.store.getToken(e.chain, e.assetOut!)?.assetClass !== "stock") return null;
     return isUsMarketOpen() ? null : nextUsMarketOpen();
   }
@@ -408,7 +418,9 @@ export class Executor {
   private async prepareBuy(e: ExecutionRow, wallet: WalletRow, driver: ChainDriver): Promise<Prepared> {
     const settings = this.store.getSettings();
     const strategy = e.strategyId ? this.store.getStrategy(e.strategyId) : null;
-    if (e.kind === "auto_buy" && (!strategy || !strategy.enabled)) throw new SkipError("Strategy was disabled or deleted");
+    // A one-time run's buys were confirmed for this batch and go ahead while the strategy itself is off.
+    if (e.kind === "auto_buy" && (!strategy || !(strategy.enabled || typeof e.params.runId === "string")))
+      throw new SkipError("Strategy was disabled or deleted");
     const assetOut = e.assetOut!;
     const realFunds = !this.simulatedFunds(e);
     const isTopUp = e.kind === "gas_topup";
@@ -1196,6 +1208,11 @@ export class Executor {
       this.finish(e, { status: "skipped", error: message }, err.reason);
       this.applyHold(e, err.hold, err.reason);
       this.bus.log("info", "executor.skipped", message, { executionId: e.id, strategyId: e.strategyId });
+      return;
+    }
+    if (err instanceof VaultLockedError) {
+      // Locked between the quote and the signature: back to waiting, the attempt given back.
+      this.save(e, { status: "pending", error: VAULT_WAIT, attempts: Math.max(0, e.attempts - 1), nextAttemptAt: Date.now() + VAULT_WAIT_MS });
       return;
     }
     if (err instanceof WaitForGasError) {

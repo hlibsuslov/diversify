@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { CASH, CHAINS, formatUnits, NATIVE, normalizeAsset, type StrategyState } from "@diversify/shared";
+import { CASH, CHAINS, formatUnits, NATIVE, normalizeAsset, type ChainKey, type StrategyState } from "@diversify/shared";
 import { errorMessage, type ChainRegistry } from "../chains/registry.ts";
 import type { FeeLevel } from "../chains/types.ts";
 import type { CreditRow, Store, StrategyRow } from "../db/store.ts";
@@ -101,13 +101,24 @@ export class BatchScheduler {
   private prices: PriceService;
   private catalog: TokenCatalog;
   private health: AssetHealth | null;
+  private cantSign: (chain: ChainKey) => boolean;
   private waiting = new Map<string, string | null>();
   private timer: NodeJS.Timeout | null = null;
   private stopped = true;
   private running = false;
 
-  constructor(deps: { store: Store; chains: ChainRegistry; bus: EventBus; prices: PriceService; catalog: TokenCatalog; health?: AssetHealth }) {
+  constructor(deps: {
+    store: Store;
+    chains: ChainRegistry;
+    bus: EventBus;
+    prices: PriceService;
+    catalog: TokenCatalog;
+    health?: AssetHealth;
+    /** Whether buys on this chain would have to be signed now and the vault is locked (see app.ts). */
+    cantSign?: (chain: ChainKey) => boolean;
+  }) {
     this.health = deps.health ?? null;
+    this.cantSign = deps.cantSign ?? (() => false);
     this.store = deps.store;
     this.chains = deps.chains;
     this.bus = deps.bus;
@@ -173,6 +184,11 @@ export class BatchScheduler {
 
     const created: string[] = [];
     for (const group of await this.groups(s, credits)) {
+      // Buys that would wait unsigned behind a locked vault are not planned: the money stays in the pot, nothing queues up.
+      if (!group.simulated && this.cantSign(s.chain)) {
+        this.wait(s, "The vault is locked: buys can't be signed until it is unlocked; the money stays in the pot");
+        continue;
+      }
       const plan = await this.plan(s, group, force !== false, force === "owner");
       if (typeof plan === "string") {
         this.wait(s, plan);
@@ -740,7 +756,25 @@ export class BatchScheduler {
     return usd === null || feeUsd === undefined ? null : { asset: largest[0], amount: capped, usd, feeUsd, nativeOut };
   }
 
+  /**
+   * A one-time run's plan: the batch the strategy's rules make of `credit` alone (money of the wallet not yet in the pot), as a run
+   * forced now (schedule and minimum batch skipped; fee limit, set-aside tokens and, unless the owner forced it, the US session kept).
+   */
+  async planRun(s: StrategyRow, credit: CreditRow, ownerForced: boolean): Promise<BatchPlan | string> {
+    return this.plan(s, await this.potOf(s, [credit], false), true, ownerForced);
+  }
+
+  /** Commits a one-time run's plan as one batch; its buys carry the run's id (they run even while the strategy is off). */
+  commitRun(s: StrategyRow, plan: BatchPlan, runId: string, ownerForced: boolean): { batchId: string; ids: string[] } {
+    return this.commitBatch(s, false, plan, ownerForced, runId);
+  }
+
   private commit(s: StrategyRow, group: PotGroup, plan: BatchPlan, forced: boolean): string[] {
+    return this.commitBatch(s, group.simulated, plan, forced, null).ids;
+  }
+
+  private commitBatch(s: StrategyRow, simulated: boolean, plan: BatchPlan, forced: boolean, runId: string | null): { batchId: string; ids: string[] } {
+    const group = { simulated };
     const batchId = randomUUID();
     const ids: string[] = [];
     const strategyFields = {
@@ -839,8 +873,8 @@ export class BatchScheduler {
       for (const [token, credits] of plan.reserved) {
         const leg = plan.legs.find((l) => l.token === token)!;
         for (const c of credits) {
-          let buys = buysByAsset.get(c.asset);
-          if (!buys) buysByAsset.set(c.asset, (buys = new Map()));
+          const buys = buysByAsset.get(c.asset) ?? new Map<string, Buy>();
+          buysByAsset.set(c.asset, buys);
           const same = buys.get(token);
           buys.set(token, { leg: same?.leg ?? leg, amount: (same?.amount ?? 0n) + BigInt(c.amount), cashIn: same?.cashIn ?? 0n });
         }
@@ -888,6 +922,8 @@ export class BatchScheduler {
               ...(usd !== null ? { plannedUsd: usd } : {}),
               // The owner's delivery policy as it is now, copied like to_address: a later edit of the strategy never changes a buy already planned.
               ...(strategyFields.toAddress ? { delivery: s.destination.mode === "forward" ? (s.destination.delivery ?? "forward") : "forward" } : {}),
+              // A one-time run the owner (or an agent) confirmed: its buys go ahead while the strategy itself is off.
+              ...(runId ? { runId } : {}),
               // Run now: the owner's explicit choice, which the executor's market-hours check leaves alone (as the planner did).
               ...(forced ? { forced: true } : {}),
             },
@@ -919,7 +955,7 @@ export class BatchScheduler {
         legs: plan.legs.map((l) => l.token),
       },
     );
-    return ids;
+    return { batchId, ids };
   }
 }
 

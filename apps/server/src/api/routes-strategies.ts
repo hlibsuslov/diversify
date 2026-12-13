@@ -34,6 +34,7 @@ import type { StrategyRow, WalletRow } from "../db/store.ts";
 import { HttpError, isOwner, requireAdmin, requireOwner, type ZodApi } from "./http.ts";
 import { assertInAddressBook } from "./routes-book.ts";
 import { quoteView } from "./routes-trading.ts";
+import { fundingSources, walletTurn } from "./funding.ts";
 import { holdingsInScope, nextSplit } from "../engine/allocator.ts";
 import { returnRemovedLegs } from "../engine/basket-edit.ts";
 import { basketKeepsCash, basketTokens, creditMissedDeposits } from "../engine/planner.ts";
@@ -319,89 +320,9 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
 
   // ---------------- spend money already on the wallet ----------------
 
-  /** Trades that still hold their input on the wallet. */
-  const UNFINISHED = ["pending", "quoted", "simulated", "signed", "submitted", "held"];
-
-  const fundingSources = async (s: StrategyRow): Promise<FundingSource[]> => {
-    const w = app.store.getWallet(s.walletId);
-    if (!w) throw new HttpError(404, "not_found", "Wallet not found");
-    if (!w.hasKey && w.keySource !== "contract") throw new HttpError(409, "watch_only", "This wallet is watch-only: it can't trade");
-    const d = app.chains.get(w.chain);
-    const buys = basketTokens(app.store, s);
-    const assets = new Set<string>([NATIVE]);
-    const seen = app.store.db
-      .prepare("SELECT DISTINCT asset FROM deposits WHERE wallet_id = ? AND simulated = 0 UNION SELECT DISTINCT asset FROM credits WHERE wallet_id = ?")
-      .all(w.id, w.id) as { asset: string }[];
-    for (const row of seen) assets.add(row.asset);
-    for (const t of s.triggerAssets) if (t !== "*") assets.add(normalizeAsset(w.chain, t));
-    const reservedOf = (asset: string): bigint => {
-      const credits = app.store.db.prepare("SELECT amount FROM credits WHERE wallet_id = ? AND asset = ? AND batch_id IS NULL").all(w.id, asset) as {
-        amount: string;
-      }[];
-      const trades = app.store.db
-        .prepare(`SELECT amount_in FROM executions WHERE wallet_id = ? AND asset_in = ? AND status IN (${UNFINISHED.map(() => "?").join(",")})`)
-        .all(w.id, asset, ...UNFINISHED) as { amount_in: string }[];
-      let sum = 0n;
-      for (const c of credits) sum += BigInt(c.amount);
-      for (const t of trades) sum += BigInt(t.amount_in);
-      if (asset === NATIVE) sum += BigInt(app.store.getSettings().gasReserve[w.chain] ?? CHAINS[w.chain].defaultGasReserve);
-      return sum;
-    };
-    const out: FundingSource[] = [];
-    const unread: string[] = [];
-    for (const asset of assets) {
-      if (buys.has(asset)) continue; // never re-spend what the strategy accumulates
-      try {
-        const balance = await d.getBalance(w.address, asset);
-        if (balance === 0n) continue;
-        const reserved = reservedOf(asset);
-        const available = balance > reserved ? balance - reserved : 0n;
-        out.push({
-          asset,
-          symbol: await app.catalog.symbol(w.chain, asset),
-          decimals: await app.catalog.decimals(w.chain, asset),
-          balance: balance.toString(),
-          reserved: reserved.toString(),
-          available: available.toString(),
-          availableUsd: available > 0n ? await app.prices.valueUsd(w.chain, asset, available).catch(() => null) : 0,
-        });
-      } catch (err) {
-        unread.push(err instanceof Error ? err.message : String(err));
-      }
-    }
-    // Never answer "nothing free" when the truth is "couldn't read": a busy RPC is not an empty wallet.
-    if (unread.length)
-      throw new HttpError(
-        503,
-        "balances_unavailable",
-        `Couldn't read the wallet's balances right now (${unread[0]!.slice(0, 120)}). Try again in a few seconds.`,
-      );
-    return out.sort((a, b) => (b.availableUsd ?? 0) - (a.availableUsd ?? 0));
-  };
-
   r.get("/api/strategies/:id/funding", { schema: { params: IdParam, response: { 200: z.array(FundingSource) } } }, async (req) =>
-    fundingSources(strategyOr404(req.params.id)),
+    fundingSources(app, strategyOr404(req.params.id)),
   );
-
-  /**
-   * Funding reads what is free on the wallet (balances over RPC) and then credits it. Two requests running side by side
-   * would both read the same free balance and both credit it, so they take turns. The key is the wallet, not the
-   * strategy: strategies on one wallet draw from the same balance.
-   */
-  const fundTurns = new Map<string, Promise<void>>();
-  const inTurn = async <T>(key: string, fn: () => Promise<T>): Promise<T> => {
-    const run = (fundTurns.get(key) ?? Promise.resolve()).then(fn);
-    const settled = run.then(
-      () => undefined,
-      () => undefined,
-    );
-    fundTurns.set(key, settled);
-    try {
-      return await run;
-    } finally {
-      if (fundTurns.get(key) === settled) fundTurns.delete(key);
-    }
-  };
 
   r.post("/api/strategies/:id/fund", { schema: { params: IdParam, body: StrategyFund, response: { 200: StrategyFundResult } } }, async (req) => {
     requireAdmin(req);
@@ -411,9 +332,9 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
     if (!s.enabled) throw new HttpError(409, "strategy_disabled", "Turn the strategy on first");
     const w = app.store.getWallet(s.walletId)!;
     const asset = req.body.asset === NATIVE ? NATIVE : normalizeAsset(w.chain, req.body.asset);
-    const amount = await inTurn(w.id, async () => {
+    const amount = await walletTurn(w.id, async () => {
       // Availability is read inside the turn: the request ahead of this one has already credited what it took.
-      const source = (await fundingSources(s)).find((f) => f.asset === asset);
+      const source = (await fundingSources(app, s)).find((f) => f.asset === asset);
       if (!source) throw new HttpError(400, "bad_asset", "Nothing of this asset can be spent by this strategy");
       const available = BigInt(source.available);
       const wanted = req.body.amount === "max" ? available : BigInt(req.body.amount);

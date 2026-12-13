@@ -1,5 +1,6 @@
 import { CHAINS, type ChainKey, type ChainStatus, type ProviderStatus, type Sources } from "@diversify/shared";
 import type { Config } from "../config.ts";
+import { redactSecrets } from "../lib/redact.ts";
 import type { Store } from "../db/store.ts";
 import { EvmDriver } from "./evm/driver.ts";
 import { MockDriver } from "./mock/driver.ts";
@@ -121,7 +122,8 @@ function safeHost(url: string): string {
   }
 }
 
+/** An error as text that is safe to store and show: RPC clients quote the URL they called, API key included (see redactSecrets). */
 export function errorMessage(err: unknown): string {
-  const msg = err instanceof Error ? ((err as Error & { shortMessage?: string }).shortMessage ?? err.message) : String(err);
+  const msg = redactSecrets(err instanceof Error ? ((err as Error & { shortMessage?: string }).shortMessage ?? err.message) : String(err));
   return msg.length > 500 ? `${msg.slice(0, 500)}…` : msg;
 }

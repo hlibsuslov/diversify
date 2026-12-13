@@ -956,3 +956,179 @@ describe("a swap given up as expired (Codex review: an RPC's 'expired' is not a 
     expect(app.store.openCredits(s.id).map((c) => c.amount)).toEqual(["500000"]);
   });
 });
+
+describe("a locked vault", () => {
+  it("plans nothing it couldn't sign, keeps a planned buy waiting without attempts or quotes, and goes on once unlocked", async () => {
+    const w = await setupWallet();
+    const s = await techFuture20(w.id);
+    const planned = (await depositUsdt(w, DEPOSIT)).find((e) => e.assetOut === tokenOf("AAPL"))!;
+    app.vault.lock();
+    // A new deposit is not planned: the money stays in the pot, nothing queues up.
+    expect(await depositUsdt(w, 1_000_000n)).toEqual([]);
+    expect(app.scheduler.state(app.store.getStrategy(s.id)!).waitingReason).toMatch(/The vault is locked/);
+    // A buy planned before waits: no quote, no attempt used, checked again in a minute.
+    const calls = quoteCalls.length;
+    for (let i = 0; i < 5; i++) {
+      app.store.updateExecution(planned.id, { nextAttemptAt: 0 });
+      await app.executor.drive(planned.id, 1);
+    }
+    expect(app.store.getExecution(planned.id)).toMatchObject({ status: "pending", attempts: 0, error: expect.stringMatching(/vault to be unlocked/) });
+    expect(quoteCalls.length).toBe(calls);
+    await app.vault.unlock(PASSWORD);
+    app.store.updateExecution(planned.id, { nextAttemptAt: 0 });
+    expect((await app.executor.drive(planned.id)).status).toBe("confirmed");
+  });
+});
+
+describe("one-time run of Tech Future 20: preflight, plan, confirm, execute, report", () => {
+  type R = import("@diversify/shared").Run;
+  /** A switched-off Tech Future 20 and 3.80 USDT on its wallet that no pot claims. */
+  async function offStrategyWithBalance() {
+    const w = await setupWallet();
+    const s = await techFuture20(w.id, { enabled: false });
+    app.chains.mock.injectDeposit(w.address, mUSD, DEPOSIT);
+    await app.monitor.tick("mock"); // seen as a deposit, credited to no pot: the strategy is off
+    return { w, s };
+  }
+  const prepare = (strategyId: string, amount: string = DEPOSIT.toString()) =>
+    call<R & { error?: string; nextAction?: string }>("POST", "/api/runs", { strategyId, asset: mUSD, amount });
+
+  it("buys every token that can be bought at its weight, keeps the rest for later, and reports each buy and what went back", async () => {
+    const { w, s } = await offStrategyWithBalance();
+    const pre = await call<import("@diversify/shared").Preflight>("GET", `/api/strategies/${s.id}/preflight`);
+    expect(pre.status).toBe(200);
+    expect(pre.body).toMatchObject({ tradingMode: "paper", signs: true, killSwitch: false, vaultUnlocked: true, blockers: [] });
+    expect(pre.body.funding.find((f) => f.asset === mUSD)).toMatchObject({ available: DEPOSIT.toString() });
+
+    const planned = await prepare(s.id);
+    expect(planned.status, JSON.stringify(planned.body)).toBe(200);
+    const run = planned.body;
+    expect(run).toMatchObject({ status: "planned", bounds: { asset: mUSD, amount: DEPOSIT.toString(), mode: "paper" } });
+    expect(run.legs).toHaveLength(20);
+    expect(run.legs.every((l) => l.amountIn === "190000")).toBe(true); // 5% each: the target weights
+    expect(run.legs.find((l) => l.token === INTU)!.reason).toMatch(/no quote now: .*TOKEN_NOT_TRADABLE|not tradable/);
+    expect(run.bounds.tokens).toHaveLength(20);
+    expect(run.bounds.maxFeesUsd).toBeGreaterThan(run.feeEstimateUsd!);
+    // Planning moves nothing: no credit, no execution.
+    expect(app.store.openCredits(s.id)).toEqual([]);
+    expect(app.store.listExecutions({ kind: "auto_buy", limit: 10, offset: 0 }).total).toBe(0);
+
+    expect((await call("POST", `/api/runs/${run.id}/execute`)).status).toBe(409); // not confirmed yet
+    const wrong = await call<{ error: string; nextAction: string }>("POST", `/api/runs/${run.id}/confirm`, { planHash: "0".repeat(64) });
+    expect(wrong).toMatchObject({ status: 409, body: { error: "plan_mismatch", nextAction: expect.any(String) } });
+    expect((await call<R>("POST", `/api/runs/${run.id}/confirm`, { planHash: run.planHash })).body.status).toBe("confirmed");
+    const started = await call<R>("POST", `/api/runs/${run.id}/execute`);
+    expect(started.status).toBe(200);
+    expect(started.body.status).toBe("executing");
+    const again = await call<R>("POST", `/api/runs/${run.id}/execute`);
+    expect(again.body.batchId).toBe(started.body.batchId); // a second execute starts nothing new
+    const legs = app.store.batchExecutions(started.body.batchId!);
+    expect(legs).toHaveLength(20);
+    await driveAll(legs);
+
+    const done = (await call<R>("GET", `/api/runs/${run.id}`)).body;
+    expect(done.status).toBe("done");
+    expect(done.report).toMatchObject({
+      done: true,
+      confirmed: 15,
+      spent: (15n * 190_000n).toString(),
+      returnedToPot: (5n * 190_000n).toString(),
+      inFlight: "0",
+    });
+    for (const l of done.report!.legs.filter((x) => x.status === "confirmed")) expect(l.txHash).toMatch(/^0x/);
+    expect(done.report!.legs.find((l) => l.token === INTU)!.error).toMatch(/not tradable/);
+    // The strategy stayed off; what couldn't be bought waits in its pot, each part kept for its token.
+    expect(app.store.getStrategy(s.id)!.enabled).toBe(false);
+    expect(app.store.openCredits(s.id).every((c) => c.reservedFor !== null)).toBe(true);
+    // The books and the chain agree: the wallet holds exactly what the pot still claims.
+    const { reconcile } = await import("../src/engine/reconcile.ts");
+    const rec = await reconcile(app.store, app.chains);
+    expect(rec.strategies.find((x) => x.strategyId === s.id)).toMatchObject({ balanced: true });
+    expect(rec.wallets.find((x) => x.walletId === w.id && x.asset === mUSD)).toMatchObject({ claimed: "950000", balance: "950000", shortfall: "0" });
+  });
+
+  it("refuses to execute what changed materially since the confirmation, and asks for a new plan", async () => {
+    const { s } = await offStrategyWithBalance();
+    const run = (await prepare(s.id)).body;
+    await call("POST", `/api/runs/${run.id}/confirm`, { planHash: run.planHash });
+    app.chains.mock.feeDivisor = 10n; // fees ×100 since the plan
+    const res = await call<{ error: string; message: string; nextAction: string }>("POST", `/api/runs/${run.id}/execute`);
+    expect(res.status).toBe(409);
+    expect(res.body).toMatchObject({ error: "plan_changed", nextAction: expect.stringMatching(/prepare_run/) });
+    expect(res.body.message).toMatch(/network fees are now|fee limit|smallest buy/);
+    expect((await call<R>("GET", `/api/runs/${run.id}`)).body.status).toBe("superseded");
+    expect(app.store.listExecutions({ kind: "auto_buy", limit: 10, offset: 0 }).total).toBe(0);
+    expect(app.store.openCredits(s.id)).toEqual([]);
+  });
+
+  it("a plan expires: no confirmation or execution after ten minutes", async () => {
+    const { s } = await offStrategyWithBalance();
+    const run = (await prepare(s.id)).body;
+    vi.setSystemTime(Date.now() + 11 * 60_000);
+    const res = await call<{ error: string }>("POST", `/api/runs/${run.id}/confirm`, { planHash: run.planHash });
+    expect(res).toMatchObject({ status: 409, body: { error: "run_expired" } });
+  });
+
+  it("a live plan needs the owner's acknowledgement that real funds move", async () => {
+    const { s } = await offStrategyWithBalance();
+    (app.config as { allowLive: boolean }).allowLive = true;
+    app.store.updateSettings({ tradingMode: "live" });
+    const run = (await prepare(s.id)).body;
+    expect(run.bounds.mode).toBe("live");
+    const res = await call<{ error: string }>("POST", `/api/runs/${run.id}/confirm`, { planHash: run.planHash });
+    expect(res).toMatchObject({ status: 409, body: { error: "live_not_acknowledged" } });
+    expect((await call<R>("POST", `/api/runs/${run.id}/confirm`, { planHash: run.planHash, acknowledgeLive: true })).body.status).toBe("confirmed");
+    // Switched back to paper before it ran: the confirmation was for live, so it needs a new plan.
+    app.store.updateSettings({ tradingMode: "paper" });
+    expect((await call<{ error: string }>("POST", `/api/runs/${run.id}/execute`)).body.error).toBe("plan_changed");
+  });
+
+  it("says what blocks a run and what to do: a locked vault, the emergency stop, an RPC that can't read balances", async () => {
+    const { s } = await offStrategyWithBalance();
+    app.vault.lock();
+    const locked = await prepare(s.id);
+    expect(locked).toMatchObject({ status: 409, body: { error: "vault_locked", nextAction: expect.stringMatching(/unlocks the vault/) } });
+    await app.vault.unlock(PASSWORD);
+    app.store.updateSettings({ killSwitch: true });
+    expect((await prepare(s.id)).body).toMatchObject({ error: "kill_switch", nextAction: expect.any(String) });
+    app.store.updateSettings({ killSwitch: false });
+    vi.spyOn(app.chains.mock, "getBalance").mockRejectedValue(new Error("fetch failed: ECONNRESET at https://rpc.example/?api-key=SECRET"));
+    const down = await prepare(s.id);
+    expect(down).toMatchObject({ status: 503, body: { error: "balances_unavailable", nextAction: expect.stringMatching(/Retry/) } });
+    expect(JSON.stringify(down.body)).not.toContain("SECRET");
+  });
+
+  it("survives a restart in the middle of the run: the buys go on, the report is the same", async () => {
+    const { s } = await offStrategyWithBalance();
+    const run = (await prepare(s.id)).body;
+    await call("POST", `/api/runs/${run.id}/confirm`, { planHash: run.planHash });
+    const batchId = (await call<R>("POST", `/api/runs/${run.id}/execute`)).body.batchId!;
+    const legs = app.store.batchExecutions(batchId);
+    await driveAll(legs.slice(0, 7)); // part of it, then the server stops
+    const { Executor } = await import("../src/engine/executor.ts");
+    const restarted = new Executor({
+      store: app.store,
+      chains: app.chains,
+      vault: app.vault,
+      bus: app.bus,
+      prices: app.prices,
+      catalog: app.catalog,
+      config: app.config,
+      health: app.executor.health,
+    });
+    restarted.recover();
+    for (const e of legs.slice(7)) await restarted.drive(e.id);
+    const done = (await call<R>("GET", `/api/runs/${run.id}`)).body;
+    expect(done.report).toMatchObject({ done: true, confirmed: 15 });
+    expect(BigInt(done.report!.spent) + BigInt(done.report!.returnedToPot)).toBe(DEPOSIT);
+    expect(books(s.id).orphaned).toBe(0n);
+  });
+
+  it("an API key with the read scope can preflight and read runs, never prepare, confirm or execute one", async () => {
+    const { s } = await offStrategyWithBalance();
+    const key = await call<{ secret: string }>("POST", "/api/api-keys", { name: "reader", scope: "read" });
+    const auth = { authorization: `Bearer ${key.body.secret}` };
+    expect((await call("GET", `/api/strategies/${s.id}/preflight`, undefined, auth)).status).toBe(200);
+    expect((await call("POST", "/api/runs", { strategyId: s.id, asset: mUSD, amount: "max" }, auth)).status).toBe(403);
+  });
+});

@@ -67,7 +67,9 @@ export async function createApp(config: Config, opts: { dbPath?: string } = {}):
   const readiness = new Readiness({ store, monitor, mode: config.mode });
   const health = new AssetHealth(store);
   const executor = new Executor({ store, chains, vault, bus, prices, catalog, config, health });
-  const scheduler = new BatchScheduler({ store, chains, bus, prices, catalog, health });
+  // A buy is signed on the simulator always, on a real chain only in live mode: then a locked vault means it can't be.
+  const cantSign = (chain: string) => !vault.unlocked && (chain === "mock" || (config.allowLive && store.getSettings().tradingMode === "live"));
+  const scheduler = new BatchScheduler({ store, chains, bus, prices, catalog, health, cantSign });
   const auth = new Auth(store, config);
 
   let autoUnlocked = false;
