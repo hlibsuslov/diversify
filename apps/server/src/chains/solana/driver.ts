@@ -224,6 +224,8 @@ export class SolanaDriver implements ChainDriver {
   private readonly metaCache = new Map<string, TokenMeta>();
   private readonly jupiterTokens = new Map<string, JupiterToken | null>();
   private readonly swapFeeCache = new Map<FeeLevel, { fee: bigint; at: number }>();
+  /** Rent a wallet still needs per token (0 once its account exists, which stays true): kept a minute, 0 for good. */
+  private readonly setupCostCache = new Map<string, { cost: bigint; at: number }>();
 
   constructor(options: SolanaDriverOptions) {
     if (CHAINS[options.chain].kind !== "solana") throw new Error(`SolanaDriver cannot serve chain ${options.chain}`);
@@ -575,6 +577,26 @@ export class SolanaDriver implements ChainDriver {
    * already exists when this lands (a retry, or someone created it first) the instruction is a no-op and only the fee is spent.
    * The rent is the minimum balance the RPC reports for the account's size; it stays in the recipient's account.
    */
+  /**
+   * The rent the wallet locks the first time it receives `asset`: its associated token account, sized like the recipient accounts
+   * this driver opens (Token-2022 adds the account-type byte and the immutable-owner extension). 0 when the account exists.
+   */
+  async accountSetupCost(wallet: string, asset: string): Promise<bigint> {
+    if (asset === NATIVE) return 0n;
+    const key = `${wallet}:${asset}`;
+    const hit = this.setupCostCache.get(key);
+    if (hit && (hit.cost === 0n || Date.now() - hit.at < 60_000)) return hit.cost;
+    const mint = await this.fetchMint(asset);
+    if (!mint) return 0n; // not a mint: the quote refuses it before any rent matters
+    const [ata] = await findAssociatedTokenPda({ owner: address(wallet), mint: address(asset), tokenProgram: mint.programId });
+    const cost =
+      (await this.readAccount(ata)) !== null
+        ? 0n
+        : BigInt(await send(this.rpc.getMinimumBalanceForRentExemption(BigInt(recipientAccountSize(mint.programId)), { commitment: this.commitment })));
+    this.setupCostCache.set(key, { cost, at: Date.now() });
+    return cost;
+  }
+
   private async buildRecipientAccountTx(wallet: string, recipient: string, mint: string, tokenProgram: Address, ata: string): Promise<PreparedTx> {
     const [rent, { value: blockhash }] = await Promise.all([
       send(this.rpc.getMinimumBalanceForRentExemption(BigInt(recipientAccountSize(tokenProgram)), { commitment: this.commitment })),

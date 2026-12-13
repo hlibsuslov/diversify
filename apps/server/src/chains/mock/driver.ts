@@ -79,6 +79,12 @@ export class MockDriver implements ChainDriver {
   private prepared = new Set<string>();
   /** Test hook: the preparation tx lands but the account still isn't usable, so every swap asks for another one. */
   setupNeverLands = false;
+  /**
+   * Test hook: rent the wallet locks the first time it receives a token (like a Solana token account), native base units; 0 = none.
+   * accountSetupCost reports it while the wallet holds none of the token, a swap that opens the account pays it, and its simulation
+   * fails without the coin for it.
+   */
+  accountRent = 0n;
   /** Test hook: every buildSwap call, to see who the engine asked the output to be paid to. */
   readonly swapCalls: { wallet: string; recipient: string; assetOut: string }[] = [];
 
@@ -205,6 +211,11 @@ export class MockDriver implements ChainDriver {
       { label: "swap", payload: swap, dependsOnPrevious: true, recipient },
     ];
   }
+  async accountSetupCost(wallet: string, asset: string): Promise<bigint> {
+    if (this.accountRent === 0n || asset === NATIVE) return 0n;
+    return (await this.getBalance(wallet, asset)) > 0n ? 0n : this.accountRent;
+  }
+
   async buildTransfer(wallet: string, asset: string, to: string, amount: bigint): Promise<PreparedTx[]> {
     return [{ label: "transfer", payload: { type: "transfer", from: wallet, to, asset, amount: amount.toString() } }];
   }
@@ -219,6 +230,9 @@ export class MockDriver implements ChainDriver {
       const asset = p.type === "swap" ? p.assetIn! : p.asset!;
       const need = BigInt(p.type === "swap" ? p.amountIn! : p.amount!) + (asset === NATIVE ? FEE_PER_TX : 0n);
       if ((await this.getBalance(wallet, asset)) < need) return { ok: false, error: "transfer amount exceeds balance", fee: FEE_PER_TX, amountOut: null };
+    }
+    if (p.type === "swap" && (await this.accountSetupCost(p.to!, p.assetOut!)) > native - FEE_PER_TX) {
+      return { ok: false, error: "insufficient lamports for the rent of a new token account", fee: FEE_PER_TX, amountOut: null };
     }
     if (p.type === "swap") {
       if (p.assetOut === MOCK_TOKENS[4]!.address)
@@ -256,6 +270,8 @@ export class MockDriver implements ChainDriver {
     if (!fail && p.type === "swap") {
       const amountIn = BigInt(p.amountIn!);
       const out = this.amountOut(p.assetIn!, p.assetOut!, amountIn);
+      const rent = await this.accountSetupCost(p.to!, p.assetOut!);
+      if (rent > 0n) this.debit(from, NATIVE, rent); // locked in the new account: a deposit, not a fee
       this.debit(from, p.assetIn!, amountIn);
       this.credit(p.to!, p.assetOut!, out);
       outs.push({ owner: p.to!.toLowerCase(), asset: p.assetOut!, amount: out });

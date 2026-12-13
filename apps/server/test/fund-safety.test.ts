@@ -604,3 +604,30 @@ describe("an aggregator quote checked against our own prices", () => {
     expect((await app.executor.drive(id)).status).toBe("confirmed");
   });
 });
+
+// ---------------------------------------------------------------------------------------------------------------------
+
+describe("a token the aggregator can't route (the Tech Future 20 incident)", () => {
+  it("gives the buy's money back to the pot after one quote, instead of five retries and a failure that keeps it", async () => {
+    const { JupiterError } = await import("../src/chains/solana/jupiter.ts");
+    const w = await setupWallet();
+    const s = await strategy(w.id, { percentBps: 10_000, triggerAssets: [mUSD] });
+    app.chains.mock.injectDeposit(w.address, mUSD, usd(100));
+    await app.monitor.tick("mock");
+    await app.scheduler.tick();
+    const [leg] = app.store.listExecutions({ kind: "auto_buy", limit: 10, offset: 0 }).items;
+    let quotes = 0;
+    vi.spyOn(app.chains.mock, "quote").mockImplementation(async () => {
+      quotes++;
+      throw new JupiterError("Jupiter quote failed (HTTP 400): The token is not tradable", 400, "TOKEN_NOT_TRADABLE");
+    });
+    for (let i = 0; i < 10 && ["pending", "quoted"].includes(app.store.getExecution(leg!.id)!.status); i++) {
+      app.store.updateExecution(leg!.id, { nextAttemptAt: 0 });
+      await app.executor.drive(leg!.id, 1);
+    }
+    expect(quotes).toBe(1);
+    expect(app.store.hasReturnedCredit(leg!.id)).toBe(true);
+    const pot = app.store.openCredits(s.id).reduce((sum, c) => sum + BigInt(c.amount), 0n);
+    expect(pot).toBe(usd(100));
+  });
+});

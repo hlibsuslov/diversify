@@ -137,10 +137,11 @@ export class PythReference implements ReferenceProvider {
     if (!res.ok) throw new Error(res.error);
     const p = res.data.parsed?.find((x) => x.id.replace(/^0x/, "") === id.replace(/^0x/, ""))?.price;
     if (!p) return null;
-    const scale = 10 ** p.expo;
-    const price = Number(p.price) * scale;
+    // Divided rather than multiplied by a negative power of ten: 60123456e-5 would come out as 601.2345600000001.
+    const scaled = (v: string) => (p.expo < 0 ? Number(v) / 10 ** -p.expo : Number(v) * 10 ** p.expo);
+    const price = scaled(p.price);
     if (!(price > 0) || !Number.isFinite(price)) return null;
-    return { priceUsd: price, quoteTime: p.publish_time * 1000, confidencePct: ((Number(p.conf) * scale) / price) * 100 };
+    return { priceUsd: price, quoteTime: p.publish_time * 1000, confidencePct: (scaled(p.conf) / price) * 100 };
   }
 }
 

@@ -63,7 +63,8 @@ export class AssetHealth {
     const failures = stillBlocked ? prev.failures : (prev?.failures ?? 0) + 1;
     const policy = POLICY[f.code] ?? DEFAULT_POLICY;
     const wait = f.untilMs !== undefined ? Math.max(0, f.untilMs - now) : backoffMs(policy.base, failures, policy.cap, 0.1, this.random);
-    const nextCheckAt = stillBlocked ? Math.max(prev.nextCheckAt, now + wait) : now + wait;
+    // Still set aside: the wait stands as it was, unless a known end (the next open) is later.
+    const nextCheckAt = stillBlocked ? Math.max(prev.nextCheckAt, f.untilMs ?? 0) : now + wait;
     const row: AssetStatusRow = {
       chain,
       asset,
