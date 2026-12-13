@@ -135,3 +135,50 @@ describe("one-time run tools", () => {
     expect(text).toContain("- «INTUx»: skipped; «Deferred: not tradable»");
   });
 });
+
+describe("preview_batch shows the executor's verdict and every cost", () => {
+  it("marks a leg the executor would hold back, and splits fees spent from rent locked", async () => {
+    const { strategyFixture } = await import("./helpers.ts");
+    const preview = {
+      basketId: "b1",
+      totalUsd: 0.38,
+      feeEstimateUsd: 0.002,
+      legs: [
+        {
+          assetIn: "native",
+          assetOut: "INTU",
+          symbolOut: "INTUx",
+          amountIn: "1000",
+          usdValue: 0.19,
+          targetWeightBps: 500,
+          currentWeightBps: null,
+          quote: null,
+          error: null,
+          check: { ok: false, code: "no_reference_price", reason: "INTU: no reference share price to check the premium" },
+        },
+      ],
+      costs: {
+        swaps: 1,
+        networkFeeNative: "15000",
+        networkFeeUsd: 0.003,
+        baseFeePerSwapNative: "5000",
+        priorityFeePerSwapNative: "10000",
+        feeEstimateStale: false,
+        rentNative: "2039280",
+        rentUsd: 0.41,
+        newAccounts: 1,
+        reserveNative: "20000000",
+        nativeBalance: "20000000",
+        nativeShortfall: "0",
+      },
+    };
+    const { api } = fakeApi({
+      "GET /api/strategies/s1": { body: { ...strategyFixture(), chain: "ethereum" } },
+      "POST /api/strategies/s1/preview": { body: preview },
+    });
+    const text = textOf(await tool("preview_batch").call({ strategyId: "s1" }, createToolContext(api)));
+    expect(text).toContain("executor would NOT buy it now: no_reference_price");
+    expect(text).toMatch(/network fees .* spent \(per swap: base .* \+ priority .*\)/);
+    expect(text).toMatch(/Account rent .* for 1 new token account\(s\): a deposit, refundable/);
+  });
+});

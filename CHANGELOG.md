@@ -11,6 +11,11 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 
 ### Added
 
+- **Costs in the open.** Preview, one-time runs and MCP show a batch's network fees (base and priority fee per swap)
+  apart from the rent locked in new token accounts (refundable), with the wallet's coin and any shortfall.
+- **Batch size explained.** Preflight says how many of the basket's tokens one batch can buy and whether
+  `maxAssetsPerBuy`, the fee limit or the basket limits it, and blocks when a wallet holds less than its pots claim.
+
 - **One-time runs.** Buy one batch of a strategy's basket with money already on its wallet, without switching the strategy
   on: `GET /api/strategies/:id/preflight` (mode, emergency stop, vault, chain, free balances, each token's readiness, every
   blocker with a next action), `POST /api/runs` (the plan with its bounds: amount, tokens, most network fees, mode, a
@@ -145,6 +150,15 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
   multiplier on Solana xStocks, and min(1, multiplier) on bStocks.
 
 ### Fixed
+
+- **Wallet balances showed only the coin.** `GET /api/wallets/:id/balances` read each asset in parallel and silently
+  dropped every one whose read failed (a burst of per-asset reads drew 429s, so USDT vanished). It now reads the coin
+  and every token account of both Solana token programs (SPL Token, Token-2022) in three requests, lists every token the
+  wallet holds, and answers 503 `balances_unavailable` instead of leaving a token out.
+- **Preview and executor disagreed.** `preview_batch` showed quotes the executor then refused. Both now run the same
+  checks (`engine/buy-checks.ts`), and each preview leg carries the verdict (`check`).
+- **RPC:** requests to one Solana endpoint are paced; when all endpoints refuse (429, -32020) or fail, up to three
+  rounds with a jittered pause. A swap fee estimate that times out falls back to the last one (30 minutes, marked stale).
 
 - **A locked vault no longer queues buys.** Buys that would need a signature are not planned while it is locked, and one
   already planned waits without quotes or attempts until it is unlocked.

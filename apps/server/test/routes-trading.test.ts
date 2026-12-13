@@ -538,18 +538,29 @@ describe("wallets", () => {
     expect(res.body.find((b) => b.symbol === "mUSD")).toMatchObject({ asset: mUSD, decimals: 6 });
   });
 
-  it("drop a token whose balance can't be read instead of failing the whole list", async () => {
+  it("a balance that can't be read fails the answer with a code and a next action: never a missing row or a zero", async () => {
     const w = await watchWallet(COLD);
     app.chains.mock.injectDeposit(w.address, mUSD, 250n * 10n ** 6n);
     await app.monitor.tick("mock");
-    const read = app.chains.mock.getBalance.bind(app.chains.mock);
-    vi.spyOn(app.chains.mock, "getBalance").mockImplementation(async (wallet, a) => {
-      if (a === mUSD) throw new Error("RPC timeout");
-      return read(wallet, a);
-    });
+    vi.spyOn(app.chains.mock, "getWalletBalances").mockRejectedValueOnce(
+      new Error("HTTP error (429): Too Many Requests at https://rpc.example/?api-key=SECRET"),
+    );
+    const res = await call<Err & { nextAction: string }>("GET", `/api/wallets/${w.id}/balances`);
+    expect(res.status).toBe(503);
+    expect(res.body).toMatchObject({ error: "balances_unavailable", nextAction: expect.stringMatching(/Retry/) });
+    expect(JSON.stringify(res.body)).not.toContain("SECRET");
+    // Read again once the RPC answers: the token is there.
+    const ok = await call<Balance[]>("GET", `/api/wallets/${w.id}/balances`);
+    expect(ok.body.find((b) => b.asset === mUSD)).toMatchObject({ amount: (250n * 10n ** 6n).toString() });
+  });
+
+  it("lists every token the wallet holds, also one no strategy or deposit names, read in one go", async () => {
+    const w = await watchWallet(COLD);
+    app.chains.mock.injectDeposit(w.address, mUSD, 5n * 10n ** 6n); // not scanned: no deposit row names it
+    const batch = vi.spyOn(app.chains.mock, "getWalletBalances");
     const res = await call<Balance[]>("GET", `/api/wallets/${w.id}/balances`);
-    expect(res.status).toBe(200);
-    expect(res.body.map((b) => b.asset)).toEqual([NATIVE]);
+    expect(res.body.map((b) => b.asset).sort()).toEqual([NATIVE, mUSD].sort());
+    expect(batch).toHaveBeenCalledTimes(1);
   });
 
   it("balances: 404 for an unknown wallet, 400 for a wallet on a chain this server doesn't run", async () => {

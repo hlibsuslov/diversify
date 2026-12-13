@@ -69,6 +69,10 @@ function LegRow({ leg, chain, policy }: { leg: Leg; chain: Strategy["chain"]; po
       ) : (
         <p className="text-sm text-muted-foreground">{t("strategies.preview.noQuote")}</p>
       )}
+      {/* The executor's own checks on this quote: a leg it would hold back says so, with the reason. */}
+      {leg.check && !leg.check.ok && !leg.error && (
+        <p className="text-xs text-warning">{t("strategies.preview.heldBack", { reason: leg.check.reason ?? leg.check.code ?? "" })}</p>
+      )}
     </li>
   );
 }

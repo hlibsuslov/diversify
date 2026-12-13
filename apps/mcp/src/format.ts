@@ -275,7 +275,32 @@ function legLine(leg: z.infer<typeof BatchPreview>["legs"][number], chain: Chain
   const quote = q
     ? `expect ${units(q.expectedOut, outInfo)} via ${q.dex}, impact ${q.priceImpactBps === null ? "n/a" : bpsToPct(q.priceImpactBps)}${q.warnings.length ? `, warnings: ${q.warnings.map((w) => untrusted(w, 100)).join(" | ")}` : ""}`
     : "no quote";
-  return `buy ${symbol}: spend ${spend}; ${weights}; ${quote}`;
+  const check = leg.check
+    ? leg.check.ok
+      ? "; executor checks: pass"
+      : `; executor would NOT buy it now: ${leg.check.code} - ${untrusted(leg.check.reason ?? "", 200)}`
+    : "";
+  return `buy ${symbol}: spend ${spend}; ${weights}; ${quote}${check}`;
+}
+
+/** A batch's costs in the chain's coin: fees spent apart from rent locked (refundable), and whether the wallet has enough coin. */
+export function costsText(c: NonNullable<z.infer<typeof BatchPreview>["costs"]>, chain: ChainKey): string {
+  const coin = nativeInfo(chain);
+  const split =
+    c.baseFeePerSwapNative !== null && c.priorityFeePerSwapNative !== null
+      ? ` (per swap: base ${units(c.baseFeePerSwapNative, coin)} + priority ${units(c.priorityFeePerSwapNative, coin)})`
+      : "";
+  const short =
+    c.nativeShortfall === null
+      ? "can't be told"
+      : c.nativeShortfall === "0"
+        ? "enough"
+        : `SHORT by ${units(c.nativeShortfall, coin)}: top up the wallet's coin first`;
+  return [
+    `Costs in ${coin.symbol}: network fees ${units(c.networkFeeNative, coin)} (${usd(c.networkFeeUsd)}) for ${c.swaps} buy(s), spent${split}${c.feeEstimateStale ? "; fee estimate is a recent one reused" : ""}.`,
+    `Account rent ${units(c.rentNative, coin)} (${usd(c.rentUsd)}) for ${c.newAccounts} new token account(s): a deposit, refundable when an account is closed.`,
+    `Wallet coin ${c.nativeBalance === null ? "unknown" : units(c.nativeBalance, coin)}, reserve ${units(c.reserveNative, coin)}: ${short}.`,
+  ].join("\n");
 }
 
 export function batchPreviewText(p: z.infer<typeof BatchPreview>, chain: ChainKey, lookup: AssetLookup): string {
@@ -284,10 +309,11 @@ export function batchPreviewText(p: z.infer<typeof BatchPreview>, chain: ChainKe
   const delivery = d
     ? `\nDelivery on ${CHAINS[d.chain].name}: ${d.recipient ? `${d.plan === "direct" ? "the swap pays" : d.plan === "forward" ? "bought to the wallet, then forwarded to" : "kept on the wallet, not sent to"} ${d.recipientLabel ? `${untrusted(d.recipientLabel, 40)} ` : ""}${shortAddress(d.recipient)}` : "tokens stay on the wallet"}; spending wallet ${shortAddress(d.source)}; ${d.transactions} transaction(s) planned (approvals not counted); ${d.plan === "direct" ? `no forward step (a separate transfer would add about ${usd(d.forwardFeeUsd)})` : d.forwardFeeUsd !== null ? `forwards add about ${usd(d.forwardFeeUsd)}` : ""}.`
     : "";
-  return `${head}${delivery}\n${lines(
+  const costs = p.costs ? `\n${costsText(p.costs, chain)}` : "";
+  return `${head}${delivery}${costs}\n${lines(
     "Legs",
     p.legs.map((l) => legLine(l, chain, lookup)),
-  )}\nThis is a preview; nothing was executed.`;
+  )}\nThis is a preview; nothing was executed. Each leg says whether the executor's own checks pass for it now.`;
 }
 
 // ---------- tokens ----------

@@ -33,12 +33,13 @@ import { DirectUnsupportedError, type FeeLevel } from "../chains/types.ts";
 import type { StrategyRow, WalletRow } from "../db/store.ts";
 import { HttpError, isOwner, requireAdmin, requireOwner, type ZodApi } from "./http.ts";
 import { assertInAddressBook } from "./routes-book.ts";
-import { quoteView } from "./routes-trading.ts";
 import { fundingSources, walletTurn } from "./funding.ts";
+import { checkBuys } from "./buy-preview.ts";
+import { batchCosts } from "../engine/costs.ts";
 import { holdingsInScope, nextSplit } from "../engine/allocator.ts";
 import { returnRemovedLegs } from "../engine/basket-edit.ts";
 import { basketKeepsCash, basketTokens, creditMissedDeposits } from "../engine/planner.ts";
-import { batchBuys, type RunForce } from "../engine/scheduler.ts";
+import type { RunForce } from "../engine/scheduler.ts";
 import { addressBook } from "../engine/address-book.ts";
 import { accountSetupTransactions, chooseDelivery, sameAddress } from "../engine/delivery.ts";
 import { buildDirectRoute } from "../engine/direct-route.ts";
@@ -364,50 +365,38 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
     const plan = await app.scheduler.preview(s);
     if (typeof plan === "string") throw new HttpError(409, "nothing_to_preview", plan);
     const w = app.store.getWallet(s.walletId)!;
-    const legs: z.infer<typeof BatchPreview>["legs"] = [];
     const planned = plannedDelivery(s, w);
-    for (const buy of batchBuys(plan)) {
-      {
-        const { assetIn, leg, amount: amountIn } = buy;
-        const base = {
-          assetIn,
-          assetOut: leg.token,
-          symbolOut: app.store.getToken(s.chain, leg.token)?.symbol ?? null,
-          amountIn: amountIn.toString(),
-          usdValue: await app.prices.valueUsd(s.chain, assetIn, amountIn).catch(() => null),
-          targetWeightBps: leg.targetWeightBps,
-          currentWeightBps: leg.currentWeightBps,
-        };
-        // A held leg buys nothing now: its share stays in the pot for the token (policy "keep"). No quote is asked for it.
-        if (buy.kept) {
-          legs.push({ ...base, quote: null, error: "Kept in the pot for this token: it can't be bought right now" });
-          continue;
-        }
-        try {
-          const quote = await quoteView(app, w, {
-            assetIn,
-            assetOut: leg.token,
-            amountIn,
-            slippageBps: s.slippageBps,
-            dex: s.dex,
-            maxImpactBps: s.maxPriceImpactBps,
-          });
-          legs.push({
-            ...base,
-            quote,
-            error: null,
-            directBlocked: planned.mode === "direct" ? await directBlocked(s, w, planned.to, { assetIn, assetOut: leg.token, amountIn }) : null,
-          });
-        } catch (err) {
-          legs.push({ ...base, quote: null, error: (err as Error).message });
-        }
-      }
+    // The executor's own checks on each quote (buy-checks.ts), and what the batch costs in the chain's coin.
+    const checked = await checkBuys(app, s, w, plan);
+    const legs: z.infer<typeof BatchPreview>["legs"] = [];
+    for (const b of checked) {
+      legs.push({
+        assetIn: b.assetIn,
+        assetOut: b.token,
+        symbolOut: app.store.getToken(s.chain, b.token)?.symbol ?? null,
+        amountIn: b.amount.toString(),
+        usdValue: b.usdValue,
+        targetWeightBps: b.leg.targetWeightBps,
+        currentWeightBps: b.leg.currentWeightBps,
+        quote: b.quote,
+        error: b.kept ? "Kept in the pot for this token: it can't be bought right now" : b.error,
+        check: b.check,
+        ...(b.quote && planned.mode === "direct"
+          ? { directBlocked: await directBlocked(s, w, planned.to, { assetIn: b.assetIn, assetOut: b.token, amountIn: b.amount }) }
+          : {}),
+      });
     }
+    const costs = await batchCosts(
+      app,
+      s,
+      checked.filter((b) => !b.kept && b.check.code !== "session_wait").map((b) => ({ assetIn: b.assetIn, token: b.token })),
+    ).catch(() => null);
     return {
       basketId: plan.basketId,
       totalUsd: plan.totalUsd,
       feeEstimateUsd: plan.feeEstimateUsd,
       legs,
+      costs,
       delivery: await previewDelivery(s, w, legs.length, plan.feeEstimateUsd),
     };
   });

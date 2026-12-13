@@ -26,6 +26,7 @@ import {
 } from "@diversify/shared";
 import { z } from "zod";
 import type { App } from "../app.ts";
+import { errorMessage } from "../chains/registry.ts";
 import type { ChainDriver, SwapQuote } from "../chains/types.ts";
 import { publicExecution, publicWallet, type DepositRow, type ExecutionRow, type WalletRow } from "../db/store.ts";
 import { DEFAULT_FEE_LEVEL, nativeFeeReserve } from "../engine/executor.ts";
@@ -83,36 +84,8 @@ export function registerTradingRoutes(r: ZodApi, app: App): void {
 
   r.get("/api/wallets/:id/balances", { schema: { params: IdParam, response: { 200: z.array(Balance) } } }, async (req) => {
     const w = wallet(req.params.id);
-    const d = driver(w.chain);
-    const assets = new Set<string>([NATIVE]);
-    for (const s of app.store.listStrategies().filter((s) => s.walletId === w.id)) {
-      for (const t of basketTokens(app.store, s)) assets.add(t);
-      for (const t of s.triggerAssets) if (t !== "*") assets.add(normalizeAsset(w.chain, t));
-    }
-    const seen = app.store.db
-      .prepare(
-        "SELECT DISTINCT asset FROM deposits WHERE wallet_id = ? UNION SELECT DISTINCT asset_out FROM executions WHERE wallet_id = ? AND asset_out IS NOT NULL",
-      )
-      .all(w.id, w.id) as { asset: string }[];
-    for (const row of seen) assets.add(row.asset);
-    const balances = await Promise.all(
-      [...assets].map(async (a) => {
-        try {
-          const amount = await d.getBalance(w.address, a);
-          const decimals = await app.catalog.decimals(w.chain, a);
-          return {
-            asset: a,
-            symbol: await app.catalog.symbol(w.chain, a),
-            decimals,
-            amount: amount.toString(),
-            usdValue: await app.prices.valueUsd(w.chain, a, amount).catch(() => null),
-          };
-        } catch {
-          return null;
-        }
-      }),
-    );
-    return balances.filter((b): b is NonNullable<typeof b> => b !== null && (b.asset === NATIVE || b.amount !== "0"));
+    driver(w.chain); // a chain this server doesn't run: 400 chain_disabled
+    return walletBalances(app, w);
   });
 
   // ---------------- tokens ----------------
@@ -353,6 +326,15 @@ export async function quoteView(
   w: WalletRow,
   q: { assetIn: string; assetOut: string; amountIn: bigint; slippageBps: number; dex: string; maxImpactBps: number },
 ): Promise<QuoteView> {
+  return (await quoteWithView(app, w, q)).view;
+}
+
+/** A quote as the API shows it, with the driver's quote itself (what the executor's checks run on). */
+export async function quoteWithView(
+  app: App,
+  w: WalletRow,
+  q: { assetIn: string; assetOut: string; amountIn: bigint; slippageBps: number; dex: string; maxImpactBps: number },
+): Promise<{ quote: SwapQuote; view: QuoteView }> {
   if (q.amountIn <= 0n) throw new HttpError(400, "bad_amount", "Amount must be above zero");
   const d = app.chains.get(w.chain);
   let quote: SwapQuote;
@@ -377,7 +359,7 @@ export async function quoteView(
   const liq = quote.liquidityUsd ?? token?.market?.liquidityUsd ?? null;
   if (liq !== null && liq < 10_000) warnings.push(`Thin liquidity ($${Math.round(liq).toLocaleString("en-US")}): large buys may move the price`);
   if (app.store.getSettings().tradingMode === "paper") warnings.push("Paper mode: nothing will be sent on-chain");
-  return {
+  const view: QuoteView = {
     dex: quote.dex,
     route: quote.route,
     amountIn: quote.amountIn.toString(),
@@ -389,6 +371,71 @@ export async function quoteView(
     usdValueIn: await app.prices.valueUsd(w.chain, q.assetIn, q.amountIn).catch(() => null),
     warnings,
   };
+  return { quote, view };
 }
 
 export type { ExecutionRow };
+
+/**
+ * What a wallet holds: the assets its strategies buy or pay with, what it ever received or bought, and (where the chain reads it in
+ * one go) every token it holds. A balance that can't be read is an error for the whole answer (503 balances_unavailable), never a
+ * missing row or a zero: a busy RPC is not an empty wallet.
+ */
+export async function walletBalances(app: App, w: WalletRow): Promise<z.infer<typeof Balance>[]> {
+  const d = app.chains.get(w.chain);
+  const assets = new Set<string>([NATIVE]);
+  for (const s of app.store.listStrategies().filter((s) => s.walletId === w.id)) {
+    for (const t of basketTokens(app.store, s)) assets.add(t);
+    for (const t of s.triggerAssets) if (t !== "*") assets.add(normalizeAsset(w.chain, t));
+  }
+  const seen = app.store.db
+    .prepare(
+      "SELECT DISTINCT asset FROM deposits WHERE wallet_id = ? UNION SELECT DISTINCT asset_out FROM executions WHERE wallet_id = ? AND asset_out IS NOT NULL",
+    )
+    .all(w.id, w.id) as { asset: string }[];
+  for (const row of seen) assets.add(row.asset);
+
+  const unavailable = (detail: string): never => {
+    throw new HttpError(
+      503,
+      "balances_unavailable",
+      `Couldn't read the wallet's balances right now (${detail.slice(0, 160)}); nothing is shown rather than a wrong zero`,
+      "Retry in a few seconds; if it keeps failing, check get_provider_status for the RPC endpoints.",
+    );
+  };
+  const amounts = new Map<string, bigint>();
+  if (d.getWalletBalances) {
+    // One consistent read (Solana: the coin and the token accounts of both token programs) instead of a request per asset.
+    const held = await d.getWalletBalances(w.address).catch((err: unknown) => unavailable(errorMessage(err)));
+    for (const [asset, amount] of held) {
+      if (amount > 0n) assets.add(normalizeAsset(w.chain, asset));
+      amounts.set(normalizeAsset(w.chain, asset), amount);
+    }
+    for (const a of assets) if (!amounts.has(a)) amounts.set(a, 0n);
+  } else {
+    // Per asset, a few at a time: a burst of parallel reads is what rate limits answer with 429.
+    const list = [...assets];
+    for (let i = 0; i < list.length; i += 3) {
+      const part = list.slice(i, i + 3);
+      const read = await Promise.allSettled(part.map((a) => d.getBalance(w.address, a)));
+      read.forEach((r, j) => {
+        if (r.status === "rejected") unavailable(`${part[j]}: ${errorMessage(r.reason)}`);
+        else amounts.set(part[j]!, r.value);
+      });
+    }
+  }
+  const out: z.infer<typeof Balance>[] = [];
+  for (const [asset, amount] of amounts) {
+    if (asset !== NATIVE && amount === 0n) continue;
+    // Metadata of a token found on the wallet but not yet in the catalog: read once; if it can't be, the row still shows the amount.
+    const decimals = await app.catalog.decimals(w.chain, asset).catch(() => null);
+    out.push({
+      asset,
+      symbol: await app.catalog.symbol(w.chain, asset),
+      decimals: decimals ?? 0,
+      amount: amount.toString(),
+      usdValue: decimals === null ? null : await app.prices.valueUsd(w.chain, asset, amount).catch(() => null),
+    });
+  }
+  return out;
+}

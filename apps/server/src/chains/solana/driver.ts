@@ -76,7 +76,7 @@ import {
   type DirectSwapIntent,
 } from "./swap-guard.ts";
 import type { ProviderStatus } from "@diversify/shared";
-import { Breaker } from "../../lib/backoff.ts";
+import { Breaker, backoffMs } from "../../lib/backoff.ts";
 import { redactSecrets } from "../../lib/redact.ts";
 import { JupiterClient, JupiterError, type JupiterPriorityLevel, type JupiterToken } from "./jupiter.ts";
 import { addressFromSolanaSecret, generateSolanaKey, isValidSolanaAddress, parseSolanaSecret } from "./keys.ts";
@@ -89,6 +89,8 @@ const QUOTE_MAX_AGE_MS = 30_000;
 const BASE_FEE_LAMPORTS = 5000n;
 const FEE_LEVELS: readonly FeeLevel[] = ["economy", "standard", "fast"];
 const FEE_ESTIMATE_TTL_MS = 30_000;
+/** When a fresh estimate can't be had (Jupiter slow or rate-limited), the last one serves this long, marked stale. */
+const FEE_ESTIMATE_STALE_MS = 30 * 60_000;
 /**
  * Swap priority fees. Jupiter's levels are percentiles of the local fee market (medium 25th, high 50th,
  * veryHigh 75th; nothing lower exists), and the fee is price x compute-unit limit, capped by `maxLamports`.
@@ -195,6 +197,9 @@ const TransferFeeState = z.looseObject({
   newerTransferFee: z.looseObject({ transferFeeBasisPoints: Int }),
   olderTransferFee: z.looseObject({ transferFeeBasisPoints: Int }),
 });
+const OwnedTokenAccount = z.object({
+  parsed: z.object({ info: z.object({ mint: z.string(), tokenAmount: z.object({ amount: z.string().regex(/^\d+$/) }) }) }),
+});
 const TokenAccountInfo = z.object({
   parsed: z.object({ info: z.object({ tokenAmount: z.object({ amount: z.string() }) }) }),
 });
@@ -225,6 +230,8 @@ export class SolanaDriver implements ChainDriver {
   private readonly metaCache = new Map<string, TokenMeta>();
   private readonly jupiterTokens = new Map<string, JupiterToken | null>();
   private readonly swapFeeCache = new Map<FeeLevel, { fee: bigint; at: number }>();
+  /** The last estimate per level, kept past its TTL: what a failed refresh falls back to (see FEE_ESTIMATE_STALE_MS). */
+  private readonly lastSwapFee = new Map<FeeLevel, { fee: bigint; at: number }>();
   /** Rent a wallet still needs per token (0 once its account exists, which stays true): kept a minute, 0 for good. */
   private readonly setupCostCache = new Map<string, { cost: bigint; at: number }>();
 
@@ -362,6 +369,23 @@ export class SolanaDriver implements ChainDriver {
     let total = 0n;
     for (const account of value) total += BigInt(TokenAccountInfo.parse(account.account.data).parsed.info.tokenAmount.amount);
     return total;
+  }
+
+  async getWalletBalances(wallet: string): Promise<Map<string, bigint>> {
+    assertAddress(wallet, "wallet");
+    const out = new Map<string, bigint>([[NATIVE, (await send(this.rpc.getBalance(address(wallet), { commitment: this.commitment }))).value]]);
+    // One read per token program: every token account the wallet owns, associated or not, whatever its mint.
+    for (const program of [TOKEN_PROGRAM_ADDRESS, TOKEN_2022_PROGRAM]) {
+      const { value } = await send(
+        this.rpc.getTokenAccountsByOwner(address(wallet), { programId: address(program) }, { encoding: "jsonParsed", commitment: this.commitment }),
+      );
+      for (const account of value) {
+        // A response the driver can't read is an error, never a zero: parse() throws and the whole read fails.
+        const info = OwnedTokenAccount.parse(account.account.data).parsed.info;
+        out.set(info.mint, (out.get(info.mint) ?? 0n) + BigInt(info.tokenAmount.amount));
+      }
+    }
+    return out;
   }
 
   async getTokenMeta(asset: string): Promise<TokenMeta> {
@@ -630,8 +654,28 @@ export class SolanaDriver implements ChainDriver {
    * account the wallet may need to open (about 0.002 SOL, refundable) is not included. Cached for 30 s.
    */
   async estimateSwapFee(level: FeeLevel): Promise<bigint> {
+    return (await this.estimateSwapFeeDetail(level)).total;
+  }
+
+  /**
+   * The swap fee split into what every transaction pays (the base fee per signature) and the priority fee at `level`. A refresh that
+   * fails (a slow or rate-limited Jupiter) falls back to the last estimate for up to 30 minutes, marked stale; never to a guess.
+   */
+  async estimateSwapFeeDetail(level: FeeLevel): Promise<{ total: bigint; base: bigint; priority: bigint; stale: boolean; at: number }> {
+    const detail = (fee: bigint, at: number, stale: boolean) => ({ total: fee, base: BASE_FEE_LAMPORTS, priority: fee - BASE_FEE_LAMPORTS, stale, at });
     const cached = this.swapFeeCache.get(level);
-    if (cached && Date.now() - cached.at < FEE_ESTIMATE_TTL_MS) return cached.fee;
+    if (cached && Date.now() - cached.at < FEE_ESTIMATE_TTL_MS) return detail(cached.fee, cached.at, false);
+    try {
+      const fee = await this.freshSwapFee(level);
+      return detail(fee, Date.now(), false);
+    } catch (err) {
+      const last = this.lastSwapFee.get(level);
+      if (last && Date.now() - last.at < FEE_ESTIMATE_STALE_MS) return detail(last.fee, last.at, true);
+      throw err;
+    }
+  }
+
+  private async freshSwapFee(level: FeeLevel): Promise<bigint> {
     // Devnet has no Jupiter and no fee market worth pricing.
     if (this.chain !== "solana") return BASE_FEE_LAMPORTS;
 
@@ -652,6 +696,7 @@ export class SolanaDriver implements ChainDriver {
     const capped = typicalPriority < BigInt(priority.maxLamports) ? typicalPriority : BigInt(priority.maxLamports);
     const fee = this.orderedWithFreshLevels(level, BASE_FEE_LAMPORTS + capped);
     this.swapFeeCache.set(level, { fee, at: Date.now() });
+    this.lastSwapFee.set(level, { fee, at: Date.now() });
     return fee;
   }
 
@@ -1153,17 +1198,50 @@ function isAlreadyProcessed(err: unknown, depth = 0): boolean {
  * the same signed transaction (same signature), which a chain accepts at most once.
  */
 export class RpcPool {
-  readonly endpoints: { url: string; label: string; breaker: Breaker; send: RpcTransport }[];
+  readonly endpoints: { url: string; label: string; breaker: Breaker; send: RpcTransport; nextFreeAt: number; waiting: number }[];
   private next = 0;
+  private random: () => number;
+  /** Rounds over all endpoints before a request fails: the first, then this many more after a growing, jittered pause. */
+  private rounds: number;
+  private retryBaseMs: number;
+  /** Least gap between two requests to one endpoint: bursts are what free endpoints answer with 429. */
+  private minIntervalMs: number;
 
-  constructor(urls: string[], opts: { random?: () => number; create?: (url: string) => RpcTransport } = {}) {
+  constructor(
+    urls: string[],
+    opts: { random?: () => number; create?: (url: string) => RpcTransport; rounds?: number; retryBaseMs?: number; minIntervalMs?: number } = {},
+  ) {
     const create = opts.create ?? ((url: string) => createDefaultRpcTransport({ url }));
+    this.random = opts.random ?? Math.random;
+    this.rounds = Math.max(1, opts.rounds ?? 3);
+    this.retryBaseMs = opts.retryBaseMs ?? 400;
+    this.minIntervalMs = opts.minIntervalMs ?? 40;
     this.endpoints = [...new Set(urls)].map((url) => ({
       url,
       label: endpointLabel(url),
       breaker: new Breaker({ ...(opts.random ? { random: opts.random } : {}) }),
       send: create(url),
+      nextFreeAt: 0,
+      waiting: 0,
     }));
+  }
+
+  /** Waits for the endpoint's turn: requests to one endpoint start at least minIntervalMs apart. */
+  private async pace(endpoint: { nextFreeAt: number; waiting: number }): Promise<void> {
+    if (this.minIntervalMs <= 0) return;
+    const now = Date.now();
+    // The queue is never longer than the requests waiting in it: a slot further ahead means the clock went back, and the old slots
+    // would stall every request for that long.
+    if (endpoint.nextFreeAt - now > (endpoint.waiting + 1) * this.minIntervalMs) endpoint.nextFreeAt = now;
+    const wait = endpoint.nextFreeAt - now;
+    endpoint.nextFreeAt = Math.max(now, endpoint.nextFreeAt) + this.minIntervalMs;
+    if (wait <= 0) return;
+    endpoint.waiting++;
+    try {
+      await new Promise((resolve) => setTimeout(resolve, wait));
+    } finally {
+      endpoint.waiting--;
+    }
   }
 
   /** Closed circuits first, round-robin; then the open ones, the one that reopens soonest first. */
@@ -1178,26 +1256,36 @@ export class RpcPool {
     return [...closed, ...open];
   }
 
+  /**
+   * One request over the endpoints: each tried in turn (paced), then, when every one refused or failed, the whole round again after a
+   * growing, jittered pause, at most `rounds` times. Bounded on purpose: the caller (a scan, a balance read, a buy's step) has its
+   * own retry schedule above this one. Only the last refusal is returned as an answer; a failure of every round is thrown.
+   */
   readonly transport = (async (config: Parameters<RpcTransport>[0]) => {
-    const order = this.order();
     let last: unknown = null;
-    for (const [k, i] of order.entries()) {
-      const endpoint = this.endpoints[i]!;
-      try {
-        const res = await endpoint.send(config);
-        // Some free endpoints answer a method they don't serve (or a rate limit) with a JSON-RPC error: try the next.
-        if (isEndpointRefusal(res)) {
-          endpoint.breaker.failure("refused the request (rate limit or method not served)");
-          if (k < order.length - 1) continue;
+    let refused: unknown = null;
+    for (let round = 0; round < this.rounds; round++) {
+      if (round > 0) await new Promise((resolve) => setTimeout(resolve, backoffMs(this.retryBaseMs, round, 4_000, 0.5, this.random)));
+      for (const i of this.order()) {
+        const endpoint = this.endpoints[i]!;
+        await this.pace(endpoint);
+        try {
+          const res = await endpoint.send(config);
+          // Some free endpoints answer a method they don't serve (or a rate limit) with a JSON-RPC error: try the next.
+          if (isEndpointRefusal(res)) {
+            endpoint.breaker.failure("refused the request (rate limit or method not served)");
+            refused = res;
+            continue;
+          }
+          endpoint.breaker.success();
           return res;
+        } catch (err) {
+          endpoint.breaker.failure(redactSecrets(err instanceof Error ? err.message : String(err)));
+          last = err;
         }
-        endpoint.breaker.success();
-        return res;
-      } catch (err) {
-        endpoint.breaker.failure(redactSecrets(err instanceof Error ? err.message : String(err)));
-        last = err;
       }
     }
+    if (refused !== null) return refused;
     throw last ?? new Error("Every Solana RPC endpoint refused the request");
   }) as RpcTransport;
 
@@ -1233,6 +1321,8 @@ function isEndpointRefusal(res: unknown): boolean {
   const msg = (error.message ?? "").toLowerCase();
   return (
     error.code === -32005 ||
+    // Seen from rate-limited and overloaded providers ("server is busy"): a refusal of this endpoint, not an answer.
+    error.code === -32020 ||
     error.code === -32029 ||
     error.code === 429 ||
     msg.includes("personal token") ||

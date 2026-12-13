@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { NATIVE, Preflight, Run, type Run as RunT } from "@diversify/shared";
-import { untrusted, usd } from "./format.ts";
+import { costsText, untrusted, usd } from "./format.ts";
 import { ADDS, CHANGES, READ_ONLY, SAFE_WRITE, ToolError, defineTool, idField, type Tool } from "./toolkit.ts";
 
 /**
@@ -20,6 +20,7 @@ export function preflightText(p: z.infer<typeof Preflight>): string {
     `Mode ${p.tradingMode.toUpperCase()}${p.signs ? " (buys are signed)" : " (paper: nothing is signed)"}, emergency stop ${p.killSwitch ? "ON" : "off"}, vault ${p.vaultUnlocked ? "unlocked" : "LOCKED"}, chain ${p.chainHealthy ? "healthy" : `not healthy${p.chainError ? `: ${untrusted(p.chainError, 160)}` : ""}`}.`,
     `Free on the wallet: ${free.length ? free.join("; ") : "nothing"}.`,
     `Basket tokens: ${[...states].map(([s, n]) => `${n} ${s}`).join(", ")}.`,
+    ...(p.allocation ? [`Batch size: ${p.allocation.note} (limited by ${p.allocation.limitedBy}).`] : []),
     blockersText(p),
   ].join("\n");
 }
@@ -29,12 +30,13 @@ export function runText(r: RunT): string {
     `Run ${r.id}: ${r.status.toUpperCase()}${r.error ? ` (${untrusted(r.error, 200)})` : ""}`,
     `Bounds: ${r.bounds.amount} base units of ${r.bounds.asset === NATIVE ? "the chain's coin" : r.bounds.asset}, ${r.bounds.tokens.length} token(s), network fees at most ${r.bounds.maxFeesUsd === null ? "n/a" : usd(r.bounds.maxFeesUsd)}, mode ${r.bounds.mode.toUpperCase()}, valid until ${r.bounds.expiresAt}.`,
     `planHash: ${r.planHash}`,
+    ...(r.costs ? [costsText(r.costs, r.preflight.chain)] : []),
   ];
   if (!r.report) {
     for (const l of r.legs) {
       const name = l.symbol ? untrusted(l.symbol, 24) : l.token;
       lines.push(
-        `- ${l.action === "kept" ? "KEPT" : "buy"} ${name}: ${l.amountIn} base units (${usd(l.usdValue)})${l.priceImpactBps !== null ? `, impact ${(l.priceImpactBps / 100).toFixed(2)}%` : ""}${l.reason ? `; ${untrusted(l.reason, 200)}` : ""}`,
+        `- ${l.action === "kept" ? "KEPT" : l.check && !l.check.ok ? `buy (executor would hold it back: ${l.check.code})` : "buy"} ${name}: ${l.amountIn} base units (${usd(l.usdValue)})${l.priceImpactBps !== null ? `, impact ${(l.priceImpactBps / 100).toFixed(2)}%` : ""}${l.reason ? `; ${untrusted(l.reason, 200)}` : ""}`,
       );
     }
   } else {

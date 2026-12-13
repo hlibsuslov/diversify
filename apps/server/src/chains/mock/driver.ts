@@ -134,6 +134,13 @@ export class MockDriver implements ChainDriver {
   async getBalance(wallet: string, asset: string): Promise<bigint> {
     return this.balances.get(key(wallet, asset)) ?? 0n;
   }
+  async getWalletBalances(wallet: string): Promise<Map<string, bigint>> {
+    const prefix = `${wallet.toLowerCase()}:`;
+    const out = new Map<string, bigint>([[NATIVE, await this.getBalance(wallet, NATIVE)]]);
+    for (const [k, v] of this.balances)
+      if (k.startsWith(prefix) && v !== 0n) out.set(k.slice(prefix.length), await this.getBalance(wallet, k.slice(prefix.length)));
+    return out;
+  }
   async getTokenMeta(asset: string): Promise<TokenMeta> {
     if (asset === NATIVE) return { address: NATIVE, symbol: "MOCK", name: "Mock coin", decimals: 18 };
     const t = findMockToken(asset);

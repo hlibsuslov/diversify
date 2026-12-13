@@ -20,12 +20,11 @@ import { inAddressBook, isAllowedTransferDestination } from "./address-book.ts";
 import { buildDirectRoute, V3_DEXES } from "./direct-route.ts";
 import { chooseDelivery, sameAddress, shortAddress } from "./delivery.ts";
 import { AssetHealth } from "./asset-health.ts";
-import { backoffMs, classifyFailure, type FailureClass } from "./failure.ts";
-import { buyFee, usdText } from "./fees.ts";
+import { checkFee, checkQuote, type Hold, type Verdict } from "./buy-checks.ts";
+import { backoffMs, classifyFailure } from "./failure.ts";
 import { isPotFunded, potAmount, settleUnspent } from "./settlement.ts";
 import { applyLimits } from "./limits.ts";
 import { isUsMarketOpen, nextUsMarketOpen, stockLegWaits } from "./market-hours.ts";
-import { toFloat, type Token } from "@diversify/shared";
 import type { StrategyRow } from "../db/store.ts";
 import type { PriceService } from "./prices.ts";
 
@@ -39,12 +38,7 @@ export class PermanentError extends Error {
     this.code = code;
   }
 }
-/** What waits after a buy went back to the pot: its token (the rest of the basket goes on), or the whole strategy. */
-export type Hold =
-  | { scope: "asset"; code: string; class: FailureClass; untilMs?: number }
-  | { scope: "strategy"; cooldownMs: number }
-  /** Nothing new waits: the token was already set aside when the buy came due. */
-  | { scope: "none" };
+export type { Hold } from "./buy-checks.ts";
 /** The buy is not made now and its money goes back to the pot, together with its final status (see Executor.finish). */
 export class DeferError extends SkipError {
   readonly reason: string;
@@ -511,41 +505,41 @@ export class Executor {
       // Vaults only accept V3 routes: every hop is checked against its pool's TWAP on-chain.
       dexes: vault ? V3_DEXES.filter((d) => dex === "auto" || d === dex) : dex === "auto" ? undefined : [dex as SwapQuote["dex"]],
     });
-    if (quote.expectedOut <= 0n) {
-      if (e.kind === "auto_buy" && strategy) this.deferToPot(e, "no route: the DEX returned zero output", { scope: "asset", code: "no_route", class: "asset" });
-      throw new SkipError("No route: the DEX returned zero output");
-    }
     const maxImpact = strategy?.maxPriceImpactBps ?? Number(e.params.maxPriceImpactBps ?? 500);
-    await this.independentPriceGuard(e, quote, maxImpact, strategy);
-    if (quote.priceImpactBps !== null && quote.priceImpactBps > maxImpact) {
-      // The pool is too thin for this trade: the money goes back to the pot and the strategy retries later.
-      const reason = `Price impact ${(quote.priceImpactBps / 100).toFixed(2)}% exceeds the ${(maxImpact / 100).toFixed(2)}% limit`;
-      if (e.kind === "auto_buy" && strategy) this.deferToPot(e, reason, { scope: "asset", code: "price_impact", class: "market" });
-      throw new SkipError(reason);
-    }
-    if (checked?.assetClass === "stock") await this.stockGuard(e, checked, quote, limits.usdIn, strategy);
-    const liquidity = quote.liquidityUsd ?? checked?.market?.liquidityUsd ?? null;
     const minLiquidity = isTopUp ? null : (strategy?.minLiquidityUsd ?? null);
     const tooThin = (usd: number | null) => minLiquidity !== null && (usd === null || usd < minLiquidity);
-    if (minLiquidity !== null && (liquidity === null || liquidity < minLiquidity)) {
-      const why =
-        liquidity === null
-          ? "Liquidity unknown; strategy requires a minimum"
-          : `Liquidity $${Math.round(liquidity).toLocaleString("en-US")} is below the $${minLiquidity.toLocaleString("en-US")} minimum`;
-      // No liquidity figure is missing data, not a thin pool: it waits a shorter while and reads as a data problem, never as "too thin".
-      const hold =
-        liquidity === null
-          ? ({ scope: "asset", code: "liquidity_unknown", class: "infrastructure" } as const)
-          : ({ scope: "asset", code: "low_liquidity", class: "market" } as const);
-      if (e.kind === "auto_buy" && strategy) this.deferToPot(e, why, hold);
-      throw new SkipError(why);
-    }
+    // The same checks the preview runs on its quotes (buy-checks.ts): what a preview calls buyable is what gets through here.
+    this.applyVerdict(
+      e,
+      strategy,
+      await checkQuote(
+        { prices: this.prices, catalog: this.catalog },
+        { chain: e.chain, quote, usdIn: limits.usdIn, token: checked ?? null, strategy, maxImpactBps: maxImpact, minLiquidityUsd: minLiquidity },
+      ),
+    );
 
     // A simulated deposit has no funds behind it; aggregators (Jupiter) refuse to build a tx for an
     // empty wallet, and there is nothing to simulate anyway — the quote is the paper result.
     const feeLevel = this.feeLevel(e);
     const checkFees = realFunds && e.kind === "auto_buy" && strategy !== null && limits.usdIn !== null;
-    const guardFees = (extra: { transfers?: number } = {}) => this.feeGuard(e, driver, feeLevel, strategy!.maxFeePct, limits.usdIn!, extra);
+    const guardFees = async (extra: { transfers?: number } = {}) =>
+      this.applyVerdict(
+        e,
+        strategy,
+        await checkFee(
+          { prices: this.prices },
+          {
+            chain: e.chain,
+            driver,
+            level: feeLevel,
+            assetIn: e.assetIn,
+            vault: this.store.getWallet(e.walletId)?.keySource === "contract",
+            ...(extra.transfers !== undefined ? { transfers: extra.transfers } : {}),
+            maxFeePct: strategy!.maxFeePct,
+            usdIn: limits.usdIn!,
+          },
+        ),
+      );
     if (checkFees) await guardFees();
 
     const choice = chooseDelivery(e, wallet, vault !== null);
@@ -685,101 +679,14 @@ export class Executor {
   }
 
   /**
-   * An aggregator's quote is an answer from outside: a spoofed or faulty one can report a tiny output together with a
-   * matching minimum, and every later check (the simulation against minOut) would still pass. So the quoted output is
-   * compared with our own USD prices: it may not fall further below the input's value than the strategy's price-impact
-   * limit. On-chain quoters (EVM) read the pools themselves and need no second opinion; without a price for both sides
-   * there is nothing to compare, and the other guards stand.
+   * Acts on a check's verdict: a refused automatic buy goes back to the pot with its hold (DeferError); any other refused buy is
+   * skipped with the message. A stock's reference price is kept with the buy either way.
    */
-  private async independentPriceGuard(e: ExecutionRow, quote: SwapQuote, maxImpactBps: number, strategy: StrategyRow | null): Promise<void> {
-    if (quote.dex !== "jupiter") return;
-    const [inUsd, outUsd] = await Promise.all([
-      this.prices.valueUsd(e.chain, quote.assetIn, quote.amountIn).catch(() => null),
-      this.prices.valueUsd(e.chain, quote.assetOut, quote.expectedOut).catch(() => null),
-    ]);
-    if (inUsd === null || outUsd === null || inUsd <= 0) return;
-    if (outUsd >= inUsd * (1 - maxImpactBps / 10_000)) return;
-    const reason = `Quote pays $${outUsd.toFixed(2)} for $${inUsd.toFixed(2)}, more than ${(maxImpactBps / 100).toFixed(2)}% below our own prices`;
-    if (e.kind === "auto_buy" && strategy) this.deferToPot(e, reason, { scope: "asset", code: "independent_price", class: "market" });
-    throw new SkipError(reason);
-  }
-
-  /**
-   * Last check before anything is built. The scheduler planned no leg whose fee is over the strategy's limit, by the same
-   * rule (buyFee); a leg that is over it now met a fee spike since, and its money goes back to the pot instead of
-   * overpaying. maxFeePct is a hard cap: never more than it, by any factor.
-   */
-  private async feeGuard(
-    e: ExecutionRow,
-    driver: ChainDriver,
-    level: FeeLevel,
-    maxFeePct: number,
-    usdIn: number,
-    extra: { transfers?: number } = {},
-  ): Promise<void> {
-    const vault = this.store.getWallet(e.walletId)?.keySource === "contract";
-    // Every transfer the operation adds (a forward after a direct route fell back) costs at most about what a swap does: a safe upper bound.
-    const fee = await buyFee(driver, level, e.assetIn, { vault, transfers: extra.transfers }).catch(() => null);
-    const feeUsd = fee === null ? null : await this.prices.valueUsd(e.chain, NATIVE, fee).catch(() => null);
-    if (feeUsd === null || feeUsd <= (maxFeePct / 100) * usdIn) return;
-    this.deferToPot(e, `fee ~${usdText(feeUsd)} is too high for a ${usdText(usdIn)} buy (over the ${maxFeePct}% limit)`, {
-      scope: "strategy",
-      cooldownMs: 5 * 60_000,
-    });
-  }
-
-  /**
-   * Tokenized-stock checks: never buy while the issuer halted trading, and never pay more than
-   * maxPremiumPct over the underlying share price (DEX prices drift off-hours and in thin pools).
-   */
-  private async stockGuard(e: ExecutionRow, token: Token, quote: SwapQuote, usdIn: number | null, strategy: StrategyRow | null): Promise<void> {
-    const stock = token.stock;
-    if (!stock) return;
-    const auto = e.kind === "auto_buy" && strategy !== null;
-    if (stock.halted) {
-      const reason = `${stock.ticker}: the issuer halted trading`;
-      if (auto) this.deferToPot(e, reason, { scope: "asset", code: "halted", class: "market" });
-      throw new SkipError(reason);
-    }
-    const maxPremium = strategy?.stockRules?.maxPremiumPct ?? null;
-    if (maxPremium === null || usdIn === null || quote.expectedOut <= 0n) return;
-    // The owner's policy for a closed market (stockRules.closedMarket): wait for a current price, or check against the last close.
-    const allowLastClose = strategy?.stockRules?.closedMarket === "last_close" && strategy.stockRules.tradingHours === "any";
-    const ref = await this.catalog.stockReference(e.chain, token.address, { allowLastClose }).catch(() => null);
-    if (ref === null) {
-      // Why there is none decides how long the token waits: the session's open, or the usual growing wait.
-      const why = this.catalog.referenceFailure(e.chain, token.address);
-      const reason =
-        why && why.code !== "no_reference_price" ? `${stock.ticker}: ${why.reason}` : `${stock.ticker}: no reference share price to check the premium`;
-      const code =
-        why?.code === "session_closed"
-          ? "session_closed"
-          : why?.code === "diverged"
-            ? "reference_diverged"
-            : why?.code === "corporate_action"
-              ? "corporate_action"
-              : "no_reference_price";
-      if (auto) this.deferToPot(e, reason, { scope: "asset", code, class: "market", ...(why?.untilMs !== undefined ? { untilMs: why.untilMs } : {}) });
-      throw new SkipError(reason);
-    }
-    const shares = toFloat(quote.expectedOut, token.decimals) * ref.unitsPerToken;
-    const premiumPct = (usdIn / shares / ref.priceUsd - 1) * 100;
-    // What the check was made against, kept with the buy: the source, when the source set the price and when it was fetched.
-    this.setParams(e, {
-      reference: {
-        priceUsd: ref.priceUsd,
-        unitsPerToken: ref.unitsPerToken,
-        premiumPct: Math.round(premiumPct * 100) / 100,
-        source: ref.quote?.source ?? null,
-        quoteTime: ref.quote?.quoteTime ?? null,
-        fetchedAt: ref.quote?.fetchedAt ?? null,
-        confirmedBy: (ref.others ?? []).map((q) => q.source),
-      },
-    });
-    if (premiumPct <= maxPremium) return;
-    const reason = `${stock.ticker}: DEX price is ${premiumPct.toFixed(2)}% above the share price ($${ref.priceUsd.toFixed(2)}), limit ${maxPremium}%`;
-    if (auto) this.deferToPot(e, reason, { scope: "asset", code: "premium", class: "market" });
-    throw new SkipError(reason);
+  private applyVerdict(e: ExecutionRow, strategy: StrategyRow | null, v: Verdict): void {
+    if (v.reference) this.setParams(e, { reference: v.reference });
+    if (v.ok) return;
+    if (e.kind === "auto_buy" && strategy) this.deferToPot(e, v.reason, v.hold);
+    throw new SkipError(v.message);
   }
 
   /**

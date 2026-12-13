@@ -1,0 +1,180 @@
+import { NATIVE, toFloat, type ChainKey, type Token } from "@diversify/shared";
+import type { ChainDriver, FeeLevel, SwapQuote } from "../chains/types.ts";
+import type { StrategyRow } from "../db/store.ts";
+import type { TokenCatalog } from "../tokens/catalog.ts";
+import type { FailureClass } from "./failure.ts";
+import { buyFee, usdText } from "./fees.ts";
+import type { PriceService } from "./prices.ts";
+
+/**
+ * The checks a buy has to pass once it is quoted, in one place: the executor applies them before anything is built or signed,
+ * and the preview (and a one-time run's plan) runs the same functions on the same quote, so what a preview calls buyable is what
+ * the executor lets through. Each returns a verdict; what to do with a refusal (give the money back, set the token aside) is the
+ * caller's.
+ */
+
+/** What waits after a buy went back to the pot: its token (the rest of the basket goes on), or the whole strategy. */
+export type Hold =
+  | { scope: "asset"; code: string; class: FailureClass; untilMs?: number }
+  | { scope: "strategy"; cooldownMs: number }
+  /** Nothing new waits: the token was already set aside when the buy came due. */
+  | { scope: "none" };
+
+/** The reference share price a stock buy was checked against: kept with the buy. */
+export interface ReferenceRecord {
+  priceUsd: number;
+  unitsPerToken: number;
+  premiumPct: number;
+  source: string | null;
+  quoteTime: number | null;
+  fetchedAt: number | null;
+  confirmedBy: string[];
+}
+
+export type Verdict =
+  | { ok: true; reference?: ReferenceRecord }
+  | {
+      ok: false;
+      /** Stable code (price_impact, premium, no_reference_price, …): the asset-health reason when the hold is the token. */
+      code: string;
+      /** Why, as the deferral says it ("Deferred: <reason>; returned to the pot"). */
+      reason: string;
+      /** The text a refused buy that gives nothing back (a manual buy) ends with. */
+      message: string;
+      hold: Hold;
+      reference?: ReferenceRecord;
+    };
+
+const refuse = (code: string, reason: string, hold: Hold, message = reason, reference?: ReferenceRecord): Verdict => ({
+  ok: false,
+  code,
+  reason,
+  message,
+  hold,
+  ...(reference ? { reference } : {}),
+});
+
+export interface QuoteCheckInput {
+  chain: ChainKey;
+  quote: SwapQuote;
+  /** USD value of the input; null without a price (the premium check then can't run, like before). */
+  usdIn: number | null;
+  /** The token bought, with its stock info and market data; null for the chain's coin. */
+  token: Token | null;
+  strategy: StrategyRow | null;
+  maxImpactBps: number;
+  /** The strategy's minimum pool liquidity; null for none (and for gas top-ups). */
+  minLiquidityUsd: number | null;
+}
+
+/**
+ * The checks on a quote, in the executor's order: an output at all, the aggregator's quote against our own prices (Jupiter), the
+ * price impact, a tokenized stock's rules (halt, a current reference price for the closed-market policy, the premium), and the
+ * pool's liquidity. A missing price never passes as a fine one: where a check needs data it doesn't have, it says so.
+ */
+export async function checkQuote(deps: { prices: PriceService; catalog: TokenCatalog }, i: QuoteCheckInput): Promise<Verdict> {
+  const { quote } = i;
+  if (quote.expectedOut <= 0n) {
+    return refuse(
+      "no_route",
+      "no route: the DEX returned zero output",
+      { scope: "asset", code: "no_route", class: "asset" },
+      "No route: the DEX returned zero output",
+    );
+  }
+
+  // An aggregator's quote is an answer from outside: a spoofed or faulty one can report a tiny output with a matching minimum, and
+  // every later check would still pass. On-chain quoters (EVM) read the pools themselves and need no second opinion.
+  if (quote.dex === "jupiter") {
+    const [inUsd, outUsd] = await Promise.all([
+      deps.prices.valueUsd(i.chain, quote.assetIn, quote.amountIn).catch(() => null),
+      deps.prices.valueUsd(i.chain, quote.assetOut, quote.expectedOut).catch(() => null),
+    ]);
+    if (inUsd !== null && outUsd !== null && inUsd > 0 && outUsd < inUsd * (1 - i.maxImpactBps / 10_000)) {
+      const reason = `Quote pays $${outUsd.toFixed(2)} for $${inUsd.toFixed(2)}, more than ${(i.maxImpactBps / 100).toFixed(2)}% below our own prices`;
+      return refuse("independent_price", reason, { scope: "asset", code: "independent_price", class: "market" });
+    }
+  }
+
+  if (quote.priceImpactBps !== null && quote.priceImpactBps > i.maxImpactBps) {
+    const reason = `Price impact ${(quote.priceImpactBps / 100).toFixed(2)}% exceeds the ${(i.maxImpactBps / 100).toFixed(2)}% limit`;
+    return refuse("price_impact", reason, { scope: "asset", code: "price_impact", class: "market" });
+  }
+
+  let reference: ReferenceRecord | undefined;
+  if (i.token?.assetClass === "stock") {
+    const stock = i.token.stock;
+    if (stock?.halted) return refuse("halted", `${stock.ticker}: the issuer halted trading`, { scope: "asset", code: "halted", class: "market" });
+    const maxPremium = i.strategy?.stockRules?.maxPremiumPct ?? null;
+    if (stock && maxPremium !== null && i.usdIn !== null) {
+      // The owner's policy for a closed market (stockRules.closedMarket): wait for a current price, or check against the last close.
+      const allowLastClose = i.strategy?.stockRules?.closedMarket === "last_close" && i.strategy.stockRules.tradingHours === "any";
+      const ref = await deps.catalog.stockReference(i.chain, i.token.address, { allowLastClose }).catch(() => null);
+      if (ref === null) {
+        // Why there is none decides how long the token waits: the session's open, or the usual growing wait.
+        const why = deps.catalog.referenceFailure(i.chain, i.token.address);
+        const reason =
+          why && why.code !== "no_reference_price" ? `${stock.ticker}: ${why.reason}` : `${stock.ticker}: no reference share price to check the premium`;
+        const code =
+          why?.code === "session_closed"
+            ? "session_closed"
+            : why?.code === "diverged"
+              ? "reference_diverged"
+              : why?.code === "corporate_action"
+                ? "corporate_action"
+                : "no_reference_price";
+        return refuse(code, reason, { scope: "asset", code, class: "market", ...(why?.untilMs !== undefined ? { untilMs: why.untilMs } : {}) });
+      }
+      const shares = toFloat(quote.expectedOut, i.token.decimals) * ref.unitsPerToken;
+      const premiumPct = (i.usdIn / shares / ref.priceUsd - 1) * 100;
+      reference = {
+        priceUsd: ref.priceUsd,
+        unitsPerToken: ref.unitsPerToken,
+        premiumPct: Math.round(premiumPct * 100) / 100,
+        source: ref.quote?.source ?? null,
+        quoteTime: ref.quote?.quoteTime ?? null,
+        fetchedAt: ref.quote?.fetchedAt ?? null,
+        confirmedBy: (ref.others ?? []).map((q) => q.source),
+      };
+      if (premiumPct > maxPremium) {
+        const reason = `${stock.ticker}: DEX price is ${premiumPct.toFixed(2)}% above the share price ($${ref.priceUsd.toFixed(2)}), limit ${maxPremium}%`;
+        return refuse("premium", reason, { scope: "asset", code: "premium", class: "market" }, reason, reference);
+      }
+    }
+  }
+
+  if (i.minLiquidityUsd !== null) {
+    const liquidity = quote.liquidityUsd ?? i.token?.market?.liquidityUsd ?? null;
+    if (liquidity === null) {
+      // No liquidity figure is missing data, not a thin pool: it waits a shorter while and reads as a data problem.
+      return refuse(
+        "liquidity_unknown",
+        "Liquidity unknown; strategy requires a minimum",
+        { scope: "asset", code: "liquidity_unknown", class: "infrastructure" },
+        undefined,
+        reference,
+      );
+    }
+    if (liquidity < i.minLiquidityUsd) {
+      const reason = `Liquidity $${Math.round(liquidity).toLocaleString("en-US")} is below the $${i.minLiquidityUsd.toLocaleString("en-US")} minimum`;
+      return refuse("low_liquidity", reason, { scope: "asset", code: "low_liquidity", class: "market" }, reason, reference);
+    }
+  }
+  return reference ? { ok: true, reference } : { ok: true };
+}
+
+/**
+ * The network fee of the buy now against the strategy's fee limit, by the rule the scheduler planned it with (buyFee). Over it means a
+ * fee spike since the plan: the money goes back to the pot, the strategy waits a few minutes. A fee that can't be read lets the
+ * other checks decide, as before (the scheduler doesn't plan without a fee).
+ */
+export async function checkFee(
+  deps: { prices: PriceService },
+  i: { chain: ChainKey; driver: ChainDriver; level: FeeLevel; assetIn: string; vault: boolean; transfers?: number; maxFeePct: number; usdIn: number },
+): Promise<Verdict & { feeUsd?: number | null }> {
+  const fee = await buyFee(i.driver, i.level, i.assetIn, { vault: i.vault, transfers: i.transfers }).catch(() => null);
+  const feeUsd = fee === null ? null : await deps.prices.valueUsd(i.chain, NATIVE, fee).catch(() => null);
+  if (feeUsd === null || feeUsd <= (i.maxFeePct / 100) * i.usdIn) return { ok: true, feeUsd };
+  const reason = `fee ~${usdText(feeUsd)} is too high for a ${usdText(i.usdIn)} buy (over the ${i.maxFeePct}% limit)`;
+  return { ...refuse("fee_limit", reason, { scope: "strategy", cooldownMs: 5 * 60_000 }), feeUsd };
+}

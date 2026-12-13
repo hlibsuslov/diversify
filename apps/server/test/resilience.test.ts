@@ -71,6 +71,8 @@ describe("RpcPool", () => {
     const calls: string[] = [];
     const p = new RpcPool(Object.keys(scripts), {
       random: () => 0.5,
+      retryBaseMs: 0,
+      minIntervalMs: 0,
       create: (url) =>
         (async () => {
           calls.push(url);
@@ -116,7 +118,7 @@ describe("RpcPool", () => {
     await expect(send()).rejects.toThrow(/ECONNRESET/);
     calls.length = 0;
     await expect(send()).rejects.toThrow();
-    expect(calls).toHaveLength(2); // both open: both still tried, never a refusal without asking
+    expect(calls).toHaveLength(6); // both open: both still tried, three rounds, never a refusal without asking
   });
 
   it("a JSON-RPC refusal (rate limit, method not served) moves on; a real JSON-RPC answer comes back as it is", async () => {
@@ -139,5 +141,95 @@ describe("redactSecrets", () => {
     expect(redactSecrets("Authorization: Bearer sk_live_123 refused; retry with api_key=zzz")).toBe(
       "Authorization: Bearer [redacted] refused; retry with api_key=[redacted]",
     );
+  });
+});
+
+describe("RpcPool retries and pacing", () => {
+  it("retries a round when every endpoint refused (429, -32020), a bounded number of times, then succeeds", async () => {
+    let n = 0;
+    const calls: number[] = [];
+    const p = new RpcPool(["https://a.example/"], {
+      random: () => 0.5,
+      retryBaseMs: 1,
+      minIntervalMs: 0,
+      create: () =>
+        (async () => {
+          calls.push(Date.now());
+          n++;
+          return n < 3 ? { error: { code: -32020, message: "server is busy" } } : { result: "ok" };
+        }) as never,
+    });
+    expect(await p.transport({ payload: {} } as never)).toEqual({ result: "ok" });
+    expect(n).toBe(3);
+  });
+
+  it("gives up after its rounds with the last refusal: the caller's own retry schedule takes over", async () => {
+    let n = 0;
+    const p = new RpcPool(["https://a.example/"], {
+      retryBaseMs: 0,
+      minIntervalMs: 0,
+      create: () =>
+        (async () => {
+          n++;
+          return { error: { code: 429, message: "Too many requests" } };
+        }) as never,
+    });
+    expect(await p.transport({ payload: {} } as never)).toEqual({ error: { code: 429, message: "Too many requests" } });
+    expect(n).toBe(3);
+  });
+
+  it("spaces requests to one endpoint: a burst is paced instead of fired at once", async () => {
+    const starts: number[] = [];
+    const p = new RpcPool(["https://a.example/"], {
+      minIntervalMs: 30,
+      create: () =>
+        (async () => {
+          starts.push(Date.now());
+          return { result: 1 };
+        }) as never,
+    });
+    await Promise.all(Array.from({ length: 4 }, () => p.transport({ payload: {} } as never)));
+    expect(starts[3]! - starts[0]!).toBeGreaterThanOrEqual(80);
+  });
+});
+
+describe("createPacer", () => {
+  it("spaces calls, and a clock that went back doesn't make callers wait for the old slots", async () => {
+    const { createPacer } = await import("../src/tokens/providers/http.ts");
+    const pace = createPacer();
+    const real = Date.now;
+    let now = 1_000_000;
+    Date.now = () => now;
+    try {
+      await pace(100); // slot at 1_000_000
+      now += 60_000; // a minute later...
+      await pace(100);
+      now -= 3_600_000; // ...then the clock is set back an hour
+      const t0 = real();
+      await pace(100);
+      expect(real() - t0).toBeLessThan(50); // not an hour's wait
+    } finally {
+      Date.now = real;
+    }
+  });
+});
+
+describe("RpcPool pacing and the clock", () => {
+  it("a clock set back doesn't stall requests behind the old slots", async () => {
+    const real = Date.now;
+    let now = 5_000_000;
+    Date.now = () => now;
+    try {
+      const p = new RpcPool(["https://a.example/"], { minIntervalMs: 50, create: () => (async () => ({ result: 1 })) as never });
+      await p.transport({ payload: {} } as never);
+      now += 600_000;
+      await p.transport({ payload: {} } as never);
+      now -= 3_600_000;
+      const t0 = real();
+      await p.transport({ payload: {} } as never);
+      expect(real() - t0).toBeLessThan(40);
+    } finally {
+      Date.now = real;
+    }
   });
 });

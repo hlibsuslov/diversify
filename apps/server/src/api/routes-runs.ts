@@ -10,7 +10,8 @@ import { potAmount } from "../engine/settlement.ts";
 import { redactSecrets } from "../lib/redact.ts";
 import { fundingSources, walletTurn } from "./funding.ts";
 import { HttpError, isOwner, requireAdmin, type ZodApi } from "./http.ts";
-import { quoteView } from "./routes-trading.ts";
+import { checkBuys } from "./buy-preview.ts";
+import { batchCosts } from "../engine/costs.ts";
 
 /**
  * One-time runs: one batch of a strategy's basket from money already on its wallet, without switching the strategy on.
@@ -79,6 +80,19 @@ async function preflight(app: App, s: StrategyRow): Promise<Preflight> {
     });
   }
   const plan = await app.scheduler.scheduledPlan(s).catch((err: unknown) => `Waiting: ${redactSecrets(err instanceof Error ? err.message : String(err))}`);
+  // The books against the chain: what the pots of this wallet claim must be on it. Less means money left another way (or was
+  // counted twice): no run should plan on it before the owner looks.
+  const { reconcile } = await import("../engine/reconcile.ts");
+  const books = await reconcile(app.store, app.chains).catch(() => null);
+  for (const c of books?.wallets.filter((x) => x.walletId === w.id) ?? []) {
+    if (c.shortfall !== null && c.shortfall !== "0") {
+      blockers.push({
+        code: "pot_exceeds_balance",
+        message: `The pots on this wallet claim ${c.claimed} of ${c.asset} but it holds ${c.balance} (base units)`,
+        nextAction: "Run get_reconciliation and let the owner decide before spending; no run should plan on money that isn't there.",
+      });
+    }
+  }
   return {
     strategyId: s.id,
     chain: s.chain,
@@ -91,8 +105,47 @@ async function preflight(app: App, s: StrategyRow): Promise<Preflight> {
     wallet: { id: w.id, address: w.address },
     funding,
     readiness: strategyReadiness(app.store, app.executor.health, s, plan),
+    allocation: await allocationOf(app, s, funding),
     blockers,
   };
+}
+
+/**
+ * How many of the basket's tokens one batch can buy, and what limits that: the strategy's maxAssetsPerBuy, or the fee limit for
+ * the money at hand (the smallest buy is one buy's network fee over maxFeePct), or the basket itself. Advice, not a decision:
+ * the setting is the owner's.
+ */
+async function allocationOf(app: App, s: StrategyRow, funding: Preflight["funding"]): Promise<NonNullable<Preflight["allocation"]>> {
+  const { activeBasket } = await import("../engine/allocator.ts");
+  const { buyFee, minBuyUsd } = await import("../engine/fees.ts");
+  let items = 0;
+  try {
+    items = app.store.getBasket(activeBasket(s.allocation, new Date()).basketId)?.items.length ?? 0;
+  } catch {
+    items = 0;
+  }
+  const potUsd = (await app.scheduler.potUsd(s)) ?? 0;
+  const paying = funding.filter((f) => (s.triggerAssets.includes("*") ? f.asset !== NATIVE : s.triggerAssets.includes(f.asset)));
+  const forUsd = potUsd > 0 ? potUsd : paying.reduce((sum, f) => sum + (f.availableUsd ?? 0), 0) || null;
+  const asset = paying[0]?.asset ?? s.triggerAssets.find((t) => t !== "*") ?? NATIVE;
+  const fee = await buyFee(app.chains.get(s.chain), s.feeLevel, asset, { vault: app.store.getWallet(s.walletId)?.keySource === "contract" }).catch(() => null);
+  const feeUsd = fee === null ? null : await app.prices.valueUsd(s.chain, NATIVE, fee).catch(() => null);
+  const smallest = feeUsd === null ? null : minBuyUsd(feeUsd, s.maxFeePct);
+  const byFees = smallest && forUsd ? Math.max(0, Math.floor(forUsd / smallest)) : null;
+  const setting = s.maxAssetsPerBuy === "auto" ? items : s.maxAssetsPerBuy;
+  const feasible = byFees === null ? null : Math.min(items, byFees);
+  const limitedBy: NonNullable<Preflight["allocation"]>["limitedBy"] =
+    feasible === null ? "unknown" : setting < Math.min(items, feasible) ? "setting" : feasible < items ? "fees" : "basket";
+  const money = forUsd === null ? "the money at hand" : `$${forUsd.toFixed(2)}`;
+  const note =
+    limitedBy === "setting"
+      ? `maxAssetsPerBuy ${setting} limits each batch to ${setting} of the basket's ${items} tokens; the fee limit would allow ${feasible} with ${money} (smallest buy $${smallest!.toFixed(4)}). Setting it to "auto" lets one batch buy them all; otherwise the others go first in the next batches.`
+      : limitedBy === "fees"
+        ? `The fee limit (${s.maxFeePct}%) allows ${feasible} of the basket's ${items} tokens with ${money}: the smallest buy is $${smallest!.toFixed(4)}. More money, or a higher fee limit, buys more tokens per batch.`
+        : limitedBy === "basket"
+          ? `One batch can buy all ${items} tokens of the basket with ${money}.`
+          : "The fee of a buy, or the money at hand, can't be told right now.";
+  return { basketTokens: items, maxAssetsPerBuy: s.maxAssetsPerBuy, smallestBuyUsd: smallest, forUsd, feasibleTokens: feasible, limitedBy, note };
 }
 
 /** Blockers no run can go ahead with (a failing RPC or an unreadable balance only fails a step later, with its own error). */
@@ -119,6 +172,7 @@ function virtualCredit(runId: string, s: StrategyRow, asset: string, amount: big
 interface StoredRunPlan {
   bounds: RunBounds;
   legs: Run["legs"];
+  costs?: Run["costs"];
   feeEstimateUsd: number | null;
   preflight: Preflight;
   ownerForced: boolean;
@@ -182,6 +236,7 @@ function runView(app: App, row: RunRow): Run {
     planHash: row.planHash,
     bounds: plan.bounds,
     legs: plan.legs,
+    costs: plan.costs ?? null,
     feeEstimateUsd: plan.feeEstimateUsd,
     preflight: plan.preflight,
     batchId: row.batchId,
@@ -282,51 +337,24 @@ export function registerRunRoutes(r: ZodApi, app: App): void {
         plan,
         "Read the reason: add money, wait for the tokens or the session it names, or change the strategy's limits.",
       );
-    const legs: Run["legs"] = [];
-    for (const buy of batchBuys(plan)) {
-      const base = {
-        token: buy.token,
-        symbol: app.store.getToken(s.chain, buy.token)?.symbol ?? null,
-        amountIn: buy.amount.toString(),
-        usdValue: await app.prices.valueUsd(s.chain, buy.assetIn, buy.amount).catch(() => null),
-      };
-      if (buy.kept) {
-        legs.push({
-          ...base,
-          action: "kept",
-          reason: "can't be bought right now: its share stays in the strategy's pot for it",
-          expectedOut: null,
-          priceImpactBps: null,
-        });
-        continue;
-      }
-      try {
-        const q = await quoteView(app, w, {
-          assetIn: buy.assetIn,
-          assetOut: buy.token,
-          amountIn: buy.amount,
-          slippageBps: s.slippageBps,
-          dex: s.dex,
-          maxImpactBps: s.maxPriceImpactBps,
-        });
-        legs.push({
-          ...base,
-          action: "buy",
-          reason: q.warnings.length ? q.warnings.join("; ") : null,
-          expectedOut: q.expectedOut,
-          priceImpactBps: q.priceImpactBps,
-        });
-      } catch (err) {
-        // A quote that fails now is a buy the engine will check again when it runs (and give back if it can't go): shown, not dropped.
-        legs.push({
-          ...base,
-          action: "buy",
-          reason: `no quote now: ${redactSecrets(err instanceof Error ? err.message : String(err))}`,
-          expectedOut: null,
-          priceImpactBps: null,
-        });
-      }
-    }
+    // Each buy quoted and run through the executor's own checks (buy-checks.ts): the plan says what the executor would do with it.
+    const checked = await checkBuys(app, s, w, plan);
+    const legs: Run["legs"] = checked.map((b) => ({
+      token: b.token,
+      symbol: app.store.getToken(s.chain, b.token)?.symbol ?? null,
+      amountIn: b.amount.toString(),
+      usdValue: b.usdValue,
+      action: b.kept ? ("kept" as const) : ("buy" as const),
+      reason: b.check.ok ? (b.quote?.warnings.length ? b.quote.warnings.join("; ") : null) : (b.check.reason ?? null),
+      expectedOut: b.quote?.expectedOut ?? null,
+      priceImpactBps: b.quote?.priceImpactBps ?? null,
+      check: b.check,
+    }));
+    const costs = await batchCosts(
+      app,
+      s,
+      checked.filter((b) => !b.kept).map((b) => ({ assetIn: b.assetIn, token: b.token })),
+    ).catch(() => null);
     const expiresAt = Date.now() + RUN_TTL_MS;
     const bounds: RunBounds = {
       asset,
@@ -340,6 +368,7 @@ export function registerRunRoutes(r: ZodApi, app: App): void {
     const stored: StoredRunPlan = {
       bounds,
       legs,
+      costs,
       feeEstimateUsd: plan.feeEstimateUsd,
       preflight: check,
       ownerForced,

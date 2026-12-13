@@ -220,6 +220,13 @@ export class BatchScheduler {
     return this.plan(s, group, false, false);
   }
 
+  /** USD of the pot's real money (null without a price for every asset of it; 0 when empty). */
+  async potUsd(s: StrategyRow): Promise<number | null> {
+    const real = this.store.openCredits(s.id).filter((c) => !c.simulated);
+    if (real.length === 0) return 0;
+    return (await this.potOf(s, real, false)).usd;
+  }
+
   state(s: StrategyRow): Omit<StrategyState, "pot" | "potUsd"> {
     const now = new Date();
     const active = safeActive(s, now);

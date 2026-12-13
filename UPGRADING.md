@@ -1,5 +1,55 @@
 # Upgrading
 
+## Unreleased: fund integrity, one-time runs, buy checks
+
+Database migrations **v11** and **v12** run at the first start. Both only add (columns `credits.simulated`,
+`credits.reserved_for`, `credits.source_batch_id`; tables `asset_status`, `runs`); nothing is dropped or rewritten.
+
+What changes for a running installation:
+
+- A batch buy that ends without spending gives its money back to the pot, once. A strategy's share for a token that
+  can't be bought stays in the pot for that token (`unavailableFunds: "keep"`, the default for every strategy,
+  existing ones included). Set `"redistribute"` to keep the old behaviour.
+- A token with no route or no reference price is set aside with a growing wait instead of being retried every few
+  minutes.
+- Stock buys with a premium limit need a current share price: outside the US session they wait for the open unless
+  the strategy sets `stockRules.closedMarket: "last_close"`.
+- `GET /api/wallets/:id/balances` answers **503 `balances_unavailable`** when a balance can't be read, instead of
+  leaving the token out.
+
+### Steps (Docker Compose, a server or a laptop)
+
+1. **Stop new buys** with the version still running: `pnpm cli kill` (Docker:
+   `docker compose exec diversify node apps/server/src/cli.ts kill`) or the emergency stop in the panel. Leave the
+   trading mode as it is. Wait until no execution is `signed` or `submitted` (Activity, or MCP `list_executions`).
+2. **Back up the database.** Versions before this one have no backup command: stop the engine
+   (`docker compose stop diversify`) and copy the data file with its WAL out of the volume, e.g.
+   `docker compose cp diversify:/data/diversify.sqlite ./backup/` (and `diversify.sqlite-wal` if it exists).
+   From this version on: `node apps/server/src/cli.ts backup /data/<file>` makes a consistent copy while it runs.
+3. **Deploy** the new version the usual way (`git pull`, then `docker compose up -d --build`, or the image tag).
+4. **Check the start-up log**: no migration error, the version you deployed.
+5. **Check the providers:** `GET /api/diagnostics/providers` (MCP `get_provider_status`): xStocks healthy; Pyth
+   "disabled" unless `DIVERSIFY_PYTH_API_KEY` is set; each Solana RPC endpoint healthy or degraded, none open for long.
+6. **Check the balances:** `GET /api/wallets/:id/balances` lists every token the wallet holds (on Solana both token
+   programs). A 503 means the RPC failed: retry, and add a second RPC endpoint if it keeps failing.
+7. **Reconcile:** `pnpm cli reconcile` (or `GET /api/diagnostics/reconciliation?onchain=true`). Every strategy
+   `balanced`, no wallet with a `shortfall`. Orphaned money from before (the Tech Future 20 incident: 0.630202 USDT)
+   shows in the dry run; return it only after reading it:
+   `pnpm cli reconcile-repair <ids from the dry run> "RETURN TO POT"`. Expired swaps are listed apart: verify each
+   hash on an explorer first, and only then repair them with `expiredVerified` (API).
+8. **Preflight each strategy** (`GET /api/strategies/:id/preflight`, MCP `preflight_strategy`): no blocker, and the
+   allocation note says what limits a batch.
+9. **Resume:** turn the emergency stop off. Re-enable a strategy only after its preflight and readiness look right.
+
+### Rollback
+
+The previous image runs on the upgraded database: its migrations stop at v10 and it ignores the new columns and tables.
+Two things to know: money a buy gave back to a pot stays in it (valid pot money for the old version too), and credits
+of simulated test deposits marked `simulated = 1` would read as real money to the old version: check
+`SELECT COUNT(*) FROM credits WHERE simulated = 1 AND batch_id IS NULL` first and spend or cancel those test pots.
+To return to the exact earlier state, stop the engine and restore the backup from step 1: the deposit scan picks up
+anything that arrived since (its cursors are in the database).
+
 ## 0.2.x → 0.3.0
 
 Up to 0.2.x the project was called accrue. From 0.3.0 it is called diversify everywhere: packages, environment

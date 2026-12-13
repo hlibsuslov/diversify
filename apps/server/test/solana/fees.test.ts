@@ -164,6 +164,19 @@ describe("estimateSwapFee", () => {
     });
   });
 
+  it("splits the estimate into base and priority fee, and falls back to the last one (marked stale) when a refresh fails", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const net = mockNetwork({ http: jupiter(20_000) });
+    const d = driver();
+    expect(await d.estimateSwapFeeDetail("standard")).toMatchObject({ total: 7_000n, base: 5_000n, priority: 2_000n, stale: false });
+    vi.setSystemTime(Date.now() + 60_000); // past the 30 s cache
+    vi.stubGlobal("fetch", async () => new Response("rate limited", { status: 429 }));
+    expect(await d.estimateSwapFeeDetail("standard")).toMatchObject({ total: 7_000n, stale: true });
+    vi.setSystemTime(Date.now() + 31 * 60_000); // too old to stand in for the fee now: the failure shows
+    await expect(d.estimateSwapFee("standard")).rejects.toThrow();
+    expect(net).toBeDefined();
+  });
+
   it("reads the percentile of the level and rounds the priority fee up", async () => {
     const levels: string[] = [];
     mockNetwork({
