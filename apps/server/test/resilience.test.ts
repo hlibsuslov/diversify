@@ -128,3 +128,16 @@ describe("RpcPool", () => {
     expect(calls).toEqual(["https://a.example/", "https://b.example/"]);
   });
 });
+
+describe("redactSecrets", () => {
+  it("cuts URLs to their host and masks bearer tokens and key parameters", async () => {
+    const { redactSecrets } = await import("../src/lib/redact.ts");
+    expect(redactSecrets("HTTP request failed. URL: https://mainnet.helius-rpc.com/?api-key=abc123 Status: 429")).toBe(
+      "HTTP request failed. URL: mainnet.helius-rpc.com Status: 429",
+    );
+    expect(redactSecrets("https://eth.example/v2/SECRETKEYINPATH failed")).toBe("eth.example failed");
+    expect(redactSecrets("Authorization: Bearer sk_live_123 refused; retry with api_key=zzz")).toBe(
+      "Authorization: Bearer [redacted] refused; retry with api_key=[redacted]",
+    );
+  });
+});

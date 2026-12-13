@@ -102,6 +102,11 @@ export const REPAIR_CONFIRMATION = "RETURN TO POT";
 export const RepairRequest = z.strictObject({
   /** The buys to repair, from a dry run: nothing else is touched. */
   executionIds: z.array(z.string().min(1).max(64)).min(1).max(500),
+  /**
+   * Buys among executionIds whose swap was given up as expired, which the owner checked on an explorer and found never landed.
+   * Without this an expired swap is never repaired: the RPC's "expired" is not a proof.
+   */
+  expiredVerified: z.array(z.string().min(1).max(64)).max(500).optional(),
   confirm: z.literal(REPAIR_CONFIRMATION),
 });
 

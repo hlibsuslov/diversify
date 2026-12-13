@@ -134,7 +134,8 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 - **Money of a failed buy is no longer lost from the pot.** A batch buy that ends without spending (failed after its
   retries, skipped, cancelled by the operator, reverted on chain, expired) gives its money back to the pot in the same
   database transaction as its final status, exactly once; a buy the limits made smaller gives back the rest when it is
-  confirmed. Before, failed buys and operator cancels kept their share: in the Tech Future 20 incident nine INTUx buys took
+  confirmed. A buy whose swap was given up as expired is the exception: the RPC's "expired" is not a proof,
+  so its money waits for the owner to verify the swap on an explorer (repair with `expiredVerified`). Before, failed buys and operator cancels kept their share: in the Tech Future 20 incident nine INTUx buys took
   0.630202 USDT out of the pot with no transaction behind them. Existing records: see
   [docs/incidents/2026-12-tech-future-20.md](docs/incidents/2026-12-tech-future-20.md).
 - **No retry storms on a token that can't be bought.** Errors are classified; a token Jupiter can't route

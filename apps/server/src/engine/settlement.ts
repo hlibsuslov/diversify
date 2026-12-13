@@ -25,12 +25,18 @@ export type SpendState = { kind: "spent"; amount: bigint } | { kind: "uncertain"
  * How much of the input a buy has spent, as far as can be proven. A swap that landed spent its amount; a paper fill spent it
  * on paper. A reverted swap, an expired one, an approval or an account opened for the recipient spend none of the input.
  */
-export function spendState(e: ExecutionRow): SpendState {
+export function spendState(e: ExecutionRow, opts: { expiredVerified?: boolean } = {}): SpendState {
   const open = e.txs.find((t) => t.state === "signed" || t.state === "submitted");
   if (open) return { kind: "uncertain", reason: `${open.label} ${open.signed.hash} is ${open.state}` };
   if (e.status === "confirmed") return { kind: "spent", amount: BigInt(e.amountIn) };
   const landed = e.txs.some((t) => t.label === "swap" && t.state === "confirmed");
   if (landed) return { kind: "uncertain", reason: "a swap landed but the buy is not confirmed" };
+  // "Expired" is the RPC's answer, not a proof: a node without the transaction history answers a landed signature with nothing.
+  // Its money is returned only once the owner checked the swap on an explorer (a repair with expiredVerified).
+  const expired = e.txs.find((t) => t.label === "swap" && t.state === "expired");
+  if (expired && !opts.expiredVerified) {
+    return { kind: "uncertain", reason: `swap ${expired.signed.hash} was given up as expired; verify on an explorer that it never landed` };
+  }
   return { kind: "spent", amount: 0n };
 }
 
@@ -55,10 +61,10 @@ export interface Settlement {
  * Gives back to the pot what a settled buy did not spend, once. Safe to call again: the credit is unique per execution.
  * Money of a simulated deposit goes back as simulated money. A buy whose strategy is gone has no pot to go back to.
  */
-export function settleUnspent(store: Store, e: ExecutionRow, reason: string): Settlement {
+export function settleUnspent(store: Store, e: ExecutionRow, reason: string, opts: { expiredVerified?: boolean } = {}): Settlement {
   if (!isPotFunded(e)) return { returned: 0n, held: "not pot money" };
   if (!store.getStrategy(e.strategyId!)) return { returned: 0n, held: "the strategy was deleted" };
-  const spend = spendState(e);
+  const spend = spendState(e, opts);
   if (spend.kind === "uncertain") return { returned: 0n, held: spend.reason };
   const refund = potAmount(e) - unbackedAmount(e) - spend.amount;
   if (refund <= 0n) return { returned: 0n, held: "nothing left over" };

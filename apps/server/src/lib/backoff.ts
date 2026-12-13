@@ -1,3 +1,5 @@
+import { redactSecrets } from "./redact.ts";
+
 /** Exponential backoff with ±jitter: base × 2^(n−1), at most `cap`. `random` is injectable for tests. */
 export function backoffMs(base: number, attempt: number, cap: number, jitter = 0.2, random: () => number = Math.random): number {
   const raw = Math.min(cap, base * 2 ** Math.max(0, attempt - 1));
@@ -32,7 +34,7 @@ export class Breaker {
   }
   failure(error: string, now = Date.now()): void {
     this.failures++;
-    this.lastError = error;
+    this.lastError = redactSecrets(error);
     if (this.failures >= this.opts.threshold) {
       this.openUntil = now + backoffMs(this.opts.baseMs, this.failures - this.opts.threshold + 1, this.opts.capMs, 0.2, this.random);
     }

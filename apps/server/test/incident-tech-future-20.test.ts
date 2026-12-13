@@ -851,3 +851,64 @@ describe("reconciliation edge cases", () => {
     expect(settleUnspent(app.store, { ...landed, strategyId: s.id }, "x")).toEqual({ returned: 0n, held: "the strategy was deleted" });
   });
 });
+
+describe("a swap given up as expired (Codex review: an RPC's 'expired' is not a proof)", () => {
+  it("keeps the money out of the pot until the owner verifies the swap never landed, then repairs it once", async () => {
+    const w = await setupWallet();
+    const s = await techFuture20(w.id, { enabled: false });
+    app.store.addCredit({ strategyId: s.id, walletId: w.id, depositId: null, asset: mUSD, amount: "500000", note: "From wallet balance" });
+    const pot = app.store.openCredits(s.id);
+    app.store.consumeCredits(
+      pot.map((c) => c.id),
+      "b-exp",
+    );
+    app.store.insertBatch({ id: "b-exp", strategyId: s.id, basketId: null, totalUsd: 0.5, plan: { legs: [], pot: { [mUSD]: "500000" } } });
+    const leg = app.store.insertExecution({
+      kind: "auto_buy",
+      mode: "live",
+      status: "pending",
+      chain: "mock",
+      walletId: w.id,
+      depositId: null,
+      strategyId: s.id,
+      parentId: null,
+      batchId: "b-exp",
+      assetIn: mUSD,
+      assetOut: tokenOf("AAPL"),
+      amountIn: "500000",
+      toAddress: null,
+    })!;
+    const { settleUnspent } = await import("../src/engine/settlement.ts");
+    const expired = app.store.updateExecution(leg.id, {
+      status: "failed",
+      error: "Transaction expired before inclusion (max attempts reached)",
+      txs: [{ label: "swap", state: "expired", signed: { hash: "0xdead", raw: "", validity: {} } }],
+    });
+    // The executor's final move gives nothing back: the swap might have landed on a node that answered "no such signature".
+    expect(settleUnspent(app.store, expired, "expired")).toMatchObject({ returned: 0n });
+    const r = reconcileStrategy(app.store, s.id)!;
+    expect(r.uncertain.map((u) => u.executionId)).toEqual([leg.id]);
+    expect(r.orphans).toEqual([]);
+
+    const plan = await call<RepairResult>("GET", "/api/diagnostics/reconciliation/repair-plan");
+    expect(plan.body.items).toEqual([]);
+    expect(plan.body.skipped).toEqual([
+      { executionId: leg.id, reason: expect.stringMatching(/verify on an explorer that it never landed; then repair it with expiredVerified/) },
+    ]);
+    const unverified = await call<RepairResult>("POST", "/api/diagnostics/reconciliation/repair", { executionIds: [leg.id], confirm: REPAIR_CONFIRMATION });
+    expect(unverified.body.applied).toBe(0);
+    const verified = await call<RepairResult>("POST", "/api/diagnostics/reconciliation/repair", {
+      executionIds: [leg.id],
+      expiredVerified: [leg.id],
+      confirm: REPAIR_CONFIRMATION,
+    });
+    expect(verified.body).toMatchObject({ applied: 1, items: [{ executionId: leg.id, amount: "500000" }] });
+    const again = await call<RepairResult>("POST", "/api/diagnostics/reconciliation/repair", {
+      executionIds: [leg.id],
+      expiredVerified: [leg.id],
+      confirm: REPAIR_CONFIRMATION,
+    });
+    expect(again.body.applied).toBe(0);
+    expect(app.store.openCredits(s.id).map((c) => c.amount)).toEqual(["500000"]);
+  });
+});

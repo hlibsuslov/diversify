@@ -5,6 +5,7 @@ import type { EventBus } from "./events.ts";
 import { isStable } from "./prices.ts";
 import { isPotFunded, potAmount, settleUnspent, spendState, unbackedAmount } from "./settlement.ts";
 import { splitAmount } from "./allocator.ts";
+import { redactSecrets } from "../lib/redact.ts";
 
 /**
  * Reconciliation: checks every strategy's books (real money only) against the identity
@@ -296,7 +297,13 @@ export async function reconcile(store: Store, chains?: ChainRegistry): Promise<R
         const shortfall = c.claimed > balance ? c.claimed - balance : 0n;
         wallets.push({ ...c, claimed: c.claimed.toString(), balance: balance.toString(), shortfall: shortfall.toString(), error: null });
       } catch (err) {
-        wallets.push({ ...c, claimed: c.claimed.toString(), balance: null, shortfall: null, error: err instanceof Error ? err.message : String(err) });
+        wallets.push({
+          ...c,
+          claimed: c.claimed.toString(),
+          balance: null,
+          shortfall: null,
+          error: redactSecrets(err instanceof Error ? err.message : String(err)),
+        });
       }
     }
   }
@@ -309,7 +316,12 @@ export async function reconcile(store: Store, chains?: ChainRegistry): Promise<R
  * returns it: still settled, still unreturned, and nothing of it can still land. Returning is idempotent (one credit per buy).
  * `only` limits it to the buys the owner picked from the dry run.
  */
-export function repairOrphans(store: Store, bus: EventBus | null, opts: { dryRun: boolean; strategyId?: string; only?: readonly string[] }): RepairResult {
+export function repairOrphans(
+  store: Store,
+  bus: EventBus | null,
+  opts: { dryRun: boolean; strategyId?: string; only?: readonly string[]; expiredVerified?: readonly string[] },
+): RepairResult {
+  const verified = new Set(opts.expiredVerified ?? []);
   const items: RepairItem[] = [];
   const skipped: { executionId: string; reason: string }[] = [];
   const ids = opts.strategyId ? [opts.strategyId] : store.listStrategies().map((s) => s.id);
@@ -317,6 +329,26 @@ export function repairOrphans(store: Store, bus: EventBus | null, opts: { dryRun
   for (const id of ids) {
     const r = reconcileStrategy(store, id);
     if (!r) continue;
+    // A settled buy whose swap was given up as expired: returned only when the owner verified it never landed.
+    for (const u of r.uncertain) {
+      if (picked && !picked.has(u.executionId)) continue;
+      const settled = ["failed", "skipped", "cancelled"].includes(u.status) && u.uncertain?.includes("given up as expired");
+      if (!settled) continue;
+      if (!verified.has(u.executionId)) {
+        skipped.push({ executionId: u.executionId, reason: `${u.uncertain}; then repair it with expiredVerified` });
+        continue;
+      }
+      const left = BigInt(u.planned) - BigInt(u.unbacked) - BigInt(u.returned);
+      if (left > 0n) {
+        items.push({
+          executionId: u.executionId,
+          strategyId: u.strategyId,
+          asset: u.asset,
+          amount: left.toString(),
+          reason: `reconciliation: expired swap of ${u.executionId} verified by the owner as never landed`,
+        });
+      }
+    }
     for (const o of r.orphans) {
       if (picked && !picked.has(o.executionId)) continue;
       items.push({
@@ -337,7 +369,7 @@ export function repairOrphans(store: Store, bus: EventBus | null, opts: { dryRun
       if (!e) return "the buy no longer exists";
       if (ACTIVE.has(e.status)) return `the buy is ${e.status} again`;
       if (store.hasReturnedCredit(e.id)) return "already returned";
-      const settled = settleUnspent(store, e, item.reason);
+      const settled = settleUnspent(store, e, item.reason, { expiredVerified: verified.has(e.id) });
       return settled.returned > 0n ? settled.returned : (settled.held ?? "nothing to return");
     });
     if (typeof result === "string") skipped.push({ executionId: item.executionId, reason: result });

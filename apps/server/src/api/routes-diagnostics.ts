@@ -2,6 +2,7 @@ import { AssetStatus, ProviderStatus, ReconciliationReport, RepairRequest, Repai
 import { z } from "zod";
 import type { App } from "../app.ts";
 import { strategyReadiness } from "../engine/asset-readiness.ts";
+import { redactSecrets } from "../lib/redact.ts";
 import { reconcile, repairOrphans } from "../engine/reconcile.ts";
 import { HttpError, requireOwner, type ZodApi } from "./http.ts";
 
@@ -41,13 +42,17 @@ export function registerDiagnosticsRoutes(r: ZodApi, app: App): void {
 
   r.post("/api/diagnostics/reconciliation/repair", { schema: { body: RepairRequest, response: { 200: RepairResult } } }, async (req) => {
     requireOwner(req, "returning money to the pots");
-    return repairOrphans(app.store, app.bus, { dryRun: false, only: req.body.executionIds });
+    return repairOrphans(app.store, app.bus, {
+      dryRun: false,
+      only: req.body.executionIds,
+      ...(req.body.expiredVerified ? { expiredVerified: req.body.expiredVerified } : {}),
+    });
   });
 
   r.get("/api/strategies/:id/readiness", { schema: { params: z.object({ id: z.string() }), response: { 200: StrategyReadiness } } }, async (req) => {
     const s = app.store.getStrategy(req.params.id);
     if (!s) throw new HttpError(404, "not_found", "Strategy not found");
-    const plan = await app.scheduler.scheduledPlan(s).catch((err: unknown) => `Waiting: ${err instanceof Error ? err.message : String(err)}`);
+    const plan = await app.scheduler.scheduledPlan(s).catch((err: unknown) => `Waiting: ${redactSecrets(err instanceof Error ? err.message : String(err))}`);
     return strategyReadiness(app.store, app.executor.health, s, plan);
   });
 

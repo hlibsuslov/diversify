@@ -1,5 +1,6 @@
 import type { ChainKey } from "@diversify/shared";
 import type { AssetStatusRow, Store } from "../db/store.ts";
+import { redactSecrets } from "../lib/redact.ts";
 import { backoffMs, type FailureClass } from "./failure.ts";
 
 /**
@@ -70,7 +71,7 @@ export class AssetHealth {
       asset,
       state: "unavailable",
       reasonCode: f.code,
-      reason: f.reason,
+      reason: redactSecrets(f.reason),
       errorClass: f.class,
       failures,
       nextCheckAt,

@@ -77,6 +77,7 @@ import {
 } from "./swap-guard.ts";
 import type { ProviderStatus } from "@diversify/shared";
 import { Breaker } from "../../lib/backoff.ts";
+import { redactSecrets } from "../../lib/redact.ts";
 import { JupiterClient, JupiterError, type JupiterPriorityLevel, type JupiterToken } from "./jupiter.ts";
 import { addressFromSolanaSecret, generateSolanaKey, isValidSolanaAddress, parseSolanaSecret } from "./keys.ts";
 
@@ -1193,7 +1194,7 @@ export class RpcPool {
         endpoint.breaker.success();
         return res;
       } catch (err) {
-        endpoint.breaker.failure(scrubUrls(err instanceof Error ? err.message : String(err)));
+        endpoint.breaker.failure(redactSecrets(err instanceof Error ? err.message : String(err)));
         last = err;
       }
     }
@@ -1214,11 +1215,6 @@ export class RpcPool {
       openUntil: e.breaker.openUntil > now ? new Date(e.breaker.openUntil).toISOString() : null,
     }));
   }
-}
-
-/** Error texts can quote the endpoint: every URL in them is cut down to its host, so no API key in a path or query is shown. */
-function scrubUrls(text: string): string {
-  return text.replace(/https?:\/\/[^\s"'<>]+/g, (url) => endpointLabel(url));
 }
 
 /** The host only: RPC URLs often carry an API key in their path or query, which must never be shown. */

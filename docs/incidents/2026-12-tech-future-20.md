@@ -59,6 +59,10 @@ nothing on chain.
 2. Read the report and the dry run: `pnpm cli reconcile` (or `GET /api/diagnostics/reconciliation?onchain=true` and
    `/repair-plan`). For the incident's database it lists nine INTUx buys, 0.630202 USDT, and `unexplained: 0`.
 3. Check the on-chain part: each wallet must hold at least what its pots claim (`wallets[].shortfall` = 0).
+A buy whose swap was given up as *expired* is listed as uncertain, not orphaned, and never returned automatically: a
+Solana node without the transaction history answers a landed signature with nothing, so "expired" from the RPC is not a
+proof. Check its hash on an explorer; if it never landed, add the buy to `expiredVerified` in the repair request.
+
 4. Only then, as the owner: `pnpm cli reconcile-repair <ids from the dry run…> "RETURN TO POT"` (or the owner-session
    `POST /api/diagnostics/reconciliation/repair`). Repeating it changes nothing.
 
