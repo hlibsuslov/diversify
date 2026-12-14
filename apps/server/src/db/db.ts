@@ -339,6 +339,22 @@ const MIGRATIONS: string[] = [
   ALTER TABLE events ADD COLUMN group_key TEXT;
   CREATE INDEX events_group ON events (group_key, id) WHERE group_key IS NOT NULL;
   `,
+  // v15: where each token's logo comes from. tokens.logo_url keeps the first URL any list gave and forgets which list that was, but
+  // the icon resolver tries the issuer's logo before a catalog's before CoinGecko's, so it needs every source's URL. Logos already
+  // stored are attributed to the first source that listed the token (the one the first-wins rule kept, give or take a list that
+  // had no logo). The CoinGecko id index serves "the same asset on another chain" (a bridged token shares its logo).
+  `
+  CREATE TABLE token_logos (
+    chain TEXT NOT NULL,
+    address TEXT NOT NULL,
+    source TEXT NOT NULL,
+    url TEXT NOT NULL,
+    PRIMARY KEY (chain, address, source)
+  ) WITHOUT ROWID;
+  INSERT INTO token_logos (chain, address, source, url)
+    SELECT chain, address, COALESCE(json_extract(sources, '$[0]'), 'unknown'), logo_url FROM tokens WHERE logo_url IS NOT NULL;
+  CREATE INDEX tokens_coingecko ON tokens (coingecko_id) WHERE coingecko_id IS NOT NULL;
+  `,
 ];
 
 export function openDb(path: string): Db {
