@@ -30,7 +30,7 @@ const COLD = "0x1111111111111111111111111111111111111111";
 const STRANGER = "0x2222222222222222222222222222222222222222";
 const STATUSES: ExecutionStatus[] = ["held", "pending", "quoted", "simulated", "signed", "submitted", "confirmed", "failed", "skipped", "cancelled"];
 
-type Method = "GET" | "POST" | "PATCH" | "DELETE";
+type Method = "GET" | "POST" | "PATCH" | "PUT" | "DELETE";
 type Err = { error: string; message: string };
 
 let dir: string;
@@ -1060,7 +1060,12 @@ describe("provider settings entered in the panel", () => {
     const jup = saved.body.items.find((i) => i.id === "jupiter")!;
     expect(jup).toMatchObject({ source: "panel", values: ["••••5678"] });
     expect(JSON.stringify(saved.body)).not.toContain("jup-secret-key");
-    expect(saved.body.restartRequired).toBe(true);
+    expect(saved.body.restartRequired).toBe(false); // the Jupiter key applies at once
+    expect(app.config.jupiterApiKey).toBe("jup-secret-key-12345678");
+    expect((await call<View>("PUT", "/api/providers", { pythApiKey: "pyth-secret-key-87654321" })).body.restartRequired).toBe(true);
+    // RPC endpoints go to the owner's data sources and apply at once.
+    const rpc = await call<View>("PUT", "/api/providers", { rpc: { mock: ["https://rpc.example/key-in-path"] } });
+    expect(rpc.status).toBe(400); // the simulator chain takes no RPC
     expect((await call<Err>("PUT", "/api/providers", { rpc: { solana: ["ftp://nope.example"] } })).body).toMatchObject({ error: "bad_url" });
     expect(JSON.stringify(app.store.listEvents({ limit: 20 }))).not.toContain("jup-secret-key");
   });

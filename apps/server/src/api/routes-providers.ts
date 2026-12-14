@@ -45,16 +45,17 @@ export function registerProviderRoutes(r: ZodApi, app: App): void {
     const saved = providerSettings(app.store);
     const e = env();
     const enabled = RPC_CHAINS.filter((c) => app.chains.enabled(c));
+    // RPC endpoints are the owner's data sources (settings.sources.rpc): they apply at once and win over DIVERSIFY_RPC_*.
+    const own = app.store.getSettings().sources.rpc;
     const rpcItems = enabled.map((chain) => {
-      const fromEnv = e.fromEnv.rpc[chain] === true;
-      const panel = saved.rpc?.[chain] ?? [];
-      const urls = fromEnv ? e.rpc[chain] : panel.length ? panel : e.rpc[chain];
+      const panel = own[chain] ?? [];
+      const urls = app.chains.rpcUrls(chain, own);
       return {
         id: `rpc:${chain}`,
         kind: "rpc" as const,
         label: `${CHAINS[chain].name} RPC endpoints`,
         purpose: "Balances, deposits, sending and confirming. Several endpoints: when one rate-limits or refuses, the next is used.",
-        source: fromEnv ? ("env" as const) : panel.length ? ("panel" as const) : urls.length ? ("default" as const) : ("none" as const),
+        source: panel.length ? ("panel" as const) : e.fromEnv.rpc[chain] ? ("env" as const) : urls.length ? ("default" as const) : ("none" as const),
         values: urls.map(maskUrl),
         required: true,
         freeTier: "Public endpoints work (rate-limited); free tiers of RPC providers are steadier",
@@ -81,11 +82,7 @@ export function registerProviderRoutes(r: ZodApi, app: App): void {
     // What the engine runs with now, against what it would start with: saved changes wait for a restart.
     const running = app.config;
     const wouldRun = applyProviderSettings(e, app.store);
-    const restartRequired =
-      JSON.stringify(RPC_CHAINS.map((c) => wouldRun.rpc[c])) !== JSON.stringify(RPC_CHAINS.map((c) => running.rpc[c])) ||
-      wouldRun.jupiterApiKey !== running.jupiterApiKey ||
-      wouldRun.pythApiKey !== running.pythApiKey ||
-      wouldRun.coingeckoApiKey !== running.coingeckoApiKey;
+    const restartRequired = wouldRun.pythApiKey !== running.pythApiKey || wouldRun.coingeckoApiKey !== running.coingeckoApiKey;
     return { items: [...rpcItems, ...keyItems], restartRequired };
   };
 
@@ -100,7 +97,25 @@ export function registerProviderRoutes(r: ZodApi, app: App): void {
       if (bad) throw new HttpError(400, "bad_url", "An RPC endpoint must be an http(s) or wss URL");
       rpc[chain as ChainKey] = urls.map((u) => u.trim());
     }
-    saveProviderSettings(app.store, { ...req.body, rpc });
+    const { rpc: _rpc, ...keys } = req.body;
+    saveProviderSettings(app.store, keys);
+    // RPC endpoints go to the owner's data sources and apply at once (the chain's driver is rebuilt), as Settings › Data sources does.
+    if (Object.keys(rpc).length) {
+      const sources = app.store.getSettings().sources;
+      const next = { ...sources.rpc };
+      for (const [chain, urls] of Object.entries(rpc) as [ChainKey, string[]][]) {
+        if (urls.length) next[chain] = urls;
+        else delete next[chain];
+        app.chains.reset(chain);
+      }
+      app.store.updateSettings({ sources: { ...sources, rpc: next } });
+    }
+    // The Jupiter key applies at once too: the running configuration takes it and the Solana driver is rebuilt with it.
+    if ("jupiterApiKey" in keys) {
+      const e2 = env();
+      app.config.jupiterApiKey = e2.fromEnv.jupiterApiKey ? e2.jupiterApiKey : (providerSettings(app.store).jupiterApiKey ?? e2.jupiterApiKey);
+      for (const c of RPC_CHAINS) if (CHAINS[c].kind === "solana") app.chains.reset(c);
+    }
     // The values themselves never reach the log.
     app.bus.log(
       "warn",
@@ -136,7 +151,7 @@ export function registerProviderRoutes(r: ZodApi, app: App): void {
     if (id.startsWith("rpc:")) {
       const chain = id.slice(4) as ChainKey;
       if (!RPC_CHAINS.includes(chain)) throw new HttpError(400, "bad_chain", `Unknown chain ${chain}`);
-      const urls = req.body.value ? [req.body.value] : e.fromEnv.rpc[chain] ? e.rpc[chain] : (saved.rpc?.[chain] ?? e.rpc[chain]);
+      const urls = req.body.value ? [req.body.value] : app.chains.rpcUrls(chain);
       if (req.body.value && !validRpcUrl(req.body.value)) throw new HttpError(400, "bad_url", "An RPC endpoint must be an http(s) URL");
       const method = CHAINS[chain].kind === "solana" ? "getSlot" : "eth_blockNumber";
       const results = [];

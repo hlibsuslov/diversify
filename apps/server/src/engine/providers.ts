@@ -3,15 +3,15 @@ import type { Config } from "../config.ts";
 import type { Store } from "../db/store.ts";
 
 /**
- * Provider settings entered in the panel (RPC endpoints, API keys of Jupiter, Pyth, CoinGecko): each installation uses its own,
+ * Service keys entered in the panel (Jupiter, Pyth, CoinGecko): each installation uses its own,
  * never shared, never sent anywhere but to the provider itself. Kept in this installation's database (settings "providers");
- * returned only masked; changed by the owner only. A value set in the environment wins over the panel's. They take effect at the
- * next start: the RPC pools and clients are built from them then.
+ * returned only masked; changed by the owner only. A value set in the environment wins over the panel's. The Jupiter key applies at
+ * once (the Solana driver is rebuilt); Pyth and CoinGecko at the next start. RPC endpoints are not kept here: they are the owner's
+ * data sources (settings.sources.rpc), which apply at once and win over DIVERSIFY_RPC_* (ChainRegistry.rpcUrls).
  *
  * These are service credentials, not wallet keys: they give access to a provider's quota, never to funds.
  */
 export interface ProviderSettings {
-  rpc?: Partial<Record<ChainKey, string[]>>;
   jupiterApiKey?: string;
   pythApiKey?: string;
   coingeckoApiKey?: string;
@@ -26,14 +26,10 @@ export function providerSettings(store: Store): ProviderSettings {
 /** Merges a change: a string sets, null clears; an RPC list replaces the chain's list ([] clears it). */
 export function saveProviderSettings(
   store: Store,
-  patch: { rpc?: Partial<Record<ChainKey, string[]>>; jupiterApiKey?: string | null; pythApiKey?: string | null; coingeckoApiKey?: string | null },
+  patch: { jupiterApiKey?: string | null; pythApiKey?: string | null; coingeckoApiKey?: string | null },
 ): ProviderSettings {
   const cur = providerSettings(store);
-  const next: ProviderSettings = { ...cur, rpc: { ...cur.rpc } };
-  for (const [chain, urls] of Object.entries(patch.rpc ?? {}) as [ChainKey, string[]][]) {
-    if (urls.length) next.rpc![chain] = urls;
-    else delete next.rpc![chain];
-  }
+  const next: ProviderSettings = { ...cur };
   for (const k of ["jupiterApiKey", "pythApiKey", "coingeckoApiKey"] as const) {
     const v = patch[k];
     if (v === null) delete next[k];
@@ -46,13 +42,8 @@ export function saveProviderSettings(
 /** The configuration the engine starts with: the environment's values, then the panel's for what the environment left unset. */
 export function applyProviderSettings(config: Config, store: Store): Config {
   const p = providerSettings(store);
-  const rpc = { ...config.rpc };
-  for (const [chain, urls] of Object.entries(p.rpc ?? {}) as [ChainKey, string[]][]) {
-    if (!config.fromEnv.rpc[chain] && urls.length) rpc[chain] = urls;
-  }
   return {
     ...config,
-    rpc,
     jupiterApiKey: config.fromEnv.jupiterApiKey ? config.jupiterApiKey : (p.jupiterApiKey ?? config.jupiterApiKey),
     pythApiKey: config.fromEnv.pythApiKey ? config.pythApiKey : (p.pythApiKey ?? config.pythApiKey),
     coingeckoApiKey: config.fromEnv.coingeckoApiKey ? config.coingeckoApiKey : (p.coingeckoApiKey ?? config.coingeckoApiKey),
