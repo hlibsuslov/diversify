@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useRef, type ReactNode } from "react";
 import { Tabs } from "@/components/ui/tabs";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { useT } from "@/lib/i18n";
@@ -33,6 +33,8 @@ interface ModalProps {
  */
 export function Modal({ open, onOpenChange, title, description, size = "lg", toolbar, footer, tabs, children, bodyClassName }: ModalProps) {
   const t = useT();
+  // A dialog opened from a button, not from a DialogTrigger, has no trigger to give focus back to: remember what had it.
+  const opener = useRef<HTMLElement | null>(null);
   const inner = (
     <>
       {toolbar && <div className="shrink-0 border-b px-4 py-2">{toolbar}</div>}
@@ -47,7 +49,13 @@ export function Modal({ open, onOpenChange, title, description, size = "lg", too
         // Keep focus on the dialog itself: auto-focusing the first field would select its text.
         onOpenAutoFocus={(e) => {
           e.preventDefault();
+          opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
           e.currentTarget instanceof HTMLElement && e.currentTarget.focus();
+        }}
+        onCloseAutoFocus={(e) => {
+          if (!opener.current?.isConnected) return;
+          e.preventDefault();
+          opener.current.focus();
         }}
       >
         <DialogHeader className="gap-1 border-b p-4 pr-12">
