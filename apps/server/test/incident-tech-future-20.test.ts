@@ -748,6 +748,12 @@ describe("readiness, the way the owner and an agent see it", () => {
     expect(res.body.potReason).toMatch(/the pot's money is kept for .*INTUx/);
     expect(res.body.assets.filter((a) => a.state === "ready")).toEqual([]);
     expect(res.body.funds).toEqual([{ asset: mUSD, available: heldBack.toString(), reserved: "0" }]);
+    // One line per reason, not one per token: what an owner reads first.
+    const group = (state: string) => res.body.groups.find((g) => g.state === state);
+    expect(group("no_route")).toMatchObject({ count: 1, symbols: ["INTUx"], kept: true, nextCheckAt: of("INTU").nextCheckAt });
+    expect(group("low_liquidity")).toMatchObject({ count: THIN.size });
+    expect(group("no_reference_price")).toMatchObject({ count: NO_REFERENCE.size });
+    expect(res.body.groups.reduce((n, g) => n + g.count, 0)).toBe(res.body.assets.length);
 
     const providers = await call<import("@diversify/shared").ProviderStatus[]>("GET", "/api/diagnostics/providers");
     expect(providers.body.find((p) => p.id === "xstocks")).toMatchObject({ configured: true, state: "healthy" });

@@ -1226,6 +1226,9 @@ export const uk: typeof en = {
       title: "Готовність токенів",
       summary: "{ready} з {total} токенів готові до наступної купівлі",
       waiting: "Токени, що чекають",
+      group: "{count} токен: {state}. | {count} токени: {state}. | {count} токенів: {state}.",
+      groupKept: "Їхні гроші збережено для них.",
+      showTokens: "Показати токени",
       nextCheck: "Наступна перевірка {when}",
       unavailable: "Готовність зараз не вдається показати.",
       state: {

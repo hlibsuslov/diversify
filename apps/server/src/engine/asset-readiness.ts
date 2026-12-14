@@ -143,5 +143,21 @@ export function strategyReadiness(store: Store, health: AssetHealth, s: Strategy
     potReason,
     funds: [...funds].map(([asset, f]) => ({ asset, available: f.available.toString(), reserved: f.reserved.toString() })),
     assets,
+    groups: waitingGroups(assets),
   };
+}
+
+/** The tokens that wait, grouped by why, in the order the states are declared (the most actionable last). */
+export function waitingGroups(assets: StrategyReadiness["assets"]): StrategyReadiness["groups"] {
+  const groups = new Map<StrategyReadiness["groups"][number]["state"], StrategyReadiness["groups"][number]>();
+  for (const a of assets) {
+    if (a.state === "ready") continue;
+    const g = groups.get(a.state) ?? { state: a.state, count: 0, symbols: [], kept: false, nextCheckAt: null };
+    g.count++;
+    g.symbols.push(a.symbol ?? a.token);
+    g.kept ||= a.kept.length > 0;
+    if (a.nextCheckAt && (g.nextCheckAt === null || a.nextCheckAt < g.nextCheckAt)) g.nextCheckAt = a.nextCheckAt;
+    groups.set(a.state, g);
+  }
+  return [...groups.values()];
 }

@@ -1,7 +1,7 @@
 import { expect, test } from "../support/fixtures.ts";
-import { t } from "../support/i18n.ts";
+import { t, tPlural } from "../support/i18n.ts";
 
-// A strategy says per basket token whether the next batch buys it, and why one waits.
+// A strategy says per basket token whether the next batch buys it, and why one waits: grouped by reason first.
 
 test("token readiness: a strategy shows how many tokens are ready and why the others wait", async ({ page }) => {
   await page.goto("/strategies");
@@ -9,8 +9,12 @@ test("token readiness: a strategy shows how many tokens are ready and why the ot
   const readiness = page.getByRole("region", { name: t("strategies.readiness.title") });
   await expect(readiness.getByText(t("strategies.readiness.summary", { ready: 0, total: 3 }))).toBeVisible();
   const waiting = readiness.getByRole("list", { name: t("strategies.readiness.waiting") });
-  await expect(waiting.getByRole("listitem")).toHaveCount(3);
-  await expect(waiting.getByText(t("strategies.readiness.state.accumulating")).first()).toBeVisible();
+  // One line per reason; the tokens behind it on demand.
+  const group = waiting.getByText(tPlural("strategies.readiness.group", 3, { state: t("strategies.readiness.state.accumulating") }));
+  await expect(group).toBeVisible();
+  await expect(waiting.getByRole("listitem")).toHaveCount(1);
+  await group.click();
+  await expect(waiting.getByRole("listitem")).toHaveCount(4);
 });
 
 test("token readiness: a strategy with money in its pot has every token ready", async ({ page }) => {

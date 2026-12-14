@@ -61,10 +61,31 @@ export function TokenReadiness({ strategy }: { strategy: Strategy }) {
         <p className="text-sm">{t("strategies.readiness.summary", { ready: ready.length, total: data.assets.length })}</p>
         {data.potReason && <p className="text-xs text-muted-foreground">{data.potReason}</p>}
       </div>
-      {waiting.length > 0 && (
+      {data.groups.length > 0 && (
         <ul className="flex flex-col gap-2" aria-label={t("strategies.readiness.waiting")}>
-          {waiting.map((a) => (
-            <Row key={a.token} strategy={strategy} asset={a} potReason={data.potReason} />
+          {data.groups.map((g) => (
+            // One line per reason; the tokens behind it on demand (a weekend basket of 20 stocks is one fact, not 20).
+            <li key={g.state}>
+              <details className="group/wait">
+                <summary className="cursor-pointer list-none rounded-md text-sm focus-visible:outline-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden">
+                  <span className={cn("font-medium", TONE[g.state])}>
+                    {t.plural("strategies.readiness.group", g.count, { state: t(`strategies.readiness.state.${g.state}`) })}
+                  </span>
+                  {g.kept && <span className="text-muted-foreground"> {t("strategies.readiness.groupKept")}</span>}
+                  {g.nextCheckAt && <span className="text-muted-foreground"> {t("strategies.readiness.nextCheck", { when: timeUntil(g.nextCheckAt) })}.</span>}
+                  <span className="ml-1 text-xs text-muted-foreground underline-offset-2 group-open/wait:hidden hover:underline">
+                    {t("strategies.readiness.showTokens")}
+                  </span>
+                </summary>
+                <ul className="mt-2 flex flex-col gap-2 pl-1">
+                  {waiting
+                    .filter((a) => a.state === g.state)
+                    .map((a) => (
+                      <Row key={a.token} strategy={strategy} asset={a} potReason={data.potReason} />
+                    ))}
+                </ul>
+              </details>
+            </li>
           ))}
         </ul>
       )}

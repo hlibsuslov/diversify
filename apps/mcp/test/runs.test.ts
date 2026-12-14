@@ -4,7 +4,7 @@ import { fakeApi, textOf, tool } from "./helpers.ts";
 
 /** One-time runs through MCP: each answer carries what the next step needs; refusals are codes with a next action. */
 
-const readiness = { strategyId: "s1", potReason: "The pot is empty", funds: [], assets: [] };
+const readiness = { strategyId: "s1", potReason: "The pot is empty", funds: [], assets: [], groups: [] };
 const preflight = {
   strategyId: "s1",
   chain: "solana",

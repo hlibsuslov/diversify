@@ -1221,6 +1221,9 @@ export const en = {
       title: "Token readiness",
       summary: "{ready} of {total} tokens ready for the next batch",
       waiting: "Tokens that wait",
+      group: "{count} token: {state}. | {count} tokens: {state}.",
+      groupKept: "Their money is kept for them.",
+      showTokens: "Show tokens",
       nextCheck: "Checked again {when}",
       unavailable: "Readiness can't be shown right now.",
       state: {

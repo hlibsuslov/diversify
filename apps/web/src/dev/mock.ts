@@ -857,6 +857,21 @@ route("GET", "/strategies/:id/readiness", ({ params }) => {
     potReason: potUsd > 0 ? null : "The pot is empty",
     funds: s.state.pot.map((p) => ({ asset: p.asset, available: p.amount, reserved: "0" })),
     assets,
+    // As the server groups them: one line per reason, the earliest next check.
+    groups: [...new Set(assets.filter((a) => a.state !== "ready").map((a) => a.state))].map((state) => {
+      const same = assets.filter((a) => a.state === state);
+      const checks = same
+        .map((a) => a.nextCheckAt)
+        .filter((x): x is string => x !== null)
+        .sort();
+      return {
+        state,
+        count: same.length,
+        symbols: same.map((a) => a.symbol ?? a.token),
+        kept: same.some((a) => a.kept.length > 0),
+        nextCheckAt: checks[0] ?? null,
+      };
+    }),
   };
 });
 route("GET", "/strategies/:id/basket-changes", ({ params }) => {
