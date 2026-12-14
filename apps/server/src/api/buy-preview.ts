@@ -97,7 +97,15 @@ export async function checkBuys(app: App, s: StrategyRow, w: WalletRow, plan: Ba
       ...base,
       quote: view,
       error: null,
-      check: verdict.ok ? { ok: true, code: null, reason: null } : { ok: false, code: verdict.code, reason: verdict.reason },
+      check: verdict.ok
+        ? { ok: true, code: null, reason: null }
+        : {
+            ok: false,
+            code: verdict.code,
+            reason: verdict.reason,
+            ...(verdict.check ? { check: verdict.check } : {}),
+            ...(verdict.nextCheckAt !== undefined ? { nextCheckAt: new Date(verdict.nextCheckAt).toISOString() } : {}),
+          },
     });
   }
   return out;

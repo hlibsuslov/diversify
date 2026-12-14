@@ -1,6 +1,8 @@
 import { z } from "zod";
 import { ChainKey, ChainKind, DexId } from "./chains.ts";
+import { PricingPolicy } from "./pricing-policy.ts";
 import { Sources } from "./sources.ts";
+import { TradabilitySummary, TradingStatus } from "./trading-status.ts";
 
 /** Integer amount in base units, as a decimal string. */
 export const BaseUnits = z.string().regex(/^\d+$/, "Expected an integer amount in base units");
@@ -273,6 +275,20 @@ export const TokenQuery = z.object({
   untrusted: z.coerce.boolean().optional(),
   /** Only dollar stablecoins: the ones the engine prices at $1, and tokens a list tags "stablecoin". */
   stablecoin: z.coerce.boolean().optional(),
+  /** Tokenized stocks of one issuer. */
+  issuer: StockProvider.optional(),
+  /**
+   * The next four read each token's last tradability assessment (quotes both ways, see TradingStatus). A token never assessed
+   * matches none of them (it is "not_checked", never "unavailable"), so an unknown never passes for a yes.
+   */
+  availableToBuy: z.coerce.boolean().optional(),
+  availableToSell: z.coerce.boolean().optional(),
+  /**
+   * This many USD lies within the sizes that were assessed and work: at least the smallest that works, at most the largest. An amount
+   * outside them was not checked, so it does not match.
+   */
+  availableForUsd: z.coerce.number().positive().optional(),
+  tradingStatus: TradingStatus.optional(),
   /**
    * Picker order. With q: the closest matches first (the chain's coin as its wrapped token, then an exact symbol or the stocks
    * a ticker or company name names, then symbols and names that start with q). With or without q, the issuers of one stock on
@@ -308,6 +324,8 @@ export const TokenPage = z.object({
   total: z.number(),
   /** With `trusted` and q: how many more tokens match outside the trusted universe (ask again with `untrusted` to list them). */
   hidden: z.number().int().min(0).optional(),
+  /** Of the tokens on this page that were assessed, by `chain:address`: what the last assessment says. A token not listed was never assessed. */
+  availability: z.record(z.string(), TradabilitySummary).optional(),
 });
 
 // ---------- Strategies ----------
@@ -503,6 +521,12 @@ export const StrategyInput = z.object({
       closedMarket: z.enum(["wait", "last_close"]).default("wait"),
     })
     .default({ tradingHours: "market_hours", maxPremiumPct: 2, closedMarket: "wait" }),
+  /**
+   * When and against which price tokenized stocks are bought (see PricingPolicy). Left out, it follows stockRules (tradingHours and
+   * closedMarket, the older form); given, it wins over them and they are stored to match. Always present on a saved strategy.
+   * Every policy but STRICT_MARKET_HOURS needs a premium limit (stockRules.maxPremiumPct): without one there is no price to check.
+   */
+  pricingPolicy: PricingPolicy.optional(),
   /** "auto" picks the best quote across the chain's DEXes. */
   dex: z.union([z.literal("auto"), DexId]).default("auto"),
   destination: Destination.default({ mode: "hold" }),
@@ -540,6 +564,7 @@ export const Strategy = StrategyInput.extend({
   /** Always both: the speed, and its older form for clients that only know that. */
   rebalance: Rebalance,
   catchUpBps: CatchUpBps,
+  pricingPolicy: PricingPolicy,
   createdAt: Iso,
   updatedAt: Iso,
   state: StrategyState,
@@ -1207,6 +1232,10 @@ export const BuyCheck = z.object({
   /** price_impact, independent_price, premium, halted, no_reference_price, session_closed, liquidity_unknown, low_liquidity, fee_limit, no_route, kept, session_wait, … */
   code: z.string().nullable(),
   reason: z.string().nullable(),
+  /** Which check refused it, for a stock's pricing policy: market_session, reference_price, reference_agreement, corporate_action, premium, issuer_halt. */
+  check: z.string().nullable().optional(),
+  /** When the refusal is worth looking at again, when it is known (the next session, the end of a corporate action). */
+  nextCheckAt: Iso.nullable().optional(),
 });
 export type BuyCheck = z.infer<typeof BuyCheck>;
 

@@ -4,6 +4,7 @@ import type { StrategyRow } from "../db/store.ts";
 import type { TokenCatalog } from "../tokens/catalog.ts";
 import type { FailureClass } from "./failure.ts";
 import { buyFee, usdText } from "./fees.ts";
+import type { PricingCheck } from "./pricing-policy.ts";
 import type { PriceService } from "./prices.ts";
 
 /**
@@ -43,15 +44,27 @@ export type Verdict =
       message: string;
       hold: Hold;
       reference?: ReferenceRecord;
+      /** A stock buy's pricing check that said no (market_session, reference_price, premium, …); absent for the other checks. */
+      check?: PricingCheck;
+      /** Unix ms: when the refusal is worth looking at again, where it is known (the next session, the end of a corporate action). */
+      nextCheckAt?: number;
     };
 
-const refuse = (code: string, reason: string, hold: Hold, message = reason, reference?: ReferenceRecord): Verdict => ({
+const refuse = (
+  code: string,
+  reason: string,
+  hold: Hold,
+  message = reason,
+  reference?: ReferenceRecord,
+  why?: { check: PricingCheck; nextCheckAt?: number | undefined },
+): Verdict => ({
   ok: false,
   code,
   reason,
   message,
   hold,
   ...(reference ? { reference } : {}),
+  ...(why ? { check: why.check, ...(why.nextCheckAt !== undefined ? { nextCheckAt: why.nextCheckAt } : {}) } : {}),
 });
 
 export interface QuoteCheckInput {
@@ -104,12 +117,19 @@ export async function checkQuote(deps: { prices: PriceService; catalog: TokenCat
   let reference: ReferenceRecord | undefined;
   if (i.token?.assetClass === "stock") {
     const stock = i.token.stock;
-    if (stock?.halted) return refuse("halted", `${stock.ticker}: the issuer halted trading`, { scope: "asset", code: "halted", class: "market" });
-    const maxPremium = i.strategy?.stockRules?.maxPremiumPct ?? null;
-    if (stock && maxPremium !== null && i.usdIn !== null) {
-      // The owner's policy for a closed market (stockRules.closedMarket): wait for a current price, or check against the last close.
-      const allowLastClose = i.strategy?.stockRules?.closedMarket === "last_close" && i.strategy.stockRules.tradingHours === "any";
-      const ref = await deps.catalog.stockReference(i.chain, i.token.address, { allowLastClose }).catch(() => null);
+    if (stock?.halted) {
+      const reason = `${stock.ticker}: the issuer halted trading`;
+      return refuse("halted", reason, { scope: "asset", code: "halted", class: "market" }, reason, undefined, { check: "issuer_halt" });
+    }
+    const strategy = i.strategy;
+    const maxPremium = strategy?.stockRules?.maxPremiumPct ?? null;
+    if (strategy && stock && maxPremium !== null && i.usdIn !== null) {
+      // The strategy's pricing policy (shared/pricing-policy.ts) decides what counts as a current reference and when; outside the
+      // sessions it buys in, the reference service says so (session_closed, with the next session). The legacy "last_close" fallback is read from the old rule and only with an any-time policy; no policy offers it any more.
+      const allowLastClose = strategy.stockRules.closedMarket === "last_close" && strategy.pricingPolicy === "TWENTY_FOUR_SEVEN_VERIFIED";
+      const ref = await deps.catalog
+        .stockReference(i.chain, i.token.address, { allowLastClose, policy: strategy.pricingPolicy, maxSpreadPct: maxPremium })
+        .catch(() => null);
       if (ref === null) {
         // Why there is none decides how long the token waits: the session's open, or the usual growing wait.
         const why = deps.catalog.referenceFailure(i.chain, i.token.address);
@@ -123,7 +143,14 @@ export async function checkQuote(deps: { prices: PriceService; catalog: TokenCat
               : why?.code === "corporate_action"
                 ? "corporate_action"
                 : "no_reference_price";
-        return refuse(code, reason, { scope: "asset", code, class: "market", ...(why?.untilMs !== undefined ? { untilMs: why.untilMs } : {}) });
+        return refuse(
+          code,
+          reason,
+          { scope: "asset", code, class: "market", ...(why?.untilMs !== undefined ? { untilMs: why.untilMs } : {}) },
+          reason,
+          undefined,
+          { check: why?.check ?? "reference_price", nextCheckAt: why?.untilMs },
+        );
       }
       const shares = toFloat(quote.expectedOut, i.token.decimals) * ref.unitsPerToken;
       const premiumPct = (i.usdIn / shares / ref.priceUsd - 1) * 100;
@@ -138,7 +165,7 @@ export async function checkQuote(deps: { prices: PriceService; catalog: TokenCat
       };
       if (premiumPct > maxPremium) {
         const reason = `${stock.ticker}: DEX price is ${premiumPct.toFixed(2)}% above the share price ($${ref.priceUsd.toFixed(2)}), limit ${maxPremium}%`;
-        return refuse("premium", reason, { scope: "asset", code: "premium", class: "market" }, reason, reference);
+        return refuse("premium", reason, { scope: "asset", code: "premium", class: "market" }, reason, reference, { check: "premium" });
       }
     }
   }

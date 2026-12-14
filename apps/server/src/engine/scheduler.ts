@@ -9,7 +9,8 @@ import type { AssetHealth } from "./asset-health.ts";
 import { activeBasket, holdingsInScope, intervalDue, nextIntervalRun, owedAfter, splitAmount, splitBatch, type Leg, type SplitInput } from "./allocator.ts";
 import type { EventBus } from "./events.ts";
 import { buyFee, feeFloor, legFloor, minBuyUsd, usdText, type AssetFee } from "./fees.ts";
-import { isUsMarketOpen, nextUsMarketOpen, stockLegWaits, utcMinute } from "./market-hours.ts";
+import { stockLegWaits, utcMinute } from "./market-hours.ts";
+import { stockWindow } from "./pricing-policy.ts";
 import { readOwed, writeOwed } from "./owed.ts";
 import { finishClosing } from "./lifecycle.ts";
 import { configFingerprint, staleReservations } from "./replan.ts";
@@ -354,10 +355,11 @@ export class BatchScheduler {
       const holds = group.simulated ? [] : this.setAside(s, waiting);
       const names = waiting.map((t) => this.store.getToken(s.chain, t)?.symbol ?? t.slice(0, 6));
       const stocks = waiting.filter((t) => this.store.getToken(s.chain, t)?.assetClass === "stock");
-      const sessionWait = s.stockRules.tradingHours === "market_hours" && !isUsMarketOpen() && stocks.length === waiting.length;
+      const gate = this.stockWindow(s);
+      const sessionWait = !gate.open && stocks.length === waiting.length;
       const who = waiting.length > 3 ? `${waiting.length} tokens (${names.slice(0, 3).join(", ")}, ...)` : names.join(", ");
       if (sessionWait) {
-        return `Waiting for the US market session: the pot's money is kept for ${who}; next check ${nextUsMarketOpen().toISOString().slice(0, 16).replace("T", " ")} UTC`;
+        return `Waiting for the US market session: the pot's money is kept for ${who}; next check ${utcMinute(gate.nextCheckAt!)} UTC`;
       }
       return `Waiting: the pot's money is kept for ${who} until ${waiting.length > 1 ? "they" : "it"} can be bought${holds.length ? ` (${holds.map((h) => h.text).join("; ")})` : ""}`;
     }
@@ -402,6 +404,11 @@ export class BatchScheduler {
     };
   }
 
+  /** Whether the strategy's pricing policy lets a stock buy start now, from the clock alone (engine/pricing-policy.ts). */
+  private stockWindow(s: StrategyRow) {
+    return stockWindow(s.pricingPolicy, new Date(), { extendedSource: this.catalog.references.hasExtendedSource() });
+  }
+
   /**
    * The reserved credits that can be spent now, per token: the token isn't set aside, a stock is in its session (or the owner forced
    * the run), and the reserve of each input asset is worth a buy within the fee limit (simulated money pays no fees).
@@ -416,7 +423,7 @@ export class BatchScheduler {
     const out = new Map<string, CreditRow[]>();
     const byToken = new Map<string, CreditRow[]>();
     for (const c of credits) byToken.set(c.reservedFor!, [...(byToken.get(c.reservedFor!) ?? []), c]);
-    const closed = !ownerForced && s.stockRules.tradingHours === "market_hours" && !isUsMarketOpen();
+    const closed = !ownerForced && !this.stockWindow(s).open;
     for (const [token, list] of byToken) {
       if (!simulated && this.health?.blocked(s.chain, token)) continue;
       if (closed && this.store.getToken(s.chain, token)?.assetClass === "stock") continue;
@@ -571,10 +578,13 @@ export class BatchScheduler {
       return `Waiting: no token of this batch can be bought right now (${why.join("; ")}); the money stays in the pot`;
     }
     let waitForOpen: BatchPlan["waitForOpen"] = null;
-    if (!ownerForced && s.stockRules.tradingHours === "market_hours" && !isUsMarketOpen()) {
+    const gate = this.stockWindow(s);
+    if (!ownerForced && !gate.open) {
       const stocks = buying.filter((l) => this.store.getToken(s.chain, l.token)?.assetClass === "stock").map((l) => l.token);
-      const opens = nextUsMarketOpen();
-      if (stocks.length === buying.length) return `US market closed: the basket holds stocks, buying resumes ${utcMinute(opens)} UTC`;
+      const opens = gate.nextCheckAt!;
+      if (stocks.length === buying.length) {
+        return `US market closed: the basket holds stocks, buying resumes ${utcMinute(opens)} UTC${gate.note ? ` (${gate.note})` : ""}`;
+      }
       if (stocks.length > 0) waitForOpen = { at: opens, tokens: new Set(stocks) };
     }
 

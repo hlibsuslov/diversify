@@ -27,7 +27,8 @@ import { checkFee, checkQuote, type Hold, type Verdict } from "./buy-checks.ts";
 import { backoffMs, classifyFailure } from "./failure.ts";
 import { isPotFunded, potAmount, settleUnspent } from "./settlement.ts";
 import { applyLimits } from "./limits.ts";
-import { isUsMarketOpen, nextUsMarketOpen, stockLegWaits } from "./market-hours.ts";
+import { stockLegWaits } from "./market-hours.ts";
+import { stockWindow } from "./pricing-policy.ts";
 import type { StrategyRow } from "../db/store.ts";
 import { SUPERSEDED, isStaleBuy } from "./replan.ts";
 import type { PriceService } from "./prices.ts";
@@ -438,7 +439,8 @@ export class Executor {
   }
 
   /**
-   * When a stock buy may not start now because its strategy buys stocks only during the US session: the next open, else null.
+   * When a stock buy may not start now because its strategy's pricing policy buys stocks only in some US sessions (STRICT_MARKET_HOURS:
+   * the regular one; EXTENDED_HOURS: also pre-market and after-hours, where a source prices them): the next time it may, else null.
    * The scheduler plans those legs to start at the open; this holds any that comes due while the market is closed all the same
    * (a retry, a leg planned during the session, a holiday the calendar gets wrong). A manual buy and a run the owner forced are
    * the owner's explicit choice and go ahead; a disabled or deleted strategy's buy is left to prepareBuy, which skips it.
@@ -446,9 +448,11 @@ export class Executor {
   private stockSessionClosed(e: ExecutionRow): Date | null {
     if (e.kind !== "auto_buy" || e.params.forced === true) return null;
     const strategy = e.strategyId ? this.store.getStrategy(e.strategyId) : null;
-    if (!(strategy?.enabled || (strategy && typeof e.params.runId === "string")) || strategy.stockRules?.tradingHours === "any") return null;
+    if (!(strategy?.enabled || (strategy && typeof e.params.runId === "string"))) return null;
+    const gate = stockWindow(strategy.pricingPolicy, new Date(), { extendedSource: this.catalog.references.hasExtendedSource() });
+    if (gate.open) return null;
     if (this.store.getToken(e.chain, e.assetOut!)?.assetClass !== "stock") return null;
-    return isUsMarketOpen() ? null : nextUsMarketOpen();
+    return gate.nextCheckAt;
   }
 
   /** Back to waiting for the session: not a failed attempt, and the daily caps count the buy on the day it can run. */

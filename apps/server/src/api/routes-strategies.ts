@@ -15,6 +15,7 @@ import {
   FundingSource,
   GasStatus,
   NATIVE,
+  needsPremiumLimit,
   normalizeAsset,
   SplitPreview,
   SplitPreviewRequest,
@@ -186,6 +187,14 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
       throw new HttpError(400, "bad_dex", `${input.dex} is not available on ${CHAINS[w.chain].name}`);
     if (input.minTradeUsd !== null && input.maxTradeUsd !== null && input.minTradeUsd > input.maxTradeUsd)
       throw new HttpError(400, "bad_limits", "Min trade is above max trade");
+    // A policy that lets stocks be bought outside the regular session rests on a price to check them against: no premium limit, no policy.
+    if (input.pricingPolicy && needsPremiumLimit(input.pricingPolicy) && input.stockRules.maxPremiumPct === null)
+      throw new HttpError(
+        400,
+        "bad_stock_rules",
+        `The pricing policy ${input.pricingPolicy} needs a premium limit (stockRules.maxPremiumPct): without one there is no share price to check a buy against`,
+        "Set stockRules.maxPremiumPct (default 2), or use STRICT_MARKET_HOURS.",
+      );
     return w.chain;
   };
   const describeDestination = (d: StrategyInput["destination"]): string => (d.mode === "hold" ? "stays on the wallet" : `${d.address} (${d.delivery})`);
@@ -242,14 +251,20 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
     requireAdmin(req);
     const existing = strategyOr404(req.params.id);
     if (isClosed(existing)) throw new HttpError(409, "strategy_closed", "This strategy is closed: it can't be changed", "Create a new strategy.");
-    const chain = validateStrategy(req.body);
-    assertDestinationAllowed(req, chain, existing.destination, req.body.destination);
+    // A client that sends the strategy back with only the older stock rules changed (tradingHours, closedMarket) means those: the policy
+    // it echoes is the old one, so it is read from the rules. A policy that differs from the saved one is the client's choice and wins.
+    const rulesEdited =
+      req.body.stockRules.tradingHours !== existing.stockRules.tradingHours || req.body.stockRules.closedMarket !== existing.stockRules.closedMarket;
+    const { pricingPolicy: echoed, ...unpolicied } = req.body;
+    const body: StrategyInput = rulesEdited && echoed === existing.pricingPolicy ? unpolicied : req.body;
+    const chain = validateStrategy(body);
+    assertDestinationAllowed(req, chain, existing.destination, body.destination);
     // Where a strategy's buys are paid from decides who sends to a forward destination: moving it to another wallet is the owner's call too.
-    if (req.body.walletId !== existing.walletId && (existing.destination.mode === "forward" || req.body.destination.mode === "forward")) {
+    if (body.walletId !== existing.walletId && (existing.destination.mode === "forward" || body.destination.mode === "forward")) {
       requireOwner(req, "only the owner can move a strategy that forwards to a destination to another wallet");
     }
     // The pot, the open trades and every number in the statistics belong to the address the strategy runs on.
-    if (req.body.walletId !== existing.walletId && app.store.strategyHasHistory(existing.id)) {
+    if (body.walletId !== existing.walletId && app.store.strategyHasHistory(existing.id)) {
       throw new HttpError(
         409,
         "wallet_locked",
@@ -257,9 +272,9 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
       );
     }
     // An edit that names neither the catch-up speed nor its older form leaves the split as it is.
-    const speed = req.body.catchUpBps === undefined && req.body.rebalance === undefined ? { catchUpBps: existing.catchUpBps } : {};
+    const speed = body.catchUpBps === undefined && body.rebalance === undefined ? { catchUpBps: existing.catchUpBps } : {};
     const before = configVersion(app.store, existing).fingerprint;
-    const s = app.store.saveStrategy(req.params.id, chain, normalize(chain, { ...req.body, ...speed }));
+    const s = app.store.saveStrategy(req.params.id, chain, normalize(chain, { ...body, ...speed }));
     app.bus.log("info", "strategies", `Strategy '${s.name}' updated`);
     const oldDest = describeDestination(existing.destination);
     const newDest = describeDestination(s.destination);
