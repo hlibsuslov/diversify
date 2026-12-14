@@ -91,6 +91,9 @@
         "apps/web/src/features/strategies/summary-card.tsx",
         "apps/web/src/features/tokens/token-filters.tsx",
         "apps/web/src/features/wallets/reveal-key-dialog.tsx",
+        // The Send dialog's step pieces (split out of withdraw-dialog.tsx, which carried the same exemption).
+        "apps/web/src/features/wallets/send-assets.tsx",
+        "apps/web/src/features/wallets/send-recipient.tsx",
         "apps/web/src/features/wallets/withdraw-dialog.tsx"
       ],
       "linter": {

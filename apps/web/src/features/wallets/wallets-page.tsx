@@ -9,7 +9,7 @@ import { SectionHead } from "@/components/common/section";
 import { ErrorState } from "@/components/common/states";
 import { useAddressBook } from "@/hooks/use-address-book";
 import { useOverview } from "@/hooks/use-overview";
-import { useStrategies } from "@/hooks/use-strategies";
+import { useArchivedStrategies, useStrategies } from "@/hooks/use-strategies";
 import { useEmptyUnused, usePrimaryWallets, useSetPrimaryWallet, useWallets } from "@/hooks/use-wallets";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { MAINNET_KEYS, ORDERED_CHAIN_KEYS } from "@/lib/chains";
@@ -18,11 +18,14 @@ import { AttachDialog } from "./attach-dialog";
 import { ContractWalletCard } from "./contract-wallet-card";
 import { CreateWalletDialog } from "./create-wallet-dialog";
 import { ReceiveCard } from "./receive-card";
+import { ReceiveDialog } from "./receive-dialog";
 import { RevealKeyDialog } from "./reveal-key-dialog";
 import { SecuritySummary } from "./security-summary";
 import { SendToCard } from "./send-to-card";
 import { WalletCard } from "./wallet-card";
 import { groupWallets, isIndexZero } from "./wallet-groups";
+import { strategiesOf } from "./wallet-role";
+import type { SendMode } from "./send-model";
 import { WithdrawDialog } from "./withdraw-dialog";
 
 /** Networks the panel works with: the enabled ones, or (while that is unknown) the ones that already have a wallet. */
@@ -72,7 +75,9 @@ export default function WalletsPage() {
   const strategies = useStrategies();
   const overview = useOverview();
   const book = useAddressBook();
-  const [sending, setSending] = useState<{ wallet: Wallet; sweep: boolean } | null>(null);
+  const closed = useArchivedStrategies();
+  const [sending, setSending] = useState<{ wallet: Wallet; sweep: boolean; mode: SendMode } | null>(null);
+  const [receiving, setReceiving] = useState<Wallet | null>(null);
   const [attaching, setAttaching] = useState<Wallet | null>(null);
   const [revealing, setRevealing] = useState<Wallet | null>(null);
   const [showEmpty, setShowEmpty] = useState(false);
@@ -84,7 +89,18 @@ export default function WalletsPage() {
   const empty = useEmptyUnused(groups.unassigned.filter(isIndexZero));
   const unassigned = showEmpty ? groups.unassigned : groups.unassigned.filter((w) => !empty.has(w.id));
   const failed = wallets.isError ? wallets : strategies.isError ? strategies : null;
-  const send = (wallet: Wallet) => setSending({ wallet, sweep: false });
+  const send = (wallet: Wallet) => setSending({ wallet, sweep: false, mode: "single" });
+  // Send all from a wallet no strategy uses is a sweep: it goes to where money is invested, or to a saved address.
+  const sendAll = (wallet: Wallet) => setSending({ wallet, sweep: groups.unassigned.some((w) => w.id === wallet.id), mode: "all" });
+  /** What the card needs besides the wallet: the same handlers everywhere, the closed strategies of that address. */
+  const cardProps = (wallet: Wallet) => ({
+    wallet,
+    archived: strategiesOf(closed.data ?? [], wallet.id),
+    onSend: send,
+    onSendAll: sendAll,
+    onReceive: setReceiving,
+    onReveal: setRevealing,
+  });
 
   return (
     <>
@@ -138,7 +154,7 @@ export default function WalletsPage() {
                   count={groups.strategies.length}
                 >
                   {groups.strategies.map(({ wallet, strategies: using }) => (
-                    <WalletCard key={wallet.id} wallet={wallet} strategies={using} onWithdraw={send} onReveal={setRevealing} />
+                    <WalletCard key={wallet.id} {...cardProps(wallet)} strategies={using} />
                   ))}
                 </WalletGroup>
               )}
@@ -160,28 +176,21 @@ export default function WalletsPage() {
                   }
                 >
                   {unassigned.map((w) => (
-                    <WalletCard
-                      key={w.id}
-                      wallet={w}
-                      onWithdraw={send}
-                      onReveal={setRevealing}
-                      onAttach={setAttaching}
-                      onSweep={(wallet) => setSending({ wallet, sweep: true })}
-                    />
+                    <WalletCard key={w.id} {...cardProps(w)} onAttach={setAttaching} />
                   ))}
                 </WalletGroup>
               )}
               {groups.watch.length > 0 && (
                 <WalletGroup id="watch" title={t("wallets.groups.watch")} description={t("wallets.groups.watchDesc")} count={groups.watch.length}>
                   {groups.watch.map((w) => (
-                    <WalletCard key={w.id} wallet={w} onWithdraw={send} onReveal={setRevealing} />
+                    <WalletCard key={w.id} {...cardProps(w)} />
                   ))}
                 </WalletGroup>
               )}
               {groups.vaults.length > 0 && (
                 <WalletGroup id="vaults" title={t("wallets.groups.vaults")} description={t("wallets.groups.vaultsDesc")} count={groups.vaults.length}>
                   {groups.vaults.map((w) => (
-                    <WalletCard key={w.id} wallet={w} onWithdraw={send} onReveal={setRevealing} />
+                    <WalletCard key={w.id} {...cardProps(w)} />
                   ))}
                 </WalletGroup>
               )}
@@ -193,7 +202,8 @@ export default function WalletsPage() {
           <SecuritySummary />
         </>
       )}
-      <WithdrawDialog wallet={sending?.wallet ?? null} sweep={sending?.sweep} onClose={() => setSending(null)} />
+      <WithdrawDialog wallet={sending?.wallet ?? null} sweep={sending?.sweep} initialMode={sending?.mode} onClose={() => setSending(null)} />
+      <ReceiveDialog wallet={receiving} strategies={strategies.data ?? []} onClose={() => setReceiving(null)} />
       <AttachDialog wallet={attaching} strategies={strategies.data ?? []} wallets={wallets.data ?? []} onClose={() => setAttaching(null)} />
       <RevealKeyDialog wallet={revealing} onClose={() => setRevealing(null)} />
     </>

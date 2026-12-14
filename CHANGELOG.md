@@ -28,6 +28,12 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
   `get_transfer_status`.
 - **Event log**: repeats of a system problem within 15 minutes are one entry with a count; categories and a filter.
 - Docs: [docs/PROVIDER_SETUP.md](docs/PROVIDER_SETUP.md), [docs/IMPLEMENTATION_CHECKLIST.md](docs/IMPLEMENTATION_CHECKLIST.md).
+- **Wallet card and Send, redesigned (panel).** A card shows the wallet's name, network, role (primary, strategy wallet, vault,
+  archived), total available value, address, status and strategies, with Receive, Send and a Manage menu (send all, set as
+  primary, attach, history, rename, pause, delete). Key source, derivation path, gas and contract state sit under "Technical
+  details". Send goes From, What (one token, several, or all; 25/50/75/Max or an amount), To, Review (recipient, network, fees,
+  what arrives, what stays, number of transactions), Confirm and Result; no recipient is picked for the owner, an address can
+  be pasted or, where the browser can read QR codes, scanned, and the result window can be closed while the transfers go on.
 
 - **Tradability from quotes, both ways.** `POST /api/tradability` and `POST /api/baskets/:id/tradability` quote each token
   at sizes (default $1, $10, $100): stablecoin to token, then exactly that back. Status per size (TRADABLE,

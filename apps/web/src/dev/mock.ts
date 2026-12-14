@@ -430,8 +430,13 @@ route("POST", "/withdraw", ({ body }) => {
   // Same rule as the server: a saved address, or another enabled wallet on the same chain whose key is held here.
   if (to === w.address.toLowerCase()) throw new MockHttpError(400, "same_wallet", "That is the same wallet");
   const own = db.wallets.filter((o) => o.enabled && o.hasKey && o.keySource !== "watch");
-  if (![...db.addressBook, ...own].some((e) => e.chain === w.chain && e.address.toLowerCase() === to))
-    throw new MockHttpError(400, "not_in_address_book", `${body.to} is neither in the address book nor one of your wallets on ${CHAINS[w.chain].name}`);
+  if (![...db.addressBook, ...own].some((e) => e.chain === w.chain && e.address.toLowerCase() === to)) {
+    // Another address is allowed once the owner confirms it with the master password (and may be saved on the way).
+    const confirm = body.confirmNewAddress as { password?: string; saveAs?: string } | undefined;
+    if (!confirm)
+      throw new MockHttpError(400, "not_in_address_book", `${body.to} is neither in the address book nor one of your wallets on ${CHAINS[w.chain].name}`);
+    if (!confirm.password || confirm.password === "wrong") throw new MockHttpError(401, "bad_password", "That password is not correct.");
+  }
   // Same as the engine: the chain's coin pays its own fee, so an amount the fee doesn't fit beside sends the balance minus the fee.
   let amount = BigInt(body.amount);
   let note: string | null = null;

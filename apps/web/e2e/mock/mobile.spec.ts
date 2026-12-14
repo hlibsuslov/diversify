@@ -50,3 +50,48 @@ test("phone: the token picker is a sheet from the bottom of the screen", async (
   await expect(picker).toBeHidden();
   await expect(basketRow(dialog, 1).getByRole("combobox")).toContainText("LINK");
 });
+
+test("phone: a wallet card keeps its three actions inside it, and Send fits the screen at every step", async ({ page }) => {
+  // The narrowest phone the panel supports.
+  await page.setViewportSize({ width: 360, height: 740 });
+  await page.goto("/wallets");
+  const card = page.locator("[data-slot=card]").filter({ has: page.locator("[data-slot=card-title]", { hasText: "Main deposits" }) });
+  await expect(card).toBeVisible();
+  await expect(card.getByRole("status", { name: t("wallets.card.loadingBalances") })).toHaveCount(0);
+
+  const inside = async (locator: ReturnType<typeof card.locator>, within: ReturnType<typeof card.locator>) => {
+    const [box, frame] = await Promise.all([locator.boundingBox(), within.boundingBox()]);
+    expect(box && frame && box.x >= frame.x && box.x + box.width <= frame.x + frame.width, "sits inside its container").toBe(true);
+  };
+  const actions = ["receiveAria", "sendAria", "actions"] as const;
+  for (const key of actions) {
+    await card.scrollIntoViewIfNeeded();
+    await inside(card.getByRole("button", { name: t(`wallets.card.${key}`, { label: "Main deposits" }) }), card);
+  }
+
+  await card.getByRole("button", { name: t("wallets.card.sendAria", { label: "Main deposits" }) }).click();
+  const dialog = page.getByRole("dialog", { name: t("wallets.transfer.title", { label: "Main deposits" }) });
+  await expect(dialog.getByRole("status", { name: t("wallets.card.loadingBalances") })).toHaveCount(0);
+  const fits = async (name: string) => {
+    const [box, viewport] = [await dialog.boundingBox(), page.viewportSize()!];
+    expect(
+      box && box.x >= 0 && box.x + box.width <= viewport.width && box.y >= 0 && box.y + box.height <= viewport.height,
+      `${name}: the window fits the screen`,
+    ).toBe(true);
+    const overflow = await dialog.evaluate((el) => el.scrollWidth - el.clientWidth);
+    expect(overflow, `${name}: no sideways scrolling in the window`).toBeLessThanOrEqual(0);
+  };
+
+  await fits("what");
+  await dialog.getByRole("radio", { name: t("wallets.transfer.modeAll"), exact: true }).click();
+  await dialog.getByRole("button", { name: t("wallets.transfer.next"), exact: true }).click();
+  await fits("to");
+  await dialog.getByRole("radio", { name: /^Spare address/ }).click();
+  await dialog.getByRole("button", { name: t("wallets.transfer.review"), exact: true }).click();
+  await fits("review");
+  await dialog.getByRole("button", { name: t("wallets.transfer.toConfirm") }).click();
+  await fits("confirm");
+  await dialog.getByRole("button", { name: t("wallets.transfer.confirm") }).click();
+  await expect(dialog.getByRole("button", { name: t("common.done") })).toBeVisible();
+  await fits("result");
+});

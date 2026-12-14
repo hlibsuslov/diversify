@@ -1,25 +1,40 @@
 import { useState } from "react";
-import { EllipsisVerticalIcon, KeyRoundIcon, LinkIcon, RefreshCwIcon, SendIcon, StarIcon, Trash2Icon } from "lucide-react";
+import { Link } from "react-router";
+import {
+  ChevronDownIcon,
+  DownloadIcon,
+  HistoryIcon,
+  LinkIcon,
+  PauseIcon,
+  PencilIcon,
+  PlayIcon,
+  RefreshCwIcon,
+  SendIcon,
+  SlidersHorizontalIcon,
+  StarIcon,
+  Trash2Icon,
+  WrenchIcon,
+} from "lucide-react";
 import { toast } from "sonner";
 import { formatUnits, type Balance, type Strategy, type Wallet } from "@diversify/shared";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Field, FieldLabel } from "@/components/ui/field";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Switch } from "@/components/ui/switch";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { Address } from "@/components/common/address";
-import { TokenIcon } from "@/components/common/token-icon";
 import { ChainBadge } from "@/components/common/chain-badge";
 import { ConfirmDialog } from "@/components/common/confirm-dialog";
-import { useDeleteWallet, usePrimaryWallets, useSetPrimaryWallet, useUpdateWallet, useWalletBalances } from "@/hooks/use-wallets";
+import { TokenIcon } from "@/components/common/token-icon";
+import { useDeleteWallet, usePrimaryWallets, useSetPrimaryWallet, useUpdateWallet, useWalletBalances, useWalletGas } from "@/hooks/use-wallets";
 import { formatUsd, timeAgo } from "@/lib/format";
 import { useT, type MessageKey } from "@/lib/i18n";
-import { GasLine } from "./gas-line";
 import { cn } from "@/lib/utils";
+import { RenameWalletDialog } from "./rename-wallet-dialog";
+import { WalletDetails } from "./wallet-details";
+import { walletRole, type WalletRole } from "./wallet-role";
 
 /** A balance that couldn't be read: one plain sentence, when it is tried again, Retry, and the server's detail folded away. */
 function BalanceError({ error, onRetry }: { error: unknown; onRetry: () => void }) {
@@ -45,12 +60,18 @@ function BalanceError({ error, onRetry }: { error: unknown; onRetry: () => void 
   );
 }
 
-function BalanceList({ wallet }: { wallet: Wallet }) {
+/** Rows shown before "Show all": enough to see what the wallet holds without a long card. */
+const VISIBLE_ROWS = 4;
+
+/** The total first, as the number the card is about; the tokens under it, the biggest first. */
+function Balances({ wallet }: { wallet: Wallet }) {
   const t = useT();
   const q = useWalletBalances(wallet.id);
+  const [all, setAll] = useState(false);
   if (q.isPending) {
     return (
       <div className="flex flex-col gap-2" role="status" aria-label={t("wallets.card.loadingBalances")}>
+        <Skeleton className="h-8 w-32" />
         <Skeleton className="h-5 w-full" />
         <Skeleton className="h-5 w-4/5" />
       </div>
@@ -62,192 +83,239 @@ function BalanceList({ wallet }: { wallet: Wallet }) {
   const rows: Balance[] = [...q.data].sort((a, b) => (b.usdValue ?? 0) - (a.usdValue ?? 0));
   if (rows.length === 0) return <p className="text-sm text-muted-foreground">{t("wallets.card.noBalances")}</p>;
   const total = rows.reduce((sum, b) => sum + (b.usdValue ?? 0), 0);
+  const shown = all ? rows : rows.slice(0, VISIBLE_ROWS);
   return (
-    <div className="flex flex-col">
-      {q.isError && (
-        // The last balance read, marked as such: it is not presented as current.
-        <p className="mb-1 flex flex-wrap items-center gap-x-2 text-xs text-warning" role="status">
-          {t("wallets.card.staleBalance", { when: timeAgo(new Date(q.dataUpdatedAt).toISOString()) })}
-          <Button variant="link" size="sm" className="h-auto p-0 text-xs" onClick={() => void q.refetch()}>
-            {t("common.tryAgain")}
-          </Button>
-        </p>
-      )}
+    <div className="flex flex-col gap-3">
+      <div className="flex flex-col gap-0.5">
+        <span className="text-xs font-medium text-muted-foreground">{t("wallets.card.totalAvailable")}</span>
+        <span className="text-2xl font-semibold tracking-tight tabular-nums">{formatUsd(total)}</span>
+        {q.isError && (
+          // The last balance read, marked as such: it is not presented as current.
+          <p className="flex flex-wrap items-center gap-x-2 text-xs text-warning" role="status">
+            {t("wallets.card.staleBalance", { when: timeAgo(new Date(q.dataUpdatedAt).toISOString()) })}
+            <Button variant="link" size="sm" className="h-auto p-0 text-xs" onClick={() => void q.refetch()}>
+              {t("common.tryAgain")}
+            </Button>
+          </p>
+        )}
+      </div>
       <ul className="flex flex-col divide-y">
-        {rows.map((b) => (
-          <li key={b.asset} className="flex items-baseline justify-between gap-3 py-1.5 text-sm">
-            <span className="flex items-center gap-2 font-medium">
+        {shown.map((b) => (
+          <li key={b.asset} className="flex items-center justify-between gap-3 py-1.5 text-sm">
+            <span className="flex min-w-0 items-center gap-2 font-medium">
               <TokenIcon chain={wallet.chain} asset={b.asset} symbol={b.symbol} size="sm" />
-              {b.symbol}
+              <span className="truncate">{b.symbol}</span>
             </span>
-            <span className="flex items-baseline gap-3 tabular-nums">
+            <span className="flex shrink-0 items-baseline gap-3 tabular-nums">
               <span>{formatUnits(b.amount, b.decimals, 6)}</span>
               <span className="w-20 text-right text-xs text-muted-foreground">{formatUsd(b.usdValue)}</span>
             </span>
           </li>
         ))}
       </ul>
-      <div className="flex items-baseline justify-between border-t pt-2 text-sm">
-        <span className="text-muted-foreground">{t("wallets.card.totalValue")}</span>
-        <span className="font-semibold tabular-nums">{formatUsd(total)}</span>
-      </div>
+      {rows.length > VISIBLE_ROWS && (
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          className="-ml-2 h-7 self-start px-2 text-muted-foreground"
+          aria-expanded={all}
+          onClick={() => setAll((v) => !v)}
+        >
+          {all ? t("wallets.card.showLess") : t("wallets.card.showMore", { count: rows.length })}
+          <ChevronDownIcon data-icon="inline-end" className={cn(all && "rotate-180")} />
+        </Button>
+      )}
     </div>
   );
 }
 
-const KEY_SOURCE = {
-  seed: { label: "wallets.card.sourceSeed", variant: "info" },
-  standalone: { label: "wallets.card.sourceStandalone", variant: "warning" },
-  watch: { label: "wallets.card.sourceWatch", variant: "neutral" },
-  contract: { label: "wallets.card.sourceContract", variant: "info" },
-} as const satisfies Record<string, { label: MessageKey; variant: string }>;
+const ROLE: Record<WalletRole, { label: MessageKey; variant: "success" | "neutral" | "info" }> = {
+  primary: { label: "wallets.card.primary", variant: "success" },
+  strategy: { label: "wallets.card.roleStrategy", variant: "neutral" },
+  vault: { label: "wallets.card.roleVault", variant: "info" },
+  archived: { label: "wallets.card.roleArchived", variant: "neutral" },
+  watch: { label: "wallets.card.roleWatch", variant: "neutral" },
+  unassigned: { label: "wallets.card.roleUnassigned", variant: "neutral" },
+};
 
-function KeySourceBadge({ wallet }: { wallet: Wallet }) {
+/** Active or paused as a quiet dot and word; the loud badges are kept for what needs a look (low gas, a contract still confirming). */
+function Status({ wallet }: { wallet: Wallet }) {
   const t = useT();
-  const meta = KEY_SOURCE[wallet.keySource];
-  const badge = (
-    <Badge variant={meta.variant} tabIndex={0} className="outline-none focus-visible:brightness-90">
-      {t(meta.label)}
-    </Badge>
-  );
-  const hint =
-    wallet.keySource === "seed"
-      ? t("wallets.card.hintSeed", { path: wallet.derivationPath ?? t("wallets.card.unknownPath") })
-      : wallet.keySource === "standalone"
-        ? t("wallets.card.hintStandalone")
-        : wallet.keySource === "contract"
-          ? t("wallets.card.hintContract")
-          : t("wallets.card.hintWatch");
+  const gas = useWalletGas(wallet.id, wallet.hasKey);
   return (
-    <Tooltip>
-      <TooltipTrigger asChild>{badge}</TooltipTrigger>
-      <TooltipContent className="max-w-64 text-left leading-snug">{hint}</TooltipContent>
-    </Tooltip>
+    <>
+      <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
+        <span aria-hidden="true" className={cn("size-1.5 rounded-full", wallet.enabled ? "bg-success" : "bg-warning")} />
+        {wallet.enabled ? t("wallets.card.statusActive") : t("home.brief.paused")}
+      </span>
+      {gas.data?.low && <Badge variant="danger">{t("home.lowGas.title")}</Badge>}
+      {wallet.vault && !wallet.vault.deployed && <Badge variant="info">{t("wallets.card.vaultConfirming")}</Badge>}
+    </>
   );
 }
 
 interface WalletCardProps {
   wallet: Wallet;
-  /** The strategies that take deposits at this address: the card is named after them. */
+  /** The strategies in use at this address: they are listed on the card. */
   strategies?: Strategy[] | undefined;
-  onWithdraw: (w: Wallet) => void;
+  /** Closed strategies that took their deposits here: when they are all it has, the wallet is "Archived". */
+  archived?: Strategy[] | undefined;
+  onSend: (w: Wallet) => void;
+  /** Send everything: for a wallet no strategy uses, to a strategy's wallet or a saved address. */
+  onSendAll: (w: Wallet) => void;
+  onReceive: (w: Wallet) => void;
   onReveal: (w: Wallet) => void;
-  /** For a wallet no strategy uses: the two ways to put its money to work. */
+  /** For a wallet no strategy uses: put its money to work. */
   onAttach?: ((w: Wallet) => void) | undefined;
-  onSweep?: ((w: Wallet) => void) | undefined;
 }
 
-export function WalletCard({ wallet, strategies, onWithdraw, onReveal, onAttach, onSweep }: WalletCardProps) {
+export function WalletCard({ wallet, strategies = [], archived = [], onSend, onSendAll, onReceive, onReveal, onAttach }: WalletCardProps) {
   const t = useT();
   const update = useUpdateWallet();
   const remove = useDeleteWallet();
-  const [deleting, setDeleting] = useState(false);
-  const [ack, setAck] = useState(false);
   const primary = usePrimaryWallets();
   const setPrimary = useSetPrimaryWallet();
+  const [deleting, setDeleting] = useState(false);
+  const [renaming, setRenaming] = useState(false);
+  const [details, setDetails] = useState(false);
+  const [ack, setAck] = useState(false);
   const isPrimary = primary.data?.primary.some((p) => p.chain === wallet.chain && p.walletId === wallet.id) ?? false;
-  const title = strategies?.length ? strategies.map((s) => s.name).join(" · ") : wallet.label;
+  const role = walletRole({ wallet, strategies, archived, isPrimary });
+  const roleMeta = ROLE[role];
+  const canReceive = wallet.role === "deposit" && wallet.keySource !== "watch";
+  const listed = strategies.length > 0 ? strategies : archived;
+
+  function togglePause() {
+    const enabled = !wallet.enabled;
+    update.mutate({ id: wallet.id, enabled }, { onSuccess: () => toast.success(enabled ? t("wallets.card.enabled") : t("wallets.card.pausedToast")) });
+  }
 
   return (
-    <Card className={cn("min-w-0 rounded-3xl [--card-spacing:--spacing(5)] sm:[--card-spacing:--spacing(6)]", !wallet.enabled && "opacity-75")}>
-      <CardHeader className="grid-cols-[minmax(0,1fr)] gap-3">
-        {/* Title block takes what is left; the actions wrap onto their own line instead of pushing past the card edge. */}
-        <div className="flex min-w-0 flex-wrap items-start justify-between gap-x-3 gap-y-2">
-          <CardTitle className="flex min-w-0 flex-1 basis-44 flex-wrap items-center gap-x-2 gap-y-1">
-            <span className="line-clamp-2 min-w-0 [overflow-wrap:anywhere]" title={title}>
-              {title}
-            </span>
-            <ChainBadge chain={wallet.chain} />
-          </CardTitle>
-          <div className="flex shrink-0 items-center gap-1">
-            {wallet.hasKey && !onSweep && (
-              <Button variant="outline" size="sm" className="mr-1 h-8" onClick={() => onWithdraw(wallet)}>
-                {t("wallets.transfer.button")}
-              </Button>
-            )}
-            <Switch
-              checked={wallet.enabled}
-              disabled={update.isPending}
-              onCheckedChange={(enabled) =>
-                update.mutate(
-                  { id: wallet.id, enabled },
-                  { onSuccess: () => toast.success(enabled ? t("wallets.card.enabled") : t("wallets.card.pausedToast")) },
-                )
-              }
-              aria-label={t(wallet.enabled ? "wallets.card.pause" : "wallets.card.enable", { label: wallet.label })}
-            />
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button variant="ghost" size="icon" aria-label={t("wallets.card.actions", { label: wallet.label })}>
-                  <EllipsisVerticalIcon />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end">
-                <DropdownMenuItem disabled={!wallet.hasKey} onSelect={() => onWithdraw(wallet)}>
-                  <SendIcon /> {t("wallets.card.withdraw")}
-                </DropdownMenuItem>
-                {!isPrimary && wallet.hasKey && wallet.role !== "vault" && (
-                  // Where a closed strategy's money is returned to on this chain: the owner's choice, never set by itself.
-                  <DropdownMenuItem
-                    onSelect={() =>
-                      setPrimary.mutate(
-                        { chain: wallet.chain, walletId: wallet.id },
-                        { onSuccess: () => toast.success(t("wallets.card.primarySet", { label: wallet.label })) },
-                      )
-                    }
-                  >
-                    <StarIcon /> {t("wallets.card.setPrimary")}
-                  </DropdownMenuItem>
-                )}
-                <DropdownMenuItem disabled={!wallet.hasKey} onSelect={() => onReveal(wallet)}>
-                  <KeyRoundIcon /> {t("wallets.card.reveal")}
-                </DropdownMenuItem>
-                <DropdownMenuSeparator />
-                <DropdownMenuItem variant="destructive" onSelect={() => setDeleting(true)}>
-                  <Trash2Icon /> {t("strategies.card.delete")}
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          </div>
-        </div>
-        <CardDescription className="flex min-w-0 flex-col gap-1.5">
-          {title !== wallet.label && <span className="[overflow-wrap:anywhere]">{t("wallets.card.walletLabel", { label: wallet.label })}</span>}
-          <Address value={wallet.address} chain={wallet.chain} head={10} tail={8} />
-          <span className="flex flex-wrap gap-1.5">
-            {isPrimary && <Badge variant="success">{t("wallets.card.primary")}</Badge>}
-            <Badge variant="neutral">{wallet.role === "deposit" ? t("wallets.card.roleDeposit") : t("wallets.card.roleVault")}</Badge>
-            <KeySourceBadge wallet={wallet} />
-            {wallet.vault && (
-              <Badge variant={wallet.vault.deployed ? "success" : "info"}>
-                {wallet.vault.deployed ? t("wallets.card.vaultActive") : t("wallets.card.vaultConfirming")}
-              </Badge>
-            )}
-            {!wallet.enabled && <Badge variant="warning">{t("home.brief.paused")}</Badge>}
+    <Card className={cn("min-w-0 rounded-3xl [--card-spacing:--spacing(5)] sm:[--card-spacing:--spacing(6)]", !wallet.enabled && "opacity-80")}>
+      <CardHeader className="grid-cols-[minmax(0,1fr)] gap-2">
+        <CardTitle className="min-w-0 text-base">
+          <span className="line-clamp-2 [overflow-wrap:anywhere]" title={wallet.label}>
+            {wallet.label}
           </span>
-          {wallet.derivationPath && <span className="font-mono text-xs break-all">{wallet.derivationPath}</span>}
-          <GasLine wallet={wallet} />
-        </CardDescription>
+        </CardTitle>
+        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1.5">
+          <ChainBadge chain={wallet.chain} />
+          <Badge variant={roleMeta.variant}>{t(roleMeta.label)}</Badge>
+          <Status wallet={wallet} />
+        </div>
       </CardHeader>
-      <CardContent>
-        <p className="mb-2 text-xs font-medium text-muted-foreground">{t("wallets.card.balances")}</p>
-        <BalanceList wallet={wallet} />
-      </CardContent>
-      {(onSweep || onAttach) && (
-        <CardFooter className="flex flex-wrap gap-2">
-          {onSweep && wallet.hasKey && (
-            <Button variant="outline" size="sm" onClick={() => onSweep(wallet)} aria-label={t("wallets.card.sweepAria", { label: wallet.label })}>
+      <CardContent className="flex flex-col gap-4">
+        <Balances wallet={wallet} />
+        <div className="flex min-w-0 flex-col gap-2">
+          <Address value={wallet.address} chain={wallet.chain} head={10} tail={8} />
+          {listed.length > 0 && (
+            <p className="text-sm [overflow-wrap:anywhere]">
+              <span className="text-muted-foreground">{t(strategies.length > 0 ? "wallets.card.strategies" : "wallets.card.closedStrategies")}: </span>
+              {listed.map((s) => s.name).join(" · ")}
+            </p>
+          )}
+          {role === "unassigned" && wallet.hasKey && (
+            <p className="flex flex-wrap items-center gap-x-2 text-sm text-muted-foreground">
+              {t("wallets.card.unusedNote")}
+              {onAttach && (
+                <Button
+                  variant="link"
+                  size="sm"
+                  className="h-auto p-0 text-sm"
+                  onClick={() => onAttach(wallet)}
+                  aria-label={t("wallets.card.attachAria", { label: wallet.label })}
+                >
+                  <LinkIcon data-icon="inline-start" />
+                  {t("wallets.card.attach")}
+                </Button>
+              )}
+            </p>
+          )}
+        </div>
+
+        <div className="flex items-center gap-2">
+          {canReceive && (
+            <Button
+              variant="outline"
+              className="h-10 flex-1 max-sm:[&_svg]:hidden"
+              onClick={() => onReceive(wallet)}
+              aria-label={t("wallets.card.receiveAria", { label: wallet.label })}
+            >
+              <DownloadIcon data-icon="inline-start" />
+              {t("wallets.card.receive")}
+            </Button>
+          )}
+          {wallet.hasKey && (
+            <Button
+              className="h-10 flex-1 max-sm:[&_svg]:hidden"
+              onClick={() => onSend(wallet)}
+              aria-label={t("wallets.card.sendAria", { label: wallet.label })}
+            >
               <SendIcon data-icon="inline-start" />
-              {t("wallets.card.sweep")}
+              {t("wallets.transfer.button")}
             </Button>
           )}
-          {onAttach && (
-            <Button variant="outline" size="sm" onClick={() => onAttach(wallet)} aria-label={t("wallets.card.attachAria", { label: wallet.label })}>
-              <LinkIcon data-icon="inline-start" />
-              {t("wallets.card.attach")}
-            </Button>
-          )}
-        </CardFooter>
-      )}
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button
+                variant="outline"
+                className={cn("h-10 max-sm:[&_svg]:hidden", !canReceive && !wallet.hasKey && "flex-1")}
+                aria-label={t("wallets.card.actions", { label: wallet.label })}
+              >
+                <SlidersHorizontalIcon data-icon="inline-start" />
+                {t("wallets.card.manage")}
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="min-w-52">
+              {wallet.hasKey && (
+                <DropdownMenuItem onSelect={() => onSendAll(wallet)}>
+                  <SendIcon /> {t("wallets.card.sendAll")}
+                </DropdownMenuItem>
+              )}
+              {!isPrimary && wallet.hasKey && wallet.role !== "vault" && (
+                // Where a closed strategy's money is returned to on this chain: the owner's choice, never set by itself.
+                <DropdownMenuItem
+                  onSelect={() =>
+                    setPrimary.mutate(
+                      { chain: wallet.chain, walletId: wallet.id },
+                      { onSuccess: () => toast.success(t("wallets.card.primarySet", { label: wallet.label })) },
+                    )
+                  }
+                >
+                  <StarIcon /> {t("wallets.card.setPrimary")}
+                </DropdownMenuItem>
+              )}
+              {onAttach && (
+                <DropdownMenuItem onSelect={() => onAttach(wallet)}>
+                  <LinkIcon /> {t("wallets.card.attach")}
+                </DropdownMenuItem>
+              )}
+              <DropdownMenuItem asChild>
+                <Link to={`/activity?chain=${wallet.chain}`}>
+                  <HistoryIcon /> {t("wallets.card.viewHistory")}
+                </Link>
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => setRenaming(true)}>
+                <PencilIcon /> {t("wallets.card.rename")}
+              </DropdownMenuItem>
+              <DropdownMenuItem disabled={update.isPending} onSelect={togglePause}>
+                {wallet.enabled ? <PauseIcon /> : <PlayIcon />} {t(wallet.enabled ? "wallets.card.pauseWallet" : "wallets.card.resumeWallet")}
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => setDetails(true)}>
+                <WrenchIcon /> {t("wallets.card.technical")}
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem variant="destructive" onSelect={() => setDeleting(true)}>
+                <Trash2Icon /> {t("strategies.card.delete")}
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
+
+        <WalletDetails wallet={wallet} open={details} onOpenChange={setDetails} onReveal={onReveal} />
+      </CardContent>
+      <RenameWalletDialog wallet={wallet} open={renaming} onOpenChange={setRenaming} />
       <ConfirmDialog
         open={deleting}
         onOpenChange={(o) => {
