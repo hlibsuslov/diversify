@@ -1016,6 +1016,7 @@ export function buildStrategies(): Strategy[] {
     rebalance: "drift" as const,
     catchUpBps: 10_000,
     maxAssetsPerBuy: 1,
+    executionMode: "instant" as const,
     minBatchUsd: null,
     maxFeePct: 2,
     feeLevel: "economy" as const,

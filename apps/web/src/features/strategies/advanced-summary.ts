@@ -23,6 +23,7 @@ export function batchSummary(d: StrategyDraft): string {
   const speed = preset ? lowerFirst(tNow(`strategies.batch.preset.${preset}`)) : formatPct(d.catchUpBps / 100, { digits: 0 });
   const mode = tNow("strategies.brief.catchUp", { speed });
   if (!d.maxAssetsPerBuy.trim()) return tNow("strategies.brief.upToAuto", { mode });
+  if (d.maxAssetsPerBuy.trim().toLowerCase() === "all") return tNow("strategies.brief.upToAll", { mode });
   const n = Number(d.maxAssetsPerBuy);
   return Number.isFinite(n) ? tNow.plural("strategies.brief.upTo", n, { mode }) : tNow("strategies.brief.upToUnknown", { mode });
 }
