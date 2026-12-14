@@ -156,7 +156,10 @@ test("basket change: the editor says what the next buys favour before saving, th
       .click();
     await page.getByRole("button", { name: strategy, exact: true }).click();
     const dialog = page.getByRole("dialog", { name: strategy });
-    await expect(dialog.getByText(tPattern("strategies.holdings.nextLine"))).toBeVisible();
+    // The overview shows the next buy as an amount with the tokens it buys; the full split is on Results.
+    const nextBuy = dialog.getByRole("region", { name: t("strategies.overview.nextBuy"), exact: true });
+    await expect(nextBuy).toContainText("$");
+    await expect(nextBuy.getByRole("button", { name: t("strategies.overview.previewNext") })).toBeVisible();
 
     await dialog.getByRole("tab", { name: t("strategies.dialog.tabPerformance") }).click();
     const table = dialog.getByRole("table");

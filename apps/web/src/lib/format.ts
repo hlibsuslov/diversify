@@ -45,6 +45,12 @@ export function formatUsd(value: number | null | undefined): string {
   return usd().format(value);
 }
 
+/** A cost in USD that is never shown as zero when it is not: anything below a cent reads "< $0.01". */
+export function formatFeeUsd(value: number | null | undefined): string {
+  if (value !== null && value !== undefined && value > 0 && value < 0.01) return `< ${usdText("0.01")}`;
+  return formatUsd(value);
+}
+
 export function formatUsdWhole(value: number | null | undefined): string {
   if (value === null || value === undefined || Number.isNaN(value)) return EM_DASH;
   return usdWhole().format(value);

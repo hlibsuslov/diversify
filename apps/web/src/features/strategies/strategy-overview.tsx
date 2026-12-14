@@ -1,80 +1,115 @@
-import { TokenReadiness } from "./token-readiness";
 import { useEffect, useRef } from "react";
-import { ClockIcon, EyeIcon, EyeOffIcon, SendIcon, WalletIcon } from "lucide-react";
+import { ArrowUpRightIcon, InfoIcon, WalletIcon, XIcon } from "lucide-react";
 import type { Basket, Strategy } from "@diversify/shared";
 import { Button } from "@/components/ui/button";
-import { Progress } from "@/components/ui/progress";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { CopyButton } from "@/components/common/copy-button";
+import { ExpandableDetails } from "@/components/common/expandable-details";
+import { WalletForwardIcon } from "@/components/common/financial-icons";
+import { FinancialStatus } from "@/components/common/financial-status";
 import { Hint } from "@/components/common/hint";
 import { TokenAmount } from "@/components/common/token-amount";
+import { TokenStack } from "@/components/common/token-stack";
 import { useAddressBook } from "@/hooks/use-address-book";
-import { formatDateTime, formatUsd, shortMiddle, timeUntil } from "@/lib/format";
+import { useNextSplit, useStrategyReadiness } from "@/hooks/use-strategies";
+import { formatDateTime, formatPct, formatUsd, shortMiddle, timeUntil } from "@/lib/format";
 import { useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { BasketHistory } from "./basket-history";
-import { BasketMix } from "./basket-mix";
-import { NextBuyLine } from "./holdings-table";
+import { activeBasketOf, BasketMix } from "./basket-mix";
+import { onTargetText, speedWord } from "./holdings-table";
 import { LastBuys } from "./last-buys";
+import { nextBuyShape } from "./overview-model";
 import { StrategyPreview } from "./strategy-preview";
-import { potTarget } from "./strategy-state";
+import { isClosing, potTarget } from "./strategy-state";
 import { Heading, IconTile } from "./strategy-ui";
 import { scheduleWords } from "./strategy-words";
+import { TokenReadiness } from "./token-readiness";
 
 const CARD = "flex min-w-0 flex-col gap-4 rounded-2xl border bg-card p-4 sm:p-5";
 
-function Fact({ label, children }: { label: string; children: React.ReactNode }) {
+/** One short figure of the summary strip. */
+function Metric({ label, children, className }: { label: React.ReactNode; children: React.ReactNode; className?: string }) {
   return (
-    <div className="flex min-w-0 flex-col gap-0.5">
-      <dt className="text-xs text-muted-foreground">{label}</dt>
-      <dd className="text-sm font-medium tabular-nums">{children}</dd>
+    <div className={cn("flex min-w-0 flex-col gap-1 sm:border-l sm:pl-4 sm:first:border-l-0 sm:first:pl-0", className)}>
+      <dt className="truncate text-xs text-muted-foreground">{label}</dt>
+      <dd className="text-lg leading-tight font-semibold text-pretty tabular-nums">{children}</dd>
     </div>
   );
 }
 
-/** Where the money is now: the pot, how close it is to the next buy, and why it may be waiting. */
-function PotCard({ strategy }: { strategy: Strategy }) {
+/**
+ * The strategy in a few seconds: money collected, tokens ready to buy, how many assets, how it buys; whether it runs and when the
+ * next buy is; the engine's own reason for waiting only on request.
+ */
+function SummaryCard({ strategy, assetCount }: { strategy: Strategy; assetCount: number | null }) {
   const t = useT();
   const { state } = strategy;
+  const readiness = useStrategyReadiness(strategy.id);
   const target = potTarget(strategy);
   const pot = state.potUsd ?? 0;
-  const empty = state.pot.length === 0 || pot === 0;
-  const nextBuy = !strategy.enabled
-    ? t("home.brief.paused")
+  const ready = readiness.data ? readiness.data.assets.filter((a) => a.state === "ready").length : null;
+  const total = readiness.data?.assets.length ?? assetCount;
+  const status = isClosing(strategy) || !strategy.enabled ? "paused" : state.waitingReason ? (pot > 0 ? "accumulating" : "waiting") : "active";
+  const next = !strategy.enabled
+    ? null
     : state.nextRunAt
       ? `${timeUntil(state.nextRunAt)} · ${formatDateTime(state.nextRunAt)}`
       : scheduleWords(strategy.schedule);
   return (
-    <section aria-label={t("strategies.status.pot")} className={cn(CARD, "gap-5")}>
-      <div className="flex flex-col gap-2">
-        <Heading>
-          <Hint term="pot">{t("strategies.status.pot")}</Hint>
-        </Heading>
-        <p className="flex flex-wrap items-baseline gap-x-3 text-4xl leading-none font-semibold tracking-tight tabular-nums">
+    <section aria-label={t("strategies.overview.summary")} className={cn(CARD, "gap-4")}>
+      <dl className="grid grid-cols-2 gap-x-4 gap-y-4 sm:grid-cols-4 sm:gap-x-0">
+        <Metric label={<Hint term="pot">{t("strategies.status.pot")}</Hint>}>
           {formatUsd(pot)}
           {target !== null && (
-            <span className="text-sm font-normal tracking-normal text-muted-foreground">{t("strategies.status.ofTarget", { target: formatUsd(target) })}</span>
+            <span className="block text-xs font-normal text-muted-foreground">{t("strategies.status.ofTarget", { target: formatUsd(target) })}</span>
           )}
-        </p>
+        </Metric>
+        <Metric label={t("strategies.overview.readyToBuy")}>
+          {ready === null || total === null ? (
+            readiness.isPending ? (
+              <Skeleton className="h-6 w-12" />
+            ) : (
+              "—"
+            )
+          ) : (
+            <>
+              {ready}
+              <span className="text-muted-foreground">/{total}</span>
+            </>
+          )}
+        </Metric>
+        <Metric label={t("strategies.overview.assets")}>{total ?? "—"}</Metric>
+        <Metric label={t("strategies.overview.mode")}>
+          <span className="text-sm font-medium">{scheduleWords(strategy.schedule)}</span>
+        </Metric>
+      </dl>
+      <div className="flex flex-col gap-3 border-t pt-4 sm:flex-row sm:items-center sm:justify-between">
+        <FinancialStatus state={status}>
+          {status === "paused" ? t(isClosing(strategy) ? "strategies.close.closing" : "home.brief.paused") : t(`strategies.overview.status.${status}`)}
+        </FinancialStatus>
+        <dl className="flex flex-wrap gap-x-6 gap-y-1 text-sm">
+          {next && (
+            <div className="flex gap-1.5">
+              <dt className="text-muted-foreground">{t("strategies.status.nextBatch")}</dt>
+              <dd className="font-medium tabular-nums">{next}</dd>
+            </div>
+          )}
+          <div className="flex gap-1.5">
+            <dt className="text-muted-foreground">{t("strategies.status.lastBatch")}</dt>
+            <dd className="font-medium tabular-nums">{state.lastBatchAt ? formatDateTime(state.lastBatchAt) : t("strategies.status.noneYet")}</dd>
+          </div>
+          {state.nextBasketAt && (
+            <div className="flex gap-1.5">
+              <dt className="text-muted-foreground">{t("strategies.status.nextSwitch")}</dt>
+              <dd className="font-medium tabular-nums">{formatDateTime(state.nextBasketAt)}</dd>
+            </div>
+          )}
+        </dl>
       </div>
-      {target !== null && (
-        <Progress
-          className="h-2"
-          value={Math.min(100, (pot / Math.max(target, 0.01)) * 100)}
-          aria-label={t("strategies.status.potProgress", { pot: formatUsd(pot), target: formatUsd(target) })}
-        />
-      )}
-      {state.waitingReason ? (
-        <p className="flex items-start gap-2 rounded-lg bg-info-soft px-3 py-2 text-sm text-info">
-          <ClockIcon className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-          <span>
-            <span className="font-medium">{t("strategies.status.waiting")}</span> {state.waitingReason}
-          </span>
-        </p>
-      ) : (
-        empty && <p className="text-sm text-muted-foreground">{t("strategies.status.empty")}</p>
-      )}
       {state.pot.length > 0 && (
-        <ul className="flex flex-wrap gap-x-4 gap-y-1.5 text-sm">
+        <ul className="flex flex-wrap gap-x-4 gap-y-1.5 text-sm" aria-label={t("strategies.status.pot")}>
           {state.pot.map((p) => (
             <li key={p.asset}>
               <TokenAmount chain={strategy.chain} asset={p.asset} amount={p.amount} />
@@ -82,43 +117,146 @@ function PotCard({ strategy }: { strategy: Strategy }) {
           ))}
         </ul>
       )}
-      <dl className={cn("grid grid-cols-1 gap-x-6 gap-y-3 border-t pt-4", state.nextBasketAt ? "sm:grid-cols-3" : "sm:grid-cols-2")}>
-        <Fact label={t("strategies.status.nextBatch")}>{nextBuy}</Fact>
-        <Fact label={t("strategies.status.lastBatch")}>{state.lastBatchAt ? formatDateTime(state.lastBatchAt) : t("strategies.status.noneYet")}</Fact>
-        {state.nextBasketAt && <Fact label={t("strategies.status.nextSwitch")}>{formatDateTime(state.nextBasketAt)}</Fact>}
-      </dl>
+      {state.waitingReason && (
+        <ExpandableDetails summary={t("wallets.transfer.technicalDetails")} summaryClassName="text-xs">
+          <p className="font-mono text-xs break-words text-muted-foreground [overflow-wrap:anywhere]">{state.waitingReason}</p>
+        </ExpandableDetails>
+      )}
     </section>
   );
 }
 
-/** Where the bought tokens end up: this wallet, or a saved address. */
-function DestinationCard({ strategy }: { strategy: Strategy }) {
+/**
+ * What the next buy does: its amount, the tokens as icons, and the split in one line ("20 assets · 5% each") or as a compact bar
+ * when the shares differ. The basket's full list and history on request; the dry run is one link away.
+ */
+function NextBuy({ strategy, baskets, previewOpen, onPreview }: { strategy: Strategy; baskets: Basket[]; previewOpen: boolean; onPreview: () => void }) {
+  const t = useT();
+  const split = useNextSplit(strategy.id);
+  const basket = activeBasketOf(strategy, baskets);
+  const p = split.data;
+  const { bought, equalBps } = nextBuyShape(p?.rows ?? []);
+  const target = p ? onTargetText(p, t) : null;
+  return (
+    <section aria-label={t("strategies.overview.nextBuy")} className={CARD}>
+      <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-1">
+        <div className="flex min-w-[8rem] flex-1 flex-col gap-0.5">
+          <Heading>{t("strategies.overview.nextBuy")}</Heading>
+          {basket && <p className="truncate text-sm text-muted-foreground">{basket.name}</p>}
+        </div>
+        <Button variant="link" size="sm" className="h-auto shrink-0 p-0" onClick={onPreview} aria-expanded={previewOpen}>
+          {t("strategies.overview.previewNext")}
+          <ArrowUpRightIcon data-icon="inline-end" />
+        </Button>
+      </div>
+      {split.isPending ? (
+        <Skeleton className="h-16 w-full" />
+      ) : !p || bought.length === 0 ? (
+        <p className="text-sm text-muted-foreground">{t("strategies.overview.nextBuyUnknown")}</p>
+      ) : (
+        <div className="flex flex-col gap-3">
+          <p className="text-3xl leading-none font-semibold tracking-tight tabular-nums">{p.batchUsd === null ? "—" : formatUsd(p.batchUsd)}</p>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+            <TokenStack chain={strategy.chain} tokens={bought.map((r) => r.token)} max={6} size="sm" />
+            <p className="text-sm text-muted-foreground tabular-nums">
+              {equalBps !== null
+                ? t.plural("strategies.overview.equalSplit", bought.length, { pct: formatPct(equalBps / 100, { digits: equalBps % 100 === 0 ? 0 : 1 }) })
+                : t.plural("strategies.overview.assetsCount", bought.length)}
+            </p>
+          </div>
+          {equalBps === null && bought.length > 1 && (
+            <div className="flex flex-col gap-1.5">
+              <div className="flex h-2 gap-px overflow-hidden rounded-full" aria-hidden="true">
+                {bought.map((r, i) => (
+                  <span
+                    key={r.token}
+                    className={i === 0 ? "bg-primary" : i === 1 ? "bg-chart-3" : i === 2 ? "bg-chart-2" : "bg-chart-4"}
+                    style={{ width: `${r.nextShareBps / 100}%` }}
+                  />
+                ))}
+              </div>
+              <p className="flex flex-wrap gap-x-3 text-xs text-muted-foreground tabular-nums">
+                {bought.slice(0, 3).map((r) => (
+                  <span key={r.token}>
+                    <span className="font-medium text-foreground">{r.symbol ?? shortMiddle(r.token)}</span> {formatPct(r.nextShareBps / 100, { digits: 0 })}
+                  </span>
+                ))}
+                {bought.length > 3 && <span>{t("strategies.cards.more", { count: bought.length - 3 })}</span>}
+              </p>
+            </div>
+          )}
+          <p className="text-xs text-muted-foreground">
+            {t("strategies.overview.catchUp", { speed: speedWord(p.catchUpBps, t) })}
+            {target && ` · ${target}`}
+          </p>
+        </div>
+      )}
+      <ExpandableDetails summary={t("strategies.overview.basketDetails")} className="border-t pt-3">
+        <div className="flex flex-col gap-4">
+          <BasketMix strategy={strategy} baskets={baskets} limit={50} heading={false} />
+          <BasketHistory strategy={strategy} />
+        </div>
+      </ExpandableDetails>
+    </section>
+  );
+}
+
+/** Where the bought tokens end up: this wallet, or another one, with how they get there in a word and the details in a tooltip. */
+function DeliveryCard({ strategy }: { strategy: Strategy }) {
   const t = useT();
   const book = useAddressBook();
   const dest = strategy.destination;
-  const saved = dest.mode === "forward" ? book.data?.find((a) => a.address.toLowerCase() === dest.address.toLowerCase()) : undefined;
+  if (dest.mode === "hold")
+    return (
+      <section aria-label={t("strategies.destination.title")} className={cn(CARD, "flex-row items-center gap-3")}>
+        <IconTile icon={WalletIcon} tone="muted" />
+        <div className="flex min-w-0 flex-col">
+          <Heading>{t("strategies.destination.title")}</Heading>
+          <p className="text-sm font-medium">{t("strategies.destination.hold")}</p>
+        </div>
+      </section>
+    );
+  const saved = book.data?.find((a) => a.address.toLowerCase() === dest.address.toLowerCase());
   return (
     <section aria-label={t("strategies.destination.title")} className={CARD}>
-      <Heading>{t("strategies.destination.title")}</Heading>
-      <div className="flex min-w-0 items-center gap-3">
-        <IconTile icon={dest.mode === "hold" ? WalletIcon : SendIcon} tone="muted" />
-        {dest.mode === "hold" ? (
-          <p className="text-sm font-medium">{t("strategies.destination.hold")}</p>
-        ) : (
-          <div className="flex min-w-0 flex-col gap-0.5 text-sm">
-            <p className="truncate">
-              {t("strategies.destination.sendTo")} <span className="font-medium">{saved?.label ?? shortMiddle(dest.address, 6, 5)}</span>
-            </p>
-            {saved && (
-              <p className="flex items-center gap-0.5 self-start font-mono text-xs text-muted-foreground">
-                {shortMiddle(dest.address, 6, 5)}
-                <CopyButton value={dest.address} label={t("explorer.copyAddress")} />
-              </p>
-            )}
-            <p className="text-xs text-muted-foreground">{t(`strategies.destination.delivery.summary.${dest.delivery}`)}</p>
-          </div>
-        )}
+      <div className="flex items-center gap-3">
+        <IconTile icon={WalletForwardIcon} tone="primary" />
+        <div className="flex min-w-0 flex-col">
+          <Heading>{t("strategies.destination.title")}</Heading>
+          <p className="text-sm font-medium">{t("strategies.overview.deliveredElsewhere")}</p>
+        </div>
       </div>
+      <dl className="flex flex-col gap-2 text-sm">
+        <div className="flex items-center justify-between gap-3">
+          <dt className="text-muted-foreground">{t("strategies.preview.delivery.recipient")}</dt>
+          <dd className="truncate font-medium">{saved?.label ?? shortMiddle(dest.address, 6, 5)}</dd>
+        </div>
+        <div className="flex items-center justify-between gap-3">
+          <dt className="text-muted-foreground">{t("strategies.overview.address")}</dt>
+          <dd className="flex items-center gap-0.5 font-mono text-xs" title={dest.address}>
+            {shortMiddle(dest.address, 6, 5)}
+            <CopyButton value={dest.address} label={t("explorer.copyAddress")} />
+          </dd>
+        </div>
+        <div className="flex items-center justify-between gap-3">
+          <dt className="text-muted-foreground">{t("strategies.overview.delivery")}</dt>
+          <dd className="flex min-w-0 items-center gap-1">
+            <span className="truncate">{t(`strategies.destination.delivery.${dest.delivery}`)}</span>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <button
+                  type="button"
+                  aria-label={t(`strategies.destination.delivery.summary.${dest.delivery}`)}
+                  className="inline-flex size-5 shrink-0 items-center justify-center rounded-full text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
+                >
+                  <InfoIcon className="size-3.5" aria-hidden="true" />
+                </button>
+              </TooltipTrigger>
+              <TooltipContent className="max-w-64 text-left leading-snug">{t(`strategies.destination.delivery.summary.${dest.delivery}`)}</TooltipContent>
+            </Tooltip>
+          </dd>
+        </div>
+      </dl>
     </section>
   );
 }
@@ -132,7 +270,7 @@ interface Props {
   dirty: boolean;
 }
 
-/** The strategy at a glance: the pot, what it buys, the latest buys, where they go, and a dry run on request. */
+/** The strategy at a glance: the summary, the next buy, the latest buys, where they go, whether the basket is ready, and a dry run on request. */
 export function StrategyOverview({ strategy, baskets, previewOpen, onPreviewOpenChange, dirty }: Props) {
   const t = useT();
   const preview = useRef<HTMLElement>(null);
@@ -141,43 +279,40 @@ export function StrategyOverview({ strategy, baskets, previewOpen, onPreviewOpen
   useEffect(() => {
     if (openedAtStart.current) preview.current?.scrollIntoView({ block: "start" });
   }, []);
+  const assetCount = activeBasketOf(strategy, baskets)?.items.length ?? null;
+  function openPreview() {
+    onPreviewOpenChange(true);
+    requestAnimationFrame(() => preview.current?.scrollIntoView({ block: "start", behavior: "smooth" }));
+  }
   return (
     <div className="flex flex-col gap-4">
-      <PotCard strategy={strategy} />
+      <SummaryCard strategy={strategy} assetCount={assetCount} />
       <div className="grid gap-4 md:grid-cols-2 md:items-start">
-        <section aria-label={t("strategies.cards.buys")} className={CARD}>
-          <BasketMix strategy={strategy} baskets={baskets} limit={8} />
-          <NextBuyLine strategy={strategy} />
-          <BasketHistory strategy={strategy} />
-        </section>
+        <NextBuy strategy={strategy} baskets={baskets} previewOpen={previewOpen} onPreview={openPreview} />
         <div className="flex min-w-0 flex-col gap-4">
           <section aria-label={t("strategies.cards.lastBuys")} className={CARD}>
             <LastBuys strategy={strategy} />
           </section>
-          <DestinationCard strategy={strategy} />
+          <DeliveryCard strategy={strategy} />
         </div>
       </div>
       <section aria-label={t("strategies.readiness.title")} className={CARD}>
         <TokenReadiness strategy={strategy} />
       </section>
-      <section ref={preview} aria-label={t("strategies.overview.previewTitle")} className={cn(CARD, "scroll-mt-2")}>
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex min-w-0 flex-col gap-0.5">
-            <Heading>{t("strategies.overview.previewTitle")}</Heading>
-            {!previewOpen && <p className="text-sm text-muted-foreground">{t("strategies.overview.previewHint")}</p>}
+      {previewOpen && (
+        <section ref={preview} aria-label={t("strategies.overview.previewTitle")} className={cn(CARD, "scroll-mt-2")}>
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex min-w-0 flex-col gap-0.5">
+              <Heading>{t("strategies.overview.previewTitle")}</Heading>
+            </div>
+            <Button variant="ghost" size="icon-sm" onClick={() => onPreviewOpenChange(false)} aria-label={t("strategies.overview.previewHide")}>
+              <XIcon />
+            </Button>
           </div>
-          <Button variant="outline" onClick={() => onPreviewOpenChange(!previewOpen)} aria-expanded={previewOpen}>
-            {previewOpen ? <EyeOffIcon data-icon="inline-start" /> : <EyeIcon data-icon="inline-start" />}
-            {previewOpen ? t("strategies.overview.previewHide") : t("strategies.card.preview")}
-          </Button>
-        </div>
-        {previewOpen && (
-          <>
-            {dirty && <p className="rounded-lg bg-warning-soft px-3 py-2 text-sm text-warning">{t("strategies.dialog.unsaved")}</p>}
-            <StrategyPreview strategy={strategy} />
-          </>
-        )}
-      </section>
+          {dirty && <p className="text-sm text-muted-foreground">{t("strategies.dialog.unsaved")}</p>}
+          <StrategyPreview strategy={strategy} />
+        </section>
+      )}
     </div>
   );
 }

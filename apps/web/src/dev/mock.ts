@@ -1888,7 +1888,9 @@ const makePhrase = (n: number) => Array.from({ length: n }, (_, i) => WORDS[(i *
 route("GET", "/wallets/:id/gas", ({ params }) => {
   const w = find(db.wallets, params.id, "Wallet");
   if (!w.hasKey) throw new MockHttpError(400, "watch_only", "Watch-only wallets have no gas status.");
-  return seed.buildGas(w.id);
+  const gas = seed.buildGas(w.id);
+  // ?mock=lowgas: every wallet is short of its chain's coin, to see the fee warnings (0.004 SOL on Solana).
+  return flags.has("lowgas") ? { ...gas, native: w.chain === "solana" ? "4030000" : "1000000000000", runway: 1, low: true } : gas;
 });
 // Dev data: one swap's fee per chain at each level; an EVM token buy approves first (about a third of a swap); 2.1x from a vault.
 const SWAP_FEE_USD: Partial<Record<ChainKey, [number, number, number]>> = {

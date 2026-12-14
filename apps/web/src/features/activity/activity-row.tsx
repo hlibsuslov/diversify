@@ -1,4 +1,5 @@
-import { ArrowDownToLineIcon, ChevronDownIcon, CoinsIcon, FuelIcon, RepeatIcon, SendIcon } from "lucide-react";
+import { ArrowDownToLineIcon, ArrowUpRightIcon, ChevronDownIcon, CoinsIcon, FuelIcon, RepeatIcon } from "lucide-react";
+import { WalletForwardIcon } from "@/components/common/financial-icons";
 import { useId, useState, type ComponentType, type SVGProps } from "react";
 import { CHAINS, formatUnits, type Execution } from "@diversify/shared";
 import { Button } from "@/components/ui/button";
@@ -25,8 +26,8 @@ const ICON: Record<string, ComponentType<SVGProps<SVGSVGElement>>> = {
   deposit: ArrowDownToLineIcon,
   auto_buy: RepeatIcon,
   manual_buy: RepeatIcon,
-  forward: SendIcon,
-  withdraw: SendIcon,
+  forward: WalletForwardIcon,
+  withdraw: ArrowUpRightIcon,
   gas_topup: FuelIcon,
   close_accounts: CoinsIcon,
 };

@@ -1,14 +1,10 @@
-import { useState, type FormEvent, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { ArrowLeftIcon, ArrowRightIcon } from "lucide-react";
-import { CHAINS, formatUnits, NATIVE, type Balance, type ChainKey, type Wallet, type WithdrawEstimate } from "@diversify/shared";
+import { CHAINS, NATIVE, type Balance, type Wallet, type WithdrawEstimate } from "@diversify/shared";
 import { Modal } from "@/components/common/modal";
 import { ErrorState } from "@/components/common/states";
-import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Field, FieldError, FieldLabel } from "@/components/ui/field";
-import { Input } from "@/components/ui/input";
-import { Spinner } from "@/components/ui/spinner";
 import { useSettings } from "@/hooks/use-settings";
 import { useBalancesOf, usePrimaryWallets, useWalletBalances, useWallets, useWithdraw, useWithdrawEstimates } from "@/hooks/use-wallets";
 import { formatUsd, shortMiddle } from "@/lib/format";
@@ -18,8 +14,8 @@ import { SendAssets, type AssetRow } from "./send-assets";
 import { entryText, MAX, plain, rowStatus, sendableOf, typed, type Entry, type Planned, type SendMode } from "./send-model";
 import { addressProblem, SendRecipient, useDestinations, type Destination, type NewAddress } from "./send-recipient";
 import { SendResult, type Sent } from "./send-result";
-import { reviewNumbers, SendReview, type ReviewFacts } from "./send-review";
-import { SendStepper, type SendStep } from "./send-stepper";
+import { SendReview, type ReviewFacts } from "./send-review";
+import { TransferProgress, type SendStep } from "./send-stepper";
 
 interface Props {
   wallet: Wallet | null;
@@ -37,9 +33,9 @@ interface Props {
 }
 
 /**
- * Move funds from one wallet in six steps: From (which wallet, when it was not obvious), What (one token, several or all, with
- * amounts), To (a wallet of yours, a saved address or a new one), Review (the numbers), Confirm (the last word, the master
- * password for a new address) and Result (each transfer followed until it settles).
+ * Move funds from one wallet: From (which wallet, only when it was picked for the owner), Amount (one token, several or all),
+ * Recipient (a wallet of yours, a saved address or a new one; skipped while the owner's own pick from a saved address's Send button
+ * stands), Review (the numbers, the master password for a new address, and hold to send) and Result (followed until it settles).
  */
 export function WithdrawDialog({ wallet, initialTo, sweep = false, initialMode, pickSource = false, onClose }: Props) {
   const t = useT();
@@ -82,6 +78,7 @@ export function WithdrawDialog({ wallet, initialTo, sweep = false, initialMode, 
             key={`${source.id}:${initialTo ?? ""}:${sweep}`}
             wallet={source}
             canChange={!sweep && sources.length > 1}
+            fromShown={pickSource && !sweep && sources.length > 1}
             onChange={() => setFromDone(null)}
             initialTo={initialTo}
             sweep={sweep}
@@ -133,7 +130,7 @@ function SourceStep({ sources, current, onPick, onCancel }: { sources: Source[];
   const chain = sources[0] ? CHAINS[sources[0].wallet.chain] : undefined;
   return (
     <div className="flex flex-col gap-4">
-      <SendStepper step="from" />
+      <TransferProgress steps={["from", "amount", "review", "result"]} step="from" />
       <p className="text-sm text-muted-foreground">{chain ? t("wallets.transfer.fromHint", { chain: chain.name }) : ""}</p>
       <ul className="flex flex-col gap-1" role="radiogroup" aria-label={t("wallets.transfer.fromTitle")}>
         {sources.map(({ wallet: w, value, primary }) => (
@@ -209,6 +206,8 @@ const focusOnMount = (el: HTMLElement | null) => {
 interface FlowProps {
   wallet: Wallet;
   canChange: boolean;
+  /** The From step came first: it counts in the progress. */
+  fromShown: boolean;
   onChange: () => void;
   initialTo: string | undefined;
   sweep: boolean;
@@ -216,7 +215,7 @@ interface FlowProps {
   onClose: () => void;
 }
 
-function TransferFlow({ wallet, canChange, onChange, initialTo, sweep, initialMode, onClose }: FlowProps) {
+function TransferFlow({ wallet, canChange, fromShown, onChange, initialTo, sweep, initialMode, onClose }: FlowProps) {
   const t = useT();
   const balances = useWalletBalances(wallet.id);
   const settings = useSettings();
@@ -229,7 +228,9 @@ function TransferFlow({ wallet, canChange, onChange, initialTo, sweep, initialMo
   const [entries, setEntries] = useState<Record<string, Entry>>({});
   const [to, setTo] = useState(initialTo ?? "");
   const [newAddress, setNewAddress] = useState<NewAddress>({ on: false, address: "", saveAs: "", password: "" });
-  const [step, setStep] = useState<FlowStep>("what");
+  const [step, setStep] = useState<FlowStep>("amount");
+  // The recipient step is shown unless the owner already picked one (a saved address's Send button) and has not asked to change it.
+  const [recipientShown, setRecipientShown] = useState(initialTo === undefined);
   // The window itself has the focus when it opens; the step headings take it from the second step on.
   const [moved, setMoved] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -324,6 +325,7 @@ function TransferFlow({ wallet, canChange, onChange, initialTo, sweep, initialMo
   function goTo(next: FlowStep) {
     setError(null);
     setMoved(true);
+    if (next === "recipient") setRecipientShown(true);
     setStep(next);
   }
 
@@ -363,20 +365,19 @@ function TransferFlow({ wallet, canChange, onChange, initialTo, sweep, initialMo
 
   const facts: ReviewFacts | null = dest ? { wallet, dest, plan, balances: held, estimateOf } : null;
   const fromValue = held.some((b) => b.usdValue !== null) ? held.reduce((n, b) => n + (b.usdValue ?? 0), 0) : null;
-  const stepTitle = t(
-    `wallets.transfer.step${step === "what" ? "What" : step === "to" ? "To" : step === "review" ? "Review" : step === "confirm" ? "Confirm" : "Result"}`,
-  );
+  const stepTitle = t(`wallets.transfer.step${step === "amount" ? "Amount" : step === "recipient" ? "Recipient" : step === "review" ? "Review" : "Result"}`);
+  const steps: SendStep[] = [...(fromShown ? (["from"] as const) : []), "amount", ...(recipientShown ? (["recipient"] as const) : []), "review", "result"];
 
   return (
     <div className="flex flex-col gap-4">
-      <SendStepper step={step} />
+      <TransferProgress steps={steps} step={step} />
       {/* A new step starts at its heading (it is a new element for each step), so a screen reader says where it is and the keyboard goes on from there. */}
       <h3 key={step} ref={moved ? focusOnMount : undefined} tabIndex={-1} className="sr-only outline-none">
         {stepTitle}
       </h3>
-      {(step === "what" || step === "to") && <FromChip wallet={wallet} value={fromValue} canChange={canChange} onChange={onChange} />}
+      {(step === "amount" || step === "recipient") && <FromChip wallet={wallet} value={fromValue} canChange={canChange} onChange={onChange} />}
 
-      {step === "what" && (
+      {step === "amount" && (
         <>
           {sweep && <p className="text-sm text-muted-foreground">{t("wallets.transfer.sweepNote")}</p>}
           {balances.isError && !balances.data ? (
@@ -399,7 +400,7 @@ function TransferFlow({ wallet, canChange, onChange, initialTo, sweep, initialMo
             <Button type="button" variant="outline" onClick={onClose}>
               {t("common.cancel")}
             </Button>
-            <Button type="button" disabled={!ready} onClick={() => goTo("to")}>
+            <Button type="button" disabled={!ready} onClick={() => goTo(recipientShown || !dest ? "recipient" : "review")}>
               {t("wallets.transfer.next")}
               <ArrowRightIcon data-icon="inline-end" />
             </Button>
@@ -407,7 +408,7 @@ function TransferFlow({ wallet, canChange, onChange, initialTo, sweep, initialMo
         </>
       )}
 
-      {step === "to" && (
+      {step === "recipient" && (
         <>
           <SendRecipient
             wallet={wallet}
@@ -425,7 +426,7 @@ function TransferFlow({ wallet, canChange, onChange, initialTo, sweep, initialMo
             known={known}
           />
           <StepActions>
-            <Button type="button" variant="outline" onClick={() => goTo("what")}>
+            <Button type="button" variant="outline" onClick={() => goTo("amount")}>
               <ArrowLeftIcon data-icon="inline-start" />
               {t("wallets.transfer.back")}
             </Button>
@@ -438,110 +439,21 @@ function TransferFlow({ wallet, canChange, onChange, initialTo, sweep, initialMo
       )}
 
       {step === "review" && facts && (
-        <>
-          <SendReview {...facts} />
-          <StepActions>
-            <Button type="button" variant="outline" onClick={() => goTo("to")}>
-              <ArrowLeftIcon data-icon="inline-start" />
-              {t("wallets.transfer.back")}
-            </Button>
-            <Button type="button" onClick={() => goTo("confirm")}>
-              {t("wallets.transfer.toConfirm")}
-              <ArrowRightIcon data-icon="inline-end" />
-            </Button>
-          </StepActions>
-        </>
-      )}
-
-      {step === "confirm" && facts && (
-        <ConfirmStep
+        <SendReview
           facts={facts}
-          chain={wallet.chain}
           live={live}
           newAddress={newAddress}
           onPassword={(password) => setNewAddress((n) => ({ ...n, password }))}
           error={error}
           pending={withdraw.isPending}
-          onBack={() => goTo("review")}
+          checking={estimates.some((e) => e.isFetching)}
+          onBack={() => goTo(recipientShown ? "recipient" : "amount")}
+          onChangeRecipient={() => goTo("recipient")}
           onConfirm={() => void send()}
         />
       )}
 
-      {step === "result" && <SendResult wallet={wallet} sent={sent} live={live} error={error} onClose={onClose} />}
+      {step === "result" && <SendResult wallet={wallet} dest={dest} sent={sent} live={live} error={error} onClose={onClose} />}
     </div>
-  );
-}
-
-/** Step "Confirm": the transfer in one sentence, whether it is real money, the master password for a new address, and the button. */
-function ConfirmStep({
-  facts,
-  chain,
-  live,
-  newAddress,
-  onPassword,
-  error,
-  pending,
-  onBack,
-  onConfirm,
-}: {
-  facts: ReviewFacts;
-  chain: ChainKey;
-  live: boolean;
-  newAddress: NewAddress;
-  onPassword: (password: string) => void;
-  error: string | null;
-  pending: boolean;
-  onBack: () => void;
-  onConfirm: () => void;
-}) {
-  const t = useT();
-  const { plan, dest } = facts;
-  const { received } = reviewNumbers(facts);
-  const needsPassword = dest.isNew === true;
-  const amounts = plan.map((p) => `${formatUnits(received(p), p.decimals, 6)} ${p.symbol}`);
-  const summary = t("wallets.transfer.confirmSummary", {
-    assets: plan.length <= 3 ? amounts.join(", ") : t.plural("wallets.transfer.assetsCount", plan.length),
-    address: shortMiddle(dest.address, 6, 6),
-    chain: CHAINS[chain].name,
-  });
-  function submit(event: FormEvent) {
-    event.preventDefault();
-    if (!pending && (!needsPassword || newAddress.password)) onConfirm();
-  }
-  return (
-    <form onSubmit={submit} className="flex flex-col gap-4">
-      <p className="text-sm font-medium">{summary}</p>
-      <p className="text-sm text-muted-foreground tabular-nums">{t.plural("wallets.transfer.transactionsCount", plan.length)}</p>
-      <Alert variant={live ? "warning" : "info"} role="note">
-        <AlertDescription>{live ? t("wallets.transfer.live") : t("wallets.withdraw.paper")}</AlertDescription>
-      </Alert>
-      {needsPassword && (
-        <Field>
-          <FieldLabel htmlFor="send-password">{t("wallets.transfer.masterPassword")}</FieldLabel>
-          <Input
-            id="send-password"
-            type="password"
-            value={newAddress.password}
-            onChange={(ev) => onPassword(ev.target.value)}
-            autoComplete="current-password"
-            aria-describedby="send-password-note"
-          />
-          <p id="send-password-note" className="text-xs text-muted-foreground">
-            {t("wallets.transfer.passwordNeeded")}
-          </p>
-        </Field>
-      )}
-      {error && <FieldError role="alert">{error}</FieldError>}
-      <StepActions>
-        <Button type="button" variant="outline" onClick={onBack} disabled={pending}>
-          <ArrowLeftIcon data-icon="inline-start" />
-          {t("wallets.transfer.back")}
-        </Button>
-        <Button type="submit" disabled={pending || (needsPassword && !newAddress.password)}>
-          {pending && <Spinner data-icon="inline-start" />}
-          {t("wallets.transfer.confirm")}
-        </Button>
-      </StepActions>
-    </form>
   );
 }

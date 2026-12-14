@@ -5,6 +5,7 @@ import { TokenIcon } from "@/components/common/token-icon";
 import { Button } from "@/components/ui/button";
 import { Field, FieldLabel } from "@/components/ui/field";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { formatUsd } from "@/lib/format";
@@ -12,7 +13,7 @@ import { useT, type MessageKey } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { CHIPS, feeText, MAX, type Planned, type RowStatus, type SendMode } from "./send-model";
 
-/** One token of the wallet as the What step shows it. */
+/** One token of the wallet as the Amount step shows it. */
 export interface AssetRow {
   balance: Balance;
   selected: boolean;
@@ -54,7 +55,13 @@ const MODES: { value: SendMode; label: MessageKey }[] = [
   { value: "all", label: "wallets.transfer.modeAll" },
 ];
 
-/** Step "What": one token, several with an amount each, or everything; the amount, its fee and whether it can go on. */
+const chipText = (pct: number, t: ReturnType<typeof useT>) => (pct === MAX ? t("wallets.withdraw.max") : t("wallets.transfer.chip", { pct }));
+const chipLabel = (pct: number, t: ReturnType<typeof useT>) => (pct === MAX ? t("wallets.transfer.maxLabel") : t("wallets.transfer.chipLabel", { pct }));
+
+/**
+ * Step "Amount": one token with its amount as the largest thing on screen, or several tokens with an amount each, or everything.
+ * Each shows what it is worth, its fee and whether it can go on.
+ */
 export function SendAssets({ chain, mode, onMode, rows, loading, onToggle, onSelectAll, onDeselectAll, onText, onPreset }: Props) {
   const t = useT();
   const meta = CHAINS[chain];
@@ -69,47 +76,163 @@ export function SendAssets({ chain, mode, onMode, rows, loading, onToggle, onSel
         : null;
   return (
     <div className="flex flex-col gap-4">
-      <ToggleGroup
-        type="single"
-        variant="outline"
-        spacing={0}
-        value={mode}
-        onValueChange={(v) => v && onMode(v as SendMode)}
-        aria-label={t("wallets.transfer.modes")}
-        className="w-full"
-      >
-        {MODES.map((m) => (
-          <ToggleGroupItem
-            key={m.value}
-            value={m.value}
-            className="h-9 flex-1 text-sm data-[state=on]:bg-primary/10 data-[state=on]:font-medium data-[state=on]:text-foreground"
-          >
-            {t(m.label)}
-          </ToggleGroupItem>
-        ))}
-      </ToggleGroup>
-
-      {mode === "all" && <p className="text-sm text-muted-foreground">{t("wallets.transfer.allNote", { symbol: meta.nativeSymbol })}</p>}
-      {mode === "multiple" && selectable.length > 1 && (
-        <div className="flex items-center justify-end">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <ToggleGroup
+          type="single"
+          variant="outline"
+          spacing={0}
+          value={mode}
+          onValueChange={(v) => v && onMode(v as SendMode)}
+          aria-label={t("wallets.transfer.modes")}
+          className="w-full sm:w-auto"
+        >
+          {MODES.map((m) => (
+            <ToggleGroupItem
+              key={m.value}
+              value={m.value}
+              className="h-8 flex-1 px-3 text-xs data-[state=on]:bg-primary/10 data-[state=on]:font-medium data-[state=on]:text-foreground sm:flex-none"
+            >
+              {t(m.label)}
+            </ToggleGroupItem>
+          ))}
+        </ToggleGroup>
+        {mode === "multiple" && selectable.length > 1 && (
           <Button type="button" variant="ghost" size="sm" onClick={allSelected ? onDeselectAll : onSelectAll}>
             {allSelected ? t("wallets.transfer.deselectAll") : t("wallets.transfer.selectAll")}
           </Button>
-        </div>
-      )}
+        )}
+      </div>
+
+      {mode === "all" && <p className="text-sm text-muted-foreground">{t("wallets.transfer.allNote", { symbol: meta.nativeSymbol })}</p>}
 
       {loading ? (
-        <div className="flex justify-center py-6" role="status" aria-label={t("wallets.card.loadingBalances")}>
-          <Spinner />
+        <div className="flex flex-col gap-3" role="status" aria-label={t("wallets.card.loadingBalances")}>
+          <Skeleton className="h-9 w-2/3 rounded-full" />
+          <Skeleton className="h-44 w-full rounded-2xl" />
         </div>
+      ) : mode === "single" ? (
+        <SingleAsset chain={chain} rows={rows} onToggle={onToggle} onText={onText} onPreset={onPreset} />
       ) : (
-        <ul className="flex flex-col gap-1.5" role={mode === "single" ? "radiogroup" : undefined} aria-label={t("wallets.transfer.what")}>
+        <ul className="flex flex-col gap-1.5" aria-label={t("wallets.transfer.what")}>
           {rows.map((row) => (
             <AssetItem key={row.balance.asset} chain={chain} mode={mode} row={row} onToggle={onToggle} onText={onText} onPreset={onPreset} />
           ))}
         </ul>
       )}
       {!loading && hint && <p className="text-sm text-muted-foreground">{t(hint)}</p>}
+    </div>
+  );
+}
+
+/**
+ * One token: a compact choice of the token (none when the wallet holds only one), then the amount as the main figure with what it
+ * is worth, what is available, the fee and the share chips.
+ */
+function SingleAsset({ chain, rows, onToggle, onText, onPreset }: { chain: ChainKey; rows: AssetRow[] } & Pick<Props, "onToggle" | "onText" | "onPreset">) {
+  const t = useT();
+  const held = rows.filter((r) => BigInt(r.balance.amount) > 0n);
+  const row = rows.find((r) => r.selected);
+  return (
+    <div className="flex flex-col gap-3">
+      {held.length > 1 && (
+        <div role="radiogroup" aria-label={t("wallets.transfer.what")} className="flex flex-wrap gap-1.5">
+          {held.map((r) => (
+            <button
+              key={r.balance.asset}
+              type="button"
+              role="radio"
+              aria-checked={r.selected}
+              aria-label={`${r.balance.symbol} ${t("wallets.transfer.availableOf", { amount: formatUnits(r.balance.amount, r.balance.decimals, 6) })}`}
+              onClick={() => onToggle(r.balance.asset)}
+              className={cn(
+                "inline-flex h-9 items-center gap-2 rounded-full border bg-background pr-3 pl-1.5 text-sm outline-none transition-colors duration-150 hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring/50",
+                r.selected && "border-primary bg-primary/5 font-medium ring-1 ring-primary",
+              )}
+            >
+              <TokenIcon chain={chain} asset={r.balance.asset} symbol={r.balance.symbol} size="sm" />
+              {r.balance.symbol}
+            </button>
+          ))}
+        </div>
+      )}
+      {row && <AmountPanel chain={chain} row={row} onText={onText} onPreset={onPreset} />}
+    </div>
+  );
+}
+
+function AmountPanel({ chain, row, onText, onPreset }: { chain: ChainKey; row: AssetRow } & Pick<Props, "onText" | "onPreset">) {
+  const t = useT();
+  const id = useId();
+  const meta = CHAINS[chain];
+  const { balance: b } = row;
+  const bad = row.status === "invalid" || row.status === "above" || row.status === "fee";
+  const usd = row.planned && row.planned.amount > 0n && row.planned.usd !== null ? formatUsd(row.planned.usd) : null;
+  return (
+    <div className="flex flex-col gap-3 rounded-2xl border bg-muted/30 p-4 transition-colors focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/20 has-[[aria-invalid=true]]:border-danger/50">
+      <div className="flex items-center justify-between gap-3 text-xs text-muted-foreground">
+        <label htmlFor={`${id}-amount`}>{t("wallets.transfer.youSend")}</label>
+        <span className="tabular-nums">
+          {t("wallets.transfer.availableOf", { amount: formatUnits(b.amount, b.decimals, 6) })} {b.symbol}
+        </span>
+      </div>
+      <div className="flex min-w-0 items-center gap-3">
+        <input
+          id={`${id}-amount`}
+          inputMode="decimal"
+          value={row.text}
+          onChange={(e) => onText(b.asset, e.target.value)}
+          placeholder="0"
+          autoComplete="off"
+          aria-label={t("wallets.transfer.amountOf", { symbol: b.symbol })}
+          aria-invalid={bad}
+          aria-describedby={`${id}-status`}
+          className="min-w-0 flex-1 bg-transparent text-4xl leading-tight font-semibold tracking-tight tabular-nums outline-none placeholder:text-muted-foreground/40"
+        />
+        <span className="inline-flex shrink-0 items-center gap-2 rounded-full border bg-background py-1 pr-3 pl-1 text-sm font-medium">
+          <TokenIcon chain={chain} asset={b.asset} symbol={b.symbol} size="sm" />
+          {b.symbol}
+        </span>
+      </div>
+      <p className="flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5 text-sm text-muted-foreground tabular-nums">
+        <span>{usd ? `≈ ${usd}` : " "}</span>
+        {row.estimate ? (
+          <span className="text-xs">
+            {t("wallets.transfer.feeOf", { fee: feeText(BigInt(row.estimate.fee), meta.nativeDecimals), symbol: meta.nativeSymbol })}
+          </span>
+        ) : row.estimating ? (
+          <span className="inline-flex items-center gap-1 text-xs">
+            <Spinner className="size-3" />
+            {t("wallets.transfer.rowChecking")}
+          </span>
+        ) : null}
+      </p>
+      <div role="group" aria-label={b.symbol} className="grid grid-cols-4 gap-1.5">
+        {[...CHIPS, MAX].map((pct) => (
+          <Button
+            key={pct}
+            type="button"
+            size="sm"
+            variant={row.preset === pct ? "secondary" : "outline"}
+            aria-pressed={row.preset === pct}
+            aria-label={chipLabel(pct, t)}
+            disabled={row.estimating || row.sendable <= 0n}
+            onClick={() => onPreset(b.asset, pct)}
+            className={cn("h-8", row.preset === pct && "ring-1 ring-primary/40")}
+          >
+            {chipText(pct, t)}
+          </Button>
+        ))}
+      </div>
+      {row.preset === MAX && b.asset === NATIVE && row.estimate && (
+        <p className="text-xs text-muted-foreground tabular-nums">
+          {t("wallets.transfer.maxNote", {
+            amount: formatUnits(row.sendable, b.decimals, 6),
+            symbol: b.symbol,
+            fee: feeText(BigInt(row.estimate.fee), meta.nativeDecimals),
+          })}
+        </p>
+      )}
+      <RowState id={`${id}-status`} status={row.status} />
     </div>
   );
 }
@@ -132,7 +255,7 @@ function AssetItem({
   const involved = mode === "all" ? !empty && b.asset !== NATIVE : row.selected;
   const head = (
     <>
-      {picks && <Mark mode={mode} on={row.selected} />}
+      {picks && <Mark on={row.selected} />}
       <TokenIcon chain={chain} asset={b.asset} symbol={b.symbol} size="sm" />
       <span className="min-w-0 flex-1 truncate font-medium">{b.symbol}</span>
       <span className="flex shrink-0 flex-col items-end tabular-nums">
@@ -146,7 +269,7 @@ function AssetItem({
   return (
     <li
       className={cn(
-        "rounded-lg border",
+        "rounded-xl border transition-colors duration-150",
         row.selected && picks ? "border-primary/40 bg-primary/5" : "border-transparent",
         mode === "all" && (involved ? "bg-muted/50" : "opacity-60"),
       )}
@@ -154,7 +277,7 @@ function AssetItem({
       {picks ? (
         <button
           type="button"
-          role={mode === "single" ? "radio" : "checkbox"}
+          role="checkbox"
           aria-checked={row.selected}
           disabled={empty}
           onClick={() => onToggle(b.asset)}
@@ -196,11 +319,11 @@ function AssetItem({
                 size="xs"
                 variant={row.preset === pct ? "secondary" : "outline"}
                 aria-pressed={row.preset === pct}
-                aria-label={pct === MAX ? t("wallets.transfer.maxLabel") : t("wallets.transfer.chipLabel", { pct })}
+                aria-label={chipLabel(pct, t)}
                 disabled={row.estimating || row.sendable <= 0n}
                 onClick={() => onPreset(b.asset, pct)}
               >
-                {pct === MAX ? t("wallets.withdraw.max") : t("wallets.transfer.chip", { pct })}
+                {chipText(pct, t)}
               </Button>
             ))}
           </div>
@@ -225,14 +348,25 @@ function AssetItem({
   );
 }
 
+/** Whether a row can go on, as an icon and a few words. */
+function RowState({ id, status }: { id: string; status: RowStatus }) {
+  const t = useT();
+  const ok = status === "ready";
+  return (
+    <span id={id} className={cn("inline-flex items-center gap-1 text-xs", ok ? "text-success" : status === "empty" ? "text-muted-foreground" : "text-danger")}>
+      {ok ? <CheckIcon className="size-3" aria-hidden="true" /> : status !== "empty" && <CircleAlertIcon className="size-3" aria-hidden="true" />}
+      {t(STATUS_TEXT[status])}
+    </span>
+  );
+}
+
 /** The chosen amount's worth, the fee estimate and whether the row is ready: one quiet line under the row. */
 function RowFacts({ id, chain, row }: { id: string; chain: ChainKey; row: AssetRow }) {
   const t = useT();
   const meta = CHAINS[chain];
-  const ok = row.status === "ready";
   const usd = row.planned && row.planned.amount > 0n && row.planned.usd !== null ? formatUsd(row.planned.usd) : null;
   return (
-    <p id={id} className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-muted-foreground tabular-nums">
+    <p className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-muted-foreground tabular-nums">
       {usd && <span>≈ {usd}</span>}
       {row.estimate ? (
         <span>{t("wallets.transfer.feeOf", { fee: feeText(BigInt(row.estimate.fee), meta.nativeDecimals), symbol: meta.nativeSymbol })}</span>
@@ -242,26 +376,24 @@ function RowFacts({ id, chain, row }: { id: string; chain: ChainKey; row: AssetR
           {t("wallets.transfer.rowChecking")}
         </span>
       ) : null}
-      <span className={cn("ml-auto inline-flex items-center gap-1", ok ? "text-success" : row.status === "empty" ? "text-muted-foreground" : "text-danger")}>
-        {ok ? <CheckIcon className="size-3" aria-hidden="true" /> : row.status !== "empty" && <CircleAlertIcon className="size-3" aria-hidden="true" />}
-        {t(STATUS_TEXT[row.status])}
+      <span className="ml-auto">
+        <RowState id={id} status={row.status} />
       </span>
     </p>
   );
 }
 
-/** The round or square mark of a row that can be picked; the row itself is the button. */
-function Mark({ mode, on }: { mode: SendMode; on: boolean }) {
+/** The square mark of a row that can be picked; the row itself is the button. */
+function Mark({ on }: { on: boolean }) {
   return (
     <span
       aria-hidden="true"
       className={cn(
-        "flex size-4 shrink-0 items-center justify-center border border-input",
-        mode === "single" ? "rounded-full" : "rounded-[4px]",
+        "flex size-4 shrink-0 items-center justify-center rounded-[4px] border border-input",
         on && "border-primary bg-primary text-primary-foreground",
       )}
     >
-      {on && (mode === "single" ? <span className="size-1.5 rounded-full bg-primary-foreground" /> : <CheckIcon className="size-3" />)}
+      {on && <CheckIcon className="size-3" />}
     </span>
   );
 }

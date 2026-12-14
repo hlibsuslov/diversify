@@ -1,17 +1,17 @@
-import { ExternalLinkIcon, TriangleAlertIcon } from "lucide-react";
-import { CHAINS, explorerUrl, formatUnits, type Wallet } from "@diversify/shared";
-import { useWalletGas } from "@/hooks/use-wallets";
+import { useRef, useState } from "react";
+import { DownloadIcon, ExternalLinkIcon, InfoIcon, Maximize2Icon, TriangleAlertIcon } from "lucide-react";
+import { CHAIN_STABLES, CHAINS, explorerUrl, NATIVE, normalizeAsset, type ChainKey, type Wallet } from "@diversify/shared";
 import { Button } from "@/components/ui/button";
-import { Skeleton } from "@/components/ui/skeleton";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { ChainIcon } from "@/components/common/chain-icon";
 import { CopyTextButton } from "@/components/common/copy-button";
+import { Modal } from "@/components/common/modal";
 import { SourcesGear } from "@/components/common/sources-gear";
+import { AssetSymbol } from "@/components/common/token-amount";
 import { chainShortName } from "@/features/wallets/chain-names";
 import { QrCode } from "@/features/wallets/qr-code";
 import { useT } from "@/lib/i18n";
-import { cn } from "@/lib/utils";
-import { PayHint } from "./pay-hint";
-import { Heading } from "./strategy-ui";
+import { NetworkFees } from "./network-fees";
 
 interface Props {
   wallet: Wallet;
@@ -25,54 +25,189 @@ interface Props {
   sharedWith?: number;
 }
 
+/** The QR code as an SVG file: dark modules on white with the quiet zone, the way it is drawn on screen. */
+function downloadQr(holder: HTMLElement | null, name: string) {
+  const svg = holder?.querySelector("svg");
+  if (!svg) return;
+  const copy = svg.cloneNode(true) as SVGSVGElement;
+  copy.setAttribute("xmlns", "http://www.w3.org/2000/svg");
+  const [, , w = "0", h = "0"] = (copy.getAttribute("viewBox") ?? "").split(" ");
+  const background = document.createElementNS("http://www.w3.org/2000/svg", "rect");
+  background.setAttribute("width", w);
+  background.setAttribute("height", h);
+  background.setAttribute("fill", "#fff");
+  copy.prepend(background);
+  for (const path of copy.querySelectorAll("path")) path.setAttribute("fill", "#1b2236");
+  const url = URL.createObjectURL(new Blob([new XMLSerializer().serializeToString(copy)], { type: "image/svg+xml" }));
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `${name}.svg`;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
 /**
- * Where to send money: the network first, then the address with its QR code, and whether the address has gas
- * for the first buy. Everything needed to fund the strategy fits on one screen.
+ * The tokens to send here for buys and the coin that pays the fees, as icons with their symbols, from the strategy's own payment
+ * assets: a strategy that pays with USDC never shows USDT.
+ */
+function SupportedAssets({ chain, assets }: { chain: ChainKey; assets: readonly string[] }) {
+  const t = useT();
+  const symbol = CHAINS[chain].nativeSymbol;
+  const any = assets.includes("*");
+  const nativeBuys = assets.includes(NATIVE);
+  const stables = new Set(CHAIN_STABLES[chain].map((s) => s.address));
+  // Stablecoins first, then the other tokens the strategy takes, as listed.
+  const tokens = [...new Set(assets.filter((a) => a !== "*" && a !== NATIVE).map((a) => normalizeAsset(chain, a)))].sort(
+    (a, b) => Number(stables.has(b)) - Number(stables.has(a)),
+  );
+  const shown = tokens.slice(0, 4);
+  const chip = "inline-flex items-center rounded-full border bg-background py-0.5 pr-2.5 pl-1 text-sm font-medium";
+  return (
+    <dl className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-4 gap-y-2 text-sm">
+      <dt className="text-muted-foreground">{t("strategies.deposit.forBuys")}</dt>
+      <dd className="flex flex-wrap items-center gap-1.5">
+        {any ? (
+          <span className="font-medium">{t("strategies.deposit.anyToken")}</span>
+        ) : (
+          <>
+            {shown.map((a) => (
+              <span key={a} className={chip}>
+                <AssetSymbol chain={chain} asset={a} iconSize="sm" className="gap-1.5" />
+              </span>
+            ))}
+            {tokens.length > shown.length && (
+              <span className="text-xs text-muted-foreground">{t.plural("strategies.words.otherTokens", tokens.length - shown.length)}</span>
+            )}
+          </>
+        )}
+        {nativeBuys && (
+          <span className={chip}>
+            <AssetSymbol chain={chain} asset={NATIVE} iconSize="sm" className="gap-1.5" />
+          </span>
+        )}
+      </dd>
+      {!nativeBuys && (
+        <>
+          <dt className="text-muted-foreground">{t("strategies.deposit.forFees")}</dt>
+          <dd className="flex items-center gap-1.5">
+            <span className={chip}>
+              <AssetSymbol chain={chain} asset={NATIVE} iconSize="sm" className="gap-1.5" />
+            </span>
+            <span className="sr-only">{symbol}</span>
+          </dd>
+        </>
+      )}
+    </dl>
+  );
+}
+
+/**
+ * Where to send money, in three parts: where (the network, said once, with the risk of another network in a short visible line),
+ * what (the payment tokens and the fee coin as icons) and whether the fees are covered (a compact status under the address).
+ * The address is the main element: a QR code beside it (enlarge, download), the whole address, and one main action, Copy.
  */
 export function DepositAddress({ wallet, triggerAssets, gasTopUp, tokens = 0, forwarding = false, sharedWith = 0 }: Props) {
   const t = useT();
   const chain = CHAINS[wallet.chain];
   const network = chainShortName(wallet.chain);
+  const [enlarged, setEnlarged] = useState(false);
+  const qr = useRef<HTMLDivElement>(null);
+  const copyArea = useRef<HTMLDivElement>(null);
+
+  function goToAddress() {
+    copyArea.current?.scrollIntoView({ block: "center", behavior: "smooth" });
+    copyArea.current?.querySelector("button")?.focus({ preventScroll: true });
+  }
+
   return (
     <div className="flex flex-col gap-4">
-      <section aria-label={t("strategies.deposit.title")} className="flex flex-col gap-5 rounded-2xl border bg-card p-4 sm:p-5">
-        <div className="flex flex-col gap-3">
-          <Heading>{t("strategies.source.network")}</Heading>
-          <p className="flex items-center gap-3 text-lg leading-none font-semibold">
-            <ChainIcon chain={wallet.chain} size={32} />
-            {network}
-          </p>
-          <p className="flex items-start gap-2 rounded-lg bg-warning-soft px-3 py-2 text-sm text-warning">
-            <TriangleAlertIcon className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-            <span>
-              <span className="font-medium">{t("strategies.deposit.sendOnly", { chain: network })}</span> {t("strategies.deposit.lostWarning")}
-            </span>
-          </p>
-        </div>
-        <div className="flex flex-col items-center gap-5 border-t pt-5 sm:flex-row sm:items-start sm:gap-6">
-          <div className="w-44 shrink-0">
+      <section
+        aria-label={t("strategies.deposit.title")}
+        className="grid gap-5 rounded-2xl border bg-card p-4 sm:grid-cols-[11rem_minmax(0,1fr)] sm:gap-6 sm:p-5"
+      >
+        <div className="mx-auto flex w-48 flex-col items-center gap-2 sm:w-full">
+          <div ref={qr} className="w-full">
             <QrCode value={wallet.address} label={t("strategies.deposit.qr", { chain: chain.name })} className="ring-1 ring-foreground/10" />
           </div>
-          <div className="flex w-full min-w-0 flex-1 flex-col gap-3">
-            <Heading>{t("strategies.deposit.title")}</Heading>
-            <PayHint chain={wallet.chain} assets={triggerAssets} />
-            <p className="rounded-lg bg-muted/60 px-3 py-2.5 font-mono text-sm leading-relaxed break-all select-all">{wallet.address}</p>
-            <div className="flex flex-wrap items-center gap-2">
-              <CopyTextButton value={wallet.address} size="lg" variant="default">
+          <div className="flex gap-1">
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button type="button" variant="ghost" size="icon-sm" aria-label={t("strategies.deposit.enlargeQr")} onClick={() => setEnlarged(true)}>
+                  <Maximize2Icon />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>{t("strategies.deposit.enlargeQr")}</TooltipContent>
+            </Tooltip>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label={t("strategies.deposit.downloadQr")}
+                  onClick={() => downloadQr(qr.current, `${network}-${wallet.address.slice(0, 8)}`)}
+                >
+                  <DownloadIcon />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>{t("strategies.deposit.downloadQr")}</TooltipContent>
+            </Tooltip>
+          </div>
+        </div>
+
+        <div className="flex min-w-0 flex-col gap-4">
+          <div className="flex flex-col gap-1">
+            <p className="flex items-center gap-2 text-base font-semibold">
+              <ChainIcon chain={wallet.chain} size={22} />
+              {t("strategies.deposit.onlyNetwork", { chain: network })}
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <button
+                    type="button"
+                    aria-label={t("strategies.deposit.networkWhy", { chain: network })}
+                    className="inline-flex size-5 items-center justify-center rounded-full text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
+                  >
+                    <InfoIcon className="size-4" aria-hidden="true" />
+                  </button>
+                </TooltipTrigger>
+                <TooltipContent className="max-w-64 text-left leading-snug">{t("strategies.deposit.networkWhy", { chain: network })}</TooltipContent>
+              </Tooltip>
+            </p>
+            {/* A loss of money is never only in a tooltip: the short version stays in view. */}
+            <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
+              <TriangleAlertIcon className="size-3.5 shrink-0 text-warning" aria-hidden="true" />
+              {t("strategies.deposit.lostWarning")}
+            </p>
+          </div>
+
+          <SupportedAssets chain={wallet.chain} assets={triggerAssets} />
+
+          <div className="flex flex-col gap-2">
+            <p className="text-xs font-medium text-muted-foreground">{t("strategies.deposit.title")}</p>
+            <p data-private className="rounded-lg bg-muted/60 px-3 py-2.5 font-mono text-[13px] leading-relaxed [overflow-wrap:anywhere] select-all">
+              {wallet.address}
+            </p>
+            <div ref={copyArea} className="flex flex-wrap items-center gap-2">
+              <CopyTextButton value={wallet.address} size="lg" variant="default" className="flex-1 sm:flex-none">
                 {t("explorer.copyAddress")}
               </CopyTextButton>
               {wallet.chain !== "mock" && (
                 <>
-                  <Button asChild variant="outline" size="icon-lg">
-                    <a
-                      href={explorerUrl(wallet.chain, "address", wallet.address)}
-                      target="_blank"
-                      rel="noreferrer noopener"
-                      aria-label={t("explorer.openAddress")}
-                    >
-                      <ExternalLinkIcon />
-                    </a>
-                  </Button>
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <Button asChild variant="outline" size="icon-lg">
+                        <a
+                          href={explorerUrl(wallet.chain, "address", wallet.address)}
+                          target="_blank"
+                          rel="noreferrer noopener"
+                          aria-label={t("explorer.openAddress")}
+                        >
+                          <ExternalLinkIcon />
+                        </a>
+                      </Button>
+                    </TooltipTrigger>
+                    <TooltipContent>{t("explorer.openAddress")}</TooltipContent>
+                  </Tooltip>
                   <SourcesGear section="explorers" />
                 </>
               )}
@@ -80,54 +215,30 @@ export function DepositAddress({ wallet, triggerAssets, gasTopUp, tokens = 0, fo
           </div>
         </div>
       </section>
-      <GasNeed wallet={wallet} tokens={tokens} forwarding={forwarding} topUp={gasTopUp} />
+
+      <NetworkFees wallet={wallet} tokens={tokens} forwarding={forwarding} topUp={gasTopUp} onTopUp={goToAddress} />
       {sharedWith > 0 && <p className="px-1 text-sm text-muted-foreground">{t.plural("strategies.cards.sharedWith", sharedWith)}</p>}
+
+      <Modal
+        open={enlarged}
+        onOpenChange={setEnlarged}
+        title={t("strategies.deposit.title")}
+        description={t("strategies.deposit.onlyChain", { chain: network })}
+        size="sm"
+        bodyClassName="p-6"
+      >
+        <div className="flex flex-col items-center gap-5">
+          <div className="w-72 max-w-full">
+            <QrCode value={wallet.address} label={t("strategies.deposit.qr", { chain: chain.name })} className="ring-1 ring-foreground/10" />
+          </div>
+          <p data-private className="w-full text-center font-mono text-sm leading-relaxed [overflow-wrap:anywhere] select-all">
+            {wallet.address}
+          </p>
+          <CopyTextButton value={wallet.address} variant="outline" className="h-11 w-full rounded-xl text-base">
+            {t("explorer.copyAddress")}
+          </CopyTextButton>
+        </div>
+      </Modal>
     </div>
-  );
-}
-
-/**
- * What a new address needs before its first buy, so funding works in one go. On Solana every new token needs an
- * account (about 0.003 SOL for xStocks-style tokens) on this wallet, and again at the receiver when forwarding;
- * EVM chains only need the fee reserve.
- */
-const SOL_ACCOUNT_LAMPORTS = 3_000_000n;
-const SOL_FEES_LAMPORTS = 5_000_000n;
-
-function GasNeed({ wallet, tokens, forwarding, topUp }: { wallet: Wallet; tokens: number; forwarding: boolean; topUp: boolean }) {
-  const t = useT();
-  const gas = useWalletGas(wallet.id, wallet.hasKey);
-  if (!wallet.hasKey) return null;
-  if (gas.isPending) return <Skeleton className="h-24 rounded-2xl" role="status" aria-label={t("wallets.gas.loading")} />;
-  if (!gas.data) return <p className="px-1 text-sm text-muted-foreground">{t("home.addresses.gasUnavailable")}</p>;
-  const meta = CHAINS[wallet.chain];
-  const have = BigInt(gas.data.native);
-  const need = wallet.chain === "solana" ? SOL_FEES_LAMPORTS + SOL_ACCOUNT_LAMPORTS * BigInt(tokens) * (forwarding ? 2n : 1n) : BigInt(gas.data.reserve);
-  const short = need > have ? need - have : 0n;
-  const fmt = (v: bigint) => formatUnits(v, meta.nativeDecimals, 4);
-  return (
-    <section
-      aria-label={t("strategies.deposit.gasTitle")}
-      className={cn("flex flex-col gap-2 rounded-2xl border p-4 sm:p-5", short > 0n ? "border-warning/40 bg-warning-soft/60" : "bg-card")}
-    >
-      <div className="flex items-center justify-between gap-3 text-sm">
-        <p className="flex items-center gap-2 font-medium">
-          <span aria-hidden="true" className={cn("size-2 rounded-full", short > 0n ? "bg-warning" : "bg-success")} />
-          {t("strategies.deposit.gasTitle")}
-        </p>
-        <p className="text-muted-foreground tabular-nums">
-          {t("strategies.deposit.gasHaveNeed", { have: fmt(have), need: fmt(need), symbol: meta.nativeSymbol })}
-        </p>
-      </div>
-      {short > 0n ? (
-        <p className="text-sm font-medium text-warning">{t("strategies.deposit.gasSend", { amount: fmt(short), symbol: meta.nativeSymbol })}</p>
-      ) : (
-        <p className="text-sm text-muted-foreground">{t("strategies.deposit.gasOk")}</p>
-      )}
-      {wallet.chain === "solana" && tokens > 0 && (
-        <p className="text-xs text-muted-foreground">{t("strategies.deposit.gasWhy", { tokens, sides: forwarding ? 2 : 1 })}</p>
-      )}
-      {topUp && <p className="text-xs text-muted-foreground">{t("strategies.source.gasTopUp")}</p>}
-    </section>
   );
 }

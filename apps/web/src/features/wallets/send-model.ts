@@ -1,4 +1,4 @@
-import { formatUnits, NATIVE, parseUnits, toFloat, type Balance, type ChainKey, type WithdrawEstimate } from "@diversify/shared";
+import { formatUnits, NATIVE, parseUnits, toFloat, type Balance, type ChainKey, type Execution, type WithdrawEstimate } from "@diversify/shared";
 import { normalizeDecimal } from "@/lib/format";
 
 /** One token (single), a hand-picked few with an amount each (multiple), or every token the wallet holds (all). */
@@ -110,3 +110,51 @@ export function addressFromText(chain: ChainKey, text: string): string | null {
   const candidates = [raw, raw.replace(/^[a-z][a-z0-9+.-]*:(\/\/)?/i, "").split(/[?@/]/)[0] ?? ""];
   return candidates.find((c) => looksLikeAddress(chain, c)) ?? null;
 }
+
+/**
+ * Where one transfer stands, in the words the owner needs: nothing left the wallet (not_sent), waiting to be signed (queued),
+ * signed and on its way (submitted), sent and waiting for the network (awaiting), done (confirmed), refused after it was sent
+ * (failed), or a signed transaction whose fate is not settled yet (unknown: never offer to send again until it is).
+ */
+export type TransferPhase = "queued" | "submitted" | "awaiting" | "confirmed" | "not_sent" | "failed" | "unknown";
+
+type Tracked = Pick<Execution, "status" | "fundsStatus" | "phase" | "transactionSubmitted">;
+
+export function transferPhase(ex: Tracked): TransferPhase {
+  switch (ex.status) {
+    case "confirmed":
+      return "confirmed";
+    case "failed":
+    case "cancelled":
+    case "skipped":
+      if (ex.fundsStatus === "NOT_SENT" || ex.transactionSubmitted === false) return "not_sent";
+      if (ex.fundsStatus === "UNVERIFIED" || ex.fundsStatus === "IN_FLIGHT" || ex.fundsStatus === "TRANSFERRED") return "unknown";
+      return "failed";
+    case "signed":
+      return "submitted";
+    case "submitted":
+      return "awaiting";
+    default:
+      return ex.phase === "CONFIRMING" ? "awaiting" : ex.phase === "SIGNED" ? "submitted" : "queued";
+  }
+}
+
+/** A whole send (one or several assets) as one result; `partial` when some arrived and the others ended without arriving. */
+export type TransferOutcome = TransferPhase | "partial";
+
+const IN_FLIGHT: readonly TransferPhase[] = ["queued", "submitted", "awaiting"];
+
+export function transferOutcome(phases: readonly TransferPhase[]): TransferOutcome {
+  if (phases.length === 0) return "queued";
+  // An unsettled transaction outranks everything: the owner must not act on a guess.
+  if (phases.includes("unknown")) return "unknown";
+  // Still moving: the earliest stage among those in flight.
+  const moving = IN_FLIGHT.find((p) => phases.includes(p));
+  if (moving) return moving;
+  if (phases.every((p) => p === "confirmed")) return "confirmed";
+  if (phases.includes("confirmed")) return "partial";
+  return phases.includes("failed") ? "failed" : "not_sent";
+}
+
+/** A retry is offered only where nothing can have left the wallet. */
+export const canRetry = (ex: Tracked): boolean => ex.status === "failed" && transferPhase(ex) === "not_sent";

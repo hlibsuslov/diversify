@@ -193,6 +193,51 @@
   }
 }
 
+/* ExpandableDetails: the content glides open where the browser can animate to an automatic height. */
+.details-glide {
+  interpolate-size: allow-keywords;
+}
+.details-glide::details-content {
+  block-size: 0;
+  overflow: clip;
+  opacity: 0;
+  transition:
+    block-size 220ms ease-out,
+    opacity 180ms ease-out,
+    content-visibility 220ms allow-discrete;
+}
+.details-glide[open]::details-content {
+  block-size: auto;
+  opacity: 1;
+}
+
+/* The tick of a settled transfer draws itself once (TransferOutcome). */
+@keyframes check-draw {
+  from {
+    stroke-dashoffset: 24;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+@keyframes ring-in {
+  from {
+    transform: scale(0.85);
+    opacity: 0;
+  }
+  to {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+.animate-ring-in {
+  animation: ring-in 280ms cubic-bezier(0.2, 0.9, 0.3, 1.2) both;
+}
+.animate-check-draw {
+  stroke-dasharray: 24;
+  animation: check-draw 360ms 140ms ease-out both;
+}
+
 /* Privacy mode (lib/privacy.ts): amounts, addresses and QR codes are blurred for screen sharing. */
 html.privacy .tabular-nums,
 html.privacy .font-mono,

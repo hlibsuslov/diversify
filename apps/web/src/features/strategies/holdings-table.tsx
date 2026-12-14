@@ -76,17 +76,6 @@ function NextBuyText({ preview }: { preview: SplitPreview }) {
   );
 }
 
-/** The next buy in one line, for the strategy overview. Nothing while it loads or when it can't be worked out. */
-export function NextBuyLine({ strategy }: { strategy: Strategy }) {
-  const q = useNextSplit(strategy.id);
-  if (!q.data) return null;
-  return (
-    <div className="border-t pt-3">
-      <NextBuyText preview={q.data} />
-    </div>
-  );
-}
-
 /**
  * What this strategy holds against the basket's targets and what the next buy does about it: Token / Target / Now /
  * Next buy / Note. Read from the engine's own split, so it is what the scheduler would do with the next batch.
