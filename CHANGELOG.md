@@ -11,6 +11,12 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 
 ### Added
 
+- **Cross-chain (off by default).** A read-only route planner (`POST /api/crosschain/preview`; MCP `preview_cross_chain_route`; the
+  panel's "Compare routes") weighs buying where the money is, another issuer's token there, a free balance held elsewhere, bridging
+  USDC then buying, and waiting, by cost, time, transactions and risks, local first with a minimum gain. Bridge operations for EVM
+  chains through Circle CCTP V2 are a persisted state machine (`/api/crosschain/bridges`, owner only, an exact plan approved by
+  hash, resumes after a restart, never re-sends a transaction of unknown status); they run only while the owner has turned on
+  `Settings > Cross-chain`. Solana legs are plan-only; BNB Smart Chain has no USDC route. See [docs/CROSS_CHAIN.md](docs/CROSS_CHAIN.md).
 - **Replanning.** Plans belong to the configuration they were made with (a fingerprint per batch, a version per strategy). After a
   change of basket, weights, maxAssetsPerBuy, price or session rules, fees, DEX, wallet or destination, money an old plan kept for
   a token is free again and unsigned buys of old plans are cancelled with their money back; signed or sent buys settle first.

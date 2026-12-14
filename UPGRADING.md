@@ -2,7 +2,7 @@
 
 ## Unreleased: fund integrity, one-time runs, buy checks, tradability, strategy lifecycle
 
-Database migrations **v11** to **v14** run at the first start. All only add (v14: `events.count`, `events.last_ts`,
+Database migrations **v11** to **v15** run at the first start. All only add (v15: table `bridge_ops`, empty until the owner turns on cross-chain; v14: `events.count`, `events.last_ts`,
 `events.group_key`; earlier: columns `credits.simulated`,
 `credits.reserved_for`, `credits.source_batch_id`, `credits.source_strategy_id`, `strategies.lifecycle`,
 `strategies.close_plan`, `strategies.closed_at`; tables `asset_status`, `runs`); nothing is dropped or rewritten. Every
@@ -25,6 +25,7 @@ What changes for a running installation:
   settings as replan:<strategyId>:<time>). Nothing is bought by this: the next batch does, on the schedule.
 - Withdrawals no longer fail after five RPC errors before signing: they wait for the network. Failed historical withdrawals are
   never run again by the upgrade; only the owner can retry one, within a day of its request.
+- Cross-chain is **off**: `settings.crossChain.enabled` is `false` until the owner turns it on in Settings. Nothing is bridged by the upgrade.
 - A strategy's primary wallet is not set by the upgrade: set it in Wallets (a suggestion is shown) before closing with "return".
 - Deleting a strategy money went through is refused (`409 has_history`): close it instead (panel: the card menu's
   Close; MCP `close_strategy`). Its pot is released to the wallet or moved to another strategy on the same wallet.
