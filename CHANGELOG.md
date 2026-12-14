@@ -11,6 +11,21 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 
 ### Added
 
+- **Every token, every batch.** `maxAssetsPerBuy: "all"` gives each token of the basket the share its weight sets. A leg smaller than
+  the smallest buy worth its network fee is held, not dropped: its money stays in the pot, kept for that token, and later batches
+  add to it until what is kept for the token is worth a buy (a token the batch buys anyway takes its kept money along). A pot in
+  which no share is worth a buy waits whole. Numbers and `"auto"` work as before.
+- **Execution mode** per strategy: `instant` (what strategies always did: buys what is buyable now, drops legs that are too small),
+  `adaptive` (buys the legs worth their fee, keeps the rest per token; the default for a new strategy) and `economy` (like adaptive,
+  with a leg bought only once its fee is within half of `maxFeePct`). A strategy saved before the setting reads back as `instant`, and
+  its plans stay valid (the mode is part of the configuration fingerprint only when it isn't `instant`).
+  `GET /api/strategies/:id/readiness` gives each token a `minimum`: the technical minimum buy, the economic minimum its mode plans,
+  what is kept for it, what is missing and why.
+- **Logical baskets (partial).** A basket item may list `alternatives` (up to 5 other tokens of the same chain, the owner's choice).
+  While the item's own token is set aside the planner buys the first alternative that isn't, and never a token that isn't listed; the
+  buy records the token bought and, in its params, the item it stands for (`basketToken`). Money returned from it stays kept for the
+  item. What the alternatives hold counts toward the item's weight. The basket editor adds and removes alternatives per item.
+
 - **Replanning.** Plans belong to the configuration they were made with (a fingerprint per batch, a version per strategy). After a
   change of basket, weights, maxAssetsPerBuy, price or session rules, fees, DEX, wallet or destination, money an old plan kept for
   a token is free again and unsigned buys of old plans are cancelled with their money back; signed or sent buys settle first.

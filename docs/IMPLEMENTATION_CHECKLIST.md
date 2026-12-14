@@ -55,6 +55,6 @@ API key), **PARTNER** (needs an agreement or KYC), **DEFERRED** (not done yet), 
 - [ ] Ondo API, xStocks xChange RFQ, issuance/redemption. PARTNER.
 - [ ] Universal registry entities (underlying, instrument, issuer) beyond ticker/ISIN grouping. DEFERRED.
 - [ ] Icon resolver with server-side cache and SSRF-safe fetching. DEFERRED.
-- [ ] Logical baskets (an underlying with allowed issuers and chains). DEFERRED.
+- [~] Logical baskets: a basket item's `alternatives` (same chain, chosen by the owner) are bought while the item's own token is set aside. Issuers and chains as a registry stay DEFERRED.
 - [ ] Cross-chain planning and bridges (CCTP etc.). DEFERRED; execution stays off until the owner enables it.
-- [ ] `maxAssetsPerBuy: "all"`, INSTANT / ADAPTIVE / ECONOMY modes. DEFERRED.
+- [x] `maxAssetsPerBuy: "all"`, INSTANT / ADAPTIVE / ECONOMY modes (engine/execution-mode.ts, held legs per token).
