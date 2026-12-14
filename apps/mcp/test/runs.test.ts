@@ -86,10 +86,12 @@ describe("one-time run tools", () => {
       error: {
         code: "plan_changed",
         kind: "rejected",
+        category: "state",
         status: 409,
         message: "Request rejected (409): The confirmed plan no longer holds: fees rose",
         retryable: false,
         nextAction: "Prepare a new run (prepare_run) and ask the owner to confirm it.",
+        nextRetryAt: null,
       },
     });
     expect(textOf(result)).toContain("Next: Prepare a new run");

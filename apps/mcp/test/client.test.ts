@@ -140,3 +140,17 @@ describe("createClient", () => {
     expect(recorder.mock.calls[0]?.[1]?.redirect).toBe("error");
   });
 });
+
+describe("structured errors", () => {
+  it("say the category, and when to retry after a rate limit", async () => {
+    const { errorCategory } = await import("../src/toolkit.ts");
+    const { mapHttpError } = await import("../src/client.ts");
+    expect(errorCategory("invalid_arguments", null)).toBe("validation");
+    expect(errorCategory("forbidden", 403)).toBe("permission");
+    expect(errorCategory("rejected", 409)).toBe("state");
+    expect(errorCategory("server", 503)).toBe("infrastructure");
+    const limited = mapHttpError(429, JSON.stringify({ error: "rate_limited", message: "slow down" }), "30");
+    expect(limited.retryable).toBe(true);
+    expect(Date.parse(limited.nextRetryAt!) - Date.now()).toBeGreaterThan(25_000);
+  });
+});

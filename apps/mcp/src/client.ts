@@ -69,14 +69,22 @@ export class DiversifyApiError extends Error {
   readonly code: string | null;
   /** What to do about it, from the API or worked out from the kind of failure. */
   readonly nextAction: string | null;
+  /** When a retry makes sense (from Retry-After), ISO; null when the server didn't say. */
+  readonly nextRetryAt: string | null;
 
-  constructor(kind: ApiErrorKind, message: string, status: number | null = null, extra: { code?: string | null; nextAction?: string | null } = {}) {
+  constructor(
+    kind: ApiErrorKind,
+    message: string,
+    status: number | null = null,
+    extra: { code?: string | null; nextAction?: string | null; nextRetryAt?: string | null } = {},
+  ) {
     super(message);
     this.name = "DiversifyApiError";
     this.kind = kind;
     this.status = status;
     this.code = extra.code ?? null;
     this.nextAction = extra.nextAction ?? null;
+    this.nextRetryAt = extra.nextRetryAt ?? null;
   }
 
   /** Worth retrying the same call later, unchanged. */
@@ -118,7 +126,12 @@ function serverBody(raw: string): { message: string; code: string | null; nextAc
 export function mapHttpError(status: number, raw: string, retryAfter: string | null): DiversifyApiError {
   const body = serverBody(raw);
   const err = mapStatus(status, body.message, retryAfter);
-  return new DiversifyApiError(err.kind, err.message, err.status, { code: body.code, nextAction: body.nextAction ?? defaultNextAction(err.kind, retryAfter) });
+  const seconds = retryAfter !== null && /^\d+$/.test(retryAfter.trim()) ? Number(retryAfter) : null;
+  return new DiversifyApiError(err.kind, err.message, err.status, {
+    code: body.code,
+    nextAction: body.nextAction ?? defaultNextAction(err.kind, retryAfter),
+    nextRetryAt: seconds === null ? null : new Date(Date.now() + seconds * 1000).toISOString(),
+  });
 }
 
 /** What an agent can do about a failure the API gave no advice for. */

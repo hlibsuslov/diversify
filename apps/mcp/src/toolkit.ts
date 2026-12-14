@@ -53,9 +53,26 @@ export class ToolError extends Error {
  * A failure the agent can act on without parsing prose: structuredContent.error carries a stable code, the HTTP status, whether
  * repeating the same call later can help, and the next action; the text says the same for a person.
  */
+/**
+ * What kind of problem an error is, for an agent deciding what to do: validation (fix the call), permission (ask the owner),
+ * not_found, state (the engine refuses now: vault locked, emergency stop, strategy closed, plan changed), rate_limit and
+ * infrastructure (retry later), internal (report it).
+ */
+export function errorCategory(kind: string, status: number | null): string {
+  if (kind === "invalid_arguments" || kind === "invalid_input" || kind === "invalid") return "validation";
+  if (kind === "auth" || kind === "forbidden") return "permission";
+  if (kind === "not_found") return "not_found";
+  if (kind === "rate_limited") return "rate_limit";
+  if (kind === "server" || kind === "network" || kind === "timeout" || kind === "protocol" || (status !== null && status >= 502)) return "infrastructure";
+  if (kind === "rejected" || status === 409 || status === 423) return "state";
+  return "internal";
+}
+
 export function errorResult(
   message: string,
-  error: { code: string; kind?: string; status?: number | null; retryable?: boolean; nextAction?: string | null } = { code: "error" },
+  error: { code: string; kind?: string; status?: number | null; retryable?: boolean; nextAction?: string | null; nextRetryAt?: string | null } = {
+    code: "error",
+  },
 ): CallToolResult {
   const next = error.nextAction ? `\nNext: ${error.nextAction}` : "";
   return {
@@ -65,10 +82,12 @@ export function errorResult(
       error: {
         code: error.code,
         kind: error.kind ?? error.code,
+        category: errorCategory(error.kind ?? error.code, error.status ?? null),
         status: error.status ?? null,
         message,
         retryable: error.retryable ?? false,
         nextAction: error.nextAction ?? null,
+        nextRetryAt: error.nextRetryAt ?? null,
       },
     },
   };
@@ -110,6 +129,7 @@ export function defineTool<S extends Shape>(def: ToolDef<S>): Tool {
             status: error.status,
             retryable: error.retryable,
             nextAction: error.nextAction,
+            nextRetryAt: error.nextRetryAt,
           });
         }
         if (error instanceof ToolError) return errorResult(error.message, { code: "invalid_input", nextAction: error.nextAction });
