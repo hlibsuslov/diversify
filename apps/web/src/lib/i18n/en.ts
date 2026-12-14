@@ -2666,6 +2666,9 @@ export const en = {
         partOf: "{pct} of {amount}",
         returnedWhy: "Came back from a held-back buy: {reason}",
         returnedNoReason: "Came back from a held-back buy",
+        returnedMany: "Returned from {count} held-back buy | Returned from {count} held-back buys",
+        eachOf: "{count} × {amount}",
+        showEach: "Show each",
       },
       plan: {
         tokens: "{count} token | {count} tokens",

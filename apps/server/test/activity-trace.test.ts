@@ -408,10 +408,14 @@ describe("legDelivery before a buy is quoted", () => {
     expect(legDelivery(leg(), null, names({ walletIsVault: true }))).toMatchObject({ mode: "forward", state: "waiting", address: COLD });
   });
 
-  it("shows a buy that was put back in the pot because it can't be paid directly as waiting, with the reason, not as cancelled", () => {
+  it("shows a buy put back in the pot as not sent, with the reason: it bought nothing, so nothing waits to be delivered", () => {
     const why =
       "Deferred: direct delivery to 0x1111…1111 isn't available on this route (uniswap-v3 can't prove the recipient receives the full amount) and this strategy doesn't allow buying first and sending on; returned to the pot";
-    expect(legDelivery(leg({ delivery: null, status: "skipped", error: why }), null, names())).toMatchObject({ mode: "direct", state: "waiting", reason: why });
+    expect(legDelivery(leg({ delivery: null, status: "skipped", error: why }), null, names())).toMatchObject({
+      mode: "direct",
+      state: "cancelled",
+      reason: why,
+    });
     // anything else that stopped a buy is still a cancelled delivery
     expect(legDelivery(leg({ status: "skipped", error: "Not bought: the recipient is no longer in the address book" }), null, names())).toMatchObject({
       mode: "direct",

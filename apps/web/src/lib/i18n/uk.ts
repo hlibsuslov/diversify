@@ -2677,6 +2677,9 @@ export const uk: typeof en = {
         partOf: "{pct} від {amount}",
         returnedWhy: "Повернулося з утриманої купівлі: {reason}",
         returnedNoReason: "Повернулося з утриманої купівлі",
+        returnedMany: "Повернулося з {count} утриманої купівлі | Повернулося з {count} утриманих купівель | Повернулося з {count} утриманих купівель",
+        eachOf: "{count} × {amount}",
+        showEach: "Показати кожну",
       },
       plan: {
         tokens: "{count} токен | {count} токени | {count} токенів",

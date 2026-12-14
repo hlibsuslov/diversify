@@ -235,8 +235,7 @@ export function legDelivery(
   const mode = plannedDelivery(leg, forward, names);
   if (leg.toAddress && mode === "direct") {
     const base = { mode: "direct" as const, address: leg.toAddress, label: names.destination, execution: null };
-    // A deferral puts the money back in the pot to be spent again later: the leg is waiting, and the reason says what for.
-    if (leg.status === "skipped" && buyReason?.startsWith("Deferred:")) return { ...base, state: "waiting", reason: buyReason, measured: null };
+    // A deferred buy bought nothing, so it sends nothing: its money is back in the pot (kept for the token) and a later buy delivers.
     if (nothingBought) return { ...base, state: "cancelled", reason: buyReason, measured: null };
     if (bought === "ok") return { ...base, state: "delivered", reason: null, measured: leg.outMeasured !== false };
     return { ...base, state: "waiting", reason: null, measured: null };
