@@ -72,6 +72,13 @@ const WRITES: { tool: string; needs: Exclude<Scope, "read">; write: string; args
   { tool: "prepare_run", needs: "admin", write: "POST /api/runs", args: { strategyId: "s1", asset: USDC, amount: "max" } },
   { tool: "confirm_run", needs: "admin", write: "POST /api/runs/r1/confirm", args: { runId: "r1", planHash: "a".repeat(64) } },
   { tool: "execute_run", needs: "admin", write: "POST /api/runs/r1/execute", args: { runId: "r1" } },
+  {
+    tool: "close_strategy",
+    needs: "admin",
+    write: "POST /api/strategies/s1/close",
+    args: { strategyId: "s1", confirm: "CLOSE STRATEGY" },
+  },
+  { tool: "archive_strategy", needs: "admin", write: "POST /api/strategies/s1/archive", args: { strategyId: "s1" } },
 ];
 
 const below = (needs: Exclude<Scope, "read">): Scope[] => (needs === "control" ? ["read"] : ["read", "control"]);

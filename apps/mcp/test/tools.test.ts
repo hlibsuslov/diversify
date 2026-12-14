@@ -36,6 +36,12 @@ const READ_TOOLS = [
   "get_provider_status",
   "preflight_strategy",
   "get_run_status",
+  "get_capabilities",
+  "get_tradability",
+  "analyze_basket",
+  "get_operation_status",
+  "compare_asset_representations",
+  "preview_strategy_close",
 ];
 const CONTROL_TOOLS = ["set_strategy_enabled", "emergency_stop", "resume_trading"];
 const ADMIN_TOOLS = [
@@ -54,6 +60,8 @@ const ADMIN_TOOLS = [
   "prepare_run",
   "confirm_run",
   "execute_run",
+  "close_strategy",
+  "archive_strategy",
 ];
 
 describe("tool catalog", () => {
@@ -78,7 +86,15 @@ describe("tool catalog", () => {
       else expect(t.annotations).toMatchObject({ readOnlyHint: true, destructiveHint: false });
     }
     expect(tool("emergency_stop").annotations.destructiveHint).toBe(false);
-    for (const name of ["resume_trading", "set_strategy_enabled", "run_strategy_now", "update_strategy", "delete_strategy", "update_settings"]) {
+    for (const name of [
+      "resume_trading",
+      "set_strategy_enabled",
+      "run_strategy_now",
+      "update_strategy",
+      "delete_strategy",
+      "update_settings",
+      "close_strategy",
+    ]) {
       expect(tool(name).annotations.destructiveHint).toBe(true);
     }
     for (const name of ["create_strategy", "create_basket", "derive_wallet", "simulate_deposit"]) {

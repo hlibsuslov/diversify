@@ -33,6 +33,7 @@ import {
 import { DiversifyApiError } from "./client.ts";
 import { adminTools } from "./admin-tools.ts";
 import { runAdminTools, runReadTools } from "./run-tools.ts";
+import { assetAdminTools, assetReadTools } from "./asset-tools.ts";
 import {
   addressBookText,
   analyticsText,
@@ -631,7 +632,7 @@ function readTools(): Tool[] {
 }
 
 export function createTools(): Tool[] {
-  return [...readTools(), ...runReadTools(), ...adminTools(), ...runAdminTools()];
+  return [...readTools(), ...runReadTools(), ...assetReadTools(), ...adminTools(), ...runAdminTools(), ...assetAdminTools()];
 }
 
 /** Registers every tool on an MCP server. */

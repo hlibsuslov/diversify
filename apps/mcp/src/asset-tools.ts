@@ -1,0 +1,241 @@
+import { z } from "zod";
+import {
+  CLOSE_CONFIRMATION,
+  Capabilities,
+  ChainKey,
+  Operation,
+  StrategyClosePreview,
+  StrategyCloseResult,
+  Strategy,
+  Tradability,
+  type Operation as OperationT,
+  type Tradability as TradabilityT,
+} from "@diversify/shared";
+import { untrusted, usd } from "./format.ts";
+import { CHANGES, READ_ONLY, SAFE_WRITE, ToolError, defineTool, idField, type Tool, type ToolContext } from "./toolkit.ts";
+
+/**
+ * What an agent needs to choose assets and wind strategies down: capabilities of this installation, tradability measured
+ * from quotes both ways (never from TVL), representations of one share across issuers, and closing a strategy without
+ * deleting its history. Long work runs as a background operation read with get_operation_status.
+ */
+
+const pct = (n: number | null) => (n === null ? "n/a" : `${n.toFixed(2)}%`);
+
+export function tradabilityText(t: TradabilityT): string {
+  const name = t.symbol ? untrusted(t.symbol, 24) : t.token;
+  const lines = [
+    `${name} (${t.chain} ${t.token}): ${t.status}; largest tradable size ${t.maxTradableUsd === null ? "none" : usd(t.maxTradableUsd)}; quoted ${t.checkedAt}.`,
+  ];
+  for (const s of t.sizes) {
+    const alt = s.alternatives.find((a) => a.amountOut !== null);
+    lines.push(
+      `- ${usd(s.usd)}: ${s.status}${s.reason ? ` (${untrusted(s.reason, 200)})` : ""}` +
+        (s.buy
+          ? `; buy impact ${s.buy.priceImpactBps === null ? "n/a" : pct(s.buy.priceImpactBps / 100)} via ${untrusted(s.buy.router ?? s.buy.source, 60)}`
+          : "") +
+        (s.roundTripCostPct !== null ? `; round trip costs ${pct(s.roundTripCostPct)}` : "") +
+        (s.referenceDeviationPct !== null ? `; ${pct(s.referenceDeviationPct)} vs the share price` : "") +
+        (alt ? `; ${alt.source} (quotes only, not executable here) offers ${alt.amountOut} base units out` : ""),
+    );
+  }
+  return lines.join("\n");
+}
+
+function operationText(op: OperationT): string {
+  if (op.status === "running")
+    return `Operation ${op.id} (${op.kind}) is running: ${op.progress.done}/${op.progress.total} done. Call get_operation_status with this id again.`;
+  if (op.status !== "done") return `Operation ${op.id} (${op.kind}) ${op.status}: ${untrusted(op.error ?? "", 200)}`;
+  if (op.kind === "tradability") {
+    const parsed = z.array(Tradability).safeParse(op.result);
+    if (parsed.success) return parsed.data.map(tradabilityText).join("\n\n");
+  }
+  return `Operation ${op.id} (${op.kind}) done.`;
+}
+
+/** Starts an operation and waits a little for it: small checks answer at once, long ones return the id to poll. */
+async function startAndWait(ctx: ToolContext, path: string, body: unknown): Promise<{ text: string; data: Record<string, unknown> }> {
+  let op = await ctx.api.post(path, body, Operation, { timeoutMs: 30_000 });
+  const deadline = Date.now() + 20_000;
+  while (op.status === "running" && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 1_000));
+    op = await ctx.api.get(`/api/operations/${encodeURIComponent(op.id)}`, Operation);
+  }
+  return { text: operationText(op), data: { operation: op } };
+}
+
+const sizesField = z
+  .array(z.number().positive().max(1_000_000))
+  .min(1)
+  .max(11)
+  .optional()
+  .describe("USD sizes to quote, e.g. [0.01, 1, 10, 100, 1000]. Default [1, 10, 100].");
+
+/** Read-only: open to any API key scope (quotes are read, nothing is traded). */
+export function assetReadTools(): Tool[] {
+  return [
+    defineTool({
+      name: "get_capabilities",
+      title: "What this installation can do",
+      description:
+        "Chains enabled here, the venues on each (executable, or quotes only: Jupiter's /swap/v2/order reaches RFQ market makers and Ondo tokens but is not executed by this engine), reference price sources and whether they are configured, how many tokenized-stock tokens each issuer has in the catalog, and engine features. Read-only.",
+      inputSchema: {},
+      annotations: READ_ONLY,
+      async run(_args, { api }) {
+        const c = await api.get("/api/capabilities", Capabilities);
+        const lines = [
+          ...c.chains
+            .filter((ch) => ch.enabled)
+            .map((ch) => `${ch.chain}: ${ch.venues.map((v) => `${v.id}${v.executable ? "" : " (quotes only)"}`).join(", ")}`),
+          `Reference prices: ${c.referencePrices.map((r) => `${r.id} ${r.configured ? "configured" : "NOT configured"}`).join(", ")}`,
+          `Issuers in the catalog: ${c.issuers.map((i) => `${i.provider} on ${i.chain}: ${i.tokens} (${i.withLiquidity} with liquidity data)`).join("; ") || "none"}`,
+        ];
+        return { text: lines.join("\n"), data: { capabilities: c } };
+      },
+    }),
+    defineTool({
+      name: "get_tradability",
+      title: "Can these tokens be bought and sold back, at which sizes",
+      description:
+        "Quotes each token both ways at each size (stablecoin -> token, then exactly that amount back): status per size (TRADABLE, TRADABLE_WITH_LIMITS, EXCESSIVE_PRICE_IMPACT, NO_BUY_ROUTE, NO_SELL_ROUTE, MARKET_CLOSED, REFERENCE_PRICE_UNAVAILABLE, PROVIDER_UNAVAILABLE, HALTED, UNKNOWN), price impact, round-trip cost, deviation from the share price for tokenized stocks, and better quotes from venues this engine does not execute through. Nothing is traded. UNKNOWN and PROVIDER_UNAVAILABLE never mean 'no liquidity'. Many tokens take a while: the answer then carries an operation id for get_operation_status.",
+      inputSchema: {
+        chain: ChainKey.describe("The tokens' chain."),
+        tokens: z.array(z.string().min(1)).min(1).max(50).describe("Token addresses."),
+        sizesUsd: sizesField,
+      },
+      annotations: { ...READ_ONLY, idempotentHint: false, openWorldHint: true },
+      async run({ chain, tokens, sizesUsd }, ctx) {
+        return startAndWait(ctx, "/api/tradability", { chain, tokens, ...(sizesUsd ? { sizesUsd } : {}) });
+      },
+    }),
+    defineTool({
+      name: "analyze_basket",
+      title: "Tradability of a basket at an amount",
+      description:
+        "Quotes every token of a basket at its share of an amount (what one batch of that size would buy of it), both ways, as get_tradability does. Use it before funding a strategy with a small amount: it shows which tokens a batch can't buy at that size and why. Nothing is traded.",
+      inputSchema: { basketId: idField("Basket"), amountUsd: z.number().positive().max(1_000_000).describe("The batch size in USD.") },
+      annotations: { ...READ_ONLY, idempotentHint: false, openWorldHint: true },
+      async run({ basketId, amountUsd }, ctx) {
+        return startAndWait(ctx, `/api/baskets/${encodeURIComponent(basketId)}/tradability`, { amountUsd });
+      },
+    }),
+    defineTool({
+      name: "get_operation_status",
+      title: "State and result of a background operation",
+      description: "Progress of a background operation (get_tradability, analyze_basket) and, once done, its result. Operations are kept for a day.",
+      inputSchema: { operationId: idField("Operation") },
+      annotations: READ_ONLY,
+      async run({ operationId }, { api }) {
+        const op = await api.get(`/api/operations/${encodeURIComponent(operationId)}`, Operation);
+        return { text: operationText(op), data: { operation: op } };
+      },
+    }),
+    defineTool({
+      name: "compare_asset_representations",
+      title: "Every token of one share, by issuer and chain",
+      description:
+        "Groups the catalog's tokenized-stock tokens of one underlying share (by ticker, with the ISIN where the issuer gives it): issuer, chain, multiplier, halted flag, liquidity and each one's last tradability assessment. They are different instruments (issuer, rights, liquidity), never treated as one: assess each with get_tradability before choosing.",
+      inputSchema: { query: z.string().min(1).max(64).describe("Ticker or name, e.g. NVDA or Nvidia.") },
+      annotations: READ_ONLY,
+      async run({ query }, { api }) {
+        const groups = await api.get(
+          `/api/assets/representations?query=${encodeURIComponent(query)}`,
+          z.array(
+            z.object({
+              underlying: z.string(),
+              isin: z.string().nullable(),
+              representations: z.array(
+                z.object({
+                  chain: z.string(),
+                  address: z.string(),
+                  symbol: z.string(),
+                  provider: z.string(),
+                  multiplier: z.number().nullable(),
+                  halted: z.boolean(),
+                  liquidityUsd: z.number().nullable(),
+                  tradability: z.object({ status: z.string(), maxTradableUsd: z.number().nullable(), checkedAt: z.string() }).nullable(),
+                }),
+              ),
+            }),
+          ),
+        );
+        if (!groups.length) return { text: `No tokenized share matches ${untrusted(query, 64)}.`, data: { groups } };
+        const text = groups
+          .map((g) =>
+            [
+              `${untrusted(g.underlying, 16)}${g.isin ? ` (ISIN ${untrusted(g.isin, 16)})` : ""}:`,
+              ...g.representations.map(
+                (r) =>
+                  `- ${untrusted(r.symbol, 24)} by ${untrusted(r.provider, 24)} on ${r.chain} ${r.address}${r.halted ? ", HALTED" : ""}, liquidity ${r.liquidityUsd === null ? "unknown" : usd(r.liquidityUsd)}, ${r.tradability ? `last assessed ${r.tradability.status} (up to ${r.tradability.maxTradableUsd === null ? "nothing" : usd(r.tradability.maxTradableUsd)}) at ${r.tradability.checkedAt}` : "not assessed yet"}`,
+              ),
+            ].join("\n"),
+          )
+          .join("\n\n");
+        return { text, data: { groups } };
+      },
+    }),
+    defineTool({
+      name: "preview_strategy_close",
+      title: "What closing a strategy would do",
+      description:
+        "Before close_strategy: its pot (what would be released or transferred), buys not signed yet (cancelled on close), buys already sent (they settle on chain first), open strategies on the same wallet the pot can move to, and blockers. Closing sells nothing and sends nothing anywhere. Read-only.",
+      inputSchema: { strategyId: idField("Strategy") },
+      annotations: READ_ONLY,
+      async run({ strategyId }, { api }) {
+        const p = await api.get(`/api/strategies/${encodeURIComponent(strategyId)}/close-preview`, StrategyClosePreview);
+        const lines = [
+          `${untrusted(p.name, 60)}: ${p.lifecycle}; ${p.closable ? "can be closed" : "can't be closed"}.`,
+          `Pot: ${p.pot.length ? p.pot.map((x) => `${x.amount} base units of ${x.symbol ? untrusted(x.symbol, 16) : x.asset}${x.simulated ? " (paper)" : ""}`).join(", ") : "empty"}.`,
+          `Cancelled on close: ${p.cancellable.length} unsigned buy(s). Still settling: ${p.unsettled.length}. One-time runs superseded: ${p.openRuns}.`,
+          `Transfer targets: ${p.transferTargets.length ? p.transferTargets.map((t) => `${untrusted(t.name, 60)} [id ${t.strategyId}]`).join(", ") : "none (the pot can only be released)"}.`,
+          ...p.blockers.map((b) => `- ${b.code}: ${untrusted(b.message, 200)}. Next: ${b.nextAction}`),
+          p.note,
+        ];
+        return { text: lines.join("\n"), data: { preview: p } };
+      },
+    }),
+  ];
+}
+
+/** Admin scope: close and archive. */
+export function assetAdminTools(): Tool[] {
+  return [
+    defineTool({
+      name: "close_strategy",
+      title: "Close a strategy (irreversible)",
+      description: `Closes a strategy for good: switched off, unsigned buys cancelled (their money back in its pot first), open one-time runs superseded, and its pot released (stays in the wallet, set aside for no strategy) or transferred to another open strategy on the same wallet. Buys already sent settle; what they return follows the same choice; then it is archived. Nothing is sold, nothing is sent to any address, its history stays. Call preview_strategy_close first and get the human's explicit approval, then pass confirm "${CLOSE_CONFIRMATION}". Needs the admin scope.`,
+      inputSchema: {
+        strategyId: idField("Strategy"),
+        transferToStrategyId: z
+          .string()
+          .min(1)
+          .max(100)
+          .optional()
+          .describe("Move the pot to this open strategy on the same wallet. Leave out to release it to the wallet."),
+        confirm: z.string().describe(`Exactly "${CLOSE_CONFIRMATION}", after the human approved.`),
+      },
+      annotations: CHANGES,
+      async run({ strategyId, transferToStrategyId, confirm }, { api }) {
+        if (confirm !== CLOSE_CONFIRMATION) throw new ToolError(`Closing can't be undone: pass confirm "${CLOSE_CONFIRMATION}" once the human approved.`);
+        const pot = transferToStrategyId ? { action: "transfer", strategyId: transferToStrategyId } : { action: "release" };
+        const r = await api.post(`/api/strategies/${encodeURIComponent(strategyId)}/close`, { pot, confirm }, StrategyCloseResult);
+        return {
+          text: `Strategy ${untrusted(r.strategy.name, 60)} closed: ${r.cancelled} unsigned buy(s) cancelled, ${r.moved} pot credit(s) ${transferToStrategyId ? "transferred" : "released"}, ${r.supersededRuns} run(s) superseded. Now ${r.strategy.lifecycle}${r.strategy.lifecycle === "archived" ? "" : ": it is archived once its last buys settle"}.`,
+          data: { result: r },
+        };
+      },
+    }),
+    defineTool({
+      name: "archive_strategy",
+      title: "Archive a strategy that holds nothing",
+      description:
+        "Archives a strategy that is off, has an empty pot and nothing in flight (otherwise use close_strategy). Its history stays readable. Needs the admin scope.",
+      inputSchema: { strategyId: idField("Strategy") },
+      annotations: SAFE_WRITE,
+      async run({ strategyId }, { api }) {
+        const s = await api.post(`/api/strategies/${encodeURIComponent(strategyId)}/archive`, {}, Strategy);
+        return { text: `Strategy ${untrusted(s.name, 60)} archived.`, data: { strategy: s } };
+      },
+    }),
+  ];
+}

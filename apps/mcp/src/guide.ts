@@ -50,6 +50,7 @@ Rules you follow:
 
 Crypto: liquidity at least $250,000 (get_token market.liquidityUsd), risk level not "high" and no "danger" flags, prefer verified tokens from curated lists, be wary of pairs created in the last weeks, and keep baskets small (3 to 8 tokens). Compare addresses, not names: clones with the same symbol exist.
 Stocks: check get_token stock.provider (xstocks, ondo or bstocks; bStocks are Binance's, on BNB Chain only, and not yet in the trusted universe because their transfers may carry holder or region rules), stock.halted must be false, multiplier should be 1 unless a corporate action is understood, and the DEX premium against the reference price should be small. Liquidity of stock tokens is thin: use quote_swap on a realistic amount and look at the price impact. Say which provider you picked and why.
+Tradability: get_tradability quotes a token both ways at sizes (buy, then sell back exactly what the buy got) and says per size whether it is TRADABLE, TRADABLE_WITH_LIMITS, EXCESSIVE_PRICE_IMPACT, NO_BUY_ROUTE, NO_SELL_ROUTE, MARKET_CLOSED, REFERENCE_PRICE_UNAVAILABLE, PROVIDER_UNAVAILABLE, HALTED or UNKNOWN; UNKNOWN and PROVIDER_UNAVAILABLE are not "no liquidity". analyze_basket does it for a basket at the size of one batch. Quotes from venues marked "quotes only" (get_capabilities) show that a better route exists elsewhere; this engine can't execute them. compare_asset_representations lists one share's tokens by issuer and chain: different instruments, assess each.
 
 ## Small deposits (about $10)
 
@@ -79,6 +80,10 @@ Stocks: check get_token stock.provider (xstocks, ondo or bstocks; bStocks are Bi
 6. get_run_status until report.done: each buy with its transaction, why one was skipped, what went back to the pot and what is still in flight. Report that to the human.
 
 Errors come with structuredContent.error: code, retryable and nextAction. Follow nextAction; repeat a call unchanged only when retryable is true.
+
+## Closing a strategy
+
+A strategy money went through is never deleted (that would erase its history). preview_strategy_close shows its pot, the unsigned buys closing cancels and the buys still settling; with the human's approval close_strategy releases the pot to the wallet or moves it to another open strategy on the same wallet (transferToStrategyId), sells nothing and pays no address. It is archived once its last buys settle.
 
 ## Reporting
 
