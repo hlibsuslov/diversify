@@ -1,11 +1,23 @@
-import { CHAINS, Capabilities, Operation, TokenQuery, Tradability, TradabilityRequest, normalizeAsset, type ChainKey } from "@diversify/shared";
+import {
+  BenchmarkReport,
+  BenchmarkRequest,
+  CHAINS,
+  Capabilities,
+  Operation,
+  TokenQuery,
+  Tradability,
+  TradabilityRequest,
+  normalizeAsset,
+  type ChainKey,
+} from "@diversify/shared";
 import { z } from "zod";
 import type { App } from "../app.ts";
 import { DEFAULT_SIZES_USD, assessTradability, lastTradability } from "../engine/tradability.ts";
 
 /** Token × size pairs one assessment may quote (each is a buy, a sell and a read-only quote). */
 const MAX_SIZES_PER_ASSESSMENT = 60;
-import { HttpError, type ZodApi } from "./http.ts";
+import { HttpError, requireAdmin, type ZodApi } from "./http.ts";
+import { benchmarkReports, runBenchmark } from "../engine/benchmark.ts";
 
 /**
  * Capabilities, tradability and representations: what an agent needs to choose assets without probing token by token.
@@ -129,6 +141,30 @@ export function registerAssetRoutes(r: ZodApi, app: App): void {
       if (!t) throw new HttpError(404, "not_assessed", "This token has not been assessed yet", "Start an assessment (get_tradability).");
       return t;
     },
+  );
+
+  // Coverage benchmark: the whole catalog counted, a seeded sample quoted both ways (engine/benchmark.ts). Starting one spends the
+  // venue's rate limit for a while, so it takes the admin scope; reading the reports doesn't.
+  r.post("/api/benchmarks", { schema: { body: BenchmarkRequest, response: { 200: Operation } } }, async (req) => {
+    requireAdmin(req);
+    const opts = req.body;
+    if (!app.chains.enabled(opts.chain)) throw new HttpError(400, "chain_disabled", `${CHAINS[opts.chain].name} is disabled on this server`);
+    try {
+      return app.operations.start("benchmark", opts.sample, (step) => runBenchmark(app, opts, step), { maxOfKind: 1 });
+    } catch (err) {
+      throw new HttpError(
+        429,
+        "too_many_operations",
+        err instanceof Error ? err.message : String(err),
+        "Wait for the running benchmark (get_operation_status).",
+      );
+    }
+  });
+
+  r.get(
+    "/api/benchmarks/:chain",
+    { schema: { params: z.object({ chain: z.enum(Object.keys(CHAINS) as [ChainKey, ...ChainKey[]]) }), response: { 200: z.array(BenchmarkReport) } } },
+    async (req) => benchmarkReports(app.store, req.params.chain),
   );
 
   r.get("/api/operations/:id", { schema: { params: z.object({ id: z.string() }), response: { 200: Operation } } }, async (req) => {

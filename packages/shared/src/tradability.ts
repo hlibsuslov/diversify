@@ -104,3 +104,40 @@ export const Capabilities = z.object({
   features: z.array(z.string()),
 });
 export type Capabilities = z.infer<typeof Capabilities>;
+
+/** Start a coverage benchmark of a chain (see the server's engine/benchmark.ts). */
+export const BenchmarkRequest = z.strictObject({
+  chain: ChainKey,
+  assetClass: z.enum(["stock", "any"]).default("stock"),
+  /** How many catalog tokens to quote (seeded random sample of the whole catalog). */
+  sample: z.number().int().min(1).max(300).default(60),
+  /** The same seed picks the same tokens: repeat a run to compare before and after. */
+  seed: z.number().int().min(0).max(2_147_483_647).default(20261214),
+  sizesUsd: z.array(z.number().positive().max(1_000_000)).min(1).max(6).default([1, 10, 100]),
+});
+
+export const BenchmarkReport = z.object({
+  id: z.string(),
+  chain: ChainKey,
+  startedAt: z.string(),
+  finishedAt: z.string(),
+  options: z.object({ chain: ChainKey, assetClass: z.enum(["stock", "any"]), sample: z.number().int(), seed: z.number().int(), sizesUsd: z.array(z.number()) }),
+  /** The whole catalog of the chain, per issuer: tokens, with a price, with market data, with an icon. */
+  catalog: z.array(
+    z.object({ provider: z.string(), tokens: z.number().int(), withPrice: z.number().int(), withLiquidityData: z.number().int(), withIcon: z.number().int() }),
+  ),
+  sampled: z.number().int(),
+  bySize: z.array(
+    z.object({
+      usd: z.number(),
+      counts: z.record(z.string(), z.number().int()),
+      /** TRADABLE + TRADABLE_WITH_LIMITS. */
+      usable: z.number().int(),
+      medianRoundTripPct: z.number().nullable(),
+    }),
+  ),
+  betterElsewhere: z.number().int(),
+  usable: z.array(z.object({ token: z.string(), symbol: z.string().nullable(), maxTradableUsd: z.number().nullable() })),
+  errors: z.number().int(),
+});
+export type BenchmarkReport = z.infer<typeof BenchmarkReport>;

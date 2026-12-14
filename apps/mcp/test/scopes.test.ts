@@ -79,6 +79,7 @@ const WRITES: { tool: string; needs: Exclude<Scope, "read">; write: string; args
     args: { strategyId: "s1", confirm: "CLOSE STRATEGY" },
   },
   { tool: "archive_strategy", needs: "admin", write: "POST /api/strategies/s1/archive", args: { strategyId: "s1" } },
+  { tool: "start_coverage_benchmark", needs: "admin", write: "POST /api/benchmarks", args: { chain: "solana" } },
   { tool: "replan_strategy", needs: "admin", write: "POST /api/strategies/s1/replan", args: { strategyId: "s1", dryRun: false } },
 ];
 

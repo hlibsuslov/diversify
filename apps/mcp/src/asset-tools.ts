@@ -11,6 +11,7 @@ import {
   WithdrawalGroup,
   PrimaryWallets,
   WalletResiduals,
+  BenchmarkReport,
   type Operation as OperationT,
   type Tradability as TradabilityT,
 } from "@diversify/shared";
@@ -258,6 +259,71 @@ export function walletTools(): Tool[] {
             `- ${untrusted(a.symbol, 16)}: balance ${a.balance}, claimed by pots ${a.claimedByPots}, in flight ${a.inFlight}, free ${a.free} (base units, ${a.decimals} decimals)${a.strategies.length ? `; ${a.strategies.map((s) => `${untrusted(s.name, 40)} (${s.lifecycle}) ${s.amount}`).join(", ")}` : ""}`,
         );
         return { text: [`Checked ${r.checkedAt}.`, ...lines].join("\n"), data: { residuals: r } };
+      },
+    }),
+  ];
+}
+
+/** What the catalog really offers: the coverage benchmark's reports, and starting one. */
+export function coverageTools(): Tool[] {
+  const summary = (r: z.infer<typeof BenchmarkReport>) =>
+    [
+      `${r.chain}, ${r.finishedAt}: ${r.sampled} of ${r.catalog.reduce((n, c) => n + c.tokens, 0)} catalog tokens quoted (seed ${r.options.seed}).`,
+      `Catalog: ${r.catalog.map((c) => `${untrusted(c.provider, 24)} ${c.tokens} (price ${c.withPrice}, market data ${c.withLiquidityData}, icon ${c.withIcon})`).join("; ")}.`,
+      ...r.bySize.map(
+        (b) =>
+          `- ${usd(b.usd)}: ${b.usable} usable; ${Object.entries(b.counts)
+            .map(([k, v]) => `${k} ${v}`)
+            .join(", ")}${b.medianRoundTripPct !== null ? `; median round trip ${b.medianRoundTripPct.toFixed(1)}%` : ""}`,
+      ),
+      `Better quotes from venues this engine doesn't execute: ${r.betterElsewhere}. Usable: ${r.usable.map((u) => `${u.symbol ? untrusted(u.symbol, 16) : u.token} (up to ${u.maxTradableUsd === null ? "?" : usd(u.maxTradableUsd)})`).join(", ") || "none"}.`,
+    ].join("\n");
+  return [
+    defineTool({
+      name: "get_coverage",
+      title: "What can really be bought, per chain",
+      description:
+        "The latest coverage benchmark of each enabled chain: the whole catalog counted per issuer (with a price, market data, an icon), and a seeded sample quoted both ways at each size, with how many are usable (TRADABLE or TRADABLE_WITH_LIMITS) and which ones. Answers 'which tokenized stocks can I buy for 10 USDT' from measurements, not by quoting a thousand tokens. A sample, not the whole catalog: say so. Read-only.",
+      inputSchema: { chain: ChainKey.optional().describe("One chain; default every enabled chain with a report.") },
+      annotations: READ_ONLY,
+      async run({ chain }, { api }) {
+        const caps = await api.get("/api/capabilities", Capabilities);
+        const chains = chain ? [chain] : caps.chains.filter((c) => c.enabled).map((c) => c.chain);
+        const latest: z.infer<typeof BenchmarkReport>[] = [];
+        for (const c of chains) {
+          const reports = await api.get(`/api/benchmarks/${encodeURIComponent(c)}`, z.array(BenchmarkReport));
+          if (reports[0]) latest.push(reports[0]);
+        }
+        const missing = chains.filter((c) => !latest.some((r) => r.chain === c));
+        const text = [
+          ...latest.map(summary),
+          ...(missing.length ? [`No benchmark yet for: ${missing.join(", ")} (start_coverage_benchmark, admin scope).`] : []),
+        ].join("\n\n");
+        return { text, data: { reports: latest } };
+      },
+    }),
+    defineTool({
+      name: "start_coverage_benchmark",
+      title: "Measure a chain's coverage (background)",
+      description:
+        "Counts a chain's whole catalog per issuer and quotes a seeded random sample both ways at each size (default 60 tokens at $1, $10, $100): nothing is traded. Runs in the background at the lowest priority, yielding to real buys; one at a time. The same seed repeats on the same tokens, to compare before and after a change. Returns an operation id for get_operation_status; get_coverage reads the result. Needs the admin scope.",
+      inputSchema: {
+        chain: ChainKey,
+        sample: z.number().int().min(1).max(300).optional().describe("Tokens to quote (default 60)."),
+        sizesUsd: z.array(z.number().positive().max(1_000_000)).min(1).max(6).optional(),
+        seed: z.number().int().min(0).optional(),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+      async run({ chain, sample, sizesUsd, seed }, { api }) {
+        const op = await api.post(
+          "/api/benchmarks",
+          { chain, ...(sample ? { sample } : {}), ...(sizesUsd ? { sizesUsd } : {}), ...(seed !== undefined ? { seed } : {}) },
+          Operation,
+        );
+        return {
+          text: `Benchmark started: operation ${op.id} (${op.progress.total} tokens). Follow it with get_operation_status; read it with get_coverage.`,
+          data: { operation: op },
+        };
       },
     }),
   ];

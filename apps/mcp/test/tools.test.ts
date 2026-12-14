@@ -46,6 +46,7 @@ const READ_TOOLS = [
   "get_transfer_status",
   "get_primary_wallet",
   "list_wallet_residuals",
+  "get_coverage",
 ];
 const CONTROL_TOOLS = ["set_strategy_enabled", "emergency_stop", "resume_trading"];
 const ADMIN_TOOLS = [
@@ -67,6 +68,7 @@ const ADMIN_TOOLS = [
   "close_strategy",
   "archive_strategy",
   "replan_strategy",
+  "start_coverage_benchmark",
 ];
 
 describe("tool catalog", () => {

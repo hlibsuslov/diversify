@@ -241,3 +241,41 @@ describe("primary wallet and residuals", () => {
     expect(text).toContain("«B» (active) 5000000");
   });
 });
+
+describe("coverage", () => {
+  it("get_coverage summarises each chain's latest benchmark and names chains without one", async () => {
+    const report = {
+      id: "r1",
+      chain: "solana",
+      startedAt: "2026-12-14T00:00:00.000Z",
+      finishedAt: "2026-12-14T00:40:00.000Z",
+      options: { chain: "solana", assetClass: "stock", sample: 120, seed: 20261214, sizesUsd: [1, 10, 100] },
+      catalog: [{ provider: "xstocks", tokens: 1542, withPrice: 300, withLiquidityData: 80, withIcon: 1500 }],
+      sampled: 120,
+      bySize: [{ usd: 10, counts: { TRADABLE: 2, TRADABLE_WITH_LIMITS: 1, NO_BUY_ROUTE: 107 }, usable: 3, medianRoundTripPct: 89.6 }],
+      betterElsewhere: 4,
+      usable: [{ token: "COIN", symbol: "COINx", maxTradableUsd: 100 }],
+      errors: 0,
+    };
+    const { api } = fakeApi({
+      "GET /api/capabilities": {
+        body: {
+          chains: [
+            { chain: "solana", enabled: true, venues: [] },
+            { chain: "ethereum", enabled: true, venues: [] },
+          ],
+          referencePrices: [],
+          issuers: [],
+          features: [],
+        },
+      },
+      "GET /api/benchmarks/solana": { body: [report] },
+      "GET /api/benchmarks/ethereum": { body: [] },
+    });
+    const text = textOf(await tool("get_coverage").call({}, createToolContext(api)));
+    expect(text).toContain("120 of 1542 catalog tokens quoted");
+    expect(text).toContain("$10.00: 3 usable");
+    expect(text).toContain("«COINx» (up to $100.00)");
+    expect(text).toContain("No benchmark yet for: ethereum");
+  });
+});

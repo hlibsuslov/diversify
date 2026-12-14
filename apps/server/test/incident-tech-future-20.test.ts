@@ -1605,3 +1605,38 @@ describe("gas status under a slow or failing RPC", () => {
     expect(Date.now() - started).toBeLessThan(10_000);
   }, 20_000);
 });
+
+describe("coverage benchmark", () => {
+  type Op = import("@diversify/shared").Operation;
+  type Report = import("@diversify/shared").BenchmarkReport;
+  async function runOnce(body: Record<string, unknown>): Promise<Report> {
+    const started = await call<Op>("POST", "/api/benchmarks", body);
+    expect(started.status, JSON.stringify(started.body)).toBe(200);
+    let op = started.body;
+    for (let i = 0; i < 400 && op.status === "running"; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      op = (await call<Op>("GET", `/api/operations/${op.id}`)).body;
+    }
+    expect(op.status, op.error ?? "").toBe("done");
+    return op.result as Report;
+  }
+
+  it("counts the whole catalog per issuer, quotes a seeded sample both ways, and repeats on the same tokens", async () => {
+    const first = await runOnce({ chain: "mock", sample: 8, sizesUsd: [1, 10] });
+    expect(first.catalog).toEqual([expect.objectContaining({ provider: "xstocks", tokens: TICKERS.length })]);
+    expect(first.sampled).toBe(8);
+    for (const s of first.bySize) expect(Object.values(s.counts).reduce((a, b) => a + b, 0)).toBe(8);
+    expect(first.errors).toBe(0);
+    const again = await runOnce({ chain: "mock", sample: 8, sizesUsd: [1, 10] });
+    expect(again.usable.map((u) => u.token).sort()).toEqual(first.usable.map((u) => u.token).sort());
+    const reports = (await call<Report[]>("GET", "/api/benchmarks/mock")).body;
+    expect(reports.map((r) => r.id)).toEqual([again.id, first.id]);
+  });
+
+  it("starting one takes the admin scope; reading the reports doesn't", async () => {
+    const key = await call<{ secret: string }>("POST", "/api/api-keys", { name: "reader", scope: "read" });
+    const auth = { authorization: `Bearer ${key.body.secret}` };
+    expect((await call("POST", "/api/benchmarks", { chain: "mock", sample: 1 }, auth)).status).toBe(403);
+    expect((await call("GET", "/api/benchmarks/mock", undefined, auth)).status).toBe(200);
+  });
+});
