@@ -286,12 +286,15 @@ describe("executor guards on the simulator chain", () => {
       expect(app.store.openCredits(s.id)).toEqual([]);
     });
 
-    it("lets the buy through when the fee can't be estimated: the batch was already checked when it was planned", async () => {
+    it("never takes a fee it can't estimate for zero: the buy goes back to the pot unsigned and the strategy waits a little", async () => {
       const w = await wallet();
       const s = await strategy(w);
       vi.spyOn(app.chains.mock, "estimateSwapFee").mockRejectedValue(new Error("rpc: fee history unavailable"));
       const done = await drive(autoBuy(w, s).id);
-      expect(done.status, done.error ?? "").toBe("confirmed");
+      expect(done.status).toBe("skipped");
+      expect(done.error).toMatch(/network fee can't be estimated/);
+      expect(done.txs).toHaveLength(0);
+      expect(app.store.getKv(`cooldown:${s.id}`)).not.toBeNull();
     });
   });
 

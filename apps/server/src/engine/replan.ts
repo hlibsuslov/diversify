@@ -78,12 +78,24 @@ function basketTokens(store: Store, s: StrategyRow): Set<string> {
  * Whether money kept for `token` by a batch (or by a buy of it) is still owed to that token: the token is still in the basket and the
  * batch was planned with the allocation the strategy has now. A batch from before allocation fingerprints is judged by its token alone.
  */
-function stillOwed(store: Store, s: StrategyRow, batchId: string | null, token: string, allocation: string, tokens = basketTokens(store, s)): boolean {
+function stillOwed(
+  store: Store,
+  s: StrategyRow,
+  batchId: string | null,
+  token: string,
+  allocation: string,
+  tokens = basketTokens(store, s),
+  config = () => configFingerprint(store, s),
+): boolean {
   if (!tokens.has(normalizeAsset(s.chain, token))) return false;
   if (!batchId) return true;
   const b = store.getBatch(batchId);
   if (!b) return true;
-  return typeof b.plan.allocationFingerprint === "string" ? b.plan.allocationFingerprint === allocation : true;
+  if (typeof b.plan.allocationFingerprint === "string") return b.plan.allocationFingerprint === allocation;
+  // Planned before allocation fingerprints: an unchanged configuration is an unchanged allocation; a changed one can't tell which
+  // part changed, so it is judged as before (freed). Batches from before any fingerprint keep money for a token still in the basket.
+  if (typeof b.plan.configFingerprint === "string") return b.plan.configFingerprint === config();
+  return true;
 }
 
 /** Whether a retired buy's money goes back free (its token is no longer owed it) or stays kept for its token. */
@@ -161,7 +173,8 @@ function originBatch(store: Store, c: CreditRow): string | null {
  */
 export function staleReservations(store: Store, s: StrategyRow, credits: CreditRow[], allocation = allocationFingerprint(store, s)): CreditRow[] {
   const tokens = basketTokens(store, s);
-  return credits.filter((c) => c.reservedFor !== null && !stillOwed(store, s, originBatch(store, c), c.reservedFor, allocation, tokens));
+  const config = configFingerprint(store, s);
+  return credits.filter((c) => c.reservedFor !== null && !stillOwed(store, s, originBatch(store, c), c.reservedFor, allocation, tokens, () => config));
 }
 
 /** An unsigned pot buy planned with an earlier configuration. */

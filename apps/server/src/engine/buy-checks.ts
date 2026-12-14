@@ -222,7 +222,12 @@ export async function checkFee(
   const fee = await buyFee(i.driver, i.level, i.assetIn, { vault: i.vault, transfers: i.transfers, assetOut: i.assetOut ?? null }).catch(() => null);
   const feeUsd = fee === null ? null : await deps.prices.valueUsd(i.chain, NATIVE, fee).catch(() => null);
   const allowed = i.allowanceUsd ?? (i.maxFeePct / 100) * i.usdIn;
-  if (feeUsd === null || feeUsd <= allowed) return { ok: true, feeUsd, fee };
+  // A fee that can't be estimated (or valued) is never taken for zero: the buy waits a little for an estimate.
+  if (fee === null || feeUsd === null) {
+    const reason = fee === null ? "the network fee can't be estimated right now" : "the network fee can't be valued in dollars right now";
+    return { ...refuse("fee_unknown", reason, { scope: "strategy", cooldownMs: 2 * 60_000 }), feeUsd, fee };
+  }
+  if (feeUsd <= allowed) return { ok: true, feeUsd, fee };
   const reason =
     i.allowanceUsd !== undefined
       ? `fee ~${usdText(feeUsd)} is over this ${usdText(i.usdIn)} buy's share of the batch's fee budget (${usdText(i.allowanceUsd)})`

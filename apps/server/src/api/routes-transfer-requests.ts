@@ -3,6 +3,7 @@ import { CHAINS, NATIVE, TransferRequest, TransferRequestCreate, TransferRequest
 import { z } from "zod";
 import type { App } from "../app.ts";
 import type { WalletRow } from "../db/store.ts";
+import { inAddressBook } from "../engine/address-book.ts";
 import { queueWithdrawal } from "../engine/withdrawals.ts";
 import { HttpError, requireAdmin, requireOwner, type ZodApi } from "./http.ts";
 import { walletResiduals } from "./residuals.ts";
@@ -12,6 +13,8 @@ const TTL_MS = 30 * 60_000;
 /** Pending requests at once: an agent can't bury the owner in them. */
 const MAX_PENDING = 20;
 const KEY = (id: string) => `transferreq:${id}`;
+/** Decided or lapsed requests are kept this long, then forgotten (the withdrawals they started stay in Activity). */
+const RETAIN_MS = 7 * 24 * 60 * 60_000;
 
 const assetOf = (w: WalletRow, a: string) => (a === NATIVE ? NATIVE : normalizeAsset(w.chain, a));
 
@@ -21,6 +24,11 @@ function listRequests(app: App): TransferRequest[] {
   const now = Date.now();
   return rows
     .map((r) => JSON.parse(r.value) as TransferRequest)
+    .filter((t) => {
+      if (t.status === "pending" || !t.decidedAt || now - Date.parse(t.decidedAt) < RETAIN_MS) return true;
+      app.store.db.prepare("DELETE FROM settings WHERE key = ?").run(KEY(t.id));
+      return false;
+    })
     .map((t) => {
       if (t.status !== "pending" || Date.parse(t.expiresAt) > now) return t;
       const expired = { ...t, status: "expired" as const, decidedAt: new Date(now).toISOString() };
@@ -48,6 +56,16 @@ async function checkTransfer(app: App, body: Pick<TransferRequestCreate, "fromWa
   if (from.chain !== to.chain)
     throw new HttpError(400, "other_chain", `The wallets are on different chains (${CHAINS[from.chain].name}, ${CHAINS[to.chain].name})`);
   if (!from.hasKey) throw new HttpError(400, "watch_only", "The source wallet is watch-only: nothing can be sent from it");
+  // A watch-only wallet can be added with any address by an admin key: it counts as the owner's only once the owner put its address in
+  // the address book (which takes the master password). A wallet whose key the vault holds is the owner's.
+  if (!to.hasKey && !inAddressBook(app.store, to.chain, to.address)) {
+    throw new HttpError(
+      400,
+      "not_owned",
+      "The destination is a watch-only wallet whose address is not in your address book",
+      "Add it to the address book first, or pick a wallet with a key.",
+    );
+  }
   const residuals = await walletResiduals(app, from);
   const assets = body.assets.map((a) => ({ asset: assetOf(from, a.asset), amount: a.amount }));
   const seen = new Set<string>();

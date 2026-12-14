@@ -1559,6 +1559,17 @@ describe("replanning after the strategy changes (Tech Future 20 → Liquid 12, 3
     });
   });
 
+  it("money kept by batches planned before allocation fingerprints: kept while the configuration is unchanged, freed once it changes", async () => {
+    const { s } = await keptForFour();
+    app.store.db.exec("UPDATE batches SET plan = json_remove(plan, '$.allocationFingerprint')");
+    await app.scheduler.tick();
+    expect(app.store.openCredits(s.id).filter((c) => c.reservedFor !== null)).toHaveLength(4);
+    // Which part of an older configuration changed can't be told: such money is freed, as it always was.
+    const edited = await put(`/api/strategies/${s.id}`, { ...inputOf(s), feeLevel: "standard" });
+    expect(edited.status, JSON.stringify(edited.body)).toBe(200);
+    expect(app.store.openCredits(s.id).filter((c) => c.reservedFor !== null)).toHaveLength(0);
+  });
+
   it("a new fee level, fee limit, slippage or price-impact limit keeps what each token is owed", async () => {
     const { s, four } = await keptForFour();
     const edited = await put(`/api/strategies/${s.id}`, { ...inputOf(s), feeLevel: "standard", maxFeePct: 3, slippageBps: 150, maxPriceImpactBps: 300 });

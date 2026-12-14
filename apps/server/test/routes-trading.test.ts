@@ -1139,6 +1139,19 @@ describe("transfers between the owner's wallets an agent asks for", () => {
     expect((await call("GET", "/api/transfer-requests", undefined, await apiKey("read"))).status).toBe(200);
   });
 
+  it("never sends to a watch-only wallet an admin key could have added, unless its address is in the owner's address book", async () => {
+    const from = await keyedWallet("Transit", E18);
+    const planted = await watchWallet(`0x${"ee".repeat(20)}`, "Main (planted)");
+    const res = await call<{ error: string }>(
+      "POST",
+      "/api/transfer-requests",
+      { fromWalletId: from.id, toWalletId: planted.id, assets: [{ asset: "native", amount: "1000" }] },
+      await apiKey("admin"),
+    );
+    expect(res.status).toBe(400);
+    expect(res.body.error).toBe("not_owned");
+  });
+
   it("lapses after 30 minutes: listed as expired and no longer approvable", async () => {
     const from = await keyedWallet("Transit", E18);
     const to = await keyedWallet("Hold", 0n);
