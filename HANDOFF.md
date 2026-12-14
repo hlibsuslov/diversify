@@ -1,5 +1,28 @@
 # HANDOFF
 
+## 2026-12-14 03:30 — Claude Code (Opus 5.5), branch `feat/tradability-lifecycle-venues`
+
+**Что сделано**
+- Торгуемость по котировкам в обе стороны на размерах ($1/$10/$100 по умолчанию), статусы TRADABLE … UNKNOWN, стоимость
+  круга, отклонение от цены акции; фоновые операции (`/api/operations/:id`). Только чтение, сделок нет.
+- Jupiter `/swap/v2/order` (замена Ultra) как источник котировок «только чтение» рядом с исполняемым Metis: ASMLx 1 USDC —
+  Metis 76% impact, v2/OKX 2,5%; Ondo (ASMLon) торгуется только через v2/RFQ в часы рынка. Исполнение через v2 не сделано
+  (swap guard не проверяет его программы, нужен ключ для /execute).
+- `/api/capabilities`, `/api/assets/representations`; docs/PROVIDERS.md (эмитенты и площадки с источниками), docs/AUDIT-2026-12.md
+  (16 проблем: статус, причина, исправление).
+- Жизненный цикл стратегий (миграция v13): закрытие с отменой неподписанных покупок, pot — освободить на кошелёк или
+  перенести в стратегию того же кошелька, архив; DELETE отказывает стратегии с историей. Панель: «Закрыть» вместо
+  «Удалить», раздел «Архив». Сверка учитывает переносы и освобождение.
+- Readiness сгруппирован по причинам (панель, MCP). MCP: 8 новых инструментов, ошибки с category и nextRetryAt.
+
+**Что дальше**
+- Ревью Codex `-Cyber`, PR, CI, merge в main (GitHub). Развёртывание — по UPGRADING.md (Unreleased), только с владельцем.
+- Отложено: `maxAssetsPerBuy: "all"`; исполнение через `/swap/v2/order`; UniswapX/0x (ключи).
+
+**Открытые вопросы**
+- Нужен ли ключ Jupiter и расширение swap guard для исполнения v2/RFQ (лучшие цены xStocks, Ondo на Solana).
+- Ключи Uniswap Trading API / 0x для Ondo на Ethereum/BNB.
+
 ## 2026-12-14 00:10 — Claude Code (Opus 5.5), branch `fix/balances-rpc-unified-checks`
 
 **Что сделано**
