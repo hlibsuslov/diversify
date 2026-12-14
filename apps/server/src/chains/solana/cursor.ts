@@ -8,18 +8,25 @@ import { z } from "zod";
 export interface ScanCursor {
   height: bigint;
   sigs: Record<string, string>;
+  /**
+   * Signatures listed but not retrievable yet (a node that pruned or lags): fetched again on a growing wait, so one transaction no
+   * node serves holds up neither the scan of everything after it nor the RPC budget, and its deposit is still found later.
+   */
+  retry?: Record<string, { slot: string; attempts: number; nextAt: number }>;
 }
 
 const StoredCursor = z.object({
   v: z.literal(1),
   height: z.string().regex(/^\d+$/),
   sigs: z.record(z.string(), z.string()),
+  retry: z.record(z.string(), z.object({ slot: z.string().regex(/^\d+$/), attempts: z.number().int(), nextAt: z.number() })).optional(),
 });
 
 export function encodeCursor(cursor: ScanCursor): string {
   const sigs: Record<string, string> = {};
   for (const address of Object.keys(cursor.sigs).sort()) sigs[address] = cursor.sigs[address]!;
-  return JSON.stringify({ v: 1, height: cursor.height.toString(), sigs });
+  const retry = cursor.retry && Object.keys(cursor.retry).length ? cursor.retry : undefined;
+  return JSON.stringify({ v: 1, height: cursor.height.toString(), sigs, ...(retry ? { retry } : {}) });
 }
 
 export function decodeCursor(text: string): ScanCursor {
@@ -31,5 +38,5 @@ export function decodeCursor(text: string): ScanCursor {
   }
   const parsed = StoredCursor.safeParse(raw);
   if (!parsed.success) throw new Error("Invalid Solana scan cursor");
-  return { height: BigInt(parsed.data.height), sigs: parsed.data.sigs };
+  return { height: BigInt(parsed.data.height), sigs: parsed.data.sigs, ...(parsed.data.retry ? { retry: parsed.data.retry } : {}) };
 }

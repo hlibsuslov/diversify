@@ -56,7 +56,7 @@ import {
   type TxStatus,
 } from "../types.ts";
 import { WSOL_MINT, extractDeposits, receivedAmount, type ParsedTransaction } from "./balances.ts";
-import { decodeCursor, encodeCursor } from "./cursor.ts";
+import { decodeCursor, encodeCursor, type ScanCursor } from "./cursor.ts";
 import {
   assertDeliverableMint,
   classifyRecipientAccount,
@@ -126,6 +126,9 @@ const TRANSFER_CU_LIMIT = { native: 2_000, token: 80_000 };
 const RECIPIENT_ACCOUNT_MAX_PRIORITY_LAMPORTS = Number((TRANSFER_CU_PRICE.fast * BigInt(TRANSFER_CU_LIMIT.token)) / 1_000_000n);
 const SIGNATURE_PAGE = 1000;
 const TX_FETCH_CONCURRENCY = 6;
+/** A listed transaction no node returns yet is asked for again after 30 s, doubling, at most every 6 hours. */
+const TX_RETRY_BASE_MS = 30_000;
+const TX_RETRY_MAX_MS = 6 * 3_600_000;
 /** A blockhash is only declared dead this many blocks after its last valid height, to ride out lagging RPC nodes. */
 const EXPIRY_MARGIN_BLOCKS = 5n;
 const COMMITMENT_RANK: Record<Commitment, number> = { processed: 0, confirmed: 1, finalized: 2 };
@@ -233,6 +236,10 @@ export class SolanaDriver implements ChainDriver {
   private readonly swapFeeCache = new Map<FeeLevel, { fee: bigint; at: number }>();
   /** The last estimate per level, kept past its TTL: what a failed refresh falls back to (see FEE_ESTIMATE_STALE_MS). */
   private readonly lastSwapFee = new Map<FeeLevel, { fee: bigint; at: number }>();
+  /** One estimate per level at a time: callers that ask while it runs share it instead of queueing their own at Jupiter. */
+  private readonly swapFeeInflight = new Map<FeeLevel, Promise<bigint>>();
+  /** The SOL→USDC quote the estimates are built on, shared by the three levels while fresh. */
+  private estimateQuote: { raw: unknown; at: number } | null = null;
   /** Rent a wallet still needs per token (0 once its account exists, which stays true): kept a minute, 0 for good. */
   private readonly setupCostCache = new Map<string, { cost: bigint; at: number }>();
 
@@ -290,13 +297,30 @@ export class SolanaDriver implements ChainDriver {
       for (const e of settled) if (!e.failed) candidates.set(e.signature, e);
     }
 
+    // Transactions an earlier scan couldn't fetch are tried again once their wait is over; the others keep waiting.
+    const now = Date.now();
+    const retry: NonNullable<ScanCursor["retry"]> = {};
+    for (const [sig, r] of Object.entries(cursor.retry ?? {})) {
+      if (candidates.has(sig)) continue;
+      if (r.nextAt <= now) candidates.set(sig, { signature: sig, slot: BigInt(r.slot), failed: false });
+      else retry[sig] = r;
+    }
     const ordered = [...candidates.values()].sort((a, b) => (a.slot < b.slot ? -1 : a.slot > b.slot ? 1 : a.signature < b.signature ? -1 : 1));
-    const transactions = await mapLimit(ordered, TX_FETCH_CONCURRENCY, (e) => this.fetchTransaction(e.signature));
+    const transactions = await mapLimit(ordered, TX_FETCH_CONCURRENCY, (e) => this.fetchTransaction(e.signature).catch((err: unknown) => err as Error));
     const deposits: DetectedDeposit[] = [];
-    ordered.forEach((e, i) => deposits.push(...extractDeposits(e.signature, transactions[i]!, wallet)));
+    ordered.forEach((e, i) => {
+      const tx = transactions[i]!;
+      if (!(tx instanceof Error)) {
+        deposits.push(...extractDeposits(e.signature, tx, wallet));
+        return;
+      }
+      // Not now: the scan goes on past it, and this one is asked for again later (30 s, doubling, at most every 6 h).
+      const attempts = (cursor.retry?.[e.signature]?.attempts ?? 0) + 1;
+      retry[e.signature] = { slot: e.slot.toString(), attempts, nextAt: now + Math.min(TX_RETRY_BASE_MS * 2 ** (attempts - 1), TX_RETRY_MAX_MS) };
+    });
 
     const height = toHeight > cursor.height ? toHeight : cursor.height;
-    return { deposits, cursor: encodeCursor({ height, sigs: nextSigs }) };
+    return { deposits, cursor: encodeCursor({ height, sigs: nextSigs, retry }) };
   }
 
   /** The wallet plus its token accounts: a transfer into an existing token account never mentions the owner. */
@@ -677,7 +701,12 @@ export class SolanaDriver implements ChainDriver {
     const cached = this.swapFeeCache.get(level);
     if (cached && Date.now() - cached.at < FEE_ESTIMATE_TTL_MS) return detail(cached.fee, cached.at, false);
     try {
-      const fee = await this.freshSwapFee(level);
+      let inflight = this.swapFeeInflight.get(level);
+      if (!inflight) {
+        inflight = this.freshSwapFee(level).finally(() => this.swapFeeInflight.delete(level));
+        this.swapFeeInflight.set(level, inflight);
+      }
+      const fee = await inflight;
       return detail(fee, Date.now(), false);
     } catch (err) {
       const last = this.lastSwapFee.get(level);
@@ -691,7 +720,12 @@ export class SolanaDriver implements ChainDriver {
     if (this.chain !== "solana") return BASE_FEE_LAMPORTS;
 
     const priority = this.swapPriority(level);
-    const { raw } = await this.jupiter.quote({ inputMint: WSOL_MINT, outputMint: USDC_MINT, amount: ESTIMATE_QUOTE_AMOUNT, slippageBps: 100 });
+    // Each level costs one /swap call; the quote under them is fetched once per TTL (Jupiter keyless allows one call in 2 s).
+    if (!this.estimateQuote || Date.now() - this.estimateQuote.at >= FEE_ESTIMATE_TTL_MS) {
+      const q = await this.jupiter.quote({ inputMint: WSOL_MINT, outputMint: USDC_MINT, amount: ESTIMATE_QUOTE_AMOUNT, slippageBps: 100 });
+      this.estimateQuote = { raw: q.raw, at: Date.now() };
+    }
+    const raw = this.estimateQuote.raw;
     // Uncapped on purpose: the price is read here and capped below, since a capped price would read as the cap.
     const swap = await this.jupiter.swap({
       quoteResponse: raw,
