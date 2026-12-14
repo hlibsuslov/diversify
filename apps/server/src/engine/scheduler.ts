@@ -98,6 +98,8 @@ export interface TokenMinimums {
   reservedUsd: Map<string, number>;
   /** Why the minimums are not known, when they are not. */
   note: string | null;
+  /** The network fee of one buy, USD (the cheapest asset of the pot's); absent when unknown. */
+  legFeeUsd?: number;
 }
 
 /** Why a pot is spent: on its schedule (false), or now because the owner or an API key asked for it. */
@@ -293,7 +295,15 @@ export class BatchScheduler {
     if (typeof fees === "string") return { technicalUsd: null, economicUsd: null, reservedUsd, note: fees };
     // The smallest buy any of the pot's assets can make: the cheapest network fee sets it.
     const smallest = (pct: number) => Math.max(s.minTradeUsd ?? 0, Math.min(...fees.map((f) => minBuyUsd(f.feeUsd, pct))));
-    return { technicalUsd: smallest(s.maxFeePct), economicUsd: smallest(planFeePct(s)), reservedUsd, note: null };
+    // A shared fee budget lets one buy pay up to its per-buy cap; the batch's own budget is checked over the basket (basketMinimum).
+    const pooled = pooledFees(s);
+    return {
+      technicalUsd: smallest(pooled ? legFeePct(s) : s.maxFeePct),
+      economicUsd: smallest(pooled ? legFeePct(s) : planFeePct(s)),
+      reservedUsd,
+      note: null,
+      legFeeUsd: Math.min(...fees.map((f) => f.feeUsd)),
+    };
   }
 
   /** USD of the pot's real money (null without a price for every asset of it; 0 when empty). */
@@ -623,12 +633,30 @@ export class BatchScheduler {
       ...(!keep && exclude.size ? { exclude } : {}),
       ...(hold ? { hold: true } : {}),
     };
-    // With a shared budget the batch buys at most as many legs as feePct of it pays for (the per-buy floor alone would allow more).
+    // A shared budget: the buys made now pay at most feePct of what they spend, together. Without holding, the legs left out give their
+    // share to the others, so the whole batch is spent and pays for floor(feePct of it / one buy's fee) legs.
     const pooledLegFeeUsd = spendFees?.reduce((sum, f) => sum + f.feeUsd, 0) ?? 0;
-    if (pooled && batchUsd !== null && pooledLegFeeUsd > 0) {
-      input = { ...input, maxLegs: Math.max(1, Math.floor(((feePct / 100) * batchUsd) / pooledLegFeeUsd + 1e-9)) };
-    }
+    const sharing = pooled && batchUsd !== null && pooledLegFeeUsd > 0;
+    if (sharing && !hold) input = { ...input, maxLegs: Math.max(1, Math.floor(((feePct / 100) * batchUsd!) / pooledLegFeeUsd + 1e-9)) };
     let legs = splitBatch(input);
+    // Holding, the legs left out keep their money, which pays for nothing now: the largest legs whose fees together stay within feePct
+    // of what they spend are bought (larger legs have more room, so it is the longest such run from the largest), the rest kept.
+    if (sharing && hold) {
+      const buyable = legs.filter((l) => !l.small).sort((a, b) => b.shareBps - a.shareBps);
+      let n = 0;
+      let spent = 0;
+      for (const l of buyable) {
+        const legUsd = (l.shareBps / 10_000) * batchUsd!;
+        if ((n + 1) * pooledLegFeeUsd > (feePct / 100) * (spent + legUsd) + 1e-12) break;
+        n++;
+        spent += legUsd;
+      }
+      if (n === 0) legs = legs.map((l) => ({ ...l, small: true as const }));
+      else if (n < buyable.length) {
+        input = { ...input, maxLegs: n };
+        legs = splitBatch(input);
+      }
+    }
     if (!legs.length) {
       if (batchUsd === null || input.minLegUsd === null || batchUsd >= input.minLegUsd) return "Nothing to buy";
       return `Accumulating: ${usdText(batchUsd)} in the pot, below the ${usdText(s.minTradeUsd ?? 0)} minimum trade`;
@@ -657,7 +685,7 @@ export class BatchScheduler {
           ...input,
           batchUsd: batchUsd - refill.usd,
           minLegUsd: Math.max(s.minTradeUsd ?? 0, legFloor(rest, legPct)) || null,
-          ...(budget !== undefined ? { maxLegs: budget } : {}),
+          ...(budget !== undefined ? { maxLegs: Math.min(budget, input.maxLegs ?? budget) } : {}),
         };
         const refilledLegs = splitBatch(refilled);
         if (buyingOf(refilledLegs).length) {

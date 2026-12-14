@@ -240,5 +240,14 @@ export const StrategyReadiness = z.object({
       nextCheckAt: z.string().nullable(),
     }),
   ),
+  /**
+   * What it takes for one batch to buy every token of the basket at once, from today's network fee: the batch (the largest of each
+   * token's smallest buy over its weight; with a shared fee budget also every buy's fee over the limit) and the deposit that makes it
+   * (the batch over the strategy's share of a deposit). Null where a fee or price can't be told. A rough guide: routes, liquidity and
+   * account deposits can still hold a token back.
+   */
+  basketMinimum: z
+    .object({ batchUsd: z.number().nullable(), depositUsd: z.number().nullable(), tokens: z.number().int(), note: z.string().nullable() })
+    .optional(),
 });
 export type StrategyReadiness = z.infer<typeof StrategyReadiness>;
