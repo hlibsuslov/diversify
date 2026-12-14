@@ -68,6 +68,15 @@ export function registerAssetRoutes(r: ZodApi, app: App): void {
         "Split the tokens over several assessments, one after the other, or quote fewer sizes.",
       );
     }
+    const unknown = tokens.filter((t) => !app.store.getToken(chain, normalizeAsset(chain, t)));
+    if (unknown.length) {
+      throw new HttpError(
+        400,
+        "not_in_catalog",
+        `Not in the catalog: ${unknown.slice(0, 5).join(", ")}${unknown.length > 5 ? ", ..." : ""}`,
+        "Find them with search_tokens, or have them imported first (import_token, admin scope).",
+      );
+    }
     try {
       return app.operations.start(
         "tradability",

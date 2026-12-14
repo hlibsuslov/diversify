@@ -63,7 +63,7 @@ export const Tradability = z.object({
   sizes: z.array(SizeAssessment),
   /** The largest size of the ladder that is TRADABLE or TRADABLE_WITH_LIMITS, USD; null when none. */
   maxTradableUsd: z.number().nullable(),
-  /** The status at the smallest size quoted, or the most telling one when they disagree. */
+  /** The status at the smallest size quoted; larger sizes are in `sizes`, the largest that works in maxTradableUsd. */
   status: TradabilityStatus,
 });
 export type Tradability = z.infer<typeof Tradability>;

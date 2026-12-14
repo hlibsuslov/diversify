@@ -193,11 +193,13 @@ export class JupiterClient {
     if (!parsed.success) throw new JupiterError("Jupiter order quote has an unexpected shape", null, null);
     const d = parsed.data;
     const impact = d.priceImpactPct === undefined || d.priceImpactPct === null ? null : Number(d.priceImpactPct);
+    // Third-party text: kept short and printable before it is stored or shown.
+    const clean = (s: string | null | undefined, max: number) => (s ? s.replace(/[\u0000-\u001f\u007f]/g, " ").slice(0, max) : null);
     return {
       outAmount: d.outAmount ? BigInt(d.outAmount) : null,
       priceImpactBps: impact !== null && Number.isFinite(impact) ? Math.round(Math.max(0, impact) * 10_000) : null,
-      router: d.router ?? null,
-      error: d.error ?? d.errorMessage ?? null,
+      router: clean(d.router, 40),
+      error: clean(d.error ?? d.errorMessage, 200),
     };
   }
 

@@ -1329,6 +1329,11 @@ describe("tradability: buy and sell quotes at sizes, never TVL", () => {
     expect(tsla!.sizes[0]).toMatchObject({ status: "PROVIDER_UNAVAILABLE" });
   });
 
+  it("an address not in the catalog is refused, never imported", async () => {
+    const res = await call<{ error: string }>("POST", "/api/tradability", { chain: "mock", tokens: ["0x00000000000000000000000000000000000dead1"] });
+    expect(res.body).toMatchObject({ error: "not_in_catalog" });
+  });
+
   it("an assessment is bounded: too many token sizes at once are refused with what to do instead", async () => {
     const res = await call<{ error: string; nextAction: string }>("POST", "/api/tradability", {
       chain: "mock",

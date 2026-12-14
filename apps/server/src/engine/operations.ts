@@ -37,6 +37,7 @@ export class Operations {
    */
   start(kind: string, total: number, run: (step: (done: number) => void) => Promise<unknown>, opts: { maxOfKind?: number } = {}): Operation {
     if (this.running.size >= MAX_RUNNING) throw new Error(`${MAX_RUNNING} operations are already running; wait for one to finish`);
+    this.prune();
     const same = [...this.running.values()].filter((k) => k === kind).length;
     if (opts.maxOfKind !== undefined && same >= opts.maxOfKind) throw new Error(`A ${kind} operation is already running; wait for it to finish`);
     const now = new Date().toISOString();
@@ -67,6 +68,14 @@ export class Operations {
       })
       .finally(() => this.running.delete(op.id));
     return op;
+  }
+
+  /** Finished operations older than a day go. */
+  private prune(): void {
+    const cutoff = new Date(Date.now() - KEEP_MS).toISOString();
+    this.store.db
+      .prepare("DELETE FROM settings WHERE key LIKE 'op:%' AND json_extract(value, '$.status') != 'running' AND json_extract(value, '$.updatedAt') < ?")
+      .run(cutoff);
   }
 
   private save(op: Operation): void {

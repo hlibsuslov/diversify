@@ -18,6 +18,7 @@ let app: App;
 beforeEach(async () => {
   dir = mkdtempSync(join(tmpdir(), "diversify-tradability-"));
   app = await createApp(loadConfig({ DIVERSIFY_DATA_DIR: dir, DIVERSIFY_CHAINS: "mock", DIVERSIFY_AUTH: "none" }));
+  await app.catalog.ensure("mock", mBTC); // assessments read catalog tokens only
 });
 afterEach(() => {
   vi.restoreAllMocks();
@@ -87,6 +88,35 @@ describe("assessTradability", () => {
     expect((await assess([1])).sizes[0]!.status).toBe("MARKET_CLOSED");
     vi.spyOn(app.chains.mock, "quote").mockRejectedValueOnce(new Error("something odd"));
     expect((await assess([1])).sizes[0]!.status).toBe("UNKNOWN");
+  });
+
+  it("assesses only catalog tokens: a read-only key can't make the engine import or store arbitrary addresses", async () => {
+    const { NotInCatalogError } = await import("../src/engine/tradability.ts");
+    await expect(assessTradability(app, { chain: "mock", token: "0x00000000000000000000000000000000000dead1", sizesUsd: [1] })).rejects.toBeInstanceOf(
+      NotInCatalogError,
+    );
+    expect(app.store.getToken("mock", "0x00000000000000000000000000000000000dead1")).toBeNull();
+  });
+
+  it("a failing read-only venue costs its own line, not the assessment", async () => {
+    Object.assign(app.chains.mock, {
+      readOnlyQuotes: async () => {
+        throw new Error("venue\u0000 down");
+      },
+    });
+    const t = await assess([1]);
+    expect(t.sizes[0]).toMatchObject({ status: "TRADABLE", alternatives: [{ executable: false, amountOut: null, error: expect.stringMatching(/down/) }] });
+  });
+
+  it("waits while a buy is due, so quotes never starve execution", async () => {
+    const due = vi.spyOn(app.store, "executionsByStatus").mockReturnValueOnce([{ status: "quoted", nextAttemptAt: 0 }] as never);
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const pending = assess([1]);
+    await vi.advanceTimersByTimeAsync(3_000);
+    const t = await pending;
+    vi.useRealTimers();
+    expect(due).toHaveBeenCalledTimes(2);
+    expect(t.sizes[0]!.status).toBe("TRADABLE");
   });
 
   it("keeps the last assessment, by normalized address", async () => {

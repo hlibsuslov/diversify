@@ -14,6 +14,28 @@ import { classifyFailure } from "./failure.ts";
  */
 
 export const DEFAULT_SIZES_USD = [1, 10, 100];
+
+export class NotInCatalogError extends Error {
+  constructor(token: string) {
+    super(`${token} is not in the catalog`);
+    this.name = "NotInCatalogError";
+  }
+}
+
+/**
+ * Quotes share the venue's rate limit with real buys: an assessment waits while buys are due (pending and due now, being
+ * quoted or simulated), up to two minutes per size, so analysis never starves execution.
+ */
+const YIELD_MAX_MS = 120_000;
+const YIELD_STEP_MS = 3_000;
+async function yieldToBuys(store: Store): Promise<void> {
+  const until = Date.now() + YIELD_MAX_MS;
+  while (Date.now() < until) {
+    const due = store.executionsByStatus(["pending", "quoted", "simulated"]).some((e) => e.status !== "pending" || e.nextAttemptAt <= Date.now());
+    if (!due) return;
+    await new Promise((resolve) => setTimeout(resolve, YIELD_STEP_MS));
+  }
+}
 /** Above this price impact (1%) or round-trip cost (3%) a size is tradable with limits. */
 const LIMITS_IMPACT_BPS = 100;
 const LIMITS_ROUND_TRIP_PCT = 3;
@@ -62,7 +84,12 @@ export async function assessTradability(
   const stable = CHAIN_STABLES[i.chain][0];
   if (!stable) throw new Error(`No stablecoin to quote against on ${CHAINS[i.chain].name}`);
   const quoteAsset = normalizeAsset(i.chain, stable.address);
-  const meta = await deps.catalog.ensure(i.chain, token).catch(() => null);
+  // Only tokens already in the catalog: an assessment adds nothing to it (importing a token is an admin action), so what a
+  // read-only key can make the engine store stays bounded by the catalog.
+  const meta = deps.store.getToken(i.chain, token);
+  if (!meta && !CHAIN_STABLES[i.chain].some((s) => normalizeAsset(i.chain, s.address) === token)) {
+    throw new NotInCatalogError(token);
+  }
   const stableDecimals = await deps.catalog.decimals(i.chain, quoteAsset);
   const maxImpact = i.maxImpactBps ?? 300;
   const wallet = quoteWallet(i.chain);
@@ -79,7 +106,16 @@ export async function assessTradability(
       sizes.push({ ...base, status: "HALTED", reason: "the issuer halted trading" });
       continue;
     }
-    const alternatives = driver.readOnlyQuotes ? (await driver.readOnlyQuotes({ assetIn: quoteAsset, assetOut: token, amountIn })).map(readOnlyVenue) : [];
+    await yieldToBuys(deps.store);
+    // Optional and read-only: a venue that fails here costs its own line, never the assessment.
+    const alternatives = driver.readOnlyQuotes
+      ? await driver
+          .readOnlyQuotes({ assetIn: quoteAsset, assetOut: token, amountIn })
+          .then((qs) => qs.map(readOnlyVenue))
+          .catch((err: unknown) => [
+            { source: "read-only", router: null, executable: false, amountOut: null, priceImpactBps: null, error: errorMessage(err).slice(0, 200) },
+          ])
+      : [];
     let buy: SwapQuote;
     try {
       buy = await driver.quote({ assetIn: quoteAsset, assetOut: token, amountIn, slippageBps: 100, wallet });
