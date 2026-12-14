@@ -106,3 +106,68 @@ describe("closing a strategy", () => {
     expect(calls[1]!.body).toEqual({ pot: { action: "release" }, confirm: "CLOSE STRATEGY" });
   });
 });
+
+describe("the other asset and lifecycle tools", () => {
+  it("get_capabilities lists enabled chains with which venues execute, reference sources and issuers", async () => {
+    const { api } = fakeApi({
+      "GET /api/capabilities": {
+        body: {
+          chains: [
+            {
+              chain: "solana",
+              enabled: true,
+              venues: [
+                { id: "jupiter-metis", executable: true, note: "" },
+                { id: "jupiter-order", executable: false, note: "" },
+              ],
+            },
+            { chain: "ethereum", enabled: false, venues: [] },
+          ],
+          referencePrices: [{ id: "pyth", configured: false, note: "" }],
+          issuers: [{ provider: "xstocks", chain: "solana", tokens: 1542, withLiquidity: 80 }],
+          features: [],
+        },
+      },
+    });
+    const text = textOf(await tool("get_capabilities").call({}, createToolContext(api)));
+    expect(text).toContain("solana: jupiter-metis, jupiter-order (quotes only)");
+    expect(text).not.toContain("ethereum");
+    expect(text).toContain("pyth NOT configured");
+    expect(text).toContain("xstocks on solana: 1542 (80 with liquidity data)");
+  });
+
+  it("analyze_basket starts a basket assessment and reports a failed operation as such", async () => {
+    const failed = { ...op("failed"), error: "provider down" };
+    const { api, calls } = fakeApi({ "POST /api/baskets/b1/tradability": { body: failed } });
+    const text = textOf(await tool("analyze_basket").call({ basketId: "b1", amountUsd: 3.8 }, createToolContext(api)));
+    expect(calls[0]).toMatchObject({ body: { amountUsd: 3.8 } });
+    expect(text).toContain("failed");
+    expect(text).toContain("provider down");
+  });
+
+  it("preview_strategy_close says what closing would cancel and where the pot can go", async () => {
+    const preview = {
+      strategyId: "s1",
+      name: "Tech Future 20",
+      lifecycle: "active",
+      closable: true,
+      blockers: [],
+      pot: [{ asset: "USDT", symbol: "USDT", amount: "630202", simulated: false }],
+      cancellable: [{ executionId: "e1", asset: "USDT", status: "pending" }],
+      unsettled: [],
+      transferTargets: [{ strategyId: "s2", name: "Savings" }],
+      openRuns: 0,
+      note: "Tokens already bought stay in the wallet: closing sells nothing and sends nothing anywhere.",
+    };
+    const { api } = fakeApi({ "GET /api/strategies/s1/close-preview": { body: preview } });
+    const text = textOf(await tool("preview_strategy_close").call({ strategyId: "s1" }, createToolContext(api)));
+    expect(text).toContain("630202 base units of «USDT»");
+    expect(text).toContain("Cancelled on close: 1 unsigned buy(s)");
+    expect(text).toContain("«Savings» [id s2]");
+  });
+
+  it("archive_strategy archives and names it", async () => {
+    const { api } = fakeApi({ "POST /api/strategies/s1/archive": { body: strategyFixture({ lifecycle: "archived", closedAt: now }) } });
+    expect(textOf(await tool("archive_strategy").call({ strategyId: "s1" }, createToolContext(api)))).toContain("archived");
+  });
+});
