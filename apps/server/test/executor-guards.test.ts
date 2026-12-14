@@ -15,6 +15,7 @@ import { publicExecution, setVaultMeta, type ExecutionRow, type NewExecution } f
 import { BOOK_KEY } from "../src/engine/address-book.ts";
 import { Executor, nativeFeeReserve } from "../src/engine/executor.ts";
 import { walletAad } from "../src/vault/vault.ts";
+import { SwapSimulationError, programFailure } from "../src/chains/solana/program-error.ts";
 
 /**
  * Every guard of the executor, each in both directions: one test where it fires (nothing is signed, or the money goes back to
@@ -1146,6 +1147,38 @@ describe("executor guards on the simulator chain", () => {
 });
 
 // =====================================================================================================================
+
+describe("a swap whose simulation keeps failing in its route (Jupiter 0x1772)", () => {
+  onApp();
+  const VENUE = "whirLbMiicVdio4qvUfM5KAg6Ct8VwpYzGff3uctyCc";
+  const routeFails = () => {
+    const error = "Error processing Instruction 3: custom program error: 0x1772";
+    const failure = programFailure(error, [`Program ${VENUE} failed: custom program error: 0x1772`]);
+    vi.spyOn(app.chains.mock, "buildSwap").mockRejectedValue(new SwapSimulationError("Jupiter simulated the swap and it fails", error, failure));
+  };
+
+  it("is retried with a fresh quote while it has attempts left", async () => {
+    const w = await wallet();
+    const s = await strategy(w);
+    routeFails();
+    const after = await drive(autoBuy(w, s).id, 1);
+    expect(after.status).toBe("pending");
+    expect(after.error).toMatch(/A venue inside the route failed.*retrying/);
+  });
+
+  it("then sets the token aside with a growing wait instead of failing and pausing the strategy", async () => {
+    const w = await wallet();
+    const s = await strategy(w);
+    routeFails();
+    const leg = autoBuy(w, s);
+    app.store.db.prepare("UPDATE executions SET attempts = 5 WHERE id = ?").run(leg.id);
+    const after = await drive(leg.id, 1);
+    expect(after.status).toBe("skipped");
+    expect(after.error).toMatch(/^Deferred: a venue in the route kept failing/);
+    expect(app.store.db.prepare("SELECT COUNT(*) AS n FROM asset_status").get()).toEqual({ n: 1 });
+    expect(app.store.getKv(`cooldown:${s.id}`)).toBeNull();
+  });
+});
 
 describe("stock trading hours: stock legs buy during the US session, the rest of the basket as usual", () => {
   onApp();

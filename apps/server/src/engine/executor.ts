@@ -1393,8 +1393,18 @@ export class Executor {
     const autoBuy = e.kind === "auto_buy" && isPotFunded(e) && e.assetOut !== null;
     // The token itself can't be bought (no route, not tradable): asking again in a few seconds can't change that. The buy goes back
     // to the pot at once, the token is set aside with a growing wait, and the rest of the basket goes on.
-    if (autoBuy && !(err instanceof PermanentError) && failure.class === "asset" && !failure.retryable) {
-      const reason = `${failure.code === "not_tradable" ? "the token is not tradable" : "no route"}: ${message}`;
+    // A market failure (a swap's simulation failing on slippage or on a venue in its route) that outlived its attempts is the token's, too:
+    // it waits with a growing delay instead of failing and pausing the whole strategy, whose next batch would plan the same buy again.
+    const marketExhausted = failure.class === "market" && e.attempts >= MAX_ATTEMPTS;
+    if (autoBuy && !(err instanceof PermanentError) && ((failure.class === "asset" && !failure.retryable) || marketExhausted)) {
+      const why: Record<string, string> = {
+        not_tradable: "the token is not tradable",
+        token_account: "a token account is not what the swap expects",
+        swap_slippage: "the price kept moving past the quote",
+        swap_route: "a venue in the route kept failing",
+        swap_unknown: "the swap kept failing in simulation",
+      };
+      const reason = `${why[failure.code] ?? "no route"}: ${message}`;
       this.finish(e, { status: "skipped", error: `Deferred: ${reason}; returned to the pot` }, reason);
       this.applyHold(e, { scope: "asset", code: failure.code, class: failure.class }, reason);
       this.bus.log("info", "executor.skipped", `Deferred: ${reason}`, { executionId: e.id, strategyId: e.strategyId });
