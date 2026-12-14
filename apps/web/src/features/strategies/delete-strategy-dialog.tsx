@@ -1,8 +1,8 @@
 import { useState } from "react";
 import { toast } from "sonner";
-import type { Strategy, Wallet } from "@diversify/shared";
+import { formatUnits, type ClosePotAction, type Strategy, type Wallet } from "@diversify/shared";
 import { ConfirmDialog } from "@/components/common/confirm-dialog";
-import { useDeleteStrategy } from "@/hooks/use-strategies";
+import { useClosePreview, useCloseStrategy, useDeleteStrategy } from "@/hooks/use-strategies";
 import { useWalletBalances } from "@/hooks/use-wallets";
 import { useT } from "@/lib/i18n";
 import { ChoiceCards } from "./strategy-ui";
@@ -17,41 +17,94 @@ interface Props {
    */
   wallet: Wallet | undefined;
   onClose: () => void;
-  /** Called after the delete when the owner chose to sweep the wallet. */
+  /** Called after closing when the owner chose to sweep the wallet. */
   onSweep: (wallet: Wallet) => void;
 }
 
 /**
- * Deletes a strategy. The server only removes the strategy: its wallet, key and money stay. When that money would be
- * left on an address no strategy uses, the owner picks first: sweep it (Send opens after the delete) or keep it there.
+ * Removes a strategy from use. A draft (no money ever moved through it) is deleted. Any other is closed: its unsigned buys
+ * are cancelled, its pot is released to the wallet or moved to another strategy on the same wallet, buys already sent settle,
+ * and it is archived with its history. Nothing is sold and nothing is sent anywhere. When the money would be left on an
+ * address no strategy uses, the owner can sweep it afterwards (Send opens).
  */
 export function DeleteStrategyDialog({ strategy, wallet, onClose, onSweep }: Props) {
   const t = useT();
+  const draft = strategy?.lifecycle === "draft";
   const remove = useDeleteStrategy();
+  const close = useCloseStrategy();
+  const preview = useClosePreview(strategy && !draft ? strategy.id : undefined);
+  const [pot, setPot] = useState<string>("release");
   const [choice, setChoice] = useState<FundsChoice | "">("");
   const keyed = wallet?.hasKey ? wallet : undefined;
   const balances = useWalletBalances(keyed?.id);
   const held = (balances.data ?? []).filter((b) => b.amount !== "0");
-  // Balances that could not be read may hide money: ask rather than guess.
-  const ask = keyed !== undefined && (balances.isError || held.length > 0);
+  const targets = preview.data?.transferTargets ?? [];
+  // Balances that could not be read may hide money: ask rather than guess. Only when nothing else will invest it.
+  const ask = keyed !== undefined && pot === "release" && (balances.isError || held.length > 0);
+  const potAction: ClosePotAction = pot === "release" ? { action: "release" } : { action: "transfer", strategyId: pot };
+  const decimals = (asset: string) => strategy?.state.pot.find((p) => p.asset === asset)?.decimals ?? null;
 
   return (
     <ConfirmDialog
       open={strategy !== null}
       onOpenChange={(o) => !o && onClose()}
-      title={t("strategies.list.deleteTitle", { name: strategy?.name ?? "" })}
-      description={t("strategies.list.deleteDesc")}
-      confirmLabel={t("strategies.list.deleteConfirm")}
+      title={t(draft ? "strategies.list.deleteTitle" : "strategies.close.title", { name: strategy?.name ?? "" })}
+      description={t(draft ? "strategies.list.deleteDraftDesc" : "strategies.close.desc")}
+      confirmLabel={t(draft ? "strategies.list.deleteConfirm" : "strategies.close.confirm")}
       destructive
-      pending={remove.isPending}
-      disabled={(keyed !== undefined && balances.isPending) || (ask && !choice)}
+      pending={remove.isPending || close.isPending}
+      disabled={(!draft && !preview.data?.closable) || (keyed !== undefined && balances.isPending) || (ask && !choice)}
       onConfirm={async () => {
         if (!strategy) return;
-        await remove.mutateAsync(strategy.id);
-        toast.success(t("strategies.list.deleted"));
+        if (draft) {
+          await remove.mutateAsync(strategy.id);
+          toast.success(t("strategies.list.deleted"));
+          return;
+        }
+        const res = await close.mutateAsync({ id: strategy.id, pot: potAction });
+        toast.success(t(res.strategy.lifecycle === "archived" ? "strategies.close.archived" : "strategies.close.settling", { name: strategy.name }));
         if (ask && choice === "sweep") onSweep(keyed);
       }}
     >
+      {!draft && preview.data && (
+        <div className="flex flex-col gap-3 text-sm">
+          <ul className="flex flex-col gap-1 text-muted-foreground">
+            {preview.data.pot.length > 0 ? (
+              <li>
+                {t("strategies.close.pot", {
+                  amounts: preview.data.pot
+                    .map((p) => {
+                      const d = decimals(p.asset);
+                      return `${d === null ? p.amount : formatUnits(p.amount, d)} ${p.symbol ?? ""}`.trim();
+                    })
+                    .join(", "),
+                })}
+              </li>
+            ) : (
+              <li>{t("strategies.close.potEmpty")}</li>
+            )}
+            {preview.data.cancellable.length > 0 && <li>{t.plural("strategies.close.cancellable", preview.data.cancellable.length)}</li>}
+            {preview.data.unsettled.length > 0 && <li>{t.plural("strategies.close.unsettled", preview.data.unsettled.length)}</li>}
+            <li>{t("strategies.close.holdings")}</li>
+          </ul>
+          {preview.data.pot.length > 0 && targets.length > 0 && (
+            <ChoiceCards<string>
+              value={pot}
+              onValueChange={setPot}
+              label={t("strategies.close.potChoice")}
+              columns={1}
+              choices={[
+                { value: "release", label: t("strategies.close.release"), hint: t("strategies.close.releaseHint") },
+                ...targets.map((target) => ({
+                  value: target.strategyId,
+                  label: t("strategies.close.transfer", { name: target.name }),
+                  hint: t("strategies.close.transferHint"),
+                })),
+              ]}
+            />
+          )}
+        </div>
+      )}
       {ask && (
         <div className="flex flex-col gap-3">
           <p className="text-sm">

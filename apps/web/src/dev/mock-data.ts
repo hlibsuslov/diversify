@@ -1141,7 +1141,25 @@ export function buildStrategies(): Strategy[] {
       updatedAt: iso(9 * DAY),
       state: emptyState(),
     },
-  ] as Strategy[];
+    {
+      ...base,
+      id: "s_old",
+      name: "Old ETH accumulation",
+      enabled: false,
+      lifecycle: "archived",
+      closedAt: iso(12 * DAY),
+      walletId: "w_eth1",
+      chain: "ethereum",
+      triggerAssets: ["*"],
+      percentBps: 1000,
+      allocation: { mode: "basket", basketId: "b_blue" },
+      schedule: { mode: "per_deposit" },
+      destination: { mode: "hold" },
+      createdAt: iso(90 * DAY),
+      updatedAt: iso(12 * DAY),
+      state: emptyState(),
+    },
+  ].map((s) => ({ lifecycle: s.enabled ? "active" : "paused", closedAt: null, ...s })) as Strategy[];
 }
 
 // ---------- Activity ----------

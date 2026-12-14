@@ -879,7 +879,7 @@ const saveStrategy = (existing: Strategy | undefined, body: Json): Strategy => {
   // and both are returned.
   const catchUpBps = existing && body.catchUpBps === undefined && body.rebalance === undefined ? existing.catchUpBps : catchUpOf(body);
   const next = {
-    ...(existing ?? { id: seed.newId("s"), createdAt: now }),
+    ...(existing ?? { id: seed.newId("s"), createdAt: now, lifecycle: "draft", closedAt: null }),
     ...body,
     catchUpBps,
     rebalance: rebalanceOf(catchUpBps),
@@ -894,6 +894,32 @@ const saveStrategy = (existing: Strategy | undefined, body: Json): Strategy => {
 route("POST", "/strategies", ({ body }) => saveStrategy(undefined, body));
 route("PUT", "/strategies/:id", ({ params, body }) => saveStrategy(find(db.strategies, params.id, "Strategy"), body));
 route("PATCH", "/strategies/:id", ({ params, body }) => withState(Object.assign(find(db.strategies, params.id, "Strategy"), body)));
+route("GET", "/strategies/:id/close-preview", ({ params }) => {
+  const s = find(db.strategies, params.id, "Strategy");
+  return {
+    strategyId: s.id,
+    name: s.name,
+    lifecycle: s.lifecycle,
+    closable: s.lifecycle !== "archived",
+    blockers: [],
+    pot: s.state.pot.map((p) => ({ asset: p.asset, symbol: p.symbol, amount: p.amount, simulated: false })),
+    cancellable: [],
+    unsettled: [],
+    transferTargets: db.strategies
+      .filter((o) => o.id !== s.id && o.walletId === s.walletId && (o.lifecycle === "active" || o.lifecycle === "paused" || o.lifecycle === "draft"))
+      .map((o) => ({ strategyId: o.id, name: o.name })),
+    openRuns: 0,
+    note: "Tokens already bought stay in the wallet: closing sells nothing and sends nothing anywhere.",
+  };
+});
+route("POST", "/strategies/:id/close", ({ params, body }) => {
+  const s = find(db.strategies, params.id, "Strategy");
+  const target = body.pot?.action === "transfer" ? find(db.strategies, body.pot.strategyId, "Strategy") : null;
+  const moved = s.state.pot.length;
+  if (target) target.state = { ...target.state, pot: [...target.state.pot, ...s.state.pot] };
+  Object.assign(s, { enabled: false, lifecycle: "archived", closedAt: new Date().toISOString(), state: { ...s.state, pot: [], potUsd: 0 } });
+  return { strategy: withState(s), cancelled: 0, moved, supersededRuns: 0 };
+});
 route("DELETE", "/strategies/:id", ({ params }) => {
   find(db.strategies, params.id, "Strategy");
   db.strategies = db.strategies.filter((s) => s.id !== params.id);

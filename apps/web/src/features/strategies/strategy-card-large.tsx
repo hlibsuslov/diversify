@@ -14,7 +14,7 @@ import { GasStatus, WalletAddress } from "./address-bits";
 import { BasketMix } from "./basket-mix";
 import { LastBuys } from "./last-buys";
 import { CardControls, nextBuyText, OPEN_LINK, type CardActions } from "./strategy-card-parts";
-import { potTarget, StatusPill } from "./strategy-state";
+import { idleLabel, potTarget, StatusPill } from "./strategy-state";
 import { Heading } from "./strategy-ui";
 import { scheduleWords, sourceWords } from "./strategy-words";
 
@@ -23,7 +23,7 @@ function PotAndRules({ strategy: s }: { strategy: Strategy }) {
   const t = useT();
   const target = potTarget(s);
   const pot = s.state.potUsd ?? 0;
-  const next = s.enabled ? nextBuyText(s, t) : t("home.brief.paused");
+  const next = s.enabled ? nextBuyText(s, t) : t(idleLabel(s));
   const feeLevel = t(`strategies.fee.${s.feeLevel}`);
   const feeLimit = formatPct(s.maxFeePct, { digits: Number.isInteger(s.maxFeePct) ? 0 : 1 });
   return (

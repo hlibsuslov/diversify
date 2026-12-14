@@ -12,11 +12,18 @@ export function basketName(baskets: Basket[], id: string | null): string | undef
   return id ? baskets.find((b) => b.id === id)?.name : undefined;
 }
 
-type Status = "paused" | "waiting" | "active";
+type Status = "closing" | "paused" | "waiting" | "active";
 
-export const strategyStatus = (s: Strategy): Status => (!s.enabled ? "paused" : s.state.waitingReason ? "waiting" : "active");
+/** Closed, its last buys still settling: shown instead of "paused", since it can't be turned on again. */
+export const isClosing = (s: Strategy) => s.lifecycle === "closing" || s.lifecycle === "settlement_pending";
+
+export const strategyStatus = (s: Strategy): Status => (isClosing(s) ? "closing" : !s.enabled ? "paused" : s.state.waitingReason ? "waiting" : "active");
+
+/** The line a strategy that isn't running shows. */
+export const idleLabel = (s: Strategy) => (isClosing(s) ? "strategies.close.closing" : "home.brief.paused");
 
 const STATUS = {
+  closing: { variant: "neutral", label: "strategies.cards.status.closing" },
   paused: { variant: "neutral", label: "home.brief.paused" },
   waiting: { variant: "info", label: "strategies.cards.status.waiting" },
   active: { variant: "success", label: "strategies.cards.status.active" },

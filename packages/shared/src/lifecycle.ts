@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { BaseUnits, StrategyLifecycle } from "./api.ts";
+import { BaseUnits, Strategy, StrategyLifecycle } from "./api.ts";
 
 const Id = z.string().min(1);
 
@@ -42,3 +42,14 @@ export const StrategyClosePreview = z.object({
   note: z.string(),
 });
 export type StrategyClosePreview = z.infer<typeof StrategyClosePreview>;
+
+export const StrategyCloseResult = z.object({
+  strategy: Strategy,
+  /** Unsigned buys cancelled (their money went back to the pot first). */
+  cancelled: z.number().int(),
+  /** Pot credits released or transferred. */
+  moved: z.number().int(),
+  /** One-time runs that were prepared or confirmed and are now superseded. */
+  supersededRuns: z.number().int(),
+});
+export type StrategyCloseResult = z.infer<typeof StrategyCloseResult>;

@@ -1,4 +1,4 @@
-import { CLOSE_CONFIRMATION, StrategyClosePreview, StrategyCloseRequest, Strategy } from "@diversify/shared";
+import { CLOSE_CONFIRMATION, Strategy, StrategyClosePreview, StrategyCloseRequest, StrategyCloseResult } from "@diversify/shared";
 import { z } from "zod";
 import type { App } from "../app.ts";
 import { CloseError, archiveStrategy, closePreview, closeStrategy } from "../engine/lifecycle.ts";
@@ -35,7 +35,7 @@ export function registerLifecycleRoutes(r: ZodApi, app: App, view: (id: string) 
       schema: {
         params: IdParam,
         body: StrategyCloseRequest,
-        response: { 200: z.object({ strategy: Strategy, cancelled: z.number(), moved: z.number(), supersededRuns: z.number() }) },
+        response: { 200: StrategyCloseResult },
       },
     },
     async (req) => {

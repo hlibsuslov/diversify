@@ -9,7 +9,7 @@ import { useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { StrategyCardLarge } from "./strategy-card-large";
 import { CardControls, nextBuyText, OPEN_LINK, type CardActions } from "./strategy-card-parts";
-import { basketName, potTarget } from "./strategy-state";
+import { basketName, idleLabel, potTarget } from "./strategy-state";
 import { scheduleWords, sourceWords } from "./strategy-words";
 
 interface Props extends CardActions {
@@ -97,7 +97,7 @@ function CompactCard({ strategy: s, baskets, walletLabel, ...actions }: Omit<Pro
                 </span>
               )
             ) : (
-              <span className="text-sm text-muted-foreground">{t("home.brief.paused")}</span>
+              <span className="text-sm text-muted-foreground">{t(idleLabel(s))}</span>
             )}
           </div>
           {target !== null && (

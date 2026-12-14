@@ -54,6 +54,8 @@ import {
   StrategyFund,
   StrategyFundResult,
   StrategyInput,
+  StrategyClosePreview,
+  StrategyCloseResult,
   StrategyReadiness,
   TelegramPatch,
   TelegramSetup,
@@ -453,6 +455,16 @@ export const ROUTES: Record<string, RouteContract> = {
     samples: (s) => s.strategies.map((st) => ({ path: `/strategies/${st.id}`, body: { enabled: !st.enabled } })),
   },
   "DELETE /strategies/:id": { declared: "Ok", schema: Ok, samples: (s) => [{ path: `/strategies/${pick(s.strategies, "strategy").id}` }] },
+  "GET /strategies/:id/close-preview": {
+    declared: "StrategyClosePreview",
+    schema: StrategyClosePreview,
+    samples: (s) => s.strategies.map((st) => ({ path: `/strategies/${st.id}/close-preview` })),
+  },
+  "POST /strategies/:id/close": {
+    declared: "StrategyCloseResult",
+    schema: StrategyCloseResult,
+    samples: (s) => [{ path: `/strategies/${pick(s.strategies, "strategy").id}/close`, body: { pot: { action: "release" }, confirm: "CLOSE STRATEGY" } }],
+  },
   "GET /strategies/:id/readiness": {
     declared: "StrategyReadiness",
     schema: StrategyReadiness,
