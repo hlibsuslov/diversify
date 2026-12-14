@@ -4,6 +4,7 @@ import {
   CHAIN_STABLES,
   CHAINS,
   NATIVE,
+  TOKEN_ACCOUNT_BLOCK_TEXT,
   explorerUrl,
   formatUnits,
   normalizeAsset,
@@ -24,6 +25,7 @@ import {
   type Settings,
   type Strategy,
   type Token,
+  type TokenAccounts,
   type Wallet,
 } from "@diversify/shared";
 import type { z } from "zod";
@@ -155,6 +157,27 @@ export function balancesText(balances: Balance[]): string {
     "Balances",
     balances.map((b) => `${b.asset === NATIVE ? b.symbol : untrusted(b.symbol, 24)}: ${formatUnits(b.amount, b.decimals, 8)} (${usd(b.usdValue)})`),
   );
+}
+
+/** The empty token accounts of a Solana wallet that can be closed, what they would return, and why the others stay. */
+export function tokenAccountsText(view: TokenAccounts): string {
+  const { nativeSymbol, nativeDecimals } = CHAINS[view.chain];
+  const sol = (lamports: string) => `${formatUnits(lamports, nativeDecimals, nativeDecimals)} ${nativeSymbol}`;
+  const rows = view.accounts.map((a) => {
+    const token = a.symbol ? untrusted(a.symbol, 24) : shortAddress(a.mint);
+    const state =
+      a.reason === null ? "closable" : `kept: ${TOKEN_ACCOUNT_BLOCK_TEXT[a.reason]}${a.note && a.reason === "strategy" ? ` (${untrusted(a.note, 40)})` : ""}`;
+    return `${token} account ${a.account} [${a.program}]: rent ${sol(a.rentLamports)} (${usd(a.rentUsd)}), ${state}`;
+  });
+  const { summary } = view;
+  const fee = summary.feeLamports === null ? "unknown" : `${sol(summary.feeLamports)} (${usd(summary.feeUsd)})`;
+  return [
+    lines(`Token accounts (${view.accounts.length})`, rows),
+    summary.accounts === 0
+      ? "Nothing to close right now."
+      : `Closing the ${summary.accounts} closable ones returns ${sol(summary.rentLamports)} (${usd(summary.rentUsd)}) to the wallet in ${summary.transactions} transaction(s); network fee ${fee}.`,
+    "Only the owner can close them (the panel's Wallets page: Reclaim account deposits). No tool here can.",
+  ].join("\n");
 }
 
 // ---------- baskets and strategies ----------

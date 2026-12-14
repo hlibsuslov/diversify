@@ -26,6 +26,7 @@ import {
   Settings,
   Strategy,
   Token,
+  TokenAccounts,
   TokenPage,
   Wallet,
   normalizeAsset,
@@ -60,6 +61,7 @@ import {
   strategiesText,
   strategyLine,
   strategyStateText,
+  tokenAccountsText,
   tokenDetailText,
   tokensText,
   walletsText,
@@ -149,6 +151,19 @@ function readTools(): Tool[] {
       async run({ walletId }, { api }) {
         const balances = await api.get(`/api/wallets/${encodeURIComponent(walletId)}/balances`, z.array(Balance));
         return { text: balancesText(balances), data: { walletId, balances } };
+      },
+    }),
+
+    defineTool({
+      name: "list_token_accounts",
+      title: "Token accounts",
+      description:
+        "Solana wallets only. The wallet's token accounts: which are empty and can be closed (each holds a rent deposit of about 0.002 SOL that comes back to the wallet itself), what closing them all returns and costs, and why the others stay (they hold tokens, a strategy still buys or pays with the token, a buy of it is open, Token-2022 fees are withheld). Read-only: only the owner can close accounts, in the panel; there is no tool for it.",
+      inputSchema: { walletId: idField("Wallet") },
+      annotations: READ_ONLY,
+      async run({ walletId }, { api }) {
+        const view = await api.get(`/api/wallets/${encodeURIComponent(walletId)}/token-accounts`, TokenAccounts, { timeoutMs: 30_000 });
+        return { text: tokenAccountsText(view), data: { ...view } };
       },
     }),
 
