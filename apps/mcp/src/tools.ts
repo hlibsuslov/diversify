@@ -34,7 +34,7 @@ import {
 import { DiversifyApiError } from "./client.ts";
 import { adminTools } from "./admin-tools.ts";
 import { runAdminTools, runReadTools } from "./run-tools.ts";
-import { assetAdminTools, assetReadTools, withdrawalTools } from "./asset-tools.ts";
+import { assetAdminTools, assetReadTools, walletTools, withdrawalTools } from "./asset-tools.ts";
 import { replanTools } from "./replan-tools.ts";
 import {
   addressBookText,
@@ -658,6 +658,7 @@ export function createTools(): Tool[] {
     ...runReadTools(),
     ...assetReadTools(),
     ...withdrawalTools(),
+    ...walletTools(),
     ...replanTools(),
     ...adminTools(),
     ...runAdminTools(),

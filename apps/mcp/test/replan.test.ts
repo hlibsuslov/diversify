@@ -196,3 +196,48 @@ describe("withdrawal and RPC state", () => {
     expect(text).toContain("denied: getSignaturesForAddress");
   });
 });
+
+describe("primary wallet and residuals", () => {
+  it("get_primary_wallet lists the set ones and suggestions the owner has to confirm", async () => {
+    const { api } = fakeApi({
+      "GET /api/primary-wallets": {
+        body: {
+          primary: [{ chain: "solana", kind: "wallet", walletId: "w1", address: "So1", label: "Main", setAt: "2026-12-14T10:00:00.000Z" }],
+          suggestions: [
+            { chain: "ethereum", walletId: "w2", address: "0xabc", label: "ETH deposits", reason: "a wallet with its key here that no strategy runs on" },
+          ],
+        },
+      },
+    });
+    const text = textOf(await tool("get_primary_wallet").call({}, createToolContext(api)));
+    expect(text).toContain("solana: «Main» So1 (wallet");
+    expect(text).toContain("ethereum: none set; suggested «ETH deposits» 0xabc");
+  });
+
+  it("list_wallet_residuals separates pots, in-flight and free money", async () => {
+    const { api } = fakeApi({
+      "GET /api/wallets/w1/residuals": {
+        body: {
+          walletId: "w1",
+          checkedAt: "2026-12-14T10:00:00.000Z",
+          assets: [
+            {
+              asset: "USDT",
+              symbol: "USDT",
+              decimals: 6,
+              balance: "10000000",
+              claimedByPots: "5000000",
+              inFlight: "0",
+              free: "5000000",
+              usdValue: 10,
+              strategies: [{ strategyId: "s1", name: "B", lifecycle: "active", amount: "5000000" }],
+            },
+          ],
+        },
+      },
+    });
+    const text = textOf(await tool("list_wallet_residuals").call({ walletId: "w1" }, createToolContext(api)));
+    expect(text).toContain("balance 10000000, claimed by pots 5000000, in flight 0, free 5000000");
+    expect(text).toContain("«B» (active) 5000000");
+  });
+});

@@ -44,6 +44,8 @@ const READ_TOOLS = [
   "preview_strategy_close",
   "inspect_strategy_state",
   "get_transfer_status",
+  "get_primary_wallet",
+  "list_wallet_residuals",
 ];
 const CONTROL_TOOLS = ["set_strategy_enabled", "emergency_stop", "resume_trading"];
 const ADMIN_TOOLS = [

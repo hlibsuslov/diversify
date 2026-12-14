@@ -9,6 +9,8 @@ import {
   Strategy,
   Tradability,
   WithdrawalGroup,
+  PrimaryWallets,
+  WalletResiduals,
   type Operation as OperationT,
   type Tradability as TradabilityT,
 } from "@diversify/shared";
@@ -218,6 +220,44 @@ export function withdrawalTools(): Tool[] {
           ),
         ];
         return { text: lines.join("\n"), data: { group: g } };
+      },
+    }),
+  ];
+}
+
+/** Where the owner's money is and goes: the primary wallet per chain, and what a wallet holds that no strategy owns. Read-only. */
+export function walletTools(): Tool[] {
+  return [
+    defineTool({
+      name: "get_primary_wallet",
+      title: "The owner's primary wallet per chain",
+      description:
+        "The wallet (or address-book address) the owner chose per chain as primary: where a closed strategy's money is returned to. Chains without one show a suggestion the owner has to confirm in the panel; an agent can't set it. Read-only.",
+      inputSchema: {},
+      annotations: READ_ONLY,
+      async run(_args, { api }) {
+        const p = await api.get("/api/primary-wallets", PrimaryWallets);
+        const lines = [
+          ...p.primary.map((w) => `- ${w.chain}: ${w.label ? `${untrusted(w.label, 60)} ` : ""}${w.address} (${w.kind}, set ${w.setAt})`),
+          ...p.suggestions.map((s) => `- ${s.chain}: none set; suggested ${untrusted(s.label, 60)} ${s.address} (${s.reason}), for the owner to confirm`),
+        ];
+        return { text: lines.join("\n") || "No chain has a primary wallet, and none can be suggested.", data: p };
+      },
+    }),
+    defineTool({
+      name: "list_wallet_residuals",
+      title: "What a wallet holds that no strategy owns",
+      description:
+        "Per asset of a wallet: its balance on chain, what the open pots of its strategies claim (per strategy), what buys and withdrawals not settled yet carry, and what is free (no strategy owns it: unassigned deposits, left-overs of closed strategies, gas). Use it before suggesting a withdrawal on a shared wallet. A negative free amount means the books claim more than the chain holds: run get_reconciliation. Read-only.",
+      inputSchema: { walletId: idField("Wallet") },
+      annotations: READ_ONLY,
+      async run({ walletId }, { api }) {
+        const r = await api.get(`/api/wallets/${encodeURIComponent(walletId)}/residuals`, WalletResiduals, { timeoutMs: 60_000 });
+        const lines = r.assets.map(
+          (a) =>
+            `- ${untrusted(a.symbol, 16)}: balance ${a.balance}, claimed by pots ${a.claimedByPots}, in flight ${a.inFlight}, free ${a.free} (base units, ${a.decimals} decimals)${a.strategies.length ? `; ${a.strategies.map((s) => `${untrusted(s.name, 40)} (${s.lifecycle}) ${s.amount}`).join(", ")}` : ""}`,
+        );
+        return { text: [`Checked ${r.checkedAt}.`, ...lines].join("\n"), data: { residuals: r } };
       },
     }),
   ];
