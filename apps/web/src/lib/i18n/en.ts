@@ -1865,6 +1865,18 @@ export const en = {
       done: "{name} now takes deposits at {label}",
       failed: "Could not attach the address.",
     },
+    transferRequests: {
+      title: "Transfers waiting for your approval",
+      line: "From {from} to {to} on {chain}",
+      note: "Why: {note}",
+      meta: "Asked by {who}; lapses at {until}. Nothing moves until you approve.",
+      approve: "Approve",
+      reject: "Reject",
+      confirmTitle: "Approve this transfer?",
+      confirmDesc: "It sends the free balance listed from {from} to your wallet {to} ({address}). Money of strategies and open operations is never touched.",
+      approved: "Transfer approved: it is on its way. Follow it in Activity.",
+      rejected: "Transfer rejected.",
+    },
     transfer: {
       button: "Send",
       title: "Send from {label}",

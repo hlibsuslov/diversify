@@ -83,6 +83,12 @@ const WRITES: { tool: string; needs: Exclude<Scope, "read">; write: string; args
   { tool: "archive_strategy", needs: "admin", write: "POST /api/strategies/s1/archive", args: { strategyId: "s1" } },
   { tool: "start_coverage_benchmark", needs: "admin", write: "POST /api/benchmarks", args: { chain: "solana" } },
   { tool: "replan_strategy", needs: "admin", write: "POST /api/strategies/s1/replan", args: { strategyId: "s1", dryRun: false } },
+  {
+    tool: "request_wallet_transfer",
+    needs: "admin",
+    write: "POST /api/transfer-requests",
+    args: { fromWalletId: "w1", toWalletId: "w2", assets: [{ asset: "native", amount: "1000" }] },
+  },
 ];
 
 const below = (needs: Exclude<Scope, "read">): Scope[] => (needs === "control" ? ["read"] : ["read", "control"]);

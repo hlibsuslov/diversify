@@ -66,6 +66,7 @@ import {
   StrategyInput,
   PrimaryWallet,
   PrimaryWallets,
+  TransferRequest,
   ProviderSettingsUpdate,
   ProviderSettingsView,
   ProviderTestRequest,
@@ -537,6 +538,21 @@ export const ROUTES: Record<string, RouteContract> = {
   },
   "DELETE /strategies/:id": { declared: "Ok", schema: Ok, samples: (s) => [{ path: `/strategies/${pick(s.strategies, "strategy").id}` }] },
   "GET /primary-wallets": { declared: "PrimaryWallets", schema: PrimaryWallets, samples: () => [{ path: "/primary-wallets" }] },
+  "GET /transfer-requests": {
+    declared: "z.array(TransferRequest)",
+    schema: z.array(TransferRequest),
+    samples: () => [{ path: "/transfer-requests?status=pending" }, { path: "/transfer-requests" }],
+  },
+  "POST /transfer-requests/:id/approve": {
+    declared: "TransferRequest",
+    schema: TransferRequest,
+    samples: () => [{ path: "/transfer-requests/treq-demo-1/approve", body: {} }],
+  },
+  "POST /transfer-requests/:id/reject": {
+    declared: "TransferRequest",
+    schema: TransferRequest,
+    samples: () => [{ path: "/transfer-requests/treq-demo-2/reject", body: {} }],
+  },
   "PUT /primary-wallets/:chain": {
     declared: "PrimaryWallet",
     schema: PrimaryWallet,

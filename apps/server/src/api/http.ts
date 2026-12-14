@@ -32,6 +32,7 @@ import { registerDiagnosticsRoutes } from "./routes-diagnostics.ts";
 import { registerRunRoutes } from "./routes-runs.ts";
 import { registerAssetRoutes } from "./routes-assets.ts";
 import { registerPrimaryRoutes } from "./routes-primary.ts";
+import { registerTransferRequestRoutes } from "./routes-transfer-requests.ts";
 import { registerProviderRoutes } from "./routes-providers.ts";
 import { registerConvertRoutes } from "./routes-convert.ts";
 import { registerCrossChainRoutes } from "./routes-crosschain.ts";
@@ -76,6 +77,8 @@ const OWNER_ONLY: [RegExp, RegExp][] = [
   [/^POST$/, /^\/api\/convert\/execute$/],
   // Where money is returned to on close: the owner's choice alone.
   [/^(PUT|DELETE)$/, /^\/api\/primary-wallets(\/|$)/],
+  // An agent may ask for a transfer between the owner's wallets; carrying it out (or turning it down) is the owner's alone.
+  [/^POST$/, /^\/api\/transfer-requests\/[^/]+\/(approve|reject)$/],
   // Provider settings hold this installation's service keys: the owner's alone (reading them masked too).
   [/.*/, /^\/api\/providers(\/|$)/],
   [/.*/, /^\/api\/wallets\/[^/]+\/withdraw-estimate$/],
@@ -189,6 +192,7 @@ export async function buildServer(app: App): Promise<FastifyInstance> {
   registerRunRoutes(api, app);
   registerAssetRoutes(api, app);
   registerPrimaryRoutes(api, app);
+  registerTransferRequestRoutes(api, app);
   registerConvertRoutes(api, app);
   registerProviderRoutes(api, app);
   registerTokenAccountRoutes(api, app);
