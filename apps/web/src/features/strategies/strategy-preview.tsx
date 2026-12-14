@@ -12,7 +12,7 @@ import { TokenIcon } from "@/components/common/token-icon";
 import { WeightCompare } from "@/components/common/weight-compare";
 import { useStrategyPreview } from "@/hooks/use-strategies";
 import { dexName } from "@/lib/chains";
-import { formatPct, formatUsd, shortMiddle } from "@/lib/format";
+import { formatDateTime, formatPct, formatUsd, shortMiddle } from "@/lib/format";
 import { useRich, useT } from "@/lib/i18n";
 import type { BatchPreview } from "@/lib/types";
 
@@ -176,6 +176,17 @@ export function StrategyPreview({ strategy }: { strategy: Strategy }) {
           {feePct !== null && feePct > strategy.maxFeePct && (
             <Alert variant="warning">
               <AlertDescription>{t("strategies.preview.feeAbove", { pct: formatPct(strategy.maxFeePct, { digits: 1 }) })}</AlertDescription>
+            </Alert>
+          )}
+          {data.status === "waiting" && (
+            // Waiting is a normal state: why, that the money is kept, and when it is checked again; the legs below are for information.
+            <Alert variant="info">
+              <AlertDescription>
+                {data.blockingReasons?.includes("MARKET_CLOSED")
+                  ? t("strategies.preview.waitMarket", { when: data.nextCheckAt ? formatDateTime(data.nextCheckAt) : "—" })
+                  : t("strategies.preview.notYet", { reason: data.waitingReason ?? "" })}
+                {data.legs.length > 0 && <span className="block text-muted-foreground">{t("strategies.preview.informational")}</span>}
+              </AlertDescription>
             </Alert>
           )}
           {data.delivery && <DeliveryBlock delivery={data.delivery} />}

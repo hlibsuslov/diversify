@@ -1048,6 +1048,7 @@ export const en = {
       tabDeposit: "Deposit",
       tabSettings: "Settings",
       newSubtitle: "Set aside part of each deposit and buy a basket on a schedule.",
+      replanNotice: "The strategy holds {amount}. Buys not made yet will be planned again on the new basket when you save.",
       unsavedChanges: "Unsaved changes",
       fieldsNeedAttention: "{count} field needs attention | {count} fields need attention",
       discardTitle: "Discard your changes?",
@@ -1165,6 +1166,9 @@ export const en = {
       failed: "Couldn't load the basket changes.",
     },
     preview: {
+      waitMarket: "Waiting for the stock market to open. The money is kept. Next check: {when}.",
+      notYet: "Not buying yet: {reason}",
+      informational: "The plan below uses the current basket and settings, for information: nothing is bought until it can be.",
       heldBack: "Not bought now: {reason}",
       holding: "Holding {current} · target {target}",
       expect: "Expect about {amount} via {dex}",
