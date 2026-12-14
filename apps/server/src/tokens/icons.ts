@@ -26,6 +26,10 @@ const FRESH_MS = 7 * 24 * 3600_000;
 const MISS_MS = 24 * 3600_000;
 /** Downloads in flight at once, so a screen full of new icons does not open a burst of connections. */
 const MAX_PARALLEL = 4;
+/** Downloads that may wait for a slot; past that a request is answered with the drawn icon and nothing is written (busy, not a miss). */
+const MAX_WAITING = 64;
+
+class SlotsBusy extends Error {}
 
 /** Smaller is more trusted. A source that is not listed here is never used for an icon. */
 const SOURCE_TIER: Readonly<Record<string, number>> = {
@@ -143,7 +147,14 @@ export class IconService {
 
   private async fetchAndCache(chain: ChainKey, asset: string, key: string, refreshing: boolean): Promise<FetchedImage | null> {
     for (const candidate of this.candidates(chain, asset).slice(0, MAX_ATTEMPTS)) {
-      const image = await this.slot(() => safeFetchImage(candidate.url)).catch(() => null);
+      let image: FetchedImage | null;
+      try {
+        image = await this.slot(() => safeFetchImage(candidate.url));
+      } catch (err) {
+        // Too many downloads waiting: answer with the drawn icon now and remember nothing, so a later request tries again.
+        if (err instanceof SlotsBusy) return null;
+        image = null;
+      }
       if (!image) continue;
       this.writeCache(key, image, candidate);
       return image;
@@ -255,6 +266,7 @@ export class IconService {
   /** Runs `fn` once one of the download slots is free. A finished download hands its slot straight to the next one waiting. */
   private async slot<T>(fn: () => Promise<T>): Promise<T> {
     if (this.active < MAX_PARALLEL) this.active++;
+    else if (this.waiting.length >= MAX_WAITING) throw new SlotsBusy("Too many icon downloads waiting");
     else await new Promise<void>((ready) => this.waiting.push(ready));
     try {
       return await fn();

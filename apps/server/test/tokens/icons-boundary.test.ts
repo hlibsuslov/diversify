@@ -297,6 +297,12 @@ describe("safeFetchImage: redirects", () => {
     expect(hits).toEqual(["a.test/1", "a.test/2"]);
   });
 
+  it("treats a redirect to something that is not a URL as a failure, without throwing out of the response", async () => {
+    site.set("a.test/1", redirect("http://["));
+    expect(await safeFetchImage("https://a.test/1")).toBeNull();
+    expect(hits).toEqual(["a.test/1"]);
+  });
+
   it("treats a redirect without a location as a failure", async () => {
     site.set("a.test/1", (_req, res) => res.writeHead(302).end());
 

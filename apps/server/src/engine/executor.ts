@@ -611,7 +611,8 @@ export class Executor {
     const minLiquidity = isTopUp ? null : (strategy?.minLiquidityUsd ?? null);
     // A conversion the owner confirmed (engine/convert.ts) carries the limits it was confirmed with; a plain manual buy has none of them.
     const confirmed = e.kind === "manual_buy" ? confirmedLimits(e.params) : null;
-    const belowFloor = (q: SwapQuote) => confirmed?.floor !== undefined && q.expectedOut * confirmed.floor.in < confirmed.floor.out * amountIn;
+    // Against what the signed transaction guarantees (minOut), not what the quote hopes for: the owner confirmed a minimum.
+    const belowFloor = (q: SwapQuote) => confirmed?.floor !== undefined && q.minOut * confirmed.floor.in < confirmed.floor.out * amountIn;
     const tooThin = (usd: number | null) => minLiquidity !== null && (usd === null || usd < minLiquidity);
     // The same checks the preview runs on its quotes (buy-checks.ts): what a preview calls buyable is what gets through here.
     this.applyVerdict(
@@ -631,9 +632,14 @@ export class Executor {
         },
       ),
     );
+    // A conversion's confirmed fee share and stock premium are judged in dollars: when the buy can't be valued they can't be checked,
+    // and a limit the owner confirmed is never waived for that (a strategy's own buys keep the older rule: the other checks decide).
+    if (confirmed && limits.usdIn === null && (confirmed.maxFeePct !== undefined || confirmed.maxPremiumPct !== undefined)) {
+      throw new SkipError("Not bought: the conversion can't be valued in dollars right now, so its confirmed fee and premium limits can't be checked");
+    }
     if (belowFloor(quote)) {
       throw new SkipError(
-        `Not bought: the price moved below what the owner confirmed (${quote.expectedOut} out for ${amountIn} in, less than the confirmed bound)`,
+        `Not bought: the price moved below what the owner confirmed (at least ${quote.minOut} out for ${amountIn} in, less than the confirmed bound)`,
       );
     }
 

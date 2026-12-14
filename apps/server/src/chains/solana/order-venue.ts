@@ -174,6 +174,16 @@ export class OrderVenue {
     if (Date.now() - quote.quotedAt > MAX_QUOTE_AGE_MS) throw new Error("The order is older than 20 seconds; quoting again");
     if (payload.intent.amountIn !== quote.amountIn.toString() || BigInt(payload.intent.minOut) !== quote.minOut)
       throw new Error("Quote payload does not match the quote it belongs to");
+    // The assets too: the payload's mints are what the guard checks the transaction against, so they must be the quote's.
+    const mintOf = (asset: string) => (asset === NATIVE ? WSOL_MINT : asset);
+    const { intent: i } = payload;
+    if (
+      i.inputMint !== mintOf(quote.assetIn) ||
+      i.outputMint !== mintOf(quote.assetOut) ||
+      i.inputNative !== (quote.assetIn === NATIVE) ||
+      i.outputNative !== (quote.assetOut === NATIVE)
+    )
+      throw new Error("Quote payload is for other assets than the quote it belongs to");
     try {
       await assertSafeOrderTransaction(decodeOrderTransaction(payload.transaction), payload.intent, {
         loaded: payload.loaded,

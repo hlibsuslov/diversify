@@ -84,6 +84,19 @@ describe("a classic route as the Trading API builds it", () => {
 describe("refusing a transaction that is not that", () => {
   const ok = () => swapTx([v3Swap(MSG_SENDER, AMOUNT, MIN_OUT, true)]);
 
+  it("a native-coin buy that hands the wallet the wrapped coin instead (a swap or a sweep of WETH)", () => {
+    refuses(
+      swapTx([pull(USDC, ADDRESS_THIS, AMOUNT), v3Swap(MSG_SENDER, AMOUNT, MIN_OUT, false, v3Path(USDC, 500, WETH))]),
+      intent({ tokenOut: null }),
+      /wrapped coin to the wallet/,
+    );
+    refuses(
+      swapTx([pull(USDC, ADDRESS_THIS, AMOUNT), v3Swap(ADDRESS_THIS, AMOUNT, 0n, false, v3Path(USDC, 500, WETH)), sweep(WETH, WALLET, MIN_OUT)]),
+      intent({ tokenOut: null }),
+      /token other than the one being bought/,
+    );
+  });
+
   it("a router, chain, sender or value other than the pinned ones", () => {
     refuses({ ...ok(), to: ATTACKER }, intent(), /not the Universal Router/);
     refuses({ ...ok(), chainId: 56 }, intent(), /another chain/);

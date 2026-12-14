@@ -465,7 +465,12 @@ describe("what the engine holds a conversion to", () => {
     expect(refused.status).toBe("skipped");
     expect(refused.error).toMatch(/price moved below/);
     expect(await balance(w.address, mUSD)).toBe(usd(500));
-    const fine = await app.executor.drive(queue(expected - 1n, "floor-holds").id);
+    // A floor the quote's expectation clears but its guaranteed minimum does not: the signed transaction could fill below it.
+    const guaranteed = BigInt(q.body.legs[0]!.quote!.minOut);
+    const hopeOnly = await app.executor.drive(queue(guaranteed + 1n, "floor-above-minimum").id);
+    expect(hopeOnly.status).toBe("skipped");
+    // The minimum the preview showed (what bounds.minOut carries) holds.
+    const fine = await app.executor.drive(queue(guaranteed, "floor-holds").id);
     expect(fine.status).toBe("confirmed");
   });
 

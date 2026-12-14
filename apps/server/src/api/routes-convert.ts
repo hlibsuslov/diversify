@@ -106,14 +106,17 @@ export function registerConvertRoutes(r: ZodApi, app: App): void {
         const name = leg.symbol ?? leg.asset;
         if (!leg.check.ok) changed(`${name}: ${leg.check.reason ?? leg.check.code ?? "refused"}`);
         const floor = floors.get(leg.asset);
-        if (floor !== undefined && leg.quote && BigInt(leg.quote.expectedOut) < floor) {
-          changed(`${name} would now yield ${leg.quote.expectedOut} instead of at least ${floor} (base units)`);
+        // What the transaction would guarantee now, against the minimum the owner confirmed.
+        if (floor !== undefined && leg.quote && BigInt(leg.quote.minOut) < floor) {
+          changed(`${name} would now guarantee ${leg.quote.minOut} instead of at least ${floor} (base units)`);
         }
       }
       const first = plan.view.blockers[0];
       if (first) changed(first.message);
       if (!plan.view.recipient.canReceive.ok) changed(plan.view.recipient.canReceive.reason ?? "the recipient can't receive it");
       const fees = plan.view.totals.feesUsd;
+      // A confirmed fee limit that can't be checked now (no fee estimate in dollars) doesn't hold either.
+      if (bounds.maxFeesUsd !== null && fees === null) changed("the network fees can't be valued right now");
       if (bounds.maxFeesUsd !== null && fees !== null && fees > bounds.maxFeesUsd) {
         changed(`network fees are now about $${fees.toFixed(4)}, over the confirmed $${bounds.maxFeesUsd.toFixed(4)}`);
       }
@@ -142,7 +145,8 @@ export function registerConvertRoutes(r: ZodApi, app: App): void {
           maxImpactBps: confirmation.maxImpactBps,
           maxFeePct: confirmation.maxFeePct,
         },
-        settings.tradingMode,
+        // The mode the plan was checked in, inside the wallet's turn (it equals the confirmed one), not the one read before it.
+        plan.view.mode,
       );
     });
     void app.executor.tick();

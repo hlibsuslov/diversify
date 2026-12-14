@@ -159,7 +159,9 @@ export async function safeFetchImage(url: string, deadline = AbortSignal.timeout
         const status = res.statusCode ?? 0;
         if (status >= 300 && status < 400 && res.headers.location && redirects > 0) {
           res.resume();
-          return resolve(safeFetchImage(new URL(res.headers.location, u).toString(), deadline, redirects - 1));
+          // A Location that isn't a URL ends the fetch: thrown here, inside the response callback, it would escape the promise.
+          const next = URL.parse(res.headers.location, u);
+          return resolve(next ? safeFetchImage(next.toString(), deadline, redirects - 1) : null);
         }
         const type = (res.headers["content-type"] ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
         if (status !== 200 || !TYPES.has(type) || Number(res.headers["content-length"]) > MAX_BYTES) {

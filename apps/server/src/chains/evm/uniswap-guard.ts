@@ -170,6 +170,9 @@ export function assertSafeUniswapSwap(tx: UniswapSwapTx, intent: UniswapSwapInte
           if (payerIsUser && nativeIn) throw new UniswapGuardError("A swap pulls tokens from the wallet in a swap that spends the native coin");
           spent += amountIn;
           if (!payerIsUser) routerPaid += amountIn;
+          // A swap that buys the native coin ends in wrapped native: paid straight to the wallet, the wallet would get WETH/WBNB
+          // instead of the coin it bought. Only an unwrap (or a sweep of the coin itself) may deliver it.
+          if (toWallet(recipient) && nativeOut) throw new UniswapGuardError("A swap pays the wrapped coin to the wallet instead of the native coin");
           if (toWallet(recipient)) direct += amountOutMin;
           else if (toRouter(recipient)) toRouterSwaps++;
           else throw new UniswapGuardError("A swap pays someone other than the wallet");
@@ -186,7 +189,7 @@ export function assertSafeUniswapSwap(tx: UniswapSwapTx, intent: UniswapSwapInte
         }
         case COMMAND.SWEEP: {
           const [token, recipient, amountMin] = decodeAbiParameters(SWEEP, input);
-          if (nativeOut ? !same(token, NATIVE_ADDRESS) && !same(token, outputToken) : !same(token, outputToken))
+          if (nativeOut ? !same(token, NATIVE_ADDRESS) : !same(token, outputToken))
             throw new UniswapGuardError("A sweep moves a token other than the one being bought");
           if (!toWallet(recipient)) throw new UniswapGuardError("A sweep pays someone other than the wallet");
           delivered += amountMin;
