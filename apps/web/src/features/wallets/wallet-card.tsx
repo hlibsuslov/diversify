@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { EllipsisVerticalIcon, KeyRoundIcon, LinkIcon, RefreshCwIcon, SendIcon, StarIcon, Trash2Icon } from "lucide-react";
+import { ArrowRightLeftIcon, EllipsisVerticalIcon, KeyRoundIcon, LinkIcon, RefreshCwIcon, SendIcon, StarIcon, Trash2Icon } from "lucide-react";
 import { toast } from "sonner";
 import { formatUnits, type Balance, type Strategy, type Wallet } from "@diversify/shared";
 import { Badge } from "@/components/ui/badge";
@@ -132,12 +132,14 @@ interface WalletCardProps {
   strategies?: Strategy[] | undefined;
   onWithdraw: (w: Wallet) => void;
   onReveal: (w: Wallet) => void;
+  /** Turn some of its free balances into one asset and send it somewhere. */
+  onConvert?: ((w: Wallet) => void) | undefined;
   /** For a wallet no strategy uses: the two ways to put its money to work. */
   onAttach?: ((w: Wallet) => void) | undefined;
   onSweep?: ((w: Wallet) => void) | undefined;
 }
 
-export function WalletCard({ wallet, strategies, onWithdraw, onReveal, onAttach, onSweep }: WalletCardProps) {
+export function WalletCard({ wallet, strategies, onWithdraw, onReveal, onConvert, onAttach, onSweep }: WalletCardProps) {
   const t = useT();
   const update = useUpdateWallet();
   const remove = useDeleteWallet();
@@ -186,6 +188,11 @@ export function WalletCard({ wallet, strategies, onWithdraw, onReveal, onAttach,
                 <DropdownMenuItem disabled={!wallet.hasKey} onSelect={() => onWithdraw(wallet)}>
                   <SendIcon /> {t("wallets.card.withdraw")}
                 </DropdownMenuItem>
+                {onConvert && (
+                  <DropdownMenuItem disabled={!wallet.hasKey} onSelect={() => onConvert(wallet)}>
+                    <ArrowRightLeftIcon /> {t("convert.menu")}
+                  </DropdownMenuItem>
+                )}
                 {!isPrimary && wallet.hasKey && wallet.role !== "vault" && (
                   // Where a closed strategy's money is returned to on this chain: the owner's choice, never set by itself.
                   <DropdownMenuItem

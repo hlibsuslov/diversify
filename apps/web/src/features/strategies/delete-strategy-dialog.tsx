@@ -2,9 +2,13 @@ import { useState } from "react";
 import { toast } from "sonner";
 import { formatUnits, type ClosePotAction, type Strategy, type Wallet } from "@diversify/shared";
 import { ConfirmDialog } from "@/components/common/confirm-dialog";
+import { NO_FRESH_ADDRESS, recipientOf, type RecipientChoice } from "@/features/wallets/convert-model";
+import { useConvertPotPreview } from "@/hooks/use-convert";
 import { useClosePreview, useCloseStrategy, useDeleteStrategy } from "@/hooks/use-strategies";
-import { usePrimaryWallets, useWalletBalances } from "@/hooks/use-wallets";
+import { usePrimaryWallets, useWalletBalances, useWallets } from "@/hooks/use-wallets";
 import { useT } from "@/lib/i18n";
+import { cn } from "@/lib/utils";
+import { CloseConvertOptions } from "./close-convert";
 import { ChoiceCards } from "./strategy-ui";
 
 type FundsChoice = "sweep" | "keep";
@@ -45,8 +49,25 @@ export function DeleteStrategyDialog({ strategy, wallet, onClose, onSweep }: Pro
   // Balances that could not be read may hide money: ask rather than guess. Only when nothing else will invest it.
   const chosen = pot === "return_primary" && !primaryHere ? "release" : pot;
   const ask = keyed !== undefined && chosen === "release" && (balances.isError || held.length > 0);
+  // Turning the pot into one asset that goes somewhere: the asset and the recipient are chosen here, and the plan is shown before closing.
+  const strategyWallet = useWallets().data?.find((w) => w.id === strategy?.walletId);
+  const [convertAsset, setConvertAsset] = useState<string | null>(null);
+  const [convertChoice, setConvertChoice] = useState<RecipientChoice | null>(null);
+  const converting = chosen === "convert_send";
+  const convertTo = recipientOf(convertChoice, NO_FRESH_ADDRESS);
+  const potInputs = (preview.data?.pot ?? []).filter((p) => !p.simulated).map((p) => ({ asset: p.asset, amount: "max" as const }));
+  const convertPlan = useConvertPotPreview(
+    converting && strategy && convertAsset && convertTo && potInputs.length > 0
+      ? { walletId: strategy.walletId, strategyId: strategy.id, asset: convertAsset, to: convertTo, inputs: potInputs }
+      : null,
+  );
+  const convertIncomplete = converting && (!convertAsset || !convertTo || !convertPlan.data);
   const potAction: ClosePotAction =
-    chosen === "release" || chosen === "return_primary" || chosen === "final_investment" ? { action: chosen } : { action: "transfer", strategyId: chosen };
+    converting && convertAsset && convertTo
+      ? { action: "convert_send", asset: convertAsset, to: convertTo }
+      : chosen === "release" || chosen === "return_primary" || chosen === "final_investment"
+        ? { action: chosen }
+        : { action: "transfer", strategyId: chosen };
   const decimals = (asset: string) => strategy?.state.pot.find((p) => p.asset === asset)?.decimals ?? null;
 
   return (
@@ -57,8 +78,10 @@ export function DeleteStrategyDialog({ strategy, wallet, onClose, onSweep }: Pro
       description={t(draft ? "strategies.list.deleteDraftDesc" : "strategies.close.desc")}
       confirmLabel={t(draft ? "strategies.list.deleteConfirm" : "strategies.close.confirm")}
       destructive
+      // The choices (and, for converting the pot, the asset, the recipient and the plan) can be taller than a short screen: it scrolls.
+      className={draft ? undefined : cn("max-h-[calc(100dvh-2rem)] overflow-y-auto", converting && "sm:max-w-md")}
       pending={remove.isPending || close.isPending}
-      disabled={(!draft && !preview.data?.closable) || (keyed !== undefined && balances.isPending) || (ask && !choice)}
+      disabled={(!draft && !preview.data?.closable) || (keyed !== undefined && balances.isPending) || (ask && !choice) || convertIncomplete}
       onConfirm={async () => {
         if (!strategy) return;
         if (draft) {
@@ -68,6 +91,7 @@ export function DeleteStrategyDialog({ strategy, wallet, onClose, onSweep }: Pro
         }
         const res = await close.mutateAsync({ id: strategy.id, pot: potAction });
         toast.success(t(res.strategy.lifecycle === "archived" ? "strategies.close.archived" : "strategies.close.settling", { name: strategy.name }));
+        if (res.conversion) toast.info(t.plural("convert.close.queued", res.conversion.executionIds.length));
         if (ask && choice === "sweep") onSweep(keyed);
       }}
     >
@@ -109,6 +133,9 @@ export function DeleteStrategyDialog({ strategy, wallet, onClose, onSweep }: Pro
                     ]
                   : []),
                 { value: "final_investment", label: t("strategies.close.finalInvestment"), hint: t("strategies.close.finalInvestmentHint") },
+                ...(strategyWallet?.hasKey && potInputs.length > 0
+                  ? [{ value: "convert_send", label: t("convert.close.option"), hint: t("convert.close.hint") }]
+                  : []),
                 { value: "release", label: t("strategies.close.release"), hint: t("strategies.close.releaseHint") },
                 ...targets.map((target) => ({
                   value: target.strategyId,
@@ -116,6 +143,16 @@ export function DeleteStrategyDialog({ strategy, wallet, onClose, onSweep }: Pro
                   hint: t("strategies.close.transferHint"),
                 })),
               ]}
+            />
+          )}
+          {converting && strategyWallet && (
+            <CloseConvertOptions
+              wallet={strategyWallet}
+              asset={convertAsset}
+              onAsset={setConvertAsset}
+              choice={convertChoice}
+              onChoice={setConvertChoice}
+              plan={convertPlan}
             />
           )}
         </div>

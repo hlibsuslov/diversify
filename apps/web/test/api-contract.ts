@@ -24,6 +24,10 @@ import {
   BasketInput,
   BatchPreview,
   BuyFee,
+  ConvertExecuteRequest,
+  ConvertPreview,
+  ConvertRequest,
+  ConvertResult,
   Deposit,
   EventEntry,
   Execution,
@@ -74,6 +78,7 @@ import {
   VaultStatus,
   Wallet,
   WalletCreate,
+  WalletResiduals,
   WalletUpdate,
   Withdraw,
   WithdrawEstimate,
@@ -126,6 +131,15 @@ function pick<T>(items: readonly T[], what: string, test: (item: T) => boolean =
   const item = items.find(test);
   if (item === undefined) throw new Error(`The mock seed has no ${what}`);
   return item;
+}
+
+/** A funded Ethereum wallet's USDC, what it converts, and the token it converts it into (a token that isn't the input). */
+async function convertSetup(s: Seed, call: MockCall) {
+  const w = keyWallet(s);
+  const residuals = (await call("GET", `/wallets/${w.id}/residuals`)).body as WalletResiduals;
+  const input = pick(residuals.assets, "free token to convert", (a) => a.asset !== NATIVE && BigInt(a.free) > 0n);
+  const target = pick(s.tokens, "token to convert into", (t) => t.chain === "ethereum" && t.address !== input.asset);
+  return { w, input, target, book: pick(s.book, "Ethereum address book entry", (e) => e.chain === w.chain) };
 }
 
 const keyWallet = (s: Seed) => pick(s.wallets, "Ethereum wallet with a key", (w) => w.chain === "ethereum" && w.hasKey);
@@ -468,10 +482,93 @@ export const ROUTES: Record<string, RouteContract> = {
     schema: StrategyClosePreview,
     samples: (s) => s.strategies.map((st) => ({ path: `/strategies/${st.id}/close-preview` })),
   },
+  "GET /wallets/:id/residuals": {
+    declared: "WalletResiduals",
+    schema: WalletResiduals,
+    samples: (s) => s.wallets.filter((w) => w.hasKey).map((w) => ({ path: `/wallets/${w.id}/residuals` })),
+  },
+  "POST /convert/preview": {
+    declared: "ConvertPreview",
+    schema: ConvertPreview,
+    input: ConvertRequest,
+    samples: async (s, call) => {
+      const { w, input, target, book } = await convertSetup(s, call);
+      const base = { walletId: w.id, asset: target.address };
+      return [
+        // Ready: everything free of one token, kept on the wallet.
+        { path: "/convert/preview", body: { ...base, to: { kind: "self" }, inputs: [{ asset: input.asset, amount: "max" }] } },
+        // To an address-book address, and to a typed new one (it will need the master password).
+        { path: "/convert/preview", body: { ...base, to: { kind: "address", address: book.address }, inputs: [{ asset: input.asset, amount: "max" }] } },
+        { path: "/convert/preview", body: { ...base, to: { kind: "address", address: EVM_ADDRESS }, inputs: [{ asset: input.asset, amount: "max" }] } },
+        // An input that already is the target is sent as it is; to the wallet itself there is nothing to do (refused).
+        {
+          path: "/convert/preview",
+          body: { walletId: w.id, asset: input.asset, to: { kind: "address", address: book.address }, inputs: [{ asset: input.asset, amount: "max" }] },
+        },
+        { path: "/convert/preview", body: { walletId: w.id, asset: input.asset, to: { kind: "self" }, inputs: [{ asset: input.asset, amount: "max" }] } },
+        // More than is free, and a balance the wallet doesn't hold: refused with a reason.
+        { path: "/convert/preview", body: { ...base, to: { kind: "self" }, inputs: [{ asset: input.asset, amount: (BigInt(input.free) * 2n).toString() }] } },
+        // The pot of a strategy, as closing it would release it.
+        { path: "/convert/preview", body: { ...base, strategyId: fundedStrategy(s).id, to: { kind: "self" }, inputs: [{ asset: NATIVE, amount: "max" }] } },
+      ];
+    },
+  },
+  "POST /convert/execute": {
+    declared: "ConvertResult",
+    schema: ConvertResult,
+    input: ConvertExecuteRequest,
+    samples: async (s, call) => {
+      const { w, input, target, book } = await convertSetup(s, call);
+      const plan = async (to: unknown) =>
+        (await call("POST", "/convert/preview", { walletId: w.id, asset: target.address, to, inputs: [{ asset: input.asset, amount: "max" }] }))
+          .body as ConvertPreview;
+      const ready = await plan({ kind: "address", address: book.address });
+      const fresh = await plan({ kind: "address", address: EVM_ADDRESS });
+      return [
+        { path: "/convert/execute", body: { ...ready.confirmation, groupId: "mock-convert-0001", confirm: true } },
+        // The same operation again: what it first created.
+        { path: "/convert/execute", body: { ...ready.confirmation, groupId: "mock-convert-0001", confirm: true } },
+        // A new address, confirmed with the master password and a name.
+        {
+          path: "/convert/execute",
+          body: { ...fresh.confirmation, groupId: "mock-convert-0002", confirm: true, confirmNewAddress: { password: PASSWORD, saveAs: "Cold" } },
+        },
+      ];
+    },
+  },
+  "GET /convert/:groupId": {
+    declared: "ConvertResult",
+    schema: ConvertResult,
+    samples: async (s, call) => {
+      const { w, input, target, book } = await convertSetup(s, call);
+      const plan = (
+        await call("POST", "/convert/preview", {
+          walletId: w.id,
+          asset: target.address,
+          to: { kind: "address", address: book.address },
+          inputs: [{ asset: input.asset, amount: "max" }],
+        })
+      ).body as ConvertPreview;
+      await call("POST", "/convert/execute", { ...plan.confirmation, groupId: "mock-convert-0003", confirm: true });
+      return [{ path: "/convert/mock-convert-0003" }];
+    },
+  },
   "POST /strategies/:id/close": {
     declared: "StrategyCloseResult",
     schema: StrategyCloseResult,
-    samples: (s) => [{ path: `/strategies/${pick(s.strategies, "strategy").id}/close`, body: { pot: { action: "release" }, confirm: "CLOSE STRATEGY" } }],
+    samples: (s) => {
+      const funded = fundedStrategy(s);
+      const into = pick(s.tokens, "token to convert the pot into", (t) => t.chain === funded.chain && funded.state.pot.every((p) => p.asset !== t.address));
+      const other = pick(s.strategies, "second strategy", (st) => st.id !== funded.id);
+      return [
+        // The pot converted into one asset and kept on the wallet: the answer names the operation to follow.
+        {
+          path: `/strategies/${funded.id}/close`,
+          body: { pot: { action: "convert_send", asset: into.address, to: { kind: "self" } }, confirm: "CLOSE STRATEGY" },
+        },
+        { path: `/strategies/${other.id}/close`, body: { pot: { action: "release" }, confirm: "CLOSE STRATEGY" } },
+      ];
+    },
   },
   "GET /strategies/:id/readiness": {
     declared: "StrategyReadiness",

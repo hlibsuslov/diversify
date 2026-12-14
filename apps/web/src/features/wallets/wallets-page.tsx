@@ -23,6 +23,7 @@ import { SecuritySummary } from "./security-summary";
 import { SendToCard } from "./send-to-card";
 import { WalletCard } from "./wallet-card";
 import { groupWallets, isIndexZero } from "./wallet-groups";
+import { ConvertDialog } from "./convert-dialog";
 import { WithdrawDialog } from "./withdraw-dialog";
 
 /** Networks the panel works with: the enabled ones, or (while that is unknown) the ones that already have a wallet. */
@@ -73,6 +74,7 @@ export default function WalletsPage() {
   const overview = useOverview();
   const book = useAddressBook();
   const [sending, setSending] = useState<{ wallet: Wallet; sweep: boolean } | null>(null);
+  const [converting, setConverting] = useState<Wallet | null>(null);
   const [attaching, setAttaching] = useState<Wallet | null>(null);
   const [revealing, setRevealing] = useState<Wallet | null>(null);
   const [showEmpty, setShowEmpty] = useState(false);
@@ -138,7 +140,7 @@ export default function WalletsPage() {
                   count={groups.strategies.length}
                 >
                   {groups.strategies.map(({ wallet, strategies: using }) => (
-                    <WalletCard key={wallet.id} wallet={wallet} strategies={using} onWithdraw={send} onReveal={setRevealing} />
+                    <WalletCard key={wallet.id} wallet={wallet} strategies={using} onWithdraw={send} onReveal={setRevealing} onConvert={setConverting} />
                   ))}
                 </WalletGroup>
               )}
@@ -165,6 +167,7 @@ export default function WalletsPage() {
                       wallet={w}
                       onWithdraw={send}
                       onReveal={setRevealing}
+                      onConvert={setConverting}
                       onAttach={setAttaching}
                       onSweep={(wallet) => setSending({ wallet, sweep: true })}
                     />
@@ -174,14 +177,14 @@ export default function WalletsPage() {
               {groups.watch.length > 0 && (
                 <WalletGroup id="watch" title={t("wallets.groups.watch")} description={t("wallets.groups.watchDesc")} count={groups.watch.length}>
                   {groups.watch.map((w) => (
-                    <WalletCard key={w.id} wallet={w} onWithdraw={send} onReveal={setRevealing} />
+                    <WalletCard key={w.id} wallet={w} onWithdraw={send} onReveal={setRevealing} onConvert={setConverting} />
                   ))}
                 </WalletGroup>
               )}
               {groups.vaults.length > 0 && (
                 <WalletGroup id="vaults" title={t("wallets.groups.vaults")} description={t("wallets.groups.vaultsDesc")} count={groups.vaults.length}>
                   {groups.vaults.map((w) => (
-                    <WalletCard key={w.id} wallet={w} onWithdraw={send} onReveal={setRevealing} />
+                    <WalletCard key={w.id} wallet={w} onWithdraw={send} onReveal={setRevealing} onConvert={setConverting} />
                   ))}
                 </WalletGroup>
               )}
@@ -194,6 +197,7 @@ export default function WalletsPage() {
         </>
       )}
       <WithdrawDialog wallet={sending?.wallet ?? null} sweep={sending?.sweep} onClose={() => setSending(null)} />
+      <ConvertDialog wallet={converting} onClose={() => setConverting(null)} />
       <AttachDialog wallet={attaching} strategies={strategies.data ?? []} wallets={wallets.data ?? []} onClose={() => setAttaching(null)} />
       <RevealKeyDialog wallet={revealing} onClose={() => setRevealing(null)} />
     </>

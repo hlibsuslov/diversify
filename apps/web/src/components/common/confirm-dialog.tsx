@@ -24,6 +24,8 @@ interface ConfirmDialogProps {
   disabled?: boolean;
   onConfirm: () => unknown;
   children?: ReactNode;
+  /** For a dialog with more in it than a question (it can then scroll on a short screen). */
+  className?: string;
 }
 
 /** Confirmation that stays open while the action runs, then closes on success. */
@@ -38,6 +40,7 @@ export function ConfirmDialog({
   disabled,
   onConfirm,
   children,
+  className,
 }: ConfirmDialogProps) {
   const t = useT();
   async function confirm() {
@@ -50,7 +53,7 @@ export function ConfirmDialog({
   }
   return (
     <AlertDialog open={open} onOpenChange={(next) => !pending && onOpenChange(next)}>
-      <AlertDialogContent>
+      <AlertDialogContent className={className}>
         <AlertDialogHeader>
           <AlertDialogTitle>{title}</AlertDialogTitle>
           {description && <AlertDialogDescription>{description}</AlertDialogDescription>}
