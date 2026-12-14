@@ -67,7 +67,9 @@ const STRATEGY_DOCS: Record<string, string> = {
   maxPriceImpactBps: "Skip a swap whose price impact exceeds this many basis points (default 300 = 3%).",
   minLiquidityUsd: "Skip tokens whose pool liquidity is below this many USD. Null = none.",
   stockRules:
-    '{"tradingHours":"market_hours"|"any","maxPremiumPct":number|null}: stock legs wait for the US session by default and every stock buy must be within maxPremiumPct (default 2) of the underlying share price. Crypto legs are unaffected.',
+    '{"maxPremiumPct":number|null,"tradingHours":"market_hours"|"any","closedMarket":"wait"|"last_close"}: every stock buy must be within maxPremiumPct (default 2) of the underlying share price (null: no premium limit, and then only STRICT_MARKET_HOURS is allowed). tradingHours and closedMarket are the older form of pricingPolicy, still read: when you send only these, pricingPolicy follows them. Crypto legs are unaffected.',
+  pricingPolicy:
+    'When and against which price tokenized stocks are bought; crypto legs are unaffected. "STRICT_MARKET_HOURS" (the default): only in the regular US session (09:30-16:00 New York), with a current reference price. "EXTENDED_HOURS": also pre-market and after-hours (04:00-20:00 New York), only with a current extended-hours reference price; while no reference source prices those hours (get_capabilities: extendedHours) it behaves exactly like STRICT_MARKET_HOURS. "ADAPTIVE": the regular session as above, and outside it only when two independent current reference prices agree within the premium limit. "TWENTY_FOUR_SEVEN_VERIFIED": any time, but only with a verified current reference price, never without one. Every policy but STRICT_MARKET_HOURS needs stockRules.maxPremiumPct. Changing it is a change of plan: unsigned buys planned under the old one are replanned. When both it and stockRules are sent, the policy wins; the older fields are stored to match.',
   dex: '"auto" (default, best quote across the chain\'s DEXes) or one DEX id.',
   destination:
     '{"mode":"hold"} keeps bought tokens in the wallet (default, the only value an agent key may create with). {"mode":"forward","address":"...","delivery":"forward"|"direct_or_defer"|"direct_or_forward"} sends them to an address-book address (list_address_book): "forward" buys to the wallet and sends on, "direct_or_defer" pays the address in the swap itself and waits where a route cannot, "direct_or_forward" does the same but forwards where a route cannot. The owner sets this in the panel: an API key, whatever its scope, is refused when it creates a strategy with a forward destination or changes the address or policy of an existing one (resend the current destination unchanged to edit other fields).',
@@ -219,7 +221,7 @@ export function adminTools(): Tool[] {
       name: "update_strategy",
       title: "Update a strategy",
       description:
-        "Change a strategy's configuration. Pass only the fields to change; omitted fields keep their value, nested objects (allocation, schedule, stockRules, destination) are replaced whole. This never changes whether the strategy is enabled (use set_strategy_enabled). Changing an enabled strategy takes effect on its next batch: get the human's approval first. Needs the admin scope.",
+        "Change a strategy's configuration. Pass only the fields to change; omitted fields keep their value, nested objects (allocation, schedule, stockRules, destination) are replaced whole. To change when stocks are bought, send pricingPolicy. This never changes whether the strategy is enabled (use set_strategy_enabled). Changing an enabled strategy takes effect on its next batch: get the human's approval first. Needs the admin scope.",
       inputSchema: strategyUpdateShape(),
       annotations: CHANGES,
       async run(args, { api }) {

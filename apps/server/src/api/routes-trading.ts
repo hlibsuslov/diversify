@@ -97,7 +97,11 @@ export function registerTradingRoutes(r: ZodApi, app: App): void {
 
   // ---------------- tokens ----------------
 
-  r.get("/api/tokens", { schema: { querystring: TokenQuery, response: { 200: TokenPage } } }, async (req) => app.store.queryTokens(req.query));
+  r.get("/api/tokens", { schema: { querystring: TokenQuery, response: { 200: TokenPage } } }, async (req) => {
+    const page = app.store.queryTokens(req.query);
+    // What each listed token's last assessment says; a token without one is simply absent (never assessed, not "unavailable").
+    return { ...page, availability: app.store.tradabilitySummaries(page.items) };
+  });
 
   r.get("/api/tokens/:chain/:address", { schema: { params: TokenParams, response: { 200: Token } } }, async (req) =>
     app.catalog.ensure(req.params.chain, asset(req.params.chain, req.params.address)),

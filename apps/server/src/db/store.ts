@@ -10,6 +10,8 @@ import {
   mergeSources,
   rebalanceOf,
   readableTokenName,
+  stockRulesWithPolicy,
+  tradabilitySummary,
   type Basket,
   type BasketChange,
   type BasketInput,
@@ -28,6 +30,8 @@ import {
   type TokenMarket,
   type TokenQuery,
   type TokenRisk,
+  type Tradability,
+  type TradabilitySummary,
   type Wallet,
 } from "@diversify/shared";
 import type { SignedTx } from "../chains/types.ts";
@@ -309,6 +313,9 @@ export class Store {
     }
     if (q.tag) where.push("EXISTS (SELECT 1 FROM json_each(tokens.tags) WHERE value = ?)"), args.push(q.tag);
     if (q.assetClass) where.push("asset_class = ?"), args.push(q.assetClass);
+    if (q.issuer) where.push("(asset_class = 'stock' AND json_extract(stock, '$.provider') = ?)"), args.push(q.issuer);
+    const assessed = this.assessedFilter(q);
+    if (assessed) where.push(assessed.sql), args.push(...assessed.args);
     if (q.stablecoin) {
       const stable = stablecoinCondition(q.chain);
       where.push(stable.sql), args.push(...stable.args);
@@ -333,6 +340,54 @@ export class Store {
     const page = { items: rows.map(tokenRow), total };
     return q.trusted && !q.untrusted && text ? { ...page, hidden: count(all.where, all.args) - total } : page;
   }
+  /**
+   * The last tradability assessment of each token, as the catalog's availability filters and rows read it. A token not in the
+   * result was never assessed (the key is `chain:address`).
+   */
+  tradabilitySummaries(tokens: readonly Pick<Token, "chain" | "address">[]): Record<string, TradabilitySummary> {
+    const out: Record<string, TradabilitySummary> = {};
+    for (const t of tokens) {
+      const summary = tradabilitySummary(this.getKv<Tradability>(`tradability:${t.chain}:${t.address}`));
+      if (summary) out[`${t.chain}:${t.address}`] = summary;
+    }
+    return out;
+  }
+
+  /**
+   * The availability filters of a token query as one condition over `chain:address`: the tokens whose last assessment says what was
+   * asked, or (tradingStatus not_checked) the ones with none. Assessments are read from the settings they are kept in; only
+   * tokens that have one can match a positive filter, so the list passed on is as long as the assessed tokens at most.
+   */
+  private assessedFilter(q: TokenQuery): SqlPart | null {
+    const wantsStatus = q.tradingStatus !== undefined && q.tradingStatus !== "not_checked";
+    const narrows = q.availableToBuy || q.availableToSell || q.availableForUsd !== undefined || wantsStatus;
+    if (!narrows && q.tradingStatus !== "not_checked") return null;
+    const key = "(tokens.chain || ':' || tokens.address)";
+    const all: [string, TradabilitySummary][] = [];
+    for (const r of this.db.prepare("SELECT key, value FROM settings WHERE key LIKE 'tradability:%'").all() as Row[]) {
+      try {
+        const summary = tradabilitySummary(JSON.parse(String(r.value)) as Tradability);
+        if (summary) all.push([String(r.key).slice("tradability:".length), summary]);
+      } catch {
+        // An unreadable record counts as never assessed.
+      }
+    }
+    if (q.tradingStatus === "not_checked") {
+      // Not assessed is not any assessed state: combined with one it matches nothing.
+      if (narrows) return { sql: "0", args: [] };
+      return { sql: `${key} NOT IN (SELECT value FROM json_each(?))`, args: [JSON.stringify(all.map(([k]) => k))] };
+    }
+    const matching = all.filter(
+      ([, s]) =>
+        (!q.availableToBuy || s.canBuy) &&
+        (!q.availableToSell || s.canSell) &&
+        (q.availableForUsd === undefined ||
+          (s.fromUsd !== null && s.maxTradableUsd !== null && s.fromUsd <= q.availableForUsd && q.availableForUsd <= s.maxTradableUsd)) &&
+        (!wantsStatus || s.status === q.tradingStatus),
+    );
+    return { sql: `${key} IN (SELECT value FROM json_each(?))`, args: [JSON.stringify(matching.map(([k]) => k))] };
+  }
+
   /**
    * Tokens worth keeping market data fresh for: favorites, strategy targets, and everything a strategy has bought. The last
    * group matters after a token leaves its basket: the holding is still valued, so its price must not go stale.
@@ -366,7 +421,9 @@ export class Store {
     const { name, enabled, walletId, ...rest } = input;
     // Stored resolved, both forms: the speed decides, `rebalance` is what older clients read back.
     const catchUpBps = catchUpOf(rest);
-    const config = { ...rest, catchUpBps, rebalance: rebalanceOf(catchUpBps) };
+    // The pricing policy and the older stock rules are stored to agree: the policy wins when both are given (see stockRulesWithPolicy).
+    const stock = stockRulesWithPolicy(rest.stockRules, rest.pricingPolicy);
+    const config = { ...rest, stockRules: stock.rules, pricingPolicy: stock.policy, catchUpBps, rebalance: rebalanceOf(catchUpBps) };
     if (id) {
       this.db
         .prepare("UPDATE strategies SET wallet_id = ?, chain = ?, name = ?, enabled = ?, config = ?, updated_at = ? WHERE id = ?")
@@ -1224,12 +1281,19 @@ function strategyRow(r: Row): StrategyRow {
       : (config.destination ?? { mode: "hold" });
   // Every row has catchUpBps since migration v9; resolving again only guards a config written around it.
   const catchUpBps = catchUpOf(config);
+  // Configs from before the pricing policy have only the stock rules: the policy they stand for is read from them. Fields missing
+  // altogether read as the strictest rule.
+  const stock = stockRulesWithPolicy(
+    { ...config.stockRules, tradingHours: config.stockRules?.tradingHours ?? "market_hours", closedMarket: config.stockRules?.closedMarket ?? "wait" },
+    config.pricingPolicy,
+  );
   return {
     ...config,
     // Configs from before these policies: money of a token that can't be bought stays for it; closed-market stock buys wait.
     unavailableFunds: config.unavailableFunds ?? "keep",
     onClose: config.onClose ?? "ask",
-    stockRules: { ...config.stockRules, closedMarket: config.stockRules?.closedMarket ?? "wait" },
+    stockRules: stock.rules,
+    pricingPolicy: stock.policy,
     catchUpBps,
     rebalance: rebalanceOf(catchUpBps),
     destination,

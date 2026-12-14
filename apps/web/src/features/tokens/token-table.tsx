@@ -10,6 +10,8 @@ import { formatAge, formatCompactUsd, formatPct, formatPriceUsd } from "@/lib/fo
 import { useT } from "@/lib/i18n";
 import { isThinLiquidity } from "@/lib/token-check";
 import { cn } from "@/lib/utils";
+import type { TokenPage } from "@/lib/types";
+import { TradingStatusBadge } from "./availability";
 import type { SortDir, SortKey } from "./use-token-filters";
 
 interface SortableHeadProps {
@@ -90,10 +92,12 @@ interface TokenTableProps {
   onSort: (key: SortKey) => void;
   onOpen: (token: Token) => void;
   selected: string | null;
+  /** What each token's last availability check says, by `chain:address`; a token missing here was never checked. */
+  availability: TokenPage["availability"];
 }
 
 /** Notes, flags and the rest of a token's check live in its detail view; the table keeps to market numbers. */
-export function TokenTable({ tokens, sort, dir, onSort, onOpen, selected }: TokenTableProps) {
+export function TokenTable({ tokens, sort, dir, onSort, onOpen, selected, availability }: TokenTableProps) {
   const t = useT();
   const head = { sort, dir, onSort };
   return (
@@ -107,6 +111,7 @@ export function TokenTable({ tokens, sort, dir, onSort, onOpen, selected }: Toke
             <SortableHead label="#" name={t("tokens.table.rank")} sortKey="rank" {...head} align="left" className="hidden w-14 @min-[760px]:table-cell" />
             <SortableHead label={t("tokens.table.token")} sortKey="symbol" {...head} align="left" />
             <SortableHead label={t("tokens.table.chain")} sortKey="chain" {...head} align="left" className="hidden @min-[820px]:table-cell" />
+            <TableHead className="hidden @min-[640px]:table-cell">{t("tokens.table.availability")}</TableHead>
             <SortableHead label={t("tokens.table.price")} sortKey="price" {...head} />
             <SortableHead label={t("tokens.table.change")} sortKey="change24h" {...head} className="hidden @min-[520px]:table-cell" />
             <SortableHead label={t("tokens.table.liquidity")} sortKey="liquidity" {...head} className="hidden @min-[700px]:table-cell" />
@@ -152,11 +157,17 @@ export function TokenTable({ tokens, sort, dir, onSort, onOpen, selected }: Toke
                       <span className="mt-1 flex flex-wrap gap-1 @min-[820px]:hidden">
                         <ChainBadge chain={tk.chain} />
                       </span>
+                      <span className="mt-1 @min-[640px]:hidden">
+                        <TradingStatusBadge summary={availability?.[key]} />
+                      </span>
                     </span>
                   </button>
                 </TableCell>
                 <TableCell className="hidden @min-[820px]:table-cell">
                   <ChainBadge chain={tk.chain} />
+                </TableCell>
+                <TableCell className="hidden @min-[640px]:table-cell">
+                  <TradingStatusBadge summary={availability?.[key]} />
                 </TableCell>
                 <TableCell className="text-right tabular-nums">
                   {formatPriceUsd(m?.priceUsd)}

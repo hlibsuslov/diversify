@@ -11,6 +11,22 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 
 ### Added
 
+- **Pricing policies for stock buys.** One strategy field, `pricingPolicy`: `STRICT_MARKET_HOURS` (the regular US session, with a
+  current reference price), `EXTENDED_HOURS` (also pre-market and after-hours, 04:00 to 20:00 New York, holidays and early closes
+  included, with a current extended-hours reference price; no source prices those hours yet, so it behaves like the strict policy and
+  says so), `ADAPTIVE` (the regular session; outside it only when two independent current reference prices agree within the premium
+  limit) and `TWENTY_FOUR_SEVEN_VERIFIED` (any time, never without a verified current reference price). The older
+  `stockRules.tradingHours` and `closedMarket` are still read and written and map to a policy (in the session only is strict, any
+  time is `TWENTY_FOUR_SEVEN_VERIFIED`); a strategy saved before keeps its plan. Every policy but the strict one needs
+  `stockRules.maxPremiumPct`. A refused stock buy names the check that refused it (`market_session`, `reference_price`,
+  `reference_agreement`, `premium`, ...) and when it looks again. A select in the strategy's advanced settings, with an explanation
+  each.
+- **Catalog filters and company search.** `GET /api/tokens` filters by `issuer`, `availableToBuy`, `availableToSell`,
+  `availableForUsd` and `tradingStatus` (`available_now`, `available_from`, `waiting_for_market`, `insufficient_liquidity`,
+  `alternative_route`, `restricted`, `data_unavailable`, `not_checked`) from each token's last tradability assessment; a token never
+  assessed is `not_checked`, never unavailable, and shows no numbers. Rows carry `availability`. A search for a company in the panel
+  groups its tokens by issuer and chain with a comparison (`GET /api/assets/representations`, now with the company name and the same
+  reading). MCP `search_tokens` takes the same filters.
 - **Replanning.** Plans belong to the configuration they were made with (a fingerprint per batch, a version per strategy). After a
   change of basket, weights, maxAssetsPerBuy, price or session rules, fees, DEX, wallet or destination, money an old plan kept for
   a token is free again and unsigned buys of old plans are cancelled with their money back; signed or sent buys settle first.

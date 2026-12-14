@@ -1,5 +1,6 @@
 /** Seed data for the dev-only mock API. Never imported by production code. */
 import {
+  CHAIN_STABLES,
   CHAINS,
   defaultSources,
   defaultTriggerAssets,
@@ -21,6 +22,8 @@ import {
   type StrategyState,
   type TelegramStatus,
   type Token,
+  type Tradability,
+  type TradabilityStatus,
   type Wallet,
 } from "@diversify/shared";
 import type { ApiKey } from "@/lib/types";
@@ -747,6 +750,68 @@ export function buildTokens(): Token[] {
  * market data yet, because that is only fetched for tokens in use. Own generator, so the other seed
  * data stays the same with or without it.
  */
+type Size = Tradability["sizes"][number];
+const WAY = { source: "uniswap-v3", router: null, executable: true, amountOut: "1", priceImpactBps: 5, error: null };
+const size = (usd: number, status: TradabilityStatus, over: Partial<Size> = {}): Size => {
+  const works = status === "TRADABLE" || status === "TRADABLE_WITH_LIMITS";
+  return {
+    usd,
+    amountIn: String(usd * 1_000_000),
+    status,
+    reason: null,
+    buy: works ? WAY : null,
+    sell: works ? WAY : null,
+    alternatives: [],
+    roundTripCostPct: null,
+    referenceDeviationPct: null,
+    ...over,
+  };
+};
+
+/**
+ * The last tradability assessments the mock keeps (as the server keeps them, by `chain:address`): a few NVIDIA tokens, each in a
+ * different state, and a Tesla and an Apple token. Every other token was never assessed ("not checked yet").
+ */
+export function buildAssessments(tokens: readonly Token[]): Record<string, Tradability> {
+  const spec: { chain: ChainKey; symbol: string; sizes: Size[] }[] = [
+    { chain: "bsc", symbol: "NVDAx", sizes: [size(1, "TRADABLE"), size(10, "TRADABLE"), size(100, "TRADABLE")] },
+    {
+      chain: "bsc",
+      symbol: "NVDAon",
+      sizes: [size(1, "INSUFFICIENT_LIQUIDITY", { buy: WAY }), size(10, "TRADABLE_WITH_LIMITS"), size(100, "TRADABLE_WITH_LIMITS")],
+    },
+    { chain: "bsc", symbol: "NVDAB", sizes: [size(1, "MARKET_CLOSED"), size(10, "MARKET_CLOSED")] },
+    { chain: "ethereum", symbol: "NVDAon", sizes: [size(1, "HALTED")] },
+    { chain: "solana", symbol: "TSLAx", sizes: [size(1, "NO_SELL_ROUTE", { buy: WAY }), size(10, "EXCESSIVE_PRICE_IMPACT", { buy: WAY })] },
+    {
+      chain: "ethereum",
+      symbol: "AAPLon",
+      sizes: [
+        size(1, "NO_BUY_ROUTE", {
+          alternatives: [{ source: "jupiter-order", router: null, executable: false, amountOut: "5", priceImpactBps: 1, error: null }],
+        }),
+      ],
+    },
+  ];
+  const out: Record<string, Tradability> = {};
+  for (const { chain, symbol, sizes } of spec) {
+    const token = tokens.find((t) => t.chain === chain && t.symbol === symbol);
+    if (!token) continue;
+    const working = sizes.filter((x) => x.status === "TRADABLE" || x.status === "TRADABLE_WITH_LIMITS");
+    out[`${chain}:${token.address}`] = {
+      chain,
+      token: token.address,
+      symbol: token.symbol,
+      quoteAsset: CHAIN_STABLES[chain][0]?.address ?? "",
+      checkedAt: iso(7 * MIN),
+      sizes,
+      maxTradableUsd: working.length ? Math.max(...working.map((x) => x.usd)) : null,
+      status: sizes[0]!.status,
+    };
+  }
+  return out;
+}
+
 export function buildBulkTokens(count: number): Token[] {
   const next = rng(77);
   const at = <T>(arr: readonly T[]): T => arr[Math.floor(next() * arr.length)] as T;
@@ -1011,6 +1076,7 @@ export const emptyState = (over: Partial<StrategyState> = {}): StrategyState => 
 export function buildStrategies(): Strategy[] {
   const base = {
     stockRules: { tradingHours: "market_hours" as const, maxPremiumPct: 2, closedMarket: "wait" as const },
+    pricingPolicy: "STRICT_MARKET_HOURS" as const,
     unavailableFunds: "keep" as const,
     onClose: "ask" as const,
     rebalance: "drift" as const,
@@ -1075,6 +1141,7 @@ export function buildStrategies(): Strategy[] {
       // Catches up gently after NVDA left its basket.
       catchUpBps: 3_000,
       stockRules: { tradingHours: "market_hours" as const, maxPremiumPct: 2, closedMarket: "wait" as const },
+      pricingPolicy: "STRICT_MARKET_HOURS" as const,
       unavailableFunds: "keep" as const,
       createdAt: iso(9 * DAY),
       updatedAt: iso(1 * DAY),

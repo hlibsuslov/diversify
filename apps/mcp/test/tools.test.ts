@@ -339,6 +339,50 @@ describe("read tool handlers", () => {
     expect(calls[1]?.query).not.toHaveProperty("relevance");
   });
 
+  it("search_tokens passes the availability filters through, only when set, and says what the last check of each token found", async () => {
+    const checkedAt = "2026-12-14T10:00:00.000Z";
+    const availability = {
+      [`${usdcToken.chain}:${usdcToken.address}`]: {
+        status: "available_from",
+        fromUsd: 10,
+        maxTradableUsd: 100,
+        canBuy: true,
+        canSell: true,
+        checkedAt,
+      },
+    };
+    const { api, calls } = fakeApi({
+      "GET /api/tokens": { body: { items: [usdcToken, { ...usdcToken, address: "0xother", symbol: "OTH" }], total: 2, availability } },
+    });
+    const ctx = createToolContext(api);
+
+    const result = await tool("search_tokens").call(
+      { assetClass: "stock", issuer: "ondo", availableToBuy: true, availableToSell: true, availableForUsd: 50, tradingStatus: "available_from" },
+      ctx,
+    );
+    expect(calls[0]?.query).toMatchObject({
+      assetClass: "stock",
+      issuer: "ondo",
+      availableToBuy: "true",
+      availableToSell: "true",
+      availableForUsd: "50",
+      tradingStatus: "available_from",
+    });
+    expect(result.structuredContent).toMatchObject({ total: 2, availability });
+    const text = textOf(result);
+    expect(text).toContain("availability: available from a larger size (sizes $10.00 to $100.00 work; sell back quoted; checked 2026-12-14T10:00:00.000Z)");
+    // The second token has no check: it says so, with no numbers.
+    expect(text).toMatch(/OTH.*availability: not checked yet/);
+
+    // A flag left false is not sent (the server would read the string "false" as true).
+    await tool("search_tokens").call({ availableToBuy: false, availableToSell: false }, ctx);
+    expect(calls[1]?.query).not.toHaveProperty("availableToBuy");
+    expect(calls[1]?.query).not.toHaveProperty("availableToSell");
+    // Against a server that sends no availability, no claim is made about it.
+    const old = fakeApi({ "GET /api/tokens": { body: { items: [usdcToken], total: 1 } } });
+    expect(textOf(await tool("search_tokens").call({ query: "usdc" }, createToolContext(old.api)))).not.toContain("availability");
+  });
+
   it("get_wallet_gas reports runway and fee levels", async () => {
     const gas = {
       native: "20000000000000000",
@@ -554,9 +598,14 @@ describe("over the MCP protocol", () => {
       "query",
       "chain",
       "assetClass",
+      "issuer",
       "verifiedOnly",
       "minLiquidityUsd",
       "maxRisk",
+      "availableToBuy",
+      "availableToSell",
+      "availableForUsd",
+      "tradingStatus",
       "sort",
       "limit",
     ]);

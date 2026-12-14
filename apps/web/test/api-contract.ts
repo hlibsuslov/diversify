@@ -11,6 +11,7 @@ import {
   AddressBookEntry,
   Analytics,
   ApiKey,
+  AssetRepresentationGroup,
   ApiKeyCreate,
   ApiKeyCreated,
   AuthAdmin,
@@ -378,6 +379,20 @@ export const ROUTES: Record<string, RouteContract> = {
       { path: "/tokens?chain=bsc&q=bnb&trusted=true&relevance=true&sort=rank&limit=50" },
       { path: "/tokens?chain=bsc&assetClass=stock&relevance=true&sort=liquidity&limit=50" },
       { path: "/tokens?chain=ethereum&stablecoin=true&sort=rank" },
+      // The catalog's availability filters, which read each token's last tradability assessment.
+      { path: "/tokens?assetClass=stock&issuer=ondo" },
+      { path: "/tokens?availableToBuy=true&availableToSell=true" },
+      { path: "/tokens?availableForUsd=50&tradingStatus=available_now" },
+      { path: "/tokens?tradingStatus=not_checked&assetClass=stock&limit=5" },
+    ],
+  },
+  "GET /assets/representations": {
+    declared: "z.array(AssetRepresentationGroup)",
+    schema: z.array(AssetRepresentationGroup),
+    samples: () => [
+      { path: "/assets/representations?query=NVIDIA" },
+      { path: "/assets/representations?query=TSLA" },
+      { path: "/assets/representations?query=zzzz" },
     ],
   },
   "POST /tokens/import": {

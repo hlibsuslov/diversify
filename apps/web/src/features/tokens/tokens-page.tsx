@@ -13,6 +13,7 @@ import { useSyncTokens, useTokens } from "@/hooks/use-tokens";
 import { useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { ImportTokenDialog } from "./import-token-dialog";
+import { CompanyResults } from "./company-results";
 import { TokenFilterBar } from "./token-filters";
 import { TokenDialog } from "./token-dialog";
 import { TokenTable } from "./token-table";
@@ -82,6 +83,7 @@ export default function TokensPage() {
         onChange={update}
         onClear={clear}
       />
+      <CompanyResults query={filters.q} assetClass={filters.assetClass} onOpen={open} />
 
       {tokens.isPending ? (
         <div className="flex flex-col gap-2" role="status" aria-label={t("tokens.page.loading")}>
@@ -131,6 +133,7 @@ export default function TokensPage() {
               onSort={toggleSort}
               onOpen={open}
               selected={selected ? `${selected.chain}:${selected.address}` : null}
+              availability={tokens.data.availability}
             />
           </div>
           <DataPagination

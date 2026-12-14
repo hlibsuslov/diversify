@@ -14,6 +14,10 @@ import {
   NATIVE,
   ON_TARGET_BPS,
   rebalanceOf,
+  stockCompany,
+  stockRulesWithPolicy,
+  tradabilitySummary,
+  type AssetRepresentationGroup,
   type SplitPreview,
   CHAIN_STABLES,
   stockTickersFor,
@@ -83,6 +87,8 @@ const db = {
   balances: empty ? {} : seed.buildBalances(),
   // ?mock=bulk adds a catalog the size of a real synced one (about 9,800 tokens), to try sorting and filtering at scale.
   tokens: empty ? ([] as Token[]) : [...seed.buildTokens(), ...(flags.has("bulk") ? seed.buildBulkTokens(9_430) : [])],
+  /** The last tradability assessment of some tokens, by `chain:address`. The others were never assessed. */
+  assessments: empty ? {} : seed.buildAssessments(seed.buildTokens()),
   baskets: empty ? ([] as Basket[]) : seed.buildBaskets(),
   basketChanges: empty ? ([] as BasketChange[]) : seed.buildBasketChanges(),
   // ?mock=strategies-2 keeps only the first two strategies (few strategies get the large cards).
@@ -752,6 +758,9 @@ const RISK_RANK: Record<string, number> = { low: 1, medium: 2, high: 3 };
 const isTrusted = (t: Token) =>
   (t.rank !== null && t.rank <= TRUSTED_RANK_MAX) ||
   (t.assetClass === "stock" && t.stock !== null && TRUSTED_STOCK_PROVIDERS.includes(t.stock.provider) && !t.stock.halted);
+/** What the last assessment of a token says, or null: it was never assessed. */
+const summaryOf = (t: Token) => tradabilitySummary(db.assessments[`${t.chain}:${t.address}`] ?? null);
+const summaryRest = ({ status: _status, ...rest }: NonNullable<ReturnType<typeof tradabilitySummary>>) => rest;
 const isStable = (t: Token) => CHAIN_STABLES[t.chain].some((s) => s.address === t.address.toLowerCase()) || t.tags.includes("stablecoin");
 route("GET", "/tokens", ({ query: q }) => {
   const text = q.get("q")?.trim() ?? "";
@@ -784,6 +793,17 @@ route("GET", "/tokens", ({ query: q }) => {
     if (q.get("maxRisk") && (RISK_RANK[t.risk?.level ?? ""] ?? 99) > (RISK_RANK[q.get("maxRisk") as string] ?? 0)) return false;
     if (q.get("tag") && !t.tags.includes(q.get("tag") as string)) return false;
     if (q.get("stablecoin") === "true" && !isStable(t)) return false;
+    if (q.get("issuer") && t.stock?.provider !== q.get("issuer")) return false;
+    // The availability filters read the last assessment as the server does; a token never assessed matches none of them.
+    const last = summaryOf(t);
+    const status = q.get("tradingStatus");
+    if (status === "not_checked") return last === null && !q.get("availableToBuy") && !q.get("availableToSell") && !q.get("availableForUsd");
+    if (q.get("availableToBuy") === "true" && !last?.canBuy) return false;
+    if (q.get("availableToSell") === "true" && !last?.canSell) return false;
+    const amount = Number(q.get("availableForUsd") ?? "");
+    if (q.get("availableForUsd") && !(last && last.fromUsd !== null && last.maxTradableUsd !== null && last.fromUsd <= amount && amount <= last.maxTradableUsd))
+      return false;
+    if (status && last?.status !== status) return false;
     return true;
   });
   const trusted = q.get("trusted") === "true";
@@ -834,7 +854,38 @@ route("GET", "/tokens", ({ query: q }) => {
     items = [...items].sort(plain);
   }
   const hidden = trusted && !untrusted && text ? { hidden: matches.length - items.length } : {};
-  return { items: page(items, q, 100), total: items.length, ...hidden };
+  const shown = page(items, q, 100);
+  const availability = Object.fromEntries(shown.flatMap((t) => (summaryOf(t) ? [[`${t.chain}:${t.address}`, summaryOf(t)!]] : [])));
+  return { items: shown, total: items.length, ...hidden, availability };
+});
+// Every token of one underlying share, by issuer and chain, each with its last assessment (as the server groups them).
+route("GET", "/assets/representations", ({ query: q }) => {
+  const text = (q.get("query") ?? "").trim();
+  const upper = text.toUpperCase();
+  const tickers = new Set(stockTickersFor(text));
+  const groups = new Map<string, AssetRepresentationGroup>();
+  for (const t of db.tokens) {
+    const stock = t.stock;
+    if (!stock) continue;
+    const ticker = stock.ticker.toUpperCase();
+    if (!tickers.has(ticker) && ticker !== upper && !(upper.length > 6 && t.name.toUpperCase().includes(upper))) continue;
+    const group = groups.get(ticker) ?? { underlying: ticker, name: stockCompany(ticker), isin: stock.isin, representations: [] };
+    group.isin ??= stock.isin;
+    const last = db.assessments[`${t.chain}:${t.address}`] ?? null;
+    const summary = tradabilitySummary(last);
+    group.representations.push({
+      chain: t.chain,
+      address: t.address,
+      symbol: t.symbol,
+      provider: stock.provider,
+      multiplier: stock.multiplier,
+      halted: stock.halted,
+      liquidityUsd: t.market?.liquidityUsd ?? null,
+      tradability: last && summary ? { ...summaryRest(summary), status: last.status, tradingStatus: summary.status } : null,
+    });
+    groups.set(ticker, group);
+  }
+  return [...groups.values()];
 });
 route("POST", "/tokens/import", ({ body }) => {
   const existing = tokenOf(body.chain, body.address);
@@ -1206,9 +1257,13 @@ const saveStrategy = (existing: Strategy | undefined, body: Json): Strategy => {
   // As the server stores it: the speed decides (rebalance alone is mapped; neither is 0 when new, unchanged on an edit),
   // and both are returned.
   const catchUpBps = existing && body.catchUpBps === undefined && body.rebalance === undefined ? existing.catchUpBps : catchUpOf(body);
+  // As the server stores it: a policy given wins over the older stock rules, which are kept to match.
+  const stock = stockRulesWithPolicy(body.stockRules ?? { tradingHours: "market_hours", maxPremiumPct: 2, closedMarket: "wait" }, body.pricingPolicy);
   const next = {
     ...(existing ?? { id: seed.newId("s"), createdAt: now, lifecycle: "draft", closedAt: null }),
     ...body,
+    stockRules: stock.rules,
+    pricingPolicy: stock.policy,
     catchUpBps,
     rebalance: rebalanceOf(catchUpBps),
     chain: w.chain,

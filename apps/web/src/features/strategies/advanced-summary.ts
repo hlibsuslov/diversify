@@ -36,7 +36,7 @@ export const protectionSummary = (d: StrategyDraft) =>
 export const venueSummary = (d: StrategyDraft) => (d.dex === "auto" ? tNow("strategies.brief.auto") : dexName(d.dex));
 
 export const stocksSummary = (d: StrategyDraft) =>
-  `${d.stockHours === "market_hours" ? tNow("strategies.brief.usHours") : tNow("strategies.brief.anyTime")}${filled(d.stockPremium) ? tNow("strategies.brief.premium", { pct: d.stockPremium.trim() }) : ""}`;
+  `${tNow(`strategies.brief.policy.${d.pricingPolicy}`)}${filled(d.stockPremium) ? tNow("strategies.brief.premium", { pct: d.stockPremium.trim() }) : ""}`;
 
 export function limitsSummary(d: StrategyDraft): string {
   const parts = [
