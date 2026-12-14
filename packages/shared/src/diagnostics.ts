@@ -240,5 +240,38 @@ export const StrategyReadiness = z.object({
       nextCheckAt: z.string().nullable(),
     }),
   ),
+  /**
+   * What it takes for one batch to buy every token of the basket at once, from today's network fee: the batch (the largest of each
+   * token's smallest buy over its weight; with a shared fee budget also every buy's fee over the limit) and the deposit that makes it
+   * (the batch over the strategy's share of a deposit). Null where a fee or price can't be told. A rough guide: routes, liquidity and
+   * account deposits can still hold a token back.
+   */
+  basketMinimum: z
+    .object({ batchUsd: z.number().nullable(), depositUsd: z.number().nullable(), tokens: z.number().int(), note: z.string().nullable() })
+    .optional(),
 });
 export type StrategyReadiness = z.infer<typeof StrategyReadiness>;
+
+/**
+ * What the caller may do, so an agent can tell before it asks. Moving funds (withdrawals, transfers, convert and send) is the owner's
+ * session's alone: an API key of any scope never may, and none is ever granted it by an upgrade.
+ */
+export const Whoami = z.object({
+  kind: z.enum(["owner", "apikey"]),
+  scope: z.enum(["read", "control", "admin"]),
+  permissions: z.object({
+    read: z.boolean(),
+    /** Strategies on/off and the emergency stop. */
+    control: z.boolean(),
+    /** Create and change strategies, baskets and settings. */
+    manageStrategies: z.boolean(),
+    /** Buys the engine signs (strategies, one-time runs, manual buys). */
+    trade: z.boolean(),
+    transfer: z.boolean(),
+    withdraw: z.boolean(),
+  }),
+  vaultUnlocked: z.boolean(),
+  tradingMode: z.enum(["paper", "live"]),
+  killSwitch: z.boolean(),
+});
+export type Whoami = z.infer<typeof Whoami>;

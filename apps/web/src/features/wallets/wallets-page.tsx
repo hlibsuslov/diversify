@@ -28,6 +28,7 @@ import { groupWallets, isIndexZero } from "./wallet-groups";
 import { strategiesOf } from "./wallet-role";
 import type { SendMode } from "./send-model";
 import { WithdrawDialog } from "./withdraw-dialog";
+import { TransferRequests } from "./transfer-requests";
 import { ConvertDialog } from "./convert-dialog";
 
 /** Networks the panel works with: the enabled ones, or (while that is unknown) the ones that already have a wallet. */
@@ -120,6 +121,7 @@ export default function WalletsPage() {
         </div>
       ) : (
         <>
+          {wallets.data && <TransferRequests wallets={wallets.data} />}
           <PrimarySuggestions />
           <div className="grid grid-cols-[minmax(0,1fr)] gap-6 lg:grid-cols-2 lg:gap-8">
             <ReceiveCard wallets={wallets.data} strategies={strategies.data} chains={chains} />

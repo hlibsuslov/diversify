@@ -74,7 +74,7 @@ export function planState(app: App, s: StrategyRow): Promise<PlanStateT> {
 async function computePlanState(app: App, s: StrategyRow): Promise<PlanStateT> {
   const { version, fingerprint } = configVersion(app.store, s, { peek: true });
   const open = app.store.openCredits(s.id).filter((c) => !c.simulated);
-  const stale = new Set(staleReservations(app.store, s, open, fingerprint).map((c) => c.id));
+  const stale = new Set(staleReservations(app.store, s, open).map((c) => c.id));
   const rows = app.store
     .executionsByStatus([...UNSIGNED, ...SETTLING])
     .filter((e) => e.strategyId === s.id && (e.kind === "auto_buy" || e.kind === "gas_topup") && e.params.simulated !== true);

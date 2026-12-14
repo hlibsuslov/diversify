@@ -1088,6 +1088,8 @@ export function buildStrategies(): Strategy[] {
     executionMode: "instant" as const,
     minBatchUsd: null,
     maxFeePct: 2,
+    feePolicy: "individual" as const,
+    maxLegFeePct: null,
     feeLevel: "economy" as const,
     minDepositUsd: null,
     minTradeUsd: null,

@@ -1,4 +1,4 @@
-import type { BasketItem, ExecutionMode, MaxAssetsPerBuy } from "@diversify/shared";
+import type { BasketItem, ExecutionMode, FeePolicy, MaxAssetsPerBuy } from "@diversify/shared";
 
 /**
  * How a strategy's execution mode and its "most tokens per batch" turn into planning rules (see ExecutionMode in @diversify/shared).
@@ -21,6 +21,24 @@ export const holdsSmallLegs = (s: ModeSettings): boolean => s.maxAssetsPerBuy ==
 
 /** The share of a buy its network fee may take when a leg is planned: economy asks for half of what the strategy tolerates. */
 export const planFeePct = (s: ModeSettings): number => (s.executionMode === "economy" ? s.maxFeePct / 2 : s.maxFeePct);
+
+interface FeeSettings extends ModeSettings {
+  feePolicy?: FeePolicy | undefined;
+  maxLegFeePct?: number | null | undefined;
+}
+
+/** Whether the batch's fee budget is shared by its buys (portfolio, hybrid) rather than each buy held to it alone. */
+export const pooledFees = (s: FeeSettings): boolean => (s.feePolicy ?? "individual") !== "individual";
+
+/**
+ * The most one buy's fee may be of it, %: the plan's limit for an individual policy; for a shared budget the owner's per-buy cap, or
+ * three times maxFeePct, never more than the schema's 50% and never less than the plan's own limit.
+ */
+export const legFeePct = (s: FeeSettings): number => {
+  const plan = planFeePct(s);
+  if (!pooledFees(s)) return plan;
+  return Math.max(plan, Math.min(50, s.maxLegFeePct ?? 3 * s.maxFeePct));
+};
 
 /** The tokens a basket item can be bought as: the item's own token first, then the alternatives the owner listed, in order. */
 export const representations = (item: Pick<BasketItem, "token" | "alternatives">): string[] => [item.token, ...(item.alternatives ?? [])];

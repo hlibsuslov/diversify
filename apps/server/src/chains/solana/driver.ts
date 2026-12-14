@@ -1,4 +1,5 @@
 import { CHAINS, NATIVE, TOKEN_ACCOUNT_BLOCK_TEXT, type ChainKey } from "@diversify/shared";
+import { programFailure, SwapSimulationError } from "./program-error.ts";
 import {
   TOKEN_PROGRAM_ADDRESS,
   findAssociatedTokenPda,
@@ -681,7 +682,7 @@ export class SolanaDriver implements ChainDriver {
 
     const priority = this.swapPriority(opts?.feeLevel ?? "standard");
     const swap = await this.jupiter.swap({ quoteResponse: quote.payload, userPublicKey: wallet, priority });
-    if (swap.simulationError) throw new Error(`Jupiter simulated the swap and it fails: ${describeError(swap.simulationError)}`);
+    if (swap.simulationError) throw await this.simulationFailure(swap.swapTransaction, swap.simulationError);
 
     const decoded = decodeWireTransaction(swap.swapTransaction);
     const signers = Object.keys(decoded.signatures);
@@ -743,7 +744,7 @@ export class SolanaDriver implements ChainDriver {
 
     const priority = this.swapPriority(opts?.feeLevel ?? "standard");
     const swap = await this.jupiter.swap({ quoteResponse: quote.payload, userPublicKey: wallet, priority, destinationTokenAccount: destinationAta });
-    if (swap.simulationError) throw new Error(`Jupiter simulated the swap and it fails: ${describeError(swap.simulationError)}`);
+    if (swap.simulationError) throw await this.simulationFailure(swap.swapTransaction, swap.simulationError);
 
     const decoded = decodeWireTransaction(swap.swapTransaction);
     const signers = Object.keys(decoded.signatures);
@@ -1007,6 +1008,39 @@ export class SolanaDriver implements ChainDriver {
       txs.push({ label: "close-accounts", payload });
     }
     return txs;
+  }
+
+  /**
+   * Why Jupiter's simulation of a swap fails: its error alone names no program, so the transaction it returned is simulated here for the
+   * logs (best effort: without them the error is classified by its text).
+   */
+  private async simulationFailure(txBase64: string | undefined, simulationError: unknown): Promise<SwapSimulationError> {
+    const error = describeError(simulationError);
+    let logs: readonly string[] = [];
+    if (txBase64) {
+      try {
+        const { value } = await send(
+          this.rpc.simulateTransaction(txBase64 as Base64EncodedWireTransaction, {
+            encoding: "base64",
+            sigVerify: false,
+            replaceRecentBlockhash: true,
+            commitment: "confirmed",
+          }),
+        );
+        logs = value.logs ?? [];
+      } catch {
+        // The logs explain the failure; without them the error's text still does.
+      }
+    }
+    return new SwapSimulationError("Jupiter simulated the swap and it fails", error, programFailure(error, logs));
+  }
+
+  /** The fee of the transfer variant sign() picks for `level`, exactly (see compileWithFeeVariants): the signature, plus at standard and
+   * fast the priority price over the transfer's compute limit. */
+  async estimateDeliveryFee(asset: string | null, level: FeeLevel): Promise<bigint> {
+    if (level === "economy") return BASE_FEE_LAMPORTS;
+    const limit = asset === NATIVE ? TRANSFER_CU_LIMIT.native : TRANSFER_CU_LIMIT.token;
+    return BASE_FEE_LAMPORTS + (TRANSFER_CU_PRICE[level] * BigInt(limit) + 999_999n) / 1_000_000n;
   }
 
   /** The fee of the transaction variant sign() picks for `level`: the signature plus the priority fee over this many accounts' compute limit. */

@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { NATIVE } from "@diversify/shared";
 import type { ChainDriver } from "../src/chains/types.ts";
+import { checkFee } from "../src/engine/buy-checks.ts";
+import { plannedTransfers } from "../src/engine/delivery.ts";
 import { buyFee, feeFloor, legFloor, minBuyUsd, usdText } from "../src/engine/fees.ts";
+import type { PriceService } from "../src/engine/prices.ts";
 
 /** A driver that knows only its fees: a swap of 100 and an approval of 20 (native base units) at every level. */
 const driver = (approval: boolean) =>
@@ -20,9 +23,61 @@ describe("buyFee", () => {
     expect(await buyFee(driver(false), "economy", "0xtoken", { vault: false })).toBe(100n);
   });
 
-  it("counts a send of the output at the price of a swap, and about 2.1 times all of it through a vault", async () => {
+  it("counts a send of the output at the price of a swap where the chain can't price a transfer, and about 2.1 times all of it through a vault", async () => {
     expect(await buyFee(driver(true), "economy", "0xtoken", { vault: false, transfers: 1 })).toBe(220n);
     expect(await buyFee(driver(true), "economy", "0xtoken", { vault: true })).toBe(252n);
+  });
+
+  it("prices a send of the output as a transfer where the chain can, never as a second swap", async () => {
+    const seen: (string | null)[] = [];
+    const d = {
+      estimateSwapFee: async () => 100n,
+      estimateApprovalFee: async () => 20n,
+      estimateDeliveryFee: async (asset: string | null) => {
+        seen.push(asset);
+        return 30n;
+      },
+    } as unknown as ChainDriver;
+    expect(await buyFee(d, "economy", "0xtoken", { vault: false, transfers: 1, assetOut: "0xout" })).toBe(150n);
+    expect(await buyFee(d, "economy", "0xtoken", { vault: false })).toBe(120n);
+    expect(seen).toEqual(["0xout"]);
+  });
+});
+
+describe("the fee of a forwarded micro-buy (incident: 20 xStocks at 5% of $3.04, 1% limit)", () => {
+  // Solana at economy: a Jupiter swap ~15,000 lamports, a token send 5,000 (one signature, no priority): $0.000864 and $0.000288
+  // at a SOL price of $57.60, as the confirmed buys of the incident paid.
+  const solana = {
+    estimateSwapFee: async () => 15_000n,
+    estimateDeliveryFee: async () => 5_000n,
+  } as unknown as ChainDriver;
+  const prices = { valueUsd: async (_c: string, _a: string, lamports: bigint) => (Number(lamports) / 1e9) * 57.6 } as unknown as PriceService;
+  const check = (transfers: number) =>
+    checkFee(
+      { prices },
+      { chain: "solana", driver: solana, level: "economy", assetIn: "USDT", assetOut: "TSLAx", vault: false, transfers, maxFeePct: 1, usdIn: 0.152 },
+    );
+
+  it("lets a $0.152 buy through when the swap and the send cost 0.76% of it", async () => {
+    const verdict = await check(1);
+    expect(verdict.ok).toBe(true);
+    expect(verdict.feeUsd).toBeCloseTo(0.001152, 9);
+  });
+
+  it("still refuses one whose real cost is over the limit", async () => {
+    const pricey = { ...solana, estimateSwapFee: async () => 25_000n } as unknown as ChainDriver;
+    const verdict = await checkFee(
+      { prices },
+      { chain: "solana", driver: pricey, level: "economy", assetIn: "USDT", assetOut: "TSLAx", vault: false, transfers: 1, maxFeePct: 1, usdIn: 0.152 },
+    );
+    expect(verdict.ok).toBe(false);
+  });
+
+  it("counts the send where the buy will make one: a forward, or a direct buy that may fall back to forwarding", () => {
+    expect(plannedTransfers({ mode: "hold" })).toBe(0);
+    expect(plannedTransfers({ mode: "forward", delivery: "forward" })).toBe(1);
+    expect(plannedTransfers({ mode: "forward", delivery: "direct_or_forward" })).toBe(1);
+    expect(plannedTransfers({ mode: "forward", delivery: "direct_or_defer" })).toBe(0);
   });
 });
 

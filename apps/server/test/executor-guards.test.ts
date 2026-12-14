@@ -15,6 +15,7 @@ import { publicExecution, setVaultMeta, type ExecutionRow, type NewExecution } f
 import { BOOK_KEY } from "../src/engine/address-book.ts";
 import { Executor, nativeFeeReserve } from "../src/engine/executor.ts";
 import { walletAad } from "../src/vault/vault.ts";
+import { SwapSimulationError, programFailure } from "../src/chains/solana/program-error.ts";
 
 /**
  * Every guard of the executor, each in both directions: one test where it fires (nothing is signed, or the money goes back to
@@ -238,7 +239,7 @@ describe("executor guards on the simulator chain", () => {
       const sign = vi.spyOn(app.chains.mock, "sign");
       const done = await drive(e.id);
       expect(done.status).toBe("skipped");
-      expect(done.error).toBe("Deferred: fee ~$37.80 is too high for a $60.00 buy (over the 2% limit); returned to the pot");
+      expect(done.error).toBe("Deferred: fee ~$37.80 is too high for a $60.00 buy (over the 2% limit, $1.20); returned to the pot");
       expect(app.store.hasReturnedCredit(e.id)).toBe(true);
       expect(app.store.openCredits(s.id).map((c) => c.amount)).toEqual([e.amountIn]);
       expect(cooldown(s)!.until).toBeGreaterThan(Date.now());
@@ -252,7 +253,7 @@ describe("executor guards on the simulator chain", () => {
       app.chains.mock.feeMultiplier = 48n; // ~$1.81 for a $60 buy: 3%, which the guard used to allow (up to 4%)
       const done = await drive(e.id);
       expect(done.status).toBe("skipped");
-      expect(done.error).toBe("Deferred: fee ~$1.81 is too high for a $60.00 buy (over the 2% limit); returned to the pot");
+      expect(done.error).toBe("Deferred: fee ~$1.81 is too high for a $60.00 buy (over the 2% limit, $1.20); returned to the pot");
       expect(app.store.hasReturnedCredit(e.id)).toBe(true);
     });
 
@@ -271,7 +272,7 @@ describe("executor guards on the simulator chain", () => {
       const e = autoBuy(w, s, { assetIn: mUSD, amountIn: usd(3).toString() });
       const done = await drive(e.id);
       expect(done.status).toBe("skipped");
-      expect(done.error).toBe("Deferred: fee ~$0.076 is too high for a $3.00 buy (over the 2% limit); returned to the pot");
+      expect(done.error).toBe("Deferred: fee ~$0.076 is too high for a $3.00 buy (over the 2% limit, $0.060); returned to the pot");
       // Paid with the coin, the same buy needs no approval and goes through.
       const coinPaid = await drive(autoBuy(w, s, { amountIn: (E18 / 200n).toString() }).id); // $3
       expect(coinPaid.status, coinPaid.error ?? "").toBe("confirmed");
@@ -285,12 +286,15 @@ describe("executor guards on the simulator chain", () => {
       expect(app.store.openCredits(s.id)).toEqual([]);
     });
 
-    it("lets the buy through when the fee can't be estimated: the batch was already checked when it was planned", async () => {
+    it("never takes a fee it can't estimate for zero: the buy goes back to the pot unsigned and the strategy waits a little", async () => {
       const w = await wallet();
       const s = await strategy(w);
       vi.spyOn(app.chains.mock, "estimateSwapFee").mockRejectedValue(new Error("rpc: fee history unavailable"));
       const done = await drive(autoBuy(w, s).id);
-      expect(done.status, done.error ?? "").toBe("confirmed");
+      expect(done.status).toBe("skipped");
+      expect(done.error).toMatch(/network fee can't be estimated/);
+      expect(done.txs).toHaveLength(0);
+      expect(app.store.getKv(`cooldown:${s.id}`)).not.toBeNull();
     });
   });
 
@@ -1146,6 +1150,38 @@ describe("executor guards on the simulator chain", () => {
 });
 
 // =====================================================================================================================
+
+describe("a swap whose simulation keeps failing in its route (Jupiter 0x1772)", () => {
+  onApp();
+  const VENUE = "whirLbMiicVdio4qvUfM5KAg6Ct8VwpYzGff3uctyCc";
+  const routeFails = () => {
+    const error = "Error processing Instruction 3: custom program error: 0x1772";
+    const failure = programFailure(error, [`Program ${VENUE} failed: custom program error: 0x1772`]);
+    vi.spyOn(app.chains.mock, "buildSwap").mockRejectedValue(new SwapSimulationError("Jupiter simulated the swap and it fails", error, failure));
+  };
+
+  it("is retried with a fresh quote while it has attempts left", async () => {
+    const w = await wallet();
+    const s = await strategy(w);
+    routeFails();
+    const after = await drive(autoBuy(w, s).id, 1);
+    expect(after.status).toBe("pending");
+    expect(after.error).toMatch(/A venue inside the route failed.*retrying/);
+  });
+
+  it("then sets the token aside with a growing wait instead of failing and pausing the strategy", async () => {
+    const w = await wallet();
+    const s = await strategy(w);
+    routeFails();
+    const leg = autoBuy(w, s);
+    app.store.db.prepare("UPDATE executions SET attempts = 5 WHERE id = ?").run(leg.id);
+    const after = await drive(leg.id, 1);
+    expect(after.status).toBe("skipped");
+    expect(after.error).toMatch(/^Deferred: a venue in the route kept failing/);
+    expect(app.store.db.prepare("SELECT COUNT(*) AS n FROM asset_status").get()).toEqual({ n: 1 });
+    expect(app.store.getKv(`cooldown:${s.id}`)).toBeNull();
+  });
+});
 
 describe("stock trading hours: stock legs buy during the US session, the rest of the basket as usual", () => {
   onApp();

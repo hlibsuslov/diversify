@@ -41,6 +41,7 @@ import {
   type VaultBackup,
   type Wallet,
   type WalletResiduals,
+  type TransferRequest,
 } from "@diversify/shared";
 import type { BatchPreview } from "@/lib/types";
 import { setTokenIconResolver } from "@/components/common/token-icon";
@@ -1378,6 +1379,57 @@ route("DELETE", "/baskets/:id", ({ params }) => {
 
 // The owner's primary wallet per chain: suggested, set by the owner (see server routes-primary.ts).
 const primaryWallets: { chain: string; kind: "wallet"; walletId: string; address: string; label: string; setAt: string }[] = [];
+
+// Transfers an agent asked for between the owner's wallets (one waits, as an MCP agent would leave it).
+const transferRequests: TransferRequest[] = (() => {
+  const keyed = db.wallets.filter((w) => w.hasKey);
+  const from = keyed.find((w) => keyed.some((o) => o.id !== w.id && o.chain === w.chain));
+  const to = from && keyed.find((o) => o.id !== from.id && o.chain === from.chain);
+  if (!from || !to) return [];
+  const now = Date.now();
+  return [
+    {
+      id: "treq-demo-1",
+      chain: from.chain,
+      fromWalletId: from.id,
+      toWalletId: to.id,
+      toAddress: to.address,
+      assets: [{ asset: "native", amount: "50000000000000000" }],
+      note: "Move the free balance to the wallet the strategies use",
+      requestedBy: "API key (admin)",
+      createdAt: new Date(now - 5 * 60_000).toISOString(),
+      expiresAt: new Date(now + 25 * 60_000).toISOString(),
+      status: "pending",
+      decidedAt: null,
+      groupId: null,
+    },
+    {
+      id: "treq-demo-2",
+      chain: from.chain,
+      fromWalletId: to.id,
+      toWalletId: from.id,
+      toAddress: from.address,
+      assets: [{ asset: "native", amount: "10000000000000000" }],
+      note: null,
+      requestedBy: "API key (admin)",
+      createdAt: new Date(now - 2 * 60_000).toISOString(),
+      expiresAt: new Date(now + 28 * 60_000).toISOString(),
+      status: "pending",
+      decidedAt: null,
+      groupId: null,
+    },
+  ];
+})();
+route("GET", "/transfer-requests", ({ query }) => transferRequests.filter((r) => !query.get("status") || r.status === query.get("status")));
+route("POST", "/transfer-requests/:id/approve", ({ params }) => decideTransfer(params.id!, "approved"));
+route("POST", "/transfer-requests/:id/reject", ({ params }) => decideTransfer(params.id!, "rejected"));
+function decideTransfer(id: string, status: "approved" | "rejected"): TransferRequest {
+  const r = transferRequests.find((x) => x.id === id);
+  if (!r) throw new MockHttpError(404, "not_found", "No transfer request with this id");
+  if (r.status !== "pending") throw new MockHttpError(409, `request_${r.status}`, `This request is ${r.status}`);
+  Object.assign(r, { status, decidedAt: new Date().toISOString(), groupId: status === "approved" ? `transfer-${r.id}` : null });
+  return r;
+}
 route("GET", "/primary-wallets", () => ({
   primary: primaryWallets,
   suggestions: db.wallets
@@ -1469,6 +1521,8 @@ const saveStrategy = (existing: Strategy | undefined, body: Json): Strategy => {
     pricingPolicy: stock.policy,
     // As the server stores it: a new strategy starts adaptive, an edit that names no mode keeps the strategy's.
     executionMode: body.executionMode ?? existing?.executionMode ?? "adaptive",
+    feePolicy: body.feePolicy ?? existing?.feePolicy ?? "individual",
+    maxLegFeePct: body.maxLegFeePct ?? existing?.maxLegFeePct ?? null,
     catchUpBps,
     rebalance: rebalanceOf(catchUpBps),
     chain: w.chain,

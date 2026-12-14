@@ -31,7 +31,7 @@ import { applyLimits } from "./limits.ts";
 import { stockLegWaits } from "./market-hours.ts";
 import { stockWindow } from "./pricing-policy.ts";
 import type { StrategyRow } from "../db/store.ts";
-import { SUPERSEDED, isStaleBuy } from "./replan.ts";
+import { SUPERSEDED, isStaleBuy, retiredMoneyIsFree } from "./replan.ts";
 import type { PriceService } from "./prices.ts";
 
 /** Policy outcome: the trade is deliberately not made (limits, price impact, liquidity). */
@@ -367,7 +367,7 @@ export class Executor {
     if (!s || !isStaleBuy(this.store, s, e)) return false;
     const moved = this.store.transaction(() => {
       const next = this.store.transitionExecution(e.id, ["pending", "quoted"], { status: "cancelled", error: `Cancelled: ${SUPERSEDED}`, nextAttemptAt: 0 });
-      if (next) settleUnspent(this.store, next, SUPERSEDED, { free: true });
+      if (next) settleUnspent(this.store, next, SUPERSEDED, { free: retiredMoneyIsFree(this.store, s, next) });
       return next;
     });
     if (moved) {
@@ -659,14 +659,17 @@ export class Executor {
             driver,
             level: feeLevel,
             assetIn: e.assetIn,
+            assetOut,
             vault: this.store.getWallet(e.walletId)?.keySource === "contract",
             ...(extra.transfers !== undefined ? { transfers: extra.transfers } : {}),
             maxFeePct: maxFeePct!,
             usdIn: limits.usdIn!,
+            ...(e.kind === "auto_buy" && typeof e.params.feeAllowanceUsd === "number" ? { allowanceUsd: e.params.feeAllowanceUsd } : {}),
           },
         ),
       );
-    if (checkFees) await guardFees();
+    // A forward sends the output on after the buy: its fee is part of what the strategy's limit covers (as the planner counted it).
+    if (checkFees) await guardFees(choice.mode === "forward" ? { transfers: 1 } : {});
 
     let delivery: DeliveryMode = choice.mode;
     if (delivery === "direct") this.assertRecipientAllowed(e, strategy);
@@ -1391,8 +1394,18 @@ export class Executor {
     const autoBuy = e.kind === "auto_buy" && isPotFunded(e) && e.assetOut !== null;
     // The token itself can't be bought (no route, not tradable): asking again in a few seconds can't change that. The buy goes back
     // to the pot at once, the token is set aside with a growing wait, and the rest of the basket goes on.
-    if (autoBuy && !(err instanceof PermanentError) && failure.class === "asset" && !failure.retryable) {
-      const reason = `${failure.code === "not_tradable" ? "the token is not tradable" : "no route"}: ${message}`;
+    // A market failure (a swap's simulation failing on slippage or on a venue in its route) that outlived its attempts is the token's, too:
+    // it waits with a growing delay instead of failing and pausing the whole strategy, whose next batch would plan the same buy again.
+    const marketExhausted = failure.class === "market" && e.attempts >= MAX_ATTEMPTS;
+    if (autoBuy && !(err instanceof PermanentError) && ((failure.class === "asset" && !failure.retryable) || marketExhausted)) {
+      const why: Record<string, string> = {
+        not_tradable: "the token is not tradable",
+        token_account: "a token account is not what the swap expects",
+        swap_slippage: "the price kept moving past the quote",
+        swap_route: "a venue in the route kept failing",
+        swap_unknown: "the swap kept failing in simulation",
+      };
+      const reason = `${why[failure.code] ?? "no route"}: ${message}`;
       this.finish(e, { status: "skipped", error: `Deferred: ${reason}; returned to the pot` }, reason);
       this.applyHold(e, { scope: "asset", code: failure.code, class: failure.class }, reason);
       this.bus.log("info", "executor.skipped", `Deferred: ${reason}`, { executionId: e.id, strategyId: e.strategyId });

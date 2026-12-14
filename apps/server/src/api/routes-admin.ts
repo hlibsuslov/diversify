@@ -1,6 +1,7 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import {
   ApiKey,
+  Whoami,
   ApiKeyCreate,
   ApiKeyCreated,
   AuthAdmin,
@@ -195,6 +196,29 @@ export function registerAdminRoutes(r: ZodApi, app: App): void {
   // ---------------- settings ----------------
 
   r.get("/api/settings", { schema: { response: { 200: Settings } } }, async (req) => settingsView(app, req.principal));
+
+  // What this caller may do (MCP get_permissions). Derived from the same rules the routes enforce; nothing secret in it.
+  r.get("/api/whoami", { schema: { response: { 200: Whoami } } }, async (req) => {
+    const p = req.principal!;
+    const owner = p.kind !== "apikey";
+    const scope = owner ? "admin" : p.scope;
+    const settings = app.store.getSettings();
+    return {
+      kind: owner ? ("owner" as const) : ("apikey" as const),
+      scope,
+      permissions: {
+        read: true,
+        control: scope !== "read",
+        manageStrategies: scope === "admin",
+        trade: scope === "admin",
+        transfer: owner,
+        withdraw: owner,
+      },
+      vaultUnlocked: app.vault.unlocked,
+      tradingMode: settings.tradingMode,
+      killSwitch: settings.killSwitch,
+    };
+  });
 
   r.patch("/api/settings", { schema: { body: SettingsPatch, response: { 200: Settings } } }, async (req) => {
     requireAdmin(req);

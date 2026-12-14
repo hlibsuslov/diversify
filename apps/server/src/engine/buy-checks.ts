@@ -205,11 +205,32 @@ export async function checkQuote(deps: { prices: PriceService; catalog: TokenCat
  */
 export async function checkFee(
   deps: { prices: PriceService },
-  i: { chain: ChainKey; driver: ChainDriver; level: FeeLevel; assetIn: string; vault: boolean; transfers?: number; maxFeePct: number; usdIn: number },
+  i: {
+    chain: ChainKey;
+    driver: ChainDriver;
+    level: FeeLevel;
+    assetIn: string;
+    assetOut?: string;
+    vault: boolean;
+    transfers?: number;
+    maxFeePct: number;
+    usdIn: number;
+    /** A buy of a shared fee budget (feePolicy portfolio, hybrid): its share, USD, which takes the place of maxFeePct of it. */
+    allowanceUsd?: number;
+  },
 ): Promise<Verdict & { feeUsd?: number | null; fee?: bigint | null }> {
-  const fee = await buyFee(i.driver, i.level, i.assetIn, { vault: i.vault, transfers: i.transfers }).catch(() => null);
+  const fee = await buyFee(i.driver, i.level, i.assetIn, { vault: i.vault, transfers: i.transfers, assetOut: i.assetOut ?? null }).catch(() => null);
   const feeUsd = fee === null ? null : await deps.prices.valueUsd(i.chain, NATIVE, fee).catch(() => null);
-  if (feeUsd === null || feeUsd <= (i.maxFeePct / 100) * i.usdIn) return { ok: true, feeUsd, fee };
-  const reason = `fee ~${usdText(feeUsd)} is too high for a ${usdText(i.usdIn)} buy (over the ${i.maxFeePct}% limit)`;
+  const allowed = i.allowanceUsd ?? (i.maxFeePct / 100) * i.usdIn;
+  // A fee that can't be estimated (or valued) is never taken for zero: the buy waits a little for an estimate.
+  if (fee === null || feeUsd === null) {
+    const reason = fee === null ? "the network fee can't be estimated right now" : "the network fee can't be valued in dollars right now";
+    return { ...refuse("fee_unknown", reason, { scope: "strategy", cooldownMs: 2 * 60_000 }), feeUsd, fee };
+  }
+  if (feeUsd <= allowed) return { ok: true, feeUsd, fee };
+  const reason =
+    i.allowanceUsd !== undefined
+      ? `fee ~${usdText(feeUsd)} is over this ${usdText(i.usdIn)} buy's share of the batch's fee budget (${usdText(i.allowanceUsd)})`
+      : `fee ~${usdText(feeUsd)} is too high for a ${usdText(i.usdIn)} buy (over the ${i.maxFeePct}% limit, ${usdText(allowed)})`;
   return { ...refuse("fee_limit", reason, { scope: "strategy", cooldownMs: 5 * 60_000 }), feeUsd, fee };
 }

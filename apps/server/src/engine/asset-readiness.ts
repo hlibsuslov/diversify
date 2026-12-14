@@ -5,7 +5,7 @@ import { readOwed } from "./owed.ts";
 import { potAmount } from "./settlement.ts";
 import type { BatchPlan, TokenMinimums } from "./scheduler.ts";
 import { activeBasket } from "./allocator.ts";
-import { representations } from "./execution-mode.ts";
+import { planFeePct, pooledFees, representations } from "./execution-mode.ts";
 
 /**
  * Where each basket token of a strategy stands, from the same sources the engine acts on: the plan the scheduler would make now
@@ -182,7 +182,25 @@ export function strategyReadiness(
     funds: [...funds].map(([asset, f]) => ({ asset, available: f.available.toString(), reserved: f.reserved.toString() })),
     assets,
     groups: waitingGroups(assets),
+    ...(minimums ? { basketMinimum: basketMinimum(s, items, minimums) } : {}),
   };
+}
+
+/** See StrategyReadiness.basketMinimum. */
+export function basketMinimum(
+  s: Pick<StrategyRow, "percentBps" | "maxFeePct" | "executionMode" | "maxAssetsPerBuy" | "feePolicy" | "maxLegFeePct">,
+  items: readonly { token: string; weightBps: number }[],
+  m: Pick<TokenMinimums, "economicUsd" | "legFeeUsd" | "note">,
+): NonNullable<StrategyReadiness["basketMinimum"]> {
+  const weighted = items.filter((i) => i.weightBps > 0 && i.token !== CASH);
+  const tokens = weighted.length;
+  if (m.economicUsd === null || tokens === 0) return { batchUsd: null, depositUsd: null, tokens, note: m.note ?? "no token to buy" };
+  // Every token's leg at least its smallest buy: the lightest weight sets the batch.
+  const lightest = Math.min(...weighted.map((i) => i.weightBps)) / 10_000;
+  let batchUsd = m.economicUsd / lightest;
+  // A shared budget also has to pay every buy's fee within the batch limit.
+  if (pooledFees(s) && m.legFeeUsd !== undefined) batchUsd = Math.max(batchUsd, (tokens * m.legFeeUsd) / (planFeePct(s) / 100));
+  return { batchUsd, depositUsd: batchUsd / (s.percentBps / 10_000), tokens, note: null };
 }
 
 /** The tokens that wait, grouped by why, in the order the states are declared (the most actionable last). */

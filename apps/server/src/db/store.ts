@@ -1265,6 +1265,8 @@ export interface StoredPlan {
   gasTopUp?: string | null;
   /** The plan-relevant configuration the batch was planned with (engine/replan.ts); absent on batches from older versions. */
   configFingerprint?: string;
+  /** What the strategy owed its tokens when the batch was planned (engine/replan.ts allocationFingerprint); absent on older batches. */
+  allocationFingerprint?: string;
 }
 export interface BatchRow {
   id: string;
@@ -1312,6 +1314,9 @@ function strategyRow(r: Row): StrategyRow {
     unavailableFunds: config.unavailableFunds ?? "keep",
     // Saved before the setting existed: what such a strategy always did is "instant".
     executionMode: config.executionMode ?? "instant",
+    // Saved before fee policies: every buy held to maxFeePct on its own, as always.
+    feePolicy: config.feePolicy ?? "individual",
+    maxLegFeePct: config.maxLegFeePct ?? null,
     onClose: config.onClose ?? "ask",
     stockRules: stock.rules,
     pricingPolicy: stock.policy,

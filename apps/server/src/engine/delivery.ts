@@ -37,6 +37,15 @@ export function chooseDelivery(
 }
 
 /**
+ * How many sends of its output one buy pays for, as its fee is checked: a forward always sends; a direct buy whose policy falls back
+ * to forwarding may (when no route pays the recipient), so it is counted with the send it may need; a direct-or-defer buy never sends.
+ */
+export function plannedTransfers(destination: { mode: string; delivery?: string | undefined }): number {
+  if (destination.mode !== "forward") return 0;
+  return destination.delivery === "direct_or_defer" ? 0 : 1;
+}
+
+/**
  * The most extra transactions a batch can sign to open the recipient's token account before a direct buy (Solana: one per bought
  * token whose associated account the recipient doesn't have yet). A plan can't know which exist without reading the chain.
  */

@@ -1097,6 +1097,91 @@ describe("execution venues", () => {
   });
 });
 
+describe("transfers between the owner's wallets an agent asks for", () => {
+  type Req = { id: string; status: string; groupId: string | null; toAddress: string; assets: { asset: string; amount: string }[] };
+  const withdrawalsOf = (walletId: string) =>
+    app.store.listExecutions({ limit: 500, offset: 0 }).items.filter((e) => e.kind === "withdraw" && e.walletId === walletId);
+
+  it("an admin key asks, nothing moves; only the owner approves, and then it runs as one withdrawal group to that wallet", async () => {
+    const from = await keyedWallet("Transit", 2n * E18);
+    const to = await keyedWallet("Hold", 0n);
+    const admin = await apiKey("admin");
+    const asked = await call<Req>(
+      "POST",
+      "/api/transfer-requests",
+      { fromWalletId: from.id, toWalletId: to.id, assets: [{ asset: "native", amount: (E18 / 2n).toString() }], note: "consolidate" },
+      admin,
+    );
+    expect(asked.status, JSON.stringify(asked.body)).toBe(200);
+    expect(asked.body).toMatchObject({ status: "pending", groupId: null, toAddress: to.address });
+    expect(withdrawalsOf(from.id)).toHaveLength(0);
+
+    expect((await call("POST", `/api/transfer-requests/${asked.body.id}/approve`, {}, admin)).status).toBe(403);
+    expect((await call("POST", `/api/transfer-requests/${asked.body.id}/reject`, {}, admin)).status).toBe(403);
+
+    const approved = await call<Req>("POST", `/api/transfer-requests/${asked.body.id}/approve`, {});
+    expect(approved.status, JSON.stringify(approved.body)).toBe(200);
+    expect(approved.body).toMatchObject({ status: "approved", groupId: `transfer-${asked.body.id}` });
+    const sent = withdrawalsOf(from.id);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({ toAddress: to.address, amountIn: (E18 / 2n).toString() });
+    expect((await call("POST", `/api/transfer-requests/${asked.body.id}/approve`, {})).status).toBe(409);
+  });
+
+  it("refuses what isn't free, another chain's or the same wallet, and a read key may only look", async () => {
+    const from = await keyedWallet("Transit", E18);
+    const to = await keyedWallet("Hold", 0n);
+    const admin = await apiKey("admin");
+    const ask = (body: unknown, headers = admin) => call<{ error: string }>("POST", "/api/transfer-requests", body, headers);
+    expect((await ask({ fromWalletId: from.id, toWalletId: to.id, assets: [{ asset: "native", amount: (2n * E18).toString() }] })).body.error).toBe("not_free");
+    expect((await ask({ fromWalletId: from.id, toWalletId: from.id, assets: [{ asset: "native", amount: "1" }] })).body.error).toBe("same_wallet");
+    expect((await ask({ fromWalletId: from.id, toWalletId: to.id, assets: [{ asset: "native", amount: "1" }] }, await apiKey("read"))).status).toBe(403);
+    expect((await call("GET", "/api/transfer-requests", undefined, await apiKey("read"))).status).toBe(200);
+  });
+
+  it("never sends to a watch-only wallet an admin key could have added, unless its address is in the owner's address book", async () => {
+    const from = await keyedWallet("Transit", E18);
+    const planted = await watchWallet(`0x${"ee".repeat(20)}`, "Main (planted)");
+    const res = await call<{ error: string }>(
+      "POST",
+      "/api/transfer-requests",
+      { fromWalletId: from.id, toWalletId: planted.id, assets: [{ asset: "native", amount: "1000" }] },
+      await apiKey("admin"),
+    );
+    expect(res.status).toBe(400);
+    expect(res.body.error).toBe("not_owned");
+  });
+
+  it("lapses after 30 minutes: listed as expired and no longer approvable", async () => {
+    const from = await keyedWallet("Transit", E18);
+    const to = await keyedWallet("Hold", 0n);
+    const asked = await call<Req>("POST", "/api/transfer-requests", {
+      fromWalletId: from.id,
+      toWalletId: to.id,
+      assets: [{ asset: "native", amount: "1000" }],
+    });
+    const stored = app.store.getKv<Record<string, unknown>>(`transferreq:${asked.body.id}`)!;
+    app.store.setKv(`transferreq:${asked.body.id}`, { ...stored, expiresAt: new Date(Date.now() - 1000).toISOString() });
+    expect((await call<Req>("GET", `/api/transfer-requests/${asked.body.id}`)).body.status).toBe("expired");
+    expect((await call("POST", `/api/transfer-requests/${asked.body.id}/approve`, {})).status).toBe(409);
+    expect(withdrawalsOf(from.id)).toHaveLength(0);
+  });
+});
+
+describe("what a connection may do (/api/whoami)", () => {
+  it("the owner may move funds; an API key of any scope never may, and a read key only reads", async () => {
+    const owner = await call<{ kind: string; permissions: Record<string, boolean> }>("GET", "/api/whoami");
+    expect(owner.status).toBe(200);
+    expect(owner.body).toMatchObject({ kind: "owner", permissions: { transfer: true, withdraw: true, trade: true } });
+    for (const scope of ["read", "control", "admin"] as const) {
+      const res = await call<{ kind: string; scope: string; permissions: Record<string, boolean> }>("GET", "/api/whoami", undefined, await apiKey(scope));
+      expect(res.body).toMatchObject({ kind: "apikey", scope, permissions: { read: true, transfer: false, withdraw: false } });
+      expect(res.body.permissions.control).toBe(scope !== "read");
+      expect(res.body.permissions.trade).toBe(scope === "admin");
+    }
+  });
+});
+
 describe("provider settings entered in the panel", () => {
   type View = { items: { id: string; source: string; values: string[] }[]; restartRequired: boolean };
   it("are owner-only, shown masked, take effect at the next start; a bad URL is refused", async () => {

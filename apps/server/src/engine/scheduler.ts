@@ -18,14 +18,15 @@ import {
   type Leg,
   type SplitInput,
 } from "./allocator.ts";
-import { holdsSmallLegs, planFeePct, representations } from "./execution-mode.ts";
+import { holdsSmallLegs, legFeePct, planFeePct, pooledFees, representations } from "./execution-mode.ts";
 import type { EventBus } from "./events.ts";
 import { buyFee, feeFloor, legFloor, minBuyUsd, usdText, type AssetFee } from "./fees.ts";
+import { plannedTransfers } from "./delivery.ts";
 import { stockLegWaits, utcMinute } from "./market-hours.ts";
 import { stockWindow } from "./pricing-policy.ts";
 import { readOwed, writeOwed } from "./owed.ts";
 import { finishClosing } from "./lifecycle.ts";
-import { configFingerprint, staleReservations } from "./replan.ts";
+import { allocationFingerprint, configFingerprint, staleReservations } from "./replan.ts";
 import { isStable, STABLECOINS, type PriceService } from "./prices.ts";
 
 interface PotGroup {
@@ -82,6 +83,11 @@ export interface BatchPlan {
   small?: string[];
   /** Logical baskets: basket item → the alternative bought in its place while the item's own token is set aside. */
   substitutes?: Map<string, string>;
+  /**
+   * A shared fee budget (feePolicy portfolio or hybrid): what the buys made now may pay in network fees together, USD, after the gas
+   * refill's. Each buy gets an equal share, capped at the per-buy limit, and the executor holds it to that share.
+   */
+  feeBudgetUsd?: number;
 }
 
 /** What a buy of one token has to be worth right now, from the network fee (see AssetMinimum in @diversify/shared). */
@@ -92,6 +98,8 @@ export interface TokenMinimums {
   reservedUsd: Map<string, number>;
   /** Why the minimums are not known, when they are not. */
   note: string | null;
+  /** The network fee of one buy, USD (the cheapest asset of the pot's); absent when unknown. */
+  legFeeUsd?: number;
 }
 
 /** Why a pot is spent: on its schedule (false), or now because the owner or an API key asked for it. */
@@ -287,7 +295,15 @@ export class BatchScheduler {
     if (typeof fees === "string") return { technicalUsd: null, economicUsd: null, reservedUsd, note: fees };
     // The smallest buy any of the pot's assets can make: the cheapest network fee sets it.
     const smallest = (pct: number) => Math.max(s.minTradeUsd ?? 0, Math.min(...fees.map((f) => minBuyUsd(f.feeUsd, pct))));
-    return { technicalUsd: smallest(s.maxFeePct), economicUsd: smallest(planFeePct(s)), reservedUsd, note: null };
+    // A shared fee budget lets one buy pay up to its per-buy cap; the batch's own budget is checked over the basket (basketMinimum).
+    const pooled = pooledFees(s);
+    return {
+      technicalUsd: smallest(pooled ? legFeePct(s) : s.maxFeePct),
+      economicUsd: smallest(pooled ? legFeePct(s) : planFeePct(s)),
+      reservedUsd,
+      note: null,
+      legFeeUsd: Math.min(...fees.map((f) => f.feeUsd)),
+    };
   }
 
   /** USD of the pot's real money (null without a price for every asset of it; 0 when empty). */
@@ -569,6 +585,9 @@ export class BatchScheduler {
     const exclude = new Set(setAside.map((a) => a.token));
     const hold = holdsSmallLegs(s);
     const feePct = planFeePct(s);
+    // A shared budget (portfolio, hybrid): a buy may pay up to legPct of itself as long as the batch stays within feePct of what it spends.
+    const pooled = pooledFees(s);
+    const legPct = legFeePct(s);
     if (basket.items.length > 0 && basket.items.every((i) => exclude.has(i.token) || i.weightBps <= 0)) {
       return `Waiting: no token of the basket can be bought right now (${setAside.map((a) => a.text).join("; ")})`;
     }
@@ -592,7 +611,7 @@ export class BatchScheduler {
       fees = f;
     }
     const legsWanted = Math.max(1, typeof s.maxAssetsPerBuy === "number" ? Math.min(basket.items.length, s.maxAssetsPerBuy) : basket.items.length);
-    const floor = fees ? feeFloor(fees, feePct, legsWanted) : null;
+    const floor = fees ? feeFloor(fees, legPct, legsWanted) : null;
     if (fees && !floor) return this.tooSmall(s, fees);
     const spend = floor ? new Set(floor.spend) : null;
     const pot = spend ? new Map([...group.byAsset].filter(([asset]) => spend.has(asset))) : group.byAsset;
@@ -614,7 +633,30 @@ export class BatchScheduler {
       ...(!keep && exclude.size ? { exclude } : {}),
       ...(hold ? { hold: true } : {}),
     };
+    // A shared budget: the buys made now pay at most feePct of what they spend, together. Without holding, the legs left out give their
+    // share to the others, so the whole batch is spent and pays for floor(feePct of it / one buy's fee) legs.
+    const pooledLegFeeUsd = spendFees?.reduce((sum, f) => sum + f.feeUsd, 0) ?? 0;
+    const sharing = pooled && batchUsd !== null && pooledLegFeeUsd > 0;
+    if (sharing && !hold) input = { ...input, maxLegs: Math.max(1, Math.floor(((feePct / 100) * batchUsd!) / pooledLegFeeUsd + 1e-9)) };
     let legs = splitBatch(input);
+    // Holding, the legs left out keep their money, which pays for nothing now: the largest legs whose fees together stay within feePct
+    // of what they spend are bought (larger legs have more room, so it is the longest such run from the largest), the rest kept.
+    if (sharing && hold) {
+      const buyable = legs.filter((l) => !l.small).sort((a, b) => b.shareBps - a.shareBps);
+      let n = 0;
+      let spent = 0;
+      for (const l of buyable) {
+        const legUsd = (l.shareBps / 10_000) * batchUsd!;
+        if ((n + 1) * pooledLegFeeUsd > (feePct / 100) * (spent + legUsd) + 1e-12) break;
+        n++;
+        spent += legUsd;
+      }
+      if (n === 0) legs = legs.map((l) => ({ ...l, small: true as const }));
+      else if (n < buyable.length) {
+        input = { ...input, maxLegs: n };
+        legs = splitBatch(input);
+      }
+    }
     if (!legs.length) {
       if (batchUsd === null || input.minLegUsd === null || batchUsd >= input.minLegUsd) return "Nothing to buy";
       return `Accumulating: ${usdText(batchUsd)} in the pot, below the ${usdText(s.minTradeUsd ?? 0)} minimum trade`;
@@ -642,8 +684,8 @@ export class BatchScheduler {
         const refilled: SplitInput = {
           ...input,
           batchUsd: batchUsd - refill.usd,
-          minLegUsd: Math.max(s.minTradeUsd ?? 0, legFloor(rest, feePct)) || null,
-          ...(budget !== undefined ? { maxLegs: budget } : {}),
+          minLegUsd: Math.max(s.minTradeUsd ?? 0, legFloor(rest, legPct)) || null,
+          ...(budget !== undefined ? { maxLegs: Math.min(budget, input.maxLegs ?? budget) } : {}),
         };
         const refilledLegs = splitBatch(refilled);
         if (buyingOf(refilledLegs).length) {
@@ -732,6 +774,10 @@ export class BatchScheduler {
       reserved: new Map(),
       small,
       substitutes: new Map([...substitutes].filter(([item]) => legs.some((l) => l.token === item))),
+      // What the legs bought now may pay together: feePct of what they spend (held legs keep their money and their budget for later).
+      ...(pooled && batchUsd !== null
+        ? { feeBudgetUsd: Math.max(0, (feePct / 100) * batchUsd * (buying.reduce((n, l) => n + l.shareBps, 0) / 10_000) - refillFeeUsd) }
+        : {}),
     };
   }
 
@@ -771,7 +817,8 @@ export class BatchScheduler {
     let feePerLeg = 0n;
     try {
       native = await driver.getBalance(wallet.address, NATIVE);
-      for (const asset of pot.keys()) feePerLeg += await buyFee(driver, s.feeLevel as FeeLevel, asset, { vault: false });
+      const transfers = plannedTransfers(s.destination);
+      for (const asset of pot.keys()) feePerLeg += await buyFee(driver, s.feeLevel as FeeLevel, asset, { vault: false, transfers });
     } catch (err) {
       return `Waiting for the wallet's ${CHAINS[s.chain].nativeSymbol} balance to size account rent: ${errorMessage(err)}`;
     }
@@ -835,7 +882,9 @@ export class BatchScheduler {
     const out: AssetFee[] = [];
     try {
       for (const [asset, usd] of usdByAsset) {
-        const feeUsd = await this.prices.valueUsd(s.chain, NATIVE, await buyFee(driver, s.feeLevel as FeeLevel, asset, { vault }));
+        // With the send of its output where the strategy forwards it (one rule with the executor's fee check, see plannedTransfers).
+        const fee = await buyFee(driver, s.feeLevel as FeeLevel, asset, { vault, transfers: plannedTransfers(s.destination) });
+        const feeUsd = await this.prices.valueUsd(s.chain, NATIVE, fee);
         if (feeUsd === null) return `Waiting for a ${CHAINS[s.chain].nativeSymbol} price to check the fee limit`;
         out.push({ asset, usd, feeUsd });
       }
@@ -898,8 +947,9 @@ export class BatchScheduler {
     let spent: bigint;
     try {
       const level = s.feeLevel as FeeLevel;
+      const transfers = plannedTransfers(s.destination);
       spent = await buyFee(driver, level, largest[0], { vault: false });
-      for (const asset of pot.keys()) spent += BigInt(legs) * (await buyFee(driver, level, asset, { vault: false }));
+      for (const asset of pot.keys()) spent += BigInt(legs) * (await buyFee(driver, level, asset, { vault: false, transfers }));
     } catch {
       return null;
     }
@@ -1000,6 +1050,7 @@ export class BatchScheduler {
           ...(plan.held.length ? { held: plan.held } : {}),
           ...(reservedCredits.length ? { reservedSpent: reservedCredits.map((c) => ({ token: c.reservedFor, asset: c.asset, amount: c.amount })) } : {}),
           configFingerprint: configFingerprint(this.store, s),
+          allocationFingerprint: allocationFingerprint(this.store, s),
         },
       });
       if (plan.gasTopUp) {
@@ -1075,6 +1126,11 @@ export class BatchScheduler {
           sourceBatchId: batchId,
         });
       }
+      // A shared fee budget is split equally over the batch's swaps, each capped at the per-buy limit of what it spends.
+      const swaps = [...buysByAsset.values()].reduce((n, b) => n + b.size, 0);
+      const legPct = legFeePct(s);
+      const allowanceOf = (usd: number | null): number | null =>
+        plan.feeBudgetUsd === undefined || usd === null || swaps === 0 ? null : Math.min(plan.feeBudgetUsd / swaps, (legPct / 100) * usd);
       for (const [asset, buys] of buysByAsset) {
         for (const [assetOut, buy] of buys) {
           const merged = buy.leg.token !== CASH && buy.cashIn > 0n;
@@ -1102,6 +1158,8 @@ export class BatchScheduler {
               // Logical baskets: the item this buy stands for when what was bought is one of its alternatives.
               ...(buy.leg.token !== CASH && assetOut !== buy.leg.token ? { basketToken: buy.leg.token } : {}),
               ...(usd !== null ? { plannedUsd: usd } : {}),
+              // Its share of the batch's fee budget (portfolio, hybrid): what the executor lets its network fees be, USD.
+              ...(allowanceOf(usd) !== null ? { feeAllowanceUsd: allowanceOf(usd)! } : {}),
               // The owner's delivery policy as it is now, copied like to_address: a later edit of the strategy never changes a buy already planned.
               ...(strategyFields.toAddress ? { delivery: s.destination.mode === "forward" ? (s.destination.delivery ?? "forward") : "forward" } : {}),
               // A one-time run the owner (or an agent) confirmed: its buys go ahead while the strategy itself is off.

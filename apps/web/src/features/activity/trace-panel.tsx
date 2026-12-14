@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { groupSources, type SourceLine } from "./source-groups";
 import { ArrowDownToLineIcon, ArrowRightIcon, FuelIcon, Undo2Icon, WalletIcon } from "lucide-react";
 import {
   batchHealth,
@@ -93,9 +94,13 @@ function Timeline({ trace, onAction }: { trace: ActivityTrace; onAction: OnActio
           <p className="py-1 text-sm text-muted-foreground">{t("activity.trace.src.none")}</p>
         ) : (
           <ul className="flex flex-col divide-y divide-border/60">
-            {sources.map((s) => (
-              <SourceRow key={s.id} source={s} chain={batch.chain} />
-            ))}
+            {groupSources(sources).map((line) =>
+              line.kind === "one" ? (
+                <SourceRow key={line.source.id} source={line.source} chain={batch.chain} />
+              ) : (
+                <ReturnedGroup key={`returned:${line.asset}`} line={line} chain={batch.chain} />
+              ),
+            )}
           </ul>
         )}
       </Step>
@@ -158,6 +163,39 @@ function Step({ title, tone, meta, last = false, children }: { title: string; to
 // ---------------------------------------------------------------- funded by
 
 const SOURCE_ICON = { deposit: ArrowDownToLineIcon, wallet: WalletIcon, returned: Undo2Icon } as const;
+
+/** Several returns of one asset as one line ("Returned from 12 held-back buys, 12 × $0.19"), each one listed when opened. */
+function ReturnedGroup({ line, chain }: { line: Extract<SourceLine, { kind: "returned" }>; chain: ActivityTrace["batch"]["chain"] }) {
+  const t = useT();
+  const rich = useRich();
+  const Icon = SOURCE_ICON.returned;
+  return (
+    <li className="py-1.5 first:pt-1">
+      <details className="group">
+        <summary className="flex cursor-pointer list-none flex-wrap items-center gap-x-2 gap-y-0.5 text-sm">
+          <Icon className="size-3.5 text-muted-foreground" aria-hidden="true" />
+          <span className="text-muted-foreground">{t("activity.trace.src.returnedMany", { count: line.items.length })}</span>
+          <TokenAmount chain={chain} asset={line.asset} amount={line.total} className="font-medium" />
+          {line.usdValue !== null && <span className="text-muted-foreground tabular-nums">{formatUsd(line.usdValue)}</span>}
+          {line.each !== null && (
+            <span className="text-xs text-muted-foreground">
+              {rich("activity.trace.src.eachOf", {
+                count: line.items.length,
+                amount: <TokenAmount chain={chain} asset={line.asset} amount={line.each} icon={false} />,
+              })}
+            </span>
+          )}
+          <span className="text-xs text-primary underline-offset-2 group-open:hidden hover:underline">{t("activity.trace.src.showEach")}</span>
+        </summary>
+        <ul className="mt-1 flex flex-col divide-y divide-border/60 pl-5.5">
+          {line.items.map((s) => (
+            <SourceRow key={s.id} source={s} chain={chain} />
+          ))}
+        </ul>
+      </details>
+    </li>
+  );
+}
 
 function SourceRow({ source: s, chain }: { source: TraceSource; chain: ActivityTrace["batch"]["chain"] }) {
   const t = useT();

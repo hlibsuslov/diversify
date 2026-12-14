@@ -10,6 +10,7 @@ import {
   Strategy,
   Tradability,
   WithdrawalGroup,
+  TransferRequest,
   PrimaryWallets,
   WalletResiduals,
   BenchmarkReport,
@@ -17,7 +18,7 @@ import {
   type Tradability as TradabilityT,
 } from "@diversify/shared";
 import { TRADING_WORDS, untrusted, usd } from "./format.ts";
-import { CHANGES, READ_ONLY, SAFE_WRITE, ToolError, defineTool, idField, type Tool, type ToolContext } from "./toolkit.ts";
+import { ADDS, CHANGES, READ_ONLY, SAFE_WRITE, ToolError, defineTool, idField, type Tool, type ToolContext } from "./toolkit.ts";
 
 /**
  * What an agent needs to choose assets and wind strategies down: capabilities of this installation, tradability measured
@@ -202,6 +203,55 @@ export function withdrawalTools(): Tool[] {
           ),
         ];
         return { text: lines.join("\n"), data: { group: g } };
+      },
+    }),
+  ];
+}
+
+const requestLine = (t: TransferRequest) =>
+  `- ${t.id}: ${t.status}, ${t.chain} ${t.fromWalletId} -> ${t.toWalletId} (${t.toAddress}): ${t.assets.map((a) => `${a.amount} of ${a.asset}`).join(", ")} (base units)` +
+  `${t.note ? `; note: ${untrusted(t.note, 200)}` : ""}; asked by ${t.requestedBy} at ${t.createdAt}${t.status === "pending" ? `, expires ${t.expiresAt}` : ""}` +
+  `${t.groupId ? `; follow with get_transfer_status ${t.groupId}` : ""}`;
+
+/**
+ * Transfers between the owner's own wallets: an agent may ask (admin scope), only the owner approves, in the panel. Nothing moves on
+ * a request; an outside address is never possible here.
+ */
+export function transferRequestTools(): Tool[] {
+  return [
+    defineTool({
+      name: "list_transfer_requests",
+      title: "Transfer requests waiting for the owner",
+      description:
+        "Transfers between the owner's own wallets that an agent asked for: pending (waiting for the owner's approval in the panel, they lapse after 30 minutes), approved (with the group id to follow in get_transfer_status), rejected or expired. Read-only.",
+      inputSchema: { status: z.enum(["pending", "approved", "rejected", "expired"]).optional() },
+      annotations: READ_ONLY,
+      async run({ status }, { api }) {
+        const list = await api.get("/api/transfer-requests", z.array(TransferRequest), status ? { query: { status } } : undefined);
+        return { text: list.length ? list.map(requestLine).join("\n") : "No transfer requests.", data: { requests: list } };
+      },
+    }),
+    defineTool({
+      name: "request_wallet_transfer",
+      title: "Ask the owner to move free funds between their wallets",
+      description:
+        "Asks for a transfer of free balances (list_wallet_residuals: never what a strategy's pot or an open operation holds) from one of the owner's wallets to another of their wallets on the same chain. Nothing moves: the request waits for the owner, who approves or rejects it in the panel (Wallets); it lapses after 30 minutes. Bound to the two wallets, each asset and amount; the destination is always the owner's own wallet, never an address you give. Needs the admin scope; at most 20 wait at once.",
+      inputSchema: {
+        fromWalletId: idField("Source wallet"),
+        toWalletId: idField("Destination wallet (the owner's own, same chain)"),
+        assets: z
+          .array(z.object({ asset: z.string().min(1).describe('"native" or the token address'), amount: z.string().regex(/^\d+$/).describe("Base units") }))
+          .min(1)
+          .max(20),
+        note: z.string().max(300).optional().describe("Why, shown to the owner."),
+      },
+      annotations: ADDS,
+      async run(args, { api }) {
+        const t = await api.post("/api/transfer-requests", args, TransferRequest);
+        return {
+          text: `Transfer request ${t.id} waits for the owner's approval in the panel (Wallets) until ${t.expiresAt}. Nothing has moved. Check it with list_transfer_requests.`,
+          data: { request: t },
+        };
       },
     }),
   ];

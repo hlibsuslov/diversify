@@ -12,6 +12,7 @@ import {
   type DexId,
   type ExecutionMode,
   type FeeLevel,
+  type FeePolicy,
   type PricingPolicy,
   type Schedule,
   type Strategy,
@@ -54,6 +55,10 @@ export interface StrategyDraft {
   thresholdUsd: string;
   minBatchUsd: string;
   maxFeePct: string;
+  /** Each buy within maxFeePct, or the batch as a whole (see FeePolicy). */
+  feePolicy: FeePolicy;
+  /** Blank: three times maxFeePct (portfolio); hybrid needs it. */
+  maxLegFeePct: string;
   feeLevel: FeeLevel;
   /** When and against which price tokenized stocks are bought (shared/pricing-policy.ts). */
   pricingPolicy: PricingPolicy;
@@ -136,6 +141,8 @@ export const emptyDraft = (walletId = ""): StrategyDraft => ({
   thresholdUsd: "20",
   minBatchUsd: "",
   maxFeePct: "2",
+  feePolicy: "individual",
+  maxLegFeePct: "",
   feeLevel: "economy",
   pricingPolicy: "STRICT_MARKET_HOURS",
   stockPremium: "2",
@@ -189,6 +196,8 @@ export function draftFromStrategy(s: Strategy): StrategyDraft {
     thresholdUsd: sched.mode === "threshold" ? String(sched.minBatchUsd) : d.thresholdUsd,
     minBatchUsd: str(s.minBatchUsd),
     maxFeePct: String(s.maxFeePct),
+    feePolicy: s.feePolicy,
+    maxLegFeePct: s.maxLegFeePct === null ? "" : String(s.maxLegFeePct),
     feeLevel: s.feeLevel,
     pricingPolicy: s.pricingPolicy,
     stockPremium: str(s.stockRules.maxPremiumPct),
@@ -266,6 +275,10 @@ export function buildInput(d: StrategyDraft): { input: StrategyInput | null; err
   if (!Number.isFinite(impact) || impact < 0.01 || impact > 100) errors.maxImpactPct = tNow("strategies.errors.impact");
   const maxFee = Number(d.maxFeePct);
   if (!Number.isFinite(maxFee) || maxFee < 0.1 || maxFee > 50) errors.maxFeePct = tNow("strategies.errors.maxFee");
+  const legFee = d.maxLegFeePct.trim() === "" ? null : Number(normalizeDecimal(d.maxLegFeePct));
+  if (d.feePolicy === "hybrid" && legFee === null) errors.maxLegFeePct = tNow("strategies.errors.legFeeNeeded");
+  else if (legFee !== null && (!Number.isFinite(legFee) || legFee < Math.max(0.1, maxFee) || legFee > 50))
+    errors.maxLegFeePct = tNow("strategies.errors.legFee");
   const premium = parseNum(d.stockPremium);
   if (premium !== null && (!Number.isFinite(premium) || premium < 0.1 || premium > 50)) errors.stockPremium = tNow("strategies.errors.premium");
   // Every policy but the strict one rests on a share price to check a buy against: no limit, no policy.
@@ -303,6 +316,8 @@ export function buildInput(d: StrategyDraft): { input: StrategyInput | null; err
     schedule: scheduleOf(d),
     minBatchUsd: usd.minBatchUsd,
     maxFeePct: maxFee,
+    feePolicy: d.feePolicy,
+    maxLegFeePct: d.feePolicy === "individual" || d.maxLegFeePct.trim() === "" ? null : Number(normalizeDecimal(d.maxLegFeePct)),
     feeLevel: d.feeLevel,
     // The older fields are sent to match the policy, so a client that only reads them sees the same rule.
     pricingPolicy: d.pricingPolicy,

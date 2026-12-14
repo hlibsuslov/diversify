@@ -11,6 +11,8 @@ const usdcToken = tokenFixture();
 
 const READ_TOOLS = [
   "get_overview",
+  "get_permissions",
+  "list_transfer_requests",
   "get_settings",
   "list_chains",
   "list_wallets",
@@ -72,6 +74,7 @@ const ADMIN_TOOLS = [
   "archive_strategy",
   "replan_strategy",
   "start_coverage_benchmark",
+  "request_wallet_transfer",
 ];
 
 describe("tool catalog", () => {
@@ -212,6 +215,54 @@ describe("read tool handlers", () => {
     const result = await tool("list_token_accounts").call({ walletId: "w1" }, createToolContext(api));
     expect(result.isError).toBe(true);
     expect(textOf(result)).toContain("Ethereum has no token accounts to close");
+  });
+
+  it("request_wallet_transfer asks and says nothing moved; list_transfer_requests shows what waits", async () => {
+    const request = {
+      id: "r1",
+      chain: "solana",
+      fromWalletId: "w1",
+      toWalletId: "w2",
+      toAddress: "Hold111",
+      assets: [{ asset: "native", amount: "1000" }],
+      note: "consolidate",
+      requestedBy: "API key (admin)",
+      createdAt: "2026-12-14T10:00:00Z",
+      expiresAt: "2026-12-14T10:30:00Z",
+      status: "pending",
+      decidedAt: null,
+      groupId: null,
+    };
+    const { api, calls } = fakeApi({ "POST /api/transfer-requests": { body: request }, "GET /api/transfer-requests": { body: [request] } });
+    const asked = await tool("request_wallet_transfer").call(
+      { fromWalletId: "w1", toWalletId: "w2", assets: [{ asset: "native", amount: "1000" }], note: "consolidate" },
+      createToolContext(api),
+    );
+    expect(textOf(asked)).toContain("waits for the owner's approval");
+    expect(textOf(asked)).toContain("Nothing has moved");
+    expect(calls.some((c) => c.method === "POST" && c.path === "/api/transfer-requests")).toBe(true);
+    const listed = textOf(await tool("list_transfer_requests").call({ status: "pending" }, createToolContext(api)));
+    expect(listed).toContain("r1: pending, solana w1 -> w2 (Hold111): 1000 of native");
+    expect(listed).toContain("expires 2026-12-14T10:30:00Z");
+    const { api: empty } = fakeApi({ "GET /api/transfer-requests": { body: [] } });
+    expect(textOf(await tool("list_transfer_requests").call({}, createToolContext(empty)))).toBe("No transfer requests.");
+  });
+
+  it("get_permissions says what a key may do, and that moving funds is never one of them", async () => {
+    const whoami = {
+      kind: "apikey",
+      scope: "admin",
+      permissions: { read: true, control: true, manageStrategies: true, trade: true, transfer: false, withdraw: false },
+      vaultUnlocked: true,
+      tradingMode: "live",
+      killSwitch: false,
+    };
+    const { api } = fakeApi({ "GET /api/whoami": { body: whoami } });
+    const result = await tool("get_permissions").call({}, createToolContext(api));
+    expect(textOf(result)).toContain("Connected as an API key (scope admin)");
+    expect(textOf(result)).toContain("transfer: no, withdraw: no");
+    expect(textOf(result)).toContain("Vault unlocked, live mode.");
+    expect(result.structuredContent).toMatchObject({ permissions: { withdraw: false } });
   });
 
   it("get_overview summarises mode, kill switch and unhealthy chains", async () => {

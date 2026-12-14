@@ -11,6 +11,17 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 
 ### Added
 
+- **Fee policy per strategy.** `feePolicy`: `individual` (each buy within `maxFeePct`, as always), `portfolio` (the batch's buys
+  together within `maxFeePct` of what they spend, each capped at `maxLegFeePct`, three times the limit when not set) or `hybrid`
+  (portfolio with the cap you set). Each buy carries its share of the budget and the executor holds it to it. Panel: Costs & fees.
+  See [docs/FEES.md](docs/FEES.md).
+- **Minimum deposit for the whole basket.** Readiness `basketMinimum`: the batch and the deposit that buy every token at once at
+  today's fee; MCP `get_strategy_readiness` says it.
+- **Transfers between your wallets that an agent may ask for.** `POST /api/transfer-requests` (admin key: free balances only, to
+  another of your wallets on the same chain, nothing moves) and approve or reject (owner only, in Wallets). MCP
+  `request_wallet_transfer`, `list_transfer_requests`.
+- **MCP `get_permissions`** (`GET /api/whoami`): what the connection may do; moving funds is the owner's session's only.
+
 - **Pricing policies for stock buys.** One strategy field, `pricingPolicy`: `STRICT_MARKET_HOURS` (the regular US session, with a
   current reference price), `EXTENDED_HOURS` (also pre-market and after-hours, 04:00 to 20:00 New York, holidays and early closes
   included, with a current extended-hours reference price; no source prices those hours yet, so it behaves like the strict policy and
@@ -273,6 +284,15 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 
 ### Fixed
 
+- **Micro-buys refused for a fee they don't pay.** A forward was priced as a second swap: a $0.15 buy of a 20-token Solana basket was
+  refused at "fee ~$0.0017, over 1%" while it paid $0.00115 (0.76%). A send is now priced as a transfer (Solana: exactly the signed
+  variant's fee), and the planner counts it where the executor does, so preview and execution agree.
+- **Unbought tokens' money spread over the whole basket after a settings change.** A new fee level, fee limit, slippage or delivery
+  freed every reservation; money kept for a token now stays kept unless the allocation (basket, weights, wallet) changes.
+- **Endless retries of a swap failing in simulation** (Jupiter `0x1772`): the failing program is read from the logs and the error
+  classified; after its attempts the token waits with a growing delay instead of the strategy failing and replanning the same buy.
+- Activity: a deferred buy no longer shows its delivery as waiting; returns of one asset are one line ("Returned from 12 held-back
+  buys").
 - **Wallet balances showed only the coin.** `GET /api/wallets/:id/balances` read each asset in parallel and silently
   dropped every one whose read failed (a burst of per-asset reads drew 429s, so USDT vanished). It now reads the coin
   and every token account of both Solana token programs (SPL Token, Token-2022) in three requests, lists every token the

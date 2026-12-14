@@ -267,7 +267,17 @@ export async function planConvert(app: App, req: ConvertRequest): Promise<Conver
     // The fee of the buy and of sending its output on (conservative: a route that can pay the recipient directly needs no transfer).
     const fee = await checkFee(
       { prices: app.prices },
-      { chain, driver: d, level: DEFAULT_FEE_LEVEL, assetIn: asset, vault, transfers: recipient.same ? 0 : 1, maxFeePct: req.maxFeePct, usdIn: usd },
+      {
+        chain,
+        driver: d,
+        level: DEFAULT_FEE_LEVEL,
+        assetIn: asset,
+        assetOut: target,
+        vault,
+        transfers: recipient.same ? 0 : 1,
+        maxFeePct: req.maxFeePct,
+        usdIn: usd,
+      },
     );
     feesNative[feesNative.length - 1] = fee.fee ?? null;
     leg.feeUsd = fee.feeUsd ?? null;

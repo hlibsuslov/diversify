@@ -1,6 +1,7 @@
 import { NoRouteError } from "../chains/evm/errors.ts";
 import { isInfrastructureError, normalizeError } from "../lib/errors.ts";
 import { JupiterError } from "../chains/solana/jupiter.ts";
+import { SwapSimulationError } from "../chains/solana/program-error.ts";
 
 /**
  * What kind of failure an error is, so the engine reacts to it in one deterministic way:
@@ -36,6 +37,18 @@ export function classifyFailure(err: unknown): Failure {
     return { class: "asset", code: "quote_rejected", retryable: false };
   }
   if (err instanceof NoRouteError) return { class: "asset", code: "no_route", retryable: false };
+  // A simulated swap that fails, by the program that failed it (chains/solana/program-error.ts).
+  if (err instanceof SwapSimulationError) {
+    switch (err.failure.kind) {
+      case "token_account":
+        return { class: "asset", code: "token_account", retryable: false };
+      case "funds":
+        return { class: "financial", code: "insufficient_funds", retryable: false };
+      default:
+        // Slippage, a venue in the route, or unknown: a fresh quote may pass; after a few the token waits (never the whole strategy).
+        return { class: "market", code: `swap_${err.failure.kind}`, retryable: true };
+    }
+  }
   // RPC failures (HTTP 429/403/5xx, timeouts, a transaction no node returns yet) are about the infrastructure, not the operation.
   const n = normalizeError(err);
   if (isInfrastructureError(n))
