@@ -258,6 +258,20 @@ export function BatchFields({ draft, errors, onChange }: Pick<Props, "draft" | "
           ))}
         </ToggleGroup>
       </SettingRow>
+      <SettingRow id="s-exec-mode" label={t("strategies.batch.executionMode")} help={t("strategies.help.executionMode")}>
+        <Select value={draft.executionMode} onValueChange={(executionMode) => onChange({ executionMode: executionMode as StrategyDraft["executionMode"] })}>
+          <SelectTrigger id="s-exec-mode" className="w-full">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectGroup>
+              <SelectItem value="adaptive">{t("strategies.batch.mode.adaptive")}</SelectItem>
+              <SelectItem value="instant">{t("strategies.batch.mode.instant")}</SelectItem>
+              <SelectItem value="economy">{t("strategies.batch.mode.economy")}</SelectItem>
+            </SelectGroup>
+          </SelectContent>
+        </Select>
+      </SettingRow>
       <IntField
         id="s-max-assets"
         label={t("strategies.batch.mostTokens")}

@@ -47,12 +47,15 @@ function canonical(v: unknown): string {
 export function configFingerprint(store: Store, s: StrategyRow): string {
   const baskets = basketIds(s).map((id) => {
     const b = store.getBasket(id);
-    return { id, items: b ? b.items.map((i) => [i.token, i.weightBps]) : null };
+    // Alternatives are listed only where an item has some, so a basket without them keeps the fingerprint it always had.
+    return { id, items: b ? b.items.map((i) => (i.alternatives?.length ? [i.token, i.weightBps, i.alternatives] : [i.token, i.weightBps])) : null };
   });
   const relevant = {
     allocation: s.allocation,
     baskets,
     maxAssetsPerBuy: s.maxAssetsPerBuy,
+    // "instant" is what strategies did before the setting: left out, so their fingerprint (and the plans made with it) stays valid.
+    executionMode: s.executionMode === "instant" ? undefined : s.executionMode,
     catchUpBps: s.catchUpBps,
     unavailableFunds: s.unavailableFunds,
     stockRules: s.stockRules,

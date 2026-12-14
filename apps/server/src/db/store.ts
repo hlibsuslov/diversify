@@ -398,6 +398,9 @@ export class Store {
         `SELECT chain, address FROM tokens
          WHERE favorite = 1
            OR address IN (SELECT json_extract(j.value, '$.token') FROM baskets, json_each(json_extract(baskets.config, '$.items')) j)
+           OR address IN (
+             SELECT a.value FROM baskets, json_each(json_extract(baskets.config, '$.items')) j, json_each(COALESCE(json_extract(j.value, '$.alternatives'), '[]')) a
+           )
            OR address IN (SELECT DISTINCT asset_out FROM executions WHERE kind = 'auto_buy' AND status = 'confirmed' AND asset_out IS NOT NULL)
          ORDER BY updated_at ASC LIMIT ?`,
       )
@@ -1299,6 +1302,8 @@ function strategyRow(r: Row): StrategyRow {
     ...config,
     // Configs from before these policies: money of a token that can't be bought stays for it; closed-market stock buys wait.
     unavailableFunds: config.unavailableFunds ?? "keep",
+    // Saved before the setting existed: what such a strategy always did is "instant".
+    executionMode: config.executionMode ?? "instant",
     onClose: config.onClose ?? "ask",
     stockRules: stock.rules,
     pricingPolicy: stock.policy,

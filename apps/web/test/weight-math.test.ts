@@ -5,12 +5,16 @@
 import { CASH } from "@diversify/shared";
 import { describe, expect, it } from "vitest";
 import {
+  addAlternative,
   addRow,
   allocated,
   distribute,
   equalWeights,
   isComplete,
+  listedTokens,
+  removeAlternative,
   removeRow,
+  replaceToken,
   setWeight,
   splitEqually,
   TOTAL,
@@ -133,5 +137,58 @@ describe("distribute", () => {
     expect(distribute([1, 1, 1], 100)).toEqual([34, 33, 33]);
     expect(distribute([0, 0], 7)).toEqual([4, 3]);
     expect(distribute([2, 0, 1], 0)).toEqual([0, 0, 0]);
+  });
+});
+
+describe("alternatives of a row (a logical basket)", () => {
+  const A1 = "0xalt1";
+  const A2 = "0xalt2";
+
+  it("adds one to a row, never twice and never a token the basket already lists", () => {
+    let rows = rowsOf(6000, 4000);
+    rows = addAlternative(rows, 0, A1)!;
+    expect(rows[0]!.alternatives).toEqual([A1]);
+    expect(addAlternative(rows, 0, A1.toUpperCase())).toBeNull(); // the same token, whatever its case
+    expect(addAlternative(rows, 1, A1)).toBeNull(); // listed under another row
+    expect(addAlternative(rows, 0, rows[1]!.token)).toBeNull(); // an item of the basket
+    expect(listedTokens(rows)).toEqual(["0xtoken0", A1, "0xtoken1"]);
+  });
+
+  it("is refused for the stablecoin share, a row without a token, and a row that holds the most it may", () => {
+    const rows: WeightRow[] = [
+      { token: CASH, bps: 5000, pinned: 0 },
+      { token: "", bps: 5000, pinned: 0 },
+    ];
+    expect(addAlternative(rows, 0, A1)).toBeNull();
+    expect(addAlternative(rows, 1, A1)).toBeNull();
+    let full = rowsOf(10_000);
+    for (let n = 0; n < 5; n++) full = addAlternative(full, 0, `0xalt${n}`)!;
+    expect(addAlternative(full, 0, "0xmore")).toBeNull();
+  });
+
+  it("removes one, and leaves the row without the field when none is left", () => {
+    let rows = addAlternative(addAlternative(rowsOf(10_000), 0, A1)!, 0, A2)!;
+    rows = removeAlternative(rows, 0, A1);
+    expect(rows[0]!.alternatives).toEqual([A2]);
+    rows = removeAlternative(rows, 0, A2);
+    expect("alternatives" in rows[0]!).toBe(false);
+  });
+
+  it("keeps them through weight changes, new rows and removed rows", () => {
+    let rows = addAlternative(rowsOf(5000, 5000), 0, A1)!;
+    rows = setWeight(rows, 0, 7000);
+    rows = addRow(rows, "0xnew");
+    expect(rows[0]!.alternatives).toEqual([A1]);
+    rows = splitEqually(rows);
+    expect(rows[0]!.alternatives).toEqual([A1]);
+    rows = removeRow(rows, 2);
+    expect(rows[0]!.alternatives).toEqual([A1]);
+  });
+
+  it("a row whose token is replaced by one of its own alternatives lists it once, as the item", () => {
+    const rows = addAlternative(addAlternative(rowsOf(10_000), 0, A1)!, 0, A2)!;
+    const next = replaceToken(rows, 0, A1);
+    expect(next[0]).toMatchObject({ token: A1, alternatives: [A2] });
+    expect(new Set(listedTokens(next)).size).toBe(listedTokens(next).length);
   });
 });

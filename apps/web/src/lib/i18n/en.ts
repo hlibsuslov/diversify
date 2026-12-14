@@ -803,6 +803,7 @@ export const en = {
       upTo: "{mode} · up to {count} token | {mode} · up to {count} tokens",
       upToUnknown: "{mode} · up to ? tokens",
       upToAuto: "{mode} · as many tokens as the fee limit allows",
+      upToAll: "{mode} · every token each batch",
       costs: "≤{fee}% fee · {level}",
       protection: "{slippage}% slippage · ≤{impact}% impact",
       auto: "Auto",
@@ -828,7 +829,7 @@ export const en = {
       maxFee: "Use between 0.1% and 50%.",
       premium: "Use between 0.1% and 50%, or leave blank for no limit.",
       premiumNeeded: "Set a highest premium: this option needs a share price to check each buy against.",
-      maxAssets: "Use a whole number from 1 to 20, or leave it blank for auto.",
+      maxAssets: 'Use a whole number from 1 to 20, "all", or leave it blank for auto.',
       name: "Give the strategy a name.",
       wallet: "Choose the wallet that receives the deposits.",
       triggers: "Pick at least one token to pay with.",
@@ -1013,6 +1014,8 @@ export const en = {
       copyCustom: "{pct} of each batch goes to the tokens furthest below their target, the rest by the weights. Nothing is sold.",
       mostTokens: "Most tokens per batch",
       mostTokensAuto: "Auto",
+      executionMode: "How it buys",
+      mode: { adaptive: "Adaptive", instant: "Instant", economy: "Economy" },
     },
     policy: {
       STRICT_MARKET_HOURS: {
@@ -1313,7 +1316,10 @@ export const en = {
     },
     help: {
       trigger: "The tokens sent to this address that pay for buys. Stablecoins by default.",
-      mostTokens: "The most tokens one batch may buy, from 1 to 20. Blank: as many as the fee limit allows.",
+      mostTokens:
+        'The most tokens one batch may buy, from 1 to 20. Blank: as many as the fee limit allows. "all": every token of the basket gets its share of every batch.',
+      executionMode:
+        "Adaptive buys the tokens whose share is worth its network fee and keeps the money of the others in the pot for them until it is. Instant buys what can be bought now and drops the legs that are too small. Economy waits until the fee is within half of your limit.",
       maxFee: "No buy is planned whose network fee is more than this share of it: a small pot waits until it reaches the smallest buy.",
       minBatch: "Nothing is bought until the pot reaches this amount.",
       slippage: "How far the price may move while the swap confirms.",
@@ -1402,6 +1408,13 @@ export const en = {
       splitEqually: "Split equally",
       addToken: "Add tokens…",
       heldAsWrapped: "{coin} · held as {wrapped} (wrapped {coin})",
+      addAlternative: "Add alternative",
+      alternativesFor: "Alternatives of {name}",
+      removeAlternative: "Remove {name} from the alternatives",
+      alternativesHint: "Another token for the same thing. It is bought only while this token can't be, and what it holds counts toward this row's weight.",
+      alternativesFull: "Up to {max} alternatives for one token.",
+      alternativeTitle: "Alternative for {name}",
+      alternativeRefused: "That token is already in the basket, or this row has all the alternatives it can hold.",
       keepStable: "Keep in stablecoins",
       stablePercent: "Share kept in stablecoins, percent",
       removeStable: "Remove the stablecoin share",

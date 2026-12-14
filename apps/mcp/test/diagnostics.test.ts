@@ -23,6 +23,14 @@ const readiness = {
       kept: [{ asset: "mUSD", amount: "190000" }],
       reference: null,
       lastExecution: { id: "e1", status: "skipped", error: "Deferred", at: "2026-12-16T15:00:00.000Z" },
+      minimum: {
+        technicalUsd: 0.2,
+        economicUsd: 0.4,
+        reservedUsd: 0.19,
+        missingUsd: 0.21,
+        reason: "$0.19 is kept for it; a buy needs $0.40, $0.21 more",
+      },
+      boughtAs: "INTU2",
     },
     {
       token: "AAPL",
@@ -50,6 +58,8 @@ describe("diagnostics tools", () => {
     const text = textOf(result);
     expect(text).toContain("«INTUx» 5.00%: no_route; «the token is not tradable: TOKEN_NOT_TRADABLE»; next check 2026-12-16T16:00:00.000Z; owed $0.19");
     expect(text).toContain("«AAPLx» 5.00%: ready; $0.06 planned; reference $200.00 from xstocks (quoted time unknown, fetched 2026-12-16T15:00:00.000Z)");
+    expect(text).toContain("bought as its alternative INTU2");
+    expect(text).toContain("minimum: «$0.19 is kept for it; a buy needs $0.40, $0.21 more» (technical $0.2000)");
     expect(text).toContain("mUSD: available 1140000, reserved 0");
     expect(text).toContain("1 token(s) no_route, their money kept, next check 2026-12-16T16:00:00.000Z: «INTUx»");
     expect(result.structuredContent).toEqual({ readiness });

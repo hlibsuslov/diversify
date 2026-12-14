@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NATIVE, REPAIR_CONFIRMATION, type ReconciliationReport, type RepairResult, type Strategy, type Wallet } from "@diversify/shared";
 import { buildServer } from "../src/api/http.ts";
 import { createApp, type App } from "../src/app.ts";
-import { MOCK_TOKENS, registerMockToken } from "../src/chains/mock/driver.ts";
+import { MOCK_NATIVE_PRICE_USD, MOCK_TOKENS, registerMockToken } from "../src/chains/mock/driver.ts";
 import { JupiterError } from "../src/chains/solana/jupiter.ts";
 import { loadConfig } from "../src/config.ts";
 import type { ExecutionRow } from "../src/db/store.ts";
@@ -1639,5 +1639,127 @@ describe("coverage benchmark", () => {
     const auth = { authorization: `Bearer ${key.body.secret}` };
     expect((await call("POST", "/api/benchmarks", { chain: "mock", sample: 1 }, auth)).status).toBe(403);
     expect((await call("GET", "/api/benchmarks/mock", undefined, auth)).status).toBe(200);
+  });
+});
+
+describe('Tech Future 20 with maxAssetsPerBuy "all": every token keeps its share, the unaffordable ones are kept per token', () => {
+  /** Ten tokens at 7% and ten at 3%. The light ones with a thin pool or no route are the ones that can't be bought at all. */
+  const HEAVY = ["AAPL", "MSFT", "NVDA", "GOOGL", "AMZN", "META", "TSLA", "AVGO", "ADBE", "AMD"];
+  const LIGHT = ["ORCL", "CRM", "INTC", "CSCO", "QCOM", "TXN", "INTU", "NOW", "IBM", "NFLX"];
+  const cheap = ["INTC", "CSCO", "QCOM", "TXN", "NOW", "IBM", "NFLX"];
+
+  /** A buy costs $0.002 in fees: at a 1% fee share the smallest buy is $0.20 (economy, half of it: $0.40). */
+  const cheapFees = () => {
+    const coin = (usd: number) => BigInt(Math.round((usd / MOCK_NATIVE_PRICE_USD) * 1e18));
+    vi.spyOn(app.chains.mock, "estimateSwapFee").mockResolvedValue(coin(0.0016));
+    vi.spyOn(app.chains.mock, "estimateApprovalFee").mockResolvedValue(coin(0.0004));
+  };
+
+  async function strategyOf(walletId: string, patch: Record<string, unknown>): Promise<Strategy> {
+    for (const ticker of TICKERS)
+      app.store.db.prepare("UPDATE tokens SET asset_class = 'crypto', stock = NULL WHERE chain = 'mock' AND address = ?").run(tokenOf(ticker));
+    const basket = await call<{ id: string }>("POST", "/api/baskets", {
+      name: "Tech Future 20, 7% and 3%",
+      chain: "mock",
+      items: [...HEAVY.map((t) => ({ token: tokenOf(t), weightBps: 700 })), ...LIGHT.map((t) => ({ token: tokenOf(t), weightBps: 300 }))],
+    });
+    expect(basket.status, JSON.stringify(basket.body)).toBe(200);
+    const res = await call<Strategy>("POST", "/api/strategies", {
+      name: "TF20 all",
+      enabled: true,
+      walletId,
+      percentBps: 10_000,
+      triggerAssets: [mUSD],
+      allocation: { mode: "basket", basketId: basket.body.id },
+      maxAssetsPerBuy: "all",
+      maxPriceImpactBps: 100,
+      maxFeePct: 1,
+      catchUpBps: 0,
+      ...patch,
+    });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    return res.body;
+  }
+  const kept = (strategyId: string, ticker: string) =>
+    app.store
+      .openCredits(strategyId)
+      .filter((c) => c.reservedFor === tokenOf(ticker))
+      .reduce((sum, c) => sum + BigInt(c.amount), 0n);
+
+  it("plans all 20 legs of 3.80, buys the 10 that are worth their fee, keeps the other 10 per token, and buys them once what is kept is", async () => {
+    cheapFees();
+    const w = await setupWallet();
+    const s = await strategyOf(w.id, { executionMode: "adaptive" });
+    expect(s.maxAssetsPerBuy).toBe("all");
+
+    const first = await depositUsdt(w, DEPOSIT);
+    const buys = first.filter((e) => e.kind === "auto_buy");
+    expect(app.store.getBatch(buys[0]!.batchId!)!.plan.legs).toHaveLength(20);
+    // 7% of 3.80 is 0.266, worth a buy at a $0.20 minimum; 3% is 0.114, not.
+    expect(buys.map((e) => e.assetOut).sort()).toEqual(HEAVY.map(tokenOf).sort());
+    for (const e of buys) expect(e.amountIn).toBe("266000");
+    for (const t of LIGHT) expect(kept(s.id, t)).toBe(114_000n);
+    await driveAll(buys);
+    let b = books(s.id);
+    expect(b.spent + b.available + b.inFlight).toBe(DEPOSIT);
+    expect(b.unexplained).toBe(0n);
+    expect(b.orphaned).toBe(0n);
+    expect(b.report.balanced).toBe(true);
+
+    // A second deposit: the heavy ones again; the light ones are kept again, 0.228 for each, and the next tick buys them.
+    const second = await depositUsdt(w, DEPOSIT);
+    expect(second.filter((e) => e.kind === "auto_buy").map((e) => e.amountIn)).toEqual(Array(10).fill("266000"));
+    for (const t of LIGHT) expect(kept(s.id, t)).toBe(228_000n);
+    await app.scheduler.tick();
+    const accumulated = app.store
+      .listExecutions({ kind: "auto_buy", status: "pending", limit: 100, offset: 0 })
+      .items.map((e) => app.store.getExecution(e.id)!)
+      .filter((e) => LIGHT.some((t) => e.assetOut === tokenOf(t)));
+    expect(accumulated).toHaveLength(10);
+    for (const e of accumulated) expect(e.amountIn).toBe("228000");
+    await driveAll(second);
+    const done = await driveAll(accumulated);
+    // The seven that can be bought are bought with everything kept for them; the other three (no route, a thin pool) go back to
+    // being kept for their token, set aside, and nothing was asked of Jupiter twice for INTUx.
+    expect(
+      done
+        .filter((e) => e.status === "confirmed")
+        .map((e) => e.assetOut)
+        .sort(),
+    ).toEqual(cheap.map(tokenOf).sort());
+    for (const t of ["INTU", "ORCL", "CRM"]) expect(kept(s.id, t)).toBe(228_000n);
+    for (const t of cheap) expect(kept(s.id, t)).toBe(0n);
+    expect(quoteCalls.filter((a) => a === INTU)).toHaveLength(1);
+    b = books(s.id);
+    expect(b.spent + b.available + b.inFlight).toBe(DEPOSIT * 2n);
+    expect(b.unexplained).toBe(0n);
+    expect(b.orphaned).toBe(0n);
+    expect(b.report.balanced).toBe(true);
+    expect(b.available).toBe(3n * 228_000n); // what is left is exactly what is kept for the three
+
+    // Third deposit: the tokens set aside keep their share too (342,000 each), and are not asked about again.
+    await driveAll(await depositUsdt(w, DEPOSIT));
+    for (const t of ["INTU", "ORCL", "CRM"]) expect(kept(s.id, t)).toBe(342_000n);
+    expect(quoteCalls.filter((a) => a === INTU)).toHaveLength(1);
+    expect(books(s.id).unexplained).toBe(0n);
+    expect(books(s.id).report.balanced).toBe(true);
+  });
+
+  it("economy waits where adaptive buys: at half the fee share nothing of 3.80 is worth a buy, and the pot stays whole", async () => {
+    cheapFees();
+    const w = await setupWallet();
+    const s = await strategyOf(w.id, { executionMode: "economy" });
+    expect(await depositUsdt(w, DEPOSIT)).toEqual([]);
+    expect(app.scheduler.state(app.store.getStrategy(s.id)!).waitingReason).toMatch(
+      /Accumulating: \$3\.80 in the pot, the share of each token is below the smallest buy \(\$0\.40/,
+    );
+    expect(app.store.openCredits(s.id).map((c) => c.amount)).toEqual([DEPOSIT.toString()]);
+    // Twice the money: 7% is 0.532, worth a buy at $0.40; 3% is 0.228, not.
+    const legs = (await depositUsdt(w, DEPOSIT)).filter((e) => e.kind === "auto_buy");
+    expect(legs.map((e) => e.assetOut).sort()).toEqual(HEAVY.map(tokenOf).sort());
+    for (const e of legs) expect(e.amountIn).toBe("532000");
+    for (const t of LIGHT) expect(kept(s.id, t)).toBe(228_000n);
+    await driveAll(legs);
+    expect(books(s.id).report.balanced).toBe(true);
   });
 });

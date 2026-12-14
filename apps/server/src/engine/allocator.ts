@@ -1,4 +1,4 @@
-import { type Allocation, type HoldingStatus, ON_TARGET_BPS, type Schedule } from "@diversify/shared";
+import { type Allocation, type BasketItem, CASH, type HoldingStatus, type MaxAssetsPerBuy, ON_TARGET_BPS, type Schedule } from "@diversify/shared";
 
 /**
  * Pure planning math for batches: which basket is active, when a schedule fires, and how a pot is
@@ -61,6 +61,11 @@ export interface Leg {
   targetWeightBps: number;
   /** Current weight of this token in the strategy's holdings, bps; null without holdings value. */
   currentWeightBps: number | null;
+  /**
+   * Hold mode only: the leg is smaller than the smallest buy worth its fee (or the batch's fee budget has no room for it), so it
+   * buys nothing now. Its share is still the token's: the money stays in the pot, kept for it.
+   */
+  small?: true;
 }
 
 export interface SplitInput {
@@ -73,8 +78,8 @@ export interface SplitInput {
    */
   holdingsUsd: Map<string, number> | null;
   batchUsd: number | null;
-  /** Most tokens in one batch (`maxAssetsPerBuy`); "auto": as many as the smallest leg allows. */
-  maxAssets: number | "auto";
+  /** Most tokens in one batch (`maxAssetsPerBuy`); "auto": as many as the smallest leg allows; "all": every token of the basket. */
+  maxAssets: MaxAssetsPerBuy;
   /**
    * The smallest leg, USD: the larger of the strategy's minimum trade and its fee floor. No leg is planned below it, at most
    * floor(batchUsd / minLegUsd) legs are, and a batch smaller than it plans none. Null or 0: no minimum.
@@ -82,6 +87,11 @@ export interface SplitInput {
   minLegUsd: number | null;
   /** At most this many legs, whatever the rest allows (a batch that also refills gas pays for that swap too). */
   maxLegs?: number;
+  /**
+   * A leg below the smallest leg is not dropped (its share going to the others): it stays in the batch, flagged `small`, so every
+   * token keeps the share its weight gives it. At most `maxLegs` legs are bought; the largest first, the others flagged too.
+   */
+  hold?: boolean;
   /**
    * Catch-up off only: USD each token is owed by earlier batches that left it out (see owedAfter). It comes on top of the
    * token's share of this batch, so the tokens left out go first.
@@ -104,7 +114,7 @@ function heldTotal(items: SplitInput["items"], holdings: Map<string, number>): n
 }
 
 const catchUpOf = (input: SplitInput) => Math.min(10_000, Math.max(0, input.catchUpBps)) / 10_000;
-const assetCap = (maxAssets: SplitInput["maxAssets"]) => Math.max(1, maxAssets === "auto" ? Number.POSITIVE_INFINITY : maxAssets);
+const assetCap = (maxAssets: SplitInput["maxAssets"]) => Math.max(1, typeof maxAssets === "number" ? maxAssets : Number.POSITIVE_INFINITY);
 
 /** Catch-up off: the tokens a batch may buy (the `maxAssets` highest weights) and their shares of `batchUsd` by weight. */
 function weightShares(input: SplitInput, batchUsd: number): Map<string, number> {
@@ -126,6 +136,8 @@ function weightShares(input: SplitInput, batchUsd: number): Map<string, number> 
  * Then keeps the `maxAssets` largest legs. With k = 0 and `owedUsd`, a token's score is its share by weight plus what it is
  * owed. At most `maxLegs` legs; with a minimum leg at most floor(batchUsd / minLegUsd), the smallest dropped until every
  * leg clears the minimum, renormalising; a batch below the minimum gets no leg at all.
+ * With `hold` the legs below the minimum (and those past `maxLegs`) are kept as they are, flagged `small`, and the others
+ * are not renormalised: each token's share is the one its weight gives it, bought or kept.
  */
 export function splitBatch(input: SplitInput): Leg[] {
   const { items } = input;
@@ -158,8 +170,9 @@ export function splitBatch(input: SplitInput): Leg[] {
       .filter((r) => r.score > 0)
       .sort((a, b) => b.score - a.score);
   }
-  if (input.maxLegs !== undefined) raw = raw.slice(0, Math.max(1, input.maxLegs));
-  if (min !== null) {
+  const hold = input.hold === true;
+  if (input.maxLegs !== undefined && !hold) raw = raw.slice(0, Math.max(1, input.maxLegs));
+  if (min !== null && !hold) {
     // Drop the smallest legs until every remaining leg clears the minimum, as its share is stored: whole bps, rounded down.
     // The legs then add up to the batch, so there are at most floor(batchUsd / minLegUsd) of them.
     while (raw.length > 1) {
@@ -170,7 +183,7 @@ export function splitBatch(input: SplitInput): Leg[] {
     }
   }
   const sum = raw.reduce((s, r) => s + r.score, 0);
-  const legs = raw.map((r) => ({
+  const legs: Leg[] = raw.map((r) => ({
     token: r.token,
     shareBps: Math.floor((r.score / sum) * 10_000),
     targetWeightBps: items.find((i) => i.token === r.token)!.weightBps,
@@ -179,7 +192,38 @@ export function splitBatch(input: SplitInput): Leg[] {
   // Rounding remainder goes to the largest leg so shares sum to exactly 10000.
   const remainder = 10_000 - legs.reduce((s, l) => s + l.shareBps, 0);
   if (legs[0]) legs[0].shareBps += remainder;
+  if (hold) {
+    // The largest legs buy, as far as the batch's fee budget goes; a leg below the minimum, or past the budget, keeps its share.
+    // The stablecoin share costs no swap for a stablecoin pot and is never held back for its size.
+    const budget = input.maxLegs === undefined ? Number.POSITIVE_INFINITY : Math.max(1, input.maxLegs);
+    let buying = 0;
+    for (const leg of legs) {
+      if (leg.token === CASH) continue;
+      // `min` is only set with a batch value (see the top of this function), so the batch is known here.
+      const fits = min === null || (leg.shareBps / 10_000) * (batch ?? 0) >= min;
+      if (fits && buying < budget) buying++;
+      else leg.small = true;
+    }
+  }
   return legs;
+}
+
+/**
+ * What an item of a logical basket holds: its own token and its alternatives counted together, under the item's token. The
+ * alternatives are the owner's choice of other representations of the same thing, so the weight of the item counts them all.
+ */
+export function foldAlternatives(holdings: Map<string, number>, items: readonly Pick<BasketItem, "token" | "alternatives">[]): Map<string, number> {
+  if (!items.some((i) => i.alternatives?.length)) return holdings;
+  const out = new Map(holdings);
+  for (const item of items) {
+    for (const alt of item.alternatives ?? []) {
+      const usd = out.get(alt);
+      if (usd === undefined) continue;
+      out.delete(alt);
+      out.set(item.token, (out.get(item.token) ?? 0) + usd);
+    }
+  }
+  return out;
 }
 
 /**

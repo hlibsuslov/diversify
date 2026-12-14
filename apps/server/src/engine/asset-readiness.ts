@@ -1,10 +1,11 @@
-import { CASH, type AssetReadiness, type AssetReadinessState, type StrategyReadiness } from "@diversify/shared";
+import { CASH, type AssetMinimum, type AssetReadiness, type AssetReadinessState, type StrategyReadiness } from "@diversify/shared";
 import type { Store, StrategyRow } from "../db/store.ts";
 import type { AssetHealth } from "./asset-health.ts";
 import { readOwed } from "./owed.ts";
 import { potAmount } from "./settlement.ts";
-import type { BatchPlan } from "./scheduler.ts";
+import type { BatchPlan, TokenMinimums } from "./scheduler.ts";
 import { activeBasket } from "./allocator.ts";
+import { representations } from "./execution-mode.ts";
 
 /**
  * Where each basket token of a strategy stands, from the same sources the engine acts on: the plan the scheduler would make now
@@ -42,7 +43,27 @@ interface StoredReference {
   fetchedAt: number;
 }
 
-export function strategyReadiness(store: Store, health: AssetHealth, s: StrategyRow, plan: BatchPlan | string): StrategyReadiness {
+const usd = (v: number) => `$${v >= 0.1 ? v.toFixed(2) : v.toPrecision(2)}`;
+
+/** Where a token's kept money stands against the smallest buy its strategy's mode plans, from the network fee as it is now. */
+function minimumOf(token: string, m: TokenMinimums): AssetMinimum {
+  const reservedUsd = m.reservedUsd.get(token) ?? 0;
+  const missingUsd = m.economicUsd === null ? null : Math.max(0, m.economicUsd - reservedUsd);
+  let reason: string | null;
+  if (m.economicUsd === null) reason = m.note ?? "the network fee can't be told right now";
+  else if (missingUsd === 0 && reservedUsd > 0) reason = `${usd(reservedUsd)} is kept for it, enough for a buy of ${usd(m.economicUsd)}`;
+  else if (reservedUsd > 0) reason = `${usd(reservedUsd)} is kept for it; a buy needs ${usd(m.economicUsd)}, ${usd(missingUsd ?? 0)} more`;
+  else reason = `a buy of it needs ${usd(m.economicUsd)} (network fee within the strategy's limit)`;
+  return { technicalUsd: m.technicalUsd, economicUsd: m.economicUsd, reservedUsd, missingUsd, reason };
+}
+
+export function strategyReadiness(
+  store: Store,
+  health: AssetHealth,
+  s: StrategyRow,
+  plan: BatchPlan | string,
+  minimums: TokenMinimums | null = null,
+): StrategyReadiness {
   const now = Date.now();
   let basketId: string | null = null;
   try {
@@ -65,9 +86,12 @@ export function strategyReadiness(store: Store, health: AssetHealth, s: Strategy
     const token = item.token;
     const known = token === CASH ? null : store.getToken(s.chain, token);
     const ref = token === CASH ? null : store.getKv<StoredReference>(`refprice:${s.chain}:${token}`);
+    const reps = representations(item);
     const last = store.db
-      .prepare("SELECT id, status, error, updated_at FROM executions WHERE strategy_id = ? AND asset_out = ? ORDER BY created_at DESC LIMIT 1")
-      .get(s.id, token) as { id: string; status: string; error: string | null; updated_at: string } | undefined;
+      .prepare(
+        `SELECT id, status, error, updated_at FROM executions WHERE strategy_id = ? AND asset_out IN (${reps.map(() => "?").join(",")}) ORDER BY created_at DESC LIMIT 1`,
+      )
+      .get(s.id, ...reps) as { id: string; status: string; error: string | null; updated_at: string } | undefined;
     const base: Omit<AssetReadiness, "state" | "reason" | "plannedUsd" | "nextCheckAt"> = {
       token,
       symbol: token === CASH ? "cash" : (known?.symbol ?? null),
@@ -84,8 +108,13 @@ export function strategyReadiness(store: Store, health: AssetHealth, s: Strategy
           }
         : null,
       lastExecution: last ? { id: last.id, status: last.status, error: last.error, at: last.updated_at } : null,
+      ...(minimums && token !== CASH ? { minimum: minimumOf(token, minimums) } : {}),
     };
-    const hold = token === CASH ? null : health.blocked(s.chain, token, now);
+    // Logical baskets: an item whose own token is set aside is bought as the first alternative that isn't.
+    const blocked = token === CASH ? null : health.blocked(s.chain, token, now);
+    const alternative = blocked ? (item.alternatives ?? []).find((a) => !health.blocked(s.chain, a, now)) : undefined;
+    const hold = alternative ? null : blocked;
+    if (alternative) base.boughtAs = alternative;
     if (hold) {
       return {
         ...base,
@@ -97,6 +126,15 @@ export function strategyReadiness(store: Store, health: AssetHealth, s: Strategy
     }
     if (planned?.rentWaits.includes(token)) {
       return { ...base, state: "needs_native", reason: "the wallet needs coin for this token's account rent", plannedUsd: null, nextCheckAt: null };
+    }
+    if (planned?.small?.includes(token)) {
+      return {
+        ...base,
+        state: "accumulating",
+        reason: "its share is below the smallest buy worth its network fee: kept in the pot for it until what is kept is worth a buy",
+        plannedUsd: null,
+        nextCheckAt: null,
+      };
     }
     const leg = planned?.legs.find((l) => l.token === token);
     if (leg && planned) {

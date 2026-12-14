@@ -52,7 +52,9 @@ const STRATEGY_DOCS: Record<string, string> = {
     "Catch-up speed, basis points of each batch (0-10000) that go to the tokens furthest below their target weight; the rest is split by the weights. Buy-only, never sells. 0 (off, the default for new strategies): every batch by weights, whatever is held. 3000 (gently): every token keeps being bought and the holdings move to the weights over many batches. 10000 (fast): all of each batch to the tokens under target; with maxAssetsPerBuy 1 a small deposit is one swap into the most underweight token. With maxAssetsPerBuy below the number of basket tokens use more than 0, or every batch buys the same highest-weighted tokens. At 0, the tokens a small batch leaves out to stay within the fee limit are owed their share and go first in the next batches. A token taken out of the basket still counts in what is held. Wins over rebalance.",
   rebalance: 'Older form of catchUpBps, still accepted: "weights" = 0, "drift" = 10000. Ignored when catchUpBps is given.',
   maxAssetsPerBuy:
-    'At most this many different tokens per batch (1-20, default 1), or "auto": as many as the fee limit allows. Either way no buy is planned below the smallest one maxFeePct allows (one buy\'s network fee divided by maxFeePct/100), so a small batch makes fewer, larger swaps.',
+    'At most this many different tokens per batch (1-20, default 1), "auto": as many as the fee limit allows, or "all": every token of the basket gets its weight\'s share of every batch. No buy is planned below the smallest one maxFeePct allows (one buy\'s network fee divided by maxFeePct/100). With a number or "auto" a leg below it is dropped and its share goes to the others; with "all" (and in the adaptive and economy modes) it is kept in the pot for its token and bought once what is kept for it is worth a buy.',
+  executionMode:
+    'How eagerly the strategy spends: "instant" (buys what is buyable now within its limits: what strategies made before this setting do), "adaptive" (buys the legs worth their network fee and accumulates the rest per token; the default for a new strategy) or "economy" (like adaptive, but a leg is bought only once its fee is within half of maxFeePct). Leave it out when updating to keep the current mode.',
   schedule:
     'When the pot is spent: {"mode":"per_deposit"} (default) | {"mode":"interval","every":"hour"|"day"|"week","atUtc":"HH:MM","weekday":0-6} | {"mode":"threshold","minBatchUsd":N}.',
   minBatchUsd: "Do not spend the pot until it holds at least this many USD (null = no minimum). Applies to every schedule.",
@@ -103,7 +105,7 @@ const BASKET_DOCS = {
   description: "Short description (up to 300 characters).",
   sector: 'Sector or theme label for grouping, e.g. "AI", "Blue chips", "US tech stocks".',
   items:
-    "1-20 tokens: [{token: address, weightBps}]. Weights are basis points and must add up to exactly 10000 (100%); each token once. Tokens are added to the catalog and risk-checked when the basket is saved.",
+    "1-20 tokens: [{token: address, weightBps, alternatives?: [address]}]. Weights are basis points and must add up to exactly 10000 (100%); each token once. Tokens are added to the catalog and risk-checked when the basket is saved. `alternatives` (up to 5, optional) lists other tokens of the same chain that stand for the same thing, chosen by the owner: the planner buys the first one that is not set aside only while the item's own token is, and never a token that is not listed. What the alternatives hold counts toward the item's weight.",
 };
 
 function definedOnly(values: Record<string, unknown>): Record<string, unknown> {

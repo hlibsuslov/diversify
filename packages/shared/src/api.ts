@@ -352,7 +352,20 @@ export type Destination = z.infer<typeof Destination>;
 
 // ---------- Baskets (what to buy) ----------
 
-export const BasketItem = z.object({ token: z.union([z.literal("cash"), z.string().min(20)]), weightBps: z.number().int().min(1).max(10_000) });
+/** Most alternative representations one basket item may list. */
+export const MAX_ALTERNATIVES = 5;
+
+export const BasketItem = z.object({
+  token: z.union([z.literal("cash"), z.string().min(20)]),
+  weightBps: z.number().int().min(1).max(10_000),
+  /**
+   * A logical basket item: other tokens on the same chain that stand for the same underlying (for example an issuer's other
+   * tokenized share), chosen by the owner. The planner buys the first one that isn't set aside, and only while `token` itself
+   * is; it never buys a token that isn't listed. What the alternatives hold counts toward the item's weight.
+   */
+  alternatives: z.array(z.string().min(20)).max(MAX_ALTERNATIVES).optional(),
+});
+export type BasketItem = z.infer<typeof BasketItem>;
 export const BasketInput = z.object({
   name: z.string().min(1).max(60),
   chain: ChainKey,
@@ -364,7 +377,12 @@ export const BasketInput = z.object({
     .min(1)
     .max(20)
     .refine((items) => items.reduce((s, i) => s + i.weightBps, 0) === 10_000, "Weights must add up to 100%")
-    .refine((items) => new Set(items.map((i) => i.token.toLowerCase())).size === items.length, "Each token once"),
+    .refine((items) => new Set(items.map((i) => i.token.toLowerCase())).size === items.length, "Each token once")
+    .refine((items) => {
+      // A token is the item or one of its alternatives, once in the whole basket; the stablecoin share has none.
+      const all = items.flatMap((i) => [i.token, ...(i.alternatives ?? [])].map((t) => t.toLowerCase()));
+      return new Set(all).size === all.length && items.every((i) => i.token !== "cash" || !i.alternatives?.length);
+    }, "A token can be listed once, as an item or as one alternative"),
 });
 export type BasketInput = z.infer<typeof BasketInput>;
 export const Basket = BasketInput.extend({ id: Id, createdAt: Iso, updatedAt: Iso });
@@ -453,9 +471,25 @@ export function catchUpOf(input: { catchUpBps?: number | undefined; rebalance?: 
 /** The legacy `rebalance` value returned next to a catch-up speed. */
 export const rebalanceOf = (catchUpBps: number): Rebalance => (catchUpBps > 0 ? "drift" : "weights");
 
-/** Most tokens one batch buys: 1 to 20, or "auto" for as many as the fee limit allows. */
-export const MaxAssetsPerBuy = z.union([z.number().int().min(1).max(20), z.literal("auto")]);
+/**
+ * Most tokens one batch buys: 1 to 20; "auto" for as many as the fee limit allows (a leg below the smallest buy is dropped and its
+ * share goes to the others, the left-out tokens go first next time); "all" for every token of the basket, each with its weight's
+ * share of every batch: a leg below the smallest buy is not dropped, it is held, its money kept in the pot for that token until
+ * what is kept for it is worth a buy.
+ */
+export const MaxAssetsPerBuy = z.union([z.number().int().min(1).max(20), z.literal("auto"), z.literal("all")]);
 export type MaxAssetsPerBuy = z.infer<typeof MaxAssetsPerBuy>;
+
+/**
+ * How eagerly a strategy spends. instant: buys what is buyable now, within the strategy's limits (what strategies made before this
+ * setting do). adaptive: buys the legs that are worth their network fee and accumulates the rest per token, each token's share kept
+ * for it. economy: like adaptive, but a leg is bought only once its fee is within half of maxFeePct.
+ * Absent on older strategies, which read back as "instant"; a new strategy starts on "adaptive".
+ */
+export const ExecutionMode = z.enum(["instant", "adaptive", "economy"]);
+export type ExecutionMode = z.infer<typeof ExecutionMode>;
+/** The mode a strategy created without one starts on. */
+export const DEFAULT_EXECUTION_MODE: ExecutionMode = "adaptive";
 
 export const StrategyInput = z.object({
   name: z.string().min(1).max(80),
@@ -479,6 +513,8 @@ export const StrategyInput = z.object({
    * batch / that many legs.
    */
   maxAssetsPerBuy: MaxAssetsPerBuy.default(1),
+  /** Left out: a new strategy starts on "adaptive", an edit keeps the strategy's mode. */
+  executionMode: ExecutionMode.optional(),
   schedule: Schedule.default({ mode: "per_deposit" }),
   /** Don't spend the pot until it holds at least this much. */
   minBatchUsd: Usd.default(null),
@@ -565,6 +601,8 @@ export const Strategy = StrategyInput.extend({
   rebalance: Rebalance,
   catchUpBps: CatchUpBps,
   pricingPolicy: PricingPolicy,
+  /** Always set: "instant" for a strategy saved before the setting existed (and for a server that doesn't send it). */
+  executionMode: ExecutionMode.default("instant"),
   createdAt: Iso,
   updatedAt: Iso,
   state: StrategyState,
