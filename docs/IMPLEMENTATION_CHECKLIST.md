@@ -47,7 +47,9 @@ API key), **PARTNER** (needs an agreement or KYC), **DEFERRED** (not done yet), 
 
 - [x] Tradability from buy and sell quotes at sizes; Jupiter `/swap/v2/order` read-only; live sample of 120 xStocks. LIVE.
 - [x] Provider matrix and owner setup: [PROVIDERS.md](PROVIDERS.md), [PROVIDER_SETUP.md](PROVIDER_SETUP.md).
-- [ ] Reproducible coverage benchmark as a CLI over the full catalog (sampling, rate limits, before/after report). DEFERRED (next).
+- [x] Reproducible coverage benchmark over the full catalog (per-issuer counts, seeded sample both ways, kept reports to compare):
+      `POST /api/benchmarks`, MCP `start_coverage_benchmark` / `get_coverage`. IMPLEMENTED, TESTED. Live numbers: run it on the
+      installation (the 2026-12-14 sample of 120 Solana xStocks is in PROVIDERS.md).
 - [ ] Executing `/swap/v2/order` routes (RFQ, OKX). DEFERRED, KEY: swap guard must verify those programs first.
 - [ ] Uniswap Trading API / UniswapX, 0x. KEY.
 - [ ] Ondo API, xStocks xChange RFQ, issuance/redemption. PARTNER.
