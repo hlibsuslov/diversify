@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { driver, json, mockNetwork, USDC } from "./helpers.ts";
 
-/** Jupiter's /swap/v2/order (formerly Ultra) as a read-only venue: its quote is shown next to the executable route, never used to build a trade. */
+/** Jupiter's /swap/v2/order (formerly Ultra) as a read-only quote: shown next to the pinned route, executable only when the venue is on and the router is a verified one (order-venue.test.ts). */
 
 const ASMLX = "XshuHQ6o6SVpUNawvnnTMxsZ4tacZsNgVCLorv7TkFq";
 const ASMLON = "1eLZPRsn8bAKmoxsqDMH9Q2m2k7GMNp6RLSQGm8ondo";
@@ -17,7 +17,7 @@ describe("SolanaDriver.readOnlyQuotes (Jupiter /swap/v2/order)", () => {
           : undefined,
     });
     const [q] = await driver().readOnlyQuotes({ assetIn: USDC, assetOut: ASMLX, amountIn: 1_000_000n });
-    expect(q).toEqual({ source: "jupiter-order", router: "okx", amountOut: 77_647n, priceImpactBps: 251, error: null });
+    expect(q).toEqual({ source: "jupiter-order", router: "okx", amountOut: 77_647n, priceImpactBps: 251, error: null, executable: false });
     const url = new URL(net.httpCalls[0]!.url);
     expect(url.pathname).toBe("/swap/v2/order");
     expect(Object.fromEntries(url.searchParams)).toEqual({ inputMint: USDC, outputMint: ASMLX, amount: "1000000" }); // no taker: no transaction built

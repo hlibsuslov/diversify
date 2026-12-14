@@ -1,0 +1,301 @@
+{
+  "source": "GET https://api.jup.ag/swap/v2/order?...&taker=<public exchange wallet>&excludeRouters=... (keyless), 2026-12-14. Nothing was signed or sent.",
+  "taker": "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM",
+  "tables": {
+    "52XZp55GUT7Xg89xtec5DACk4WgwXSfbMD3u2u9eEdYv": {
+      "owner": "AddressLookupTab1e1111111111111111111111111",
+      "addresses": [
+        "jupgfSgfuAXv4B6R2Uxu85Z1qdzgju79s6MfZekN6XS",
+        "jupeiUmn818Jg1ekPURTpr4mFo29p46vygyykFJ3wZC",
+        "XzTT4XB8m7sLD2xi6snefSasaswsKCxx5Tifjondogm",
+        "KeccakSecp256k11111111111111111111111111111",
+        "Sysvar1nstructions1111111111111111111111111",
+        "11111111111111111111111111111111",
+        "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+        "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb",
+        "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL",
+        "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+        "ZPFtoCe7WWqG4N3ZFRccS8T9SMBeHsd1Vmgv2i7ondo",
+        "Dpw1EAVrSB1ibxiDQyTAW6Zip3J4Btk2x4SgApQCeFbX",
+        "ALXWtv2P4GqH1B7Lq731joag52yRBRqmHV4naiXPTYWL",
+        "7s1da8DduuBFqGra5bJBjpnvL5E9mGzCuMk1Qkh4or2Z",
+        "94vK29npVbyRHXH63rRcTiSr26SFhrQTzbpNJuhQEDu",
+        "5pjzT5dFTsXcwixoab1QDLvZQvpYJxJeBphkyfHGn688",
+        "J9dyC4pBTBPvzzPh7J9rhFhg8RvgerDNKkUH9kEwGMsj",
+        "BmkUoKMFYBxNSzWXyUjyMJjMAaVz4d8ZnxwwmhDCUXFB",
+        "9foMHsSDq7nMg4WPusSz9eY7tyxyukqborA8GyU5cUxD",
+        "CKW82CT7QtJUDkxCa6sSHZ3UXvUSu6EuGDXUtKyXgn67",
+        "3cKyGYojYbFxeUnBf5xak3cTpaxmYuzpFbSnP9n3kyui",
+        "6ipdj6w8PRZqwESgGyDnmJr2vcwu51bKNFk7yd2K96Bz",
+        "21MqWTzhM5BHykeXK264D8AQjwWrdi6vurbX4epaovPU",
+        "CKeSkoxSU8uvyYU5Hoz3TxdPwQpYJDnApW8jNv57jvzs",
+        "123mYEnRLM2LLYsJW3K6oyYh8uP1fngj732iG638ondo",
+        "GEUmKGfrCZS7DfttzqQ6GnEbn2usd9T46CLxyggXxiLg",
+        "535a4NyHjF67dmN5xoSR6ZLx7gEYsz8FmAMXnAbaNJM8",
+        "GjhgCrGP9UTNY69utYJM7vSkGmXzze4TKPf9zmALpmH5",
+        "Ems4Q2dG4kZSkZvZfLoEgauGJGbwykxH34x4qPV9L1cQ",
+        "2Aw3oxVfjoxFv7S3eB3TGXe8BAePjS5paJKhW3gv23Rm",
+        "8eAJcKqrU6Qsgg3PFebYHAT2TYgF9YxZMuR3QZoc5vbd",
+        "D2Jw8zuyMPodmNFJXfgzoujVzQs5LYtSaPYhbDj8qQFy",
+        "GRXoCbbJdKpGLgcVvwkeypog1cEjKLXnyjKqzRjvbLPS",
+        "APvFN35cdJDJjVAHQGWi8ujanTBBzpqK433wr7hz8BER",
+        "GRXoCbbJdKpGLgcVvwkeypog1cEjKLXnyjKqzRjvbLPS",
+        "APvFN35cdJDJjVAHQGWi8ujanTBBzpqK433wr7hz8BER"
+      ]
+    }
+  },
+  "cases": [
+    {
+      "name": "usdc-sol",
+      "description": "10 USDC into native SOL: the fill pays the wallet's system account directly (its taker output slot is the program id).",
+      "inputNative": false,
+      "outputNative": true,
+      "inputTokenProgram": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+      "outputTokenProgram": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+      "order": {
+        "inputMint": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+        "outputMint": "So11111111111111111111111111111111111111112",
+        "inAmount": "10000000",
+        "outAmount": "174587866",
+        "otherAmountThreshold": "174587866",
+        "swapMode": "ExactIn",
+        "slippageBps": 0,
+        "priceImpactPct": "0.00021806129903619226",
+        "routePlan": [
+          {
+            "percent": 100,
+            "bps": 10000,
+            "usdValue": 9.997130862582015,
+            "swapInfo": {
+              "ammKey": "Grr9WnZdcetQywtFXog81UhqmnJyvFhb4AT3ipw44mZP",
+              "label": "JupiterZ",
+              "inputMint": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+              "outputMint": "So11111111111111111111111111111111111111112",
+              "inAmount": "10000000",
+              "outAmount": "174587866"
+            }
+          }
+        ],
+        "feeMint": "So11111111111111111111111111111111111111112",
+        "feeBps": 2,
+        "transaction": "AgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgAIABgzrpFWAL2U/uc2RUIL+toaKEFIkFJBxYx9LUebJ7hnlLn6MCIdgv94d3c8ywX8gm4JC7lKq8TH6zYjQ6ixtCwbyNfLeFooYdwA8q00+9k1/tg9rVCnzDro6fjewhBc4mwlu2V51zSoThOTodNI+vxW/4N12pW79RgCtVvCKu5MqwaIYr6iG1xL6luDi60PdV0k00Zayw30vc4gqNZqCRnom0+qM9aysqM0FIHUSF1xDzvVKXdme3iCha1UlNzjzl9wAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMGRm/lIRcy/+ytunLDm+e8jOW7xfcSayxDmzpAAAAABpuIV/6rgYT7aH9jRhjANdrEOdwa6ztVmKDwAAAAAAEG3fbh12Whk9nL4UbO63msHLSF7V9bN5E6jPWFfv8AqUpYSftyo7vpH9xbDmpX9jxaHLRbIGem7Qys02OVyKECxvp6877brTo9ZfNqq8l0MbG75MLS9uDkfKYCA0UvXWHIuT4deOoq5T09GZUUME3TYuB15lcw2EDOiFuHfQaqzQMHAAkDYwYAAAAAAAAHAAUClGAAAAoMAQAFAwoECwkICQYCJahgt6NcCiiggJaYAAAAAADa/2cKAAAAAJjZH2sAAAAAAgAAAAAA",
+        "gasless": true,
+        "jitOptimized": false,
+        "signatureFeeLamports": 10000,
+        "signatureFeePayer": "Grr9WnZdcetQywtFXog81UhqmnJyvFhb4AT3ipw44mZP",
+        "prioritizationFeeLamports": 41,
+        "prioritizationFeePayer": "Grr9WnZdcetQywtFXog81UhqmnJyvFhb4AT3ipw44mZP",
+        "rentFeeLamports": 0,
+        "rentFeePayer": "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM",
+        "requestId": "01a27469-2636-77ef-a825-443ca8644979",
+        "swapType": "rfq",
+        "router": "jupiterz",
+        "guaranteedPrice": true,
+        "quoteId": "ed7191d9-15a1-58a0-bf55-51dd5af1d25c",
+        "maker": "Grr9WnZdcetQywtFXog81UhqmnJyvFhb4AT3ipw44mZP",
+        "taker": "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM",
+        "expireAt": "1797249432",
+        "platformFee": {
+          "feeBps": 2,
+          "feeMint": "So11111111111111111111111111111111111111112"
+        },
+        "inUsdValue": 9.997130862582015,
+        "outUsdValue": 9.999310849924544,
+        "swapUsdValue": 9.997130862582015,
+        "priceImpact": 0.021806129903619225,
+        "mode": "ultra",
+        "transactionVersion": 0,
+        "totalTime": 64
+      }
+    },
+    {
+      "name": "sol-usdc",
+      "description": "0.1 SOL into USDC: the wallet pays lamports (its taker input slot is the program id); the fill is preceded by an idempotent create of the wallet's USDC account.",
+      "inputNative": true,
+      "outputNative": false,
+      "inputTokenProgram": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+      "outputTokenProgram": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+      "order": {
+        "inputMint": "So11111111111111111111111111111111111111112",
+        "outputMint": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+        "inAmount": "100000000",
+        "outAmount": "5723488",
+        "otherAmountThreshold": "5723488",
+        "swapMode": "ExactIn",
+        "slippageBps": 0,
+        "priceImpactPct": "0.0003471928091992653",
+        "routePlan": [
+          {
+            "percent": 100,
+            "bps": 10000,
+            "usdValue": 5.721825606618308,
+            "swapInfo": {
+              "ammKey": "Grr9WnZdcetQywtFXog81UhqmnJyvFhb4AT3ipw44mZP",
+              "label": "JupiterZ",
+              "inputMint": "So11111111111111111111111111111111111111112",
+              "outputMint": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+              "inAmount": "100000000",
+              "outAmount": "5723488"
+            }
+          }
+        ],
+        "feeMint": "So11111111111111111111111111111111111111112",
+        "feeBps": 2,
+        "transaction": "AgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgAIABwzrpFWAL2U/uc2RUIL+toaKEFIkFJBxYx9LUebJ7hnlLn6MCIdgv94d3c8ywX8gm4JC7lKq8TH6zYjQ6ixtCwbybtledc0qE4Tk6HTSPr8Vv+DddqVu/UYArVbwiruTKsGiGK+ohtcS+pbg4utD3VdJNNGWssN9L3OIKjWagkZ6JtPqjPWsrKjNBSB1EhdcQ871Sl3Znt4goWtVJTc485fcAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADBkZv5SEXMv/srbpyw5vnvIzlu8X3EmssQ5s6QAAAAAabiFf+q4GE+2h/Y0YYwDXaxDncGus7VZig8AAAAAABBt324ddloZPZy+FGzut5rBy0he1fWzeROoz1hX7/AKlKWEn7cqO76R/cWw5qV/Y8Why0WyBnpu0MrNNjlcihAoyXJY9OJInxuz0QKRSODYMLWhOZ2v8QhASOe9jb6fhZxvp6877brTo9ZfNqq8l0MbG75MLS9uDkfKYCA0UvXWGqCWPRdlCDPTdm225cfUt8RmItJnXky8n1/+JWI3uZlgQGAAkDtRoAAAAAAAAGAAUCO0UAAAoGAQQBCwUIAQEJCwEACQMEAgcICwgFJahgt6NcCiigAOH1BQAAAABgVVcAAAAAAOjZH2sAAAAAAgAAAAAA",
+        "gasless": true,
+        "jitOptimized": false,
+        "signatureFeeLamports": 10000,
+        "signatureFeePayer": "Grr9WnZdcetQywtFXog81UhqmnJyvFhb4AT3ipw44mZP",
+        "prioritizationFeeLamports": 122,
+        "prioritizationFeePayer": "Grr9WnZdcetQywtFXog81UhqmnJyvFhb4AT3ipw44mZP",
+        "rentFeeLamports": 754475,
+        "rentFeePayer": "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM",
+        "requestId": "01a2746a-62a9-71d8-a6c4-71f25a38e623",
+        "swapType": "rfq",
+        "router": "jupiterz",
+        "guaranteedPrice": true,
+        "quoteId": "ee51650a-37c9-524c-a4b7-b43d545ee85a",
+        "maker": "Grr9WnZdcetQywtFXog81UhqmnJyvFhb4AT3ipw44mZP",
+        "taker": "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM",
+        "expireAt": "1797249512",
+        "platformFee": {
+          "feeBps": 2,
+          "feeMint": "So11111111111111111111111111111111111111112"
+        },
+        "inUsdValue": 5.719839719397961,
+        "outUsdValue": 5.721825606618308,
+        "swapUsdValue": 5.721825606618308,
+        "priceImpact": 0.03471928091992653,
+        "mode": "ultra",
+        "transactionVersion": 0,
+        "totalTime": 70
+      }
+    },
+    {
+      "name": "usdc-tslax",
+      "description": "10 USDC into TSLAx (Token-2022): the wallet pays the rent of its own new TSLAx account (idempotent create, funder = taker).",
+      "inputNative": false,
+      "outputNative": false,
+      "inputTokenProgram": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+      "outputTokenProgram": "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb",
+      "order": {
+        "inputMint": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+        "outputMint": "XsDoVfqeBukxuZHWhdvWHBhgEHjGNst4MLodqsJHzoB",
+        "inAmount": "10000000",
+        "outAmount": "2811025",
+        "otherAmountThreshold": "2811025",
+        "swapMode": "ExactIn",
+        "slippageBps": 0,
+        "priceImpactPct": "-0.0010229391394521586",
+        "routePlan": [
+          {
+            "percent": 100,
+            "bps": 10000,
+            "usdValue": 9.997095489006544,
+            "swapInfo": {
+              "ammKey": "ARmPY6PrBd2baXDQPeykfm2KSFUxxfuYikMdj5FMuhW2",
+              "label": "JupiterZ",
+              "inputMint": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+              "outputMint": "XsDoVfqeBukxuZHWhdvWHBhgEHjGNst4MLodqsJHzoB",
+              "inAmount": "10000000",
+              "outAmount": "2811025"
+            }
+          }
+        ],
+        "feeMint": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+        "feeBps": 10,
+        "transaction": "AgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgAIACA6MEU/ipWxamBm5w43axjJaz8YLblQCBwzOWzwxd+16U36MCIdgv94d3c8ywX8gm4JC7lKq8TH6zYjQ6ixtCwbyKWptn7ySqKEw4OBNv0spsL4ixS7j/D5Yq59Asl/szEpQ9FHqikmiapfO/93FOxiJEHXijjC6zA3iDW9p8UT3E9PqjPWsrKjNBSB1EhdcQ871Sl3Znt4goWtVJTc485fc/zYGLbG88NgIJdb+i4AQAXHJvtNYYFiFiMMymokQxucAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMGRm/lIRcy/+ytunLDm+e8jOW7xfcSayxDmzpAAAAABt324ddloZPZy+FGzut5rBy0he1fWzeROoz1hX7/AKkG3fbh7nWP3hhCXbzkbM3athr8TYO5DSf+vfko2KGL/AfoNYJBH+oUgvCZS4CqUSqXyU8l3yg77Fpno4H8hitKSlhJ+3Kju+kf3FsOalf2PFoctFsgZ6btDKzTY5XIoQKMlyWPTiSJ8bs9ECkUjg2DC1oTmdr/EIQEjnvY2+n4Wcb6evO+2606PWXzaqvJdDGxu+TC0vbg5HymAgNFL11hMB4Hsoi+fBt6xyhOHPbAr/5eqHDAsbjezQUURA1YVyoEBwAJA1gdAAAAAAAABwAFAkANAwAMBgECAQoGCQEBCwsBAAQDAgUNCAoJBiWoYLejXAoooICWmAAAAAAAkeQqAAAAAADl2R9rAAAAAAoAAAAAAA==",
+        "gasless": true,
+        "jitOptimized": false,
+        "signatureFeeLamports": 10000,
+        "signatureFeePayer": "ARmPY6PrBd2baXDQPeykfm2KSFUxxfuYikMdj5FMuhW2",
+        "prioritizationFeeLamports": 1503,
+        "prioritizationFeePayer": "ARmPY6PrBd2baXDQPeykfm2KSFUxxfuYikMdj5FMuhW2",
+        "rentFeeLamports": 754475,
+        "rentFeePayer": "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM",
+        "requestId": "01a2746a-5748-759e-a955-af9f8222a5f2",
+        "swapType": "rfq",
+        "router": "jupiterz",
+        "guaranteedPrice": true,
+        "quoteId": "7a48dfa7-403c-552a-857a-830e06418d7f",
+        "maker": "ARmPY6PrBd2baXDQPeykfm2KSFUxxfuYikMdj5FMuhW2",
+        "taker": "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM",
+        "expireAt": "1797249509",
+        "platformFee": {
+          "feeBps": 10,
+          "feeMint": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
+        },
+        "inUsdValue": 9.997095489006544,
+        "outUsdValue": 9.986869068749998,
+        "swapUsdValue": 9.997095489006544,
+        "priceImpact": -0.10229391394521586,
+        "mode": "ultra",
+        "transactionVersion": 0,
+        "totalTime": 62
+      }
+    },
+    {
+      "name": "ondo-asml",
+      "description": "10 USDC into ASMLon (Ondo, Token-2022), market hours: a flash-loan fill with the Ondo mint, a secp256k1 attestation and a lookup table.",
+      "inputNative": false,
+      "outputNative": false,
+      "inputTokenProgram": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+      "outputTokenProgram": "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb",
+      "order": {
+        "inputMint": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+        "outputMint": "1eLZPRsn8bAKmoxsqDMH9Q2m2k7GMNp6RLSQGm8ondo",
+        "inAmount": "10000000",
+        "outAmount": "7523373",
+        "otherAmountThreshold": "7523373",
+        "swapMode": "ExactIn",
+        "slippageBps": 0,
+        "priceImpactPct": "-0.0011038391059361543",
+        "routePlan": [
+          {
+            "percent": 100,
+            "bps": 10000,
+            "usdValue": 9.997342879073578,
+            "swapInfo": {
+              "ammKey": "B8ttfFCJRyJivDLn19Q6uvndVCssTwkokLAgz22vyo1Q",
+              "label": "JupiterZ",
+              "inputMint": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+              "outputMint": "1eLZPRsn8bAKmoxsqDMH9Q2m2k7GMNp6RLSQGm8ondo",
+              "inAmount": "10000000",
+              "outAmount": "7523373"
+            }
+          }
+        ],
+        "feeMint": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+        "feeBps": 10,
+        "transaction": "AgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgAIABhCWmpufqjVYZfnyuFyDIYJfGWS2mAfjxKCUSfgP6ocw/36MCIdgv94d3c8ywX8gm4JC7lKq8TH6zYjQ6ixtCwbyACo3omsmhzzA7LLFa4JGAHeMbLfzrP6TK9w9tUS7TAolvm+W8EZB23pgdh7oXSCgovcA5vTx6h66/eosnn0rr1HF5/mz9i+Wt2axxOUS5PYEz9hdBQDyWB1ez5Y/6BjKnhBteFYiT8+WgwXrK1Gp5rKzJ5iXI5GXpbKj+EC7FGSi2OZSWavIBWwah0S1U8dyPmwUpBy+ZirIGPBsrxfidKiIVGLmXgC0QDTiTxh7tCpl3qoa9lPWMX511eOIV9SQ0+qM9aysqM0FIHUSF1xDzvVKXdme3iCha1UlNzjzl9zYEPKozClMaeTbZLyEsT/jF5ZlegwRqOvvaPvxu77yJwMGRm/lIRcy/+ytunLDm+e8jOW7xfcSayxDmzpAAAAABMb8IPBQzPBVhNchHJ+M9Z7BR4W7FmoeKDDoEiAAAAAH8GPXUx0J5M4QhSMGkyrDXnCjhql+ffCiasaQs5lcKgr+HsLLby6mG8NIKPJ3FF1seUNQjRv5tY9hZNnovtSxSlhJ+3Kju+kf3FsOalf2PFoctFsgZ6btDKzTY5XIoQKMlyWPTiSJ8bs9ECkUjg2DC1oTmdr/EIQEjnvY2+n4WflfQ0P10OVfyG5zkSP7jIyrLaCYKpHG1zbtCxBkg4zdCAoACQPeDwAAAAAAAAoABQLAJwkADQ4AFRglEBkfFiEeHA8aGxBnE04Y8AmHP4CWmAAAAAAACwCBAQEgAAMMAANhACAAA/8tBPYALBDrpwKtr+L0PKxZlsR3IV9t3r6aFjSDwJj6Yk5loM7KqMfZB2g4eiZK/wJp3JwFoM+0sSEh6dHmvQWqWkoK5yjoaf79HYc/VW8voC+3OwFLm0LPunyUKYkNvLU6Nw5Rgq1C3/BRD1Kn/K/SQfY8dgwZAAIiAwUHBAYmHRoPHCQSFyUYERMjFBsgDDCAHIWtR465zrzgLffkH013sO+7LtUstKqfo7kqNQEAAC3McgAAAAAAANsfawAAAAAPBgEJAQIaHQEBDgsBAAgYCQQlHAIdGiWoYLejXAoooICWmAAAAAAALcxyAAAAAAD+2h9rAAAAAAoAAAAADQ4AFRglEBkfFiEeHA8aGxDVL5mJVPNe6ICWmAAAAAAAATvS46ffe5EJgS8syMCyEUfC+/dSXfa1UwnJq4WTjUwjCg4KFh0UDBEXHBANBQQGBwEPFQ0SEwsJGw==",
+        "gasless": true,
+        "jitOptimized": false,
+        "signatureFeeLamports": 10000,
+        "signatureFeePayer": "B8ttfFCJRyJivDLn19Q6uvndVCssTwkokLAgz22vyo1Q",
+        "prioritizationFeeLamports": 2438,
+        "prioritizationFeePayer": "B8ttfFCJRyJivDLn19Q6uvndVCssTwkokLAgz22vyo1Q",
+        "rentFeeLamports": 754475,
+        "rentFeePayer": "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM",
+        "requestId": "01a2746f-1672-73bf-8728-ecc92acfb3c7",
+        "swapType": "rfq",
+        "router": "jupiterz",
+        "guaranteedPrice": true,
+        "quoteId": "af10aaaa-dee4-5700-990c-5017500363a2",
+        "maker": "B8ttfFCJRyJivDLn19Q6uvndVCssTwkokLAgz22vyo1Q",
+        "taker": "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM",
+        "expireAt": "1797249790",
+        "platformFee": {
+          "feeBps": 10,
+          "feeMint": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
+        },
+        "inUsdValue": 9.997342879073578,
+        "outUsdValue": 9.986307421048204,
+        "swapUsdValue": 9.997342879073578,
+        "priceImpact": -0.11038391059361542,
+        "mode": "manual",
+        "transactionVersion": 0,
+        "totalTime": 150
+      }
+    }
+  ]
+}

@@ -8,6 +8,7 @@ import { EvmDriver } from "./evm/driver.ts";
 import { MockDriver } from "./mock/driver.ts";
 import { SolanaDriver } from "./solana/driver.ts";
 import type { ChainDriver } from "./types.ts";
+import type { VenueLog } from "./venue.ts";
 
 interface Health {
   healthy: boolean;
@@ -22,11 +23,14 @@ export class ChainRegistry {
   private health = new Map<ChainKey, Health>();
   private config: Config;
   private store: Store;
+  private venueLog: VenueLog;
   readonly mock = new MockDriver();
 
-  constructor(config: Config, store: Store) {
+  /** `venueLog` is where the execution venues (Jupiter /order, Uniswap Trading API) say why a route was not used. */
+  constructor(config: Config, store: Store, venueLog: VenueLog = () => undefined) {
     this.config = config;
     this.store = store;
+    this.venueLog = venueLog;
   }
 
   enabled(chain: ChainKey): boolean {
@@ -56,6 +60,8 @@ export class ChainRegistry {
       commitment: confirmations > 1 ? "finalized" : "confirmed",
       jupiterBaseUrl: this.config.jupiterUrl,
       jupiterApiKey: this.config.jupiterApiKey,
+      jupiterOrder: () => this.store.getSettings().venues.jupiterOrder,
+      onVenue: this.venueLog,
     });
   }
 

@@ -1,0 +1,212 @@
+import { NATIVE } from "@diversify/shared";
+import { getAddressDecoder, type Transaction } from "@solana/kit";
+import { z } from "zod";
+import type { SwapQuote, SwapQuoteRequest } from "../types.ts";
+import type { VenueLog, VenueSetting } from "../venue.ts";
+import { WSOL_MINT } from "./balances.ts";
+import { JupiterError, type JupiterClient, type JupiterOrder } from "./jupiter.ts";
+import {
+  EXCLUDED_ORDER_ROUTERS,
+  OrderIntent,
+  VERIFIED_ORDER_ROUTERS,
+  type VerifiedOrder,
+  assertSafeOrderTransaction,
+  decodeOrderTransaction,
+  loadedAddresses,
+  messageLookups,
+} from "./order-guard.ts";
+import { SwapGuardError } from "./swap-guard.ts";
+
+/**
+ * Jupiter Swap API V2 as an execution venue (GET /swap/v2/order with the wallet as taker, then POST /swap/v2/execute), behind the owner's
+ * `venues.jupiterOrder` setting. This class finds the order, runs it through the guard (order-guard.ts) and says whether it beats the
+ * pinned Metis route; the driver signs and submits. Anything this class cannot verify is not offered: the buy then goes through
+ * Metis, and why is logged once.
+ */
+
+export const OrderTxPayload = z.object({
+  requestId: z.string().min(1),
+  intent: OrderIntent,
+  /** Addresses the message loads from its lookup tables, resolved when the order was verified: signing checks the same bytes against the same list. */
+  loaded: z.array(z.string()),
+  opensAccounts: z.number().int().nonnegative(),
+});
+export type OrderTxPayload = z.infer<typeof OrderTxPayload>;
+
+/** SwapQuote.payload when the order venue produced the quote: the order as Jupiter answered it, and what was verified of it. */
+export const OrderQuotePayload = OrderTxPayload.extend({
+  venue: z.literal("jupiter-order"),
+  transaction: z.string().min(1),
+});
+export type OrderQuotePayload = z.infer<typeof OrderQuotePayload>;
+
+export const isOrderPayload = (payload: unknown): payload is { venue: "jupiter-order" } =>
+  typeof payload === "object" && payload !== null && (payload as { venue?: unknown }).venue === "jupiter-order";
+
+/** A quote that is this much older is not built: the market maker's price is good for about a minute. */
+const MAX_QUOTE_AGE_MS = 20_000;
+const TABLE_TTL_MS = 5 * 60_000;
+const LOG_REPEAT_MS = 10 * 60_000;
+const LOOKUP_TABLE_PROGRAM = "AddressLookupTab1e1111111111111111111111111";
+/** The lookup-table account header: type, deactivation slot, last extended slot and index, authority (the addresses follow). */
+const LOOKUP_TABLE_HEADER_BYTES = 56;
+/** At signing the order only has to be alive; the 10 s margin demanded when it was verified is spent by then. */
+export const SIGN_TIME_MIN_TTL_SEC = 2;
+
+export interface OrderVenueDeps {
+  jupiter: JupiterClient;
+  settings: () => VenueSetting;
+  /** The token program that owns a mint (wrapped SOL: SPL Token); null when the address is no mint. */
+  tokenProgramOf: (mint: string) => Promise<string | null>;
+  /** An account's owner and data; null when it does not exist. */
+  readAccount: (address: string) => Promise<{ owner: string; data: Uint8Array } | null>;
+  describeRoute: (assetIn: string, assetOut: string, labels: string[]) => string;
+  log: VenueLog;
+}
+
+export class OrderVenue {
+  private readonly deps: OrderVenueDeps;
+  private readonly tables = new Map<string, { at: number; addresses: readonly string[] }>();
+  private readonly told = new Map<string, number>();
+
+  constructor(deps: OrderVenueDeps) {
+    this.deps = deps;
+  }
+
+  settings(): VenueSetting {
+    return this.deps.settings();
+  }
+
+  /** Says why an order was not used, at most once per ten minutes for the same words (a strategy asks again every cycle). */
+  private note(level: "info" | "warn", code: string, text: string): void {
+    const key = `${code}:${text}`;
+    const last = this.told.get(key);
+    if (last !== undefined && Date.now() - last < LOG_REPEAT_MS) return;
+    this.told.set(key, Date.now());
+    this.deps.log(level, `venue.${code}`, text);
+  }
+
+  /** An order for the request that passed the guard, as a quote; null (with the reason logged) when there is none. */
+  async quote(req: SwapQuoteRequest): Promise<SwapQuote | null> {
+    const inputMint = req.assetIn === NATIVE ? WSOL_MINT : req.assetIn;
+    const outputMint = req.assetOut === NATIVE ? WSOL_MINT : req.assetOut;
+    const pair = `${inputMint.slice(0, 4)}…→${outputMint.slice(0, 4)}…`;
+    const skip = (code: string, why: string): null => {
+      this.note("info", code, `Jupiter order not used for ${pair}: ${why}`);
+      return null;
+    };
+
+    let order: JupiterOrder;
+    try {
+      order = await this.deps.jupiter.order({ inputMint, outputMint, amount: req.amountIn, taker: req.wallet, excludeRouters: EXCLUDED_ORDER_ROUTERS });
+    } catch (err) {
+      return skip("order_unavailable", err instanceof JupiterError ? err.message : String(err));
+    }
+    if (!order.transaction || !order.requestId) {
+      const why =
+        order.errorMessage ?? order.error ?? (order.errorCode === undefined || order.errorCode === null ? "no transaction" : `error code ${order.errorCode}`);
+      return skip("order_unbuildable", `${order.router} priced it but built no transaction (${why})`);
+    }
+    if (!VERIFIED_ORDER_ROUTERS.includes(order.router))
+      return skip("router_unverified", `the router ${order.router} builds transactions this guard cannot verify`);
+    if (order.inputMint !== inputMint || order.outputMint !== outputMint || order.inAmount !== req.amountIn.toString() || order.taker !== req.wallet)
+      return skip("order_mismatch", "Jupiter answered for a different swap than requested");
+
+    const [inputTokenProgram, outputTokenProgram] = await Promise.all([this.deps.tokenProgramOf(inputMint), this.deps.tokenProgramOf(outputMint)]);
+    if (!inputTokenProgram || !outputTokenProgram) return skip("not_a_mint", "an asset is not an SPL token mint");
+
+    const quotedOut = BigInt(order.outAmount);
+    // The owner's slippage is the floor the order has to honour; an RFQ fill pays its quoted amount exactly, so it always does.
+    const minOut = (quotedOut * BigInt(10_000 - req.slippageBps)) / 10_000n;
+    const intent: OrderIntent = {
+      wallet: req.wallet,
+      inputMint,
+      inputNative: req.assetIn === NATIVE,
+      inputTokenProgram,
+      outputMint,
+      outputNative: req.assetOut === NATIVE,
+      outputTokenProgram,
+      amountIn: req.amountIn.toString(),
+      minOut: minOut.toString(),
+    };
+    let verified: VerifiedOrder;
+    let loaded: string[];
+    try {
+      const tx = decodeOrderTransaction(order.transaction);
+      loaded = await this.resolve(tx);
+      verified = await assertSafeOrderTransaction(tx, intent, { loaded, nowSec: Math.floor(Date.now() / 1000) });
+    } catch (err) {
+      if (err instanceof SwapGuardError) return skip(err.kind === "unsafe" ? "order_unsafe" : "order_unsupported", err.message);
+      throw err;
+    }
+    if (verified.amountOut !== quotedOut) return skip("order_mismatch", `the transaction pays ${verified.amountOut} but the order says ${quotedOut}`);
+
+    const impact = order.priceImpactPct === undefined || order.priceImpactPct === null ? NaN : Number(order.priceImpactPct);
+    const payload: OrderQuotePayload = {
+      venue: "jupiter-order",
+      requestId: order.requestId,
+      intent,
+      loaded,
+      opensAccounts: verified.opensAccounts,
+      transaction: order.transaction,
+    };
+    return {
+      dex: "jupiter",
+      venue: "jupiter-order",
+      assetIn: req.assetIn,
+      assetOut: req.assetOut,
+      amountIn: req.amountIn,
+      expectedOut: quotedOut,
+      minOut,
+      priceImpactBps: Number.isFinite(impact) ? Math.round(Math.max(0, impact) * 10_000) : null,
+      route: this.deps.describeRoute(req.assetIn, req.assetOut, [`${order.router} (Jupiter order)`]),
+      liquidityUsd: null,
+      gasEstimate: null,
+      payload,
+      quotedAt: Date.now(),
+    };
+  }
+
+  /** The transaction of an order quote, checked again against what the quote approved; throws rather than hand back anything else. */
+  async build(quote: SwapQuote, wallet: string): Promise<{ txBase64: string; order: OrderTxPayload }> {
+    const payload = OrderQuotePayload.parse(quote.payload);
+    if (payload.intent.wallet !== wallet) throw new Error("The order was made for another wallet");
+    if (Date.now() - quote.quotedAt > MAX_QUOTE_AGE_MS) throw new Error("The order is older than 20 seconds; quoting again");
+    if (payload.intent.amountIn !== quote.amountIn.toString() || BigInt(payload.intent.minOut) !== quote.minOut)
+      throw new Error("Quote payload does not match the quote it belongs to");
+    try {
+      await assertSafeOrderTransaction(decodeOrderTransaction(payload.transaction), payload.intent, {
+        loaded: payload.loaded,
+        nowSec: Math.floor(Date.now() / 1000),
+      });
+    } catch (err) {
+      throw new Error(`Jupiter's order fails the safety check: ${err instanceof Error ? err.message : String(err)}`);
+    }
+    const { requestId, intent, loaded, opensAccounts } = payload;
+    return { txBase64: payload.transaction, order: { requestId, intent, loaded, opensAccounts } };
+  }
+
+  /** The addresses a message loads through lookup tables, read from the chain (tables only ever grow, so what is read once stays true). */
+  private async resolve(tx: Pick<Transaction, "messageBytes">): Promise<string[]> {
+    const lookups = messageLookups(tx);
+    const tables = new Map<string, readonly string[]>();
+    for (const { lookupTableAddress } of lookups) {
+      if (tables.has(lookupTableAddress)) continue;
+      const cached = this.tables.get(lookupTableAddress);
+      if (cached && Date.now() - cached.at < TABLE_TTL_MS) {
+        tables.set(lookupTableAddress, cached.addresses);
+        continue;
+      }
+      const account = await this.deps.readAccount(lookupTableAddress);
+      if (!account || account.owner !== LOOKUP_TABLE_PROGRAM || account.data.length < LOOKUP_TABLE_HEADER_BYTES)
+        throw new SwapGuardError(`The lookup table ${lookupTableAddress} cannot be read`, "unsupported");
+      const decoder = getAddressDecoder();
+      const addresses: string[] = [];
+      for (let offset = LOOKUP_TABLE_HEADER_BYTES; offset + 32 <= account.data.length; offset += 32)
+        addresses.push(String(decoder.decode(account.data, offset)));
+      this.tables.set(lookupTableAddress, { at: Date.now(), addresses });
+      tables.set(lookupTableAddress, addresses);
+    }
+    return loadedAddresses(lookups, tables);
+  }
+}
