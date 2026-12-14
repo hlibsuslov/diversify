@@ -19,6 +19,7 @@ import { errorMessage } from "../chains/registry.ts";
 import { VaultLockedError } from "../vault/vault.ts";
 import { AuthError, LEGACY_SESSION_COOKIE, SESSION_COOKIE, type Principal } from "./auth.ts";
 import { registerAdminRoutes } from "./routes-admin.ts";
+import { registerIconRoutes } from "./routes-icons.ts";
 import { registerIntegrationRoutes } from "./routes-integrations.ts";
 import { registerKeyRoutes } from "./routes-keys.ts";
 import { registerReadyRoute } from "./routes-ready.ts";
@@ -142,7 +143,7 @@ export async function buildServer(app: App): Promise<FastifyInstance> {
     reply.header("x-frame-options", "DENY");
     reply.header("x-content-type-options", "nosniff");
     reply.header("referrer-policy", "no-referrer");
-    // A route's own, stricter policy (the SVG icons) is kept.
+    // A route's own, stricter policy (the icons) is kept.
     if (!reply.hasHeader("content-security-policy")) reply.header("content-security-policy", "frame-ancestors 'none'");
     return payload;
   });
@@ -178,6 +179,7 @@ export async function buildServer(app: App): Promise<FastifyInstance> {
   registerStrategyRoutes(api, app);
   registerIntegrationRoutes(api, app);
   registerBookRoutes(api, app);
+  registerIconRoutes(api, app);
   registerVaultRoutes(api, app);
 
   const webDir = app.config.webDir ?? join(import.meta.dirname, "../../../web/dist");
