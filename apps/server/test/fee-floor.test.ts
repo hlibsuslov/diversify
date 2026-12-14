@@ -183,6 +183,52 @@ describe("issue #26: a $4.40 deposit into a 7-token basket at ~$0.024 a buy", ()
   });
 });
 
+describe("a shared fee budget (feePolicy portfolio): issue #26's $4.40 over 7 tokens at ~$0.024 a buy, 2%", () => {
+  it("buys three legs where each-on-its-own buys two: the batch pays at most 2% of $4.40, each buy at most 6% of itself", async () => {
+    issueFees();
+    const w = await wallet();
+    const s = await strategy(w, { feePolicy: "portfolio" });
+    const legs = await deposit(w, mUSD, usd(4.4));
+    expect(legs.map((e) => e.assetOut)).toEqual([AAVE, UNI, LINK]);
+    // Each buy carries its share of the $0.088 budget, and the shares never add up to more than it.
+    const shares = legs.map((e) => e.params.feeAllowanceUsd as number);
+    for (const [i, e] of legs.entries()) expect(shares[i]).toBeLessThanOrEqual(0.06 * amountUsd(e) + 1e-12);
+    expect(shares.reduce((a, b) => a + b, 0)).toBeLessThanOrEqual(0.088 + 1e-9);
+    for (const e of legs) expect((await app.executor.drive(e.id)).status).toBe("confirmed");
+    expect(app.store.openCredits(s.id)).toEqual([]);
+  });
+
+  it("holds a buy to its share: a fee that grew past it sends the buy back to the pot", async () => {
+    issueFees();
+    const w = await wallet();
+    await strategy(w, { feePolicy: "portfolio" });
+    const [first] = await deposit(w, mUSD, usd(4.4));
+    issueFees(0.04);
+    const after = await app.executor.drive(first!.id);
+    expect(after.status).toBe("skipped");
+    expect(after.error).toMatch(/over this \$\d+\.\d+ buy's share of the batch's fee budget/);
+  });
+
+  it("is refused as hybrid without a per-buy cap, and with a cap below the batch limit", async () => {
+    const w = await wallet();
+    const basket = await call<{ id: string }>("POST", "/api/baskets", { name: `Basket ${++seq}`, chain: "mock", items: BASKET });
+    const base = {
+      name: "H",
+      enabled: false,
+      walletId: w.id,
+      percentBps: 10_000,
+      triggerAssets: [mUSD],
+      allocation: { mode: "basket", basketId: basket.body.id },
+      maxFeePct: 2,
+    };
+    expect((await call("POST", "/api/strategies", { ...base, feePolicy: "hybrid" })).status).toBe(400);
+    expect((await call("POST", "/api/strategies", { ...base, feePolicy: "portfolio", maxLegFeePct: 1 })).status).toBe(400);
+    const ok = await call<Strategy>("POST", "/api/strategies", { ...base, feePolicy: "hybrid", maxLegFeePct: 4 });
+    expect(ok.status).toBe(200);
+    expect(ok.body).toMatchObject({ feePolicy: "hybrid", maxLegFeePct: 4 });
+  });
+});
+
 describe('maxAssetsPerBuy "auto"', () => {
   it("is saved and read back as auto, and makes as many legs as the fee limit allows", async () => {
     issueFees();

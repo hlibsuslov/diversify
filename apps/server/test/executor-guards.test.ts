@@ -239,7 +239,7 @@ describe("executor guards on the simulator chain", () => {
       const sign = vi.spyOn(app.chains.mock, "sign");
       const done = await drive(e.id);
       expect(done.status).toBe("skipped");
-      expect(done.error).toBe("Deferred: fee ~$37.80 is too high for a $60.00 buy (over the 2% limit); returned to the pot");
+      expect(done.error).toBe("Deferred: fee ~$37.80 is too high for a $60.00 buy (over the 2% limit, $1.20); returned to the pot");
       expect(app.store.hasReturnedCredit(e.id)).toBe(true);
       expect(app.store.openCredits(s.id).map((c) => c.amount)).toEqual([e.amountIn]);
       expect(cooldown(s)!.until).toBeGreaterThan(Date.now());
@@ -253,7 +253,7 @@ describe("executor guards on the simulator chain", () => {
       app.chains.mock.feeMultiplier = 48n; // ~$1.81 for a $60 buy: 3%, which the guard used to allow (up to 4%)
       const done = await drive(e.id);
       expect(done.status).toBe("skipped");
-      expect(done.error).toBe("Deferred: fee ~$1.81 is too high for a $60.00 buy (over the 2% limit); returned to the pot");
+      expect(done.error).toBe("Deferred: fee ~$1.81 is too high for a $60.00 buy (over the 2% limit, $1.20); returned to the pot");
       expect(app.store.hasReturnedCredit(e.id)).toBe(true);
     });
 
@@ -272,7 +272,7 @@ describe("executor guards on the simulator chain", () => {
       const e = autoBuy(w, s, { assetIn: mUSD, amountIn: usd(3).toString() });
       const done = await drive(e.id);
       expect(done.status).toBe("skipped");
-      expect(done.error).toBe("Deferred: fee ~$0.076 is too high for a $3.00 buy (over the 2% limit); returned to the pot");
+      expect(done.error).toBe("Deferred: fee ~$0.076 is too high for a $3.00 buy (over the 2% limit, $0.060); returned to the pot");
       // Paid with the coin, the same buy needs no approval and goes through.
       const coinPaid = await drive(autoBuy(w, s, { amountIn: (E18 / 200n).toString() }).id); // $3
       expect(coinPaid.status, coinPaid.error ?? "").toBe("confirmed");

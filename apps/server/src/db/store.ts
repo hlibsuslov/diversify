@@ -1314,6 +1314,9 @@ function strategyRow(r: Row): StrategyRow {
     unavailableFunds: config.unavailableFunds ?? "keep",
     // Saved before the setting existed: what such a strategy always did is "instant".
     executionMode: config.executionMode ?? "instant",
+    // Saved before fee policies: every buy held to maxFeePct on its own, as always.
+    feePolicy: config.feePolicy ?? "individual",
+    maxLegFeePct: config.maxLegFeePct ?? null,
     onClose: config.onClose ?? "ask",
     stockRules: stock.rules,
     pricingPolicy: stock.policy,

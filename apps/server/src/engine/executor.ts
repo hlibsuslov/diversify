@@ -664,6 +664,7 @@ export class Executor {
             ...(extra.transfers !== undefined ? { transfers: extra.transfers } : {}),
             maxFeePct: maxFeePct!,
             usdIn: limits.usdIn!,
+            ...(e.kind === "auto_buy" && typeof e.params.feeAllowanceUsd === "number" ? { allowanceUsd: e.params.feeAllowanceUsd } : {}),
           },
         ),
       );

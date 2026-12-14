@@ -62,6 +62,33 @@ export function CostFields({ draft, errors, chain, onChange }: Props & { chain: 
         error={errors.maxFeePct}
         onChange={(maxFeePct) => onChange({ maxFeePct })}
       />
+      <SettingRow id="s-fee-policy" label={t("strategies.costs.feePolicy")} help={t(`strategies.costs.feePolicyHelp.${draft.feePolicy}`)}>
+        <Select value={draft.feePolicy} onValueChange={(feePolicy) => onChange({ feePolicy: feePolicy as StrategyDraft["feePolicy"] })}>
+          <SelectTrigger id="s-fee-policy" className="w-full">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectGroup>
+              {(["individual", "portfolio", "hybrid"] as const).map((p) => (
+                <SelectItem key={p} value={p}>
+                  {t(`strategies.costs.feePolicyOption.${p}`)}
+                </SelectItem>
+              ))}
+            </SelectGroup>
+          </SelectContent>
+        </Select>
+      </SettingRow>
+      {draft.feePolicy !== "individual" && (
+        <PercentField
+          id="s-leg-fee"
+          label={t("strategies.costs.maxLegFee")}
+          help={t("strategies.costs.maxLegFeeHelp")}
+          placeholder={draft.feePolicy === "portfolio" ? String(Math.min(50, Number(draft.maxFeePct) * 3) || "") : undefined}
+          value={draft.maxLegFeePct}
+          error={errors.maxLegFeePct}
+          onChange={(maxLegFeePct) => onChange({ maxLegFeePct })}
+        />
+      )}
       <UsdField
         id="s-min-batch"
         label={t("strategies.costs.minBatch")}

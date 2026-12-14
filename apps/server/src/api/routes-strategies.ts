@@ -209,6 +209,20 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
     if (input.destination.mode === "forward") assertInAddressBook(app.store, w.chain, input.destination.address);
     if (input.dex !== "auto" && !CHAINS[w.chain].dexes.includes(input.dex))
       throw new HttpError(400, "bad_dex", `${input.dex} is not available on ${CHAINS[w.chain].name}`);
+    if (input.feePolicy === "hybrid" && input.maxLegFeePct === null)
+      throw new HttpError(
+        400,
+        "bad_fee_policy",
+        "A hybrid fee policy needs the most one buy's fee may be of it (maxLegFeePct)",
+        "Set maxLegFeePct, or use portfolio.",
+      );
+    if (input.feePolicy !== "individual" && input.maxLegFeePct !== null && input.maxLegFeePct < input.maxFeePct)
+      throw new HttpError(
+        400,
+        "bad_fee_policy",
+        "maxLegFeePct is below maxFeePct: no buy could use the shared budget",
+        "Set maxLegFeePct at or above maxFeePct.",
+      );
     if (input.minTradeUsd !== null && input.maxTradeUsd !== null && input.minTradeUsd > input.maxTradeUsd)
       throw new HttpError(400, "bad_limits", "Min trade is above max trade");
     // A policy that lets stocks be bought outside the regular session rests on a price to check them against: no premium limit, no policy.

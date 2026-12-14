@@ -1469,6 +1469,8 @@ const saveStrategy = (existing: Strategy | undefined, body: Json): Strategy => {
     pricingPolicy: stock.policy,
     // As the server stores it: a new strategy starts adaptive, an edit that names no mode keeps the strategy's.
     executionMode: body.executionMode ?? existing?.executionMode ?? "adaptive",
+    feePolicy: body.feePolicy ?? existing?.feePolicy ?? "individual",
+    maxLegFeePct: body.maxLegFeePct ?? existing?.maxLegFeePct ?? null,
     catchUpBps,
     rebalance: rebalanceOf(catchUpBps),
     chain: w.chain,

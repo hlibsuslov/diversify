@@ -827,6 +827,8 @@ export const en = {
       slippage: "Use between 0.01% and 50%.",
       impact: "Use between 0.01% and 100%.",
       maxFee: "Use between 0.1% and 50%.",
+      legFee: "Use a share from the highest fee share up to 50%.",
+      legFeeNeeded: "Set the most one buy may pay: the hybrid budget needs it.",
       premium: "Use between 0.1% and 50%, or leave blank for no limit.",
       premiumNeeded: "Set a highest premium: this option needs a share price to check each buy against.",
       maxAssets: 'Use a whole number from 1 to 20, "all", or leave it blank for auto.',
@@ -1040,6 +1042,16 @@ export const en = {
     costs: {
       maxFee: "Highest fee share",
       smallestBuy: "Smallest buy at your limit: {amount} (network fee ~{fee} a buy)",
+      feePolicy: "Fee limit applies to",
+      feePolicyOption: { individual: "Each buy", portfolio: "The whole batch", hybrid: "The batch, with a cap per buy" },
+      feePolicyHelp: {
+        individual: "Every buy on its own pays at most the highest fee share of it.",
+        portfolio:
+          "The batch's buys together pay at most the highest fee share of the batch. A small buy may pay more of itself than a big one, up to three times the limit, so more tokens of a small deposit can be bought. The limit is never raised.",
+        hybrid: "Like the whole batch, with the most one buy may pay set by you.",
+      },
+      maxLegFee: "Most one buy may pay",
+      maxLegFeeHelp: "The cap on one buy's fee as a share of it, so one tiny buy can't use the batch's budget. Blank: three times the limit.",
       minBatch: "Smallest batch",
       slippage: "Slippage",
       maxImpact: "Highest price impact",

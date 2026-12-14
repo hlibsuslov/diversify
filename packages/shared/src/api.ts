@@ -491,6 +491,17 @@ export type ExecutionMode = z.infer<typeof ExecutionMode>;
 /** The mode a strategy created without one starts on. */
 export const DEFAULT_EXECUTION_MODE: ExecutionMode = "adaptive";
 
+/**
+ * How maxFeePct limits a batch's network fees.
+ * - individual: every buy on its own pays at most maxFeePct of it (what strategies always did).
+ * - portfolio: the batch's buys together pay at most maxFeePct of the batch, shared out equally; a small buy may then pay a larger
+ *   share of itself than a big one, up to maxLegFeePct (three times maxFeePct when not set), so one tiny buy can't take the budget.
+ * - hybrid: portfolio with the per-buy cap the owner sets (maxLegFeePct required).
+ * The engine never raises these on its own: waiting, accumulating (executionMode) and cheaper routes work within them.
+ */
+export const FeePolicy = z.enum(["individual", "portfolio", "hybrid"]);
+export type FeePolicy = z.infer<typeof FeePolicy>;
+
 export const StrategyInput = z.object({
   name: z.string().min(1).max(80),
   enabled: z.boolean().default(false),
@@ -520,6 +531,10 @@ export const StrategyInput = z.object({
   minBatchUsd: Usd.default(null),
   /** Wait (keep accumulating) while the expected network fee exceeds this share of the batch, %. */
   maxFeePct: z.number().min(0.1).max(50).default(2),
+  /** Whether maxFeePct holds for each buy or for the batch as a whole (see FeePolicy). Strategies saved before it: individual. */
+  feePolicy: FeePolicy.default("individual"),
+  /** portfolio and hybrid: the most one buy's fee may be of it, %. Null: three times maxFeePct (portfolio); hybrid needs it. */
+  maxLegFeePct: z.number().min(0.1).max(50).nullable().default(null),
   feeLevel: FeeLevel.default("economy"),
   /** Deposits below this are ignored (dust / spam). */
   minDepositUsd: Usd.default(null),

@@ -109,6 +109,9 @@ export function configFingerprint(store: Store, s: StrategyRow): string {
     maxPriceImpactBps: s.maxPriceImpactBps,
     minLiquidityUsd: s.minLiquidityUsd,
     maxFeePct: s.maxFeePct,
+    // Left out while individual (what every strategy was before), so existing plans stay valid.
+    feePolicy: s.feePolicy === "individual" ? undefined : s.feePolicy,
+    maxLegFeePct: s.maxLegFeePct ?? undefined,
     feeLevel: s.feeLevel,
     dex: s.dex,
     slippageBps: s.slippageBps,
