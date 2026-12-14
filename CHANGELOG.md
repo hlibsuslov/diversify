@@ -46,6 +46,17 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
   While the item's own token is set aside the planner buys the first alternative that isn't, and never a token that isn't listed; the
   buy records the token bought and, in its params, the item it stands for (`basketToken`). Money returned from it stays kept for the
   item. What the alternatives hold counts toward the item's weight. The basket editor adds and removes alternatives per item.
+- **Execution venues (off by default).** `settings.venues`: `jupiterOrder` (Solana, Jupiter Swap API V2 `/order` + `/execute`) and
+  `uniswapApi` (Ethereum and BNB Chain, Uniswap Trading API classic routes; needs `DIVERSIFY_UNISWAP_API_KEY` or the panel's key).
+  A venue is used only when its quote beats the route pinned in code by `minAdvantageBps` (what the wallet receives, after the
+  venue's fees), and only after the transaction it returns passed the venue's own guard (`chains/solana/order-guard.ts`: only the
+  verified `jupiterz` RFQ router, paying the wallet itself; `chains/evm/uniswap-guard.ts`: Universal Router calldata, exact Permit2
+  allowances). Changed only by the owner's session. See [docs/PROVIDERS.md](docs/PROVIDERS.md).
+- **Connections (Settings).** The owner's own service keys (Jupiter, Uniswap, Pyth, CoinGecko) and RPC endpoints per chain, entered
+  in the panel: `GET`/`PUT /api/providers` (owner only; keys are returned masked and never logged; a key set in the environment
+  wins), `POST /api/providers/test` (a read-only call that checks the key or endpoint). RPC endpoints are the same list as
+  Settings › Data sources and apply at once; the Jupiter and Uniswap keys apply at once (the chain's driver is rebuilt); Pyth and
+  CoinGecko keys at the next start. Step-by-step setup in Russian: [docs/OWNER_SETUP.ru.md](docs/OWNER_SETUP.ru.md).
 - **Cross-chain (off by default).** A read-only route planner (`POST /api/crosschain/preview`; MCP `preview_cross_chain_route`; the
   panel's "Compare routes") weighs buying where the money is, another issuer's token there, a free balance held elsewhere, bridging
   USDC then buying, and waiting, by cost, time, transactions and risks, local first with a minimum gain. Bridge operations for EVM

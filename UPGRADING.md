@@ -2,7 +2,7 @@
 
 ## Unreleased: fund integrity, one-time runs, buy checks, tradability, strategy lifecycle
 
-Database migrations **v11** to **v15** run at the first start. All only add (v15: table `bridge_ops`, empty until the owner turns on cross-chain; v14: `events.count`, `events.last_ts`,
+Database migrations **v11** to **v16** run at the first start. All only add (v16: table `bridge_ops`, empty until the owner turns on cross-chain; v15: table `token_logos`, filled from the logos already stored, and an index on `tokens.coingecko_id`; v14: `events.count`, `events.last_ts`,
 `events.group_key`; earlier: columns `credits.simulated`,
 `credits.reserved_for`, `credits.source_batch_id`, `credits.source_strategy_id`, `strategies.lifecycle`,
 `strategies.close_plan`, `strategies.closed_at`; tables `asset_status`, `runs`); nothing is dropped or rewritten. Every
@@ -25,6 +25,15 @@ What changes for a running installation:
   settings as replan:<strategyId>:<time>). Nothing is bought by this: the next batch does, on the schedule.
 - Withdrawals no longer fail after five RPC errors before signing: they wait for the network. Failed historical withdrawals are
   never run again by the upgrade; only the owner can retry one, within a day of its request.
+- Execution venues are **off**: `settings.venues.jupiterOrder` and `settings.venues.uniswapApi` stay disabled until the owner turns
+  them on; buys keep the routes they used.
+- Stock rules become a pricing policy (`pricingPolicy`), read from the existing `stockRules`: "market hours" is
+  `STRICT_MARKET_HOURS`, "any time" is `TWENTY_FOUR_SEVEN_VERIFIED`. Plans stay valid. A strategy saved with "any time" and no
+  premium limit keeps saving unchanged; changing its policy or limit then needs a premium limit.
+- Existing strategies read back with execution mode `instant` (what they always did); a new strategy starts `adaptive`.
+- Token icons come from `/api/icons/:chain/:address`; the old `/api/tokens/:chain/:address/icon` route is gone (reload an open tab).
+  Issuer logos appear after the next token-list sync.
+- RPC endpoints and service keys can be entered in Settings › Connections; RPC there is the same list as Settings › Data sources.
 - Cross-chain is **off**: `settings.crossChain.enabled` is `false` until the owner turns it on in Settings. Nothing is bridged by the upgrade.
 - A strategy's primary wallet is not set by the upgrade: set it in Wallets (a suggestion is shown) before closing with "return".
 - Deleting a strategy money went through is refused (`409 has_history`): close it instead (panel: the card menu's

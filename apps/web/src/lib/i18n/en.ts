@@ -2371,6 +2371,21 @@ export const en = {
       confirmLabel: "Switch to paper",
       paperOn: "Paper trading is on",
     },
+    venues: {
+      title: "Execution venues",
+      desc: "Other ways to buy than the routes built in. Each is off until you turn it on.",
+      jupiter: "Jupiter orders (Solana)",
+      jupiterHelp:
+        "Jupiter's order API with market makers. Used only when its price beats the built-in route, and only when the transaction pays this wallet and passes its checks.",
+      uniswap: "Uniswap Trading API (Ethereum, BNB Chain)",
+      uniswapHelp: "Uniswap's routing API. Needs your Uniswap key in Connections. Approvals are for the exact amount, never unlimited.",
+      note: "A venue changes what the engine signs. Turn one on only if you want it; every buy still checks price, fees and premium.",
+      confirmTitle: "Turn this venue on?",
+      confirmDesc: "Buys may then be signed through it whenever it gives a better price than the built-in route. You can turn it off at any time.",
+      confirmLabel: "Turn on",
+      onToast: "Venue on: it is used when it gives a better price.",
+      offToast: "Venue off.",
+    },
     crossChain: {
       title: "Cross-chain",
       desc: "Move USDC between chains with Circle's CCTP. Off by default; only you can turn it on.",
