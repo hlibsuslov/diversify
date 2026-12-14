@@ -4,7 +4,6 @@ import {
   CHAINS,
   Capabilities,
   Operation,
-  TokenQuery,
   Tradability,
   TradabilityRequest,
   normalizeAsset,
@@ -12,6 +11,7 @@ import {
 } from "@diversify/shared";
 import { z } from "zod";
 import type { App } from "../app.ts";
+import { representationsOf } from "../engine/representations.ts";
 import { DEFAULT_SIZES_USD, assessTradability, lastTradability } from "../engine/tradability.ts";
 
 /** Token × size pairs one assessment may quote (each is a buy, a sell and a read-only quote). */
@@ -192,33 +192,6 @@ export function registerAssetRoutes(r: ZodApi, app: App): void {
   r.get(
     "/api/assets/representations",
     { schema: { querystring: z.object({ query: z.string().min(1).max(64) }), response: { 200: z.array(Representation) } } },
-    async (req) => {
-      // Tokens of one underlying share are grouped by its ticker (and ISIN where the issuer gives it): never treated as one asset,
-      // each keeps its issuer, chain, multiplier and its own assessment.
-      const q = req.query.query.trim().toUpperCase();
-      const page = app.store.queryTokens(TokenQuery.parse({ q: req.query.query, assetClass: "stock", limit: 200, relevance: true }));
-      const groups = new Map<string, z.infer<typeof Representation>>();
-      for (const t of page.items) {
-        const stock = t.stock;
-        if (!stock) continue;
-        const ticker = stock.ticker.toUpperCase();
-        if (q.length <= 6 && ticker !== q && !t.name.toUpperCase().includes(q)) continue;
-        const g = groups.get(ticker) ?? { underlying: ticker, isin: stock.isin, representations: [] };
-        g.isin ??= stock.isin;
-        const last = lastTradability(app.store, t.chain, t.address);
-        g.representations.push({
-          chain: t.chain,
-          address: normalizeAsset(t.chain, t.address),
-          symbol: t.symbol,
-          provider: stock.provider,
-          multiplier: stock.multiplier,
-          halted: stock.halted,
-          liquidityUsd: t.market?.liquidityUsd ?? null,
-          tradability: last ? { status: last.status, maxTradableUsd: last.maxTradableUsd, checkedAt: last.checkedAt } : null,
-        });
-        groups.set(ticker, g);
-      }
-      return [...groups.values()];
-    },
+    async (req) => representationsOf(app.store, req.query.query),
   );
 }
