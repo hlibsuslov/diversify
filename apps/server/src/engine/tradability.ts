@@ -10,7 +10,7 @@ import { classifyFailure } from "./failure.ts";
  * Whether a token can be bought, and sold back, for given amounts, from executable quotes: stablecoin → token, then token →
  * stablecoin for exactly what the buy would get. Nothing is traded. TVL or a catalog liquidity figure is never taken for a route,
  * and a quote that fails for an outside reason is UNKNOWN or PROVIDER_UNAVAILABLE, never "no liquidity". Venues the engine only
- * reads (Jupiter Ultra) are quoted alongside, so a better route that exists elsewhere is visible, not mistaken for executable.
+ * reads (Jupiter's /swap/v2/order) are quoted alongside, so a better route that exists elsewhere is visible, not mistaken for executable.
  */
 
 export const DEFAULT_SIZES_USD = [1, 10, 100];

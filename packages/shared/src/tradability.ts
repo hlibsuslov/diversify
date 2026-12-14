@@ -25,7 +25,7 @@ export const TradabilityStatus = z.enum([
 export type TradabilityStatus = z.infer<typeof TradabilityStatus>;
 
 export const VenueQuote = z.object({
-  /** jupiter-metis (executable here), jupiter-ultra (quotes only), uniswap-v3, … */
+  /** jupiter-metis (executable here), jupiter-order (quotes only), uniswap-v3, … */
   source: z.string(),
   router: z.string().nullable(),
   /** Whether this engine can execute through it. */

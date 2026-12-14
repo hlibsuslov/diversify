@@ -52,7 +52,7 @@ export interface ChainDriver {
   /** Best quote across `dexes` (or the chain's defaults). Must not need a secret key. */
   quote(req: SwapQuoteRequest): Promise<SwapQuote>;
   /**
-   * Quotes from venues this engine can read but does not execute through (Solana: Jupiter Ultra, which reaches RFQ market makers
+   * Quotes from venues this engine can read but does not execute through (Solana: Jupiter's /swap/v2/order, which reaches RFQ market makers
    * and other aggregators). For comparing what exists against what the executable route offers; never used to build a trade.
    */
   readOnlyQuotes?(req: { assetIn: string; assetOut: string; amountIn: bigint }): Promise<ReadOnlyQuote[]>;
@@ -391,7 +391,7 @@ export interface RiskFlag {
 
 /** A quote from a venue the engine doesn't execute through (see ChainDriver.readOnlyQuotes). */
 export interface ReadOnlyQuote {
-  /** e.g. "jupiter-ultra"; `router` is what that venue routed through (okx, jupiterz, iris, …). */
+  /** e.g. "jupiter-order"; `router` is what that venue routed through (okx, jupiterz, iris, …). */
   source: string;
   router: string | null;
   amountOut: bigint | null;

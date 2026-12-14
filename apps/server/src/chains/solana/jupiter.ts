@@ -59,18 +59,18 @@ const SwapResponse = z.looseObject({
 });
 export type JupiterSwap = z.infer<typeof SwapResponse>;
 
-const UltraOrder = z.looseObject({
+const OrderResponse = z.looseObject({
   outAmount: z.string().regex(/^\d+$/).nullish(),
   priceImpactPct: z.union([z.string(), z.number()]).nullish(),
   router: z.string().nullish(),
   error: z.string().nullish(),
   errorMessage: z.string().nullish(),
 });
-export interface UltraQuote {
+export interface OrderQuote {
   outAmount: bigint | null;
   priceImpactBps: number | null;
   router: string | null;
-  /** Why there is no amount, as Ultra says it (e.g. outside market hours). */
+  /** Why there is no amount, as Jupiter says it (e.g. outside market hours). */
   error: string | null;
 }
 
@@ -178,18 +178,19 @@ export class JupiterClient {
   }
 
   /**
-   * A quote from Jupiter's Ultra API (GET /ultra/v1/order without a taker: no transaction is built). Ultra also routes through
+   * A quote from Jupiter's Swap API V2 order endpoint (GET /swap/v2/order without a taker: no transaction is built; it replaced
+   * Ultra v1, which Jupiter no longer maintains). It also routes through
    * other aggregators and market makers (RFQ) that the Metis quote above doesn't reach, so it can price a token the Metis route
-   * prices badly or not at all (seen: ASMLx 1 USDC at 76% impact on Metis, 2.5% on Ultra; Ondo tokens only on Ultra, in market
-   * hours). Read-only here: an Ultra route is not executed by this engine (its transactions can't be checked by the swap guard).
+   * prices badly or not at all (seen: ASMLx 1 USDC at 76% impact on Metis, 2.5% here; Ondo tokens only here, in market
+   * hours). Read-only here: such a route is not executed by this engine (its transactions can't be checked by the swap guard).
    * An answer with `error` and no amount ("not available outside of market hours") is returned, not thrown.
    */
-  async ultraQuote(params: { inputMint: string; outputMint: string; amount: bigint }): Promise<UltraQuote> {
+  async orderQuote(params: { inputMint: string; outputMint: string; amount: bigint }): Promise<OrderQuote> {
     const query = new URLSearchParams({ inputMint: params.inputMint, outputMint: params.outputMint, amount: params.amount.toString() });
     const base = this.baseUrl.replace(/\/swap\/v1$/, "");
-    const raw = await this.request(`${base}/ultra/v1/order?${query}`, { method: "GET" }, "ultra quote");
-    const parsed = UltraOrder.safeParse(raw);
-    if (!parsed.success) throw new JupiterError("Jupiter ultra quote has an unexpected shape", null, null);
+    const raw = await this.request(`${base}/swap/v2/order?${query}`, { method: "GET" }, "order quote");
+    const parsed = OrderResponse.safeParse(raw);
+    if (!parsed.success) throw new JupiterError("Jupiter order quote has an unexpected shape", null, null);
     const d = parsed.data;
     const impact = d.priceImpactPct === undefined || d.priceImpactPct === null ? null : Number(d.priceImpactPct);
     return {

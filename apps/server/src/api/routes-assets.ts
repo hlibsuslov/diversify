@@ -25,9 +25,9 @@ export function registerAssetRoutes(r: ZodApi, app: App): void {
         return [
           { id: "jupiter-metis", executable: true, note: "Jupiter Swap API: AMM and aggregator routes, checked and signed here" },
           {
-            id: "jupiter-ultra",
+            id: "jupiter-order",
             executable: false,
-            note: "Jupiter Ultra: also RFQ market makers and other aggregators (Ondo tokens trade there in market hours); quotes only, its transactions can't be checked by the swap guard yet",
+            note: "Jupiter Swap API V2 /order (formerly Ultra): also RFQ market makers and other aggregators (Ondo tokens trade there in market hours); quotes only, its transactions can't be checked by the swap guard yet",
           },
         ];
       if (kind === "evm") return CHAINS[chain].dexes.map((d) => ({ id: d, executable: true, note: "on-chain quoter, router pinned in code" }));

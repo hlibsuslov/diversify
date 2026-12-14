@@ -493,10 +493,10 @@ export class SolanaDriver implements ChainDriver {
   async readOnlyQuotes(req: { assetIn: string; assetOut: string; amountIn: bigint }): Promise<ReadOnlyQuote[]> {
     if (this.chain !== "solana") return [];
     try {
-      const q = await this.jupiter.ultraQuote({ inputMint: toMint(req.assetIn), outputMint: toMint(req.assetOut), amount: req.amountIn });
-      return [{ source: "jupiter-ultra", router: q.router, amountOut: q.outAmount, priceImpactBps: q.priceImpactBps, error: q.error }];
+      const q = await this.jupiter.orderQuote({ inputMint: toMint(req.assetIn), outputMint: toMint(req.assetOut), amount: req.amountIn });
+      return [{ source: "jupiter-order", router: q.router, amountOut: q.outAmount, priceImpactBps: q.priceImpactBps, error: q.error }];
     } catch (err) {
-      return [{ source: "jupiter-ultra", router: null, amountOut: null, priceImpactBps: null, error: err instanceof Error ? err.message : String(err) }];
+      return [{ source: "jupiter-order", router: null, amountOut: null, priceImpactBps: null, error: err instanceof Error ? err.message : String(err) }];
     }
   }
 
