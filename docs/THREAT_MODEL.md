@@ -67,7 +67,7 @@ rails that protect funds and keys hold even if that operator is careless, compro
 - **Sign-in message**: the SIWE domain is the (allowlisted) `Host` header, and the `URI` uses `https` when
   `DIVERSIFY_COOKIE_SECURE=true` and `http` otherwise, so the signed text states the scheme the panel is served on.
 - **Owner-only routes**, refused to every API key regardless of scope: the vault, key and phrase reveal, the trading
-  mode, withdrawals, address-book writes, API-key management, integration writes, deleting wallets, the list of
+  mode, withdrawals, closing token accounts, address-book writes, API-key management, integration writes, deleting wallets, the list of
   sign-in wallets and linking them, and data-source writes (RPC endpoints, explorers, checkers) (`OWNER_ONLY` in
   `api/http.ts`). A strategy's destination and delivery policy, and a manual buy paid to another address, need the
   owner's session too (`requireOwner`).

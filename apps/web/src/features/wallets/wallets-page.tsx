@@ -19,6 +19,7 @@ import { ContractWalletCard } from "./contract-wallet-card";
 import { CreateWalletDialog } from "./create-wallet-dialog";
 import { ReceiveCard } from "./receive-card";
 import { ReceiveDialog } from "./receive-dialog";
+import { ReclaimDialog } from "./reclaim-dialog";
 import { RevealKeyDialog } from "./reveal-key-dialog";
 import { SecuritySummary } from "./security-summary";
 import { SendToCard } from "./send-to-card";
@@ -80,6 +81,7 @@ export default function WalletsPage() {
   const [sending, setSending] = useState<{ wallet: Wallet; sweep: boolean; mode: SendMode } | null>(null);
   const [receiving, setReceiving] = useState<Wallet | null>(null);
   const [converting, setConverting] = useState<Wallet | null>(null);
+  const [reclaiming, setReclaiming] = useState<Wallet | null>(null);
   const [attaching, setAttaching] = useState<Wallet | null>(null);
   const [revealing, setRevealing] = useState<Wallet | null>(null);
   const [showEmpty, setShowEmpty] = useState(false);
@@ -103,6 +105,7 @@ export default function WalletsPage() {
     onReceive: setReceiving,
     onReveal: setRevealing,
     onConvert: setConverting,
+    onReclaim: setReclaiming,
   });
 
   return (
@@ -207,6 +210,7 @@ export default function WalletsPage() {
       )}
       <WithdrawDialog wallet={sending?.wallet ?? null} sweep={sending?.sweep} initialMode={sending?.mode} onClose={() => setSending(null)} />
       <ConvertDialog wallet={converting} onClose={() => setConverting(null)} />
+      <ReclaimDialog wallet={reclaiming} onClose={() => setReclaiming(null)} />
       <ReceiveDialog wallet={receiving} strategies={strategies.data ?? []} onClose={() => setReceiving(null)} />
       <AttachDialog wallet={attaching} strategies={strategies.data ?? []} wallets={wallets.data ?? []} onClose={() => setAttaching(null)} />
       <RevealKeyDialog wallet={revealing} onClose={() => setRevealing(null)} />

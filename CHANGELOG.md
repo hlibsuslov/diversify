@@ -27,6 +27,11 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
   assessed is `not_checked`, never unavailable, and shows no numbers. Rows carry `availability`. A search for a company in the panel
   groups its tokens by issuer and chain with a comparison (`GET /api/assets/representations`, now with the company name and the same
   reading). MCP `search_tokens` takes the same filters.
+- **Reclaim account deposits (Solana).** Empty token accounts (SPL Token and Token-2022) can be closed to get their rent back to the
+  same wallet: `GET /api/wallets/:id/token-accounts` (what can be closed, why the rest stays, what it returns and costs) and
+  `POST /api/wallets/:id/close-token-accounts` (owner only, idempotent by key, execution kind `close_accounts`). Accounts of
+  tokens a strategy still buys or pays with, with a balance, withheld fees or an open buy are kept; the transaction is checked
+  before signing. Wallets page: "Reclaim account deposits"; MCP: read-only `list_token_accounts`.
 - **Replanning.** Plans belong to the configuration they were made with (a fingerprint per batch, a version per strategy). After a
   change of basket, weights, maxAssetsPerBuy, price or session rules, fees, DEX, wallet or destination, money an old plan kept for
   a token is free again and unsigned buys of old plans are cancelled with their money back; signed or sent buys settle first.

@@ -156,9 +156,20 @@ stateDiagram-v2
     confirmed --> [*]
 ```
 
-Executions are created as `pending`: batch legs and gas top-ups by the scheduler, manual buys and withdrawals by the
-API, forwards by the executor after a confirmed buy. A signed transaction stays `signed` while the kill switch or the
+Executions are created as `pending`: batch legs and gas top-ups by the scheduler, manual buys, withdrawals and
+account closings (`close_accounts`, below) by the API, forwards by the executor after a confirmed buy. A signed transaction stays `signed` while the kill switch or the
 live switches block its first broadcast. No current code creates `held`; the API can still release or cancel one.
+
+Reclaiming account deposits (Solana). A token account holds a rent deposit of about 0.002 SOL, which closing it returns.
+`POST /api/wallets/:id/close-token-accounts` (owner only, idempotent by key) queues one `close_accounts` execution per
+transaction (at most 20 accounts each) and goes through the same prepare, simulate, sign, send and track path as a
+withdrawal. Only the wallet's own empty accounts are ever offered or closed, and the request carries no address: the rent
+returns to the wallet itself, which is also the only authority. An account is kept when it holds tokens, withheld
+Token-2022 transfer fees, a close authority other than the wallet or an extension that can block closing, when a strategy
+of the wallet (not closed) buys, pays with or keeps the token, when another strategy delivers it to this wallet, or when
+an open buy or transfer moves it. The executor reads the chain and the strategies again right before building, leaves
+out what changed since, and the driver refuses to sign anything but CloseAccount instructions of the two token
+programs that name an approved account, the wallet as destination and the wallet as the only authority.
 
 Errors, restarts and the operator's actions:
 

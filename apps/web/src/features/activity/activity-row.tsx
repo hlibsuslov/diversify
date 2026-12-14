@@ -1,6 +1,6 @@
-import { ArrowDownToLineIcon, ChevronDownIcon, FuelIcon, RepeatIcon, SendIcon } from "lucide-react";
+import { ArrowDownToLineIcon, ChevronDownIcon, CoinsIcon, FuelIcon, RepeatIcon, SendIcon } from "lucide-react";
 import { useId, useState, type ComponentType, type SVGProps } from "react";
-import type { Execution } from "@diversify/shared";
+import { CHAINS, formatUnits, type Execution } from "@diversify/shared";
 import { Button } from "@/components/ui/button";
 import { Address } from "@/components/common/address";
 import { ChainIcon } from "@/components/common/chain-icon";
@@ -28,6 +28,7 @@ const ICON: Record<string, ComponentType<SVGProps<SVGSVGElement>>> = {
   forward: SendIcon,
   withdraw: SendIcon,
   gas_topup: FuelIcon,
+  close_accounts: CoinsIcon,
 };
 
 interface Props {
@@ -86,6 +87,13 @@ export function ActivityRow({ item, lookups, compact = false, onAction }: Props)
           })}
         </span>
       );
+    } else if (ex.kind === "close_accounts") {
+      // The rent that came back once it is known, else what the accounts held.
+      const coin = CHAINS[ex.chain];
+      title = t("activity.reclaimed", {
+        amount: formatUnits(ex.actualOut ?? ex.amountIn, coin.nativeDecimals, coin.nativeDecimals),
+        symbol: coin.nativeSymbol,
+      });
     } else if (ex.kind === "gas_topup") {
       title = (
         <span className="inline-flex flex-wrap items-center gap-x-1.5">

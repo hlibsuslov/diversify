@@ -766,8 +766,11 @@ export const SimulateDeposit = z.object({
 
 // ---------- Executions ----------
 
-/** gas_topup: part of a token batch swapped to the native coin when the wallet runs low on gas. */
-export const ExecutionKind = z.enum(["auto_buy", "manual_buy", "forward", "withdraw", "gas_topup"]);
+/**
+ * gas_topup: part of a token batch swapped to the native coin when the wallet runs low on gas.
+ * close_accounts: closes empty Solana token accounts of the wallet; their rent deposit returns to the wallet itself.
+ */
+export const ExecutionKind = z.enum(["auto_buy", "manual_buy", "forward", "withdraw", "gas_topup", "close_accounts"]);
 export const ExecutionStatus = z.enum([
   "held", // created while the kill switch was on; waits for release or cancel
   "pending",
@@ -964,6 +967,86 @@ export const WithdrawEstimate = z.object({
   max: BaseUnits,
 });
 export type WithdrawEstimate = z.infer<typeof WithdrawEstimate>;
+
+// ---------- Token accounts (Solana: reclaim the rent of empty ones) ----------
+
+/**
+ * Why a token account is not offered for closing. The first four are about the account itself: it holds tokens, the issuer's
+ * withheld transfer fees, a close authority other than the wallet, or a Token-2022 extension that can block closing. The last
+ * two keep an account the engine still needs: a strategy buys, pays with or delivers this token, or a buy or transfer of it is open.
+ */
+export const TokenAccountBlock = z.enum(["balance", "withheld_fees", "close_authority", "extension", "strategy", "execution"]);
+export type TokenAccountBlock = z.infer<typeof TokenAccountBlock>;
+/** The reasons in words, as the end of "can't be closed because ...". */
+export const TOKEN_ACCOUNT_BLOCK_TEXT: Record<TokenAccountBlock, string> = {
+  balance: "it still holds tokens",
+  withheld_fees: "it holds transfer fees the issuer has yet to collect",
+  close_authority: "its close authority is another address",
+  extension: "it has a Token-2022 extension that can block closing it",
+  strategy: "a strategy still buys, pays with or delivers this token",
+  execution: "a buy or transfer of this token is still open",
+};
+
+export const TokenAccountView = z.object({
+  account: z.string(),
+  mint: z.string(),
+  symbol: z.string().nullable(),
+  decimals: z.number().int().nullable(),
+  program: z.enum(["token", "token-2022"]),
+  /** Tokens held, base units. */
+  amount: BaseUnits,
+  isNative: z.boolean(),
+  /** The rent deposit: what closing the account returns to the wallet, lamports. */
+  rentLamports: BaseUnits,
+  rentUsd: Usd,
+  closable: z.boolean(),
+  /** Null when closable. */
+  reason: TokenAccountBlock.nullable(),
+  /** What the reason is about: the strategy's name for "strategy". */
+  note: z.string().nullable(),
+});
+export type TokenAccountView = z.infer<typeof TokenAccountView>;
+
+/** What closing a set of accounts returns and costs. The rent goes back to the wallet that holds the accounts, never elsewhere. */
+export const CloseSummary = z.object({
+  accounts: z.number().int(),
+  /** Transactions needed: as many accounts as fit go in one. */
+  transactions: z.number().int(),
+  rentLamports: BaseUnits,
+  /** `rentLamports` in SOL, as a decimal string. */
+  rentSol: z.string(),
+  rentUsd: Usd,
+  /** Network fee of all the transactions together, lamports; null when it can't be estimated. */
+  feeLamports: BaseUnits.nullable(),
+  feeUsd: Usd,
+});
+export type CloseSummary = z.infer<typeof CloseSummary>;
+
+export const TokenAccounts = z.object({
+  walletId: Id,
+  chain: ChainKey,
+  accounts: z.array(TokenAccountView),
+  /** Most accounts one transaction closes. */
+  perTransaction: z.number().int(),
+  /** Network fee of one full close transaction, lamports; null when it can't be estimated. */
+  feePerTransaction: BaseUnits.nullable(),
+  feePerTransactionUsd: Usd,
+  /** Closing every closable account. */
+  summary: CloseSummary,
+});
+export type TokenAccounts = z.infer<typeof TokenAccounts>;
+
+/**
+ * `accounts` default: every closable account of the wallet. The same `idempotencyKey` for the same wallet never queues the
+ * work twice: a repeat returns what the first call queued.
+ */
+export const CloseTokenAccounts = z.object({
+  accounts: z.array(z.string().min(32).max(64)).min(1).max(200).optional(),
+  idempotencyKey: z.string().min(8).max(128),
+});
+export type CloseTokenAccounts = z.infer<typeof CloseTokenAccounts>;
+export const CloseTokenAccountsResult = z.object({ executions: z.array(Execution), summary: CloseSummary });
+export type CloseTokenAccountsResult = z.infer<typeof CloseTokenAccountsResult>;
 
 // ---------- Settings ----------
 

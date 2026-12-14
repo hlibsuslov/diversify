@@ -26,6 +26,7 @@ import { registerReadyRoute } from "./routes-ready.ts";
 import { registerBookRoutes } from "./routes-book.ts";
 import { registerVaultRoutes } from "./routes-vaults.ts";
 import { registerStrategyRoutes } from "./routes-strategies.ts";
+import { registerTokenAccountRoutes } from "./routes-token-accounts.ts";
 import { registerTradingRoutes } from "./routes-trading.ts";
 import { registerDiagnosticsRoutes } from "./routes-diagnostics.ts";
 import { registerRunRoutes } from "./routes-runs.ts";
@@ -58,7 +59,7 @@ const PUBLIC = new Set(["/api/health", "/api/ready", "/api/auth/session", "/api/
 
 /**
  * Owner-only, whatever the API key scope: keys and the phrase, the vault, live mode, moving funds
- * out, the address book (the allowlist of destinations), API keys, integrations, deleting wallets,
+ * out, closing token accounts, the address book (the allowlist of destinations), API keys, integrations, deleting wallets,
  * who may sign in, and data sources (RPC nodes, explorers, checkers).
  * An AI agent with an admin key can configure everything else, but a poisoned token description
  * can never make it exfiltrate funds or secrets.
@@ -77,6 +78,8 @@ const OWNER_ONLY: [RegExp, RegExp][] = [
   // Provider settings hold this installation's service keys: the owner's alone (reading them masked too).
   [/.*/, /^\/api\/providers(\/|$)/],
   [/.*/, /^\/api\/wallets\/[^/]+\/withdraw-estimate$/],
+  // Reading the token accounts is open to every key; closing them is not.
+  [/.*/, /^\/api\/wallets\/[^/]+\/close-token-accounts$/],
   [/^(POST|PUT|PATCH|DELETE)$/, /^\/api\/address-book(\/|$)/],
   [/.*/, /^\/api\/api-keys(\/|$)/],
   [/^(POST|PUT|PATCH|DELETE)$/, /^\/api\/integrations(\/|$)/],
@@ -182,6 +185,7 @@ export async function buildServer(app: App): Promise<FastifyInstance> {
   registerPrimaryRoutes(api, app);
   registerConvertRoutes(api, app);
   registerProviderRoutes(api, app);
+  registerTokenAccountRoutes(api, app);
   registerStrategyRoutes(api, app);
   registerIntegrationRoutes(api, app);
   registerBookRoutes(api, app);

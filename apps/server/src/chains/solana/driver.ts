@@ -1,7 +1,8 @@
-import { CHAINS, NATIVE, type ChainKey } from "@diversify/shared";
+import { CHAINS, NATIVE, TOKEN_ACCOUNT_BLOCK_TEXT, type ChainKey } from "@diversify/shared";
 import {
   TOKEN_PROGRAM_ADDRESS,
   findAssociatedTokenPda,
+  getCloseAccountInstruction,
   getCreateAssociatedTokenIdempotentInstruction,
   getTransferCheckedInstruction,
 } from "@solana-program/token";
@@ -51,11 +52,13 @@ import {
   type SimulationResult,
   type SwapQuote,
   type SwapQuoteRequest,
+  type TokenAccountInfo,
+  type TokenAccountStaticBlock,
   type TokenMeta,
   type TransferFee,
   type TxStatus,
 } from "../types.ts";
-import { WSOL_MINT, extractDeposits, receivedAmount, type ParsedTransaction } from "./balances.ts";
+import { WSOL_MINT, extractDeposits, lamportDelta, receivedAmount, type ParsedTransaction } from "./balances.ts";
 import { decodeCursor, encodeCursor, type ScanCursor } from "./cursor.ts";
 import { currentRpcPriority, withRpcPriority, type RpcPriority } from "../../lib/rpc-priority.ts";
 import { normalizeError } from "../../lib/errors.ts";
@@ -72,6 +75,7 @@ import {
 } from "./direct.ts";
 import {
   SwapGuardError,
+  assertSafeCloseAccountsTx,
   assertSafeRecipientAccountTx,
   assertSafeSwap,
   assertSafeSwapTransaction,
@@ -86,6 +90,7 @@ import { addressFromSolanaSecret, generateSolanaKey, isValidSolanaAddress, parse
 
 const USDC_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
 const TOKEN_2022_PROGRAM = "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb";
+const TOKEN_PROGRAM_IDS: Record<TokenAccountInfo["program"], Address> = { token: TOKEN_PROGRAM_ADDRESS, "token-2022": address(TOKEN_2022_PROGRAM) };
 
 const RPC_TIMEOUT_MS = 30_000;
 const QUOTE_MAX_AGE_MS = 30_000;
@@ -126,6 +131,25 @@ const TRANSFER_CU_PRICE: Record<Exclude<FeeLevel, "economy">, bigint> = { standa
 const TRANSFER_CU_LIMIT = { native: 2_000, token: 80_000 };
 /** The recipient's token account is created by a transaction priced like a token transfer: at most this priority fee, whichever level signs it. */
 const RECIPIENT_ACCOUNT_MAX_PRIORITY_LAMPORTS = Number((TRANSFER_CU_PRICE.fast * BigInt(TRANSFER_CU_LIMIT.token)) / 1_000_000n);
+/**
+ * Closing accounts. One CloseAccount costs about 3k compute units on the Token program and a little more on Token-2022, so each
+ * gets 6k and the transaction 5k on top. What bounds a transaction is its size (1232 bytes): the wallet, the compute-budget and
+ * token programs and the signature take about 330, every account adds 32 bytes of key and 7 of instruction. 20 accounts is about
+ * 1030 bytes, which leaves room for both token programs and a lookup-free message (checked in the tests).
+ */
+const CLOSE_ACCOUNTS_PER_TX = 20;
+const CLOSE_CU_BASE = 5_000;
+const CLOSE_CU_PER_ACCOUNT = 6_000;
+/** Token-2022 account extensions that never stop an account from being closed; any other (confidential transfers…) is left alone. */
+const HARMLESS_ACCOUNT_EXTENSIONS: ReadonlySet<string> = new Set([
+  "immutableOwner",
+  "memoTransfer",
+  "cpiGuard",
+  "nonTransferableAccount",
+  "transferHookAccount",
+  "pausableAccount",
+  "transferFeeAmount",
+]);
 const SIGNATURE_PAGE = 1000;
 const TX_FETCH_CONCURRENCY = 6;
 /** A listed transaction no node returns yet is asked for again after 30 s, doubling, at most every 6 hours. */
@@ -193,6 +217,8 @@ const TxPayload = z.object({
   direct: DirectPayload.optional(),
   /** Recipient-account creation only. */
   prep: PrepPayload.optional(),
+  /** Account closing only: the accounts the owner approved; sign() and simulate() check the transaction closes exactly these. */
+  close: z.object({ accounts: z.array(z.string()).min(1) }).optional(),
 });
 type TxPayload = z.infer<typeof TxPayload>;
 
@@ -215,9 +241,30 @@ const TransferFeeState = z.looseObject({
 const OwnedTokenAccount = z.object({
   parsed: z.object({ info: z.object({ mint: z.string(), tokenAmount: z.object({ amount: z.string().regex(/^\d+$/) }) }) }),
 });
-const TokenAccountInfo = z.object({
+const TokenAccountData = z.object({
   parsed: z.object({ info: z.object({ tokenAmount: z.object({ amount: z.string() }) }) }),
 });
+/** One entry of getTokenAccountsByOwner (jsonParsed). Integers arrive as numbers or bigints. */
+const ParsedTokenAccount = z.object({
+  pubkey: z.string(),
+  account: z.object({
+    lamports: z.union([z.number(), z.bigint()]).transform(BigInt),
+    owner: z.string(),
+    data: z.object({
+      parsed: z.object({
+        info: z.looseObject({
+          mint: z.string(),
+          owner: z.string(),
+          isNative: z.boolean().optional(),
+          tokenAmount: z.object({ amount: z.string() }),
+          closeAuthority: z.string().nullish(),
+          extensions: z.array(z.looseObject({ extension: z.string(), state: z.unknown().optional() })).optional(),
+        }),
+      }),
+    }),
+  }),
+});
+const WithheldFees = z.looseObject({ withheldAmount: z.union([z.number(), z.bigint(), z.string()]) });
 
 interface MintDetails {
   programId: Address;
@@ -418,7 +465,7 @@ export class SolanaDriver implements ChainDriver {
       this.rpc.getTokenAccountsByOwner(address(wallet), { mint: address(asset) }, { encoding: "jsonParsed", commitment: this.commitment }),
     );
     let total = 0n;
-    for (const account of value) total += BigInt(TokenAccountInfo.parse(account.account.data).parsed.info.tokenAmount.amount);
+    for (const account of value) total += BigInt(TokenAccountData.parse(account.account.data).parsed.info.tokenAmount.amount);
     return total;
   }
 
@@ -825,6 +872,79 @@ export class SolanaDriver implements ChainDriver {
     return [{ label: "transfer", payload }];
   }
 
+  // ── closing token accounts ─────────────────────────────────────────────────
+
+  readonly closeAccountsPerTx = CLOSE_ACCOUNTS_PER_TX;
+
+  /**
+   * Every token account the wallet owns, under both token programs. An entry that isn't the wallet's own or can't be read is left
+   * out, so what is listed is what the wallet may touch. `block` says why an account can't be closed by its owner.
+   */
+  async listTokenAccounts(wallet: string): Promise<TokenAccountInfo[]> {
+    assertAddress(wallet, "wallet");
+    const lists = await Promise.all(
+      (["token", "token-2022"] as const).map(async (program) => {
+        const { value } = await send(
+          this.rpc.getTokenAccountsByOwner(address(wallet), { programId: TOKEN_PROGRAM_IDS[program] }, { encoding: "jsonParsed", commitment: this.commitment }),
+        );
+        return { program, value };
+      }),
+    );
+    const out: TokenAccountInfo[] = [];
+    for (const { program, value } of lists) {
+      for (const entry of value) {
+        const parsed = ParsedTokenAccount.safeParse(entry);
+        if (parsed.success && parsed.data.account.data.parsed.info.owner === wallet) out.push(describeTokenAccount(parsed.data, program));
+      }
+    }
+    return out.sort((a, b) => (a.account < b.account ? -1 : 1));
+  }
+
+  /**
+   * CloseAccount instructions for `accounts`, `closeAccountsPerTx` to a transaction. The destination of the rent and the authority
+   * are the wallet itself, with no way to name anyone else. Every account is read again from the chain and has to be one of the
+   * wallet's own without a `block`; otherwise nothing is built.
+   */
+  async buildCloseAccounts(wallet: string, accounts: string[]): Promise<PreparedTx[]> {
+    assertAddress(wallet, "wallet");
+    const wanted = [...new Set(accounts)];
+    if (wanted.length === 0) throw new Error("No accounts to close");
+    for (const account of wanted) assertAddress(account, "token account");
+    const own = new Map((await this.listTokenAccounts(wallet)).map((a) => [a.account, a]));
+    const infos = wanted.map((account) => {
+      const info = own.get(account);
+      if (!info) throw new Error(`${account} is not a token account of this wallet`);
+      if (info.block) throw new Error(`${account} can't be closed: ${TOKEN_ACCOUNT_BLOCK_TEXT[info.block]}`);
+      return info;
+    });
+
+    const { value: blockhash } = await send(this.rpc.getLatestBlockhash({ commitment: "confirmed" }));
+    const authority = createNoopSigner(address(wallet));
+    const txs: PreparedTx[] = [];
+    for (let i = 0; i < infos.length; i += CLOSE_ACCOUNTS_PER_TX) {
+      const chunk = infos.slice(i, i + CLOSE_ACCOUNTS_PER_TX);
+      const instructions = chunk.map((info) =>
+        getCloseAccountInstruction(
+          { account: address(info.account), destination: address(wallet), owner: authority },
+          { programAddress: TOKEN_PROGRAM_IDS[info.program] },
+        ),
+      );
+      const payload: TxPayload = {
+        ...compileWithFeeVariants(buildMessage(wallet, blockhash, instructions), closeComputeUnits(chunk.length)),
+        lastValidBlockHeight: Number(blockhash.lastValidBlockHeight),
+        close: { accounts: chunk.map((c) => c.account) },
+      };
+      txs.push({ label: "close-accounts", payload });
+    }
+    return txs;
+  }
+
+  /** The fee of the transaction variant sign() picks for `level`: the signature plus the priority fee over this many accounts' compute limit. */
+  async estimateCloseAccountsFee(count: number, level: FeeLevel): Promise<bigint> {
+    const price = level === "economy" ? 0n : TRANSFER_CU_PRICE[level];
+    return BASE_FEE_LAMPORTS + (price * BigInt(closeComputeUnits(count)) + 999_999n) / 1_000_000n;
+  }
+
   /** Exact: the fee of the transaction variant sign() picks for `level` (signature fee plus its priority fee). */
   async estimateTransferFee(wallet: string, asset: string, to: string, level: FeeLevel): Promise<TransferFee> {
     const [probe] = await this.buildTransfer(wallet, asset, to, 1n);
@@ -837,6 +957,13 @@ export class SolanaDriver implements ChainDriver {
   async simulate(tx: PreparedTx, wallet: string): Promise<SimulationResult> {
     const payload = readPayload(tx);
     if (payload.direct) return this.simulateDirect(payload.txBase64, payload.direct, wallet);
+    if (payload.close) {
+      try {
+        assertSafeCloseAccountsTx(decodeWireTransaction(payload.txBase64), closeIntent(wallet, payload.close.accounts));
+      } catch (err) {
+        return { ok: false, error: `Safety check failed: ${err instanceof Error ? err.message : String(err)}`, fee: null, amountOut: null };
+      }
+    }
     const { value } = await send(
       this.rpc.simulateTransaction(payload.txBase64 as Base64EncodedWireTransaction, {
         encoding: "base64",
@@ -976,6 +1103,13 @@ export class SolanaDriver implements ChainDriver {
         maxPriorityLamports: RECIPIENT_ACCOUNT_MAX_PRIORITY_LAMPORTS,
       }).catch(refuseToSign);
     }
+    if (payload.close) {
+      try {
+        assertSafeCloseAccountsTx(unsigned, closeIntent(signer.address, payload.close.accounts));
+      } catch (err) {
+        refuseToSign(err);
+      }
+    }
 
     const signed = await signTransaction([signer.keyPair], unsigned);
     return {
@@ -1027,6 +1161,13 @@ export class SolanaDriver implements ChainDriver {
       const shape = inspectSignedTransaction(signed.raw);
       if (shape?.kind === "prep") {
         // Creating a token account delivers nothing; the swap that follows is measured on its own.
+      } else if (shape?.kind === "close" && watch.asset === NATIVE) {
+        // Closed accounts pay their rent to the wallet: what it gained, with the fee it paid added back. Not receivedAmount, which
+        // reads a drained wSOL account as swap input and would take the rent of a closed one off again.
+        const ownerIndex = keys.findIndex((k) => k.pubkey === watch.owner);
+        const gained = ownerIndex >= 0 ? lamportDelta(tx.meta, ownerIndex) : null;
+        const paidFee = keys[0]?.pubkey === watch.owner ? tx.meta.fee : 0n;
+        amountOut = gained === null ? null : max(0n, gained + paidFee);
       } else if (shape?.kind === "swap" && keys[0]?.pubkey !== watch.owner && watch.asset !== NATIVE) {
         // A swap that paid somebody else (direct delivery): that owner's token account, found by index in this transaction's own
         // balances, or null when the amount cannot be separated from anything else. The fee belongs to the payer, never to the recipient.
@@ -1172,6 +1313,40 @@ function compileWithFeeVariants(message: CompilableMessage, computeUnitLimit: nu
       ),
     );
   return { txBase64: compile(), variants: { standard: compile(TRANSFER_CU_PRICE.standard), fast: compile(TRANSFER_CU_PRICE.fast) } };
+}
+
+function closeComputeUnits(accounts: number): number {
+  return CLOSE_CU_BASE + CLOSE_CU_PER_ACCOUNT * accounts;
+}
+
+/** What a close transaction may do: exactly these accounts, rent back to the wallet, at most the fast variant's priority fee. */
+function closeIntent(wallet: string, accounts: readonly string[]) {
+  return { wallet, accounts, maxPriorityLamports: Number((TRANSFER_CU_PRICE.fast * BigInt(closeComputeUnits(accounts.length))) / 1_000_000n) };
+}
+
+function describeTokenAccount(entry: z.infer<typeof ParsedTokenAccount>, program: TokenAccountInfo["program"]): TokenAccountInfo {
+  const { lamports } = entry.account;
+  const { mint, owner, tokenAmount, extensions = [] } = entry.account.data.parsed.info;
+  const amount = BigInt(tokenAmount.amount);
+  const isNative = entry.account.data.parsed.info.isNative === true;
+  const closeAuthority = entry.account.data.parsed.info.closeAuthority ?? null;
+  // A withheld amount that can't be read counts as one: closing an account that holds transfer fees fails on chain.
+  const fees = extensions.find((e) => e.extension === "transferFeeAmount");
+  const withheld = fees === undefined ? null : WithheldFees.safeParse(fees.state);
+  const hasWithheldFees = fees !== undefined && (!withheld?.success || BigInt(withheld.data.withheldAmount) > 0n);
+  const unknownExtension = extensions.some((e) => !HARMLESS_ACCOUNT_EXTENSIONS.has(e.extension));
+  const block: TokenAccountStaticBlock | null =
+    amount > 0n
+      ? "balance"
+      : hasWithheldFees
+        ? "withheld_fees"
+        : closeAuthority !== null && closeAuthority !== owner
+          ? "close_authority"
+          : unknownExtension
+            ? "extension"
+            : null;
+  const rent = isNative ? lamports - amount : lamports;
+  return { account: entry.pubkey, mint, program, owner, amount, isNative, closeAuthority, rentLamports: rent > 0n ? rent : 0n, hasWithheldFees, block };
 }
 
 function directIntent(direct: DirectPayload): DirectSwapIntent {

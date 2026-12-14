@@ -233,7 +233,10 @@ export function parsedTokenAccount(opts: {
   owner: string;
   state?: string;
   amount?: bigint;
-  extensions?: { extension: string }[];
+  extensions?: { extension: string; state?: unknown }[];
+  isNative?: boolean;
+  closeAuthority?: string;
+  lamports?: number;
 }) {
   const program = opts.program ?? TOKEN_PROGRAM;
   return {
@@ -241,11 +244,12 @@ export function parsedTokenAccount(opts: {
       parsed: {
         type: "account",
         info: {
-          isNative: false,
+          isNative: opts.isNative ?? false,
           mint: opts.mint,
           owner: opts.owner,
           state: opts.state ?? "initialized",
           tokenAmount: { amount: String(opts.amount ?? 0n), decimals: 6, uiAmount: 0, uiAmountString: "0" },
+          ...(opts.closeAuthority ? { closeAuthority: opts.closeAuthority } : {}),
           ...(opts.extensions ? { extensions: opts.extensions } : {}),
         },
       },
@@ -253,7 +257,7 @@ export function parsedTokenAccount(opts: {
       space: program === TOKEN_PROGRAM ? 165 : 170,
     },
     executable: false,
-    lamports: 2_039_280,
+    lamports: opts.lamports ?? 2_039_280,
     owner: program,
     rentEpoch: 0,
     space: program === TOKEN_PROGRAM ? 165 : 170,

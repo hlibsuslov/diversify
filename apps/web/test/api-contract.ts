@@ -29,6 +29,8 @@ import {
   ConvertPreview,
   ConvertRequest,
   ConvertResult,
+  CloseTokenAccounts,
+  CloseTokenAccountsResult,
   Deposit,
   EventEntry,
   Execution,
@@ -73,6 +75,7 @@ import {
   TelegramSetupResult,
   TelegramStatus,
   Token,
+  TokenAccounts,
   TokenImport,
   TokenPage,
   TokenPatch,
@@ -147,6 +150,7 @@ async function convertSetup(s: Seed, call: MockCall) {
   return { w, input, target, book: pick(s.book, "Ethereum address book entry", (e) => e.chain === w.chain) };
 }
 
+const solanaWallet = (s: Seed) => pick(s.wallets, "Solana wallet with a key", (w) => w.chain === "solana" && w.hasKey);
 const keyWallet = (s: Seed) => pick(s.wallets, "Ethereum wallet with a key", (w) => w.chain === "ethereum" && w.hasKey);
 const fundedStrategy = (s: Seed) => pick(s.strategies, "strategy with money in its pot", (st) => (st.state.potUsd ?? 0) > 0);
 const ethToken = (s: Seed) => pick(s.tokens, "Ethereum token", (t) => t.chain === "ethereum");
@@ -360,6 +364,27 @@ export const ROUTES: Record<string, RouteContract> = {
       return [
         ...queries.map((q) => ({ path: `/wallets/${w.id}/withdraw-estimate?${new URLSearchParams(q)}` })),
         ...s.wallets.filter((x) => x.hasKey && x.id !== w.id).map((x) => ({ path: `/wallets/${x.id}/withdraw-estimate?asset=${NATIVE}` })),
+      ];
+    },
+  },
+  "GET /wallets/:id/token-accounts": {
+    declared: "TokenAccounts",
+    schema: TokenAccounts,
+    samples: (s) => [{ path: `/wallets/${solanaWallet(s).id}/token-accounts` }],
+  },
+  "POST /wallets/:id/close-token-accounts": {
+    declared: "CloseTokenAccountsResult",
+    schema: CloseTokenAccountsResult,
+    input: CloseTokenAccounts,
+    samples: async (s, call) => {
+      const w = solanaWallet(s);
+      const listed = await call("GET", `/wallets/${w.id}/token-accounts`);
+      const closable = (listed.body as z.infer<typeof TokenAccounts>).accounts.filter((a) => a.closable);
+      return [
+        // One account, then everything that can still be closed; the same key again answers with the first call's result.
+        { path: `/wallets/${w.id}/close-token-accounts`, body: { accounts: [closable[0]!.account], idempotencyKey: "contract-test-0001" } },
+        { path: `/wallets/${w.id}/close-token-accounts`, body: { idempotencyKey: "contract-test-0002" } },
+        { path: `/wallets/${w.id}/close-token-accounts`, body: { accounts: [closable[0]!.account], idempotencyKey: "contract-test-0001" } },
       ];
     },
   },

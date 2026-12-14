@@ -812,6 +812,14 @@ export class Store {
         .all(walletId, asset, exceptId) as Row[]
     ).map(executionRow);
   }
+  /** What an earlier request with this idempotency key queued for the wallet (kind `close_accounts`), oldest first. */
+  executionsByIdempotencyKey(walletId: string, kind: Execution["kind"], key: string): ExecutionRow[] {
+    return (
+      this.db
+        .prepare("SELECT * FROM executions WHERE wallet_id = ? AND kind = ? AND json_extract(params, '$.idempotencyKey') = ? ORDER BY created_at, rowid")
+        .all(walletId, kind, key) as Row[]
+    ).map(executionRow);
+  }
   executionsByStatus(statuses: ExecutionStatus[]): ExecutionRow[] {
     return (
       this.db.prepare(`SELECT * FROM executions WHERE status IN (${statuses.map(() => "?").join(",")}) ORDER BY created_at`).all(...statuses) as Row[]
