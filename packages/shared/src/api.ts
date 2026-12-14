@@ -942,6 +942,19 @@ export type WithdrawEstimate = z.infer<typeof WithdrawEstimate>;
 
 // ---------- Settings ----------
 
+export const CrossChainSettings = z.object({
+  /** Execution of bridge operations. Off: the planner still previews, nothing is ever signed for a bridge. */
+  enabled: z.boolean(),
+  /** A route whose bridge fee is above this share of the amount (percent) is refused. */
+  maxBridgeFeePct: z.number().min(0).max(5),
+  /** A cross-chain route is preferred over the best local one only when it saves at least this share of the amount (percent). */
+  minGainPct: z.number().min(0).max(50),
+});
+export type CrossChainSettings = z.infer<typeof CrossChainSettings>;
+export const CrossChainSettingsPatch = CrossChainSettings.partial().strict();
+export type CrossChainSettingsPatch = z.infer<typeof CrossChainSettingsPatch>;
+export const DEFAULT_CROSS_CHAIN: CrossChainSettings = { enabled: false, maxBridgeFeePct: 0.5, minGainPct: 1 };
+
 export const Settings = z.object({
   tradingMode: z.enum(["paper", "live"]),
   /** Server env DIVERSIFY_ALLOW_LIVE=true. Without it live mode cannot be enabled. */
@@ -965,13 +978,18 @@ export const Settings = z.object({
    * its own first fee.
    */
   gasTopUp: z.object({ enabled: z.boolean(), refillMultiple: z.number().min(1).max(10) }),
+  /**
+   * Cross-chain bridging (USDC through Circle's CCTP). Off by default; only the owner turns it on (PATCH /api/settings/cross-chain).
+   * The planner reads these bounds always (a preview moves nothing); execution needs `enabled`.
+   */
+  crossChain: CrossChainSettings,
   /** The owner's own explorers, contract checkers, AI assistant and RPC nodes. Changed only through PATCH /api/settings/sources (owner session). */
   sources: Sources,
 });
 export type Settings = z.infer<typeof Settings>;
 /** A gas reserve above zero: at 0 a buy could spend the wallet's last coin and leave it unable to pay any fee. */
 const GasReserve = BaseUnits.refine((v) => BigInt(v) > 0n, "The gas reserve must be above 0");
-export const SettingsPatch = Settings.omit({ tradingMode: true, liveAllowedByEnv: true, killSwitch: true, sources: true })
+export const SettingsPatch = Settings.omit({ tradingMode: true, liveAllowedByEnv: true, killSwitch: true, sources: true, crossChain: true })
   .extend({ gasReserve: z.record(z.string(), GasReserve) })
   .partial();
 export const LIVE_CONFIRM_PHRASE = "I understand real funds will be spent";

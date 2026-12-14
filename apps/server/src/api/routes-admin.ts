@@ -9,6 +9,7 @@ import {
   AuthLinkRequest,
   AuthVerifyRequest,
   ChainStatus,
+  CrossChainSettingsPatch,
   EventEntry,
   EventQuery,
   KillSwitchChange,
@@ -227,6 +228,27 @@ export function registerAdminRoutes(r: ZodApi, app: App): void {
       changed,
       rpcHosts: Object.fromEntries(Object.entries(next.rpc).map(([chain, urls]) => [chain, urls.map(hostOf)])),
     });
+    return settingsView(app, req.principal);
+  });
+
+  // Cross-chain: the flag that lets bridge operations run at all, and the bounds a route must stay within. Owner only, never an API key.
+  r.patch("/api/settings/cross-chain", { schema: { body: CrossChainSettingsPatch, response: { 200: Settings } } }, async (req) => {
+    requireOwner(req);
+    const before = app.store.getSettings().crossChain;
+    const next = { ...before, ...req.body };
+    if (JSON.stringify(next) === JSON.stringify(before)) return settingsView(app, req.principal);
+    app.store.updateSettings({ crossChain: next });
+    app.bus.log(
+      "warn",
+      "settings.audit",
+      `Cross-chain ${next.enabled ? "ON" : "off"} (max bridge fee ${next.maxBridgeFeePct}%, min gain ${next.minGainPct}%)`,
+      {
+        by: req.principal?.address ?? "local",
+        ip: req.ip,
+        before,
+        after: next,
+      },
+    );
     return settingsView(app, req.principal);
   });
 
