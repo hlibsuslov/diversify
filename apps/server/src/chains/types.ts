@@ -39,6 +39,8 @@ export interface ChainDriver {
   setWatchedTokens?(assets: string[]): void;
   /** Present when the chain supports the non-custodial vault mode. */
   readonly vault?: VaultSupport;
+  /** Present on EVM chains: the contract and receipt reads a CCTP bridge leg needs (engine/bridge-cctp.ts). */
+  readonly cctp?: CctpEvmReader;
 
   getBalance(wallet: string, asset: string): Promise<bigint>;
   /**
@@ -161,6 +163,16 @@ export interface SwapBuildOptions extends FeeOptions {
    */
   allowance?: bigint;
 }
+
+/** What a CCTP transfer reads from an EVM chain; the transactions themselves are built and signed like any other. */
+export interface CctpEvmReader {
+  allowance(token: string, owner: string, spender: string): Promise<bigint>;
+  /** Whether MessageTransmitterV2 already took this message nonce (bytes32 hex): a received message can't be received again. */
+  usedNonce(messageTransmitter: string, nonce: string): Promise<boolean>;
+  /** The messages a transaction emitted from MessageTransmitterV2 (MessageSent), once it is mined. */
+  burnReceipt(txHash: string, messageTransmitter: string): Promise<BurnReceipt>;
+}
+export type BurnReceipt = { state: "pending" } | { state: "failed" } | { state: "confirmed"; messages: string[]; blockNumber: bigint };
 
 /**
  * Non-custodial mode (DiversifyVault.sol in hlibsuslov/diversify-vaults): funds sit in the user's own vault contract,

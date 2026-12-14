@@ -15,6 +15,7 @@ import type { Address, Hex, TransactionReceipt, TransactionSerialized } from "vi
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { DirectUnsupportedError } from "../types.ts";
 import type {
+  CctpEvmReader,
   ChainDriver,
   FeeLevel,
   PreparedTx,
@@ -50,6 +51,7 @@ import { scanDeposits } from "./scan.ts";
 import type { ScanLog, ScanOptions, ScanSource } from "./scan.ts";
 import { SWAP_DEADLINE_SECONDS, approveTx, checkedQuote, parseTxPayload, swapTx, transferTx } from "./swap.ts";
 import type { SwapPayload } from "./swap.ts";
+import { EvmCctp } from "./cctp.ts";
 import { EvmVault } from "./vault.ts";
 
 export interface EvmDriverOptions {
@@ -184,6 +186,8 @@ export class EvmDriver implements ChainDriver {
   readonly kind: ChainKind = "evm";
   /** Non-custodial vault mode; `vault.factory()` is null until `vaultFactory` is configured. */
   readonly vault: VaultSupport;
+  /** Reads for a CCTP bridge leg (allowance, nonce use, the message a burn emitted). */
+  readonly cctp: CctpEvmReader;
 
   private readonly meta: ChainMeta;
   private readonly cfg: EvmChainConfig;
@@ -218,6 +222,7 @@ export class EvmDriver implements ChainDriver {
       factory: parseVaultFactory(options.chain, options.vaultFactory),
       factoryEnvName: `DIVERSIFY_VAULT_FACTORY_${options.chain.toUpperCase().replace(/-/g, "_")}`,
     });
+    this.cctp = new EvmCctp(this.client);
     this.scanSource = viemScanSource(this.client, () => {
       const base = [this.cfg.wrappedNative.address, ...this.cfg.stables.map((s) => s.address)];
       return [...new Set([...base, ...this.extraWatched].map((a) => a.toLowerCase()))] as Address[];
