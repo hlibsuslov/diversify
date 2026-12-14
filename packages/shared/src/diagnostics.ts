@@ -168,6 +168,23 @@ export const AssetReadinessState = z.enum([
 ]);
 export type AssetReadinessState = z.infer<typeof AssetReadinessState>;
 
+/**
+ * What a buy of one token has to be worth right now, from the current network fee: the smallest buy the strategy's own limits let
+ * through, the smallest its execution mode plans, and where the token's kept money stands against it.
+ */
+export const AssetMinimum = z.object({
+  /** The smallest buy within the fee limit (maxFeePct) and the minimum trade: below it the executor refuses the buy. Null: the fee can't be told. */
+  technicalUsd: z.number().nullable(),
+  /** The smallest buy the execution mode plans (economy: the fee within half of maxFeePct); a leg below it is kept for its token. */
+  economicUsd: z.number().nullable(),
+  /** USD kept in the pot for this token (policy "keep" and held legs). */
+  reservedUsd: z.number(),
+  /** What is still missing from the kept money for a buy at the economic minimum (0: enough); null when the minimum is not known. */
+  missingUsd: z.number().nullable(),
+  reason: z.string().nullable(),
+});
+export type AssetMinimum = z.infer<typeof AssetMinimum>;
+
 export const AssetReadiness = z.object({
   token: z.string(),
   symbol: z.string().nullable(),
@@ -194,6 +211,10 @@ export const AssetReadiness = z.object({
     })
     .nullable(),
   lastExecution: z.object({ id: z.string(), status: z.string(), error: z.string().nullable(), at: z.string() }).nullable(),
+  /** The token's dynamic minimum (see AssetMinimum); absent when the server could not work it out. */
+  minimum: AssetMinimum.optional(),
+  /** The token actually bought for this basket item right now when it is an alternative of the item's primary token (logical baskets). */
+  boughtAs: z.string().optional(),
 });
 export type AssetReadiness = z.infer<typeof AssetReadiness>;
 

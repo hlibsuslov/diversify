@@ -35,7 +35,7 @@ export const Preflight = z.object({
   allocation: z
     .object({
       basketTokens: z.number().int(),
-      maxAssetsPerBuy: z.union([z.number().int(), z.literal("auto")]),
+      maxAssetsPerBuy: z.union([z.number().int(), z.literal("auto"), z.literal("all")]),
       /** The smallest buy the fee limit allows, USD; null when it can't be told. */
       smallestBuyUsd: z.number().nullable(),
       /** USD the estimate is for: the pot, else the strategy's free balance on the wallet. */

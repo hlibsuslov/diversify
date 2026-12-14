@@ -3,13 +3,15 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { FastifyInstance } from "fastify";
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { NATIVE, type BuyFee, type Strategy, type Wallet } from "@diversify/shared";
 import { buildServer } from "../src/api/http.ts";
 import { createApp, type App } from "../src/app.ts";
 import { MOCK_NATIVE_PRICE_USD, MOCK_TOKENS } from "../src/chains/mock/driver.ts";
 import { loadConfig } from "../src/config.ts";
 import { setVaultMeta, type ExecutionRow } from "../src/db/store.ts";
+import { configFingerprint } from "../src/engine/replan.ts";
+import { reconcileStrategy } from "../src/engine/reconcile.ts";
 import { walletAad } from "../src/vault/vault.ts";
 
 /**
@@ -34,7 +36,7 @@ const BASKET = ISSUE_TOKENS.map(([symbol, priceUsd, weightBps], i) => {
   MOCK_TOKENS.push({ address, symbol: `m${symbol}`, name: `Mock ${symbol}`, decimals: 18, priceUsd });
   return { token: address, weightBps };
 });
-const [AAVE, UNI, LINK, ENA, ONDO] = BASKET.map((b) => b.token);
+const [AAVE, UNI, LINK, ENA, ONDO, LIT, FT] = BASKET.map((b) => b.token);
 const mUSD = MOCK_TOKENS[0]!.address;
 const mBTC = MOCK_TOKENS[1]!.address;
 const E18 = 10n ** 18n;
@@ -112,6 +114,8 @@ async function strategy(w: Wallet, patch: Record<string, unknown> = {}, items: {
     catchUpBps: 0,
     maxAssetsPerBuy: 20,
     maxFeePct: 2,
+    // These tests are about what a strategy always did: a leg below the floor is dropped. New strategies start adaptive.
+    executionMode: "instant",
     ...patch,
   });
   expect(res.status, JSON.stringify(res.body)).toBe(200);
@@ -445,5 +449,251 @@ describe("a pot too small for one buy within the fee limit", () => {
     const s = await strategy(w);
     expect(await deposit(w, mUSD, usd(4.4))).toEqual([]);
     expect(await waiting(s)).toMatch(/^Waiting for a network fee estimate to check the fee limit: rpc: fee history unavailable/);
+  });
+});
+
+/** The pot's books for the dollar: every unit of what was deposited is in exactly one place. */
+function books(strategyId: string) {
+  const r = reconcileStrategy(app.store, strategyId)!;
+  const a = r.assets.find((x) => x.asset === mUSD)!;
+  const n = (k: keyof typeof a) => BigInt(a[k] as string);
+  return {
+    report: r,
+    deposited: n("deposited"),
+    available: n("available"),
+    spent: n("spent"),
+    inFlight: n("inFlight"),
+    unexplained: n("unexplained"),
+    orphaned: n("orphaned"),
+  };
+}
+const keptFor = (strategyId: string, token: string) =>
+  app.store
+    .openCredits(strategyId)
+    .filter((c) => c.reservedFor === token)
+    .reduce((sum, c) => sum + BigInt(c.amount), 0n);
+
+async function driveAll(rows: ExecutionRow[]): Promise<void> {
+  for (const e of rows) expect((await app.executor.drive(e.id)).status).toBe("confirmed");
+}
+
+// The app is shared by every test of this file: the strategies the earlier ones left (some with a pot) must not plan into these.
+const switchOffEarlier = () => {
+  for (const other of app.store.listStrategies()) app.store.setStrategyEnabled(other.id, false);
+};
+
+describe('maxAssetsPerBuy "all" and the adaptive mode: every token keeps its share', () => {
+  beforeEach(switchOffEarlier);
+
+  it("buys the legs worth their fee and keeps the others for their token, until what is kept is worth a buy", async () => {
+    issueFees(); // $0.024 a buy: at 2% the smallest buy is $1.20
+    const w = await wallet();
+    const s = await strategy(w, { maxAssetsPerBuy: "all", executionMode: "adaptive" });
+    expect(s).toMatchObject({ maxAssetsPerBuy: "all", executionMode: "adaptive" });
+
+    // $4.40: every share is below $1.20. Nothing is planned and the pot stays whole, free for the next deposit.
+    expect(await deposit(w, mUSD, usd(4.4))).toEqual([]);
+    expect(await waiting(s)).toMatch(/^Accumulating: \$4\.40 in the pot, the share of each token is below the smallest buy \(\$1\.20/);
+    expect(app.store.openCredits(s.id).map((c) => c.reservedFor)).toEqual([null]);
+
+    // +$10 = $14.40: five shares reach $1.20 and are bought (by their weights); LIT ($1.11) and FT ($0.98) are kept for their tokens.
+    const first = await deposit(w, mUSD, usd(10));
+    expect(first.map((e) => e.assetOut).sort()).toEqual([AAVE, UNI, LINK, ENA, ONDO].sort());
+    expect(first.find((e) => e.assetOut === AAVE)!.amountIn).toBe(usd(3.24).toString());
+    expect(keptFor(s.id, LIT!)).toBe(usd(1.1088));
+    expect(keptFor(s.id, FT!)).toBe(usd(0.9792));
+    expect(app.store.getBatch(first[0]!.batchId!)!.plan.legs).toHaveLength(7); // every token of the basket is in the plan
+    await driveAll(first);
+    let b = books(s.id);
+    expect(b.deposited).toBe(usd(14.4));
+    expect(b.spent + b.available + b.inFlight).toBe(usd(14.4));
+    expect(b.unexplained).toBe(0n);
+    expect(b.report.balanced).toBe(true);
+
+    // +$10: the same five are bought again and LIT and FT are kept again, so what is kept for them grows to $1.88 and $1.66.
+    // The next tick finds each reserve worth a buy ($1.20) and buys it, as its own batch.
+    const second = await deposit(w, mUSD, usd(10));
+    expect(second.map((e) => e.assetOut).sort()).toEqual([AAVE, UNI, LINK, ENA, ONDO].sort());
+    expect(keptFor(s.id, LIT!)).toBe(usd(1.1088) + usd(0.77));
+    expect(keptFor(s.id, FT!)).toBe(usd(0.9792) + usd(0.68));
+    await driveAll(second);
+    await app.scheduler.tick();
+    const accumulated = app.store
+      .listExecutions({ kind: "auto_buy", status: "pending", limit: 50, offset: 0 })
+      .items.filter((e) => e.strategyId === s.id)
+      .map((e) => app.store.getExecution(e.id)!);
+    expect(accumulated.map((e) => [e.assetOut, e.amountIn]).sort()).toEqual(
+      [
+        [LIT, (usd(1.1088) + usd(0.77)).toString()],
+        [FT, (usd(0.9792) + usd(0.68)).toString()],
+      ].sort(),
+    );
+    await driveAll(accumulated);
+    expect(keptFor(s.id, LIT!)).toBe(0n);
+    expect(keptFor(s.id, FT!)).toBe(0n);
+    b = books(s.id);
+    expect(b.deposited).toBe(usd(24.4));
+    expect(b.spent + b.available).toBe(usd(24.4));
+    expect(b.unexplained).toBe(0n);
+    expect(b.orphaned).toBe(0n);
+    expect(b.report.balanced).toBe(true);
+  });
+
+  it("a token the batch buys anyway takes the money kept for it along, and no extra swap is made", async () => {
+    issueFees();
+    const w = await wallet();
+    const s = await strategy(w, { maxAssetsPerBuy: "all", executionMode: "adaptive" });
+    await deposit(w, mUSD, usd(4.4));
+    await deposit(w, mUSD, usd(10)); // LIT $1.1088 and FT $0.9792 kept
+    // A pot of $20: LIT's share ($1.54) is worth a buy by itself; what is kept for it joins that buy.
+    const legs = await deposit(w, mUSD, usd(20));
+    const lit = legs.filter((e) => e.assetOut === LIT);
+    expect(lit).toHaveLength(1);
+    expect(lit[0]!.amountIn).toBe((usd(1.54) + usd(1.1088)).toString());
+    expect(keptFor(s.id, LIT!)).toBe(0n);
+    expect(books(s.id).unexplained).toBe(0n);
+  });
+
+  it("economy waits for a stricter fee share: where adaptive buys five legs at $14.40, economy ($2.40 at 1%) buys two", async () => {
+    issueFees();
+    const w = await wallet();
+    const s = await strategy(w, { maxAssetsPerBuy: "all", executionMode: "economy" });
+    expect(await deposit(w, mUSD, usd(4.4))).toEqual([]);
+    expect(await waiting(s)).toMatch(/the smallest buy is \$2\.40|below the smallest buy \(\$2\.40/);
+    const legs = await deposit(w, mUSD, usd(10));
+    expect(legs.map((e) => e.assetOut).sort()).toEqual([AAVE, UNI].sort());
+    for (const e of legs) expect(amountUsd(e)).toBeGreaterThanOrEqual(2.4);
+    for (const t of [LINK, ENA, ONDO, LIT, FT]) expect(keptFor(s.id, t!)).toBeGreaterThan(0n);
+    await driveAll(legs);
+    expect(books(s.id).report.balanced).toBe(true);
+  });
+
+  it("'all' holds small legs whichever mode asks for it; a number or 'auto' with the instant mode still drops them", async () => {
+    issueFees();
+    const w = await wallet();
+    await strategy(w, { maxAssetsPerBuy: "all", executionMode: "instant" });
+    await deposit(w, mUSD, usd(4.4));
+    expect((await deposit(w, mUSD, usd(10))).map((e) => e.assetOut)).toHaveLength(5);
+
+    const w2 = await wallet();
+    await strategy(w2, { maxAssetsPerBuy: "auto", executionMode: "instant" });
+    // $14.40 at $1.20: six legs (the smallest is dropped and its share goes to the others), none of them held.
+    const legs = await deposit(w2, mUSD, usd(14.4));
+    expect(legs.reduce((sum, e) => sum + BigInt(e.amountIn), 0n)).toBe(usd(14.4));
+    expect(app.store.openCredits(app.store.listStrategies().at(-1)!.id)).toEqual([]);
+  });
+
+  it("the adaptive mode with a number of tokens holds the small legs among the tokens it picked", async () => {
+    issueFees();
+    const w = await wallet();
+    const s = await strategy(w, { maxAssetsPerBuy: 3, executionMode: "adaptive", catchUpBps: 0 }, EVEN);
+    // Seven even tokens, three a batch: each of the three has a third of $2.40, $0.80, below $1.20: nothing is bought.
+    expect(await deposit(w, mUSD, usd(2.4))).toEqual([]);
+    // $4.80 = $1.60 each: bought.
+    const legs = await deposit(w, mUSD, usd(2.4));
+    expect(legs).toHaveLength(3);
+    expect(books(s.id).unexplained).toBe(0n);
+  });
+});
+
+describe("execution mode on strategies: new ones adaptive, older ones as they were", () => {
+  beforeEach(switchOffEarlier);
+
+  it("a new strategy starts adaptive, an edit that names no mode keeps it, and the mode is part of the configuration", async () => {
+    const w = await wallet();
+    const created = await strategy(w, { executionMode: undefined });
+    expect(created.executionMode).toBe("adaptive");
+    const before = configFingerprint(app.store, app.store.getStrategy(created.id)!);
+
+    const body = {
+      ...created,
+      state: undefined,
+      id: undefined,
+      lifecycle: undefined,
+      closedAt: undefined,
+      chain: undefined,
+      createdAt: undefined,
+      updatedAt: undefined,
+    };
+    const same = await server.inject({ method: "PUT", url: `/api/strategies/${created.id}`, payload: { ...body, executionMode: undefined } });
+    expect(same.statusCode, same.body).toBe(200);
+    expect((same.json() as Strategy).executionMode).toBe("adaptive");
+    expect(configFingerprint(app.store, app.store.getStrategy(created.id)!)).toBe(before);
+
+    const economy = await server.inject({ method: "PUT", url: `/api/strategies/${created.id}`, payload: { ...body, executionMode: "economy" } });
+    expect((economy.json() as Strategy).executionMode).toBe("economy");
+    expect(configFingerprint(app.store, app.store.getStrategy(created.id)!)).not.toBe(before);
+  });
+
+  it("a strategy saved before the setting reads back as instant, with the fingerprint it always had", async () => {
+    const w = await wallet();
+    const s = await strategy(w, { executionMode: "instant", maxAssetsPerBuy: "auto" });
+    // Strip the field from the stored config, as a row written by an older version has it.
+    const row = app.store.db.prepare("SELECT config FROM strategies WHERE id = ?").get(s.id) as { config: string };
+    const config = JSON.parse(row.config) as Record<string, unknown>;
+    const withMode = configFingerprint(app.store, app.store.getStrategy(s.id)!);
+    delete config.executionMode;
+    app.store.db.prepare("UPDATE strategies SET config = ? WHERE id = ?").run(JSON.stringify(config), s.id);
+    const legacy = app.store.getStrategy(s.id)!;
+    expect(legacy.executionMode).toBe("instant");
+    expect(legacy.maxAssetsPerBuy).toBe("auto");
+    expect(configFingerprint(app.store, legacy)).toBe(withMode);
+  });
+
+  it("the fingerprint of a strategy that uses neither new setting is the one the previous version computed", async () => {
+    const { createHash } = await import("node:crypto");
+    const w = await wallet();
+    const s = await strategy(w, { executionMode: "instant", maxAssetsPerBuy: 5 });
+    const row = app.store.getStrategy(s.id)!;
+    // The previous version's recipe, written out: keys sorted, token and weight alone per basket item, no execution mode.
+    const canonical = (v: unknown): string => {
+      if (Array.isArray(v)) return `[${v.map(canonical).join(",")}]`;
+      if (v && typeof v === "object") {
+        const o = v as Record<string, unknown>;
+        return `{${Object.keys(o)
+          .sort()
+          .filter((k) => o[k] !== undefined)
+          .map((k) => `${JSON.stringify(k)}:${canonical(o[k])}`)
+          .join(",")}}`;
+      }
+      return JSON.stringify(v ?? null);
+    };
+    const basketId = row.allocation.mode === "basket" ? row.allocation.basketId : "";
+    const relevant = {
+      allocation: row.allocation,
+      baskets: [{ id: basketId, items: app.store.getBasket(basketId)!.items.map((i) => [i.token, i.weightBps]) }],
+      maxAssetsPerBuy: row.maxAssetsPerBuy,
+      catchUpBps: row.catchUpBps,
+      unavailableFunds: row.unavailableFunds,
+      stockRules: row.stockRules,
+      maxPriceImpactBps: row.maxPriceImpactBps,
+      minLiquidityUsd: row.minLiquidityUsd,
+      maxFeePct: row.maxFeePct,
+      feeLevel: row.feeLevel,
+      dex: row.dex,
+      slippageBps: row.slippageBps,
+      minTradeUsd: row.minTradeUsd,
+      maxTradeUsd: row.maxTradeUsd,
+      walletId: row.walletId,
+      destination: row.destination,
+    };
+    expect(configFingerprint(app.store, row)).toBe(createHash("sha256").update(canonical(relevant)).digest("hex").slice(0, 16));
+  });
+
+  it("the readiness view says per token what a buy needs now, what is kept and what is missing", async () => {
+    issueFees();
+    const w = await wallet();
+    const s = await strategy(w, { maxAssetsPerBuy: "all", executionMode: "adaptive" });
+    await deposit(w, mUSD, usd(4.4));
+    await deposit(w, mUSD, usd(10)); // LIT $1.1088 and FT $0.9792 kept; the others bought
+    const res = await call<import("@diversify/shared").StrategyReadiness>("GET", `/api/strategies/${s.id}/readiness`);
+    expect(res.status).toBe(200);
+    const lit = res.body.assets.find((a) => a.token === LIT)!;
+    expect(lit.minimum).toMatchObject({ technicalUsd: expect.closeTo(1.2, 6), economicUsd: expect.closeTo(1.2, 6), reservedUsd: expect.closeTo(1.1088, 6) });
+    expect(lit.minimum!.missingUsd).toBeCloseTo(1.2 - 1.1088, 6);
+    expect(lit.minimum!.reason).toMatch(/\$1\.11 is kept for it; a buy needs \$1\.20, \$0\.091 more/);
+    expect(lit.kept).toEqual([{ asset: mUSD, amount: usd(1.1088).toString() }]);
+    const ft = res.body.assets.find((a) => a.token === FT)!;
+    expect(ft.minimum!.reservedUsd).toBeCloseTo(0.9792, 6);
   });
 });

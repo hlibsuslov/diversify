@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   activeBasket,
   batchesToTarget,
+  foldAlternatives,
   holdingsInScope,
   intervalDue,
   nextIntervalRun,
@@ -471,6 +472,91 @@ describe('maxAssets "auto"', () => {
     expect(run({ items, catchUpBps: 0, holdingsUsd: null, batchUsd: 1_000, maxAssets: 20, minLegUsd: 5 })).toHaveLength(20);
     // The floor still caps it: $40 at $5 a leg is eight legs.
     expect(run({ items, catchUpBps: 0, holdingsUsd: null, batchUsd: 40, maxAssets: "auto", minLegUsd: 5 })).toHaveLength(8);
+  });
+});
+
+describe('maxAssets "all" and hold: every token keeps the share its weight gives it', () => {
+  const seven = [
+    { token: "AAVE", weightBps: 2250 },
+    { token: "UNI", weightBps: 1950 },
+    { token: "LINK", weightBps: 1450 },
+    { token: "ENA", weightBps: 1450 },
+    { token: "ONDO", weightBps: 1450 },
+    { token: "LIT", weightBps: 770 },
+    { token: "FT", weightBps: 680 },
+  ];
+  const base = { items: seven, catchUpBps: 0, holdingsUsd: null, maxAssets: "all" as const };
+
+  it("is a leg for every token with a weight, whatever the batch pays for, like no cap at all", () => {
+    const legs = splitBatch({ ...base, batchUsd: 100, minLegUsd: null, hold: true });
+    expect(legs.map((l) => l.token)).toEqual(["AAVE", "UNI", "LINK", "ENA", "ONDO", "LIT", "FT"]);
+    expect(legs.reduce((s, l) => s + l.shareBps, 0)).toBe(10_000);
+    expect(legs.every((l) => !l.small)).toBe(true);
+    // Without hold "all" is what "auto" is: the floor drops the legs it must.
+    expect(splitBatch({ ...base, batchUsd: 14.4, minLegUsd: 1.2 })).toEqual(splitBatch({ ...base, maxAssets: "auto", batchUsd: 14.4, minLegUsd: 1.2 }));
+  });
+
+  it("flags the legs below the smallest leg instead of dropping them, and the others keep their own shares", () => {
+    const legs = splitBatch({ ...base, batchUsd: 14.4, minLegUsd: 1.2, hold: true });
+    expect(legs).toHaveLength(7);
+    expect(legs.filter((l) => l.small).map((l) => l.token)).toEqual(["LIT", "FT"]);
+    // The bought legs' shares are the weights': nothing of the held legs went to them.
+    expect(legs.filter((l) => !l.small).map((l) => l.shareBps)).toEqual([2250, 1950, 1450, 1450, 1450]);
+    expect(legs.reduce((s, l) => s + l.shareBps, 0)).toBe(10_000);
+  });
+
+  it("flags every leg when none is worth a buy, and plans nothing for a batch below the smallest leg", () => {
+    expect(splitBatch({ ...base, batchUsd: 4.4, minLegUsd: 1.2, hold: true }).every((l) => l.small)).toBe(true);
+    expect(splitBatch({ ...base, batchUsd: 1, minLegUsd: 1.2, hold: true })).toEqual([]);
+  });
+
+  it("buys at most maxLegs, the largest first, and holds the rest", () => {
+    const legs = splitBatch({ ...base, batchUsd: 100, minLegUsd: 1, maxLegs: 3, hold: true });
+    expect(legs.filter((l) => !l.small).map((l) => l.token)).toEqual(["AAVE", "UNI", "LINK"]);
+    expect(legs.filter((l) => l.small)).toHaveLength(4);
+  });
+
+  it("never holds back the stablecoin share, which is no swap", () => {
+    const legs = splitBatch({
+      ...base,
+      items: [
+        { token: "cash", weightBps: 500 },
+        { token: "AAVE", weightBps: 9_500 },
+      ],
+      batchUsd: 10,
+      minLegUsd: 1,
+      hold: true,
+    });
+    expect(legs.find((l) => l.token === "cash")!.small).toBeUndefined();
+  });
+
+  it("holds the legs of a number of tokens too, among the ones it picked", () => {
+    const legs = splitBatch({ ...base, maxAssets: 3, batchUsd: 3, minLegUsd: 1, hold: true });
+    expect(legs.map((l) => l.token)).toEqual(["AAVE", "UNI", "LINK"]);
+    expect(legs.map((l) => l.small === true)).toEqual([false, false, true]); // 2250 : 1950 : 1450 of $3 = $1.20, $1.04, $0.77
+  });
+
+  it("owes nothing for a leg that is held: its money is kept for its token", () => {
+    const input = { ...base, batchUsd: 14.4, minLegUsd: 1.2, hold: true };
+    const legs = splitBatch(input);
+    expect(owedAfter(input, legs, new Map()).size).toBe(0);
+  });
+});
+
+describe("alternatives of a basket item", () => {
+  it("fold into the item's holdings, whichever of them was bought, and leave the others as they are", () => {
+    const holdings = new Map([
+      ["a", 10],
+      ["a2", 5],
+      ["z", 3],
+    ]);
+    const folded = foldAlternatives(holdings, [{ token: "a", alternatives: ["a2", "a3"] }, { token: "b" }]);
+    expect([...folded]).toEqual([
+      ["a", 15],
+      ["z", 3],
+    ]);
+    expect(foldAlternatives(holdings, [{ token: "a" }, { token: "b" }])).toBe(holdings); // nothing to fold: untouched
+    expect(holdings.get("a2")).toBe(5); // the input is never changed
   });
 });
 

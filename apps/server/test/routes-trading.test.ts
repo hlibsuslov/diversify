@@ -30,7 +30,7 @@ const COLD = "0x1111111111111111111111111111111111111111";
 const STRANGER = "0x2222222222222222222222222222222222222222";
 const STATUSES: ExecutionStatus[] = ["held", "pending", "quoted", "simulated", "signed", "submitted", "confirmed", "failed", "skipped", "cancelled"];
 
-type Method = "GET" | "POST" | "PATCH" | "DELETE";
+type Method = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 type Err = { error: string; message: string };
 
 let dir: string;

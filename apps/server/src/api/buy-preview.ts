@@ -39,11 +39,17 @@ export async function checkBuys(app: App, s: StrategyRow, w: WalletRow, plan: Ba
     };
     const held = app.executor.health.blocked(s.chain, buy.token);
     if (buy.kept || held) {
-      const reason = held?.reason ?? (plan.rentWaits.includes(buy.token) ? "the wallet needs coin for this token's account" : "it can't be bought right now");
+      const reason =
+        held?.reason ??
+        (plan.rentWaits.includes(buy.item)
+          ? "the wallet needs coin for this token's account"
+          : plan.small?.includes(buy.item)
+            ? "its share is below the smallest buy worth its network fee"
+            : "it can't be bought right now");
       out.push({ ...base, quote: null, error: null, check: { ok: false, code: "kept", reason: `kept in the pot for this token: ${reason}` } });
       continue;
     }
-    if (plan.waitForOpen?.tokens.has(buy.token)) {
+    if (plan.waitForOpen?.tokens.has(buy.item)) {
       out.push({ ...base, quote: null, error: null, check: { ok: false, code: "session_wait", reason: stockLegWaits(plan.waitForOpen.at) } });
       continue;
     }
