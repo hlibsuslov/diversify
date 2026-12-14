@@ -391,7 +391,7 @@ describe("a route that can't deliver directly follows the owner's policy", () =>
     vi.spyOn(app.chains.mock, "quote").mockRejectedValueOnce(new Error("rpc timeout"));
     const done = await app.executor.drive(first!.id);
     expect(done.status).toBe("skipped");
-    expect(done.attempts).toBe(2);
+    expect(done.attempts).toBe(1); // the network failure didn't cost an attempt (it waited for the network instead)
     expect(done.error).toMatch(/direct delivery to 0x1111…1111 isn't available on this route/);
     expect(done.error).toMatch(/returned to the pot/);
     expect(app.store.hasReturnedCredit(first!.id)).toBe(true);
