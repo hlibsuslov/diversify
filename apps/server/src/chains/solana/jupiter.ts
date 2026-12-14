@@ -59,6 +59,21 @@ const SwapResponse = z.looseObject({
 });
 export type JupiterSwap = z.infer<typeof SwapResponse>;
 
+const OrderResponse = z.looseObject({
+  outAmount: z.string().regex(/^\d+$/).nullish(),
+  priceImpactPct: z.union([z.string(), z.number()]).nullish(),
+  router: z.string().nullish(),
+  error: z.string().nullish(),
+  errorMessage: z.string().nullish(),
+});
+export interface OrderQuote {
+  outAmount: bigint | null;
+  priceImpactBps: number | null;
+  router: string | null;
+  /** Why there is no amount, as Jupiter says it (e.g. outside market hours). */
+  error: string | null;
+}
+
 const TokenSearchResponse = z.array(
   z.looseObject({
     id: z.string(),
@@ -160,6 +175,32 @@ export class JupiterClient {
       "swap",
     );
     return parse(SwapResponse, raw, "swap response");
+  }
+
+  /**
+   * A quote from Jupiter's Swap API V2 order endpoint (GET /swap/v2/order without a taker: no transaction is built; it replaced
+   * Ultra v1, which Jupiter no longer maintains). It also routes through
+   * other aggregators and market makers (RFQ) that the Metis quote above doesn't reach, so it can price a token the Metis route
+   * prices badly or not at all (seen: ASMLx 1 USDC at 76% impact on Metis, 2.5% here; Ondo tokens only here, in market
+   * hours). Read-only here: such a route is not executed by this engine (its transactions can't be checked by the swap guard).
+   * An answer with `error` and no amount ("not available outside of market hours") is returned, not thrown.
+   */
+  async orderQuote(params: { inputMint: string; outputMint: string; amount: bigint }): Promise<OrderQuote> {
+    const query = new URLSearchParams({ inputMint: params.inputMint, outputMint: params.outputMint, amount: params.amount.toString() });
+    const base = this.baseUrl.replace(/\/swap\/v1$/, "");
+    const raw = await this.request(`${base}/swap/v2/order?${query}`, { method: "GET" }, "order quote");
+    const parsed = OrderResponse.safeParse(raw);
+    if (!parsed.success) throw new JupiterError("Jupiter order quote has an unexpected shape", null, null);
+    const d = parsed.data;
+    const impact = d.priceImpactPct === undefined || d.priceImpactPct === null ? null : Number(d.priceImpactPct);
+    // Third-party text: kept short and printable before it is stored or shown.
+    const clean = (s: string | null | undefined, max: number) => (s ? s.replace(/[\u0000-\u001f\u007f]/g, " ").slice(0, max) : null);
+    return {
+      outAmount: d.outAmount ? BigInt(d.outAmount) : null,
+      priceImpactBps: impact !== null && Number.isFinite(impact) ? Math.round(Math.max(0, impact) * 10_000) : null,
+      router: clean(d.router, 40),
+      error: clean(d.error ?? d.errorMessage, 200),
+    };
   }
 
   /** Token API lookup by mint. Null when Jupiter does not list the mint. */

@@ -4,7 +4,7 @@ import { fakeApi, textOf, tool } from "./helpers.ts";
 
 /** One-time runs through MCP: each answer carries what the next step needs; refusals are codes with a next action. */
 
-const readiness = { strategyId: "s1", potReason: "The pot is empty", funds: [], assets: [] };
+const readiness = { strategyId: "s1", potReason: "The pot is empty", funds: [], assets: [], groups: [] };
 const preflight = {
   strategyId: "s1",
   chain: "solana",
@@ -86,10 +86,12 @@ describe("one-time run tools", () => {
       error: {
         code: "plan_changed",
         kind: "rejected",
+        category: "state",
         status: 409,
         message: "Request rejected (409): The confirmed plan no longer holds: fees rose",
         retryable: false,
         nextAction: "Prepare a new run (prepare_run) and ask the owner to confirm it.",
+        nextRetryAt: null,
       },
     });
     expect(textOf(result)).toContain("Next: Prepare a new run");

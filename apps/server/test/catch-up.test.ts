@@ -39,13 +39,16 @@ describe("migration v10", () => {
       insert.run("drift", "Drift", config({ rebalance: "drift" }));
       insert.run("weights", "Weights", config({ rebalance: "weights" }));
       insert.run("unset", "Saved without the field", config({})); // the old default was drift
+      first.exec(
+        "ALTER TABLE strategies DROP COLUMN lifecycle; ALTER TABLE strategies DROP COLUMN close_plan; ALTER TABLE strategies DROP COLUMN closed_at; ALTER TABLE credits DROP COLUMN source_strategy_id",
+      ); // v13
       first.exec("DROP INDEX credits_reserved; ALTER TABLE credits DROP COLUMN reserved_for; ALTER TABLE credits DROP COLUMN source_batch_id; DROP TABLE runs"); // v12
       first.exec("ALTER TABLE credits DROP COLUMN simulated; DROP TABLE asset_status"); // v11
       first.exec("DROP INDEX executions_not_before; ALTER TABLE executions DROP COLUMN not_before; PRAGMA user_version = 8");
       closeDb(first);
 
       const upgraded = openDb(path);
-      expect(upgraded.prepare("PRAGMA user_version").get()).toEqual({ user_version: 12 });
+      expect(upgraded.prepare("PRAGMA user_version").get()).toEqual({ user_version: 13 });
       const store = new Store(upgraded);
       const speed = (id: string) => {
         const s = store.getStrategy(id)!;

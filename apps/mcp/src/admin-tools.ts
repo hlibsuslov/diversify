@@ -245,7 +245,7 @@ export function adminTools(): Tool[] {
       name: "delete_strategy",
       title: "Delete a strategy",
       description:
-        "Delete a strategy. Refused here while it is enabled: disable it first (set_strategy_enabled) and check its pot with get_strategy. Needs the admin scope.",
+        "Delete a strategy no money ever went through (a draft). One that ran is refused by the server with has_history: close it with close_strategy instead, which keeps its history. Refused here while it is enabled. Needs the admin scope.",
       inputSchema: { strategyId: idField("Strategy") },
       annotations: CHANGES,
       async run({ strategyId }, { api }) {

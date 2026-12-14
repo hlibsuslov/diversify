@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { AssetHealth } from "./engine/asset-health.ts";
+import { Operations } from "./engine/operations.ts";
 import { setExplorerOverrides, type ProviderStatus } from "@diversify/shared";
 import { Auth } from "./api/auth.ts";
 import { analytics } from "./api/routes-strategies.ts";
@@ -35,6 +36,8 @@ export interface App {
   /** Owner reports and emergency controls over Telegram; polls only once configured. */
   telegram: TelegramBot;
   autoUnlocked: boolean;
+  /** Long tasks (quoting many tokens) run in the background, read by id. */
+  operations: Operations;
   /** Health of the outside providers the engine depends on: reference prices, RPC endpoints. */
   providerStatus(): ProviderStatus[];
   /** Starts background loops (monitor, executor, market data). Tests drive them manually instead. */
@@ -104,6 +107,7 @@ export async function createApp(config: Config, opts: { dbPath?: string } = {}):
     auth,
     autoUnlocked,
     providerStatus: () => [...catalog.references.status(), ...chains.providerStatus()],
+    operations: new Operations(store),
     telegram: new TelegramBot({ config, store, bus, vault, chains, prices, scheduler, analytics: (includePaper) => analytics(app, "all", includePaper) }),
     async start() {
       const startedAt = Date.now();

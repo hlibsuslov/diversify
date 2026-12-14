@@ -748,6 +748,12 @@ describe("readiness, the way the owner and an agent see it", () => {
     expect(res.body.potReason).toMatch(/the pot's money is kept for .*INTUx/);
     expect(res.body.assets.filter((a) => a.state === "ready")).toEqual([]);
     expect(res.body.funds).toEqual([{ asset: mUSD, available: heldBack.toString(), reserved: "0" }]);
+    // One line per reason, not one per token: what an owner reads first.
+    const group = (state: string) => res.body.groups.find((g) => g.state === state);
+    expect(group("no_route")).toMatchObject({ count: 1, symbols: ["INTUx"], kept: true, nextCheckAt: of("INTU").nextCheckAt });
+    expect(group("low_liquidity")).toMatchObject({ count: THIN.size });
+    expect(group("no_reference_price")).toMatchObject({ count: NO_REFERENCE.size });
+    expect(res.body.groups.reduce((n, g) => n + g.count, 0)).toBe(res.body.assets.length);
 
     const providers = await call<import("@diversify/shared").ProviderStatus[]>("GET", "/api/diagnostics/providers");
     expect(providers.body.find((p) => p.id === "xstocks")).toMatchObject({ configured: true, state: "healthy" });
@@ -1278,5 +1284,115 @@ describe("tokenized stocks on a weekend: the protection holds, preview and execu
     expect(done.filter((e) => e.status === "confirmed")).toEqual([]); // nothing bought without a current share price
     expect(books(s.id).available).toBe(DEPOSIT); // every unit still there, kept for its token
     expect(app.store.openCredits(s.id).every((c) => c.reservedFor !== null)).toBe(true);
+  });
+});
+
+describe("tradability: buy and sell quotes at sizes, never TVL", () => {
+  type Op = import("@diversify/shared").Operation;
+  type T = import("@diversify/shared").Tradability;
+  async function assess(tokens: string[], sizesUsd?: number[], headers?: Record<string, string>): Promise<T[]> {
+    const started = await call<Op>("POST", "/api/tradability", { chain: "mock", tokens, ...(sizesUsd ? { sizesUsd } : {}) }, headers);
+    expect(started.status, JSON.stringify(started.body)).toBe(200);
+    for (let i = 0; i < 200; i++) {
+      const op = (await call<Op>("GET", `/api/operations/${started.body.id}`, undefined, headers)).body;
+      if (op.status !== "running") {
+        expect(op.status, op.error ?? "").toBe("done");
+        return op.result as T[];
+      }
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    throw new Error("operation did not finish");
+  }
+
+  it("tells a tradable token, a thin pool, a missing route and a reference problem apart, at each size", async () => {
+    const [aapl, orcl, intu, now] = await assess([tokenOf("AAPL"), tokenOf("ORCL"), INTU, tokenOf("NOW")], [1, 10, 100]);
+    expect(aapl!.sizes.map((s) => s.status)).toEqual(["TRADABLE", "TRADABLE", "TRADABLE"]);
+    expect(aapl!.sizes[0]!.sell).toMatchObject({ executable: true });
+    expect(aapl!.sizes[0]!.roundTripCostPct).toBeGreaterThan(0); // two pool fees: in and out
+    expect(aapl!.maxTradableUsd).toBe(100);
+    expect(orcl!.sizes.every((s) => s.status === "EXCESSIVE_PRICE_IMPACT")).toBe(true); // a $10 pool
+    expect(intu!.sizes[0]).toMatchObject({ status: "NO_BUY_ROUTE", buy: null });
+    expect(now!.sizes[0]).toMatchObject({ status: "REFERENCE_PRICE_UNAVAILABLE", reason: expect.stringMatching(/reference/) });
+    // Kept: the last assessment of a token, with its time.
+    expect((await call<T>("GET", `/api/tradability/mock/${tokenOf("AAPL")}`)).body.checkedAt).toBe(aapl!.checkedAt);
+  });
+
+  it("a token that can be bought but not sold back is NO_SELL_ROUTE, and a failing venue is PROVIDER_UNAVAILABLE, not 'no liquidity'", async () => {
+    const real = (await import("../src/chains/mock/driver.ts")).MockDriver.prototype.quote;
+    vi.spyOn(app.chains.mock, "quote").mockImplementation(async (req) => {
+      if (req.assetIn === tokenOf("MSFT")) throw new JupiterError("Jupiter quote failed (HTTP 400): no routes", 400, "NO_ROUTES_FOUND");
+      if (req.assetOut === tokenOf("TSLA")) throw new JupiterError("Jupiter rate limit reached (HTTP 429)", 429, null);
+      return real.call(app.chains.mock, req);
+    });
+    const [msft, tsla] = await assess([tokenOf("MSFT"), tokenOf("TSLA")], [1]);
+    expect(msft!.sizes[0]).toMatchObject({ status: "NO_SELL_ROUTE", buy: { executable: true }, sell: null });
+    expect(tsla!.sizes[0]).toMatchObject({ status: "PROVIDER_UNAVAILABLE" });
+  });
+
+  it("an address not in the catalog is refused, never imported", async () => {
+    const res = await call<{ error: string }>("POST", "/api/tradability", { chain: "mock", tokens: ["0x00000000000000000000000000000000000dead1"] });
+    expect(res.body).toMatchObject({ error: "not_in_catalog" });
+  });
+
+  it("an assessment is bounded: too many token sizes at once are refused with what to do instead", async () => {
+    const res = await call<{ error: string; nextAction: string }>("POST", "/api/tradability", {
+      chain: "mock",
+      tokens: TICKERS.map(tokenOf),
+      sizesUsd: [1, 10, 100, 1000],
+    });
+    expect(res.status).toBe(400);
+    expect(res.body).toMatchObject({ error: "too_large", nextAction: expect.stringMatching(/Split/) });
+  });
+
+  it("on a weekend a stock's quotes exist but the market is closed for a strategy that needs a current share price", async () => {
+    vi.setSystemTime(new Date("2026-12-19T15:00:00Z"));
+    const [aapl] = await assess([tokenOf("AAPL")], [1]);
+    expect(aapl!.sizes[0]).toMatchObject({ status: "MARKET_CLOSED", buy: { executable: true } });
+  });
+
+  it("a basket is assessed with each token at its share of an amount, and a read-only key may do it", async () => {
+    const w = await setupWallet();
+    const s = await techFuture20(w.id, { enabled: false });
+    const key = await call<{ secret: string }>("POST", "/api/api-keys", { name: "analyst", scope: "read" });
+    const auth = { authorization: `Bearer ${key.body.secret}` };
+    const basketId = (s.allocation as { basketId: string }).basketId;
+    const started = await call<Op>("POST", `/api/baskets/${basketId}/tradability`, { amountUsd: 3.8 }, auth);
+    expect(started.status).toBe(200);
+    let op = started.body;
+    for (let i = 0; i < 400 && op.status === "running"; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      op = (await call<Op>("GET", `/api/operations/${op.id}`, undefined, auth)).body;
+    }
+    const result = op.result as T[];
+    expect(result).toHaveLength(20);
+    expect(result.every((t) => t.sizes[0]!.usd === 0.19)).toBe(true);
+    expect(op.progress).toEqual({ done: 20, total: 20 });
+  });
+
+  it("groups the representations of one share across issuers, each with its own assessment", async () => {
+    // A second issuer's token of the same share (an Ondo-style representation).
+    registerMockToken({ address: "0x0000000000000000000000000000000000000aa1", symbol: "AAPLon", name: "Apple (Ondo Tokenized)", decimals: 8, priceUsd: 200 });
+    await app.catalog.ensure("mock", "0x0000000000000000000000000000000000000aa1");
+    app.store.setTokenStock("mock", "0x0000000000000000000000000000000000000aa1", {
+      provider: "ondo",
+      ticker: "AAPL",
+      isin: "US0378331005",
+      halted: false,
+      multiplier: 1,
+      referencePriceUsd: null,
+      referenceAt: null,
+    });
+    await assess([tokenOf("AAPL")], [1]);
+    const groups = (
+      await call<{ underlying: string; isin: string | null; representations: { symbol: string; provider: string; tradability: unknown }[] }[]>(
+        "GET",
+        "/api/assets/representations?query=AAPL",
+      )
+    ).body;
+    const aapl = groups.find((g) => g.underlying === "AAPL")!;
+    expect(aapl.isin).toBe("US0378331005");
+    expect(aapl.representations.map((r) => `${r.symbol}/${r.provider}`).sort()).toEqual(["AAPLon/ondo", "AAPLx/xstocks"]);
+    expect(aapl.representations.find((r) => r.symbol === "AAPLx")!.tradability).toMatchObject({ status: "TRADABLE" });
+    expect(aapl.representations.find((r) => r.symbol === "AAPLon")!.tradability).toBeNull(); // not assumed equal to AAPLx
   });
 });

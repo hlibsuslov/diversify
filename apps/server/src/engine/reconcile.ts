@@ -10,7 +10,8 @@ import { redactSecrets } from "../lib/redact.ts";
 /**
  * Reconciliation: checks every strategy's books (real money only) against the identity
  *
- *   deposited = available + ignored + spent + in flight + kept as cash + unbacked + orphaned + unexplained
+ *   deposited + transferred in = available + ignored + spent + in flight + kept as cash + unbacked + orphaned
+ *                                + transferred out + released + unexplained
  *
  * per input asset, where deposited is what deposits and wallet fundings credited to the pot, available the open credits,
  * ignored the dust set aside, spent what confirmed buys paid, in flight what open buys hold, kept as cash the stablecoin share
@@ -55,6 +56,9 @@ export interface AssetLedger {
   orphaned: string;
   /** Returned to the pot by settled buys: already counted in available (or spent again by later batches). */
   returned: string;
+  transferredIn: string;
+  transferredOut: string;
+  released: string;
   unexplained: string;
 }
 
@@ -159,6 +163,9 @@ interface Bucket {
   orphaned: bigint;
   returned: bigint;
   consumed: bigint;
+  transferredIn: bigint;
+  transferredOut: bigint;
+  released: bigint;
 }
 const emptyBucket = (): Bucket => ({
   deposited: 0n,
@@ -171,6 +178,9 @@ const emptyBucket = (): Bucket => ({
   orphaned: 0n,
   returned: 0n,
   consumed: 0n,
+  transferredIn: 0n,
+  transferredOut: 0n,
+  released: 0n,
 });
 
 interface CreditDbRow {
@@ -179,6 +189,7 @@ interface CreditDbRow {
   deposit_id: string | null;
   source_execution_id: string | null;
   source_batch_id: string | null;
+  source_strategy_id: string | null;
   batch_id: string | null;
 }
 
@@ -195,15 +206,20 @@ export function reconcileStrategy(store: Store, strategyId: string): StrategyRec
   };
 
   const credits = store.db
-    .prepare("SELECT asset, amount, deposit_id, source_execution_id, source_batch_id, batch_id FROM credits WHERE strategy_id = ? AND simulated = 0")
+    .prepare(
+      "SELECT asset, amount, deposit_id, source_execution_id, source_batch_id, source_strategy_id, batch_id FROM credits WHERE strategy_id = ? AND simulated = 0",
+    )
     .all(strategyId) as unknown as CreditDbRow[];
   for (const c of credits) {
     const b = bucket(c.asset);
     const amount = BigInt(c.amount);
     // Money a buy gave back, or a batch kept for a token, came out of the pot before: only the rest came in from outside.
-    if (c.source_execution_id === null && c.source_batch_id === null) b.deposited += amount;
+    if (c.source_strategy_id !== null) b.transferredIn += amount;
+    else if (c.source_execution_id === null && c.source_batch_id === null) b.deposited += amount;
     if (c.batch_id === null) b.available += amount;
     else if (c.batch_id.startsWith("ignored:")) b.ignored += amount;
+    else if (c.batch_id.startsWith("transfer:")) b.transferredOut += amount;
+    else if (c.batch_id.startsWith("released:")) b.released += amount;
     else b.consumed += amount;
   }
 
@@ -253,8 +269,8 @@ export function reconcileStrategy(store: Store, strategyId: string): StrategyRec
   const assets: AssetLedger[] = [];
   for (const [asset, b] of buckets) {
     // The money of this asset that left the pot and is accounted for by a buy, a cash share or a set-aside.
-    const accounted = b.available + b.ignored + b.spent + b.inFlight + b.cashKept + b.unbacked + b.orphaned;
-    const unexplained = b.deposited - accounted;
+    const accounted = b.available + b.ignored + b.spent + b.inFlight + b.cashKept + b.unbacked + b.orphaned + b.transferredOut + b.released;
+    const unexplained = b.deposited + b.transferredIn - accounted;
     if (unexplained !== 0n || b.orphaned > 0n) balanced = false;
     assets.push({
       asset,
@@ -267,6 +283,9 @@ export function reconcileStrategy(store: Store, strategyId: string): StrategyRec
       unbacked: b.unbacked.toString(),
       orphaned: b.orphaned.toString(),
       returned: b.returned.toString(),
+      transferredIn: b.transferredIn.toString(),
+      transferredOut: b.transferredOut.toString(),
+      released: b.released.toString(),
       unexplained: unexplained.toString(),
     });
   }

@@ -1,5 +1,5 @@
 import { useRef } from "react";
-import { EllipsisVerticalIcon, EyeIcon, PencilIcon, PlayIcon, QrCodeIcon, Trash2Icon, WalletIcon, type LucideIcon } from "lucide-react";
+import { ArchiveIcon, EllipsisVerticalIcon, EyeIcon, PencilIcon, PlayIcon, QrCodeIcon, Trash2Icon, WalletIcon, type LucideIcon } from "lucide-react";
 import type { Strategy } from "@diversify/shared";
 import { Button } from "@/components/ui/button";
 import {
@@ -79,6 +79,8 @@ function Group({ title, children }: { title: string; children: React.ReactNode }
 export function CardControls({ strategy: s, onOpen, onToggle, onRunNow, onFund, onDelete }: { strategy: Strategy } & CardActions) {
   const t = useT();
   const pot = s.state.potUsd ?? 0;
+  // Closed, waiting for buys already sent to settle: nothing can be started or changed any more.
+  const closing = s.lifecycle === "closing" || s.lifecycle === "settlement_pending";
   const trigger = useRef<HTMLButtonElement>(null);
   const chosen = useRef<(() => void) | null>(null);
   /**
@@ -100,6 +102,7 @@ export function CardControls({ strategy: s, onOpen, onToggle, onRunNow, onFund, 
     <div className="relative z-10 flex items-center gap-1.5">
       <Switch
         checked={s.enabled}
+        disabled={closing}
         onCheckedChange={(v) => onToggle(s, v)}
         aria-label={t(s.enabled ? "home.brief.pause" : "home.brief.start", { name: s.name })}
       />
@@ -121,14 +124,14 @@ export function CardControls({ strategy: s, onOpen, onToggle, onRunNow, onFund, 
               icon={PlayIcon}
               label={t("strategies.card.spendPot")}
               hint={pot === 0 ? t("strategies.menu.spendEmpty") : t("strategies.menu.spendHint", { amount: formatUsd(pot) })}
-              disabled={pot === 0}
+              disabled={pot === 0 || closing}
               onSelect={choose(() => onRunNow(s))}
             />
             <MenuItem
               icon={WalletIcon}
               label={t("strategies.card.useBalance")}
               hint={s.enabled ? t("strategies.menu.balanceHint") : t("strategies.menu.balancePaused")}
-              disabled={!s.enabled}
+              disabled={!s.enabled || closing}
               onSelect={choose(() => onFund(s))}
             />
             <MenuItem
@@ -140,7 +143,13 @@ export function CardControls({ strategy: s, onOpen, onToggle, onRunNow, onFund, 
           </Group>
           <DropdownMenuSeparator />
           <Group title={t("strategies.menu.groupConfigure")}>
-            <MenuItem icon={PencilIcon} label={t("strategies.menu.edit")} hint={t("strategies.menu.editHint")} onSelect={choose(() => onOpen(s, "settings"))} />
+            <MenuItem
+              icon={PencilIcon}
+              label={t("strategies.menu.edit")}
+              hint={t("strategies.menu.editHint")}
+              disabled={closing}
+              onSelect={choose(() => onOpen(s, "settings"))}
+            />
             <MenuItem
               icon={QrCodeIcon}
               label={t("strategies.deposit.title")}
@@ -149,11 +158,13 @@ export function CardControls({ strategy: s, onOpen, onToggle, onRunNow, onFund, 
             />
           </Group>
           <DropdownMenuSeparator />
+          {/* A draft (nothing ever moved) is deleted; any other strategy is closed and archived with its history. */}
           <MenuItem
-            icon={Trash2Icon}
-            label={t("strategies.card.delete")}
-            hint={t("strategies.menu.deleteHint")}
+            icon={s.lifecycle === "draft" ? Trash2Icon : ArchiveIcon}
+            label={t(s.lifecycle === "draft" ? "strategies.card.delete" : "strategies.card.close")}
+            hint={t(s.lifecycle === "draft" ? "strategies.menu.deleteHint" : "strategies.menu.closeHint")}
             destructive
+            disabled={closing}
             onSelect={choose(() => onDelete(s))}
           />
         </DropdownMenuContent>

@@ -1,0 +1,106 @@
+import { z } from "zod";
+import { BaseUnits } from "./api.ts";
+import { ChainKey } from "./chains.ts";
+
+/**
+ * Whether a token can actually be bought, and sold back, for a given amount: measured from quotes (stablecoin → token → stablecoin,
+ * never executed), not from pool TVL. UNKNOWN never means "no liquidity": it means it couldn't be told.
+ */
+export const TradabilityStatus = z.enum([
+  "TRADABLE",
+  "TRADABLE_WITH_LIMITS",
+  "INSUFFICIENT_LIQUIDITY",
+  "EXCESSIVE_PRICE_IMPACT",
+  "NO_BUY_ROUTE",
+  "NO_SELL_ROUTE",
+  "MARKET_CLOSED",
+  "REFERENCE_PRICE_UNAVAILABLE",
+  "STALE_DATA",
+  "PROVIDER_UNAVAILABLE",
+  "ACCESS_RESTRICTED",
+  "HALTED",
+  "INSUFFICIENT_GAS",
+  "UNKNOWN",
+]);
+export type TradabilityStatus = z.infer<typeof TradabilityStatus>;
+
+export const VenueQuote = z.object({
+  /** jupiter-metis (executable here), jupiter-order (quotes only), uniswap-v3, … */
+  source: z.string(),
+  router: z.string().nullable(),
+  /** Whether this engine can execute through it. */
+  executable: z.boolean(),
+  amountOut: BaseUnits.nullable(),
+  priceImpactBps: z.number().nullable(),
+  error: z.string().nullable(),
+});
+
+export const SizeAssessment = z.object({
+  usd: z.number(),
+  /** The input actually quoted (base units of the quote asset). */
+  amountIn: BaseUnits,
+  status: TradabilityStatus,
+  reason: z.string().nullable(),
+  /** The executable buy route. */
+  buy: VenueQuote.nullable(),
+  /** Selling back what the buy would get, through the executable route: the way out. */
+  sell: VenueQuote.nullable(),
+  /** What venues the engine only reads offered for the same buy (an RFQ maker may price far better than the AMM route). */
+  alternatives: z.array(VenueQuote),
+  /** In and straight back out, as a share of the input (spread, impact and venue fees together; network fees not included). */
+  roundTripCostPct: z.number().nullable(),
+  /** The buy's price against the reference share price (tokenized stocks); null without one. */
+  referenceDeviationPct: z.number().nullable(),
+});
+
+export const Tradability = z.object({
+  chain: ChainKey,
+  token: z.string(),
+  symbol: z.string().nullable(),
+  quoteAsset: z.string(),
+  /** When the quotes were taken (they age fast). */
+  checkedAt: z.string(),
+  sizes: z.array(SizeAssessment),
+  /** The largest size of the ladder that is TRADABLE or TRADABLE_WITH_LIMITS, USD; null when none. */
+  maxTradableUsd: z.number().nullable(),
+  /** The status at the smallest size quoted; larger sizes are in `sizes`, the largest that works in maxTradableUsd. */
+  status: TradabilityStatus,
+});
+export type Tradability = z.infer<typeof Tradability>;
+
+export const TradabilityRequest = z.strictObject({
+  chain: ChainKey,
+  tokens: z.array(z.string().min(1)).min(1).max(50),
+  /** USD sizes to quote; default [1, 10, 100]. At most 11. */
+  sizesUsd: z.array(z.number().positive().max(1_000_000)).min(1).max(11).optional(),
+  /** Above this price impact a size is EXCESSIVE_PRICE_IMPACT (default 300 = 3%). */
+  maxImpactBps: z.number().int().min(1).max(10_000).optional(),
+});
+
+/** A long task (many quotes): started, then read by id until done. */
+export const Operation = z.object({
+  id: z.string(),
+  kind: z.string(),
+  status: z.enum(["running", "done", "failed", "interrupted"]),
+  progress: z.object({ done: z.number().int(), total: z.number().int() }),
+  result: z.unknown().nullable(),
+  error: z.string().nullable(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+});
+export type Operation = z.infer<typeof Operation>;
+
+/** What this installation can do: chains, venues (executable or quotes only), reference sources, issuers in its catalog. */
+export const Capabilities = z.object({
+  chains: z.array(
+    z.object({
+      chain: ChainKey,
+      enabled: z.boolean(),
+      venues: z.array(z.object({ id: z.string(), executable: z.boolean(), note: z.string() })),
+    }),
+  ),
+  referencePrices: z.array(z.object({ id: z.string(), configured: z.boolean(), note: z.string() })),
+  issuers: z.array(z.object({ provider: z.string(), chain: ChainKey, tokens: z.number().int(), withLiquidity: z.number().int() })),
+  features: z.array(z.string()),
+});
+export type Capabilities = z.infer<typeof Capabilities>;

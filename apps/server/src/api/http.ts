@@ -28,6 +28,7 @@ import { registerStrategyRoutes } from "./routes-strategies.ts";
 import { registerTradingRoutes } from "./routes-trading.ts";
 import { registerDiagnosticsRoutes } from "./routes-diagnostics.ts";
 import { registerRunRoutes } from "./routes-runs.ts";
+import { registerAssetRoutes } from "./routes-assets.ts";
 
 declare module "fastify" {
   interface FastifyRequest {
@@ -85,6 +86,9 @@ export function apiKeyAllowed(scope: Principal["scope"], method: string, url: st
     /^\/api\/trade\/quote$/,
     /^\/api\/strategies\/[^/]+\/preview$/,
     /^\/api\/strategies\/[^/]+\/next-split$/,
+    // Tradability: quotes only, nothing moves.
+    /^\/api\/tradability$/,
+    /^\/api\/baskets\/[^/]+\/tradability$/,
     /^\/api\/tokens\/[^/]+\/[^/]+\/refresh$/,
   ];
   if (method === "POST" && readPosts.some((r) => r.test(path))) return true;
@@ -160,6 +164,7 @@ export async function buildServer(app: App): Promise<FastifyInstance> {
   registerTradingRoutes(api, app);
   registerDiagnosticsRoutes(api, app);
   registerRunRoutes(api, app);
+  registerAssetRoutes(api, app);
   registerStrategyRoutes(api, app);
   registerIntegrationRoutes(api, app);
   registerBookRoutes(api, app);

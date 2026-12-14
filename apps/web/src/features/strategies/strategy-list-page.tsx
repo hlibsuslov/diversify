@@ -18,6 +18,7 @@ import { formatPct, formatUsd } from "@/lib/format";
 import { useRich, useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { WithdrawDialog } from "@/features/wallets/withdraw-dialog";
+import { ArchivedStrategies } from "./archived-strategies";
 import { DeleteStrategyDialog } from "./delete-strategy-dialog";
 import { StrategiesNav } from "./strategies-nav";
 import { StrategyCard } from "./strategy-card";
@@ -177,6 +178,7 @@ export default function StrategyListPage() {
           ))}
         </div>
       )}
+      {!loading && !error && <ArchivedStrategies walletLabel={walletLabel} />}
       <StrategyDialog
         target={target}
         wallets={wallets.data ?? []}

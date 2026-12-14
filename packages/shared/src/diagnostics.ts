@@ -56,6 +56,12 @@ export const AssetLedger = z.object({
   unbacked: BaseUnits,
   orphaned: BaseUnits,
   returned: BaseUnits,
+  /** Moved here from a closed strategy on the same wallet (counted with deposited). */
+  transferredIn: BaseUnits,
+  /** Moved to another strategy when this one closed. */
+  transferredOut: BaseUnits,
+  /** Released to the wallet when this one closed: no longer set aside for any strategy. */
+  released: BaseUnits,
   unexplained: SignedUnits,
 });
 
@@ -181,5 +187,20 @@ export const StrategyReadiness = z.object({
   /** Per input asset: what the pot holds (available) and what open buys hold (reserved). */
   funds: z.array(z.object({ asset: z.string(), available: BaseUnits, reserved: BaseUnits })),
   assets: z.array(AssetReadiness),
+  /**
+   * The tokens that wait, one line per reason ("12 tokens wait for the market session, their money kept, next check 15:30"),
+   * so a basket of 20 stocks on a weekend reads as one fact, not 20.
+   */
+  groups: z.array(
+    z.object({
+      state: AssetReadinessState,
+      count: z.number().int(),
+      symbols: z.array(z.string()),
+      /** Whether money is kept in the pot for any of them (policy "keep"). */
+      kept: z.boolean(),
+      /** The earliest next check among them. */
+      nextCheckAt: z.string().nullable(),
+    }),
+  ),
 });
 export type StrategyReadiness = z.infer<typeof StrategyReadiness>;

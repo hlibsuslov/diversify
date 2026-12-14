@@ -11,6 +11,7 @@ import type { EventBus } from "./events.ts";
 import { buyFee, feeFloor, legFloor, minBuyUsd, usdText, type AssetFee } from "./fees.ts";
 import { isUsMarketOpen, nextUsMarketOpen, stockLegWaits, utcMinute } from "./market-hours.ts";
 import { readOwed, writeOwed } from "./owed.ts";
+import { finishClosing } from "./lifecycle.ts";
 import { isStable, STABLECOINS, type PriceService } from "./prices.ts";
 
 interface PotGroup {
@@ -146,7 +147,10 @@ export class BatchScheduler {
   }
 
   async tick(): Promise<void> {
-    if (this.running || this.store.getSettings().killSwitch) return;
+    if (this.running) return;
+    // Closed strategies whose buys have settled are archived (book-keeping only: nothing is signed, so not under the kill switch).
+    for (const name of finishClosing(this.store)) this.bus.log("info", "strategies", `Strategy '${name}' archived: its last buys settled`);
+    if (this.store.getSettings().killSwitch) return;
     this.running = true;
     try {
       for (const s of this.store.listStrategies()) {

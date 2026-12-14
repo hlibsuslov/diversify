@@ -138,6 +138,8 @@ export function strategyFixture(overrides: Record<string, unknown> = {}) {
     id: "s1",
     name: "Weekly blue chips",
     enabled: false,
+    lifecycle: "paused",
+    closedAt: null,
     walletId: "w1",
     chain: "ethereum",
     triggerAssets: ["*"],

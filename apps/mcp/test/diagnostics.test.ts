@@ -8,6 +8,7 @@ const readiness = {
   strategyId: "s1",
   potReason: null,
   funds: [{ asset: "mUSD", available: "1140000", reserved: "0" }],
+  groups: [{ state: "no_route", count: 1, symbols: ["INTUx"], kept: true, nextCheckAt: "2026-12-16T16:00:00.000Z" }],
   assets: [
     {
       token: "INTU",
@@ -50,6 +51,7 @@ describe("diagnostics tools", () => {
     expect(text).toContain("«INTUx» 5.00%: no_route; «the token is not tradable: TOKEN_NOT_TRADABLE»; next check 2026-12-16T16:00:00.000Z; owed $0.19");
     expect(text).toContain("«AAPLx» 5.00%: ready; $0.06 planned; reference $200.00 from xstocks (quoted time unknown, fetched 2026-12-16T15:00:00.000Z)");
     expect(text).toContain("mUSD: available 1140000, reserved 0");
+    expect(text).toContain("1 token(s) no_route, their money kept, next check 2026-12-16T16:00:00.000Z: «INTUx»");
     expect(result.structuredContent).toEqual({ readiness });
   });
 
@@ -106,6 +108,9 @@ describe("diagnostics tools", () => {
                   unbacked: "0",
                   orphaned: "630202",
                   returned: "0",
+                  transferredIn: "0",
+                  transferredOut: "0",
+                  released: "0",
                   unexplained: "0",
                 },
               ],

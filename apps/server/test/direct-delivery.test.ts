@@ -937,7 +937,7 @@ describe("own deliveries are not deposits", () => {
   });
 });
 
-describe("a deleted strategy's funds", () => {
+describe("a closed strategy's funds", () => {
   it("stay on its wallet with the key, fund nothing that arrives there later, and can be swept to another strategy", async () => {
     // The panel asks the owner what to do with them (sweep, or keep them unassigned) and relies on exactly this.
     const old = await setupWallet("Old strategy");
@@ -948,8 +948,13 @@ describe("a deleted strategy's funds", () => {
     await app.monitor.tick("mock");
     expect(app.store.openCredits(gone.id)).toHaveLength(1);
 
-    expect((await call("DELETE", `/api/strategies/${gone.id}`)).status).toBe(200);
-    expect((await call<Strategy[]>("GET", "/api/strategies")).body.map((s) => s.walletId)).toEqual([target.id]);
+    // Deleting would erase its history: it is closed instead, its pot released (the money stays on its wallet).
+    expect((await call("DELETE", `/api/strategies/${gone.id}`)).status).toBe(409);
+    expect((await call("POST", `/api/strategies/${gone.id}/close`, { pot: { action: "release" }, confirm: "CLOSE STRATEGY" })).status).toBe(200);
+    expect((await call<Strategy[]>("GET", "/api/strategies")).body.map((s) => [s.walletId, s.lifecycle])).toEqual([
+      [old.id, "archived"],
+      [target.id, "active"],
+    ]);
     expect((await call<Wallet[]>("GET", "/api/wallets")).body.find((w) => w.id === old.id)).toMatchObject({
       address: old.address,
       hasKey: true,
@@ -967,7 +972,7 @@ describe("a deleted strategy's funds", () => {
       )
       .all(old.id, mUSD);
     expect(later).toEqual([
-      { status: "confirmed", credits: 0 },
+      { status: "confirmed", credits: 1 }, // the closed strategy's own history, released
       { status: "confirmed", credits: 0 },
     ]);
     expect(app.store.listExecutions({ walletId: old.id, limit: 10, offset: 0 }).total).toBe(0);

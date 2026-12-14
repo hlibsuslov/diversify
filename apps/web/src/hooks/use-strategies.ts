@@ -1,11 +1,51 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { FundingSource, SplitPreview, SplitPreviewRequest, Strategy, StrategyFundResult, StrategyInput, StrategyReadiness } from "@diversify/shared";
+import { CLOSE_CONFIRMATION } from "@diversify/shared";
+import type {
+  ClosePotAction,
+  FundingSource,
+  SplitPreview,
+  SplitPreviewRequest,
+  Strategy,
+  StrategyClosePreview,
+  StrategyCloseResult,
+  StrategyFundResult,
+  StrategyInput,
+  StrategyReadiness,
+} from "@diversify/shared";
 import type { BatchPreview } from "@/lib/types";
 import { api } from "@/lib/api";
 import { qk } from "@/lib/query-keys";
 
+const fetchStrategies = () => api.get<Strategy[]>("/strategies");
+const notArchived = (list: Strategy[]) => list.filter((s) => s.lifecycle !== "archived");
+const archivedOnly = (list: Strategy[]) => list.filter((s) => s.lifecycle === "archived");
+
+/** The strategies in use: an archived one is history only, kept out of every list, total and wallet grouping. */
 export function useStrategies() {
-  return useQuery({ queryKey: qk.strategies, queryFn: () => api.get<Strategy[]>("/strategies"), placeholderData: keepPreviousData });
+  return useQuery({ queryKey: qk.strategies, queryFn: fetchStrategies, placeholderData: keepPreviousData, select: notArchived });
+}
+
+/** Closed and archived strategies: read-only, their history kept. */
+export function useArchivedStrategies() {
+  return useQuery({ queryKey: qk.strategies, queryFn: fetchStrategies, placeholderData: keepPreviousData, select: archivedOnly });
+}
+
+/** What closing a strategy would do: unsigned buys cancelled, the pot and where it can go, buys still settling. */
+export function useClosePreview(strategyId: string | undefined) {
+  return useQuery({
+    queryKey: [...qk.strategies, "close-preview", strategyId],
+    queryFn: () => api.get<StrategyClosePreview>(`/strategies/${strategyId}/close-preview`),
+    enabled: strategyId !== undefined,
+  });
+}
+
+export function useCloseStrategy() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, pot }: { id: string; pot: ClosePotAction }) =>
+      api.post<StrategyCloseResult>(`/strategies/${id}/close`, { pot, confirm: CLOSE_CONFIRMATION }),
+    onSuccess: () => Promise.all([qc.invalidateQueries({ queryKey: qk.strategies }), qc.invalidateQueries({ queryKey: qk.overview })]),
+  });
 }
 
 export function useSaveStrategy() {

@@ -33,6 +33,7 @@ import {
 import { DiversifyApiError } from "./client.ts";
 import { adminTools } from "./admin-tools.ts";
 import { runAdminTools, runReadTools } from "./run-tools.ts";
+import { assetAdminTools, assetReadTools } from "./asset-tools.ts";
 import {
   addressBookText,
   analyticsText,
@@ -435,8 +436,20 @@ function readTools(): Tool[] {
           return `- ${bits.join("; ")}`;
         });
         const funds = r.funds.map((f) => `${f.asset}: available ${f.available}, reserved ${f.reserved} (base units)`);
+        const groups = r.groups.map(
+          (g) =>
+            `${g.count} token(s) ${g.state}${g.kept ? ", their money kept" : ""}${g.nextCheckAt ? `, next check ${g.nextCheckAt}` : ""}: ${g.symbols
+              .slice(0, 12)
+              .map((x) => untrusted(x, 24))
+              .join(", ")}${g.symbols.length > 12 ? ", ..." : ""}`,
+        );
         return {
-          text: [`Pot: ${r.potReason ? untrusted(r.potReason, 300) : "a batch would be planned now"}`, ...funds, ...lines].join("\n"),
+          text: [
+            `Pot: ${r.potReason ? untrusted(r.potReason, 300) : "a batch would be planned now"}`,
+            ...funds,
+            ...(groups.length ? ["Waiting, by reason:", ...groups, "Per token:"] : []),
+            ...lines,
+          ].join("\n"),
           data: { readiness: r },
         };
       },
@@ -631,7 +644,7 @@ function readTools(): Tool[] {
 }
 
 export function createTools(): Tool[] {
-  return [...readTools(), ...runReadTools(), ...adminTools(), ...runAdminTools()];
+  return [...readTools(), ...runReadTools(), ...assetReadTools(), ...adminTools(), ...runAdminTools(), ...assetAdminTools()];
 }
 
 /** Registers every tool on an MCP server. */
