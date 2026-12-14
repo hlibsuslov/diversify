@@ -263,6 +263,23 @@ export class Executor {
       return;
     }
     if (this.superseded(e)) return;
+    // Sending everything: the chain's coin goes last. The other assets of the same withdrawal pay their fees in it, so it waits
+    // until none of them is still to be sent (and is then sent as what is left, after the fee).
+    if (e.kind === "withdraw" && e.assetIn === NATIVE && typeof e.params.groupId === "string") {
+      const pending = this.store.db
+        .prepare(
+          "SELECT COUNT(*) n FROM executions WHERE kind = 'withdraw' AND wallet_id = ? AND id != ? AND asset_in != ? AND json_extract(params, '$.groupId') = ? AND status IN ('pending', 'quoted', 'simulated', 'signed', 'submitted', 'held')",
+        )
+        .get(e.walletId, e.id, NATIVE, e.params.groupId) as { n: number };
+      if (Number(pending.n) > 0) {
+        this.advance(e, PRE_SIGN, {
+          status: "pending",
+          error: "Waiting for the other assets of this withdrawal to go first",
+          nextAttemptAt: Date.now() + 10_000,
+        });
+        return;
+      }
+    }
     const opens = this.stockSessionClosed(e);
     if (opens) return this.waitForSession(e, PRE_SIGN, opens, e.attempts);
     // A token set aside (no route, no reference price, …) is not asked about again before its next check: the buy goes straight
@@ -467,8 +484,11 @@ export class Executor {
   private async prepareBuy(e: ExecutionRow, wallet: WalletRow, driver: ChainDriver): Promise<Prepared> {
     const settings = this.store.getSettings();
     const strategy = e.strategyId ? this.store.getStrategy(e.strategyId) : null;
-    // A one-time run's buys were confirmed for this batch and go ahead while the strategy itself is off.
-    if (e.kind === "auto_buy" && (!strategy || !(strategy.enabled || typeof e.params.runId === "string")))
+    // A one-time run's buys were confirmed for this batch and go ahead while the strategy itself is off; so do the buys of a
+    // final investment the owner chose when closing it.
+    const finalInvestment =
+      strategy?.lifecycle === "closing" && (this.store.closePlanOf(strategy.id) as { action?: string } | null)?.action === "final_investment";
+    if (e.kind === "auto_buy" && (!strategy || !(strategy.enabled || typeof e.params.runId === "string" || finalInvestment)))
       throw new SkipError("Strategy was disabled or deleted");
     const assetOut = e.assetOut!;
     const realFunds = !this.simulatedFunds(e);

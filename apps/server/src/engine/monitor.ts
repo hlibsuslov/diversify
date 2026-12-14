@@ -389,6 +389,19 @@ export class DepositMonitor {
         if (ours) own.set(row.id, ours);
         out.push(row);
         planDeposit(this.store, wallet, row); // only confirmed deposits are planned
+        // Money arriving on the wallet of strategies that are all closed is recorded, never invested by them and never sent back
+        // to its sender by itself: the owner is told, and decides.
+        if (!ignored) {
+          const own = this.store.listStrategies().filter((s) => s.walletId === wallet.id);
+          if (own.length > 0 && own.every((s) => s.lifecycle === "closing" || s.lifecycle === "archived")) {
+            this.bus.log(
+              "warn",
+              "deposit.closed_wallet",
+              `Funds arrived on ${wallet.label}, the wallet of a closed strategy: they stay on the wallet and are not invested. Send them or start a strategy on it.`,
+              { walletId: wallet.id, depositId: row.id, asset: row.asset, amount: row.amount },
+            );
+          }
+        }
       }
       if (result.cursor !== stored) this.store.setCursor(wallet.id, result.cursor);
       this.storeProbe(wallet.id, nextProbe);

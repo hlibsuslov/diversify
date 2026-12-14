@@ -25,6 +25,10 @@ import {
   WithdrawEstimateQuery,
   type ChainKey as ChainKeyT,
 } from "@diversify/shared";
+import { randomUUID } from "node:crypto";
+import { queueWithdrawal } from "../engine/withdrawals.ts";
+import { isBlockedAddress } from "../engine/primary-wallet.ts";
+import { BOOK_KEY, addressBook } from "../engine/address-book.ts";
 import { z } from "zod";
 import type { App } from "../app.ts";
 import { errorMessage } from "../chains/registry.ts";
@@ -280,39 +284,44 @@ export function registerTradingRoutes(r: ZodApi, app: App): void {
     const w = wallet(req.body.walletId);
     if (!driver(w.chain).isValidAddress(req.body.to)) throw new HttpError(400, "bad_address", "Invalid destination address");
     if (normalizeAsset(w.chain, req.body.to) === normalizeAsset(w.chain, w.address)) throw new HttpError(400, "same_wallet", "That is the same wallet");
+    // Zero, burn and system addresses: what is sent there is lost.
+    if (isBlockedAddress(w.chain, req.body.to))
+      throw new HttpError(400, "blocked_address", "That is a zero, burn or system address: nothing can be sent there");
     if (!isAllowedTransferDestination(app.store, w.chain, req.body.to)) {
-      throw new HttpError(400, "not_in_address_book", `${req.body.to} is neither in the address book nor one of your wallets on ${CHAINS[w.chain].name}`);
-    }
-    const { idempotencyKey, groupId } = req.body;
-    // One key, one transfer: the check and the insert are one transaction, so two requests racing can't both create one.
-    const created = app.store.transaction(() => {
-      if (idempotencyKey) {
-        const existing = app.store.db
-          .prepare("SELECT id FROM executions WHERE kind = 'withdraw' AND wallet_id = ? AND json_extract(params, '$.idempotencyKey') = ? LIMIT 1")
-          .get(w.id, idempotencyKey) as { id: string } | undefined;
-        if (existing) return { e: app.store.getExecution(existing.id)!, repeated: true };
+      const confirm = req.body.confirmNewAddress;
+      if (!confirm) {
+        throw new HttpError(
+          400,
+          "not_in_address_book",
+          `${req.body.to} is neither in the address book nor one of your wallets on ${CHAINS[w.chain].name}`,
+          "Confirm the new address with the master password (confirmNewAddress), or add it to the address book first.",
+        );
       }
-      const e = app.store.insertExecution({
-        kind: "withdraw",
-        mode: app.store.getSettings().tradingMode,
-        status: "pending",
-        chain: w.chain,
-        walletId: w.id,
-        depositId: null,
-        strategyId: null,
-        parentId: null,
-        assetIn: asset(w.chain, req.body.asset),
-        assetOut: null,
-        amountIn: req.body.amount,
-        toAddress: req.body.to,
-        params: { ...(idempotencyKey ? { idempotencyKey } : {}), ...(groupId ? { groupId } : {}) },
-      })!;
-      return { e, repeated: false };
+      // A new recipient takes what adding it to the address book takes: the master password, so a stolen session can't send out.
+      await app.vault.verifyPassword(confirm.password).catch((err: unknown) => {
+        app.bus.log("warn", "withdraw", "Withdrawal to a new address refused: wrong master password");
+        throw new HttpError(403, "bad_password", err instanceof Error ? err.message : "Wrong master password");
+      });
+      if (confirm.saveAs) {
+        const address = normalizeAsset(w.chain, req.body.to);
+        const book = addressBook(app.store);
+        if (!book.some((e) => e.chain === w.chain && e.address === address)) {
+          app.store.setKv(BOOK_KEY, [...book, { id: randomUUID(), chain: w.chain, address, label: confirm.saveAs, createdAt: new Date().toISOString() }]);
+          app.bus.log("warn", "address-book", `Address added to the book: ${confirm.saveAs} ${address} (${CHAINS[w.chain].name})`);
+        }
+      }
+      app.bus.log("warn", "withdraw", `Withdrawal to a new address confirmed by the owner: ${req.body.to}`, { walletId: w.id });
+    }
+    const created = queueWithdrawal(app.store, app.bus, w, {
+      asset: asset(w.chain, req.body.asset),
+      amount: req.body.amount,
+      to: req.body.to,
+      mode: app.store.getSettings().tradingMode,
+      ...(req.body.idempotencyKey ? { idempotencyKey: req.body.idempotencyKey } : {}),
+      ...(req.body.groupId ? { groupId: req.body.groupId } : {}),
     });
-    const e = created.e;
+    const e = app.store.getExecution(created.id)!;
     if (created.repeated) return publicExecution(e);
-    // A queued withdrawal is a normal financial event, not a warning.
-    app.bus.log("info", "withdraw", `Withdrawal queued from ${w.label} to ${req.body.to}`, { executionId: e.id, ...(groupId ? { groupId } : {}) });
     void app.executor.tick();
     return publicExecution(e);
   });

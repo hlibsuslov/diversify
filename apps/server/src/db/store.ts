@@ -1193,6 +1193,7 @@ function strategyRow(r: Row): StrategyRow {
     ...config,
     // Configs from before these policies: money of a token that can't be bought stays for it; closed-market stock buys wait.
     unavailableFunds: config.unavailableFunds ?? "keep",
+    onClose: config.onClose ?? "ask",
     stockRules: { ...config.stockRules, closedMarket: config.stockRules?.closedMarket ?? "wait" },
     catchUpBps,
     rebalance: rebalanceOf(catchUpBps),

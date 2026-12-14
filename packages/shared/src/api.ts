@@ -482,6 +482,11 @@ export const StrategyInput = z.object({
    */
   unavailableFunds: z.enum(["keep", "redistribute"]).default("keep"),
   /**
+   * What the close dialog proposes for the strategy's remaining pot: ask (the default), return to the chain's primary wallet, or keep
+   * it on the wallet. Only a suggestion: closing is always the owner's explicit action, and nothing is sent without it.
+   */
+  onClose: z.enum(["ask", "return_primary", "keep"]).default("ask"),
+  /**
    * Extra rules for tokenized stocks in the basket. Outside US market hours DEX prices drift without
    * an anchor, so by default stock legs wait for the session (crypto legs still buy), and every
    * stock buy must be within maxPremiumPct of the underlying share price.
@@ -901,6 +906,11 @@ export const Withdraw = z.object({
   idempotencyKey: z.string().min(8).max(100).optional(),
   /** Withdrawals sent together share it: GET /api/withdrawals/:groupId reports them as one operation. */
   groupId: z.string().min(8).max(100).optional(),
+  /**
+   * A recipient that is neither in the address book nor one of this installation's wallets: the owner confirms it with the master
+   * password (as adding it to the address book would), and may save it there under a name. Never accepted from an API key.
+   */
+  confirmNewAddress: z.object({ password: z.string().min(1), saveAs: z.string().min(1).max(64).optional() }).optional(),
 });
 
 /** Several withdrawals sent together: each asset's transfer on its own, and how many went through. */
