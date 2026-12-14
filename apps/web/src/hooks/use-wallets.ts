@@ -4,14 +4,16 @@ import {
   type Balance,
   type BuyFee,
   type ChainKey,
+  type CloseTokenAccountsResult,
   type Deposit,
   type Execution,
   type GasStatus,
+  type TokenAccounts,
   type Wallet,
   type WalletCreate,
   type WithdrawEstimate,
 } from "@diversify/shared";
-import type { Page, RevealedKey } from "@/lib/types";
+import type { ExecutionKind, Page, RevealedKey } from "@/lib/types";
 import { api } from "@/lib/api";
 import { qk } from "@/lib/query-keys";
 
@@ -113,11 +115,11 @@ export function useWithdrawEstimates(walletId: string, assets: string[], to: str
   });
 }
 
-/** The withdrawals just queued, refreshed by the live stream and, until every one has settled, every few seconds. */
-export function useTrackedWithdrawals(walletId: string, ids: string[]) {
+/** The executions of one kind just queued, refreshed by the live stream and, until every one has settled, every few seconds. */
+export function useTrackedExecutions(walletId: string, kind: ExecutionKind, ids: string[]) {
   return useQuery({
-    queryKey: qk.executions({ walletId, kind: "withdraw", tracked: ids }),
-    queryFn: ({ signal }) => api.get<Page<Execution>>("/executions", { walletId, kind: "withdraw", limit: 50 }, signal),
+    queryKey: qk.executions({ walletId, kind, tracked: ids }),
+    queryFn: ({ signal }) => api.get<Page<Execution>>("/executions", { walletId, kind, limit: 50 }, signal),
     enabled: ids.length > 0,
     select: (page) => page.items.filter((e) => ids.includes(e.id)),
     refetchInterval: (query) => {
@@ -145,6 +147,36 @@ export function useBuyFee(chain: ChainKey | undefined, walletId: string | undefi
     enabled: Boolean(chain),
     staleTime: 60_000,
     retry: false,
+  });
+}
+
+export const useTrackedWithdrawals = (walletId: string, ids: string[]) => useTrackedExecutions(walletId, "withdraw", ids);
+
+/** A Solana wallet's token accounts: which empty ones can be closed for their rent deposit, and why the others stay. Read from the chain every time. */
+export function useTokenAccounts(walletId: string | undefined) {
+  return useQuery({
+    queryKey: qk.tokenAccounts(walletId ?? ""),
+    queryFn: ({ signal }) => api.get<TokenAccounts>(`/wallets/${walletId}/token-accounts`, undefined, signal),
+    enabled: Boolean(walletId),
+    staleTime: 0,
+    gcTime: 0,
+    retry: false,
+  });
+}
+
+/** Queues the closing of token accounts (owner only). The same key asked again returns what the first call queued. */
+export function useCloseTokenAccounts() {
+  const qc = useQueryClient();
+  return useMutation({
+    meta: { silent: true },
+    mutationFn: (v: { walletId: string; accounts: string[]; idempotencyKey: string }) =>
+      api.post<CloseTokenAccountsResult>(`/wallets/${v.walletId}/close-token-accounts`, { accounts: v.accounts, idempotencyKey: v.idempotencyKey }),
+    onSuccess: (_d, v) =>
+      Promise.all([
+        qc.invalidateQueries({ queryKey: qk.tokenAccounts(v.walletId) }),
+        qc.invalidateQueries({ queryKey: qk.balances(v.walletId) }),
+        qc.invalidateQueries({ queryKey: qk.executionsAll }),
+      ]),
   });
 }
 

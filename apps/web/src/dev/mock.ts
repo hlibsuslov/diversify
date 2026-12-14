@@ -177,15 +177,20 @@ function quote(chain: ChainKey, assetIn: string, assetOut: string, amountIn: str
   };
 }
 
+/** What a confirmed close does to the wallet (its accounts go, its coin grows), by execution id. See POST /wallets/:id/close-token-accounts. */
+const closing = new Map<string, () => void>();
+
 function settle(ex: Execution, to: Execution["status"], delay = 1400, error?: string) {
   setTimeout(() => {
     ex.status = to;
     ex.updatedAt = new Date().toISOString();
     if (error) ex.error = error;
     if (to === "confirmed") {
-      ex.actualOut = ex.expectedOut;
+      // A close returns the rent: that is its output, as measured on the receipt.
+      ex.actualOut = ex.kind === "close_accounts" ? ex.amountIn : ex.expectedOut;
       ex.txHash = `0x${seed.hex(64)}`;
       ex.feeUsd = 1.42;
+      closing.get(ex.id)?.();
     }
     emit({ type: "execution", execution: { ...ex } });
   }, delay);
@@ -745,6 +750,199 @@ route("POST", "/convert/execute", ({ body }) => {
   return convertResultOf(String(body.groupId));
 });
 route("GET", "/convert/:groupId", ({ params }) => convertResultOf(params.groupId as string));
+// Token accounts of a Solana wallet, and reclaiming the rent of the empty ones.
+interface MockTokenAccount {
+  account: string;
+  mint: string;
+  program: "token" | "token-2022";
+  amount: bigint;
+  rent: bigint;
+  /** Why the account itself can't be closed, whatever the strategies do. */
+  block?: "withheld_fees";
+}
+const TOKEN_ACCOUNT_RENT = 2_039_280n;
+const TOKEN_ACCOUNT_RENT_2022 = 2_074_080n;
+/** The accounts per close transaction and what one costs, like the Solana driver. */
+const CLOSE_PER_TX = 20;
+const CLOSE_FEE_LAMPORTS = 5_020n;
+const mockTokenAccounts: Record<string, MockTokenAccount[]> = empty
+  ? {}
+  : {
+      // JUP is held (in use), BONK is what the strategy buys, USDC, RAYD and an airdropped token are empty and free to close, and one
+      // Token-2022 account holds transfer fees the issuer has not collected.
+      w_sol1: [
+        {
+          account: "5vNd8Qm3XcTbRk2YhJ7sLpA4wEfG9uZoCiVx6MnKtP1H",
+          mint: "JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN",
+          program: "token",
+          amount: 3_120_750_000n,
+          rent: TOKEN_ACCOUNT_RENT,
+        },
+        {
+          account: "8bYtF4kWq2ZnVc7RsMd9JhLx3PaEeUoGiTv5NrKyD6Cm",
+          mint: "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263",
+          program: "token",
+          amount: 0n,
+          rent: TOKEN_ACCOUNT_RENT,
+        },
+        {
+          account: "3mKpU7vXe9QtHb4ZnWc2RsLd8JfAyGoTiN5xVrCkE6Pq",
+          mint: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+          program: "token",
+          amount: 0n,
+          rent: TOKEN_ACCOUNT_RENT,
+        },
+        {
+          account: "Fd6RtYw2KnXq9PvBc4ZhMe7JsLa3UoGiTx5NrCkD8EmV",
+          mint: "7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU",
+          program: "token",
+          amount: 0n,
+          rent: TOKEN_ACCOUNT_RENT,
+        },
+        {
+          account: "9hLqW3eXk7ZtRb2YnVc4PsMd8JfAuGoTiN5xCrKyE6Dm",
+          mint: "Gh9ZwEmdLJ8DscKNTkTqPbNwLNNBjuSzaG9Vp2KGtKJr",
+          program: "token-2022",
+          amount: 0n,
+          rent: TOKEN_ACCOUNT_RENT_2022,
+        },
+        {
+          account: "Ke4PxZ7nWq3TbRc9YhVs2MdLa8JfUoGiTv5NrCkE6DmX",
+          mint: "2b1kV6DkPAnxd5ixfnxCpjxmKwqjjaYmCZfHsFu24GXo",
+          program: "token-2022",
+          amount: 0n,
+          rent: TOKEN_ACCOUNT_RENT_2022,
+          block: "withheld_fees",
+        },
+      ],
+    };
+
+/** The open strategy of this wallet that buys, pays with or keeps the token, as the server finds it (engine/token-accounts.ts). */
+function strategyUsing(w: Wallet, mint: string): string | null {
+  for (const st of db.strategies) {
+    if (st.walletId !== w.id || st.lifecycle === "closing" || st.lifecycle === "archived") continue;
+    const ids = st.allocation.mode === "basket" ? [st.allocation.basketId] : st.allocation.basketIds;
+    const tokens = ids.flatMap((id) => db.baskets.find((b) => b.id === id)?.items.map((i) => i.token) ?? []);
+    if (tokens.includes(mint) || st.triggerAssets.includes(mint)) return st.name;
+  }
+  return null;
+}
+
+function tokenAccountsView(w: Wallet) {
+  if (CHAINS[w.chain].kind !== "solana") throw new MockHttpError(400, "unsupported_chain", `${CHAINS[w.chain].name} has no token accounts to close`);
+  const { nativeDecimals: decimals } = CHAINS[w.chain];
+  const coinUsd = seed.NATIVE_PRICE[w.chain] ?? 0;
+  const usd = (lamports: bigint) => Math.round(toFloat(lamports, decimals) * coinUsd * 10_000) / 10_000;
+  const open = db.executions.filter((e) => e.walletId === w.id && ["pending", "quoted", "simulated", "signed", "submitted", "held"].includes(e.status));
+  const accounts = (mockTokenAccounts[w.id] ?? []).map((a) => {
+    const strategy = a.amount > 0n ? null : strategyUsing(w, a.mint);
+    const busy = open.some((e) => e.kind !== "close_accounts" && (e.assetIn === a.mint || e.assetOut === a.mint));
+    const reason = a.amount > 0n ? "balance" : (a.block ?? (strategy ? "strategy" : busy ? "execution" : null));
+    const token = tokenOf(w.chain, a.mint);
+    return {
+      account: a.account,
+      mint: a.mint,
+      symbol: token?.symbol ?? null,
+      decimals: token?.decimals ?? null,
+      program: a.program,
+      amount: a.amount.toString(),
+      isNative: false,
+      rentLamports: a.rent.toString(),
+      rentUsd: usd(a.rent),
+      closable: reason === null,
+      reason,
+      note: reason === "strategy" ? strategy : null,
+    };
+  });
+  // The ones that can be closed come first.
+  accounts.sort((a, b) => Number(b.closable) - Number(a.closable));
+  const closable = accounts.filter((a) => a.closable);
+  return {
+    walletId: w.id,
+    chain: w.chain,
+    accounts,
+    perTransaction: CLOSE_PER_TX,
+    feePerTransaction: CLOSE_FEE_LAMPORTS.toString(),
+    feePerTransactionUsd: usd(CLOSE_FEE_LAMPORTS),
+    summary: closeSummary(
+      w,
+      closable.length,
+      closable.reduce((sum, a) => sum + BigInt(a.rentLamports), 0n),
+    ),
+  };
+}
+
+function closeSummary(w: Wallet, accounts: number, rent: bigint) {
+  const { nativeDecimals: decimals } = CHAINS[w.chain];
+  const transactions = Math.ceil(accounts / CLOSE_PER_TX);
+  const fee = CLOSE_FEE_LAMPORTS * BigInt(transactions);
+  const usd = (lamports: bigint) => Math.round(toFloat(lamports, decimals) * (seed.NATIVE_PRICE[w.chain] ?? 0) * 10_000) / 10_000;
+  return {
+    accounts,
+    transactions,
+    rentLamports: rent.toString(),
+    rentSol: formatUnits(rent, decimals, decimals),
+    rentUsd: usd(rent),
+    feeLamports: fee.toString(),
+    feeUsd: usd(fee),
+  };
+}
+
+route("GET", "/wallets/:id/token-accounts", ({ params }) => tokenAccountsView(find(db.wallets, params.id, "Wallet")));
+/** What each idempotency key queued, per wallet: asking again returns it instead of queueing a second close. */
+const closeRequests = new Map<string, { accounts: string[]; result: unknown }>();
+route("POST", "/wallets/:id/close-token-accounts", ({ params, body }) => {
+  const w = find(db.wallets, params.id, "Wallet");
+  const view = tokenAccountsView(w);
+  const key = String(body.idempotencyKey ?? "");
+  if (key.length < 8) throw new MockHttpError(400, "bad_request", "idempotencyKey: Too small: expected string to have >=8 characters");
+  const earlier = closeRequests.get(`${w.id}:${key}`);
+  if (earlier) {
+    const asked = body.accounts as string[] | undefined;
+    if (asked && (asked.length !== earlier.accounts.length || asked.some((a) => !earlier.accounts.includes(a))))
+      throw new MockHttpError(409, "idempotency_conflict", "This idempotency key was used for a different set of accounts");
+    return earlier.result;
+  }
+  if (!w.hasKey) throw new MockHttpError(400, "watch_only", "This is a watch-only wallet: it has no key to sign with");
+  const byAccount = new Map(view.accounts.map((a) => [a.account, a]));
+  const chosen: string[] = body.accounts ? [...new Set<string>(body.accounts)] : view.accounts.filter((a) => a.closable).map((a) => a.account);
+  if (chosen.length === 0) throw new MockHttpError(409, "nothing_to_close", "No token account of this wallet can be closed right now");
+  for (const account of chosen) {
+    const a = byAccount.get(account);
+    if (!a) throw new MockHttpError(400, "unknown_account", `${account} is not a token account of this wallet`);
+    if (!a.closable) throw new MockHttpError(409, "not_closable", `${account} can't be closed`);
+  }
+  const executions: Execution[] = [];
+  for (let i = 0; i < chosen.length; i += CLOSE_PER_TX) {
+    const part = chosen.slice(i, i + CLOSE_PER_TX);
+    const rent = part.reduce((sum, account) => sum + BigInt(byAccount.get(account)!.rentLamports), 0n);
+    // The emergency stop doesn't hold it: it spends nothing but the fee.
+    const ex = newExecution({
+      kind: "close_accounts",
+      chain: w.chain,
+      walletId: w.id,
+      assetIn: NATIVE,
+      amountIn: rent.toString(),
+      status: "pending",
+      route: `Close ${part.length} token account${part.length === 1 ? "" : "s"}`,
+    });
+    // On paper nothing is closed; live, the accounts are gone and the coin is back once the transaction confirms.
+    closing.set(ex.id, () => {
+      if (ex.mode !== "live") return;
+      mockTokenAccounts[w.id] = (mockTokenAccounts[w.id] ?? []).filter((a) => !part.includes(a.account));
+      const coin = (db.balances[w.id] ?? []).find((b) => b.asset === NATIVE);
+      if (coin) {
+        coin.amount = (BigInt(coin.amount) + rent).toString();
+        coin.usdValue = Math.round(toFloat(BigInt(coin.amount), CHAINS[w.chain].nativeDecimals) * (seed.NATIVE_PRICE[w.chain] ?? 0) * 100) / 100;
+      }
+    });
+    executions.push(ex);
+  }
+  const rent = chosen.reduce((sum, account) => sum + BigInt(byAccount.get(account)!.rentLamports), 0n);
+  const result = { executions, summary: closeSummary(w, chosen.length, rent) };
+  closeRequests.set(`${w.id}:${key}`, { accounts: chosen, result });
+  return result;
+});
 
 // Tokens
 const RISK_RANK: Record<string, number> = { low: 1, medium: 2, high: 3 };

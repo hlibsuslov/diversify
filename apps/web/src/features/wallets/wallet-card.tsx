@@ -3,6 +3,7 @@ import { Link } from "react-router";
 import {
   ArrowRightLeftIcon,
   ChevronDownIcon,
+  CoinsIcon,
   DownloadIcon,
   HistoryIcon,
   LinkIcon,
@@ -17,7 +18,7 @@ import {
   WrenchIcon,
 } from "lucide-react";
 import { toast } from "sonner";
-import { formatUnits, type Balance, type Strategy, type Wallet } from "@diversify/shared";
+import { CHAINS, formatUnits, type Balance, type Strategy, type Wallet } from "@diversify/shared";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -171,9 +172,22 @@ interface WalletCardProps {
   onAttach?: ((w: Wallet) => void) | undefined;
   /** Turn some of its free balances into one asset and send it somewhere. */
   onConvert?: ((w: Wallet) => void) | undefined;
+  /** Solana wallets: give back the rent deposit of their empty token accounts. */
+  onReclaim?: ((w: Wallet) => void) | undefined;
 }
 
-export function WalletCard({ wallet, strategies = [], archived = [], onSend, onSendAll, onReceive, onReveal, onAttach, onConvert }: WalletCardProps) {
+export function WalletCard({
+  wallet,
+  strategies = [],
+  archived = [],
+  onSend,
+  onSendAll,
+  onReceive,
+  onReveal,
+  onAttach,
+  onConvert,
+  onReclaim,
+}: WalletCardProps) {
   const t = useT();
   const update = useUpdateWallet();
   const remove = useDeleteWallet();
@@ -279,6 +293,11 @@ export function WalletCard({ wallet, strategies = [], archived = [], onSend, onS
               {wallet.hasKey && onConvert && (
                 <DropdownMenuItem onSelect={() => onConvert(wallet)}>
                   <ArrowRightLeftIcon /> {t("convert.menu")}
+                </DropdownMenuItem>
+              )}
+              {wallet.hasKey && onReclaim && CHAINS[wallet.chain].kind === "solana" && (
+                <DropdownMenuItem onSelect={() => onReclaim(wallet)}>
+                  <CoinsIcon /> {t("wallets.reclaim.menu")}
                 </DropdownMenuItem>
               )}
               {!isPrimary && wallet.hasKey && wallet.role !== "vault" && (

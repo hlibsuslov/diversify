@@ -9,6 +9,7 @@ export const qk = {
   providers: ["providers"] as const,
   wallets: ["wallets"] as const,
   balances: (walletId: string) => ["wallets", walletId, "balances"] as const,
+  tokenAccounts: (walletId: string) => ["wallets", walletId, "token-accounts"] as const,
   tokens: (q: Partial<TokenQuery>) => ["tokens", "list", q] as const,
   tokensAll: ["tokens"] as const,
   token: (chain: string, address: string) => ["tokens", "one", chain, address] as const,
