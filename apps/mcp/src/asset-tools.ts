@@ -8,6 +8,7 @@ import {
   StrategyCloseResult,
   Strategy,
   Tradability,
+  WithdrawalGroup,
   type Operation as OperationT,
   type Tradability as TradabilityT,
 } from "@diversify/shared";
@@ -192,6 +193,31 @@ export function assetReadTools(): Tool[] {
           p.note,
         ];
         return { text: lines.join("\n"), data: { preview: p } };
+      },
+    }),
+  ];
+}
+
+/** Withdrawals sent together, as one operation (read-only: withdrawing is the owner's, in the panel). */
+export function withdrawalTools(): Tool[] {
+  return [
+    defineTool({
+      name: "get_transfer_status",
+      title: "State of a withdrawal of several assets",
+      description:
+        "Withdrawals sent together from the panel share a group id: how many went through, which are in flight, waiting (for the network, for gas) or failed, and per asset its phase, whether anything was signed (fundsStatus NOT_SENT: nothing could have left the wallet; UNVERIFIED: a signed transaction's fate isn't settled), the error as a code (RPC_RATE_LIMITED, RPC_FORBIDDEN, ...) and its transaction. Only the owner can retry a failed one, in the panel. Read-only.",
+      inputSchema: { groupId: z.string().min(8).max(100).describe("The group id (Execution.groupId of any of them).") },
+      annotations: READ_ONLY,
+      async run({ groupId }, { api }) {
+        const g = await api.get(`/api/withdrawals/${encodeURIComponent(groupId)}`, WithdrawalGroup);
+        const lines = [
+          `${g.transferred} of ${g.total} transferred; ${g.inFlight} in flight, ${g.waiting} waiting, ${g.failed} failed.`,
+          ...g.items.map(
+            (e) =>
+              `- ${e.assetIn} ${e.amountIn} (base units): ${e.phase ?? e.status}${e.fundsStatus ? `, funds ${e.fundsStatus}` : ""}${e.txHash ? `, tx ${e.txHash}` : ""}${e.errorCode ? `, ${e.errorCode}` : ""}${e.error ? `: ${untrusted(e.error, 160)}` : ""} [id ${e.id}]`,
+          ),
+        ];
+        return { text: lines.join("\n"), data: { group: g } };
       },
     }),
   ];

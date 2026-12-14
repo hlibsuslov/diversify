@@ -43,6 +43,7 @@ const READ_TOOLS = [
   "compare_asset_representations",
   "preview_strategy_close",
   "inspect_strategy_state",
+  "get_transfer_status",
 ];
 const CONTROL_TOOLS = ["set_strategy_enabled", "emergency_stop", "resume_trading"];
 const ADMIN_TOOLS = [

@@ -96,3 +96,103 @@ describe("replanning tools", () => {
     expect(text).toContain("Status: WAITING — «Waiting for the US market session» [MARKET_CLOSED]; next check 2026-12-21T14:30:00.000Z; configuration v2");
   });
 });
+
+describe("withdrawal and RPC state", () => {
+  const execution = (over: Record<string, unknown>) => ({
+    id: "e1",
+    kind: "withdraw",
+    mode: "live",
+    status: "failed",
+    chain: "solana",
+    walletId: "w1",
+    depositId: null,
+    strategyId: null,
+    batchId: null,
+    parentId: null,
+    assetIn: "GOOGLx",
+    assetOut: null,
+    amountIn: "85540",
+    expectedOut: null,
+    minOut: null,
+    actualOut: null,
+    toAddress: "Cold1111",
+    dex: null,
+    route: null,
+    priceImpactBps: null,
+    usdValue: null,
+    txHash: null,
+    feeNative: null,
+    feeUsd: null,
+    error: "The RPC provider is rate limiting requests; checking again in 30 s.",
+    attempts: 5,
+    createdAt: "2026-12-14T10:00:00.000Z",
+    updatedAt: "2026-12-14T10:05:00.000Z",
+    phase: "FAILED",
+    transactionSubmitted: false,
+    fundsStatus: "NOT_SENT",
+    errorCode: "RPC_RATE_LIMITED",
+    errorDetail: "Solana RPC HTTP 429",
+    groupId: "send-1234",
+    ...over,
+  });
+
+  it("get_transfer_status: one operation, each asset's phase, where the funds are, the error as a code", async () => {
+    const { api } = fakeApi({
+      "GET /api/withdrawals/send-1234": {
+        body: {
+          groupId: "send-1234",
+          total: 2,
+          transferred: 1,
+          inFlight: 0,
+          failed: 1,
+          waiting: 0,
+          items: [
+            execution({
+              id: "e0",
+              assetIn: "AMZNx",
+              status: "confirmed",
+              phase: "CONFIRMED",
+              fundsStatus: "TRANSFERRED",
+              txHash: "sig1",
+              error: null,
+              errorCode: null,
+            }),
+            execution({}),
+          ],
+        },
+      },
+    });
+    const text = textOf(await tool("get_transfer_status").call({ groupId: "send-1234" }, createToolContext(api)));
+    expect(text).toContain("1 of 2 transferred");
+    expect(text).toContain("AMZNx 85540 (base units): CONFIRMED, funds TRANSFERRED, tx sig1");
+    expect(text).toContain("GOOGLx 85540 (base units): FAILED, funds NOT_SENT, RPC_RATE_LIMITED");
+    expect(text).not.toMatch(/npx|8100002/);
+  });
+
+  it("get_provider_status shows each RPC endpoint's condition and capabilities", async () => {
+    const { api } = fakeApi({
+      "GET /api/diagnostics/providers": {
+        body: [
+          {
+            id: "rpc:solana:0",
+            kind: "rpc",
+            label: "api.mainnet-beta.solana.com",
+            configured: true,
+            state: "degraded",
+            consecutiveFailures: 2,
+            lastError: "access denied (HTTP 403) for getSignaturesForAddress",
+            lastSuccessAt: null,
+            openUntil: null,
+            condition: "access_denied",
+            capabilities: { read: "ok", history: "access_denied", transactions: "unknown", send: "unknown" },
+            rateLimitedUntil: null,
+            deniedMethods: ["getSignaturesForAddress"],
+          },
+        ],
+      },
+    });
+    const text = textOf(await tool("get_provider_status").call({}, createToolContext(api)));
+    expect(text).toContain("access_denied (read ok, history access_denied, transactions unknown, send unknown)");
+    expect(text).toContain("denied: getSignaturesForAddress");
+  });
+});
