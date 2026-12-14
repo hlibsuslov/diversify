@@ -30,6 +30,7 @@ import { registerDiagnosticsRoutes } from "./routes-diagnostics.ts";
 import { registerRunRoutes } from "./routes-runs.ts";
 import { registerAssetRoutes } from "./routes-assets.ts";
 import { registerPrimaryRoutes } from "./routes-primary.ts";
+import { registerProviderRoutes } from "./routes-providers.ts";
 
 declare module "fastify" {
   interface FastifyRequest {
@@ -69,6 +70,8 @@ const OWNER_ONLY: [RegExp, RegExp][] = [
   [/.*/, /^\/api\/withdraw$/],
   // Where money is returned to on close: the owner's choice alone.
   [/^(PUT|DELETE)$/, /^\/api\/primary-wallets(\/|$)/],
+  // Provider settings hold this installation's service keys: the owner's alone (reading them masked too).
+  [/.*/, /^\/api\/providers(\/|$)/],
   [/.*/, /^\/api\/wallets\/[^/]+\/withdraw-estimate$/],
   [/^(POST|PUT|PATCH|DELETE)$/, /^\/api\/address-book(\/|$)/],
   [/.*/, /^\/api\/api-keys(\/|$)/],
@@ -171,6 +174,7 @@ export async function buildServer(app: App): Promise<FastifyInstance> {
   registerRunRoutes(api, app);
   registerAssetRoutes(api, app);
   registerPrimaryRoutes(api, app);
+  registerProviderRoutes(api, app);
   registerStrategyRoutes(api, app);
   registerIntegrationRoutes(api, app);
   registerBookRoutes(api, app);

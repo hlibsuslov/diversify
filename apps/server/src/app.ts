@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { applyProviderSettings } from "./engine/providers.ts";
 import { AssetHealth } from "./engine/asset-health.ts";
 import { Operations } from "./engine/operations.ts";
 import { setExplorerOverrides, type ProviderStatus } from "@diversify/shared";
@@ -59,6 +60,8 @@ export async function createApp(config: Config, opts: { dbPath?: string } = {}):
   const bus = new EventBus(store);
   const vault = new Vault(store.getKv<VaultHeader>("vault"));
   vault.bindStore(store);
+  // Provider settings entered in the panel fill in what the environment left unset (engine/providers.ts).
+  config = applyProviderSettings(config, store);
   const chains = new ChainRegistry(config, store);
   const catalog = new TokenCatalog(store, chains, bus, {
     coingecko: { apiKey: config.coingeckoApiKey },

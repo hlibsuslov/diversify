@@ -96,6 +96,8 @@ export interface Config {
   pythUrl: string | undefined;
   logLevel: string;
   rpc: Record<ChainKey, string[]>;
+  /** Which provider settings the environment set (they win over the ones entered in the panel). */
+  fromEnv: { rpc: Partial<Record<ChainKey, boolean>>; jupiterApiKey: boolean; pythApiKey: boolean; coingeckoApiKey: boolean };
   /** Deployed DiversifyVaultFactory per EVM chain (non-custodial mode). Unset = mode unavailable there. */
   vaultFactory: Partial<Record<ChainKey, string>>;
   /** Former ACCRUE_* names in use, one line each: printed once at start-up. */
@@ -159,6 +161,19 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       "bsc-testnet": e.DIVERSIFY_RPC_BSC_TESTNET ?? DEFAULT_RPC["bsc-testnet"],
       "solana-devnet": e.DIVERSIFY_RPC_SOLANA_DEVNET ?? DEFAULT_RPC["solana-devnet"],
       mock: [],
+    },
+    fromEnv: {
+      rpc: {
+        ethereum: e.DIVERSIFY_RPC_ETHEREUM !== undefined,
+        bsc: e.DIVERSIFY_RPC_BSC !== undefined,
+        solana: e.DIVERSIFY_RPC_SOLANA !== undefined,
+        sepolia: e.DIVERSIFY_RPC_SEPOLIA !== undefined,
+        "bsc-testnet": e.DIVERSIFY_RPC_BSC_TESTNET !== undefined,
+        "solana-devnet": e.DIVERSIFY_RPC_SOLANA_DEVNET !== undefined,
+      },
+      jupiterApiKey: e.DIVERSIFY_JUPITER_API_KEY !== undefined,
+      pythApiKey: e.DIVERSIFY_PYTH_API_KEY !== undefined,
+      coingeckoApiKey: e.DIVERSIFY_COINGECKO_API_KEY !== undefined,
     },
     deprecatedEnv: deprecated,
   };

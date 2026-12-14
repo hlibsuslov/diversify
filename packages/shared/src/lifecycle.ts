@@ -221,3 +221,42 @@ export const WalletResiduals = z.object({
   ),
 });
 export type WalletResiduals = z.infer<typeof WalletResiduals>;
+
+/** One provider setting as the panel shows it: never the secret itself. */
+export const ProviderSetting = z.object({
+  /** rpc:<chain>, jupiter, pyth, coingecko */
+  id: z.string(),
+  kind: z.enum(["rpc", "key"]),
+  label: z.string(),
+  purpose: z.string(),
+  /** Where the value in use comes from: the environment (wins), the panel, the built-in public default, or nothing. */
+  source: z.enum(["env", "panel", "default", "none"]),
+  /** Masked: a key's last four characters, an RPC endpoint's host. */
+  values: z.array(z.string()),
+  required: z.boolean(),
+  freeTier: z.string(),
+  getItAt: z.string(),
+  /** What setting it changes. */
+  effect: z.string(),
+});
+export const ProviderSettingsView = z.object({
+  items: z.array(ProviderSetting),
+  /** Saved values that the running engine doesn't use yet: they take effect at the next start. */
+  restartRequired: z.boolean(),
+});
+export const ProviderSettingsUpdate = z.strictObject({
+  rpc: z.record(z.string(), z.array(z.string().min(8).max(500)).max(5)).optional(),
+  jupiterApiKey: z.string().max(200).nullable().optional(),
+  pythApiKey: z.string().max(200).nullable().optional(),
+  coingeckoApiKey: z.string().max(200).nullable().optional(),
+});
+export const ProviderTestRequest = z.strictObject({
+  id: z.string(),
+  /** A value to test before saving it; without it, the saved or environment value is tested. */
+  value: z.string().max(500).optional(),
+});
+export const ProviderTestResult = z.object({
+  id: z.string(),
+  ok: z.boolean(),
+  results: z.array(z.object({ target: z.string(), ok: z.boolean(), latencyMs: z.number().nullable(), message: z.string() })),
+});

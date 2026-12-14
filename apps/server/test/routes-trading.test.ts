@@ -1048,3 +1048,20 @@ describe("the event log: repeats grouped, categories", () => {
     expect(money).toHaveLength(2);
   });
 });
+
+describe("provider settings entered in the panel", () => {
+  type View = { items: { id: string; source: string; values: string[] }[]; restartRequired: boolean };
+  it("are owner-only, shown masked, take effect at the next start; a bad URL is refused", async () => {
+    expect((await call("GET", "/api/providers", undefined, await apiKey("admin"))).status).toBe(403);
+    const before = (await call<View>("GET", "/api/providers")).body;
+    expect(before.restartRequired).toBe(false);
+    const saved = await call<View>("PUT", "/api/providers", { jupiterApiKey: "jup-secret-key-12345678" });
+    expect(saved.status, JSON.stringify(saved.body)).toBe(200);
+    const jup = saved.body.items.find((i) => i.id === "jupiter")!;
+    expect(jup).toMatchObject({ source: "panel", values: ["••••5678"] });
+    expect(JSON.stringify(saved.body)).not.toContain("jup-secret-key");
+    expect(saved.body.restartRequired).toBe(true);
+    expect((await call<Err>("PUT", "/api/providers", { rpc: { solana: ["ftp://nope.example"] } })).body).toMatchObject({ error: "bad_url" });
+    expect(JSON.stringify(app.store.listEvents({ limit: 20 }))).not.toContain("jup-secret-key");
+  });
+});
