@@ -5,6 +5,7 @@ import type { Config } from "../config.ts";
 import { redactSecrets } from "../lib/redact.ts";
 import type { Store } from "../db/store.ts";
 import { EvmDriver } from "./evm/driver.ts";
+import { UNIVERSAL_ROUTER } from "./evm/uniswap-guard.ts";
 import { MockDriver } from "./mock/driver.ts";
 import { SolanaDriver } from "./solana/driver.ts";
 import type { ChainDriver } from "./types.ts";
@@ -33,6 +34,12 @@ export class ChainRegistry {
     this.venueLog = venueLog;
   }
 
+  /** The Uniswap Trading API is offered on this chain: a Universal Router is pinned for it (Ethereum, BNB Chain). */
+  uniswapRouterPinned(chain: ChainKey): boolean {
+    const id = CHAINS[chain].evmChainId;
+    return id !== undefined && UNIVERSAL_ROUTER[id] !== undefined;
+  }
+
   enabled(chain: ChainKey): boolean {
     return this.config.chains.includes(chain);
   }
@@ -52,7 +59,15 @@ export class ChainRegistry {
     const confirmations = this.store.getSettings().confirmations[chain] ?? meta.defaultConfirmations;
     if (meta.kind === "mock") return this.mock;
     const rpc = this.rpcUrls(chain);
-    if (meta.kind === "evm") return new EvmDriver({ chain, rpcUrls: rpc, confirmations, vaultFactory: this.config.vaultFactory[chain] });
+    if (meta.kind === "evm") {
+      return new EvmDriver({
+        chain,
+        rpcUrls: rpc,
+        confirmations,
+        vaultFactory: this.config.vaultFactory[chain],
+        uniswapApi: { apiKey: this.config.uniswapApiKey, settings: () => this.store.getSettings().venues.uniswapApi, onVenue: this.venueLog },
+      });
+    }
     return new SolanaDriver({
       chain,
       rpcUrl: rpc[0]!,

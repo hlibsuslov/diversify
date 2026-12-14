@@ -1049,6 +1049,54 @@ describe("the event log: repeats grouped, categories", () => {
   });
 });
 
+describe("execution venues", () => {
+  type Caps = { chains: { chain: string; venues: { id: string; executable: boolean; note: string }[] }[] };
+  type Venues = { venues: { jupiterOrder: { enabled: boolean; minAdvantageBps: number }; uniswapApi: { enabled: boolean; minAdvantageBps: number } } };
+  const on = { venues: { jupiterOrder: { enabled: true, minAdvantageBps: 120 }, uniswapApi: { enabled: true, minAdvantageBps: 50 } } };
+  const venue = (caps: Caps, chain: string, id: string) => caps.chains.find((c) => c.chain === chain)!.venues.find((v) => v.id === id)!;
+
+  it("are off until the owner turns them on, which no API key can do", async () => {
+    const before = (await call<Caps>("GET", "/api/capabilities")).body;
+    expect(venue(before, "solana", "jupiter-order")).toMatchObject({ executable: false, note: expect.stringMatching(/quotes only/) });
+    expect(venue(before, "ethereum", "uniswap-api")).toMatchObject({ executable: false, note: expect.stringMatching(/not connected/) });
+    expect(before.chains.find((c) => c.chain === "sepolia")!.venues.map((v) => v.id)).not.toContain("uniswap-api");
+
+    expect((await call<Err>("PATCH", "/api/settings", on, await apiKey("admin"))).body).toMatchObject({ error: "forbidden" });
+    expect((await call<Venues>("GET", "/api/settings")).body.venues.jupiterOrder.enabled).toBe(false);
+
+    const saved = await call<Venues>("PATCH", "/api/settings", on);
+    expect(saved.status, JSON.stringify(saved.body)).toBe(200);
+    expect(saved.body.venues).toEqual(on.venues);
+    const after = (await call<Caps>("GET", "/api/capabilities")).body;
+    expect(venue(after, "solana", "jupiter-order")).toMatchObject({ executable: true, note: expect.stringMatching(/at least 1\.2% more than Metis/) });
+    // The Uniswap route also needs its key.
+    expect(venue(after, "ethereum", "uniswap-api")).toMatchObject({ executable: false, note: expect.stringMatching(/not connected/) });
+    await call("PATCH", "/api/settings", {
+      venues: { jupiterOrder: { enabled: false, minAdvantageBps: 50 }, uniswapApi: { enabled: false, minAdvantageBps: 50 } },
+    });
+  });
+
+  it("show the Uniswap route as executable only with its key and the setting", async () => {
+    (app.config as { uniswapApiKey?: string }).uniswapApiKey = "k";
+    try {
+      expect(venue((await call<Caps>("GET", "/api/capabilities")).body, "bsc", "uniswap-api")).toMatchObject({
+        executable: false,
+        note: expect.stringMatching(/quotes only/),
+      });
+      await call("PATCH", "/api/settings", on);
+      expect(venue((await call<Caps>("GET", "/api/capabilities")).body, "bsc", "uniswap-api")).toMatchObject({
+        executable: true,
+        note: expect.stringMatching(/at least 0\.5% more than the on-chain routes.*UniswapX is quoted only/),
+      });
+    } finally {
+      (app.config as { uniswapApiKey?: string }).uniswapApiKey = undefined;
+      await call("PATCH", "/api/settings", {
+        venues: { jupiterOrder: { enabled: false, minAdvantageBps: 50 }, uniswapApi: { enabled: false, minAdvantageBps: 50 } },
+      });
+    }
+  });
+});
+
 describe("provider settings entered in the panel", () => {
   type View = { items: { id: string; source: string; values: string[] }[]; restartRequired: boolean };
   it("are owner-only, shown masked, take effect at the next start; a bad URL is refused", async () => {
