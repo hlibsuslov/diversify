@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { EllipsisVerticalIcon, KeyRoundIcon, LinkIcon, RefreshCwIcon, SendIcon, Trash2Icon } from "lucide-react";
+import { EllipsisVerticalIcon, KeyRoundIcon, LinkIcon, RefreshCwIcon, SendIcon, StarIcon, Trash2Icon } from "lucide-react";
 import { toast } from "sonner";
 import { formatUnits, type Balance, type Strategy, type Wallet } from "@diversify/shared";
 import { Badge } from "@/components/ui/badge";
@@ -15,7 +15,7 @@ import { Address } from "@/components/common/address";
 import { TokenIcon } from "@/components/common/token-icon";
 import { ChainBadge } from "@/components/common/chain-badge";
 import { ConfirmDialog } from "@/components/common/confirm-dialog";
-import { useDeleteWallet, useUpdateWallet, useWalletBalances } from "@/hooks/use-wallets";
+import { useDeleteWallet, usePrimaryWallets, useSetPrimaryWallet, useUpdateWallet, useWalletBalances } from "@/hooks/use-wallets";
 import { formatUsd, timeAgo } from "@/lib/format";
 import { useT, type MessageKey } from "@/lib/i18n";
 import { GasLine } from "./gas-line";
@@ -143,6 +143,9 @@ export function WalletCard({ wallet, strategies, onWithdraw, onReveal, onAttach,
   const remove = useDeleteWallet();
   const [deleting, setDeleting] = useState(false);
   const [ack, setAck] = useState(false);
+  const primary = usePrimaryWallets();
+  const setPrimary = useSetPrimaryWallet();
+  const isPrimary = primary.data?.primary.some((p) => p.chain === wallet.chain && p.walletId === wallet.id) ?? false;
   const title = strategies?.length ? strategies.map((s) => s.name).join(" · ") : wallet.label;
 
   return (
@@ -183,6 +186,19 @@ export function WalletCard({ wallet, strategies, onWithdraw, onReveal, onAttach,
                 <DropdownMenuItem disabled={!wallet.hasKey} onSelect={() => onWithdraw(wallet)}>
                   <SendIcon /> {t("wallets.card.withdraw")}
                 </DropdownMenuItem>
+                {!isPrimary && wallet.hasKey && wallet.role !== "vault" && (
+                  // Where a closed strategy's money is returned to on this chain: the owner's choice, never set by itself.
+                  <DropdownMenuItem
+                    onSelect={() =>
+                      setPrimary.mutate(
+                        { chain: wallet.chain, walletId: wallet.id },
+                        { onSuccess: () => toast.success(t("wallets.card.primarySet", { label: wallet.label })) },
+                      )
+                    }
+                  >
+                    <StarIcon /> {t("wallets.card.setPrimary")}
+                  </DropdownMenuItem>
+                )}
                 <DropdownMenuItem disabled={!wallet.hasKey} onSelect={() => onReveal(wallet)}>
                   <KeyRoundIcon /> {t("wallets.card.reveal")}
                 </DropdownMenuItem>
@@ -198,6 +214,7 @@ export function WalletCard({ wallet, strategies, onWithdraw, onReveal, onAttach,
           {title !== wallet.label && <span className="[overflow-wrap:anywhere]">{t("wallets.card.walletLabel", { label: wallet.label })}</span>}
           <Address value={wallet.address} chain={wallet.chain} head={10} tail={8} />
           <span className="flex flex-wrap gap-1.5">
+            {isPrimary && <Badge variant="success">{t("wallets.card.primary")}</Badge>}
             <Badge variant="neutral">{wallet.role === "deposit" ? t("wallets.card.roleDeposit") : t("wallets.card.roleVault")}</Badge>
             <KeySourceBadge wallet={wallet} />
             {wallet.vault && (

@@ -1,4 +1,5 @@
 import { useId, useState } from "react";
+import { Input } from "@/components/ui/input";
 import { useExecutionAction } from "@/hooks/use-activity";
 import { CHAINS, type Execution, formatUnits, NATIVE, parseUnits, TERMINAL_STATUSES, toFloat, type Wallet, type WithdrawEstimate } from "@diversify/shared";
 import { Address } from "@/components/common/address";
@@ -12,7 +13,7 @@ import { Spinner } from "@/components/ui/spinner";
 import { useAddressBook } from "@/hooks/use-address-book";
 import { useSettings } from "@/hooks/use-settings";
 import { useStrategies } from "@/hooks/use-strategies";
-import { useBalancesOf, useTrackedWithdrawals, useWalletBalances, useWallets, useWithdraw, useWithdrawEstimates } from "@/hooks/use-wallets";
+import { useBalancesOf, usePrimaryWallets, useTrackedWithdrawals, useWalletBalances, useWallets, useWithdraw, useWithdrawEstimates } from "@/hooks/use-wallets";
 import { formatUsd, normalizeDecimal, shortMiddle } from "@/lib/format";
 import { useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
@@ -97,10 +98,36 @@ function TransferForm({ wallet, initialTo, sweep, onClose }: { wallet: Wallet; i
   // created instead of sending twice. The assets sent together are one operation (GET /api/withdrawals/:groupId).
   const [groupId] = useState(() => crypto.randomUUID());
 
-  const { own, saved } = useDestinations(wallet, sweep);
+  const { own: ownWallets, saved } = useDestinations(wallet, sweep);
+  // The primary wallet of this chain comes first: where the owner said money goes back to.
+  const primaryAddress = usePrimaryWallets()
+    .data?.primary.find((p) => p.chain === wallet.chain)
+    ?.address.toLowerCase();
+  const own = [...ownWallets].sort((a, b) => Number(b.address.toLowerCase() === primaryAddress) - Number(a.address.toLowerCase() === primaryAddress));
   // A sweep starts on the first strategy wallet (they come first) until the owner picks another destination.
   const chosen = to || (sweep ? (own[0]?.address ?? "") : "");
-  const dest = [...own, ...saved].find((d) => d.address.toLowerCase() === chosen.toLowerCase());
+  // Another address, typed by the owner: checked here for its shape and for sending to itself, confirmed with the master password.
+  const [newAddress, setNewAddress] = useState<{ on: boolean; address: string; password: string; saveAs: string }>({
+    on: false,
+    address: "",
+    password: "",
+    saveAs: "",
+  });
+  const typedAddress = newAddress.address.trim();
+  const typedProblem =
+    !newAddress.on || !typedAddress
+      ? null
+      : !looksLikeAddress(wallet.chain, typedAddress)
+        ? "format"
+        : typedAddress.toLowerCase() === wallet.address.toLowerCase()
+          ? "self"
+          : null;
+  const dest: (Destination & { isNew?: boolean }) | undefined =
+    newAddress.on && typedAddress && !typedProblem
+      ? { address: typedAddress, label: t("wallets.transfer.newAddress"), own: false, strategies: [], balance: null, isNew: true }
+      : newAddress.on
+        ? undefined
+        : [...own, ...saved].find((d) => d.address.toLowerCase() === chosen.toLowerCase());
 
   const selected = asset === ALL ? null : asset === NATIVE ? native : tokens.find((b) => b.asset === asset);
   // A contract wallet's operator pays its fees: nothing to estimate, and all of it can be sent.
@@ -147,6 +174,9 @@ function TransferForm({ wallet, initialTo, sweep, onClose }: { wallet: Wallet; i
             to: dest!.address,
             idempotencyKey: `${groupId}:${p.asset}`,
             groupId,
+            ...(dest!.isNew
+              ? { confirmNewAddress: { password: newAddress.password, ...(newAddress.saveAs.trim() ? { saveAs: newAddress.saveAs.trim() } : {}) } }
+              : {}),
           }),
         });
       } catch (err) {
@@ -327,7 +357,56 @@ function TransferForm({ wallet, initialTo, sweep, onClose }: { wallet: Wallet; i
 
       <Field>
         <FieldLabel>{t("wallets.transfer.to")}</FieldLabel>
-        <DestinationPicker chain={wallet.chain} own={own} saved={saved} value={dest?.address} onChange={setTo} />
+        <DestinationPicker
+          chain={wallet.chain}
+          own={own}
+          saved={saved}
+          value={newAddress.on ? undefined : dest?.address}
+          onChange={(a) => {
+            setNewAddress((n) => ({ ...n, on: false }));
+            setTo(a);
+          }}
+        />
+        {!sweep && (
+          <div className="flex flex-col gap-2">
+            <Button variant="link" size="sm" className="self-start px-0" onClick={() => setNewAddress((n) => ({ ...n, on: !n.on }))}>
+              {newAddress.on ? t("wallets.transfer.useListed") : t("wallets.transfer.anotherAddress")}
+            </Button>
+            {newAddress.on && (
+              <div className="flex flex-col gap-2 rounded-lg border p-3">
+                <Input
+                  value={newAddress.address}
+                  onChange={(ev) => setNewAddress((n) => ({ ...n, address: ev.target.value }))}
+                  placeholder={t("wallets.transfer.addressPlaceholder", { chain: chain.name })}
+                  aria-label={t("wallets.transfer.newAddress")}
+                  aria-invalid={typedProblem !== null}
+                  className="font-mono text-xs"
+                  autoComplete="off"
+                  spellCheck={false}
+                />
+                {typedProblem && (
+                  <FieldError>{t(typedProblem === "self" ? "wallets.transfer.selfAddress" : "wallets.transfer.badAddress", { chain: chain.name })}</FieldError>
+                )}
+                <p className="text-xs text-muted-foreground">{t("wallets.transfer.newAddressNote", { chain: chain.name })}</p>
+                <Input
+                  type="password"
+                  value={newAddress.password}
+                  onChange={(ev) => setNewAddress((n) => ({ ...n, password: ev.target.value }))}
+                  placeholder={t("wallets.transfer.masterPassword")}
+                  aria-label={t("wallets.transfer.masterPassword")}
+                  autoComplete="current-password"
+                />
+                <Input
+                  value={newAddress.saveAs}
+                  onChange={(ev) => setNewAddress((n) => ({ ...n, saveAs: ev.target.value }))}
+                  placeholder={t("wallets.transfer.saveAs")}
+                  aria-label={t("wallets.transfer.saveAs")}
+                  maxLength={64}
+                />
+              </div>
+            )}
+          </div>
+        )}
       </Field>
 
       {error && <FieldError role="alert">{error}</FieldError>}
@@ -335,7 +414,7 @@ function TransferForm({ wallet, initialTo, sweep, onClose }: { wallet: Wallet; i
         <Button variant="outline" onClick={onClose}>
           {t("common.cancel")}
         </Button>
-        <Button onClick={review} disabled={!dest || (selected !== null && selected !== undefined && !amount)}>
+        <Button onClick={review} disabled={!dest || (dest.isNew === true && !newAddress.password) || (selected !== null && selected !== undefined && !amount)}>
           {t("wallets.transfer.review")}
         </Button>
       </div>
@@ -558,4 +637,10 @@ function Choice({ active, onClick, children }: { active: boolean; onClick: () =>
       </button>
     </li>
   );
+}
+
+/** The address shape of a chain: a first check before the server's (which also refuses zero, burn and system addresses). */
+function looksLikeAddress(chain: string, address: string): boolean {
+  if (chain === "solana" || chain === "solana-devnet") return /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(address);
+  return /^0x[0-9a-fA-F]{40}$/.test(address);
 }
