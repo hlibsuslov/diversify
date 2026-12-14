@@ -1,0 +1,813 @@
+import {
+  BRIDGE_TRANSITIONS,
+  CHAINS,
+  NATIVE,
+  normalizeAsset,
+  type BridgeCapabilities,
+  type BridgeOpCreate,
+  type BridgePlan,
+  type BridgeState,
+  type ChainKey,
+} from "@diversify/shared";
+import { errorMessage } from "../chains/registry.ts";
+import type { ChainDriver, PreparedTx } from "../chains/types.ts";
+import type { Config } from "../config.ts";
+import {
+  bridgeHeldWallets,
+  dueBridgeOps,
+  getBridgeOp,
+  insertBridgeOp,
+  transitionBridgeOp,
+  type BridgeOpPatch,
+  type BridgeOpRow,
+  type BridgeTxRecord,
+} from "../db/bridge-store.ts";
+import type { Store, WalletRow } from "../db/store.ts";
+import { backoffMs } from "../lib/backoff.ts";
+import { VaultLockedError, walletAad, type Vault } from "../vault/vault.ts";
+import { BridgeRefusal, type BridgeAdapter, type BridgeWallets } from "./bridge-cctp.ts";
+import type { EventBus } from "./events.ts";
+
+/**
+ * Bridge operations: one transfer of USDC from burn to delivery, kept as a persisted state machine (BRIDGE_TRANSITIONS).
+ *
+ * What it guarantees, and how:
+ *  - Off by default and owner-only: nothing is created or started unless the owner turned `crossChain.enabled` on, and an
+ *    operation starts only after the owner approved its exact plan hash. A bridge is never run by an agent's say-so.
+ *  - Never atomic: the burn and the mint are two transactions on two chains. Each signed transaction is stored whole before it
+ *    is sent; a restart re-sends or re-checks that same transaction and never signs the step a second time. A transaction
+ *    whose status can't be read is read again, never replaced. A source step is signed again only when its earlier transaction
+ *    was proven expired (three consecutive answers, spaced apart) and the burn itself was never in doubt.
+ *  - After the burn is confirmed the operation can no longer fail: it finishes, or asks for recovery (the owner resumes it).
+ *    Circle's message is held byte for byte against the burn before the attestation is used (chains/cctp/message.ts).
+ *  - Nothing signs while live trading is off, the emergency stop is on, or the vault is locked; the wallet's turn is shared with
+ *    the executor, so nonces stay ordered.
+ */
+
+const POLL_MS = 15_000;
+const POLL_SLOW_MS = 60_000;
+const SLOW_AFTER_MS = 5 * 60_000;
+const TRACK_MS = 5_000;
+const REBROADCAST_MS = 15_000;
+const EXPIRY_CHECKS = 3;
+const EXPIRY_GAP_MS = 15_000;
+const PHASE_DEADLINE_MS = 6 * 3_600_000;
+const DEFAULT_MAX_WAIT_SEC = 6 * 3_600;
+const ERROR_BASE_MS = 5_000;
+const ERROR_CAP_MS = 5 * 60_000;
+/** Consecutive failed attempts after which an operation with money in transit stops and asks for the owner. */
+const ATTEMPTS_BEFORE_RECOVERY = 12;
+const RECEIVE_FAILURES_BEFORE_RECOVERY = 3;
+const MAX_EXPIRED_SIGNINGS = 3;
+
+export class BridgeError extends Error {
+  readonly code: string;
+  readonly nextAction: string | null;
+  constructor(code: string, message: string, nextAction: string | null = null) {
+    super(message);
+    this.name = "BridgeError";
+    this.code = code;
+    this.nextAction = nextAction;
+  }
+}
+
+/** A transaction that fails its simulation before anything was signed: nothing was sent, so it ends the operation only before the burn. */
+class SimulationFailed extends Error {}
+
+export interface BridgeDeps {
+  store: Store;
+  chains: { get(chain: ChainKey): ChainDriver; enabled(chain: ChainKey): boolean };
+  vault: Pick<Vault, "unlocked" | "withSecret">;
+  bus: Pick<EventBus, "log">;
+  config: Pick<Config, "allowLive">;
+  adapter: BridgeAdapter;
+  /** What the wallet holds free of `asset`: its balance less every pot's claim and every open trade (never another strategy's money). */
+  freeBalance(wallet: WalletRow, asset: string): Promise<bigint>;
+  /** The executor's wallet turn, so a bridge never signs on the same nonce sequence at the same time. */
+  executor: {
+    exclusive<T>(walletId: string, fn: () => Promise<T>): Promise<T | null>;
+    inFlight(walletId: string): boolean;
+    tick(): Promise<void>;
+  };
+  now?: () => number;
+}
+
+type Side = "source" | "dest";
+type Tracked =
+  | { kind: "idle" }
+  | { kind: "waiting" }
+  | { kind: "confirmed"; record: BridgeTxRecord; amountOut: bigint | null }
+  | { kind: "failed"; record: BridgeTxRecord; error: string }
+  | { kind: "expired"; record: BridgeTxRecord };
+
+export class BridgeEngine {
+  private deps: BridgeDeps;
+  private busy = new Set<string>();
+  private timer: NodeJS.Timeout | null = null;
+  private stopped = true;
+
+  constructor(deps: BridgeDeps) {
+    this.deps = deps;
+  }
+
+  private get store(): Store {
+    return this.deps.store;
+  }
+  private now(): number {
+    return this.deps.now?.() ?? Date.now();
+  }
+
+  // ------------------------------------------------------------------ loop
+
+  start(intervalMs = 5_000): void {
+    this.stopped = false;
+    const loop = () => {
+      if (this.stopped) return;
+      this.timer = setTimeout(() => void this.tick().finally(loop), intervalMs);
+    };
+    loop();
+  }
+
+  stop(): void {
+    this.stopped = true;
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = null;
+  }
+
+  async drain(timeoutMs: number): Promise<void> {
+    const deadline = Date.now() + timeoutMs;
+    while (this.busy.size > 0 && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+
+  /** Wallets with a bridge transaction a node may hold: the executor starts nothing else on them. */
+  walletsHeld(): Set<string> {
+    return bridgeHeldWallets(this.store);
+  }
+
+  async tick(): Promise<void> {
+    const jobs: Promise<void>[] = [];
+    for (const op of dueBridgeOps(this.store, this.now())) {
+      if (this.busy.has(op.id)) continue;
+      this.busy.add(op.id);
+      jobs.push(this.step(op).finally(() => this.busy.delete(op.id)));
+    }
+    await Promise.all(jobs);
+  }
+
+  /** Runs one operation for one step. Public for tests and for a manual nudge. */
+  async step(op: BridgeOpRow): Promise<void> {
+    try {
+      switch (op.state) {
+        case "APPROVED":
+          return await this.stepApproved(op);
+        case "SOURCE_SUBMITTED":
+          return await this.stepSourceSubmitted(op);
+        case "SOURCE_CONFIRMED":
+          return this.stepSourceConfirmed(op);
+        case "BRIDGE_PENDING":
+          return await this.stepBridgePending(op);
+        case "DESTINATION_RECEIVED":
+          return this.stepDestinationReceived(op);
+        case "DESTINATION_EXECUTION":
+          return this.stepDestinationExecution(op);
+        case "SETTLED":
+          return this.move(op, ["SETTLED"], { state: "DELIVERED", note: "Delivered", nextCheckAt: 0 }, "info");
+        default:
+          return; // PLANNED, REQUOTE_REQUIRED, RECOVERY_REQUIRED wait for the owner; DELIVERED and FAILED are done.
+      }
+    } catch (err) {
+      this.handleError(op.id, err);
+    }
+  }
+
+  // ------------------------------------------------------------------ commands (the owner's)
+
+  /** Plans a transfer: refuses everything that can be refused before a person is asked to approve it. */
+  async create(input: BridgeOpCreate, by: string): Promise<BridgeOpRow> {
+    const settings = this.store.getSettings();
+    if (!settings.crossChain.enabled) {
+      throw new BridgeError(
+        "cross_chain_disabled",
+        "Cross-chain execution is off",
+        "The owner turns it on in Settings > Cross-chain; nothing else enables it.",
+      );
+    }
+    const src = this.wallet(input.sourceWalletId);
+    const dst = this.wallet(input.destWalletId);
+    if (!src.enabled || !dst.enabled) throw new BridgeError("wallet_disabled", "A disabled wallet can't take part in a bridge");
+    const support = this.deps.adapter.support(src.chain, dst.chain);
+    if (!support.supported) throw new BridgeError("no_route", support.reason ?? "No route between these chains");
+    if (!support.executable)
+      throw new BridgeError("not_executable_yet", support.reason ?? "This route is plan-only", "Use the preview to plan it; bridge it by hand.");
+    if (!src.secret || src.keySource === "contract") {
+      throw new BridgeError(
+        "cannot_sign",
+        "The source wallet must hold its own key: a watch-only wallet or a vault contract can't burn",
+        "Pick one of your own wallets.",
+      );
+    }
+    if (input.buy && (!dst.secret || dst.keySource === "contract")) {
+      throw new BridgeError(
+        "cannot_sign",
+        "The destination wallet must hold its own key to pay the purchase",
+        "Bridge only, or pick a wallet that holds its key.",
+      );
+    }
+    const sourceAsset = this.deps.adapter.assetOn(src.chain);
+    const destAsset = this.deps.adapter.assetOn(dst.chain);
+    if (!sourceAsset || !destAsset) throw new BridgeError("no_route", "No USDC on one of the chains");
+    const amount = BigInt(input.amount);
+    if (amount <= 0n) throw new BridgeError("bad_amount", "The amount must be above zero");
+    const free = await this.deps.freeBalance(src, sourceAsset);
+    if (free < amount) {
+      throw new BridgeError(
+        "not_free",
+        `Only ${free} USDC base units are free on the source wallet (the rest is claimed by strategy pots or open trades); ${amount} were asked`,
+        "Bridge less, or wait for the claims to clear. Another strategy's money is never moved.",
+      );
+    }
+    const speed = input.speed ?? "standard";
+    const quote = await this.deps.adapter.quote({ from: src.chain, to: dst.chain, amount, speed }).catch((err: unknown) => {
+      if (err instanceof BridgeRefusal) throw new BridgeError("no_quote", err.message);
+      throw err;
+    });
+    const feePct = (Number(quote.maxFee) / Number(amount)) * 100;
+    if (feePct > settings.crossChain.maxBridgeFeePct) {
+      throw new BridgeError(
+        "fee_too_high",
+        `The bridge fee ceiling is ${feePct.toFixed(3)}% of the amount, above your limit of ${settings.crossChain.maxBridgeFeePct}%`,
+        "Bridge a standard transfer (no protocol fee), a larger amount, or raise the limit in Settings.",
+      );
+    }
+    let buy: BridgePlan["buy"] = null;
+    if (input.buy) {
+      const token = normalizeAsset(dst.chain, input.buy.token);
+      if (token === destAsset) throw new BridgeError("bad_buy", "The wanted token is the bridged USDC itself: bridge only");
+      if (!this.store.getToken(dst.chain, token)) {
+        throw new BridgeError(
+          "not_in_catalog",
+          `${token} is not in the catalog of ${CHAINS[dst.chain].name}`,
+          "Find it with search_tokens, or have it imported first.",
+        );
+      }
+      buy = { token, maxPriceImpactBps: input.buy.maxPriceImpactBps ?? 300, slippageBps: input.buy.slippageBps ?? 100 };
+    }
+    const plan: BridgePlan = {
+      adapter: this.deps.adapter.id,
+      speed,
+      minFinalityThreshold: quote.minFinalityThreshold,
+      maxFee: quote.maxFee.toString(),
+      minReceive: (amount - quote.maxFee).toString(),
+      buy,
+      maxWaitSec: DEFAULT_MAX_WAIT_SEC,
+    };
+    const op = insertBridgeOp(this.store, {
+      adapter: this.deps.adapter.id,
+      sourceChain: src.chain,
+      destChain: dst.chain,
+      sourceWalletId: src.id,
+      destWalletId: dst.id,
+      recipient: normalizeAsset(dst.chain, dst.address),
+      sourceAsset,
+      destAsset,
+      amount: amount.toString(),
+      plan,
+      createdBy: by,
+    });
+    this.deps.bus.log("warn", "bridge.planned", `Bridge planned: ${amount} USDC base units ${src.chain} → ${dst.chain} (${speed})`, { operationId: op.id, by });
+    return op;
+  }
+
+  /** The owner approves this exact plan. Needs the flag, and a live engine: a bridge is never simulated. */
+  approve(id: string, planHash: string, by: string): BridgeOpRow {
+    const op = this.operation(id);
+    if (!this.store.getSettings().crossChain.enabled) throw new BridgeError("cross_chain_disabled", "Cross-chain execution is off");
+    if (op.state !== "PLANNED") throw new BridgeError("bad_state", `The operation is ${op.state}; only a PLANNED one can be approved`);
+    if (op.planHash !== planHash) throw new BridgeError("plan_changed", "The plan hash is not this operation's: read it again before approving");
+    if (!(this.deps.config.allowLive && this.store.getSettings().tradingMode === "live")) {
+      throw new BridgeError(
+        "not_live",
+        "Live trading is off: a bridge is never simulated, so it can't run in paper mode",
+        "Turn live mode on first (owner, confirmation phrase, unlocked vault).",
+      );
+    }
+    const approved = transitionBridgeOp(this.store, id, ["PLANNED"], {
+      state: "APPROVED",
+      approvedBy: by,
+      approvedAt: new Date(this.now()).toISOString(),
+      deadlineAt: new Date(this.now() + PHASE_DEADLINE_MS).toISOString(),
+      note: "Approved: waiting to start",
+      nextCheckAt: 0,
+    });
+    if (!approved) throw new BridgeError("bad_state", "The operation changed while it was approved: read it again");
+    this.deps.bus.log("warn", "bridge.approved", `Bridge ${id} approved by ${by}`, { operationId: id, planHash });
+    return approved;
+  }
+
+  /** Stops an operation that has not sent anything. Once a transaction is signed it can only finish or ask for recovery. */
+  cancel(id: string, by: string): BridgeOpRow {
+    const op = this.operation(id);
+    if (op.state !== "PLANNED" && op.state !== "APPROVED") {
+      throw new BridgeError(
+        "bad_state",
+        `The operation is ${op.state}: transactions may already be sent, so it can't be cancelled`,
+        "Let it finish, or ask for recovery.",
+      );
+    }
+    const failed = transitionBridgeOp(this.store, id, [op.state], { state: "FAILED", error: "Cancelled by the owner; nothing was sent", note: null });
+    if (!failed) throw new BridgeError("bad_state", "The operation moved while it was cancelled: read it again");
+    this.deps.bus.log("warn", "bridge.cancelled", `Bridge ${id} cancelled by ${by}`, { operationId: id });
+    return failed;
+  }
+
+  /** After a recovery stop the owner has looked into: continue where it stopped. */
+  resume(id: string, by: string): BridgeOpRow {
+    const op = this.operation(id);
+    if (op.state !== "RECOVERY_REQUIRED" || !op.resumeState) throw new BridgeError("bad_state", "Only an operation that asked for recovery can be resumed");
+    const next = transitionBridgeOp(this.store, id, ["RECOVERY_REQUIRED"], {
+      state: op.resumeState,
+      error: null,
+      note: `Resumed by ${by}`,
+      resumeState: null,
+      attempts: 0,
+      nextCheckAt: 0,
+      deadlineAt: new Date(this.now() + PHASE_DEADLINE_MS).toISOString(),
+    });
+    if (!next) throw new BridgeError("bad_state", "The operation moved while it was resumed: read it again");
+    this.deps.bus.log("warn", "bridge.resumed", `Bridge ${id} resumed by ${by} into ${op.resumeState}`, { operationId: id });
+    return next;
+  }
+
+  /** The money is on the destination but the purchase wasn't made (too long, or it failed): buy again with the owner's go, or keep the USDC. */
+  requote(id: string, input: { keep?: boolean; maxPriceImpactBps?: number; slippageBps?: number }, by: string): BridgeOpRow {
+    const op = this.operation(id);
+    if (op.state !== "REQUOTE_REQUIRED") throw new BridgeError("bad_state", "Only an operation waiting for a new quote can be re-quoted");
+    if (input.keep || !op.plan.buy) {
+      const kept = transitionBridgeOp(this.store, id, ["REQUOTE_REQUIRED"], {
+        state: "SETTLED",
+        note: `USDC kept on the destination wallet (${by})`,
+        nextCheckAt: 0,
+      });
+      if (!kept) throw new BridgeError("bad_state", "The operation moved: read it again");
+      return kept;
+    }
+    const buy = {
+      ...op.plan.buy,
+      ...(input.maxPriceImpactBps !== undefined ? { maxPriceImpactBps: input.maxPriceImpactBps } : {}),
+      ...(input.slippageBps !== undefined ? { slippageBps: input.slippageBps } : {}),
+    };
+    this.deps.bus.log("warn", "bridge.requote", `Bridge ${id} re-quoted by ${by}`, { operationId: id, buy });
+    return this.startBuy(op, buy, ["REQUOTE_REQUIRED"]);
+  }
+
+  capabilities(): BridgeCapabilities {
+    const chains = (Object.keys(CHAINS) as ChainKey[]).filter((c) => c !== "mock");
+    const pairs = chains.flatMap((from) =>
+      chains.filter((to) => to !== from && CHAINS[to].testnet === CHAINS[from].testnet).map((to) => ({ from, to, ...this.deps.adapter.support(from, to) })),
+    );
+    return {
+      enabled: this.store.getSettings().crossChain.enabled,
+      adapters: [{ id: this.deps.adapter.id, asset: "USDC", pairs }],
+    };
+  }
+
+  // ------------------------------------------------------------------ steps
+
+  private async stepApproved(op: BridgeOpRow): Promise<void> {
+    if (op.deadlineAt && this.now() > Date.parse(op.deadlineAt)) {
+      return this.move(op, ["APPROVED"], { state: "FAILED", error: "Not started in time; nothing was sent" }, "warn");
+    }
+    const blocked = this.startBlocker();
+    if (blocked) return this.wait(op, `Waiting: ${blocked}`, 30_000);
+    await this.signNextSource(op);
+  }
+
+  /** Signs the next source transaction (an exact approval, then the burn) when nothing of the source leg is in flight. */
+  private async signNextSource(op: BridgeOpRow): Promise<void> {
+    const w = this.addresses(op);
+    const driver = this.deps.chains.get(op.sourceChain);
+    const done = await this.deps.executor.exclusive(op.sourceWalletId, async () => {
+      if (this.deps.executor.inFlight(op.sourceWalletId)) return this.wait(op, "Waiting: another transaction of the source wallet is in flight", 10_000);
+      if (!(await this.hasGas(driver, w.source)))
+        return this.wait(op, `Waiting for ${CHAINS[op.sourceChain].nativeSymbol} on the source wallet to pay network fees`, 60_000);
+      const tx = await this.deps.adapter.nextSourceTx(op, w);
+      if (!tx) return this.wait(op, null, TRACK_MS);
+      await this.signAndStore(op, "source", tx, "SOURCE_SUBMITTED");
+    });
+    if (done === null) this.wait(op, "Waiting for the wallet's turn", 3_000);
+  }
+
+  private async stepSourceSubmitted(op: BridgeOpRow): Promise<void> {
+    const tracked = await this.track(op, "source");
+    const fresh = getBridgeOp(this.store, op.id) ?? op;
+    switch (tracked.kind) {
+      case "waiting":
+        return this.wait(fresh, null, TRACK_MS);
+      case "failed":
+        // Reverted: nothing was burned (a revert undoes the burn), only the fee is gone.
+        return this.move(
+          fresh,
+          ["SOURCE_SUBMITTED"],
+          { state: "FAILED", error: `${tracked.record.label} reverted on chain: ${tracked.error}. Nothing was burned.` },
+          "error",
+        );
+      case "expired":
+        if (tracked.record.label === "burn") {
+          return this.move(
+            fresh,
+            ["SOURCE_SUBMITTED"],
+            { state: "FAILED", error: "The burn was replaced by another transaction and can never be mined. Nothing was burned." },
+            "error",
+          );
+        }
+        return this.wait(fresh, "The approval expired; signing it again", 1_000);
+      case "confirmed":
+        if (tracked.record.label !== "burn") return this.wait(fresh, "Approval confirmed", 1_000);
+        return this.afterBurn(fresh);
+      case "idle": {
+        if (fresh.sourceTxs.some((t) => t.label === "burn" && t.state === "confirmed")) return this.afterBurn(fresh);
+        if (fresh.sourceTxs.filter((t) => t.state === "expired").length >= MAX_EXPIRED_SIGNINGS) {
+          return this.move(fresh, ["SOURCE_SUBMITTED"], { state: "FAILED", error: "Source transactions kept expiring; nothing was burned." }, "error");
+        }
+        const blocked = this.startBlocker();
+        if (blocked) return this.wait(fresh, `Waiting: ${blocked}`, 30_000);
+        return this.signNextSource(fresh);
+      }
+    }
+  }
+
+  /** The burn is mined: its message is read and held against the plan before anything depends on it. */
+  private async afterBurn(op: BridgeOpRow): Promise<void> {
+    const out = await this.deps.adapter.readBurn(op, this.addresses(op));
+    if (out.state === "pending" || out.state === "failed") return this.wait(op, "Reading the burn's receipt", TRACK_MS);
+    if (out.state === "mismatch") {
+      return this.recover(op, "SOURCE_SUBMITTED", `The burn is mined, but its CCTP message is not what was planned: ${out.error}`);
+    }
+    this.move(
+      op,
+      ["SOURCE_SUBMITTED"],
+      {
+        state: "SOURCE_CONFIRMED",
+        message: out.message,
+        messageHash: out.messageHash,
+        deadlineAt: new Date(this.now() + PHASE_DEADLINE_MS).toISOString(),
+        note: "Burn confirmed; waiting for Circle's attestation",
+        attempts: 0,
+        error: null,
+        nextCheckAt: 0,
+      },
+      "warn",
+    );
+  }
+
+  private stepSourceConfirmed(op: BridgeOpRow): void {
+    this.move(op, ["SOURCE_CONFIRMED"], { state: "BRIDGE_PENDING", nextCheckAt: this.now() + POLL_MS }, "info");
+  }
+
+  private async stepBridgePending(op: BridgeOpRow): Promise<void> {
+    const driver = this.deps.chains.get(op.destChain);
+    // A receive that is in flight is followed first.
+    const tracked = await this.track(op, "dest");
+    const fresh = getBridgeOp(this.store, op.id) ?? op;
+    if (tracked.kind === "waiting") return this.wait(fresh, "Mint submitted on the destination", TRACK_MS);
+    if (tracked.kind === "confirmed") {
+      const minted = tracked.amountOut ?? (fresh.attestedMessage ? this.deps.adapter.mintedFrom(fresh.attestedMessage) : BigInt(fresh.plan.minReceive));
+      return this.move(
+        fresh,
+        ["BRIDGE_PENDING"],
+        {
+          state: "DESTINATION_RECEIVED",
+          receivedAmount: minted.toString(),
+          destTxHash: tracked.record.signed.hash,
+          note: tracked.amountOut === null ? "Mint confirmed; the amount comes from the attested message" : "Mint confirmed",
+          attempts: 0,
+          nextCheckAt: 0,
+        },
+        "warn",
+      );
+    }
+    // Attestation.
+    let op2 = fresh;
+    if (!op2.attestation) {
+      if (op2.deadlineAt && this.now() > Date.parse(op2.deadlineAt)) {
+        return this.recover(op2, "BRIDGE_PENDING", "No attestation from Circle by the deadline; the burn is mined, so the money is in transit");
+      }
+      const att = await this.deps.adapter.attestation(op2, this.addresses(op2));
+      if (att.state === "pending") {
+        const waited = this.now() - Date.parse(op2.updatedAt);
+        return this.wait(op2, "Waiting for Circle's attestation", waited > SLOW_AFTER_MS ? POLL_SLOW_MS : POLL_MS);
+      }
+      if (att.state === "mismatch") return this.recover(op2, "BRIDGE_PENDING", `Circle's message is not the burn that was planned: ${att.error}`);
+      const saved = transitionBridgeOp(this.store, op2.id, ["BRIDGE_PENDING"], {
+        attestedMessage: att.message,
+        attestation: att.attestation,
+        nonce: att.nonce,
+        note: "Attested; submitting the mint",
+        nextCheckAt: 0,
+      });
+      if (!saved) return;
+      op2 = saved;
+    }
+    // Someone else (anyone may relay) may have minted already, or an earlier receive of ours landed unseen.
+    if (await this.deps.adapter.isReceived(op2)) {
+      const minted = this.deps.adapter.mintedFrom(op2.attestedMessage!);
+      return this.move(
+        op2,
+        ["BRIDGE_PENDING"],
+        {
+          state: "DESTINATION_RECEIVED",
+          receivedAmount: minted.toString(),
+          note: "The mint was already done by another relayer; the amount comes from the attested message",
+          attempts: 0,
+          nextCheckAt: 0,
+        },
+        "warn",
+      );
+    }
+    const blocked = this.signingBlocker();
+    if (blocked) return this.wait(op2, `Waiting: ${blocked}`, 30_000);
+    const spent = op2.destTxs.filter((t) => t.state === "failed" || t.state === "expired").length;
+    if (spent >= RECEIVE_FAILURES_BEFORE_RECOVERY) {
+      return this.recover(op2, "BRIDGE_PENDING", `The mint transaction failed ${spent} times; the attestation stays valid, look at the destination chain`);
+    }
+    const w = this.addresses(op2);
+    const done = await this.deps.executor.exclusive(op2.destWalletId, async () => {
+      if (this.deps.executor.inFlight(op2.destWalletId)) return this.wait(op2, "Waiting: another transaction of the destination wallet is in flight", 10_000);
+      if (!(await this.hasGas(driver, w.dest)))
+        return this.wait(op2, `Waiting for ${CHAINS[op2.destChain].nativeSymbol} on the destination wallet to pay for the mint`, 60_000);
+      await this.signAndStore(op2, "dest", this.deps.adapter.receiveTx(op2), "BRIDGE_PENDING");
+    });
+    if (done === null) this.wait(op2, "Waiting for the wallet's turn", 3_000);
+  }
+
+  private stepDestinationReceived(op: BridgeOpRow): void {
+    const buy = op.plan.buy;
+    const approvedAt = op.approvedAt ? Date.parse(op.approvedAt) : this.now();
+    if (!buy) {
+      this.move(op, ["DESTINATION_RECEIVED"], { state: "SETTLED", note: "Bridge only: the USDC is on the destination wallet", nextCheckAt: 0 }, "warn");
+    } else if (this.now() - approvedAt > op.plan.maxWaitSec * 1000) {
+      const hours = Math.round(op.plan.maxWaitSec / 3600);
+      const note = `The USDC arrived more than ${hours} h after approval: the plan is stale. Buy again with a fresh quote, or keep the USDC`;
+      this.move(op, ["DESTINATION_RECEIVED"], { state: "REQUOTE_REQUIRED", note }, "warn");
+    } else {
+      this.startBuy(op, buy, ["DESTINATION_RECEIVED"]);
+    }
+  }
+
+  /** The purchase on the destination: a normal manual buy, so every guard of the executor applies. Created and linked in one transaction. */
+  private startBuy(op: BridgeOpRow, buy: NonNullable<BridgePlan["buy"]>, from: readonly BridgeState[]): BridgeOpRow {
+    const next = this.store.transaction(() => {
+      const existing = this.store.db
+        .prepare(
+          "SELECT id FROM executions WHERE json_extract(params, '$.bridgeOpId') = ? AND status IN ('pending', 'quoted', 'simulated', 'signed', 'submitted', 'held', 'confirmed') LIMIT 1",
+        )
+        .get(op.id) as { id: string } | undefined;
+      const executionId =
+        existing?.id ??
+        this.store.insertExecution({
+          kind: "manual_buy",
+          mode: this.store.getSettings().tradingMode,
+          status: "pending",
+          chain: op.destChain,
+          walletId: op.destWalletId,
+          depositId: null,
+          strategyId: null,
+          parentId: null,
+          assetIn: op.destAsset,
+          assetOut: buy.token,
+          amountIn: op.receivedAmount ?? op.plan.minReceive,
+          toAddress: null,
+          params: { slippageBps: buy.slippageBps, maxPriceImpactBps: buy.maxPriceImpactBps, bridgeOpId: op.id },
+        })?.id;
+      if (!executionId) throw new Error("The purchase could not be queued");
+      const moved = transitionBridgeOp(this.store, op.id, from, {
+        state: "DESTINATION_EXECUTION",
+        buyExecutionId: executionId,
+        note: "Buying on the destination",
+        error: null,
+        nextCheckAt: 0,
+      });
+      if (!moved) throw new BridgeError("bad_state", "The operation moved: read it again");
+      return moved;
+    });
+    this.deps.bus.log("warn", "bridge.buy", `Bridge ${op.id}: purchase queued on ${CHAINS[op.destChain].name}`, {
+      operationId: op.id,
+      executionId: next.buyExecutionId,
+    });
+    void this.deps.executor.tick();
+    return next;
+  }
+
+  private stepDestinationExecution(op: BridgeOpRow): void {
+    const e = op.buyExecutionId ? this.store.getExecution(op.buyExecutionId) : null;
+    const from = ["DESTINATION_EXECUTION"] as const;
+    if (!e) {
+      this.move(op, from, { state: "REQUOTE_REQUIRED", note: "The purchase is gone; the USDC is on the destination wallet" }, "warn");
+    } else if (e.status === "confirmed") {
+      this.move(op, from, { state: "SETTLED", note: `Bought: ${e.actualOut ?? "?"} base units`, nextCheckAt: 0 }, "warn");
+    } else if (e.status === "failed" || e.status === "skipped" || e.status === "cancelled") {
+      this.move(
+        op,
+        from,
+        { state: "REQUOTE_REQUIRED", note: `The purchase ${e.status}${e.error ? `: ${e.error}` : ""}. The USDC is on the destination wallet` },
+        "warn",
+      );
+    } else {
+      this.wait(op, `Purchase ${e.status}`, 10_000);
+    }
+  }
+
+  // ------------------------------------------------------------------ signing and tracking
+
+  /** Signs `tx` with the wallet's key and stores it, whole, in the same write that moves the operation; then sends it. */
+  private async signAndStore(op: BridgeOpRow, side: Side, tx: PreparedTx, to: BridgeState): Promise<void> {
+    const wallet = this.wallet(side === "source" ? op.sourceWalletId : op.destWalletId);
+    const driver = this.deps.chains.get(wallet.chain);
+    const sim = await driver.simulate(tx, wallet.address);
+    if (!sim.ok) {
+      if (side === "source") throw new SimulationFailed(`Simulation failed (${tx.label}): ${sim.error}`);
+      throw new Error(`Simulation failed (${tx.label}): ${sim.error}`);
+    }
+    // Last look before the key is used: the flag and switches may have changed while the simulation ran, or another move won.
+    // The source leg is the one that puts money in transit: it needs the owner's flag. The mint that finishes it needs only the switches.
+    const blocked = side === "source" ? this.startBlocker() : this.signingBlocker();
+    if (blocked) return void this.wait(op, `Waiting: ${blocked}`, 30_000);
+    if (getBridgeOp(this.store, op.id)?.state !== op.state) return;
+    if (!wallet.secret) throw new BridgeError("cannot_sign", "The wallet holds no key");
+    const signed = await this.deps.vault.withSecret(wallet.secret, walletAad(wallet), (key) => driver.sign(tx, key, { feeLevel: "standard" }));
+    const record: BridgeTxRecord = { label: tx.label, signed, state: "signed" };
+    const patch: BridgeOpPatch =
+      side === "source"
+        ? { sourceTxs: [...op.sourceTxs, record], ...(tx.label === "burn" ? { sourceTxHash: signed.hash } : {}) }
+        : { destTxs: [...op.destTxs, record], destTxHash: signed.hash };
+    // The raw transaction is the recovery point: stored before it is sent.
+    const stored = transitionBridgeOp(this.store, op.id, [op.state], {
+      ...patch,
+      state: to,
+      attempts: 0,
+      error: null,
+      note: `${tx.label} signed`,
+      nextCheckAt: 0,
+    });
+    if (!stored) return;
+    this.deps.bus.log("warn", "bridge.signed", `Bridge ${op.id}: ${tx.label} signed ${signed.hash}`, {
+      operationId: op.id,
+      chain: wallet.chain,
+      txHash: signed.hash,
+    });
+    await this.send(stored, side, record);
+  }
+
+  private async send(op: BridgeOpRow, side: Side, record: BridgeTxRecord): Promise<void> {
+    const driver = this.deps.chains.get(side === "source" ? op.sourceChain : op.destChain);
+    if (record.state === "signed") {
+      // First send: the switches are checked again (the emergency stop may have gone on since the signature). The transaction waits, signed.
+      const blocked = side === "source" ? this.startBlocker() : this.signingBlocker();
+      if (blocked) return void this.wait(op, `Signed, not sent: ${blocked}`, 10_000);
+      // From the first attempt on a node may hold it, whatever the call answers: the mark is stored before the call.
+      if (record.sentAt === undefined) op = this.markTx(op, side, record.signed.hash, { sentAt: this.now() });
+    }
+    await driver.broadcast(record.signed);
+    this.markTx(op, side, record.signed.hash, { state: "submitted", lastBroadcastAt: this.now() });
+  }
+
+  private markTx(op: BridgeOpRow, side: Side, hash: string, change: Partial<BridgeTxRecord>): BridgeOpRow {
+    const key = side === "source" ? "sourceTxs" : "destTxs";
+    const current = getBridgeOp(this.store, op.id) ?? op;
+    const txs = current[key].map((t) => (t.signed.hash === hash ? { ...t, ...change } : t));
+    return transitionBridgeOp(this.store, op.id, [current.state], { [key]: txs }) ?? current;
+  }
+
+  /** Follows the first transaction of a leg that is signed or sent: re-sends it, or reads what became of it. Never signs. */
+  private async track(op: BridgeOpRow, side: Side): Promise<Tracked> {
+    const txs = side === "source" ? op.sourceTxs : op.destTxs;
+    const record = txs.find((t) => t.state === "signed" || t.state === "submitted");
+    if (!record) return { kind: "idle" };
+    const chain = side === "source" ? op.sourceChain : op.destChain;
+    const driver = this.deps.chains.get(chain);
+    const status = await driver.getTxStatus(record.signed, side === "dest" ? { owner: op.recipient, asset: op.destAsset } : undefined);
+    if (status.state !== "expired" && record.expiredChecks) {
+      this.markTx(op, side, record.signed.hash, { expiredChecks: undefined, lastExpiredCheckAt: undefined });
+    }
+    if (status.state === "pending") {
+      if (record.state === "signed") await this.send(op, side, record);
+      else if (this.now() - (record.lastBroadcastAt ?? 0) > REBROADCAST_MS) await this.send(op, side, record).catch(() => undefined);
+      return { kind: "waiting" };
+    }
+    if (status.state === "expired") {
+      // One "expired" proves little: nodes behind one balancer disagree for seconds. It counts only when it repeats, spaced apart.
+      const last = record.lastExpiredCheckAt ?? 0;
+      if (this.now() - last < EXPIRY_GAP_MS) return { kind: "waiting" };
+      const seen = (record.expiredChecks ?? 0) + 1;
+      if (seen < EXPIRY_CHECKS) {
+        this.markTx(op, side, record.signed.hash, { expiredChecks: seen, lastExpiredCheckAt: this.now() });
+        return { kind: "waiting" };
+      }
+      this.markTx(op, side, record.signed.hash, { state: "expired", expiredChecks: seen, lastExpiredCheckAt: this.now() });
+      return { kind: "expired", record };
+    }
+    if (status.state === "failed") {
+      this.markTx(op, side, record.signed.hash, { state: "failed", ...(status.fee !== null ? { fee: status.fee.toString() } : {}) });
+      return { kind: "failed", record, error: status.error };
+    }
+    this.markTx(op, side, record.signed.hash, { state: "confirmed", fee: status.fee.toString(), amountOut: status.amountOut?.toString() ?? null });
+    return { kind: "confirmed", record, amountOut: status.amountOut };
+  }
+
+  // ------------------------------------------------------------------ helpers
+
+  /** Starting a new bridge needs the owner's flag and the switches; finishing one already underway needs only the switches. */
+  private startBlocker(): string | null {
+    if (!this.store.getSettings().crossChain.enabled) return "cross-chain execution is off (Settings)";
+    return this.signingBlocker();
+  }
+
+  private signingBlocker(): string | null {
+    const s = this.store.getSettings();
+    if (s.killSwitch) return "the emergency stop is on";
+    if (!(this.deps.config.allowLive && s.tradingMode === "live")) return "live trading is off";
+    if (!this.deps.vault.unlocked) return "the vault is locked";
+    return null;
+  }
+
+  private async hasGas(driver: ChainDriver, address: string): Promise<boolean> {
+    const [balance, fee] = await Promise.all([driver.getBalance(address, NATIVE), driver.estimateSwapFee("standard")]);
+    return balance >= fee * 2n;
+  }
+
+  private operation(id: string): BridgeOpRow {
+    const op = getBridgeOp(this.store, id);
+    if (!op) throw new BridgeError("not_found", "Bridge operation not found");
+    return op;
+  }
+
+  private wallet(id: string): WalletRow {
+    const w = this.store.getWallet(id);
+    if (!w) throw new BridgeError("wallet_missing", "Wallet not found", "A bridge keeps its wallets: restore or re-add it, then resume.");
+    return w;
+  }
+
+  private addresses(op: BridgeOpRow): BridgeWallets {
+    return { source: this.wallet(op.sourceWalletId).address, dest: this.wallet(op.destWalletId).address };
+  }
+
+  /** Same state: records a note and when to look again. */
+  private wait(op: BridgeOpRow, note: string | null, ms: number): void {
+    transitionBridgeOp(this.store, op.id, [op.state], { ...(note !== null ? { note } : {}), nextCheckAt: this.now() + ms });
+  }
+
+  private move(op: BridgeOpRow, from: readonly BridgeState[], patch: BridgeOpPatch, level: "info" | "warn" | "error"): void {
+    const next = transitionBridgeOp(this.store, op.id, from, patch);
+    if (next && patch.state && patch.state !== op.state) {
+      this.deps.bus.log(level, "bridge.state", `Bridge ${op.id}: ${op.state} → ${patch.state}`, {
+        operationId: op.id,
+        state: patch.state,
+        note: patch.note ?? patch.error ?? null,
+      });
+    }
+  }
+
+  private recover(op: BridgeOpRow, resume: BridgeState, reason: string): void {
+    this.move(
+      op,
+      [op.state],
+      { state: "RECOVERY_REQUIRED", resumeState: resume, error: reason, note: "Needs the owner: money may be in transit", nextCheckAt: 0 },
+      "error",
+    );
+  }
+
+  private handleError(id: string, err: unknown): void {
+    let op: BridgeOpRow | null;
+    try {
+      op = getBridgeOp(this.store, id);
+    } catch {
+      return; // the database closed under a running step (shutdown)
+    }
+    if (!op || !BRIDGE_TRANSITIONS[op.state].length) return;
+    const { state } = op;
+    if (err instanceof VaultLockedError) {
+      this.wait(op, "Waiting: the vault is locked", 60_000);
+      return;
+    }
+    // Before the burn nothing is at stake: a transaction that can't even be simulated ends the operation.
+    if (err instanceof SimulationFailed && (state === "APPROVED" || state === "SOURCE_SUBMITTED")) {
+      this.move(op, [state], { state: "FAILED", error: `${err.message}. Nothing was burned.` }, "error");
+      return;
+    }
+    const message = err instanceof BridgeError || err instanceof BridgeRefusal ? err.message : errorMessage(err);
+    const attempts = op.attempts + 1;
+    const inFlight = [...op.sourceTxs, ...op.destTxs].some((t) => t.state === "signed" || t.state === "submitted");
+    const burned = op.sourceTxs.some((t) => t.label === "burn" && t.state !== "expired" && t.state !== "failed");
+    if (attempts >= ATTEMPTS_BEFORE_RECOVERY && !inFlight) {
+      if (!burned && (state === "APPROVED" || state === "SOURCE_SUBMITTED")) {
+        this.move(op, [state], { state: "FAILED", error: `Gave up after ${attempts} failed attempts: ${message}. Nothing was burned.` }, "error");
+        return;
+      }
+      if (state === "BRIDGE_PENDING" || state === "SOURCE_CONFIRMED" || state === "SOURCE_SUBMITTED" || state === "DESTINATION_EXECUTION") {
+        this.recover(op, state, `Stopped after ${attempts} failed attempts: ${message}`);
+        return;
+      }
+    }
+    transitionBridgeOp(this.store, op.id, [state], { attempts, error: message, nextCheckAt: this.now() + backoffMs(ERROR_BASE_MS, attempts, ERROR_CAP_MS) });
+  }
+}

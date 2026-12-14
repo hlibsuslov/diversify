@@ -31,6 +31,7 @@ import { registerRunRoutes } from "./routes-runs.ts";
 import { registerAssetRoutes } from "./routes-assets.ts";
 import { registerPrimaryRoutes } from "./routes-primary.ts";
 import { registerProviderRoutes } from "./routes-providers.ts";
+import { registerCrossChainRoutes } from "./routes-crosschain.ts";
 
 declare module "fastify" {
   interface FastifyRequest {
@@ -79,6 +80,9 @@ const OWNER_ONLY: [RegExp, RegExp][] = [
   [/^DELETE$/, /^\/api\/wallets\/[^/]+$/],
   [/.*/, /^\/api\/auth\/(link|admins)(\/|$)/],
   [/^(POST|PUT|PATCH|DELETE)$/, /^\/api\/settings\/sources(\/|$)/],
+  // Cross-chain: turning bridging on, and every bridge operation (planning, approving, resuming) move or free money across chains.
+  [/^(POST|PUT|PATCH|DELETE)$/, /^\/api\/settings\/cross-chain$/],
+  [/^(POST|PUT|PATCH|DELETE)$/, /^\/api\/crosschain\/bridges(\/|$)/],
   // Writes credits back to the pots: the owner's decision after reading the dry run.
   [/^POST$/, /^\/api\/diagnostics\/reconciliation\/repair$/],
 ];
@@ -95,6 +99,8 @@ export function apiKeyAllowed(scope: Principal["scope"], method: string, url: st
     // Tradability: quotes only, nothing moves.
     /^\/api\/tradability$/,
     /^\/api\/baskets\/[^/]+\/tradability$/,
+    // Cross-chain route comparison: quotes and fee estimates only.
+    /^\/api\/crosschain\/preview$/,
     // Replanning: a dry run reads only; applying it checks the admin scope in the route.
     /^\/api\/strategies\/[^/]+\/replan$/,
     /^\/api\/tokens\/[^/]+\/[^/]+\/refresh$/,
@@ -175,6 +181,7 @@ export async function buildServer(app: App): Promise<FastifyInstance> {
   registerAssetRoutes(api, app);
   registerPrimaryRoutes(api, app);
   registerProviderRoutes(api, app);
+  registerCrossChainRoutes(api, app);
   registerStrategyRoutes(api, app);
   registerIntegrationRoutes(api, app);
   registerBookRoutes(api, app);
