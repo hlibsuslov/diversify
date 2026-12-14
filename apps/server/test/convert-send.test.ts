@@ -508,6 +508,88 @@ describe("what the engine holds a conversion to", () => {
   });
 });
 
+describe("a tokenized stock as the asset", () => {
+  const asStock = async () => {
+    await app.catalog.ensure("mock", mETH);
+    app.store.setTokenStock("mock", mETH, {
+      provider: "xstocks",
+      ticker: "METH",
+      isin: null,
+      halted: false,
+      multiplier: null,
+      referencePriceUsd: 3_600,
+      referenceAt: new Date().toISOString(),
+    });
+  };
+  const queueStock = (w: Wallet, groupId: string) =>
+    queueConvert(
+      app.store,
+      app.bus,
+      app.store.getWallet(w.id)!,
+      {
+        groupId,
+        target: mETH,
+        to: null,
+        legs: [{ asset: mUSD, amount: usd(500), action: "convert", minOut: null }],
+        slippageBps: 100,
+        maxImpactBps: 500,
+        maxFeePct: 2,
+      },
+      "paper",
+    ).executions[0]!;
+
+  it("is held to its share price like a strategy's buy: a premium above the limit refuses the input, and the engine refuses it again when it buys", async () => {
+    const w = await setupWallet();
+    await fund(w, mUSD, usd(1_000));
+    await asStock();
+    const body: Request = { walletId: w.id, asset: mETH, to: { kind: "self" }, inputs: [{ asset: mUSD, amount: usd(500).toString() }] };
+
+    // The share is worth less than the pool charges: about 20% above it.
+    const reference = vi.spyOn(app.catalog, "stockReference").mockResolvedValue({ priceUsd: 3_000, unitsPerToken: 1 });
+    const dear = (await preview(body)).body;
+    expect(dear.ready).toBe(false);
+    expect(dear.legs[0]!.check).toMatchObject({ ok: false, code: "premium", reason: expect.stringMatching(/above the share price/) });
+    expect(dear.legs[0]!.referenceDeviationPct).toBeGreaterThan(2);
+    const bought = await app.executor.drive(queueStock(w, "stock-dear").id);
+    expect(bought).toMatchObject({ status: "skipped", error: expect.stringMatching(/above the share price \(\$3000\.00\), limit 2%/) });
+    expect(await balance(w.address, mUSD)).toBe(usd(1_000));
+
+    // At its share price it goes through, and the preview shows how far above it is.
+    reference.mockResolvedValue({ priceUsd: 3_600, unitsPerToken: 1 });
+    const fair = (await preview(body)).body;
+    expect(fair.ready).toBe(true);
+    expect(fair.legs[0]!.referenceDeviationPct).toBeLessThan(2);
+    expect((await app.executor.drive(queueStock(w, "stock-fair").id)).status).toBe("confirmed");
+  });
+
+  it("without a reference share price it can't be judged: refused, never passed on what wasn't checked", async () => {
+    const w = await setupWallet();
+    await fund(w, mUSD, usd(1_000));
+    await asStock();
+    vi.spyOn(app.catalog, "stockReference").mockResolvedValue(null);
+    const p = (await preview({ walletId: w.id, asset: mETH, to: { kind: "self" }, inputs: [{ asset: mUSD, amount: usd(500).toString() }] })).body;
+    expect(p).toMatchObject({ ready: false, confirmation: null, legs: [{ check: { ok: false, code: "no_reference_price" } }] });
+    expect((await app.executor.drive(queueStock(w, "stock-no-ref").id)).status).toBe("skipped");
+  });
+
+  it("a halted stock is refused", async () => {
+    const w = await setupWallet();
+    await fund(w, mUSD, usd(1_000));
+    await asStock();
+    app.store.setTokenStock("mock", mETH, {
+      provider: "xstocks",
+      ticker: "METH",
+      isin: null,
+      halted: true,
+      multiplier: null,
+      referencePriceUsd: 3_600,
+      referenceAt: new Date().toISOString(),
+    });
+    const p = (await preview({ walletId: w.id, asset: mETH, to: { kind: "self" }, inputs: [{ asset: mUSD, amount: usd(500).toString() }] })).body;
+    expect(p.legs[0]!.check).toMatchObject({ ok: false, code: "halted" });
+  });
+});
+
 describe("closing a strategy with convert_send", () => {
   const close = (id: string, body: unknown, headers: Record<string, string> = {}) =>
     call<{ error?: string; strategy: Strategy; conversion: { groupId: string; executionIds: string[] } | null }>(

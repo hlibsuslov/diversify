@@ -106,7 +106,7 @@ export function resolveRecipient(store: Store, w: WalletRow, to: ConvertRecipien
           "Pick a wallet with its key on this installation, or an address-book address.",
         );
       }
-      return make("own_wallet", address, other.id);
+      return make(other.id === w.id ? "self" : "own_wallet", address, other.id);
     }
     case "address": {
       if (!isValidAddress(to.address)) throw new ConvertError("bad_address", "Invalid address for this network", "Check the address and the network.");
