@@ -48,16 +48,21 @@ function asHttp(err: unknown): never {
 export function registerCrossChainRoutes(r: ZodApi, app: App): void {
   r.get("/api/crosschain/capabilities", { schema: { response: { 200: BridgeCapabilities } } }, async () => app.bridge.capabilities());
 
-  r.post("/api/crosschain/preview", { schema: { body: CrossChainPreviewRequest, response: { 200: CrossChainPreview } } }, async (req) => {
-    try {
-      return await previewCrossChain(
-        { store: app.store, chains: app.chains, prices: app.prices, adapter: app.bridgeAdapter, residuals: (w) => walletResiduals(app, w) },
-        req.body,
-      );
-    } catch (err) {
-      return asHttp(err);
-    }
-  });
+  // Each answer reads fees from the chains and from Circle (40 requests a second, then five minutes of refusals): bounded.
+  r.post(
+    "/api/crosschain/preview",
+    { config: { rateLimit: { max: 30, timeWindow: "1 minute" } }, schema: { body: CrossChainPreviewRequest, response: { 200: CrossChainPreview } } },
+    async (req) => {
+      try {
+        return await previewCrossChain(
+          { store: app.store, chains: app.chains, prices: app.prices, adapter: app.bridgeAdapter, residuals: (w) => walletResiduals(app, w) },
+          req.body,
+        );
+      } catch (err) {
+        return asHttp(err);
+      }
+    },
+  );
 
   r.get("/api/crosschain/bridges", { schema: { response: { 200: BridgeOpList } } }, async () => listBridgeOps(app.store).map(publicBridgeOp));
 
@@ -81,7 +86,7 @@ export function registerCrossChainRoutes(r: ZodApi, app: App): void {
   r.post("/api/crosschain/bridges/:id/approve", { schema: { params: Id, body: BridgeOpApprove, response: { 200: BridgeOp } } }, async (req) => {
     requireOwner(req, "approving a bridge");
     try {
-      return publicBridgeOp(app.bridge.approve(req.params.id, req.body.planHash, who(req)));
+      return publicBridgeOp(await app.bridge.approve(req.params.id, req.body.planHash, who(req)));
     } catch (err) {
       return asHttp(err);
     }

@@ -218,14 +218,7 @@ export class BridgeEngine {
     if (!sourceAsset || !destAsset) throw new BridgeError("no_route", "No USDC on one of the chains");
     const amount = BigInt(input.amount);
     if (amount <= 0n) throw new BridgeError("bad_amount", "The amount must be above zero");
-    const free = await this.deps.freeBalance(src, sourceAsset);
-    if (free < amount) {
-      throw new BridgeError(
-        "not_free",
-        `Only ${free} USDC base units are free on the source wallet (the rest is claimed by strategy pots or open trades); ${amount} were asked`,
-        "Bridge less, or wait for the claims to clear. Another strategy's money is never moved.",
-      );
-    }
+    await this.requireFree(src, sourceAsset, amount, null);
     const speed = input.speed ?? "standard";
     const quote = await this.deps.adapter.quote({ from: src.chain, to: dst.chain, amount, speed }).catch((err: unknown) => {
       if (err instanceof BridgeRefusal) throw new BridgeError("no_quote", err.message);
@@ -279,7 +272,7 @@ export class BridgeEngine {
   }
 
   /** The owner approves this exact plan. Needs the flag, and a live engine: a bridge is never simulated. */
-  approve(id: string, planHash: string, by: string): BridgeOpRow {
+  async approve(id: string, planHash: string, by: string): Promise<BridgeOpRow> {
     const op = this.operation(id);
     if (!this.store.getSettings().crossChain.enabled) throw new BridgeError("cross_chain_disabled", "Cross-chain execution is off");
     if (op.state !== "PLANNED") throw new BridgeError("bad_state", `The operation is ${op.state}; only a PLANNED one can be approved`);
@@ -291,6 +284,8 @@ export class BridgeEngine {
         "Turn live mode on first (owner, confirmation phrase, unlocked vault).",
       );
     }
+    // What was free when it was planned may have been claimed since (a deposit credited to a pot, another bridge approved).
+    await this.requireFree(this.wallet(op.sourceWalletId), op.sourceAsset, BigInt(op.amount), op.id);
     const approved = transitionBridgeOp(this.store, id, ["PLANNED"], {
       state: "APPROVED",
       approvedBy: by,
@@ -379,7 +374,33 @@ export class BridgeEngine {
     }
     const blocked = this.startBlocker();
     if (blocked) return this.wait(op, `Waiting: ${blocked}`, 30_000);
+    if (op.sourceTxs.length === 0) {
+      // Before anything is signed the money must still be free: another strategy's pot is never spent by a bridge.
+      const short = await this.shortOfFree(this.wallet(op.sourceWalletId), op.sourceAsset, BigInt(op.amount), op.id);
+      if (short !== null) return this.wait(op, `Waiting: only ${short} of ${op.amount} USDC base units are free on the source wallet`, 60_000);
+    }
     await this.signNextSource(op);
+  }
+
+  /** The amount the wallet lacks of free money for `amount`, or null when it has it. Money other bridges of the wallet have set aside doesn't count as free. */
+  private async shortOfFree(wallet: WalletRow, asset: string, amount: bigint, exceptId: string | null): Promise<bigint | null> {
+    const free = await this.deps.freeBalance(wallet, asset);
+    const reserved = this.store.db
+      .prepare("SELECT amount FROM bridge_ops WHERE source_wallet_id = ? AND source_asset = ? AND state IN ('APPROVED', 'SOURCE_SUBMITTED') AND id IS NOT ?")
+      .all(wallet.id, asset, exceptId)
+      .reduce<bigint>((sum, row) => sum + BigInt((row as { amount: string }).amount), 0n);
+    const available = free - reserved;
+    return available >= amount ? null : available > 0n ? available : 0n;
+  }
+
+  private async requireFree(wallet: WalletRow, asset: string, amount: bigint, exceptId: string | null): Promise<void> {
+    const short = await this.shortOfFree(wallet, asset, amount, exceptId);
+    if (short === null) return;
+    throw new BridgeError(
+      "not_free",
+      `Only ${short} USDC base units are free on the source wallet (the rest is claimed by strategy pots, open trades or other bridges); ${amount} were asked`,
+      "Bridge less, or wait for the claims to clear. Another strategy's money is never moved.",
+    );
   }
 
   /** Signs the next source transaction (an exact approval, then the burn) when nothing of the source leg is in flight. */
@@ -471,7 +492,9 @@ export class BridgeEngine {
     const fresh = getBridgeOp(this.store, op.id) ?? op;
     if (tracked.kind === "waiting") return this.wait(fresh, "Mint submitted on the destination", TRACK_MS);
     if (tracked.kind === "confirmed") {
-      const minted = tracked.amountOut ?? (fresh.attestedMessage ? this.deps.adapter.mintedFrom(fresh.attestedMessage) : BigInt(fresh.plan.minReceive));
+      // A measurement of nothing is not believed (the logs may be unreadable): the attested message says what the mint pays.
+      const measured = tracked.amountOut !== null && tracked.amountOut > 0n ? tracked.amountOut : null;
+      const minted = measured ?? (fresh.attestedMessage ? this.deps.adapter.mintedFrom(fresh.attestedMessage) : BigInt(fresh.plan.minReceive));
       return this.move(
         fresh,
         ["BRIDGE_PENDING"],
@@ -479,7 +502,7 @@ export class BridgeEngine {
           state: "DESTINATION_RECEIVED",
           receivedAmount: minted.toString(),
           destTxHash: tracked.record.signed.hash,
-          note: tracked.amountOut === null ? "Mint confirmed; the amount comes from the attested message" : "Mint confirmed",
+          note: measured === null ? "Mint confirmed; the amount comes from the attested message" : "Mint confirmed",
           attempts: 0,
           nextCheckAt: 0,
         },

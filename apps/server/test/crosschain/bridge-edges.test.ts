@@ -101,7 +101,7 @@ describe("planning: what is refused", () => {
     expect(() => w.engine.resume(planned.id, "owner")).toThrow(expect.objectContaining({ code: "bad_state" }));
     expect(() => w.engine.requote(planned.id, { keep: true }, "owner")).toThrow(expect.objectContaining({ code: "bad_state" }));
     expect(() => w.engine.cancel("nope", "owner")).toThrow(expect.objectContaining({ code: "not_found" }));
-    expect(() => w.engine.approve("nope", "x", "owner")).toThrow(BridgeError);
+    await expect(w.engine.approve("nope", "x", "owner")).rejects.toBeInstanceOf(BridgeError);
   });
 
   it("describes what can be bridged where, and with the flag as it is", () => {
@@ -242,6 +242,13 @@ describe("the mint at its edges", () => {
     const got = await stepOnce(w, a.id);
     expect(got).toMatchObject({ state: "DESTINATION_RECEIVED", receivedAmount: AMOUNT.toString() });
     expect(got.note).toMatch(/comes from the attested message/);
+  });
+
+  it("does not believe a measured mint of nothing, and takes the attested amount instead", async () => {
+    const w = fresh();
+    const a = await minting(w);
+    w.dst.confirm(w.dst.last().hash, 0n);
+    expect(await stepOnce(w, a.id)).toMatchObject({ state: "DESTINATION_RECEIVED", receivedAmount: AMOUNT.toString() });
   });
 
   it("polls Circle less often once the wait is long", async () => {

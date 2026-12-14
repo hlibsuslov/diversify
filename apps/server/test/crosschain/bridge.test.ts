@@ -169,14 +169,48 @@ describe("creating and approving: the owner's flag and plan", () => {
   it("approves only the exact plan, only while it is on, and never in paper mode", async () => {
     const w = fresh();
     const planned = await make(w);
-    expect(() => w.engine.approve(planned.id, "0".repeat(64), "owner")).toThrow(expect.objectContaining({ code: "plan_changed" }));
+    await expect(w.engine.approve(planned.id, "0".repeat(64), "owner")).rejects.toMatchObject({ code: "plan_changed" });
     w.store.updateSettings({ crossChain: { enabled: false, ...BOUNDS } });
-    expect(() => w.engine.approve(planned.id, planned.planHash, "owner")).toThrow(expect.objectContaining({ code: "cross_chain_disabled" }));
+    await expect(w.engine.approve(planned.id, planned.planHash, "owner")).rejects.toMatchObject({ code: "cross_chain_disabled" });
     w.store.updateSettings({ crossChain: { enabled: true, ...BOUNDS }, tradingMode: "paper" });
-    expect(() => w.engine.approve(planned.id, planned.planHash, "owner")).toThrow(expect.objectContaining({ code: "not_live" }));
+    await expect(w.engine.approve(planned.id, planned.planHash, "owner")).rejects.toMatchObject({ code: "not_live" });
     w.store.updateSettings({ tradingMode: "live" });
-    expect(w.engine.approve(planned.id, planned.planHash, "owner")).toMatchObject({ state: "APPROVED", approvedBy: "owner" });
-    expect(() => w.engine.approve(planned.id, planned.planHash, "owner")).toThrow(expect.objectContaining({ code: "bad_state" }));
+    await expect(w.engine.approve(planned.id, planned.planHash, "owner")).resolves.toMatchObject({ state: "APPROVED", approvedBy: "owner" });
+    await expect(w.engine.approve(planned.id, planned.planHash, "owner")).rejects.toMatchObject({ code: "bad_state" });
+  });
+
+  it("checks again at approval that the money is still free, and counts what other bridges have set aside", async () => {
+    const w = fresh();
+    w.free.amount = AMOUNT + AMOUNT / 2n; // enough for one bridge of the amount, not two
+    const first = await make(w);
+    const second = await make(w);
+    await w.engine.approve(first.id, first.planHash, "owner");
+    // The second would burn the same money: refused, with the first's share not counted as free.
+    await expect(w.engine.approve(second.id, second.planHash, "owner")).rejects.toMatchObject({ code: "not_free" });
+    await expect(make(w)).rejects.toMatchObject({ code: "not_free" });
+    // A pot claimed it meanwhile.
+    const third = fresh();
+    const planned = await make(third);
+    third.free.amount = 1n;
+    await expect(third.engine.approve(planned.id, planned.planHash, "owner")).rejects.toMatchObject({
+      code: "not_free",
+      message: expect.stringMatching(/claimed by strategy pots/),
+    });
+  });
+
+  it("waits, signing nothing, while the money it was approved for is no longer free", async () => {
+    const w = fresh();
+    const a = await approved(w);
+    w.free.amount = AMOUNT - 1n;
+    const waiting = await stepOnce(w, a.id);
+    expect(waiting.note).toMatch(/only \d+ of \d+ USDC base units are free/);
+    expect(w.src.signed).toHaveLength(0);
+    w.free.amount = 0n;
+    expect((await stepOnce(w, a.id)).note).toMatch(/only 0 of/);
+    w.free.amount = AMOUNT;
+    w.clock.now += 60_000;
+    await stepOnce(w, a.id);
+    expect(w.src.labels()).toEqual(["approve"]);
   });
 
   it("can be cancelled until something is signed, and not after", async () => {

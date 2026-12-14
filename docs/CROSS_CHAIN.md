@@ -99,8 +99,8 @@ burned**; from the confirmed burn on an operation can finish or ask for recovery
 Owner commands (owner session only; each refuses API keys at the hook and in the handler):
 
 - `POST /api/crosschain/bridges`: plan. Refuses: flag off, a route this engine can't sign, a watch-only wallet or a vault
-  contract as the source, an amount above what is **free** on the source wallet, a fee ceiling above the limit, an unknown
-  token.
+  contract as the source, an amount above what is **free** on the source wallet (less what other approved bridges of the wallet
+  have set aside; checked again at approval and before the first signature), a fee ceiling above the limit, an unknown token.
 - `.../approve` with the plan hash and `confirm: true`: the hash is of the chains, wallets, recipient, amount and plan, so a
   changed plan needs a new approval. Refused in paper mode: **a bridge is never simulated**.
 - `.../cancel` (nothing sent yet), `.../resume` (after a recovery stop), `.../requote` (buy again within bounds the owner
@@ -184,6 +184,8 @@ service (`test/crosschain/harness.ts`), the simulator.
 - The Solana legs (burn and mint), so no pair is executable with today's chain set.
 - A panel flow to plan, approve and follow a bridge: it is API-only (the panel has the switch, the bounds and the comparison).
 - Notifications for a bridge that asks for recovery are events in the log (`bridge.state`, error level), not a Telegram message.
+- Re-attestation (`POST /v2/reattest/{nonce}`): a fast transfer's attestation expires after 24 hours; if a mint was held back that
+  long the operation asks for recovery, and the owner re-attests with Circle by hand and resumes it.
 - Circle's forwarding service and hooks (the destination caller is zero and the hook empty, on purpose).
 - Chains beyond this installation's set (Base, Arbitrum, Optimism and the like): they need their driver and a row in the CCTP table.
 
