@@ -1,9 +1,11 @@
 # Upgrading
 
-## Unreleased: fund integrity, one-time runs, buy checks
+## Unreleased: fund integrity, one-time runs, buy checks, tradability, strategy lifecycle
 
-Database migrations **v11** and **v12** run at the first start. Both only add (columns `credits.simulated`,
-`credits.reserved_for`, `credits.source_batch_id`; tables `asset_status`, `runs`); nothing is dropped or rewritten.
+Database migrations **v11**, **v12** and **v13** run at the first start. All only add (columns `credits.simulated`,
+`credits.reserved_for`, `credits.source_batch_id`, `credits.source_strategy_id`, `strategies.lifecycle`,
+`strategies.close_plan`, `strategies.closed_at`; tables `asset_status`, `runs`); nothing is dropped or rewritten. Every
+existing strategy starts as `open` (active or paused, as before).
 
 What changes for a running installation:
 
@@ -16,6 +18,10 @@ What changes for a running installation:
   the strategy sets `stockRules.closedMarket: "last_close"`.
 - `GET /api/wallets/:id/balances` answers **503 `balances_unavailable`** when a balance can't be read, instead of
   leaving the token out.
+- Deleting a strategy money went through is refused (`409 has_history`): close it instead (panel: the card menu's
+  Close; MCP `close_strategy`). Its pot is released to the wallet or moved to another strategy on the same wallet.
+- New read-only endpoints quote tokens (tradability) against Jupiter: they use the same keyless Jupiter limits as buys,
+  so a large assessment is spread over time; run it when the engine is idle.
 
 ### Steps (Docker Compose, a server or a laptop)
 
@@ -47,6 +53,9 @@ The previous image runs on the upgraded database: its migrations stop at v10 and
 Two things to know: money a buy gave back to a pot stays in it (valid pot money for the old version too), and credits
 of simulated test deposits marked `simulated = 1` would read as real money to the old version: check
 `SELECT COUNT(*) FROM credits WHERE simulated = 1 AND batch_id IS NULL` first and spend or cancel those test pots.
+After a strategy was closed on the new version, the old one shows it as a paused strategy (it doesn't know
+`lifecycle`) and would let it be switched on again: don't. Its released pot reads as spent there, a transferred pot as
+spendable in the strategy it went to; only the old reconciliation would call those lines unexplained.
 To return to the exact earlier state, stop the engine and restore the backup from step 1: the deposit scan picks up
 anything that arrived since (its cursors are in the database).
 

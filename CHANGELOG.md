@@ -11,6 +11,23 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 
 ### Added
 
+- **Tradability from quotes, both ways.** `POST /api/tradability` and `POST /api/baskets/:id/tradability` quote each token
+  at sizes (default $1, $10, $100): stablecoin to token, then exactly that back. Status per size (TRADABLE,
+  TRADABLE_WITH_LIMITS, EXCESSIVE_PRICE_IMPACT, NO_BUY_ROUTE, NO_SELL_ROUTE, MARKET_CLOSED, REFERENCE_PRICE_UNAVAILABLE,
+  PROVIDER_UNAVAILABLE, HALTED, UNKNOWN), round-trip cost and deviation from the share price. Runs as a background operation
+  (`GET /api/operations/:id`); the last result per token at `GET /api/tradability/:chain/:address`.
+- **Read-only venue quotes.** On Solana, Jupiter's `/swap/v2/order` (it replaced Ultra) is quoted next to the executable
+  route: it reaches RFQ market makers, OKX and Ondo tokens. Shown as `executable: false`; never used to trade.
+- **Capabilities and representations.** `GET /api/capabilities` (chains, venues, reference sources, issuers in the catalog),
+  `GET /api/assets/representations?query=` (one share's tokens by issuer and chain). See [docs/PROVIDERS.md](docs/PROVIDERS.md).
+- **Strategy lifecycle.** Strategies are draft, active, paused, closing, settlement pending or archived.
+  `GET /api/strategies/:id/close-preview`, `POST /api/strategies/:id/close` (unsigned buys cancelled, pot released to the
+  wallet or moved to another strategy on the same wallet; nothing sold, nothing sent), `POST /api/strategies/:id/archive`.
+  The panel closes instead of deleting and lists archived strategies apart.
+- **Readiness grouped by reason** (`groups`): one line per cause with the earliest next check, in the panel and MCP.
+- **MCP:** `get_capabilities`, `get_tradability`, `analyze_basket`, `get_operation_status`, `compare_asset_representations`,
+  `preview_strategy_close`, `close_strategy`, `archive_strategy`; errors add `category` and `nextRetryAt`.
+
 - **Costs in the open.** Preview, one-time runs and MCP show a batch's network fees (base and priority fee per swap)
   apart from the rent locked in new token accounts (refundable), with the wallet's coin and any shortfall.
 - **Batch size explained.** Preflight says how many of the basket's tokens one batch can buy and whether
@@ -81,6 +98,10 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
   `GET /api/chains/:chain/buy-fee?walletId=`; MCP `get_wallet_gas` shows the same fee.
 
 ### Changed
+
+- **`DELETE /api/strategies/:id` refuses a strategy money went through** (`409 has_history`): deleting cascaded its
+  credits, batches and runs. Close it instead. A draft can still be deleted.
+- Reconciliation counts `transferredIn`, `transferredOut` and `released`.
 
 - **`rebalance` became the catch-up speed.** Existing strategies keep their split: a database migration sets
   `rebalance: "drift"` (also the default until now) to catch-up 10000 and `"weights"` to 0. `rebalance` is still
