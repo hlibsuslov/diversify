@@ -90,6 +90,42 @@ describe("assessTradability", () => {
     expect((await assess([1])).sizes[0]!.status).toBe("UNKNOWN");
   });
 
+  it("names the venue that produced the executable quote, and an alternative the settings would buy through", async () => {
+    Object.assign(app.chains.mock, {
+      readOnlyQuotes: async () => [{ source: "jupiter-order", router: "jupiterz", amountOut: 5n, priceImpactBps: 20, error: null, executable: true }],
+    });
+    const real = app.chains.mock.quote.bind(app.chains.mock);
+    vi.spyOn(app.chains.mock, "quote").mockImplementation(async (req) => ({ ...(await real(req)), venue: "jupiter-order" }));
+    const ok = await assess([1]);
+    expect(ok.sizes[0]!.buy).toMatchObject({ source: "jupiter-order", executable: true });
+    expect(ok.sizes[0]!.alternatives[0]).toMatchObject({ executable: true });
+
+    vi.spyOn(app.chains.mock, "quote").mockRejectedValueOnce(new JupiterError("Jupiter quote failed (HTTP 400): no routes", 400, "NO_ROUTES_FOUND"));
+    expect((await assess([1])).sizes[0]!.reason).toMatch(/jupiter-order quotes it \(executable with the venue on, when the wallet is funded\)/);
+  });
+
+  it("a quote without a venue is Metis' when its DEX is Jupiter, and an alternative without an amount shows why", async () => {
+    Object.assign(app.chains.mock, {
+      readOnlyQuotes: async () => [
+        { source: "jupiter-order", router: null, amountOut: null, priceImpactBps: null, error: "Trading is not available outside of market hours" },
+      ],
+    });
+    const real = app.chains.mock.quote.bind(app.chains.mock);
+    vi.spyOn(app.chains.mock, "quote").mockImplementation(async (req) => ({ ...(await real(req)), dex: "jupiter" }));
+    const t = await assess([1]);
+    expect(t.sizes[0]!.buy).toMatchObject({ source: "jupiter-metis", executable: true });
+    expect(t.sizes[0]!.alternatives).toEqual([
+      {
+        source: "jupiter-order",
+        router: null,
+        executable: false,
+        amountOut: null,
+        priceImpactBps: null,
+        error: "Trading is not available outside of market hours",
+      },
+    ]);
+  });
+
   it("assesses only catalog tokens: a read-only key can't make the engine import or store arbitrary addresses", async () => {
     const { NotInCatalogError } = await import("../src/engine/tradability.ts");
     await expect(assessTradability(app, { chain: "mock", token: "0x00000000000000000000000000000000000dead1", sizesUsd: [1] })).rejects.toBeInstanceOf(

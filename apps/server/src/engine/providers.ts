@@ -3,7 +3,7 @@ import type { Config } from "../config.ts";
 import type { Store } from "../db/store.ts";
 
 /**
- * Service keys entered in the panel (Jupiter, Pyth, CoinGecko): each installation uses its own,
+ * Service keys entered in the panel (Jupiter, Uniswap, Pyth, CoinGecko): each installation uses its own,
  * never shared, never sent anywhere but to the provider itself. Kept in this installation's database (settings "providers");
  * returned only masked; changed by the owner only. A value set in the environment wins over the panel's. The Jupiter key applies at
  * once (the Solana driver is rebuilt); Pyth and CoinGecko at the next start. RPC endpoints are not kept here: they are the owner's
@@ -13,6 +13,7 @@ import type { Store } from "../db/store.ts";
  */
 export interface ProviderSettings {
   jupiterApiKey?: string;
+  uniswapApiKey?: string;
   pythApiKey?: string;
   coingeckoApiKey?: string;
 }
@@ -26,11 +27,11 @@ export function providerSettings(store: Store): ProviderSettings {
 /** Merges a change: a string sets, null clears; an RPC list replaces the chain's list ([] clears it). */
 export function saveProviderSettings(
   store: Store,
-  patch: { jupiterApiKey?: string | null; pythApiKey?: string | null; coingeckoApiKey?: string | null },
+  patch: { jupiterApiKey?: string | null; uniswapApiKey?: string | null; pythApiKey?: string | null; coingeckoApiKey?: string | null },
 ): ProviderSettings {
   const cur = providerSettings(store);
   const next: ProviderSettings = { ...cur };
-  for (const k of ["jupiterApiKey", "pythApiKey", "coingeckoApiKey"] as const) {
+  for (const k of ["jupiterApiKey", "uniswapApiKey", "pythApiKey", "coingeckoApiKey"] as const) {
     const v = patch[k];
     if (v === null) delete next[k];
     else if (typeof v === "string" && v.trim()) next[k] = v.trim();
@@ -45,6 +46,7 @@ export function applyProviderSettings(config: Config, store: Store): Config {
   return {
     ...config,
     jupiterApiKey: config.fromEnv.jupiterApiKey ? config.jupiterApiKey : (p.jupiterApiKey ?? config.jupiterApiKey),
+    uniswapApiKey: config.fromEnv.uniswapApiKey ? config.uniswapApiKey : (p.uniswapApiKey ?? config.uniswapApiKey),
     pythApiKey: config.fromEnv.pythApiKey ? config.pythApiKey : (p.pythApiKey ?? config.pythApiKey),
     coingeckoApiKey: config.fromEnv.coingeckoApiKey ? config.coingeckoApiKey : (p.coingeckoApiKey ?? config.coingeckoApiKey),
   };

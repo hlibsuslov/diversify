@@ -21,6 +21,13 @@ const KEYS = {
     freeTier: "Free tier available",
     getItAt: "https://portal.jup.ag",
   },
+  uniswap: {
+    field: "uniswapApiKey" as const,
+    label: "Uniswap Trading API key",
+    purpose: "Ethereum and BNB Chain swap quotes from Uniswap's router. Quotes are read-only until the Uniswap venue is turned on in Settings.",
+    freeTier: "Free developer key",
+    getItAt: "https://developers.uniswap.org/dashboard",
+  },
   pyth: {
     field: "pythApiKey" as const,
     label: "Pyth (Hermes) API key",
@@ -116,11 +123,17 @@ export function registerProviderRoutes(r: ZodApi, app: App): void {
       app.config.jupiterApiKey = e2.fromEnv.jupiterApiKey ? e2.jupiterApiKey : (providerSettings(app.store).jupiterApiKey ?? e2.jupiterApiKey);
       for (const c of RPC_CHAINS) if (CHAINS[c].kind === "solana") app.chains.reset(c);
     }
+    // So does the Uniswap key: the EVM drivers are rebuilt with it.
+    if ("uniswapApiKey" in keys) {
+      const e2 = env();
+      app.config.uniswapApiKey = e2.fromEnv.uniswapApiKey ? e2.uniswapApiKey : (providerSettings(app.store).uniswapApiKey ?? e2.uniswapApiKey);
+      for (const c of RPC_CHAINS) if (CHAINS[c].kind === "evm") app.chains.reset(c);
+    }
     // The values themselves never reach the log.
     app.bus.log(
       "warn",
       "security.providers",
-      `Provider settings changed: ${[...Object.keys(rpc).map((c) => `rpc:${c}`), ...["jupiterApiKey", "pythApiKey", "coingeckoApiKey"].filter((k) => k in req.body)].join(", ")}`,
+      `Provider settings changed: ${[...Object.keys(rpc).map((c) => `rpc:${c}`), ...["jupiterApiKey", "uniswapApiKey", "pythApiKey", "coingeckoApiKey"].filter((k) => k in req.body)].join(", ")}`,
     );
     return view();
   });
@@ -187,14 +200,31 @@ export function registerProviderRoutes(r: ZodApi, app: App): void {
               },
             ),
           )
-        : id === "pyth"
-          ? await timed("hermes", () =>
-              fetch(`${e.pythUrl ?? "https://pyth.dourolabs.app/hermes"}/v2/price_feeds?query=AAPL&asset_type=equity`, {
-                headers: { authorization: `Bearer ${key}` },
+        : id === "uniswap"
+          ? await timed("trade-api.gateway.uniswap.org", () =>
+              fetch("https://trade-api.gateway.uniswap.org/v1/quote", {
+                method: "POST",
+                headers: { "x-api-key": key, "content-type": "application/json" },
+                // A small price-only quote: the key is checked by the answer (a bad one is refused before any route is looked for).
+                body: JSON.stringify({
+                  type: "EXACT_INPUT",
+                  amount: "1000000000000000",
+                  tokenInChainId: 1,
+                  tokenOutChainId: 1,
+                  tokenIn: "0x0000000000000000000000000000000000000000",
+                  tokenOut: "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48",
+                }),
                 signal: signal(),
               }),
             )
-          : await timed("coingecko", () => fetch("https://api.coingecko.com/api/v3/ping", { headers: { "x-cg-demo-api-key": key }, signal: signal() }));
+          : id === "pyth"
+            ? await timed("hermes", () =>
+                fetch(`${e.pythUrl ?? "https://pyth.dourolabs.app/hermes"}/v2/price_feeds?query=AAPL&asset_type=equity`, {
+                  headers: { authorization: `Bearer ${key}` },
+                  signal: signal(),
+                }),
+              )
+            : await timed("coingecko", () => fetch("https://api.coingecko.com/api/v3/ping", { headers: { "x-cg-demo-api-key": key }, signal: signal() }));
     return { id, ok: result.ok, results: [result] };
   });
 }

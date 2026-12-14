@@ -12,6 +12,8 @@ import { z } from "zod";
 export const DEFAULT_JUPITER_BASE_URL = "https://api.jup.ag/swap/v1";
 export const JUPITER_TOKEN_SEARCH_URL = "https://api.jup.ag/tokens/v2/search";
 const REQUEST_TIMEOUT_MS = 10_000;
+/** /execute lands the transaction and polls its confirmation before it answers. */
+const EXECUTE_TIMEOUT_MS = 45_000;
 /** Keyless access is 0.5 RPS and was seen to answer 429 at 1.2 s spacing; the free key tier is 1 RPS. */
 const KEYLESS_MIN_INTERVAL_MS = 2_100;
 const KEYED_MIN_INTERVAL_MS = 1_100;
@@ -73,6 +75,39 @@ export interface OrderQuote {
   /** Why there is no amount, as Jupiter says it (e.g. outside market hours). */
   error: string | null;
 }
+
+/** GET /swap/v2/order with a taker: the quote and the transaction to sign. Fields as documented at developers.jup.ag/docs/api-reference/swap/order. */
+const OrderTransactionResponse = z.looseObject({
+  inputMint: z.string(),
+  outputMint: z.string(),
+  inAmount: z.string().regex(/^\d+$/),
+  outAmount: z.string().regex(/^\d+$/),
+  otherAmountThreshold: z.string().regex(/^\d+$/).nullish(),
+  priceImpactPct: z.union([z.string(), z.number()]).nullish(),
+  router: z.string(),
+  requestId: z.string().min(1).nullish(),
+  /** Base64 transaction. Absent without a taker; "" when the router priced the swap but could not build it (see errorCode). */
+  transaction: z.string().nullish(),
+  taker: z.string().nullish(),
+  feeBps: z.number().nullish(),
+  signatureFeePayer: z.string().nullish(),
+  expireAt: z.union([z.string(), z.number()]).nullish(),
+  errorCode: z.number().nullish(),
+  errorMessage: z.string().nullish(),
+  error: z.string().nullish(),
+});
+export type JupiterOrder = z.infer<typeof OrderTransactionResponse>;
+
+/** POST /swap/v2/execute. `code` 0 is success, negative values are the documented failures (developers.jup.ag/docs/swap/order-and-execute). */
+const ExecuteResponse = z.looseObject({
+  status: z.enum(["Success", "Failed"]),
+  signature: z.string().nullish(),
+  code: z.number(),
+  error: z.string().nullish(),
+  totalInputAmount: z.string().nullish(),
+  totalOutputAmount: z.string().nullish(),
+});
+export type JupiterExecution = z.infer<typeof ExecuteResponse>;
 
 const TokenSearchResponse = z.array(
   z.looseObject({
@@ -182,13 +217,12 @@ export class JupiterClient {
    * Ultra v1, which Jupiter no longer maintains). It also routes through
    * other aggregators and market makers (RFQ) that the Metis quote above doesn't reach, so it can price a token the Metis route
    * prices badly or not at all (seen: ASMLx 1 USDC at 76% impact on Metis, 2.5% here; Ondo tokens only here, in market
-   * hours). Read-only here: such a route is not executed by this engine (its transactions can't be checked by the swap guard).
+   * hours). Read-only here; the transaction the same endpoint builds for a taker is `order()`, which the driver only signs after order-guard.ts.
    * An answer with `error` and no amount ("not available outside of market hours") is returned, not thrown.
    */
   async orderQuote(params: { inputMint: string; outputMint: string; amount: bigint }): Promise<OrderQuote> {
     const query = new URLSearchParams({ inputMint: params.inputMint, outputMint: params.outputMint, amount: params.amount.toString() });
-    const base = this.baseUrl.replace(/\/swap\/v1$/, "");
-    const raw = await this.request(`${base}/swap/v2/order?${query}`, { method: "GET" }, "order quote");
+    const raw = await this.request(`${this.rootUrl()}/swap/v2/order?${query}`, { method: "GET" }, "order quote");
     const parsed = OrderResponse.safeParse(raw);
     if (!parsed.success) throw new JupiterError("Jupiter order quote has an unexpected shape", null, null);
     const d = parsed.data;
@@ -201,6 +235,52 @@ export class JupiterClient {
       router: clean(d.router, 40),
       error: clean(d.error ?? d.errorMessage, 200),
     };
+  }
+
+  /**
+   * The quote and the transaction to sign for `taker` (GET /swap/v2/order). `excludeRouters` leaves out routers whose transactions the
+   * caller cannot verify. A router that priced the swap but could not build it (insufficient funds, no token account) answers with an
+   * empty transaction and `errorCode`; that is returned, not thrown. HTTP errors ("Failed to get quotes" is a 400) throw.
+   */
+  async order(params: { inputMint: string; outputMint: string; amount: bigint; taker: string; excludeRouters?: readonly string[] }): Promise<JupiterOrder> {
+    const query = new URLSearchParams({ inputMint: params.inputMint, outputMint: params.outputMint, amount: params.amount.toString(), taker: params.taker });
+    if (params.excludeRouters?.length) query.set("excludeRouters", params.excludeRouters.join(","));
+    const raw = await this.request(`${this.rootUrl()}/swap/v2/order?${query}`, { method: "GET" }, "order");
+    return parse(OrderTransactionResponse, raw, "order response");
+  }
+
+  /**
+   * POST /swap/v2/execute: Jupiter lands the signed transaction (adding the market maker's signature for an RFQ fill) and answers when it
+   * is confirmed or has failed. Its own rate-limit bucket, so it is not queued behind quotes. A 400 carries `{ error, code }`
+   * about the transaction or the order and is returned as a failed execution; anything else non-2xx throws.
+   */
+  async execute(params: { signedTransaction: string; requestId: string }): Promise<JupiterExecution> {
+    const headers = new Headers({ accept: "application/json", "content-type": "application/json" });
+    if (this.apiKey) headers.set("x-api-key", this.apiKey);
+    let res: Response;
+    try {
+      res = await fetch(`${this.rootUrl()}/swap/v2/execute`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify(params),
+        signal: AbortSignal.timeout(EXECUTE_TIMEOUT_MS),
+      });
+    } catch (err) {
+      throw new JupiterError(`Jupiter execute request failed: ${err instanceof Error ? err.message : String(err)}`, null, null);
+    }
+    if (!res.ok && res.status !== 400) throw await httpError(res, "execute");
+    const body: unknown = await res.json().catch(() => null);
+    if (res.status === 400) {
+      const failed = z.looseObject({ error: z.string().nullish(), code: z.number().nullish() }).safeParse(body);
+      const detail = failed.success ? failed.data : {};
+      return { status: "Failed", code: detail.code ?? -3, error: (detail.error ?? "Jupiter refused the transaction").slice(0, 200) };
+    }
+    return parse(ExecuteResponse, body, "execute response");
+  }
+
+  /** The API root (https://api.jup.ag) the Swap API V1 base URL sits under. */
+  private rootUrl(): string {
+    return this.baseUrl.replace(/\/swap\/v1$/, "");
   }
 
   /** Token API lookup by mint. Null when Jupiter does not list the mint. */

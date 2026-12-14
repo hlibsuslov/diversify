@@ -1579,6 +1579,7 @@ export function buildSettings(): Settings {
     globalDailyCapUsd: null,
     gasTopUp: { enabled: true, refillMultiple: 3 },
     crossChain: { enabled: false, maxBridgeFeePct: 0.5, minGainPct: 1 },
+    venues: { jupiterOrder: { enabled: false, minAdvantageBps: 50 }, uniswapApi: { enabled: false, minAdvantageBps: 50 } },
     sources: defaultSources(),
   };
 }

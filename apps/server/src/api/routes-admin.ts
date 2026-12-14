@@ -198,6 +198,8 @@ export function registerAdminRoutes(r: ZodApi, app: App): void {
 
   r.patch("/api/settings", { schema: { body: SettingsPatch, response: { 200: Settings } } }, async (req) => {
     requireAdmin(req);
+    // Which venues the engine may route a buy through decides what it signs: the owner's alone, like the data sources.
+    if (req.body.venues) requireOwner(req);
     app.store.updateSettings(req.body);
     if (req.body.confirmations) app.chains.reset();
     app.bus.log("info", "settings", "Settings updated", { keys: Object.keys(req.body) });

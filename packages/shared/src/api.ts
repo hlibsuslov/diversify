@@ -1129,6 +1129,17 @@ export const Settings = z.object({
    * The planner reads these bounds always (a preview moves nothing); execution needs `enabled`.
    */
   crossChain: CrossChainSettings,
+  /**
+   * Execution venues beyond the routes pinned in code, each off until the owner turns it on. A venue is only used when its quote
+   * beats the pinned route by `minAdvantageBps` (what the wallet receives, after the venue's own fees), and only after the
+   * transaction it returns passed the venue's own guard (chains/solana/order-guard.ts, chains/evm/uniswap-guard.ts).
+   * - jupiterOrder: Solana, Jupiter Swap API V2 /order + /execute (RFQ market makers).
+   * - uniswapApi: Ethereum and BNB Chain, Uniswap Trading API classic routes; also needs DIVERSIFY_UNISWAP_API_KEY (or the panel's key).
+   */
+  venues: z.object({
+    jupiterOrder: z.object({ enabled: z.boolean(), minAdvantageBps: z.number().int().min(0).max(1000) }),
+    uniswapApi: z.object({ enabled: z.boolean(), minAdvantageBps: z.number().int().min(0).max(1000) }),
+  }),
   /** The owner's own explorers, contract checkers, AI assistant and RPC nodes. Changed only through PATCH /api/settings/sources (owner session). */
   sources: Sources,
 });

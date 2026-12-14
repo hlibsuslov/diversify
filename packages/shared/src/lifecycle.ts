@@ -259,6 +259,7 @@ export const ProviderSettingsView = z.object({
 export const ProviderSettingsUpdate = z.strictObject({
   rpc: z.record(z.string(), z.array(z.string().min(8).max(500)).max(5)).optional(),
   jupiterApiKey: z.string().max(200).nullable().optional(),
+  uniswapApiKey: z.string().max(200).nullable().optional(),
   pythApiKey: z.string().max(200).nullable().optional(),
   coingeckoApiKey: z.string().max(200).nullable().optional(),
 });

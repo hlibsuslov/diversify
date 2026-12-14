@@ -63,6 +63,7 @@ export function defaultSettings(): Omit<Settings, "liveAllowedByEnv"> {
     globalDailyCapUsd: null,
     gasTopUp: { enabled: true, refillMultiple: 3 },
     crossChain: { ...DEFAULT_CROSS_CHAIN },
+    venues: { jupiterOrder: { enabled: false, minAdvantageBps: 50 }, uniswapApi: { enabled: false, minAdvantageBps: 50 } },
     sources: defaultSources(),
   };
 }
@@ -107,6 +108,10 @@ export class Store {
       confirmations: { ...defaults.confirmations, ...withoutOldConfirmations(stored.confirmations) },
       marketData: { ...defaults.marketData, ...stored.marketData },
       crossChain: { ...defaults.crossChain, ...stored.crossChain },
+      venues: {
+        jupiterOrder: { ...defaults.venues.jupiterOrder, ...stored.venues?.jupiterOrder },
+        uniswapApi: { ...defaults.venues.uniswapApi, ...stored.venues?.uniswapApi },
+      },
       sources: mergeSources(stored.sources),
     };
   }

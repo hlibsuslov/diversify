@@ -68,7 +68,7 @@ export async function createApp(config: Config, opts: { dbPath?: string } = {}):
   vault.bindStore(store);
   // Provider settings entered in the panel fill in what the environment left unset (engine/providers.ts).
   config = applyProviderSettings(config, store);
-  const chains = new ChainRegistry(config, store);
+  const chains = new ChainRegistry(config, store, (level, type, message, data) => bus.log(level, type, message, data ?? null));
   const catalog = new TokenCatalog(store, chains, bus, {
     coingecko: { apiKey: config.coingeckoApiKey },
     pyth: { apiKey: config.pythApiKey, ...(config.pythUrl ? { baseUrl: config.pythUrl } : {}) },
