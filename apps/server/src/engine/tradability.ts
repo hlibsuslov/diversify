@@ -1,0 +1,168 @@
+import { CHAIN_STABLES, CHAINS, normalizeAsset, type ChainKey, type Tradability, type TradabilityStatus } from "@diversify/shared";
+import type { ChainRegistry } from "../chains/registry.ts";
+import type { ReadOnlyQuote, SwapQuote } from "../chains/types.ts";
+import type { Store } from "../db/store.ts";
+import type { TokenCatalog } from "../tokens/catalog.ts";
+import { errorMessage } from "../chains/registry.ts";
+import { classifyFailure } from "./failure.ts";
+
+/**
+ * Whether a token can be bought, and sold back, for given amounts, from executable quotes: stablecoin → token, then token →
+ * stablecoin for exactly what the buy would get. Nothing is traded. TVL or a catalog liquidity figure is never taken for a route,
+ * and a quote that fails for an outside reason is UNKNOWN or PROVIDER_UNAVAILABLE, never "no liquidity". Venues the engine only
+ * reads (Jupiter Ultra) are quoted alongside, so a better route that exists elsewhere is visible, not mistaken for executable.
+ */
+
+export const DEFAULT_SIZES_USD = [1, 10, 100];
+/** Above this price impact (1%) or round-trip cost (3%) a size is tradable with limits. */
+const LIMITS_IMPACT_BPS = 100;
+const LIMITS_ROUND_TRIP_PCT = 3;
+
+/** A placeholder taker for quotes: quoters don't need a funded wallet, and none of ours is sent. */
+function quoteWallet(chain: ChainKey): string {
+  return CHAINS[chain].kind === "solana" ? "11111111111111111111111111111111" : "0x0000000000000000000000000000000000000001";
+}
+
+type Size = Tradability["sizes"][number];
+type Venue = Size["buy"] & object;
+
+const venueOf = (q: SwapQuote, executable: boolean): Venue => ({
+  source: q.dex === "jupiter" ? "jupiter-metis" : q.dex,
+  router: q.route,
+  executable,
+  amountOut: q.expectedOut.toString(),
+  priceImpactBps: q.priceImpactBps,
+  error: null,
+});
+const readOnlyVenue = (q: ReadOnlyQuote): Venue => ({
+  source: q.source,
+  router: q.router,
+  executable: false,
+  amountOut: q.amountOut === null ? null : q.amountOut.toString(),
+  priceImpactBps: q.priceImpactBps,
+  error: q.error,
+});
+
+/** What a failed quote says about the market: no route, the venue is down, the market is closed, or unknown. */
+function statusOfFailure(err: unknown, side: "buy" | "sell"): { status: TradabilityStatus; reason: string } {
+  const message = errorMessage(err);
+  if (/market hours|market is closed/i.test(message)) return { status: "MARKET_CLOSED", reason: message };
+  const f = classifyFailure(err);
+  if (f.class === "asset") return { status: side === "buy" ? "NO_BUY_ROUTE" : "NO_SELL_ROUTE", reason: message };
+  if (f.class === "infrastructure") return { status: "PROVIDER_UNAVAILABLE", reason: message };
+  return { status: "UNKNOWN", reason: message };
+}
+
+export async function assessTradability(
+  deps: { store: Store; chains: ChainRegistry; catalog: TokenCatalog },
+  i: { chain: ChainKey; token: string; sizesUsd?: number[]; maxImpactBps?: number },
+): Promise<Tradability> {
+  const driver = deps.chains.get(i.chain);
+  const token = normalizeAsset(i.chain, i.token);
+  const stable = CHAIN_STABLES[i.chain][0];
+  if (!stable) throw new Error(`No stablecoin to quote against on ${CHAINS[i.chain].name}`);
+  const quoteAsset = normalizeAsset(i.chain, stable.address);
+  const meta = await deps.catalog.ensure(i.chain, token).catch(() => null);
+  const stableDecimals = await deps.catalog.decimals(i.chain, quoteAsset);
+  const maxImpact = i.maxImpactBps ?? 300;
+  const wallet = quoteWallet(i.chain);
+  const sizes: Size[] = [];
+
+  for (const usd of [...(i.sizesUsd ?? DEFAULT_SIZES_USD)].sort((a, b) => a - b)) {
+    const amountIn = BigInt(Math.floor(usd * 10 ** stableDecimals));
+    const base = { usd, amountIn: amountIn.toString(), buy: null, sell: null, alternatives: [], roundTripCostPct: null, referenceDeviationPct: null };
+    if (amountIn <= 0n) {
+      sizes.push({ ...base, status: "UNKNOWN", reason: "below the stablecoin's smallest unit" });
+      continue;
+    }
+    if (meta?.stock?.halted) {
+      sizes.push({ ...base, status: "HALTED", reason: "the issuer halted trading" });
+      continue;
+    }
+    const alternatives = driver.readOnlyQuotes ? (await driver.readOnlyQuotes({ assetIn: quoteAsset, assetOut: token, amountIn })).map(readOnlyVenue) : [];
+    let buy: SwapQuote;
+    try {
+      buy = await driver.quote({ assetIn: quoteAsset, assetOut: token, amountIn, slippageBps: 100, wallet });
+    } catch (err) {
+      const f = statusOfFailure(err, "buy");
+      const better = alternatives.find((a) => a.amountOut !== null);
+      sizes.push({
+        ...base,
+        alternatives,
+        status: f.status,
+        reason: better ? `${f.reason}; ${better.source} quotes it (not executable here)` : f.reason,
+      });
+      continue;
+    }
+    if (buy.expectedOut <= 0n) {
+      sizes.push({ ...base, alternatives, buy: venueOf(buy, true), status: "INSUFFICIENT_LIQUIDITY", reason: "the route returns nothing for this amount" });
+      continue;
+    }
+    let sell: SwapQuote | null = null;
+    let sellFailure: { status: TradabilityStatus; reason: string } | null = null;
+    try {
+      sell = await driver.quote({ assetIn: token, assetOut: quoteAsset, amountIn: buy.expectedOut, slippageBps: 100, wallet });
+    } catch (err) {
+      sellFailure = statusOfFailure(err, "sell");
+    }
+    const roundTrip = sell ? (1 - Number(sell.expectedOut) / Number(amountIn)) * 100 : null;
+    let referenceDeviation: number | null = null;
+    let referenceNote: string | null = null;
+    if (meta?.assetClass === "stock") {
+      const ref = await deps.catalog.stockReference(i.chain, token).catch(() => null);
+      if (ref) {
+        const shares = (Number(buy.expectedOut) / 10 ** meta.decimals) * ref.unitsPerToken;
+        referenceDeviation = shares > 0 ? (usd / shares / ref.priceUsd - 1) * 100 : null;
+      } else {
+        referenceNote = deps.catalog.referenceFailure(i.chain, token)?.reason ?? "no current reference share price";
+      }
+    }
+    const impact = buy.priceImpactBps;
+    let status: TradabilityStatus;
+    let reason: string | null = null;
+    if (sellFailure && sellFailure.status !== "PROVIDER_UNAVAILABLE") {
+      status = sellFailure.status === "MARKET_CLOSED" ? "MARKET_CLOSED" : "NO_SELL_ROUTE";
+      reason = `buying works, selling back doesn't: ${sellFailure.reason}`;
+    } else if (impact !== null && impact > maxImpact) {
+      status = "EXCESSIVE_PRICE_IMPACT";
+      reason = `price impact ${(impact / 100).toFixed(2)}% is over ${(maxImpact / 100).toFixed(2)}%`;
+    } else if ((impact ?? 0) > LIMITS_IMPACT_BPS || (roundTrip ?? 0) > LIMITS_ROUND_TRIP_PCT || sellFailure) {
+      status = "TRADABLE_WITH_LIMITS";
+      reason = sellFailure ? `the way out couldn't be quoted: ${sellFailure.reason}` : null;
+    } else status = "TRADABLE";
+    if (referenceNote && (status === "TRADABLE" || status === "TRADABLE_WITH_LIMITS")) {
+      // Quotes exist, but a strategy with a premium limit won't buy without a current share price.
+      status = /closed|session/i.test(referenceNote) ? "MARKET_CLOSED" : "REFERENCE_PRICE_UNAVAILABLE";
+      reason = referenceNote;
+    }
+    sizes.push({
+      ...base,
+      buy: venueOf(buy, true),
+      sell: sell ? venueOf(sell, true) : null,
+      alternatives,
+      roundTripCostPct: roundTrip === null ? null : Math.round(roundTrip * 100) / 100,
+      referenceDeviationPct: referenceDeviation === null ? null : Math.round(referenceDeviation * 100) / 100,
+      status,
+      reason,
+    });
+  }
+
+  const ok = sizes.filter((s) => s.status === "TRADABLE" || s.status === "TRADABLE_WITH_LIMITS");
+  const result: Tradability = {
+    chain: i.chain,
+    token,
+    symbol: meta?.symbol ?? null,
+    quoteAsset,
+    checkedAt: new Date().toISOString(),
+    sizes,
+    maxTradableUsd: ok.length ? Math.max(...ok.map((s) => s.usd)) : null,
+    status: sizes[0]?.status ?? "UNKNOWN",
+  };
+  deps.store.setKv(`tradability:${i.chain}:${token}`, result);
+  return result;
+}
+
+/** The last assessment of a token, if any (check checkedAt: quotes age fast). */
+export function lastTradability(store: Store, chain: ChainKey, token: string): Tradability | null {
+  return store.getKv<Tradability>(`tradability:${chain}:${normalizeAsset(chain, token)}`);
+}

@@ -52,6 +52,11 @@ export interface ChainDriver {
   /** Best quote across `dexes` (or the chain's defaults). Must not need a secret key. */
   quote(req: SwapQuoteRequest): Promise<SwapQuote>;
   /**
+   * Quotes from venues this engine can read but does not execute through (Solana: Jupiter Ultra, which reaches RFQ market makers
+   * and other aggregators). For comparing what exists against what the executable route offers; never used to build a trade.
+   */
+  readOnlyQuotes?(req: { assetIn: string; assetOut: string; amountIn: bigint }): Promise<ReadOnlyQuote[]>;
+  /**
    * Unsigned transaction(s) for the quote, including any approval needed first. `assetOut` may be
    * "native" (gas top-up): EVM unwraps the wrapped coin, Solana unwraps wSOL.
    */
@@ -382,4 +387,15 @@ export interface RiskFlag {
   code: string;
   severity: "info" | "warn" | "danger";
   message: string;
+}
+
+/** A quote from a venue the engine doesn't execute through (see ChainDriver.readOnlyQuotes). */
+export interface ReadOnlyQuote {
+  /** e.g. "jupiter-ultra"; `router` is what that venue routed through (okx, jupiterz, iris, …). */
+  source: string;
+  router: string | null;
+  amountOut: bigint | null;
+  priceImpactBps: number | null;
+  /** Why it gave no amount (outside market hours, no route, the venue failed). */
+  error: string | null;
 }

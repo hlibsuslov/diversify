@@ -59,6 +59,21 @@ const SwapResponse = z.looseObject({
 });
 export type JupiterSwap = z.infer<typeof SwapResponse>;
 
+const UltraOrder = z.looseObject({
+  outAmount: z.string().regex(/^\d+$/).nullish(),
+  priceImpactPct: z.union([z.string(), z.number()]).nullish(),
+  router: z.string().nullish(),
+  error: z.string().nullish(),
+  errorMessage: z.string().nullish(),
+});
+export interface UltraQuote {
+  outAmount: bigint | null;
+  priceImpactBps: number | null;
+  router: string | null;
+  /** Why there is no amount, as Ultra says it (e.g. outside market hours). */
+  error: string | null;
+}
+
 const TokenSearchResponse = z.array(
   z.looseObject({
     id: z.string(),
@@ -160,6 +175,29 @@ export class JupiterClient {
       "swap",
     );
     return parse(SwapResponse, raw, "swap response");
+  }
+
+  /**
+   * A quote from Jupiter's Ultra API (GET /ultra/v1/order without a taker: no transaction is built). Ultra also routes through
+   * other aggregators and market makers (RFQ) that the Metis quote above doesn't reach, so it can price a token the Metis route
+   * prices badly or not at all (seen: ASMLx 1 USDC at 76% impact on Metis, 2.5% on Ultra; Ondo tokens only on Ultra, in market
+   * hours). Read-only here: an Ultra route is not executed by this engine (its transactions can't be checked by the swap guard).
+   * An answer with `error` and no amount ("not available outside of market hours") is returned, not thrown.
+   */
+  async ultraQuote(params: { inputMint: string; outputMint: string; amount: bigint }): Promise<UltraQuote> {
+    const query = new URLSearchParams({ inputMint: params.inputMint, outputMint: params.outputMint, amount: params.amount.toString() });
+    const base = this.baseUrl.replace(/\/swap\/v1$/, "");
+    const raw = await this.request(`${base}/ultra/v1/order?${query}`, { method: "GET" }, "ultra quote");
+    const parsed = UltraOrder.safeParse(raw);
+    if (!parsed.success) throw new JupiterError("Jupiter ultra quote has an unexpected shape", null, null);
+    const d = parsed.data;
+    const impact = d.priceImpactPct === undefined || d.priceImpactPct === null ? null : Number(d.priceImpactPct);
+    return {
+      outAmount: d.outAmount ? BigInt(d.outAmount) : null,
+      priceImpactBps: impact !== null && Number.isFinite(impact) ? Math.round(Math.max(0, impact) * 10_000) : null,
+      router: d.router ?? null,
+      error: d.error ?? d.errorMessage ?? null,
+    };
   }
 
   /** Token API lookup by mint. Null when Jupiter does not list the mint. */
