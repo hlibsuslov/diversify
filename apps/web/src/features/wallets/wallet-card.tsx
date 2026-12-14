@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Link } from "react-router";
 import {
+  ArrowRightLeftIcon,
   ChevronDownIcon,
   DownloadIcon,
   HistoryIcon,
@@ -168,9 +169,11 @@ interface WalletCardProps {
   onReveal: (w: Wallet) => void;
   /** For a wallet no strategy uses: put its money to work. */
   onAttach?: ((w: Wallet) => void) | undefined;
+  /** Turn some of its free balances into one asset and send it somewhere. */
+  onConvert?: ((w: Wallet) => void) | undefined;
 }
 
-export function WalletCard({ wallet, strategies = [], archived = [], onSend, onSendAll, onReceive, onReveal, onAttach }: WalletCardProps) {
+export function WalletCard({ wallet, strategies = [], archived = [], onSend, onSendAll, onReceive, onReveal, onAttach, onConvert }: WalletCardProps) {
   const t = useT();
   const update = useUpdateWallet();
   const remove = useDeleteWallet();
@@ -271,6 +274,11 @@ export function WalletCard({ wallet, strategies = [], archived = [], onSend, onS
               {wallet.hasKey && (
                 <DropdownMenuItem onSelect={() => onSendAll(wallet)}>
                   <SendIcon /> {t("wallets.card.sendAll")}
+                </DropdownMenuItem>
+              )}
+              {wallet.hasKey && onConvert && (
+                <DropdownMenuItem onSelect={() => onConvert(wallet)}>
+                  <ArrowRightLeftIcon /> {t("convert.menu")}
                 </DropdownMenuItem>
               )}
               {!isPrimary && wallet.hasKey && wallet.role !== "vault" && (

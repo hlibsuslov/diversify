@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { BaseUnits, Strategy, StrategyLifecycle } from "./api.ts";
+import { ConvertSendPot } from "./convert.ts";
 
 const Id = z.string().min(1);
 
@@ -16,6 +17,12 @@ export const ClosePotAction = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("return_primary") }),
   /** Sent to an address-book address or another wallet of this installation: the strategy's pot only. Owner only. */
   z.strictObject({ action: z.literal("send"), to: z.string().min(20) }),
+  /**
+   * Converted into one asset the owner picks, which goes to an allowed recipient (the wallet itself, the primary wallet, another own
+   * wallet, an address-book address): exactly this strategy's pot, per asset, each input a manual buy with the engine's price
+   * checks. An input that fails them stays on the wallet, released. Owner only.
+   */
+  ConvertSendPot,
   /**
    * One last batch of the basket first (the strategy's price protection and limits as they are), then closed: what it can't buy
    * stays in the wallet, released, once its buys have settled.
@@ -59,6 +66,11 @@ export const StrategyCloseResult = z.object({
   strategy: Strategy,
   /** The withdrawals that send the pot out (return_primary, send): one operation, one per asset. */
   withdrawals: z
+    .object({ groupId: z.string(), executionIds: z.array(z.string()) })
+    .nullable()
+    .optional(),
+  /** The conversions that turn the pot into the chosen asset (convert_send): one buy per input, read with GET /api/convert/:groupId. */
+  conversion: z
     .object({ groupId: z.string(), executionIds: z.array(z.string()) })
     .nullable()
     .optional(),

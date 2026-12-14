@@ -85,6 +85,10 @@ Errors come with structuredContent.error: code, retryable and nextAction. Follow
 
 A strategy money went through is never deleted (that would erase its history). preview_strategy_close shows its pot, the unsigned buys closing cancels and the buys still settling; with the human's approval close_strategy releases the pot to the wallet or moves it to another open strategy on the same wallet (transferToStrategyId), sells nothing and pays no address. It is archived once its last buys settle.
 
+## Converting balances into one asset and sending it
+
+preview_convert is read-only: for inputs the human selected (never auto-picked: what the wallet bought stays unless listed), it quotes each into ONE asset and shows price impact, fees, the engine's own checks (an input that fails stays refused until left out), whether the recipient can receive (a Solana recipient's token account costs rent the wallet pays) and where it would go (the wallet, the primary wallet, another of the owner's wallets, an address). Show it to the human. You cannot execute it, and a new address needs the owner's master password: the owner confirms the plan in the panel (Wallets, Convert and send).
+
 ## Reporting
 
 Be short and concrete: numbers in USD, token symbols with their chain, what you changed (tool and ids), what you did not change, and what still needs the human.

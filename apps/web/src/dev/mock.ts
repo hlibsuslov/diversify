@@ -25,6 +25,8 @@ import {
   type Basket,
   type BasketChange,
   type ChainKey,
+  type ConvertPreview,
+  type ConvertResult,
   type Deposit,
   type Execution,
   type QuoteView,
@@ -34,6 +36,7 @@ import {
   VAULT_BACKUP_FORMAT,
   type VaultBackup,
   type Wallet,
+  type WalletResiduals,
 } from "@diversify/shared";
 import type { BatchPreview } from "@/lib/types";
 import { setTokenIconResolver } from "@/components/common/token-icon";
@@ -455,6 +458,293 @@ route("POST", "/withdraw", ({ body }) => {
     failWith,
   );
 });
+
+// ---------- Convert and send (see server routes-convert.ts) ----------
+
+/** What a wallet holds that no strategy's pot owns, as the server reports it (nothing is in flight in the mock). */
+function walletResiduals(w: Wallet): WalletResiduals {
+  const strategies = db.strategies.filter((s) => s.walletId === w.id);
+  return {
+    walletId: w.id,
+    checkedAt: new Date().toISOString(),
+    assets: (db.balances[w.id] ?? [])
+      .filter((b) => BigInt(b.amount) > 0n)
+      .map((b) => {
+        const claims = strategies.flatMap((s) => {
+          const p = s.state.pot.find((x) => x.asset === b.asset);
+          return p ? [{ strategyId: s.id, name: s.name, lifecycle: s.lifecycle, amount: p.amount }] : [];
+        });
+        const claimed = claims.reduce((sum, c) => sum + BigInt(c.amount), 0n);
+        return {
+          asset: b.asset,
+          symbol: b.symbol,
+          decimals: b.decimals,
+          balance: b.amount,
+          claimedByPots: claimed.toString(),
+          inFlight: "0",
+          free: (BigInt(b.amount) - claimed).toString(),
+          usdValue: b.usdValue,
+          strategies: claims,
+        };
+      }),
+  };
+}
+route("GET", "/wallets/:id/residuals", ({ params }) => walletResiduals(find(db.wallets, params.id, "Wallet")));
+
+/** Same rules as the server: this wallet, the primary wallet, another wallet with its key here, an address-book address, or a new one. */
+function resolveRecipient(w: Wallet, to: Json) {
+  const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+  const own = db.wallets.filter((o) => o.chain === w.chain && o.enabled && o.hasKey && o.keySource !== "watch");
+  const make = (kind: ConvertPreview["recipient"]["kind"], address: string, walletId: string | null, label: string | null) => ({
+    kind,
+    address,
+    label,
+    walletId,
+  });
+  if (to.kind === "self") return make("self", w.address, w.id, w.label);
+  if (to.kind === "primary") {
+    const p = primaryWallets.find((x) => x.chain === w.chain);
+    if (!p) throw new MockHttpError(409, "no_primary_wallet", `No primary wallet on ${CHAINS[w.chain].name}`);
+    return make("primary", p.address, p.walletId, p.label);
+  }
+  if (to.kind === "wallet") {
+    const o = own.find((x) => x.id === to.walletId);
+    if (!o) throw new MockHttpError(400, "bad_wallet", `No wallet with this id on ${CHAINS[w.chain].name}`);
+    return make(o.id === w.id ? "self" : "own_wallet", o.address, o.id, o.label);
+  }
+  const address = String(to.address);
+  if (same(address, w.address)) return make("self", w.address, w.id, w.label);
+  const listed = db.addressBook.find((e) => e.chain === w.chain && same(e.address, address));
+  if (listed) return make("address_book", listed.address, null, listed.label);
+  const mine = own.find((x) => same(x.address, address));
+  if (mine) return make("own_wallet", mine.address, mine.id, mine.label);
+  return make("new_address", address, null, null);
+}
+
+const MOCK_PLAN_TTL_MS = 5 * 60_000;
+const MOCK_FEE_USD = (chain: ChainKey) => (CHAINS[chain].kind === "solana" ? 0.02 : 1.8);
+
+function convertPlan(body: Json): ConvertPreview {
+  const w = find(db.wallets, body.walletId, "Wallet");
+  const chain = w.chain;
+  const target = body.asset === NATIVE ? NATIVE : String(body.asset).toLowerCase();
+  const meta = assetInfo(chain, target);
+  const recipient = resolveRecipient(w, body.to);
+  const same = recipient.kind === "self";
+  const slippageBps = Number(body.slippageBps ?? 100);
+  const maxImpactBps = Number(body.maxImpactBps ?? 500);
+  const maxFeePct = Number(body.maxFeePct ?? 2);
+  // Free balances of the wallet, or the pot of the strategy a close would release.
+  const strategy = body.strategyId ? find(db.strategies, body.strategyId, "Strategy") : null;
+  const held = strategy
+    ? strategy.state.pot.map((p) => ({ asset: p.asset, symbol: p.symbol, decimals: p.decimals ?? 0, free: p.amount }))
+    : walletResiduals(w).assets.map((a) => ({ asset: a.asset, symbol: a.symbol, decimals: a.decimals, free: a.free }));
+  const legs: ConvertPreview["legs"] = (body.inputs as Json[]).map((input) => {
+    const asset = input.asset === NATIVE ? NATIVE : String(input.asset).toLowerCase();
+    const row = held.find((h) => h.asset.toLowerCase() === asset && BigInt(h.free) > 0n);
+    const info = assetInfo(chain, asset);
+    const amount = row ? (input.amount === "max" ? BigInt(row.free) : BigInt(input.amount)) : 0n;
+    const usd = Math.round(toFloat(amount, info.decimals) * info.price * 100) / 100;
+    const leg: ConvertPreview["legs"][number] = {
+      asset,
+      symbol: info.symbol,
+      decimals: info.decimals,
+      amount: amount.toString(),
+      free: row?.free ?? "0",
+      usdValue: usd,
+      action: asset === target.toLowerCase() ? "send" : "convert",
+      quote: null,
+      receives: null,
+      receivesUsd: null,
+      feeUsd: null,
+      feePct: null,
+      referenceDeviationPct: null,
+      check: { ok: true, code: null, reason: null },
+      warnings: [],
+    };
+    const refuse = (code: string, reason: string) => {
+      leg.check = { ok: false, code, reason };
+      return leg;
+    };
+    if (!row || amount <= 0n) return refuse("nothing_free", `The wallet holds no free ${info.symbol}`);
+    if (amount > BigInt(row.free)) return refuse("exceeds_free", `Only ${row.free} base units of ${info.symbol} are free; ${amount} was asked`);
+    const feeUsd = MOCK_FEE_USD(chain) * (same ? 1 : 2);
+    leg.feeUsd = feeUsd;
+    leg.feePct = Math.round((feeUsd / Math.max(usd, 0.01)) * 10_000) / 100;
+    if (leg.action === "send") {
+      if (same) return refuse("already_target", `Already ${meta.symbol}, and the recipient is this wallet: nothing to do. Leave it out`);
+      leg.receives = amount.toString();
+      leg.receivesUsd = usd;
+    } else {
+      const q = quote(chain, asset, target, amount.toString(), slippageBps);
+      leg.quote = { dex: q.dex, route: q.route, expectedOut: q.expectedOut, minOut: q.minOut, priceImpactBps: q.priceImpactBps, liquidityUsd: q.liquidityUsd };
+      leg.receives = q.expectedOut;
+      leg.receivesUsd = usd;
+      leg.warnings = q.warnings;
+      if ((q.priceImpactBps ?? 0) > maxImpactBps)
+        return refuse("price_impact", `Price impact ${((q.priceImpactBps ?? 0) / 100).toFixed(2)}% exceeds the ${(maxImpactBps / 100).toFixed(2)}% limit`);
+    }
+    if (leg.feePct > maxFeePct) return refuse("fee_limit", `fee ~${feeUsd.toFixed(2)} is too high for a ${usd.toFixed(2)} buy (over the ${maxFeePct}% limit)`);
+    return leg;
+  });
+  const fees = legs.reduce((sum, l) => sum + (l.feeUsd ?? 0), 0);
+  const rent = CHAINS[chain].kind === "solana" && target !== NATIVE && !same ? 2_039_280n : 0n;
+  const rentUsd = Math.round(toFloat(rent, CHAINS[chain].nativeDecimals) * (seed.NATIVE_PRICE[chain] ?? 0) * 100) / 100;
+  const mode = db.settings.tradingMode;
+  const expiresAt = new Date(Date.now() + MOCK_PLAN_TTL_MS).toISOString();
+  const ready = legs.every((l) => l.check.ok);
+  const fixed = legs.map((l) => ({ asset: l.asset, amount: l.amount }));
+  return {
+    walletId: w.id,
+    chain,
+    mode,
+    signs: mode === "live",
+    target: { asset: target, symbol: meta.symbol, decimals: meta.decimals },
+    recipient: {
+      kind: recipient.kind,
+      address: recipient.address,
+      label: recipient.label,
+      walletId: recipient.walletId,
+      needsPassword: recipient.kind === "new_address",
+      delivery: same ? "none" : "direct",
+      canReceive: { ok: true, code: null, reason: null },
+      accountRentNative: rent.toString(),
+      accountRentUsd: rent > 0n ? rentUsd : 0,
+      warnings:
+        recipient.kind === "new_address" ? ["A new address: confirm it with the master password; it is saved to the address book under the name you give"] : [],
+    },
+    legs,
+    totals: {
+      inputUsd: legs.reduce((sum, l) => sum + (l.usdValue ?? 0), 0),
+      receivesUsd: legs.reduce((sum, l) => sum + (l.receivesUsd ?? 0), 0),
+      feesUsd: Math.round(fees * 100) / 100,
+      rentUsd: rent > 0n ? rentUsd : 0,
+    },
+    ready,
+    blockers: db.settings.killSwitch
+      ? [{ code: "kill_switch", message: "The emergency stop is on: no buy starts", nextAction: "The owner turns the emergency stop off, then preview again." }]
+      : [],
+    confirmation:
+      ready && !strategy && !db.settings.killSwitch
+        ? {
+            walletId: w.id,
+            asset: target,
+            to: body.to.kind === "address" ? { kind: "address", address: recipient.address } : body.to,
+            inputs: fixed,
+            slippageBps,
+            maxImpactBps,
+            maxFeePct,
+            bounds: {
+              minOut: legs.flatMap((l) => (l.quote ? [{ asset: l.asset, amount: l.quote.minOut }] : [])),
+              maxFeesUsd: Math.ceil(fees * 1.25 * 10_000 + 1) / 10_000,
+              recipient: recipient.address,
+              mode,
+              expiresAt,
+            },
+            planHash: seed.hex(64),
+          }
+        : null,
+    expiresAt,
+  };
+}
+route("POST", "/convert/preview", ({ body }) => convertPlan(body));
+
+/** An operation as one answer, from the executions of its group (the same reading as the server's). */
+function convertResultOf(groupId: string, repeated = false): ConvertResult {
+  const rows = db.executions.filter((e) => e.groupId === groupId && (e.kind === "manual_buy" || e.kind === "withdraw")).reverse();
+  if (rows.length === 0) throw new MockHttpError(404, "not_found", "No conversion with this operation id");
+  const legs: ConvertResult["legs"] = rows.map((e) => {
+    const status: ConvertResult["legs"][number]["status"] =
+      e.status === "confirmed"
+        ? "done"
+        : e.status === "failed" || e.status === "cancelled" || e.status === "skipped"
+          ? "failed"
+          : e.status === "pending" || e.status === "held"
+            ? "waiting"
+            : "converting";
+    return {
+      asset: e.assetIn,
+      symbol: e.assetIn === NATIVE ? CHAINS[e.chain].nativeSymbol : (tokenOf(e.chain, e.assetIn)?.symbol ?? null),
+      action: e.kind === "withdraw" ? "send" : "convert",
+      amountIn: e.amountIn,
+      status,
+      received: status === "done" ? (e.kind === "withdraw" ? e.amountIn : e.actualOut) : null,
+      execution: e,
+      forward: null,
+      error: status === "failed" ? e.error : null,
+    };
+  });
+  const count = (...s: string[]) => legs.filter((l) => s.includes(l.status)).length;
+  const first = rows[0]!;
+  return {
+    groupId,
+    walletId: first.walletId,
+    asset: rows.find((e) => e.kind === "manual_buy")?.assetOut ?? first.assetIn,
+    recipient: first.toAddress,
+    repeated,
+    total: legs.length,
+    done: count("done"),
+    inFlight: count("converting", "delivering"),
+    failed: count("failed"),
+    waiting: count("waiting"),
+    legs,
+  };
+}
+/** Queues one execution per input, as the server does: a buy of the target, or a plain transfer for an input that already is the target. */
+function queueConversions(w: Wallet, groupId: string, target: string, to: string | null, inputs: { asset: string; amount: string }[]): Execution[] {
+  return inputs.map((i) => {
+    const asset = i.asset;
+    if (asset.toLowerCase() === target.toLowerCase()) {
+      return newExecution({ kind: "withdraw", chain: w.chain, walletId: w.id, assetIn: asset, amountIn: i.amount, toAddress: to, groupId });
+    }
+    const q = quote(w.chain, asset, target, i.amount, 100);
+    return newExecution({
+      kind: "manual_buy",
+      chain: w.chain,
+      walletId: w.id,
+      assetIn: asset,
+      assetOut: target,
+      amountIn: i.amount,
+      toAddress: to,
+      expectedOut: q.expectedOut,
+      minOut: q.minOut,
+      dex: q.dex,
+      route: q.route,
+      priceImpactBps: q.priceImpactBps,
+      usdValue: q.usdValueIn,
+      delivery: to ? "direct" : "none",
+      groupId,
+    });
+  });
+}
+route("POST", "/convert/execute", ({ body }) => {
+  const w = find(db.wallets, body.walletId, "Wallet");
+  if (db.executions.some((e) => e.groupId === body.groupId && (e.kind === "manual_buy" || e.kind === "withdraw")))
+    return convertResultOf(String(body.groupId), true);
+  if (db.settings.killSwitch) throw new MockHttpError(409, "kill_switch", "The emergency stop is on");
+  const recipient = resolveRecipient(w, body.to);
+  if (recipient.kind === "new_address") {
+    if (!body.confirmNewAddress)
+      throw new MockHttpError(
+        400,
+        "not_in_address_book",
+        `${recipient.address} is neither in the address book nor one of your wallets on ${CHAINS[w.chain].name}`,
+      );
+    if (body.confirmNewAddress.password === "wrong") throw new MockHttpError(403, "bad_password", "That password is not correct.");
+    db.addressBook.push({
+      id: seed.newId("a"),
+      chain: w.chain,
+      address: recipient.address,
+      label: body.confirmNewAddress.saveAs,
+      createdAt: new Date().toISOString(),
+    });
+  }
+  if (db.settings.tradingMode === "live" && body.acknowledgeLive !== true)
+    throw new MockHttpError(409, "live_not_acknowledged", "This moves real funds (live mode)");
+  queueConversions(w, String(body.groupId), String(body.asset), recipient.kind === "self" ? null : recipient.address, body.inputs);
+  return convertResultOf(String(body.groupId));
+});
+route("GET", "/convert/:groupId", ({ params }) => convertResultOf(params.groupId as string));
 
 // Tokens
 const RISK_RANK: Record<string, number> = { low: 1, medium: 2, high: 3 };
@@ -954,9 +1244,28 @@ route("POST", "/strategies/:id/close", ({ params, body }) => {
   const s = find(db.strategies, params.id, "Strategy");
   const target = body.pot?.action === "transfer" ? find(db.strategies, body.pot.strategyId, "Strategy") : null;
   const moved = s.state.pot.length;
+  // Converting the pot: validated before anything is closed, then exactly the pot becomes one buy per asset (see the server's routes-lifecycle.ts).
+  let conversion: { groupId: string; executionIds: string[] } | null = null;
+  if (body.pot?.action === "convert_send") {
+    const w = find(db.wallets, s.walletId, "Wallet");
+    assetInfo(w.chain, body.pot.asset);
+    const recipient = resolveRecipient(w, body.pot.to);
+    if (recipient.kind === "new_address") throw new MockHttpError(400, "not_in_address_book", "Send to an address-book address or one of your wallets");
+    const groupId = `close:${s.id}`;
+    const executions = queueConversions(
+      w,
+      groupId,
+      body.pot.asset,
+      recipient.kind === "self" ? null : recipient.address,
+      s.state.pot
+        .filter((p) => !(p.asset.toLowerCase() === String(body.pot.asset).toLowerCase() && recipient.kind === "self"))
+        .map((p) => ({ asset: p.asset, amount: p.amount })),
+    );
+    conversion = { groupId, executionIds: executions.map((e) => e.id) };
+  }
   if (target) target.state = { ...target.state, pot: [...target.state.pot, ...s.state.pot] };
   Object.assign(s, { enabled: false, lifecycle: "archived", closedAt: new Date().toISOString(), state: { ...s.state, pot: [], potUsd: 0 } });
-  return { strategy: withState(s), cancelled: 0, moved, supersededRuns: 0 };
+  return { strategy: withState(s), cancelled: 0, moved, supersededRuns: 0, ...(conversion ? { conversion } : {}) };
 });
 route("DELETE", "/strategies/:id", ({ params }) => {
   find(db.strategies, params.id, "Strategy");

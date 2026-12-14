@@ -1,4 +1,13 @@
-import { CHAINS, CLOSE_CONFIRMATION, normalizeAsset, Strategy, StrategyClosePreview, StrategyCloseRequest, StrategyCloseResult } from "@diversify/shared";
+import {
+  CHAINS,
+  CLOSE_CONFIRMATION,
+  NATIVE,
+  normalizeAsset,
+  Strategy,
+  StrategyClosePreview,
+  StrategyCloseRequest,
+  StrategyCloseResult,
+} from "@diversify/shared";
 import { z } from "zod";
 import type { App } from "../app.ts";
 import { CloseError, archiveStrategy, closePreview, closeStrategy, isClosed } from "../engine/lifecycle.ts";
@@ -6,10 +15,12 @@ import { HttpError, requireAdmin, requireOwner, type ZodApi } from "./http.ts";
 import { getPrimary, isBlockedAddress } from "../engine/primary-wallet.ts";
 import { isAllowedTransferDestination } from "../engine/address-book.ts";
 import { queueWithdrawal } from "../engine/withdrawals.ts";
+import { queueConvert, resolveRecipient, type ResolvedRecipient } from "../engine/convert.ts";
+import { asHttp as convertHttp } from "./convert-preview.ts";
 
 /**
  * Strategy lifecycle: close (admin scope, confirmed by typing CLOSE_CONFIRMATION; sending the pot off the wallet, to the primary
- * wallet or an allowed address, is the owner's alone and sends exactly the strategy's pot)
+ * wallet or an allowed address, is the owner's alone and sends exactly the strategy's pot; convert_send turns exactly that pot into one asset first, by the same buys as POST /api/convert/execute)
  * and archive. Nothing is deleted and nothing
  * moves on chain: see engine/lifecycle.ts.
  *
@@ -74,6 +85,34 @@ export function registerLifecycleRoutes(r: ZodApi, app: App, view: (id: string) 
         const w = app.store.getWallet(s.walletId)!;
         if (normalizeAsset(s.chain, w.address) === to) throw new HttpError(400, "same_wallet", "That is the strategy's own wallet: keep the funds instead");
       }
+      // Converting the pot: the asset and the recipient are checked before anything is closed, like a send's address.
+      let conversion: { recipient: ResolvedRecipient; target: string } | null = null;
+      if (pot.action === "convert_send") {
+        requireOwner(req, "converting a closed strategy's money and sending it off its wallet");
+        const w = app.store.getWallet(s.walletId)!;
+        const d = app.chains.get(s.chain);
+        if (pot.asset !== NATIVE && !d.isValidAddress(pot.asset)) throw new HttpError(400, "bad_asset", `Invalid token address: ${pot.asset}`);
+        const target = pot.asset === NATIVE ? NATIVE : normalizeAsset(s.chain, pot.asset);
+        if (target !== NATIVE && !(await app.catalog.ensure(s.chain, target).catch(() => null))) {
+          throw new HttpError(
+            422,
+            "unknown_token",
+            "That asset couldn't be read on this network",
+            "Check the address, or import the token first (import_token).",
+          );
+        }
+        let recipient: ResolvedRecipient;
+        try {
+          recipient = resolveRecipient(app.store, w, pot.to, (a) => d.isValidAddress(a));
+        } catch (err) {
+          return convertHttp(err);
+        }
+        // A new address is confirmed with the master password, which a close doesn't ask for: add it to the address book first.
+        if (recipient.kind === "new_address") {
+          throw new HttpError(400, "not_in_address_book", "Send to an address-book address or one of your wallets", "Add it to the address book first.");
+        }
+        conversion = { recipient, target };
+      }
       let finalBuys = 0;
       if (pot.action === "final_investment") {
         if (isClosed(s)) throw new HttpError(409, "already_closed", "This strategy is already closed");
@@ -111,15 +150,47 @@ export function registerLifecycleRoutes(r: ZodApi, app: App, view: (id: string) 
         withdrawals = { groupId, executionIds: ids };
         if (ids.length) void app.executor.tick();
       }
+      let converted: { groupId: string; executionIds: string[] } | null = null;
+      if (conversion) {
+        const w = app.store.getWallet(s.walletId)!;
+        const groupId = `close:${s.id}`;
+        // Exactly what the close released from this strategy's pot (refunds of the unsigned buys it cancelled included), per asset: the
+        // inputs are these and nothing else of the wallet, which other strategies on a shared wallet may own. A pot asset that already
+        // is the target is sent as it is; one that is to stay on this wallet stays.
+        const legs = [...result.released]
+          .filter(([asset, amount]) => amount > 0n && !(asset === conversion.target && conversion.recipient.same))
+          .map(([asset, amount]) => ({ asset, amount, action: asset === conversion.target ? ("send" as const) : ("convert" as const), minOut: null }));
+        if (legs.length) {
+          const queued = queueConvert(
+            app.store,
+            app.bus,
+            w,
+            {
+              groupId,
+              target: conversion.target,
+              to: conversion.recipient.same ? null : conversion.recipient.address,
+              legs,
+              slippageBps: 100,
+              maxImpactBps: 500,
+              maxFeePct: 2,
+            },
+            app.store.getSettings().tradingMode,
+          );
+          converted = { groupId, executionIds: queued.executions.map((e) => e.id) };
+          void app.executor.tick();
+        }
+      }
       if (finalBuys) void app.executor.tick();
       const where =
         pot.action === "transfer"
           ? `transferred to '${app.store.getStrategy(pot.strategyId)?.name}'`
           : to
             ? `sent to ${to} (${withdrawals?.executionIds.length ?? 0} withdrawal(s))`
-            : pot.action === "final_investment"
-              ? `spent on a last batch (${finalBuys} buy(s)), the rest released`
-              : "released to the wallet";
+            : conversion
+              ? `converted into ${pot.action === "convert_send" ? pot.asset : ""} (${converted?.executionIds.length ?? 0} buy(s)), ${conversion.recipient.same ? "kept on the wallet" : `sent to ${conversion.recipient.address}`}`
+              : pot.action === "final_investment"
+                ? `spent on a last batch (${finalBuys} buy(s)), the rest released`
+                : "released to the wallet";
       app.bus.log(
         "info",
         "strategies",
@@ -132,6 +203,7 @@ export function registerLifecycleRoutes(r: ZodApi, app: App, view: (id: string) 
         moved: result.moved,
         supersededRuns: result.supersededRuns,
         withdrawals,
+        conversion: converted,
         ...(pot.action === "final_investment" ? { finalBuys } : {}),
       };
     },

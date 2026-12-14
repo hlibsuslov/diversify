@@ -572,6 +572,9 @@ export class Executor {
     });
     const maxImpact = strategy?.maxPriceImpactBps ?? Number(e.params.maxPriceImpactBps ?? 500);
     const minLiquidity = isTopUp ? null : (strategy?.minLiquidityUsd ?? null);
+    // A conversion the owner confirmed (engine/convert.ts) carries the limits it was confirmed with; a plain manual buy has none of them.
+    const confirmed = e.kind === "manual_buy" ? confirmedLimits(e.params) : null;
+    const belowFloor = (q: SwapQuote) => confirmed?.floor !== undefined && q.expectedOut * confirmed.floor.in < confirmed.floor.out * amountIn;
     const tooThin = (usd: number | null) => minLiquidity !== null && (usd === null || usd < minLiquidity);
     // The same checks the preview runs on its quotes (buy-checks.ts): what a preview calls buyable is what gets through here.
     this.applyVerdict(
@@ -579,14 +582,29 @@ export class Executor {
       strategy,
       await checkQuote(
         { prices: this.prices, catalog: this.catalog },
-        { chain: e.chain, quote, usdIn: limits.usdIn, token: checked ?? null, strategy, maxImpactBps: maxImpact, minLiquidityUsd: minLiquidity },
+        {
+          chain: e.chain,
+          quote,
+          usdIn: limits.usdIn,
+          token: checked ?? null,
+          strategy,
+          maxImpactBps: maxImpact,
+          minLiquidityUsd: minLiquidity,
+          ...(confirmed?.maxPremiumPct !== undefined ? { maxPremiumPct: confirmed.maxPremiumPct } : {}),
+        },
       ),
     );
+    if (belowFloor(quote)) {
+      throw new SkipError(
+        `Not bought: the price moved below what the owner confirmed (${quote.expectedOut} out for ${amountIn} in, less than the confirmed bound)`,
+      );
+    }
 
     // A simulated deposit has no funds behind it; aggregators (Jupiter) refuse to build a tx for an
     // empty wallet, and there is nothing to simulate anyway — the quote is the paper result.
     const feeLevel = this.feeLevel(e);
-    const checkFees = realFunds && e.kind === "auto_buy" && strategy !== null && limits.usdIn !== null;
+    const maxFeePct = strategy?.maxFeePct ?? confirmed?.maxFeePct ?? null;
+    const checkFees = realFunds && (e.kind === "auto_buy" || e.kind === "manual_buy") && maxFeePct !== null && limits.usdIn !== null;
     const guardFees = async (extra: { transfers?: number } = {}) =>
       this.applyVerdict(
         e,
@@ -600,7 +618,7 @@ export class Executor {
             assetIn: e.assetIn,
             vault: this.store.getWallet(e.walletId)?.keySource === "contract",
             ...(extra.transfers !== undefined ? { transfers: extra.transfers } : {}),
-            maxFeePct: strategy!.maxFeePct,
+            maxFeePct: maxFeePct!,
             usdIn: limits.usdIn!,
           },
         ),
@@ -627,6 +645,7 @@ export class Executor {
             // A tokenized stock keeps its premium and market-hours checks on the first quote only: no second route for it.
             accept: (alt) =>
               checked?.assetClass !== "stock" &&
+              !belowFloor(alt) &&
               (alt.priceImpactBps === null || alt.priceImpactBps <= maxImpact) &&
               !tooThin(alt.liquidityUsd ?? checked?.market?.liquidityUsd ?? null),
           });
@@ -719,9 +738,20 @@ export class Executor {
     throw new SkipError(`Not bought: ${why}`);
   }
 
+  /**
+   * Where this execution may pay: the owner's address book, and for what the owner asked for themselves (a withdrawal, a manual buy
+   * and the forward that follows it) one of their own wallets too. The routes check the same before anything is queued.
+   */
+  private recipientAllowed(e: ExecutionRow): boolean {
+    if (!e.toAddress) return false;
+    const asked =
+      e.kind === "withdraw" || e.kind === "manual_buy" || (e.kind === "forward" && this.store.getExecution(e.parentId ?? "")?.kind === "manual_buy");
+    return asked ? isAllowedTransferDestination(this.store, e.chain, e.toAddress) : inAddressBook(this.store, e.chain, e.toAddress);
+  }
+
   /** The address book is the owner's allowlist: a recipient taken out of it since the buy was planned receives nothing. */
   private assertRecipientAllowed(e: ExecutionRow, strategy: StrategyRow | null): void {
-    if (!e.toAddress || inAddressBook(this.store, e.chain, e.toAddress)) return;
+    if (!e.toAddress || this.recipientAllowed(e)) return;
     const why = `the recipient ${shortAddress(e.toAddress)} is no longer in the address book`;
     if (e.kind === "auto_buy" && strategy) this.deferToPot(e, why, { scope: "strategy", cooldownMs: 30 * 60_000 });
     throw new PermanentError(`Not bought: ${why}`);
@@ -766,9 +796,8 @@ export class Executor {
   private async prepareTransfer(e: ExecutionRow, wallet: WalletRow, driver: ChainDriver): Promise<Prepared> {
     if (!e.toAddress || !driver.isValidAddress(e.toAddress)) throw new PermanentError("Invalid destination address");
     // Defense in depth: the API already enforces this, but nothing leaves without the owner's allowlist.
-    // Strategy forwards go only to the owner's address book; manual withdrawals may also move funds between own wallets.
-    const allowed = e.kind === "withdraw" ? isAllowedTransferDestination(this.store, e.chain, e.toAddress) : inAddressBook(this.store, e.chain, e.toAddress);
-    if (!allowed) throw new PermanentError(`Destination ${e.toAddress} is not in the address book`);
+    // Strategy forwards go only to the owner's address book; what the owner asked for (a withdrawal, a manual buy and its forward) may also go to their own wallets.
+    if (!this.recipientAllowed(e)) throw new PermanentError(`Destination ${e.toAddress} is not in the address book`);
     const vault = this.vaultContext(wallet, driver);
     let amount = BigInt(e.amountIn);
     // A withdrawal of the chain's coin pays its network fee out of the same balance (a vault's operator pays its own).
@@ -1151,6 +1180,8 @@ export class Executor {
       assetOut: null,
       amountIn: e.actualOut,
       toAddress: e.toAddress,
+      // The forward of a buy that belongs to an operation (convert and send) is read with it.
+      ...(typeof e.params.groupId === "string" ? { params: { groupId: e.params.groupId } } : {}),
     });
     if (child) this.bus.publish({ type: "execution", execution: publicExecution(child) });
   }
@@ -1367,4 +1398,23 @@ function isTransfer(e: ExecutionRow): boolean {
 
 function serialize(q: SwapQuote): unknown {
   return JSON.parse(JSON.stringify(q, (_k, v) => (typeof v === "bigint" ? v.toString() : v)));
+}
+
+/**
+ * The limits an owner-confirmed conversion carries (engine/convert.ts): a fee share, a stock premium, and a floor on what an input
+ * must yield (out per in, as the amounts it was confirmed with, so a smaller buy is held to the same price). Null for any other buy.
+ */
+function confirmedLimits(params: Record<string, unknown>): { maxFeePct?: number; maxPremiumPct?: number; floor?: { out: bigint; in: bigint } } | null {
+  if (params.operation !== "convert_send") return null;
+  const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
+  const big = (v: unknown) => (typeof v === "string" && /^\d+$/.test(v) ? BigInt(v) : null);
+  const out = big(params.floorOut);
+  const input = big(params.floorIn);
+  const maxFeePct = num(params.maxFeePct);
+  const maxPremiumPct = num(params.maxPremiumPct);
+  return {
+    ...(maxFeePct !== undefined ? { maxFeePct } : {}),
+    ...(maxPremiumPct !== undefined ? { maxPremiumPct } : {}),
+    ...(out !== null && input !== null && input > 0n ? { floor: { out, in: input } } : {}),
+  };
 }

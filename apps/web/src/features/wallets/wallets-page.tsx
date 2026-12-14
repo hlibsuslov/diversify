@@ -27,6 +27,7 @@ import { groupWallets, isIndexZero } from "./wallet-groups";
 import { strategiesOf } from "./wallet-role";
 import type { SendMode } from "./send-model";
 import { WithdrawDialog } from "./withdraw-dialog";
+import { ConvertDialog } from "./convert-dialog";
 
 /** Networks the panel works with: the enabled ones, or (while that is unknown) the ones that already have a wallet. */
 function usableChains(enabled: ChainKey[] | null, wallets: Wallet[]): ChainKey[] {
@@ -78,6 +79,7 @@ export default function WalletsPage() {
   const closed = useArchivedStrategies();
   const [sending, setSending] = useState<{ wallet: Wallet; sweep: boolean; mode: SendMode } | null>(null);
   const [receiving, setReceiving] = useState<Wallet | null>(null);
+  const [converting, setConverting] = useState<Wallet | null>(null);
   const [attaching, setAttaching] = useState<Wallet | null>(null);
   const [revealing, setRevealing] = useState<Wallet | null>(null);
   const [showEmpty, setShowEmpty] = useState(false);
@@ -100,6 +102,7 @@ export default function WalletsPage() {
     onSendAll: sendAll,
     onReceive: setReceiving,
     onReveal: setRevealing,
+    onConvert: setConverting,
   });
 
   return (
@@ -203,6 +206,7 @@ export default function WalletsPage() {
         </>
       )}
       <WithdrawDialog wallet={sending?.wallet ?? null} sweep={sending?.sweep} initialMode={sending?.mode} onClose={() => setSending(null)} />
+      <ConvertDialog wallet={converting} onClose={() => setConverting(null)} />
       <ReceiveDialog wallet={receiving} strategies={strategies.data ?? []} onClose={() => setReceiving(null)} />
       <AttachDialog wallet={attaching} strategies={strategies.data ?? []} wallets={wallets.data ?? []} onClose={() => setAttaching(null)} />
       <RevealKeyDialog wallet={revealing} onClose={() => setRevealing(null)} />

@@ -26,6 +26,14 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
   pot to it, send it to an allowed address, or buy the basket one last time. A new recipient typed in the panel is confirmed
   with the master password. `GET /api/wallets/:id/residuals`. MCP `get_primary_wallet`, `list_wallet_residuals`,
   `get_transfer_status`.
+- **Convert and send.** Turn selected free balances of a wallet (or, when closing a strategy, exactly its pot) into one asset from the
+  catalog and deliver it to the wallet itself, the primary wallet, another own wallet or an address-book address; a new address
+  only with the master password and a name. Each input is one manual buy through the engine's own checks, direct delivery or
+  forward; an input that already is the asset is sent as it is. `POST /api/convert/preview` (quote, impact, fees, reference
+  deviation, the executor's checks, whether the recipient can receive; an API key may read it), `POST /api/convert/execute`
+  (owner only: within the previewed bounds and hash, else `plan_changed`; one group of buys with idempotency keys),
+  `GET /api/convert/:groupId`; pot action `convert_send` on close; MCP `preview_convert` (read-only); panel: wallet card menu and
+  the close dialog. Nothing already bought is converted unless the owner selects it.
 - **Event log**: repeats of a system problem within 15 minutes are one entry with a count; categories and a filter.
 - Docs: [docs/PROVIDER_SETUP.md](docs/PROVIDER_SETUP.md), [docs/IMPLEMENTATION_CHECKLIST.md](docs/IMPLEMENTATION_CHECKLIST.md).
 - **Wallet card and Send, redesigned (panel).** A card shows the wallet's name, network, role (primary, strategy wallet, vault,

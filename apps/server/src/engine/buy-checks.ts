@@ -65,6 +65,11 @@ export interface QuoteCheckInput {
   maxImpactBps: number;
   /** The strategy's minimum pool liquidity; null for none (and for gas top-ups). */
   minLiquidityUsd: number | null;
+  /**
+   * A stock buy's premium limit for a buy that has no strategy (a conversion the owner confirmed): replaces the strategy's own
+   * stockRules value; without a strategy and without this, the premium isn't checked, as for a manual buy.
+   */
+  maxPremiumPct?: number | null;
 }
 
 /**
@@ -105,7 +110,7 @@ export async function checkQuote(deps: { prices: PriceService; catalog: TokenCat
   if (i.token?.assetClass === "stock") {
     const stock = i.token.stock;
     if (stock?.halted) return refuse("halted", `${stock.ticker}: the issuer halted trading`, { scope: "asset", code: "halted", class: "market" });
-    const maxPremium = i.strategy?.stockRules?.maxPremiumPct ?? null;
+    const maxPremium = i.maxPremiumPct !== undefined ? i.maxPremiumPct : (i.strategy?.stockRules?.maxPremiumPct ?? null);
     if (stock && maxPremium !== null && i.usdIn !== null) {
       // The owner's policy for a closed market (stockRules.closedMarket): wait for a current price, or check against the last close.
       const allowLastClose = i.strategy?.stockRules?.closedMarket === "last_close" && i.strategy.stockRules.tradingHours === "any";
@@ -171,10 +176,10 @@ export async function checkQuote(deps: { prices: PriceService; catalog: TokenCat
 export async function checkFee(
   deps: { prices: PriceService },
   i: { chain: ChainKey; driver: ChainDriver; level: FeeLevel; assetIn: string; vault: boolean; transfers?: number; maxFeePct: number; usdIn: number },
-): Promise<Verdict & { feeUsd?: number | null }> {
+): Promise<Verdict & { feeUsd?: number | null; fee?: bigint | null }> {
   const fee = await buyFee(i.driver, i.level, i.assetIn, { vault: i.vault, transfers: i.transfers }).catch(() => null);
   const feeUsd = fee === null ? null : await deps.prices.valueUsd(i.chain, NATIVE, fee).catch(() => null);
-  if (feeUsd === null || feeUsd <= (i.maxFeePct / 100) * i.usdIn) return { ok: true, feeUsd };
+  if (feeUsd === null || feeUsd <= (i.maxFeePct / 100) * i.usdIn) return { ok: true, feeUsd, fee };
   const reason = `fee ~${usdText(feeUsd)} is too high for a ${usdText(i.usdIn)} buy (over the ${i.maxFeePct}% limit)`;
-  return { ...refuse("fee_limit", reason, { scope: "strategy", cooldownMs: 5 * 60_000 }), feeUsd };
+  return { ...refuse("fee_limit", reason, { scope: "strategy", cooldownMs: 5 * 60_000 }), feeUsd, fee };
 }

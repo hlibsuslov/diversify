@@ -32,6 +32,7 @@ import { registerRunRoutes } from "./routes-runs.ts";
 import { registerAssetRoutes } from "./routes-assets.ts";
 import { registerPrimaryRoutes } from "./routes-primary.ts";
 import { registerProviderRoutes } from "./routes-providers.ts";
+import { registerConvertRoutes } from "./routes-convert.ts";
 
 declare module "fastify" {
   interface FastifyRequest {
@@ -69,6 +70,8 @@ const OWNER_ONLY: [RegExp, RegExp][] = [
   [/.*/, /^\/api\/wallets\/[^/]+\/reveal$/],
   [/.*/, /^\/api\/settings\/trading-mode$/],
   [/.*/, /^\/api\/withdraw$/],
+  // Converting balances into one asset and sending it off the wallet is a withdrawal; previewing it only quotes.
+  [/^POST$/, /^\/api\/convert\/execute$/],
   // Where money is returned to on close: the owner's choice alone.
   [/^(PUT|DELETE)$/, /^\/api\/primary-wallets(\/|$)/],
   // Provider settings hold this installation's service keys: the owner's alone (reading them masked too).
@@ -91,6 +94,8 @@ export function apiKeyAllowed(scope: Principal["scope"], method: string, url: st
   if (method === "GET") return true;
   const readPosts = [
     /^\/api\/trade\/quote$/,
+    // Convert and send: the plan only (quotes and checks); executing it is the owner's.
+    /^\/api\/convert\/preview$/,
     /^\/api\/strategies\/[^/]+\/preview$/,
     /^\/api\/strategies\/[^/]+\/next-split$/,
     // Tradability: quotes only, nothing moves.
@@ -175,6 +180,7 @@ export async function buildServer(app: App): Promise<FastifyInstance> {
   registerRunRoutes(api, app);
   registerAssetRoutes(api, app);
   registerPrimaryRoutes(api, app);
+  registerConvertRoutes(api, app);
   registerProviderRoutes(api, app);
   registerStrategyRoutes(api, app);
   registerIntegrationRoutes(api, app);
