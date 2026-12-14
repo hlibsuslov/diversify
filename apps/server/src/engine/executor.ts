@@ -26,6 +26,7 @@ import { AssetHealth } from "./asset-health.ts";
 import { checkFee, checkQuote, type Hold, type Verdict } from "./buy-checks.ts";
 import { backoffMs, classifyFailure } from "./failure.ts";
 import { isPotFunded, potAmount, settleUnspent } from "./settlement.ts";
+import { closableNow, supportsClosingAccounts } from "./token-accounts.ts";
 import { applyLimits } from "./limits.ts";
 import { isUsMarketOpen, nextUsMarketOpen, stockLegWaits } from "./market-hours.ts";
 import type { StrategyRow } from "../db/store.ts";
@@ -305,7 +306,11 @@ export class Executor {
     // What the pot handed this buy, before anything (limits, the balance) changes its amount: what settles against it later.
     if (isPotFunded(e) && e.params.potAmountIn === undefined) this.setParams(e, { potAmountIn: e.amountIn });
 
-    const prepared = isTransfer(e) ? await this.prepareTransfer(e, wallet, driver) : await this.prepareBuy(e, wallet, driver);
+    const prepared = isTransfer(e)
+      ? await this.prepareTransfer(e, wallet, driver)
+      : isClose(e)
+        ? await this.prepareClose(e, wallet, driver)
+        : await this.prepareBuy(e, wallet, driver);
     const quoted = this.advance(e, PRE_SIGN, { ...prepared.patch, status: "quoted", error: null });
     if (!quoted) return;
     e = quoted;
@@ -833,6 +838,36 @@ export class Executor {
     return { txs, patch: { amountIn: amount.toString(), usdValue: usd, route: `→ ${e.toAddress}` } };
   }
 
+  /**
+   * Closing empty token accounts of the wallet; their rent returns to the wallet itself. What was asked for is checked again against
+   * the chain and the strategies right before the transaction is built: an account that has received tokens since, or that a strategy
+   * or an open buy needs now, is left out (and noted), never closed on the strength of an earlier look. Only the wallet's own accounts
+   * can pass (closableNow). Nothing is spent but the network fee.
+   */
+  private async prepareClose(e: ExecutionRow, wallet: WalletRow, driver: ChainDriver): Promise<Prepared> {
+    if (!supportsClosingAccounts(driver)) throw new PermanentError("This network has no token accounts to close");
+    const requested = Array.isArray(e.params.accounts) ? e.params.accounts.filter((a): a is string => typeof a === "string") : [];
+    if (requested.length === 0) throw new PermanentError("No token accounts to close");
+    const { closable, dropped } = await closableNow(this.store, driver, wallet, requested, e.id);
+    if (closable.length === 0) {
+      const why = [...new Set(dropped.map((d) => d.why))].join("; ");
+      throw new SkipError(`Nothing left to close: ${why}`);
+    }
+    const txs = await driver.buildCloseAccounts(
+      wallet.address,
+      closable.map((a) => a.account),
+    );
+    const rent = closable.reduce((sum, a) => sum + a.rentLamports, 0n);
+    if (dropped.length > 0) {
+      this.setParams(e, {
+        accounts: closable.map((a) => a.account),
+        note: `Left out ${dropped.length} of ${requested.length} account(s): ${[...new Set(dropped.map((d) => d.why))].join("; ")}`,
+      });
+    }
+    const usd = await this.prices.valueUsd(e.chain, NATIVE, rent).catch(() => null);
+    return { txs, patch: { amountIn: rent.toString(), usdValue: usd, route: `Close ${closable.length} token account${closable.length === 1 ? "" : "s"}` } };
+  }
+
   /** Never spend the gas reserve; never spend more than the wallet holds. Also returns the balance of the input asset. */
   private async clampToBalance(e: ExecutionRow, wallet: WalletRow, driver: ChainDriver, amount: bigint): Promise<{ amount: bigint; balance: bigint }> {
     const reserve = BigInt(this.store.getSettings().gasReserve[e.chain] ?? CHAINS[e.chain].defaultGasReserve);
@@ -891,7 +926,7 @@ export class Executor {
               .join(", ")} quoted`
           : "Paper trade: simulated successfully";
     }
-    const out = isTransfer(e) ? e.amountIn : e.expectedOut;
+    const out = isTransfer(e) || isClose(e) ? e.amountIn : e.expectedOut;
     // Confirmed together with what the pot gets back of it (a buy the limits made smaller than its share), in one transaction.
     const filled = this.store.transaction(() => {
       const row = this.advance(e, ["quoted"], { status: "confirmed", actualOut: out, error: null });
@@ -1018,7 +1053,14 @@ export class Executor {
     // A forward of the native coin moves a known amount; there is nothing to measure on the receiving side. A direct buy
     // is measured where it was paid: at the recipient (the mode is read from the tx itself, see TxRecord.delivery).
     const owner = !isTransfer(e) && (record.delivery ?? e.delivery) === "direct" ? (record.recipient ?? e.toAddress!) : wallet.address;
-    const watch = isTransfer(e) ? (e.assetIn === NATIVE ? undefined : { owner: e.toAddress!, asset: e.assetIn }) : { owner, asset: e.assetOut! };
+    // Closing accounts is measured as the coin the wallet gained: the rent that came back.
+    const watch = isTransfer(e)
+      ? e.assetIn === NATIVE
+        ? undefined
+        : { owner: e.toAddress!, asset: e.assetIn }
+      : isClose(e)
+        ? { owner: wallet.address, asset: NATIVE }
+        : { owner, asset: e.assetOut! };
     const status = await driver.getTxStatus(record.signed, watch);
 
     if (status.state !== "expired" && record.expiredChecks) {
@@ -1394,6 +1436,10 @@ function msToNextUtcDay(now = new Date()): number {
 
 function isTransfer(e: ExecutionRow): boolean {
   return e.kind === "forward" || e.kind === "withdraw";
+}
+
+function isClose(e: ExecutionRow): boolean {
+  return e.kind === "close_accounts";
 }
 
 function serialize(q: SwapQuote): unknown {
