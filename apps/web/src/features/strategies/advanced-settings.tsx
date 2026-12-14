@@ -167,7 +167,7 @@ export function AdvancedSettings({ draft, errors, chain, stocks, onChange }: Pro
             title: t("strategies.advanced.stocks"),
             icon: ChartCandlestickIcon,
             summary: stocksSummary(draft),
-            fields: ["stockHours", "stockPremium", "stockClosedMarket"] as (keyof StrategyDraft)[],
+            fields: ["pricingPolicy", "stockPremium", "stockClosedMarket"] as (keyof StrategyDraft)[],
             body: <StockFields draft={draft} errors={errors} stocks={stocks} onChange={onChange} />,
           },
         ]

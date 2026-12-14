@@ -8,7 +8,7 @@ import {
   type InfiniteData,
   type QueryClient,
 } from "@tanstack/react-query";
-import { CHAINS, NATIVE, type ChainKey, type Token, type TokenQuery } from "@diversify/shared";
+import { CHAINS, NATIVE, type AssetRepresentationGroup, type ChainKey, type Token, type TokenQuery } from "@diversify/shared";
 import { api } from "@/lib/api";
 import { qk } from "@/lib/query-keys";
 import type { TokenPage } from "@/lib/types";
@@ -61,6 +61,18 @@ export function useInfiniteTokens(query: Omit<TokenListQuery, "offset">, opts: {
     placeholderData: keepPreviousData,
     staleTime: 20_000,
     enabled: opts.enabled ?? true,
+  });
+}
+
+/** Every token of the companies a search names, by issuer and chain, each with its last availability check (nothing without a search of 2 characters). */
+export function useRepresentations(query: string, opts: { enabled?: boolean } = {}) {
+  const text = query.trim();
+  return useQuery({
+    queryKey: qk.representations(text),
+    queryFn: ({ signal }) => api.get<AssetRepresentationGroup[]>("/assets/representations", { query: text }, signal),
+    enabled: (opts.enabled ?? true) && text.length >= 2,
+    staleTime: 20_000,
+    retry: false,
   });
 }
 
