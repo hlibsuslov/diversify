@@ -24,6 +24,9 @@ import {
   BasketInput,
   BatchPreview,
   BuyFee,
+  CrossChainPreview,
+  CrossChainPreviewRequest,
+  CrossChainSettingsPatch,
   Deposit,
   EventEntry,
   Execution,
@@ -247,6 +250,24 @@ export const ROUTES: Record<string, RouteContract> = {
     samples: () => [
       { path: "/settings/sources/rpc-test", body: { chain: "ethereum", url: "https://rpc.example.org" } },
       { path: "/settings/sources/rpc-test", body: { chain: "ethereum", url: "https://down.example.org" } },
+    ],
+  },
+  "PATCH /settings/cross-chain": {
+    declared: "Settings",
+    schema: Settings,
+    input: CrossChainSettingsPatch,
+    samples: () => [
+      { path: "/settings/cross-chain", body: { enabled: true, minGainPct: 2 } },
+      { path: "/settings/cross-chain", body: { enabled: false } },
+    ],
+  },
+  "POST /crosschain/preview": {
+    declared: "CrossChainPreview",
+    schema: CrossChainPreview,
+    input: CrossChainPreviewRequest,
+    samples: () => [
+      { path: "/crosschain/preview", body: { sourceChain: "ethereum", amountUsd: 100, target: { underlying: "NVDA" } } },
+      { path: "/crosschain/preview", body: { sourceChain: "solana", amountUsd: 25, target: { underlying: "TSLA" }, speed: "fast" } },
     ],
   },
   "POST /settings/trading-mode": {

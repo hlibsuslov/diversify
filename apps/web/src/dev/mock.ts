@@ -329,6 +329,11 @@ route("POST", "/settings/sources/rpc-test", ({ body }) => {
   if (/wrong/i.test(url)) return { ok: false, blockHeight: null, latencyMs: null, error: "Wrong network: chain id 11155111, expected 1 (Ethereum)" };
   return { ok: true, blockHeight: String(21_402_118 + url.length), latencyMs: 24 + (url.length % 7) * 17, error: null };
 });
+route("PATCH", "/settings/cross-chain", ({ body }) => {
+  Object.assign(db.settings.crossChain, body);
+  return db.settings;
+});
+route("POST", "/crosschain/preview", ({ body }) => seed.buildCrossChainPreview(body as Parameters<typeof seed.buildCrossChainPreview>[0], db.settings));
 route("POST", "/settings/trading-mode", ({ body }) => {
   if (body.mode === "live") {
     if (!db.settings.liveAllowedByEnv) throw new MockHttpError(403, "live_disabled", "Live trading is disabled by the server.");

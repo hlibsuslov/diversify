@@ -11,10 +11,13 @@ import {
   type BasketChange,
   type ChainKey,
   type ChainStatus,
+  type CrossChainPreview,
+  type CrossChainPreviewRequest,
   type Deposit,
   type EventEntry,
   type Execution,
   type GasStatus,
+  type RouteOption,
   type Settings,
   type StockProvider,
   type Strategy,
@@ -1507,6 +1510,7 @@ export function buildSettings(): Settings {
     globalMaxTradeUsd: 5000,
     globalDailyCapUsd: null,
     gasTopUp: { enabled: true, refillMultiple: 3 },
+    crossChain: { enabled: false, maxBridgeFeePct: 0.5, minGainPct: 1 },
     sources: defaultSources(),
   };
 }
@@ -1652,5 +1656,95 @@ export function buildTelegram(status: TelegramStatus["status"]): TelegramStatus 
     bindExpiresAt: null,
     lastError: status === "error" ? "Telegram answered: 401 Unauthorized (bot token revoked)." : null,
     notifications: { deposits: true, batches: true, confirmations: false, failures: true, lowGas: true, dailySummary: true, dailySummaryAtUtc: "08:00" },
+  };
+}
+
+/** A comparison as the engine answers it: local first; the bridge is priced but is a plan until the owner turns it on. */
+export function buildCrossChainPreview(req: CrossChainPreviewRequest, settings: Settings): CrossChainPreview {
+  const speed = req.speed ?? "standard";
+  const underlying = req.target.underlying ?? "NVDA";
+  const token = (chain: ChainKey) => ({ chain, address: `${underlying.toLowerCase()}-${chain}`, symbol: `${underlying}x`, provider: "xstocks" });
+  const dest: ChainKey = req.sourceChain === "solana" ? "ethereum" : "solana";
+  const local = { code: "price_impact" as const, label: "Price impact and venue fees (a quoted round trip, halved)", usd: Math.round(req.amountUsd * 3) / 100 };
+  const fee = { code: "swap_fee" as const, label: "Network fee of the swap", usd: 0.4 };
+  const localCost = local.usd + fee.usd;
+  const bridgeCost = 0.35 + 0.02 + Math.round(req.amountUsd * 0.5) / 100;
+  const option = (o: Partial<RouteOption> & Pick<RouteOption, "kind" | "label">): RouteOption => ({
+    feasible: true,
+    executable: true,
+    blockers: [],
+    token: null,
+    chain: null,
+    costs: [],
+    totalCostUsd: null,
+    totalCostPct: null,
+    timeSec: null,
+    operations: 0,
+    steps: [],
+    risks: [],
+    needs: [],
+    ...o,
+  });
+  const pct = (usd: number) => Math.round((usd / req.amountUsd) * 10_000) / 100;
+  const canBridge = settings.crossChain.enabled;
+  return {
+    generatedAt: new Date(NOW).toISOString(),
+    sourceChain: req.sourceChain,
+    amountUsd: req.amountUsd,
+    speed,
+    settings: settings.crossChain,
+    target: {
+      underlying,
+      representations: [
+        { ...token(req.sourceChain), halted: false },
+        { ...token(dest), halted: false },
+      ],
+    },
+    freeStableUsd: null,
+    options: [
+      option({
+        kind: "local_buy",
+        label: `Buy ${underlying}x on ${CHAINS[req.sourceChain].name}`,
+        token: token(req.sourceChain),
+        chain: req.sourceChain,
+        costs: [local, fee],
+        totalCostUsd: localCost,
+        totalCostPct: pct(localCost),
+        timeSec: { min: 15, max: 180 },
+        operations: 2,
+        steps: ["Approve the exact amount, then swap stablecoin"],
+      }),
+      option({
+        kind: "bridge_then_buy",
+        label: `Bridge USDC to ${CHAINS[dest].name}, then buy ${underlying}x`,
+        executable: false,
+        blockers: [
+          ...(canBridge ? [] : ["Cross-chain execution is off (Settings > Cross-chain): this is a plan only"]),
+          "Not executable yet: the Solana leg of CCTP is plan-only here",
+        ],
+        token: token(dest),
+        chain: dest,
+        costs: [
+          { code: "bridge_protocol_fee", label: `Circle's ${speed} transfer fee`, usd: speed === "fast" ? 0.02 : 0 },
+          { code: "bridge_source_fee", label: "Network fees on the source chain (approval and burn)", usd: 0.35 },
+          { code: "price_impact", label: "Price impact and venue fees (a quoted round trip, halved)", usd: Math.round(req.amountUsd * 0.5) / 100 },
+        ],
+        totalCostUsd: bridgeCost,
+        totalCostPct: pct(bridgeCost),
+        timeSec: speed === "fast" ? { min: 80, max: 400 } : { min: 950, max: 1800 },
+        operations: 5,
+        steps: ["Burn USDC, wait for Circle's attestation, mint, buy"],
+        risks: ["Two transactions on two chains, never atomic"],
+      }),
+      option({
+        kind: "accumulate",
+        label: "Wait: let the money accumulate",
+        costs: [{ code: "idle", label: "Nothing is spent now", usd: 0 }],
+        totalCostUsd: 0,
+        totalCostPct: 0,
+      }),
+    ],
+    recommended: { kind: "local_buy", reason: "Local first: the purchase on the chain the money is on" },
+    notes: ["Preview only: nothing was sent, signed or approved."],
   };
 }
