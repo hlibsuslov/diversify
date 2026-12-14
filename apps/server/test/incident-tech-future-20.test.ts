@@ -1553,7 +1553,19 @@ describe("replanning after the strategy changes (Tech Future 20 → Liquid 12, 3
     const after = await app.executor.drive(leg!.id, 2);
     expect(after).toMatchObject({ status: "cancelled", error: expect.stringMatching(/superseded/) });
     expect(after.txs).toHaveLength(0);
-    expect(app.store.db.prepare("SELECT reserved_for FROM credits WHERE source_execution_id = ?").get(leg!.id)).toEqual({ reserved_for: null });
+    // How buys are made changed, not what the token is owed: its money stays kept for it, never spread over the basket.
+    expect(app.store.db.prepare("SELECT reserved_for FROM credits WHERE source_execution_id = ?").get(leg!.id)).toEqual({
+      reserved_for: leg!.params.legToken ?? leg!.assetOut,
+    });
+  });
+
+  it("a new fee level, fee limit, slippage or price-impact limit keeps what each token is owed", async () => {
+    const { s, four } = await keptForFour();
+    const edited = await put(`/api/strategies/${s.id}`, { ...inputOf(s), feeLevel: "standard", maxFeePct: 3, slippageBps: 150, maxPriceImpactBps: 300 });
+    expect(edited.status, JSON.stringify(edited.body)).toBe(200);
+    const kept = app.store.openCredits(s.id).filter((c) => c.reservedFor !== null);
+    expect(kept).toHaveLength(4);
+    expect(new Set(kept.map((c) => c.reservedFor))).toEqual(new Set(four));
   });
 
   it("a new name or schedule replans nothing; new weights of the same basket do", async () => {

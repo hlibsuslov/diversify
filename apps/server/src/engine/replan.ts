@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { pricingPolicyOf, type ExecutionStatus } from "@diversify/shared";
+import { normalizeAsset, pricingPolicyOf, type ExecutionStatus } from "@diversify/shared";
 import type { CreditRow, ExecutionRow, Store, StrategyRow } from "../db/store.ts";
 import { isPotFunded, settleUnspent } from "./settlement.ts";
 
@@ -44,12 +44,56 @@ function canonical(v: unknown): string {
   return JSON.stringify(v ?? null);
 }
 
-export function configFingerprint(store: Store, s: StrategyRow): string {
-  const baskets = basketIds(s).map((id) => {
+function basketsOf(store: Store, s: StrategyRow) {
+  return basketIds(s).map((id) => {
     const b = store.getBasket(id);
     // Alternatives are listed only where an item has some, so a basket without them keeps the fingerprint it always had.
     return { id, items: b ? b.items.map((i) => (i.alternatives?.length ? [i.token, i.weightBps, i.alternatives] : [i.token, i.weightBps])) : null };
   });
+}
+
+/**
+ * What the strategy owes its tokens: how its money is split (allocation, baskets with their weights and alternatives), where it is
+ * (the wallet) and whether a token's share stays its own (unavailableFunds). Money kept for a token stays kept while this holds; a
+ * change of how buys are made (fees, priority, slippage, venue, delivery, limits) changes configFingerprint only.
+ */
+export function allocationFingerprint(store: Store, s: StrategyRow): string {
+  const relevant = { allocation: s.allocation, baskets: basketsOf(store, s), unavailableFunds: s.unavailableFunds, walletId: s.walletId };
+  return createHash("sha256").update(canonical(relevant)).digest("hex").slice(0, 16);
+}
+
+/** The tokens the strategy's baskets list now, alternatives included. */
+function basketTokens(store: Store, s: StrategyRow): Set<string> {
+  const out = new Set<string>();
+  for (const id of basketIds(s)) {
+    for (const i of store.getBasket(id)?.items ?? []) {
+      out.add(normalizeAsset(s.chain, i.token));
+      for (const a of i.alternatives ?? []) out.add(normalizeAsset(s.chain, a));
+    }
+  }
+  return out;
+}
+
+/**
+ * Whether money kept for `token` by a batch (or by a buy of it) is still owed to that token: the token is still in the basket and the
+ * batch was planned with the allocation the strategy has now. A batch from before allocation fingerprints is judged by its token alone.
+ */
+function stillOwed(store: Store, s: StrategyRow, batchId: string | null, token: string, allocation: string, tokens = basketTokens(store, s)): boolean {
+  if (!tokens.has(normalizeAsset(s.chain, token))) return false;
+  if (!batchId) return true;
+  const b = store.getBatch(batchId);
+  if (!b) return true;
+  return typeof b.plan.allocationFingerprint === "string" ? b.plan.allocationFingerprint === allocation : true;
+}
+
+/** Whether a retired buy's money goes back free (its token is no longer owed it) or stays kept for its token. */
+export function retiredMoneyIsFree(store: Store, s: StrategyRow, e: ExecutionRow, allocation = allocationFingerprint(store, s)): boolean {
+  const token = typeof e.params.legToken === "string" ? e.params.legToken : e.assetOut;
+  return !token || !stillOwed(store, s, e.batchId, token, allocation);
+}
+
+export function configFingerprint(store: Store, s: StrategyRow): string {
+  const baskets = basketsOf(store, s);
   const relevant = {
     allocation: s.allocation,
     baskets,
@@ -107,9 +151,14 @@ function originBatch(store: Store, c: CreditRow): string | null {
   return null;
 }
 
-/** Reserved credits whose plan no longer holds: the planner spends them as free money. */
-export function staleReservations(store: Store, s: StrategyRow, credits: CreditRow[], fingerprint = configFingerprint(store, s)): CreditRow[] {
-  return credits.filter((c) => c.reservedFor !== null && !batchIsCurrent(store, s, originBatch(store, c), fingerprint));
+/**
+ * Reserved credits no longer owed to their token: the token left the basket, or the allocation they were kept under changed. The planner
+ * spends them as free money. A change of how buys are made (fee level, limits, slippage, delivery) keeps them: the money was owed to the
+ * token and still is.
+ */
+export function staleReservations(store: Store, s: StrategyRow, credits: CreditRow[], allocation = allocationFingerprint(store, s)): CreditRow[] {
+  const tokens = basketTokens(store, s);
+  return credits.filter((c) => c.reservedFor !== null && !stillOwed(store, s, originBatch(store, c), c.reservedFor, allocation, tokens));
 }
 
 /** An unsigned pot buy planned with an earlier configuration. */
@@ -146,7 +195,7 @@ export function replanStrategy(store: Store, s: StrategyRow, opts: { dryRun: boo
   const run = () => {
     const { version, fingerprint } = configVersion(store, s, { peek: opts.dryRun });
     const buys = legs(store, s.id, UNSIGNED).filter((e) => isStaleBuy(store, s, e, fingerprint));
-    const reserved = staleReservations(store, s, store.openCredits(s.id), fingerprint);
+    const reserved = staleReservations(store, s, store.openCredits(s.id));
     const flying = legs(store, s.id, IN_FLIGHT);
     const report: ReplanReport = {
       strategyId: s.id,
@@ -165,7 +214,8 @@ export function replanStrategy(store: Store, s: StrategyRow, opts: { dryRun: boo
       // Conditional on the status read: a step the executor took meanwhile wins, and then nothing is returned.
       const moved = store.transitionExecution(e.id, UNSIGNED, { status: "cancelled", error: `Cancelled: ${SUPERSEDED}`, nextAttemptAt: 0 });
       if (!moved) continue;
-      settleUnspent(store, moved, SUPERSEDED, { free: true });
+      // Retired, not refused: its money stays kept for its token unless the token is no longer owed it.
+      settleUnspent(store, moved, SUPERSEDED, { free: retiredMoneyIsFree(store, s, moved) });
       cancelled.push(e.id);
     }
     store.releaseReservations(reserved.map((c) => ({ id: c.id, reservedFor: c.reservedFor! })));

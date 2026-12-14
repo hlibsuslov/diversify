@@ -31,7 +31,7 @@ import { applyLimits } from "./limits.ts";
 import { stockLegWaits } from "./market-hours.ts";
 import { stockWindow } from "./pricing-policy.ts";
 import type { StrategyRow } from "../db/store.ts";
-import { SUPERSEDED, isStaleBuy } from "./replan.ts";
+import { SUPERSEDED, isStaleBuy, retiredMoneyIsFree } from "./replan.ts";
 import type { PriceService } from "./prices.ts";
 
 /** Policy outcome: the trade is deliberately not made (limits, price impact, liquidity). */
@@ -367,7 +367,7 @@ export class Executor {
     if (!s || !isStaleBuy(this.store, s, e)) return false;
     const moved = this.store.transaction(() => {
       const next = this.store.transitionExecution(e.id, ["pending", "quoted"], { status: "cancelled", error: `Cancelled: ${SUPERSEDED}`, nextAttemptAt: 0 });
-      if (next) settleUnspent(this.store, next, SUPERSEDED, { free: true });
+      if (next) settleUnspent(this.store, next, SUPERSEDED, { free: retiredMoneyIsFree(this.store, s, next) });
       return next;
     });
     if (moved) {

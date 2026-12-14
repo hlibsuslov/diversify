@@ -26,7 +26,7 @@ import { stockLegWaits, utcMinute } from "./market-hours.ts";
 import { stockWindow } from "./pricing-policy.ts";
 import { readOwed, writeOwed } from "./owed.ts";
 import { finishClosing } from "./lifecycle.ts";
-import { configFingerprint, staleReservations } from "./replan.ts";
+import { allocationFingerprint, configFingerprint, staleReservations } from "./replan.ts";
 import { isStable, STABLECOINS, type PriceService } from "./prices.ts";
 
 interface PotGroup {
@@ -1005,6 +1005,7 @@ export class BatchScheduler {
           ...(plan.held.length ? { held: plan.held } : {}),
           ...(reservedCredits.length ? { reservedSpent: reservedCredits.map((c) => ({ token: c.reservedFor, asset: c.asset, amount: c.amount })) } : {}),
           configFingerprint: configFingerprint(this.store, s),
+          allocationFingerprint: allocationFingerprint(this.store, s),
         },
       });
       if (plan.gasTopUp) {

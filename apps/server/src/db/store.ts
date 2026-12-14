@@ -1265,6 +1265,8 @@ export interface StoredPlan {
   gasTopUp?: string | null;
   /** The plan-relevant configuration the batch was planned with (engine/replan.ts); absent on batches from older versions. */
   configFingerprint?: string;
+  /** What the strategy owed its tokens when the batch was planned (engine/replan.ts allocationFingerprint); absent on older batches. */
+  allocationFingerprint?: string;
 }
 export interface BatchRow {
   id: string;

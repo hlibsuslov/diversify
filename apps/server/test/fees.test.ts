@@ -53,7 +53,10 @@ describe("the fee of a forwarded micro-buy (incident: 20 xStocks at 5% of $3.04,
   } as unknown as ChainDriver;
   const prices = { valueUsd: async (_c: string, _a: string, lamports: bigint) => (Number(lamports) / 1e9) * 57.6 } as unknown as PriceService;
   const check = (transfers: number) =>
-    checkFee({ prices }, { chain: "solana", driver: solana, level: "economy", assetIn: "USDT", assetOut: "TSLAx", vault: false, transfers, maxFeePct: 1, usdIn: 0.152 });
+    checkFee(
+      { prices },
+      { chain: "solana", driver: solana, level: "economy", assetIn: "USDT", assetOut: "TSLAx", vault: false, transfers, maxFeePct: 1, usdIn: 0.152 },
+    );
 
   it("lets a $0.152 buy through when the swap and the send cost 0.76% of it", async () => {
     const verdict = await check(1);
