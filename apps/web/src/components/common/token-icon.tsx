@@ -1,13 +1,11 @@
 import { useEffect, useState, type ComponentType } from "react";
-import { NATIVE, type ChainKey } from "@diversify/shared";
+import type { ChainKey } from "@diversify/shared";
 import { cn } from "@/lib/utils";
 import { fallbackIconLoader } from "./token-icon-fallback";
+import { iconInitials, markSymbol, serverIconUrl } from "./token-icon-model";
 
 const PX = { xs: 16, sm: 20, md: 24, lg: 32, xl: 40 } as const;
 export type TokenIconSize = keyof typeof PX;
-
-/** The server proxies and caches logos, so the browser only ever talks to this origin. */
-const serverIconUrl = (chain: ChainKey, asset: string) => `/api/tokens/${chain}/${asset === NATIVE ? "native" : encodeURIComponent(asset)}/icon`;
 
 let resolveUrl = serverIconUrl;
 
@@ -22,7 +20,7 @@ interface TokenIconProps {
   chain: ChainKey;
   /** Token address / mint, or "native". */
   asset: string;
-  /** Used for the symbol fallback and the initials. */
+  /** Used for the placeholder's initials, and for a chain's coin also its bundled mark. */
   symbol: string | null | undefined;
   size?: TokenIconSize;
   className?: string;
@@ -30,21 +28,33 @@ interface TokenIconProps {
 
 type Mark = ComponentType<{ size?: number; variant?: "branded" | "mono" | "background" }>;
 
-function IconImage({ src, symbol, px, className }: { src: string; symbol: string; px: number; className: string | undefined }) {
+function IconImage({
+  src,
+  initials,
+  markOf,
+  px,
+  className,
+}: {
+  src: string;
+  initials: string;
+  markOf: string | null;
+  px: number;
+  className: string | undefined;
+}) {
   const [state, setState] = useState<"loading" | "ready" | "failed">("loading");
   const [Mark, setMark] = useState<Mark | null>(null);
 
-  // Logo missing: try the bundled-on-demand mark for this symbol before giving up to initials.
+  // The server's icon did not come (it is unreachable): a chain's coin falls back to its bundled-on-demand mark, the rest to initials.
   useEffect(() => {
     if (state !== "failed") return;
-    const load = fallbackIconLoader(symbol);
+    const load = fallbackIconLoader(markOf);
     if (!load) return;
     let live = true;
     void load().then((m) => live && setMark(() => m.default));
     return () => {
       live = false;
     };
-  }, [state, symbol]);
+  }, [state, markOf]);
 
   return (
     <span
@@ -55,7 +65,7 @@ function IconImage({ src, symbol, px, className }: { src: string; symbol: string
       style={{ width: px, height: px, fontSize: Math.max(8, Math.round(px * 0.4)) }}
       aria-hidden="true"
     >
-      {Mark ? <Mark size={px} variant="branded" /> : symbol.slice(0, 2).toUpperCase()}
+      {Mark ? <Mark size={px} variant="branded" /> : initials}
       {state !== "failed" && (
         <img
           src={src}
@@ -77,5 +87,5 @@ function IconImage({ src, symbol, px, className }: { src: string; symbol: string
 /** Fixed-size token logo with a neutral initials circle behind it, so rows never shift while images load. */
 export function TokenIcon({ chain, asset, symbol, size = "md", className }: TokenIconProps) {
   const src = tokenIconUrl(chain, asset);
-  return <IconImage key={src} src={src} symbol={symbol?.trim() || "?"} px={PX[size]} className={className} />;
+  return <IconImage key={src} src={src} initials={iconInitials(symbol)} markOf={markSymbol(asset, symbol)} px={PX[size]} className={className} />;
 }
