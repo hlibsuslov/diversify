@@ -1511,6 +1511,7 @@ describe("replanning after the strategy changes (Tech Future 20 → Liquid 12, 3
     app.store.saveStrategy(s.id, "mock", { ...inputOf(s), allocation: { mode: "basket", basketId } } as never);
     const dry = (await call<import("@diversify/shared").ReplanResult>("POST", `/api/strategies/${s.id}/replan`, { dryRun: true })).body;
     expect(dry.staleReservations).toHaveLength(4);
+    expect(app.store.getKv("planver:" + s.id)).toBeNull(); // a dry run writes nothing, not even the version
     expect(dry.state).toMatchObject({ requiresReplanning: true, stalePlans: 4, nextAction: "REPLAN", availableUsd: 3.8, reservedUsd: 0 });
     expect(app.store.openCredits(s.id).every((c) => c.reservedFor !== null)).toBe(true); // a dry run writes nothing
 

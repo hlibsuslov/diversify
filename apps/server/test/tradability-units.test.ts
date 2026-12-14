@@ -177,3 +177,48 @@ describe("Operations", () => {
     expect(after.get("old")).toBeNull();
   });
 });
+
+describe("primary wallet, blocked addresses, withdrawals, benchmark edges", () => {
+  it("blocked addresses on EVM-style and Solana chains", async () => {
+    const { isBlockedAddress } = await import("../src/engine/primary-wallet.ts");
+    expect(isBlockedAddress("mock", "0x0000000000000000000000000000000000000000")).toBe(true);
+    expect(isBlockedAddress("ethereum", "0x000000000000000000000000000000000000dEaD")).toBe(true);
+    expect(isBlockedAddress("solana", "11111111111111111111111111111111")).toBe(true);
+    expect(isBlockedAddress("solana", "1nc1nerator11111111111111111111111111111111")).toBe(true);
+    expect(isBlockedAddress("ethereum", "0x1234567890123456789012345678901234567890")).toBe(false);
+  });
+
+  it("set, read, clear; an unknown wallet or a wallet of another chain is refused", async () => {
+    const { clearPrimary, getPrimary, PrimaryError, setPrimary, suggestPrimary } = await import("../src/engine/primary-wallet.ts");
+    app.store.insertWallet({ id: "w1", chain: "mock", address: "0x00000000000000000000000000000000000000aa", label: "One", role: "deposit", secret: null });
+    expect(suggestPrimary(app.store, "mock")).toBeNull(); // no key held: nothing to suggest
+    expect(() => setPrimary(app.store, "mock", { walletId: "nope" })).toThrow(PrimaryError);
+    expect(() => setPrimary(app.store, "ethereum", { walletId: "w1" })).toThrow(/No wallet/);
+    expect(() => setPrimary(app.store, "mock", { address: "0x00000000000000000000000000000000000000bb" })).toThrow(/address book/);
+    expect(setPrimary(app.store, "mock", { walletId: "w1" })).toMatchObject({ kind: "wallet", label: "One" });
+    expect(getPrimary(app.store, "mock")?.walletId).toBe("w1");
+    clearPrimary(app.store, "mock");
+    expect(getPrimary(app.store, "mock")).toBeNull();
+  });
+
+  it("queueWithdrawal: the same key returns the first one", async () => {
+    const { queueWithdrawal } = await import("../src/engine/withdrawals.ts");
+    app.store.insertWallet({ id: "w2", chain: "mock", address: "0x00000000000000000000000000000000000000cc", label: "Two", role: "deposit", secret: null });
+    const w = app.store.getWallet("w2")!;
+    const t = { asset: mBTC, amount: "1", to: "0x00000000000000000000000000000000000000dd", idempotencyKey: "k-123456", mode: "paper" as const };
+    const a = queueWithdrawal(app.store, app.bus, w, t);
+    const b = queueWithdrawal(app.store, app.bus, w, t);
+    expect(b).toEqual({ id: a.id, repeated: true });
+  });
+
+  it("a benchmark over the whole catalog (any class) counts a failed assessment as an error, not a status", async () => {
+    const { runBenchmark, benchmarkReports } = await import("../src/engine/benchmark.ts");
+    vi.spyOn(await import("../src/engine/tradability.ts"), "assessTradability").mockRejectedValueOnce(new Error("venue down"));
+    const steps: number[] = [];
+    const r = await runBenchmark(app, { chain: "mock", assetClass: "any", sample: 2, seed: 1, sizesUsd: [1] }, (n) => steps.push(n));
+    expect(r.sampled).toBeGreaterThan(0);
+    expect(r.errors).toBe(1);
+    expect(steps.at(-1)).toBe(r.sampled);
+    expect(benchmarkReports(app.store, "mock")[0]!.id).toBe(r.id);
+  });
+});

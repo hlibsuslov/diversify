@@ -52,8 +52,27 @@ const ACTION: [BlockingReason, PlanNextAction][] = [
   ["STRATEGY_DISABLED", "ENABLE_STRATEGY"],
 ];
 
-export async function planState(app: App, s: StrategyRow): Promise<PlanStateT> {
-  const { version, fingerprint } = configVersion(app.store, s);
+/** Recent answers per strategy: repeated reads (an agent polling, a read key looping) cost no new quotes or prices for 5 s. */
+const STATE_TTL_MS = 5_000;
+const recent = new Map<string, { at: number; key: string; state: Promise<PlanStateT> }>();
+
+export function planState(app: App, s: StrategyRow): Promise<PlanStateT> {
+  // Keyed on the strategy's row and its pot: any change (an edit, a deposit, a batch, a replan) is a new answer at once.
+  const key = `${s.updatedAt}|${s.enabled}|${s.lifecycle}|${app.store
+    .openCredits(s.id)
+    .map((c) => `${c.id}:${c.reservedFor}`)
+    .join(",")}`;
+  const hit = recent.get(s.id);
+  if (hit && hit.key === key && Date.now() - hit.at < STATE_TTL_MS) return hit.state;
+  const state = computePlanState(app, s);
+  recent.set(s.id, { at: Date.now(), key, state });
+  if (recent.size > 500) recent.delete(recent.keys().next().value!);
+  state.catch(() => recent.delete(s.id));
+  return state;
+}
+
+async function computePlanState(app: App, s: StrategyRow): Promise<PlanStateT> {
+  const { version, fingerprint } = configVersion(app.store, s, { peek: true });
   const open = app.store.openCredits(s.id).filter((c) => !c.simulated);
   const stale = new Set(staleReservations(app.store, s, open, fingerprint).map((c) => c.id));
   const rows = app.store

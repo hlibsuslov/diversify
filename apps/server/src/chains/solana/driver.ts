@@ -131,6 +131,15 @@ const TX_FETCH_CONCURRENCY = 6;
 /** A listed transaction no node returns yet is asked for again after 30 s, doubling, at most every 6 hours. */
 const TX_RETRY_BASE_MS = 30_000;
 const TX_RETRY_MAX_MS = 6 * 3_600_000;
+const TX_RETRY_MAX_QUEUE = 500;
+
+/** getTransaction answered null for a signature getSignaturesForAddress listed: not served yet (indexing, a pruned node). */
+class TxNotReturnedError extends Error {
+  constructor(sig: string) {
+    super(`Transaction ${sig} is listed but not retrievable yet`);
+    this.name = "TxNotReturnedError";
+  }
+}
 /** A blockhash is only declared dead this many blocks after its last valid height, to ride out lagging RPC nodes. */
 const EXPIRY_MARGIN_BLOCKS = 5n;
 const COMMITMENT_RANK: Record<Commitment, number> = { processed: 0, confirmed: 1, finalized: 2 };
@@ -313,7 +322,14 @@ export class SolanaDriver implements ChainDriver {
       else retry[sig] = r;
     }
     const ordered = [...candidates.values()].sort((a, b) => (a.slot < b.slot ? -1 : a.slot > b.slot ? 1 : a.signature < b.signature ? -1 : 1));
-    const transactions = await mapLimit(ordered, TX_FETCH_CONCURRENCY, (e) => this.fetchTransaction(e.signature).catch((err: unknown) => err as Error));
+    // Only "listed but not returned yet" is set aside for later; an RPC failure stops the scan as before (the cursor stays), so a
+    // failing provider can't fill the queue.
+    const transactions = await mapLimit(ordered, TX_FETCH_CONCURRENCY, (e) =>
+      this.fetchTransaction(e.signature).catch((err: unknown) => {
+        if (err instanceof TxNotReturnedError) return err;
+        throw err;
+      }),
+    );
     const deposits: DetectedDeposit[] = [];
     ordered.forEach((e, i) => {
       const tx = transactions[i]!;
@@ -326,6 +342,9 @@ export class SolanaDriver implements ChainDriver {
       retry[e.signature] = { slot: e.slot.toString(), attempts, nextAt: now + Math.min(TX_RETRY_BASE_MS * 2 ** (attempts - 1), TX_RETRY_MAX_MS) };
     });
 
+    // Bounded: past this many transactions waiting, the scan stops (cursor kept) instead of growing the queue; nothing is skipped.
+    if (Object.keys(retry).length > TX_RETRY_MAX_QUEUE)
+      throw new Error(`${Object.keys(retry).length} listed transactions are not returned by any RPC endpoint yet`);
     const height = toHeight > cursor.height ? toHeight : cursor.height;
     return { deposits, cursor: encodeCursor({ height, sigs: nextSigs, retry }) };
   }
@@ -383,7 +402,7 @@ export class SolanaDriver implements ChainDriver {
   private async fetchTransaction(sig: string): Promise<ParsedTransaction> {
     // maxSupportedTransactionVersion 1 (not 0): mainnet carries v1 transactions, which the RPC refuses to return at 0.
     const tx = await send(this.rpc.getTransaction(signature(sig), { encoding: "jsonParsed", maxSupportedTransactionVersion: 1, commitment: this.commitment }));
-    if (!tx) throw new Error(`Transaction ${sig} is listed but not retrievable yet`);
+    if (!tx) throw new TxNotReturnedError(sig);
     return tx;
   }
 
@@ -1415,6 +1434,8 @@ export class RpcPool {
           // Some free endpoints answer a method they don't serve (or a rate limit) with a JSON-RPC error: try the next.
           if (isEndpointRefusal(res)) {
             endpoint.breaker.failure("refused the request (rate limit or method not served)");
+            // A JSON-RPC rate limit cools the endpoint too (shortly: these refusals carry no Retry-After).
+            endpoint.cooldownUntil = Date.now() + Math.min(500 * 2 ** Math.max(0, endpoint.breaker.failures - 1), 10_000);
             this.record(endpoint, method, "rate_limited");
             refused = res;
             continue;

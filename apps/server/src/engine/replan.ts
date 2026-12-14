@@ -74,13 +74,14 @@ export function configFingerprint(store: Store, s: StrategyRow): string {
  * The configuration's version: 1 for the first fingerprint seen, one more each time it changes. Kept in settings
  * (planver:<id>); a change of name or schedule doesn't count.
  */
-export function configVersion(store: Store, s: StrategyRow): { version: number; fingerprint: string; changedAt: string } {
+export function configVersion(store: Store, s: StrategyRow, opts: { peek?: boolean } = {}): { version: number; fingerprint: string; changedAt: string } {
   const fingerprint = configFingerprint(store, s);
   const key = `planver:${s.id}`;
   const cur = store.getKv<{ version: number; fingerprint: string; changedAt: string }>(key);
   if (cur?.fingerprint === fingerprint) return cur;
   const next = { version: (cur?.version ?? 0) + 1, fingerprint, changedAt: new Date().toISOString() };
-  store.setKv(key, next);
+  // A dry run or a read reports the version it would be, and writes nothing.
+  if (!opts.peek) store.setKv(key, next);
   return next;
 }
 
@@ -137,7 +138,7 @@ export interface ReplanReport {
  */
 export function replanStrategy(store: Store, s: StrategyRow, opts: { dryRun: boolean }): ReplanReport {
   const run = () => {
-    const { version, fingerprint } = configVersion(store, s);
+    const { version, fingerprint } = configVersion(store, s, { peek: opts.dryRun });
     const buys = legs(store, s.id, UNSIGNED).filter((e) => isStaleBuy(store, s, e, fingerprint));
     const reserved = staleReservations(store, s, store.openCredits(s.id), fingerprint);
     const flying = legs(store, s.id, IN_FLIGHT);

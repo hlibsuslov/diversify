@@ -92,9 +92,11 @@ export class CloseError extends Error {
 }
 
 /** Applies the owner's pot choice to whatever is open in the pot now. Returns the number of credits moved. */
-function movePot(store: Store, s: StrategyRow, plan: ClosePotAction): number {
+function movePot(store: Store, s: StrategyRow, plan: ClosePotAction, released?: Map<string, bigint>): number {
   const open = store.openCredits(s.id);
   if (!open.length) return 0;
+  // What leaves the pot here (real money), per asset: what a return or send then moves off the wallet, and nothing more.
+  if (released && plan.action !== "transfer") for (const c of open) if (!c.simulated) released.set(c.asset, (released.get(c.asset) ?? 0n) + BigInt(c.amount));
   // Released in the books (return and send too: the withdrawals then move it off the wallet; a final investment's left-over too).
   if (plan.action !== "transfer")
     return store.consumeCredits(
@@ -127,6 +129,8 @@ function movePot(store: Store, s: StrategyRow, plan: ClosePotAction): number {
 }
 
 export interface CloseResult {
+  /** Real money released from the pot by this close, per asset (its unsigned buys' refunds included). */
+  released: Map<string, bigint>;
   cancelled: number;
   moved: number;
   supersededRuns: number;
@@ -163,9 +167,10 @@ export function closeStrategy(store: Store, s: StrategyRow, plan: ClosePotAction
         )
         .run(new Date().toISOString(), s.id).changes,
     );
-    const moved = movePot(store, s, plan);
+    const released = new Map<string, bigint>();
+    const moved = movePot(store, s, plan, released);
     const lifecycle = finishIfSettled(store, s.id);
-    return { cancelled, moved, supersededRuns, lifecycle };
+    return { released, cancelled, moved, supersededRuns, lifecycle };
   });
 }
 

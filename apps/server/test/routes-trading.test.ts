@@ -869,7 +869,10 @@ describe("POST /api/withdraw", () => {
     expect((await call<Err>("POST", `/api/executions/${ids[0]}/retry`)).status).toBe(409);
     expect((await call<Err>("POST", `/api/executions/${ids[1]}/retry`, undefined, await apiKey("admin"))).status).toBe(403);
     expect((await call<Execution>("POST", `/api/executions/${ids[1]}/retry`)).body).toMatchObject({ status: "pending" });
-    app.store.updateExecution(ids[1]!, { status: "failed" });
+    // One that signed a transaction can't be retried before its outcome is settled: it might be on chain.
+    app.store.updateExecution(ids[1]!, { status: "failed", txs: [{ label: "transfer", hash: "0xdef", signed: "0x01", state: "unknown" } as never] });
+    expect((await call<Err>("POST", `/api/executions/${ids[1]}/retry`)).body).toMatchObject({ error: "signed_before" });
+    app.store.updateExecution(ids[1]!, { status: "failed", txs: [] });
     app.store.db.prepare("UPDATE executions SET created_at = ? WHERE id = ?").run(new Date(Date.now() - 25 * 3_600_000).toISOString(), ids[1]!);
     expect((await call<Err>("POST", `/api/executions/${ids[1]}/retry`)).body).toMatchObject({ error: "retry_expired" });
   });

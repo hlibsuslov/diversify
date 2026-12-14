@@ -74,9 +74,6 @@ export function registerLifecycleRoutes(r: ZodApi, app: App, view: (id: string) 
         const w = app.store.getWallet(s.walletId)!;
         if (normalizeAsset(s.chain, w.address) === to) throw new HttpError(400, "same_wallet", "That is the strategy's own wallet: keep the funds instead");
       }
-      // What this strategy's pot holds now, per asset (real money only): exactly what is sent, never the wallet's whole balance.
-      const share = new Map<string, bigint>();
-      for (const c of app.store.openCredits(s.id)) if (!c.simulated) share.set(c.asset, (share.get(c.asset) ?? 0n) + BigInt(c.amount));
       let finalBuys = 0;
       if (pot.action === "final_investment") {
         if (isClosed(s)) throw new HttpError(409, "already_closed", "This strategy is already closed");
@@ -95,7 +92,9 @@ export function registerLifecycleRoutes(r: ZodApi, app: App, view: (id: string) 
         const w = app.store.getWallet(s.walletId)!;
         const groupId = `close:${s.id}`;
         const ids: string[] = [];
-        for (const [asset, amount] of share) {
+        // Exactly what the close released from this strategy's pot (refunds of the unsigned buys it cancelled included), per asset:
+        // never the wallet's whole balance, which other strategies on a shared wallet may own.
+        for (const [asset, amount] of result.released) {
           if (amount <= 0n) continue;
           ids.push(
             queueWithdrawal(app.store, app.bus, w, {

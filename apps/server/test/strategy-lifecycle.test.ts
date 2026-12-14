@@ -264,6 +264,21 @@ describe("primary wallet, settlement on close, residuals", () => {
     expect(res2.assets.find((x) => x.asset === mUSD)).toMatchObject({ claimedByPots: usd(5).toString(), inFlight: usd(5).toString() });
   });
 
+  it("'return' also sends what the close gave back from its own unsigned buys, and nothing of a buy already sent", async () => {
+    vi.spyOn(app.executor, "tick").mockResolvedValue(undefined);
+    const w = await setupWallet();
+    const home = await setupWallet("Home");
+    expect((await call("PUT", "/api/primary-wallets/mock", { walletId: home.id })).status).toBe(200);
+    const s = await strategy(w.id, "Busy");
+    const [sent] = await deposit(w.id, usd(10));
+    await app.executor.drive(sent!.id, 1); // signed and sent: settles on chain, not part of what is returned
+    const [unsigned] = await deposit(w.id, usd(4)); // planned, not signed: cancelled by the close, its money returned
+    expect(app.store.getExecution(unsigned!.id)!.status).toBe("pending");
+    const res = await close(s.id, { pot: { action: "return_primary" }, confirm: CLOSE_CONFIRMATION });
+    const ids = (res.body as unknown as { withdrawals: { executionIds: string[] } }).withdrawals.executionIds;
+    expect(ids.map((id) => app.store.getExecution(id)!.amountIn)).toEqual([usd(4).toString()]);
+  });
+
   it("closing with 'return' needs a primary wallet; 'send' only to an allowed address, never a burn address", async () => {
     const w = await setupWallet();
     const s = await strategy(w.id, "S", weekly);

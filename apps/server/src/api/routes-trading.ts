@@ -201,6 +201,15 @@ export function registerTradingRoutes(r: ZodApi, app: App): void {
       // A withdrawal moves the owner's money out: its retry is the owner's call, within a day of the request it repeats. A
       // successful one can never be retried (only failed or skipped ones), so nothing already sent goes twice.
       requireOwner(req, "retrying a withdrawal");
+      // A signed transaction may still be on chain (or land): retrying could send twice. Only one that never signed anything.
+      if (target.txs.length > 0) {
+        throw new HttpError(
+          409,
+          "signed_before",
+          "A transaction of this withdrawal was signed: its outcome must be settled first",
+          "Run a reconciliation (get_reconciliation) and check the transaction on an explorer.",
+        );
+      }
       if (Date.now() - Date.parse(target.createdAt) > WITHDRAW_RETRY_WINDOW_MS) {
         throw new HttpError(
           409,
