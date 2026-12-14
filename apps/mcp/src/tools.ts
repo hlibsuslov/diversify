@@ -437,6 +437,10 @@ function readTools(): Tool[] {
             a.reason ? untrusted(a.reason, 200) : null,
             a.nextCheckAt ? `next check ${a.nextCheckAt}` : null,
             a.owedUsd ? `owed $${a.owedUsd.toFixed(2)}` : null,
+            a.boughtAs ? `bought as its alternative ${a.boughtAs}` : null,
+            a.minimum?.reason
+              ? `minimum: ${untrusted(a.minimum.reason, 200)}${a.minimum.technicalUsd !== null ? ` (technical $${a.minimum.technicalUsd.toFixed(4)})` : ""}`
+              : null,
             a.kept.length ? `kept in the pot for it: ${a.kept.map((k) => `${k.amount} of ${k.asset}`).join(", ")} (base units)` : null,
             a.reference
               ? `reference $${a.reference.priceUsd.toFixed(2)} from ${a.reference.source} (quoted ${a.reference.quoteTime ?? "time unknown"}, fetched ${a.reference.fetchedAt})`

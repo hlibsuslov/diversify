@@ -160,7 +160,12 @@ export function balancesText(balances: Balance[]): string {
 // ---------- baskets and strategies ----------
 
 export function basketLine(b: Basket, lookup: AssetLookup): string {
-  const items = b.items.map((i) => `${assetLabel(lookup, b.chain, i.token)} ${bpsToPct(i.weightBps)}`).join(", ");
+  const items = b.items
+    .map((i) => {
+      const alternatives = i.alternatives?.length ? ` (or ${i.alternatives.map((a) => assetLabel(lookup, b.chain, a)).join(", ")})` : "";
+      return `${assetLabel(lookup, b.chain, i.token)}${alternatives} ${bpsToPct(i.weightBps)}`;
+    })
+    .join(", ");
   return `${untrusted(b.name, 60)} [id ${b.id}] ${b.chain}${b.sector ? ` / ${untrusted(b.sector, 40)}` : ""}: ${items}`;
 }
 
@@ -215,10 +220,16 @@ export function catchUpText(catchUpBps: number): string {
   return `catch-up ${bpsToPct(catchUpBps)}${preset ? ` (${preset})` : ""}`;
 }
 
+function maxAssetsText(max: Strategy["maxAssetsPerBuy"]): string {
+  if (max === "auto") return "as many assets per buy as the fee limit allows";
+  if (max === "all") return "every basket token gets its share each batch (a share below the smallest buy is kept for its token)";
+  return `max ${max} asset(s) per buy`;
+}
+
 export function strategyLine(s: Strategy, baskets: readonly Basket[]): string {
   const parts = [
     `${s.enabled ? "ON " : "off"} ${untrusted(s.name, 60)} [id ${s.id}] ${s.chain}: ${bpsToPct(s.percentBps)} of deposits -> ${allocationText(s, baskets)}`,
-    `${scheduleText(s)}; ${catchUpText(s.catchUpBps)} of each batch to tokens under target, ${s.maxAssetsPerBuy === "auto" ? "as many assets per buy as the fee limit allows" : `max ${s.maxAssetsPerBuy} asset(s) per buy`}`,
+    `${scheduleText(s)}; ${catchUpText(s.catchUpBps)} of each batch to tokens under target, ${maxAssetsText(s.maxAssetsPerBuy)}; ${s.executionMode} mode`,
     `fees: ${s.feeLevel}, no buy with a network fee over ${s.maxFeePct}% of it${s.minBatchUsd !== null ? `, min batch ${usd(s.minBatchUsd)}` : ""}`,
     `slippage ${bpsToPct(s.slippageBps)}, max impact ${bpsToPct(s.maxPriceImpactBps)}, dex ${s.dex}`,
     `stocks: ${s.stockRules.tradingHours === "market_hours" ? "market hours only" : "any time"}, max premium ${s.stockRules.maxPremiumPct === null ? "none" : `${s.stockRules.maxPremiumPct}%`}`,

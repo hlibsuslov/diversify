@@ -183,6 +183,25 @@ describe("read tool handlers", () => {
     expect(text).not.toContain("max auto");
   });
 
+  it("list_strategies says what maxAssetsPerBuy all and the execution mode mean", async () => {
+    const { api } = fakeApi({
+      "GET /api/strategies": { body: [strategyFixture({ maxAssetsPerBuy: "all", executionMode: "economy" })] },
+      "GET /api/baskets": { body: [basketFixture] },
+    });
+    const text = textOf(await tool("list_strategies").call({}, createToolContext(api)));
+    expect(text).toContain("every basket token gets its share each batch (a share below the smallest buy is kept for its token); economy mode");
+    expect(text).not.toContain("max all");
+  });
+
+  it("a strategy from a server that doesn't send the execution mode reads as instant", async () => {
+    const { executionMode: _omitted, ...older } = strategyFixture();
+    const { api } = fakeApi({
+      "GET /api/strategies": { body: [older] },
+      "GET /api/baskets": { body: [basketFixture] },
+    });
+    expect(textOf(await tool("list_strategies").call({}, createToolContext(api)))).toContain("instant mode");
+  });
+
   it("preview_batch formats legs and explains an empty pot", async () => {
     const quote = {
       dex: "uniswap-v3",
