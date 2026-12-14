@@ -1,0 +1,129 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createApp, type App } from "../src/app.ts";
+import { MOCK_TOKENS } from "../src/chains/mock/driver.ts";
+import { JupiterError } from "../src/chains/solana/jupiter.ts";
+import { loadConfig } from "../src/config.ts";
+import { Operations } from "../src/engine/operations.ts";
+import { assessTradability, lastTradability } from "../src/engine/tradability.ts";
+
+// The edges of the tradability check and of background operations.
+
+const [, mBTC] = MOCK_TOKENS.map((t) => t.address) as [string, string];
+let dir: string;
+let app: App;
+
+beforeEach(async () => {
+  dir = mkdtempSync(join(tmpdir(), "diversify-tradability-"));
+  app = await createApp(loadConfig({ DIVERSIFY_DATA_DIR: dir, DIVERSIFY_CHAINS: "mock", DIVERSIFY_AUTH: "none" }));
+});
+afterEach(() => {
+  vi.restoreAllMocks();
+  app.stop();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+const assess = (sizesUsd: number[], maxImpactBps?: number) =>
+  assessTradability(app, { chain: "mock", token: mBTC, sizesUsd, ...(maxImpactBps ? { maxImpactBps } : {}) });
+
+describe("assessTradability", () => {
+  it("a size below the stablecoin's smallest unit is UNKNOWN, never quoted", async () => {
+    const quote = vi.spyOn(app.chains.mock, "quote");
+    const t = await assess([0.0000001]);
+    expect(t.sizes[0]).toMatchObject({ status: "UNKNOWN", buy: null });
+    expect(quote).not.toHaveBeenCalled();
+    expect(t.maxTradableUsd).toBeNull();
+  });
+
+  it("a halted token is HALTED at every size", async () => {
+    await app.catalog.ensure("mock", mBTC);
+    app.store.setTokenStock("mock", mBTC, {
+      provider: "xstocks",
+      ticker: "BTC",
+      isin: null,
+      halted: true,
+      multiplier: 1,
+      referencePriceUsd: null,
+      referenceAt: null,
+    });
+    const t = await assess([1, 10]);
+    expect(t.sizes.map((s) => s.status)).toEqual(["HALTED", "HALTED"]);
+  });
+
+  it("a buy that returns nothing is INSUFFICIENT_LIQUIDITY", async () => {
+    const real = app.chains.mock.quote.bind(app.chains.mock);
+    vi.spyOn(app.chains.mock, "quote").mockImplementation(async (req) => ({ ...(await real(req)), expectedOut: 0n }));
+    expect((await assess([1])).sizes[0]).toMatchObject({ status: "INSUFFICIENT_LIQUIDITY" });
+  });
+
+  it("over the impact limit is EXCESSIVE_PRICE_IMPACT; between 1% and the limit, or when the way out can't be quoted, WITH_LIMITS", async () => {
+    const real = app.chains.mock.quote.bind(app.chains.mock);
+    let impact = 500;
+    let sellFails = false;
+    vi.spyOn(app.chains.mock, "quote").mockImplementation(async (req) => {
+      if (req.assetIn === mBTC && sellFails) throw new JupiterError("Jupiter rate limit reached (HTTP 429)", 429, null);
+      return { ...(await real(req)), priceImpactBps: req.assetIn === mBTC ? 1 : impact };
+    });
+    expect((await assess([1])).sizes[0]!.status).toBe("EXCESSIVE_PRICE_IMPACT");
+    impact = 150;
+    expect((await assess([1])).sizes[0]!.status).toBe("TRADABLE_WITH_LIMITS");
+    impact = 10;
+    sellFails = true;
+    expect((await assess([1])).sizes[0]).toMatchObject({ status: "TRADABLE_WITH_LIMITS", reason: expect.stringMatching(/way out couldn't be quoted/) });
+  });
+
+  it("names a venue that quotes what the executable route can't, and a closed market from the venue's message", async () => {
+    app.chains.mock.readOnlyQuotes = async () => [{ source: "jupiter-order", router: "okx", amountOut: 5n, priceImpactBps: 20, error: null }];
+    vi.spyOn(app.chains.mock, "quote").mockRejectedValueOnce(new JupiterError("Jupiter quote failed (HTTP 400): no routes", 400, "NO_ROUTES_FOUND"));
+    const t = await assess([1]);
+    expect(t.sizes[0]).toMatchObject({ status: "NO_BUY_ROUTE", reason: expect.stringMatching(/jupiter-order quotes it \(not executable here\)/) });
+    expect(t.sizes[0]!.alternatives[0]).toMatchObject({ executable: false, amountOut: "5" });
+
+    vi.spyOn(app.chains.mock, "quote").mockRejectedValueOnce(new Error("Trading is not available outside of market hours"));
+    expect((await assess([1])).sizes[0]!.status).toBe("MARKET_CLOSED");
+    vi.spyOn(app.chains.mock, "quote").mockRejectedValueOnce(new Error("something odd"));
+    expect((await assess([1])).sizes[0]!.status).toBe("UNKNOWN");
+  });
+
+  it("keeps the last assessment, by normalized address", async () => {
+    const t = await assess([1]);
+    expect(lastTradability(app.store, "mock", mBTC.toUpperCase().replace("0X", "0x"))?.checkedAt).toBe(t.checkedAt);
+  });
+});
+
+describe("Operations", () => {
+  it("records progress, the result, and a failure", async () => {
+    const ops = new Operations(app.store);
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const op = ops.start("test", 2, async (step) => {
+      step(1);
+      await gate;
+      return { ok: true };
+    });
+    await vi.waitFor(() => expect(ops.get(op.id)?.progress).toEqual({ done: 1, total: 2 }));
+    release();
+    await vi.waitFor(() => expect(ops.get(op.id)).toMatchObject({ status: "done", result: { ok: true }, progress: { done: 2, total: 2 } }));
+
+    const bad = ops.start("test", 1, async () => {
+      throw new Error("provider down");
+    });
+    await vi.waitFor(() => expect(ops.get(bad.id)).toMatchObject({ status: "failed", error: "provider down" }));
+  });
+
+  it("refuses a fourth at once, and after a restart an unfinished one reads interrupted, an old one is gone", async () => {
+    const ops = new Operations(app.store);
+    const never = () => new Promise<never>(() => {});
+    const running = [ops.start("a", 1, never), ops.start("b", 1, never), ops.start("c", 1, never)];
+    expect(() => ops.start("d", 1, never)).toThrow(/already running/);
+    app.store.setKv("op:old", { ...running[0], id: "old", status: "done", updatedAt: "2020-01-01T00:00:00.000Z" });
+
+    const after = new Operations(app.store);
+    expect(after.get(running[0]!.id)).toMatchObject({ status: "interrupted" });
+    expect(after.get("old")).toBeNull();
+  });
+});

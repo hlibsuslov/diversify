@@ -183,4 +183,42 @@ describe("closing a strategy", () => {
     await deposit(w.id, usd(3));
     expect((await call("POST", `/api/strategies/${busy.id}/archive`)).body).toMatchObject({ error: "strategy_active" });
   });
+
+  it("archive refuses a pot or buys in flight; a closed strategy's preview says it is closed", async () => {
+    const w = await setupWallet();
+    const s = await strategy(w.id, "Paused with money", weekly);
+    await deposit(w.id, usd(4));
+    expect((await call("PATCH", `/api/strategies/${s.id}`, { enabled: false })).status).toBe(200);
+    expect((await call("POST", `/api/strategies/${s.id}/archive`)).body).toMatchObject({ error: "pot_not_empty" });
+
+    const busy = await strategy(w.id, "Sending");
+    const [leg] = await deposit(w.id, usd(10));
+    await app.executor.drive(leg!.id, 1);
+    expect((await call("PATCH", `/api/strategies/${busy.id}`, { enabled: false })).status).toBe(200);
+    expect((await call("POST", `/api/strategies/${busy.id}/archive`)).body).toMatchObject({ error: "unsettled_buys" });
+
+    expect((await close(s.id, { pot: { action: "release" }, confirm: CLOSE_CONFIRMATION })).status).toBe(200);
+    const preview = (await call<StrategyClosePreview>("GET", `/api/strategies/${s.id}/close-preview`)).body;
+    expect(preview).toMatchObject({ closable: false, lifecycle: "archived", blockers: [{ code: "already_closed" }] });
+  });
+
+  it("what a settling buy returns follows the choice; if the target closed meanwhile it is released instead", async () => {
+    const w = await setupWallet();
+    const s = await strategy(w.id, "Old");
+    const target = await strategy(w.id, "New", { ...weekly, enabled: false });
+    const [leg] = await deposit(w.id, usd(10));
+    await app.executor.drive(leg!.id, 1);
+    expect((await close(s.id, { pot: { action: "transfer", strategyId: target.id }, confirm: CLOSE_CONFIRMATION })).body).toMatchObject({
+      strategy: { lifecycle: "settlement_pending" },
+    });
+    expect((await close(target.id, { pot: { action: "release" }, confirm: CLOSE_CONFIRMATION })).status).toBe(200);
+    // The sent buy fails on chain: its money comes back to the closed strategy, and with the target closed it is released.
+    vi.spyOn(app.chains.mock, "getTxStatus").mockResolvedValue({ state: "failed", error: "reverted" } as never);
+    await app.executor.drive(leg!.id, 5);
+    await app.scheduler.tick();
+    expect((await call<Strategy>("GET", `/api/strategies/${s.id}`)).body.lifecycle).toBe("archived");
+    expect(pot(s.id) + pot(target.id)).toBe(0n);
+    const books = reconcileStrategy(app.store, s.id)!;
+    expect(books.balanced).toBe(true);
+  });
 });
