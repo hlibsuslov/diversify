@@ -81,12 +81,18 @@ test("first run: setup code, master password, recovery phrase, then Home", async
     await confirm.click();
   });
 
-  await test.step("destinations: the saved ones are listed; the last step leads Home", async () => {
+  await test.step("destinations: the saved ones are listed", async () => {
     await expect(page.getByRole("heading", { name: t("auth.setup.destinationsTitle") })).toBeVisible();
     // The dev mock already has saved addresses, so once they load the step offers Continue instead of Skip.
     await expect(page.getByRole("status", { name: t("auth.setup.destinationsLoading") })).toHaveCount(0);
     await expect(page.getByText(t("auth.setup.added")).first()).toBeVisible();
     await page.getByRole("button", { name: t("common.continue") }).click();
+  });
+
+  await test.step("connections: optional, skipped; the last step leads Home", async () => {
+    await expect(page.getByRole("heading", { name: t("auth.setup.connectionsTitle") })).toBeVisible();
+    await expect(page.getByRole("region", { name: t("settings.connections.keysTitle") })).toBeVisible();
+    await page.getByRole("button", { name: t("common.skip") }).click();
     await expect(page.getByRole("heading", { name: t("auth.setup.doneTitle") })).toBeVisible();
     const summary = page.getByRole("list", { name: t("auth.setup.doneSummary") });
     await expect(summary).toContainText(t("auth.setup.donePhrase"));
