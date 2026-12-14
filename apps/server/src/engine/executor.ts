@@ -26,6 +26,7 @@ import { isPotFunded, potAmount, settleUnspent } from "./settlement.ts";
 import { applyLimits } from "./limits.ts";
 import { isUsMarketOpen, nextUsMarketOpen, stockLegWaits } from "./market-hours.ts";
 import type { StrategyRow } from "../db/store.ts";
+import { SUPERSEDED, isStaleBuy } from "./replan.ts";
 import type { PriceService } from "./prices.ts";
 
 /** Policy outcome: the trade is deliberately not made (limits, price impact, liquidity). */
@@ -248,6 +249,7 @@ export class Executor {
       this.advance(e, PRE_SIGN, { status: "skipped", error: "Not bought: its money was already returned to the pot" });
       return;
     }
+    if (this.superseded(e)) return;
     const opens = this.stockSessionClosed(e);
     if (opens) return this.waitForSession(e, PRE_SIGN, opens, e.attempts);
     // A token set aside (no route, no reference price, …) is not asked about again before its next check: the buy goes straight
@@ -282,9 +284,34 @@ export class Executor {
 
     if (!wallet.secret) throw new PermanentError("Watch-only wallet: import its private key to trade");
     this.assertLiveAllowed(e);
+    // Last look before signing: the strategy may have been reconfigured while this buy was quoted.
+    if (this.superseded(e)) return;
     const committed = this.advance(e, ["quoted"], { status: "simulated" });
     if (!committed) return;
     await this.signAndSend(committed, wallet, driver, prepared.txs, 0);
+  }
+
+  /**
+   * A pot buy planned with an earlier configuration of its strategy (replan.ts) is not signed: it is cancelled and its money goes
+   * back to the pot as free money, for the current plan. Only before signing (pending or quoted); true when it was retired.
+   */
+  private superseded(e: ExecutionRow): boolean {
+    if (e.status !== "pending" && e.status !== "quoted") return false;
+    const s = e.strategyId ? this.store.getStrategy(e.strategyId) : null;
+    if (!s || !isStaleBuy(this.store, s, e)) return false;
+    const moved = this.store.transaction(() => {
+      const next = this.store.transitionExecution(e.id, ["pending", "quoted"], { status: "cancelled", error: `Cancelled: ${SUPERSEDED}`, nextAttemptAt: 0 });
+      if (next) settleUnspent(this.store, next, SUPERSEDED, { free: true });
+      return next;
+    });
+    if (moved) {
+      this.bus.publish({ type: "execution", execution: publicExecution(moved) });
+      this.bus.log("info", "executor.superseded", `${s.name}: a buy planned before the strategy's last change was not signed; its money is back in the pot`, {
+        executionId: e.id,
+        strategyId: s.id,
+      });
+    }
+    return true;
   }
 
   /** Moves an execution on only while it is still in one of `from`; null when someone else (a cancel) got there first. */

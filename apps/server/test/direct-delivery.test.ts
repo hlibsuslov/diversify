@@ -322,16 +322,18 @@ describe("a direct buy", () => {
     await toBook(OTHER_COLD, "Other cold");
     const s = await strategy(w.id, { destination: direct() });
     const [e] = await deposit(w.id, NATIVE, 2n * E18);
-    // The owner points the strategy elsewhere while the buy waits: this buy keeps the recipient it was planned with.
+    // The owner points the strategy elsewhere while the buy waits: the buy is never redirected. It was planned for the old
+    // recipient, so it is retired before signing (replan.ts) and its money goes back to the pot; nothing reaches either address.
     const edit = await call("PUT", `/api/strategies/${s.id}`, { ...s, destination: direct(OTHER_COLD) });
     expect(edit.status, JSON.stringify(edit.body)).toBe(200);
     const done = await app.executor.drive(e!.id);
-    expect(decoded(done).to).toBe(COLD);
-    expect(await balance(COLD, mBTC)).toBe(BigInt(done.actualOut!));
+    expect(done).toMatchObject({ status: "cancelled", toAddress: COLD, txs: [] });
+    expect(await balance(COLD, mBTC)).toBe(0n);
     expect(await balance(OTHER_COLD, mBTC)).toBe(0n);
-    // The next batch uses the new one.
+    // The next batch uses the new one, with the returned money.
     const [next] = await deposit(w.id, NATIVE, 2n * E18);
     expect(next!.toAddress).toBe(OTHER_COLD);
+    expect(BigInt(next!.amountIn)).toBeGreaterThan(BigInt(e!.amountIn));
   });
 });
 

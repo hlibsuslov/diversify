@@ -670,6 +670,16 @@ export const BatchPreview = z.object({
       setupTransactions: z.number().int().optional(),
     })
     .optional(),
+  /**
+   * ready: the batch could run now. waiting: it can't yet (session, schedule, minimum, a token set aside, the strategy is off):
+   * the legs, if any, show the plan on the current configuration for information, with each one's checks. empty: nothing to plan.
+   */
+  status: z.enum(["ready", "waiting", "empty"]).optional(),
+  waitingReason: z.string().nullable().optional(),
+  blockingReasons: z.array(z.string()).optional(),
+  nextCheckAt: z.string().nullable().optional(),
+  /** The strategy configuration this preview was planned with (it changes when the basket or rules change). */
+  configurationVersion: z.number().int().optional(),
 });
 
 /** Gas health of a wallet: how many swaps its native balance still pays for. */

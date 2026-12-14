@@ -30,6 +30,7 @@ import type { FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { App } from "../app.ts";
 import { DirectUnsupportedError, type FeeLevel } from "../chains/types.ts";
+import { errorMessage } from "../chains/registry.ts";
 import type { StrategyRow, WalletRow } from "../db/store.ts";
 import { HttpError, isOwner, requireAdmin, requireOwner, type ZodApi } from "./http.ts";
 import { assertInAddressBook } from "./routes-book.ts";
@@ -43,9 +44,14 @@ import type { RunForce } from "../engine/scheduler.ts";
 import { addressBook } from "../engine/address-book.ts";
 import { isClosed, lifecycleOf } from "../engine/lifecycle.ts";
 import { registerLifecycleRoutes } from "./routes-lifecycle.ts";
+import { planState, registerReplanRoutes, replanAfterChange } from "./routes-replan.ts";
+import { configFingerprint, configVersion } from "../engine/replan.ts";
 import { accountSetupTransactions, chooseDelivery, sameAddress } from "../engine/delivery.ts";
 import { buildDirectRoute } from "../engine/direct-route.ts";
 import { buyFee } from "../engine/fees.ts";
+
+/** How long the gas status waits for each fee estimate before reporting it unknown. */
+const GAS_FEE_WAIT_MS = 8_000;
 
 /** Who forces a run decides whether it may buy stock legs outside the US session: only the owner's own session may. */
 const forcedBy = (req: FastifyRequest): RunForce => (isOwner(req) ? "owner" : "agent");
@@ -101,12 +107,17 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
     if (!existing) throw new HttpError(404, "not_found", "Basket not found");
     if (existing.chain !== req.body.chain && usedBy(req.params.id).length)
       throw new HttpError(409, "in_use", "Strategies use this basket; its network can't change");
+    // The version each strategy's plans were made with, written down before the edit (replan.ts counts the change).
+    for (const s of usedBy(req.params.id)) configVersion(app.store, s);
     const saved = app.store.saveBasket(req.params.id, await validateBasket(req.body));
     const diff = diffBasket(saved.chain, existing.items, saved.items);
     if (!basketDiffIsEmpty(diff)) {
-      // The strategies keep what they bought (statistics come from their trades); only buys not signed yet for a token that left are undone.
+      // The strategies keep what they bought (statistics come from their trades). Buys not signed yet for a token that left are
+      // undone first (with that reason); then every other plan made with the old tokens or weights is retired too, and the next
+      // batch splits the pot by the basket as it is now.
       const users = usedBy(saved.id);
       const returned = users.reduce((n, s) => n + returnRemovedLegs(app.store, app.bus, s).length, 0);
+      for (const s of users) replanAfterChange(app, s, `basket '${saved.name}' changed`);
       app.bus.log(
         "info",
         "baskets",
@@ -247,6 +258,7 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
     }
     // An edit that names neither the catch-up speed nor its older form leaves the split as it is.
     const speed = req.body.catchUpBps === undefined && req.body.rebalance === undefined ? { catchUpBps: existing.catchUpBps } : {};
+    const before = configVersion(app.store, existing).fingerprint;
     const s = app.store.saveStrategy(req.params.id, chain, normalize(chain, { ...req.body, ...speed }));
     app.bus.log("info", "strategies", `Strategy '${s.name}' updated`);
     const oldDest = describeDestination(existing.destination);
@@ -270,7 +282,10 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
       );
       if (returned) void app.scheduler.tick();
     }
-    return view(s);
+    // A change of what a plan depends on (basket, weights, how many tokens a batch buys, price and session rules, fees, DEX,
+    // wallet, destination) retires the plans made before it; a new name or schedule changes nothing (replan.ts).
+    if (configFingerprint(app.store, s) !== before) replanAfterChange(app, s, "a change of its configuration");
+    return view(app.store.getStrategy(s.id)!);
   });
 
   /** Edits of the baskets a strategy buys, newest first: the story behind holdings that differ from today's targets. */
@@ -323,6 +338,7 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
   });
 
   registerLifecycleRoutes(r, app, async (id) => view(strategyOr404(id)));
+  registerReplanRoutes(r, app);
 
   /** Spend the pot now, ignoring the schedule, minimum batch and fee guard. */
   r.post("/api/strategies/:id/run-now", { schema: { params: IdParam, response: { 200: z.object({ executions: z.number() }) } } }, async (req) => {
@@ -380,7 +396,29 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
   r.post("/api/strategies/:id/preview", { schema: { params: IdParam, response: { 200: BatchPreview } } }, async (req) => {
     const s = strategyOr404(req.params.id);
     const plan = await app.scheduler.preview(s);
-    if (typeof plan === "string") throw new HttpError(409, "nothing_to_preview", plan);
+    // Waiting is a normal state, not an error: the preview says why and when it is checked again (and shows the plan where
+    // there is one). Only a strategy with no basket to plan from has nothing to show.
+    const state = await planState(app, s);
+    const status = {
+      waitingReason: state.waitingReason,
+      blockingReasons: state.blockingReasons,
+      nextCheckAt: state.nextCheckAt,
+      configurationVersion: state.configurationVersion,
+    };
+    if (typeof plan === "string") {
+      const basketId = app.scheduler.state(s).activeBasketId;
+      if (!basketId || !app.store.getBasket(basketId)) throw new HttpError(409, "nothing_to_preview", plan, "Give the strategy a basket.");
+      return {
+        basketId,
+        totalUsd: state.totalUsd,
+        feeEstimateUsd: null,
+        legs: [],
+        costs: null,
+        ...status,
+        status: state.totalUsd === 0 || state.funds.length === 0 ? ("empty" as const) : ("waiting" as const),
+        waitingReason: state.waitingReason ?? plan,
+      };
+    }
     const w = app.store.getWallet(s.walletId)!;
     const planned = plannedDelivery(s, w);
     // The executor's own checks on each quote (buy-checks.ts), and what the batch costs in the chain's coin.
@@ -415,6 +453,8 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
       legs,
       costs,
       delivery: await previewDelivery(s, w, legs.length, plan.feeEstimateUsd),
+      ...status,
+      status: state.canExecuteNow ? ("ready" as const) : ("waiting" as const),
     };
   });
 
@@ -546,8 +586,19 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
     if (!w) throw new HttpError(404, "not_found", "Wallet not found");
     const d = app.chains.get(w.chain);
     const reserve = BigInt(app.store.getSettings().gasReserve[w.chain] ?? CHAINS[w.chain].defaultGasReserve);
-    const native = await d.getBalance(w.address, NATIVE);
-    const fee = async (level: FeeLevel) => d.estimateSwapFee(level).catch(() => null);
+    // An RPC that can't answer is "unknown", never a zero balance.
+    const native = await d.getBalance(w.address, NATIVE).catch((err: unknown) => {
+      throw new HttpError(
+        503,
+        "balances_unavailable",
+        `The wallet's balance can't be read right now: ${errorMessage(err)}`,
+        "Retry later; check get_provider_status.",
+      );
+    });
+    // Fee estimates queue behind real buys at a rate-limited venue: each gets a bounded wait, and one that isn't ready in time is
+    // reported as unknown (null) instead of holding the whole answer past a client's timeout.
+    const fee = async (level: FeeLevel) =>
+      Promise.race([d.estimateSwapFee(level).catch(() => null), new Promise<null>((resolve) => setTimeout(() => resolve(null), GAS_FEE_WAIT_MS).unref?.())]);
     const [economy, standard, fast] = await Promise.all([fee("economy"), fee("standard"), fee("fast")]);
     const usd = async (v: bigint | null) => (v === null ? null : app.prices.valueUsd(w.chain, NATIVE, v).catch(() => null));
     return {

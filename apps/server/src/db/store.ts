@@ -479,8 +479,20 @@ export class Store {
       amount: String(r.amount),
       simulated: Boolean(r.simulated),
       reservedFor: str(r.reserved_for),
+      sourceExecutionId: str(r.source_execution_id),
+      sourceBatchId: str(r.source_batch_id),
       createdAt: String(r.created_at),
     }));
+  }
+  /**
+   * Makes reserved credits free again (any leg may spend them), only those still open and still reserved for the token read:
+   * nothing spent or moved meanwhile is touched. Returns how many changed.
+   */
+  releaseReservations(credits: { id: string; reservedFor: string }[]): number {
+    const stmt = this.db.prepare("UPDATE credits SET reserved_for = NULL WHERE id = ? AND batch_id IS NULL AND reserved_for = ?");
+    let n = 0;
+    for (const c of credits) n += Number(stmt.run(c.id, c.reservedFor).changes);
+    return n;
   }
   /** Marks credits as spent (or ignored). Only credits still open are taken: a batch can't double-spend. */
   consumeCredits(ids: string[], batchId: string): number {
@@ -1102,6 +1114,9 @@ export interface CreditRow {
   simulated: boolean;
   /** The token this money is kept for (policy "keep"), or null: any leg may spend it. */
   reservedFor: string | null;
+  /** Where a reservation came from: the buy that gave the money back, or the batch that kept it (to tell a stale plan). */
+  sourceExecutionId?: string | null;
+  sourceBatchId?: string | null;
   createdAt: string;
 }
 
@@ -1112,6 +1127,8 @@ export interface StoredPlan {
   simulated?: boolean;
   cashKeptUsd?: number;
   gasTopUp?: string | null;
+  /** The plan-relevant configuration the batch was planned with (engine/replan.ts); absent on batches from older versions. */
+  configFingerprint?: string;
 }
 export interface BatchRow {
   id: string;

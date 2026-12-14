@@ -89,6 +89,8 @@ export function apiKeyAllowed(scope: Principal["scope"], method: string, url: st
     // Tradability: quotes only, nothing moves.
     /^\/api\/tradability$/,
     /^\/api\/baskets\/[^/]+\/tradability$/,
+    // Replanning: a dry run reads only; applying it checks the admin scope in the route.
+    /^\/api\/strategies\/[^/]+\/replan$/,
     /^\/api\/tokens\/[^/]+\/[^/]+\/refresh$/,
   ];
   if (method === "POST" && readPosts.some((r) => r.test(path))) return true;

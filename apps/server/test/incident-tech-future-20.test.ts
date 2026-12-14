@@ -1396,3 +1396,212 @@ describe("tradability: buy and sell quotes at sizes, never TVL", () => {
     expect(aapl.representations.find((r) => r.symbol === "AAPLon")!.tradability).toBeNull(); // not assumed equal to AAPLx
   });
 });
+
+describe("replanning after the strategy changes (Tech Future 20 → Liquid 12, 3.80 USDT kept for four tokens)", () => {
+  type PlanState = import("@diversify/shared").StrategyPlanState;
+  type Preview = import("zod").infer<typeof import("@diversify/shared").BatchPreview>;
+  const SATURDAY_NOON = new Date("2026-12-19T15:00:00Z");
+  const MONDAY_OPEN = new Date("2026-12-21T15:00:00Z");
+
+  async function put<T>(url: string, body: unknown): Promise<{ status: number; body: T }> {
+    const res = await server.inject({ method: "PUT", url, payload: body as object });
+    return { status: res.statusCode, body: res.json() as T };
+  }
+  const inputOf = (s: Strategy) => {
+    const { id: _i, lifecycle: _l, closedAt: _c, state: _s, chain: _ch, createdAt: _ca, updatedAt: _u, rebalance: _r, ...input } = s;
+    return input;
+  };
+  const pot = (id: string) => app.store.openCredits(id).reduce((sum, c) => sum + BigInt(c.amount), 0n);
+
+  /** Wednesday: a batch of four buys; Saturday: each is deferred (no current share price) and its money kept for its token. */
+  async function keptForFour() {
+    const w = await setupWallet();
+    const s = await techFuture20(w.id, { maxAssetsPerBuy: 4 });
+    const legs = await depositUsdt(w, DEPOSIT);
+    expect(legs.filter((e) => e.kind === "auto_buy")).toHaveLength(4);
+    vi.setSystemTime(SATURDAY_NOON);
+    await driveAll(legs);
+    const kept = app.store.openCredits(s.id);
+    expect(kept.every((c) => c.reservedFor !== null)).toBe(true);
+    expect(pot(s.id)).toBe(DEPOSIT);
+    const four = [...new Set(kept.map((c) => c.reservedFor!))];
+    expect(four).toHaveLength(4);
+    return { w, s, four };
+  }
+
+  /** Liquid 12: the four kept tokens and eight others that can be bought. */
+  async function liquid12(four: string[]): Promise<string> {
+    const others = TICKERS.map(tokenOf).filter((t) => !four.includes(t) && t !== INTU && ![...NO_REFERENCE, ...THIN].map(tokenOf).includes(t));
+    const items = [...four, ...others.slice(0, 8)].map((token, i) => ({ token, weightBps: i < 4 ? 834 : 833 }));
+    const res = await call<{ id: string }>("POST", "/api/baskets", { name: "Solana xStocks | Liquid 12", chain: "mock", items });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    return res.body.id;
+  }
+
+  it("the original problem: after the basket change the money is free again, the preview plans the new basket, nothing is bought", async () => {
+    const { s, four } = await keptForFour();
+    const before = (await call<PlanState>("GET", `/api/strategies/${s.id}/plan-state`)).body;
+    expect(before).toMatchObject({ configurationVersion: 1, reservedUsd: 3.8, availableUsd: 0, requiresReplanning: false });
+
+    expect((await server.inject({ method: "PATCH", url: `/api/strategies/${s.id}`, payload: { enabled: false } })).statusCode).toBe(200);
+    const basketId = await liquid12(four);
+    const executionsBefore = app.store.listExecutions({ limit: 1000, offset: 0 }).total;
+    const creditsBefore = app.store.db.prepare("SELECT COUNT(*) n FROM credits WHERE strategy_id = ?").get(s.id);
+    const edited = await put<Strategy>(`/api/strategies/${s.id}`, {
+      ...inputOf(s),
+      enabled: false,
+      allocation: { mode: "basket", basketId },
+      maxAssetsPerBuy: "auto",
+      stockRules: { tradingHours: "market_hours", maxPremiumPct: 2 },
+    });
+    expect(edited.status, JSON.stringify(edited.body)).toBe(200);
+
+    // The reservations of the old plan are released, not re-credited: same rows, same total, nothing new.
+    expect(app.store.openCredits(s.id).every((c) => c.reservedFor === null)).toBe(true);
+    expect(pot(s.id)).toBe(DEPOSIT);
+    expect(app.store.db.prepare("SELECT COUNT(*) n FROM credits WHERE strategy_id = ?").get(s.id)).toEqual(creditsBefore);
+    expect(edited.body.state.waitingReason).toBeNull(); // the old "kept for MSFTx, ..." is gone
+
+    const state = (await call<PlanState>("GET", `/api/strategies/${s.id}/plan-state`)).body;
+    expect(state).toMatchObject({
+      configurationVersion: 2,
+      totalUsd: 3.8,
+      availableUsd: 3.8,
+      reservedUsd: 0,
+      pendingSettlementUsd: 0,
+      stalePlans: 0,
+      requiresReplanning: false,
+      canExecuteNow: false,
+      nextAction: "WAIT_FOR_MARKET",
+    });
+    expect(state.blockingReasons).toEqual(expect.arrayContaining(["MARKET_CLOSED", "STRATEGY_DISABLED"]));
+    // Monday 9:30 New York (the scheduler checks on a 15-minute grid from now).
+    const open = Date.parse(state.nextCheckAt!) - (MONDAY_OPEN.getTime() - 30 * 60_000);
+    expect(open >= 0 && open < 15 * 60_000).toBe(true);
+
+    // The preview is a plan of the new basket with why it waits, not a 409.
+    const preview = await call<Preview>("POST", `/api/strategies/${s.id}/preview`);
+    expect(preview.status, JSON.stringify(preview.body)).toBe(200);
+    expect(preview.body).toMatchObject({ basketId, status: "waiting", configurationVersion: 2 });
+    expect(preview.body.legs).toHaveLength(12);
+    expect(preview.body.legs.reduce((sum, l) => sum + BigInt(l.amountIn), 0n)).toBe(DEPOSIT);
+    expect(preview.body.blockingReasons).toContain("MARKET_CLOSED");
+    // Nothing was bought or planned for real, and the books still balance.
+    expect(app.store.listExecutions({ limit: 1000, offset: 0 }).total).toBe(executionsBefore);
+    expect(books(s.id).report.balanced).toBe(true);
+
+    // Monday, in the session: switched on, the next batch spends the pot on the new basket.
+    vi.setSystemTime(MONDAY_OPEN);
+    expect((await server.inject({ method: "PATCH", url: `/api/strategies/${s.id}`, payload: { enabled: true } })).statusCode).toBe(200);
+    await app.scheduler.tick();
+    const batch = app.store.db.prepare("SELECT basket_id, plan FROM batches WHERE strategy_id = ? ORDER BY created_at DESC LIMIT 1").get(s.id) as {
+      basket_id: string;
+      plan: string;
+    };
+    expect(batch.basket_id).toBe(basketId);
+    expect(JSON.parse(batch.plan).legs).toHaveLength(12);
+    expect(pot(s.id)).toBe(0n);
+  });
+
+  it("finds the same stale reservations in data written by an older version (batches without a fingerprint), dry run first", async () => {
+    const { s, four } = await keptForFour();
+    app.store.db.exec("UPDATE batches SET plan = json_remove(plan, '$.configFingerprint')");
+    const basketId = await liquid12(four);
+    // Changed underneath the API, as an older version would have left it: nothing was replanned yet.
+    app.store.saveStrategy(s.id, "mock", { ...inputOf(s), allocation: { mode: "basket", basketId } } as never);
+    const dry = (await call<import("@diversify/shared").ReplanResult>("POST", `/api/strategies/${s.id}/replan`, { dryRun: true })).body;
+    expect(dry.staleReservations).toHaveLength(4);
+    expect(dry.state).toMatchObject({ requiresReplanning: true, stalePlans: 4, nextAction: "REPLAN", availableUsd: 3.8, reservedUsd: 0 });
+    expect(app.store.openCredits(s.id).every((c) => c.reservedFor !== null)).toBe(true); // a dry run writes nothing
+
+    const done = (await call<import("@diversify/shared").ReplanResult>("POST", `/api/strategies/${s.id}/replan`, { dryRun: false })).body;
+    expect(done.staleReservations).toHaveLength(4);
+    expect(done.state.requiresReplanning).toBe(false);
+    const journal = app.store.db.prepare("SELECT value FROM settings WHERE key LIKE ?").all(`replan:${s.id}:%`) as { value: string }[];
+    expect(JSON.parse(journal[0]!.value).released).toHaveLength(4);
+    // Again: nothing left to do.
+    const again = (await call<import("@diversify/shared").ReplanResult>("POST", `/api/strategies/${s.id}/replan`, { dryRun: false })).body;
+    expect(again.staleReservations).toHaveLength(0);
+    expect(pot(s.id)).toBe(DEPOSIT);
+  });
+
+  it("cancels unsigned buys of the old plan with their money back free, and leaves a sent one to settle", async () => {
+    const w = await setupWallet();
+    const s = await techFuture20(w.id, { maxAssetsPerBuy: 4 });
+    const legs = (await depositUsdt(w, DEPOSIT)).filter((e) => e.kind === "auto_buy");
+    await app.executor.drive(legs[0]!.id, 1); // signed and sent
+    expect(app.store.getExecution(legs[0]!.id)!.status).toBe("submitted");
+    const basketId = await liquid12(legs.map((e) => e.assetOut!));
+
+    expect((await put(`/api/strategies/${s.id}`, { ...inputOf(s), allocation: { mode: "basket", basketId } })).status).toBe(200);
+    expect(legs.slice(1).map((e) => app.store.getExecution(e.id)!.status)).toEqual(["cancelled", "cancelled", "cancelled"]);
+    expect(app.store.getExecution(legs[0]!.id)!.status).toBe("submitted");
+    const state = (await call<PlanState>("GET", `/api/strategies/${s.id}/plan-state`)).body;
+    expect(BigInt(state.funds[0]!.pendingSettlement)).toBe(BigInt(legs[0]!.amountIn));
+    expect(BigInt(state.funds[0]!.available)).toBe(DEPOSIT - BigInt(legs[0]!.amountIn));
+    expect(app.store.openCredits(s.id).every((c) => c.reservedFor === null)).toBe(true);
+    expect(books(s.id).report.balanced).toBe(true);
+  });
+
+  it("a buy reconfigured while it waited is not signed: the executor retires it before signing", async () => {
+    const w = await setupWallet();
+    const s = await techFuture20(w.id, { maxAssetsPerBuy: 4 });
+    const [leg] = (await depositUsdt(w, DEPOSIT)).filter((e) => e.kind === "auto_buy");
+    // A change that reached the database without the API's replan (another process, an older version).
+    app.store.saveStrategy(s.id, "mock", { ...inputOf(s), maxPriceImpactBps: 50 } as never);
+    const after = await app.executor.drive(leg!.id, 2);
+    expect(after).toMatchObject({ status: "cancelled", error: expect.stringMatching(/superseded/) });
+    expect(after.txs).toHaveLength(0);
+    expect(app.store.db.prepare("SELECT reserved_for FROM credits WHERE source_execution_id = ?").get(leg!.id)).toEqual({ reserved_for: null });
+  });
+
+  it("a new name or schedule replans nothing; new weights of the same basket do", async () => {
+    const { s, four } = await keptForFour();
+    const renamed = await put(`/api/strategies/${s.id}`, { ...inputOf(s), name: "Renamed", schedule: { mode: "threshold", minBatchUsd: 5 } });
+    expect(renamed.status, JSON.stringify(renamed.body)).toBe(200);
+    expect(app.store.openCredits(s.id).filter((c) => c.reservedFor !== null)).toHaveLength(4);
+    expect((await call<PlanState>("GET", `/api/strategies/${s.id}/plan-state`)).body.configurationVersion).toBe(1);
+
+    const basket = app.store.getBasket(s.allocation.mode === "basket" ? s.allocation.basketId : "")!;
+    const items = basket.items.map((i, n) => ({ token: i.token, weightBps: n === 0 ? 600 : n === 1 ? 400 : i.weightBps }));
+    expect((await put(`/api/baskets/${basket.id}`, { name: basket.name, chain: "mock", items })).status).toBe(200);
+    expect(app.store.openCredits(s.id).every((c) => c.reservedFor === null)).toBe(true);
+    expect(four).toHaveLength(4);
+  });
+
+  it("a read-only key may look (dry run) but not retire plans", async () => {
+    const { s } = await keptForFour();
+    const key = await call<{ secret: string }>("POST", "/api/api-keys", { name: "watcher", scope: "read" });
+    const auth = { authorization: `Bearer ${key.body.secret}` };
+    expect((await call("POST", `/api/strategies/${s.id}/replan`, { dryRun: true }, auth)).status).toBe(200);
+    expect((await call("GET", `/api/strategies/${s.id}/plan-state`, undefined, auth)).status).toBe(200);
+    expect((await call("POST", `/api/strategies/${s.id}/replan`, { dryRun: false }, auth)).status).toBe(403);
+  });
+
+  it("a strategy switched off forgets why it waited", async () => {
+    const { s } = await keptForFour();
+    await app.scheduler.tick();
+    expect(app.scheduler.state(app.store.getStrategy(s.id)!).waitingReason).toMatch(/kept for/);
+    expect((await server.inject({ method: "PATCH", url: `/api/strategies/${s.id}`, payload: { enabled: false } })).statusCode).toBe(200);
+    await app.scheduler.tick();
+    expect(app.scheduler.state(app.store.getStrategy(s.id)!).waitingReason).toBeNull();
+  });
+});
+
+describe("gas status under a slow or failing RPC", () => {
+  it("an unreadable balance is 503, never zero; a fee estimate stuck behind the venue's queue is reported unknown in time", async () => {
+    const w = await setupWallet();
+    vi.spyOn(app.chains.mock, "getBalance").mockRejectedValueOnce(new Error("HTTP 429 Too Many Requests"));
+    const failed = await call<{ error: string }>("GET", `/api/wallets/${w.id}/gas`);
+    expect(failed.status).toBe(503);
+    expect(failed.body).toMatchObject({ error: "balances_unavailable" });
+
+    vi.spyOn(app.chains.mock, "estimateSwapFee").mockImplementation(() => new Promise(() => {}));
+    const started = Date.now();
+    const slow = await call<{ native: string; swapFee: { economy: string | null }; runway: number | null }>("GET", `/api/wallets/${w.id}/gas`);
+    expect(slow.status).toBe(200);
+    expect(slow.body).toMatchObject({ swapFee: { economy: null }, runway: null });
+    expect(BigInt(slow.body.native)).toBeGreaterThan(0n);
+    expect(Date.now() - started).toBeLessThan(10_000);
+  }, 20_000);
+});
