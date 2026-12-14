@@ -12,6 +12,9 @@ import { closeDb, openDb } from "./db/db.ts";
 import { runMaintenance } from "./db/maintenance.ts";
 import { Store } from "./db/store.ts";
 import { EventBus } from "./engine/events.ts";
+import { BridgeEngine } from "./engine/bridge.ts";
+import { CctpAdapter, type BridgeAdapter } from "./engine/bridge-cctp.ts";
+import { freeOf } from "./api/residuals.ts";
 import { Executor } from "./engine/executor.ts";
 import { DepositMonitor } from "./engine/monitor.ts";
 import { PriceService } from "./engine/prices.ts";
@@ -32,6 +35,9 @@ export interface App {
   monitor: DepositMonitor;
   executor: Executor;
   scheduler: BatchScheduler;
+  /** Bridge operations (cross-chain USDC): stepped only while the owner's flag is on, see engine/bridge.ts. */
+  bridge: BridgeEngine;
+  bridgeAdapter: BridgeAdapter;
   readiness: Readiness;
   auth: Auth;
   /** Owner reports and emergency controls over Telegram; polls only once configured. */
@@ -77,6 +83,19 @@ export async function createApp(config: Config, opts: { dbPath?: string } = {}):
   const cantSign = (chain: string) => !vault.unlocked && (chain === "mock" || (config.allowLive && store.getSettings().tradingMode === "live"));
   const scheduler = new BatchScheduler({ store, chains, bus, prices, catalog, health, cantSign });
   const auth = new Auth(store, config);
+  const bridgeAdapter = new CctpAdapter({ chains });
+  const bridge = new BridgeEngine({
+    store,
+    chains,
+    vault,
+    bus,
+    config,
+    adapter: bridgeAdapter,
+    // `app` is assigned below; the callback only runs once a bridge is planned.
+    freeBalance: (w, asset) => freeOf(app, w, asset),
+    executor,
+  });
+  executor.walletsHeldByOthers = () => bridge.walletsHeld();
 
   let autoUnlocked = false;
   if (config.masterPasswordFile && vault.initialized) {
@@ -106,6 +125,8 @@ export async function createApp(config: Config, opts: { dbPath?: string } = {}):
     monitor,
     executor,
     scheduler,
+    bridge,
+    bridgeAdapter,
     readiness,
     auth,
     autoUnlocked,
@@ -121,6 +142,7 @@ export async function createApp(config: Config, opts: { dbPath?: string } = {}):
       monitor.start();
       executor.start();
       scheduler.start();
+      bridge.start();
       readiness.markStarted();
       let reported = false;
       const watchReady = setInterval(() => {
@@ -156,14 +178,16 @@ export async function createApp(config: Config, opts: { dbPath?: string } = {}):
       monitor.stop();
       executor.stop();
       scheduler.stop();
+      bridge.stop();
       for (const t of timers) clearInterval(t);
-      await Promise.all([monitor.drain(timeoutMs), executor.drain(timeoutMs), scheduler.drain(timeoutMs)]);
+      await Promise.all([monitor.drain(timeoutMs), executor.drain(timeoutMs), scheduler.drain(timeoutMs), bridge.drain(timeoutMs)]);
     },
     stop() {
       app.telegram.stop();
       monitor.stop();
       executor.stop();
       scheduler.stop();
+      bridge.stop();
       for (const t of timers) clearInterval(t);
       // Scan positions kept in memory go to the database, then the WAL is folded into the main file.
       try {

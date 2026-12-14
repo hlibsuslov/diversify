@@ -3,6 +3,7 @@ import {
   basketDiffIsEmpty,
   catchUpOf,
   CHAINS,
+  DEFAULT_CROSS_CHAIN,
   eventCategory,
   type EventCategory,
   defaultSources,
@@ -61,6 +62,7 @@ export function defaultSettings(): Omit<Settings, "liveAllowedByEnv"> {
     globalMaxTradeUsd: null,
     globalDailyCapUsd: null,
     gasTopUp: { enabled: true, refillMultiple: 3 },
+    crossChain: { ...DEFAULT_CROSS_CHAIN },
     sources: defaultSources(),
   };
 }
@@ -104,6 +106,7 @@ export class Store {
       gasReserve: { ...defaults.gasReserve, ...withoutOldDefaults(stored.gasReserve) },
       confirmations: { ...defaults.confirmations, ...withoutOldConfirmations(stored.confirmations) },
       marketData: { ...defaults.marketData, ...stored.marketData },
+      crossChain: { ...defaults.crossChain, ...stored.crossChain },
       sources: mergeSources(stored.sources),
     };
   }

@@ -115,6 +115,9 @@ flowchart LR
 transaction formats. The engine works with opaque cursors, `SwapQuote`, `PreparedTx`, `SignedTx`, `TxStatus`.
 Adding a chain = implementing this interface and registering it.
 
+Moving USDC between chains (the read-only route planner, and bridge operations through Circle's CCTP) is a separate, owner-gated
+layer on top of the drivers: off by default, one persisted state machine per transfer. See [CROSS_CHAIN.md](CROSS_CHAIN.md).
+
 Drivers must:
 - return deterministic deposit ids (tx hash + log index) for the same scan range;
 - exclude transfers initiated by the wallet itself (our own swap outputs are not deposits);

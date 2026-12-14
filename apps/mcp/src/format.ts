@@ -524,6 +524,7 @@ export function settingsText(s: Settings): string {
     `Mode: ${s.tradingMode.toUpperCase()} (live allowed by server env: ${s.liveAllowedByEnv ? "yes" : "no"}) | Kill switch: ${s.killSwitch ? "ON" : "off"}`,
     `Global limits: max trade ${s.globalMaxTradeUsd === null ? "none" : usd(s.globalMaxTradeUsd)}, daily cap ${s.globalDailyCapUsd === null ? "none" : usd(s.globalDailyCapUsd)}`,
     `Gas reserve: ${reserve || "defaults"} | gas top-up: ${s.gasTopUp.enabled ? `on (refill to x${s.gasTopUp.refillMultiple})` : "off"}`,
+    `Cross-chain bridging: ${s.crossChain.enabled ? "ON" : "off (only the owner turns it on)"} | bridge fee limit ${s.crossChain.maxBridgeFeePct}%, minimum gain to leave the local chain ${s.crossChain.minGainPct}%`,
     `Confirmations: ${
       Object.entries(s.confirmations)
         .map(([c, n]) => `${c} ${n}`)

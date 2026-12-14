@@ -38,6 +38,7 @@ import { DiversifyApiError } from "./client.ts";
 import { adminTools } from "./admin-tools.ts";
 import { runAdminTools, runReadTools } from "./run-tools.ts";
 import { convertReadTools } from "./convert-tools.ts";
+import { crossChainTools } from "./crosschain-tools.ts";
 import { assetAdminTools, assetReadTools, coverageTools, walletTools, withdrawalTools } from "./asset-tools.ts";
 import { replanTools } from "./replan-tools.ts";
 import {
@@ -704,6 +705,7 @@ export function createTools(): Tool[] {
     ...runReadTools(),
     ...convertReadTools(),
     ...assetReadTools(),
+    ...crossChainTools(),
     ...withdrawalTools(),
     ...walletTools(),
     ...coverageTools(),

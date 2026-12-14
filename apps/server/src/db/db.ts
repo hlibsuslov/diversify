@@ -355,6 +355,53 @@ const MIGRATIONS: string[] = [
     SELECT chain, address, COALESCE(json_extract(sources, '$[0]'), 'unknown'), logo_url FROM tokens WHERE logo_url IS NOT NULL;
   CREATE INDEX tokens_coingecko ON tokens (coingecko_id) WHERE coingecko_id IS NOT NULL;
   `,
+  // v16: bridge operations (cross-chain USDC through CCTP). One row is one transfer from burn to delivery, kept as a state machine
+  // that resumes after a restart: ids, hashes, the message and its nonce, amounts, the recipient and the deadline are all stored
+  // before the step that depends on them. Wallets are not foreign keys on purpose: removing a wallet must never erase the record
+  // of money in flight (the stepper then asks for recovery). The unique indexes make a burn or a message belong to one operation.
+  `
+  CREATE TABLE bridge_ops (
+    id TEXT PRIMARY KEY,
+    state TEXT NOT NULL CHECK (state IN ('PLANNED', 'APPROVED', 'SOURCE_SUBMITTED', 'SOURCE_CONFIRMED', 'BRIDGE_PENDING', 'DESTINATION_RECEIVED', 'REQUOTE_REQUIRED', 'DESTINATION_EXECUTION', 'SETTLED', 'DELIVERED', 'RECOVERY_REQUIRED', 'FAILED')),
+    adapter TEXT NOT NULL,
+    source_chain TEXT NOT NULL,
+    dest_chain TEXT NOT NULL,
+    source_wallet_id TEXT NOT NULL,
+    dest_wallet_id TEXT NOT NULL,
+    recipient TEXT NOT NULL,
+    source_asset TEXT NOT NULL,
+    dest_asset TEXT NOT NULL,
+    amount TEXT NOT NULL,
+    plan TEXT NOT NULL,
+    plan_hash TEXT NOT NULL,
+    received_amount TEXT,
+    source_txs TEXT NOT NULL DEFAULT '[]',
+    dest_txs TEXT NOT NULL DEFAULT '[]',
+    source_tx_hash TEXT,
+    message TEXT,
+    attested_message TEXT,
+    attestation TEXT,
+    message_hash TEXT,
+    nonce TEXT,
+    dest_tx_hash TEXT,
+    buy_execution_id TEXT,
+    deadline_at TEXT,
+    note TEXT,
+    error TEXT,
+    resume_state TEXT,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    next_check_at INTEGER NOT NULL DEFAULT 0,
+    created_by TEXT NOT NULL,
+    approved_by TEXT,
+    approved_at TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+  CREATE INDEX bridge_ops_state ON bridge_ops (state, next_check_at);
+  CREATE INDEX bridge_ops_created ON bridge_ops (created_at DESC);
+  CREATE UNIQUE INDEX bridge_ops_source_tx ON bridge_ops (source_tx_hash) WHERE source_tx_hash IS NOT NULL;
+  CREATE UNIQUE INDEX bridge_ops_message ON bridge_ops (message_hash) WHERE message_hash IS NOT NULL;
+  `,
 ];
 
 export function openDb(path: string): Db {

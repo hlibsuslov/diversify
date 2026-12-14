@@ -49,6 +49,7 @@ const READ_TOOLS = [
   "list_wallet_residuals",
   "get_coverage",
   "preview_convert",
+  "preview_cross_chain_route",
 ];
 const CONTROL_TOOLS = ["set_strategy_enabled", "emergency_stop", "resume_trading"];
 const ADMIN_TOOLS = [
@@ -604,6 +605,7 @@ describe("read tool handlers", () => {
       globalMaxTradeUsd: 250,
       globalDailyCapUsd: null,
       gasTopUp: { enabled: true, refillMultiple: 3 },
+      crossChain: { enabled: false, maxBridgeFeePct: 0.5, minGainPct: 1 },
     };
     const { api } = fakeApi({
       "GET /api/address-book": {

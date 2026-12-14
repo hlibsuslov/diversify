@@ -20,6 +20,7 @@ const settings = {
   globalMaxTradeUsd: null,
   globalDailyCapUsd: null,
   gasTopUp: { enabled: false, refillMultiple: 3 },
+  crossChain: { enabled: false, maxBridgeFeePct: 0.5, minGainPct: 1 },
 };
 
 /** What a read-only step may need before the write; reads are open to every scope. */

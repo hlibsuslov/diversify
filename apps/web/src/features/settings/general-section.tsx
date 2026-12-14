@@ -2,6 +2,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { ErrorState } from "@/components/common/states";
 import { useSettings } from "@/hooks/use-settings";
 import { useT } from "@/lib/i18n";
+import { CrossChainCard } from "./cross-chain-card";
 import { SettingsForm } from "./settings-form";
 import { SettingsPage } from "./settings-section";
 import { TradingModeCard } from "./trading-mode-card";
@@ -22,6 +23,7 @@ export default function GeneralSection() {
       ) : (
         <>
           <TradingModeCard settings={s} />
+          <CrossChainCard key={JSON.stringify(s.crossChain)} settings={s} />
           <SettingsForm key={key} settings={s} part="general" />
         </>
       )}

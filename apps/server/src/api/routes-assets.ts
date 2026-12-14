@@ -5,17 +5,14 @@ import {
   CHAINS,
   Capabilities,
   Operation,
-  TokenQuery,
   Tradability,
   TradabilityRequest,
   normalizeAsset,
-  stockCompany,
-  stockTickersFor,
-  tradabilitySummary,
   type ChainKey,
 } from "@diversify/shared";
 import { z } from "zod";
 import type { App } from "../app.ts";
+import { representationsOf } from "../engine/representations.ts";
 import { DEFAULT_SIZES_USD, assessTradability, lastTradability } from "../engine/tradability.ts";
 
 /** Token × size pairs one assessment may quote (each is a buy, a sell and a read-only quote). */
@@ -79,13 +76,6 @@ export function registerAssetRoutes(r: ZodApi, app: App): void {
       ],
     };
   });
-
-  const representationTradability = (last: Tradability | null) => {
-    const summary = tradabilitySummary(last);
-    if (!last || !summary) return null;
-    const { status: tradingStatus, ...rest } = summary;
-    return { status: last.status, tradingStatus, ...rest };
-  };
 
   const startAssessment = (chain: ChainKey, tokens: string[], sizesUsd: (token: string) => number[] | undefined, maxImpactBps?: number) => {
     if (!app.chains.enabled(chain))
@@ -196,35 +186,6 @@ export function registerAssetRoutes(r: ZodApi, app: App): void {
   r.get(
     "/api/assets/representations",
     { schema: { querystring: z.object({ query: z.string().min(1).max(64) }), response: { 200: z.array(AssetRepresentationGroup) } } },
-    async (req) => {
-      // Tokens of one underlying share are grouped by its ticker (and ISIN where the issuer gives it): never treated as one asset,
-      // each keeps its issuer, chain, multiplier and its own assessment.
-      const q = req.query.query.trim().toUpperCase();
-      // The tickers a company name stands for ("nvidia" is NVDA): their tokens belong to the group whatever a token's own name says.
-      const tickers = new Set(stockTickersFor(req.query.query));
-      const page = app.store.queryTokens(TokenQuery.parse({ q: req.query.query, assetClass: "stock", limit: 200, relevance: true }));
-      const groups = new Map<string, AssetRepresentationGroup>();
-      for (const t of page.items) {
-        const stock = t.stock;
-        if (!stock) continue;
-        const ticker = stock.ticker.toUpperCase();
-        if (!tickers.has(ticker) && q.length <= 6 && ticker !== q && !t.name.toUpperCase().includes(q)) continue;
-        const g = groups.get(ticker) ?? { underlying: ticker, name: stockCompany(ticker), isin: stock.isin, representations: [] };
-        g.isin ??= stock.isin;
-        const last = lastTradability(app.store, t.chain, t.address);
-        g.representations.push({
-          chain: t.chain,
-          address: normalizeAsset(t.chain, t.address),
-          symbol: t.symbol,
-          provider: stock.provider,
-          multiplier: stock.multiplier,
-          halted: stock.halted,
-          liquidityUsd: t.market?.liquidityUsd ?? null,
-          tradability: representationTradability(last),
-        });
-        groups.set(ticker, g);
-      }
-      return [...groups.values()];
-    },
+    async (req) => representationsOf(app.store, req.query.query),
   );
 }

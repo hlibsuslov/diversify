@@ -278,6 +278,7 @@ describe("tokens, settings, wallets and test deposits", () => {
       globalMaxTradeUsd: null,
       globalDailyCapUsd: null,
       gasTopUp: { enabled: false, refillMultiple: 3 },
+      crossChain: { enabled: false, maxBridgeFeePct: 0.5, minGainPct: 1 },
     };
     const { api, calls } = fakeApi({ "GET /api/settings": { body: current }, "PATCH /api/settings": { body: current } });
     const ctx = createToolContext(api);

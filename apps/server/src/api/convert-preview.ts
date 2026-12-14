@@ -23,7 +23,7 @@ import {
 import { DEFAULT_FEE_LEVEL } from "../engine/executor.ts";
 import { isClosed } from "../engine/lifecycle.ts";
 import { HttpError } from "./http.ts";
-import { walletResiduals } from "./routes-primary.ts";
+import { walletResiduals } from "./residuals.ts";
 import { quoteWithView } from "./routes-trading.ts";
 
 /**

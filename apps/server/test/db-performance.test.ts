@@ -102,7 +102,7 @@ describe("schema v6", () => {
   it("creates the new indexes on a fresh database", () => {
     const names = (db.prepare("SELECT name FROM sqlite_master WHERE type = 'index'").all() as { name: string }[]).map((r) => r.name);
     for (const index of NEW_INDEXES) expect(names).toContain(index);
-    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 15 });
+    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 16 });
   });
 
   it("upgrades a v5 database in place and keeps its data", () => {
@@ -118,6 +118,7 @@ describe("schema v6", () => {
       first.exec("ALTER TABLE executions DROP COLUMN delivery");
       first.exec("DROP INDEX executions_not_before"); // v9: the not_before column and its index
       first.exec("ALTER TABLE executions DROP COLUMN not_before");
+      first.exec("DROP TABLE bridge_ops"); // v16: bridge operations
       first.exec("DROP TABLE token_logos; DROP INDEX tokens_coingecko"); // v15: the logo sources table and the CoinGecko id index
       first.exec(
         "DROP INDEX events_group; ALTER TABLE events DROP COLUMN group_key; ALTER TABLE events DROP COLUMN last_ts; ALTER TABLE events DROP COLUMN count",
@@ -151,6 +152,7 @@ describe("schema v6", () => {
       const first = openDb(path);
       first.exec("DROP INDEX executions_not_before");
       first.exec("ALTER TABLE executions DROP COLUMN not_before");
+      first.exec("DROP TABLE bridge_ops"); // v16: bridge operations
       first.exec("DROP TABLE token_logos; DROP INDEX tokens_coingecko"); // v15: the logo sources table and the CoinGecko id index
       first.exec(
         "DROP INDEX events_group; ALTER TABLE events DROP COLUMN group_key; ALTER TABLE events DROP COLUMN last_ts; ALTER TABLE events DROP COLUMN count",
@@ -177,7 +179,7 @@ describe("schema v6", () => {
       closeDb(first);
 
       const upgraded = openDb(path);
-      expect(upgraded.prepare("PRAGMA user_version").get()).toEqual({ user_version: 15 });
+      expect(upgraded.prepare("PRAGMA user_version").get()).toEqual({ user_version: 16 });
       expect(upgraded.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'executions_not_before'").all()).toHaveLength(1);
       const s = new Store(upgraded);
       expect(s.getExecution("old")).toMatchObject({ status: "confirmed", usdValue: 25, notBefore: null });

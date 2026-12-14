@@ -133,6 +133,11 @@ export class Executor {
   private catalog: TokenCatalog;
   private config: Config;
   readonly health: AssetHealth;
+  /**
+   * Wallets another component has a transaction in flight on (a bridge leg): no execution of theirs starts meanwhile, so the
+   * wallet's nonces stay ordered. Read once per tick.
+   */
+  walletsHeldByOthers: () => ReadonlySet<string> = () => new Set();
 
   constructor(deps: {
     store: Store;
@@ -179,6 +184,25 @@ export class Executor {
     this.timer = null;
   }
 
+  /**
+   * Runs `fn` while this wallet's turn is taken, so no execution step of it runs at the same time (a bridge signing on the same
+   * nonce sequence); null, without calling `fn`, when a step of the wallet is running now.
+   */
+  async exclusive<T>(walletId: string, fn: () => Promise<T>): Promise<T | null> {
+    if (this.busy.has(walletId)) return null;
+    this.busy.add(walletId);
+    try {
+      return await fn();
+    } finally {
+      this.busy.delete(walletId);
+    }
+  }
+
+  /** Whether a transaction of this wallet is signed or sent and not settled: a new one would race its nonce. */
+  inFlight(walletId: string): boolean {
+    return this.store.executionsByStatus(IN_FLIGHT).some((e) => e.walletId === walletId);
+  }
+
   /** Waits (up to timeoutMs) for the steps in progress. Call after stop(); a signed transaction is already stored before it is sent. */
   async drain(timeoutMs: number): Promise<void> {
     const deadline = Date.now() + timeoutMs;
@@ -199,10 +223,11 @@ export class Executor {
         .filter(mayBeSent)
         .map((e) => e.walletId),
     );
+    const heldByOthers = this.walletsHeldByOthers();
     const firstPerWallet = new Map<string, ExecutionRow>();
     for (const e of due) {
       if (killSwitch && e.status === "pending" && (e.kind === "auto_buy" || e.kind === "manual_buy" || e.kind === "gas_topup")) continue;
-      if (!IN_FLIGHT.includes(e.status) && held.has(e.walletId)) continue;
+      if (!IN_FLIGHT.includes(e.status) && (held.has(e.walletId) || heldByOthers.has(e.walletId))) continue;
       // In-flight work on a wallet goes first: nonces must stay ordered.
       const current = firstPerWallet.get(e.walletId);
       if (!current || (IN_FLIGHT.includes(e.status) && !IN_FLIGHT.includes(current.status))) firstPerWallet.set(e.walletId, e);
