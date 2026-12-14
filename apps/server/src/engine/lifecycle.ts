@@ -1,0 +1,203 @@
+import { CHAINS, ClosePotAction, NATIVE, type StrategyClosePreview, type StrategyLifecycle } from "@diversify/shared";
+import type { ExecutionStatus } from "@diversify/shared";
+import type { Store, StrategyRow } from "../db/store.ts";
+import { settleUnspent } from "./settlement.ts";
+
+/**
+ * Closing a strategy, without losing a cent or a line of history:
+ *  1. it is switched off for good (no new deposits are credited to it, nothing new is planned);
+ *  2. its buys not signed yet are cancelled, their money back in its pot (the same settlement a manual cancel does);
+ *  3. one-time runs prepared or confirmed for it are superseded;
+ *  4. its pot goes where the owner chose: released (it stays in the wallet, set aside for no strategy) or transferred to another
+ *     open strategy on the same wallet. Nothing moves on chain: the money is already in that wallet. No address is ever paid.
+ *  5. buys already signed or sent settle on chain; what they give back follows the same choice, and once none is left the
+ *     strategy is archived. Bought tokens are never sold.
+ * Credits, batches and executions stay; a closed strategy reads like any other in reconciliation and activity.
+ */
+
+/** Signed, sent, or simulated before signing: past the point a cancel could stop it. */
+const UNSETTLED: ExecutionStatus[] = ["simulated", "signed", "submitted"];
+/** Not signed yet: cancelling gives the money back. */
+const CANCELLABLE: ExecutionStatus[] = ["pending", "held", "quoted"];
+
+export const isClosed = (s: Pick<StrategyRow, "lifecycle">) => s.lifecycle === "closing" || s.lifecycle === "settlement_pending" || s.lifecycle === "archived";
+
+interface LegRow {
+  id: string;
+  asset_in: string;
+  status: string;
+  tx_hash: string | null;
+}
+
+function legs(store: Store, strategyId: string, statuses: ExecutionStatus[], potOnly: boolean): LegRow[] {
+  const marks = statuses.map(() => "?").join(", ");
+  const kinds = potOnly ? "AND kind IN ('auto_buy', 'gas_topup') AND parent_id IS NULL" : "";
+  return store.db
+    .prepare(`SELECT id, asset_in, status, tx_hash FROM executions WHERE strategy_id = ? AND status IN (${marks}) ${kinds} ORDER BY created_at`)
+    .all(strategyId, ...statuses) as unknown as LegRow[];
+}
+
+/** The lifecycle as shown: draft vs paused needs the history, closing vs settlement_pending the buys still settling. */
+export function lifecycleOf(store: Store, s: StrategyRow): StrategyLifecycle {
+  if (s.lifecycle === "closing") return legs(store, s.id, UNSETTLED, false).length ? "settlement_pending" : "closing";
+  if (s.lifecycle === "paused" && !store.strategyHasHistory(s.id)) return "draft";
+  return s.lifecycle;
+}
+
+function openRuns(store: Store, strategyId: string): number {
+  return Number(
+    (store.db.prepare("SELECT COUNT(*) n FROM runs WHERE strategy_id = ? AND status IN ('planned', 'confirmed')").get(strategyId) as { n: number }).n,
+  );
+}
+
+function transferTargets(store: Store, s: StrategyRow): StrategyRow[] {
+  return store.listStrategies().filter((t) => t.id !== s.id && t.walletId === s.walletId && !isClosed(t));
+}
+
+export function closePreview(store: Store, s: StrategyRow): StrategyClosePreview {
+  const blockers: StrategyClosePreview["blockers"] = [];
+  if (isClosed(s))
+    blockers.push({ code: "already_closed", message: "This strategy is already closed", nextAction: "Nothing to do; its history stays readable." });
+  const symbol = (asset: string) => (asset === NATIVE ? CHAINS[s.chain].nativeSymbol : (store.getToken(s.chain, asset)?.symbol ?? null));
+  const pot = new Map<string, { asset: string; amount: bigint; simulated: boolean }>();
+  for (const c of store.openCredits(s.id)) {
+    const k = `${c.asset}|${c.simulated}`;
+    const cur = pot.get(k) ?? { asset: c.asset, amount: 0n, simulated: c.simulated };
+    cur.amount += BigInt(c.amount);
+    pot.set(k, cur);
+  }
+  return {
+    strategyId: s.id,
+    name: s.name,
+    lifecycle: lifecycleOf(store, s),
+    closable: blockers.length === 0,
+    blockers,
+    pot: [...pot.values()].map((p) => ({ asset: p.asset, symbol: symbol(p.asset), amount: p.amount.toString(), simulated: p.simulated })),
+    cancellable: legs(store, s.id, CANCELLABLE, true).map((l) => ({ executionId: l.id, asset: l.asset_in, status: l.status })),
+    unsettled: legs(store, s.id, UNSETTLED, false).map((l) => ({ executionId: l.id, asset: l.asset_in, status: l.status, txHash: l.tx_hash })),
+    transferTargets: transferTargets(store, s).map((t) => ({ strategyId: t.id, name: t.name })),
+    openRuns: openRuns(store, s.id),
+    note: "Tokens already bought stay in the wallet: closing sells nothing and sends nothing anywhere.",
+  };
+}
+
+export class CloseError extends Error {
+  readonly code: string;
+  readonly nextAction: string;
+  constructor(code: string, message: string, nextAction: string) {
+    super(message);
+    this.code = code;
+    this.nextAction = nextAction;
+  }
+}
+
+/** Applies the owner's pot choice to whatever is open in the pot now. Returns the number of credits moved. */
+function movePot(store: Store, s: StrategyRow, plan: ClosePotAction): number {
+  const open = store.openCredits(s.id);
+  if (!open.length) return 0;
+  if (plan.action === "release")
+    return store.consumeCredits(
+      open.map((c) => c.id),
+      `released:${s.id}`,
+    );
+  const target = store.getStrategy(plan.strategyId);
+  // The target closed after this one did: the money is released instead of left in a pot no strategy spends.
+  if (!target || isClosed(target) || target.walletId !== s.walletId)
+    return store.consumeCredits(
+      open.map((c) => c.id),
+      `released:${s.id}`,
+    );
+  let moved = 0;
+  for (const c of open) {
+    if (store.consumeCredits([c.id], `transfer:${target.id}`) !== 1) continue;
+    store.addCredit({
+      strategyId: target.id,
+      walletId: s.walletId,
+      depositId: null,
+      asset: c.asset,
+      amount: c.amount,
+      note: `transferred from strategy '${s.name}'`,
+      simulated: c.simulated,
+      sourceStrategyId: s.id,
+    });
+    moved++;
+  }
+  return moved;
+}
+
+export interface CloseResult {
+  cancelled: number;
+  moved: number;
+  supersededRuns: number;
+  lifecycle: StrategyLifecycle;
+}
+
+export function closeStrategy(store: Store, s: StrategyRow, plan: ClosePotAction): CloseResult {
+  if (isClosed(s)) throw new CloseError("already_closed", "This strategy is already closed", "Nothing to do; its history stays readable.");
+  if (plan.action === "transfer") {
+    const target = store.getStrategy(plan.strategyId);
+    if (!target || target.id === s.id || target.walletId !== s.walletId || isClosed(target)) {
+      throw new CloseError(
+        "bad_transfer_target",
+        "The pot can only go to another open strategy on the same wallet",
+        "Pick one of transferTargets from the close preview, or release the pot.",
+      );
+    }
+  }
+  return store.transaction(() => {
+    store.setStrategyLifecycle(s.id, "closing", plan);
+    let cancelled = 0;
+    for (const l of legs(store, s.id, CANCELLABLE, true)) {
+      const moved = store.transitionExecution(l.id, CANCELLABLE, { status: "cancelled", error: "Cancelled: the strategy was closed", nextAttemptAt: 0 });
+      if (moved) {
+        settleUnspent(store, moved, "cancelled: the strategy was closed");
+        cancelled++;
+      }
+    }
+    const supersededRuns = Number(
+      store.db
+        .prepare(
+          "UPDATE runs SET status = 'superseded', error = 'The strategy was closed', updated_at = ? WHERE strategy_id = ? AND status IN ('planned', 'confirmed')",
+        )
+        .run(new Date().toISOString(), s.id).changes,
+    );
+    const moved = movePot(store, s, plan);
+    const lifecycle = finishIfSettled(store, s.id);
+    return { cancelled, moved, supersededRuns, lifecycle };
+  });
+}
+
+/** For a closing strategy: moves what settled buys gave back, and archives it once nothing is left to settle. */
+function finishIfSettled(store: Store, id: string): StrategyLifecycle {
+  const s = store.getStrategy(id);
+  if (!s || s.lifecycle !== "closing") return s ? lifecycleOf(store, s) : "archived";
+  const plan = ClosePotAction.safeParse(store.closePlanOf(id));
+  movePot(store, s, plan.success ? plan.data : { action: "release" });
+  if (legs(store, id, [...UNSETTLED, ...CANCELLABLE], false).length) return "settlement_pending";
+  store.setStrategyLifecycle(id, "archived");
+  return "archived";
+}
+
+/** Run on every scheduler tick: closing strategies whose buys have settled are finished. */
+export function finishClosing(store: Store): string[] {
+  const archived: string[] = [];
+  for (const s of store.listStrategies()) {
+    if (s.lifecycle !== "closing") continue;
+    if (store.transaction(() => finishIfSettled(store, s.id)) === "archived") archived.push(s.name);
+  }
+  return archived;
+}
+
+/** Archives a strategy that is off and holds nothing: no pot, nothing in flight. */
+export function archiveStrategy(store: Store, s: StrategyRow): void {
+  if (s.lifecycle === "archived") return;
+  if (s.lifecycle === "active")
+    throw new CloseError("strategy_active", "Turn the strategy off (or close it) before archiving", "Close it with close_strategy.");
+  if (store.openCredits(s.id).length) {
+    throw new CloseError("pot_not_empty", "The strategy still has money in its pot", "Close it with close_strategy: release the pot or transfer it.");
+  }
+  if (legs(store, s.id, [...UNSETTLED, ...CANCELLABLE], false).length) {
+    throw new CloseError("unsettled_buys", "Buys of this strategy are still in flight", "Close it with close_strategy; it is archived once they settle.");
+  }
+  store.setStrategyLifecycle(s.id, "archived");
+}

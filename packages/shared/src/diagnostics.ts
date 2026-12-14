@@ -56,6 +56,12 @@ export const AssetLedger = z.object({
   unbacked: BaseUnits,
   orphaned: BaseUnits,
   returned: BaseUnits,
+  /** Moved here from a closed strategy on the same wallet (counted with deposited). */
+  transferredIn: BaseUnits,
+  /** Moved to another strategy when this one closed. */
+  transferredOut: BaseUnits,
+  /** Released to the wallet when this one closed: no longer set aside for any strategy. */
+  released: BaseUnits,
   unexplained: SignedUnits,
 });
 

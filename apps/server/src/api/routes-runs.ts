@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import { isClosed } from "../engine/lifecycle.ts";
 import { NATIVE, normalizeAsset, Preflight, Run, RunConfirmRequest, RunPrepareRequest, type Blocker, type RunBounds } from "@diversify/shared";
 import type { FastifyRequest } from "fastify";
 import { z } from "zod";
@@ -60,6 +61,7 @@ async function preflight(app: App, s: StrategyRow): Promise<Preflight> {
       nextAction: "The owner unlocks the vault in the panel; preflight again afterwards.",
     });
   }
+  if (isClosed(s)) blockers.push({ code: "strategy_closed", message: "The strategy is closed", nextAction: "Create a new strategy to run this basket." });
   if (!w.enabled) blockers.push({ code: "wallet_disabled", message: "The strategy's wallet is disabled", nextAction: "The owner enables the wallet." });
   let funding: Preflight["funding"] = [];
   try {
@@ -149,7 +151,7 @@ async function allocationOf(app: App, s: StrategyRow, funding: Preflight["fundin
 }
 
 /** Blockers no run can go ahead with (a failing RPC or an unreadable balance only fails a step later, with its own error). */
-const FATAL = new Set(["kill_switch", "vault_locked", "wallet_disabled", "watch_only"]);
+const FATAL = new Set(["kill_switch", "vault_locked", "wallet_disabled", "watch_only", "strategy_closed"]);
 
 function hashPlan(parts: unknown): string {
   return createHash("sha256").update(JSON.stringify(parts)).digest("hex");

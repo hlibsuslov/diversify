@@ -10,3 +10,4 @@ export * from "./token-search.ts";
 export * from "./diagnostics.ts";
 export * from "./runs.ts";
 export * from "./tradability.ts";
+export * from "./lifecycle.ts";

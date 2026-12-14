@@ -342,6 +342,19 @@ export class Store {
       .run(newId, walletId, chain, name, enabled ? 1 : 0, JSON.stringify(config), t, t);
     return this.getStrategy(newId)!;
   }
+  /** Marks a strategy closing (off, with the owner's pot plan) or archived. Never reopens one. */
+  setStrategyLifecycle(id: string, lifecycle: "closing" | "archived", closePlan?: unknown): void {
+    const t = now();
+    this.db
+      .prepare(
+        "UPDATE strategies SET lifecycle = ?, enabled = 0, close_plan = COALESCE(?, close_plan), closed_at = COALESCE(closed_at, ?), updated_at = ? WHERE id = ?",
+      )
+      .run(lifecycle, closePlan === undefined ? null : JSON.stringify(closePlan), t, t, id);
+  }
+  closePlanOf(id: string): unknown {
+    const row = this.db.prepare("SELECT close_plan FROM strategies WHERE id = ?").get(id) as { close_plan: string | null } | undefined;
+    return row?.close_plan ? JSON.parse(row.close_plan) : null;
+  }
   setStrategyEnabled(id: string, enabled: boolean): void {
     this.db.prepare("UPDATE strategies SET enabled = ?, updated_at = ? WHERE id = ?").run(enabled ? 1 : 0, now(), id);
   }
@@ -430,12 +443,14 @@ export class Store {
     reservedFor?: string | null;
     /** The batch that left this money in the pot for a token it couldn't buy. */
     sourceBatchId?: string | null;
+    /** The closed strategy this money was transferred from. */
+    sourceStrategyId?: string | null;
     /** The credit's id, when the caller needs to refer to it (a one-time run spends exactly this credit). */
     id?: string;
   }): boolean {
     const res = this.db
       .prepare(
-        "INSERT OR IGNORE INTO credits (id, strategy_id, wallet_id, deposit_id, source_execution_id, asset, amount, note, simulated, reserved_for, source_batch_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT OR IGNORE INTO credits (id, strategy_id, wallet_id, deposit_id, source_execution_id, asset, amount, note, simulated, reserved_for, source_batch_id, source_strategy_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
       )
       .run(
         c.id ?? randomUUID(),
@@ -449,6 +464,7 @@ export class Store {
         c.simulated ? 1 : 0,
         c.reservedFor ?? null,
         c.sourceBatchId ?? null,
+        c.sourceStrategyId ?? null,
         now(),
       );
     return res.changes > 0;
@@ -1142,6 +1158,9 @@ function strategyRow(r: Row): StrategyRow {
     id: String(r.id),
     name: String(r.name),
     enabled: Boolean(r.enabled),
+    // Refined by the API view (draft vs paused, closing vs settlement_pending); open/closing/archived is what gates changes.
+    lifecycle: r.lifecycle === "archived" ? "archived" : r.lifecycle === "closing" ? "closing" : r.enabled ? "active" : "paused",
+    closedAt: r.closed_at ? String(r.closed_at) : null,
     walletId: String(r.wallet_id),
     chain: r.chain as ChainKey,
     createdAt: String(r.created_at),

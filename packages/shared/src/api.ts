@@ -519,8 +519,18 @@ export const StrategyState = z.object({
 });
 export type StrategyState = z.infer<typeof StrategyState>;
 
+/**
+ * Where a strategy is in its life. draft: never ran and nothing moved; active: on; paused: off, its pot and history kept;
+ * closing: closed by the owner, its unsigned buys cancelled, its pot being moved as the owner chose; settlement_pending: closed,
+ * waiting for buys already sent to settle; archived: closed for good, read-only, its history kept.
+ */
+export const StrategyLifecycle = z.enum(["draft", "active", "paused", "closing", "settlement_pending", "archived"]);
+export type StrategyLifecycle = z.infer<typeof StrategyLifecycle>;
+
 export const Strategy = StrategyInput.extend({
   id: Id,
+  lifecycle: StrategyLifecycle,
+  closedAt: Iso.nullable(),
   chain: ChainKey,
   /** Always both: the speed, and its older form for clients that only know that. */
   rebalance: Rebalance,

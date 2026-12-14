@@ -41,6 +41,8 @@ import { returnRemovedLegs } from "../engine/basket-edit.ts";
 import { basketKeepsCash, basketTokens, creditMissedDeposits } from "../engine/planner.ts";
 import type { RunForce } from "../engine/scheduler.ts";
 import { addressBook } from "../engine/address-book.ts";
+import { isClosed, lifecycleOf } from "../engine/lifecycle.ts";
+import { registerLifecycleRoutes } from "./routes-lifecycle.ts";
 import { accountSetupTransactions, chooseDelivery, sameAddress } from "../engine/delivery.ts";
 import { buildDirectRoute } from "../engine/direct-route.ts";
 import { buyFee } from "../engine/fees.ts";
@@ -209,7 +211,7 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
         assetId === NATIVE ? { symbol: CHAINS[s.chain].nativeSymbol, decimals: CHAINS[s.chain].nativeDecimals } : app.store.getToken(s.chain, assetId);
       pot.push({ asset: assetId, symbol: meta?.symbol ?? null, decimals: meta?.decimals ?? null, amount: amount.toString(), usdValue: usd });
     }
-    return { ...s, state: { ...app.scheduler.state(s), pot, potUsd: pot.length ? potUsd : 0 } };
+    return { ...s, lifecycle: lifecycleOf(app.store, s), state: { ...app.scheduler.state(s), pot, potUsd: pot.length ? potUsd : 0 } };
   };
 
   r.get("/api/strategies", { schema: { response: { 200: z.array(Strategy) } } }, async () => Promise.all(app.store.listStrategies().map(view)));
@@ -228,6 +230,7 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
   r.put("/api/strategies/:id", { schema: { params: IdParam, body: StrategyInput, response: { 200: Strategy } } }, async (req) => {
     requireAdmin(req);
     const existing = strategyOr404(req.params.id);
+    if (isClosed(existing)) throw new HttpError(409, "strategy_closed", "This strategy is closed: it can't be changed", "Create a new strategy.");
     const chain = validateStrategy(req.body);
     assertDestinationAllowed(req, chain, existing.destination, req.body.destination);
     // Where a strategy's buys are paid from decides who sends to a forward destination: moving it to another wallet is the owner's call too.
@@ -289,6 +292,7 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
   // strict: enabling or disabling is all this takes. A body that also carries a destination is refused, never silently half-applied.
   r.patch("/api/strategies/:id", { schema: { params: IdParam, body: z.strictObject({ enabled: z.boolean() }), response: { 200: Strategy } } }, async (req) => {
     const s = strategyOr404(req.params.id);
+    if (isClosed(s)) throw new HttpError(409, "strategy_closed", "This strategy is closed: it can't be turned on again", "Create a new strategy.");
     app.store.setStrategyEnabled(s.id, req.body.enabled);
     app.bus.log("info", "strategies", `Strategy '${s.name}' ${req.body.enabled ? "enabled" : "disabled"}`);
     if (req.body.enabled && !s.enabled) {
@@ -304,15 +308,28 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
 
   r.delete("/api/strategies/:id", { schema: { params: IdParam, response: { 200: Ok } } }, async (req) => {
     requireAdmin(req);
-    app.store.deleteStrategy(req.params.id);
+    const s = strategyOr404(req.params.id);
+    // Deleting would take its credits, batches and runs with it (ON DELETE CASCADE): a strategy money went through is closed instead.
+    if (app.store.strategyHasHistory(s.id)) {
+      throw new HttpError(
+        409,
+        "has_history",
+        "Money has moved through this strategy; deleting it would erase its financial history",
+        "Close it (close_strategy): its pot is released or transferred, its history kept, and it is archived.",
+      );
+    }
+    app.store.deleteStrategy(s.id);
     return { ok: true as const };
   });
+
+  registerLifecycleRoutes(r, app, async (id) => view(strategyOr404(id)));
 
   /** Spend the pot now, ignoring the schedule, minimum batch and fee guard. */
   r.post("/api/strategies/:id/run-now", { schema: { params: IdParam, response: { 200: z.object({ executions: z.number() }) } } }, async (req) => {
     requireAdmin(req);
     if (app.store.getSettings().killSwitch) throw new HttpError(409, "kill_switch", "Emergency stop is on");
     const s = strategyOr404(req.params.id);
+    if (isClosed(s)) throw new HttpError(409, "strategy_closed", "This strategy is closed", "Create a new strategy.");
     const ids = await app.scheduler.run(s, forcedBy(req));
     if (!ids.length) throw new HttpError(409, "nothing_to_do", app.scheduler.state(s).waitingReason ?? "The pot is empty");
     void app.executor.tick();

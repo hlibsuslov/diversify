@@ -321,6 +321,17 @@ const MIGRATIONS: string[] = [
   );
   CREATE INDEX runs_strategy ON runs (strategy_id, created_at DESC);
   `,
+  // v13: strategy lifecycle. A closed strategy is kept (its credits, batches and trades are its history), never deleted.
+  // strategies.lifecycle: open (on or off), closing (closed, buys already sent still settling), archived (read-only).
+  // strategies.close_plan: what the owner chose for the pot (release to the wallet, or transfer to a strategy on the same wallet);
+  // applied at close and again to money that settling buys give back.
+  // credits.source_strategy_id: money moved in from a closed strategy (internal: not a deposit).
+  `
+  ALTER TABLE strategies ADD COLUMN lifecycle TEXT NOT NULL DEFAULT 'open' CHECK (lifecycle IN ('open', 'closing', 'archived'));
+  ALTER TABLE strategies ADD COLUMN close_plan TEXT;
+  ALTER TABLE strategies ADD COLUMN closed_at TEXT;
+  ALTER TABLE credits ADD COLUMN source_strategy_id TEXT;
+  `,
 ];
 
 export function openDb(path: string): Db {
