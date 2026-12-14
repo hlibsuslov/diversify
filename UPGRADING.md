@@ -25,6 +25,11 @@ What changes for a running installation:
   settings as replan:<strategyId>:<time>). Nothing is bought by this: the next batch does, on the schedule.
 - Withdrawals no longer fail after five RPC errors before signing: they wait for the network. Failed historical withdrawals are
   never run again by the upgrade; only the owner can retry one, within a day of its request.
+- Fees: a forward is priced as a transfer, not a second swap, so some small buys that waited before go through now (never above the
+  strategy's `maxFeePct`). Every strategy keeps `feePolicy: individual`; nothing is loosened by the upgrade.
+- Money kept for a token stays kept when only fee, priority, slippage or delivery settings change (it used to be freed and spread
+  over the basket). Changing the basket or its weights frees it, as before (`pnpm cli replan` previews it).
+- Transfer requests and `/api/whoami` add no table (settings keys `transferreq:<id>`); approving one is the owner's only.
 - Execution venues are **off**: `settings.venues.jupiterOrder` and `settings.venues.uniswapApi` stay disabled until the owner turns
   them on; buys keep the routes they used.
 - Stock rules become a pricing policy (`pricingPolicy`), read from the existing `stockRules`: "market hours" is

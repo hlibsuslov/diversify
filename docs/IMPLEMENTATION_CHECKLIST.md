@@ -71,3 +71,18 @@ API key), **PARTNER** (needs an agreement or KYC), **DEFERRED** (not done yet), 
 - [x] Catalog filters (issuer, available to buy/sell, for USD, trading status), company search with representation comparison.
       IMPLEMENTED, TESTED.
 - [x] Connections settings: owner's keys and RPC entered in the panel, masked, env wins. IMPLEMENTED, TESTED.
+
+## Smart fees and micro-investing
+
+- [x] One fee rule for planner, executor and previews; a delivery priced as a transfer (Solana exact, EVM transfer gas). IMPLEMENTED, TESTED.
+- [x] Fee policy individual / portfolio / hybrid with a per-buy cap and per-buy allowance. IMPLEMENTED, TESTED.
+- [x] Minimum deposit for the whole basket (readiness, MCP). IMPLEMENTED, TESTED. $2 into 20 tokens verified on the simulator with
+      Solana's fees (hold: all 20; forward at 1%: waits, minimum $2.30).
+- [x] Reservations survive execution-only edits; freed only by allocation changes. IMPLEMENTED, TESTED.
+- [x] Swap simulation failures classified by the failing program (logs); token set aside after its attempts. IMPLEMENTED, TESTED.
+- [x] MCP get_permissions; transfer requests between own wallets with owner approval. IMPLEMENTED, TESTED.
+- [ ] Daily and absolute fee caps (`maxDailyFeeUsd`, `maxAbsoluteFeeUsd`). DEFERRED (the per-strategy `dailyCapUsd` caps spending).
+- [ ] Route choice by net value after all costs across venues (today: the pinned route, a venue only when it beats it by
+      `minAdvantageBps`). DEFERRED.
+- [ ] Batching several swaps or sends into one Solana transaction. DEFERRED (one failing swap must not undo the others).
+- [ ] Gas top-up suggestions in the panel (exact shortfall, from another own wallet). DEFERRED (readiness `needs_native` says it).
