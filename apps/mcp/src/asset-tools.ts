@@ -1,5 +1,6 @@
 import { z } from "zod";
 import {
+  AssetRepresentationGroup,
   CLOSE_CONFIRMATION,
   Capabilities,
   ChainKey,
@@ -15,7 +16,7 @@ import {
   type Operation as OperationT,
   type Tradability as TradabilityT,
 } from "@diversify/shared";
-import { untrusted, usd } from "./format.ts";
+import { TRADING_WORDS, untrusted, usd } from "./format.ts";
 import { CHANGES, READ_ONLY, SAFE_WRITE, ToolError, defineTool, idField, type Tool, type ToolContext } from "./toolkit.ts";
 
 /**
@@ -142,35 +143,15 @@ export function assetReadTools(): Tool[] {
       inputSchema: { query: z.string().min(1).max(64).describe("Ticker or name, e.g. NVDA or Nvidia.") },
       annotations: READ_ONLY,
       async run({ query }, { api }) {
-        const groups = await api.get(
-          `/api/assets/representations?query=${encodeURIComponent(query)}`,
-          z.array(
-            z.object({
-              underlying: z.string(),
-              isin: z.string().nullable(),
-              representations: z.array(
-                z.object({
-                  chain: z.string(),
-                  address: z.string(),
-                  symbol: z.string(),
-                  provider: z.string(),
-                  multiplier: z.number().nullable(),
-                  halted: z.boolean(),
-                  liquidityUsd: z.number().nullable(),
-                  tradability: z.object({ status: z.string(), maxTradableUsd: z.number().nullable(), checkedAt: z.string() }).nullable(),
-                }),
-              ),
-            }),
-          ),
-        );
+        const groups = await api.get(`/api/assets/representations?query=${encodeURIComponent(query)}`, z.array(AssetRepresentationGroup));
         if (!groups.length) return { text: `No tokenized share matches ${untrusted(query, 64)}.`, data: { groups } };
         const text = groups
           .map((g) =>
             [
-              `${untrusted(g.underlying, 16)}${g.isin ? ` (ISIN ${untrusted(g.isin, 16)})` : ""}:`,
+              `${untrusted(g.underlying, 16)}${g.name ? ` (${untrusted(g.name, 40)})` : ""}${g.isin ? ` (ISIN ${untrusted(g.isin, 16)})` : ""}:`,
               ...g.representations.map(
                 (r) =>
-                  `- ${untrusted(r.symbol, 24)} by ${untrusted(r.provider, 24)} on ${r.chain} ${r.address}${r.halted ? ", HALTED" : ""}, liquidity ${r.liquidityUsd === null ? "unknown" : usd(r.liquidityUsd)}, ${r.tradability ? `last assessed ${r.tradability.status} (up to ${r.tradability.maxTradableUsd === null ? "nothing" : usd(r.tradability.maxTradableUsd)}) at ${r.tradability.checkedAt}` : "not assessed yet"}`,
+                  `- ${untrusted(r.symbol, 24)} by ${untrusted(r.provider, 24)} on ${r.chain} ${r.address}${r.halted ? ", HALTED" : ""}, liquidity ${r.liquidityUsd === null ? "unknown" : usd(r.liquidityUsd)}, ${r.tradability ? `last assessed ${r.tradability.status} (${TRADING_WORDS[r.tradability.tradingStatus]}; up to ${r.tradability.maxTradableUsd === null ? "nothing" : usd(r.tradability.maxTradableUsd)}${r.tradability.tradingStatus === "available_from" && r.tradability.fromUsd !== null ? `, from ${usd(r.tradability.fromUsd)}` : ""}) at ${r.tradability.checkedAt}` : "not assessed yet"}`,
               ),
             ].join("\n"),
           )

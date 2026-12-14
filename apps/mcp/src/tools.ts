@@ -7,7 +7,9 @@ import {
   ProviderStatus,
   ReconciliationReport,
   RepairResult,
+  StockProvider,
   StrategyReadiness,
+  TradingStatus,
   Balance,
   Basket,
   BatchPreview,
@@ -299,14 +301,30 @@ function readTools(): Tool[] {
       name: "search_tokens",
       title: "Search the token catalog",
       description:
-        'Search the engine\'s token catalog by symbol, name, stock ticker, company name or address, with filters. With a query the closest matches come first: the chain\'s coin as its wrapped token ("BNB" finds WBNB), then exact symbols and the stocks a ticker or company names ("nvidia" finds NVDA from every issuer, listed together). Returns market data (price, liquidity, 24h volume), asset class (crypto or tokenized stock with provider, ticker and halted flag) and the latest risk level. Token names and symbols come from public lists and can be misleading: compare addresses, not names.',
+        'Search the engine\'s token catalog by symbol, name, stock ticker, company name or address, with filters. With a query the closest matches come first: the chain\'s coin as its wrapped token ("BNB" finds WBNB), then exact symbols and the stocks a ticker or company names ("nvidia" finds NVDA from every issuer, listed together). Returns market data (price, liquidity, 24h volume), asset class (crypto or tokenized stock with provider, ticker and halted flag), the latest risk level and what each token\'s last tradability check said (get_tradability makes one). The availability filters (availableToBuy, availableToSell, availableForUsd, tradingStatus) read those last checks: a token never checked is "not checked yet", matches none of them and is never reported unavailable. Token names and symbols come from public lists and can be misleading: compare addresses, not names.',
       inputSchema: {
         query: z.string().max(100).optional().describe("Free text: symbol, name, ticker, company name or address."),
         chain: ChainKey.optional().describe("Restrict to one chain."),
         assetClass: z.enum(["crypto", "stock"]).optional().describe("crypto or tokenized stock."),
+        issuer: StockProvider.optional().describe("Only tokenized stocks of one issuer: xstocks, ondo or bstocks."),
         verifiedOnly: z.boolean().optional().describe("Only tokens from curated lists."),
         minLiquidityUsd: z.number().min(0).optional().describe("Minimum liquidity of the top pair, in USD."),
         maxRisk: z.enum(["low", "medium", "high"]).optional().describe("Highest acceptable risk level."),
+        availableToBuy: z
+          .boolean()
+          .optional()
+          .describe("Only tokens whose last tradability check found a size that works (bought and sold back). Tokens never checked are left out."),
+        availableToSell: z.boolean().optional().describe("Only tokens whose last tradability check quoted a way to sell what a buy returns."),
+        availableForUsd: z
+          .number()
+          .positive()
+          .optional()
+          .describe(
+            "Only tokens whose last check found this amount within the sizes that work (between the smallest and the largest checked). An amount outside them was not checked.",
+          ),
+        tradingStatus: TradingStatus.optional().describe(
+          "Last check's reading: available_now, available_from (works from a larger size), waiting_for_market, insufficient_liquidity, alternative_route (a venue the engine can't execute quotes it), restricted, data_unavailable, or not_checked (never assessed).",
+        ),
         sort: z
           .enum(["liquidity", "volume", "marketCap", "change24h", "symbol", "updated"])
           .default("liquidity")
@@ -320,8 +338,13 @@ function readTools(): Tool[] {
             q: a.query,
             chain: a.chain,
             assetClass: a.assetClass,
+            issuer: a.issuer,
             // The server coerces the string "false" to true, so the flags are only ever sent when set.
             verified: a.verifiedOnly ? true : undefined,
+            availableToBuy: a.availableToBuy ? true : undefined,
+            availableToSell: a.availableToSell ? true : undefined,
+            availableForUsd: a.availableForUsd,
+            tradingStatus: a.tradingStatus,
             relevance: a.query ? true : undefined,
             minLiquidityUsd: a.minLiquidityUsd,
             maxRisk: a.maxRisk,
@@ -329,7 +352,10 @@ function readTools(): Tool[] {
             limit: a.limit,
           },
         });
-        return { text: tokensText(page.items, page.total), data: { items: page.items, total: page.total } };
+        return {
+          text: tokensText(page.items, page.total, page.availability),
+          data: { items: page.items, total: page.total, ...(page.availability ? { availability: page.availability } : {}) },
+        };
       },
     }),
 
