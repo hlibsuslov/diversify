@@ -1126,6 +1126,129 @@ route("DELETE", "/api-keys/:id", ({ params }) => {
   return { ok: true };
 });
 
+// ---------- Provider settings (Settings › Connections) ----------
+// Masked the way the server masks them: the panel never gets a saved value back. The CoinGecko key sits in the environment, which
+// wins over the panel; saved changes wait for a restart, as on the real server. A key with "bad" in it is refused by its provider,
+// and an RPC URL with "down" in it does not answer.
+const PROVIDER_KEYS = {
+  jupiter: {
+    label: "Jupiter API key",
+    purpose: "Solana swap quotes and routes. Without a key: one request every 2 s; with the free key: one a second.",
+    freeTier: "Free tier available",
+    getItAt: "https://portal.jup.ag",
+    host: "api.jup.ag",
+  },
+  pyth: {
+    label: "Pyth (Hermes) API key",
+    purpose: "A second reference price for tokenized stocks, besides the issuer's.",
+    freeTier: "Key on request",
+    getItAt: "https://docs.pyth.network/price-feeds",
+    host: "hermes",
+  },
+  coingecko: {
+    label: "CoinGecko demo key",
+    purpose: "Market-cap ranking of the trusted crypto universe; the keyless limits are enough for the daily sync.",
+    freeTier: "Free demo key",
+    getItAt: "https://www.coingecko.com/en/api",
+    host: "coingecko",
+  },
+};
+type ProviderKeyId = keyof typeof PROVIDER_KEYS;
+const providerKeyIds = Object.keys(PROVIDER_KEYS) as ProviderKeyId[];
+const providerEnv: Partial<Record<ProviderKeyId, string>> = { coingecko: "cg-demo-env-7f3a" };
+const providerSaved = { rpc: {} as Record<string, string[]>, keys: {} as Partial<Record<ProviderKeyId, string>> };
+const providerAtStart = JSON.stringify(providerSaved);
+
+const maskKey = (key: string) => (key.length <= 8 ? "••••" : `••••${key.slice(-4)}`);
+function maskUrl(url: string): string {
+  try {
+    const u = new URL(url);
+    return `${u.protocol}//${u.host}${u.pathname.length > 1 || u.search.length > 0 ? "/••••" : ""}`;
+  } catch {
+    return "••••";
+  }
+}
+const validRpcUrl = (url: string) => /^(https?|wss):\/\/[^\s/]+/.test(url);
+const rpcEnvName = (chain: string) => `DIVERSIFY_RPC_${chain.toUpperCase().replace("-", "_")}`;
+const providerChains = () => db.chains.filter((c) => c.enabled && c.kind !== "mock");
+const rpcUrlsOf = (chain: string) => {
+  const host = db.chains.find((c) => c.key === chain)?.rpcHost;
+  return providerSaved.rpc[chain] ?? (host ? [`https://${host}`] : []);
+};
+
+function providerView() {
+  const rpc = providerChains().map((c) => {
+    const saved = providerSaved.rpc[c.key] ?? [];
+    const urls = rpcUrlsOf(c.key);
+    return {
+      id: `rpc:${c.key}`,
+      kind: "rpc" as const,
+      label: `${c.name} RPC endpoints`,
+      purpose: "Balances, deposits, sending and confirming. Several endpoints: when one rate-limits or refuses, the next is used.",
+      source: saved.length ? ("panel" as const) : urls.length ? ("default" as const) : ("none" as const),
+      values: urls.map(maskUrl),
+      required: true,
+      freeTier: "Public endpoints work (rate-limited); free tiers of RPC providers are steadier",
+      getItAt: "Any Solana/EVM RPC provider of your choice",
+      effect: rpcEnvName(c.key),
+    };
+  });
+  const keys = providerKeyIds.map((id) => {
+    const value = providerEnv[id] ?? providerSaved.keys[id];
+    const { label, purpose, freeTier, getItAt } = PROVIDER_KEYS[id];
+    return {
+      id,
+      kind: "key" as const,
+      label,
+      purpose,
+      source: providerEnv[id] ? ("env" as const) : value ? ("panel" as const) : ("none" as const),
+      values: value ? [maskKey(value)] : [],
+      required: false,
+      freeTier,
+      getItAt,
+      effect: `DIVERSIFY_${id.toUpperCase()}_API_KEY`,
+    };
+  });
+  return { items: [...rpc, ...keys], restartRequired: JSON.stringify(providerSaved) !== providerAtStart };
+}
+
+route("GET", "/providers", () => providerView());
+route("PUT", "/providers", ({ body }) => {
+  for (const [chain, urls] of Object.entries<string[]>(body.rpc ?? {})) {
+    if (!Object.hasOwn(CHAINS, chain) || chain === "mock") throw new MockHttpError(400, "bad_chain", `Unknown chain ${chain}`);
+    if (urls.some((u) => !validRpcUrl(u))) throw new MockHttpError(400, "bad_url", "An RPC endpoint must be an http(s) or wss URL");
+    if (urls.length) providerSaved.rpc[chain] = urls.map((u) => u.trim());
+    else delete providerSaved.rpc[chain];
+  }
+  for (const id of providerKeyIds) {
+    const value = body[`${id}ApiKey`];
+    if (value === null) delete providerSaved.keys[id];
+    else if (typeof value === "string" && value.trim()) providerSaved.keys[id] = value.trim();
+  }
+  return providerView();
+});
+route("POST", "/providers/test", ({ body }) => {
+  const id = String(body.id);
+  const value = typeof body.value === "string" ? body.value : undefined;
+  const works = (target: string, seed: string) => ({ target, ok: true, latencyMs: 38 + (seed.length % 9) * 21, message: "OK" });
+  if (id.startsWith("rpc:")) {
+    const chain = id.slice("rpc:".length);
+    if (!providerChains().some((c) => c.key === chain)) throw new MockHttpError(400, "bad_chain", `Unknown chain ${chain}`);
+    if (value !== undefined && !validRpcUrl(value)) throw new MockHttpError(400, "bad_url", "An RPC endpoint must be an http(s) URL");
+    const results = (value !== undefined ? [value] : rpcUrlsOf(chain)).map((url) =>
+      /down/i.test(url) ? { target: maskUrl(url), ok: false, latencyMs: null, message: "fetch failed" } : works(maskUrl(url), url),
+    );
+    return { id, ok: results.length > 0 && results.every((r) => r.ok), results };
+  }
+  const known = providerKeyIds.find((k) => k === id);
+  if (!known) throw new MockHttpError(400, "bad_provider", `Unknown provider ${id}`);
+  const key = value ?? providerEnv[known] ?? providerSaved.keys[known];
+  if (!key) throw new MockHttpError(400, "not_set", `${PROVIDER_KEYS[known].label} is not set`);
+  const target = PROVIDER_KEYS[known].host;
+  const result = /bad/i.test(key) ? { target, ok: false, latencyMs: 61, message: "HTTP 401 (the key is refused)" } : works(target, key);
+  return { id, ok: result.ok, results: [result] };
+});
+
 // Gas, keys and recovery phrase
 const WORDS =
   "abandon ability able about above absent absorb abstract absurd abuse access accident account accuse achieve acid acoustic acquire across act action actor actress actual adapt add addict address adjust admit adult advance advice aerobic affair afford afraid again age agent agree ahead aim air airport aisle alarm album alcohol alert alien all alley allow almost alone alpha already also alter always amateur amazing among amount amused analyst anchor ancient anger angle angry animal ankle announce annual another answer antenna antique anxiety any apart apology appear apple approve april arch arctic area arena argue arm armed armor army around arrange arrest arrive arrow art artefact artist artwork ask aspect assault asset assist assume asthma athlete atom attack attend attitude attract auction audit august aunt author auto autumn average avocado avoid awake aware away awesome awful awkward axis".split(

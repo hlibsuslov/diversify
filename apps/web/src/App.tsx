@@ -28,6 +28,7 @@ const NotificationsSection = lazy(() => import("@/features/settings/notification
 const IntegrationsSection = lazy(() => import("@/features/settings/integrations-section"));
 const AdvancedSection = lazy(() => import("@/features/settings/advanced-section"));
 const SourcesSection = lazy(() => import("@/features/settings/sources-section"));
+const ConnectionsSection = lazy(() => import("@/features/settings/connections-section"));
 
 function AppRoutes() {
   return (
@@ -45,6 +46,7 @@ function AppRoutes() {
           <Route path="settings" element={<GeneralSection />} />
           <Route path="settings/notifications" element={<NotificationsSection />} />
           <Route path="settings/integrations" element={<IntegrationsSection />} />
+          <Route path="settings/connections" element={<ConnectionsSection />} />
           <Route path="settings/sources" element={<SourcesSection />} />
           <Route path="settings/advanced" element={<AdvancedSection />} />
           {/* Old addresses keep working. */}
