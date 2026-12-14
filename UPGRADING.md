@@ -2,7 +2,8 @@
 
 ## Unreleased: fund integrity, one-time runs, buy checks, tradability, strategy lifecycle
 
-Database migrations **v11**, **v12** and **v13** run at the first start. All only add (columns `credits.simulated`,
+Database migrations **v11** to **v14** run at the first start. All only add (v14: `events.count`, `events.last_ts`,
+`events.group_key`; earlier: columns `credits.simulated`,
 `credits.reserved_for`, `credits.source_batch_id`, `credits.source_strategy_id`, `strategies.lifecycle`,
 `strategies.close_plan`, `strategies.closed_at`; tables `asset_status`, `runs`); nothing is dropped or rewritten. Every
 existing strategy starts as `open` (active or paused, as before).
@@ -18,6 +19,13 @@ What changes for a running installation:
   the strategy sets `stockRules.closedMarket: "last_close"`.
 - `GET /api/wallets/:id/balances` answers **503 `balances_unavailable`** when a balance can't be read, instead of
   leaving the token out.
+- **Stale plans of existing strategies are freed.** Money an earlier plan kept for a token is spent by the current configuration
+  once the strategy's basket changed (data of older versions included, judged by the batch's basket). Check it first with
+  `pnpm cli replan` (dry run: what earlier plans left, per strategy); `pnpm cli replan --apply` writes it down (journaled in
+  settings as replan:<strategyId>:<time>). Nothing is bought by this: the next batch does, on the schedule.
+- Withdrawals no longer fail after five RPC errors before signing: they wait for the network. Failed historical withdrawals are
+  never run again by the upgrade; only the owner can retry one, within a day of its request.
+- A strategy's primary wallet is not set by the upgrade: set it in Wallets (a suggestion is shown) before closing with "return".
 - Deleting a strategy money went through is refused (`409 has_history`): close it instead (panel: the card menu's
   Close; MCP `close_strategy`). Its pot is released to the wallet or moved to another strategy on the same wallet.
 - New read-only endpoints quote tokens (tradability) against Jupiter: they use the same keyless Jupiter limits as buys,
