@@ -56,6 +56,10 @@ import {
   StrategyInput,
   PrimaryWallet,
   PrimaryWallets,
+  ProviderSettingsUpdate,
+  ProviderSettingsView,
+  ProviderTestRequest,
+  ProviderTestResult,
   StrategyClosePreview,
   StrategyCloseResult,
   StrategyReadiness,
@@ -630,6 +634,30 @@ export const ROUTES: Record<string, RouteContract> = {
       const keys = await call("GET", "/api-keys");
       return [{ path: `/api-keys/${pick(keys.body as ApiKeyRow[], "API key").id}` }];
     },
+  },
+
+  // ---------- provider settings (routes-providers.ts) ----------
+  "GET /providers": { declared: "ProviderSettingsView", schema: ProviderSettingsView, samples: () => [{ path: "/providers" }] },
+  "PUT /providers": {
+    declared: "ProviderSettingsView",
+    schema: ProviderSettingsView,
+    input: ProviderSettingsUpdate,
+    samples: () => [
+      { path: "/providers", body: { rpc: { ethereum: ["https://rpc.example.org/key-1234"] }, jupiterApiKey: "jup-key-1234" } },
+      { path: "/providers", body: { rpc: { ethereum: [] }, jupiterApiKey: null } },
+    ],
+  },
+  "POST /providers/test": {
+    declared: "ProviderTestResult",
+    schema: ProviderTestResult,
+    input: ProviderTestRequest,
+    samples: () => [
+      { path: "/providers/test", body: { id: "rpc:ethereum" } },
+      { path: "/providers/test", body: { id: "rpc:ethereum", value: "https://rpc.example.org/key-1234" } },
+      { path: "/providers/test", body: { id: "rpc:ethereum", value: "https://down.example.org" } },
+      { path: "/providers/test", body: { id: "jupiter", value: "jup-key-1234" } },
+      { path: "/providers/test", body: { id: "jupiter", value: "bad-key" } },
+    ],
   },
 
   // ---------- address book and Telegram (routes-book.ts, routes-integrations.ts) ----------
