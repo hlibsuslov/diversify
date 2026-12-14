@@ -47,6 +47,7 @@ const READ_TOOLS = [
   "get_primary_wallet",
   "list_wallet_residuals",
   "get_coverage",
+  "preview_convert",
 ];
 const CONTROL_TOOLS = ["set_strategy_enabled", "emergency_stop", "resume_trading"];
 const ADMIN_TOOLS = [
