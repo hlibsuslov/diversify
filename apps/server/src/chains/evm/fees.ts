@@ -11,6 +11,9 @@ export const TYPICAL_SWAP_GAS = 150_000n;
 
 /** Typical gas of the ERC-20 approve() a token-paid swap sends first (USDT, USDC: 45k–50k for a fresh allowance). */
 export const TYPICAL_APPROVAL_GAS = 50_000n;
+/** Gas of a send: the native coin's is fixed; an ERC-20 transfer is about 35-65k (65k when the recipient's balance slot is new). */
+export const NATIVE_TRANSFER_GAS = 21_000n;
+export const TOKEN_TRANSFER_GAS = 65_000n;
 
 /** estimateSwapFee() is cached this long; sign() always reads fresh fees. */
 export const FEE_CACHE_MS = 30_000;

@@ -659,6 +659,7 @@ export class Executor {
             driver,
             level: feeLevel,
             assetIn: e.assetIn,
+            assetOut,
             vault: this.store.getWallet(e.walletId)?.keySource === "contract",
             ...(extra.transfers !== undefined ? { transfers: extra.transfers } : {}),
             maxFeePct: maxFeePct!,
@@ -666,7 +667,8 @@ export class Executor {
           },
         ),
       );
-    if (checkFees) await guardFees();
+    // A forward sends the output on after the buy: its fee is part of what the strategy's limit covers (as the planner counted it).
+    if (checkFees) await guardFees(choice.mode === "forward" ? { transfers: 1 } : {});
 
     let delivery: DeliveryMode = choice.mode;
     if (delivery === "direct") this.assertRecipientAllowed(e, strategy);

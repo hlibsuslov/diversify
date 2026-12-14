@@ -89,6 +89,12 @@ export interface ChainDriver {
    */
   estimateApprovalFee?(level: FeeLevel): Promise<bigint>;
   /**
+   * Network fee (native base units) of one send of `asset` (null: some token, the costlier case) from a wallet to a recipient, at
+   * `level`, without building it: what delivering a bought token costs. A token account the recipient lacks is rent, not a fee, and is
+   * not part of it. Absent: the engine counts such a send as costly as a swap.
+   */
+  estimateDeliveryFee?(asset: string | null, level: FeeLevel): Promise<bigint>;
+  /**
    * Native base units the wallet has to lock before it can receive `asset`: the rent of its token account on Solana, 0 once the
    * account exists. A refundable deposit (it comes back when the account is closed), not a fee: it is planned against the wallet's
    * coin, never against the fee limit. Absent on chains without per-token accounts (EVM).

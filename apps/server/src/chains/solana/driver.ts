@@ -1009,6 +1009,14 @@ export class SolanaDriver implements ChainDriver {
     return txs;
   }
 
+  /** The fee of the transfer variant sign() picks for `level`, exactly (see compileWithFeeVariants): the signature, plus at standard and
+   * fast the priority price over the transfer's compute limit. */
+  async estimateDeliveryFee(asset: string | null, level: FeeLevel): Promise<bigint> {
+    if (level === "economy") return BASE_FEE_LAMPORTS;
+    const limit = asset === NATIVE ? TRANSFER_CU_LIMIT.native : TRANSFER_CU_LIMIT.token;
+    return BASE_FEE_LAMPORTS + (TRANSFER_CU_PRICE[level] * BigInt(limit) + 999_999n) / 1_000_000n;
+  }
+
   /** The fee of the transaction variant sign() picks for `level`: the signature plus the priority fee over this many accounts' compute limit. */
   async estimateCloseAccountsFee(count: number, level: FeeLevel): Promise<bigint> {
     const price = level === "economy" ? 0n : TRANSFER_CU_PRICE[level];

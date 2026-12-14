@@ -21,6 +21,7 @@ import {
 import { holdsSmallLegs, planFeePct, representations } from "./execution-mode.ts";
 import type { EventBus } from "./events.ts";
 import { buyFee, feeFloor, legFloor, minBuyUsd, usdText, type AssetFee } from "./fees.ts";
+import { plannedTransfers } from "./delivery.ts";
 import { stockLegWaits, utcMinute } from "./market-hours.ts";
 import { stockWindow } from "./pricing-policy.ts";
 import { readOwed, writeOwed } from "./owed.ts";
@@ -771,7 +772,8 @@ export class BatchScheduler {
     let feePerLeg = 0n;
     try {
       native = await driver.getBalance(wallet.address, NATIVE);
-      for (const asset of pot.keys()) feePerLeg += await buyFee(driver, s.feeLevel as FeeLevel, asset, { vault: false });
+      const transfers = plannedTransfers(s.destination);
+      for (const asset of pot.keys()) feePerLeg += await buyFee(driver, s.feeLevel as FeeLevel, asset, { vault: false, transfers });
     } catch (err) {
       return `Waiting for the wallet's ${CHAINS[s.chain].nativeSymbol} balance to size account rent: ${errorMessage(err)}`;
     }
@@ -835,7 +837,9 @@ export class BatchScheduler {
     const out: AssetFee[] = [];
     try {
       for (const [asset, usd] of usdByAsset) {
-        const feeUsd = await this.prices.valueUsd(s.chain, NATIVE, await buyFee(driver, s.feeLevel as FeeLevel, asset, { vault }));
+        // With the send of its output where the strategy forwards it (one rule with the executor's fee check, see plannedTransfers).
+        const fee = await buyFee(driver, s.feeLevel as FeeLevel, asset, { vault, transfers: plannedTransfers(s.destination) });
+        const feeUsd = await this.prices.valueUsd(s.chain, NATIVE, fee);
         if (feeUsd === null) return `Waiting for a ${CHAINS[s.chain].nativeSymbol} price to check the fee limit`;
         out.push({ asset, usd, feeUsd });
       }
@@ -898,8 +902,9 @@ export class BatchScheduler {
     let spent: bigint;
     try {
       const level = s.feeLevel as FeeLevel;
+      const transfers = plannedTransfers(s.destination);
       spent = await buyFee(driver, level, largest[0], { vault: false });
-      for (const asset of pot.keys()) spent += BigInt(legs) * (await buyFee(driver, level, asset, { vault: false }));
+      for (const asset of pot.keys()) spent += BigInt(legs) * (await buyFee(driver, level, asset, { vault: false, transfers }));
     } catch {
       return null;
     }

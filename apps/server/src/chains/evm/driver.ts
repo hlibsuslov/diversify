@@ -43,7 +43,7 @@ import type { EvmClient } from "./client.ts";
 import { evmChainConfig, isEvmChainKey } from "./dexes.ts";
 import type { Dex, EvmChainConfig } from "./dexes.ts";
 import { NotTokenError, errorText, isExecutionFailure, revertReason, rpcReason } from "./errors.ts";
-import { FEE_CACHE_MS, TYPICAL_APPROVAL_GAS, TYPICAL_SWAP_GAS, feesFor, loadFeeSnapshot } from "./fees.ts";
+import { FEE_CACHE_MS, NATIVE_TRANSFER_GAS, TOKEN_TRANSFER_GAS, TYPICAL_APPROVAL_GAS, TYPICAL_SWAP_GAS, feesFor, loadFeeSnapshot } from "./fees.ts";
 import type { FeeSnapshot } from "./fees.ts";
 import { candidatePaths, minOutFor, priceImpactBps, referenceAmount, toAddress } from "./math.ts";
 import { bestRoute, quoteRoute, routeLabel } from "./quote.ts";
@@ -538,6 +538,12 @@ export class EvmDriver implements ChainDriver {
   async estimateApprovalFee(level: FeeLevel): Promise<bigint> {
     const approvals = this.uniswap.active ? 2n : 1n;
     return approvals * TYPICAL_APPROVAL_GAS * feesFor(await this.feeSnapshot(FEE_CACHE_MS), level).effectiveGasPrice;
+  }
+
+  /** A send of `asset` at the typical gas of a native or ERC-20 transfer (not a swap's). */
+  async estimateDeliveryFee(asset: string | null, level: FeeLevel): Promise<bigint> {
+    const gas = asset === NATIVE ? NATIVE_TRANSFER_GAS : TOKEN_TRANSFER_GAS;
+    return gas * feesFor(await this.feeSnapshot(FEE_CACHE_MS), level).effectiveGasPrice;
   }
 
   /** maxFee mirrors sign(): the node only accepts a tx whose sender holds value + gas limit × max fee per gas. */

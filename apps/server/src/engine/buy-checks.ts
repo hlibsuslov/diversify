@@ -205,9 +205,19 @@ export async function checkQuote(deps: { prices: PriceService; catalog: TokenCat
  */
 export async function checkFee(
   deps: { prices: PriceService },
-  i: { chain: ChainKey; driver: ChainDriver; level: FeeLevel; assetIn: string; vault: boolean; transfers?: number; maxFeePct: number; usdIn: number },
+  i: {
+    chain: ChainKey;
+    driver: ChainDriver;
+    level: FeeLevel;
+    assetIn: string;
+    assetOut?: string;
+    vault: boolean;
+    transfers?: number;
+    maxFeePct: number;
+    usdIn: number;
+  },
 ): Promise<Verdict & { feeUsd?: number | null; fee?: bigint | null }> {
-  const fee = await buyFee(i.driver, i.level, i.assetIn, { vault: i.vault, transfers: i.transfers }).catch(() => null);
+  const fee = await buyFee(i.driver, i.level, i.assetIn, { vault: i.vault, transfers: i.transfers, assetOut: i.assetOut ?? null }).catch(() => null);
   const feeUsd = fee === null ? null : await deps.prices.valueUsd(i.chain, NATIVE, fee).catch(() => null);
   if (feeUsd === null || feeUsd <= (i.maxFeePct / 100) * i.usdIn) return { ok: true, feeUsd, fee };
   const reason = `fee ~${usdText(feeUsd)} is too high for a ${usdText(i.usdIn)} buy (over the ${i.maxFeePct}% limit)`;

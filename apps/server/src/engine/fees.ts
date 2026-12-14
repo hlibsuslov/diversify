@@ -11,15 +11,30 @@ const VAULT_FEE_NUM = 21n;
 const VAULT_FEE_DEN = 10n;
 
 /**
- * Network fee of one buy paid with `assetIn`, native base units: the swap, plus the approval a token sends first on chains
- * that need one, plus `transfers` sends of the output (each costs at most about what a swap does), about 2.1 times through
- * a vault. Every token-paid buy is counted with its approval: the driver approves each swap's exact amount, so almost every
- * one needs it.
+ * Network fee of one send of `asset` (null: a token, not yet known) to a recipient, native base units: the chain's own figure for a
+ * transfer where it has one, which is a fraction of a swap's (on Solana a third or less), else a swap's (never less than it may be).
  */
-export async function buyFee(driver: ChainDriver, level: FeeLevel, assetIn: string, opts: { vault: boolean; transfers?: number }): Promise<bigint> {
+export async function deliveryFee(driver: ChainDriver, level: FeeLevel, asset: string | null): Promise<bigint> {
+  return driver.estimateDeliveryFee ? driver.estimateDeliveryFee(asset, level) : driver.estimateSwapFee(level);
+}
+
+/**
+ * Network fee of one buy paid with `assetIn`, native base units: the swap, plus the approval a token sends first on chains
+ * that need one, plus `transfers` sends of the output (`assetOut`; each priced as a transfer, see deliveryFee), about 2.1 times
+ * through a vault. Every token-paid buy is counted with its approval: the driver approves each swap's exact amount, so almost
+ * every one needs it. The planner and the executor both use it, so a leg planned is a leg let through unless fees rose since.
+ */
+export async function buyFee(
+  driver: ChainDriver,
+  level: FeeLevel,
+  assetIn: string,
+  opts: { vault: boolean; transfers?: number; assetOut?: string | null },
+): Promise<bigint> {
   const swap = await driver.estimateSwapFee(level);
   const approval = assetIn !== NATIVE && driver.estimateApprovalFee ? await driver.estimateApprovalFee(level) : 0n;
-  const fee = swap * BigInt(1 + (opts.transfers ?? 0)) + approval;
+  const transfers = BigInt(opts.transfers ?? 0);
+  const delivery = transfers > 0n ? transfers * (await deliveryFee(driver, level, opts.assetOut ?? null)) : 0n;
+  const fee = swap + approval + delivery;
   return opts.vault ? (fee * VAULT_FEE_NUM) / VAULT_FEE_DEN : fee;
 }
 

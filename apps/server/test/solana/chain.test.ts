@@ -431,7 +431,13 @@ describe("buildTransfer", () => {
       const [tx] = await d.buildTransfer(WALLET.address, "native", addr(5), 123_456n);
       const signed = getTransactionDecoder().decode(getBase64Encoder().encode((await d.sign(tx!, WALLET.secret, { feeLevel: level })).raw));
       expect(messageFeeLamports(signed), level).toBe(fees[level]);
+      // The planner's figure for a send is the same, without building one.
+      expect(await d.estimateDeliveryFee("native", level), level).toBe(fees[level]);
     }
+    // A token send: 80,000 CU, so 800 (standard) or 8,000 (fast) lamports of priority on top of the signature.
+    expect(await d.estimateDeliveryFee(null, "economy")).toBe(5000n);
+    expect(await d.estimateDeliveryFee(null, "standard")).toBe(5800n);
+    expect(await d.estimateDeliveryFee(null, "fast")).toBe(13_000n);
   });
 
   it("refuses tokens with a transfer hook, bad addresses and non-positive amounts", async () => {
