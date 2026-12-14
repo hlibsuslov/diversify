@@ -1329,6 +1329,16 @@ describe("tradability: buy and sell quotes at sizes, never TVL", () => {
     expect(tsla!.sizes[0]).toMatchObject({ status: "PROVIDER_UNAVAILABLE" });
   });
 
+  it("an assessment is bounded: too many token sizes at once are refused with what to do instead", async () => {
+    const res = await call<{ error: string; nextAction: string }>("POST", "/api/tradability", {
+      chain: "mock",
+      tokens: TICKERS.map(tokenOf),
+      sizesUsd: [1, 10, 100, 1000],
+    });
+    expect(res.status).toBe(400);
+    expect(res.body).toMatchObject({ error: "too_large", nextAction: expect.stringMatching(/Split/) });
+  });
+
   it("on a weekend a stock's quotes exist but the market is closed for a strategy that needs a current share price", async () => {
     vi.setSystemTime(new Date("2026-12-19T15:00:00Z"));
     const [aapl] = await assess([tokenOf("AAPL")], [1]);

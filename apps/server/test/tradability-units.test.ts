@@ -75,7 +75,9 @@ describe("assessTradability", () => {
   });
 
   it("names a venue that quotes what the executable route can't, and a closed market from the venue's message", async () => {
-    app.chains.mock.readOnlyQuotes = async () => [{ source: "jupiter-order", router: "okx", amountOut: 5n, priceImpactBps: 20, error: null }];
+    Object.assign(app.chains.mock, {
+      readOnlyQuotes: async () => [{ source: "jupiter-order", router: "okx", amountOut: 5n, priceImpactBps: 20, error: null }],
+    });
     vi.spyOn(app.chains.mock, "quote").mockRejectedValueOnce(new JupiterError("Jupiter quote failed (HTTP 400): no routes", 400, "NO_ROUTES_FOUND"));
     const t = await assess([1]);
     expect(t.sizes[0]).toMatchObject({ status: "NO_BUY_ROUTE", reason: expect.stringMatching(/jupiter-order quotes it \(not executable here\)/) });
@@ -120,6 +122,10 @@ describe("Operations", () => {
     const never = () => new Promise<never>(() => {});
     const running = [ops.start("a", 1, never), ops.start("b", 1, never), ops.start("c", 1, never)];
     expect(() => ops.start("d", 1, never)).toThrow(/already running/);
+    // One of a kind when asked: a second tradability run waits for the first (they share the venue's rate limit).
+    const solo = new Operations(app.store);
+    solo.start("tradability", 1, never, { maxOfKind: 1 });
+    expect(() => solo.start("tradability", 1, never, { maxOfKind: 1 })).toThrow(/tradability operation is already running/);
     app.store.setKv("op:old", { ...running[0], id: "old", status: "done", updatedAt: "2020-01-01T00:00:00.000Z" });
 
     const after = new Operations(app.store);

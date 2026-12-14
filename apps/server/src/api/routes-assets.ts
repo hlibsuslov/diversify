@@ -1,7 +1,10 @@
 import { CHAINS, Capabilities, Operation, TokenQuery, Tradability, TradabilityRequest, normalizeAsset, type ChainKey } from "@diversify/shared";
 import { z } from "zod";
 import type { App } from "../app.ts";
-import { assessTradability, lastTradability } from "../engine/tradability.ts";
+import { DEFAULT_SIZES_USD, assessTradability, lastTradability } from "../engine/tradability.ts";
+
+/** Token × size pairs one assessment may quote (each is a buy, a sell and a read-only quote). */
+const MAX_SIZES_PER_ASSESSMENT = 60;
 import { HttpError, type ZodApi } from "./http.ts";
 
 /**
@@ -55,16 +58,31 @@ export function registerAssetRoutes(r: ZodApi, app: App): void {
   const startAssessment = (chain: ChainKey, tokens: string[], sizesUsd: (token: string) => number[] | undefined, maxImpactBps?: number) => {
     if (!app.chains.enabled(chain))
       throw new HttpError(400, "chain_disabled", `${CHAINS[chain].name} is disabled on this server`, "Pick an enabled chain (get_capabilities).");
+    // Quotes share the venue's rate limit with real buys (Jupiter keyless: one every 2 s): one assessment at a time, bounded.
+    const quotes = tokens.reduce((n, t) => n + (sizesUsd(t)?.length ?? DEFAULT_SIZES_USD.length), 0);
+    if (quotes > MAX_SIZES_PER_ASSESSMENT) {
+      throw new HttpError(
+        400,
+        "too_large",
+        `${quotes} token sizes in one assessment; at most ${MAX_SIZES_PER_ASSESSMENT}`,
+        "Split the tokens over several assessments, one after the other, or quote fewer sizes.",
+      );
+    }
     try {
-      return app.operations.start("tradability", tokens.length, async (step) => {
-        const out: Tradability[] = [];
-        for (const [i, token] of tokens.entries()) {
-          const sizes = sizesUsd(token);
-          out.push(await assessTradability(app, { chain, token, ...(sizes ? { sizesUsd: sizes } : {}), ...(maxImpactBps ? { maxImpactBps } : {}) }));
-          step(i + 1);
-        }
-        return out;
-      });
+      return app.operations.start(
+        "tradability",
+        tokens.length,
+        async (step) => {
+          const out: Tradability[] = [];
+          for (const [i, token] of tokens.entries()) {
+            const sizes = sizesUsd(token);
+            out.push(await assessTradability(app, { chain, token, ...(sizes ? { sizesUsd: sizes } : {}), ...(maxImpactBps ? { maxImpactBps } : {}) }));
+            step(i + 1);
+          }
+          return out;
+        },
+        { maxOfKind: 1 },
+      );
     } catch (err) {
       throw new HttpError(
         429,

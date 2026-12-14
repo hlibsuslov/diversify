@@ -14,7 +14,8 @@ const key = (id: string) => `op:${id}`;
 
 export class Operations {
   private store: Store;
-  private running = new Set<string>();
+  /** id -> kind of what runs now. */
+  private running = new Map<string, string>();
 
   constructor(store: Store) {
     this.store = store;
@@ -30,9 +31,14 @@ export class Operations {
     return this.store.getKv<Operation>(key(id));
   }
 
-  /** Starts `run` in the background and returns its operation at once. `run` reports progress through `step`. */
-  start(kind: string, total: number, run: (step: (done: number) => void) => Promise<unknown>): Operation {
+  /**
+   * Starts `run` in the background and returns its operation at once. `run` reports progress through `step`. `maxOfKind`
+   * bounds how many of this kind run at once (quoting shares the provider's rate limit with real buys).
+   */
+  start(kind: string, total: number, run: (step: (done: number) => void) => Promise<unknown>, opts: { maxOfKind?: number } = {}): Operation {
     if (this.running.size >= MAX_RUNNING) throw new Error(`${MAX_RUNNING} operations are already running; wait for one to finish`);
+    const same = [...this.running.values()].filter((k) => k === kind).length;
+    if (opts.maxOfKind !== undefined && same >= opts.maxOfKind) throw new Error(`A ${kind} operation is already running; wait for it to finish`);
     const now = new Date().toISOString();
     const op: Operation = {
       id: randomUUID(),
@@ -45,7 +51,7 @@ export class Operations {
       updatedAt: now,
     };
     this.save(op);
-    this.running.add(op.id);
+    this.running.set(op.id, kind);
     const step = (done: number) => {
       const cur = this.get(op.id);
       if (cur?.status === "running") this.save({ ...cur, progress: { done, total }, updatedAt: new Date().toISOString() });

@@ -97,7 +97,7 @@ export function assetReadTools(): Tool[] {
       name: "get_tradability",
       title: "Can these tokens be bought and sold back, at which sizes",
       description:
-        "Quotes each token both ways at each size (stablecoin -> token, then exactly that amount back): status per size (TRADABLE, TRADABLE_WITH_LIMITS, EXCESSIVE_PRICE_IMPACT, NO_BUY_ROUTE, NO_SELL_ROUTE, MARKET_CLOSED, REFERENCE_PRICE_UNAVAILABLE, PROVIDER_UNAVAILABLE, HALTED, UNKNOWN), price impact, round-trip cost, deviation from the share price for tokenized stocks, and better quotes from venues this engine does not execute through. Nothing is traded. UNKNOWN and PROVIDER_UNAVAILABLE never mean 'no liquidity'. Many tokens take a while: the answer then carries an operation id for get_operation_status.",
+        "Quotes each token both ways at each size (stablecoin -> token, then exactly that amount back): status per size (TRADABLE, TRADABLE_WITH_LIMITS, EXCESSIVE_PRICE_IMPACT, NO_BUY_ROUTE, NO_SELL_ROUTE, MARKET_CLOSED, REFERENCE_PRICE_UNAVAILABLE, PROVIDER_UNAVAILABLE, HALTED, UNKNOWN), price impact, round-trip cost, deviation from the share price for tokenized stocks, and better quotes from venues this engine does not execute through. Nothing is traded. UNKNOWN and PROVIDER_UNAVAILABLE never mean 'no liquidity'. At most 60 token sizes per call and one assessment at a time (quotes share the rate limit with real buys); many take a while: the answer then carries an operation id for get_operation_status.",
       inputSchema: {
         chain: ChainKey.describe("The tokens' chain."),
         tokens: z.array(z.string().min(1)).min(1).max(50).describe("Token addresses."),
