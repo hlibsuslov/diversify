@@ -181,8 +181,10 @@ export class Store {
           "INSERT INTO tokens (chain, address, symbol, name, decimals, logo_url, sources, verified, tags, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .run(t.chain, t.address, t.symbol, t.name, t.decimals, t.logoUrl, JSON.stringify([t.source]), t.verified ? 1 : 0, JSON.stringify(t.tags), now());
+      if (t.logoUrl) this.setTokenLogo(t.chain, t.address, t.source, t.logoUrl);
       return true;
     }
+    if (t.logoUrl) this.setTokenLogo(t.chain, t.address, t.source, t.logoUrl);
     const sources = new Set(json<string[]>(existing.sources, []));
     sources.add(t.source);
     const tags = new Set([...json<string[]>(existing.tags, []), ...t.tags]);
@@ -190,6 +192,38 @@ export class Store {
       .prepare("UPDATE tokens SET sources = ?, tags = ?, verified = ?, logo_url = COALESCE(logo_url, ?), updated_at = ? WHERE chain = ? AND address = ?")
       .run(JSON.stringify([...sources]), JSON.stringify([...tags]), existing.verified || t.verified ? 1 : 0, t.logoUrl, now(), t.chain, t.address);
     return false;
+  }
+  /** The logo URL one source (a list, an issuer's API, CoinGecko) gives for a token; a later sync of the same source replaces it. */
+  setTokenLogo(chain: ChainKey, address: string, source: string, url: string): void {
+    this.db
+      .prepare("INSERT INTO token_logos (chain, address, source, url) VALUES (?, ?, ?, ?) ON CONFLICT(chain, address, source) DO UPDATE SET url = excluded.url")
+      .run(chain, address, source, url);
+  }
+  /** Every logo URL known for a token, by source. Which one to trust first is the icon resolver's call. */
+  tokenLogos(chain: ChainKey, address: string): { source: string; url: string }[] {
+    return (this.db.prepare("SELECT source, url FROM token_logos WHERE chain = ? AND address = ?").all(chain, address) as Row[]).map((r) => ({
+      source: String(r.source),
+      url: String(r.url),
+    }));
+  }
+  /**
+   * The same asset deployed on other chains, identified by what is not forgeable by a look-alike: the CoinGecko id (set on a
+   * canonical contract only) or, for a tokenized stock, the issuer plus the underlying ticker (set from the issuer's own list).
+   * Never the symbol: any token can be called USDC.
+   */
+  sameAssetElsewhere(token: Pick<Token, "chain" | "address" | "stock">): { chain: ChainKey; address: string }[] {
+    const rows = this.db
+      .prepare(
+        `SELECT chain, address FROM tokens
+         WHERE NOT (chain = ?1 AND address = ?2)
+           AND (
+             (coingecko_id IS NOT NULL AND coingecko_id = (SELECT coingecko_id FROM tokens WHERE chain = ?1 AND address = ?2))
+             OR (?3 IS NOT NULL AND asset_class = 'stock' AND json_extract(stock, '$.provider') = ?3 AND json_extract(stock, '$.ticker') = ?4)
+           )
+         ORDER BY chain, address`,
+      )
+      .all(token.chain, token.address, token.stock?.provider ?? null, token.stock?.ticker ?? null) as Row[];
+    return rows.map((r) => ({ chain: r.chain as ChainKey, address: String(r.address) }));
   }
   setTokenMarket(chain: ChainKey, address: string, m: TokenMarket): void {
     this.db
@@ -208,7 +242,7 @@ export class Store {
    * tag and verified. Unknown addresses are ignored: a rank only ever lands on the exact contract given.
    * Returns how many tokens are ranked afterwards.
    */
-  setTokenRanks(ranks: readonly { chain: ChainKey; address: string; rank: number; coingeckoId: string }[]): number {
+  setTokenRanks(ranks: readonly { chain: ChainKey; address: string; rank: number; coingeckoId: string; logoUrl?: string | null }[]): number {
     return this.transaction(() => {
       const clear = this.db.prepare("UPDATE tokens SET mcap_rank = NULL, coingecko_id = NULL, tags = ? WHERE chain = ? AND address = ?");
       for (const r of this.db.prepare("SELECT chain, address, tags FROM tokens WHERE mcap_rank IS NOT NULL").all() as Row[]) {
@@ -223,6 +257,7 @@ export class Store {
         const sources = new Set([...json<string[]>(row.sources, []), "coingecko"]);
         const tags = new Set([...json<string[]>(row.tags, []), TOP_TAG]);
         mark.run(r.rank, r.coingeckoId, JSON.stringify([...sources]), JSON.stringify([...tags]), r.chain, r.address);
+        if (r.logoUrl) this.setTokenLogo(r.chain, r.address, "coingecko", r.logoUrl);
         ranked++;
       }
       return ranked;

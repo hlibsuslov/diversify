@@ -198,7 +198,7 @@ export class TokenCatalog {
   private async downloadRanking(errors: string[]): Promise<RankedRow[] | null> {
     const top = await fetchCoinGeckoTop({ ...this.coingecko, onError: (m) => errors.push(m) });
     if (!top) return null;
-    const rows = top.map(({ chain, address, rank, coingeckoId }): RankedRow => ({ chain, address, rank, coingeckoId }));
+    const rows = top.map(({ chain, address, rank, coingeckoId, logoUrl }): RankedRow => ({ chain, address, rank, coingeckoId, logoUrl }));
     this.store.setKv(RANKS_CACHE_KEY, { at: new Date().toISOString(), ranked: rows });
     return rows;
   }
@@ -372,7 +372,8 @@ export class TokenCatalog {
   }
 }
 
-type RankedRow = Pick<RankedAsset, "chain" | "address" | "rank" | "coingeckoId">;
+/** `logoUrl` is missing in a ranking cached by a version before logos were kept. */
+type RankedRow = Pick<RankedAsset, "chain" | "address" | "rank" | "coingeckoId"> & { logoUrl?: string | null };
 
 export function marketFlags(m: TokenMarket | null): RiskFlag[] {
   if (!m) return [{ code: "no_market_data", severity: "warn", message: "No DEX market data found for this token" }];

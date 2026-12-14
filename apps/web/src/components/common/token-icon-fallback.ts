@@ -4,8 +4,8 @@ type IconComponent = ComponentType<{ size?: number; variant?: "branded" | "mono"
 type Loader = () => Promise<{ default: IconComponent }>;
 
 /**
- * Second fallback after the server's logo proxy: the web3icons mark for well-known symbols.
- * Each entry is its own lazy chunk, so nothing loads unless an icon is actually missing.
+ * Fallback for a chain's coin when the server's icon does not come: the web3icons mark for its symbol. Only ever asked with a
+ * coin's symbol (see markSymbol), never a token's. Each entry is its own lazy chunk, so nothing loads unless it is needed.
  */
 const LOADERS: Record<string, Loader> = {
   ETH: () => import("@web3icons/react/icons/tokens/TokenETH"),

@@ -38,6 +38,7 @@ import {
 import type { BatchPreview } from "@/lib/types";
 import { setTokenIconResolver } from "@/components/common/token-icon";
 import { fallbackIconLoader } from "@/components/common/token-icon-fallback";
+import { iconInitials } from "@/components/common/token-icon-model";
 import * as seed from "./mock-data";
 import { createActivityMock } from "./mock-activity";
 
@@ -1399,16 +1400,16 @@ const json = (data: unknown, status = 200) =>
 
 /** Colored discs with a letter, as data URLs, so icon rows look real in the mock. */
 /**
- * The mock has no logo proxy. A symbol with a bundled mark gets a logo that fails to load, so the app falls back to
- * the mark as it does when the server has no logo; anything else gets a coloured initials badge.
+ * The mock has no icon route. A chain's coin with a bundled mark gets a logo that fails to load, so the app falls back to
+ * the mark as it does when the server cannot be reached; anything else gets a coloured initials badge.
  */
 function mockIcon(chain: ChainKey, asset: string): string {
   const symbol = asset === NATIVE ? CHAINS[chain].nativeSymbol : (tokenOf(chain, asset)?.symbol ?? "?");
-  if (fallbackIconLoader(symbol)) return "data:,";
+  if (asset === NATIVE && fallbackIconLoader(symbol)) return "data:,";
   let hash = 0;
   for (const c of asset) hash = (hash * 31 + c.charCodeAt(0)) | 0;
   const hue = 215 + (Math.abs(hash) % 50) - 20;
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><circle cx="24" cy="24" r="24" fill="hsl(${hue} 55% 42%)"/><text x="24" y="30" text-anchor="middle" font-family="Inter,Arial,sans-serif" font-weight="600" font-size="17" fill="#fff">${symbol.slice(0, 2).toUpperCase()}</text></svg>`;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><circle cx="24" cy="24" r="24" fill="hsl(${hue} 55% 42%)"/><text x="24" y="30" text-anchor="middle" font-family="Inter,Arial,sans-serif" font-weight="600" font-size="17" fill="#fff">${iconInitials(symbol)}</text></svg>`;
   return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
 }
 

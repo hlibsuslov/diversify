@@ -61,13 +61,25 @@ describe("security headers", () => {
 
   it("keep an icon route's own stricter policy", async () => {
     mkdirSync(join(dir, "icons"));
-    writeFileSync(join(dir, "icons", "mock_native.bin"), "<svg xmlns='http://www.w3.org/2000/svg'/>");
-    writeFileSync(join(dir, "icons", "mock_native.bin.json"), JSON.stringify({ type: "image/svg+xml" }));
+    writeFileSync(join(dir, "icons", "mock_native.bin"), Buffer.from("89504e470d0a1a0a0000000d49484452", "hex"));
+    writeFileSync(
+      join(dir, "icons", "mock_native.bin.json"),
+      JSON.stringify({ url: "https://cdn.test/mock.png", source: "uniswap", refreshAfter: Date.now() + 3_600_000 }),
+    );
     const s = await boot("none");
 
-    const res = await s.inject({ method: "GET", url: "/api/tokens/mock/native/icon" });
+    const res = await s.inject({ method: "GET", url: "/api/icons/mock/native" });
     expect(res.statusCode).toBe(200);
-    expect(res.headers["content-security-policy"]).toBe("default-src 'none'; style-src 'unsafe-inline'; sandbox");
+    expect(res.headers["content-type"]).toBe("image/png");
+    expect(res.headers["content-security-policy"]).toBe("default-src 'none'; sandbox");
     expect(res.headers).toMatchObject({ "x-frame-options": "DENY", "x-content-type-options": "nosniff", "referrer-policy": "no-referrer" });
+  });
+
+  it("keep the icon route behind the sign-in like the rest of the API", async () => {
+    const s = await boot("wallet");
+
+    const res = await s.inject({ method: "GET", url: "/api/icons/mock/native" });
+    expect(res.statusCode).toBe(401);
+    expect(res.headers).toMatchObject(hardened);
   });
 });

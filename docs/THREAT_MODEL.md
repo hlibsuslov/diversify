@@ -62,8 +62,8 @@ rails that protect funds and keys hold even if that operator is careless, compro
 - **Response headers** (`onSend` hook), on every answer including errors and the web app: `X-Frame-Options: DENY`
   and `Content-Security-Policy: frame-ancestors 'none'` (no clickjacking of the panel), `X-Content-Type-Options:
   nosniff`, `Referrer-Policy: no-referrer`. There is deliberately no `script-src`: the web build's `index.html`
-  carries a small inline boot script. The token-icon route keeps its own, stricter `default-src 'none'; sandbox`
-  policy because SVGs are served from the panel's origin.
+  carries a small inline boot script. The icon route (`/api/icons/...`) keeps its own, stricter
+  `default-src 'none'; sandbox` policy, because an icon opened as a page of its own would be on the panel's origin.
 - **Sign-in message**: the SIWE domain is the (allowlisted) `Host` header, and the `URI` uses `https` when
   `DIVERSIFY_COOKIE_SECURE=true` and `http` otherwise, so the signed text states the scheme the panel is served on.
 - **Owner-only routes**, refused to every API key regardless of scope: the vault, key and phrase reveal, the trading
@@ -176,12 +176,24 @@ taxes or freezes transfers, will be bought if the user chose it.
 
 ### Third-party data and logos (`tokens/`)
 
-- **Logo fetching** (`tokens/icons.ts`): logo URLs come from third-party token lists, so the server fetches and caches
-  them and the browser never contacts those hosts. https only, no credentials in the URL, at most 2 redirects, 512 KB,
-  image content types. The target must be public: an IP-literal host is range-checked after stripping the brackets of
-  an IPv6 literal, IPv6 forms that merely wrap an IPv4 address (IPv4-mapped in either spelling, NAT64, 6to4) are judged
-  by the IPv4 inside, and every DNS answer is checked inside the socket's own lookup, which also defeats DNS
-  rebinding. Icons are served with `nosniff` and a `sandbox` CSP.
+- **Icons** (`tokens/icons.ts`, `tokens/safe-fetch.ts`, `api/routes-icons.ts`): logo URLs come from third-party token lists
+  and provider APIs, so the server fetches and caches them and the browser never contacts those hosts (the panel loads
+  `/api/icons/:chain/:address` only). Which source speaks for a token is fixed by the source, never by the token: the
+  issuer's own metadata (xStocks, Ondo), then curated lists (Jupiter verified, Uniswap, PancakeSwap), then CoinGecko's image
+  for a ranked coin and the Trust Wallet repository; the same asset on another chain is found by CoinGecko id or by issuer
+  plus underlying stock, never by symbol or name, because any token can call itself USDC. A logo a project reports about
+  itself (DexScreener) or a token read from the chain is not served. Otherwise the server draws an SVG from a fixed
+  template whose only variable part is the ticker's first two ASCII letters or digits, escaped on top of that.
+- **Logo fetching** (`safeFetchImage`): https only, no credentials in the URL, at most 2 redirects (each re-checked), 512 KB,
+  8 s in all, four downloads at a time. The target must be public: an IP-literal host is range-checked after stripping the
+  brackets of an IPv6 literal, IPv6 forms that merely wrap an IPv4 address (IPv4-mapped in either spelling, NAT64, 6to4) are
+  judged by the IPv4 inside, and every DNS answer is checked inside the socket's own lookup, which also defeats DNS
+  rebinding. Only PNG, JPEG, WebP and GIF are accepted, and only when the first bytes match the content type: an SVG from
+  outside is refused (scripts, `foreignObject`, external references), so the one kind of image that can carry active
+  content is never fetched. The cache (`<data dir>/icons`) is read back by its bytes, not by what was written beside them;
+  an entry is refreshed after 7 days (the old one is served meanwhile), a miss is remembered for a day, and nothing is
+  fetched or written for a token the catalog does not know. Icons are served with `nosniff` and a `default-src 'none';
+  sandbox` CSP.
 - **Market and token-list APIs** (`tokens/providers/http.ts`): every request has a timeout, and a response body is
   capped while it streams (8 MiB by default; 32 MiB for whole token lists; CoinGecko sets its own caps) before it is
   parsed and schema-validated. Third-party text is stripped of control and bidi characters.

@@ -14,12 +14,9 @@ test.describe.configure({ mode: "serial" });
 const PASSWORD = "Correct-Horse-Battery-9";
 const BASKET = "E2E simulator basket";
 const STRATEGY = "E2E paper strategy";
-/** The simulator has no token icons: the panel asks, gets a 404 (which Chromium logs) and draws a letter instead. */
-const MISSING_ICON = /\/api\/tokens\/mock\/[^/]+\/icon$/;
 
-test("owner: sign-in, vault, strategy, deposits, emergency stop, lock and sign-out against a real server", async ({ page, consoleGuard, realServer }) => {
+test("owner: sign-in, vault, strategy, deposits, emergency stop, lock and sign-out against a real server", async ({ page, realServer }) => {
   test.slow();
-  consoleGuard.allow(MISSING_ICON);
   await installWallet(page, OWNER);
   await page.goto("/");
 

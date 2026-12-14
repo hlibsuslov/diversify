@@ -1,10 +1,9 @@
 import { randomUUID } from "node:crypto";
-import { AddressBookCreate, AddressBookEntry, CHAINS, ChainKey, NATIVE, normalizeAsset } from "@diversify/shared";
+import { AddressBookCreate, AddressBookEntry, CHAINS, type ChainKey, normalizeAsset } from "@diversify/shared";
 import { z } from "zod";
 import type { App } from "../app.ts";
 import type { Store } from "../db/store.ts";
 import { addressBook, BOOK_KEY, inAddressBook } from "../engine/address-book.ts";
-import { IconService } from "../tokens/icons.ts";
 import { HttpError, requireAdmin, type ZodApi } from "./http.ts";
 import { toHttp } from "./routes-keys.ts";
 
@@ -48,22 +47,5 @@ export function registerBookRoutes(r: ZodApi, app: App): void {
     );
     app.bus.log("warn", "address-book", `Address removed from the book: ${entry.label} ${entry.address}`);
     return { ok: true as const };
-  });
-
-  const icons = new IconService(app.config.dataDir, app.store);
-  r.get("/api/tokens/:chain/:address/icon", { schema: { params: z.object({ chain: ChainKey, address: z.string().max(64) }) } }, async (req, reply) => {
-    const { chain, address } = req.params;
-    const asset = address === NATIVE ? NATIVE : normalizeAsset(chain, address);
-    const icon = await icons.get(chain, asset);
-    if (!icon) return reply.code(404).header("cache-control", "public, max-age=3600").send({ error: "not_found", message: "No icon" });
-    return (
-      reply
-        .header("content-type", icon.type)
-        .header("cache-control", "public, max-age=604800, immutable")
-        .header("x-content-type-options", "nosniff")
-        // SVGs are served from our origin: forbid scripts if someone opens one directly.
-        .header("content-security-policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox")
-        .send(icon.body)
-    );
   });
 }

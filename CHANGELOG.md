@@ -192,6 +192,18 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 - Binance-Peg tokens read "ETH (Binance-Peg)" instead of "Binance-Peg Ethereum Token" wherever token names are shown.
 - A tokenized stock's premium in its details counts shares per token the way the engine's premium check does: the
   multiplier on Solana xStocks, and min(1, multiplier) on bStocks.
+- **One icon route, trusted sources first.** Token icons come from `GET /api/icons/:chain/:address` (it replaces
+  `/api/tokens/:chain/:address/icon`; `native` still means the chain's coin). The server asks the issuer's own metadata
+  first (the xStocks API's logo, Ondo's token list), then the curated lists (Jupiter's verified list, Uniswap,
+  PancakeSwap), then CoinGecko's image for a ranked coin and the Trust Wallet assets repository, and the same asset on
+  another chain (same CoinGecko id, or the same issuer and underlying stock). When none has a logo it draws one itself: the
+  ticker's first letters on a neutral disc. A logo is never looked up by symbol or name, and a logo a project reports
+  about itself (DexScreener) or a token read from the chain is no longer served, so a look-alike token shows initials
+  where it used to show whatever it claimed. The answer is cached for 7 days (an older one is served while it is
+  refreshed in the background); finding nothing is remembered for a day. A database migration (v15) keeps each source's
+  logo URL apart in a new `token_logos` table, and the market-cap sync now records CoinGecko's image.
+- A token's icon falls back to a bundled mark only for the chain's coin; a token that the server cannot draw an icon for
+  shows its initials. The mock panel shows the coin marks and coloured initials for tokens.
 
 ### Fixed
 
@@ -273,6 +285,12 @@ From a review of the money path and the API-key rails (2026-12-12), see `docs/TH
 - A run that an API key forces (`run-now`, *fund and run*) keeps stock legs waiting for the US session; only the
   owner's session may buy them outside it.
 - `PATCH /api/settings` refuses a gas reserve of 0, and the settings form says so.
+- **Icons: no SVG from outside, bytes checked.** The downloader accepts PNG, JPEG, WebP and GIF only, and only when the
+  file's first bytes are what its content type says; an SVG (scripts, external references) is refused, and the only SVG
+  the panel's origin serves is the one the server builds from a fixed template with the ticker's letters. Downloads take
+  8 seconds at most in all, are limited to four at a time, and are made only for tokens the catalog knows. Icon answers
+  carry `X-Content-Type-Options: nosniff` and a `default-src 'none'; sandbox` policy. An SVG an earlier version cached is
+  never served and is fetched again.
 
 ## [0.3.0-rc.2] - 2026-12-11
 
