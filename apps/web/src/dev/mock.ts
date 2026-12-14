@@ -826,6 +826,23 @@ route("DELETE", "/baskets/:id", ({ params }) => {
   return { ok: true };
 });
 
+// The owner's primary wallet per chain: suggested, set by the owner (see server routes-primary.ts).
+const primaryWallets: { chain: string; kind: "wallet"; walletId: string; address: string; label: string; setAt: string }[] = [];
+route("GET", "/primary-wallets", () => ({
+  primary: primaryWallets,
+  suggestions: db.wallets
+    .filter((w) => w.hasKey && !primaryWallets.some((p) => p.chain === w.chain) && !db.strategies.some((st) => st.walletId === w.id))
+    .filter((w, i, all) => all.findIndex((x) => x.chain === w.chain) === i)
+    .map((w) => ({ chain: w.chain, walletId: w.id, address: w.address, label: w.label, reason: "a wallet with its key here that no strategy runs on" })),
+}));
+route("PUT", "/primary-wallets/:chain", ({ params, body }) => {
+  const w = find(db.wallets, body.walletId, "Wallet");
+  const entry = { chain: params.chain as string, kind: "wallet" as const, walletId: w.id, address: w.address, label: w.label, setAt: new Date().toISOString() };
+  const i = primaryWallets.findIndex((p) => p.chain === params.chain);
+  if (i >= 0) primaryWallets[i] = entry;
+  else primaryWallets.push(entry);
+  return entry;
+});
 route("GET", "/strategies", () => db.strategies.map(withState));
 // Readiness of each basket token: ready while the pot holds money, accumulating otherwise; a halted stock is set aside.
 route("GET", "/strategies/:id/readiness", ({ params }) => {

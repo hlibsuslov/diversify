@@ -10,7 +10,8 @@ import { ErrorState } from "@/components/common/states";
 import { useAddressBook } from "@/hooks/use-address-book";
 import { useOverview } from "@/hooks/use-overview";
 import { useStrategies } from "@/hooks/use-strategies";
-import { useEmptyUnused, useWallets } from "@/hooks/use-wallets";
+import { useEmptyUnused, usePrimaryWallets, useSetPrimaryWallet, useWallets } from "@/hooks/use-wallets";
+import { Alert, AlertDescription } from "@/components/ui/alert";
 import { MAINNET_KEYS, ORDERED_CHAIN_KEYS } from "@/lib/chains";
 import { useT } from "@/lib/i18n";
 import { AttachDialog } from "./attach-dialog";
@@ -97,6 +98,7 @@ export default function WalletsPage() {
         </div>
       ) : (
         <>
+          <PrimarySuggestions />
           <div className="grid grid-cols-[minmax(0,1fr)] gap-6 lg:grid-cols-2 lg:gap-8">
             <ReceiveCard wallets={wallets.data} strategies={strategies.data} chains={chains} />
             {book.isError ? (
@@ -195,5 +197,31 @@ export default function WalletsPage() {
       <AttachDialog wallet={attaching} strategies={strategies.data ?? []} wallets={wallets.data ?? []} onClose={() => setAttaching(null)} />
       <RevealKeyDialog wallet={revealing} onClose={() => setRevealing(null)} />
     </>
+  );
+}
+
+/**
+ * Chains without a primary wallet (where a closed strategy's money is returned to): the likeliest wallet, offered for the owner to
+ * confirm with one click. Never set without it.
+ */
+function PrimarySuggestions() {
+  const t = useT();
+  const primary = usePrimaryWallets();
+  const set = useSetPrimaryWallet();
+  const suggestions = primary.data?.suggestions ?? [];
+  if (!suggestions.length) return null;
+  return (
+    <div className="flex flex-col gap-2">
+      {suggestions.map((s) => (
+        <Alert key={s.chain} variant="info">
+          <AlertDescription className="flex flex-wrap items-center justify-between gap-3">
+            <span>{t("wallets.page.primarySuggest", { chain: CHAINS[s.chain as ChainKey]?.name ?? s.chain, label: s.label })}</span>
+            <Button size="sm" variant="outline" disabled={set.isPending} onClick={() => set.mutate({ chain: s.chain, walletId: s.walletId })}>
+              {t("wallets.card.setPrimary")}
+            </Button>
+          </AlertDescription>
+        </Alert>
+      ))}
+    </div>
   );
 }

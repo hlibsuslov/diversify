@@ -29,6 +29,7 @@ import { registerTradingRoutes } from "./routes-trading.ts";
 import { registerDiagnosticsRoutes } from "./routes-diagnostics.ts";
 import { registerRunRoutes } from "./routes-runs.ts";
 import { registerAssetRoutes } from "./routes-assets.ts";
+import { registerPrimaryRoutes } from "./routes-primary.ts";
 
 declare module "fastify" {
   interface FastifyRequest {
@@ -66,6 +67,8 @@ const OWNER_ONLY: [RegExp, RegExp][] = [
   [/.*/, /^\/api\/wallets\/[^/]+\/reveal$/],
   [/.*/, /^\/api\/settings\/trading-mode$/],
   [/.*/, /^\/api\/withdraw$/],
+  // Where money is returned to on close: the owner's choice alone.
+  [/^(PUT|DELETE)$/, /^\/api\/primary-wallets(\/|$)/],
   [/.*/, /^\/api\/wallets\/[^/]+\/withdraw-estimate$/],
   [/^(POST|PUT|PATCH|DELETE)$/, /^\/api\/address-book(\/|$)/],
   [/.*/, /^\/api\/api-keys(\/|$)/],
@@ -89,6 +92,8 @@ export function apiKeyAllowed(scope: Principal["scope"], method: string, url: st
     // Tradability: quotes only, nothing moves.
     /^\/api\/tradability$/,
     /^\/api\/baskets\/[^/]+\/tradability$/,
+    // Replanning: a dry run reads only; applying it checks the admin scope in the route.
+    /^\/api\/strategies\/[^/]+\/replan$/,
     /^\/api\/tokens\/[^/]+\/[^/]+\/refresh$/,
   ];
   if (method === "POST" && readPosts.some((r) => r.test(path))) return true;
@@ -165,6 +170,7 @@ export async function buildServer(app: App): Promise<FastifyInstance> {
   registerDiagnosticsRoutes(api, app);
   registerRunRoutes(api, app);
   registerAssetRoutes(api, app);
+  registerPrimaryRoutes(api, app);
   registerStrategyRoutes(api, app);
   registerIntegrationRoutes(api, app);
   registerBookRoutes(api, app);

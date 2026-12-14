@@ -222,3 +222,131 @@ describe("closing a strategy", () => {
     expect(books.balanced).toBe(true);
   });
 });
+
+describe("primary wallet, settlement on close, residuals", () => {
+  type Primary = { chain: string; walletId: string | null; address: string; kind: string };
+  const BURN = "0x000000000000000000000000000000000000dEaD";
+
+  it("the primary wallet is suggested, never set by itself; the owner sets it; a burn address is refused", async () => {
+    const w = await setupWallet("Main");
+    const before = (await call<{ primary: Primary[]; suggestions: { chain: string; walletId: string }[] }>("GET", "/api/primary-wallets")).body;
+    expect(before.primary).toEqual([]);
+    expect(before.suggestions).toEqual([expect.objectContaining({ chain: "mock", walletId: w.id })]);
+    expect((await call<Primary>("PUT", "/api/primary-wallets/mock", { walletId: w.id })).body).toMatchObject({
+      kind: "wallet",
+      walletId: w.id,
+      address: w.address,
+    });
+    expect((await call<{ error: string }>("PUT", "/api/primary-wallets/mock", { address: BURN })).body).toMatchObject({ error: "not_in_address_book" });
+    const after = (await call<{ primary: Primary[]; suggestions: unknown[] }>("GET", "/api/primary-wallets")).body;
+    expect(after.suggestions).toEqual([]);
+  });
+
+  it("closing with 'return' sends exactly this strategy's pot to the primary wallet, not the shared wallet's other money", async () => {
+    const w = await setupWallet("Shared");
+    const home = await setupWallet("Home");
+    expect((await call("PUT", "/api/primary-wallets/mock", { walletId: home.id })).status).toBe(200);
+    const a = await strategy(w.id, "A", { ...weekly, percentBps: 5000 });
+    const b = await strategy(w.id, "B", { ...weekly, percentBps: 5000 });
+    await deposit(w.id, usd(10)); // 5 for A, 5 for B
+    const res = await close(a.id, { pot: { action: "return_primary" }, confirm: CLOSE_CONFIRMATION });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    const { withdrawals } = res.body as unknown as { withdrawals: { groupId: string; executionIds: string[] } };
+    expect(withdrawals.executionIds).toHaveLength(1);
+    const wd = app.store.getExecution(withdrawals.executionIds[0]!)!;
+    expect(wd).toMatchObject({ kind: "withdraw", assetIn: mUSD, amountIn: usd(5).toString(), toAddress: home.address });
+    expect(pot(b.id)).toBe(usd(5)); // B's money stays B's
+    // The same close again can't send twice (already closed), and the withdrawal reports as one operation.
+    expect((await close(a.id, { pot: { action: "return_primary" }, confirm: CLOSE_CONFIRMATION })).status).toBe(409);
+    expect((await call<{ total: number }>("GET", `/api/withdrawals/${withdrawals.groupId}`)).body).toMatchObject({ total: 1 });
+    // Residuals: the wallet's money is B's pot plus what A's withdrawal still carries.
+    const res2 = (await call<{ assets: { asset: string; claimedByPots: string; inFlight: string }[] }>("GET", `/api/wallets/${w.id}/residuals`)).body;
+    expect(res2.assets.find((x) => x.asset === mUSD)).toMatchObject({ claimedByPots: usd(5).toString(), inFlight: usd(5).toString() });
+  });
+
+  it("'return' also sends what the close gave back from its own unsigned buys, and nothing of a buy already sent", async () => {
+    vi.spyOn(app.executor, "tick").mockResolvedValue(undefined);
+    const w = await setupWallet();
+    const home = await setupWallet("Home");
+    expect((await call("PUT", "/api/primary-wallets/mock", { walletId: home.id })).status).toBe(200);
+    const s = await strategy(w.id, "Busy");
+    const [sent] = await deposit(w.id, usd(10));
+    await app.executor.drive(sent!.id, 1); // signed and sent: settles on chain, not part of what is returned
+    const [unsigned] = await deposit(w.id, usd(4)); // planned, not signed: cancelled by the close, its money returned
+    expect(app.store.getExecution(unsigned!.id)!.status).toBe("pending");
+    const res = await close(s.id, { pot: { action: "return_primary" }, confirm: CLOSE_CONFIRMATION });
+    const ids = (res.body as unknown as { withdrawals: { executionIds: string[] } }).withdrawals.executionIds;
+    expect(ids.map((id) => app.store.getExecution(id)!.amountIn)).toEqual([usd(4).toString()]);
+  });
+
+  it("closing with 'return' needs a primary wallet; 'send' only to an allowed address, never a burn address", async () => {
+    const w = await setupWallet();
+    const s = await strategy(w.id, "S", weekly);
+    await deposit(w.id, usd(4));
+    expect((await close(s.id, { pot: { action: "return_primary" }, confirm: CLOSE_CONFIRMATION })).body).toMatchObject({ error: "no_primary_wallet" });
+    expect((await close(s.id, { pot: { action: "send", to: BURN }, confirm: CLOSE_CONFIRMATION })).body).toMatchObject({ error: "blocked_address" });
+    expect((await close(s.id, { pot: { action: "send", to: "0x1234567890123456789012345678901234567890" }, confirm: CLOSE_CONFIRMATION })).body).toMatchObject({
+      error: "not_in_address_book",
+    });
+    expect(pot(s.id)).toBe(usd(4)); // nothing changed on a refusal
+  });
+
+  it("a final investment buys the basket once, then closes; money arriving later on the wallet is reported, not invested", async () => {
+    vi.spyOn(app.executor, "tick").mockResolvedValue(undefined); // each step driven here, not by a background pass
+    const w = await setupWallet();
+    const s = await strategy(w.id, "Last", weekly);
+    await deposit(w.id, usd(6));
+    const res = await close(s.id, { pot: { action: "final_investment" }, confirm: CLOSE_CONFIRMATION });
+    expect(res.body).toMatchObject({ finalBuys: 1, cancelled: 0 });
+    const buy = app.store.listExecutions({ strategyId: s.id, limit: 5, offset: 0 }).items.find((e) => e.kind === "auto_buy")!;
+    expect(buy.status, buy.error ?? "").toBe("pending"); // not cancelled by the close
+    await app.executor.drive(buy.id);
+    await app.scheduler.tick();
+    expect((await call<Strategy>("GET", `/api/strategies/${s.id}`)).body.lifecycle).toBe("archived");
+    expect(reconcileStrategy(app.store, s.id)!.balanced).toBe(true);
+
+    app.chains.mock.injectDeposit(w.address, mUSD, usd(2));
+    await app.monitor.tick("mock");
+    expect(app.store.listEvents({ type: "deposit.closed_wallet", limit: 5 })).toHaveLength(1);
+    expect(pot(s.id)).toBe(0n);
+  });
+
+  it("sending everything: the chain's coin waits until the other assets of the withdrawal are sent", async () => {
+    vi.spyOn(app.executor, "tick").mockResolvedValue(undefined); // each step driven here, not by a background pass
+    const w = await setupWallet();
+    const home = await setupWallet("Home");
+    app.chains.mock.injectDeposit(w.address, mUSD, usd(3));
+    await app.monitor.tick("mock");
+    const send = (asset: string, amount: string) =>
+      call<Execution>("POST", "/api/withdraw", {
+        walletId: w.id,
+        asset,
+        amount,
+        to: home.address,
+        confirm: true,
+        groupId: "all-0001",
+        idempotencyKey: `all-0001:${asset}`,
+      });
+    const usdt = (await send(mUSD, usd(3).toString())).body;
+    const coin = (await send(NATIVE, (E18 / 10n).toString())).body;
+    const waiting = await app.executor.drive(coin.id, 1);
+    expect(waiting).toMatchObject({ status: "pending", attempts: 0, error: expect.stringMatching(/other assets/) });
+    expect((await app.executor.drive(usdt.id)).status).toBe("confirmed");
+    app.store.updateExecution(coin.id, { nextAttemptAt: 0 });
+    expect((await app.executor.drive(coin.id)).status).toBe("confirmed");
+  });
+
+  it("a new recipient needs the owner's master password; with it, it can be saved to the address book", async () => {
+    const w = await setupWallet();
+    const NEW = "0x00000000000000000000000000000000000c0de1";
+    const body = { walletId: w.id, asset: NATIVE, amount: "1000", to: NEW, confirm: true };
+    expect((await call<{ error: string }>("POST", "/api/withdraw", body)).body).toMatchObject({ error: "not_in_address_book" });
+    expect((await call("POST", "/api/withdraw", { ...body, confirmNewAddress: { password: "wrong" } })).status).toBe(403);
+    expect((await call<{ error: string }>("POST", "/api/withdraw", { ...body, to: BURN, confirmNewAddress: { password: PASSWORD } })).body).toMatchObject({
+      error: "blocked_address",
+    });
+    const ok = await call<Execution>("POST", "/api/withdraw", { ...body, confirmNewAddress: { password: PASSWORD, saveAs: "Cold" } });
+    expect(ok.status, JSON.stringify(ok.body)).toBe(200);
+    expect((await call<{ label: string }[]>("GET", "/api/address-book")).body.map((e) => e.label)).toContain("Cold");
+  });
+});

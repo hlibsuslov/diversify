@@ -8,6 +8,10 @@ import {
   StrategyCloseResult,
   Strategy,
   Tradability,
+  WithdrawalGroup,
+  PrimaryWallets,
+  WalletResiduals,
+  BenchmarkReport,
   type Operation as OperationT,
   type Tradability as TradabilityT,
 } from "@diversify/shared";
@@ -192,6 +196,134 @@ export function assetReadTools(): Tool[] {
           p.note,
         ];
         return { text: lines.join("\n"), data: { preview: p } };
+      },
+    }),
+  ];
+}
+
+/** Withdrawals sent together, as one operation (read-only: withdrawing is the owner's, in the panel). */
+export function withdrawalTools(): Tool[] {
+  return [
+    defineTool({
+      name: "get_transfer_status",
+      title: "State of a withdrawal of several assets",
+      description:
+        "Withdrawals sent together from the panel share a group id: how many went through, which are in flight, waiting (for the network, for gas) or failed, and per asset its phase, whether anything was signed (fundsStatus NOT_SENT: nothing could have left the wallet; UNVERIFIED: a signed transaction's fate isn't settled), the error as a code (RPC_RATE_LIMITED, RPC_FORBIDDEN, ...) and its transaction. Only the owner can retry a failed one, in the panel. Read-only.",
+      inputSchema: { groupId: z.string().min(8).max(100).describe("The group id (Execution.groupId of any of them).") },
+      annotations: READ_ONLY,
+      async run({ groupId }, { api }) {
+        const g = await api.get(`/api/withdrawals/${encodeURIComponent(groupId)}`, WithdrawalGroup);
+        const lines = [
+          `${g.transferred} of ${g.total} transferred; ${g.inFlight} in flight, ${g.waiting} waiting, ${g.failed} failed.`,
+          ...g.items.map(
+            (e) =>
+              `- ${e.assetIn} ${e.amountIn} (base units): ${e.phase ?? e.status}${e.fundsStatus ? `, funds ${e.fundsStatus}` : ""}${e.txHash ? `, tx ${e.txHash}` : ""}${e.errorCode ? `, ${e.errorCode}` : ""}${e.error ? `: ${untrusted(e.error, 160)}` : ""} [id ${e.id}]`,
+          ),
+        ];
+        return { text: lines.join("\n"), data: { group: g } };
+      },
+    }),
+  ];
+}
+
+/** Where the owner's money is and goes: the primary wallet per chain, and what a wallet holds that no strategy owns. Read-only. */
+export function walletTools(): Tool[] {
+  return [
+    defineTool({
+      name: "get_primary_wallet",
+      title: "The owner's primary wallet per chain",
+      description:
+        "The wallet (or address-book address) the owner chose per chain as primary: where a closed strategy's money is returned to. Chains without one show a suggestion the owner has to confirm in the panel; an agent can't set it. Read-only.",
+      inputSchema: {},
+      annotations: READ_ONLY,
+      async run(_args, { api }) {
+        const p = await api.get("/api/primary-wallets", PrimaryWallets);
+        const lines = [
+          ...p.primary.map((w) => `- ${w.chain}: ${w.label ? `${untrusted(w.label, 60)} ` : ""}${w.address} (${w.kind}, set ${w.setAt})`),
+          ...p.suggestions.map((s) => `- ${s.chain}: none set; suggested ${untrusted(s.label, 60)} ${s.address} (${s.reason}), for the owner to confirm`),
+        ];
+        return { text: lines.join("\n") || "No chain has a primary wallet, and none can be suggested.", data: p };
+      },
+    }),
+    defineTool({
+      name: "list_wallet_residuals",
+      title: "What a wallet holds that no strategy owns",
+      description:
+        "Per asset of a wallet: its balance on chain, what the open pots of its strategies claim (per strategy), what buys and withdrawals not settled yet carry, and what is free (no strategy owns it: unassigned deposits, left-overs of closed strategies, gas). Use it before suggesting a withdrawal on a shared wallet. A negative free amount means the books claim more than the chain holds: run get_reconciliation. Read-only.",
+      inputSchema: { walletId: idField("Wallet") },
+      annotations: READ_ONLY,
+      async run({ walletId }, { api }) {
+        const r = await api.get(`/api/wallets/${encodeURIComponent(walletId)}/residuals`, WalletResiduals, { timeoutMs: 60_000 });
+        const lines = r.assets.map(
+          (a) =>
+            `- ${untrusted(a.symbol, 16)}: balance ${a.balance}, claimed by pots ${a.claimedByPots}, in flight ${a.inFlight}, free ${a.free} (base units, ${a.decimals} decimals)${a.strategies.length ? `; ${a.strategies.map((s) => `${untrusted(s.name, 40)} (${s.lifecycle}) ${s.amount}`).join(", ")}` : ""}`,
+        );
+        return { text: [`Checked ${r.checkedAt}.`, ...lines].join("\n"), data: { residuals: r } };
+      },
+    }),
+  ];
+}
+
+/** What the catalog really offers: the coverage benchmark's reports, and starting one. */
+export function coverageTools(): Tool[] {
+  const summary = (r: z.infer<typeof BenchmarkReport>) =>
+    [
+      `${r.chain}, ${r.finishedAt}: ${r.sampled} of ${r.catalog.reduce((n, c) => n + c.tokens, 0)} catalog tokens quoted (seed ${r.options.seed}).`,
+      `Catalog: ${r.catalog.map((c) => `${untrusted(c.provider, 24)} ${c.tokens} (price ${c.withPrice}, market data ${c.withLiquidityData}, icon ${c.withIcon})`).join("; ")}.`,
+      ...r.bySize.map(
+        (b) =>
+          `- ${usd(b.usd)}: ${b.usable} usable; ${Object.entries(b.counts)
+            .map(([k, v]) => `${k} ${v}`)
+            .join(", ")}${b.medianRoundTripPct !== null ? `; median round trip ${b.medianRoundTripPct.toFixed(1)}%` : ""}`,
+      ),
+      `Better quotes from venues this engine doesn't execute: ${r.betterElsewhere}. Usable: ${r.usable.map((u) => `${u.symbol ? untrusted(u.symbol, 16) : u.token} (up to ${u.maxTradableUsd === null ? "?" : usd(u.maxTradableUsd)})`).join(", ") || "none"}.`,
+    ].join("\n");
+  return [
+    defineTool({
+      name: "get_coverage",
+      title: "What can really be bought, per chain",
+      description:
+        "The latest coverage benchmark of each enabled chain: the whole catalog counted per issuer (with a price, market data, an icon), and a seeded sample quoted both ways at each size, with how many are usable (TRADABLE or TRADABLE_WITH_LIMITS) and which ones. Answers 'which tokenized stocks can I buy for 10 USDT' from measurements, not by quoting a thousand tokens. A sample, not the whole catalog: say so. Read-only.",
+      inputSchema: { chain: ChainKey.optional().describe("One chain; default every enabled chain with a report.") },
+      annotations: READ_ONLY,
+      async run({ chain }, { api }) {
+        const caps = await api.get("/api/capabilities", Capabilities);
+        const chains = chain ? [chain] : caps.chains.filter((c) => c.enabled).map((c) => c.chain);
+        const latest: z.infer<typeof BenchmarkReport>[] = [];
+        for (const c of chains) {
+          const reports = await api.get(`/api/benchmarks/${encodeURIComponent(c)}`, z.array(BenchmarkReport));
+          if (reports[0]) latest.push(reports[0]);
+        }
+        const missing = chains.filter((c) => !latest.some((r) => r.chain === c));
+        const text = [
+          ...latest.map(summary),
+          ...(missing.length ? [`No benchmark yet for: ${missing.join(", ")} (start_coverage_benchmark, admin scope).`] : []),
+        ].join("\n\n");
+        return { text, data: { reports: latest } };
+      },
+    }),
+    defineTool({
+      name: "start_coverage_benchmark",
+      title: "Measure a chain's coverage (background)",
+      description:
+        "Counts a chain's whole catalog per issuer and quotes a seeded random sample both ways at each size (default 60 tokens at $1, $10, $100): nothing is traded. Runs in the background at the lowest priority, yielding to real buys; one at a time. The same seed repeats on the same tokens, to compare before and after a change. Returns an operation id for get_operation_status; get_coverage reads the result. Needs the admin scope.",
+      inputSchema: {
+        chain: ChainKey,
+        sample: z.number().int().min(1).max(300).optional().describe("Tokens to quote (default 60)."),
+        sizesUsd: z.array(z.number().positive().max(1_000_000)).min(1).max(6).optional(),
+        seed: z.number().int().min(0).optional(),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+      async run({ chain, sample, sizesUsd, seed }, { api }) {
+        const op = await api.post(
+          "/api/benchmarks",
+          { chain, ...(sample ? { sample } : {}), ...(sizesUsd ? { sizesUsd } : {}), ...(seed !== undefined ? { seed } : {}) },
+          Operation,
+        );
+        return {
+          text: `Benchmark started: operation ${op.id} (${op.progress.total} tokens). Follow it with get_operation_status; read it with get_coverage.`,
+          data: { operation: op },
+        };
       },
     }),
   ];

@@ -332,6 +332,13 @@ const MIGRATIONS: string[] = [
   ALTER TABLE strategies ADD COLUMN closed_at TEXT;
   ALTER TABLE credits ADD COLUMN source_strategy_id TEXT;
   `,
+  // v14: repeated system events are one row (count, last time), grouped by a key; financial events are never grouped.
+  `
+  ALTER TABLE events ADD COLUMN count INTEGER NOT NULL DEFAULT 1;
+  ALTER TABLE events ADD COLUMN last_ts TEXT;
+  ALTER TABLE events ADD COLUMN group_key TEXT;
+  CREATE INDEX events_group ON events (group_key, id) WHERE group_key IS NOT NULL;
+  `,
 ];
 
 export function openDb(path: string): Db {

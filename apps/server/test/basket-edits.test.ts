@@ -103,6 +103,7 @@ const credits = (strategyId: string) =>
     id: string;
     amount: string;
     asset: string;
+    reserved_for: string | null;
     batch_id: string | null;
     source_execution_id: string | null;
   }[];
@@ -256,7 +257,7 @@ describe("a token removed from the basket", () => {
 });
 
 describe("a weight change in the middle of a batch", () => {
-  it("leaves the planned buys alone and applies from the next batch", async () => {
+  it("retires the unsigned buys planned with the old weights; the pot is split by the new ones (replan.ts)", async () => {
     const w = await setupWallet();
     const { strategy, basketId } = await strategyOn(w.id, [
       { token: mBTC, weightBps: 6000 },
@@ -274,7 +275,7 @@ describe("a weight change in the middle of a batch", () => {
       ).status,
     ).toBe(200);
 
-    for (const l of first) expect(app.store.getExecution(l.id)).toMatchObject({ status: "pending", amountIn: l.amountIn });
+    for (const l of first) expect(app.store.getExecution(l.id)).toMatchObject({ status: "cancelled", error: expect.stringMatching(/superseded/) });
     expect(
       app.store
         .getBatch(first[0]!.batchId!)!
@@ -286,11 +287,16 @@ describe("a weight change in the middle of a batch", () => {
         [mETH, 4000],
       ].sort(),
     );
-    expect(credits(strategy.id).filter((c) => c.source_execution_id)).toHaveLength(0);
-    await settle(first);
-
+    // Their money is back in the pot, free (not kept for the old legs' tokens), and the next batch spends it by the new weights.
+    const returned = credits(strategy.id).filter((c) => c.source_execution_id);
+    expect(returned.map((c) => [c.amount, c.reserved_for])).toEqual(
+      expect.arrayContaining([
+        [usd(60).toString(), null],
+        [usd(40).toString(), null],
+      ]),
+    );
     const next = await deposit(w.id, mUSD, usd(100));
-    expect(Object.fromEntries(next.map((l) => [l.assetOut, l.amountIn]))).toEqual({ [mBTC]: usd(20).toString(), [mETH]: usd(80).toString() });
+    expect(Object.fromEntries(next.map((l) => [l.assetOut, l.amountIn]))).toEqual({ [mBTC]: usd(40).toString(), [mETH]: usd(160).toString() });
   });
 });
 
@@ -340,7 +346,8 @@ describe("a buy that is planned but not signed for a token that leaves the baske
 
     expect(app.store.getExecution(eth)).toMatchObject({ status: "cancelled" });
     expect(app.store.getExecution(eth)!.error).toMatch(/removed from the basket/);
-    expect(app.store.getExecution(btc)!.status).toBe("pending");
+    // The BTC buy was planned with the old weights too: retired, its money back for the current plan.
+    expect(app.store.getExecution(btc)).toMatchObject({ status: "cancelled", error: expect.stringMatching(/superseded/) });
     const returned = credits(strategy.id).filter((c) => c.source_execution_id === eth);
     expect(returned).toHaveLength(1);
     expect(returned[0]).toMatchObject({ amount: usd(40).toString(), asset: mUSD });
@@ -355,7 +362,7 @@ describe("a buy that is planned but not signed for a token that leaves the baske
     await app.scheduler.tick();
     const buys = app.store.listExecutions({ strategyId: strategy.id, limit: 50, offset: 0 }).items.filter((e) => e.kind === "auto_buy");
     const live = buys.filter((e) => e.status !== "cancelled");
-    expect(live.map((e) => e.assetOut)).toEqual([mBTC, mBTC]);
+    expect(live.map((e) => e.assetOut)).toEqual([mBTC]);
     expect(live.reduce((sum, e) => sum + BigInt(e.amountIn), 0n)).toBe(usd(100));
     expect(app.store.openCredits(strategy.id)).toHaveLength(0);
   });
@@ -398,7 +405,8 @@ describe("a buy that is planned but not signed for a token that leaves the baske
     await editBasket(basketId, [{ token: mBTC, weightBps: 10_000 }]);
 
     expect(app.store.getExecution(eth)!.status).toBe("simulated");
-    expect(credits(strategy.id).filter((c) => c.source_execution_id)).toHaveLength(0);
+    // Only the unsigned BTC buy was retired; nothing of the ETH buy being signed is returned.
+    expect(credits(strategy.id).filter((c) => c.source_execution_id === eth)).toHaveLength(0);
     for (const status of ["signed", "submitted"] as const) {
       app.store.updateExecution(eth, { status });
       await editBasket(basketId, [
@@ -408,10 +416,10 @@ describe("a buy that is planned but not signed for a token that leaves the baske
       await editBasket(basketId, [{ token: mBTC, weightBps: 10_000 }]);
       expect(app.store.getExecution(eth)!.status).toBe(status);
     }
-    expect(credits(strategy.id).filter((c) => c.source_execution_id)).toHaveLength(0);
+    expect(credits(strategy.id).filter((c) => c.source_execution_id === eth)).toHaveLength(0);
   });
 
-  it("keeps a buy for a token that another basket of the same strategy still lists, and other strategies' buys", async () => {
+  it("an edit of one basket of a rotation retires that strategy's unsigned buys, never another strategy's", async () => {
     const w = await setupWallet();
     const a = await newBasket(
       [
@@ -445,20 +453,14 @@ describe("a buy that is planned but not signed for a token that leaves the baske
     const mine = legs.filter((l) => l.strategyId === res.body.id);
     expect(mine.map((l) => l.assetOut).sort()).toEqual([mBTC, mETH].sort());
 
-    // Basket A loses ETH, but B still lists it: only the BTC share is unaffected too, nothing is cancelled.
+    // Basket A loses ETH (B still lists it): the plans this strategy made with A as it was are retired, ETH's and BTC's alike.
     await editBasket(a, [{ token: mBTC, weightBps: 10_000 }]);
-    expect(legs.map((l) => app.store.getExecution(l.id)!.status)).toEqual(legs.map(() => "pending"));
-    // Basket A loses BTC (swapped for DOGE): the strategy's BTC buy goes back, the other strategy keeps its own.
-    await editBasket(a, [{ token: mDOGE, weightBps: 10_000 }]);
     const status = (l: Execution) => app.store.getExecution(l.id)!.status;
-    expect(mine.map((l) => [l.assetOut, status(l)]).sort()).toEqual(
-      [
-        [mBTC, "cancelled"],
-        [mETH, "pending"],
-      ].sort(),
-    );
+    expect(mine.map(status)).toEqual(["cancelled", "cancelled"]);
+    // The other strategy buys another basket: its buy is untouched.
     expect(legs.filter((l) => l.strategyId === other.body.id).map(status)).toEqual(["pending"]);
-    expect(credits(res.body.id).filter((c) => c.source_execution_id)).toHaveLength(1);
+    expect(credits(res.body.id).filter((c) => c.source_execution_id)).toHaveLength(2);
+    expect(credits(other.body.id).filter((c) => c.source_execution_id)).toHaveLength(0);
   });
 
   it("returns the stablecoin share's conversion when the share is dropped, and keeps the rest", async () => {
@@ -473,7 +475,8 @@ describe("a buy that is planned but not signed for a token that leaves the baske
 
     await editBasket(basketId, [{ token: mBTC, weightBps: 10_000 }]);
     expect(app.store.getExecution(cashLeg.id)!.status).toBe("cancelled");
-    expect(app.store.getExecution(legs.find((l) => l.assetOut === mBTC)!.id)!.status).toBe("pending");
+    // The BTC buy was planned at 70%: retired too, for the basket as it is now.
+    expect(app.store.getExecution(legs.find((l) => l.assetOut === mBTC)!.id)!.status).toBe("cancelled");
     expect(credits(strategy.id).filter((c) => c.source_execution_id === cashLeg.id)).toHaveLength(1);
   });
 
@@ -520,8 +523,10 @@ describe("a buy that is planned but not signed for a token that leaves the baske
     expect((await call("PUT", `/api/strategies/${id}`, { ...input, allocation: { mode: "basket", basketId: next } })).status).toBe(200);
 
     expect(app.store.getExecution(ids(legs, mETH))!.status).toBe("cancelled");
-    expect(app.store.getExecution(ids(legs, mBTC))!.status).toBe("pending");
-    expect(credits(id).filter((c) => c.source_execution_id)).toHaveLength(1);
+    // Planned from the old basket, the BTC buy is retired as well: the money is split by the new basket.
+    expect(app.store.getExecution(ids(legs, mBTC))!.status).toBe("cancelled");
+    expect(credits(id).filter((c) => c.source_execution_id)).toHaveLength(2);
+    expect(app.store.openCredits(id).every((c) => c.reservedFor === null)).toBe(true);
     expect(app.store.listEvents({ type: "strategies", limit: 5 }).some((e) => /now buys Only BTC/.test(e.message))).toBe(true);
   });
 });

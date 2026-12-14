@@ -202,11 +202,30 @@ describe("scanDeposits", () => {
     expect(decodeCursor(result.cursor).sigs[WALLET]).toBe(sig(1000));
   });
 
-  it("keeps the cursor and reports an error when a listed transaction cannot be fetched yet", async () => {
+  it("a listed transaction no node returns yet doesn't stop the scan: it is asked for again later, and its deposit found then", async () => {
+    vi.useFakeTimers({ now: 1_000_000, toFake: ["Date"] });
     const ledger: Ledger = { sigs: { [WALLET]: [sigInfo(sig(31), 110)] }, txs: { [sig(31)]: null }, tokenAccounts: {} };
-    fakeNode(ledger);
-    const previous = encodeCursor({ height: 100n, sigs: {} });
-    await expect(driver().scanDeposits(WALLET, previous, 130n)).rejects.toThrow(/not retrievable/);
+    const net = fakeNode(ledger);
+    const first = await driver().scanDeposits(WALLET, encodeCursor({ height: 100n, sigs: {} }), 130n);
+    expect(first.deposits).toEqual([]);
+    const cursor = decodeCursor(first.cursor);
+    expect(cursor.sigs[WALLET]).toBe(sig(31)); // the scan moved on
+    expect(cursor.retry?.[sig(31)]).toMatchObject({ slot: "110", attempts: 1, nextAt: 1_030_000 });
+
+    // Before its wait is over it isn't asked for (no tight loop on the same transaction).
+    const fetches = () => net.calls("getTransaction").length;
+    const before = fetches();
+    const waiting = await driver().scanDeposits(WALLET, first.cursor, 130n);
+    expect(fetches()).toBe(before);
+    expect(decodeCursor(waiting.cursor).retry?.[sig(31)]?.attempts).toBe(1);
+
+    // Later the node has it: the deposit is found and the retry is gone.
+    vi.setSystemTime(1_030_001);
+    ledger.txs[sig(31)] = nativeDeposit(110);
+    const later = await driver().scanDeposits(WALLET, waiting.cursor, 130n);
+    expect(later.deposits.map((d) => d.txHash)).toEqual([sig(31)]);
+    expect(decodeCursor(later.cursor).retry).toBeUndefined();
+    vi.useRealTimers();
   });
 
   it("does not move the cursor when nothing is new", async () => {

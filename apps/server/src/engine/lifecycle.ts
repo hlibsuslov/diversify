@@ -92,10 +92,13 @@ export class CloseError extends Error {
 }
 
 /** Applies the owner's pot choice to whatever is open in the pot now. Returns the number of credits moved. */
-function movePot(store: Store, s: StrategyRow, plan: ClosePotAction): number {
+function movePot(store: Store, s: StrategyRow, plan: ClosePotAction, released?: Map<string, bigint>): number {
   const open = store.openCredits(s.id);
   if (!open.length) return 0;
-  if (plan.action === "release")
+  // What leaves the pot here (real money), per asset: what a return or send then moves off the wallet, and nothing more.
+  if (released && plan.action !== "transfer") for (const c of open) if (!c.simulated) released.set(c.asset, (released.get(c.asset) ?? 0n) + BigInt(c.amount));
+  // Released in the books (return and send too: the withdrawals then move it off the wallet; a final investment's left-over too).
+  if (plan.action !== "transfer")
     return store.consumeCredits(
       open.map((c) => c.id),
       `released:${s.id}`,
@@ -126,13 +129,15 @@ function movePot(store: Store, s: StrategyRow, plan: ClosePotAction): number {
 }
 
 export interface CloseResult {
+  /** Real money released from the pot by this close, per asset (its unsigned buys' refunds included). */
+  released: Map<string, bigint>;
   cancelled: number;
   moved: number;
   supersededRuns: number;
   lifecycle: StrategyLifecycle;
 }
 
-export function closeStrategy(store: Store, s: StrategyRow, plan: ClosePotAction): CloseResult {
+export function closeStrategy(store: Store, s: StrategyRow, plan: ClosePotAction, opts: { keepUnsigned?: boolean } = {}): CloseResult {
   if (isClosed(s)) throw new CloseError("already_closed", "This strategy is already closed", "Nothing to do; its history stays readable.");
   if (plan.action === "transfer") {
     const target = store.getStrategy(plan.strategyId);
@@ -147,7 +152,8 @@ export function closeStrategy(store: Store, s: StrategyRow, plan: ClosePotAction
   return store.transaction(() => {
     store.setStrategyLifecycle(s.id, "closing", plan);
     let cancelled = 0;
-    for (const l of legs(store, s.id, CANCELLABLE, true)) {
+    // A final investment's own buys were just planned: they are what the owner asked for, not left-overs to cancel.
+    for (const l of opts.keepUnsigned ? [] : legs(store, s.id, CANCELLABLE, true)) {
       const moved = store.transitionExecution(l.id, CANCELLABLE, { status: "cancelled", error: "Cancelled: the strategy was closed", nextAttemptAt: 0 });
       if (moved) {
         settleUnspent(store, moved, "cancelled: the strategy was closed");
@@ -161,9 +167,10 @@ export function closeStrategy(store: Store, s: StrategyRow, plan: ClosePotAction
         )
         .run(new Date().toISOString(), s.id).changes,
     );
-    const moved = movePot(store, s, plan);
+    const released = new Map<string, bigint>();
+    const moved = movePot(store, s, plan, released);
     const lifecycle = finishIfSettled(store, s.id);
-    return { cancelled, moved, supersededRuns, lifecycle };
+    return { released, cancelled, moved, supersededRuns, lifecycle };
   });
 }
 

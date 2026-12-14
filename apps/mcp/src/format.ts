@@ -394,8 +394,12 @@ export function executionsText(executions: Execution[], total: number, lookup: A
         ? ` -> ${units(e.actualOut ?? e.expectedOut, info(e.chain, e.assetOut))}${e.actualOut === null && e.expectedOut !== null ? " (expected)" : unproven ? " (guaranteed minimum, not measured)" : ""}${e.delivery === "direct" && e.toAddress ? ` paid straight to ${shortAddress(e.toAddress)}` : ""}`
         : "";
       const via = e.dex ? ` via ${e.dex}` : "";
-      const err = e.error ? ` | error: ${untrusted(e.error, 160)}` : "";
-      return `${e.createdAt} ${e.mode.toUpperCase()} ${e.kind} ${e.status} ${e.chain}: ${units(e.amountIn, info(e.chain, e.assetIn))}${out}${via} (${usd(e.usdValue)})${e.txHash ? ` tx ${shortAddress(e.txHash)}` : ""}${err} [id ${e.id}]`;
+      const err = e.error ? ` | error${e.errorCode ? ` ${e.errorCode}` : ""}: ${untrusted(e.error, 160)}` : "";
+      // The lifecycle as codes: where it stands, whether anything was ever signed, and (transfers) where the funds are.
+      const life = e.phase
+        ? ` phase ${e.phase}${e.transactionSubmitted === false ? ", nothing signed" : ""}${e.fundsStatus ? `, funds ${e.fundsStatus}` : ""}${e.groupId ? `, group ${safeText(e.groupId, 100)}` : ""}`
+        : "";
+      return `${e.createdAt} ${e.mode.toUpperCase()} ${e.kind} ${e.status} ${e.chain}: ${units(e.amountIn, info(e.chain, e.assetIn))}${out}${via} (${usd(e.usdValue)})${e.txHash ? ` tx ${shortAddress(e.txHash)}` : ""}${life}${err} [id ${e.id}]`;
     }),
   );
 }
@@ -421,7 +425,10 @@ export function analyticsText(a: Analytics): string {
 export function eventsText(events: EventEntry[]): string {
   return lines(
     "Events (newest first as returned by the server)",
-    events.map((e) => `${e.ts} ${e.level.toUpperCase()} ${safeText(e.type, 40)}: ${untrusted(e.message, 200)}`),
+    events.map(
+      (e) =>
+        `${e.ts} ${e.level.toUpperCase()} ${safeText(e.type, 40)}${e.category ? ` [${e.category}]` : ""}: ${untrusted(e.message, 200)}${e.count && e.count > 1 ? ` (x${e.count}, last ${e.lastTs ?? e.ts}${Array.isArray(e.data?.wallets) ? `, ${(e.data.wallets as unknown[]).length} wallet(s)` : ""})` : ""}`,
+    ),
   );
 }
 

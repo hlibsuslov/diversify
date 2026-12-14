@@ -1012,6 +1012,7 @@ export function buildStrategies(): Strategy[] {
   const base = {
     stockRules: { tradingHours: "market_hours" as const, maxPremiumPct: 2, closedMarket: "wait" as const },
     unavailableFunds: "keep" as const,
+    onClose: "ask" as const,
     rebalance: "drift" as const,
     catchUpBps: 10_000,
     maxAssetsPerBuy: 1,

@@ -3,6 +3,8 @@ import {
   basketDiffIsEmpty,
   catchUpOf,
   CHAINS,
+  eventCategory,
+  type EventCategory,
   defaultSources,
   diffBasket,
   mergeSources,
@@ -479,8 +481,20 @@ export class Store {
       amount: String(r.amount),
       simulated: Boolean(r.simulated),
       reservedFor: str(r.reserved_for),
+      sourceExecutionId: str(r.source_execution_id),
+      sourceBatchId: str(r.source_batch_id),
       createdAt: String(r.created_at),
     }));
+  }
+  /**
+   * Makes reserved credits free again (any leg may spend them), only those still open and still reserved for the token read:
+   * nothing spent or moved meanwhile is touched. Returns how many changed.
+   */
+  releaseReservations(credits: { id: string; reservedFor: string }[]): number {
+    const stmt = this.db.prepare("UPDATE credits SET reserved_for = NULL WHERE id = ? AND batch_id IS NULL AND reserved_for = ?");
+    let n = 0;
+    for (const c of credits) n += Number(stmt.run(c.id, c.reservedFor).changes);
+    return n;
   }
   /** Marks credits as spent (or ignored). Only credits still open are taken: a batch can't double-spend. */
   consumeCredits(ids: string[], batchId: string): number {
@@ -977,28 +991,51 @@ export class Store {
 
   // ---------------- events ----------------
 
+  /**
+   * Writes an event. A system event (not financial, not security) that repeats one written in the last 15 minutes under the same
+   * group key adds to that row (count, last time, the wallets it touched) instead of another row; everything else is a row of its own.
+   */
   insertEvent(level: EventEntry["level"], type: string, message: string, data: Record<string, unknown> | null): EventEntry {
     const ts = now();
+    const category = eventCategory(type, level);
+    const groupKey =
+      category === "system" && level !== "info"
+        ? typeof data?.groupKey === "string"
+          ? data.groupKey
+          : `${type}|${level}|${message.replace(/[1-9A-HJ-NP-Za-km-z]{24,}|0x[0-9a-fA-F]{8,}|\d+(\.\d+)?/g, "#")}`
+        : null;
+    if (groupKey) {
+      const since = new Date(Date.now() - EVENT_GROUP_MS).toISOString();
+      const row = this.db.prepare("SELECT * FROM events WHERE group_key = ? AND COALESCE(last_ts, ts) >= ? ORDER BY id DESC LIMIT 1").get(groupKey, since) as
+        | Row
+        | undefined;
+      if (row) {
+        const prev = json<Record<string, unknown> | null>(row.data, null) ?? {};
+        const wallets = new Set([...((prev.wallets as string[] | undefined) ?? []), ...(typeof data?.walletId === "string" ? [data.walletId] : [])]);
+        const merged = { ...prev, ...data, ...(wallets.size ? { wallets: [...wallets].slice(0, 50) } : {}) };
+        this.db
+          .prepare("UPDATE events SET count = count + 1, last_ts = ?, message = ?, data = ? WHERE id = ?")
+          .run(ts, message, JSON.stringify(merged), Number(row.id));
+        return eventRow({ ...row, count: Number(row.count) + 1, last_ts: ts, message, data: JSON.stringify(merged) });
+      }
+    }
+    const stored = groupKey && typeof data?.walletId === "string" ? { ...data, wallets: [data.walletId] } : data;
     const res = this.db
-      .prepare("INSERT INTO events (ts, level, type, message, data) VALUES (?, ?, ?, ?, ?)")
-      .run(ts, level, type, message, data ? JSON.stringify(data) : null);
-    return { id: Number(res.lastInsertRowid), ts, level, type, message, data };
+      .prepare("INSERT INTO events (ts, level, type, message, data, group_key) VALUES (?, ?, ?, ?, ?, ?)")
+      .run(ts, level, type, message, stored ? JSON.stringify(stored) : null, groupKey);
+    return { id: Number(res.lastInsertRowid), ts, level, type, message, data: stored, category, count: 1, lastTs: null };
   }
-  listEvents(q: { level?: string; type?: string; limit: number; beforeId?: number }): EventEntry[] {
+  listEvents(q: { level?: string; type?: string; category?: EventCategory; limit: number; beforeId?: number }): EventEntry[] {
     const where: string[] = [];
     const args: (string | number)[] = [];
     if (q.level) where.push("level = ?"), args.push(q.level);
     if (q.type) where.push("type = ?"), args.push(q.type);
     if (q.beforeId) where.push("id < ?"), args.push(q.beforeId);
     const w = where.length ? `WHERE ${where.join(" AND ")}` : "";
-    return (this.db.prepare(`SELECT * FROM events ${w} ORDER BY id DESC LIMIT ?`).all(...args, q.limit) as Row[]).map((r) => ({
-      id: Number(r.id),
-      ts: String(r.ts),
-      level: r.level as EventEntry["level"],
-      type: String(r.type),
-      message: String(r.message),
-      data: json(r.data, null),
-    }));
+    // The category is worked out from type and level: read a little more and filter, up to the limit.
+    const limit = q.category ? Math.min(q.limit * 5, 2_500) : q.limit;
+    const rows = (this.db.prepare(`SELECT * FROM events ${w} ORDER BY id DESC LIMIT ?`).all(...args, limit) as Row[]).map(eventRow);
+    return (q.category ? rows.filter((e) => e.category === q.category) : rows).slice(0, q.limit);
   }
   /**
    * Keeps the newest `keep` events and, with `maxAgeDays` > 0, drops operational entries older than that. Audit entries
@@ -1102,6 +1139,9 @@ export interface CreditRow {
   simulated: boolean;
   /** The token this money is kept for (policy "keep"), or null: any leg may spend it. */
   reservedFor: string | null;
+  /** Where a reservation came from: the buy that gave the money back, or the batch that kept it (to tell a stale plan). */
+  sourceExecutionId?: string | null;
+  sourceBatchId?: string | null;
   createdAt: string;
 }
 
@@ -1112,6 +1152,8 @@ export interface StoredPlan {
   simulated?: boolean;
   cashKeptUsd?: number;
   gasTopUp?: string | null;
+  /** The plan-relevant configuration the batch was planned with (engine/replan.ts); absent on batches from older versions. */
+  configFingerprint?: string;
 }
 export interface BatchRow {
   id: string;
@@ -1151,6 +1193,7 @@ function strategyRow(r: Row): StrategyRow {
     ...config,
     // Configs from before these policies: money of a token that can't be bought stays for it; closed-market stock buys wait.
     unavailableFunds: config.unavailableFunds ?? "keep",
+    onClose: config.onClose ?? "ask",
     stockRules: { ...config.stockRules, closedMarket: config.stockRules?.closedMarket ?? "wait" },
     catchUpBps,
     rebalance: rebalanceOf(catchUpBps),
@@ -1276,6 +1319,65 @@ export function publicExecution(e: ExecutionRow): Execution {
     rentNative: sum(txs.filter((t) => t.state === "confirmed").map((t) => t.rentNative)),
     approveFeeNative: sum(txs.filter((t) => t.label.startsWith("approve") && t.fee !== undefined).map((t) => t.fee)),
     note: typeof params.note === "string" ? params.note : null,
+    ...lifecycleOf(e.status, params, txs.length, e.error, e.attempts, e.kind),
+  };
+}
+
+/** The derived lifecycle fields of an execution (see Execution.phase and fundsStatus). */
+function lifecycleOf(
+  status: ExecutionStatus,
+  params: Record<string, unknown>,
+  signedTxs: number,
+  error: string | null,
+  attempts: number,
+  kind: Execution["kind"],
+): Pick<Execution, "phase" | "transactionSubmitted" | "fundsStatus" | "errorCode" | "errorDetail" | "groupId"> {
+  const waiting = typeof params.rpcWaitSince === "number" ? "rpc" : params.waitingFor;
+  const phase: NonNullable<Execution["phase"]> =
+    status === "pending"
+      ? waiting === "rpc"
+        ? "WAITING_FOR_RPC"
+        : waiting === "gas"
+          ? "WAITING_FOR_GAS"
+          : waiting === "vault"
+            ? "WAITING_FOR_VAULT"
+            : attempts === 0 && !error
+              ? "CREATED"
+              : "VALIDATING"
+      : status === "quoted"
+        ? "VALIDATING"
+        : status === "simulated"
+          ? "READY_TO_SIGN"
+          : status === "signed"
+            ? "SIGNED"
+            : status === "submitted"
+              ? "CONFIRMING"
+              : status === "confirmed"
+                ? "CONFIRMED"
+                : status === "failed"
+                  ? "FAILED"
+                  : status === "cancelled"
+                    ? "CANCELLED"
+                    : status === "skipped"
+                      ? "SKIPPED"
+                      : "HELD";
+  const transfer = kind === "withdraw" || kind === "forward";
+  const fundsStatus: Execution["fundsStatus"] = !transfer
+    ? null
+    : status === "confirmed"
+      ? "TRANSFERRED"
+      : signedTxs === 0
+        ? "NOT_SENT"
+        : status === "signed" || status === "submitted"
+          ? "IN_FLIGHT"
+          : "UNVERIFIED";
+  return {
+    phase,
+    transactionSubmitted: signedTxs > 0,
+    fundsStatus,
+    errorCode: typeof params.errorCode === "string" ? params.errorCode : null,
+    errorDetail: typeof params.errorDetail === "string" ? params.errorDetail : null,
+    groupId: typeof params.groupId === "string" ? params.groupId : null,
   };
 }
 
@@ -1387,5 +1489,24 @@ function runRow(r: Row): RunRow {
     error: str(r.error),
     createdAt: String(r.created_at),
     updatedAt: String(r.updated_at),
+  };
+}
+
+/** Repeats of one system event within this window are one row. */
+const EVENT_GROUP_MS = 15 * 60_000;
+
+function eventRow(r: Row): EventEntry {
+  const level = r.level as EventEntry["level"];
+  const type = String(r.type);
+  return {
+    id: Number(r.id),
+    ts: String(r.ts),
+    level,
+    type,
+    message: String(r.message),
+    data: json(r.data, null),
+    category: eventCategory(type, level),
+    count: r.count === undefined || r.count === null ? 1 : Number(r.count),
+    lastTs: r.last_ts ? String(r.last_ts) : null,
   };
 }

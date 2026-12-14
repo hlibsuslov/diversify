@@ -61,7 +61,12 @@ export interface Settlement {
  * Gives back to the pot what a settled buy did not spend, once. Safe to call again: the credit is unique per execution.
  * Money of a simulated deposit goes back as simulated money. A buy whose strategy is gone has no pot to go back to.
  */
-export function settleUnspent(store: Store, e: ExecutionRow, reason: string, opts: { expiredVerified?: boolean } = {}): Settlement {
+export function settleUnspent(
+  store: Store,
+  e: ExecutionRow,
+  reason: string,
+  opts: { expiredVerified?: boolean /** Back as free money, not kept for the leg's token: its plan was superseded. */; free?: boolean } = {},
+): Settlement {
   if (!isPotFunded(e)) return { returned: 0n, held: "not pot money" };
   if (!store.getStrategy(e.strategyId!)) return { returned: 0n, held: "the strategy was deleted" };
   const spend = spendState(e, opts);
@@ -71,7 +76,8 @@ export function settleUnspent(store: Store, e: ExecutionRow, reason: string, opt
   // Policy "keep": the money of a basket token's buy stays its own (reserved for the token) instead of going to the whole pot.
   const strategy = store.getStrategy(e.strategyId!)!;
   const legToken = typeof e.params.legToken === "string" ? e.params.legToken : e.assetOut;
-  const reservedFor = strategy.unavailableFunds !== "redistribute" && e.kind === "auto_buy" && e.params.cash !== true && legToken ? legToken : null;
+  const reservedFor =
+    !opts.free && strategy.unavailableFunds !== "redistribute" && e.kind === "auto_buy" && e.params.cash !== true && legToken ? legToken : null;
   const added = store.addCredit({
     strategyId: e.strategyId!,
     walletId: e.walletId,
@@ -85,6 +91,6 @@ export function settleUnspent(store: Store, e: ExecutionRow, reason: string, opt
   });
   if (!added) return { returned: 0n, held: "already returned" };
   // A buy that bought nothing leaves its token owed (catch-up off, money not reserved for it); a partial one bought its token.
-  if (spend.amount === 0n && reservedFor === null) oweReturned(store, e);
+  if (spend.amount === 0n && reservedFor === null && !opts.free) oweReturned(store, e);
   return { returned: refund };
 }

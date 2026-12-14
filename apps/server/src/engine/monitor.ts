@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { normalizeError } from "../lib/errors.ts";
 import { CHAINS, formatUnits, normalizeAsset, type ChainKey } from "@diversify/shared";
 import { errorMessage, type ChainRegistry } from "../chains/registry.ts";
 import type { ScanResult } from "../chains/types.ts";
@@ -88,6 +89,9 @@ interface ChainState {
  * kept in memory and written at most once a minute (and on shutdown): losing it only means re-scanning a few blocks,
  * and deposits are deduplicated on insert, so nothing can be processed twice.
  */
+
+/** A deposit wallet whose strategies are all off (or closed), with nothing in flight, is scanned at most this often. */
+const IDLE_WALLET_SCAN_MS = 10 * 60_000;
 export class DepositMonitor {
   private timers = new Map<ChainKey, NodeJS.Timeout>();
   private running = new Set<ChainKey>();
@@ -97,6 +101,8 @@ export class DepositMonitor {
   private persistedAt = new Map<string, number>();
   /** Wallets scanned (or tried) at least once by this process: only the others are woken early. */
   private attempted = new Set<string>();
+  /** When each wallet was last scanned: a wallet whose strategies are all off is scanned less often (see IDLE_WALLET_SCAN_MS). */
+  private lastScanAt = new Map<string, number>();
   private watcher: NodeJS.Timeout | null = null;
   private stopped = true;
   private store: Store;
@@ -205,7 +211,7 @@ export class DepositMonitor {
   }
 
   private async loop(chain: ChainKey): Promise<void> {
-    const result = await this.tick(chain).catch((): TickResult => ({ ok: false, behind: false }));
+    const result = await this.tick(chain, { scheduled: true }).catch((): TickResult => ({ ok: false, behind: false }));
     this.schedule(chain, this.delayAfter(chain, result));
   }
 
@@ -237,9 +243,9 @@ export class DepositMonitor {
   }
 
   /** Scans one chain now. Exposed for tests and the "rescan" action. */
-  async tick(chain: ChainKey): Promise<TickResult> {
+  async tick(chain: ChainKey, opts: { scheduled?: boolean } = {}): Promise<TickResult> {
     if (this.running.has(chain)) return { ok: true, behind: this.state(chain).behind };
-    const run = this.runTick(chain);
+    const run = this.runTick(chain, opts.scheduled === true);
     this.inflight.add(run);
     try {
       return await run;
@@ -248,7 +254,7 @@ export class DepositMonitor {
     }
   }
 
-  private async runTick(chain: ChainKey): Promise<TickResult> {
+  private async runTick(chain: ChainKey, scheduled = false): Promise<TickResult> {
     const state = this.state(chain);
     const wallets = this.depositWallets(chain);
     if (wallets.length === 0) {
@@ -273,7 +279,18 @@ export class DepositMonitor {
       }
       const safe = await driver.getSafeHeight();
       this.chains.reportOk(chain, safe);
+      // Wallets whose strategies are all off, with nothing of theirs in flight, are scanned every IDLE_WALLET_SCAN_MS:
+      // deposits to them are still recorded, but nothing waits on them, so they don't cost an active strategy's RPC budget.
+      const strategies = this.store.listStrategies();
+      const investing = new Set(strategies.filter((s) => s.enabled).map((s) => s.walletId));
+      // Only wallets whose strategies are all off (or closed): a wallet with no strategy yet is where a new one may start.
+      const withStrategies = new Set(strategies.map((s) => s.walletId));
+      const busy = new Set(this.store.executionsByStatus(["pending", "quoted", "simulated", "signed", "submitted"]).map((e) => e.walletId));
       for (const wallet of wallets) {
+        const idle = withStrategies.has(wallet.id) && !investing.has(wallet.id) && !busy.has(wallet.id) && this.store.getCursor(wallet.id) !== null;
+        // Only the timer's scans thin out; a rescan asked for (and the first scan of a wallet) always reads everything.
+        if (scheduled && idle && Date.now() - (this.lastScanAt.get(wallet.id) ?? 0) < IDLE_WALLET_SCAN_MS) continue;
+        this.lastScanAt.set(wallet.id, Date.now());
         try {
           const left = await this.scanWallet(wallet, safe);
           if (left > 0n) behind = true;
@@ -281,9 +298,14 @@ export class DepositMonitor {
         } catch (err) {
           ok = false;
           state.error = errorMessage(err);
-          this.bus.logThrottled(`scan:${wallet.id}`, 60_000, "warn", "monitor.scan", `Scan failed for ${wallet.label}: ${errorMessage(err)}`, {
+          // One line per chain and kind of failure, counting the wallets it hit: twenty identical scan errors read as one.
+          const n = normalizeError(err);
+          this.bus.logThrottled(`scan:${wallet.id}`, 60_000, "warn", "monitor.scan", `${CHAINS[chain].name} deposit scan: ${errorMessage(err)}`, {
             walletId: wallet.id,
             chain,
+            code: n.code,
+            detail: n.detail,
+            groupKey: `monitor.scan|${chain}|${n.code}`,
           });
         }
       }
@@ -367,6 +389,19 @@ export class DepositMonitor {
         if (ours) own.set(row.id, ours);
         out.push(row);
         planDeposit(this.store, wallet, row); // only confirmed deposits are planned
+        // Money arriving on the wallet of strategies that are all closed is recorded, never invested by them and never sent back
+        // to its sender by itself: the owner is told, and decides.
+        if (!ignored) {
+          const own = this.store.listStrategies().filter((s) => s.walletId === wallet.id);
+          if (own.length > 0 && own.every((s) => s.lifecycle === "closing" || s.lifecycle === "archived")) {
+            this.bus.log(
+              "warn",
+              "deposit.closed_wallet",
+              `Funds arrived on ${wallet.label}, the wallet of a closed strategy: they stay on the wallet and are not invested. Send them or start a strategy on it.`,
+              { walletId: wallet.id, depositId: row.id, asset: row.asset, amount: row.amount },
+            );
+          }
+        }
       }
       if (result.cursor !== stored) this.store.setCursor(wallet.id, result.cursor);
       this.storeProbe(wallet.id, nextProbe);

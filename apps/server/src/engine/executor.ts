@@ -1,4 +1,7 @@
 import { CHAINS, formatUnits, NATIVE, type ExecutionStatus } from "@diversify/shared";
+import { withRpcPriority } from "../lib/rpc-priority.ts";
+import { JupiterError } from "../chains/solana/jupiter.ts";
+import { normalizeError } from "../lib/errors.ts";
 import type { Config } from "../config.ts";
 import { errorMessage, type ChainRegistry } from "../chains/registry.ts";
 import {
@@ -26,6 +29,7 @@ import { isPotFunded, potAmount, settleUnspent } from "./settlement.ts";
 import { applyLimits } from "./limits.ts";
 import { isUsMarketOpen, nextUsMarketOpen, stockLegWaits } from "./market-hours.ts";
 import type { StrategyRow } from "../db/store.ts";
+import { SUPERSEDED, isStaleBuy } from "./replan.ts";
 import type { PriceService } from "./prices.ts";
 
 /** Policy outcome: the trade is deliberately not made (limits, price impact, liquidity). */
@@ -57,6 +61,12 @@ const IN_FLIGHT: ExecutionStatus[] = ["signed", "submitted"];
 /** Before anything is signed an operator may still cancel; from "simulated" on, the engine owns the execution. */
 const PRE_SIGN: ExecutionStatus[] = ["pending", "quoted", "simulated"];
 const MAX_ATTEMPTS = 5;
+/**
+ * Before anything is signed, an RPC or network failure is not a failed attempt: the operation waits for the network (growing
+ * waits from 15 s to 5 min) and its attempts stay for real failures. It gives up only after this long without a usable network.
+ */
+const RPC_WAIT_WINDOW_MS = 6 * 3_600_000;
+const RPC_WAIT_BASE_MS = 15_000;
 /** First retry delay of an error that may pass, and of an outside service that is down or rate-limiting. */
 const RETRY_BASE_MS = 5_000;
 const INFRA_RETRY_BASE_MS = 30_000;
@@ -216,8 +226,12 @@ export class Executor {
 
   private async step(e: ExecutionRow): Promise<void> {
     try {
-      if (e.status === "pending" || e.status === "quoted" || e.status === "simulated") await this.begin(e);
-      else if (e.status === "signed" || e.status === "submitted") await this.track(e);
+      // Confirming what was sent and moving the owner's money out go before buys and background scans at a shared RPC.
+      const urgent = e.status === "signed" || e.status === "submitted" || e.kind === "withdraw" || e.kind === "forward";
+      await withRpcPriority(urgent ? 0 : 1, async () => {
+        if (e.status === "pending" || e.status === "quoted" || e.status === "simulated") await this.begin(e);
+        else if (e.status === "signed" || e.status === "submitted") await this.track(e);
+      });
     } catch (err) {
       let current: ExecutionRow | null;
       try {
@@ -248,6 +262,24 @@ export class Executor {
       this.advance(e, PRE_SIGN, { status: "skipped", error: "Not bought: its money was already returned to the pot" });
       return;
     }
+    if (this.superseded(e)) return;
+    // Sending everything: the chain's coin goes last. The other assets of the same withdrawal pay their fees in it, so it waits
+    // until none of them is still to be sent (and is then sent as what is left, after the fee).
+    if (e.kind === "withdraw" && e.assetIn === NATIVE && typeof e.params.groupId === "string") {
+      const pending = this.store.db
+        .prepare(
+          "SELECT COUNT(*) n FROM executions WHERE kind = 'withdraw' AND wallet_id = ? AND id != ? AND asset_in != ? AND json_extract(params, '$.groupId') = ? AND status IN ('pending', 'quoted', 'simulated', 'signed', 'submitted', 'held')",
+        )
+        .get(e.walletId, e.id, NATIVE, e.params.groupId) as { n: number };
+      if (Number(pending.n) > 0) {
+        this.advance(e, PRE_SIGN, {
+          status: "pending",
+          error: "Waiting for the other assets of this withdrawal to go first",
+          nextAttemptAt: Date.now() + 10_000,
+        });
+        return;
+      }
+    }
     const opens = this.stockSessionClosed(e);
     if (opens) return this.waitForSession(e, PRE_SIGN, opens, e.attempts);
     // A token set aside (no route, no reference price, …) is not asked about again before its next check: the buy goes straight
@@ -261,7 +293,8 @@ export class Executor {
     // A buy that will be signed waits while the vault is locked, without quoting and without using an attempt: nothing can sign
     // it, and asking the DEX meanwhile only spends its rate limit. It goes on by itself once the vault is unlocked.
     if ((mode === "live" || e.chain === "mock") && wallet.secret && !this.vault.unlocked) {
-      this.advance(e, PRE_SIGN, { status: "pending", error: VAULT_WAIT, nextAttemptAt: Date.now() + VAULT_WAIT_MS });
+      const waiting = this.advance(e, PRE_SIGN, { status: "pending", error: VAULT_WAIT, nextAttemptAt: Date.now() + VAULT_WAIT_MS });
+      if (waiting && waiting.params.waitingFor !== "vault") this.noteError(waiting, { waitingFor: "vault" });
       this.bus.logThrottled("vault:locked", 30 * 60_000, "warn", "executor.vault_locked", `${VAULT_WAIT}.`, { executionId: e.id });
       return;
     }
@@ -276,15 +309,44 @@ export class Executor {
     const quoted = this.advance(e, PRE_SIGN, { ...prepared.patch, status: "quoted", error: null });
     if (!quoted) return;
     e = quoted;
+    // The network answered: a later wait for it starts its window afresh.
+    if (e.params.rpcWaitSince !== undefined || e.params.waitingFor !== undefined) {
+      this.noteError(e, { rpcWaitSince: undefined, rpcWaits: undefined, errorCode: undefined, errorDetail: undefined, waitingFor: undefined });
+    }
 
     const dryRun = mode === "paper" && e.chain !== "mock";
     if (dryRun) return this.paperFill(e, wallet, driver, prepared.txs);
 
     if (!wallet.secret) throw new PermanentError("Watch-only wallet: import its private key to trade");
     this.assertLiveAllowed(e);
+    // Last look before signing: the strategy may have been reconfigured while this buy was quoted.
+    if (this.superseded(e)) return;
     const committed = this.advance(e, ["quoted"], { status: "simulated" });
     if (!committed) return;
     await this.signAndSend(committed, wallet, driver, prepared.txs, 0);
+  }
+
+  /**
+   * A pot buy planned with an earlier configuration of its strategy (replan.ts) is not signed: it is cancelled and its money goes
+   * back to the pot as free money, for the current plan. Only before signing (pending or quoted); true when it was retired.
+   */
+  private superseded(e: ExecutionRow): boolean {
+    if (e.status !== "pending" && e.status !== "quoted") return false;
+    const s = e.strategyId ? this.store.getStrategy(e.strategyId) : null;
+    if (!s || !isStaleBuy(this.store, s, e)) return false;
+    const moved = this.store.transaction(() => {
+      const next = this.store.transitionExecution(e.id, ["pending", "quoted"], { status: "cancelled", error: `Cancelled: ${SUPERSEDED}`, nextAttemptAt: 0 });
+      if (next) settleUnspent(this.store, next, SUPERSEDED, { free: true });
+      return next;
+    });
+    if (moved) {
+      this.bus.publish({ type: "execution", execution: publicExecution(moved) });
+      this.bus.log("info", "executor.superseded", `${s.name}: a buy planned before the strategy's last change was not signed; its money is back in the pot`, {
+        executionId: e.id,
+        strategyId: s.id,
+      });
+    }
+    return true;
   }
 
   /** Moves an execution on only while it is still in one of `from`; null when someone else (a cancel) got there first. */
@@ -422,8 +484,11 @@ export class Executor {
   private async prepareBuy(e: ExecutionRow, wallet: WalletRow, driver: ChainDriver): Promise<Prepared> {
     const settings = this.store.getSettings();
     const strategy = e.strategyId ? this.store.getStrategy(e.strategyId) : null;
-    // A one-time run's buys were confirmed for this batch and go ahead while the strategy itself is off.
-    if (e.kind === "auto_buy" && (!strategy || !(strategy.enabled || typeof e.params.runId === "string")))
+    // A one-time run's buys were confirmed for this batch and go ahead while the strategy itself is off; so do the buys of a
+    // final investment the owner chose when closing it.
+    const finalInvestment =
+      strategy?.lifecycle === "closing" && (this.store.closePlanOf(strategy.id) as { action?: string } | null)?.action === "final_investment";
+    if (e.kind === "auto_buy" && (!strategy || !(strategy.enabled || typeof e.params.runId === "string" || finalInvestment)))
       throw new SkipError("Strategy was disabled or deleted");
     const assetOut = e.assetOut!;
     const realFunds = !this.simulatedFunds(e);
@@ -1103,6 +1168,15 @@ export class Executor {
   }
 
   /** Merges values into the execution's params (they are not part of the status patches). */
+  /** Diagnostics only (the error's code and detail, how long it waited for the network): never fails the step that notes them. */
+  private noteError(e: ExecutionRow, values: Record<string, unknown>): void {
+    try {
+      this.setParams(e, values);
+    } catch {
+      // A failed write here loses a detail, not money: the step's own outcome was already saved.
+    }
+  }
+
   private setParams(e: ExecutionRow, values: Record<string, unknown>): void {
     const params = { ...this.store.getExecution(e.id)!.params, ...values };
     this.store.db.prepare("UPDATE executions SET params = ? WHERE id = ?").run(JSON.stringify(params), e.id);
@@ -1148,7 +1222,8 @@ export class Executor {
     }
     if (err instanceof WaitForGasError) {
       // Not a failed attempt: retried every few minutes for as long as it takes, nothing is lost meanwhile.
-      this.save(e, { status: "pending", error: message, attempts: Math.max(0, e.attempts - 1), nextAttemptAt: Date.now() + GAS_WAIT_MS });
+      const row = this.save(e, { status: "pending", error: message, attempts: Math.max(0, e.attempts - 1), nextAttemptAt: Date.now() + GAS_WAIT_MS });
+      this.noteError(row, { waitingFor: "gas" });
       this.bus.logThrottled(
         `gas:${e.walletId}`,
         30 * 60_000,
@@ -1169,6 +1244,36 @@ export class Executor {
       return;
     }
     const failure = classifyFailure(err);
+    const normalized = normalizeError(err);
+    // Nothing signed yet and the network is the problem: wait for it instead of spending an attempt (a withdrawal used to fail after
+    // five RPC rate limits in a row, with nothing ever sent).
+    // (An aggregator's outage keeps its own bounded attempts: its quotes are what a buy is, and the pot gets its money back sooner.)
+    if (
+      failure.class === "infrastructure" &&
+      !(err instanceof JupiterError) &&
+      e.txs.length === 0 &&
+      (e.status === "pending" || e.status === "quoted") &&
+      !(err instanceof PermanentError)
+    ) {
+      const since = typeof e.params.rpcWaitSince === "number" ? e.params.rpcWaitSince : Date.now();
+      const waits = (typeof e.params.rpcWaits === "number" ? e.params.rpcWaits : 0) + 1;
+      if (Date.now() - since < RPC_WAIT_WINDOW_MS) {
+        const wait = Math.max((normalized.retryAfterSeconds ?? 0) * 1000, backoffMs(RPC_WAIT_BASE_MS, waits - 1, RETRY_CAP_MS));
+        const row = this.save(e, {
+          status: "pending",
+          attempts: Math.max(0, e.attempts - 1),
+          error: `Waiting for the network: ${normalized.message}`,
+          nextAttemptAt: Date.now() + wait,
+        });
+        this.noteError(row, { rpcWaitSince: since, rpcWaits: waits, errorCode: normalized.code, errorDetail: normalized.detail });
+        this.bus.logThrottled(`rpcwait:${e.chain}`, 5 * 60_000, "warn", "rpc.wait", `${CHAINS[e.chain].name} RPC: ${normalized.message}`, {
+          executionId: e.id,
+          code: normalized.code,
+        });
+        return;
+      }
+    }
+    if (e.txs.length === 0) this.noteError(e, { errorCode: normalized.code, errorDetail: normalized.detail });
     const autoBuy = e.kind === "auto_buy" && isPotFunded(e) && e.assetOut !== null;
     // The token itself can't be bought (no route, not tradable): asking again in a few seconds can't change that. The buy goes back
     // to the pot at once, the token is set aside with a growing wait, and the rest of the basket goes on.

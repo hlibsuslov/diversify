@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { EllipsisVerticalIcon, KeyRoundIcon, LinkIcon, SendIcon, Trash2Icon } from "lucide-react";
+import { EllipsisVerticalIcon, KeyRoundIcon, LinkIcon, RefreshCwIcon, SendIcon, StarIcon, Trash2Icon } from "lucide-react";
 import { toast } from "sonner";
 import { formatUnits, type Balance, type Strategy, type Wallet } from "@diversify/shared";
 import { Badge } from "@/components/ui/badge";
@@ -15,12 +15,35 @@ import { Address } from "@/components/common/address";
 import { TokenIcon } from "@/components/common/token-icon";
 import { ChainBadge } from "@/components/common/chain-badge";
 import { ConfirmDialog } from "@/components/common/confirm-dialog";
-import { ErrorState } from "@/components/common/states";
-import { useDeleteWallet, useUpdateWallet, useWalletBalances } from "@/hooks/use-wallets";
-import { formatUsd } from "@/lib/format";
+import { useDeleteWallet, usePrimaryWallets, useSetPrimaryWallet, useUpdateWallet, useWalletBalances } from "@/hooks/use-wallets";
+import { formatUsd, timeAgo } from "@/lib/format";
 import { useT, type MessageKey } from "@/lib/i18n";
 import { GasLine } from "./gas-line";
 import { cn } from "@/lib/utils";
+
+/** A balance that couldn't be read: one plain sentence, when it is tried again, Retry, and the server's detail folded away. */
+function BalanceError({ error, onRetry }: { error: unknown; onRetry: () => void }) {
+  const t = useT();
+  const detail = error instanceof Error ? error.message : null;
+  return (
+    <div className="flex flex-col gap-2 rounded-lg border border-dashed p-3 text-sm" role="alert">
+      <p className="font-medium">{t("wallets.card.balanceFailed")}</p>
+      <p className="text-muted-foreground">{t("wallets.card.balanceRetrySoon")}</p>
+      <div className="flex flex-wrap items-center gap-3">
+        <Button variant="outline" size="sm" onClick={onRetry}>
+          <RefreshCwIcon data-icon="inline-start" />
+          {t("common.tryAgain")}
+        </Button>
+        {detail && (
+          <details className="min-w-0 flex-1 text-xs text-muted-foreground">
+            <summary className="cursor-pointer select-none">{t("wallets.card.details")}</summary>
+            <p className="mt-1 break-words [overflow-wrap:anywhere]">{detail}</p>
+          </details>
+        )}
+      </div>
+    </div>
+  );
+}
 
 function BalanceList({ wallet }: { wallet: Wallet }) {
   const t = useT();
@@ -33,12 +56,23 @@ function BalanceList({ wallet }: { wallet: Wallet }) {
       </div>
     );
   }
-  if (q.isError) return <ErrorState error={q.error} onRetry={() => void q.refetch()} title={t("wallets.card.balancesUnavailable")} className="p-4" />;
+  // No balance yet: a short line, a retry and the detail on demand; never zero, never the SDK's raw text.
+  if (q.isError && !q.data) return <BalanceError error={q.error} onRetry={() => void q.refetch()} />;
+  if (!q.data) return null;
   const rows: Balance[] = [...q.data].sort((a, b) => (b.usdValue ?? 0) - (a.usdValue ?? 0));
   if (rows.length === 0) return <p className="text-sm text-muted-foreground">{t("wallets.card.noBalances")}</p>;
   const total = rows.reduce((sum, b) => sum + (b.usdValue ?? 0), 0);
   return (
     <div className="flex flex-col">
+      {q.isError && (
+        // The last balance read, marked as such: it is not presented as current.
+        <p className="mb-1 flex flex-wrap items-center gap-x-2 text-xs text-warning" role="status">
+          {t("wallets.card.staleBalance", { when: timeAgo(new Date(q.dataUpdatedAt).toISOString()) })}
+          <Button variant="link" size="sm" className="h-auto p-0 text-xs" onClick={() => void q.refetch()}>
+            {t("common.tryAgain")}
+          </Button>
+        </p>
+      )}
       <ul className="flex flex-col divide-y">
         {rows.map((b) => (
           <li key={b.asset} className="flex items-baseline justify-between gap-3 py-1.5 text-sm">
@@ -109,6 +143,9 @@ export function WalletCard({ wallet, strategies, onWithdraw, onReveal, onAttach,
   const remove = useDeleteWallet();
   const [deleting, setDeleting] = useState(false);
   const [ack, setAck] = useState(false);
+  const primary = usePrimaryWallets();
+  const setPrimary = useSetPrimaryWallet();
+  const isPrimary = primary.data?.primary.some((p) => p.chain === wallet.chain && p.walletId === wallet.id) ?? false;
   const title = strategies?.length ? strategies.map((s) => s.name).join(" · ") : wallet.label;
 
   return (
@@ -149,6 +186,19 @@ export function WalletCard({ wallet, strategies, onWithdraw, onReveal, onAttach,
                 <DropdownMenuItem disabled={!wallet.hasKey} onSelect={() => onWithdraw(wallet)}>
                   <SendIcon /> {t("wallets.card.withdraw")}
                 </DropdownMenuItem>
+                {!isPrimary && wallet.hasKey && wallet.role !== "vault" && (
+                  // Where a closed strategy's money is returned to on this chain: the owner's choice, never set by itself.
+                  <DropdownMenuItem
+                    onSelect={() =>
+                      setPrimary.mutate(
+                        { chain: wallet.chain, walletId: wallet.id },
+                        { onSuccess: () => toast.success(t("wallets.card.primarySet", { label: wallet.label })) },
+                      )
+                    }
+                  >
+                    <StarIcon /> {t("wallets.card.setPrimary")}
+                  </DropdownMenuItem>
+                )}
                 <DropdownMenuItem disabled={!wallet.hasKey} onSelect={() => onReveal(wallet)}>
                   <KeyRoundIcon /> {t("wallets.card.reveal")}
                 </DropdownMenuItem>
@@ -164,6 +214,7 @@ export function WalletCard({ wallet, strategies, onWithdraw, onReveal, onAttach,
           {title !== wallet.label && <span className="[overflow-wrap:anywhere]">{t("wallets.card.walletLabel", { label: wallet.label })}</span>}
           <Address value={wallet.address} chain={wallet.chain} head={10} tail={8} />
           <span className="flex flex-wrap gap-1.5">
+            {isPrimary && <Badge variant="success">{t("wallets.card.primary")}</Badge>}
             <Badge variant="neutral">{wallet.role === "deposit" ? t("wallets.card.roleDeposit") : t("wallets.card.roleVault")}</Badge>
             <KeySourceBadge wallet={wallet} />
             {wallet.vault && (

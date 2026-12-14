@@ -12,6 +12,7 @@ import { buyFee, feeFloor, legFloor, minBuyUsd, usdText, type AssetFee } from ".
 import { isUsMarketOpen, nextUsMarketOpen, stockLegWaits, utcMinute } from "./market-hours.ts";
 import { readOwed, writeOwed } from "./owed.ts";
 import { finishClosing } from "./lifecycle.ts";
+import { configFingerprint, staleReservations } from "./replan.ts";
 import { isStable, STABLECOINS, type PriceService } from "./prices.ts";
 
 interface PotGroup {
@@ -154,7 +155,11 @@ export class BatchScheduler {
     this.running = true;
     try {
       for (const s of this.store.listStrategies()) {
-        if (!s.enabled) continue;
+        // A strategy that is off waits for nothing: an old reason would outlive every change made to it meanwhile.
+        if (!s.enabled) {
+          this.waiting.delete(s.id);
+          continue;
+        }
         const cooldown = this.store.getKv<{ until: number; reason: string }>(`cooldown:${s.id}`);
         if (cooldown && cooldown.until > Date.now()) {
           this.waiting.set(s.id, `Paused until ${new Date(cooldown.until).toISOString().slice(11, 16)} UTC: ${cooldown.reason}`);
@@ -204,13 +209,21 @@ export class BatchScheduler {
     return created;
   }
 
-  /** Read-only: what the next batch would look like now (for previews). */
+  /**
+   * Read-only: what the next batch would look like now (for previews), on the current configuration, whether the strategy is on
+   * or off. Informational: tokens that wait (session, set aside) keep their legs, and the preview's checks say why each waits.
+   */
   async preview(s: StrategyRow): Promise<BatchPlan | string> {
     const credits = this.store.openCredits(s.id);
     const groups = await this.groups(s, credits);
     const group = groups.find((g) => !g.simulated) ?? groups[0];
     if (!group) return "The pot is empty";
-    return this.plan(s, group, true, true);
+    return this.plan(s, group, true, true, true);
+  }
+
+  /** Forgets why a strategy waited: its configuration changed, or it was switched off (the next tick says it again). */
+  forget(strategyId: string): void {
+    this.waiting.delete(strategyId);
   }
 
   /**
@@ -316,31 +329,37 @@ export class BatchScheduler {
    * token, once it can be bought and the reserve is worth a buy within the fee limit; the rest of the pot is split as usual. Money
    * reserved for a token no longer in the basket is free again.
    */
-  private async plan(s: StrategyRow, group: PotGroup, force: boolean, ownerForced: boolean): Promise<BatchPlan | string> {
+  private async plan(s: StrategyRow, group: PotGroup, force: boolean, ownerForced: boolean, informational = false): Promise<BatchPlan | string> {
     const keep = s.unavailableFunds !== "redistribute";
-    const reservedAll = group.credits.filter((c) => c.reservedFor !== null);
+    // Money an earlier plan kept for a token is that token's only while the plan's configuration holds (replan.ts): after a change
+    // of basket, weights or rules it is free money again, split by the current configuration.
+    const stale = new Set(staleReservations(this.store, s, group.credits).map((c) => c.id));
+    const reservedAll = group.credits.filter((c) => c.reservedFor !== null && !stale.has(c.id));
     if (reservedAll.length === 0) return this.planFree(s, group, force, ownerForced, keep);
     const active = safeActive(s, new Date());
     const basket = active ? this.store.getBasket(active.basketId) : null;
     if (!basket) return "The active basket no longer exists";
     const listed = new Set(basket.items.map((i) => i.token));
-    const freeCredits = group.credits.filter((c) => c.reservedFor === null || !listed.has(c.reservedFor) || c.reservedFor === CASH);
+    const freeCredits = group.credits.filter((c) => c.reservedFor === null || stale.has(c.id) || !listed.has(c.reservedFor) || c.reservedFor === CASH);
     const base =
       freeCredits.length > 0 ? await this.planFree(s, await this.potOf(s, freeCredits, group.simulated), force, ownerForced, keep) : "The pot is empty";
     const held = new Set(typeof base === "string" ? [] : [...base.held, ...base.setAside]);
-    const ready = await this.reservedReady(
-      s,
-      group.simulated,
-      reservedAll.filter((c) => listed.has(c.reservedFor!) && c.reservedFor !== CASH && !held.has(c.reservedFor!)),
-      ownerForced,
-    );
+    const kept = reservedAll.filter((c) => listed.has(c.reservedFor!) && c.reservedFor !== CASH && (informational || !held.has(c.reservedFor!)));
+    // A preview shows every reserved token's buy (its checks then say why it waits); a batch only those it can make now.
+    const ready = informational ? this.byToken(kept) : await this.reservedReady(s, group.simulated, kept, ownerForced);
     if (ready.size === 0) {
       if (freeCredits.length > 0) return base;
-      // Only reserved money, none of it spendable now: say for which tokens it waits, and why.
+      // Only reserved money, none of it spendable now: one line for why, the tokens counted, not listed one by one.
       const waiting = [...new Set(reservedAll.map((c) => c.reservedFor!))];
       const holds = group.simulated ? [] : this.setAside(s, waiting);
       const names = waiting.map((t) => this.store.getToken(s.chain, t)?.symbol ?? t.slice(0, 6));
-      return `Waiting: the pot's money is kept for ${names.join(", ")} until ${waiting.length > 1 ? "they" : "it"} can be bought${holds.length ? ` (${holds.map((h) => h.text).join("; ")})` : ""}`;
+      const stocks = waiting.filter((t) => this.store.getToken(s.chain, t)?.assetClass === "stock");
+      const sessionWait = s.stockRules.tradingHours === "market_hours" && !isUsMarketOpen() && stocks.length === waiting.length;
+      const who = waiting.length > 3 ? `${waiting.length} tokens (${names.slice(0, 3).join(", ")}, ...)` : names.join(", ");
+      if (sessionWait) {
+        return `Waiting for the US market session: the pot's money is kept for ${who}; next check ${nextUsMarketOpen().toISOString().slice(0, 16).replace("T", " ")} UTC`;
+      }
+      return `Waiting: the pot's money is kept for ${who} until ${waiting.length > 1 ? "they" : "it"} can be bought${holds.length ? ` (${holds.map((h) => h.text).join("; ")})` : ""}`;
     }
     const legOf = (token: string): Leg => ({
       token,
@@ -387,6 +406,12 @@ export class BatchScheduler {
    * The reserved credits that can be spent now, per token: the token isn't set aside, a stock is in its session (or the owner forced
    * the run), and the reserve of each input asset is worth a buy within the fee limit (simulated money pays no fees).
    */
+  private byToken(credits: CreditRow[]): Map<string, CreditRow[]> {
+    const out = new Map<string, CreditRow[]>();
+    for (const c of credits) out.set(c.reservedFor!, [...(out.get(c.reservedFor!) ?? []), c]);
+    return out;
+  }
+
   private async reservedReady(s: StrategyRow, simulated: boolean, credits: CreditRow[], ownerForced: boolean): Promise<Map<string, CreditRow[]>> {
     const out = new Map<string, CreditRow[]>();
     const byToken = new Map<string, CreditRow[]>();
@@ -807,6 +832,10 @@ export class BatchScheduler {
       // An edit of the basket can land while the plan waits for prices and fees. Buys planned from the old basket would then
       // include a token that was just taken out (and slip past the cleanup of unsigned buys), so the plan starts over.
       if (JSON.stringify(this.store.getBasket(plan.basketId)?.items) !== plan.basketItems) throw new Error("Basket changed while planning; will retry");
+      // The same for the strategy's own configuration: a batch is never written down for settings that no longer hold.
+      const current = this.store.getStrategy(s.id);
+      if (!current || configFingerprint(this.store, current) !== configFingerprint(this.store, s))
+        throw new Error("Strategy changed while planning; will retry");
       const reservedCredits = [...plan.reserved.values()].flat();
       const spent = [...plan.credits, ...reservedCredits];
       const taken = this.store.consumeCredits(
@@ -839,6 +868,7 @@ export class BatchScheduler {
           pot: Object.fromEntries([...pot].map(([a, v]) => [a, v.toString()])),
           ...(plan.held.length ? { held: plan.held } : {}),
           ...(reservedCredits.length ? { reservedSpent: reservedCredits.map((c) => ({ token: c.reservedFor, asset: c.asset, amount: c.amount })) } : {}),
+          configFingerprint: configFingerprint(this.store, s),
         },
       });
       if (plan.gasTopUp) {

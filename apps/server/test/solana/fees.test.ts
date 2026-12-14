@@ -220,7 +220,7 @@ describe("estimateSwapFee", () => {
     expect(await d.estimateSwapFee("fast")).toBe(7_000n); // raw 5,001, lifted to the standard estimate
   });
 
-  it("is cached for 30 seconds per level", async () => {
+  it("is cached for 30 seconds per level, the quote under the levels shared", async () => {
     const log: { url: string; init: RequestInit }[] = [];
     mockNetwork({ http: jupiter(20_000, log) });
     vi.useFakeTimers({ now: 1_000_000, toFake: ["Date"] });
@@ -231,11 +231,21 @@ describe("estimateSwapFee", () => {
     vi.setSystemTime(1_029_999);
     expect(await d.estimateSwapFee("standard")).toBe(7_000n);
     expect(log).toHaveLength(2);
+    // Another level within the quote's 30 s costs one /swap call, not a new quote too (Jupiter keyless: one call in 2 s).
     await d.estimateSwapFee("fast");
-    expect(log).toHaveLength(4);
+    expect(log).toHaveLength(3);
     vi.setSystemTime(1_030_001);
     await d.estimateSwapFee("standard");
-    expect(log).toHaveLength(6);
+    expect(log).toHaveLength(5);
+  });
+
+  it("callers asking at the same time share one estimate", async () => {
+    const log: { url: string; init: RequestInit }[] = [];
+    mockNetwork({ http: jupiter(20_000, log) });
+    const d = driver();
+    const fees = await Promise.all([d.estimateSwapFee("standard"), d.estimateSwapFee("standard"), d.estimateSwapFee("standard")]);
+    expect(new Set(fees).size).toBe(1);
+    expect(log).toHaveLength(2);
   });
 
   it("does not cache a failure and does not invent a number", async () => {

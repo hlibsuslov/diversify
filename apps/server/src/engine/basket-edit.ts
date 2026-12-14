@@ -6,10 +6,10 @@ import { settleUnspent } from "./settlement.ts";
 /**
  * What an edit of a strategy's basket does to work already planned.
  *
- * A batch plans its buys the moment it spends the pot: asset, amount and split are written into the executions, so a
- * weight change never touches them and only the next batch uses the new weights. The one thing that has to be settled
- * is a buy that has not been signed yet for a token the strategy no longer lists: it is cancelled and its money goes back
- * to the pot, where the next batch spends it on the current basket. Anything signed (or being signed) finishes.
+ * A batch plans its buys the moment it spends the pot: asset, amount and split are written into the executions. A buy not
+ * signed yet for a token the strategy no longer lists is cancelled here, with that reason, and its money goes back to the pot.
+ * Every other unsigned buy planned with the old tokens or weights is then retired by replan.ts, so the next batch spends the
+ * pot on the basket as it is now. Anything signed (or being signed) finishes.
  */
 
 /** Before signing; the same states an operator's cancel is allowed in. From "simulated" the engine owns the trade. */

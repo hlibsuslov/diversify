@@ -20,10 +20,15 @@ import {
   Wallet,
   WalletUpdate,
   Withdraw,
+  WithdrawalGroup,
   WithdrawEstimate,
   WithdrawEstimateQuery,
   type ChainKey as ChainKeyT,
 } from "@diversify/shared";
+import { randomUUID } from "node:crypto";
+import { queueWithdrawal } from "../engine/withdrawals.ts";
+import { isBlockedAddress } from "../engine/primary-wallet.ts";
+import { BOOK_KEY, addressBook } from "../engine/address-book.ts";
 import { z } from "zod";
 import type { App } from "../app.ts";
 import { errorMessage } from "../chains/registry.ts";
@@ -43,6 +48,8 @@ const IdParam = z.object({ id: z.string() });
 const TokenParams = z.object({ chain: ChainKey, address: z.string() });
 const Page = <T extends z.ZodType>(item: T) => z.object({ items: z.array(item), total: z.number() });
 
+/** A failed withdrawal may be retried within a day of the owner's request; later it takes a new one. */
+const WITHDRAW_RETRY_WINDOW_MS = 24 * 3_600_000;
 export function registerTradingRoutes(r: ZodApi, app: App): void {
   const wallet = (id: string): WalletRow => {
     const w = app.store.getWallet(id);
@@ -189,6 +196,29 @@ export function registerTradingRoutes(r: ZodApi, app: App): void {
 
   r.post("/api/executions/:id/retry", { schema: { params: IdParam, response: { 200: Execution } } }, async (req) => {
     requireAdmin(req);
+    const target = app.store.getExecution(req.params.id);
+    if (target?.kind === "withdraw") {
+      // A withdrawal moves the owner's money out: its retry is the owner's call, within a day of the request it repeats. A
+      // successful one can never be retried (only failed or skipped ones), so nothing already sent goes twice.
+      requireOwner(req, "retrying a withdrawal");
+      // A signed transaction may still be on chain (or land): retrying could send twice. Only one that never signed anything.
+      if (target.txs.length > 0) {
+        throw new HttpError(
+          409,
+          "signed_before",
+          "A transaction of this withdrawal was signed: its outcome must be settled first",
+          "Run a reconciliation (get_reconciliation) and check the transaction on an explorer.",
+        );
+      }
+      if (Date.now() - Date.parse(target.createdAt) > WITHDRAW_RETRY_WINDOW_MS) {
+        throw new HttpError(
+          409,
+          "retry_expired",
+          "This withdrawal was requested more than a day ago",
+          "Start a new withdrawal for what is still on the wallet.",
+        );
+      }
+    }
     return transition(req.params.id, ["failed", "skipped"], "pending", "retry");
   });
   r.post("/api/executions/:id/cancel", { schema: { params: IdParam, response: { 200: Execution } } }, async (req) => {
@@ -263,27 +293,70 @@ export function registerTradingRoutes(r: ZodApi, app: App): void {
     const w = wallet(req.body.walletId);
     if (!driver(w.chain).isValidAddress(req.body.to)) throw new HttpError(400, "bad_address", "Invalid destination address");
     if (normalizeAsset(w.chain, req.body.to) === normalizeAsset(w.chain, w.address)) throw new HttpError(400, "same_wallet", "That is the same wallet");
+    // Zero, burn and system addresses: what is sent there is lost.
+    if (isBlockedAddress(w.chain, req.body.to))
+      throw new HttpError(400, "blocked_address", "That is a zero, burn or system address: nothing can be sent there");
     if (!isAllowedTransferDestination(app.store, w.chain, req.body.to)) {
-      throw new HttpError(400, "not_in_address_book", `${req.body.to} is neither in the address book nor one of your wallets on ${CHAINS[w.chain].name}`);
+      const confirm = req.body.confirmNewAddress;
+      if (!confirm) {
+        throw new HttpError(
+          400,
+          "not_in_address_book",
+          `${req.body.to} is neither in the address book nor one of your wallets on ${CHAINS[w.chain].name}`,
+          "Confirm the new address with the master password (confirmNewAddress), or add it to the address book first.",
+        );
+      }
+      // A new recipient takes what adding it to the address book takes: the master password, so a stolen session can't send out.
+      await app.vault.verifyPassword(confirm.password).catch((err: unknown) => {
+        app.bus.log("warn", "withdraw", "Withdrawal to a new address refused: wrong master password");
+        throw new HttpError(403, "bad_password", err instanceof Error ? err.message : "Wrong master password");
+      });
+      if (confirm.saveAs) {
+        const address = normalizeAsset(w.chain, req.body.to);
+        const book = addressBook(app.store);
+        if (!book.some((e) => e.chain === w.chain && e.address === address)) {
+          app.store.setKv(BOOK_KEY, [...book, { id: randomUUID(), chain: w.chain, address, label: confirm.saveAs, createdAt: new Date().toISOString() }]);
+          app.bus.log("warn", "address-book", `Address added to the book: ${confirm.saveAs} ${address} (${CHAINS[w.chain].name})`);
+        }
+      }
+      app.bus.log("warn", "withdraw", `Withdrawal to a new address confirmed by the owner: ${req.body.to}`, { walletId: w.id });
     }
-    const e = app.store.insertExecution({
-      kind: "withdraw",
+    const created = queueWithdrawal(app.store, app.bus, w, {
+      asset: asset(w.chain, req.body.asset),
+      amount: req.body.amount,
+      to: req.body.to,
       mode: app.store.getSettings().tradingMode,
-      status: "pending",
-      chain: w.chain,
-      walletId: w.id,
-      depositId: null,
-      strategyId: null,
-      parentId: null,
-      assetIn: asset(w.chain, req.body.asset),
-      assetOut: null,
-      amountIn: req.body.amount,
-      toAddress: req.body.to,
-    })!;
-    app.bus.log("warn", "withdraw", `Withdrawal queued from ${w.label} to ${req.body.to}`, { executionId: e.id });
+      ...(req.body.idempotencyKey ? { idempotencyKey: req.body.idempotencyKey } : {}),
+      ...(req.body.groupId ? { groupId: req.body.groupId } : {}),
+    });
+    const e = app.store.getExecution(created.id)!;
+    if (created.repeated) return publicExecution(e);
     void app.executor.tick();
     return publicExecution(e);
   });
+
+  // Withdrawals sent together, as one operation: each asset's transfer, how many went through, which can be retried.
+  r.get(
+    "/api/withdrawals/:groupId",
+    { schema: { params: z.object({ groupId: z.string().min(8).max(100) }), response: { 200: WithdrawalGroup } } },
+    async (req) => {
+      const rows = app.store.db
+        .prepare("SELECT id FROM executions WHERE kind = 'withdraw' AND json_extract(params, '$.groupId') = ? ORDER BY created_at")
+        .all(req.params.groupId) as { id: string }[];
+      if (!rows.length) throw new HttpError(404, "not_found", "No withdrawal with this group id", "Withdrawals are grouped when sent together from the panel.");
+      const items = rows.map((r) => publicExecution(app.store.getExecution(r.id)!));
+      const count = (f: (e: (typeof items)[number]) => boolean) => items.filter(f).length;
+      return {
+        groupId: req.params.groupId,
+        total: items.length,
+        transferred: count((e) => e.status === "confirmed"),
+        inFlight: count((e) => e.status === "signed" || e.status === "submitted" || e.status === "simulated"),
+        failed: count((e) => e.status === "failed" || e.status === "cancelled"),
+        waiting: count((e) => e.status === "pending" || e.status === "quoted" || e.status === "held"),
+        items,
+      };
+    },
+  );
 
   // The Send dialog's fee line and Max: the same fee and reserve the executor uses when it prepares the withdrawal.
   r.get(

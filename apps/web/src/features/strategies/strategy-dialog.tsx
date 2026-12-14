@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { CircleAlertIcon } from "lucide-react";
+import { CircleAlertIcon, InfoIcon } from "lucide-react";
+import { formatUsd } from "@/lib/format";
 import { toast } from "sonner";
 import { CASH, type Basket, type Strategy, type Wallet } from "@diversify/shared";
 import { Button } from "@/components/ui/button";
@@ -117,6 +118,9 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
   // The on/off switch lives in the header of a saved strategy, so it is not part of what "unsaved" means there.
   const baseline = saved ? { ...draftFromStrategy(saved), enabled: draft.enabled } : initial;
   const dirty = JSON.stringify(draft) !== JSON.stringify(baseline);
+  const basketChanged =
+    Boolean(saved) &&
+    (draft.allocMode !== baseline.allocMode || draft.basketId !== baseline.basketId || draft.rotationBasketIds.join() !== baseline.rotationBasketIds.join());
   const otherPercent = strategies
     .filter((s) => s.walletId === draft.walletId && s.id !== saved?.id && s.enabled)
     .reduce((sum, s) => sum + s.percentBps / 100, 0);
@@ -203,6 +207,12 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
     <p className="flex items-center gap-2 text-destructive">
       <CircleAlertIcon className="size-4 shrink-0" aria-hidden="true" />
       {t.plural("strategies.dialog.fieldsNeedAttention", errorCount)}
+    </p>
+  ) : dirty && basketChanged && (live?.state.potUsd ?? 0) > 0 ? (
+    // The money already in the pot follows the new basket: what is not bought yet is planned again on save.
+    <p className="flex items-start gap-2 text-info">
+      <InfoIcon className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+      <span className="line-clamp-2">{t("strategies.dialog.replanNotice", { amount: formatUsd(live?.state.potUsd ?? 0) })}</span>
     </p>
   ) : dirty ? (
     <p className="flex items-center gap-2 text-muted-foreground">

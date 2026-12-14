@@ -1,0 +1,183 @@
+import { createHash } from "node:crypto";
+import type { ExecutionStatus } from "@diversify/shared";
+import type { CreditRow, ExecutionRow, Store, StrategyRow } from "../db/store.ts";
+import { isPotFunded, settleUnspent } from "./settlement.ts";
+
+/**
+ * A plan belongs to the configuration it was made with.
+ *
+ * A batch writes down a fingerprint of the strategy's plan-relevant configuration: its baskets with their tokens and weights,
+ * how many tokens a batch buys, catch-up, the policy for money of a token it can't buy, stock rules, price protection,
+ * liquidity floor, fee limits, DEX, wallet and destination. Name, schedule, share of deposits and on/off don't plan anything
+ * and are left out, so renaming a strategy or switching it off changes nothing.
+ *
+ * What a batch left behind is only valid while that fingerprint holds:
+ *  - money it kept in the pot for a token (policy "keep") is free again once the configuration changed, and the next batch
+ *    splits it by the current basket (the planner reads it that way at once, even before anything is written);
+ *  - a buy of it not signed yet is cancelled and its money goes back to the pot, free.
+ * Anything signed, sent, or simulated before signing is left alone: it settles on chain first, and only what it gives back
+ * returns to the pot. Nothing here creates money, credits a deposit again or deletes a row; each change is journaled.
+ *
+ * Batches from before this version carry no fingerprint: one is stale when the basket it bought is none of the strategy's
+ * baskets any more (a weight change of the same basket can't be told for them).
+ */
+
+/** Not signed yet: cancelling gives the money back. */
+const UNSIGNED: ExecutionStatus[] = ["pending", "quoted", "held"];
+/** Signed, sent, or simulated before signing: it settles before its money is anyone's again. */
+const IN_FLIGHT: ExecutionStatus[] = ["simulated", "signed", "submitted"];
+
+export const SUPERSEDED = "superseded by a change of the strategy's configuration";
+
+const basketIds = (s: StrategyRow) => (s.allocation.mode === "basket" ? [s.allocation.basketId] : [...s.allocation.basketIds]);
+
+/** JSON with object keys sorted, so the same configuration always hashes the same. */
+function canonical(v: unknown): string {
+  if (Array.isArray(v)) return `[${v.map(canonical).join(",")}]`;
+  if (v && typeof v === "object") {
+    return `{${Object.keys(v)
+      .sort()
+      .filter((k) => (v as Record<string, unknown>)[k] !== undefined)
+      .map((k) => `${JSON.stringify(k)}:${canonical((v as Record<string, unknown>)[k])}`)
+      .join(",")}}`;
+  }
+  return JSON.stringify(v ?? null);
+}
+
+export function configFingerprint(store: Store, s: StrategyRow): string {
+  const baskets = basketIds(s).map((id) => {
+    const b = store.getBasket(id);
+    return { id, items: b ? b.items.map((i) => [i.token, i.weightBps]) : null };
+  });
+  const relevant = {
+    allocation: s.allocation,
+    baskets,
+    maxAssetsPerBuy: s.maxAssetsPerBuy,
+    catchUpBps: s.catchUpBps,
+    unavailableFunds: s.unavailableFunds,
+    stockRules: s.stockRules,
+    maxPriceImpactBps: s.maxPriceImpactBps,
+    minLiquidityUsd: s.minLiquidityUsd,
+    maxFeePct: s.maxFeePct,
+    feeLevel: s.feeLevel,
+    dex: s.dex,
+    slippageBps: s.slippageBps,
+    minTradeUsd: s.minTradeUsd,
+    maxTradeUsd: s.maxTradeUsd,
+    walletId: s.walletId,
+    destination: s.destination,
+  };
+  return createHash("sha256").update(canonical(relevant)).digest("hex").slice(0, 16);
+}
+
+/**
+ * The configuration's version: 1 for the first fingerprint seen, one more each time it changes. Kept in settings
+ * (planver:<id>); a change of name or schedule doesn't count.
+ */
+export function configVersion(store: Store, s: StrategyRow, opts: { peek?: boolean } = {}): { version: number; fingerprint: string; changedAt: string } {
+  const fingerprint = configFingerprint(store, s);
+  const key = `planver:${s.id}`;
+  const cur = store.getKv<{ version: number; fingerprint: string; changedAt: string }>(key);
+  if (cur?.fingerprint === fingerprint) return cur;
+  const next = { version: (cur?.version ?? 0) + 1, fingerprint, changedAt: new Date().toISOString() };
+  // A dry run or a read reports the version it would be, and writes nothing.
+  if (!opts.peek) store.setKv(key, next);
+  return next;
+}
+
+/** Whether a batch was planned with the strategy's current configuration (unknown batch: assumed current). */
+export function batchIsCurrent(store: Store, s: StrategyRow, batchId: string | null, fingerprint = configFingerprint(store, s)): boolean {
+  if (!batchId) return true;
+  const b = store.getBatch(batchId);
+  if (!b) return true;
+  if (typeof b.plan.configFingerprint === "string") return b.plan.configFingerprint === fingerprint;
+  return b.basketId === null || basketIds(s).includes(b.basketId);
+}
+
+/** The batch a reservation comes from: the one that kept the money, or the one whose buy gave it back. */
+function originBatch(store: Store, c: CreditRow): string | null {
+  if (c.sourceBatchId) return c.sourceBatchId;
+  if (c.sourceExecutionId) return store.getExecution(c.sourceExecutionId)?.batchId ?? null;
+  return null;
+}
+
+/** Reserved credits whose plan no longer holds: the planner spends them as free money. */
+export function staleReservations(store: Store, s: StrategyRow, credits: CreditRow[], fingerprint = configFingerprint(store, s)): CreditRow[] {
+  return credits.filter((c) => c.reservedFor !== null && !batchIsCurrent(store, s, originBatch(store, c), fingerprint));
+}
+
+/** An unsigned pot buy planned with an earlier configuration. */
+export function isStaleBuy(store: Store, s: StrategyRow, e: ExecutionRow, fingerprint = configFingerprint(store, s)): boolean {
+  return isPotFunded(e) && e.parentId === null && !batchIsCurrent(store, s, e.batchId, fingerprint);
+}
+
+function legs(store: Store, strategyId: string, statuses: ExecutionStatus[]): ExecutionRow[] {
+  return store.executionsByStatus(statuses).filter((e) => e.strategyId === strategyId && (e.kind === "auto_buy" || e.kind === "gas_topup"));
+}
+
+export interface ReplanReport {
+  strategyId: string;
+  dryRun: boolean;
+  configurationVersion: number;
+  configFingerprint: string;
+  /** Unsigned buys of earlier plans: cancelled, their money back in the pot, free. */
+  staleBuys: { executionId: string; token: string | null; asset: string; amount: string; status: string }[];
+  /** Money kept for a token by an earlier plan: free again. */
+  staleReservations: { creditId: string; token: string; asset: string; amount: string }[];
+  /** Signed or sent buys: they settle first; nothing of theirs is released. */
+  inFlight: { executionId: string; token: string | null; asset: string; amount: string; status: string; txHash: string | null }[];
+  /** Whether the retry-storm pause of this strategy was lifted (it was about the old plan). */
+  cooldownCleared: boolean;
+}
+
+/**
+ * Finds what earlier plans left (unsigned buys, reservations) and, unless dryRun, retires it in one transaction: buys cancelled
+ * with their money back as free money, reservations released, the strategy's retry-storm pause lifted, the change journaled.
+ * Idempotent: a second call finds nothing. Never touches signed or sent buys, global holds of a token (asset_status), the
+ * emergency stop or limits; never starts a buy.
+ */
+export function replanStrategy(store: Store, s: StrategyRow, opts: { dryRun: boolean }): ReplanReport {
+  const run = () => {
+    const { version, fingerprint } = configVersion(store, s, { peek: opts.dryRun });
+    const buys = legs(store, s.id, UNSIGNED).filter((e) => isStaleBuy(store, s, e, fingerprint));
+    const reserved = staleReservations(store, s, store.openCredits(s.id), fingerprint);
+    const flying = legs(store, s.id, IN_FLIGHT);
+    const report: ReplanReport = {
+      strategyId: s.id,
+      dryRun: opts.dryRun,
+      configurationVersion: version,
+      configFingerprint: fingerprint,
+      staleBuys: buys.map((e) => ({ executionId: e.id, token: e.assetOut, asset: e.assetIn, amount: e.amountIn, status: e.status })),
+      staleReservations: reserved.map((c) => ({ creditId: c.id, token: c.reservedFor!, asset: c.asset, amount: c.amount })),
+      inFlight: flying.map((e) => ({ executionId: e.id, token: e.assetOut, asset: e.assetIn, amount: e.amountIn, status: e.status, txHash: e.txHash })),
+      cooldownCleared: false,
+    };
+    if (opts.dryRun || (buys.length === 0 && reserved.length === 0)) return report;
+
+    const cancelled: string[] = [];
+    for (const e of buys) {
+      // Conditional on the status read: a step the executor took meanwhile wins, and then nothing is returned.
+      const moved = store.transitionExecution(e.id, UNSIGNED, { status: "cancelled", error: `Cancelled: ${SUPERSEDED}`, nextAttemptAt: 0 });
+      if (!moved) continue;
+      settleUnspent(store, moved, SUPERSEDED, { free: true });
+      cancelled.push(e.id);
+    }
+    store.releaseReservations(reserved.map((c) => ({ id: c.id, reservedFor: c.reservedFor! })));
+    const cooldown = store.getKv<{ until: number; reason: string }>(`cooldown:${s.id}`);
+    if (cooldown && /retry storm/.test(cooldown.reason)) {
+      store.db.prepare("DELETE FROM settings WHERE key = ?").run(`cooldown:${s.id}`);
+      report.cooldownCleared = true;
+    }
+    report.staleBuys = report.staleBuys.filter((b) => cancelled.includes(b.executionId));
+    // The journal: enough to see, and undo by hand, what was retired (reserved_for of each credit, the buys cancelled).
+    store.setKv(`replan:${s.id}:${new Date().toISOString()}`, {
+      version,
+      fingerprint,
+      cancelled,
+      released: reserved.map((c) => ({ creditId: c.id, reservedFor: c.reservedFor, amount: c.amount, asset: c.asset })),
+      cooldownCleared: report.cooldownCleared,
+    });
+    return report;
+  };
+  return opts.dryRun ? run() : store.transaction(run);
+}

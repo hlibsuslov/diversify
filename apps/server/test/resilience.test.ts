@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { NoRouteError } from "../src/chains/evm/errors.ts";
 import { JupiterError } from "../src/chains/solana/jupiter.ts";
 import { RpcPool } from "../src/chains/solana/driver.ts";
+import { SOLANA_ERROR__RPC__TRANSPORT_HTTP_ERROR, SolanaError } from "@solana/kit";
 import { openDb } from "../src/db/db.ts";
 import { Store } from "../src/db/store.ts";
 import { AssetHealth } from "../src/engine/asset-health.ts";
@@ -20,7 +21,16 @@ describe("classifyFailure", () => {
     [new JupiterError("timeout", null, null), { class: "infrastructure", code: "aggregator_unavailable", retryable: true }],
     [new NoRouteError("no pool"), { class: "asset", code: "no_route", retryable: false }],
     [new Error("fetch failed: ECONNRESET"), { class: "infrastructure", code: "unreachable", retryable: true }],
-    [new Error("HTTP error (429): Too Many Requests"), { class: "infrastructure", code: "unreachable", retryable: true }],
+    [new Error("HTTP error (429): Too Many Requests"), { class: "infrastructure", code: "rate_limited", retryable: true }],
+    // The SDK's own HTTP error, read from its fields (its text in production is "Solana error #8100002; Decode this error ...").
+    [
+      new SolanaError(SOLANA_ERROR__RPC__TRANSPORT_HTTP_ERROR, { headers: new Headers({ "retry-after": "7" }), message: "Too Many Requests", statusCode: 429 }),
+      { class: "infrastructure", code: "rate_limited", retryable: true },
+    ],
+    [
+      new SolanaError(SOLANA_ERROR__RPC__TRANSPORT_HTTP_ERROR, { headers: new Headers(), message: "Forbidden", statusCode: 403 }),
+      { class: "infrastructure", code: "forbidden", retryable: true },
+    ],
     [new Error("something odd"), { class: "transient", code: "error", retryable: true }],
   ])("%s", (err, expected) => {
     expect(classifyFailure(err)).toEqual(expected);
@@ -231,5 +241,99 @@ describe("RpcPool pacing and the clock", () => {
     } finally {
       Date.now = real;
     }
+  });
+});
+
+describe("RpcPool: 429, 403 and priorities (the GOOGLx withdrawal incident)", () => {
+  const httpError = (statusCode: number, headers: Record<string, string> = {}) =>
+    new SolanaError(SOLANA_ERROR__RPC__TRANSPORT_HTTP_ERROR, { headers: new Headers(headers), message: "x", statusCode });
+
+  it("a 429 puts the endpoint on the provider's Retry-After; the next requests go to another one meanwhile", async () => {
+    const calls: string[] = [];
+    let aLimited = true;
+    const p = new RpcPool(["https://a.example/", "https://b.example/"], {
+      random: () => 0.5,
+      retryBaseMs: 0,
+      minIntervalMs: 0,
+      create: (url) =>
+        (async () => {
+          calls.push(url);
+          if (url.startsWith("https://a") && aLimited) throw httpError(429, { "retry-after": "60" });
+          return { result: url };
+        }) as never,
+    });
+    const send = () => p.transport({ payload: { method: "getBalance" } } as never);
+    await send(); // a (429) then b
+    aLimited = false;
+    calls.length = 0;
+    for (let i = 0; i < 4; i++) await send();
+    expect(calls.every((u) => u.startsWith("https://b"))).toBe(true); // a waits its 60 s, not asked again
+    const [a] = p.status("solana");
+    expect(a).toMatchObject({ condition: "rate_limited", capabilities: { read: "rate_limited" } });
+    expect(Date.parse(a!.rateLimitedUntil!) - Date.now()).toBeGreaterThan(55_000);
+  });
+
+  it("a 403 is not repeated on that endpoint for that method; when every endpoint denies it, the request fails at once", async () => {
+    let calls = 0;
+    const p = new RpcPool(["https://a.example/"], {
+      retryBaseMs: 0,
+      minIntervalMs: 0,
+      create: () =>
+        (async (config: { payload: { method: string } }) => {
+          calls++;
+          if (config.payload.method === "getSignaturesForAddress") throw httpError(403);
+          return { result: 1 };
+        }) as never,
+    });
+    const history = () => p.transport({ payload: { method: "getSignaturesForAddress" } } as never);
+    await expect(history()).rejects.toMatchObject({ context: { statusCode: 403 } });
+    expect(calls).toBe(1); // no three rounds of the same forbidden request
+    await expect(history()).rejects.toBeDefined();
+    expect(calls).toBe(1); // denied: not asked again
+    // Other methods of the same endpoint still work, and its status says what is denied.
+    expect(await p.transport({ payload: { method: "getBalance" } } as never)).toEqual({ result: 1 });
+    expect(p.status("solana")[0]).toMatchObject({
+      condition: "access_denied",
+      deniedMethods: ["getSignaturesForAddress"],
+      capabilities: { history: "access_denied", read: "ok" },
+    });
+  });
+
+  it("a background request waiting for an endpoint lets the urgent ones go first (and never waits for ever)", async () => {
+    const { withRpcPriority } = await import("../src/lib/rpc-priority.ts");
+    const order: string[] = [];
+    const p = new RpcPool(["https://a.example/"], {
+      minIntervalMs: 20,
+      create: () =>
+        (async (config: { payload: { method: string } }) => {
+          order.push(config.payload.method);
+          return { result: 1 };
+        }) as never,
+    });
+    const send = (method: string) => p.transport({ payload: { method } } as never);
+    // Fill the queue with urgent requests, then a background one asks while they wait.
+    const urgent = [send("u1"), send("u2"), send("u3")];
+    const background = withRpcPriority(2, () => send("scan"));
+    await Promise.all([...urgent, background]);
+    expect(order.indexOf("scan")).toBe(3);
+  });
+});
+
+describe("normalizeError", () => {
+  it("reads the SDK's HTTP error from its fields and never passes on its 'npx … decode' text", async () => {
+    const { normalizeError } = await import("../src/lib/errors.ts");
+    const { errorMessage } = await import("../src/chains/registry.ts");
+    const limited = new SolanaError(SOLANA_ERROR__RPC__TRANSPORT_HTTP_ERROR, {
+      headers: new Headers({ "retry-after": "30" }),
+      message: "Too Many Requests",
+      statusCode: 429,
+    });
+    expect(normalizeError(limited)).toMatchObject({ code: "RPC_RATE_LIMITED", httpStatus: 429, retryable: true, retryAfterSeconds: 30 });
+    const denied = new SolanaError(SOLANA_ERROR__RPC__TRANSPORT_HTTP_ERROR, { headers: new Headers(), message: "Forbidden", statusCode: 403 });
+    expect(normalizeError(denied)).toMatchObject({ code: "RPC_FORBIDDEN", retryable: false });
+    for (const e of [limited, denied]) expect(errorMessage(e)).not.toMatch(/npx|decode|#8100002/i);
+    expect(errorMessage(new Error("Solana error #8100002; Decode this error by running `npx @solana/errors decode -- 8100002 'AAA='`"))).toBe(
+      "Solana error #8100002",
+    );
   });
 });

@@ -9,6 +9,18 @@ export const ClosePotAction = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("release") }),
   /** Moved to another open strategy on the same wallet (nothing moves on chain: the money is already there). */
   z.strictObject({ action: z.literal("transfer"), strategyId: Id }),
+  /**
+   * Sent back to the chain's primary wallet: exactly this strategy's pot, per asset (never the wallet's whole balance, which other
+   * strategies on a shared wallet may own). Owner only. Money that buys still settling give back later stays on the wallet.
+   */
+  z.strictObject({ action: z.literal("return_primary") }),
+  /** Sent to an address-book address or another wallet of this installation: the strategy's pot only. Owner only. */
+  z.strictObject({ action: z.literal("send"), to: z.string().min(20) }),
+  /**
+   * One last batch of the basket first (the strategy's price protection and limits as they are), then closed: what it can't buy
+   * stays in the wallet, released, once its buys have settled.
+   */
+  z.strictObject({ action: z.literal("final_investment") }),
 ]);
 export type ClosePotAction = z.infer<typeof ClosePotAction>;
 
@@ -45,6 +57,13 @@ export type StrategyClosePreview = z.infer<typeof StrategyClosePreview>;
 
 export const StrategyCloseResult = z.object({
   strategy: Strategy,
+  /** The withdrawals that send the pot out (return_primary, send): one operation, one per asset. */
+  withdrawals: z
+    .object({ groupId: z.string(), executionIds: z.array(z.string()) })
+    .nullable()
+    .optional(),
+  /** Buys of a final investment, before the strategy closes. */
+  finalBuys: z.number().int().optional(),
   /** Unsigned buys cancelled (their money went back to the pot first). */
   cancelled: z.number().int(),
   /** Pot credits released or transferred. */
@@ -53,3 +72,152 @@ export const StrategyCloseResult = z.object({
   supersededRuns: z.number().int(),
 });
 export type StrategyCloseResult = z.infer<typeof StrategyCloseResult>;
+
+/** Why a strategy can't buy now, as a code an agent can act on. */
+export const BlockingReason = z.enum([
+  "STRATEGY_DISABLED",
+  "STRATEGY_CLOSED",
+  "KILL_SWITCH",
+  "VAULT_LOCKED",
+  "POT_EMPTY",
+  "MARKET_CLOSED",
+  "SCHEDULE",
+  "BELOW_MINIMUM",
+  "FEES_TOO_HIGH",
+  "TOKENS_SET_ASIDE",
+  "STALE_PLAN",
+  "WAITING",
+]);
+export type BlockingReason = z.infer<typeof BlockingReason>;
+export const PlanNextAction = z.enum([
+  "NONE",
+  "REPLAN",
+  "RESUME_TRADING",
+  "UNLOCK_VAULT",
+  "ENABLE_STRATEGY",
+  "FUND_STRATEGY",
+  "WAIT_FOR_MARKET",
+  "WAIT_FOR_SCHEDULE",
+  "WAIT_FOR_DEPOSITS",
+  "WAIT",
+]);
+export type PlanNextAction = z.infer<typeof PlanNextAction>;
+
+/**
+ * A strategy's money and plans, structured (base units per asset, USD where priced): what is free in its pot, what earlier
+ * plans keep for a token, what unsigned buys hold, what is signed and still settling, whether plans of an earlier
+ * configuration are left, and whether it can buy now.
+ */
+export const StrategyPlanState = z.object({
+  strategyId: z.string(),
+  checkedAt: z.string(),
+  configurationVersion: z.number().int(),
+  configFingerprint: z.string(),
+  lifecycle: StrategyLifecycle,
+  enabled: z.boolean(),
+  funds: z.array(
+    z.object({
+      asset: z.string(),
+      symbol: z.string().nullable(),
+      decimals: z.number().int().nullable(),
+      /** Everything the pot holds of it (available + reserved). */
+      total: BaseUnits,
+      /** Free to plan: unreserved, or reserved by a plan that no longer holds. */
+      available: BaseUnits,
+      /** Kept for a token by a current plan (policy "keep"). */
+      reserved: BaseUnits,
+      /** Of available: reserved by a plan of an earlier configuration (free for the planner; replan writes it down). */
+      staleReserved: BaseUnits,
+      /** Out of the pot in buys not signed yet. */
+      unsignedBuys: BaseUnits,
+      /** Out of the pot in buys signed or sent, still settling: not reusable until they do. */
+      pendingSettlement: BaseUnits,
+    }),
+  ),
+  totalUsd: z.number().nullable(),
+  availableUsd: z.number().nullable(),
+  reservedUsd: z.number().nullable(),
+  pendingSettlementUsd: z.number().nullable(),
+  /** Unsigned buys and reservations left by earlier configurations. */
+  stalePlans: z.number().int(),
+  requiresReplanning: z.boolean(),
+  canExecuteNow: z.boolean(),
+  blockingReasons: z.array(BlockingReason),
+  waitingReason: z.string().nullable(),
+  nextCheckAt: z.string().nullable(),
+  nextAction: PlanNextAction,
+});
+export type StrategyPlanState = z.infer<typeof StrategyPlanState>;
+
+export const ReplanRequest = z.strictObject({
+  /** Default true: report what would change, change nothing. */
+  dryRun: z.boolean().default(true),
+});
+
+export const ReplanResult = z.object({
+  strategyId: z.string(),
+  dryRun: z.boolean(),
+  configurationVersion: z.number().int(),
+  configFingerprint: z.string(),
+  staleBuys: z.array(z.object({ executionId: z.string(), token: z.string().nullable(), asset: z.string(), amount: BaseUnits, status: z.string() })),
+  staleReservations: z.array(z.object({ creditId: z.string(), token: z.string(), asset: z.string(), amount: BaseUnits })),
+  inFlight: z.array(
+    z.object({
+      executionId: z.string(),
+      token: z.string().nullable(),
+      asset: z.string(),
+      amount: BaseUnits,
+      status: z.string(),
+      txHash: z.string().nullable(),
+    }),
+  ),
+  cooldownCleared: z.boolean(),
+  /** The state after (or, for a dry run, as it is now). */
+  state: StrategyPlanState,
+});
+export type ReplanResult = z.infer<typeof ReplanResult>;
+
+/** The owner's primary wallet of a chain: one of this installation's wallets, or an address-book address. */
+export const PrimaryWallet = z.object({
+  chain: z.string(),
+  kind: z.enum(["wallet", "address"]),
+  walletId: z.string().nullable(),
+  address: z.string(),
+  label: z.string().nullable(),
+  setAt: z.string(),
+});
+export type PrimaryWallet = z.infer<typeof PrimaryWallet>;
+
+export const PrimaryWallets = z.object({
+  primary: z.array(PrimaryWallet),
+  /** Chains without one: the likeliest wallet, for the owner to confirm (never set by itself). */
+  suggestions: z.array(z.object({ chain: z.string(), walletId: z.string(), address: z.string(), label: z.string(), reason: z.string() })),
+});
+
+export const PrimaryWalletSet = z.union([z.strictObject({ walletId: z.string().min(1) }), z.strictObject({ address: z.string().min(20) })]);
+
+/**
+ * What a wallet holds against what its strategies' books claim, per asset: free is money no strategy owns (unassigned
+ * deposits, left-overs of closed strategies, gas), which the owner may withdraw without touching another strategy's pot.
+ */
+export const WalletResiduals = z.object({
+  walletId: z.string(),
+  checkedAt: z.string(),
+  assets: z.array(
+    z.object({
+      asset: z.string(),
+      symbol: z.string(),
+      decimals: z.number().int(),
+      balance: BaseUnits,
+      /** Open pots of the wallet's strategies (closed ones claim nothing). */
+      claimedByPots: BaseUnits,
+      /** In buys and withdrawals not settled yet. */
+      inFlight: BaseUnits,
+      /** balance - claimed - in flight; negative: the books claim more than the chain holds (run a reconciliation). */
+      free: z.string(),
+      usdValue: z.number().nullable(),
+      strategies: z.array(z.object({ strategyId: z.string(), name: z.string(), lifecycle: StrategyLifecycle, amount: BaseUnits })),
+    }),
+  ),
+});
+export type WalletResiduals = z.infer<typeof WalletResiduals>;

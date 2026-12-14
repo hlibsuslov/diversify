@@ -11,6 +11,24 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 
 ### Added
 
+- **Replanning.** Plans belong to the configuration they were made with (a fingerprint per batch, a version per strategy). After a
+  change of basket, weights, maxAssetsPerBuy, price or session rules, fees, DEX, wallet or destination, money an old plan kept for
+  a token is free again and unsigned buys of old plans are cancelled with their money back; signed or sent buys settle first.
+  `GET /api/strategies/:id/plan-state`, `POST /api/strategies/:id/replan` (dry run by default), `pnpm cli replan [--apply]`;
+  MCP `inspect_strategy_state`, `replan_strategy`. The preview answers while waiting (status, reasons, next check).
+- **RPC reliability.** SDK errors are read from their fields (no more "Solana error #8100002 … npx decode"); 429 honours
+  Retry-After and moves to another endpoint; 403 denies that method on that endpoint instead of retrying it; confirmations and
+  withdrawals go before background scans; per-endpoint condition and capabilities (`GET /api/diagnostics/providers`).
+- **Withdrawals.** RPC failures before signing wait for the network (up to 6 hours) instead of using up attempts; idempotency
+  keys; several assets as one operation (`GET /api/withdrawals/:groupId`) with a retry of the failed one only; phase and funds
+  status per execution; the chain's coin is sent last.
+- **Primary wallet** per chain (`/api/primary-wallets`, set by the owner only) and settlement on close: return the strategy's own
+  pot to it, send it to an allowed address, or buy the basket one last time. A new recipient typed in the panel is confirmed
+  with the master password. `GET /api/wallets/:id/residuals`. MCP `get_primary_wallet`, `list_wallet_residuals`,
+  `get_transfer_status`.
+- **Event log**: repeats of a system problem within 15 minutes are one entry with a count; categories and a filter.
+- Docs: [docs/PROVIDER_SETUP.md](docs/PROVIDER_SETUP.md), [docs/IMPLEMENTATION_CHECKLIST.md](docs/IMPLEMENTATION_CHECKLIST.md).
+
 - **Tradability from quotes, both ways.** `POST /api/tradability` and `POST /api/baskets/:id/tradability` quote each token
   at sizes (default $1, $10, $100): stablecoin to token, then exactly that back. Status per size (TRADABLE,
   TRADABLE_WITH_LIMITS, EXCESSIVE_PRICE_IMPACT, NO_BUY_ROUTE, NO_SELL_ROUTE, MARKET_CLOSED, REFERENCE_PRICE_UNAVAILABLE,
@@ -98,6 +116,11 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
   `GET /api/chains/:chain/buy-fee?walletId=`; MCP `get_wallet_gas` shows the same fee.
 
 ### Changed
+
+- **Edits replan.** A weight change (or any plan-relevant change) now cancels the strategy's unsigned buys planned before it, and
+  the next batch splits the pot by the new configuration; before, those buys ran with the old weights.
+- A Solana transaction no node returns yet no longer stalls the deposit scan: it is retried from a queue in the cursor.
+- Scans of wallets whose strategies are all off run every 10 minutes on the timer (a rescan still reads everything).
 
 - **`DELETE /api/strategies/:id` refuses a strategy money went through** (`409 has_history`): deleting cascaded its
   credits, batches and runs. Close it instead. A draft can still be deleted.

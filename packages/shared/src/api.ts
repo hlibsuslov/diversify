@@ -482,6 +482,11 @@ export const StrategyInput = z.object({
    */
   unavailableFunds: z.enum(["keep", "redistribute"]).default("keep"),
   /**
+   * What the close dialog proposes for the strategy's remaining pot: ask (the default), return to the chain's primary wallet, or keep
+   * it on the wallet. Only a suggestion: closing is always the owner's explicit action, and nothing is sent without it.
+   */
+  onClose: z.enum(["ask", "return_primary", "keep"]).default("ask"),
+  /**
    * Extra rules for tokenized stocks in the basket. Outside US market hours DEX prices drift without
    * an anchor, so by default stock legs wait for the session (crypto legs still buy), and every
    * stock buy must be within maxPremiumPct of the underlying share price.
@@ -670,6 +675,16 @@ export const BatchPreview = z.object({
       setupTransactions: z.number().int().optional(),
     })
     .optional(),
+  /**
+   * ready: the batch could run now. waiting: it can't yet (session, schedule, minimum, a token set aside, the strategy is off):
+   * the legs, if any, show the plan on the current configuration for information, with each one's checks. empty: nothing to plan.
+   */
+  status: z.enum(["ready", "waiting", "empty"]).optional(),
+  waitingReason: z.string().nullable().optional(),
+  blockingReasons: z.array(z.string()).optional(),
+  nextCheckAt: z.string().nullable().optional(),
+  /** The strategy configuration this preview was planned with (it changes when the basket or rules change). */
+  configurationVersion: z.number().int().optional(),
 });
 
 /** Gas health of a wallet: how many swaps its native balance still pays for. */
@@ -784,6 +799,39 @@ export const Execution = z.object({
    * Null/absent: not a buy, not finished, or recorded before this existed.
    */
   outMeasured: z.boolean().nullable().optional(),
+  /**
+   * Where the operation stands, in the words of its lifecycle: CREATED, VALIDATING, WAITING_FOR_RPC, WAITING_FOR_GAS,
+   * WAITING_FOR_VAULT, READY_TO_SIGN, SIGNED, CONFIRMING (sent, not final), CONFIRMED, FAILED, CANCELLED, SKIPPED, HELD.
+   */
+  phase: z
+    .enum([
+      "CREATED",
+      "VALIDATING",
+      "WAITING_FOR_RPC",
+      "WAITING_FOR_GAS",
+      "WAITING_FOR_VAULT",
+      "READY_TO_SIGN",
+      "SIGNED",
+      "CONFIRMING",
+      "CONFIRMED",
+      "FAILED",
+      "CANCELLED",
+      "SKIPPED",
+      "HELD",
+    ])
+    .optional(),
+  /** Whether a transaction of it was ever signed (and so may be on chain): false means nothing could have left the wallet. */
+  transactionSubmitted: z.boolean().optional(),
+  /**
+   * For transfers (withdrawals, forwards): NOT_SENT (no transaction was signed: the funds can't have moved), IN_FLIGHT (signed or
+   * sent, being confirmed), TRANSFERRED (confirmed on chain), UNVERIFIED (a signed transaction's fate is not settled yet).
+   */
+  fundsStatus: z.enum(["NOT_SENT", "IN_FLIGHT", "TRANSFERRED", "UNVERIFIED"]).nullable().optional(),
+  /** The last error as a code (RPC_RATE_LIMITED, RPC_FORBIDDEN, …) and its technical detail, for a Details section. */
+  errorCode: z.string().nullable().optional(),
+  errorDetail: z.string().nullable().optional(),
+  /** Withdrawals sent together (one request of several assets) share this id; see GET /api/withdrawals/:groupId. */
+  groupId: z.string().nullable().optional(),
   /** Rent deposited into accounts opened for the recipient (Solana token accounts), native base units. Not a fee: it stays on that account. */
   rentNative: BaseUnits.nullable().optional(),
   /** The part of `feeNative` that paid for token approvals (EVM). */
@@ -851,6 +899,29 @@ export const Withdraw = z.object({
   amount: BaseUnits,
   to: z.string().min(20),
   confirm: z.literal(true),
+  /**
+   * The same key again (a second click, a retried request, a timeout) returns the withdrawal it first created instead of creating
+   * another: one key, at most one transfer.
+   */
+  idempotencyKey: z.string().min(8).max(100).optional(),
+  /** Withdrawals sent together share it: GET /api/withdrawals/:groupId reports them as one operation. */
+  groupId: z.string().min(8).max(100).optional(),
+  /**
+   * A recipient that is neither in the address book nor one of this installation's wallets: the owner confirms it with the master
+   * password (as adding it to the address book would), and may save it there under a name. Never accepted from an API key.
+   */
+  confirmNewAddress: z.object({ password: z.string().min(1), saveAs: z.string().min(1).max(64).optional() }).optional(),
+});
+
+/** Several withdrawals sent together: each asset's transfer on its own, and how many went through. */
+export const WithdrawalGroup = z.object({
+  groupId: z.string(),
+  total: z.number().int(),
+  transferred: z.number().int(),
+  inFlight: z.number().int(),
+  failed: z.number().int(),
+  waiting: z.number().int(),
+  items: z.array(z.lazy(() => Execution)),
 });
 /** Without `to`, the fee of a transfer to the wallet itself: it differs only for a recipient that runs code (EVM contracts). */
 export const WithdrawEstimateQuery = z.object({ asset: z.string(), to: z.string().min(20).optional() });
@@ -979,6 +1050,21 @@ export const AnalyticsQuery = z.object({
 });
 
 export const EventLevel = z.enum(["debug", "info", "warn", "error"]);
+/**
+ * What an event is about, for the log's filters: money moving (financial), the infrastructure (system), access and keys
+ * (security), detail for developers (debug). Warnings and errors are its level.
+ */
+export const EventCategory = z.enum(["financial", "system", "security", "debug"]);
+export type EventCategory = z.infer<typeof EventCategory>;
+
+export function eventCategory(type: string, level: string): EventCategory {
+  if (level === "debug") return "debug";
+  if (/\.audit$|^auth|^api-?keys|^vault|^security|^session/.test(type)) return "security";
+  if (/^(withdraw|executor|deposit|monitor\.(deposit|unexplained|funding)|strategies|scheduler|runs|forward|basket|reconcile|lifecycle|trade|buy)/.test(type))
+    return "financial";
+  return "system";
+}
+
 export const EventEntry = z.object({
   id: z.number(),
   ts: Iso,
@@ -986,11 +1072,16 @@ export const EventEntry = z.object({
   type: z.string(),
   message: z.string(),
   data: z.record(z.string(), z.unknown()).nullable(),
+  category: EventCategory.optional(),
+  /** The same system event repeated within 15 minutes is one entry: how many times, and when last (ts is the first). */
+  count: z.number().int().optional(),
+  lastTs: Iso.nullable().optional(),
 });
 export type EventEntry = z.infer<typeof EventEntry>;
 export const EventQuery = z.object({
   level: EventLevel.optional(),
   type: z.string().optional(),
+  category: EventCategory.optional(),
   limit: z.coerce.number().int().min(1).max(500).default(200),
   beforeId: z.coerce.number().int().optional(),
 });

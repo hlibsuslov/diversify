@@ -54,6 +54,8 @@ import {
   StrategyFund,
   StrategyFundResult,
   StrategyInput,
+  PrimaryWallet,
+  PrimaryWallets,
   StrategyClosePreview,
   StrategyCloseResult,
   StrategyReadiness,
@@ -455,6 +457,12 @@ export const ROUTES: Record<string, RouteContract> = {
     samples: (s) => s.strategies.map((st) => ({ path: `/strategies/${st.id}`, body: { enabled: !st.enabled } })),
   },
   "DELETE /strategies/:id": { declared: "Ok", schema: Ok, samples: (s) => [{ path: `/strategies/${pick(s.strategies, "strategy").id}` }] },
+  "GET /primary-wallets": { declared: "PrimaryWallets", schema: PrimaryWallets, samples: () => [{ path: "/primary-wallets" }] },
+  "PUT /primary-wallets/:chain": {
+    declared: "PrimaryWallet",
+    schema: PrimaryWallet,
+    samples: (s) => [{ path: `/primary-wallets/${pick(s.wallets, "wallet").chain}`, body: { walletId: pick(s.wallets, "wallet").id } }],
+  },
   "GET /strategies/:id/close-preview": {
     declared: "StrategyClosePreview",
     schema: StrategyClosePreview,

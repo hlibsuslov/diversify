@@ -3,7 +3,7 @@ import { toast } from "sonner";
 import { formatUnits, type ClosePotAction, type Strategy, type Wallet } from "@diversify/shared";
 import { ConfirmDialog } from "@/components/common/confirm-dialog";
 import { useClosePreview, useCloseStrategy, useDeleteStrategy } from "@/hooks/use-strategies";
-import { useWalletBalances } from "@/hooks/use-wallets";
+import { usePrimaryWallets, useWalletBalances } from "@/hooks/use-wallets";
 import { useT } from "@/lib/i18n";
 import { ChoiceCards } from "./strategy-ui";
 
@@ -33,15 +33,20 @@ export function DeleteStrategyDialog({ strategy, wallet, onClose, onSweep }: Pro
   const remove = useDeleteStrategy();
   const close = useCloseStrategy();
   const preview = useClosePreview(strategy && !draft ? strategy.id : undefined);
-  const [pot, setPot] = useState<string>("release");
+  const primary = usePrimaryWallets();
+  const primaryHere = primary.data?.primary.find((p) => p.chain === strategy?.chain) ?? null;
+  // The strategy's own choice for its remaining money is preselected (return only where a primary wallet is set); the owner confirms.
+  const [pot, setPot] = useState<string>(strategy?.onClose === "return_primary" ? "return_primary" : "release");
   const [choice, setChoice] = useState<FundsChoice | "">("");
   const keyed = wallet?.hasKey ? wallet : undefined;
   const balances = useWalletBalances(keyed?.id);
   const held = (balances.data ?? []).filter((b) => b.amount !== "0");
   const targets = preview.data?.transferTargets ?? [];
   // Balances that could not be read may hide money: ask rather than guess. Only when nothing else will invest it.
-  const ask = keyed !== undefined && pot === "release" && (balances.isError || held.length > 0);
-  const potAction: ClosePotAction = pot === "release" ? { action: "release" } : { action: "transfer", strategyId: pot };
+  const chosen = pot === "return_primary" && !primaryHere ? "release" : pot;
+  const ask = keyed !== undefined && chosen === "release" && (balances.isError || held.length > 0);
+  const potAction: ClosePotAction =
+    chosen === "release" || chosen === "return_primary" || chosen === "final_investment" ? { action: chosen } : { action: "transfer", strategyId: chosen };
   const decimals = (asset: string) => strategy?.state.pot.find((p) => p.asset === asset)?.decimals ?? null;
 
   return (
@@ -87,13 +92,23 @@ export function DeleteStrategyDialog({ strategy, wallet, onClose, onSweep }: Pro
             {preview.data.unsettled.length > 0 && <li>{t.plural("strategies.close.unsettled", preview.data.unsettled.length)}</li>}
             <li>{t("strategies.close.holdings")}</li>
           </ul>
-          {preview.data.pot.length > 0 && targets.length > 0 && (
+          {preview.data.pot.length > 0 && (
             <ChoiceCards<string>
-              value={pot}
+              value={chosen}
               onValueChange={setPot}
               label={t("strategies.close.potChoice")}
               columns={1}
               choices={[
+                ...(primaryHere
+                  ? [
+                      {
+                        value: "return_primary",
+                        label: t("strategies.close.returnPrimary", { label: primaryHere.label ?? primaryHere.address.slice(0, 10) }),
+                        hint: t("strategies.close.returnPrimaryHint"),
+                      },
+                    ]
+                  : []),
+                { value: "final_investment", label: t("strategies.close.finalInvestment"), hint: t("strategies.close.finalInvestmentHint") },
                 { value: "release", label: t("strategies.close.release"), hint: t("strategies.close.releaseHint") },
                 ...targets.map((target) => ({
                   value: target.strategyId,

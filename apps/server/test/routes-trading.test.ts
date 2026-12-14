@@ -16,6 +16,7 @@ import {
 } from "@diversify/shared";
 import { buildServer } from "../src/api/http.ts";
 import { createApp, type App } from "../src/app.ts";
+import { publicExecution } from "../src/db/store.ts";
 import { MOCK_NATIVE_PRICE_USD, MOCK_TOKENS } from "../src/chains/mock/driver.ts";
 import { loadConfig } from "../src/config.ts";
 import type { ExecutionRow, NewExecution } from "../src/db/store.ts";
@@ -794,7 +795,86 @@ describe("POST /api/withdraw", () => {
       toAddress: COLD,
     });
     expect(tick).toHaveBeenCalledTimes(1);
-    expect(app.store.listEvents({ type: "withdraw", limit: 1 })[0]).toMatchObject({ level: "warn", message: `Withdrawal queued from Deposits to ${COLD}` });
+    // Queuing a withdrawal is a normal financial event, not a warning.
+    expect(app.store.listEvents({ type: "withdraw", limit: 1 })[0]).toMatchObject({
+      level: "info",
+      category: "financial",
+      message: `Withdrawal queued from Deposits to ${COLD}`,
+    });
+  });
+
+  it("the same idempotency key (a second click, a retried request) returns the first withdrawal, never a second one", async () => {
+    const w = await keyedWallet();
+    await toBook(COLD);
+    const body = withdraw(w.id, COLD, { asset: mUSD, amount: "5000000", idempotencyKey: "send-123:usdt", groupId: "send-123" });
+    const [a, b] = await Promise.all([call<Execution>("POST", "/api/withdraw", body), call<Execution>("POST", "/api/withdraw", body)]);
+    expect(a.body.id).toBe(b.body.id);
+    expect(executionCount()).toBe(1);
+    expect(a.body).toMatchObject({ groupId: "send-123", phase: "CREATED", transactionSubmitted: false, fundsStatus: "NOT_SENT" });
+  });
+
+  it("the GOOGLx incident: RPC rate limits before signing don't spend attempts; the withdrawal waits for the network and then goes", async () => {
+    const { SOLANA_ERROR__RPC__TRANSPORT_HTTP_ERROR, SolanaError } = await import("@solana/kit");
+    const w = await keyedWallet();
+    await toBook(COLD);
+    app.chains.mock.injectDeposit(w.address, mUSD, 10_000_000n);
+    await app.monitor.tick("mock");
+    const queued = (await call<Execution>("POST", "/api/withdraw", withdraw(w.id, COLD, { asset: mUSD, amount: "855400" }))).body;
+    const limited = () => new SolanaError(SOLANA_ERROR__RPC__TRANSPORT_HTTP_ERROR, { headers: new Headers(), message: "Too Many Requests", statusCode: 429 });
+    const balance = vi.spyOn(app.chains.mock, "getBalance");
+    for (let i = 0; i < 6; i++) balance.mockRejectedValueOnce(limited());
+    for (let i = 0; i < 6; i++) {
+      app.store.updateExecution(queued.id, { nextAttemptAt: 0 });
+      await app.executor.drive(queued.id, 1);
+    }
+    const waiting = publicExecutionOf(queued.id);
+    expect(waiting).toMatchObject({
+      status: "pending",
+      attempts: 0,
+      phase: "WAITING_FOR_RPC",
+      errorCode: "RPC_RATE_LIMITED",
+      fundsStatus: "NOT_SENT",
+      txHash: null,
+    });
+    expect(waiting.error).toMatch(/^Waiting for the network: The RPC provider is rate limiting requests/);
+    expect(waiting.error).not.toMatch(/npx|8100002/);
+    // The network answers again: it goes through, once.
+    app.store.updateExecution(queued.id, { nextAttemptAt: 0 });
+    const done = await app.executor.drive(queued.id);
+    expect(done.status).toBe("confirmed");
+    expect(publicExecutionOf(queued.id)).toMatchObject({ phase: "CONFIRMED", fundsStatus: "TRANSFERRED", transactionSubmitted: true, errorCode: null });
+  });
+
+  it("reports a group of withdrawals as one operation; only a failed one can be retried, by the owner, within a day", async () => {
+    const w = await keyedWallet();
+    await toBook(COLD);
+    const ids: string[] = [];
+    for (const asset of [mUSD, NATIVE]) {
+      const res = await call<Execution>(
+        "POST",
+        "/api/withdraw",
+        withdraw(w.id, COLD, { asset, amount: "1000", idempotencyKey: `g-1:${asset}`, groupId: "group-01" }),
+      );
+      ids.push(res.body.id);
+    }
+    app.store.updateExecution(ids[0]!, { status: "confirmed", txHash: "0xabc" });
+    app.store.updateExecution(ids[1]!, { status: "failed", error: "The RPC provider is rate limiting requests" });
+    const group = (await call<{ total: number; transferred: number; failed: number; items: Execution[] }>("GET", "/api/withdrawals/group-01")).body;
+    expect(group).toMatchObject({ total: 2, transferred: 1, failed: 1 });
+    expect(group.items.map((e) => [e.phase, e.fundsStatus])).toEqual([
+      ["CONFIRMED", "TRANSFERRED"],
+      ["FAILED", "NOT_SENT"], // nothing was ever signed: the funds can't have moved
+    ]);
+    // The confirmed one can't be sent again; an agent key can't retry a withdrawal; the owner can, within a day.
+    expect((await call<Err>("POST", `/api/executions/${ids[0]}/retry`)).status).toBe(409);
+    expect((await call<Err>("POST", `/api/executions/${ids[1]}/retry`, undefined, await apiKey("admin"))).status).toBe(403);
+    expect((await call<Execution>("POST", `/api/executions/${ids[1]}/retry`)).body).toMatchObject({ status: "pending" });
+    // One that signed a transaction can't be retried before its outcome is settled: it might be on chain.
+    app.store.updateExecution(ids[1]!, { status: "failed", txs: [{ label: "transfer", hash: "0xdef", signed: "0x01", state: "unknown" } as never] });
+    expect((await call<Err>("POST", `/api/executions/${ids[1]}/retry`)).body).toMatchObject({ error: "signed_before" });
+    app.store.updateExecution(ids[1]!, { status: "failed", txs: [] });
+    app.store.db.prepare("UPDATE executions SET created_at = ? WHERE id = ?").run(new Date(Date.now() - 25 * 3_600_000).toISOString(), ids[1]!);
+    expect((await call<Err>("POST", `/api/executions/${ids[1]}/retry`)).body).toMatchObject({ error: "retry_expired" });
   });
 
   it("goes to another wallet of this server only when it is enabled and its key is held here", async () => {
@@ -942,5 +1022,29 @@ describe("addresses an API key cannot bring in", () => {
     }
     // The owner's own session reaches the routes (and gets their own answers, not the scope refusal).
     expect((await call("POST", "/api/vaults/prepare", {})).status).not.toBe(403);
+  });
+});
+
+function publicExecutionOf(id: string): Execution {
+  return publicExecution(app.store.getExecution(id)!);
+}
+
+describe("the event log: repeats grouped, categories", () => {
+  it("twenty identical scan errors are one entry with a count and the wallets they hit; money events are never merged", async () => {
+    for (let i = 0; i < 20; i++) {
+      app.bus.log("warn", "monitor.scan", "Solana deposit scan: The RPC provider is rate limiting requests; checking again in 30 s.", {
+        walletId: `w${i % 3}`,
+        groupKey: "monitor.scan|solana|RPC_RATE_LIMITED",
+      });
+    }
+    for (let i = 0; i < 2; i++) app.bus.log("info", "withdraw", "Withdrawal queued from Deposits to X", { executionId: `e${i}` });
+    const system = (await call<{ count: number; data: { wallets: string[] }; category: string; lastTs: string | null }[]>("GET", "/api/events?category=system"))
+      .body;
+    const scans = system.filter((e) => e.category === "system");
+    expect(scans).toHaveLength(1);
+    expect(scans[0]).toMatchObject({ count: 20, lastTs: expect.any(String) });
+    expect(scans[0]!.data.wallets.sort()).toEqual(["w0", "w1", "w2"]);
+    const money = (await call<{ type: string }[]>("GET", "/api/events?category=financial")).body.filter((e) => e.type === "withdraw");
+    expect(money).toHaveLength(2);
   });
 });

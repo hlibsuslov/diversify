@@ -1,4 +1,5 @@
 import { loadConfig } from "./config.ts";
+import { replanStrategy } from "./engine/replan.ts";
 import { DataDirError, dataDirState, dbPath, migrateDataFiles } from "./db/data-files.ts";
 import { openDb } from "./db/db.ts";
 import { acquireInstanceLock, InstanceLockedError } from "./db/lock.ts";
@@ -85,8 +86,30 @@ switch (command) {
     console.log(JSON.stringify(repairOrphans(store, null, { dryRun: false, only: ids }), null, 2));
     break;
   }
+  case "replan": {
+    // Plans of an earlier configuration (unsigned buys, money kept for a token): listed by default; retired only with --apply.
+    // Signed or sent buys are never touched. Each applied change is journaled in settings (replan:<strategyId>:<time>).
+    const apply = args.includes("--apply");
+    const ids = args.filter((a) => a !== "--apply");
+    const strategies = ids.length ? ids.map((id) => store.getStrategy(id)).filter((s) => s !== null) : store.listStrategies();
+    if (ids.length && strategies.length !== ids.length) {
+      console.error("Unknown strategy id. Usage: pnpm cli replan [strategyId...] [--apply]");
+      process.exitCode = 1;
+      break;
+    }
+    console.log(
+      JSON.stringify(
+        strategies.map((s) => replanStrategy(store, s, { dryRun: !apply })),
+        null,
+        2,
+      ),
+    );
+    break;
+  }
   default:
-    console.log("Usage: pnpm cli <reset-owner | kill | paper | status | backup <file> | reconcile | reconcile-repair <ids...> <phrase>>");
+    console.log(
+      "Usage: pnpm cli <reset-owner | kill | paper | status | backup <file> | reconcile | reconcile-repair <ids...> <phrase> | replan [ids...] [--apply]>",
+    );
     process.exitCode = command ? 1 : 0;
 }
 store.db.close();
