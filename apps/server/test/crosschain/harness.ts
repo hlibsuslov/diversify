@@ -135,7 +135,7 @@ export function world(opts: { enabled?: boolean; live?: boolean; table?: boolean
   const adapter = new CctpAdapter({
     chains,
     ...(opts.table === false ? {} : { table: TABLE }),
-    iris: () => new IrisClient("mainnet", { fetch: circle.fetch }),
+    iris: () => new IrisClient("mainnet", { fetch: (url, init) => circle.fetch(url, init) }),
   });
   const source = store.insertWallet({ id: "w-src", chain: SRC_KEY, address: SRC_WALLET, label: "Source", role: "deposit", secret: new Uint8Array([1, 2, 3]) });
   const dest = store.insertWallet({

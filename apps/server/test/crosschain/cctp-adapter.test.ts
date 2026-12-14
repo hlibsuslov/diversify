@@ -170,3 +170,55 @@ describe("CCTP adapter with the real table", () => {
     await expect(adapter.nextSourceTx(opFixture({ sourceChain: "solana" as ChainKey }), wallets)).rejects.toThrow(/EVM CCTP chain/);
   });
 });
+
+describe("CCTP adapter: edges", () => {
+  const solana = { kind: "solana", domain: 5, network: "mainnet", messageTransmitter: "m", tokenMessengerMinter: "t", usdc: "SolUsdc" } as const;
+  const testnet = { ...SRC, network: "testnet" } as const;
+  const noReader = { get: (_c: ChainKey) => ({}) as unknown as ChainDriver };
+  const adapterOver = (
+    table: ConstructorParameters<typeof CctpAdapter>[0]["table"],
+    chains = fakeChains({ allowance: 0n, receipt: { state: "pending" }, used: false }),
+  ) => new CctpAdapter({ chains, table, iris: irisReturning({ "/fees/": [{ finalityThreshold: 2000, minimumFee: 0 }] }) });
+
+  it("says why two chains aren't connected, for a table of its own", () => {
+    const a = adapterOver({ ...TABLE, solana, "bsc-testnet": testnet });
+    expect(a.support(SRC_KEY, SRC_KEY)).toMatchObject({ supported: false, reason: expect.stringMatching(/same chain/) });
+    expect(a.support(SRC_KEY, "bsc")).toMatchObject({ supported: false, reason: "bsc has no CCTP domain here" });
+    expect(a.support("bsc", SRC_KEY).reason).toBe("bsc has no CCTP domain here");
+    expect(a.support(SRC_KEY, "bsc-testnet")).toMatchObject({ supported: false, reason: expect.stringMatching(/testnet and a mainnet/) });
+    expect(a.support(SRC_KEY, "solana")).toMatchObject({ supported: true, executable: false, reason: expect.stringMatching(/Solana/) });
+  });
+
+  it("refuses to quote a route that isn't connected, and uses Solana's attestation times from a Solana source", async () => {
+    const a = adapterOver({ ...TABLE, solana });
+    await expect(a.quote({ from: SRC_KEY, to: "bsc", amount: AMOUNT, speed: "standard" })).rejects.toThrow(/no CCTP domain/);
+    const fromSolana = await a.quote({ from: "solana", to: SRC_KEY, amount: AMOUNT, speed: "standard" });
+    expect(fromSolana.timeSec.max).toBeLessThan(300); // seconds, not the quarter hour of Ethereum
+  });
+
+  it("refuses to build or read where the chain can't read CCTP state, or the operation lacks what the step needs", async () => {
+    const a = adapterOver(TABLE, noReader);
+    await expect(a.nextSourceTx(opFixture(), wallets)).rejects.toThrow(/can't read CCTP state/);
+    await expect(a.readBurn(opFixture({ sourceTxHash: BURN_HASH }), wallets)).rejects.toThrow(/can't read CCTP state/);
+    await expect(a.isReceived(opFixture({ nonce: NONCE }))).rejects.toThrow(/can't read CCTP state/);
+    const b = adapterOver(TABLE);
+    await expect(b.readBurn(opFixture(), wallets)).rejects.toThrow(/no burn transaction/);
+    await expect(b.attestation(opFixture({ sourceTxHash: BURN_HASH }), wallets)).rejects.toThrow(/not been read yet/);
+    await expect(b.isReceived(opFixture())).rejects.toThrow(/no message nonce/);
+  });
+
+  it("refuses a stored message that is not the one Circle attested, even when both look like the plan", async () => {
+    const a = new CctpAdapter({
+      chains: fakeChains({ allowance: 0n, receipt: { state: "pending" }, used: false }),
+      table: TABLE,
+      iris: irisReturning({ "/v2/messages/0": { messages: [{ message: burnMessage({}, true), attestation: "0xfeed", eventNonce: "1", status: "complete" }] } }),
+    });
+    const stored = `${burnMessage()}00` as `0x${string}`; // as stored it is a byte longer
+    const att = await a.attestation(opFixture({ sourceTxHash: BURN_HASH, message: stored }), wallets);
+    expect(att).toMatchObject({ state: "mismatch", error: expect.stringMatching(/differs from the one the burn emitted/) });
+  });
+
+  it("builds its own Circle client when none is given", () => {
+    expect(new CctpAdapter({ chains: noReader, table: TABLE }).assetOn(SRC_KEY)).toBe(SRC.usdc);
+  });
+});
