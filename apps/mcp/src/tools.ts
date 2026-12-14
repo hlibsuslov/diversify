@@ -34,6 +34,7 @@ import { DiversifyApiError } from "./client.ts";
 import { adminTools } from "./admin-tools.ts";
 import { runAdminTools, runReadTools } from "./run-tools.ts";
 import { assetAdminTools, assetReadTools } from "./asset-tools.ts";
+import { replanTools } from "./replan-tools.ts";
 import {
   addressBookText,
   analyticsText,
@@ -261,7 +262,7 @@ function readTools(): Tool[] {
       name: "preview_batch",
       title: "Preview the next batch",
       description:
-        "Dry run with live quotes: what the strategy would buy right now with the money in its pot (per token: amount, target vs current weight, expected output, price impact) and the estimated network fees. Nothing is executed. Only works while the pot holds money; an empty pot is reported as such.",
+        "Dry run with live quotes, on the strategy's current configuration (enabled or not): what it would buy with the money in its pot (per token: amount, target vs current weight, expected output, price impact, the executor's checks) and the estimated network fees, plus status (ready, waiting, empty), why it waits (blockingReasons: MARKET_CLOSED, SCHEDULE, ...) and the next check. A closed market is a normal waiting state, not an error. Nothing is executed.",
       inputSchema: { strategyId: idField("Strategy") },
       annotations: READ_ONLY,
       async run({ strategyId }, { api, resolveAssets }) {
@@ -283,8 +284,11 @@ function readTools(): Tool[] {
             { chain: strategy.chain, asset: l.assetOut },
           ]),
         );
+        const status = preview.status
+          ? `\nStatus: ${preview.status.toUpperCase()}${preview.waitingReason ? ` — ${untrusted(preview.waitingReason, 300)}` : ""}${preview.blockingReasons?.length ? ` [${preview.blockingReasons.join(", ")}]` : ""}${preview.nextCheckAt ? `; next check ${preview.nextCheckAt}` : ""}${preview.configurationVersion ? `; configuration v${preview.configurationVersion}` : ""}${preview.status === "waiting" && preview.legs.length ? ". The legs show the plan for information; they are not executable now." : ""}`
+          : "";
         return {
-          text: `Strategy ${untrusted(strategy.name, 60)} (${strategy.chain}, ${strategy.enabled ? "enabled" : "disabled"})\n${batchPreviewText(preview, strategy.chain, lookup)}`,
+          text: `Strategy ${untrusted(strategy.name, 60)} (${strategy.chain}, ${strategy.enabled ? "enabled" : "disabled"})${status}\n${batchPreviewText(preview, strategy.chain, lookup)}`,
           data: { strategyId, chain: strategy.chain, preview },
         };
       },
@@ -644,7 +648,7 @@ function readTools(): Tool[] {
 }
 
 export function createTools(): Tool[] {
-  return [...readTools(), ...runReadTools(), ...assetReadTools(), ...adminTools(), ...runAdminTools(), ...assetAdminTools()];
+  return [...readTools(), ...runReadTools(), ...assetReadTools(), ...replanTools(), ...adminTools(), ...runAdminTools(), ...assetAdminTools()];
 }
 
 /** Registers every tool on an MCP server. */

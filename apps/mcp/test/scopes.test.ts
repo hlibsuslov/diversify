@@ -79,6 +79,7 @@ const WRITES: { tool: string; needs: Exclude<Scope, "read">; write: string; args
     args: { strategyId: "s1", confirm: "CLOSE STRATEGY" },
   },
   { tool: "archive_strategy", needs: "admin", write: "POST /api/strategies/s1/archive", args: { strategyId: "s1" } },
+  { tool: "replan_strategy", needs: "admin", write: "POST /api/strategies/s1/replan", args: { strategyId: "s1", dryRun: false } },
 ];
 
 const below = (needs: Exclude<Scope, "read">): Scope[] => (needs === "control" ? ["read"] : ["read", "control"]);

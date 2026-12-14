@@ -42,6 +42,7 @@ const READ_TOOLS = [
   "get_operation_status",
   "compare_asset_representations",
   "preview_strategy_close",
+  "inspect_strategy_state",
 ];
 const CONTROL_TOOLS = ["set_strategy_enabled", "emergency_stop", "resume_trading"];
 const ADMIN_TOOLS = [
@@ -62,6 +63,7 @@ const ADMIN_TOOLS = [
   "execute_run",
   "close_strategy",
   "archive_strategy",
+  "replan_strategy",
 ];
 
 describe("tool catalog", () => {
