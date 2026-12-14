@@ -309,7 +309,7 @@ export function ChainName({ chain }: { chain: ChainKey }) {
 }
 
 /** A number with a unit on its right. The label is for screen readers; the row already names it. */
-function NumberInput({
+export function NumberInput({
   id,
   label,
   mode,

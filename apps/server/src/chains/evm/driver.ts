@@ -15,9 +15,11 @@ import type { Address, Hex, TransactionReceipt, TransactionSerialized } from "vi
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { DirectUnsupportedError } from "../types.ts";
 import type {
+  CctpEvmReader,
   ChainDriver,
   FeeLevel,
   PreparedTx,
+  ReadOnlyQuote,
   ReadOptions,
   RiskFlag,
   ScanDepositsOptions,
@@ -34,7 +36,7 @@ import type {
   TxStatus,
   VaultSupport,
 } from "../types.ts";
-import { erc20Abi, erc20Bytes32Abi, transferEvent, withdrawalEvent } from "./abis.ts";
+import { erc20Abi, erc20Bytes32Abi, permit2Abi, transferEvent, withdrawalEvent } from "./abis.ts";
 import { analyzeEvmToken, transferRuleRisk } from "./analyze.ts";
 import { createEvmClient } from "./client.ts";
 import type { EvmClient } from "./client.ts";
@@ -48,8 +50,13 @@ import { bestRoute, quoteRoute, routeLabel } from "./quote.ts";
 import type { RouteQuote } from "./quote.ts";
 import { scanDeposits } from "./scan.ts";
 import type { ScanLog, ScanOptions, ScanSource } from "./scan.ts";
-import { SWAP_DEADLINE_SECONDS, approveTx, checkedQuote, parseTxPayload, swapTx, transferTx } from "./swap.ts";
+import { QUOTE_MAX_AGE_MS, SWAP_DEADLINE_SECONDS, approveTx, callTx, checkedQuote, parseTxPayload, permit2ApproveTx, swapTx, transferTx } from "./swap.ts";
 import type { SwapPayload } from "./swap.ts";
+import { EvmCctp } from "./cctp.ts";
+import { UniswapApiClient } from "./uniswap-api.ts";
+import { PERMIT2, UNIVERSAL_ROUTER, UniswapGuardError, assertSafeUniswapSwap } from "./uniswap-guard.ts";
+import { UniswapQuotePayload, UniswapVenue, isUniswapPayload } from "./uniswap-venue.ts";
+import { VENUE_OFF, chooseQuote, type VenueLog, type VenueSetting } from "../venue.ts";
 import { EvmVault } from "./vault.ts";
 
 export interface EvmDriverOptions {
@@ -65,6 +72,11 @@ export interface EvmDriverOptions {
   maxNativeBlocks?: number;
   /** DiversifyVaultFactory on this chain (env DIVERSIFY_VAULT_FACTORY_<CHAIN>); unset = vault mode not configured here. */
   vaultFactory?: string;
+  /**
+   * The Uniswap Trading API venue: its key (without one the venue does nothing), the owner's `venues.uniswapApi` setting (read at every quote,
+   * default off) and where it says why a route was not used.
+   */
+  uniswapApi?: { apiKey?: string; settings?: () => VenueSetting; onVenue?: VenueLog; baseUrl?: string; minIntervalMs?: number };
 }
 
 const DEFAULT_FEE_LEVEL: FeeLevel = "standard";
@@ -74,6 +86,10 @@ const ALREADY_KNOWN = /already known|known transaction|already imported|already 
 const TRANSFER_TOPIC = toEventSelector(transferEvent);
 const WITHDRAWAL_TOPIC = toEventSelector(withdrawalEvent);
 const NONCE_TOO_LOW = /nonce too low|nonce is too low|nonce has already been used/;
+
+/** Permit2's allowance for the router is good for half an hour, and is set again when less than ten minutes of it is left. */
+const PERMIT2_VALID_SEC = 30 * 60;
+const PERMIT2_MIN_REMAINING_SEC = 10 * 60;
 
 /** Approvals are bounded by what the engine asks for; anything near 2^256 - 1 would be the "unlimited" approval this driver never makes. */
 const MAX_APPROVAL = 2n ** 255n;
@@ -184,6 +200,8 @@ export class EvmDriver implements ChainDriver {
   readonly kind: ChainKind = "evm";
   /** Non-custodial vault mode; `vault.factory()` is null until `vaultFactory` is configured. */
   readonly vault: VaultSupport;
+  /** Reads for a CCTP bridge leg (allowance, nonce use, the message a burn emitted). */
+  readonly cctp: CctpEvmReader;
 
   private readonly meta: ChainMeta;
   private readonly cfg: EvmChainConfig;
@@ -192,6 +210,7 @@ export class EvmDriver implements ChainDriver {
   private readonly scanOptions: ScanOptions;
   private readonly scanSource: ScanSource;
   private readonly tokenMetaCache = new Map<string, TokenMeta>();
+  private readonly uniswap: UniswapVenue;
 
   constructor(options: EvmDriverOptions) {
     if (!isEvmChainKey(options.chain)) throw new Error(`EvmDriver does not support chain "${options.chain}"`);
@@ -210,6 +229,15 @@ export class EvmDriver implements ChainDriver {
     this.cfg = evmChainConfig(options.chain);
     this.client = createEvmClient(options.chain, options.rpcUrls);
     this.confirmations = BigInt(confirmations);
+    const api = options.uniswapApi;
+    this.uniswap = new UniswapVenue({
+      client: api?.apiKey ? new UniswapApiClient({ apiKey: api.apiKey, baseUrl: api.baseUrl, minIntervalMs: api.minIntervalMs }) : null,
+      settings: api?.settings ?? (() => VENUE_OFF),
+      cfg: this.cfg,
+      nativeSymbol: this.meta.nativeSymbol,
+      symbolOf: async (token) => (await this.symbolsOf([toAddress(token)]))(toAddress(token)),
+      log: api?.onVenue ?? (() => undefined),
+    });
     this.scanOptions = { scanNative: options.scanNative ?? true, maxLogBlocks, maxNativeBlocks };
     this.vault = new EvmVault({
       chainName: this.meta.name,
@@ -218,6 +246,7 @@ export class EvmDriver implements ChainDriver {
       factory: parseVaultFactory(options.chain, options.vaultFactory),
       factoryEnvName: `DIVERSIFY_VAULT_FACTORY_${options.chain.toUpperCase().replace(/-/g, "_")}`,
     });
+    this.cctp = new EvmCctp(this.client);
     this.scanSource = viemScanSource(this.client, () => {
       const base = [this.cfg.wrappedNative.address, ...this.cfg.stables.map((s) => s.address)];
       return [...new Set([...base, ...this.extraWatched].map((a) => a.toLowerCase()))] as Address[];
@@ -319,7 +348,22 @@ export class EvmDriver implements ChainDriver {
     return (token) => known.get(token) ?? shortAddress(token);
   }
 
+  /**
+   * The best on-chain route among the pinned DEXes, or, when the Uniswap Trading API venue is on (key and setting), its classic route if it
+   * pays at least `minAdvantageBps` more and its transaction passed the guard. Pinned DEXes, vaults and direct delivery keep the on-chain routes.
+   */
   async quote(req: SwapQuoteRequest): Promise<SwapQuote> {
+    if (!this.uniswap.usableFor(req)) return this.onChainQuote(req);
+    const [pinned, api] = await Promise.allSettled([this.onChainQuote(req), this.uniswap.quote(req)]);
+    return chooseQuote(pinned, api, this.uniswap.settings().minAdvantageBps);
+  }
+
+  /** Uniswap's own price (UniswapX routes included) next to the on-chain routes: whether it can be bought through says `executable`. */
+  readOnlyQuotes(req: { assetIn: string; assetOut: string; amountIn: bigint }): Promise<ReadOnlyQuote[]> {
+    return this.uniswap.readOnly(req);
+  }
+
+  private async onChainQuote(req: SwapQuoteRequest): Promise<SwapQuote> {
     if (req.amountIn <= 0n) throw new Error("amountIn must be positive");
     const nativeIn = req.assetIn === NATIVE;
     const nativeOut = req.assetOut === NATIVE;
@@ -370,7 +414,52 @@ export class EvmDriver implements ChainDriver {
     }
   }
 
+  /**
+   * The Uniswap API's transaction, with the approvals it needs built here, never taken from the API: the token's allowance to Permit2 and
+   * Permit2's allowance to the Universal Router, each for this swap's amount (or the total of the wallet's open buys of the token) and no more;
+   * the second also expires in half an hour. The swap itself is the transaction the guard read when the quote was made, read again.
+   * It pays the wallet; a recipient is served by the forward that follows the buy.
+   */
+  private async buildUniswapSwap(quote: SwapQuote, wallet: string, recipient: string, opts?: SwapBuildOptions): Promise<PreparedTx[]> {
+    const owner = toAddress(wallet);
+    if (toAddress(recipient) !== owner) throw new DirectUnsupportedError("The Uniswap API's transactions are bought to the wallet and sent on afterwards");
+    const age = Date.now() - quote.quotedAt;
+    if (age > QUOTE_MAX_AGE_MS) throw new Error(`Quote is ${Math.round(age / 1000)}s old (limit ${QUOTE_MAX_AGE_MS / 1000}s); request a new one`);
+    const { tx } = UniswapQuotePayload.parse(quote.payload);
+    try {
+      assertSafeUniswapSwap(tx, this.uniswap.intentOf({ ...quote, wallet: owner }, quote.minOut));
+    } catch (err) {
+      if (err instanceof UniswapGuardError) throw new Error(`Uniswap's transaction fails the safety check: ${err.message}`);
+      throw err;
+    }
+    const txs: PreparedTx[] = [];
+    if (quote.assetIn !== NATIVE) {
+      const token = toAddress(quote.assetIn);
+      const router = UNIVERSAL_ROUTER[this.cfg.evmChainId]!;
+      const need = opts?.allowance !== undefined && opts.allowance > quote.amountIn ? opts.allowance : quote.amountIn;
+      if (need >= MAX_APPROVAL) throw new Error("Refusing an unlimited approval");
+      const held = await this.client.readContract({ address: token, abi: erc20Abi, functionName: "allowance", args: [owner, PERMIT2] });
+      if (held < need) {
+        // USDT-style tokens refuse approve(non-zero -> non-zero), so clear a stale allowance first.
+        if (held > 0n) txs.push(approveTx("approve-reset", token, PERMIT2, 0n, false));
+        txs.push(approveTx("approve", token, PERMIT2, need, txs.length > 0));
+      }
+      const [permitted, expiration] = await this.client.readContract({
+        address: PERMIT2,
+        abi: permit2Abi,
+        functionName: "allowance",
+        args: [owner, token, router],
+      });
+      const nowSec = Math.floor(Date.now() / 1000);
+      if (permitted < need || expiration <= nowSec + PERMIT2_MIN_REMAINING_SEC)
+        txs.push(permit2ApproveTx(PERMIT2, token, router, need, nowSec + PERMIT2_VALID_SEC, txs.length > 0));
+    }
+    txs.push({ ...callTx("swap", toAddress(tx.to), tx.data as Hex, BigInt(tx.value), txs.length > 0), recipient: owner });
+    return txs;
+  }
+
   async buildSwap(quote: SwapQuote, wallet: string, recipient: string, opts?: SwapBuildOptions): Promise<PreparedTx[]> {
+    if (isUniswapPayload(quote.payload)) return this.buildUniswapSwap(quote, wallet, recipient, opts);
     const { dex, payload } = checkedQuote(this.cfg, this.meta.name, quote);
     const nativeIn = quote.assetIn === NATIVE;
 
@@ -445,8 +534,10 @@ export class EvmDriver implements ChainDriver {
     return TYPICAL_SWAP_GAS * feesFor(await this.feeSnapshot(FEE_CACHE_MS), level).effectiveGasPrice;
   }
 
+  /** One approval's fee; twice while the Uniswap API venue is on, since a swap through it approves the token to Permit2 and Permit2 to the router. */
   async estimateApprovalFee(level: FeeLevel): Promise<bigint> {
-    return TYPICAL_APPROVAL_GAS * feesFor(await this.feeSnapshot(FEE_CACHE_MS), level).effectiveGasPrice;
+    const approvals = this.uniswap.active ? 2n : 1n;
+    return approvals * TYPICAL_APPROVAL_GAS * feesFor(await this.feeSnapshot(FEE_CACHE_MS), level).effectiveGasPrice;
   }
 
   /** maxFee mirrors sign(): the node only accepts a tx whose sender holds value + gas limit × max fee per gas. */
@@ -515,7 +606,7 @@ export class EvmDriver implements ChainDriver {
     return { hash: keccak256(raw), raw, validity: { nonce } };
   }
 
-  async broadcast(signed: SignedTx): Promise<void> {
+  async broadcast(signed: SignedTx): Promise<undefined> {
     try {
       await this.client.sendRawTransaction({ serializedTransaction: signed.raw as TransactionSerialized });
     } catch (err) {

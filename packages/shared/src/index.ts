@@ -11,3 +11,7 @@ export * from "./diagnostics.ts";
 export * from "./runs.ts";
 export * from "./tradability.ts";
 export * from "./lifecycle.ts";
+export * from "./convert.ts";
+export * from "./pricing-policy.ts";
+export * from "./trading-status.ts";
+export * from "./crosschain.ts";

@@ -3,6 +3,7 @@ import {
   basketDiffIsEmpty,
   catchUpOf,
   CHAINS,
+  DEFAULT_CROSS_CHAIN,
   eventCategory,
   type EventCategory,
   defaultSources,
@@ -10,6 +11,8 @@ import {
   mergeSources,
   rebalanceOf,
   readableTokenName,
+  stockRulesWithPolicy,
+  tradabilitySummary,
   type Basket,
   type BasketChange,
   type BasketInput,
@@ -28,6 +31,8 @@ import {
   type TokenMarket,
   type TokenQuery,
   type TokenRisk,
+  type Tradability,
+  type TradabilitySummary,
   type Wallet,
 } from "@diversify/shared";
 import type { SignedTx } from "../chains/types.ts";
@@ -57,6 +62,8 @@ export function defaultSettings(): Omit<Settings, "liveAllowedByEnv"> {
     globalMaxTradeUsd: null,
     globalDailyCapUsd: null,
     gasTopUp: { enabled: true, refillMultiple: 3 },
+    crossChain: { ...DEFAULT_CROSS_CHAIN },
+    venues: { jupiterOrder: { enabled: false, minAdvantageBps: 50 }, uniswapApi: { enabled: false, minAdvantageBps: 50 } },
     sources: defaultSources(),
   };
 }
@@ -100,6 +107,11 @@ export class Store {
       gasReserve: { ...defaults.gasReserve, ...withoutOldDefaults(stored.gasReserve) },
       confirmations: { ...defaults.confirmations, ...withoutOldConfirmations(stored.confirmations) },
       marketData: { ...defaults.marketData, ...stored.marketData },
+      crossChain: { ...defaults.crossChain, ...stored.crossChain },
+      venues: {
+        jupiterOrder: { ...defaults.venues.jupiterOrder, ...stored.venues?.jupiterOrder },
+        uniswapApi: { ...defaults.venues.uniswapApi, ...stored.venues?.uniswapApi },
+      },
       sources: mergeSources(stored.sources),
     };
   }
@@ -181,8 +193,10 @@ export class Store {
           "INSERT INTO tokens (chain, address, symbol, name, decimals, logo_url, sources, verified, tags, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .run(t.chain, t.address, t.symbol, t.name, t.decimals, t.logoUrl, JSON.stringify([t.source]), t.verified ? 1 : 0, JSON.stringify(t.tags), now());
+      if (t.logoUrl) this.setTokenLogo(t.chain, t.address, t.source, t.logoUrl);
       return true;
     }
+    if (t.logoUrl) this.setTokenLogo(t.chain, t.address, t.source, t.logoUrl);
     const sources = new Set(json<string[]>(existing.sources, []));
     sources.add(t.source);
     const tags = new Set([...json<string[]>(existing.tags, []), ...t.tags]);
@@ -190,6 +204,38 @@ export class Store {
       .prepare("UPDATE tokens SET sources = ?, tags = ?, verified = ?, logo_url = COALESCE(logo_url, ?), updated_at = ? WHERE chain = ? AND address = ?")
       .run(JSON.stringify([...sources]), JSON.stringify([...tags]), existing.verified || t.verified ? 1 : 0, t.logoUrl, now(), t.chain, t.address);
     return false;
+  }
+  /** The logo URL one source (a list, an issuer's API, CoinGecko) gives for a token; a later sync of the same source replaces it. */
+  setTokenLogo(chain: ChainKey, address: string, source: string, url: string): void {
+    this.db
+      .prepare("INSERT INTO token_logos (chain, address, source, url) VALUES (?, ?, ?, ?) ON CONFLICT(chain, address, source) DO UPDATE SET url = excluded.url")
+      .run(chain, address, source, url);
+  }
+  /** Every logo URL known for a token, by source. Which one to trust first is the icon resolver's call. */
+  tokenLogos(chain: ChainKey, address: string): { source: string; url: string }[] {
+    return (this.db.prepare("SELECT source, url FROM token_logos WHERE chain = ? AND address = ?").all(chain, address) as Row[]).map((r) => ({
+      source: String(r.source),
+      url: String(r.url),
+    }));
+  }
+  /**
+   * The same asset deployed on other chains, identified by what is not forgeable by a look-alike: the CoinGecko id (set on a
+   * canonical contract only) or, for a tokenized stock, the issuer plus the underlying ticker (set from the issuer's own list).
+   * Never the symbol: any token can be called USDC.
+   */
+  sameAssetElsewhere(token: Pick<Token, "chain" | "address" | "stock">): { chain: ChainKey; address: string }[] {
+    const rows = this.db
+      .prepare(
+        `SELECT chain, address FROM tokens
+         WHERE NOT (chain = ?1 AND address = ?2)
+           AND (
+             (coingecko_id IS NOT NULL AND coingecko_id = (SELECT coingecko_id FROM tokens WHERE chain = ?1 AND address = ?2))
+             OR (?3 IS NOT NULL AND asset_class = 'stock' AND json_extract(stock, '$.provider') = ?3 AND json_extract(stock, '$.ticker') = ?4)
+           )
+         ORDER BY chain, address`,
+      )
+      .all(token.chain, token.address, token.stock?.provider ?? null, token.stock?.ticker ?? null) as Row[];
+    return rows.map((r) => ({ chain: r.chain as ChainKey, address: String(r.address) }));
   }
   setTokenMarket(chain: ChainKey, address: string, m: TokenMarket): void {
     this.db
@@ -208,7 +254,7 @@ export class Store {
    * tag and verified. Unknown addresses are ignored: a rank only ever lands on the exact contract given.
    * Returns how many tokens are ranked afterwards.
    */
-  setTokenRanks(ranks: readonly { chain: ChainKey; address: string; rank: number; coingeckoId: string }[]): number {
+  setTokenRanks(ranks: readonly { chain: ChainKey; address: string; rank: number; coingeckoId: string; logoUrl?: string | null }[]): number {
     return this.transaction(() => {
       const clear = this.db.prepare("UPDATE tokens SET mcap_rank = NULL, coingecko_id = NULL, tags = ? WHERE chain = ? AND address = ?");
       for (const r of this.db.prepare("SELECT chain, address, tags FROM tokens WHERE mcap_rank IS NOT NULL").all() as Row[]) {
@@ -223,6 +269,7 @@ export class Store {
         const sources = new Set([...json<string[]>(row.sources, []), "coingecko"]);
         const tags = new Set([...json<string[]>(row.tags, []), TOP_TAG]);
         mark.run(r.rank, r.coingeckoId, JSON.stringify([...sources]), JSON.stringify([...tags]), r.chain, r.address);
+        if (r.logoUrl) this.setTokenLogo(r.chain, r.address, "coingecko", r.logoUrl);
         ranked++;
       }
       return ranked;
@@ -274,6 +321,9 @@ export class Store {
     }
     if (q.tag) where.push("EXISTS (SELECT 1 FROM json_each(tokens.tags) WHERE value = ?)"), args.push(q.tag);
     if (q.assetClass) where.push("asset_class = ?"), args.push(q.assetClass);
+    if (q.issuer) where.push("(asset_class = 'stock' AND json_extract(stock, '$.provider') = ?)"), args.push(q.issuer);
+    const assessed = this.assessedFilter(q);
+    if (assessed) where.push(assessed.sql), args.push(...assessed.args);
     if (q.stablecoin) {
       const stable = stablecoinCondition(q.chain);
       where.push(stable.sql), args.push(...stable.args);
@@ -299,6 +349,54 @@ export class Store {
     return q.trusted && !q.untrusted && text ? { ...page, hidden: count(all.where, all.args) - total } : page;
   }
   /**
+   * The last tradability assessment of each token, as the catalog's availability filters and rows read it. A token not in the
+   * result was never assessed (the key is `chain:address`).
+   */
+  tradabilitySummaries(tokens: readonly Pick<Token, "chain" | "address">[]): Record<string, TradabilitySummary> {
+    const out: Record<string, TradabilitySummary> = {};
+    for (const t of tokens) {
+      const summary = tradabilitySummary(this.getKv<Tradability>(`tradability:${t.chain}:${t.address}`));
+      if (summary) out[`${t.chain}:${t.address}`] = summary;
+    }
+    return out;
+  }
+
+  /**
+   * The availability filters of a token query as one condition over `chain:address`: the tokens whose last assessment says what was
+   * asked, or (tradingStatus not_checked) the ones with none. Assessments are read from the settings they are kept in; only
+   * tokens that have one can match a positive filter, so the list passed on is as long as the assessed tokens at most.
+   */
+  private assessedFilter(q: TokenQuery): SqlPart | null {
+    const wantsStatus = q.tradingStatus !== undefined && q.tradingStatus !== "not_checked";
+    const narrows = q.availableToBuy || q.availableToSell || q.availableForUsd !== undefined || wantsStatus;
+    if (!narrows && q.tradingStatus !== "not_checked") return null;
+    const key = "(tokens.chain || ':' || tokens.address)";
+    const all: [string, TradabilitySummary][] = [];
+    for (const r of this.db.prepare("SELECT key, value FROM settings WHERE key LIKE 'tradability:%'").all() as Row[]) {
+      try {
+        const summary = tradabilitySummary(JSON.parse(String(r.value)) as Tradability);
+        if (summary) all.push([String(r.key).slice("tradability:".length), summary]);
+      } catch {
+        // An unreadable record counts as never assessed.
+      }
+    }
+    if (q.tradingStatus === "not_checked") {
+      // Not assessed is not any assessed state: combined with one it matches nothing.
+      if (narrows) return { sql: "0", args: [] };
+      return { sql: `${key} NOT IN (SELECT value FROM json_each(?))`, args: [JSON.stringify(all.map(([k]) => k))] };
+    }
+    const matching = all.filter(
+      ([, s]) =>
+        (!q.availableToBuy || s.canBuy) &&
+        (!q.availableToSell || s.canSell) &&
+        (q.availableForUsd === undefined ||
+          (s.fromUsd !== null && s.maxTradableUsd !== null && s.fromUsd <= q.availableForUsd && q.availableForUsd <= s.maxTradableUsd)) &&
+        (!wantsStatus || s.status === q.tradingStatus),
+    );
+    return { sql: `${key} IN (SELECT value FROM json_each(?))`, args: [JSON.stringify(matching.map(([k]) => k))] };
+  }
+
+  /**
    * Tokens worth keeping market data fresh for: favorites, strategy targets, and everything a strategy has bought. The last
    * group matters after a token leaves its basket: the holding is still valued, so its price must not go stale.
    */
@@ -308,6 +406,9 @@ export class Store {
         `SELECT chain, address FROM tokens
          WHERE favorite = 1
            OR address IN (SELECT json_extract(j.value, '$.token') FROM baskets, json_each(json_extract(baskets.config, '$.items')) j)
+           OR address IN (
+             SELECT a.value FROM baskets, json_each(json_extract(baskets.config, '$.items')) j, json_each(COALESCE(json_extract(j.value, '$.alternatives'), '[]')) a
+           )
            OR address IN (SELECT DISTINCT asset_out FROM executions WHERE kind = 'auto_buy' AND status = 'confirmed' AND asset_out IS NOT NULL)
          ORDER BY updated_at ASC LIMIT ?`,
       )
@@ -331,7 +432,9 @@ export class Store {
     const { name, enabled, walletId, ...rest } = input;
     // Stored resolved, both forms: the speed decides, `rebalance` is what older clients read back.
     const catchUpBps = catchUpOf(rest);
-    const config = { ...rest, catchUpBps, rebalance: rebalanceOf(catchUpBps) };
+    // The pricing policy and the older stock rules are stored to agree: the policy wins when both are given (see stockRulesWithPolicy).
+    const stock = stockRulesWithPolicy(rest.stockRules, rest.pricingPolicy);
+    const config = { ...rest, stockRules: stock.rules, pricingPolicy: stock.policy, catchUpBps, rebalance: rebalanceOf(catchUpBps) };
     if (id) {
       this.db
         .prepare("UPDATE strategies SET wallet_id = ?, chain = ?, name = ?, enabled = ?, config = ?, updated_at = ? WHERE id = ?")
@@ -718,6 +821,14 @@ export class Store {
            ORDER BY created_at`,
         )
         .all(walletId, asset, exceptId) as Row[]
+    ).map(executionRow);
+  }
+  /** What an earlier request with this idempotency key queued for the wallet (kind `close_accounts`), oldest first. */
+  executionsByIdempotencyKey(walletId: string, kind: Execution["kind"], key: string): ExecutionRow[] {
+    return (
+      this.db
+        .prepare("SELECT * FROM executions WHERE wallet_id = ? AND kind = ? AND json_extract(params, '$.idempotencyKey') = ? ORDER BY created_at, rowid")
+        .all(walletId, kind, key) as Row[]
     ).map(executionRow);
   }
   executionsByStatus(statuses: ExecutionStatus[]): ExecutionRow[] {
@@ -1189,12 +1300,21 @@ function strategyRow(r: Row): StrategyRow {
       : (config.destination ?? { mode: "hold" });
   // Every row has catchUpBps since migration v9; resolving again only guards a config written around it.
   const catchUpBps = catchUpOf(config);
+  // Configs from before the pricing policy have only the stock rules: the policy they stand for is read from them. Fields missing
+  // altogether read as the strictest rule.
+  const stock = stockRulesWithPolicy(
+    { ...config.stockRules, tradingHours: config.stockRules?.tradingHours ?? "market_hours", closedMarket: config.stockRules?.closedMarket ?? "wait" },
+    config.pricingPolicy,
+  );
   return {
     ...config,
     // Configs from before these policies: money of a token that can't be bought stays for it; closed-market stock buys wait.
     unavailableFunds: config.unavailableFunds ?? "keep",
+    // Saved before the setting existed: what such a strategy always did is "instant".
+    executionMode: config.executionMode ?? "instant",
     onClose: config.onClose ?? "ask",
-    stockRules: { ...config.stockRules, closedMarket: config.stockRules?.closedMarket ?? "wait" },
+    stockRules: stock.rules,
+    pricingPolicy: stock.policy,
     catchUpBps,
     rebalance: rebalanceOf(catchUpBps),
     destination,

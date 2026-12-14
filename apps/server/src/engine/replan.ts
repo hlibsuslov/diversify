@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { ExecutionStatus } from "@diversify/shared";
+import { pricingPolicyOf, type ExecutionStatus } from "@diversify/shared";
 import type { CreditRow, ExecutionRow, Store, StrategyRow } from "../db/store.ts";
 import { isPotFunded, settleUnspent } from "./settlement.ts";
 
@@ -7,7 +7,7 @@ import { isPotFunded, settleUnspent } from "./settlement.ts";
  * A plan belongs to the configuration it was made with.
  *
  * A batch writes down a fingerprint of the strategy's plan-relevant configuration: its baskets with their tokens and weights,
- * how many tokens a batch buys, catch-up, the policy for money of a token it can't buy, stock rules, price protection,
+ * how many tokens a batch buys, catch-up, the policy for money of a token it can't buy, stock rules and pricing policy, price protection,
  * liquidity floor, fee limits, DEX, wallet and destination. Name, schedule, share of deposits and on/off don't plan anything
  * and are left out, so renaming a strategy or switching it off changes nothing.
  *
@@ -47,15 +47,21 @@ function canonical(v: unknown): string {
 export function configFingerprint(store: Store, s: StrategyRow): string {
   const baskets = basketIds(s).map((id) => {
     const b = store.getBasket(id);
-    return { id, items: b ? b.items.map((i) => [i.token, i.weightBps]) : null };
+    // Alternatives are listed only where an item has some, so a basket without them keeps the fingerprint it always had.
+    return { id, items: b ? b.items.map((i) => (i.alternatives?.length ? [i.token, i.weightBps, i.alternatives] : [i.token, i.weightBps])) : null };
   });
   const relevant = {
     allocation: s.allocation,
     baskets,
     maxAssetsPerBuy: s.maxAssetsPerBuy,
+    // "instant" is what strategies did before the setting: left out, so their fingerprint (and the plans made with it) stays valid.
+    executionMode: s.executionMode === "instant" ? undefined : s.executionMode,
     catchUpBps: s.catchUpBps,
     unavailableFunds: s.unavailableFunds,
     stockRules: s.stockRules,
+    // Only a policy the stock rules don't already say (EXTENDED_HOURS, ADAPTIVE) adds to the fingerprint, so strategies saved before
+    // policies keep theirs: a deploy replans nothing.
+    pricingPolicy: s.pricingPolicy === pricingPolicyOf(s.stockRules) ? undefined : s.pricingPolicy,
     maxPriceImpactBps: s.maxPriceImpactBps,
     minLiquidityUsd: s.minLiquidityUsd,
     maxFeePct: s.maxFeePct,

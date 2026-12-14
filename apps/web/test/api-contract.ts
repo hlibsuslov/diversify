@@ -11,6 +11,7 @@ import {
   AddressBookEntry,
   Analytics,
   ApiKey,
+  AssetRepresentationGroup,
   ApiKeyCreate,
   ApiKeyCreated,
   AuthAdmin,
@@ -24,6 +25,15 @@ import {
   BasketInput,
   BatchPreview,
   BuyFee,
+  ConvertExecuteRequest,
+  ConvertPreview,
+  ConvertRequest,
+  ConvertResult,
+  CloseTokenAccounts,
+  CloseTokenAccountsResult,
+  CrossChainPreview,
+  CrossChainPreviewRequest,
+  CrossChainSettingsPatch,
   Deposit,
   EventEntry,
   Execution,
@@ -56,6 +66,10 @@ import {
   StrategyInput,
   PrimaryWallet,
   PrimaryWallets,
+  ProviderSettingsUpdate,
+  ProviderSettingsView,
+  ProviderTestRequest,
+  ProviderTestResult,
   StrategyClosePreview,
   StrategyCloseResult,
   StrategyReadiness,
@@ -64,6 +78,7 @@ import {
   TelegramSetupResult,
   TelegramStatus,
   Token,
+  TokenAccounts,
   TokenImport,
   TokenPage,
   TokenPatch,
@@ -74,6 +89,7 @@ import {
   VaultStatus,
   Wallet,
   WalletCreate,
+  WalletResiduals,
   WalletUpdate,
   Withdraw,
   WithdrawEstimate,
@@ -128,6 +144,16 @@ function pick<T>(items: readonly T[], what: string, test: (item: T) => boolean =
   return item;
 }
 
+/** A funded Ethereum wallet's USDC, what it converts, and the token it converts it into (a token that isn't the input). */
+async function convertSetup(s: Seed, call: MockCall) {
+  const w = keyWallet(s);
+  const residuals = (await call("GET", `/wallets/${w.id}/residuals`)).body as WalletResiduals;
+  const input = pick(residuals.assets, "free token to convert", (a) => a.asset !== NATIVE && BigInt(a.free) > 0n);
+  const target = pick(s.tokens, "token to convert into", (t) => t.chain === "ethereum" && t.address !== input.asset);
+  return { w, input, target, book: pick(s.book, "Ethereum address book entry", (e) => e.chain === w.chain) };
+}
+
+const solanaWallet = (s: Seed) => pick(s.wallets, "Solana wallet with a key", (w) => w.chain === "solana" && w.hasKey);
 const keyWallet = (s: Seed) => pick(s.wallets, "Ethereum wallet with a key", (w) => w.chain === "ethereum" && w.hasKey);
 const fundedStrategy = (s: Seed) => pick(s.strategies, "strategy with money in its pot", (st) => (st.state.potUsd ?? 0) > 0);
 const ethToken = (s: Seed) => pick(s.tokens, "Ethereum token", (t) => t.chain === "ethereum");
@@ -249,6 +275,24 @@ export const ROUTES: Record<string, RouteContract> = {
       { path: "/settings/sources/rpc-test", body: { chain: "ethereum", url: "https://down.example.org" } },
     ],
   },
+  "PATCH /settings/cross-chain": {
+    declared: "Settings",
+    schema: Settings,
+    input: CrossChainSettingsPatch,
+    samples: () => [
+      { path: "/settings/cross-chain", body: { enabled: true, minGainPct: 2 } },
+      { path: "/settings/cross-chain", body: { enabled: false } },
+    ],
+  },
+  "POST /crosschain/preview": {
+    declared: "CrossChainPreview",
+    schema: CrossChainPreview,
+    input: CrossChainPreviewRequest,
+    samples: () => [
+      { path: "/crosschain/preview", body: { sourceChain: "ethereum", amountUsd: 100, target: { underlying: "NVDA" } } },
+      { path: "/crosschain/preview", body: { sourceChain: "solana", amountUsd: 25, target: { underlying: "TSLA" }, speed: "fast" } },
+    ],
+  },
   "POST /settings/trading-mode": {
     declared: "Settings",
     schema: Settings,
@@ -344,6 +388,27 @@ export const ROUTES: Record<string, RouteContract> = {
       ];
     },
   },
+  "GET /wallets/:id/token-accounts": {
+    declared: "TokenAccounts",
+    schema: TokenAccounts,
+    samples: (s) => [{ path: `/wallets/${solanaWallet(s).id}/token-accounts` }],
+  },
+  "POST /wallets/:id/close-token-accounts": {
+    declared: "CloseTokenAccountsResult",
+    schema: CloseTokenAccountsResult,
+    input: CloseTokenAccounts,
+    samples: async (s, call) => {
+      const w = solanaWallet(s);
+      const listed = await call("GET", `/wallets/${w.id}/token-accounts`);
+      const closable = (listed.body as z.infer<typeof TokenAccounts>).accounts.filter((a) => a.closable);
+      return [
+        // One account, then everything that can still be closed; the same key again answers with the first call's result.
+        { path: `/wallets/${w.id}/close-token-accounts`, body: { accounts: [closable[0]!.account], idempotencyKey: "contract-test-0001" } },
+        { path: `/wallets/${w.id}/close-token-accounts`, body: { idempotencyKey: "contract-test-0002" } },
+        { path: `/wallets/${w.id}/close-token-accounts`, body: { accounts: [closable[0]!.account], idempotencyKey: "contract-test-0001" } },
+      ];
+    },
+  },
 
   // ---------- tokens (routes-trading.ts) ----------
   "GET /tokens": {
@@ -360,6 +425,20 @@ export const ROUTES: Record<string, RouteContract> = {
       { path: "/tokens?chain=bsc&q=bnb&trusted=true&relevance=true&sort=rank&limit=50" },
       { path: "/tokens?chain=bsc&assetClass=stock&relevance=true&sort=liquidity&limit=50" },
       { path: "/tokens?chain=ethereum&stablecoin=true&sort=rank" },
+      // The catalog's availability filters, which read each token's last tradability assessment.
+      { path: "/tokens?assetClass=stock&issuer=ondo" },
+      { path: "/tokens?availableToBuy=true&availableToSell=true" },
+      { path: "/tokens?availableForUsd=50&tradingStatus=available_now" },
+      { path: "/tokens?tradingStatus=not_checked&assetClass=stock&limit=5" },
+    ],
+  },
+  "GET /assets/representations": {
+    declared: "z.array(AssetRepresentationGroup)",
+    schema: z.array(AssetRepresentationGroup),
+    samples: () => [
+      { path: "/assets/representations?query=NVIDIA" },
+      { path: "/assets/representations?query=TSLA" },
+      { path: "/assets/representations?query=zzzz" },
     ],
   },
   "POST /tokens/import": {
@@ -468,10 +547,93 @@ export const ROUTES: Record<string, RouteContract> = {
     schema: StrategyClosePreview,
     samples: (s) => s.strategies.map((st) => ({ path: `/strategies/${st.id}/close-preview` })),
   },
+  "GET /wallets/:id/residuals": {
+    declared: "WalletResiduals",
+    schema: WalletResiduals,
+    samples: (s) => s.wallets.filter((w) => w.hasKey).map((w) => ({ path: `/wallets/${w.id}/residuals` })),
+  },
+  "POST /convert/preview": {
+    declared: "ConvertPreview",
+    schema: ConvertPreview,
+    input: ConvertRequest,
+    samples: async (s, call) => {
+      const { w, input, target, book } = await convertSetup(s, call);
+      const base = { walletId: w.id, asset: target.address };
+      return [
+        // Ready: everything free of one token, kept on the wallet.
+        { path: "/convert/preview", body: { ...base, to: { kind: "self" }, inputs: [{ asset: input.asset, amount: "max" }] } },
+        // To an address-book address, and to a typed new one (it will need the master password).
+        { path: "/convert/preview", body: { ...base, to: { kind: "address", address: book.address }, inputs: [{ asset: input.asset, amount: "max" }] } },
+        { path: "/convert/preview", body: { ...base, to: { kind: "address", address: EVM_ADDRESS }, inputs: [{ asset: input.asset, amount: "max" }] } },
+        // An input that already is the target is sent as it is; to the wallet itself there is nothing to do (refused).
+        {
+          path: "/convert/preview",
+          body: { walletId: w.id, asset: input.asset, to: { kind: "address", address: book.address }, inputs: [{ asset: input.asset, amount: "max" }] },
+        },
+        { path: "/convert/preview", body: { walletId: w.id, asset: input.asset, to: { kind: "self" }, inputs: [{ asset: input.asset, amount: "max" }] } },
+        // More than is free, and a balance the wallet doesn't hold: refused with a reason.
+        { path: "/convert/preview", body: { ...base, to: { kind: "self" }, inputs: [{ asset: input.asset, amount: (BigInt(input.free) * 2n).toString() }] } },
+        // The pot of a strategy, as closing it would release it.
+        { path: "/convert/preview", body: { ...base, strategyId: fundedStrategy(s).id, to: { kind: "self" }, inputs: [{ asset: NATIVE, amount: "max" }] } },
+      ];
+    },
+  },
+  "POST /convert/execute": {
+    declared: "ConvertResult",
+    schema: ConvertResult,
+    input: ConvertExecuteRequest,
+    samples: async (s, call) => {
+      const { w, input, target, book } = await convertSetup(s, call);
+      const plan = async (to: unknown) =>
+        (await call("POST", "/convert/preview", { walletId: w.id, asset: target.address, to, inputs: [{ asset: input.asset, amount: "max" }] }))
+          .body as ConvertPreview;
+      const ready = await plan({ kind: "address", address: book.address });
+      const fresh = await plan({ kind: "address", address: EVM_ADDRESS });
+      return [
+        { path: "/convert/execute", body: { ...ready.confirmation, groupId: "mock-convert-0001", confirm: true } },
+        // The same operation again: what it first created.
+        { path: "/convert/execute", body: { ...ready.confirmation, groupId: "mock-convert-0001", confirm: true } },
+        // A new address, confirmed with the master password and a name.
+        {
+          path: "/convert/execute",
+          body: { ...fresh.confirmation, groupId: "mock-convert-0002", confirm: true, confirmNewAddress: { password: PASSWORD, saveAs: "Cold" } },
+        },
+      ];
+    },
+  },
+  "GET /convert/:groupId": {
+    declared: "ConvertResult",
+    schema: ConvertResult,
+    samples: async (s, call) => {
+      const { w, input, target, book } = await convertSetup(s, call);
+      const plan = (
+        await call("POST", "/convert/preview", {
+          walletId: w.id,
+          asset: target.address,
+          to: { kind: "address", address: book.address },
+          inputs: [{ asset: input.asset, amount: "max" }],
+        })
+      ).body as ConvertPreview;
+      await call("POST", "/convert/execute", { ...plan.confirmation, groupId: "mock-convert-0003", confirm: true });
+      return [{ path: "/convert/mock-convert-0003" }];
+    },
+  },
   "POST /strategies/:id/close": {
     declared: "StrategyCloseResult",
     schema: StrategyCloseResult,
-    samples: (s) => [{ path: `/strategies/${pick(s.strategies, "strategy").id}/close`, body: { pot: { action: "release" }, confirm: "CLOSE STRATEGY" } }],
+    samples: (s) => {
+      const funded = fundedStrategy(s);
+      const into = pick(s.tokens, "token to convert the pot into", (t) => t.chain === funded.chain && funded.state.pot.every((p) => p.asset !== t.address));
+      const other = pick(s.strategies, "second strategy", (st) => st.id !== funded.id);
+      return [
+        // The pot converted into one asset and kept on the wallet: the answer names the operation to follow.
+        {
+          path: `/strategies/${funded.id}/close`,
+          body: { pot: { action: "convert_send", asset: into.address, to: { kind: "self" } }, confirm: "CLOSE STRATEGY" },
+        },
+        { path: `/strategies/${other.id}/close`, body: { pot: { action: "release" }, confirm: "CLOSE STRATEGY" } },
+      ];
+    },
   },
   "GET /strategies/:id/readiness": {
     declared: "StrategyReadiness",
@@ -630,6 +792,30 @@ export const ROUTES: Record<string, RouteContract> = {
       const keys = await call("GET", "/api-keys");
       return [{ path: `/api-keys/${pick(keys.body as ApiKeyRow[], "API key").id}` }];
     },
+  },
+
+  // ---------- provider settings (routes-providers.ts) ----------
+  "GET /providers": { declared: "ProviderSettingsView", schema: ProviderSettingsView, samples: () => [{ path: "/providers" }] },
+  "PUT /providers": {
+    declared: "ProviderSettingsView",
+    schema: ProviderSettingsView,
+    input: ProviderSettingsUpdate,
+    samples: () => [
+      { path: "/providers", body: { rpc: { ethereum: ["https://rpc.example.org/key-1234"] }, jupiterApiKey: "jup-key-1234" } },
+      { path: "/providers", body: { rpc: { ethereum: [] }, jupiterApiKey: null } },
+    ],
+  },
+  "POST /providers/test": {
+    declared: "ProviderTestResult",
+    schema: ProviderTestResult,
+    input: ProviderTestRequest,
+    samples: () => [
+      { path: "/providers/test", body: { id: "rpc:ethereum" } },
+      { path: "/providers/test", body: { id: "rpc:ethereum", value: "https://rpc.example.org/key-1234" } },
+      { path: "/providers/test", body: { id: "rpc:ethereum", value: "https://down.example.org" } },
+      { path: "/providers/test", body: { id: "jupiter", value: "jup-key-1234" } },
+      { path: "/providers/test", body: { id: "jupiter", value: "bad-key" } },
+    ],
   },
 
   // ---------- address book and Telegram (routes-book.ts, routes-integrations.ts) ----------

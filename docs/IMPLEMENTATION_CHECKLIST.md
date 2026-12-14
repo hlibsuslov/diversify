@@ -38,9 +38,12 @@ API key), **PARTNER** (needs an agreement or KYC), **DEFERRED** (not done yet), 
 - [x] The chain's coin goes last when several assets are sent together. IMPLEMENTED, TESTED.
 - [x] Wallet residuals (balance vs pots vs in flight vs free): API, MCP `list_wallet_residuals`. IMPLEMENTED, TESTED.
 - [x] Money arriving on a closed strategy's wallet is reported, not invested. IMPLEMENTED, TESTED.
-- [ ] Convert-and-send (option D). DEFERRED: needs a swap followed by a transfer as one confirmed plan.
-- [ ] Closing empty Solana token accounts to recover rent. DEFERRED.
-- [ ] Wallet card redesign (details folded, fewer badges), QR scan, 25/50/75% amounts. DEFERRED.
+- [x] Convert-and-send (option D): preview with bounds and a plan hash, owner-only execute, close action `convert_send`, MCP
+      `preview_convert`. IMPLEMENTED, TESTED (simulator chain; no live swap).
+- [x] Closing empty Solana token accounts to recover rent (owner only, idempotent, accounts a strategy uses are kept). IMPLEMENTED,
+      TESTED (fake RPC and simulator; nothing sent on mainnet).
+- [x] Wallet card redesign (details folded, role badge, Manage menu), Send in steps, QR scan where the browser can, 25/50/75%/Max.
+      IMPLEMENTED, TESTED (e2e at desktop and 360px).
 - [ ] Settings UI for `onClose`. DEFERRED (API and close dialog use it).
 
 ## Liquidity, registry, cross-chain (latest specification)
@@ -50,11 +53,21 @@ API key), **PARTNER** (needs an agreement or KYC), **DEFERRED** (not done yet), 
 - [x] Reproducible coverage benchmark over the full catalog (per-issuer counts, seeded sample both ways, kept reports to compare):
       `POST /api/benchmarks`, MCP `start_coverage_benchmark` / `get_coverage`. IMPLEMENTED, TESTED. Live numbers: run it on the
       installation (the 2026-12-14 sample of 120 Solana xStocks is in PROVIDERS.md).
-- [ ] Executing `/swap/v2/order` routes (RFQ, OKX). DEFERRED, KEY: swap guard must verify those programs first.
-- [ ] Uniswap Trading API / UniswapX, 0x. KEY.
+- [x] Executing `/swap/v2/order` routes behind `settings.venues.jupiterOrder` (off). Only the `jupiterz` RFQ router passes the guard;
+      OKX and DFlow are refused (commission accounts not documented). IMPLEMENTED, TESTED, LIVE quotes; `/execute` not run live.
+- [x] Uniswap Trading API classic routes behind `settings.venues.uniswapApi` (off) with a calldata guard and exact Permit2 allowances.
+      IMPLEMENTED, TESTED, KEY (never called live: no key). UniswapX quote-only, 0x: DEFERRED.
 - [ ] Ondo API, xStocks xChange RFQ, issuance/redemption. PARTNER.
 - [ ] Universal registry entities (underlying, instrument, issuer) beyond ticker/ISIN grouping. DEFERRED.
-- [ ] Icon resolver with server-side cache and SSRF-safe fetching. DEFERRED.
-- [ ] Logical baskets (an underlying with allowed issuers and chains). DEFERRED.
-- [ ] Cross-chain planning and bridges (CCTP etc.). DEFERRED; execution stays off until the owner enables it.
-- [ ] `maxAssetsPerBuy: "all"`, INSTANT / ADAPTIVE / ECONOMY modes. DEFERRED.
+- [x] Icon resolver with server-side cache and SSRF-safe fetching (`/api/icons`, issuer > curated lists > CoinGecko/Trust Wallet >
+      same asset elsewhere > drawn initials). IMPLEMENTED, TESTED (live fetch of one logo; private addresses refused).
+- [~] Logical baskets: a basket item's `alternatives` (same chain, chosen by the owner) are bought while the item's own token is set aside. Issuers and chains as a registry stay DEFERRED.
+- [x] Cross-chain route planner (preview, MCP, Settings comparison) and CCTP bridge operations (state machine, migration v16).
+      IMPLEMENTED, TESTED; off by default. EVM→EVM executable; Solana leg plan-only; BNB Chain has no USDC CCTP: NOT SUPPORTED.
+      No panel flow to approve a bridge yet (API only): DEFERRED.
+- [x] `maxAssetsPerBuy: "all"`, INSTANT / ADAPTIVE / ECONOMY modes (engine/execution-mode.ts, held legs per token).
+- [x] Pricing policies STRICT_MARKET_HOURS / EXTENDED_HOURS / ADAPTIVE / TWENTY_FOUR_SEVEN_VERIFIED. IMPLEMENTED, TESTED.
+      EXTENDED_HOURS behaves like strict until an extended-hours price source exists: DEFERRED.
+- [x] Catalog filters (issuer, available to buy/sell, for USD, trading status), company search with representation comparison.
+      IMPLEMENTED, TESTED.
+- [x] Connections settings: owner's keys and RPC entered in the panel, masked, env wins. IMPLEMENTED, TESTED.

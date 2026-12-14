@@ -4,6 +4,7 @@ import {
   CHAIN_STABLES,
   CHAINS,
   NATIVE,
+  TOKEN_ACCOUNT_BLOCK_TEXT,
   explorerUrl,
   formatUnits,
   normalizeAsset,
@@ -20,10 +21,14 @@ import {
   type BuyFee,
   type GasStatus,
   type Overview,
+  type PricingPolicy,
   type QuoteView,
   type Settings,
   type Strategy,
   type Token,
+  type TradabilitySummary,
+  type TradingStatus,
+  type TokenAccounts,
   type Wallet,
 } from "@diversify/shared";
 import type { z } from "zod";
@@ -157,10 +162,36 @@ export function balancesText(balances: Balance[]): string {
   );
 }
 
+/** The empty token accounts of a Solana wallet that can be closed, what they would return, and why the others stay. */
+export function tokenAccountsText(view: TokenAccounts): string {
+  const { nativeSymbol, nativeDecimals } = CHAINS[view.chain];
+  const sol = (lamports: string) => `${formatUnits(lamports, nativeDecimals, nativeDecimals)} ${nativeSymbol}`;
+  const rows = view.accounts.map((a) => {
+    const token = a.symbol ? untrusted(a.symbol, 24) : shortAddress(a.mint);
+    const state =
+      a.reason === null ? "closable" : `kept: ${TOKEN_ACCOUNT_BLOCK_TEXT[a.reason]}${a.note && a.reason === "strategy" ? ` (${untrusted(a.note, 40)})` : ""}`;
+    return `${token} account ${a.account} [${a.program}]: rent ${sol(a.rentLamports)} (${usd(a.rentUsd)}), ${state}`;
+  });
+  const { summary } = view;
+  const fee = summary.feeLamports === null ? "unknown" : `${sol(summary.feeLamports)} (${usd(summary.feeUsd)})`;
+  return [
+    lines(`Token accounts (${view.accounts.length})`, rows),
+    summary.accounts === 0
+      ? "Nothing to close right now."
+      : `Closing the ${summary.accounts} closable ones returns ${sol(summary.rentLamports)} (${usd(summary.rentUsd)}) to the wallet in ${summary.transactions} transaction(s); network fee ${fee}.`,
+    "Only the owner can close them (the panel's Wallets page: Reclaim account deposits). No tool here can.",
+  ].join("\n");
+}
+
 // ---------- baskets and strategies ----------
 
 export function basketLine(b: Basket, lookup: AssetLookup): string {
-  const items = b.items.map((i) => `${assetLabel(lookup, b.chain, i.token)} ${bpsToPct(i.weightBps)}`).join(", ");
+  const items = b.items
+    .map((i) => {
+      const alternatives = i.alternatives?.length ? ` (or ${i.alternatives.map((a) => assetLabel(lookup, b.chain, a)).join(", ")})` : "";
+      return `${assetLabel(lookup, b.chain, i.token)}${alternatives} ${bpsToPct(i.weightBps)}`;
+    })
+    .join(", ");
   return `${untrusted(b.name, 60)} [id ${b.id}] ${b.chain}${b.sector ? ` / ${untrusted(b.sector, 40)}` : ""}: ${items}`;
 }
 
@@ -215,13 +246,25 @@ export function catchUpText(catchUpBps: number): string {
   return `catch-up ${bpsToPct(catchUpBps)}${preset ? ` (${preset})` : ""}`;
 }
 
+const POLICY_WORDS: Record<PricingPolicy, string> = {
+  STRICT_MARKET_HOURS: "regular US session only, with a current reference price",
+  EXTENDED_HOURS: "also pre-market and after-hours, with a current extended-hours reference price; like STRICT_MARKET_HOURS while no source prices those hours",
+  ADAPTIVE: "regular session; outside it only when two independent current reference prices agree within the premium limit",
+  TWENTY_FOUR_SEVEN_VERIFIED: "any time, but only with a verified current reference price",
+};
+function maxAssetsText(max: Strategy["maxAssetsPerBuy"]): string {
+  if (max === "auto") return "as many assets per buy as the fee limit allows";
+  if (max === "all") return "every basket token gets its share each batch (a share below the smallest buy is kept for its token)";
+  return `max ${max} asset(s) per buy`;
+}
+
 export function strategyLine(s: Strategy, baskets: readonly Basket[]): string {
   const parts = [
     `${s.enabled ? "ON " : "off"} ${untrusted(s.name, 60)} [id ${s.id}] ${s.chain}: ${bpsToPct(s.percentBps)} of deposits -> ${allocationText(s, baskets)}`,
-    `${scheduleText(s)}; ${catchUpText(s.catchUpBps)} of each batch to tokens under target, ${s.maxAssetsPerBuy === "auto" ? "as many assets per buy as the fee limit allows" : `max ${s.maxAssetsPerBuy} asset(s) per buy`}`,
+    `${scheduleText(s)}; ${catchUpText(s.catchUpBps)} of each batch to tokens under target, ${maxAssetsText(s.maxAssetsPerBuy)}; ${s.executionMode} mode`,
     `fees: ${s.feeLevel}, no buy with a network fee over ${s.maxFeePct}% of it${s.minBatchUsd !== null ? `, min batch ${usd(s.minBatchUsd)}` : ""}`,
     `slippage ${bpsToPct(s.slippageBps)}, max impact ${bpsToPct(s.maxPriceImpactBps)}, dex ${s.dex}`,
-    `stocks: ${s.stockRules.tradingHours === "market_hours" ? "market hours only" : "any time"}, max premium ${s.stockRules.maxPremiumPct === null ? "none" : `${s.stockRules.maxPremiumPct}%`}`,
+    `stocks: ${s.pricingPolicy} (${POLICY_WORDS[s.pricingPolicy]}), max premium ${s.stockRules.maxPremiumPct === null ? "none" : `${s.stockRules.maxPremiumPct}%`}`,
     payingText(s),
   ];
   if (s.minDepositUsd !== null) parts.push(`min deposit ${usd(s.minDepositUsd)}`);
@@ -331,8 +374,30 @@ function tokenLine(t: Token): string {
   return `${untrusted(t.symbol, 24)} (${untrusted(t.name, 40)}) ${t.chain} ${t.address}${stockTag(t)} - ${t.verified ? "verified" : "unverified"}, risk ${t.risk?.level ?? "unchecked"}; ${market}`;
 }
 
-export function tokensText(items: Token[], total: number): string {
-  return lines(`Tokens (${items.length} of ${total} matching)`, items.map(tokenLine));
+export const TRADING_WORDS: Record<TradingStatus, string> = {
+  available_now: "available now",
+  available_from: "available from a larger size",
+  waiting_for_market: "waiting for the market",
+  insufficient_liquidity: "insufficient liquidity",
+  alternative_route: "alternative route available (not executable here)",
+  restricted: "restricted",
+  data_unavailable: "data unavailable",
+  not_checked: "not checked yet",
+};
+
+/** What a token's last tradability check says, in words; a token never checked says so instead of showing numbers that were never measured. */
+export function availabilityText(s: TradabilitySummary | undefined): string {
+  if (!s) return `availability: ${TRADING_WORDS.not_checked}`;
+  const sizes = s.maxTradableUsd === null ? "no size works" : `sizes ${s.fromUsd === null ? "?" : usd(s.fromUsd)} to ${usd(s.maxTradableUsd)} work`;
+  return `availability: ${TRADING_WORDS[s.status]} (${sizes}; sell back ${s.canSell ? "quoted" : "not quoted"}; checked ${s.checkedAt})`;
+}
+
+/** `availability` is what the server says about the listed tokens' last checks; an older server sends none, and nothing is claimed then. */
+export function tokensText(items: Token[], total: number, availability?: Record<string, TradabilitySummary>): string {
+  return lines(
+    `Tokens (${items.length} of ${total} matching)`,
+    items.map((t) => (availability ? `${tokenLine(t)}; ${availabilityText(availability[`${t.chain}:${t.address}`])}` : tokenLine(t))),
+  );
 }
 
 export function tokenDetailText(t: Token): string {
@@ -459,12 +524,14 @@ export function settingsText(s: Settings): string {
     `Mode: ${s.tradingMode.toUpperCase()} (live allowed by server env: ${s.liveAllowedByEnv ? "yes" : "no"}) | Kill switch: ${s.killSwitch ? "ON" : "off"}`,
     `Global limits: max trade ${s.globalMaxTradeUsd === null ? "none" : usd(s.globalMaxTradeUsd)}, daily cap ${s.globalDailyCapUsd === null ? "none" : usd(s.globalDailyCapUsd)}`,
     `Gas reserve: ${reserve || "defaults"} | gas top-up: ${s.gasTopUp.enabled ? `on (refill to x${s.gasTopUp.refillMultiple})` : "off"}`,
+    `Cross-chain bridging: ${s.crossChain.enabled ? "ON" : "off (only the owner turns it on)"} | bridge fee limit ${s.crossChain.maxBridgeFeePct}%, minimum gain to leave the local chain ${s.crossChain.minGainPct}%`,
     `Confirmations: ${
       Object.entries(s.confirmations)
         .map(([c, n]) => `${c} ${n}`)
         .join(", ") || "defaults"
     } | max deposit age ${s.maxDepositAgeSec} s`,
     `Market data sources (only public token addresses are sent): ${sources}`,
+    `Execution venues beyond the pinned routes (owner-only): Jupiter /order ${s.venues.jupiterOrder.enabled ? "on" : "off"}, Uniswap API ${s.venues.uniswapApi.enabled ? "on" : "off"}`,
   ].join("\n");
 }
 

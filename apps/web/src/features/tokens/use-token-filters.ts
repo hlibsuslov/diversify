@@ -1,6 +1,6 @@
 import { useCallback, useMemo } from "react";
 import { useSearchParams } from "react-router";
-import { ChainKey, TOKEN_SORT_DEFAULT_DIR, type TokenQuery } from "@diversify/shared";
+import { ChainKey, StockProvider, TOKEN_SORT_DEFAULT_DIR, TradingStatus, type TokenQuery } from "@diversify/shared";
 
 export const PAGE_SIZE = 50;
 export type SortKey = TokenQuery["sort"];
@@ -24,6 +24,14 @@ export interface TokenFilters {
   minVolume24hUsd: number | undefined;
   maxRisk: MaxRisk | undefined;
   tag: string | undefined;
+  /** Tokenized stocks of one issuer. */
+  issuer: StockProvider | undefined;
+  /** The next three read each token's last availability check; a token never checked matches none of them. */
+  availableToBuy: boolean;
+  availableToSell: boolean;
+  /** USD amount the last check must have covered. */
+  amountUsd: number | undefined;
+  tradingStatus: TradingStatus | undefined;
   /** Only the trusted universe: top {TRUSTED_RANK_MAX} by market cap, plus stocks from trusted issuers. */
   trusted: boolean;
   sort: SortKey;
@@ -61,6 +69,8 @@ export function useTokenFilters() {
     const sort = readSort(params.get("sort"));
     const risk = params.get("risk") as MaxRisk | null;
     const cls = params.get("class");
+    const issuer = StockProvider.safeParse(params.get("issuer"));
+    const status = TradingStatus.safeParse(params.get("status"));
     return {
       chain: chain.success ? chain.data : undefined,
       assetClass: cls === "crypto" || cls === "stock" ? cls : "all",
@@ -71,6 +81,11 @@ export function useTokenFilters() {
       minVolume24hUsd: num(params.get("minVol")),
       maxRisk: risk && RISKS.includes(risk) ? risk : undefined,
       tag: params.get("tag") ?? undefined,
+      issuer: issuer.success ? issuer.data : undefined,
+      availableToBuy: params.get("buy") === "1",
+      availableToSell: params.get("sell") === "1",
+      amountUsd: num(params.get("amount")),
+      tradingStatus: status.success ? status.data : undefined,
       trusted: params.get("top") === "1",
       sort,
       dir: readDir(params.get("dir")) ?? defaultDir(sort),
@@ -95,6 +110,11 @@ export function useTokenFilters() {
       if ("minVolume24hUsd" in patch) set("minVol", patch.minVolume24hUsd);
       if ("maxRisk" in patch) set("risk", patch.maxRisk);
       if ("tag" in patch) set("tag", patch.tag);
+      if ("issuer" in patch) set("issuer", patch.issuer);
+      if ("availableToBuy" in patch) set("buy", patch.availableToBuy);
+      if ("availableToSell" in patch) set("sell", patch.availableToSell);
+      if ("amountUsd" in patch) set("amount", patch.amountUsd);
+      if ("tradingStatus" in patch) set("status", patch.tradingStatus);
       if ("trusted" in patch) set("top", patch.trusted);
       if ("sort" in patch || "dir" in patch) {
         // A new sort starts in its own natural direction; only a direction that differs from it is kept in the URL.
@@ -133,6 +153,11 @@ export function useTokenFilters() {
       ...(filters.minVolume24hUsd && { minVolume24hUsd: filters.minVolume24hUsd }),
       ...(filters.maxRisk && { maxRisk: filters.maxRisk }),
       ...(filters.tag && { tag: filters.tag }),
+      ...(filters.issuer && { issuer: filters.issuer }),
+      ...(filters.availableToBuy && { availableToBuy: true }),
+      ...(filters.availableToSell && { availableToSell: true }),
+      ...(filters.amountUsd && { availableForUsd: filters.amountUsd }),
+      ...(filters.tradingStatus && { tradingStatus: filters.tradingStatus }),
       ...(filters.trusted && { trusted: true }),
       sort: filters.sort,
       ...(filters.dir !== defaultDir(filters.sort) && { dir: filters.dir }),
@@ -153,6 +178,11 @@ export function useTokenFilters() {
     filters.minVolume24hUsd,
     filters.maxRisk,
     filters.tag,
+    filters.issuer,
+    filters.availableToBuy || undefined,
+    filters.availableToSell || undefined,
+    filters.amountUsd,
+    filters.tradingStatus,
   ].filter(Boolean).length;
   const activeCount = panelCount + (filters.q ? 1 : 0);
 

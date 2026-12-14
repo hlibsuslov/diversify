@@ -106,7 +106,7 @@ async function preflight(app: App, s: StrategyRow): Promise<Preflight> {
     chainError: chain?.lastError ? redactSecrets(chain.lastError) : null,
     wallet: { id: w.id, address: w.address },
     funding,
-    readiness: strategyReadiness(app.store, app.executor.health, s, plan),
+    readiness: strategyReadiness(app.store, app.executor.health, s, plan, await app.scheduler.tokenMinimums(s).catch(() => null)),
     allocation: await allocationOf(app, s, funding),
     blockers,
   };
@@ -120,6 +120,7 @@ async function preflight(app: App, s: StrategyRow): Promise<Preflight> {
 async function allocationOf(app: App, s: StrategyRow, funding: Preflight["funding"]): Promise<NonNullable<Preflight["allocation"]>> {
   const { activeBasket } = await import("../engine/allocator.ts");
   const { buyFee, minBuyUsd } = await import("../engine/fees.ts");
+  const { holdsSmallLegs, planFeePct } = await import("../engine/execution-mode.ts");
   let items = 0;
   try {
     items = app.store.getBasket(activeBasket(s.allocation, new Date()).basketId)?.items.length ?? 0;
@@ -132,9 +133,10 @@ async function allocationOf(app: App, s: StrategyRow, funding: Preflight["fundin
   const asset = paying[0]?.asset ?? s.triggerAssets.find((t) => t !== "*") ?? NATIVE;
   const fee = await buyFee(app.chains.get(s.chain), s.feeLevel, asset, { vault: app.store.getWallet(s.walletId)?.keySource === "contract" }).catch(() => null);
   const feeUsd = fee === null ? null : await app.prices.valueUsd(s.chain, NATIVE, fee).catch(() => null);
-  const smallest = feeUsd === null ? null : minBuyUsd(feeUsd, s.maxFeePct);
+  const feePct = planFeePct(s);
+  const smallest = feeUsd === null ? null : minBuyUsd(feeUsd, feePct);
   const byFees = smallest && forUsd ? Math.max(0, Math.floor(forUsd / smallest)) : null;
-  const setting = s.maxAssetsPerBuy === "auto" ? items : s.maxAssetsPerBuy;
+  const setting = typeof s.maxAssetsPerBuy === "number" ? s.maxAssetsPerBuy : items;
   const feasible = byFees === null ? null : Math.min(items, byFees);
   const limitedBy: NonNullable<Preflight["allocation"]>["limitedBy"] =
     feasible === null ? "unknown" : setting < Math.min(items, feasible) ? "setting" : feasible < items ? "fees" : "basket";
@@ -143,7 +145,11 @@ async function allocationOf(app: App, s: StrategyRow, funding: Preflight["fundin
     limitedBy === "setting"
       ? `maxAssetsPerBuy ${setting} limits each batch to ${setting} of the basket's ${items} tokens; the fee limit would allow ${feasible} with ${money} (smallest buy $${smallest!.toFixed(4)}). Setting it to "auto" lets one batch buy them all; otherwise the others go first in the next batches.`
       : limitedBy === "fees"
-        ? `The fee limit (${s.maxFeePct}%) allows ${feasible} of the basket's ${items} tokens with ${money}: the smallest buy is $${smallest!.toFixed(4)}. More money, or a higher fee limit, buys more tokens per batch.`
+        ? `The fee limit (${feePct}%) allows ${feasible} of the basket's ${items} tokens with ${money}: the smallest buy is $${smallest!.toFixed(4)}. ${
+            holdsSmallLegs(s)
+              ? "The tokens whose share is below it are kept in the pot for them and bought once what is kept for each is worth a buy."
+              : "More money, or a higher fee limit, buys more tokens per batch."
+          }`
         : limitedBy === "basket"
           ? `One batch can buy all ${items} tokens of the basket with ${money}.`
           : "The fee of a buy, or the money at hand, can't be told right now.";

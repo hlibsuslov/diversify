@@ -1,4 +1,4 @@
-import { CASH } from "@diversify/shared";
+import { CASH, MAX_ALTERNATIVES } from "@diversify/shared";
 
 /**
  * Basket weights are integers in basis points and always add up to exactly 10,000 (100%). Setting a weight pins that row:
@@ -18,6 +18,44 @@ export interface WeightRow {
   bps: number;
   /** Order in which the user pinned this row (a growing counter), 0 when the row is free to make room for others. */
   pinned: number;
+  /** Logical baskets: other tokens of the chain for the same thing, bought in place of `token` while it can't be bought. */
+  alternatives?: string[];
+}
+
+const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+
+/** Every token the basket lists, as an item or as an alternative: a token can be listed once. */
+export const listedTokens = (rows: readonly WeightRow[]): string[] => rows.flatMap((r) => (r.token ? [r.token, ...(r.alternatives ?? [])] : []));
+
+/**
+ * Adds `token` to the alternatives of row `index`. Refused (null) for the stablecoin share, a row still waiting for its token,
+ * a token the basket already lists (as an item or an alternative), or a row that holds as many as are allowed.
+ */
+export function addAlternative(rows: readonly WeightRow[], index: number, token: string): WeightRow[] | null {
+  const row = rows[index];
+  if (!row || !row.token || row.token === CASH || !token || token === CASH) return null;
+  if (listedTokens(rows).some((t) => same(t, token))) return null;
+  if ((row.alternatives?.length ?? 0) >= MAX_ALTERNATIVES) return null;
+  return rows.map((r, i) => (i === index ? { ...r, alternatives: [...(r.alternatives ?? []), token] } : r));
+}
+
+export function removeAlternative(rows: readonly WeightRow[], index: number, token: string): WeightRow[] {
+  return rows.map((r, i) => {
+    if (i !== index || !r.alternatives) return r;
+    const { alternatives, ...rest } = r;
+    const left = alternatives.filter((t) => !same(t, token));
+    return left.length ? { ...rest, alternatives: left } : rest;
+  });
+}
+
+/** A row's own token changed: what it listed as alternatives stays, except a token that has just become the item itself. */
+export function replaceToken(rows: readonly WeightRow[], index: number, token: string): WeightRow[] {
+  return rows.map((r, i) => {
+    if (i !== index) return r;
+    const left = (r.alternatives ?? []).filter((t) => !same(t, token));
+    const { alternatives: _before, ...rest } = r;
+    return left.length ? { ...rest, token, alternatives: left } : { ...rest, token };
+  });
 }
 
 const sum = (values: readonly number[]) => values.reduce((a, b) => a + b, 0);

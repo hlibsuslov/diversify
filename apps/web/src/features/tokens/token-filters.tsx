@@ -1,10 +1,11 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { ArrowDownIcon, ArrowDownUpIcon, ArrowUpIcon, SearchIcon, SlidersHorizontalIcon, XIcon } from "lucide-react";
-import { CHAINS, TRUSTED_RANK_MAX, type ChainKey } from "@diversify/shared";
+import { CHAINS, StockProvider, TRUSTED_RANK_MAX, type ChainKey, type TradingStatus } from "@diversify/shared";
 import { ChainIcon } from "@/components/common/chain-icon";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
+import { Input } from "@/components/ui/input";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
 import { Label } from "@/components/ui/label";
 import { Popover, PopoverClose, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -13,8 +14,10 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { cn } from "@/lib/utils";
 import { useDebounced } from "@/hooks/use-debounced";
 import { ORDERED_CHAIN_KEYS } from "@/lib/chains";
-import { formatCompactUsd } from "@/lib/format";
+import { formatCompactUsd, formatUsd } from "@/lib/format";
 import { useT, type MessageKey, type Translate } from "@/lib/i18n";
+import { PROVIDER_NAME } from "@/lib/stocks";
+import { TRADING_STATUSES } from "./availability";
 import { SORTS, type MaxRisk, type SortDir, type SortKey, type TokenFilters } from "./use-token-filters";
 
 const ANY = "any";
@@ -30,6 +33,8 @@ const RISK_OPTIONS: { value: MaxRisk; label: MessageKey }[] = [
 ];
 
 const shortChain = (chain: ChainKey) => CHAINS[chain].name.replace(" (testnet)", "").replace("BNB Smart Chain", "BNB Chain");
+
+const ISSUERS = StockProvider.options;
 
 /** A heading tied to the control below it, so a screen reader announces "Chain, group" rather than a bare set of buttons. */
 function useHeading() {
@@ -109,6 +114,13 @@ interface FiltersPanelProps {
 function FiltersPanel({ filters, tags, count, total, onChange, onReset, triggerRef }: FiltersPanelProps) {
   const t = useT();
   const showOnly = useHeading();
+  const availability = useHeading();
+  /** A number above zero sets the amount; anything else (blank, text, zero) takes the filter off. */
+  const commitAmount = (text: string) => {
+    const n = Number(text.replace(",", ".").trim());
+    const amountUsd = Number.isFinite(n) && n > 0 ? n : undefined;
+    if (amountUsd !== filters.amountUsd) onChange({ amountUsd });
+  };
   const volume = String(filters.minVolume24hUsd ?? ANY);
   const liquidity = String(filters.minLiquidityUsd ?? ANY);
   return (
@@ -168,6 +180,70 @@ function FiltersPanel({ filters, tags, count, total, onChange, onReset, triggerR
               </Choice>
             ))}
           </ChoiceGroup>
+
+          {filters.assetClass !== "crypto" && (
+            <ChoiceGroup
+              title={t("tokens.filters.issuer")}
+              value={filters.issuer ?? ANY}
+              onChange={(v) => onChange({ issuer: v === ANY ? undefined : (v as StockProvider) })}
+            >
+              <Choice value={ANY}>{t("tokens.filters.all")}</Choice>
+              {ISSUERS.map((issuer) => (
+                <Choice key={issuer} value={issuer}>
+                  {PROVIDER_NAME[issuer]}
+                </Choice>
+              ))}
+            </ChoiceGroup>
+          )}
+
+          <div role="group" aria-labelledby={availability.id} className="flex flex-col gap-1">
+            {availability.heading(t("tokens.filters.availability"))}
+            <CheckRow label={t("tokens.filters.availableToBuy")} checked={filters.availableToBuy} onChange={(availableToBuy) => onChange({ availableToBuy })} />
+            <CheckRow
+              label={t("tokens.filters.availableToSell")}
+              checked={filters.availableToSell}
+              onChange={(availableToSell) => onChange({ availableToSell })}
+            />
+            <div className="mt-1 flex flex-col gap-1.5">
+              <Label htmlFor="f-amount" className="text-xs font-normal text-muted-foreground">
+                {t("tokens.filters.amount")}
+              </Label>
+              <Input
+                // Keyed by the applied value, so clearing the filter elsewhere empties the box.
+                key={filters.amountUsd ?? "none"}
+                id="f-amount"
+                inputMode="decimal"
+                placeholder={t("tokens.filters.amountPlaceholder")}
+                defaultValue={filters.amountUsd ?? ""}
+                aria-describedby="f-availability-note"
+                onBlur={(e) => commitAmount(e.currentTarget.value)}
+                onKeyDown={(e) => e.key === "Enter" && commitAmount(e.currentTarget.value)}
+              />
+            </div>
+            <div className="mt-2 flex flex-col gap-1.5">
+              <Label htmlFor="f-status" className="text-xs font-normal text-muted-foreground">
+                {t("tokens.filters.tradingStatus")}
+              </Label>
+              <Select value={filters.tradingStatus ?? ANY} onValueChange={(v) => onChange({ tradingStatus: v === ANY ? undefined : (v as TradingStatus) })}>
+                <SelectTrigger id="f-status" className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectGroup>
+                    <SelectItem value={ANY}>{t("tokens.filters.any")}</SelectItem>
+                    {TRADING_STATUSES.map((status) => (
+                      <SelectItem key={status} value={status}>
+                        {t(`tokens.availability.state.${status}`)}
+                      </SelectItem>
+                    ))}
+                  </SelectGroup>
+                </SelectContent>
+              </Select>
+            </div>
+            <p id="f-availability-note" className="mt-1 text-xs text-muted-foreground">
+              {t("tokens.filters.availabilityNote")}
+            </p>
+          </div>
 
           <div role="group" aria-labelledby={showOnly.id} className="flex flex-col gap-1">
             {showOnly.heading(t("tokens.filters.showOnly"))}
@@ -286,6 +362,16 @@ function activeChips(f: TokenFilters, t: Translate): Chip[] {
       remove: { minVolume24hUsd: undefined },
     });
   if (f.tag) chips.push({ key: "tag", label: named("tokens.filters.tag", f.tag), remove: { tag: undefined } });
+  if (f.issuer) chips.push({ key: "issuer", label: named("tokens.filters.issuer", PROVIDER_NAME[f.issuer]), remove: { issuer: undefined } });
+  if (f.availableToBuy) chips.push({ key: "buy", label: t("tokens.filters.availableToBuy"), remove: { availableToBuy: false } });
+  if (f.availableToSell) chips.push({ key: "sell", label: t("tokens.filters.availableToSell"), remove: { availableToSell: false } });
+  if (f.amountUsd) chips.push({ key: "amount", label: t("tokens.filters.amountChip", { amount: formatUsd(f.amountUsd) }), remove: { amountUsd: undefined } });
+  if (f.tradingStatus)
+    chips.push({
+      key: "status",
+      label: named("tokens.filters.tradingStatus", t(`tokens.availability.state.${f.tradingStatus}`)),
+      remove: { tradingStatus: undefined },
+    });
   return chips;
 }
 
@@ -341,6 +427,11 @@ export function TokenFilterBar({ filters, tags, activeCount, panelCount, total, 
       minLiquidityUsd: undefined,
       minVolume24hUsd: undefined,
       tag: undefined,
+      issuer: undefined,
+      availableToBuy: false,
+      availableToSell: false,
+      amountUsd: undefined,
+      tradingStatus: undefined,
     });
   const flip: SortDir = filters.dir === "asc" ? "desc" : "asc";
   const DirIcon = filters.dir === "asc" ? ArrowUpIcon : ArrowDownIcon;

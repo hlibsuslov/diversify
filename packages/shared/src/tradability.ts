@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { BaseUnits } from "./api.ts";
 import { ChainKey } from "./chains.ts";
+import { TradabilitySummary, TradingStatus } from "./trading-status.ts";
 
 /**
  * Whether a token can actually be bought, and sold back, for a given amount: measured from quotes (stablecoin → token → stablecoin,
@@ -90,6 +91,31 @@ export const Operation = z.object({
 });
 export type Operation = z.infer<typeof Operation>;
 
+/**
+ * Every token of one underlying share in the catalog, by issuer and chain: different instruments (issuer, rights, liquidity), never
+ * merged into one. `tradability` is the last assessment, or null when the token was never assessed ("not checked yet").
+ */
+export const AssetRepresentationGroup = z.object({
+  underlying: z.string(),
+  /** The company's name where a token's name says it. */
+  name: z.string().nullable().default(null),
+  isin: z.string().nullable(),
+  representations: z.array(
+    z.object({
+      chain: ChainKey,
+      address: z.string(),
+      symbol: z.string(),
+      provider: z.string(),
+      multiplier: z.number().nullable(),
+      halted: z.boolean(),
+      liquidityUsd: z.number().nullable(),
+      /** The last assessment: its raw status (TRADABLE, MARKET_CLOSED, …) and the catalog's reading of it (tradingStatus). Null: not checked yet. */
+      tradability: TradabilitySummary.omit({ status: true }).extend({ status: z.string(), tradingStatus: TradingStatus }).nullable(),
+    }),
+  ),
+});
+export type AssetRepresentationGroup = z.infer<typeof AssetRepresentationGroup>;
+
 /** What this installation can do: chains, venues (executable or quotes only), reference sources, issuers in its catalog. */
 export const Capabilities = z.object({
   chains: z.array(
@@ -99,7 +125,15 @@ export const Capabilities = z.object({
       venues: z.array(z.object({ id: z.string(), executable: z.boolean(), note: z.string() })),
     }),
   ),
-  referencePrices: z.array(z.object({ id: z.string(), configured: z.boolean(), note: z.string() })),
+  referencePrices: z.array(
+    z.object({
+      id: z.string(),
+      configured: z.boolean(),
+      /** Whether this source prices stocks in pre-market and after-hours; none does today, so EXTENDED_HOURS buys behave like STRICT_MARKET_HOURS. */
+      extendedHours: z.boolean().default(false),
+      note: z.string(),
+    }),
+  ),
   issuers: z.array(z.object({ provider: z.string(), chain: ChainKey, tokens: z.number().int(), withLiquidity: z.number().int() })),
   features: z.array(z.string()),
 });

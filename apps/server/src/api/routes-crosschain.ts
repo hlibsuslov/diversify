@@ -1,0 +1,121 @@
+import {
+  BridgeCapabilities,
+  BridgeOp,
+  BridgeOpApprove,
+  BridgeOpCreate,
+  BridgeOpList,
+  BridgeOpRequote,
+  CrossChainPreview,
+  CrossChainPreviewRequest,
+} from "@diversify/shared";
+import { z } from "zod";
+import type { App } from "../app.ts";
+import { getBridgeOp, listBridgeOps, publicBridgeOp } from "../db/bridge-store.ts";
+import { BridgeError } from "../engine/bridge.ts";
+import { PreviewError, previewCrossChain } from "../engine/crosschain.ts";
+import { HttpError, requireOwner, type ZodApi } from "./http.ts";
+import { walletResiduals } from "./residuals.ts";
+
+const Id = z.object({ id: z.string().min(1).max(100) });
+
+/** A bridge refusal as an HTTP answer: what the caller can fix is a 400, what the state forbids is a 409. */
+function asHttp(err: unknown): never {
+  if (err instanceof BridgeError) {
+    const status =
+      err.code === "not_found"
+        ? 404
+        : ["bad_state", "plan_changed", "cross_chain_disabled", "not_live", "not_executable_yet", "not_free"].includes(err.code)
+          ? 409
+          : 400;
+    throw new HttpError(status, err.code, err.message, err.nextAction);
+  }
+  if (err instanceof PreviewError) throw new HttpError(err.code === "not_found" ? 404 : 400, err.code, err.message, err.nextAction);
+  throw err;
+}
+
+/**
+ * Cross-chain: a read-only route planner, and bridge operations (USDC through CCTP) that the owner creates and approves.
+ *
+ *   GET  /api/crosschain/capabilities          what can be bridged between which chains, and what stops a pair
+ *   POST /api/crosschain/preview               compare routes for putting money into an asset (read-only, any key scope)
+ *   GET  /api/crosschain/bridges[/:id]         bridge operations and where each stands
+ *   POST /api/crosschain/bridges               plan a transfer (owner only; needs Settings > Cross-chain on)
+ *   POST /api/crosschain/bridges/:id/approve   approve that exact plan (owner only)
+ *   POST /api/crosschain/bridges/:id/cancel    stop one that has sent nothing (owner only)
+ *   POST /api/crosschain/bridges/:id/resume    continue after a recovery stop (owner only)
+ *   POST /api/crosschain/bridges/:id/requote   buy again after a stale or failed purchase, or keep the USDC (owner only)
+ */
+export function registerCrossChainRoutes(r: ZodApi, app: App): void {
+  r.get("/api/crosschain/capabilities", { schema: { response: { 200: BridgeCapabilities } } }, async () => app.bridge.capabilities());
+
+  // Each answer reads fees from the chains and from Circle (40 requests a second, then five minutes of refusals): bounded.
+  r.post(
+    "/api/crosschain/preview",
+    { config: { rateLimit: { max: 30, timeWindow: "1 minute" } }, schema: { body: CrossChainPreviewRequest, response: { 200: CrossChainPreview } } },
+    async (req) => {
+      try {
+        return await previewCrossChain(
+          { store: app.store, chains: app.chains, prices: app.prices, adapter: app.bridgeAdapter, residuals: (w) => walletResiduals(app, w) },
+          req.body,
+        );
+      } catch (err) {
+        return asHttp(err);
+      }
+    },
+  );
+
+  r.get("/api/crosschain/bridges", { schema: { response: { 200: BridgeOpList } } }, async () => listBridgeOps(app.store).map(publicBridgeOp));
+
+  r.get("/api/crosschain/bridges/:id", { schema: { params: Id, response: { 200: BridgeOp } } }, async (req) => {
+    const op = getBridgeOp(app.store, req.params.id);
+    if (!op) throw new HttpError(404, "not_found", "Bridge operation not found", "List them with GET /api/crosschain/bridges.");
+    return publicBridgeOp(op);
+  });
+
+  const who = (req: Parameters<typeof requireOwner>[0]) => req.principal?.address ?? "local";
+
+  r.post("/api/crosschain/bridges", { schema: { body: BridgeOpCreate, response: { 200: BridgeOp } } }, async (req) => {
+    requireOwner(req, "planning a bridge");
+    try {
+      return publicBridgeOp(await app.bridge.create(req.body, who(req)));
+    } catch (err) {
+      return asHttp(err);
+    }
+  });
+
+  r.post("/api/crosschain/bridges/:id/approve", { schema: { params: Id, body: BridgeOpApprove, response: { 200: BridgeOp } } }, async (req) => {
+    requireOwner(req, "approving a bridge");
+    try {
+      return publicBridgeOp(await app.bridge.approve(req.params.id, req.body.planHash, who(req)));
+    } catch (err) {
+      return asHttp(err);
+    }
+  });
+
+  r.post("/api/crosschain/bridges/:id/cancel", { schema: { params: Id, response: { 200: BridgeOp } } }, async (req) => {
+    requireOwner(req, "cancelling a bridge");
+    try {
+      return publicBridgeOp(app.bridge.cancel(req.params.id, who(req)));
+    } catch (err) {
+      return asHttp(err);
+    }
+  });
+
+  r.post("/api/crosschain/bridges/:id/resume", { schema: { params: Id, response: { 200: BridgeOp } } }, async (req) => {
+    requireOwner(req, "resuming a bridge");
+    try {
+      return publicBridgeOp(app.bridge.resume(req.params.id, who(req)));
+    } catch (err) {
+      return asHttp(err);
+    }
+  });
+
+  r.post("/api/crosschain/bridges/:id/requote", { schema: { params: Id, body: BridgeOpRequote, response: { 200: BridgeOp } } }, async (req) => {
+    requireOwner(req, "re-quoting a bridge's purchase");
+    try {
+      return publicBridgeOp(app.bridge.requote(req.params.id, req.body, who(req)));
+    } catch (err) {
+      return asHttp(err);
+    }
+  });
+}

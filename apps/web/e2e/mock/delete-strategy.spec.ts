@@ -35,6 +35,7 @@ test("closing a strategy whose address holds funds asks first; sweep opens Send 
 
   const send = page.getByRole("dialog", { name: t("wallets.transfer.title", { label: "BSC deposits" }) });
   await expect(send.getByText(t("wallets.transfer.sweepNote"))).toBeVisible();
+  await send.getByRole("button", { name: t("wallets.transfer.next"), exact: true }).click();
   // No strategy is left on BNB Chain: only the saved address is offered, never the unassigned index-0 wallet.
   await expect(send.getByRole("list", { name: t("wallets.transfer.ownWallets") })).toHaveCount(0);
   const to = send.getByRole("radiogroup", { name: t("wallets.transfer.to") }).getByRole("radio");

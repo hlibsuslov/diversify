@@ -1,14 +1,18 @@
 import {
   CATCH_UP_PRESETS,
   defaultTriggerAssets,
+  legacyHoursOf,
   NATIVE,
+  needsPremiumLimit,
   StrategyInput,
   type Allocation,
   type CatchUpPreset,
   type ChainKey,
   type DeliveryPolicy,
   type DexId,
+  type ExecutionMode,
   type FeeLevel,
+  type PricingPolicy,
   type Schedule,
   type Strategy,
 } from "@diversify/shared";
@@ -39,7 +43,10 @@ export interface StrategyDraft {
   rotationAnchor: string;
   /** Share of each batch that goes to the tokens under target, bps (CatchUpBps). */
   catchUpBps: number;
+  /** Blank: auto. A whole number from 1 to 20, or "all". */
   maxAssetsPerBuy: string;
+  /** How eagerly it spends: a new strategy starts adaptive, a saved one keeps what it has. */
+  executionMode: ExecutionMode;
   scheduleMode: Schedule["mode"];
   every: "hour" | "day" | "week";
   atUtc: string;
@@ -48,9 +55,15 @@ export interface StrategyDraft {
   minBatchUsd: string;
   maxFeePct: string;
   feeLevel: FeeLevel;
-  stockHours: "market_hours" | "any";
-  /** With stockHours "any": outside the session, wait for a current price or check against the last close. */
+  /** When and against which price tokenized stocks are bought (shared/pricing-policy.ts). */
+  pricingPolicy: PricingPolicy;
+  /**
+   * The older last-close fallback of a strategy saved with it: outside the session the premium is checked against the last close.
+   * Offered only to a strategy that already has it, and only with TWENTY_FOUR_SEVEN_VERIFIED; no other policy has it.
+   */
   stockClosedMarket: "wait" | "last_close";
+  /** A saved strategy that has the last-close fallback keeps its choice on screen, so it can be switched off and on again. */
+  legacyLastClose: boolean;
   /** The share of a token that can't be bought: kept in the pot for it, or spent on the others. */
   unavailableFunds: "keep" | "redistribute";
   /** Percent; blank = no limit. */
@@ -115,6 +128,7 @@ export const emptyDraft = (walletId = ""): StrategyDraft => ({
   catchUpBps: CATCH_UP_PRESETS.off,
   // Blank is "auto": as many tokens as the fee limit allows, never a buy below the smallest one it allows.
   maxAssetsPerBuy: "",
+  executionMode: "adaptive",
   scheduleMode: "interval",
   every: "day",
   atUtc: "12:00",
@@ -123,9 +137,10 @@ export const emptyDraft = (walletId = ""): StrategyDraft => ({
   minBatchUsd: "",
   maxFeePct: "2",
   feeLevel: "economy",
-  stockHours: "market_hours",
+  pricingPolicy: "STRICT_MARKET_HOURS",
   stockPremium: "2",
   stockClosedMarket: "wait",
+  legacyLastClose: false,
   unavailableFunds: "keep",
   minDepositUsd: "",
   minTradeUsd: "",
@@ -166,6 +181,7 @@ export function draftFromStrategy(s: Strategy): StrategyDraft {
     rotationAnchor: alloc.mode === "rotation" ? alloc.anchor.slice(0, 10) : d.rotationAnchor,
     catchUpBps: s.catchUpBps,
     maxAssetsPerBuy: s.maxAssetsPerBuy === "auto" ? "" : String(s.maxAssetsPerBuy),
+    executionMode: s.executionMode,
     scheduleMode: sched.mode,
     every: sched.mode === "interval" ? sched.every : d.every,
     atUtc: sched.mode === "interval" ? sched.atUtc : d.atUtc,
@@ -174,9 +190,10 @@ export function draftFromStrategy(s: Strategy): StrategyDraft {
     minBatchUsd: str(s.minBatchUsd),
     maxFeePct: String(s.maxFeePct),
     feeLevel: s.feeLevel,
-    stockHours: s.stockRules.tradingHours,
+    pricingPolicy: s.pricingPolicy,
     stockPremium: str(s.stockRules.maxPremiumPct),
     stockClosedMarket: s.stockRules.closedMarket ?? "wait",
+    legacyLastClose: s.stockRules.closedMarket === "last_close",
     unavailableFunds: s.unavailableFunds ?? "keep",
     minDepositUsd: str(s.minDepositUsd),
     minTradeUsd: str(s.minTradeUsd),
@@ -251,8 +268,12 @@ export function buildInput(d: StrategyDraft): { input: StrategyInput | null; err
   if (!Number.isFinite(maxFee) || maxFee < 0.1 || maxFee > 50) errors.maxFeePct = tNow("strategies.errors.maxFee");
   const premium = parseNum(d.stockPremium);
   if (premium !== null && (!Number.isFinite(premium) || premium < 0.1 || premium > 50)) errors.stockPremium = tNow("strategies.errors.premium");
-  const maxAssets = d.maxAssetsPerBuy.trim() === "" ? "auto" : Number(d.maxAssetsPerBuy);
-  if (maxAssets !== "auto" && (!Number.isInteger(maxAssets) || maxAssets < 1 || maxAssets > 20)) errors.maxAssetsPerBuy = tNow("strategies.errors.maxAssets");
+  // Every policy but the strict one rests on a share price to check a buy against: no limit, no policy.
+  else if (premium === null && needsPremiumLimit(d.pricingPolicy)) errors.stockPremium = tNow("strategies.errors.premiumNeeded");
+  const maxAssetsText = d.maxAssetsPerBuy.trim().toLowerCase();
+  const maxAssets = maxAssetsText === "" ? "auto" : maxAssetsText === "all" ? "all" : Number(maxAssetsText);
+  if (maxAssets !== "auto" && maxAssets !== "all" && (!Number.isInteger(maxAssets) || maxAssets < 1 || maxAssets > 20))
+    errors.maxAssetsPerBuy = tNow("strategies.errors.maxAssets");
 
   if (!d.name.trim()) errors.name = tNow("strategies.errors.name");
   if (!ownAddress && !d.walletId) errors.walletId = tNow("strategies.errors.wallet");
@@ -278,11 +299,18 @@ export function buildInput(d: StrategyDraft): { input: StrategyInput | null; err
     allocation: allocationOf(d),
     catchUpBps: d.catchUpBps,
     maxAssetsPerBuy: maxAssets,
+    executionMode: d.executionMode,
     schedule: scheduleOf(d),
     minBatchUsd: usd.minBatchUsd,
     maxFeePct: maxFee,
     feeLevel: d.feeLevel,
-    stockRules: { tradingHours: d.stockHours, maxPremiumPct: premium, closedMarket: d.stockClosedMarket },
+    // The older fields are sent to match the policy, so a client that only reads them sees the same rule.
+    pricingPolicy: d.pricingPolicy,
+    stockRules: {
+      tradingHours: legacyHoursOf(d.pricingPolicy),
+      maxPremiumPct: premium,
+      closedMarket: d.pricingPolicy === "TWENTY_FOUR_SEVEN_VERIFIED" ? d.stockClosedMarket : "wait",
+    },
     unavailableFunds: d.unavailableFunds,
     minDepositUsd: usd.minDepositUsd,
     minTradeUsd: usd.minTradeUsd,

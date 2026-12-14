@@ -39,6 +39,8 @@ export interface ChainDriver {
   setWatchedTokens?(assets: string[]): void;
   /** Present when the chain supports the non-custodial vault mode. */
   readonly vault?: VaultSupport;
+  /** Present on EVM chains: the contract and receipt reads a CCTP bridge leg needs (engine/bridge-cctp.ts). */
+  readonly cctp?: CctpEvmReader;
 
   getBalance(wallet: string, asset: string): Promise<bigint>;
   /**
@@ -52,8 +54,9 @@ export interface ChainDriver {
   /** Best quote across `dexes` (or the chain's defaults). Must not need a secret key. */
   quote(req: SwapQuoteRequest): Promise<SwapQuote>;
   /**
-   * Quotes from venues this engine can read but does not execute through (Solana: Jupiter's /swap/v2/order, which reaches RFQ market makers
-   * and other aggregators). For comparing what exists against what the executable route offers; never used to build a trade.
+   * Quotes from venues beyond the chain's pinned route (Solana: Jupiter's /swap/v2/order, which reaches RFQ market makers and other
+   * aggregators; Ethereum and BNB Chain: the Uniswap Trading API). For comparing what exists against what the pinned route offers; a
+   * quote is only bought through when the venue is turned on and says `executable` (see ReadOnlyQuote), and quote() makes that choice.
    */
   readOnlyQuotes?(req: { assetIn: string; assetOut: string; amountIn: bigint }): Promise<ReadOnlyQuote[]>;
   /**
@@ -96,8 +99,26 @@ export interface ChainDriver {
    * depend on the amount, so drivers probe it with a 1-unit transfer.
    */
   estimateTransferFee(wallet: string, asset: string, to: string, level: FeeLevel): Promise<TransferFee>;
-  /** Broadcast a signed raw tx. Re-broadcasting an already known tx must not throw. */
-  broadcast(signed: SignedTx): Promise<void>;
+  /**
+   * Solana only: the wallet's token accounts, both token programs (SPL Token and Token-2022), with what decides whether one can be
+   * closed. Read from the chain every call.
+   */
+  listTokenAccounts?(wallet: string): Promise<TokenAccountInfo[]>;
+  /**
+   * Solana only: unsigned transactions that close `accounts` of `wallet` and return their rent to `wallet` itself (it is also the
+   * only authority); as few as fit, `closeAccountsPerTx` accounts at most in each. An account that is not one of the wallet's own, or
+   * has a `block`, is refused: nothing is built.
+   */
+  buildCloseAccounts?(wallet: string, accounts: string[]): Promise<PreparedTx[]>;
+  /** Network fee (native base units) of a transaction that closes `count` accounts, signed at `level`. */
+  estimateCloseAccountsFee?(count: number, level: FeeLevel): Promise<bigint>;
+  /** Most accounts one close transaction carries (what fits the transaction size). Present with `buildCloseAccounts`. */
+  readonly closeAccountsPerTx?: number;
+  /**
+   * Broadcast a signed raw tx. Re-broadcasting an already known tx must not throw. A venue that submits for the wallet (Jupiter's
+   * /execute) and learns the transaction's id only then returns it; the engine keeps it as the tx's hash from there on.
+   */
+  broadcast(signed: SignedTx): Promise<BroadcastResult | undefined>;
   /**
    * Status of a broadcast tx. `expired` means it can never land (Solana blockhash expiry, EVM nonce
    * used by another tx). With `watch`, a confirmed status reports how much of `watch.asset` the
@@ -161,6 +182,16 @@ export interface SwapBuildOptions extends FeeOptions {
    */
   allowance?: bigint;
 }
+
+/** What a CCTP transfer reads from an EVM chain; the transactions themselves are built and signed like any other. */
+export interface CctpEvmReader {
+  allowance(token: string, owner: string, spender: string): Promise<bigint>;
+  /** Whether MessageTransmitterV2 already took this message nonce (bytes32 hex): a received message can't be received again. */
+  usedNonce(messageTransmitter: string, nonce: string): Promise<boolean>;
+  /** The messages a transaction emitted from MessageTransmitterV2 (MessageSent), once it is mined. */
+  burnReceipt(txHash: string, messageTransmitter: string): Promise<BurnReceipt>;
+}
+export type BurnReceipt = { state: "pending" } | { state: "failed" } | { state: "confirmed"; messages: string[]; blockNumber: bigint };
 
 /**
  * Non-custodial mode (DiversifyVault.sol in hlibsuslov/diversify-vaults): funds sit in the user's own vault contract,
@@ -282,10 +313,21 @@ export interface SwapQuoteRequest {
   dexes?: DexId[];
   /** Swapper address; some aggregators need it for quoting. */
   wallet: string;
+  /**
+   * The output is meant to be paid to someone else by the swap itself (direct delivery). Venues whose transactions can't be proven to
+   * pay a third party (Jupiter's /order, the Uniswap Trading API) are not offered then, so the owner's delivery policy keeps its
+   * meaning: the buy goes through a route that can be delivered directly, or follows the policy's fallback.
+   */
+  directDelivery?: boolean;
 }
 
 export interface SwapQuote {
   dex: DexId;
+  /**
+   * What produced the quote, where `dex` says too little: "jupiter-metis", "jupiter-order", "uniswap-api" or the on-chain DEX's id.
+   * Absent: the pinned route of the chain (`dex`).
+   */
+  venue?: string;
   assetIn: string;
   assetOut: string;
   amountIn: bigint;
@@ -335,6 +377,30 @@ export interface PreparedTx {
   };
 }
 
+/** Why a token account can't be closed whatever the strategies do (see TokenAccountBlock in the shared contracts). */
+export type TokenAccountStaticBlock = "balance" | "withheld_fees" | "close_authority" | "extension";
+
+/** A token account of a wallet, as the chain reports it. */
+export interface TokenAccountInfo {
+  account: string;
+  mint: string;
+  /** The token program that owns the account: SPL Token or Token-2022. */
+  program: "token" | "token-2022";
+  /** The wallet the account belongs to (its owner field). */
+  owner: string;
+  /** Tokens held, base units. */
+  amount: bigint;
+  isNative: boolean;
+  /** Who may close it besides the owner's key: null = the owner. */
+  closeAuthority: string | null;
+  /** The rent deposit closing returns (the account's lamports, less the wrapped SOL of a native account). */
+  rentLamports: bigint;
+  /** Token-2022 TransferFeeAmount extension with a withheld amount above zero: such an account can't be closed. */
+  hasWithheldFees: boolean;
+  /** Null when the account itself can be closed by its owner. */
+  block: TokenAccountStaticBlock | null;
+}
+
 /** Thrown by buildSwap when direct delivery to another recipient can't be proven safe on this route. */
 export class DirectUnsupportedError extends Error {
   readonly reason: string;
@@ -375,6 +441,24 @@ export interface SignedTx {
   raw: string;
   /** EVM nonce / Solana lastValidBlockHeight, used to detect expiry. */
   validity: { nonce?: number; lastValidHeight?: string };
+  /**
+   * Solana, transactions that Jupiter's /execute lands for the wallet: the order they belong to. The market maker signs after the wallet,
+   * so the transaction's id (its first signature) is unknown until /execute answers; `hash` is the wallet's own signature until then.
+   */
+  order?: {
+    requestId: string;
+    /** Unix seconds when the wallet signed. */
+    signedAt: number;
+    /** The wallet, and the signature it made: the same signature is in the landed transaction, which is how it is found without /execute's answer. */
+    taker: string;
+    takerSignature: string;
+  };
+}
+
+/** What a broadcast learned about the transaction it sent. */
+export interface BroadcastResult {
+  /** The transaction's id as the venue reports it; replaces the signed tx's hash. */
+  hash?: string;
 }
 
 export type TxStatus =
@@ -398,4 +482,9 @@ export interface ReadOnlyQuote {
   priceImpactBps: number | null;
   /** Why it gave no amount (outside market hours, no route, the venue failed). */
   error: string | null;
+  /**
+   * This route can be bought through with the settings as they are (the venue is turned on and its guard understands the route's
+   * transactions): the engine would use it when it beats the pinned route. Absent or false: shown for comparison only.
+   */
+  executable?: boolean;
 }

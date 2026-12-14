@@ -66,6 +66,37 @@ describe("tradability tools", () => {
     expect(text).toContain("is running: 0/1 done");
   });
 
+  it("compare_asset_representations says what each token's last check found, by the catalog's labels, with the company name", async () => {
+    const checked = {
+      status: "TRADABLE_WITH_LIMITS",
+      tradingStatus: "available_from",
+      fromUsd: 10,
+      maxTradableUsd: 100,
+      canBuy: true,
+      canSell: true,
+      checkedAt: now,
+    };
+    const { api } = fakeApi({
+      "GET /api/assets/representations": {
+        body: [
+          {
+            underlying: "NVDA",
+            name: "NVIDIA",
+            isin: null,
+            representations: [
+              { chain: "solana", address: "Xsh", symbol: "NVDAx", provider: "xstocks", multiplier: 1, halted: false, liquidityUsd: 900, tradability: checked },
+              { chain: "bsc", address: "0xb", symbol: "NVDAB", provider: "bstocks", multiplier: 1, halted: false, liquidityUsd: null, tradability: null },
+            ],
+          },
+        ],
+      },
+    });
+    const text = textOf(await tool("compare_asset_representations").call({ query: "NVIDIA" }, createToolContext(api)));
+    expect(text).toContain("«NVDA» («NVIDIA»)");
+    expect(text).toContain(`last assessed TRADABLE_WITH_LIMITS (available from a larger size; up to $100.00, from $10.00) at ${now}`);
+    expect(text).toMatch(/NVDAB.*liquidity unknown, not assessed yet/);
+  });
+
   it("compare_asset_representations keeps each issuer's token apart", async () => {
     const { api } = fakeApi({
       "GET /api/assets/representations": {

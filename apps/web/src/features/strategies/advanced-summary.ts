@@ -23,6 +23,7 @@ export function batchSummary(d: StrategyDraft): string {
   const speed = preset ? lowerFirst(tNow(`strategies.batch.preset.${preset}`)) : formatPct(d.catchUpBps / 100, { digits: 0 });
   const mode = tNow("strategies.brief.catchUp", { speed });
   if (!d.maxAssetsPerBuy.trim()) return tNow("strategies.brief.upToAuto", { mode });
+  if (d.maxAssetsPerBuy.trim().toLowerCase() === "all") return tNow("strategies.brief.upToAll", { mode });
   const n = Number(d.maxAssetsPerBuy);
   return Number.isFinite(n) ? tNow.plural("strategies.brief.upTo", n, { mode }) : tNow("strategies.brief.upToUnknown", { mode });
 }
@@ -36,7 +37,7 @@ export const protectionSummary = (d: StrategyDraft) =>
 export const venueSummary = (d: StrategyDraft) => (d.dex === "auto" ? tNow("strategies.brief.auto") : dexName(d.dex));
 
 export const stocksSummary = (d: StrategyDraft) =>
-  `${d.stockHours === "market_hours" ? tNow("strategies.brief.usHours") : tNow("strategies.brief.anyTime")}${filled(d.stockPremium) ? tNow("strategies.brief.premium", { pct: d.stockPremium.trim() }) : ""}`;
+  `${tNow(`strategies.brief.policy.${d.pricingPolicy}`)}${filled(d.stockPremium) ? tNow("strategies.brief.premium", { pct: d.stockPremium.trim() }) : ""}`;
 
 export function limitsSummary(d: StrategyDraft): string {
   const parts = [

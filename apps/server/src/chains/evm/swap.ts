@@ -3,7 +3,7 @@ import { encodeFunctionData, isHex } from "viem";
 import type { Address, Hex } from "viem";
 import { z } from "zod";
 import type { PreparedTx, SwapQuote } from "../types.ts";
-import { erc20Abi, swapRouter02Abi, swapRouterAbi, v2RouterAbi } from "./abis.ts";
+import { erc20Abi, permit2Abi, swapRouter02Abi, swapRouterAbi, v2RouterAbi } from "./abis.ts";
 import type { Dex, EvmChainConfig } from "./dexes.ts";
 import { encodeV3Path, toAddress } from "./math.ts";
 
@@ -93,6 +93,25 @@ function tx(label: string, to: Address, data: Hex, value: bigint, dependsOnPrevi
 export function approveTx(label: string, token: Address, spender: Address, amount: bigint, dependsOnPrevious: boolean): PreparedTx {
   const data = encodeFunctionData({ abi: erc20Abi, functionName: "approve", args: [spender, amount] });
   return tx(label, token, data, 0n, dependsOnPrevious);
+}
+
+/** Permit2.approve: the router may pull `amount` of `token` from the wallet until `expiration` (unix seconds). Never unlimited: the caller passes the swap's own amount. */
+export function permit2ApproveTx(
+  permit2: Address,
+  token: Address,
+  spender: Address,
+  amount: bigint,
+  expiration: number,
+  dependsOnPrevious: boolean,
+): PreparedTx {
+  if (amount >= 2n ** 160n) throw new Error("The amount does not fit a Permit2 allowance");
+  const data = encodeFunctionData({ abi: permit2Abi, functionName: "approve", args: [token, spender, amount, expiration] });
+  return tx("permit2-approve", permit2, data, 0n, dependsOnPrevious);
+}
+
+/** A transaction whose calldata comes ready-made (the Uniswap Trading API's swap, after the guard has read it). */
+export function callTx(label: string, to: Address, data: Hex, value: bigint, dependsOnPrevious: boolean): PreparedTx {
+  return tx(label, to, data, value, dependsOnPrevious);
 }
 
 export function transferTx(asset: Address | "native", to: Address, amount: bigint): PreparedTx {

@@ -1,0 +1,112 @@
+import { formatUnits, NATIVE, parseUnits, toFloat, type Balance, type ChainKey, type WithdrawEstimate } from "@diversify/shared";
+import { normalizeDecimal } from "@/lib/format";
+
+/** One token (single), a hand-picked few with an amount each (multiple), or every token the wallet holds (all). */
+export type SendMode = "single" | "multiple" | "all";
+
+export const CHIPS = [25, 50, 75] as const;
+export const MAX = 100;
+
+/** One token to send: base units, and what they are worth at the price the balance was valued at. */
+export interface Planned {
+  asset: string;
+  symbol: string;
+  decimals: number;
+  amount: bigint;
+  usd: number | null;
+}
+
+/** What the owner chose for one token: a share of what can be sent, or a typed amount. A share wins until the owner types. */
+export interface Entry {
+  preset: number | null;
+  text: string;
+}
+
+/** Base units as a plain decimal for the amount field ("1234.5", no grouping). */
+export const plain = (value: bigint, decimals: number): string => formatUnits(value, decimals, decimals).replace(/,/g, "");
+
+/** A fee in two significant digits, rounded up so the shown fee is never below the real one. */
+export function feeText(value: bigint, decimals: number): string {
+  const step = 10n ** BigInt(Math.max(0, value.toString().length - 2));
+  return formatUnits(((value + step - 1n) / step) * step, decimals, decimals);
+}
+
+/** USD value of `amount` at the price the balance was valued at; null when the balance has no USD value. */
+export function usdOf(b: { amount: string; decimals: number; usdValue: number | null }, amount: bigint): number | null {
+  const held = toFloat(b.amount, b.decimals);
+  if (b.usdValue === null || held <= 0 || amount < 0n) return null;
+  return (b.usdValue / held) * toFloat(amount, b.decimals);
+}
+
+/** The typed amount of one token; an amount that doesn't parse is -1, which the row refuses. */
+export function typed(b: Balance, amount: string): Planned {
+  let base = -1n;
+  try {
+    base = parseUnits(normalizeDecimal(amount || "0"), b.decimals);
+  } catch {}
+  return { asset: b.asset, symbol: b.symbol, decimals: b.decimals, amount: base, usd: usdOf(b, base) };
+}
+
+/**
+ * The most a token can send. Without an estimate (the RPC is down) the whole balance is offered: the engine still takes the
+ * fee out of a native amount.
+ */
+export const sendableOf = (b: Pick<Balance, "amount">, estimate: WithdrawEstimate | undefined): bigint => (estimate ? BigInt(estimate.max) : BigInt(b.amount));
+
+/** The amount field's text: the share of what can be sent while a share is picked, else what was typed. */
+export function entryText(b: Balance, entry: Entry | undefined, estimate: WithdrawEstimate | undefined): string {
+  if (entry?.preset != null) return plain((sendableOf(b, estimate) * BigInt(entry.preset)) / 100n, b.decimals);
+  return entry?.text ?? "";
+}
+
+/** Whether one token's amount can go to review, and if not, why. */
+export type RowStatus = "ready" | "empty" | "invalid" | "above" | "fee";
+
+export function rowStatus(b: Balance, planned: Planned, text: string, estimate: WithdrawEstimate | undefined): RowStatus {
+  if (!text.trim()) return "empty";
+  if (planned.amount <= 0n) return "invalid";
+  if (planned.amount > BigInt(b.amount)) return "above";
+  if (b.asset === NATIVE && estimate?.max === "0") return "fee";
+  return "ready";
+}
+
+/** What the recipient gets: a native amount the fee doesn't fit beside is sent as the balance minus the fee, as the engine does. */
+export function receivedOf(p: Planned, nativeEstimate: WithdrawEstimate | undefined): bigint {
+  return p.asset === NATIVE && nativeEstimate && p.amount > BigInt(nativeEstimate.max) ? BigInt(nativeEstimate.max) : p.amount;
+}
+
+/**
+ * What the source wallet holds after the transfer. A token loses what is sent; the chain's coin loses what is sent and every
+ * fee, so it is an estimate ("about"), and never below zero. Tokens and the coin that end at zero are left out.
+ */
+export function remainingAfter(
+  balances: readonly Balance[],
+  plan: readonly Planned[],
+  received: (p: Planned) => bigint,
+  totalFee: bigint,
+): { balance: Balance; amount: bigint }[] {
+  return balances
+    .map((balance) => {
+      const sent = plan.find((p) => p.asset === balance.asset);
+      const out = (sent ? received(sent) : 0n) + (balance.asset === NATIVE && plan.length > 0 ? totalFee : 0n);
+      const left = BigInt(balance.amount) - out;
+      return { balance, amount: left > 0n ? left : 0n };
+    })
+    .filter((r) => r.amount > 0n);
+}
+
+/** The address shape of a chain: a first check before the server's (which also refuses zero, burn and system addresses). */
+export function looksLikeAddress(chain: ChainKey, address: string): boolean {
+  if (chain === "solana" || chain === "solana-devnet") return /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(address);
+  return /^0x[0-9a-fA-F]{40}$/.test(address);
+}
+
+/**
+ * The address a scanned or pasted text holds: a bare address, or a payment link ("ethereum:0x…@1?value=1", "solana:Addr?amount=1").
+ * Null when none of it is an address of `chain`.
+ */
+export function addressFromText(chain: ChainKey, text: string): string | null {
+  const raw = text.trim();
+  const candidates = [raw, raw.replace(/^[a-z][a-z0-9+.-]*:(\/\/)?/i, "").split(/[?@/]/)[0] ?? ""];
+  return candidates.find((c) => looksLikeAddress(chain, c)) ?? null;
+}

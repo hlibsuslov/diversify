@@ -91,7 +91,7 @@ export function SendToCard({ chains, wallets, book }: { chains: ChainKey[]; wall
         })}
       </ul>
       <AddDestinationDialog open={adding !== null} onOpenChange={(o) => !o && setAdding(null)} chain={adding ?? undefined} />
-      <WithdrawDialog wallet={sending?.wallet ?? null} initialTo={sending?.to} onClose={() => setSending(null)} />
+      <WithdrawDialog wallet={sending?.wallet ?? null} initialTo={sending?.to} pickSource onClose={() => setSending(null)} />
     </Surface>
   );
 }

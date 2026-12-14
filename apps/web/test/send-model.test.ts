@@ -1,0 +1,81 @@
+import { NATIVE, type Balance, type WithdrawEstimate } from "@diversify/shared";
+import { describe, expect, it } from "vitest";
+import { addressFromText, entryText, looksLikeAddress, receivedOf, remainingAfter, rowStatus, typed } from "../src/features/wallets/send-model.ts";
+
+const eth: Balance = { asset: NATIVE, symbol: "ETH", decimals: 18, amount: "1284000000000000000", usdValue: 4381.65 };
+const usdc: Balance = { asset: "0xusdc", symbol: "USDC", decimals: 6, amount: "1850400000", usdValue: 1850.4 };
+const ethEstimate: WithdrawEstimate = { asset: NATIVE, balance: eth.amount, fee: "42000000000000", feeUsd: 0.14, max: "1283874000000000000" };
+
+describe("typed amounts", () => {
+  it("parses a decimal and values it at the balance's price", () => {
+    const p = typed(usdc, "925.2");
+    expect(p.amount).toBe(925_200_000n);
+    expect(p.usd).toBeCloseTo(925.2, 5);
+  });
+
+  it("marks an amount that does not parse as -1 so the row refuses it", () => {
+    expect(typed(usdc, "abc").amount).toBe(-1n);
+  });
+});
+
+describe("entryText", () => {
+  it("a share follows what can be sent, a typed amount stays as typed", () => {
+    expect(entryText(eth, { preset: 50, text: "" }, ethEstimate)).toBe("0.641937");
+    expect(entryText(eth, { preset: null, text: "0.5" }, ethEstimate)).toBe("0.5");
+    expect(entryText(eth, undefined, undefined)).toBe("");
+  });
+
+  it("without an estimate a share is taken of the whole balance", () => {
+    expect(entryText(usdc, { preset: 100, text: "" }, undefined)).toBe("1850.4");
+  });
+});
+
+describe("rowStatus", () => {
+  it("tells why an amount cannot go on", () => {
+    expect(rowStatus(usdc, typed(usdc, ""), "", undefined)).toBe("empty");
+    expect(rowStatus(usdc, typed(usdc, "x"), "x", undefined)).toBe("invalid");
+    expect(rowStatus(usdc, typed(usdc, "0"), "0", undefined)).toBe("invalid");
+    expect(rowStatus(usdc, typed(usdc, "2000"), "2000", undefined)).toBe("above");
+    expect(rowStatus(usdc, typed(usdc, "10"), "10", undefined)).toBe("ready");
+  });
+
+  it("the chain's coin can't go when the fee takes all of it", () => {
+    expect(rowStatus(eth, typed(eth, "0.1"), "0.1", { ...ethEstimate, max: "0" })).toBe("fee");
+  });
+});
+
+describe("what arrives and what stays", () => {
+  it("a native amount the fee doesn't fit beside is received as the balance minus the fee", () => {
+    const all = typed(eth, "1.284");
+    expect(receivedOf(all, ethEstimate)).toBe(1_283_874_000_000_000_000n);
+    expect(receivedOf(typed(eth, "0.5"), ethEstimate)).toBe(500_000_000_000_000_000n);
+    expect(receivedOf(typed(usdc, "10"), undefined)).toBe(10_000_000n);
+  });
+
+  it("the left-over is what is not sent; the coin also loses the fees, and an emptied token drops out", () => {
+    const plan = [typed(usdc, "1850.4"), typed(eth, "1")];
+    const left = remainingAfter([eth, usdc], plan, (p) => p.amount, 42_000_000_000_000n);
+    expect(left.map((r) => r.balance.symbol)).toEqual(["ETH"]);
+    expect(left[0]?.amount).toBe(1_284_000_000_000_000_000n - 1_000_000_000_000_000_000n - 42_000_000_000_000n);
+  });
+});
+
+describe("addresses", () => {
+  const evm = "0x5aD3b8E1a2C4f6081b3d5E7f90a1B2c34B6c3E1f";
+  const sol = "9wB4kQz7HnXq2bV8s5iDhZtEqLmPnR3uYfCjA6gKvTxW";
+
+  it("knows an address by its chain's shape", () => {
+    expect(looksLikeAddress("ethereum", evm)).toBe(true);
+    expect(looksLikeAddress("ethereum", sol)).toBe(false);
+    expect(looksLikeAddress("solana", sol)).toBe(true);
+    expect(looksLikeAddress("solana", evm)).toBe(false);
+  });
+
+  it("takes the address out of a pasted or scanned payment link", () => {
+    expect(addressFromText("ethereum", `  ${evm}\n`)).toBe(evm);
+    expect(addressFromText("ethereum", `ethereum:${evm}@1?value=1e18`)).toBe(evm);
+    expect(addressFromText("solana", `solana:${sol}?amount=1`)).toBe(sol);
+    expect(addressFromText("ethereum", "hello")).toBeNull();
+    expect(addressFromText("ethereum", `solana:${sol}`)).toBeNull();
+  });
+});

@@ -82,6 +82,7 @@ Every result is a short text summary plus the complete data as `structuredConten
 | `list_chains` | Chains with health and available DEXes. |
 | `list_wallets` | Wallet ids, chains, public addresses, roles, key source. Never keys. |
 | `get_wallet_balances` | Balances of one wallet with USD values. |
+| `list_token_accounts` | Solana: a wallet's token accounts, which empty ones can be closed (rent returns to the wallet), what that returns and costs, and why the others stay. Read-only: only the owner closes them, in the panel. |
 | `get_wallet_gas` | Native balance, reserve, swap fee per level (native and USD) and runway. |
 | `get_deposit_addresses` | Where to send money: per strategy its address, chain, basket and token count, gas runway, low flag and the native top-up to send first (Solana: about 0.003 SOL per new token account). Addresses with no strategy are flagged as not invested. |
 | `list_address_book` | The owner's allowed forward destinations. Read-only. |

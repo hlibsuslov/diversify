@@ -26,8 +26,10 @@ import { AssetHealth } from "./asset-health.ts";
 import { checkFee, checkQuote, type Hold, type Verdict } from "./buy-checks.ts";
 import { backoffMs, classifyFailure } from "./failure.ts";
 import { isPotFunded, potAmount, settleUnspent } from "./settlement.ts";
+import { closableNow, supportsClosingAccounts } from "./token-accounts.ts";
 import { applyLimits } from "./limits.ts";
-import { isUsMarketOpen, nextUsMarketOpen, stockLegWaits } from "./market-hours.ts";
+import { stockLegWaits } from "./market-hours.ts";
+import { stockWindow } from "./pricing-policy.ts";
 import type { StrategyRow } from "../db/store.ts";
 import { SUPERSEDED, isStaleBuy } from "./replan.ts";
 import type { PriceService } from "./prices.ts";
@@ -131,6 +133,11 @@ export class Executor {
   private catalog: TokenCatalog;
   private config: Config;
   readonly health: AssetHealth;
+  /**
+   * Wallets another component has a transaction in flight on (a bridge leg): no execution of theirs starts meanwhile, so the
+   * wallet's nonces stay ordered. Read once per tick.
+   */
+  walletsHeldByOthers: () => ReadonlySet<string> = () => new Set();
 
   constructor(deps: {
     store: Store;
@@ -177,6 +184,25 @@ export class Executor {
     this.timer = null;
   }
 
+  /**
+   * Runs `fn` while this wallet's turn is taken, so no execution step of it runs at the same time (a bridge signing on the same
+   * nonce sequence); null, without calling `fn`, when a step of the wallet is running now.
+   */
+  async exclusive<T>(walletId: string, fn: () => Promise<T>): Promise<T | null> {
+    if (this.busy.has(walletId)) return null;
+    this.busy.add(walletId);
+    try {
+      return await fn();
+    } finally {
+      this.busy.delete(walletId);
+    }
+  }
+
+  /** Whether a transaction of this wallet is signed or sent and not settled: a new one would race its nonce. */
+  inFlight(walletId: string): boolean {
+    return this.store.executionsByStatus(IN_FLIGHT).some((e) => e.walletId === walletId);
+  }
+
   /** Waits (up to timeoutMs) for the steps in progress. Call after stop(); a signed transaction is already stored before it is sent. */
   async drain(timeoutMs: number): Promise<void> {
     const deadline = Date.now() + timeoutMs;
@@ -197,10 +223,11 @@ export class Executor {
         .filter(mayBeSent)
         .map((e) => e.walletId),
     );
+    const heldByOthers = this.walletsHeldByOthers();
     const firstPerWallet = new Map<string, ExecutionRow>();
     for (const e of due) {
       if (killSwitch && e.status === "pending" && (e.kind === "auto_buy" || e.kind === "manual_buy" || e.kind === "gas_topup")) continue;
-      if (!IN_FLIGHT.includes(e.status) && held.has(e.walletId)) continue;
+      if (!IN_FLIGHT.includes(e.status) && (held.has(e.walletId) || heldByOthers.has(e.walletId))) continue;
       // In-flight work on a wallet goes first: nonces must stay ordered.
       const current = firstPerWallet.get(e.walletId);
       if (!current || (IN_FLIGHT.includes(e.status) && !IN_FLIGHT.includes(current.status))) firstPerWallet.set(e.walletId, e);
@@ -305,7 +332,11 @@ export class Executor {
     // What the pot handed this buy, before anything (limits, the balance) changes its amount: what settles against it later.
     if (isPotFunded(e) && e.params.potAmountIn === undefined) this.setParams(e, { potAmountIn: e.amountIn });
 
-    const prepared = isTransfer(e) ? await this.prepareTransfer(e, wallet, driver) : await this.prepareBuy(e, wallet, driver);
+    const prepared = isTransfer(e)
+      ? await this.prepareTransfer(e, wallet, driver)
+      : isClose(e)
+        ? await this.prepareClose(e, wallet, driver)
+        : await this.prepareBuy(e, wallet, driver);
     const quoted = this.advance(e, PRE_SIGN, { ...prepared.patch, status: "quoted", error: null });
     if (!quoted) return;
     e = quoted;
@@ -438,7 +469,8 @@ export class Executor {
   }
 
   /**
-   * When a stock buy may not start now because its strategy buys stocks only during the US session: the next open, else null.
+   * When a stock buy may not start now because its strategy's pricing policy buys stocks only in some US sessions (STRICT_MARKET_HOURS:
+   * the regular one; EXTENDED_HOURS: also pre-market and after-hours, where a source prices them): the next time it may, else null.
    * The scheduler plans those legs to start at the open; this holds any that comes due while the market is closed all the same
    * (a retry, a leg planned during the session, a holiday the calendar gets wrong). A manual buy and a run the owner forced are
    * the owner's explicit choice and go ahead; a disabled or deleted strategy's buy is left to prepareBuy, which skips it.
@@ -446,9 +478,11 @@ export class Executor {
   private stockSessionClosed(e: ExecutionRow): Date | null {
     if (e.kind !== "auto_buy" || e.params.forced === true) return null;
     const strategy = e.strategyId ? this.store.getStrategy(e.strategyId) : null;
-    if (!(strategy?.enabled || (strategy && typeof e.params.runId === "string")) || strategy.stockRules?.tradingHours === "any") return null;
+    if (!(strategy?.enabled || (strategy && typeof e.params.runId === "string"))) return null;
+    const gate = stockWindow(strategy.pricingPolicy, new Date(), { extendedSource: this.catalog.references.hasExtendedSource() });
+    if (gate.open) return null;
     if (this.store.getToken(e.chain, e.assetOut!)?.assetClass !== "stock") return null;
-    return isUsMarketOpen() ? null : nextUsMarketOpen();
+    return gate.nextCheckAt;
   }
 
   /** Back to waiting for the session: not a failed attempt, and the daily caps count the buy on the day it can run. */
@@ -561,17 +595,24 @@ export class Executor {
     const vault = this.vaultContext(wallet, driver);
     if (vault && assetOut === NATIVE) throw new SkipError("Gas top-ups don't apply to vault wallets: the operator pays gas");
     if (vault) await this.assertVaultAllows(wallet, vault, e.assetIn, assetOut);
+    const choice = chooseDelivery(e, wallet, vault !== null);
     let quote = await driver.quote({
       assetIn: e.assetIn,
       assetOut,
       amountIn,
       slippageBps,
       wallet: wallet.address,
+      // A venue whose transactions can't be proven to pay a third party is not offered to a buy that is to be delivered directly.
+      directDelivery: choice.mode === "direct",
       // Vaults only accept V3 routes: every hop is checked against its pool's TWAP on-chain.
       dexes: vault ? V3_DEXES.filter((d) => dex === "auto" || d === dex) : dex === "auto" ? undefined : [dex as SwapQuote["dex"]],
     });
     const maxImpact = strategy?.maxPriceImpactBps ?? Number(e.params.maxPriceImpactBps ?? 500);
     const minLiquidity = isTopUp ? null : (strategy?.minLiquidityUsd ?? null);
+    // A conversion the owner confirmed (engine/convert.ts) carries the limits it was confirmed with; a plain manual buy has none of them.
+    const confirmed = e.kind === "manual_buy" ? confirmedLimits(e.params) : null;
+    // Against what the signed transaction guarantees (minOut), not what the quote hopes for: the owner confirmed a minimum.
+    const belowFloor = (q: SwapQuote) => confirmed?.floor !== undefined && q.minOut * confirmed.floor.in < confirmed.floor.out * amountIn;
     const tooThin = (usd: number | null) => minLiquidity !== null && (usd === null || usd < minLiquidity);
     // The same checks the preview runs on its quotes (buy-checks.ts): what a preview calls buyable is what gets through here.
     this.applyVerdict(
@@ -579,14 +620,34 @@ export class Executor {
       strategy,
       await checkQuote(
         { prices: this.prices, catalog: this.catalog },
-        { chain: e.chain, quote, usdIn: limits.usdIn, token: checked ?? null, strategy, maxImpactBps: maxImpact, minLiquidityUsd: minLiquidity },
+        {
+          chain: e.chain,
+          quote,
+          usdIn: limits.usdIn,
+          token: checked ?? null,
+          strategy,
+          maxImpactBps: maxImpact,
+          minLiquidityUsd: minLiquidity,
+          ...(confirmed?.maxPremiumPct !== undefined ? { maxPremiumPct: confirmed.maxPremiumPct } : {}),
+        },
       ),
     );
+    // A conversion's confirmed fee share and stock premium are judged in dollars: when the buy can't be valued they can't be checked,
+    // and a limit the owner confirmed is never waived for that (a strategy's own buys keep the older rule: the other checks decide).
+    if (confirmed && limits.usdIn === null && (confirmed.maxFeePct !== undefined || confirmed.maxPremiumPct !== undefined)) {
+      throw new SkipError("Not bought: the conversion can't be valued in dollars right now, so its confirmed fee and premium limits can't be checked");
+    }
+    if (belowFloor(quote)) {
+      throw new SkipError(
+        `Not bought: the price moved below what the owner confirmed (at least ${quote.minOut} out for ${amountIn} in, less than the confirmed bound)`,
+      );
+    }
 
     // A simulated deposit has no funds behind it; aggregators (Jupiter) refuse to build a tx for an
     // empty wallet, and there is nothing to simulate anyway — the quote is the paper result.
     const feeLevel = this.feeLevel(e);
-    const checkFees = realFunds && e.kind === "auto_buy" && strategy !== null && limits.usdIn !== null;
+    const maxFeePct = strategy?.maxFeePct ?? confirmed?.maxFeePct ?? null;
+    const checkFees = realFunds && (e.kind === "auto_buy" || e.kind === "manual_buy") && maxFeePct !== null && limits.usdIn !== null;
     const guardFees = async (extra: { transfers?: number } = {}) =>
       this.applyVerdict(
         e,
@@ -600,14 +661,13 @@ export class Executor {
             assetIn: e.assetIn,
             vault: this.store.getWallet(e.walletId)?.keySource === "contract",
             ...(extra.transfers !== undefined ? { transfers: extra.transfers } : {}),
-            maxFeePct: strategy!.maxFeePct,
+            maxFeePct: maxFeePct!,
             usdIn: limits.usdIn!,
           },
         ),
       );
     if (checkFees) await guardFees();
 
-    const choice = chooseDelivery(e, wallet, vault !== null);
     let delivery: DeliveryMode = choice.mode;
     if (delivery === "direct") this.assertRecipientAllowed(e, strategy);
     let txs: PreparedTx[] = [];
@@ -627,6 +687,7 @@ export class Executor {
             // A tokenized stock keeps its premium and market-hours checks on the first quote only: no second route for it.
             accept: (alt) =>
               checked?.assetClass !== "stock" &&
+              !belowFloor(alt) &&
               (alt.priceImpactBps === null || alt.priceImpactBps <= maxImpact) &&
               !tooThin(alt.liquidityUsd ?? checked?.market?.liquidityUsd ?? null),
           });
@@ -719,9 +780,20 @@ export class Executor {
     throw new SkipError(`Not bought: ${why}`);
   }
 
+  /**
+   * Where this execution may pay: the owner's address book, and for what the owner asked for themselves (a withdrawal, a manual buy
+   * and the forward that follows it) one of their own wallets too. The routes check the same before anything is queued.
+   */
+  private recipientAllowed(e: ExecutionRow): boolean {
+    if (!e.toAddress) return false;
+    const asked =
+      e.kind === "withdraw" || e.kind === "manual_buy" || (e.kind === "forward" && this.store.getExecution(e.parentId ?? "")?.kind === "manual_buy");
+    return asked ? isAllowedTransferDestination(this.store, e.chain, e.toAddress) : inAddressBook(this.store, e.chain, e.toAddress);
+  }
+
   /** The address book is the owner's allowlist: a recipient taken out of it since the buy was planned receives nothing. */
   private assertRecipientAllowed(e: ExecutionRow, strategy: StrategyRow | null): void {
-    if (!e.toAddress || inAddressBook(this.store, e.chain, e.toAddress)) return;
+    if (!e.toAddress || this.recipientAllowed(e)) return;
     const why = `the recipient ${shortAddress(e.toAddress)} is no longer in the address book`;
     if (e.kind === "auto_buy" && strategy) this.deferToPot(e, why, { scope: "strategy", cooldownMs: 30 * 60_000 });
     throw new PermanentError(`Not bought: ${why}`);
@@ -766,9 +838,8 @@ export class Executor {
   private async prepareTransfer(e: ExecutionRow, wallet: WalletRow, driver: ChainDriver): Promise<Prepared> {
     if (!e.toAddress || !driver.isValidAddress(e.toAddress)) throw new PermanentError("Invalid destination address");
     // Defense in depth: the API already enforces this, but nothing leaves without the owner's allowlist.
-    // Strategy forwards go only to the owner's address book; manual withdrawals may also move funds between own wallets.
-    const allowed = e.kind === "withdraw" ? isAllowedTransferDestination(this.store, e.chain, e.toAddress) : inAddressBook(this.store, e.chain, e.toAddress);
-    if (!allowed) throw new PermanentError(`Destination ${e.toAddress} is not in the address book`);
+    // Strategy forwards go only to the owner's address book; what the owner asked for (a withdrawal, a manual buy and its forward) may also go to their own wallets.
+    if (!this.recipientAllowed(e)) throw new PermanentError(`Destination ${e.toAddress} is not in the address book`);
     const vault = this.vaultContext(wallet, driver);
     let amount = BigInt(e.amountIn);
     // A withdrawal of the chain's coin pays its network fee out of the same balance (a vault's operator pays its own).
@@ -802,6 +873,36 @@ export class Executor {
       : await driver.buildTransfer(wallet.address, e.assetIn, e.toAddress, amount);
     const usd = await this.prices.valueUsd(e.chain, e.assetIn, amount).catch(() => null);
     return { txs, patch: { amountIn: amount.toString(), usdValue: usd, route: `→ ${e.toAddress}` } };
+  }
+
+  /**
+   * Closing empty token accounts of the wallet; their rent returns to the wallet itself. What was asked for is checked again against
+   * the chain and the strategies right before the transaction is built: an account that has received tokens since, or that a strategy
+   * or an open buy needs now, is left out (and noted), never closed on the strength of an earlier look. Only the wallet's own accounts
+   * can pass (closableNow). Nothing is spent but the network fee.
+   */
+  private async prepareClose(e: ExecutionRow, wallet: WalletRow, driver: ChainDriver): Promise<Prepared> {
+    if (!supportsClosingAccounts(driver)) throw new PermanentError("This network has no token accounts to close");
+    const requested = Array.isArray(e.params.accounts) ? e.params.accounts.filter((a): a is string => typeof a === "string") : [];
+    if (requested.length === 0) throw new PermanentError("No token accounts to close");
+    const { closable, dropped } = await closableNow(this.store, driver, wallet, requested, e.id);
+    if (closable.length === 0) {
+      const why = [...new Set(dropped.map((d) => d.why))].join("; ");
+      throw new SkipError(`Nothing left to close: ${why}`);
+    }
+    const txs = await driver.buildCloseAccounts(
+      wallet.address,
+      closable.map((a) => a.account),
+    );
+    const rent = closable.reduce((sum, a) => sum + a.rentLamports, 0n);
+    if (dropped.length > 0) {
+      this.setParams(e, {
+        accounts: closable.map((a) => a.account),
+        note: `Left out ${dropped.length} of ${requested.length} account(s): ${[...new Set(dropped.map((d) => d.why))].join("; ")}`,
+      });
+    }
+    const usd = await this.prices.valueUsd(e.chain, NATIVE, rent).catch(() => null);
+    return { txs, patch: { amountIn: rent.toString(), usdValue: usd, route: `Close ${closable.length} token account${closable.length === 1 ? "" : "s"}` } };
   }
 
   /** Never spend the gas reserve; never spend more than the wallet holds. Also returns the balance of the input asset. */
@@ -862,7 +963,7 @@ export class Executor {
               .join(", ")} quoted`
           : "Paper trade: simulated successfully";
     }
-    const out = isTransfer(e) ? e.amountIn : e.expectedOut;
+    const out = isTransfer(e) || isClose(e) ? e.amountIn : e.expectedOut;
     // Confirmed together with what the pot gets back of it (a buy the limits made smaller than its share), in one transaction.
     const filled = this.store.transaction(() => {
       const row = this.advance(e, ["quoted"], { status: "confirmed", actualOut: out, error: null });
@@ -968,13 +1069,17 @@ export class Executor {
       // the wallet waits for it (tick()). Stored before the call, so a stop during it can't lose the mark.
       if (record.sentAt === undefined) e = this.save(e, { txs: e.txs.map((t) => (t.signed.hash === record.signed.hash ? { ...t, sentAt: Date.now() } : t)) });
     }
-    await driver.broadcast(record.signed);
-    const txs = e.txs.map((t) => (t.signed.hash === record.signed.hash ? { ...t, state: "submitted" as const, lastBroadcastAt: Date.now() } : t));
-    this.save(e, { status: "submitted", txs });
-    this.bus.log("info", "executor.broadcast", `${record.label} sent: ${record.signed.hash}`, {
+    const sent = await driver.broadcast(record.signed);
+    // A venue that lands the transaction itself (Jupiter /execute) learns its id only now: from here on that id is the transaction's hash.
+    const hash = sent?.hash ?? record.signed.hash;
+    const txs = e.txs.map((t) =>
+      t.signed.hash === record.signed.hash ? { ...t, signed: { ...t.signed, hash }, state: "submitted" as const, lastBroadcastAt: Date.now() } : t,
+    );
+    this.save(e, { status: "submitted", txs, ...(hash === record.signed.hash ? {} : { txHash: hash }) });
+    this.bus.log("info", "executor.broadcast", `${record.label} sent: ${hash}`, {
       executionId: e.id,
       chain: e.chain,
-      txHash: record.signed.hash,
+      txHash: hash,
     });
   }
 
@@ -989,7 +1094,14 @@ export class Executor {
     // A forward of the native coin moves a known amount; there is nothing to measure on the receiving side. A direct buy
     // is measured where it was paid: at the recipient (the mode is read from the tx itself, see TxRecord.delivery).
     const owner = !isTransfer(e) && (record.delivery ?? e.delivery) === "direct" ? (record.recipient ?? e.toAddress!) : wallet.address;
-    const watch = isTransfer(e) ? (e.assetIn === NATIVE ? undefined : { owner: e.toAddress!, asset: e.assetIn }) : { owner, asset: e.assetOut! };
+    // Closing accounts is measured as the coin the wallet gained: the rent that came back.
+    const watch = isTransfer(e)
+      ? e.assetIn === NATIVE
+        ? undefined
+        : { owner: e.toAddress!, asset: e.assetIn }
+      : isClose(e)
+        ? { owner: wallet.address, asset: NATIVE }
+        : { owner, asset: e.assetOut! };
     const status = await driver.getTxStatus(record.signed, watch);
 
     if (status.state !== "expired" && record.expiredChecks) {
@@ -1151,6 +1263,8 @@ export class Executor {
       assetOut: null,
       amountIn: e.actualOut,
       toAddress: e.toAddress,
+      // The forward of a buy that belongs to an operation (convert and send) is read with it.
+      ...(typeof e.params.groupId === "string" ? { params: { groupId: e.params.groupId } } : {}),
     });
     if (child) this.bus.publish({ type: "execution", execution: publicExecution(child) });
   }
@@ -1365,6 +1479,29 @@ function isTransfer(e: ExecutionRow): boolean {
   return e.kind === "forward" || e.kind === "withdraw";
 }
 
+function isClose(e: ExecutionRow): boolean {
+  return e.kind === "close_accounts";
+}
+
 function serialize(q: SwapQuote): unknown {
   return JSON.parse(JSON.stringify(q, (_k, v) => (typeof v === "bigint" ? v.toString() : v)));
+}
+
+/**
+ * The limits an owner-confirmed conversion carries (engine/convert.ts): a fee share, a stock premium, and a floor on what an input
+ * must yield (out per in, as the amounts it was confirmed with, so a smaller buy is held to the same price). Null for any other buy.
+ */
+function confirmedLimits(params: Record<string, unknown>): { maxFeePct?: number; maxPremiumPct?: number; floor?: { out: bigint; in: bigint } } | null {
+  if (params.operation !== "convert_send") return null;
+  const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
+  const big = (v: unknown) => (typeof v === "string" && /^\d+$/.test(v) ? BigInt(v) : null);
+  const out = big(params.floorOut);
+  const input = big(params.floorIn);
+  const maxFeePct = num(params.maxFeePct);
+  const maxPremiumPct = num(params.maxPremiumPct);
+  return {
+    ...(maxFeePct !== undefined ? { maxFeePct } : {}),
+    ...(maxPremiumPct !== undefined ? { maxPremiumPct } : {}),
+    ...(out !== null && input !== null && input > 0n ? { floor: { out, in: input } } : {}),
+  };
 }

@@ -4,6 +4,7 @@ import {
   normalizeAsset,
   TRUSTED_STOCK_PROVIDERS,
   type ChainKey,
+  type PricingPolicy,
   type StockProvider,
   type Token,
   type TokenMarket,
@@ -15,6 +16,7 @@ import { errorMessage } from "../chains/registry.ts";
 import type { RiskFlag } from "../chains/types.ts";
 import type { Store } from "../db/store.ts";
 import type { EventBus } from "../engine/events.ts";
+import type { PricingCheck } from "../engine/pricing-policy.ts";
 import { fetchBStocks } from "./providers/bstocks.ts";
 import { fetchCoinGeckoTop, type CoinGeckoOptions, type RankedAsset, type RankedChain } from "./providers/coingecko.ts";
 import { fetchMarketData } from "./providers/dexscreener.ts";
@@ -41,6 +43,14 @@ const RANKED_CHAINS: readonly RankedChain[] = ["ethereum", "bsc", "solana"];
 /** Issuer decimals (verified on-chain) for lists that leave them out: xStocks 18 on EVM / 8 on Solana, Ondo 18 / 9. Binance's bStocks list carries its own. */
 const STOCK_DECIMALS: Partial<Record<StockProvider, { evm: number; solana: number }>> = { xstocks: { evm: 18, solana: 8 }, ondo: { evm: 18, solana: 9 } };
 
+/** Why a token has no reference price now: a code for the hold, the words, the check that said no, and when to look again if known. */
+export interface ReferenceFailure {
+  code: ReferenceFailureCode;
+  reason: string;
+  untilMs?: number;
+  check: PricingCheck;
+}
+
 /** Token catalog: token lists + on-chain metadata + market data + safety analysis, cached in SQLite. */
 export class TokenCatalog {
   private store: Store;
@@ -51,7 +61,7 @@ export class TokenCatalog {
   private ranksSync: Promise<number> | null = null;
   /** Reference share prices of tokenized stocks: the issuer API, and Pyth with an API key (see reference-prices.ts). */
   readonly references: ReferencePriceService;
-  private referenceFailures = new Map<string, { code: ReferenceFailureCode; reason: string; untilMs?: number }>();
+  private referenceFailures = new Map<string, ReferenceFailure>();
 
   constructor(
     store: Store,
@@ -198,7 +208,7 @@ export class TokenCatalog {
   private async downloadRanking(errors: string[]): Promise<RankedRow[] | null> {
     const top = await fetchCoinGeckoTop({ ...this.coingecko, onError: (m) => errors.push(m) });
     if (!top) return null;
-    const rows = top.map(({ chain, address, rank, coingeckoId }): RankedRow => ({ chain, address, rank, coingeckoId }));
+    const rows = top.map(({ chain, address, rank, coingeckoId, logoUrl }): RankedRow => ({ chain, address, rank, coingeckoId, logoUrl }));
     this.store.setKv(RANKS_CACHE_KEY, { at: new Date().toISOString(), ranked: rows });
     return rows;
   }
@@ -243,14 +253,23 @@ export class TokenCatalog {
    * multiplier is read again from Binance's list with every new reference price; when the list
    * can't say, there is no reference.
    */
-  async stockReference(chain: ChainKey, address: string, opts: { allowLastClose?: boolean } = {}): Promise<StockReference | null> {
+  async stockReference(
+    chain: ChainKey,
+    address: string,
+    opts: { allowLastClose?: boolean; policy?: PricingPolicy; maxSpreadPct?: number } = {},
+  ): Promise<StockReference | null> {
     const key = `${chain}:${address}`;
     const token = this.store.getToken(chain, address);
     const stock = token?.stock;
     if (!token || !stock) return null;
     const check = await this.references.check(token, opts);
     if (!check.ok) {
-      this.referenceFailures.set(key, { code: check.code, reason: check.reason, ...(check.untilMs !== undefined ? { untilMs: check.untilMs } : {}) });
+      this.referenceFailures.set(key, {
+        code: check.code,
+        reason: check.reason,
+        check: check.check,
+        ...(check.untilMs !== undefined ? { untilMs: check.untilMs } : {}),
+      });
       return null;
     }
     this.referenceFailures.delete(key);
@@ -274,6 +293,7 @@ export class TokenCatalog {
     if (action && Math.abs(Date.now() - action.at) <= CORPORATE_ACTION_WINDOW_MS) {
       this.referenceFailures.set(key, {
         code: "corporate_action",
+        check: "corporate_action",
         reason: `a corporate action changes the shares per token to ${action.next} at ${new Date(action.at).toISOString()}${action.reason ? ` (${action.reason})` : ""}; buys wait until it applied`,
         untilMs: action.at + CORPORATE_ACTION_WINDOW_MS,
       });
@@ -281,14 +301,18 @@ export class TokenCatalog {
     }
     const unitsPerToken = stock.provider === "bstocks" ? (multiplier === null ? null : Math.min(1, multiplier)) : chain === "solana" ? (multiplier ?? 1) : 1;
     if (unitsPerToken === null) {
-      this.referenceFailures.set(key, { code: "no_reference_price", reason: "how many shares one token is can't be told (no multiplier)" });
+      this.referenceFailures.set(key, {
+        code: "no_reference_price",
+        check: "reference_price",
+        reason: "how many shares one token is can't be told (no multiplier)",
+      });
       return null;
     }
     return { priceUsd: check.quote.priceUsd, unitsPerToken, quote: check.quote, others: check.others };
   }
 
   /** Why the last stockReference of this token found none (session closed, sources disagree, …), or null. */
-  referenceFailure(chain: ChainKey, address: string): { code: ReferenceFailureCode; reason: string; untilMs?: number } | null {
+  referenceFailure(chain: ChainKey, address: string): ReferenceFailure | null {
     return this.referenceFailures.get(`${chain}:${address}`) ?? null;
   }
 
@@ -372,7 +396,8 @@ export class TokenCatalog {
   }
 }
 
-type RankedRow = Pick<RankedAsset, "chain" | "address" | "rank" | "coingeckoId">;
+/** `logoUrl` is missing in a ranking cached by a version before logos were kept. */
+type RankedRow = Pick<RankedAsset, "chain" | "address" | "rank" | "coingeckoId"> & { logoUrl?: string | null };
 
 export function marketFlags(m: TokenMarket | null): RiskFlag[] {
   if (!m) return [{ code: "no_market_data", severity: "warn", message: "No DEX market data found for this token" }];

@@ -11,6 +11,58 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 
 ### Added
 
+- **Pricing policies for stock buys.** One strategy field, `pricingPolicy`: `STRICT_MARKET_HOURS` (the regular US session, with a
+  current reference price), `EXTENDED_HOURS` (also pre-market and after-hours, 04:00 to 20:00 New York, holidays and early closes
+  included, with a current extended-hours reference price; no source prices those hours yet, so it behaves like the strict policy and
+  says so), `ADAPTIVE` (the regular session; outside it only when two independent current reference prices agree within the premium
+  limit) and `TWENTY_FOUR_SEVEN_VERIFIED` (any time, never without a verified current reference price). The older
+  `stockRules.tradingHours` and `closedMarket` are still read and written and map to a policy (in the session only is strict, any
+  time is `TWENTY_FOUR_SEVEN_VERIFIED`); a strategy saved before keeps its plan. Every policy but the strict one needs
+  `stockRules.maxPremiumPct`. A refused stock buy names the check that refused it (`market_session`, `reference_price`,
+  `reference_agreement`, `premium`, ...) and when it looks again. A select in the strategy's advanced settings, with an explanation
+  each.
+- **Catalog filters and company search.** `GET /api/tokens` filters by `issuer`, `availableToBuy`, `availableToSell`,
+  `availableForUsd` and `tradingStatus` (`available_now`, `available_from`, `waiting_for_market`, `insufficient_liquidity`,
+  `alternative_route`, `restricted`, `data_unavailable`, `not_checked`) from each token's last tradability assessment; a token never
+  assessed is `not_checked`, never unavailable, and shows no numbers. Rows carry `availability`. A search for a company in the panel
+  groups its tokens by issuer and chain with a comparison (`GET /api/assets/representations`, now with the company name and the same
+  reading). MCP `search_tokens` takes the same filters.
+- **Reclaim account deposits (Solana).** Empty token accounts (SPL Token and Token-2022) can be closed to get their rent back to the
+  same wallet: `GET /api/wallets/:id/token-accounts` (what can be closed, why the rest stays, what it returns and costs) and
+  `POST /api/wallets/:id/close-token-accounts` (owner only, idempotent by key, execution kind `close_accounts`). Accounts of
+  tokens a strategy still buys or pays with, with a balance, withheld fees or an open buy are kept; the transaction is checked
+  before signing. Wallets page: "Reclaim account deposits"; MCP: read-only `list_token_accounts`.
+- **Every token, every batch.** `maxAssetsPerBuy: "all"` gives each token of the basket the share its weight sets. A leg smaller than
+  the smallest buy worth its network fee is held, not dropped: its money stays in the pot, kept for that token, and later batches
+  add to it until what is kept for the token is worth a buy (a token the batch buys anyway takes its kept money along). A pot in
+  which no share is worth a buy waits whole. Numbers and `"auto"` work as before.
+- **Execution mode** per strategy: `instant` (what strategies always did: buys what is buyable now, drops legs that are too small),
+  `adaptive` (buys the legs worth their fee, keeps the rest per token; the default for a new strategy) and `economy` (like adaptive,
+  with a leg bought only once its fee is within half of `maxFeePct`). A strategy saved before the setting reads back as `instant`, and
+  its plans stay valid (the mode is part of the configuration fingerprint only when it isn't `instant`).
+  `GET /api/strategies/:id/readiness` gives each token a `minimum`: the technical minimum buy, the economic minimum its mode plans,
+  what is kept for it, what is missing and why.
+- **Logical baskets (partial).** A basket item may list `alternatives` (up to 5 other tokens of the same chain, the owner's choice).
+  While the item's own token is set aside the planner buys the first alternative that isn't, and never a token that isn't listed; the
+  buy records the token bought and, in its params, the item it stands for (`basketToken`). Money returned from it stays kept for the
+  item. What the alternatives hold counts toward the item's weight. The basket editor adds and removes alternatives per item.
+- **Execution venues (off by default).** `settings.venues`: `jupiterOrder` (Solana, Jupiter Swap API V2 `/order` + `/execute`) and
+  `uniswapApi` (Ethereum and BNB Chain, Uniswap Trading API classic routes; needs `DIVERSIFY_UNISWAP_API_KEY` or the panel's key).
+  A venue is used only when its quote beats the route pinned in code by `minAdvantageBps` (what the wallet receives, after the
+  venue's fees), and only after the transaction it returns passed the venue's own guard (`chains/solana/order-guard.ts`: only the
+  verified `jupiterz` RFQ router, paying the wallet itself; `chains/evm/uniswap-guard.ts`: Universal Router calldata, exact Permit2
+  allowances). Changed only by the owner's session. See [docs/PROVIDERS.md](docs/PROVIDERS.md).
+- **Connections (Settings).** The owner's own service keys (Jupiter, Uniswap, Pyth, CoinGecko) and RPC endpoints per chain, entered
+  in the panel: `GET`/`PUT /api/providers` (owner only; keys are returned masked and never logged; a key set in the environment
+  wins), `POST /api/providers/test` (a read-only call that checks the key or endpoint). RPC endpoints are the same list as
+  Settings › Data sources and apply at once; the Jupiter and Uniswap keys apply at once (the chain's driver is rebuilt); Pyth and
+  CoinGecko keys at the next start. Step-by-step setup in Russian: [docs/OWNER_SETUP.ru.md](docs/OWNER_SETUP.ru.md).
+- **Cross-chain (off by default).** A read-only route planner (`POST /api/crosschain/preview`; MCP `preview_cross_chain_route`; the
+  panel's "Compare routes") weighs buying where the money is, another issuer's token there, a free balance held elsewhere, bridging
+  USDC then buying, and waiting, by cost, time, transactions and risks, local first with a minimum gain. Bridge operations for EVM
+  chains through Circle CCTP V2 are a persisted state machine (`/api/crosschain/bridges`, owner only, an exact plan approved by
+  hash, resumes after a restart, never re-sends a transaction of unknown status); they run only while the owner has turned on
+  `Settings > Cross-chain`. Solana legs are plan-only; BNB Smart Chain has no USDC route. See [docs/CROSS_CHAIN.md](docs/CROSS_CHAIN.md).
 - **Replanning.** Plans belong to the configuration they were made with (a fingerprint per batch, a version per strategy). After a
   change of basket, weights, maxAssetsPerBuy, price or session rules, fees, DEX, wallet or destination, money an old plan kept for
   a token is free again and unsigned buys of old plans are cancelled with their money back; signed or sent buys settle first.
@@ -26,8 +78,22 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
   pot to it, send it to an allowed address, or buy the basket one last time. A new recipient typed in the panel is confirmed
   with the master password. `GET /api/wallets/:id/residuals`. MCP `get_primary_wallet`, `list_wallet_residuals`,
   `get_transfer_status`.
+- **Convert and send.** Turn selected free balances of a wallet (or, when closing a strategy, exactly its pot) into one asset from the
+  catalog and deliver it to the wallet itself, the primary wallet, another own wallet or an address-book address; a new address
+  only with the master password and a name. Each input is one manual buy through the engine's own checks, direct delivery or
+  forward; an input that already is the asset is sent as it is. `POST /api/convert/preview` (quote, impact, fees, reference
+  deviation, the executor's checks, whether the recipient can receive; an API key may read it), `POST /api/convert/execute`
+  (owner only: within the previewed bounds and hash, else `plan_changed`; one group of buys with idempotency keys),
+  `GET /api/convert/:groupId`; pot action `convert_send` on close; MCP `preview_convert` (read-only); panel: wallet card menu and
+  the close dialog. Nothing already bought is converted unless the owner selects it.
 - **Event log**: repeats of a system problem within 15 minutes are one entry with a count; categories and a filter.
 - Docs: [docs/PROVIDER_SETUP.md](docs/PROVIDER_SETUP.md), [docs/IMPLEMENTATION_CHECKLIST.md](docs/IMPLEMENTATION_CHECKLIST.md).
+- **Wallet card and Send, redesigned (panel).** A card shows the wallet's name, network, role (primary, strategy wallet, vault,
+  archived), total available value, address, status and strategies, with Receive, Send and a Manage menu (send all, set as
+  primary, attach, history, rename, pause, delete). Key source, derivation path, gas and contract state sit under "Technical
+  details". Send goes From, What (one token, several, or all; 25/50/75/Max or an amount), To, Review (recipient, network, fees,
+  what arrives, what stays, number of transactions), Confirm and Result; no recipient is picked for the owner, an address can
+  be pasted or, where the browser can read QR codes, scanned, and the result window can be closed while the transfers go on.
 
 - **Tradability from quotes, both ways.** `POST /api/tradability` and `POST /api/baskets/:id/tradability` quote each token
   at sizes (default $1, $10, $100): stablecoin to token, then exactly that back. Status per size (TRADABLE,
@@ -192,6 +258,18 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 - Binance-Peg tokens read "ETH (Binance-Peg)" instead of "Binance-Peg Ethereum Token" wherever token names are shown.
 - A tokenized stock's premium in its details counts shares per token the way the engine's premium check does: the
   multiplier on Solana xStocks, and min(1, multiplier) on bStocks.
+- **One icon route, trusted sources first.** Token icons come from `GET /api/icons/:chain/:address` (it replaces
+  `/api/tokens/:chain/:address/icon`; `native` still means the chain's coin). The server asks the issuer's own metadata
+  first (the xStocks API's logo, Ondo's token list), then the curated lists (Jupiter's verified list, Uniswap,
+  PancakeSwap), then CoinGecko's image for a ranked coin and the Trust Wallet assets repository, and the same asset on
+  another chain (same CoinGecko id, or the same issuer and underlying stock). When none has a logo it draws one itself: the
+  ticker's first letters on a neutral disc. A logo is never looked up by symbol or name, and a logo a project reports
+  about itself (DexScreener) or a token read from the chain is no longer served, so a look-alike token shows initials
+  where it used to show whatever it claimed. The answer is cached for 7 days (an older one is served while it is
+  refreshed in the background); finding nothing is remembered for a day. A database migration (v15) keeps each source's
+  logo URL apart in a new `token_logos` table, and the market-cap sync now records CoinGecko's image.
+- A token's icon falls back to a bundled mark only for the chain's coin; a token that the server cannot draw an icon for
+  shows its initials. The mock panel shows the coin marks and coloured initials for tokens.
 
 ### Fixed
 
@@ -273,6 +351,12 @@ From a review of the money path and the API-key rails (2026-12-12), see `docs/TH
 - A run that an API key forces (`run-now`, *fund and run*) keeps stock legs waiting for the US session; only the
   owner's session may buy them outside it.
 - `PATCH /api/settings` refuses a gas reserve of 0, and the settings form says so.
+- **Icons: no SVG from outside, bytes checked.** The downloader accepts PNG, JPEG, WebP and GIF only, and only when the
+  file's first bytes are what its content type says; an SVG (scripts, external references) is refused, and the only SVG
+  the panel's origin serves is the one the server builds from a fixed template with the ticker's letters. Downloads take
+  8 seconds at most in all, are limited to four at a time, and are made only for tokens the catalog knows. Icon answers
+  carry `X-Content-Type-Options: nosniff` and a `default-src 'none'; sandbox` policy. An SVG an earlier version cached is
+  never served and is fetched again.
 
 ## [0.3.0-rc.2] - 2026-12-11
 

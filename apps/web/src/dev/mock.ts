@@ -14,6 +14,10 @@ import {
   NATIVE,
   ON_TARGET_BPS,
   rebalanceOf,
+  stockCompany,
+  stockRulesWithPolicy,
+  tradabilitySummary,
+  type AssetRepresentationGroup,
   type SplitPreview,
   CHAIN_STABLES,
   stockTickersFor,
@@ -25,6 +29,8 @@ import {
   type Basket,
   type BasketChange,
   type ChainKey,
+  type ConvertPreview,
+  type ConvertResult,
   type Deposit,
   type Execution,
   type QuoteView,
@@ -34,10 +40,12 @@ import {
   VAULT_BACKUP_FORMAT,
   type VaultBackup,
   type Wallet,
+  type WalletResiduals,
 } from "@diversify/shared";
 import type { BatchPreview } from "@/lib/types";
 import { setTokenIconResolver } from "@/components/common/token-icon";
 import { fallbackIconLoader } from "@/components/common/token-icon-fallback";
+import { iconInitials } from "@/components/common/token-icon-model";
 import * as seed from "./mock-data";
 import { createActivityMock } from "./mock-activity";
 
@@ -79,6 +87,8 @@ const db = {
   balances: empty ? {} : seed.buildBalances(),
   // ?mock=bulk adds a catalog the size of a real synced one (about 9,800 tokens), to try sorting and filtering at scale.
   tokens: empty ? ([] as Token[]) : [...seed.buildTokens(), ...(flags.has("bulk") ? seed.buildBulkTokens(9_430) : [])],
+  /** The last tradability assessment of some tokens, by `chain:address`. The others were never assessed. */
+  assessments: empty ? {} : seed.buildAssessments(seed.buildTokens()),
   baskets: empty ? ([] as Basket[]) : seed.buildBaskets(),
   basketChanges: empty ? ([] as BasketChange[]) : seed.buildBasketChanges(),
   // ?mock=strategies-2 keeps only the first two strategies (few strategies get the large cards).
@@ -173,15 +183,20 @@ function quote(chain: ChainKey, assetIn: string, assetOut: string, amountIn: str
   };
 }
 
+/** What a confirmed close does to the wallet (its accounts go, its coin grows), by execution id. See POST /wallets/:id/close-token-accounts. */
+const closing = new Map<string, () => void>();
+
 function settle(ex: Execution, to: Execution["status"], delay = 1400, error?: string) {
   setTimeout(() => {
     ex.status = to;
     ex.updatedAt = new Date().toISOString();
     if (error) ex.error = error;
     if (to === "confirmed") {
-      ex.actualOut = ex.expectedOut;
+      // A close returns the rent: that is its output, as measured on the receipt.
+      ex.actualOut = ex.kind === "close_accounts" ? ex.amountIn : ex.expectedOut;
       ex.txHash = `0x${seed.hex(64)}`;
       ex.feeUsd = 1.42;
+      closing.get(ex.id)?.();
     }
     emit({ type: "execution", execution: { ...ex } });
   }, delay);
@@ -329,6 +344,11 @@ route("POST", "/settings/sources/rpc-test", ({ body }) => {
   if (/wrong/i.test(url)) return { ok: false, blockHeight: null, latencyMs: null, error: "Wrong network: chain id 11155111, expected 1 (Ethereum)" };
   return { ok: true, blockHeight: String(21_402_118 + url.length), latencyMs: 24 + (url.length % 7) * 17, error: null };
 });
+route("PATCH", "/settings/cross-chain", ({ body }) => {
+  Object.assign(db.settings.crossChain, body);
+  return db.settings;
+});
+route("POST", "/crosschain/preview", ({ body }) => seed.buildCrossChainPreview(body as Parameters<typeof seed.buildCrossChainPreview>[0], db.settings));
 route("POST", "/settings/trading-mode", ({ body }) => {
   if (body.mode === "live") {
     if (!db.settings.liveAllowedByEnv) throw new MockHttpError(403, "live_disabled", "Live trading is disabled by the server.");
@@ -429,8 +449,13 @@ route("POST", "/withdraw", ({ body }) => {
   // Same rule as the server: a saved address, or another enabled wallet on the same chain whose key is held here.
   if (to === w.address.toLowerCase()) throw new MockHttpError(400, "same_wallet", "That is the same wallet");
   const own = db.wallets.filter((o) => o.enabled && o.hasKey && o.keySource !== "watch");
-  if (![...db.addressBook, ...own].some((e) => e.chain === w.chain && e.address.toLowerCase() === to))
-    throw new MockHttpError(400, "not_in_address_book", `${body.to} is neither in the address book nor one of your wallets on ${CHAINS[w.chain].name}`);
+  if (![...db.addressBook, ...own].some((e) => e.chain === w.chain && e.address.toLowerCase() === to)) {
+    // Another address is allowed once the owner confirms it with the master password (and may be saved on the way).
+    const confirm = body.confirmNewAddress as { password?: string; saveAs?: string } | undefined;
+    if (!confirm)
+      throw new MockHttpError(400, "not_in_address_book", `${body.to} is neither in the address book nor one of your wallets on ${CHAINS[w.chain].name}`);
+    if (!confirm.password || confirm.password === "wrong") throw new MockHttpError(401, "bad_password", "That password is not correct.");
+  }
   // Same as the engine: the chain's coin pays its own fee, so an amount the fee doesn't fit beside sends the balance minus the fee.
   let amount = BigInt(body.amount);
   let note: string | null = null;
@@ -450,12 +475,495 @@ route("POST", "/withdraw", ({ body }) => {
   );
 });
 
+// ---------- Convert and send (see server routes-convert.ts) ----------
+
+/** What a wallet holds that no strategy's pot owns, as the server reports it (nothing is in flight in the mock). */
+function walletResiduals(w: Wallet): WalletResiduals {
+  const strategies = db.strategies.filter((s) => s.walletId === w.id);
+  return {
+    walletId: w.id,
+    checkedAt: new Date().toISOString(),
+    assets: (db.balances[w.id] ?? [])
+      .filter((b) => BigInt(b.amount) > 0n)
+      .map((b) => {
+        const claims = strategies.flatMap((s) => {
+          const p = s.state.pot.find((x) => x.asset === b.asset);
+          return p ? [{ strategyId: s.id, name: s.name, lifecycle: s.lifecycle, amount: p.amount }] : [];
+        });
+        const claimed = claims.reduce((sum, c) => sum + BigInt(c.amount), 0n);
+        return {
+          asset: b.asset,
+          symbol: b.symbol,
+          decimals: b.decimals,
+          balance: b.amount,
+          claimedByPots: claimed.toString(),
+          inFlight: "0",
+          free: (BigInt(b.amount) - claimed).toString(),
+          usdValue: b.usdValue,
+          strategies: claims,
+        };
+      }),
+  };
+}
+route("GET", "/wallets/:id/residuals", ({ params }) => walletResiduals(find(db.wallets, params.id, "Wallet")));
+
+/** Same rules as the server: this wallet, the primary wallet, another wallet with its key here, an address-book address, or a new one. */
+function resolveRecipient(w: Wallet, to: Json) {
+  const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+  const own = db.wallets.filter((o) => o.chain === w.chain && o.enabled && o.hasKey && o.keySource !== "watch");
+  const make = (kind: ConvertPreview["recipient"]["kind"], address: string, walletId: string | null, label: string | null) => ({
+    kind,
+    address,
+    label,
+    walletId,
+  });
+  if (to.kind === "self") return make("self", w.address, w.id, w.label);
+  if (to.kind === "primary") {
+    const p = primaryWallets.find((x) => x.chain === w.chain);
+    if (!p) throw new MockHttpError(409, "no_primary_wallet", `No primary wallet on ${CHAINS[w.chain].name}`);
+    return make("primary", p.address, p.walletId, p.label);
+  }
+  if (to.kind === "wallet") {
+    const o = own.find((x) => x.id === to.walletId);
+    if (!o) throw new MockHttpError(400, "bad_wallet", `No wallet with this id on ${CHAINS[w.chain].name}`);
+    return make(o.id === w.id ? "self" : "own_wallet", o.address, o.id, o.label);
+  }
+  const address = String(to.address);
+  if (same(address, w.address)) return make("self", w.address, w.id, w.label);
+  const listed = db.addressBook.find((e) => e.chain === w.chain && same(e.address, address));
+  if (listed) return make("address_book", listed.address, null, listed.label);
+  const mine = own.find((x) => same(x.address, address));
+  if (mine) return make("own_wallet", mine.address, mine.id, mine.label);
+  return make("new_address", address, null, null);
+}
+
+const MOCK_PLAN_TTL_MS = 5 * 60_000;
+const MOCK_FEE_USD = (chain: ChainKey) => (CHAINS[chain].kind === "solana" ? 0.02 : 1.8);
+
+function convertPlan(body: Json): ConvertPreview {
+  const w = find(db.wallets, body.walletId, "Wallet");
+  const chain = w.chain;
+  const target = body.asset === NATIVE ? NATIVE : String(body.asset).toLowerCase();
+  const meta = assetInfo(chain, target);
+  const recipient = resolveRecipient(w, body.to);
+  const same = recipient.kind === "self";
+  const slippageBps = Number(body.slippageBps ?? 100);
+  const maxImpactBps = Number(body.maxImpactBps ?? 500);
+  const maxFeePct = Number(body.maxFeePct ?? 2);
+  // Free balances of the wallet, or the pot of the strategy a close would release.
+  const strategy = body.strategyId ? find(db.strategies, body.strategyId, "Strategy") : null;
+  const held = strategy
+    ? strategy.state.pot.map((p) => ({ asset: p.asset, symbol: p.symbol, decimals: p.decimals ?? 0, free: p.amount }))
+    : walletResiduals(w).assets.map((a) => ({ asset: a.asset, symbol: a.symbol, decimals: a.decimals, free: a.free }));
+  const legs: ConvertPreview["legs"] = (body.inputs as Json[]).map((input) => {
+    const asset = input.asset === NATIVE ? NATIVE : String(input.asset).toLowerCase();
+    const row = held.find((h) => h.asset.toLowerCase() === asset && BigInt(h.free) > 0n);
+    const info = assetInfo(chain, asset);
+    const amount = row ? (input.amount === "max" ? BigInt(row.free) : BigInt(input.amount)) : 0n;
+    const usd = Math.round(toFloat(amount, info.decimals) * info.price * 100) / 100;
+    const leg: ConvertPreview["legs"][number] = {
+      asset,
+      symbol: info.symbol,
+      decimals: info.decimals,
+      amount: amount.toString(),
+      free: row?.free ?? "0",
+      usdValue: usd,
+      action: asset === target.toLowerCase() ? "send" : "convert",
+      quote: null,
+      receives: null,
+      receivesUsd: null,
+      feeUsd: null,
+      feePct: null,
+      referenceDeviationPct: null,
+      check: { ok: true, code: null, reason: null },
+      warnings: [],
+    };
+    const refuse = (code: string, reason: string) => {
+      leg.check = { ok: false, code, reason };
+      return leg;
+    };
+    if (!row || amount <= 0n) return refuse("nothing_free", `The wallet holds no free ${info.symbol}`);
+    if (amount > BigInt(row.free)) return refuse("exceeds_free", `Only ${row.free} base units of ${info.symbol} are free; ${amount} was asked`);
+    const feeUsd = MOCK_FEE_USD(chain) * (same ? 1 : 2);
+    leg.feeUsd = feeUsd;
+    leg.feePct = Math.round((feeUsd / Math.max(usd, 0.01)) * 10_000) / 100;
+    if (leg.action === "send") {
+      if (same) return refuse("already_target", `Already ${meta.symbol}, and the recipient is this wallet: nothing to do. Leave it out`);
+      leg.receives = amount.toString();
+      leg.receivesUsd = usd;
+    } else {
+      const q = quote(chain, asset, target, amount.toString(), slippageBps);
+      leg.quote = { dex: q.dex, route: q.route, expectedOut: q.expectedOut, minOut: q.minOut, priceImpactBps: q.priceImpactBps, liquidityUsd: q.liquidityUsd };
+      leg.receives = q.expectedOut;
+      leg.receivesUsd = usd;
+      leg.warnings = q.warnings;
+      if ((q.priceImpactBps ?? 0) > maxImpactBps)
+        return refuse("price_impact", `Price impact ${((q.priceImpactBps ?? 0) / 100).toFixed(2)}% exceeds the ${(maxImpactBps / 100).toFixed(2)}% limit`);
+    }
+    if (leg.feePct > maxFeePct) return refuse("fee_limit", `fee ~${feeUsd.toFixed(2)} is too high for a ${usd.toFixed(2)} buy (over the ${maxFeePct}% limit)`);
+    return leg;
+  });
+  const fees = legs.reduce((sum, l) => sum + (l.feeUsd ?? 0), 0);
+  const rent = CHAINS[chain].kind === "solana" && target !== NATIVE && !same ? 2_039_280n : 0n;
+  const rentUsd = Math.round(toFloat(rent, CHAINS[chain].nativeDecimals) * (seed.NATIVE_PRICE[chain] ?? 0) * 100) / 100;
+  const mode = db.settings.tradingMode;
+  const expiresAt = new Date(Date.now() + MOCK_PLAN_TTL_MS).toISOString();
+  const ready = legs.every((l) => l.check.ok);
+  const fixed = legs.map((l) => ({ asset: l.asset, amount: l.amount }));
+  return {
+    walletId: w.id,
+    chain,
+    mode,
+    signs: mode === "live",
+    target: { asset: target, symbol: meta.symbol, decimals: meta.decimals },
+    recipient: {
+      kind: recipient.kind,
+      address: recipient.address,
+      label: recipient.label,
+      walletId: recipient.walletId,
+      needsPassword: recipient.kind === "new_address",
+      delivery: same ? "none" : "direct",
+      canReceive: { ok: true, code: null, reason: null },
+      accountRentNative: rent.toString(),
+      accountRentUsd: rent > 0n ? rentUsd : 0,
+      warnings:
+        recipient.kind === "new_address" ? ["A new address: confirm it with the master password; it is saved to the address book under the name you give"] : [],
+    },
+    legs,
+    totals: {
+      inputUsd: legs.reduce((sum, l) => sum + (l.usdValue ?? 0), 0),
+      receivesUsd: legs.reduce((sum, l) => sum + (l.receivesUsd ?? 0), 0),
+      feesUsd: Math.round(fees * 100) / 100,
+      rentUsd: rent > 0n ? rentUsd : 0,
+    },
+    ready,
+    blockers: db.settings.killSwitch
+      ? [{ code: "kill_switch", message: "The emergency stop is on: no buy starts", nextAction: "The owner turns the emergency stop off, then preview again." }]
+      : [],
+    confirmation:
+      ready && !strategy && !db.settings.killSwitch
+        ? {
+            walletId: w.id,
+            asset: target,
+            to: body.to.kind === "address" ? { kind: "address", address: recipient.address } : body.to,
+            inputs: fixed,
+            slippageBps,
+            maxImpactBps,
+            maxFeePct,
+            bounds: {
+              minOut: legs.flatMap((l) => (l.quote ? [{ asset: l.asset, amount: l.quote.minOut }] : [])),
+              maxFeesUsd: Math.ceil(fees * 1.25 * 10_000 + 1) / 10_000,
+              recipient: recipient.address,
+              mode,
+              expiresAt,
+            },
+            planHash: seed.hex(64),
+          }
+        : null,
+    expiresAt,
+  };
+}
+route("POST", "/convert/preview", ({ body }) => convertPlan(body));
+
+/** An operation as one answer, from the executions of its group (the same reading as the server's). */
+function convertResultOf(groupId: string, repeated = false): ConvertResult {
+  const rows = db.executions.filter((e) => e.groupId === groupId && (e.kind === "manual_buy" || e.kind === "withdraw")).reverse();
+  if (rows.length === 0) throw new MockHttpError(404, "not_found", "No conversion with this operation id");
+  const legs: ConvertResult["legs"] = rows.map((e) => {
+    const status: ConvertResult["legs"][number]["status"] =
+      e.status === "confirmed"
+        ? "done"
+        : e.status === "failed" || e.status === "cancelled" || e.status === "skipped"
+          ? "failed"
+          : e.status === "pending" || e.status === "held"
+            ? "waiting"
+            : "converting";
+    return {
+      asset: e.assetIn,
+      symbol: e.assetIn === NATIVE ? CHAINS[e.chain].nativeSymbol : (tokenOf(e.chain, e.assetIn)?.symbol ?? null),
+      action: e.kind === "withdraw" ? "send" : "convert",
+      amountIn: e.amountIn,
+      status,
+      received: status === "done" ? (e.kind === "withdraw" ? e.amountIn : e.actualOut) : null,
+      execution: e,
+      forward: null,
+      error: status === "failed" ? e.error : null,
+    };
+  });
+  const count = (...s: string[]) => legs.filter((l) => s.includes(l.status)).length;
+  const first = rows[0]!;
+  return {
+    groupId,
+    walletId: first.walletId,
+    asset: rows.find((e) => e.kind === "manual_buy")?.assetOut ?? first.assetIn,
+    recipient: first.toAddress,
+    repeated,
+    total: legs.length,
+    done: count("done"),
+    inFlight: count("converting", "delivering"),
+    failed: count("failed"),
+    waiting: count("waiting"),
+    legs,
+  };
+}
+/** Queues one execution per input, as the server does: a buy of the target, or a plain transfer for an input that already is the target. */
+function queueConversions(w: Wallet, groupId: string, target: string, to: string | null, inputs: { asset: string; amount: string }[]): Execution[] {
+  return inputs.map((i) => {
+    const asset = i.asset;
+    if (asset.toLowerCase() === target.toLowerCase()) {
+      return newExecution({ kind: "withdraw", chain: w.chain, walletId: w.id, assetIn: asset, amountIn: i.amount, toAddress: to, groupId });
+    }
+    const q = quote(w.chain, asset, target, i.amount, 100);
+    return newExecution({
+      kind: "manual_buy",
+      chain: w.chain,
+      walletId: w.id,
+      assetIn: asset,
+      assetOut: target,
+      amountIn: i.amount,
+      toAddress: to,
+      expectedOut: q.expectedOut,
+      minOut: q.minOut,
+      dex: q.dex,
+      route: q.route,
+      priceImpactBps: q.priceImpactBps,
+      usdValue: q.usdValueIn,
+      delivery: to ? "direct" : "none",
+      groupId,
+    });
+  });
+}
+route("POST", "/convert/execute", ({ body }) => {
+  const w = find(db.wallets, body.walletId, "Wallet");
+  if (db.executions.some((e) => e.groupId === body.groupId && (e.kind === "manual_buy" || e.kind === "withdraw")))
+    return convertResultOf(String(body.groupId), true);
+  if (db.settings.killSwitch) throw new MockHttpError(409, "kill_switch", "The emergency stop is on");
+  const recipient = resolveRecipient(w, body.to);
+  if (recipient.kind === "new_address") {
+    if (!body.confirmNewAddress)
+      throw new MockHttpError(
+        400,
+        "not_in_address_book",
+        `${recipient.address} is neither in the address book nor one of your wallets on ${CHAINS[w.chain].name}`,
+      );
+    if (body.confirmNewAddress.password === "wrong") throw new MockHttpError(403, "bad_password", "That password is not correct.");
+    db.addressBook.push({
+      id: seed.newId("a"),
+      chain: w.chain,
+      address: recipient.address,
+      label: body.confirmNewAddress.saveAs,
+      createdAt: new Date().toISOString(),
+    });
+  }
+  if (db.settings.tradingMode === "live" && body.acknowledgeLive !== true)
+    throw new MockHttpError(409, "live_not_acknowledged", "This moves real funds (live mode)");
+  queueConversions(w, String(body.groupId), String(body.asset), recipient.kind === "self" ? null : recipient.address, body.inputs);
+  return convertResultOf(String(body.groupId));
+});
+route("GET", "/convert/:groupId", ({ params }) => convertResultOf(params.groupId as string));
+// Token accounts of a Solana wallet, and reclaiming the rent of the empty ones.
+interface MockTokenAccount {
+  account: string;
+  mint: string;
+  program: "token" | "token-2022";
+  amount: bigint;
+  rent: bigint;
+  /** Why the account itself can't be closed, whatever the strategies do. */
+  block?: "withheld_fees";
+}
+const TOKEN_ACCOUNT_RENT = 2_039_280n;
+const TOKEN_ACCOUNT_RENT_2022 = 2_074_080n;
+/** The accounts per close transaction and what one costs, like the Solana driver. */
+const CLOSE_PER_TX = 20;
+const CLOSE_FEE_LAMPORTS = 5_020n;
+const mockTokenAccounts: Record<string, MockTokenAccount[]> = empty
+  ? {}
+  : {
+      // JUP is held (in use), BONK is what the strategy buys, USDC, RAYD and an airdropped token are empty and free to close, and one
+      // Token-2022 account holds transfer fees the issuer has not collected.
+      w_sol1: [
+        {
+          account: "5vNd8Qm3XcTbRk2YhJ7sLpA4wEfG9uZoCiVx6MnKtP1H",
+          mint: "JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN",
+          program: "token",
+          amount: 3_120_750_000n,
+          rent: TOKEN_ACCOUNT_RENT,
+        },
+        {
+          account: "8bYtF4kWq2ZnVc7RsMd9JhLx3PaEeUoGiTv5NrKyD6Cm",
+          mint: "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263",
+          program: "token",
+          amount: 0n,
+          rent: TOKEN_ACCOUNT_RENT,
+        },
+        {
+          account: "3mKpU7vXe9QtHb4ZnWc2RsLd8JfAyGoTiN5xVrCkE6Pq",
+          mint: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+          program: "token",
+          amount: 0n,
+          rent: TOKEN_ACCOUNT_RENT,
+        },
+        {
+          account: "Fd6RtYw2KnXq9PvBc4ZhMe7JsLa3UoGiTx5NrCkD8EmV",
+          mint: "7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU",
+          program: "token",
+          amount: 0n,
+          rent: TOKEN_ACCOUNT_RENT,
+        },
+        {
+          account: "9hLqW3eXk7ZtRb2YnVc4PsMd8JfAuGoTiN5xCrKyE6Dm",
+          mint: "Gh9ZwEmdLJ8DscKNTkTqPbNwLNNBjuSzaG9Vp2KGtKJr",
+          program: "token-2022",
+          amount: 0n,
+          rent: TOKEN_ACCOUNT_RENT_2022,
+        },
+        {
+          account: "Ke4PxZ7nWq3TbRc9YhVs2MdLa8JfUoGiTv5NrCkE6DmX",
+          mint: "2b1kV6DkPAnxd5ixfnxCpjxmKwqjjaYmCZfHsFu24GXo",
+          program: "token-2022",
+          amount: 0n,
+          rent: TOKEN_ACCOUNT_RENT_2022,
+          block: "withheld_fees",
+        },
+      ],
+    };
+
+/** The open strategy of this wallet that buys, pays with or keeps the token, as the server finds it (engine/token-accounts.ts). */
+function strategyUsing(w: Wallet, mint: string): string | null {
+  for (const st of db.strategies) {
+    if (st.walletId !== w.id || st.lifecycle === "closing" || st.lifecycle === "archived") continue;
+    const ids = st.allocation.mode === "basket" ? [st.allocation.basketId] : st.allocation.basketIds;
+    const tokens = ids.flatMap((id) => db.baskets.find((b) => b.id === id)?.items.map((i) => i.token) ?? []);
+    if (tokens.includes(mint) || st.triggerAssets.includes(mint)) return st.name;
+  }
+  return null;
+}
+
+function tokenAccountsView(w: Wallet) {
+  if (CHAINS[w.chain].kind !== "solana") throw new MockHttpError(400, "unsupported_chain", `${CHAINS[w.chain].name} has no token accounts to close`);
+  const { nativeDecimals: decimals } = CHAINS[w.chain];
+  const coinUsd = seed.NATIVE_PRICE[w.chain] ?? 0;
+  const usd = (lamports: bigint) => Math.round(toFloat(lamports, decimals) * coinUsd * 10_000) / 10_000;
+  const open = db.executions.filter((e) => e.walletId === w.id && ["pending", "quoted", "simulated", "signed", "submitted", "held"].includes(e.status));
+  const accounts = (mockTokenAccounts[w.id] ?? []).map((a) => {
+    const strategy = a.amount > 0n ? null : strategyUsing(w, a.mint);
+    const busy = open.some((e) => e.kind !== "close_accounts" && (e.assetIn === a.mint || e.assetOut === a.mint));
+    const reason = a.amount > 0n ? "balance" : (a.block ?? (strategy ? "strategy" : busy ? "execution" : null));
+    const token = tokenOf(w.chain, a.mint);
+    return {
+      account: a.account,
+      mint: a.mint,
+      symbol: token?.symbol ?? null,
+      decimals: token?.decimals ?? null,
+      program: a.program,
+      amount: a.amount.toString(),
+      isNative: false,
+      rentLamports: a.rent.toString(),
+      rentUsd: usd(a.rent),
+      closable: reason === null,
+      reason,
+      note: reason === "strategy" ? strategy : null,
+    };
+  });
+  // The ones that can be closed come first.
+  accounts.sort((a, b) => Number(b.closable) - Number(a.closable));
+  const closable = accounts.filter((a) => a.closable);
+  return {
+    walletId: w.id,
+    chain: w.chain,
+    accounts,
+    perTransaction: CLOSE_PER_TX,
+    feePerTransaction: CLOSE_FEE_LAMPORTS.toString(),
+    feePerTransactionUsd: usd(CLOSE_FEE_LAMPORTS),
+    summary: closeSummary(
+      w,
+      closable.length,
+      closable.reduce((sum, a) => sum + BigInt(a.rentLamports), 0n),
+    ),
+  };
+}
+
+function closeSummary(w: Wallet, accounts: number, rent: bigint) {
+  const { nativeDecimals: decimals } = CHAINS[w.chain];
+  const transactions = Math.ceil(accounts / CLOSE_PER_TX);
+  const fee = CLOSE_FEE_LAMPORTS * BigInt(transactions);
+  const usd = (lamports: bigint) => Math.round(toFloat(lamports, decimals) * (seed.NATIVE_PRICE[w.chain] ?? 0) * 10_000) / 10_000;
+  return {
+    accounts,
+    transactions,
+    rentLamports: rent.toString(),
+    rentSol: formatUnits(rent, decimals, decimals),
+    rentUsd: usd(rent),
+    feeLamports: fee.toString(),
+    feeUsd: usd(fee),
+  };
+}
+
+route("GET", "/wallets/:id/token-accounts", ({ params }) => tokenAccountsView(find(db.wallets, params.id, "Wallet")));
+/** What each idempotency key queued, per wallet: asking again returns it instead of queueing a second close. */
+const closeRequests = new Map<string, { accounts: string[]; result: unknown }>();
+route("POST", "/wallets/:id/close-token-accounts", ({ params, body }) => {
+  const w = find(db.wallets, params.id, "Wallet");
+  const view = tokenAccountsView(w);
+  const key = String(body.idempotencyKey ?? "");
+  if (key.length < 8) throw new MockHttpError(400, "bad_request", "idempotencyKey: Too small: expected string to have >=8 characters");
+  const earlier = closeRequests.get(`${w.id}:${key}`);
+  if (earlier) {
+    const asked = body.accounts as string[] | undefined;
+    if (asked && (asked.length !== earlier.accounts.length || asked.some((a) => !earlier.accounts.includes(a))))
+      throw new MockHttpError(409, "idempotency_conflict", "This idempotency key was used for a different set of accounts");
+    return earlier.result;
+  }
+  if (!w.hasKey) throw new MockHttpError(400, "watch_only", "This is a watch-only wallet: it has no key to sign with");
+  const byAccount = new Map(view.accounts.map((a) => [a.account, a]));
+  const chosen: string[] = body.accounts ? [...new Set<string>(body.accounts)] : view.accounts.filter((a) => a.closable).map((a) => a.account);
+  if (chosen.length === 0) throw new MockHttpError(409, "nothing_to_close", "No token account of this wallet can be closed right now");
+  for (const account of chosen) {
+    const a = byAccount.get(account);
+    if (!a) throw new MockHttpError(400, "unknown_account", `${account} is not a token account of this wallet`);
+    if (!a.closable) throw new MockHttpError(409, "not_closable", `${account} can't be closed`);
+  }
+  const executions: Execution[] = [];
+  for (let i = 0; i < chosen.length; i += CLOSE_PER_TX) {
+    const part = chosen.slice(i, i + CLOSE_PER_TX);
+    const rent = part.reduce((sum, account) => sum + BigInt(byAccount.get(account)!.rentLamports), 0n);
+    // The emergency stop doesn't hold it: it spends nothing but the fee.
+    const ex = newExecution({
+      kind: "close_accounts",
+      chain: w.chain,
+      walletId: w.id,
+      assetIn: NATIVE,
+      amountIn: rent.toString(),
+      status: "pending",
+      route: `Close ${part.length} token account${part.length === 1 ? "" : "s"}`,
+    });
+    // On paper nothing is closed; live, the accounts are gone and the coin is back once the transaction confirms.
+    closing.set(ex.id, () => {
+      if (ex.mode !== "live") return;
+      mockTokenAccounts[w.id] = (mockTokenAccounts[w.id] ?? []).filter((a) => !part.includes(a.account));
+      const coin = (db.balances[w.id] ?? []).find((b) => b.asset === NATIVE);
+      if (coin) {
+        coin.amount = (BigInt(coin.amount) + rent).toString();
+        coin.usdValue = Math.round(toFloat(BigInt(coin.amount), CHAINS[w.chain].nativeDecimals) * (seed.NATIVE_PRICE[w.chain] ?? 0) * 100) / 100;
+      }
+    });
+    executions.push(ex);
+  }
+  const rent = chosen.reduce((sum, account) => sum + BigInt(byAccount.get(account)!.rentLamports), 0n);
+  const result = { executions, summary: closeSummary(w, chosen.length, rent) };
+  closeRequests.set(`${w.id}:${key}`, { accounts: chosen, result });
+  return result;
+});
+
 // Tokens
 const RISK_RANK: Record<string, number> = { low: 1, medium: 2, high: 3 };
 /** Mirrors the server: top-ranked crypto, or a stock from a trusted issuer that is not halted. */
 const isTrusted = (t: Token) =>
   (t.rank !== null && t.rank <= TRUSTED_RANK_MAX) ||
   (t.assetClass === "stock" && t.stock !== null && TRUSTED_STOCK_PROVIDERS.includes(t.stock.provider) && !t.stock.halted);
+/** What the last assessment of a token says, or null: it was never assessed. */
+const summaryOf = (t: Token) => tradabilitySummary(db.assessments[`${t.chain}:${t.address}`] ?? null);
+const summaryRest = ({ status: _status, ...rest }: NonNullable<ReturnType<typeof tradabilitySummary>>) => rest;
 const isStable = (t: Token) => CHAIN_STABLES[t.chain].some((s) => s.address === t.address.toLowerCase()) || t.tags.includes("stablecoin");
 route("GET", "/tokens", ({ query: q }) => {
   const text = q.get("q")?.trim() ?? "";
@@ -488,6 +996,17 @@ route("GET", "/tokens", ({ query: q }) => {
     if (q.get("maxRisk") && (RISK_RANK[t.risk?.level ?? ""] ?? 99) > (RISK_RANK[q.get("maxRisk") as string] ?? 0)) return false;
     if (q.get("tag") && !t.tags.includes(q.get("tag") as string)) return false;
     if (q.get("stablecoin") === "true" && !isStable(t)) return false;
+    if (q.get("issuer") && t.stock?.provider !== q.get("issuer")) return false;
+    // The availability filters read the last assessment as the server does; a token never assessed matches none of them.
+    const last = summaryOf(t);
+    const status = q.get("tradingStatus");
+    if (status === "not_checked") return last === null && !q.get("availableToBuy") && !q.get("availableToSell") && !q.get("availableForUsd");
+    if (q.get("availableToBuy") === "true" && !last?.canBuy) return false;
+    if (q.get("availableToSell") === "true" && !last?.canSell) return false;
+    const amount = Number(q.get("availableForUsd") ?? "");
+    if (q.get("availableForUsd") && !(last && last.fromUsd !== null && last.maxTradableUsd !== null && last.fromUsd <= amount && amount <= last.maxTradableUsd))
+      return false;
+    if (status && last?.status !== status) return false;
     return true;
   });
   const trusted = q.get("trusted") === "true";
@@ -538,7 +1057,38 @@ route("GET", "/tokens", ({ query: q }) => {
     items = [...items].sort(plain);
   }
   const hidden = trusted && !untrusted && text ? { hidden: matches.length - items.length } : {};
-  return { items: page(items, q, 100), total: items.length, ...hidden };
+  const shown = page(items, q, 100);
+  const availability = Object.fromEntries(shown.flatMap((t) => (summaryOf(t) ? [[`${t.chain}:${t.address}`, summaryOf(t)!]] : [])));
+  return { items: shown, total: items.length, ...hidden, availability };
+});
+// Every token of one underlying share, by issuer and chain, each with its last assessment (as the server groups them).
+route("GET", "/assets/representations", ({ query: q }) => {
+  const text = (q.get("query") ?? "").trim();
+  const upper = text.toUpperCase();
+  const tickers = new Set(stockTickersFor(text));
+  const groups = new Map<string, AssetRepresentationGroup>();
+  for (const t of db.tokens) {
+    const stock = t.stock;
+    if (!stock) continue;
+    const ticker = stock.ticker.toUpperCase();
+    if (!tickers.has(ticker) && ticker !== upper && !(upper.length > 6 && t.name.toUpperCase().includes(upper))) continue;
+    const group = groups.get(ticker) ?? { underlying: ticker, name: stockCompany(ticker), isin: stock.isin, representations: [] };
+    group.isin ??= stock.isin;
+    const last = db.assessments[`${t.chain}:${t.address}`] ?? null;
+    const summary = tradabilitySummary(last);
+    group.representations.push({
+      chain: t.chain,
+      address: t.address,
+      symbol: t.symbol,
+      provider: stock.provider,
+      multiplier: stock.multiplier,
+      halted: stock.halted,
+      liquidityUsd: t.market?.liquidityUsd ?? null,
+      tradability: last && summary ? { ...summaryRest(summary), status: last.status, tradingStatus: summary.status } : null,
+    });
+    groups.set(ticker, group);
+  }
+  return [...groups.values()];
 });
 route("POST", "/tokens/import", ({ body }) => {
   const existing = tokenOf(body.chain, body.address);
@@ -633,7 +1183,7 @@ function previewOf(s: Strategy): BatchPreview {
     s.catchUpBps > 0
       ? [...scored].sort((a, b) => a.current - a.it.weightBps - (b.current - b.it.weightBps))
       : [...scored].sort((a, b) => b.it.weightBps - a.it.weightBps)
-  ).slice(0, s.maxAssetsPerBuy === "auto" ? undefined : s.maxAssetsPerBuy);
+  ).slice(0, typeof s.maxAssetsPerBuy === "number" ? s.maxAssetsPerBuy : undefined);
   const weightSum = chosen.reduce((n, c) => n + c.it.weightBps, 0);
   const legs = chosen.map((c) => {
     const usd = s.catchUpBps > 0 ? total / chosen.length : (total * c.it.weightBps) / weightSum;
@@ -692,7 +1242,7 @@ function mockHoldings(s: Strategy, bought: Items): Map<string, number> {
 }
 
 /** The allocator's split in short: (1 − k) by weight and k to the tokens under target, the largest legs kept. */
-function mockSplit(items: Items, held: Map<string, number>, catchUpBps: number, batch: number, maxAssets: number | "auto"): Map<string, number> {
+function mockSplit(items: Items, held: Map<string, number>, catchUpBps: number, batch: number, maxAssets: number | "auto" | "all"): Map<string, number> {
   const total = [...held.values()].reduce((a, v) => a + v, 0);
   const deficits = items.map((i) => Math.max(0, (i.weightBps / 10_000) * (total + batch) - (held.get(i.token) ?? 0)));
   const owed = deficits.reduce((a, d) => a + d, 0);
@@ -701,7 +1251,7 @@ function mockSplit(items: Items, held: Map<string, number>, catchUpBps: number, 
     .map((i, n) => ({ token: i.token, score: k > 0 && owed > 0 ? (1 - k) * (i.weightBps / 10_000) * owed + k * deficits[n]! : i.weightBps }))
     .filter((l) => l.score > 0)
     .sort((a, b) => b.score - a.score)
-    .slice(0, maxAssets === "auto" ? undefined : Math.max(1, maxAssets));
+    .slice(0, typeof maxAssets === "number" ? Math.max(1, maxAssets) : undefined);
   const sum = legs.reduce((a, l) => a + l.score, 0);
   const shares = new Map(legs.map((l) => [l.token, Math.floor((l.score / sum) * 10_000)]));
   const first = legs[0];
@@ -910,9 +1460,15 @@ const saveStrategy = (existing: Strategy | undefined, body: Json): Strategy => {
   // As the server stores it: the speed decides (rebalance alone is mapped; neither is 0 when new, unchanged on an edit),
   // and both are returned.
   const catchUpBps = existing && body.catchUpBps === undefined && body.rebalance === undefined ? existing.catchUpBps : catchUpOf(body);
+  // As the server stores it: a policy given wins over the older stock rules, which are kept to match.
+  const stock = stockRulesWithPolicy(body.stockRules ?? { tradingHours: "market_hours", maxPremiumPct: 2, closedMarket: "wait" }, body.pricingPolicy);
   const next = {
     ...(existing ?? { id: seed.newId("s"), createdAt: now, lifecycle: "draft", closedAt: null }),
     ...body,
+    stockRules: stock.rules,
+    pricingPolicy: stock.policy,
+    // As the server stores it: a new strategy starts adaptive, an edit that names no mode keeps the strategy's.
+    executionMode: body.executionMode ?? existing?.executionMode ?? "adaptive",
     catchUpBps,
     rebalance: rebalanceOf(catchUpBps),
     chain: w.chain,
@@ -948,9 +1504,28 @@ route("POST", "/strategies/:id/close", ({ params, body }) => {
   const s = find(db.strategies, params.id, "Strategy");
   const target = body.pot?.action === "transfer" ? find(db.strategies, body.pot.strategyId, "Strategy") : null;
   const moved = s.state.pot.length;
+  // Converting the pot: validated before anything is closed, then exactly the pot becomes one buy per asset (see the server's routes-lifecycle.ts).
+  let conversion: { groupId: string; executionIds: string[] } | null = null;
+  if (body.pot?.action === "convert_send") {
+    const w = find(db.wallets, s.walletId, "Wallet");
+    assetInfo(w.chain, body.pot.asset);
+    const recipient = resolveRecipient(w, body.pot.to);
+    if (recipient.kind === "new_address") throw new MockHttpError(400, "not_in_address_book", "Send to an address-book address or one of your wallets");
+    const groupId = `close:${s.id}`;
+    const executions = queueConversions(
+      w,
+      groupId,
+      body.pot.asset,
+      recipient.kind === "self" ? null : recipient.address,
+      s.state.pot
+        .filter((p) => !(p.asset.toLowerCase() === String(body.pot.asset).toLowerCase() && recipient.kind === "self"))
+        .map((p) => ({ asset: p.asset, amount: p.amount })),
+    );
+    conversion = { groupId, executionIds: executions.map((e) => e.id) };
+  }
   if (target) target.state = { ...target.state, pot: [...target.state.pot, ...s.state.pot] };
   Object.assign(s, { enabled: false, lifecycle: "archived", closedAt: new Date().toISOString(), state: { ...s.state, pot: [], potUsd: 0 } });
-  return { strategy: withState(s), cancelled: 0, moved, supersededRuns: 0 };
+  return { strategy: withState(s), cancelled: 0, moved, supersededRuns: 0, ...(conversion ? { conversion } : {}) };
 });
 route("DELETE", "/strategies/:id", ({ params }) => {
   find(db.strategies, params.id, "Strategy");
@@ -1126,6 +1701,129 @@ route("DELETE", "/api-keys/:id", ({ params }) => {
   return { ok: true };
 });
 
+// ---------- Provider settings (Settings › Connections) ----------
+// Masked the way the server masks them: the panel never gets a saved value back. The CoinGecko key sits in the environment, which
+// wins over the panel; saved changes wait for a restart, as on the real server. A key with "bad" in it is refused by its provider,
+// and an RPC URL with "down" in it does not answer.
+const PROVIDER_KEYS = {
+  jupiter: {
+    label: "Jupiter API key",
+    purpose: "Solana swap quotes and routes. Without a key: one request every 2 s; with the free key: one a second.",
+    freeTier: "Free tier available",
+    getItAt: "https://portal.jup.ag",
+    host: "api.jup.ag",
+  },
+  pyth: {
+    label: "Pyth (Hermes) API key",
+    purpose: "A second reference price for tokenized stocks, besides the issuer's.",
+    freeTier: "Key on request",
+    getItAt: "https://docs.pyth.network/price-feeds",
+    host: "hermes",
+  },
+  coingecko: {
+    label: "CoinGecko demo key",
+    purpose: "Market-cap ranking of the trusted crypto universe; the keyless limits are enough for the daily sync.",
+    freeTier: "Free demo key",
+    getItAt: "https://www.coingecko.com/en/api",
+    host: "coingecko",
+  },
+};
+type ProviderKeyId = keyof typeof PROVIDER_KEYS;
+const providerKeyIds = Object.keys(PROVIDER_KEYS) as ProviderKeyId[];
+const providerEnv: Partial<Record<ProviderKeyId, string>> = { coingecko: "cg-demo-env-7f3a" };
+const providerSaved = { rpc: {} as Record<string, string[]>, keys: {} as Partial<Record<ProviderKeyId, string>> };
+const providerAtStart = JSON.stringify(providerSaved);
+
+const maskKey = (key: string) => (key.length <= 8 ? "••••" : `••••${key.slice(-4)}`);
+function maskUrl(url: string): string {
+  try {
+    const u = new URL(url);
+    return `${u.protocol}//${u.host}${u.pathname.length > 1 || u.search.length > 0 ? "/••••" : ""}`;
+  } catch {
+    return "••••";
+  }
+}
+const validRpcUrl = (url: string) => /^(https?|wss):\/\/[^\s/]+/.test(url);
+const rpcEnvName = (chain: string) => `DIVERSIFY_RPC_${chain.toUpperCase().replace("-", "_")}`;
+const providerChains = () => db.chains.filter((c) => c.enabled && c.kind !== "mock");
+const rpcUrlsOf = (chain: string) => {
+  const host = db.chains.find((c) => c.key === chain)?.rpcHost;
+  return providerSaved.rpc[chain] ?? (host ? [`https://${host}`] : []);
+};
+
+function providerView() {
+  const rpc = providerChains().map((c) => {
+    const saved = providerSaved.rpc[c.key] ?? [];
+    const urls = rpcUrlsOf(c.key);
+    return {
+      id: `rpc:${c.key}`,
+      kind: "rpc" as const,
+      label: `${c.name} RPC endpoints`,
+      purpose: "Balances, deposits, sending and confirming. Several endpoints: when one rate-limits or refuses, the next is used.",
+      source: saved.length ? ("panel" as const) : urls.length ? ("default" as const) : ("none" as const),
+      values: urls.map(maskUrl),
+      required: true,
+      freeTier: "Public endpoints work (rate-limited); free tiers of RPC providers are steadier",
+      getItAt: "Any Solana/EVM RPC provider of your choice",
+      effect: rpcEnvName(c.key),
+    };
+  });
+  const keys = providerKeyIds.map((id) => {
+    const value = providerEnv[id] ?? providerSaved.keys[id];
+    const { label, purpose, freeTier, getItAt } = PROVIDER_KEYS[id];
+    return {
+      id,
+      kind: "key" as const,
+      label,
+      purpose,
+      source: providerEnv[id] ? ("env" as const) : value ? ("panel" as const) : ("none" as const),
+      values: value ? [maskKey(value)] : [],
+      required: false,
+      freeTier,
+      getItAt,
+      effect: `DIVERSIFY_${id.toUpperCase()}_API_KEY`,
+    };
+  });
+  return { items: [...rpc, ...keys], restartRequired: JSON.stringify(providerSaved) !== providerAtStart };
+}
+
+route("GET", "/providers", () => providerView());
+route("PUT", "/providers", ({ body }) => {
+  for (const [chain, urls] of Object.entries<string[]>(body.rpc ?? {})) {
+    if (!Object.hasOwn(CHAINS, chain) || chain === "mock") throw new MockHttpError(400, "bad_chain", `Unknown chain ${chain}`);
+    if (urls.some((u) => !validRpcUrl(u))) throw new MockHttpError(400, "bad_url", "An RPC endpoint must be an http(s) or wss URL");
+    if (urls.length) providerSaved.rpc[chain] = urls.map((u) => u.trim());
+    else delete providerSaved.rpc[chain];
+  }
+  for (const id of providerKeyIds) {
+    const value = body[`${id}ApiKey`];
+    if (value === null) delete providerSaved.keys[id];
+    else if (typeof value === "string" && value.trim()) providerSaved.keys[id] = value.trim();
+  }
+  return providerView();
+});
+route("POST", "/providers/test", ({ body }) => {
+  const id = String(body.id);
+  const value = typeof body.value === "string" ? body.value : undefined;
+  const works = (target: string, seed: string) => ({ target, ok: true, latencyMs: 38 + (seed.length % 9) * 21, message: "OK" });
+  if (id.startsWith("rpc:")) {
+    const chain = id.slice("rpc:".length);
+    if (!providerChains().some((c) => c.key === chain)) throw new MockHttpError(400, "bad_chain", `Unknown chain ${chain}`);
+    if (value !== undefined && !validRpcUrl(value)) throw new MockHttpError(400, "bad_url", "An RPC endpoint must be an http(s) URL");
+    const results = (value !== undefined ? [value] : rpcUrlsOf(chain)).map((url) =>
+      /down/i.test(url) ? { target: maskUrl(url), ok: false, latencyMs: null, message: "fetch failed" } : works(maskUrl(url), url),
+    );
+    return { id, ok: results.length > 0 && results.every((r) => r.ok), results };
+  }
+  const known = providerKeyIds.find((k) => k === id);
+  if (!known) throw new MockHttpError(400, "bad_provider", `Unknown provider ${id}`);
+  const key = value ?? providerEnv[known] ?? providerSaved.keys[known];
+  if (!key) throw new MockHttpError(400, "not_set", `${PROVIDER_KEYS[known].label} is not set`);
+  const target = PROVIDER_KEYS[known].host;
+  const result = /bad/i.test(key) ? { target, ok: false, latencyMs: 61, message: "HTTP 401 (the key is refused)" } : works(target, key);
+  return { id, ok: result.ok, results: [result] };
+});
+
 // Gas, keys and recovery phrase
 const WORDS =
   "abandon ability able about above absent absorb abstract absurd abuse access accident account accuse achieve acid acoustic acquire across act action actor actress actual adapt add addict address adjust admit adult advance advice aerobic affair afford afraid again age agent agree ahead aim air airport aisle alarm album alcohol alert alien all alley allow almost alone alpha already also alter always amateur amazing among amount amused analyst anchor ancient anger angle angry animal ankle announce annual another answer antenna antique anxiety any apart apology appear apple approve april arch arctic area arena argue arm armed armor army around arrange arrest arrive arrow art artefact artist artwork ask aspect assault asset assist assume asthma athlete atom attack attend attitude attract auction audit august aunt author auto autumn average avocado avoid awake aware away awesome awful awkward axis".split(
@@ -1276,16 +1974,16 @@ const json = (data: unknown, status = 200) =>
 
 /** Colored discs with a letter, as data URLs, so icon rows look real in the mock. */
 /**
- * The mock has no logo proxy. A symbol with a bundled mark gets a logo that fails to load, so the app falls back to
- * the mark as it does when the server has no logo; anything else gets a coloured initials badge.
+ * The mock has no icon route. A chain's coin with a bundled mark gets a logo that fails to load, so the app falls back to
+ * the mark as it does when the server cannot be reached; anything else gets a coloured initials badge.
  */
 function mockIcon(chain: ChainKey, asset: string): string {
   const symbol = asset === NATIVE ? CHAINS[chain].nativeSymbol : (tokenOf(chain, asset)?.symbol ?? "?");
-  if (fallbackIconLoader(symbol)) return "data:,";
+  if (asset === NATIVE && fallbackIconLoader(symbol)) return "data:,";
   let hash = 0;
   for (const c of asset) hash = (hash * 31 + c.charCodeAt(0)) | 0;
   const hue = 215 + (Math.abs(hash) % 50) - 20;
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><circle cx="24" cy="24" r="24" fill="hsl(${hue} 55% 42%)"/><text x="24" y="30" text-anchor="middle" font-family="Inter,Arial,sans-serif" font-weight="600" font-size="17" fill="#fff">${symbol.slice(0, 2).toUpperCase()}</text></svg>`;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><circle cx="24" cy="24" r="24" fill="hsl(${hue} 55% 42%)"/><text x="24" y="30" text-anchor="middle" font-family="Inter,Arial,sans-serif" font-weight="600" font-size="17" fill="#fff">${iconInitials(symbol)}</text></svg>`;
   return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
 }
 

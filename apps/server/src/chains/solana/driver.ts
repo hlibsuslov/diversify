@@ -1,7 +1,8 @@
-import { CHAINS, NATIVE, type ChainKey } from "@diversify/shared";
+import { CHAINS, NATIVE, TOKEN_ACCOUNT_BLOCK_TEXT, type ChainKey } from "@diversify/shared";
 import {
   TOKEN_PROGRAM_ADDRESS,
   findAssociatedTokenPda,
+  getCloseAccountInstruction,
   getCreateAssociatedTokenIdempotentInstruction,
   getTransferCheckedInstruction,
 } from "@solana-program/token";
@@ -16,10 +17,13 @@ import {
   createSolanaRpcFromTransport,
   type RpcTransport,
   createTransactionMessage,
+  getBase58Decoder,
   getBase64Encoder,
   getBase64EncodedWireTransaction,
+  getCompiledTransactionMessageDecoder,
   getSignatureFromTransaction,
   getTransactionDecoder,
+  partiallySignTransaction,
   pipe,
   setTransactionMessageComputeUnitLimit,
   setTransactionMessageComputeUnitPrice,
@@ -29,6 +33,7 @@ import {
   signature,
   type Address,
   type Base64EncodedWireTransaction,
+  type Blockhash,
   type Commitment,
   type Instruction,
   type Rpc,
@@ -38,6 +43,7 @@ import {
 import { z } from "zod";
 import {
   DirectUnsupportedError,
+  type BroadcastResult,
   type ChainDriver,
   type DetectedDeposit,
   type FeeLevel,
@@ -51,11 +57,13 @@ import {
   type SimulationResult,
   type SwapQuote,
   type SwapQuoteRequest,
+  type TokenAccountInfo,
+  type TokenAccountStaticBlock,
   type TokenMeta,
   type TransferFee,
   type TxStatus,
 } from "../types.ts";
-import { WSOL_MINT, extractDeposits, receivedAmount, type ParsedTransaction } from "./balances.ts";
+import { WSOL_MINT, extractDeposits, lamportDelta, receivedAmount, type ParsedTransaction } from "./balances.ts";
 import { decodeCursor, encodeCursor, type ScanCursor } from "./cursor.ts";
 import { currentRpcPriority, withRpcPriority, type RpcPriority } from "../../lib/rpc-priority.ts";
 import { normalizeError } from "../../lib/errors.ts";
@@ -72,6 +80,7 @@ import {
 } from "./direct.ts";
 import {
   SwapGuardError,
+  assertSafeCloseAccountsTx,
   assertSafeRecipientAccountTx,
   assertSafeSwap,
   assertSafeSwapTransaction,
@@ -82,10 +91,14 @@ import type { ProviderStatus } from "@diversify/shared";
 import { Breaker, backoffMs } from "../../lib/backoff.ts";
 import { redactSecrets } from "../../lib/redact.ts";
 import { JupiterClient, JupiterError, type JupiterPriorityLevel, type JupiterToken } from "./jupiter.ts";
+import { VERIFIED_ORDER_ROUTERS, assertSafeOrderTransaction, proveOrderSwap, type VerifiedOrder } from "./order-guard.ts";
+import { OrderTxPayload, OrderVenue, SIGN_TIME_MIN_TTL_SEC, isOrderPayload } from "./order-venue.ts";
+import { VENUE_OFF, chooseQuote, type VenueLog, type VenueSetting } from "../venue.ts";
 import { addressFromSolanaSecret, generateSolanaKey, isValidSolanaAddress, parseSolanaSecret } from "./keys.ts";
 
 const USDC_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
 const TOKEN_2022_PROGRAM = "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb";
+const TOKEN_PROGRAM_IDS: Record<TokenAccountInfo["program"], Address> = { token: TOKEN_PROGRAM_ADDRESS, "token-2022": address(TOKEN_2022_PROGRAM) };
 
 const RPC_TIMEOUT_MS = 30_000;
 const QUOTE_MAX_AGE_MS = 30_000;
@@ -126,6 +139,25 @@ const TRANSFER_CU_PRICE: Record<Exclude<FeeLevel, "economy">, bigint> = { standa
 const TRANSFER_CU_LIMIT = { native: 2_000, token: 80_000 };
 /** The recipient's token account is created by a transaction priced like a token transfer: at most this priority fee, whichever level signs it. */
 const RECIPIENT_ACCOUNT_MAX_PRIORITY_LAMPORTS = Number((TRANSFER_CU_PRICE.fast * BigInt(TRANSFER_CU_LIMIT.token)) / 1_000_000n);
+/**
+ * Closing accounts. One CloseAccount costs about 3k compute units on the Token program and a little more on Token-2022, so each
+ * gets 6k and the transaction 5k on top. What bounds a transaction is its size (1232 bytes): the wallet, the compute-budget and
+ * token programs and the signature take about 330, every account adds 32 bytes of key and 7 of instruction. 20 accounts is about
+ * 1030 bytes, which leaves room for both token programs and a lookup-free message (checked in the tests).
+ */
+const CLOSE_ACCOUNTS_PER_TX = 20;
+const CLOSE_CU_BASE = 5_000;
+const CLOSE_CU_PER_ACCOUNT = 6_000;
+/** Token-2022 account extensions that never stop an account from being closed; any other (confidential transfers…) is left alone. */
+const HARMLESS_ACCOUNT_EXTENSIONS: ReadonlySet<string> = new Set([
+  "immutableOwner",
+  "memoTransfer",
+  "cpiGuard",
+  "nonTransferableAccount",
+  "transferHookAccount",
+  "pausableAccount",
+  "transferFeeAmount",
+]);
 const SIGNATURE_PAGE = 1000;
 const TX_FETCH_CONCURRENCY = 6;
 /** A listed transaction no node returns yet is asked for again after 30 s, doubling, at most every 6 hours. */
@@ -160,6 +192,10 @@ export interface SolanaDriverOptions {
   jupiterMinIntervalMs?: number;
   /** Cap on the priority fee of a "standard" swap (default 200_000 lamports); economy is capped at 10k, fast at 5x this. */
   priorityFeeMaxLamports?: number;
+  /** The owner's `venues.jupiterOrder` setting, read at every quote so a change applies at once. Default: off. */
+  jupiterOrder?: () => VenueSetting;
+  /** Where the order venue says why it did not use a route (the engine's log). */
+  onVenue?: VenueLog;
 }
 
 /**
@@ -193,6 +229,10 @@ const TxPayload = z.object({
   direct: DirectPayload.optional(),
   /** Recipient-account creation only. */
   prep: PrepPayload.optional(),
+  /** Account closing only: the accounts the owner approved; sign() and simulate() check the transaction closes exactly these. */
+  close: z.object({ accounts: z.array(z.string()).min(1) }).optional(),
+  /** Jupiter /order swaps only: what was approved and verified, and the request /execute needs. */
+  order: OrderTxPayload.optional(),
 });
 type TxPayload = z.infer<typeof TxPayload>;
 
@@ -215,9 +255,30 @@ const TransferFeeState = z.looseObject({
 const OwnedTokenAccount = z.object({
   parsed: z.object({ info: z.object({ mint: z.string(), tokenAmount: z.object({ amount: z.string().regex(/^\d+$/) }) }) }),
 });
-const TokenAccountInfo = z.object({
+const TokenAccountData = z.object({
   parsed: z.object({ info: z.object({ tokenAmount: z.object({ amount: z.string() }) }) }),
 });
+/** One entry of getTokenAccountsByOwner (jsonParsed). Integers arrive as numbers or bigints. */
+const ParsedTokenAccount = z.object({
+  pubkey: z.string(),
+  account: z.object({
+    lamports: z.union([z.number(), z.bigint()]).transform(BigInt),
+    owner: z.string(),
+    data: z.object({
+      parsed: z.object({
+        info: z.looseObject({
+          mint: z.string(),
+          owner: z.string(),
+          isNative: z.boolean().optional(),
+          tokenAmount: z.object({ amount: z.string() }),
+          closeAuthority: z.string().nullish(),
+          extensions: z.array(z.looseObject({ extension: z.string(), state: z.unknown().optional() })).optional(),
+        }),
+      }),
+    }),
+  }),
+});
+const WithheldFees = z.looseObject({ withheldAmount: z.union([z.number(), z.bigint(), z.string()]) });
 
 interface MintDetails {
   programId: Address;
@@ -242,6 +303,8 @@ export class SolanaDriver implements ChainDriver {
   private readonly commitment: "confirmed" | "finalized";
   private readonly jupiter: JupiterClient;
   private readonly priorityFeeMaxLamports: number;
+  private readonly orderVenue: OrderVenue;
+  private readonly tokenPrograms = new Map<string, string>();
   private readonly metaCache = new Map<string, TokenMeta>();
   private readonly jupiterTokens = new Map<string, JupiterToken | null>();
   private readonly swapFeeCache = new Map<FeeLevel, { fee: bigint; at: number }>();
@@ -264,6 +327,17 @@ export class SolanaDriver implements ChainDriver {
     this.commitment = options.commitment;
     this.priorityFeeMaxLamports = priorityFee;
     this.jupiter = new JupiterClient({ baseUrl: options.jupiterBaseUrl, apiKey: options.jupiterApiKey, minIntervalMs: options.jupiterMinIntervalMs });
+    this.orderVenue = new OrderVenue({
+      jupiter: this.jupiter,
+      settings: options.jupiterOrder ?? (() => VENUE_OFF),
+      tokenProgramOf: (mint) => this.tokenProgramOf(mint),
+      readAccount: async (addr) => {
+        const { value } = await send(this.rpc.getAccountInfo(address(addr), { encoding: "base64", commitment: this.commitment }));
+        return value ? { owner: String(value.owner), data: Uint8Array.from(getBase64Encoder().encode(value.data[0])) } : null;
+      },
+      describeRoute: (assetIn, assetOut, labels) => this.describeRoute(assetIn, assetOut, labels),
+      log: options.onVenue ?? (() => undefined),
+    });
   }
 
   // ── heights ────────────────────────────────────────────────────────────────
@@ -418,7 +492,7 @@ export class SolanaDriver implements ChainDriver {
       this.rpc.getTokenAccountsByOwner(address(wallet), { mint: address(asset) }, { encoding: "jsonParsed", commitment: this.commitment }),
     );
     let total = 0n;
-    for (const account of value) total += BigInt(TokenAccountInfo.parse(account.account.data).parsed.info.tokenAmount.amount);
+    for (const account of value) total += BigInt(TokenAccountData.parse(account.account.data).parsed.info.tokenAmount.amount);
     return total;
   }
 
@@ -491,7 +565,20 @@ export class SolanaDriver implements ChainDriver {
 
   // ── swaps ──────────────────────────────────────────────────────────────────
 
+  /**
+   * The pinned route (Jupiter Metis /swap/v1), or, when the owner turned on `venues.jupiterOrder`, the Swap API V2 order if it pays at
+   * least `minAdvantageBps` more (or the pinned route has none, as for Ondo tokens) and its transaction passed the order guard. The
+   * order is for a buy that stays on the wallet: direct delivery keeps the pinned route, whose transactions are proven for it.
+   */
   async quote(req: SwapQuoteRequest): Promise<SwapQuote> {
+    const venue = this.orderVenue.settings();
+    if (!venue.enabled || this.chain !== "solana" || req.directDelivery === true) return this.pinnedQuote(req);
+    this.checkQuoteRequest(req);
+    const [pinned, order] = await Promise.allSettled([this.pinnedQuote(req), this.orderVenue.quote(req)]);
+    return chooseQuote(pinned, order, venue.minAdvantageBps);
+  }
+
+  private checkQuoteRequest(req: SwapQuoteRequest): { inputMint: string; outputMint: string } {
     this.assertJupiterAvailable();
     const inputMint = toMint(req.assetIn);
     const outputMint = toMint(req.assetOut);
@@ -501,6 +588,22 @@ export class SolanaDriver implements ChainDriver {
     if (req.amountIn <= 0n) throw new Error("amountIn must be positive");
     if (!Number.isInteger(req.slippageBps) || req.slippageBps < 0 || req.slippageBps > 10_000)
       throw new Error("slippageBps must be an integer from 0 to 10000");
+    return { inputMint, outputMint };
+  }
+
+  /** The token program that owns a mint; wrapped SOL is an SPL Token mint. Null when the address is no mint. */
+  private async tokenProgramOf(mint: string): Promise<string | null> {
+    if (mint === WSOL_MINT) return TOKEN_PROGRAM_ADDRESS;
+    const known = this.tokenPrograms.get(mint);
+    if (known) return known;
+    const details = await this.fetchMint(mint);
+    if (!details) return null;
+    this.tokenPrograms.set(mint, details.programId);
+    return details.programId;
+  }
+
+  private async pinnedQuote(req: SwapQuoteRequest): Promise<SwapQuote> {
+    const { inputMint, outputMint } = this.checkQuoteRequest(req);
 
     const { raw, data } = await this.jupiter.quote({ inputMint, outputMint, amount: req.amountIn, slippageBps: req.slippageBps });
     if (data.inputMint !== inputMint || data.outputMint !== outputMint || data.inAmount !== req.amountIn.toString() || data.swapMode !== "ExactIn") {
@@ -544,7 +647,9 @@ export class SolanaDriver implements ChainDriver {
     if (this.chain !== "solana") return [];
     try {
       const q = await this.jupiter.orderQuote({ inputMint: toMint(req.assetIn), outputMint: toMint(req.assetOut), amount: req.amountIn });
-      return [{ source: "jupiter-order", router: q.router, amountOut: q.outAmount, priceImpactBps: q.priceImpactBps, error: q.error }];
+      // Executable: the venue is on and the router is one whose transactions the guard verifies (quote() then chooses by price).
+      const executable = this.orderVenue.settings().enabled && q.router !== null && VERIFIED_ORDER_ROUTERS.includes(q.router);
+      return [{ source: "jupiter-order", router: q.router, amountOut: q.outAmount, priceImpactBps: q.priceImpactBps, error: q.error, executable }];
     } catch (err) {
       return [{ source: "jupiter-order", router: null, amountOut: null, priceImpactBps: null, error: err instanceof Error ? err.message : String(err) }];
     }
@@ -566,6 +671,7 @@ export class SolanaDriver implements ChainDriver {
     assertAddress(wallet, "wallet");
     if (direct) assertAddress(recipient, "recipient");
     if (Date.now() - quote.quotedAt > QUOTE_MAX_AGE_MS) throw new Error("Quote is older than 30 seconds; request a new one");
+    if (isOrderPayload(quote.payload)) return this.buildOrderSwap(quote, wallet, recipient);
 
     const quoted = quote.payload as { inputMint?: unknown; outputMint?: unknown; inAmount?: unknown } | null;
     if (quoted?.inputMint !== toMint(quote.assetIn) || quoted?.outputMint !== toMint(quote.assetOut) || quoted?.inAmount !== quote.amountIn.toString()) {
@@ -586,6 +692,17 @@ export class SolanaDriver implements ChainDriver {
     });
 
     const payload: TxPayload = { txBase64: swap.swapTransaction, lastValidBlockHeight: swap.lastValidBlockHeight, outAsset: quote.assetOut };
+    return [{ label: "swap", payload, recipient: wallet }];
+  }
+
+  /**
+   * The transaction of a Jupiter /order quote (see OrderVenue.build): the one Jupiter built, checked again against the approved intent.
+   * It pays the wallet; a recipient is served by the forward that follows the buy, never by this transaction.
+   */
+  private async buildOrderSwap(quote: SwapQuote, wallet: string, recipient: string): Promise<PreparedTx[]> {
+    if (recipient !== wallet) throw new DirectUnsupportedError("Jupiter's order transactions are not proven for a third party's account");
+    const { txBase64, order } = await this.orderVenue.build(quote, wallet);
+    const payload: TxPayload = { txBase64, lastValidBlockHeight: 0, outAsset: quote.assetOut, order };
     return [{ label: "swap", payload, recipient: wallet }];
   }
 
@@ -825,6 +942,79 @@ export class SolanaDriver implements ChainDriver {
     return [{ label: "transfer", payload }];
   }
 
+  // ── closing token accounts ─────────────────────────────────────────────────
+
+  readonly closeAccountsPerTx = CLOSE_ACCOUNTS_PER_TX;
+
+  /**
+   * Every token account the wallet owns, under both token programs. An entry that isn't the wallet's own or can't be read is left
+   * out, so what is listed is what the wallet may touch. `block` says why an account can't be closed by its owner.
+   */
+  async listTokenAccounts(wallet: string): Promise<TokenAccountInfo[]> {
+    assertAddress(wallet, "wallet");
+    const lists = await Promise.all(
+      (["token", "token-2022"] as const).map(async (program) => {
+        const { value } = await send(
+          this.rpc.getTokenAccountsByOwner(address(wallet), { programId: TOKEN_PROGRAM_IDS[program] }, { encoding: "jsonParsed", commitment: this.commitment }),
+        );
+        return { program, value };
+      }),
+    );
+    const out: TokenAccountInfo[] = [];
+    for (const { program, value } of lists) {
+      for (const entry of value) {
+        const parsed = ParsedTokenAccount.safeParse(entry);
+        if (parsed.success && parsed.data.account.data.parsed.info.owner === wallet) out.push(describeTokenAccount(parsed.data, program));
+      }
+    }
+    return out.sort((a, b) => (a.account < b.account ? -1 : 1));
+  }
+
+  /**
+   * CloseAccount instructions for `accounts`, `closeAccountsPerTx` to a transaction. The destination of the rent and the authority
+   * are the wallet itself, with no way to name anyone else. Every account is read again from the chain and has to be one of the
+   * wallet's own without a `block`; otherwise nothing is built.
+   */
+  async buildCloseAccounts(wallet: string, accounts: string[]): Promise<PreparedTx[]> {
+    assertAddress(wallet, "wallet");
+    const wanted = [...new Set(accounts)];
+    if (wanted.length === 0) throw new Error("No accounts to close");
+    for (const account of wanted) assertAddress(account, "token account");
+    const own = new Map((await this.listTokenAccounts(wallet)).map((a) => [a.account, a]));
+    const infos = wanted.map((account) => {
+      const info = own.get(account);
+      if (!info) throw new Error(`${account} is not a token account of this wallet`);
+      if (info.block) throw new Error(`${account} can't be closed: ${TOKEN_ACCOUNT_BLOCK_TEXT[info.block]}`);
+      return info;
+    });
+
+    const { value: blockhash } = await send(this.rpc.getLatestBlockhash({ commitment: "confirmed" }));
+    const authority = createNoopSigner(address(wallet));
+    const txs: PreparedTx[] = [];
+    for (let i = 0; i < infos.length; i += CLOSE_ACCOUNTS_PER_TX) {
+      const chunk = infos.slice(i, i + CLOSE_ACCOUNTS_PER_TX);
+      const instructions = chunk.map((info) =>
+        getCloseAccountInstruction(
+          { account: address(info.account), destination: address(wallet), owner: authority },
+          { programAddress: TOKEN_PROGRAM_IDS[info.program] },
+        ),
+      );
+      const payload: TxPayload = {
+        ...compileWithFeeVariants(buildMessage(wallet, blockhash, instructions), closeComputeUnits(chunk.length)),
+        lastValidBlockHeight: Number(blockhash.lastValidBlockHeight),
+        close: { accounts: chunk.map((c) => c.account) },
+      };
+      txs.push({ label: "close-accounts", payload });
+    }
+    return txs;
+  }
+
+  /** The fee of the transaction variant sign() picks for `level`: the signature plus the priority fee over this many accounts' compute limit. */
+  async estimateCloseAccountsFee(count: number, level: FeeLevel): Promise<bigint> {
+    const price = level === "economy" ? 0n : TRANSFER_CU_PRICE[level];
+    return BASE_FEE_LAMPORTS + (price * BigInt(closeComputeUnits(count)) + 999_999n) / 1_000_000n;
+  }
+
   /** Exact: the fee of the transaction variant sign() picks for `level` (signature fee plus its priority fee). */
   async estimateTransferFee(wallet: string, asset: string, to: string, level: FeeLevel): Promise<TransferFee> {
     const [probe] = await this.buildTransfer(wallet, asset, to, 1n);
@@ -836,7 +1026,15 @@ export class SolanaDriver implements ChainDriver {
 
   async simulate(tx: PreparedTx, wallet: string): Promise<SimulationResult> {
     const payload = readPayload(tx);
+    if (payload.order) return this.simulateOrder(payload.txBase64, payload.order, wallet);
     if (payload.direct) return this.simulateDirect(payload.txBase64, payload.direct, wallet);
+    if (payload.close) {
+      try {
+        assertSafeCloseAccountsTx(decodeWireTransaction(payload.txBase64), closeIntent(wallet, payload.close.accounts));
+      } catch (err) {
+        return { ok: false, error: `Safety check failed: ${err instanceof Error ? err.message : String(err)}`, fee: null, amountOut: null };
+      }
+    }
     const { value } = await send(
       this.rpc.simulateTransaction(payload.txBase64 as Base64EncodedWireTransaction, {
         encoding: "base64",
@@ -869,6 +1067,56 @@ export class SolanaDriver implements ChainDriver {
       );
     }
     return { ok: value.err === null, error: value.err === null ? null : describeError(value.err), fee, amountOut, logs: value.logs ?? undefined };
+  }
+
+  /**
+   * Proof for a Jupiter /order swap, from the simulation of the exact bytes that will be signed (the market maker's signature is
+   * absent, which the simulation does not verify): the guard runs again, then the balances the simulation shows must be the approved
+   * input out and at least the approved minimum in, with nothing else of the wallet's moving beyond the rent of accounts opened for it.
+   * The wallet pays no network fee on these transactions (the maker does). An order that ran out while it waited is not a failed
+   * simulation: it throws, and the buy is quoted again.
+   */
+  private async simulateOrder(txBase64: string, order: OrderTxPayload, wallet: string): Promise<SimulationResult> {
+    const unsigned = decodeWireTransaction(txBase64);
+    const refused = (error: string): SimulationResult => ({ ok: false, error, fee: null, amountOut: null });
+    if (order.intent.wallet !== wallet) return refused("The order was made for another wallet");
+    let verified: VerifiedOrder;
+    try {
+      verified = await assertSafeOrderTransaction(unsigned, order.intent, {
+        loaded: order.loaded,
+        nowSec: Math.floor(Date.now() / 1000),
+        minTtlSec: SIGN_TIME_MIN_TTL_SEC,
+      });
+    } catch (err) {
+      if (err instanceof SwapGuardError && err.kind === "unsupported" && /expire/.test(err.message))
+        throw new Error("The market maker's quote expired before it was signed; quoting again");
+      return refused(`Safety check failed: ${err instanceof Error ? err.message : String(err)}`);
+    }
+    const { value } = await send(
+      this.rpc.simulateTransaction(txBase64 as Base64EncodedWireTransaction, {
+        encoding: "base64",
+        sigVerify: false,
+        replaceRecentBlockhash: true,
+        commitment: "confirmed",
+      }),
+    );
+    const logs = value.logs ?? undefined;
+    if (value.err !== null) return { ok: false, error: describeError(value.err), fee: null, amountOut: null, logs };
+    if (!value.preBalances || !value.postBalances || !value.preTokenBalances || !value.postTokenBalances)
+      throw new Error("The RPC did not return balances for the simulation; the swap cannot be proven");
+    const proof = proveOrderSwap({
+      wallet,
+      walletIndex: staticAccountKeys(unsigned.messageBytes).indexOf(wallet),
+      intent: order.intent,
+      balances: {
+        preBalances: value.preBalances,
+        postBalances: value.postBalances,
+        preTokenBalances: value.preTokenBalances,
+        postTokenBalances: value.postTokenBalances,
+      },
+      opensAccounts: verified.opensAccounts,
+    });
+    return { ok: proof.ok, error: proof.ok ? null : proof.error, fee: 0n, amountOut: proof.amountOut, logs };
   }
 
   /**
@@ -957,6 +1205,7 @@ export class SolanaDriver implements ChainDriver {
     const payload = readPayload(tx);
     const txBase64 = variantFor(payload, opts?.feeLevel ?? "standard");
     const signer = await createKeyPairSignerFromBytes(key);
+    if (payload.order) return this.signOrder(payload, payload.order, signer);
     const unsigned = decodeWireTransaction(txBase64);
     const required = Object.keys(unsigned.signatures);
     if (required[0] !== signer.address) throw new Error("This transaction was built for a different wallet than the key being used to sign it");
@@ -976,6 +1225,13 @@ export class SolanaDriver implements ChainDriver {
         maxPriorityLamports: RECIPIENT_ACCOUNT_MAX_PRIORITY_LAMPORTS,
       }).catch(refuseToSign);
     }
+    if (payload.close) {
+      try {
+        assertSafeCloseAccountsTx(unsigned, closeIntent(signer.address, payload.close.accounts));
+      } catch (err) {
+        refuseToSign(err);
+      }
+    }
 
     const signed = await signTransaction([signer.keyPair], unsigned);
     return {
@@ -985,7 +1241,32 @@ export class SolanaDriver implements ChainDriver {
     };
   }
 
-  async broadcast(signed: SignedTx): Promise<void> {
+  /**
+   * Signs the wallet's part of a Jupiter /order transaction: the guard runs once more on the bytes about to be signed (against the
+   * addresses resolved when the order was verified), and only the wallet's signature slot is filled. The market maker adds its own in
+   * /execute, so the transaction id (its first signature) is not known yet: `hash` is the wallet's own signature until broadcast() learns it.
+   */
+  private async signOrder(payload: TxPayload, order: OrderTxPayload, signer: Awaited<ReturnType<typeof createKeyPairSignerFromBytes>>): Promise<SignedTx> {
+    const unsigned = decodeWireTransaction(payload.txBase64);
+    if (order.intent.wallet !== signer.address || !(signer.address in unsigned.signatures))
+      throw new Error("This order was made for a different wallet than the key being used to sign it");
+    await assertSafeOrderTransaction(unsigned, order.intent, {
+      loaded: order.loaded,
+      nowSec: Math.floor(Date.now() / 1000),
+      minTtlSec: SIGN_TIME_MIN_TTL_SEC,
+    }).catch(refuseToSign);
+    const partial = await partiallySignTransaction([signer.keyPair], unsigned);
+    const takerSignature = getBase58Decoder().decode(partial.signatures[signer.address]!);
+    return {
+      hash: takerSignature,
+      raw: getBase64EncodedWireTransaction(partial),
+      validity: { lastValidHeight: String(payload.lastValidBlockHeight) },
+      order: { requestId: order.requestId, signedAt: Math.floor(Date.now() / 1000), taker: signer.address, takerSignature },
+    };
+  }
+
+  async broadcast(signed: SignedTx): Promise<BroadcastResult | undefined> {
+    if (signed.order) return this.executeOrder(signed.raw, signed.order.requestId);
     try {
       await send(
         this.rpc.sendTransaction(signed.raw as Base64EncodedWireTransaction, {
@@ -1001,9 +1282,25 @@ export class SolanaDriver implements ChainDriver {
     }
   }
 
+  /**
+   * Hands the wallet-signed order to Jupiter, which adds the market maker's signature, lands it and answers with the transaction's
+   * id. An id is returned whether the transaction succeeded or failed to land: the chain decides which (getTxStatus), never this answer.
+   * No id means Jupiter refused it (an unknown or used request id, an invalid transaction): it throws, and the engine asks again until
+   * the transaction's blockhash is gone, after which the buy is quoted again.
+   */
+  private async executeOrder(raw: string, requestId: string): Promise<BroadcastResult> {
+    const result = await this.jupiter.execute({ signedTransaction: raw, requestId });
+    if (!result.signature)
+      throw new JupiterError(`Jupiter /execute did not land the order (code ${result.code}): ${result.error ?? result.status}`, null, null);
+    return { hash: result.signature };
+  }
+
   async getTxStatus(signed: SignedTx, watch?: { owner: string; asset: string }): Promise<TxStatus> {
-    const sig = signature(signed.hash);
-    const lastValid = signed.validity.lastValidHeight === undefined ? null : BigInt(signed.validity.lastValidHeight);
+    // A Jupiter order has its market maker's signature first: until /execute's answer is stored, its id is found on the chain by the wallet's own.
+    const landed = signed.order ? await this.landedOrderSignature(signed.hash, signed.order) : signed.hash;
+    if (landed === null) return (await this.blockhashAlive(signed.raw)) ? { state: "pending" } : { state: "expired" };
+    const sig = signature(landed);
+    const lastValid = signed.order || signed.validity.lastValidHeight === undefined ? null : BigInt(signed.validity.lastValidHeight);
     // The block height is read before the status: a tx that lands in between then shows up in the status
     // instead of being reported expired.
     const height = lastValid === null ? null : await send(this.rpc.getBlockHeight({ commitment: this.commitment }));
@@ -1011,14 +1308,19 @@ export class SolanaDriver implements ChainDriver {
     const status = value[0];
 
     if (!status) {
-      const expired = height !== null && lastValid !== null && height > lastValid + EXPIRY_MARGIN_BLOCKS;
+      // An order's expiry is its own blockhash's: the one /execute was told to land it with.
+      const expired = signed.order
+        ? !(await this.blockhashAlive(signed.raw))
+        : height !== null && lastValid !== null && height > lastValid + EXPIRY_MARGIN_BLOCKS;
       return expired ? { state: "expired" } : { state: "pending" };
     }
     const level: Commitment = status.confirmationStatus ?? (status.confirmations === null ? "finalized" : "processed");
     if (COMMITMENT_RANK[level] < COMMITMENT_RANK[this.commitment]) return { state: "pending" };
 
     const tx = await send(this.rpc.getTransaction(sig, { encoding: "jsonParsed", maxSupportedTransactionVersion: 1, commitment: this.commitment }));
-    if (status.err !== null) return { state: "failed", fee: tx?.meta?.fee ?? null, error: describeError(status.err) };
+    // The market maker pays the network fee of a Jupiter order, not the wallet.
+    const walletFee = (fee: bigint | null | undefined) => (signed.order ? 0n : (fee ?? null));
+    if (status.err !== null) return { state: "failed", fee: walletFee(tx?.meta?.fee), error: describeError(status.err) };
     if (!tx?.meta) return { state: "pending" };
 
     let amountOut: bigint | null = null;
@@ -1027,6 +1329,13 @@ export class SolanaDriver implements ChainDriver {
       const shape = inspectSignedTransaction(signed.raw);
       if (shape?.kind === "prep") {
         // Creating a token account delivers nothing; the swap that follows is measured on its own.
+      } else if (shape?.kind === "close" && watch.asset === NATIVE) {
+        // Closed accounts pay their rent to the wallet: what it gained, with the fee it paid added back. Not receivedAmount, which
+        // reads a drained wSOL account as swap input and would take the rent of a closed one off again.
+        const ownerIndex = keys.findIndex((k) => k.pubkey === watch.owner);
+        const gained = ownerIndex >= 0 ? lamportDelta(tx.meta, ownerIndex) : null;
+        const paidFee = keys[0]?.pubkey === watch.owner ? tx.meta.fee : 0n;
+        amountOut = gained === null ? null : max(0n, gained + paidFee);
       } else if (shape?.kind === "swap" && keys[0]?.pubkey !== watch.owner && watch.asset !== NATIVE) {
         // A swap that paid somebody else (direct delivery): that owner's token account, found by index in this transaction's own
         // balances, or null when the amount cannot be separated from anything else. The fee belongs to the payer, never to the recipient.
@@ -1037,7 +1346,32 @@ export class SolanaDriver implements ChainDriver {
         amountOut = receivedAmount(tx.meta, watch.owner, watch.asset, ownerIndex >= 0 ? ownerIndex : null, paidFee);
       }
     }
-    return { state: "confirmed", fee: tx.meta.fee, height: status.slot, amountOut };
+    return { state: "confirmed", fee: walletFee(tx.meta.fee) ?? 0n, height: status.slot, amountOut };
+  }
+
+  /**
+   * The id of a Jupiter order's transaction on the chain. After /execute answered, that id is the stored hash. Without that answer
+   * (a restart, a lost response) the hash is still the wallet's own signature, which is also in the landed transaction: it is looked for
+   * among the wallet's newest transactions since it signed. Null when it is not there (yet).
+   */
+  private async landedOrderSignature(hash: string, order: NonNullable<SignedTx["order"]>): Promise<string | null> {
+    if (hash !== order.takerSignature) return hash;
+    const entries = await send(this.rpc.getSignaturesForAddress(address(order.taker), { limit: 20, commitment: this.commitment }));
+    for (const entry of entries) {
+      if (entry.blockTime !== null && Number(entry.blockTime) < order.signedAt - 5) break; // newest first: older than our signature
+      const tx = await send(
+        this.rpc.getTransaction(signature(entry.signature), { encoding: "jsonParsed", maxSupportedTransactionVersion: 1, commitment: this.commitment }),
+      );
+      if (tx?.transaction.signatures.some((s) => String(s) === order.takerSignature)) return entry.signature;
+    }
+    return null;
+  }
+
+  /** Whether the blockhash a signed transaction was built on can still be used by the network (after that it can never land). */
+  private async blockhashAlive(raw: string): Promise<boolean> {
+    const msg = getCompiledTransactionMessageDecoder().decode(decodeWireTransaction(raw).messageBytes);
+    const { value } = await send(this.rpc.isBlockhashValid(msg.lifetimeToken as Blockhash, { commitment: this.commitment }));
+    return value;
   }
 
   // ── token safety ───────────────────────────────────────────────────────────
@@ -1172,6 +1506,40 @@ function compileWithFeeVariants(message: CompilableMessage, computeUnitLimit: nu
       ),
     );
   return { txBase64: compile(), variants: { standard: compile(TRANSFER_CU_PRICE.standard), fast: compile(TRANSFER_CU_PRICE.fast) } };
+}
+
+function closeComputeUnits(accounts: number): number {
+  return CLOSE_CU_BASE + CLOSE_CU_PER_ACCOUNT * accounts;
+}
+
+/** What a close transaction may do: exactly these accounts, rent back to the wallet, at most the fast variant's priority fee. */
+function closeIntent(wallet: string, accounts: readonly string[]) {
+  return { wallet, accounts, maxPriorityLamports: Number((TRANSFER_CU_PRICE.fast * BigInt(closeComputeUnits(accounts.length))) / 1_000_000n) };
+}
+
+function describeTokenAccount(entry: z.infer<typeof ParsedTokenAccount>, program: TokenAccountInfo["program"]): TokenAccountInfo {
+  const { lamports } = entry.account;
+  const { mint, owner, tokenAmount, extensions = [] } = entry.account.data.parsed.info;
+  const amount = BigInt(tokenAmount.amount);
+  const isNative = entry.account.data.parsed.info.isNative === true;
+  const closeAuthority = entry.account.data.parsed.info.closeAuthority ?? null;
+  // A withheld amount that can't be read counts as one: closing an account that holds transfer fees fails on chain.
+  const fees = extensions.find((e) => e.extension === "transferFeeAmount");
+  const withheld = fees === undefined ? null : WithheldFees.safeParse(fees.state);
+  const hasWithheldFees = fees !== undefined && (!withheld?.success || BigInt(withheld.data.withheldAmount) > 0n);
+  const unknownExtension = extensions.some((e) => !HARMLESS_ACCOUNT_EXTENSIONS.has(e.extension));
+  const block: TokenAccountStaticBlock | null =
+    amount > 0n
+      ? "balance"
+      : hasWithheldFees
+        ? "withheld_fees"
+        : closeAuthority !== null && closeAuthority !== owner
+          ? "close_authority"
+          : unknownExtension
+            ? "extension"
+            : null;
+  const rent = isNative ? lamports - amount : lamports;
+  return { account: entry.pubkey, mint, program, owner, amount, isNative, closeAuthority, rentLamports: rent > 0n ? rent : 0n, hasWithheldFees, block };
 }
 
 function directIntent(direct: DirectPayload): DirectSwapIntent {

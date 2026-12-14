@@ -30,7 +30,7 @@ const COLD = "0x1111111111111111111111111111111111111111";
 const STRANGER = "0x2222222222222222222222222222222222222222";
 const STATUSES: ExecutionStatus[] = ["held", "pending", "quoted", "simulated", "signed", "submitted", "confirmed", "failed", "skipped", "cancelled"];
 
-type Method = "GET" | "POST" | "PATCH" | "DELETE";
+type Method = "GET" | "POST" | "PATCH" | "PUT" | "DELETE";
 type Err = { error: string; message: string };
 
 let dir: string;
@@ -1046,5 +1046,93 @@ describe("the event log: repeats grouped, categories", () => {
     expect(scans[0]!.data.wallets.sort()).toEqual(["w0", "w1", "w2"]);
     const money = (await call<{ type: string }[]>("GET", "/api/events?category=financial")).body.filter((e) => e.type === "withdraw");
     expect(money).toHaveLength(2);
+  });
+});
+
+describe("execution venues", () => {
+  type Caps = { chains: { chain: string; venues: { id: string; executable: boolean; note: string }[] }[] };
+  type Venues = { venues: { jupiterOrder: { enabled: boolean; minAdvantageBps: number }; uniswapApi: { enabled: boolean; minAdvantageBps: number } } };
+  const on = { venues: { jupiterOrder: { enabled: true, minAdvantageBps: 120 }, uniswapApi: { enabled: true, minAdvantageBps: 50 } } };
+  const venue = (caps: Caps, chain: string, id: string) => caps.chains.find((c) => c.chain === chain)!.venues.find((v) => v.id === id)!;
+
+  it("are off until the owner turns them on, which no API key can do", async () => {
+    const before = (await call<Caps>("GET", "/api/capabilities")).body;
+    expect(venue(before, "solana", "jupiter-order")).toMatchObject({ executable: false, note: expect.stringMatching(/quotes only/) });
+    expect(venue(before, "ethereum", "uniswap-api")).toMatchObject({ executable: false, note: expect.stringMatching(/not connected/) });
+    expect(before.chains.find((c) => c.chain === "sepolia")!.venues.map((v) => v.id)).not.toContain("uniswap-api");
+
+    expect((await call<Err>("PATCH", "/api/settings", on, await apiKey("admin"))).body).toMatchObject({ error: "forbidden" });
+    expect((await call<Venues>("GET", "/api/settings")).body.venues.jupiterOrder.enabled).toBe(false);
+
+    const saved = await call<Venues>("PATCH", "/api/settings", on);
+    expect(saved.status, JSON.stringify(saved.body)).toBe(200);
+    expect(saved.body.venues).toEqual(on.venues);
+    const after = (await call<Caps>("GET", "/api/capabilities")).body;
+    expect(venue(after, "solana", "jupiter-order")).toMatchObject({ executable: true, note: expect.stringMatching(/at least 1\.2% more than Metis/) });
+    // The Uniswap route also needs its key.
+    expect(venue(after, "ethereum", "uniswap-api")).toMatchObject({ executable: false, note: expect.stringMatching(/not connected/) });
+    await call("PATCH", "/api/settings", {
+      venues: { jupiterOrder: { enabled: false, minAdvantageBps: 50 }, uniswapApi: { enabled: false, minAdvantageBps: 50 } },
+    });
+  });
+
+  it("show the Uniswap route as executable only with its key and the setting", async () => {
+    (app.config as { uniswapApiKey?: string }).uniswapApiKey = "k";
+    try {
+      expect(venue((await call<Caps>("GET", "/api/capabilities")).body, "bsc", "uniswap-api")).toMatchObject({
+        executable: false,
+        note: expect.stringMatching(/quotes only/),
+      });
+      await call("PATCH", "/api/settings", on);
+      expect(venue((await call<Caps>("GET", "/api/capabilities")).body, "bsc", "uniswap-api")).toMatchObject({
+        executable: true,
+        note: expect.stringMatching(/at least 0\.5% more than the on-chain routes.*UniswapX is quoted only/),
+      });
+    } finally {
+      (app.config as { uniswapApiKey?: string }).uniswapApiKey = undefined;
+      await call("PATCH", "/api/settings", {
+        venues: { jupiterOrder: { enabled: false, minAdvantageBps: 50 }, uniswapApi: { enabled: false, minAdvantageBps: 50 } },
+      });
+    }
+  });
+});
+
+describe("provider settings entered in the panel", () => {
+  type View = { items: { id: string; source: string; values: string[] }[]; restartRequired: boolean };
+  it("are owner-only, shown masked, take effect at the next start; a bad URL is refused", async () => {
+    expect((await call("GET", "/api/providers", undefined, await apiKey("admin"))).status).toBe(403);
+    const before = (await call<View>("GET", "/api/providers")).body;
+    expect(before.restartRequired).toBe(false);
+    const saved = await call<View>("PUT", "/api/providers", { jupiterApiKey: "jup-secret-key-12345678" });
+    expect(saved.status, JSON.stringify(saved.body)).toBe(200);
+    const jup = saved.body.items.find((i) => i.id === "jupiter")!;
+    expect(jup).toMatchObject({ source: "panel", values: ["••••5678"] });
+    expect(JSON.stringify(saved.body)).not.toContain("jup-secret-key");
+    expect(saved.body.restartRequired).toBe(false); // the Jupiter key applies at once
+    expect(app.config.jupiterApiKey).toBe("jup-secret-key-12345678");
+    expect((await call<View>("PUT", "/api/providers", { pythApiKey: "pyth-secret-key-87654321" })).body.restartRequired).toBe(true);
+    // RPC endpoints go to the owner's data sources and apply at once.
+    const rpc = await call<View>("PUT", "/api/providers", { rpc: { mock: ["https://rpc.example/key-in-path"] } });
+    expect(rpc.status).toBe(400); // the simulator chain takes no RPC
+    expect((await call<Err>("PUT", "/api/providers", { rpc: { solana: ["ftp://nope.example"] } })).body).toMatchObject({ error: "bad_url" });
+    expect(JSON.stringify(app.store.listEvents({ limit: 20 }))).not.toContain("jup-secret-key");
+  });
+
+  it("include the Uniswap Trading API key: masked, and checked with one small quote", async () => {
+    const saved = await call<View>("PUT", "/api/providers", { uniswapApiKey: "uni-secret-key-87654321" });
+    expect(saved.status, JSON.stringify(saved.body)).toBe(200);
+    expect(saved.body.items.find((i) => i.id === "uniswap")).toMatchObject({ source: "panel", values: ["••••4321"] });
+    expect(JSON.stringify(saved.body)).not.toContain("uni-secret-key");
+    const seen: { url: string; key: string | null }[] = [];
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+      seen.push({ url, key: new Headers(init.headers).get("x-api-key") });
+      return new Response("{}", { status: 401 });
+    });
+    const tested = await call<{ ok: boolean; results: { message: string }[] }>("POST", "/api/providers/test", { id: "uniswap" });
+    vi.unstubAllGlobals();
+    expect(seen).toEqual([{ url: "https://trade-api.gateway.uniswap.org/v1/quote", key: "uni-secret-key-87654321" }]);
+    expect(tested.body).toMatchObject({ ok: false, results: [{ message: "HTTP 401 (the key is refused)" }] });
+    await call("PUT", "/api/providers", { uniswapApiKey: null });
+    expect((await call<Err>("POST", "/api/providers/test", { id: "uniswap" })).body).toMatchObject({ error: "not_set" });
   });
 });

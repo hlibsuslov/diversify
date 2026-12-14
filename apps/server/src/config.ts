@@ -50,6 +50,8 @@ const Env = z.object({
   DIVERSIFY_COOKIE_SECURE: bool.default(false),
   DIVERSIFY_JUPITER_URL: z.string().url().optional(),
   DIVERSIFY_JUPITER_API_KEY: z.string().optional(),
+  /** Uniswap Trading API key (developers.uniswap.org/dashboard): enables the venue's quotes; executing them is a separate setting. */
+  DIVERSIFY_UNISWAP_API_KEY: z.string().optional(),
   DIVERSIFY_COINGECKO_API_KEY: z.string().optional(),
   /** Pyth Hermes API key: enables Pyth's US equity feeds as a second reference price source for tokenized stocks. */
   DIVERSIFY_PYTH_API_KEY: z.string().optional(),
@@ -90,12 +92,15 @@ export interface Config {
   cookieSecure: boolean;
   jupiterUrl: string | undefined;
   jupiterApiKey: string | undefined;
+  uniswapApiKey: string | undefined;
   /** CoinGecko demo key for the market-cap ranking; optional (the keyless limits are enough for one daily sync). */
   coingeckoApiKey: string | undefined;
   pythApiKey: string | undefined;
   pythUrl: string | undefined;
   logLevel: string;
   rpc: Record<ChainKey, string[]>;
+  /** Which provider settings the environment set (they win over the ones entered in the panel). */
+  fromEnv: { rpc: Partial<Record<ChainKey, boolean>>; jupiterApiKey: boolean; uniswapApiKey: boolean; pythApiKey: boolean; coingeckoApiKey: boolean };
   /** Deployed DiversifyVaultFactory per EVM chain (non-custodial mode). Unset = mode unavailable there. */
   vaultFactory: Partial<Record<ChainKey, string>>;
   /** Former ACCRUE_* names in use, one line each: printed once at start-up. */
@@ -141,6 +146,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     cookieSecure: e.DIVERSIFY_COOKIE_SECURE,
     jupiterUrl: e.DIVERSIFY_JUPITER_URL,
     jupiterApiKey: e.DIVERSIFY_JUPITER_API_KEY,
+    uniswapApiKey: e.DIVERSIFY_UNISWAP_API_KEY,
     coingeckoApiKey: e.DIVERSIFY_COINGECKO_API_KEY,
     pythApiKey: e.DIVERSIFY_PYTH_API_KEY,
     pythUrl: e.DIVERSIFY_PYTH_URL,
@@ -159,6 +165,20 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       "bsc-testnet": e.DIVERSIFY_RPC_BSC_TESTNET ?? DEFAULT_RPC["bsc-testnet"],
       "solana-devnet": e.DIVERSIFY_RPC_SOLANA_DEVNET ?? DEFAULT_RPC["solana-devnet"],
       mock: [],
+    },
+    fromEnv: {
+      rpc: {
+        ethereum: e.DIVERSIFY_RPC_ETHEREUM !== undefined,
+        bsc: e.DIVERSIFY_RPC_BSC !== undefined,
+        solana: e.DIVERSIFY_RPC_SOLANA !== undefined,
+        sepolia: e.DIVERSIFY_RPC_SEPOLIA !== undefined,
+        "bsc-testnet": e.DIVERSIFY_RPC_BSC_TESTNET !== undefined,
+        "solana-devnet": e.DIVERSIFY_RPC_SOLANA_DEVNET !== undefined,
+      },
+      jupiterApiKey: e.DIVERSIFY_JUPITER_API_KEY !== undefined,
+      uniswapApiKey: e.DIVERSIFY_UNISWAP_API_KEY !== undefined,
+      pythApiKey: e.DIVERSIFY_PYTH_API_KEY !== undefined,
+      coingeckoApiKey: e.DIVERSIFY_COINGECKO_API_KEY !== undefined,
     },
     deprecatedEnv: deprecated,
   };

@@ -19,17 +19,22 @@ import { errorMessage } from "../chains/registry.ts";
 import { VaultLockedError } from "../vault/vault.ts";
 import { AuthError, LEGACY_SESSION_COOKIE, SESSION_COOKIE, type Principal } from "./auth.ts";
 import { registerAdminRoutes } from "./routes-admin.ts";
+import { registerIconRoutes } from "./routes-icons.ts";
 import { registerIntegrationRoutes } from "./routes-integrations.ts";
 import { registerKeyRoutes } from "./routes-keys.ts";
 import { registerReadyRoute } from "./routes-ready.ts";
 import { registerBookRoutes } from "./routes-book.ts";
 import { registerVaultRoutes } from "./routes-vaults.ts";
 import { registerStrategyRoutes } from "./routes-strategies.ts";
+import { registerTokenAccountRoutes } from "./routes-token-accounts.ts";
 import { registerTradingRoutes } from "./routes-trading.ts";
 import { registerDiagnosticsRoutes } from "./routes-diagnostics.ts";
 import { registerRunRoutes } from "./routes-runs.ts";
 import { registerAssetRoutes } from "./routes-assets.ts";
 import { registerPrimaryRoutes } from "./routes-primary.ts";
+import { registerProviderRoutes } from "./routes-providers.ts";
+import { registerConvertRoutes } from "./routes-convert.ts";
+import { registerCrossChainRoutes } from "./routes-crosschain.ts";
 
 declare module "fastify" {
   interface FastifyRequest {
@@ -55,7 +60,7 @@ const PUBLIC = new Set(["/api/health", "/api/ready", "/api/auth/session", "/api/
 
 /**
  * Owner-only, whatever the API key scope: keys and the phrase, the vault, live mode, moving funds
- * out, the address book (the allowlist of destinations), API keys, integrations, deleting wallets,
+ * out, closing token accounts, the address book (the allowlist of destinations), API keys, integrations, deleting wallets,
  * who may sign in, and data sources (RPC nodes, explorers, checkers).
  * An AI agent with an admin key can configure everything else, but a poisoned token description
  * can never make it exfiltrate funds or secrets.
@@ -67,15 +72,24 @@ const OWNER_ONLY: [RegExp, RegExp][] = [
   [/.*/, /^\/api\/wallets\/[^/]+\/reveal$/],
   [/.*/, /^\/api\/settings\/trading-mode$/],
   [/.*/, /^\/api\/withdraw$/],
+  // Converting balances into one asset and sending it off the wallet is a withdrawal; previewing it only quotes.
+  [/^POST$/, /^\/api\/convert\/execute$/],
   // Where money is returned to on close: the owner's choice alone.
   [/^(PUT|DELETE)$/, /^\/api\/primary-wallets(\/|$)/],
+  // Provider settings hold this installation's service keys: the owner's alone (reading them masked too).
+  [/.*/, /^\/api\/providers(\/|$)/],
   [/.*/, /^\/api\/wallets\/[^/]+\/withdraw-estimate$/],
+  // Reading the token accounts is open to every key; closing them is not.
+  [/.*/, /^\/api\/wallets\/[^/]+\/close-token-accounts$/],
   [/^(POST|PUT|PATCH|DELETE)$/, /^\/api\/address-book(\/|$)/],
   [/.*/, /^\/api\/api-keys(\/|$)/],
   [/^(POST|PUT|PATCH|DELETE)$/, /^\/api\/integrations(\/|$)/],
   [/^DELETE$/, /^\/api\/wallets\/[^/]+$/],
   [/.*/, /^\/api\/auth\/(link|admins)(\/|$)/],
   [/^(POST|PUT|PATCH|DELETE)$/, /^\/api\/settings\/sources(\/|$)/],
+  // Cross-chain: turning bridging on, and every bridge operation (planning, approving, resuming) move or free money across chains.
+  [/^(POST|PUT|PATCH|DELETE)$/, /^\/api\/settings\/cross-chain$/],
+  [/^(POST|PUT|PATCH|DELETE)$/, /^\/api\/crosschain\/bridges(\/|$)/],
   // Writes credits back to the pots: the owner's decision after reading the dry run.
   [/^POST$/, /^\/api\/diagnostics\/reconciliation\/repair$/],
 ];
@@ -87,11 +101,15 @@ export function apiKeyAllowed(scope: Principal["scope"], method: string, url: st
   if (method === "GET") return true;
   const readPosts = [
     /^\/api\/trade\/quote$/,
+    // Convert and send: the plan only (quotes and checks); executing it is the owner's.
+    /^\/api\/convert\/preview$/,
     /^\/api\/strategies\/[^/]+\/preview$/,
     /^\/api\/strategies\/[^/]+\/next-split$/,
     // Tradability: quotes only, nothing moves.
     /^\/api\/tradability$/,
     /^\/api\/baskets\/[^/]+\/tradability$/,
+    // Cross-chain route comparison: quotes and fee estimates only.
+    /^\/api\/crosschain\/preview$/,
     // Replanning: a dry run reads only; applying it checks the admin scope in the route.
     /^\/api\/strategies\/[^/]+\/replan$/,
     /^\/api\/tokens\/[^/]+\/[^/]+\/refresh$/,
@@ -139,7 +157,7 @@ export async function buildServer(app: App): Promise<FastifyInstance> {
     reply.header("x-frame-options", "DENY");
     reply.header("x-content-type-options", "nosniff");
     reply.header("referrer-policy", "no-referrer");
-    // A route's own, stricter policy (the SVG icons) is kept.
+    // A route's own, stricter policy (the icons) is kept.
     if (!reply.hasHeader("content-security-policy")) reply.header("content-security-policy", "frame-ancestors 'none'");
     return payload;
   });
@@ -171,9 +189,14 @@ export async function buildServer(app: App): Promise<FastifyInstance> {
   registerRunRoutes(api, app);
   registerAssetRoutes(api, app);
   registerPrimaryRoutes(api, app);
+  registerConvertRoutes(api, app);
+  registerProviderRoutes(api, app);
+  registerTokenAccountRoutes(api, app);
+  registerCrossChainRoutes(api, app);
   registerStrategyRoutes(api, app);
   registerIntegrationRoutes(api, app);
   registerBookRoutes(api, app);
+  registerIconRoutes(api, app);
   registerVaultRoutes(api, app);
 
   const webDir = app.config.webDir ?? join(import.meta.dirname, "../../../web/dist");

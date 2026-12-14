@@ -47,5 +47,11 @@ export const swapRouterAbi = parseAbi([
   "function unwrapWETH9(uint256 amountMinimum, address recipient) payable",
 ]);
 
+/** Permit2's allowance side: what the Universal Router may pull from a wallet (https://developers.uniswap.org/docs/protocols/permit2/concepts/allowance-transfer). */
+export const permit2Abi = parseAbi([
+  "function allowance(address owner, address token, address spender) view returns (uint160 amount, uint48 expiration, uint48 nonce)",
+  "function approve(address token, address spender, uint160 amount, uint48 expiration)",
+]);
+
 /** Wrapped native coin (WETH9 / WBNB): emitted when the router unwraps the swap output before sending the coin on. */
 export const withdrawalEvent = parseAbiItem("event Withdrawal(address indexed src, uint256 wad)");

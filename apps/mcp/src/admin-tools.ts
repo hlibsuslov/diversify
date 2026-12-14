@@ -52,7 +52,9 @@ const STRATEGY_DOCS: Record<string, string> = {
     "Catch-up speed, basis points of each batch (0-10000) that go to the tokens furthest below their target weight; the rest is split by the weights. Buy-only, never sells. 0 (off, the default for new strategies): every batch by weights, whatever is held. 3000 (gently): every token keeps being bought and the holdings move to the weights over many batches. 10000 (fast): all of each batch to the tokens under target; with maxAssetsPerBuy 1 a small deposit is one swap into the most underweight token. With maxAssetsPerBuy below the number of basket tokens use more than 0, or every batch buys the same highest-weighted tokens. At 0, the tokens a small batch leaves out to stay within the fee limit are owed their share and go first in the next batches. A token taken out of the basket still counts in what is held. Wins over rebalance.",
   rebalance: 'Older form of catchUpBps, still accepted: "weights" = 0, "drift" = 10000. Ignored when catchUpBps is given.',
   maxAssetsPerBuy:
-    'At most this many different tokens per batch (1-20, default 1), or "auto": as many as the fee limit allows. Either way no buy is planned below the smallest one maxFeePct allows (one buy\'s network fee divided by maxFeePct/100), so a small batch makes fewer, larger swaps.',
+    'At most this many different tokens per batch (1-20, default 1), "auto": as many as the fee limit allows, or "all": every token of the basket gets its weight\'s share of every batch. No buy is planned below the smallest one maxFeePct allows (one buy\'s network fee divided by maxFeePct/100). With a number or "auto" a leg below it is dropped and its share goes to the others; with "all" (and in the adaptive and economy modes) it is kept in the pot for its token and bought once what is kept for it is worth a buy.',
+  executionMode:
+    'How eagerly the strategy spends: "instant" (buys what is buyable now within its limits: what strategies made before this setting do), "adaptive" (buys the legs worth their network fee and accumulates the rest per token; the default for a new strategy) or "economy" (like adaptive, but a leg is bought only once its fee is within half of maxFeePct). Leave it out when updating to keep the current mode.',
   schedule:
     'When the pot is spent: {"mode":"per_deposit"} (default) | {"mode":"interval","every":"hour"|"day"|"week","atUtc":"HH:MM","weekday":0-6} | {"mode":"threshold","minBatchUsd":N}.',
   minBatchUsd: "Do not spend the pot until it holds at least this many USD (null = no minimum). Applies to every schedule.",
@@ -67,7 +69,9 @@ const STRATEGY_DOCS: Record<string, string> = {
   maxPriceImpactBps: "Skip a swap whose price impact exceeds this many basis points (default 300 = 3%).",
   minLiquidityUsd: "Skip tokens whose pool liquidity is below this many USD. Null = none.",
   stockRules:
-    '{"tradingHours":"market_hours"|"any","maxPremiumPct":number|null}: stock legs wait for the US session by default and every stock buy must be within maxPremiumPct (default 2) of the underlying share price. Crypto legs are unaffected.',
+    '{"maxPremiumPct":number|null,"tradingHours":"market_hours"|"any","closedMarket":"wait"|"last_close"}: every stock buy must be within maxPremiumPct (default 2) of the underlying share price (null: no premium limit, and then only STRICT_MARKET_HOURS is allowed). tradingHours and closedMarket are the older form of pricingPolicy, still read: when you send only these, pricingPolicy follows them. Crypto legs are unaffected.',
+  pricingPolicy:
+    'When and against which price tokenized stocks are bought; crypto legs are unaffected. "STRICT_MARKET_HOURS" (the default): only in the regular US session (09:30-16:00 New York), with a current reference price. "EXTENDED_HOURS": also pre-market and after-hours (04:00-20:00 New York), only with a current extended-hours reference price; while no reference source prices those hours (get_capabilities: extendedHours) it behaves exactly like STRICT_MARKET_HOURS. "ADAPTIVE": the regular session as above, and outside it only when two independent current reference prices agree within the premium limit. "TWENTY_FOUR_SEVEN_VERIFIED": any time, but only with a verified current reference price, never without one. Every policy but STRICT_MARKET_HOURS needs stockRules.maxPremiumPct. Changing it is a change of plan: unsigned buys planned under the old one are replanned. When both it and stockRules are sent, the policy wins; the older fields are stored to match.',
   dex: '"auto" (default, best quote across the chain\'s DEXes) or one DEX id.',
   destination:
     '{"mode":"hold"} keeps bought tokens in the wallet (default, the only value an agent key may create with). {"mode":"forward","address":"...","delivery":"forward"|"direct_or_defer"|"direct_or_forward"} sends them to an address-book address (list_address_book): "forward" buys to the wallet and sends on, "direct_or_defer" pays the address in the swap itself and waits where a route cannot, "direct_or_forward" does the same but forwards where a route cannot. The owner sets this in the panel: an API key, whatever its scope, is refused when it creates a strategy with a forward destination or changes the address or policy of an existing one (resend the current destination unchanged to edit other fields).',
@@ -101,7 +105,7 @@ const BASKET_DOCS = {
   description: "Short description (up to 300 characters).",
   sector: 'Sector or theme label for grouping, e.g. "AI", "Blue chips", "US tech stocks".',
   items:
-    "1-20 tokens: [{token: address, weightBps}]. Weights are basis points and must add up to exactly 10000 (100%); each token once. Tokens are added to the catalog and risk-checked when the basket is saved.",
+    "1-20 tokens: [{token: address, weightBps, alternatives?: [address]}]. Weights are basis points and must add up to exactly 10000 (100%); each token once. Tokens are added to the catalog and risk-checked when the basket is saved. `alternatives` (up to 5, optional) lists other tokens of the same chain that stand for the same thing, chosen by the owner: the planner buys the first one that is not set aside only while the item's own token is, and never a token that is not listed. What the alternatives hold counts toward the item's weight.",
 };
 
 function definedOnly(values: Record<string, unknown>): Record<string, unknown> {
@@ -219,7 +223,7 @@ export function adminTools(): Tool[] {
       name: "update_strategy",
       title: "Update a strategy",
       description:
-        "Change a strategy's configuration. Pass only the fields to change; omitted fields keep their value, nested objects (allocation, schedule, stockRules, destination) are replaced whole. This never changes whether the strategy is enabled (use set_strategy_enabled). Changing an enabled strategy takes effect on its next batch: get the human's approval first. Needs the admin scope.",
+        "Change a strategy's configuration. Pass only the fields to change; omitted fields keep their value, nested objects (allocation, schedule, stockRules, destination) are replaced whole. To change when stocks are bought, send pricingPolicy. This never changes whether the strategy is enabled (use set_strategy_enabled). Changing an enabled strategy takes effect on its next batch: get the human's approval first. Needs the admin scope.",
       inputSchema: strategyUpdateShape(),
       annotations: CHANGES,
       async run(args, { api }) {

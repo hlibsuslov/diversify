@@ -1,10 +1,10 @@
 import {
+  AssetRepresentationGroup,
   BenchmarkReport,
   BenchmarkRequest,
   CHAINS,
   Capabilities,
   Operation,
-  TokenQuery,
   Tradability,
   TradabilityRequest,
   normalizeAsset,
@@ -12,6 +12,7 @@ import {
 } from "@diversify/shared";
 import { z } from "zod";
 import type { App } from "../app.ts";
+import { representationsOf } from "../engine/representations.ts";
 import { DEFAULT_SIZES_USD, assessTradability, lastTradability } from "../engine/tradability.ts";
 
 /** Token × size pairs one assessment may quote (each is a buy, a sell and a read-only quote). */
@@ -34,6 +35,7 @@ import { benchmarkReports, runBenchmark } from "../engine/benchmark.ts";
 export function registerAssetRoutes(r: ZodApi, app: App): void {
   r.get("/api/capabilities", { schema: { response: { 200: Capabilities } } }, async () => {
     const enabled = (Object.keys(CHAINS) as ChainKey[]).filter((c) => app.chains.enabled(c));
+    const settings = app.store.getSettings().venues;
     const venues = (chain: ChainKey) => {
       const kind = CHAINS[chain].kind;
       if (kind === "solana")
@@ -41,11 +43,30 @@ export function registerAssetRoutes(r: ZodApi, app: App): void {
           { id: "jupiter-metis", executable: true, note: "Jupiter Swap API: AMM and aggregator routes, checked and signed here" },
           {
             id: "jupiter-order",
-            executable: false,
-            note: "Jupiter Swap API V2 /order (formerly Ultra): also RFQ market makers and other aggregators (Ondo tokens trade there in market hours); quotes only, its transactions can't be checked by the swap guard yet",
+            executable: settings.jupiterOrder.enabled,
+            note: settings.jupiterOrder.enabled
+              ? `Jupiter Swap API V2 /order + /execute: RFQ market makers (JupiterZ; Ondo tokens trade there in market hours). Used when it pays at least ${settings.jupiterOrder.minAdvantageBps / 100}% more than Metis and its transaction passes the order guard; bought to the wallet, forwarded afterwards if need be`
+              : "Jupiter Swap API V2 /order (formerly Ultra): quotes only until venues.jupiterOrder is turned on in Settings. OKX and DFlow routes are never used: their transactions can't be verified",
           },
         ];
-      if (kind === "evm") return CHAINS[chain].dexes.map((d) => ({ id: d, executable: true, note: "on-chain quoter, router pinned in code" }));
+      if (kind === "evm") {
+        const own = CHAINS[chain].dexes.map((d) => ({ id: d, executable: true, note: "on-chain quoter, router pinned in code" }));
+        // The Trading API covers the chains whose Universal Router is pinned; its key is what makes it available at all.
+        if (!app.chains.uniswapRouterPinned(chain)) return own;
+        const keyed = Boolean(app.config.uniswapApiKey);
+        return [
+          ...own,
+          {
+            id: "uniswap-api",
+            executable: keyed && settings.uniswapApi.enabled,
+            note: !keyed
+              ? "Uniswap Trading API: not connected (needs DIVERSIFY_UNISWAP_API_KEY)"
+              : settings.uniswapApi.enabled
+                ? `Uniswap Trading API classic routes (V2/V3 pools) through the Universal Router, used when they pay at least ${settings.uniswapApi.minAdvantageBps / 100}% more than the on-chain routes; exact-amount approvals, bought to the wallet. UniswapX is quoted only`
+                : "Uniswap Trading API: quotes only until venues.uniswapApi is turned on in Settings; UniswapX is never executed",
+          },
+        ];
+      }
       return [{ id: "simulator", executable: true, note: "in-memory pools, no real funds" }];
     };
     const rows = app.store.db
@@ -59,11 +80,20 @@ export function registerAssetRoutes(r: ZodApi, app: App): void {
       referencePrices: app.catalog.references.status().map((p) => ({
         id: p.id,
         configured: p.configured,
+        extendedHours: app.catalog.references.coversExtendedHours(p.id),
         note:
           p.id === "pyth" ? "Pyth US equity feeds (needs DIVERSIFY_PYTH_API_KEY)" : "issuer API (xStocks; Ondo tokens use the xStocks price of the same share)",
       })),
       issuers: rows.map((r) => ({ provider: r.provider ?? "unknown", chain: r.chain, tokens: Number(r.n), withLiquidity: Number(r.liq) })),
-      features: ["one-time runs", "unavailableFunds keep/redistribute", "closedMarket wait/last_close", "tradability (buy and sell quotes)", "reconciliation"],
+      features: [
+        "one-time runs",
+        "unavailableFunds keep/redistribute",
+        "closedMarket wait/last_close",
+        "pricing policies (STRICT_MARKET_HOURS, EXTENDED_HOURS, ADAPTIVE, TWENTY_FOUR_SEVEN_VERIFIED)",
+        "tradability (buy and sell quotes)",
+        "catalog availability filters",
+        "reconciliation",
+      ],
     };
   });
 
@@ -173,52 +203,9 @@ export function registerAssetRoutes(r: ZodApi, app: App): void {
     return op;
   });
 
-  const Representation = z.object({
-    underlying: z.string(),
-    isin: z.string().nullable(),
-    representations: z.array(
-      z.object({
-        chain: z.string(),
-        address: z.string(),
-        symbol: z.string(),
-        provider: z.string(),
-        multiplier: z.number().nullable(),
-        halted: z.boolean(),
-        liquidityUsd: z.number().nullable(),
-        tradability: z.object({ status: z.string(), maxTradableUsd: z.number().nullable(), checkedAt: z.string() }).nullable(),
-      }),
-    ),
-  });
   r.get(
     "/api/assets/representations",
-    { schema: { querystring: z.object({ query: z.string().min(1).max(64) }), response: { 200: z.array(Representation) } } },
-    async (req) => {
-      // Tokens of one underlying share are grouped by its ticker (and ISIN where the issuer gives it): never treated as one asset,
-      // each keeps its issuer, chain, multiplier and its own assessment.
-      const q = req.query.query.trim().toUpperCase();
-      const page = app.store.queryTokens(TokenQuery.parse({ q: req.query.query, assetClass: "stock", limit: 200, relevance: true }));
-      const groups = new Map<string, z.infer<typeof Representation>>();
-      for (const t of page.items) {
-        const stock = t.stock;
-        if (!stock) continue;
-        const ticker = stock.ticker.toUpperCase();
-        if (q.length <= 6 && ticker !== q && !t.name.toUpperCase().includes(q)) continue;
-        const g = groups.get(ticker) ?? { underlying: ticker, isin: stock.isin, representations: [] };
-        g.isin ??= stock.isin;
-        const last = lastTradability(app.store, t.chain, t.address);
-        g.representations.push({
-          chain: t.chain,
-          address: normalizeAsset(t.chain, t.address),
-          symbol: t.symbol,
-          provider: stock.provider,
-          multiplier: stock.multiplier,
-          halted: stock.halted,
-          liquidityUsd: t.market?.liquidityUsd ?? null,
-          tradability: last ? { status: last.status, maxTradableUsd: last.maxTradableUsd, checkedAt: last.checkedAt } : null,
-        });
-        groups.set(ticker, g);
-      }
-      return [...groups.values()];
-    },
+    { schema: { querystring: z.object({ query: z.string().min(1).max(64) }), response: { 200: z.array(AssetRepresentationGroup) } } },
+    async (req) => representationsOf(app.store, req.query.query),
   );
 }

@@ -115,6 +115,9 @@ flowchart LR
 transaction formats. The engine works with opaque cursors, `SwapQuote`, `PreparedTx`, `SignedTx`, `TxStatus`.
 Adding a chain = implementing this interface and registering it.
 
+Moving USDC between chains (the read-only route planner, and bridge operations through Circle's CCTP) is a separate, owner-gated
+layer on top of the drivers: off by default, one persisted state machine per transfer. See [CROSS_CHAIN.md](CROSS_CHAIN.md).
+
 Drivers must:
 - return deterministic deposit ids (tx hash + log index) for the same scan range;
 - exclude transfers initiated by the wallet itself (our own swap outputs are not deposits);
@@ -156,9 +159,20 @@ stateDiagram-v2
     confirmed --> [*]
 ```
 
-Executions are created as `pending`: batch legs and gas top-ups by the scheduler, manual buys and withdrawals by the
-API, forwards by the executor after a confirmed buy. A signed transaction stays `signed` while the kill switch or the
+Executions are created as `pending`: batch legs and gas top-ups by the scheduler, manual buys, withdrawals and
+account closings (`close_accounts`, below) by the API, forwards by the executor after a confirmed buy. A signed transaction stays `signed` while the kill switch or the
 live switches block its first broadcast. No current code creates `held`; the API can still release or cancel one.
+
+Reclaiming account deposits (Solana). A token account holds a rent deposit of about 0.002 SOL, which closing it returns.
+`POST /api/wallets/:id/close-token-accounts` (owner only, idempotent by key) queues one `close_accounts` execution per
+transaction (at most 20 accounts each) and goes through the same prepare, simulate, sign, send and track path as a
+withdrawal. Only the wallet's own empty accounts are ever offered or closed, and the request carries no address: the rent
+returns to the wallet itself, which is also the only authority. An account is kept when it holds tokens, withheld
+Token-2022 transfer fees, a close authority other than the wallet or an extension that can block closing, when a strategy
+of the wallet (not closed) buys, pays with or keeps the token, when another strategy delivers it to this wallet, or when
+an open buy or transfer moves it. The executor reads the chain and the strategies again right before building, leaves
+out what changed since, and the driver refuses to sign anything but CloseAccount instructions of the two token
+programs that name an approved account, the wallet as destination and the wallet as the only authority.
 
 Errors, restarts and the operator's actions:
 
@@ -265,7 +279,13 @@ one leg keeps accumulating, with the amounts in the waiting reason, and so does 
 asset of the pot too small to pay for the legs stays in it. With catch-up off, the tokens a batch leaves out are owed
 their share (`owed:<strategy>`) and go first next time; a buy sent back to the pot is owed again. A gas top-up comes
 out of a batch that buys anything at all, sized back to the reserve plus the fees of the swaps planned; its own fee
-counts against the limit, and it never shrinks a leg below the smallest. Outside the US session a strategy's stock legs
+counts against the limit, and it never shrinks a leg below the smallest. With `maxAssetsPerBuy` "all", or a strategy in the adaptive
+or economy execution mode (`engine/execution-mode.ts`), a leg below the smallest is held instead of dropped: the batch keeps every
+token's weighted share, buys the legs worth their fee and leaves the others' money in the pot reserved for their token
+(`held`, like a token set aside under policy "keep"); a token the batch buys anyway takes its reserve along, and a reserve alone
+worth a buy is spent on the next tick. A pot in which no share is worth a buy waits whole. Economy asks for half of `maxFeePct`.
+A basket item's `alternatives` stand in for its token while that is set aside (the plan keeps the item, the buy is of the first
+alternative that isn't set aside; `params.basketToken` records the item). Outside the US session a strategy's stock legs
 are planned with the rest of the batch but may not start before the next open; a batch of stock legs only keeps
 accumulating. Run now skips the market hours, not the fee limit.
 

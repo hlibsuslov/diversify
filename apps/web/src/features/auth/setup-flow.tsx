@@ -22,12 +22,14 @@ import { ChainIcon } from "@/components/common/chain-icon";
 import { ErrorState } from "@/components/common/states";
 import { useAddressBook } from "@/hooks/use-address-book";
 import { useOverview } from "@/hooks/use-overview";
+import { useProviders } from "@/hooks/use-providers";
 import { useSession } from "@/hooks/use-session";
 import { useVault } from "@/hooks/use-vault";
 import { MAINNET_KEYS, ORDERED_CHAIN_KEYS } from "@/lib/chains";
 import { shortMiddle } from "@/lib/format";
 import { useT, type MessageKey } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
+import { ConnectionsPanel } from "@/features/settings/connections-panel";
 import { AddDestinationDialog } from "@/features/wallets/add-destination-dialog";
 import { SeedFlow } from "@/features/wallets/security/seed-flow";
 import { QuietShell } from "./auth-layout";
@@ -38,13 +40,14 @@ import { getSetupFlag, setSetupFlag } from "./setup-flag";
 /** Docker upgrades from 0.2.x mount a new, empty volume unless the old data is brought along: what to do then. */
 const UPGRADE_GUIDE = "https://github.com/hlibsuslov/diversify/blob/main/UPGRADING.md";
 
-type StepId = "password" | "phrase" | "destinations" | "done";
-/** One path: password, bot wallets, where bought assets go, done. Sign-in wallets are managed from the account menu. */
-const STEPS: StepId[] = ["password", "phrase", "destinations", "done"];
+type StepId = "password" | "phrase" | "destinations" | "connections" | "done";
+/** One path: password, bot wallets, where bought assets go, your own RPC endpoints and keys, done. Sign-in wallets are managed from the account menu. */
+const STEPS: StepId[] = ["password", "phrase", "destinations", "connections", "done"];
 const LABELS: Record<StepId, MessageKey> = {
   password: "auth.setup.stepPassword",
   phrase: "auth.setup.stepPhrase",
   destinations: "auth.setup.stepDestinations",
+  connections: "auth.setup.stepConnections",
   done: "auth.setup.stepDone",
 };
 
@@ -94,13 +97,14 @@ function SetupFlow({ onExit, onLater }: { onExit: () => void; onLater: () => voi
         {step === "password" && <PasswordStep />}
         {step === "phrase" && <PhraseStep next={next} onLater={onLater} />}
         {step === "destinations" && <DestinationsStep next={next} />}
+        {step === "connections" && <ConnectionsStep next={next} />}
         {step === "done" && <DoneStep onExit={onExit} />}
       </div>
     </QuietShell>
   );
 }
 
-/** Four quiet segments, filled up to the current step. The step names are for screen readers; the heading names the step on screen. */
+/** One quiet segment per step, filled up to the current one. The step names are for screen readers; the heading names the step on screen. */
 function StepHeader({ steps, index }: { steps: StepId[]; index: number }) {
   const t = useT();
   // On the last screen everything is finished, including the last step itself.
@@ -123,7 +127,7 @@ function StepHeader({ steps, index }: { steps: StepId[]; index: number }) {
   );
 }
 
-/** Where we are ("Step 2 of 4"), what this step is, and why it is asked for. */
+/** Where we are ("Step 2 of 5"), what this step is, and why it is asked for. */
 function Heading({ step, title, children }: { step: StepId; title: string; children?: ReactNode }) {
   const t = useT();
   return (
@@ -336,6 +340,27 @@ function DestinationsStep({ next }: { next: () => void }) {
         </Button>
       </Actions>
       <AddDestinationDialog open={adding !== null} onOpenChange={(o) => !o && setAdding(null)} chain={adding ?? undefined} />
+    </>
+  );
+}
+
+// ---------- 4. Connections (optional) ----------
+
+function ConnectionsStep({ next }: { next: () => void }) {
+  const t = useT();
+  const providers = useProviders();
+  const saved = providers.data?.items.some((item) => item.source === "panel") ?? false;
+  return (
+    <>
+      <Heading step="connections" title={t("auth.setup.connectionsTitle")}>
+        {t("auth.setup.connectionsDesc")}
+      </Heading>
+      <ConnectionsPanel layout="step" />
+      <Actions>
+        <Button variant={saved ? "default" : "outline"} size="lg" className="h-10" onClick={next}>
+          {saved ? t("common.continue") : t("common.skip")}
+        </Button>
+      </Actions>
     </>
   );
 }

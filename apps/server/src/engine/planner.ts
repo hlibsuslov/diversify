@@ -60,7 +60,14 @@ export function basketTokens(
 ): Set<string> {
   const ids = s.allocation.mode === "basket" ? [s.allocation.basketId!] : (s.allocation.basketIds ?? []);
   const out = new Set<string>();
-  for (const id of ids) for (const item of store.getBasket(id)?.items ?? []) if (item.token !== CASH) out.add(normalizeAsset(s.chain, item.token));
+  for (const id of ids) {
+    for (const item of store.getBasket(id)?.items ?? []) {
+      if (item.token === CASH) continue;
+      out.add(normalizeAsset(s.chain, item.token));
+      // Logical baskets: the alternatives are bought for the item, so they are as much the basket's as the item's own token.
+      for (const alt of item.alternatives ?? []) out.add(normalizeAsset(s.chain, alt));
+    }
+  }
   return out;
 }
 

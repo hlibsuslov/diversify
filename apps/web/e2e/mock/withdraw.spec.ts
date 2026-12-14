@@ -1,6 +1,6 @@
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "../support/fixtures.ts";
-import { t } from "../support/i18n.ts";
+import { t, tPlural } from "../support/i18n.ts";
 
 // The dev mock's Ethereum data: two saved addresses and four other wallets, one of them the sender. Of the other wallets
 // only those whose key the server holds may receive, the one a strategy uses first; the watch-only one is not offered.
@@ -9,22 +9,51 @@ const OWN = ["Daily stocks and blue chips", "Spare address"];
 // Main deposits holds 1.284 ETH; the mock charges 0.000042 ETH for a transfer and, like the engine on EVM, keeps three
 // times that for it, so 1.283874 ETH can be sent.
 const MAX_ETH = "1.283874";
+const SOMEONE = "0x1111111111111111111111111111111111111111";
+const MAIN_ADDRESS = "0x8c3F2a6B9D41e07a5E2cF0b17d9A4E63b5f1A2d7";
 
 async function openSend(page: Page, path = "/wallets") {
   await page.goto(path);
-  const actions = page.getByRole("button", { name: t("wallets.card.actions", { label: "Main deposits" }) });
-  await expect(actions).toBeVisible();
+  const send = page.getByRole("button", { name: t("wallets.card.sendAria", { label: "Main deposits" }), exact: true });
+  await expect(send).toBeVisible();
   // The window picks what to send from the wallet's balances when it opens: let them load first.
   await expect(page.getByRole("status", { name: t("wallets.card.loadingBalances") })).toHaveCount(0);
-  await actions.click();
-  await page.getByRole("menuitem", { name: t("wallets.card.withdraw") }).click();
-  return page.getByRole("dialog", { name: t("wallets.transfer.title", { label: "Main deposits" }) });
+  await send.click();
+  const dialog = page.getByRole("dialog", { name: t("wallets.transfer.title", { label: "Main deposits" }) });
+  await expect(dialog.getByRole("status", { name: t("wallets.card.loadingBalances") })).toHaveCount(0);
+  return dialog;
 }
 
-test("withdraw: the recipient is a saved address or one of your wallets, never a typed one", async ({ page }) => {
+const mode = (dialog: Locator, key: "Single" | "Multiple" | "All") => dialog.getByRole("radio", { name: t(`wallets.transfer.mode${key}`), exact: true });
+const next = (dialog: Locator) => dialog.getByRole("button", { name: t("wallets.transfer.next"), exact: true });
+const review = (dialog: Locator) => dialog.getByRole("button", { name: t("wallets.transfer.review"), exact: true });
+const toConfirm = (dialog: Locator) => dialog.getByRole("button", { name: t("wallets.transfer.toConfirm") });
+const confirm = (dialog: Locator) => dialog.getByRole("button", { name: t("wallets.transfer.confirm") });
+// The current step's name (its number is a separate, hidden mark).
+const step = (dialog: Locator) =>
+  dialog
+    .getByRole("list", { name: t("wallets.transfer.stepsLabel") })
+    .locator('[aria-current="step"] > span')
+    .last();
+const amountOf = (dialog: Locator, symbol: string) => dialog.getByRole("textbox", { name: t("wallets.transfer.amountOf", { symbol }) });
+
+test("withdraw: the recipient is picked from saved addresses and your wallets, never chosen for you", async ({ page }) => {
   const dialog = await openSend(page);
 
-  await test.step("only saved addresses and own wallets on the same chain are offered, strategy wallets first", async () => {
+  await test.step("What starts with nothing chosen; All lines up every token and lets the owner go on", async () => {
+    await expect(step(dialog)).toHaveText(t("wallets.transfer.stepWhat"));
+    await expect(next(dialog)).toBeDisabled();
+    await expect(dialog).toContainText(t("wallets.transfer.pickAsset"));
+    const assets = dialog.getByRole("radiogroup", { name: t("wallets.transfer.what") }).getByRole("radio");
+    await expect(assets).toHaveCount(3);
+    await mode(dialog, "All").click();
+    await expect(dialog).toContainText(t("wallets.transfer.allNote", { symbol: "ETH" }));
+    await expect(next(dialog)).toBeEnabled();
+    await next(dialog).click();
+  });
+
+  await test.step("only saved addresses and own wallets on the same chain are offered, strategy wallets first, none picked", async () => {
+    await expect(step(dialog)).toHaveText(t("wallets.transfer.stepTo"));
     const own = dialog.getByRole("list", { name: t("wallets.transfer.ownWallets") }).getByRole("radio");
     const saved = dialog.getByRole("list", { name: t("wallets.transfer.addressBook") }).getByRole("radio");
     await expect(own).toHaveCount(OWN.length);
@@ -34,31 +63,34 @@ test("withdraw: the recipient is a saved address or one of your wallets, never a
     // The strategy wallet names its strategy and shows what it holds.
     await expect(own.first()).toContainText("· Daily stocks and blue chips");
     await expect(own.first()).toContainText("$");
-    // Not the sender itself, not a watch-only wallet, nothing from another chain, and no box to type an address into.
+    // Not the sender itself, not a watch-only wallet, nothing from another chain, and no box to type an address into until asked.
     const to = dialog.getByRole("radiogroup", { name: t("wallets.transfer.to") }).getByRole("radio");
     await expect(to.filter({ hasText: "Main deposits" })).toHaveCount(0);
     await expect(to.filter({ hasText: "Cold storage (watch)" })).toHaveCount(0);
     await expect(to.filter({ hasText: "BNB hardware wallet" })).toHaveCount(0);
     await expect(dialog.getByRole("textbox")).toHaveCount(0);
-    await expect(dialog.getByRole("button", { name: t("wallets.transfer.review") })).toBeDisabled();
-    await expect(dialog.getByRole("radio", { name: new RegExp(`^${t("wallets.transfer.allTokens", { count: 2 }).replace(/[()]/g, "\\$&")}`) })).toHaveAttribute(
-      "aria-checked",
-      "true",
-    );
+    // Nothing is picked for the owner.
+    expect(await to.evaluateAll((els) => els.every((el) => el.getAttribute("aria-checked") === "false"))).toBe(true);
+    await expect(review(dialog)).toBeDisabled();
   });
 
   await test.step("sending to one of your wallets goes through, and the dialog follows it until it is confirmed", async () => {
     await dialog.getByRole("radio", { name: /^Spare address/ }).click();
-    await dialog.getByRole("button", { name: t("wallets.transfer.review") }).click();
+    await review(dialog).click();
+    await expect(step(dialog)).toHaveText(t("wallets.transfer.stepReview"));
     await expect(dialog).toContainText(`Spare address · ${t("wallets.transfer.yourWallet")}`);
+    await toConfirm(dialog).click();
+    await expect(step(dialog)).toHaveText(t("wallets.transfer.stepConfirm"));
     await expect(dialog).toContainText(t("wallets.withdraw.paper"));
-    await dialog.getByRole("button", { name: t("wallets.transfer.confirm") }).click();
+    await confirm(dialog).click();
     const progress = dialog.getByRole("list", { name: t("wallets.transfer.progress") });
     await expect(progress).toHaveCount(2); // one per token
     for (const one of await progress.all()) {
       await expect(one.locator('[aria-current="step"]')).toHaveText(t("wallets.transfer.confirmedStep"));
     }
     await expect(dialog).toContainText(t("wallets.withdraw.noFundsMoved"));
+    // The window can be closed any time; Activity shows what goes on.
+    await expect(dialog.getByRole("link", { name: t("wallets.transfer.openActivity") })).toHaveAttribute("href", "/activity?type=withdraw");
     await dialog.getByRole("button", { name: t("common.done") }).click();
     await expect(dialog).toBeHidden();
   });
@@ -79,14 +111,17 @@ test("withdraw: the recipient is a saved address or one of your wallets, never a
 test("withdraw: Max takes the network fee off the chain's coin, and the chips split what can be sent", async ({ page }) => {
   const dialog = await openSend(page);
   await dialog.getByRole("radio", { name: /^ETH/ }).click();
-  const amount = dialog.getByRole("textbox", { name: t("wallets.withdraw.amount") });
-  await expect(dialog).toContainText(t("wallets.transfer.balance", { amount: "1.284", symbol: "ETH" }));
+  const amount = amountOf(dialog, "ETH");
+  await expect(dialog).toContainText(t("wallets.transfer.availableOf", { amount: "1.284" }));
+  await expect(dialog).toContainText(t("wallets.transfer.rowEnter"));
 
-  await test.step("the chips are shares of what can be sent", async () => {
+  await test.step("the chips are shares of what can be sent, and the fee is estimated", async () => {
     await dialog.getByRole("button", { name: t("wallets.transfer.chipLabel", { pct: 50 }) }).click();
     await expect(amount).toHaveValue("0.641937");
     await dialog.getByRole("button", { name: t("wallets.transfer.chipLabel", { pct: 25 }) }).click();
     await expect(amount).toHaveValue("0.3209685");
+    await expect(dialog).toContainText(t("wallets.transfer.feeOf", { fee: "0.000042", symbol: "ETH" }));
+    await expect(dialog).toContainText(t("wallets.transfer.rowReady"));
   });
 
   await test.step("Max is the balance less the fee, and says so", async () => {
@@ -101,20 +136,37 @@ test("withdraw: Max takes the network fee off the chain's coin, and the chips sp
     await expect(dialog).not.toContainText(t("wallets.transfer.maxNote", { amount: MAX_ETH, symbol: "ETH", fee: "0.000042" }));
   });
 
-  await test.step("the review shows from, to, what arrives and the fee; the whole balance arrives less the fee", async () => {
+  await test.step("an amount that cannot be sent says why and holds the step", async () => {
+    await amount.fill("2");
+    await expect(dialog).toContainText(t("wallets.transfer.rowAbove"));
+    await expect(next(dialog)).toBeDisabled();
+    await amount.fill("abc");
+    await expect(dialog).toContainText(t("wallets.transfer.rowInvalid"));
+    await expect(next(dialog)).toBeDisabled();
+  });
+
+  await test.step("the review shows from, to, network, what arrives, the fee, the transactions and what stays; the whole balance arrives less the fee", async () => {
     await amount.fill("1.284");
+    await next(dialog).click();
     await dialog.getByRole("radio", { name: /^Cold storage \(Ledger\)/ }).click();
-    await dialog.getByRole("button", { name: t("wallets.transfer.review") }).click();
+    await review(dialog).click();
     const facts = dialog.getByRole("definition");
     await expect(facts.nth(0)).toContainText("Main deposits");
     await expect(facts.nth(1)).toContainText("Cold storage (Ledger)");
-    await expect(facts.nth(2)).toContainText(`${MAX_ETH} ETH`);
-    await expect(facts.nth(3)).toContainText(t("wallets.transfer.feeValue", { fee: "0.000042", symbol: "ETH" }));
+    await expect(facts.nth(1)).toContainText("0x5ad3b8e1");
+    await expect(facts.nth(2)).toContainText("Ethereum");
+    await expect(facts.nth(3)).toContainText(`${MAX_ETH} ETH`);
+    await expect(facts.nth(4)).toContainText(t("wallets.transfer.feeValue", { fee: "0.000042", symbol: "ETH" }));
+    await expect(facts.nth(5)).toContainText(tPlural("wallets.transfer.transactionsCount", 1));
+    // The tokens stay, and the coin keeps what the fee reserve leaves.
+    await expect(facts.nth(6)).toContainText("LINK");
+    await expect(facts.nth(6)).toContainText("USDC");
     await expect(dialog).toContainText(t("wallets.transfer.minusFee", { amount: MAX_ETH, symbol: "ETH" }));
   });
 
   await test.step("after sending, the dialog shows the amount sent and its progress", async () => {
-    await dialog.getByRole("button", { name: t("wallets.transfer.confirm") }).click();
+    await toConfirm(dialog).click();
+    await confirm(dialog).click();
     await expect(dialog).toContainText(`${MAX_ETH} ETH`);
     await expect(dialog).toContainText(t("wallets.transfer.sentMinusFee"));
     await expect(dialog.getByRole("list", { name: t("wallets.transfer.progress") }).locator('[aria-current="step"]')).toHaveText(
@@ -123,12 +175,158 @@ test("withdraw: Max takes the network fee off the chain's coin, and the chips sp
   });
 });
 
-test("withdraw: in live mode the review says once, calmly, that it moves real funds", async ({ page }) => {
+test("withdraw: several tokens, each with its own amount, with Select all and Deselect all", async ({ page }) => {
+  const dialog = await openSend(page);
+  await mode(dialog, "Multiple").click();
+  const rows = dialog.getByRole("checkbox");
+  await expect(rows).toHaveCount(3);
+
+  await test.step("Select all picks every token at its most; Deselect all clears them", async () => {
+    await dialog.getByRole("button", { name: t("wallets.transfer.selectAll") }).click();
+    for (const row of await rows.all()) await expect(row).toHaveAttribute("aria-checked", "true");
+    await expect(amountOf(dialog, "LINK")).toHaveValue("412.6");
+    await expect(amountOf(dialog, "ETH")).toHaveValue(MAX_ETH);
+    await dialog.getByRole("button", { name: t("wallets.transfer.deselectAll") }).click();
+    for (const row of await rows.all()) await expect(row).toHaveAttribute("aria-checked", "false");
+    await expect(next(dialog)).toBeDisabled();
+  });
+
+  await test.step("each picked token has an amount, a value, a fee estimate and a status", async () => {
+    await dialog.getByRole("checkbox", { name: /^LINK/ }).click();
+    await dialog.getByRole("checkbox", { name: /^USDC/ }).click();
+    await amountOf(dialog, "LINK").fill("100");
+    await dialog
+      .getByRole("group", { name: "USDC" })
+      .getByRole("button", { name: t("wallets.transfer.chipLabel", { pct: 50 }) })
+      .click();
+    await expect(amountOf(dialog, "USDC")).toHaveValue("925.2");
+    await expect(dialog.getByText(t("wallets.transfer.rowReady"))).toHaveCount(2);
+    await expect(dialog.getByText(t("wallets.transfer.feeOf", { fee: "0.00011", symbol: "ETH" }))).toHaveCount(2);
+    await expect(dialog).toContainText("≈ $");
+  });
+
+  await test.step("one amount too large holds the step until it is fixed", async () => {
+    await amountOf(dialog, "LINK").fill("9999");
+    await expect(dialog.getByText(t("wallets.transfer.rowAbove"))).toBeVisible();
+    await expect(next(dialog)).toBeDisabled();
+    await amountOf(dialog, "LINK").fill("100");
+    await expect(next(dialog)).toBeEnabled();
+  });
+
+  await test.step("the review counts a transaction for each token", async () => {
+    await next(dialog).click();
+    await dialog.getByRole("radio", { name: /^Spare address/ }).click();
+    await review(dialog).click();
+    const facts = dialog.getByRole("definition");
+    await expect(facts.nth(3)).toContainText("100 LINK");
+    await expect(facts.nth(3)).toContainText("925.2 USDC");
+    await expect(facts.nth(5)).toContainText(tPlural("wallets.transfer.transactionsCount", 2));
+    await expect(facts.nth(6)).toContainText("312.6 LINK");
+    await expect(facts.nth(6)).toContainText("925.2 USDC");
+  });
+});
+
+test("withdraw: in live mode the confirmation says once, calmly, that it moves real funds", async ({ page }) => {
   const dialog = await openSend(page, "/wallets?mock=live");
   await dialog.getByRole("radio", { name: /^ETH/ }).click();
   await dialog.getByRole("button", { name: t("wallets.transfer.chipLabel", { pct: 25 }) }).click();
+  await next(dialog).click();
   await dialog.getByRole("radio", { name: /^Spare address/ }).click();
-  await dialog.getByRole("button", { name: t("wallets.transfer.review") }).click();
+  await review(dialog).click();
+  await expect(dialog).not.toContainText(t("wallets.transfer.live"));
+  await toConfirm(dialog).click();
   await expect(dialog).toContainText(t("wallets.transfer.live"));
   await expect(dialog).not.toContainText(t("wallets.withdraw.paper"));
+});
+
+test("withdraw: another address is checked, pasted, and confirmed with the master password", async ({ page, context, consoleGuard }) => {
+  // The mock answers a wrong master password like the server does; the browser logs that 401.
+  consoleGuard.allow(/401/);
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  const dialog = await openSend(page);
+  await dialog.getByRole("radio", { name: /^USDC/ }).click();
+  await dialog.getByRole("button", { name: t("wallets.transfer.chipLabel", { pct: 25 }) }).click();
+  await next(dialog).click();
+  await dialog.getByRole("button", { name: t("wallets.transfer.anotherAddress") }).click();
+  const field = dialog.getByRole("textbox", { name: t("wallets.transfer.newAddress") });
+
+  await test.step("an address that is not one, or is the sending wallet itself, is refused on the spot", async () => {
+    await field.fill("not-an-address");
+    await expect(dialog.getByRole("alert")).toContainText(t("wallets.transfer.badAddress", { chain: "Ethereum" }));
+    await expect(review(dialog)).toBeDisabled();
+    await field.fill(MAIN_ADDRESS);
+    await expect(dialog.getByRole("alert")).toContainText(t("wallets.transfer.selfAddress"));
+    await expect(review(dialog)).toBeDisabled();
+  });
+
+  await test.step("an address can be pasted from the clipboard", async () => {
+    await page.evaluate((text) => navigator.clipboard.writeText(`  ${text}\n`), SOMEONE);
+    await dialog.getByRole("button", { name: t("wallets.transfer.pasteAria") }).click();
+    await expect(field).toHaveValue(SOMEONE);
+    await expect(dialog.getByRole("alert")).toHaveCount(0);
+    await review(dialog).click();
+    await expect(dialog.getByRole("definition").nth(1)).toContainText(SOMEONE);
+    await toConfirm(dialog).click();
+  });
+
+  await test.step("a new address needs the master password; a wrong one is refused and the owner stays on Confirm", async () => {
+    const send = confirm(dialog);
+    await expect(send).toBeDisabled();
+    await dialog.getByLabel(t("wallets.transfer.masterPassword")).fill("wrong");
+    await send.click();
+    await expect(dialog.getByRole("alert")).toContainText("not correct");
+    await expect(step(dialog)).toHaveText(t("wallets.transfer.stepConfirm"));
+    await dialog.getByLabel(t("wallets.transfer.masterPassword")).fill("correct horse battery staple");
+    await send.click();
+    await expect(step(dialog)).toHaveText(t("wallets.transfer.stepResult"));
+    await expect(dialog.getByRole("list", { name: t("wallets.transfer.progress") }).locator('[aria-current="step"]')).toHaveText(
+      t("wallets.transfer.confirmedStep"),
+    );
+  });
+});
+
+test("withdraw: scanning a QR code is offered only where the browser can read one", async ({ page }) => {
+  async function toNewAddress(): Promise<Locator> {
+    const dialog = await openSend(page);
+    await dialog.getByRole("radio", { name: /^USDC/ }).click();
+    await dialog.getByRole("button", { name: t("wallets.transfer.chipLabel", { pct: 50 }) }).click();
+    await next(dialog).click();
+    await dialog.getByRole("button", { name: t("wallets.transfer.anotherAddress") }).click();
+    await expect(dialog.getByRole("button", { name: t("wallets.transfer.paste") })).toBeVisible();
+    return dialog;
+  }
+  const scan = (dialog: Locator) => dialog.getByRole("button", { name: t("wallets.transfer.scan") });
+
+  await page.addInitScript(() => {
+    delete (window as { BarcodeDetector?: unknown }).BarcodeDetector;
+  });
+  await expect(scan(await toNewAddress())).toHaveCount(0);
+
+  await page.addInitScript(() => {
+    (window as { BarcodeDetector?: unknown }).BarcodeDetector = class {
+      static getSupportedFormats = async () => ["qr_code"];
+      detect = async () => [];
+    };
+  });
+  await expect(scan(await toNewAddress())).toBeVisible();
+});
+
+test("withdraw: sending from a saved address's button starts with From, where another wallet can be picked", async ({ page }) => {
+  await page.goto("/wallets");
+  await page.getByRole("button", { name: t("wallets.send.sendAria", { from: "Main deposits", to: "Cold storage (Ledger)", chain: "Ethereum" }) }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toHaveAccessibleName(t("wallets.transfer.button"));
+  await expect(step(dialog)).toHaveText(t("wallets.transfer.stepFrom"));
+  const sources = dialog.getByRole("radiogroup", { name: t("wallets.transfer.fromTitle") }).getByRole("radio");
+  await expect(sources).toHaveCount(3);
+  await expect(sources.filter({ hasText: "Main deposits" })).toHaveAttribute("aria-checked", "true");
+
+  await sources.filter({ hasText: "Spare address" }).click();
+  await next(dialog).click();
+  await expect(dialog).toHaveAccessibleName(t("wallets.transfer.title", { label: "Spare address" }));
+  await dialog.getByRole("radio", { name: /^USDC/ }).click();
+  await dialog.getByRole("button", { name: t("wallets.transfer.maxLabel") }).click();
+  await next(dialog).click();
+  // The saved address the owner pressed Send on is the recipient they chose; it stays picked.
+  await expect(dialog.getByRole("radio", { name: /^Cold storage \(Ledger\)/ })).toHaveAttribute("aria-checked", "true");
 });

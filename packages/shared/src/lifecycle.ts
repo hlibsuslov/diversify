@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { BaseUnits, Strategy, StrategyLifecycle } from "./api.ts";
+import { ConvertSendPot } from "./convert.ts";
 
 const Id = z.string().min(1);
 
@@ -16,6 +17,12 @@ export const ClosePotAction = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("return_primary") }),
   /** Sent to an address-book address or another wallet of this installation: the strategy's pot only. Owner only. */
   z.strictObject({ action: z.literal("send"), to: z.string().min(20) }),
+  /**
+   * Converted into one asset the owner picks, which goes to an allowed recipient (the wallet itself, the primary wallet, another own
+   * wallet, an address-book address): exactly this strategy's pot, per asset, each input a manual buy with the engine's price
+   * checks. An input that fails them stays on the wallet, released. Owner only.
+   */
+  ConvertSendPot,
   /**
    * One last batch of the basket first (the strategy's price protection and limits as they are), then closed: what it can't buy
    * stays in the wallet, released, once its buys have settled.
@@ -59,6 +66,11 @@ export const StrategyCloseResult = z.object({
   strategy: Strategy,
   /** The withdrawals that send the pot out (return_primary, send): one operation, one per asset. */
   withdrawals: z
+    .object({ groupId: z.string(), executionIds: z.array(z.string()) })
+    .nullable()
+    .optional(),
+  /** The conversions that turn the pot into the chosen asset (convert_send): one buy per input, read with GET /api/convert/:groupId. */
+  conversion: z
     .object({ groupId: z.string(), executionIds: z.array(z.string()) })
     .nullable()
     .optional(),
@@ -221,3 +233,43 @@ export const WalletResiduals = z.object({
   ),
 });
 export type WalletResiduals = z.infer<typeof WalletResiduals>;
+
+/** One provider setting as the panel shows it: never the secret itself. */
+export const ProviderSetting = z.object({
+  /** rpc:<chain>, jupiter, pyth, coingecko */
+  id: z.string(),
+  kind: z.enum(["rpc", "key"]),
+  label: z.string(),
+  purpose: z.string(),
+  /** Where the value in use comes from: the environment (wins), the panel, the built-in public default, or nothing. */
+  source: z.enum(["env", "panel", "default", "none"]),
+  /** Masked: a key's last four characters, an RPC endpoint's host. */
+  values: z.array(z.string()),
+  required: z.boolean(),
+  freeTier: z.string(),
+  getItAt: z.string(),
+  /** What setting it changes. */
+  effect: z.string(),
+});
+export const ProviderSettingsView = z.object({
+  items: z.array(ProviderSetting),
+  /** Saved values that the running engine doesn't use yet: they take effect at the next start. */
+  restartRequired: z.boolean(),
+});
+export const ProviderSettingsUpdate = z.strictObject({
+  rpc: z.record(z.string(), z.array(z.string().min(8).max(500)).max(5)).optional(),
+  jupiterApiKey: z.string().max(200).nullable().optional(),
+  uniswapApiKey: z.string().max(200).nullable().optional(),
+  pythApiKey: z.string().max(200).nullable().optional(),
+  coingeckoApiKey: z.string().max(200).nullable().optional(),
+});
+export const ProviderTestRequest = z.strictObject({
+  id: z.string(),
+  /** A value to test before saving it; without it, the saved or environment value is tested. */
+  value: z.string().max(500).optional(),
+});
+export const ProviderTestResult = z.object({
+  id: z.string(),
+  ok: z.boolean(),
+  results: z.array(z.object({ target: z.string(), ok: z.boolean(), latencyMs: z.number().nullable(), message: z.string() })),
+});

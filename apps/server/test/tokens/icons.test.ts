@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { isPrivateIp, safeFetchImage } from "../../src/tokens/icons.ts";
+import { tickerInitials } from "@diversify/shared";
+import { generatedIconSvg } from "../../src/tokens/icon-svg.ts";
+import { isPrivateIp, safeFetchImage, sniffImageType } from "../../src/tokens/safe-fetch.ts";
 
 describe("isPrivateIp", () => {
   it.each([
@@ -106,4 +108,72 @@ describe("safeFetchImage", () => {
   it("refuses a name that resolves to a loopback address", async () => {
     await expect(safeFetchImage("https://localhost/logo.png")).rejects.toThrow(/non-public/);
   });
+});
+
+describe("sniffImageType", () => {
+  const hex = (h: string) => Buffer.from(h, "hex");
+  const ascii = (text: string) => Buffer.from(text, "latin1");
+
+  it.each([
+    ["PNG", hex("89504e470d0a1a0a0000000d49484452"), "image/png"],
+    ["JPEG", hex("ffd8ffe000104a464946"), "image/jpeg"],
+    ["GIF87a", ascii("GIF87a\x01\x00\x01\x00"), "image/gif"],
+    ["GIF89a", ascii("GIF89a\x01\x00\x01\x00"), "image/gif"],
+    ["WebP", Buffer.concat([ascii("RIFF"), hex("24000000"), ascii("WEBPVP8 ")]), "image/webp"],
+  ])("recognises %s by its first bytes", (_name, bytes, type) => {
+    expect(sniffImageType(bytes)).toBe(type);
+  });
+
+  it.each([
+    ["an SVG", ascii('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>')],
+    ["an XML-prologued SVG", ascii('<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg"/>')],
+    ["HTML", ascii("<!doctype html><script>alert(1)</script>")],
+    ["a WAV file (RIFF, not WEBP)", Buffer.concat([ascii("RIFF"), hex("24000000"), ascii("WAVEfmt ")])],
+    ["a truncated PNG signature", hex("89504e470d0a1a")],
+    ["a BMP", ascii("BM......")],
+    ["nothing", Buffer.alloc(0)],
+  ])("refuses %s", (_name, bytes) => {
+    expect(sniffImageType(bytes)).toBeNull();
+  });
+
+  it("reads a view into a larger buffer from the view's own start", () => {
+    const pool = Buffer.concat([ascii("xxxx"), hex("ffd8ffe0")]);
+    expect(sniffImageType(pool.subarray(4))).toBe("image/jpeg");
+    expect(sniffImageType(pool)).toBeNull();
+  });
+});
+
+describe("the drawn fallback icon", () => {
+  it.each([
+    ["USDC", "US"],
+    ["TSLAx", "TS"],
+    ["bMSFT", "BM"],
+    ["ABI.BEx", "AB"],
+    ["a", "A"],
+    ["", "?"],
+    ["$$$", "?"],
+    ["\u0442\u0435\u0441\u0442", "?"],
+    ["<script>", "SC"],
+  ])("spells %j as %j", (ticker, initials) => {
+    expect(tickerInitials(ticker)).toBe(initials);
+  });
+
+  it("is one fixed template with the initials as its only variable part", () => {
+    const svg = generatedIconSvg("pepe").toString("utf8");
+    expect(svg).toBe(
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" width="48" height="48">' +
+        '<circle cx="24" cy="24" r="24" fill="#71717a"/>' +
+        '<text x="24" y="30" text-anchor="middle" font-family="Inter,Arial,sans-serif" font-size="17" font-weight="600" fill="#fafafa">PE</text>' +
+        "</svg>",
+    );
+  });
+
+  it.each(['"><script>alert(1)</script>', "</text><script>x</script>", "&amp;&lt;", "\u202e\u0000", "' onload='x"])(
+    "carries nothing of a hostile symbol (%j) into the markup",
+    (symbol) => {
+      const svg = generatedIconSvg(symbol).toString("utf8");
+      expect(svg).not.toMatch(/<script|onload|javascript:|<foreignObject|href=/i);
+      expect(svg.match(/</g)).toHaveLength(5); // <svg>, <circle/>, <text>, </text>, </svg>: nothing extra
+    },
+  );
 });

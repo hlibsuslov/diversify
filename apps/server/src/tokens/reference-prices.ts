@@ -1,8 +1,9 @@
-import type { ProviderStatus, StockInfo, Token } from "@diversify/shared";
+import type { PricingPolicy, ProviderStatus, StockInfo, Token } from "@diversify/shared";
 import { z } from "zod";
 import type { Store } from "../db/store.ts";
 import { Breaker } from "../lib/backoff.ts";
-import { isUsMarketOpen, nextUsMarketOpen } from "../engine/market-hours.ts";
+import { isUsMarketOpen, nextUsExtendedOpen, nextUsMarketOpen, usSessionAt } from "../engine/market-hours.ts";
+import { NO_EXTENDED_SOURCE, type PricingCheck } from "../engine/pricing-policy.ts";
 import { createPacer, getJson } from "./providers/http.ts";
 import { readXStockPrice } from "./providers/xstocks.ts";
 
@@ -16,6 +17,9 @@ import { readXStockPrice } from "./providers/xstocks.ts";
  *   so its quote counts as current only while the US session is open; outside it, it is the last close, which is not a price for a
  *   token that trades around the clock. Pyth's equity feed stops publishing outside the session, so its quote ages out by itself.
  * - Two current quotes that disagree by more than MAX_DIVERGENCE_PCT mean one is wrong: no reference (the buy waits).
+ * - A strategy's pricing policy (shared/pricing-policy.ts) narrows what counts: EXTENDED_HOURS takes only sources that price
+ *   pre-market and after-hours (`extendedHours`; none does yet, so it waits for the regular session); ADAPTIVE outside the regular
+ *   session needs two independent current quotes that agree within the premium limit.
  * - A Pyth quote whose confidence interval is wider than MAX_CONFIDENCE_PCT of the price is not used.
  * - The last good quote of each token is kept (never overwritten by an empty answer) and reused while it is still current.
  * - Each source has a rate limit, a short cache, and a circuit breaker: consecutive failures skip it for a growing, jittered wait.
@@ -45,7 +49,7 @@ export type ReferenceFailureCode = "no_reference_price" | "session_closed" | "di
 export const LAST_CLOSE_MAX_AGE_MS = 4 * 24 * 3_600_000;
 export type ReferenceCheck =
   | { ok: true; quote: ReferenceQuote; others: ReferenceQuote[] }
-  | { ok: false; code: ReferenceFailureCode; reason: string; untilMs?: number };
+  | { ok: false; code: ReferenceFailureCode; reason: string; untilMs?: number; check: PricingCheck };
 
 interface RawQuote {
   priceUsd: number;
@@ -57,6 +61,8 @@ export interface ReferenceProvider {
   readonly id: string;
   readonly label: string;
   readonly configured: boolean;
+  /** The source prices the share in pre-market and after-hours as well (its quotes carry a time and are current then). */
+  readonly extendedHours?: boolean;
   supports(token: Token): boolean;
   /** Null: the source has no price for it right now (an answer, not a failure). Throws on failure. */
   fetch(token: Token): Promise<RawQuote | null>;
@@ -174,23 +180,30 @@ export class ReferencePriceService {
   /**
    * A current, agreed reference price of the token's share, or why there is none. With `allowLastClose` (the strategy's explicit
    * closedMarket "last_close" policy) a closed market falls back to the last quote taken during a session, at most four days old,
-   * marked as such: the premium is still checked, against that close.
+   * marked as such: the premium is still checked, against that close. `policy` is the strategy's pricing policy (left out: any
+   * time, a current price only); `maxSpreadPct` the premium limit that ADAPTIVE's two outside quotes have to agree within.
    */
-  async check(token: Token, opts: { allowLastClose?: boolean } = {}): Promise<ReferenceCheck> {
+  async check(token: Token, opts: { allowLastClose?: boolean; policy?: PricingPolicy; maxSpreadPct?: number } = {}): Promise<ReferenceCheck> {
     const now = this.now();
-    const open = isUsMarketOpen(new Date(now));
+    const session = usSessionAt(new Date(now));
+    const open = session === "regular";
+    const policy = opts.policy ?? "TWENTY_FOUR_SEVEN_VERIFIED";
+    // In pre-market and after-hours an EXTENDED_HOURS buy takes only the prices of sources that cover those hours.
+    const extendedOnly = policy === "EXTENDED_HOURS" && (session === "pre" || session === "post");
+    const covers = (source: string) => !extendedOnly || this.providers.find((p) => p.id === source)?.extendedHours === true;
     const fresh: ReferenceQuote[] = [];
     for (const provider of this.providers) {
       if (!provider.configured || !provider.supports(token)) continue;
       const raw = await this.read(provider, token, now);
       if (!raw) continue;
       const quote: ReferenceQuote = { ...raw, source: provider.id, fetchedAt: raw.fetchedAt };
-      if (this.current(quote, now, open) && (quote.confidencePct === null || quote.confidencePct <= MAX_CONFIDENCE_PCT)) fresh.push(quote);
+      if (this.current(quote, now, open) && (quote.confidencePct === null || quote.confidencePct <= MAX_CONFIDENCE_PCT) && covers(provider.id))
+        fresh.push(quote);
     }
     // Nothing current from any source right now: the last good quote, if it is still current itself.
     if (fresh.length === 0) {
       const last = this.lastGood(token);
-      if (last && this.current(last, now, open)) fresh.push(last);
+      if (last && this.current(last, now, open) && covers(last.source)) fresh.push(last);
     }
     if (fresh.length === 0) {
       if (!open && opts.allowLastClose) {
@@ -200,25 +213,56 @@ export class ReferencePriceService {
           return { ok: true, quote: { ...last, source: `last_close:${last.source}` }, others: [] };
         }
       }
+      if (extendedOnly) {
+        return { ok: false, code: "no_reference_price", reason: "no current extended-hours reference share price from any source", check: "reference_price" };
+      }
       if (!open) {
+        const extendedSource = policy === "EXTENDED_HOURS" && this.hasExtendedSource();
+        const reason = extendedSource
+          ? "the US market is closed (no pre-market or after-hours session now); waiting for the next session"
+          : "the US market is closed and the last close is not a current price; waiting for the session";
         return {
           ok: false,
           code: "session_closed",
-          reason: "the US market is closed and the last close is not a current price; waiting for the session",
-          untilMs: nextUsMarketOpen(new Date(now)).getTime(),
+          // Said plainly: a policy for extended hours with no source for them is the strict one.
+          reason: policy === "EXTENDED_HOURS" && !extendedSource ? `${reason} (${NO_EXTENDED_SOURCE})` : reason,
+          untilMs: (extendedSource ? nextUsExtendedOpen(new Date(now)) : nextUsMarketOpen(new Date(now))).getTime(),
+          check: "market_session",
         };
       }
-      return { ok: false, code: "no_reference_price", reason: "no current reference share price from any source" };
+      return { ok: false, code: "no_reference_price", reason: "no current reference share price from any source", check: "reference_price" };
     }
+    // Outside the regular session ADAPTIVE trusts nothing alone: two independent sources, agreeing within the premium limit.
+    const confirmed = policy === "ADAPTIVE" && !open;
+    const sources = new Set(fresh.map((q) => q.source));
+    if (confirmed && sources.size < 2) {
+      return {
+        ok: false,
+        code: "no_reference_price",
+        reason: `outside the regular US session two independent current reference prices are needed; ${sources.size} found`,
+        check: "reference_agreement",
+      };
+    }
+    const limit = confirmed ? Math.min(MAX_DIVERGENCE_PCT, opts.maxSpreadPct ?? MAX_DIVERGENCE_PCT) : MAX_DIVERGENCE_PCT;
     const prices = fresh.map((q) => q.priceUsd);
     const spreadPct = (Math.max(...prices) / Math.min(...prices) - 1) * 100;
-    if (fresh.length > 1 && spreadPct > MAX_DIVERGENCE_PCT) {
+    if (fresh.length > 1 && spreadPct > limit) {
       const detail = fresh.map((q) => `${q.source} $${q.priceUsd.toFixed(2)}`).join(", ");
-      return { ok: false, code: "diverged", reason: `reference prices disagree by ${spreadPct.toFixed(2)}% (${detail})` };
+      return { ok: false, code: "diverged", reason: `reference prices disagree by ${spreadPct.toFixed(2)}% (${detail})`, check: "reference_agreement" };
     }
     const [quote, ...others] = fresh as [ReferenceQuote, ...ReferenceQuote[]];
     this.remember(token, quote);
     return { ok: true, quote, others };
+  }
+
+  /** Whether a configured source prices the share in pre-market and after-hours (what EXTENDED_HOURS needs to differ from STRICT_MARKET_HOURS). */
+  hasExtendedSource(): boolean {
+    return this.providers.some((p) => p.configured && p.extendedHours === true);
+  }
+
+  /** Whether the source with this id prices extended hours. */
+  coversExtendedHours(id: string): boolean {
+    return this.providers.some((p) => p.id === id && p.extendedHours === true);
   }
 
   /** Whether a quote can stand for the price now: set recently by its source, or (no quote time) fetched recently during the session. */

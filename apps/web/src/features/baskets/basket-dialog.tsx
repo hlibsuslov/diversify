@@ -1,8 +1,8 @@
 import { useState, type ReactNode } from "react";
 import { ChainLabel } from "@/components/common/chain-icon";
-import { CircleDollarSignIcon, EllipsisIcon, LockIcon, LockOpenIcon, PlusIcon, ScanSearchIcon, SplitIcon, Trash2Icon } from "lucide-react";
+import { CircleDollarSignIcon, EllipsisIcon, LockIcon, LockOpenIcon, PlusIcon, ScanSearchIcon, SplitIcon, Trash2Icon, XIcon } from "lucide-react";
 import { toast } from "sonner";
-import { BasketInput, CASH, CHAINS, TRUSTED_RANK_MAX, WRAPPED_NATIVE, type Basket, type ChainKey, type Token } from "@diversify/shared";
+import { BasketInput, CASH, CHAINS, MAX_ALTERNATIVES, TRUSTED_RANK_MAX, WRAPPED_NATIVE, type Basket, type ChainKey, type Token } from "@diversify/shared";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -32,14 +32,29 @@ import { useTokensByAddress } from "@/hooks/use-tokens";
 import { BasketEffect } from "./basket-effect";
 import { StockMixNote } from "./stock-mix-note";
 import { ORDERED_CHAIN_KEYS } from "@/lib/chains";
-import { normalizeDecimal } from "@/lib/format";
+import { normalizeDecimal, shortMiddle } from "@/lib/format";
 import { useT } from "@/lib/i18n";
-import { isStock } from "@/lib/stocks";
+import { isStock, PROVIDER_NAME } from "@/lib/stocks";
 import { isCheckable, isThinLiquidity } from "@/lib/token-check";
 import { cn } from "@/lib/utils";
 import { WeightBar } from "./weight-bar";
 import { addTokens, roomFor } from "./add-tokens";
-import { addRow, clampBps, equalWeights, isComplete, removeRow, setWeight, splitEqually, togglePin, TOTAL, type WeightRow } from "./weight-math";
+import {
+  addAlternative,
+  addRow,
+  clampBps,
+  equalWeights,
+  isComplete,
+  listedTokens,
+  removeAlternative,
+  removeRow,
+  replaceToken,
+  setWeight,
+  splitEqually,
+  togglePin,
+  TOTAL,
+  type WeightRow,
+} from "./weight-math";
 
 export interface BasketTarget {
   basket?: Basket;
@@ -152,6 +167,65 @@ function RowMenu({
 }
 
 /**
+ * The alternatives of one basket item (a logical basket): other tokens for the same thing, chosen by the owner, each shown with
+ * its issuer (or, for a crypto token, its address) so clones can be told apart. They are bought only while the item's own token
+ * can't be, and what they hold counts toward the item's weight.
+ */
+function Alternatives({
+  alternatives,
+  tokens,
+  itemName,
+  onAdd,
+  onRemove,
+}: {
+  alternatives: readonly string[];
+  tokens: ReadonlyMap<string, Token>;
+  itemName: string;
+  onAdd: () => void;
+  onRemove: (token: string) => void;
+}) {
+  const t = useT();
+  return (
+    <fieldset className="m-0 flex min-w-0 flex-wrap items-center gap-1.5 border-0 p-0">
+      <legend className="sr-only">{t("baskets.dialog.alternativesFor", { name: itemName })}</legend>
+      {alternatives.map((address) => {
+        const meta = tokens.get(address.toLowerCase());
+        const name = meta?.symbol ?? shortMiddle(address);
+        const issuer = meta?.stock ? PROVIDER_NAME[meta.stock.provider] : shortMiddle(address);
+        return (
+          <Badge key={address} variant="outline" className="gap-1 pr-0.5">
+            <span className="font-medium">{name}</span>
+            <span className="text-muted-foreground">· {issuer}</span>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-xs"
+              className="size-5 text-muted-foreground"
+              aria-label={t("baskets.dialog.removeAlternative", { name })}
+              onClick={() => onRemove(address)}
+            >
+              <XIcon />
+            </Button>
+          </Badge>
+        );
+      })}
+      <Button
+        type="button"
+        variant="ghost"
+        size="xs"
+        className="text-muted-foreground"
+        disabled={alternatives.length >= MAX_ALTERNATIVES}
+        title={alternatives.length >= MAX_ALTERNATIVES ? t("baskets.dialog.alternativesFull", { max: MAX_ALTERNATIVES }) : t("baskets.dialog.alternativesHint")}
+        onClick={onAdd}
+      >
+        <PlusIcon data-icon="inline-start" />
+        {t("baskets.dialog.addAlternative")}
+      </Button>
+    </fieldset>
+  );
+}
+
+/**
  * One basket row on one line: what it holds, a slider, the exact percent, the pin and a menu. On a phone the slider
  * moves to its own line under the rest.
  */
@@ -177,7 +251,7 @@ function Editor({ target, sectors, onClose }: { target: BasketTarget; sectors: s
   const [description, setDescription] = useState(editing?.description ?? "");
   const [rows, setRows] = useState<WeightRow[]>(() =>
     editing
-      ? editing.items.map((i) => ({ token: i.token, bps: i.weightBps, pinned: 0 }))
+      ? editing.items.map((i) => ({ token: i.token, bps: i.weightBps, pinned: 0, ...(i.alternatives?.length ? { alternatives: i.alternatives } : {}) }))
       : target.seed?.token
         ? [{ token: target.seed.token, bps: TOTAL, pinned: 0 }]
         : equalWeights(2).map((bps) => ({ token: "", bps, pinned: 0 })),
@@ -185,10 +259,12 @@ function Editor({ target, sectors, onClose }: { target: BasketTarget; sectors: s
   const [error, setError] = useState<string | null>(null);
   const save = useSaveBasket();
   const [picking, setPicking] = useState(false);
+  /** The row an alternative is being picked for. */
+  const [pickingAlternative, setPickingAlternative] = useState<number | null>(null);
 
   const known = useTokensByAddress(
     chain,
-    rows.map((r) => r.token).filter((t) => t && t !== CASH),
+    listedTokens(rows).filter((t) => t !== CASH),
   );
   const byAddress = new Map(known.map((t) => [t.address.toLowerCase(), t]));
   // Test chains have no market-cap ranking, so nothing there counts as unranked.
@@ -207,7 +283,15 @@ function Editor({ target, sectors, onClose }: { target: BasketTarget; sectors: s
   const wrapped = WRAPPED_NATIVE[chain];
   const remove = (i: number) => setRows((r) => removeRow(r, i));
   const pin = (i: number) => setRows((r) => togglePin(r, i));
-  const setToken = (i: number, token: string) => setRows((r) => r.map((x, j) => (j === i ? { ...x, token } : x)));
+  const setToken = (i: number, token: string) => setRows((r) => replaceToken(r, i, token));
+  const pickAlternative = (asset: string) => {
+    const i = pickingAlternative;
+    setPickingAlternative(null);
+    if (i === null) return;
+    const next = addAlternative(rows, i, asset);
+    if (next) setRows(next);
+    else toast.error(t("baskets.dialog.alternativeRefused"));
+  };
 
   async function submit() {
     setError(null);
@@ -219,7 +303,7 @@ function Editor({ target, sectors, onClose }: { target: BasketTarget; sectors: s
       chain,
       description: description.trim(),
       sector: sector.trim(),
-      items: rows.map((r) => ({ token: r.token, weightBps: r.bps })),
+      items: rows.map((r) => ({ token: r.token, weightBps: r.bps, ...(r.alternatives?.length ? { alternatives: r.alternatives } : {}) })),
     });
     if (!parsed.success) return setError(parsed.error.issues[0]?.message ?? t("strategies.errors.checkForm"));
     try {
@@ -284,7 +368,7 @@ function Editor({ target, sectors, onClose }: { target: BasketTarget; sectors: s
               disabled={Boolean(editing)}
               onValueChange={(v) => {
                 setChain(v as ChainKey);
-                setRows((r) => r.map((x) => (x.token === CASH ? x : { ...x, token: "" })));
+                setRows((r) => r.map((x) => (x.token === CASH ? x : { token: "", bps: x.bps, pinned: x.pinned })));
               }}
             >
               <SelectTrigger id="b-chain" className="w-full">
@@ -367,7 +451,7 @@ function Editor({ target, sectors, onClose }: { target: BasketTarget; sectors: s
               const name = cash ? t("baskets.bar.stablecoins") : (meta?.symbol ?? t("baskets.dialog.rowN", { n: i + 1 }));
               const heldAsWrapped = wrapped?.address === row.token.toLowerCase();
               const unranked = Boolean(meta && ranked && !isStock(meta) && meta.rank === null);
-              const notes = meta && (isStock(meta) || unranked || isThinLiquidity(meta) || heldAsWrapped) && (
+              const flags = meta && (isStock(meta) || unranked || isThinLiquidity(meta) || heldAsWrapped) && (
                 <>
                   {isStock(meta) && <StockBadges token={meta} />}
                   {unranked && <Badge variant="warning">{t("pickers.notTop", { n: TRUSTED_RANK_MAX })}</Badge>}
@@ -376,6 +460,20 @@ function Editor({ target, sectors, onClose }: { target: BasketTarget; sectors: s
                     <span className="text-xs text-muted-foreground">
                       {t("baskets.dialog.heldAsWrapped", { coin: CHAINS[chain].nativeSymbol, wrapped: wrapped.symbol })}
                     </span>
+                  )}
+                </>
+              );
+              const notes = (flags || (!cash && row.token)) && (
+                <>
+                  {flags}
+                  {!cash && row.token && (
+                    <Alternatives
+                      alternatives={row.alternatives ?? []}
+                      tokens={byAddress}
+                      itemName={name}
+                      onAdd={() => setPickingAlternative(i)}
+                      onRemove={(token) => setRows((r) => removeAlternative(r, i, token))}
+                    />
                   )}
                 </>
               );
@@ -458,6 +556,15 @@ function Editor({ target, sectors, onClose }: { target: BasketTarget; sectors: s
               max: MAX_ITEMS,
               onAdd: (tokens) => setRows((r) => addTokens(r, tokens)),
             }}
+          />
+          <AssetPicker
+            open={pickingAlternative !== null}
+            onOpenChange={(o) => !o && setPickingAlternative(null)}
+            chain={chain}
+            title={t("baskets.dialog.alternativeTitle", {
+              name: pickingAlternative === null ? "" : (byAddress.get(rows[pickingAlternative]?.token.toLowerCase() ?? "")?.symbol ?? ""),
+            })}
+            selection={{ mode: "single", value: null, onPick: pickAlternative }}
           />
           <StockMixNote tokens={known} />
           {full && <p className="text-sm text-muted-foreground">{t("baskets.dialog.full", { max: MAX_ITEMS })}</p>}

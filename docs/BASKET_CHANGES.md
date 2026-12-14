@@ -31,7 +31,8 @@ everything held plus the batch; how far a token is below that decides its share 
 
 A batch buys at most *Most tokens per batch* tokens (`maxAssetsPerBuy`), the ones with the largest shares. With fewer
 than the basket holds, Off buys the same highest-weighted tokens every time; choose Gently or Fast so the others get
-their turn.
+their turn. "all" gives every token its weight's share of every batch: a share too small to be worth its network fee is kept in
+the pot for that token and bought once what is kept for it is.
 
 No buy is smaller than the fee limit allows: one buy's network fee over *Highest fee share* (`maxFeePct`). A $4.40 batch
 with a $0.024 fee and a 2% limit makes at most three buys of $1.20 or more, so the smallest shares are left out. Blank

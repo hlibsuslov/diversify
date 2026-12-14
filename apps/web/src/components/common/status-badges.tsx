@@ -102,7 +102,7 @@ export function EventLevelBadge({ level }: { level: EventLevel }) {
   );
 }
 
-export const EXECUTION_KINDS: ExecutionKind[] = ["auto_buy", "manual_buy", "forward", "withdraw", "gas_topup"];
+export const EXECUTION_KINDS: ExecutionKind[] = ["auto_buy", "manual_buy", "forward", "withdraw", "gas_topup", "close_accounts"];
 export const executionKindLabel = (k: ExecutionKind) => tNow(`status.kind.${k}`);
 
 export function ModeTag({ mode }: { mode: "paper" | "live" }) {

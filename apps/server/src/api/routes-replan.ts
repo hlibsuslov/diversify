@@ -12,7 +12,7 @@ import { z } from "zod";
 import type { App } from "../app.ts";
 import type { StrategyRow } from "../db/store.ts";
 import { lifecycleOf } from "../engine/lifecycle.ts";
-import { nextUsMarketOpen } from "../engine/market-hours.ts";
+import { stockWindow } from "../engine/pricing-policy.ts";
 import { configVersion, isStaleBuy, replanStrategy, staleReservations } from "../engine/replan.ts";
 import { potAmount } from "../engine/settlement.ts";
 import { HttpError, requireAdmin, type ZodApi } from "./http.ts";
@@ -137,7 +137,10 @@ async function computePlanState(app: App, s: StrategyRow): Promise<PlanStateT> {
     waitingReason = `Stock buys wait for the US market session (${scheduled.waitForOpen.tokens.size} token(s))`;
   }
   if (reasons.includes("MARKET_CLOSED"))
-    nextCheckAt = (scheduled && typeof scheduled !== "string" && scheduled.waitForOpen?.at.toISOString()) || nextUsMarketOpen().toISOString();
+    nextCheckAt =
+      (scheduled && typeof scheduled !== "string" && scheduled.waitForOpen?.at.toISOString()) ||
+      stockWindow(s.pricingPolicy, new Date(), { extendedSource: app.catalog.references.hasExtendedSource() }).nextCheckAt?.toISOString() ||
+      null;
   else if (reasons.includes("SCHEDULE")) nextCheckAt = app.scheduler.state(s).nextRunAt;
 
   const unique = [...new Set(reasons)];

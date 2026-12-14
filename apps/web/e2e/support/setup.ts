@@ -20,7 +20,7 @@ export const wordBox = (page: Page, n: number) => page.getByLabel(t("wallets.sec
 
 /**
  * The setup steps after the first sign-in, the straight way: master password, a new recovery phrase that is written
- * down and checked, no destinations (the instance has none saved yet), then Home.
+ * down and checked, no destinations (the instance has none saved yet), no connections of its own, then Home.
  */
 export async function finishFirstRun(page: Page, password: string): Promise<void> {
   await expect(page.getByRole("heading", { name: t("auth.vault.createTitle") })).toBeVisible();
@@ -40,6 +40,10 @@ export async function finishFirstRun(page: Page, password: string): Promise<void
   await expect(page.getByRole("heading", { name: t("auth.setup.destinationsTitle") })).toBeVisible();
   // The button reads Skip until saved addresses load and turn it into Continue: decide once they have.
   await expect(page.getByRole("status", { name: t("auth.setup.destinationsLoading") })).toHaveCount(0);
+  await page.getByRole("button", { name: t("common.skip") }).click();
+
+  // Nothing of their own saved yet, so the step reads Skip.
+  await expect(page.getByRole("heading", { name: t("auth.setup.connectionsTitle") })).toBeVisible();
   await page.getByRole("button", { name: t("common.skip") }).click();
   await expect(page.getByRole("heading", { name: t("auth.setup.doneTitle") })).toBeVisible();
   await page.getByRole("link", { name: t("auth.setup.goHome") }).click();

@@ -1,5 +1,32 @@
 # HANDOFF
 
+## 2026-12-14 21:30 — Claude Code (Opus 5.5), branch `feat/setup-wallets-assets`
+
+**Что сделано**
+- Девять параллельных потоков (A1–A9) слиты в `feat/setup-wallets-assets` (head `5ad5ed2`): Connections (ключи и RPC в панели;
+  RPC — это `settings.sources.rpc`, применяется сразу; ключи Jupiter и Uniswap — сразу, Pyth/CoinGecko — после перезапуска),
+  закрытие пустых токен-аккаунтов Solana (A2), конвертация с отправкой (A3), карточка кошелька и Send в шагах (A4), иконки с
+  безопасным загрузчиком (A5, миграция v15), maxAssetsPerBuy "all" / режимы исполнения / логические корзины (A6), кросс-чейн
+  планировщик и мосты CCTP, выключено по умолчанию (A7, миграция v16), Jupiter /order и Uniswap Trading API, выключено (A8),
+  ценовые политики и фильтры каталога (A9). Плюс `docs/OWNER_SETUP.ru.md`.
+- Проверено после последнего слияния: typecheck, `biome ci`, server test:coverage 2330 (пороги OK), mcp 180, web 497,
+  Playwright 68/68 (mock, mobile, real).
+
+**Что дальше**
+- Codex `-Cyber` ревью диффа `main...feat/setup-wallets-assets` (особенно: A3 исполнитель платит на свои кошельки и проверка премии;
+  A7 подпись CCTP и owner-only маршруты; A8 order-guard/uniswap-guard и /execute; A2 close-accounts; A5 safe-fetch; providers).
+  Проверить находки, исправить Critical/Important.
+- CHANGELOG (проверить, что есть строки A4, A5, A8), UPGRADING (миграции v15/v16, новые настройки venues/crossChain),
+  IMPLEMENTATION_CHECKLIST и OWNER_SETUP.ru.md — отметить новое.
+- PR на github (`git push github feat/setup-wallets-assets`, НЕ на origin/homelab), дождаться зелёного CI, merge в main (разрешено).
+- Итоговый отчёт пользователю на русском со статусами IMPLEMENTED / TESTED / VERIFIED WITH LIVE QUOTES / REQUIRES API KEY / ... .
+
+**Открытые вопросы**
+- Ключ Jupiter владелец вводит сам на homelab (Settings › Connections или `DIVERSIFY_JUPITER_API_KEY`); ключ был в чате — советовать ротацию.
+- Uniswap-ключа нет: API не вызывался вживую. Jupiter /execute вживую не вызывался. Ни одна пара мостов сегодня не исполнима
+  (Solana-нога только план, BSC без USDC CCTP).
+- Агент A2 выполнил `taskkill /F /IM python.exe` (3 процесса, вероятно свои).
+
 ## 2026-12-14 14:00 — Claude Code (Opus 5.5), branch `fix/strategy-replan`
 
 **Что сделано**

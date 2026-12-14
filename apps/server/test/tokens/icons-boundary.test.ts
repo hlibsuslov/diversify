@@ -1,5 +1,5 @@
 import type { LookupAddress } from "node:dns";
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { RequestOptions } from "node:https";
 import type { AddressInfo, LookupFunction, Socket } from "node:net";
@@ -12,7 +12,8 @@ import { createApp } from "../../src/app.ts";
 import { loadConfig } from "../../src/config.ts";
 import { openDb } from "../../src/db/db.ts";
 import { Store } from "../../src/db/store.ts";
-import { IconService, safeFetchImage } from "../../src/tokens/icons.ts";
+import { IconService } from "../../src/tokens/icons.ts";
+import { safeFetchImage } from "../../src/tokens/safe-fetch.ts";
 
 /**
  * The icon fetcher's network boundary, end to end, without leaving the machine. icons.ts resolves names through
@@ -126,6 +127,10 @@ server.on("connection", (s) => {
 });
 
 const PNG = Buffer.from("89504e470d0a1a0a0000000d49484452", "hex");
+const JPEG = Buffer.from("ffd8ffe000104a46494600010100", "hex");
+const GIF = Buffer.from("GIF89a\x01\x00\x01\x00", "latin1");
+const WEBP = Buffer.concat([Buffer.from("RIFF", "latin1"), Buffer.from("24000000", "hex"), Buffer.from("WEBPVP8 ", "latin1")]);
+const SVG = Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg"><script>fetch("/api/vault")</script></svg>`);
 const PUBLIC: LookupAddress = { address: "93.184.216.34", family: 4 };
 const v4 = (address: string): LookupAddress => ({ address, family: 4 });
 const v6 = (address: string): LookupAddress => ({ address, family: 6 });
@@ -172,7 +177,7 @@ describe("safeFetchImage: every resolved address must be public", () => {
     expect(wire.requests[0]).toMatchObject({ address: PUBLIC.address, headers: { accept: "image/*" } });
     expect(wire.requests[0]!.headers["user-agent"]).toMatch(/^diversify-icons\//);
     expect(wire.requests[0]!.timeout).toBeGreaterThan(0);
-    expect(wire.requests[0]!.timeout).toBeLessThanOrEqual(10_000);
+    expect(wire.requests[0]!.timeout).toBeLessThanOrEqual(8_000);
     expect(wire.requests[0]!.signal).toBeInstanceOf(AbortSignal);
   });
 
@@ -244,9 +249,9 @@ describe("safeFetchImage: redirects", () => {
   it("follows two redirects, resolving a relative location against the current URL", async () => {
     site.set("a.test/1", redirect("https://b.test/2", 301));
     site.set("b.test/2", redirect("/3"));
-    site.set("b.test/3", image("image/webp"));
+    site.set("b.test/3", image("image/webp", WEBP));
 
-    expect(await safeFetchImage("https://a.test/1")).toEqual({ type: "image/webp", body: PNG });
+    expect(await safeFetchImage("https://a.test/1")).toEqual({ type: "image/webp", body: WEBP });
     expect(hits).toEqual(["a.test/1", "b.test/2", "b.test/3"]);
   });
 
@@ -292,6 +297,12 @@ describe("safeFetchImage: redirects", () => {
     expect(hits).toEqual(["a.test/1", "a.test/2"]);
   });
 
+  it("treats a redirect to something that is not a URL as a failure, without throwing out of the response", async () => {
+    site.set("a.test/1", redirect("http://["));
+    expect(await safeFetchImage("https://a.test/1")).toBeNull();
+    expect(hits).toEqual(["a.test/1"]);
+  });
+
   it("treats a redirect without a location as a failure", async () => {
     site.set("a.test/1", (_req, res) => res.writeHead(302).end());
 
@@ -303,26 +314,59 @@ describe("safeFetchImage: redirects", () => {
 describe("safeFetchImage: only images, only 200", () => {
   beforeEach(() => host("cdn.test", [PUBLIC]));
 
-  it.each(["text/html", "text/html; charset=utf-8", "application/octet-stream", "application/json", "image/svg", "image/x-icon", "text/xml", ""])(
-    "refuses content type %j",
-    async (type) => {
-      site.set("cdn.test/logo", (_req, res) => res.writeHead(200, type ? { "content-type": type } : {}).end(PNG));
+  it.each([
+    "text/html",
+    "text/html; charset=utf-8",
+    "application/octet-stream",
+    "application/json",
+    "image/svg",
+    "image/svg+xml",
+    "image/svg+xml; charset=utf-8",
+    "image/x-icon",
+    "image/avif",
+    "image/bmp",
+    "text/xml",
+    "",
+  ])("refuses content type %j", async (type) => {
+    site.set("cdn.test/logo", (_req, res) => res.writeHead(200, type ? { "content-type": type } : {}).end(PNG));
 
-      expect(await safeFetchImage("https://cdn.test/logo")).toBeNull();
-      expect(hits).toEqual(["cdn.test/logo"]);
-    },
-  );
+    expect(await safeFetchImage("https://cdn.test/logo")).toBeNull();
+    expect(hits).toEqual(["cdn.test/logo"]);
+  });
 
   it.each([
-    ["image/png", "image/png"],
-    ["image/jpeg", "image/jpeg"],
-    ["image/gif", "image/gif"],
-    ["IMAGE/WEBP", "image/webp"],
-    ["image/svg+xml; charset=utf-8", "image/svg+xml"],
-  ])("accepts %j and reports it as %j", async (sent, reported) => {
-    site.set("cdn.test/logo", image(sent));
+    ["image/png", PNG, "image/png"],
+    ["image/jpeg", JPEG, "image/jpeg"],
+    ["image/gif", GIF, "image/gif"],
+    ["IMAGE/WEBP", WEBP, "image/webp"],
+    ["image/png; charset=binary", PNG, "image/png"],
+  ])("accepts %j and reports it as %j", async (sent, body, reported) => {
+    site.set("cdn.test/logo", image(sent, body));
 
-    expect(await safeFetchImage("https://cdn.test/logo")).toEqual({ type: reported, body: PNG });
+    expect(await safeFetchImage("https://cdn.test/logo")).toEqual({ type: reported, body });
+  });
+
+  it("refuses an SVG with scripts, whatever it is called", async () => {
+    site.set("cdn.test/logo.svg", image("image/svg+xml", SVG));
+    site.set("cdn.test/logo.png", image("image/png", SVG));
+    site.set("cdn.test/logo.jpg", image("image/jpeg", SVG));
+
+    expect(await safeFetchImage("https://cdn.test/logo.svg")).toBeNull();
+    expect(await safeFetchImage("https://cdn.test/logo.png")).toBeNull();
+    expect(await safeFetchImage("https://cdn.test/logo.jpg")).toBeNull();
+  });
+
+  it.each([
+    ["a PNG that is really a JPEG", "image/png", JPEG],
+    ["a JPEG that is really a PNG", "image/jpeg", PNG],
+    ["a GIF that is really a WebP", "image/gif", WEBP],
+    ["a PNG that is HTML", "image/png", Buffer.from("<!doctype html><script>alert(1)</script>")],
+    ["a PNG with nothing in it", "image/png", Buffer.alloc(0)],
+    ["a PNG cut inside its signature", "image/png", PNG.subarray(0, 5)],
+  ])("refuses %s: the bytes must be what the content type says", async (_what, type, body) => {
+    site.set("cdn.test/logo", image(type, body));
+
+    expect(await safeFetchImage("https://cdn.test/logo")).toBeNull();
   });
 
   it.each([203, 206, 404, 500])("refuses an image sent with status %i", async (status) => {
@@ -336,7 +380,7 @@ describe("safeFetchImage: size and time limits", () => {
   beforeEach(() => host("cdn.test", [PUBLIC]));
 
   it("accepts a body of exactly 512 KiB", async () => {
-    const body = Buffer.alloc(512 * KIB, 7);
+    const body = Buffer.concat([PNG, Buffer.alloc(512 * KIB - PNG.length, 7)]);
     site.set("cdn.test/big.png", image("image/png", body));
 
     const icon = await safeFetchImage("https://cdn.test/big.png");
@@ -344,9 +388,21 @@ describe("safeFetchImage: size and time limits", () => {
   });
 
   it("refuses a body one byte over 512 KiB", async () => {
-    site.set("cdn.test/big.png", image("image/png", Buffer.alloc(512 * KIB + 1, 7)));
+    site.set("cdn.test/big.png", image("image/png", Buffer.concat([PNG, Buffer.alloc(512 * KIB + 1 - PNG.length, 7)])));
 
     expect(await safeFetchImage("https://cdn.test/big.png")).toBeNull();
+  });
+
+  it("refuses at once a body that announces more than 512 KiB, without reading it", async () => {
+    let sent = 0;
+    site.set("cdn.test/huge.png", (_req, res) => {
+      res.writeHead(200, { "content-type": "image/png", "content-length": String(512 * KIB + 1) });
+      res.write(PNG);
+      sent = PNG.length;
+    });
+
+    expect(await safeFetchImage("https://cdn.test/huge.png")).toBeNull();
+    expect(sent).toBe(PNG.length);
   });
 
   it("hangs up on an endless body instead of draining it", async () => {
@@ -445,165 +501,496 @@ describe("safeFetchImage: size and time limits", () => {
 
 // ---------------- IconService ----------------
 
-const CANDIDATE_HOSTS = ["cdn.test", "raw.githubusercontent.com", "tokens-data.1inch.io", "dd.dexscreener.com"];
 const PEPE = "0x6982508145454ce325ddbe47a25d4ec3d2311933";
 const PEPE_CHECKSUM = "0x6982508145454Ce325dDbE47a25d4ec3d2311933";
 const WETH = "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2";
 const BONK = "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263";
+const TSLAX_SOL = "XsDoVfqeBukxuZHWhdvWHBhgEHjGNst4MLodqsJHzoB";
+const TSLAX_ETH = "0x1111111111111111111111111111111111111111";
+const USDC_ETH = "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48";
+const USDC_BSC = "0x8ac76a51cc950d9822d68b83fe1ad97b32cd580d";
+const TW = "raw.githubusercontent.com/trustwallet/assets/master/blockchains";
+const DAY = 24 * 3600_000;
+/** An image the "network" gives, distinct from PNG so a test can tell a refresh from the cache. */
+const NEWER_PNG = Buffer.concat([PNG, Buffer.from([1, 2, 3])]);
 
 describe("IconService", () => {
   let dir: string;
   let store: Store;
   let icons: IconService;
+  let problems: string[];
 
-  const seed = (chain: ChainKey, address: string, symbol: string, logoUrl: string | null, verified = true) =>
-    store.upsertTokenSeed({ chain, address, symbol, name: symbol, decimals: 18, logoUrl, source: "test", verified, tags: [] });
+  const seed = (chain: ChainKey, address: string, symbol: string, source: string | null = null, logoUrl: string | null = null) =>
+    store.upsertTokenSeed({ chain, address, symbol, name: symbol, decimals: 18, logoUrl, source: source ?? "onchain", verified: source !== null, tags: [] });
+  const stock = (chain: ChainKey, address: string, provider: "xstocks" | "ondo" | "bstocks", ticker: string) =>
+    store.setTokenStock(chain, address, { provider, ticker, isin: null, halted: false, multiplier: null, referencePriceUsd: null, referenceAt: null });
+  const cacheFile = (key: string) => join(dir, "icons", `${key}.bin`);
+  const meta = (key: string) => JSON.parse(readFileSync(`${cacheFile(key)}.json`, "utf8")) as { url: string; source: string; refreshAfter: number };
+  /** `Date` only: the sockets and the file system keep real time, so these tests do not wait for days. */
+  const daysLater = (days: number) => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(Date.now() + days * DAY + 60_000);
+  };
 
   beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), "diversify-icons-"));
     store = new Store(openDb(":memory:"));
-    icons = new IconService(dir, store);
-    for (const name of CANDIDATE_HOSTS) host(name, [PUBLIC]);
+    problems = [];
+    icons = new IconService(dir, store, { onError: (m) => problems.push(m) });
+    for (const name of ["cdn.test", "raw.githubusercontent.com"]) host(name, [PUBLIC]);
   });
   afterEach(() => {
     store.db.close();
     rmSync(dir, { recursive: true, force: true });
   });
 
-  it("tries the token list's logo, Trust Wallet, 1inch, DexScreener, then the same verified symbol elsewhere", async () => {
-    seed("ethereum", PEPE, "PEPE", "https://cdn.test/pepe-eth.png");
-    seed("bsc", "0x25d887ce7a35172c62febfd67a1856f20faebb00", "PEPE", "https://cdn.test/pepe-bsc.png");
-    seed("solana", "PepeSoLana1111111111111111111111111111111111", "PEPE", "https://cdn.test/pepe-sol.png", false);
+  describe("which source is asked first", () => {
+    it.each(["xstocks", "ondo"] as const)(
+      "asks the issuer (%s), then the curated list, then CoinGecko, then Trust Wallet, and draws the icon when none answers",
+      async (issuer) => {
+        seed("solana", TSLAX_SOL, "TSLAx", "jupiter", "https://cdn.test/jup.png");
+        store.setTokenLogo("solana", TSLAX_SOL, "coingecko", "https://cdn.test/cg.png");
+        store.setTokenLogo("solana", TSLAX_SOL, issuer, "https://cdn.test/issuer.png");
 
-    expect(await icons.get("ethereum", PEPE)).toBeNull();
-    expect(hits).toEqual([
-      "cdn.test/pepe-eth.png",
-      `raw.githubusercontent.com/trustwallet/assets/master/blockchains/ethereum/assets/${PEPE_CHECKSUM}/logo.png`,
-      `tokens-data.1inch.io/images/1/${PEPE}.png`,
-      `dd.dexscreener.com/ds-data/tokens/ethereum/${PEPE}.png`,
-      "cdn.test/pepe-bsc.png",
-    ]);
+        const icon = await icons.get("solana", TSLAX_SOL);
+
+        expect(hits).toEqual(["cdn.test/issuer.png", "cdn.test/jup.png", "cdn.test/cg.png", `${TW}/solana/assets/${TSLAX_SOL}/logo.png`]);
+        expect(icon).toMatchObject({ type: "image/svg+xml", generated: true });
+      },
+    );
+
+    it("stops at the first source that answers, serves it, and remembers which one it was", async () => {
+      seed("solana", TSLAX_SOL, "TSLAx", "jupiter", "https://cdn.test/jup.png");
+      store.setTokenLogo("solana", TSLAX_SOL, "xstocks", "https://cdn.test/issuer.png"); // 404 here
+      site.set("cdn.test/jup.png", image("image/png", PNG));
+
+      expect(await icons.get("solana", TSLAX_SOL)).toEqual({ type: "image/png", body: PNG, generated: false });
+      expect(hits).toEqual(["cdn.test/issuer.png", "cdn.test/jup.png"]);
+      expect(meta(`solana_${TSLAX_SOL}`)).toMatchObject({ url: "https://cdn.test/jup.png", source: "jupiter" });
+    });
+
+    it("ranks the lists one after the other the same way whatever order they were synced in", async () => {
+      seed("ethereum", PEPE, "PEPE", "uniswap", "https://cdn.test/uniswap.png");
+      store.setTokenLogo("ethereum", PEPE, "coingecko", "https://cdn.test/cg.png");
+      store.setTokenLogo("ethereum", PEPE, "jupiter", "https://cdn.test/jup.png");
+
+      await icons.get("ethereum", PEPE);
+
+      expect(hits.slice(0, 3)).toEqual(["cdn.test/jup.png", "cdn.test/uniswap.png", "cdn.test/cg.png"]);
+    });
+
+    it("gives up after six sources in a round, so one token cannot keep a request waiting for a dozen timeouts", async () => {
+      seed("ethereum", PEPE, "PEPE", "uniswap", "https://cdn.test/uniswap.png");
+      for (const source of ["xstocks", "ondo", "bstocks", "jupiter", "pancakeswap", "coingecko"])
+        store.setTokenLogo("ethereum", PEPE, source, `https://cdn.test/${source}.png`);
+
+      await icons.get("ethereum", PEPE);
+
+      expect(hits).toHaveLength(6);
+      expect(hits.slice(0, 3)).toEqual(["cdn.test/bstocks.png", "cdn.test/ondo.png", "cdn.test/xstocks.png"]);
+    });
+
+    it("keeps a Solana mint's case, and skips Trust Wallet for an EVM address it cannot checksum", async () => {
+      seed("solana", BONK, "BONK");
+      seed("bsc", "0xnothex", "NOPE");
+
+      await icons.get("solana", BONK);
+      await icons.get("bsc", "0xnothex");
+
+      expect(hits).toEqual([`${TW}/solana/assets/${BONK}/logo.png`]);
+    });
+
+    it("asks Trust Wallet for the checksummed address", async () => {
+      seed("ethereum", PEPE, "PEPE", "uniswap");
+
+      await icons.get("ethereum", PEPE);
+
+      expect(hits).toEqual([`${TW}/ethereum/assets/${PEPE_CHECKSUM}/logo.png`]);
+    });
+
+    it.each([
+      ["a project's own claim on DexScreener", "dexscreener"],
+      ["a token read from the chain", "onchain"],
+      ["the simulator", "simulator"],
+      ["a source nobody knows", "somebody"],
+    ])("never serves a logo that comes from %s", async (_what, source) => {
+      seed("ethereum", PEPE, "PEPE", source, "https://cdn.test/self-reported.png");
+      site.set("cdn.test/self-reported.png", image("image/png", PNG));
+
+      const icon = await icons.get("ethereum", PEPE);
+
+      expect(hits).not.toContain("cdn.test/self-reported.png");
+      expect(icon?.generated).toBe(true);
+    });
   });
 
-  it("keeps a Solana mint's case and skips sources that have no Solana images", async () => {
-    expect(await icons.get("solana", BONK)).toBeNull();
-    expect(hits).toEqual([
-      `raw.githubusercontent.com/trustwallet/assets/master/blockchains/solana/assets/${BONK}/logo.png`,
-      `dd.dexscreener.com/ds-data/tokens/solana/${BONK}.png`,
-    ]);
+  describe("what a token may borrow", () => {
+    it("takes nothing from another token for the same symbol", async () => {
+      seed("ethereum", PEPE, "PEPE", "uniswap", "https://cdn.test/pepe-eth.png");
+      seed("solana", "PepeSoLana1111111111111111111111111111111111", "PEPE", "jupiter");
+      seed("bsc", "0x25d887ce7a35172c62febfd67a1856f20faebb00", "pepe");
+      site.set("cdn.test/pepe-eth.png", image("image/png", PNG));
+
+      const sol = await icons.get("solana", "PepeSoLana1111111111111111111111111111111111");
+      const bsc = await icons.get("bsc", "0x25d887ce7a35172c62febfd67a1856f20faebb00");
+
+      expect(hits).not.toContain("cdn.test/pepe-eth.png");
+      expect([sol?.generated, bsc?.generated]).toEqual([true, true]);
+    });
+
+    it("shares a logo between the deployments of one asset, as CoinGecko identifies them", async () => {
+      seed("ethereum", USDC_ETH, "USDC", "uniswap", "https://cdn.test/usdc.png");
+      seed("bsc", USDC_BSC, "USDC", "pancakeswap");
+      store.setTokenRanks([
+        { chain: "ethereum", address: USDC_ETH, rank: 6, coingeckoId: "usd-coin" },
+        { chain: "bsc", address: USDC_BSC, rank: 6, coingeckoId: "usd-coin" },
+      ]);
+      // A look-alike on the same chain: same symbol, no CoinGecko id.
+      seed("bsc", "0x0000000000000000000000000000000000000bad", "USDC", "pancakeswap");
+      site.set("cdn.test/usdc.png", image("image/png", PNG));
+
+      expect(await icons.get("bsc", USDC_BSC)).toMatchObject({ type: "image/png", generated: false });
+      expect(hits).toEqual([`${TW}/smartchain/assets/0x8AC76a51cc950d9822D68b83fE1Ad97B32Cd580d/logo.png`, "cdn.test/usdc.png"]);
+
+      hits.length = 0;
+      expect((await icons.get("bsc", "0x0000000000000000000000000000000000000bad"))?.generated).toBe(true);
+      expect(hits).not.toContain("cdn.test/usdc.png");
+    });
+
+    it("shares a stock's logo between one issuer's deployments of it, and with no other issuer's", async () => {
+      seed("ethereum", TSLAX_ETH, "TSLAx", "xstocks", "https://cdn.test/tslax.png");
+      stock("ethereum", TSLAX_ETH, "xstocks", "TSLA");
+      seed("solana", TSLAX_SOL, "TSLAx", "xstocks");
+      stock("solana", TSLAX_SOL, "xstocks", "TSLA");
+      // Another issuer's token for the same company has a logo of its own to find, not xStocks'.
+      seed("bsc", "0x2222222222222222222222222222222222222222", "TSLAon", "ondo");
+      stock("bsc", "0x2222222222222222222222222222222222222222", "ondo", "TSLA");
+      site.set("cdn.test/tslax.png", image("image/png", PNG));
+
+      expect(await icons.get("solana", TSLAX_SOL)).toMatchObject({ type: "image/png", generated: false });
+      expect(hits).toEqual([`${TW}/solana/assets/${TSLAX_SOL}/logo.png`, "cdn.test/tslax.png"]);
+
+      hits.length = 0;
+      expect((await icons.get("bsc", "0x2222222222222222222222222222222222222222"))?.generated).toBe(true);
+      expect(hits).not.toContain("cdn.test/tslax.png");
+    });
+
+    it("gives a chain's coin the wrapped token's logo, then the chain's own mark; a testnet's coin looks like the mainnet's", async () => {
+      seed("ethereum", WETH, "WETH", "uniswap", "https://cdn.test/weth.png");
+
+      await icons.get("ethereum", NATIVE);
+      expect(hits).toEqual(["cdn.test/weth.png", `${TW}/ethereum/info/logo.png`]);
+
+      hits.length = 0;
+      await icons.get("sepolia", NATIVE);
+      expect(hits).toEqual(["cdn.test/weth.png", `${TW}/ethereum/info/logo.png`]);
+    });
+
+    it("lends a simulator token the logo of the exact asset it stands in for, and nothing to the others", async () => {
+      seed("mock", "0x00000000000000000000000000000000000000b2", "mBTC");
+      seed("mock", "0x00000000000000000000000000000000000000e5", "mRUG");
+      seed("ethereum", "0x2260fac5e5542a773aa44fbcfedf7c193bc2c599", "WBTC", "uniswap", "https://cdn.test/wbtc.png");
+      site.set("cdn.test/wbtc.png", image("image/png", PNG));
+
+      expect(await icons.get("mock", "0x00000000000000000000000000000000000000b2")).toMatchObject({ type: "image/png", generated: false });
+      expect((await icons.get("mock", "0x00000000000000000000000000000000000000e5"))?.generated).toBe(true);
+    });
   });
 
-  it("skips Trust Wallet for an EVM address it cannot checksum", async () => {
-    expect(await icons.get("bsc", "0xnothex")).toBeNull();
-    expect(hits).toEqual(["tokens-data.1inch.io/images/56/0xnothex.png", "dd.dexscreener.com/ds-data/tokens/bsc/0xnothex.png"]);
+  describe("the cache", () => {
+    it("moves past a source the fetcher refuses and caches the next one that answers", async () => {
+      host("intranet.test", [v4("10.1.2.3")]);
+      seed("ethereum", PEPE, "PEPE", "uniswap", "https://intranet.test/logo.png");
+      const trustWallet = `${TW}/ethereum/assets/${PEPE_CHECKSUM}/logo.png`;
+      site.set(trustWallet, image("image/png", PNG));
+
+      expect(await icons.get("ethereum", PEPE)).toEqual({ type: "image/png", body: PNG, generated: false });
+      expect(hits).toEqual([trustWallet]);
+      expect(meta(`ethereum_${PEPE}`)).toMatchObject({ url: `https://${trustWallet}`, source: "trustwallet" });
+    });
+
+    it("serves a cached icon from disk, also after a restart, without the network", async () => {
+      seed("ethereum", PEPE, "PEPE", "uniswap", "https://cdn.test/pepe.png");
+      site.set("cdn.test/pepe.png", image("image/gif", GIF));
+
+      const expected = { type: "image/gif", body: GIF, generated: false };
+      expect(await icons.get("ethereum", PEPE)).toEqual(expected);
+      expect(await icons.get("ethereum", PEPE)).toEqual(expected);
+      expect(await new IconService(dir, store).get("ethereum", PEPE)).toEqual(expected);
+      expect(hits).toEqual(["cdn.test/pepe.png"]);
+    });
+
+    it("reads the type from the cached bytes, not from what was written beside them", async () => {
+      seed("ethereum", PEPE, "PEPE", "uniswap", "https://cdn.test/pepe.png");
+      site.set("cdn.test/pepe.png", image("image/jpeg", JPEG));
+      await icons.get("ethereum", PEPE);
+      writeFileSync(
+        `${cacheFile(`ethereum_${PEPE}`)}.json`,
+        JSON.stringify({ type: "text/html", url: "x", source: "uniswap", refreshAfter: Date.now() + DAY }),
+      );
+
+      expect(await icons.get("ethereum", PEPE)).toMatchObject({ type: "image/jpeg", body: JPEG });
+    });
+
+    it("remembers a miss for a day, draws the icon meanwhile, then asks again", async () => {
+      seed("ethereum", PEPE, "PEPE", "uniswap", "https://cdn.test/pepe.png");
+      expect(await icons.get("ethereum", PEPE)).toMatchObject({ type: "image/svg+xml", generated: true });
+      const firstRound = hits.length;
+      expect(firstRound).toBeGreaterThan(0);
+
+      expect((await icons.get("ethereum", PEPE))?.generated).toBe(true);
+      expect(hits).toHaveLength(firstRound);
+
+      site.set("cdn.test/pepe.png", image("image/png", PNG));
+      daysLater(1);
+      expect(await icons.get("ethereum", PEPE)).toEqual({ type: "image/png", body: PNG, generated: false });
+      expect(hits).toHaveLength(firstRound + 1);
+    });
+
+    it("downloads once for concurrent requests of the same icon", async () => {
+      seed("ethereum", PEPE, "PEPE", "uniswap", "https://cdn.test/pepe.png");
+      site.set("cdn.test/pepe.png", image("image/png", PNG));
+
+      const [a, b] = await Promise.all([icons.get("ethereum", PEPE), icons.get("ethereum", PEPE)]);
+      expect(a).toEqual({ type: "image/png", body: PNG, generated: false });
+      expect(b).toEqual(a);
+      expect(hits).toEqual(["cdn.test/pepe.png"]);
+    });
+
+    it("keeps at most four downloads going at once", async () => {
+      let running = 0;
+      let peak = 0;
+      for (let i = 0; i < 10; i++) {
+        const address = `0x${String(i + 1).padStart(40, "0")}`;
+        seed("ethereum", address, `T${i}`, "uniswap", `https://cdn.test/t${i}.png`);
+        site.set(`cdn.test/t${i}.png`, (_req, res) => {
+          peak = Math.max(peak, ++running);
+          setTimeout(() => {
+            running--;
+            res.writeHead(200, { "content-type": "image/png" }).end(PNG);
+          }, 25);
+        });
+      }
+
+      const all = await Promise.all(Array.from({ length: 10 }, (_, i) => icons.get("ethereum", `0x${String(i + 1).padStart(40, "0")}`)));
+
+      expect(all.every((icon) => icon?.generated === false)).toBe(true);
+      expect(peak).toBeGreaterThan(1);
+      expect(peak).toBeLessThanOrEqual(4);
+    });
+
+    it("is not asked for a token the catalog does not know, and writes nothing for it", async () => {
+      expect(await icons.get("mock", "../../../escape")).toBeNull();
+      expect(await icons.get("ethereum", PEPE)).toBeNull();
+      expect(hits).toEqual([]);
+      expect(existsSync(join(dir, "icons"))).toBe(false);
+    });
+
+    it("keeps its files inside the icons directory whatever the asset string", async () => {
+      seed("mock", "../../../escape", "ESC");
+
+      expect((await icons.get("mock", "../../../escape"))?.generated).toBe(true);
+      expect(readdirSync(dir)).toEqual(["icons"]);
+      expect(readdirSync(join(dir, "icons"))).toEqual(["mock_escape.miss"]);
+    });
+
+    it("still serves the icon, and says so once, when the cache cannot be written", async () => {
+      writeFileSync(join(dir, "icons"), "a file where the directory should be");
+      seed("ethereum", PEPE, "PEPE", "uniswap", "https://cdn.test/pepe.png");
+      site.set("cdn.test/pepe.png", image("image/png", PNG));
+
+      expect(await icons.get("ethereum", PEPE)).toEqual({ type: "image/png", body: PNG, generated: false });
+      expect(problems).toHaveLength(1);
+      expect(problems[0]).toMatch(/not written/);
+    });
+
+    it("refetches an SVG that an earlier version cached, and never serves it", async () => {
+      seed("ethereum", PEPE, "PEPE", "uniswap", "https://cdn.test/pepe.png");
+      mkdirSync(join(dir, "icons"));
+      writeFileSync(cacheFile(`ethereum_${PEPE}`), SVG);
+      writeFileSync(`${cacheFile(`ethereum_${PEPE}`)}.json`, JSON.stringify({ type: "image/svg+xml", url: "https://cdn.test/old.svg" }));
+      site.set("cdn.test/pepe.png", image("image/png", PNG));
+
+      expect(await icons.get("ethereum", PEPE)).toEqual({ type: "image/png", body: PNG, generated: false });
+      expect(readFileSync(cacheFile(`ethereum_${PEPE}`)).equals(PNG)).toBe(true);
+    });
   });
 
-  it("uses the wrapped token's logo, then the chain logo, for the native coin", async () => {
-    seed("ethereum", WETH, "WETH", "https://cdn.test/weth.png");
+  describe("refreshing after seven days", () => {
+    const key = `ethereum_${PEPE}`;
+    beforeEach(async () => {
+      seed("ethereum", PEPE, "PEPE", "uniswap", "https://cdn.test/pepe.png");
+      site.set("cdn.test/pepe.png", image("image/png", PNG));
+      await icons.get("ethereum", PEPE);
+      hits.length = 0;
+    });
 
-    expect(await icons.get("ethereum", NATIVE)).toBeNull();
-    expect(hits).toEqual(["cdn.test/weth.png", "raw.githubusercontent.com/trustwallet/assets/master/blockchains/ethereum/info/logo.png"]);
+    it("serves the old image at once, fetches the new one in the background, and then serves that", async () => {
+      site.set("cdn.test/pepe.png", image("image/png", NEWER_PNG));
+      daysLater(7);
+
+      expect((await icons.get("ethereum", PEPE))?.body).toEqual(PNG);
+      await vi.waitFor(() => expect(readFileSync(cacheFile(key)).equals(NEWER_PNG)).toBe(true));
+      expect((await icons.get("ethereum", PEPE))?.body).toEqual(NEWER_PNG);
+      expect(hits).toEqual(["cdn.test/pepe.png"]);
+    });
+
+    it("does not refresh an entry that is a day short of its time", async () => {
+      daysLater(6);
+
+      expect((await icons.get("ethereum", PEPE))?.body).toEqual(PNG);
+      expect(hits).toEqual([]);
+    });
+
+    it("keeps the old image when the refresh finds nothing, and asks again after a day, not at every request", async () => {
+      site.set("cdn.test/pepe.png", (_req, res) => res.writeHead(503).end());
+      daysLater(7);
+
+      expect((await icons.get("ethereum", PEPE))?.body).toEqual(PNG);
+      await vi.waitFor(() => expect(meta(key).refreshAfter).toBeGreaterThan(Date.now()));
+      const round = hits.length;
+      expect(round).toBeGreaterThan(0);
+
+      expect((await icons.get("ethereum", PEPE))?.body).toEqual(PNG);
+      expect(hits).toHaveLength(round);
+
+      daysLater(1);
+      expect((await icons.get("ethereum", PEPE))?.body).toEqual(PNG);
+      await vi.waitFor(() => expect(hits.length).toBeGreaterThan(round));
+    });
+
+    it("dates an entry that has no refresh time (written by an earlier version) from its file", async () => {
+      writeFileSync(`${cacheFile(key)}.json`, JSON.stringify({ type: "image/png", url: "https://cdn.test/pepe.png" }));
+
+      expect((await icons.get("ethereum", PEPE))?.body).toEqual(PNG);
+      expect(hits).toEqual([]);
+      daysLater(8);
+      expect((await icons.get("ethereum", PEPE))?.body).toEqual(PNG);
+      await vi.waitFor(() => expect(hits).toEqual(["cdn.test/pepe.png"]));
+    });
   });
 
-  it("lends a simulator token the logo of the asset it stands in for", async () => {
-    seed("mock", "0x00000000000000000000000000000000000000b2", "mBTC", null, false);
-    seed("ethereum", "0x2260fac5e5542a773aa44fbcfedf7c193bc2c599", "WBTC", "https://cdn.test/wbtc.png");
-    site.set("cdn.test/wbtc.png", image("image/png"));
+  describe("the drawn icon", () => {
+    it("spells a stock's underlying ticker, a coin's symbol, else the token's symbol", async () => {
+      seed("solana", TSLAX_SOL, "bTSLA", "jupiter");
+      stock("solana", TSLAX_SOL, "xstocks", "NVDA");
+      seed("ethereum", PEPE, "PEPE", "uniswap");
+      const text = async (chain: ChainKey, asset: string) => (await icons.get(chain, asset))?.body.toString("utf8").match(/>([^<>]+)<\/text>/)?.[1];
 
-    expect(await icons.get("mock", "0x00000000000000000000000000000000000000b2")).toEqual({ type: "image/png", body: PNG });
-  });
+      expect(await text("solana", TSLAX_SOL)).toBe("NV");
+      expect(await text("ethereum", NATIVE)).toBe("ET");
+      expect(await text("ethereum", PEPE)).toBe("PE");
+    });
 
-  it("moves past a candidate the guard refuses and caches the next one that answers", async () => {
-    host("intranet.test", [v4("10.1.2.3")]);
-    seed("ethereum", PEPE, "PEPE", "https://intranet.test/logo.png");
-    const trustWallet = `raw.githubusercontent.com/trustwallet/assets/master/blockchains/ethereum/assets/${PEPE_CHECKSUM}/logo.png`;
-    site.set(trustWallet, image("image/png"));
+    it("carries nothing of a hostile symbol into the markup", async () => {
+      seed("ethereum", PEPE, `"><script>alert(1)</script>`, "uniswap");
 
-    expect(await icons.get("ethereum", PEPE)).toEqual({ type: "image/png", body: PNG });
-    expect(hits).toEqual([trustWallet]);
-    const meta = JSON.parse(readFileSync(join(dir, "icons", `ethereum_${PEPE}.bin.json`), "utf8"));
-    expect(meta).toEqual({ type: "image/png", url: `https://${trustWallet}` });
-  });
+      const svg = (await icons.get("ethereum", PEPE))?.body.toString("utf8") ?? "";
 
-  it("serves a cached icon from disk, also after a restart, without the network", async () => {
-    seed("ethereum", PEPE, "PEPE", "https://cdn.test/pepe.png");
-    site.set("cdn.test/pepe.png", image("image/gif"));
-
-    expect(await icons.get("ethereum", PEPE)).toEqual({ type: "image/gif", body: PNG });
-    expect(await icons.get("ethereum", PEPE)).toEqual({ type: "image/gif", body: PNG });
-    expect(await new IconService(dir, store).get("ethereum", PEPE)).toEqual({ type: "image/gif", body: PNG });
-    expect(hits).toEqual(["cdn.test/pepe.png"]);
-  });
-
-  it("remembers a miss for a day, then asks again", async () => {
-    seed("ethereum", PEPE, "PEPE", "https://cdn.test/pepe.png");
-    expect(await icons.get("ethereum", PEPE)).toBeNull();
-    const firstRound = hits.length;
-    expect(firstRound).toBeGreaterThan(0);
-
-    expect(await icons.get("ethereum", PEPE)).toBeNull();
-    expect(hits).toHaveLength(firstRound);
-
-    vi.useFakeTimers({ toFake: ["Date"] });
-    vi.setSystemTime(Date.now() + 24 * 3600_000 + 60_000);
-    expect(await icons.get("ethereum", PEPE)).toBeNull();
-    expect(hits).toHaveLength(2 * firstRound);
-  });
-
-  it("downloads once for concurrent requests of the same icon", async () => {
-    seed("ethereum", PEPE, "PEPE", "https://cdn.test/pepe.png");
-    site.set("cdn.test/pepe.png", image("image/png"));
-
-    const [a, b] = await Promise.all([icons.get("ethereum", PEPE), icons.get("ethereum", PEPE)]);
-    expect(a).toEqual({ type: "image/png", body: PNG });
-    expect(b).toEqual(a);
-    expect(hits).toEqual(["cdn.test/pepe.png"]);
-  });
-
-  it("keeps its files inside the icons directory whatever the asset string", async () => {
-    expect(await icons.get("mock", "../../../escape")).toBeNull();
-    expect(readdirSync(dir)).toEqual(["icons"]);
-    expect(readdirSync(join(dir, "icons"))).toEqual(["mock_escape.miss"]);
+      expect(svg).toContain(">SC</text>");
+      expect(svg).not.toMatch(/<script|alert/);
+    });
   });
 });
 
 // ---------------- the route that serves them ----------------
 
-describe("GET /api/tokens/:chain/:address/icon", () => {
-  it("serves a fetched SVG as an image under a policy that forbids scripts", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "diversify-icon-route-"));
-    const app = await createApp(loadConfig({ DIVERSIFY_DATA_DIR: dir, DIVERSIFY_CHAINS: "mock", DIVERSIFY_AUTH: "none" }));
-    const api = await buildServer(app);
-    try {
-      const token = "0x00000000000000000000000000000000000000f6";
-      app.store.upsertTokenSeed({
-        chain: "mock",
-        address: token,
-        symbol: "SVGX",
-        name: "Scripted logo",
-        decimals: 18,
-        logoUrl: "https://cdn.test/logo.svg",
-        source: "test",
-        verified: false,
-        tags: [],
-      });
-      host("cdn.test", [PUBLIC]);
-      const svg = Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg"><script>fetch("/api/vault")</script></svg>`);
-      site.set("cdn.test/logo.svg", image("image/svg+xml; charset=utf-8", svg));
+describe("GET /api/icons/:chain/:address", () => {
+  let dir: string;
+  let app: Awaited<ReturnType<typeof createApp>>;
+  let api: Awaited<ReturnType<typeof buildServer>>;
+  const TOKEN = "0x00000000000000000000000000000000000000f6";
+  const seed = (symbol: string, source: string, logoUrl: string | null) =>
+    app.store.upsertTokenSeed({ chain: "mock", address: TOKEN, symbol, name: symbol, decimals: 18, logoUrl, source, verified: false, tags: [] });
+  const get = (url: string) => api.inject({ method: "GET", url });
 
-      const res = await api.inject({ method: "GET", url: `/api/tokens/mock/${token}/icon` });
-      expect(res.statusCode).toBe(200);
-      expect(res.rawPayload.equals(svg)).toBe(true);
-      expect(res.headers["content-type"]).toBe("image/svg+xml");
-      expect(res.headers["x-content-type-options"]).toBe("nosniff");
-      const policy = String(res.headers["content-security-policy"]).split(/;\s*/);
-      expect(policy).toContain("default-src 'none'");
-      expect(policy).toContain("sandbox");
-      expect(policy.some((d) => d.startsWith("script-src"))).toBe(false);
-    } finally {
-      await api.close();
-      app.stop();
-      rmSync(dir, { recursive: true, force: true });
-    }
+  beforeEach(async () => {
+    dir = mkdtempSync(join(tmpdir(), "diversify-icon-route-"));
+    app = await createApp(loadConfig({ DIVERSIFY_DATA_DIR: dir, DIVERSIFY_CHAINS: "mock", DIVERSIFY_AUTH: "none" }));
+    api = await buildServer(app);
+    host("cdn.test", [PUBLIC]);
+  });
+  afterEach(async () => {
+    await api.close();
+    app.stop();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  /** Everything every icon answer carries, a drawn one and a downloaded one alike. */
+  const locked = (res: { headers: Record<string, unknown> }) => {
+    expect(res.headers["x-content-type-options"]).toBe("nosniff");
+    const policy = String(res.headers["content-security-policy"]).split(/;\s*/);
+    expect(policy).toContain("default-src 'none'");
+    expect(policy).toContain("sandbox");
+    expect(policy.some((d) => d.startsWith("script-src"))).toBe(false);
+    expect(res.headers["x-frame-options"]).toBe("DENY");
+  };
+
+  it("serves a downloaded logo with its own type, a week of caching and a policy that allows nothing", async () => {
+    seed("LOGO", "uniswap", "https://cdn.test/logo.webp");
+    site.set("cdn.test/logo.webp", image("image/webp", WEBP));
+
+    const res = await get(`/api/icons/mock/${TOKEN}`);
+
+    expect(res.statusCode).toBe(200);
+    expect(res.rawPayload.equals(WEBP)).toBe(true);
+    expect(res.headers["content-type"]).toBe("image/webp");
+    expect(res.headers["cache-control"]).toBe("public, max-age=604800");
+    locked(res);
+  });
+
+  it("draws an SVG for a token with no trusted logo, cached for an hour only, since a real logo may replace it", async () => {
+    seed("PEPE", "dexscreener", "https://cdn.test/self-claimed.png");
+    site.set("cdn.test/self-claimed.png", image("image/png", PNG));
+
+    const res = await get(`/api/icons/mock/${TOKEN}`);
+
+    expect(res.statusCode).toBe(200);
+    expect(res.headers["content-type"]).toBe("image/svg+xml");
+    expect(res.headers["cache-control"]).toBe("public, max-age=3600");
+    expect(res.body).toContain(">PE</text>");
+    locked(res);
+    expect(hits).not.toContain("cdn.test/self-claimed.png");
+  });
+
+  it("never lets a hostile symbol, or an SVG a list pointed to, reach the page", async () => {
+    seed(`</text><script>fetch("/api/vault")</script>`, "uniswap", "https://cdn.test/logo.svg");
+    site.set("cdn.test/logo.svg", image("image/svg+xml", SVG));
+
+    const res = await get(`/api/icons/mock/${TOKEN}`);
+
+    expect(res.statusCode).toBe(200);
+    expect(res.headers["content-type"]).toBe("image/svg+xml");
+    expect(res.body).not.toMatch(/<script|fetch|api\/vault/);
+    locked(res);
+  });
+
+  it("serves the coin of a chain, and finds a token whatever the case of its address", async () => {
+    seed("MIX", "uniswap", null);
+
+    const coin = await get("/api/icons/mock/native");
+    const mixed = await get(`/api/icons/mock/0X${TOKEN.slice(2).toUpperCase()}`);
+
+    expect(coin.statusCode).toBe(200);
+    expect(coin.body).toContain(">MO</text>");
+    expect(mixed.statusCode).toBe(200);
+    expect(mixed.body).toContain(">MI</text>");
+  });
+
+  it("answers 404 for a token the catalog does not know, and 400 for a chain it does not run", async () => {
+    const unknown = await get(`/api/icons/mock/${TOKEN}`);
+    const badChain = await get("/api/icons/nowhere/native");
+
+    expect(unknown.statusCode).toBe(404);
+    expect(unknown.json()).toMatchObject({ error: "not_found" });
+    expect(unknown.headers["x-content-type-options"]).toBe("nosniff");
+    expect(badChain.statusCode).toBe(400);
+    expect(hits).toEqual([]);
+  });
+
+  it("is the only icon route: the old per-token one is gone", async () => {
+    seed("LOGO", "uniswap", null);
+
+    expect((await get(`/api/tokens/mock/${TOKEN}/icon`)).statusCode).toBe(404);
   });
 });

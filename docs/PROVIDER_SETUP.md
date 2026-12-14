@@ -27,8 +27,9 @@ Diversify works in the free configuration: every row marked A below. Everything 
 
 | Service | What it would add | Status in Diversify | Needs |
 |---|---|---|---|
-| Jupiter `/swap/v2/order` + `/execute` | RFQ market makers (JupiterZ), OKX, DFlow routes: much better prices on thin xStocks, the only route to Ondo tokens on Solana | **quotes only** (shown as `executable: false`); not executed | a Jupiter key for `/execute`, and extending the swap guard to the programs those routes use (code work, then a review) |
-| Uniswap Trading API / UniswapX | Ondo stocks and ETFs on Ethereum and BNB | **not integrated** | developer account and `x-api-key` (free tier, about 6 requests a second per their FAQ); UniswapX orders only from about $300 |
+| Jupiter `/swap/v2/order` + `/execute` | RFQ market makers (JupiterZ): much better prices on thin xStocks, the only route to Ondo tokens on Solana (market hours) | **executable when you turn it on**: `venues.jupiterOrder.enabled` (off by default). Only JupiterZ routes, checked by their own guard; OKX and DFlow routes are quoted but never used | no key: both endpoints answer keyless (a key only raises the quote limit). The setting is owner-only: `PATCH /api/settings` with `{"venues": {"jupiterOrder": {"enabled": true, "minAdvantageBps": 50}, "uniswapApi": {...}}}` from an owner session (both venues are sent together) |
+| Uniswap Trading API | better routes than the pinned routers on Ethereum and BNB Chain (classic V2/V3 pools, multi-hop and split) | **executable with the key and the setting**: `DIVERSIFY_UNISWAP_API_KEY` (or Settings > Providers) and `venues.uniswapApi.enabled`; exact-amount approvals; bought to the wallet. Without the setting its price is still shown beside the on-chain quotes | developer account and `x-api-key` (free tier, about 6 requests a second per their FAQ). Not exercised against the live API: no key was available when it was built |
+| Uniswap UniswapX | Ondo stocks and ETFs on Ethereum and BNB (largely reached through it) | **quotes only**, never executed: it needs a signed order (typed data) and a filler, which this engine does not do | UniswapX orders are only from about $300 anyway |
 | 0x Swap API v2 | RFQ depth for xStocks on Ethereum, Ondo routes | **not integrated** | API key; tokenized stocks need a separate opt-in by email |
 
 ## D. Needs a commercial agreement or KYC (not possible for an app alone)
@@ -51,13 +52,15 @@ Paid RPC plans and the higher Jupiter tiers: only needed when one installation r
 | Solana RPC | public | 2-3 free-tier endpoints | a paid endpoint plus a free fallback |
 | Jupiter | keyless | free key | paid tier |
 | Reference prices | xStocks | xStocks + Pyth | xStocks + Pyth |
-| EVM liquidity | on-chain quoters | + Uniswap Trading API key | + Uniswap, 0x |
+| EVM liquidity | on-chain quoters | + Uniswap Trading API key and `venues.uniswapApi` | + Uniswap, 0x |
 | Monthly cost | 0 | 0 (free tiers) | depends on the providers' current price lists: check them on their pages |
 
 ## What the owner should do first
 
 1. Add a second Solana RPC endpoint (free) to `DIVERSIFY_RPC_SOLANA` (comma-separated).
 2. Create a free Jupiter key and set `DIVERSIFY_JUPITER_API_KEY`.
-3. Decide whether executing Jupiter `/swap/v2/order` routes is wanted: it needs code work on the swap guard and a security review
-   before it may sign anything (see [AUDIT-2026-12.md](AUDIT-2026-12.md)).
-4. If Ondo stocks on Ethereum/BNB matter: create a Uniswap developer key; integration work follows.
+3. Decide whether executing Jupiter `/swap/v2/order` routes is wanted (`venues.jupiterOrder`): they are built for it and checked by their
+   own guard (see [PROVIDERS.md](PROVIDERS.md)), but it is a second route that signs, so read that section and the guard's test fixtures first.
+   `GET /api/capabilities` shows whether it is on.
+4. If better EVM routes matter: create a Uniswap developer key, set `DIVERSIFY_UNISWAP_API_KEY`, then turn on `venues.uniswapApi`. Ondo
+   stocks on Ethereum/BNB that are only reachable through UniswapX stay quotes-only.

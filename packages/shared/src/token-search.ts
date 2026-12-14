@@ -135,3 +135,17 @@ export function readableTokenName(symbol: string, name: string): string {
   const base = symbol.trim() || name.replace(BINANCE_PEG, "").trim();
   return base ? `${base} (Binance-Peg)` : name;
 }
+
+/**
+ * The letters a token's placeholder icon shows, drawn by the server and by the panel alike: the first two letters or digits
+ * of the ticker in upper case ("TSLAx" -> "TS"), "?" when it has none. ASCII only on purpose: nothing a token list says
+ * can then reach the markup of the drawn SVG.
+ */
+export function tickerInitials(ticker: string): string {
+  return (
+    ticker
+      .replace(/[^A-Za-z0-9]/g, "")
+      .slice(0, 2)
+      .toUpperCase() || "?"
+  );
+}

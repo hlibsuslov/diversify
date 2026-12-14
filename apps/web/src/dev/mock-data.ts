@@ -1,5 +1,6 @@
 /** Seed data for the dev-only mock API. Never imported by production code. */
 import {
+  CHAIN_STABLES,
   CHAINS,
   defaultSources,
   defaultTriggerAssets,
@@ -11,16 +12,21 @@ import {
   type BasketChange,
   type ChainKey,
   type ChainStatus,
+  type CrossChainPreview,
+  type CrossChainPreviewRequest,
   type Deposit,
   type EventEntry,
   type Execution,
   type GasStatus,
+  type RouteOption,
   type Settings,
   type StockProvider,
   type Strategy,
   type StrategyState,
   type TelegramStatus,
   type Token,
+  type Tradability,
+  type TradabilityStatus,
   type Wallet,
 } from "@diversify/shared";
 import type { ApiKey } from "@/lib/types";
@@ -747,6 +753,68 @@ export function buildTokens(): Token[] {
  * market data yet, because that is only fetched for tokens in use. Own generator, so the other seed
  * data stays the same with or without it.
  */
+type Size = Tradability["sizes"][number];
+const WAY = { source: "uniswap-v3", router: null, executable: true, amountOut: "1", priceImpactBps: 5, error: null };
+const size = (usd: number, status: TradabilityStatus, over: Partial<Size> = {}): Size => {
+  const works = status === "TRADABLE" || status === "TRADABLE_WITH_LIMITS";
+  return {
+    usd,
+    amountIn: String(usd * 1_000_000),
+    status,
+    reason: null,
+    buy: works ? WAY : null,
+    sell: works ? WAY : null,
+    alternatives: [],
+    roundTripCostPct: null,
+    referenceDeviationPct: null,
+    ...over,
+  };
+};
+
+/**
+ * The last tradability assessments the mock keeps (as the server keeps them, by `chain:address`): a few NVIDIA tokens, each in a
+ * different state, and a Tesla and an Apple token. Every other token was never assessed ("not checked yet").
+ */
+export function buildAssessments(tokens: readonly Token[]): Record<string, Tradability> {
+  const spec: { chain: ChainKey; symbol: string; sizes: Size[] }[] = [
+    { chain: "bsc", symbol: "NVDAx", sizes: [size(1, "TRADABLE"), size(10, "TRADABLE"), size(100, "TRADABLE")] },
+    {
+      chain: "bsc",
+      symbol: "NVDAon",
+      sizes: [size(1, "INSUFFICIENT_LIQUIDITY", { buy: WAY }), size(10, "TRADABLE_WITH_LIMITS"), size(100, "TRADABLE_WITH_LIMITS")],
+    },
+    { chain: "bsc", symbol: "NVDAB", sizes: [size(1, "MARKET_CLOSED"), size(10, "MARKET_CLOSED")] },
+    { chain: "ethereum", symbol: "NVDAon", sizes: [size(1, "HALTED")] },
+    { chain: "solana", symbol: "TSLAx", sizes: [size(1, "NO_SELL_ROUTE", { buy: WAY }), size(10, "EXCESSIVE_PRICE_IMPACT", { buy: WAY })] },
+    {
+      chain: "ethereum",
+      symbol: "AAPLon",
+      sizes: [
+        size(1, "NO_BUY_ROUTE", {
+          alternatives: [{ source: "jupiter-order", router: null, executable: false, amountOut: "5", priceImpactBps: 1, error: null }],
+        }),
+      ],
+    },
+  ];
+  const out: Record<string, Tradability> = {};
+  for (const { chain, symbol, sizes } of spec) {
+    const token = tokens.find((t) => t.chain === chain && t.symbol === symbol);
+    if (!token) continue;
+    const working = sizes.filter((x) => x.status === "TRADABLE" || x.status === "TRADABLE_WITH_LIMITS");
+    out[`${chain}:${token.address}`] = {
+      chain,
+      token: token.address,
+      symbol: token.symbol,
+      quoteAsset: CHAIN_STABLES[chain][0]?.address ?? "",
+      checkedAt: iso(7 * MIN),
+      sizes,
+      maxTradableUsd: working.length ? Math.max(...working.map((x) => x.usd)) : null,
+      status: sizes[0]!.status,
+    };
+  }
+  return out;
+}
+
 export function buildBulkTokens(count: number): Token[] {
   const next = rng(77);
   const at = <T>(arr: readonly T[]): T => arr[Math.floor(next() * arr.length)] as T;
@@ -1011,11 +1079,13 @@ export const emptyState = (over: Partial<StrategyState> = {}): StrategyState => 
 export function buildStrategies(): Strategy[] {
   const base = {
     stockRules: { tradingHours: "market_hours" as const, maxPremiumPct: 2, closedMarket: "wait" as const },
+    pricingPolicy: "STRICT_MARKET_HOURS" as const,
     unavailableFunds: "keep" as const,
     onClose: "ask" as const,
     rebalance: "drift" as const,
     catchUpBps: 10_000,
     maxAssetsPerBuy: 1,
+    executionMode: "instant" as const,
     minBatchUsd: null,
     maxFeePct: 2,
     feeLevel: "economy" as const,
@@ -1075,6 +1145,7 @@ export function buildStrategies(): Strategy[] {
       // Catches up gently after NVDA left its basket.
       catchUpBps: 3_000,
       stockRules: { tradingHours: "market_hours" as const, maxPremiumPct: 2, closedMarket: "wait" as const },
+      pricingPolicy: "STRICT_MARKET_HOURS" as const,
       unavailableFunds: "keep" as const,
       createdAt: iso(9 * DAY),
       updatedAt: iso(1 * DAY),
@@ -1507,6 +1578,8 @@ export function buildSettings(): Settings {
     globalMaxTradeUsd: 5000,
     globalDailyCapUsd: null,
     gasTopUp: { enabled: true, refillMultiple: 3 },
+    crossChain: { enabled: false, maxBridgeFeePct: 0.5, minGainPct: 1 },
+    venues: { jupiterOrder: { enabled: false, minAdvantageBps: 50 }, uniswapApi: { enabled: false, minAdvantageBps: 50 } },
     sources: defaultSources(),
   };
 }
@@ -1652,5 +1725,95 @@ export function buildTelegram(status: TelegramStatus["status"]): TelegramStatus 
     bindExpiresAt: null,
     lastError: status === "error" ? "Telegram answered: 401 Unauthorized (bot token revoked)." : null,
     notifications: { deposits: true, batches: true, confirmations: false, failures: true, lowGas: true, dailySummary: true, dailySummaryAtUtc: "08:00" },
+  };
+}
+
+/** A comparison as the engine answers it: local first; the bridge is priced but is a plan until the owner turns it on. */
+export function buildCrossChainPreview(req: CrossChainPreviewRequest, settings: Settings): CrossChainPreview {
+  const speed = req.speed ?? "standard";
+  const underlying = req.target.underlying ?? "NVDA";
+  const token = (chain: ChainKey) => ({ chain, address: `${underlying.toLowerCase()}-${chain}`, symbol: `${underlying}x`, provider: "xstocks" });
+  const dest: ChainKey = req.sourceChain === "solana" ? "ethereum" : "solana";
+  const local = { code: "price_impact" as const, label: "Price impact and venue fees (a quoted round trip, halved)", usd: Math.round(req.amountUsd * 3) / 100 };
+  const fee = { code: "swap_fee" as const, label: "Network fee of the swap", usd: 0.4 };
+  const localCost = local.usd + fee.usd;
+  const bridgeCost = 0.35 + 0.02 + Math.round(req.amountUsd * 0.5) / 100;
+  const option = (o: Partial<RouteOption> & Pick<RouteOption, "kind" | "label">): RouteOption => ({
+    feasible: true,
+    executable: true,
+    blockers: [],
+    token: null,
+    chain: null,
+    costs: [],
+    totalCostUsd: null,
+    totalCostPct: null,
+    timeSec: null,
+    operations: 0,
+    steps: [],
+    risks: [],
+    needs: [],
+    ...o,
+  });
+  const pct = (usd: number) => Math.round((usd / req.amountUsd) * 10_000) / 100;
+  const canBridge = settings.crossChain.enabled;
+  return {
+    generatedAt: new Date(NOW).toISOString(),
+    sourceChain: req.sourceChain,
+    amountUsd: req.amountUsd,
+    speed,
+    settings: settings.crossChain,
+    target: {
+      underlying,
+      representations: [
+        { ...token(req.sourceChain), halted: false },
+        { ...token(dest), halted: false },
+      ],
+    },
+    freeStableUsd: null,
+    options: [
+      option({
+        kind: "local_buy",
+        label: `Buy ${underlying}x on ${CHAINS[req.sourceChain].name}`,
+        token: token(req.sourceChain),
+        chain: req.sourceChain,
+        costs: [local, fee],
+        totalCostUsd: localCost,
+        totalCostPct: pct(localCost),
+        timeSec: { min: 15, max: 180 },
+        operations: 2,
+        steps: ["Approve the exact amount, then swap stablecoin"],
+      }),
+      option({
+        kind: "bridge_then_buy",
+        label: `Bridge USDC to ${CHAINS[dest].name}, then buy ${underlying}x`,
+        executable: false,
+        blockers: [
+          ...(canBridge ? [] : ["Cross-chain execution is off (Settings > Cross-chain): this is a plan only"]),
+          "Not executable yet: the Solana leg of CCTP is plan-only here",
+        ],
+        token: token(dest),
+        chain: dest,
+        costs: [
+          { code: "bridge_protocol_fee", label: `Circle's ${speed} transfer fee`, usd: speed === "fast" ? 0.02 : 0 },
+          { code: "bridge_source_fee", label: "Network fees on the source chain (approval and burn)", usd: 0.35 },
+          { code: "price_impact", label: "Price impact and venue fees (a quoted round trip, halved)", usd: Math.round(req.amountUsd * 0.5) / 100 },
+        ],
+        totalCostUsd: bridgeCost,
+        totalCostPct: pct(bridgeCost),
+        timeSec: speed === "fast" ? { min: 80, max: 400 } : { min: 950, max: 1800 },
+        operations: 5,
+        steps: ["Burn USDC, wait for Circle's attestation, mint, buy"],
+        risks: ["Two transactions on two chains, never atomic"],
+      }),
+      option({
+        kind: "accumulate",
+        label: "Wait: let the money accumulate",
+        costs: [{ code: "idle", label: "Nothing is spent now", usd: 0 }],
+        totalCostUsd: 0,
+        totalCostPct: 0,
+      }),
+    ],
+    recommended: { kind: "local_buy", reason: "Local first: the purchase on the chain the money is on" },
+    notes: ["Preview only: nothing was sent, signed or approved."],
   };
 }

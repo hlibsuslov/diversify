@@ -11,10 +11,12 @@ import {
   BuyFeeQuery,
   CHAINS,
   ChainKey,
+  DEFAULT_EXECUTION_MODE,
   diffBasket,
   FundingSource,
   GasStatus,
   NATIVE,
+  needsPremiumLimit,
   normalizeAsset,
   SplitPreview,
   SplitPreviewRequest,
@@ -24,6 +26,7 @@ import {
   StrategyInput,
   toFloat,
   type BasketDiff,
+  type BasketItem,
   type StrategyState,
 } from "@diversify/shared";
 import type { FastifyRequest } from "fastify";
@@ -37,7 +40,8 @@ import { assertInAddressBook } from "./routes-book.ts";
 import { fundingSources, walletTurn } from "./funding.ts";
 import { checkBuys } from "./buy-preview.ts";
 import { batchCosts } from "../engine/costs.ts";
-import { holdingsInScope, nextSplit } from "../engine/allocator.ts";
+import { foldAlternatives, holdingsInScope, nextSplit } from "../engine/allocator.ts";
+import { holdsSmallLegs } from "../engine/execution-mode.ts";
 import { returnRemovedLegs } from "../engine/basket-edit.ts";
 import { basketKeepsCash, basketTokens, creditMissedDeposits } from "../engine/planner.ts";
 import type { RunForce } from "../engine/scheduler.ts";
@@ -87,7 +91,17 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
       await app.catalog.ensure(input.chain, token).catch((err) => {
         throw new HttpError(400, "bad_token", `Can't read token ${item.token}: ${(err as Error).message}`);
       });
-      items.push({ token, weightBps: item.weightBps });
+      // Logical baskets: the owner's own list of other tokens for the same thing, each a real token of this chain.
+      const alternatives: string[] = [];
+      for (const alt of item.alternatives ?? []) {
+        if (alt === NATIVE || alt === CASH || !d.isValidAddress(alt)) throw new HttpError(400, "bad_token", `Invalid alternative token address: ${alt}`);
+        const normal = normalizeAsset(input.chain, alt);
+        await app.catalog.ensure(input.chain, normal).catch((err) => {
+          throw new HttpError(400, "bad_token", `Can't read token ${alt}: ${(err as Error).message}`);
+        });
+        alternatives.push(normal);
+      }
+      items.push({ token, weightBps: item.weightBps, ...(alternatives.length ? { alternatives } : {}) });
     }
     return { ...input, items };
   };
@@ -111,7 +125,9 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
     for (const s of usedBy(req.params.id)) configVersion(app.store, s);
     const saved = app.store.saveBasket(req.params.id, await validateBasket(req.body));
     const diff = diffBasket(saved.chain, existing.items, saved.items);
-    if (!basketDiffIsEmpty(diff)) {
+    // A change of an item's alternatives changes what plans are made of, though no token or weight of the basket moved.
+    const alternativesChanged = alternativesOf(existing.items) !== alternativesOf(saved.items);
+    if (!basketDiffIsEmpty(diff) || alternativesChanged) {
       // The strategies keep what they bought (statistics come from their trades). Buys not signed yet for a token that left are
       // undone first (with that reason); then every other plan made with the old tokens or weights is retired too, and the next
       // batch splits the pot by the basket as it is now.
@@ -121,7 +137,7 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
       app.bus.log(
         "info",
         "baskets",
-        `Basket '${saved.name}' changed: ${describeDiff(saved.chain, diff)}${returned ? `; ${returned} unsigned buy${returned > 1 ? "s" : ""} returned to the pot` : ""}`,
+        `Basket '${saved.name}' changed: ${[describeDiff(saved.chain, diff), alternativesChanged ? "alternatives changed" : ""].filter(Boolean).join("; ")}${returned ? `; ${returned} unsigned buy${returned > 1 ? "s" : ""} returned to the pot` : ""}`,
         {
           basketId: saved.id,
           strategyIds: users.map((s) => s.id),
@@ -135,6 +151,15 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
     }
     return saved;
   });
+
+  /** The alternatives of every item, as one comparable string. */
+  const alternativesOf = (items: BasketItem[]): string =>
+    JSON.stringify(
+      items
+        .map((i) => [i.token.toLowerCase(), (i.alternatives ?? []).map((a) => a.toLowerCase())] as const)
+        // The order of the items is the owner's layout; the order of one item's alternatives is its priority and counts.
+        .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
+    );
 
   /** "removed AAA, BBB; added CCC; AAA 20% → 30%" for the log. */
   const describeDiff = (chain: ChainKey, diff: BasketDiff): string => {
@@ -165,7 +190,7 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
   /** The baskets an allocation can buy from, sorted so two allocations over the same baskets compare equal. */
   const basketIdsOf = (a: StrategyInput["allocation"]): string[] => [...(a.mode === "basket" ? [a.basketId] : a.basketIds)].sort();
 
-  const validateStrategy = (input: StrategyInput): ChainKey => {
+  const validateStrategy = (input: StrategyInput, existing?: StrategyRow): ChainKey => {
     const w = app.store.getWallet(input.walletId);
     if (!w) throw new HttpError(404, "not_found", "Wallet not found");
     if (w.role !== "deposit") throw new HttpError(400, "bad_wallet", "Strategies run on deposit wallets");
@@ -186,6 +211,18 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
       throw new HttpError(400, "bad_dex", `${input.dex} is not available on ${CHAINS[w.chain].name}`);
     if (input.minTradeUsd !== null && input.maxTradeUsd !== null && input.minTradeUsd > input.maxTradeUsd)
       throw new HttpError(400, "bad_limits", "Min trade is above max trade");
+    // A policy that lets stocks be bought outside the regular session rests on a price to check them against: no premium limit, no policy.
+    // A strategy saved before policies existed keeps saving as it is (an edit of its name must not fail on it): the check applies to new
+    // strategies and to an edit that changes the policy or the premium limit.
+    const pricingUnchanged =
+      existing !== undefined && existing.pricingPolicy === input.pricingPolicy && existing.stockRules.maxPremiumPct === input.stockRules.maxPremiumPct;
+    if (!pricingUnchanged && input.pricingPolicy && needsPremiumLimit(input.pricingPolicy) && input.stockRules.maxPremiumPct === null)
+      throw new HttpError(
+        400,
+        "bad_stock_rules",
+        `The pricing policy ${input.pricingPolicy} needs a premium limit (stockRules.maxPremiumPct): without one there is no share price to check a buy against`,
+        "Set stockRules.maxPremiumPct (default 2), or use STRICT_MARKET_HOURS.",
+      );
     return w.chain;
   };
   const describeDestination = (d: StrategyInput["destination"]): string => (d.mode === "hold" ? "stays on the wallet" : `${d.address} (${d.delivery})`);
@@ -233,7 +270,8 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
     requireAdmin(req);
     const chain = validateStrategy(req.body);
     assertDestinationAllowed(req, chain, { mode: "hold" }, req.body.destination);
-    const s = app.store.saveStrategy(null, chain, normalize(chain, req.body));
+    // A new strategy starts on the adaptive mode unless it asks for another (older ones keep what they always did).
+    const s = app.store.saveStrategy(null, chain, normalize(chain, { ...req.body, executionMode: req.body.executionMode ?? DEFAULT_EXECUTION_MODE }));
     app.bus.log("info", "strategies", `Strategy '${s.name}' created (${s.enabled ? "enabled" : "disabled"})`);
     return view(s);
   });
@@ -242,14 +280,20 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
     requireAdmin(req);
     const existing = strategyOr404(req.params.id);
     if (isClosed(existing)) throw new HttpError(409, "strategy_closed", "This strategy is closed: it can't be changed", "Create a new strategy.");
-    const chain = validateStrategy(req.body);
-    assertDestinationAllowed(req, chain, existing.destination, req.body.destination);
+    // A client that sends the strategy back with only the older stock rules changed (tradingHours, closedMarket) means those: the policy
+    // it echoes is the old one, so it is read from the rules. A policy that differs from the saved one is the client's choice and wins.
+    const rulesEdited =
+      req.body.stockRules.tradingHours !== existing.stockRules.tradingHours || req.body.stockRules.closedMarket !== existing.stockRules.closedMarket;
+    const { pricingPolicy: echoed, ...unpolicied } = req.body;
+    const body: StrategyInput = rulesEdited && echoed === existing.pricingPolicy ? unpolicied : req.body;
+    const chain = validateStrategy(body, existing);
+    assertDestinationAllowed(req, chain, existing.destination, body.destination);
     // Where a strategy's buys are paid from decides who sends to a forward destination: moving it to another wallet is the owner's call too.
-    if (req.body.walletId !== existing.walletId && (existing.destination.mode === "forward" || req.body.destination.mode === "forward")) {
+    if (body.walletId !== existing.walletId && (existing.destination.mode === "forward" || body.destination.mode === "forward")) {
       requireOwner(req, "only the owner can move a strategy that forwards to a destination to another wallet");
     }
     // The pot, the open trades and every number in the statistics belong to the address the strategy runs on.
-    if (req.body.walletId !== existing.walletId && app.store.strategyHasHistory(existing.id)) {
+    if (body.walletId !== existing.walletId && app.store.strategyHasHistory(existing.id)) {
       throw new HttpError(
         409,
         "wallet_locked",
@@ -257,9 +301,11 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
       );
     }
     // An edit that names neither the catch-up speed nor its older form leaves the split as it is.
-    const speed = req.body.catchUpBps === undefined && req.body.rebalance === undefined ? { catchUpBps: existing.catchUpBps } : {};
+    const speed = body.catchUpBps === undefined && body.rebalance === undefined ? { catchUpBps: existing.catchUpBps } : {};
     const before = configVersion(app.store, existing).fingerprint;
-    const s = app.store.saveStrategy(req.params.id, chain, normalize(chain, { ...req.body, ...speed }));
+    // An edit that doesn't name the execution mode leaves it as it is.
+    const mode = { executionMode: req.body.executionMode ?? existing.executionMode };
+    const s = app.store.saveStrategy(req.params.id, chain, normalize(chain, { ...body, ...speed, ...mode }));
     app.bus.log("info", "strategies", `Strategy '${s.name}' updated`);
     const oldDest = describeDestination(existing.destination);
     const newDest = describeDestination(s.destination);
@@ -434,7 +480,7 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
         targetWeightBps: b.leg.targetWeightBps,
         currentWeightBps: b.leg.currentWeightBps,
         quote: b.quote,
-        error: b.kept ? "Kept in the pot for this token: it can't be bought right now" : b.error,
+        error: b.kept ? (plan.small?.includes(b.leg.token) ? b.check.reason : "Kept in the pot for this token: it can't be bought right now") : b.error,
         check: b.check,
         ...(b.quote && planned.mode === "direct"
           ? { directBlocked: await directBlocked(s, w, planned.to, { assetIn: b.assetIn, assetOut: b.token, amountIn: b.amount }) }
@@ -476,14 +522,23 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
       const items = (proposed?.items ?? basket.items).map((i) => ({
         token: i.token === CASH ? CASH : normalizeAsset(s.chain, i.token),
         weightBps: i.weightBps,
+        ...(i.alternatives?.length ? { alternatives: i.alternatives.map((a) => normalizeAsset(s.chain, a)) } : {}),
       }));
       const holdings = holdingsInScope(
-        await app.scheduler.holdingsUsd(s),
+        foldAlternatives(await app.scheduler.holdingsUsd(s), items),
         s.allocation,
         items.map((i) => i.token),
       );
       const batchUsd = await nextBatchUsd(s);
-      const split = nextSplit({ items, catchUpBps: s.catchUpBps, holdingsUsd: holdings, batchUsd, maxAssets: s.maxAssetsPerBuy, minLegUsd: s.minTradeUsd });
+      const split = nextSplit({
+        items,
+        catchUpBps: s.catchUpBps,
+        holdingsUsd: holdings,
+        batchUsd,
+        maxAssets: s.maxAssetsPerBuy,
+        minLegUsd: s.minTradeUsd,
+        ...(holdsSmallLegs(s) ? { hold: true } : {}),
+      });
       return {
         basketId: basket.id,
         catchUpBps: s.catchUpBps,

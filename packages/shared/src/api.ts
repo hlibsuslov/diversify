@@ -1,6 +1,8 @@
 import { z } from "zod";
 import { ChainKey, ChainKind, DexId } from "./chains.ts";
+import { PricingPolicy } from "./pricing-policy.ts";
 import { Sources } from "./sources.ts";
+import { TradabilitySummary, TradingStatus } from "./trading-status.ts";
 
 /** Integer amount in base units, as a decimal string. */
 export const BaseUnits = z.string().regex(/^\d+$/, "Expected an integer amount in base units");
@@ -273,6 +275,20 @@ export const TokenQuery = z.object({
   untrusted: z.coerce.boolean().optional(),
   /** Only dollar stablecoins: the ones the engine prices at $1, and tokens a list tags "stablecoin". */
   stablecoin: z.coerce.boolean().optional(),
+  /** Tokenized stocks of one issuer. */
+  issuer: StockProvider.optional(),
+  /**
+   * The next four read each token's last tradability assessment (quotes both ways, see TradingStatus). A token never assessed
+   * matches none of them (it is "not_checked", never "unavailable"), so an unknown never passes for a yes.
+   */
+  availableToBuy: z.coerce.boolean().optional(),
+  availableToSell: z.coerce.boolean().optional(),
+  /**
+   * This many USD lies within the sizes that were assessed and work: at least the smallest that works, at most the largest. An amount
+   * outside them was not checked, so it does not match.
+   */
+  availableForUsd: z.coerce.number().positive().optional(),
+  tradingStatus: TradingStatus.optional(),
   /**
    * Picker order. With q: the closest matches first (the chain's coin as its wrapped token, then an exact symbol or the stocks
    * a ticker or company name names, then symbols and names that start with q). With or without q, the issuers of one stock on
@@ -308,6 +324,8 @@ export const TokenPage = z.object({
   total: z.number(),
   /** With `trusted` and q: how many more tokens match outside the trusted universe (ask again with `untrusted` to list them). */
   hidden: z.number().int().min(0).optional(),
+  /** Of the tokens on this page that were assessed, by `chain:address`: what the last assessment says. A token not listed was never assessed. */
+  availability: z.record(z.string(), TradabilitySummary).optional(),
 });
 
 // ---------- Strategies ----------
@@ -334,7 +352,20 @@ export type Destination = z.infer<typeof Destination>;
 
 // ---------- Baskets (what to buy) ----------
 
-export const BasketItem = z.object({ token: z.union([z.literal("cash"), z.string().min(20)]), weightBps: z.number().int().min(1).max(10_000) });
+/** Most alternative representations one basket item may list. */
+export const MAX_ALTERNATIVES = 5;
+
+export const BasketItem = z.object({
+  token: z.union([z.literal("cash"), z.string().min(20)]),
+  weightBps: z.number().int().min(1).max(10_000),
+  /**
+   * A logical basket item: other tokens on the same chain that stand for the same underlying (for example an issuer's other
+   * tokenized share), chosen by the owner. The planner buys the first one that isn't set aside, and only while `token` itself
+   * is; it never buys a token that isn't listed. What the alternatives hold counts toward the item's weight.
+   */
+  alternatives: z.array(z.string().min(20)).max(MAX_ALTERNATIVES).optional(),
+});
+export type BasketItem = z.infer<typeof BasketItem>;
 export const BasketInput = z.object({
   name: z.string().min(1).max(60),
   chain: ChainKey,
@@ -346,7 +377,12 @@ export const BasketInput = z.object({
     .min(1)
     .max(20)
     .refine((items) => items.reduce((s, i) => s + i.weightBps, 0) === 10_000, "Weights must add up to 100%")
-    .refine((items) => new Set(items.map((i) => i.token.toLowerCase())).size === items.length, "Each token once"),
+    .refine((items) => new Set(items.map((i) => i.token.toLowerCase())).size === items.length, "Each token once")
+    .refine((items) => {
+      // A token is the item or one of its alternatives, once in the whole basket; the stablecoin share has none.
+      const all = items.flatMap((i) => [i.token, ...(i.alternatives ?? [])].map((t) => t.toLowerCase()));
+      return new Set(all).size === all.length && items.every((i) => i.token !== "cash" || !i.alternatives?.length);
+    }, "A token can be listed once, as an item or as one alternative"),
 });
 export type BasketInput = z.infer<typeof BasketInput>;
 export const Basket = BasketInput.extend({ id: Id, createdAt: Iso, updatedAt: Iso });
@@ -435,9 +471,25 @@ export function catchUpOf(input: { catchUpBps?: number | undefined; rebalance?: 
 /** The legacy `rebalance` value returned next to a catch-up speed. */
 export const rebalanceOf = (catchUpBps: number): Rebalance => (catchUpBps > 0 ? "drift" : "weights");
 
-/** Most tokens one batch buys: 1 to 20, or "auto" for as many as the fee limit allows. */
-export const MaxAssetsPerBuy = z.union([z.number().int().min(1).max(20), z.literal("auto")]);
+/**
+ * Most tokens one batch buys: 1 to 20; "auto" for as many as the fee limit allows (a leg below the smallest buy is dropped and its
+ * share goes to the others, the left-out tokens go first next time); "all" for every token of the basket, each with its weight's
+ * share of every batch: a leg below the smallest buy is not dropped, it is held, its money kept in the pot for that token until
+ * what is kept for it is worth a buy.
+ */
+export const MaxAssetsPerBuy = z.union([z.number().int().min(1).max(20), z.literal("auto"), z.literal("all")]);
 export type MaxAssetsPerBuy = z.infer<typeof MaxAssetsPerBuy>;
+
+/**
+ * How eagerly a strategy spends. instant: buys what is buyable now, within the strategy's limits (what strategies made before this
+ * setting do). adaptive: buys the legs that are worth their network fee and accumulates the rest per token, each token's share kept
+ * for it. economy: like adaptive, but a leg is bought only once its fee is within half of maxFeePct.
+ * Absent on older strategies, which read back as "instant"; a new strategy starts on "adaptive".
+ */
+export const ExecutionMode = z.enum(["instant", "adaptive", "economy"]);
+export type ExecutionMode = z.infer<typeof ExecutionMode>;
+/** The mode a strategy created without one starts on. */
+export const DEFAULT_EXECUTION_MODE: ExecutionMode = "adaptive";
 
 export const StrategyInput = z.object({
   name: z.string().min(1).max(80),
@@ -461,6 +513,8 @@ export const StrategyInput = z.object({
    * batch / that many legs.
    */
   maxAssetsPerBuy: MaxAssetsPerBuy.default(1),
+  /** Left out: a new strategy starts on "adaptive", an edit keeps the strategy's mode. */
+  executionMode: ExecutionMode.optional(),
   schedule: Schedule.default({ mode: "per_deposit" }),
   /** Don't spend the pot until it holds at least this much. */
   minBatchUsd: Usd.default(null),
@@ -503,6 +557,12 @@ export const StrategyInput = z.object({
       closedMarket: z.enum(["wait", "last_close"]).default("wait"),
     })
     .default({ tradingHours: "market_hours", maxPremiumPct: 2, closedMarket: "wait" }),
+  /**
+   * When and against which price tokenized stocks are bought (see PricingPolicy). Left out, it follows stockRules (tradingHours and
+   * closedMarket, the older form); given, it wins over them and they are stored to match. Always present on a saved strategy.
+   * Every policy but STRICT_MARKET_HOURS needs a premium limit (stockRules.maxPremiumPct): without one there is no price to check.
+   */
+  pricingPolicy: PricingPolicy.optional(),
   /** "auto" picks the best quote across the chain's DEXes. */
   dex: z.union([z.literal("auto"), DexId]).default("auto"),
   destination: Destination.default({ mode: "hold" }),
@@ -540,6 +600,9 @@ export const Strategy = StrategyInput.extend({
   /** Always both: the speed, and its older form for clients that only know that. */
   rebalance: Rebalance,
   catchUpBps: CatchUpBps,
+  pricingPolicy: PricingPolicy,
+  /** Always set: "instant" for a strategy saved before the setting existed (and for a server that doesn't send it). */
+  executionMode: ExecutionMode.default("instant"),
   createdAt: Iso,
   updatedAt: Iso,
   state: StrategyState,
@@ -741,8 +804,11 @@ export const SimulateDeposit = z.object({
 
 // ---------- Executions ----------
 
-/** gas_topup: part of a token batch swapped to the native coin when the wallet runs low on gas. */
-export const ExecutionKind = z.enum(["auto_buy", "manual_buy", "forward", "withdraw", "gas_topup"]);
+/**
+ * gas_topup: part of a token batch swapped to the native coin when the wallet runs low on gas.
+ * close_accounts: closes empty Solana token accounts of the wallet; their rent deposit returns to the wallet itself.
+ */
+export const ExecutionKind = z.enum(["auto_buy", "manual_buy", "forward", "withdraw", "gas_topup", "close_accounts"]);
 export const ExecutionStatus = z.enum([
   "held", // created while the kill switch was on; waits for release or cancel
   "pending",
@@ -940,7 +1006,100 @@ export const WithdrawEstimate = z.object({
 });
 export type WithdrawEstimate = z.infer<typeof WithdrawEstimate>;
 
+// ---------- Token accounts (Solana: reclaim the rent of empty ones) ----------
+
+/**
+ * Why a token account is not offered for closing. The first four are about the account itself: it holds tokens, the issuer's
+ * withheld transfer fees, a close authority other than the wallet, or a Token-2022 extension that can block closing. The last
+ * two keep an account the engine still needs: a strategy buys, pays with or delivers this token, or a buy or transfer of it is open.
+ */
+export const TokenAccountBlock = z.enum(["balance", "withheld_fees", "close_authority", "extension", "strategy", "execution"]);
+export type TokenAccountBlock = z.infer<typeof TokenAccountBlock>;
+/** The reasons in words, as the end of "can't be closed because ...". */
+export const TOKEN_ACCOUNT_BLOCK_TEXT: Record<TokenAccountBlock, string> = {
+  balance: "it still holds tokens",
+  withheld_fees: "it holds transfer fees the issuer has yet to collect",
+  close_authority: "its close authority is another address",
+  extension: "it has a Token-2022 extension that can block closing it",
+  strategy: "a strategy still buys, pays with or delivers this token",
+  execution: "a buy or transfer of this token is still open",
+};
+
+export const TokenAccountView = z.object({
+  account: z.string(),
+  mint: z.string(),
+  symbol: z.string().nullable(),
+  decimals: z.number().int().nullable(),
+  program: z.enum(["token", "token-2022"]),
+  /** Tokens held, base units. */
+  amount: BaseUnits,
+  isNative: z.boolean(),
+  /** The rent deposit: what closing the account returns to the wallet, lamports. */
+  rentLamports: BaseUnits,
+  rentUsd: Usd,
+  closable: z.boolean(),
+  /** Null when closable. */
+  reason: TokenAccountBlock.nullable(),
+  /** What the reason is about: the strategy's name for "strategy". */
+  note: z.string().nullable(),
+});
+export type TokenAccountView = z.infer<typeof TokenAccountView>;
+
+/** What closing a set of accounts returns and costs. The rent goes back to the wallet that holds the accounts, never elsewhere. */
+export const CloseSummary = z.object({
+  accounts: z.number().int(),
+  /** Transactions needed: as many accounts as fit go in one. */
+  transactions: z.number().int(),
+  rentLamports: BaseUnits,
+  /** `rentLamports` in SOL, as a decimal string. */
+  rentSol: z.string(),
+  rentUsd: Usd,
+  /** Network fee of all the transactions together, lamports; null when it can't be estimated. */
+  feeLamports: BaseUnits.nullable(),
+  feeUsd: Usd,
+});
+export type CloseSummary = z.infer<typeof CloseSummary>;
+
+export const TokenAccounts = z.object({
+  walletId: Id,
+  chain: ChainKey,
+  accounts: z.array(TokenAccountView),
+  /** Most accounts one transaction closes. */
+  perTransaction: z.number().int(),
+  /** Network fee of one full close transaction, lamports; null when it can't be estimated. */
+  feePerTransaction: BaseUnits.nullable(),
+  feePerTransactionUsd: Usd,
+  /** Closing every closable account. */
+  summary: CloseSummary,
+});
+export type TokenAccounts = z.infer<typeof TokenAccounts>;
+
+/**
+ * `accounts` default: every closable account of the wallet. The same `idempotencyKey` for the same wallet never queues the
+ * work twice: a repeat returns what the first call queued.
+ */
+export const CloseTokenAccounts = z.object({
+  accounts: z.array(z.string().min(32).max(64)).min(1).max(200).optional(),
+  idempotencyKey: z.string().min(8).max(128),
+});
+export type CloseTokenAccounts = z.infer<typeof CloseTokenAccounts>;
+export const CloseTokenAccountsResult = z.object({ executions: z.array(Execution), summary: CloseSummary });
+export type CloseTokenAccountsResult = z.infer<typeof CloseTokenAccountsResult>;
+
 // ---------- Settings ----------
+
+export const CrossChainSettings = z.object({
+  /** Execution of bridge operations. Off: the planner still previews, nothing is ever signed for a bridge. */
+  enabled: z.boolean(),
+  /** A route whose bridge fee is above this share of the amount (percent) is refused. */
+  maxBridgeFeePct: z.number().min(0).max(5),
+  /** A cross-chain route is preferred over the best local one only when it saves at least this share of the amount (percent). */
+  minGainPct: z.number().min(0).max(50),
+});
+export type CrossChainSettings = z.infer<typeof CrossChainSettings>;
+export const CrossChainSettingsPatch = CrossChainSettings.partial().strict();
+export type CrossChainSettingsPatch = z.infer<typeof CrossChainSettingsPatch>;
+export const DEFAULT_CROSS_CHAIN: CrossChainSettings = { enabled: false, maxBridgeFeePct: 0.5, minGainPct: 1 };
 
 export const Settings = z.object({
   tradingMode: z.enum(["paper", "live"]),
@@ -965,13 +1124,29 @@ export const Settings = z.object({
    * its own first fee.
    */
   gasTopUp: z.object({ enabled: z.boolean(), refillMultiple: z.number().min(1).max(10) }),
+  /**
+   * Cross-chain bridging (USDC through Circle's CCTP). Off by default; only the owner turns it on (PATCH /api/settings/cross-chain).
+   * The planner reads these bounds always (a preview moves nothing); execution needs `enabled`.
+   */
+  crossChain: CrossChainSettings,
+  /**
+   * Execution venues beyond the routes pinned in code, each off until the owner turns it on. A venue is only used when its quote
+   * beats the pinned route by `minAdvantageBps` (what the wallet receives, after the venue's own fees), and only after the
+   * transaction it returns passed the venue's own guard (chains/solana/order-guard.ts, chains/evm/uniswap-guard.ts).
+   * - jupiterOrder: Solana, Jupiter Swap API V2 /order + /execute (RFQ market makers).
+   * - uniswapApi: Ethereum and BNB Chain, Uniswap Trading API classic routes; also needs DIVERSIFY_UNISWAP_API_KEY (or the panel's key).
+   */
+  venues: z.object({
+    jupiterOrder: z.object({ enabled: z.boolean(), minAdvantageBps: z.number().int().min(0).max(1000) }),
+    uniswapApi: z.object({ enabled: z.boolean(), minAdvantageBps: z.number().int().min(0).max(1000) }),
+  }),
   /** The owner's own explorers, contract checkers, AI assistant and RPC nodes. Changed only through PATCH /api/settings/sources (owner session). */
   sources: Sources,
 });
 export type Settings = z.infer<typeof Settings>;
 /** A gas reserve above zero: at 0 a buy could spend the wallet's last coin and leave it unable to pay any fee. */
 const GasReserve = BaseUnits.refine((v) => BigInt(v) > 0n, "The gas reserve must be above 0");
-export const SettingsPatch = Settings.omit({ tradingMode: true, liveAllowedByEnv: true, killSwitch: true, sources: true })
+export const SettingsPatch = Settings.omit({ tradingMode: true, liveAllowedByEnv: true, killSwitch: true, sources: true, crossChain: true })
   .extend({ gasReserve: z.record(z.string(), GasReserve) })
   .partial();
 export const LIVE_CONFIRM_PHRASE = "I understand real funds will be spent";
@@ -1207,6 +1382,10 @@ export const BuyCheck = z.object({
   /** price_impact, independent_price, premium, halted, no_reference_price, session_closed, liquidity_unknown, low_liquidity, fee_limit, no_route, kept, session_wait, … */
   code: z.string().nullable(),
   reason: z.string().nullable(),
+  /** Which check refused it, for a stock's pricing policy: market_session, reference_price, reference_agreement, corporate_action, premium, issuer_halt. */
+  check: z.string().nullable().optional(),
+  /** When the refusal is worth looking at again, when it is known (the next session, the end of a corporate action). */
+  nextCheckAt: Iso.nullable().optional(),
 });
 export type BuyCheck = z.infer<typeof BuyCheck>;
 
