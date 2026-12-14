@@ -162,6 +162,11 @@ export async function assessTradability(
     } else if (impact !== null && impact > maxImpact) {
       status = "EXCESSIVE_PRICE_IMPACT";
       reason = `price impact ${(impact / 100).toFixed(2)}% is over ${(maxImpact / 100).toFixed(2)}%`;
+    } else if (roundTrip !== null && roundTrip > (2 * maxImpact) / 100) {
+      // The venue's own impact figure can't be trusted alone: live, HPEx quoted 0.02% impact for $10, and selling what it
+      // bought back returned under 1% of the input. What comes back out is the measure.
+      status = "EXCESSIVE_PRICE_IMPACT";
+      reason = `selling it straight back returns ${(100 - roundTrip).toFixed(1)}% of the input (quoted impact ${impact === null ? "n/a" : `${(impact / 100).toFixed(2)}%`})`;
     } else if ((impact ?? 0) > LIMITS_IMPACT_BPS || (roundTrip ?? 0) > LIMITS_ROUND_TRIP_PCT || sellFailure) {
       status = "TRADABLE_WITH_LIMITS";
       reason = sellFailure ? `the way out couldn't be quoted: ${sellFailure.reason}` : null;

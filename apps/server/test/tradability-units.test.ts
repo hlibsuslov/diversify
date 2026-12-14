@@ -119,6 +119,20 @@ describe("assessTradability", () => {
     expect(t.sizes[0]!.status).toBe("TRADABLE");
   });
 
+  it("a round trip that loses most of the money is EXCESSIVE_PRICE_IMPACT even when the quoted impact is tiny (HPEx, live)", async () => {
+    const real = app.chains.mock.quote.bind(app.chains.mock);
+    vi.spyOn(app.chains.mock, "quote").mockImplementation(async (req) => {
+      const q = await real(req);
+      return req.assetIn === mBTC ? { ...q, expectedOut: q.expectedOut / 100n, priceImpactBps: 2 } : { ...q, priceImpactBps: 2 };
+    });
+    const t = await assess([10]);
+    expect(t.sizes[0]).toMatchObject({
+      status: "EXCESSIVE_PRICE_IMPACT",
+      reason: expect.stringMatching(/selling it straight back returns 1\.\d% of the input/),
+    });
+    expect(t.maxTradableUsd).toBeNull();
+  });
+
   it("keeps the last assessment, by normalized address", async () => {
     const t = await assess([1]);
     expect(lastTradability(app.store, "mock", mBTC.toUpperCase().replace("0X", "0x"))?.checkedAt).toBe(t.checkedAt);

@@ -24,6 +24,24 @@ documentation, linked) or **secondary** (news or aggregators). No trade was made
   market hours" (a Sunday).
 - `/swap/v2/order` gives the same answer as `/ultra/v1/order`, at both `api.jup.ag` and `lite-api.jup.ag`, without a key.
 
+### How many xStocks can actually be traded (live, 2026-12-14 00:42 UTC)
+
+The xStocks API lists 1 557 tokens, 1 542 of them on Solana. A seeded random sample of 120 was quoted through the executable
+route (Jupiter Metis): buy at $1, $10 and $100, then sell exactly what the buy got; plus `/swap/v2/order` at $10. Rules as in
+the engine (impact over 3% or a round trip losing over 6%: excessive; over 1% or 3%: with limits).
+
+| Size | Tradable | With limits | Excessive | No sell route | No buy route |
+|---|---|---|---|---|---|
+| $1 | 2 | 2 | 7 | 3 | 106 |
+| $10 | 2 | 1 | 8 | 2 | 107 |
+| $100 | 1 | 1 | 11 | 2 | 105 |
+
+Usable at $10: COINx, ORCLx, PGx. No buy route at $10: 88 `TOKEN_NOT_TRADABLE` (Jupiter doesn't route the token), 19
+`NO_ROUTES_FOUND`. `/swap/v2/order` quoted 16 of the 120 at $10, better than the executable route by more than 5% for 4.
+Roughly 2–3% of the listed tokens are usable at these sizes: a basket should be checked with `analyze_basket` before it is
+funded. Jupiter's own `priceImpactPct` is not enough: HPEx quoted 0.02% for $10 and selling the result returned under 1%;
+the engine classifies by the round trip as well.
+
 So the 9 INTUx failures of the incident and the poor prices of thin xStocks are partly a property of the Metis route, not of
 the market: better quotes exist. They are shown by tradability (as `alternatives`, `executable: false`) and not used.
 
