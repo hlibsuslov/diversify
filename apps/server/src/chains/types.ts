@@ -96,6 +96,21 @@ export interface ChainDriver {
    * depend on the amount, so drivers probe it with a 1-unit transfer.
    */
   estimateTransferFee(wallet: string, asset: string, to: string, level: FeeLevel): Promise<TransferFee>;
+  /**
+   * Solana only: the wallet's token accounts, both token programs (SPL Token and Token-2022), with what decides whether one can be
+   * closed. Read from the chain every call.
+   */
+  listTokenAccounts?(wallet: string): Promise<TokenAccountInfo[]>;
+  /**
+   * Solana only: unsigned transactions that close `accounts` of `wallet` and return their rent to `wallet` itself (it is also the
+   * only authority); as few as fit, `closeAccountsPerTx` accounts at most in each. An account that is not one of the wallet's own, or
+   * has a `block`, is refused: nothing is built.
+   */
+  buildCloseAccounts?(wallet: string, accounts: string[]): Promise<PreparedTx[]>;
+  /** Network fee (native base units) of a transaction that closes `count` accounts, signed at `level`. */
+  estimateCloseAccountsFee?(count: number, level: FeeLevel): Promise<bigint>;
+  /** Most accounts one close transaction carries (what fits the transaction size). Present with `buildCloseAccounts`. */
+  readonly closeAccountsPerTx?: number;
   /** Broadcast a signed raw tx. Re-broadcasting an already known tx must not throw. */
   broadcast(signed: SignedTx): Promise<void>;
   /**
@@ -333,6 +348,30 @@ export interface PreparedTx {
     /** Rent deposit locked in a new account owned by the recipient (not a fee: it stays on that account). */
     rentNative?: string;
   };
+}
+
+/** Why a token account can't be closed whatever the strategies do (see TokenAccountBlock in the shared contracts). */
+export type TokenAccountStaticBlock = "balance" | "withheld_fees" | "close_authority" | "extension";
+
+/** A token account of a wallet, as the chain reports it. */
+export interface TokenAccountInfo {
+  account: string;
+  mint: string;
+  /** The token program that owns the account: SPL Token or Token-2022. */
+  program: "token" | "token-2022";
+  /** The wallet the account belongs to (its owner field). */
+  owner: string;
+  /** Tokens held, base units. */
+  amount: bigint;
+  isNative: boolean;
+  /** Who may close it besides the owner's key: null = the owner. */
+  closeAuthority: string | null;
+  /** The rent deposit closing returns (the account's lamports, less the wrapped SOL of a native account). */
+  rentLamports: bigint;
+  /** Token-2022 TransferFeeAmount extension with a withheld amount above zero: such an account can't be closed. */
+  hasWithheldFees: boolean;
+  /** Null when the account itself can be closed by its owner. */
+  block: TokenAccountStaticBlock | null;
 }
 
 /** Thrown by buildSwap when direct delivery to another recipient can't be proven safe on this route. */

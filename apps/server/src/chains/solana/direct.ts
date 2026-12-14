@@ -254,8 +254,8 @@ export function proveDirectDelivery(input: DirectProofInput): DirectProof {
 
 /** The shape of a signed transaction, read from its own message (it is what was validated and signed). */
 export interface SignedShape {
-  /** swap: carries a Jupiter route. prep: only creates token accounts. other: a transfer or anything else. */
-  kind: "swap" | "prep" | "other";
+  /** swap: carries a Jupiter route. prep: only creates token accounts. close: only token-program instructions (closing accounts). other: a transfer or anything else. */
+  kind: "swap" | "prep" | "close" | "other";
   keys: string[];
   instructions: { program: string; accounts: number[] }[];
 }
@@ -273,7 +273,10 @@ export function inspectSignedTransaction(raw: string): SignedShape | null {
       ? "swap"
       : programs.has(PROGRAMS.ata) && [...programs].every((p) => p === PROGRAMS.ata || p === PROGRAMS.computeBudget)
         ? "prep"
-        : "other";
+        : (programs.has(PROGRAMS.token) || programs.has(PROGRAMS.token2022)) &&
+            [...programs].every((p) => p === PROGRAMS.token || p === PROGRAMS.token2022 || p === PROGRAMS.computeBudget)
+          ? "close"
+          : "other";
     return { kind, keys, instructions };
   } catch {
     return null;

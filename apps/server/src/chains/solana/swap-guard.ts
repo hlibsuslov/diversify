@@ -440,6 +440,54 @@ export async function assertSafeRecipientAccountTx(tx: Pick<Transaction, "messag
   if ((microLamports * limit) / 1_000_000n > BigInt(intent.maxPriorityLamports)) throw new SwapGuardError("Priority fee above the allowed maximum");
 }
 
+export interface CloseAccountsIntent {
+  wallet: string;
+  /** Exactly these accounts are closed, each once. */
+  accounts: readonly string[];
+  /** Highest priority fee (lamports) the transaction may carry. */
+  maxPriorityLamports: number;
+}
+
+/**
+ * The transaction we build to reclaim the rent of empty token accounts: nothing but CloseAccount of the two token programs,
+ * each naming one of the approved accounts, with the wallet as destination (the rent comes back to it) and as the only authority,
+ * plus the compute-budget instructions that set the limit and the price. Whatever else a transaction carried, it is not signed.
+ */
+export function assertSafeCloseAccountsTx(tx: Pick<Transaction, "messageBytes">, intent: CloseAccountsIntent): void {
+  const msg = getCompiledTransactionMessageDecoder().decode(tx.messageBytes);
+  if (!("instructions" in msg)) throw new SwapGuardError(`Unsupported transaction message version ${String(msg.version)}`, "unsupported");
+  if ("addressTableLookups" in msg && msg.addressTableLookups && msg.addressTableLookups.length > 0)
+    throw new SwapGuardError("The transaction uses address lookup tables");
+  const keys = msg.staticAccounts.map(String);
+  if (keys[0] !== intent.wallet) throw new SwapGuardError("The wallet is not the fee payer");
+  if (msg.header.numSignerAccounts !== 1) throw new SwapGuardError("The transaction needs signatures other than the wallet's");
+
+  let limit = DEFAULT_COMPUTE_UNITS;
+  let microLamports = 0n;
+  const closed: string[] = [];
+  for (const ins of msg.instructions) {
+    const program = keys[ins.programAddressIndex];
+    const data = ins.data ?? new Uint8Array();
+    const acc = (ins.accountIndices ?? []).map((i) => (i < keys.length ? keys[i]! : null));
+    if (program === PROGRAMS.computeBudget && data[0] === CB_SET_LIMIT && data.length === 5) limit = BigInt(readU32(data, 1));
+    else if (program === PROGRAMS.computeBudget && data[0] === CB_SET_PRICE && data.length === 9) microLamports = readU64(data, 1);
+    else if ((program === PROGRAMS.token || program === PROGRAMS.token2022) && data.length === 1 && data[0] === TOKEN_CLOSE_ACCOUNT) {
+      // [account, destination, authority]: a multisig authority would add signer accounts, so exactly three.
+      if (acc.length !== 3 || acc[1] !== intent.wallet || acc[2] !== intent.wallet)
+        throw new SwapGuardError("An account close sends the rent or takes its authority from someone else");
+      closed.push(acc[0]!);
+    } else {
+      throw new SwapGuardError(`Unexpected instruction in the close-accounts transaction (program ${program ?? "?"})`);
+    }
+  }
+  if (closed.length === 0) throw new SwapGuardError("The transaction closes no account");
+  if (new Set(closed).size !== closed.length) throw new SwapGuardError("The transaction closes the same account twice");
+  const approved = new Set(intent.accounts);
+  if (closed.length !== approved.size || closed.some((a) => !approved.has(a)))
+    throw new SwapGuardError("The transaction closes other accounts than the approved ones");
+  if ((microLamports * limit) / 1_000_000n > BigInt(intent.maxPriorityLamports)) throw new SwapGuardError("Priority fee above the allowed maximum");
+}
+
 /** Base fee plus priority fee the message pays (lamports), from its own signature count and compute-budget instructions. */
 export function messageFeeLamports(tx: Pick<Transaction, "messageBytes">): bigint {
   const msg = getCompiledTransactionMessageDecoder().decode(tx.messageBytes);
