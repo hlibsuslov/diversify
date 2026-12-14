@@ -20,6 +20,7 @@ const settings = {
   globalMaxTradeUsd: null,
   globalDailyCapUsd: null,
   gasTopUp: { enabled: false, refillMultiple: 3 },
+  venues: { jupiterOrder: { enabled: false, minAdvantageBps: 50 }, uniswapApi: { enabled: false, minAdvantageBps: 50 } },
 };
 
 /** What a read-only step may need before the write; reads are open to every scope. */

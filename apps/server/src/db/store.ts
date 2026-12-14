@@ -57,6 +57,7 @@ export function defaultSettings(): Omit<Settings, "liveAllowedByEnv"> {
     globalMaxTradeUsd: null,
     globalDailyCapUsd: null,
     gasTopUp: { enabled: true, refillMultiple: 3 },
+    venues: { jupiterOrder: { enabled: false, minAdvantageBps: 50 }, uniswapApi: { enabled: false, minAdvantageBps: 50 } },
     sources: defaultSources(),
   };
 }
@@ -100,6 +101,10 @@ export class Store {
       gasReserve: { ...defaults.gasReserve, ...withoutOldDefaults(stored.gasReserve) },
       confirmations: { ...defaults.confirmations, ...withoutOldConfirmations(stored.confirmations) },
       marketData: { ...defaults.marketData, ...stored.marketData },
+      venues: {
+        jupiterOrder: { ...defaults.venues.jupiterOrder, ...stored.venues?.jupiterOrder },
+        uniswapApi: { ...defaults.venues.uniswapApi, ...stored.venues?.uniswapApi },
+      },
       sources: mergeSources(stored.sources),
     };
   }

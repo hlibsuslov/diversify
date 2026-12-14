@@ -561,12 +561,15 @@ export class Executor {
     const vault = this.vaultContext(wallet, driver);
     if (vault && assetOut === NATIVE) throw new SkipError("Gas top-ups don't apply to vault wallets: the operator pays gas");
     if (vault) await this.assertVaultAllows(wallet, vault, e.assetIn, assetOut);
+    const choice = chooseDelivery(e, wallet, vault !== null);
     let quote = await driver.quote({
       assetIn: e.assetIn,
       assetOut,
       amountIn,
       slippageBps,
       wallet: wallet.address,
+      // A venue whose transactions can't be proven to pay a third party is not offered to a buy that is to be delivered directly.
+      directDelivery: choice.mode === "direct",
       // Vaults only accept V3 routes: every hop is checked against its pool's TWAP on-chain.
       dexes: vault ? V3_DEXES.filter((d) => dex === "auto" || d === dex) : dex === "auto" ? undefined : [dex as SwapQuote["dex"]],
     });
@@ -607,7 +610,6 @@ export class Executor {
       );
     if (checkFees) await guardFees();
 
-    const choice = chooseDelivery(e, wallet, vault !== null);
     let delivery: DeliveryMode = choice.mode;
     if (delivery === "direct") this.assertRecipientAllowed(e, strategy);
     let txs: PreparedTx[] = [];
@@ -968,13 +970,17 @@ export class Executor {
       // the wallet waits for it (tick()). Stored before the call, so a stop during it can't lose the mark.
       if (record.sentAt === undefined) e = this.save(e, { txs: e.txs.map((t) => (t.signed.hash === record.signed.hash ? { ...t, sentAt: Date.now() } : t)) });
     }
-    await driver.broadcast(record.signed);
-    const txs = e.txs.map((t) => (t.signed.hash === record.signed.hash ? { ...t, state: "submitted" as const, lastBroadcastAt: Date.now() } : t));
-    this.save(e, { status: "submitted", txs });
-    this.bus.log("info", "executor.broadcast", `${record.label} sent: ${record.signed.hash}`, {
+    const sent = await driver.broadcast(record.signed);
+    // A venue that lands the transaction itself (Jupiter /execute) learns its id only now: from here on that id is the transaction's hash.
+    const hash = sent?.hash ?? record.signed.hash;
+    const txs = e.txs.map((t) =>
+      t.signed.hash === record.signed.hash ? { ...t, signed: { ...t.signed, hash }, state: "submitted" as const, lastBroadcastAt: Date.now() } : t,
+    );
+    this.save(e, { status: "submitted", txs, ...(hash === record.signed.hash ? {} : { txHash: hash }) });
+    this.bus.log("info", "executor.broadcast", `${record.label} sent: ${hash}`, {
       executionId: e.id,
       chain: e.chain,
-      txHash: record.signed.hash,
+      txHash: hash,
     });
   }
 

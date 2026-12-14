@@ -503,6 +503,38 @@ describe("executor guards on the simulator chain", () => {
     });
   });
 
+  describe("venues beyond the pinned route", () => {
+    it("tells the driver when a buy is to be delivered directly, and when it is not", async () => {
+      const w = await wallet();
+      const quote = vi.spyOn(app.chains.mock, "quote");
+      await drive(queue(w, { toAddress: COLD, params: { delivery: "direct_or_forward" } }).id);
+      await drive(queue(w, { toAddress: COLD, params: { delivery: "forward" } }).id);
+      await drive(queue(w).id);
+      expect(quote.mock.calls.map((c) => c[0].directDelivery)).toEqual([true, false, false]);
+    });
+
+    it("keeps the id a venue reports when it sends a transaction as the transaction's hash, from then on", async () => {
+      // A venue that lands the transaction itself (Jupiter's /execute) learns the id only then; the simulator answers by the id it signed.
+      const w = await wallet();
+      let signedHash = "";
+      const driver: ChainDriver = app.chains.mock;
+      const broadcast = driver.broadcast.bind(driver);
+      vi.spyOn(driver, "broadcast").mockImplementation(async (signed) => {
+        signedHash = signed.hash;
+        await broadcast(signed);
+        return { hash: "landed-by-the-venue" };
+      });
+      const status = app.chains.mock.getTxStatus.bind(app.chains.mock);
+      vi.spyOn(app.chains.mock, "getTxStatus").mockImplementation((signed, watch) =>
+        status({ ...signed, hash: signed.hash === "landed-by-the-venue" ? signedHash : signed.hash }, watch),
+      );
+      const done = await drive(queue(w).id);
+      expect(done.status, done.error ?? "").toBe("confirmed");
+      expect(done.txHash).toBe("landed-by-the-venue");
+      expect(done.txs.map((t) => t.signed.hash)).toEqual(["landed-by-the-venue"]);
+    });
+  });
+
   describe("a direct delivery short of the guaranteed minimum (a token that charges a transfer fee)", () => {
     const deliveredShare = (pct: bigint) => {
       const real = app.chains.mock.getTxStatus.bind(app.chains.mock);

@@ -459,6 +459,7 @@ describe("read tool handlers", () => {
       globalMaxTradeUsd: 250,
       globalDailyCapUsd: null,
       gasTopUp: { enabled: true, refillMultiple: 3 },
+      venues: { jupiterOrder: { enabled: false, minAdvantageBps: 50 }, uniswapApi: { enabled: false, minAdvantageBps: 50 } },
     };
     const { api } = fakeApi({
       "GET /api/address-book": {

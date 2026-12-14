@@ -1507,6 +1507,7 @@ export function buildSettings(): Settings {
     globalMaxTradeUsd: 5000,
     globalDailyCapUsd: null,
     gasTopUp: { enabled: true, refillMultiple: 3 },
+    venues: { jupiterOrder: { enabled: false, minAdvantageBps: 50 }, uniswapApi: { enabled: false, minAdvantageBps: 50 } },
     sources: defaultSources(),
   };
 }

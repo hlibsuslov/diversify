@@ -30,7 +30,7 @@ const COLD = "0x1111111111111111111111111111111111111111";
 const STRANGER = "0x2222222222222222222222222222222222222222";
 const STATUSES: ExecutionStatus[] = ["held", "pending", "quoted", "simulated", "signed", "submitted", "confirmed", "failed", "skipped", "cancelled"];
 
-type Method = "GET" | "POST" | "PATCH" | "DELETE";
+type Method = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 type Err = { error: string; message: string };
 
 let dir: string;
@@ -1063,5 +1063,23 @@ describe("provider settings entered in the panel", () => {
     expect(saved.body.restartRequired).toBe(true);
     expect((await call<Err>("PUT", "/api/providers", { rpc: { solana: ["ftp://nope.example"] } })).body).toMatchObject({ error: "bad_url" });
     expect(JSON.stringify(app.store.listEvents({ limit: 20 }))).not.toContain("jup-secret-key");
+  });
+
+  it("include the Uniswap Trading API key: masked, and checked with one small quote", async () => {
+    const saved = await call<View>("PUT", "/api/providers", { uniswapApiKey: "uni-secret-key-87654321" });
+    expect(saved.status, JSON.stringify(saved.body)).toBe(200);
+    expect(saved.body.items.find((i) => i.id === "uniswap")).toMatchObject({ source: "panel", values: ["••••4321"] });
+    expect(JSON.stringify(saved.body)).not.toContain("uni-secret-key");
+    const seen: { url: string; key: string | null }[] = [];
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+      seen.push({ url, key: new Headers(init.headers).get("x-api-key") });
+      return new Response("{}", { status: 401 });
+    });
+    const tested = await call<{ ok: boolean; results: { message: string }[] }>("POST", "/api/providers/test", { id: "uniswap" });
+    vi.unstubAllGlobals();
+    expect(seen).toEqual([{ url: "https://trade-api.gateway.uniswap.org/v1/quote", key: "uni-secret-key-87654321" }]);
+    expect(tested.body).toMatchObject({ ok: false, results: [{ message: "HTTP 401 (the key is refused)" }] });
+    await call("PUT", "/api/providers", { uniswapApiKey: null });
+    expect((await call<Err>("POST", "/api/providers/test", { id: "uniswap" })).body).toMatchObject({ error: "not_set" });
   });
 });

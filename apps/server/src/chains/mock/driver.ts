@@ -261,7 +261,7 @@ export class MockDriver implements ChainDriver {
     return { hash, raw, validity: { nonce } };
   }
 
-  async broadcast(signed: SignedTx): Promise<void> {
+  async broadcast(signed: SignedTx): Promise<undefined> {
     if (this.txs.has(signed.hash)) return;
     this.signedOnly.delete(signed.hash);
     const p = JSON.parse(Buffer.from(signed.raw, "base64").toString()) as Record<string, string>;

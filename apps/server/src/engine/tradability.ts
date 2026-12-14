@@ -49,7 +49,7 @@ type Size = Tradability["sizes"][number];
 type Venue = Size["buy"] & object;
 
 const venueOf = (q: SwapQuote, executable: boolean): Venue => ({
-  source: q.dex === "jupiter" ? "jupiter-metis" : q.dex,
+  source: q.venue ?? (q.dex === "jupiter" ? "jupiter-metis" : q.dex),
   router: q.route,
   executable,
   amountOut: q.expectedOut.toString(),
@@ -59,7 +59,7 @@ const venueOf = (q: SwapQuote, executable: boolean): Venue => ({
 const readOnlyVenue = (q: ReadOnlyQuote): Venue => ({
   source: q.source,
   router: q.router,
-  executable: false,
+  executable: q.executable === true,
   amountOut: q.amountOut === null ? null : q.amountOut.toString(),
   priceImpactBps: q.priceImpactBps,
   error: q.error,
@@ -126,7 +126,9 @@ export async function assessTradability(
         ...base,
         alternatives,
         status: f.status,
-        reason: better ? `${f.reason}; ${better.source} quotes it (not executable here)` : f.reason,
+        reason: better
+          ? `${f.reason}; ${better.source} quotes it (${better.executable ? "executable with the venue on, when the wallet is funded" : "not executable here"})`
+          : f.reason,
       });
       continue;
     }
