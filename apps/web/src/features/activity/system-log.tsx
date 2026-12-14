@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { ChevronRightIcon, ScrollTextIcon } from "lucide-react";
-import type { EventEntry } from "@diversify/shared";
+import type { EventCategory, EventEntry } from "@diversify/shared";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
@@ -34,8 +34,15 @@ function EventRow({ event }: { event: EventEntry }) {
         </time>
         <EventLevelBadge level={event.level} />
         <span className="font-mono text-xs text-muted-foreground">{event.type}</span>
+        {event.count !== undefined && event.count > 1 && (
+          // One problem repeated: how often and until when, not twenty identical rows.
+          <span className="text-xs text-muted-foreground tabular-nums">
+            {t("activity.log.repeated", { count: event.count, last: formatDateTime(event.lastTs ?? event.ts) })}
+            {Array.isArray(event.data?.wallets) && event.data.wallets.length > 0 && t.plural("activity.log.repeatedWallets", event.data.wallets.length)}
+          </span>
+        )}
       </div>
-      <p className="text-sm break-words">{event.message}</p>
+      <p className="text-sm break-words [overflow-wrap:anywhere]">{event.message}</p>
       {hasData && (
         <div>
           <button
@@ -62,7 +69,8 @@ function EventRow({ event }: { event: EventEntry }) {
 export function SystemLog() {
   const t = useT();
   const [level, setLevel] = useState<EventLevel | "all">("all");
-  const events = useEvents(level === "all" ? undefined : level);
+  const [category, setCategory] = useState<EventCategory | "all">("all");
+  const events = useEvents(level === "all" ? undefined : level, category === "all" ? undefined : category);
   const rows = events.data?.pages.flat() ?? [];
   return (
     <div className="flex flex-col gap-4">
@@ -77,6 +85,20 @@ export function SystemLog() {
         {LEVELS.map((l) => (
           <ToggleGroupItem key={l.value} value={l.value} className="px-2.5">
             {l.value === "all" ? t("tokens.filters.all") : l.label}
+          </ToggleGroupItem>
+        ))}
+      </ToggleGroup>
+      <ToggleGroup
+        type="single"
+        variant="outline"
+        value={category}
+        onValueChange={(v) => v && setCategory(v as EventCategory | "all")}
+        aria-label={t("activity.log.categoryFilter")}
+        className="flex-wrap self-start"
+      >
+        {(["all", "financial", "system", "security", "debug"] as const).map((c) => (
+          <ToggleGroupItem key={c} value={c} className="px-2.5">
+            {c === "all" ? t("tokens.filters.all") : t(`activity.log.category.${c}`)}
           </ToggleGroupItem>
         ))}
       </ToggleGroup>

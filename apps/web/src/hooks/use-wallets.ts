@@ -25,6 +25,8 @@ export function useWalletBalances(walletId: string | undefined) {
     queryFn: () => api.get<Balance[]>(`/wallets/${walletId}/balances`),
     enabled: Boolean(walletId),
     staleTime: 30_000,
+    // A balance that couldn't be read is checked again in 30 s (the card says so), not left as an error.
+    refetchInterval: (query) => (query.state.status === "error" ? 30_000 : false),
   });
 }
 
@@ -84,7 +86,8 @@ export function useWithdraw() {
   const qc = useQueryClient();
   return useMutation({
     meta: { silent: true },
-    mutationFn: (v: { walletId: string; asset: string; amount: string; to: string }) => api.post<Execution>("/withdraw", { ...v, confirm: true }),
+    mutationFn: (v: { walletId: string; asset: string; amount: string; to: string; idempotencyKey?: string; groupId?: string }) =>
+      api.post<Execution>("/withdraw", { ...v, confirm: true }),
     onSuccess: (_d, v) => Promise.all([qc.invalidateQueries({ queryKey: qk.balances(v.walletId) }), qc.invalidateQueries({ queryKey: qk.executionsAll })]),
   });
 }
