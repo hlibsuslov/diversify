@@ -9,6 +9,7 @@ import {
   RepairResult,
   StockProvider,
   StrategyReadiness,
+  Whoami,
   TradingStatus,
   Balance,
   Basket,
@@ -92,6 +93,12 @@ export { createToolContext, type Tool, type ToolContext, type ToolOutput } from 
 export { ToolError } from "./toolkit.ts";
 
 /** Read-only inspection tools plus the control-scope safety tools. */
+/** What it takes to buy the whole basket in one batch (readiness basketMinimum). */
+function minimumText(m: NonNullable<StrategyReadiness["basketMinimum"]>): string {
+  if (m.depositUsd === null || m.batchUsd === null) return `Minimum for the whole basket: unknown (${untrusted(m.note ?? "no fee estimate", 200)})`;
+  return `To buy all ${m.tokens} tokens in one batch at today's fee: a batch of about $${m.batchUsd.toFixed(2)}, a deposit of about $${m.depositUsd.toFixed(2)} (a guide: routes, liquidity and account deposits can still hold a token back)`;
+}
+
 function readTools(): Tool[] {
   return [
     defineTool({
@@ -104,6 +111,24 @@ function readTools(): Tool[] {
       async run(_args, { api }) {
         const overview = await api.get("/api/overview", Overview);
         return { text: overviewText(overview), data: overview };
+      },
+    }),
+
+    defineTool({
+      name: "get_permissions",
+      title: "What this connection may do",
+      description:
+        "The permissions of this connection, so you can tell before asking whether an action is allowed: read, control (strategies on/off, emergency stop), manageStrategies, trade, transfer and withdraw. Moving funds off a wallet (withdrawals, transfers, convert and send) is only ever the owner's, in the panel; an API key never may. Also whether the vault is unlocked (needed to sign), the trading mode and the emergency stop.",
+      inputSchema: {},
+      annotations: READ_ONLY,
+      async run(_args, { api }) {
+        const w = await api.get("/api/whoami", Whoami);
+        const allowed = Object.entries(w.permissions)
+          .map(([k, v]) => `${k}: ${v ? "yes" : "no"}`)
+          .join(", ");
+        const who = w.kind === "owner" ? "the owner" : `an API key (scope ${w.scope})`;
+        const state = `Vault ${w.vaultUnlocked ? "unlocked" : "locked"}, ${w.tradingMode} mode${w.killSwitch ? ", emergency stop ON" : ""}.`;
+        return { text: `Connected as ${who}. ${allowed}. ${state}`, data: w };
       },
     }),
 
@@ -502,6 +527,7 @@ function readTools(): Tool[] {
         return {
           text: [
             `Pot: ${r.potReason ? untrusted(r.potReason, 300) : "a batch would be planned now"}`,
+            ...(r.basketMinimum ? [minimumText(r.basketMinimum)] : []),
             ...funds,
             ...(groups.length ? ["Waiting, by reason:", ...groups, "Per token:"] : []),
             ...lines,

@@ -11,6 +11,7 @@ const usdcToken = tokenFixture();
 
 const READ_TOOLS = [
   "get_overview",
+  "get_permissions",
   "get_settings",
   "list_chains",
   "list_wallets",
@@ -212,6 +213,23 @@ describe("read tool handlers", () => {
     const result = await tool("list_token_accounts").call({ walletId: "w1" }, createToolContext(api));
     expect(result.isError).toBe(true);
     expect(textOf(result)).toContain("Ethereum has no token accounts to close");
+  });
+
+  it("get_permissions says what a key may do, and that moving funds is never one of them", async () => {
+    const whoami = {
+      kind: "apikey",
+      scope: "admin",
+      permissions: { read: true, control: true, manageStrategies: true, trade: true, transfer: false, withdraw: false },
+      vaultUnlocked: true,
+      tradingMode: "live",
+      killSwitch: false,
+    };
+    const { api } = fakeApi({ "GET /api/whoami": { body: whoami } });
+    const result = await tool("get_permissions").call({}, createToolContext(api));
+    expect(textOf(result)).toContain("Connected as an API key (scope admin)");
+    expect(textOf(result)).toContain("transfer: no, withdraw: no");
+    expect(textOf(result)).toContain("Vault unlocked, live mode.");
+    expect(result.structuredContent).toMatchObject({ permissions: { withdraw: false } });
   });
 
   it("get_overview summarises mode, kill switch and unhealthy chains", async () => {

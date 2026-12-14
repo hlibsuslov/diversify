@@ -251,3 +251,27 @@ export const StrategyReadiness = z.object({
     .optional(),
 });
 export type StrategyReadiness = z.infer<typeof StrategyReadiness>;
+
+/**
+ * What the caller may do, so an agent can tell before it asks. Moving funds (withdrawals, transfers, convert and send) is the owner's
+ * session's alone: an API key of any scope never may, and none is ever granted it by an upgrade.
+ */
+export const Whoami = z.object({
+  kind: z.enum(["owner", "apikey"]),
+  scope: z.enum(["read", "control", "admin"]),
+  permissions: z.object({
+    read: z.boolean(),
+    /** Strategies on/off and the emergency stop. */
+    control: z.boolean(),
+    /** Create and change strategies, baskets and settings. */
+    manageStrategies: z.boolean(),
+    /** Buys the engine signs (strategies, one-time runs, manual buys). */
+    trade: z.boolean(),
+    transfer: z.boolean(),
+    withdraw: z.boolean(),
+  }),
+  vaultUnlocked: z.boolean(),
+  tradingMode: z.enum(["paper", "live"]),
+  killSwitch: z.boolean(),
+});
+export type Whoami = z.infer<typeof Whoami>;

@@ -1097,6 +1097,20 @@ describe("execution venues", () => {
   });
 });
 
+describe("what a connection may do (/api/whoami)", () => {
+  it("the owner may move funds; an API key of any scope never may, and a read key only reads", async () => {
+    const owner = await call<{ kind: string; permissions: Record<string, boolean> }>("GET", "/api/whoami");
+    expect(owner.status).toBe(200);
+    expect(owner.body).toMatchObject({ kind: "owner", permissions: { transfer: true, withdraw: true, trade: true } });
+    for (const scope of ["read", "control", "admin"] as const) {
+      const res = await call<{ kind: string; scope: string; permissions: Record<string, boolean> }>("GET", "/api/whoami", undefined, await apiKey(scope));
+      expect(res.body).toMatchObject({ kind: "apikey", scope, permissions: { read: true, transfer: false, withdraw: false } });
+      expect(res.body.permissions.control).toBe(scope !== "read");
+      expect(res.body.permissions.trade).toBe(scope === "admin");
+    }
+  });
+});
+
 describe("provider settings entered in the panel", () => {
   type View = { items: { id: string; source: string; values: string[] }[]; restartRequired: boolean };
   it("are owner-only, shown masked, take effect at the next start; a bad URL is refused", async () => {
