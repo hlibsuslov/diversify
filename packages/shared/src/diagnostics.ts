@@ -128,6 +128,23 @@ export const ProviderStatus = z.object({
   lastSuccessAt: z.string().nullable(),
   /** ISO time until which it is skipped (circuit open), or null. */
   openUntil: z.string().nullable(),
+  /**
+   * RPC endpoints: what it can do, from its recent answers per kind of request (read balances and accounts, transaction history,
+   * single transactions, preparing and sending), and one word for all of it. Never from a probe that sends anything.
+   */
+  condition: z.enum(["healthy", "degraded", "rate_limited", "access_denied", "history_unavailable", "offline"]).optional(),
+  capabilities: z
+    .object({
+      read: z.enum(["ok", "rate_limited", "access_denied", "unavailable", "unknown"]),
+      history: z.enum(["ok", "rate_limited", "access_denied", "unavailable", "unknown"]),
+      transactions: z.enum(["ok", "rate_limited", "access_denied", "unavailable", "unknown"]),
+      send: z.enum(["ok", "rate_limited", "access_denied", "unavailable", "unknown"]),
+    })
+    .optional(),
+  /** Rate limited: not asked before this time (the provider's Retry-After when it gave one). */
+  rateLimitedUntil: z.string().nullable().optional(),
+  /** Methods it answered 403 for, not asked of it for now. */
+  deniedMethods: z.array(z.string()).optional(),
 });
 export type ProviderStatus = z.infer<typeof ProviderStatus>;
 

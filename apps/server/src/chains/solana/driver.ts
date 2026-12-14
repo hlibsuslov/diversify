@@ -57,6 +57,8 @@ import {
 } from "../types.ts";
 import { WSOL_MINT, extractDeposits, receivedAmount, type ParsedTransaction } from "./balances.ts";
 import { decodeCursor, encodeCursor, type ScanCursor } from "./cursor.ts";
+import { currentRpcPriority, withRpcPriority, type RpcPriority } from "../../lib/rpc-priority.ts";
+import { normalizeError } from "../../lib/errors.ts";
 import {
   assertDeliverableMint,
   classifyRecipientAccount,
@@ -268,6 +270,11 @@ export class SolanaDriver implements ChainDriver {
   // ── deposits ───────────────────────────────────────────────────────────────
 
   async scanDeposits(wallet: string, fromCursor: string | null, toHeight: bigint): Promise<ScanResult> {
+    // Background work: a withdrawal or a confirmation waiting for the same endpoint goes first.
+    return withRpcPriority(2, () => this.scan(wallet, fromCursor, toHeight));
+  }
+
+  private async scan(wallet: string, fromCursor: string | null, toHeight: bigint): Promise<ScanResult> {
     assertAddress(wallet, "wallet");
     const cursor = fromCursor === null ? null : decodeCursor(fromCursor);
     const watched = await this.watchedAddresses(wallet);
@@ -1242,8 +1249,62 @@ function isAlreadyProcessed(err: unknown, depth = 0): boolean {
  * Reads only: nothing is re-sent here that could spend twice. A broadcast that fails on one endpoint and is retried on another is
  * the same signed transaction (same signature), which a chain accepts at most once.
  */
+/**
+ * How urgent an RPC request is. 0: confirming a sent transaction, settling an uncertain one, a withdrawal; 1: what a person or a
+ * buy waits for (default); 2: background scans of deposits and strategy state; 3: catalog and history. A request of priority 2
+ * or 3 lets the urgent ones waiting for the same endpoint go first, but never waits more than BACKGROUND_YIELD_MS for them, and
+ * gives up at once on an endpoint that is cooling down from a rate limit (its caller retries on its own schedule).
+ */
+const BACKGROUND_YIELD_MS = 10_000;
+/** How long a request waits for a rate-limited endpoint when no other one is left, by priority. */
+const COOLDOWN_WAIT_MS: Record<RpcPriority, number> = { 0: 15_000, 1: 8_000, 2: 0, 3: 0 };
+/** A method an endpoint answered 403 for is not asked of it again for this long. */
+const DENIED_MS = 30 * 60_000;
+/** A capability's last outcome counts for its state this long. */
+const CAPABILITY_TTL_MS = 15 * 60_000;
+
+export type RpcCapability = "read" | "history" | "transactions" | "send";
+type CapabilityOutcome = "ok" | "rate_limited" | "access_denied" | "unavailable";
+function capabilityOf(method: string): RpcCapability {
+  if (method === "getSignaturesForAddress") return "history";
+  if (method === "getTransaction" || method === "getSignatureStatuses") return "transactions";
+  if (method === "sendTransaction" || method === "simulateTransaction" || method === "getLatestBlockhash" || method === "getRecentPrioritizationFees")
+    return "send";
+  return "read";
+}
+
+interface Endpoint {
+  url: string;
+  label: string;
+  breaker: Breaker;
+  send: RpcTransport;
+  nextFreeAt: number;
+  waiting: number;
+  /** Urgent requests (priority 0-1) waiting for this endpoint's turn. */
+  urgentWaiting: number;
+  /** Rate limited: not asked before this time (Retry-After when the provider gave one). */
+  cooldownUntil: number;
+  /** Methods this endpoint refused with 403, and until when they are not asked of it. */
+  denied: Map<string, number>;
+  outcomes: Map<RpcCapability, { outcome: CapabilityOutcome; at: number }>;
+}
+
+/**
+ * Several RPC endpoints, each with its own health. Requests go round-robin over the endpoints whose circuit is closed; when one
+ * fails (HTTP 5xx, a network failure, a timeout) or refuses (a JSON-RPC rate limit, a method a free endpoint won't serve), the
+ * same request goes to the next one and the failure counts against that endpoint. Three failures in a row skip it for a growing,
+ * jittered wait. When every endpoint is skipped they are still tried, the one that has waited longest first.
+ *
+ * HTTP 429 puts an endpoint on a cooldown (the provider's Retry-After, else a growing one) instead of asking it again at once;
+ * HTTP 403 marks the method as denied on that endpoint for half an hour, and is never repeated there meanwhile: when every
+ * endpoint denies a method the request fails at once with that error (a configuration the owner has to fix, not a wait).
+ *
+ * Reads only: nothing is re-sent here that could spend twice. A broadcast that fails on one endpoint and is retried on another is
+ * the same signed transaction (same signature), which a chain accepts at most once. One process uses the pool (the instance lock
+ * guarantees a single engine per data directory), so its limits are the installation's limits.
+ */
 export class RpcPool {
-  readonly endpoints: { url: string; label: string; breaker: Breaker; send: RpcTransport; nextFreeAt: number; waiting: number }[];
+  readonly endpoints: Endpoint[];
   private next = 0;
   private random: () => number;
   /** Rounds over all endpoints before a request fails: the first, then this many more after a growing, jittered pause. */
@@ -1268,11 +1329,22 @@ export class RpcPool {
       send: create(url),
       nextFreeAt: 0,
       waiting: 0,
+      urgentWaiting: 0,
+      cooldownUntil: 0,
+      denied: new Map(),
+      outcomes: new Map(),
     }));
   }
 
-  /** Waits for the endpoint's turn: requests to one endpoint start at least minIntervalMs apart. */
-  private async pace(endpoint: { nextFreeAt: number; waiting: number }): Promise<void> {
+  /**
+   * Waits for the endpoint's turn: requests to one endpoint start at least minIntervalMs apart. Background requests (priority 2-3)
+   * first let urgent ones waiting for the same endpoint go, for at most BACKGROUND_YIELD_MS.
+   */
+  private async pace(endpoint: Endpoint, priority: RpcPriority): Promise<void> {
+    if (priority >= 2 && endpoint.urgentWaiting > 0) {
+      const until = Date.now() + BACKGROUND_YIELD_MS;
+      while (endpoint.urgentWaiting > 0 && Date.now() < until) await new Promise((resolve) => setTimeout(resolve, Math.max(this.minIntervalMs, 25)));
+    }
     if (this.minIntervalMs <= 0) return;
     const now = Date.now();
     // The queue is never longer than the requests waiting in it: a slot further ahead means the clock went back, and the old slots
@@ -1282,10 +1354,12 @@ export class RpcPool {
     endpoint.nextFreeAt = Math.max(now, endpoint.nextFreeAt) + this.minIntervalMs;
     if (wait <= 0) return;
     endpoint.waiting++;
+    if (priority <= 1) endpoint.urgentWaiting++;
     try {
       await new Promise((resolve) => setTimeout(resolve, wait));
     } finally {
       endpoint.waiting--;
+      if (priority <= 1) endpoint.urgentWaiting--;
     }
   }
 
@@ -1301,52 +1375,117 @@ export class RpcPool {
     return [...closed, ...open];
   }
 
+  private record(endpoint: Endpoint, method: string, outcome: CapabilityOutcome): void {
+    endpoint.outcomes.set(capabilityOf(method), { outcome, at: Date.now() });
+  }
+
   /**
    * One request over the endpoints: each tried in turn (paced), then, when every one refused or failed, the whole round again after a
    * growing, jittered pause, at most `rounds` times. Bounded on purpose: the caller (a scan, a balance read, a buy's step) has its
    * own retry schedule above this one. Only the last refusal is returned as an answer; a failure of every round is thrown.
    */
   readonly transport = (async (config: Parameters<RpcTransport>[0]) => {
+    const method = String((config.payload as { method?: unknown } | undefined)?.method ?? "");
+    const priority = currentRpcPriority();
     let last: unknown = null;
     let refused: unknown = null;
+    let forbidden: unknown = null;
     for (let round = 0; round < this.rounds; round++) {
       if (round > 0) await new Promise((resolve) => setTimeout(resolve, backoffMs(this.retryBaseMs, round, 4_000, 0.5, this.random)));
-      for (const i of this.order()) {
+      const now = Date.now();
+      const usable = this.order(now).filter((i) => (this.endpoints[i]!.denied.get(method) ?? 0) <= now);
+      // Every endpoint refused this method with 403: asking again changes nothing until the configuration does.
+      if (usable.length === 0) throw forbidden ?? last ?? new Error(`Every Solana RPC endpoint refused ${method}`);
+      const ready = usable.filter((i) => this.endpoints[i]!.cooldownUntil <= now);
+      // Rate-limited endpoints wait their turn: only when none is ready is the soonest one awaited, as long as the request may wait.
+      const tryOrder = ready.length ? ready : [...usable].sort((a, b) => this.endpoints[a]!.cooldownUntil - this.endpoints[b]!.cooldownUntil).slice(0, 1);
+      for (const i of tryOrder) {
         const endpoint = this.endpoints[i]!;
-        await this.pace(endpoint);
+        const cooling = endpoint.cooldownUntil - Date.now();
+        if (cooling > 0) {
+          if (cooling > COOLDOWN_WAIT_MS[priority]) {
+            last ??= new Error(`HTTP error (429): ${endpoint.label} is rate limiting requests`);
+            continue;
+          }
+          await new Promise((resolve) => setTimeout(resolve, cooling));
+        }
+        await this.pace(endpoint, priority);
         try {
           const res = await endpoint.send(config);
           // Some free endpoints answer a method they don't serve (or a rate limit) with a JSON-RPC error: try the next.
           if (isEndpointRefusal(res)) {
             endpoint.breaker.failure("refused the request (rate limit or method not served)");
+            this.record(endpoint, method, "rate_limited");
             refused = res;
             continue;
           }
           endpoint.breaker.success();
+          endpoint.cooldownUntil = 0;
+          this.record(endpoint, method, "ok");
           return res;
         } catch (err) {
-          endpoint.breaker.failure(redactSecrets(err instanceof Error ? err.message : String(err)));
+          const n = normalizeError(err);
+          if (n.code === "RPC_FORBIDDEN") {
+            // Not a wait: this endpoint won't serve this method. Marked, never repeated there for a while; the next one is asked.
+            endpoint.denied.set(method, Date.now() + DENIED_MS);
+            endpoint.breaker.failure(`access denied (HTTP ${n.httpStatus}) for ${method}`);
+            this.record(endpoint, method, "access_denied");
+            forbidden = err;
+            continue;
+          }
+          if (n.code === "RPC_RATE_LIMITED") {
+            const seconds = n.serverRetryAfter ?? Math.min(2 ** Math.max(0, endpoint.breaker.failures), 30);
+            endpoint.cooldownUntil = Date.now() + seconds * 1000;
+            this.record(endpoint, method, "rate_limited");
+          } else this.record(endpoint, method, "unavailable");
+          endpoint.breaker.failure(redactSecrets(n.detail));
           last = err;
         }
       }
     }
     if (refused !== null) return refused;
-    throw last ?? new Error("Every Solana RPC endpoint refused the request");
+    throw last ?? forbidden ?? new Error("Every Solana RPC endpoint refused the request");
   }) as RpcTransport;
 
   status(chain: string): ProviderStatus[] {
     const now = Date.now();
-    return this.endpoints.map((e, i) => ({
-      id: `rpc:${chain}:${i}`,
-      kind: "rpc" as const,
-      label: e.label,
-      configured: true,
-      state: e.breaker.state(now),
-      consecutiveFailures: e.breaker.failures,
-      lastError: e.breaker.lastError,
-      lastSuccessAt: e.breaker.lastSuccessAt === null ? null : new Date(e.breaker.lastSuccessAt).toISOString(),
-      openUntil: e.breaker.openUntil > now ? new Date(e.breaker.openUntil).toISOString() : null,
-    }));
+    return this.endpoints.map((e, i) => {
+      const capabilities = Object.fromEntries(
+        (["read", "history", "transactions", "send"] as const).map((c) => {
+          const o = e.outcomes.get(c);
+          return [c, o && now - o.at < CAPABILITY_TTL_MS ? o.outcome : "unknown"];
+        }),
+      ) as Record<RpcCapability, CapabilityOutcome | "unknown">;
+      const state = e.breaker.state(now);
+      const values = Object.values(capabilities);
+      const condition =
+        state === "open" && !values.includes("ok")
+          ? "offline"
+          : values.includes("access_denied") || [...e.denied.values()].some((until) => until > now)
+            ? "access_denied"
+            : e.cooldownUntil > now || values.includes("rate_limited")
+              ? "rate_limited"
+              : capabilities.history === "unavailable" && capabilities.read === "ok"
+                ? "history_unavailable"
+                : state === "healthy"
+                  ? "healthy"
+                  : "degraded";
+      return {
+        id: `rpc:${chain}:${i}`,
+        kind: "rpc" as const,
+        label: e.label,
+        configured: true,
+        state,
+        consecutiveFailures: e.breaker.failures,
+        lastError: e.breaker.lastError,
+        lastSuccessAt: e.breaker.lastSuccessAt === null ? null : new Date(e.breaker.lastSuccessAt).toISOString(),
+        openUntil: e.breaker.openUntil > now ? new Date(e.breaker.openUntil).toISOString() : null,
+        condition,
+        capabilities,
+        rateLimitedUntil: e.cooldownUntil > now ? new Date(e.cooldownUntil).toISOString() : null,
+        deniedMethods: [...e.denied].filter(([, until]) => until > now).map(([m]) => m),
+      };
+    });
   }
 }
 

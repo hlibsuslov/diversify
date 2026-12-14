@@ -1,4 +1,5 @@
 import { NoRouteError } from "../chains/evm/errors.ts";
+import { isInfrastructureError, normalizeError } from "../lib/errors.ts";
 import { JupiterError } from "../chains/solana/jupiter.ts";
 
 /**
@@ -35,6 +36,14 @@ export function classifyFailure(err: unknown): Failure {
     return { class: "asset", code: "quote_rejected", retryable: false };
   }
   if (err instanceof NoRouteError) return { class: "asset", code: "no_route", retryable: false };
+  // RPC failures (HTTP 429/403/5xx, timeouts, a transaction no node returns yet) are about the infrastructure, not the operation.
+  const n = normalizeError(err);
+  if (isInfrastructureError(n))
+    return {
+      class: "infrastructure",
+      code: n.code === "RPC_RATE_LIMITED" ? "rate_limited" : n.code === "RPC_FORBIDDEN" ? "forbidden" : "unreachable",
+      retryable: true,
+    };
   const text = err instanceof Error ? err.message : String(err);
   if (INFRA_TEXT.test(text)) return { class: "infrastructure", code: "unreachable", retryable: true };
   return { class: "transient", code: "error", retryable: true };

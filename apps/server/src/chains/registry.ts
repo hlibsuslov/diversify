@@ -1,4 +1,6 @@
 import { CHAINS, type ChainKey, type ChainStatus, type ProviderStatus, type Sources } from "@diversify/shared";
+import { isSolanaError } from "@solana/kit";
+import { normalizeError } from "../lib/errors.ts";
 import type { Config } from "../config.ts";
 import { redactSecrets } from "../lib/redact.ts";
 import type { Store } from "../db/store.ts";
@@ -124,6 +126,9 @@ function safeHost(url: string): string {
 
 /** An error as text that is safe to store and show: RPC clients quote the URL they called, API key included (see redactSecrets). */
 export function errorMessage(err: unknown): string {
-  const msg = redactSecrets(err instanceof Error ? ((err as Error & { shortMessage?: string }).shortMessage ?? err.message) : String(err));
+  // SDK errors are read from their structured fields: their text in production is an encoded "run npx … to decode" line.
+  if (isSolanaError(err)) return normalizeError(err).message;
+  const raw = err instanceof Error ? ((err as Error & { shortMessage?: string }).shortMessage ?? err.message) : String(err);
+  const msg = redactSecrets(raw.replace(/;?\s*Decode this error by running[\s\S]*$/i, ""));
   return msg.length > 500 ? `${msg.slice(0, 500)}…` : msg;
 }
