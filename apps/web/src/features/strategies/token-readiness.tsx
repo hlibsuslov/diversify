@@ -1,93 +1,159 @@
-import type { AssetReadiness, Strategy } from "@diversify/shared";
+import type { AssetReadiness, AssetReadinessState, Strategy } from "@diversify/shared";
 import { Skeleton } from "@/components/ui/skeleton";
+import { ExpandableDetails } from "@/components/common/expandable-details";
+import { FinancialStatus } from "@/components/common/financial-status";
 import { TokenIcon } from "@/components/common/token-icon";
 import { useStrategyReadiness } from "@/hooks/use-strategies";
 import { formatUsd, timeUntil } from "@/lib/format";
 import { useT } from "@/lib/i18n";
-import { cn } from "@/lib/utils";
-import { Heading } from "./strategy-ui";
+import { basketStatus, READINESS_STATUS, readinessGroups } from "./overview-model";
 
-const TONE: Record<AssetReadiness["state"], string> = {
-  ready: "text-success",
-  accumulating: "text-muted-foreground",
-  awaiting_session: "text-muted-foreground",
-  low_liquidity: "text-warning",
-  needs_native: "text-warning",
-  no_reference_price: "text-warning",
-  no_route: "text-destructive",
-  deferred: "text-warning",
-  infrastructure_error: "text-destructive",
-};
-
-function Row({ strategy, asset, potReason }: { strategy: Strategy; asset: AssetReadiness; potReason: string | null }) {
+/** One token behind a reason: its icon and symbol, what the next batch plans for it or when it is checked again. */
+function TokenRow({ strategy, asset }: { strategy: Strategy; asset: AssetReadiness }) {
   const t = useT();
   const symbol = asset.symbol ?? t("home.recent.token");
   return (
-    <li className="flex items-start gap-3">
+    <li className="flex items-center gap-2.5 text-sm">
       {asset.token === "cash" ? (
-        <span className="size-6" aria-hidden="true" />
+        <span className="size-5" aria-hidden="true" />
       ) : (
-        <TokenIcon chain={strategy.chain} asset={asset.token} symbol={asset.symbol ?? undefined} size="md" />
+        <TokenIcon chain={strategy.chain} asset={asset.token} symbol={asset.symbol ?? undefined} size="sm" />
       )}
-      <div className="flex min-w-0 flex-1 flex-col">
-        <p className="flex flex-wrap items-baseline gap-x-2 text-sm">
-          <span className="font-medium">{symbol}</span>
-          <span className={cn("text-xs", TONE[asset.state])}>{t(`strategies.readiness.state.${asset.state}`)}</span>
-          {asset.plannedUsd !== null && <span className="text-xs text-muted-foreground tabular-nums">{formatUsd(asset.plannedUsd)}</span>}
-        </p>
-        {asset.reason && asset.reason !== potReason && (
-          <p className="truncate text-xs text-muted-foreground" title={asset.reason}>
-            {asset.reason}
-          </p>
-        )}
-        {asset.nextCheckAt && <p className="text-xs text-muted-foreground">{t("strategies.readiness.nextCheck", { when: timeUntil(asset.nextCheckAt) })}</p>}
-      </div>
+      <span className="min-w-0 flex-1 truncate font-medium">{symbol}</span>
+      <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
+        {asset.plannedUsd !== null
+          ? formatUsd(asset.plannedUsd)
+          : asset.nextCheckAt
+            ? t("strategies.readiness.nextCheck", { when: timeUntil(asset.nextCheckAt) })
+            : null}
+      </span>
     </li>
   );
 }
 
-/** Each basket token as the next batch sees it: ready, or why it waits and when it is checked again. */
+/**
+ * Whether the basket is ready to buy, at a glance: ready of total with a bar, one status for the whole basket, the money available
+ * against what a batch of the whole basket needs, and one line per reason with its count that opens on the tokens behind it. The
+ * engine's own wording stays in Technical details.
+ */
 export function TokenReadiness({ strategy }: { strategy: Strategy }) {
   const t = useT();
   const { data, isPending, isError } = useStrategyReadiness(strategy.id);
-  if (isPending) return <Skeleton className="h-16 w-full" />;
-  if (isError || !data) return <p className="text-sm text-muted-foreground">{t("strategies.readiness.unavailable")}</p>;
-  const ready = data.assets.filter((a) => a.state === "ready");
-  const waiting = data.assets.filter((a) => a.state !== "ready");
-  return (
-    <div className="flex flex-col gap-3">
-      <div className="flex flex-col gap-0.5">
-        <Heading>{t("strategies.readiness.title")}</Heading>
-        <p className="text-sm">{t("strategies.readiness.summary", { ready: ready.length, total: data.assets.length })}</p>
-        {data.potReason && <p className="text-xs text-muted-foreground">{data.potReason}</p>}
+  if (isPending)
+    return (
+      <div className="flex flex-col gap-3" role="status" aria-label={t("strategies.readiness.title")}>
+        <Skeleton className="h-5 w-1/2" />
+        <Skeleton className="h-1.5 w-full" />
+        <Skeleton className="h-16 w-full" />
       </div>
-      {data.groups.length > 0 && (
-        <ul className="flex flex-col gap-2" aria-label={t("strategies.readiness.waiting")}>
-          {data.groups.map((g) => (
-            // One line per reason; the tokens behind it on demand (a weekend basket of 20 stocks is one fact, not 20).
-            <li key={g.state}>
-              <details className="group/wait">
-                <summary className="cursor-pointer list-none rounded-md text-sm focus-visible:outline-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden">
-                  <span className={cn("font-medium", TONE[g.state])}>
-                    {t.plural("strategies.readiness.group", g.count, { state: t(`strategies.readiness.state.${g.state}`) })}
-                  </span>
-                  {g.kept && <span className="text-muted-foreground"> {t("strategies.readiness.groupKept")}</span>}
-                  {g.nextCheckAt && <span className="text-muted-foreground"> {t("strategies.readiness.nextCheck", { when: timeUntil(g.nextCheckAt) })}.</span>}
-                  <span className="ml-1 text-xs text-muted-foreground underline-offset-2 group-open/wait:hidden hover:underline">
-                    {t("strategies.readiness.showTokens")}
-                  </span>
-                </summary>
-                <ul className="mt-2 flex flex-col gap-2 pl-1">
-                  {waiting
-                    .filter((a) => a.state === g.state)
-                    .map((a) => (
-                      <Row key={a.token} strategy={strategy} asset={a} potReason={data.potReason} />
-                    ))}
-                </ul>
-              </details>
-            </li>
-          ))}
+    );
+  if (isError || !data) return <p className="text-sm text-muted-foreground">{t("strategies.readiness.unavailable")}</p>;
+  // An empty basket has nothing to be ready.
+  if (data.assets.length === 0) return <p className="text-sm text-muted-foreground">{t("home.brief.noBasket")}</p>;
+  const total = data.assets.length;
+  const ready = data.assets.filter((a) => a.state === "ready").length;
+  const status = basketStatus(data);
+  const groups = readinessGroups(data);
+  const pot = strategy.state.potUsd ?? 0;
+  const basketNeeds = data.basketMinimum?.batchUsd ?? null;
+  // The engine's own wording, once each, for Technical details.
+  const raw = [data.potReason, ...data.assets.map((a) => (a.reason && a.reason !== data.potReason ? `${a.symbol ?? a.token}: ${a.reason}` : null))];
+  const reasons = [...new Set(raw.filter((r): r is string => Boolean(r)))];
+  const label = (state: AssetReadinessState) => t(`strategies.readiness.label.${state}`);
+
+  return (
+    <div className="flex flex-col gap-4">
+      <div className="flex flex-col gap-2.5">
+        <div className="flex items-baseline justify-between gap-3">
+          <h3 className="text-sm font-medium text-muted-foreground">{t("strategies.readiness.title")}</h3>
+          <p className="text-xl font-semibold tabular-nums">
+            <span aria-hidden="true">
+              {ready}
+              <span className="text-muted-foreground"> / {total}</span>
+            </span>
+            <span className="sr-only">{t("strategies.readiness.summary", { ready, total })}</span>
+          </p>
+        </div>
+        {/* biome-ignore lint/a11y/useSemanticElements: <meter> can't be styled alike in every browser; the role says the same. */}
+        <div
+          role="meter"
+          aria-valuemin={0}
+          aria-valuemax={total}
+          aria-valuenow={ready}
+          aria-label={t("strategies.readiness.summary", { ready, total })}
+          className="flex h-1.5 gap-0.5 overflow-hidden rounded-full"
+        >
+          {/* One segment per token for small baskets, a plain bar for large ones. */}
+          {total <= 24 ? (
+            data.assets.map((a) => <span key={a.token} className={a.state === "ready" ? "flex-1 bg-success" : "flex-1 bg-muted-foreground/15"} />)
+          ) : (
+            <span className="relative flex-1 bg-muted-foreground/15">
+              <span className="absolute inset-y-0 left-0 bg-success" style={{ width: `${(ready / Math.max(total, 1)) * 100}%` }} />
+            </span>
+          )}
+        </div>
+        {/* Everything ready is the one message; otherwise the reasons below say it, each with its count. */}
+        {status === "ready" && <FinancialStatus state="ready">{t("strategies.readiness.allReady")}</FinancialStatus>}
+        {ready < total && (
+          <dl className="flex flex-wrap gap-x-6 gap-y-1 text-sm tabular-nums">
+            <div className="flex gap-1.5">
+              <dt className="text-muted-foreground">{t("strategies.readiness.available")}</dt>
+              <dd className="font-medium">{formatUsd(pot)}</dd>
+            </div>
+            {basketNeeds !== null && basketNeeds > pot && (
+              <div className="flex gap-1.5">
+                <dt className="text-muted-foreground">{t("strategies.readiness.basketNeeds")}</dt>
+                <dd className="font-medium">≈{formatUsd(basketNeeds)}</dd>
+              </div>
+            )}
+          </dl>
+        )}
+      </div>
+
+      {status !== "ready" && groups.length > 0 && (
+        <ul className="flex flex-col divide-y rounded-xl border" aria-label={t("strategies.readiness.waiting")}>
+          {groups.map((g) => {
+            const tokens = data.assets.filter((a) => a.state === g.state);
+            const group = data.groups.find((x) => x.state === g.state);
+            return (
+              <li key={g.state} className="px-3 py-2.5">
+                <ExpandableDetails
+                  summary={
+                    <FinancialStatus state={READINESS_STATUS[g.state]} className="text-foreground">
+                      {label(g.state)}
+                    </FinancialStatus>
+                  }
+                  aside={<span className="text-sm font-semibold text-foreground tabular-nums">{g.count}</span>}
+                >
+                  <div className="flex flex-col gap-2 pl-6">
+                    {(group?.kept || group?.nextCheckAt) && (
+                      <p className="text-xs text-muted-foreground">
+                        {group.kept && t("strategies.readiness.groupKept")}
+                        {group.kept && group.nextCheckAt && " "}
+                        {group.nextCheckAt && `${t("strategies.readiness.nextCheck", { when: timeUntil(group.nextCheckAt) })}.`}
+                      </p>
+                    )}
+                    <ul className="flex flex-col gap-2">
+                      {tokens.map((a) => (
+                        <TokenRow key={a.token} strategy={strategy} asset={a} />
+                      ))}
+                    </ul>
+                  </div>
+                </ExpandableDetails>
+              </li>
+            );
+          })}
         </ul>
+      )}
+
+      {reasons.length > 0 && (
+        <ExpandableDetails summary={t("wallets.transfer.technicalDetails")} summaryClassName="text-xs">
+          <ul className="flex flex-col gap-1 font-mono text-xs break-words text-muted-foreground [overflow-wrap:anywhere]">
+            {reasons.map((r) => (
+              <li key={r}>{r}</li>
+            ))}
+          </ul>
+        </ExpandableDetails>
       )}
     </div>
   );

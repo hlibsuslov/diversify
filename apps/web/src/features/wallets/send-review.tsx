@@ -1,12 +1,21 @@
-import type { ReactNode } from "react";
+import type { FormEvent, ReactNode } from "react";
+import { ArrowLeftIcon, ShieldAlertIcon } from "lucide-react";
 import { CHAINS, formatUnits, NATIVE, type Balance, type Wallet, type WithdrawEstimate } from "@diversify/shared";
+import { AddressBlock } from "@/components/common/address-block";
 import { ChainIcon } from "@/components/common/chain-icon";
+import { ExpandableDetails } from "@/components/common/expandable-details";
+import { WalletSendIcon } from "@/components/common/financial-icons";
+import { HoldToConfirm } from "@/components/common/hold-to-confirm";
+import { ModeIndicator } from "@/components/common/mode-indicator";
 import { TokenIcon } from "@/components/common/token-icon";
 import { Badge } from "@/components/ui/badge";
-import { formatUsd, shortMiddle } from "@/lib/format";
+import { Button } from "@/components/ui/button";
+import { Field, FieldError, FieldLabel } from "@/components/ui/field";
+import { Input } from "@/components/ui/input";
+import { formatFeeUsd, formatUsd, shortMiddle } from "@/lib/format";
 import { useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
-import type { Destination } from "./send-recipient";
+import type { Destination, NewAddress } from "./send-recipient";
 import { feeText, receivedOf, remainingAfter, type Planned } from "./send-model";
 
 export interface ReviewFacts {
@@ -17,13 +26,13 @@ export interface ReviewFacts {
   estimateOf: (asset: string) => WithdrawEstimate | undefined;
 }
 
-/** What the plan comes to: what arrives, the fees, and what stays on the wallet. Shared by the Review and Confirm steps. */
+/** What the plan comes to: what arrives, the fees, and what stays on the wallet. */
 export function reviewNumbers({ wallet, plan, balances, estimateOf }: ReviewFacts) {
   const chain = CHAINS[wallet.chain];
   const nativeEstimate = estimateOf(NATIVE);
   const received = (p: Planned) => receivedOf(p, nativeEstimate);
   const fees = plan.map((p) => estimateOf(p.asset));
-  const fee = fees.every((f) => f !== undefined) ? fees.reduce((sum, f) => sum + BigInt(f!.fee), 0n) : null;
+  const fee = fees.every((f) => f !== undefined) ? fees.reduce((sum, f) => sum + BigInt(f?.fee ?? "0"), 0n) : null;
   const feeUsd = fees.every((f) => f?.feeUsd != null) ? fees.reduce((sum, f) => sum + (f?.feeUsd ?? 0), 0) : null;
   return {
     chain,
@@ -36,95 +45,235 @@ export function reviewNumbers({ wallet, plan, balances, estimateOf }: ReviewFact
   };
 }
 
-/** One fact of the review: the label above its value on a phone, beside it from `sm` up. */
-function Row({ label, className, children }: { label: string; className?: string; children: ReactNode }) {
+/** Everything the confirmation is about, as one string: a change of any of it drops a hold in progress. */
+export function reviewKey(facts: ReviewFacts): string {
+  const { received, fee } = reviewNumbers(facts);
+  return [facts.wallet.id, facts.dest.address, fee?.toString() ?? "?", ...facts.plan.map((p) => `${p.asset}:${received(p)}`)].join("|");
+}
+
+/** One line of the summary: the label on the left, the value on the right (stacked under it on a narrow phone). */
+function Line({ label, children, className }: { label: string; children: ReactNode; className?: string }) {
   return (
-    <div className="flex flex-col gap-0.5 sm:grid sm:grid-cols-[8rem_minmax(0,1fr)] sm:gap-x-4">
-      <dt className="text-muted-foreground">{label}</dt>
-      <dd className={cn("min-w-0", className)}>{children}</dd>
+    <div className="flex flex-col gap-1 px-4 py-3 min-[400px]:flex-row min-[400px]:items-start min-[400px]:justify-between min-[400px]:gap-4">
+      <dt className="shrink-0 text-muted-foreground">{label}</dt>
+      <dd className={cn("min-w-0 min-[400px]:text-right", className)}>{children}</dd>
     </div>
   );
 }
 
-/** Step "Review": everything the transfer does, in numbers, before the owner commits to it. */
-export function SendReview(facts: ReviewFacts) {
+interface Props {
+  facts: ReviewFacts;
+  live: boolean;
+  newAddress: NewAddress;
+  onPassword: (password: string) => void;
+  error: string | null;
+  /** The hold is done and the transfer is being queued: "Signing…". */
+  pending: boolean;
+  /** The fee is still being estimated: nothing can be confirmed before the numbers are final. */
+  checking: boolean;
+  onBack: () => void;
+  onChangeRecipient: () => void;
+  onConfirm: () => void;
+}
+
+/**
+ * Step "Review": the transfer as a financial confirmation. The amount first and largest, then from, to (the whole address, its ends
+ * emphasised), the network and the fee in one block, LIVE or PAPER beside the title, the master password for a new address, and the
+ * hold-to-send button. The rest (transactions, what stays on the wallet) on request.
+ */
+export function SendReview({ facts, live, newAddress, onPassword, error, pending, checking, onBack, onChangeRecipient, onConfirm }: Props) {
   const t = useT();
   const { wallet, dest, plan } = facts;
   const { chain, received, clamped, fee, feeUsd, remaining, solanaRent } = reviewNumbers(facts);
+  const needsPassword = dest.isNew === true;
+  const single = plan.length === 1 ? plan[0] : undefined;
+  const totalUsd = plan.every((p) => p.usd !== null) ? plan.reduce((n, p) => n + (p.usd ?? 0), 0) : null;
+  const ready = !needsPassword || newAddress.password.length > 0;
+
+  // Enter in the password field must never send: only the hold does.
+  const swallow = (event: FormEvent) => event.preventDefault();
+
   return (
-    <div className="flex flex-col gap-4">
-      <dl className="flex flex-col gap-3 text-sm">
-        <Row label={t("wallets.transfer.from")} className="flex flex-col">
-          <span className="font-medium">{wallet.label}</span>
-          <span className="font-mono text-xs text-muted-foreground">{shortMiddle(wallet.address, 6, 6)}</span>
-        </Row>
-        <Row label={t("wallets.transfer.recipient")} className="flex flex-col">
-          <span className="font-medium">
-            {dest.label}
-            {dest.own && <span className="text-xs font-normal text-muted-foreground"> · {t("wallets.transfer.yourWallet")}</span>}
-            {dest.primary && (
-              <Badge variant="success" className="ml-2 align-middle">
-                {t("wallets.transfer.primaryTag")}
-              </Badge>
-            )}
+    <form onSubmit={swallow} className="flex flex-col gap-5" aria-describedby="send-review-mode">
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
+        <span className="flex items-center gap-2.5 text-sm font-medium">
+          <span aria-hidden="true" className="flex size-8 items-center justify-center rounded-lg bg-primary/10 text-primary">
+            <WalletSendIcon className="size-4" />
           </span>
-          <span className="font-mono text-xs break-all text-muted-foreground">{dest.address}</span>
-        </Row>
-        <Row label={t("wallets.transfer.network")} className="flex items-center gap-1.5">
-          <ChainIcon chain={wallet.chain} size={14} />
-          {chain.name}
-        </Row>
-        <Row label={t("wallets.transfer.received")}>
-          <ul className="flex flex-col gap-1.5">
-            {plan.map((p) => (
-              <li key={p.asset} className="flex min-w-0 items-center gap-2">
-                <TokenIcon chain={wallet.chain} asset={p.asset} symbol={p.symbol} size="sm" />
-                <span className="min-w-0 flex-1 font-medium tabular-nums [overflow-wrap:anywhere]">
-                  {formatUnits(received(p), p.decimals, 6)} {p.symbol}
-                </span>
-                {p.usd !== null && <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{formatUsd(p.usd)}</span>}
-              </li>
-            ))}
-          </ul>
-        </Row>
-        <Row label={t("wallets.transfer.networkFee")} className="tabular-nums">
+          {t("wallets.transfer.confirmTitle")}
+        </span>
+        <span id="send-review-mode">
+          <ModeIndicator live={live} />
+        </span>
+      </div>
+
+      {/* The amount, the way the recipient will see it. */}
+      <div className="flex flex-col items-center gap-2 py-1 text-center">
+        {single ? (
+          <>
+            <TokenIcon chain={wallet.chain} asset={single.asset} symbol={single.symbol} size="lg" />
+            <p className="text-3xl leading-tight font-semibold tracking-tight tabular-nums [overflow-wrap:anywhere] sm:text-4xl">
+              {formatUnits(received(single), single.decimals, 6)} <span className="text-muted-foreground">{single.symbol}</span>
+            </p>
+          </>
+        ) : (
+          <>
+            <span className="flex -space-x-2">
+              {plan.slice(0, 4).map((p) => (
+                <TokenIcon key={p.asset} chain={wallet.chain} asset={p.asset} symbol={p.symbol} size="lg" className="ring-2 ring-popover" />
+              ))}
+            </span>
+            <p className="text-3xl leading-tight font-semibold tracking-tight sm:text-4xl">{t.plural("wallets.transfer.assetsCount", plan.length)}</p>
+          </>
+        )}
+        {totalUsd !== null && <p className="text-sm text-muted-foreground tabular-nums">≈ {formatUsd(totalUsd)}</p>}
+      </div>
+
+      <dl className="flex flex-col divide-y rounded-xl border bg-card text-sm">
+        {!single && (
+          <Line label={t("wallets.transfer.received")}>
+            <ul className="flex flex-col gap-1.5 min-[400px]:items-end">
+              {plan.map((p) => (
+                <li key={p.asset} className="flex min-w-0 items-center gap-2">
+                  <TokenIcon chain={wallet.chain} asset={p.asset} symbol={p.symbol} size="xs" />
+                  <span className="font-medium tabular-nums [overflow-wrap:anywhere]">
+                    {formatUnits(received(p), p.decimals, 6)} {p.symbol}
+                  </span>
+                  {p.usd !== null && <span className="text-xs text-muted-foreground tabular-nums">{formatUsd(p.usd)}</span>}
+                </li>
+              ))}
+            </ul>
+          </Line>
+        )}
+        <Line label={t("wallets.transfer.from")}>
+          <span className="font-medium">{wallet.label}</span>
+          <span className="block font-mono text-xs text-muted-foreground">{shortMiddle(wallet.address, 6, 6)}</span>
+        </Line>
+        <div className="flex flex-col gap-2 px-4 py-3">
+          <div className="flex items-start justify-between gap-3">
+            <dt className="text-muted-foreground">{t("wallets.transfer.recipient")}</dt>
+            <Button type="button" variant="link" size="sm" className="h-auto p-0 text-xs" onClick={onChangeRecipient} disabled={pending}>
+              {t("wallets.transfer.change")}
+            </Button>
+          </div>
+          <dd className="flex min-w-0 flex-col gap-1">
+            <span className="flex flex-wrap items-center gap-x-2 gap-y-1 font-medium">
+              {dest.label}
+              {dest.own && <Badge variant="neutral">{t("wallets.transfer.yourWallet")}</Badge>}
+              {dest.primary && <Badge variant="success">{t("wallets.transfer.primaryTag")}</Badge>}
+              {dest.isNew && <Badge variant="warning">{t("wallets.transfer.newTag")}</Badge>}
+            </span>
+            <AddressBlock address={dest.address} chain={wallet.chain} verify className="-mr-2" />
+          </dd>
+        </div>
+        <Line label={t("wallets.transfer.network")}>
+          <span className="inline-flex items-center gap-1.5">
+            <ChainIcon chain={wallet.chain} size={16} />
+            {chain.name}
+          </span>
+        </Line>
+        <Line label={t("wallets.transfer.networkFee")} className="tabular-nums">
           {fee === null ? (
             <span className="text-muted-foreground">{t("wallets.transfer.feeUnknown")}</span>
           ) : (
             <>
               {t("wallets.transfer.feeValue", { fee: feeText(fee, chain.nativeDecimals), symbol: chain.nativeSymbol })}
-              {feeUsd !== null && <span className="text-xs text-muted-foreground"> · {formatUsd(feeUsd)}</span>}
+              {feeUsd !== null && <span className="block text-xs text-muted-foreground">{formatFeeUsd(feeUsd)}</span>}
             </>
           )}
-        </Row>
-        <Row label={t("wallets.transfer.transactions")} className="tabular-nums">
-          {t.plural("wallets.transfer.transactionsCount", plan.length)}
-        </Row>
-        <Row label={t("wallets.transfer.remaining")}>
-          {remaining.length === 0 ? (
-            <span className="text-muted-foreground">{t("wallets.transfer.remainingNothing")}</span>
-          ) : (
-            <ul className="flex flex-col gap-1">
-              {remaining.map(({ balance: b, amount }) => (
-                <li key={b.asset} className="flex items-center gap-2 tabular-nums">
-                  <TokenIcon chain={wallet.chain} asset={b.asset} symbol={b.symbol} size="xs" />
-                  <span>
-                    {b.asset === NATIVE ? "~" : ""}
-                    {formatUnits(amount, b.decimals, 6)} {b.symbol}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          )}
-        </Row>
+        </Line>
       </dl>
+
       {clamped && (
         <p className="text-sm text-muted-foreground">
           {t("wallets.transfer.minusFee", { amount: formatUnits(received(clamped), clamped.decimals, 6), symbol: clamped.symbol })}
         </p>
       )}
-      {solanaRent > 0 && !dest.own && <p className="text-sm text-muted-foreground">{t("wallets.transfer.rentNote", { sol: solanaRent.toFixed(3) })}</p>}
-      <p className="text-sm text-muted-foreground">{t("wallets.transfer.reviewHint")}</p>
-    </div>
+
+      <ExpandableDetails summary={t("wallets.transfer.moreDetails")}>
+        <dl className="flex flex-col gap-2 text-sm">
+          <div className="flex justify-between gap-4">
+            <dt className="text-muted-foreground">{t("wallets.transfer.transactions")}</dt>
+            <dd className="tabular-nums">{t.plural("wallets.transfer.transactionsCount", plan.length)}</dd>
+          </div>
+          <div className="flex justify-between gap-4">
+            <dt className="text-muted-foreground">{t("wallets.transfer.remaining")}</dt>
+            <dd className="text-right">
+              {remaining.length === 0 ? (
+                <span className="text-muted-foreground">{t("wallets.transfer.remainingNothing")}</span>
+              ) : (
+                <ul className="flex flex-col items-end gap-1">
+                  {remaining.map(({ balance: b, amount }) => (
+                    <li key={b.asset} className="flex items-center gap-2 tabular-nums">
+                      <TokenIcon chain={wallet.chain} asset={b.asset} symbol={b.symbol} size="xs" />
+                      <span>
+                        {b.asset === NATIVE ? "~" : ""}
+                        {formatUnits(amount, b.decimals, 6)} {b.symbol}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </dd>
+          </div>
+          {solanaRent > 0 && !dest.own && <p className="text-xs text-muted-foreground">{t("wallets.transfer.rentNote", { sol: solanaRent.toFixed(3) })}</p>}
+        </dl>
+      </ExpandableDetails>
+
+      {needsPassword && (
+        <div className="flex flex-col gap-3 rounded-xl border border-warning/40 p-4">
+          <p className="flex items-start gap-2 text-sm">
+            <ShieldAlertIcon className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden="true" />
+            <span>
+              <span className="font-medium">{t("wallets.transfer.newAddressCheckTitle")}</span> {t("wallets.transfer.newAddressCheck")}
+            </span>
+          </p>
+          <Field>
+            <FieldLabel htmlFor="send-password">{t("wallets.transfer.masterPassword")}</FieldLabel>
+            <Input
+              id="send-password"
+              type="password"
+              value={newAddress.password}
+              onChange={(ev) => onPassword(ev.target.value)}
+              autoComplete="current-password"
+              aria-describedby="send-password-note"
+            />
+            <p id="send-password-note" className="text-xs text-muted-foreground">
+              {t("wallets.transfer.passwordNeeded")}
+            </p>
+          </Field>
+        </div>
+      )}
+
+      {error && <FieldError role="alert">{error}</FieldError>}
+
+      {/* The hold stays in view at the bottom of the window however far the review scrolls. */}
+      <div className="sticky -bottom-4 z-10 -mx-4 -mb-4 flex flex-col gap-3 rounded-b-xl border-t bg-popover px-4 pt-3 pb-4">
+        {/* PAPER is said by the label above and the button; LIVE also gets the one consequence that matters. */}
+        {live && <p className="text-center text-xs text-foreground">{t("wallets.transfer.irreversible")}</p>}
+        <div className="flex items-start gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            className="h-14 shrink-0 rounded-xl px-4"
+            onClick={onBack}
+            disabled={pending}
+            aria-label={t("wallets.transfer.back")}
+          >
+            <ArrowLeftIcon />
+            <span className="hidden sm:inline">{t("wallets.transfer.back")}</span>
+          </Button>
+          <HoldToConfirm
+            className="min-w-0 flex-1"
+            label={checking ? t("wallets.transfer.rowChecking") : live ? t("hold.toSend") : t("hold.toSimulate")}
+            holdingLabel={t("hold.confirming")}
+            busyLabel={pending ? t("hold.signing") : null}
+            disabled={!ready || checking}
+            resetKey={reviewKey(facts)}
+            onConfirm={onConfirm}
+          />
+        </div>
+      </div>
+    </form>
   );
 }

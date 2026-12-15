@@ -7,6 +7,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { Hint } from "@/components/common/hint";
 import { ErrorState } from "@/components/common/states";
+import { ExpandableDetails } from "@/components/common/expandable-details";
 import { TokenAmount } from "@/components/common/token-amount";
 import { TokenIcon } from "@/components/common/token-icon";
 import { WeightCompare } from "@/components/common/weight-compare";
@@ -184,8 +185,13 @@ export function StrategyPreview({ strategy }: { strategy: Strategy }) {
               <AlertDescription>
                 {data.blockingReasons?.includes("MARKET_CLOSED")
                   ? t("strategies.preview.waitMarket", { when: data.nextCheckAt ? formatDateTime(data.nextCheckAt) : "—" })
-                  : t("strategies.preview.notYet", { reason: data.waitingReason ?? "" })}
+                  : t("strategies.preview.notYetCalm")}
                 {data.legs.length > 0 && <span className="block text-muted-foreground">{t("strategies.preview.informational")}</span>}
+                {data.waitingReason && !data.blockingReasons?.includes("MARKET_CLOSED") && (
+                  <ExpandableDetails summary={t("wallets.transfer.technicalDetails")} className="mt-1.5" summaryClassName="text-xs">
+                    <span className="block font-mono text-xs break-words text-muted-foreground [overflow-wrap:anywhere]">{data.waitingReason}</span>
+                  </ExpandableDetails>
+                )}
               </AlertDescription>
             </Alert>
           )}

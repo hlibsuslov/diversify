@@ -89,9 +89,15 @@ test("phone: a wallet card keeps its three actions inside it, and Send fits the 
   await dialog.getByRole("radio", { name: /^Spare address/ }).click();
   await dialog.getByRole("button", { name: t("wallets.transfer.review"), exact: true }).click();
   await fits("review");
-  await dialog.getByRole("button", { name: t("wallets.transfer.toConfirm") }).click();
-  await fits("confirm");
-  await dialog.getByRole("button", { name: t("wallets.transfer.confirm") }).click();
+  // The hold button stays on screen at the bottom of the review; a touch held on it sends.
+  const hold = dialog.getByRole("button", { name: t("hold.toSimulate") });
+  await expect(hold).toBeInViewport();
+  const box = await hold.boundingBox();
+  if (!box) throw new Error("no hold button");
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.waitForTimeout(1900);
+  await page.mouse.up();
   await expect(dialog.getByRole("button", { name: t("common.done") })).toBeVisible();
   await fits("result");
 });

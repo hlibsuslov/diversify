@@ -13,11 +13,16 @@ import { Heading } from "./strategy-ui";
 type Kind = "crypto" | "stock" | "cash";
 const BAR_TONE: Record<Kind, string> = { crypto: "bg-primary", stock: "bg-chart-3", cash: "bg-muted-foreground/50" };
 
+/** The basket the strategy buys now: its own, or the current one of a rotation. */
+export function activeBasketOf(s: Strategy, baskets: Basket[]): Basket | undefined {
+  const activeId = s.allocation.mode === "basket" ? s.allocation.basketId : (s.state.activeBasketId ?? s.allocation.basketIds[0] ?? null);
+  return baskets.find((b) => b.id === activeId);
+}
+
 /** What one buy is split into: token icons and weights, with the crypto / stocks share when the basket mixes them. */
 export function BasketMix({ strategy: s, baskets, limit = 6, heading = true }: { strategy: Strategy; baskets: Basket[]; limit?: number; heading?: boolean }) {
   const t = useT();
-  const activeId = s.allocation.mode === "basket" ? s.allocation.basketId : (s.state.activeBasketId ?? s.allocation.basketIds[0] ?? null);
-  const basket = baskets.find((b) => b.id === activeId);
+  const basket = activeBasketOf(s, baskets);
   const items = [...(basket?.items ?? [])].sort((a, b) => b.weightBps - a.weightBps);
   const addresses = items.filter((i) => i.token !== CASH).map((i) => i.token);
   const tokens = useTokensByAddress(s.chain, addresses);

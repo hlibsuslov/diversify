@@ -1,5 +1,8 @@
-import type { ComponentProps, ReactNode } from "react";
-import { CheckIcon, type LucideIcon } from "lucide-react";
+import type { ComponentProps, ComponentType, ReactNode } from "react";
+import { CheckIcon } from "lucide-react";
+
+/** Any icon drawn like lucide's: our own money icons included. */
+export type IconComponent = ComponentType<{ className?: string }>;
 import { RadioGroup as RadioGroupPrimitive } from "radix-ui";
 import { FieldError, FieldLabel } from "@/components/ui/field";
 import { ToggleGroupItem } from "@/components/ui/toggle-group";
@@ -18,7 +21,7 @@ const TONE = {
 } as const;
 
 /** A rounded square holding an icon: the visual anchor of a settings card or a menu item. */
-export function IconTile({ icon: Icon, tone = "primary", className }: { icon: LucideIcon; tone?: keyof typeof TONE; className?: string }) {
+export function IconTile({ icon: Icon, tone = "primary", className }: { icon: IconComponent; tone?: keyof typeof TONE; className?: string }) {
   return (
     <span aria-hidden="true" className={cn("flex size-9 shrink-0 items-center justify-center rounded-xl [&_svg]:size-[1.125rem]", TONE[tone], className)}>
       <Icon />
@@ -31,7 +34,7 @@ export interface Choice<T extends string> {
   label: string;
   /** One line on what picking it means. */
   hint?: string;
-  icon?: LucideIcon;
+  icon?: IconComponent;
   /** Replaces the icon tile, for a logo. */
   leading?: ReactNode;
   disabled?: boolean;

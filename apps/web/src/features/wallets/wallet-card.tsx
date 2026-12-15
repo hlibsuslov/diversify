@@ -11,12 +11,12 @@ import {
   PencilIcon,
   PlayIcon,
   RefreshCwIcon,
-  SendIcon,
   SlidersHorizontalIcon,
   StarIcon,
   Trash2Icon,
   WrenchIcon,
 } from "lucide-react";
+import { WalletSendIcon } from "@/components/common/financial-icons";
 import { toast } from "sonner";
 import { CHAINS, formatUnits, type Balance, type Strategy, type Wallet } from "@diversify/shared";
 import { Badge } from "@/components/ui/badge";
@@ -269,7 +269,7 @@ export function WalletCard({
               onClick={() => onSend(wallet)}
               aria-label={t("wallets.card.sendAria", { label: wallet.label })}
             >
-              <SendIcon data-icon="inline-start" />
+              <WalletSendIcon data-icon="inline-start" />
               {t("wallets.transfer.button")}
             </Button>
           )}
@@ -287,7 +287,7 @@ export function WalletCard({
             <DropdownMenuContent align="end" className="min-w-52">
               {wallet.hasKey && (
                 <DropdownMenuItem onSelect={() => onSendAll(wallet)}>
-                  <SendIcon /> {t("wallets.card.sendAll")}
+                  <WalletSendIcon /> {t("wallets.card.sendAll")}
                 </DropdownMenuItem>
               )}
               {wallet.hasKey && onConvert && (

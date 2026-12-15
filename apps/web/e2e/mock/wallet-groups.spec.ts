@@ -87,7 +87,8 @@ test("Send all from the unassigned wallet lines up what it holds and offers stra
   await own.filter({ hasText: MIX }).click();
   await expect(own.filter({ hasText: MIX })).toHaveAttribute("aria-checked", "true");
   await dialog.getByRole("button", { name: t("wallets.transfer.review"), exact: true }).click();
-  await expect(dialog).toContainText(`${MIX} · ${t("wallets.transfer.yourWallet")}`);
+  await expect(dialog.getByRole("definition").nth(1)).toContainText(MIX);
+  await expect(dialog.getByRole("definition").nth(1)).toContainText(t("wallets.transfer.yourWallet"));
   await expect(dialog).toContainText("240.5 USDC");
 });
 

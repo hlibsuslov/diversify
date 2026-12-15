@@ -1,4 +1,5 @@
-import { ArrowRightLeftIcon, CornerDownRightIcon, SendIcon, VaultIcon, WalletIcon, ZapIcon } from "lucide-react";
+import { ArrowRightLeftIcon, CornerDownRightIcon, VaultIcon, WalletIcon, ZapIcon } from "lucide-react";
+import { WalletForwardIcon } from "@/components/common/financial-icons";
 import type { ChainKey, DeliveryPolicy } from "@diversify/shared";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { AddressBookSelect } from "@/components/common/address-book-select";
@@ -26,7 +27,7 @@ export function StepDestination({ chain, draft, errors, onChange }: Props) {
         columns={2}
         choices={[
           { value: "hold", icon: WalletIcon, label: t("strategies.destination.hold"), hint: t("strategies.settings.holdHint") },
-          { value: "forward", icon: SendIcon, label: t("strategies.destination.forward"), hint: t("strategies.settings.forwardHint") },
+          { value: "forward", icon: WalletForwardIcon, label: t("strategies.destination.forward"), hint: t("strategies.settings.forwardHint") },
         ]}
       />
       {draft.destMode === "forward" && (

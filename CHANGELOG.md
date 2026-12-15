@@ -11,6 +11,19 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 
 ### Added
 
+- **Transfers you hold to confirm.** Send is Amount → Recipient → Review → Result: the amount is the main figure (token chips,
+  25/50/75/Max), the review shows the amount, from, the whole recipient address with its ends emphasised, network and fee in one
+  block with LIVE or PAPER beside the title, and the transfer goes only after the button is held until it fills (Space or Enter
+  from the keyboard, or "Press twice instead"). A single click or Enter never sends; letting go, leaving the page or a change of
+  the fee drops the hold. Picking a saved address's Send skips the Recipient step. The result says Not sent, Sending, Awaiting
+  confirmation, Confirmed, Partially completed, Failed or Status unknown, and offers a retry only where nothing left the wallet.
+- **Deposit tab in three parts.** Where (the network once, the risk of another network in one visible line), what (the
+  strategy's own payment tokens and the fee coin as icons), and a compact Network fees status (have / need with a bar, what is
+  missing, Top up, the breakdown on request). The QR code can be enlarged and downloaded.
+- **Strategy overview at a glance.** A summary strip (collected, ready to buy, assets, how it buys), the next buy as an amount with
+  token icons and "N assets · X% each", readiness as ready / total with one line per reason, delivery as recipient, address and
+  method. The engine's own English wording moved to Technical details. Money icons replace the paper plane.
+
 - **Fee policy per strategy.** `feePolicy`: `individual` (each buy within `maxFeePct`, as always), `portfolio` (the batch's buys
   together within `maxFeePct` of what they spend, each capped at `maxLegFeePct`, three times the limit when not set) or `hybrid`
   (portfolio with the cap you set). Each buy carries its share of the budget and the executor holds it to it. Panel: Costs & fees.
