@@ -130,7 +130,7 @@ function SummaryCard({ strategy, assetCount }: { strategy: Strategy; assetCount:
  * What the next buy does: its amount, the tokens as icons, and the split in one line ("20 assets · 5% each") or as a compact bar
  * when the shares differ. The basket's full list and history on request; the dry run is one link away.
  */
-function NextBuy({ strategy, baskets, previewOpen, onPreview }: { strategy: Strategy; baskets: Basket[]; previewOpen: boolean; onPreview: () => void }) {
+function NextBuy({ strategy, baskets, onPreview }: { strategy: Strategy; baskets: Basket[]; onPreview: () => void }) {
   const t = useT();
   const split = useNextSplit(strategy.id);
   const basket = activeBasketOf(strategy, baskets);
@@ -144,7 +144,7 @@ function NextBuy({ strategy, baskets, previewOpen, onPreview }: { strategy: Stra
           <Heading>{t("strategies.overview.nextBuy")}</Heading>
           {basket && <p className="truncate text-sm text-muted-foreground">{basket.name}</p>}
         </div>
-        <Button variant="link" size="sm" className="h-auto shrink-0 p-0" onClick={onPreview} aria-expanded={previewOpen}>
+        <Button variant="link" size="sm" className="h-auto shrink-0 p-0" onClick={onPreview}>
           {t("strategies.overview.previewNext")}
           <ArrowUpRightIcon data-icon="inline-end" />
         </Button>
@@ -288,7 +288,7 @@ export function StrategyOverview({ strategy, baskets, previewOpen, onPreviewOpen
     <div className="flex flex-col gap-4">
       <SummaryCard strategy={strategy} assetCount={assetCount} />
       <div className="grid gap-4 md:grid-cols-2 md:items-start">
-        <NextBuy strategy={strategy} baskets={baskets} previewOpen={previewOpen} onPreview={openPreview} />
+        <NextBuy strategy={strategy} baskets={baskets} onPreview={openPreview} />
         <div className="flex min-w-0 flex-col gap-4">
           <section aria-label={t("strategies.cards.lastBuys")} className={CARD}>
             <LastBuys strategy={strategy} />

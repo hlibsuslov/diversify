@@ -98,6 +98,7 @@ export function SendResult({
   wallet,
   dest,
   sent,
+  planned,
   live,
   error,
   onClose,
@@ -105,6 +106,8 @@ export function SendResult({
   wallet: Wallet;
   dest: Destination | undefined;
   sent: Sent[];
+  /** How many assets the owner asked to send: more than `sent` when some could not be queued. */
+  planned: number;
   live: boolean;
   error: string | null;
   onClose: () => void;
@@ -118,7 +121,7 @@ export function SendResult({
   const action = useExecutionAction();
   const current = sent.map((s) => tracked.data?.find((e) => e.id === s.queued.id) ?? s.queued);
   const phases = current.map(transferPhase);
-  const outcome = transferOutcome(phases);
+  const outcome = transferOutcome(phases, Math.max(0, planned - sent.length));
   const done = phases.filter((p) => p === "confirmed").length;
   const text = OUTCOME_TEXT[outcome];
   const fees = current.filter((e) => e.feeNative !== null);
@@ -132,7 +135,7 @@ export function SendResult({
         <OutcomeMark key={outcome} outcome={outcome} />
         <div className="flex flex-col gap-1">
           <p className="text-lg font-semibold">
-            {t(outcome === "confirmed" && !live ? "wallets.transfer.outcome.simulatedTitle" : text.title, { done, total: sent.length })}
+            {t(outcome === "confirmed" && !live ? "wallets.transfer.outcome.simulatedTitle" : text.title, { done, total: Math.max(planned, sent.length) })}
           </p>
           {single && (
             <p className="text-2xl font-semibold tracking-tight tabular-nums [overflow-wrap:anywhere]">

@@ -48,6 +48,8 @@ export function TokenReadiness({ strategy }: { strategy: Strategy }) {
       </div>
     );
   if (isError || !data) return <p className="text-sm text-muted-foreground">{t("strategies.readiness.unavailable")}</p>;
+  // An empty basket has nothing to be ready.
+  if (data.assets.length === 0) return <p className="text-sm text-muted-foreground">{t("home.brief.noBasket")}</p>;
   const total = data.assets.length;
   const ready = data.assets.filter((a) => a.state === "ready").length;
   const status = basketStatus(data);

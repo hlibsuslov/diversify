@@ -43,13 +43,17 @@ export function WithdrawDialog({ wallet, initialTo, sweep = false, initialMode, 
   const [switched, setSwitched] = useState<{ from: string; wallet: Wallet } | null>(null);
   // The wallet the dialog was opened for, once its From step has been passed.
   const [fromDone, setFromDone] = useState<string | null>(null);
+  // The owner pressed Change on the From line of a dialog that started without the From step.
+  const [askedFrom, setAskedFrom] = useState<string | null>(null);
   const sources = useSourceWallets(wallet, sweep);
   const source = wallet && switched?.from === wallet.id ? switched.wallet : wallet;
-  const choosing = wallet !== null && pickSource && !sweep && sources.length > 1 && fromDone !== wallet.id;
+  const offersFrom = wallet !== null && !sweep && sources.length > 1 && (pickSource || askedFrom === wallet.id);
+  const choosing = offersFrom && fromDone !== wallet?.id;
 
   function close() {
     setSwitched(null);
     setFromDone(null);
+    setAskedFrom(null);
     onClose();
   }
 
@@ -78,8 +82,11 @@ export function WithdrawDialog({ wallet, initialTo, sweep = false, initialMode, 
             key={`${source.id}:${initialTo ?? ""}:${sweep}`}
             wallet={source}
             canChange={!sweep && sources.length > 1}
-            fromShown={pickSource && !sweep && sources.length > 1}
-            onChange={() => setFromDone(null)}
+            fromShown={offersFrom}
+            onChange={() => {
+              setAskedFrom(wallet.id);
+              setFromDone(null);
+            }}
             initialTo={initialTo}
             sweep={sweep}
             initialMode={initialMode}
@@ -326,6 +333,8 @@ function TransferFlow({ wallet, canChange, fromShown, onChange, initialTo, sweep
     setError(null);
     setMoved(true);
     if (next === "recipient") setRecipientShown(true);
+    // The master password is asked for on Review only, and not kept once the owner leaves it.
+    if (next !== "review") setNewAddress((n) => (n.password ? { ...n, password: "" } : n));
     setStep(next);
   }
 
@@ -358,6 +367,7 @@ function TransferFlow({ wallet, canChange, fromShown, onChange, initialTo, sweep
     }
     if (queued.length > 0) {
       setSent(queued);
+      setNewAddress((n) => ({ ...n, password: "" }));
       setMoved(true);
       setStep("result");
     }
@@ -453,7 +463,7 @@ function TransferFlow({ wallet, canChange, fromShown, onChange, initialTo, sweep
         />
       )}
 
-      {step === "result" && <SendResult wallet={wallet} dest={dest} sent={sent} live={live} error={error} onClose={onClose} />}
+      {step === "result" && <SendResult wallet={wallet} dest={dest} sent={sent} planned={plan.length} live={live} error={error} onClose={onClose} />}
     </div>
   );
 }

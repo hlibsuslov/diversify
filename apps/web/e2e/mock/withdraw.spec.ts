@@ -295,6 +295,15 @@ test("withdraw: sending needs a full hold; a short press, a single Enter or lett
   });
 });
 
+test("withdraw: Change on the From line opens the choice of wallet", async ({ page }) => {
+  await (await openSend(page)).getByRole("button", { name: t("wallets.transfer.fromChange") }).click();
+  // The window is renamed while the wallet is being chosen.
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toHaveAccessibleName(t("wallets.transfer.button"));
+  await expect(step(dialog)).toHaveText(t("wallets.transfer.stepFrom"));
+  await expect(dialog.getByRole("radiogroup", { name: t("wallets.transfer.fromTitle") }).getByRole("radio")).toHaveCount(3);
+});
+
 test("withdraw: whoever can't hold may press twice instead", async ({ page }) => {
   const dialog = await openSend(page);
   await dialog.getByRole("radio", { name: /^USDC/ }).click();
@@ -304,8 +313,12 @@ test("withdraw: whoever can't hold may press twice instead", async ({ page }) =>
   await review(dialog).click();
   await dialog.getByRole("button", { name: t("hold.usePress") }).click();
   const press = dialog.getByRole("button", { name: t("hold.pressToSend") });
-  await press.click();
+  // A double click is not two decisions.
+  await press.dblclick();
+  await page.waitForTimeout(700);
+  await expect(step(dialog)).toHaveText(t("wallets.transfer.stepReview"));
   await expect(dialog.getByRole("button", { name: t("hold.pressAgain") })).toBeVisible();
+  await page.waitForTimeout(600);
   await expect(step(dialog)).toHaveText(t("wallets.transfer.stepReview"));
   await dialog.getByRole("button", { name: t("hold.pressAgain") }).click();
   await expect(step(dialog)).toHaveText(t("wallets.transfer.stepResult"));

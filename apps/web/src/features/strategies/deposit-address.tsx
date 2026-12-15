@@ -43,7 +43,8 @@ function downloadQr(holder: HTMLElement | null, name: string) {
   a.href = url;
   a.download = `${name}.svg`;
   a.click();
-  URL.revokeObjectURL(url);
+  // Some browsers start the download after click() returns.
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 /**

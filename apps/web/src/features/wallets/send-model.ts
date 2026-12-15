@@ -128,7 +128,9 @@ export function transferPhase(ex: Tracked): TransferPhase {
     case "cancelled":
     case "skipped":
       if (ex.fundsStatus === "NOT_SENT" || ex.transactionSubmitted === false) return "not_sent";
-      if (ex.fundsStatus === "UNVERIFIED" || ex.fundsStatus === "IN_FLIGHT" || ex.fundsStatus === "TRANSFERRED") return "unknown";
+      // The chain confirmed the transfer even though the record ended otherwise: the money arrived.
+      if (ex.fundsStatus === "TRANSFERRED") return "confirmed";
+      if (ex.fundsStatus === "UNVERIFIED" || ex.fundsStatus === "IN_FLIGHT") return "unknown";
       return "failed";
     case "signed":
       return "submitted";
@@ -144,8 +146,10 @@ export type TransferOutcome = TransferPhase | "partial";
 
 const IN_FLIGHT: readonly TransferPhase[] = ["queued", "submitted", "awaiting"];
 
-export function transferOutcome(phases: readonly TransferPhase[]): TransferOutcome {
-  if (phases.length === 0) return "queued";
+export function transferOutcome(phases: readonly TransferPhase[], notQueued = 0): TransferOutcome {
+  if (phases.length === 0) return notQueued > 0 ? "not_sent" : "queued";
+  // Assets of the plan that never got queued count as not sent.
+  if (notQueued > 0) return transferOutcome([...phases, ...Array<TransferPhase>(notQueued).fill("not_sent")]);
   // An unsettled transaction outranks everything: the owner must not act on a guess.
   if (phases.includes("unknown")) return "unknown";
   // Still moving: the earliest stage among those in flight.

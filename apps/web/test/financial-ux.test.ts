@@ -23,6 +23,8 @@ describe("transfer phases", () => {
     expect(transferPhase(ex("failed", { fundsStatus: "UNVERIFIED" }))).toBe("unknown");
     expect(transferPhase(ex("failed", { fundsStatus: "IN_FLIGHT" }))).toBe("unknown");
     expect(transferPhase(ex("failed"))).toBe("failed");
+    // The chain confirmed it even though the record ended otherwise: it arrived.
+    expect(transferPhase(ex("failed", { fundsStatus: "TRANSFERRED" }))).toBe("confirmed");
   });
 
   it("offers a retry only where nothing can have left the wallet", () => {
@@ -52,6 +54,12 @@ describe("transfer outcome", () => {
   it("says partly done when some arrived and the rest ended without arriving", () => {
     expect(transferOutcome(["confirmed", "not_sent"])).toBe("partial");
     expect(transferOutcome(["confirmed", "failed"])).toBe("partial");
+  });
+
+  it("counts assets that never got queued as not sent, so a done transfer of the rest is only partial", () => {
+    expect(transferOutcome(["confirmed"], 1)).toBe("partial");
+    expect(transferOutcome(["awaiting"], 1)).toBe("awaiting");
+    expect(transferOutcome([], 2)).toBe("not_sent");
   });
 
   it("is failed or not sent when nothing arrived", () => {

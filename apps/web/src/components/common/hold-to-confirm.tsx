@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent } from "react";
 import { Spinner } from "@/components/ui/spinner";
 import { useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
@@ -7,6 +7,8 @@ import { cn } from "@/lib/utils";
 export const HOLD_MS = 1500;
 /** How long a first press arms the press-twice alternative. */
 const ARM_MS = 4000;
+/** The second press counts only after this pause, so a double click or a repeating key can't stand in for two presses. */
+const SECOND_PRESS_MS = 500;
 
 interface Props {
   /** "Hold to send". */
@@ -38,12 +40,19 @@ export function HoldToConfirm({ label, holdingLabel, busyLabel = null, disabled 
   const fill = useRef<HTMLSpanElement>(null);
   const frame = useRef<number | null>(null);
   const started = useRef<number | null>(null);
+  // When it last confirmed: a second confirmation in the same moment (a pointer and a key, a fast double press) is dropped here,
+  // before the parent's own pending state has had a render to shut the button.
+  const confirmedAt = useRef(0);
   const armTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const [holding, setHolding] = useState(false);
   const [pressTwice, setPressTwice] = useState(false);
   const [armed, setArmed] = useState(false);
   const busy = busyLabel !== null;
   const shut = disabled || busy;
+  // What the running frame checks before it confirms: the button as rendered now, not as it was when the hold began.
+  const live = useRef({ shut, resetKey, busy, onConfirm });
+  live.current = { shut, resetKey, busy, onConfirm };
+  const startKey = useRef(resetKey);
 
   function paint(progress: number, animate: boolean) {
     const el = fill.current;
@@ -64,9 +73,15 @@ export function HoldToConfirm({ label, holdingLabel, busyLabel = null, disabled 
   function start() {
     if (shut || pressTwice || started.current !== null) return;
     started.current = performance.now();
+    startKey.current = resetKey;
     setHolding(true);
     const tick = (now: number) => {
       if (started.current === null) return;
+      // Shut meanwhile (the fee is being checked again) or the facts changed in the last frame: the hold is void.
+      if (live.current.shut || live.current.resetKey !== startKey.current) {
+        stop(false);
+        return;
+      }
       const progress = Math.min(1, (now - started.current) / duration);
       paint(progress, false);
       if (progress < 1) {
@@ -74,9 +89,20 @@ export function HoldToConfirm({ label, holdingLabel, busyLabel = null, disabled 
         return;
       }
       stop(true);
-      onConfirm();
+      confirmOnce();
     };
     frame.current = requestAnimationFrame(tick);
+  }
+
+  function confirmOnce() {
+    const now = performance.now();
+    if (now - confirmedAt.current < duration) return;
+    confirmedAt.current = now;
+    live.current.onConfirm();
+    // The parent may decline without acting (nothing left after the fee): then the full button empties again.
+    setTimeout(() => {
+      if (!live.current.busy) paint(0, true);
+    }, 400);
   }
 
   const cancel = () => {
@@ -104,6 +130,11 @@ export function HoldToConfirm({ label, holdingLabel, busyLabel = null, disabled 
       clearTimeout(armTimer.current);
     };
   }, []);
+  // Shut while held: drop the hold (a disabled button may never see the release).
+  // biome-ignore lint/correctness/useExhaustiveDependencies: shut is the trigger; cancel reads refs only.
+  useEffect(() => {
+    if (shut) cancel();
+  }, [shut]);
   // Once the parent is done (an error sends the owner back here), the button is empty again.
   // biome-ignore lint/correctness/useExhaustiveDependencies: paint only writes to a ref; busy is the trigger.
   useEffect(() => {
@@ -121,20 +152,27 @@ export function HoldToConfirm({ label, holdingLabel, busyLabel = null, disabled 
     e.preventDefault();
     if (!e.repeat) start();
   }
+  function ignoreRepeat(e: KeyboardEvent<HTMLButtonElement>) {
+    if (e.repeat && (e.key === "Enter" || e.key === " ")) e.preventDefault();
+  }
   function onKeyUp(e: KeyboardEvent<HTMLButtonElement>) {
     if (e.key === " " || e.key === "Enter") cancel();
   }
-  function onPress() {
-    if (!pressTwice || shut) return;
+  const armedAt = useRef(0);
+  function onPress(e: MouseEvent<HTMLButtonElement>) {
+    // A double click, or Enter held down, is not two decisions.
+    if (!pressTwice || shut || e.detail > 1) return;
     if (!armed) {
+      armedAt.current = performance.now();
       setArmed(true);
       clearTimeout(armTimer.current);
       armTimer.current = setTimeout(() => setArmed(false), ARM_MS);
       return;
     }
+    if (performance.now() - armedAt.current < SECOND_PRESS_MS) return;
     clearTimeout(armTimer.current);
     setArmed(false);
-    onConfirm();
+    confirmOnce();
   }
 
   const text = busy ? busyLabel : holding ? holdingLabel : pressTwice ? (armed ? t("hold.pressAgain") : t("hold.pressToSend")) : label;
@@ -150,7 +188,7 @@ export function HoldToConfirm({ label, holdingLabel, busyLabel = null, disabled 
         onPointerUp={cancel}
         onPointerCancel={cancel}
         onLostPointerCapture={cancel}
-        onKeyDown={pressTwice ? undefined : onKeyDown}
+        onKeyDown={pressTwice ? ignoreRepeat : onKeyDown}
         onKeyUp={pressTwice ? undefined : onKeyUp}
         onBlur={cancel}
         onClick={onPress}
