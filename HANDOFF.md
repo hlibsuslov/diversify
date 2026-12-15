@@ -11,6 +11,8 @@
 
 **Открытые вопросы**
 - Коды причин в API вместо английских текстов бекенда (см. запись ниже).
+- Флаки: `apps/server/test/incident-tech-future-20.test.ts:247` (`nextCheckAt - Date.now() >= 54 мин`) упал на CI main
+  на 0,3 с из-за медленного раннера; перезапуск прошёл. Стоит мерить от зафиксированного времени, а не от `Date.now()` после теста.
 
 ## 2026-12-15 01:30 — Claude Code (Opus 5.5), branch `feat/financial-ux-refinement`
 
