@@ -134,3 +134,24 @@ test("phone: every settings page opens from the section bar, the last one too, a
     expect(overflow, `${t(label)} scrolls sideways`).toBeLessThanOrEqual(0);
   }
 });
+
+test("phone: a destination's icon picker is a dialog that fits the screen, and the rows stay inside it", async ({ page }) => {
+  await page.goto("/wallets/destinations");
+  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  expect(overflow, "the destinations page scrolls sideways").toBeLessThanOrEqual(0);
+  await page.getByRole("button", { name: t("wallets.destIcon.change", { label: "Exchange deposit" }), exact: true }).click();
+  const picker = page.getByRole("dialog", { name: t("wallets.destIcon.label") });
+  await expect(picker).toBeVisible();
+  const box = await picker.boundingBox();
+  const width = page.viewportSize()!.width;
+  expect(box!.x).toBeGreaterThanOrEqual(0);
+  expect(box!.x + box!.width).toBeLessThanOrEqual(width);
+  expect(await picker.evaluate((el) => el.scrollWidth - el.clientWidth), "no sideways scrolling in the picker").toBeLessThanOrEqual(0);
+  await picker.getByRole("radio", { name: t("wallets.destIcon.glyph.gem") }).click();
+  await picker.getByRole("button", { name: t("wallets.destIcon.save"), exact: true }).click();
+  await expect(picker).toBeHidden();
+  await expect(page.getByRole("listitem").filter({ hasText: "Exchange deposit" }).locator("[data-slot=destination-avatar]").first()).toHaveAttribute(
+    "data-icon-kind",
+    "glyph",
+  );
+});

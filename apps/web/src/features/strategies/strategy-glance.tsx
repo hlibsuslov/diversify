@@ -3,6 +3,7 @@ import { CalendarClockIcon, ClockIcon, InfoIcon, PiggyBankIcon, WalletIcon, ZapI
 import type { FeeLevel, Strategy } from "@diversify/shared";
 import { Progress } from "@/components/ui/progress";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { DestinationAvatar } from "@/components/common/destination-avatar";
 import { WalletForwardIcon } from "@/components/common/financial-icons";
 import { useAddressBook } from "@/hooks/use-address-book";
 import { formatPct, formatUsd, shortMiddle } from "@/lib/format";
@@ -45,7 +46,7 @@ export function ShareRing({ pct, className }: { pct: number; className?: string 
 
 const SCHEDULE_ICON = { per_deposit: ZapIcon, interval: CalendarClockIcon, threshold: PiggyBankIcon } as const;
 
-function Rule({ glyph, label, value, detail }: { glyph: ReactNode; label: string; value: string; detail?: string }) {
+function Rule({ glyph, label, value, detail, mark }: { glyph: ReactNode; label: string; value: string; detail?: string; mark?: ReactNode }) {
   return (
     <li className="flex min-w-0 items-center gap-3">
       <span aria-hidden="true" className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground [&>svg]:size-4">
@@ -53,9 +54,12 @@ function Rule({ glyph, label, value, detail }: { glyph: ReactNode; label: string
       </span>
       <span className="flex min-w-0 flex-col">
         <span className="text-xs text-muted-foreground">{label}</span>
-        <span className="truncate text-sm font-medium" title={detail ? `${value}. ${detail}` : value}>
-          {value}
-          {detail && <span className="sr-only">. {detail}</span>}
+        <span className="flex min-w-0 items-center gap-1.5">
+          {mark}
+          <span className="truncate text-sm font-medium" title={detail ? `${value}. ${detail}` : value}>
+            {value}
+            {detail && <span className="sr-only">. {detail}</span>}
+          </span>
         </span>
       </span>
     </li>
@@ -89,6 +93,7 @@ export function StrategyRules({ strategy: s, className }: { strategy: Strategy; 
           glyph={<WalletForwardIcon />}
           label={t("strategies.destination.title")}
           value={`${t("strategies.destination.sendTo")} ${saved?.label ?? shortMiddle(dest.address, 6, 5)}`}
+          mark={saved && <DestinationAvatar label={saved.label} icon={saved.icon} size="xs" />}
           detail={t(`strategies.destination.delivery.summary.${dest.delivery}`)}
         />
       )}

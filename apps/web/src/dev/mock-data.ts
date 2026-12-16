@@ -1724,7 +1724,14 @@ export function buildBasketChanges(): BasketChange[] {
 
 export function buildAddressBook(): AddressBookEntry[] {
   return [
-    { id: "a_cold", chain: "ethereum", address: "0x5ad3b8e1c72f94a06db3e5c1f8a790d24b6c3e1f", label: "Cold storage (Ledger)", createdAt: iso(50 * DAY) },
+    {
+      id: "a_cold",
+      chain: "ethereum",
+      address: "0x5ad3b8e1c72f94a06db3e5c1f8a790d24b6c3e1f",
+      label: "Cold storage (Ledger)",
+      createdAt: iso(50 * DAY),
+      icon: { kind: "glyph", glyph: "snowflake", tone: "teal" },
+    },
     { id: "a_cex", chain: "ethereum", address: "0x9f2c41b07e3d5a86c1b0e7f4a2d89c3365e0b1a7", label: "Exchange deposit", createdAt: iso(20 * DAY) },
     { id: "a_bsc", chain: "bsc", address: "0x71c0e5b8d3a24f9617c8a0e2b5d4f3917a6c8e20", label: "BNB hardware wallet", createdAt: iso(15 * DAY) },
     { id: "a_sol", chain: "solana", address: "4Nd1mYQq7qkL3vTn8WcJ6pXeA2sRzHuB9fKtGoDyVa5E", label: "Phantom (Solana)", createdAt: iso(12 * DAY) },

@@ -7,18 +7,21 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Address } from "@/components/common/address";
 import { ChainLabel } from "@/components/common/chain-icon";
 import { ConfirmDialog } from "@/components/common/confirm-dialog";
+import { DestinationAvatar } from "@/components/common/destination-avatar";
 import { EmptyState, ErrorState } from "@/components/common/states";
 import { PageHeader } from "@/components/layout/sub-nav";
-import { useAddressBook, useDeleteAddress } from "@/hooks/use-address-book";
+import { useAddressBook, useDeleteAddress, useUpdateAddressIcon } from "@/hooks/use-address-book";
 import { ORDERED_CHAIN_KEYS } from "@/lib/chains";
 import { formatDate } from "@/lib/format";
 import { useT } from "@/lib/i18n";
 import { AddDestinationDialog } from "./add-destination-dialog";
+import { DestinationIconEditor } from "./destination-icon-picker";
 
 export default function DestinationsPage() {
   const t = useT();
   const book = useAddressBook();
   const remove = useDeleteAddress();
+  const setIcon = useUpdateAddressIcon();
   const [adding, setAdding] = useState(false);
   const [deleting, setDeleting] = useState<AddressBookEntry | null>(null);
 
@@ -61,7 +64,26 @@ export default function DestinationsPage() {
               <ul className="divide-y divide-border/70 border-t border-border/70">
                 {entries.map((e) => (
                   <li key={e.id} className="flex min-h-16 flex-wrap items-center gap-x-4 gap-y-1 py-3">
-                    <span className="min-w-0 flex-1 basis-40 truncate text-base font-medium">{e.label}</span>
+                    <span className="flex min-w-0 flex-1 basis-40 items-center gap-3">
+                      <DestinationIconEditor
+                        label={e.label}
+                        icon={e.icon}
+                        saveLabel={t("wallets.destIcon.save")}
+                        onSave={async (icon) => {
+                          await setIcon.mutateAsync({ id: e.id, icon });
+                          toast.success(t("wallets.destIcon.saved"));
+                        }}
+                      >
+                        <button
+                          type="button"
+                          aria-label={t("wallets.destIcon.change", { label: e.label })}
+                          className="shrink-0 rounded-[28%] outline-none hover:opacity-85 focus-visible:ring-3 focus-visible:ring-ring/50"
+                        >
+                          <DestinationAvatar label={e.label} icon={e.icon} size="lg" />
+                        </button>
+                      </DestinationIconEditor>
+                      <span className="truncate text-base font-medium">{e.label}</span>
+                    </span>
                     <Address value={e.address} chain={e.chain} head={8} tail={6} />
                     <span className="hidden text-xs text-muted-foreground sm:inline">{formatDate(e.createdAt)}</span>
                     <Button variant="ghost" size="icon-sm" aria-label={t("wallets.destinations.remove", { label: e.label })} onClick={() => setDeleting(e)}>

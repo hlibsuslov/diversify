@@ -5,6 +5,8 @@
  */
 import {
   basketDiffIsEmpty,
+  DestinationIcon,
+  destinationImageProblem,
   CASH,
   catchUpOf,
   CHAINS,
@@ -2019,13 +2021,32 @@ route("POST", "/vault/restore", ({ body }) => {
 
 // Address book and Telegram
 route("GET", "/address-book", () => db.addressBook);
+/** Same checks as the server: a preset glyph and tone, or a PNG/JPEG/WebP of at most 12 KB whose bytes match its type. */
+function mockDestinationIcon(raw: unknown): DestinationIcon | null {
+  if (raw === undefined || raw === null) return null;
+  const parsed = DestinationIcon.safeParse(raw);
+  if (!parsed.success) throw new MockHttpError(400, "bad_request", "Invalid icon");
+  const problem = parsed.data.kind === "image" ? destinationImageProblem(parsed.data.data) : null;
+  if (problem === "too_large") throw new MockHttpError(400, "icon_too_large", "The picture is too large: at most 12 KB");
+  if (problem) throw new MockHttpError(400, "bad_icon", "The picture must be a PNG, JPEG or WebP image");
+  return parsed.data;
+}
 route("POST", "/address-book", ({ body }) => {
   const chain = body.chain as ChainKey;
   const address = CHAINS[chain].kind === "evm" ? String(body.address).toLowerCase() : String(body.address);
   if (db.addressBook.some((e) => e.chain === chain && e.address === address)) throw new MockHttpError(409, "duplicate", "Already in the address book");
-  const entry: AddressBookEntry = { id: seed.newId("a"), chain, address, label: body.label, createdAt: new Date().toISOString() };
+  const icon = mockDestinationIcon(body.icon);
+  const entry: AddressBookEntry = { id: seed.newId("a"), chain, address, label: body.label, createdAt: new Date().toISOString(), ...(icon ? { icon } : {}) };
   db.addressBook.push(entry);
   return entry;
+});
+route("PATCH", "/address-book/:id", ({ params, body }) => {
+  const entry = find(db.addressBook, params.id, "Address");
+  const icon = mockDestinationIcon(body.icon);
+  const { icon: _old, ...rest } = entry;
+  const next: AddressBookEntry = icon ? { ...rest, icon } : rest;
+  db.addressBook = db.addressBook.map((e) => (e.id === entry.id ? next : e));
+  return next;
 });
 route("DELETE", "/address-book/:id", ({ params }) => {
   const entry = find(db.addressBook, params.id, "Address");

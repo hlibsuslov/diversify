@@ -9,6 +9,7 @@ import {
   ActivityTrace,
   AddressBookCreate,
   AddressBookEntry,
+  AddressBookIconUpdate,
   Analytics,
   ApiKey,
   AssetRepresentationGroup,
@@ -858,6 +859,15 @@ export const ROUTES: Record<string, RouteContract> = {
     schema: AddressBookEntry,
     input: AddressBookCreate,
     samples: () => [{ path: "/address-book", body: { chain: "ethereum", address: EVM_ADDRESS, label: "Friend", password: PASSWORD } }],
+  },
+  "PATCH /address-book/:id": {
+    declared: "AddressBookEntry",
+    schema: AddressBookEntry,
+    input: AddressBookIconUpdate,
+    samples: () => [
+      { path: "/address-book/a_cex", body: { icon: { kind: "glyph", glyph: "landmark", tone: "amber" } } },
+      { path: "/address-book/a_cold", body: { icon: null } },
+    ],
   },
   "DELETE /address-book/:id": {
     declared: "z.object({ ok: z.literal(true) })",

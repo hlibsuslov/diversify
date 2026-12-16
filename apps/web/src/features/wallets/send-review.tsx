@@ -1,6 +1,7 @@
 import type { FormEvent, ReactNode } from "react";
 import { ArrowLeftIcon, ArrowUpFromLineIcon, ShieldAlertIcon } from "lucide-react";
 import { CHAINS, formatUnits, NATIVE, type Balance, type Wallet, type WithdrawEstimate } from "@diversify/shared";
+import { DestinationAvatar } from "@/components/common/destination-avatar";
 import { AddressBlock } from "@/components/common/address-block";
 import { ChainIcon } from "@/components/common/chain-icon";
 import { ExpandableDetails } from "@/components/common/expandable-details";
@@ -158,6 +159,7 @@ export function SendReview({ facts, live, newAddress, onPassword, error, pending
           <dd className="flex min-w-0 flex-col gap-1">
             <span className="flex flex-wrap items-center gap-x-2 gap-y-1 font-medium">
               {/* A new address without a name is said once, by its tag. */}
+              {!dest.isNew && <DestinationAvatar label={dest.label} icon={dest.icon} size="sm" />}
               {(!dest.isNew || newAddress.saveAs.trim() !== "") && dest.label}
               {dest.own && <Badge variant="neutral">{t("wallets.transfer.yourWallet")}</Badge>}
               {dest.primary && <Badge variant="success">{t("wallets.transfer.primaryTag")}</Badge>}
