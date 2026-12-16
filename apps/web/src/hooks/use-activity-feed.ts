@@ -41,5 +41,7 @@ export function useActivityFeed(filters: FeedFilters, count: number) {
     error: q.error,
     refetch: () => void q.refetch(),
     hasMore: (q.data?.total ?? 0) > count,
+    /** Entries matching the filters on the server, undefined until the first answer. */
+    total: q.data?.total,
   };
 }

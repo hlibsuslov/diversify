@@ -1,36 +1,28 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useSearchParams } from "react-router";
-import { ActivityIcon, ArrowLeftRightIcon, ScrollTextIcon } from "lucide-react";
+import { ActivityIcon } from "lucide-react";
 import { toast } from "sonner";
 import { ChainKey, type Execution } from "@diversify/shared";
 import { Button } from "@/components/ui/button";
-import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
-import { SegmentedControl, SegmentedControlItem } from "@/components/ui/segmented-control";
-import { ChainLabel } from "@/components/common/chain-icon";
 import { ConfirmDialog } from "@/components/common/confirm-dialog";
 import { EmptyState, ErrorState } from "@/components/common/states";
-import { PageTitle, Toolbar } from "@/components/layout/sub-nav";
+import { PageTitle, SubNav, Toolbar } from "@/components/layout/sub-nav";
 import { useExecutionAction, type ExecutionAction } from "@/hooks/use-activity";
-import { feedKey, useActivityFeed, type FeedType } from "@/hooks/use-activity-feed";
+import { feedKey, useActivityFeed, type FeedItem } from "@/hooks/use-activity-feed";
 import { useLookups } from "@/hooks/use-lookups";
 import { useStrategies } from "@/hooks/use-strategies";
-import { ORDERED_CHAIN_KEYS } from "@/lib/chains";
+import { formatDayHeader } from "@/lib/format";
 import { useT, type MessageKey } from "@/lib/i18n";
+import { dayName, groupByDay, type Lookups } from "./activity-model";
+import { ActivityDetails } from "./activity-details";
+import { ActivityFilters, ANY, TYPES } from "./activity-filters";
 import { ActivityRow } from "./activity-row";
 import { BatchRow } from "./batch-row";
+import type { RowAction } from "./execution-actions";
 import { SystemLog } from "./system-log";
 
-const ANY = "all";
 const PAGE = 30;
-const TYPES: { value: FeedType; label: MessageKey }[] = [
-  { value: "all", label: "activity.typeAll" },
-  { value: "deposit", label: "activity.typeDeposit" },
-  { value: "buy", label: "activity.typeBuy" },
-  { value: "forward", label: "activity.typeForward" },
-  { value: "withdraw", label: "activity.typeWithdraw" },
-  { value: "failed", label: "activity.typeFailed" },
-];
 
 const ACTION_COPY: Record<ExecutionAction, { label: MessageKey; title: MessageKey; done: MessageKey }> = {
   retry: { label: "activity.retry", title: "activity.retryTitle", done: "activity.retryDone" },
@@ -38,20 +30,30 @@ const ACTION_COPY: Record<ExecutionAction, { label: MessageKey; title: MessageKe
   release: { label: "activity.release", title: "activity.releaseTitle", done: "activity.releaseDone" },
 };
 
+/** The search string for one of the two views, keeping the feed's filters so going back to Operations finds them. */
+function viewHref(params: URLSearchParams, log: boolean): string {
+  const next = new URLSearchParams(params);
+  if (log) next.set("log", "1");
+  else next.delete("log");
+  const qs = next.toString();
+  return qs ? `/activity?${qs}` : "/activity";
+}
+
 /**
- * One timeline for deposits, buys and transfers, and the engine's own log as a second view of the same page (`?log=1`,
- * where /events also lands). The switch names both views, so it reads as a choice between two lists rather than a link.
+ * Money movements day by day (Operations), and the engine's own log as the second view of the same page (`?log=1`, where
+ * /events also lands). The filters stay in the URL (type, chain, strategy), so a link from elsewhere opens a narrowed feed.
  */
 export default function ActivityPage() {
   const t = useT();
   const [params, setParams] = useSearchParams();
   const showLog = params.get("log") === "1";
-  const type = (TYPES.find((ty) => ty.value === params.get("type"))?.value ?? "all") as FeedType;
+  const type = TYPES.find((ty) => ty.value === params.get("type"))?.value ?? "all";
   const chainParam = ChainKey.safeParse(params.get("chain"));
   const chain = chainParam.success ? chainParam.data : undefined;
   const strategyId = params.get("strategy") ?? undefined;
   const [pages, setPages] = useState(1);
   const [pending, setPending] = useState<{ ex: Execution; action: ExecutionAction } | null>(null);
+  const [selected, setSelected] = useState<{ key: string; item: FeedItem; opener: HTMLElement } | null>(null);
 
   const feed = useActivityFeed({ type, chain, strategyId }, pages * PAGE);
   const lookups = useLookups();
@@ -71,85 +73,45 @@ export default function ActivityPage() {
     );
     setPages(1);
   }
+  function clearFilters() {
+    setParams({}, { replace: true });
+    setPages(1);
+  }
+
+  const onAction = (ex: Execution, action: RowAction) => setPending({ ex, action });
+  // The panel follows the live entry, so a status that changes while it is open shows there too.
+  const live = selected ? (feed.items.find((i) => feedKey(i) === selected.key) ?? selected.item) : null;
 
   return (
     <>
       <PageTitle>{t("nav.activity")}</PageTitle>
-      <div className="mx-auto flex w-full max-w-4xl flex-col gap-6 md:gap-8">
-        <Toolbar
-          nav={
-            showLog ? (
-              <p className="max-w-xl text-sm text-muted-foreground">{t("activity.log.intro")}</p>
-            ) : (
-              <div className="flex flex-wrap items-center gap-2" role="group" aria-label={t("activity.filter")}>
-                <Select value={type} onValueChange={(v) => setParam("type", v)}>
-                  <SelectTrigger className="w-44" aria-label={t("activity.type")}>
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectGroup>
-                      {TYPES.map((ty) => (
-                        <SelectItem key={ty.value} value={ty.value}>
-                          {t(ty.label)}
-                        </SelectItem>
-                      ))}
-                    </SelectGroup>
-                  </SelectContent>
-                </Select>
-                <Select value={chain ?? ANY} onValueChange={(v) => setParam("chain", v)}>
-                  <SelectTrigger className="w-40" aria-label={t("wallets.chainLabel")}>
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectGroup>
-                      <SelectItem value={ANY}>{t("tokens.filters.allChains")}</SelectItem>
-                      {ORDERED_CHAIN_KEYS.map((k) => (
-                        <SelectItem key={k} value={k}>
-                          <ChainLabel chain={k} short />
-                        </SelectItem>
-                      ))}
-                    </SelectGroup>
-                  </SelectContent>
-                </Select>
-                {(strategies.data?.length ?? 0) > 1 && (
-                  <Select value={strategyId ?? ANY} onValueChange={(v) => setParam("strategy", v)}>
-                    <SelectTrigger className="w-48" aria-label={t("activity.strategy")}>
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectGroup>
-                        <SelectItem value={ANY}>{t("home.brief.all")}</SelectItem>
-                        {(strategies.data ?? []).map((s) => (
-                          <SelectItem key={s.id} value={s.id}>
-                            {s.name}
-                          </SelectItem>
-                        ))}
-                      </SelectGroup>
-                    </SelectContent>
-                  </Select>
-                )}
-              </div>
-            )
-          }
-        >
-          <SegmentedControl
-            size="default"
-            role="radiogroup"
-            aria-label={t("activity.view")}
-            className="w-full sm:w-fit"
-            value={showLog ? "log" : "feed"}
-            onValueChange={(v) => setParam("log", v === "log" ? "1" : null)}
-          >
-            <SegmentedControlItem value="feed">
-              <ArrowLeftRightIcon aria-hidden="true" className="max-sm:hidden" />
-              {t("activity.viewFeed")}
-            </SegmentedControlItem>
-            <SegmentedControlItem value="log">
-              <ScrollTextIcon aria-hidden="true" className="max-sm:hidden" />
-              {t("activity.systemLog")}
-            </SegmentedControlItem>
-          </SegmentedControl>
-        </Toolbar>
+      {/* Width until the shared page containers exist: the feed measure of the layout spec (56rem), centred. */}
+      <div className="mx-auto flex w-full max-w-[56rem] min-w-0 flex-col gap-6">
+        <div className="flex flex-col gap-4">
+          <Toolbar
+            tabs
+            nav={
+              <SubNav
+                label={t("activity.view")}
+                items={[
+                  { to: viewHref(params, false), label: t("activity.viewFeed"), active: !showLog },
+                  { to: viewHref(params, true), label: t("activity.systemLog"), active: showLog },
+                ]}
+              />
+            }
+          />
+          {!showLog && (
+            <ActivityFilters
+              type={type}
+              chain={chain}
+              strategyId={strategyId}
+              strategies={strategies.data ?? []}
+              total={feed.total}
+              onChange={setParam}
+              onClear={clearFilters}
+            />
+          )}
+        </div>
 
         {showLog ? (
           <section aria-labelledby="system-log-title" className="contents">
@@ -159,11 +121,7 @@ export default function ActivityPage() {
             <SystemLog />
           </section>
         ) : feed.isPending ? (
-          <div className="flex flex-col gap-2" role="status" aria-label={t("activity.loading")}>
-            {Array.from({ length: 8 }, (_, i) => (
-              <Skeleton key={i} className="h-16 w-full" />
-            ))}
-          </div>
+          <FeedSkeleton />
         ) : feed.error ? (
           <ErrorState error={feed.error} onRetry={feed.refetch} />
         ) : feed.items.length === 0 ? (
@@ -173,23 +131,15 @@ export default function ActivityPage() {
             description={filtered ? t("activity.tryOther") : t("activity.noActivityDesc")}
             action={
               filtered ? (
-                <Button variant="outline" onClick={() => setParams({}, { replace: true })}>
+                <Button variant="outline" onClick={clearFilters}>
                   {t("tokens.page.clearFilters")}
                 </Button>
               ) : undefined
             }
           />
         ) : (
-          <div className="flex flex-col gap-4" aria-busy={feed.isFetching}>
-            <ul className="divide-y divide-border/70">
-              {feed.items.map((item) =>
-                item.kind === "batch" ? (
-                  <BatchRow key={feedKey(item)} batch={item.batch} onAction={(ex, action) => setPending({ ex, action })} />
-                ) : (
-                  <ActivityRow key={feedKey(item)} item={item} lookups={lookups} onAction={(ex, action) => setPending({ ex, action })} />
-                ),
-              )}
-            </ul>
+          <div className="flex flex-col gap-6" aria-busy={feed.isFetching}>
+            <Feed items={feed.items} lookups={lookups} onOpen={(item, opener) => setSelected({ key: feedKey(item), item, opener })} onAction={onAction} />
             {feed.hasMore && (
               <Button variant="outline" className="self-center" onClick={() => setPages((p) => p + 1)} disabled={feed.isFetching}>
                 {t("activity.showMore")}
@@ -197,6 +147,8 @@ export default function ActivityPage() {
             )}
           </div>
         )}
+
+        <ActivityDetails item={live} lookups={lookups} opener={selected?.opener ?? null} onClose={() => setSelected(null)} onAction={onAction} />
 
         <ConfirmDialog
           open={pending !== null}
@@ -220,5 +172,70 @@ export default function ActivityPage() {
         />
       </div>
     </>
+  );
+}
+
+/** The entries under one header per day (Today, Yesterday, then dates), in the viewer's own time zone. */
+function Feed({
+  items,
+  lookups,
+  onOpen,
+  onAction,
+}: {
+  items: FeedItem[];
+  lookups: Lookups;
+  onOpen: (item: FeedItem, opener: HTMLElement) => void;
+  onAction: (ex: Execution, action: RowAction) => void;
+}) {
+  const t = useT();
+  const days = useMemo(() => groupByDay(items, (i) => i.at), [items]);
+  const now = new Date();
+  return (
+    <div className="flex flex-col gap-6">
+      {days.map((day) => {
+        const name = dayName(day.key, now);
+        const label =
+          name.kind === "today" ? t("activity.today") : name.kind === "yesterday" ? t("activity.yesterday") : formatDayHeader(day.key, name.withYear);
+        return (
+          <section key={day.key} aria-labelledby={`day-${day.key}`} className="flex flex-col">
+            <h2 id={`day-${day.key}`} className="border-b pb-2 text-sm font-medium text-muted-foreground">
+              <time dateTime={day.key}>{label}</time>
+            </h2>
+            <ul className="flex flex-col divide-y divide-border/70">
+              {day.items.map((item) =>
+                item.kind === "batch" ? (
+                  <BatchRow key={feedKey(item)} batch={item.batch} lookups={lookups} onOpen={(el) => onOpen(item, el)} onAction={onAction} />
+                ) : (
+                  <ActivityRow key={feedKey(item)} item={item} lookups={lookups} onOpen={(el) => onOpen(item, el)} onAction={onAction} />
+                ),
+              )}
+            </ul>
+          </section>
+        );
+      })}
+    </div>
+  );
+}
+
+/** Rows of the same height as the real ones, so nothing jumps when the feed arrives. */
+function FeedSkeleton() {
+  const t = useT();
+  return (
+    <div className="flex flex-col" role="status" aria-label={t("activity.loading")}>
+      <Skeleton className="mb-2 h-5 w-24" />
+      {Array.from({ length: 8 }, (_, i) => (
+        <div key={i} className="flex min-h-16 items-center gap-3 border-b border-border/70 py-3 pr-9 last:border-b-0">
+          <Skeleton className="size-10 shrink-0 rounded-full" />
+          <div className="flex flex-1 flex-col gap-1.5">
+            <Skeleton className="h-4 w-2/5" />
+            <Skeleton className="h-3 w-1/3" />
+          </div>
+          <div className="flex flex-col items-end gap-1.5">
+            <Skeleton className="h-4 w-20" />
+            <Skeleton className="h-3 w-12" />
+          </div>
+        </div>
+      ))}
+    </div>
   );
 }

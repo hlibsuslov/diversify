@@ -26,6 +26,9 @@ const integer = perLocale((l) => new Intl.NumberFormat(INTL_TAG[l], { maximumFra
 const dateTime = perLocale((l) => new Intl.DateTimeFormat(DATE_TAG[l], { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit", hour12: false }));
 const dateOnly = perLocale((l) => new Intl.DateTimeFormat(DATE_TAG[l], { day: "2-digit", month: "short", year: "numeric" }));
 const dayShort = perLocale((l) => new Intl.DateTimeFormat(DATE_TAG[l], { day: "2-digit", month: "short" }));
+const clock = perLocale((l) => new Intl.DateTimeFormat(DATE_TAG[l], { hour: "2-digit", minute: "2-digit", hour12: false }));
+const dayLong = perLocale((l) => new Intl.DateTimeFormat(DATE_TAG[l], { weekday: "short", day: "numeric", month: "long", timeZone: "UTC" }));
+const dayLongYear = perLocale((l) => new Intl.DateTimeFormat(DATE_TAG[l], { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" }));
 const fixed = (digits: number) => new Intl.NumberFormat(INTL_TAG[getLocale()], { minimumFractionDigits: digits, maximumFractionDigits: digits });
 
 /** Hand-built price text uses "." decimals; swap in the language's separator and put "$" where the language wants it. */
@@ -117,6 +120,20 @@ export function formatDate(iso: string | null | undefined): string {
   if (!iso) return EM_DASH;
   const d = new Date(iso);
   return Number.isNaN(d.getTime()) ? EM_DASH : dateOnly().format(d);
+}
+
+/** Hours and minutes in the viewer's time zone ("09:05"), for rows under a day header. */
+export function formatClock(iso: string | null | undefined): string {
+  if (!iso) return EM_DASH;
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? EM_DASH : clock().format(d);
+}
+
+/** A calendar day (YYYY-MM-DD) as a header: "Mon 14 December", or "14 December 2025" when it is not this year. */
+export function formatDayHeader(day: string, withYear: boolean): string {
+  const d = new Date(`${day}T00:00:00Z`);
+  if (Number.isNaN(d.getTime())) return day;
+  return (withYear ? dayLongYear() : dayLong()).format(d);
 }
 
 export function formatDay(day: string): string {
