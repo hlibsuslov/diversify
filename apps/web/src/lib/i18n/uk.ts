@@ -3083,11 +3083,9 @@ export const uk: typeof en = {
       bought: "Куплено {symbol}",
       boughtMany: "Куплено {count} актив | Куплено {count} активи | Куплено {count} активів",
       reclaimed: "Повернуто оренду рахунків",
-      eachAsset: "Кожен актив: {title}",
       assets: "Куплені активи",
     },
     details: {
-      description: "Що сталося, звідки й куди, кроки та транзакції.",
       from: "Звідки",
       to: "Куди",
       steps: "Кроки",

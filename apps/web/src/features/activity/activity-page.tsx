@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router";
 import { ActivityIcon } from "lucide-react";
 import { toast } from "sonner";
@@ -16,7 +16,7 @@ import { useStrategies } from "@/hooks/use-strategies";
 import { formatDayHeader } from "@/lib/format";
 import { useT, type MessageKey } from "@/lib/i18n";
 import { dayName, groupByDay, type Lookups } from "./activity-model";
-import { ActivityDetails } from "./activity-details";
+import { BatchDetails, EntryDetails } from "./activity-details";
 import { ActivityFilters, ANY, TYPES } from "./activity-filters";
 import { ActivityRow } from "./activity-row";
 import { BatchRow } from "./batch-row";
@@ -54,7 +54,10 @@ export default function ActivityPage() {
   const strategyId = params.get("strategy") ?? undefined;
   const [pages, setPages] = useState(1);
   const [pending, setPending] = useState<{ ex: Execution; action: ExecutionAction } | null>(null);
-  const [selected, setSelected] = useState<{ key: string; item: FeedItem; opener: HTMLElement } | null>(null);
+  // One entry open at a time, in place under its row. Rows render the live feed item, so a status that changes while it is
+  // open shows there too.
+  const [openKey, setOpenKey] = useState<string | null>(null);
+  const anchor = useRef<{ row: HTMLElement; top: number } | null>(null);
 
   const feed = useActivityFeed({ type, chain, strategyId }, pages * PAGE);
   const lookups = useLookups();
@@ -80,8 +83,19 @@ export default function ActivityPage() {
   }
 
   const onAction = (ex: Execution, action: RowAction) => setPending({ ex, action });
-  // The panel follows the live entry, so a status that changes while it is open shows there too.
-  const live = selected ? (feed.items.find((i) => feedKey(i) === selected.key) ?? selected.item) : null;
+  function toggle(key: string, row: HTMLElement) {
+    anchor.current = { row, top: row.getBoundingClientRect().top };
+    setOpenKey((k) => (k === key ? null : key));
+  }
+  // Opening a row below an open one folds that one at once; scroll by what it took, so the clicked row stays where it was.
+  // Runs after every render, and acts only on the one a toggle caused.
+  useLayoutEffect(() => {
+    const a = anchor.current;
+    anchor.current = null;
+    if (!a?.row.isConnected) return;
+    const shift = a.row.getBoundingClientRect().top - a.top;
+    if (Math.abs(shift) >= 1) window.scrollBy({ top: shift, behavior: "instant" });
+  });
 
   return (
     <>
@@ -138,7 +152,7 @@ export default function ActivityPage() {
           />
         ) : (
           <div className="flex flex-col gap-6" aria-busy={feed.isFetching}>
-            <Feed items={feed.items} lookups={lookups} onOpen={(item, opener) => setSelected({ key: feedKey(item), item, opener })} onAction={onAction} />
+            <Feed items={feed.items} lookups={lookups} openKey={openKey} onToggle={toggle} onAction={onAction} />
             {feed.hasMore && (
               <Button variant="outline" className="self-center" onClick={() => setPages((p) => p + 1)} disabled={feed.isFetching}>
                 {t("activity.showMore")}
@@ -146,8 +160,6 @@ export default function ActivityPage() {
             )}
           </div>
         )}
-
-        <ActivityDetails item={live} lookups={lookups} opener={selected?.opener ?? null} onClose={() => setSelected(null)} onAction={onAction} />
 
         <ConfirmDialog
           open={pending !== null}
@@ -178,12 +190,14 @@ export default function ActivityPage() {
 function Feed({
   items,
   lookups,
-  onOpen,
+  openKey,
+  onToggle,
   onAction,
 }: {
   items: FeedItem[];
   lookups: Lookups;
-  onOpen: (item: FeedItem, opener: HTMLElement) => void;
+  openKey: string | null;
+  onToggle: (key: string, row: HTMLElement) => void;
   onAction: (ex: Execution, action: RowAction) => void;
 }) {
   const t = useT();
@@ -201,13 +215,23 @@ function Feed({
               <time dateTime={day.key}>{label}</time>
             </h2>
             <ul className="flex flex-col divide-y divide-border/70">
-              {day.items.map((item) =>
-                item.kind === "batch" ? (
-                  <BatchRow key={feedKey(item)} batch={item.batch} lookups={lookups} onOpen={(el) => onOpen(item, el)} onAction={onAction} />
+              {day.items.map((item) => {
+                const key = feedKey(item);
+                // Another row opening folds this one at once (the page keeps the clicked row in place); its own toggle glides.
+                const row = { open: openKey === key, instantClose: openKey !== null, onToggle: (el: HTMLElement) => onToggle(key, el) };
+                return item.kind === "batch" ? (
+                  <BatchRow
+                    key={key}
+                    batch={item.batch}
+                    lookups={lookups}
+                    onAction={onAction}
+                    details={<BatchDetails batch={item.batch} lookups={lookups} onAction={onAction} />}
+                    {...row}
+                  />
                 ) : (
-                  <ActivityRow key={feedKey(item)} item={item} lookups={lookups} onOpen={(el) => onOpen(item, el)} onAction={onAction} />
-                ),
-              )}
+                  <ActivityRow key={key} item={item} lookups={lookups} details={<EntryDetails item={item} lookups={lookups} onAction={onAction} />} {...row} />
+                );
+              })}
             </ul>
           </section>
         );

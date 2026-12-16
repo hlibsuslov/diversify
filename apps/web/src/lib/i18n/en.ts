@@ -3074,11 +3074,9 @@ export const en = {
       bought: "Bought {symbol}",
       boughtMany: "Bought {count} asset | Bought {count} assets",
       reclaimed: "Reclaimed account rent",
-      eachAsset: "Each asset: {title}",
       assets: "Assets bought",
     },
     details: {
-      description: "What happened, from where to where, its steps and its transactions.",
       from: "From",
       to: "To",
       steps: "Steps",

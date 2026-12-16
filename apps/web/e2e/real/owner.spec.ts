@@ -116,15 +116,16 @@ test("owner: sign-in, vault, strategy, deposits, emergency stop, lock and sign-o
     await goTo(page, "activity");
     const batches = page.locator("main [data-feed-row^=batch]").filter({ hasText: STRATEGY });
     await expect(batches).toHaveCount(1);
-    await batches.first().locator("> div > button").click();
-    const trace = page.getByRole("dialog");
+    const batchRow = batches.first().locator("> div > button");
+    await batchRow.click();
+    const trace = batches.first().getByRole("region");
     await expect(trace.getByRole("heading", { name: t("activity.trace.funded") })).toBeVisible();
     await expect(trace.getByText("100 mUSD").first()).toBeVisible();
     await expect(trace.getByRole("heading", { name: t("activity.trace.batch") })).toBeVisible();
     await expect(trace.getByRole("heading", { name: t("activity.trace.buysTitle") })).toBeVisible();
     await expect(trace.getByText(t("activity.trace.health.completed"), { exact: true }).first()).toBeVisible();
     await expect(trace.getByText(t("status.execution.failed"), { exact: true })).toHaveCount(0);
-    await page.keyboard.press("Escape");
+    await batchRow.click();
     await expect(trace).toBeHidden();
   });
 

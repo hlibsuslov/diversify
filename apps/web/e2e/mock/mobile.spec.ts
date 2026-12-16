@@ -163,7 +163,7 @@ test("phone: a destination's icon picker is a dialog that fits the screen, and t
   );
 });
 
-test("phone: Activity puts its tabs above one Filters button, and the details come up from the bottom inside the screen", async ({ page }) => {
+test("phone: Activity puts its tabs above one Filters button, and an entry opens in place inside the screen", async ({ page }) => {
   await page.goto("/activity");
   const tabs = page.getByRole("navigation", { name: t("activity.view") });
   const filters = page.getByRole("button", { name: t("filterBar.button"), exact: true });
@@ -181,19 +181,19 @@ test("phone: Activity puts its tabs above one Filters button, and the details co
   await panel.getByRole("button", { name: tPlural("activity.filters.show", 2) }).click();
   await expect(panel).toBeHidden();
 
-  await page.locator("[data-feed-row] > div > button").first().click();
-  const details = page.getByRole("dialog");
+  const row = page.locator("[data-feed-row] > div > button").first();
+  await row.click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  const details = page.locator("[data-slot=activity-details]");
   await expect(details).toBeVisible();
+  await expect(row).toHaveAttribute("aria-expanded", "true");
+  // In place under the row, inside the screen's width.
   const size = page.viewportSize()!;
-  // Once it has slid up, the sheet ends at the bottom edge and spans the width.
-  await expect
-    .poll(async () => {
-      const box = await details.boundingBox();
-      return box ? Math.round(box.y + box.height) : null;
-    })
-    .toBeLessThanOrEqual(size.height + 1);
-  const box = await details.boundingBox();
-  expect(box!.x).toBeGreaterThanOrEqual(0);
-  expect(box!.x + box!.width).toBeLessThanOrEqual(size.width + 1);
-  expect(box!.y, "the page stays in view above the sheet").toBeGreaterThan(0);
+  const rowBox = (await row.boundingBox())!;
+  const box = (await details.boundingBox())!;
+  expect(box.y).toBeGreaterThanOrEqual(rowBox.y + rowBox.height - 1);
+  expect(box.x).toBeGreaterThanOrEqual(0);
+  expect(box.x + box.width).toBeLessThanOrEqual(size.width + 1);
+  const wide = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  expect(wide, "the open entry scrolls sideways").toBeLessThanOrEqual(0);
 });

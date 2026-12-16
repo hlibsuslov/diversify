@@ -5,7 +5,7 @@ import type { FeedItem } from "@/hooks/use-activity-feed";
 import { formatClock, formatUsd } from "@/lib/format";
 import { useT, type Translate } from "@/lib/i18n";
 import type { Lookups, Party } from "./activity-model";
-import { ExecutionActions, type RowAction } from "./execution-actions";
+import { FeedRow } from "./feed-row";
 import { depositLook, executionLook, FeedLine, GlyphMark, PartyMark, PartyName, partyText, SignedAmount, StatusTag, TokenMark, useSymbol } from "./feed-parts";
 
 type Single = Exclude<FeedItem, { kind: "batch" }>;
@@ -145,52 +145,24 @@ export function useSingleLine(item: Single, lookups: Lookups, full = false) {
 interface Props {
   item: Single;
   lookups: Lookups;
-  onOpen: (opener: HTMLElement) => void;
-  onAction: (ex: Execution, action: RowAction) => void;
+  open: boolean;
+  instantClose: boolean;
+  onToggle: (button: HTMLElement) => void;
+  /** The entry in full, shown under the row while it is open. */
+  details: ReactNode;
 }
 
-/** One deposit or one transaction: its mark, what happened and with whom, the amount, and its actions at the end. */
-export function ActivityRow({ item, lookups, onOpen, onAction }: Props) {
+/** One deposit or one transaction: its mark, what happened and with whom, the amount; opens in place into its details and actions. */
+export function ActivityRow({ item, lookups, open, instantClose, onToggle, details }: Props) {
   const line = useSingleLine(item, lookups);
-  const execution = item.kind === "execution" ? item.execution : null;
   return (
     <FeedRow
-      onOpen={onOpen}
+      open={open}
+      instantClose={instantClose}
+      onToggle={onToggle}
       line={<FeedLine {...line} />}
-      trailing={execution && <ExecutionActions execution={execution} onAction={onAction} />}
+      details={details}
       testId={item.kind === "deposit" ? `deposit-${item.deposit.id}` : `execution-${item.execution.id}`}
     />
-  );
-}
-
-/** The row frame: the whole line opens the details; the last 32 px column holds the row's own control or stays empty. */
-export function FeedRow({
-  onOpen,
-  line,
-  trailing,
-  below,
-  testId,
-}: {
-  onOpen: (opener: HTMLElement) => void;
-  line: ReactNode;
-  trailing?: ReactNode;
-  below?: ReactNode;
-  testId?: string;
-}) {
-  return (
-    <li data-feed-row={testId}>
-      <div className="-mx-2 flex items-center gap-1 rounded-lg px-2 transition-colors has-[>button:first-child:hover]:bg-muted/50">
-        <button
-          type="button"
-          aria-haspopup="dialog"
-          onClick={(e) => onOpen(e.currentTarget)}
-          className="flex min-h-16 min-w-0 flex-1 items-center rounded-md py-3 text-left outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
-        >
-          {line}
-        </button>
-        <span className="flex w-8 shrink-0 items-center justify-center">{trailing}</span>
-      </div>
-      {below}
-    </li>
   );
 }

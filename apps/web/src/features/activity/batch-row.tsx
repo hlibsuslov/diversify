@@ -1,5 +1,5 @@
-import { useId, useState } from "react";
-import { ChevronDownIcon, FuelIcon, RepeatIcon } from "lucide-react";
+import type { ReactNode } from "react";
+import { FuelIcon, RepeatIcon } from "lucide-react";
 import type { BatchSummary, Execution, TraceLeg } from "@diversify/shared";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -8,15 +8,19 @@ import { formatClock, formatUsd } from "@/lib/format";
 import { useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import type { Lookups } from "./activity-model";
-import { FeedRow } from "./activity-row";
 import { availableActions, ExecutionActions, type RowAction } from "./execution-actions";
+import { FeedRow } from "./feed-row";
 import { executionLook, FeedLine, GlyphMark, PartyName, SignedAmount, StatusTag, TokenMark, TokenPairMark, healthLook, useSymbol } from "./feed-parts";
 
 interface Props {
   batch: BatchSummary;
   lookups: Lookups;
-  onOpen: (opener: HTMLElement) => void;
+  open: boolean;
+  instantClose: boolean;
+  onToggle: (button: HTMLElement) => void;
   onAction: (ex: Execution, action: RowAction) => void;
+  /** The batch in full, shown under its lines per asset while it is open. */
+  details: ReactNode;
 }
 
 /** Where a batch's tokens went, as the end of "Strategy → …": a destination, the wallet that keeps them, or nothing to say. */
@@ -47,11 +51,9 @@ function BatchSub({ batch, lookups }: { batch: BatchSummary; lookups: Lookups })
   );
 }
 
-/** One batch as one line: the tokens it bought, the strategy and where they went, the total. Opens into one line per asset. */
-export function BatchRow({ batch, lookups, onOpen, onAction }: Props) {
+/** One batch as one line: the tokens it bought, the strategy and where they went, the total. Opens into one line per asset, then its details. */
+export function BatchRow({ batch, lookups, open, instantClose, onToggle, onAction, details }: Props) {
   const t = useT();
-  const [open, setOpen] = useState(false);
-  const panelId = useId();
   const firstSymbol = useSymbol(batch.chain, batch.tokens[0] ?? null);
   const title =
     batch.buys.total === 1 && firstSymbol ? t("activity.row.bought", { symbol: firstSymbol }) : t.plural("activity.row.boughtMany", batch.buys.total);
@@ -68,23 +70,14 @@ export function BatchRow({ batch, lookups, onOpen, onAction }: Props) {
   return (
     <FeedRow
       testId={`batch-${batch.id}`}
-      onOpen={onOpen}
+      open={open}
+      instantClose={instantClose}
+      onToggle={onToggle}
       line={line}
-      trailing={
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          aria-expanded={open}
-          aria-controls={panelId}
-          aria-label={t("activity.row.eachAsset", { title })}
-          onClick={() => setOpen((v) => !v)}
-        >
-          <ChevronDownIcon className={cn("transition-transform motion-reduce:transition-none", open && "rotate-180")} />
-        </Button>
-      }
-      below={
-        <div id={panelId} hidden={!open}>
-          {open && <BatchAssets batch={batch} onAction={onAction} />}
+      details={
+        <div className="flex flex-col gap-4">
+          <BatchAssets batch={batch} onAction={onAction} />
+          <div className="border-t border-foreground/10 pt-4">{details}</div>
         </div>
       }
     />
@@ -97,14 +90,14 @@ function BatchAssets({ batch, onAction }: { batch: BatchSummary; onAction: (ex: 
   const q = useActivityTrace(batch.id, { enabled: true });
   if (q.isPending)
     return (
-      <div className="flex flex-col gap-2 pb-3 pl-13" role="status" aria-label={t("activity.trace.loading")}>
+      <div className="flex flex-col gap-2" role="status" aria-label={t("activity.trace.loading")}>
         <Skeleton className="h-9 w-full" />
         <Skeleton className="h-9 w-full" />
       </div>
     );
   if (q.isError)
     return (
-      <p className="flex items-center gap-3 pb-3 pl-13 text-sm" role="alert">
+      <p className="flex items-center gap-3" role="alert">
         <span className="text-danger">{t("activity.trace.loadFailed")}</span>
         <Button variant="outline" size="sm" onClick={() => void q.refetch()}>
           {t("common.tryAgain")}
@@ -112,17 +105,25 @@ function BatchAssets({ batch, onAction }: { batch: BatchSummary; onAction: (ex: 
       </p>
     );
   const legs = q.data.legs.filter((l) => l.execution.kind === "auto_buy" || l.execution.kind === "gas_topup");
-  if (legs.length === 0) return <p className="pb-3 pl-13 text-sm text-muted-foreground">{t("activity.trace.noBuys")}</p>;
+  // The actions column only when a line has something to do, so a phone keeps the room for the figures.
+  const withActions = legs.some((l) => lineAction(l) !== null);
+  if (legs.length === 0) return <p className="text-muted-foreground">{t("activity.trace.noBuys")}</p>;
   return (
-    <ul aria-label={t("activity.row.assets")} className="flex flex-col border-t border-dashed pb-2 pl-13">
+    <ul aria-label={t("activity.row.assets")} className="-my-1 flex flex-col">
       {legs.map((leg) => (
-        <AssetLine key={leg.execution.id} leg={leg} onAction={onAction} />
+        <AssetLine key={leg.execution.id} leg={leg} onAction={onAction} withActions={withActions} />
       ))}
     </ul>
   );
 }
 
-function AssetLine({ leg, onAction }: { leg: TraceLeg; onAction: (ex: Execution, action: RowAction) => void }) {
+/** The transaction on an asset's line that can still be acted on: its buy, or the transfer after it. */
+function lineAction(leg: TraceLeg): Execution | null {
+  const fwd = leg.delivery.execution;
+  return availableActions(leg.execution).length > 0 ? leg.execution : fwd && availableActions(fwd).length > 0 ? fwd : null;
+}
+
+function AssetLine({ leg, onAction, withActions }: { leg: TraceLeg; onAction: (ex: Execution, action: RowAction) => void; withActions: boolean }) {
   const t = useT();
   const ex = leg.execution;
   const symbol = useSymbol(ex.chain, ex.assetOut);
@@ -131,7 +132,7 @@ function AssetLine({ leg, onAction }: { leg: TraceLeg; onAction: (ex: Execution,
   // A buy that worked but whose transfer did not is still a problem on this line.
   const fwd = leg.delivery.execution;
   const look = executionLook(ex.status) ?? (fwd ? executionLook(fwd.status) : null);
-  const actionable = availableActions(ex).length > 0 ? ex : fwd && availableActions(fwd).length > 0 ? fwd : null;
+  const actionable = lineAction(leg);
   return (
     <li className="flex min-h-11 items-center gap-1 py-1">
       <span className="flex min-w-0 flex-1 items-center gap-3">
@@ -143,7 +144,7 @@ function AssetLine({ leg, onAction }: { leg: TraceLeg; onAction: (ex: Execution,
           <GlyphMark icon={RepeatIcon} small />
         )}
         <span className="flex min-w-0 flex-1 items-center gap-2">
-          <span className="truncate text-sm">{gas ? t("status.kind.gas_topup") : (symbol ?? "—")}</span>
+          <span className={cn("text-sm", gas ? "truncate" : "shrink-0")}>{gas ? t("status.kind.gas_topup") : (symbol ?? "—")}</span>
           <StatusTag look={look} compact />
         </span>
         <span className="flex shrink-0 flex-col items-end gap-0.5 text-right">
@@ -157,7 +158,9 @@ function AssetLine({ leg, onAction }: { leg: TraceLeg; onAction: (ex: Execution,
           <span className="text-xs text-muted-foreground tabular-nums">{formatUsd(ex.usdValue)}</span>
         </span>
       </span>
-      <span className="flex w-8 shrink-0 items-center justify-center">{actionable && <ExecutionActions execution={actionable} onAction={onAction} />}</span>
+      {withActions && (
+        <span className="flex w-8 shrink-0 items-center justify-center">{actionable && <ExecutionActions execution={actionable} onAction={onAction} />}</span>
+      )}
     </li>
   );
 }

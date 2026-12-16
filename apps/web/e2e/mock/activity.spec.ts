@@ -3,7 +3,7 @@ import { expect, test } from "../support/fixtures.ts";
 import { t, tPlural } from "../support/i18n.ts";
 
 // Activity › Operations on the dev mock: rows name who money went to (the address book's label and mark), entries sit under
-// day headers, and the details panel opens and closes from the keyboard, giving focus back to the row.
+// day headers, and an entry opens in place under its row from the keyboard, with focus staying on the row.
 
 const COLD = "Cold storage (Ledger)"; // address-book entry with a snowflake glyph
 const EXCHANGE = "Exchange deposit"; // address-book entry without an icon: its first letter
@@ -43,15 +43,24 @@ test("entries sit under day headers, newest day first, with the count of what th
   await expect(page).not.toHaveURL(/type=/);
 });
 
-test("details open from the keyboard as a side panel, close with Escape and give focus back to the row", async ({ page }) => {
+test("details open in place under the row from the keyboard, and close again with focus staying on the row", async ({ page }) => {
   await page.goto("/activity?type=withdraw");
   const title = t("activity.row.withdrewTo", { dest: EXCHANGE });
   const row = rowButton(page, title);
+  await expect(row).toHaveAttribute("aria-expanded", "false");
   await row.focus();
   await page.keyboard.press("Enter");
 
-  const panel = page.getByRole("dialog", { name: title });
+  await expect(row).toHaveAttribute("aria-expanded", "true");
+  await expect(row).toBeFocused();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  const panel = page.getByRole("region", { name: title });
   await expect(panel).toBeVisible();
+  // The details sit right under the row, indented to its text, not under its mark.
+  const rowBox = (await row.boundingBox())!;
+  const panelBox = (await panel.locator("> div > div").boundingBox())!;
+  expect(Math.abs(panelBox.y - (rowBox.y + rowBox.height))).toBeLessThanOrEqual(2);
+  expect(panelBox.x).toBeGreaterThan(rowBox.x + 40);
   await expect(panel.getByText(t("activity.details.from"), { exact: true })).toBeVisible();
   await expect(panel.getByText(t("activity.details.to"), { exact: true })).toBeVisible();
   await expect(panel.locator("[data-slot=destination-avatar]").first()).toBeVisible();
@@ -62,26 +71,53 @@ test("details open from the keyboard as a side panel, close with Escape and give
   await technical.click();
   await expect(panel.getByRole("button", { name: t("explorer.copyTx") })).toBeVisible();
 
-  await page.keyboard.press("Escape");
+  await row.focus();
+  await page.keyboard.press("Space");
+  await expect(row).toHaveAttribute("aria-expanded", "false");
   await expect(panel).toBeHidden();
   await expect(row).toBeFocused();
 });
 
-test("a batch opens into one line per asset, and its details show the path the money took", async ({ page }) => {
+test("one entry is open at a time, and opening a row below an open one keeps the clicked row in place", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/activity");
+  const rows = page.locator("[data-feed-row] > div > button");
+  const first = rows.nth(0);
+  const third = rows.nth(2);
+  await first.click();
+  await expect(page.locator("[data-slot=activity-details]")).toHaveCount(1);
+  await expect(first).toHaveAttribute("aria-expanded", "true");
+  // Let the first entry finish loading its steps, so its height is settled before measuring.
+  await expect(page.locator("[data-slot=activity-details] [role=status]")).toHaveCount(0);
+
+  // Below the open entry: bring it into view first, so the click itself does not scroll.
+  await third.scrollIntoViewIfNeeded();
+  const before = (await third.boundingBox())!.y;
+  await third.click();
+  await expect(first).toHaveAttribute("aria-expanded", "false");
+  await expect(third).toHaveAttribute("aria-expanded", "true");
+  await expect(page.locator("[data-slot=activity-details]")).toHaveCount(1);
+  const after = (await third.boundingBox())!.y;
+  expect(Math.abs(after - before), "the clicked row does not jump").toBeLessThanOrEqual(2);
+});
+
+test("a batch opens with one control into one line per asset, then the path the money took", async ({ page }) => {
   await page.goto("/activity");
   const batch = page.locator("[data-feed-row^=batch]").first();
-  const expand = batch.getByRole("button", { expanded: false });
-  await expand.click();
-  const assets = batch.getByRole("list", { name: t("activity.row.assets") });
+  // One control per row: the line itself.
+  await expect(batch.getByRole("button")).toHaveCount(1);
+  const row = batch.locator("> div > button");
+  await row.click();
+  await expect(row).toHaveAttribute("aria-expanded", "true");
+  const panel = batch.getByRole("region");
+  const assets = panel.getByRole("list", { name: t("activity.row.assets") });
   await expect(assets.getByRole("listitem")).toHaveCount(3);
-  await batch.getByRole("button", { expanded: true }).click();
-  await expect(assets).toBeHidden();
-
-  await batch.locator("> div > button").click();
-  const panel = page.getByRole("dialog");
-  await expect(panel.getByRole("heading", { name: t("activity.details.steps") })).toBeVisible();
+  const steps = panel.getByRole("heading", { name: t("activity.details.steps") });
+  await expect(steps).toBeVisible();
+  // The lines per asset come first, the details below them.
+  expect((await assets.boundingBox())!.y).toBeLessThan((await steps.boundingBox())!.y);
   await expect(panel.getByRole("heading", { name: t("activity.trace.funded") })).toBeVisible();
   await expect(panel).toContainText(COLD);
-  await panel.getByRole("button", { name: t("common.close") }).click();
+  await row.click();
   await expect(panel).toBeHidden();
 });
