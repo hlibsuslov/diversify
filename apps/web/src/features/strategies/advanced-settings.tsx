@@ -24,6 +24,7 @@ import { CostFields, LimitFields, ProtectionFields, StockFields, VenueFields, ty
 import { ScheduleFields } from "./step-schedule";
 import { emptyDraft, type DraftErrors, type StrategyDraft } from "./strategy-draft";
 import { detectFee, detectTiming, feePatch, timingPatch } from "./speed-presets";
+import { sectionId } from "./strategy-form-nav";
 import { IconTile } from "./strategy-ui";
 
 interface Props {
@@ -32,6 +33,9 @@ interface Props {
   chain: ChainKey | undefined;
   baskets: Basket[];
   stocks: StockContext;
+  /** Whether the card is open: the section list opens it when it jumps here. */
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
   onChange: (patch: Partial<StrategyDraft>) => void;
 }
 
@@ -114,9 +118,8 @@ function Row({
 }
 
 /** Every detailed setting as an expandable row with its current value; a dot marks what differs from the default. */
-export function AdvancedSettings({ draft, errors, chain, stocks, onChange }: Props) {
+export function AdvancedSettings({ draft, errors, chain, stocks, open, onOpenChange, onChange }: Props) {
   const t = useT();
-  const [open, setOpen] = useState(false);
   const [openRows, setOpenRows] = useState<string[]>([]);
 
   const sections: Section[] = [
@@ -190,14 +193,20 @@ export function AdvancedSettings({ draft, errors, chain, stocks, onChange }: Pro
   const failingKey = failing.join();
   useEffect(() => {
     if (!failingKey) return;
-    setOpen(true);
+    onOpenChange(true);
     setOpenRows((rows) => [...new Set([...rows, ...failingKey.split(",")])]);
-  }, [failingKey]);
+  }, [failingKey, onOpenChange]);
 
   const reset = (fields: (keyof StrategyDraft)[]) => onChange(Object.fromEntries(fields.map((f) => [f, baseline[f]])) as Partial<StrategyDraft>);
 
   return (
-    <Collapsible.Root open={open} onOpenChange={setOpen} className="overflow-hidden rounded-2xl border bg-card">
+    <Collapsible.Root
+      id={sectionId("advanced")}
+      tabIndex={-1}
+      open={open}
+      onOpenChange={onOpenChange}
+      className="scroll-mt-16 overflow-hidden rounded-2xl border bg-card outline-none lg:scroll-mt-2"
+    >
       <Collapsible.Trigger asChild>
         <button
           type="button"

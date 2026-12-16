@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 import { ArrowUpRightIcon, InfoIcon, WalletIcon, XIcon } from "lucide-react";
 import type { Basket, Strategy } from "@diversify/shared";
 import { Button } from "@/components/ui/button";
+import { Progress } from "@/components/ui/progress";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { CopyButton } from "@/components/common/copy-button";
@@ -20,7 +21,7 @@ import { BasketHistory } from "./basket-history";
 import { activeBasketOf, BasketMix } from "./basket-mix";
 import { onTargetText, speedWord } from "./holdings-table";
 import { LastBuys } from "./last-buys";
-import { nextBuyShape } from "./overview-model";
+import { nextBuyShape, potProgress, strategyActivity } from "./overview-model";
 import { StrategyPreview } from "./strategy-preview";
 import { isClosing, potTarget } from "./strategy-state";
 import { Heading, IconTile } from "./strategy-ui";
@@ -49,9 +50,10 @@ function SummaryCard({ strategy, assetCount }: { strategy: Strategy; assetCount:
   const readiness = useStrategyReadiness(strategy.id);
   const target = potTarget(strategy);
   const pot = state.potUsd ?? 0;
+  const progress = potProgress(pot, target);
   const ready = readiness.data ? readiness.data.assets.filter((a) => a.state === "ready").length : null;
   const total = readiness.data?.assets.length ?? assetCount;
-  const status = isClosing(strategy) || !strategy.enabled ? "paused" : state.waitingReason ? (pot > 0 ? "accumulating" : "waiting") : "active";
+  const status = strategyActivity({ enabled: strategy.enabled, closing: isClosing(strategy), potUsd: pot, waitingReason: state.waitingReason });
   const next = !strategy.enabled
     ? null
     : state.nextRunAt
@@ -64,6 +66,13 @@ function SummaryCard({ strategy, assetCount }: { strategy: Strategy; assetCount:
           {formatUsd(pot)}
           {target !== null && (
             <span className="block text-xs font-normal text-muted-foreground">{t("strategies.status.ofTarget", { target: formatUsd(target) })}</span>
+          )}
+          {progress && target !== null && (
+            <Progress
+              value={progress.pct}
+              className="mt-1.5 max-w-40"
+              aria-label={t("strategies.status.potProgress", { pot: formatUsd(pot), target: formatUsd(target) })}
+            />
           )}
         </Metric>
         <Metric label={t("strategies.overview.readyToBuy")}>
@@ -193,7 +202,7 @@ function NextBuy({ strategy, baskets, onPreview }: { strategy: Strategy; baskets
       )}
       <ExpandableDetails summary={t("strategies.overview.basketDetails")} className="border-t pt-3">
         <div className="flex flex-col gap-4">
-          <BasketMix strategy={strategy} baskets={baskets} limit={50} heading={false} />
+          <BasketMix strategy={strategy} baskets={baskets} limit={50} heading={false} summarizeEven={false} />
           <BasketHistory strategy={strategy} />
         </div>
       </ExpandableDetails>
@@ -287,7 +296,8 @@ export function StrategyOverview({ strategy, baskets, previewOpen, onPreviewOpen
   return (
     <div className="flex flex-col gap-4">
       <SummaryCard strategy={strategy} assetCount={assetCount} />
-      <div className="grid gap-4 md:grid-cols-2 md:items-start">
+      {/* Three columns once the window is wide: the next buy, what happened and where it goes, and whether the basket is ready. */}
+      <div className="grid gap-4 md:grid-cols-2 md:items-start lg:grid-cols-3">
         <NextBuy strategy={strategy} baskets={baskets} onPreview={openPreview} />
         <div className="flex min-w-0 flex-col gap-4">
           <section aria-label={t("strategies.cards.lastBuys")} className={CARD}>
@@ -295,10 +305,10 @@ export function StrategyOverview({ strategy, baskets, previewOpen, onPreviewOpen
           </section>
           <DeliveryCard strategy={strategy} />
         </div>
+        <section aria-label={t("strategies.readiness.title")} className={cn(CARD, "md:col-span-2 lg:col-span-1")}>
+          <TokenReadiness strategy={strategy} />
+        </section>
       </div>
-      <section aria-label={t("strategies.readiness.title")} className={CARD}>
-        <TokenReadiness strategy={strategy} />
-      </section>
       {previewOpen && (
         <section ref={preview} aria-label={t("strategies.overview.previewTitle")} className={cn(CARD, "scroll-mt-2")}>
           <div className="flex items-start justify-between gap-3">

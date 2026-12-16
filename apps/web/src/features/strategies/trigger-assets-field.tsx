@@ -36,7 +36,7 @@ export function TriggerAssetsField({ chain, draft, error, onChange }: Props) {
   const addToken = (addr: string) => !chosen.has(canonical(addr)) && onChange({ triggerTokens: [...draft.triggerTokens, addr] });
 
   return (
-    <SettingRow label={<span id="trigger-label">{t("strategies.trigger.label")}</span>} help={t("strategies.help.trigger")} error={error} layout="stack">
+    <SettingRow label={<span id="trigger-label">{t("strategies.trigger.label")}</span>} error={error} layout="stack">
       <div className="flex flex-col gap-3">
         <ToggleGroup
           type="single"

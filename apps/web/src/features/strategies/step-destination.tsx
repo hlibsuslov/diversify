@@ -1,11 +1,12 @@
 import { ArrowRightLeftIcon, CornerDownRightIcon, VaultIcon, WalletIcon, ZapIcon } from "lucide-react";
 import { WalletForwardIcon } from "@/components/common/financial-icons";
 import type { ChainKey, DeliveryPolicy } from "@diversify/shared";
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { AddressBookSelect } from "@/components/common/address-book-select";
+import { Notice } from "@/components/common/notice";
 import { useT } from "@/lib/i18n";
 import type { DraftErrors, StrategyDraft } from "./strategy-draft";
 import { Step } from "./step-section";
+import { sectionId } from "./strategy-form-nav";
 import { ChoiceCards, SettingRow } from "./strategy-ui";
 
 interface Props {
@@ -19,7 +20,7 @@ interface Props {
 export function StepDestination({ chain, draft, errors, onChange }: Props) {
   const t = useT();
   return (
-    <Step title={t("strategies.destination.title")} description={t("strategies.settings.destDesc")} icon={VaultIcon}>
+    <Step id={sectionId("destination")} title={t("strategies.destination.title")} icon={VaultIcon}>
       <ChoiceCards
         value={draft.destMode}
         onValueChange={(destMode) => onChange({ destMode })}
@@ -32,13 +33,7 @@ export function StepDestination({ chain, draft, errors, onChange }: Props) {
       />
       {draft.destMode === "forward" && (
         <>
-          <SettingRow
-            id="s-forward"
-            label={t("strategies.destination.sendTo")}
-            help={t("strategies.settings.forwardHelp")}
-            error={errors.forwardTo}
-            layout="stack"
-          >
+          <SettingRow id="s-forward" label={t("strategies.destination.sendTo")} error={errors.forwardTo} layout="stack">
             <AddressBookSelect
               id="s-forward"
               chain={chain}
@@ -48,11 +43,7 @@ export function StepDestination({ chain, draft, errors, onChange }: Props) {
             />
           </SettingRow>
           {draft.legacyForward && draft.delivery === "forward" && (
-            <Alert variant="info">
-              <ZapIcon aria-hidden="true" />
-              <AlertTitle>{t("strategies.destination.delivery.legacyTitle")}</AlertTitle>
-              <AlertDescription>{t("strategies.destination.delivery.legacyBody")}</AlertDescription>
-            </Alert>
+            <Notice icon={ZapIcon} title={t("strategies.destination.delivery.legacyTitle")} detail={t("strategies.destination.delivery.legacyBody")} />
           )}
           <div className="flex flex-col gap-2">
             <ChoiceCards<DeliveryPolicy>
@@ -65,23 +56,22 @@ export function StepDestination({ chain, draft, errors, onChange }: Props) {
                   value: "direct_or_forward",
                   icon: CornerDownRightIcon,
                   label: t("strategies.destination.delivery.direct_or_forward"),
-                  hint: t("strategies.destination.delivery.direct_or_forward_hint"),
+                  hint: t("strategies.destination.delivery.summary.direct_or_forward"),
                 },
                 {
                   value: "direct_or_defer",
                   icon: ZapIcon,
                   label: t("strategies.destination.delivery.direct_or_defer"),
-                  hint: t("strategies.destination.delivery.direct_or_defer_hint"),
+                  hint: t("strategies.destination.delivery.summary.direct_or_defer"),
                 },
                 {
                   value: "forward",
                   icon: ArrowRightLeftIcon,
                   label: t("strategies.destination.delivery.forward"),
-                  hint: t("strategies.destination.delivery.forward_hint"),
+                  hint: t("strategies.destination.delivery.summary.forward"),
                 },
               ]}
             />
-            <p className="text-xs text-muted-foreground">{t("strategies.destination.delivery.once")}</p>
           </div>
         </>
       )}

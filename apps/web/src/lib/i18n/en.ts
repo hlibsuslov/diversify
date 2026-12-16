@@ -941,8 +941,7 @@ export const en = {
       buys: "Buys",
       crypto: "Crypto",
       more: "+{count} more",
-      schedule: "Schedule",
-      feeValue: "{level} · waits if over {pct}",
+      feeValue: "{level} · ≤{pct}",
       sharedWith: "Shared with {count} other strategy | Shared with {count} other strategies",
       lastBuys: "Last buys",
       noBuys: "No buys yet",
@@ -964,12 +963,13 @@ export const en = {
       gasTopUp: "Gas is topped up from deposits automatically.",
       wallet: "Wallet",
       chooseWallet: "Choose a wallet",
-      walletLocked:
-        "A strategy keeps its address once money has passed through it, so its results stay in one place. To use another address, create a new strategy.",
+      walletLocked: "Stays fixed once money has passed through it.",
       share: "Share of each deposit",
       shareAria: "Share of each deposit in percent",
-      others: "Other strategies on this wallet use {pct}.",
-      overbooked: "Strategies on this wallet add up to {pct}, more than a deposit can fund. Lower this share or pause another strategy.",
+      overbooked: "Strategies on this wallet add up to {pct}: more than a deposit can fund.",
+      thisStrategy: "This strategy",
+      otherStrategies: "Other strategies",
+      left: "Left",
     },
     scheduleForm: {
       spend: "Spend the pot",
@@ -994,17 +994,10 @@ export const en = {
         title: "How they get there",
         aria: "How bought assets reach the saved address",
         direct_or_defer: "Straight from the swap",
-        direct_or_defer_hint:
-          "The swap pays your address itself: one transaction, no transfer fee. A buy whose route can't do that waits in the pot, so tokenized stocks on Solana would never be bought.",
         direct_or_forward: "Straight, or buy then send",
-        direct_or_forward_hint:
-          "Recommended. Where the route can, the swap pays your address itself: one transaction. Where it can't, it buys to the wallet and sends the assets on, within your fee limit. Never gets stuck.",
         forward: "Buy, then send on",
-        forward_hint: "The original way: the swap pays this wallet, then a second transaction sends the assets to your address.",
-        once: "You choose this once, here. Later buys follow it and never ask again.",
         legacyTitle: "New: pay your address in the swap",
-        legacyBody:
-          'This strategy still buys to its own wallet and then sends the assets on, which costs a second transaction every time. Choose "Straight from the swap" to skip that step. It applies from the next batch; buys already planned keep their route.',
+        legacyBody: 'Choose "Straight from the swap" to skip the second transfer.',
         summary: {
           forward: "Buys to the wallet, then sends on",
           direct_or_defer: "Paid straight from the swap; waits if a route can't",
@@ -1176,6 +1169,7 @@ export const en = {
       discardTitle: "Discard your changes?",
       discardDesc: "What you changed in this strategy has not been saved.",
       discardConfirm: "Discard changes",
+      keepEditing: "Keep editing",
     },
     close: {
       title: 'Close "{name}"?',
@@ -1419,25 +1413,14 @@ export const en = {
       previewHide: "Hide preview",
     },
     settings: {
-      nameHelp: "Shown in lists and Activity. Leave blank to name it automatically.",
-      depositsDesc: "Where the money comes from, which tokens pay for buys and how much of it this strategy uses.",
+      nameHelp: "Leave blank to name it automatically.",
       existingHint: "Share a wallet between strategies, with a share you choose.",
       networkHelp: "The network you will send funds on.",
-      walletHelp: "The address this strategy watches for deposits.",
-      shareHelp: "The part of every deposit that goes into this strategy's pot.",
-      buyDesc: "One basket, or a rotation that switches baskets over time.",
       oneBasketHint: "Every buy uses the same basket.",
       rotationHint: "Switches baskets every day, week or month.",
-      basketHelp: "The tokens and weights each batch is split into.",
-      switchHelp: "How often the next basket takes over.",
-      startsHelp: "The first basket is active from this date.",
       orderHelp: "One basket per period, in order. The list repeats.",
-      timingDesc: "How often the pot is spent.",
-      feeDesc: "How much gas each buy pays to confirm.",
-      destDesc: "Where the tokens you buy end up.",
       holdHint: "Tokens stay on the deposit address.",
       forwardHint: "Sent on to an address from your address book.",
-      forwardHelp: "Choose from your saved addresses.",
       advancedDesc: "Fees, price protection, limits and trading rules.",
       startHelp: "Collect deposits and buy as soon as it is saved.",
       reset: "Reset to default",
@@ -1445,7 +1428,6 @@ export const en = {
       changedCount: "{count} customized",
     },
     help: {
-      trigger: "The tokens sent to this address that pay for buys. Stablecoins by default.",
       mostTokens:
         'The most tokens one batch may buy, from 1 to 20. Blank: as many as the fee limit allows. "all": every token of the basket gets its share of every batch.',
       executionMode:
@@ -1467,6 +1449,8 @@ export const en = {
       maxSwap: "No single swap is larger than this.",
       potReaches: "The pot is spent once it reaches this amount.",
     },
+    glance: { whyWaiting: "Why it waits", toGo: "{amount} to go" },
+    form: { sections: "Settings sections", edited: "edited", hasError: "needs attention" },
   },
   baskets: {
     card: {

@@ -62,3 +62,33 @@ export function basketStatus(r: Pick<StrategyReadiness, "assets">): AssetReadine
   const rank = (s: AssetReadinessState) => (READINESS_STATUS[s] === "attention" ? 1 : 0);
   return [...groups].sort((a, b) => b.count - a.count || rank(b.state) - rank(a.state))[0]?.state ?? null;
 }
+
+/**
+ * How full the pot is against the amount it must reach before it is spent, when the strategy has one: the share (capped at 100)
+ * and what is still missing. Null without a positive target, so no invented percentage is ever drawn.
+ */
+export function potProgress(potUsd: number, target: number | null): { pct: number; remaining: number } | null {
+  if (target === null || !(target > 0)) return null;
+  const pot = Math.max(0, potUsd);
+  return { pct: Math.min(100, (pot / target) * 100), remaining: Math.max(0, target - pot) };
+}
+
+/** What a strategy is doing now, apart from whether it is switched on: buying, collecting money in the pot, or waiting for a deposit. */
+export function strategyActivity(s: {
+  enabled: boolean;
+  closing: boolean;
+  potUsd: number;
+  waitingReason: string | null;
+}): "paused" | "waiting" | "accumulating" | "active" {
+  if (s.closing || !s.enabled) return "paused";
+  if (!s.waitingReason) return "active";
+  return s.potUsd > 0 ? "accumulating" : "waiting";
+}
+
+/** The share each token gets when a basket splits evenly (within one basis point: weights are rounded), otherwise null. */
+export function evenWeightBps(weights: readonly number[]): number | null {
+  if (weights.length < 2) return null;
+  const top = Math.max(...weights);
+  const bottom = Math.min(...weights);
+  return top - bottom <= 1 ? Math.round(10_000 / weights.length) : null;
+}

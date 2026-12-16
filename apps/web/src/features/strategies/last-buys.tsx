@@ -34,6 +34,12 @@ function LastBuy({ ex }: { ex: Execution }) {
         <p className="text-xs text-muted-foreground tabular-nums">
           {formatUsd(ex.usdValue)} · <time dateTime={ex.createdAt}>{timeAgo(ex.createdAt)}</time>
         </p>
+        {/* Why a buy did not happen, in the engine's words, when it says. */}
+        {(ex.status === "skipped" || ex.status === "failed") && ex.error && (
+          <p className="truncate text-xs text-muted-foreground" title={ex.error}>
+            {ex.error}
+          </p>
+        )}
       </div>
       {ex.status === "confirmed" ? (
         <span className="text-success">

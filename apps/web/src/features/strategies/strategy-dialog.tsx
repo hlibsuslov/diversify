@@ -4,10 +4,10 @@ import { formatUsd } from "@/lib/format";
 import { toast } from "sonner";
 import { CASH, type Basket, type Strategy, type Wallet } from "@diversify/shared";
 import { Button } from "@/components/ui/button";
-import { Spinner } from "@/components/ui/spinner";
 import { TabsContent } from "@/components/ui/tabs";
 import { ConfirmDialog } from "@/components/common/confirm-dialog";
 import { classMix } from "@/features/baskets/stock-mix-note";
+import { UnsavedChangesProvider, useUnsavedChanges } from "@/features/settings/leave-guard";
 import { useOverview } from "@/hooks/use-overview";
 import { useSettings } from "@/hooks/use-settings";
 import { useSaveStrategy } from "@/hooks/use-strategies";
@@ -45,7 +45,12 @@ interface Props {
 }
 
 export function StrategyDialog({ target, ...rest }: Props) {
-  return target ? <Editor key={target.strategy?.id ?? "new"} target={target} {...rest} /> : null;
+  // The leave guard asks before an in-app link or a reload drops unsaved edits (the same one the Settings pages use).
+  return target ? (
+    <UnsavedChangesProvider>
+      <Editor key={target.strategy?.id ?? "new"} target={target} {...rest} />
+    </UnsavedChangesProvider>
+  ) : null;
 }
 
 const TRIGGER_KEYS = ["triggerMode", "triggerNative", "triggerTokens"] as const;
@@ -118,6 +123,14 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
   // The on/off switch lives in the header of a saved strategy, so it is not part of what "unsaved" means there.
   const baseline = saved ? { ...draftFromStrategy(saved), enabled: draft.enabled } : initial;
   const dirty = JSON.stringify(draft) !== JSON.stringify(baseline);
+  // The baseline seen the way the form is shown, so the section list marks only what the person actually changed.
+  const formBaseline: StrategyDraft = {
+    ...baseline,
+    enabled,
+    addressMode: ownAddressOf(baseline) ? "new" : "existing",
+    newChain: newChainOf(baseline),
+    ...(!saved && !triggersTouched && defaultTriggers(chainOf(baseline))),
+  };
   const basketChanged =
     Boolean(saved) &&
     (draft.allocMode !== baseline.allocMode || draft.basketId !== baseline.basketId || draft.rotationBasketIds.join() !== baseline.rotationBasketIds.join());
@@ -125,6 +138,7 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
     .filter((s) => s.walletId === draft.walletId && s.id !== saved?.id && s.enabled)
     .reduce((sum, s) => sum + s.percentBps / 100, 0);
   const pending = save.isPending || createWallet.isPending;
+  useUnsavedChanges(dirty);
 
   // Inline validation: the same checks as Save, shown for fields the person touched (all of them after a first Save).
   const name = form.name.trim() || autoStrategyName(form, baskets);
@@ -236,6 +250,7 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
             <StrategyHeader
               strategy={current}
               walletLabel={depositWallet?.label ?? t("strategies.list.unknownWallet")}
+              live={settings.data?.tradingMode === "live"}
               onToggle={(on) => onToggle(current, on)}
               onSpend={() => onRunNow(current)}
               {...(onFund && { onFund: () => onFund(current) })}
@@ -247,11 +262,10 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
         footer={
           tab === "settings" ? (
             <SettingsFooter status={status}>
-              <Button variant="outline" size="lg" onClick={requestClose}>
+              <Button variant="outline" onClick={requestClose}>
                 {saved && !dirty ? t("common.close") : t("common.cancel")}
               </Button>
-              <Button size="lg" onClick={() => void submit()} disabled={pending || (Boolean(saved) && !dirty)}>
-                {pending && <Spinner data-icon="inline-start" />}
+              <Button onClick={() => void submit()} loading={pending} disabled={Boolean(saved) && !dirty}>
                 {saved ? t("strategies.dialog.saveChanges") : t("strategies.dialog.create")}
               </Button>
             </SettingsFooter>
@@ -285,6 +299,7 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
         <TabsContent value="settings" className="mt-0">
           <StrategyFields
             draft={form}
+            baseline={formBaseline}
             errors={errors}
             wallets={wallets}
             baskets={chainBaskets}
@@ -305,6 +320,7 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
         title={t("strategies.dialog.discardTitle")}
         description={t("strategies.dialog.discardDesc")}
         confirmLabel={t("strategies.dialog.discardConfirm")}
+        cancelLabel={t("strategies.dialog.keepEditing")}
         destructive
         onConfirm={onClose}
       />

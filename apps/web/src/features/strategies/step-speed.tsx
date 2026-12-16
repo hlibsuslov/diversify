@@ -1,4 +1,4 @@
-import { CalendarClockIcon, FuelIcon, LeafIcon, PiggyBankIcon, RocketIcon, ScaleIcon, TimerIcon, ZapIcon, type LucideIcon } from "lucide-react";
+import { CalendarClockIcon, FuelIcon, PiggyBankIcon, TimerIcon, ZapIcon, type LucideIcon } from "lucide-react";
 import { useT } from "@/lib/i18n";
 import type { StrategyDraft } from "./strategy-draft";
 import {
@@ -16,7 +16,9 @@ import {
   type TimingId,
 } from "./speed-presets";
 import { Step } from "./step-section";
-import { ChoiceCards } from "./strategy-ui";
+import { sectionId } from "./strategy-form-nav";
+import { FeeGauge } from "./strategy-glance";
+import { ChoiceCards, type IconComponent } from "./strategy-ui";
 
 interface Props {
   draft: StrategyDraft;
@@ -24,7 +26,12 @@ interface Props {
 }
 
 const TIMING_ICON: Record<TimingId, LucideIcon> = { deposit: ZapIcon, daily: CalendarClockIcon, pot: PiggyBankIcon };
-const FEE_ICON: Record<FeeId, LucideIcon> = { economy: LeafIcon, standard: ScaleIcon, fast: RocketIcon };
+/** The fee levels drawn as the same rising bars the strategy cards use. */
+const FEE_ICON: Record<FeeId, IconComponent> = {
+  economy: ({ className }) => <FeeGauge level="economy" className={className} />,
+  standard: ({ className }) => <FeeGauge level="standard" className={className} />,
+  fast: ({ className }) => <FeeGauge level="fast" className={className} />,
+};
 
 /** When to buy and how much gas to pay: two separate choices. Fine-tuning lives in Advanced settings. */
 export function StepSpeed({ draft, onChange }: Props) {
@@ -33,7 +40,7 @@ export function StepSpeed({ draft, onChange }: Props) {
   const fee = detectFee(draft);
   return (
     <>
-      <Step title={t("strategies.timing.label")} description={t("strategies.settings.timingDesc")} icon={TimerIcon}>
+      <Step id={sectionId("timing")} title={t("strategies.timing.label")} icon={TimerIcon}>
         <ChoiceCards
           value={timing === "custom" ? "" : timing}
           onValueChange={(id: TimingId) => onChange(timingPatch(id))}
@@ -42,7 +49,7 @@ export function StepSpeed({ draft, onChange }: Props) {
         />
         {timing === "custom" && <p className="text-sm text-muted-foreground">{t("strategies.timing.customNote")}</p>}
       </Step>
-      <Step title={t("strategies.fee.label")} description={t("strategies.settings.feeDesc")} icon={FuelIcon}>
+      <Step id={sectionId("fee")} title={t("strategies.fee.label")} icon={FuelIcon}>
         <ChoiceCards
           value={fee === "custom" ? "" : fee}
           onValueChange={(id: FeeId) => onChange(feePatch(id))}

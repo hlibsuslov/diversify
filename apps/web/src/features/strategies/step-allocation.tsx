@@ -14,6 +14,7 @@ import type { Period } from "./rotation";
 import { RotationNote } from "./rotation-timeline";
 import { CATCH_UP_ORDER, catchUpPreset, type DraftErrors, type StrategyDraft } from "./strategy-draft";
 import { Step } from "./step-section";
+import { sectionId } from "./strategy-form-nav";
 import { IntField } from "./step-fields";
 import { ChoiceCards, describedBy, SettingRow, SegmentItem } from "./strategy-ui";
 
@@ -39,7 +40,7 @@ export function StepAllocation({ draft, errors, chain, baskets, onChange }: Prop
   };
 
   return (
-    <Step title={t("strategies.allocation.title")} description={t("strategies.settings.buyDesc")} icon={ShoppingBasketIcon}>
+    <Step id={sectionId("allocation")} title={t("strategies.allocation.title")} icon={ShoppingBasketIcon}>
       {!chain ? (
         <p className="text-sm text-muted-foreground">{t("strategies.allocation.chooseWallet")}</p>
       ) : baskets.length === 0 ? (
@@ -65,21 +66,15 @@ export function StepAllocation({ draft, errors, chain, baskets, onChange }: Prop
           />
 
           {draft.allocMode === "basket" ? (
-            <SettingRow
-              id="s-basket"
-              label={t("strategies.allocation.basket")}
-              labelExtra={<InfoHint term="basket" />}
-              help={t("strategies.settings.basketHelp")}
-              error={errors.basketId}
-              layout="stack"
-            >
+            <SettingRow id="s-basket" label={t("strategies.allocation.basket")} labelExtra={<InfoHint term="basket" />} error={errors.basketId} layout="stack">
               <div className="flex flex-col gap-3">
                 <Select value={draft.basketId} onValueChange={(basketId) => onChange({ basketId })}>
                   <SelectTrigger
                     id="s-basket"
+                    size="xl"
                     className="w-full"
                     aria-invalid={Boolean(errors.basketId)}
-                    aria-describedby={describedBy("s-basket", Boolean(errors.basketId), true)}
+                    aria-describedby={describedBy("s-basket", Boolean(errors.basketId), false)}
                   >
                     <SelectValue placeholder={t("strategies.allocation.chooseBasket")} />
                   </SelectTrigger>
@@ -105,7 +100,6 @@ export function StepAllocation({ draft, errors, chain, baskets, onChange }: Prop
                 <SettingRow
                   label={<span id="period-label">{t("strategies.allocation.switchEvery")}</span>}
                   labelExtra={<InfoHint term="rotation" />}
-                  help={t("strategies.settings.switchHelp")}
                   layout="stack"
                 >
                   <ToggleGroup
@@ -127,20 +121,15 @@ export function StepAllocation({ draft, errors, chain, baskets, onChange }: Prop
                     </SegmentItem>
                   </ToggleGroup>
                 </SettingRow>
-                <SettingRow
-                  id="s-anchor"
-                  label={t("strategies.allocation.starts")}
-                  help={t("strategies.settings.startsHelp")}
-                  error={errors.rotationAnchor}
-                  layout="stack"
-                >
+                <SettingRow id="s-anchor" label={t("strategies.allocation.starts")} error={errors.rotationAnchor} layout="stack">
                   <Input
                     id="s-anchor"
+                    size="xl"
                     type="date"
                     value={draft.rotationAnchor}
                     onChange={(e) => onChange({ rotationAnchor: e.target.value })}
                     aria-invalid={Boolean(errors.rotationAnchor)}
-                    aria-describedby={describedBy("s-anchor", Boolean(errors.rotationAnchor), true)}
+                    aria-describedby={describedBy("s-anchor", Boolean(errors.rotationAnchor), false)}
                     className="tabular-nums"
                   />
                 </SettingRow>
@@ -200,7 +189,12 @@ export function StepAllocation({ draft, errors, chain, baskets, onChange }: Prop
                     onValueChange={(id) => onChange({ rotationBasketIds: [...draft.rotationBasketIds, id] })}
                     disabled={available.length === 0 || draft.rotationBasketIds.length >= 12}
                   >
-                    <SelectTrigger className="w-full" aria-label={t("strategies.allocation.addToRotation")} aria-invalid={Boolean(errors.rotationBasketIds)}>
+                    <SelectTrigger
+                      size="xl"
+                      className="w-full"
+                      aria-label={t("strategies.allocation.addToRotation")}
+                      aria-invalid={Boolean(errors.rotationBasketIds)}
+                    >
                       <span className="flex items-center gap-1.5 text-muted-foreground">
                         <PlusIcon className="size-4" />
                         {available.length === 0 ? t("strategies.allocation.allInRotation") : t("strategies.allocation.addBasket")}

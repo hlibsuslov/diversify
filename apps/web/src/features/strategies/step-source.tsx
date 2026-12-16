@@ -1,17 +1,20 @@
-import { ArrowDownToLineIcon, QrCodeIcon, TriangleAlertIcon, WalletIcon } from "lucide-react";
+import { ArrowDownToLineIcon, QrCodeIcon, WalletIcon } from "lucide-react";
 import { Link } from "react-router";
 import type { ChainKey, Wallet } from "@diversify/shared";
-import { Alert, AlertDescription } from "@/components/ui/alert";
 import { InputGroup, InputGroupAddon, InputGroupInput, InputGroupText } from "@/components/ui/input-group";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Slider } from "@/components/ui/slider";
 import { ChainIcon } from "@/components/common/chain-icon";
 import { InfoHint } from "@/components/common/hint";
+import { Notice } from "@/components/common/notice";
 import { chainShortName } from "@/features/wallets/chain-names";
 import { formatPct } from "@/lib/format";
 import { useT } from "@/lib/i18n";
+import { cn } from "@/lib/utils";
 import { percentValue, type DraftErrors, type StrategyDraft } from "./strategy-draft";
+import { walletShare } from "./settings-form-model";
 import { Step } from "./step-section";
+import { sectionId } from "./strategy-form-nav";
 import { ChoiceCards, describedBy, SettingRow } from "./strategy-ui";
 import { TriggerAssetsField } from "./trigger-assets-field";
 
@@ -41,7 +44,7 @@ export function StepSource({ draft, errors, chain, wallets, otherPercent, canCho
   const total = otherPercent + (draft.enabled && Number.isFinite(percent) ? percent : 0);
   const ownAddress = draft.addressMode === "new";
   return (
-    <Step title={t("strategies.source.title")} description={t("strategies.settings.depositsDesc")} icon={ArrowDownToLineIcon}>
+    <Step id={sectionId("source")} title={t("strategies.source.title")} icon={ArrowDownToLineIcon}>
       {canChooseAddress && (
         <div className="flex flex-col gap-2">
           <ChoiceCards
@@ -84,13 +87,20 @@ export function StepSource({ draft, errors, chain, wallets, otherPercent, canCho
         </SettingRow>
       ) : (
         <>
-          <SettingRow id="s-wallet" label={t("strategies.source.wallet")} help={t("strategies.settings.walletHelp")} error={errors.walletId} layout="stack">
+          <SettingRow
+            id="s-wallet"
+            label={t("strategies.source.wallet")}
+            help={canChooseAddress ? undefined : t("strategies.source.walletLocked")}
+            error={errors.walletId}
+            layout="stack"
+          >
             <Select value={draft.walletId} onValueChange={(walletId) => onChange({ walletId })}>
               <SelectTrigger
                 id="s-wallet"
+                size="xl"
                 className="w-full"
                 aria-invalid={Boolean(errors.walletId)}
-                aria-describedby={describedBy("s-wallet", Boolean(errors.walletId), true)}
+                aria-describedby={describedBy("s-wallet", Boolean(errors.walletId), !canChooseAddress)}
               >
                 <SelectValue placeholder={t("strategies.source.chooseWallet")} />
               </SelectTrigger>
@@ -107,16 +117,8 @@ export function StepSource({ draft, errors, chain, wallets, otherPercent, canCho
                 </SelectGroup>
               </SelectContent>
             </Select>
-            {!canChooseAddress && <p className="mt-2 text-xs text-muted-foreground">{t("strategies.source.walletLocked")}</p>}
           </SettingRow>
-          <SettingRow
-            id="s-percent"
-            label={t("strategies.source.share")}
-            labelExtra={<InfoHint term="pot" />}
-            help={t("strategies.settings.shareHelp")}
-            error={errors.percent}
-            layout="stack"
-          >
+          <SettingRow id="s-percent" label={t("strategies.source.share")} labelExtra={<InfoHint term="pot" />} error={errors.percent} layout="stack">
             <div className="flex items-center gap-4">
               <Slider
                 aria-label={t("strategies.source.shareAria")}
@@ -127,14 +129,14 @@ export function StepSource({ draft, errors, chain, wallets, otherPercent, canCho
                 onValueChange={([v]) => onChange({ percent: String(v ?? 0) })}
                 className="flex-1"
               />
-              <InputGroup className="w-24 shrink-0">
+              <InputGroup size="xl" className="w-28 shrink-0">
                 <InputGroupInput
                   id="s-percent"
                   inputMode="decimal"
                   value={draft.percent}
                   onChange={(e) => onChange({ percent: e.target.value })}
                   aria-invalid={Boolean(errors.percent)}
-                  aria-describedby={describedBy("s-percent", Boolean(errors.percent), true)}
+                  aria-describedby={describedBy("s-percent", Boolean(errors.percent), false)}
                   className="tabular-nums"
                   autoComplete="off"
                 />
@@ -143,21 +145,45 @@ export function StepSource({ draft, errors, chain, wallets, otherPercent, canCho
                 </InputGroupAddon>
               </InputGroup>
             </div>
-            {otherPercent > 0 && (
-              <p className="mt-2 text-xs text-muted-foreground tabular-nums">
-                {t("strategies.source.others", { pct: formatPct(otherPercent, { digits: 1 }) })}
-              </p>
-            )}
+            {otherPercent > 0 && <WalletShareBar percent={percent} otherPercent={otherPercent} />}
           </SettingRow>
-          {total > 100 && (
-            <Alert variant="warning">
-              <TriangleAlertIcon />
-              <AlertDescription>{t("strategies.source.overbooked", { pct: formatPct(total, { digits: 1 }) })}</AlertDescription>
-            </Alert>
-          )}
+          {total > 100 && <Notice tone="warning" title={t("strategies.source.overbooked", { pct: formatPct(total, { digits: 1 }) })} />}
         </>
       )}
       <TriggerAssetsField chain={chain} draft={draft} error={errors.triggerMode} onChange={onChange} />
     </Step>
+  );
+}
+
+/**
+ * How the wallet's deposits are split once this share is saved: this strategy, the other running strategies on the wallet and what
+ * is left, as one bar with the figures under it. Past 100% the bar is scaled to fit and the warning below says so.
+ */
+function WalletShareBar({ percent, otherPercent }: { percent: number; otherPercent: number }) {
+  const t = useT();
+  const share = walletShare(percent, otherPercent);
+  const scale = 100 + share.over;
+  const pct = (n: number) => formatPct(n, { digits: Number.isInteger(n) ? 0 : 1 });
+  const parts = [
+    { key: "mine", value: share.mine, tone: "bg-primary", label: t("strategies.source.thisStrategy") },
+    ...(share.others > 0 ? [{ key: "others", value: share.others, tone: "bg-muted-foreground/50", label: t("strategies.source.otherStrategies") }] : []),
+    { key: "free", value: share.free, tone: "bg-muted-foreground/15", label: t("strategies.source.left") },
+  ];
+  return (
+    <div className="mt-3 flex flex-col gap-1.5">
+      <div className="flex h-2 gap-px overflow-hidden rounded-full" role="img" aria-label={parts.map((p) => `${p.label} ${pct(p.value)}`).join(", ")}>
+        {parts.map((p) => (
+          <span key={p.key} className={p.tone} style={{ width: `${(p.value / scale) * 100}%` }} />
+        ))}
+      </div>
+      <p aria-hidden="true" className="flex flex-wrap gap-x-3 text-xs text-muted-foreground tabular-nums">
+        {parts.map((p) => (
+          <span key={p.key} className="inline-flex items-center gap-1.5">
+            <span className={cn("size-2 rounded-[2px]", p.tone)} />
+            {p.label} {pct(p.value)}
+          </span>
+        ))}
+      </p>
+    </div>
   );
 }
