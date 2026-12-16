@@ -23,9 +23,14 @@ const BAR_HEIGHTS = [40, 65, 30, 80, 55, 20, 70, 45, 90, 35, 60, 50];
 const THUMBS: Record<WidgetId, () => ReactNode> = {
   status: () => (
     <>
-      <Row>
-        {dot("size-1.5 bg-success/70")}
-        {line("30%")}
+      <Row className="items-end gap-3">
+        <span className="flex w-1/3 flex-col gap-1">
+          {line("50%", "h-1")}
+          {line("90%", "h-3 bg-foreground/25")}
+        </span>
+        <svg aria-hidden="true" viewBox="0 0 100 20" preserveAspectRatio="none" className="h-5 flex-1">
+          <path d="M0 18 L20 15 L40 13 L55 9 L75 7 L100 2" fill="none" className="stroke-primary/50" strokeWidth={2} vectorEffect="non-scaling-stroke" />
+        </svg>
       </Row>
       <span className="grid flex-1 grid-cols-4 gap-2 border-t border-foreground/10 pt-1.5">
         <Rows n={4}>

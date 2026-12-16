@@ -9,13 +9,15 @@ import {
   PiggyBankIcon,
   RadioTowerIcon,
   ReceiptTextIcon,
+  RefreshCwIcon,
   RepeatIcon,
   StarIcon,
   TrendingUpIcon,
   WalletIcon,
 } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { ErrorState } from "@/components/common/states";
+import { Notice } from "@/components/common/notice";
 import { useBaskets } from "@/hooks/use-baskets";
 import { useOverview } from "@/hooks/use-overview";
 import { useStrategies } from "@/hooks/use-strategies";
@@ -36,11 +38,28 @@ import { Watchlist } from "./watchlist";
 function StatusWidget() {
   const t = useT();
   const overview = useOverview();
-  if (overview.isError) return <ErrorState error={overview.error} onRetry={() => void overview.refetch()} className="rounded-3xl" />;
+  if (overview.isError)
+    return (
+      <Notice
+        role="alert"
+        tone="danger"
+        title={t("common.couldNotLoad")}
+        detail={overview.error instanceof Error ? overview.error.message : undefined}
+        actions={
+          <Button variant="outline" loading={overview.isFetching} onClick={() => void overview.refetch()}>
+            <RefreshCwIcon data-icon="inline-start" />
+            {t("common.tryAgain")}
+          </Button>
+        }
+      />
+    );
+  // The skeleton is as tall as the block it stands for, so nothing below moves when the numbers arrive.
   return overview.data ? (
     <HomeStatus overview={overview.data} />
   ) : (
-    <Skeleton className="h-60 rounded-3xl" role="status" aria-label={t("home.loadingSummary")} />
+    <div className="@container">
+      <Skeleton className="h-[32.625rem] rounded-3xl @3xl:h-[19.5rem]" role="status" aria-label={t("home.loadingSummary")} />
+    </div>
   );
 }
 

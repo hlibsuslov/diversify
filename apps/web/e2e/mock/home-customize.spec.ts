@@ -1,10 +1,10 @@
 import type { Page } from "@playwright/test";
 import { goTo } from "../support/app.ts";
 import { expect, test } from "../support/fixtures.ts";
-import { t, tPlural } from "../support/i18n.ts";
+import { t } from "../support/i18n.ts";
 
-// Home's "Status and numbers" block and the Customize dialog: arranging on a copy that only Done saves, by keyboard,
-// buttons and drag, and a layout saved by an older version read without losing anything.
+// Home's Customize dialog: arranging on a copy that only Done saves, by keyboard, buttons and drag, and a layout saved
+// by an older version read without losing anything. The "Status and numbers" block itself is in home-status.spec.ts.
 
 const name = (id: string) => t(`home.widget.${id}.name` as Parameters<typeof t>[0]);
 const homeBlocks = (page: Page) => page.getByRole("main").getByRole("heading", { level: 2 });
@@ -20,35 +20,6 @@ async function openCustomize(page: Page) {
   await dialog.evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished)));
   return dialog;
 }
-
-test("status and numbers: what runs now apart from the 30-day figures", async ({ page }) => {
-  await page.goto("/");
-  const period = page.getByRole("definition").first();
-  await expect(period).toBeVisible();
-  const figures = page
-    .getByRole("main")
-    .locator("dl")
-    .filter({ has: page.getByText(t("home.stats.volume"), { exact: true }) });
-  await expect(figures.getByText(t("home.stats.success"), { exact: true })).toBeVisible();
-  await expect(figures.getByText(t("home.stats.fee"), { exact: true })).toBeVisible();
-  await expect(figures.getByText(t("home.stats.deposits"), { exact: true })).toBeVisible();
-  // The active-strategies count belongs to "now", not to the period.
-  await expect(figures.getByText(t("home.stats.active"), { exact: true })).toHaveCount(0);
-  await expect(page.getByRole("main").getByText(t("home.stats.active"), { exact: true })).toBeVisible();
-  await expect(page.getByRole("main").getByText(t("home.stats.now"), { exact: true })).toBeVisible();
-});
-
-test("status and numbers with nothing bought: no rate, no average, no NaN", async ({ page }) => {
-  await page.goto("/?mock=empty");
-  const main = page.getByRole("main");
-  const figures = main.locator("dl").filter({ has: page.getByText(t("home.stats.volume"), { exact: true }) });
-  await expect(figures).toBeVisible();
-  await expect(figures).not.toContainText("NaN");
-  await expect(figures.getByText(t("home.stats.noBuys"))).toBeVisible();
-  await expect(figures.getByText(t("home.stats.noTries"))).toBeVisible();
-  await expect(figures.getByText(t("home.stats.noFee"))).toBeVisible();
-  await expect(figures.getByText(tPlural("home.stats.depositsHint", 0))).toBeVisible();
-});
 
 test("customize: reorder by keyboard, resize, hide and bring back; Done saves and it stays after navigation", async ({ page }) => {
   await page.goto("/");

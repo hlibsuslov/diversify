@@ -2,9 +2,19 @@
  * Home's "Status and numbers": the same figures the block always showed, from the same server data, plus the edge
  * cases it used to get wrong (nothing tried, a failure hidden by rounding).
  */
-import { describe, expect, it } from "vitest";
-import type { Analytics } from "@diversify/shared";
-import { periodDeposits, periodStats, successPercent } from "../src/features/home/home-stats-model.ts";
+import { afterEach, describe, expect, it } from "vitest";
+import type { Analytics, Strategy } from "@diversify/shared";
+import { setLocale } from "../src/lib/i18n/index.ts";
+import {
+  boughtSeries,
+  feePerBuySeries,
+  formatFeeCents,
+  orderStrategies,
+  periodDeposits,
+  periodStats,
+  soonestBuy,
+  successPercent,
+} from "../src/features/home/home-stats-model.ts";
 
 const day = (buys: number, volumeUsd: number, feesUsd: number, failed: number) => ({ day: "2026-12-01", buys, volumeUsd, feesUsd, failed });
 
@@ -68,5 +78,74 @@ describe("deposits of the period", () => {
 
   it("says the count is a floor when the capped list is all recent", () => {
     expect(periodDeposits({ items: [dep(1, 1), dep(2, 1)], total: 40 }, NOW).more).toBe(true);
+  });
+});
+
+describe("the hero chart: running total of what was bought", () => {
+  const row = (d: string, volumeUsd: number, buys = 1) => ({ day: d, buys, volumeUsd, feesUsd: 0.01 * buys, failed: 0 });
+
+  it("fills the days without buys, starts from what was bought before the window and ends on the all-time total", () => {
+    const s = boughtSeries([row("2026-10-01", 100), row("2026-12-14", 10), row("2026-12-16", 5.5)], "2026-12-16", 3);
+    expect(s).toEqual([
+      { day: "2026-12-14", usd: 10, total: 110 },
+      { day: "2026-12-15", usd: 0, total: 110 },
+      { day: "2026-12-16", usd: 5.5, total: 115.5 },
+    ]);
+  });
+
+  it("has 30 days by default, crosses month ends and ignores rows after today", () => {
+    const s = boughtSeries([row("2026-12-17", 99)], "2026-12-01");
+    expect(s).toHaveLength(30);
+    expect(s[0]?.day).toBe("2026-11-02");
+    expect(s.at(-1)).toEqual({ day: "2026-12-01", usd: 0, total: 0 });
+  });
+
+  it("averages the fee per buy per day, nothing on a day without buys", () => {
+    const fees = feePerBuySeries([row("2026-12-15", 10, 4), { ...row("2026-12-16", 0, 0), failed: 2, feesUsd: 0.02 }], "2026-12-16", 3);
+    expect(fees).toEqual([null, 0.01, null]);
+  });
+});
+
+describe("fee per buy in cents", () => {
+  afterEach(() => setLocale("en"));
+
+  it("writes a fraction of a dollar in cents, with one decimal under ten cents", () => {
+    expect(formatFeeCents(0.004)).toBe("0.4¢");
+    expect(formatFeeCents(0.0123)).toBe("1.2¢");
+    expect(formatFeeCents(0.0996)).toBe("10¢");
+    expect(formatFeeCents(0.284)).toBe("28¢");
+  });
+
+  it("never shows a paid fee as zero, and switches to dollars at a dollar", () => {
+    expect(formatFeeCents(0.0004)).toBe("< 0.1¢");
+    expect(formatFeeCents(0)).toBe("0¢");
+    expect(formatFeeCents(0.996)).toBe("$1.00");
+    expect(formatFeeCents(2.5)).toBe("$2.50");
+    expect(formatFeeCents(null)).toBe("—");
+    expect(formatFeeCents(Number.NaN)).toBe("—");
+  });
+
+  it("uses the language's decimal comma", () => {
+    setLocale("uk");
+    expect(formatFeeCents(0.004)).toBe("0,4 ¢");
+    expect(formatFeeCents(0.0004)).toBe("< 0,1 ¢");
+  });
+});
+
+describe("strategies in the block", () => {
+  const s = (enabled: boolean, nextRunAt: string | null, potUsd = 0) => ({ enabled, state: { nextRunAt, potUsd } }) as unknown as Strategy;
+
+  it("puts running strategies first, the soonest buy at the top, then the fuller pot", () => {
+    const a = s(false, "2026-12-16T13:00:00Z", 50);
+    const b = s(true, null, 30);
+    const c = s(true, "2026-12-17T00:00:00Z");
+    const d = s(true, "2026-12-16T15:00:00Z");
+    const e = s(true, null, 80);
+    expect(orderStrategies([a, b, c, d, e])).toEqual([d, c, e, b, a]);
+  });
+
+  it("knows the soonest timed buy of a running strategy", () => {
+    expect(soonestBuy([s(false, "2026-12-16T13:00:00Z"), s(true, "2026-12-18T00:00:00Z"), s(true, "2026-12-17T00:00:00Z")])).toBe("2026-12-17T00:00:00Z");
+    expect(soonestBuy([s(true, null), s(false, "2026-12-16T13:00:00Z")])).toBeNull();
   });
 });
