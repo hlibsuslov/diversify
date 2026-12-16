@@ -1,5 +1,5 @@
 import { useId, type ComponentProps } from "react";
-import { ArrowRightIcon, ExternalLinkIcon, RefreshCwIcon, WalletIcon } from "lucide-react";
+import { ArrowRightIcon, ExternalLinkIcon, RefreshCwIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
@@ -28,7 +28,7 @@ function ExternalLink({ children, ...props }: ComponentProps<"a">) {
 function InstallButton({ wallet }: { wallet: BundledWallet }) {
   const t = useT();
   return (
-    <Button asChild variant="outline" size="lg" className="h-11 w-full min-w-0 justify-start gap-3 px-3 focus-visible:ring-2 focus-visible:ring-ring/60">
+    <Button asChild variant="outline" size="2xl" className="w-full min-w-0 justify-start gap-3 px-4 text-sm">
       <ExternalLink href={INSTALL[wallet].href}>
         <BundledWalletLogo wallet={wallet} size={20} />
         <span className="min-w-0 flex-1 truncate text-left">{t(INSTALL[wallet].label)}</span>
@@ -42,22 +42,17 @@ function InstallButton({ wallet }: { wallet: BundledWallet }) {
 function NoWallet() {
   const t = useT();
   return (
-    <div className="flex flex-col gap-4 rounded-xl border bg-card p-4">
-      <div className="flex items-start gap-3">
-        <span className="grid size-9 shrink-0 place-items-center rounded-full bg-warning-soft text-warning">
-          <WalletIcon className="size-4" aria-hidden="true" />
-        </span>
-        <div className="flex flex-col gap-0.5">
-          <p className="text-sm font-medium">{t("auth.picker.noneTitle")}</p>
-          <p className="text-sm text-muted-foreground">{t("auth.picker.noneDesc")}</p>
-        </div>
+    <div className="flex flex-col gap-4">
+      <div className="flex flex-col gap-1 text-center">
+        <p className="font-medium">{t("auth.picker.noneTitle")}</p>
+        <p className="text-sm text-balance text-muted-foreground">{t("auth.picker.noneDesc")}</p>
       </div>
-      {/* One per row: the card is narrow, and long translations ("Отримати MetaMask") must never overflow. */}
+      {/* One per row: the column is narrow, and long translations ("Отримати MetaMask") must never overflow. */}
       <div className="grid gap-2">
         <InstallButton wallet="metamask" />
         <InstallButton wallet="phantom" />
       </div>
-      <Button type="button" variant="ghost" size="sm" className="self-start text-muted-foreground" onClick={() => window.location.reload()}>
+      <Button type="button" variant="ghost" className="self-center text-muted-foreground" onClick={() => window.location.reload()}>
         <RefreshCwIcon data-icon="inline-start" />
         {t("auth.picker.reload")}
       </Button>
@@ -99,8 +94,8 @@ function WalletRow({
     <Button
       type="button"
       variant="outline"
-      size="lg"
-      className="h-11 w-full min-w-0 gap-3 px-3 focus-visible:ring-2 focus-visible:ring-ring/60"
+      size="2xl"
+      className="w-full min-w-0 gap-3 px-4 text-sm"
       disabled={disabled}
       aria-busy={pending || undefined}
       onClick={() => onSelect(wallet)}
@@ -176,7 +171,7 @@ export function WalletPicker({
   if (wallets.length === 0) {
     return scanning ? (
       <div className="flex flex-col gap-2" role="status" aria-label={t("auth.picker.scanning")}>
-        <Skeleton className="h-11 w-full" />
+        <Skeleton className="h-control-prominent w-full rounded-xl" />
       </div>
     ) : (
       <NoWallet />

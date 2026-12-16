@@ -7,6 +7,10 @@ import { leaveTarget } from "./settings-model";
 type Report = (id: string, dirty: boolean) => void;
 const UnsavedContext = createContext<Report | null>(null);
 
+/** Guards holding unsaved changes right now, so an action outside the page (sign out, lock the vault) can ask first. */
+let guardsWithChanges = 0;
+export const hasUnsavedChanges = () => guardsWithChanges > 0;
+
 /** Tells the settings page that this form has unsaved changes, so leaving it asks first. A no-op outside a settings page. */
 export function useUnsavedChanges(dirty: boolean) {
   const id = useId();
@@ -43,6 +47,7 @@ export function UnsavedChangesProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (!guarding) return;
+    guardsWithChanges++;
     const beforeUnload = (e: BeforeUnloadEvent) => e.preventDefault();
     // Capture phase on the document runs before React's own listener on the root, so the router never sees the click.
     const click = (e: MouseEvent) => {
@@ -58,6 +63,7 @@ export function UnsavedChangesProvider({ children }: { children: ReactNode }) {
     window.addEventListener("beforeunload", beforeUnload);
     document.addEventListener("click", click, true);
     return () => {
+      guardsWithChanges--;
       window.removeEventListener("beforeunload", beforeUnload);
       document.removeEventListener("click", click, true);
     };

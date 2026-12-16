@@ -41,11 +41,10 @@ test("Ukrainian: the main pages show no untranslated keys", async ({ page }) => 
 test("Ukrainian: the first sign-in screen shows no untranslated keys", async ({ page }) => {
   await installWallet(page, MOCK_WALLET);
   await page.goto("/?mock=setup,vault-new,noseed");
-  await page
-    .getByRole("radiogroup", { name: t("language.label") })
-    .getByRole("radio", { name: "Українська" })
-    .click();
+  // One tap, named after the language it switches to.
+  await page.getByRole("button", { name: t("account.switchLanguage", { name: "Українська" }) }).click();
   await expect(page.getByRole("heading", { name: t("auth.signIn.setupTitle", undefined, "uk") })).toBeVisible();
+  await expect(page.getByRole("button", { name: t("account.switchLanguage", { name: "English" }, "uk") })).toBeVisible();
   await expect(page.getByRole("button", { name: MOCK_WALLET.name })).toBeVisible();
   expect(await untranslatedKeys(page)).toEqual([]);
 });

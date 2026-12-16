@@ -51,7 +51,7 @@ export function CreatePasswordForm() {
       <div className="flex flex-col gap-5">
         <Field data-invalid={tooShort || undefined} className="gap-1.5">
           <FieldLabel htmlFor="vault-password">{t("auth.vault.masterPassword")}</FieldLabel>
-          <InputGroup className="h-11 rounded-xl has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring/40">
+          <InputGroup className="h-control-prominent rounded-xl">
             <InputGroupInput
               id="vault-password"
               type={type}
@@ -81,7 +81,7 @@ export function CreatePasswordForm() {
 
         <Field data-invalid={mismatch || undefined} className="gap-1.5">
           <FieldLabel htmlFor="vault-confirm">{t("auth.password.confirm")}</FieldLabel>
-          <InputGroup className="h-11 rounded-xl has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring/40">
+          <InputGroup className="h-control-prominent rounded-xl">
             <InputGroupInput
               id="vault-confirm"
               type={type}
@@ -132,7 +132,7 @@ export function CreatePasswordForm() {
           {create.error.message}
         </p>
       )}
-      <Button type="submit" size="lg" className="h-11 w-full rounded-xl text-sm" disabled={create.isPending}>
+      <Button type="submit" size="2xl" className="w-full" disabled={create.isPending}>
         {create.isPending ? <Spinner data-icon="inline-start" /> : null}
         {t("common.continue")}
         {!create.isPending && <ArrowRightIcon data-icon="inline-end" />}
