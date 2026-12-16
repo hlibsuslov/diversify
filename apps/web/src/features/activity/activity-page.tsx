@@ -1,12 +1,12 @@
 import { useState } from "react";
 import { useSearchParams } from "react-router";
-import { ActivityIcon, ScrollTextIcon } from "lucide-react";
+import { ActivityIcon, ArrowLeftRightIcon, ScrollTextIcon } from "lucide-react";
 import { toast } from "sonner";
 import { ChainKey, type Execution } from "@diversify/shared";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Toggle } from "@/components/ui/toggle";
+import { SegmentedControl, SegmentedControlItem } from "@/components/ui/segmented-control";
 import { ChainLabel } from "@/components/common/chain-icon";
 import { ConfirmDialog } from "@/components/common/confirm-dialog";
 import { EmptyState, ErrorState } from "@/components/common/states";
@@ -38,7 +38,10 @@ const ACTION_COPY: Record<ExecutionAction, { label: MessageKey; title: MessageKe
   release: { label: "activity.release", title: "activity.releaseTitle", done: "activity.releaseDone" },
 };
 
-/** One timeline for deposits, buys and transfers. The engine's log sits behind a small toggle. */
+/**
+ * One timeline for deposits, buys and transfers, and the engine's own log as a second view of the same page (`?log=1`,
+ * where /events also lands). The switch names both views, so it reads as a choice between two lists rather than a link.
+ */
 export default function ActivityPage() {
   const t = useT();
   const [params, setParams] = useSearchParams();
@@ -76,7 +79,7 @@ export default function ActivityPage() {
         <Toolbar
           nav={
             showLog ? (
-              <h2 className="text-sm font-semibold">{t("activity.systemLog")}</h2>
+              <p className="max-w-xl text-sm text-muted-foreground">{t("activity.log.intro")}</p>
             ) : (
               <div className="flex flex-wrap items-center gap-2" role="group" aria-label={t("activity.filter")}>
                 <Select value={type} onValueChange={(v) => setParam("type", v)}>
@@ -129,14 +132,32 @@ export default function ActivityPage() {
             )
           }
         >
-          <Toggle variant="outline" size="sm" pressed={showLog} onPressedChange={(on) => setParam("log", on ? "1" : null)} aria-label={t("activity.systemLog")}>
-            <ScrollTextIcon />
-            {t("activity.systemLog")}
-          </Toggle>
+          <SegmentedControl
+            size="default"
+            role="radiogroup"
+            aria-label={t("activity.view")}
+            className="w-full sm:w-fit"
+            value={showLog ? "log" : "feed"}
+            onValueChange={(v) => setParam("log", v === "log" ? "1" : null)}
+          >
+            <SegmentedControlItem value="feed">
+              <ArrowLeftRightIcon aria-hidden="true" className="max-sm:hidden" />
+              {t("activity.viewFeed")}
+            </SegmentedControlItem>
+            <SegmentedControlItem value="log">
+              <ScrollTextIcon aria-hidden="true" className="max-sm:hidden" />
+              {t("activity.systemLog")}
+            </SegmentedControlItem>
+          </SegmentedControl>
         </Toolbar>
 
         {showLog ? (
-          <SystemLog />
+          <section aria-labelledby="system-log-title" className="contents">
+            <h2 id="system-log-title" className="sr-only">
+              {t("activity.systemLog")}
+            </h2>
+            <SystemLog />
+          </section>
         ) : feed.isPending ? (
           <div className="flex flex-col gap-2" role="status" aria-label={t("activity.loading")}>
             {Array.from({ length: 8 }, (_, i) => (

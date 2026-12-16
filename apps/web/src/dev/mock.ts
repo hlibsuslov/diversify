@@ -1748,7 +1748,7 @@ route("GET", "/analytics", ({ query: q }) => ({
 route("GET", "/events", ({ query: q }) => {
   const before = q.get("beforeId") ? Number(q.get("beforeId")) : Infinity;
   return page(
-    db.events.filter((e) => e.id < before && (!q.get("level") || e.level === q.get("level"))),
+    db.events.filter((e) => e.id < before && (!q.get("level") || e.level === q.get("level")) && (!q.get("category") || e.category === q.get("category"))),
     q,
     100,
   );

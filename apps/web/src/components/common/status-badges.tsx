@@ -1,3 +1,4 @@
+import { BugIcon, CircleXIcon, InfoIcon, TriangleAlertIcon, type LucideIcon } from "lucide-react";
 import type { ExecutionStatus, TokenRisk } from "@diversify/shared";
 import { Badge } from "@/components/ui/badge";
 import { tNow, useT, type MessageKey } from "@/lib/i18n";
@@ -94,9 +95,13 @@ export function RiskBadge({ risk }: { risk: TokenRisk | null | undefined }) {
 }
 
 const LEVEL_TONE: Record<EventLevel, Tone> = { debug: "neutral", info: "info", warn: "warning", error: "danger" };
+const LEVEL_ICON: Record<EventLevel, LucideIcon> = { debug: BugIcon, info: InfoIcon, warn: TriangleAlertIcon, error: CircleXIcon };
+/** A log level as the log writes it (INFO, WARN), with a shape per level so it reads without colour; one width for all, so rows line up. */
 export function EventLevelBadge({ level }: { level: EventLevel }) {
+  const Icon = LEVEL_ICON[level];
   return (
-    <Badge variant={LEVEL_TONE[level]} className="w-12 font-mono uppercase">
+    <Badge variant={LEVEL_TONE[level]} className="w-17 justify-start font-mono uppercase">
+      <Icon aria-hidden="true" />
       {level}
     </Badge>
   );

@@ -135,12 +135,26 @@ export function useTokenFilters() {
     [update, filters.sort, filters.dir],
   );
 
+  /** Every filter and the search off; the sort is a separate choice and stays, and so does an open token. */
   const clear = useCallback(() => {
+    const prev = currentParams();
     const next = new URLSearchParams();
-    const selected = currentParams().get("token");
-    if (selected) next.set("token", selected);
+    for (const key of ["sort", "dir", "token"]) {
+      const value = prev.get(key);
+      if (value) next.set(key, value);
+    }
     setParams(next, { replace: true });
   }, [setParams]);
+
+  /** Puts back an earlier set of conditions (the query string it was read from), from its first page. */
+  const restore = useCallback(
+    (search: string) => {
+      const next = new URLSearchParams(search);
+      next.delete("page");
+      setParams(next, { replace: true });
+    },
+    [setParams],
+  );
 
   const query = useMemo<Partial<TokenQuery>>(
     () => ({
@@ -186,5 +200,5 @@ export function useTokenFilters() {
   ].filter(Boolean).length;
   const activeCount = panelCount + (filters.q ? 1 : 0);
 
-  return { filters, query, update, toggleSort, clear, activeCount, panelCount, params, setParams };
+  return { filters, query, update, toggleSort, clear, restore, activeCount, panelCount, params, setParams };
 }

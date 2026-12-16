@@ -1,4 +1,4 @@
-import { useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { CoinsIcon, RefreshCwIcon, SearchXIcon } from "lucide-react";
 import { toast } from "sonner";
 import type { ChainKey, Token } from "@diversify/shared";
@@ -27,7 +27,7 @@ function parseSelected(value: string | null): { chain: ChainKey; address: string
 
 export default function TokensPage() {
   const t = useT();
-  const { filters, query, update, toggleSort, clear, activeCount, panelCount, params, setParams } = useTokenFilters();
+  const { filters, query, update, toggleSort, clear, restore, activeCount, panelCount, params, setParams } = useTokenFilters();
   const tokens = useTokens(query);
   const sync = useSyncTokens();
   const selected = parseSelected(params.get("token"));
@@ -39,6 +39,13 @@ export default function TokensPage() {
     if (filters.tag) seenTags.current.add(filters.tag);
     return [...seenTags.current].sort();
   }, [tokens.data, filters.tag]);
+
+  // An old link or a narrower set can point past the last page: go to the last page that has rows instead of an empty one.
+  const lastPage = tokens.data ? Math.max(0, Math.ceil(tokens.data.total / PAGE_SIZE) - 1) : 0;
+  const pastEnd = Boolean(tokens.data) && !tokens.isPlaceholderData && filters.page > lastPage;
+  useEffect(() => {
+    if (pastEnd) update({ page: lastPage });
+  }, [pastEnd, lastPage, update]);
 
   function open(token: Pick<Token, "chain" | "address">) {
     setParams((prev) => {
@@ -79,8 +86,10 @@ export default function TokensPage() {
         tags={tags}
         activeCount={activeCount}
         panelCount={panelCount}
-        total={tokens.data?.total}
+        total={tokens.isError ? undefined : tokens.data?.total}
+        counting={tokens.isPlaceholderData}
         onChange={update}
+        onRestore={restore}
         onClear={clear}
       />
       <CompanyResults query={filters.q} assetClass={filters.assetClass} onOpen={open} />
@@ -95,14 +104,22 @@ export default function TokensPage() {
         <ErrorState error={tokens.error} onRetry={() => void tokens.refetch()} />
       ) : tokens.data.items.length === 0 ? (
         activeCount > 0 ? (
+          // The conditions stay listed above as chips; the way out is here, the search on its own when there is one.
           <EmptyState
             icon={SearchXIcon}
             title={t("tokens.page.noMatch")}
-            description={t("tokens.page.noMatchDesc")}
+            description={filters.q ? t("tokens.page.noMatchSearch", { query: filters.q }) : t("tokens.page.noMatchDesc")}
             action={
-              <Button variant="outline" onClick={clear}>
-                {t("tokens.page.clearFilters")}
-              </Button>
+              <div className="flex flex-wrap justify-center gap-2">
+                {filters.q && panelCount > 0 && (
+                  <Button variant="outline" onClick={() => update({ q: "" })}>
+                    {t("tokens.page.clearSearch")}
+                  </Button>
+                )}
+                <Button variant="outline" onClick={clear}>
+                  {t.plural("tokens.filters.clear", activeCount)}
+                </Button>
+              </div>
             }
           />
         ) : (

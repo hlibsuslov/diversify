@@ -4,6 +4,7 @@ import {
   CHAINS,
   defaultSources,
   defaultTriggerAssets,
+  eventCategory,
   NATIVE,
   readableTokenName,
   type AddressBookEntry,
@@ -1504,8 +1505,9 @@ function recentBuys(): Execution[] {
 
 // ---------- Events, keys, chains, settings, analytics ----------
 
+/** The category comes from the server's own rule (type and level), so the log's category filter works on the mock as on the server. */
 export function buildEvents(): EventEntry[] {
-  const kinds: [EventEntry["level"], string, string][] = [
+  const kinds: [EventEntry["level"], string, string, Record<string, unknown>?][] = [
     ["info", "chain.head", "Ethereum head advanced to block 21,402,118"],
     ["info", "deposit.detected", "Deposit of 0.42 ETH seen on Main deposits"],
     ["info", "execution.confirmed", "Bought 28.4 LINK via Uniswap v3"],
@@ -1514,16 +1516,28 @@ export function buildEvents(): EventEntry[] {
     ["debug", "quote.received", "uniswap-v3 quote: 1.25 LINK for 0.02 ETH"],
     ["info", "tokens.sync", "Synced token lists: 214 added"],
     ["warn", "risk.flagged", "ZKAI: owner can mint new tokens"],
+    ["info", "auth", "Signed in: 0x71c7…976f"],
+    ["warn", "telegram", "Polling failed: fetch failed"],
+    // An RPC endpoint with a key in its path, as providers hand them out: the details show its host only.
+    [
+      "warn",
+      "monitor.rpc",
+      "BNB Smart Chain RPC error: The request took too long to respond.",
+      { chain: "bsc", url: "https://bsc-mainnet.rpc-provider.example/v3/2f4c9e8a7b6d5c4e3f2a1b0c9d8e7f6a", apiKey: "mock-key-0f1e2d3c" },
+    ],
   ];
   return Array.from({ length: 140 }, (_, i) => {
-    const [level, type, message] = kinds[(i * 5) % kinds.length] as (typeof kinds)[number];
+    const [level, type, message, extra] = kinds[(i * 5) % kinds.length] as (typeof kinds)[number];
+    const generic = i % 3 === 0 ? { chain: pick(["ethereum", "bsc", "solana"] as const), latencyMs: Math.round(80 + rand() * 900), attempt: 1 } : null;
     return {
       id: 1000 - i,
       ts: iso(i * 9 * MIN + Math.round(rand() * 5 * MIN)),
       level,
       type,
       message,
-      data: i % 3 === 0 ? { chain: pick(["ethereum", "bsc", "solana"] as const), latencyMs: Math.round(80 + rand() * 900), attempt: 1 } : null,
+      data: extra ?? generic,
+      category: eventCategory(type, level),
+      ...(type === "telegram" && i < 20 && { count: 6, lastTs: iso(i * 9 * MIN) }),
     };
   });
 }

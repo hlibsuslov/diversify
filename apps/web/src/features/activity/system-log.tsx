@@ -1,30 +1,22 @@
-import { useState } from "react";
-import { ChevronRightIcon, ScrollTextIcon } from "lucide-react";
-import type { EventCategory, EventEntry } from "@diversify/shared";
+import { useId, useState } from "react";
+import { ChevronRightIcon, ScrollTextIcon, SearchXIcon } from "lucide-react";
+import type { EventEntry } from "@diversify/shared";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Spinner } from "@/components/ui/spinner";
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { FilterChoice, FilterChoices } from "@/components/common/filter-bar";
 import { EmptyState, ErrorState } from "@/components/common/states";
 import { EventLevelBadge } from "@/components/common/status-badges";
 import { useEvents } from "@/hooks/use-events";
 import { formatDateTime } from "@/lib/format";
-import { useT } from "@/lib/i18n";
-import type { EventLevel } from "@/lib/types";
+import { useT, type Translate } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
+import { CATEGORIES, impossiblePair, LEVEL_NAME, LEVELS, redactDetails, type CategoryFilter, type LevelFilter } from "./system-log-model";
 
-/** Log levels are technical identifiers and stay as they are in the log itself; only "All" is a word of the interface. */
-const LEVELS: { value: EventLevel | "all"; label: string }[] = [
-  { value: "all", label: "" },
-  { value: "error", label: "Error" },
-  { value: "warn", label: "Warn" },
-  { value: "info", label: "Info" },
-  { value: "debug", label: "Debug" },
-];
-
+/** Time, level, source and category on one line, the engine's message as written under it, details on request. */
 function EventRow({ event }: { event: EventEntry }) {
   const t = useT();
   const [open, setOpen] = useState(false);
+  const detailsId = useId();
   const hasData = event.data !== null && Object.keys(event.data).length > 0;
   return (
     <li className={cn("flex flex-col gap-1 py-3", event.level === "error" && "-mx-3 rounded-lg bg-danger-soft/50 px-3")}>
@@ -34,6 +26,12 @@ function EventRow({ event }: { event: EventEntry }) {
         </time>
         <EventLevelBadge level={event.level} />
         <span className="font-mono text-xs text-muted-foreground">{event.type}</span>
+        {event.category && (
+          <span className="text-xs text-muted-foreground">
+            <span aria-hidden="true">· </span>
+            {t(`activity.log.category.${event.category}`)}
+          </span>
+        )}
         {event.count !== undefined && event.count > 1 && (
           // One problem repeated: how often and until when, not twenty identical rows.
           <span className="text-xs text-muted-foreground tabular-nums">
@@ -42,21 +40,23 @@ function EventRow({ event }: { event: EventEntry }) {
           </span>
         )}
       </div>
+      {/* The engine's own words, shown as written. */}
       <p className="text-sm break-words [overflow-wrap:anywhere]">{event.message}</p>
       {hasData && (
         <div>
           <button
             type="button"
             aria-expanded={open}
+            aria-controls={detailsId}
             onClick={() => setOpen((o) => !o)}
-            className="inline-flex items-center gap-1 rounded-sm text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:bg-accent"
+            className="-mx-1 inline-flex min-h-7 items-center gap-1 rounded-sm px-1 text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50"
           >
             <ChevronRightIcon className={cn("size-3 transition-transform", open && "rotate-90")} aria-hidden="true" />
             {t("activity.log.details")}
           </button>
           {open && (
-            <pre className="mt-1.5 max-h-64 overflow-auto rounded-md bg-muted p-3 font-mono text-xs break-words whitespace-pre-wrap">
-              {JSON.stringify(event.data, null, 2)}
+            <pre id={detailsId} className="mt-1.5 max-h-64 overflow-auto rounded-md bg-muted p-3 font-mono text-xs break-words whitespace-pre-wrap">
+              {JSON.stringify(redactDetails(event.data), null, 2)}
             </pre>
           )}
         </div>
@@ -65,43 +65,107 @@ function EventRow({ event }: { event: EventEntry }) {
   );
 }
 
-/** The engine's own log: chain checks, decisions and errors. Live, newest first. */
+/** What the two filters keep, in one sentence, so "Warn" with "System health" says why each row is there. */
+function selectionText(t: Translate, level: LevelFilter, category: CategoryFilter): string {
+  const categoryName = category === "all" ? "" : t(`activity.log.category.${category}`);
+  if (level !== "all" && category !== "all") return t("activity.log.showingBoth", { level: LEVEL_NAME[level], category: categoryName });
+  if (level !== "all") return t("activity.log.showingLevel", { level: LEVEL_NAME[level] });
+  return t("activity.log.showingCategory", { category: categoryName });
+}
+
+/**
+ * The engine's own log: chain checks, decisions, sign-ins and errors, live and newest first. Two independent filters, each
+ * one value at a time: the level (exactly that level) and the category (what the entry is about).
+ */
 export function SystemLog() {
   const t = useT();
-  const [level, setLevel] = useState<EventLevel | "all">("all");
-  const [category, setCategory] = useState<EventCategory | "all">("all");
+  const [level, setLevel] = useState<LevelFilter>("all");
+  const [category, setCategory] = useState<CategoryFilter>("all");
+  const levelHint = useId();
+  const categoryHint = useId();
   const events = useEvents(level === "all" ? undefined : level, category === "all" ? undefined : category);
   const rows = events.data?.pages.flat() ?? [];
+  const filtered = level !== "all" || category !== "all";
+  const impossible = impossiblePair(level, category);
+
+  const resetActions = (
+    <div className="flex flex-wrap justify-center gap-2">
+      {level !== "all" && (
+        <Button variant="outline" onClick={() => setLevel("all")}>
+          {t("activity.log.allLevelsAction")}
+        </Button>
+      )}
+      {category !== "all" && (
+        <Button variant="outline" onClick={() => setCategory("all")}>
+          {t("activity.log.allCategoriesAction")}
+        </Button>
+      )}
+    </div>
+  );
+
   return (
     <div className="flex flex-col gap-4">
-      <ToggleGroup
-        type="single"
-        variant="outline"
-        value={level}
-        onValueChange={(v) => v && setLevel(v as EventLevel | "all")}
-        aria-label={t("activity.log.filter")}
-        className="self-start"
-      >
-        {LEVELS.map((l) => (
-          <ToggleGroupItem key={l.value} value={l.value} className="px-2.5">
-            {l.value === "all" ? t("tokens.filters.all") : l.label}
-          </ToggleGroupItem>
-        ))}
-      </ToggleGroup>
-      <ToggleGroup
-        type="single"
-        variant="outline"
-        value={category}
-        onValueChange={(v) => v && setCategory(v as EventCategory | "all")}
-        aria-label={t("activity.log.categoryFilter")}
-        className="flex-wrap self-start"
-      >
-        {(["all", "financial", "system", "security", "debug"] as const).map((c) => (
-          <ToggleGroupItem key={c} value={c} className="px-2.5">
-            {c === "all" ? t("tokens.filters.all") : t(`activity.log.category.${c}`)}
-          </ToggleGroupItem>
-        ))}
-      </ToggleGroup>
+      <fieldset className="flex min-w-0 flex-col gap-3 rounded-xl border p-3 sm:p-4">
+        <legend className="sr-only">{t("activity.log.filters")}</legend>
+        <div className="flex flex-col gap-1.5">
+          <FilterChoices
+            inline
+            title={t("activity.log.level")}
+            value={level}
+            onChange={(v) => setLevel(v as LevelFilter)}
+            describedBy={levelHint}
+            className="flex-wrap"
+          >
+            <FilterChoice value="all">{t("activity.log.allLevels")}</FilterChoice>
+            {LEVELS.map((l) => (
+              <FilterChoice key={l} value={l} className="font-mono">
+                {LEVEL_NAME[l]}
+              </FilterChoice>
+            ))}
+          </FilterChoices>
+          <p id={levelHint} className="text-xs text-muted-foreground sm:pl-23">
+            {level === "all" ? t("activity.log.levelExact") : t(`activity.log.levelHint.${level}`)}
+          </p>
+        </div>
+        <div className="flex flex-col gap-1.5">
+          <FilterChoices
+            inline
+            title={t("activity.log.categoryLabel")}
+            value={category}
+            onChange={(v) => setCategory(v as CategoryFilter)}
+            describedBy={categoryHint}
+            className="flex-wrap"
+          >
+            <FilterChoice value="all">{t("activity.log.allCategories")}</FilterChoice>
+            {CATEGORIES.map((c) => (
+              <FilterChoice key={c} value={c}>
+                {t(`activity.log.category.${c}`)}
+              </FilterChoice>
+            ))}
+          </FilterChoices>
+          <p id={categoryHint} className="text-xs text-muted-foreground sm:pl-23">
+            {category === "all" ? t("activity.log.categoryAny") : t(`activity.log.categoryHint.${category}`)}
+          </p>
+        </div>
+        {filtered && (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-3">
+            <p className="text-sm" aria-live="polite">
+              {selectionText(t, level, category)}
+            </p>
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => {
+                setLevel("all");
+                setCategory("all");
+              }}
+            >
+              {t("activity.log.reset")}
+            </Button>
+          </div>
+        )}
+      </fieldset>
+
       {events.isPending ? (
         <div className="flex flex-col gap-2" role="status" aria-label={t("activity.log.loading")}>
           {Array.from({ length: 8 }, (_, i) => (
@@ -111,17 +175,31 @@ export function SystemLog() {
       ) : events.isError ? (
         <ErrorState error={events.error} onRetry={() => void events.refetch()} />
       ) : rows.length === 0 ? (
-        <EmptyState icon={ScrollTextIcon} title={t("activity.log.empty")} description={level === "all" ? undefined : t("activity.log.emptyLevel")} />
+        filtered ? (
+          <EmptyState
+            icon={SearchXIcon}
+            title={t("activity.log.emptyFiltered")}
+            description={
+              impossible === "debugLevel"
+                ? t("activity.log.impossibleDebugLevel", { category: t(`activity.log.category.${category as Exclude<CategoryFilter, "all">}`) })
+                : impossible === "debugCategory"
+                  ? t("activity.log.impossibleDebugCategory", { level: level === "all" ? "" : LEVEL_NAME[level] })
+                  : t("activity.log.emptyFilteredDesc")
+            }
+            action={resetActions}
+          />
+        ) : (
+          <EmptyState icon={ScrollTextIcon} title={t("activity.log.empty")} />
+        )
       ) : (
         <>
-          <ul className="divide-y divide-border/70">
+          <ul className="divide-y divide-border/70" aria-busy={events.isFetching}>
             {rows.map((e) => (
               <EventRow key={e.id} event={e} />
             ))}
           </ul>
           {events.hasNextPage && (
-            <Button variant="outline" className="self-center" onClick={() => void events.fetchNextPage()} disabled={events.isFetchingNextPage}>
-              {events.isFetchingNextPage && <Spinner data-icon="inline-start" />}
+            <Button variant="outline" className="self-center" loading={events.isFetchingNextPage} onClick={() => void events.fetchNextPage()}>
               {t("activity.log.older")}
             </Button>
           )}
