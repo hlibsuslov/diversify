@@ -1,25 +1,26 @@
-import { useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { CheckCircle2Icon, TriangleAlertIcon } from "lucide-react";
+import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { CheckCircle2Icon, EyeIcon, EyeOffIcon, TriangleAlertIcon } from "lucide-react";
 import { toast } from "sonner";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { useConfirmSeedBackup, useCreateSeed, useRevealSeed } from "@/hooks/use-vault";
 import { useT, type MessageKey } from "@/lib/i18n";
 import { WordGrid } from "./word-grid";
 
-export type SeedFlowMode = "create" | "import" | "backup";
+/** create / import a phrase; backup = show it and prove it was written down; reveal = only show an already backed-up phrase. */
+export type SeedFlowMode = "create" | "import" | "backup" | "reveal";
 type Step = "start" | "write" | "verify" | "done";
 
 const TITLES: Record<SeedFlowMode, MessageKey> = {
   create: "wallets.security.seed.titleCreate",
   import: "wallets.security.seed.titleImport",
   backup: "wallets.security.seed.titleBackup",
+  reveal: "wallets.security.seed.titleReveal",
 };
 
 const splitWords = (phrase: string) => phrase.trim().toLowerCase().split(/\s+/).filter(Boolean);
@@ -85,17 +86,21 @@ export function SeedFlow({ mode, onClose, inline = false, onBackedUp, onLater }:
       if (mode === "create") {
         const res = await create.mutateAsync({ mode: "generate", words: count === "12" ? 12 : 24 });
         setWords(splitWords(res.mnemonic));
+        create.reset();
         setStep("write");
       } else if (mode === "import") {
         const list = splitWords(typed);
         if (![12, 15, 18, 21, 24].includes(list.length)) return setError(t("wallets.security.seed.wordCount"));
         await create.mutateAsync({ mode: "import", mnemonic: list.join(" ") });
+        create.reset();
         setWords(list);
         setStep("verify");
         setTyped("");
       } else {
         const res = await revealSeed.mutateAsync(password);
         setWords(splitWords(res.mnemonic));
+        // Keep the phrase in this component's state only: drop the mutation's copy of it and of the password.
+        revealSeed.reset();
         setPassword("");
         setStep("write");
       }
@@ -110,7 +115,7 @@ export function SeedFlow({ mode, onClose, inline = false, onBackedUp, onLater }:
       <Heading inline={inline} title={t(TITLES[mode])}>
         {step === "start" && mode === "create" && t("wallets.security.seed.introCreate")}
         {step === "start" && mode === "import" && t("wallets.security.seed.introImport")}
-        {step === "start" && mode === "backup" && t("wallets.security.seed.introBackup")}
+        {step === "start" && (mode === "backup" || mode === "reveal") && t("wallets.security.seed.introBackup")}
         {step === "write" && t("wallets.security.seed.introWrite")}
         {step === "verify" && t("wallets.security.seed.introVerify")}
         {step === "done" && t("wallets.security.seed.introDone")}
@@ -156,11 +161,12 @@ export function SeedFlow({ mode, onClose, inline = false, onBackedUp, onLater }:
               <FieldDescription>{t("wallets.security.seed.phraseHelp")}</FieldDescription>
             </Field>
           )}
-          {mode === "backup" && (
+          {(mode === "backup" || mode === "reveal") && (
             <Field>
               <FieldLabel htmlFor="seed-password">{t("auth.vault.masterPassword")}</FieldLabel>
               <Input
                 id="seed-password"
+                size="xl"
                 type="password"
                 autoComplete="current-password"
                 autoFocus
@@ -174,8 +180,7 @@ export function SeedFlow({ mode, onClose, inline = false, onBackedUp, onLater }:
             <Button type="button" variant="outline" onClick={onClose}>
               {inline ? t("common.back") : t("common.cancel")}
             </Button>
-            <Button type="submit" disabled={pending || (mode === "import" && !typed.trim()) || (mode === "backup" && !password)}>
-              {pending && <Spinner data-icon="inline-start" />}
+            <Button type="submit" disabled={(mode === "import" && !typed.trim()) || ((mode === "backup" || mode === "reveal") && !password)} loading={pending}>
               {mode === "create"
                 ? t("wallets.security.seed.submitCreate")
                 : mode === "import"
@@ -187,17 +192,16 @@ export function SeedFlow({ mode, onClose, inline = false, onBackedUp, onLater }:
       )}
 
       {step === "write" && (
-        <div className="flex flex-col gap-4">
-          <Alert variant="warning">
-            <TriangleAlertIcon />
-            <AlertTitle>{t("wallets.security.seed.warningTitle")}</AlertTitle>
-            <AlertDescription>{t("wallets.security.seed.warning")}</AlertDescription>
-          </Alert>
-          <WordGrid words={words} />
-          <Actions inline={inline}>
-            <Button onClick={() => setStep("verify")}>{t("wallets.security.seed.written")}</Button>
-          </Actions>
-        </div>
+        <Write
+          inline={inline}
+          words={words}
+          reveal={mode === "reveal"}
+          onWritten={() => setStep("verify")}
+          onDone={() => {
+            setWords([]);
+            onClose();
+          }}
+        />
       )}
 
       {step === "verify" && (
@@ -237,6 +241,59 @@ export function SeedFlow({ mode, onClose, inline = false, onBackedUp, onLater }:
         </div>
       )}
     </>
+  );
+}
+
+/**
+ * The words, hidden until the owner asks for them, hidden again with one press or as soon as the tab goes to the
+ * background. Hidden means not in the page at all, not blurred. Nothing is copied to the clipboard.
+ */
+function Write({ inline, words, reveal, onWritten, onDone }: { inline: boolean; words: string[]; reveal: boolean; onWritten: () => void; onDone: () => void }) {
+  const t = useT();
+  const [shown, setShown] = useState(false);
+  const [seen, setSeen] = useState(false);
+
+  useEffect(() => {
+    const hide = () => {
+      if (document.visibilityState === "hidden") setShown(false);
+    };
+    document.addEventListener("visibilitychange", hide);
+    return () => document.removeEventListener("visibilitychange", hide);
+  }, []);
+
+  return (
+    <div className="flex flex-col gap-4">
+      <Alert variant="warning">
+        <TriangleAlertIcon />
+        <AlertTitle>{t("wallets.security.seed.warningTitle")}</AlertTitle>
+        <AlertDescription>{t("wallets.security.seed.warning")}</AlertDescription>
+      </Alert>
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+        <p className="text-sm text-muted-foreground" aria-live="polite">
+          {shown ? t("wallets.security.seed.shownNote") : t("wallets.security.seed.hiddenNote")}
+        </p>
+        <Button
+          variant="outline"
+          onClick={() => {
+            setShown(!shown);
+            setSeen(true);
+          }}
+        >
+          {shown ? <EyeOffIcon data-icon="inline-start" /> : <EyeIcon data-icon="inline-start" />}
+          {shown ? t("wallets.security.seed.hideWords") : t("wallets.security.seed.showWords")}
+        </Button>
+      </div>
+      <WordGrid words={words} hidden={!shown} />
+      <Actions inline={inline}>
+        {reveal ? (
+          <Button onClick={onDone}>{t("common.done")}</Button>
+        ) : (
+          <Button disabled={!seen} onClick={onWritten}>
+            {t("wallets.security.seed.written")}
+          </Button>
+        )}
+      </Actions>
+    </div>
   );
 }
 
@@ -287,6 +344,7 @@ function Verify({
             <FieldLabel htmlFor={`verify-${p}`}>{t("wallets.security.seed.word", { n: p + 1 })}</FieldLabel>
             <Input
               id={`verify-${p}`}
+              size="xl"
               ref={i === 0 ? first : undefined}
               value={answers[p] ?? ""}
               onChange={(e) => setAnswers((a) => ({ ...a, [p]: e.target.value }))}
@@ -310,8 +368,7 @@ function Verify({
         <Button type="button" variant="outline" onClick={onBack}>
           {t("common.back")}
         </Button>
-        <Button type="submit" disabled={pending || positions.some((p) => !(answers[p] ?? "").trim())}>
-          {pending && <Spinner data-icon="inline-start" />}
+        <Button type="submit" disabled={positions.some((p) => !(answers[p] ?? "").trim())} loading={pending}>
           {t("wallets.security.seed.confirm")}
         </Button>
       </Actions>

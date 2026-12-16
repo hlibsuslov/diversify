@@ -18,6 +18,7 @@ import { SegmentedControl, SegmentedControlItem } from "@/components/ui/segmente
 import { CopyButton } from "@/components/common/copy-button";
 import { ACCOUNT_STATE_LABEL, accountState, KIND_LABEL, STREAM_DOT, STREAM_LABEL } from "@/components/layout/account-status";
 import { SignInWalletsPanel } from "@/features/auth/sign-in-wallets-panel";
+import { VaultStateBadge } from "@/features/wallets/security/vault-state";
 import { useStreamStatus } from "@/hooks/use-live-stream";
 import { useLogout, useSession } from "@/hooks/use-session";
 import { useSettings } from "@/hooks/use-settings";
@@ -138,7 +139,7 @@ function VaultSection() {
           label={
             <>
               {t("wallets.security.vaultTitle")}
-              {v && <Badge variant={v.unlocked ? "success" : "neutral"}>{v.unlocked ? t("wallets.security.unlocked") : t("wallets.security.locked")}</Badge>}
+              {v && <VaultStateBadge unlocked={v.unlocked} />}
             </>
           }
           help={v?.autoUnlock ? t("wallets.security.autoUnlock") : t("wallets.security.lockHint")}

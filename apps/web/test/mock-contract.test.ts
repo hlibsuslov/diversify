@@ -37,6 +37,7 @@ const FLAGS = [
   "bulk",
   "noseed",
   "unbacked",
+  "passkeys",
   "strategies-2",
   "tg-active",
   "tg-error",
@@ -128,7 +129,7 @@ describe("route map", () => {
 describe("mock answers match the API schemas", () => {
   it.each(Object.entries(ROUTES))("%s", async (route, contract) => {
     const method = route.split(" ")[0]!;
-    const call = await loadMock();
+    const call = await loadMock(contract.flags ?? []);
     const samples = await contract.samples(await readSeed(call), call);
     expect(samples.length, "at least one request to send").toBeGreaterThan(0);
     for (const { path, body } of samples) {

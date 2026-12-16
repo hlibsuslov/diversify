@@ -51,8 +51,14 @@ export function useConfirmSeedBackup() {
   });
 }
 
+/** A change removes every passkey on the server, so the vault queries (passkeys included) are read again afterwards. */
 export function useChangePassword() {
-  return useMutation({ ...secret, mutationFn: (v: { current: string; next: string }) => api.post<void>("/vault/password", v) });
+  const qc = useQueryClient();
+  return useMutation({
+    ...secret,
+    mutationFn: (v: { current: string; next: string }) => api.post<void>("/vault/password", v),
+    onSuccess: () => qc.invalidateQueries({ queryKey: qk.vault }),
+  });
 }
 
 export function useBackupVault() {

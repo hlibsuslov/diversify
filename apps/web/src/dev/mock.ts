@@ -1,6 +1,7 @@
 /**
  * Dev-only in-memory API. Enabled with VITE_MOCK=1 (see main.tsx); never part of a production bundle.
  * Query flags on first load: ?mock=signin,setup,vault-new,vault-locked,live,kill,empty,error,bulk
+ * (passkeys: three registered passkeys, two sharing a name, one never used, one made on another host)
  */
 import {
   basketDiffIsEmpty,
@@ -1927,6 +1928,29 @@ route("POST", "/wallets/:id/reveal", ({ params, body }) => {
     ? { privateKey: `${seed.hex(10)}3xKq${seed.hex(20)}`.replace(/[0-9a-f]{4}/g, "Zq7K"), format: "base58" }
     : { privateKey: `0x${seed.hex(64)}`, format: "hex" };
 });
+/** Synthetic passkeys for ?mock=passkeys (ids are made-up base64url, not real credentials). */
+let passkeys = flags.has("passkeys")
+  ? [
+      {
+        id: "mK3vT9qXc1Yb7LpA2dZr",
+        name: "YubiKey",
+        rpId: "localhost",
+        createdAt: "2026-11-12T09:30:00.000Z",
+        lastUsedAt: "2026-12-12T18:05:00.000Z",
+        usableHere: true,
+      },
+      { id: "Qw8nR2sJf5Hk0UeV4xTa", name: "YubiKey", rpId: "localhost", createdAt: "2026-11-20T14:10:00.000Z", lastUsedAt: null, usableHere: true },
+      {
+        id: "Zp6cL1mWy3Gd9NoB8vEs",
+        name: "MacBook Pro Touch ID in the home office, second floor desk by the window",
+        rpId: "panel.example.org",
+        createdAt: "2026-10-02T08:00:00.000Z",
+        lastUsedAt: "2026-10-30T21:45:00.000Z",
+        usableHere: false,
+      },
+    ]
+  : [];
+
 route("POST", "/vault/seed", ({ body }) => {
   phrase = body.mode === "import" ? String(body.mnemonic).split(/\s+/) : makePhrase(body.words ?? 24);
   db.vault.hasSeed = true;
@@ -1944,7 +1968,14 @@ route("POST", "/vault/seed/confirm-backup", () => {
 });
 route("POST", "/vault/password", ({ body }) => {
   if (body.current === "wrong") throw new MockHttpError(401, "bad_password", "The current password is not correct.");
+  passkeys = []; // as on the server: a new password drops every passkey
   return { ok: true };
+});
+route("GET", "/vault/passkeys", () => passkeys);
+route("DELETE", "/vault/passkeys/:id", ({ params }) => {
+  if (!passkeys.some((p) => p.id === params.id)) throw new MockHttpError(404, "not_found", "No such passkey.");
+  passkeys = passkeys.filter((p) => p.id !== params.id);
+  return passkeys;
 });
 route("POST", "/vault/backup", ({ body }) => {
   if (body.password === "wrong") throw new MockHttpError(401, "bad_password", "That password is not correct.");

@@ -2,8 +2,14 @@ import { expect, type Page } from "@playwright/test";
 import { expectCurrentPage } from "./app.ts";
 import { t, tPattern } from "./i18n.ts";
 
-/** The recovery phrase as the word grid shows it, in order. */
+/**
+ * The recovery phrase as the word grid shows it, in order. The words start hidden (not in the page at all): this checks
+ * that, then presses "Show words" to read them.
+ */
 export async function words(page: Page): Promise<string[]> {
+  await expect(page.getByRole("list", { name: t("wallets.security.seed.gridHiddenLabel") })).toBeVisible();
+  await expect(page.getByRole("button", { name: t("wallets.security.seed.written") })).toBeDisabled();
+  await page.getByRole("button", { name: t("wallets.security.seed.showWords") }).click();
   const items = page.getByRole("list", { name: t("wallets.security.seed.gridLabel") }).getByRole("listitem");
   await expect(items.first()).toBeVisible();
   return (await items.allInnerTexts()).map((text) => text.trim().split(/\s+/).at(-1) ?? "");
