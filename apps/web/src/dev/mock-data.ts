@@ -1574,7 +1574,8 @@ export function buildSettings(): Settings {
     liveAllowedByEnv: true,
     killSwitch: false,
     gasReserve: { ethereum: CHAINS.ethereum.defaultGasReserve, bsc: CHAINS.bsc.defaultGasReserve, solana: CHAINS.solana.defaultGasReserve },
-    confirmations: { ethereum: 3, bsc: 5, solana: 1 },
+    // Like the server (db/store.ts defaultSettings): a number for every chain, its default unless the owner changed it.
+    confirmations: Object.fromEntries(Object.values(CHAINS).map((c) => [c.key, c.defaultConfirmations])),
     marketData: { dexscreener: true, tokenLists: true, jupiterTokens: true },
     maxDepositAgeSec: 900,
     globalMaxTradeUsd: 5000,

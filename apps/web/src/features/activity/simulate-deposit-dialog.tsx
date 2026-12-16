@@ -8,11 +8,11 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Field, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Spinner } from "@/components/ui/spinner";
 import { ChainIcon } from "@/components/common/chain-icon";
 import { TokenPicker } from "@/components/common/token-picker";
 import { useSettings } from "@/hooks/use-settings";
 import { useSimulateDeposit } from "@/hooks/use-activity";
+import { useStrategies } from "@/hooks/use-strategies";
 import { useAssetMeta } from "@/hooks/use-tokens";
 import { useWallets } from "@/hooks/use-wallets";
 import { useT } from "@/lib/i18n";
@@ -23,6 +23,7 @@ export function SimulateDepositDialog() {
   const wallets = useWallets();
   const settings = useSettings();
   const simulate = useSimulateDeposit();
+  const strategies = useStrategies();
   const [walletId, setWalletId] = useState("");
   const [asset, setAsset] = useState<string>(NATIVE);
   const [amount, setAmount] = useState("");
@@ -31,6 +32,9 @@ export function SimulateDepositDialog() {
   const eligible = (wallets.data ?? []).filter((w) => w.role === "deposit");
   const wallet = eligible.find((w) => w.id === walletId);
   const meta = useAssetMeta(wallet?.chain ?? "mock", wallet ? asset : null);
+  // Who could react, said before the action: the running strategies on this wallet. Whether each one takes this token is
+  // the engine's call (what it pays with, what its basket holds), so the line names them without promising a buy.
+  const running = wallet ? (strategies.data ?? []).filter((s) => s.enabled && s.walletId === wallet.id) : [];
 
   async function submit(e: FormEvent) {
     e.preventDefault();
@@ -129,13 +133,17 @@ export function SimulateDepositDialog() {
               />
             </Field>
           </FieldGroup>
+          {wallet && strategies.data && (
+            <p className="text-sm text-muted-foreground" data-testid="sim-strategies">
+              {running.length > 0 ? t("activity.sim.strategies", { names: running.map((s) => s.name).join(", ") }) : t("activity.sim.noStrategies")}
+            </p>
+          )}
           {error && <FieldError role="alert">{error}</FieldError>}
           <DialogFooter>
             <Button type="button" variant="outline" onClick={() => setOpen(false)}>
               {t("common.cancel")}
             </Button>
-            <Button type="submit" disabled={!wallet || !amount.trim() || simulate.isPending}>
-              {simulate.isPending && <Spinner data-icon="inline-start" />}
+            <Button type="submit" disabled={!wallet || !amount.trim()} loading={simulate.isPending}>
               {t("activity.sim.trigger")}
             </Button>
           </DialogFooter>

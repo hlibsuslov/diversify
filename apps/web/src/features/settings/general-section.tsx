@@ -34,7 +34,7 @@ export default function GeneralSection() {
       ) : (
         <>
           <TradingModeCard settings={s} />
-          <SettingsForm key={key} settings={s} part="general" />
+          <SettingsForm key={key} settings={s} />
           <VenuesCard settings={s} />
           <CrossChainCard key={JSON.stringify(s.crossChain)} settings={s} />
         </>
