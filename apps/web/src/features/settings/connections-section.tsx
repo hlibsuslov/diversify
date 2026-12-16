@@ -12,11 +12,11 @@ export default function ConnectionsSection() {
   const t = useT();
   const { hash, state } = useLocation();
   const ready = useProviders().isSuccess;
-  // Sent here from another settings page (a venue without its key): a way back to where the owner came from.
+  // Sent here from another settings page (a venue without its key, a chain's nodes in Data sources): a way back.
   const back = typeof (state as { back?: unknown } | null)?.back === "string" ? (state as { back: string }).back : null;
 
   useEffect(() => {
-    if (ready && hash) document.getElementById(hash.slice(1))?.scrollIntoView({ block: "start" });
+    if (ready && hash) document.getElementById(decodeURIComponent(hash.slice(1)))?.scrollIntoView({ block: "start" });
   }, [ready, hash]);
 
   return (
@@ -25,7 +25,7 @@ export default function ConnectionsSection() {
         <Button asChild variant="outline" size="lg" className="self-start">
           <Link to={back}>
             <ArrowLeftIcon data-icon="inline-start" aria-hidden="true" />
-            {t("settings.connections.backToTrading")}
+            {t(back.startsWith("/settings/sources") ? "settings.connections.backToSources" : "settings.connections.backToTrading")}
           </Link>
         </Button>
       )}

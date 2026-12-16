@@ -103,6 +103,15 @@ const db = {
   addressBook: empty ? ([] as AddressBookEntry[]) : seed.buildAddressBook(),
   telegram: seed.buildTelegram(flags.has("tg-active") ? "active" : flags.has("tg-error") ? "error" : flags.has("tg-waiting") ? "waiting_for_start" : "off"),
 };
+/** The public endpoint each chain starts with, to fall back to when the owner's own list is cleared. */
+const DEFAULT_RPC_HOST: Record<string, string | null> = Object.fromEntries(db.chains.map((c) => [c.key, c.rpcHost]));
+/** The host a chain reports as in use: the first of the owner's own endpoints, else its public default. */
+function syncRpcHosts() {
+  for (const c of db.chains) {
+    const first = db.settings.sources.rpc[c.key]?.[0];
+    c.rpcHost = first ? new URL(first).host : (DEFAULT_RPC_HOST[c.key] ?? null);
+  }
+}
 if (flags.has("live")) db.settings.tradingMode = "live";
 if (flags.has("kill")) db.settings.killSwitch = true;
 
@@ -333,16 +342,15 @@ route("GET", "/settings", () => db.settings);
 route("PATCH", "/settings", ({ body }) => Object.assign(db.settings, body));
 route("PATCH", "/settings/sources", ({ body }) => {
   Object.assign(db.settings.sources, cleanSources(body));
-  for (const c of db.chains) {
-    const first = db.settings.sources.rpc[c.key]?.[0];
-    if (first) c.rpcHost = new URL(first).host;
-  }
+  syncRpcHosts();
   return db.settings;
 });
-// Pretends to ping a node: "down" or "wrong" in the URL fails, anything else answers.
+// Pretends to ping a node: "down", "slow", "denied" or "wrong" in the URL fails, anything else answers.
 route("POST", "/settings/sources/rpc-test", ({ body }) => {
   const url = String(body.url);
   if (/down/i.test(url)) return { ok: false, blockHeight: null, latencyMs: null, error: "Cannot connect (ECONNREFUSED)" };
+  if (/slow/i.test(url)) return { ok: false, blockHeight: null, latencyMs: null, error: "No answer within 8 s" };
+  if (/denied/i.test(url)) return { ok: false, blockHeight: null, latencyMs: null, error: "HTTP 401" };
   if (/wrong/i.test(url)) return { ok: false, blockHeight: null, latencyMs: null, error: "Wrong network: chain id 11155111, expected 1 (Ethereum)" };
   return { ok: true, blockHeight: String(21_402_118 + url.length), latencyMs: 24 + (url.length % 7) * 17, error: null };
 });
@@ -1793,8 +1801,11 @@ const PROVIDER_KEYS = {
 type ProviderKeyId = keyof typeof PROVIDER_KEYS;
 const providerKeyIds = Object.keys(PROVIDER_KEYS) as ProviderKeyId[];
 const providerEnv: Partial<Record<ProviderKeyId, string>> = { coingecko: "cg-demo-env-7f3a" };
-const providerSaved = { rpc: {} as Record<string, string[]>, keys: {} as Partial<Record<ProviderKeyId, string>> };
-const providerAtStart = JSON.stringify(providerSaved);
+// RPC lists live in the data sources (settings.sources.rpc), as on the server: Connections and Data sources share them.
+const providerSaved = { keys: {} as Partial<Record<ProviderKeyId, string>> };
+// Jupiter and Uniswap keys apply at once (the drivers are rebuilt); Pyth and CoinGecko wait for a restart, as on the server.
+const restartKeys = () => JSON.stringify([providerSaved.keys.pyth, providerSaved.keys.coingecko]);
+const providerAtStart = restartKeys();
 
 const maskKey = (key: string) => (key.length <= 8 ? "••••" : `••••${key.slice(-4)}`);
 function maskUrl(url: string): string {
@@ -1808,14 +1819,16 @@ function maskUrl(url: string): string {
 const validRpcUrl = (url: string) => /^(https?|wss):\/\/[^\s/]+/.test(url);
 const rpcEnvName = (chain: string) => `DIVERSIFY_RPC_${chain.toUpperCase().replace("-", "_")}`;
 const providerChains = () => db.chains.filter((c) => c.enabled && c.kind !== "mock");
+const ownRpc = (chain: string): string[] => db.settings.sources.rpc[chain as ChainKey] ?? [];
 const rpcUrlsOf = (chain: string) => {
-  const host = db.chains.find((c) => c.key === chain)?.rpcHost;
-  return providerSaved.rpc[chain] ?? (host ? [`https://${host}`] : []);
+  const own = ownRpc(chain);
+  const host = DEFAULT_RPC_HOST[chain];
+  return own.length ? own : host ? [`https://${host}`] : [];
 };
 
 function providerView() {
   const rpc = providerChains().map((c) => {
-    const saved = providerSaved.rpc[c.key] ?? [];
+    const saved = ownRpc(c.key);
     const urls = rpcUrlsOf(c.key);
     return {
       id: `rpc:${c.key}`,
@@ -1846,7 +1859,7 @@ function providerView() {
       effect: `DIVERSIFY_${id.toUpperCase()}_API_KEY`,
     };
   });
-  return { items: [...rpc, ...keys], restartRequired: JSON.stringify(providerSaved) !== providerAtStart };
+  return { items: [...rpc, ...keys], restartRequired: restartKeys() !== providerAtStart };
 }
 
 route("GET", "/providers", () => providerView());
@@ -1854,9 +1867,10 @@ route("PUT", "/providers", ({ body }) => {
   for (const [chain, urls] of Object.entries<string[]>(body.rpc ?? {})) {
     if (!Object.hasOwn(CHAINS, chain) || chain === "mock") throw new MockHttpError(400, "bad_chain", `Unknown chain ${chain}`);
     if (urls.some((u) => !validRpcUrl(u))) throw new MockHttpError(400, "bad_url", "An RPC endpoint must be an http(s) or wss URL");
-    if (urls.length) providerSaved.rpc[chain] = urls.map((u) => u.trim());
-    else delete providerSaved.rpc[chain];
+    if (urls.length) db.settings.sources.rpc[chain as ChainKey] = urls.map((u) => u.trim());
+    else delete db.settings.sources.rpc[chain as ChainKey];
   }
+  syncRpcHosts();
   for (const id of providerKeyIds) {
     const value = body[`${id}ApiKey`];
     if (value === null) delete providerSaved.keys[id];

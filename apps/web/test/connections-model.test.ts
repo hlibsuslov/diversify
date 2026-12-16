@@ -4,7 +4,22 @@
  */
 import { ProviderSettingsUpdate } from "@diversify/shared";
 import { describe, expect, it } from "vitest";
-import { chainOf, hostOf, MAX_KEY, MAX_RPC, parseDraft, saveBody, splitLines } from "../src/features/settings/connections-model.ts";
+import {
+  addEntries,
+  chainOf,
+  hostOf,
+  listChanged,
+  MAX_KEY,
+  MAX_RPC,
+  maskHost,
+  maskRpcUrl,
+  moveEntry,
+  newEntry,
+  parseDraft,
+  saveBody,
+  splitLines,
+  testOutcome,
+} from "../src/features/settings/connections-model.ts";
 
 describe("lines of an RPC list", () => {
   it("drops blank lines and surrounding spaces, and reads both kinds of line break", () => {
@@ -48,6 +63,10 @@ describe("a typed key", () => {
     expect(parseDraft("key", "k".repeat(MAX_KEY)).error).toBeNull();
     expect(parseDraft("key", "k".repeat(MAX_KEY + 1)).error).toBe("keyTooLong");
   });
+
+  it("refuses the masked value copied from the list, so the dots never replace the real key", () => {
+    expect(parseDraft("key", "••••1234").error).toBe("masked");
+  });
 });
 
 describe("the body of a save", () => {
@@ -60,6 +79,7 @@ describe("the body of a save", () => {
     expect(saveBody("jupiter", ["k1"])).toEqual({ jupiterApiKey: "k1" });
     expect(saveBody("pyth", ["k2"])).toEqual({ pythApiKey: "k2" });
     expect(saveBody("coingecko", ["k3"])).toEqual({ coingeckoApiKey: "k3" });
+    expect(saveBody("uniswap", ["k4"])).toEqual({ uniswapApiKey: "k4" });
     expect(saveBody("jupiter", null)).toEqual({ jupiterApiKey: null });
   });
 
@@ -82,6 +102,74 @@ describe("naming what was typed", () => {
 
   it("shows only the host of a URL, never a key in its path or query", () => {
     expect(hostOf("https://eth-mainnet.g.alchemy.com/v2/SECRET?apikey=SECRET")).toBe("eth-mainnet.g.alchemy.com");
-    expect(hostOf("garbage SECRET")).toBe("•••");
+    expect(hostOf("garbage SECRET")).toBe("••••");
+  });
+
+  it("hides a key in the path, the query, the user part or a key-like subdomain, and keeps a plain host whole", () => {
+    expect(maskRpcUrl("https://eth-mainnet.g.alchemy.com/v2/SECRET")).toBe("https://eth-mainnet.g.alchemy.com/••••");
+    expect(maskRpcUrl("https://rpc.example.org/?apikey=SECRET")).toBe("https://rpc.example.org/••••");
+    expect(maskRpcUrl("https://ethereum-rpc.publicnode.com")).toBe("https://ethereum-rpc.publicnode.com");
+    expect(maskRpcUrl("https://a1b2c3d4e5f6a7b8c9d0.solana-mainnet.quiknode.pro/x9y8/")).toBe("https://••••.solana-mainnet.quiknode.pro/••••");
+    expect(maskRpcUrl("not a url SECRET")).toBe("••••");
+    // The server's own mask goes through unchanged.
+    expect(maskRpcUrl("https://rpc.example.org/••••")).toBe("https://rpc.example.org/••••");
+  });
+
+  it("keeps an ordinary subdomain, and a two-label host", () => {
+    expect(maskHost("bsc-dataseed.bnbchain.org")).toBe("bsc-dataseed.bnbchain.org");
+    expect(maskHost("mainnet.helius-rpc.com")).toBe("mainnet.helius-rpc.com");
+    expect(maskHost("a1b2c3d4e5f6a7b8c9d0.com")).toBe("a1b2c3d4e5f6a7b8c9d0.com");
+  });
+});
+
+describe("the RPC list editor", () => {
+  const list = () => ["https://a.example.org/k1", "https://a.example.org/k2", "https://b.example.org"].map(newEntry);
+
+  it("moves an entry up or down, and leaves the list alone at either end", () => {
+    const l = list();
+    expect(moveEntry(l, 2, -1).map((e) => e.url)).toEqual([l[0]!.url, l[2]!.url, l[1]!.url]);
+    expect(moveEntry(l, 0, 1).map((e) => e.id)).toEqual([l[1]!.id, l[0]!.id, l[2]!.id]);
+    expect(moveEntry(l, 0, -1)).toEqual(l);
+    expect(moveEntry(l, 2, 1)).toEqual(l);
+  });
+
+  it("adds pasted lines at the end with fresh ids, and refuses a bad line, a repeat or a sixth endpoint", () => {
+    const l = list();
+    const added = addEntries(l, "https://c.example.org\n\nhttps://d.example.org/key");
+    expect(added.error).toBeNull();
+    expect(added.list.map((e) => e.url).slice(3)).toEqual(["https://c.example.org", "https://d.example.org/key"]);
+    expect(new Set(added.list.map((e) => e.id)).size).toBe(5);
+    expect(addEntries(l, "https://c.example.org\nnot a url").error).toBe("invalidUrl");
+    // Same host, another key: a different endpoint. The very same URL: a repeat.
+    expect(addEntries(l, "https://a.example.org/k3").error).toBeNull();
+    expect(addEntries(l, "https://a.example.org/k1").error).toBe("duplicate");
+    expect(addEntries(l, "https://c.example.org\nhttps://c.example.org").error).toBe("duplicate");
+    expect(addEntries(l, "https://c.example.org\nhttps://d.example.org\nhttps://e.example.org").error).toBe("tooMany");
+    expect(addEntries(l, "  ")).toEqual({ list: l, error: null });
+  });
+
+  it("tells an edited list from the saved one, order included", () => {
+    const l = list();
+    const saved = l.map((e) => e.url);
+    expect(listChanged(saved, l)).toBe(false);
+    expect(listChanged(saved, moveEntry(l, 0, 1))).toBe(true);
+    expect(listChanged(saved, l.slice(1))).toBe(true);
+    expect(listChanged([], [])).toBe(false);
+  });
+});
+
+describe("what a check found", () => {
+  it("reads the server's messages into kinds the panel can name in any language", () => {
+    expect(testOutcome(true, "OK")).toBe("ok");
+    expect(testOutcome(false, "No answer within 8 s")).toBe("timeout");
+    expect(testOutcome(false, "The operation was aborted due to timeout")).toBe("timeout");
+    expect(testOutcome(false, "HTTP 401 (the key is refused)")).toBe("auth");
+    expect(testOutcome(false, "HTTP 403")).toBe("auth");
+    expect(testOutcome(false, "HTTP 429 (rate limited)")).toBe("rateLimited");
+    expect(testOutcome(false, "Wrong network: chain id 11155111, expected 1 (Ethereum)")).toBe("wrongNetwork");
+    expect(testOutcome(false, "Cannot connect (ECONNREFUSED)")).toBe("unreachable");
+    expect(testOutcome(false, "fetch failed")).toBe("unreachable");
+    expect(testOutcome(false, "HTTP 500")).toBe("failed");
+    expect(testOutcome(false, null)).toBe("failed");
   });
 });

@@ -9,8 +9,9 @@ import { MAINNET_KEYS, ORDERED_CHAIN_KEYS } from "@/lib/chains";
 import { useT } from "@/lib/i18n";
 import { SettingsPage } from "./settings-section";
 import { SourcesForm } from "./sources-form";
+import { RpcNodesSummary } from "./sources-rpc";
 
-/** Your own explorers, contract checkers and RPC nodes instead of ours or third parties'. */
+/** Your own explorers and contract checkers instead of ours or third parties', and where each chain's RPC nodes stand. */
 export default function SourcesSection() {
   const t = useT();
   const settings = useSettings();
@@ -29,14 +30,12 @@ export default function SourcesSection() {
     ? ORDERED_CHAIN_KEYS.filter(
         (k) =>
           CHAINS[k].kind !== "mock" &&
-          (status.length === 0 ? MAINNET_KEYS.includes(k) : status.some((c) => c.key === k && c.enabled) || k in s.sources.explorers || k in s.sources.rpc),
-      ).map((key) => ({
-        key,
-        rpcHost: status.find((c) => c.key === key)?.rpcHost ?? null,
-      }))
+          (status.length === 0 ? MAINNET_KEYS.includes(k) : status.some((c) => c.key === k && c.enabled) || k in s.sources.explorers),
+      )
     : [];
-  // The form remounts when the saved sources or the chain list change, so edits always start from the server state.
-  const formKey = s ? JSON.stringify([s.sources, chains]) : "";
+  // The form remounts when the saved sources it edits or the chain list change, so edits always start from the server state.
+  // RPC lists are left out: they are changed in Connections and must not throw away an unsaved explorer edit.
+  const formKey = s ? JSON.stringify([s.sources.explorers, s.sources.checkers, s.sources.aiAssistant, chains]) : "";
 
   return (
     <SettingsPage title={t("settings.sources.nav")} description={t("settings.sources.description")}>
@@ -45,7 +44,10 @@ export default function SourcesSection() {
       ) : settings.isError || !s ? (
         <ErrorState error={settings.error} onRetry={() => void settings.refetch()} />
       ) : (
-        <SourcesForm key={formKey} settings={s} chains={chains} />
+        <>
+          <SourcesForm key={formKey} settings={s} chains={chains} />
+          <RpcNodesSummary />
+        </>
       )}
     </SettingsPage>
   );
