@@ -1,6 +1,6 @@
 # HANDOFF
 
-## 2026-12-16 23:11 — Claude Code (Opus 5.5), branch `feat/ux-ui-redesign` (не запушена, PR нет)
+## 2026-12-16 23:30 — Claude Code (Opus 5.5), branch `feat/ux-ui-redesign` (не запушена, PR нет)
 
 **Что сделано**
 - UX/UI-редизайн веб-панели по ТЗ `ux_ui_redesign_spec/` 01–11 + доработки владельца, по коммиту на этап:
@@ -13,12 +13,13 @@
   иконка, только владелец), E Activity, F меню аккаунта и экраны входа, G центровка (`PAGE.*` в frame.ts, `PageHead`,
   `ux_ui_redesign_spec/12_LAYOUT_ALIGNMENT.md`), правки по security-ревью (адрес пересылки привязан к сети,
   черновик с другим маршрутом денег только предлагается, проверка картинки иконки на клиенте).
-- Проверки на `7c6aebd`: typecheck, biome ci, build — ок; web 739, mcp 185; e2e mock+mobile+real 153/153.
+- H: главный блок Home — итог покупок за всё время, спарклайн нарастающего итога, комиссия за покупку в центах с
+  микро-столбиками по дням, успешность с тонким кольцом, «N из M» стратегий; разбивки «отправлено / оставлено» нет в API
+  (нужно `Analytics.totals.deliveredUsd`).
+- Финальные проверки после слияния H: typecheck, biome ci, build — ок; web 747, mcp 185; e2e mock+mobile+real 157/157.
   Server 2367/2368: `executor-guards.test.ts` «a buy planned before midnight…» падал и до редизайна (зависит от времени).
 
 **Что дальше**
-- Этап H (главный блок Home «Статус и цифры»: итог покупок, спарклайн, комиссия в центах) идёт в worktree
-  `../diversify-home` (ветка `feat/ux-home-status`); после него — слить, полный прогон.
 - Codex `-Cyber` ревью не выполнено: лимит аккаунта до 2026-12-19. Вместо него два ревью Claude (сервер D и вся
   ветка), находок Critical/Important нет. Прогнать `codex-bridge review -Cyber -Base main` после сброса лимита, до PR.
 - PR в `main` — по решению владельца.
