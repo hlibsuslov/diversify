@@ -47,7 +47,7 @@ async function add(icon?: unknown): Promise<{ status: number; body: AddressBookE
   return call("POST", "/api/address-book", { chain: "mock", address: DEST, label: "Cold wallet", password: PASSWORD, ...(icon ? { icon } : {}) });
 }
 
-function apiKey(scope: "read" | "admin"): Record<string, string> {
+function apiKey(scope: "read" | "control" | "admin"): Record<string, string> {
   const secret = `acr_${scope}_key`;
   app.store.db
     .prepare("INSERT INTO api_keys (id, name, scope, key_hash, created_at) VALUES (?, ?, ?, ?, ?)")
@@ -127,6 +127,12 @@ describe("address-book icons", () => {
     expect(await patch(dataUrl("jpeg", Buffer.from("not a jpeg at all")))).toMatchObject({ status: 400, body: { error: "bad_icon" } });
     expect(await patch(dataUrl("png", Buffer.from("GIF89a............")))).toMatchObject({ status: 400, body: { error: "bad_icon" } });
     expect((await patch("data:image/png;base64,iVBORw0KGgo")).status).toBe(400);
+    // Only the exact lower-case form: no other casing, parameters or whitespace inside the base64.
+    const png = dataUrl("png", PNG);
+    expect((await patch(png.replace("image/png", "image/PNG"))).status).toBe(400);
+    expect((await patch(png.replace(";base64", ";charset=utf-8;base64"))).status).toBe(400);
+    expect((await patch(`${png.slice(0, 40)}\n${png.slice(40)}`)).status).toBe(400);
+    expect((await patch(`${png.slice(0, 40)} ${png.slice(40)}`)).status).toBe(400);
     const big = Buffer.concat([Buffer.from(PNG), Buffer.alloc(12 * 1024)]);
     expect(await patch(dataUrl("png", big))).toMatchObject({ status: 400 });
     const justOver = Buffer.concat([Buffer.from(PNG), Buffer.alloc(12 * 1024 - PNG.length + 1)]);
@@ -145,7 +151,7 @@ describe("address-book icons", () => {
 
   it("is the owner's alone: no API key may change an icon, whatever its scope", async () => {
     const { body: entry } = await add();
-    for (const scope of ["read", "admin"] as const) {
+    for (const scope of ["read", "control", "admin"] as const) {
       const res = await call("PATCH", `/api/address-book/${entry.id}`, { icon: glyph }, apiKey(scope));
       expect(res.status, scope).toBe(403);
     }

@@ -13,7 +13,7 @@ import { z } from "zod";
 import type { App } from "../app.ts";
 import type { Store } from "../db/store.ts";
 import { addressBook, BOOK_KEY, inAddressBook } from "../engine/address-book.ts";
-import { HttpError, requireAdmin, type ZodApi } from "./http.ts";
+import { HttpError, requireAdmin, requireOwner, type ZodApi } from "./http.ts";
 import { toHttp } from "./routes-keys.ts";
 
 /** Funds may only leave a wallet towards an address the owner put in the book. */
@@ -57,7 +57,7 @@ export function registerBookRoutes(r: ZodApi, app: App): void {
     "/api/address-book/:id",
     { schema: { params: z.object({ id: z.string() }), body: AddressBookIconUpdate, response: { 200: AddressBookEntry } } },
     async (req) => {
-      requireAdmin(req);
+      requireOwner(req, "change an address-book icon");
       const book = addressBook(app.store);
       const entry = book.find((e) => e.id === req.params.id);
       if (!entry) throw new HttpError(404, "not_found", "Not in the address book");

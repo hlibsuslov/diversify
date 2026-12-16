@@ -256,7 +256,9 @@ function readTools(): Tool[] {
       annotations: READ_ONLY,
       async run(_args, { api }) {
         const entries = await api.get("/api/address-book", z.array(AddressBookEntry));
-        return { text: addressBookText(entries), data: { entries } };
+        // An uploaded picture is the owner's own image and up to 16 KB of base64: agents get only its kind.
+        const safe = entries.map(({ icon, ...e }) => (icon ? { ...e, icon: icon.kind === "image" ? { kind: "image" as const } : icon } : e));
+        return { text: addressBookText(entries), data: { entries: safe } };
       },
     }),
 

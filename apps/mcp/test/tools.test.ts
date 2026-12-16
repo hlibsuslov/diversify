@@ -643,6 +643,40 @@ describe("read tool handlers", () => {
     expect(executions.structuredContent).toMatchObject({ total: 7 });
   });
 
+  it("list_address_book gives agents an uploaded picture's kind only, never its data", async () => {
+    const data = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
+    const { api } = fakeApi({
+      "GET /api/address-book": {
+        body: [
+          {
+            id: "a1",
+            chain: "ethereum",
+            address: "0x2222222222222222222222222222222222222222",
+            label: "Cold",
+            createdAt: "2026-01-01T00:00:00.000Z",
+            icon: { kind: "image", data },
+          },
+          {
+            id: "a2",
+            chain: "ethereum",
+            address: "0x3333333333333333333333333333333333333333",
+            label: "Hot",
+            createdAt: "2026-01-01T00:00:00.000Z",
+            icon: { kind: "glyph", glyph: "flame", tone: "red" },
+          },
+        ],
+      },
+    });
+    const result = await tool("list_address_book").call({}, createToolContext(api));
+    expect(JSON.stringify(result)).not.toContain("iVBORw0KGgo");
+    expect(result.structuredContent).toMatchObject({
+      entries: [
+        { id: "a1", icon: { kind: "image" } },
+        { id: "a2", icon: { kind: "glyph", glyph: "flame", tone: "red" } },
+      ],
+    });
+  });
+
   it("list_address_book and get_settings summarise their data", async () => {
     const settings = {
       tradingMode: "paper",
