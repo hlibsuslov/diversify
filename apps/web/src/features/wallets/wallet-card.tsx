@@ -133,7 +133,7 @@ function Balances({ wallet }: { wallet: Wallet }) {
 }
 
 const ROLE: Record<WalletRole, { label: MessageKey; variant: "success" | "neutral" | "info" }> = {
-  primary: { label: "wallets.card.primary", variant: "success" },
+  primary: { label: "wallets.card.primary", variant: "neutral" },
   strategy: { label: "wallets.card.roleStrategy", variant: "neutral" },
   vault: { label: "wallets.card.roleVault", variant: "info" },
   archived: { label: "wallets.card.roleArchived", variant: "neutral" },
@@ -202,6 +202,7 @@ export function WalletCard({
   const roleMeta = ROLE[role];
   const canReceive = wallet.role === "deposit" && wallet.keySource !== "watch";
   const listed = strategies.length > 0 ? strategies : archived;
+  const manageAlone = !canReceive && !wallet.hasKey;
 
   function togglePause() {
     const enabled = !wallet.enabled;
@@ -218,7 +219,10 @@ export function WalletCard({
         </CardTitle>
         <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1.5">
           <ChainBadge chain={wallet.chain} />
-          <Badge variant={roleMeta.variant}>{t(roleMeta.label)}</Badge>
+          <Badge variant={roleMeta.variant}>
+            {role === "primary" && <StarIcon aria-hidden="true" />}
+            {t(roleMeta.label)}
+          </Badge>
           <Status wallet={wallet} />
         </div>
       </CardHeader>
@@ -280,11 +284,12 @@ export function WalletCard({
               <Button
                 variant="outline"
                 size="lg"
-                className={cn("max-sm:[&_svg]:hidden", !canReceive && !wallet.hasKey && "flex-1")}
+                // Beside Receive and Send on a phone it is the icon alone, so longer words (Ukrainian) keep all three inside the card.
+                className={manageAlone ? "flex-1 max-sm:[&_svg]:hidden" : "max-sm:px-3"}
                 aria-label={t("wallets.card.actions", { label: wallet.label })}
               >
                 <SlidersHorizontalIcon data-icon="inline-start" />
-                {t("wallets.card.manage")}
+                <span className={cn(!manageAlone && "max-sm:sr-only")}>{t("wallets.card.manage")}</span>
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="min-w-52">

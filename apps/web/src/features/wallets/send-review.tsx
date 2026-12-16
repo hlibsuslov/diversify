@@ -1,10 +1,9 @@
 import type { FormEvent, ReactNode } from "react";
-import { ArrowLeftIcon, ShieldAlertIcon } from "lucide-react";
+import { ArrowLeftIcon, ArrowUpFromLineIcon, ShieldAlertIcon } from "lucide-react";
 import { CHAINS, formatUnits, NATIVE, type Balance, type Wallet, type WithdrawEstimate } from "@diversify/shared";
 import { AddressBlock } from "@/components/common/address-block";
 import { ChainIcon } from "@/components/common/chain-icon";
 import { ExpandableDetails } from "@/components/common/expandable-details";
-import { WalletSendIcon } from "@/components/common/financial-icons";
 import { HoldToConfirm } from "@/components/common/hold-to-confirm";
 import { ModeIndicator } from "@/components/common/mode-indicator";
 import { TokenIcon } from "@/components/common/token-icon";
@@ -98,7 +97,7 @@ export function SendReview({ facts, live, newAddress, onPassword, error, pending
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
         <span className="flex items-center gap-2.5 text-sm font-medium">
           <span aria-hidden="true" className="flex size-8 items-center justify-center rounded-lg bg-primary/10 text-primary">
-            <WalletSendIcon className="size-4" />
+            <ArrowUpFromLineIcon className="size-4" />
           </span>
           {t("wallets.transfer.confirmTitle")}
         </span>
@@ -158,7 +157,8 @@ export function SendReview({ facts, live, newAddress, onPassword, error, pending
           </div>
           <dd className="flex min-w-0 flex-col gap-1">
             <span className="flex flex-wrap items-center gap-x-2 gap-y-1 font-medium">
-              {dest.label}
+              {/* A new address without a name is said once, by its tag. */}
+              {(!dest.isNew || newAddress.saveAs.trim() !== "") && dest.label}
               {dest.own && <Badge variant="neutral">{t("wallets.transfer.yourWallet")}</Badge>}
               {dest.primary && <Badge variant="success">{t("wallets.transfer.primaryTag")}</Badge>}
               {dest.isNew && <Badge variant="warning">{t("wallets.transfer.newTag")}</Badge>}
@@ -235,12 +235,9 @@ export function SendReview({ facts, live, newAddress, onPassword, error, pending
               type="password"
               value={newAddress.password}
               onChange={(ev) => onPassword(ev.target.value)}
+              size="xl"
               autoComplete="current-password"
-              aria-describedby="send-password-note"
             />
-            <p id="send-password-note" className="text-xs text-muted-foreground">
-              {t("wallets.transfer.passwordNeeded")}
-            </p>
           </Field>
         </div>
       )}

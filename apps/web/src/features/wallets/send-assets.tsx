@@ -199,13 +199,12 @@ function AmountPanel({ chain, row, onText, onPreset }: { chain: ChainKey; row: A
           <Button
             key={pct}
             type="button"
-            size="sm"
             variant={row.preset === pct ? "secondary" : "outline"}
             aria-pressed={row.preset === pct}
             aria-label={chipLabel(pct, t)}
             disabled={row.estimating || row.sendable <= 0n}
             onClick={() => onPreset(b.asset, pct)}
-            className={cn("h-8", row.preset === pct && "ring-1 ring-primary/40")}
+            className={cn(row.preset === pct && "ring-1 ring-primary/40")}
           >
             {chipText(pct, t)}
           </Button>
@@ -282,7 +281,7 @@ function AssetItem({
             <FieldLabel htmlFor={`${id}-amount`} className="sr-only">
               {t("wallets.transfer.amountOf", { symbol: b.symbol })}
             </FieldLabel>
-            <InputGroup className="h-11">
+            <InputGroup size="xl">
               <InputGroupInput
                 id={`${id}-amount`}
                 inputMode="decimal"
@@ -304,7 +303,7 @@ function AssetItem({
               <Button
                 key={pct}
                 type="button"
-                size="xs"
+                size="sm"
                 variant={row.preset === pct ? "secondary" : "outline"}
                 aria-pressed={row.preset === pct}
                 aria-label={chipLabel(pct, t)}

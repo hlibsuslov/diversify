@@ -28,19 +28,7 @@ function FinanceIcon({ size = 24, className, children, ...props }: IconProps) {
   );
 }
 
-/** Send: a wallet whose top corner opens into an arrow leaving it, up and to the right. */
-export function WalletSendIcon(props: IconProps) {
-  return (
-    <FinanceIcon {...props}>
-      <path d="M20 13v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
-      <path d="M20 13h-3.5a1.5 1.5 0 0 0 0 3H20" />
-      <path d="m13 11 8-8" />
-      <path d="M15 3h6v6" />
-    </FinanceIcon>
-  );
-}
-
-/** Receive: the same wallet with the arrow coming in. */
+/** Receive: a wallet with an arrow coming in. */
 export function WalletReceiveIcon(props: IconProps) {
   return (
     <FinanceIcon {...props}>

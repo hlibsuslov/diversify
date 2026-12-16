@@ -12,8 +12,8 @@ import { formatUsd, shortMiddle } from "@/lib/format";
 import { useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { SendAssets, type AssetRow } from "./send-assets";
-import { entryText, MAX, plain, rowStatus, sendableOf, typed, type Entry, type Planned, type SendMode } from "./send-model";
-import { addressProblem, SendRecipient, useDestinations, type Destination, type NewAddress } from "./send-recipient";
+import { addressProblem, entryText, MAX, plain, rowStatus, sendableOf, typed, type Entry, type Planned, type SendMode } from "./send-model";
+import { SendRecipient, useDestinations, type Destination, type NewAddress } from "./send-recipient";
 import { SendResult, type Sent } from "./send-result";
 import { SendReview, type ReviewFacts } from "./send-review";
 import { TransferProgress, type SendStep } from "./send-stepper";
@@ -260,7 +260,15 @@ function TransferFlow({ wallet, canChange, fromShown, onChange, initialTo, sweep
   const known = newAddress.on && typedAddress && !problem ? [...own, ...saved].find((d) => sameAddress(d.address, typedAddress)) : undefined;
   const dest: Destination | undefined = newAddress.on
     ? typedAddress && !problem
-      ? (known ?? { address: typedAddress, label: t("wallets.transfer.newAddress"), own: false, primary: false, strategies: [], balance: null, isNew: true })
+      ? (known ?? {
+          address: typedAddress,
+          label: newAddress.saveAs.trim() || t("wallets.transfer.newAddress"),
+          own: false,
+          primary: false,
+          strategies: [],
+          balance: null,
+          isNew: true,
+        })
       : undefined
     : [...own, ...saved].find((d) => sameAddress(d.address, to));
 

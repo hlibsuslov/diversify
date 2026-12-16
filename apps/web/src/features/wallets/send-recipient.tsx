@@ -1,19 +1,21 @@
 import { useId, useState } from "react";
-import { ClipboardPasteIcon } from "lucide-react";
-import { CHAINS, formatUnits, NATIVE, type Wallet } from "@diversify/shared";
+import { CheckIcon, ClipboardPasteIcon, TriangleAlertIcon } from "lucide-react";
+import { CHAINS, formatUnits, NATIVE, type ChainKey, type Wallet } from "@diversify/shared";
+import { AddressBlock } from "@/components/common/address-block";
 import { ChainIcon } from "@/components/common/chain-icon";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { FieldError } from "@/components/ui/field";
+import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group";
 import { useAddressBook } from "@/hooks/use-address-book";
 import { useStrategies } from "@/hooks/use-strategies";
 import { useBalancesOf, usePrimaryWallets, useWallets } from "@/hooks/use-wallets";
 import { formatUsd, shortMiddle } from "@/lib/format";
-import { useT } from "@/lib/i18n";
+import { useT, type MessageKey } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { AddressScanner, ScanButton, useCanScanQr } from "./address-scanner";
-import { addressFromText, looksLikeAddress } from "./send-model";
+import { addressFromText, lacksChecksum, linkChainId, otherFamily, type AddressProblem } from "./send-model";
 
 export interface Destination {
   address: string;
@@ -86,7 +88,7 @@ interface Props {
   newAddress: NewAddress;
   onNewAddress: (patch: Partial<NewAddress>) => void;
   /** Why the typed address can't be used. */
-  problem: "format" | "self" | null;
+  problem: AddressProblem | null;
   /** The listed destination that holds the typed address, when it is one the owner already has. */
   known: Destination | undefined;
 }
@@ -94,16 +96,25 @@ interface Props {
 /** Step "To": a wallet of yours or a saved address, never chosen for the owner; or another address, pasted, scanned or typed. */
 export function SendRecipient({ wallet, sweep, own, saved, value, onPick, newAddress, onNewAddress, problem, known }: Props) {
   const t = useT();
+  const id = useId();
   const chain = CHAINS[wallet.chain];
   const canScan = useCanScanQr();
   const [scanning, setScanning] = useState(false);
   const [pasteFailed, setPasteFailed] = useState(false);
+  // Where a pasted address came from when it was not pasted bare: a payment link, maybe for another network. Typing clears it.
+  const [link, setLink] = useState<{ chainId: number | null } | null>(null);
+  const typed = newAddress.address.trim();
+  const otherChain = link?.chainId != null && link.chainId !== chain.evmChainId ? link.chainId : null;
+  const sameName = newAddress.saveAs.trim() && saved.some((d) => d.label.trim().toLowerCase() === newAddress.saveAs.trim().toLowerCase());
 
   async function paste() {
     setPasteFailed(false);
     try {
+      // Only the whitespace around it is dropped; a payment link gives up its address, and the field says so.
       const text = (await navigator.clipboard.readText()).trim();
-      onNewAddress({ address: addressFromText(wallet.chain, text) ?? text });
+      const address = addressFromText(wallet.chain, text);
+      setLink(address && address !== text ? { chainId: linkChainId(text) } : null);
+      onNewAddress({ address: address ?? text });
     } catch {
       setPasteFailed(true);
     }
@@ -111,58 +122,81 @@ export function SendRecipient({ wallet, sweep, own, saved, value, onPick, newAdd
 
   return (
     <div className="flex flex-col gap-3">
-      <p className="text-sm text-muted-foreground">{t("wallets.transfer.recipientHint")}</p>
       <DestinationPicker chain={wallet.chain} own={own} saved={saved} value={newAddress.on ? undefined : value} onChange={(a) => onPick(a)} />
       {!sweep && (
         <div className="flex flex-col gap-2">
-          <Button variant="link" size="sm" className="self-start px-0" aria-expanded={newAddress.on} onClick={() => onNewAddress({ on: !newAddress.on })}>
+          <Button
+            variant="link"
+            size="sm"
+            className="h-auto self-start px-0 py-1 text-left whitespace-normal"
+            aria-expanded={newAddress.on}
+            onClick={() => onNewAddress({ on: !newAddress.on })}
+          >
             {newAddress.on ? t("wallets.transfer.useListed") : t("wallets.transfer.anotherAddress")}
           </Button>
           {newAddress.on && (
-            <div className="flex flex-col gap-2 rounded-lg border p-3">
-              <Input
-                value={newAddress.address}
-                onChange={(ev) => onNewAddress({ address: ev.target.value })}
-                placeholder={t("wallets.transfer.addressPlaceholder", { chain: chain.name })}
-                aria-label={t("wallets.transfer.newAddress")}
-                aria-invalid={problem !== null}
-                className="font-mono text-xs"
-                autoComplete="off"
-                spellCheck={false}
-              />
-              <div className="flex flex-wrap items-center gap-2">
-                <Button type="button" variant="outline" size="sm" aria-label={t("wallets.transfer.pasteAria")} onClick={() => void paste()}>
-                  <ClipboardPasteIcon data-icon="inline-start" />
-                  {t("wallets.transfer.paste")}
-                </Button>
-                {canScan && !scanning && <ScanButton onClick={() => setScanning(true)} />}
-              </div>
-              {pasteFailed && <FieldError role="alert">{t("wallets.transfer.pasteFailed")}</FieldError>}
+            <div className="flex flex-col gap-4 rounded-xl border p-3 sm:p-4">
+              <Field>
+                <FieldLabel htmlFor={`${id}-address`}>{t("wallets.transfer.addressLabel", { chain: chain.name })}</FieldLabel>
+                <InputGroup size="xl">
+                  <InputGroupInput
+                    id={`${id}-address`}
+                    value={newAddress.address}
+                    onChange={(ev) => {
+                      setLink(null);
+                      onNewAddress({ address: ev.target.value });
+                    }}
+                    aria-invalid={problem !== null}
+                    aria-describedby={`${id}-address-state`}
+                    className="font-mono text-[13px] md:text-[13px]"
+                    autoComplete="off"
+                    autoCapitalize="off"
+                    autoCorrect="off"
+                    spellCheck={false}
+                  />
+                  <InputGroupAddon align="inline-end">
+                    <InputGroupButton size="sm" aria-label={t("wallets.transfer.pasteAria")} onClick={() => void paste()}>
+                      <ClipboardPasteIcon />
+                      <span className="max-[380px]:sr-only">{t("wallets.transfer.paste")}</span>
+                    </InputGroupButton>
+                    {canScan && !scanning && <ScanButton onClick={() => setScanning(true)} />}
+                  </InputGroupAddon>
+                </InputGroup>
+                <div id={`${id}-address-state`} className="flex flex-col gap-1.5">
+                  <AddressState chain={wallet.chain} address={typed} problem={problem} known={known} />
+                  {pasteFailed && <FieldError role="alert">{t("wallets.transfer.pasteFailed")}</FieldError>}
+                  {link && !problem && (
+                    <p className={cn("text-sm", otherChain ? "text-warning" : "text-muted-foreground")}>
+                      {otherChain ? t("wallets.transfer.linkOtherNetwork", { id: otherChain }) : t("wallets.transfer.fromLink")}
+                    </p>
+                  )}
+                </div>
+              </Field>
               {scanning && (
                 <AddressScanner
                   chain={wallet.chain}
                   onScan={(address) => {
+                    setLink(null);
                     onNewAddress({ address });
                     setScanning(false);
                   }}
                   onStop={() => setScanning(false)}
                 />
               )}
-              {problem && (
-                <FieldError role="alert">
-                  {t(problem === "self" ? "wallets.transfer.selfAddress" : "wallets.transfer.badAddress", { chain: chain.name })}
-                </FieldError>
-              )}
-              {known && !problem && <p className="text-xs text-muted-foreground">{t("wallets.transfer.knownAddress", { label: known.label })}</p>}
-              <p className="text-xs text-muted-foreground">{t("wallets.transfer.newAddressNote", { chain: chain.name })}</p>
+              {typed && !problem && <AddressBlock address={typed} chain={wallet.chain} verify actions={false} className="rounded-lg bg-muted/50 px-3 py-1.5" />}
               {!known && (
-                <Input
-                  value={newAddress.saveAs}
-                  onChange={(ev) => onNewAddress({ saveAs: ev.target.value })}
-                  placeholder={t("wallets.transfer.saveAs")}
-                  aria-label={t("wallets.transfer.saveAs")}
-                  maxLength={64}
-                />
+                <Field>
+                  <FieldLabel htmlFor={`${id}-save`}>{t("wallets.transfer.saveAs")}</FieldLabel>
+                  <Input
+                    id={`${id}-save`}
+                    size="xl"
+                    value={newAddress.saveAs}
+                    onChange={(ev) => onNewAddress({ saveAs: ev.target.value })}
+                    maxLength={64}
+                    autoComplete="off"
+                  />
+                  {sameName && <FieldDescription>{t("wallets.transfer.sameName")}</FieldDescription>}
+                </Field>
               )}
             </div>
           )}
@@ -172,11 +206,49 @@ export function SendRecipient({ wallet, sweep, own, saved, value, onPick, newAdd
   );
 }
 
-/** What is wrong with a typed address: its shape, or that it is the sending wallet itself. */
-export function addressProblem(wallet: Wallet, address: string): "format" | "self" | null {
-  if (!address) return null;
-  if (!looksLikeAddress(wallet.chain, address)) return "format";
-  return address.toLowerCase() === wallet.address.toLowerCase() ? "self" : null;
+const PROBLEM_TEXT: Record<AddressProblem, MessageKey> = {
+  format: "wallets.transfer.badAddress",
+  network: "wallets.transfer.otherNetwork",
+  checksum: "addressCheck.checksumBad",
+  self: "wallets.transfer.selfAddress",
+};
+
+/**
+ * The result of the local check in one line: why the address is refused, or that it is one of yours, or valid and new (with
+ * a warning when it has no checksum). Before anything is typed, the one hint: which network, and that a transfer is final.
+ */
+function AddressState({
+  chain,
+  address,
+  problem,
+  known,
+}: {
+  chain: ChainKey;
+  address: string;
+  problem: AddressProblem | null;
+  known: Destination | undefined;
+}) {
+  const t = useT();
+  const name = CHAINS[chain].name;
+  if (!address) return <FieldDescription>{t("wallets.transfer.addressHint", { chain: name })}</FieldDescription>;
+  if (problem) {
+    return <FieldError role="alert">{t(PROBLEM_TEXT[problem], { chain: name, family: otherFamily(chain, address) ?? "" })}</FieldError>;
+  }
+  const unchecked = lacksChecksum(chain, address);
+  return (
+    <p role="status" className={cn("flex items-start gap-1.5 text-sm", unchecked ? "text-warning" : "text-muted-foreground")}>
+      {unchecked ? (
+        <TriangleAlertIcon className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+      ) : (
+        <CheckIcon className="mt-0.5 size-4 shrink-0 text-success" aria-hidden="true" />
+      )}
+      {known
+        ? t("wallets.transfer.knownAddress", { label: known.label })
+        : unchecked
+          ? t("wallets.transfer.noChecksum")
+          : t("wallets.transfer.validNew", { chain: name })}
+    </p>
+  );
 }
 
 function DestinationPicker({

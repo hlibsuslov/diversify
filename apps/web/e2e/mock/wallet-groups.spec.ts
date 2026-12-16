@@ -107,6 +107,9 @@ test("the Manage menu: set as primary, view history, rename, pause, technical de
     await expect(spare.getByText("m/44'/60'/0'/0/2", { exact: true })).toBeVisible();
     await expect(spare.getByText(t("wallets.card.sourceSeed"), { exact: true })).toBeVisible();
     await expect(spare.getByRole("button", { name: t("wallets.card.reveal") })).toBeVisible();
+    // The gas figures say what they are measured against, and how they are made is one link away.
+    await expect(spare).toContainText(t("wallets.gas.reserve", { amount: "0.005 ETH" }));
+    await expect(spare.getByRole("link", { name: t("help.learnMore") })).toHaveAttribute("href", "/help/gas");
   });
 
   await test.step("rename changes the wallet's name everywhere", async () => {

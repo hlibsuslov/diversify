@@ -3,6 +3,7 @@ import { ScanLineIcon } from "lucide-react";
 import { CHAINS, type ChainKey } from "@diversify/shared";
 import { Button } from "@/components/ui/button";
 import { FieldError } from "@/components/ui/field";
+import { InputGroupButton } from "@/components/ui/input-group";
 import { Spinner } from "@/components/ui/spinner";
 import { useT } from "@/lib/i18n";
 import { addressFromText } from "./send-model";
@@ -112,12 +113,12 @@ export function AddressScanner({ chain, onScan, onStop }: { chain: ChainKey; onS
   );
 }
 
+/** Scanning, beside Paste inside the address field: an icon whose name says what it does. */
 export function ScanButton({ onClick }: { onClick: () => void }) {
   const t = useT();
   return (
-    <Button type="button" variant="outline" size="sm" onClick={onClick}>
-      <ScanLineIcon data-icon="inline-start" />
-      {t("wallets.transfer.scan")}
-    </Button>
+    <InputGroupButton size="icon-sm" onClick={onClick} aria-label={t("wallets.transfer.scan")} title={t("wallets.transfer.scan")}>
+      <ScanLineIcon />
+    </InputGroupButton>
   );
 }
