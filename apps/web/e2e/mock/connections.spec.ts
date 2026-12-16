@@ -23,7 +23,7 @@ const results = (scope: Locator) => scope.getByRole("status", { name: t("setting
 test("connections: what each service is for, where its value comes from, never the value itself", async ({ page }) => {
   await page.goto("/settings/connections");
   await expect(page.getByRole("heading", { level: 1, name: t("settings.connections.nav") })).toBeVisible();
-  await expect(page.getByText(t("settings.connections.ownKeys"))).toBeVisible();
+  await expect(page.getByRole("link", { name: t("help.howToGetIt") })).toHaveCount(2);
   await expect(restartBanner(page)).toBeHidden();
 
   await test.step("the sections list the chains' endpoints and the keys", async () => {
@@ -138,7 +138,7 @@ test("connections: a key the engine reads at start asks for a restart; the Unisw
     .getByRole("button", { name: `${t("settings.connections.setUp")}: ${UNISWAP}` })
     .click();
   const uniswap = dialog(page, t("settings.connections.keyDialog.setUpTitle", { name: UNISWAP }));
-  await expect(uniswap).toContainText(t("settings.connections.keyDialog.uniswapVenue"));
+  await expect(uniswap).toContainText(t("settings.connections.keyDialog.appliesNow"));
   await uniswap.getByLabel(t("settings.connections.keyDialog.field")).fill("uni-live-key-5678");
   await uniswap.getByRole("button", { name: t("settings.connections.keyDialog.save") }).click();
   await expect(row(page, UNISWAP)).toContainText("••••5678");
@@ -152,7 +152,7 @@ test("connections: a key the engine reads at start asks for a restart; the Unisw
   await expect(pyth).toContainText(t("settings.connections.keyDialog.appliesRestart"));
   await pyth.getByLabel(t("settings.connections.keyDialog.field")).fill("pyth-key-0042");
   await pyth.getByRole("button", { name: t("settings.connections.keyDialog.save") }).click();
-  await expect(restartBanner(page)).toContainText(t("settings.connections.restartDesc"));
+  await expect(restartBanner(page)).toBeVisible();
 
   await page.goto("/settings#venues");
   await expect(page.getByRole("switch", { name: t("settings.venues.uniswap") })).not.toBeChecked();

@@ -10,7 +10,7 @@ import { chainName } from "@/lib/chains";
 import { useT } from "@/lib/i18n";
 import { EndpointSummary } from "./connections-panel";
 import { chainOf } from "./connections-model";
-import { SettingsGroup, SettingsNote, SettingsRow, SettingsSection } from "./settings-section";
+import { SettingsGroup, SettingsRow, SettingsSection } from "./settings-section";
 import { ChainName } from "./settings-form";
 
 const SOURCE_BADGE = { env: "info", panel: "success", default: "neutral", none: "warning" } as const;
@@ -24,7 +24,7 @@ export function RpcNodesSummary() {
   const providers = useProviders();
   const items = providers.data?.items.filter((i) => i.kind === "rpc") ?? [];
   return (
-    <SettingsSection id="rpc" icon={ServerIcon} title={t("settings.sources.rpcTitle")} description={t("settings.sources.rpcDesc")}>
+    <SettingsSection id="rpc" icon={ServerIcon} title={t("settings.sources.rpcTitle")}>
       {providers.isPending ? (
         <Skeleton className="h-40 w-full rounded-2xl" role="status" aria-label={t("settings.connections.loading")} />
       ) : providers.isError ? (
@@ -58,9 +58,6 @@ export function RpcNodesSummary() {
               </SettingsRow>
             );
           })}
-          <li>
-            <SettingsNote>{t("settings.sources.rpcNote")}</SettingsNote>
-          </li>
         </SettingsGroup>
       )}
     </SettingsSection>

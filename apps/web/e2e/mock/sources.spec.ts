@@ -18,7 +18,7 @@ test("data sources: explorers show the link they make, a custom one is checked a
   await test.step("each chain names its explorer and shows an example link built from a value that belongs to nobody", async () => {
     await expect(explorers.getByRole("combobox", { name: t("settings.sources.explorerFor", { chain: ETHEREUM }) })).toContainText("Etherscan");
     await expect(explorers).toContainText(`${CHAINS.ethereum.explorerAddress.replace("{}", EVM_SAMPLE)}`);
-    await expect(explorers).toContainText(t("settings.sources.explorersNote"));
+    await expect(explorers.getByRole("link", { name: t("help.learnMore") })).toBeVisible();
   });
 
   await test.step("a custom template without {} has no example and is refused on save", async () => {

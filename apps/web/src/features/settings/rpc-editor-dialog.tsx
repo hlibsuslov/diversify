@@ -27,6 +27,7 @@ import {
   type RpcEntry,
 } from "./connections-model";
 import type { ProviderText } from "./connections-text";
+import { HelpLink } from "@/features/help/help-link";
 
 const NO_URLS: string[] = [];
 
@@ -177,12 +178,12 @@ export function RpcEditorDialog({
 
   const fallback =
     item.source === "env"
-      ? t("settings.connections.rpcDialog.fallbackEnv", { chain: text.chain ?? "", env: item.effect })
+      ? t("settings.connections.rpcDialog.fallbackEnv", { env: item.effect })
       : item.source === "default"
-        ? t("settings.connections.rpcDialog.fallbackDefault", { chain: text.chain ?? "" })
+        ? t("settings.connections.rpcDialog.fallbackDefault")
         : item.source === "panel"
-          ? t("settings.connections.rpcDialog.fallbackPanel", { chain: text.chain ?? "", env: item.effect })
-          : t("settings.connections.rpcDialog.fallbackNone", { chain: text.chain ?? "" });
+          ? t("settings.connections.rpcDialog.fallbackPanel", { env: item.effect })
+          : t("settings.connections.rpcDialog.fallbackNone");
 
   return (
     <Modal
@@ -225,7 +226,7 @@ export function RpcEditorDialog({
                   return (
                     <li key={entry.id} className="flex flex-col gap-1 py-2 pr-2 pl-3">
                       <div className="flex items-center justify-between gap-2">
-                        <span className="text-xs text-muted-foreground">
+                        <span className="text-sm text-muted-foreground">
                           {i + 1} · {t(i === 0 ? "settings.connections.rpcDialog.primary" : "settings.connections.rpcDialog.backup")}
                         </span>
                         <div className="flex shrink-0 items-center gap-0.5">
@@ -274,11 +275,11 @@ export function RpcEditorDialog({
                 </p>
                 {item.source !== "panel" && item.values.length > 0 && (
                   <div className="flex flex-col gap-1">
-                    <span className="text-xs font-medium text-muted-foreground">{t("settings.connections.rpcDialog.inUse")}</span>
+                    <span className="text-sm font-medium">{t("settings.connections.rpcDialog.inUse")}</span>
                     <ul className="flex flex-col gap-1.5">
                       {(current ?? item.values.map((v) => ({ target: v, result: null }))).map((c, i) => (
                         <li key={i} className="flex flex-col gap-0.5">
-                          <span className="font-mono text-[0.8125rem] [overflow-wrap:anywhere]">{maskRpcUrl(c.target)}</span>
+                          <span className="font-mono [overflow-wrap:anywhere]">{maskRpcUrl(c.target)}</span>
                           {current && <CheckLine result={c.result} chainName={text.chain ?? undefined} />}
                         </li>
                       ))}
@@ -315,7 +316,7 @@ export function RpcEditorDialog({
             {error && <FieldError>{t(`settings.connections.${error}`, { max: MAX_RPC })}</FieldError>}
           </Field>
 
-          <p className="text-sm text-muted-foreground">{t("settings.connections.rpcDialog.applies", { chain: text.chain ?? "" })}</p>
+          <HelpLink topic="rpc" />
 
           {failure && (
             <Alert variant="destructive">

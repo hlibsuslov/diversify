@@ -50,7 +50,7 @@ export function Toolbar({ nav, children, tabs = false }: { nav?: ReactNode; chil
 }
 
 /** Visible title for a page one level below a tab, with the way back. */
-export function PageHeader({ title, back }: { title: string; back: { to: string; label: string } }) {
+export function PageHeader({ title, description, back }: { title: string; description?: string; back: { to: string; label: string } }) {
   return (
     <div className="flex flex-col gap-3">
       <Link
@@ -60,7 +60,10 @@ export function PageHeader({ title, back }: { title: string; back: { to: string;
         <ArrowLeftIcon className="size-4" aria-hidden="true" />
         {back.label}
       </Link>
-      <h1 className="text-3xl font-semibold tracking-tight">{title}</h1>
+      <div className="flex flex-col gap-1">
+        <h1 className="text-2xl leading-tight font-semibold tracking-tight text-balance md:text-[1.75rem]">{title}</h1>
+        {description && <p className="max-w-[52rem] text-sm text-muted-foreground md:text-base">{description}</p>}
+      </div>
     </div>
   );
 }

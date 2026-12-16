@@ -11,7 +11,7 @@ import { useOverview } from "@/hooks/use-overview";
 import { useUpdateSettings } from "@/hooks/use-settings";
 import { chainName, ORDERED_CHAIN_KEYS } from "@/lib/chains";
 import { useT } from "@/lib/i18n";
-import { focusFirstInvalid, SettingsGroup, SettingsNote, SettingsRow, SettingsSaveBar, SettingsSection } from "./settings-section";
+import { focusFirstInvalid, SettingsGroup, SettingsRow, SettingsSaveBar, SettingsSection } from "./settings-section";
 import { usdLimitState, usdLimitValue } from "./settings-model";
 
 interface FormState {
@@ -122,7 +122,6 @@ export function SettingsForm({ settings }: { settings: Settings }) {
               onChange={(globalDailyCapUsd) => patch({ globalDailyCapUsd })}
             />
           </SettingsRow>
-          <SettingsNote>{t("settings.form.limitsNote")}</SettingsNote>
         </SettingsGroup>
       </SettingsSection>
       <SettingsSection

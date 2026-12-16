@@ -40,11 +40,11 @@ import {
 } from "./advanced-model";
 import { ChainName } from "./settings-form";
 import { ServiceName } from "./service-name";
-import { focusFirstInvalid, SettingsGroup, SettingsNote, SettingsRow, SettingsSaveBar, SettingsSection } from "./settings-section";
+import { focusFirstInvalid, SettingsGroup, SettingsRow, SettingsSaveBar, SettingsSection } from "./settings-section";
 
 type MarketKey = keyof Settings["marketData"];
 
-const MARKET_SOURCES: { key: MarketKey; label: MessageKey | null; name?: string; icon: LucideIcon; description: MessageKey; effect: MessageKey }[] = [
+const MARKET_SOURCES: { key: MarketKey; label: MessageKey | null; name?: string; icon: LucideIcon; description: MessageKey; effect?: MessageKey }[] = [
   {
     key: "dexscreener",
     label: null,
@@ -65,7 +65,6 @@ const MARKET_SOURCES: { key: MarketKey; label: MessageKey | null; name?: string;
     label: "settings.form.jupiter",
     icon: CoinsIcon,
     description: "settings.form.jupiterDesc",
-    effect: "settings.advancedForm.jupiterUnused",
   },
 ];
 
@@ -169,7 +168,6 @@ export function AdvancedForm({ settings, children }: { settings: Settings; child
           <SettingsRow label={t("settings.form.ignoreOlder")} help={<AgeHelp age={age} saved={settings.maxDepositAgeSec} />} htmlFor="g-age" error={errors.age}>
             <AgeInputs value={form.age} invalid={Boolean(errors.age)} onChange={(next) => setForm((f) => ({ ...f, age: next }))} />
           </SettingsRow>
-          <SettingsNote>{t("settings.advancedForm.ageNote")}</SettingsNote>
         </SettingsGroup>
       </SettingsSection>
 
@@ -184,7 +182,7 @@ export function AdvancedForm({ settings, children }: { settings: Settings; child
           if (chains.length === 0) return null;
           return (
             <div key={g.key} className="flex flex-col gap-2">
-              <h3 className="px-0.5 text-sm font-medium text-muted-foreground">{t(g.title)}</h3>
+              <h3 className="px-0.5 text-sm font-medium">{t(g.title)}</h3>
               <SettingsGroup list>
                 {chains.map((k) => (
                   <ConfirmationRow
@@ -200,7 +198,6 @@ export function AdvancedForm({ settings, children }: { settings: Settings; child
             </div>
           );
         })}
-        <p className="px-0.5 text-sm text-muted-foreground">{t("settings.advancedForm.confirmNote")}</p>
       </SettingsSection>
 
       <SettingsSection id="market-data" icon={TrendingUpIcon} title={t("settings.form.marketTitle")} description={t("settings.form.marketDesc")}>
@@ -212,12 +209,7 @@ export function AdvancedForm({ settings, children }: { settings: Settings; child
               key={s.key}
               htmlFor={`md-${s.key}`}
               label={<ServiceName name={s.label ? t(s.label) : (s.name ?? s.key)} icon={s.icon} />}
-              help={
-                <>
-                  <p>{t(s.description)}</p>
-                  <p>{t(s.effect)}</p>
-                </>
-              }
+              help={t(!form.marketData[s.key] && s.effect ? s.effect : s.description)}
             >
               <Switch
                 id={`md-${s.key}`}

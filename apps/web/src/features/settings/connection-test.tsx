@@ -17,7 +17,7 @@ export function CheckLine({ result, chainName }: { result: CheckResult | null; c
   const t = useT();
   if (!result)
     return (
-      <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
+      <span className="flex items-center gap-1.5 text-sm text-muted-foreground">
         <CircleDashedIcon className="size-3.5 shrink-0" aria-hidden="true" />
         {t("settings.connections.notTested")}
       </span>
@@ -34,11 +34,11 @@ export function CheckLine({ result, chainName }: { result: CheckResult | null; c
           ? t("settings.connections.outcome.failed", { message: result.message ?? "" })
           : t(`settings.connections.outcome.${outcome}`);
   return (
-    <span className="flex min-w-0 items-start gap-1.5 text-xs">
+    <span className="flex min-w-0 items-start gap-1.5 text-sm">
       {result.ok ? (
-        <CheckCircle2Icon className="mt-px size-3.5 shrink-0 text-success" aria-hidden="true" />
+        <CheckCircle2Icon className="mt-0.5 size-4 shrink-0 text-success" aria-hidden="true" />
       ) : (
-        <XCircleIcon className="mt-px size-3.5 shrink-0 text-destructive" aria-hidden="true" />
+        <XCircleIcon className="mt-0.5 size-4 shrink-0 text-destructive" aria-hidden="true" />
       )}
       <span className={result.ok ? "text-foreground" : "text-destructive [overflow-wrap:anywhere]"}>{text}</span>
     </span>

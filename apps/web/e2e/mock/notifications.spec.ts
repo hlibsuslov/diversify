@@ -118,7 +118,7 @@ test("notifications: delivering — reports counted the same on both pages, a us
 test("notifications: changing the bot can be cancelled; the token does not stay in the form", async ({ page }) => {
   await page.goto("/settings/notifications?mock=tg-active");
   await page.getByRole("button", { name: t("settings.telegram.changeBot") }).click();
-  await expect(telegram(page)).toContainText(t("settings.telegram.recipientValue", { id: "100200300" }));
+  await expect(telegram(page)).toContainText(t("settings.telegram.replaceNote"));
   await page.getByLabel(t("settings.telegram.botToken")).fill(TOKEN);
   await page.getByRole("button", { name: t("settings.telegram.keepCurrent") }).click();
   await expect(badge(page, "settings.telegram.statusActive")).toBeVisible();

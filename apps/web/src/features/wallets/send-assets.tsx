@@ -156,7 +156,7 @@ function AmountPanel({ chain, row, onText, onPreset }: { chain: ChainKey; row: A
   const bad = row.status === "invalid" || row.status === "above" || row.status === "fee";
   const usd = row.planned && row.planned.amount > 0n && row.planned.usd !== null ? formatUsd(row.planned.usd) : null;
   return (
-    <div className="flex flex-col gap-3 rounded-2xl border bg-muted/30 p-4 transition-colors focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/20 has-[[aria-invalid=true]]:border-danger/50">
+    <div className="flex flex-col gap-3 rounded-2xl border bg-muted/30 p-4 transition-colors focus-within:border-foreground/40 has-[[aria-invalid=true]]:border-danger/50">
       <div className="flex items-center justify-between gap-3 text-xs text-muted-foreground">
         <label htmlFor={`${id}-amount`}>{t("wallets.transfer.youSend")}</label>
         <span className="tabular-nums">

@@ -12,28 +12,24 @@ const KEY_TEXT = {
   jupiter: {
     label: "settings.connections.items.jupiter.label",
     purpose: "settings.connections.items.jupiter.purpose",
-    freeTier: "settings.connections.items.jupiter.freeTier",
     removed: "settings.connections.items.jupiter.removed",
   },
   uniswap: {
     label: "settings.connections.items.uniswap.label",
     purpose: "settings.connections.items.uniswap.purpose",
-    freeTier: "settings.connections.items.uniswap.freeTier",
     removed: "settings.connections.items.uniswap.removed",
   },
   pyth: {
     label: "settings.connections.items.pyth.label",
     purpose: "settings.connections.items.pyth.purpose",
-    freeTier: "settings.connections.items.pyth.freeTier",
     removed: "settings.connections.items.pyth.removed",
   },
   coingecko: {
     label: "settings.connections.items.coingecko.label",
     purpose: "settings.connections.items.coingecko.purpose",
-    freeTier: "settings.connections.items.coingecko.freeTier",
     removed: "settings.connections.items.coingecko.removed",
   },
-} as const satisfies Record<string, { label: MessageKey; purpose: MessageKey; freeTier: MessageKey; removed: MessageKey }>;
+} as const satisfies Record<string, { label: MessageKey; purpose: MessageKey; removed: MessageKey }>;
 
 /** Keys the running engine takes as soon as they are saved (routes-providers.ts rebuilds the drivers); the others wait for a restart. */
 export const APPLIES_AT_ONCE = new Set(["jupiter", "uniswap"]);
@@ -43,8 +39,6 @@ export interface ProviderText {
   /** The chain's name, for an RPC item. */
   chain: string | null;
   purpose: string;
-  freeTier: string;
-  getItAt: string;
   /** What changes when a saved key is removed; null when the panel has no words for it. */
   removed: string | null;
 }
@@ -57,19 +51,15 @@ export function describeProvider(item: ProviderItem, t: Translate): ProviderText
       label: t("settings.connections.rpcLabel", { chain: name }),
       chain: name,
       purpose: t("settings.connections.items.rpc.purpose"),
-      freeTier: t("settings.connections.items.rpc.freeTier"),
-      getItAt: t("settings.connections.items.rpc.getItAt"),
       removed: null,
     };
   }
   const known = Object.hasOwn(KEY_TEXT, item.id) ? KEY_TEXT[item.id as keyof typeof KEY_TEXT] : undefined;
-  if (!known) return { label: item.label, chain: null, purpose: item.purpose, freeTier: item.freeTier, getItAt: item.getItAt, removed: null };
+  if (!known) return { label: item.label, chain: null, purpose: item.purpose, removed: null };
   return {
     label: t(known.label),
     chain: null,
     purpose: t(known.purpose),
-    freeTier: t(known.freeTier),
-    getItAt: item.getItAt,
     removed: t(known.removed),
   };
 }

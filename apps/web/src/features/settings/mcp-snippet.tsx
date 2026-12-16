@@ -39,7 +39,7 @@ export function McpSnippet() {
       </SegmentedControl>
       <figure className="overflow-hidden rounded-xl bg-card shadow-xs ring-1 ring-foreground/10">
         <figcaption className="flex items-center justify-between gap-3 border-b bg-muted/50 py-1.5 pr-1.5 pl-3.5">
-          <span className="flex min-w-0 items-center gap-2 text-xs font-medium text-muted-foreground">
+          <span className="flex min-w-0 items-center gap-2 text-sm font-medium text-muted-foreground">
             <img src="/services/claude.png" alt="" draggable={false} className="size-4" />
             <span className="truncate">{t(chosen.caption)}</span>
           </span>
@@ -63,11 +63,7 @@ export function McpSnippet() {
           )}
         </pre>
       </figure>
-      <ul className="flex list-disc flex-col gap-1 pl-5 text-xs text-muted-foreground">
-        <li>{t(chosen.note)}</li>
-        <li>{t("settings.mcp.keyNote")}</li>
-        <li>{t("settings.mcp.check")}</li>
-      </ul>
+      <p className="text-sm text-muted-foreground">{t(chosen.note)}</p>
     </div>
   );
 }

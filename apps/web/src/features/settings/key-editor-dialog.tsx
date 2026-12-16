@@ -1,5 +1,5 @@
 import { useId, useRef, useState, type FormEvent } from "react";
-import { ExternalLinkIcon, EyeIcon, EyeOffIcon } from "lucide-react";
+import { EyeIcon, EyeOffIcon } from "lucide-react";
 import { toast } from "sonner";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -9,8 +9,9 @@ import { Modal } from "@/components/common/modal";
 import { useSaveProviders, useTestProvider, type ProviderItem } from "@/hooks/use-providers";
 import { useT } from "@/lib/i18n";
 import { CheckLine, type CheckResult } from "./connection-test";
-import { hostOf, MAX_KEY, parseDraft, saveBody, type DraftError } from "./connections-model";
+import { MAX_KEY, parseDraft, saveBody, type DraftError } from "./connections-model";
 import { APPLIES_AT_ONCE, type ProviderText } from "./connections-text";
+import { HelpLink } from "@/features/help/help-link";
 
 /**
  * Sets up, replaces or shows one service key. The key is typed into an empty password field and lives only in this
@@ -44,7 +45,6 @@ export function KeyEditorDialog({
   const save = useSaveProviders();
   const test = useTestProvider();
   const typed = draft.trim() !== "";
-  const getItAt = text.getItAt.startsWith("https://") ? text.getItAt : null;
 
   function close() {
     setDraft("");
@@ -133,7 +133,7 @@ export function KeyEditorDialog({
       <form id={formId} onSubmit={(e) => void submit(e)} className="flex flex-col gap-5" noValidate>
         <dl className="flex flex-wrap items-baseline gap-x-2 gap-y-1 text-sm">
           <dt className="text-muted-foreground">{t("settings.connections.keyDialog.now")}</dt>
-          <dd className={saved ? "font-mono text-[0.8125rem] [overflow-wrap:anywhere]" : undefined}>{now}</dd>
+          <dd className={saved ? "font-mono [overflow-wrap:anywhere]" : undefined}>{now}</dd>
         </dl>
 
         <div className="flex flex-col gap-2.5">
@@ -172,7 +172,10 @@ export function KeyEditorDialog({
                   </InputGroupButton>
                 </InputGroupAddon>
               </InputGroup>
-              <FieldDescription id={helpId}>{t("settings.connections.keyDialog.help")}</FieldDescription>
+              <FieldDescription id={helpId}>
+                {t("settings.connections.keyDialog.help")}{" "}
+                {t(APPLIES_AT_ONCE.has(item.id) ? "settings.connections.keyDialog.appliesNow" : "settings.connections.keyDialog.appliesRestart")}
+              </FieldDescription>
               {error && <FieldError>{t(`settings.connections.${error}`, { max: MAX_KEY })}</FieldError>}
             </Field>
           )}
@@ -187,29 +190,7 @@ export function KeyEditorDialog({
           </div>
         </div>
 
-        <ul className="flex flex-col gap-1.5 text-sm text-muted-foreground">
-          {!env && <li>{t(APPLIES_AT_ONCE.has(item.id) ? "settings.connections.keyDialog.appliesNow" : "settings.connections.keyDialog.appliesRestart")}</li>}
-          {item.id === "uniswap" && <li>{t("settings.connections.keyDialog.uniswapVenue")}</li>}
-          <li>
-            {text.freeTier}
-            {getItAt && (
-              <>
-                {" "}
-                <a
-                  href={getItAt}
-                  target="_blank"
-                  rel="noreferrer noopener"
-                  className="inline-flex items-center gap-1 rounded-sm font-medium text-link underline-offset-4 outline-none hover:underline focus-visible:bg-accent"
-                >
-                  {t("settings.connections.getIt", { host: hostOf(getItAt) })}
-                  <ExternalLinkIcon className="size-3" aria-hidden="true" />
-                  <span className="sr-only">{t("auth.picker.newTab")}</span>
-                </a>
-              </>
-            )}
-          </li>
-          {!env && <li className="text-xs">{t("settings.connections.envVar", { env: item.effect })}</li>}
-        </ul>
+        <HelpLink topic="service-keys" />
 
         {failure && (
           <Alert variant="destructive">

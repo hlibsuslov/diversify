@@ -1,7 +1,7 @@
 import { useState } from "react";
-import { OctagonXIcon, PlayIcon, ShieldAlertIcon } from "lucide-react";
+import { OctagonXIcon, PlayIcon } from "lucide-react";
 import { toast } from "sonner";
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { Notice } from "@/components/common/notice";
 import { Button } from "@/components/ui/button";
 import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
@@ -101,17 +101,18 @@ export function KillBanner() {
   const held = overview?.counts.held ?? 0;
   return (
     <div className={cn(FRAME, "pt-4")}>
-      <Alert className="border-destructive bg-destructive text-destructive-foreground *:data-[slot=alert-description]:text-destructive-foreground/90">
-        <ShieldAlertIcon />
-        <AlertTitle className="text-sm font-semibold">{t("killSwitch.bannerTitle")}</AlertTitle>
-        <AlertDescription className="flex flex-wrap items-center justify-between gap-2">
-          <span>{held > 0 ? t.plural("killSwitch.bannerHeld", held) : t("killSwitch.bannerNew")}</span>
-          <Button size="sm" variant="secondary" onClick={openDialog}>
+      <Notice
+        role="alert"
+        tone="danger"
+        title={t("killSwitch.bannerTitle")}
+        detail={held > 0 ? t.plural("killSwitch.bannerHeld", held) : t("killSwitch.bannerNew")}
+        actions={
+          <Button variant="outline" onClick={openDialog}>
             <PlayIcon data-icon="inline-start" />
             {t("killSwitch.resume")}
           </Button>
-        </AlertDescription>
-      </Alert>
+        }
+      />
       {dialog}
     </div>
   );

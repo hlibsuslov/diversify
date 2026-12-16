@@ -30,6 +30,7 @@ const AdvancedSection = lazy(() => import("@/features/settings/advanced-section"
 const SourcesSection = lazy(() => import("@/features/settings/sources-section"));
 const ConnectionsSection = lazy(() => import("@/features/settings/connections-section"));
 const AccountSection = lazy(() => import("@/features/settings/account-section"));
+const HelpPage = lazy(() => import("@/features/help/help-page"));
 
 function AppRoutes() {
   return (
@@ -51,6 +52,8 @@ function AppRoutes() {
           <Route path="settings/sources" element={<SourcesSection />} />
           <Route path="settings/advanced" element={<AdvancedSection />} />
           <Route path="settings/account" element={<AccountSection />} />
+          <Route path="help" element={<HelpPage />} />
+          <Route path="help/:topic" element={<HelpPage />} />
           {/* Old addresses keep working. */}
           <Route path="baskets" element={<Navigate to="/strategies/baskets" replace />} />
           <Route path="tokens" element={<Navigate to="/strategies/tokens" replace />} />

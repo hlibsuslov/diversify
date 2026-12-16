@@ -29,10 +29,14 @@ field or a chip, never as a standalone target.
 
 ## States
 
-Every control has hover, focus-visible (a 3 px `ring` halo), disabled (50% opacity), `aria-invalid` (destructive border),
+Every control has hover, focus, disabled (50% opacity), `aria-invalid` (destructive border),
 and inputs a read-only look. `Button loading` keeps the width and the name, shows a spinner, sets `aria-busy` and takes no
 second press; report the outcome with a toast or an inline status, not only a colour. Badges are labels: never style them
 as buttons, never make them clickable.
+
+Focus: buttons, links, switches, checkboxes and segmented controls show a 3 px `ring` halo on `:focus-visible`
+(keyboard). Text fields (`Input`, `InputGroup`, `Textarea`, `SelectTrigger`) never get a ring or a glow: focus only
+turns the border to `foreground/40`.
 
 ## Switch
 

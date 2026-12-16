@@ -1,17 +1,19 @@
 import { useRef, useState, type FormEvent } from "react";
-import { ExternalLinkIcon, InfoIcon, LinkIcon, SendIcon, TriangleAlertIcon } from "lucide-react";
+import { ExternalLinkIcon, LinkIcon, SendIcon, TriangleAlertIcon } from "lucide-react";
 import { toast } from "sonner";
 import { TelegramPatch, TelegramSetup, type TelegramStatus } from "@diversify/shared";
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ConfirmDialog } from "@/components/common/confirm-dialog";
+import { Notice } from "@/components/common/notice";
 import { ErrorState } from "@/components/common/states";
 import { usePatchTelegram, useRebindTelegram, useRemoveTelegram, useSetupTelegram, useTelegram, useTelegramBind, useTestTelegram } from "@/hooks/use-telegram";
-import { useRich, useT, type MessageKey } from "@/lib/i18n";
+import { useT, type MessageKey } from "@/lib/i18n";
+import { HelpLink } from "@/features/help/help-link";
 import { StatusBadge } from "./integration-card";
 import { useUnsavedChanges } from "./leave-guard";
 import { bareUsername, handle, TELEGRAM_STATUS } from "./notifications-model";
@@ -66,12 +68,10 @@ export function TelegramCard() {
 
 function SetupForm({ current, onDone, onCancel }: { current?: TelegramStatus; onDone: () => void; onCancel?: () => void }) {
   const t = useT();
-  const rich = useRich();
   const setup = useSetupTelegram();
   const [botToken, setBotToken] = useState("");
   const [owner, setOwner] = useState(current?.ownerUsername ?? "");
   const [errors, setErrors] = useState<{ botToken?: string; ownerUsername?: string; form?: string }>({});
-  const recipient = useRecipient(current?.boundUserId ?? null);
 
   async function submit(e: FormEvent) {
     e.preventDefault();
@@ -104,32 +104,7 @@ function SetupForm({ current, onDone, onCancel }: { current?: TelegramStatus; on
   return (
     <SettingsPanel>
       <form onSubmit={(e) => void submit(e)} className="flex flex-col gap-5" noValidate autoComplete="off">
-        {current && (
-          <p className="flex items-start gap-2.5 rounded-lg bg-muted/50 px-3 py-2.5 text-sm">
-            <InfoIcon className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-            <span>
-              {t("settings.telegram.replaceNote", {
-                bot: current.botUsername ? handle(current.botUsername) : t("settings.telegram.theBot"),
-                recipient,
-              })}
-            </span>
-          </p>
-        )}
-        <p className="text-sm text-muted-foreground">
-          {rich("settings.telegram.setupIntro", {
-            botfather: (
-              <a
-                href="https://t.me/BotFather"
-                target="_blank"
-                rel="noreferrer noopener"
-                className="rounded-sm font-medium text-link underline underline-offset-2 outline-none focus-visible:bg-accent"
-              >
-                @BotFather
-              </a>
-            ),
-            command: <code className="font-mono text-xs text-foreground">/newbot</code>,
-          })}
-        </p>
+        {current ? <p className="text-sm text-muted-foreground">{t("settings.telegram.replaceNote")}</p> : <HelpLink topic="telegram" />}
         <FieldGroup>
           <Field data-invalid={Boolean(errors.botToken) || undefined}>
             <FieldLabel htmlFor="tg-token">{t("settings.telegram.botToken")}</FieldLabel>
@@ -259,7 +234,6 @@ function OwnerRow({ status }: { status: TelegramStatus }) {
         onOpenChange={setConfirming}
         title={t("settings.telegram.usernameConfirmTitle", { owner: handle(next) })}
         description={t(status.boundUserId ? "settings.telegram.usernameConfirmBound" : "settings.telegram.usernameConfirmWaiting", {
-          from: current ? handle(current) : "—",
           owner: handle(next),
           recipient,
         })}
@@ -385,7 +359,7 @@ function BindLink({ status, getLabel }: { status: TelegramStatus; getLabel: Mess
         {t("settings.telegram.bindFallback", { bot })}{" "}
         <code className="select-all break-all rounded bg-muted px-1.5 py-0.5 font-mono text-xs text-foreground">/start {bind.code}</code>
       </p>
-      <p className="text-xs text-muted-foreground">{t("settings.telegram.bindExpires")}</p>
+      <p className="text-sm text-muted-foreground">{t("settings.telegram.bindExpires")}</p>
     </div>
   );
 }
@@ -394,11 +368,12 @@ function Waiting({ status, onReplace }: { status: TelegramStatus; onReplace: () 
   const t = useT();
   return (
     <div className="flex flex-col gap-3">
-      <Alert variant="warning">
-        <SendIcon />
-        <AlertTitle>{t("settings.telegram.waitingTitle")}</AlertTitle>
-        <AlertDescription>{t("settings.telegram.waitingDesc", { owner: status.ownerUsername ? ` (${handle(status.ownerUsername)})` : "" })}</AlertDescription>
-      </Alert>
+      <Notice
+        tone="warning"
+        icon={SendIcon}
+        title={t("settings.telegram.waitingTitle")}
+        detail={t("settings.telegram.waitingDesc", { owner: status.ownerUsername ? handle(status.ownerUsername) : t("settings.telegram.yourAccount") })}
+      />
       <SettingsGroup>
         <div className="px-4 py-4 sm:px-5">
           <BindLink status={status} getLabel="settings.telegram.bindGetLink" />
@@ -406,12 +381,12 @@ function Waiting({ status, onReplace }: { status: TelegramStatus; onReplace: () 
         {status.ownerUsername && <OwnerRow status={status} />}
       </SettingsGroup>
       <SettingsGroup>
-        <SettingsRow label={t("settings.telegram.changeBotRow")} help={t("settings.telegram.changeBotHelp")}>
+        <SettingsRow label={t("settings.telegram.changeBotRow")}>
           <Button variant="outline" size="lg" onClick={onReplace}>
             {t("settings.telegram.differentBot")}
           </Button>
         </SettingsRow>
-        <SettingsRow label={t("settings.telegram.cancelSetupRow")} help={t("settings.telegram.cancelSetupDesc")}>
+        <SettingsRow label={t("settings.telegram.cancelSetupRow")}>
           <RemoveButton status={status} label={t("settings.telegram.cancelSetup")} />
         </SettingsRow>
       </SettingsGroup>
@@ -431,11 +406,13 @@ function Connected({ status, onReplace }: { status: TelegramStatus; onReplace: (
   return (
     <div className="flex flex-col gap-3">
       {status.status === "error" && (
-        <Alert variant="danger">
-          <TriangleAlertIcon />
-          <AlertTitle>{t("settings.telegram.problemTitle")}</AlertTitle>
-          <AlertDescription>{t("settings.telegram.problemHelp", { error: status.lastError ?? t("settings.telegram.notAccepted") })}</AlertDescription>
-        </Alert>
+        <Notice
+          role="alert"
+          tone="danger"
+          icon={TriangleAlertIcon}
+          title={t("settings.telegram.problemTitle")}
+          detail={t("settings.telegram.problemHelp", { error: status.lastError ?? t("settings.telegram.notAccepted") })}
+        />
       )}
       <SettingsGroup>
         <SettingsRow label={t("settings.telegram.botRow")} help={<span className="font-mono text-foreground">{bot}</span>}>
@@ -448,7 +425,7 @@ function Connected({ status, onReplace }: { status: TelegramStatus; onReplace: (
             </Button>
           )}
         </SettingsRow>
-        <SettingsRow label={t("settings.telegram.recipient")} help={t("settings.telegram.recipientHelp")}>
+        <SettingsRow label={t("settings.telegram.recipient")}>
           <span className="font-mono text-sm tabular-nums">{recipient}</span>
         </SettingsRow>
         {status.ownerUsername && <OwnerRow status={status} />}
@@ -458,7 +435,7 @@ function Connected({ status, onReplace }: { status: TelegramStatus; onReplace: (
             <BindLink status={status} getLabel="settings.telegram.bindGetLink" />
           </div>
         )}
-        <SettingsRow label={t("settings.telegram.testRow")} help={t("settings.telegram.testHelp")}>
+        <SettingsRow label={t("settings.telegram.testRow")}>
           <TestMessageButton status={status} label={t("settings.integrations.sendTest")} />
         </SettingsRow>
       </SettingsGroup>
@@ -475,12 +452,12 @@ function Connected({ status, onReplace }: { status: TelegramStatus; onReplace: (
             </Button>
           </SettingsRow>
         )}
-        <SettingsRow label={t("settings.telegram.changeBotRow")} help={t("settings.telegram.changeBotHelp")}>
+        <SettingsRow label={t("settings.telegram.changeBotRow")}>
           <Button variant="outline" size="lg" onClick={onReplace}>
             {t("settings.telegram.changeBot")}
           </Button>
         </SettingsRow>
-        <SettingsRow label={t("settings.telegram.disconnectRow")} help={t("settings.telegram.disconnectHelp")}>
+        <SettingsRow label={t("settings.telegram.disconnectRow")}>
           <RemoveButton status={status} label={t("settings.telegram.disconnectBot")} />
         </SettingsRow>
       </SettingsGroup>

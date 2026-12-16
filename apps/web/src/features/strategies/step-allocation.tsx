@@ -1,15 +1,15 @@
 import { ArrowDownIcon, ArrowUpIcon, PlusIcon, RepeatIcon, ShoppingBasketIcon, XIcon } from "lucide-react";
 import { Link } from "react-router";
 import { CATCH_UP_PRESETS, type Basket, type CatchUpPreset, type ChainKey } from "@diversify/shared";
-import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { ToggleGroup } from "@/components/ui/toggle-group";
 import { InfoHint } from "@/components/common/hint";
+import { Notice } from "@/components/common/notice";
 import { WeightBar } from "@/features/baskets/weight-bar";
 import { formatPct } from "@/lib/format";
-import { useRich, useT } from "@/lib/i18n";
+import { useT } from "@/lib/i18n";
 import type { Period } from "./rotation";
 import { RotationNote } from "./rotation-timeline";
 import { CATCH_UP_ORDER, catchUpPreset, type DraftErrors, type StrategyDraft } from "./strategy-draft";
@@ -28,7 +28,6 @@ interface Props {
 
 export function StepAllocation({ draft, errors, chain, baskets, onChange }: Props) {
   const t = useT();
-  const rich = useRich();
   const byId = new Map(baskets.map((b) => [b.id, b]));
   const selected = byId.get(draft.basketId);
   const available = baskets.filter((b) => !draft.rotationBasketIds.includes(b.id));
@@ -44,17 +43,14 @@ export function StepAllocation({ draft, errors, chain, baskets, onChange }: Prop
       {!chain ? (
         <p className="text-sm text-muted-foreground">{t("strategies.allocation.chooseWallet")}</p>
       ) : baskets.length === 0 ? (
-        <Alert variant="info">
-          <AlertDescription>
-            {rich("strategies.allocation.noBaskets", {
-              link: (
-                <Link to="/strategies/baskets" className="font-medium underline underline-offset-2">
-                  {t("strategies.allocation.createBasket")}
-                </Link>
-              ),
-            })}
-          </AlertDescription>
-        </Alert>
+        <Notice
+          title={t("strategies.allocation.noBaskets")}
+          actions={
+            <Button variant="outline" asChild>
+              <Link to="/strategies/baskets">{t("strategies.allocation.createBasket")}</Link>
+            </Button>
+          }
+        />
       ) : (
         <>
           <ChoiceCards

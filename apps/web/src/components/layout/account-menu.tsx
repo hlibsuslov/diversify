@@ -1,6 +1,6 @@
 import { useState } from "react";
-import { Link } from "react-router";
-import { KeyRoundIcon, LockKeyholeIcon, LogOutIcon, OctagonXIcon, PlayIcon, UserRoundCogIcon, UserRoundIcon } from "lucide-react";
+import { Link, useLocation } from "react-router";
+import { CircleHelpIcon, KeyRoundIcon, LockKeyholeIcon, LogOutIcon, OctagonXIcon, PlayIcon, UserRoundCogIcon, UserRoundIcon } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import {
@@ -36,6 +36,7 @@ export function AccountMenu() {
   const lock = useVaultLock();
   const logout = useLogout();
   const t = useT();
+  const location = useLocation();
   const stream = useStreamStatus();
   const [backupOpen, setBackupOpen] = useState(false);
   const settings = useSettings();
@@ -109,6 +110,12 @@ export function AccountMenu() {
               <Link to="/settings/account">
                 <UserRoundCogIcon />
                 {t("account.profile")}
+              </Link>
+            </DropdownMenuItem>
+            <DropdownMenuItem asChild>
+              <Link to="/help" state={{ from: location.pathname + location.search + location.hash }}>
+                <CircleHelpIcon />
+                {t("help.title")}
               </Link>
             </DropdownMenuItem>
             {phraseTodo &&

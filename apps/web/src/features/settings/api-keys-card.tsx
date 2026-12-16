@@ -219,12 +219,11 @@ export function ApiKeysCard() {
                   data-1p-ignore
                   data-lpignore="true"
                   onFocus={(e) => e.currentTarget.select()}
-                  className="min-w-0 flex-1 bg-transparent font-mono text-xs outline-none"
+                  className="min-w-0 flex-1 bg-transparent font-mono text-sm outline-none"
                 />
                 <CopyButton value={created.secret} label={t("settings.keys.copyKey")} />
               </div>
               <FieldDescription>{t("settings.keys.lostHint", { scope: scopeLabel(created.scope) })}</FieldDescription>
-              <FieldDescription>{t("settings.keys.nextStep")}</FieldDescription>
             </Field>
           )}
           <DialogFooter>

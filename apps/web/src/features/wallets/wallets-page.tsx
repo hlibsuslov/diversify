@@ -11,7 +11,7 @@ import { useAddressBook } from "@/hooks/use-address-book";
 import { useOverview } from "@/hooks/use-overview";
 import { useArchivedStrategies, useStrategies } from "@/hooks/use-strategies";
 import { useEmptyUnused, usePrimaryWallets, useSetPrimaryWallet, useWallets } from "@/hooks/use-wallets";
-import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Notice } from "@/components/common/notice";
 import { MAINNET_KEYS, ORDERED_CHAIN_KEYS } from "@/lib/chains";
 import { useT } from "@/lib/i18n";
 import { AttachDialog } from "./attach-dialog";
@@ -233,14 +233,16 @@ function PrimarySuggestions() {
   return (
     <div className="flex flex-col gap-2">
       {suggestions.map((s) => (
-        <Alert key={s.chain} variant="info">
-          <AlertDescription className="flex flex-wrap items-center justify-between gap-3">
-            <span>{t("wallets.page.primarySuggest", { chain: CHAINS[s.chain as ChainKey]?.name ?? s.chain, label: s.label })}</span>
-            <Button size="sm" variant="outline" disabled={set.isPending} onClick={() => set.mutate({ chain: s.chain, walletId: s.walletId })}>
+        <Notice
+          key={s.chain}
+          title={t("wallets.page.primarySuggest", { chain: CHAINS[s.chain as ChainKey]?.name ?? s.chain, label: s.label })}
+          detail={t("wallets.page.primarySuggestWhy")}
+          actions={
+            <Button variant="outline" disabled={set.isPending} onClick={() => set.mutate({ chain: s.chain, walletId: s.walletId })}>
               {t("wallets.card.setPrimary")}
             </Button>
-          </AlertDescription>
-        </Alert>
+          }
+        />
       ))}
     </div>
   );

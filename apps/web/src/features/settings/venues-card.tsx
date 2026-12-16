@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Link } from "react-router";
-import { ArrowRightIcon, InfoIcon, KeyRoundIcon, StoreIcon } from "lucide-react";
+import { ArrowRightIcon, KeyRoundIcon, StoreIcon } from "lucide-react";
 import { toast } from "sonner";
 import type { ChainKey, Settings } from "@diversify/shared";
 import { Badge } from "@/components/ui/badge";
@@ -14,7 +14,7 @@ import { chainName } from "@/lib/chains";
 import { bpsToPct, formatPct } from "@/lib/format";
 import { useT, type MessageKey } from "@/lib/i18n";
 import { venueState, type KeyState } from "./settings-model";
-import { SettingsGroup, SettingsNote, SettingsSection } from "./settings-section";
+import { SettingsGroup, SettingsSection } from "./settings-section";
 
 type VenueKey = keyof Settings["venues"];
 
@@ -116,12 +116,6 @@ export function VenuesCard({ settings }: { settings: Settings }) {
             </li>
           );
         })}
-        <li>
-          <SettingsNote>
-            <InfoIcon className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-            <span>{t("settings.venues.note")}</span>
-          </SettingsNote>
-        </li>
       </SettingsGroup>
       <ConfirmDialog
         open={confirming !== null}

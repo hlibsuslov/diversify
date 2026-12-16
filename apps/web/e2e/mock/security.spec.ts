@@ -19,7 +19,7 @@ test("security: grouped by access, recovery and unlock methods, with states in w
 
   const recovery = section(page, "wallets.security.recoveryTitle");
   await expect(recovery.getByText(t("wallets.security.backedUp"), { exact: true })).toBeVisible();
-  await expect(recovery.getByText(t("wallets.security.backedUpMeans"), { exact: false })).toBeVisible();
+  await expect(recovery.getByText(tPlural("wallets.security.derivedWallets", 2))).toBeVisible();
   await expect(recovery.getByText(tPlural("wallets.security.importedKeys", 1))).toBeVisible();
   await expect(recovery.getByRole("button", { name: t("wallets.security.download") })).toBeVisible();
   await expect(recovery.getByRole("button", { name: t("wallets.security.restore") })).toBeVisible();

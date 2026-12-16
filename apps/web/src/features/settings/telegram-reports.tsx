@@ -36,7 +36,7 @@ export function TelegramReports({ status }: { status: TelegramStatus }) {
     >
       {REPORT_GROUPS.map((group) => (
         <div key={group.id} className="flex flex-col gap-2">
-          <h3 id={`reports-${group.id}`} className="px-0.5 text-sm font-medium text-muted-foreground">
+          <h3 id={`reports-${group.id}`} className="px-0.5 text-sm font-medium">
             {t(group.label)}
           </h3>
           {group.id === "summary" ? (
@@ -124,7 +124,7 @@ function SummaryGroup({ status, events }: { status: TelegramStatus; events: read
               onChange={(e) => setDraft(e.target.value)}
               className="w-36 tabular-nums"
             />
-            <span id="tg-summary-time-unit" className="text-xs text-muted-foreground">
+            <span id="tg-summary-time-unit" className="text-sm text-muted-foreground">
               UTC
             </span>
             <ReportSwitch status={status} event={event} />

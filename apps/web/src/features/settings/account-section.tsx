@@ -72,7 +72,7 @@ function IdentitySection() {
   const stopped = settings.data?.killSwitch === true;
   const live = mode === "live";
   return (
-    <SettingsSection title={t("settings.account.identityTitle")} description={t("settings.account.identityDesc")} icon={UserRoundIcon}>
+    <SettingsSection title={t("settings.account.identityTitle")} icon={UserRoundIcon}>
       <SettingsGroup>
         <SettingsRow
           label={kind}
@@ -133,7 +133,7 @@ function VaultSection() {
   const v = vault.data;
   const canLock = Boolean(v?.unlocked) && !v?.autoUnlock;
   return (
-    <SettingsSection title={t("settings.account.vaultTitle")} description={t("settings.account.vaultDesc")} icon={ShieldCheckIcon}>
+    <SettingsSection title={t("settings.account.vaultTitle")} icon={ShieldCheckIcon}>
       <SettingsGroup>
         <SettingsRow
           label={

@@ -1,6 +1,6 @@
 import { useEffect, useRef, type ComponentType, type SVGProps } from "react";
 import { NavLink, useLocation } from "react-router";
-import { ArrowLeftRightIcon, ArrowUpRightIcon, BellIcon, CableIcon, DatabaseIcon, PlugZapIcon, ShieldCheckIcon, UserRoundIcon, WrenchIcon } from "lucide-react";
+import { ArrowLeftRightIcon, ArrowUpRightIcon, BellIcon, BlocksIcon, CableIcon, DatabaseIcon, ShieldCheckIcon, UserRoundIcon, WrenchIcon } from "lucide-react";
 import { useT, type MessageKey } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
@@ -18,7 +18,7 @@ export const SETTINGS_PAGES: SettingsPageItem[] = [
   { to: "/settings/account", label: "settings.nav.account", icon: UserRoundIcon },
   { to: "/settings", label: "settings.nav.general", icon: ArrowLeftRightIcon, end: true },
   { to: "/settings/notifications", label: "settings.nav.notifications", icon: BellIcon },
-  { to: "/settings/integrations", label: "settings.nav.integrations", icon: PlugZapIcon },
+  { to: "/settings/integrations", label: "settings.nav.integrations", icon: BlocksIcon },
   { to: "/settings/connections", label: "settings.connections.nav", icon: CableIcon },
   { to: "/settings/sources", label: "settings.sources.nav", icon: DatabaseIcon },
   { to: "/wallets/security", label: "settings.nav.security", icon: ShieldCheckIcon, leaves: true },

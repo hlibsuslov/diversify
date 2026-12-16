@@ -33,6 +33,7 @@ import { Switch } from "@/components/ui/switch";
 import { useUpdateSources } from "@/hooks/use-settings";
 import { chainName } from "@/lib/chains";
 import { useT, type MessageKey } from "@/lib/i18n";
+import { HelpLink } from "@/features/help/help-link";
 import { focusFirstInvalid, SettingsGroup, SettingsNote, SettingsRow, SettingsSaveBar, SettingsSection } from "./settings-section";
 import { ChainName } from "./settings-form";
 import { ServiceName } from "./service-name";
@@ -96,12 +97,12 @@ function Example({ url, id }: { url: string | null; id?: string }) {
   const t = useT();
   if (url === null)
     return (
-      <p id={id} className="text-xs text-muted-foreground">
+      <p id={id} className="text-sm text-muted-foreground">
         {t("settings.sources.exampleInvalid")}
       </p>
     );
   return (
-    <p id={id} className="text-xs text-muted-foreground [overflow-wrap:anywhere]">
+    <p id={id} className="text-sm text-muted-foreground [overflow-wrap:anywhere]">
       {t("settings.sources.example", { url: "" })}
       <span className="font-mono">{url}</span>
     </p>
@@ -112,7 +113,7 @@ function Example({ url, id }: { url: string | null; id?: string }) {
 function SubGroup({ title, children }: { title: string; children: ReactNode }) {
   return (
     <div className="flex flex-col gap-2">
-      <h3 className="px-0.5 text-sm font-medium text-muted-foreground">{title}</h3>
+      <h3 className="px-0.5 text-sm font-medium">{title}</h3>
       <SettingsGroup list>{children}</SettingsGroup>
     </div>
   );
@@ -210,7 +211,13 @@ export function SourcesForm({ settings, chains }: Props) {
 
   return (
     <>
-      <SettingsSection id="explorers" icon={CompassIcon} title={t("settings.sources.explorersTitle")} description={t("settings.sources.explorersDesc")}>
+      <SettingsSection
+        id="explorers"
+        icon={CompassIcon}
+        title={t("settings.sources.explorersTitle")}
+        description={t("settings.sources.explorersDesc")}
+        action={<HelpLink topic="explorers" label="help.learnMore" />}
+      >
         <SettingsGroup list>
           {chains.map((chain) => {
             const f = form.explorers[chain];
@@ -245,7 +252,7 @@ export function SourcesForm({ settings, chains }: Props) {
                       const error = errors[`ex.${chain}.${kind}`];
                       return (
                         <div key={kind} className="flex flex-col gap-1">
-                          <label htmlFor={id} className="text-xs font-medium text-muted-foreground">
+                          <label htmlFor={id} className="text-sm font-medium">
                             {t(`settings.sources.tpl.${kind}`)}
                           </label>
                           <Input
@@ -253,7 +260,7 @@ export function SourcesForm({ settings, chains }: Props) {
                             value={f[kind]}
                             onChange={(e) => patch({ explorers: { ...form.explorers, [chain]: { ...f, [kind]: e.target.value } } })}
                             placeholder={`https://explorer.example/${kind === "tx" ? "tx" : "address"}/{}`}
-                            className="font-mono text-xs"
+                            className="font-mono"
                             spellCheck={false}
                             autoComplete="off"
                             aria-invalid={Boolean(error)}
@@ -269,9 +276,6 @@ export function SourcesForm({ settings, chains }: Props) {
               </li>
             );
           })}
-          <li>
-            <SettingsNote>{t("settings.sources.explorersNote")}</SettingsNote>
-          </li>
         </SettingsGroup>
       </SettingsSection>
 
@@ -323,7 +327,7 @@ export function SourcesForm({ settings, chains }: Props) {
           )}
           {aiOn && form.ai.target === "custom" && (
             <li className="flex flex-col gap-1 bg-muted/40 px-4 py-3.5 sm:px-5">
-              <label htmlFor="ai-template" className="text-xs font-medium text-muted-foreground">
+              <label htmlFor="ai-template" className="text-sm font-medium">
                 {t("settings.sources.aiTemplate")}
               </label>
               <Input
@@ -331,12 +335,12 @@ export function SourcesForm({ settings, chains }: Props) {
                 value={form.ai.customTemplate}
                 onChange={(e) => patch({ ai: { ...form.ai, customTemplate: e.target.value } })}
                 placeholder="http://localhost:3000/?q={prompt}"
-                className="font-mono text-xs"
+                className="font-mono"
                 spellCheck={false}
                 autoComplete="off"
                 aria-invalid={Boolean(errors.ai)}
               />
-              <p className="text-xs text-muted-foreground">{t("settings.sources.aiTemplateHelp")}</p>
+              <p className="text-sm text-muted-foreground">{t("settings.sources.aiTemplateHelp")}</p>
             </li>
           )}
         </SubGroup>
@@ -365,7 +369,7 @@ export function SourcesForm({ settings, chains }: Props) {
                     placeholder="https://check.example/{chainId}/{address}"
                     aria-label={t("settings.sources.checkerUrl")}
                     aria-describedby={`${urlId}-example`}
-                    className="font-mono text-xs"
+                    className="font-mono"
                     spellCheck={false}
                     autoComplete="off"
                     aria-invalid={Boolean(errors[`ck.${i}.url`])}

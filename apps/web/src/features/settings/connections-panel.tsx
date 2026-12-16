@@ -1,13 +1,13 @@
 import { useId, useState, type ReactNode } from "react";
-import { KeyRoundIcon, LockKeyholeIcon, RefreshCwIcon, ServerIcon, Trash2Icon, type LucideIcon } from "lucide-react";
+import { KeyRoundIcon, RefreshCwIcon, ServerIcon, Trash2Icon, type LucideIcon } from "lucide-react";
 import { toast } from "sonner";
 import { CHAINS, type ChainKey } from "@diversify/shared";
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ChainIcon } from "@/components/common/chain-icon";
 import { ConfirmDialog } from "@/components/common/confirm-dialog";
+import { Notice } from "@/components/common/notice";
 import { ErrorState } from "@/components/common/states";
 import { useOverview } from "@/hooks/use-overview";
 import { useProviders, useSaveProviders, type ProviderItem } from "@/hooks/use-providers";
@@ -18,6 +18,8 @@ import { chainOf, maskRpcUrl, saveBody } from "./connections-model";
 import { describeProvider, type ProviderText } from "./connections-text";
 import { KeyEditorDialog } from "./key-editor-dialog";
 import { RpcEditorDialog } from "./rpc-editor-dialog";
+import { HelpLink } from "@/features/help/help-link";
+import type { HelpTopicId } from "@/features/help/help-topics";
 import { SettingsGroup, SettingsSection } from "./settings-section";
 
 type Layout = "page" | "step";
@@ -49,29 +51,19 @@ export function ConnectionsPanel({ layout }: { layout: Layout }) {
   const keys = view.items.filter((i) => i.kind === "key");
   return (
     <div className={cn("flex flex-col", layout === "page" ? "gap-8 xl:gap-10" : "gap-5")}>
-      {view.restartRequired && (
-        <Alert variant="warning">
-          <RefreshCwIcon aria-hidden="true" />
-          <AlertTitle>{t("settings.connections.restartTitle")}</AlertTitle>
-          <AlertDescription>{t("settings.connections.restartDesc")}</AlertDescription>
-        </Alert>
-      )}
+      {view.restartRequired && <Notice role="alert" tone="warning" icon={RefreshCwIcon} title={t("settings.connections.restartTitle")} />}
       {rpc.length > 0 && (
-        <Group layout={layout} icon={ServerIcon} title={t("settings.connections.rpcTitle")} description={t("settings.connections.rpcDesc")}>
+        <Group layout={layout} icon={ServerIcon} title={t("settings.connections.rpcTitle")} help="rpc">
           {rpc.map((item) => (
             <RpcRow key={item.id} item={item} />
           ))}
         </Group>
       )}
       {keys.length > 0 && (
-        <Group layout={layout} icon={KeyRoundIcon} title={t("settings.connections.keysTitle")} description={t("settings.connections.keysDesc")}>
+        <Group layout={layout} icon={KeyRoundIcon} title={t("settings.connections.keysTitle")} help="service-keys">
           {keys.map((item) => (
             <KeyRow key={item.id} item={item} />
           ))}
-          <li className="flex items-start gap-2.5 bg-muted/40 px-4 py-3 text-sm text-muted-foreground sm:px-5">
-            <LockKeyholeIcon className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-            <span>{t("settings.connections.ownKeys")}</span>
-          </li>
         </Group>
       )}
     </div>
@@ -79,21 +71,21 @@ export function ConnectionsPanel({ layout }: { layout: Layout }) {
 }
 
 /** A titled list of rows: a Settings section on the settings page, a plain heading above the list inside the setup flow. */
-function Group({ layout, icon, title, description, children }: { layout: Layout; icon: LucideIcon; title: string; description: string; children: ReactNode }) {
+function Group({ layout, icon, title, help, children }: { layout: Layout; icon: LucideIcon; title: string; help: HelpTopicId; children: ReactNode }) {
   const headingId = useId();
   if (layout === "page")
     return (
-      <SettingsSection icon={icon} title={title} description={description}>
+      <SettingsSection icon={icon} title={title} action={<HelpLink topic={help} />}>
         <SettingsGroup list>{children}</SettingsGroup>
       </SettingsSection>
     );
   return (
     <section aria-labelledby={headingId} className="flex flex-col gap-2.5">
-      <div className="flex flex-col gap-0.5">
-        <h2 id={headingId} className="text-sm font-semibold">
+      <div className="flex flex-wrap items-end justify-between gap-x-4 gap-y-1">
+        <h2 id={headingId} className="text-base font-semibold tracking-tight">
           {title}
         </h2>
-        <p className="text-sm text-muted-foreground">{description}</p>
+        <HelpLink topic={help} />
       </div>
       <SettingsGroup list>{children}</SettingsGroup>
     </section>
@@ -122,7 +114,7 @@ export function EndpointSummary({ values }: { values: string[] }) {
   const [first, ...rest] = values;
   if (!first) return null;
   return (
-    <p className="flex min-w-0 flex-wrap items-baseline gap-x-2 text-xs text-muted-foreground">
+    <p className="flex min-w-0 flex-wrap items-baseline gap-x-2 text-sm text-muted-foreground">
       <span className="font-mono [overflow-wrap:anywhere]">{maskRpcUrl(first)}</span>
       {rest.length > 0 && <span>{t.plural("settings.connections.backups", rest.length)}</span>}
     </p>
@@ -136,7 +128,7 @@ function ChainHealth({ chain }: { chain: ChainKey }) {
   if (!status?.lastCheckedAt) return null;
   const time = timeAgo(status.lastCheckedAt);
   return (
-    <p className={cn("text-xs", status.healthy ? "text-muted-foreground" : "text-destructive")}>
+    <p className={cn("text-sm", status.healthy ? "text-muted-foreground" : "text-destructive")}>
       {t(status.healthy ? "settings.connections.health.ok" : "settings.connections.health.failed", { time })}
     </p>
   );
@@ -173,8 +165,10 @@ function RpcRow({ item }: { item: ProviderItem }) {
         </>
       }
     >
-      <EndpointSummary values={item.values} />
-      {known && <ChainHealth chain={chain} />}
+      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
+        <EndpointSummary values={item.values} />
+        {known && <ChainHealth chain={chain} />}
+      </div>
     </Row>
   );
 }
@@ -218,8 +212,7 @@ function KeyRow({ item }: { item: ProviderItem }) {
         </>
       }
     >
-      <p className="text-sm text-muted-foreground">{text.purpose}</p>
-      {item.values[0] && <p className="font-mono text-xs text-muted-foreground">{item.values[0]}</p>}
+      <p className="text-sm text-muted-foreground">{item.values[0] ? <span className="font-mono">{item.values[0]}</span> : text.purpose}</p>
     </Row>
   );
 }
@@ -244,7 +237,7 @@ function RemoveKeyDialog({ item, text, open, onOpenChange }: { item: ProviderIte
       open={open}
       onOpenChange={onOpenChange}
       title={t("settings.connections.removeTitle", { name: text.label })}
-      description={[t("settings.connections.removeDesc"), text.removed].filter(Boolean).join(" ")}
+      description={text.removed ?? undefined}
       confirmLabel={t("settings.connections.remove")}
       destructive
       pending={save.isPending}

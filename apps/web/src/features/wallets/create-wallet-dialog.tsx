@@ -1,10 +1,11 @@
 import { useState, type FormEvent, type ReactNode } from "react";
 import { ChainLabel } from "@/components/common/chain-icon";
-import { InfoIcon, TriangleAlertIcon } from "lucide-react";
+import { TriangleAlertIcon } from "lucide-react";
 import { toast } from "sonner";
 import { WalletCreate, type ChainKey } from "@diversify/shared";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import { Notice } from "@/components/common/notice";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
@@ -15,7 +16,7 @@ import { useVault } from "@/hooks/use-vault";
 import { useCreateWallet } from "@/hooks/use-wallets";
 import { Link } from "react-router";
 import { chainName, isValidAddress, ORDERED_CHAIN_KEYS } from "@/lib/chains";
-import { useRich, useT, type MessageKey } from "@/lib/i18n";
+import { useT, type MessageKey } from "@/lib/i18n";
 
 type Mode = "derive" | "generate" | "import" | "watch";
 
@@ -36,7 +37,6 @@ const SUBMIT_LABEL: Record<Mode, MessageKey> = {
 /** `defaultChain` preselects the chain; `trigger` replaces the default "Add wallet" button. */
 export function CreateWalletDialog({ defaultChain, trigger }: { defaultChain?: ChainKey | undefined; trigger?: ReactNode } = {}) {
   const t = useT();
-  const rich = useRich();
   const [open, setOpen] = useState(false);
   const vault = useVault();
   const hasSeed = vault.data?.hasSeed ?? false;
@@ -118,18 +118,16 @@ export function CreateWalletDialog({ defaultChain, trigger }: { defaultChain?: C
             </TabsList>
           </Tabs>
           {mode === "derive" && !hasSeed && (
-            <Alert variant="info">
-              <InfoIcon />
-              <AlertDescription>
-                {rich("wallets.create.noPhrase", {
-                  link: (
-                    <Link to="/wallets/security" className="font-medium underline underline-offset-2" onClick={() => setOpen(false)}>
-                      {t("wallets.create.createInSecurity")}
-                    </Link>
-                  ),
-                })}
-              </AlertDescription>
-            </Alert>
+            <Notice
+              title={t("wallets.create.noPhrase")}
+              actions={
+                <Button variant="outline" asChild>
+                  <Link to="/wallets/security" onClick={() => setOpen(false)}>
+                    {t("wallets.create.createInSecurity")}
+                  </Link>
+                </Button>
+              }
+            />
           )}
           <FieldGroup>
             <div className="grid gap-4 sm:grid-cols-2">

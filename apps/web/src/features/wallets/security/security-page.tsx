@@ -19,6 +19,7 @@ import { Hint } from "@/components/common/hint";
 import { ErrorState } from "@/components/common/states";
 import { PageHeader } from "@/components/layout/sub-nav";
 import { SettingsGroup, SettingsSection } from "@/features/settings/settings-section";
+import { HelpLink } from "@/features/help/help-link";
 import { useSettings } from "@/hooks/use-settings";
 import { useVault, useVaultLock } from "@/hooks/use-vault";
 import { useT } from "@/lib/i18n";
@@ -44,21 +45,20 @@ export default function SecurityPage() {
 
   return (
     <>
-      <PageHeader title={t("wallets.security.title")} back={{ to: "/wallets", label: t("nav.wallets") }} />
-      <p className="-mt-2 max-w-[52rem] text-sm text-muted-foreground md:text-base">{t("wallets.security.intro")}</p>
+      <PageHeader title={t("wallets.security.title")} description={t("wallets.security.intro")} back={{ to: "/wallets", label: t("nav.wallets") }} />
       {vault.isPending ? (
         <Skeleton className="h-96 w-full max-w-[52rem] rounded-2xl" role="status" aria-label={t("wallets.security.loading")} />
       ) : vault.isError || !v ? (
         <ErrorState error={vault.error} onRetry={() => void vault.refetch()} />
       ) : (
         <div className="flex w-full max-w-[52rem] min-w-0 flex-col gap-8 md:gap-10">
-          <SettingsSection title={t("wallets.security.accessTitle")} description={t("wallets.security.accessDesc")}>
+          <SettingsSection title={t("wallets.security.accessTitle")}>
             <SettingsGroup list>
               <VaultRow unlocked={v.unlocked} autoUnlock={v.autoUnlock} />
             </SettingsGroup>
           </SettingsSection>
 
-          <SettingsSection title={t("wallets.security.recoveryTitle")} description={t("wallets.security.recoveryDesc")}>
+          <SettingsSection title={t("wallets.security.recoveryTitle")} action={<HelpLink topic="backup" label="help.learnMore" />}>
             <SettingsGroup list>
               <SecurityRow
                 icon={ScrollTextIcon}
@@ -75,10 +75,7 @@ export default function SecurityPage() {
                 help={
                   v.hasSeed ? (
                     <>
-                      <span>
-                        {t.plural("wallets.security.derivedWallets", v.derivedWallets)}.{" "}
-                        {v.seedBackedUp ? t("wallets.security.backedUpMeans") : t("wallets.security.notBackedUpMeans")}
-                      </span>
+                      <span>{v.seedBackedUp ? t.plural("wallets.security.derivedWallets", v.derivedWallets) : t("wallets.security.notBackedUpMeans")}</span>
                       {v.importedWallets > 0 && <span>{t.plural("wallets.security.importedKeys", v.importedWallets)}</span>}
                     </>
                   ) : (
@@ -120,7 +117,7 @@ export default function SecurityPage() {
             </SettingsGroup>
           </SettingsSection>
 
-          <SettingsSection title={t("wallets.security.unlockTitle")} description={t("wallets.security.unlockDesc")}>
+          <SettingsSection title={t("wallets.security.unlockTitle")}>
             <PasswordGroup onChange={() => setDialog("password")} />
             <PasskeysGroup unlocked={v.unlocked} />
           </SettingsSection>
