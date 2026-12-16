@@ -32,11 +32,15 @@ function useCooldown(error: Error | null, seconds = 15): number {
   return Math.max(0, Math.ceil((until - Date.now()) / 1000));
 }
 
-/** One faint line: what is on hold while the keys are sealed. The queue count simply stays out until the overview answers. */
+/**
+ * One faint line: what is on hold while the keys are sealed. Only live buys wait for a signature (paper buys go on), so
+ * the line shows in live mode only, once the overview has answered.
+ */
 function PausedNote() {
   const t = useT();
   const { data } = useOverview();
-  const queued = data ? data.counts.inFlight + data.counts.held : 0;
+  if (data?.tradingMode !== "live") return null;
+  const queued = data.counts.inFlight + data.counts.held;
   return (
     <p className="text-center text-xs text-muted-foreground">
       {t("auth.vault.statusPaused")}
@@ -136,7 +140,7 @@ export function UnlockVault() {
             <label htmlFor="unlock-password" className="sr-only">
               {t("auth.vault.masterPassword")}
             </label>
-            <InputGroup className="h-11 rounded-xl has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring/40">
+            <InputGroup className="h-control-prominent rounded-xl">
               <InputGroupInput
                 ref={field}
                 id="unlock-password"
@@ -180,7 +184,7 @@ export function UnlockVault() {
               ) : null}
             </div>
 
-            <Button type="submit" size="lg" className={cn("h-11 w-full rounded-xl text-sm", opened && "disabled:opacity-100")} disabled={busy || wait > 0}>
+            <Button type="submit" size="2xl" className={cn("w-full", opened && "disabled:opacity-100")} disabled={busy || wait > 0}>
               {unlock.isPending ? <Spinner data-icon="inline-start" /> : null}
               {opened
                 ? t("auth.vault.unlocked")
@@ -197,8 +201,8 @@ export function UnlockVault() {
               <Button
                 type="button"
                 variant="ghost"
-                size="lg"
-                className="h-11 w-full rounded-xl text-sm text-muted-foreground hover:text-foreground"
+                size="2xl"
+                className="w-full text-muted-foreground hover:text-foreground"
                 disabled={busy}
                 onClick={() => withPasskey.mutate()}
               >
