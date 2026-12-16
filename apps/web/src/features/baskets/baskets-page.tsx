@@ -12,6 +12,7 @@ import { StrategiesNav } from "@/features/strategies/strategies-nav";
 import { EmptyState, ErrorState } from "@/components/common/states";
 import { useBaskets, useDeleteBasket } from "@/hooks/use-baskets";
 import { useStrategies } from "@/hooks/use-strategies";
+import { draftIds, useDraftScope } from "@/hooks/use-form-draft";
 import { chainName, ORDERED_CHAIN_KEYS } from "@/lib/chains";
 import { useT } from "@/lib/i18n";
 import { BasketCard } from "./basket-card";
@@ -30,6 +31,11 @@ export default function BasketsPage() {
   const [target, setTarget] = useState<BasketTarget | null>(null);
   const [deleting, setDeleting] = useState<Basket | null>(null);
   const [params, setParams] = useSearchParams();
+  const scope = useDraftScope();
+  const [drafts, setDrafts] = useState<ReadonlySet<string>>(() => new Set());
+  // Read after the editor opens or closes (a closing editor writes its draft as it goes): that is when a draft appears or goes.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `target` is the trigger, not an input
+  useEffect(() => setDrafts(draftIds(scope, "basket")), [scope, target]);
 
   // Arriving from the token catalog: ?new=1&chain=..&token=.. opens the editor with that token.
   useEffect(() => {
@@ -132,7 +138,14 @@ export default function BasketsPage() {
               </h2>
               <div className="grid gap-4 xl:grid-cols-2">
                 {items.map((b) => (
-                  <BasketCard key={b.id} basket={b} usedBy={usage.get(b.id) ?? 0} onEdit={(basket) => setTarget({ basket })} onDelete={setDeleting} />
+                  <BasketCard
+                    key={b.id}
+                    basket={b}
+                    usedBy={usage.get(b.id) ?? 0}
+                    draft={drafts.has(b.id)}
+                    onEdit={(basket) => setTarget({ basket })}
+                    onDelete={setDeleting}
+                  />
                 ))}
               </div>
             </section>

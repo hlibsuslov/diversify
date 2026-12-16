@@ -68,13 +68,15 @@ interface HeaderProps {
   onToggle: (enabled: boolean) => void;
   onSpend: () => void;
   onFund?: () => void;
+  /** The settings hold an unsaved draft: the Settings tab is marked. */
+  draft?: boolean;
 }
 
 /**
  * Who this is and what it is doing: chain, name, state, the on/off switch and the two actions that act on money right now, in one
  * row on a desktop. It stays the same on every tab, so the tabs never move under the pointer.
  */
-export function StrategyHeader({ strategy: s, walletLabel, live, onToggle, onSpend, onFund }: HeaderProps) {
+export function StrategyHeader({ strategy: s, walletLabel, live, onToggle, onSpend, onFund, draft }: HeaderProps) {
   const t = useT();
   const empty = (s.state.potUsd ?? 0) === 0;
   return (
@@ -123,6 +125,12 @@ export function StrategyHeader({ strategy: s, walletLabel, live, onToggle, onSpe
         </TabsTrigger>
         <TabsTrigger value="settings" className={TAB}>
           {t("strategies.dialog.tabSettings")}
+          {draft && (
+            <>
+              <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-primary" />
+              <span className="sr-only">, {t("drafts.tabMark")}</span>
+            </>
+          )}
         </TabsTrigger>
         <TabsTrigger value="performance" className={TAB}>
           {t("strategies.dialog.tabPerformance")}

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import type { Basket, ChainKey, Wallet } from "@diversify/shared";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
@@ -34,6 +34,8 @@ interface Props {
   newAddressChains: ChainKey[];
   gasTopUp: boolean;
   onChange: (patch: Partial<StrategyDraft>) => void;
+  /** A row above the form about its draft (restored, older, changed in another tab). */
+  notice?: ReactNode;
 }
 
 const reducedMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -57,6 +59,7 @@ export function StrategyFields({
   newAddressChains,
   gasTopUp,
   onChange,
+  notice,
 }: Props) {
   const t = useT();
   const wide = useMediaQuery("(min-width: 64rem)");
@@ -96,6 +99,7 @@ export function StrategyFields({
             className="sticky -top-5 z-10 -mx-4 -mt-5 border-b bg-popover/95 px-4 py-2 backdrop-blur-sm sm:-mx-6 sm:px-6"
           />
         )}
+        {notice}
         <section id={sectionId("name")} tabIndex={-1} aria-label={t("strategies.advanced.name")} className={STEP_CARD}>
           <SettingRow id="s-name" label={t("strategies.advanced.name")} help={t("strategies.settings.nameHelp")} error={errors.name} layout="stack">
             <Input
