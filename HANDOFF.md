@@ -1,5 +1,35 @@
 # HANDOFF
 
+## 2026-12-16 23:11 — Claude Code (Opus 5.5), branch `feat/ux-ui-redesign` (не запушена, PR нет)
+
+**Что сделано**
+- UX/UI-редизайн веб-панели по ТЗ `ux_ui_redesign_spec/` 01–11 + доработки владельца, по коммиту на этап:
+  01 контролы и размеры, 02 меню аккаунта и `/settings/account`, 08 каркас Settings и Trading, 07 Security,
+  09 Notifications/Integrations, 10 Connections/Data sources, 11 Advanced и подтверждения, 06 фильтры токенов и
+  System log, 03 Home (Status and numbers, Customize с drag&drop), feedback (компактный `Notice`, меньше текста,
+  поля без синего кольца, справка `/help/:topic`, иконка Integrations), 05 кошельки и Send, 04a карточки и окно
+  стратегии, 04b редактор корзины и черновики, 04c новый конфигуратор стратегии (по умолчанию «отправлять на адрес»,
+  без автоподстановки), D иконки адресов вывода (поле `icon` в адресной книге + `PATCH /api/address-book/:id`, только
+  иконка, только владелец), E Activity, F меню аккаунта и экраны входа, G центровка (`PAGE.*` в frame.ts, `PageHead`,
+  `ux_ui_redesign_spec/12_LAYOUT_ALIGNMENT.md`), правки по security-ревью (адрес пересылки привязан к сети,
+  черновик с другим маршрутом денег только предлагается, проверка картинки иконки на клиенте).
+- Проверки на `7c6aebd`: typecheck, biome ci, build — ок; web 739, mcp 185; e2e mock+mobile+real 153/153.
+  Server 2367/2368: `executor-guards.test.ts` «a buy planned before midnight…» падал и до редизайна (зависит от времени).
+
+**Что дальше**
+- Этап H (главный блок Home «Статус и цифры»: итог покупок, спарклайн, комиссия в центах) идёт в worktree
+  `../diversify-home` (ветка `feat/ux-home-status`); после него — слить, полный прогон.
+- Codex `-Cyber` ревью не выполнено: лимит аккаунта до 2026-12-19. Вместо него два ревью Claude (сервер D и вся
+  ветка), находок Critical/Important нет. Прогнать `codex-bridge review -Cyber -Base main` после сброса лимита, до PR.
+- PR в `main` — по решению владельца.
+
+**Открытые вопросы**
+- Сервер не отдаёт: счётчик подтверждений ожидающего депозита (таймер на Advanced), потраченное за день против
+  лимита, итог восстановления бэкапа, фильтр Activity по кошельку. При отключении Telegram-бота сервер стирает
+  выбор подписок (`notify/telegram.ts remove()`), ТЗ просит сохранять. `marketData.jupiterTokens` сохраняется,
+  но сервером не читается.
+- Ссылка EIP-681 с чужим chainId в Send — только предупреждение (раньше не проверялась вовсе); блокировать ли.
+
 ## 2026-12-16 — Claude Code (Opus 5.5, профиль claude), branch `docs/handoff-pr42`
 
 **Что сделано**
