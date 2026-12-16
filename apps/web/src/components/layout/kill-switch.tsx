@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { OctagonXIcon, PlayIcon, ShieldAlertIcon } from "lucide-react";
+import { toast } from "sonner";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
@@ -11,30 +12,49 @@ import { useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { FRAME } from "./frame";
 
-/** Opens the stop / resume confirmation. Rendered both in the top bar and in the banner. */
+/**
+ * Opens the stop / resume confirmation. Rendered both in the top bar and in the banner.
+ * The target (stop or resume) is fixed when the dialog opens, so a retry never flips it. A failed request (a timeout
+ * included) is not taken as done: the real state is read back first, and only a server that already holds the target
+ * closes the dialog.
+ */
 export function useKillSwitchDialog() {
-  const [open, setOpen] = useState(false);
   const t = useT();
-  const { data } = useSettings();
+  const { data, refetch } = useSettings();
   const mutation = useSetKillSwitch();
+  const [target, setTarget] = useState<boolean | null>(null);
   const [reason, setReason] = useState("");
   const on = data?.killSwitch ?? false;
+  const stopping = target ?? !on;
+
+  async function confirm() {
+    const done = () => toast.success(stopping ? t("killSwitch.stopped") : t("killSwitch.resumed"));
+    try {
+      await mutation.mutateAsync({ on: stopping, ...(reason.trim() && stopping && { reason: reason.trim() }) });
+      done();
+    } catch (error) {
+      const fresh = await refetch();
+      if (fresh.data?.killSwitch === stopping) return done();
+      throw error;
+    }
+  }
 
   const dialog = (
     <ConfirmDialog
-      open={open}
+      open={target !== null}
       onOpenChange={(next) => {
-        setOpen(next);
-        if (!next) setReason("");
+        if (next) return;
+        setTarget(null);
+        setReason("");
       }}
-      title={on ? t("killSwitch.resumeTitle") : t("killSwitch.stopTitle")}
-      description={on ? t("killSwitch.resumeDesc") : t("killSwitch.stopDesc")}
-      confirmLabel={on ? t("killSwitch.resumeConfirm") : t("killSwitch.stopConfirm")}
-      destructive={!on}
+      title={stopping ? t("killSwitch.stopTitle") : t("killSwitch.resumeTitle")}
+      description={stopping ? t("killSwitch.stopDesc") : t("killSwitch.resumeDesc")}
+      confirmLabel={stopping ? t("killSwitch.stopConfirm") : t("killSwitch.resumeConfirm")}
+      destructive={stopping}
       pending={mutation.isPending}
-      onConfirm={() => mutation.mutateAsync({ on: !on, ...(reason.trim() && !on && { reason: reason.trim() }) })}
+      onConfirm={confirm}
     >
-      {!on && (
+      {stopping && (
         <Field>
           <FieldLabel htmlFor="kill-reason">{t("killSwitch.reasonLabel")}</FieldLabel>
           <Input
@@ -50,7 +70,7 @@ export function useKillSwitchDialog() {
       )}
     </ConfirmDialog>
   );
-  return { on, openDialog: () => setOpen(true), dialog, ready: Boolean(data) };
+  return { on, openDialog: () => setTarget(!on), dialog, ready: Boolean(data) };
 }
 
 export function KillSwitchButton() {

@@ -1,6 +1,6 @@
 import { useEffect, useRef, type ComponentType, type SVGProps } from "react";
 import { NavLink, useLocation } from "react-router";
-import { ArrowLeftRightIcon, ArrowUpRightIcon, BellIcon, CableIcon, DatabaseIcon, PlugZapIcon, ShieldCheckIcon, WrenchIcon } from "lucide-react";
+import { ArrowLeftRightIcon, ArrowUpRightIcon, BellIcon, CableIcon, DatabaseIcon, PlugZapIcon, ShieldCheckIcon, UserRoundIcon, WrenchIcon } from "lucide-react";
 import { useT, type MessageKey } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
@@ -15,6 +15,7 @@ export interface SettingsPageItem {
 
 /** The settings pages in nav order. The page header reads its icon from here too. */
 export const SETTINGS_PAGES: SettingsPageItem[] = [
+  { to: "/settings/account", label: "settings.nav.account", icon: UserRoundIcon },
   { to: "/settings", label: "settings.nav.general", icon: ArrowLeftRightIcon, end: true },
   { to: "/settings/notifications", label: "settings.nav.notifications", icon: BellIcon },
   { to: "/settings/integrations", label: "settings.nav.integrations", icon: PlugZapIcon },
