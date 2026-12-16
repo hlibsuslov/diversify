@@ -1,0 +1,149 @@
+import type { Page } from "@playwright/test";
+import { expect, test } from "../support/fixtures.ts";
+import { t } from "../support/i18n.ts";
+
+/**
+ * Settings › Notifications on the dev mock: a channel that is not set up, waiting for its bind, delivering, and refused by
+ * Telegram. Nothing is sent anywhere: the mock answers every Telegram call.
+ */
+
+const telegram = (page: Page) => page.getByRole("region", { name: new RegExp(`^${t("settings.telegram.title")}`) });
+const reports = (page: Page) => page.getByRole("region", { name: new RegExp(`^${t("settings.telegram.sendWhen")}`) });
+const badge = (page: Page, key: Parameters<typeof t>[0]) => telegram(page).getByRole("heading", { level: 2 }).getByText(t(key));
+const TOKEN = `123456789:${"A".repeat(35)}`;
+
+test("notifications: not set up, connect a bot, wait for the bind, then it delivers", async ({ page }) => {
+  await page.goto("/settings/notifications");
+  await expect(badge(page, "settings.telegram.statusOff")).toBeVisible();
+  // Nothing to report on while there is no channel.
+  await expect(reports(page)).toHaveCount(0);
+
+  const token = page.getByLabel(t("settings.telegram.botToken"));
+  await token.fill(TOKEN);
+  await page.getByLabel(t("settings.telegram.username")).fill("@satoshi_owner");
+  await page.getByRole("button", { name: t("settings.telegram.connect") }).click();
+
+  await expect(badge(page, "settings.telegram.statusWaiting")).toBeVisible();
+  await expect(token).toHaveCount(0);
+  await expect(telegram(page).getByRole("link", { name: t("settings.telegram.bindNow") })).toBeVisible();
+  // Choices are kept and shown, but the page says they are not delivered yet.
+  await expect(reports(page)).toContainText(t("settings.reports.notBound"));
+
+  // The mock "opens" the bind link after a few seconds; the page follows by itself.
+  await expect(badge(page, "settings.telegram.statusActive")).toBeVisible({ timeout: 20_000 });
+  await expect(telegram(page)).toContainText(t("settings.telegram.recipientValue", { id: "100200300" }));
+  await expect(reports(page)).toContainText(t("settings.reports.delivering"));
+});
+
+test("notifications: waiting for the bind — a fresh link, then cancelling the setup asks first", async ({ page }) => {
+  await page.goto("/settings/notifications?mock=tg-waiting");
+  await expect(badge(page, "settings.telegram.statusWaiting")).toBeVisible();
+  await page.getByRole("button", { name: t("settings.telegram.bindGetLink") }).click();
+  await expect(telegram(page).getByRole("link", { name: t("settings.telegram.bindNow") })).toHaveAttribute("href", /^https:\/\/t\.me\//);
+
+  await page.getByRole("button", { name: t("settings.telegram.cancelSetup") }).click();
+  const dialog = page.getByRole("alertdialog");
+  await expect(dialog).toContainText(t("settings.telegram.cancelSetupDesc"));
+  await dialog.getByRole("button", { name: t("settings.telegram.keepSetup") }).click();
+  await expect(badge(page, "settings.telegram.statusWaiting")).toBeVisible();
+
+  await page.getByRole("button", { name: t("settings.telegram.cancelSetup") }).click();
+  await page
+    .getByRole("alertdialog")
+    .getByRole("button", { name: t("settings.telegram.cancelSetup") })
+    .click();
+  await expect(badge(page, "settings.telegram.statusOff")).toBeVisible();
+});
+
+test("notifications: delivering — reports counted the same on both pages, a username change keeps the recipient", async ({ page }) => {
+  await page.goto("/settings/notifications?mock=tg-active");
+  await expect(badge(page, "settings.telegram.statusActive")).toBeVisible();
+  await expect(reports(page)).toContainText(t("settings.integrations.reportsOn", { on: 5, total: 6 }));
+
+  await test.step("a report switch applies at once and the count follows", async () => {
+    const confirmations = page.getByRole("switch", { name: t("settings.telegram.evConfirmations") });
+    await expect(confirmations).not.toBeChecked();
+    await confirmations.click();
+    await expect(confirmations).toBeChecked();
+    await expect(reports(page)).toContainText(t("settings.integrations.reportsOn", { on: 6, total: 6 }));
+  });
+
+  await test.step("who may bind is a permission: it asks, names the current recipient, and leaves it as it is", async () => {
+    await page.getByLabel(t("settings.telegram.ownerUsername")).fill("@new_owner");
+    await page.getByRole("button", { name: t("settings.telegram.saveUsername") }).click();
+    const dialog = page.getByRole("alertdialog");
+    await expect(dialog).toContainText(t("settings.telegram.recipientValue", { id: "100200300" }));
+    await dialog.getByRole("button", { name: t("common.cancel") }).click();
+    await expect(dialog).toBeHidden();
+    await page.getByRole("button", { name: t("settings.telegram.saveUsername") }).click();
+    await page
+      .getByRole("alertdialog")
+      .getByRole("button", { name: t("settings.telegram.saveUsername") })
+      .click();
+    await expect(page.getByText(t("settings.telegram.usernameUpdated"))).toBeVisible();
+    await expect(telegram(page)).toContainText(t("settings.telegram.recipientValue", { id: "100200300" }));
+    await expect(telegram(page).getByRole("button", { name: t("settings.telegram.saveUsername") })).toBeDisabled();
+  });
+
+  await test.step("the summary time is saved with the bar, or dropped", async () => {
+    const time = page.getByLabel(t("settings.telegram.summaryTime"));
+    await time.fill("09:30");
+    const bar = page.getByRole("region", { name: t("settings.form.unsaved") });
+    await expect(bar).toContainText(t("settings.reports.summaryTimeHelp", { time: "09:30" }));
+    await bar.getByRole("button", { name: t("settings.form.discard") }).click();
+    await expect(time).toHaveValue("08:00");
+    await time.fill("09:30");
+    await page
+      .getByRole("region", { name: t("settings.form.unsaved") })
+      .getByRole("button", { name: t("settings.form.save") })
+      .click();
+    await expect(page.getByRole("region", { name: t("settings.form.unsaved") })).toHaveCount(0);
+    await expect(time).toHaveValue("09:30");
+  });
+
+  await test.step("a double click sends one test message", async () => {
+    await page.getByRole("button", { name: t("settings.telegram.sendTest") }).dblclick();
+    await expect(page.getByText(t("settings.telegram.testSent"))).toHaveCount(1);
+  });
+
+  await test.step("the Integrations page shows the same count", async () => {
+    await page
+      .getByRole("navigation", { name: t("settings.nav.label") })
+      .getByRole("link", { name: t("settings.nav.integrations") })
+      .click();
+    await expect(page.getByRole("link", { name: t("settings.integrations.reportsOn", { on: 6, total: 6 }) })).toBeVisible();
+  });
+});
+
+test("notifications: changing the bot can be cancelled; the token does not stay in the form", async ({ page }) => {
+  await page.goto("/settings/notifications?mock=tg-active");
+  await page.getByRole("button", { name: t("settings.telegram.changeBot") }).click();
+  await expect(telegram(page)).toContainText(t("settings.telegram.recipientValue", { id: "100200300" }));
+  await page.getByLabel(t("settings.telegram.botToken")).fill(TOKEN);
+  await page.getByRole("button", { name: t("settings.telegram.keepCurrent") }).click();
+  await expect(badge(page, "settings.telegram.statusActive")).toBeVisible();
+  await page.getByRole("button", { name: t("settings.telegram.changeBot") }).click();
+  await expect(page.getByLabel(t("settings.telegram.botToken"))).toHaveValue("");
+});
+
+test("notifications: disconnecting names the bot and the recipient and asks first", async ({ page }) => {
+  await page.goto("/settings/notifications?mock=tg-active");
+  await page.getByRole("button", { name: t("settings.telegram.disconnectBot") }).click();
+  const dialog = page.getByRole("alertdialog");
+  await expect(dialog).toContainText("@diversify_demo_bot");
+  await expect(dialog).toContainText(t("settings.telegram.recipientValue", { id: "100200300" }));
+  await dialog.getByRole("button", { name: t("settings.telegram.disconnectBot") }).click();
+  await expect(badge(page, "settings.telegram.statusOff")).toBeVisible();
+  await expect(reports(page)).toHaveCount(0);
+});
+
+test("notifications: Telegram refuses the bot — the state says so and a failed test gives the next step", async ({ page, consoleGuard }) => {
+  consoleGuard.allow(/502/);
+  await page.goto("/settings/notifications?mock=tg-error");
+  await expect(badge(page, "settings.telegram.statusError")).toBeVisible();
+  await expect(telegram(page)).toContainText(t("settings.telegram.problemTitle"));
+  await expect(reports(page)).toContainText(t("settings.reports.failing"));
+  await page.getByRole("button", { name: t("settings.telegram.sendTest") }).click();
+  await expect(page.getByText(t("settings.telegram.testFailed"))).toBeVisible();
+  await expect(page.getByText(t("settings.telegram.testSent"))).toHaveCount(0);
+});

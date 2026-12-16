@@ -1,28 +1,22 @@
+import type { ReactNode } from "react";
 import { Link } from "react-router";
-import { ArrowRightIcon, KeyRoundIcon, SendIcon, TerminalIcon, TriangleAlertIcon } from "lucide-react";
-import { toast } from "sonner";
-import type { TelegramStatus } from "@diversify/shared";
+import { ArrowRightIcon, KeyRoundIcon, TerminalIcon, TriangleAlertIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Spinner } from "@/components/ui/spinner";
 import { ErrorState } from "@/components/common/states";
 import { useApiKeys } from "@/hooks/use-api-keys";
-import { useTelegram, useTestTelegram } from "@/hooks/use-telegram";
+import { useTelegram } from "@/hooks/use-telegram";
 import { timeAgo } from "@/lib/format";
-import { useT, type MessageKey } from "@/lib/i18n";
-import type { ApiKey } from "@/lib/types";
-import { BrandTile, IntegrationCard, StatusBadge, type StatusTone } from "./integration-card";
-import { ScopeBadge, SCOPES } from "./scope-badge";
+import { useT } from "@/lib/i18n";
+import { BrandTile, IntegrationCard, StatusBadge } from "./integration-card";
+import { agentsState, keysByScope } from "./integrations-model";
+import { countReports, handle, TELEGRAM_STATUS } from "./notifications-model";
+import { ScopeBadge } from "./scope-badge";
+import { TestMessageButton } from "./telegram-card";
 
 const NOTIFICATIONS_PAGE = "/settings/notifications";
-const handle = (u: string) => (u.startsWith("@") ? u : `@${u}`);
-
-const STATUS: Record<TelegramStatus["status"], { tone: StatusTone; label: MessageKey }> = {
-  off: { tone: "neutral", label: "settings.integrations.notConnected" },
-  waiting_for_start: { tone: "warning", label: "settings.telegram.statusWaiting" },
-  active: { tone: "success", label: "settings.integrations.connected" },
-  error: { tone: "danger", label: "settings.telegram.statusError" },
-};
+/** Where "Back" on the Notifications page returns to. */
+const BACK = { back: "/settings/integrations#integration-telegram" };
 
 function CardSkeleton({ label }: { label: string }) {
   return <Skeleton className="h-64 w-full rounded-2xl" role="status" aria-label={label} />;
@@ -32,46 +26,40 @@ function CardSkeleton({ label }: { label: string }) {
 export function TelegramIntegration() {
   const t = useT();
   const tg = useTelegram();
-  const test = useTestTelegram();
 
   if (tg.isPending) return <CardSkeleton label={t("settings.telegram.loading")} />;
   if (tg.isError) return <ErrorState error={tg.error} onRetry={() => void tg.refetch()} className="rounded-2xl" />;
   const status = tg.data;
 
-  const state = STATUS[status.status];
+  const state = TELEGRAM_STATUS[status.status];
   const bot = status.botUsername ? handle(status.botUsername) : null;
   const owner = status.ownerUsername ? handle(status.ownerUsername) : null;
-  const n = status.notifications;
-  const flags = [n.deposits, n.batches, n.confirmations, n.failures, n.lowGas, n.dailySummary];
+  const { on, total } = countReports(status.notifications);
 
-  const facts = [
-    bot && { label: t("settings.integrations.factBot"), value: bot },
-    owner && status.status === "active" && { label: t("settings.integrations.factBound"), value: owner },
-    owner && status.status === "waiting_for_start" && { label: t("settings.integrations.factWaitingFor"), value: owner },
-    status.status === "active" && {
-      label: t("settings.integrations.factReports"),
-      value: t("settings.integrations.reportsOn", { on: flags.filter(Boolean).length, total: flags.length }),
+  const facts: { label: string; value: ReactNode }[] = [
+    bot && { label: t("settings.integrations.factBot"), value: <span className="font-mono">{bot}</span> },
+    status.boundUserId && {
+      label: t("settings.telegram.recipient"),
+      value: <span className="font-mono">{t("settings.telegram.recipientValue", { id: status.boundUserId })}</span>,
     },
-  ].filter((f): f is { label: string; value: string } => Boolean(f));
+    owner && status.status === "waiting_for_start" && { label: t("settings.integrations.factWaitingFor"), value: <span className="font-mono">{owner}</span> },
+    status.status !== "off" && {
+      label: t("settings.integrations.factReports"),
+      value: (
+        <Link
+          to={`${NOTIFICATIONS_PAGE}#reports`}
+          state={BACK}
+          className="rounded-sm text-link underline-offset-2 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring/60"
+        >
+          {t("settings.integrations.reportsOn", { on, total })}
+        </Link>
+      ),
+    },
+  ].filter((f) => f !== null && f !== false && f !== "");
 
-  const sendTest = (
-    <Button
-      variant={status.status === "active" ? "default" : "outline"}
-      disabled={test.isPending}
-      onClick={() =>
-        test.mutate(undefined, {
-          onSuccess: () => toast.success(t("settings.telegram.testSent"), { description: t("settings.telegram.testSentDesc") }),
-          onError: (err) => toast.error(t("settings.telegram.testFailed"), { description: err.message }),
-        })
-      }
-    >
-      {test.isPending ? <Spinner data-icon="inline-start" /> : <SendIcon data-icon="inline-start" />}
-      {t("settings.telegram.sendTest")}
-    </Button>
-  );
   const open = (label: string, primary: boolean) => (
-    <Button asChild variant={primary ? "default" : "outline"}>
-      <Link to={NOTIFICATIONS_PAGE}>
+    <Button asChild size="lg" variant={primary ? "default" : "outline"}>
+      <Link to={`${NOTIFICATIONS_PAGE}#telegram`} state={BACK}>
         {label}
         <ArrowRightIcon data-icon="inline-end" />
       </Link>
@@ -80,6 +68,7 @@ export function TelegramIntegration() {
 
   return (
     <IntegrationCard
+      id="integration-telegram"
       tile={<BrandTile src="/services/telegram.svg" />}
       name="Telegram"
       tagline={t("settings.integrations.telegramTagline")}
@@ -96,13 +85,13 @@ export function TelegramIntegration() {
       actions={
         status.status === "active" ? (
           <>
-            {sendTest}
+            <TestMessageButton status={status} variant="default" label={t("settings.integrations.sendTest")} />
             {open(t("settings.integrations.manage"), false)}
           </>
         ) : status.status === "error" ? (
           <>
             {open(t("settings.integrations.fix"), true)}
-            {sendTest}
+            <TestMessageButton status={status} label={t("settings.integrations.sendTest")} />
           </>
         ) : status.status === "waiting_for_start" ? (
           open(t("settings.integrations.finishBinding"), true)
@@ -123,11 +112,10 @@ function goTo(id: string, focus = false) {
   if (focus) el.focus({ preventScroll: true });
 }
 
-function lastUsed(keys: ApiKey[]): string | null {
-  return keys.reduce<string | null>((latest, k) => (k.lastUsedAt && (!latest || k.lastUsedAt > latest) ? k.lastUsedAt : latest), null);
-}
-
-/** AI agents over MCP. "Connected" means a key has been used: that is the only sign an agent is really on the other end. */
+/**
+ * AI agents over MCP. The server knows which keys exist and when each was last used, not whether a client is connected right
+ * now: the card says "used 21h ago by <key>", never "online", and counts the keys per access level instead of naming one.
+ */
 export function AgentsIntegration() {
   const t = useT();
   const keys = useApiKeys();
@@ -136,42 +124,63 @@ export function AgentsIntegration() {
   if (keys.isError) return <ErrorState error={keys.error} onRetry={() => void keys.refetch()} className="rounded-2xl" />;
 
   const list = keys.data;
-  const last = lastUsed(list);
-  const scopes = SCOPES.filter((s) => list.some((k) => k.scope === s.value));
+  const state = agentsState(list);
   const facts =
     list.length === 0
       ? []
       : [
           { label: t("settings.integrations.factKeys"), value: t.plural("settings.integrations.keysCount", list.length) },
-          { label: t("settings.integrations.factAccess"), value: scopes.map((s) => <ScopeBadge key={s.value} scope={s.value} />) },
+          {
+            label: t("settings.integrations.factAccess"),
+            value: keysByScope(list).map((s) => (
+              <span key={s.scope} className="inline-flex items-center gap-1 whitespace-nowrap">
+                <ScopeBadge scope={s.scope} />
+                <span className="tabular-nums">{t("settings.integrations.keysOfScope", { count: s.count })}</span>
+              </span>
+            )),
+          },
           {
             label: t("settings.integrations.factLastActivity"),
-            value: last ? timeAgo(last) : <span className="font-normal text-muted-foreground">{t("settings.keys.never")}</span>,
+            value:
+              state.kind === "used" ? (
+                <span>
+                  {timeAgo(state.at)} <span className="font-normal text-muted-foreground">· {state.by.name}</span>
+                </span>
+              ) : (
+                <span className="font-normal text-muted-foreground">{t("settings.keys.neverUsed")}</span>
+              ),
           },
         ];
 
   return (
     <IntegrationCard
+      id="integration-agents"
       tile={<BrandTile src="/services/mcp.svg" corner="/services/claude.png" />}
       name={t("settings.integrations.agentsName")}
       tagline={t("settings.integrations.agentsTagline")}
       status={
-        <StatusBadge tone={last ? "success" : "neutral"}>{last ? t("settings.integrations.connected") : t("settings.integrations.notConnected")}</StatusBadge>
+        state.kind === "used" ? (
+          <StatusBadge tone="success">{t("settings.integrations.agentsUsed")}</StatusBadge>
+        ) : state.kind === "unused" ? (
+          <StatusBadge tone="info">{t("settings.integrations.agentsUnused")}</StatusBadge>
+        ) : (
+          <StatusBadge tone="neutral">{t("settings.telegram.statusOff")}</StatusBadge>
+        )
       }
       facts={facts}
       actions={
         list.length === 0 ? (
-          <Button onClick={() => goTo("key-name", true)}>
+          <Button size="lg" onClick={() => goTo("key-name", true)}>
             <KeyRoundIcon data-icon="inline-start" />
             {t("settings.integrations.createKey")}
           </Button>
         ) : (
           <>
-            <Button onClick={() => goTo("connect")}>
+            <Button size="lg" onClick={() => goTo("connect")}>
               <TerminalIcon data-icon="inline-start" />
-              {t("settings.integrations.addToClaude")}
+              {t("settings.integrations.connectClient")}
             </Button>
-            <Button variant="outline" onClick={() => goTo("api-keys")}>
+            <Button size="lg" variant="outline" onClick={() => goTo("api-keys")}>
               {t("settings.integrations.manageKeys")}
             </Button>
           </>

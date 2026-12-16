@@ -29,8 +29,12 @@ export function BrandTile({ src, corner }: { src: string; corner?: string }) {
   );
 }
 
-/** One connected service: who it is, where it stands, a few facts, and the next step as the one filled button. */
+/**
+ * One service on the Integrations page, the same shape for each: who it is, where it stands in words (not set up, needs
+ * binding, connected, last check failed), a few facts it can prove, and the next step as the one filled button.
+ */
 export function IntegrationCard({
+  id,
   tile,
   name,
   tagline,
@@ -39,6 +43,7 @@ export function IntegrationCard({
   actions,
   note,
 }: {
+  id?: string;
   tile: ReactNode;
   name: string;
   tagline: string;
@@ -49,7 +54,7 @@ export function IntegrationCard({
   note?: ReactNode;
 }) {
   return (
-    <article className={cn(SURFACE, "flex flex-col gap-5 p-5")}>
+    <article id={id} className={cn(SURFACE, "flex scroll-mt-32 flex-col gap-5 p-5")}>
       <header className="flex items-start gap-3.5">
         {tile}
         <div className="flex min-w-0 flex-1 flex-col gap-1">
@@ -71,7 +76,9 @@ export function IntegrationCard({
           ))}
         </dl>
       )}
-      <footer className="mt-auto flex flex-wrap items-center gap-2 pt-1">{actions}</footer>
+      <footer className="mt-auto flex flex-col gap-2 pt-1 min-[400px]:flex-row min-[400px]:flex-wrap min-[400px]:items-center [&>*]:max-w-full">
+        {actions}
+      </footer>
     </article>
   );
 }

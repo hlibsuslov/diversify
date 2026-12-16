@@ -24,10 +24,12 @@ export function useTelegramBind() {
   return useQuery({ queryKey: qk.telegramBind, queryFn: () => null as TelegramBind | null, initialData: null, staleTime: Infinity, gcTime: Infinity });
 }
 
+/** `gcTime: 0`: the setup call carries the bot token in its variables; nothing keeps them once the form is gone. */
 function useBindMutation<V>(fn: (v: V) => Promise<TelegramSetupResult>, silent = false) {
   const qc = useQueryClient();
   return useMutation({
     meta: { silent },
+    gcTime: 0,
     mutationFn: fn,
     onSuccess: (res) => {
       if (res.bind) qc.setQueryData(qk.telegramBind, res.bind);
@@ -49,32 +51,21 @@ function useTelegramMutation<V>(fn: (v: V) => Promise<unknown>, silent = false) 
 export const useSetupTelegram = () => useBindMutation((v: SetupInput) => api.put<TelegramSetupResult>("/integrations/telegram", v), true);
 /** A new one-time bind link; the current binding stays until it is used. */
 export const useRebindTelegram = () => useBindMutation(() => api.post<TelegramSetupResult>("/integrations/telegram/rebind", {}));
-/** Optimistic: switches flip at once and roll back if the server refuses. */
+/**
+ * Not optimistic (Settings apply model 1): a switch or the username moves when the server has saved it, and a refusal leaves
+ * it where it was. The answer is the new status, so both Settings pages update from it at once.
+ */
 export function usePatchTelegram() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (v: PatchInput) => api.patch<TelegramStatus>("/integrations/telegram", v),
-    onMutate: async (v) => {
-      await qc.cancelQueries({ queryKey: qk.telegram });
-      const previous = qc.getQueryData<TelegramStatus>(qk.telegram);
-      qc.setQueryData<TelegramStatus>(qk.telegram, (old) =>
-        old
-          ? {
-              ...old,
-              ...(v.ownerUsername && { ownerUsername: v.ownerUsername.replace(/^@/, "") }),
-              notifications: { ...old.notifications, ...v.notifications },
-            }
-          : old,
-      );
-      return { previous };
-    },
-    onError: (_e, _v, ctx) => ctx?.previous && qc.setQueryData(qk.telegram, ctx.previous),
+    onSuccess: (status) => qc.setQueryData(qk.telegram, status),
     onSettled: () => qc.invalidateQueries({ queryKey: qk.telegram }),
   });
 }
 export const useRemoveTelegram = () => useTelegramMutation(() => api.delete<void>("/integrations/telegram"));
 
-/** Sends a test message to the bound chat. */
+/** Sends one test message to the bound chat. "ok" means Telegram accepted it, not that the owner has read it. */
 export function useTestTelegram() {
   return useMutation({ meta: { silent: true }, mutationFn: () => api.post<unknown>("/integrations/telegram/test", {}) });
 }
