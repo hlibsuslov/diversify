@@ -154,14 +154,18 @@ export function NewStrategyHeader() {
   );
 }
 
-/** The fixed bar under the settings: what state the form is in on the left, Close and Save on the right. */
-export function SettingsFooter({ status, children }: { status: ReactNode; children: ReactNode }) {
+/**
+ * The fixed bar under the settings: what state the form is in on the left, then a secondary action (Discard) and Close and Save
+ * at the end, Save rightmost. On a phone Close and Save are two equal halves under the status line.
+ */
+export function SettingsFooter({ status, secondary, children }: { status: ReactNode; secondary?: ReactNode; children: ReactNode }) {
   return (
     <footer className={cn("flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-t bg-popover px-4 py-3 sm:px-6", DIALOG_FOOTER_ACTIONS)}>
-      <div className="min-w-0 flex-1 basis-48 text-sm" aria-live="polite">
+      <div className="min-w-0 flex-1 basis-0 text-sm sm:basis-48" aria-live="polite">
         {status}
       </div>
-      <div className="ms-auto flex shrink-0 items-center gap-2">{children}</div>
+      {secondary}
+      <div className="grid w-full shrink-0 grid-cols-2 gap-2 sm:flex sm:w-auto sm:items-center">{children}</div>
     </footer>
   );
 }

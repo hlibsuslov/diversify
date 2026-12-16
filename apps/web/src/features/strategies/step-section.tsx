@@ -1,23 +1,43 @@
 import { useId, type ReactNode } from "react";
-import type { LucideIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { IconTile } from "./strategy-ui";
 
-/** Classes of a group of the settings form: a card the section list can scroll to and focus. */
-export const STEP_CARD = "flex scroll-mt-16 flex-col gap-5 rounded-2xl border bg-card p-4 outline-none sm:p-5 lg:scroll-mt-2";
-
-/** One card of the settings form: an icon and a title, then its rows. `id` lets the section list jump to it. */
-export function Step({ id, title, icon, children, className }: { id?: string; title: string; icon: LucideIcon; children: ReactNode; className?: string }) {
+/**
+ * One decision of the strategy form: a title with an optional mode switch at the end of its line, then plain controls. The
+ * decisions share one surface, separated by hairlines; `id` lets the summary rail jump to it and focus it.
+ */
+export function Decision({
+  id,
+  title,
+  aside,
+  children,
+  className,
+}: {
+  id?: string;
+  title: string;
+  aside?: ReactNode;
+  children: ReactNode;
+  className?: string;
+}) {
   const titleId = useId();
   return (
-    <section id={id} tabIndex={id ? -1 : undefined} aria-labelledby={titleId} className={cn(STEP_CARD, className)}>
-      <header className="flex items-center gap-3">
-        <IconTile icon={icon} />
+    <section
+      id={id}
+      tabIndex={id ? -1 : undefined}
+      aria-labelledby={titleId}
+      className={cn("flex scroll-mt-4 flex-col gap-4 px-4 py-5 outline-none sm:px-6 sm:py-6", className)}
+    >
+      <header className="flex min-h-9 flex-wrap items-center justify-between gap-x-4 gap-y-2">
         <h3 id={titleId} className="text-base leading-snug font-semibold">
           {title}
         </h3>
+        {aside}
       </header>
       {children}
     </section>
   );
+}
+
+/** Content that appears when a choice reveals it: a short fade and lift, none under reduced motion. */
+export function Reveal({ children, className }: { children: ReactNode; className?: string }) {
+  return <div className={cn("animate-in fade-in-0 slide-in-from-top-1 duration-200 motion-reduce:animate-none", className)}>{children}</div>;
 }

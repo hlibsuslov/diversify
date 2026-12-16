@@ -3,14 +3,14 @@ import { CHAIN_STABLES, CHAINS, normalizeAsset, type ChainKey } from "@diversify
 import { Badge } from "@/components/ui/badge";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Field, FieldContent, FieldDescription, FieldLabel } from "@/components/ui/field";
+import { SegmentedControl, SegmentedControlItem } from "@/components/ui/segmented-control";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { TokenPicker } from "@/components/common/token-picker";
 import { AssetSymbol } from "@/components/common/token-amount";
 import { TokenIcon } from "@/components/common/token-icon";
 import { useT } from "@/lib/i18n";
-import { cn } from "@/lib/utils";
 import type { StrategyDraft } from "./strategy-draft";
-import { SettingRow, SegmentItem } from "./strategy-ui";
+import { SettingRow } from "./strategy-ui";
 
 interface Props {
   chain: ChainKey | undefined;
@@ -38,21 +38,16 @@ export function TriggerAssetsField({ chain, draft, error, onChange }: Props) {
   return (
     <SettingRow label={<span id="trigger-label">{t("strategies.trigger.label")}</span>} error={error} layout="stack">
       <div className="flex flex-col gap-3">
-        <ToggleGroup
-          type="single"
-          variant="outline"
+        <SegmentedControl
+          role="radiogroup"
           value={draft.triggerMode}
-          onValueChange={(v) => v && onChange({ triggerMode: v as StrategyDraft["triggerMode"] })}
+          onValueChange={(v) => onChange({ triggerMode: v as StrategyDraft["triggerMode"] })}
           aria-labelledby="trigger-label"
-          className="w-full"
+          className="w-full sm:w-fit"
         >
-          <SegmentItem value="specific" className="flex-1 h-auto min-h-8 py-1.5 text-center leading-snug whitespace-normal">
-            {t("strategies.trigger.chosen")}
-          </SegmentItem>
-          <SegmentItem value="any" className="flex-1 h-auto min-h-8 py-1.5 text-center leading-snug whitespace-normal">
-            {t("strategies.trigger.any", { symbol })}
-          </SegmentItem>
-        </ToggleGroup>
+          <SegmentedControlItem value="specific">{t("strategies.trigger.chosen")}</SegmentedControlItem>
+          <SegmentedControlItem value="any">{t("strategies.trigger.any", { symbol })}</SegmentedControlItem>
+        </SegmentedControl>
         {draft.triggerMode === "specific" && (
           <>
             {(stables.length > 0 || others.length > 0) && (
@@ -101,21 +96,24 @@ export function TriggerAssetsField({ chain, draft, error, onChange }: Props) {
             <TokenPicker chain={chain} value={null} placeholder={t("strategies.trigger.addToken")} onChange={addToken} />
           </>
         )}
-        <Field orientation="horizontal" className="items-start border-t pt-3">
+        <Field orientation="horizontal" className="items-start">
           <Checkbox
             id="trigger-native"
             className="mt-0.5"
             checked={draft.triggerNative}
             onCheckedChange={(v) => onChange({ triggerNative: v === true })}
-            aria-describedby="trigger-native-help"
+            aria-describedby={draft.triggerNative ? "trigger-native-help" : undefined}
           />
           <FieldContent>
             <FieldLabel htmlFor="trigger-native" className="font-normal">
               {t("strategies.trigger.native", { symbol })}
             </FieldLabel>
-            <FieldDescription id="trigger-native-help" className={cn("text-xs", draft.triggerNative && "text-warning")}>
-              {t("strategies.trigger.nativeWarning", { symbol })}
-            </FieldDescription>
+            {/* The risk is said once it is taken, not to everyone who leaves it off. */}
+            {draft.triggerNative && (
+              <FieldDescription id="trigger-native-help" className="text-sm text-warning">
+                {t("strategies.trigger.nativeWarning", { symbol })}
+              </FieldDescription>
+            )}
           </FieldContent>
         </Field>
       </div>

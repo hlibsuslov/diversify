@@ -1,61 +1,65 @@
-import type { Basket, ChainKey } from "@diversify/shared";
-import { withDollar } from "@/lib/format";
+import type { AddressBookEntry, Basket, ChainKey, Wallet } from "@diversify/shared";
+import { shortMiddle } from "@/lib/format";
 import { tNow } from "@/lib/i18n";
-import { speedLabel } from "./speed-presets";
+import { costsSummary, scheduleSummary } from "./advanced-summary";
+import type { FormSection } from "./settings-form-model";
+import { detectTiming, speedLabel, timingLabel } from "./speed-presets";
 import { percentValue, triggerAssets, type StrategyDraft } from "./strategy-draft";
-import { intervalPhrase, lowerFirst, payingList, payingWith } from "./strategy-words";
+import type { SummaryValue } from "./strategy-form-nav";
+import { depositWords } from "./strategy-words";
 
 interface Context {
-  walletLabel: string | undefined;
   chain: ChainKey | undefined;
-  nativeSymbol: string | undefined;
+  wallet: Wallet | undefined;
   baskets: Basket[];
+  /** The address book, to name the destination. */
+  book: readonly AddressBookEntry[];
+  /** How many detail rows differ from the defaults. */
+  customized: number;
 }
 
-const FEE_WORD = { economy: "strategies.summary.feeLow", standard: "strategies.summary.feeNormal", fast: "strategies.summary.feeHigh" } as const;
-
-/** The strategy in two plain sentences: what is set aside, and what it buys when. */
-export function describeStrategy(d: StrategyDraft, ctx: Context): string[] {
+/** The strategy read back group by group, for the summary rail. */
+export function summaryValues(d: StrategyDraft, ctx: Context): Record<FormSection, SummaryValue> {
   const t = tNow;
-  const pct = percentValue(d);
-  const share = Number.isFinite(pct) ? `${pct}%` : t("strategies.summary.share");
+  const missing = (text: string): SummaryValue => ({ text, missing: true });
 
-  const paying = payingWith(ctx.chain, triggerAssets(d));
-  const symbol = ctx.nativeSymbol ?? t("strategies.summary.nativeCoin");
-  const assets =
-    payingList(
-      paying,
-      symbol,
-      (n, other) => t.plural(other ? "strategies.summary.otherTokens" : "strategies.summary.chosenTokens", n),
-      t("strategies.summary.orJoin"),
-    ) || t("strategies.summary.noAssets");
-  const wallet = ctx.walletLabel ? t("strategies.summary.toWallet", { label: ctx.walletLabel }) : t("strategies.summary.toTheWallet");
-  const kind = paying.any ? (paying.native ? "AnyNative" : "Any") : "Specific";
-  const first =
-    d.addressMode === "new"
-      ? t(`strategies.summary.new${kind}`, { assets, symbol })
-      : t(`strategies.summary.existing${kind}`, { share, assets, wallet, symbol });
-
-  const when = lowerFirst(
-    d.scheduleMode === "per_deposit"
-      ? t("strategies.schedule.perDeposit")
-      : d.scheduleMode === "threshold"
-        ? t("strategies.schedule.threshold", { amount: withDollar(d.thresholdUsd || t("strategies.summary.unknownAmount")) })
-        : intervalPhrase(d.every, d.atUtc, Number(d.weekday)),
-  );
-
-  let what: string;
-  if (d.allocMode === "basket") {
-    const basket = ctx.baskets.find((b) => b.id === d.basketId);
-    what = basket
-      ? t("strategies.summary.basketNamed", { name: basket.name })
-      : d.basketId
-        ? t("strategies.summary.basketUnknown")
-        : t("strategies.summary.basketChoose");
-  } else {
-    what = d.rotationBasketIds.length >= 2 ? t.plural("strategies.summary.rotationOf", d.rotationBasketIds.length) : t("strategies.summary.rotationIncomplete");
+  let source: SummaryValue;
+  if (!ctx.chain) source = missing(t("strategies.source.chooseWallet"));
+  else if (d.addressMode === "new") source = { text: `${t("strategies.source.newShort")} · ${depositWords(ctx.chain, 100, triggerAssets(d))}` };
+  else {
+    const pct = percentValue(d);
+    const words = depositWords(ctx.chain, Number.isFinite(pct) ? pct : 0, triggerAssets(d));
+    source = { text: ctx.wallet ? `${ctx.wallet.label} · ${words}` : words };
   }
-  return [first, t("strategies.summary.buys", { what, when, fee: t(FEE_WORD[d.feeLevel]) })];
+
+  let allocation: SummaryValue;
+  if (d.allocMode === "rotation")
+    allocation =
+      d.rotationBasketIds.length >= 2
+        ? { text: t("strategies.card.rotation", { count: d.rotationBasketIds.length }) }
+        : missing(t("strategies.allocation.addBasket"));
+  else {
+    const basket = ctx.baskets.find((b) => b.id === d.basketId);
+    allocation = basket ? { text: basket.name } : missing(t("strategies.allocation.chooseBasket"));
+  }
+
+  const timing = detectTiming(d);
+  let destination: SummaryValue = { text: t("strategies.destination.hold") };
+  if (d.destMode === "forward") {
+    const to = d.forwardTo.trim();
+    const entry = ctx.book.find((e) => e.chain === ctx.chain && e.address.toLowerCase() === to.toLowerCase());
+    destination = entry ? { text: entry.label } : to ? { text: shortMiddle(to, 6, 4) } : missing(t("strategies.destination.choose"));
+  }
+
+  return {
+    name: { text: d.name.trim() || autoStrategyName(d, ctx.baskets) },
+    source,
+    allocation,
+    timing: { text: timing === "custom" ? scheduleSummary(d) : timingLabel(timing) },
+    destination,
+    fee: { text: costsSummary(d) },
+    advanced: { text: ctx.customized > 0 ? t("strategies.settings.changedCount", { count: ctx.customized }) : t("strategies.settings.defaults") },
+  };
 }
 
 /** Name used when the field is left blank: the basket and the speed, e.g. "Blue chips · Economy". */

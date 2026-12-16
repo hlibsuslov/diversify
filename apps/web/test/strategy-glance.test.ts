@@ -3,7 +3,10 @@ import { describe, expect, it } from "vitest";
 import { buildStrategies } from "../src/dev/mock-data.ts";
 import { evenWeightBps, potProgress, strategyActivity } from "../src/features/strategies/overview-model.ts";
 import { FORM_SECTIONS, sectionMarks, walletShare } from "../src/features/strategies/settings-form-model.ts";
-import { draftFromStrategy } from "../src/features/strategies/strategy-draft.ts";
+import { customizedKeys, detailKeys } from "../src/features/strategies/details-model.ts";
+import { feePatch, timingPatch } from "../src/features/strategies/speed-presets.ts";
+import { draftFromStrategy, newStrategyDraft } from "../src/features/strategies/strategy-draft.ts";
+import { summaryValues } from "../src/features/strategies/strategy-summary.ts";
 import { scheduleBrief } from "../src/features/strategies/strategy-words.ts";
 
 describe("pot progress", () => {
@@ -69,5 +72,38 @@ describe("schedule in a few words", () => {
     expect(scheduleBrief({ mode: "threshold", minBatchUsd: 25 })).toBe("At $25");
     expect(scheduleBrief({ mode: "interval", every: "day", atUtc: "03:00", weekday: 1 })).toBe("Daily 03:00 UTC");
     expect(scheduleBrief({ mode: "interval", every: "week", atUtc: "12:00", weekday: 1 })).toBe("Mon 12:00 UTC");
+  });
+});
+
+describe("the configurator's details and summary rail", () => {
+  const ctx = { chain: "ethereum" as const, wallet: undefined, baskets: [], book: [], customized: 0 };
+
+  it("a new draft sends purchases on, with nothing picked", () => {
+    const d = newStrategyDraft();
+    expect(d.destMode).toBe("forward");
+    expect(d.forwardTo).toBe("");
+    expect(d.delivery).toBe("direct_or_forward");
+    expect(summaryValues(d, ctx).destination).toEqual({ text: "Choose an address", missing: true });
+  });
+
+  it("names a picked address from the book, a kept one by its short form, and keeping in the wallet", () => {
+    const book = [{ id: "a", chain: "ethereum" as const, address: "0xAbC0000000000000000000000000000000000001", label: "Cold", createdAt: "" }];
+    const to = { ...newStrategyDraft(), forwardTo: "0xabc0000000000000000000000000000000000001" };
+    expect(summaryValues(to, { ...ctx, book }).destination.text).toBe("Cold");
+    expect(summaryValues({ ...to, forwardTo: "0x1111111111111111111111111111111111111111" }, ctx).destination.text).toBe("0x1111…1111");
+    expect(summaryValues({ ...to, destMode: "hold" }, ctx).destination.text).toBe("Keep in wallet");
+  });
+
+  it("shows the delivery row only for an address and stocks only with a stock basket", () => {
+    expect(detailKeys(newStrategyDraft(), false)).toContain("delivery");
+    expect(detailKeys({ ...newStrategyDraft(), destMode: "hold" }, false)).not.toContain("delivery");
+    expect(detailKeys(newStrategyDraft(), false)).not.toContain("stocks");
+    expect(detailKeys(newStrategyDraft(), true)).toContain("stocks");
+  });
+
+  it("counts tuned rows, not the choices: a fee level or a timing preset is not tuning", () => {
+    expect(customizedKeys(newStrategyDraft(), false)).toEqual([]);
+    expect(customizedKeys({ ...newStrategyDraft(), ...feePatch("fast"), ...timingPatch("daily") }, false)).toEqual([]);
+    expect(customizedKeys({ ...newStrategyDraft(), maxFeePct: "4", dex: "uniswap-v3" }, false)).toEqual(["costs", "venue"]);
   });
 });

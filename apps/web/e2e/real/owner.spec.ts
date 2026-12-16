@@ -65,7 +65,7 @@ test("owner: sign-in, vault, strategy, deposits, emergency stop, lock and sign-o
       .click();
     const dialog = page.getByRole("dialog", { name: t("strategies.dialog.newTitle") });
     await dialog.getByRole("textbox", { name: t("strategies.advanced.name") }).fill(STRATEGY);
-    await expect(dialog.getByRole("radiogroup", { name: t("strategies.source.network") }).getByRole("radio", { name: "Simulator" })).toBeChecked();
+    await expect(dialog.getByRole("combobox", { name: t("strategies.source.network") })).toHaveText("Simulator");
     // The simulator's stablecoin pays for buys unless changed.
     await expect(dialog.getByRole("toolbar", { name: t("strategies.trigger.stablecoins") }).getByRole("button", { name: "mUSD" })).toHaveAttribute(
       "aria-pressed",
@@ -73,6 +73,11 @@ test("owner: sign-in, vault, strategy, deposits, emergency stop, lock and sign-o
     );
     await dialog.getByRole("combobox", { name: new RegExp(`^${t("strategies.allocation.basket")}`) }).click();
     await page.getByRole("option", { name: BASKET }).click();
+    // No address book on the simulator: the bought tokens stay in the strategy's wallet.
+    await dialog
+      .getByRole("radiogroup", { name: t("strategies.destination.aria") })
+      .getByRole("radio", { name: t("strategies.destination.holdShort") })
+      .click();
     // New strategies start paused: the switch is off and is left off.
     await expect(dialog.getByRole("switch", { name: t("strategies.fields.startCollecting") })).not.toBeChecked();
     await dialog.getByRole("button", { name: t("strategies.dialog.create") }).click();

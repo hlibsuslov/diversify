@@ -12,6 +12,7 @@ export const HELP_TOPICS = [
   { id: "explorers", key: "explorers", steps: 5, back: "/settings/sources" },
   { id: "backup", key: "backup", steps: 5, back: "/wallets/security" },
   { id: "gas", key: "gas", steps: 5, back: "/wallets" },
+  { id: "strategy-settings", key: "strategySettings", steps: 5, back: "/strategies" },
 ] as const;
 
 export type HelpTopicId = (typeof HELP_TOPICS)[number]["id"];

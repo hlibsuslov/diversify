@@ -1,21 +1,23 @@
 import type { DraftErrors, StrategyDraft } from "./strategy-draft";
 
-/** The groups of the strategy settings form, in the order they appear; the section list jumps between them. */
-export const FORM_SECTIONS = ["name", "source", "allocation", "timing", "fee", "destination", "advanced"] as const;
+/** The groups of the strategy settings form, in the order the summary rail reads them back and jumps between them. */
+export const FORM_SECTIONS = ["name", "source", "allocation", "timing", "destination", "fee", "advanced"] as const;
 export type FormSection = (typeof FORM_SECTIONS)[number];
 
 /**
  * The draft fields each group edits. A field can belong to two groups (the When to buy presets set the schedule that Advanced
- * fine-tunes): a change or an error then marks both.
+ * fine-tunes; the fee level and the delivery way live in the details list): a change or an error then marks both.
  */
 export const SECTION_FIELDS: Record<FormSection, readonly (keyof StrategyDraft)[]> = {
   name: ["name"],
   source: ["addressMode", "newChain", "walletId", "percent", "triggerMode", "triggerNative", "triggerTokens"],
   allocation: ["allocMode", "basketId", "rotationPeriod", "rotationBasketIds", "rotationAnchor"],
   timing: ["scheduleMode", "every", "atUtc", "weekday", "thresholdUsd", "minBatchUsd"],
-  fee: ["feeLevel", "maxFeePct", "slippagePct"],
   destination: ["destMode", "forwardTo", "delivery"],
+  fee: ["feeLevel", "maxFeePct", "slippagePct"],
   advanced: [
+    "feeLevel",
+    "delivery",
     "scheduleMode",
     "every",
     "atUtc",

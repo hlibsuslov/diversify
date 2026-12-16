@@ -1,9 +1,7 @@
-import type { ReactNode } from "react";
-import { CalendarClockIcon, ClockIcon, InfoIcon, PiggyBankIcon, WalletIcon, ZapIcon } from "lucide-react";
-import type { FeeLevel, Strategy } from "@diversify/shared";
+import { ClockIcon, InfoIcon } from "lucide-react";
+import type { Strategy } from "@diversify/shared";
 import { Progress } from "@/components/ui/progress";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { WalletForwardIcon } from "@/components/common/financial-icons";
 import { useAddressBook } from "@/hooks/use-address-book";
 import { formatPct, formatUsd, shortMiddle } from "@/lib/format";
 import { useT } from "@/lib/i18n";
@@ -14,84 +12,42 @@ import { idleLabel, potTarget } from "./strategy-state";
 import { Heading } from "./strategy-ui";
 import { scheduleBrief, sourceWords } from "./strategy-words";
 
-const FEE_BARS: Record<FeeLevel, number> = { economy: 1, standard: 2, fast: 3 };
-const BAR_HEIGHT = ["h-1.5", "h-2.5", "h-3.5"] as const;
-
-/** The fee level as three rising bars, as many filled as the level is high. The word beside it carries the meaning. */
-export function FeeGauge({ level, className }: { level: FeeLevel; className?: string }) {
-  const filled = FEE_BARS[level];
+function Rule({ label, value, detail }: { label: string; value: string; detail?: string }) {
   return (
-    <span aria-hidden="true" className={cn("flex h-3.5 items-end justify-center gap-0.5", className)}>
-      {BAR_HEIGHT.map((h, i) => (
-        <span key={h} className={cn("w-1 rounded-[1px]", h, i < filled ? "bg-current" : "bg-current/25")} />
-      ))}
-    </span>
-  );
-}
-
-const RING_R = 7;
-const RING_C = 2 * Math.PI * RING_R;
-
-/** A share of 100 as a small ring. */
-export function ShareRing({ pct, className }: { pct: number; className?: string }) {
-  const filled = (Math.min(100, Math.max(0, pct)) / 100) * RING_C;
-  return (
-    <svg aria-hidden="true" viewBox="0 0 18 18" className={cn("size-[1.125rem] -rotate-90", className)}>
-      <circle cx="9" cy="9" r={RING_R} fill="none" strokeWidth="3" className="stroke-muted-foreground/20" />
-      <circle cx="9" cy="9" r={RING_R} fill="none" strokeWidth="3" strokeDasharray={`${filled} ${RING_C}`} className="stroke-primary" />
-    </svg>
-  );
-}
-
-const SCHEDULE_ICON = { per_deposit: ZapIcon, interval: CalendarClockIcon, threshold: PiggyBankIcon } as const;
-
-function Rule({ glyph, label, value, detail }: { glyph: ReactNode; label: string; value: string; detail?: string }) {
-  return (
-    <li className="flex min-w-0 items-center gap-3">
-      <span aria-hidden="true" className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground [&>svg]:size-4">
-        {glyph}
-      </span>
-      <span className="flex min-w-0 flex-col">
-        <span className="text-xs text-muted-foreground">{label}</span>
-        <span className="truncate text-sm font-medium" title={detail ? `${value}. ${detail}` : value}>
-          {value}
-          {detail && <span className="sr-only">. {detail}</span>}
-        </span>
+    <li className="flex min-w-0 flex-col gap-0.5">
+      <span className="text-xs text-muted-foreground">{label}</span>
+      <span className="truncate text-sm font-medium" title={detail ? `${value}. ${detail}` : value}>
+        {value}
+        {detail && <span className="sr-only">. {detail}</span>}
       </span>
     </li>
   );
 }
 
 /**
- * The rules of a strategy as four small tiles, each a glyph and a few words: when it buys, how much of which deposits it takes,
- * the network fee level and where the bought assets go.
+ * The rules of a strategy as a quiet list of label and value: how much of which deposits it takes, when it buys, where the
+ * bought assets go and the network fee. No icons: the words carry it, the pot and the basket above carry the weight.
  */
 export function StrategyRules({ strategy: s, className }: { strategy: Strategy; className?: string }) {
   const t = useT();
   const book = useAddressBook();
   const dest = s.destination;
   const saved = dest.mode === "forward" ? book.data?.find((a) => a.address.toLowerCase() === dest.address.toLowerCase()) : undefined;
-  const ScheduleIcon = SCHEDULE_ICON[s.schedule.mode];
   const feeLimit = formatPct(s.maxFeePct, { digits: Number.isInteger(s.maxFeePct) ? 0 : 1 });
   return (
-    <ul aria-label={t("strategies.timing.label")} className={cn("grid gap-3 @sm:grid-cols-2", className)}>
-      <Rule glyph={<ScheduleIcon />} label={t("strategies.timing.label")} value={scheduleBrief(s.schedule)} />
-      <Rule glyph={<ShareRing pct={s.percentBps / 100} />} label={t("strategies.source.title")} value={sourceWords(s)} />
-      <Rule
-        glyph={<FeeGauge level={s.feeLevel} />}
-        label={t("strategies.fee.label")}
-        value={t("strategies.cards.feeValue", { level: t(`strategies.fee.${s.feeLevel}`), pct: feeLimit })}
-      />
+    <ul aria-label={t("strategies.cards.rules")} className={cn("grid gap-x-6 gap-y-3 @sm:grid-cols-2", className)}>
+      <Rule label={t("strategies.source.title")} value={sourceWords(s)} />
+      <Rule label={t("strategies.timing.label")} value={scheduleBrief(s.schedule)} />
       {dest.mode === "hold" ? (
-        <Rule glyph={<WalletIcon />} label={t("strategies.destination.title")} value={t("strategies.destination.hold")} />
+        <Rule label={t("strategies.destination.title")} value={t("strategies.destination.hold")} />
       ) : (
         <Rule
-          glyph={<WalletForwardIcon />}
           label={t("strategies.destination.title")}
           value={`${t("strategies.destination.sendTo")} ${saved?.label ?? shortMiddle(dest.address, 6, 5)}`}
           detail={t(`strategies.destination.delivery.summary.${dest.delivery}`)}
         />
       )}
+      <Rule label={t("strategies.fee.label")} value={t("strategies.cards.feeValue", { level: t(`strategies.fee.${s.feeLevel}`), pct: feeLimit })} />
     </ul>
   );
 }

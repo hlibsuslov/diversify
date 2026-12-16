@@ -62,18 +62,20 @@ export function payingList(p: PayingWith, nativeLabel: string, tokens: (count: n
   return parts.join(join);
 }
 
-/** What share of which deposits feeds the strategy. */
-export function sourceWords(s: Strategy): string {
-  const pct = s.percentBps / 100;
+/** What share of which deposits feeds a strategy on a chain ("25% of USDC + USDT deposits"). */
+export function depositWords(chain: ChainKey, pct: number, assets: readonly string[]): string {
   const share = formatPct(pct, { digits: Number.isInteger(pct) ? 0 : 1 });
-  const symbol = CHAINS[s.chain].nativeSymbol;
-  const paying = payingWith(s.chain, s.triggerAssets);
+  const symbol = CHAINS[chain].nativeSymbol;
+  const paying = payingWith(chain, assets);
   if (paying.any) return tNow(paying.native ? "strategies.words.shareOfEvery" : "strategies.words.shareOfAnyToken", { share, symbol });
-  const assets = payingList(
+  const list = payingList(
     paying,
     symbol,
     (n, other) => tNow.plural(other ? "strategies.words.otherTokens" : "strategies.words.tokens", n),
     tNow("strategies.words.assetJoin"),
   );
-  return tNow("strategies.words.shareOfAssets", { share, assets });
+  return tNow("strategies.words.shareOfAssets", { share, assets: list || tNow("strategies.summary.noAssets") });
 }
+
+/** What share of which deposits feeds the strategy. */
+export const sourceWords = (s: Strategy): string => depositWords(s.chain, s.percentBps / 100, s.triggerAssets);

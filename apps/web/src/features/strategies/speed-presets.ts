@@ -15,7 +15,7 @@ type TimingValues =
   | { scheduleMode: "threshold"; thresholdUsd: string; minBatchUsd: string };
 type FeeValues = Pick<StrategyDraft, "feeLevel" | "maxFeePct" | "slippagePct">;
 
-const POT_USD = "25";
+export const POT_USD = "25";
 
 /** Tune the presets here; the form, the summary and preset detection all read these tables. */
 export const TIMING_PRESETS: Record<TimingId, TimingValues> = {

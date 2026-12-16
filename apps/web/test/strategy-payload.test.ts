@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 import type { Strategy } from "@diversify/shared";
 import { buildStrategies } from "../src/dev/mock-data.ts";
 import { feePatch, timingPatch } from "../src/features/strategies/speed-presets.ts";
-import { buildInput, draftFromStrategy, emptyDraft, type StrategyDraft } from "../src/features/strategies/strategy-draft.ts";
+import { buildInput, draftFromStrategy, emptyDraft, newStrategyDraft, type StrategyDraft } from "../src/features/strategies/strategy-draft.ts";
 
 const mock = (id: string): Strategy => {
   const s = buildStrategies().find((x) => x.id === id);
@@ -23,7 +23,9 @@ const payload = (d: StrategyDraft) => {
 
 describe("the strategy payload", () => {
   it("a new strategy on its own address with the defaults", () => {
-    expect(payload({ ...emptyDraft(), name: "Blue chips · On deposit · Economy", basketId: "b_blue" })).toMatchInlineSnapshot(`
+    // Since stage 04c a new strategy sends its purchases to an address the owner picks: the only change to this payload.
+    const d = { ...newStrategyDraft(), name: "Blue chips · On deposit · Economy", basketId: "b_blue", forwardTo: "0x5ad3b8e1c72f94a06db3e5c1f8a790d24b6c3e1f" };
+    expect(payload(d)).toMatchInlineSnapshot(`
       {
         "allocation": {
           "basketId": "b_blue",
@@ -32,7 +34,9 @@ describe("the strategy payload", () => {
         "catchUpBps": 0,
         "dailyCapUsd": null,
         "destination": {
-          "mode": "hold",
+          "address": "0x5ad3b8e1c72f94a06db3e5c1f8a790d24b6c3e1f",
+          "delivery": "direct_or_forward",
+          "mode": "forward",
         },
         "dex": "auto",
         "enabled": false,
@@ -69,6 +73,14 @@ describe("the strategy payload", () => {
         "walletId": "new-address",
       }
     `);
+  });
+
+  it("a new strategy without an address to send to cannot be saved; keeping in the wallet is the explicit way out", () => {
+    const d = { ...newStrategyDraft(), name: "No address yet", basketId: "b_blue" };
+    const { input, errors } = buildInput(d);
+    expect(input).toBeNull();
+    expect(Object.keys(errors)).toEqual(["forwardTo"]);
+    expect(buildInput({ ...d, destMode: "hold" }).input?.destination).toEqual({ mode: "hold" });
   });
 
   it("an existing wallet, a fractional share, a rotation, daily timing, standard fee and a forward destination", () => {

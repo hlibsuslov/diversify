@@ -1,21 +1,20 @@
-import { ArrowDownToLineIcon, QrCodeIcon, WalletIcon } from "lucide-react";
 import { Link } from "react-router";
 import type { ChainKey, Wallet } from "@diversify/shared";
 import { InputGroup, InputGroupAddon, InputGroupInput, InputGroupText } from "@/components/ui/input-group";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Slider } from "@/components/ui/slider";
-import { ChainIcon } from "@/components/common/chain-icon";
+import { ChainIcon, ChainLabel } from "@/components/common/chain-icon";
+import { SegmentedControl, SegmentedControlItem } from "@/components/ui/segmented-control";
 import { InfoHint } from "@/components/common/hint";
 import { Notice } from "@/components/common/notice";
-import { chainShortName } from "@/features/wallets/chain-names";
 import { formatPct } from "@/lib/format";
 import { useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { percentValue, type DraftErrors, type StrategyDraft } from "./strategy-draft";
 import { walletShare } from "./settings-form-model";
-import { Step } from "./step-section";
+import { Decision, Reveal } from "./step-section";
 import { sectionId } from "./strategy-form-nav";
-import { ChoiceCards, describedBy, SettingRow } from "./strategy-ui";
+import { describedBy, SettingRow } from "./strategy-ui";
 import { TriggerAssetsField } from "./trigger-assets-field";
 
 interface Props {
@@ -36,7 +35,10 @@ interface Props {
   onChange: (patch: Partial<StrategyDraft>) => void;
 }
 
-/** Where the money comes from, which tokens pay for the buys and how much of it this strategy uses. */
+/**
+ * Where the money comes from: a new address of its own (a new strategy's default) or a share of an existing wallet's deposits,
+ * and which tokens pay for the buys.
+ */
 export function StepSource({ draft, errors, chain, wallets, otherPercent, canChooseAddress, canDeriveAddress, chains, gasTopUp, onChange }: Props) {
   const t = useT();
   const percent = percentValue(draft);
@@ -44,49 +46,60 @@ export function StepSource({ draft, errors, chain, wallets, otherPercent, canCho
   const total = otherPercent + (draft.enabled && Number.isFinite(percent) ? percent : 0);
   const ownAddress = draft.addressMode === "new";
   return (
-    <Step id={sectionId("source")} title={t("strategies.source.title")} icon={ArrowDownToLineIcon}>
-      {canChooseAddress && (
-        <div className="flex flex-col gap-2">
-          <ChoiceCards
+    <Decision
+      id={sectionId("source")}
+      title={t("strategies.source.title")}
+      aside={
+        canChooseAddress && (
+          <SegmentedControl
+            role="radiogroup"
+            size="default"
+            aria-label={t("strategies.source.addressLabel")}
             value={draft.addressMode}
-            onValueChange={(addressMode) => onChange({ addressMode })}
-            label={t("strategies.source.addressLabel")}
-            columns={2}
-            choices={[
-              {
-                value: "new",
-                icon: QrCodeIcon,
-                label: t("strategies.source.newAddress"),
-                hint: canDeriveAddress ? t("strategies.source.newAddressNote") : t("strategies.source.needsPhrase"),
-                disabled: !canDeriveAddress,
-              },
-              { value: "existing", icon: WalletIcon, label: t("strategies.source.existing"), hint: t("strategies.settings.existingHint") },
-            ]}
-          />
-          {!canDeriveAddress && (
-            <Link to="/keys" className="self-start text-sm font-medium text-foreground underline underline-offset-2">
-              {t("strategies.source.createOne")}
-            </Link>
-          )}
-        </div>
+            onValueChange={(v) => onChange({ addressMode: v as StrategyDraft["addressMode"] })}
+          >
+            <SegmentedControlItem value="new" disabled={!canDeriveAddress}>
+              {t("strategies.source.newShort")}
+            </SegmentedControlItem>
+            <SegmentedControlItem value="existing">{t("strategies.source.existingShort")}</SegmentedControlItem>
+          </SegmentedControl>
+        )
+      }
+    >
+      {canChooseAddress && !canDeriveAddress && (
+        <p className="flex flex-wrap items-center gap-x-2 text-sm text-muted-foreground">
+          {t("strategies.source.needsPhrase")}
+          <Link to="/keys" className="font-medium text-foreground underline underline-offset-2">
+            {t("strategies.source.createOne")}
+          </Link>
+        </p>
       )}
-
       {ownAddress ? (
-        <SettingRow
-          label={t("strategies.source.network")}
-          help={gasTopUp ? t("strategies.source.gasTopUp") : t("strategies.settings.networkHelp")}
-          layout="stack"
-        >
-          <ChoiceCards
-            value={draft.newChain}
-            onValueChange={(newChain) => onChange({ newChain })}
+        <Reveal key="new">
+          <SettingRow
+            id="s-network"
             label={t("strategies.source.network")}
-            compact
-            choices={chains.map((key) => ({ value: key, label: chainShortName(key), leading: <ChainIcon chain={key} size={24} /> }))}
-          />
-        </SettingRow>
+            help={gasTopUp ? t("strategies.source.gasTopUp") : t("strategies.source.newAddressNote")}
+            layout="stack"
+          >
+            <Select value={draft.newChain} onValueChange={(v) => onChange({ newChain: v as ChainKey })}>
+              <SelectTrigger id="s-network" size="xl" className="w-full sm:max-w-80" aria-describedby="s-network-help">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectGroup>
+                  {chains.map((key) => (
+                    <SelectItem key={key} value={key}>
+                      <ChainLabel chain={key} short />
+                    </SelectItem>
+                  ))}
+                </SelectGroup>
+              </SelectContent>
+            </Select>
+          </SettingRow>
+        </Reveal>
       ) : (
-        <>
+        <Reveal key="existing" className="flex flex-col gap-5">
           <SettingRow
             id="s-wallet"
             label={t("strategies.source.wallet")}
@@ -148,10 +161,10 @@ export function StepSource({ draft, errors, chain, wallets, otherPercent, canCho
             {otherPercent > 0 && <WalletShareBar percent={percent} otherPercent={otherPercent} />}
           </SettingRow>
           {total > 100 && <Notice tone="warning" title={t("strategies.source.overbooked", { pct: formatPct(total, { digits: 1 }) })} />}
-        </>
+        </Reveal>
       )}
       <TriggerAssetsField chain={chain} draft={draft} error={errors.triggerMode} onChange={onChange} />
-    </Step>
+    </Decision>
   );
 }
 

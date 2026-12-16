@@ -188,6 +188,11 @@ test("attach: a strategy with history keeps its address; a new strategy can star
     await dialog.getByRole("textbox", { name: t("strategies.advanced.name") }).fill("E2E on the spare address");
     await dialog.getByRole("combobox", { name: new RegExp(`^${t("strategies.allocation.basket")}`) }).click();
     await page.getByRole("option", { name: "DeFi core" }).click();
+    // Purchases go to an address the owner picks; this one keeps them in the wallet instead.
+    await dialog
+      .getByRole("radiogroup", { name: t("strategies.destination.aria") })
+      .getByRole("radio", { name: t("strategies.destination.holdShort") })
+      .click();
     await dialog.getByRole("button", { name: t("strategies.dialog.create") }).click();
     await expect(page.getByText(t("strategies.dialog.created"))).toBeVisible();
     await page.keyboard.press("Escape");

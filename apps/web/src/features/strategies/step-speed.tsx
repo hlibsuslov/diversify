@@ -1,63 +1,51 @@
-import { CalendarClockIcon, FuelIcon, PiggyBankIcon, TimerIcon, ZapIcon, type LucideIcon } from "lucide-react";
+import { SegmentedControl, SegmentedControlItem } from "@/components/ui/segmented-control";
+import { Button } from "@/components/ui/button";
+import { formatUsdWhole } from "@/lib/format";
 import { useT } from "@/lib/i18n";
+import { scheduleSummary } from "./advanced-summary";
 import type { StrategyDraft } from "./strategy-draft";
-import {
-  detectFee,
-  detectTiming,
-  FEE_ORDER,
-  feeBlurb,
-  feeLabel,
-  feePatch,
-  TIMING_ORDER,
-  timingBlurb,
-  timingLabel,
-  timingPatch,
-  type FeeId,
-  type TimingId,
-} from "./speed-presets";
-import { Step } from "./step-section";
+import { detectTiming, POT_USD, TIMING_ORDER, timingBlurb, timingPatch, type TimingId } from "./speed-presets";
+import { Decision } from "./step-section";
 import { sectionId } from "./strategy-form-nav";
-import { FeeGauge } from "./strategy-glance";
-import { ChoiceCards, type IconComponent } from "./strategy-ui";
 
 interface Props {
   draft: StrategyDraft;
   onChange: (patch: Partial<StrategyDraft>) => void;
+  /** Opens the schedule details, for a schedule none of the three choices matches. */
+  onCustomize: () => void;
 }
 
-const TIMING_ICON: Record<TimingId, LucideIcon> = { deposit: ZapIcon, daily: CalendarClockIcon, pot: PiggyBankIcon };
-/** The fee levels drawn as the same rising bars the strategy cards use. */
-const FEE_ICON: Record<FeeId, IconComponent> = {
-  economy: ({ className }) => <FeeGauge level="economy" className={className} />,
-  standard: ({ className }) => <FeeGauge level="standard" className={className} />,
-  fast: ({ className }) => <FeeGauge level="fast" className={className} />,
-};
-
-/** When to buy and how much gas to pay: two separate choices. Fine-tuning lives in Advanced settings. */
-export function StepSpeed({ draft, onChange }: Props) {
+/** When the pot is spent: three short choices and one line on the chosen one. Other schedules are set in the details. */
+export function StepTiming({ draft, onChange, onCustomize }: Props) {
   const t = useT();
   const timing = detectTiming(draft);
-  const fee = detectFee(draft);
+  const short = (id: TimingId) =>
+    id === "pot" ? t("strategies.timing.short.pot", { amount: formatUsdWhole(Number(POT_USD)) }) : t(`strategies.timing.short.${id}`);
   return (
-    <>
-      <Step id={sectionId("timing")} title={t("strategies.timing.label")} icon={TimerIcon}>
-        <ChoiceCards
-          value={timing === "custom" ? "" : timing}
-          onValueChange={(id: TimingId) => onChange(timingPatch(id))}
-          label={t("strategies.timing.label")}
-          choices={TIMING_ORDER.map((id) => ({ value: id, icon: TIMING_ICON[id], label: timingLabel(id), hint: timingBlurb(id) }))}
-        />
-        {timing === "custom" && <p className="text-sm text-muted-foreground">{t("strategies.timing.customNote")}</p>}
-      </Step>
-      <Step id={sectionId("fee")} title={t("strategies.fee.label")} icon={FuelIcon}>
-        <ChoiceCards
-          value={fee === "custom" ? "" : fee}
-          onValueChange={(id: FeeId) => onChange(feePatch(id))}
-          label={t("strategies.fee.label")}
-          choices={FEE_ORDER.map((id) => ({ value: id, icon: FEE_ICON[id], label: feeLabel(id), hint: feeBlurb(id) }))}
-        />
-        {fee === "custom" && <p className="text-sm text-muted-foreground">{t("strategies.timing.customNote")}</p>}
-      </Step>
-    </>
+    <Decision id={sectionId("timing")} title={t("strategies.timing.label")}>
+      <SegmentedControl
+        role="radiogroup"
+        aria-label={t("strategies.timing.label")}
+        value={timing === "custom" ? "" : timing}
+        onValueChange={(id) => onChange(timingPatch(id as TimingId))}
+        className="w-full sm:w-fit"
+      >
+        {TIMING_ORDER.map((id) => (
+          <SegmentedControlItem key={id} value={id} className="flex-auto px-2.5 sm:min-w-28 sm:flex-1 sm:px-3">
+            {short(id)}
+          </SegmentedControlItem>
+        ))}
+      </SegmentedControl>
+      {timing === "custom" ? (
+        <p className="flex flex-wrap items-center gap-x-2 text-sm text-muted-foreground">
+          <span>{t("strategies.timing.customLine", { schedule: scheduleSummary(draft) })}</span>
+          <Button type="button" variant="link" className="h-auto p-0 text-sm" onClick={onCustomize}>
+            {t("strategies.timing.change")}
+          </Button>
+        </p>
+      ) : (
+        <p className="text-sm text-muted-foreground">{timingBlurb(timing)}</p>
+      )}
+    </Decision>
   );
 }

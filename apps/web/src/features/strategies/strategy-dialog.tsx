@@ -20,7 +20,7 @@ import { draftNoticeState, NEW_BASE } from "@/lib/drafts";
 import { MAINNET_KEYS, ORDERED_CHAIN_KEYS } from "@/lib/chains";
 import { useT } from "@/lib/i18n";
 import { DepositAddress } from "./deposit-address";
-import { buildInput, defaultTriggers, draftFromStrategy, emptyDraft, type DraftErrors, type StrategyDraft } from "./strategy-draft";
+import { buildInput, defaultTriggers, draftFromStrategy, newStrategyDraft, type DraftErrors, type StrategyDraft } from "./strategy-draft";
 import { changedFields, sanitizeStrategyDraft, strategyBase } from "./strategy-draft-store";
 import { StrategyFields } from "./strategy-fields";
 import { StrategyOverview } from "./strategy-overview";
@@ -69,7 +69,7 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
   const t = useT();
   const editing = target.strategy;
   const initial = useMemo<StrategyDraft>(
-    () => (editing ? draftFromStrategy(editing) : { ...emptyDraft(wallets.length === 1 ? (wallets[0]?.id ?? "") : ""), ...target.seed }),
+    () => (editing ? draftFromStrategy(editing) : { ...newStrategyDraft(wallets.length === 1 ? (wallets[0]?.id ?? "") : ""), ...target.seed }),
     [editing, target.seed, wallets],
   );
   // An unsaved draft of this strategy (or of a new one) left in this browser. It refills the form on its own only when it was made
@@ -322,12 +322,16 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
         }
         footer={
           tab === "settings" ? (
-            <SettingsFooter status={status}>
-              {dirty && (
-                <Button variant="ghost" onClick={() => setDiscardingDraft(true)}>
-                  {t("drafts.discard")}
-                </Button>
-              )}
+            <SettingsFooter
+              status={status}
+              secondary={
+                dirty && (
+                  <Button variant="ghost" onClick={() => setDiscardingDraft(true)}>
+                    {t("drafts.discard")}
+                  </Button>
+                )
+              }
+            >
               <Button variant="outline" onClick={requestClose}>
                 {atRisk ? t("common.cancel") : t("common.close")}
               </Button>
