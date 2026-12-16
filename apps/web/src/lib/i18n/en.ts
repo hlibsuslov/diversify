@@ -497,7 +497,7 @@ export const en = {
   home: {
     loadingSummary: "Loading summary",
     customize: {
-      button: "Customize",
+      button: "Customize Home",
       title: "Customize Home",
       description: "Choose the blocks you want to see and their order. Saved in this browser.",
       shown: "On your Home",
@@ -696,6 +696,8 @@ export const en = {
     },
     addresses: {
       title: "Deposit addresses",
+      none: "No deposit address yet",
+      noneDesc: "Each strategy gets its own when you create it.",
       loading: "Loading deposit addresses",
       unassigned: "Not used by a strategy",
       paused: "Strategy paused",
@@ -1463,6 +1465,7 @@ export const en = {
     },
     page: {
       noSector: "No sector",
+      count: "{count} basket | {count} baskets",
       newBasket: "New basket",
       chain: "Chain",
       allChains: "All chains",

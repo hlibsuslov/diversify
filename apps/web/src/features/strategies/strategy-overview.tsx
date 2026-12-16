@@ -296,18 +296,19 @@ export function StrategyOverview({ strategy, baskets, previewOpen, onPreviewOpen
   return (
     <div className="flex flex-col gap-4">
       <SummaryCard strategy={strategy} assetCount={assetCount} />
-      {/* Three columns once the window is wide: the next buy, what happened and where it goes, and whether the basket is ready. */}
+      {/* Three columns once the window is wide: the next buy, what happened, then whether the basket is ready and where the
+          bought assets go, stacked so the three columns end at about the same height. */}
       <div className="grid gap-4 md:grid-cols-2 md:items-start lg:grid-cols-3">
         <NextBuy strategy={strategy} baskets={baskets} onPreview={openPreview} />
-        <div className="flex min-w-0 flex-col gap-4">
-          <section aria-label={t("strategies.cards.lastBuys")} className={CARD}>
-            <LastBuys strategy={strategy} />
+        <section aria-label={t("strategies.cards.lastBuys")} className={CARD}>
+          <LastBuys strategy={strategy} />
+        </section>
+        <div className="grid min-w-0 gap-4 md:col-span-2 md:grid-cols-2 md:items-start lg:col-span-1 lg:grid-cols-1">
+          <section aria-label={t("strategies.readiness.title")} className={CARD}>
+            <TokenReadiness strategy={strategy} />
           </section>
           <DeliveryCard strategy={strategy} />
         </div>
-        <section aria-label={t("strategies.readiness.title")} className={cn(CARD, "md:col-span-2 lg:col-span-1")}>
-          <TokenReadiness strategy={strategy} />
-        </section>
       </div>
       {previewOpen && (
         <section ref={preview} aria-label={t("strategies.overview.previewTitle")} className={cn(CARD, "scroll-mt-2")}>

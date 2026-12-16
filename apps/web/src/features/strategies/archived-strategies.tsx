@@ -19,7 +19,7 @@ export function ArchivedStrategies({ walletLabel }: { walletLabel: (id: string) 
   return (
     <Collapsible.Root open={open} onOpenChange={setOpen} className="flex flex-col gap-3">
       <Collapsible.Trigger asChild>
-        <Button variant="ghost" className="self-start text-muted-foreground">
+        <Button variant="ghost" className="-ml-2.5 self-start text-muted-foreground">
           <ArchiveIcon data-icon="inline-start" />
           {open ? t("strategies.archive.hide") : t("strategies.archive.show", { count: list.length })}
           {open ? <ChevronUpIcon data-icon="inline-end" /> : <ChevronDownIcon data-icon="inline-end" />}

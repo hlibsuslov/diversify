@@ -12,7 +12,7 @@ export interface SubNavItem {
 
 /**
  * Secondary tabs inside a section, for example Strategies, Baskets, Tokens: plain text on the toolbar's bottom line,
- * the current one in full color with a thin bar under it. Put it in a `Toolbar` with `tabs`, which draws that line.
+ * the current one in full color with a thin bar under it. Put it in a `PageHead`, which draws that line.
  */
 export function SubNav({ items, label }: { items: SubNavItem[]; label: string }) {
   return (
@@ -39,7 +39,25 @@ export function SubNav({ items, label }: { items: SubNavItem[]; label: string })
   );
 }
 
-/** Switch on the left, actions on the right. With `tabs`, the switch is a SubNav and the toolbar draws its bottom line. */
+/** Two actions on a phone: equal halves; a long label (Ukrainian) wraps inside its half instead of overflowing it. */
+const PHONE_HALVES =
+  "has-[>:nth-child(2)]:max-sm:grid has-[>:nth-child(2)]:max-sm:grid-cols-2 has-[>:nth-child(2)]:max-sm:*:h-auto has-[>:nth-child(2)]:max-sm:*:min-h-control-regular has-[>:nth-child(2)]:max-sm:*:py-1.5 has-[>:nth-child(2)]:max-sm:*:leading-tight has-[>:nth-child(2)]:max-sm:*:whitespace-normal";
+
+/**
+ * The head row of a page with section tabs: tabs on the left on their hairline, the page actions at the right end of the
+ * line (primary rightmost, `size="lg"`). On a phone the actions take their own row under the hairline, right-aligned, and two
+ * actions become equal halves, so nothing sits between the tabs and their line.
+ */
+export function PageHead({ nav, actions }: { nav: ReactNode; actions?: ReactNode }) {
+  return (
+    <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between sm:gap-6 sm:border-b">
+      <div className="min-w-0 border-b sm:border-b-0">{nav}</div>
+      {actions && <div className={cn("flex shrink-0 items-center justify-end gap-2 sm:pb-2", PHONE_HALVES)}>{actions}</div>}
+    </div>
+  );
+}
+
+/** @deprecated Use `PageHead`; kept for screens not yet moved to it. */
 export function Toolbar({ nav, children, tabs = false }: { nav?: ReactNode; children?: ReactNode; tabs?: boolean }) {
   return (
     <div className={cn("flex flex-wrap justify-between gap-3", tabs ? "items-end border-b" : "items-center")}>
@@ -49,8 +67,21 @@ export function Toolbar({ nav, children, tabs = false }: { nav?: ReactNode; chil
   );
 }
 
-/** Visible title for a page one level below a tab, with the way back. */
-export function PageHeader({ title, description, back }: { title: string; description?: string; back: { to: string; label: string } }) {
+/**
+ * The head of a page one level below a tab: the way back, then the title with one muted line under it, and the page action
+ * at the right end of the title's line.
+ */
+export function PageHeader({
+  title,
+  description,
+  back,
+  action,
+}: {
+  title: string;
+  description?: string;
+  back: { to: string; label: string };
+  action?: ReactNode;
+}) {
   return (
     <div className="flex flex-col gap-3">
       <Link
@@ -60,9 +91,12 @@ export function PageHeader({ title, description, back }: { title: string; descri
         <ArrowLeftIcon className="size-4" aria-hidden="true" />
         {back.label}
       </Link>
-      <div className="flex flex-col gap-1">
-        <h1 className="text-2xl leading-tight font-semibold tracking-tight text-balance md:text-[1.75rem]">{title}</h1>
-        {description && <p className="max-w-[52rem] text-sm text-muted-foreground md:text-base">{description}</p>}
+      <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-3">
+        <div className="flex min-w-0 flex-col gap-1">
+          <h1 className="text-2xl leading-tight font-semibold tracking-tight text-balance md:text-[1.75rem]">{title}</h1>
+          {description && <p className="text-sm text-muted-foreground md:text-base">{description}</p>}
+        </div>
+        {action && <div className="flex shrink-0 items-center gap-2 max-sm:w-full max-sm:justify-end">{action}</div>}
       </div>
     </div>
   );

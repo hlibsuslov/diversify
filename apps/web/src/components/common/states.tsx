@@ -21,7 +21,8 @@ export function EmptyState({
   className?: string;
 }) {
   return (
-    <Empty className={cn("border", className)}>
+    // A page-level empty state: a fixed, modest box in the page column, not the whole height of the screen.
+    <Empty className={cn("min-h-80 flex-none border", className)}>
       <EmptyHeader>
         <EmptyMedia variant="icon">
           <Icon />
@@ -38,7 +39,7 @@ export function ErrorState({ error, onRetry, title, className }: { error: unknow
   const t = useT();
   const message = error instanceof ApiError || error instanceof Error ? error.message : t("common.unknownError");
   return (
-    <Empty className={cn("border", className)} role="alert">
+    <Empty className={cn("flex-none border", className)} role="alert">
       <EmptyHeader>
         <EmptyMedia variant="icon" className="bg-danger-soft text-danger">
           <TriangleAlertIcon />

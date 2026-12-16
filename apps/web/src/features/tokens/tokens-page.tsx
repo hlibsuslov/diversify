@@ -6,7 +6,8 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { DataPagination } from "@/components/common/data-pagination";
-import { PageTitle, Toolbar } from "@/components/layout/sub-nav";
+import { PAGE } from "@/components/layout/frame";
+import { PageHead, PageTitle } from "@/components/layout/sub-nav";
 import { StrategiesNav } from "@/features/strategies/strategies-nav";
 import { EmptyState, ErrorState } from "@/components/common/states";
 import { useSyncTokens, useTokens } from "@/hooks/use-tokens";
@@ -63,24 +64,30 @@ export default function TokensPage() {
   }
 
   return (
-    <>
+    <div className={PAGE.wide}>
       <PageTitle>{t("strategies.nav.tokens")}</PageTitle>
-      <Toolbar tabs nav={<StrategiesNav />}>
-        <ImportTokenDialog defaultChain={filters.chain} onImported={open} />
-        <Button
-          variant="outline"
-          disabled={sync.isPending}
-          onClick={() =>
-            sync.mutate(
-              { ...(filters.chain && { chain: filters.chain }) },
-              { onSuccess: ({ added }) => toast.success(added > 0 ? t.plural("tokens.page.added", added) : t("tokens.page.upToDate")) },
-            )
-          }
-        >
-          {sync.isPending ? <Spinner data-icon="inline-start" /> : <RefreshCwIcon data-icon="inline-start" />}
-          {t("tokens.page.sync")}
-        </Button>
-      </Toolbar>
+      <PageHead
+        nav={<StrategiesNav />}
+        actions={
+          <>
+            <ImportTokenDialog defaultChain={filters.chain} onImported={open} />
+            <Button
+              variant="outline"
+              size="lg"
+              disabled={sync.isPending}
+              onClick={() =>
+                sync.mutate(
+                  { ...(filters.chain && { chain: filters.chain }) },
+                  { onSuccess: ({ added }) => toast.success(added > 0 ? t.plural("tokens.page.added", added) : t("tokens.page.upToDate")) },
+                )
+              }
+            >
+              {sync.isPending ? <Spinner data-icon="inline-start" /> : <RefreshCwIcon data-icon="inline-start" />}
+              {t("tokens.page.sync")}
+            </Button>
+          </>
+        }
+      />
       <TokenFilterBar
         filters={filters}
         tags={tags}
@@ -91,6 +98,14 @@ export default function TokensPage() {
         onChange={update}
         onRestore={restore}
         onClear={clear}
+        summary={
+          tokens.data && tokens.data.items.length > 0 ? (
+            <p className="text-xs text-muted-foreground tabular-nums" aria-live="polite">
+              {t.plural("tokens.page.count", tokens.data.total)}
+              {tokens.isFetching && t("tokens.page.updating")}
+            </p>
+          ) : undefined
+        }
       />
       <CompanyResults query={filters.q} assetClass={filters.assetClass} onOpen={open} />
 
@@ -137,10 +152,6 @@ export default function TokensPage() {
         )
       ) : (
         <div className="flex flex-col gap-3" aria-busy={tokens.isFetching}>
-          <p className="text-xs text-muted-foreground tabular-nums" aria-live="polite">
-            {t.plural("tokens.page.count", tokens.data.total)}
-            {tokens.isFetching && t("tokens.page.updating")}
-          </p>
           {/* Rows of the previous sort stay until the new ones arrive; a slow answer dims them so the click never looks ignored. */}
           <div className={cn("transition-opacity duration-150", tokens.isPlaceholderData && "opacity-60 delay-200")}>
             <TokenTable
@@ -163,6 +174,6 @@ export default function TokensPage() {
         </div>
       )}
       <TokenDialog chain={selected?.chain ?? null} address={selected?.address ?? null} onClose={close} />
-    </>
+    </div>
   );
 }

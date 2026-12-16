@@ -285,7 +285,7 @@ function AgeInputs({
   const t = useT();
   return (
     <div className="flex w-full gap-2 sm:w-auto">
-      <InputGroup size="lg" className="min-w-0 flex-1 sm:w-32 sm:flex-none">
+      <InputGroup size="lg" className="min-w-0 flex-1 sm:w-24 sm:flex-none">
         <InputGroupInput
           id="g-age"
           inputMode="numeric"
@@ -303,7 +303,7 @@ function AgeInputs({
           if (text !== null) onChange({ text, unit: unit as DurationUnit });
         }}
       >
-        <SelectTrigger size="lg" className="w-36 shrink-0" aria-label={t("settings.advancedForm.ageUnit")}>
+        <SelectTrigger size="lg" className="w-30 shrink-0" aria-label={t("settings.advancedForm.ageUnit")}>
           <SelectValue />
         </SelectTrigger>
         <SelectContent>
@@ -459,7 +459,7 @@ function ConfirmationsStepper({ chain, value, invalid, onChange }: { chain: Chai
   // The buttons stay enabled at the ends (a disabled one greys out the whole field); a step past 0 or 200 is clamped.
   const step = (delta: 1 | -1) => onChange(stepConfirmations(chain, value, delta));
   return (
-    <InputGroup size="lg" className="w-full sm:w-64">
+    <InputGroup size="lg" className="w-full sm:w-56">
       <InputGroupAddon align="inline-start">
         <InputGroupButton size="icon-sm" aria-label={t("settings.advancedForm.fewer", { chain: name })} onClick={() => step(-1)}>
           <MinusIcon />

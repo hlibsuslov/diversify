@@ -4,11 +4,15 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
+/** Large windows take the whole screen on a phone, like a sheet (the strategy window does the same). */
+const SHEET_ON_PHONE =
+  "max-sm:inset-0 max-sm:h-dvh max-sm:max-h-none max-sm:max-w-none max-sm:translate-x-0 max-sm:translate-y-0 max-sm:rounded-none max-sm:ring-0";
+
 const SIZE = {
   sm: "sm:max-w-md",
   md: "sm:max-w-xl",
-  lg: "sm:max-w-3xl",
-  xl: "sm:max-w-5xl",
+  lg: `sm:max-w-3xl ${SHEET_ON_PHONE}`,
+  xl: `sm:max-w-5xl ${SHEET_ON_PHONE}`,
 } as const;
 
 interface ModalProps {
@@ -39,7 +43,7 @@ export function Modal({ open, onOpenChange, title, description, size = "lg", too
     <>
       {toolbar && <div className="shrink-0 border-b px-4 py-2">{toolbar}</div>}
       <div className={cn("min-h-0 flex-1 overflow-y-auto p-4", bodyClassName)}>{children}</div>
-      {footer && <DialogFooter className="mx-0 mb-0 flex-wrap items-center rounded-b-xl">{footer}</DialogFooter>}
+      {footer && <DialogFooter className="mx-0 mb-0 flex-wrap items-center rounded-b-xl max-sm:rounded-none">{footer}</DialogFooter>}
     </>
   );
   return (

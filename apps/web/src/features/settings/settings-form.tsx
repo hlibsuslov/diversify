@@ -160,6 +160,7 @@ export function SettingsForm({ settings }: { settings: Settings }) {
           {form.gasTopUp.enabled && (
             <SettingsRow
               as="li"
+              inline
               htmlFor="gas-multiple"
               label={t("settings.form.refillUpTo")}
               help={t("settings.form.refillUpToHelp")}
@@ -220,7 +221,7 @@ export function NumberInput({
   onChange: (v: string) => void;
 }) {
   return (
-    <InputGroup size="lg" className="w-40 sm:w-44">
+    <InputGroup size="lg" className="w-32 sm:w-44">
       <InputGroupInput
         id={id}
         aria-label={label}

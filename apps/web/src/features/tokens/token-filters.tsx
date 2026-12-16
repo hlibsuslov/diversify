@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { ArrowDownIcon, ArrowDownUpIcon, ArrowUpIcon, SearchIcon } from "lucide-react";
 import { CHAINS, StockProvider, TRUSTED_RANK_MAX, type ChainKey, type TradingStatus } from "@diversify/shared";
 import { ChainIcon } from "@/components/common/chain-icon";
@@ -407,9 +407,11 @@ interface TokenFilterBarProps {
   onChange: (patch: Partial<TokenFilters>) => void;
   onRestore: (search: string) => void;
   onClear: () => void;
+  /** The result count: it ends the filter row, as the consequence of the filters. */
+  summary?: ReactNode;
 }
 
-export function TokenFilterBar({ filters, tags, activeCount, panelCount, total, counting, onChange, onRestore, onClear }: TokenFilterBarProps) {
+export function TokenFilterBar({ filters, tags, activeCount, panelCount, total, counting, onChange, onRestore, onClear, summary }: TokenFilterBarProps) {
   const t = useT();
   const [search, setSearch] = useState(filters.q);
   const debounced = useDebounced(search, 250);
@@ -486,6 +488,7 @@ export function TokenFilterBar({ filters, tags, activeCount, panelCount, total, 
             <DirIcon />
           </Button>
         </div>
+        {summary && <div className="ml-auto shrink-0 text-right max-sm:w-full">{summary}</div>}
       </div>
 
       <FilterChips

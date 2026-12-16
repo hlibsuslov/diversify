@@ -3,6 +3,7 @@ import { PieChartIcon } from "lucide-react";
 import type { ChainKey } from "@diversify/shared";
 import { Skeleton } from "@/components/ui/skeleton";
 import { SectionHead, Surface } from "@/components/common/section";
+import { WidgetEmpty } from "./widget-parts";
 import { ErrorState } from "@/components/common/states";
 import { TokenIcon } from "@/components/common/token-icon";
 import { useAnalytics } from "@/hooks/use-analytics";
@@ -52,12 +53,7 @@ export function HoldingsMix() {
       ) : analytics.isError ? (
         <ErrorState error={analytics.error} onRetry={() => void analytics.refetch()} className="rounded-3xl" />
       ) : slices.length === 0 || total <= 0 ? (
-        <Surface className="flex flex-col items-center gap-3 px-6 py-10 text-center">
-          <span className="flex size-12 items-center justify-center rounded-full bg-muted text-muted-foreground">
-            <PieChartIcon className="size-5" aria-hidden="true" />
-          </span>
-          <p className="text-muted-foreground">{t("home.summary.nothingBought")}</p>
-        </Surface>
+        <WidgetEmpty icon={PieChartIcon} title={t("home.summary.nothingBought")} />
       ) : (
         <Surface className="p-5 md:p-6">
           <ul className="grid grid-cols-1 gap-x-12 gap-y-3.5 @2xl:grid-cols-2">

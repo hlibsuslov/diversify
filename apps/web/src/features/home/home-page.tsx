@@ -1,5 +1,6 @@
 import { Suspense, useMemo } from "react";
 import { LayoutDashboardIcon } from "lucide-react";
+import { PAGE } from "@/components/layout/frame";
 import { PageTitle } from "@/components/layout/sub-nav";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useMediaQuery } from "@/hooks/use-media-query";
@@ -41,19 +42,14 @@ export default function HomePage() {
   // two-column one.
   const blocks = useMemo(() => (twoColumns ? arrange(items) : items.map((item) => ({ kind: "full" as const, item }))), [items, twoColumns]);
   return (
-    <>
+    <div className={PAGE.wide}>
       <PageTitle>{t("nav.home")}</PageTitle>
-      {/* The line that needs an answer sits in the middle of the top row, Customize at its end. */}
-      <div className="-my-2 grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 sm:grid-cols-[1fr_auto_1fr]">
-        <div className="min-w-0 max-sm:col-span-2 max-sm:row-start-2 sm:col-start-2">
-          {overview.data && <AttentionNotice failed24h={overview.data.counts.failed24h} />}
-        </div>
-        <div className="col-start-2 row-start-1 justify-self-end sm:col-start-3">
-          <CustomizeHome />
-        </div>
+      {/* What needs an answer comes first: one stack of notice rows, 8 px apart. */}
+      <div className="flex flex-col gap-2 empty:hidden">
+        {overview.data && <AttentionNotice failed24h={overview.data.counts.failed24h} />}
+        {overview.data && <HeldCallout held={overview.data.counts.held} killSwitch={overview.data.killSwitch} live={overview.data.tradingMode === "live"} />}
       </div>
       <SetupChecklist />
-      {overview.data && <HeldCallout held={overview.data.counts.held} killSwitch={overview.data.killSwitch} live={overview.data.tradingMode === "live"} />}
       {blocks.length === 0 && <WidgetEmpty icon={LayoutDashboardIcon} title={t("home.customize.emptyTitle")} description={t("home.customize.emptyDesc")} />}
       {blocks.map((block) =>
         block.kind === "full" ? (
@@ -73,6 +69,10 @@ export default function HomePage() {
           </div>
         ),
       )}
-    </>
+      {/* A rare, page-wide action: centered at the end of the page, after the blocks it arranges. */}
+      <div className="flex justify-center">
+        <CustomizeHome />
+      </div>
+    </div>
   );
 }

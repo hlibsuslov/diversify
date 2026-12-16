@@ -2,7 +2,7 @@
  * The Settings shell: every settings page is built from these parts. Conventions for all of Settings:
  *
  * Layout
- * - `SettingsPage` = section nav (left on lg, a scrolling tab bar on phones) + one reading column: h1 and one line of
+ * - `SettingsPage` = `PAGE.split`, centered: section nav (left on lg, a scrolling tab bar on phones) + one reading column: h1 and one line of
  *   description, then sections. Nothing else goes in the header.
  * - `SettingsSection` = heading (small icon, title, optional status badge, one quiet line) stacked ABOVE its card, with an
  *   optional `action` on the heading's right. No side column of explanations: a single setting does not repeat its
@@ -32,6 +32,7 @@
 import { useId, type ComponentType, type ReactNode, type SVGProps } from "react";
 import { Button } from "@/components/ui/button";
 import { FieldError } from "@/components/ui/field";
+import { PAGE } from "@/components/layout/frame";
 import { useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { UnsavedChangesProvider, useUnsavedChanges } from "./leave-guard";
@@ -75,9 +76,12 @@ export function SettingsIcon({
 export function SettingsPage({ title, description, children }: { title: string; description?: string; children: ReactNode }) {
   return (
     <UnsavedChangesProvider>
-      <div className="grid w-full grid-cols-[minmax(0,1fr)] gap-5 lg:grid-cols-[13rem_minmax(0,1fr)] lg:gap-12">
+      {/* Nav 13rem + 3rem + content 52rem, centered as one block; below lg the chip bar and the content share the 52rem column. */}
+      <div
+        className={cn(PAGE.split, "grid max-w-[52rem] grid-cols-[minmax(0,1fr)] gap-5 md:gap-5 lg:max-w-[68rem] lg:grid-cols-[13rem_minmax(0,1fr)] lg:gap-12")}
+      >
         <SettingsNav />
-        <div className="flex w-full max-w-[52rem] min-w-0 flex-col gap-8 md:gap-10">
+        <div className="flex w-full min-w-0 flex-col gap-8 md:gap-10">
           <header className="flex min-w-0 flex-col gap-1">
             <h1 className="text-2xl leading-tight font-semibold tracking-tight text-balance md:text-[1.75rem]">{title}</h1>
             {description && <p className="text-sm text-muted-foreground md:text-base">{description}</p>}

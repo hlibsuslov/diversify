@@ -64,7 +64,7 @@ test("phone: the token picker is a sheet from the bottom of the screen", async (
   await expect(basketRow(dialog, 1).getByRole("combobox")).toContainText("LINK");
 });
 
-test("phone: a wallet card keeps its three actions inside it, and Send fits the screen at every step", async ({ page }) => {
+test("phone: a wallet card keeps its actions inside it (Manage in the header, Receive | Send), and Send fits the screen at every step", async ({ page }) => {
   // The narrowest phone the panel supports.
   await page.setViewportSize({ width: 360, height: 740 });
   await page.goto("/wallets");
@@ -81,6 +81,13 @@ test("phone: a wallet card keeps its three actions inside it, and Send fits the 
     await card.scrollIntoViewIfNeeded();
     await inside(card.getByRole("button", { name: t(`wallets.card.${key}`, { label: "Main deposits" }) }), card);
   }
+  // Manage sits in the header above the action bar; the bar is two halves with Send, the primary, on the right.
+  const actionBox = (key: (typeof actions)[number]) => card.getByRole("button", { name: t(`wallets.card.${key}`, { label: "Main deposits" }) }).boundingBox();
+  const [receive, send, manage] = await Promise.all([actionBox("receiveAria"), actionBox("sendAria"), actionBox("actions")]);
+  if (!receive || !send || !manage) throw new Error("a wallet action is missing");
+  expect(manage.y + manage.height).toBeLessThan(receive.y);
+  expect(send.x).toBeGreaterThan(receive.x + receive.width - 1);
+  expect(Math.abs(send.width - receive.width)).toBeLessThan(2);
 
   await card.getByRole("button", { name: t("wallets.card.sendAria", { label: "Main deposits" }) }).click();
   const dialog = page.getByRole("dialog", { name: t("wallets.transfer.title", { label: "Main deposits" }) });

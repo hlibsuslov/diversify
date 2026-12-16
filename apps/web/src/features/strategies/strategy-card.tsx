@@ -61,7 +61,9 @@ function CompactCard({ strategy: s, baskets, walletLabel, ...actions }: Omit<Pro
             <button
               type="button"
               onClick={() => actions.onOpen(s)}
-              className={cn(OPEN_LINK, "line-clamp-2 text-base leading-snug font-semibold after:rounded-xl")}
+              // One line from md, so every card's rules start at the same height in a row; the full name is in the tooltip.
+              title={s.name}
+              className={cn(OPEN_LINK, "line-clamp-2 text-base leading-snug font-semibold after:rounded-xl md:line-clamp-1")}
             >
               {s.name}
             </button>

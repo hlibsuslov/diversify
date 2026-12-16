@@ -8,6 +8,7 @@ import { Address } from "@/components/common/address";
 import { ChainLabel } from "@/components/common/chain-icon";
 import { ConfirmDialog } from "@/components/common/confirm-dialog";
 import { EmptyState, ErrorState } from "@/components/common/states";
+import { PAGE } from "@/components/layout/frame";
 import { PageHeader } from "@/components/layout/sub-nav";
 import { useAddressBook, useDeleteAddress } from "@/hooks/use-address-book";
 import { ORDERED_CHAIN_KEYS } from "@/lib/chains";
@@ -29,16 +30,20 @@ export default function DestinationsPage() {
   }, [book.data]);
 
   return (
-    <div className="mx-auto flex w-full max-w-3xl flex-col gap-6 md:gap-8">
-      <div className="flex flex-col gap-3">
-        <div className="flex flex-wrap items-end justify-between gap-4">
-          <PageHeader title={t("wallets.destinations.title")} back={{ to: "/wallets", label: t("nav.wallets") }} />
-          <Button size="lg" onClick={() => setAdding(true)}>
-            {t("wallets.addDest.title")}
-          </Button>
-        </div>
-        <p className="text-muted-foreground">{t("wallets.destinations.desc")}</p>
-      </div>
+    <div className={PAGE.form}>
+      <PageHeader
+        title={t("wallets.destinations.title")}
+        description={t("wallets.destinations.desc")}
+        back={{ to: "/wallets", label: t("nav.wallets") }}
+        action={
+          // An empty book offers the same action in its empty state: one primary per screen.
+          !(book.isSuccess && groups.length === 0) && (
+            <Button size="lg" onClick={() => setAdding(true)}>
+              {t("wallets.addDest.title")}
+            </Button>
+          )
+        }
+      />
       {book.isPending ? (
         <Skeleton className="h-40 w-full rounded-3xl" role="status" aria-label={t("wallets.destinations.loading")} />
       ) : book.isError ? (
@@ -63,8 +68,14 @@ export default function DestinationsPage() {
                   <li key={e.id} className="flex min-h-16 flex-wrap items-center gap-x-4 gap-y-1 py-3">
                     <span className="min-w-0 flex-1 basis-40 truncate text-base font-medium">{e.label}</span>
                     <Address value={e.address} chain={e.chain} head={8} tail={6} />
-                    <span className="hidden text-xs text-muted-foreground sm:inline">{formatDate(e.createdAt)}</span>
-                    <Button variant="ghost" size="icon-sm" aria-label={t("wallets.destinations.remove", { label: e.label })} onClick={() => setDeleting(e)}>
+                    <span className="hidden w-24 text-right text-xs text-muted-foreground tabular-nums sm:inline">{formatDate(e.createdAt)}</span>
+                    <Button
+                      variant="ghost"
+                      size="icon-sm"
+                      className="ms-auto"
+                      aria-label={t("wallets.destinations.remove", { label: e.label })}
+                      onClick={() => setDeleting(e)}
+                    >
                       <Trash2Icon />
                     </Button>
                   </li>

@@ -7,13 +7,15 @@ test("?mock=empty: every page explains that there is nothing yet", async ({ page
   await expectCurrentPage(page, "home");
   const main = page.getByRole("main");
   await expect(main.getByText(t("home.brief.none"))).toBeVisible();
-  await expect(main.getByText(t("home.deposit.noAddress"))).toBeVisible();
+  await expect(main.getByText(t("home.addresses.none"))).toBeVisible();
   await expect(main.getByText(t("home.summary.nothingBought"))).toBeVisible();
   await expect(main.getByText(t("home.recent.none"))).toBeVisible();
 
   await goTo(page, "strategies");
   await expect(main.getByText(t("home.brief.none"))).toBeVisible();
   await expect(main.getByText(t("strategies.list.emptyDesc"))).toBeVisible();
+  // One primary per screen: the empty state's New strategy, none in the head row.
+  await expect(main.getByRole("button", { name: t("home.brief.newStrategy") })).toHaveCount(1);
 
   await goTo(page, "wallets");
   await expect(main.getByText(t("wallets.receive.noStrategy", { chain: "Ethereum" }))).toBeVisible();

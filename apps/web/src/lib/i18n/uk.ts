@@ -496,7 +496,7 @@ export const uk: typeof en = {
   home: {
     loadingSummary: "Завантажуємо підсумок",
     customize: {
-      button: "Налаштувати",
+      button: "Налаштувати головну",
       title: "Налаштування головної",
       description: "Оберіть блоки, які хочете бачити, і їхній порядок. Зберігається в цьому браузері.",
       shown: "На головній",
@@ -695,6 +695,8 @@ export const uk: typeof en = {
     },
     addresses: {
       title: "Адреси для депозитів",
+      none: "Адреси для депозиту ще немає",
+      noneDesc: "Кожна стратегія отримує власну під час створення.",
       loading: "Завантажуємо адреси для депозитів",
       unassigned: "Не використовується стратегією",
       paused: "Стратегію призупинено",
@@ -1467,6 +1469,7 @@ export const uk: typeof en = {
     },
     page: {
       noSector: "Без сектора",
+      count: "{count} кошик | {count} кошики | {count} кошиків",
       newBasket: "Новий кошик",
       chain: "Мережа",
       allChains: "Усі мережі",

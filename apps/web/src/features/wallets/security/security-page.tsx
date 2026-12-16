@@ -17,6 +17,7 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Hint } from "@/components/common/hint";
 import { ErrorState } from "@/components/common/states";
+import { PAGE } from "@/components/layout/frame";
 import { PageHeader } from "@/components/layout/sub-nav";
 import { SettingsGroup, SettingsSection } from "@/features/settings/settings-section";
 import { HelpLink } from "@/features/help/help-link";
@@ -44,14 +45,14 @@ export default function SecurityPage() {
   const v = vault.data;
 
   return (
-    <>
+    <div className={PAGE.form}>
       <PageHeader title={t("wallets.security.title")} description={t("wallets.security.intro")} back={{ to: "/wallets", label: t("nav.wallets") }} />
       {vault.isPending ? (
-        <Skeleton className="h-96 w-full max-w-[52rem] rounded-2xl" role="status" aria-label={t("wallets.security.loading")} />
+        <Skeleton className="h-96 w-full rounded-2xl" role="status" aria-label={t("wallets.security.loading")} />
       ) : vault.isError || !v ? (
         <ErrorState error={vault.error} onRetry={() => void vault.refetch()} />
       ) : (
-        <div className="flex w-full max-w-[52rem] min-w-0 flex-col gap-8 md:gap-10">
+        <div className="flex w-full min-w-0 flex-col gap-8 md:gap-10">
           <SettingsSection title={t("wallets.security.accessTitle")}>
             <SettingsGroup list>
               <VaultRow unlocked={v.unlocked} autoUnlock={v.autoUnlock} />
@@ -127,7 +128,7 @@ export default function SecurityPage() {
       <ChangePasswordDialog open={dialog === "password"} onOpenChange={(o) => !o && setDialog(null)} />
       <DownloadBackupDialog open={dialog === "download"} onOpenChange={(o) => !o && setDialog(null)} />
       <RestoreBackupDialog open={dialog === "restore"} onOpenChange={(o) => !o && setDialog(null)} />
-    </>
+    </div>
   );
 }
 

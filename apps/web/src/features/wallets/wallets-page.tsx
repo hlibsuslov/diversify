@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Field, FieldLabel } from "@/components/ui/field";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
+import { PAGE } from "@/components/layout/frame";
 import { PageTitle } from "@/components/layout/sub-nav";
 import { SectionHead } from "@/components/common/section";
 import { ErrorState } from "@/components/common/states";
@@ -110,7 +111,7 @@ export default function WalletsPage() {
   });
 
   return (
-    <>
+    <div className={PAGE.wide}>
       <PageTitle>{t("nav.wallets")}</PageTitle>
       {failed ? (
         <ErrorState error={failed.error} onRetry={() => void failed.refetch()} className="rounded-3xl" />
@@ -121,8 +122,11 @@ export default function WalletsPage() {
         </div>
       ) : (
         <>
-          {wallets.data && <TransferRequests wallets={wallets.data} />}
-          <PrimarySuggestions />
+          {/* Pending decisions first, as one stack of notice rows. */}
+          <div className="flex flex-col gap-2 empty:hidden">
+            {wallets.data && <TransferRequests wallets={wallets.data} />}
+            <PrimarySuggestions />
+          </div>
           <div className="grid grid-cols-[minmax(0,1fr)] gap-6 lg:grid-cols-2 lg:gap-8">
             <ReceiveCard wallets={wallets.data} strategies={strategies.data} chains={chains} />
             {book.isError ? (
@@ -216,7 +220,7 @@ export default function WalletsPage() {
       <ReceiveDialog wallet={receiving} strategies={strategies.data ?? []} onClose={() => setReceiving(null)} />
       <AttachDialog wallet={attaching} strategies={strategies.data ?? []} wallets={wallets.data ?? []} onClose={() => setAttaching(null)} />
       <RevealKeyDialog wallet={revealing} onClose={() => setRevealing(null)} />
-    </>
+    </div>
   );
 }
 

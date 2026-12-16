@@ -1,5 +1,6 @@
 import { Link, useLocation, useParams } from "react-router";
 import { ArrowLeftIcon, ChevronRightIcon, ExternalLinkIcon } from "lucide-react";
+import { PAGE } from "@/components/layout/frame";
 import { useProviders } from "@/hooks/use-providers";
 import { useT } from "@/lib/i18n";
 import { describeProvider } from "@/features/settings/connections-text";
@@ -17,7 +18,7 @@ const EXTERNAL_LINK =
 export default function HelpPage() {
   const { topic: id } = useParams();
   const topic = findTopic(id);
-  return <div className="flex w-full max-w-[44rem] min-w-0 flex-col gap-6">{topic ? <TopicView topic={topic} /> : <HelpIndex />}</div>;
+  return <div className={PAGE.narrow}>{topic ? <TopicView topic={topic} /> : <HelpIndex />}</div>;
 }
 
 function BackLink() {

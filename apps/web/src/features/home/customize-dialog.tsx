@@ -75,7 +75,7 @@ function CustomizeDialog({ session, onSession, onClose }: { session: LayoutSessi
           <>
             <div className="flex flex-wrap gap-2 sm:mr-auto">
               <Button
-                variant="outline"
+                variant="ghost"
                 disabled={sameLayout(draft, DEFAULT_LAYOUT)}
                 onClick={() => {
                   change(DEFAULT_LAYOUT);

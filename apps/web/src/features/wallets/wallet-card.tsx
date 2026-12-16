@@ -21,7 +21,7 @@ import { toast } from "sonner";
 import { CHAINS, formatUnits, type Balance, type Strategy, type Wallet } from "@diversify/shared";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardAction, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Field, FieldLabel } from "@/components/ui/field";
@@ -202,7 +202,6 @@ export function WalletCard({
   const roleMeta = ROLE[role];
   const canReceive = wallet.role === "deposit" && wallet.keySource !== "watch";
   const listed = strategies.length > 0 ? strategies : archived;
-  const manageAlone = !canReceive && !wallet.hasKey;
 
   function togglePause() {
     const enabled = !wallet.enabled;
@@ -211,7 +210,7 @@ export function WalletCard({
 
   return (
     <Card className={cn("min-w-0 rounded-3xl [--card-spacing:--spacing(5)] sm:[--card-spacing:--spacing(6)]", !wallet.enabled && "opacity-80")}>
-      <CardHeader className="grid-cols-[minmax(0,1fr)] gap-2">
+      <CardHeader className="gap-2 has-data-[slot=card-action]:grid-cols-[minmax(0,1fr)_auto]">
         <CardTitle className="min-w-0 text-base">
           <span className="line-clamp-2 [overflow-wrap:anywhere]" title={wallet.label}>
             {wallet.label}
@@ -225,71 +224,18 @@ export function WalletCard({
           </Badge>
           <Status wallet={wallet} />
         </div>
-      </CardHeader>
-      <CardContent className="flex flex-col gap-4">
-        <Balances wallet={wallet} />
-        <div className="flex min-w-0 flex-col gap-2">
-          <Address value={wallet.address} chain={wallet.chain} head={10} tail={8} />
-          {listed.length > 0 && (
-            <p className="text-sm [overflow-wrap:anywhere]">
-              <span className="text-muted-foreground">{t(strategies.length > 0 ? "wallets.card.strategies" : "wallets.card.closedStrategies")}: </span>
-              {listed.map((s) => s.name).join(" · ")}
-            </p>
-          )}
-          {role === "unassigned" && wallet.hasKey && (
-            <p className="flex flex-wrap items-center gap-x-2 text-sm text-muted-foreground">
-              {t("wallets.card.unusedNote")}
-              {onAttach && (
-                <Button
-                  variant="link"
-                  size="sm"
-                  className="h-auto p-0 text-sm"
-                  onClick={() => onAttach(wallet)}
-                  aria-label={t("wallets.card.attachAria", { label: wallet.label })}
-                >
-                  <LinkIcon data-icon="inline-start" />
-                  {t("wallets.card.attach")}
-                </Button>
-              )}
-            </p>
-          )}
-        </div>
-
-        <div className="flex items-center gap-2">
-          {canReceive && (
-            <Button
-              variant="outline"
-              size="lg"
-              className="flex-1 max-sm:[&_svg]:hidden"
-              onClick={() => onReceive(wallet)}
-              aria-label={t("wallets.card.receiveAria", { label: wallet.label })}
-            >
-              <ArrowDownToLineIcon data-icon="inline-start" />
-              {t("wallets.card.receive")}
-            </Button>
-          )}
-          {wallet.hasKey && (
-            <Button
-              size="lg"
-              className="flex-1 max-sm:[&_svg]:hidden"
-              onClick={() => onSend(wallet)}
-              aria-label={t("wallets.card.sendAria", { label: wallet.label })}
-            >
-              <ArrowUpFromLineIcon data-icon="inline-start" />
-              {t("wallets.transfer.button")}
-            </Button>
-          )}
+        {/* Manage sits at the end of the header line, where the menu is on a strategy card. */}
+        <CardAction>
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <Button
-                variant="outline"
-                size="lg"
-                // Beside Receive and Send on a phone it is the icon alone, so longer words (Ukrainian) keep all three inside the card.
-                className={manageAlone ? "flex-1 max-sm:[&_svg]:hidden" : "max-sm:px-3"}
+                variant="ghost"
+                size="icon"
+                className="relative text-muted-foreground after:absolute after:-inset-1.5 after:content-[''] hover:text-foreground"
+                title={t("wallets.card.manage")}
                 aria-label={t("wallets.card.actions", { label: wallet.label })}
               >
-                <SlidersHorizontalIcon data-icon="inline-start" />
-                <span className={cn(!manageAlone && "max-sm:sr-only")}>{t("wallets.card.manage")}</span>
+                <SlidersHorizontalIcon />
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="min-w-52">
@@ -346,7 +292,54 @@ export function WalletCard({
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
+        </CardAction>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-4">
+        <Balances wallet={wallet} />
+        <div className="flex min-w-0 flex-col gap-2">
+          <Address value={wallet.address} chain={wallet.chain} head={10} tail={8} />
+          {listed.length > 0 && (
+            <p className="text-sm [overflow-wrap:anywhere]">
+              <span className="text-muted-foreground">{t(strategies.length > 0 ? "wallets.card.strategies" : "wallets.card.closedStrategies")}: </span>
+              {listed.map((s) => s.name).join(" · ")}
+            </p>
+          )}
+          {role === "unassigned" && wallet.hasKey && (
+            <p className="flex flex-wrap items-center gap-x-2 text-sm text-muted-foreground">
+              {t("wallets.card.unusedNote")}
+              {onAttach && (
+                <Button
+                  variant="link"
+                  size="sm"
+                  className="h-auto p-0 text-sm"
+                  onClick={() => onAttach(wallet)}
+                  aria-label={t("wallets.card.attachAria", { label: wallet.label })}
+                >
+                  <LinkIcon data-icon="inline-start" />
+                  {t("wallets.card.attach")}
+                </Button>
+              )}
+            </p>
+          )}
         </div>
+
+        {/* The card's verbs as equal halves, the primary (Send) on the right. A watch-only card has none. */}
+        {(canReceive || wallet.hasKey) && (
+          <div className="grid auto-cols-fr grid-flow-col gap-2">
+            {canReceive && (
+              <Button variant="outline" size="lg" onClick={() => onReceive(wallet)} aria-label={t("wallets.card.receiveAria", { label: wallet.label })}>
+                <ArrowDownToLineIcon data-icon="inline-start" />
+                {t("wallets.card.receive")}
+              </Button>
+            )}
+            {wallet.hasKey && (
+              <Button size="lg" onClick={() => onSend(wallet)} aria-label={t("wallets.card.sendAria", { label: wallet.label })}>
+                <ArrowUpFromLineIcon data-icon="inline-start" />
+                {t("wallets.transfer.button")}
+              </Button>
+            )}
+          </div>
+        )}
 
         <WalletDetails wallet={wallet} open={details} onOpenChange={setDetails} onReveal={onReveal} />
       </CardContent>

@@ -16,9 +16,11 @@ interface Props {
   onDelete: (b: Basket) => void;
   /** An unsaved draft of this basket is kept in this browser. */
   draft?: boolean;
+  /** A small line above the name, such as the basket's sector. */
+  eyebrow?: string;
 }
 
-export function BasketCard({ basket, usedBy, onEdit, onDelete, draft }: Props) {
+export function BasketCard({ basket, usedBy, onEdit, onDelete, draft, eyebrow }: Props) {
   const t = useT();
   const mix = classMix(
     useTokensByAddress(
@@ -29,6 +31,7 @@ export function BasketCard({ basket, usedBy, onEdit, onDelete, draft }: Props) {
   return (
     <Card className="min-w-0">
       <CardHeader>
+        {eyebrow && <p className="text-xs font-medium text-muted-foreground">{eyebrow}</p>}
         <CardTitle className="flex flex-wrap items-center gap-2">
           <span className="truncate">{basket.name}</span>
           <ChainBadge chain={basket.chain} />

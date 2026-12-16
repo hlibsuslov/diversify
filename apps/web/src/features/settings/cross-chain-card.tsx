@@ -69,10 +69,10 @@ export function CrossChainCard({ settings }: { settings: Settings }) {
             }
           />
         </SettingsRow>
-        <SettingsRow label={t("settings.crossChain.maxFee")} help={t("settings.crossChain.maxFeeHelp")} htmlFor="cc-fee" error={errors.fee}>
+        <SettingsRow inline label={t("settings.crossChain.maxFee")} help={t("settings.crossChain.maxFeeHelp")} htmlFor="cc-fee" error={errors.fee}>
           <NumberInput id="cc-fee" mode="decimal" value={fee} invalid={Boolean(errors.fee)} suffix="%" onChange={setFee} />
         </SettingsRow>
-        <SettingsRow label={t("settings.crossChain.minGain")} help={t("settings.crossChain.minGainHelp")} htmlFor="cc-gain" error={errors.gain}>
+        <SettingsRow inline label={t("settings.crossChain.minGain")} help={t("settings.crossChain.minGainHelp")} htmlFor="cc-gain" error={errors.gain}>
           <NumberInput id="cc-gain" mode="decimal" value={gain} invalid={Boolean(errors.gain)} suffix="%" onChange={setGain} />
         </SettingsRow>
         <SettingsRow label={t("settings.crossChain.compare")} help={t("settings.crossChain.compareHelp")}>

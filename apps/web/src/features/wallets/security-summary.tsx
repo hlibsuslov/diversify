@@ -33,7 +33,7 @@ export function SecuritySummary() {
           </p>
         ) : null}
       </div>
-      <Button asChild variant="ghost" size="lg">
+      <Button asChild variant="ghost" size="lg" className="ms-auto">
         <Link to="/wallets/security">{t("wallets.summary.manage")}</Link>
       </Button>
     </section>

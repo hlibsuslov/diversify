@@ -1,11 +1,12 @@
 import { useMemo } from "react";
 import { Link } from "react-router";
-import { ArrowRightIcon, CircleDashedIcon, PauseCircleIcon, PlusIcon } from "lucide-react";
+import { ArrowRightIcon, CircleDashedIcon, PauseCircleIcon, MapPinIcon, PlusIcon } from "lucide-react";
 import { CHAINS, type Strategy, type Wallet } from "@diversify/shared";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ChainIcon } from "@/components/common/chain-icon";
 import { SectionHead, Surface } from "@/components/common/section";
+import { WidgetEmpty } from "./widget-parts";
 import { ErrorState } from "@/components/common/states";
 import { GasStatus, WalletAddress } from "@/features/strategies/address-bits";
 import { PayHint } from "@/features/strategies/pay-hint";
@@ -138,15 +139,19 @@ export function DepositAddresses() {
           className="rounded-3xl"
         />
       ) : rows.length === 0 ? (
-        <Surface className="flex flex-col items-center gap-4 px-6 py-10 text-center">
-          <p className="text-muted-foreground">{t("home.deposit.noAddress")}</p>
-          <Button asChild size="lg">
-            <Link to="/strategies?new=1">
-              <PlusIcon data-icon="inline-start" />
-              {t("home.addresses.createStrategy")}
-            </Link>
-          </Button>
-        </Surface>
+        <WidgetEmpty
+          icon={MapPinIcon}
+          title={t("home.addresses.none")}
+          description={t("home.addresses.noneDesc")}
+          action={
+            <Button asChild size="lg">
+              <Link to="/strategies?new=1">
+                <PlusIcon data-icon="inline-start" />
+                {t("home.addresses.createStrategy")}
+              </Link>
+            </Button>
+          }
+        />
       ) : (
         <Surface className="overflow-hidden">
           <ul className="divide-y divide-border/70">

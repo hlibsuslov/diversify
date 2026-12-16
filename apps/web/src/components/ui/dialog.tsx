@@ -90,6 +90,9 @@ function DialogHeader({ className, ...props }: React.ComponentProps<"div">) {
 const FOOTER_ACTIONS =
   "[&_[data-control=button]:not([data-size^=icon]):not([data-size=xs]):not([data-variant=link])]:h-control-form [&_[data-control=button]:not([data-size^=icon]):not([data-size=xs]):not([data-variant=link])]:px-4";
 
+const TWO_BUTTONS_SIDE_BY_SIDE =
+  "max-sm:has-[>[data-control=button]:nth-child(2):last-child]:grid max-sm:has-[>[data-control=button]:nth-child(2):last-child]:grid-cols-2";
+
 function DialogFooter({
   className,
   showCloseButton = false,
@@ -104,6 +107,8 @@ function DialogFooter({
       data-slot="dialog-footer"
       className={cn(
         "-mx-4 -mb-4 flex flex-col-reverse gap-2 rounded-b-xl border-t bg-muted/50 p-4 max-sm:*:data-[control=button]:w-full sm:flex-row sm:justify-end",
+        // Two buttons on a phone: equal halves side by side, the primary (second) on the right. Three or more stack, primary on top.
+        TWO_BUTTONS_SIDE_BY_SIDE,
         FOOTER_ACTIONS,
         className,
       )}
@@ -135,6 +140,7 @@ function DialogDescription({ className, ...props }: React.ComponentProps<typeof 
 
 export {
   FOOTER_ACTIONS as DIALOG_FOOTER_ACTIONS,
+  TWO_BUTTONS_SIDE_BY_SIDE as DIALOG_FOOTER_HALVES,
   Dialog,
   DialogClose,
   DialogContent,
