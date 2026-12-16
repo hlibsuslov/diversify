@@ -39,7 +39,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { useTestRpc, useUpdateSources } from "@/hooks/use-settings";
 import { chainName } from "@/lib/chains";
 import { useT, type MessageKey } from "@/lib/i18n";
-import { SettingsGroup, SettingsNote, SettingsRow, SettingsSection } from "./settings-section";
+import { focusFirstInvalid, SettingsGroup, SettingsNote, SettingsRow, SettingsSaveBar, SettingsSection } from "./settings-section";
 import { ChainName } from "./settings-form";
 import { ServiceName } from "./service-name";
 
@@ -174,13 +174,17 @@ export function SourcesForm({ settings, chains }: Props) {
     }
 
     setErrors(found);
-    if (Object.keys(found).length > 0) return void toast.error(t("settings.form.notSaved"), { description: t("settings.sources.fixFields") });
+    if (Object.keys(found).length > 0) {
+      focusFirstInvalid();
+      return void toast.error(t("settings.form.notSaved"), { description: t("settings.sources.fixFields") });
+    }
     const parsed = SourcesPatch.safeParse(out);
     if (!parsed.success) return void toast.error(t("settings.form.notSaved"), { description: parsed.error.issues[0]?.message });
-    update.mutate(parsed.data, {
-      onSuccess: () => toast.success(t("settings.form.saved")),
-      onError: (e) => toast.error(t("settings.form.notSaved"), { description: e.message }),
-    });
+    // mutateAsync, not mutate's callbacks: a save remounts this form (new server state), and an unmounted observer drops them.
+    update.mutateAsync(parsed.data).then(
+      () => toast.success(t("settings.form.saved")),
+      (e: Error) => toast.error(t("settings.form.notSaved"), { description: e.message }),
+    );
   }
 
   const toggle = (id: BuiltinCheck, on: boolean) => patch({ disabled: on ? form.disabled.filter((d) => d !== id) : [...form.disabled, id] });
@@ -378,30 +382,15 @@ export function SourcesForm({ settings, chains }: Props) {
         </SettingsGroup>
       </SettingsSection>
 
-      {dirty && (
-        <div
-          className="sticky bottom-20 z-20 flex flex-wrap items-center justify-between gap-3 rounded-2xl border bg-card p-3 pl-4 shadow-lg md:bottom-4"
-          role="region"
-          aria-label={t("settings.form.unsaved")}
-        >
-          <span className="text-sm font-medium">{t("settings.form.unsaved")}</span>
-          <span className="flex gap-2">
-            <Button
-              variant="outline"
-              onClick={() => {
-                setForm(initial);
-                setErrors({});
-              }}
-            >
-              {t("settings.form.discard")}
-            </Button>
-            <Button onClick={save} disabled={update.isPending}>
-              {update.isPending && <Spinner data-icon="inline-start" />}
-              {t("settings.form.save")}
-            </Button>
-          </span>
-        </div>
-      )}
+      <SettingsSaveBar
+        dirty={dirty}
+        pending={update.isPending}
+        onSave={save}
+        onDiscard={() => {
+          setForm(initial);
+          setErrors({});
+        }}
+      />
     </>
   );
 }

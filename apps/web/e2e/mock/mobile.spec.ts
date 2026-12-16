@@ -114,3 +114,23 @@ test("phone: a wallet card keeps its three actions inside it, and Send fits the 
   await expect(dialog.getByRole("button", { name: t("common.done") })).toBeVisible();
   await fits("result");
 });
+
+test("phone: every settings page opens from the section bar, the last one too, and fits the screen", async ({ page }) => {
+  const pages = [
+    ["settings.nav.general", /\/settings$/],
+    ["settings.nav.notifications", /\/settings\/notifications$/],
+    ["settings.nav.integrations", /\/settings\/integrations$/],
+    ["settings.connections.nav", /\/settings\/connections$/],
+    ["settings.sources.nav", /\/settings\/sources$/],
+    ["settings.nav.advanced", /\/settings\/advanced$/],
+  ] as const;
+  await page.goto("/settings/account");
+  const bar = page.getByRole("navigation", { name: t("settings.nav.label") });
+  for (const [label, url] of pages) {
+    await bar.getByRole("link", { name: t(label) }).click();
+    await expect(page).toHaveURL(url);
+    await expect(page.getByRole("heading", { level: 1, name: t(label) })).toBeVisible();
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    expect(overflow, `${t(label)} scrolls sideways`).toBeLessThanOrEqual(0);
+  }
+});

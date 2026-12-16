@@ -20,7 +20,8 @@ function useSettingsMutation<V>(fn: (v: V) => Promise<unknown>) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: fn,
-    onSuccess: () => Promise.all([qc.invalidateQueries({ queryKey: qk.settings }), qc.invalidateQueries({ queryKey: qk.overview })]),
+    // Also after a failure: a timed-out request may still have been applied, so the panel shows what the server now has.
+    onSettled: () => Promise.all([qc.invalidateQueries({ queryKey: qk.settings }), qc.invalidateQueries({ queryKey: qk.overview })]),
   });
 }
 

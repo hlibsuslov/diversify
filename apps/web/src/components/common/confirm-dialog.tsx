@@ -17,6 +17,8 @@ interface ConfirmDialogProps {
   title: string;
   description?: ReactNode;
   confirmLabel: string;
+  /** When "Cancel" could be misread (for example as "cancel my changes"): say what it does instead. */
+  cancelLabel?: string;
   destructive?: boolean;
   pending?: boolean;
   /** Extra confirmation requirements (checkbox, typed phrase) disable the button until met. */
@@ -34,6 +36,7 @@ export function ConfirmDialog({
   title,
   description,
   confirmLabel,
+  cancelLabel,
   destructive,
   pending,
   disabled,
@@ -71,7 +74,7 @@ export function ConfirmDialog({
         </AlertDialogHeader>
         {children}
         <AlertDialogFooter>
-          <AlertDialogCancel disabled={pending}>{t("common.cancel")}</AlertDialogCancel>
+          <AlertDialogCancel disabled={pending}>{cancelLabel ?? t("common.cancel")}</AlertDialogCancel>
           <Button variant={destructive ? "destructive" : "default"} loading={pending} disabled={disabled} onClick={() => void confirm()}>
             {confirmLabel}
           </Button>

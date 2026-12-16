@@ -9,21 +9,22 @@ import {
   GaugeIcon,
   ListIcon,
   TrendingUpIcon,
+  TriangleAlertIcon,
   type LucideIcon,
 } from "lucide-react";
 import { toast } from "sonner";
 import { CHAINS, formatUnits, parseUnits, SettingsPatch, type ChainKey, type Settings } from "@diversify/shared";
-import { Button } from "@/components/ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput, InputGroupText } from "@/components/ui/input-group";
-import { Spinner } from "@/components/ui/spinner";
 import { Switch } from "@/components/ui/switch";
 import { ChainIcon } from "@/components/common/chain-icon";
 import { Hint, InfoHint } from "@/components/common/hint";
 import { ServiceName } from "./service-name";
+import { useOverview } from "@/hooks/use-overview";
 import { useUpdateSettings } from "@/hooks/use-settings";
 import { chainName, ORDERED_CHAIN_KEYS } from "@/lib/chains";
 import { useT, type MessageKey } from "@/lib/i18n";
-import { SettingsGroup, SettingsRow, SettingsSection } from "./settings-section";
+import { focusFirstInvalid, SettingsGroup, SettingsNote, SettingsRow, SettingsSaveBar, SettingsSection } from "./settings-section";
+import { usdLimitState, usdLimitValue } from "./settings-model";
 
 type MarketKey = keyof Settings["marketData"];
 
@@ -68,12 +69,6 @@ function toForm(s: Settings, keys: ChainKey[]): FormState {
   };
 }
 
-function optionalUsd(v: string): number | null | "invalid" {
-  if (v.trim() === "") return null;
-  const n = Number(normalizeDecimal(v));
-  return Number.isFinite(n) && n >= 0 ? n : "invalid";
-}
-
 const slice = (f: FormState, part: "general" | "advanced") =>
   part === "general" ? { a: f.globalMaxTradeUsd, b: f.globalDailyCapUsd, c: f.gas, d: f.gasTopUp } : { a: f.maxDepositAgeSec, b: f.conf, c: f.marketData };
 
@@ -93,6 +88,8 @@ export function SettingsForm({ settings, part, children }: Props) {
   const [form, setForm] = useState<FormState>(initial);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const update = useUpdateSettings();
+  // Who a saved change reaches: shown with the save bar of the limits and gas, never used to change a strategy.
+  const running = useOverview().data?.counts.activeStrategies;
   const dirty = JSON.stringify(slice(form, part)) !== JSON.stringify(slice(initial, part));
   const patch = (p: Partial<FormState>) => setForm((f) => ({ ...f, ...p }));
 
@@ -100,8 +97,8 @@ export function SettingsForm({ settings, part, children }: Props) {
     const found: Record<string, string> = {};
     const out: Record<string, unknown> = {};
     if (part === "general") {
-      const maxTrade = optionalUsd(form.globalMaxTradeUsd);
-      const dailyCap = optionalUsd(form.globalDailyCapUsd);
+      const maxTrade = usdLimitValue(form.globalMaxTradeUsd);
+      const dailyCap = usdLimitValue(form.globalDailyCapUsd);
       if (maxTrade === "invalid") found.globalMaxTradeUsd = t("settings.form.blankOrMore");
       if (dailyCap === "invalid") found.globalDailyCapUsd = t("settings.form.blankOrMore");
       const gasReserve: Record<string, string> = {};
@@ -134,19 +131,29 @@ export function SettingsForm({ settings, part, children }: Props) {
       Object.assign(out, { maxDepositAgeSec: age, confirmations: { ...settings.confirmations, ...confirmations }, marketData: form.marketData });
     }
     setErrors(found);
-    if (Object.keys(found).length > 0) return;
+    if (Object.keys(found).length > 0) return focusFirstInvalid();
     const parsed = SettingsPatch.safeParse(out);
     if (!parsed.success) return void toast.error(t("settings.form.notSaved"), { description: parsed.error.issues[0]?.message });
-    update.mutate(parsed.data as Parameters<typeof update.mutate>[0], { onSuccess: () => toast.success(t("settings.form.saved")) });
+    // mutateAsync: a save remounts this form with the server state, and mutate's own callbacks would be dropped with it.
+    // A failure is already reported by the query client's error toast.
+    update.mutateAsync(parsed.data as Parameters<typeof update.mutate>[0]).then(
+      () => toast.success(t("settings.form.saved")),
+      () => undefined,
+    );
   }
 
   return (
     <>
       {part === "general" ? (
         <>
-          <SettingsSection icon={GaugeIcon} title={t("settings.form.limitsTitle")} description={t("settings.form.limitsDesc")}>
+          <SettingsSection id="limits" icon={GaugeIcon} title={t("settings.form.limitsTitle")} description={t("settings.form.limitsDesc")}>
             <SettingsGroup>
-              <SettingsRow label={t("settings.form.maxSwap")} help={t("settings.form.maxSwapHelp")} htmlFor="g-max-trade" error={errors.globalMaxTradeUsd}>
+              <SettingsRow
+                label={t("settings.form.maxSwap")}
+                help={<LimitHelp text={t("settings.form.maxSwapHelp")} value={form.globalMaxTradeUsd} />}
+                htmlFor="g-max-trade"
+                error={errors.globalMaxTradeUsd}
+              >
                 <UsdInput
                   id="g-max-trade"
                   value={form.globalMaxTradeUsd}
@@ -154,7 +161,12 @@ export function SettingsForm({ settings, part, children }: Props) {
                   onChange={(globalMaxTradeUsd) => patch({ globalMaxTradeUsd })}
                 />
               </SettingsRow>
-              <SettingsRow label={t("settings.form.dailyTotal")} help={t("settings.form.perUtcDay")} htmlFor="g-daily" error={errors.globalDailyCapUsd}>
+              <SettingsRow
+                label={t("settings.form.dailyTotal")}
+                help={<LimitHelp text={t("settings.form.dailyTotalHelp")} value={form.globalDailyCapUsd} />}
+                htmlFor="g-daily"
+                error={errors.globalDailyCapUsd}
+              >
                 <UsdInput
                   id="g-daily"
                   value={form.globalDailyCapUsd}
@@ -162,9 +174,11 @@ export function SettingsForm({ settings, part, children }: Props) {
                   onChange={(globalDailyCapUsd) => patch({ globalDailyCapUsd })}
                 />
               </SettingsRow>
+              <SettingsNote>{t("settings.form.limitsNote")}</SettingsNote>
             </SettingsGroup>
           </SettingsSection>
           <SettingsSection
+            id="gas"
             icon={FuelIcon}
             title={<Hint term="gasReserve">{t("settings.form.gasReserve")}</Hint>}
             description={t("settings.form.gasReserveDesc")}
@@ -192,11 +206,18 @@ export function SettingsForm({ settings, part, children }: Props) {
                     {t("settings.form.refill")} <InfoHint term="gasTopUp" />
                   </>
                 }
+                help={t("settings.form.refillHelp")}
               >
                 <Switch id="gas-topup" checked={form.gasTopUp.enabled} onCheckedChange={(enabled) => patch({ gasTopUp: { ...form.gasTopUp, enabled } })} />
               </SettingsRow>
               {form.gasTopUp.enabled && (
-                <SettingsRow as="li" inline htmlFor="gas-multiple" label={t("settings.form.refillUpTo")} error={errors.gasMultiple}>
+                <SettingsRow
+                  as="li"
+                  htmlFor="gas-multiple"
+                  label={t("settings.form.refillUpTo")}
+                  help={t("settings.form.refillUpToHelp")}
+                  error={errors.gasMultiple}
+                >
                   <NumberInput
                     id="gas-multiple"
                     mode="decimal"
@@ -271,30 +292,17 @@ export function SettingsForm({ settings, part, children }: Props) {
         </>
       )}
       {children}
-      {dirty && (
-        <div
-          className="sticky bottom-20 z-20 flex flex-wrap items-center justify-between gap-3 rounded-2xl border bg-card p-3 pl-4 shadow-lg md:bottom-4"
-          role="region"
-          aria-label={t("settings.form.unsaved")}
-        >
-          <span className="text-sm font-medium">{t("settings.form.unsaved")}</span>
-          <span className="flex gap-2">
-            <Button
-              variant="outline"
-              onClick={() => {
-                setForm(initial);
-                setErrors({});
-              }}
-            >
-              {t("settings.form.discard")}
-            </Button>
-            <Button onClick={save} disabled={update.isPending}>
-              {update.isPending && <Spinner data-icon="inline-start" />}
-              {t("settings.form.save")}
-            </Button>
-          </span>
-        </div>
-      )}
+      <SettingsSaveBar
+        dirty={dirty}
+        pending={update.isPending}
+        onSave={save}
+        onDiscard={() => {
+          setForm(initial);
+          setErrors({});
+        }}
+      >
+        {part === "general" && running !== undefined ? t("settings.save.appliesToAll", { count: running }) : undefined}
+      </SettingsSaveBar>
     </>
   );
 }
@@ -329,7 +337,7 @@ export function NumberInput({
   onChange: (v: string) => void;
 }) {
   return (
-    <InputGroup className={wide ? "w-full sm:w-56" : "w-40 sm:w-44"}>
+    <InputGroup size="lg" className={wide ? "w-full sm:w-56" : "w-40 sm:w-44"}>
       <InputGroupInput
         id={id}
         aria-label={label}
@@ -349,7 +357,7 @@ export function NumberInput({
 function UsdInput({ id, value, invalid, onChange }: { id: string; value: string; invalid: boolean; onChange: (v: string) => void }) {
   const t = useT();
   return (
-    <InputGroup className="w-full sm:w-56">
+    <InputGroup size="lg" className="w-full sm:w-56">
       <InputGroupAddon>
         <InputGroupText>$</InputGroupText>
       </InputGroupAddon>
@@ -363,5 +371,23 @@ function UsdInput({ id, value, invalid, onChange }: { id: string; value: string;
         aria-invalid={invalid}
       />
     </InputGroup>
+  );
+}
+
+/** The row help of a global limit, plus what the typed value means when it is not a plain amount: blank or 0. */
+function LimitHelp({ text, value }: { text: string; value: string }) {
+  const t = useT();
+  const state = usdLimitState(value).kind;
+  return (
+    <>
+      <p>{text}</p>
+      {state === "none" && <p className="text-foreground">{t("settings.form.limitNone")}</p>}
+      {state === "zero" && (
+        <p className="flex items-center gap-1.5 font-medium text-warning">
+          <TriangleAlertIcon className="size-3.5 shrink-0" aria-hidden="true" />
+          {t("settings.form.limitZero")}
+        </p>
+      )}
+    </>
   );
 }

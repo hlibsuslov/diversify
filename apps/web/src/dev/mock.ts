@@ -1767,6 +1767,13 @@ const PROVIDER_KEYS = {
     getItAt: "https://portal.jup.ag",
     host: "api.jup.ag",
   },
+  uniswap: {
+    label: "Uniswap Trading API key",
+    purpose: "Ethereum and BNB Chain swap quotes from Uniswap's router. Quotes are read-only until the Uniswap venue is turned on in Settings.",
+    freeTier: "Free developer key",
+    getItAt: "https://developers.uniswap.org/dashboard",
+    host: "trade-api.gateway.uniswap.org",
+  },
   pyth: {
     label: "Pyth (Hermes) API key",
     purpose: "A second reference price for tokenized stocks, besides the issuer's.",
