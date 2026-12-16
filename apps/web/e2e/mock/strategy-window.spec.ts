@@ -14,7 +14,7 @@ test("a card shows the rules as tiles and the pot against its target", async ({ 
   await expect(page.getByText(t("strategies.glance.toGo", { amount: "$5.80" }))).toBeVisible();
 });
 
-test("the settings list marks an edited group, and closing asks before dropping the edit", async ({ page }) => {
+test("the settings list marks an edited group; closing keeps the edit as a draft and Discard drops it", async ({ page }) => {
   await page.goto("/strategies");
   await page.getByRole("button", { name: NAME, exact: true }).click();
   const dialog = page.getByRole("dialog", { name: NAME });
@@ -25,15 +25,25 @@ test("the settings list marks an edited group, and closing asks before dropping 
 
   await dialog.getByRole("textbox", { name: t("strategies.source.share") }).fill("40");
   await expect(sections.getByRole("link", { name: `${t("strategies.source.title")}, ${t("strategies.form.edited")}` })).toBeVisible();
+  await expect(dialog.getByText(t("drafts.saved"))).toBeVisible();
 
+  // Kept as a draft: closing does not ask.
   await page.keyboard.press("Escape");
-  const discard = page.getByRole("alertdialog", { name: t("strategies.dialog.discardTitle") });
+  await expect(dialog).toBeHidden();
+
+  await page.getByRole("button", { name: NAME, exact: true }).click();
+  await dialog.getByRole("tab", { name: t("strategies.dialog.tabSettings") }).click();
+  await expect(dialog.getByRole("textbox", { name: t("strategies.source.share") })).toHaveValue("40");
+
+  await dialog.getByRole("button", { name: t("drafts.discard"), exact: true }).click();
+  const discard = page.getByRole("alertdialog", { name: t("drafts.discardTitle") });
   await discard.getByRole("button", { name: t("strategies.dialog.keepEditing") }).click();
   await expect(dialog.getByRole("textbox", { name: t("strategies.source.share") })).toHaveValue("40");
 
-  await page.keyboard.press("Escape");
-  await discard.getByRole("button", { name: t("strategies.dialog.discardConfirm") }).click();
-  await expect(dialog).toBeHidden();
+  await dialog.getByRole("button", { name: t("drafts.discard"), exact: true }).click();
+  await discard.getByRole("button", { name: t("drafts.discard") }).click();
+  await expect(dialog.getByRole("textbox", { name: t("strategies.source.share") })).toHaveValue("50");
+  await expect(deposits).toBeVisible();
 });
 
 test("a new strategy saved without a basket marks What to buy and the list jumps to it", async ({ page }) => {
