@@ -2,6 +2,7 @@ import { Suspense, useMemo } from "react";
 import { LayoutDashboardIcon } from "lucide-react";
 import { PageTitle } from "@/components/layout/sub-nav";
 import { Skeleton } from "@/components/ui/skeleton";
+import { useMediaQuery } from "@/hooks/use-media-query";
 import { useOverview } from "@/hooks/use-overview";
 import { useT } from "@/lib/i18n";
 import { CustomizeHome } from "./customize-dialog";
@@ -23,6 +24,8 @@ function WidgetView({ id }: { id: WidgetId }) {
 }
 
 const STACK = "flex min-w-0 flex-col gap-8";
+/** Tailwind's `xl`: from here Home shows compact blocks in two columns. */
+const TWO_COLUMNS = "(min-width: 80rem)";
 
 /**
  * Home is whatever the person chose to show (see layout.ts); the default is the original screen: the numbers, then
@@ -33,7 +36,10 @@ export default function HomePage() {
   const t = useT();
   const overview = useOverview();
   const items = useHomeLayout();
-  const blocks = useMemo(() => arrange(items), [items]);
+  const twoColumns = useMediaQuery(TWO_COLUMNS);
+  // Narrower screens show the blocks one under another in the order they were arranged; the saved layout stays the
+  // two-column one.
+  const blocks = useMemo(() => (twoColumns ? arrange(items) : items.map((item) => ({ kind: "full" as const, item }))), [items, twoColumns]);
   return (
     <>
       <PageTitle>{t("nav.home")}</PageTitle>
@@ -53,7 +59,7 @@ export default function HomePage() {
         block.kind === "full" ? (
           <WidgetView key={block.item.id} id={block.item.id} />
         ) : (
-          <div key={`columns-${block.left[0]?.id ?? ""}`} className="grid gap-8 xl:grid-cols-[minmax(0,1.65fr)_minmax(0,1fr)] xl:gap-10">
+          <div key={`columns-${block.left[0]?.id ?? ""}`} className="grid grid-cols-[minmax(0,1.65fr)_minmax(0,1fr)] gap-10">
             <div className={STACK}>
               {block.left.map(({ id }) => (
                 <WidgetView key={id} id={id} />

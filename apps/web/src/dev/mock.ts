@@ -1741,10 +1741,19 @@ route("POST", "/trade/execute", ({ body }) => {
 });
 
 // Analytics, events, keys
-route("GET", "/analytics", ({ query: q }) => ({
-  ...seed.buildAnalytics((q.get("range") as "7d") ?? "30d", db.strategies, db.baskets),
-  includePaper: q.get("includePaper") !== "false",
-}));
+route("GET", "/analytics", ({ query: q }) => {
+  const analytics = seed.buildAnalytics((q.get("range") as "7d") ?? "30d", db.strategies, db.baskets);
+  // Nothing was ever bought on an empty account: zero days, no rate, like the server.
+  const data = empty
+    ? {
+        ...analytics,
+        daily: analytics.daily.map((d) => ({ ...d, buys: 0, volumeUsd: 0, feesUsd: 0, failed: 0 })),
+        strategies: [],
+        totals: { investedUsd: 0, currentValueUsd: null, pnlUsd: null, feesUsd: 0, successRate: null },
+      }
+    : analytics;
+  return { ...data, includePaper: q.get("includePaper") !== "false" };
+});
 route("GET", "/events", ({ query: q }) => {
   const before = q.get("beforeId") ? Number(q.get("beforeId")) : Infinity;
   return page(
