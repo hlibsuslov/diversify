@@ -5,7 +5,7 @@ import { CHAINS, explorerUrl, type ChainKey, type Strategy, type Wallet } from "
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { SegmentedControl, SegmentedControlItem } from "@/components/ui/segmented-control";
 import { ChainIcon } from "@/components/common/chain-icon";
 import { CopyTextButton } from "@/components/common/copy-button";
 import { SectionHead, Surface } from "@/components/common/section";
@@ -83,28 +83,18 @@ export function ReceiveCard({ wallets, strategies, chains }: { wallets: Wallet[]
       {!chain ? (
         <p className="text-sm text-muted-foreground">{t("wallets.receive.noNetwork")}</p>
       ) : (
-        <Tabs
-          value={chain}
-          onValueChange={(v) => {
-            setPicked(v as ChainKey);
-            setWalletId(null);
-          }}
-          className="flex-1 gap-6"
-        >
+        <div className="flex flex-1 flex-col gap-6">
           {chains.length > 1 && (
-            <TabsList
-              aria-label={t("wallets.chainLabel")}
-              className="group-data-horizontal/tabs:h-auto w-full max-w-full justify-start gap-1 overflow-x-auto rounded-full p-1"
-            >
-              {chains.map((key) => (
-                <TabsTrigger key={key} value={key} className="h-10 flex-1 shrink-0 rounded-full px-2 text-[13px] data-active:shadow-sm sm:px-4 sm:text-[15px]">
-                  <ChainIcon chain={key} size={18} />
-                  {chainShortName(key)}
-                </TabsTrigger>
-              ))}
-            </TabsList>
+            <ChainPicker
+              chains={chains}
+              value={chain}
+              onChange={(next) => {
+                setPicked(next);
+                setWalletId(null);
+              }}
+            />
           )}
-          <TabsContent value={chain} className="flex flex-1 flex-col justify-center gap-6 text-base">
+          <div className="flex flex-1 flex-col justify-center gap-6 text-base">
             {option ? (
               <>
                 {options.length > 1 && (
@@ -137,9 +127,46 @@ export function ReceiveCard({ wallets, strategies, chains }: { wallets: Wallet[]
                 </Button>
               </div>
             )}
-          </TabsContent>
-        </Tabs>
+          </div>
+        </div>
       )}
     </Surface>
+  );
+}
+
+/** Up to four networks: one segmented row across the card, equal segments. More (test networks): a select, so nothing clips. */
+function ChainPicker({ chains, value, onChange }: { chains: ChainKey[]; value: ChainKey; onChange: (chain: ChainKey) => void }) {
+  const t = useT();
+  if (chains.length <= 4) {
+    return (
+      <SegmentedControl role="radiogroup" aria-label={t("wallets.chainLabel")} value={value} onValueChange={(v) => onChange(v as ChainKey)} className="w-full">
+        {chains.map((key) => (
+          <SegmentedControlItem key={key} value={key} className="flex-auto gap-2 px-1.5 @sm:flex-1 @sm:px-2">
+            {/* On a narrow card the name alone fits; the icon comes back once there is room for both. */}
+            <span className="hidden @sm:inline-flex">
+              <ChainIcon chain={key} size={18} />
+            </span>
+            <span className="truncate">{chainShortName(key)}</span>
+          </SegmentedControlItem>
+        ))}
+      </SegmentedControl>
+    );
+  }
+  return (
+    <Select value={value} onValueChange={(v) => onChange(v as ChainKey)}>
+      <SelectTrigger aria-label={t("wallets.chainLabel")} size="lg" className="w-full">
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent>
+        <SelectGroup>
+          {chains.map((key) => (
+            <SelectItem key={key} value={key}>
+              <ChainIcon chain={key} size={18} />
+              {chainShortName(key)}
+            </SelectItem>
+          ))}
+        </SelectGroup>
+      </SelectContent>
+    </Select>
   );
 }
