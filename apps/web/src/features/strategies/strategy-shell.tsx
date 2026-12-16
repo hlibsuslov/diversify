@@ -75,7 +75,7 @@ export function StrategyHeader({ strategy: s, walletLabel, onToggle, onSpend, on
   const empty = (s.state.potUsd ?? 0) === 0;
   return (
     <header className="flex shrink-0 flex-col gap-4 pt-4 sm:pt-5">
-      <div className="flex items-start gap-3 px-4 pr-12 sm:px-6 sm:pr-14">
+      <div className="flex items-start gap-3 px-4 pr-16 sm:px-6 sm:pr-16">
         <ChainIcon chain={s.chain} size={40} className="mt-0.5" />
         <div className="flex min-w-0 flex-1 flex-col gap-1">
           <DialogTitle className="line-clamp-2 text-lg leading-snug font-semibold text-balance sm:text-xl">{s.name}</DialogTitle>
@@ -130,7 +130,7 @@ export function StrategyHeader({ strategy: s, walletLabel, onToggle, onSpend, on
 export function NewStrategyHeader() {
   const t = useT();
   return (
-    <header className="flex shrink-0 items-start gap-3 border-b px-4 py-4 pr-12 sm:px-6 sm:py-5 sm:pr-14">
+    <header className="flex shrink-0 items-start gap-3 border-b px-4 py-4 pr-14 sm:px-6 sm:py-5 sm:pr-16">
       <IconTile icon={RepeatIcon} className="size-10" />
       <div className="flex min-w-0 flex-col gap-1">
         <DialogTitle className="text-lg leading-snug font-semibold sm:text-xl">{t("strategies.dialog.newTitle")}</DialogTitle>

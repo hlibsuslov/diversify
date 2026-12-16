@@ -352,6 +352,7 @@ function Editor({ target, sectors, onClose }: { target: BasketTarget; sectors: s
             </FieldLabel>
             <Input
               id="b-name"
+              size="xl"
               value={name}
               maxLength={60}
               onChange={(e) => setName(e.target.value)}
@@ -371,7 +372,7 @@ function Editor({ target, sectors, onClose }: { target: BasketTarget; sectors: s
                 setRows((r) => r.map((x) => (x.token === CASH ? x : { token: "", bps: x.bps, pinned: x.pinned })));
               }}
             >
-              <SelectTrigger id="b-chain" className="w-full">
+              <SelectTrigger id="b-chain" size="xl" className="w-full">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -391,6 +392,7 @@ function Editor({ target, sectors, onClose }: { target: BasketTarget; sectors: s
             </FieldLabel>
             <Input
               id="b-desc"
+              size="xl"
               value={description}
               maxLength={300}
               onChange={(e) => setDescription(e.target.value)}
@@ -404,6 +406,7 @@ function Editor({ target, sectors, onClose }: { target: BasketTarget; sectors: s
             </FieldLabel>
             <Input
               id="b-sector"
+              size="xl"
               list="b-sectors"
               value={sector}
               maxLength={40}

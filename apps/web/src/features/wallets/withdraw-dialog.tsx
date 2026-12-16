@@ -5,6 +5,7 @@ import { Modal } from "@/components/common/modal";
 import { ErrorState } from "@/components/common/states";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { DIALOG_FOOTER_ACTIONS } from "@/components/ui/dialog";
 import { useSettings } from "@/hooks/use-settings";
 import { useBalancesOf, usePrimaryWallets, useWalletBalances, useWallets, useWithdraw, useWithdrawEstimates } from "@/hooks/use-wallets";
 import { formatUsd, shortMiddle } from "@/lib/format";
@@ -124,7 +125,12 @@ function useSourceWallets(wallet: Wallet | null, sweep: boolean): Source[] {
 /** The fixed bottom strip with the step's actions: they stay in view while a long list scrolls. */
 function StepActions({ children }: { children: ReactNode }) {
   return (
-    <div className="sticky -bottom-4 z-10 -mx-4 -mb-4 mt-2 rounded-b-xl flex flex-wrap items-center justify-end gap-2 border-t bg-popover px-4 py-3">
+    <div
+      className={cn(
+        "sticky -bottom-4 z-10 -mx-4 -mb-4 mt-2 flex flex-wrap items-center justify-end gap-2 rounded-b-xl border-t bg-popover px-4 py-3",
+        DIALOG_FOOTER_ACTIONS,
+      )}
+    >
       {children}
     </div>
   );

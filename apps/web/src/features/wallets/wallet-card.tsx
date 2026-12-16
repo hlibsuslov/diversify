@@ -1,10 +1,11 @@
 import { useState } from "react";
 import { Link } from "react-router";
 import {
+  ArrowDownToLineIcon,
   ArrowRightLeftIcon,
+  ArrowUpFromLineIcon,
   ChevronDownIcon,
   CoinsIcon,
-  DownloadIcon,
   HistoryIcon,
   LinkIcon,
   PauseIcon,
@@ -16,7 +17,6 @@ import {
   Trash2Icon,
   WrenchIcon,
 } from "lucide-react";
-import { WalletSendIcon } from "@/components/common/financial-icons";
 import { toast } from "sonner";
 import { CHAINS, formatUnits, type Balance, type Strategy, type Wallet } from "@diversify/shared";
 import { Badge } from "@/components/ui/badge";
@@ -255,21 +255,23 @@ export function WalletCard({
           {canReceive && (
             <Button
               variant="outline"
-              className="h-10 flex-1 max-sm:[&_svg]:hidden"
+              size="lg"
+              className="flex-1 max-sm:[&_svg]:hidden"
               onClick={() => onReceive(wallet)}
               aria-label={t("wallets.card.receiveAria", { label: wallet.label })}
             >
-              <DownloadIcon data-icon="inline-start" />
+              <ArrowDownToLineIcon data-icon="inline-start" />
               {t("wallets.card.receive")}
             </Button>
           )}
           {wallet.hasKey && (
             <Button
-              className="h-10 flex-1 max-sm:[&_svg]:hidden"
+              size="lg"
+              className="flex-1 max-sm:[&_svg]:hidden"
               onClick={() => onSend(wallet)}
               aria-label={t("wallets.card.sendAria", { label: wallet.label })}
             >
-              <WalletSendIcon data-icon="inline-start" />
+              <ArrowUpFromLineIcon data-icon="inline-start" />
               {t("wallets.transfer.button")}
             </Button>
           )}
@@ -277,7 +279,8 @@ export function WalletCard({
             <DropdownMenuTrigger asChild>
               <Button
                 variant="outline"
-                className={cn("h-10 max-sm:[&_svg]:hidden", !canReceive && !wallet.hasKey && "flex-1")}
+                size="lg"
+                className={cn("max-sm:[&_svg]:hidden", !canReceive && !wallet.hasKey && "flex-1")}
                 aria-label={t("wallets.card.actions", { label: wallet.label })}
               >
                 <SlidersHorizontalIcon data-icon="inline-start" />
@@ -287,7 +290,7 @@ export function WalletCard({
             <DropdownMenuContent align="end" className="min-w-52">
               {wallet.hasKey && (
                 <DropdownMenuItem onSelect={() => onSendAll(wallet)}>
-                  <WalletSendIcon /> {t("wallets.card.sendAll")}
+                  <ArrowUpFromLineIcon /> {t("wallets.card.sendAll")}
                 </DropdownMenuItem>
               )}
               {wallet.hasKey && onConvert && (

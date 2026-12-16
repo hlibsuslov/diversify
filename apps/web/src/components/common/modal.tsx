@@ -58,7 +58,7 @@ export function Modal({ open, onOpenChange, title, description, size = "lg", too
           opener.current.focus();
         }}
       >
-        <DialogHeader className="gap-1 border-b p-4 pr-12">
+        <DialogHeader className="gap-1 border-b p-4 pr-14">
           <DialogTitle className="text-base">{title}</DialogTitle>
           {description ? <DialogDescription>{description}</DialogDescription> : <DialogDescription className="sr-only">{t("common.dialog")}</DialogDescription>}
         </DialogHeader>

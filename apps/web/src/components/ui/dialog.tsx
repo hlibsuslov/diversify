@@ -1,9 +1,11 @@
+import { useRef } from "react";
 import type * as React from "react";
 import { cn } from "cn";
 import { Dialog as DialogPrimitive } from "radix-ui";
 
 import { Button } from "@/components/ui/button";
-import { XIcon } from "lucide-react";
+import { CloseButton } from "@/components/ui/close-button";
+import { useT } from "@/lib/i18n";
 
 function Dialog({ ...props }: React.ComponentProps<typeof DialogPrimitive.Root>) {
   return <DialogPrimitive.Root data-slot="dialog" {...props} />;
@@ -34,19 +36,34 @@ function DialogOverlay({ className, ...props }: React.ComponentProps<typeof Dial
   );
 }
 
+/**
+ * A click outside closes the dialog only until something has been typed or chosen in it: after that only Escape, the close
+ * button or an action does, so a stray click never throws input away.
+ */
 function DialogContent({
   className,
   children,
   showCloseButton = true,
+  onInput,
+  onInteractOutside,
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Content> & {
   showCloseButton?: boolean;
 }) {
+  const touched = useRef(false);
   return (
     <DialogPortal>
       <DialogOverlay />
       <DialogPrimitive.Content
         data-slot="dialog-content"
+        onInput={(e) => {
+          touched.current = true;
+          onInput?.(e);
+        }}
+        onInteractOutside={(e) => {
+          onInteractOutside?.(e);
+          if (touched.current) e.preventDefault();
+        }}
         className={cn(
           "fixed top-1/2 left-1/2 z-50 grid w-full max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 gap-4 rounded-xl bg-popover p-4 text-sm text-popover-foreground ring-1 ring-foreground/10 duration-100 outline-none sm:max-w-sm data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
           className,
@@ -56,10 +73,7 @@ function DialogContent({
         {children}
         {showCloseButton && (
           <DialogPrimitive.Close data-slot="dialog-close" asChild>
-            <Button variant="ghost" className="absolute top-2 right-2" size="icon-sm">
-              <XIcon />
-              <span className="sr-only">Close</span>
-            </Button>
+            <CloseButton className="absolute top-2.5 right-2.5" />
           </DialogPrimitive.Close>
         )}
       </DialogPrimitive.Content>
@@ -68,8 +82,13 @@ function DialogContent({
 }
 
 function DialogHeader({ className, ...props }: React.ComponentProps<"div">) {
-  return <div data-slot="dialog-header" className={cn("flex flex-col gap-2", className)} {...props} />;
+  // Leaves room for the close button in the corner.
+  return <div data-slot="dialog-header" className={cn("flex flex-col gap-2 pr-10", className)} {...props} />;
 }
+
+/** Footer actions are form actions: text buttons in it take the 44 px step of the scale, whatever size they were given. */
+const FOOTER_ACTIONS =
+  "[&_[data-control=button]:not([data-size^=icon]):not([data-size=xs]):not([data-variant=link])]:h-control-form [&_[data-control=button]:not([data-size^=icon]):not([data-size=xs]):not([data-variant=link])]:px-4";
 
 function DialogFooter({
   className,
@@ -79,16 +98,21 @@ function DialogFooter({
 }: React.ComponentProps<"div"> & {
   showCloseButton?: boolean;
 }) {
+  const t = useT();
   return (
     <div
       data-slot="dialog-footer"
-      className={cn("-mx-4 -mb-4 flex flex-col-reverse gap-2 rounded-b-xl border-t bg-muted/50 p-4 sm:flex-row sm:justify-end", className)}
+      className={cn(
+        "-mx-4 -mb-4 flex flex-col-reverse gap-2 rounded-b-xl border-t bg-muted/50 p-4 max-sm:*:data-[control=button]:w-full sm:flex-row sm:justify-end",
+        FOOTER_ACTIONS,
+        className,
+      )}
       {...props}
     >
       {children}
       {showCloseButton && (
         <DialogPrimitive.Close asChild>
-          <Button variant="outline">Close</Button>
+          <Button variant="outline">{t("common.close")}</Button>
         </DialogPrimitive.Close>
       )}
     </div>
@@ -109,4 +133,16 @@ function DialogDescription({ className, ...props }: React.ComponentProps<typeof 
   );
 }
 
-export { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogOverlay, DialogPortal, DialogTitle, DialogTrigger };
+export {
+  FOOTER_ACTIONS as DIALOG_FOOTER_ACTIONS,
+  Dialog,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogOverlay,
+  DialogPortal,
+  DialogTitle,
+  DialogTrigger,
+};

@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useRef, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import {
   AlertDialog,
@@ -9,7 +9,6 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import { Spinner } from "@/components/ui/spinner";
 import { useT } from "@/lib/i18n";
 
 interface ConfirmDialogProps {
@@ -43,6 +42,8 @@ export function ConfirmDialog({
   className,
 }: ConfirmDialogProps) {
   const t = useT();
+  // Opened from a switch or a menu item, not from an AlertDialogTrigger: remember what had focus to give it back on close.
+  const opener = useRef<HTMLElement | null>(null);
   async function confirm() {
     try {
       await onConfirm();
@@ -53,7 +54,17 @@ export function ConfirmDialog({
   }
   return (
     <AlertDialog open={open} onOpenChange={(next) => !pending && onOpenChange(next)}>
-      <AlertDialogContent className={className}>
+      <AlertDialogContent
+        className={className}
+        onOpenAutoFocus={() => {
+          opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+        }}
+        onCloseAutoFocus={(e) => {
+          if (!opener.current?.isConnected) return;
+          e.preventDefault();
+          opener.current.focus();
+        }}
+      >
         <AlertDialogHeader>
           <AlertDialogTitle>{title}</AlertDialogTitle>
           {description && <AlertDialogDescription>{description}</AlertDialogDescription>}
@@ -61,8 +72,7 @@ export function ConfirmDialog({
         {children}
         <AlertDialogFooter>
           <AlertDialogCancel disabled={pending}>{t("common.cancel")}</AlertDialogCancel>
-          <Button variant={destructive ? "destructive" : "default"} disabled={pending || disabled} onClick={() => void confirm()}>
-            {pending && <Spinner data-icon="inline-start" />}
+          <Button variant={destructive ? "destructive" : "default"} loading={pending} disabled={disabled} onClick={() => void confirm()}>
             {confirmLabel}
           </Button>
         </AlertDialogFooter>

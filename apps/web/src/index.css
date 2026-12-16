@@ -64,6 +64,22 @@
   --radius-2xl: calc(var(--radius) * 1.8);
   --radius-3xl: calc(var(--radius) * 2.2);
   --radius-4xl: calc(var(--radius) * 2.6);
+
+  /*
+   * Control size scale (CSS px, border included), as spacing utilities: h-control-form, size-control-regular, min-h-control-dense…
+   * The root font is 17 px, so rem steps (h-8 = 34 px) do not land on it: controls use these instead.
+   *   dense      32  dense tables, compact filters          button/select/input size="sm"
+   *   compact    36  local secondary actions (the default)  size="default"
+   *   regular    40  selects, segmented controls, rows      size="lg"
+   *   form       44  form fields and actions, dialog footer size="xl"
+   *   prominent  48  the one priority action, touch mode    button size="2xl"
+   * Usage notes: src/components/ui/README.md.
+   */
+  --spacing-control-dense: 32px;
+  --spacing-control-compact: 36px;
+  --spacing-control-regular: 40px;
+  --spacing-control-form: 44px;
+  --spacing-control-prominent: 48px;
 }
 
 :root {
