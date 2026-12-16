@@ -17,7 +17,7 @@ import {
   VaultIcon,
   WalletIcon,
 } from "lucide-react";
-import { type DestinationGlyph, type DestinationTone, destinationImageProblem } from "@diversify/shared";
+import { DestinationIcon, type DestinationGlyph, type DestinationTone, destinationImageProblem } from "@diversify/shared";
 
 export const GLYPH_ICON: Record<DestinationGlyph, LucideIcon> = {
   wallet: WalletIcon,
@@ -49,6 +49,16 @@ export const TONE_CLASS: Record<DestinationTone, string> = {
   teal: "bg-tone-teal-soft text-tone-teal",
   slate: "bg-tone-slate-soft text-tone-slate",
 };
+
+/**
+ * The icon as this app can draw it, or null for the monogram: a picture only when its data is a data URL the shared schema
+ * accepts, a glyph only on a known glyph and tone. Anything else (a newer or older server, damaged data) falls back.
+ */
+export function drawableIcon(icon: unknown): DestinationIcon | null {
+  if (icon == null) return null;
+  const parsed = DestinationIcon.safeParse(icon);
+  return parsed.success ? parsed.data : null;
+}
 
 /** The first character of a name, for an entry without an icon (a whole emoji or letter, never half of one). */
 export function monogram(label: string): string {

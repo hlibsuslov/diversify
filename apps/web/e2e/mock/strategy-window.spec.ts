@@ -97,6 +97,53 @@ test.describe("where a new strategy sends its purchases", () => {
     await expect(page.getByText(t("strategies.dialog.created"))).toBeHidden();
   });
 
+  /** Leaves a new-strategy draft, then rewrites its values the way an older session could have left them. */
+  const leaveDraft = async (page: Page, values: Record<string, string>) => {
+    const dialog = await open(page);
+    await expect(dialog.getByText(t("drafts.saved"))).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
+    await page.evaluate((patch) => {
+      for (const key of Object.keys(localStorage).filter((k) => k.endsWith(":strategy:new"))) {
+        const record = JSON.parse(localStorage.getItem(key) ?? "{}") as { values: Record<string, unknown> };
+        localStorage.setItem(key, JSON.stringify({ ...record, values: { ...record.values, ...patch } }));
+      }
+    }, values);
+    await page
+      .getByRole("button", { name: t("home.brief.newStrategy") })
+      .first()
+      .click();
+    await expect(dialog.getByRole("textbox", { name: t("strategies.advanced.name") })).toHaveValue(CREATED);
+    return dialog;
+  };
+  const COLD = "0x5ad3b8e1c72f94a06db3e5c1f8a790d24b6c3e1f";
+
+  test("an address a draft picked on a network that is off now is dropped, and Save waits for a new one", async ({ page }) => {
+    // Sepolia is turned off in the mock: the strategy lands on Ethereum, the address stays behind.
+    const dialog = await leaveDraft(page, { addressMode: "new", newChain: "sepolia", basketId: "b_blue", destMode: "forward", forwardTo: COLD });
+    const picker = dialog.getByRole("combobox", { name: t("strategies.destination.sendTo") });
+    await expect(picker).toHaveText(t("strategies.destination.choose"));
+    await dialog.getByRole("button", { name: t("strategies.dialog.create") }).click();
+    await expect(dialog.getByText(t("strategies.errors.forward"))).toBeVisible();
+    await expect(picker).toBeFocused();
+    await expect(page.getByText(t("strategies.dialog.created"))).toBeHidden();
+  });
+
+  test("an address that is not saved for the strategy's network blocks Save", async ({ page }) => {
+    const dialog = await leaveDraft(page, {
+      addressMode: "new",
+      newChain: "ethereum",
+      basketId: "b_blue",
+      destMode: "forward",
+      forwardTo: "0x1111111111111111111111111111111111111111",
+    });
+    const picker = dialog.getByRole("combobox", { name: t("strategies.destination.sendTo") });
+    await dialog.getByRole("button", { name: t("strategies.dialog.create") }).click();
+    await expect(dialog.getByText(t("strategies.errors.forwardChain"))).toBeVisible();
+    await expect(picker).toBeFocused();
+    await expect(page.getByText(t("strategies.dialog.created"))).toBeHidden();
+  });
+
   test("an address picked from the book is sent with the strategy", async ({ page }) => {
     const dialog = await open(page);
     await dialog.getByRole("combobox", { name: new RegExp(`^${t("strategies.allocation.basket")}`) }).click();

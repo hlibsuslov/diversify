@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import type { ChainKey, DestinationIcon } from "@diversify/shared";
 import { ChainIcon } from "@/components/common/chain-icon";
-import { GLYPH_ICON, monogram, TONE_CLASS } from "@/lib/destination-icon";
+import { drawableIcon, GLYPH_ICON, monogram, TONE_CLASS } from "@/lib/destination-icon";
 import { cn } from "@/lib/utils";
 
 const SIZE = { xs: 20, sm: 24, md: 32, lg: 40, xl: 48 } as const;
@@ -20,7 +20,8 @@ interface Props {
 }
 
 /** A send-to destination's mark: the owner's glyph on its tone, the owner's picture, or the first letter of its name. */
-export function DestinationAvatar({ label, icon, chain, size = "md", decorative = true, className }: Props) {
+export function DestinationAvatar({ label, icon: raw, chain, size = "md", decorative = true, className }: Props) {
+  const icon = drawableIcon(raw);
   const px = SIZE[size];
   const a11y = decorative ? { "aria-hidden": true } : { role: "img", "aria-label": label };
   const shape = "flex size-full items-center justify-center overflow-hidden rounded-[28%]";

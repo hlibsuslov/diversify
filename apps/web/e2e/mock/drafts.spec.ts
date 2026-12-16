@@ -149,6 +149,29 @@ test("a draft made before the strategy last changed is offered, not applied", as
   await expect(dialog.getByText(t("drafts.stale"))).toHaveCount(0);
 });
 
+test("a draft that changes where the money goes is offered with a line saying so, not filled in", async ({ page }) => {
+  await page.goto("/strategies");
+  let dialog = await openStrategySettings(page);
+  const modes = () => dialog.getByRole("radiogroup", { name: t("strategies.destination.aria") });
+  await modes()
+    .getByRole("radio", { name: t("strategies.destination.holdShort") })
+    .click();
+  await expect(dialog.getByText(t("drafts.saved"))).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+
+  dialog = await openStrategySettings(page);
+  await expect(dialog.getByText(t("drafts.found"))).toBeVisible();
+  await expect(dialog.getByText(t("drafts.routing"))).toBeVisible();
+  await expect(dialog.getByText(t("drafts.restored"))).toHaveCount(0);
+  // The form still shows the saved destination until the person takes the draft.
+  await expect(modes().getByRole("radio", { name: t("strategies.destination.forwardShort") })).toBeChecked();
+  await expect(dialog.getByRole("combobox", { name: t("strategies.destination.sendTo") })).toContainText("Cold storage");
+  await dialog.getByRole("button", { name: t("drafts.use") }).click();
+  await expect(modes().getByRole("radio", { name: t("strategies.destination.holdShort") })).toBeChecked();
+  await expect(dialog.getByText(t("drafts.routing"))).toHaveCount(0);
+});
+
 test("a basket draft survives a reload; Save applies it and only it, the strategy draft stays a draft", async ({ page }) => {
   await page.goto("/strategies");
   await recordWrites(page);

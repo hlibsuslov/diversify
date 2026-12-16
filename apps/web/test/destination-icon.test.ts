@@ -1,6 +1,6 @@
 import { DESTINATION_GLYPHS, DESTINATION_TONES, DestinationIcon, destinationImageBytes, destinationImageProblem } from "@diversify/shared";
 import { describe, expect, it } from "vitest";
-import { GLYPH_ICON, monogram, squareCrop, TONE_CLASS } from "../src/lib/destination-icon";
+import { drawableIcon, GLYPH_ICON, monogram, squareCrop, TONE_CLASS } from "../src/lib/destination-icon";
 
 const url = (type: string, bytes: number[]) => `data:image/${type};base64,${Buffer.from(bytes).toString("base64")}`;
 const PNG = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13];
@@ -41,5 +41,20 @@ describe("destination icon", () => {
     expect(destinationImageProblem(url("png", [...PNG, ...new Array(12 * 1024).fill(0)]))).toBe("too_large");
     expect(DestinationIcon.safeParse({ kind: "image", data: `data:image/svg+xml;base64,${btoa("<svg/>")}` }).success).toBe(false);
     expect(DestinationIcon.safeParse({ kind: "glyph", glyph: "skull", tone: "blue" }).success).toBe(false);
+  });
+
+  it("draws only an icon the shared schema accepts; anything else falls back to the monogram", () => {
+    const glyph = { kind: "glyph", glyph: "snowflake", tone: "teal" } as const;
+    const image = { kind: "image", data: url("png", PNG) } as const;
+    expect(drawableIcon(glyph)).toEqual(glyph);
+    expect(drawableIcon(image)).toEqual(image);
+    expect(drawableIcon(null)).toBeNull();
+    expect(drawableIcon(undefined)).toBeNull();
+    expect(drawableIcon({ kind: "glyph", glyph: "skull", tone: "teal" })).toBeNull();
+    expect(drawableIcon({ kind: "glyph", glyph: "snowflake", tone: "pink" })).toBeNull();
+    expect(drawableIcon({ kind: "image", data: "javascript:alert(1)" })).toBeNull();
+    expect(drawableIcon({ kind: "image", data: "https://example.com/a.png" })).toBeNull();
+    expect(drawableIcon({ kind: "image", data: `data:image/svg+xml;base64,${btoa("<svg/>")}` })).toBeNull();
+    expect(drawableIcon({ kind: "emoji", value: "x" })).toBeNull();
   });
 });

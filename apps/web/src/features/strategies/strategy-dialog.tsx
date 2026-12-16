@@ -2,13 +2,14 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { CircleAlertIcon, InfoIcon } from "lucide-react";
 import { formatUsd } from "@/lib/format";
 import { toast } from "sonner";
-import { CASH, type Basket, type Strategy, type Wallet } from "@diversify/shared";
+import { CASH, type Basket, type ChainKey, type Strategy, type Wallet } from "@diversify/shared";
 import { Button } from "@/components/ui/button";
 import { TabsContent } from "@/components/ui/tabs";
 import { ConfirmDialog } from "@/components/common/confirm-dialog";
 import { DraftNotice, DraftStatusLine } from "@/components/common/draft-notice";
 import { classMix } from "@/features/baskets/stock-mix-note";
 import { UnsavedChangesProvider, useUnsavedChanges } from "@/features/settings/leave-guard";
+import { useAddressBook } from "@/hooks/use-address-book";
 import { useOverview } from "@/hooks/use-overview";
 import { useSettings } from "@/hooks/use-settings";
 import { useSaveStrategy } from "@/hooks/use-strategies";
@@ -20,8 +21,9 @@ import { draftNoticeState, NEW_BASE } from "@/lib/drafts";
 import { MAINNET_KEYS, ORDERED_CHAIN_KEYS } from "@/lib/chains";
 import { useT } from "@/lib/i18n";
 import { DepositAddress } from "./deposit-address";
+import { forwardAllowed, forwardOnChain } from "./forward-guard";
 import { buildInput, defaultTriggers, draftFromStrategy, newStrategyDraft, type DraftErrors, type StrategyDraft } from "./strategy-draft";
-import { changedFields, sanitizeStrategyDraft, strategyBase } from "./strategy-draft-store";
+import { changedFields, changesRouting, sanitizeStrategyDraft, strategyBase } from "./strategy-draft-store";
 import { StrategyFields } from "./strategy-fields";
 import { StrategyOverview } from "./strategy-overview";
 import { StrategyPerformance } from "./strategy-performance";
@@ -73,11 +75,14 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
     [editing, target.seed, wallets],
   );
   // An unsaved draft of this strategy (or of a new one) left in this browser. It refills the form on its own only when it was made
-  // from the version saved now and the window did not open with values of its own; otherwise the person is asked first.
+  // from the version saved now, the window did not open with values of its own, and it leaves the wallet and the destination of a
+  // saved strategy as they are; otherwise the person is asked first.
   const scope = useDraftScope();
   const [stored] = useState(() => loadDraft(scope, "strategy", editing?.id ?? "new", sanitizeStrategyDraft));
-  const autoRestore = stored !== null && stored.base === (editing ? strategyBase(editing) : NEW_BASE) && !(target.seed && !editing);
-  const [offer, setOffer] = useState<"stale" | "found" | null>(stored && !autoRestore ? (editing ? "stale" : "found") : null);
+  const fresh = stored !== null && stored.base === (editing ? strategyBase(editing) : NEW_BASE);
+  const routing = Boolean(editing && stored && changesRouting(stored.values, initial));
+  const autoRestore = fresh && !(target.seed && !editing) && !routing;
+  const [offer, setOffer] = useState<"stale" | "found" | null>(stored && !autoRestore ? (editing && !fresh ? "stale" : "found") : null);
   const [restored, setRestored] = useState(autoRestore);
   /** A saved strategy is switched on and off from its header: a draft never carries that switch. */
   const fromStored = (values: StrategyDraft): StrategyDraft => (editing ? { ...values, enabled: initial.enabled } : values);
@@ -112,6 +117,12 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
   const ownAddressOf = (d: StrategyDraft) => canChooseAddress && canDerive && d.addressMode === "new";
   const newChainOf = (d: StrategyDraft) => (newAddressChains.includes(d.newChain) ? d.newChain : (newAddressChains[0] ?? d.newChain));
   const chainOf = (d: StrategyDraft) => (ownAddressOf(d) ? newChainOf(d) : wallets.find((w) => w.id === d.walletId)?.chain);
+  /** The chain a draft's values name, before falling back to an available one: what a stored forward address was picked on. */
+  const namedChainOf = (d: StrategyDraft) => (canChooseAddress && d.addressMode === "new" ? d.newChain : wallets.find((w) => w.id === d.walletId)?.chain);
+  // The chain the forward address was picked on. A new strategy's chain can still move without the person touching it (the
+  // enabled networks load, a restored draft's network is off now): the address never moves with it to another chain.
+  const [forwardChain, setForwardChain] = useState<ChainKey | undefined>(() => namedChainOf(draft));
+  const book = useAddressBook();
 
   // Keep the live status in sync with refetches while the window is open.
   const live = saved ? (strategies.find((s) => s.id === saved.id) ?? saved) : undefined;
@@ -122,6 +133,8 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
   // tokens nobody touched pays with the stablecoins of the chain it ends up on, which can settle after the form opens.
   const ownAddress = ownAddressOf(draft);
   const chain = chainOf(draft);
+  // Clears the address during this render, before anything is shown or saved with it ("pick an address" then blocks Save).
+  if (!saved && forwardOnChain(draft.forwardTo, forwardChain, chain) !== draft.forwardTo) setDraft((d) => ({ ...d, forwardTo: "" }));
   const triggersTouched = TRIGGER_KEYS.some((k) => touched.has(k));
   const form: StrategyDraft = {
     ...draft,
@@ -168,7 +181,14 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
 
   // Inline validation: the same checks as Save, shown for fields the person touched (all of them after a first Save).
   const name = form.name.trim() || autoStrategyName(form, baskets);
-  const found = buildInput({ ...form, enabled, name }).errors;
+  // Second guard: purchases go only to an address saved for this chain, or to the strategy's own saved one on that chain.
+  const savedWallet = saved && (wallets.find((w) => w.id === saved.walletId) ?? (created?.id === saved.walletId ? created : undefined));
+  const savedForward = saved?.destination.mode === "forward" ? { address: saved.destination.address, chain: savedWallet?.chain } : undefined;
+  const forwardBlocked = form.destMode === "forward" && form.forwardTo.trim() !== "" && !forwardAllowed(form.forwardTo, chain, book.data ?? [], savedForward);
+  const found: DraftErrors = {
+    ...buildInput({ ...form, enabled, name }).errors,
+    ...(forwardBlocked && { forwardTo: t("strategies.errors.forwardChain") }),
+  };
   const errors: DraftErrors = attempted
     ? found
     : (Object.fromEntries(Object.entries(found).filter(([k]) => touched.has(k as keyof StrategyDraft))) as DraftErrors);
@@ -178,6 +198,7 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
   function fillFrom(values: StrategyDraft) {
     const next = fromStored(values);
     setDraft(next);
+    setForwardChain(namedChainOf(next));
     setTouched(changedFields(next, baseline));
     setRestored(true);
     setFormError(null);
@@ -198,6 +219,8 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
     // Editing instead of answering the draft question starts a new draft in its place.
     if (offer) setOffer(null);
     const editsTriggers = TRIGGER_KEYS.some((k) => k in patch);
+    // An address is picked from the book of the chain the form shows now.
+    if ("forwardTo" in patch) setForwardChain(chain);
     setDraft((d) => {
       // The first edit of the payment tokens starts from what the form was showing.
       const next = { ...(editsTriggers && !saved && !triggersTouched ? { ...d, ...defaultTriggers(chainOf(d)) } : d), ...patch };
@@ -218,7 +241,7 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
     setFormError(null);
     setAttempted(true);
     const { input } = buildInput({ ...form, enabled, name });
-    if (!input) {
+    if (!input || forwardBlocked) {
       // The footer says how many fields need attention and the first one takes focus: a toast would only cover the buttons.
       setFailedSaves((n) => n + 1);
       return;
@@ -385,6 +408,7 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
               <DraftNotice
                 state={draftNoticeState(offer, restored && dirty, autosave.status)}
                 hasSaved={Boolean(saved)}
+                changesRouting={routing}
                 onUse={() => {
                   if (stored) fillFrom(stored.values);
                   setOffer(null);

@@ -18,7 +18,7 @@ import {
   type DraftStorage,
 } from "../src/lib/drafts.ts";
 import { draftFromStrategy, emptyDraft } from "../src/features/strategies/strategy-draft.ts";
-import { changedFields, sanitizeStrategyDraft, strategyBase } from "../src/features/strategies/strategy-draft-store.ts";
+import { changedFields, changesRouting, sanitizeStrategyDraft, strategyBase } from "../src/features/strategies/strategy-draft-store.ts";
 
 class MemoryStorage implements DraftStorage {
   map = new Map<string, string>();
@@ -161,6 +161,15 @@ describe("a strategy draft", () => {
   it("lists the fields it changed", () => {
     const from = draftFromStrategy(strategy);
     expect([...changedFields({ ...from, percent: "40", name: "x" }, from)].sort()).toEqual(["name", "percent"]);
+  });
+
+  it("tells a draft that moves money (wallet, keep or send, the address) from one that does not", () => {
+    const from = draftFromStrategy(strategy);
+    expect(changesRouting({ ...from, percent: "40", name: "x", basketId: "b_other" }, from)).toBe(false);
+    expect(changesRouting({ ...from, walletId: "w_other" }, from)).toBe(true);
+    expect(changesRouting({ ...from, destMode: from.destMode === "hold" ? "forward" : "hold" }, from)).toBe(true);
+    expect(changesRouting({ ...from, forwardTo: "0x9f2c41b07e3d5a86c1b0e7f4a2d89c3365e0b1a7" }, from)).toBe(true);
+    expect(changesRouting({ ...from, forwardTo: ` ${from.forwardTo} ` }, from)).toBe(false);
   });
 });
 

@@ -9,6 +9,8 @@ interface Props {
   state: DraftNoticeState | null;
   /** The entity is saved on the server: a restored draft then "differs from the saved version". */
   hasSaved: boolean;
+  /** The draft waiting for a decision moves money elsewhere (another wallet or destination): said in one line. */
+  changesRouting?: boolean;
   onUse?: () => void;
   onDiscard?: () => void;
   onKeepMine?: () => void;
@@ -20,7 +22,7 @@ interface Props {
  * One compact Notice row for the draft of a form. Nothing here applies a draft to the server: only Save does. A restored draft is
  * discarded from the form's footer, next to Save; an older one waiting for a decision is used or discarded right here.
  */
-export function DraftNotice({ state, hasSaved, onUse, onDiscard, onKeepMine, onTakeOther, className }: Props) {
+export function DraftNotice({ state, hasSaved, changesRouting = false, onUse, onDiscard, onKeepMine, onTakeOther, className }: Props) {
   const t = useT();
   if (!state) return null;
   const discard = onDiscard && (
@@ -47,6 +49,7 @@ export function DraftNotice({ state, hasSaved, onUse, onDiscard, onKeepMine, onT
           tone={state === "stale" ? "warning" : "info"}
           icon={HistoryIcon}
           title={state === "stale" ? t("drafts.stale") : t("drafts.found")}
+          detail={changesRouting ? t("drafts.routing") : undefined}
           actions={
             <>
               {discard}

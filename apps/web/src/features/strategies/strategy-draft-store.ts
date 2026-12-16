@@ -19,3 +19,14 @@ export const sanitizeStrategyDraft = (raw: unknown): StrategyDraft | null => pic
 export function changedFields(draft: StrategyDraft, from: StrategyDraft): Set<keyof StrategyDraft> {
   return new Set((Object.keys(draft) as (keyof StrategyDraft)[]).filter((k) => JSON.stringify(draft[k]) !== JSON.stringify(from[k])));
 }
+
+/** The fields that decide where the money comes from and where purchases go. */
+const ROUTING_FIELDS = ["walletId", "destMode", "forwardTo"] as const satisfies readonly (keyof StrategyDraft)[];
+
+/**
+ * A draft that would change the strategy's wallet or destination: it is never filled in on its own, only offered, so a quick
+ * Save cannot send money somewhere the person did not look at.
+ */
+export function changesRouting(values: StrategyDraft, saved: StrategyDraft): boolean {
+  return ROUTING_FIELDS.some((k) => values[k].trim() !== saved[k].trim());
+}

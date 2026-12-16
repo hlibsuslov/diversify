@@ -315,6 +315,7 @@ export const en = {
     saving: "Saving draft…",
     saved: "Draft saved",
     tabMark: "unsaved draft",
+    routing: "It changes the wallet or where purchases go",
   },
   weights: {
     compare: "Holding {current}, target {target}",
@@ -911,6 +912,7 @@ export const en = {
       time: "Use a time like 12:00.",
       threshold: "Enter an amount above 0.",
       forward: "Choose where to send purchases, or keep them in the wallet.",
+      forwardChain: "Choose an address saved for this network.",
       checkForm: "Check the form.",
     },
     status: {
