@@ -6,6 +6,7 @@ import { CASH, type Basket, type Strategy, type Wallet } from "@diversify/shared
 import { Button } from "@/components/ui/button";
 import { TabsContent } from "@/components/ui/tabs";
 import { ConfirmDialog } from "@/components/common/confirm-dialog";
+import { DraftNotice, DraftStatusLine } from "@/components/common/draft-notice";
 import { classMix } from "@/features/baskets/stock-mix-note";
 import { UnsavedChangesProvider, useUnsavedChanges } from "@/features/settings/leave-guard";
 import { useOverview } from "@/hooks/use-overview";
@@ -14,10 +15,13 @@ import { useSaveStrategy } from "@/hooks/use-strategies";
 import { useTokensByAddress } from "@/hooks/use-tokens";
 import { useVault } from "@/hooks/use-vault";
 import { useCreateWallet } from "@/hooks/use-wallets";
+import { loadDraft, useDraftAutosave, useDraftScope } from "@/hooks/use-form-draft";
+import { draftNoticeState, NEW_BASE } from "@/lib/drafts";
 import { MAINNET_KEYS, ORDERED_CHAIN_KEYS } from "@/lib/chains";
 import { useT } from "@/lib/i18n";
 import { DepositAddress } from "./deposit-address";
 import { buildInput, defaultTriggers, draftFromStrategy, emptyDraft, type DraftErrors, type StrategyDraft } from "./strategy-draft";
+import { changedFields, sanitizeStrategyDraft, strategyBase } from "./strategy-draft-store";
 import { StrategyFields } from "./strategy-fields";
 import { StrategyOverview } from "./strategy-overview";
 import { StrategyPerformance } from "./strategy-performance";
@@ -68,9 +72,18 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
     () => (editing ? draftFromStrategy(editing) : { ...emptyDraft(wallets.length === 1 ? (wallets[0]?.id ?? "") : ""), ...target.seed }),
     [editing, target.seed, wallets],
   );
-  const [draft, setDraft] = useState<StrategyDraft>(initial);
+  // An unsaved draft of this strategy (or of a new one) left in this browser. It refills the form on its own only when it was made
+  // from the version saved now and the window did not open with values of its own; otherwise the person is asked first.
+  const scope = useDraftScope();
+  const [stored] = useState(() => loadDraft(scope, "strategy", editing?.id ?? "new", sanitizeStrategyDraft));
+  const autoRestore = stored !== null && stored.base === (editing ? strategyBase(editing) : NEW_BASE) && !(target.seed && !editing);
+  const [offer, setOffer] = useState<"stale" | "found" | null>(stored && !autoRestore ? (editing ? "stale" : "found") : null);
+  const [restored, setRestored] = useState(autoRestore);
+  /** A saved strategy is switched on and off from its header: a draft never carries that switch. */
+  const fromStored = (values: StrategyDraft): StrategyDraft => (editing ? { ...values, enabled: initial.enabled } : values);
+  const [draft, setDraft] = useState<StrategyDraft>(() => (autoRestore && stored ? fromStored(stored.values) : initial));
   /** Fields the person has edited: their errors show right away, the rest only after a first Save. */
-  const [touched, setTouched] = useState<ReadonlySet<keyof StrategyDraft>>(new Set());
+  const [touched, setTouched] = useState<ReadonlySet<keyof StrategyDraft>>(() => (autoRestore ? changedFields(draft, initial) : new Set()));
   const [attempted, setAttempted] = useState(false);
   const [failedSaves, setFailedSaves] = useState(0);
   const [formError, setFormError] = useState<string | null>(null);
@@ -80,6 +93,7 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
   const [tab, setTab] = useState<HeaderTab>(editing ? (target.tab === undefined || target.tab === "preview" ? "overview" : target.tab) : "settings");
   const [previewOpen, setPreviewOpen] = useState(target.tab === "preview");
   const [discarding, setDiscarding] = useState(false);
+  const [discardingDraft, setDiscardingDraft] = useState(false);
   const bodyRef = useRef<HTMLDivElement>(null);
   const save = useSaveStrategy();
   const createWallet = useCreateWallet();
@@ -138,7 +152,19 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
     .filter((s) => s.walletId === draft.walletId && s.id !== saved?.id && s.enabled)
     .reduce((sum, s) => sum + s.percentBps / 100, 0);
   const pending = save.isPending || createWallet.isPending;
-  useUnsavedChanges(dirty);
+  const autosave = useDraftAutosave({
+    scope,
+    kind: "strategy",
+    id: saved?.id ?? "new",
+    base: saved ? strategyBase(saved) : NEW_BASE,
+    values: draft,
+    dirty,
+    paused: offer !== null,
+    restored: autoRestore ? stored : null,
+  });
+  // The edit is kept as a draft, so leaving only needs a question when the browser would not keep it.
+  const atRisk = dirty && (autosave.status === "failed" || autosave.status === "conflict");
+  useUnsavedChanges(atRisk);
 
   // Inline validation: the same checks as Save, shown for fields the person touched (all of them after a first Save).
   const name = form.name.trim() || autoStrategyName(form, baskets);
@@ -148,7 +174,29 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
     : (Object.fromEntries(Object.entries(found).filter(([k]) => touched.has(k as keyof StrategyDraft))) as DraftErrors);
   const errorCount = Object.keys(errors).length;
 
+  /** Fill the form from a stored draft (the person chose it, or picked the other tab's). */
+  function fillFrom(values: StrategyDraft) {
+    const next = fromStored(values);
+    setDraft(next);
+    setTouched(changedFields(next, baseline));
+    setRestored(true);
+    setFormError(null);
+  }
+
+  /** Back to the saved version (or the empty form): the draft is deleted, the server is not touched. */
+  function discardDraft() {
+    autosave.clear();
+    setDraft(baseline);
+    setTouched(new Set());
+    setAttempted(false);
+    setRestored(false);
+    setOffer(null);
+    setFormError(null);
+  }
+
   function change(patch: Partial<StrategyDraft>) {
+    // Editing instead of answering the draft question starts a new draft in its place.
+    if (offer) setOffer(null);
     const editsTriggers = TRIGGER_KEYS.some((k) => k in patch);
     setDraft((d) => {
       // The first edit of the payment tokens starts from what the form was showing.
@@ -163,7 +211,10 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
     setTouched((prev) => new Set([...prev, ...(Object.keys(patch) as (keyof StrategyDraft)[]), ...(editsTriggers ? (["triggerMode"] as const) : [])]));
   }
 
+  /** A second press while a save is on its way sends nothing (the button only disables on the next render). */
+  const submitting = useRef(false);
   async function submit() {
+    if (submitting.current) return;
     setFormError(null);
     setAttempted(true);
     const { input } = buildInput({ ...form, enabled, name });
@@ -172,6 +223,7 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
       setFailedSaves((n) => n + 1);
       return;
     }
+    submitting.current = true;
     try {
       let walletId = input.walletId;
       if (ownAddress) {
@@ -182,6 +234,9 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
         walletId = fresh.id;
       }
       const result = await save.mutateAsync({ id: saved?.id, input: { ...input, walletId } });
+      // Applied: the draft is done with. A failed save keeps it.
+      autosave.clear();
+      setRestored(false);
       const isNew = !saved;
       setSaved(result);
       toast.success(isNew ? t("strategies.dialog.created") : t("strategies.dialog.updated"), { description: result.name });
@@ -196,6 +251,8 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
       }
     } catch (err) {
       setFormError(err instanceof Error ? err.message : t("strategies.dialog.saveFailed"));
+    } finally {
+      submitting.current = false;
     }
   }
 
@@ -211,7 +268,8 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
     return () => window.clearTimeout(timer);
   }, [failedSaves]);
 
-  const requestClose = () => (dirty ? setDiscarding(true) : onClose());
+  // A kept draft survives closing: only an edit the browser could not keep asks first.
+  const requestClose = () => (atRisk ? setDiscarding(true) : onClose());
   const status = formError ? (
     <p role="alert" className="flex items-start gap-2 text-destructive">
       <CircleAlertIcon className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
@@ -228,6 +286,8 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
       <InfoIcon className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
       <span className="line-clamp-2">{t("strategies.dialog.replanNotice", { amount: formatUsd(live?.state.potUsd ?? 0) })}</span>
     </p>
+  ) : dirty && (autosave.status === "saving" || autosave.status === "saved") ? (
+    <DraftStatusLine status={autosave.status} />
   ) : dirty ? (
     <p className="flex items-center gap-2 text-muted-foreground">
       <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-primary" />
@@ -254,6 +314,7 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
               onToggle={(on) => onToggle(current, on)}
               onSpend={() => onRunNow(current)}
               {...(onFund && { onFund: () => onFund(current) })}
+              draft={dirty || offer !== null}
             />
           ) : (
             <NewStrategyHeader />
@@ -262,8 +323,13 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
         footer={
           tab === "settings" ? (
             <SettingsFooter status={status}>
+              {dirty && (
+                <Button variant="ghost" onClick={() => setDiscardingDraft(true)}>
+                  {t("drafts.discard")}
+                </Button>
+              )}
               <Button variant="outline" onClick={requestClose}>
-                {saved && !dirty ? t("common.close") : t("common.cancel")}
+                {atRisk ? t("common.cancel") : t("common.close")}
               </Button>
               <Button onClick={() => void submit()} loading={pending} disabled={Boolean(saved) && !dirty}>
                 {saved ? t("strategies.dialog.saveChanges") : t("strategies.dialog.create")}
@@ -311,6 +377,22 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
             newAddressChains={newAddressChains}
             gasTopUp={gasTopUp}
             onChange={change}
+            notice={
+              <DraftNotice
+                state={draftNoticeState(offer, restored && dirty, autosave.status)}
+                hasSaved={Boolean(saved)}
+                onUse={() => {
+                  if (stored) fillFrom(stored.values);
+                  setOffer(null);
+                }}
+                onDiscard={discardDraft}
+                onKeepMine={autosave.keepMine}
+                onTakeOther={() => {
+                  const other = autosave.takeOther(sanitizeStrategyDraft);
+                  if (other) fillFrom(other.values);
+                }}
+              />
+            }
           />
         </TabsContent>
       </StrategyShell>
@@ -323,6 +405,16 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
         cancelLabel={t("strategies.dialog.keepEditing")}
         destructive
         onConfirm={onClose}
+      />
+      <ConfirmDialog
+        open={discardingDraft}
+        onOpenChange={setDiscardingDraft}
+        title={t("drafts.discardTitle")}
+        description={t("drafts.discardDesc")}
+        confirmLabel={t("drafts.discard")}
+        cancelLabel={t("strategies.dialog.keepEditing")}
+        destructive
+        onConfirm={discardDraft}
       />
     </>
   );
