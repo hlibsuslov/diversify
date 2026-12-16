@@ -20,14 +20,15 @@ async function expectOnlyLevel(page: Page, level: string) {
 test("the old /events link opens the log, a view of the Activity page named next to the transactions", async ({ page }) => {
   await page.goto("/events");
   await expect(page).toHaveURL(/\/activity\?log=1/);
-  const view = page.getByRole("radiogroup", { name: t("activity.view") });
-  await expect(view.getByRole("radio", { name: t("activity.systemLog") })).toHaveAttribute("aria-checked", "true");
+  const view = page.getByRole("navigation", { name: t("activity.view") });
+  await expect(view.getByRole("link", { name: t("activity.systemLog") })).toHaveAttribute("aria-current", "page");
   await expect(page.getByRole("heading", { name: t("activity.systemLog") })).toBeAttached();
   await expect(levels(page).getByRole("radio", { name: t("activity.log.allLevels") })).toHaveAttribute("aria-checked", "true");
   await expect(categories(page).getByRole("radio", { name: t("activity.log.allCategories") })).toHaveAttribute("aria-checked", "true");
 
-  await view.getByRole("radio", { name: t("activity.viewFeed") }).click();
+  await view.getByRole("link", { name: t("activity.viewFeed") }).click();
   await expect(page).not.toHaveURL(/log=1/);
+  await expect(view.getByRole("link", { name: t("activity.viewFeed") })).toHaveAttribute("aria-current", "page");
   await expect(page.getByRole("group", { name: t("activity.filter") })).toBeVisible();
 });
 

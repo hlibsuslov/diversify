@@ -7,6 +7,7 @@ import { chainShortName } from "@/features/wallets/chain-names";
 import { useAddressBook } from "@/hooks/use-address-book";
 import { shortMiddle } from "@/lib/format";
 import { useT } from "@/lib/i18n";
+import { DestinationAvatar } from "@/components/common/destination-avatar";
 import { DestinationMark } from "./destination-mark";
 
 const ADD = "__add__";
@@ -61,7 +62,7 @@ export function DestinationPicker({ id, chain, value, onChange, invalid, describ
           <SelectValue placeholder={placeholder}>
             {selected ? (
               <span className="flex min-w-0 items-center gap-2.5">
-                <DestinationMark label={selected.label} />
+                <DestinationAvatar label={selected.label} icon={selected.icon} size="sm" />
                 <span className="truncate font-medium">{selected.label}</span>
                 <span className="shrink-0 font-mono text-xs text-muted-foreground">{shortMiddle(selected.address, 6, 4)}</span>
               </span>
@@ -87,7 +88,7 @@ export function DestinationPicker({ id, chain, value, onChange, invalid, describ
               {entries.map((e) => (
                 <SelectItem key={e.id} value={e.address}>
                   <span className="flex min-w-0 items-center gap-2.5">
-                    <DestinationMark label={e.label} />
+                    <DestinationAvatar label={e.label} icon={e.icon} size="sm" />
                     <span className="truncate font-medium">{e.label}</span>
                     <span className="shrink-0 font-mono text-xs text-muted-foreground">{shortMiddle(e.address, 6, 4)}</span>
                   </span>

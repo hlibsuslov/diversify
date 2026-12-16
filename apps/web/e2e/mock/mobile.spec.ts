@@ -141,3 +141,59 @@ test("phone: every settings page opens from the section bar, the last one too, a
     expect(overflow, `${t(label)} scrolls sideways`).toBeLessThanOrEqual(0);
   }
 });
+
+test("phone: a destination's icon picker is a dialog that fits the screen, and the rows stay inside it", async ({ page }) => {
+  await page.goto("/wallets/destinations");
+  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  expect(overflow, "the destinations page scrolls sideways").toBeLessThanOrEqual(0);
+  await page.getByRole("button", { name: t("wallets.destIcon.change", { label: "Exchange deposit" }), exact: true }).click();
+  const picker = page.getByRole("dialog", { name: t("wallets.destIcon.label") });
+  await expect(picker).toBeVisible();
+  const box = await picker.boundingBox();
+  const width = page.viewportSize()!.width;
+  expect(box!.x).toBeGreaterThanOrEqual(0);
+  expect(box!.x + box!.width).toBeLessThanOrEqual(width);
+  expect(await picker.evaluate((el) => el.scrollWidth - el.clientWidth), "no sideways scrolling in the picker").toBeLessThanOrEqual(0);
+  await picker.getByRole("radio", { name: t("wallets.destIcon.glyph.gem") }).click();
+  await picker.getByRole("button", { name: t("wallets.destIcon.save"), exact: true }).click();
+  await expect(picker).toBeHidden();
+  await expect(page.getByRole("listitem").filter({ hasText: "Exchange deposit" }).locator("[data-slot=destination-avatar]").first()).toHaveAttribute(
+    "data-icon-kind",
+    "glyph",
+  );
+});
+
+test("phone: Activity puts its tabs above one Filters button, and the details come up from the bottom inside the screen", async ({ page }) => {
+  await page.goto("/activity");
+  const tabs = page.getByRole("navigation", { name: t("activity.view") });
+  const filters = page.getByRole("button", { name: t("filterBar.button"), exact: true });
+  await expect(filters).toBeVisible();
+  const tabsBox = await tabs.boundingBox();
+  const filtersBox = await filters.boundingBox();
+  expect(tabsBox!.y + tabsBox!.height, "the view tabs sit above the filters").toBeLessThanOrEqual(filtersBox!.y);
+  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  expect(overflow, "the feed scrolls sideways").toBeLessThanOrEqual(0);
+
+  await filters.click();
+  const panel = page.getByRole("dialog", { name: t("activity.filter") });
+  await panel.getByRole("radio", { name: t("activity.typeWithdraw") }).click();
+  await expect(page).toHaveURL(/type=withdraw/);
+  await panel.getByRole("button", { name: tPlural("activity.filters.show", 2) }).click();
+  await expect(panel).toBeHidden();
+
+  await page.locator("[data-feed-row] > div > button").first().click();
+  const details = page.getByRole("dialog");
+  await expect(details).toBeVisible();
+  const size = page.viewportSize()!;
+  // Once it has slid up, the sheet ends at the bottom edge and spans the width.
+  await expect
+    .poll(async () => {
+      const box = await details.boundingBox();
+      return box ? Math.round(box.y + box.height) : null;
+    })
+    .toBeLessThanOrEqual(size.height + 1);
+  const box = await details.boundingBox();
+  expect(box!.x).toBeGreaterThanOrEqual(0);
+  expect(box!.x + box!.width).toBeLessThanOrEqual(size.width + 1);
+  expect(box!.y, "the page stays in view above the sheet").toBeGreaterThan(0);
+});

@@ -1,5 +1,7 @@
 import { ClockIcon, InfoIcon } from "lucide-react";
 import type { Strategy } from "@diversify/shared";
+import type { ReactNode } from "react";
+import { DestinationAvatar } from "@/components/common/destination-avatar";
 import { Progress } from "@/components/ui/progress";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useAddressBook } from "@/hooks/use-address-book";
@@ -12,13 +14,16 @@ import { idleLabel, potTarget } from "./strategy-state";
 import { Heading } from "./strategy-ui";
 import { scheduleBrief, sourceWords } from "./strategy-words";
 
-function Rule({ label, value, detail }: { label: string; value: string; detail?: string }) {
+function Rule({ label, value, detail, lead }: { label: string; value: string; detail?: string; lead?: ReactNode }) {
   return (
     <li className="flex min-w-0 flex-col gap-0.5">
       <span className="text-xs text-muted-foreground">{label}</span>
-      <span className="truncate text-sm font-medium" title={detail ? `${value}. ${detail}` : value}>
-        {value}
-        {detail && <span className="sr-only">. {detail}</span>}
+      <span className="flex min-w-0 items-center gap-1.5 text-sm font-medium">
+        {lead}
+        <span className="truncate" title={detail ? `${value}. ${detail}` : value}>
+          {value}
+          {detail && <span className="sr-only">. {detail}</span>}
+        </span>
       </span>
     </li>
   );
@@ -43,6 +48,7 @@ export function StrategyRules({ strategy: s, className }: { strategy: Strategy; 
       ) : (
         <Rule
           label={t("strategies.destination.title")}
+          lead={saved && <DestinationAvatar label={saved.label} icon={saved.icon} size="xs" />}
           value={`${t("strategies.destination.sendTo")} ${saved?.label ?? shortMiddle(dest.address, 6, 5)}`}
           detail={t(`strategies.destination.delivery.summary.${dest.delivery}`)}
         />

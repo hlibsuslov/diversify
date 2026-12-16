@@ -1,8 +1,8 @@
 import { cn } from "@/lib/utils";
 
 /**
- * The small mark at the start of a saved address in the destination picker: the first letter of its name in a neutral circle.
- * A placeholder slot: address-book icons replace it with their avatar.
+ * The small mark at the start of an address that is not in the address book (a kept legacy destination): a neutral circle.
+ * Saved addresses show their DestinationAvatar instead.
  */
 export function DestinationMark({ label, className }: { label: string; className?: string }) {
   const letter = [...label.trim()][0]?.toUpperCase() ?? "?";

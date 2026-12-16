@@ -1,8 +1,9 @@
 import { useId, useState } from "react";
 import { CheckIcon, ClipboardPasteIcon, TriangleAlertIcon } from "lucide-react";
-import { CHAINS, formatUnits, NATIVE, type ChainKey, type Wallet } from "@diversify/shared";
+import { CHAINS, formatUnits, NATIVE, type ChainKey, type DestinationIcon, type Wallet } from "@diversify/shared";
 import { AddressBlock } from "@/components/common/address-block";
 import { ChainIcon } from "@/components/common/chain-icon";
+import { DestinationAvatar } from "@/components/common/destination-avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field";
@@ -29,6 +30,8 @@ export interface Destination {
   balance: string | null;
   /** An address typed, pasted or scanned: confirmed with the master password and optionally saved. */
   isNew?: boolean;
+  /** The icon the owner gave a saved address. */
+  icon?: DestinationIcon | undefined;
 }
 
 /** An address the owner is entering, instead of picking one from the lists. */
@@ -73,7 +76,17 @@ export function useDestinations(wallet: Wallet, sweep: boolean): { own: Destinat
     .sort((a, b) => rank(b) - rank(a));
   const saved = (book.data ?? [])
     .filter((e) => e.chain === wallet.chain)
-    .map((e): Destination => ({ address: e.address, label: e.label, own: false, primary: e.address.toLowerCase() === primary, strategies: [], balance: null }));
+    .map(
+      (e): Destination => ({
+        address: e.address,
+        label: e.label,
+        own: false,
+        primary: e.address.toLowerCase() === primary,
+        strategies: [],
+        balance: null,
+        icon: e.icon,
+      }),
+    );
   return { own, saved };
 }
 
@@ -291,6 +304,7 @@ function DestinationPicker({
                     value === d.address && "bg-primary/10",
                   )}
                 >
+                  <DestinationAvatar label={d.label} icon={d.icon} size="md" />
                   <span className="flex min-w-0 flex-1 flex-col">
                     <span className="flex min-w-0 items-center gap-2">
                       <span className="truncate font-medium">{d.label}</span>

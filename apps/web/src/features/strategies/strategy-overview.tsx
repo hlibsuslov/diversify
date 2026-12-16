@@ -12,6 +12,7 @@ import { FinancialStatus } from "@/components/common/financial-status";
 import { Hint } from "@/components/common/hint";
 import { TokenAmount } from "@/components/common/token-amount";
 import { TokenStack } from "@/components/common/token-stack";
+import { DestinationAvatar } from "@/components/common/destination-avatar";
 import { useAddressBook } from "@/hooks/use-address-book";
 import { useNextSplit, useStrategyReadiness } from "@/hooks/use-strategies";
 import { formatDateTime, formatPct, formatUsd, shortMiddle, timeUntil } from "@/lib/format";
@@ -238,7 +239,10 @@ function DeliveryCard({ strategy }: { strategy: Strategy }) {
       <dl className="flex flex-col gap-2 text-sm">
         <div className="flex items-center justify-between gap-3">
           <dt className="text-muted-foreground">{t("strategies.preview.delivery.recipient")}</dt>
-          <dd className="truncate font-medium">{saved?.label ?? shortMiddle(dest.address, 6, 5)}</dd>
+          <dd className="flex min-w-0 items-center gap-1.5 font-medium">
+            {saved && <DestinationAvatar label={saved.label} icon={saved.icon} size="xs" />}
+            <span className="truncate">{saved?.label ?? shortMiddle(dest.address, 6, 5)}</span>
+          </dd>
         </div>
         <div className="flex items-center justify-between gap-3">
           <dt className="text-muted-foreground">{t("strategies.overview.address")}</dt>

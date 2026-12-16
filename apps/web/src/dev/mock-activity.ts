@@ -349,6 +349,34 @@ export function createActivityMock({ db, info }: Deps) {
     ],
   });
 
+  // Withdrawals outside any batch: one to a saved destination (its own mark in the feed), one to an address nobody named.
+  function addWithdraw(opts: { walletId: string; to: string; asset: string; usd: number; minsAgo: number }) {
+    const w = walletOf(opts.walletId);
+    if (!w) return;
+    const meta = info(w.chain, opts.asset);
+    db.executions.unshift(
+      execution({
+        kind: "withdraw",
+        status: "confirmed",
+        mode: "live",
+        chain: w.chain,
+        walletId: w.id,
+        assetIn: opts.asset,
+        amountIn: units(opts.usd / meta.price, meta.decimals),
+        actualOut: units(opts.usd / meta.price, meta.decimals),
+        toAddress: opts.to,
+        usdValue: opts.usd,
+        route: `→ ${opts.to}`,
+        txHash: txHash(w.chain),
+        feeUsd: 0.42,
+        createdAt: iso(opts.minsAgo * MIN),
+      }),
+    );
+  }
+  const exchange = db.addressBook.find((e) => e.id === "a_cex");
+  if (exchange) addWithdraw({ walletId: "w_eth1", to: exchange.address, asset: usdc, usd: 120, minsAgo: 45 });
+  addWithdraw({ walletId: "w_eth1", to: "0x3c4be2d7e0a91f58c6b1d2e7f94a0b6c58d1e2f3", asset: usdc, usd: 64.5, minsAgo: 26 * 60 });
+
   // The older seeded executions carry made-up batch ids that mix wallets: they stay plain rows.
   for (const e of db.executions) if (e.batchId !== null && !batches.some((b) => b.id === e.batchId)) e.batchId = null;
 

@@ -114,14 +114,18 @@ test("owner: sign-in, vault, strategy, deposits, emergency stop, lock and sign-o
     for (const e of await executions()) expect(e.assetIn).toBe(MOCK_USD);
 
     await goTo(page, "activity");
-    const batch = page.getByRole("button", { name: new RegExp(t("activity.trace.row.fundDeposit", { amount: "100 mUSD" })) });
-    await batch.click();
-    const trace = page.getByRole("main").getByRole("listitem").filter({ has: batch });
+    const batches = page.locator("main [data-feed-row^=batch]").filter({ hasText: STRATEGY });
+    await expect(batches).toHaveCount(1);
+    await batches.first().locator("> div > button").click();
+    const trace = page.getByRole("dialog");
     await expect(trace.getByRole("heading", { name: t("activity.trace.funded") })).toBeVisible();
+    await expect(trace.getByText("100 mUSD").first()).toBeVisible();
     await expect(trace.getByRole("heading", { name: t("activity.trace.batch") })).toBeVisible();
     await expect(trace.getByRole("heading", { name: t("activity.trace.buysTitle") })).toBeVisible();
-    await expect(trace.getByText(t("status.execution.confirmed"), { exact: true }).first()).toBeVisible();
+    await expect(trace.getByText(t("activity.trace.health.completed"), { exact: true }).first()).toBeVisible();
     await expect(trace.getByText(t("status.execution.failed"), { exact: true })).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await expect(trace).toBeHidden();
   });
 
   await test.step("with the emergency stop on, a new deposit waits in the pot", async () => {
@@ -141,13 +145,9 @@ test("owner: sign-in, vault, strategy, deposits, emergency stop, lock and sign-o
     await expect.poll(async () => (await strategyNamed(page, STRATEGY)).state.potUsd, { timeout: 20_000 }).toBe(50);
     expect((await executions()).map((e) => e.id)).toEqual(before);
     // In Activity it is a bare deposit, with no buys after it.
-    const depositRow = page
-      .getByRole("main")
-      .getByRole("listitem")
-      .filter({ hasText: new RegExp(`^${t("activity.deposit")}\\b`) })
-      .filter({ hasText: "50 mUSD" });
+    const depositRow = page.locator("main [data-feed-row^=deposit]").filter({ hasText: "+50 mUSD" });
     await expect(depositRow).toBeVisible();
-    await expect(page.getByRole("button", { name: new RegExp(t("activity.trace.row.fundDeposit", { amount: "50 mUSD" })) })).toHaveCount(0);
+    await expect(page.locator("main [data-feed-row^=batch]").filter({ hasText: STRATEGY })).toHaveCount(1);
 
     // Resuming spends it: the stop was the only thing holding it back.
     await banner.getByRole("button", { name: t("killSwitch.resume") }).click();

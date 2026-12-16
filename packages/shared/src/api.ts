@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { ChainKey, ChainKind, DexId } from "./chains.ts";
+import { DestinationIcon } from "./destination-icon.ts";
 import { PricingPolicy } from "./pricing-policy.ts";
 import { Sources } from "./sources.ts";
 import { TradabilitySummary, TradingStatus } from "./trading-status.ts";
@@ -1296,10 +1297,26 @@ export const ApiKeyScope = z.enum(["read", "control", "admin"]);
 
 // ---------- Address book (the only places funds may be sent) ----------
 
-export const AddressBookEntry = z.object({ id: Id, chain: ChainKey, address: z.string(), label: z.string(), createdAt: Iso });
+/** `icon` is optional: entries saved before it existed, and those the owner never gave one, show a monogram. */
+export const AddressBookEntry = z.object({
+  id: Id,
+  chain: ChainKey,
+  address: z.string(),
+  label: z.string(),
+  createdAt: Iso,
+  icon: DestinationIcon.optional(),
+});
 export type AddressBookEntry = z.infer<typeof AddressBookEntry>;
 /** Adding a destination needs the master password: a stolen session alone must not be able to route funds out. */
-export const AddressBookCreate = z.object({ chain: ChainKey, address: z.string().min(20), label: z.string().min(1).max(64), password: z.string().min(1) });
+export const AddressBookCreate = z.object({
+  chain: ChainKey,
+  address: z.string().min(20),
+  label: z.string().min(1).max(64),
+  password: z.string().min(1),
+  icon: DestinationIcon.optional(),
+});
+/** Only the icon of a saved destination can change (null removes it); its address, chain and name never do. */
+export const AddressBookIconUpdate = z.object({ icon: DestinationIcon.nullable() });
 
 // ---------- Telegram reports ----------
 

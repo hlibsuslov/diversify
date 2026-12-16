@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { CheckCircle2Icon, CircleAlertIcon, TriangleAlertIcon } from "lucide-react";
 import { toast } from "sonner";
-import { AddressBookCreate, CHAINS, type AddressBookEntry, type ChainKey } from "@diversify/shared";
+import { AddressBookCreate, CHAINS, type AddressBookEntry, type ChainKey, type DestinationIcon } from "@diversify/shared";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
@@ -9,11 +9,13 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
 import { ChainLabel } from "@/components/common/chain-icon";
+import { DestinationAvatar } from "@/components/common/destination-avatar";
 import { useCreateAddress } from "@/hooks/use-address-book";
 import { checkAddress } from "@/lib/address-check";
 import { ORDERED_CHAIN_KEYS } from "@/lib/chains";
 import { useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
+import { DestinationIconEditor } from "./destination-icon-picker";
 
 interface Props {
   open: boolean;
@@ -43,6 +45,7 @@ function Form({ fixedChain, onClose, onAdded }: { fixedChain: ChainKey | undefin
   const [address, setAddress] = useState("");
   const [confirm, setConfirm] = useState("");
   const [password, setPassword] = useState("");
+  const [icon, setIcon] = useState<DestinationIcon | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const value = address.trim();
@@ -55,7 +58,7 @@ function Form({ fixedChain, onClose, onAdded }: { fixedChain: ChainKey | undefin
   async function submit(e: FormEvent) {
     e.preventDefault();
     if (!confirmed) return;
-    const parsed = AddressBookCreate.safeParse({ chain, label: label.trim(), address: value, password });
+    const parsed = AddressBookCreate.safeParse({ chain, label: label.trim(), address: value, password, ...(icon ? { icon } : {}) });
     if (!parsed.success) return setError(parsed.error.issues[0]?.message ?? t("strategies.errors.checkForm"));
     setError(null);
     try {
@@ -103,14 +106,27 @@ function Form({ fixedChain, onClose, onAdded }: { fixedChain: ChainKey | undefin
             </Field>
             <Field>
               <FieldLabel htmlFor="dest-label">{t("wallets.addDest.name")}</FieldLabel>
-              <Input
-                id="dest-label"
-                value={label}
-                maxLength={64}
-                onChange={(e) => setLabel(e.target.value)}
-                placeholder={t("wallets.addDest.namePlaceholder")}
-                autoComplete="off"
-              />
+              <div className="flex items-center gap-2">
+                <DestinationIconEditor label={label.trim()} icon={icon} onSave={setIcon} saveLabel={t("common.done")}>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="icon"
+                    className="shrink-0"
+                    aria-label={label.trim() ? t("wallets.destIcon.change", { label: label.trim() }) : t("wallets.destIcon.label")}
+                  >
+                    <DestinationAvatar label={label.trim() || "?"} icon={icon} size="sm" />
+                  </Button>
+                </DestinationIconEditor>
+                <Input
+                  id="dest-label"
+                  value={label}
+                  maxLength={64}
+                  onChange={(e) => setLabel(e.target.value)}
+                  placeholder={t("wallets.addDest.namePlaceholder")}
+                  autoComplete="off"
+                />
+              </div>
             </Field>
           </div>
           <Field data-invalid={check?.level === "error" || undefined}>

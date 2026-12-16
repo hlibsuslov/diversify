@@ -3,6 +3,7 @@ import { Link } from "react-router";
 import type { AddressBookEntry, ChainKey, Wallet } from "@diversify/shared";
 import { Button } from "@/components/ui/button";
 import { ChainIcon } from "@/components/common/chain-icon";
+import { DestinationAvatar } from "@/components/common/destination-avatar";
 import { SectionHead, Surface } from "@/components/common/section";
 import { shortMiddle } from "@/lib/format";
 import { useT } from "@/lib/i18n";
@@ -51,6 +52,7 @@ export function SendToCard({ chains, wallets, book }: { chains: ChainKey[]; wall
                 </p>
                 {first ? (
                   <p className="flex min-w-0 items-center gap-1.5 text-sm text-muted-foreground">
+                    <DestinationAvatar label={first.label} icon={first.icon} size="xs" />
                     <span className="truncate">{first.label}</span>
                     <span aria-hidden="true">&middot;</span>
                     <span className="shrink-0 font-mono text-xs" title={first.address}>
