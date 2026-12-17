@@ -2088,7 +2088,7 @@ export const uk: typeof en = {
       technical: "Технічні подробиці",
       showMore: "Показати всі ({count})",
       showLess: "Показати менше",
-      keyLabel: "Ключ",
+      keyLabel: "Походження ключа",
       pathLabel: "Шлях виведення",
       addressLabel: "Повна адреса",
       gasLabel: "Комісії мережі",

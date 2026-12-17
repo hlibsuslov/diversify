@@ -2085,7 +2085,7 @@ export const en = {
       technical: "Technical details",
       showMore: "Show all {count}",
       showLess: "Show fewer",
-      keyLabel: "Key",
+      keyLabel: "Key source",
       pathLabel: "Derivation path",
       addressLabel: "Full address",
       gasLabel: "Network fees",
