@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { ChainKey } from "./chains.ts";
+import type { Tradability } from "./tradability.ts";
 import { type LaneAsset, type LaneRoute, type StableCoin, lanePaths, minTransferUsd, routeCostUsd } from "./lanes.ts";
 
 /**
@@ -125,6 +126,16 @@ export function assetKindOf(t: { chain: ChainKey; address: string; assetClass: "
   if (commodityToken(t.chain, t.address)) return "commodity";
   if (t.assetClass === "stock" && t.stock) return ETF_TICKERS.has(t.stock.ticker.toUpperCase()) ? "etf" : "stock";
   return "crypto";
+}
+
+/** The executable quote at the smallest assessed size that covers one buy (else the largest), as the rules read it. */
+export function placementQuote(t: Tradability | null, buyUsd: number): PlacementCandidate["quote"] {
+  if (!t || t.sizes.length === 0) return null;
+  const sizes = [...t.sizes].sort((a, b) => a.usd - b.usd);
+  const s = sizes.find((x) => x.usd >= buyUsd) ?? sizes[sizes.length - 1];
+  if (!s) return null;
+  const oneWay = s.roundTripCostPct !== null ? Math.max(0, s.roundTripCostPct / 2) : s.buy?.priceImpactBps != null ? s.buy.priceImpactBps / 100 : null;
+  return { sizeUsd: s.usd, status: s.status, oneWayCostPct: oneWay, venue: s.buy?.source ?? null, checkedAt: t.checkedAt };
 }
 
 // ---------- rules ----------

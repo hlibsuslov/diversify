@@ -11,6 +11,7 @@ import {
   fundingPctOf,
   laneRoutes,
   normalizeAsset,
+  placementQuote,
   placementReason,
   rankPlacements,
   type AssetKind,
@@ -19,7 +20,6 @@ import {
   type PlacementCandidate,
   type PlacementRequest,
   type Token,
-  type Tradability,
 } from "@diversify/shared";
 import type { ChainRegistry } from "../chains/registry.ts";
 import type { Store } from "../db/store.ts";
@@ -49,16 +49,6 @@ export interface PlacementDeps {
   chains: Pick<ChainRegistry, "get" | "enabled">;
   prices: Pick<PriceService, "valueUsd">;
   now?: () => Date;
-}
-
-/** The executable quote at the smallest assessed size that covers one buy (else the largest), as the rules read it. */
-function quoteOf(t: Tradability | null, buyUsd: number): PlacementCandidate["quote"] {
-  if (!t || t.sizes.length === 0) return null;
-  const sizes = [...t.sizes].sort((a, b) => a.usd - b.usd);
-  const s = sizes.find((x) => x.usd >= buyUsd) ?? sizes[sizes.length - 1];
-  if (!s) return null;
-  const oneWay = s.roundTripCostPct !== null ? Math.max(0, s.roundTripCostPct / 2) : s.buy?.priceImpactBps != null ? s.buy.priceImpactBps / 100 : null;
-  return { sizeUsd: s.usd, status: s.status, oneWayCostPct: oneWay, venue: s.buy?.source ?? null, checkedAt: t.checkedAt };
 }
 
 interface Resolved {
@@ -175,7 +165,7 @@ export async function previewPlacement(deps: PlacementDeps, req: PlacementReques
     halted: t.stock?.halted ?? false,
     chainEnabled: deps.chains.enabled(t.chain),
     liquidityUsd: t.market?.liquidityUsd ?? null,
-    quote: quoteOf(lastTradability(deps.store, t.chain, t.address), req.buyUsd),
+    quote: placementQuote(lastTradability(deps.store, t.chain, t.address), req.buyUsd),
   }));
   const options = rankPlacements(candidates, { buyUsd: req.buyUsd, maxFeePct, now, rules, networkFeeUsd, fundingPct });
   if (options.some((o) => o.checks.some((c) => c.code === "assessed" && c.ok === null)))

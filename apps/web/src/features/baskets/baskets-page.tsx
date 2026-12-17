@@ -16,6 +16,7 @@ import { useStrategies } from "@/hooks/use-strategies";
 import { draftIds, useDraftScope } from "@/hooks/use-form-draft";
 import { chainName, ORDERED_CHAIN_KEYS } from "@/lib/chains";
 import { useT } from "@/lib/i18n";
+import { AssetFinderDialog } from "./asset-finder-dialog";
 import { BasketCard } from "./basket-card";
 import { BasketDialog, type BasketTarget } from "./basket-dialog";
 
@@ -78,12 +79,15 @@ export default function BasketsPage() {
         nav={<StrategiesNav />}
         actions={
           // An empty page offers the same action in its empty state: one primary per screen.
-          !(baskets.isSuccess && total === 0) && (
-            <Button size="lg" onClick={() => setTarget({})}>
-              <PlusIcon data-icon="inline-start" />
-              {t("baskets.page.newBasket")}
-            </Button>
-          )
+          <div className="flex flex-wrap gap-2">
+            <AssetFinderDialog />
+            {!(baskets.isSuccess && total === 0) && (
+              <Button size="lg" onClick={() => setTarget({})}>
+                <PlusIcon data-icon="inline-start" />
+                {t("baskets.page.newBasket")}
+              </Button>
+            )}
+          </div>
         }
       />
       {total > 0 && (

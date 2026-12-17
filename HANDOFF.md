@@ -1,5 +1,26 @@
 # HANDOFF
 
+## 2026-12-17 23:30 — Claude Code (Opus 5.5), `feat/chain-agnostic-funding`
+
+**Что сделано**
+- Правила проекта: `AGENTS.md` (+ `CLAUDE.md` → `@AGENTS.md`) — деньги и «Asset placement» (владелец выбирает тип → актив →
+  эмитента, движок выбирает токен и сеть по правилам), ADR `docs/adr/0002-asset-first-placement.md`.
+- Алгоритм: `packages/shared/src/placement.ts` (типы crypto/stock/etf/commodity, список ETF, золото по закреплённым адресам
+  Tether и Paxos, 7 правил, ранжирование по стоимости покупки: влияние + сеть + перевод денег), `engine/placement.ts`,
+  `POST /api/assets/placement`, MCP `recommend_asset_placement`, в панели Baskets › «Find an asset». Документ с источниками и
+  живыми данными: `docs/ASSET_PLACEMENT.md`; фазы `docs/CHAIN_LANES.md` обновлены (фаза 2 строится на подборе).
+- Проверки: biome ci, tsc — ок; server 2438, web 791, mcp 195, e2e mock+mobile 173/173.
+
+**Что дальше**
+- Кнопка «проверить ликвидность» в окне подбора (запуск `get_tradability` для вариантов «Нужна проверка»; в моке нет
+  `POST /tradability`).
+- Фаза 2: схема v19, корзины из разных сетей, подборщик в редакторе корзины вместо выбора сети.
+- Codex `-Cyber` после 2026-12-19 10:11.
+
+**Открытые вопросы**
+- Порог ликвидности 100× покупки и $50k, влияние ≤1.5%: проверить на реальных корзинах владельца.
+- Источник «нативный/мостовой» для крипты (сейчас «неизвестно» и проходит правило).
+
 ## 2026-12-17 21:55 — Claude Code (Opus 5.5), `feat/chain-agnostic-funding` (от `main` @ 73b55dd)
 
 **Что сделано**

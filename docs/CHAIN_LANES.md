@@ -235,8 +235,11 @@ Phase 1, **built**:
   swaps (the others say why they can't run).
 - `POST /api/crosschain/lanes/preview` (any key scope, arithmetic only), MCP `preview_chain_lanes`, and the panel's
   "Basket across chains" calculator in Settings › Cross-chain.
+- Asset placement (`docs/ASSET_PLACEMENT.md`, binding rules in `AGENTS.md`): which issuer's token on which chain an asset is
+  bought as, `POST /api/assets/placement`, MCP `recommend_asset_placement`, and the panel's "Find an asset" (Baskets).
 
-Phase 2, multi-chain baskets and lanes (no money moves between chains yet):
+Phase 2, multi-chain baskets and lanes (no money moves between chains yet). Lanes follow placement: a basket's chains are where
+its assets are best bought, not a choice the owner makes first.
 - Schema v19: `baskets.chain` may be `multi`; basket items name `chain` (an item without one is on the basket's chain, so every
   stored basket reads as before). Table `strategy_lanes (strategy_id, chain, wallet_id)`; `strategies.wallet_id` stays the
   primary lane. `credits.reserved_for_lane`.
@@ -244,8 +247,13 @@ Phase 2, multi-chain baskets and lanes (no money moves between chains yet):
   weights renormalized), so its code, the executor and settlement stay per chain as they are. Executions keep the strategy id.
 - `planDeposit` splits by lane shares; owed credits are visible in the strategy's state ("waits for $10 to move to BNB Smart
   Chain").
-- Panel: the basket editor lists tokens from all chains (a chain chip per row, the network picker becomes a filter); the strategy
-  configurator shows the deposit addresses per family and the cheapest place to deposit.
+- Panel: the basket editor adds assets through the asset-first picker (kind → asset → issuer; the chain is the placement's, shown as
+  a chip with its reason); "Find an asset" becomes that picker. The strategy configurator shows the deposit addresses per family
+  and the cheapest place to deposit (the chain holding most of the basket's weight).
+- The picker runs `get_tradability` for the options it shows, so a recommendation never waits on a manual check; saved baskets
+  are re-checked on a schedule and a row whose placement no longer passes (a market thinned) is flagged with the better option.
+- Lane shares come from the placed items; consolidation counts: a chain holding a small weight pays a lane's moving cost, so the
+  placement's funding part is computed against the basket's other lanes.
 
 Phase 3, Relay adapter: quote client (keyless, rate-limited, backoff), the checks above, EVM and Solana signing through the
 existing drivers, status reading, refunds; tests against recorded answers and fake chains.

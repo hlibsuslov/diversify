@@ -36,6 +36,8 @@ import {
   CrossChainPreviewRequest,
   LanePreview,
   LanePreviewRequest,
+  Placement,
+  PlacementRequest,
   CrossChainSettingsPatch,
   Deposit,
   EventEntry,
@@ -341,6 +343,15 @@ export const ROUTES: Record<string, RouteContract> = {
         path: "/crosschain/lanes/preview",
         body: { shares: [{ chain: "ethereum", bps: 10_000 }], deposit: { chain: "bsc", coin: "USDC", usd: 2 }, maxFeePct: 0.3 },
       },
+    ],
+  },
+  "POST /assets/placement": {
+    declared: "Placement",
+    schema: Placement,
+    input: PlacementRequest,
+    samples: () => [
+      { path: "/assets/placement", body: { query: "NVDA", buyUsd: 10 } },
+      { path: "/assets/placement", body: { query: "gold", buyUsd: 50, deposit: { chain: "solana", coin: "USDT" } } },
     ],
   },
   "POST /settings/trading-mode": {

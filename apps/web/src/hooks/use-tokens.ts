@@ -8,7 +8,16 @@ import {
   type InfiniteData,
   type QueryClient,
 } from "@tanstack/react-query";
-import { CHAINS, NATIVE, type AssetRepresentationGroup, type ChainKey, type Token, type TokenQuery } from "@diversify/shared";
+import {
+  CHAINS,
+  NATIVE,
+  type AssetRepresentationGroup,
+  type ChainKey,
+  type Placement,
+  type PlacementRequest,
+  type Token,
+  type TokenQuery,
+} from "@diversify/shared";
 import { api } from "@/lib/api";
 import { qk } from "@/lib/query-keys";
 import type { TokenPage } from "@/lib/types";
@@ -176,5 +185,16 @@ export function useSyncTokens() {
   return useMutation({
     mutationFn: (v: { chain?: ChainKey }) => api.post<{ added: number }>("/tokens/sync", v),
     onSuccess: () => qc.invalidateQueries({ queryKey: qk.tokensAll }),
+  });
+}
+
+/** Where to buy an asset: every issuer's token on every chain, by the placement rules. Read-only. */
+export function usePlacement(req: PlacementRequest | null) {
+  return useQuery({
+    queryKey: ["placement", req],
+    queryFn: () => api.post<Placement>("/assets/placement", req),
+    enabled: req !== null,
+    staleTime: 30_000,
+    retry: false,
   });
 }

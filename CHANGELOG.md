@@ -17,6 +17,12 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
   for an amount worth moving, and shows the same basket fed from every stablecoin of its chains at $2 to $1,000, now and over
   time. Arithmetic over a route model fitted from 60 read-only Relay quotes (2026-12-17); moves between chains are priced, not
   run. The protocol for running them, in phases: [docs/CHAIN_LANES.md](docs/CHAIN_LANES.md).
+- **Asset placement: pick the asset, the engine picks where (Baskets › Find an asset, `POST /api/assets/placement`, MCP
+  `recommend_asset_placement`).** Kind (crypto, stocks, ETFs, metals), then the asset, then every issuer's token on every chain,
+  checked against binding rules (the issuer's own address, not halted, native rather than bridged, liquidity proven by pools or a
+  market maker's quote at the size, impact and network fee within limits, money able to reach the chain) and ranked by the
+  expected cost of one buy. Gold is Tether's XAUt and Paxos' PAXG by their published addresses only. Rules: `AGENTS.md`;
+  algorithm and sources: [docs/ASSET_PLACEMENT.md](docs/ASSET_PLACEMENT.md); decision: ADR 0002.
 
 ### Changed
 
