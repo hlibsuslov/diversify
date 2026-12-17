@@ -7,6 +7,10 @@ import {
   BridgeOpRequote,
   CrossChainPreview,
   CrossChainPreviewRequest,
+  LanePreview,
+  LanePreviewRequest,
+  laneRoutes,
+  previewLanes,
 } from "@diversify/shared";
 import { z } from "zod";
 import type { App } from "../app.ts";
@@ -38,6 +42,7 @@ function asHttp(err: unknown): never {
  *
  *   GET  /api/crosschain/capabilities          what can be bridged between which chains, and what stops a pair
  *   POST /api/crosschain/preview               compare routes for putting money into an asset (read-only, any key scope)
+ *   POST /api/crosschain/lanes/preview         split a deposit over a basket's chains, price each move (read-only, any key scope)
  *   GET  /api/crosschain/bridges[/:id]         bridge operations and where each stands
  *   POST /api/crosschain/bridges               plan a transfer (owner only; needs Settings > Cross-chain on)
  *   POST /api/crosschain/bridges/:id/approve   approve that exact plan (owner only)
@@ -63,6 +68,21 @@ export function registerCrossChainRoutes(r: ZodApi, app: App): void {
       }
     },
   );
+
+  // Pure arithmetic over the route model (packages/shared/src/lane-routes.ts): no outbound call.
+  r.post("/api/crosschain/lanes/preview", { schema: { body: LanePreviewRequest, response: { 200: LanePreview } } }, async (req) => {
+    for (const c of [req.body.deposit.chain, ...req.body.shares.map((s) => s.chain)])
+      if (!app.chains.enabled(c)) throw new HttpError(400, "chain_disabled", `${c} is disabled on this server`, "Enable it with DIVERSIFY_CHAINS.");
+    try {
+      return previewLanes(
+        req.body,
+        laneRoutes((c) => app.chains.enabled(c)),
+        app.store.getSettings().crossChain.maxBridgeFeePct,
+      );
+    } catch (err) {
+      throw new HttpError(400, "bad_shares", err instanceof Error ? err.message : String(err), "Give each chain once, 100% in all.");
+    }
+  });
 
   r.get("/api/crosschain/bridges", { schema: { response: { 200: BridgeOpList } } }, async () => listBridgeOps(app.store).map(publicBridgeOp));
 

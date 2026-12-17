@@ -131,11 +131,7 @@ describe("previewLanes", () => {
       route(A("ethereum", "USDT"), A("solana", "USDT"), { fixedUsd: 0.1 }),
       route(A("ethereum", "USDC"), A("solana", "USDT"), { fixedUsd: 0.1, executable: false, reason: "plan-only" }),
     ];
-    const p = previewLanes(
-      { shares: input().shares, deposit: { chain: "solana", coin: "USDT", usd: 100 }, sizesUsd: [2, 100] },
-      routes,
-      0.5,
-    );
+    const p = previewLanes({ shares: input().shares, deposit: { chain: "solana", coin: "USDT", usd: 100 }, sizesUsd: [2, 100] }, routes, 0.5);
     expect(p.maxFeePct).toBe(0.5);
     expect(p.splitDeposit).toEqual([
       { chain: "solana", usd: 50 },

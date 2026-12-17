@@ -52,6 +52,9 @@ import {
   type Wallet,
   type WalletResiduals,
   type TransferRequest,
+  laneRoutes,
+  LanePreviewRequest,
+  previewLanes,
 } from "@diversify/shared";
 import type { BatchPreview } from "@/lib/types";
 import { setTokenIconResolver } from "@/components/common/token-icon";
@@ -368,6 +371,15 @@ route("PATCH", "/settings/cross-chain", ({ body }) => {
   return db.settings;
 });
 route("POST", "/crosschain/preview", ({ body }) => seed.buildCrossChainPreview(body as Parameters<typeof seed.buildCrossChainPreview>[0], db.settings));
+route("POST", "/crosschain/lanes/preview", ({ body }) => {
+  const req = LanePreviewRequest.safeParse(body);
+  if (!req.success) throw new MockHttpError(400, "bad_request", req.error.message);
+  return previewLanes(
+    req.data,
+    laneRoutes(() => true),
+    db.settings.crossChain.maxBridgeFeePct,
+  );
+});
 route("POST", "/settings/trading-mode", ({ body }) => {
   if (body.mode === "live") {
     if (!db.settings.liveAllowedByEnv) throw new MockHttpError(403, "live_disabled", "Live trading is disabled by the server.");

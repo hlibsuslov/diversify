@@ -53,6 +53,7 @@ const READ_TOOLS = [
   "get_coverage",
   "preview_convert",
   "preview_cross_chain_route",
+  "preview_chain_lanes",
 ];
 const CONTROL_TOOLS = ["set_strategy_enabled", "emergency_stop", "resume_trading"];
 const ADMIN_TOOLS = [

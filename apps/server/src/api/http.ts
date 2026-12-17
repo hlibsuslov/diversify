@@ -113,6 +113,8 @@ export function apiKeyAllowed(scope: Principal["scope"], method: string, url: st
     /^\/api\/baskets\/[^/]+\/tradability$/,
     // Cross-chain route comparison: quotes and fee estimates only.
     /^\/api\/crosschain\/preview$/,
+    // Lane split of a deposit over a basket's chains: arithmetic over the route model.
+    /^\/api\/crosschain\/lanes\/preview$/,
     // Replanning: a dry run reads only; applying it checks the admin scope in the route.
     /^\/api\/strategies\/[^/]+\/replan$/,
     /^\/api\/tokens\/[^/]+\/[^/]+\/refresh$/,

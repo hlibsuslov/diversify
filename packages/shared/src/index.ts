@@ -19,3 +19,4 @@ export * from "./trading-status.ts";
 export * from "./crosschain.ts";
 export * from "./transfer-requests.ts";
 export * from "./lanes.ts";
+export * from "./lane-routes.ts";
