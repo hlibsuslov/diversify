@@ -2,6 +2,7 @@ import {
   AssetRepresentationGroup,
   BenchmarkReport,
   BenchmarkRequest,
+  BasketAlternatives,
   CHAINS,
   Capabilities,
   MarketStatus,
@@ -15,7 +16,7 @@ import {
 } from "@diversify/shared";
 import { z } from "zod";
 import type { App } from "../app.ts";
-import { representationsOf } from "../engine/representations.ts";
+import { basketAlternatives, representationsOf } from "../engine/representations.ts";
 import { DEFAULT_SIZES_USD, assessTradability, lastTradability } from "../engine/tradability.ts";
 
 /** Token × size pairs one assessment may quote (each is a buy, a sell and a read-only quote). */
@@ -31,6 +32,8 @@ import { benchmarkReports, runBenchmark } from "../engine/benchmark.ts";
  *                                                  and which reference sources price the share in each part of the day
  *   POST /api/tradability                          start quoting tokens at sizes, both ways (an operation; read it by id)
  *   POST /api/baskets/:id/tradability              the same for a basket, each token at its share of an amount
+ *   GET  /api/baskets/:id/alternatives             for each stock of a basket, the same share from other issuers on its chain that may be
+ *                                                  added as the item's fallbacks (catalog only, no quotes)
  *   GET  /api/tradability/:chain/:address          the last assessment of a token (with its time)
  *   GET  /api/operations/:id                       a background operation and its result
  *   GET  /api/assets/representations?query=NVDA    every token of one underlying, by issuer and chain, with its last assessment
@@ -189,6 +192,12 @@ export function registerAssetRoutes(r: ZodApi, app: App): void {
       return startAssessment(basket.chain, tokens, (t) => [share.get(t)!]);
     },
   );
+
+  r.get("/api/baskets/:id/alternatives", { schema: { params: z.object({ id: z.string() }), response: { 200: BasketAlternatives } } }, async (req) => {
+    const basket = app.store.getBasket(req.params.id);
+    if (!basket) throw new HttpError(404, "not_found", "Basket not found", "List baskets (list_baskets) for valid ids.");
+    return basketAlternatives(app.store, basket);
+  });
 
   r.get(
     "/api/tradability/:chain/:address",

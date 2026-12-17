@@ -241,6 +241,18 @@ export class Store {
       .all(token.chain, token.address, token.stock?.provider ?? null, token.stock?.ticker ?? null) as Row[];
     return rows.map((r) => ({ chain: r.chain as ChainKey, address: String(r.address) }));
   }
+  /** The tokenized-stock tokens of one share on one chain, by ticker or ISIN (any issuer), deepest pool first. */
+  sameShareOnChain(chain: ChainKey, ticker: string, isin: string | null): Token[] {
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM tokens
+         WHERE chain = ?1 AND asset_class = 'stock'
+           AND (upper(json_extract(stock, '$.ticker')) = upper(?2) OR (?3 IS NOT NULL AND json_extract(stock, '$.isin') = ?3))
+         ORDER BY liquidity_usd IS NULL, liquidity_usd DESC, address`,
+      )
+      .all(chain, ticker, isin) as Row[];
+    return rows.map(tokenRow);
+  }
   setTokenMarket(chain: ChainKey, address: string, m: TokenMarket): void {
     this.db
       .prepare(

@@ -37,6 +37,10 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 
 ### Added
 
+- **Fallbacks from other issuers, one click away.** A basket stock now offers the same share from other issuers on the basket's
+  chain (xStocks, Ondo, bStocks; deepest pool first, halted ones never) as its alternatives in the basket editor. The strategy
+  buys a fallback only while the item's own token can't be. `GET /api/baskets/:id/alternatives` lists them; MCP `analyze_basket`
+  reports them with how each is bought (Ondo: with USDC through the order venue, mostly in US market hours).
 - **Overnight share price from the issuer.** xStocks trades 24/5 (its API reports an `overnight` period with its own order
   limits); its quote now counts as a current share price overnight (20:00 to 04:00 New York, into a trading day) while it moves
   away from its last quote of the session before. An unchanged quote is the close and never counts. So

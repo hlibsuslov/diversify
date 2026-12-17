@@ -1626,6 +1626,8 @@ export const en = {
       alternativesFull: "Up to {max} alternatives for one token.",
       alternativeTitle: "Alternative for {name}",
       alternativeRefused: "That token is already in the basket, or this row has all the alternatives it can hold.",
+      addFallback: "Add {symbol} by {issuer} as a fallback for {name}",
+      fallbackHint: "The same share from {issuer}: bought only while {name} can't be.",
       keepStable: "Keep in stablecoins",
       stablePercent: "Share kept in stablecoins, percent",
       removeStable: "Remove the stablecoin share",

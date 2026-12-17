@@ -116,6 +116,41 @@ export const AssetRepresentationGroup = z.object({
 });
 export type AssetRepresentationGroup = z.infer<typeof AssetRepresentationGroup>;
 
+/**
+ * For each tokenized stock of a basket, the other tokens of the same share on the same chain (another issuer: xStocks, Ondo, bStocks)
+ * that are not listed for the item yet: what may be added as its fallbacks (BasketItem.alternatives). The strategy buys the first
+ * listed token that is not set aside, so a fallback only buys while the item's own token can't. Read from the catalog, no quotes.
+ */
+export const BasketAlternatives = z.object({
+  basketId: z.string(),
+  items: z.array(
+    z.object({
+      token: z.string(),
+      symbol: z.string().nullable(),
+      ticker: z.string(),
+      provider: z.string(),
+      /** Alternatives the item already lists. */
+      listed: z.array(z.string()),
+      /** Whether the item can take more (at most MAX_ALTERNATIVES). */
+      room: z.number().int(),
+      suggestions: z.array(
+        z.object({
+          token: z.string(),
+          symbol: z.string(),
+          provider: z.string(),
+          halted: z.boolean(),
+          liquidityUsd: z.number().nullable(),
+          /** The token's last assessment, as in representations; null: not assessed yet. */
+          tradability: TradabilitySummary.omit({ status: true }).extend({ status: z.string(), tradingStatus: TradingStatus }).nullable(),
+          /** What to know before adding it (Ondo: bought with USDC through the order venue, mostly in US market hours). */
+          note: z.string().nullable(),
+        }),
+      ),
+    }),
+  ),
+});
+export type BasketAlternatives = z.infer<typeof BasketAlternatives>;
+
 /** What this installation can do: chains, venues (executable or quotes only), reference sources, issuers in its catalog. */
 export const Capabilities = z.object({
   chains: z.array(

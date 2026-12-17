@@ -176,6 +176,32 @@ describe("the other asset and lifecycle tools", () => {
     expect(text).toContain("provider down");
   });
 
+  it("analyze_basket also names the same share from other issuers that an item could take as fallbacks", async () => {
+    const alternatives = {
+      basketId: "b1",
+      items: [
+        {
+          token: "Vx1",
+          symbol: "Vx",
+          ticker: "V",
+          provider: "xstocks",
+          listed: [],
+          room: 5,
+          suggestions: [{ token: "Von1", symbol: "Von", provider: "ondo", halted: false, liquidityUsd: 50_000, tradability: null, note: "bought with USDC" }],
+        },
+        { token: "IBMx1", symbol: "IBMx", ticker: "IBM", provider: "xstocks", listed: [], room: 5, suggestions: [] },
+      ],
+    };
+    const { api } = fakeApi({
+      "POST /api/baskets/b1/tradability": { body: { ...op("failed"), error: "provider down" } },
+      "GET /api/baskets/b1/alternatives": { body: alternatives },
+    });
+    const text = textOf(await tool("analyze_basket").call({ basketId: "b1", amountUsd: 3.8 }, createToolContext(api)));
+    expect(text).toContain("Fallbacks from other issuers");
+    expect(text).toContain("«Vx» («xstocks»): «Von» («ondo», Von1, liquidity $50,000.00, not assessed; bought with USDC)");
+    expect(text).not.toContain("IBMx");
+  });
+
   it("preview_strategy_close says what closing would cancel and where the pot can go", async () => {
     const preview = {
       strategyId: "s1",
