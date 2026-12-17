@@ -20,6 +20,7 @@ const READ_TOOLS = [
   "list_token_accounts",
   "get_wallet_gas",
   "get_deposit_addresses",
+  "get_market_status",
   "list_address_book",
   "list_baskets",
   "list_strategies",
