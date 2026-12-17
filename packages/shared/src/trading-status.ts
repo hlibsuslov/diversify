@@ -30,6 +30,11 @@ export const TradabilitySummary = z.object({
   /** A route to sell exactly what a buy returns was quoted for some size. */
   canSell: z.boolean(),
   checkedAt: z.string(),
+  /**
+   * What fills the buy at the smallest size that works: "jupiter-order" is an RFQ market maker (JupiterZ), anything else a pool route.
+   * Null when no size works (or from an older server). A thin pool with a market maker that fills is not a thin market.
+   */
+  venue: z.string().nullable().default(null),
 });
 export type TradabilitySummary = z.infer<typeof TradabilitySummary>;
 
@@ -47,6 +52,7 @@ export function tradabilitySummary(t: Tradability | null): TradabilitySummary | 
   if (!t) return null;
   const working = t.sizes.filter((s) => WORKS.has(s.status));
   const from = least(working.map((s) => s.usd));
+  const smallest = working.find((s) => s.usd === from);
   const quotedFrom = least(t.sizes.map((s) => s.usd));
   const base = {
     fromUsd: from,
@@ -54,6 +60,7 @@ export function tradabilitySummary(t: Tradability | null): TradabilitySummary | 
     canBuy: working.length > 0,
     canSell: t.sizes.some((s) => s.sell !== null),
     checkedAt: t.checkedAt,
+    venue: smallest?.buy?.source ?? null,
   };
   if (working.length > 0) return { ...base, status: from !== null && quotedFrom !== null && from > quotedFrom ? "available_from" : "available_now" };
   const reasons = new Set(t.sizes.map((s) => s.status));

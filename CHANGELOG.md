@@ -41,6 +41,11 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 
 ### Added
 
+- **Tradability names the best executable path for stocks.** An assessment of a tokenized stock also quotes each other stablecoin of
+  the chain straight to it and through the hub (Solana: USDT → USDC → the stock through JupiterZ), with what each costs against
+  the buy from the quote asset and which one the engine takes (`sizes[].paths`; MCP `get_tradability` lists them). The catalog's
+  availability says what fills a buy (`venue`: `jupiter-order` is a market maker), and the token list shows "+ market maker" next
+  to a thin pool instead of warning about it. Readiness says each token's route (`direct`, `via_hub`, `alternative`).
 - **Fallbacks from other issuers, one click away.** A basket stock now offers the same share from other issuers on the basket's
   chain (xStocks, Ondo, bStocks; deepest pool first, halted ones never) as its alternatives in the basket editor. The strategy
   buys a fallback only while the item's own token can't be. `GET /api/baskets/:id/alternatives` lists them; MCP `analyze_basket`

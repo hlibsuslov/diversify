@@ -100,6 +100,8 @@ interface TokenTableProps {
 export function TokenTable({ tokens, sort, dir, onSort, onOpen, selected, availability }: TokenTableProps) {
   const t = useT();
   const head = { sort, dir, onSort };
+  // A market maker fills it (Jupiter's order venue): the pool's size is not the market's.
+  const rfq = (key: string) => availability?.[key]?.venue === "jupiter-order";
   return (
     <div className="@container">
       <Table>
@@ -179,10 +181,11 @@ export function TokenTable({ tokens, sort, dir, onSort, onOpen, selected, availa
                   <Change value={m?.priceChange24hPct} />
                 </TableCell>
                 <TableCell
-                  className={cn("hidden text-right tabular-nums @min-[700px]:table-cell", isThinLiquidity(tk) && "text-warning")}
-                  title={isThinLiquidity(tk) ? t("pickers.thinLiquidity") : undefined}
+                  className={cn("hidden text-right tabular-nums @min-[700px]:table-cell", isThinLiquidity(tk) && !rfq(key) && "text-warning")}
+                  title={rfq(key) ? t("tokens.table.rfqHint") : isThinLiquidity(tk) ? t("pickers.thinLiquidity") : undefined}
                 >
                   {formatCompactUsd(m?.liquidityUsd)}
+                  {rfq(key) && <span className="block text-xs text-muted-foreground">{t("tokens.table.rfq")}</span>}
                 </TableCell>
                 <TableCell className="hidden text-right tabular-nums @min-[700px]:table-cell">{formatCompactUsd(m?.volume24hUsd)}</TableCell>
                 <TableCell className="hidden text-right tabular-nums @min-[940px]:table-cell">

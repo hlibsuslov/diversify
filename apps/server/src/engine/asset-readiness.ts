@@ -188,6 +188,7 @@ export function strategyReadiness(
   // Money a conversion kept for a stock (engine/conversion.ts) is that stock's next buy: said where nothing else is.
   for (const a of assets) {
     const converted = open.find((c) => c.reservedFor === a.token && c.convertedFrom);
+    if (a.token !== CASH) a.route = a.boughtAs ? "alternative" : converted ? "via_hub" : "direct";
     if (converted && a.reason === null && (a.state === "ready" || a.state === "accumulating")) {
       const hub = store.getToken(s.chain, converted.asset)?.symbol ?? "the hub asset";
       a.reason = `kept for it in ${hub} by a conversion (the market makers quote it against ${hub}); bought from that next`;

@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { FastifyInstance } from "fastify";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { NATIVE, type Strategy, type Wallet } from "@diversify/shared";
+import { NATIVE, type Strategy, type StrategyReadiness, type Wallet } from "@diversify/shared";
 import { buildServer } from "../src/api/http.ts";
 import { createApp, type App } from "../src/app.ts";
 import { MOCK_NATIVE_PRICE_USD, MOCK_TOKENS } from "../src/chains/mock/driver.ts";
@@ -152,6 +152,9 @@ describe("a stock buy through the hub asset (USDC leg)", () => {
     expect(conversion.route).toMatch(/mUSD → mUSDC .*; then mUSDC → mVx/);
     const received = BigInt(conversion.actualOut!);
     expect(keptFor(s, HUB)).toBe(received);
+    // Readiness says how the stock is bought next: from the hub asset a conversion kept for it.
+    const readiness = (await server.inject({ method: "GET", url: `/api/strategies/${s.id}/readiness` })).json() as StrategyReadiness;
+    expect(readiness.assets.find((a) => a.token === STOCK)).toMatchObject({ route: "via_hub" });
 
     // The next batch buys the stock from what was kept, in one leg, and nothing is converted again.
     const before = ids();

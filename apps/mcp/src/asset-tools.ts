@@ -62,6 +62,16 @@ export function tradabilityText(t: TradabilityT): string {
         (s.referenceDeviationPct !== null ? `; ${pct(s.referenceDeviationPct)} vs the share price` : "") +
         (alt ? `; ${alt.source} (quotes only, not executable here) offers ${alt.amountOut} base units out` : ""),
     );
+    // From the chain's other stablecoins: straight, or through the hub (a conversion first), weighed against the buy above.
+    const from = new Map<string, NonNullable<typeof s.paths>>();
+    for (const p of s.paths ?? []) from.set(p.fromSymbol, [...(from.get(p.fromSymbol) ?? []), p]);
+    for (const [symbol, paths] of from) {
+      const parts = paths.map(
+        (p) =>
+          `${p.route === "via_hub" ? "through the hub" : "straight"} ${p.costPct === null ? `fails (${untrusted(p.error ?? "no quote", 120)})` : `${pct(p.costPct)} less than the buy above`}${p.best ? " (taken)" : ""}`,
+      );
+      lines.push(`  from ${untrusted(symbol, 12)}: ${parts.join("; ")}`);
+    }
   }
   return lines.join("\n");
 }

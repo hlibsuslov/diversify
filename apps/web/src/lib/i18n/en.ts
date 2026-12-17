@@ -1740,6 +1740,8 @@ export const en = {
       },
     },
     table: {
+      rfq: "+ market maker",
+      rfqHint: "A market maker (RFQ) fills it: the pool is not the whole market.",
       favorite: "Favorite",
       token: "Token",
       chain: "Chain",
