@@ -14,7 +14,11 @@ import {
   diffBasket,
   formatUnits,
   LIVE_CONFIRM_PHRASE,
+  marketPhaseAt,
   NATIVE,
+  needsPremiumLimit,
+  nextMarketPhaseChange,
+  nextPolicyBuy,
   ON_TARGET_BPS,
   rebalanceOf,
   stockCompany,
@@ -36,7 +40,10 @@ import {
   type ConvertResult,
   type Deposit,
   type Execution,
+  type PricingPolicy,
   type QuoteView,
+  type ReferenceCoverage,
+  type StockWait,
   type StreamEvent,
   type Strategy,
   type Token,
@@ -1163,7 +1170,7 @@ route("POST", "/tokens/:chain/:address/refresh", ({ params }) => {
 const DAYMS = 86_400_000;
 const PERIOD_MS = { day: DAYMS, week: 7 * DAYMS, month: 30 * DAYMS } as const;
 
-function withState(s: Strategy): Strategy {
+function placeState(s: Strategy): Strategy {
   if (s.allocation.mode === "basket") return { ...s, state: { ...s.state, activeBasketId: s.allocation.basketId } };
   const anchor = new Date(s.allocation.anchor).getTime();
   const ms = PERIOD_MS[s.allocation.period];
@@ -1177,6 +1184,74 @@ function withState(s: Strategy): Strategy {
       nextBasketAt: new Date(anchor + (Math.max(n, -1) + 1) * ms).toISOString(),
     },
   };
+}
+
+// ---------- Market and stock pricing policy ----------
+
+/** The share price sources of the mock server: the issuer's API prices pre/after-hours and overnight; Pyth has no key set. */
+const MARKET_SOURCES = [
+  { id: "xstocks", label: "xStocks (issuer API)", configured: true, state: "ok", extendedHours: true, overnight: true },
+  { id: "pyth", label: "Pyth (US equity feeds)", configured: false, state: "disabled", extendedHours: false, overnight: false },
+];
+
+const marketCoverage = (): ReferenceCoverage => {
+  const on = MARKET_SOURCES.filter((src) => src.configured);
+  return { regular: on.length, extended: on.filter((src) => src.extendedHours).length, overnight: on.filter((src) => src.overnight).length };
+};
+
+/** What the engine would find for a stock token against its share, %: the mock has one stock above the usual 2% limit. */
+const MOCK_PREMIUMS: Record<string, number> = { TSLAx: 3.2 };
+
+const strategyBasketIds = (s: Strategy): string[] => (s.allocation.mode === "basket" ? [s.allocation.basketId] : s.allocation.basketIds);
+
+/** The stock tokens (weight above zero) of the given baskets of a strategy. */
+function stockTokensOf(s: Strategy, basketIds: string[]): Token[] {
+  const items = basketIds.flatMap((id) => db.baskets.find((b) => b.id === id)?.items ?? []).filter((i) => i.token !== CASH && i.weightBps > 0);
+  return items.flatMap((i) => {
+    const token = db.tokens.find((t) => t.chain === s.chain && t.address.toLowerCase() === i.token.toLowerCase());
+    return token?.assetClass === "stock" ? [token] : [];
+  });
+}
+
+/**
+ * Why the strategy's stock tokens wait now, as the server reports it: its policy has no window open (the session, with the time it
+ * starts), or a token trades above the share by more than its premium limit. Read from the clock, so a test that fixes the time
+ * fixes this too.
+ */
+function stockWaitsOf(s: Strategy): StockWait[] {
+  const stocks = stockTokensOf(s, s.state.activeBasketId ? [s.state.activeBasketId] : []);
+  if (stocks.length === 0) return [];
+  const now = new Date();
+  const next = nextPolicyBuy(s.pricingPolicy, now, marketCoverage());
+  if (!next.now)
+    return stocks.map((t) => ({
+      token: t.address,
+      symbol: t.symbol,
+      code: "session",
+      reason: "Waiting for the US market to open (stock leg)",
+      nextCheckAt: next.at.toISOString(),
+    }));
+  const limit = s.stockRules.maxPremiumPct;
+  return stocks.flatMap((t) => {
+    const premium = MOCK_PREMIUMS[t.symbol];
+    if (limit === null || premium === undefined || premium <= limit) return [];
+    return [
+      {
+        token: t.address,
+        symbol: t.symbol,
+        code: "premium",
+        reason: `${t.symbol} trades ${premium}% above the share price (limit ${limit}%)`,
+        nextCheckAt: new Date(now.getTime() + 10 * 60_000).toISOString(),
+        premiumPct: premium,
+        limitPct: limit,
+      },
+    ];
+  });
+}
+
+function withState(s: Strategy): Strategy {
+  const placed = placeState(s);
+  return { ...placed, state: { ...placed.state, stockWaits: stockWaitsOf(placed) } };
 }
 
 function usdToBase(chain: ChainKey, asset: string, usd: number): string {
@@ -1456,7 +1531,48 @@ route("PUT", "/primary-wallets/:chain", ({ params, body }) => {
   else primaryWallets.push(entry);
   return entry;
 });
+route("GET", "/market", () => {
+  const at = new Date();
+  return {
+    at: at.toISOString(),
+    phase: marketPhaseAt(at),
+    nextChangeAt: nextMarketPhaseChange(at).toISOString(),
+    coverage: marketCoverage(),
+    sources: MARKET_SOURCES,
+  };
+});
 route("GET", "/strategies", () => db.strategies.map(withState));
+// Which open strategies a pricing policy would change (dry run, the default) and, when applied, changing them. The mock keeps no
+// unsigned buys, so the stock strategy of the demo data pretends to have two: the dialog then has a number to show.
+route("POST", "/strategies/pricing-policy", ({ body }) => {
+  const policy = body.policy as PricingPolicy;
+  const dryRun = body.dryRun !== false;
+  const wanted = Array.isArray(body.strategyIds) ? new Set<string>(body.strategyIds) : null;
+  const open = db.strategies.filter((s) => s.lifecycle !== "closing" && s.lifecycle !== "settlement_pending" && s.lifecycle !== "archived");
+  const targets = open.filter((s) => (wanted ? wanted.has(s.id) : stockTokensOf(s, strategyBasketIds(s)).length > 0));
+  const rows = targets.map((s) => ({
+    id: s.id,
+    name: s.name,
+    from: s.pricingPolicy,
+    changes: s.pricingPolicy !== policy,
+    hasStocks: stockTokensOf(s, strategyBasketIds(s)).length > 0,
+    unsignedBuys: s.id === "s_mix" ? 2 : 0,
+    needsPremiumLimit: needsPremiumLimit(policy) && s.stockRules.maxPremiumPct === null,
+  }));
+  if (!dryRun) {
+    for (const row of rows) {
+      if (!row.changes || row.needsPremiumLimit) continue;
+      const s = find(db.strategies, row.id, "Strategy");
+      const stock = stockRulesWithPolicy(s.stockRules, policy);
+      Object.assign(s, {
+        pricingPolicy: stock.policy,
+        stockRules: { ...stock.rules, maxLastClosePremiumPct: policy === "ANY_TIME_DEX" ? (stock.rules.maxLastClosePremiumPct ?? null) : null },
+        updatedAt: new Date().toISOString(),
+      });
+    }
+  }
+  return { policy, applied: !dryRun, strategies: rows };
+});
 // Readiness of each basket token: ready while the pot holds money, accumulating otherwise; a halted stock is set aside.
 route("GET", "/strategies/:id/readiness", ({ params }) => {
   const s = withState(find(db.strategies, params.id, "Strategy"));
@@ -1466,24 +1582,54 @@ route("GET", "/strategies/:id/readiness", ({ params }) => {
   const assets = items.map((i) => {
     const token = i.token === CASH ? null : db.tokens.find((t) => t.chain === s.chain && t.address === i.token);
     const halted = token?.stock?.halted === true;
-    const state = halted ? ("deferred" as const) : potUsd > 0 ? ("ready" as const) : ("accumulating" as const);
+    const wait = s.state.stockWaits.find((w) => w.token === i.token);
+    const state = halted
+      ? ("deferred" as const)
+      : wait
+        ? wait.code === "session"
+          ? ("awaiting_session" as const)
+          : ("deferred" as const)
+        : potUsd > 0
+          ? ("ready" as const)
+          : ("accumulating" as const);
     return {
       token: i.token,
       symbol: i.token === CASH ? "cash" : (token?.symbol ?? null),
       weightBps: i.weightBps,
       state,
-      reason: halted ? "the issuer halted trading" : state === "accumulating" ? "The pot is empty" : null,
+      reason: halted ? "the issuer halted trading" : wait ? wait.reason : state === "accumulating" ? "The pot is empty" : null,
       plannedUsd: state === "ready" ? (potUsd * i.weightBps) / 10_000 : null,
       rentNative: null,
-      nextCheckAt: halted ? new Date(Date.now() + 30 * 60_000).toISOString() : null,
+      nextCheckAt: halted ? new Date(Date.now() + 30 * 60_000).toISOString() : (wait?.nextCheckAt ?? null),
       owedUsd: null,
       kept: [],
       reference: null,
       lastExecution: null,
+      ...(wait
+        ? {
+            hold: {
+              code: wait.code,
+              ...(wait.premiumPct !== undefined ? { premiumPct: wait.premiumPct } : {}),
+              ...(wait.limitPct !== undefined ? { limitPct: wait.limitPct } : {}),
+            },
+          }
+        : {}),
     };
   });
+  // The window of the strategy's pricing policy, as the server reads it: whether a stock buy could run now and how it is priced.
+  const policyNext = nextPolicyBuy(s.pricingPolicy, new Date(), marketCoverage());
+  const hasStocks = stockTokensOf(s, s.state.activeBasketId ? [s.state.activeBasketId] : []).length > 0;
   return {
     strategyId: s.id,
+    stockWindow: hasStocks
+      ? {
+          policy: s.pricingPolicy,
+          phase: policyNext.phase,
+          mode: policyNext.now ? policyNext.mode : ("waits" as const),
+          nextAt: policyNext.now ? null : policyNext.at.toISOString(),
+          note: null,
+        }
+      : null,
     potReason: potUsd > 0 ? null : "The pot is empty",
     funds: s.state.pot.map((p) => ({ asset: p.asset, available: p.amount, reserved: "0" })),
     assets,
@@ -1524,11 +1670,16 @@ const saveStrategy = (existing: Strategy | undefined, body: Json): Strategy => {
   // and both are returned.
   const catchUpBps = existing && body.catchUpBps === undefined && body.rebalance === undefined ? existing.catchUpBps : catchUpOf(body);
   // As the server stores it: a policy given wins over the older stock rules, which are kept to match.
-  const stock = stockRulesWithPolicy(body.stockRules ?? { tradingHours: "market_hours", maxPremiumPct: 2, closedMarket: "wait" }, body.pricingPolicy);
+  // A new strategy that names no policy starts on the owner's default from Settings.
+  const stock = stockRulesWithPolicy(
+    body.stockRules ?? { tradingHours: "market_hours", maxPremiumPct: 2, closedMarket: "wait", maxLastClosePremiumPct: null },
+    body.pricingPolicy ?? (existing ? undefined : db.settings.defaultPricingPolicy),
+  );
   const next = {
     ...(existing ?? { id: seed.newId("s"), createdAt: now, lifecycle: "draft", closedAt: null }),
     ...body,
-    stockRules: stock.rules,
+    // The guard against the last close belongs to ANY_TIME_DEX only.
+    stockRules: { ...stock.rules, maxLastClosePremiumPct: stock.policy === "ANY_TIME_DEX" ? (stock.rules.maxLastClosePremiumPct ?? null) : null },
     pricingPolicy: stock.policy,
     // As the server stores it: a new strategy starts adaptive, an edit that names no mode keeps the strategy's.
     executionMode: body.executionMode ?? existing?.executionMode ?? "adaptive",
