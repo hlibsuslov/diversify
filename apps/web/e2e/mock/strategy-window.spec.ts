@@ -15,6 +15,27 @@ test("a card lists its rules and the pot against its target", async ({ page }) =
   await expect(page.getByText(t("strategies.glance.toGo", { amount: "$5.80" }))).toBeVisible();
 });
 
+test("the strategy overview names the assets beside the count and keeps its sections flat on small screens", async ({ page }) => {
+  const name = "Weekly rotation from ETH and USDC";
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/strategies");
+  await page.getByRole("button", { name, exact: true }).click();
+  const dialog = page.getByRole("dialog", { name });
+  const summary = dialog.getByRole("region", { name: t("strategies.overview.summary") });
+  const assets = summary.getByRole("list", { name: t("strategies.overview.assets") });
+  await expect(assets.getByRole("listitem")).toHaveCount(3);
+  for (const symbol of ["LINK", "UNI", "AAVE"]) {
+    await expect(assets.getByText(symbol, { exact: true })).toBeVisible();
+  }
+  await expect(summary).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  await expect(dialog.getByRole("region", { name: t("strategies.overview.nextBuy"), exact: true })).toHaveCSS("border-left-width", "0px");
+
+  await page.setViewportSize({ width: 360, height: 740 });
+  await expect(assets.getByText("LINK", { exact: true })).toBeInViewport();
+  expect(await summary.evaluate((node) => node.scrollWidth - node.clientWidth)).toBe(0);
+  await expect(dialog.getByRole("button", { name: t("strategies.overview.previewNext") })).toBeVisible();
+});
+
 test("the settings list marks an edited group; closing keeps the edit as a draft and Discard drops it", async ({ page }) => {
   await page.goto("/strategies");
   await page.getByRole("button", { name: NAME, exact: true }).click();
