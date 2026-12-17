@@ -1344,7 +1344,13 @@ function strategyRow(r: Row): StrategyRow {
   // Configs from before the pricing policy have only the stock rules: the policy they stand for is read from them. Fields missing
   // altogether read as the strictest rule.
   const stock = stockRulesWithPolicy(
-    { ...config.stockRules, tradingHours: config.stockRules?.tradingHours ?? "market_hours", closedMarket: config.stockRules?.closedMarket ?? "wait" },
+    {
+      ...config.stockRules,
+      tradingHours: config.stockRules?.tradingHours ?? "market_hours",
+      closedMarket: config.stockRules?.closedMarket ?? "wait",
+      // Saved before the last-close limit existed: it was off. The API schema requires the key, so a missing one broke GET /api/strategies.
+      maxLastClosePremiumPct: config.stockRules?.maxLastClosePremiumPct ?? null,
+    },
     config.pricingPolicy,
   );
   return {
