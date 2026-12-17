@@ -23,6 +23,20 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
   market maker's quote at the size, impact and network fee within limits, money able to reach the chain) and ranked by the
   expected cost of one buy. Gold is Tether's XAUt and Paxos' PAXG by their published addresses only. Rules: `AGENTS.md`;
   algorithm and sources: [docs/ASSET_PLACEMENT.md](docs/ASSET_PLACEMENT.md); decision: ADR 0002.
+- **Liquidity in one look (basket editor, Find an asset, `POST /api/liquidity`, MCP `get_liquidity`).** Every token gets a profile
+  from executable quotes at $10, $100, $1k and $10k: a grade (deep, OK, thin, not buyable, market closed), "comfortable up to"
+  (within 0.5% one way, from the buy upward), how far it was tested; pools and volume only as context. Looking measures: a queue
+  measures what the panel shows (and enabled strategies' tokens every 12 h; stocks in the US session), yields to buys and backs
+  off. The basket editor says, per row, when one buy is above the comfortable size, above the limit, or below the network-fee
+  minimum; it never changes a weight. Based on a live study of 127 stock and 30 crypto and gold tokens
+  ([docs/research/2026-12-17-liquidity.md](docs/research/2026-12-17-liquidity.md), ADR 0003).
+
+### Changed
+
+- **Placement's liquidity rule is proven by a quote, not by pools** (ADR 0003): an executable quote at the buy's size, from any
+  venue; pools only as a trust floor and only those against stablecoins and major coins (`TokenMarket.poolsUsd`); the 100×
+  multiple is gone; a buy's cost is the larger of half the round trip and the buy's own impact. Tether's XAUt0 (BNB, Solana)
+  and Paxos' PAXG on Solana are pinned as the issuers' bridged copies.
 
 ### Changed
 

@@ -39,12 +39,14 @@ export const LiquidityProfile = z.object({
   stale: z.boolean(),
   steps: z.array(LiquidityStep),
   /**
-   * The largest measured size up to which every measured size costs at most COMFORT_COST_PCT; null when even the smallest
-   * doesn't. Never extrapolated: "tested up to" says how far it was measured.
+   * The largest measured size, from the buy upward, up to which every measured size costs at most COMFORT_COST_PCT; null when
+   * the size covering the buy doesn't. Never extrapolated: "tested up to" says how far it was measured.
    */
   comfortableUsd: z.number().nullable(),
   /** The same at the placement limit (maxOneWayCostPct). */
   limitUsd: z.number().nullable(),
+  /** That limit, %. */
+  limitPct: z.number(),
   testedUpToUsd: z.number().nullable(),
   /** At the buy size asked about (or $100). */
   grade: LiquidityGrade,
@@ -87,6 +89,7 @@ export function liquidityProfile(chain: ChainKey, token: string, t: Tradability 
     chain,
     token,
     buyUsd,
+    limitPct: limit,
     poolsUsd: opts.market?.poolsUsd ?? null,
     volume24hUsd: opts.market?.volume24hUsd ?? null,
   };
@@ -107,8 +110,11 @@ export function liquidityProfile(chain: ChainKey, token: string, t: Tradability 
   const sizes = [...t.sizes].sort((a, b) => a.usd - b.usd);
   const steps: LiquidityStep[] = sizes.map((s) => ({ usd: s.usd, costPct: FILLS.has(s.status) ? buyCostPct(s) : null, status: s.status }));
   const stale = Date.parse(opts.now) - Date.parse(t.checkedAt) > maxAge;
-  const comfortableUsd = capacity(steps, COMFORT_COST_PCT);
-  const limitUsd = capacity(steps, limit);
+  // Capacity counts from the buy upward: a size below the buy (a $1 quote eaten by fixed costs) says nothing about it.
+  const start = steps.findIndex((x) => x.usd >= buyUsd);
+  const fromBuy = start === -1 ? [] : steps.slice(start);
+  const comfortableUsd = capacity(fromBuy, COMFORT_COST_PCT);
+  const limitUsd = capacity(fromBuy, limit);
   const filled = steps.filter((s) => s.costPct !== null);
   const testedUpToUsd = sizes[sizes.length - 1]?.usd ?? null;
   const marketMaker = sizes.some((s) => FILLS.has(s.status) && isMarketMakerVenue(s.buy?.source ?? null));
@@ -176,13 +182,16 @@ export function basketLiquidityAdvice(
       out.push({ token: row.token, code: "unmeasured", buyUsd, boundUsd: null });
       continue;
     }
-    // The smallest measured size that covers the buy: within the limit only if every size up to it is (a gap ends capacity).
+    // Read at the row's own buy, from the steps: the profile may have been graded at another size.
     const covering = p.steps.find((s) => s.usd >= buyUsd);
-    if (covering && (p.limitUsd === null || p.limitUsd < covering.usd)) {
-      out.push({ token: row.token, code: "above_limit", buyUsd, boundUsd: p.limitUsd });
+    if (!covering) {
+      out.push({ token: row.token, code: "unmeasured", buyUsd, boundUsd: null });
       continue;
     }
-    if (p.comfortableUsd === null || p.comfortableUsd < buyUsd) out.push({ token: row.token, code: "above_comfortable", buyUsd, boundUsd: p.comfortableUsd });
+    // The largest smaller size that is comfortable: what one buy could be capped at.
+    const smaller = p.steps.filter((s) => s.usd < covering.usd && s.costPct !== null && s.costPct <= COMFORT_COST_PCT).at(-1)?.usd ?? null;
+    if (covering.costPct === null || covering.costPct > p.limitPct) out.push({ token: row.token, code: "above_limit", buyUsd, boundUsd: smaller });
+    else if (covering.costPct > COMFORT_COST_PCT) out.push({ token: row.token, code: "above_comfortable", buyUsd, boundUsd: smaller });
   }
   return out;
 }

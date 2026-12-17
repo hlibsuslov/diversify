@@ -22,6 +22,7 @@ import { PROVIDER_NAME } from "@/lib/stocks";
 import { isCheckable } from "@/lib/token-check";
 import { useRepresentations } from "@/hooks/use-tokens";
 import { cn } from "@/lib/utils";
+import { InlineAlert } from "@/components/ui/alert";
 import { adviceText } from "./basket-liquidity";
 import { clampBps } from "./weight-math";
 
@@ -268,7 +269,11 @@ export function LiquidityAdviceLine({
 }) {
   const t = useT();
   const issuers = useIssuerOptions(chain, token, listed, full).length > 0;
-  return <p className={cn("basis-full text-xs", advice.code === "above_limit" ? "text-warning" : "text-muted-foreground")}>{adviceText(advice, t, issuers)}</p>;
+  return (
+    <InlineAlert variant={advice.code === "above_limit" ? "warning" : "info"} className="min-h-0 basis-full py-1 text-xs">
+      <span className="text-muted-foreground">{adviceText(advice, t, issuers)}</span>
+    </InlineAlert>
+  );
 }
 
 /**

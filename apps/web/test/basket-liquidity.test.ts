@@ -21,6 +21,7 @@ const profile = (token: string, over: Partial<LiquidityView> = {}): LiquidityVie
   steps: [step(10, 0.35), step(100, 0.45), step(1_000, 1.2), step(10_000, null)],
   comfortableUsd: 100,
   limitUsd: 1_000,
+  limitPct: 1.5,
   testedUpToUsd: 10_000,
   grade: "ok",
   buyUsd: 100,
@@ -124,7 +125,7 @@ describe("advice per row", () => {
   });
 
   it("says a buy the token can't take at all", () => {
-    expect(at(20_000, { [A]: profile(A), [B]: profile(B) }).get(A)).toEqual({ token: A, code: "above_limit", buyUsd: 10_000, boundUsd: 1_000 });
+    expect(at(20_000, { [A]: profile(A), [B]: profile(B) }).get(A)).toEqual({ token: A, code: "above_limit", buyUsd: 10_000, boundUsd: 100 });
   });
 
   it("says nothing about a token not measured, being measured, or measured long ago", () => {

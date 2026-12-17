@@ -17,6 +17,7 @@ const view = (over: Partial<LiquidityView> = {}): LiquidityView => ({
   steps: [step(10, 0.06), step(100, 0.09), step(1_000, 0.18), step(10_000, 0.4)],
   comfortableUsd: 10_000,
   limitUsd: 10_000,
+  limitPct: 1.5,
   testedUpToUsd: 10_000,
   grade: "deep",
   buyUsd: 100,

@@ -28,7 +28,7 @@ async function openGold(page: Page): Promise<Locator> {
 test("asset finder: every option carries its liquidity, measured by looking, with its table on hover, focus and click", async ({ page }) => {
   const dialog = await openGold(page);
   const result = dialog.getByTestId("placement-result");
-  const deep = chip(result, "Deep · up to $10K");
+  const deep = chip(result, "Deep · up to $10K+");
 
   await test.step("one chip per option, at the chosen buy size; nothing to press to measure", async () => {
     await expect(deep).toBeVisible();
@@ -39,7 +39,7 @@ test("asset finder: every option carries its liquidity, measured by looking, wit
 
   await test.step("hovering shows the cost at each size, how far it was tested, and pools and volume as context", async () => {
     await deep.hover();
-    const popover = table(page, "Deep · up to $10K");
+    const popover = table(page, "Deep · up to $10K+");
     await expect(popover).toBeVisible();
     const rows = popover.getByRole("row");
     await expect(rows).toHaveCount(4);
@@ -57,7 +57,7 @@ test("asset finder: every option carries its liquidity, measured by looking, wit
 
   await test.step("a click keeps the table open; Escape closes the table and leaves the finder", async () => {
     await deep.click();
-    const popover = table(page, "Deep · up to $10K");
+    const popover = table(page, "Deep · up to $10K+");
     await expect(popover).toBeVisible();
     await page.mouse.move(2, 2);
     await expect(popover).toBeVisible();
@@ -67,7 +67,7 @@ test("asset finder: every option carries its liquidity, measured by looking, wit
   });
 
   await test.step("the keyboard shows it on focus, Enter pins it, Escape closes it for good", async () => {
-    const popover = table(page, "Deep · up to $10K");
+    const popover = table(page, "Deep · up to $10K+");
     await deep.focus();
     await page.keyboard.press("Shift+Tab");
     await page.keyboard.press("Tab");
@@ -128,7 +128,7 @@ test("basket editor: a chip on every token row, and at most one advice line at t
   const dialog = page.getByRole("dialog", { name: t("baskets.dialog.editTitle") });
 
   await test.step("every token row has its chip; an old measurement says so and claims nothing", async () => {
-    await expect(chip(basketRow(dialog, 1), "Deep · up to $10K")).toBeVisible();
+    await expect(chip(basketRow(dialog, 1), "Deep · up to $10K+")).toBeVisible();
     await expect(chip(basketRow(dialog, 2), "Deep · up to $1K")).toBeVisible();
     await expect(chip(basketRow(dialog, 3), "Outdated")).toBeVisible();
   });

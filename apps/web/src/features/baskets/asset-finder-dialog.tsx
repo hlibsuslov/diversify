@@ -20,13 +20,13 @@ import { SegmentedControl, SegmentedControlItem } from "@/components/ui/segmente
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ChainIcon } from "@/components/common/chain-icon";
+import { Notice } from "@/components/common/notice";
 import { LiquidityChip } from "@/components/common/liquidity-chip";
 import { useLiquidity, type LiquidityView } from "@/hooks/use-liquidity";
 import { usePlacement, useRepresentations } from "@/hooks/use-tokens";
 import { MAINNET_KEYS, chainName } from "@/lib/chains";
 import { formatCompactUsd, formatPct, normalizeDecimal } from "@/lib/format";
 import { useT } from "@/lib/i18n";
-import { cn } from "@/lib/utils";
 
 const ISSUERS: Record<string, string> = { xstocks: "xStocks", ondo: "Ondo", bstocks: "bStocks", tether: "Tether", paxos: "Paxos" };
 const issuerName = (id: string | null) => (id ? (ISSUERS[id] ?? id) : null);
@@ -140,13 +140,13 @@ function AssetList({ kind, search, onSearch, onPick }: { kind: AssetKind; search
       )}
       {shares && groups.isFetching && rows.length === 0 && <Skeleton className="h-14 w-full" />}
       {rows.length > 0 ? (
-        <ul className="flex flex-col gap-1.5">
+        <ul className="flex flex-col">
           {rows.map((r) => (
-            <li key={r.query}>
+            <li key={r.query} className="border-t border-border/70 first:border-t-0">
               <button
                 type="button"
                 onClick={() => onPick(r)}
-                className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left ring-1 ring-foreground/10 transition-colors hover:bg-muted/60 focus-visible:outline-2 focus-visible:outline-primary"
+                className="flex w-full items-center gap-3 px-1 py-3 text-left transition-colors hover:bg-muted/40 focus-visible:outline-2 focus-visible:outline-primary"
               >
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-sm font-medium">
@@ -262,17 +262,15 @@ function PlacementResult({ placement }: { placement: Placement }) {
             })
           : t(placement.options.some((o) => o.eligible === null) ? "baskets.finder.noneYet" : "baskets.finder.noneFits")}
       </p>
-      <ul className="flex flex-col gap-2">{best.map(card)}</ul>
+      <ul className="flex flex-col">{best.map(card)}</ul>
       {others.length > 0 && (
         <details className="group text-sm">
           <summary className="cursor-pointer text-muted-foreground select-none">{t("baskets.finder.otherNetworks", { count: others.length })}</summary>
-          <ul className="mt-2 flex flex-col gap-2">{others.map(card)}</ul>
+          <ul className="mt-2 flex flex-col">{others.map(card)}</ul>
         </details>
       )}
       {placement.notes.map((n) => (
-        <p key={n} className="text-xs text-muted-foreground">
-          {n}
-        </p>
+        <Notice key={n} title={n} />
       ))}
     </div>
   );
@@ -285,7 +283,7 @@ function OptionCard({ option: o, liquidity, loading }: { option: PlacementOption
   const unknown = o.checks.find((c) => c.ok === null && c.code !== "liquidity" && c.code !== "assessed");
   const deciding = o.checks.find((c) => c.code === "liquidity" && c.ok === true);
   return (
-    <li className={cn("flex flex-col gap-1.5 rounded-xl p-3 ring-1 ring-foreground/10", o.recommended && "bg-accent/40 ring-2 ring-primary/50")}>
+    <li className="flex flex-col gap-1.5 border-t border-border/70 py-3 first:border-t-0">
       <div className="flex flex-wrap items-center gap-2">
         <span className="text-sm font-medium">{issuerName(o.issuer) ?? o.symbol}</span>
         <span className="text-sm text-muted-foreground">{o.symbol}</span>

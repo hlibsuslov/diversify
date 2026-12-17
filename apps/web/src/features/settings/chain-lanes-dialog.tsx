@@ -216,7 +216,7 @@ function ScenarioTable({ result }: { result: LanePreview }) {
     <section className="flex flex-col gap-2">
       <h3 className="text-sm font-medium">{t("settings.crossChain.lanes.scenarios")}</h3>
       <p className="text-xs text-muted-foreground">{t("settings.crossChain.lanes.scenariosHelp", { pct: formatPct(result.maxFeePct) })}</p>
-      <div className="overflow-x-auto rounded-xl ring-1 ring-foreground/10">
+      <div className="overflow-x-auto border-t border-border/70">
         <table className="w-full text-sm">
           <thead>
             <tr className="border-b text-xs text-muted-foreground">
