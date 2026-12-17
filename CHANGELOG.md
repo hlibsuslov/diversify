@@ -9,6 +9,15 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 
 ## [Unreleased]
 
+### Added
+
+- **Basket across chains: a preview (Settings › Cross-chain › Basket across chains, `POST /api/crosschain/lanes/preview`, MCP
+  `preview_chain_lanes`).** For a basket whose weight sits on several chains it splits a deposit of USDT or USDC by chain, prices
+  moving every other chain's share there (Relay, Circle CCTP, a swap into the coin that chain buys with), says which shares wait
+  for an amount worth moving, and shows the same basket fed from every stablecoin of its chains at $2 to $1,000, now and over
+  time. Arithmetic over a route model fitted from 60 read-only Relay quotes (2026-12-17); moves between chains are priced, not
+  run. The protocol for running them, in phases: [docs/CHAIN_LANES.md](docs/CHAIN_LANES.md).
+
 ### Changed
 
 - **Stock buys go through USDC when that fills them better (Solana, the "USDC leg").** JupiterZ market makers quote xStocks and

@@ -1,5 +1,28 @@
 # HANDOFF
 
+## 2026-12-17 21:55 — Claude Code (Opus 5.5), `feat/chain-agnostic-funding` (от `main` @ 73b55dd)
+
+**Что сделано**
+- Исследование «корзина без привязки к сети и монете»: 60 живых read-only котировок Relay (USDT/USDC × Ethereum/BNB/Solana,
+  $10 и $1000, ничего не подписано), документация Relay, deBridge, CCTP, USDT0. Итог и протокол — `docs/CHAIN_LANES.md`
+  (инварианты, поток депозита, проверки перед подписью Relay, доставка на два адреса, фазы 2–6, риски, таблицы стоимостей).
+- Фаза 1 (только чтение): `packages/shared/src/lanes.ts` — чистый планировщик (`planLanes`, `previewLanes`, `minTransferUsd`),
+  `lane-routes.ts` — модель маршрутов, подогнанная по замерам (фикстура `apps/server/test/fixtures/relay-quotes-2026-12-17.jsonl`);
+  `POST /api/crosschain/lanes/preview` (любой ключ), MCP `preview_chain_lanes`, в панели Settings › Cross-chain › «Basket across
+  chains» (вес по сетям, депозит, разбивка, что ждёт, таблица «стоимость со временем» по 6 активам; 360 px проверено).
+- Проверки: biome ci, tsc — ок; server 2425 + новые lanes 16, mcp 193, web 790, e2e mock+mobile 172/172.
+
+**Что дальше**
+- Фаза 2 по `docs/CHAIN_LANES.md`: схема v19 (элементы корзины с `chain`, `strategy_lanes`, `credits.reserved_for_lane`),
+  scheduler по «lane view», split в `planDeposit`, редактор корзины со всеми сетями. Затем фаза 3 — адаптер Relay с проверками.
+- Codex `-Cyber` ревью не делалось: лимит до 2026-12-19 10:11; изменение только читает и считает, денег не двигает.
+- PR в `main` — по решению владельца.
+
+**Открытые вопросы**
+- Порог `maxBridgeFeePct` 0.5% задаёт цену мелких депозитов (≈ лимит × доля вне сети депозита); нужен ли отдельный лимит для
+  lane-переводов. Ниже ~0.12% USDT из BNB в Solana не переезжает никогда (разница курса USDT/USDC).
+- Relay без ключа отдаёт ~3 котировки в минуту: для фазы 3 нужен ключ (бесплатный, по запросу) или редкие котировки.
+
 ## 2026-12-17 15:00 — Claude Code (Opus 5.5), стек issue #48 поверх `feat/pricing-policy-ux`
 
 Ветки (каждая — следующая фаза, будущий отдельный PR): `feat/usdc-leg` (фаза 1) → `feat/issuer-alternatives` (2) →
