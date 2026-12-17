@@ -7,11 +7,23 @@ import { useStrategyReadiness } from "@/hooks/use-strategies";
 import { formatUsd, timeUntil } from "@/lib/format";
 import { useT } from "@/lib/i18n";
 import { basketStatus, READINESS_STATUS, readinessGroups } from "./overview-model";
+import { useMarketClock } from "@/hooks/use-market";
+import { cn } from "@/lib/utils";
+import { holdDetail, nextBuyOfWindow, nextBuyShort, nextBuyText } from "./policy-model";
+import { nowOnSchedule } from "./policy-schedule";
+import { ScheduleStrip } from "./policy-strip";
 
 /** One token behind a reason: its icon and symbol, what the next batch plans for it or when it is checked again. */
 function TokenRow({ strategy, asset }: { strategy: Strategy; asset: AssetReadiness }) {
   const t = useT();
   const symbol = asset.symbol ?? t("home.recent.token");
+  // A token set aside says its numbers (the premium against the limit, the smallest buy that would pass) before when it is looked at again.
+  const side =
+    asset.plannedUsd !== null
+      ? formatUsd(asset.plannedUsd)
+      : [holdDetail(asset.hold), asset.nextCheckAt ? t("strategies.readiness.nextCheck", { when: timeUntil(asset.nextCheckAt) }) : null]
+          .filter(Boolean)
+          .join(" · ") || null;
   return (
     <li className="flex items-center gap-2.5 text-sm">
       {asset.token === "cash" ? (
@@ -20,13 +32,7 @@ function TokenRow({ strategy, asset }: { strategy: Strategy; asset: AssetReadine
         <TokenIcon chain={strategy.chain} asset={asset.token} symbol={asset.symbol ?? undefined} size="sm" />
       )}
       <span className="min-w-0 flex-1 truncate font-medium">{symbol}</span>
-      <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
-        {asset.plannedUsd !== null
-          ? formatUsd(asset.plannedUsd)
-          : asset.nextCheckAt
-            ? t("strategies.readiness.nextCheck", { when: timeUntil(asset.nextCheckAt) })
-            : null}
-      </span>
+      <span className="min-w-0 shrink text-right text-xs text-muted-foreground tabular-nums">{side}</span>
     </li>
   );
 }
@@ -39,6 +45,7 @@ function TokenRow({ strategy, asset }: { strategy: Strategy; asset: AssetReadine
 export function TokenReadiness({ strategy }: { strategy: Strategy }) {
   const t = useT();
   const { data, isPending, isError } = useStrategyReadiness(strategy.id);
+  const clock = useMarketClock();
   if (isPending)
     return (
       <div className="flex flex-col gap-3" role="status" aria-label={t("strategies.readiness.title")}>
@@ -57,7 +64,13 @@ export function TokenReadiness({ strategy }: { strategy: Strategy }) {
   const pot = strategy.state.potUsd ?? 0;
   const basketNeeds = data.basketMinimum?.batchUsd ?? null;
   // The engine's own wording, once each, for Technical details.
-  const raw = [data.potReason, ...data.assets.map((a) => (a.reason && a.reason !== data.potReason ? `${a.symbol ?? a.token}: ${a.reason}` : null))];
+  const raw = [
+    data.potReason,
+    data.stockWindow?.note ?? null,
+    ...data.assets.map((a) => (a.reason && a.reason !== data.potReason ? `${a.symbol ?? a.token}: ${a.reason}` : null)),
+  ];
+  // What the strategy's policy lets its stock buys do now, from the server's own reading of its window.
+  const stockNext = data.stockWindow ? nextBuyOfWindow(data.stockWindow) : null;
   const reasons = [...new Set(raw.filter((r): r is string => Boolean(r)))];
   const label = (state: AssetReadinessState) => t(`strategies.readiness.label.${state}`);
 
@@ -92,6 +105,18 @@ export function TokenReadiness({ strategy }: { strategy: Strategy }) {
             </span>
           )}
         </div>
+        {stockNext && (
+          <div className="flex flex-col gap-1.5 pt-1">
+            <p className="flex items-center justify-between gap-3 text-xs text-muted-foreground">
+              <span>{t("strategies.stockWait.label")}</span>
+              <span aria-hidden="true" className={cn("tabular-nums", stockNext.now && "font-medium text-foreground")}>
+                {nextBuyShort(stockNext, clock.now)}
+              </span>
+              <span className="sr-only">{nextBuyText(stockNext, clock.now)}</span>
+            </p>
+            {clock.coverage && <ScheduleStrip policy={strategy.pricingPolicy} coverage={clock.coverage} marker={nowOnSchedule(clock.now)} />}
+          </div>
+        )}
         {/* Everything ready is the one message; otherwise the reasons below say it, each with its count. */}
         {status === "ready" && <FinancialStatus state="ready">{t("strategies.readiness.allReady")}</FinancialStatus>}
         {ready < total && (

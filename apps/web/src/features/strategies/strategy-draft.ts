@@ -74,6 +74,8 @@ export interface StrategyDraft {
   unavailableFunds: "keep" | "redistribute";
   /** Percent; blank = no limit. */
   stockPremium: string;
+  /** ANY_TIME_DEX only. Percent: the most the DEX price may be above the share's last close while no share price exists; blank = off. */
+  stockLastClosePremium: string;
   minDepositUsd: string;
   minTradeUsd: string;
   maxTradeUsd: string;
@@ -147,6 +149,7 @@ export const emptyDraft = (walletId = ""): StrategyDraft => ({
   feeLevel: "economy",
   pricingPolicy: DEFAULT_PRICING_POLICY,
   stockPremium: "2",
+  stockLastClosePremium: "",
   stockClosedMarket: "wait",
   legacyLastClose: false,
   unavailableFunds: "keep",
@@ -171,9 +174,14 @@ export const emptyDraft = (walletId = ""): StrategyDraft => ({
 
 /**
  * The form a brand-new strategy opens with: purchases go to an address the owner picks (none is picked for them, so Save waits
- * for one); "keep in the wallet" stays a choice. `emptyDraft` stays the neutral base saved strategies are read onto.
+ * for one); "keep in the wallet" stays a choice. Its stock pricing policy is the owner's default from Settings (the shared
+ * constant while those load). `emptyDraft` stays the neutral base saved strategies are read onto.
  */
-export const newStrategyDraft = (walletId = ""): StrategyDraft => ({ ...emptyDraft(walletId), destMode: "forward" });
+export const newStrategyDraft = (walletId = "", pricingPolicy: PricingPolicy = DEFAULT_PRICING_POLICY): StrategyDraft => ({
+  ...emptyDraft(walletId),
+  destMode: "forward",
+  pricingPolicy,
+});
 
 const str = (n: number | null) => (n === null ? "" : String(n));
 
@@ -208,6 +216,7 @@ export function draftFromStrategy(s: Strategy): StrategyDraft {
     feeLevel: s.feeLevel,
     pricingPolicy: s.pricingPolicy,
     stockPremium: str(s.stockRules.maxPremiumPct),
+    stockLastClosePremium: str(s.stockRules.maxLastClosePremiumPct ?? null),
     stockClosedMarket: s.stockRules.closedMarket ?? "wait",
     legacyLastClose: s.stockRules.closedMarket === "last_close",
     unavailableFunds: s.unavailableFunds ?? "keep",
@@ -290,6 +299,10 @@ export function buildInput(d: StrategyDraft): { input: StrategyInput | null; err
   if (premium !== null && (!Number.isFinite(premium) || premium < 0.1 || premium > 50)) errors.stockPremium = tNow("strategies.errors.premium");
   // Every policy but the strict one rests on a share price to check a buy against: no limit, no policy.
   else if (premium === null && needsPremiumLimit(d.pricingPolicy)) errors.stockPremium = tNow("strategies.errors.premiumNeeded");
+  // Only ANY_TIME_DEX has this guard; a value left in the form under another policy is not sent, so it is not checked either.
+  const lastClose = d.pricingPolicy === "ANY_TIME_DEX" ? parseNum(d.stockLastClosePremium) : null;
+  if (lastClose !== null && (!Number.isFinite(lastClose) || lastClose < 0.1 || lastClose > 50))
+    errors.stockLastClosePremium = tNow("strategies.errors.lastClose");
   const maxAssetsText = d.maxAssetsPerBuy.trim().toLowerCase();
   const maxAssets = maxAssetsText === "" ? "auto" : maxAssetsText === "all" ? "all" : Number(maxAssetsText);
   if (maxAssets !== "auto" && maxAssets !== "all" && (!Number.isInteger(maxAssets) || maxAssets < 1 || maxAssets > 20))
@@ -332,6 +345,7 @@ export function buildInput(d: StrategyDraft): { input: StrategyInput | null; err
       tradingHours: legacyHoursOf(d.pricingPolicy),
       maxPremiumPct: premium,
       closedMarket: d.pricingPolicy === "TWENTY_FOUR_SEVEN_VERIFIED" ? d.stockClosedMarket : "wait",
+      maxLastClosePremiumPct: lastClose,
     },
     unavailableFunds: d.unavailableFunds,
     minDepositUsd: usd.minDepositUsd,

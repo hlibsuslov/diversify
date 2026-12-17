@@ -22,9 +22,10 @@ test("token readiness: a strategy shows how many tokens are ready and why the ot
 
 test("token readiness: a strategy with money in its pot has every token ready", async ({ page }) => {
   await page.goto("/strategies");
-  await page.getByRole("button", { name: "Daily stocks and blue chips", exact: true }).click();
+  // (The stocks strategy has TSLAx set aside for its premium, see the pricing policy scenarios.)
+  await page.getByRole("button", { name: "Daily BNB DeFi", exact: true }).click();
   const readiness = page.getByRole("region", { name: t("strategies.readiness.title") });
-  await expect(readiness.getByRole("meter", { name: t("strategies.readiness.summary", { ready: 3, total: 3 }) })).toBeVisible();
+  await expect(readiness.getByRole("meter", { name: t("strategies.readiness.summary", { ready: 2, total: 2 }) })).toBeVisible();
   await expect(readiness).toContainText(t("strategies.readiness.allReady"));
   await expect(readiness.getByRole("list")).toHaveCount(0);
 });

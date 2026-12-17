@@ -43,6 +43,7 @@ import {
   KillSwitchChange,
   LIVE_CONFIRM_PHRASE,
   ManualTrade,
+  MarketStatus,
   NATIVE,
   Overview,
   PasswordChange,
@@ -65,6 +66,8 @@ import {
   StrategyFund,
   StrategyFundResult,
   StrategyInput,
+  PricingPolicyApply,
+  PricingPolicyApplyResult,
   PrimaryWallet,
   PrimaryWallets,
   TransferRequest,
@@ -277,7 +280,11 @@ export const ROUTES: Record<string, RouteContract> = {
     declared: "Settings",
     schema: Settings,
     input: SettingsPatch,
-    samples: () => [{ path: "/settings", body: { maxDepositAgeSec: 3600, globalDailyCapUsd: 500, gasTopUp: { enabled: true, refillMultiple: 3 } } }],
+    samples: () => [
+      { path: "/settings", body: { maxDepositAgeSec: 3600, globalDailyCapUsd: 500, gasTopUp: { enabled: true, refillMultiple: 3 } } },
+      // The default pricing policy of new strategies, changed on its own.
+      { path: "/settings", body: { defaultPricingPolicy: "STRICT_MARKET_HOURS" } },
+    ],
   },
   "PATCH /settings/sources": {
     declared: "Settings",
@@ -556,6 +563,18 @@ export const ROUTES: Record<string, RouteContract> = {
   },
   "DELETE /strategies/:id": { declared: "Ok", schema: Ok, samples: (s) => [{ path: `/strategies/${pick(s.strategies, "strategy").id}` }] },
   "GET /primary-wallets": { declared: "PrimaryWallets", schema: PrimaryWallets, samples: () => [{ path: "/primary-wallets" }] },
+  "GET /market": { declared: "MarketStatus", schema: MarketStatus, samples: () => [{ path: "/market" }] },
+  "POST /strategies/pricing-policy": {
+    declared: "PricingPolicyApplyResult",
+    schema: PricingPolicyApplyResult,
+    input: PricingPolicyApply,
+    samples: () => [
+      // The preview (the default), the same for named strategies, then the change itself.
+      { path: "/strategies/pricing-policy", body: { policy: "STRICT_MARKET_HOURS" } },
+      { path: "/strategies/pricing-policy", body: { policy: "EXTENDED_HOURS", strategyIds: ["s_mix"], dryRun: true } },
+      { path: "/strategies/pricing-policy", body: { policy: "TWENTY_FOUR_SEVEN_VERIFIED", dryRun: false } },
+    ],
+  },
   "GET /transfer-requests": {
     declared: "z.array(TransferRequest)",
     schema: z.array(TransferRequest),
