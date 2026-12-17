@@ -5,15 +5,16 @@ import { REFERENCE_HOLDS } from "../engine/asset-health.ts";
 import { representations } from "../engine/execution-mode.ts";
 import { isClosed } from "../engine/lifecycle.ts";
 import { configFingerprint } from "../engine/replan.ts";
-import { requireOwner, type ZodApi } from "./http.ts";
+import { requireAdmin, type ZodApi } from "./http.ts";
 import { replanAfterChange } from "./routes-replan.ts";
 
 /**
  * The pricing policy across strategies:
  *
  *   POST /api/strategies/pricing-policy   { policy, strategyIds?, dryRun } (dryRun by default): which strategies a policy would
- *                                         change, and with dryRun false, set it on them (owner only: it decides when and at what
- *                                         price money becomes stocks). Each change replans the strategy's unsigned buys.
+ *                                         change, and with dryRun false, set it on them (the admin scope, as an edit of one
+ *                                         strategy's policy is: this is that edit, many at once). Each change replans the strategy's
+ *                                         unsigned buys.
  */
 
 const UNSIGNED = ["pending", "quoted", "held"] as const;
@@ -60,7 +61,7 @@ export function releaseStaleHolds(app: App, before: StrategyRow, after: Strategy
 export function registerPricingRoutes(r: ZodApi, app: App): void {
   r.post("/api/strategies/pricing-policy", { schema: { body: PricingPolicyApply, response: { 200: PricingPolicyApplyResult } } }, async (req) => {
     const { policy, strategyIds, dryRun } = req.body;
-    if (!dryRun) requireOwner(req, "changing when and at what price strategies buy stocks");
+    if (!dryRun) requireAdmin(req);
     const wanted = strategyIds ? new Set(strategyIds) : null;
     const targets = app.store.listStrategies().filter((s) => !isClosed(s) && (wanted ? wanted.has(s.id) : holdsStocks(app, s)));
     const unsigned = app.store.executionsByStatus([...UNSIGNED]).filter((e) => e.kind === "auto_buy");
