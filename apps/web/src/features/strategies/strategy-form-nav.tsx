@@ -11,6 +11,7 @@ const LABEL = {
   source: "strategies.source.title",
   allocation: "strategies.allocation.title",
   timing: "strategies.timing.label",
+  stocks: "strategies.stockPolicy.title",
   destination: "strategies.destination.title",
   fee: "strategies.fee.label",
   advanced: "strategies.advanced.title",
@@ -27,11 +28,14 @@ export interface SummaryValue {
  * edits and an alert icon an error, and the link's name says both in words. Beside the form on wide screens, under it on phones.
  */
 export function StrategySummaryNav({
+  sections = FORM_SECTIONS,
   marks,
   values,
   onJump,
   className,
 }: {
+  /** The groups to list; all of them when left out. */
+  sections?: readonly FormSection[];
   marks: Record<FormSection, SectionMark>;
   values: Record<FormSection, SummaryValue>;
   onJump: (section: FormSection) => void;
@@ -42,7 +46,7 @@ export function StrategySummaryNav({
     <nav aria-label={t("strategies.form.sections")} className={cn("flex flex-col gap-1 rounded-2xl border bg-card p-2", className)}>
       <h3 className="px-3 pt-2 pb-1 text-sm font-semibold">{t("strategies.summary.label")}</h3>
       <ul className="flex flex-col">
-        {FORM_SECTIONS.map((section) => {
+        {sections.map((section) => {
           const { changed, invalid } = marks[section];
           const label = t(LABEL[section]);
           const value = values[section];

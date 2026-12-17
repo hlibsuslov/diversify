@@ -37,7 +37,7 @@ export async function checkBuys(app: App, s: StrategyRow, w: WalletRow, plan: Ba
       leg: buy.leg,
       kept: buy.kept,
     };
-    const held = app.executor.health.blocked(s.chain, buy.token);
+    const held = app.executor.health.blockedFor(s.chain, buy.token, s);
     if (buy.kept || held) {
       const reason =
         held?.reason ??

@@ -23,6 +23,7 @@ import { activeBasketOf, BasketMix } from "./basket-mix";
 import { onTargetText, speedWord } from "./holdings-table";
 import { LastBuys } from "./last-buys";
 import { nextBuyShape, potProgress, strategyActivity } from "./overview-model";
+import { StockPolicyLine } from "./stock-policy-line";
 import { StrategyPreview } from "./strategy-preview";
 import { isClosing, potTarget } from "./strategy-state";
 import { Heading, IconTile } from "./strategy-ui";
@@ -45,7 +46,7 @@ function Metric({ label, children, className }: { label: React.ReactNode; childr
  * The strategy in a few seconds: money collected, tokens ready to buy, how many assets, how it buys; whether it runs and when the
  * next buy is; the engine's own reason for waiting only on request.
  */
-function SummaryCard({ strategy, assetCount }: { strategy: Strategy; assetCount: number | null }) {
+function SummaryCard({ strategy, baskets, assetCount }: { strategy: Strategy; baskets: Basket[]; assetCount: number | null }) {
   const t = useT();
   const { state } = strategy;
   const readiness = useStrategyReadiness(strategy.id);
@@ -118,6 +119,7 @@ function SummaryCard({ strategy, assetCount }: { strategy: Strategy; assetCount:
           )}
         </dl>
       </div>
+      <StockPolicyLine strategy={strategy} baskets={baskets} className="text-sm" />
       {state.pot.length > 0 && (
         <ul className="flex flex-wrap gap-x-4 gap-y-1.5 text-sm" aria-label={t("strategies.status.pot")}>
           {state.pot.map((p) => (
@@ -299,7 +301,7 @@ export function StrategyOverview({ strategy, baskets, previewOpen, onPreviewOpen
   }
   return (
     <div className="flex flex-col gap-4">
-      <SummaryCard strategy={strategy} assetCount={assetCount} />
+      <SummaryCard strategy={strategy} baskets={baskets} assetCount={assetCount} />
       {/* Three columns once the window is wide: the next buy, what happened, then whether the basket is ready and where the
           bought assets go, stacked so the three columns end at about the same height. */}
       <div className="grid gap-4 md:grid-cols-2 md:items-start lg:grid-cols-3">

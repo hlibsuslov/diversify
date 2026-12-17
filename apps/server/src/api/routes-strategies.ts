@@ -12,7 +12,6 @@ import {
   CHAINS,
   ChainKey,
   DEFAULT_EXECUTION_MODE,
-  DEFAULT_PRICING_POLICY,
   diffBasket,
   FundingSource,
   GasStatus,
@@ -50,6 +49,7 @@ import { addressBook } from "../engine/address-book.ts";
 import { isClosed, lifecycleOf } from "../engine/lifecycle.ts";
 import { registerLifecycleRoutes } from "./routes-lifecycle.ts";
 import { planState, registerReplanRoutes, replanAfterChange } from "./routes-replan.ts";
+import { registerPricingRoutes, releaseStaleHolds } from "./routes-pricing.ts";
 import { configFingerprint, configVersion } from "../engine/replan.ts";
 import { accountSetupTransactions, chooseDelivery, sameAddress } from "../engine/delivery.ts";
 import { buildDirectRoute } from "../engine/direct-route.ts";
@@ -229,13 +229,16 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
     // A policy that lets stocks be bought outside the regular session rests on a price to check them against: no premium limit, no policy.
     // A strategy saved before policies existed keeps saving as it is (an edit of its name must not fail on it): the check applies to new
     // strategies and to an edit that changes the policy or the premium limit.
+    // The policy named (a new strategy gets the owner's default filled in before it is checked). The older two-field form alone
+    // (tradingHours, closedMarket) is read as it always was.
+    const policy = input.pricingPolicy;
     const pricingUnchanged =
-      existing !== undefined && existing.pricingPolicy === input.pricingPolicy && existing.stockRules.maxPremiumPct === input.stockRules.maxPremiumPct;
-    if (!pricingUnchanged && input.pricingPolicy && needsPremiumLimit(input.pricingPolicy) && input.stockRules.maxPremiumPct === null)
+      existing !== undefined && existing.pricingPolicy === policy && existing.stockRules.maxPremiumPct === input.stockRules.maxPremiumPct;
+    if (!pricingUnchanged && policy && needsPremiumLimit(policy) && input.stockRules.maxPremiumPct === null)
       throw new HttpError(
         400,
         "bad_stock_rules",
-        `The pricing policy ${input.pricingPolicy} needs a premium limit (stockRules.maxPremiumPct): without one there is no share price to check a buy against`,
+        `The pricing policy ${policy} needs a premium limit (stockRules.maxPremiumPct): without one there is no share price to check a buy against`,
         "Set stockRules.maxPremiumPct (default 2), or use STRICT_MARKET_HOURS.",
       );
     return w.chain;
@@ -295,19 +298,13 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
     },
     async (req) => {
       requireAdmin(req);
-      const chain = validateStrategy(req.body);
-      assertDestinationAllowed(req, chain, { mode: "hold" }, req.body.destination);
-      // A new strategy starts on the adaptive mode and on buying at once (ANY_TIME_DEX) unless it asks for others (older ones keep
-      // what they always did).
-      const s = app.store.saveStrategy(
-        null,
-        chain,
-        normalize(chain, {
-          ...req.body,
-          executionMode: req.body.executionMode ?? DEFAULT_EXECUTION_MODE,
-          ...(namesPolicy.has(req) ? {} : { pricingPolicy: DEFAULT_PRICING_POLICY }),
-        }),
-      );
+      // A new strategy starts on the adaptive mode and on the owner's default pricing policy (Settings → Trading; ANY_TIME_DEX until
+      // changed) unless it asks for others (older ones keep what they always did). The default is filled in before the checks, so a
+      // default that needs a premium limit is refused without one like a named policy is.
+      const body: StrategyInput = namesPolicy.has(req) ? req.body : { ...req.body, pricingPolicy: app.store.getSettings().defaultPricingPolicy };
+      const chain = validateStrategy(body);
+      assertDestinationAllowed(req, chain, { mode: "hold" }, body.destination);
+      const s = app.store.saveStrategy(null, chain, normalize(chain, { ...body, executionMode: body.executionMode ?? DEFAULT_EXECUTION_MODE }));
       app.bus.log("info", "strategies", `Strategy '${s.name}' created (${s.enabled ? "enabled" : "disabled"})`);
       return view(s);
     },
@@ -368,6 +365,8 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
     // A change of what a plan depends on (basket, weights, how many tokens a batch buys, price and session rules, fees, DEX,
     // wallet, destination) retires the plans made before it; a new name or schedule changes nothing (replan.ts).
     if (configFingerprint(app.store, s) !== before) replanAfterChange(app, s, "a change of its configuration");
+    // Tokens set aside under the old stock pricing rules are looked at again now, not at the old rules' next check.
+    releaseStaleHolds(app, existing, s);
     return view(app.store.getStrategy(s.id)!);
   });
 
@@ -422,6 +421,7 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
 
   registerLifecycleRoutes(r, app, async (id) => view(strategyOr404(id)));
   registerReplanRoutes(r, app);
+  registerPricingRoutes(r, app);
 
   /** Spend the pot now, ignoring the schedule, minimum batch and fee guard. */
   r.post("/api/strategies/:id/run-now", { schema: { params: IdParam, response: { 200: z.object({ executions: z.number() }) } } }, async (req) => {

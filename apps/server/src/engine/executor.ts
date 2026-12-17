@@ -311,7 +311,10 @@ export class Executor {
     if (opens) return this.waitForSession(e, PRE_SIGN, opens, e.attempts);
     // A token set aside (no route, no reference price, …) is not asked about again before its next check: the buy goes straight
     // back to the pot, so one token that can't be bought costs no quotes and holds up nothing else.
-    const blocked = e.kind === "auto_buy" && isPotFunded(e) && e.txs.length === 0 && e.assetOut ? this.health.blocked(e.chain, e.assetOut) : null;
+    const blocked =
+      e.kind === "auto_buy" && isPotFunded(e) && e.txs.length === 0 && e.assetOut
+        ? this.health.blockedFor(e.chain, e.assetOut, e.strategyId ? this.store.getStrategy(e.strategyId) : null)
+        : null;
     if (blocked) {
       const until = new Date(blocked.nextCheckAt).toISOString().slice(0, 16).replace("T", " ");
       throw new DeferError(`${blocked.reason ?? "the token can't be bought right now"} (checked again after ${until} UTC)`, { scope: "none" });
@@ -1459,6 +1462,7 @@ export class Executor {
         class: hold.class,
         reason,
         ...(hold.untilMs !== undefined ? { untilMs: hold.untilMs } : {}),
+        ...(hold.detail ? { detail: hold.detail } : {}),
       });
       return;
     }

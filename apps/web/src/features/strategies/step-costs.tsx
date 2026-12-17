@@ -1,5 +1,5 @@
-import type { ChainKey, DexId, PricingPolicy } from "@diversify/shared";
-import { CHAINS, PRICING_POLICIES } from "@diversify/shared";
+import type { ChainKey, DexId } from "@diversify/shared";
+import { CHAINS } from "@diversify/shared";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useBuyFee } from "@/hooks/use-wallets";
 import { dexName } from "@/lib/chains";
@@ -8,12 +8,6 @@ import { useT } from "@/lib/i18n";
 import type { DraftErrors, StrategyDraft } from "./strategy-draft";
 import { PercentField, UsdField } from "./step-fields";
 import { SettingRow } from "./strategy-ui";
-
-/** What the selected basket(s) contain: drives the tokenized-stocks section. */
-export interface StockContext {
-  hasStocks: boolean;
-  mixed: boolean;
-}
 
 interface Props {
   draft: StrategyDraft;
@@ -160,60 +154,6 @@ export function VenueFields({ draft, chain, onChange }: Pick<Props, "draft" | "o
         </SelectContent>
       </Select>
     </SettingRow>
-  );
-}
-
-/** Rules for tokenized-stock buys. */
-export function StockFields({ draft, errors, stocks, onChange }: Props & { stocks: StockContext }) {
-  const t = useT();
-  return (
-    <>
-      {stocks.mixed && <p className="text-xs text-muted-foreground">{t("strategies.costs.mixed")}</p>}
-      <SettingRow id="s-stock-policy" label={t("strategies.costs.policy")} help={t(`strategies.policy.${draft.pricingPolicy}.help`)}>
-        <Select value={draft.pricingPolicy} onValueChange={(pricingPolicy) => onChange({ pricingPolicy: pricingPolicy as PricingPolicy })}>
-          <SelectTrigger id="s-stock-policy" className="w-full" aria-describedby="s-stock-policy-help">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectGroup>
-              {PRICING_POLICIES.map((policy) => (
-                <SelectItem key={policy} value={policy}>
-                  {t(`strategies.policy.${policy}.name`)}
-                </SelectItem>
-              ))}
-            </SelectGroup>
-          </SelectContent>
-        </Select>
-      </SettingRow>
-      {draft.pricingPolicy === "EXTENDED_HOURS" && <p className="text-xs text-muted-foreground">{t("strategies.policy.extendedNote")}</p>}
-      {draft.pricingPolicy === "TWENTY_FOUR_SEVEN_VERIFIED" && draft.legacyLastClose && (
-        <SettingRow id="s-stock-closed" label={t("strategies.costs.closedMarket")} help={t("strategies.help.closedMarket")}>
-          <Select
-            value={draft.stockClosedMarket}
-            onValueChange={(stockClosedMarket) => onChange({ stockClosedMarket: stockClosedMarket as StrategyDraft["stockClosedMarket"] })}
-          >
-            <SelectTrigger id="s-stock-closed" className="w-full">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectGroup>
-                <SelectItem value="wait">{t("strategies.costs.closedWait")}</SelectItem>
-                <SelectItem value="last_close">{t("strategies.costs.closedLastClose")}</SelectItem>
-              </SelectGroup>
-            </SelectContent>
-          </Select>
-        </SettingRow>
-      )}
-      <PercentField
-        id="s-stock-premium"
-        label={t("strategies.costs.premium")}
-        help={t("strategies.help.stockPremium")}
-        placeholder={t("strategies.fields.noLimit")}
-        value={draft.stockPremium}
-        error={errors.stockPremium}
-        onChange={(stockPremium) => onChange({ stockPremium })}
-      />
-    </>
   );
 }
 

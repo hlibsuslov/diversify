@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { BaseUnits } from "./api.ts";
 import { ChainKey } from "./chains.ts";
+import { StockBuyWindow } from "./pricing-policy.ts";
 
 /** Whether a token can be bought on its chain right now (the engine's per-token availability). */
 export const AssetStatus = z.object({
@@ -215,11 +216,15 @@ export const AssetReadiness = z.object({
   minimum: AssetMinimum.optional(),
   /** The token actually bought for this basket item right now when it is an alternative of the item's primary token (logical baskets). */
   boughtAs: z.string().optional(),
+  /** Why it is set aside, in numbers where there are some: the premium found against the limit, the smallest buy that would pass. */
+  hold: z.object({ code: z.string(), premiumPct: z.number().optional(), limitPct: z.number().nullable().optional(), minUsd: z.number().optional() }).optional(),
 });
 export type AssetReadiness = z.infer<typeof AssetReadiness>;
 
 export const StrategyReadiness = z.object({
   strategyId: z.string(),
+  /** The basket holds a stock: when its policy lets the next stock buy run, and how its price is checked then. */
+  stockWindow: StockBuyWindow.nullable().optional(),
   /** Why the pot waits as a whole (schedule, minimum batch, fee floor), or null when a batch would be planned now. */
   potReason: z.string().nullable(),
   /** Per input asset: what the pot holds (available) and what open buys hold (reserved). */

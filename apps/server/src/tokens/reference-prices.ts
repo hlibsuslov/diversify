@@ -1,8 +1,8 @@
-import type { PricingPolicy, ProviderStatus, StockInfo, Token } from "@diversify/shared";
+import { marketPhaseAt, nextPolicyBuy, type PricingPolicy, type ProviderStatus, type ReferenceCoverage, type StockInfo, type Token } from "@diversify/shared";
 import { z } from "zod";
 import type { Store } from "../db/store.ts";
 import { Breaker } from "../lib/backoff.ts";
-import { isUsMarketOpen, nextUsExtendedOpen, nextUsMarketOpen, usSessionAt } from "../engine/market-hours.ts";
+import { isUsMarketOpen, usSessionAt } from "../engine/market-hours.ts";
 import { NO_EXTENDED_SOURCE, type PricingCheck } from "../engine/pricing-policy.ts";
 import { createPacer, getJson } from "./providers/http.ts";
 import { readXStockPrice } from "./providers/xstocks.ts";
@@ -16,6 +16,9 @@ import { readXStockPrice } from "./providers/xstocks.ts";
  * - A quote has two times: when the source set it (Pyth's publish_time) and when it was fetched. The issuer API gives no quote time,
  *   so its quote counts as current only while the US session or, as it prices them, pre-market and after-hours are running; at
  *   night and on weekends it is the last close, which is not a price for a token that trades around the clock. Pyth's equity feed stops publishing outside the session, so its quote ages out by itself.
+ * - Overnight (20:00 to 04:00 New York, into a trading day) the issuer trades 24/5 (its API: tradingHoursMode "TwentyFourFive",
+ *   a period "overnight" with its own order limits), but its quote still carries no time. It counts as current overnight only
+ *   while it has moved away from the last quote the same source gave in the session before: an unchanged quote is the close.
  * - Two current quotes that disagree by more than MAX_DIVERGENCE_PCT mean one is wrong: no reference (the buy waits).
  * - A strategy's pricing policy (shared/pricing-policy.ts) narrows what counts: EXTENDED_HOURS takes only sources that price
  *   pre-market and after-hours (`extendedHours`: the issuer API); ADAPTIVE outside the regular
@@ -63,6 +66,8 @@ export interface ReferenceProvider {
   readonly configured: boolean;
   /** The source prices the share in pre-market and after-hours as well (its quotes carry a time and are current then). */
   readonly extendedHours?: boolean;
+  /** The source may price the share overnight too: its quote then counts only while it moves (see the service). */
+  readonly overnight?: boolean;
   supports(token: Token): boolean;
   /** Null: the source has no price for it right now (an answer, not a failure). Throws on failure. */
   fetch(token: Token): Promise<RawQuote | null>;
@@ -80,8 +85,10 @@ export class XStocksReference implements ReferenceProvider {
   readonly id = "xstocks";
   readonly label = "xStocks (issuer API)";
   readonly configured = true;
-  /** The issuer API's quote follows the share in pre-market and after-hours (it moves minute to minute then), not overnight. */
+  /** The issuer API's quote follows the share in pre-market and after-hours (it moves minute to minute then). */
   readonly extendedHours = true;
+  /** The issuer trades 24/5 with an overnight period: its quote may follow the share overnight, counted only while it moves. */
+  readonly overnight = true;
   supports(token: Token): boolean {
     return issuerSymbol(token) !== null;
   }
@@ -189,9 +196,15 @@ export class ReferencePriceService {
     const now = this.now();
     const session = usSessionAt(new Date(now));
     const open = session === "regular";
+    const phase = marketPhaseAt(new Date(now));
     // An untimed quote stands for the price now in the regular session, and in pre-market and after-hours too when its source
-    // prices those hours (the issuer API's quote moves with them).
-    const live = (source: string) => open || ((session === "pre" || session === "post") && this.coversExtendedHours(source));
+    // prices those hours (the issuer API's quote moves with them); overnight, when its source trades then and the quote has moved
+    // since that source's last session quote.
+    // `fresh`: a quote just read. Only those can show the overnight quote moving (an older one read again would reset what was seen).
+    const live = (source: string, priceUsd: number, fresh = true) =>
+      open ||
+      ((session === "pre" || session === "post") && this.coversExtendedHours(source)) ||
+      (fresh && phase === "overnight" && this.coversOvernight(source) && this.movedSinceSession(source, token, priceUsd, now));
     const policy = opts.policy ?? "TWENTY_FOUR_SEVEN_VERIFIED";
     // In pre-market and after-hours an EXTENDED_HOURS buy takes only the prices of sources that cover those hours.
     const extendedOnly = policy === "EXTENDED_HOURS" && (session === "pre" || session === "post");
@@ -202,13 +215,18 @@ export class ReferencePriceService {
       const raw = await this.read(provider, token, now);
       if (!raw) continue;
       const quote: ReferenceQuote = { ...raw, source: provider.id, fetchedAt: raw.fetchedAt };
-      if (this.current(quote, now, live(provider.id)) && (quote.confidencePct === null || quote.confidencePct <= MAX_CONFIDENCE_PCT) && covers(provider.id))
+      if (session !== "closed" && raw.quoteTime === null && live(provider.id, raw.priceUsd)) this.rememberSession(provider.id, token, raw.priceUsd, now);
+      if (
+        this.current(quote, now, live(provider.id, quote.priceUsd)) &&
+        (quote.confidencePct === null || quote.confidencePct <= MAX_CONFIDENCE_PCT) &&
+        covers(provider.id)
+      )
         fresh.push(quote);
     }
     // Nothing current from any source right now: the last good quote, if it is still current itself.
     if (fresh.length === 0) {
       const last = this.lastGood(token);
-      if (last && this.current(last, now, live(last.source)) && covers(last.source)) fresh.push(last);
+      if (last && this.current(last, now, live(last.source, last.priceUsd, false)) && covers(last.source)) fresh.push(last);
     }
     if (fresh.length === 0) {
       if (!open && opts.allowLastClose) {
@@ -223,15 +241,22 @@ export class ReferencePriceService {
       }
       if (!open) {
         const extendedSource = policy === "EXTENDED_HOURS" && this.hasExtendedSource();
-        const reason = extendedSource
-          ? "the US market is closed (no pre-market or after-hours session now); waiting for the next session"
-          : "the US market is closed and the last close is not a current price; waiting for the session";
+        const reason =
+          phase === "overnight" && this.hasOvernightSource()
+            ? "overnight the issuer's share price has not moved since the session closed, so it is not a current price; waiting"
+            : extendedSource
+              ? "the US market is closed (no pre-market or after-hours session now); waiting for the next session"
+              : "the US market is closed and the last close is not a current price; waiting for the session";
+        // Until the policy's next window with a priced session; a window that is open now by the calendar (overnight, its quote
+        // not moving yet) is looked at again after the usual wait, not at once.
+        const next = nextPolicyBuy(policy, new Date(now), this.coverage());
+        const untilMs = next.now ? undefined : next.at.getTime();
         return {
           ok: false,
           code: "session_closed",
           // Said plainly: a policy for extended hours with no source for them is the strict one.
           reason: policy === "EXTENDED_HOURS" && !extendedSource ? `${reason} (${NO_EXTENDED_SOURCE})` : reason,
-          untilMs: (extendedSource ? nextUsExtendedOpen(new Date(now)) : nextUsMarketOpen(new Date(now))).getTime(),
+          ...(untilMs !== undefined ? { untilMs } : {}),
           check: "market_session",
         };
       }
@@ -268,6 +293,52 @@ export class ReferencePriceService {
   /** Whether the source with this id prices extended hours. */
   coversExtendedHours(id: string): boolean {
     return this.providers.some((p) => p.id === id && p.extendedHours === true);
+  }
+
+  /** Whether a configured source may price the share overnight (its quote then counts only while it moves). */
+  hasOvernightSource(): boolean {
+    return this.providers.some((p) => p.configured && p.overnight === true);
+  }
+
+  coversOvernight(id: string): boolean {
+    return this.providers.some((p) => p.id === id && p.overnight === true);
+  }
+
+  /** How many configured sources price each part of the day (what the panel and the policies' windows work from). */
+  coverage(): ReferenceCoverage {
+    const configured = this.providers.filter((p) => p.configured);
+    return {
+      regular: configured.length,
+      extended: configured.filter((p) => p.extendedHours === true).length,
+      overnight: configured.filter((p) => p.overnight === true).length,
+    };
+  }
+
+  /** The last untimed quote a source gave during a session (pre-market, regular, after-hours): what an overnight quote has to move from. */
+  private rememberSession(source: string, token: Token, priceUsd: number, now: number): void {
+    this.store.setKv(`refsession:${source}:${token.chain}:${token.address}`, { priceUsd, at: now });
+  }
+
+  /**
+   * An overnight quote that is moving: the source quoted in the session before (at most a day ago), and this night the quote was seen
+   * to change within MAX_QUOTE_AGE_MS. A change made before the first read of the night proves nothing (the after-hours close can
+   * differ from what was fetched last in the session), and a quote that moved once and froze is a stale print, not a current price.
+   */
+  private movedSinceSession(source: string, token: Token, priceUsd: number, now: number): boolean {
+    const last = this.store.getKv<{ priceUsd: number; at: number }>(`refsession:${source}:${token.chain}:${token.address}`);
+    if (last === null || now - last.at > 24 * 3_600_000) return false;
+    const key = `refnight:${source}:${token.chain}:${token.address}`;
+    const seen = this.store.getKv<{ priceUsd: number; changedAt: number | null; at: number }>(key);
+    if (!seen || now - seen.at > 24 * 3_600_000) {
+      // The first read of the night only sets where the quote stands: a price that changed before it may be hours old.
+      this.store.setKv(key, { priceUsd, changedAt: null, at: now });
+      return false;
+    }
+    if (seen.priceUsd !== priceUsd) {
+      this.store.setKv(key, { priceUsd, changedAt: now, at: now });
+      return true;
+    }
+    return seen.changedAt !== null && now - seen.changedAt <= MAX_QUOTE_AGE_MS;
   }
 
   /** Whether a quote can stand for the price now: set recently by its source, or (no quote time) fetched recently while `live`. */

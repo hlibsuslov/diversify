@@ -94,16 +94,27 @@ describe("the configurator's details and summary rail", () => {
     expect(summaryValues({ ...to, destMode: "hold" }, ctx).destination.text).toBe("Keep in wallet");
   });
 
-  it("shows the delivery row only for an address and stocks only with a stock basket", () => {
-    expect(detailKeys(newStrategyDraft(), false)).toContain("delivery");
-    expect(detailKeys({ ...newStrategyDraft(), destMode: "hold" }, false)).not.toContain("delivery");
-    expect(detailKeys(newStrategyDraft(), false)).not.toContain("stocks");
-    expect(detailKeys(newStrategyDraft(), true)).toContain("stocks");
+  it("shows the delivery row only for an address; stocks are a decision of their own, not a row", () => {
+    expect(detailKeys(newStrategyDraft())).toContain("delivery");
+    expect(detailKeys({ ...newStrategyDraft(), destMode: "hold" })).not.toContain("delivery");
+    expect(detailKeys(newStrategyDraft())).not.toContain("stocks");
   });
 
   it("counts tuned rows, not the choices: a fee level or a timing preset is not tuning", () => {
-    expect(customizedKeys(newStrategyDraft(), false)).toEqual([]);
-    expect(customizedKeys({ ...newStrategyDraft(), ...feePatch("fast"), ...timingPatch("daily") }, false)).toEqual([]);
-    expect(customizedKeys({ ...newStrategyDraft(), maxFeePct: "4", dex: "uniswap-v3" }, false)).toEqual(["costs", "venue"]);
+    expect(customizedKeys(newStrategyDraft())).toEqual([]);
+    expect(customizedKeys({ ...newStrategyDraft(), ...feePatch("fast"), ...timingPatch("daily") })).toEqual([]);
+    expect(customizedKeys({ ...newStrategyDraft(), maxFeePct: "4", dex: "uniswap-v3" })).toEqual(["costs", "venue"]);
+  });
+
+  it("reads When to buy stocks back in the rail and marks it, not Advanced, when its choice or premium is edited or wrong", () => {
+    const base = newStrategyDraft();
+    expect(summaryValues(base, ctx).stocks.text).toBe("Any time, at once · ≤2% premium");
+    expect(summaryValues({ ...base, pricingPolicy: "STRICT_MARKET_HOURS", stockPremium: "" }, ctx).stocks.text).toBe("US hours");
+    expect(summaryValues({ ...base, stockLastClosePremium: "5" }, ctx).stocks.text).toBe("Any time, at once · ≤2% premium · ≤5% over last close");
+    const edited = sectionMarks({ ...base, pricingPolicy: "EXTENDED_HOURS", stockPremium: "3" }, base, {});
+    expect(edited.stocks).toEqual({ changed: true, invalid: false });
+    expect(edited.advanced.changed).toBe(false);
+    expect(sectionMarks(base, base, { stockPremium: "Set a highest premium" }).stocks.invalid).toBe(true);
+    expect(sectionMarks(base, base, { stockLastClosePremium: "Use between 0.1% and 50%" }).advanced.invalid).toBe(false);
   });
 });

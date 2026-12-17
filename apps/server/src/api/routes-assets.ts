@@ -4,6 +4,9 @@ import {
   BenchmarkRequest,
   CHAINS,
   Capabilities,
+  MarketStatus,
+  marketPhaseAt,
+  nextMarketPhaseChange,
   Operation,
   Tradability,
   TradabilityRequest,
@@ -24,6 +27,8 @@ import { benchmarkReports, runBenchmark } from "../engine/benchmark.ts";
  * Capabilities, tradability and representations: what an agent needs to choose assets without probing token by token.
  *
  *   GET  /api/capabilities                         chains, venues (executable or quotes only), reference sources, issuers in the catalog
+ *   GET  /api/market                               the US market now (pre, regular, after-hours, overnight, closed), when that changes,
+ *                                                  and which reference sources price the share in each part of the day
  *   POST /api/tradability                          start quoting tokens at sizes, both ways (an operation; read it by id)
  *   POST /api/baskets/:id/tradability              the same for a basket, each token at its share of an amount
  *   GET  /api/tradability/:chain/:address          the last assessment of a token (with its time)
@@ -33,6 +38,25 @@ import { benchmarkReports, runBenchmark } from "../engine/benchmark.ts";
  * Quotes are read, never executed. All of it is open to any API key scope: nothing here moves money or changes settings.
  */
 export function registerAssetRoutes(r: ZodApi, app: App): void {
+  r.get("/api/market", { schema: { response: { 200: MarketStatus } } }, async () => {
+    const refs = app.catalog.references;
+    const at = new Date();
+    return {
+      at: at.toISOString(),
+      phase: marketPhaseAt(at),
+      nextChangeAt: nextMarketPhaseChange(at).toISOString(),
+      coverage: refs.coverage(),
+      sources: refs.status().map((p) => ({
+        id: p.id,
+        label: p.label,
+        configured: p.configured,
+        state: p.state,
+        extendedHours: refs.coversExtendedHours(p.id),
+        overnight: refs.coversOvernight(p.id),
+      })),
+    };
+  });
+
   r.get("/api/capabilities", { schema: { response: { 200: Capabilities } } }, async () => {
     const enabled = (Object.keys(CHAINS) as ChainKey[]).filter((c) => app.chains.enabled(c));
     const settings = app.store.getSettings().venues;
@@ -81,8 +105,11 @@ export function registerAssetRoutes(r: ZodApi, app: App): void {
         id: p.id,
         configured: p.configured,
         extendedHours: app.catalog.references.coversExtendedHours(p.id),
+        overnight: app.catalog.references.coversOvernight(p.id),
         note:
-          p.id === "pyth" ? "Pyth US equity feeds (needs DIVERSIFY_PYTH_API_KEY)" : "issuer API (xStocks; Ondo tokens use the xStocks price of the same share)",
+          p.id === "pyth"
+            ? "Pyth US equity feeds (needs DIVERSIFY_PYTH_API_KEY)"
+            : "issuer API (xStocks; Ondo tokens use the xStocks price of the same share); overnight only while its quote moves",
       })),
       issuers: rows.map((r) => ({ provider: r.provider ?? "unknown", chain: r.chain, tokens: Number(r.n), withLiquidity: Number(r.liq) })),
       features: [
