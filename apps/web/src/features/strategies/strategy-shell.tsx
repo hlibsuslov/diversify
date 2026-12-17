@@ -31,6 +31,7 @@ interface ShellProps {
  */
 export function StrategyShell({ onOpenChange, tab, splitSettings, onTabChange, header, footer, bodyRef, children }: ShellProps) {
   const settingsOpen = tab === "settings" && splitSettings;
+  const mutedBody = tab === "performance" || (tab === "settings" && !settingsOpen);
   return (
     <Dialog open onOpenChange={onOpenChange}>
       <DialogContent
@@ -47,7 +48,7 @@ export function StrategyShell({ onOpenChange, tab, splitSettings, onTabChange, h
       >
         <Tabs value={tab} onValueChange={onTabChange} className="contents">
           {header}
-          <div ref={bodyRef} className={cn("min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-6", tab !== "overview" && !settingsOpen && "bg-muted/30")}>
+          <div ref={bodyRef} className={cn("min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-6", mutedBody && "bg-muted/30")}>
             {children}
           </div>
           {footer}

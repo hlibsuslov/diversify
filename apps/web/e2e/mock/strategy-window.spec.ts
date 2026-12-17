@@ -36,6 +36,45 @@ test("the strategy overview names the assets beside the count and keeps its sect
   await expect(dialog.getByRole("button", { name: t("strategies.overview.previewNext") })).toBeVisible();
 });
 
+test("the deposit tab keeps the QR and a compact fee summary on a shared surface", async ({ page }) => {
+  const name = "Weekly rotation from ETH and USDC";
+  await page.goto("/strategies");
+  await page.getByRole("button", { name, exact: true }).click();
+  const dialog = page.getByRole("dialog", { name });
+  await dialog.getByRole("tab", { name: t("strategies.dialog.tabDeposit") }).click();
+  const address = dialog.getByRole("region", { name: t("strategies.deposit.title") });
+  const fees = dialog.getByRole("region", { name: t("strategies.fees.title") });
+  const reserve = fees.getByText(t("strategies.fees.partReserve"), { exact: true });
+
+  await expect(address).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  await expect(fees).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  await expect(fees.getByRole("heading", { level: 3, name: t("strategies.fees.title") })).toBeAttached();
+  await expect(fees.getByText(t("strategies.fees.enough", { symbol: "ETH" }), { exact: true })).toBeVisible();
+  await expect(fees.getByRole("meter")).toHaveCount(0);
+  await expect(reserve).toBeHidden();
+  await fees.locator("summary").press("Enter");
+  await expect(reserve).toBeVisible();
+
+  await page.setViewportSize({ width: 360, height: 740 });
+  await expect(address.getByRole("img", { name: t("strategies.deposit.qr", { chain: "Ethereum" }) })).toBeVisible();
+  for (const section of [address, fees]) {
+    await expect.poll(() => section.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+  }
+});
+
+test("the deposit tab keeps the fee shortfall and top-up action visible with details closed", async ({ page }) => {
+  const name = "Weekly rotation from ETH and USDC";
+  await page.goto("/strategies?mock=lowgas");
+  await page.getByRole("button", { name, exact: true }).click();
+  const dialog = page.getByRole("dialog", { name });
+  await dialog.getByRole("tab", { name: t("strategies.dialog.tabDeposit") }).click();
+  const fees = dialog.getByRole("region", { name: t("strategies.fees.title") });
+  await expect(fees.getByText(t("strategies.fees.notEnough", { symbol: "ETH" }))).toBeVisible();
+  await expect(fees.getByText(t("strategies.fees.missing", { amount: "0.0049", symbol: "ETH" }))).toBeVisible();
+  await fees.getByRole("button", { name: t("strategies.fees.topUp", { symbol: "ETH" }) }).click();
+  await expect(dialog.getByRole("button", { name: t("explorer.copyAddress") })).toBeFocused();
+});
+
 test("editing a strategy shows one settings section at a time and keeps edits between sections", async ({ page }) => {
   await page.goto("/strategies");
   await page.getByRole("button", { name: NAME, exact: true }).click();
