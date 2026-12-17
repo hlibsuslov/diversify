@@ -20,6 +20,8 @@ import { SegmentedControl, SegmentedControlItem } from "@/components/ui/segmente
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ChainIcon } from "@/components/common/chain-icon";
+import { LiquidityChip } from "@/components/common/liquidity-chip";
+import { useLiquidity, type LiquidityView } from "@/hooks/use-liquidity";
 import { usePlacement, useRepresentations } from "@/hooks/use-tokens";
 import { MAINNET_KEYS, chainName } from "@/lib/chains";
 import { formatCompactUsd, formatPct, normalizeDecimal } from "@/lib/format";
@@ -245,6 +247,11 @@ function PlacementResult({ placement }: { placement: Placement }) {
   const best = [...byIssuer.values()];
   const others = placement.options.filter((o) => !best.includes(o));
   const recommended = placement.options.find((o) => o.recommended);
+  // One look at every option, at the buy size asked about: unmeasured ones are queued by looking, no button.
+  const liquidity = useLiquidity(placement.options.map((o) => ({ chain: o.chain, address: o.address, buyUsd: placement.buyUsd })));
+  const card = (o: PlacementOption) => (
+    <OptionCard key={`${o.chain}:${o.address}`} option={o} liquidity={liquidity.profileOf(o.chain, o.address)} loading={liquidity.loading} />
+  );
   return (
     <div className="flex flex-col gap-3" data-testid="placement-result">
       <p className="text-sm">
@@ -255,19 +262,11 @@ function PlacementResult({ placement }: { placement: Placement }) {
             })
           : t(placement.options.some((o) => o.eligible === null) ? "baskets.finder.noneYet" : "baskets.finder.noneFits")}
       </p>
-      <ul className="flex flex-col gap-2">
-        {best.map((o) => (
-          <OptionCard key={`${o.chain}:${o.address}`} option={o} />
-        ))}
-      </ul>
+      <ul className="flex flex-col gap-2">{best.map(card)}</ul>
       {others.length > 0 && (
         <details className="group text-sm">
           <summary className="cursor-pointer text-muted-foreground select-none">{t("baskets.finder.otherNetworks", { count: others.length })}</summary>
-          <ul className="mt-2 flex flex-col gap-2">
-            {others.map((o) => (
-              <OptionCard key={`${o.chain}:${o.address}`} option={o} />
-            ))}
-          </ul>
+          <ul className="mt-2 flex flex-col gap-2">{others.map(card)}</ul>
         </details>
       )}
       {placement.notes.map((n) => (
@@ -279,10 +278,11 @@ function PlacementResult({ placement }: { placement: Placement }) {
   );
 }
 
-function OptionCard({ option: o }: { option: PlacementOption }) {
+function OptionCard({ option: o, liquidity, loading }: { option: PlacementOption; liquidity: LiquidityView | undefined; loading: boolean }) {
   const t = useT();
   const failed = o.checks.find((c) => c.ok === false);
-  const unknown = o.checks.find((c) => c.ok === null);
+  // A token not measured yet is the chip's to say ("Measuring…"), not a second line.
+  const unknown = o.checks.find((c) => c.ok === null && c.code !== "liquidity" && c.code !== "assessed");
   const deciding = o.checks.find((c) => c.code === "liquidity" && c.ok === true);
   return (
     <li className={cn("flex flex-col gap-1.5 rounded-xl p-3 ring-1 ring-foreground/10", o.recommended && "bg-accent/40 ring-2 ring-primary/50")}>
@@ -296,14 +296,13 @@ function OptionCard({ option: o }: { option: PlacementOption }) {
         <span className="ml-auto">
           {o.recommended ? (
             <Badge variant="success">{t("baskets.finder.recommended")}</Badge>
-          ) : o.eligible === null ? (
-            <Badge variant="warning">{t("baskets.finder.needsCheck")}</Badge>
           ) : o.eligible === false ? (
             <Badge variant="neutral">{t("baskets.finder.notEligible")}</Badge>
           ) : null}
         </span>
       </div>
-      <p className="flex flex-wrap gap-x-3 text-xs text-muted-foreground tabular-nums">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-muted-foreground tabular-nums">
+        <LiquidityChip profile={liquidity} loading={loading} />
         <span>
           {t("baskets.finder.perBuy")}: {o.costPct.total === null ? "—" : formatPct(o.costPct.total)}
         </span>
@@ -313,7 +312,7 @@ function OptionCard({ option: o }: { option: PlacementOption }) {
           </span>
         )}
         {deciding && !o.liquidityUsd && <span>{deciding.text}</span>}
-      </p>
+      </div>
       {!o.recommended && (failed ?? unknown) && <p className="text-xs text-muted-foreground">{(failed ?? unknown)?.text}</p>}
     </li>
   );

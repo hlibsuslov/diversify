@@ -20,6 +20,9 @@ import {
   type Tradability as TradabilityT,
   Placement,
   type Placement as PlacementT,
+  LiquidityAnswer,
+  type LiquidityAnswer as LiquidityAnswerT,
+  type LiquidityGrade,
 } from "@diversify/shared";
 import { TRADING_WORDS, untrusted, usd } from "./format.ts";
 
@@ -37,6 +40,41 @@ export function placementText(p: PlacementT): string {
     }),
     ...p.notes.map((n) => `Note: ${untrusted(n, 300)}`),
   ].join("\n");
+}
+const compactUsd = (n: number | null) =>
+  n === null ? "n/a" : n >= 1_000_000 ? `$${(n / 1_000_000).toFixed(1)}M` : n >= 1_000 ? `$${Math.round(n / 1_000)}k` : `$${n % 1 === 0 ? n : n.toFixed(2)}`;
+
+const GRADE_WORDS: Record<LiquidityGrade, string> = {
+  deep: "DEEP",
+  ok: "OK",
+  thin: "THIN (within the cost limit, above comfortable)",
+  none: "NONE (doesn't fill at this size, or costs over the limit)",
+  closed: "CLOSED (market closed)",
+  unknown: "UNKNOWN (not measured, or the measurement is old)",
+};
+
+function ageText(ms: number): string {
+  const minutes = Math.max(0, Math.round(ms / 60_000));
+  return minutes < 90 ? `${minutes} min` : minutes < 2_880 ? `${Math.round(minutes / 60)} h` : `${Math.round(minutes / 1_440)} days`;
+}
+
+/** One line per token: the grade first, then what a buy costs, how far it stays comfortable, how far it was tested, context, age. */
+export function liquidityText(a: LiquidityAnswerT, nowMs: number = Date.now()): string {
+  const lines = a.profiles.map((p) => {
+    const parts = [`${p.chain} ${p.token}: ${GRADE_WORDS[p.grade]}`];
+    if (p.buyCostPct !== null) parts.push(`a buy of ${compactUsd(p.buyUsd)} costs ${pctText(p.buyCostPct)} one way`);
+    if (p.steps.length > 0)
+      parts.push(p.comfortableUsd === null ? "not comfortable even at the smallest size" : `comfortable up to ${compactUsd(p.comfortableUsd)}`);
+    if (p.testedUpToUsd !== null) parts.push(`tested up to ${compactUsd(p.testedUpToUsd)}`);
+    if (p.marketMaker) parts.push("a market maker fills it (firm quotes with last look, often only in market hours)");
+    parts.push(`context, not graded: pools ${compactUsd(p.poolsUsd)}, 24h volume ${compactUsd(p.volume24hUsd)}`);
+    parts.push(p.checkedAt === null ? "never measured" : `measured ${ageText(nowMs - Date.parse(p.checkedAt))} ago${p.stale ? " (too old to grade)" : ""}`);
+    if (p.queued) parts.push("queued for a measurement");
+    return `- ${parts.join("; ")}`;
+  });
+  if (a.pending > 0)
+    lines.push(`${a.pending} measurement${a.pending === 1 ? "" : "s"} waiting in the queue (one at a time, behind real buys): ask again in a minute or two.`);
+  return lines.join("\n");
 }
 import { ADDS, CHANGES, READ_ONLY, SAFE_WRITE, ToolError, defineTool, idField, type Tool, type ToolContext } from "./toolkit.ts";
 
@@ -183,6 +221,30 @@ export function assetReadTools(): Tool[] {
       annotations: { ...READ_ONLY, idempotentHint: false, openWorldHint: true },
       async run({ chain, tokens, sizesUsd }, ctx) {
         return startAndWait(ctx, "/api/tradability", { chain, tokens, ...(sizesUsd ? { sizesUsd } : {}) });
+      },
+    }),
+    defineTool({
+      name: "get_liquidity",
+      title: "How liquid these tokens are, in one look",
+      description:
+        "Liquidity profile of up to 40 catalog tokens from the engine's own executable quotes (buy, then sell straight back) at $10, $100, $1,000 and $10,000 and at the token's own buy size: a grade at that size (deep, ok, thin, none, closed, unknown), what the buy costs one way, up to which size it stays comfortable (about 0.5% one way), and up to which size it was tested. Pools and 24h volume are shown as context and never graded. A token not measured lately is queued for a measurement (one at a time, behind real buys; tokenized stocks only in the US session), so a first look may say unknown and queued: ask again in a minute or two. check false only reads. Nothing is traded or signed.",
+      inputSchema: {
+        tokens: z
+          .array(
+            z.object({
+              chain: ChainKey.describe("The token's chain."),
+              address: z.string().min(20).max(100).describe("Token address (catalog tokens only)."),
+              buyUsd: z.number().positive().max(1_000_000).optional().describe("One buy of this token, USD (its weight times a typical batch). Default $100."),
+            }),
+          )
+          .min(1)
+          .max(40),
+        check: z.boolean().optional().describe("Queue a measurement for tokens not measured lately. Default true."),
+      },
+      annotations: { ...READ_ONLY, idempotentHint: false },
+      async run({ tokens, check }, { api }) {
+        const liquidity = await api.post("/api/liquidity", { tokens, ...(check !== undefined && { check }) }, LiquidityAnswer, { timeoutMs: 30_000 });
+        return { text: liquidityText(liquidity), data: { liquidity } };
       },
     }),
     defineTool({

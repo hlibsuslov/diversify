@@ -21,6 +21,7 @@ test("asset finder: kind, then asset; the engine names the issuer and chain, and
     const result = dialog.getByTestId("placement-result");
     await expect(result.getByText("Tether", { exact: true })).toBeVisible();
     await expect(result.getByText("Paxos", { exact: true })).toBeVisible();
-    await expect(result.getByText("Ethereum")).toHaveCount(2);
+    // One card per issuer, both on Ethereum (the recommendation line above them names the chain too).
+    await expect(result.getByRole("listitem").filter({ hasText: "Ethereum" })).toHaveCount(2);
   });
 });

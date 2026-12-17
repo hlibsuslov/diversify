@@ -12,6 +12,7 @@ import { closeDb, openDb } from "./db/db.ts";
 import { runMaintenance } from "./db/maintenance.ts";
 import { Store } from "./db/store.ts";
 import { EventBus } from "./engine/events.ts";
+import { BASKETS_EVERY_MS, LiquidityWatch, type LiquidityWatchDeps } from "./engine/liquidity-watch.ts";
 import { BridgeEngine } from "./engine/bridge.ts";
 import { CctpAdapter, type BridgeAdapter } from "./engine/bridge-cctp.ts";
 import { freeOf } from "./api/residuals.ts";
@@ -20,6 +21,7 @@ import { DepositMonitor } from "./engine/monitor.ts";
 import { PriceService } from "./engine/prices.ts";
 import { Readiness } from "./engine/readiness.ts";
 import { BatchScheduler } from "./engine/scheduler.ts";
+import { assessTradability, buysDue } from "./engine/tradability.ts";
 import { TelegramBot } from "./notify/telegram.ts";
 import { TokenCatalog } from "./tokens/catalog.ts";
 import { Vault, type VaultHeader } from "./vault/vault.ts";
@@ -45,6 +47,8 @@ export interface App {
   autoUnlocked: boolean;
   /** Long tasks (quoting many tokens) run in the background, read by id. */
   operations: Operations;
+  /** Measures liquidity by itself: a queue of tokens quoted one at a time behind real buys (engine/liquidity-watch.ts). */
+  liquidity: LiquidityWatch;
   /** Health of the outside providers the engine depends on: reference prices, RPC endpoints. */
   providerStatus(): ProviderStatus[];
   /** Starts background loops (monitor, executor, market data). Tests drive them manually instead. */
@@ -58,8 +62,10 @@ export interface App {
 const ON_DEMAND_RANKS_TTL_MS = 7 * 24 * 3_600_000;
 /** In on-demand mode the heavy token downloads wait for the catch-up; if that never finishes they start anyway after this. */
 const DEFERRED_SYNC_MAX_WAIT_MS = 10 * 60_000;
+/** The first refresh of the baskets' liquidity waits for the engine to settle. */
+const FIRST_BASKET_LIQUIDITY_MS = 2 * 60_000;
 
-export async function createApp(config: Config, opts: { dbPath?: string } = {}): Promise<App> {
+export async function createApp(config: Config, opts: { dbPath?: string; liquidity?: Partial<LiquidityWatchDeps> } = {}): Promise<App> {
   const store = new Store(openDb(opts.dbPath ?? dbPath(config.dataDir)));
   // The owner's own block explorers apply to every link the server builds (Telegram messages).
   setExplorerOverrides(store.getSettings().sources.explorers);
@@ -113,6 +119,16 @@ export async function createApp(config: Config, opts: { dbPath?: string } = {}):
     bus.log("warn", "settings", "Trading mode reset to paper: DIVERSIFY_ALLOW_LIVE is not set");
   }
 
+  const liquidity = new LiquidityWatch({
+    store,
+    chainEnabled: (chain) => chains.enabled(chain),
+    assess: (i) => assessTradability({ store, chains, catalog }, i),
+    buysDue: () => buysDue(store),
+    refreshMarket: (chain, address) => catalog.refreshMarket(chain, [address]),
+    log: (message, data) => bus.log("warn", "liquidity.watch", message, data),
+    ...opts.liquidity,
+  });
+
   const timers: NodeJS.Timeout[] = [];
   const app: App = {
     config,
@@ -132,6 +148,7 @@ export async function createApp(config: Config, opts: { dbPath?: string } = {}):
     autoUnlocked,
     providerStatus: () => [...catalog.references.status(), ...chains.providerStatus()],
     operations: new Operations(store),
+    liquidity,
     telegram: new TelegramBot({ config, store, bus, vault, chains, prices, scheduler, analytics: (includePaper) => analytics(app, "all", includePaper) }),
     async start() {
       const startedAt = Date.now();
@@ -171,10 +188,18 @@ export async function createApp(config: Config, opts: { dbPath?: string } = {}):
       };
       maintain();
       timers.push(setInterval(maintain, 3600_000));
+      // Check-on-view measures in any mode; the baskets' refresh is background work, so an on-demand run (started now and then to
+      // catch up) leaves it alone.
+      liquidity.start();
+      if (config.mode === "always") {
+        timers.push(setTimeout(() => liquidity.queueBaskets(), FIRST_BASKET_LIQUIDITY_MS));
+        timers.push(setInterval(() => liquidity.queueBaskets(), BASKETS_EVERY_MS));
+      }
       app.telegram.start();
     },
     async drain(timeoutMs = config.shutdownGraceSec * 1000) {
       app.telegram.stop();
+      liquidity.stop();
       monitor.stop();
       executor.stop();
       scheduler.stop();
@@ -184,6 +209,7 @@ export async function createApp(config: Config, opts: { dbPath?: string } = {}):
     },
     stop() {
       app.telegram.stop();
+      liquidity.stop();
       monitor.stop();
       executor.stop();
       scheduler.stop();

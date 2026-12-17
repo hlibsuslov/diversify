@@ -352,16 +352,25 @@ export class TokenCatalog {
     const t = this.store.getToken(chain, address);
     const fresh = t?.market && Date.now() - Date.parse(t.market.updatedAt) < maxAgeMs;
     if (fresh) return t.market!.priceUsd;
-    const m = await this.refreshMarket(chain, [address]).catch(() => new Map<string, TokenMarket>());
+    // A price on the buying path: no pool lists (one more request per token); the stored pool sums stay as they were.
+    const m = await this.refreshMarket(chain, [address], { pools: false }).catch(() => new Map<string, TokenMarket>());
     return m.get(address)?.priceUsd ?? t?.market?.priceUsd ?? null;
   }
 
-  async refreshMarket(chain: ChainKey, addresses: string[]): Promise<Map<string, TokenMarket>> {
+  /** `pools`: also sum each token's stablecoin and major pools (poolsUsd, poolCount); default on. Left off, the stored sums are kept. */
+  async refreshMarket(chain: ChainKey, addresses: string[], opts: { pools?: boolean } = {}): Promise<Map<string, TokenMarket>> {
     if (chain === "mock" || CHAINS[chain].testnet || !this.store.getSettings().marketData.dexscreener) return new Map();
-    const result = await fetchMarketData(chain, addresses);
+    const result = await fetchMarketData(chain, addresses, { pools: opts.pools ?? true });
     for (const [address, market] of result) {
       await this.ensure(chain, address).catch(() => undefined);
-      this.store.setTokenMarket(chain, address, market);
+      // A pool list that couldn't be read this time must not erase the last sum.
+      const before = this.store.getToken(chain, address)?.market;
+      const merged: TokenMarket =
+        market.poolsUsd === undefined && before?.poolsUsd !== undefined
+          ? { ...market, poolsUsd: before.poolsUsd, poolCount: before.poolCount ?? null }
+          : market;
+      this.store.setTokenMarket(chain, address, merged);
+      result.set(address, merged);
     }
     return result;
   }

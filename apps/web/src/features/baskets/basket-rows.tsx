@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { EllipsisIcon, LockIcon, LockOpenIcon, PlusIcon, ScanSearchIcon, Trash2Icon, XIcon } from "lucide-react";
-import { MAX_ALTERNATIVES, type ChainKey, type Token } from "@diversify/shared";
+import { MAX_ALTERNATIVES, type ChainKey, type LiquidityAdvice, type Token } from "@diversify/shared";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -22,6 +22,7 @@ import { PROVIDER_NAME } from "@/lib/stocks";
 import { isCheckable } from "@/lib/token-check";
 import { useRepresentations } from "@/hooks/use-tokens";
 import { cn } from "@/lib/utils";
+import { adviceText } from "./basket-liquidity";
 import { clampBps } from "./weight-math";
 
 /**
@@ -186,6 +187,18 @@ export function Alternatives({
   );
 }
 
+/** The same share from other issuers on the basket's chain, not listed yet: at most two, deepest pool first. */
+function useIssuerOptions(chain: ChainKey, token: Token | undefined, listed: readonly string[], full: boolean) {
+  const ticker = token?.stock?.ticker?.toUpperCase() ?? "";
+  const groups = useRepresentations(ticker, { enabled: Boolean(ticker) && !full });
+  if (!ticker || full) return [];
+  const taken = new Set(listed.map((a) => a.toLowerCase()));
+  return (groups.data?.find((g) => g.underlying.toUpperCase() === ticker)?.representations ?? [])
+    .filter((r) => r.chain === chain && !r.halted && !taken.has(r.address.toLowerCase()))
+    .sort((a, b) => (b.liquidityUsd ?? -1) - (a.liquidityUsd ?? -1))
+    .slice(0, 2);
+}
+
 /**
  * The same share from other issuers on the basket's chain (xStocks, Ondo, bStocks), one click each to add as the row's fallback: bought
  * only while the row's own token can't be (no route, a thin pool, a closed venue). Halted tokens and tokens the basket lists are left
@@ -209,14 +222,7 @@ export function IssuerFallbacks({
   onAdd: (token: string) => void;
 }) {
   const t = useT();
-  const ticker = token.stock?.ticker?.toUpperCase() ?? "";
-  const groups = useRepresentations(ticker, { enabled: Boolean(ticker) && !full });
-  if (!ticker || full) return null;
-  const taken = new Set(listed.map((a) => a.toLowerCase()));
-  const options = (groups.data?.find((g) => g.underlying.toUpperCase() === ticker)?.representations ?? [])
-    .filter((r) => r.chain === chain && !r.halted && !taken.has(r.address.toLowerCase()))
-    .sort((a, b) => (b.liquidityUsd ?? -1) - (a.liquidityUsd ?? -1))
-    .slice(0, 2);
+  const options = useIssuerOptions(chain, token, listed, full);
   if (options.length === 0) return null;
   return (
     <span className="flex flex-wrap items-center gap-1.5">
@@ -241,6 +247,28 @@ export function IssuerFallbacks({
       })}
     </span>
   );
+}
+
+/**
+ * The one line a row may carry about its liquidity at the typed batch. "Add another issuer" only when the row has other issuers
+ * to add (the buttons right under it); a weight is never changed from here.
+ */
+export function LiquidityAdviceLine({
+  advice,
+  chain,
+  token,
+  listed,
+  full,
+}: {
+  advice: LiquidityAdvice;
+  chain: ChainKey;
+  token: Token | undefined;
+  listed: readonly string[];
+  full: boolean;
+}) {
+  const t = useT();
+  const issuers = useIssuerOptions(chain, token, listed, full).length > 0;
+  return <p className={cn("basis-full text-xs", advice.code === "above_limit" ? "text-warning" : "text-muted-foreground")}>{adviceText(advice, t, issuers)}</p>;
 }
 
 /**

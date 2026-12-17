@@ -14,7 +14,7 @@ type Writes = { __writes: string[] };
 
 /**
  * Records every request that changes something, from now on (the mock API lives in the page and answers through fetch). The
- * previews are POSTs that only read.
+ * previews and the liquidity look are POSTs that only read.
  */
 async function recordWrites(page: Page) {
   // The mock installs itself once the app has loaded; wrap it, not the browser's own fetch.
@@ -26,7 +26,7 @@ async function recordWrites(page: Page) {
     window.fetch = (input, init) => {
       const method = init?.method ?? "GET";
       const url = String(input);
-      if (method !== "GET" && !/\/(next-split|preview)$/.test(url)) w.__writes.push(`${method} ${url}`);
+      if (method !== "GET" && !/\/(next-split|preview|liquidity)$/.test(url)) w.__writes.push(`${method} ${url}`);
       return original(input, init);
     };
   });

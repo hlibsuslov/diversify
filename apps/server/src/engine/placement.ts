@@ -23,6 +23,7 @@ import {
 } from "@diversify/shared";
 import type { ChainRegistry } from "../chains/registry.ts";
 import type { Store } from "../db/store.ts";
+import { FRESH_MS, type LiquidityWatch } from "./liquidity-watch.ts";
 import type { PriceService } from "./prices.ts";
 import { representationsOf } from "./representations.ts";
 import { lastTradability } from "./tradability.ts";
@@ -48,6 +49,8 @@ export interface PlacementDeps {
   store: Store;
   chains: Pick<ChainRegistry, "get" | "enabled">;
   prices: Pick<PriceService, "valueUsd">;
+  /** Options with no quote, or an old one, are queued for a measurement (check on view). */
+  liquidity?: Pick<LiquidityWatch, "enqueue">;
   now?: () => Date;
 }
 
@@ -65,12 +68,12 @@ function stockIssuerVerified(t: Token): boolean {
 function resolve(store: Store, req: PlacementRequest): Resolved {
   const fromToken = (t: Token) => {
     const pinned = commodityToken(t.chain, t.address);
-    if (pinned) return { token: t, native: true, verified: true, issuer: pinned.issuer };
+    if (pinned) return { token: t, native: pinned.native, verified: true, issuer: pinned.issuer };
     if (t.stock) return { token: t, native: true, verified: stockIssuerVerified(t) || t.verified, issuer: t.stock.provider };
     return { token: t, native: null, verified: t.verified, issuer: null };
   };
 
-  // A commodity: the issuers' pinned tokens, and whatever else the catalog ties to them (bridged copies: not native).
+  // A commodity: the issuers' pinned tokens on every chain, and whatever else the catalog ties to them (bridged copies: not native).
   const commodity = req.query
     ? COMMODITY_ALIASES[req.query.trim().toUpperCase()]
     : req.chain && req.token
@@ -78,13 +81,23 @@ function resolve(store: Store, req: PlacementRequest): Resolved {
       : undefined;
   if (commodity) {
     const tokens: Resolved["tokens"] = [];
-    for (const c of COMMODITY_TOKENS.filter((x) => x.underlying === commodity)) {
+    const seen = new Set<string>();
+    const add = (r: Resolved["tokens"][number]) => {
+      const key = `${r.token.chain}:${normalizeAsset(r.token.chain, r.token.address)}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      tokens.push(r);
+    };
+    const held = COMMODITY_TOKENS.filter((x) => x.underlying === commodity).flatMap((c) => {
       const t = store.getToken(c.chain, c.address);
-      if (!t) continue;
-      tokens.push(fromToken(t));
+      return t ? [{ c, t }] : [];
+    });
+    // Pinned first: an address the issuer published keeps its pinned values over what a catalog match says about it.
+    for (const { t } of held) add(fromToken(t));
+    for (const { c, t } of held) {
       for (const other of store.sameAssetElsewhere(t)) {
         const o = store.getToken(other.chain, other.address);
-        if (o) tokens.push({ token: o, native: false, verified: o.verified, issuer: c.issuer });
+        if (o) add({ token: o, native: false, verified: o.verified, issuer: c.issuer });
       }
     }
     if (tokens.length === 0)
@@ -165,11 +178,21 @@ export async function previewPlacement(deps: PlacementDeps, req: PlacementReques
     halted: t.stock?.halted ?? false,
     chainEnabled: deps.chains.enabled(t.chain),
     liquidityUsd: t.market?.liquidityUsd ?? null,
+    poolsUsd: t.market?.poolsUsd ?? null,
     quote: placementQuote(lastTradability(deps.store, t.chain, t.address), req.buyUsd),
   }));
+  // Check on view: an option nobody quoted lately is measured now, behind real buys, so the next look has numbers.
+  let measuring = 0;
+  for (const c of candidates) {
+    const old = c.quote === null || Date.parse(now) - Date.parse(c.quote.checkedAt) > FRESH_MS;
+    if (!old || !deps.liquidity) continue;
+    const queued = deps.liquidity.enqueue({ chain: c.chain, address: c.address, buyUsd: req.buyUsd });
+    if (queued === "queued" || queued === "waiting") measuring++;
+  }
   const options = rankPlacements(candidates, { buyUsd: req.buyUsd, maxFeePct, now, rules, networkFeeUsd, fundingPct });
   if (options.some((o) => o.checks.some((c) => c.code === "assessed" && c.ok === null)))
     notes.push(`Assess the options marked unknown (get_tradability at $${req.buyUsd}): quotes, not pools, decide.`);
+  if (measuring > 0) notes.push(`${measuring} option${measuring === 1 ? " is" : "s are"} being measured now: ask again in a minute or two.`);
   return {
     kind: resolved.kind,
     underlying: resolved.underlying,

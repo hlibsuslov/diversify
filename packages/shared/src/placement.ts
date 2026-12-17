@@ -285,6 +285,11 @@ export type PlacementOption = z.infer<typeof PlacementOption>;
 const pct = (n: number) => `${n.toFixed(n < 1 ? 2 : 1)}%`;
 const usd = (n: number) => (n >= 1_000_000 ? `$${(n / 1_000_000).toFixed(1)}M` : n >= 1_000 ? `$${Math.round(n / 1_000)}k` : `$${n.toFixed(2)}`);
 const round = (n: number) => Math.round(n * 1_000) / 1_000;
+/** MARKET_CLOSED → "Market closed": a status as words. */
+const statusWords = (status: string) => {
+  const words = status.toLowerCase().replace(/_/g, " ");
+  return words.charAt(0).toUpperCase() + words.slice(1);
+};
 
 function checksOf(c: PlacementCandidate, ctx: PlacementContext): { checks: PlacementCheck[]; cost: PlacementOption["costPct"] } {
   const r = ctx.rules;
@@ -308,7 +313,7 @@ function checksOf(c: PlacementCandidate, ctx: PlacementContext): { checks: Place
   const tradable = q !== null && (q.status === "TRADABLE" || q.status === "TRADABLE_WITH_LIMITS");
   if (!q) checks.push({ code: "assessed", ok: null, text: "Not assessed yet" });
   else if (!fresh) checks.push({ code: "assessed", ok: null, text: "The assessment is old" });
-  else if (!tradable) checks.push({ code: "assessed", ok: false, text: `${q.status} at ${usd(q.sizeUsd)}` });
+  else if (!tradable) checks.push({ code: "assessed", ok: false, text: `${statusWords(q.status)} at ${usd(q.sizeUsd)}` });
   else checks.push({ code: "assessed", ok: true, text: `Quoted at ${usd(q.sizeUsd)}${q.sizeUsd < ctx.buyUsd ? " (below one buy)" : ""}` });
 
   // Liquidity: proven by a quote at the buy's size (any venue: pools, proprietary AMMs, market makers), with a trust floor on top.

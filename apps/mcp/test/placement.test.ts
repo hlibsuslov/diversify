@@ -56,7 +56,7 @@ describe("recommend_asset_placement", () => {
     expect(calls[0]).toMatchObject({ method: "POST", body: { query: "NVDA", buyUsd: 50, deposit: { chain: "solana", coin: "USDC" } } });
     const text = textOf(res);
     expect(text).toContain("RECOMMENDED «NVDAx» by «xstocks» on solana");
-    expect(text).toContain("fails liquidity");
+    expect(text).toContain("unknown liquidity");
     expect(text).toContain("unknown assessed");
   });
 

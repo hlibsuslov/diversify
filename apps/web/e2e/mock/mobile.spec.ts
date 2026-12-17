@@ -39,6 +39,43 @@ test("phone: the account page is reachable from the Settings tab and fits the sc
   expect(overflow, "the account page scrolls sideways").toBeLessThanOrEqual(0);
 });
 
+test("phone: a liquidity chip opens its table inside a 360 px screen, in the finder and the basket editor", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 780 });
+  await page.goto("/strategies/baskets");
+  const label = (text: string) => t("liquidity.aria", { label: text });
+  const overflow = () => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  const insideScreen = async (name: string) => {
+    const table = page.getByRole("dialog", { name, exact: true });
+    await expect(table).toBeVisible();
+    await expect
+      .poll(async () => {
+        const box = await table.boundingBox();
+        return box !== null && box.x >= 0 && box.x + box.width <= 360;
+      })
+      .toBe(true);
+  };
+
+  await page.getByRole("button", { name: t("baskets.finder.trigger") }).click();
+  const finder = page.getByRole("dialog", { name: t("baskets.finder.title") });
+  await finder.getByRole("radio", { name: t("baskets.finder.kinds.commodity") }).click();
+  await finder.getByRole("button", { name: /^XAU/ }).click();
+  await finder.getByRole("button", { name: label("Deep · up to $10K"), exact: true }).tap();
+  await insideScreen(label("Deep · up to $10K"));
+  expect(await overflow(), "the finder scrolls sideways").toBeLessThanOrEqual(0);
+  await page.keyboard.press("Escape");
+  await finder
+    .getByRole("button", { name: t("common.close") })
+    .first()
+    .click();
+  await expect(finder).toBeHidden();
+
+  await page.getByRole("button", { name: t("baskets.card.edit", { name: "Blue chips" }) }).click();
+  const editor = page.getByRole("dialog", { name: t("baskets.dialog.editTitle") });
+  await editor.getByRole("button", { name: label("Deep · up to $1K"), exact: true }).tap();
+  await insideScreen(label("Deep · up to $1K"));
+  expect(await overflow(), "the basket editor scrolls sideways").toBeLessThanOrEqual(0);
+});
+
 test("phone: the token picker is a sheet from the bottom of the screen", async ({ page }) => {
   await page.goto("/strategies/baskets");
   await page

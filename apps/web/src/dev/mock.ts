@@ -54,6 +54,8 @@ import {
   type TransferRequest,
   laneRoutes,
   LanePreviewRequest,
+  LiquidityRequest,
+  liquidityProfile,
   PlacementRequest,
   COMMODITY_ALIASES,
   DEFAULT_PLACEMENT_RULES,
@@ -1179,6 +1181,24 @@ route("POST", "/assets/placement", ({ body }) => {
     reason: placementReason(options),
     notes: req.deposit ? [] : ["Where the money lands wasn't given: moving it between chains is not counted."],
   };
+});
+// What a buy of each token costs at $10 to $10k, from the last assessments the mock keeps, with the pool size and volume as context.
+// Nothing waits in a queue here: a token never assessed is "not measured" for good.
+route("POST", "/liquidity", ({ body }) => {
+  const parsed = LiquidityRequest.safeParse(body);
+  if (!parsed.success) throw new MockHttpError(400, "bad_request", parsed.error.message);
+  const now = new Date().toISOString();
+  const profiles = parsed.data.tokens.map((req) => {
+    const t = tokenOf(req.chain, req.address);
+    const market = t?.market ? { poolsUsd: t.market.poolsUsd ?? t.market.liquidityUsd, volume24hUsd: t.market.volume24hUsd } : null;
+    const profile = liquidityProfile(req.chain, t?.address ?? req.address, t ? (db.assessments[`${t.chain}:${t.address}`] ?? null) : null, {
+      now,
+      market,
+      ...(req.buyUsd !== undefined && { buyUsd: req.buyUsd }),
+    });
+    return { ...profile, queued: false };
+  });
+  return { profiles, pending: 0 };
 });
 route("POST", "/tokens/import", ({ body }) => {
   const existing = tokenOf(body.chain, body.address);

@@ -58,6 +58,37 @@ describe("POST /api/assets/placement", () => {
     expect(gold.body.options.map((o) => o.address)).toEqual(["0x68749665ff8d2d112fa859aa293f07a622782f38"]);
   });
 
+  it("gold: XAUt is native, the issuer's XAUt0 on BNB is its pinned bridged copy, listed once even when the catalog ties them", async () => {
+    const XAUT = "0x68749665ff8d2d112fa859aa293f07a622782f38";
+    const XAUT0_BSC = "0x21caef8a43163eea865baee23b9c2e327696a3bf";
+    seed("ethereum", XAUT, "XAUt");
+    // Not marked verified by the catalog: the pinned address is what proves it.
+    app.store.upsertTokenSeed({
+      chain: "bsc",
+      address: XAUT0_BSC,
+      symbol: "XAUt0",
+      name: "XAUt0",
+      decimals: 6,
+      logoUrl: null,
+      source: "test",
+      verified: false,
+      tags: [],
+    });
+    app.store.setTokenRanks([
+      { chain: "ethereum", address: XAUT, rank: 100, coingeckoId: "tether-gold" },
+      { chain: "bsc", address: XAUT0_BSC, rank: 101, coingeckoId: "tether-gold" },
+    ]);
+    expect(app.store.sameAssetElsewhere({ chain: "ethereum", address: XAUT, stock: null })).toEqual([{ chain: "bsc", address: XAUT0_BSC }]);
+
+    const gold = await post<Placement>({ query: "gold", buyUsd: 10 });
+    expect(gold.body.options.map((o) => `${o.symbol}@${o.chain}`).sort()).toEqual(["XAUt0@bsc", "XAUt@ethereum"]);
+    const check = (symbol: string, code: string) => gold.body.options.find((o) => o.symbol === symbol)!.checks.find((c) => c.code === code)!;
+    expect(check("XAUt", "native").ok).toBe(true);
+    expect(check("XAUt0", "native").ok).toBe(false);
+    expect(check("XAUt0", "verified").ok).toBe(true);
+    expect(gold.body.options.find((o) => o.symbol === "XAUt0")!.issuer).toBe("tether");
+  });
+
   it("refuses what isn't in the catalog, and a request that names nothing", async () => {
     expect((await post<{ error: string }>({ query: "ZZZZ", buyUsd: 10 })).status).toBe(404);
     expect((await post<{ error: string }>({ buyUsd: 10 })).status).toBe(400);

@@ -36,6 +36,8 @@ import {
   CrossChainPreviewRequest,
   LanePreview,
   LanePreviewRequest,
+  LiquidityAnswer,
+  LiquidityRequest,
   Placement,
   PlacementRequest,
   CrossChainSettingsPatch,
@@ -353,6 +355,20 @@ export const ROUTES: Record<string, RouteContract> = {
       { path: "/assets/placement", body: { query: "NVDA", buyUsd: 10 } },
       { path: "/assets/placement", body: { query: "gold", buyUsd: 50, deposit: { chain: "solana", coin: "USDT" } } },
     ],
+  },
+  "POST /liquidity": {
+    declared: "LiquidityAnswer",
+    schema: LiquidityAnswer,
+    input: LiquidityRequest,
+    samples: (seed) => {
+      const tokens = seed.tokens.slice(0, 6).map((t) => ({ chain: t.chain, address: t.address }));
+      return [
+        { path: "/liquidity", body: { tokens } },
+        { path: "/liquidity", body: { tokens: tokens.map((t, i) => ({ ...t, buyUsd: 25 * (i + 1) })), check: false } },
+        // Known to the mock with every grade: gold and a few ladders.
+        { path: "/liquidity", body: { tokens: [{ chain: "ethereum", address: "0x68749665ff8d2d112fa859aa293f07a622782f38", buyUsd: 10 }] } },
+      ];
+    },
   },
   "POST /settings/trading-mode": {
     declared: "Settings",

@@ -1,0 +1,167 @@
+/** The basket editor's liquidity: which rows are looked at and at what size, the batch to start from, and the one line a row may carry. */
+import { beforeEach, describe, expect, it } from "vitest";
+import { CASH, type LiquidityAdvice, type Strategy } from "@diversify/shared";
+import { adviceText, DEFAULT_BATCH_USD, parseBatch, rowAdvice, rowTokens, typicalBatchUsd } from "../src/features/baskets/basket-liquidity.ts";
+import type { WeightRow } from "../src/features/baskets/weight-math.ts";
+import { liquidityPollMs, liquidityTokens, type LiquidityView } from "../src/hooks/use-liquidity.ts";
+import { setLocale, TRANSLATORS } from "../src/lib/i18n/core.ts";
+
+const t = TRANSLATORS.en;
+const A = "0x68749665ff8d2d112fa859aa293f07a622782f38";
+const B = "0x45804880de22913dafe09f4980848ece6ecbaf78";
+
+const row = (token: string, bps: number): WeightRow => ({ token, bps, pinned: 0 });
+
+const step = (usd: number, costPct: number | null) => ({ usd, costPct, status: costPct === null ? "INSUFFICIENT_LIQUIDITY" : "TRADABLE" });
+const profile = (token: string, over: Partial<LiquidityView> = {}): LiquidityView => ({
+  chain: "ethereum",
+  token,
+  checkedAt: "2026-12-17T10:00:00.000Z",
+  stale: false,
+  steps: [step(10, 0.35), step(100, 0.45), step(1_000, 1.2), step(10_000, null)],
+  comfortableUsd: 100,
+  limitUsd: 1_000,
+  testedUpToUsd: 10_000,
+  grade: "ok",
+  buyUsd: 100,
+  buyCostPct: 0.45,
+  marketMaker: false,
+  poolsUsd: null,
+  volume24hUsd: null,
+  queued: false,
+  ...over,
+});
+
+beforeEach(() => setLocale("en"));
+
+describe("rows to look at", () => {
+  it("looks at each token row at its share of the batch, and skips the stablecoin share, an empty row and the native coin", () => {
+    const rows = [row(A, 5_000), row(B, 2_500), row(CASH, 2_000), row("", 500), row("native", 0)];
+    expect(rowTokens("ethereum", rows, 200)).toEqual([
+      { chain: "ethereum", address: A, buyUsd: 100 },
+      { chain: "ethereum", address: B, buyUsd: 50 },
+    ]);
+  });
+
+  it("sends each token once, a buy size to the cent, and no size for a row at 0%", () => {
+    const sent = liquidityTokens([
+      { chain: "ethereum", address: A, buyUsd: 33.3333 },
+      { chain: "ethereum", address: A.toUpperCase().replace("0X", "0x"), buyUsd: 5 },
+      { chain: "ethereum", address: B, buyUsd: 0 },
+    ]);
+    expect(sent).toEqual([
+      { chain: "ethereum", address: A, buyUsd: 33.33 },
+      { chain: "ethereum", address: B },
+    ]);
+  });
+
+  it("asks about at most 40 tokens", () => {
+    const many = Array.from({ length: 55 }, (_, i) => ({ chain: "ethereum" as const, address: `0x${String(i).padStart(40, "0")}` }));
+    expect(liquidityTokens(many)).toHaveLength(40);
+  });
+});
+
+describe("polling", () => {
+  it("looks again every 10 s while anything waits, and stops when nothing does", () => {
+    expect(liquidityPollMs({ profiles: [profile(A), profile(B, { queued: true })], pending: 1 })).toBe(10_000);
+    expect(liquidityPollMs({ profiles: [profile(A), profile(B)], pending: 0 })).toBe(false);
+    expect(liquidityPollMs(undefined)).toBe(false);
+  });
+});
+
+describe("typical batch", () => {
+  const strategy = (over: Record<string, unknown>) =>
+    ({ allocation: { mode: "basket", basketId: "b1" }, schedule: { mode: "per_deposit" }, minBatchUsd: null, ...over }) as unknown as Strategy;
+
+  it("starts at $100 when no strategy says more, and for a basket not saved yet", () => {
+    expect(typicalBatchUsd([], "b1")).toBe(DEFAULT_BATCH_USD);
+    expect(typicalBatchUsd([strategy({ minBatchUsd: 500 })], undefined)).toBe(DEFAULT_BATCH_USD);
+    expect(typicalBatchUsd([strategy({})], "b1")).toBe(DEFAULT_BATCH_USD);
+  });
+
+  it("takes the largest smallest-batch among the strategies that buy this basket, rotations included", () => {
+    const list = [
+      strategy({ minBatchUsd: 250 }),
+      strategy({ schedule: { mode: "threshold", minBatchUsd: 400 } }),
+      strategy({ allocation: { mode: "rotation", period: "week", basketIds: ["b2", "b1"] }, minBatchUsd: 300 }),
+      strategy({ allocation: { mode: "basket", basketId: "other" }, minBatchUsd: 9_000 }),
+    ];
+    expect(typicalBatchUsd(list, "b1")).toBe(400);
+  });
+
+  it("prefers a batch the engine works out when it is the larger one", () => {
+    expect(typicalBatchUsd([strategy({ minBatchUsd: 250 })], "b1", [180, 640])).toBe(640);
+    expect(typicalBatchUsd([strategy({ minBatchUsd: 250 })], "b1", [180])).toBe(250);
+    expect(typicalBatchUsd([], "b1", [75])).toBe(75);
+  });
+
+  it("reads what is typed, with a comma too, and nothing else", () => {
+    expect(parseBatch("250")).toBe(250);
+    expect(parseBatch(" 12,5 ")).toBe(12.5);
+    for (const text of ["", "  ", "0", "-5", "abc"]) expect(parseBatch(text)).toBeNull();
+  });
+});
+
+describe("advice per row", () => {
+  const rows = [row(A, 5_000), row(B, 5_000)];
+  const at = (batch: number | null, map: Record<string, LiquidityView | undefined>) => rowAdvice(rows, (token) => map[token], batch);
+
+  it("is quiet while the batch is not a number", () => {
+    expect(at(null, { [A]: profile(A), [B]: profile(B) }).size).toBe(0);
+  });
+
+  it("is quiet for a row within the comfortable size", () => {
+    expect(at(100, { [A]: profile(A), [B]: profile(B) }).size).toBe(0);
+  });
+
+  it("says a buy above the comfortable size, with that size", () => {
+    expect(at(1_000, { [A]: profile(A), [B]: profile(B, { comfortableUsd: 1_000 }) }).get(A)).toEqual({
+      token: A,
+      code: "above_comfortable",
+      buyUsd: 500,
+      boundUsd: 100,
+    });
+  });
+
+  it("says a buy the token can't take at all", () => {
+    expect(at(20_000, { [A]: profile(A), [B]: profile(B) }).get(A)).toEqual({ token: A, code: "above_limit", buyUsd: 10_000, boundUsd: 1_000 });
+  });
+
+  it("says nothing about a token not measured, being measured, or measured long ago", () => {
+    const advice = at(20_000, { [A]: undefined, [B]: profile(B, { queued: true }) });
+    expect(advice.size).toBe(0);
+    expect(at(20_000, { [A]: profile(A, { stale: true, grade: "unknown" }), [B]: profile(B, { steps: [], grade: "unknown" }) }).size).toBe(0);
+  });
+
+  it("speaks of the network fee when the panel knows the smallest buy", () => {
+    const advice = rowAdvice(
+      rows,
+      (token) => profile(token),
+      100,
+      () => 80,
+    );
+    expect(advice.get(A)).toEqual({ token: A, code: "below_fee_minimum", buyUsd: 50, boundUsd: 80 });
+  });
+});
+
+describe("advice text", () => {
+  const advice = (over: Partial<LiquidityAdvice>): LiquidityAdvice => ({ token: A, code: "above_comfortable", buyUsd: 500, boundUsd: 100, ...over });
+
+  it("names the buy and the comfortable size", () => {
+    expect(adviceText(advice({}), t, false)).toBe("One buy ≈ $500, comfortable up to $100: buy more often or cap one buy");
+  });
+
+  it("says so when no tested size is comfortable, and claims no cost", () => {
+    expect(adviceText(advice({ boundUsd: null }), t, false)).toBe("One buy ≈ $500 isn't comfortable at any tested size: buy more often or cap one buy");
+  });
+
+  it("offers another issuer only when the row has one", () => {
+    const over = advice({ code: "above_limit", buyUsd: 5_000, boundUsd: 1_000 });
+    expect(adviceText(over, t, false)).toBe("Can't take $5K per buy: lower its weight");
+    expect(adviceText(over, t, true)).toBe("Can't take $5K per buy: lower its weight or add another issuer");
+  });
+
+  it("names the smallest buy the network fee allows", () => {
+    expect(adviceText(advice({ code: "below_fee_minimum", buyUsd: 4, boundUsd: 10 }), t, false)).toBe("One buy ≈ $4: network fees need $10+: buy less often");
+  });
+});
