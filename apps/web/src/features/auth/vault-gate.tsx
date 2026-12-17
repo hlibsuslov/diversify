@@ -19,7 +19,7 @@ export function VaultGate({ children }: { children: ReactNode }) {
           <h1 className="text-2xl leading-tight font-semibold tracking-tight text-balance">{t("auth.vault.cannotReach")}</h1>
           <p className="text-sm text-balance text-muted-foreground">{vault.error.message}</p>
         </div>
-        <Button size="lg" className="h-11 w-full rounded-xl text-sm" disabled={vault.isFetching} onClick={() => void vault.refetch()}>
+        <Button size="2xl" className="w-full" disabled={vault.isFetching} onClick={() => void vault.refetch()}>
           <RefreshCwIcon data-icon="inline-start" className={vault.isFetching ? "motion-safe:animate-spin" : undefined} />
           {t("common.tryAgain")}
         </Button>

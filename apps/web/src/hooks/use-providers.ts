@@ -16,15 +16,22 @@ export function useProviders() {
 }
 
 // gcTime 0: the typed value (a key, an RPC URL with a key in it) is the mutation's variables; don't keep them in the cache.
-const SECRET_SAFE = { gcTime: 0 } as const;
+// Silent: the dialogs show a failure next to the field, so no second, generic toast.
+const SECRET_SAFE = { gcTime: 0, meta: { silent: true } } as const;
 
-/** Owner-only. The answer is the new view, so the banner about a restart comes with it. */
+/**
+ * Owner-only. The answer is the new view, so the banner about a restart comes with it. An RPC list is stored in the
+ * data sources (settings.sources.rpc) and changes the chain's endpoint in use, so those are read again too.
+ */
 export function useSaveProviders() {
   const qc = useQueryClient();
   return useMutation({
     ...SECRET_SAFE,
     mutationFn: (update: ProviderUpdate) => api.put<ProviderView>("/providers", update),
-    onSuccess: (view) => qc.setQueryData(qk.providers, view),
+    onSuccess: (view, update) => {
+      qc.setQueryData(qk.providers, view);
+      if (update.rpc) return Promise.all([qc.invalidateQueries({ queryKey: qk.settings }), qc.invalidateQueries({ queryKey: qk.overview })]);
+    },
   });
 }
 

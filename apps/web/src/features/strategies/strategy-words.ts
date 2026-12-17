@@ -1,5 +1,5 @@
 import { CHAIN_STABLES, CHAINS, NATIVE, normalizeAsset, type ChainKey, type Schedule, type Strategy } from "@diversify/shared";
-import { formatPct, formatUsd } from "@/lib/format";
+import { formatPct, formatUsd, formatUsdWhole } from "@/lib/format";
 import { tNow } from "@/lib/i18n";
 
 /** Index = JS weekday (0 is Sunday); the ids select the weekday messages. */
@@ -20,6 +20,17 @@ export function scheduleWords(s: Schedule): string {
   if (s.mode === "per_deposit") return tNow("strategies.schedule.perDeposit");
   if (s.mode === "threshold") return tNow("strategies.schedule.threshold", { amount: formatUsd(s.minBatchUsd) });
   return intervalPhrase(s.every, s.atUtc, s.weekday);
+}
+
+/** The schedule in two or three words, for a tile: "Each deposit", "Daily 03:00 UTC", "At $25". */
+export function scheduleBrief(s: Schedule): string {
+  if (s.mode === "per_deposit") return tNow("strategies.brief.eachDeposit");
+  if (s.mode === "threshold")
+    return tNow("strategies.brief.atAmount", { amount: Number.isInteger(s.minBatchUsd) ? formatUsdWhole(s.minBatchUsd) : formatUsd(s.minBatchUsd) });
+  if (s.every === "hour") return tNow("strategies.brief.everyHour");
+  if (s.every === "day") return tNow("strategies.brief.dailyAt", { time: s.atUtc });
+  const id = WEEKDAY_IDS[s.weekday];
+  return tNow("strategies.brief.weeklyAt", { day: id ? tNow(`strategies.weekdayShort.${id}`) : tNow("strategies.brief.weekFallback"), time: s.atUtc });
 }
 
 /** What pays for a strategy's buys, read from its `triggerAssets`. */
@@ -51,18 +62,20 @@ export function payingList(p: PayingWith, nativeLabel: string, tokens: (count: n
   return parts.join(join);
 }
 
-/** What share of which deposits feeds the strategy. */
-export function sourceWords(s: Strategy): string {
-  const pct = s.percentBps / 100;
+/** What share of which deposits feeds a strategy on a chain ("25% of USDC + USDT deposits"). */
+export function depositWords(chain: ChainKey, pct: number, assets: readonly string[]): string {
   const share = formatPct(pct, { digits: Number.isInteger(pct) ? 0 : 1 });
-  const symbol = CHAINS[s.chain].nativeSymbol;
-  const paying = payingWith(s.chain, s.triggerAssets);
+  const symbol = CHAINS[chain].nativeSymbol;
+  const paying = payingWith(chain, assets);
   if (paying.any) return tNow(paying.native ? "strategies.words.shareOfEvery" : "strategies.words.shareOfAnyToken", { share, symbol });
-  const assets = payingList(
+  const list = payingList(
     paying,
     symbol,
     (n, other) => tNow.plural(other ? "strategies.words.otherTokens" : "strategies.words.tokens", n),
     tNow("strategies.words.assetJoin"),
   );
-  return tNow("strategies.words.shareOfAssets", { share, assets });
+  return tNow("strategies.words.shareOfAssets", { share, assets: list || tNow("strategies.summary.noAssets") });
 }
+
+/** What share of which deposits feeds the strategy. */
+export const sourceWords = (s: Strategy): string => depositWords(s.chain, s.percentBps / 100, s.triggerAssets);

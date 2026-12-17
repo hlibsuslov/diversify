@@ -1,53 +1,122 @@
 import { useState } from "react";
-import { InfoIcon, StoreIcon } from "lucide-react";
+import { Link } from "react-router";
+import { ArrowRightIcon, KeyRoundIcon, StoreIcon } from "lucide-react";
 import { toast } from "sonner";
-import type { Settings } from "@diversify/shared";
+import type { ChainKey, Settings } from "@diversify/shared";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
+import { ChainIcon } from "@/components/common/chain-icon";
 import { ConfirmDialog } from "@/components/common/confirm-dialog";
+import { useProviders } from "@/hooks/use-providers";
 import { useUpdateSettings } from "@/hooks/use-settings";
-import { useT } from "@/lib/i18n";
-import { SettingsGroup, SettingsNote, SettingsRow, SettingsSection } from "./settings-section";
+import { chainName } from "@/lib/chains";
+import { bpsToPct, formatPct } from "@/lib/format";
+import { useT, type MessageKey } from "@/lib/i18n";
+import { venueState, type KeyState } from "./settings-model";
+import { SettingsGroup, SettingsSection } from "./settings-section";
 
 type VenueKey = keyof Settings["venues"];
 
+const VENUES: { key: VenueKey; label: MessageKey; help: MessageKey; chains: ChainKey[]; keyId: string | null }[] = [
+  { key: "jupiterOrder", label: "settings.venues.jupiter", help: "settings.venues.jupiterHelp", chains: ["solana"], keyId: null },
+  { key: "uniswapApi", label: "settings.venues.uniswap", help: "settings.venues.uniswapHelp", chains: ["ethereum", "bsc"], keyId: "uniswap" },
+];
+
+/** A venue's route margin as a percent in the reader's number format, with only the decimals it has (50 bps → 0.5%). */
+const margin = (bps: number) => formatPct(bpsToPct(bps), { digits: bps % 100 === 0 ? 0 : bps % 10 === 0 ? 1 : 2 });
+
+const STATE_BADGE = { off: "neutral", on: "warning", onWaitingForKey: "warning" } as const;
+
 /**
- * Execution venues beyond the routes pinned in code (owner only, each off by default). A venue is used only when its quote beats the
- * pinned route and its transaction passed the venue's guard; turning one on is confirmed, turning it off is not.
+ * Execution venues beyond the routes pinned in code (owner only, each off by default). A venue is used only when its quote
+ * beats the pinned route by its margin and its transaction passed the venue's guard. Each row keeps apart the owner's
+ * permission (the switch and its status), the network, the condition for using it and, for Uniswap, whether its key is there.
+ * Turning a venue on is confirmed; turning it off is not (apply model 1 and 2).
  */
 export function VenuesCard({ settings }: { settings: Settings }) {
   const t = useT();
   const venues = settings.venues;
   const mutation = useUpdateSettings();
+  const providers = useProviders();
   const [confirming, setConfirming] = useState<VenueKey | null>(null);
+
+  const keyState = (keyId: string | null): KeyState => {
+    if (keyId === null) return "notNeeded";
+    const item = providers.data?.items.find((i) => i.id === keyId);
+    if (!item) return "unknown";
+    return item.source === "none" ? "missing" : "set";
+  };
 
   const set = (key: VenueKey, enabled: boolean) =>
     mutation
       .mutateAsync({ venues: { ...venues, [key]: { ...venues[key], enabled } } })
       .then(() => (enabled ? toast.warning(t("settings.venues.onToast")) : toast.success(t("settings.venues.offToast"))));
 
-  const rows: { key: VenueKey; label: string; help: string }[] = [
-    { key: "jupiterOrder", label: t("settings.venues.jupiter"), help: t("settings.venues.jupiterHelp") },
-    { key: "uniswapApi", label: t("settings.venues.uniswap"), help: t("settings.venues.uniswapHelp") },
-  ];
+  const pending = confirming ? VENUES.find((v) => v.key === confirming) : undefined;
 
   return (
     <SettingsSection id="venues" icon={StoreIcon} title={t("settings.venues.title")} description={t("settings.venues.desc")}>
-      <SettingsGroup>
-        {rows.map((r) => (
-          <SettingsRow key={r.key} inline label={r.label} help={r.help} htmlFor={`venue-${r.key}`}>
-            <Switch
-              id={`venue-${r.key}`}
-              checked={venues[r.key].enabled}
-              disabled={mutation.isPending}
-              onCheckedChange={(on) => (on ? setConfirming(r.key) : void set(r.key, false))}
-            />
-          </SettingsRow>
-        ))}
+      <SettingsGroup list>
+        {VENUES.map((v) => {
+          const key = keyState(v.keyId);
+          const state = venueState(venues[v.key].enabled, key);
+          const id = `venue-${v.key}`;
+          return (
+            <li key={v.key} className="flex flex-col gap-3 px-4 py-4 sm:px-5">
+              <div className="flex items-start justify-between gap-4">
+                <div className="flex min-w-0 flex-col gap-1">
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm font-medium">
+                    <label htmlFor={id}>{t(v.label)}</label>
+                    <Badge variant={STATE_BADGE[state]}>{t(`settings.venues.state.${state}`)}</Badge>
+                  </div>
+                  <p className="text-sm text-muted-foreground">{t(v.help)}</p>
+                </div>
+                <Switch
+                  id={id}
+                  className="mt-0.5"
+                  checked={venues[v.key].enabled}
+                  disabled={mutation.isPending}
+                  onCheckedChange={(on) => (on ? setConfirming(v.key) : void set(v.key, false))}
+                />
+              </div>
+              <dl className="grid gap-x-6 gap-y-1.5 text-sm sm:grid-cols-[auto_minmax(0,1fr)]">
+                <dt className="text-muted-foreground">{t("settings.venues.network")}</dt>
+                <dd className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                  {v.chains.map((c) => (
+                    <span key={c} className="inline-flex items-center gap-1.5">
+                      <ChainIcon chain={c} size={16} />
+                      {chainName(c)}
+                    </span>
+                  ))}
+                </dd>
+                <dt className="text-muted-foreground">{t("settings.venues.usedWhen")}</dt>
+                <dd>{t("settings.venues.usedWhenValue", { pct: margin(venues[v.key].minAdvantageBps) })}</dd>
+                {key !== "notNeeded" && key !== "unknown" && (
+                  <>
+                    <dt className="text-muted-foreground">{t("settings.venues.apiKey")}</dt>
+                    <dd className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                      <span className="inline-flex items-center gap-1.5">
+                        <KeyRoundIcon className="size-3.5 text-muted-foreground" aria-hidden="true" />
+                        {key === "set" ? t("settings.venues.keySet") : t("settings.venues.keyMissing")}
+                      </span>
+                      {key === "missing" && (
+                        <Button asChild variant="link" size="sm" className="h-auto px-0 py-0.5">
+                          <Link to="/settings/connections#provider-uniswap" state={{ back: "/settings#venues" }}>
+                            {t("settings.venues.setUpKey")}
+                            <ArrowRightIcon data-icon="inline-end" aria-hidden="true" />
+                          </Link>
+                        </Button>
+                      )}
+                    </dd>
+                  </>
+                )}
+              </dl>
+              {state === "onWaitingForKey" && <p className="text-sm text-warning">{t("settings.venues.waitingForKey")}</p>}
+            </li>
+          );
+        })}
       </SettingsGroup>
-      <SettingsNote>
-        <InfoIcon className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-        <span>{t("settings.venues.note")}</span>
-      </SettingsNote>
       <ConfirmDialog
         open={confirming !== null}
         onOpenChange={(open) => !open && setConfirming(null)}
@@ -59,7 +128,15 @@ export function VenuesCard({ settings }: { settings: Settings }) {
           if (confirming) await set(confirming, true);
           setConfirming(null);
         }}
-      />
+      >
+        {pending && (
+          <ul className="flex flex-col gap-1.5 rounded-xl bg-muted/50 px-3 py-2.5 text-sm">
+            <li className="font-medium">{t(pending.label)}</li>
+            <li className="text-muted-foreground">{t("settings.venues.usedWhenValue", { pct: margin(venues[pending.key].minAdvantageBps) })}</li>
+            {keyState(pending.keyId) === "missing" && <li className="text-warning">{t("settings.venues.waitingForKey")}</li>}
+          </ul>
+        )}
+      </ConfirmDialog>
     </SettingsSection>
   );
 }

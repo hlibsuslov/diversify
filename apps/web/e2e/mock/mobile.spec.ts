@@ -26,6 +26,19 @@ test("phone: the tab bar works and pages fit the screen width", async ({ page })
   await expectCurrentPage(page, "wallets");
 });
 
+test("phone: the account page is reachable from the Settings tab and fits the screen", async ({ page }) => {
+  await page.goto("/");
+  await goTo(page, "settings");
+  await page
+    .getByRole("navigation", { name: t("settings.nav.label") })
+    .getByRole("link", { name: t("settings.nav.account") })
+    .click();
+  await expect(page.getByRole("heading", { level: 1, name: t("settings.nav.account") })).toBeVisible();
+  await expect(page.getByRole("radiogroup", { name: t("language.title") })).toBeVisible();
+  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  expect(overflow, "the account page scrolls sideways").toBeLessThanOrEqual(0);
+});
+
 test("phone: the token picker is a sheet from the bottom of the screen", async ({ page }) => {
   await page.goto("/strategies/baskets");
   await page
@@ -51,7 +64,7 @@ test("phone: the token picker is a sheet from the bottom of the screen", async (
   await expect(basketRow(dialog, 1).getByRole("combobox")).toContainText("LINK");
 });
 
-test("phone: a wallet card keeps its three actions inside it, and Send fits the screen at every step", async ({ page }) => {
+test("phone: a wallet card keeps its actions inside it (Manage in the header, Receive | Send), and Send fits the screen at every step", async ({ page }) => {
   // The narrowest phone the panel supports.
   await page.setViewportSize({ width: 360, height: 740 });
   await page.goto("/wallets");
@@ -68,6 +81,13 @@ test("phone: a wallet card keeps its three actions inside it, and Send fits the 
     await card.scrollIntoViewIfNeeded();
     await inside(card.getByRole("button", { name: t(`wallets.card.${key}`, { label: "Main deposits" }) }), card);
   }
+  // Manage sits in the header above the action bar; the bar is two halves with Send, the primary, on the right.
+  const actionBox = (key: (typeof actions)[number]) => card.getByRole("button", { name: t(`wallets.card.${key}`, { label: "Main deposits" }) }).boundingBox();
+  const [receive, send, manage] = await Promise.all([actionBox("receiveAria"), actionBox("sendAria"), actionBox("actions")]);
+  if (!receive || !send || !manage) throw new Error("a wallet action is missing");
+  expect(manage.y + manage.height).toBeLessThan(receive.y);
+  expect(send.x).toBeGreaterThan(receive.x + receive.width - 1);
+  expect(Math.abs(send.width - receive.width)).toBeLessThan(2);
 
   await card.getByRole("button", { name: t("wallets.card.sendAria", { label: "Main deposits" }) }).click();
   const dialog = page.getByRole("dialog", { name: t("wallets.transfer.title", { label: "Main deposits" }) });
@@ -100,4 +120,80 @@ test("phone: a wallet card keeps its three actions inside it, and Send fits the 
   await page.mouse.up();
   await expect(dialog.getByRole("button", { name: t("common.done") })).toBeVisible();
   await fits("result");
+});
+
+test("phone: every settings page opens from the section bar, the last one too, and fits the screen", async ({ page }) => {
+  const pages = [
+    ["settings.nav.general", /\/settings$/],
+    ["settings.nav.notifications", /\/settings\/notifications$/],
+    ["settings.nav.integrations", /\/settings\/integrations$/],
+    ["settings.connections.nav", /\/settings\/connections$/],
+    ["settings.sources.nav", /\/settings\/sources$/],
+    ["settings.nav.advanced", /\/settings\/advanced$/],
+  ] as const;
+  await page.goto("/settings/account");
+  const bar = page.getByRole("navigation", { name: t("settings.nav.label") });
+  for (const [label, url] of pages) {
+    await bar.getByRole("link", { name: t(label) }).click();
+    await expect(page).toHaveURL(url);
+    await expect(page.getByRole("heading", { level: 1, name: t(label) })).toBeVisible();
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    expect(overflow, `${t(label)} scrolls sideways`).toBeLessThanOrEqual(0);
+  }
+});
+
+test("phone: a destination's icon picker is a dialog that fits the screen, and the rows stay inside it", async ({ page }) => {
+  await page.goto("/wallets/destinations");
+  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  expect(overflow, "the destinations page scrolls sideways").toBeLessThanOrEqual(0);
+  await page.getByRole("button", { name: t("wallets.destIcon.change", { label: "Exchange deposit" }), exact: true }).click();
+  const picker = page.getByRole("dialog", { name: t("wallets.destIcon.label") });
+  await expect(picker).toBeVisible();
+  const box = await picker.boundingBox();
+  const width = page.viewportSize()!.width;
+  expect(box!.x).toBeGreaterThanOrEqual(0);
+  expect(box!.x + box!.width).toBeLessThanOrEqual(width);
+  expect(await picker.evaluate((el) => el.scrollWidth - el.clientWidth), "no sideways scrolling in the picker").toBeLessThanOrEqual(0);
+  await picker.getByRole("radio", { name: t("wallets.destIcon.glyph.gem") }).click();
+  await picker.getByRole("button", { name: t("wallets.destIcon.save"), exact: true }).click();
+  await expect(picker).toBeHidden();
+  await expect(page.getByRole("listitem").filter({ hasText: "Exchange deposit" }).locator("[data-slot=destination-avatar]").first()).toHaveAttribute(
+    "data-icon-kind",
+    "glyph",
+  );
+});
+
+test("phone: Activity puts its tabs above one Filters button, and an entry opens in place inside the screen", async ({ page }) => {
+  await page.goto("/activity");
+  const tabs = page.getByRole("navigation", { name: t("activity.view") });
+  const filters = page.getByRole("button", { name: t("filterBar.button"), exact: true });
+  await expect(filters).toBeVisible();
+  const tabsBox = await tabs.boundingBox();
+  const filtersBox = await filters.boundingBox();
+  expect(tabsBox!.y + tabsBox!.height, "the view tabs sit above the filters").toBeLessThanOrEqual(filtersBox!.y);
+  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  expect(overflow, "the feed scrolls sideways").toBeLessThanOrEqual(0);
+
+  await filters.click();
+  const panel = page.getByRole("dialog", { name: t("activity.filter") });
+  await panel.getByRole("radio", { name: t("activity.typeWithdraw") }).click();
+  await expect(page).toHaveURL(/type=withdraw/);
+  await panel.getByRole("button", { name: tPlural("activity.filters.show", 2) }).click();
+  await expect(panel).toBeHidden();
+
+  const row = page.locator("[data-feed-row] > div > button").first();
+  await row.click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  const details = page.locator("[data-slot=activity-details]");
+  await expect(details).toBeVisible();
+  await expect(row).toHaveAttribute("aria-expanded", "true");
+  // In place under the row, inside the screen's width.
+  const size = page.viewportSize()!;
+  const rowBox = (await row.boundingBox())!;
+  const box = (await details.boundingBox())!;
+  expect(box.y).toBeGreaterThanOrEqual(rowBox.y + rowBox.height - 1);
+  expect(box.x).toBeGreaterThanOrEqual(0);
+  expect(box.x + box.width).toBeLessThanOrEqual(size.width + 1);
+  const wide = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  expect(wide, "the open entry scrolls sideways").toBeLessThanOrEqual(0);
 });

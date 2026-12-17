@@ -105,6 +105,54 @@ export function ChoiceCards<T extends string>({
   );
 }
 
+/**
+ * A choice with consequences, as a list of rows: a radio circle, the label and one line on what it means. For choices that
+ * are risky with money; short, harmless options use a SegmentedControl instead.
+ */
+export function RadioRows<T extends string>({
+  value,
+  onValueChange,
+  choices,
+  label,
+  className,
+}: {
+  value: string;
+  onValueChange: (value: T) => void;
+  choices: Choice<T>[];
+  /** Accessible name of the group. */
+  label: string;
+  className?: string;
+}) {
+  return (
+    <RadioGroupPrimitive.Root
+      value={value}
+      onValueChange={(v) => onValueChange(v as T)}
+      aria-label={label}
+      className={cn("flex flex-col divide-y overflow-hidden rounded-xl border", className)}
+    >
+      {choices.map((c) => (
+        <RadioGroupPrimitive.Item
+          key={c.value}
+          value={c.value}
+          disabled={c.disabled}
+          className="group/radio flex min-w-0 items-start gap-3 px-3.5 py-3 text-left outline-none transition-colors hover:bg-muted/50 focus-visible:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:ring-inset disabled:pointer-events-none disabled:opacity-50 data-[state=checked]:bg-muted/40"
+        >
+          <span
+            aria-hidden="true"
+            className="mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-full border border-input transition-colors group-data-[state=checked]/radio:border-primary group-data-[state=checked]/radio:bg-primary"
+          >
+            <span className="size-1.5 rounded-full bg-primary-foreground opacity-0 transition-opacity group-data-[state=checked]/radio:opacity-100" />
+          </span>
+          <span className="flex min-w-0 flex-col gap-0.5">
+            <span className="text-sm leading-snug font-medium">{c.label}</span>
+            {c.hint && <span className="text-sm leading-snug text-muted-foreground">{c.hint}</span>}
+          </span>
+        </RadioGroupPrimitive.Item>
+      ))}
+    </RadioGroupPrimitive.Root>
+  );
+}
+
 interface RowProps {
   /** Id of the control the label points at; the help and error get ids derived from it. */
   id?: string;

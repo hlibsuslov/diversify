@@ -1,18 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router";
-import {
-  ArrowDownToLineIcon,
-  ArrowRightIcon,
-  ArrowUpRightIcon,
-  CheckIcon,
-  ChevronRightIcon,
-  ClipboardPasteIcon,
-  InfoIcon,
-  KeyRoundIcon,
-  ListPlusIcon,
-  WalletIcon,
-  ZapIcon,
-} from "lucide-react";
+import { ArrowRightIcon, ArrowUpRightIcon, CheckIcon, ChevronRightIcon, ClipboardPasteIcon, InfoIcon, KeyRoundIcon, WalletIcon } from "lucide-react";
 import { CHAINS, type ChainKey } from "@diversify/shared";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -140,7 +128,7 @@ function Heading({ step, title, children }: { step: StepId; title: string; child
 }
 
 function Actions({ children }: { children: ReactNode }) {
-  return <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">{children}</div>;
+  return <div className="flex flex-col-reverse gap-2">{children}</div>;
 }
 
 // ---------- 1. Password ----------
@@ -153,7 +141,7 @@ function PasswordStep() {
         {t("auth.vault.createDesc")}
       </Heading>
       <CreatePasswordForm />
-      <p className="text-sm text-balance text-muted-foreground">
+      <p className="text-center text-sm text-balance text-muted-foreground">
         {t("auth.setup.upgradeNote")}{" "}
         <a
           href={UPGRADE_GUIDE}
@@ -192,9 +180,7 @@ function Option({
       onClick={onClick}
       className="group flex w-full items-center gap-3.5 rounded-xl border bg-card p-4 text-left outline-none transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring/60"
     >
-      <span className="flex size-10 shrink-0 items-center justify-center rounded-full bg-primary/10 text-link">
-        <Icon className="size-5" aria-hidden="true" />
-      </span>
+      <Icon className="size-5 shrink-0 text-muted-foreground" aria-hidden="true" />
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
         <span className="flex flex-wrap items-center gap-2 font-medium">
           {title}
@@ -225,11 +211,11 @@ function PhraseStep({ next, onLater }: { next: () => void; onLater: () => void }
         </Heading>
         <Actions>
           {!v.seedBackedUp && (
-            <Button variant="outline" size="lg" className="h-10" onClick={() => setMode("backup")}>
+            <Button variant="outline" size="2xl" className="w-full" onClick={() => setMode("backup")}>
               {t("auth.setup.backUpNow")}
             </Button>
           )}
-          <Button size="lg" className="h-10" onClick={next}>
+          <Button size="2xl" className="w-full" onClick={next}>
             {t("common.continue")} <ArrowRightIcon data-icon="inline-end" />
           </Button>
         </Actions>
@@ -329,8 +315,8 @@ function DestinationsStep({ next }: { next: () => void }) {
       <Actions>
         <Button
           variant={added ? "default" : "outline"}
-          size="lg"
-          className="h-10"
+          size="2xl"
+          className="w-full"
           onClick={() => {
             if (!added) setSetupFlag("no-destinations");
             next();
@@ -357,7 +343,7 @@ function ConnectionsStep({ next }: { next: () => void }) {
       </Heading>
       <ConnectionsPanel layout="step" />
       <Actions>
-        <Button variant={saved ? "default" : "outline"} size="lg" className="h-10" onClick={next}>
+        <Button variant={saved ? "default" : "outline"} size="2xl" className="w-full" onClick={next}>
           {saved ? t("common.continue") : t("common.skip")}
         </Button>
       </Actions>
@@ -400,13 +386,13 @@ function DoneStep({ onExit }: { onExit: () => void }) {
           {t("auth.setup.nextTitle")}
         </h2>
         <ol className="flex flex-col">
-          <RailStep n={1} icon={ListPlusIcon} title={t("auth.setup.next1Title")}>
+          <RailStep n={1} title={t("auth.setup.next1Title")}>
             <p className="-mt-1.5 text-sm text-muted-foreground">{t("auth.setup.next1Desc")}</p>
           </RailStep>
-          <RailStep n={2} icon={ArrowDownToLineIcon} title={t("auth.setup.next2Title")}>
+          <RailStep n={2} title={t("auth.setup.next2Title")}>
             <p className="-mt-1.5 text-sm text-muted-foreground">{t("auth.setup.next2Desc")}</p>
           </RailStep>
-          <RailStep n={3} icon={ZapIcon} title={t("auth.setup.next3Title")} last>
+          <RailStep n={3} title={t("auth.setup.next3Title")} last>
             <p className="-mt-1.5 text-sm text-muted-foreground">{t("auth.setup.next3Desc")}</p>
           </RailStep>
         </ol>
@@ -418,7 +404,7 @@ function DoneStep({ onExit }: { onExit: () => void }) {
         </Alert>
       )}
       <div className="flex flex-col gap-2">
-        <Button asChild size="lg" className="h-10 w-full">
+        <Button asChild size="2xl" className="w-full">
           <Link to={createTo} onClick={onExit}>
             {t("auth.setup.createStrategy")} <ArrowRightIcon data-icon="inline-end" />
           </Link>

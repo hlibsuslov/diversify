@@ -1,0 +1,212 @@
+import type { Locator, Page } from "@playwright/test";
+import { expect, test } from "../support/fixtures.ts";
+import { t } from "../support/i18n.ts";
+
+// The strategy cards list their rules, and the strategy window's summary rail reads the settings back with marks for edits and errors.
+
+const NAME = "Solana majors at $20";
+
+test("a card lists its rules and the pot against its target", async ({ page }) => {
+  await page.goto("/strategies");
+  const rules = page.getByRole("list", { name: t("strategies.cards.rules") }).first();
+  await expect(rules).toBeVisible();
+  // Solana majors buys when the pot reaches $20 and holds $14.20.
+  await expect(page.getByRole("progressbar", { name: t("strategies.status.potProgress", { pot: "$14.20", target: "$20.00" }) })).toBeVisible();
+  await expect(page.getByText(t("strategies.glance.toGo", { amount: "$5.80" }))).toBeVisible();
+});
+
+test("the settings list marks an edited group; closing keeps the edit as a draft and Discard drops it", async ({ page }) => {
+  await page.goto("/strategies");
+  await page.getByRole("button", { name: NAME, exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: NAME });
+  await dialog.getByRole("tab", { name: t("strategies.dialog.tabSettings") }).click();
+  const sections = dialog.getByRole("navigation", { name: t("strategies.form.sections") });
+  const deposits = sections.getByRole("link", { name: t("strategies.source.title"), exact: true });
+  await expect(deposits).toBeVisible();
+
+  await dialog.getByRole("textbox", { name: t("strategies.source.share") }).fill("40");
+  await expect(sections.getByRole("link", { name: `${t("strategies.source.title")}, ${t("strategies.form.edited")}` })).toBeVisible();
+  await expect(dialog.getByText(t("drafts.saved"))).toBeVisible();
+
+  // Kept as a draft: closing does not ask.
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+
+  await page.getByRole("button", { name: NAME, exact: true }).click();
+  await dialog.getByRole("tab", { name: t("strategies.dialog.tabSettings") }).click();
+  await expect(dialog.getByRole("textbox", { name: t("strategies.source.share") })).toHaveValue("40");
+
+  await dialog.getByRole("button", { name: t("drafts.discard"), exact: true }).click();
+  const discard = page.getByRole("alertdialog", { name: t("drafts.discardTitle") });
+  await discard.getByRole("button", { name: t("strategies.dialog.keepEditing") }).click();
+  await expect(dialog.getByRole("textbox", { name: t("strategies.source.share") })).toHaveValue("40");
+
+  await dialog.getByRole("button", { name: t("drafts.discard"), exact: true }).click();
+  await discard.getByRole("button", { name: t("drafts.discard") }).click();
+  await expect(dialog.getByRole("textbox", { name: t("strategies.source.share") })).toHaveValue("50");
+  await expect(deposits).toBeVisible();
+});
+
+test("a new strategy saved without a basket marks What to buy and the list jumps to it", async ({ page }) => {
+  await page.goto("/strategies");
+  await page
+    .getByRole("button", { name: t("home.brief.newStrategy") })
+    .first()
+    .click();
+  const dialog = page.getByRole("dialog", { name: t("strategies.dialog.newTitle") });
+  await dialog.getByRole("button", { name: t("strategies.dialog.create") }).click();
+  const sections = dialog.getByRole("navigation", { name: t("strategies.form.sections") });
+  const buy = sections.getByRole("link", { name: `${t("strategies.allocation.title")}, ${t("strategies.form.hasError")}` });
+  await expect(buy).toBeVisible();
+  await buy.click();
+  await expect(dialog.getByRole("combobox", { name: new RegExp(`^${t("strategies.allocation.basket")}`) })).toBeInViewport();
+});
+
+test.describe("where a new strategy sends its purchases", () => {
+  const open = async (page: Page) => {
+    await page.goto("/strategies");
+    await page
+      .getByRole("button", { name: t("home.brief.newStrategy") })
+      .first()
+      .click();
+    const dialog = page.getByRole("dialog", { name: t("strategies.dialog.newTitle") });
+    await dialog.getByRole("textbox", { name: t("strategies.advanced.name") }).fill(CREATED);
+    return dialog;
+  };
+  const CREATED = "E2E destination";
+  /** The rules of the strategy the test created, on its card. */
+  const created = (page: Page) =>
+    page
+      .locator("[data-slot=card]")
+      .filter({ has: page.getByRole("button", { name: CREATED, exact: true }) })
+      .getByRole("list", { name: t("strategies.cards.rules") });
+  const modes = (dialog: Locator) => dialog.getByRole("radiogroup", { name: t("strategies.destination.aria") });
+
+  test("defaults to sending to an address and refuses Save until one is picked", async ({ page }) => {
+    const dialog = await open(page);
+    await expect(modes(dialog).getByRole("radio", { name: t("strategies.destination.forwardShort") })).toBeChecked();
+    const picker = dialog.getByRole("combobox", { name: t("strategies.destination.sendTo") });
+    await expect(picker).toHaveText(t("strategies.destination.choose"));
+
+    await dialog.getByRole("combobox", { name: new RegExp(`^${t("strategies.allocation.basket")}`) }).click();
+    await page.getByRole("option", { name: /^Blue chips/ }).click();
+    await dialog.getByRole("button", { name: t("strategies.dialog.create") }).click();
+    await expect(dialog.getByText(t("strategies.errors.forward"))).toBeVisible();
+    await expect(picker).toBeFocused();
+    await expect(picker).toHaveAttribute("aria-invalid", "true");
+    await expect(page.getByText(t("strategies.dialog.created"))).toBeHidden();
+  });
+
+  /** Leaves a new-strategy draft, then rewrites its values the way an older session could have left them. */
+  const leaveDraft = async (page: Page, values: Record<string, string>) => {
+    const dialog = await open(page);
+    await expect(dialog.getByText(t("drafts.saved"))).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
+    await page.evaluate((patch) => {
+      for (const key of Object.keys(localStorage).filter((k) => k.endsWith(":strategy:new"))) {
+        const record = JSON.parse(localStorage.getItem(key) ?? "{}") as { values: Record<string, unknown> };
+        localStorage.setItem(key, JSON.stringify({ ...record, values: { ...record.values, ...patch } }));
+      }
+    }, values);
+    await page
+      .getByRole("button", { name: t("home.brief.newStrategy") })
+      .first()
+      .click();
+    await expect(dialog.getByRole("textbox", { name: t("strategies.advanced.name") })).toHaveValue(CREATED);
+    return dialog;
+  };
+  const COLD = "0x5ad3b8e1c72f94a06db3e5c1f8a790d24b6c3e1f";
+
+  test("an address a draft picked on a network that is off now is dropped, and Save waits for a new one", async ({ page }) => {
+    // Sepolia is turned off in the mock: the strategy lands on Ethereum, the address stays behind.
+    const dialog = await leaveDraft(page, { addressMode: "new", newChain: "sepolia", basketId: "b_blue", destMode: "forward", forwardTo: COLD });
+    const picker = dialog.getByRole("combobox", { name: t("strategies.destination.sendTo") });
+    await expect(picker).toHaveText(t("strategies.destination.choose"));
+    await dialog.getByRole("button", { name: t("strategies.dialog.create") }).click();
+    await expect(dialog.getByText(t("strategies.errors.forward"))).toBeVisible();
+    await expect(picker).toBeFocused();
+    await expect(page.getByText(t("strategies.dialog.created"))).toBeHidden();
+  });
+
+  test("an address that is not saved for the strategy's network blocks Save", async ({ page }) => {
+    const dialog = await leaveDraft(page, {
+      addressMode: "new",
+      newChain: "ethereum",
+      basketId: "b_blue",
+      destMode: "forward",
+      forwardTo: "0x1111111111111111111111111111111111111111",
+    });
+    const picker = dialog.getByRole("combobox", { name: t("strategies.destination.sendTo") });
+    await dialog.getByRole("button", { name: t("strategies.dialog.create") }).click();
+    await expect(dialog.getByText(t("strategies.errors.forwardChain"))).toBeVisible();
+    await expect(picker).toBeFocused();
+    await expect(page.getByText(t("strategies.dialog.created"))).toBeHidden();
+  });
+
+  test("an address picked from the book is sent with the strategy", async ({ page }) => {
+    const dialog = await open(page);
+    await dialog.getByRole("combobox", { name: new RegExp(`^${t("strategies.allocation.basket")}`) }).click();
+    await page.getByRole("option", { name: /^Blue chips/ }).click();
+    const picker = dialog.getByRole("combobox", { name: t("strategies.destination.sendTo") });
+    await picker.click();
+    // Only the addresses of the strategy's chain, and the way to add one.
+    await expect(page.getByRole("option", { name: /^BNB hardware wallet/ })).toHaveCount(0);
+    await expect(page.getByRole("option", { name: t("strategies.destination.addNew") })).toBeVisible();
+    await page.getByRole("option", { name: /^Exchange deposit/ }).click();
+    await expect(picker).toContainText("Exchange deposit");
+    const summary = dialog.getByRole("navigation", { name: t("strategies.form.sections") });
+    await expect(summary).toContainText("Exchange deposit");
+
+    await dialog.getByRole("button", { name: t("strategies.dialog.create") }).click();
+    await expect(page.getByText(t("strategies.dialog.created"))).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(created(page)).toContainText(`${t("strategies.destination.sendTo")} Exchange deposit`);
+  });
+
+  test("keeping purchases in the wallet is the explicit alternative", async ({ page }) => {
+    const dialog = await open(page);
+    await dialog.getByRole("combobox", { name: new RegExp(`^${t("strategies.allocation.basket")}`) }).click();
+    await page.getByRole("option", { name: /^Blue chips/ }).click();
+    await modes(dialog)
+      .getByRole("radio", { name: t("strategies.destination.holdShort") })
+      .click();
+    await expect(dialog.getByRole("combobox", { name: t("strategies.destination.sendTo") })).toBeHidden();
+    // The delivery way only exists for an address.
+    await dialog.getByRole("button", { name: new RegExp(`^${t("strategies.advanced.title")}`) }).click();
+    await expect(dialog.getByRole("button", { name: new RegExp(`^${t("strategies.destination.delivery.title")}`) })).toBeHidden();
+
+    await dialog.getByRole("button", { name: t("strategies.dialog.create") }).click();
+    await expect(page.getByText(t("strategies.dialog.created"))).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(created(page)).toContainText(t("strategies.destination.hold"));
+  });
+});
+
+test("the secondary settings open from the keyboard and say their current value", async ({ page }) => {
+  await page.goto("/strategies");
+  await page.getByRole("button", { name: NAME, exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: NAME });
+  await dialog.getByRole("tab", { name: t("strategies.dialog.tabSettings") }).click();
+  const advanced = dialog.getByRole("button", { name: new RegExp(`^${t("strategies.advanced.title")}`) });
+  await expect(advanced).toHaveAttribute("aria-expanded", "false");
+  await advanced.focus();
+  await page.keyboard.press("Enter");
+  await expect(advanced).toHaveAttribute("aria-expanded", "true");
+
+  const costs = dialog.getByRole("button", { name: new RegExp(`^${t("strategies.advanced.costs")}`) });
+  await expect(costs).toContainText("economy");
+  await page.keyboard.press("Tab");
+  await expect(costs).toBeFocused();
+  await page.keyboard.press("Space");
+  await expect(costs).toHaveAttribute("aria-expanded", "true");
+  const level = dialog.getByRole("radiogroup", { name: t("strategies.fee.label") });
+  await expect(level.getByRole("radio", { name: t("strategies.fee.economy") })).toBeChecked();
+  await level.getByRole("radio", { name: t("strategies.fee.fast") }).click();
+  await expect(costs).toContainText("fast");
+
+  await page.keyboard.press("Shift+Tab");
+  await costs.focus();
+  await page.keyboard.press("Enter");
+  await expect(costs).toHaveAttribute("aria-expanded", "false");
+});

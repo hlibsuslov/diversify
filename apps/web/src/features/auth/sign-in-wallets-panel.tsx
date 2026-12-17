@@ -15,7 +15,7 @@ import { useLinkWallet } from "./wallet-signin";
 
 const same = (a: AuthAdmin, b: AuthAdmin) => a.kind === b.kind && a.address === b.address;
 
-/** Wallets that can sign in, plus the buttons to add one. Shared by the account modal and the setup stepper. */
+/** Wallets that can sign in, plus the buttons to add one. Shared by the account page and the setup stepper. */
 export function SignInWalletsPanel() {
   const t = useT();
   const wallets = useSignInWallets();
@@ -42,7 +42,7 @@ export function SignInWalletsPanel() {
                 <ChainIcon chain={w.kind === "evm" ? "ethereum" : "solana"} size={24} />
                 <span className="min-w-0 flex-1">
                   <span className="block truncate font-mono text-sm" title={w.address}>
-                    {shortMiddle(w.address, 8, 6)}
+                    {shortMiddle(w.address, 6, 4)}
                   </span>
                   <span className="block text-xs text-muted-foreground">{w.kind === "evm" ? "Ethereum" : "Solana"}</span>
                 </span>
@@ -74,11 +74,11 @@ export function SignInWalletsPanel() {
                   <>
                     <CopyButton value={w.address} label={t("auth.wallets.copyAddress", { chain: w.kind === "evm" ? "Ethereum" : "Solana" })} />
                     {w.current ? (
-                      <span className="w-28 text-right text-xs text-muted-foreground">{t("auth.wallets.thisSession")}</span>
+                      <span className="shrink-0 text-right text-xs text-muted-foreground sm:w-28">{t("auth.wallets.thisSession")}</span>
                     ) : w.configured ? (
-                      <span className="w-28 text-right text-xs text-muted-foreground">{t("auth.wallets.setInConfig")}</span>
+                      <span className="shrink-0 text-right text-xs text-muted-foreground sm:w-28">{t("auth.wallets.setInConfig")}</span>
                     ) : (
-                      <Button type="button" variant="ghost" size="sm" className="w-28" onClick={() => setConfirming(w)}>
+                      <Button type="button" variant="ghost" size="sm" className="shrink-0 sm:w-28" onClick={() => setConfirming(w)}>
                         {t("auth.wallets.unlink")}
                       </Button>
                     )}

@@ -7,7 +7,8 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ConfirmDialog } from "@/components/common/confirm-dialog";
-import { PageTitle, Toolbar } from "@/components/layout/sub-nav";
+import { PAGE } from "@/components/layout/frame";
+import { PageHead, PageTitle } from "@/components/layout/sub-nav";
 import { EmptyState, ErrorState } from "@/components/common/states";
 import { useBaskets } from "@/hooks/use-baskets";
 import { useSettings } from "@/hooks/use-settings";
@@ -90,15 +91,23 @@ export default function StrategyListPage() {
   // A short list gets big, informative cards; a long one a compact grid.
   const large = list.length > 0 && list.length <= LARGE_MAX;
 
+  // An empty list offers the same action in its empty state: one primary per screen.
+  const empty = !loading && !error && (noWallets || list.length === 0);
+
   return (
-    <>
+    <div className={PAGE.wide}>
       <PageTitle>{t("nav.strategies")}</PageTitle>
-      <Toolbar tabs nav={<StrategiesNav />}>
-        <Button onClick={() => show({})} disabled={loading || noWallets}>
-          <PlusIcon data-icon="inline-start" />
-          {t("home.brief.newStrategy")}
-        </Button>
-      </Toolbar>
+      <PageHead
+        nav={<StrategiesNav />}
+        actions={
+          !empty && (
+            <Button size="lg" onClick={() => show({})} disabled={loading}>
+              <PlusIcon data-icon="inline-start" />
+              {t("home.brief.newStrategy")}
+            </Button>
+          )
+        }
+      />
       {overbooked.length > 0 && wallets.data && (
         <Alert variant="warning">
           <TriangleAlertIcon />
@@ -206,6 +215,6 @@ export default function StrategyListPage() {
           toast.success(t("strategies.list.batchStarted"), { description: t("strategies.list.followInActivity") });
         }}
       />
-    </>
+    </div>
   );
 }

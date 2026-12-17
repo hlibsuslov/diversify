@@ -57,6 +57,9 @@ test("basket and strategy: a basket saves at 100%, the strategy pays with stable
 
     await dialog.getByRole("combobox", { name: new RegExp(`^${t("strategies.allocation.basket")}`) }).click();
     await page.getByRole("option", { name: "E2E blue chips" }).click();
+    // Purchases go to a saved address, picked by the owner.
+    await dialog.getByRole("combobox", { name: t("strategies.destination.sendTo") }).click();
+    await page.getByRole("option", { name: /^Cold storage \(Ledger\)/ }).click();
 
     // A new strategy starts paused: the switch is off and is left off.
     const start = dialog.getByRole("switch", { name: t("strategies.fields.startCollecting") });

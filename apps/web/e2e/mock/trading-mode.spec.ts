@@ -30,8 +30,22 @@ test("trading mode: live needs the confirmation phrase, then shows everywhere", 
     await expect(mode.getByRole("button", { name: t("settings.mode.backToPaper") })).toBeHidden();
   });
 
-  await test.step("the panel's button sends the phrase and goes live", async () => {
+  await test.step("going live asks first, and cancelling sends nothing", async () => {
     await mode.getByRole("button", { name: t("settings.mode.enable") }).click();
+    const dialog = page.getByRole("alertdialog", { name: t("settings.mode.liveConfirmTitle") });
+    await expect(dialog).toContainText(t("mode.paper"));
+    await expect(dialog).toContainText(t("mode.live"));
+    await expect(dialog).toContainText(t("settings.mode.stopHint"));
+    await dialog.getByRole("button", { name: t("common.cancel") }).click();
+    await expect(dialog).toBeHidden();
+    await expect(mode).toContainText(t("mode.paper"));
+  });
+
+  await test.step("confirming sends the phrase and goes live", async () => {
+    await mode.getByRole("button", { name: t("settings.mode.enable") }).click();
+    const dialog = page.getByRole("alertdialog", { name: t("settings.mode.liveConfirmTitle") });
+    await dialog.getByRole("button", { name: t("settings.mode.goLive") }).click();
+    await expect(dialog).toBeHidden();
     await expect(page.getByText(t("settings.mode.liveOn"))).toBeVisible();
     await expect(mode).toContainText(t("mode.live"));
     await expect(mode).toContainText(t("settings.mode.descLive"));

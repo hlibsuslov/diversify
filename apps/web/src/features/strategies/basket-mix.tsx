@@ -2,11 +2,13 @@ import { CircleDollarSignIcon } from "lucide-react";
 import { CASH, type Basket, type Strategy } from "@diversify/shared";
 import { Badge } from "@/components/ui/badge";
 import { AssetSymbol } from "@/components/common/token-amount";
+import { TokenStack } from "@/components/common/token-stack";
 import { useTokensByAddress } from "@/hooks/use-tokens";
 import { formatPct } from "@/lib/format";
 import { useT } from "@/lib/i18n";
 import { isStock } from "@/lib/stocks";
 import { cn } from "@/lib/utils";
+import { evenWeightBps } from "./overview-model";
 import { basketName } from "./strategy-state";
 import { Heading } from "./strategy-ui";
 
@@ -19,8 +21,23 @@ export function activeBasketOf(s: Strategy, baskets: Basket[]): Basket | undefin
   return baskets.find((b) => b.id === activeId);
 }
 
-/** What one buy is split into: token icons and weights, with the crypto / stocks share when the basket mixes them. */
-export function BasketMix({ strategy: s, baskets, limit = 6, heading = true }: { strategy: Strategy; baskets: Basket[]; limit?: number; heading?: boolean }) {
+/**
+ * What one buy is split into: token icons and weights, with the crypto / stocks share when the basket mixes them. An even split reads
+ * as one line ("20 assets · 5% each") under the token icons unless `summarizeEven` is off: identical bars say nothing.
+ */
+export function BasketMix({
+  strategy: s,
+  baskets,
+  limit = 6,
+  heading = true,
+  summarizeEven = true,
+}: {
+  strategy: Strategy;
+  baskets: Basket[];
+  limit?: number;
+  heading?: boolean;
+  summarizeEven?: boolean;
+}) {
   const t = useT();
   const basket = activeBasketOf(s, baskets);
   const items = [...(basket?.items ?? [])].sort((a, b) => b.weightBps - a.weightBps);
@@ -50,6 +67,7 @@ export function BasketMix({ strategy: s, baskets, limit = 6, heading = true }: {
         ? t("strategies.card.rotationNow", { count: s.allocation.basketIds.length, name: basket.name })
         : t("strategies.card.rotation", { count: s.allocation.basketIds.length });
   const top = items[0]?.weightBps ?? 1;
+  const even = summarizeEven ? evenWeightBps(items.map((i) => i.weightBps)) : null;
 
   return (
     <div className="flex min-w-0 flex-col gap-3.5">
@@ -86,6 +104,13 @@ export function BasketMix({ strategy: s, baskets, limit = 6, heading = true }: {
       )}
       {items.length === 0 ? (
         <p className="text-sm text-muted-foreground">{t("home.brief.noBasket")}</p>
+      ) : even !== null ? (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+          <TokenStack chain={s.chain} tokens={addresses} max={8} size="md" />
+          <p className="text-sm text-muted-foreground tabular-nums">
+            {t.plural("strategies.overview.equalSplit", items.length, { pct: formatPct(even / 100, { digits: even % 100 === 0 ? 0 : 1 }) })}
+          </p>
+        </div>
       ) : (
         <ul className="flex flex-col gap-2.5">
           {items.slice(0, limit).map((item) => {
@@ -116,7 +141,7 @@ export function BasketMix({ strategy: s, baskets, limit = 6, heading = true }: {
           })}
         </ul>
       )}
-      {items.length > limit && <p className="text-sm text-muted-foreground">{t("strategies.cards.more", { count: items.length - limit })}</p>}
+      {even === null && items.length > limit && <p className="text-sm text-muted-foreground">{t("strategies.cards.more", { count: items.length - limit })}</p>}
     </div>
   );
 }

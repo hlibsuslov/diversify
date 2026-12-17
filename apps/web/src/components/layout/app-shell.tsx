@@ -25,7 +25,7 @@ export function AppShell() {
       {settings?.tradingMode === "live" && <div className="h-1 shrink-0 bg-destructive" aria-hidden="true" />}
       <header className="sticky top-0 z-30 border-b border-border/60 bg-background/85 backdrop-blur-md">
         {/* Logo left, tabs truly centered, account actions right. On phones the tabs move to the bottom bar. */}
-        <div className={cn(FRAME, "grid h-16 grid-cols-[1fr_auto] items-center gap-4 md:grid-cols-[1fr_auto_1fr]")}>
+        <div className={cn(FRAME, "grid h-16 grid-cols-[minmax(0,1fr)_auto] items-center gap-4 md:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]")}>
           <Link
             to="/"
             aria-label={t("shell.homeLabel")}

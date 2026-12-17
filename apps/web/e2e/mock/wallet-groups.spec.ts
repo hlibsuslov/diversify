@@ -107,6 +107,9 @@ test("the Manage menu: set as primary, view history, rename, pause, technical de
     await expect(spare.getByText("m/44'/60'/0'/0/2", { exact: true })).toBeVisible();
     await expect(spare.getByText(t("wallets.card.sourceSeed"), { exact: true })).toBeVisible();
     await expect(spare.getByRole("button", { name: t("wallets.card.reveal") })).toBeVisible();
+    // The gas figures say what they are measured against, and how they are made is one link away.
+    await expect(spare).toContainText(t("wallets.gas.reserve", { amount: "0.005 ETH" }));
+    await expect(spare.getByRole("link", { name: t("help.learnMore") })).toHaveAttribute("href", "/help/gas");
   });
 
   await test.step("rename changes the wallet's name everywhere", async () => {
@@ -185,6 +188,11 @@ test("attach: a strategy with history keeps its address; a new strategy can star
     await dialog.getByRole("textbox", { name: t("strategies.advanced.name") }).fill("E2E on the spare address");
     await dialog.getByRole("combobox", { name: new RegExp(`^${t("strategies.allocation.basket")}`) }).click();
     await page.getByRole("option", { name: "DeFi core" }).click();
+    // Purchases go to an address the owner picks; this one keeps them in the wallet instead.
+    await dialog
+      .getByRole("radiogroup", { name: t("strategies.destination.aria") })
+      .getByRole("radio", { name: t("strategies.destination.holdShort") })
+      .click();
     await dialog.getByRole("button", { name: t("strategies.dialog.create") }).click();
     await expect(page.getByText(t("strategies.dialog.created"))).toBeVisible();
     await page.keyboard.press("Escape");

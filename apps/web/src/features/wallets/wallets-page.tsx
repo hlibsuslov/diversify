@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Field, FieldLabel } from "@/components/ui/field";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
+import { PAGE } from "@/components/layout/frame";
 import { PageTitle } from "@/components/layout/sub-nav";
 import { SectionHead } from "@/components/common/section";
 import { ErrorState } from "@/components/common/states";
@@ -11,7 +12,7 @@ import { useAddressBook } from "@/hooks/use-address-book";
 import { useOverview } from "@/hooks/use-overview";
 import { useArchivedStrategies, useStrategies } from "@/hooks/use-strategies";
 import { useEmptyUnused, usePrimaryWallets, useSetPrimaryWallet, useWallets } from "@/hooks/use-wallets";
-import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Notice } from "@/components/common/notice";
 import { MAINNET_KEYS, ORDERED_CHAIN_KEYS } from "@/lib/chains";
 import { useT } from "@/lib/i18n";
 import { AttachDialog } from "./attach-dialog";
@@ -110,7 +111,7 @@ export default function WalletsPage() {
   });
 
   return (
-    <>
+    <div className={PAGE.wide}>
       <PageTitle>{t("nav.wallets")}</PageTitle>
       {failed ? (
         <ErrorState error={failed.error} onRetry={() => void failed.refetch()} className="rounded-3xl" />
@@ -121,8 +122,11 @@ export default function WalletsPage() {
         </div>
       ) : (
         <>
-          {wallets.data && <TransferRequests wallets={wallets.data} />}
-          <PrimarySuggestions />
+          {/* Pending decisions first, as one stack of notice rows. */}
+          <div className="flex flex-col gap-2 empty:hidden">
+            {wallets.data && <TransferRequests wallets={wallets.data} />}
+            <PrimarySuggestions />
+          </div>
           <div className="grid grid-cols-[minmax(0,1fr)] gap-6 lg:grid-cols-2 lg:gap-8">
             <ReceiveCard wallets={wallets.data} strategies={strategies.data} chains={chains} />
             {book.isError ? (
@@ -216,7 +220,7 @@ export default function WalletsPage() {
       <ReceiveDialog wallet={receiving} strategies={strategies.data ?? []} onClose={() => setReceiving(null)} />
       <AttachDialog wallet={attaching} strategies={strategies.data ?? []} wallets={wallets.data ?? []} onClose={() => setAttaching(null)} />
       <RevealKeyDialog wallet={revealing} onClose={() => setRevealing(null)} />
-    </>
+    </div>
   );
 }
 
@@ -233,14 +237,16 @@ function PrimarySuggestions() {
   return (
     <div className="flex flex-col gap-2">
       {suggestions.map((s) => (
-        <Alert key={s.chain} variant="info">
-          <AlertDescription className="flex flex-wrap items-center justify-between gap-3">
-            <span>{t("wallets.page.primarySuggest", { chain: CHAINS[s.chain as ChainKey]?.name ?? s.chain, label: s.label })}</span>
-            <Button size="sm" variant="outline" disabled={set.isPending} onClick={() => set.mutate({ chain: s.chain, walletId: s.walletId })}>
+        <Notice
+          key={s.chain}
+          title={t("wallets.page.primarySuggest", { chain: CHAINS[s.chain as ChainKey]?.name ?? s.chain, label: s.label })}
+          detail={t("wallets.page.primarySuggestWhy")}
+          actions={
+            <Button variant="outline" disabled={set.isPending} onClick={() => set.mutate({ chain: s.chain, walletId: s.walletId })}>
               {t("wallets.card.setPrimary")}
             </Button>
-          </AlertDescription>
-        </Alert>
+          }
+        />
       ))}
     </div>
   );

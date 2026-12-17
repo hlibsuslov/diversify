@@ -2,6 +2,7 @@ import { useState } from "react";
 import { PlusIcon } from "lucide-react";
 import type { ChainKey } from "@diversify/shared";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectSeparator, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { DestinationAvatar } from "@/components/common/destination-avatar";
 import { AddDestinationDialog } from "@/features/wallets/add-destination-dialog";
 import { useAddressBook } from "@/hooks/use-address-book";
 import { shortMiddle } from "@/lib/format";
@@ -44,6 +45,7 @@ export function AddressBookSelect({ chain, value, onChange, id, invalid, placeho
           >
             {selected && (
               <span className="flex min-w-0 items-center gap-2">
+                <DestinationAvatar label={selected.label} icon={selected.icon} size="xs" />
                 <span className="truncate font-medium">{selected.label}</span>
                 <span className="font-mono text-xs text-muted-foreground">{shortMiddle(selected.address, 6, 4)}</span>
               </span>
@@ -55,6 +57,7 @@ export function AddressBookSelect({ chain, value, onChange, id, invalid, placeho
             {entries.map((e) => (
               <SelectItem key={e.id} value={e.address}>
                 <span className="flex items-center gap-2">
+                  <DestinationAvatar label={e.label} icon={e.icon} size="sm" />
                   <span className="font-medium">{e.label}</span>
                   <span className="font-mono text-xs text-muted-foreground">{shortMiddle(e.address, 6, 4)}</span>
                 </span>

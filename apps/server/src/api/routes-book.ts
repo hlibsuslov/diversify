@@ -1,10 +1,19 @@
 import { randomUUID } from "node:crypto";
-import { AddressBookCreate, AddressBookEntry, CHAINS, type ChainKey, normalizeAsset } from "@diversify/shared";
+import {
+  AddressBookCreate,
+  AddressBookEntry,
+  AddressBookIconUpdate,
+  CHAINS,
+  type ChainKey,
+  type DestinationIcon,
+  destinationImageProblem,
+  normalizeAsset,
+} from "@diversify/shared";
 import { z } from "zod";
 import type { App } from "../app.ts";
 import type { Store } from "../db/store.ts";
 import { addressBook, BOOK_KEY, inAddressBook } from "../engine/address-book.ts";
-import { HttpError, requireAdmin, type ZodApi } from "./http.ts";
+import { HttpError, requireAdmin, requireOwner, type ZodApi } from "./http.ts";
 import { toHttp } from "./routes-keys.ts";
 
 /** Funds may only leave a wallet towards an address the owner put in the book. */
@@ -14,13 +23,22 @@ export function assertInAddressBook(store: Store, chain: ChainKey, address: stri
   }
 }
 
+/** The schema checks the shape of a picture; this checks what it decodes to: its size and that its bytes are the declared type. */
+function assertIcon(icon: DestinationIcon | null | undefined): void {
+  if (icon?.kind !== "image") return;
+  const problem = destinationImageProblem(icon.data);
+  if (problem === "too_large") throw new HttpError(400, "icon_too_large", "The picture is too large: at most 12 KB");
+  if (problem) throw new HttpError(400, "bad_icon", "The picture must be a PNG, JPEG or WebP image");
+}
+
 export function registerBookRoutes(r: ZodApi, app: App): void {
   r.get("/api/address-book", { schema: { response: { 200: z.array(AddressBookEntry) } } }, async () => addressBook(app.store));
 
   r.post("/api/address-book", { schema: { body: AddressBookCreate, response: { 200: AddressBookEntry } } }, async (req) => {
     requireAdmin(req);
-    const { chain, label } = req.body;
+    const { chain, label, icon } = req.body;
     if (!app.chains.get(chain).isValidAddress(req.body.address)) throw new HttpError(400, "bad_address", "Invalid address for this network");
+    assertIcon(icon);
     await app.vault.verifyPassword(req.body.password).catch((err: unknown) => {
       app.bus.log("warn", "address-book", "Address book change refused: wrong master password");
       throw toHttp(err);
@@ -28,11 +46,33 @@ export function registerBookRoutes(r: ZodApi, app: App): void {
     const address = normalizeAsset(chain, req.body.address);
     const book = addressBook(app.store);
     if (book.some((e) => e.chain === chain && e.address === address)) throw new HttpError(409, "duplicate", "Already in the address book");
-    const entry = { id: randomUUID(), chain, address, label, createdAt: new Date().toISOString() };
+    const entry: AddressBookEntry = { id: randomUUID(), chain, address, label, createdAt: new Date().toISOString(), ...(icon ? { icon } : {}) };
     app.store.setKv(BOOK_KEY, [...book, entry]);
     app.bus.log("warn", "address-book", `Address added to the book: ${label} ${address} (${CHAINS[chain].name})`);
     return entry;
   });
+
+  // The icon only: where money may go (address, chain) and the name it is known by stay as they were added.
+  r.patch(
+    "/api/address-book/:id",
+    { schema: { params: z.object({ id: z.string() }), body: AddressBookIconUpdate, response: { 200: AddressBookEntry } } },
+    async (req) => {
+      requireOwner(req, "change an address-book icon");
+      const book = addressBook(app.store);
+      const entry = book.find((e) => e.id === req.params.id);
+      if (!entry) throw new HttpError(404, "not_found", "Not in the address book");
+      const { icon } = req.body;
+      assertIcon(icon);
+      const { icon: _old, ...rest } = entry;
+      const next: AddressBookEntry = icon ? { ...rest, icon } : rest;
+      app.store.setKv(
+        BOOK_KEY,
+        book.map((e) => (e.id === entry.id ? next : e)),
+      );
+      app.bus.log("info", "address-book", `Address book icon ${icon ? `set (${icon.kind})` : "removed"}: ${entry.label}`);
+      return next;
+    },
+  );
 
   r.delete("/api/address-book/:id", { schema: { params: z.object({ id: z.string() }), response: { 200: z.object({ ok: z.literal(true) }) } } }, async (req) => {
     requireAdmin(req);

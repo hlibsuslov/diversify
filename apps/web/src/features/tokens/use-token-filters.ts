@@ -40,6 +40,12 @@ export interface TokenFilters {
   page: number;
 }
 
+/**
+ * A change to the filters. A toggle is a function of what is set now: the address bar can already hold a change the
+ * screen hasn't drawn yet (an undo, a click just before), and flipping the drawn value would undo that change.
+ */
+export type FilterChange = Partial<TokenFilters> | ((current: TokenFilters) => Partial<TokenFilters>);
+
 function readSort(v: string | null): SortKey {
   return SORTS.includes(v as SortKey) ? (v as SortKey) : DEFAULT_SORT;
 }
@@ -60,42 +66,46 @@ function num(v: string | null): number | undefined {
   return Number.isFinite(n) && n > 0 ? n : undefined;
 }
 
+/** The filters a query string holds; anything unknown or malformed reads as off. */
+export function readFilters(params: URLSearchParams): TokenFilters {
+  const chain = ChainKey.safeParse(params.get("chain"));
+  const sort = readSort(params.get("sort"));
+  const risk = params.get("risk") as MaxRisk | null;
+  const cls = params.get("class");
+  const issuer = StockProvider.safeParse(params.get("issuer"));
+  const status = TradingStatus.safeParse(params.get("status"));
+  return {
+    chain: chain.success ? chain.data : undefined,
+    assetClass: cls === "crypto" || cls === "stock" ? cls : "all",
+    q: params.get("q") ?? "",
+    verified: params.get("verified") === "1",
+    favorite: params.get("favorite") === "1",
+    minLiquidityUsd: num(params.get("minLiq")),
+    minVolume24hUsd: num(params.get("minVol")),
+    maxRisk: risk && RISKS.includes(risk) ? risk : undefined,
+    tag: params.get("tag") ?? undefined,
+    issuer: issuer.success ? issuer.data : undefined,
+    availableToBuy: params.get("buy") === "1",
+    availableToSell: params.get("sell") === "1",
+    amountUsd: num(params.get("amount")),
+    tradingStatus: status.success ? status.data : undefined,
+    trusted: params.get("top") === "1",
+    sort,
+    dir: readDir(params.get("dir")) ?? defaultDir(sort),
+    page: Math.max(0, Number(params.get("page") ?? 0) || 0),
+  };
+}
+
 /** Filter state lives in the URL, so views are shareable and the back button works. */
 export function useTokenFilters() {
   const [params, setParams] = useSearchParams();
 
-  const filters = useMemo<TokenFilters>(() => {
-    const chain = ChainKey.safeParse(params.get("chain"));
-    const sort = readSort(params.get("sort"));
-    const risk = params.get("risk") as MaxRisk | null;
-    const cls = params.get("class");
-    const issuer = StockProvider.safeParse(params.get("issuer"));
-    const status = TradingStatus.safeParse(params.get("status"));
-    return {
-      chain: chain.success ? chain.data : undefined,
-      assetClass: cls === "crypto" || cls === "stock" ? cls : "all",
-      q: params.get("q") ?? "",
-      verified: params.get("verified") === "1",
-      favorite: params.get("favorite") === "1",
-      minLiquidityUsd: num(params.get("minLiq")),
-      minVolume24hUsd: num(params.get("minVol")),
-      maxRisk: risk && RISKS.includes(risk) ? risk : undefined,
-      tag: params.get("tag") ?? undefined,
-      issuer: issuer.success ? issuer.data : undefined,
-      availableToBuy: params.get("buy") === "1",
-      availableToSell: params.get("sell") === "1",
-      amountUsd: num(params.get("amount")),
-      tradingStatus: status.success ? status.data : undefined,
-      trusted: params.get("top") === "1",
-      sort,
-      dir: readDir(params.get("dir")) ?? defaultDir(sort),
-      page: Math.max(0, Number(params.get("page") ?? 0) || 0),
-    };
-  }, [params]);
+  const filters = useMemo(() => readFilters(params), [params]);
 
   const update = useCallback(
-    (patch: Partial<TokenFilters>) => {
+    (change: FilterChange) => {
       const prev = currentParams();
+      const patch = typeof change === "function" ? change(readFilters(prev)) : change;
       const next = new URLSearchParams(prev);
       const set = (key: string, value: string | number | boolean | undefined) => {
         if (value === undefined || value === "" || value === false || value === 0) next.delete(key);
@@ -135,12 +145,26 @@ export function useTokenFilters() {
     [update, filters.sort, filters.dir],
   );
 
+  /** Every filter and the search off; the sort is a separate choice and stays, and so does an open token. */
   const clear = useCallback(() => {
+    const prev = currentParams();
     const next = new URLSearchParams();
-    const selected = currentParams().get("token");
-    if (selected) next.set("token", selected);
+    for (const key of ["sort", "dir", "token"]) {
+      const value = prev.get(key);
+      if (value) next.set(key, value);
+    }
     setParams(next, { replace: true });
   }, [setParams]);
+
+  /** Puts back an earlier set of conditions (the query string it was read from), from its first page. */
+  const restore = useCallback(
+    (search: string) => {
+      const next = new URLSearchParams(search);
+      next.delete("page");
+      setParams(next, { replace: true });
+    },
+    [setParams],
+  );
 
   const query = useMemo<Partial<TokenQuery>>(
     () => ({
@@ -186,5 +210,5 @@ export function useTokenFilters() {
   ].filter(Boolean).length;
   const activeCount = panelCount + (filters.q ? 1 : 0);
 
-  return { filters, query, update, toggleSort, clear, activeCount, panelCount, params, setParams };
+  return { filters, query, update, toggleSort, clear, restore, activeCount, panelCount, params, setParams };
 }

@@ -134,7 +134,7 @@ export function AssetPicker(props: AssetPickerProps) {
           searchRef.current?.focus();
         }}
       >
-        <DialogHeader className="gap-0 px-4 pt-3.5 pb-0 pr-12">
+        <DialogHeader className="gap-0 px-4 pt-3.5 pb-0 pr-14">
           <DialogTitle className="text-sm font-semibold">{props.title}</DialogTitle>
           <DialogDescription className="sr-only">{multi ? t("pickers.dialog.description") : t("pickers.dialog.descriptionOne")}</DialogDescription>
         </DialogHeader>

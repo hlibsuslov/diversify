@@ -12,6 +12,14 @@ export async function openAccountMenu(page: Page, locale: Locale = "en"): Promis
   return menu;
 }
 
+/** Opens the account page (theme, language, sign-in wallets) from the account menu and waits for its heading. */
+export async function openAccountPage(page: Page, locale: Locale = "en"): Promise<void> {
+  const menu = await openAccountMenu(page, locale);
+  await menu.getByRole("menuitem", { name: t("account.profile", undefined, locale) }).click();
+  await expect(page).toHaveURL(/\/settings\/account$/);
+  await expect(page.getByRole("heading", { level: 1, name: t("settings.nav.account", undefined, locale) })).toBeVisible();
+}
+
 /** The main navigation: in the top bar on wide screens, at the bottom on phones. */
 export function mainNav(page: Page, locale: Locale = "en"): Locator {
   return page.getByRole("navigation", { name: t("nav.main", undefined, locale) }).filter({ visible: true });

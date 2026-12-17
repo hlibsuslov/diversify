@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ChainIcon } from "@/components/common/chain-icon";
 import { SectionHead, Surface } from "@/components/common/section";
+import { WidgetEmpty } from "./widget-parts";
 import { ErrorState } from "@/components/common/states";
 import { ExecutionStatusBadge } from "@/components/common/status-badges";
 import { TokenIcon } from "@/components/common/token-icon";
@@ -96,13 +97,7 @@ export function RecentBuys() {
       ) : q.isError ? (
         <ErrorState error={q.error} onRetry={() => void q.refetch()} className="rounded-3xl" />
       ) : buys.length === 0 ? (
-        <Surface className="flex flex-col items-center gap-3 px-6 py-12 text-center">
-          <span className="flex size-12 items-center justify-center rounded-full bg-muted text-muted-foreground">
-            <ReceiptTextIcon className="size-5" aria-hidden="true" />
-          </span>
-          <p className="text-lg font-semibold">{t("home.recent.none")}</p>
-          <p className="text-muted-foreground">{t("home.recent.noneDesc")}</p>
-        </Surface>
+        <WidgetEmpty icon={ReceiptTextIcon} title={t("home.recent.none")} description={t("home.recent.noneDesc")} />
       ) : (
         <Surface className="overflow-hidden">
           <ul className="divide-y divide-border/70">

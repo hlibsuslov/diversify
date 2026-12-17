@@ -1,12 +1,13 @@
-import { ArrowRightLeftIcon, CornerDownRightIcon, VaultIcon, WalletIcon, ZapIcon } from "lucide-react";
-import { WalletForwardIcon } from "@/components/common/financial-icons";
+import { ZapIcon } from "lucide-react";
 import type { ChainKey, DeliveryPolicy } from "@diversify/shared";
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
-import { AddressBookSelect } from "@/components/common/address-book-select";
+import { SegmentedControl, SegmentedControlItem } from "@/components/ui/segmented-control";
+import { Notice } from "@/components/common/notice";
 import { useT } from "@/lib/i18n";
+import { DestinationPicker } from "./destination-picker";
 import type { DraftErrors, StrategyDraft } from "./strategy-draft";
-import { Step } from "./step-section";
-import { ChoiceCards, SettingRow } from "./strategy-ui";
+import { Decision, Reveal } from "./step-section";
+import { sectionId } from "./strategy-form-nav";
+import { describedBy, RadioRows, SettingRow } from "./strategy-ui";
 
 interface Props {
   chain: ChainKey | undefined;
@@ -15,76 +16,65 @@ interface Props {
   onChange: (patch: Partial<StrategyDraft>) => void;
 }
 
-/** Where the tokens end up after a buy. */
+/**
+ * Where purchases go: sent to an address from the address book (a new strategy starts here, with nothing picked), or kept in
+ * the strategy's wallet. How they get there is in the details list.
+ */
 export function StepDestination({ chain, draft, errors, onChange }: Props) {
   const t = useT();
+  const forward = draft.destMode === "forward";
   return (
-    <Step title={t("strategies.destination.title")} description={t("strategies.settings.destDesc")} icon={VaultIcon}>
-      <ChoiceCards
-        value={draft.destMode}
-        onValueChange={(destMode) => onChange({ destMode })}
-        label={t("strategies.destination.aria")}
-        columns={2}
-        choices={[
-          { value: "hold", icon: WalletIcon, label: t("strategies.destination.hold"), hint: t("strategies.settings.holdHint") },
-          { value: "forward", icon: WalletForwardIcon, label: t("strategies.destination.forward"), hint: t("strategies.settings.forwardHint") },
-        ]}
-      />
-      {draft.destMode === "forward" && (
-        <>
-          <SettingRow
-            id="s-forward"
-            label={t("strategies.destination.sendTo")}
-            help={t("strategies.settings.forwardHelp")}
-            error={errors.forwardTo}
-            layout="stack"
-          >
-            <AddressBookSelect
+    <Decision
+      id={sectionId("destination")}
+      title={t("strategies.destination.title")}
+      aside={
+        <SegmentedControl
+          role="radiogroup"
+          size="default"
+          aria-label={t("strategies.destination.aria")}
+          value={draft.destMode}
+          onValueChange={(v) => onChange({ destMode: v as StrategyDraft["destMode"] })}
+        >
+          <SegmentedControlItem value="forward">{t("strategies.destination.forwardShort")}</SegmentedControlItem>
+          <SegmentedControlItem value="hold">{t("strategies.destination.holdShort")}</SegmentedControlItem>
+        </SegmentedControl>
+      }
+    >
+      {forward ? (
+        <Reveal key="forward" className="flex flex-col gap-3">
+          <SettingRow id="s-forward" label={t("strategies.destination.sendTo")} error={errors.forwardTo} layout="stack">
+            <DestinationPicker
               id="s-forward"
               chain={chain}
               value={draft.forwardTo}
               onChange={(forwardTo) => onChange({ forwardTo })}
               invalid={Boolean(errors.forwardTo)}
+              describedBy={describedBy("s-forward", Boolean(errors.forwardTo), false)}
             />
           </SettingRow>
           {draft.legacyForward && draft.delivery === "forward" && (
-            <Alert variant="info">
-              <ZapIcon aria-hidden="true" />
-              <AlertTitle>{t("strategies.destination.delivery.legacyTitle")}</AlertTitle>
-              <AlertDescription>{t("strategies.destination.delivery.legacyBody")}</AlertDescription>
-            </Alert>
+            <Notice icon={ZapIcon} title={t("strategies.destination.delivery.legacyTitle")} detail={t("strategies.destination.delivery.legacyBody")} />
           )}
-          <div className="flex flex-col gap-2">
-            <ChoiceCards<DeliveryPolicy>
-              value={draft.delivery}
-              onValueChange={(delivery) => onChange({ delivery })}
-              label={t("strategies.destination.delivery.aria")}
-              columns={3}
-              choices={[
-                {
-                  value: "direct_or_forward",
-                  icon: CornerDownRightIcon,
-                  label: t("strategies.destination.delivery.direct_or_forward"),
-                  hint: t("strategies.destination.delivery.direct_or_forward_hint"),
-                },
-                {
-                  value: "direct_or_defer",
-                  icon: ZapIcon,
-                  label: t("strategies.destination.delivery.direct_or_defer"),
-                  hint: t("strategies.destination.delivery.direct_or_defer_hint"),
-                },
-                {
-                  value: "forward",
-                  icon: ArrowRightLeftIcon,
-                  label: t("strategies.destination.delivery.forward"),
-                  hint: t("strategies.destination.delivery.forward_hint"),
-                },
-              ]}
-            />
-            <p className="text-xs text-muted-foreground">{t("strategies.destination.delivery.once")}</p>
-          </div>
-        </>
+        </Reveal>
+      ) : (
+        <Reveal key="hold">
+          <p className="text-sm text-muted-foreground">{t("strategies.settings.holdHint")}</p>
+        </Reveal>
       )}
-    </Step>
+    </Decision>
+  );
+}
+
+/** How purchases reach the address: a choice with consequences, so each way says what it means. */
+export function DeliveryFields({ draft, onChange }: Pick<Props, "draft" | "onChange">) {
+  const t = useT();
+  const ways: DeliveryPolicy[] = ["direct_or_forward", "direct_or_defer", "forward"];
+  return (
+    <RadioRows<DeliveryPolicy>
+      value={draft.delivery}
+      onValueChange={(delivery) => onChange({ delivery })}
+      label={t("strategies.destination.delivery.aria")}
+      choices={ways.map((w) => ({ value: w, label: t(`strategies.destination.delivery.${w}`), hint: t(`strategies.destination.delivery.summary.${w}`) }))}
+    />
   );
 }

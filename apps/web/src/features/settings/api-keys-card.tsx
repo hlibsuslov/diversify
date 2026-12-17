@@ -3,26 +3,48 @@ import { KeyRoundIcon, ShieldAlertIcon, Trash2Icon } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
+import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import { SegmentedControl, SegmentedControlItem } from "@/components/ui/segmented-control";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Spinner } from "@/components/ui/spinner";
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { ConfirmDialog } from "@/components/common/confirm-dialog";
-import { McpSnippet } from "./mcp-snippet";
 import { CopyButton } from "@/components/common/copy-button";
 import { ErrorState } from "@/components/common/states";
 import { useApiKeys, useCreateApiKey, useDeleteApiKey } from "@/hooks/use-api-keys";
 import { formatDateTime, timeAgo } from "@/lib/format";
-import { cn } from "@/lib/utils";
 import { useT } from "@/lib/i18n";
 import type { ApiKey, ApiKeyCreated, ApiKeyScope } from "@/lib/types";
+import { cn } from "@/lib/utils";
+import { keyRef, needsConfirmation } from "./integrations-model";
 import { ScopeBadge, SCOPES } from "./scope-badge";
 import { SettingsPanel, SettingsSection, SURFACE } from "./settings-section";
 
 const HEAD = "h-10 text-xs font-medium text-muted-foreground";
 
+/** What a level may do, and (for Admin) what it never may: said before the key exists. */
+function ScopeRights({ scope }: { scope: ApiKeyScope }) {
+  const t = useT();
+  const s = SCOPES.find((x) => x.value === scope) ?? SCOPES[0]!;
+  return (
+    <div className="flex flex-col gap-1.5 text-sm">
+      <p className="text-muted-foreground">{t(s.can)}</p>
+      {s.never && (
+        <p className="flex items-start gap-2 text-foreground/80">
+          <ShieldAlertIcon className="mt-0.5 size-4 shrink-0 text-danger" aria-hidden="true" />
+          <span>{t(s.never)}</span>
+        </p>
+      )}
+    </div>
+  );
+}
+
+/**
+ * API keys for scripts and MCP clients. Apply model: a Read key is created at once; a key that can change things (Control,
+ * Admin) is created after a confirmation that lists what it may do. The secret is shown once in a dialog that only closes on
+ * purpose, is never stored, and leaves memory when it closes; the list shows a masked key and a safe id. Revoking asks first
+ * and names the key.
+ */
 export function ApiKeysCard() {
   const t = useT();
   const keys = useApiKeys();
@@ -30,70 +52,70 @@ export function ApiKeysCard() {
   const remove = useDeleteApiKey();
   const [name, setName] = useState("");
   const [scope, setScope] = useState<ApiKeyScope>("read");
+  const [confirming, setConfirming] = useState(false);
   const [created, setCreated] = useState<ApiKeyCreated | null>(null);
   const [revoking, setRevoking] = useState<ApiKey | null>(null);
-  const selected = SCOPES.find((s) => s.value === scope) ?? SCOPES[0]!;
+  const scopeLabel = (s: ApiKeyScope) => t(SCOPES.find((x) => x.value === s)?.label ?? "settings.keys.scopeRead");
+
+  async function createKey() {
+    const key = await create.mutateAsync({ name: name.trim(), scope });
+    setCreated(key);
+    setName("");
+    setScope("read");
+  }
 
   function submit(e: FormEvent) {
     e.preventDefault();
-    if (!name.trim()) return;
-    create.mutate(
-      { name: name.trim(), scope },
-      {
-        onSuccess: (k) => {
-          setCreated(k);
-          setName("");
-        },
-      },
-    );
+    if (!name.trim() || create.isPending) return;
+    if (needsConfirmation(scope)) setConfirming(true);
+    else void createKey().catch(() => undefined);
+  }
+
+  function closeSecret() {
+    setCreated(null);
+    create.reset();
   }
 
   return (
     <SettingsSection id="api-keys" icon={KeyRoundIcon} title={t("settings.keys.title")} description={t("settings.keys.desc")}>
       <SettingsPanel>
-        <form onSubmit={submit} className="flex flex-col gap-5">
+        <form onSubmit={submit} className="flex flex-col gap-5" noValidate>
           <Field>
             <FieldLabel htmlFor="key-name">{t("settings.keys.name")}</FieldLabel>
             <Input
               id="key-name"
+              size="xl"
               value={name}
               maxLength={64}
               onChange={(e) => setName(e.target.value)}
               placeholder={t("settings.keys.namePlaceholder")}
               autoComplete="off"
+              className="sm:max-w-md"
             />
+            <FieldDescription>{t("settings.keys.nameHelp")}</FieldDescription>
           </Field>
           <Field>
             <FieldLabel id="key-scope-label">{t("settings.keys.access")}</FieldLabel>
-            <ToggleGroup
-              type="single"
-              variant="outline"
-              size="lg"
-              value={scope}
-              onValueChange={(v) => v && setScope(v as ApiKeyScope)}
+            <SegmentedControl
+              role="radiogroup"
               aria-labelledby="key-scope-label"
-              className="w-full sm:max-w-md"
+              value={scope}
+              onValueChange={(v) => setScope(v as ApiKeyScope)}
+              className="w-full max-sm:h-auto max-sm:flex-col sm:w-fit"
             >
               {SCOPES.map((s) => (
-                <ToggleGroupItem key={s.value} value={s.value} className="flex-1 px-2 dark:data-[state=on]:text-foreground">
-                  <s.icon data-icon="inline-start" aria-hidden="true" />
+                <SegmentedControlItem key={s.value} value={s.value} className="max-sm:h-9 max-sm:flex-none max-sm:justify-start">
+                  <s.icon aria-hidden="true" />
                   {t(s.label)}
-                </ToggleGroupItem>
+                </SegmentedControlItem>
               ))}
-            </ToggleGroup>
-            <div className="flex flex-col gap-1.5 text-sm" aria-live="polite" aria-label={t("settings.keys.levels")}>
-              <p className="text-muted-foreground">{t(selected.can)}</p>
-              {selected.never && (
-                <p className="flex items-start gap-2 text-foreground/80">
-                  <ShieldAlertIcon className="mt-0.5 size-4 shrink-0 text-danger" aria-hidden="true" />
-                  <span>{t(selected.never)}</span>
-                </p>
-              )}
+            </SegmentedControl>
+            <div aria-live="polite">
+              <ScopeRights scope={scope} />
             </div>
           </Field>
           <div className="flex justify-end">
-            <Button type="submit" disabled={!name.trim() || create.isPending}>
-              {create.isPending && <Spinner data-icon="inline-start" />}
+            <Button type="submit" size="lg" loading={create.isPending && !confirming} disabled={!name.trim()}>
               {t("settings.keys.create")}
             </Button>
           </div>
@@ -111,11 +133,11 @@ export function ApiKeysCard() {
         </div>
       ) : (
         <div className={SURFACE}>
-          <Table>
+          <Table aria-label={t("settings.keys.listLabel")}>
             <TableHeader>
               <TableRow className="bg-muted/40 hover:bg-muted/40">
                 <TableHead className={`${HEAD} pl-4 sm:pl-5`}>{t("settings.keys.colName")}</TableHead>
-                <TableHead className={HEAD}>{t("settings.keys.colAccess")}</TableHead>
+                <TableHead className={`${HEAD} hidden sm:table-cell`}>{t("settings.keys.colAccess")}</TableHead>
                 <TableHead className={`${HEAD} hidden md:table-cell`}>{t("settings.keys.colCreated")}</TableHead>
                 <TableHead className={`${HEAD} hidden sm:table-cell`}>{t("settings.keys.colLastUsed")}</TableHead>
                 <TableHead className={`${HEAD} w-12 pr-4 sm:pr-5`}>
@@ -128,18 +150,24 @@ export function ApiKeysCard() {
                 <TableRow key={k.id}>
                   <TableCell className="max-w-0 min-w-32 py-3 pl-4 sm:pl-5">
                     <span className="block truncate font-medium">{k.name}</span>
+                    <span className="block truncate font-mono text-xs text-muted-foreground">
+                      acr_•••• <span className="font-sans">· {t("settings.keys.keyId", { id: keyRef(k) })}</span>
+                    </span>
+                    <span className="mt-1 block sm:hidden">
+                      <ScopeBadge scope={k.scope} />
+                    </span>
                     <span className="block truncate text-xs text-muted-foreground sm:hidden">
-                      {t("settings.keys.colLastUsed")} {k.lastUsedAt ? timeAgo(k.lastUsedAt) : t("settings.keys.never").toLowerCase()}
+                      {t("settings.keys.colLastUsed")}: {k.lastUsedAt ? timeAgo(k.lastUsedAt) : t("settings.keys.neverUsed")}
                     </span>
                   </TableCell>
-                  <TableCell className="py-3">
+                  <TableCell className="hidden py-3 sm:table-cell">
                     <ScopeBadge scope={k.scope} />
                   </TableCell>
                   <TableCell className="hidden py-3 whitespace-nowrap text-muted-foreground tabular-nums md:table-cell">
                     {formatDateTime(k.createdAt)}
                   </TableCell>
                   <TableCell className={cn("hidden py-3 whitespace-nowrap sm:table-cell", !k.lastUsedAt && "text-muted-foreground")}>
-                    {k.lastUsedAt ? timeAgo(k.lastUsedAt) : t("settings.keys.never")}
+                    {k.lastUsedAt ? timeAgo(k.lastUsedAt) : t("settings.keys.neverUsed")}
                   </TableCell>
                   <TableCell className="py-2 pr-3 text-right sm:pr-4">
                     <Button
@@ -159,38 +187,49 @@ export function ApiKeysCard() {
         </div>
       )}
 
-      <Dialog open={created !== null} onOpenChange={(o) => !o && setCreated(null)}>
-        <DialogContent className="sm:max-w-lg">
+      <ConfirmDialog
+        open={confirming}
+        onOpenChange={setConfirming}
+        title={t("settings.keys.createConfirmTitle", { scope: scopeLabel(scope) })}
+        description={t("settings.keys.createConfirmDesc", { name: name.trim() })}
+        confirmLabel={t("settings.keys.create")}
+        pending={create.isPending}
+        onConfirm={createKey}
+      >
+        <ScopeRights scope={scope} />
+      </ConfirmDialog>
+
+      <Dialog open={created !== null} onOpenChange={(o) => !o && closeSecret()}>
+        {/* Closes only on purpose (the button, the cross or Escape): a stray click outside would lose the only copy. */}
+        <DialogContent className="sm:max-w-lg" onInteractOutside={(e) => e.preventDefault()}>
           <DialogHeader>
             <DialogTitle>{t("settings.keys.copyTitle")}</DialogTitle>
             <DialogDescription>{t("settings.keys.copyDesc")}</DialogDescription>
           </DialogHeader>
           {created && (
-            <FieldGroup>
-              <Field>
-                <FieldLabel htmlFor="key-secret">{created.name}</FieldLabel>
-                <div className="flex items-center gap-1 rounded-md border bg-muted px-3 py-2">
-                  <input
-                    id="key-secret"
-                    readOnly
-                    value={created.secret}
-                    onFocus={(e) => e.currentTarget.select()}
-                    className="min-w-0 flex-1 bg-transparent font-mono text-xs outline-none"
-                  />
-                  <CopyButton value={created.secret} label={t("settings.keys.copyKey")} />
-                </div>
-                <FieldDescription>
-                  {t("settings.keys.lostHint", { scope: t(SCOPES.find((s) => s.value === created.scope)?.label ?? "settings.keys.scopeRead") })}
-                </FieldDescription>
-              </Field>
-              <Field>
-                <FieldLabel>{t("settings.keys.addToClaude")}</FieldLabel>
-                <McpSnippet apiKey={created.secret} />
-              </Field>
-            </FieldGroup>
+            <Field>
+              <FieldLabel htmlFor="key-secret">{created.name}</FieldLabel>
+              <div className="flex items-center gap-1 rounded-md border bg-muted px-3 py-2">
+                <input
+                  id="key-secret"
+                  readOnly
+                  value={created.secret}
+                  autoComplete="off"
+                  spellCheck={false}
+                  data-1p-ignore
+                  data-lpignore="true"
+                  onFocus={(e) => e.currentTarget.select()}
+                  className="min-w-0 flex-1 bg-transparent font-mono text-sm outline-none"
+                />
+                <CopyButton value={created.secret} label={t("settings.keys.copyKey")} />
+              </div>
+              <FieldDescription>{t("settings.keys.lostHint", { scope: scopeLabel(created.scope) })}</FieldDescription>
+            </Field>
           )}
           <DialogFooter>
-            <Button onClick={() => setCreated(null)}>{t("settings.keys.copied")}</Button>
+            <Button size="lg" onClick={closeSecret}>
+              {t("settings.keys.copied")}
+            </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
@@ -206,9 +245,22 @@ export function ApiKeysCard() {
         onConfirm={async () => {
           if (!revoking) return;
           await remove.mutateAsync(revoking.id);
-          toast.success(t("settings.keys.revoked"));
+          toast.success(t("settings.keys.revoked", { name: revoking.name }));
         }}
-      />
+      >
+        {revoking && (
+          <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1.5 rounded-lg bg-muted/50 px-3 py-2.5 text-sm">
+            <dt className="text-muted-foreground">{t("settings.keys.colAccess")}</dt>
+            <dd>
+              <ScopeBadge scope={revoking.scope} />
+            </dd>
+            <dt className="text-muted-foreground">{t("settings.keys.idLabel")}</dt>
+            <dd className="font-mono">{keyRef(revoking)}</dd>
+            <dt className="text-muted-foreground">{t("settings.keys.colLastUsed")}</dt>
+            <dd>{revoking.lastUsedAt ? timeAgo(revoking.lastUsedAt) : t("settings.keys.neverUsed")}</dd>
+          </dl>
+        )}
+      </ConfirmDialog>
     </SettingsSection>
   );
 }

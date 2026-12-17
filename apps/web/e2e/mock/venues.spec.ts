@@ -34,3 +34,16 @@ test("venues: each is off by default, turned on only after a confirmation, and t
     await expect(jupiter).not.toBeChecked();
   });
 });
+
+test("venues: Uniswap without its key says so, and the way to Connections leads back to the venues", async ({ page }) => {
+  await page.goto("/settings");
+  const card = page.getByRole("region", { name: t("settings.venues.title") });
+  await expect(card).toContainText(t("settings.venues.keyMissing"));
+  await card.getByRole("link", { name: t("settings.venues.setUpKey") }).click();
+  await expect(page).toHaveURL(/\/settings\/connections#provider-uniswap$/);
+  await expect(page.locator("#provider-uniswap")).toContainText(t("settings.connections.items.uniswap.label"));
+  // Going there turned nothing on.
+  await page.getByRole("link", { name: t("settings.connections.backToTrading") }).click();
+  await expect(page).toHaveURL(/\/settings#venues$/);
+  await expect(page.getByRole("region", { name: t("settings.venues.title") }).getByRole("switch", { name: t("settings.venues.uniswap") })).not.toBeChecked();
+});

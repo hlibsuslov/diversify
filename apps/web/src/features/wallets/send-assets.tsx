@@ -7,7 +7,7 @@ import { Field, FieldLabel } from "@/components/ui/field";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { SegmentedControl, SegmentedControlItem } from "@/components/ui/segmented-control";
 import { formatUsd } from "@/lib/format";
 import { useT, type MessageKey } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
@@ -77,25 +77,13 @@ export function SendAssets({ chain, mode, onMode, rows, loading, onToggle, onSel
   return (
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <ToggleGroup
-          type="single"
-          variant="outline"
-          spacing={0}
-          value={mode}
-          onValueChange={(v) => v && onMode(v as SendMode)}
-          aria-label={t("wallets.transfer.modes")}
-          className="w-full sm:w-auto"
-        >
+        <SegmentedControl value={mode} onValueChange={(v) => onMode(v as SendMode)} aria-label={t("wallets.transfer.modes")} className="w-full sm:w-auto">
           {MODES.map((m) => (
-            <ToggleGroupItem
-              key={m.value}
-              value={m.value}
-              className="h-8 flex-1 px-3 text-xs data-[state=on]:bg-primary/10 data-[state=on]:font-medium data-[state=on]:text-foreground sm:flex-none"
-            >
+            <SegmentedControlItem key={m.value} value={m.value} className="sm:flex-none sm:px-4">
               {t(m.label)}
-            </ToggleGroupItem>
+            </SegmentedControlItem>
           ))}
-        </ToggleGroup>
+        </SegmentedControl>
         {mode === "multiple" && selectable.length > 1 && (
           <Button type="button" variant="ghost" size="sm" onClick={allSelected ? onDeselectAll : onSelectAll}>
             {allSelected ? t("wallets.transfer.deselectAll") : t("wallets.transfer.selectAll")}
@@ -168,7 +156,7 @@ function AmountPanel({ chain, row, onText, onPreset }: { chain: ChainKey; row: A
   const bad = row.status === "invalid" || row.status === "above" || row.status === "fee";
   const usd = row.planned && row.planned.amount > 0n && row.planned.usd !== null ? formatUsd(row.planned.usd) : null;
   return (
-    <div className="flex flex-col gap-3 rounded-2xl border bg-muted/30 p-4 transition-colors focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/20 has-[[aria-invalid=true]]:border-danger/50">
+    <div className="flex flex-col gap-3 rounded-2xl border bg-muted/30 p-4 transition-colors focus-within:border-foreground/40 has-[[aria-invalid=true]]:border-danger/50">
       <div className="flex items-center justify-between gap-3 text-xs text-muted-foreground">
         <label htmlFor={`${id}-amount`}>{t("wallets.transfer.youSend")}</label>
         <span className="tabular-nums">
@@ -211,13 +199,12 @@ function AmountPanel({ chain, row, onText, onPreset }: { chain: ChainKey; row: A
           <Button
             key={pct}
             type="button"
-            size="sm"
             variant={row.preset === pct ? "secondary" : "outline"}
             aria-pressed={row.preset === pct}
             aria-label={chipLabel(pct, t)}
             disabled={row.estimating || row.sendable <= 0n}
             onClick={() => onPreset(b.asset, pct)}
-            className={cn("h-8", row.preset === pct && "ring-1 ring-primary/40")}
+            className={cn(row.preset === pct && "ring-1 ring-primary/40")}
           >
             {chipText(pct, t)}
           </Button>
@@ -294,7 +281,7 @@ function AssetItem({
             <FieldLabel htmlFor={`${id}-amount`} className="sr-only">
               {t("wallets.transfer.amountOf", { symbol: b.symbol })}
             </FieldLabel>
-            <InputGroup className="h-11">
+            <InputGroup size="xl">
               <InputGroupInput
                 id={`${id}-amount`}
                 inputMode="decimal"
@@ -316,7 +303,7 @@ function AssetItem({
               <Button
                 key={pct}
                 type="button"
-                size="xs"
+                size="sm"
                 variant={row.preset === pct ? "secondary" : "outline"}
                 aria-pressed={row.preset === pct}
                 aria-label={chipLabel(pct, t)}

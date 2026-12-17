@@ -16,6 +16,18 @@ export function eip55(address: string): string {
   return `0x${[...lower].map((c, i) => (parseInt(hash[i] ?? "0", 16) >= 8 ? c.toUpperCase() : c)).join("")}`;
 }
 
+/**
+ * An address cut into groups of four for comparing it with the one expected, start, middle and end; a "0x" prefix is a group
+ * of its own. Joined back, the groups are the address exactly as given.
+ */
+export function addressGroups(address: string, size = 4): string[] {
+  const prefix = /^0x/i.test(address) ? address.slice(0, 2) : "";
+  const body = address.slice(prefix.length);
+  const groups: string[] = prefix ? [prefix] : [];
+  for (let i = 0; i < body.length; i += size) groups.push(body.slice(i, i + size));
+  return groups;
+}
+
 /** Format and checksum check, run locally as the user types. The server still validates on its own. */
 export function checkAddress(chain: ChainKey, raw: string): AddressCheck | null {
   const value = raw.trim();

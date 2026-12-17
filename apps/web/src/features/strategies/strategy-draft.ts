@@ -168,6 +168,12 @@ export const emptyDraft = (walletId = ""): StrategyDraft => ({
   ...feePatch(DEFAULT_FEE),
 });
 
+/**
+ * The form a brand-new strategy opens with: purchases go to an address the owner picks (none is picked for them, so Save waits
+ * for one); "keep in the wallet" stays a choice. `emptyDraft` stays the neutral base saved strategies are read onto.
+ */
+export const newStrategyDraft = (walletId = ""): StrategyDraft => ({ ...emptyDraft(walletId), destMode: "forward" });
+
 const str = (n: number | null) => (n === null ? "" : String(n));
 
 export function draftFromStrategy(s: Strategy): StrategyDraft {

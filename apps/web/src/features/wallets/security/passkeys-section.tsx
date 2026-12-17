@@ -1,83 +1,136 @@
 import { useState, type FormEvent } from "react";
-import { FingerprintIcon, PlusIcon, Trash2Icon } from "lucide-react";
+import { FingerprintIcon, KeyRoundIcon, PlusIcon, RotateCwIcon, Trash2Icon } from "lucide-react";
 import { toast } from "sonner";
+import { ConfirmDialog } from "@/components/common/confirm-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import { Spinner } from "@/components/ui/spinner";
+import { Skeleton } from "@/components/ui/skeleton";
+import { SettingsGroup } from "@/features/settings/settings-section";
+import { formatDate } from "@/lib/format";
 import { useT } from "@/lib/i18n";
+import { credentialTail, sharedNameIds } from "./passkey-model";
 import { passkeysSupported, usePasskeys, useRegisterPasskey, useRemovePasskey, type Passkey } from "./passkeys";
+import { SecurityRow } from "./security-row";
 
-/** Passkeys that unlock the vault on this host. The password keeps working; a password change removes them all. */
-export function PasskeysSection({ unlocked }: { unlocked: boolean }) {
+const validDate = (iso: string | null): iso is string => iso !== null && !Number.isNaN(Date.parse(iso));
+
+/** Passkeys that unlock the vault on this host: the list, adding one and removing one after a confirmation that names it. */
+export function PasskeysGroup({ unlocked }: { unlocked: boolean }) {
   const t = useT();
   const passkeys = usePasskeys();
-  const remove = useRemovePasskey();
   const [adding, setAdding] = useState(false);
+  const [removing, setRemoving] = useState<Passkey | null>(null);
   const supported = passkeysSupported();
   const list = passkeys.data ?? [];
+  const shared = sharedNameIds(list);
 
   return (
-    <section className="mt-6 overflow-hidden rounded-3xl bg-card ring-1 ring-foreground/10" aria-labelledby="passkeys-title">
-      <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 px-5 py-5 sm:px-7">
-        <div className="flex min-w-0 flex-1 basis-64 flex-col gap-1">
-          <h2 id="passkeys-title" className="text-base font-medium">
-            {t("security.passkeys.title")}
-          </h2>
-          <p className="text-sm text-muted-foreground">{supported ? t("security.passkeys.desc") : t("security.passkeys.unsupported")}</p>
-        </div>
-        <Button variant="outline" disabled={!supported || !unlocked} onClick={() => setAdding(true)}>
-          <PlusIcon data-icon="inline-start" />
-          {t("security.passkeys.add")}
-        </Button>
-      </div>
-      {list.length > 0 && (
-        <ul className="divide-y divide-border/70 border-t border-border/70">
-          {list.map((p) => (
-            <PasskeyRow
-              key={p.id}
-              passkey={p}
-              removing={remove.isPending && remove.variables === p.id}
-              onRemove={() => remove.mutate(p.id, { onSuccess: () => toast.success(t("security.passkeys.removed")) })}
-            />
-          ))}
-        </ul>
-      )}
+    <>
+      <SettingsGroup list>
+        <SecurityRow
+          icon={FingerprintIcon}
+          title={t("security.passkeys.title")}
+          status={passkeys.data && <Badge variant="neutral">{t.plural("security.passkeys.count", list.length)}</Badge>}
+          help={supported ? t("security.passkeys.desc") : t("security.passkeys.unsupported")}
+        >
+          <Button variant="outline" disabled={!supported || !unlocked} onClick={() => setAdding(true)}>
+            <PlusIcon data-icon="inline-start" />
+            {t("security.passkeys.add")}
+          </Button>
+        </SecurityRow>
+        {passkeys.isPending ? (
+          <li className="px-4 py-4 sm:px-5">
+            <Skeleton className="h-10 w-full" role="status" aria-label={t("security.passkeys.loading")} />
+          </li>
+        ) : passkeys.isError ? (
+          <li className="flex flex-wrap items-center justify-between gap-3 px-4 py-4 text-sm text-muted-foreground sm:px-5" role="alert">
+            {t("security.passkeys.loadFailed")}
+            <Button variant="outline" loading={passkeys.isFetching} onClick={() => void passkeys.refetch()}>
+              <RotateCwIcon data-icon="inline-start" />
+              {t("common.tryAgain")}
+            </Button>
+          </li>
+        ) : list.length === 0 ? (
+          <li className="px-4 py-4 text-sm text-muted-foreground sm:px-5">{t("security.passkeys.empty")}</li>
+        ) : (
+          list.map((p) => <PasskeyRow key={p.id} passkey={p} showId={shared.has(p.id)} onRemove={() => setRemoving(p)} />)
+        )}
+      </SettingsGroup>
       <AddPasskeyDialog open={adding} onOpenChange={setAdding} />
-    </section>
+      <RemovePasskeyDialog passkey={removing} others={list.length - 1} onClose={() => setRemoving(null)} />
+    </>
   );
 }
 
-function PasskeyRow({ passkey, removing, onRemove }: { passkey: Passkey; removing: boolean; onRemove: () => void }) {
+function PasskeyRow({ passkey, showId, onRemove }: { passkey: Passkey; showId: boolean; onRemove: () => void }) {
   const t = useT();
-  const date = (iso: string) => new Date(iso).toLocaleDateString();
+  const added = validDate(passkey.createdAt) ? t("security.passkeys.added", { date: formatDate(passkey.createdAt) }) : t("security.passkeys.addedUnknown");
+  const used = validDate(passkey.lastUsedAt) ? t("security.passkeys.lastUsed", { date: formatDate(passkey.lastUsedAt) }) : t("security.passkeys.neverUsed");
   return (
-    <li className="flex flex-wrap items-center justify-between gap-3 px-5 py-4 sm:px-7">
-      <div className="flex min-w-0 flex-col gap-0.5">
-        <p className="flex flex-wrap items-center gap-2 text-sm font-medium">
-          <FingerprintIcon className="size-4 text-muted-foreground" aria-hidden />
-          {passkey.name}
-          {!passkey.usableHere && <Badge variant="neutral">{passkey.rpId}</Badge>}
-        </p>
-        <p className="text-xs text-muted-foreground">
-          {t("security.passkeys.added", { date: date(passkey.createdAt) })}
-          {passkey.lastUsedAt ? ` · ${t("security.passkeys.lastUsed", { date: date(passkey.lastUsedAt) })}` : ""}
-        </p>
-      </div>
-      <Button variant="ghost" size="sm" disabled={removing} onClick={onRemove} aria-label={t("security.passkeys.remove", { name: passkey.name })}>
-        {removing ? <Spinner data-icon="inline-start" /> : <Trash2Icon data-icon="inline-start" />}
+    <SecurityRow
+      icon={KeyRoundIcon}
+      className="sm:pl-8"
+      title={<span className="min-w-0 [overflow-wrap:anywhere]">{passkey.name}</span>}
+      status={
+        <>
+          {showId && (
+            <Badge variant="outline" className="font-mono" title={t("security.passkeys.idHint")}>
+              {t("security.passkeys.id", { id: credentialTail(passkey.id) })}
+            </Badge>
+          )}
+          {!passkey.usableHere && <Badge variant="neutral">{t("security.passkeys.otherHost", { host: passkey.rpId })}</Badge>}
+        </>
+      }
+      help={
+        <span>
+          {added} · {used}
+        </span>
+      }
+    >
+      <Button variant="ghost" onClick={onRemove} aria-label={t("security.passkeys.remove", { name: passkey.name })}>
+        <Trash2Icon data-icon="inline-start" />
         {t("security.passkeys.removeShort")}
       </Button>
-    </li>
+    </SecurityRow>
+  );
+}
+
+/** Names the key (and its date, for keys that share a name) and says what still unlocks the vault afterwards. */
+function RemovePasskeyDialog({ passkey, others, onClose }: { passkey: Passkey | null; others: number; onClose: () => void }) {
+  const t = useT();
+  const remove = useRemovePasskey();
+  return (
+    <ConfirmDialog
+      open={passkey !== null}
+      onOpenChange={(o) => !o && onClose()}
+      title={t("security.passkeys.removeTitle", { name: passkey?.name ?? "" })}
+      description={
+        passkey && (
+          <>
+            {t("security.passkeys.removeDesc", { date: validDate(passkey.createdAt) ? formatDate(passkey.createdAt) : t("security.passkeys.dateUnknown") })}{" "}
+            {others > 0 ? t.plural("security.passkeys.removeLeft", others) : t("security.passkeys.removeLeftNone")}
+          </>
+        )
+      }
+      confirmLabel={t("security.passkeys.removeShort")}
+      destructive
+      pending={remove.isPending}
+      onConfirm={async () => {
+        if (!passkey) return;
+        await remove.mutateAsync(passkey.id);
+        toast.success(t("security.passkeys.removed"));
+      }}
+    />
   );
 }
 
 function AddPasskeyDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-md">{open && <AddForm onClose={() => onOpenChange(false)} />}</DialogContent>
+      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-md">{open && <AddForm onClose={() => onOpenChange(false)} />}</DialogContent>
     </Dialog>
   );
 }
@@ -115,32 +168,41 @@ function AddForm({ onClose }: { onClose: () => void }) {
             <FieldLabel htmlFor="passkey-name">{t("security.passkeys.name")}</FieldLabel>
             <Input
               id="passkey-name"
+              size="xl"
               maxLength={64}
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder={t("security.passkeys.namePlaceholder")}
+              aria-describedby="passkey-name-help"
               autoFocus
             />
+            <FieldDescription id="passkey-name-help">{t("security.passkeys.nameHelp")}</FieldDescription>
           </Field>
           <Field data-invalid={register.isError || undefined}>
             <FieldLabel htmlFor="passkey-password">{t("auth.vault.masterPassword")}</FieldLabel>
             <Input
               id="passkey-password"
+              size="xl"
               type="password"
               autoComplete="current-password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               aria-invalid={register.isError}
+              aria-describedby="passkey-password-help"
             />
-            {register.isError ? <FieldError>{register.error.message}</FieldError> : <FieldDescription>{t("security.passkeys.addHelp")}</FieldDescription>}
+            {register.isError ? (
+              <FieldError id="passkey-password-help">{register.error.message}</FieldError>
+            ) : (
+              <FieldDescription id="passkey-password-help">{t("security.passkeys.addHelp")}</FieldDescription>
+            )}
           </Field>
         </FieldGroup>
         <DialogFooter>
           <Button type="button" variant="outline" onClick={onClose}>
             {t("common.cancel")}
           </Button>
-          <Button type="submit" disabled={!valid || register.isPending}>
-            {register.isPending ? <Spinner data-icon="inline-start" /> : <FingerprintIcon data-icon="inline-start" />}
+          <Button type="submit" disabled={!valid} loading={register.isPending}>
+            <FingerprintIcon data-icon="inline-start" />
             {t("security.passkeys.addSubmit")}
           </Button>
         </DialogFooter>

@@ -9,6 +9,7 @@ import {
   ActivityTrace,
   AddressBookCreate,
   AddressBookEntry,
+  AddressBookIconUpdate,
   Analytics,
   ApiKey,
   AssetRepresentationGroup,
@@ -133,7 +134,14 @@ export interface RouteContract {
   samples: (seed: Seed, call: MockCall) => Sample[] | Promise<Sample[]>;
   /** Set when the mock refuses the route on purpose: the reason. Its answer must then be an error body. */
   refuses?: string;
+  /** First-load mock flags the samples need (for example a seeded list to delete from). */
+  flags?: readonly string[];
 }
+
+/** The server's PasskeyView list (routes-passkeys.ts keeps it local, not in @diversify/shared). */
+const PasskeyList = z.array(
+  z.object({ id: z.string(), name: z.string(), rpId: z.string(), createdAt: z.string(), lastUsedAt: z.string().nullable(), usableHere: z.boolean() }),
+);
 
 const EVM_ADDRESS = "0x1111111111111111111111111111111111111111";
 const PASSWORD = "correct horse battery staple";
@@ -249,6 +257,16 @@ export const ROUTES: Record<string, RouteContract> = {
     samples: async (_s, call) => {
       const backup = await call("POST", "/vault/backup", { password: PASSWORD });
       return [{ path: "/vault/restore", body: { backup: backup.body, password: PASSWORD } }];
+    },
+  },
+  "GET /vault/passkeys": { declared: "PasskeyList", schema: PasskeyList, samples: () => [{ path: "/vault/passkeys" }] },
+  "DELETE /vault/passkeys/:id": {
+    declared: "PasskeyList",
+    schema: PasskeyList,
+    flags: ["passkeys"],
+    samples: async (_s, call) => {
+      const list = (await call("GET", "/vault/passkeys")).body as { id: string }[];
+      return [{ path: `/vault/passkeys/${pick(list, "passkey").id}` }];
     },
   },
 
@@ -841,6 +859,15 @@ export const ROUTES: Record<string, RouteContract> = {
     schema: AddressBookEntry,
     input: AddressBookCreate,
     samples: () => [{ path: "/address-book", body: { chain: "ethereum", address: EVM_ADDRESS, label: "Friend", password: PASSWORD } }],
+  },
+  "PATCH /address-book/:id": {
+    declared: "AddressBookEntry",
+    schema: AddressBookEntry,
+    input: AddressBookIconUpdate,
+    samples: () => [
+      { path: "/address-book/a_cex", body: { icon: { kind: "glyph", glyph: "landmark", tone: "amber" } } },
+      { path: "/address-book/a_cold", body: { icon: null } },
+    ],
   },
   "DELETE /address-book/:id": {
     declared: "z.object({ ok: z.literal(true) })",

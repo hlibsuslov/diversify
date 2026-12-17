@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { expectCurrentPage, openAccountMenu } from "../support/app.ts";
+import { expectCurrentPage, openAccountPage } from "../support/app.ts";
 import { expect, test } from "../support/fixtures.ts";
 import { t } from "../support/i18n.ts";
 
@@ -14,20 +14,19 @@ test("privacy mode and theme survive a reload", async ({ page }) => {
 
   await page.getByRole("button", { name: t("privacy.hide") }).click();
   await expect(html).toHaveClass(/\bprivacy\b/);
-  const menu = await openAccountMenu(page);
-  await menu
+  await openAccountPage(page);
+  await page
     .getByRole("radiogroup", { name: t("theme.title") })
     .getByRole("radio", { name: t("theme.dark") })
     .click();
   await expect(html).toHaveClass(/\bdark\b/);
 
   await page.reload();
-  await expectCurrentPage(page, "home");
+  await expectCurrentPage(page, "settings");
   await expect(html).toHaveClass(/\bdark\b/);
   await expect(html).toHaveClass(/\bprivacy\b/);
   await expect(page.getByRole("button", { name: t("privacy.show") })).toHaveAttribute("aria-pressed", "true");
-  const again = await openAccountMenu(page);
-  await expect(again.getByRole("radio", { name: t("theme.dark") })).toHaveAttribute("aria-checked", "true");
+  await expect(page.getByRole("radiogroup", { name: t("theme.title") }).getByRole("radio", { name: t("theme.dark") })).toHaveAttribute("aria-checked", "true");
   expect(await stored(page, "diversify-theme")).toBe("dark");
   expect(await stored(page, "diversify-privacy")).toBe("1");
 });

@@ -20,11 +20,31 @@ interface WeightBarProps {
   size?: "sm" | "md";
   /** Show only the first N legend entries. */
   legendLimit?: number;
+  /** False where each item already has its own row (the basket editor): the rows are the legend. */
+  legend?: boolean;
+  /** The item to highlight (the row being edited or pointed at); the other segments step back. */
+  activeIndex?: number | null;
+  /** Names the segments carry on hover, in item order. */
+  labels?: readonly string[];
+  /** Pointing at or clicking a segment: the editor highlights and focuses its row. */
+  onSegmentHover?: (index: number | null) => void;
+  onSegmentClick?: (index: number) => void;
   className?: string;
 }
 
 /** Stacked bar of a basket's weights with a legend that names every token. */
-export function WeightBar({ chain, items, size = "md", legendLimit, className }: WeightBarProps) {
+export function WeightBar({
+  chain,
+  items,
+  size = "md",
+  legendLimit,
+  legend = true,
+  activeIndex = null,
+  labels,
+  onSegmentHover,
+  onSegmentClick,
+  className,
+}: WeightBarProps) {
   const t = useT();
   const shown = legendLimit ? items.slice(0, legendLimit) : items;
   const hidden = items.length - shown.length;
@@ -36,31 +56,45 @@ export function WeightBar({ chain, items, size = "md", legendLimit, className }:
         aria-label={t("baskets.bar.weights", { list: items.map((i) => formatPct(i.bps / 100, { digits: 1 })).join(", ") })}
       >
         {items.map((item, i) => (
+          // Pointer-only shortcuts to the rows: keyboard and screen-reader users reach the same rows directly.
+          // biome-ignore lint/a11y/noStaticElementInteractions: a pointer shortcut; the row it leads to is focusable on its own
+          // biome-ignore lint/a11y/useKeyWithClickEvents: as above
           <span
             key={`${item.token ?? "empty"}-${i}`}
+            title={labels?.[i] ? `${labels[i]} ${formatPct(item.bps / 100, { digits: 1 })}` : undefined}
+            onMouseEnter={onSegmentHover && (() => onSegmentHover(i))}
+            onMouseLeave={onSegmentHover && (() => onSegmentHover(null))}
+            onClick={onSegmentClick && (() => onSegmentClick(i))}
+            className={cn(
+              "transition-opacity motion-reduce:transition-none",
+              onSegmentClick && "cursor-pointer",
+              activeIndex !== null && activeIndex !== i && "opacity-35",
+            )}
             style={{ width: `${item.bps / 100}%`, background: item.token ? segmentColor(i, items.length) : "var(--muted)" }}
           />
         ))}
       </div>
-      <ul className="flex flex-wrap gap-x-3 gap-y-1 text-xs">
-        {shown.map((item, i) => (
-          <li key={`${item.token ?? "empty"}-${i}`} className="flex items-center gap-1.5">
-            <span aria-hidden="true" className="size-2 rounded-[2px]" style={{ background: item.token ? segmentColor(i, items.length) : "var(--muted)" }} />
-            {item.token === CASH ? (
-              <span className="inline-flex items-center gap-1.5 font-medium">
-                <CircleDollarSignIcon className="size-4 text-muted-foreground" aria-hidden="true" />
-                {t("baskets.bar.stablecoins")}
-              </span>
-            ) : item.token ? (
-              <AssetSymbol chain={chain} asset={item.token} />
-            ) : (
-              <span className="text-muted-foreground">{t("baskets.bar.notChosen")}</span>
-            )}
-            <span className="text-muted-foreground tabular-nums">{formatPct(item.bps / 100, { digits: 1 })}</span>
-          </li>
-        ))}
-        {hidden > 0 && <li className="text-muted-foreground">{t("baskets.bar.more", { count: hidden })}</li>}
-      </ul>
+      {legend && (
+        <ul className="flex flex-wrap gap-x-3 gap-y-1 text-xs">
+          {shown.map((item, i) => (
+            <li key={`${item.token ?? "empty"}-${i}`} className="flex items-center gap-1.5">
+              <span aria-hidden="true" className="size-2 rounded-[2px]" style={{ background: item.token ? segmentColor(i, items.length) : "var(--muted)" }} />
+              {item.token === CASH ? (
+                <span className="inline-flex items-center gap-1.5 font-medium">
+                  <CircleDollarSignIcon className="size-4 text-muted-foreground" aria-hidden="true" />
+                  {t("baskets.bar.stablecoins")}
+                </span>
+              ) : item.token ? (
+                <AssetSymbol chain={chain} asset={item.token} />
+              ) : (
+                <span className="text-muted-foreground">{t("baskets.bar.notChosen")}</span>
+              )}
+              <span className="text-muted-foreground tabular-nums">{formatPct(item.bps / 100, { digits: 1 })}</span>
+            </li>
+          ))}
+          {hidden > 0 && <li className="text-muted-foreground">{t("baskets.bar.more", { count: hidden })}</li>}
+        </ul>
+      )}
     </div>
   );
 }

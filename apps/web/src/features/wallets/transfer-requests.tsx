@@ -2,9 +2,9 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { CHAINS, type ChainKey, type TransferRequest, type Wallet } from "@diversify/shared";
-import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/common/confirm-dialog";
+import { Notice } from "@/components/common/notice";
 import { TokenAmount } from "@/components/common/token-amount";
 import { api } from "@/lib/api";
 import { formatDateTime } from "@/lib/format";
@@ -38,34 +38,38 @@ export function TransferRequests({ wallets }: { wallets: Wallet[] }) {
   return (
     <section aria-label={t("wallets.transferRequests.title")} className="flex flex-col gap-2">
       {requests.map((r) => (
-        <Alert key={r.id} variant="warning">
-          <AlertDescription className="flex flex-col gap-2">
-            <p className="font-medium text-foreground">
-              {t("wallets.transferRequests.line", {
-                from: label(r.fromWalletId),
-                to: label(r.toWalletId),
-                chain: CHAINS[r.chain as ChainKey]?.name ?? r.chain,
-              })}
-            </p>
-            <ul className="flex flex-wrap gap-x-4 gap-y-1 text-sm">
-              {r.assets.map((a) => (
-                <li key={a.asset}>
+        <Notice
+          key={r.id}
+          tone="warning"
+          title={t("wallets.transferRequests.line", {
+            from: label(r.fromWalletId),
+            to: label(r.toWalletId),
+            chain: CHAINS[r.chain as ChainKey]?.name ?? r.chain,
+          })}
+          detail={
+            <>
+              {r.assets.map((a, i) => (
+                <span key={a.asset}>
+                  {i > 0 && ", "}
                   <TokenAmount chain={r.chain as ChainKey} asset={a.asset} amount={a.amount} />
-                </li>
+                </span>
               ))}
-            </ul>
-            {r.note && <p className="text-sm break-words">{t("wallets.transferRequests.note", { note: r.note })}</p>}
-            <p className="text-xs text-muted-foreground">{t("wallets.transferRequests.meta", { who: r.requestedBy, until: formatDateTime(r.expiresAt) })}</p>
-            <div className="flex flex-wrap justify-end gap-2">
-              <Button size="sm" variant="outline" disabled={decide.isPending} onClick={() => decide.mutate({ id: r.id, decision: "reject" })}>
+              {r.note && <> · {t("wallets.transferRequests.note", { note: r.note })}</>}
+              {" · "}
+              {t("wallets.transferRequests.meta", { who: r.requestedBy, until: formatDateTime(r.expiresAt) })}
+            </>
+          }
+          actions={
+            <>
+              <Button variant="outline" disabled={decide.isPending} onClick={() => decide.mutate({ id: r.id, decision: "reject" })}>
                 {t("wallets.transferRequests.reject")}
               </Button>
-              <Button size="sm" disabled={decide.isPending} onClick={() => setApproving(r)}>
+              <Button disabled={decide.isPending} onClick={() => setApproving(r)}>
                 {t("wallets.transferRequests.approve")}
               </Button>
-            </div>
-          </AlertDescription>
-        </Alert>
+            </>
+          }
+        />
       ))}
       <ConfirmDialog
         open={approving !== null}

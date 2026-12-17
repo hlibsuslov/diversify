@@ -1,7 +1,9 @@
 import { Suspense, useMemo } from "react";
 import { LayoutDashboardIcon } from "lucide-react";
+import { PAGE } from "@/components/layout/frame";
 import { PageTitle } from "@/components/layout/sub-nav";
 import { Skeleton } from "@/components/ui/skeleton";
+import { useMediaQuery } from "@/hooks/use-media-query";
 import { useOverview } from "@/hooks/use-overview";
 import { useT } from "@/lib/i18n";
 import { CustomizeHome } from "./customize-dialog";
@@ -23,6 +25,8 @@ function WidgetView({ id }: { id: WidgetId }) {
 }
 
 const STACK = "flex min-w-0 flex-col gap-8";
+/** Tailwind's `xl`: from here Home shows compact blocks in two columns. */
+const TWO_COLUMNS = "(min-width: 80rem)";
 
 /**
  * Home is whatever the person chose to show (see layout.ts); the default is the original screen: the numbers, then
@@ -33,27 +37,25 @@ export default function HomePage() {
   const t = useT();
   const overview = useOverview();
   const items = useHomeLayout();
-  const blocks = useMemo(() => arrange(items), [items]);
+  const twoColumns = useMediaQuery(TWO_COLUMNS);
+  // Narrower screens show the blocks one under another in the order they were arranged; the saved layout stays the
+  // two-column one.
+  const blocks = useMemo(() => (twoColumns ? arrange(items) : items.map((item) => ({ kind: "full" as const, item }))), [items, twoColumns]);
   return (
-    <>
+    <div className={PAGE.wide}>
       <PageTitle>{t("nav.home")}</PageTitle>
-      {/* The line that needs an answer sits in the middle of the top row, Customize at its end. */}
-      <div className="-my-2 grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 sm:grid-cols-[1fr_auto_1fr]">
-        <div className="min-w-0 max-sm:col-span-2 max-sm:row-start-2 sm:col-start-2">
-          {overview.data && <AttentionNotice failed24h={overview.data.counts.failed24h} />}
-        </div>
-        <div className="col-start-2 row-start-1 justify-self-end sm:col-start-3">
-          <CustomizeHome />
-        </div>
+      {/* What needs an answer comes first: one stack of notice rows, 8 px apart. */}
+      <div className="flex flex-col gap-2 empty:hidden">
+        {overview.data && <AttentionNotice failed24h={overview.data.counts.failed24h} />}
+        {overview.data && <HeldCallout held={overview.data.counts.held} killSwitch={overview.data.killSwitch} live={overview.data.tradingMode === "live"} />}
       </div>
       <SetupChecklist />
-      {overview.data && <HeldCallout held={overview.data.counts.held} killSwitch={overview.data.killSwitch} live={overview.data.tradingMode === "live"} />}
       {blocks.length === 0 && <WidgetEmpty icon={LayoutDashboardIcon} title={t("home.customize.emptyTitle")} description={t("home.customize.emptyDesc")} />}
       {blocks.map((block) =>
         block.kind === "full" ? (
           <WidgetView key={block.item.id} id={block.item.id} />
         ) : (
-          <div key={`columns-${block.left[0]?.id ?? ""}`} className="grid gap-8 xl:grid-cols-[minmax(0,1.65fr)_minmax(0,1fr)] xl:gap-10">
+          <div key={`columns-${block.left[0]?.id ?? ""}`} className="grid grid-cols-[minmax(0,1.65fr)_minmax(0,1fr)] gap-10">
             <div className={STACK}>
               {block.left.map(({ id }) => (
                 <WidgetView key={id} id={id} />
@@ -67,6 +69,10 @@ export default function HomePage() {
           </div>
         ),
       )}
-    </>
+      {/* A rare, page-wide action: centered at the end of the page, after the blocks it arranges. */}
+      <div className="flex justify-center">
+        <CustomizeHome />
+      </div>
+    </div>
   );
 }

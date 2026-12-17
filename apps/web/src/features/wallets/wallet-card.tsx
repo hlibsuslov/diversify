@@ -1,10 +1,11 @@
 import { useState } from "react";
 import { Link } from "react-router";
 import {
+  ArrowDownToLineIcon,
   ArrowRightLeftIcon,
+  ArrowUpFromLineIcon,
   ChevronDownIcon,
   CoinsIcon,
-  DownloadIcon,
   HistoryIcon,
   LinkIcon,
   PauseIcon,
@@ -16,12 +17,11 @@ import {
   Trash2Icon,
   WrenchIcon,
 } from "lucide-react";
-import { WalletSendIcon } from "@/components/common/financial-icons";
 import { toast } from "sonner";
 import { CHAINS, formatUnits, type Balance, type Strategy, type Wallet } from "@diversify/shared";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardAction, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Field, FieldLabel } from "@/components/ui/field";
@@ -133,7 +133,7 @@ function Balances({ wallet }: { wallet: Wallet }) {
 }
 
 const ROLE: Record<WalletRole, { label: MessageKey; variant: "success" | "neutral" | "info" }> = {
-  primary: { label: "wallets.card.primary", variant: "success" },
+  primary: { label: "wallets.card.primary", variant: "neutral" },
   strategy: { label: "wallets.card.roleStrategy", variant: "neutral" },
   vault: { label: "wallets.card.roleVault", variant: "info" },
   archived: { label: "wallets.card.roleArchived", variant: "neutral" },
@@ -210,7 +210,7 @@ export function WalletCard({
 
   return (
     <Card className={cn("min-w-0 rounded-3xl [--card-spacing:--spacing(5)] sm:[--card-spacing:--spacing(6)]", !wallet.enabled && "opacity-80")}>
-      <CardHeader className="grid-cols-[minmax(0,1fr)] gap-2">
+      <CardHeader className="gap-2 has-data-[slot=card-action]:grid-cols-[minmax(0,1fr)_auto]">
         <CardTitle className="min-w-0 text-base">
           <span className="line-clamp-2 [overflow-wrap:anywhere]" title={wallet.label}>
             {wallet.label}
@@ -218,76 +218,30 @@ export function WalletCard({
         </CardTitle>
         <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1.5">
           <ChainBadge chain={wallet.chain} />
-          <Badge variant={roleMeta.variant}>{t(roleMeta.label)}</Badge>
+          <Badge variant={roleMeta.variant}>
+            {role === "primary" && <StarIcon aria-hidden="true" />}
+            {t(roleMeta.label)}
+          </Badge>
           <Status wallet={wallet} />
         </div>
-      </CardHeader>
-      <CardContent className="flex flex-col gap-4">
-        <Balances wallet={wallet} />
-        <div className="flex min-w-0 flex-col gap-2">
-          <Address value={wallet.address} chain={wallet.chain} head={10} tail={8} />
-          {listed.length > 0 && (
-            <p className="text-sm [overflow-wrap:anywhere]">
-              <span className="text-muted-foreground">{t(strategies.length > 0 ? "wallets.card.strategies" : "wallets.card.closedStrategies")}: </span>
-              {listed.map((s) => s.name).join(" · ")}
-            </p>
-          )}
-          {role === "unassigned" && wallet.hasKey && (
-            <p className="flex flex-wrap items-center gap-x-2 text-sm text-muted-foreground">
-              {t("wallets.card.unusedNote")}
-              {onAttach && (
-                <Button
-                  variant="link"
-                  size="sm"
-                  className="h-auto p-0 text-sm"
-                  onClick={() => onAttach(wallet)}
-                  aria-label={t("wallets.card.attachAria", { label: wallet.label })}
-                >
-                  <LinkIcon data-icon="inline-start" />
-                  {t("wallets.card.attach")}
-                </Button>
-              )}
-            </p>
-          )}
-        </div>
-
-        <div className="flex items-center gap-2">
-          {canReceive && (
-            <Button
-              variant="outline"
-              className="h-10 flex-1 max-sm:[&_svg]:hidden"
-              onClick={() => onReceive(wallet)}
-              aria-label={t("wallets.card.receiveAria", { label: wallet.label })}
-            >
-              <DownloadIcon data-icon="inline-start" />
-              {t("wallets.card.receive")}
-            </Button>
-          )}
-          {wallet.hasKey && (
-            <Button
-              className="h-10 flex-1 max-sm:[&_svg]:hidden"
-              onClick={() => onSend(wallet)}
-              aria-label={t("wallets.card.sendAria", { label: wallet.label })}
-            >
-              <WalletSendIcon data-icon="inline-start" />
-              {t("wallets.transfer.button")}
-            </Button>
-          )}
+        {/* Manage sits at the end of the header line, where the menu is on a strategy card. */}
+        <CardAction>
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <Button
-                variant="outline"
-                className={cn("h-10 max-sm:[&_svg]:hidden", !canReceive && !wallet.hasKey && "flex-1")}
+                variant="ghost"
+                size="icon"
+                className="relative text-muted-foreground after:absolute after:-inset-1.5 after:content-[''] hover:text-foreground"
+                title={t("wallets.card.manage")}
                 aria-label={t("wallets.card.actions", { label: wallet.label })}
               >
-                <SlidersHorizontalIcon data-icon="inline-start" />
-                {t("wallets.card.manage")}
+                <SlidersHorizontalIcon />
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="min-w-52">
               {wallet.hasKey && (
                 <DropdownMenuItem onSelect={() => onSendAll(wallet)}>
-                  <WalletSendIcon /> {t("wallets.card.sendAll")}
+                  <ArrowUpFromLineIcon /> {t("wallets.card.sendAll")}
                 </DropdownMenuItem>
               )}
               {wallet.hasKey && onConvert && (
@@ -338,7 +292,54 @@ export function WalletCard({
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
+        </CardAction>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-4">
+        <Balances wallet={wallet} />
+        <div className="flex min-w-0 flex-col gap-2">
+          <Address value={wallet.address} chain={wallet.chain} head={10} tail={8} />
+          {listed.length > 0 && (
+            <p className="text-sm [overflow-wrap:anywhere]">
+              <span className="text-muted-foreground">{t(strategies.length > 0 ? "wallets.card.strategies" : "wallets.card.closedStrategies")}: </span>
+              {listed.map((s) => s.name).join(" · ")}
+            </p>
+          )}
+          {role === "unassigned" && wallet.hasKey && (
+            <p className="flex flex-wrap items-center gap-x-2 text-sm text-muted-foreground">
+              {t("wallets.card.unusedNote")}
+              {onAttach && (
+                <Button
+                  variant="link"
+                  size="sm"
+                  className="h-auto p-0 text-sm"
+                  onClick={() => onAttach(wallet)}
+                  aria-label={t("wallets.card.attachAria", { label: wallet.label })}
+                >
+                  <LinkIcon data-icon="inline-start" />
+                  {t("wallets.card.attach")}
+                </Button>
+              )}
+            </p>
+          )}
         </div>
+
+        {/* The card's verbs as equal halves, the primary (Send) on the right. A watch-only card has none. */}
+        {(canReceive || wallet.hasKey) && (
+          <div className="grid auto-cols-fr grid-flow-col gap-2">
+            {canReceive && (
+              <Button variant="outline" size="lg" onClick={() => onReceive(wallet)} aria-label={t("wallets.card.receiveAria", { label: wallet.label })}>
+                <ArrowDownToLineIcon data-icon="inline-start" />
+                {t("wallets.card.receive")}
+              </Button>
+            )}
+            {wallet.hasKey && (
+              <Button size="lg" onClick={() => onSend(wallet)} aria-label={t("wallets.card.sendAria", { label: wallet.label })}>
+                <ArrowUpFromLineIcon data-icon="inline-start" />
+                {t("wallets.transfer.button")}
+              </Button>
+            )}
+          </div>
+        )}
 
         <WalletDetails wallet={wallet} open={details} onOpenChange={setDetails} onReveal={onReveal} />
       </CardContent>

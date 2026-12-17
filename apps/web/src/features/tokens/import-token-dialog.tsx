@@ -49,7 +49,9 @@ export function ImportTokenDialog({ defaultChain, onImported }: { defaultChain: 
       }}
     >
       <DialogTrigger asChild>
-        <Button variant="outline">{t("tokens.import.trigger")}</Button>
+        <Button variant="outline" size="lg">
+          {t("tokens.import.trigger")}
+        </Button>
       </DialogTrigger>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>

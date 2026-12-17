@@ -333,7 +333,7 @@ test("withdraw: another address is checked, pasted, and confirmed with the maste
   await dialog.getByRole("button", { name: t("wallets.transfer.chipLabel", { pct: 25 }) }).click();
   await next(dialog).click();
   await dialog.getByRole("button", { name: t("wallets.transfer.anotherAddress") }).click();
-  const field = dialog.getByRole("textbox", { name: t("wallets.transfer.newAddress") });
+  const field = dialog.getByRole("textbox", { name: t("wallets.transfer.addressLabel", { chain: "Ethereum" }) });
 
   await test.step("an address that is not one, or is the sending wallet itself, is refused on the spot", async () => {
     await field.fill("not-an-address");
@@ -342,6 +342,25 @@ test("withdraw: another address is checked, pasted, and confirmed with the maste
     await field.fill(MAIN_ADDRESS);
     await expect(dialog.getByRole("alert")).toContainText(t("wallets.transfer.selfAddress"));
     await expect(review(dialog)).toBeDisabled();
+    // One letter's case flipped breaks the EIP-55 checksum: refused, never corrected.
+    await field.fill("0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAeD");
+    await expect(dialog.getByRole("alert")).toContainText(t("addressCheck.checksumBad"));
+    await expect(review(dialog)).toBeDisabled();
+    await field.fill("So11111111111111111111111111111111111111112");
+    await expect(dialog.getByRole("alert")).toContainText(t("wallets.transfer.otherNetwork", { family: "Solana", chain: "Ethereum" }));
+    await expect(review(dialog)).toBeDisabled();
+  });
+
+  await test.step("a payment link gives up its address as it is, and says when it names another network", async () => {
+    const good = "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed";
+    await page.evaluate((text) => navigator.clipboard.writeText(text), `ethereum:${good}@56?value=1`);
+    await dialog.getByRole("button", { name: t("wallets.transfer.pasteAria") }).click();
+    await expect(field).toHaveValue(good);
+    await expect(dialog).toContainText(t("wallets.transfer.linkOtherNetwork", { id: 56 }));
+    await expect(dialog).toContainText(t("wallets.transfer.validNew", { chain: "Ethereum" }));
+    await field.fill(good.toLowerCase());
+    await expect(dialog).not.toContainText(t("wallets.transfer.linkOtherNetwork", { id: 56 }));
+    await expect(dialog).toContainText(t("wallets.transfer.noChecksum"));
   });
 
   await test.step("an address can be pasted from the clipboard", async () => {

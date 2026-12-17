@@ -1,16 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import {
-  BanIcon,
-  BellRingIcon,
-  ClipboardPasteIcon,
-  KeyRoundIcon,
-  ShieldCheckIcon,
-  TerminalIcon,
-  TriangleAlertIcon,
-  UserRoundXIcon,
-  WalletIcon,
-  type LucideIcon,
-} from "lucide-react";
+import { BanIcon, BellRingIcon, KeyRoundIcon, TriangleAlertIcon, UserRoundXIcon, type LucideIcon } from "lucide-react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
@@ -38,7 +27,7 @@ const FAILURES: Record<Exclude<SignInFailure, "wrongCode">, { icon: LucideIcon; 
 function CommandLine({ command }: { command: string }) {
   const t = useT();
   return (
-    <div className="flex items-center gap-2 rounded-lg border bg-muted/50 py-1 pr-1 pl-3 font-mono text-sm">
+    <div className="flex h-control-form items-center gap-2 rounded-lg border py-1 pr-1 pl-3 font-mono text-sm">
       <span className="text-muted-foreground select-none" aria-hidden="true">
         $
       </span>
@@ -70,7 +59,7 @@ export function SignInPage({ setupRequired }: { setupRequired: boolean }) {
   const shown = failure && failure !== "wrongCode" ? FAILURES[failure] : null;
   const wallets = (
     <div className="flex flex-col gap-4">
-      {installed.length > 0 && <p className="text-xs text-pretty text-muted-foreground">{blocked ? t("auth.signIn.enterCode") : t("auth.signIn.signHint")}</p>}
+      {installed.length > 0 && blocked && <p className="text-sm text-muted-foreground">{t("auth.signIn.enterCode")}</p>}
       <WalletPicker
         pendingId={pendingId}
         disabled={blocked}
@@ -88,23 +77,22 @@ export function SignInPage({ setupRequired }: { setupRequired: boolean }) {
 
   return (
     <AuthLayout
-      icon={setupRequired ? ShieldCheckIcon : WalletIcon}
       title={setupRequired ? t("auth.signIn.setupTitle") : t("auth.signIn.title")}
       description={setupRequired ? t("auth.signIn.setupDesc") : t("auth.signIn.desc")}
     >
       {setupRequired ? (
         <>
           <ol aria-label={t("auth.signIn.setupSteps")} className="flex flex-col">
-            <RailStep n={1} icon={TerminalIcon} title={t("auth.signIn.stepFind")}>
+            <RailStep n={1} title={t("auth.signIn.stepFind")}>
               <CommandLine command={LOG_COMMAND} />
-              <p className="text-xs text-muted-foreground">{t("auth.signIn.stepFindHint")}</p>
+              <p className="text-sm text-muted-foreground">{t("auth.signIn.stepFindHint")}</p>
             </RailStep>
-            <RailStep n={2} icon={ClipboardPasteIcon} title={t("auth.signIn.stepPaste")}>
+            <RailStep n={2} title={t("auth.signIn.stepPaste")}>
               <Field data-invalid={wrongCode || undefined}>
                 <FieldLabel htmlFor="setup-code" className="sr-only">
                   {t("auth.signIn.setupCode")}
                 </FieldLabel>
-                <InputGroup className="h-10">
+                <InputGroup className="h-control-form">
                   <InputGroupAddon>
                     <KeyRoundIcon aria-hidden="true" />
                   </InputGroupAddon>
@@ -130,17 +118,14 @@ export function SignInPage({ setupRequired }: { setupRequired: boolean }) {
                 {looksOff && !wrongCode && <FieldDescription id="setup-code-hint">{t("auth.signIn.setupCodeLooksOff")}</FieldDescription>}
               </Field>
             </RailStep>
-            <RailStep n={3} icon={WalletIcon} title={t("auth.signIn.stepSign")} last>
+            <RailStep n={3} title={t("auth.signIn.stepSign")} last>
               {wallets}
             </RailStep>
           </ol>
-          <p className="text-xs text-muted-foreground">{t("auth.signIn.afterSignIn")}</p>
+          <p className="text-sm text-muted-foreground">{t("auth.signIn.afterSignIn")}</p>
         </>
       ) : (
-        <>
-          {wallets}
-          <p className="text-xs text-muted-foreground">{t("auth.signIn.ownerHint")}</p>
-        </>
+        wallets
       )}
     </AuthLayout>
   );

@@ -1,4 +1,4 @@
-import { expectCurrentPage, goTo, openAccountMenu } from "../support/app.ts";
+import { expectCurrentPage, goTo, openAccountPage } from "../support/app.ts";
 import { expect, test } from "../support/fixtures.ts";
 import { t } from "../support/i18n.ts";
 import { untranslatedKeys } from "../support/untranslated.ts";
@@ -10,13 +10,16 @@ const PAGES = ["home", "strategies", "wallets", "activity", "settings"] as const
 test("Ukrainian: the main pages show no untranslated keys", async ({ page }) => {
   await page.goto("/");
   await expectCurrentPage(page, "home");
-  const menu = await openAccountMenu(page);
-  await menu
+  await openAccountPage(page);
+  await page
     .getByRole("radiogroup", { name: t("language.title") })
     .getByRole("radio", { name: "Українська" })
     .click();
   await expect(page.locator("html")).toHaveAttribute("lang", "uk");
-  await page.keyboard.press("Escape");
+  // The language changes in place: still the account page, now in Ukrainian and with nothing untranslated.
+  await expect(page).toHaveURL(/\/settings\/account$/);
+  await expect(page.getByRole("heading", { level: 1, name: t("settings.nav.account", undefined, "uk") })).toBeVisible();
+  expect(await untranslatedKeys(page), "untranslated on the account page").toEqual([]);
 
   for (const name of PAGES) {
     await goTo(page, name, "uk");
@@ -38,11 +41,10 @@ test("Ukrainian: the main pages show no untranslated keys", async ({ page }) => 
 test("Ukrainian: the first sign-in screen shows no untranslated keys", async ({ page }) => {
   await installWallet(page, MOCK_WALLET);
   await page.goto("/?mock=setup,vault-new,noseed");
-  await page
-    .getByRole("radiogroup", { name: t("language.label") })
-    .getByRole("radio", { name: "Українська" })
-    .click();
+  // One tap, named after the language it switches to.
+  await page.getByRole("button", { name: t("account.switchLanguage", { name: "Українська" }) }).click();
   await expect(page.getByRole("heading", { name: t("auth.signIn.setupTitle", undefined, "uk") })).toBeVisible();
+  await expect(page.getByRole("button", { name: t("account.switchLanguage", { name: "English" }, "uk") })).toBeVisible();
   await expect(page.getByRole("button", { name: MOCK_WALLET.name })).toBeVisible();
   expect(await untranslatedKeys(page)).toEqual([]);
 });

@@ -4,6 +4,7 @@ import {
   CHAINS,
   defaultSources,
   defaultTriggerAssets,
+  eventCategory,
   NATIVE,
   readableTokenName,
   type AddressBookEntry,
@@ -1504,8 +1505,9 @@ function recentBuys(): Execution[] {
 
 // ---------- Events, keys, chains, settings, analytics ----------
 
+/** The category comes from the server's own rule (type and level), so the log's category filter works on the mock as on the server. */
 export function buildEvents(): EventEntry[] {
-  const kinds: [EventEntry["level"], string, string][] = [
+  const kinds: [EventEntry["level"], string, string, Record<string, unknown>?][] = [
     ["info", "chain.head", "Ethereum head advanced to block 21,402,118"],
     ["info", "deposit.detected", "Deposit of 0.42 ETH seen on Main deposits"],
     ["info", "execution.confirmed", "Bought 28.4 LINK via Uniswap v3"],
@@ -1514,16 +1516,28 @@ export function buildEvents(): EventEntry[] {
     ["debug", "quote.received", "uniswap-v3 quote: 1.25 LINK for 0.02 ETH"],
     ["info", "tokens.sync", "Synced token lists: 214 added"],
     ["warn", "risk.flagged", "ZKAI: owner can mint new tokens"],
+    ["info", "auth", "Signed in: 0x71c7…976f"],
+    ["warn", "telegram", "Polling failed: fetch failed"],
+    // An RPC endpoint with a key in its path, as providers hand them out: the details show its host only.
+    [
+      "warn",
+      "monitor.rpc",
+      "BNB Smart Chain RPC error: The request took too long to respond.",
+      { chain: "bsc", url: "https://bsc-mainnet.rpc-provider.example/v3/2f4c9e8a7b6d5c4e3f2a1b0c9d8e7f6a", apiKey: "mock-key-0f1e2d3c" },
+    ],
   ];
   return Array.from({ length: 140 }, (_, i) => {
-    const [level, type, message] = kinds[(i * 5) % kinds.length] as (typeof kinds)[number];
+    const [level, type, message, extra] = kinds[(i * 5) % kinds.length] as (typeof kinds)[number];
+    const generic = i % 3 === 0 ? { chain: pick(["ethereum", "bsc", "solana"] as const), latencyMs: Math.round(80 + rand() * 900), attempt: 1 } : null;
     return {
       id: 1000 - i,
       ts: iso(i * 9 * MIN + Math.round(rand() * 5 * MIN)),
       level,
       type,
       message,
-      data: i % 3 === 0 ? { chain: pick(["ethereum", "bsc", "solana"] as const), latencyMs: Math.round(80 + rand() * 900), attempt: 1 } : null,
+      data: extra ?? generic,
+      category: eventCategory(type, level),
+      ...(type === "telegram" && i < 20 && { count: 6, lastTs: iso(i * 9 * MIN) }),
     };
   });
 }
@@ -1574,7 +1588,8 @@ export function buildSettings(): Settings {
     liveAllowedByEnv: true,
     killSwitch: false,
     gasReserve: { ethereum: CHAINS.ethereum.defaultGasReserve, bsc: CHAINS.bsc.defaultGasReserve, solana: CHAINS.solana.defaultGasReserve },
-    confirmations: { ethereum: 3, bsc: 5, solana: 1 },
+    // Like the server (db/store.ts defaultSettings): a number for every chain, its default unless the owner changed it.
+    confirmations: Object.fromEntries(Object.values(CHAINS).map((c) => [c.key, c.defaultConfirmations])),
     marketData: { dexscreener: true, tokenLists: true, jupiterTokens: true },
     maxDepositAgeSec: 900,
     globalMaxTradeUsd: 5000,
@@ -1709,7 +1724,14 @@ export function buildBasketChanges(): BasketChange[] {
 
 export function buildAddressBook(): AddressBookEntry[] {
   return [
-    { id: "a_cold", chain: "ethereum", address: "0x5ad3b8e1c72f94a06db3e5c1f8a790d24b6c3e1f", label: "Cold storage (Ledger)", createdAt: iso(50 * DAY) },
+    {
+      id: "a_cold",
+      chain: "ethereum",
+      address: "0x5ad3b8e1c72f94a06db3e5c1f8a790d24b6c3e1f",
+      label: "Cold storage (Ledger)",
+      createdAt: iso(50 * DAY),
+      icon: { kind: "glyph", glyph: "snowflake", tone: "teal" },
+    },
     { id: "a_cex", chain: "ethereum", address: "0x9f2c41b07e3d5a86c1b0e7f4a2d89c3365e0b1a7", label: "Exchange deposit", createdAt: iso(20 * DAY) },
     { id: "a_bsc", chain: "bsc", address: "0x71c0e5b8d3a24f9617c8a0e2b5d4f3917a6c8e20", label: "BNB hardware wallet", createdAt: iso(15 * DAY) },
     { id: "a_sol", chain: "solana", address: "4Nd1mYQq7qkL3vTn8WcJ6pXeA2sRzHuB9fKtGoDyVa5E", label: "Phantom (Solana)", createdAt: iso(12 * DAY) },

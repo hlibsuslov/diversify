@@ -1,6 +1,19 @@
 import { NATIVE, type Balance, type WithdrawEstimate } from "@diversify/shared";
 import { describe, expect, it } from "vitest";
-import { addressFromText, entryText, looksLikeAddress, receivedOf, remainingAfter, rowStatus, typed } from "../src/features/wallets/send-model.ts";
+import {
+  addressFromText,
+  addressProblem,
+  entryText,
+  lacksChecksum,
+  linkChainId,
+  looksLikeAddress,
+  otherFamily,
+  receivedOf,
+  remainingAfter,
+  rowStatus,
+  typed,
+} from "../src/features/wallets/send-model.ts";
+import { addressGroups } from "../src/lib/address-check.ts";
 
 const eth: Balance = { asset: NATIVE, symbol: "ETH", decimals: 18, amount: "1284000000000000000", usdValue: 4381.65 };
 const usdc: Balance = { asset: "0xusdc", symbol: "USDC", decimals: 6, amount: "1850400000", usdValue: 1850.4 };
@@ -77,5 +90,56 @@ describe("addresses", () => {
     expect(addressFromText("solana", `solana:${sol}?amount=1`)).toBe(sol);
     expect(addressFromText("ethereum", "hello")).toBeNull();
     expect(addressFromText("ethereum", `solana:${sol}`)).toBeNull();
+  });
+});
+
+describe("the typed recipient's local check", () => {
+  // EIP-55's own example, its all-lowercase form, and the same address with one letter's case flipped.
+  const good = "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed";
+  const lower = good.toLowerCase();
+  const typo = "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAeD";
+  const wsol = "So11111111111111111111111111111111111111112";
+  const eth = { chain: "ethereum" as const, address: "0x8617E340B3D01FA5F11F306F4090FD50E238070D" };
+  const solana = { chain: "solana" as const, address: "9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin" };
+
+  it("accepts a checksummed address and one without a checksum, flagging the latter", () => {
+    expect(addressProblem(eth, good)).toBeNull();
+    expect(lacksChecksum("ethereum", good)).toBe(false);
+    expect(addressProblem(eth, lower)).toBeNull();
+    expect(lacksChecksum("ethereum", lower)).toBe(true);
+  });
+
+  it("refuses a checksum that fails, never correcting it", () => {
+    expect(addressProblem(eth, typo)).toBe("checksum");
+  });
+
+  it("names the other network family instead of a bare format error", () => {
+    expect(addressProblem(eth, wsol)).toBe("network");
+    expect(otherFamily("ethereum", wsol)).toBe("Solana");
+    expect(addressProblem(solana, good)).toBe("network");
+    expect(otherFamily("solana", good)).toBe("EVM");
+    expect(addressProblem(eth, "not-an-address")).toBe("format");
+    expect(addressProblem(eth, "")).toBeNull();
+  });
+
+  it("refuses a Solana string of the right letters but the wrong length in bytes", () => {
+    expect(addressProblem(solana, wsol)).toBeNull();
+    expect(addressProblem(solana, "1111111111111111111111111111111111")).toBe("format");
+  });
+
+  it("refuses the sending wallet itself, in any case", () => {
+    expect(addressProblem(eth, eth.address.toLowerCase())).toBe("self");
+  });
+
+  it("reads the chain id a payment link names", () => {
+    expect(linkChainId(`ethereum:${good}@56?value=1`)).toBe(56);
+    expect(linkChainId(`ethereum:pay-${good}@1`)).toBe(1);
+    expect(linkChainId(`ethereum:${good}`)).toBeNull();
+    expect(linkChainId(good)).toBeNull();
+  });
+
+  it("groups an address for comparing without changing a character", () => {
+    expect(addressGroups(good)).toEqual(["0x", "5aAe", "b605", "3F3E", "94C9", "b9A0", "9f33", "6694", "35E7", "Ef1B", "eAed"]);
+    expect(addressGroups(wsol).join("")).toBe(wsol);
   });
 });

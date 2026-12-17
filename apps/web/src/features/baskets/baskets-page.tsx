@@ -7,11 +7,13 @@ import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ConfirmDialog } from "@/components/common/confirm-dialog";
-import { PageTitle, Toolbar } from "@/components/layout/sub-nav";
+import { PAGE } from "@/components/layout/frame";
+import { PageHead, PageTitle } from "@/components/layout/sub-nav";
 import { StrategiesNav } from "@/features/strategies/strategies-nav";
 import { EmptyState, ErrorState } from "@/components/common/states";
 import { useBaskets, useDeleteBasket } from "@/hooks/use-baskets";
 import { useStrategies } from "@/hooks/use-strategies";
+import { draftIds, useDraftScope } from "@/hooks/use-form-draft";
 import { chainName, ORDERED_CHAIN_KEYS } from "@/lib/chains";
 import { useT } from "@/lib/i18n";
 import { BasketCard } from "./basket-card";
@@ -30,6 +32,11 @@ export default function BasketsPage() {
   const [target, setTarget] = useState<BasketTarget | null>(null);
   const [deleting, setDeleting] = useState<Basket | null>(null);
   const [params, setParams] = useSearchParams();
+  const scope = useDraftScope();
+  const [drafts, setDrafts] = useState<ReadonlySet<string>>(() => new Set());
+  // Read after the editor opens or closes (a closing editor writes its draft as it goes): that is when a draft appears or goes.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `target` is the trigger, not an input
+  useEffect(() => setDrafts(draftIds(scope, "basket")), [scope, target]);
 
   // Arriving from the token catalog: ?new=1&chain=..&token=.. opens the editor with that token.
   useEffect(() => {
@@ -51,29 +58,36 @@ export default function BasketsPage() {
 
   const sectors = useMemo(() => [...new Set((baskets.data ?? []).map((b) => b.sector).filter(Boolean))].sort(), [baskets.data]);
 
-  const groups = useMemo(() => {
-    const map = new Map<string, Basket[]>();
-    for (const b of baskets.data ?? []) {
-      if (chain && b.chain !== chain) continue;
-      const key = b.sector || NO_SECTOR;
-      map.set(key, [...(map.get(key) ?? []), b]);
-    }
-    return [...map].sort(([a], [b]) => (a === NO_SECTOR ? 1 : b === NO_SECTOR ? -1 : a.localeCompare(b)));
-  }, [baskets.data, chain]);
+  // One grid sorted by sector (no sector last), the sector as a small line above each name: a sector with a single basket
+  // never leaves half a row empty.
+  const shown = useMemo(
+    () =>
+      (baskets.data ?? [])
+        .filter((b) => !chain || b.chain === chain)
+        .map((b, i) => ({ basket: b, sector: b.sector || NO_SECTOR, i }))
+        .sort((a, b) => (a.sector === b.sector ? a.i - b.i : a.sector === NO_SECTOR ? 1 : b.sector === NO_SECTOR ? -1 : a.sector.localeCompare(b.sector))),
+    [baskets.data, chain],
+  );
 
   const total = baskets.data?.length ?? 0;
 
   return (
-    <>
+    <div className={PAGE.wide}>
       <PageTitle>{t("strategies.nav.baskets")}</PageTitle>
-      <Toolbar tabs nav={<StrategiesNav />}>
-        <Button onClick={() => setTarget({})}>
-          <PlusIcon data-icon="inline-start" />
-          {t("baskets.page.newBasket")}
-        </Button>
-      </Toolbar>
+      <PageHead
+        nav={<StrategiesNav />}
+        actions={
+          // An empty page offers the same action in its empty state: one primary per screen.
+          !(baskets.isSuccess && total === 0) && (
+            <Button size="lg" onClick={() => setTarget({})}>
+              <PlusIcon data-icon="inline-start" />
+              {t("baskets.page.newBasket")}
+            </Button>
+          )
+        }
+      />
       {total > 0 && (
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Select value={chain ?? ANY} onValueChange={(v) => setChain(v === ANY ? undefined : (v as ChainKey))}>
             <SelectTrigger className="w-48" aria-label={t("baskets.page.chain")}>
               <SelectValue />
@@ -89,6 +103,9 @@ export default function BasketsPage() {
               </SelectGroup>
             </SelectContent>
           </Select>
+          <p className="ml-auto text-xs text-muted-foreground tabular-nums" aria-live="polite">
+            {t.plural("baskets.page.count", shown.length)}
+          </p>
         </div>
       )}
       {baskets.isPending ? (
@@ -111,7 +128,7 @@ export default function BasketsPage() {
             </Button>
           }
         />
-      ) : groups.length === 0 ? (
+      ) : shown.length === 0 ? (
         <EmptyState
           icon={ShoppingBasketIcon}
           title={t("baskets.page.noneOnChain")}
@@ -123,19 +140,17 @@ export default function BasketsPage() {
           }
         />
       ) : (
-        <div className="flex flex-col gap-8">
-          {groups.map(([sector, items]) => (
-            <section key={sector} aria-labelledby={`sector-${sector}`} className="flex flex-col gap-3">
-              <h2 id={`sector-${sector}`} className="flex items-baseline gap-2 text-base font-semibold">
-                {sector === NO_SECTOR ? t("baskets.page.noSector") : sector}
-                <span className="text-xs font-normal text-muted-foreground tabular-nums">{items.length}</span>
-              </h2>
-              <div className="grid gap-4 xl:grid-cols-2">
-                {items.map((b) => (
-                  <BasketCard key={b.id} basket={b} usedBy={usage.get(b.id) ?? 0} onEdit={(basket) => setTarget({ basket })} onDelete={setDeleting} />
-                ))}
-              </div>
-            </section>
+        <div className="grid gap-4 xl:grid-cols-2 2xl:grid-cols-3">
+          {shown.map(({ basket: b, sector }) => (
+            <BasketCard
+              key={b.id}
+              basket={b}
+              eyebrow={sector === NO_SECTOR ? t("baskets.page.noSector") : sector}
+              usedBy={usage.get(b.id) ?? 0}
+              draft={drafts.has(b.id)}
+              onEdit={(basket) => setTarget({ basket })}
+              onDelete={setDeleting}
+            />
           ))}
         </div>
       )}
@@ -154,6 +169,6 @@ export default function BasketsPage() {
           toast.success(t("baskets.page.deleted"));
         }}
       />
-    </>
+    </div>
   );
 }

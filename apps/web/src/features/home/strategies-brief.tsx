@@ -7,6 +7,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { ChainIcon } from "@/components/common/chain-icon";
 import { SectionHead, Surface } from "@/components/common/section";
+import { WidgetEmpty } from "./widget-parts";
 import { ErrorState } from "@/components/common/states";
 import { TokenStack } from "@/components/common/token-stack";
 import { useToggleStrategy } from "@/hooks/use-strategies";
@@ -35,8 +36,13 @@ function StrategyRow({ strategy: s, baskets }: { strategy: Strategy; baskets: Ba
 
   return (
     // Stretched link: the whole row opens Strategies, the switch stays its own control above it.
-    <li className={cn("relative flex items-center gap-4 px-5 py-4 transition-colors hover:bg-muted/50 sm:gap-5 sm:px-7 sm:py-5", !s.enabled && "bg-muted/30")}>
-      <span className="hidden w-24 shrink-0 sm:flex">
+    <li
+      className={cn(
+        "relative flex items-center gap-4 px-5 py-4 transition-colors hover:bg-muted/50 sm:col-span-4 sm:grid sm:grid-cols-subgrid sm:gap-x-5 sm:px-7 sm:py-5",
+        !s.enabled && "bg-muted/30",
+      )}
+    >
+      <span className="hidden shrink-0 sm:flex sm:min-w-12">
         {tokens.length > 0 ? <TokenStack chain={s.chain} tokens={tokens} size="md" max={4} /> : <ChainIcon chain={s.chain} size={32} />}
       </span>
       <div className="flex min-w-0 flex-1 flex-col gap-1">
@@ -101,24 +107,23 @@ export function StrategiesBrief({ strategies, baskets }: { strategies: UseQueryR
       ) : error ? (
         <ErrorState error={error} onRetry={() => void refetch()} className="rounded-3xl" />
       ) : rows.length === 0 ? (
-        <Surface className="flex flex-col items-center gap-4 px-6 py-12 text-center">
-          <span className="flex size-12 items-center justify-center rounded-full bg-info-soft text-info">
-            <RepeatIcon className="size-5" aria-hidden="true" />
-          </span>
-          <div className="flex flex-col gap-1">
-            <p className="text-lg font-semibold">{t("home.brief.none")}</p>
-            <p className="text-muted-foreground">{t("home.brief.noneDesc")}</p>
-          </div>
-          <Button asChild size="lg">
-            <Link to="/strategies?new=1">
-              <PlusIcon data-icon="inline-start" />
-              {t("home.brief.newStrategy")}
-            </Link>
-          </Button>
-        </Surface>
+        <WidgetEmpty
+          icon={RepeatIcon}
+          title={t("home.brief.none")}
+          description={t("home.brief.noneDesc")}
+          action={
+            <Button asChild size="lg">
+              <Link to="/strategies?new=1">
+                <PlusIcon data-icon="inline-start" />
+                {t("home.brief.newStrategy")}
+              </Link>
+            </Button>
+          }
+        />
       ) : (
         <Surface className="overflow-hidden">
-          <ul className="divide-y divide-border/70">
+          {/* From sm the rows share one grid: the token column is as wide as the widest stack, so every name starts on one line. */}
+          <ul className="divide-y divide-border/70 sm:grid sm:grid-cols-[auto_minmax(0,1fr)_auto_auto]">
             {rows.slice(0, SHOWN).map((s) => (
               <StrategyRow key={s.id} strategy={s} baskets={baskets} />
             ))}

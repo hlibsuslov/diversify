@@ -1,4 +1,5 @@
-import { formatUnits, NATIVE, parseUnits, toFloat, type Balance, type ChainKey, type Execution, type WithdrawEstimate } from "@diversify/shared";
+import { CHAINS, formatUnits, NATIVE, parseUnits, toFloat, type Balance, type ChainKey, type Execution, type WithdrawEstimate } from "@diversify/shared";
+import { checkAddress } from "@/lib/address-check";
 import { normalizeDecimal } from "@/lib/format";
 
 /** One token (single), a hand-picked few with an amount each (multiple), or every token the wallet holds (all). */
@@ -97,8 +98,43 @@ export function remainingAfter(
 
 /** The address shape of a chain: a first check before the server's (which also refuses zero, burn and system addresses). */
 export function looksLikeAddress(chain: ChainKey, address: string): boolean {
-  if (chain === "solana" || chain === "solana-devnet") return /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(address);
-  return /^0x[0-9a-fA-F]{40}$/.test(address);
+  if (chain === "solana" || chain === "solana-devnet") return SOLANA_SHAPE.test(address);
+  return EVM_SHAPE.test(address);
+}
+
+const EVM_SHAPE = /^0x[0-9a-fA-F]{40}$/;
+const SOLANA_SHAPE = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
+
+/** Why a typed address can't be used: not an address, one of the other network family, a checksum that fails, or the sending wallet. */
+export type AddressProblem = "format" | "network" | "checksum" | "self";
+
+/**
+ * The local check of a typed recipient: the chain's shape, then the sending wallet itself, then the checksum (EIP-55 on EVM
+ * chains, 32 bytes of base58 on Solana). Nothing is corrected: the address is used exactly as typed or refused.
+ */
+export function addressProblem(wallet: { chain: ChainKey; address: string }, address: string): AddressProblem | null {
+  if (!address) return null;
+  if (!looksLikeAddress(wallet.chain, address)) return otherFamily(wallet.chain, address) ? "network" : "format";
+  if (address.toLowerCase() === wallet.address.toLowerCase()) return "self";
+  if (checkAddress(wallet.chain, address)?.level === "error") return CHAINS[wallet.chain].kind === "evm" ? "checksum" : "format";
+  return null;
+}
+
+/** The other address family than `chain`'s, when `address` belongs to it: a Solana address on an EVM chain or the reverse. */
+export function otherFamily(chain: ChainKey, address: string): "EVM" | "Solana" | null {
+  const solana = CHAINS[chain].kind === "solana";
+  if (!solana && SOLANA_SHAPE.test(address) && checkAddress("solana", address)?.level === "ok") return "Solana";
+  if (solana && EVM_SHAPE.test(address)) return "EVM";
+  return null;
+}
+
+/** An EVM address in one case only: valid, but it carries no checksum that would catch a typo. */
+export const lacksChecksum = (chain: ChainKey, address: string): boolean => checkAddress(chain, address)?.level === "warn";
+
+/** The EVM chain id an EIP-681 payment link names ("ethereum:0x…@56"); null when it names none. */
+export function linkChainId(text: string): number | null {
+  const m = /^ethereum:(?:pay-)?0x[0-9a-fA-F]{40}@(\d+)/i.exec(text.trim());
+  return m ? Number(m[1]) : null;
 }
 
 /**

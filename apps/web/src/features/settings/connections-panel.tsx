@@ -1,69 +1,44 @@
-import { useId, useState, type FormEvent, type ReactNode } from "react";
-import { CheckCircle2Icon, ExternalLinkIcon, KeyRoundIcon, LockKeyholeIcon, RefreshCwIcon, ServerIcon, XCircleIcon, type LucideIcon } from "lucide-react";
+import { useId, useState, type ReactNode } from "react";
+import { KeyRoundIcon, RefreshCwIcon, ServerIcon, Trash2Icon, type LucideIcon } from "lucide-react";
 import { toast } from "sonner";
-import { CHAINS } from "@diversify/shared";
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { CHAINS, type ChainKey } from "@diversify/shared";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { FieldError } from "@/components/ui/field";
-import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Spinner } from "@/components/ui/spinner";
-import { Textarea } from "@/components/ui/textarea";
+import { ChainIcon } from "@/components/common/chain-icon";
 import { ConfirmDialog } from "@/components/common/confirm-dialog";
+import { Notice } from "@/components/common/notice";
 import { ErrorState } from "@/components/common/states";
-import { useProviders, useSaveProviders, useTestProvider, type ProviderItem, type ProviderTestOutcome } from "@/hooks/use-providers";
-import { useT, type MessageKey, type Translate } from "@/lib/i18n";
+import { useOverview } from "@/hooks/use-overview";
+import { useProviders, useSaveProviders, type ProviderItem } from "@/hooks/use-providers";
+import { timeAgo } from "@/lib/format";
+import { useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
-import { chainOf, hostOf, MAX_KEY, MAX_RPC, parseDraft, saveBody, splitLines, type DraftError } from "./connections-model";
+import { chainOf, maskRpcUrl, saveBody } from "./connections-model";
+import { describeProvider, type ProviderText } from "./connections-text";
+import { KeyEditorDialog } from "./key-editor-dialog";
+import { RpcEditorDialog } from "./rpc-editor-dialog";
+import { HelpLink } from "@/features/help/help-link";
+import type { HelpTopicId } from "@/features/help/help-topics";
 import { SettingsGroup, SettingsSection } from "./settings-section";
 
 type Layout = "page" | "step";
-type Result = ProviderTestOutcome["results"][number];
 
 const SOURCE_BADGE = { env: "info", panel: "success", default: "neutral", none: "outline" } as const;
 
-const DRAFT_ERROR: Record<DraftError, MessageKey> = {
-  tooMany: "settings.connections.tooMany",
-  invalidUrl: "settings.connections.invalidUrl",
-  keyTooLong: "settings.connections.keyTooLong",
-};
-
-/** The words the panel knows for each service key, in the owner's language; the server's English is the fallback for one it doesn't. */
-const KEY_TEXT = {
-  jupiter: {
-    label: "settings.connections.items.jupiter.label",
-    purpose: "settings.connections.items.jupiter.purpose",
-    freeTier: "settings.connections.items.jupiter.freeTier",
-  },
-  pyth: {
-    label: "settings.connections.items.pyth.label",
-    purpose: "settings.connections.items.pyth.purpose",
-    freeTier: "settings.connections.items.pyth.freeTier",
-  },
-  coingecko: {
-    label: "settings.connections.items.coingecko.label",
-    purpose: "settings.connections.items.coingecko.purpose",
-    freeTier: "settings.connections.items.coingecko.freeTier",
-  },
-} as const satisfies Record<string, { label: MessageKey; purpose: MessageKey; freeTier: MessageKey }>;
-
-function describe(item: ProviderItem, t: Translate): { label: string; purpose: string; freeTier: string; getItAt: string } {
-  const chain = chainOf(item.id);
-  if (chain && Object.hasOwn(CHAINS, chain)) {
-    return {
-      label: t("settings.connections.rpcLabel", { chain: CHAINS[chain].name }),
-      purpose: t("settings.connections.items.rpc.purpose"),
-      freeTier: t("settings.connections.items.rpc.freeTier"),
-      getItAt: t("settings.connections.items.rpc.getItAt"),
-    };
-  }
-  const known = Object.hasOwn(KEY_TEXT, item.id) ? KEY_TEXT[item.id as keyof typeof KEY_TEXT] : undefined;
-  if (!known) return { label: item.label, purpose: item.purpose, freeTier: item.freeTier, getItAt: item.getItAt };
-  return { label: t(known.label), purpose: t(known.purpose), freeTier: t(known.freeTier), getItAt: item.getItAt };
+/** Where a value comes from, in words; a required item with nothing set is a warning. */
+function SourceBadge({ item }: { item: ProviderItem }) {
+  const t = useT();
+  return (
+    <Badge variant={item.source === "none" && item.required ? "warning" : SOURCE_BADGE[item.source]}>{t(`settings.connections.source.${item.source}`)}</Badge>
+  );
 }
 
-/** RPC endpoints and service keys: what each is for, where its value comes from, and fields to test, save and clear it. */
+/**
+ * RPC endpoints and service keys: what each is for, where its value comes from and a safe trace of it (a host, a masked
+ * key). Changing one happens in a dialog (RpcEditorDialog, KeyEditorDialog); the list itself never holds a secret.
+ * Used on Settings › Connections and as an optional step of the first-run setup.
+ */
 export function ConnectionsPanel({ layout }: { layout: Layout }) {
   const t = useT();
   const providers = useProviders();
@@ -76,28 +51,18 @@ export function ConnectionsPanel({ layout }: { layout: Layout }) {
   const keys = view.items.filter((i) => i.kind === "key");
   return (
     <div className={cn("flex flex-col", layout === "page" ? "gap-8 xl:gap-10" : "gap-5")}>
-      {view.restartRequired && (
-        <Alert variant="warning">
-          <RefreshCwIcon aria-hidden="true" />
-          <AlertTitle>{t("settings.connections.restartTitle")}</AlertTitle>
-          <AlertDescription>{t("settings.connections.restartDesc")}</AlertDescription>
-        </Alert>
-      )}
-      <p className="flex items-start gap-2.5 text-sm text-muted-foreground">
-        <LockKeyholeIcon className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-        <span>{t("settings.connections.ownKeys")}</span>
-      </p>
+      {view.restartRequired && <Notice role="alert" tone="warning" icon={RefreshCwIcon} title={t("settings.connections.restartTitle")} />}
       {rpc.length > 0 && (
-        <Group layout={layout} icon={ServerIcon} title={t("settings.connections.rpcTitle")} description={t("settings.connections.rpcDesc")}>
+        <Group layout={layout} icon={ServerIcon} title={t("settings.connections.rpcTitle")} help="rpc">
           {rpc.map((item) => (
-            <ProviderRow key={item.id} item={item} />
+            <RpcRow key={item.id} item={item} />
           ))}
         </Group>
       )}
       {keys.length > 0 && (
-        <Group layout={layout} icon={KeyRoundIcon} title={t("settings.connections.keysTitle")} description={t("settings.connections.keysDesc")}>
+        <Group layout={layout} icon={KeyRoundIcon} title={t("settings.connections.keysTitle")} help="service-keys">
           {keys.map((item) => (
-            <ProviderRow key={item.id} item={item} />
+            <KeyRow key={item.id} item={item} />
           ))}
         </Group>
       )}
@@ -106,262 +71,177 @@ export function ConnectionsPanel({ layout }: { layout: Layout }) {
 }
 
 /** A titled list of rows: a Settings section on the settings page, a plain heading above the list inside the setup flow. */
-function Group({ layout, icon, title, description, children }: { layout: Layout; icon: LucideIcon; title: string; description: string; children: ReactNode }) {
+function Group({ layout, icon, title, help, children }: { layout: Layout; icon: LucideIcon; title: string; help: HelpTopicId; children: ReactNode }) {
   const headingId = useId();
   if (layout === "page")
     return (
-      <SettingsSection icon={icon} title={title} description={description}>
+      <SettingsSection icon={icon} title={title} action={<HelpLink topic={help} />}>
         <SettingsGroup list>{children}</SettingsGroup>
       </SettingsSection>
     );
   return (
     <section aria-labelledby={headingId} className="flex flex-col gap-2.5">
-      <div className="flex flex-col gap-0.5">
-        <h2 id={headingId} className="text-sm font-semibold">
+      <div className="flex flex-wrap items-end justify-between gap-x-4 gap-y-1">
+        <h2 id={headingId} className="text-base font-semibold tracking-tight">
           {title}
         </h2>
-        <p className="text-sm text-muted-foreground">{description}</p>
+        <HelpLink topic={help} />
       </div>
       <SettingsGroup list>{children}</SettingsGroup>
     </section>
   );
 }
 
-function ProviderRow({ item }: { item: ProviderItem }) {
-  const t = useT();
-  const [open, setOpen] = useState(false);
-  const editorId = useId();
-  const text = describe(item, t);
-  const action = open
-    ? t("common.close")
-    : item.source === "env"
-      ? t("settings.connections.details")
-      : item.source === "none"
-        ? t("settings.connections.setUp")
-        : t("settings.connections.change");
+/** One row: what it is and where its value comes from on the left, its actions on the right. `id` is the deep-link target. */
+function Row({ item, title, children, actions }: { item: ProviderItem; title: ReactNode; children?: ReactNode; actions: ReactNode }) {
   return (
-    <li className="flex flex-col">
-      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-3.5 sm:px-5">
-        <div className="flex min-w-0 flex-1 basis-56 flex-col gap-1">
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm font-medium">
-            {text.label}
-            <Badge variant={item.source === "none" && item.required ? "warning" : SOURCE_BADGE[item.source]}>
-              {t(`settings.connections.source.${item.source}`)}
-            </Badge>
-          </div>
-          {item.kind === "key" && <p className="text-sm text-muted-foreground">{text.purpose}</p>}
-          <p className="font-mono text-xs text-muted-foreground [overflow-wrap:anywhere]">
-            {item.values.length > 0 ? item.values.join(" · ") : t("settings.connections.nothingSet")}
-          </p>
+    <li id={`provider-${item.id}`} className="flex scroll-mt-32 flex-wrap items-center justify-between gap-x-4 gap-y-2.5 px-4 py-3.5 sm:px-5">
+      <div className="flex min-w-0 flex-1 basis-56 flex-col gap-1">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm font-medium">
+          {title}
+          <SourceBadge item={item} />
         </div>
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          aria-expanded={open}
-          aria-controls={editorId}
-          aria-label={t("settings.connections.rowAction", { action, name: text.label })}
-          onClick={() => setOpen(!open)}
-        >
-          {action}
-        </Button>
+        {children}
       </div>
-      {open && (
-        <div id={editorId}>
-          <ProviderEditor item={item} text={text} onSaved={() => setOpen(false)} />
-        </div>
-      )}
+      <div className="flex shrink-0 items-center gap-1.5">{actions}</div>
     </li>
   );
 }
 
-function ProviderEditor({ item, text, onSaved }: { item: ProviderItem; text: ReturnType<typeof describe>; onSaved: () => void }) {
+/** The first endpoint of a list (masked) and how many backups follow it. */
+export function EndpointSummary({ values }: { values: string[] }) {
   const t = useT();
-  const fieldId = useId();
-  const helpId = useId();
-  const rpc = item.kind === "rpc";
-  const env = item.source === "env";
-  const [draft, setDraft] = useState("");
-  const [error, setError] = useState<DraftError | null>(null);
-  const [results, setResults] = useState<Result[] | null>(null);
-  const [testing, setTesting] = useState(false);
-  const [clearing, setClearing] = useState(false);
+  const [first, ...rest] = values;
+  if (!first) return null;
+  return (
+    <p className="flex min-w-0 flex-wrap items-baseline gap-x-2 text-sm text-muted-foreground">
+      <span className="font-mono [overflow-wrap:anywhere]">{maskRpcUrl(first)}</span>
+      {rest.length > 0 && <span>{t.plural("settings.connections.backups", rest.length)}</span>}
+    </p>
+  );
+}
+
+/** The chain's own report of its endpoint: whether it answered at the last check, and when. Nothing when it was never checked. */
+function ChainHealth({ chain }: { chain: ChainKey }) {
+  const t = useT();
+  const status = useOverview().data?.chains.find((c) => c.key === chain);
+  if (!status?.lastCheckedAt) return null;
+  const time = timeAgo(status.lastCheckedAt);
+  return (
+    <p className={cn("text-sm", status.healthy ? "text-muted-foreground" : "text-destructive")}>
+      {t(status.healthy ? "settings.connections.health.ok" : "settings.connections.health.failed", { time })}
+    </p>
+  );
+}
+
+function RpcRow({ item }: { item: ProviderItem }) {
+  const t = useT();
+  const [open, setOpen] = useState(false);
+  const text = describeProvider(item, t);
+  const chain = chainOf(item.id);
+  const known = chain !== null && Object.hasOwn(CHAINS, chain);
+  const action = item.source === "none" ? t("settings.connections.setUp") : t("settings.connections.change");
+  return (
+    <Row
+      item={item}
+      title={
+        <span className="flex items-center gap-2.5">
+          {known && <ChainIcon chain={chain} size={22} />}
+          {text.label}
+        </span>
+      }
+      actions={
+        <>
+          <Button
+            type="button"
+            variant="outline"
+            aria-haspopup="dialog"
+            aria-label={t("settings.connections.rowAction", { action, name: text.label })}
+            onClick={() => setOpen(true)}
+          >
+            {action}
+          </Button>
+          <RpcEditorDialog item={item} text={text} open={open} onOpenChange={setOpen} />
+        </>
+      }
+    >
+      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
+        <EndpointSummary values={item.values} />
+        {known && <ChainHealth chain={chain} />}
+      </div>
+    </Row>
+  );
+}
+
+function KeyRow({ item }: { item: ProviderItem }) {
+  const t = useT();
+  const [open, setOpen] = useState(false);
+  const [removing, setRemoving] = useState(false);
+  const text = describeProvider(item, t);
+  const action =
+    item.source === "env" ? t("settings.connections.details") : item.source === "none" ? t("settings.connections.setUp") : t("settings.connections.replace");
+  return (
+    <Row
+      item={item}
+      title={text.label}
+      actions={
+        <>
+          <Button
+            type="button"
+            variant="outline"
+            aria-haspopup="dialog"
+            aria-label={t("settings.connections.rowAction", { action, name: text.label })}
+            onClick={() => setOpen(true)}
+          >
+            {action}
+          </Button>
+          {item.source === "panel" && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              className="text-muted-foreground hover:text-destructive"
+              aria-label={t("settings.connections.removeName", { name: text.label })}
+              onClick={() => setRemoving(true)}
+            >
+              <Trash2Icon />
+            </Button>
+          )}
+          <KeyEditorDialog item={item} text={text} open={open} onOpenChange={setOpen} />
+          <RemoveKeyDialog item={item} text={text} open={removing} onOpenChange={setRemoving} />
+        </>
+      }
+    >
+      <p className="text-sm text-muted-foreground">{item.values[0] ? <span className="font-mono">{item.values[0]}</span> : text.purpose}</p>
+    </Row>
+  );
+}
+
+/** Removing a saved key: names it and says what changes without it, then waits for the server before closing. */
+function RemoveKeyDialog({ item, text, open, onOpenChange }: { item: ProviderItem; text: ProviderText; open: boolean; onOpenChange: (open: boolean) => void }) {
+  const t = useT();
   const save = useSaveProviders();
-  const test = useTestProvider();
-  const typed = draft.trim() !== "";
-  const getItAt = text.getItAt.startsWith("https://") ? text.getItAt : null;
-
-  function change(value: string) {
-    setDraft(value);
-    setError(null);
-  }
-
-  function submit(e: FormEvent) {
-    e.preventDefault();
-    const { values, error: invalid } = parseDraft(item.kind, draft);
-    setError(invalid);
-    if (invalid || values.length === 0) return;
-    save.mutate(saveBody(item.id, values), {
-      onSuccess: () => {
-        toast.success(t("settings.form.saved"));
-        onSaved();
-      },
-      onError: (e) => toast.error(t("settings.form.notSaved"), { description: e.message }),
-    });
-  }
-
-  async function clear() {
+  async function remove() {
     try {
       await save.mutateAsync(saveBody(item.id, null));
-      toast.success(t("settings.connections.cleared"));
+      toast.success(t("settings.connections.removed"));
     } catch (e) {
       toast.error(t("settings.form.notSaved"), { description: e instanceof Error ? e.message : String(e) });
       throw e;
+    } finally {
+      save.reset();
     }
   }
-
-  // What is typed is tested before it is saved (one request per URL: the server takes one value at a time); with nothing typed,
-  // the saved or environment value is tested. A result never repeats the typed text, only the host of a URL.
-  async function runTest() {
-    const { values, error: invalid } = parseDraft(item.kind, draft);
-    setError(invalid);
-    if (invalid) return;
-    setTesting(true);
-    setResults(null);
-    const targets = values.length > 0 ? values : [undefined];
-    const outcomes = await Promise.all(
-      targets.map(async (value): Promise<Result[]> => {
-        try {
-          return (await test.mutateAsync({ id: item.id, ...(value !== undefined && { value }) })).results;
-        } catch (e) {
-          const target = value === undefined || !rpc ? text.label : hostOf(value);
-          return [{ target, ok: false, latencyMs: null, message: e instanceof Error ? e.message : String(e) }];
-        }
-      }),
-    );
-    setResults(outcomes.flat());
-    setTesting(false);
-  }
-
   return (
-    <form onSubmit={submit} className="flex flex-col gap-3 border-t border-border/70 bg-muted/40 px-4 py-3.5 sm:px-5">
-      {rpc && <p className="text-sm text-muted-foreground">{text.purpose}</p>}
-      <p className="text-xs text-muted-foreground">
-        {text.freeTier}
-        {getItAt ? (
-          <>
-            {" "}
-            <a
-              href={getItAt}
-              target="_blank"
-              rel="noreferrer noopener"
-              className="inline-flex items-center gap-1 rounded-sm font-medium text-link underline-offset-4 outline-none hover:underline focus-visible:bg-accent"
-            >
-              {t("settings.connections.getIt", { host: hostOf(getItAt) })}
-              <ExternalLinkIcon className="size-3" aria-hidden="true" />
-              <span className="sr-only">{t("auth.picker.newTab")}</span>
-            </a>
-          </>
-        ) : (
-          rpc && ` ${text.getItAt}`
-        )}
-      </p>
-
-      {env ? (
-        <p className="text-sm text-muted-foreground">{t("settings.connections.envNote", { env: item.effect })}</p>
-      ) : (
-        <div className="flex flex-col gap-1.5">
-          <label htmlFor={fieldId} className="text-xs font-medium text-muted-foreground">
-            {t(rpc ? "settings.connections.rpcField" : "settings.connections.keyField")}
-          </label>
-          {rpc ? (
-            <Textarea
-              id={fieldId}
-              value={draft}
-              onChange={(e) => change(e.target.value)}
-              placeholder={t("settings.connections.rpcPlaceholder")}
-              rows={Math.min(Math.max(splitLines(draft).length, 1), MAX_RPC)}
-              className="min-h-9 font-mono text-xs"
-              spellCheck={false}
-              autoComplete="off"
-              aria-invalid={error !== null}
-              aria-describedby={helpId}
-            />
-          ) : (
-            <Input
-              id={fieldId}
-              type="password"
-              value={draft}
-              onChange={(e) => change(e.target.value)}
-              placeholder={t("settings.connections.keyPlaceholder")}
-              className="font-mono text-xs"
-              spellCheck={false}
-              autoComplete="off"
-              aria-invalid={error !== null}
-              aria-describedby={helpId}
-            />
-          )}
-          <p id={helpId} className="text-xs text-muted-foreground">
-            {rpc && `${t("settings.connections.rpcHelp", { max: MAX_RPC })} `}
-            {t("settings.connections.writeOnly")}
-          </p>
-          {error && <FieldError>{t(DRAFT_ERROR[error], { max: error === "keyTooLong" ? MAX_KEY : MAX_RPC })}</FieldError>}
-        </div>
-      )}
-
-      <div className="flex flex-wrap gap-2">
-        <Button type="button" variant="outline" size="sm" disabled={testing || (!typed && item.source === "none")} onClick={() => void runTest()}>
-          {testing && <Spinner data-icon="inline-start" />}
-          {t("settings.connections.test")}
-        </Button>
-        {!env && (
-          <Button type="submit" size="sm" disabled={!typed || save.isPending}>
-            {save.isPending && <Spinner data-icon="inline-start" />}
-            {t("settings.connections.save")}
-          </Button>
-        )}
-        {item.source === "panel" && (
-          <Button type="button" variant="ghost" size="sm" className="text-destructive hover:text-destructive" onClick={() => setClearing(true)}>
-            {t("settings.connections.clear")}
-          </Button>
-        )}
-      </div>
-
-      <div aria-live="polite">
-        {results && (
-          <ul aria-label={t("settings.connections.testResults")} className="flex flex-col gap-1 text-xs">
-            {results.map((r, i) => (
-              <li key={i} className="flex min-w-0 items-start gap-2">
-                {r.ok ? (
-                  <CheckCircle2Icon className="mt-px size-3.5 shrink-0 text-success" aria-hidden="true" />
-                ) : (
-                  <XCircleIcon className="mt-px size-3.5 shrink-0 text-destructive" aria-hidden="true" />
-                )}
-                <span className="min-w-0 [overflow-wrap:anywhere]">
-                  <span className="font-mono">{r.target}</span>
-                  <span className="text-muted-foreground">
-                    {" · "}
-                    {r.ok && r.latencyMs !== null ? t("settings.connections.testOk", { ms: r.latencyMs }) : r.message}
-                  </span>
-                </span>
-              </li>
-            ))}
-          </ul>
-        )}
-      </div>
-
-      {!env && <p className="text-xs text-muted-foreground">{t("settings.connections.envVar", { env: item.effect })}</p>}
-
-      <ConfirmDialog
-        open={clearing}
-        onOpenChange={setClearing}
-        title={t("settings.connections.clearTitle", { name: text.label })}
-        description={t("settings.connections.clearDesc")}
-        confirmLabel={t("settings.connections.clear")}
-        destructive
-        pending={save.isPending}
-        onConfirm={clear}
-      />
-    </form>
+    <ConfirmDialog
+      open={open}
+      onOpenChange={onOpenChange}
+      title={t("settings.connections.removeTitle", { name: text.label })}
+      description={text.removed ?? undefined}
+      confirmLabel={t("settings.connections.remove")}
+      destructive
+      pending={save.isPending}
+      onConfirm={remove}
+    />
   );
 }

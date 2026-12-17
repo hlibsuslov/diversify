@@ -1,9 +1,12 @@
 /**
  * Dev-only in-memory API. Enabled with VITE_MOCK=1 (see main.tsx); never part of a production bundle.
  * Query flags on first load: ?mock=signin,setup,vault-new,vault-locked,live,kill,empty,error,bulk
+ * (passkeys: three registered passkeys, two sharing a name, one never used, one made on another host)
  */
 import {
   basketDiffIsEmpty,
+  DestinationIcon,
+  destinationImageProblem,
   CASH,
   catchUpOf,
   CHAINS,
@@ -102,6 +105,15 @@ const db = {
   addressBook: empty ? ([] as AddressBookEntry[]) : seed.buildAddressBook(),
   telegram: seed.buildTelegram(flags.has("tg-active") ? "active" : flags.has("tg-error") ? "error" : flags.has("tg-waiting") ? "waiting_for_start" : "off"),
 };
+/** The public endpoint each chain starts with, to fall back to when the owner's own list is cleared. */
+const DEFAULT_RPC_HOST: Record<string, string | null> = Object.fromEntries(db.chains.map((c) => [c.key, c.rpcHost]));
+/** The host a chain reports as in use: the first of the owner's own endpoints, else its public default. */
+function syncRpcHosts() {
+  for (const c of db.chains) {
+    const first = db.settings.sources.rpc[c.key]?.[0];
+    c.rpcHost = first ? new URL(first).host : (DEFAULT_RPC_HOST[c.key] ?? null);
+  }
+}
 if (flags.has("live")) db.settings.tradingMode = "live";
 if (flags.has("kill")) db.settings.killSwitch = true;
 
@@ -332,16 +344,15 @@ route("GET", "/settings", () => db.settings);
 route("PATCH", "/settings", ({ body }) => Object.assign(db.settings, body));
 route("PATCH", "/settings/sources", ({ body }) => {
   Object.assign(db.settings.sources, cleanSources(body));
-  for (const c of db.chains) {
-    const first = db.settings.sources.rpc[c.key]?.[0];
-    if (first) c.rpcHost = new URL(first).host;
-  }
+  syncRpcHosts();
   return db.settings;
 });
-// Pretends to ping a node: "down" or "wrong" in the URL fails, anything else answers.
+// Pretends to ping a node: "down", "slow", "denied" or "wrong" in the URL fails, anything else answers.
 route("POST", "/settings/sources/rpc-test", ({ body }) => {
   const url = String(body.url);
   if (/down/i.test(url)) return { ok: false, blockHeight: null, latencyMs: null, error: "Cannot connect (ECONNREFUSED)" };
+  if (/slow/i.test(url)) return { ok: false, blockHeight: null, latencyMs: null, error: "No answer within 8 s" };
+  if (/denied/i.test(url)) return { ok: false, blockHeight: null, latencyMs: null, error: "HTTP 401" };
   if (/wrong/i.test(url)) return { ok: false, blockHeight: null, latencyMs: null, error: "Wrong network: chain id 11155111, expected 1 (Ethereum)" };
   return { ok: true, blockHeight: String(21_402_118 + url.length), latencyMs: 24 + (url.length % 7) * 17, error: null };
 });
@@ -1732,14 +1743,23 @@ route("POST", "/trade/execute", ({ body }) => {
 });
 
 // Analytics, events, keys
-route("GET", "/analytics", ({ query: q }) => ({
-  ...seed.buildAnalytics((q.get("range") as "7d") ?? "30d", db.strategies, db.baskets),
-  includePaper: q.get("includePaper") !== "false",
-}));
+route("GET", "/analytics", ({ query: q }) => {
+  const analytics = seed.buildAnalytics((q.get("range") as "7d") ?? "30d", db.strategies, db.baskets);
+  // Nothing was ever bought on an empty account: zero days, no rate, like the server.
+  const data = empty
+    ? {
+        ...analytics,
+        daily: analytics.daily.map((d) => ({ ...d, buys: 0, volumeUsd: 0, feesUsd: 0, failed: 0 })),
+        strategies: [],
+        totals: { investedUsd: 0, currentValueUsd: null, pnlUsd: null, feesUsd: 0, successRate: null },
+      }
+    : analytics;
+  return { ...data, includePaper: q.get("includePaper") !== "false" };
+});
 route("GET", "/events", ({ query: q }) => {
   const before = q.get("beforeId") ? Number(q.get("beforeId")) : Infinity;
   return page(
-    db.events.filter((e) => e.id < before && (!q.get("level") || e.level === q.get("level"))),
+    db.events.filter((e) => e.id < before && (!q.get("level") || e.level === q.get("level")) && (!q.get("category") || e.category === q.get("category"))),
     q,
     100,
   );
@@ -1767,6 +1787,13 @@ const PROVIDER_KEYS = {
     getItAt: "https://portal.jup.ag",
     host: "api.jup.ag",
   },
+  uniswap: {
+    label: "Uniswap Trading API key",
+    purpose: "Ethereum and BNB Chain swap quotes from Uniswap's router. Quotes are read-only until the Uniswap venue is turned on in Settings.",
+    freeTier: "Free developer key",
+    getItAt: "https://developers.uniswap.org/dashboard",
+    host: "trade-api.gateway.uniswap.org",
+  },
   pyth: {
     label: "Pyth (Hermes) API key",
     purpose: "A second reference price for tokenized stocks, besides the issuer's.",
@@ -1785,8 +1812,11 @@ const PROVIDER_KEYS = {
 type ProviderKeyId = keyof typeof PROVIDER_KEYS;
 const providerKeyIds = Object.keys(PROVIDER_KEYS) as ProviderKeyId[];
 const providerEnv: Partial<Record<ProviderKeyId, string>> = { coingecko: "cg-demo-env-7f3a" };
-const providerSaved = { rpc: {} as Record<string, string[]>, keys: {} as Partial<Record<ProviderKeyId, string>> };
-const providerAtStart = JSON.stringify(providerSaved);
+// RPC lists live in the data sources (settings.sources.rpc), as on the server: Connections and Data sources share them.
+const providerSaved = { keys: {} as Partial<Record<ProviderKeyId, string>> };
+// Jupiter and Uniswap keys apply at once (the drivers are rebuilt); Pyth and CoinGecko wait for a restart, as on the server.
+const restartKeys = () => JSON.stringify([providerSaved.keys.pyth, providerSaved.keys.coingecko]);
+const providerAtStart = restartKeys();
 
 const maskKey = (key: string) => (key.length <= 8 ? "••••" : `••••${key.slice(-4)}`);
 function maskUrl(url: string): string {
@@ -1800,14 +1830,16 @@ function maskUrl(url: string): string {
 const validRpcUrl = (url: string) => /^(https?|wss):\/\/[^\s/]+/.test(url);
 const rpcEnvName = (chain: string) => `DIVERSIFY_RPC_${chain.toUpperCase().replace("-", "_")}`;
 const providerChains = () => db.chains.filter((c) => c.enabled && c.kind !== "mock");
+const ownRpc = (chain: string): string[] => db.settings.sources.rpc[chain as ChainKey] ?? [];
 const rpcUrlsOf = (chain: string) => {
-  const host = db.chains.find((c) => c.key === chain)?.rpcHost;
-  return providerSaved.rpc[chain] ?? (host ? [`https://${host}`] : []);
+  const own = ownRpc(chain);
+  const host = DEFAULT_RPC_HOST[chain];
+  return own.length ? own : host ? [`https://${host}`] : [];
 };
 
 function providerView() {
   const rpc = providerChains().map((c) => {
-    const saved = providerSaved.rpc[c.key] ?? [];
+    const saved = ownRpc(c.key);
     const urls = rpcUrlsOf(c.key);
     return {
       id: `rpc:${c.key}`,
@@ -1838,7 +1870,7 @@ function providerView() {
       effect: `DIVERSIFY_${id.toUpperCase()}_API_KEY`,
     };
   });
-  return { items: [...rpc, ...keys], restartRequired: JSON.stringify(providerSaved) !== providerAtStart };
+  return { items: [...rpc, ...keys], restartRequired: restartKeys() !== providerAtStart };
 }
 
 route("GET", "/providers", () => providerView());
@@ -1846,9 +1878,10 @@ route("PUT", "/providers", ({ body }) => {
   for (const [chain, urls] of Object.entries<string[]>(body.rpc ?? {})) {
     if (!Object.hasOwn(CHAINS, chain) || chain === "mock") throw new MockHttpError(400, "bad_chain", `Unknown chain ${chain}`);
     if (urls.some((u) => !validRpcUrl(u))) throw new MockHttpError(400, "bad_url", "An RPC endpoint must be an http(s) or wss URL");
-    if (urls.length) providerSaved.rpc[chain] = urls.map((u) => u.trim());
-    else delete providerSaved.rpc[chain];
+    if (urls.length) db.settings.sources.rpc[chain as ChainKey] = urls.map((u) => u.trim());
+    else delete db.settings.sources.rpc[chain as ChainKey];
   }
+  syncRpcHosts();
   for (const id of providerKeyIds) {
     const value = body[`${id}ApiKey`];
     if (value === null) delete providerSaved.keys[id];
@@ -1920,6 +1953,29 @@ route("POST", "/wallets/:id/reveal", ({ params, body }) => {
     ? { privateKey: `${seed.hex(10)}3xKq${seed.hex(20)}`.replace(/[0-9a-f]{4}/g, "Zq7K"), format: "base58" }
     : { privateKey: `0x${seed.hex(64)}`, format: "hex" };
 });
+/** Synthetic passkeys for ?mock=passkeys (ids are made-up base64url, not real credentials). */
+let passkeys = flags.has("passkeys")
+  ? [
+      {
+        id: "mK3vT9qXc1Yb7LpA2dZr",
+        name: "YubiKey",
+        rpId: "localhost",
+        createdAt: "2026-11-12T09:30:00.000Z",
+        lastUsedAt: "2026-12-12T18:05:00.000Z",
+        usableHere: true,
+      },
+      { id: "Qw8nR2sJf5Hk0UeV4xTa", name: "YubiKey", rpId: "localhost", createdAt: "2026-11-20T14:10:00.000Z", lastUsedAt: null, usableHere: true },
+      {
+        id: "Zp6cL1mWy3Gd9NoB8vEs",
+        name: "MacBook Pro Touch ID in the home office, second floor desk by the window",
+        rpId: "panel.example.org",
+        createdAt: "2026-10-02T08:00:00.000Z",
+        lastUsedAt: "2026-10-30T21:45:00.000Z",
+        usableHere: false,
+      },
+    ]
+  : [];
+
 route("POST", "/vault/seed", ({ body }) => {
   phrase = body.mode === "import" ? String(body.mnemonic).split(/\s+/) : makePhrase(body.words ?? 24);
   db.vault.hasSeed = true;
@@ -1937,7 +1993,14 @@ route("POST", "/vault/seed/confirm-backup", () => {
 });
 route("POST", "/vault/password", ({ body }) => {
   if (body.current === "wrong") throw new MockHttpError(401, "bad_password", "The current password is not correct.");
+  passkeys = []; // as on the server: a new password drops every passkey
   return { ok: true };
+});
+route("GET", "/vault/passkeys", () => passkeys);
+route("DELETE", "/vault/passkeys/:id", ({ params }) => {
+  if (!passkeys.some((p) => p.id === params.id)) throw new MockHttpError(404, "not_found", "No such passkey.");
+  passkeys = passkeys.filter((p) => p.id !== params.id);
+  return passkeys;
 });
 route("POST", "/vault/backup", ({ body }) => {
   if (body.password === "wrong") throw new MockHttpError(401, "bad_password", "That password is not correct.");
@@ -1958,13 +2021,32 @@ route("POST", "/vault/restore", ({ body }) => {
 
 // Address book and Telegram
 route("GET", "/address-book", () => db.addressBook);
+/** Same checks as the server: a preset glyph and tone, or a PNG/JPEG/WebP of at most 12 KB whose bytes match its type. */
+function mockDestinationIcon(raw: unknown): DestinationIcon | null {
+  if (raw === undefined || raw === null) return null;
+  const parsed = DestinationIcon.safeParse(raw);
+  if (!parsed.success) throw new MockHttpError(400, "bad_request", "Invalid icon");
+  const problem = parsed.data.kind === "image" ? destinationImageProblem(parsed.data.data) : null;
+  if (problem === "too_large") throw new MockHttpError(400, "icon_too_large", "The picture is too large: at most 12 KB");
+  if (problem) throw new MockHttpError(400, "bad_icon", "The picture must be a PNG, JPEG or WebP image");
+  return parsed.data;
+}
 route("POST", "/address-book", ({ body }) => {
   const chain = body.chain as ChainKey;
   const address = CHAINS[chain].kind === "evm" ? String(body.address).toLowerCase() : String(body.address);
   if (db.addressBook.some((e) => e.chain === chain && e.address === address)) throw new MockHttpError(409, "duplicate", "Already in the address book");
-  const entry: AddressBookEntry = { id: seed.newId("a"), chain, address, label: body.label, createdAt: new Date().toISOString() };
+  const icon = mockDestinationIcon(body.icon);
+  const entry: AddressBookEntry = { id: seed.newId("a"), chain, address, label: body.label, createdAt: new Date().toISOString(), ...(icon ? { icon } : {}) };
   db.addressBook.push(entry);
   return entry;
+});
+route("PATCH", "/address-book/:id", ({ params, body }) => {
+  const entry = find(db.addressBook, params.id, "Address");
+  const icon = mockDestinationIcon(body.icon);
+  const { icon: _old, ...rest } = entry;
+  const next: AddressBookEntry = icon ? { ...rest, icon } : rest;
+  db.addressBook = db.addressBook.map((e) => (e.id === entry.id ? next : e));
+  return next;
 });
 route("DELETE", "/address-book/:id", ({ params }) => {
   const entry = find(db.addressBook, params.id, "Address");

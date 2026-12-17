@@ -2,22 +2,28 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { CircleAlertIcon, InfoIcon } from "lucide-react";
 import { formatUsd } from "@/lib/format";
 import { toast } from "sonner";
-import { CASH, type Basket, type Strategy, type Wallet } from "@diversify/shared";
+import { CASH, type Basket, type ChainKey, type Strategy, type Wallet } from "@diversify/shared";
 import { Button } from "@/components/ui/button";
-import { Spinner } from "@/components/ui/spinner";
 import { TabsContent } from "@/components/ui/tabs";
 import { ConfirmDialog } from "@/components/common/confirm-dialog";
+import { DraftNotice, DraftStatusLine } from "@/components/common/draft-notice";
 import { classMix } from "@/features/baskets/stock-mix-note";
+import { UnsavedChangesProvider, useUnsavedChanges } from "@/features/settings/leave-guard";
+import { useAddressBook } from "@/hooks/use-address-book";
 import { useOverview } from "@/hooks/use-overview";
 import { useSettings } from "@/hooks/use-settings";
 import { useSaveStrategy } from "@/hooks/use-strategies";
 import { useTokensByAddress } from "@/hooks/use-tokens";
 import { useVault } from "@/hooks/use-vault";
 import { useCreateWallet } from "@/hooks/use-wallets";
+import { loadDraft, useDraftAutosave, useDraftScope } from "@/hooks/use-form-draft";
+import { draftNoticeState, NEW_BASE } from "@/lib/drafts";
 import { MAINNET_KEYS, ORDERED_CHAIN_KEYS } from "@/lib/chains";
 import { useT } from "@/lib/i18n";
 import { DepositAddress } from "./deposit-address";
-import { buildInput, defaultTriggers, draftFromStrategy, emptyDraft, type DraftErrors, type StrategyDraft } from "./strategy-draft";
+import { forwardAllowed, forwardOnChain } from "./forward-guard";
+import { buildInput, defaultTriggers, draftFromStrategy, newStrategyDraft, type DraftErrors, type StrategyDraft } from "./strategy-draft";
+import { changedFields, changesRouting, sanitizeStrategyDraft, strategyBase } from "./strategy-draft-store";
 import { StrategyFields } from "./strategy-fields";
 import { StrategyOverview } from "./strategy-overview";
 import { StrategyPerformance } from "./strategy-performance";
@@ -45,7 +51,12 @@ interface Props {
 }
 
 export function StrategyDialog({ target, ...rest }: Props) {
-  return target ? <Editor key={target.strategy?.id ?? "new"} target={target} {...rest} /> : null;
+  // The leave guard asks before an in-app link or a reload drops unsaved edits (the same one the Settings pages use).
+  return target ? (
+    <UnsavedChangesProvider>
+      <Editor key={target.strategy?.id ?? "new"} target={target} {...rest} />
+    </UnsavedChangesProvider>
+  ) : null;
 }
 
 const TRIGGER_KEYS = ["triggerMode", "triggerNative", "triggerTokens"] as const;
@@ -60,12 +71,24 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
   const t = useT();
   const editing = target.strategy;
   const initial = useMemo<StrategyDraft>(
-    () => (editing ? draftFromStrategy(editing) : { ...emptyDraft(wallets.length === 1 ? (wallets[0]?.id ?? "") : ""), ...target.seed }),
+    () => (editing ? draftFromStrategy(editing) : { ...newStrategyDraft(wallets.length === 1 ? (wallets[0]?.id ?? "") : ""), ...target.seed }),
     [editing, target.seed, wallets],
   );
-  const [draft, setDraft] = useState<StrategyDraft>(initial);
+  // An unsaved draft of this strategy (or of a new one) left in this browser. It refills the form on its own only when it was made
+  // from the version saved now, the window did not open with values of its own, and it leaves the wallet and the destination of a
+  // saved strategy as they are; otherwise the person is asked first.
+  const scope = useDraftScope();
+  const [stored] = useState(() => loadDraft(scope, "strategy", editing?.id ?? "new", sanitizeStrategyDraft));
+  const fresh = stored !== null && stored.base === (editing ? strategyBase(editing) : NEW_BASE);
+  const routing = Boolean(editing && stored && changesRouting(stored.values, initial));
+  const autoRestore = fresh && !(target.seed && !editing) && !routing;
+  const [offer, setOffer] = useState<"stale" | "found" | null>(stored && !autoRestore ? (editing && !fresh ? "stale" : "found") : null);
+  const [restored, setRestored] = useState(autoRestore);
+  /** A saved strategy is switched on and off from its header: a draft never carries that switch. */
+  const fromStored = (values: StrategyDraft): StrategyDraft => (editing ? { ...values, enabled: initial.enabled } : values);
+  const [draft, setDraft] = useState<StrategyDraft>(() => (autoRestore && stored ? fromStored(stored.values) : initial));
   /** Fields the person has edited: their errors show right away, the rest only after a first Save. */
-  const [touched, setTouched] = useState<ReadonlySet<keyof StrategyDraft>>(new Set());
+  const [touched, setTouched] = useState<ReadonlySet<keyof StrategyDraft>>(() => (autoRestore ? changedFields(draft, initial) : new Set()));
   const [attempted, setAttempted] = useState(false);
   const [failedSaves, setFailedSaves] = useState(0);
   const [formError, setFormError] = useState<string | null>(null);
@@ -75,6 +98,7 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
   const [tab, setTab] = useState<HeaderTab>(editing ? (target.tab === undefined || target.tab === "preview" ? "overview" : target.tab) : "settings");
   const [previewOpen, setPreviewOpen] = useState(target.tab === "preview");
   const [discarding, setDiscarding] = useState(false);
+  const [discardingDraft, setDiscardingDraft] = useState(false);
   const bodyRef = useRef<HTMLDivElement>(null);
   const save = useSaveStrategy();
   const createWallet = useCreateWallet();
@@ -93,6 +117,12 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
   const ownAddressOf = (d: StrategyDraft) => canChooseAddress && canDerive && d.addressMode === "new";
   const newChainOf = (d: StrategyDraft) => (newAddressChains.includes(d.newChain) ? d.newChain : (newAddressChains[0] ?? d.newChain));
   const chainOf = (d: StrategyDraft) => (ownAddressOf(d) ? newChainOf(d) : wallets.find((w) => w.id === d.walletId)?.chain);
+  /** The chain a draft's values name, before falling back to an available one: what a stored forward address was picked on. */
+  const namedChainOf = (d: StrategyDraft) => (canChooseAddress && d.addressMode === "new" ? d.newChain : wallets.find((w) => w.id === d.walletId)?.chain);
+  // The chain the forward address was picked on. A new strategy's chain can still move without the person touching it (the
+  // enabled networks load, a restored draft's network is off now): the address never moves with it to another chain.
+  const [forwardChain, setForwardChain] = useState<ChainKey | undefined>(() => namedChainOf(draft));
+  const book = useAddressBook();
 
   // Keep the live status in sync with refetches while the window is open.
   const live = saved ? (strategies.find((s) => s.id === saved.id) ?? saved) : undefined;
@@ -103,6 +133,8 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
   // tokens nobody touched pays with the stablecoins of the chain it ends up on, which can settle after the form opens.
   const ownAddress = ownAddressOf(draft);
   const chain = chainOf(draft);
+  // Clears the address during this render, before anything is shown or saved with it ("pick an address" then blocks Save).
+  if (!saved && forwardOnChain(draft.forwardTo, forwardChain, chain) !== draft.forwardTo) setDraft((d) => ({ ...d, forwardTo: "" }));
   const triggersTouched = TRIGGER_KEYS.some((k) => touched.has(k));
   const form: StrategyDraft = {
     ...draft,
@@ -118,6 +150,14 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
   // The on/off switch lives in the header of a saved strategy, so it is not part of what "unsaved" means there.
   const baseline = saved ? { ...draftFromStrategy(saved), enabled: draft.enabled } : initial;
   const dirty = JSON.stringify(draft) !== JSON.stringify(baseline);
+  // The baseline seen the way the form is shown, so the section list marks only what the person actually changed.
+  const formBaseline: StrategyDraft = {
+    ...baseline,
+    enabled,
+    addressMode: ownAddressOf(baseline) ? "new" : "existing",
+    newChain: newChainOf(baseline),
+    ...(!saved && !triggersTouched && defaultTriggers(chainOf(baseline))),
+  };
   const basketChanged =
     Boolean(saved) &&
     (draft.allocMode !== baseline.allocMode || draft.basketId !== baseline.basketId || draft.rotationBasketIds.join() !== baseline.rotationBasketIds.join());
@@ -125,17 +165,62 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
     .filter((s) => s.walletId === draft.walletId && s.id !== saved?.id && s.enabled)
     .reduce((sum, s) => sum + s.percentBps / 100, 0);
   const pending = save.isPending || createWallet.isPending;
+  const autosave = useDraftAutosave({
+    scope,
+    kind: "strategy",
+    id: saved?.id ?? "new",
+    base: saved ? strategyBase(saved) : NEW_BASE,
+    values: draft,
+    dirty,
+    paused: offer !== null,
+    restored: autoRestore ? stored : null,
+  });
+  // The edit is kept as a draft, so leaving only needs a question when the browser would not keep it.
+  const atRisk = dirty && (autosave.status === "failed" || autosave.status === "conflict");
+  useUnsavedChanges(atRisk);
 
   // Inline validation: the same checks as Save, shown for fields the person touched (all of them after a first Save).
   const name = form.name.trim() || autoStrategyName(form, baskets);
-  const found = buildInput({ ...form, enabled, name }).errors;
+  // Second guard: purchases go only to an address saved for this chain, or to the strategy's own saved one on that chain.
+  const savedWallet = saved && (wallets.find((w) => w.id === saved.walletId) ?? (created?.id === saved.walletId ? created : undefined));
+  const savedForward = saved?.destination.mode === "forward" ? { address: saved.destination.address, chain: savedWallet?.chain } : undefined;
+  const forwardBlocked = form.destMode === "forward" && form.forwardTo.trim() !== "" && !forwardAllowed(form.forwardTo, chain, book.data ?? [], savedForward);
+  const found: DraftErrors = {
+    ...buildInput({ ...form, enabled, name }).errors,
+    ...(forwardBlocked && { forwardTo: t("strategies.errors.forwardChain") }),
+  };
   const errors: DraftErrors = attempted
     ? found
     : (Object.fromEntries(Object.entries(found).filter(([k]) => touched.has(k as keyof StrategyDraft))) as DraftErrors);
   const errorCount = Object.keys(errors).length;
 
+  /** Fill the form from a stored draft (the person chose it, or picked the other tab's). */
+  function fillFrom(values: StrategyDraft) {
+    const next = fromStored(values);
+    setDraft(next);
+    setForwardChain(namedChainOf(next));
+    setTouched(changedFields(next, baseline));
+    setRestored(true);
+    setFormError(null);
+  }
+
+  /** Back to the saved version (or the empty form): the draft is deleted, the server is not touched. */
+  function discardDraft() {
+    autosave.clear();
+    setDraft(baseline);
+    setTouched(new Set());
+    setAttempted(false);
+    setRestored(false);
+    setOffer(null);
+    setFormError(null);
+  }
+
   function change(patch: Partial<StrategyDraft>) {
+    // Editing instead of answering the draft question starts a new draft in its place.
+    if (offer) setOffer(null);
     const editsTriggers = TRIGGER_KEYS.some((k) => k in patch);
+    // An address is picked from the book of the chain the form shows now.
+    if ("forwardTo" in patch) setForwardChain(chain);
     setDraft((d) => {
       // The first edit of the payment tokens starts from what the form was showing.
       const next = { ...(editsTriggers && !saved && !triggersTouched ? { ...d, ...defaultTriggers(chainOf(d)) } : d), ...patch };
@@ -149,15 +234,19 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
     setTouched((prev) => new Set([...prev, ...(Object.keys(patch) as (keyof StrategyDraft)[]), ...(editsTriggers ? (["triggerMode"] as const) : [])]));
   }
 
+  /** A second press while a save is on its way sends nothing (the button only disables on the next render). */
+  const submitting = useRef(false);
   async function submit() {
+    if (submitting.current) return;
     setFormError(null);
     setAttempted(true);
     const { input } = buildInput({ ...form, enabled, name });
-    if (!input) {
+    if (!input || forwardBlocked) {
       // The footer says how many fields need attention and the first one takes focus: a toast would only cover the buttons.
       setFailedSaves((n) => n + 1);
       return;
     }
+    submitting.current = true;
     try {
       let walletId = input.walletId;
       if (ownAddress) {
@@ -168,6 +257,9 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
         walletId = fresh.id;
       }
       const result = await save.mutateAsync({ id: saved?.id, input: { ...input, walletId } });
+      // Applied: the draft is done with. A failed save keeps it.
+      autosave.clear();
+      setRestored(false);
       const isNew = !saved;
       setSaved(result);
       toast.success(isNew ? t("strategies.dialog.created") : t("strategies.dialog.updated"), { description: result.name });
@@ -182,6 +274,8 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
       }
     } catch (err) {
       setFormError(err instanceof Error ? err.message : t("strategies.dialog.saveFailed"));
+    } finally {
+      submitting.current = false;
     }
   }
 
@@ -197,7 +291,8 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
     return () => window.clearTimeout(timer);
   }, [failedSaves]);
 
-  const requestClose = () => (dirty ? setDiscarding(true) : onClose());
+  // A kept draft survives closing: only an edit the browser could not keep asks first.
+  const requestClose = () => (atRisk ? setDiscarding(true) : onClose());
   const status = formError ? (
     <p role="alert" className="flex items-start gap-2 text-destructive">
       <CircleAlertIcon className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
@@ -214,6 +309,8 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
       <InfoIcon className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
       <span className="line-clamp-2">{t("strategies.dialog.replanNotice", { amount: formatUsd(live?.state.potUsd ?? 0) })}</span>
     </p>
+  ) : dirty && (autosave.status === "saving" || autosave.status === "saved") ? (
+    <DraftStatusLine status={autosave.status} />
   ) : dirty ? (
     <p className="flex items-center gap-2 text-muted-foreground">
       <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-primary" />
@@ -236,9 +333,11 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
             <StrategyHeader
               strategy={current}
               walletLabel={depositWallet?.label ?? t("strategies.list.unknownWallet")}
+              live={settings.data?.tradingMode === "live"}
               onToggle={(on) => onToggle(current, on)}
               onSpend={() => onRunNow(current)}
               {...(onFund && { onFund: () => onFund(current) })}
+              draft={dirty || offer !== null}
             />
           ) : (
             <NewStrategyHeader />
@@ -246,12 +345,20 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
         }
         footer={
           tab === "settings" ? (
-            <SettingsFooter status={status}>
-              <Button variant="outline" size="lg" onClick={requestClose}>
-                {saved && !dirty ? t("common.close") : t("common.cancel")}
+            <SettingsFooter
+              status={status}
+              secondary={
+                dirty && (
+                  <Button variant="ghost" onClick={() => setDiscardingDraft(true)}>
+                    {t("drafts.discard")}
+                  </Button>
+                )
+              }
+            >
+              <Button variant="outline" onClick={requestClose}>
+                {atRisk ? t("common.cancel") : t("common.close")}
               </Button>
-              <Button size="lg" onClick={() => void submit()} disabled={pending || (Boolean(saved) && !dirty)}>
-                {pending && <Spinner data-icon="inline-start" />}
+              <Button onClick={() => void submit()} loading={pending} disabled={Boolean(saved) && !dirty}>
                 {saved ? t("strategies.dialog.saveChanges") : t("strategies.dialog.create")}
               </Button>
             </SettingsFooter>
@@ -285,6 +392,7 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
         <TabsContent value="settings" className="mt-0">
           <StrategyFields
             draft={form}
+            baseline={formBaseline}
             errors={errors}
             wallets={wallets}
             baskets={chainBaskets}
@@ -296,6 +404,23 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
             newAddressChains={newAddressChains}
             gasTopUp={gasTopUp}
             onChange={change}
+            notice={
+              <DraftNotice
+                state={draftNoticeState(offer, restored && dirty, autosave.status)}
+                hasSaved={Boolean(saved)}
+                changesRouting={routing}
+                onUse={() => {
+                  if (stored) fillFrom(stored.values);
+                  setOffer(null);
+                }}
+                onDiscard={discardDraft}
+                onKeepMine={autosave.keepMine}
+                onTakeOther={() => {
+                  const other = autosave.takeOther(sanitizeStrategyDraft);
+                  if (other) fillFrom(other.values);
+                }}
+              />
+            }
           />
         </TabsContent>
       </StrategyShell>
@@ -305,8 +430,19 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
         title={t("strategies.dialog.discardTitle")}
         description={t("strategies.dialog.discardDesc")}
         confirmLabel={t("strategies.dialog.discardConfirm")}
+        cancelLabel={t("strategies.dialog.keepEditing")}
         destructive
         onConfirm={onClose}
+      />
+      <ConfirmDialog
+        open={discardingDraft}
+        onOpenChange={setDiscardingDraft}
+        title={t("drafts.discardTitle")}
+        description={t("drafts.discardDesc")}
+        confirmLabel={t("drafts.discard")}
+        cancelLabel={t("strategies.dialog.keepEditing")}
+        destructive
+        onConfirm={discardDraft}
       />
     </>
   );

@@ -1,0 +1,117 @@
+import { ClockIcon, InfoIcon } from "lucide-react";
+import type { Strategy } from "@diversify/shared";
+import type { ReactNode } from "react";
+import { DestinationAvatar } from "@/components/common/destination-avatar";
+import { Progress } from "@/components/ui/progress";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { useAddressBook } from "@/hooks/use-address-book";
+import { formatPct, formatUsd, shortMiddle } from "@/lib/format";
+import { useT } from "@/lib/i18n";
+import { cn } from "@/lib/utils";
+import { potProgress } from "./overview-model";
+import { nextBuyText } from "./strategy-card-parts";
+import { idleLabel, potTarget } from "./strategy-state";
+import { Heading } from "./strategy-ui";
+import { scheduleBrief, sourceWords } from "./strategy-words";
+
+function Rule({ label, value, detail, lead }: { label: string; value: string; detail?: string; lead?: ReactNode }) {
+  return (
+    <li className="flex min-w-0 flex-col gap-0.5">
+      <span className="text-xs text-muted-foreground">{label}</span>
+      <span className="flex min-w-0 items-center gap-1.5 text-sm font-medium">
+        {lead}
+        <span className="truncate" title={detail ? `${value}. ${detail}` : value}>
+          {value}
+          {detail && <span className="sr-only">. {detail}</span>}
+        </span>
+      </span>
+    </li>
+  );
+}
+
+/**
+ * The rules of a strategy as a quiet list of label and value: how much of which deposits it takes, when it buys, where the
+ * bought assets go and the network fee. No icons: the words carry it, the pot and the basket above carry the weight.
+ */
+export function StrategyRules({ strategy: s, className }: { strategy: Strategy; className?: string }) {
+  const t = useT();
+  const book = useAddressBook();
+  const dest = s.destination;
+  const saved = dest.mode === "forward" ? book.data?.find((a) => a.address.toLowerCase() === dest.address.toLowerCase()) : undefined;
+  const feeLimit = formatPct(s.maxFeePct, { digits: Number.isInteger(s.maxFeePct) ? 0 : 1 });
+  return (
+    <ul aria-label={t("strategies.cards.rules")} className={cn("grid gap-x-6 gap-y-3 @sm:grid-cols-2", className)}>
+      <Rule label={t("strategies.source.title")} value={sourceWords(s)} />
+      <Rule label={t("strategies.timing.label")} value={scheduleBrief(s.schedule)} />
+      {dest.mode === "hold" ? (
+        <Rule label={t("strategies.destination.title")} value={t("strategies.destination.hold")} />
+      ) : (
+        <Rule
+          label={t("strategies.destination.title")}
+          lead={saved && <DestinationAvatar label={saved.label} icon={saved.icon} size="xs" />}
+          value={`${t("strategies.destination.sendTo")} ${saved?.label ?? shortMiddle(dest.address, 6, 5)}`}
+          detail={t(`strategies.destination.delivery.summary.${dest.delivery}`)}
+        />
+      )}
+      <Rule label={t("strategies.fee.label")} value={t("strategies.cards.feeValue", { level: t(`strategies.fee.${s.feeLevel}`), pct: feeLimit })} />
+    </ul>
+  );
+}
+
+/** The engine's own reason the pot waits, behind a small info button: it is technical and not translated. */
+function WaitingReason({ reason }: { reason: string }) {
+  const t = useT();
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <button
+          type="button"
+          className="relative z-10 inline-flex items-center gap-1 rounded-sm text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
+        >
+          <InfoIcon className="size-3.5" aria-hidden="true" />
+          {t("strategies.glance.whyWaiting")}
+        </button>
+      </TooltipTrigger>
+      <TooltipContent className="max-w-72 text-left font-mono text-xs leading-snug break-words">{reason}</TooltipContent>
+    </Tooltip>
+  );
+}
+
+/**
+ * The pot: what it holds, and, when the strategy has an amount the pot must reach, a bar with what is still missing. Then when the
+ * next buy happens. No bar and no percentage without a real target.
+ */
+export function PotGlance({ strategy: s, large = false }: { strategy: Strategy; large?: boolean }) {
+  const t = useT();
+  const pot = s.state.potUsd ?? 0;
+  const target = potTarget(s);
+  const progress = potProgress(pot, target);
+  const next = s.enabled ? nextBuyText(s, t) : t(idleLabel(s));
+  return (
+    <div className="flex min-w-0 flex-col gap-2">
+      {large && <Heading>{t("strategies.status.pot")}</Heading>}
+      <p className="flex flex-wrap items-baseline gap-x-2 tabular-nums">
+        <span className={cn("leading-none font-semibold tracking-tight", large ? "text-3xl" : "text-xl")}>{formatUsd(pot)}</span>
+        {target !== null && <span className="text-sm text-muted-foreground">{t("strategies.status.ofTarget", { target: formatUsd(target) })}</span>}
+        {!large && <span className="text-xs text-muted-foreground">{t("home.brief.inPot")}</span>}
+      </p>
+      {progress && target !== null && (
+        <Progress value={progress.pct} aria-label={t("strategies.status.potProgress", { pot: formatUsd(pot), target: formatUsd(target) })} />
+      )}
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-sm text-muted-foreground">
+        {next && (
+          <span className="flex min-w-0 items-center gap-1.5">
+            <ClockIcon className="size-3.5 shrink-0" aria-hidden="true" />
+            <span className="truncate">{next}</span>
+          </span>
+        )}
+        {progress && progress.remaining > 0 && <span className="tabular-nums">{t("strategies.glance.toGo", { amount: formatUsd(progress.remaining) })}</span>}
+      </div>
+      {s.enabled && s.state.waitingReason && (
+        <span className="self-start">
+          <WaitingReason reason={s.state.waitingReason} />
+        </span>
+      )}
+    </div>
+  );
+}

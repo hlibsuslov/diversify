@@ -3,15 +3,14 @@ import { explorerUrl, type ChainKey } from "@diversify/shared";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useT } from "@/lib/i18n";
+import { addressGroups } from "@/lib/address-check";
 import { cn } from "@/lib/utils";
 import { CopyButton } from "./copy-button";
 
-/** How many characters at each end of an address carry the emphasis people check first. */
-const ENDS = 6;
-
 /**
- * A whole address, never shortened, wrapped anywhere it has to. With `verify` its first and last characters stand out, the way
- * people compare an address with the one they expect; the middle stays readable. Copy and the explorer sit beside it as icons.
+ * A whole address, never shortened, wrapped anywhere it has to. With `verify` it is set in groups of four with the first and last
+ * groups emphasised, the way people compare an address with the one they expect; the groups are spaced by margins, so a copied
+ * selection is still the bare address. Copy and the explorer sit beside it as icons.
  */
 export function AddressBlock({
   address,
@@ -27,19 +26,22 @@ export function AddressBlock({
   className?: string;
 }) {
   const t = useT();
-  const split = verify && address.length > ENDS * 2;
+  const groups = verify ? addressGroups(address) : [];
+  // A "0x" prefix says nothing about which address it is: the first characters after it are the ones to compare.
+  const lead = /^0x/i.test(address) ? 1 : 0;
   return (
     <div className={cn("flex min-w-0 items-start gap-1", className)}>
       <p data-private className="min-w-0 flex-1 py-1 font-mono text-[13px] leading-relaxed [overflow-wrap:anywhere]">
-        {split ? (
-          <>
-            <span className="font-semibold text-foreground">{address.slice(0, ENDS)}</span>
-            <span className="text-muted-foreground">{address.slice(ENDS, -ENDS)}</span>
-            <span className="font-semibold text-foreground">{address.slice(-ENDS)}</span>
-          </>
-        ) : (
-          address
-        )}
+        {groups.length > 2
+          ? groups.map((g, i) => (
+              <span
+                key={i}
+                className={cn("me-1.5 inline-block", i <= lead || i === groups.length - 1 ? "font-semibold text-foreground" : "text-foreground/70")}
+              >
+                {g}
+              </span>
+            ))
+          : address}
       </p>
       {actions && (
         <span className="flex shrink-0 items-center">

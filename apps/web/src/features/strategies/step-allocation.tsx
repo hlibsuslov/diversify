@@ -1,21 +1,23 @@
-import { ArrowDownIcon, ArrowUpIcon, PlusIcon, RepeatIcon, ShoppingBasketIcon, XIcon } from "lucide-react";
+import { ArrowDownIcon, ArrowUpIcon, PlusIcon, XIcon } from "lucide-react";
 import { Link } from "react-router";
 import { CATCH_UP_PRESETS, type Basket, type CatchUpPreset, type ChainKey } from "@diversify/shared";
-import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { SegmentedControl, SegmentedControlItem } from "@/components/ui/segmented-control";
 import { ToggleGroup } from "@/components/ui/toggle-group";
 import { InfoHint } from "@/components/common/hint";
+import { Notice } from "@/components/common/notice";
 import { WeightBar } from "@/features/baskets/weight-bar";
 import { formatPct } from "@/lib/format";
-import { useRich, useT } from "@/lib/i18n";
+import { useT } from "@/lib/i18n";
 import type { Period } from "./rotation";
 import { RotationNote } from "./rotation-timeline";
 import { CATCH_UP_ORDER, catchUpPreset, type DraftErrors, type StrategyDraft } from "./strategy-draft";
-import { Step } from "./step-section";
+import { Decision, Reveal } from "./step-section";
+import { sectionId } from "./strategy-form-nav";
 import { IntField } from "./step-fields";
-import { ChoiceCards, describedBy, SettingRow, SegmentItem } from "./strategy-ui";
+import { describedBy, SettingRow, SegmentItem } from "./strategy-ui";
 
 interface Props {
   draft: StrategyDraft;
@@ -28,7 +30,6 @@ interface Props {
 
 export function StepAllocation({ draft, errors, chain, baskets, onChange }: Props) {
   const t = useT();
-  const rich = useRich();
   const byId = new Map(baskets.map((b) => [b.id, b]));
   const selected = byId.get(draft.basketId);
   const available = baskets.filter((b) => !draft.rotationBasketIds.includes(b.id));
@@ -40,194 +41,180 @@ export function StepAllocation({ draft, errors, chain, baskets, onChange }: Prop
   };
 
   return (
-    <Step title={t("strategies.allocation.title")} description={t("strategies.settings.buyDesc")} icon={ShoppingBasketIcon}>
+    <Decision
+      id={sectionId("allocation")}
+      title={t("strategies.allocation.title")}
+      aside={
+        chain &&
+        baskets.length > 0 && (
+          <SegmentedControl
+            role="radiogroup"
+            size="default"
+            aria-label={t("strategies.allocation.buy")}
+            value={draft.allocMode}
+            onValueChange={(v) => onChange({ allocMode: v as StrategyDraft["allocMode"] })}
+          >
+            <SegmentedControlItem value="basket">{t("strategies.allocation.oneBasket")}</SegmentedControlItem>
+            <SegmentedControlItem value="rotation">{t("strategies.allocation.rotation")}</SegmentedControlItem>
+          </SegmentedControl>
+        )
+      }
+    >
       {!chain ? (
         <p className="text-sm text-muted-foreground">{t("strategies.allocation.chooseWallet")}</p>
       ) : baskets.length === 0 ? (
-        <Alert variant="info">
-          <AlertDescription>
-            {rich("strategies.allocation.noBaskets", {
-              link: (
-                <Link to="/strategies/baskets" className="font-medium underline underline-offset-2">
-                  {t("strategies.allocation.createBasket")}
-                </Link>
-              ),
-            })}
-          </AlertDescription>
-        </Alert>
+        <Notice
+          title={t("strategies.allocation.noBaskets")}
+          actions={
+            <Button variant="outline" asChild>
+              <Link to="/strategies/baskets">{t("strategies.allocation.createBasket")}</Link>
+            </Button>
+          }
+        />
+      ) : draft.allocMode === "basket" ? (
+        <SettingRow id="s-basket" label={t("strategies.allocation.basket")} labelExtra={<InfoHint term="basket" />} error={errors.basketId} layout="stack">
+          <div className="flex flex-col gap-3">
+            <Select value={draft.basketId} onValueChange={(basketId) => onChange({ basketId })}>
+              <SelectTrigger
+                id="s-basket"
+                size="xl"
+                className="w-full"
+                aria-invalid={Boolean(errors.basketId)}
+                aria-describedby={describedBy("s-basket", Boolean(errors.basketId), false)}
+              >
+                <SelectValue placeholder={t("strategies.allocation.chooseBasket")} />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectGroup>
+                  {baskets.map((b) => (
+                    <SelectItem key={b.id} value={b.id}>
+                      <span className="truncate">{b.name}</span>
+                      {b.sector && <span className="truncate text-muted-foreground">{b.sector}</span>}
+                    </SelectItem>
+                  ))}
+                </SelectGroup>
+              </SelectContent>
+            </Select>
+            {selected && (
+              <WeightBar chain={selected.chain} items={selected.items.map((i) => ({ token: i.token, bps: i.weightBps }))} size="sm" legendLimit={6} />
+            )}
+          </div>
+        </SettingRow>
       ) : (
-        <>
-          <ChoiceCards
-            value={draft.allocMode}
-            onValueChange={(allocMode) => onChange({ allocMode })}
-            label={t("strategies.allocation.buy")}
-            columns={2}
-            choices={[
-              { value: "basket", icon: ShoppingBasketIcon, label: t("strategies.allocation.oneBasket"), hint: t("strategies.settings.oneBasketHint") },
-              { value: "rotation", icon: RepeatIcon, label: t("strategies.allocation.rotation"), hint: t("strategies.settings.rotationHint") },
-            ]}
-          />
-
-          {draft.allocMode === "basket" ? (
+        <Reveal className="flex flex-col gap-5">
+          <div className="grid gap-5 sm:grid-cols-2">
             <SettingRow
-              id="s-basket"
-              label={t("strategies.allocation.basket")}
-              labelExtra={<InfoHint term="basket" />}
-              help={t("strategies.settings.basketHelp")}
-              error={errors.basketId}
+              label={<span id="period-label">{t("strategies.allocation.switchEvery")}</span>}
+              labelExtra={<InfoHint term="rotation" />}
               layout="stack"
             >
-              <div className="flex flex-col gap-3">
-                <Select value={draft.basketId} onValueChange={(basketId) => onChange({ basketId })}>
-                  <SelectTrigger
-                    id="s-basket"
-                    className="w-full"
-                    aria-invalid={Boolean(errors.basketId)}
-                    aria-describedby={describedBy("s-basket", Boolean(errors.basketId), true)}
-                  >
-                    <SelectValue placeholder={t("strategies.allocation.chooseBasket")} />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectGroup>
-                      {baskets.map((b) => (
-                        <SelectItem key={b.id} value={b.id}>
-                          {b.name}
-                          {b.sector ? ` · ${b.sector}` : ""}
-                        </SelectItem>
-                      ))}
-                    </SelectGroup>
-                  </SelectContent>
-                </Select>
-                {selected && (
-                  <WeightBar chain={selected.chain} items={selected.items.map((i) => ({ token: i.token, bps: i.weightBps }))} size="sm" legendLimit={6} />
-                )}
-              </div>
-            </SettingRow>
-          ) : (
-            <div className="flex flex-col gap-5">
-              <div className="grid gap-5 sm:grid-cols-2">
-                <SettingRow
-                  label={<span id="period-label">{t("strategies.allocation.switchEvery")}</span>}
-                  labelExtra={<InfoHint term="rotation" />}
-                  help={t("strategies.settings.switchHelp")}
-                  layout="stack"
-                >
-                  <ToggleGroup
-                    type="single"
-                    variant="outline"
-                    value={draft.rotationPeriod}
-                    onValueChange={(v) => v && onChange({ rotationPeriod: v as Period })}
-                    aria-labelledby="period-label"
-                    className="w-full"
-                  >
-                    <SegmentItem value="day" className="flex-1">
-                      {t("strategies.period.day")}
-                    </SegmentItem>
-                    <SegmentItem value="week" className="flex-1">
-                      {t("strategies.period.week")}
-                    </SegmentItem>
-                    <SegmentItem value="month" className="flex-1">
-                      {t("strategies.period.month")}
-                    </SegmentItem>
-                  </ToggleGroup>
-                </SettingRow>
-                <SettingRow
-                  id="s-anchor"
-                  label={t("strategies.allocation.starts")}
-                  help={t("strategies.settings.startsHelp")}
-                  error={errors.rotationAnchor}
-                  layout="stack"
-                >
-                  <Input
-                    id="s-anchor"
-                    type="date"
-                    value={draft.rotationAnchor}
-                    onChange={(e) => onChange({ rotationAnchor: e.target.value })}
-                    aria-invalid={Boolean(errors.rotationAnchor)}
-                    aria-describedby={describedBy("s-anchor", Boolean(errors.rotationAnchor), true)}
-                    className="tabular-nums"
-                  />
-                </SettingRow>
-              </div>
-              <SettingRow
-                label={t("strategies.allocation.basketsInOrder")}
-                help={t("strategies.settings.orderHelp")}
-                error={errors.rotationBasketIds}
-                layout="stack"
+              <SegmentedControl
+                role="radiogroup"
+                value={draft.rotationPeriod}
+                onValueChange={(v) => onChange({ rotationPeriod: v as Period })}
+                aria-labelledby="period-label"
+                className="w-full"
               >
-                <div className="flex flex-col gap-2">
-                  {draft.rotationBasketIds.length > 0 && (
-                    <ol className="flex flex-col divide-y rounded-xl border bg-background">
-                      {draft.rotationBasketIds.map((id, i) => (
-                        <li key={`${id}-${i}`} className="flex items-center gap-2 px-3 py-1 text-sm">
-                          <span className="w-20 shrink-0 text-xs text-muted-foreground sm:w-24 sm:text-sm">
-                            {t(`strategies.periodSlot.${draft.rotationPeriod}`, { n: i + 1 })}
-                          </span>
-                          <span className="min-w-0 flex-1 truncate font-medium">{byId.get(id)?.name ?? t("strategies.card.deletedBasket")}</span>
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="icon-sm"
-                            aria-label={t("strategies.allocation.moveEarlier", { name: byId.get(id)?.name ?? t("strategies.allocation.basketFallback") })}
-                            disabled={i === 0}
-                            onClick={() => move(i, -1)}
-                          >
-                            <ArrowUpIcon />
-                          </Button>
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="icon-sm"
-                            aria-label={t("strategies.allocation.moveLater", { name: byId.get(id)?.name ?? t("strategies.allocation.basketFallback") })}
-                            disabled={i === draft.rotationBasketIds.length - 1}
-                            onClick={() => move(i, 1)}
-                          >
-                            <ArrowDownIcon />
-                          </Button>
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="icon-sm"
-                            aria-label={t("strategies.allocation.removeFromRotation", {
-                              name: byId.get(id)?.name ?? t("strategies.allocation.basketFallback"),
-                            })}
-                            onClick={() => onChange({ rotationBasketIds: draft.rotationBasketIds.filter((_, j) => j !== i) })}
-                          >
-                            <XIcon />
-                          </Button>
-                        </li>
-                      ))}
-                    </ol>
-                  )}
-                  <Select
-                    value=""
-                    onValueChange={(id) => onChange({ rotationBasketIds: [...draft.rotationBasketIds, id] })}
-                    disabled={available.length === 0 || draft.rotationBasketIds.length >= 12}
-                  >
-                    <SelectTrigger className="w-full" aria-label={t("strategies.allocation.addToRotation")} aria-invalid={Boolean(errors.rotationBasketIds)}>
-                      <span className="flex items-center gap-1.5 text-muted-foreground">
-                        <PlusIcon className="size-4" />
-                        {available.length === 0 ? t("strategies.allocation.allInRotation") : t("strategies.allocation.addBasket")}
+                <SegmentedControlItem value="day">{t("strategies.period.day")}</SegmentedControlItem>
+                <SegmentedControlItem value="week">{t("strategies.period.week")}</SegmentedControlItem>
+                <SegmentedControlItem value="month">{t("strategies.period.month")}</SegmentedControlItem>
+              </SegmentedControl>
+            </SettingRow>
+            <SettingRow id="s-anchor" label={t("strategies.allocation.starts")} error={errors.rotationAnchor} layout="stack">
+              <Input
+                id="s-anchor"
+                size="xl"
+                type="date"
+                value={draft.rotationAnchor}
+                onChange={(e) => onChange({ rotationAnchor: e.target.value })}
+                aria-invalid={Boolean(errors.rotationAnchor)}
+                aria-describedby={describedBy("s-anchor", Boolean(errors.rotationAnchor), false)}
+                className="tabular-nums"
+              />
+            </SettingRow>
+          </div>
+          <SettingRow
+            label={t("strategies.allocation.basketsInOrder")}
+            help={t("strategies.settings.orderHelp")}
+            error={errors.rotationBasketIds}
+            layout="stack"
+          >
+            <div className="flex flex-col gap-2">
+              {draft.rotationBasketIds.length > 0 && (
+                <ol className="flex flex-col divide-y rounded-xl border bg-background">
+                  {draft.rotationBasketIds.map((id, i) => (
+                    <li key={`${id}-${i}`} className="flex items-center gap-2 px-3 py-1 text-sm">
+                      <span className="w-20 shrink-0 text-xs text-muted-foreground sm:w-24 sm:text-sm">
+                        {t(`strategies.periodSlot.${draft.rotationPeriod}`, { n: i + 1 })}
                       </span>
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectGroup>
-                        {available.map((b) => (
-                          <SelectItem key={b.id} value={b.id}>
-                            {b.name}
-                          </SelectItem>
-                        ))}
-                      </SelectGroup>
-                    </SelectContent>
-                  </Select>
-                </div>
-              </SettingRow>
-              <RotationNote period={draft.rotationPeriod} anchor={draft.rotationAnchor} baskets={draft.rotationBasketIds.map((id) => byId.get(id))} />
+                      <span className="min-w-0 flex-1 truncate font-medium">{byId.get(id)?.name ?? t("strategies.card.deletedBasket")}</span>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon-sm"
+                        aria-label={t("strategies.allocation.moveEarlier", { name: byId.get(id)?.name ?? t("strategies.allocation.basketFallback") })}
+                        disabled={i === 0}
+                        onClick={() => move(i, -1)}
+                      >
+                        <ArrowUpIcon />
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon-sm"
+                        aria-label={t("strategies.allocation.moveLater", { name: byId.get(id)?.name ?? t("strategies.allocation.basketFallback") })}
+                        disabled={i === draft.rotationBasketIds.length - 1}
+                        onClick={() => move(i, 1)}
+                      >
+                        <ArrowDownIcon />
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon-sm"
+                        aria-label={t("strategies.allocation.removeFromRotation", {
+                          name: byId.get(id)?.name ?? t("strategies.allocation.basketFallback"),
+                        })}
+                        onClick={() => onChange({ rotationBasketIds: draft.rotationBasketIds.filter((_, j) => j !== i) })}
+                      >
+                        <XIcon />
+                      </Button>
+                    </li>
+                  ))}
+                </ol>
+              )}
+              <Select
+                value=""
+                onValueChange={(id) => onChange({ rotationBasketIds: [...draft.rotationBasketIds, id] })}
+                disabled={available.length === 0 || draft.rotationBasketIds.length >= 12}
+              >
+                <SelectTrigger
+                  size="xl"
+                  className="w-full"
+                  aria-label={t("strategies.allocation.addToRotation")}
+                  aria-invalid={Boolean(errors.rotationBasketIds)}
+                >
+                  <span className="flex items-center gap-1.5 text-muted-foreground">
+                    <PlusIcon className="size-4" />
+                    {available.length === 0 ? t("strategies.allocation.allInRotation") : t("strategies.allocation.addBasket")}
+                  </span>
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectGroup>
+                    {available.map((b) => (
+                      <SelectItem key={b.id} value={b.id}>
+                        {b.name}
+                      </SelectItem>
+                    ))}
+                  </SelectGroup>
+                </SelectContent>
+              </Select>
             </div>
-          )}
-        </>
+          </SettingRow>
+          <RotationNote period={draft.rotationPeriod} anchor={draft.rotationAnchor} baskets={draft.rotationBasketIds.map((id) => byId.get(id))} />
+        </Reveal>
       )}
-    </Step>
+    </Decision>
   );
 }
 

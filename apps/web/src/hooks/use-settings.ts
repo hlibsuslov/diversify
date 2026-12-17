@@ -20,7 +20,8 @@ function useSettingsMutation<V>(fn: (v: V) => Promise<unknown>) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: fn,
-    onSuccess: () => Promise.all([qc.invalidateQueries({ queryKey: qk.settings }), qc.invalidateQueries({ queryKey: qk.overview })]),
+    // Also after a failure: a timed-out request may still have been applied, so the panel shows what the server now has.
+    onSettled: () => Promise.all([qc.invalidateQueries({ queryKey: qk.settings }), qc.invalidateQueries({ queryKey: qk.overview })]),
   });
 }
 
@@ -33,8 +34,12 @@ export const useSetKillSwitch = () => useSettingsMutation((v: { on: boolean; rea
 /** Owner-only: explorers, contract checkers, AI assistant and RPC endpoints. */
 export const useUpdateSources = () => useSettingsMutation((patch: SourcesPatch) => api.patch("/settings/sources", patch));
 
-/** Pings one RPC endpoint without saving it. */
-export const useTestRpc = () => useMutation({ mutationFn: (v: RpcTestRequest) => api.post<RpcTestResult>("/settings/sources/rpc-test", v) });
+/**
+ * Pings one RPC endpoint without saving it: its network, latest block and latency. The URL may hold a key, so the
+ * mutation cache drops it at once (gcTime 0); the caller shows a failure itself (silent).
+ */
+export const useTestRpc = () =>
+  useMutation({ gcTime: 0, meta: { silent: true }, mutationFn: (v: RpcTestRequest) => api.post<RpcTestResult>("/settings/sources/rpc-test", v) });
 
 /** Owner-only: whether bridges may run at all, and the bounds a route must stay within. */
 export const useSetCrossChain = () => useSettingsMutation((patch: CrossChainSettingsPatch) => api.patch("/settings/cross-chain", patch));
