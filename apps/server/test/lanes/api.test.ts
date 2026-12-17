@@ -1,7 +1,7 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { laneRoutes, type LanePreview } from "@diversify/shared";
+import { laneRoutes, routeCostUsd, type LanePreview } from "@diversify/shared";
 import type { FastifyInstance } from "fastify";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { buildServer } from "../../src/api/http.ts";
@@ -67,5 +67,34 @@ describe("the lane route model", () => {
   });
   it("leaves out routes of disabled chains", () => {
     expect(laneRoutes((c) => c === "solana").every((r) => r.from.chain === "solana" && r.to.chain === "solana")).toBe(true);
+  });
+});
+
+describe("the lane route model against the measured quotes", () => {
+  const short: Record<string, string> = { eth: "ethereum", bsc: "bsc", sol: "solana" };
+  const asset = (s: string) => {
+    const [c, coin] = s.split(".") as [string, "USDT" | "USDC"];
+    return { chain: short[c], coin };
+  };
+  const rows = readFileSync(join(import.meta.dirname, "../fixtures/relay-quotes-2026-12-17.jsonl"), "utf8")
+    .split("\n")
+    .filter(Boolean)
+    .map((l) => JSON.parse(l) as { src: string; dst: string; usd: number; costUsd: number });
+  const routes = laneRoutes(() => true);
+
+  it("prices every measured pair, and never below what the quote cost", () => {
+    expect(rows).toHaveLength(60);
+    for (const q of rows) {
+      const from = asset(q.src);
+      const to = asset(q.dst);
+      const r = routes.find(
+        (x) => x.from.chain === from.chain && x.from.coin === from.coin && x.to.chain === to.chain && x.to.coin === to.coin && x.provider !== "cctp",
+      );
+      expect(r, `${q.src}>${q.dst}`).toBeDefined();
+      const model = routeCostUsd(r!, q.usd);
+      // A day's premium between the coins is not counted as a gain: the model may cost more, never less.
+      expect(model, `${q.src}>${q.dst} $${q.usd}`).toBeGreaterThanOrEqual(q.costUsd - 0.002);
+      if (q.costUsd > 0) expect(model - q.costUsd, `${q.src}>${q.dst} $${q.usd}`).toBeLessThan(0.75);
+    }
   });
 });

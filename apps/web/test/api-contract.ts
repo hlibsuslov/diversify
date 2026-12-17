@@ -34,6 +34,8 @@ import {
   CloseTokenAccountsResult,
   CrossChainPreview,
   CrossChainPreviewRequest,
+  LanePreview,
+  LanePreviewRequest,
   CrossChainSettingsPatch,
   Deposit,
   EventEntry,
@@ -317,6 +319,28 @@ export const ROUTES: Record<string, RouteContract> = {
     samples: () => [
       { path: "/crosschain/preview", body: { sourceChain: "ethereum", amountUsd: 100, target: { underlying: "NVDA" } } },
       { path: "/crosschain/preview", body: { sourceChain: "solana", amountUsd: 25, target: { underlying: "TSLA" }, speed: "fast" } },
+    ],
+  },
+  "POST /crosschain/lanes/preview": {
+    declared: "LanePreview",
+    schema: LanePreview,
+    input: LanePreviewRequest,
+    samples: () => [
+      {
+        path: "/crosschain/lanes/preview",
+        body: {
+          shares: [
+            { chain: "solana", bps: 6_000 },
+            { chain: "bsc", bps: 2_000 },
+            { chain: "ethereum", bps: 2_000 },
+          ],
+          deposit: { chain: "solana", coin: "USDT", usd: 100 },
+        },
+      },
+      {
+        path: "/crosschain/lanes/preview",
+        body: { shares: [{ chain: "ethereum", bps: 10_000 }], deposit: { chain: "bsc", coin: "USDC", usd: 2 }, maxFeePct: 0.3 },
+      },
     ],
   },
   "POST /settings/trading-mode": {

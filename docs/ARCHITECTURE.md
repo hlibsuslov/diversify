@@ -117,6 +117,8 @@ Adding a chain = implementing this interface and registering it.
 
 Moving USDC between chains (the read-only route planner, and bridge operations through Circle's CCTP) is a separate, owner-gated
 layer on top of the drivers: off by default, one persisted state machine per transfer. See [CROSS_CHAIN.md](CROSS_CHAIN.md).
+A basket spread over several chains (one strategy, one pot, money moved between its own wallets in batches) is planned in
+[CHAIN_LANES.md](CHAIN_LANES.md); today only its read-only preview exists.
 
 Drivers must:
 - return deterministic deposit ids (tx hash + log index) for the same scan range;

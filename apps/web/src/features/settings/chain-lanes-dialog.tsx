@@ -12,7 +12,7 @@ import { Spinner } from "@/components/ui/spinner";
 import { ChainIcon } from "@/components/common/chain-icon";
 import { useLanePreview } from "@/hooks/use-crosschain";
 import { MAINNET_KEYS, chainName } from "@/lib/chains";
-import { formatFeeUsd, formatPct, formatUsd, normalizeDecimal } from "@/lib/format";
+import { formatFeeUsd, formatPct, formatUsd, formatUsdWhole, normalizeDecimal } from "@/lib/format";
 import { useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
@@ -56,15 +56,15 @@ export function ChainLanesDialog() {
           <DialogTitle>{t("settings.crossChain.lanes.title")}</DialogTitle>
           <DialogDescription>{t("settings.crossChain.lanes.desc")}</DialogDescription>
         </DialogHeader>
-        <form onSubmit={submit} className="flex flex-col gap-4" noValidate>
-          <fieldset className="flex flex-col gap-2">
+        <form onSubmit={submit} className="flex min-w-0 flex-col gap-4" noValidate>
+          <fieldset className="flex min-w-0 flex-col gap-2">
             <legend className="mb-2 text-sm font-medium">{t("settings.crossChain.lanes.weights")}</legend>
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid grid-cols-3 gap-2 *:min-w-0">
               {MAINNET_KEYS.map((k) => (
                 <Field key={k}>
-                  <FieldLabel htmlFor={`lane-${k}`} className="flex items-center gap-1.5 text-xs font-normal text-muted-foreground">
+                  <FieldLabel htmlFor={`lane-${k}`} className="flex min-w-0 items-center gap-1.5 text-xs font-normal text-muted-foreground">
                     <ChainIcon chain={k} size={14} />
-                    {chainName(k)}
+                    <span className="truncate">{chainName(k)}</span>
                   </FieldLabel>
                   <Input
                     id={`lane-${k}`}
@@ -141,7 +141,7 @@ function LanesResult({ result }: { result: LanePreview }) {
   const t = useT();
   const { plan } = result;
   return (
-    <div className="flex flex-col gap-5" data-testid="lanes-result">
+    <div className="flex min-w-0 flex-col gap-5" data-testid="lanes-result">
       <section className="flex flex-col gap-2">
         <h3 className="text-sm font-medium">{t("settings.crossChain.lanes.split")}</h3>
         <div className="flex h-2 overflow-hidden rounded-full bg-muted" aria-hidden="true">
@@ -160,7 +160,7 @@ function LanesResult({ result }: { result: LanePreview }) {
                 <span className="tabular-nums text-muted-foreground">
                   {formatPct(l.bps / 100, { digits: 0 })} · {formatUsd(l.usd)}
                 </span>
-                <span className="ml-auto flex items-center gap-2 tabular-nums">
+                <span className="ml-auto flex flex-wrap items-center justify-end gap-x-2 gap-y-1 tabular-nums">
                   {l.local && <Badge variant="neutral">{t("settings.crossChain.lanes.stays")}</Badge>}
                   {move && (
                     <>
@@ -220,12 +220,12 @@ function ScenarioTable({ result }: { result: LanePreview }) {
         <table className="w-full text-sm">
           <thead>
             <tr className="border-b text-xs text-muted-foreground">
-              <th scope="col" className="px-3 py-2 text-left font-normal">
+              <th scope="col" className="px-2 py-2 sm:px-3 text-left font-normal">
                 {t("settings.crossChain.lanes.depositCol")}
               </th>
               {sizes.map((s) => (
-                <th key={s} scope="col" className="px-3 py-2 text-right font-normal tabular-nums">
-                  {formatUsd(s)}
+                <th key={s} scope="col" className="px-2 py-2 sm:px-3 text-right font-normal tabular-nums">
+                  {formatUsdWhole(s)}
                 </th>
               ))}
             </tr>
@@ -236,7 +236,7 @@ function ScenarioTable({ result }: { result: LanePreview }) {
               const isBest = best && best.deposit.chain === chain && best.deposit.coin === coin;
               return (
                 <tr key={k} className={cn("border-b last:border-0", isBest && "bg-accent/40")}>
-                  <th scope="row" className="px-3 py-2 text-left font-normal">
+                  <th scope="row" className="px-2 py-2 sm:px-3 text-left font-normal">
                     <span className="flex items-center gap-2">
                       <ChainIcon chain={chain} size={14} />
                       {coin}
@@ -245,7 +245,7 @@ function ScenarioTable({ result }: { result: LanePreview }) {
                   {sizes.map((size) => {
                     const c = cells.find((x) => x.usd === size);
                     return (
-                      <td key={size} className="px-3 py-2 text-right tabular-nums">
+                      <td key={size} className="px-2 py-2 sm:px-3 text-right tabular-nums">
                         {c ? (c.steadyCostPct === null ? "—" : formatPct(c.steadyCostPct)) : ""}
                       </td>
                     );

@@ -1,0 +1,282 @@
+# Chain lanes: one basket across chains
+
+The owner's question (2026-12-17): can a basket ignore chains and liquidity altogether? Money arrives as USDT or USDC on any
+chain; the engine moves it, through a bridge or a swap, to whatever chain each token is best bought on, picks the cheapest
+way every time, and the owner runs **one** strategy, not one per chain.
+
+Short answer: yes, and it does not have to cost much, on one condition: **money between chains moves in batches, not per
+buy**. A move has a fixed part (network fees, a provider's flat fee) that a $2 buy can't carry, and a share of the amount that
+is small (0 to 0.1%). So each chain's share of a deposit is owed to that chain and moves once it is big enough for the fixed
+part to fit inside the owner's fee limit; until then it waits and grows with the next deposits. Measured, this makes moving
+money cost about 0.05 to 0.5% of what moves, once it moves (below).
+
+This document is the protocol. What is built today is marked; the rest is the plan, in phases.
+
+## Terms
+
+| Term | Meaning |
+|---|---|
+| lane | the part of a strategy on one chain: its wallet there, the basket's tokens on that chain, the pot on that chain |
+| share | a lane's weight: the weights of the basket's tokens on its chain, summed. The `cash` item stays wherever money lands |
+| owed | a lane's share of a deposit that landed on another chain and hasn't moved yet |
+| lane transfer | one move of owed money from one chain (and coin) to another: a route, or a route and a swap on arrival |
+| route | one way to move stablecoins: `local_swap` (USDT↔USDC on one chain), `cctp` (Circle burn and mint, USDC), `relay` (an intent filled by Relay's solver) |
+| minimum transfer | the smallest amount a route moves within the limit: `fixed / (limit − bps)` |
+
+## Invariants
+
+These hold in every phase. A change that breaks one is a bug.
+
+1. **One strategy, one basket, one pot.** The owner never creates one strategy per chain. A basket may list tokens on several
+   chains; a strategy has one lane per chain its basket touches.
+2. **Money moves only between the strategy's own addresses.** A lane transfer's recipient is the same strategy's wallet on the
+   other chain, derived from the same recovery phrase (the EVM address is the same on Ethereum and BNB Smart Chain; Solana has
+   its own). No lane transfer ever names an outside address, not even the owner's cold wallet: delivery stays what it is today.
+   A refund (a Relay intent that wasn't filled) goes back to the sending wallet.
+3. **Only stablecoins move.** USDT and USDC (the addresses of `CHAIN_STABLES`). A bought token is never bridged, wrapped or
+   unwrapped. A position on one chain stays there.
+4. **Local first.** A lane's share that is already on its chain never moves. A deposit's own chain buys at once, as today.
+5. **Bounded cost, never raised.** A transfer moves only when a quote read right before signing costs at most
+   `crossChain.maxBridgeFeePct` of what it moves (default 0.5%). The model in this document decides only *when to ask*; the
+   fresh quote decides. Nothing raises a limit on its own.
+6. **Never atomic, always accounted.** A transfer is two transactions on two chains with someone (Circle, a solver) in between.
+   It is a persisted state machine (the bridge's, `docs/CROSS_CHAIN.md`): a signed transaction is stored before it is sent and
+   re-sent, never re-signed; money in transit is counted in the strategy's books until it is credited on arrival or refunded.
+7. **Switches.** Automatic lane transfers need: `crossChain.enabled`, a new owner-only switch `crossChain.autoLanes`, live
+   trading, the kill switch off and an unlocked vault. Finishing a transfer already started needs the last three only, so turning
+   the feature off never strands money in transit. Caps: `maxInTransitUsd` (all lanes, all strategies) and `dailyTransferUsd`.
+8. **The quote is untrusted.** A provider's API builds the transaction; the engine checks it against what it asked for before
+   signing (below, "Checks before signing"), like the Jupiter and Uniswap guards do today.
+
+## How a deposit flows
+
+```mermaid
+flowchart LR
+    dep["Deposit<br>USDT or USDC<br>on chain X"] --> split["Split by lane shares"]
+    split -- "lane X share" --> buyX["Lane X pot<br>buys now (as today)"]
+    split -- "lane Y share" --> owed["Owed to Y<br>(credit on X, reserved for Y)"]
+    owed -- "sum ≥ minimum transfer<br>and fresh quote ≤ limit" --> xfer["Lane transfer<br>X → Y (state machine)"]
+    owed -- "below" --> wait["Waits for the next deposits"]
+    xfer -- "arrived, measured" --> potY["Lane Y pot<br>(credit on Y)"]
+    xfer -- "not filled" --> refund["Refund to X<br>owed again"]
+    potY --> buyY["Lane Y buys"]
+```
+
+1. **Deposit.** The monitor sees USDT or USDC arrive at any lane wallet of the strategy. Every lane wallet is a deposit address:
+   the panel shows one EVM address (Ethereum and BNB Smart Chain) and one Solana address, both taking either coin.
+2. **Split** (`planDeposit`). The deposit is credited in parts in the same database transaction: the deposit chain's share as a
+   normal credit; each other lane's share as a credit on the same wallet and asset, **reserved for that lane**
+   (`credits.reserved_for_lane`). The scheduler of the deposit chain never spends a credit reserved for another lane.
+3. **Decide** (the lane funder, a loop like the scheduler). Per strategy, per (source wallet, coin, destination lane): sum the
+   reserved credits; price the cheapest route with the model; below the minimum transfer it waits. Above, it reads a fresh quote;
+   over the limit it waits (and backs off); within, it creates a lane transfer and consumes those credits **in one database
+   transaction** (the same guarantee as a batch: a credit is spent once).
+4. **Move.** The transfer runs its state machine on the source wallet's turn (`Executor.exclusive`, as bridges do today), so
+   nonces stay ordered and the executor yields to it.
+5. **Arrive.** What the destination wallet measurably received is credited to the same strategy's pot on that chain, once
+   (`credits.transferred_from`, unique per transfer). From there the lane's scheduler buys as today.
+6. **Refund or fail.** A Relay intent that isn't filled within its time is refunded to the source wallet; the refund is credited
+   back as owed to the same lane. A transfer that sent nothing gives its credits back. A transfer with money in an unknown place
+   stops for the owner (`RECOVERY_REQUIRED`), never retries blindly.
+
+### Which coin a lane is paid in
+
+Each lane buys with the coin its tokens are cheapest in (USDC for Solana stocks, through JupiterZ; usually USDT on BNB Smart
+Chain). A route may deliver that coin directly (Relay swaps USDT to USDC in the same intent for 0.01%), or deliver the other
+coin and a swap follows on arrival; the planner prices both and takes the cheaper (`lanePaths`).
+
+### Weights over time
+
+Phase 2 splits each deposit by the target shares. A lane that drifts (a price moved, a share waited) is brought back by
+buy-only rebalancing, as today: the share of the next deposits a lane gets follows its distance from target
+(`catchUpBps`), computed over the whole basket rather than per chain. Nothing is ever sold to rebalance.
+
+## Costs
+
+### Measured (read-only Relay quotes, 2026-12-17)
+
+Every pair of the six stablecoins (USDT and USDC on Ethereum, BNB Smart Chain and Solana), quoted at $10 and $1,000 through
+Relay's `/quote/v2`, keyless, with a public address as user; nothing signed. Cost = what goes in − what comes out + the origin
+network fee (approval included). Fixed and share are the straight line through the two points; the recorded answers are
+`apps/server/test/fixtures/relay-quotes-2026-12-17.jsonl`, and `lane-routes.ts` carries the fit (a negative share kept at 0).
+
+| From → to | $10 | $1,000 | Fixed | Share | Time | Txs |
+|---|---|---|---|---|---|---|
+| bsc.USDC → bsc.USDT | $0.003 (0.03%) | $-0.70 (-0.070%) | $0.010 | -7.1 bps | 0.45 s | 2 |
+| bsc.USDC → eth.USDC | $0.074 (0.74%) | $1.06 (0.106%) | $0.064 | 9.9 bps | 3 s | 2 |
+| bsc.USDC → eth.USDT | $0.065 (0.65%) | $0.45 (0.045%) | $0.061 | 3.9 bps | 3 s | 2 |
+| bsc.USDC → sol.USDC | $0.034 (0.34%) | $1.22 (0.122%) | $0.022 | 12.0 bps | 1 s | 2 |
+| bsc.USDC → sol.USDT | $0.028 (0.28%) | $0.61 (0.061%) | $0.022 | 5.9 bps | 1 s | 2 |
+| bsc.USDT → bsc.USDC | $0.020 (0.20%) | $0.91 (0.091%) | $0.011 | 9.0 bps | 0.45 s | 2 |
+| bsc.USDT → eth.USDC | $0.080 (0.80%) | $2.08 (0.208%) | $0.060 | 20.2 bps | 4.5 s | 2 |
+| bsc.USDT → eth.USDT | $0.067 (0.67%) | $1.06 (0.106%) | $0.057 | 10.0 bps | 4.5 s | 2 |
+| bsc.USDT → sol.USDC | $0.044 (0.44%) | $2.25 (0.225%) | $0.022 | 22.2 bps | 1 s | 2 |
+| bsc.USDT → sol.USDT | $0.034 (0.34%) | $1.22 (0.122%) | $0.022 | 12.0 bps | 1 s | 2 |
+| eth.USDC → bsc.USDC | $0.073 (0.73%) | $0.77 (0.077%) | $0.066 | 7.1 bps | 1 s | 2 |
+| eth.USDC → bsc.USDT | $0.066 (0.66%) | $0.16 (0.016%) | $0.065 | 1.0 bps | 1 s | 2 |
+| eth.USDC → eth.USDT | $0.241 (2.41%) | $-0.29 (-0.029%) | $0.246 | -5.3 bps | 12 s | 2 |
+| eth.USDC → sol.USDC | $0.067 (0.67%) | $0.37 (0.037%) | $0.064 | 3.0 bps | 1 s | 2 |
+| eth.USDC → sol.USDT | $0.061 (0.61%) | $-0.24 (-0.024%) | $0.064 | -3.0 bps | 1 s | 2 |
+| eth.USDT → bsc.USDC | $0.081 (0.81%) | $1.79 (0.179%) | $0.064 | 17.3 bps | 1 s | 2 |
+| eth.USDT → bsc.USDT | $0.076 (0.76%) | $0.77 (0.077%) | $0.069 | 7.0 bps | 1 s | 2 |
+| eth.USDT → eth.USDC | $0.292 (2.92%) | $1.22 (0.122%) | $0.282 | 9.4 bps | 12 s | 2 |
+| eth.USDT → sol.USDC | $0.078 (0.78%) | $1.39 (0.139%) | $0.064 | 13.3 bps | 1 s | 2 |
+| eth.USDT → sol.USDT | $0.067 (0.67%) | $0.37 (0.037%) | $0.064 | 3.0 bps | 1 s | 2 |
+| sol.USDC → bsc.USDC | $0.030 (0.30%) | $0.85 (0.085%) | $0.022 | 8.3 bps | 1 s | 1 |
+| sol.USDC → bsc.USDT | $0.024 (0.24%) | $0.24 (0.024%) | $0.022 | 2.2 bps | 1 s | 1 |
+| sol.USDC → eth.USDC | $0.061 (0.61%) | $0.15 (0.015%) | $0.060 | 0.9 bps | 4 s | 1 |
+| sol.USDC → eth.USDT | $0.052 (0.53%) | $-0.47 (-0.047%) | $0.058 | -5.2 bps | 4 s | 1 |
+| sol.USDC → sol.USDT | $-0.006 (-0.06%) | $-0.70 (-0.070%) | $0.001 | -7.0 bps | 0 s | 1 |
+| sol.USDT → bsc.USDC | $0.044 (0.44%) | $2.15 (0.215%) | $0.023 | 21.2 bps | 1 s | 1 |
+| sol.USDT → bsc.USDT | $0.034 (0.34%) | $1.12 (0.112%) | $0.023 | 11.0 bps | 1 s | 1 |
+| sol.USDT → eth.USDC | $0.076 (0.76%) | $1.58 (0.158%) | $0.061 | 15.2 bps | 4 s | 1 |
+| sol.USDT → eth.USDT | $0.064 (0.64%) | $0.56 (0.056%) | $0.059 | 5.0 bps | 4 s | 1 |
+| sol.USDT → sol.USDC | $0.009 (0.09%) | $0.90 (0.090%) | $0.000 | 9.0 bps | 0 s | 1 |
+
+What the table says:
+
+- **Between chains the fixed part is small**: about $0.02 from Solana or BNB Smart Chain, about $0.06 to or from Ethereum
+  (Ethereum gas was about 0.1 gwei that day; it was 8 gwei on 2026-12-04, which makes it 60 times more). Time: 1 to 5 seconds.
+- **The share is mostly the price between the coins, not a fee.** USDT traded 7 to 9 bps under USDC, BNB Smart Chain's USDT
+  another ~2 bps under: so USDT → USDC costs about 0.1 to 0.2% and USDC → USDT was free or a small gain. Same token, same
+  chain family costs least (Ethereum USDC → Solana USDC 0.04% at $1,000).
+- **A swap on Ethereum is the expensive step**: $0.25 to $0.28 of gas for USDT ↔ USDC there. A lane on Ethereum should receive the
+  coin it buys with straight from the route (Relay swaps in the intent), never convert on arrival; the planner does that.
+- Circle CCTP (USDC, Ethereum ↔ Solana): about $0.06 to $0.07 and no share, but 16 minutes from Ethereum. From $100 up it is the
+  cheapest Ethereum ↔ Solana route for USDC.
+
+### Scenarios: three chains, two coins
+
+Cost of the moves as a share of the deposit, now / over time (a share that waits moves later, at the limit at most), limit 0.5%
+per move, computed by `previewLanes` with the model above (the panel shows the same table):
+
+| Deposit lands as | $2 | $10 | $100 | $1,000 |
+|---|---|---|---|---|
+| | *basket 60% Solana, 20% BNB, 20% Ethereum* | | | |
+| Solana USDT | 0 / 0.20% | 0 / 0.20% | 0.11% | 0.04% |
+| Solana USDC | 0 / 0.20% | 0 / 0.20% | 0.08% | 0.01% |
+| BNB USDT | 0 / 0.40% | 0.29 / 0.39% | 0.17% | 0.10% |
+| BNB USDC | 0 / 0.40% | 0.26 / 0.36% | 0.13% | 0.05% |
+| Ethereum USDT | 0 / 0.40% | 0 / 0.40% | 0.17% | 0.04% |
+| Ethereum USDC | 0 / 0.40% | 0 / 0.40% | 0.13% | 0.01% |
+| | *basket 1/3 on each* | | | |
+| Solana USDT | 0 / 0.33% | 0 / 0.33% | 0.14% | 0.06% |
+| BNB USDT | 0 / 0.33% | 0 / 0.33% | 0.15% | 0.08% |
+| Ethereum USDT | 0 / 0.33% | 0 / 0.33% | 0.17% | 0.05% |
+| Ethereum USDC | 0 / 0.33% | 0 / 0.33% | 0.13% | 0.02% |
+
+Small deposits settle at "limit × the share outside the deposit's chain": the limit is what the owner pays for not waiting
+longer. A lower limit makes transfers wait for bigger amounts and costs less (0.3% takes 40% off the small-deposit column),
+but not below the price gap between the coins: under about 0.12% USDT from BNB Smart Chain never moves to Solana. Sending each
+share straight to its chain costs nothing.
+
+### What else exists, and why it isn't the default
+
+| Provider | What it moves | Cost (docs) | Why not the default |
+|---|---|---|---|
+| Circle CCTP V2 | USDC only, Ethereum ↔ Solana (BNB Smart Chain is not a USDC CCTP chain) | standard: no protocol fee; fast: 1 bps from Ethereum | the best route where it exists: burn and mint, no solver. Already built for EVM ↔ EVM; the Solana legs are not (`CROSS_CHAIN.md`) |
+| Relay | USDT, USDC and cross-swaps between all three chains | $0.02 flat + destination gas; 0% for the same token, 0.01% stablecoin swap | the default for every pair CCTP doesn't cover. An intent: the solver fills on the destination, then claims the deposit; unfilled is refunded |
+| deBridge DLN | both coins, all three chains | 4 bps + a flat fee in the source chain's coin: 0.001 ETH, 0.005 BNB, 0.015 SOL | the flat fee is $2 to $4: fine for $5,000, wrong for $50 |
+| USDT0 (LayerZero) | USDT, Ethereum ↔ Solana (legacy mesh, 0.03%) | | no BNB Smart Chain; a second integration for one pair |
+
+### How much fees grow
+
+The deposit chain's share moves nothing. Every other chain's share pays one move, once, when it is big enough. With a limit of
+0.5% per move, the most a deposit can pay for moves is `0.5% × (1 − deposit chain's share)`; in practice it is the route's
+measured cost, which is lower for amounts above a few dozen dollars. The panel shows it per deposit asset and size
+(Settings › Cross-chain › Basket across chains), as "cost over time": the share of each deposit once waiting shares move.
+
+What does not change: each buy still pays its own swap fee on its own chain, under the strategy's fee limit (`docs/FEES.md`).
+This is the real constraint for tiny buys, not the bridge: a $0.40 leg on Ethereum costs more in gas than it buys, so a small
+basket should keep Ethereum legs few and large, and put small weights on Solana or BNB Smart Chain. The planner can't make a
+tiny leg on an expensive chain cheap; the readiness check (`basketMinimum`) says the deposit size at which every leg buys.
+
+### $2 deposits
+
+They work: the deposit chain's share buys at once; the other shares wait, then move once they reach the minimum transfer. A $2
+deposit into a basket 60% Solana, 20% BNB Smart Chain, 20% Ethereum, landing on Solana as USDT: $1.20 buys now; $0.40 waits for
+BNB Smart Chain until $5.79 (after 15 such deposits) and $0.40 for Ethereum until $13.06 (after 33). Moving $0.40 each time would
+cost 5.8% and 14.8%; batched it costs 0.5% of what moves at most, about 0.2% of each deposit. The alternative the owner
+suggested, sending each share straight to its chain, costs nothing, and the panel shows those amounts ("split deposit").
+
+## Checks before signing (phase 3)
+
+A Relay quote (`POST /quote/v2`) returns steps: an exact-amount `approve` of the token to Relay's contract, then a deposit
+call (EVM), or one Solana transaction. Before signing, the engine requires:
+
+- the quote's `user`, `recipient` and `refundTo` are this strategy's own wallets (source, destination, source);
+- the origin and destination chain and currency are the ones asked for, the amount is exactly the transfer's amount;
+- EVM: the approval's spender and the deposit's `to` are the Relay contracts pinned in code for that chain; the approval is the
+  exact amount, never unlimited; the deposit's calldata names the same depositor, token and amount; `value` is zero for a token;
+- Solana: every instruction belongs to an allowed program (compute budget, associated token account, token program, Relay's
+  depository program pinned in code), and the transfer is of the asked token and amount from the wallet's own account;
+- the simulation succeeds and moves exactly the amount out;
+- the quote's output, after fees, is at least `amount × (1 − limit)`, and the quote is younger than its own expiry.
+
+Anything else refuses the transfer with the reason; the credits stay owed. Status is read from Relay's status endpoint and
+confirmed on the destination chain by the wallet's measured balance change, never from the API alone.
+
+CCTP already has its checks (`chains/cctp/message.ts`): every field of the burn message and the attestation.
+
+## Delivery and withdrawals
+
+`destination` becomes per chain family: `{ mode: "forward", evm?: address, solana?: address, delivery }`. A forward strategy needs
+an address for every family its basket touches; hold needs none. Each lane delivers what it buys on its own chain, as today;
+nothing bought is moved across chains to reach a cold wallet. One EVM address covers Ethereum and BNB Smart Chain.
+
+Closing a strategy: lane transfers in flight finish first (the strategy waits in `settlement_pending`); then each lane's pot is
+handled as today, on its own chain.
+
+## What changes in the code (plan)
+
+Phase 1, **built**:
+- `packages/shared/src/lanes.ts`: contracts and the pure planner (`planLanes`, `previewLanes`, `minTransferUsd`).
+- `packages/shared/src/lane-routes.ts`: the route model, fitted from the measurement above, with `executable` only for same-chain
+  swaps (the others say why they can't run).
+- `POST /api/crosschain/lanes/preview` (any key scope, arithmetic only), MCP `preview_chain_lanes`, and the panel's
+  "Basket across chains" calculator in Settings › Cross-chain.
+
+Phase 2, multi-chain baskets and lanes (no money moves between chains yet):
+- Schema v19: `baskets.chain` may be `multi`; basket items name `chain` (an item without one is on the basket's chain, so every
+  stored basket reads as before). Table `strategy_lanes (strategy_id, chain, wallet_id)`; `strategies.wallet_id` stays the
+  primary lane. `credits.reserved_for_lane`.
+- The scheduler runs once per lane on a **lane view** of the strategy (`chain`, `walletId` and a sub-basket of that chain's items,
+  weights renormalized), so its code, the executor and settlement stay per chain as they are. Executions keep the strategy id.
+- `planDeposit` splits by lane shares; owed credits are visible in the strategy's state ("waits for $10 to move to BNB Smart
+  Chain").
+- Panel: the basket editor lists tokens from all chains (a chain chip per row, the network picker becomes a filter); the strategy
+  configurator shows the deposit addresses per family and the cheapest place to deposit.
+
+Phase 3, Relay adapter: quote client (keyless, rate-limited, backoff), the checks above, EVM and Solana signing through the
+existing drivers, status reading, refunds; tests against recorded answers and fake chains.
+
+Phase 4, the lane funder: the decide loop, `bridge_ops` extended with `kind = lane`, `strategy_id`, `provider`; auto-approval by
+policy instead of the owner's plan-hash approval (the policy hash is stored); `crossChain.autoLanes`, `maxInTransitUsd`,
+`dailyTransferUsd`; arrival credits; reconciliation of money in transit; Telegram notice on recovery.
+
+Phase 5, the Solana legs of CCTP (USDC Ethereum ↔ Solana without a solver), and catch-up over the whole basket.
+
+Phase 6, delivery per chain family and the strategy configurator's last parts; paper mode simulates lane transfers (an instant
+fill at the quoted output) so a multi-chain strategy can run on paper end to end before live.
+
+## Risks
+
+| Risk | Bounded by |
+|---|---|
+| A solver never fills (Relay) | the intent's refund to the source wallet; money in transit is capped (`maxInTransitUsd`) |
+| A provider's API returns a harmful transaction | the checks before signing; pinned contracts and programs; exact approvals |
+| Circle or Relay is down | transfers wait; local buys go on; nothing is retried blindly |
+| A de-peg between USDT and USDC | the price between the coins is in the quote; a quote over the limit waits |
+| Fees jump (Ethereum gas) | the fresh quote is checked against the limit before every transfer |
+| The model is stale | it only decides when to ask for a quote; it never sets an amount or a minimum |
+
+## Sources
+
+Read on 2026-12-17.
+
+- Relay fees: https://docs.relay.link/references/api/api_core_concepts/fees ; quote API: https://docs.relay.link/references/api/get-quote
+- deBridge DLN fees: https://docs.debridge.com/dln-details/overview/fees-supported-chains
+- Circle CCTP chains and fees: see `docs/CROSS_CHAIN.md` (BNB Smart Chain has no USDC CCTP route, checked live 2026-12-14)
+- USDT0 legacy mesh and fees (secondary): https://solanaguides.com/bridge-usdt-to-solana
+- Live, read-only: Relay `/chains`, `/quote/v2` for every pair of the six stablecoins at $10 and $1,000 (no key, a public
+  address as user, nothing signed); Jupiter `/swap/v1/quote` USDT → USDC on Solana.
