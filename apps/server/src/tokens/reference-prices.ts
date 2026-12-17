@@ -200,10 +200,11 @@ export class ReferencePriceService {
     // An untimed quote stands for the price now in the regular session, and in pre-market and after-hours too when its source
     // prices those hours (the issuer API's quote moves with them); overnight, when its source trades then and the quote has moved
     // since that source's last session quote.
-    const live = (source: string, priceUsd: number) =>
+    // `fresh`: a quote just read. Only those can show the overnight quote moving (an older one read again would reset what was seen).
+    const live = (source: string, priceUsd: number, fresh = true) =>
       open ||
       ((session === "pre" || session === "post") && this.coversExtendedHours(source)) ||
-      (phase === "overnight" && this.coversOvernight(source) && this.movedSinceSession(source, token, priceUsd, now));
+      (fresh && phase === "overnight" && this.coversOvernight(source) && this.movedSinceSession(source, token, priceUsd, now));
     const policy = opts.policy ?? "TWENTY_FOUR_SEVEN_VERIFIED";
     // In pre-market and after-hours an EXTENDED_HOURS buy takes only the prices of sources that cover those hours.
     const extendedOnly = policy === "EXTENDED_HOURS" && (session === "pre" || session === "post");
@@ -225,7 +226,7 @@ export class ReferencePriceService {
     // Nothing current from any source right now: the last good quote, if it is still current itself.
     if (fresh.length === 0) {
       const last = this.lastGood(token);
-      if (last && this.current(last, now, live(last.source, last.priceUsd)) && covers(last.source)) fresh.push(last);
+      if (last && this.current(last, now, live(last.source, last.priceUsd, false)) && covers(last.source)) fresh.push(last);
     }
     if (fresh.length === 0) {
       if (!open && opts.allowLastClose) {
@@ -318,10 +319,26 @@ export class ReferencePriceService {
     this.store.setKv(`refsession:${source}:${token.chain}:${token.address}`, { priceUsd, at: now });
   }
 
-  /** An overnight quote that differs from the source's quote at the end of the session before (at most a day ago): it is moving. */
+  /**
+   * An overnight quote that is moving: the source quoted in the session before (at most a day ago), and this night the quote was seen
+   * to change within MAX_QUOTE_AGE_MS. A change made before the first read of the night proves nothing (the after-hours close can
+   * differ from what was fetched last in the session), and a quote that moved once and froze is a stale print, not a current price.
+   */
   private movedSinceSession(source: string, token: Token, priceUsd: number, now: number): boolean {
     const last = this.store.getKv<{ priceUsd: number; at: number }>(`refsession:${source}:${token.chain}:${token.address}`);
-    return last !== null && now - last.at <= 24 * 3_600_000 && last.priceUsd !== priceUsd;
+    if (last === null || now - last.at > 24 * 3_600_000) return false;
+    const key = `refnight:${source}:${token.chain}:${token.address}`;
+    const seen = this.store.getKv<{ priceUsd: number; changedAt: number | null; at: number }>(key);
+    if (!seen || now - seen.at > 24 * 3_600_000) {
+      // The first read of the night only sets where the quote stands: a price that changed before it may be hours old.
+      this.store.setKv(key, { priceUsd, changedAt: null, at: now });
+      return false;
+    }
+    if (seen.priceUsd !== priceUsd) {
+      this.store.setKv(key, { priceUsd, changedAt: now, at: now });
+      return true;
+    }
+    return seen.changedAt !== null && now - seen.changedAt <= MAX_QUOTE_AGE_MS;
   }
 
   /** Whether a quote can stand for the price now: set recently by its source, or (no quote time) fetched recently while `live`. */

@@ -260,6 +260,19 @@ describe("a stock buy through the hub asset (USDC leg)", () => {
     expect(reconcileStrategy(app.store, s.id)!.balanced).toBe(true);
   });
 
+  it("a conversion whose preparation failed is decided anew on its retry: here the direct route pays again, so the stock is bought", async () => {
+    const w = await wallet();
+    await strategy(w);
+    const [leg] = await deposit(w, usd(50));
+    // As a first attempt left it: turned into the conversion, nothing sent.
+    app.store.updateExecution(leg!.id, { assetOut: HUB, attempts: 1 });
+    app.store.db.prepare("UPDATE executions SET params = json_set(params, '$.convertFor', ?, '$.legToken', ?) WHERE id = ?").run(STOCK, STOCK, leg!.id);
+    app.chains.mock.pairDepthUsd.set(`${mUSD}>${STOCK}`, 50_000_000);
+    const done = await app.executor.drive(leg!.id);
+    expect(done).toMatchObject({ status: "confirmed", assetIn: mUSD, assetOut: STOCK });
+    expect(done.params.convertFor).toBeUndefined();
+  });
+
   it("never converts when the chain has no hub for stocks", async () => {
     app.chains.mock.stockHubAsset = null;
     const w = await wallet();

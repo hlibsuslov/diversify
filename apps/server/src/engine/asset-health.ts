@@ -105,15 +105,16 @@ export class AssetHealth {
   }
 
   /**
-   * Looks at tokens again at once: their holds for the given reasons end now and the wait starts over (a change of the rules that
-   * made them, such as a strategy's pricing policy or premium limit). Returns the tokens released.
+   * Looks at tokens again at once: their holds for the given reasons end now (a change of the rules that made them, such as a
+   * strategy's pricing policy or premium limit). The failure count stays: a token that fails again waits as long as it would have,
+   * so changing a limit back and forth can't wear its backoff down. Returns the tokens released.
    */
   release(chain: ChainKey, assets: Iterable<string>, codes: ReadonlySet<string>, now = Date.now()): string[] {
     const out: string[] = [];
     for (const asset of new Set(assets)) {
       const s = this.blocked(chain, asset, now);
       if (!s || !codes.has(s.reasonCode ?? "")) continue;
-      this.store.putAssetStatus({ ...s, nextCheckAt: now, failures: 0, updatedAt: new Date(now).toISOString() });
+      this.store.putAssetStatus({ ...s, nextCheckAt: now, updatedAt: new Date(now).toISOString() });
       out.push(asset);
     }
     return out;
