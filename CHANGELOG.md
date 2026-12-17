@@ -31,7 +31,7 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
   price; a policy's wait now ends at its next priced window (Sunday 20:00 New York after a weekend), not always at the open.
 - **The owner's default pricing policy.** `Settings.defaultPricingPolicy` (initially `ANY_TIME_DEX`) is what
   `POST /api/strategies` uses when a request names no policy. `POST /api/strategies/pricing-policy` previews (`dryRun`, the
-  default) which strategies a policy would change, with their unsigned buys, and applies it (owner only); each change replans.
+  default) which strategies a policy would change, with their unsigned buys, and applies it (admin scope, like an edit of one strategy's policy); each change replans.
 - **Market status.** `GET /api/market`: the US market phase now (pre, regular, post, overnight, closed), when it changes, and
   which reference sources price the share in each part of the day. MCP `get_market_status`.
 - **Why a strategy's stocks wait.** `Strategy.state.stockWaits` lists each waiting stock with its reason in numbers (the session

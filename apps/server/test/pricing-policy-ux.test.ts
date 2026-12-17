@@ -149,8 +149,34 @@ describe("the issuer's quote overnight", () => {
     now = Date.parse("2026-12-17T03:00:00Z");
     price = 610;
     refs.clearCache();
+    // The first read of the night only notes where the quote stands; the second, a minute on, sees it move.
+    expect(await refs.check(token, { policy: "STRICT_MARKET_HOURS" })).toMatchObject({ ok: false });
+    now += 61_000;
+    price = 611;
+    refs.clearCache();
     expect(await refs.check(token, { policy: "STRICT_MARKET_HOURS" })).toMatchObject({ ok: true }); // a price exists; the time gate is the scheduler's
     expect(refs.coverage()).toEqual({ regular: 1, extended: 1, overnight: 1 });
+  });
+
+  it("an after-hours close that differs from the last session read, then freezes, is not a current price", async () => {
+    const refs = service();
+    await refs.check(token, {}); // 15:55 in the session: $600
+    // The after-hours close is $600.10 and the issuer stops there. At 02:00 it still says $600.10.
+    now = Date.parse("2026-12-17T07:00:00Z");
+    price = 600.1;
+    refs.clearCache();
+    expect(await refs.check(token, { policy: "TWENTY_FOUR_SEVEN_VERIFIED" })).toMatchObject({ ok: false, code: "session_closed" });
+    now += 10 * 60_000;
+    refs.clearCache();
+    expect(await refs.check(token, { policy: "TWENTY_FOUR_SEVEN_VERIFIED" })).toMatchObject({ ok: false, code: "session_closed" });
+    // It moves: current. It stops for more than five minutes: no longer.
+    now += 60_000;
+    price = 598.4;
+    refs.clearCache();
+    expect(await refs.check(token, { policy: "TWENTY_FOUR_SEVEN_VERIFIED" })).toMatchObject({ ok: true, quote: { priceUsd: 598.4 } });
+    now += 6 * 60_000;
+    refs.clearCache();
+    expect(await refs.check(token, { policy: "TWENTY_FOUR_SEVEN_VERIFIED" })).toMatchObject({ ok: false });
   });
 });
 
@@ -199,14 +225,15 @@ describe("holds read against each strategy's own rules", () => {
     expect(holdApplies(overClose, rules("TWENTY_FOUR_SEVEN_VERIFIED", 2, 5))).toBe(false);
   });
 
-  it("release ends only the holds of the reasons named and starts their wait over", () => {
+  it("release ends only the holds of the reasons named, at once", () => {
     const store = new Store(openDb(":memory:"));
     const health = new AssetHealth(store, () => 0.5);
     health.recordFailure("solana", "A", { code: "session_closed", class: "market", reason: "closed", untilMs: Date.now() + 86_400_000 });
     health.recordFailure("solana", "B", { code: "no_route", class: "asset", reason: "no route" });
     expect(health.release("solana", ["A", "B", "C"], new Set(["session_closed"]))).toEqual(["A"]);
     expect(health.blocked("solana", "A")).toBeNull();
-    expect(store.getAssetStatus("solana", "A")).toMatchObject({ failures: 0, reasonCode: "session_closed" });
+    // Its failures stay: a token that fails again waits as long as before (a limit toggled back and forth can't wear it down).
+    expect(store.getAssetStatus("solana", "A")).toMatchObject({ failures: 1, reasonCode: "session_closed" });
     expect(health.blocked("solana", "B")).not.toBeNull();
   });
 });
@@ -322,6 +349,30 @@ describe("the pricing policy through the API", () => {
     expect((await server.inject({ method: "GET", url: "/api/settings" })).json()).toMatchObject({ defaultPricingPolicy: "EXTENDED_HOURS" });
     // Naming one still wins.
     expect((await create({ pricingPolicy: "STRICT_MARKET_HOURS" })).pricingPolicy).toBe("STRICT_MARKET_HOURS");
+  });
+
+  it("a default policy that needs a premium limit is checked like a named one: no limit, no strategy", async () => {
+    await server.inject({ method: "PATCH", url: "/api/settings", payload: { defaultPricingPolicy: "TWENTY_FOUR_SEVEN_VERIFIED" } });
+    const address = `0x${(++made).toString(16).padStart(40, "2")}`;
+    const w = await server.inject({ method: "POST", url: "/api/wallets", payload: { mode: "watch", chain: "mock", label: `W${made}`, address } });
+    const b = await server.inject({
+      method: "POST",
+      url: "/api/baskets",
+      payload: { name: `B${made}`, chain: "mock", items: [{ token: stock, weightBps: 10_000 }] },
+    });
+    const res = await server.inject({
+      method: "POST",
+      url: "/api/strategies",
+      payload: {
+        name: "No limit",
+        walletId: w.json().id,
+        percentBps: 5000,
+        allocation: { mode: "basket", basketId: b.json().id },
+        stockRules: { maxPremiumPct: null },
+      },
+    });
+    expect(res.statusCode, res.body).toBe(400);
+    expect(res.json()).toMatchObject({ error: "bad_stock_rules" });
   });
 
   it("previews which strategies a policy changes, then applies it to them only", async () => {
