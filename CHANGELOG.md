@@ -9,6 +9,13 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 
 ## [Unreleased]
 
+### Added
+
+- **Fallbacks from other issuers, one click away.** A basket stock now offers the same share from other issuers on the basket's
+  chain (xStocks, Ondo, bStocks; deepest pool first, halted ones never) as its alternatives in the basket editor. The strategy
+  buys a fallback only while the item's own token can't be. `GET /api/baskets/:id/alternatives` lists them; MCP `analyze_basket`
+  reports them with how each is bought (Ondo: with USDC through the order venue, mostly in US market hours).
+
 ### Changed
 
 - **Stock buys go through USDC when that fills them better (Solana, the "USDC leg").** JupiterZ market makers quote xStocks and

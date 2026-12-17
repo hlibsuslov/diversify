@@ -1,6 +1,7 @@
 import { z } from "zod";
 import {
   AssetRepresentationGroup,
+  BasketAlternatives,
   CLOSE_CONFIRMATION,
   Capabilities,
   ChainKey,
@@ -28,6 +29,22 @@ import { ADDS, CHANGES, READ_ONLY, SAFE_WRITE, ToolError, defineTool, idField, t
  */
 
 const pct = (n: number | null) => (n === null ? "n/a" : `${n.toFixed(2)}%`);
+
+/** One line per basket stock that has a share from another issuer not listed yet. */
+export function alternativesText(a: BasketAlternatives): string[] {
+  return a.items
+    .filter((i) => i.suggestions.length > 0)
+    .map((i) => {
+      const options = i.suggestions
+        .slice(0, 3)
+        .map(
+          (s) =>
+            `${untrusted(s.symbol, 24)} (${untrusted(s.provider, 16)}, ${s.token}${s.halted ? ", HALTED" : ""}, liquidity ${s.liquidityUsd === null ? "unknown" : usd(s.liquidityUsd)}, ${s.tradability ? TRADING_WORDS[s.tradability.tradingStatus] : "not assessed"}${s.note ? `; ${s.note}` : ""})`,
+        )
+        .join("; ");
+      return `- ${untrusted(i.symbol ?? i.ticker, 24)} (${untrusted(i.provider, 16)})${i.room === 0 ? " [no room: 5 alternatives listed]" : ""}: ${options}`;
+    });
+}
 
 export function tradabilityText(t: TradabilityT): string {
   const name = t.symbol ? untrusted(t.symbol, 24) : t.token;
@@ -144,11 +161,15 @@ export function assetReadTools(): Tool[] {
       name: "analyze_basket",
       title: "Tradability of a basket at an amount",
       description:
-        "Quotes every token of a basket at its share of an amount (what one batch of that size would buy of it), both ways, as get_tradability does. Use it before funding a strategy with a small amount: it shows which tokens a batch can't buy at that size and why. Nothing is traded.",
+        "Quotes every token of a basket at its share of an amount (what one batch of that size would buy of it), both ways, as get_tradability does. Use it before funding a strategy with a small amount: it shows which tokens a batch can't buy at that size and why. For each tokenized stock it also lists the same share from other issuers on the chain (xStocks, Ondo, bStocks) that the item could take as fallbacks (BasketItem.alternatives): a fallback is bought only while the item's own token can't be. Nothing is traded.",
       inputSchema: { basketId: idField("Basket"), amountUsd: z.number().positive().max(1_000_000).describe("The batch size in USD.") },
       annotations: { ...READ_ONLY, idempotentHint: false, openWorldHint: true },
       async run({ basketId, amountUsd }, ctx) {
-        return startAndWait(ctx, `/api/baskets/${encodeURIComponent(basketId)}/tradability`, { amountUsd });
+        const result = await startAndWait(ctx, `/api/baskets/${encodeURIComponent(basketId)}/tradability`, { amountUsd });
+        const alternatives = await ctx.api.get(`/api/baskets/${encodeURIComponent(basketId)}/alternatives`, BasketAlternatives).catch(() => null);
+        const lines = alternatives ? alternativesText(alternatives) : [];
+        if (!lines.length) return result;
+        return { ...result, text: `${result.text}\n\nFallbacks from other issuers (add with update_basket, items[].alternatives):\n${lines.join("\n")}` };
       },
     }),
     defineTool({

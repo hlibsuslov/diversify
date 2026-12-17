@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState } from "react";
 import { CircleDollarSignIcon, PlusIcon, SplitIcon } from "lucide-react";
 import { toast } from "sonner";
-import { BasketInput, CASH, CHAINS, TRUSTED_RANK_MAX, WRAPPED_NATIVE, type Basket, type ChainKey } from "@diversify/shared";
+import { BasketInput, CASH, CHAINS, MAX_ALTERNATIVES, TRUSTED_RANK_MAX, WRAPPED_NATIVE, type Basket, type ChainKey } from "@diversify/shared";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Field, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
@@ -39,7 +39,7 @@ import {
   type BasketForm,
   type BasketSeed,
 } from "./basket-form";
-import { Alternatives, PinButton, RowMenu, WeightInput, WeightRowLayout } from "./basket-rows";
+import { Alternatives, IssuerFallbacks, PinButton, RowMenu, WeightInput, WeightRowLayout } from "./basket-rows";
 import { StockMixNote } from "./stock-mix-note";
 import { segmentColor, WeightBar } from "./weight-bar";
 import {
@@ -446,6 +446,20 @@ function Editor({ target, sectors, onClose }: { target: BasketTarget; sectors: s
                         itemName={name}
                         onRemove={(token) => editRows((r) => removeAlternative(r, i, token))}
                       />
+                      {meta && isStock(meta) && (
+                        <IssuerFallbacks
+                          chain={chain}
+                          token={meta}
+                          itemName={name}
+                          listed={listedTokens(rows)}
+                          full={alternatives.length >= MAX_ALTERNATIVES}
+                          onAdd={(token) => {
+                            const next = addAlternative(rows, i, token);
+                            if (next) editRows(() => next);
+                            else toast.error(t("baskets.dialog.alternativeRefused"));
+                          }}
+                        />
+                      )}
                     </>
                   );
                   return (

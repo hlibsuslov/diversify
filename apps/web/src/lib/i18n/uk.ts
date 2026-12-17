@@ -1562,6 +1562,8 @@ export const uk: typeof en = {
       alternativesFull: "До {max} альтернатив для одного токена.",
       alternativeTitle: "Альтернатива для {name}",
       alternativeRefused: "Цей токен уже є в кошику, або в рядка вже найбільша кількість альтернатив.",
+      addFallback: "Додати {symbol} від {issuer} як запасний варіант для {name}",
+      fallbackHint: "Та сама акція від {issuer}: купується лише тоді, коли {name} купити не можна.",
       keepStable: "Тримати в стейблкоїнах",
       stablePercent: "Частка в стейблкоїнах, у відсотках",
       removeStable: "Прибрати частку в стейблкоїнах",
