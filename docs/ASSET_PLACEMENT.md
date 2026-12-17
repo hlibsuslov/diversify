@@ -49,7 +49,7 @@ Nothing here is invented; it is the standard practice of execution desks and agg
 | 1 | verified address: the issuer's list, a pinned address, or a CoinGecko-matched contract | always | look-alikes carry any symbol |
 | 2 | not halted; chain enabled | always | |
 | 3 | native issuance; a bridged or wrapped copy only if allowed | `allowBridged: false` | a bridge is one more thing that can fail |
-| 4 | liquidity: pools ≥ `minLiquidityUsd` and ≥ `liquidityMultiple` × one buy, or a market maker quotes the size | $50,000, 100× | a trust floor: at 100× a buy is 1% of the pool, about 2% impact on a full-range constant-product pool and less on concentrated liquidity; rule 5 (the quote) is the real check |
+| 4 | liquidity: an executable quote at the buy's size (any venue); pools against stablecoins and majors ≥ `minLiquidityUsd`, or a market maker, as a trust floor | $50,000 | pool size predicts cost badly both ways (ADR 0003, `docs/research/2026-12-17-liquidity.md`); a quote at the size is the measurement |
 | 5 | impact + venue fees one way ≤ `maxOneWayCostPct` | 1.5% | half the round trip at which the engine calls a market "with limits" (3%) |
 | 6 | network fee ≤ the strategy's `maxFeePct` of one buy | the strategy's (2%) | a buy over it would never run (`docs/FEES.md`) |
 | 7 | the money can reach the chain within the bridge fee limit | `crossChain.maxBridgeFeePct` | `docs/CHAIN_LANES.md` |
@@ -81,11 +81,27 @@ costs that much more to fund from USDT.
 |---|---|---|---|
 | NVDA | NVDAx (xStocks) Solana · NVDAx Ethereum · NVDAon (Ondo) Ethereum · NVDAon BNB | $3.9M · $4.8k · $2.5M · $2.2k | money on Solana: NVDAx on Solana; money on Ethereum: NVDAon there; the thin two never |
 | TSLA | TSLAx Solana · TSLAx Ethereum | $2.4M · $221 | Solana |
-| Gold | XAUt (Tether) Ethereum · PAXG (Paxos) Ethereum · "XAUt" BNB (not on Tether's list) | $15.2M · $14.8M · $1.4M | Ethereum; the BNB token needs a verified issuer source before it can count |
+| Gold | XAUt (Tether) Ethereum · PAXG (Paxos) Ethereum · XAUt0 (Tether's LayerZero copy) BNB · XAUt0 and PAXG Solana | $15.2M · $20.9M · $2.1M · $1.0M and $174k | Ethereum by default; the bridged copies (XAUt0 had the tightest quote on 2026-12-17) only when the owner allows bridged tokens |
 
 xStocks issues natively on Ethereum, BNB Smart Chain and Solana alike (its docs list 11 networks), so "xStocks belong on Solana"
 is not a rule about the issuer: it is what the liquidity says today, and the algorithm reads it from data. If a BNB market
 deepens, BNB starts to qualify on its own.
+
+## Liquidity profile (ADR 0003)
+
+Every token gets one profile, from executable quotes only (`packages/shared/src/liquidity.ts`):
+
+| Field | Meaning |
+|---|---|
+| cost at $10, $100, $1k, $10k | one way: the larger of half the round trip and the buy's impact |
+| comfortable up to | the largest size within 0.5% (≈ ±1% depth), every smaller size within it too |
+| tested up to | the largest size measured; nothing is claimed above it |
+| grade at the buy size | deep (≤0.3% and comfortable to 10× the buy), ok (≤0.5%), thin (≤ the 1.5% limit), none, closed, unknown |
+| pools, 24h volume | context only, never graded |
+
+Measured live on 2026-12-17 (`docs/research/2026-12-17-liquidity.md`): xStocks and Ondo on Solana, bStocks on BNB, the natives and
+big wrappers on their home chains are deep to $10k; Ondo on Ethereum only for some names; xStocks on Ethereum and BNB and most
+copies away from home are not buyable at any useful size.
 
 ## The panel (design, phase 2 of `CHAIN_LANES.md`)
 

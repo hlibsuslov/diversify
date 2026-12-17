@@ -35,14 +35,17 @@ The placement rules (`packages/shared/src/placement.ts`, `rankPlacements`) decid
    nothing.
 2. **Not halted**, and the chain is enabled.
 3. **Native issuance**: the issuer's own token on that chain. A bridged or wrapped copy is bought only when the owner allows it.
-4. **Liquidity is trust**: pools at least `minLiquidityUsd` and `liquidityMultiple` × one buy, or a market maker's executable
-   quote at the buy's size.
+4. **Liquidity is proven by a quote**: an executable quote at the buy's size, from any venue. Pools are only a trust floor
+   (pools against stablecoins and major coins ≥ `minLiquidityUsd`, or a market maker quoting it); pool size and volume never
+   prove depth. ADR 0003, data in `docs/research/2026-12-17-liquidity.md`.
 5. **Cost within limits**: impact and venue fees at most `maxOneWayCostPct`; the network fee within the strategy's `maxFeePct`.
 6. **The money can reach the chain** within the bridge fee limit.
 
-Among tokens that pass every rule the cheapest expected buy wins: impact + network fee + moving the money there, measured by
-executable quotes at the buy's size (`get_tradability`), never by pool size alone. An option with missing data is assessed,
-then ranked; it is never recommended on a guess. A cheap option that fails a rule stays unrecommended whatever its price.
+Among tokens that pass every rule the cheapest expected buy wins: impact + network fee + moving the money there. A buy's cost
+is the larger of half the quoted round trip and the buy's own impact. An option with missing data is measured (looking queues
+the measurement), then ranked; it is never recommended on a guess. A cheap option that fails a rule stays unrecommended whatever
+its price. The panel shows liquidity as one profile per token (`packages/shared/src/liquidity.ts`): cost at $10 to $10k,
+"comfortable up to", a grade; its advice never changes a weight.
 
 Rules change only with the owner's decision: a new ADR, then the code, then this list.
 
