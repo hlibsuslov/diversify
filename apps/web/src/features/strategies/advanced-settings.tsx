@@ -22,7 +22,7 @@ import { SettingRow } from "./strategy-ui";
 const DISCLOSE = "overflow-hidden data-[state=closed]:animate-collapsible-up data-[state=open]:animate-collapsible-down motion-reduce:animate-none";
 
 /** The network fee level: the gas each buy pays. Picking one also sets its fee limit and slippage unless those were tuned. */
-function FeeLevelField({ draft, onChange }: { draft: StrategyDraft; onChange: (patch: Partial<StrategyDraft>) => void }) {
+export function FeeLevelField({ draft, onChange }: { draft: StrategyDraft; onChange: (patch: Partial<StrategyDraft>) => void }) {
   const t = useT();
   const tuned = detectFee(draft) === "custom";
   return (

@@ -2,7 +2,7 @@ import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "../support/fixtures.ts";
 import { t } from "../support/i18n.ts";
 
-// The strategy cards list their rules, and the strategy window's summary rail reads the settings back with marks for edits and errors.
+// The strategy cards list their rules, while the settings navigation marks edits and errors.
 
 const NAME = "Solana majors at $20";
 
@@ -36,17 +36,52 @@ test("the strategy overview names the assets beside the count and keeps its sect
   await expect(dialog.getByRole("button", { name: t("strategies.overview.previewNext") })).toBeVisible();
 });
 
+test("editing a strategy shows one settings section at a time and keeps edits between sections", async ({ page }) => {
+  await page.goto("/strategies");
+  await page.getByRole("button", { name: NAME, exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: NAME });
+  await dialog.getByRole("tab", { name: t("strategies.dialog.tabSettings") }).click();
+  const navigation = dialog.getByRole("navigation", { name: t("strategies.form.sections") });
+  const deposits = navigation.getByRole("button", { name: t("strategies.source.title"), exact: true });
+  const costs = navigation.getByRole("button", { name: t("strategies.advanced.costs"), exact: true });
+  const share = dialog.getByRole("textbox", { name: t("strategies.source.share") });
+  await expect(deposits).toHaveAttribute("aria-current", "true");
+  await expect(dialog.getByText(t("strategies.dialog.noUnsavedChanges"))).toBeVisible();
+  const save = dialog.getByRole("button", { name: t("strategies.dialog.saveChanges") });
+  await expect(save).toBeDisabled();
+  await expect(share).toBeVisible();
+  await expect(dialog.getByRole("radiogroup", { name: t("strategies.fee.label") })).toHaveCount(0);
+
+  await share.fill("42");
+  await costs.press("Enter");
+  await expect(costs).toHaveAttribute("aria-current", "true");
+  await expect(dialog.getByRole("region", { name: t("strategies.advanced.costs") })).toBeFocused();
+  await expect(share).toHaveCount(0);
+  await expect(dialog.getByRole("radiogroup", { name: t("strategies.fee.label") })).toBeVisible();
+  await navigation.getByRole("button", { name: `${t("strategies.source.title")}, ${t("strategies.form.edited")}` }).click();
+  await expect(share).toHaveValue("42");
+
+  await share.fill("101");
+  await costs.click();
+  await save.click();
+  await expect(navigation.getByRole("button", { name: `${t("strategies.source.title")}, ${t("strategies.form.hasError")}` })).toHaveAttribute(
+    "aria-current",
+    "true",
+  );
+  await expect(share).toBeFocused();
+});
+
 test("the settings list marks an edited group; closing keeps the edit as a draft and Discard drops it", async ({ page }) => {
   await page.goto("/strategies");
   await page.getByRole("button", { name: NAME, exact: true }).click();
   const dialog = page.getByRole("dialog", { name: NAME });
   await dialog.getByRole("tab", { name: t("strategies.dialog.tabSettings") }).click();
   const sections = dialog.getByRole("navigation", { name: t("strategies.form.sections") });
-  const deposits = sections.getByRole("link", { name: t("strategies.source.title"), exact: true });
+  const deposits = sections.getByRole("button", { name: t("strategies.source.title"), exact: true });
   await expect(deposits).toBeVisible();
 
   await dialog.getByRole("textbox", { name: t("strategies.source.share") }).fill("40");
-  await expect(sections.getByRole("link", { name: `${t("strategies.source.title")}, ${t("strategies.form.edited")}` })).toBeVisible();
+  await expect(sections.getByRole("button", { name: `${t("strategies.source.title")}, ${t("strategies.form.edited")}` })).toBeVisible();
   await expect(dialog.getByText(t("drafts.saved"))).toBeVisible();
 
   // Kept as a draft: closing does not ask.
@@ -204,30 +239,28 @@ test.describe("where a new strategy sends its purchases", () => {
   });
 });
 
-test("the secondary settings open from the keyboard and say their current value", async ({ page }) => {
+test("reset keeps focus in the active section and preserves the fee level chosen elsewhere", async ({ page }) => {
   await page.goto("/strategies");
   await page.getByRole("button", { name: NAME, exact: true }).click();
   const dialog = page.getByRole("dialog", { name: NAME });
   await dialog.getByRole("tab", { name: t("strategies.dialog.tabSettings") }).click();
-  const advanced = dialog.getByRole("button", { name: new RegExp(`^${t("strategies.advanced.title")}`) });
-  await expect(advanced).toHaveAttribute("aria-expanded", "false");
-  await advanced.focus();
-  await page.keyboard.press("Enter");
-  await expect(advanced).toHaveAttribute("aria-expanded", "true");
-
-  const costs = dialog.getByRole("button", { name: new RegExp(`^${t("strategies.advanced.costs")}`) });
-  await expect(costs).toContainText("economy");
-  await page.keyboard.press("Tab");
-  await expect(costs).toBeFocused();
-  await page.keyboard.press("Space");
-  await expect(costs).toHaveAttribute("aria-expanded", "true");
+  const navigation = dialog.getByRole("navigation", { name: t("strategies.form.sections") });
+  const costs = navigation.getByRole("button", { name: new RegExp(`^${t("strategies.advanced.costs")}`) });
+  await costs.click();
   const level = dialog.getByRole("radiogroup", { name: t("strategies.fee.label") });
   await expect(level.getByRole("radio", { name: t("strategies.fee.economy") })).toBeChecked();
   await level.getByRole("radio", { name: t("strategies.fee.fast") }).click();
-  await expect(costs).toContainText("fast");
-
-  await page.keyboard.press("Shift+Tab");
-  await costs.focus();
-  await page.keyboard.press("Enter");
-  await expect(costs).toHaveAttribute("aria-expanded", "false");
+  await expect(costs).toHaveAccessibleName(`${t("strategies.advanced.costs")}, ${t("strategies.form.edited")}`);
+  await navigation.getByRole("button", { name: new RegExp(`^${t("strategies.advanced.protection")}`) }).click();
+  await expect(level).toHaveCount(0);
+  const protection = dialog.getByRole("region", { name: t("strategies.advanced.protection") });
+  const slippage = protection.getByRole("textbox", { name: t("strategies.costs.slippage") });
+  await slippage.fill("2.75");
+  const reset = protection.getByRole("button", { name: t("strategies.settings.reset") });
+  await reset.press("Enter");
+  await expect(reset).toHaveCount(0);
+  await expect(slippage).not.toHaveValue("2.75");
+  await expect(protection).toBeFocused();
+  await costs.click();
+  await expect(level.getByRole("radio", { name: t("strategies.fee.fast") })).toBeChecked();
 });

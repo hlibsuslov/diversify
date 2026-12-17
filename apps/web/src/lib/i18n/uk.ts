@@ -1260,6 +1260,7 @@ export const uk: typeof en = {
       newSubtitle: "Відкладайте частину кожного депозиту й купуйте кошик за розкладом.",
       replanNotice: "У стратегії {amount}. Ще не виконані купівлі буде перераховано за новим складом кошика після збереження.",
       unsavedChanges: "Незбережені зміни",
+      noUnsavedChanges: "Немає незбережених змін",
       fieldsNeedAttention: "{count} поле потребує уваги | {count} поля потребують уваги | {count} полів потребують уваги",
       discardTitle: "Відкинути зміни?",
       discardDesc: "Те, що ви змінили в цій стратегії, не збережено.",
@@ -1541,7 +1542,7 @@ export const uk: typeof en = {
       potReaches: "Накопичення витрачається, щойно сягне цієї суми.",
     },
     glance: { whyWaiting: "Чому чекає", toGo: "ще {amount}" },
-    form: { sections: "Розділи налаштувань", edited: "змінено", hasError: "потребує уваги" },
+    form: { sections: "Розділи налаштувань", general: "Загальні", edited: "змінено", hasError: "потребує уваги" },
   },
   baskets: {
     card: {

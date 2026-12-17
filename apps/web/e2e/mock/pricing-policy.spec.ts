@@ -1,5 +1,5 @@
 import type { Locator, Page } from "@playwright/test";
-import { goTo } from "../support/app.ts";
+import { chooseStrategySection, goTo } from "../support/app.ts";
 import { expect, test } from "../support/fixtures.ts";
 import { t, tPlural } from "../support/i18n.ts";
 import { untranslatedKeys } from "../support/untranslated.ts";
@@ -30,6 +30,7 @@ async function openSettings(page: Page): Promise<Locator> {
   await page.getByRole("button", { name: STRATEGY, exact: true }).click();
   const dialog = page.getByRole("dialog", { name: STRATEGY });
   await dialog.getByRole("tab", { name: t("strategies.dialog.tabSettings") }).click();
+  await chooseStrategySection(dialog, "timing");
   await expect(policyGroup(dialog)).toBeVisible();
   return dialog;
 }
@@ -85,12 +86,16 @@ test("When to buy stocks: a card per policy with its name and when it buys, the 
     await expect(card(dialog, "STRICT_MARKET_HOURS")).toBeChecked();
   });
 
-  await test.step("the choice no longer sits in Advanced settings, and the summary rail lists it", async () => {
-    const rail = dialog.getByRole("navigation", { name: t("strategies.form.sections") });
-    await expect(rail.getByRole("link", { name: new RegExp(`^${t("strategies.stockPolicy.title")}`) })).toBeVisible();
-    await dialog.getByRole("button", { name: new RegExp(`^${t("strategies.advanced.title")}`) }).click();
-    await expect(dialog.getByRole("button", { name: new RegExp(`^${t("strategies.advanced.costs")}`) })).toBeVisible();
+  await test.step("the timing section marks the edit and the cost settings have their own section", async () => {
+    const sections = dialog.getByRole("navigation", { name: t("strategies.form.sections") });
+    await expect(sections.getByRole("button", { name: `${t("strategies.timing.label")}, ${t("strategies.form.edited")}` })).toHaveAttribute(
+      "aria-current",
+      "true",
+    );
     await expect(dialog.getByRole("combobox", { name: t("strategies.stockPolicy.title") })).toHaveCount(0);
+    await chooseStrategySection(dialog, "costs");
+    await expect(policyGroup(dialog)).toHaveCount(0);
+    await expect(dialog.getByRole("radiogroup", { name: t("strategies.fee.label") })).toBeVisible();
   });
 });
 
@@ -134,6 +139,7 @@ test("each card says when the next buy could run: now, or at a time in UTC with 
     await page.getByRole("button", { name: STRATEGY, exact: true }).click();
     const again = page.getByRole("dialog", { name: STRATEGY });
     await again.getByRole("tab", { name: t("strategies.dialog.tabSettings") }).click();
+    await chooseStrategySection(again, "timing");
     await expect(card(again, "ANY_TIME_DEX").getByText(t("strategies.stockPolicy.nextShort.now"), { exact: true })).toBeVisible();
     await expect(card(again, "ANY_TIME_DEX")).toHaveAccessibleDescription(new RegExp(t("strategies.stockPolicy.next.dex")));
     // Monday 14:30 UTC, two days and two and a half hours from Saturday noon.
@@ -179,11 +185,12 @@ test("most over the last close: for buying at once only, blank means off, a wron
 
   await lastClose.fill("60");
   await expect(dialog.getByText(t("strategies.errors.lastClose"))).toBeVisible();
-  await expect(rail.getByRole("link", { name: `${t("strategies.stockPolicy.title")}, ${t("strategies.form.hasError")}` })).toBeVisible();
+  await expect(rail.getByRole("button", { name: `${t("strategies.timing.label")}, ${t("strategies.form.hasError")}` })).toBeVisible();
 
   await lastClose.fill("5");
   await expect(dialog.getByText(t("strategies.errors.lastClose"))).toBeHidden();
-  await expect(rail.getByRole("link", { name: new RegExp(`^${t("strategies.stockPolicy.title")}`) })).toContainText("≤5%");
+  await expect(rail.getByRole("button", { name: `${t("strategies.timing.label")}, ${t("strategies.form.edited")}` })).toBeVisible();
+  await expect(lastClose).toHaveValue("5");
 
   // No other policy has the guard.
   await card(dialog, "STRICT_MARKET_HOURS").click();
@@ -202,7 +209,7 @@ test("a saved choice is kept, and a policy that needs a share price to check aga
     await expect(
       dialog
         .getByRole("navigation", { name: t("strategies.form.sections") })
-        .getByRole("link", { name: `${t("strategies.stockPolicy.title")}, ${t("strategies.form.hasError")}` }),
+        .getByRole("button", { name: `${t("strategies.timing.label")}, ${t("strategies.form.hasError")}` }),
     ).toBeVisible();
     // The strict policy and buying at once need no such limit.
     await card(dialog, "STRICT_MARKET_HOURS").click();
@@ -220,6 +227,7 @@ test("a saved choice is kept, and a policy that needs a share price to check aga
     await page.getByRole("button", { name: STRATEGY, exact: true }).click();
     const again = page.getByRole("dialog", { name: STRATEGY });
     await again.getByRole("tab", { name: t("strategies.dialog.tabSettings") }).click();
+    await chooseStrategySection(again, "timing");
     await expect(card(again, "TWENTY_FOUR_SEVEN_VERIFIED")).toBeChecked();
     await expect(premium(again)).toHaveValue("1.5");
   });
@@ -386,6 +394,7 @@ test("in Ukrainian the cards, the premium example, Settings and the market eleme
   await page.getByRole("button", { name: STRATEGY, exact: true }).click();
   const dialog = page.getByRole("dialog", { name: STRATEGY });
   await dialog.getByRole("tab", { name: t("strategies.dialog.tabSettings", undefined, "uk") }).click();
+  await chooseStrategySection(dialog, "timing", "uk");
   await expect(dialog.getByRole("radiogroup", { name: t("strategies.stockPolicy.title", undefined, "uk") })).toBeVisible();
   await expect(dialog.getByText(t("strategies.stockPolicy.recommended", undefined, "uk"))).toBeVisible();
   await expect(

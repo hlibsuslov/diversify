@@ -1,4 +1,4 @@
-import { expectCurrentPage, goTo, mainNav, type PageName } from "../support/app.ts";
+import { chooseStrategySection, expectCurrentPage, goTo, mainNav, type PageName } from "../support/app.ts";
 import { basketRow, pickerOption, tokenPicker } from "../support/basket.ts";
 import { expect, test } from "../support/fixtures.ts";
 import { t, tPlural } from "../support/i18n.ts";
@@ -218,6 +218,7 @@ test("phone: the US market sits in the top bar with its name, and the stock poli
   await page.getByRole("button", { name: "Daily stocks and blue chips", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Daily stocks and blue chips" });
   await dialog.getByRole("tab", { name: t("strategies.dialog.tabSettings") }).click();
+  await chooseStrategySection(dialog, "timing");
   const group = dialog.getByRole("radiogroup", { name: t("strategies.stockPolicy.title") });
   await expect(group).toBeVisible();
   const cards = group.getByRole("radio");
@@ -233,4 +234,8 @@ test("phone: the US market sits in the top bar with its name, and the stock poli
   }
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   expect(overflow, "the strategy form scrolls sideways").toBeLessThanOrEqual(0);
+  await cards.last().scrollIntoViewIfNeeded();
+  await expect(dialog.getByRole("combobox", { name: t("strategies.form.sections") })).toBeInViewport();
+  await chooseStrategySection(dialog, "source");
+  await expect(dialog.getByRole("heading", { name: t("strategies.source.title") })).toBeInViewport();
 });

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { CircleAlertIcon, InfoIcon } from "lucide-react";
+import { CheckIcon, CircleAlertIcon, InfoIcon } from "lucide-react";
 import { formatUsd } from "@/lib/format";
 import { toast } from "sonner";
 import { CASH, DEFAULT_PRICING_POLICY, type Basket, type ChainKey, type Strategy, type Wallet } from "@diversify/shared";
@@ -27,6 +27,7 @@ import { changedFields, changesRouting, sanitizeStrategyDraft, strategyBase } fr
 import { StrategyFields } from "./strategy-fields";
 import { StrategyOverview } from "./strategy-overview";
 import { StrategyPerformance } from "./strategy-performance";
+import { firstInvalidSettingsSection, StrategySettingsPanels, type StrategySettingsSection } from "./strategy-settings-panels";
 import { NewStrategyHeader, SettingsFooter, StrategyHeader, StrategyShell, type HeaderTab } from "./strategy-shell";
 import { autoStrategyName } from "./strategy-summary";
 
@@ -99,6 +100,7 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
   /** The deposit wallet derived for this strategy; kept so a retry after a failed save does not derive a second one. */
   const [created, setCreated] = useState<Wallet | undefined>();
   const [tab, setTab] = useState<HeaderTab>(editing ? (target.tab === undefined || target.tab === "preview" ? "overview" : target.tab) : "settings");
+  const [settingsSection, setSettingsSection] = useState<StrategySettingsSection>("source");
   const [previewOpen, setPreviewOpen] = useState(target.tab === "preview");
   const [discarding, setDiscarding] = useState(false);
   const [discardingDraft, setDiscardingDraft] = useState(false);
@@ -252,6 +254,8 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
     const { input } = buildInput({ ...form, enabled, name });
     if (!input || forwardBlocked) {
       // The footer says how many fields need attention and the first one takes focus: a toast would only cover the buttons.
+      const first = saved && firstInvalidSettingsSection(found);
+      if (first) setSettingsSection(first);
       setFailedSaves((n) => n + 1);
       return;
     }
@@ -293,7 +297,10 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
     if (failedSaves === 0) return;
     const timer = window.setTimeout(() => {
       const body = bodyRef.current;
-      const el = body?.querySelector<HTMLElement>('[aria-invalid="true"]') ?? body?.querySelector<HTMLElement>('[data-invalid="true"]');
+      const el =
+        body?.querySelector<HTMLElement>('[aria-invalid="true"]') ??
+        body?.querySelector<HTMLElement>('[data-invalid="true"] :is(input, button, select, textarea)') ??
+        body?.querySelector<HTMLElement>("[data-strategy-settings-panel]");
       el?.scrollIntoView({ block: "center", behavior: "smooth" });
       el?.focus({ preventScroll: true });
     }, 150);
@@ -325,16 +332,55 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
       <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-primary" />
       {t("strategies.dialog.unsavedChanges")}
     </p>
+  ) : saved && !offer ? (
+    <p className="flex items-center gap-2 text-muted-foreground">
+      <CheckIcon className="size-4 shrink-0" aria-hidden="true" />
+      {t("strategies.dialog.noUnsavedChanges")}
+    </p>
   ) : null;
 
   const current = live ?? saved;
   const savedDraft = saved ? draftFromStrategy(saved) : undefined;
   const sharedWith = current ? strategies.filter((o) => o.id !== current.id && o.walletId === current.walletId).length : 0;
+  const settingsProps = {
+    draft: form,
+    baseline: formBaseline,
+    errors,
+    wallets,
+    baskets: chainBaskets,
+    chain,
+    otherPercent,
+    stocks,
+    stockWaits: current?.state.stockWaits ?? [],
+    canChooseAddress,
+    canDeriveAddress: canDerive,
+    newAddressChains,
+    gasTopUp,
+    onChange: change,
+    notice: (
+      <DraftNotice
+        state={draftNoticeState(offer, restored && dirty, autosave.status)}
+        hasSaved={Boolean(saved)}
+        changesRouting={routing}
+        onUse={() => {
+          if (stored) fillFrom(stored.values);
+          setOffer(null);
+        }}
+        onDiscard={discardDraft}
+        onKeepMine={autosave.keepMine}
+        onTakeOther={() => {
+          const other = autosave.takeOther(sanitizeStrategyDraft);
+          if (other) fillFrom(other.values);
+        }}
+      />
+    ),
+  };
   return (
     <>
       <StrategyShell
         onOpenChange={(open) => !open && requestClose()}
         tab={tab}
+        splitSettings={Boolean(current)}
         onTabChange={(v) => setTab(v as HeaderTab)}
         bodyRef={bodyRef}
         header={
@@ -364,7 +410,7 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
                 )
               }
             >
-              <Button variant="outline" onClick={requestClose}>
+              <Button variant={saved ? "ghost" : "outline"} onClick={requestClose}>
                 {atRisk ? t("common.cancel") : t("common.close")}
               </Button>
               <Button onClick={() => void submit()} loading={pending} disabled={Boolean(saved) && !dirty}>
@@ -398,40 +444,19 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
             </TabsContent>
           </>
         )}
-        <TabsContent value="settings" className="mt-0">
-          <StrategyFields
-            draft={form}
-            baseline={formBaseline}
-            errors={errors}
-            wallets={wallets}
-            baskets={chainBaskets}
-            chain={chain}
-            otherPercent={otherPercent}
-            stocks={stocks}
-            stockWaits={current?.state.stockWaits ?? []}
-            canChooseAddress={canChooseAddress}
-            canDeriveAddress={canDerive}
-            newAddressChains={newAddressChains}
-            gasTopUp={gasTopUp}
-            onChange={change}
-            notice={
-              <DraftNotice
-                state={draftNoticeState(offer, restored && dirty, autosave.status)}
-                hasSaved={Boolean(saved)}
-                changesRouting={routing}
-                onUse={() => {
-                  if (stored) fillFrom(stored.values);
-                  setOffer(null);
-                }}
-                onDiscard={discardDraft}
-                onKeepMine={autosave.keepMine}
-                onTakeOther={() => {
-                  const other = autosave.takeOther(sanitizeStrategyDraft);
-                  if (other) fillFrom(other.values);
-                }}
-              />
-            }
-          />
+        <TabsContent value="settings" className={current ? "mt-0 h-full" : "mt-0"}>
+          {current ? (
+            <StrategySettingsPanels
+              {...settingsProps}
+              section={settingsSection}
+              onSectionChange={(section) => {
+                bodyRef.current?.scrollTo({ top: 0 });
+                setSettingsSection(section);
+              }}
+            />
+          ) : (
+            <StrategyFields {...settingsProps} />
+          )}
         </TabsContent>
       </StrategyShell>
       <ConfirmDialog

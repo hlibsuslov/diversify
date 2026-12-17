@@ -1262,6 +1262,7 @@ export const en = {
       newSubtitle: "Set aside part of each deposit and buy a basket on a schedule.",
       replanNotice: "The strategy holds {amount}. Buys not made yet will be planned again on the new basket when you save.",
       unsavedChanges: "Unsaved changes",
+      noUnsavedChanges: "No unsaved changes",
       fieldsNeedAttention: "{count} field needs attention | {count} fields need attention",
       discardTitle: "Discard your changes?",
       discardDesc: "What you changed in this strategy has not been saved.",
@@ -1539,7 +1540,7 @@ export const en = {
       potReaches: "The pot is spent once it reaches this amount.",
     },
     glance: { whyWaiting: "Why it waits", toGo: "{amount} to go" },
-    form: { sections: "Settings sections", edited: "edited", hasError: "needs attention" },
+    form: { sections: "Settings sections", general: "General", edited: "edited", hasError: "needs attention" },
   },
   baskets: {
     card: {

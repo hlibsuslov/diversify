@@ -1,5 +1,6 @@
 import { expect, type Locator, type Page } from "@playwright/test";
 import type { Locale } from "../../src/lib/i18n/core.ts";
+import type { StrategySettingsSection } from "../../src/features/strategies/strategy-settings-panels.tsx";
 import { t, tPattern } from "./i18n.ts";
 
 export type PageName = "home" | "strategies" | "wallets" | "activity" | "settings";
@@ -36,4 +37,15 @@ export async function goTo(page: Page, name: PageName, locale: Locale = "en"): P
 /** Waits until `name` is the current page of the main navigation. */
 export async function expectCurrentPage(page: Page, name: PageName, locale: Locale = "en"): Promise<void> {
   await expect(mainNav(page, locale).getByRole("link", { name: t(`nav.${name}`, undefined, locale) })).toHaveAttribute("aria-current", "page");
+}
+
+/** Selects a section of the saved strategy editor on either desktop or mobile. */
+export async function chooseStrategySection(dialog: Locator, section: StrategySettingsSection, locale: Locale = "en"): Promise<void> {
+  const label = t("strategies.form.sections", undefined, locale);
+  const mobile = dialog.getByRole("combobox", { name: label, exact: true });
+  if (await mobile.isVisible()) {
+    await mobile.selectOption(section);
+  } else {
+    await dialog.getByRole("navigation", { name: label }).locator(`button[value="${section}"]`).click();
+  }
 }
