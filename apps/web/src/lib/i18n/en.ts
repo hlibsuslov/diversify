@@ -1168,6 +1168,7 @@ export const en = {
       recommended: "Recommended",
       safest: "Safest",
       nextShort: { now: "Now", at: "{when} · {span}" },
+      gauge: { buys: "buys", waits: "waits" },
       scale: { pre: "Pre", regular: "Market", post: "After", overnight: "Night", closed: "Sat–Sun" },
       legend: { reference: "share price", dex: "DEX price", waits: "waits", now: "now" },
       protects: "Protects the price",

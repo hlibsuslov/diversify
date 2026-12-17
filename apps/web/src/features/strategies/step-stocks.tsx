@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 import { CheckIcon } from "lucide-react";
 import { RadioGroup } from "radix-ui";
-import type { PolicyBuyMode, PricingPolicy, ReferenceCoverage, StockWait } from "@diversify/shared";
+import type { PricingPolicy, ReferenceCoverage, StockWait } from "@diversify/shared";
 import { Badge } from "@/components/ui/badge";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -20,7 +20,9 @@ import {
   SAFEST_POLICIES,
   type NextBuy,
 } from "./policy-model";
-import { nowOnSchedule, SCHEDULE, scheduleOf } from "./policy-schedule";
+import { nowOnSchedule } from "./policy-schedule";
+import { ScheduleKey, ScheduleStrip } from "./policy-strip";
+import { PremiumGauge } from "./premium-gauge";
 import type { DraftErrors, StrategyDraft } from "./strategy-draft";
 import { PercentField } from "./step-fields";
 import { Decision } from "./step-section";
@@ -42,31 +44,6 @@ interface CardProps {
   /** Still waiting for the market status: the strip and the time are placeholders. */
   pending: boolean;
   now: Date;
-}
-
-const FILL: Record<PolicyBuyMode, string> = {
-  reference: "bg-primary",
-  // Stripes: it buys, but at the DEX price (no share price to check against).
-  dex: "bg-[repeating-linear-gradient(135deg,var(--color-primary)_0_3px,transparent_3px_6px)] opacity-70",
-  waits: "bg-foreground/10",
-};
-
-/** What a policy does across a day and a weekend, as coloured parts of one strip (see policy-schedule.ts), with the market's "now". */
-function ScheduleStrip({ policy, coverage, marker }: { policy: PricingPolicy; coverage: ReferenceCoverage; marker: number }) {
-  return (
-    <span aria-hidden="true" className="relative flex h-2.5 w-full gap-0.5">
-      {scheduleOf(policy, coverage).map((s) => (
-        <span
-          key={s.phase}
-          data-phase={s.phase}
-          data-mode={s.mode}
-          style={{ flexGrow: s.width }}
-          className={cn("h-full basis-0 first:rounded-l-full last:ml-1.5 last:rounded-r-full", s.phase === "closed" && "rounded-l-full", FILL[s.mode])}
-        />
-      ))}
-      <span className="absolute -top-1 -bottom-1 w-0.5 rounded-full bg-foreground" style={{ left: `calc(${(marker * 100).toFixed(2)}% - 1px)` }} />
-    </span>
-  );
 }
 
 /**
@@ -111,33 +88,8 @@ function PolicyCard({ policy, next, coverage, marker, pending, now }: CardProps)
   );
 }
 
-/** The strip's scale and legend, once above the cards: the parts of the day, and what the fills mean. */
-function ScheduleKey() {
-  const t = useT();
-  return (
-    <div aria-hidden="true" className="flex flex-col gap-1.5 px-3.5 text-[11px] leading-none text-muted-foreground">
-      <span className="flex w-full gap-0.5">
-        {SCHEDULE.map((s) => (
-          <span key={s.phase} style={{ flexGrow: s.hours }} className="basis-0 truncate last:ml-1.5">
-            {t(`strategies.stockPolicy.scale.${s.phase}`)}
-          </span>
-        ))}
-      </span>
-      <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
-        {(["reference", "dex", "waits"] as const).map((mode) => (
-          <span key={mode} className="flex items-center gap-1">
-            <span className={cn("h-2 w-3.5 rounded-full", FILL[mode])} />
-            {t(`strategies.stockPolicy.legend.${mode}`)}
-          </span>
-        ))}
-        <span className="flex items-center gap-1">
-          <span className="h-3 w-0.5 rounded-full bg-foreground" />
-          {t("strategies.stockPolicy.legend.now")}
-        </span>
-      </span>
-    </div>
-  );
-}
+/** The example a premium limit is drawn with when none of the strategy's stocks waits on one: pre-market IBMx, 3.2% over the share. */
+const EXAMPLE_PREMIUM = { symbol: "IBMx", premiumPct: 3.2 };
 
 /** The percent in a field as a number; null for blank or text that is not one. */
 function percentOf(text: string): number | null {
@@ -171,6 +123,7 @@ export function StepStocks({ draft, errors, stocks, waits, onChange }: Props) {
   );
   const marker = useMemo(() => nowOnSchedule(new Date(minute * 60_000)), [minute]);
   const live = livePremium(waits);
+  const limit = percentOf(draft.stockPremium);
 
   return (
     <Decision id={sectionId("stocks")} title={t("strategies.stockPolicy.title")}>
@@ -199,17 +152,13 @@ export function StepStocks({ draft, errors, stocks, waits, onChange }: Props) {
         <PercentField
           id="s-stock-premium"
           label={t("strategies.costs.premium")}
-          help={
-            <>
-              {t("strategies.help.stockPremium")}
-              <span className="mt-1 block text-foreground">{premiumExample(live, percentOf(draft.stockPremium))}</span>
-            </>
-          }
+          help={t("strategies.help.stockPremium")}
           placeholder={t("strategies.fields.noLimit")}
           value={draft.stockPremium}
           error={errors.stockPremium}
           onChange={(stockPremium) => onChange({ stockPremium })}
         />
+        {limit !== null && limit > 0 && <PremiumGauge limit={limit} sample={live ?? EXAMPLE_PREMIUM} text={premiumExample(live, limit)} />}
         {draft.pricingPolicy === "ANY_TIME_DEX" && (
           <PercentField
             id="s-stock-last-close"

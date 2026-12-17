@@ -1166,6 +1166,7 @@ export const uk: typeof en = {
       recommended: "Рекомендовано",
       safest: "Найбезпечніше",
       nextShort: { now: "Зараз", at: "{when} · {span}" },
+      gauge: { buys: "купує", waits: "чекає" },
       scale: { pre: "До", regular: "Ринок", post: "Після", overnight: "Ніч", closed: "Сб–Нд" },
       legend: { reference: "ціна акції", dex: "ціна DEX", waits: "чекає", now: "зараз" },
       protects: "Що захищає ціну",

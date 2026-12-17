@@ -147,19 +147,24 @@ test("each card says when the next buy could run: now, or at a time in UTC with 
   });
 });
 
-test("the premium limit sits with the policy and an example: the strategy's own stock when one waits, a made-up one otherwise", async ({ page }) => {
+test("the premium limit is drawn as a scale with the strategy's own stock on it: waits over the limit, buys under it", async ({ page }) => {
   const dialog = await openSettings(page);
+  const verdict = (word: "buys" | "waits") => dialog.getByText(`→ ${t(`strategies.stockPolicy.gauge.${word}`)}`, { exact: true });
 
   await test.step("TSLAx trades 3.2% above its share: with the limit at 2% it waits, at 4% it buys", async () => {
     await expect(premium(dialog)).toHaveValue("2");
-    await expect(dialog.getByText(t("strategies.stockPolicy.liveWaits", { symbol: "TSLAx", premium: "3.2%", limit: "2%", needed: "4%" }))).toBeVisible();
+    await expect(dialog.getByText("TSLAx 3.2%", { exact: true })).toBeVisible();
+    await expect(verdict("waits")).toBeVisible();
+    // The same in words, for a screen reader.
+    await expect(dialog.getByText(t("strategies.stockPolicy.liveWaits", { symbol: "TSLAx", premium: "3.2%", limit: "2%", needed: "4%" }))).toBeAttached();
     await premium(dialog).fill("4");
-    await expect(dialog.getByText(t("strategies.stockPolicy.liveBuys", { symbol: "TSLAx", premium: "3.2%", limit: "4%" }))).toBeVisible();
+    await expect(verdict("buys")).toBeVisible();
+    await expect(dialog.getByText(t("strategies.stockPolicy.liveBuys", { symbol: "TSLAx", premium: "3.2%", limit: "4%" }))).toBeAttached();
   });
 
-  await test.step("a blank limit goes back to the fixed example", async () => {
+  await test.step("a blank limit checks no premium: no scale", async () => {
     await premium(dialog).fill("");
-    await expect(dialog.getByText(t("strategies.stockPolicy.example"))).toBeVisible();
+    await expect(dialog.getByText("TSLAx 3.2%", { exact: true })).toHaveCount(0);
   });
 });
 
@@ -330,7 +335,8 @@ test("the strategy's overview says its policy, why stocks wait and when the next
   await expect(summary.getByText(t("strategies.stockWait.premium", { symbol: "TSLAx", premium: "3.2%", limit: "2%" }))).toBeVisible();
 
   const readiness = dialog.getByRole("region", { name: t("strategies.readiness.title") });
-  await expect(readiness.getByText(t("strategies.stockPolicy.next.reference"))).toBeVisible();
+  await expect(readiness.getByText(t("strategies.stockPolicy.nextShort.now"), { exact: true })).toBeVisible();
+  await expect(readiness.getByText(t("strategies.stockPolicy.next.reference"))).toBeAttached();
   // The token set aside says its numbers, and under buying at once the session is never the reason.
   await readiness.getByText(t("strategies.readiness.label.deferred")).click();
   await expect(readiness.getByText(t("strategies.readiness.hold.premium", { premium: "3.2%", limit: "2%" }))).toBeVisible();

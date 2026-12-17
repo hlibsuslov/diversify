@@ -1,4 +1,3 @@
-import { ClockIcon } from "lucide-react";
 import type { AssetReadiness, AssetReadinessState, Strategy } from "@diversify/shared";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ExpandableDetails } from "@/components/common/expandable-details";
@@ -8,7 +7,11 @@ import { useStrategyReadiness } from "@/hooks/use-strategies";
 import { formatUsd, timeUntil } from "@/lib/format";
 import { useT } from "@/lib/i18n";
 import { basketStatus, READINESS_STATUS, readinessGroups } from "./overview-model";
-import { holdDetail, nextBuyOfWindow, nextBuyText } from "./policy-model";
+import { useMarketClock } from "@/hooks/use-market";
+import { cn } from "@/lib/utils";
+import { holdDetail, nextBuyOfWindow, nextBuyShort, nextBuyText } from "./policy-model";
+import { nowOnSchedule } from "./policy-schedule";
+import { ScheduleStrip } from "./policy-strip";
 
 /** One token behind a reason: its icon and symbol, what the next batch plans for it or when it is checked again. */
 function TokenRow({ strategy, asset }: { strategy: Strategy; asset: AssetReadiness }) {
@@ -42,6 +45,7 @@ function TokenRow({ strategy, asset }: { strategy: Strategy; asset: AssetReadine
 export function TokenReadiness({ strategy }: { strategy: Strategy }) {
   const t = useT();
   const { data, isPending, isError } = useStrategyReadiness(strategy.id);
+  const clock = useMarketClock();
   if (isPending)
     return (
       <div className="flex flex-col gap-3" role="status" aria-label={t("strategies.readiness.title")}>
@@ -102,10 +106,16 @@ export function TokenReadiness({ strategy }: { strategy: Strategy }) {
           )}
         </div>
         {stockNext && (
-          <p className="flex items-start gap-1.5 text-xs leading-snug text-muted-foreground">
-            <ClockIcon className="mt-px size-3.5 shrink-0" aria-hidden="true" />
-            <span>{nextBuyText(stockNext, new Date())}</span>
-          </p>
+          <div className="flex flex-col gap-1.5 pt-1">
+            <p className="flex items-center justify-between gap-3 text-xs text-muted-foreground">
+              <span>{t("strategies.stockWait.label")}</span>
+              <span aria-hidden="true" className={cn("tabular-nums", stockNext.now && "font-medium text-foreground")}>
+                {nextBuyShort(stockNext, clock.now)}
+              </span>
+              <span className="sr-only">{nextBuyText(stockNext, clock.now)}</span>
+            </p>
+            {clock.coverage && <ScheduleStrip policy={strategy.pricingPolicy} coverage={clock.coverage} marker={nowOnSchedule(clock.now)} />}
+          </div>
         )}
         {/* Everything ready is the one message; otherwise the reasons below say it, each with its count. */}
         {status === "ready" && <FinancialStatus state="ready">{t("strategies.readiness.allReady")}</FinancialStatus>}
