@@ -139,9 +139,15 @@ function ChainPicker({ chains, value, onChange }: { chains: ChainKey[]; value: C
   const t = useT();
   if (chains.length <= 4) {
     return (
-      <SegmentedControl role="radiogroup" aria-label={t("wallets.chainLabel")} value={value} onValueChange={(v) => onChange(v as ChainKey)} className="w-full">
+      <SegmentedControl
+        role="radiogroup"
+        aria-label={t("wallets.chainLabel")}
+        value={value}
+        onValueChange={(v) => onChange(v as ChainKey)}
+        className="h-auto w-full rounded-full p-1"
+      >
         {chains.map((key) => (
-          <SegmentedControlItem key={key} value={key} className="flex-auto gap-2 px-1.5 @sm:flex-1 @sm:px-2">
+          <SegmentedControlItem key={key} value={key} className="h-10 flex-auto gap-2 rounded-full px-2 text-[13px] @sm:flex-1 @sm:px-4 @sm:text-[15px]">
             {/* On a narrow card the name alone fits; the icon comes back once there is room for both. */}
             <span className="hidden @sm:inline-flex">
               <ChainIcon chain={key} size={18} />
