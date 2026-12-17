@@ -1,6 +1,6 @@
 import { buysWithoutReference, NATIVE, toFloat, type ChainKey, type Token } from "@diversify/shared";
 import type { ChainDriver, FeeLevel, SwapQuote } from "../chains/types.ts";
-import type { StrategyRow } from "../db/store.ts";
+import type { AssetHoldDetail, StrategyRow } from "../db/store.ts";
 import type { TokenCatalog } from "../tokens/catalog.ts";
 import type { FailureClass } from "./failure.ts";
 import { buyFee, usdText } from "./fees.ts";
@@ -16,7 +16,7 @@ import type { PriceService } from "./prices.ts";
 
 /** What waits after a buy went back to the pot: its token (the rest of the basket goes on), or the whole strategy. */
 export type Hold =
-  | { scope: "asset"; code: string; class: FailureClass; untilMs?: number }
+  | { scope: "asset"; code: string; class: FailureClass; untilMs?: number; detail?: AssetHoldDetail }
   | { scope: "strategy"; cooldownMs: number }
   /** Nothing new waits: the token was already set aside when the buy came due. */
   | { scope: "none" };
@@ -67,6 +67,17 @@ const refuse = (
   ...(why ? { check: why.check, ...(why.nextCheckAt !== undefined ? { nextCheckAt: why.nextCheckAt } : {}) } : {}),
 });
 
+/**
+ * A buy refused because the aggregator pays less than our own prices say may only be too small: a route's fixed costs (an account,
+ * a hop's minimum fee) weigh more on a tiny buy. When the shortfall is a few cents on a small buy, about the buy at which that cost
+ * stays within the limit; null when it doesn't look like a fixed cost (a large buy, a large shortfall: the price itself is off).
+ */
+export function smallBuyMinimum(inUsd: number, outUsd: number, maxImpactBps: number): number | null {
+  const shortfall = inUsd - outUsd;
+  if (!(shortfall > 0) || inUsd > 25 || shortfall > 1) return null;
+  return Math.ceil((shortfall / (maxImpactBps / 10_000)) * 100) / 100;
+}
+
 export interface QuoteCheckInput {
   chain: ChainKey;
   quote: SwapQuote;
@@ -109,8 +120,16 @@ export async function checkQuote(deps: { prices: PriceService; catalog: TokenCat
       deps.prices.valueUsd(i.chain, quote.assetOut, quote.expectedOut).catch(() => null),
     ]);
     if (inUsd !== null && outUsd !== null && inUsd > 0 && outUsd < inUsd * (1 - i.maxImpactBps / 10_000)) {
-      const reason = `Quote pays $${outUsd.toFixed(2)} for $${inUsd.toFixed(2)}, more than ${(i.maxImpactBps / 100).toFixed(2)}% below our own prices`;
-      return refuse("independent_price", reason, { scope: "asset", code: "independent_price", class: "market" });
+      const minUsd = smallBuyMinimum(inUsd, outUsd, i.maxImpactBps);
+      const reason =
+        `Quote pays $${outUsd.toFixed(2)} for $${inUsd.toFixed(2)}, more than ${(i.maxImpactBps / 100).toFixed(2)}% below our own prices` +
+        (minUsd !== null ? `; on a buy this small that is the route's fixed cost: about $${minUsd.toFixed(2)} or more per buy would pass` : "");
+      return refuse("independent_price", reason, {
+        scope: "asset",
+        code: "independent_price",
+        class: "market",
+        ...(minUsd !== null ? { detail: { minUsd } } : {}),
+      });
     }
   }
 
@@ -129,14 +148,20 @@ export async function checkQuote(deps: { prices: PriceService; catalog: TokenCat
     const strategy = i.strategy;
     // A conversion carries the premium its owner confirmed; a strategy's buy, the strategy's own limit.
     const maxPremium = i.maxPremiumPct !== undefined ? i.maxPremiumPct : (strategy?.stockRules?.maxPremiumPct ?? null);
-    if (stock && maxPremium !== null && i.usdIn !== null) {
+    // ANY_TIME_DEX's optional guard for the hours without a share price: the DEX price against the share's last close.
+    const maxOverClose = strategy && buysWithoutReference(strategy.pricingPolicy) ? (strategy.stockRules.maxLastClosePremiumPct ?? null) : null;
+    if (stock && (maxPremium !== null || maxOverClose !== null) && i.usdIn !== null) {
       // The strategy's pricing policy (shared/pricing-policy.ts) decides what counts as a current reference and when; outside the
       // sessions it buys in, the reference service says so (session_closed, with the next session). The legacy "last_close"
       // fallback is read from the old rule and only with an any-time policy; no policy offers it any more. Without a strategy (a
       // conversion) the reference must simply be current.
       const allowLastClose = strategy?.stockRules.closedMarket === "last_close" && strategy.pricingPolicy === "TWENTY_FOUR_SEVEN_VERIFIED";
       const ref = await deps.catalog
-        .stockReference(i.chain, i.token.address, { allowLastClose, ...(strategy ? { policy: strategy.pricingPolicy } : {}), maxSpreadPct: maxPremium })
+        .stockReference(i.chain, i.token.address, {
+          allowLastClose,
+          ...(strategy ? { policy: strategy.pricingPolicy } : {}),
+          ...(maxPremium !== null ? { maxSpreadPct: maxPremium } : {}),
+        })
         .catch(() => null);
       // ANY_TIME_DEX: no current share price (night, weekends) is no reason to wait; the buy goes at the DEX price. Two sources
       // that disagree or a pending corporate action still stop it: those say a price is wrong, not that there is none.
@@ -164,7 +189,31 @@ export async function checkQuote(deps: { prices: PriceService; catalog: TokenCat
           { check: why?.check ?? "reference_price", nextCheckAt: why?.untilMs },
         );
       }
-      if (ref !== null) {
+      if (ref === null && dexPrice && maxOverClose !== null) {
+        // The last close of the share (at most four days old), read the way the older last-close rule did; none known: the buy goes
+        // on, guarded as ANY_TIME_DEX always is (the guard can only hold back, never vouch).
+        const close = await deps.catalog
+          .stockReference(i.chain, i.token.address, { allowLastClose: true, policy: "TWENTY_FOUR_SEVEN_VERIFIED" })
+          .catch(() => null);
+        if (close !== null) {
+          const shares = toFloat(quote.expectedOut, i.token.decimals) * close.unitsPerToken;
+          const overClosePct = Math.round((i.usdIn / shares / close.priceUsd - 1) * 10_000) / 100;
+          if (overClosePct > maxOverClose) {
+            const reason = `${stock.ticker}: DEX price is ${overClosePct.toFixed(2)}% above the last close ($${close.priceUsd.toFixed(2)}), limit ${maxOverClose}% while no current share price exists`;
+            return refuse(
+              "premium",
+              reason,
+              { scope: "asset", code: "last_close_premium", class: "market", detail: { premiumPct: overClosePct } },
+              reason,
+              undefined,
+              {
+                check: "premium",
+              },
+            );
+          }
+        }
+      }
+      if (ref !== null && maxPremium !== null) {
         const shares = toFloat(quote.expectedOut, i.token.decimals) * ref.unitsPerToken;
         const premiumPct = (i.usdIn / shares / ref.priceUsd - 1) * 100;
         reference = {
@@ -178,7 +227,16 @@ export async function checkQuote(deps: { prices: PriceService; catalog: TokenCat
         };
         if (premiumPct > maxPremium) {
           const reason = `${stock.ticker}: DEX price is ${premiumPct.toFixed(2)}% above the share price ($${ref.priceUsd.toFixed(2)}), limit ${maxPremium}%`;
-          return refuse("premium", reason, { scope: "asset", code: "premium", class: "market" }, reason, reference, { check: "premium" });
+          return refuse(
+            "premium",
+            reason,
+            { scope: "asset", code: "premium", class: "market", detail: { premiumPct: reference.premiumPct } },
+            reason,
+            reference,
+            {
+              check: "premium",
+            },
+          );
         }
       }
     }

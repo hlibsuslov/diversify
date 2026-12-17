@@ -4,6 +4,7 @@ import {
   catchUpOf,
   CHAINS,
   DEFAULT_CROSS_CHAIN,
+  DEFAULT_PRICING_POLICY,
   eventCategory,
   type EventCategory,
   defaultSources,
@@ -61,6 +62,7 @@ export function defaultSettings(): Omit<Settings, "liveAllowedByEnv"> {
     maxDepositAgeSec: 86_400,
     globalMaxTradeUsd: null,
     globalDailyCapUsd: null,
+    defaultPricingPolicy: DEFAULT_PRICING_POLICY,
     gasTopUp: { enabled: true, refillMultiple: 3 },
     crossChain: { ...DEFAULT_CROSS_CHAIN },
     venues: { jupiterOrder: { enabled: false, minAdvantageBps: 50 }, uniswapApi: { enabled: false, minAdvantageBps: 50 } },
@@ -973,13 +975,27 @@ export class Store {
   putAssetStatus(s: AssetStatusRow): void {
     this.db
       .prepare(
-        `INSERT INTO asset_status (chain, asset, state, reason_code, reason, error_class, failures, next_check_at, last_failure_at, last_success_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO asset_status (chain, asset, state, reason_code, reason, error_class, failures, next_check_at, last_failure_at, last_success_at, updated_at, detail)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (chain, asset) DO UPDATE SET state = excluded.state, reason_code = excluded.reason_code, reason = excluded.reason,
            error_class = excluded.error_class, failures = excluded.failures, next_check_at = excluded.next_check_at,
-           last_failure_at = excluded.last_failure_at, last_success_at = excluded.last_success_at, updated_at = excluded.updated_at`,
+           last_failure_at = excluded.last_failure_at, last_success_at = excluded.last_success_at, updated_at = excluded.updated_at,
+           detail = excluded.detail`,
       )
-      .run(s.chain, s.asset, s.state, s.reasonCode, s.reason, s.errorClass, s.failures, s.nextCheckAt, s.lastFailureAt, s.lastSuccessAt, s.updatedAt);
+      .run(
+        s.chain,
+        s.asset,
+        s.state,
+        s.reasonCode,
+        s.reason,
+        s.errorClass,
+        s.failures,
+        s.nextCheckAt,
+        s.lastFailureAt,
+        s.lastSuccessAt,
+        s.updatedAt,
+        s.detail && Object.keys(s.detail).length ? JSON.stringify(s.detail) : null,
+      );
   }
   /** Buys of a strategy created and confirmed since `since` (ISO): what the retry-storm check compares. */
   buyOutcomesSince(strategyId: string, since: string): { created: number; confirmed: number } {
@@ -1569,6 +1585,25 @@ export interface AssetStatusRow {
   lastFailureAt: string | null;
   lastSuccessAt: string | null;
   updatedAt: string;
+  /** The numbers behind the hold, where it has some (see AssetHoldDetail). */
+  detail?: AssetHoldDetail | null;
+}
+/** premium: the premium found over the share price, %. independent_price: about the smallest buy that would pass, USD. */
+export interface AssetHoldDetail {
+  premiumPct?: number;
+  minUsd?: number;
+}
+function holdDetail(v: unknown): AssetHoldDetail | null {
+  if (typeof v !== "string" || v === "") return null;
+  try {
+    const o = JSON.parse(v) as Record<string, unknown>;
+    const out: AssetHoldDetail = {};
+    if (typeof o.premiumPct === "number" && Number.isFinite(o.premiumPct)) out.premiumPct = o.premiumPct;
+    if (typeof o.minUsd === "number" && Number.isFinite(o.minUsd)) out.minUsd = o.minUsd;
+    return out;
+  } catch {
+    return null;
+  }
 }
 function assetStatusRow(r: Row): AssetStatusRow {
   return {
@@ -1583,6 +1618,7 @@ function assetStatusRow(r: Row): AssetStatusRow {
     lastFailureAt: str(r.last_failure_at),
     lastSuccessAt: str(r.last_success_at),
     updatedAt: String(r.updated_at),
+    detail: holdDetail(r.detail),
   };
 }
 

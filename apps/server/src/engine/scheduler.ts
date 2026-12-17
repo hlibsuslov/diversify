@@ -24,6 +24,7 @@ import { buyFee, feeFloor, legFloor, minBuyUsd, usdText, type AssetFee } from ".
 import { plannedTransfers } from "./delivery.ts";
 import { stockLegWaits, utcMinute } from "./market-hours.ts";
 import { stockWindow } from "./pricing-policy.ts";
+import { stockWaits } from "./stock-waits.ts";
 import { readOwed, writeOwed } from "./owed.ts";
 import { finishClosing } from "./lifecycle.ts";
 import { allocationFingerprint, configFingerprint, staleReservations } from "./replan.ts";
@@ -324,6 +325,7 @@ export class BatchScheduler {
       nextRunAt,
       lastBatchAt: last,
       waitingReason: this.waiting.get(s.id) ?? null,
+      stockWaits: stockWaits(this.store, this.health ?? null, s, this.catalog.references.coverage(), now),
     };
   }
 
@@ -525,6 +527,9 @@ export class BatchScheduler {
       }
       const pot = await this.potOf(s, list, false);
       if (!pot.usdByAsset) continue;
+      // Kept for a token whose buys were too small for the price check: it waits until what is kept reaches the size that passes.
+      const floorUsd = this.sizeFloor(s, bought);
+      if (floorUsd !== null && !joins?.tokens.has(token) && [...pot.usdByAsset.values()].reduce((a, b) => a + b, 0) < floorUsd) continue;
       const fees = await this.assetFees(s, pot.usdByAsset);
       if (typeof fees === "string") continue;
       const along = joins?.tokens.has(token) ? joins.assets : null;
@@ -543,7 +548,7 @@ export class BatchScheduler {
    */
   private actualToken(s: StrategyRow, item: Pick<BasketItem, "token" | "alternatives">): string | null {
     if (!this.health) return item.token;
-    return representations(item).find((t) => !this.health!.blocked(s.chain, t)) ?? null;
+    return representations(item).find((t) => !this.health!.blockedFor(s.chain, t, s)) ?? null;
   }
 
   private async planFree(s: StrategyRow, group: PotGroup, force: boolean, ownerForced: boolean, keep: boolean): Promise<BatchPlan | string> {
@@ -656,6 +661,14 @@ export class BatchScheduler {
         input = { ...input, maxLegs: n };
         legs = splitBatch(input);
       }
+    }
+    // A token whose last buy was too small for the price check (the route's fixed cost) is held, like a leg below the fee floor,
+    // until its share reaches the size that check said would pass: asking again sooner only fails again.
+    if (hold && batchUsd !== null) {
+      legs = legs.map((l) => {
+        const floorUsd = this.sizeFloor(s, l.token);
+        return floorUsd !== null && !l.small && (l.shareBps / 10_000) * batchUsd < floorUsd ? { ...l, small: true as const } : l;
+      });
     }
     if (!legs.length) {
       if (batchUsd === null || input.minLegUsd === null || batchUsd >= input.minLegUsd) return "Nothing to buy";
@@ -859,12 +872,21 @@ export class BatchScheduler {
     return { input: { ...input, exclude }, legs, rent: 0n, waits };
   }
 
+  /**
+   * The smallest buy of a token its last price check said would pass, USD, when that check refused it for being too small (the
+   * route's fixed cost on a tiny buy, see smallBuyMinimum); null otherwise. A confirmed buy clears it.
+   */
+  private sizeFloor(s: StrategyRow, token: string): number | null {
+    const status = this.health?.get(s.chain, token);
+    return status?.state === "unavailable" && status.reasonCode === "independent_price" ? (status.detail?.minUsd ?? null) : null;
+  }
+
   /** The basket's tokens that are set aside right now, each with why and until when (asset health). */
   private setAside(s: StrategyRow, tokens: string[]): { token: string; text: string }[] {
     if (!this.health) return [];
     const out: { token: string; text: string }[] = [];
     for (const token of tokens) {
-      const status = this.health.blocked(s.chain, token);
+      const status = this.health.blockedFor(s.chain, token, s);
       if (!status) continue;
       const symbol = this.store.getToken(s.chain, token)?.symbol ?? token.slice(0, 6);
       out.push({ token, text: `${symbol}: ${status.reason ?? status.reasonCode ?? "unavailable"}, next check ${utcMinute(new Date(status.nextCheckAt))} UTC` });

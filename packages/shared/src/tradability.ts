@@ -129,8 +129,10 @@ export const Capabilities = z.object({
     z.object({
       id: z.string(),
       configured: z.boolean(),
-      /** Whether this source prices stocks in pre-market and after-hours; none does today, so EXTENDED_HOURS buys behave like STRICT_MARKET_HOURS. */
+      /** Whether this source prices stocks in pre-market and after-hours (without one, EXTENDED_HOURS buys behave like STRICT_MARKET_HOURS). */
       extendedHours: z.boolean().default(false),
+      /** Whether it prices the share overnight (20:00 to 04:00 New York) too: the issuer's 24/5 quote, counted only while it moves. */
+      overnight: z.boolean().default(false),
       note: z.string(),
     }),
   ),

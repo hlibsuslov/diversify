@@ -54,7 +54,7 @@ export function registerDiagnosticsRoutes(r: ZodApi, app: App): void {
     if (!s) throw new HttpError(404, "not_found", "Strategy not found");
     const plan = await app.scheduler.scheduledPlan(s).catch((err: unknown) => `Waiting: ${redactSecrets(err instanceof Error ? err.message : String(err))}`);
     const minimums = await app.scheduler.tokenMinimums(s).catch(() => null);
-    return strategyReadiness(app.store, app.executor.health, s, plan, minimums);
+    return strategyReadiness(app.store, app.executor.health, s, plan, minimums, app.catalog.references.coverage());
   });
 
   r.get("/api/diagnostics/providers", { schema: { response: { 200: z.array(ProviderStatus) } } }, async () => app.providerStatus());

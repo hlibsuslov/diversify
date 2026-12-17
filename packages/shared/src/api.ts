@@ -571,8 +571,14 @@ export const StrategyInput = z.object({
        * the latest session, within maxPremiumPct. The premium check itself is never skipped.
        */
       closedMarket: z.enum(["wait", "last_close"]).default("wait"),
+      /**
+       * ANY_TIME_DEX only: when no current share price exists (night, weekends), the most the DEX price may be above the share's last
+       * close, %. Keeps a broken or drained pool from filling far off the last known price. Null: no such check (the buy is guarded
+       * by slippage, price impact and the aggregator check alone). A buy with a current share price is checked by maxPremiumPct.
+       */
+      maxLastClosePremiumPct: z.number().min(0.1).max(50).nullable().default(null),
     })
-    .default({ tradingHours: "market_hours", maxPremiumPct: 2, closedMarket: "wait" }),
+    .default({ tradingHours: "market_hours", maxPremiumPct: 2, closedMarket: "wait", maxLastClosePremiumPct: null }),
   /**
    * When and against which price tokenized stocks are bought (see PricingPolicy). Left out on a new strategy, it is
    * DEFAULT_PRICING_POLICY (ANY_TIME_DEX); left out on an edit, it follows stockRules (tradingHours and closedMarket, the older
@@ -586,6 +592,23 @@ export const StrategyInput = z.object({
 });
 export type StrategyInput = z.infer<typeof StrategyInput>;
 
+/** Why one stock token of a strategy waits (see StrategyState.stockWaits). */
+export const StockWait = z.object({
+  token: z.string(),
+  symbol: z.string().nullable(),
+  /** session: its policy waits for a session; premium: the DEX price is above the share by more than the limit; the rest as in asset health. */
+  code: z.string(),
+  reason: z.string().nullable(),
+  /** ISO time it is looked at again (the session's open, the end of a wait). */
+  nextCheckAt: z.string().nullable(),
+  /** premium: the premium found and the strategy's limit, %. */
+  premiumPct: z.number().optional(),
+  limitPct: z.number().nullable().optional(),
+  /** independent_price on a small buy: about the smallest buy that would pass, USD. */
+  minUsd: z.number().optional(),
+});
+export type StockWait = z.infer<typeof StockWait>;
+
 export const PotEntry = z.object({ asset: z.string(), symbol: z.string().nullable(), decimals: z.number().nullable(), amount: BaseUnits, usdValue: Usd });
 export const StrategyState = z.object({
   pot: z.array(PotEntry),
@@ -598,6 +621,12 @@ export const StrategyState = z.object({
   lastBatchAt: Iso.nullable(),
   /** Why the pot is waiting, if it is ("fee $0.84 > 2% of $12.10"). */
   waitingReason: z.string().nullable(),
+  /**
+   * The strategy's stock tokens that its policy and limits keep from buying now, each with why: the session (with the time it
+   * opens), a premium over the limit, no share price, a buy too small to pass the price check. Empty when none waits; absent from
+   * older servers.
+   */
+  stockWaits: z.array(StockWait).default([]),
 });
 export type StrategyState = z.infer<typeof StrategyState>;
 
@@ -1131,6 +1160,8 @@ export const Settings = z.object({
   maxDepositAgeSec: z.number().int().min(60),
   /** Upper bound for any single trade across all strategies, USD. Null = none. */
   globalMaxTradeUsd: Usd,
+  /** The pricing policy a new strategy starts on when it names none (POST /api/strategies). Saved strategies keep theirs. */
+  defaultPricingPolicy: PricingPolicy,
   /** Upper bound for all trades per UTC day, USD. Null = none. */
   globalDailyCapUsd: Usd,
   /**

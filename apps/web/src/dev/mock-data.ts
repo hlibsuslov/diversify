@@ -1074,6 +1074,7 @@ export const emptyState = (over: Partial<StrategyState> = {}): StrategyState => 
   nextRunAt: null,
   lastBatchAt: null,
   waitingReason: null,
+  stockWaits: [],
   ...over,
 });
 
@@ -1594,6 +1595,7 @@ export function buildSettings(): Settings {
     maxDepositAgeSec: 900,
     globalMaxTradeUsd: 5000,
     globalDailyCapUsd: null,
+    defaultPricingPolicy: "ANY_TIME_DEX",
     gasTopUp: { enabled: true, refillMultiple: 3 },
     crossChain: { enabled: false, maxBridgeFeePct: 0.5, minGainPct: 1 },
     venues: { jupiterOrder: { enabled: false, minAdvantageBps: 50 }, uniswapApi: { enabled: false, minAdvantageBps: 50 } },

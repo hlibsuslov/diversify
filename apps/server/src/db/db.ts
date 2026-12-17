@@ -402,6 +402,11 @@ const MIGRATIONS: string[] = [
   CREATE UNIQUE INDEX bridge_ops_source_tx ON bridge_ops (source_tx_hash) WHERE source_tx_hash IS NOT NULL;
   CREATE UNIQUE INDEX bridge_ops_message ON bridge_ops (message_hash) WHERE message_hash IS NOT NULL;
   `,
+  // asset_status.detail: the numbers behind a hold, as JSON (the premium found, the smallest buy a price check would pass), so a
+  // hold is read against each strategy's own limits instead of keeping every strategy off the token. Additive.
+  `
+  ALTER TABLE asset_status ADD COLUMN detail TEXT;
+  `,
 ];
 
 export function openDb(path: string): Db {

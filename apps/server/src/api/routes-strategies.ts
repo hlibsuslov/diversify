@@ -12,7 +12,6 @@ import {
   CHAINS,
   ChainKey,
   DEFAULT_EXECUTION_MODE,
-  DEFAULT_PRICING_POLICY,
   diffBasket,
   FundingSource,
   GasStatus,
@@ -50,6 +49,7 @@ import { addressBook } from "../engine/address-book.ts";
 import { isClosed, lifecycleOf } from "../engine/lifecycle.ts";
 import { registerLifecycleRoutes } from "./routes-lifecycle.ts";
 import { planState, registerReplanRoutes, replanAfterChange } from "./routes-replan.ts";
+import { registerPricingRoutes, releaseStaleHolds } from "./routes-pricing.ts";
 import { configFingerprint, configVersion } from "../engine/replan.ts";
 import { accountSetupTransactions, chooseDelivery, sameAddress } from "../engine/delivery.ts";
 import { buildDirectRoute } from "../engine/direct-route.ts";
@@ -297,15 +297,15 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
       requireAdmin(req);
       const chain = validateStrategy(req.body);
       assertDestinationAllowed(req, chain, { mode: "hold" }, req.body.destination);
-      // A new strategy starts on the adaptive mode and on buying at once (ANY_TIME_DEX) unless it asks for others (older ones keep
-      // what they always did).
+      // A new strategy starts on the adaptive mode and on the owner's default pricing policy (Settings → Trading; ANY_TIME_DEX until
+      // changed) unless it asks for others (older ones keep what they always did).
       const s = app.store.saveStrategy(
         null,
         chain,
         normalize(chain, {
           ...req.body,
           executionMode: req.body.executionMode ?? DEFAULT_EXECUTION_MODE,
-          ...(namesPolicy.has(req) ? {} : { pricingPolicy: DEFAULT_PRICING_POLICY }),
+          ...(namesPolicy.has(req) ? {} : { pricingPolicy: app.store.getSettings().defaultPricingPolicy }),
         }),
       );
       app.bus.log("info", "strategies", `Strategy '${s.name}' created (${s.enabled ? "enabled" : "disabled"})`);
@@ -368,6 +368,8 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
     // A change of what a plan depends on (basket, weights, how many tokens a batch buys, price and session rules, fees, DEX,
     // wallet, destination) retires the plans made before it; a new name or schedule changes nothing (replan.ts).
     if (configFingerprint(app.store, s) !== before) replanAfterChange(app, s, "a change of its configuration");
+    // Tokens set aside under the old stock pricing rules are looked at again now, not at the old rules' next check.
+    releaseStaleHolds(app, existing, s);
     return view(app.store.getStrategy(s.id)!);
   });
 
@@ -422,6 +424,7 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
 
   registerLifecycleRoutes(r, app, async (id) => view(strategyOr404(id)));
   registerReplanRoutes(r, app);
+  registerPricingRoutes(r, app);
 
   /** Spend the pot now, ignoring the schedule, minimum batch and fee guard. */
   r.post("/api/strategies/:id/run-now", { schema: { params: IdParam, response: { 200: z.object({ executions: z.number() }) } } }, async (req) => {

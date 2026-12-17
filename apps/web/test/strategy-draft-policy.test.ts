@@ -52,7 +52,10 @@ describe("the pricing policy in the strategy form", () => {
 
   it("keeps a saved last-close fallback with the any-time policy only", () => {
     const legacy = draftFromStrategy(
-      saved({ pricingPolicy: "TWENTY_FOUR_SEVEN_VERIFIED", stockRules: { tradingHours: "any", maxPremiumPct: 1, closedMarket: "last_close" } }),
+      saved({
+        pricingPolicy: "TWENTY_FOUR_SEVEN_VERIFIED",
+        stockRules: { tradingHours: "any", maxPremiumPct: 1, closedMarket: "last_close", maxLastClosePremiumPct: null },
+      }),
     );
     expect(legacy.legacyLastClose).toBe(true);
     expect(buildInput(legacy).input?.stockRules).toMatchObject({ closedMarket: "last_close" });

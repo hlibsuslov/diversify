@@ -106,7 +106,14 @@ async function preflight(app: App, s: StrategyRow): Promise<Preflight> {
     chainError: chain?.lastError ? redactSecrets(chain.lastError) : null,
     wallet: { id: w.id, address: w.address },
     funding,
-    readiness: strategyReadiness(app.store, app.executor.health, s, plan, await app.scheduler.tokenMinimums(s).catch(() => null)),
+    readiness: strategyReadiness(
+      app.store,
+      app.executor.health,
+      s,
+      plan,
+      await app.scheduler.tokenMinimums(s).catch(() => null),
+      app.catalog.references.coverage(),
+    ),
     allocation: await allocationOf(app, s, funding),
     blockers,
   };
