@@ -689,7 +689,12 @@ describe("execution mode on strategies: new ones adaptive, older ones as they we
   it("the fingerprint of a strategy that uses neither new setting is the one the previous version computed", async () => {
     const { createHash } = await import("node:crypto");
     const w = await wallet();
-    const s = await strategy(w, { executionMode: "instant", maxAssetsPerBuy: 5 });
+    // The older stock rules named outright: a strategy that names no policy now starts on ANY_TIME_DEX, a new setting.
+    const s = await strategy(w, {
+      executionMode: "instant",
+      maxAssetsPerBuy: 5,
+      stockRules: { tradingHours: "market_hours", maxPremiumPct: 2, closedMarket: "wait" },
+    });
     const row = app.store.getStrategy(s.id)!;
     // The previous version's recipe, written out: keys sorted, token and weight alone per basket item, no execution mode.
     const canonical = (v: unknown): string => {

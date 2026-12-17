@@ -55,7 +55,7 @@ describe("the strategy payload", () => {
         "name": "Blue chips · On deposit · Economy",
         "onClose": "ask",
         "percentBps": 10000,
-        "pricingPolicy": "STRICT_MARKET_HOURS",
+        "pricingPolicy": "ANY_TIME_DEX",
         "schedule": {
           "mode": "per_deposit",
         },
@@ -63,7 +63,7 @@ describe("the strategy payload", () => {
         "stockRules": {
           "closedMarket": "wait",
           "maxPremiumPct": 2,
-          "tradingHours": "market_hours",
+          "tradingHours": "any",
         },
         "triggerAssets": [
           "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48",
@@ -134,7 +134,7 @@ describe("the strategy payload", () => {
         "name": "Rotation",
         "onClose": "ask",
         "percentBps": 3750,
-        "pricingPolicy": "STRICT_MARKET_HOURS",
+        "pricingPolicy": "ANY_TIME_DEX",
         "schedule": {
           "atUtc": "03:00",
           "every": "day",
@@ -145,7 +145,7 @@ describe("the strategy payload", () => {
         "stockRules": {
           "closedMarket": "wait",
           "maxPremiumPct": 2,
-          "tradingHours": "market_hours",
+          "tradingHours": "any",
         },
         "triggerAssets": [
           "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48",
@@ -211,7 +211,7 @@ describe("the strategy payload", () => {
         "name": "Pot",
         "onClose": "ask",
         "percentBps": 10000,
-        "pricingPolicy": "STRICT_MARKET_HOURS",
+        "pricingPolicy": "ANY_TIME_DEX",
         "schedule": {
           "minBatchUsd": 40,
           "mode": "threshold",
@@ -220,7 +220,7 @@ describe("the strategy payload", () => {
         "stockRules": {
           "closedMarket": "wait",
           "maxPremiumPct": 2,
-          "tradingHours": "market_hours",
+          "tradingHours": "any",
         },
         "triggerAssets": [
           "*",

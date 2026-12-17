@@ -574,8 +574,9 @@ export const StrategyInput = z.object({
     })
     .default({ tradingHours: "market_hours", maxPremiumPct: 2, closedMarket: "wait" }),
   /**
-   * When and against which price tokenized stocks are bought (see PricingPolicy). Left out, it follows stockRules (tradingHours and
-   * closedMarket, the older form); given, it wins over them and they are stored to match. Always present on a saved strategy.
+   * When and against which price tokenized stocks are bought (see PricingPolicy). Left out on a new strategy, it is
+   * DEFAULT_PRICING_POLICY (ANY_TIME_DEX); left out on an edit, it follows stockRules (tradingHours and closedMarket, the older
+   * form); given, it wins over them and they are stored to match. Always present on a saved strategy.
    * Every policy but STRICT_MARKET_HOURS needs a premium limit (stockRules.maxPremiumPct): without one there is no price to check.
    */
   pricingPolicy: PricingPolicy.optional(),

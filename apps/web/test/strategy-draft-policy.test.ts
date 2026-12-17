@@ -17,9 +17,9 @@ const valid = (policy: PricingPolicy, over: Record<string, unknown> = {}) => ({
 });
 
 describe("the pricing policy in the strategy form", () => {
-  it("starts new strategies on the strict policy and reads a saved one by its policy", () => {
-    expect(emptyDraft().pricingPolicy).toBe("STRICT_MARKET_HOURS");
-    for (const policy of ["STRICT_MARKET_HOURS", "EXTENDED_HOURS", "ADAPTIVE", "TWENTY_FOUR_SEVEN_VERIFIED"] as const) {
+  it("starts new strategies on buying at once (ANY_TIME_DEX) and reads a saved one by its policy", () => {
+    expect(emptyDraft().pricingPolicy).toBe("ANY_TIME_DEX");
+    for (const policy of ["STRICT_MARKET_HOURS", "EXTENDED_HOURS", "ADAPTIVE", "TWENTY_FOUR_SEVEN_VERIFIED", "ANY_TIME_DEX"] as const) {
       expect(draftFromStrategy(saved({ pricingPolicy: policy })).pricingPolicy).toBe(policy);
     }
   });

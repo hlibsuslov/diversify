@@ -1,5 +1,6 @@
 import {
   CATCH_UP_PRESETS,
+  DEFAULT_PRICING_POLICY,
   defaultTriggerAssets,
   legacyHoursOf,
   NATIVE,
@@ -144,7 +145,7 @@ export const emptyDraft = (walletId = ""): StrategyDraft => ({
   feePolicy: "individual",
   maxLegFeePct: "",
   feeLevel: "economy",
-  pricingPolicy: "STRICT_MARKET_HOURS",
+  pricingPolicy: DEFAULT_PRICING_POLICY,
   stockPremium: "2",
   stockClosedMarket: "wait",
   legacyLastClose: false,

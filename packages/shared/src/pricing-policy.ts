@@ -50,5 +50,11 @@ export function stockRulesWithPolicy<R extends LegacyStockHours>(rules: R, polic
 /** Policies that mean nothing without a share price to check: they can't be saved with the premium limit turned off. */
 export const needsPremiumLimit = (policy: PricingPolicy): boolean => policy !== "STRICT_MARKET_HOURS" && policy !== "ANY_TIME_DEX";
 
+/**
+ * The policy a new strategy starts on when it names none, on every chain: the money that arrives is bought at once, at any hour
+ * (the premium is still checked whenever a current share price exists). Saved strategies keep theirs.
+ */
+export const DEFAULT_PRICING_POLICY: PricingPolicy = "ANY_TIME_DEX";
+
 /** Policies that buy a stock without a reference share price when there is none (at the DEX price). */
 export const buysWithoutReference = (policy: PricingPolicy): boolean => policy === "ANY_TIME_DEX";
