@@ -277,13 +277,20 @@ export async function checkFee(
     assetOut?: string;
     vault: boolean;
     transfers?: number;
+    /** Swaps the buy needs: 2 for a conversion and the buy of the stock from what it converted. */
+    swaps?: number;
     maxFeePct: number;
     usdIn: number;
     /** A buy of a shared fee budget (feePolicy portfolio, hybrid): its share, USD, which takes the place of maxFeePct of it. */
     allowanceUsd?: number;
   },
 ): Promise<Verdict & { feeUsd?: number | null; fee?: bigint | null }> {
-  const fee = await buyFee(i.driver, i.level, i.assetIn, { vault: i.vault, transfers: i.transfers, assetOut: i.assetOut ?? null }).catch(() => null);
+  const fee = await buyFee(i.driver, i.level, i.assetIn, {
+    vault: i.vault,
+    transfers: i.transfers,
+    assetOut: i.assetOut ?? null,
+    ...(i.swaps !== undefined ? { swaps: i.swaps } : {}),
+  }).catch(() => null);
   const feeUsd = fee === null ? null : await deps.prices.valueUsd(i.chain, NATIVE, fee).catch(() => null);
   const allowed = i.allowanceUsd ?? (i.maxFeePct / 100) * i.usdIn;
   // A fee that can't be estimated (or valued) is never taken for zero: the buy waits a little for an estimate.

@@ -579,6 +579,17 @@ export class SolanaDriver implements ChainDriver {
     return chooseQuote(pinned, order, venue.minAdvantageBps);
   }
 
+  directSkipsVenues(): boolean {
+    return this.chain === "solana" && this.orderVenue.settings().enabled;
+  }
+
+  /** USDC while the owner's order venue is on (mainnet): JupiterZ market makers quote stocks against it, never against USDT. */
+  stockHub(assetIn: string): { asset: string; minAdvantageBps: number } | null {
+    const venue = this.orderVenue.settings();
+    if (this.chain !== "solana" || !venue.enabled || toMint(assetIn) === USDC_MINT) return null;
+    return { asset: USDC_MINT, minAdvantageBps: venue.minAdvantageBps };
+  }
+
   private checkQuoteRequest(req: SwapQuoteRequest): { inputMint: string; outputMint: string } {
     this.assertJupiterAvailable();
     const inputMint = toMint(req.assetIn);

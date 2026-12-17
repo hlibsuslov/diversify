@@ -36,6 +36,7 @@ import { probeRpc } from "../chains/rpc-probe.ts";
 import { AdminError, AuthError, LEGACY_SESSION_COOKIE, SESSION_COOKIE, sha256, type Principal } from "./auth.ts";
 import { clearSessionCookie, HttpError, requireAdmin, setSessionCookie, type ZodApi } from "./http.ts";
 import { vaultStatus } from "./routes-keys.ts";
+import { NOT_CONVERSION } from "../db/store.ts";
 import pkg from "../../package.json" with { type: "json" };
 
 const Ok = z.object({ ok: z.literal(true) });
@@ -165,7 +166,7 @@ export function registerAdminRoutes(r: ZodApi, app: App): void {
         inFlight: one("SELECT COUNT(*) FROM executions WHERE status IN ('pending','quoted','simulated','signed','submitted')"),
       },
       volume24hUsd: one(
-        "SELECT COALESCE(SUM(usd_value),0) FROM executions WHERE kind IN ('auto_buy','manual_buy') AND status = 'confirmed' AND created_at >= ?",
+        `SELECT COALESCE(SUM(usd_value),0) FROM executions WHERE kind IN ('auto_buy','manual_buy') AND status = 'confirmed' AND ${NOT_CONVERSION} AND created_at >= ?`,
         since,
       ),
       fees24hUsd: one("SELECT COALESCE(SUM(fee_usd),0) FROM executions WHERE created_at >= ?", since),

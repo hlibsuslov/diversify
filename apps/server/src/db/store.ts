@@ -48,6 +48,8 @@ const str = (v: unknown) => (v === null || v === undefined ? null : String(v));
 const num = (v: unknown) => (v === null || v === undefined ? null : Number(v));
 /** Tag of tokens at CoinGecko's canonical contract that rank in the top list. */
 const TOP_TAG = "top1000";
+/** SQL: an execution that is not a conversion (engine/conversion.ts): its money is bought and counted when the stock is. */
+export const NOT_CONVERSION = "json_extract(params, '$.convertFor') IS NULL";
 
 // ---------------- settings ----------------
 
@@ -552,12 +554,14 @@ export class Store {
     sourceBatchId?: string | null;
     /** The closed strategy this money was transferred from. */
     sourceStrategyId?: string | null;
+    /** The conversion (a pot buy of another stablecoin for a stock buy) this money is the output of; one credit per conversion. */
+    convertedFrom?: string | null;
     /** The credit's id, when the caller needs to refer to it (a one-time run spends exactly this credit). */
     id?: string;
   }): boolean {
     const res = this.db
       .prepare(
-        "INSERT OR IGNORE INTO credits (id, strategy_id, wallet_id, deposit_id, source_execution_id, asset, amount, note, simulated, reserved_for, source_batch_id, source_strategy_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT OR IGNORE INTO credits (id, strategy_id, wallet_id, deposit_id, source_execution_id, asset, amount, note, simulated, reserved_for, source_batch_id, source_strategy_id, converted_from, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
       )
       .run(
         c.id ?? randomUUID(),
@@ -572,6 +576,7 @@ export class Store {
         c.reservedFor ?? null,
         c.sourceBatchId ?? null,
         c.sourceStrategyId ?? null,
+        c.convertedFrom ?? null,
         now(),
       );
     return res.changes > 0;
@@ -588,6 +593,7 @@ export class Store {
       reservedFor: str(r.reserved_for),
       sourceExecutionId: str(r.source_execution_id),
       sourceBatchId: str(r.source_batch_id),
+      convertedFrom: str(r.converted_from),
       createdAt: String(r.created_at),
     }));
   }
@@ -659,7 +665,7 @@ export class Store {
     const rows = this.db
       .prepare(
         `SELECT asset_out, actual_out, usd_value FROM executions
-         WHERE strategy_id = ? AND kind = 'auto_buy' AND status = 'confirmed' AND asset_out IS NOT NULL
+         WHERE strategy_id = ? AND kind = 'auto_buy' AND status = 'confirmed' AND asset_out IS NOT NULL AND ${NOT_CONVERSION}
            AND rowid NOT IN (SELECT rowid FROM executions WHERE strategy_id = ? AND kind = 'auto_buy' AND status = 'confirmed' AND json_extract(params, '$.cash') = 1)`,
       )
       .all(strategyId, strategyId) as { asset_out: string; actual_out: string | null; usd_value: number | null }[];
@@ -792,6 +798,7 @@ export class Store {
       nextAttemptAt: "next_attempt_at",
       notBefore: "not_before",
       delivery: "delivery",
+      assetOut: "asset_out",
     };
     for (const [k, v] of Object.entries(patch) as [keyof ExecutionPatch, unknown][]) {
       cols.push(`${map[k]} = ?`);
@@ -899,7 +906,8 @@ export class Store {
     start.setUTCHours(0, 0, 0, 0);
     const from = start.toISOString();
     const to = new Date(start.getTime() + 86_400_000).toISOString();
-    const rest = `kind IN ('auto_buy','manual_buy','gas_topup') AND status NOT IN ('failed','skipped','cancelled','held')
+    // A conversion's money is counted when its stock is bought from what it converted, not twice.
+    const rest = `kind IN ('auto_buy','manual_buy','gas_topup') AND status NOT IN ('failed','skipped','cancelled','held') AND ${NOT_CONVERSION}
       ${strategyId ? "AND strategy_id = ?" : ""} ${excludeIds.length ? `AND id NOT IN (${excludeIds.map(() => "?").join(",")})` : ""}`;
     const sql = `SELECT
       (SELECT COALESCE(SUM(usd_value), 0) FROM executions WHERE created_at >= ? AND created_at < ? AND not_before IS NULL AND ${rest}) +
@@ -1031,6 +1039,7 @@ export class Store {
       walletId: String(r.wallet_id),
       depositId: str(r.deposit_id),
       sourceExecutionId: str(r.source_execution_id),
+      convertedFrom: str(r.converted_from),
       asset: String(r.asset),
       amount: String(r.amount),
       note: str(r.note),
@@ -1269,6 +1278,8 @@ export interface CreditRow {
   /** Where a reservation came from: the buy that gave the money back, or the batch that kept it (to tell a stale plan). */
   sourceExecutionId?: string | null;
   sourceBatchId?: string | null;
+  /** The conversion whose output this money is (see engine/conversion.ts). */
+  convertedFrom?: string | null;
   createdAt: string;
 }
 
@@ -1566,6 +1577,8 @@ export interface ExecutionPatch {
   notBefore: string | null;
   /** The mode this buy's output is routed with, written with the quote before anything is signed. */
   delivery: DeliveryMode | null;
+  /** Only before signing: a stock buy turned into its conversion (engine/conversion.ts) buys the hub asset instead. */
+  assetOut: string;
 }
 
 /** Whether a token can be bought on a chain right now (see engine/asset-health.ts). */

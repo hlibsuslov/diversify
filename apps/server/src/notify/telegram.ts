@@ -14,7 +14,7 @@ import {
 } from "@diversify/shared";
 import type { ChainRegistry } from "../chains/registry.ts";
 import type { Config } from "../config.ts";
-import type { ExecutionRow, Store } from "../db/store.ts";
+import { NOT_CONVERSION, type ExecutionRow, type Store } from "../db/store.ts";
 import { addressBook } from "../engine/address-book.ts";
 import type { EventBus } from "../engine/events.ts";
 import type { PriceService } from "../engine/prices.ts";
@@ -1020,8 +1020,8 @@ export class TelegramBot {
     };
     const ex = db
       .prepare(
-        `SELECT SUM(CASE WHEN status = 'confirmed' THEN 1 ELSE 0 END) buys,
-         COALESCE(SUM(CASE WHEN status = 'confirmed' THEN usd_value END), 0) volume,
+        `SELECT SUM(CASE WHEN status = 'confirmed' AND ${NOT_CONVERSION} THEN 1 ELSE 0 END) buys,
+         COALESCE(SUM(CASE WHEN status = 'confirmed' AND ${NOT_CONVERSION} THEN usd_value END), 0) volume,
          COALESCE(SUM(fee_usd), 0) fees,
          SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END) failed
        FROM executions WHERE kind IN ('auto_buy','manual_buy') AND created_at >= ? ${modeFilter}`,

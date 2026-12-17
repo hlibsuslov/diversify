@@ -59,6 +59,8 @@ export interface AssetLedger {
   transferredIn: string;
   transferredOut: string;
   released: string;
+  /** Bought into this asset by the pot's conversions for a stock buy (see engine/conversion.ts). */
+  convertedIn: string;
   unexplained: string;
 }
 
@@ -166,6 +168,7 @@ interface Bucket {
   transferredIn: bigint;
   transferredOut: bigint;
   released: bigint;
+  convertedIn: bigint;
 }
 const emptyBucket = (): Bucket => ({
   deposited: 0n,
@@ -181,6 +184,7 @@ const emptyBucket = (): Bucket => ({
   transferredIn: 0n,
   transferredOut: 0n,
   released: 0n,
+  convertedIn: 0n,
 });
 
 interface CreditDbRow {
@@ -190,6 +194,7 @@ interface CreditDbRow {
   source_execution_id: string | null;
   source_batch_id: string | null;
   source_strategy_id: string | null;
+  converted_from: string | null;
   batch_id: string | null;
 }
 
@@ -207,14 +212,16 @@ export function reconcileStrategy(store: Store, strategyId: string): StrategyRec
 
   const credits = store.db
     .prepare(
-      "SELECT asset, amount, deposit_id, source_execution_id, source_batch_id, source_strategy_id, batch_id FROM credits WHERE strategy_id = ? AND simulated = 0",
+      "SELECT asset, amount, deposit_id, source_execution_id, source_batch_id, source_strategy_id, converted_from, batch_id FROM credits WHERE strategy_id = ? AND simulated = 0",
     )
     .all(strategyId) as unknown as CreditDbRow[];
   for (const c of credits) {
     const b = bucket(c.asset);
     const amount = BigInt(c.amount);
     // Money a buy gave back, or a batch kept for a token, came out of the pot before: only the rest came in from outside.
-    if (c.source_strategy_id !== null) b.transferredIn += amount;
+    // What a conversion bought came in as this asset (its input left the pot as that buy's spend).
+    if (c.converted_from !== null) b.convertedIn += amount;
+    else if (c.source_strategy_id !== null) b.transferredIn += amount;
     else if (c.source_execution_id === null && c.source_batch_id === null) b.deposited += amount;
     if (c.batch_id === null) b.available += amount;
     else if (c.batch_id.startsWith("ignored:")) b.ignored += amount;
@@ -270,7 +277,7 @@ export function reconcileStrategy(store: Store, strategyId: string): StrategyRec
   for (const [asset, b] of buckets) {
     // The money of this asset that left the pot and is accounted for by a buy, a cash share or a set-aside.
     const accounted = b.available + b.ignored + b.spent + b.inFlight + b.cashKept + b.unbacked + b.orphaned + b.transferredOut + b.released;
-    const unexplained = b.deposited + b.transferredIn - accounted;
+    const unexplained = b.deposited + b.transferredIn + b.convertedIn - accounted;
     if (unexplained !== 0n || b.orphaned > 0n) balanced = false;
     assets.push({
       asset,
@@ -286,6 +293,7 @@ export function reconcileStrategy(store: Store, strategyId: string): StrategyRec
       transferredIn: b.transferredIn.toString(),
       transferredOut: b.transferredOut.toString(),
       released: b.released.toString(),
+      convertedIn: b.convertedIn.toString(),
       unexplained: unexplained.toString(),
     });
   }

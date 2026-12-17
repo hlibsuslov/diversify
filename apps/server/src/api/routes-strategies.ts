@@ -34,7 +34,7 @@ import { z } from "zod";
 import type { App } from "../app.ts";
 import { DirectUnsupportedError, type FeeLevel } from "../chains/types.ts";
 import { errorMessage } from "../chains/registry.ts";
-import type { StrategyRow, WalletRow } from "../db/store.ts";
+import { NOT_CONVERSION, type StrategyRow, type WalletRow } from "../db/store.ts";
 import { HttpError, isOwner, requireAdmin, requireOwner, type ZodApi } from "./http.ts";
 import { assertInAddressBook } from "./routes-book.ts";
 import { fundingSources, walletTurn } from "./funding.ts";
@@ -744,8 +744,8 @@ export async function analytics(app: App, range: "7d" | "30d" | "90d" | "all", i
   const daily = db
     .prepare(
       `SELECT substr(created_at, 1, 10) day,
-         SUM(CASE WHEN status = 'confirmed' THEN 1 ELSE 0 END) buys,
-         COALESCE(SUM(CASE WHEN status = 'confirmed' THEN usd_value END), 0) volumeUsd,
+         SUM(CASE WHEN status = 'confirmed' AND ${NOT_CONVERSION} THEN 1 ELSE 0 END) buys,
+         COALESCE(SUM(CASE WHEN status = 'confirmed' AND ${NOT_CONVERSION} THEN usd_value END), 0) volumeUsd,
          COALESCE(SUM(fee_usd), 0) feesUsd,
          SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END) failed
        FROM executions WHERE kind IN ('auto_buy','manual_buy') AND created_at >= ? ${modeFilter}
@@ -758,7 +758,7 @@ export async function analytics(app: App, range: "7d" | "30d" | "90d" | "all", i
   const rows = db
     .prepare(
       `SELECT strategy_id, asset_out, actual_out, usd_value, fee_usd, COALESCE(json_extract(params, '$.cash'), 0) AS cash
-       FROM executions WHERE kind = 'auto_buy' AND status = 'confirmed' AND strategy_id IS NOT NULL AND created_at >= ? ${modeFilter}`,
+       FROM executions WHERE kind = 'auto_buy' AND status = 'confirmed' AND strategy_id IS NOT NULL AND ${NOT_CONVERSION} AND created_at >= ? ${modeFilter}`,
     )
     .all(since) as { strategy_id: string; asset_out: string; actual_out: string | null; usd_value: number | null; fee_usd: number | null; cash: number }[];
 

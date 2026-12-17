@@ -11,6 +11,19 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 
 ### Changed
 
+- **Stock buys go through USDC when that fills them better (Solana, the "USDC leg").** JupiterZ market makers quote xStocks and
+  Ondo tokens only against USDC, so a pot in USDT reached nothing but thin AMM pools (Vx: a $721 pool, 10.8% price impact;
+  IBMx: 3.2% over the share). With `venues.jupiterOrder` on, a stock buy from another asset is also quoted through USDC; when
+  that pays more than the direct route by `minAdvantageBps`, or the direct route fails a check the route through USDC passes,
+  the buy becomes its conversion: the pot's USDT is swapped to USDC on the wallet, what arrived is kept in the pot for the same
+  stock (one credit per conversion, so a restart can't credit it twice), and the next batch buys the stock from it in one leg,
+  through every check (independent price, premium, impact). A refused buy keeps the USDC for the stock; the next attempt starts
+  from USDC. Both swaps (and the forward) count against `maxFeePct`. Statistics and the daily caps leave conversions out; the
+  strategy's books count their output as `convertedIn`. The execution reads "USDT → USDC via …; then USDC → Vx via JupiterZ".
+- **`direct_or_forward` uses the order venue for stocks.** A stock buy delivered directly never saw JupiterZ (its transactions are
+  not proven to pay a third party); where the strategy allows forwarding and the venue pays better (or the direct route is
+  refused), the stock is now bought to the wallet and forwarded once. `direct_or_defer` is unchanged.
+
 - **A token's hold is read against each strategy's own rules.** No share price or a closed session no longer keeps an
   `ANY_TIME_DEX` strategy off a stock another strategy's policy waits for, and a premium hold applies only to strategies whose
   limit it is over (pre-market IBMx 3.2%: a 2% limit waits, 4% buys). A change of a strategy's policy, premium limit or last-close

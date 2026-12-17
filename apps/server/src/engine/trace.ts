@@ -113,8 +113,11 @@ async function sourceUsd(
   return prices.valueUsd(chain, c.asset, amount).catch(() => null);
 }
 
+/** The execution a credit came back from: a buy that gave money back, or a conversion whose output it is (engine/conversion.ts). */
+const backFrom = (c: BatchCreditRow): string | null => c.sourceExecutionId ?? c.convertedFrom ?? null;
+
 function sourceKind(c: BatchCreditRow): TraceSource["kind"] {
-  return c.depositId ? "deposit" : c.sourceExecutionId ? "returned" : "wallet";
+  return c.depositId ? "deposit" : backFrom(c) ? "returned" : "wallet";
 }
 
 /** The full story of a batch, or null when it does not exist. */
@@ -126,7 +129,8 @@ export async function buildTrace(store: Store, prices: Pick<PriceService, "value
   const sources: TraceSource[] = [];
   for (const c of l.credits) {
     const deposit = c.depositId ? store.getDeposit(c.depositId) : null;
-    const returnedFrom = c.sourceExecutionId ? store.getExecution(c.sourceExecutionId) : null;
+    const from = backFrom(c);
+    const returnedFrom = from ? store.getExecution(from) : null;
     sources.push({
       id: c.id,
       kind: sourceKind(c),
@@ -135,8 +139,8 @@ export async function buildTrace(store: Store, prices: Pick<PriceService, "value
       amount: c.amount,
       usdValue: await sourceUsd(prices, l.chain, c, deposit, returnedFrom),
       deposit: deposit ? toDepositView(store, deposit) : null,
-      returnedFrom: c.sourceExecutionId,
-      reason: c.sourceExecutionId ? (c.note ?? "").replace(/^Returned:\s*/, "") || null : null,
+      returnedFrom: from,
+      reason: from ? (c.note ?? "").replace(/^Returned:\s*/, "") || null : null,
     });
   }
 

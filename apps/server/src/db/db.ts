@@ -407,6 +407,12 @@ const MIGRATIONS: string[] = [
   `
   ALTER TABLE asset_status ADD COLUMN detail TEXT;
   `,
+  // credits.converted_from: pot money a conversion bought (a stock buy's stablecoin turned into the one market makers quote the stock
+  // against, see engine/conversion.ts), kept for the same token. One credit per conversion. Additive.
+  `
+  ALTER TABLE credits ADD COLUMN converted_from TEXT;
+  CREATE UNIQUE INDEX credits_converted ON credits (converted_from) WHERE converted_from IS NOT NULL;
+  `,
 ];
 
 export function openDb(path: string): Db {
