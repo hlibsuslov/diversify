@@ -272,3 +272,19 @@ test("on a 360 px phone the panel is a dialog whose last option, Reset and the r
     }),
   ).toBeVisible();
 });
+
+test("on a slow device a tick right after Undo changes still turns the filter on", async ({ page }) => {
+  // The address bar changes before the panel redraws; a tick must flip what is set, not what was drawn.
+  const cdp = await page.context().newCDPSession(page);
+  await page.goto("/strategies/tokens?sort=symbol&chain=bsc");
+  const panel = await openFilters(page);
+  await cdp.send("Emulation.setCPUThrottlingRate", { rate: 8 });
+  const favorites = panel.getByRole("checkbox", { name: t("tokens.filters.favoritesOnly") });
+  await favorites.click();
+  await expect(page).toHaveURL(/favorite=1/);
+  await panel.getByRole("button", { name: t("tokens.filters.undo") }).click();
+  await expect(page).not.toHaveURL(/favorite=1/);
+  await favorites.click();
+  await expect(page).toHaveURL(/favorite=1/);
+  await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 });
+});

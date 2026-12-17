@@ -654,6 +654,8 @@ export const en = {
       loadingTotal: "Loading total value",
       allTime: "all time",
       nothingBought: "Nothing bought yet",
+      /** What you hold, before the first buy: the status block above already says nothing was bought. */
+      holdingsEmpty: "Bought tokens show up here",
       deposits: "Deposits",
       last24h: "last 24 hours",
       bought: "Bought",

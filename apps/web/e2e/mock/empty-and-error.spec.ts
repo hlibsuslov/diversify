@@ -9,6 +9,7 @@ test("?mock=empty: every page explains that there is nothing yet", async ({ page
   await expect(main.getByText(t("home.brief.none"))).toBeVisible();
   await expect(main.getByText(t("home.addresses.none"))).toBeVisible();
   await expect(main.getByText(t("home.summary.nothingBought"))).toBeVisible();
+  await expect(main.getByText(t("home.summary.holdingsEmpty"))).toBeVisible();
   await expect(main.getByText(t("home.recent.none"))).toBeVisible();
 
   await goTo(page, "strategies");

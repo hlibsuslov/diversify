@@ -653,6 +653,7 @@ export const uk: typeof en = {
       loadingTotal: "Завантажуємо загальну вартість",
       allTime: "за весь час",
       nothingBought: "Купівель ще не було",
+      holdingsEmpty: "Тут з'являться куплені токени",
       deposits: "Депозити",
       last24h: "за останні 24 години",
       bought: "Куплено",

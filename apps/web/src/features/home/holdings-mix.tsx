@@ -53,7 +53,7 @@ export function HoldingsMix() {
       ) : analytics.isError ? (
         <ErrorState error={analytics.error} onRetry={() => void analytics.refetch()} className="rounded-3xl" />
       ) : slices.length === 0 || total <= 0 ? (
-        <WidgetEmpty icon={PieChartIcon} title={t("home.summary.nothingBought")} />
+        <WidgetEmpty icon={PieChartIcon} title={t("home.summary.holdingsEmpty")} />
       ) : (
         <Surface className="p-5 md:p-6">
           <ul className="grid grid-cols-1 gap-x-12 gap-y-3.5 @2xl:grid-cols-2">

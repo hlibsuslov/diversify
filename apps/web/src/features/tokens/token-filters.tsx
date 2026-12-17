@@ -15,7 +15,7 @@ import { formatCompactUsd, formatUsd, formatUsdWhole } from "@/lib/format";
 import { useT, type MessageKey, type Translate } from "@/lib/i18n";
 import { PROVIDER_NAME } from "@/lib/stocks";
 import { TRADING_STATUSES } from "./availability";
-import { SORTS, type MaxRisk, type SortDir, type SortKey, type TokenFilters } from "./use-token-filters";
+import { SORTS, type MaxRisk, type SortDir, type SortKey, type FilterChange, type TokenFilters } from "./use-token-filters";
 
 const ANY = "any";
 
@@ -57,10 +57,11 @@ const PANEL_CLEARED: Partial<TokenFilters> = {
   tradingStatus: undefined,
 };
 
-function CheckRow({ label, checked, onChange }: { label: string; checked: boolean; onChange: (checked: boolean) => void }) {
+/** A yes/no filter. It flips what the URL holds, not what was drawn (see FilterChange). */
+function CheckRow({ label, checked, onToggle }: { label: string; checked: boolean; onToggle: () => void }) {
   return (
     <Label className="min-h-8 cursor-pointer gap-3 font-normal">
-      <Checkbox checked={checked} onCheckedChange={(c) => onChange(c === true)} />
+      <Checkbox checked={checked} onCheckedChange={onToggle} />
       {label}
     </Label>
   );
@@ -112,7 +113,7 @@ interface FiltersPanelProps {
   total: number | undefined;
   /** The count on hand belongs to the previous conditions: the new one is still on its way. */
   counting: boolean;
-  onChange: (patch: Partial<TokenFilters>) => void;
+  onChange: (change: FilterChange) => void;
   /** Puts back the conditions the panel was opened with. */
   onRestore: (search: string) => void;
   triggerRef: React.RefObject<HTMLButtonElement | null>;
@@ -228,9 +229,13 @@ function FiltersPanel({ filters, tags, count, total, counting, onChange, onResto
         }
       >
         <div className="-mt-1 flex flex-col gap-1">
-          <CheckRow label={t("tokens.filters.favoritesOnly")} checked={filters.favorite} onChange={(favorite) => onChange({ favorite })} />
-          <CheckRow label={t("pickers.topOnlyLabel", { n: TRUSTED_RANK_MAX })} checked={filters.trusted} onChange={(trusted) => onChange({ trusted })} />
-          <CheckRow label={t("tokens.filters.verifiedOnly")} checked={filters.verified} onChange={(verified) => onChange({ verified })} />
+          <CheckRow label={t("tokens.filters.favoritesOnly")} checked={filters.favorite} onToggle={() => onChange((cur) => ({ favorite: !cur.favorite }))} />
+          <CheckRow
+            label={t("pickers.topOnlyLabel", { n: TRUSTED_RANK_MAX })}
+            checked={filters.trusted}
+            onToggle={() => onChange((cur) => ({ trusted: !cur.trusted }))}
+          />
+          <CheckRow label={t("tokens.filters.verifiedOnly")} checked={filters.verified} onToggle={() => onChange((cur) => ({ verified: !cur.verified }))} />
         </div>
       </FilterSection>
 
@@ -311,11 +316,15 @@ function FiltersPanel({ filters, tags, count, total, counting, onChange, onResto
         }
       >
         <div className="-mt-1 flex flex-col gap-1">
-          <CheckRow label={t("tokens.filters.availableToBuy")} checked={filters.availableToBuy} onChange={(availableToBuy) => onChange({ availableToBuy })} />
+          <CheckRow
+            label={t("tokens.filters.availableToBuy")}
+            checked={filters.availableToBuy}
+            onToggle={() => onChange((cur) => ({ availableToBuy: !cur.availableToBuy }))}
+          />
           <CheckRow
             label={t("tokens.filters.availableToSell")}
             checked={filters.availableToSell}
-            onChange={(availableToSell) => onChange({ availableToSell })}
+            onToggle={() => onChange((cur) => ({ availableToSell: !cur.availableToSell }))}
           />
         </div>
         <div className="flex flex-col gap-1.5">
@@ -404,7 +413,7 @@ interface TokenFilterBarProps {
   /** Tokens matching the current filters. */
   total: number | undefined;
   counting: boolean;
-  onChange: (patch: Partial<TokenFilters>) => void;
+  onChange: (change: FilterChange) => void;
   onRestore: (search: string) => void;
   onClear: () => void;
   /** The result count: it ends the filter row, as the consequence of the filters. */
