@@ -336,6 +336,11 @@ export interface SwapQuoteRequest {
    * meaning: the buy goes through a route that can be delivered directly, or follows the policy's fallback.
    */
   directDelivery?: boolean;
+  /**
+   * How much more a venue must pay than the pinned route to be chosen, instead of the owner's `minAdvantageBps`: 0 when the pinned
+   * route's quote was refused by a check, so any better quote of the venue will do (the alternative is no buy at all).
+   */
+  venueMarginBps?: number;
 }
 
 export interface SwapQuote {

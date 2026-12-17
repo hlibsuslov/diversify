@@ -23,6 +23,10 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 - **`direct_or_forward` uses the order venue for stocks.** A stock buy delivered directly never saw JupiterZ (its transactions are
   not proven to pay a third party); where the strategy allows forwarding and the venue pays better (or the direct route is
   refused), the stock is now bought to the wallet and forwarded once. `direct_or_defer` is unchanged.
+- **A refused pinned route no longer needs the venue's margin for stocks.** When Metis's quote fails a check (impact, premium, the
+  aggregator check), any better quote of the order venue is taken (`minAdvantageBps` still applies when both pass).
+- **`direct_or_defer` says when only the order venue fills a stock.** The refusal names the venue and what would buy it now
+  (delivery "direct, else forward"); its hold (`venue_only`) applies only to strategies that never forward.
 
 - **A token's hold is read against each strategy's own rules.** No share price or a closed session no longer keeps an
   `ANY_TIME_DEX` strategy off a stock another strategy's policy waits for, and a premium hold applies only to strategies whose

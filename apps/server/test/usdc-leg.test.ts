@@ -59,6 +59,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.restoreAllMocks();
   app.chains.mock.venueDepthUsd = null;
+  app.chains.mock.venueAdvantageBps = 0;
   app.chains.mock.stockHubAsset = null;
   app.chains.mock.pairDepthUsd.clear();
 });
@@ -267,5 +268,51 @@ describe("a stock buy through the hub asset (USDC leg)", () => {
     const done = await app.executor.drive(leg!.id);
     expect(done.assetOut).toBe(STOCK);
     expect(done.params.convertFor).toBeUndefined();
+  });
+});
+
+describe("delivery and venues for stocks (issue #48, phase 3)", () => {
+  const book = async () => {
+    const res = await server.inject({
+      method: "POST",
+      url: "/api/address-book",
+      payload: { chain: "mock", address: COLD, label: "Cold", password: "correct horse battery staple" },
+    });
+    expect([200, 409]).toContain(res.statusCode);
+  };
+
+  it("a refused pinned route lets the venue fill the stock without the owner's margin: the alternative is no buy", async () => {
+    const mock = app.chains.mock;
+    mock.stockHubAsset = null;
+    // The pool moves ~3.4% (over the 3% limit); the venue pays ~2% more, below a 50% margin it would otherwise need.
+    mock.pairDepthUsd.set(`${mUSD}>${STOCK}`, 1_450);
+    mock.venueDepthUsd = 3_000;
+    mock.venueAdvantageBps = 5_000;
+    const w = await wallet();
+    await strategy(w);
+    const [leg] = await deposit(w, usd(50));
+    expect(await app.executor.drive(leg!.id)).toMatchObject({ status: "confirmed", dex: "mock-venue", assetOut: STOCK });
+  });
+
+  it("direct_or_defer: when only the venue fills the stock, the refusal says what would buy it, and holds back only such strategies", async () => {
+    const mock = app.chains.mock;
+    mock.stockHubAsset = null;
+    mock.venueDepthUsd = 50_000_000;
+    await book();
+    const w = await wallet();
+    const s = await strategy(w, { destination: { mode: "forward", address: COLD, delivery: "direct_or_defer" } });
+    const [leg] = await deposit(w, usd(50));
+    const done = await app.executor.drive(leg!.id);
+    expect(done.status).not.toBe("confirmed");
+    expect(done.error).toMatch(/switch its delivery to "direct, else forward"/);
+    expect(app.store.getAssetStatus("mock", STOCK)).toMatchObject({ reasonCode: "venue_only" });
+    // Its money stays kept for the stock, and the strategy says why its stock waits.
+    expect(keptFor(s, mUSD)).toBeGreaterThan(0n);
+    const view = (await server.inject({ method: "GET", url: `/api/strategies/${s.id}` })).json() as Strategy;
+    expect(view.state.stockWaits).toMatchObject([{ code: "venue_only" }]);
+    // A strategy that forwards is not held back by it.
+    const other = await strategy(await wallet(), { destination: { mode: "forward", address: COLD, delivery: "direct_or_forward" } });
+    expect(app.executor.health.blockedFor("mock", STOCK, app.store.getStrategy(other.id))).toBeNull();
+    expect(app.executor.health.blockedFor("mock", STOCK, app.store.getStrategy(s.id))).not.toBeNull();
   });
 });
