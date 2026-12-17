@@ -253,9 +253,12 @@ test("a new strategy starts on the default from Settings", async ({ page }) => {
     .click();
   const dialog = page.getByRole("dialog", { name: t("strategies.dialog.newTitle") });
   // The section is there once the basket holds a stock.
+  await chooseStrategySection(dialog, "timing");
   await expect(policyGroup(dialog)).toHaveCount(0);
+  await chooseStrategySection(dialog, "allocation");
   await dialog.getByRole("combobox", { name: new RegExp(`^${t("strategies.allocation.basket")}`) }).click();
   await page.getByRole("option", { name: "Tokenized stocks" }).click();
+  await chooseStrategySection(dialog, "timing");
   await expect(card(dialog, "STRICT_MARKET_HOURS")).toBeChecked();
   // Picking another one for this strategy is still the person's call.
   await card(dialog, "EXTENDED_HOURS").click();

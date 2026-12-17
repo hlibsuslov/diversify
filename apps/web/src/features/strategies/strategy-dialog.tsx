@@ -24,7 +24,6 @@ import { DepositAddress } from "./deposit-address";
 import { forwardAllowed, forwardOnChain } from "./forward-guard";
 import { buildInput, defaultTriggers, draftFromStrategy, newStrategyDraft, type DraftErrors, type StrategyDraft } from "./strategy-draft";
 import { changedFields, changesRouting, sanitizeStrategyDraft, strategyBase } from "./strategy-draft-store";
-import { StrategyFields } from "./strategy-fields";
 import { StrategyOverview } from "./strategy-overview";
 import { StrategyPerformance } from "./strategy-performance";
 import { firstInvalidSettingsSection, StrategySettingsPanels, type StrategySettingsSection } from "./strategy-settings-panels";
@@ -100,7 +99,7 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
   /** The deposit wallet derived for this strategy; kept so a retry after a failed save does not derive a second one. */
   const [created, setCreated] = useState<Wallet | undefined>();
   const [tab, setTab] = useState<HeaderTab>(editing ? (target.tab === undefined || target.tab === "preview" ? "overview" : target.tab) : "settings");
-  const [settingsSection, setSettingsSection] = useState<StrategySettingsSection>("source");
+  const [settingsSection, setSettingsSection] = useState<StrategySettingsSection>(editing ? "source" : "general");
   const [previewOpen, setPreviewOpen] = useState(target.tab === "preview");
   const [discarding, setDiscarding] = useState(false);
   const [discardingDraft, setDiscardingDraft] = useState(false);
@@ -254,7 +253,7 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
     const { input } = buildInput({ ...form, enabled, name });
     if (!input || forwardBlocked) {
       // The footer says how many fields need attention and the first one takes focus: a toast would only cover the buttons.
-      const first = saved && firstInvalidSettingsSection(found);
+      const first = firstInvalidSettingsSection(found);
       if (first) setSettingsSection(first);
       setFailedSaves((n) => n + 1);
       return;
@@ -380,7 +379,6 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
       <StrategyShell
         onOpenChange={(open) => !open && requestClose()}
         tab={tab}
-        saved={Boolean(current)}
         onTabChange={(v) => {
           bodyRef.current?.scrollTo({ top: 0 });
           setTab(v as HeaderTab);
@@ -447,19 +445,15 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
             </TabsContent>
           </>
         )}
-        <TabsContent value="settings" className={current ? "mt-0 h-full" : "mt-0"}>
-          {current ? (
-            <StrategySettingsPanels
-              {...settingsProps}
-              section={settingsSection}
-              onSectionChange={(section) => {
-                bodyRef.current?.scrollTo({ top: 0 });
-                setSettingsSection(section);
-              }}
-            />
-          ) : (
-            <StrategyFields {...settingsProps} />
-          )}
+        <TabsContent value="settings" className="mt-0 h-full">
+          <StrategySettingsPanels
+            {...settingsProps}
+            section={settingsSection}
+            onSectionChange={(section) => {
+              bodyRef.current?.scrollTo({ top: 0 });
+              setSettingsSection(section);
+            }}
+          />
         </TabsContent>
       </StrategyShell>
       <ConfirmDialog

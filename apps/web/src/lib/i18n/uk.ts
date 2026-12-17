@@ -1530,7 +1530,7 @@ export const uk: typeof en = {
       potReaches: "Накопичення витрачається, щойно сягне цієї суми.",
     },
     glance: { whyWaiting: "Чому чекає", toGo: "ще {amount}" },
-    form: { sections: "Розділи налаштувань", general: "Загальні", edited: "змінено", hasError: "потребує уваги" },
+    form: { next: "Далі: {section}", sections: "Розділи налаштувань", general: "Загальні", edited: "змінено", hasError: "потребує уваги" },
   },
   liquidity: {
     deep: "Глибока",

@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, type ReactNode } from "react";
 import {
+  ArrowRightIcon,
   ArrowRightLeftIcon,
   CalendarIcon,
   ChevronDownIcon,
@@ -14,6 +15,8 @@ import {
   WalletIcon,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { FieldLabel } from "@/components/ui/field";
+import { Switch } from "@/components/ui/switch";
 import { HelpLink } from "@/features/help/help-link";
 import { useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
@@ -55,6 +58,9 @@ const RESET_GROUP: Partial<Record<StrategySettingsSection, DetailKey>> = {
   limits: "limits",
 };
 
+/** The decisions a new strategy needs, in the order "Next" walks them; the rest keep their defaults until opened. */
+const CREATE_PATH: readonly StrategySettingsSection[] = ["general", "source", "allocation", "timing", "destination"];
+
 export function firstInvalidSettingsSection(errors: DraftErrors) {
   return sectionKeys.find((key) => SECTIONS[key].fields.some((field) => Boolean(errors[field])));
 }
@@ -64,7 +70,10 @@ type Props = StrategyFieldsProps & {
   onSectionChange: (section: StrategySettingsSection) => void;
 };
 
-/** The saved strategy editor shows one group at a time, over the same draft for every group. */
+/**
+ * The strategy settings, one group at a time over the same draft for every group: for a saved strategy and for a new one alike. A new
+ * strategy opens on its name, walks its core groups with "Next" and decides under Deposits whether it starts collecting.
+ */
 export function StrategySettingsPanels({ section, onSectionChange, ...props }: Props) {
   const t = useT();
   const panel = useRef<HTMLElement>(null);
@@ -74,6 +83,8 @@ export function StrategySettingsPanels({ section, onSectionChange, ...props }: P
   const label = t(SECTIONS[section].label);
   const resetGroup = RESET_GROUP[section];
   const canReset = resetGroup && customizedKeys(draft).includes(resetGroup);
+  const step = props.canChooseAddress ? CREATE_PATH.indexOf(section) : -1;
+  const next = step >= 0 ? CREATE_PATH[step + 1] : undefined;
 
   useLayoutEffect(() => {
     if (focusSection.current !== section) return;
@@ -170,13 +181,27 @@ export function StrategySettingsPanels({ section, onSectionChange, ...props }: P
       >
         {notice}
         <SettingsPanelBody section={section} label={label} {...props} />
-        {resetGroup && (
+        {(resetGroup || next) && (
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-            <HelpLink topic="strategy-settings" label="help.aboutSettings" />
+            {resetGroup && <HelpLink topic="strategy-settings" label="help.aboutSettings" />}
             {canReset && (
               <Button type="button" size="sm" variant="ghost" onClick={() => reset(resetGroup)}>
                 <RotateCcwIcon data-icon="inline-start" />
                 {t("strategies.settings.reset")}
+              </Button>
+            )}
+            {next && (
+              <Button
+                type="button"
+                variant="outline"
+                className="ms-auto"
+                onClick={() => {
+                  focusSection.current = next;
+                  onSectionChange(next);
+                }}
+              >
+                {t("strategies.form.next", { section: t(SECTIONS[next].label) })}
+                <ArrowRightIcon data-icon="inline-end" />
               </Button>
             )}
           </div>
@@ -187,12 +212,23 @@ export function StrategySettingsPanels({ section, onSectionChange, ...props }: P
 }
 
 function SettingsPanelBody({ section, label, ...props }: StrategyFieldsProps & { section: StrategySettingsSection; label: string }) {
+  const t = useT();
   const { draft, errors, baskets, chain, onChange, stocks, stockWaits } = props;
   const fields = { draft, errors, onChange };
   let body: ReactNode;
   switch (section) {
     case "source":
-      return <StepSource {...props} chains={props.newAddressChains} panel />;
+      return (
+        <>
+          <StepSource {...props} chains={props.newAddressChains} panel />
+          {props.canChooseAddress && (
+            <div className="flex items-center justify-between gap-4 border-t border-border/70 pt-4">
+              <FieldLabel htmlFor="s-enabled">{t("strategies.fields.startCollecting")}</FieldLabel>
+              <Switch id="s-enabled" checked={draft.enabled} onCheckedChange={(enabled) => onChange({ enabled })} />
+            </div>
+          )}
+        </>
+      );
     case "allocation":
       return <StepAllocation {...fields} chain={chain} baskets={baskets} />;
     case "timing":

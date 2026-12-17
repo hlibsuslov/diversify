@@ -16,7 +16,6 @@ import { IconTile } from "./strategy-ui";
 interface ShellProps {
   onOpenChange: (open: boolean) => void;
   tab: HeaderTab;
-  saved: boolean;
   onTabChange: (tab: string) => void;
   header: ReactNode;
   /** Fixed bar under the content, for Save and Cancel. */
@@ -29,15 +28,14 @@ interface ShellProps {
  * The strategy window: one centered, wide dialog (the whole screen on a phone) with a fixed header (identity, state, actions,
  * tabs), a scrolling body and an optional fixed footer. Edits to the form never slide in from the side.
  */
-export function StrategyShell({ onOpenChange, tab, saved, onTabChange, header, footer, bodyRef, children }: ShellProps) {
-  const mutedBody = tab === "performance" || (tab === "settings" && !saved);
+export function StrategyShell({ onOpenChange, tab, onTabChange, header, footer, bodyRef, children }: ShellProps) {
+  const mutedBody = tab === "performance";
   return (
     <Dialog open onOpenChange={onOpenChange}>
       <DialogContent
         // Wide on a desktop (the Modal "xl" width), the whole screen on a phone, like a sheet.
         className={cn(
-          "flex max-h-[92dvh] flex-col gap-0 overflow-hidden rounded-2xl p-0 sm:max-w-5xl max-sm:inset-0 max-sm:h-dvh max-sm:max-h-none max-sm:max-w-none max-sm:translate-x-0 max-sm:translate-y-0 max-sm:rounded-none max-sm:ring-0",
-          saved && "sm:h-[min(42rem,92dvh)]",
+          "flex max-h-[92dvh] flex-col gap-0 overflow-hidden rounded-2xl p-0 sm:h-[min(42rem,92dvh)] sm:max-w-5xl max-sm:inset-0 max-sm:h-dvh max-sm:max-h-none max-sm:max-w-none max-sm:translate-x-0 max-sm:translate-y-0 max-sm:rounded-none max-sm:ring-0",
         )}
         // Keep focus on the dialog itself: auto-focusing the first field would select its text.
         onOpenAutoFocus={(e) => {

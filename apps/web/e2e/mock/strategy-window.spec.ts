@@ -1,4 +1,5 @@
 import type { Locator, Page } from "@playwright/test";
+import { chooseStrategySection } from "../support/app.ts";
 import { expect, test } from "../support/fixtures.ts";
 import { t } from "../support/i18n.ts";
 
@@ -185,10 +186,10 @@ test("a new strategy saved without a basket marks What to buy and the list jumps
     .click();
   const dialog = page.getByRole("dialog", { name: t("strategies.dialog.newTitle") });
   await dialog.getByRole("button", { name: t("strategies.dialog.create") }).click();
+  // The first group with a problem opens by itself, and the list marks it.
   const sections = dialog.getByRole("navigation", { name: t("strategies.form.sections") });
-  const buy = sections.getByRole("link", { name: `${t("strategies.allocation.title")}, ${t("strategies.form.hasError")}` });
-  await expect(buy).toBeVisible();
-  await buy.click();
+  const buy = sections.getByRole("button", { name: `${t("strategies.allocation.title")}, ${t("strategies.form.hasError")}` });
+  await expect(buy).toHaveAttribute("aria-current", "true");
   await expect(dialog.getByRole("combobox", { name: new RegExp(`^${t("strategies.allocation.basket")}`) })).toBeInViewport();
 });
 
@@ -214,12 +215,15 @@ test.describe("where a new strategy sends its purchases", () => {
 
   test("defaults to sending to an address and refuses Save until one is picked", async ({ page }) => {
     const dialog = await open(page);
+    await chooseStrategySection(dialog, "destination");
     await expect(modes(dialog).getByRole("radio", { name: t("strategies.destination.forwardShort") })).toBeChecked();
     const picker = dialog.getByRole("combobox", { name: t("strategies.destination.sendTo") });
     await expect(picker).toHaveText(t("strategies.destination.choose"));
 
+    await chooseStrategySection(dialog, "allocation");
     await dialog.getByRole("combobox", { name: new RegExp(`^${t("strategies.allocation.basket")}`) }).click();
     await page.getByRole("option", { name: /^Blue chips/ }).click();
+    // Save opens the group with the problem and focuses its field.
     await dialog.getByRole("button", { name: t("strategies.dialog.create") }).click();
     await expect(dialog.getByText(t("strategies.errors.forward"))).toBeVisible();
     await expect(picker).toBeFocused();
@@ -251,6 +255,7 @@ test.describe("where a new strategy sends its purchases", () => {
   test("an address a draft picked on a network that is off now is dropped, and Save waits for a new one", async ({ page }) => {
     // Sepolia is turned off in the mock: the strategy lands on Ethereum, the address stays behind.
     const dialog = await leaveDraft(page, { addressMode: "new", newChain: "sepolia", basketId: "b_blue", destMode: "forward", forwardTo: COLD });
+    await chooseStrategySection(dialog, "destination");
     const picker = dialog.getByRole("combobox", { name: t("strategies.destination.sendTo") });
     await expect(picker).toHaveText(t("strategies.destination.choose"));
     await dialog.getByRole("button", { name: t("strategies.dialog.create") }).click();
@@ -276,8 +281,10 @@ test.describe("where a new strategy sends its purchases", () => {
 
   test("an address picked from the book is sent with the strategy", async ({ page }) => {
     const dialog = await open(page);
+    await chooseStrategySection(dialog, "allocation");
     await dialog.getByRole("combobox", { name: new RegExp(`^${t("strategies.allocation.basket")}`) }).click();
     await page.getByRole("option", { name: /^Blue chips/ }).click();
+    await chooseStrategySection(dialog, "destination");
     const picker = dialog.getByRole("combobox", { name: t("strategies.destination.sendTo") });
     await picker.click();
     // Only the addresses of the strategy's chain, and the way to add one.
@@ -285,8 +292,6 @@ test.describe("where a new strategy sends its purchases", () => {
     await expect(page.getByRole("option", { name: t("strategies.destination.addNew") })).toBeVisible();
     await page.getByRole("option", { name: /^Exchange deposit/ }).click();
     await expect(picker).toContainText("Exchange deposit");
-    const summary = dialog.getByRole("navigation", { name: t("strategies.form.sections") });
-    await expect(summary).toContainText("Exchange deposit");
 
     await dialog.getByRole("button", { name: t("strategies.dialog.create") }).click();
     await expect(page.getByText(t("strategies.dialog.created"))).toBeVisible();
@@ -296,15 +301,18 @@ test.describe("where a new strategy sends its purchases", () => {
 
   test("keeping purchases in the wallet is the explicit alternative", async ({ page }) => {
     const dialog = await open(page);
+    await chooseStrategySection(dialog, "allocation");
     await dialog.getByRole("combobox", { name: new RegExp(`^${t("strategies.allocation.basket")}`) }).click();
     await page.getByRole("option", { name: /^Blue chips/ }).click();
+    await chooseStrategySection(dialog, "destination");
+    const delivery = dialog.getByRole("radiogroup", { name: t("strategies.destination.delivery.aria") });
+    await expect(delivery).toBeVisible();
     await modes(dialog)
       .getByRole("radio", { name: t("strategies.destination.holdShort") })
       .click();
     await expect(dialog.getByRole("combobox", { name: t("strategies.destination.sendTo") })).toBeHidden();
     // The delivery way only exists for an address.
-    await dialog.getByRole("button", { name: new RegExp(`^${t("strategies.advanced.title")}`) }).click();
-    await expect(dialog.getByRole("button", { name: new RegExp(`^${t("strategies.destination.delivery.title")}`) })).toBeHidden();
+    await expect(delivery).toBeHidden();
 
     await dialog.getByRole("button", { name: t("strategies.dialog.create") }).click();
     await expect(page.getByText(t("strategies.dialog.created"))).toBeVisible();

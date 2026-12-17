@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { goTo } from "../support/app.ts";
+import { chooseStrategySection, goTo } from "../support/app.ts";
 import { expect, test } from "../support/fixtures.ts";
 import { t } from "../support/i18n.ts";
 
@@ -222,11 +222,14 @@ test("attach: a strategy with history keeps its address; a new strategy can star
 
   await test.step("the new strategy opens on the unassigned address and takes it", async () => {
     const dialog = page.getByRole("dialog", { name: t("strategies.dialog.newTitle") });
-    await expect(dialog.getByRole("combobox", { name: t("strategies.source.wallet") })).toHaveText(SPARE);
     await dialog.getByRole("textbox", { name: t("strategies.advanced.name") }).fill("E2E on the spare address");
+    await chooseStrategySection(dialog, "source");
+    await expect(dialog.getByRole("combobox", { name: t("strategies.source.wallet") })).toHaveText(SPARE);
+    await chooseStrategySection(dialog, "allocation");
     await dialog.getByRole("combobox", { name: new RegExp(`^${t("strategies.allocation.basket")}`) }).click();
     await page.getByRole("option", { name: "DeFi core" }).click();
     // Purchases go to an address the owner picks; this one keeps them in the wallet instead.
+    await chooseStrategySection(dialog, "destination");
     await dialog
       .getByRole("radiogroup", { name: t("strategies.destination.aria") })
       .getByRole("radio", { name: t("strategies.destination.holdShort") })

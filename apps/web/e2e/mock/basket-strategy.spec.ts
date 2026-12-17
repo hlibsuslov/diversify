@@ -1,3 +1,4 @@
+import { chooseStrategySection } from "../support/app.ts";
 import { basketRow, pickToken, pinOf, setWeight, weightOf } from "../support/basket.ts";
 import { expect, test } from "../support/fixtures.ts";
 import { t, tPattern } from "../support/i18n.ts";
@@ -45,7 +46,9 @@ test("basket and strategy: a basket saves at 100%, the strategy pays with stable
       .first()
       .click();
     const dialog = page.getByRole("dialog", { name: t("strategies.dialog.newTitle") });
+    // A new strategy opens on its name, and Next walks the groups it needs.
     await dialog.getByRole("textbox", { name: t("strategies.advanced.name") }).fill("E2E strategy");
+    await dialog.getByRole("button", { name: t("strategies.form.next", { section: t("strategies.source.title") }) }).click();
 
     await expect(
       dialog.getByRole("radiogroup", { name: t("strategies.trigger.label") }).getByRole("radio", { name: t("strategies.trigger.chosen") }),
@@ -55,15 +58,17 @@ test("basket and strategy: a basket saves at 100%, the strategy pays with stable
     await expect(stables.getByRole("button", { name: "USDT" })).toHaveAttribute("aria-pressed", "true");
     await expect(dialog.getByRole("checkbox", { name: t("strategies.trigger.native", { symbol: "ETH" }) })).not.toBeChecked();
 
+    // A new strategy starts paused: the switch under Deposits is off and is left off.
+    const start = dialog.getByRole("switch", { name: t("strategies.fields.startCollecting") });
+    await expect(start).not.toBeChecked();
+
+    await dialog.getByRole("button", { name: t("strategies.form.next", { section: t("strategies.allocation.title") }) }).click();
     await dialog.getByRole("combobox", { name: new RegExp(`^${t("strategies.allocation.basket")}`) }).click();
     await page.getByRole("option", { name: "E2E blue chips" }).click();
     // Purchases go to a saved address, picked by the owner.
+    await chooseStrategySection(dialog, "destination");
     await dialog.getByRole("combobox", { name: t("strategies.destination.sendTo") }).click();
     await page.getByRole("option", { name: /^Cold storage \(Ledger\)/ }).click();
-
-    // A new strategy starts paused: the switch is off and is left off.
-    const start = dialog.getByRole("switch", { name: t("strategies.fields.startCollecting") });
-    await expect(start).not.toBeChecked();
 
     await dialog.getByRole("button", { name: t("strategies.dialog.create") }).click();
     await expect(page.getByText(t("strategies.dialog.created"))).toBeVisible();
@@ -86,7 +91,9 @@ test("a new strategy starts paused unless switched on", async ({ page }) => {
     .getByRole("button", { name: t("home.brief.newStrategy") })
     .first()
     .click();
-  const start = page.getByRole("dialog", { name: t("strategies.dialog.newTitle") }).getByRole("switch", { name: t("strategies.fields.startCollecting") });
+  const dialog = page.getByRole("dialog", { name: t("strategies.dialog.newTitle") });
+  await chooseStrategySection(dialog, "source");
+  const start = dialog.getByRole("switch", { name: t("strategies.fields.startCollecting") });
   await expect(start).toBeVisible();
   expect(await start.isChecked()).toBe(false);
 });
@@ -98,8 +105,7 @@ test("a new strategy does not catch up unless asked: the Each batch setting star
     .first()
     .click();
   const dialog = page.getByRole("dialog", { name: t("strategies.dialog.newTitle") });
-  await dialog.getByRole("button", { name: new RegExp(`^${t("strategies.advanced.title")}`) }).click();
-  await dialog.getByRole("button", { name: new RegExp(`^${t("strategies.advanced.batch")}`) }).click();
+  await chooseStrategySection(dialog, "batch");
   const speed = dialog.getByRole("radiogroup", { name: t("strategies.batch.catchUp") });
   await expect(speed.getByRole("radio", { name: t("strategies.batch.preset.off") })).toBeChecked();
   await expect(dialog.getByText(t("strategies.batch.copy.off"))).toBeVisible();
@@ -114,15 +120,13 @@ test("the fee limit shows the smallest buy it allows, and a new strategy buys as
     .first()
     .click();
   const dialog = page.getByRole("dialog", { name: t("strategies.dialog.newTitle") });
-  await dialog.getByRole("button", { name: new RegExp(`^${t("strategies.advanced.title")}`) }).click();
-  await expect(dialog.getByText(t("strategies.brief.upToAuto", { mode: t("strategies.brief.catchUp", { speed: "off" }) }))).toBeVisible();
-  await dialog.getByRole("button", { name: new RegExp(`^${t("strategies.advanced.batch")}`) }).click();
+  await chooseStrategySection(dialog, "batch");
   const most = dialog.getByRole("textbox", { name: t("strategies.batch.mostTokens") });
   await expect(most).toHaveValue("");
   await expect(most).toHaveAttribute("placeholder", t("strategies.batch.mostTokensAuto"));
 
   // Ethereum in the dev data: a $0.31 swap and its approval, paid with USDC or USDT. At 2% the smallest buy is $20.67.
-  await dialog.getByRole("button", { name: new RegExp(`^${t("strategies.advanced.costs")}`) }).click();
+  await chooseStrategySection(dialog, "costs");
   const limit = dialog.getByRole("textbox", { name: new RegExp(`^${t("strategies.costs.maxFee")}`) });
   await limit.fill("2");
   await expect(dialog.getByText(t("strategies.costs.smallestBuy", { amount: "$20.67", fee: "$0.41" }))).toBeVisible();

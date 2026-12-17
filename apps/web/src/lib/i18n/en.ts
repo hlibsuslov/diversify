@@ -1528,7 +1528,7 @@ export const en = {
       potReaches: "The pot is spent once it reaches this amount.",
     },
     glance: { whyWaiting: "Why it waits", toGo: "{amount} to go" },
-    form: { sections: "Settings sections", general: "General", edited: "edited", hasError: "needs attention" },
+    form: { next: "Next: {section}", sections: "Settings sections", general: "General", edited: "edited", hasError: "needs attention" },
   },
   liquidity: {
     deep: "Deep",
