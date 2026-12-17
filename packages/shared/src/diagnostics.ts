@@ -63,6 +63,8 @@ export const AssetLedger = z.object({
   transferredOut: BaseUnits,
   /** Released to the wallet when this one closed: no longer set aside for any strategy. */
   released: BaseUnits,
+  /** Bought by the pot's conversions into this asset for a stock buy (counted with deposited; absent from older servers). */
+  convertedIn: BaseUnits.default("0"),
   unexplained: SignedUnits,
 });
 

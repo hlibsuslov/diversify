@@ -54,6 +54,17 @@ export interface ChainDriver {
   /** Best quote across `dexes` (or the chain's defaults). Must not need a secret key. */
   quote(req: SwapQuoteRequest): Promise<SwapQuote>;
   /**
+   * The asset a tokenized-stock buy paid with `assetIn` may be converted to first, because an execution venue quotes stocks against it
+   * (Solana: USDC, the only stablecoin JupiterZ market makers quote xStocks and Ondo tokens against), and how much more the two steps
+   * must pay than the direct route. Null when there is none, the venue is off, or `assetIn` already is it (engine/conversion.ts).
+   */
+  stockHub?(assetIn: string): { asset: string; minAdvantageBps: number } | null;
+  /**
+   * Whether a quote for direct delivery leaves out a venue that a buy to the wallet may use (Solana: the order venue, whose
+   * transactions are not proven to pay a third party). A buy that may fall back to forwarding then compares both.
+   */
+  directSkipsVenues?(): boolean;
+  /**
    * Quotes from venues beyond the chain's pinned route (Solana: Jupiter's /swap/v2/order, which reaches RFQ market makers and other
    * aggregators; Ethereum and BNB Chain: the Uniswap Trading API). For comparing what exists against what the pinned route offers; a
    * quote is only bought through when the venue is turned on and says `executable` (see ReadOnlyQuote), and quote() makes that choice.

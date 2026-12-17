@@ -114,13 +114,13 @@ describe("migration v15", () => {
       seed(old, "ethereum", USDC, "USDC", "uniswap", "https://cdn.test/usdc.png");
       seed(old, "ethereum", FAKE_USDC, "USDC", "uniswap", null);
       first.exec(
-        "ALTER TABLE asset_status DROP COLUMN detail; DROP TABLE bridge_ops; DROP TABLE token_logos; DROP INDEX tokens_coingecko; PRAGMA user_version = 14",
+        "DROP INDEX credits_converted; ALTER TABLE credits DROP COLUMN converted_from; ALTER TABLE asset_status DROP COLUMN detail; DROP TABLE bridge_ops; DROP TABLE token_logos; DROP INDEX tokens_coingecko; PRAGMA user_version = 14",
       );
       closeDb(first);
 
       const upgraded = openDb(path);
       const store = new Store(upgraded);
-      expect(upgraded.prepare("PRAGMA user_version").get()).toEqual({ user_version: 17 });
+      expect(upgraded.prepare("PRAGMA user_version").get()).toEqual({ user_version: 18 });
       expect(store.tokenLogos("solana", TSLAX_SOL)).toEqual([{ source: "jupiter", url: "https://cdn.test/jupiter.png" }]);
       expect(store.tokenLogos("ethereum", USDC)).toEqual([{ source: "uniswap", url: "https://cdn.test/usdc.png" }]);
       expect(store.tokenLogos("ethereum", FAKE_USDC)).toEqual([]);

@@ -28,9 +28,9 @@ export async function buyFee(
   driver: ChainDriver,
   level: FeeLevel,
   assetIn: string,
-  opts: { vault: boolean; transfers?: number; assetOut?: string | null },
+  opts: { vault: boolean; transfers?: number; assetOut?: string | null /** Swaps the buy signs (a conversion and its buy: 2). */; swaps?: number },
 ): Promise<bigint> {
-  const swap = await driver.estimateSwapFee(level);
+  const swap = (await driver.estimateSwapFee(level)) * BigInt(opts.swaps ?? 1);
   const approval = assetIn !== NATIVE && driver.estimateApprovalFee ? await driver.estimateApprovalFee(level) : 0n;
   const transfers = BigInt(opts.transfers ?? 0);
   const delivery = transfers > 0n ? transfers * (await deliveryFee(driver, level, opts.assetOut ?? null)) : 0n;

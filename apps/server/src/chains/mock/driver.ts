@@ -149,6 +149,29 @@ export class MockDriver implements ChainDriver {
   }
 
   async quote(req: SwapQuoteRequest): Promise<SwapQuote> {
+    // The test venue: deep, but only for a buy that stays on the wallet.
+    if (this.venueDepthUsd !== null && req.directDelivery !== true) {
+      const viaVenue = this.amountOut(req.assetIn, req.assetOut, req.amountIn, this.venueDepthUsd);
+      const pool = this.amountOut(req.assetIn, req.assetOut, req.amountIn);
+      if (viaVenue > pool) {
+        const inMeta = await this.getTokenMeta(req.assetIn);
+        const outMeta = await this.getTokenMeta(req.assetOut);
+        return {
+          dex: "mock-venue" as SwapQuote["dex"],
+          assetIn: req.assetIn,
+          assetOut: req.assetOut,
+          amountIn: req.amountIn,
+          expectedOut: viaVenue,
+          minOut: (viaVenue * BigInt(10_000 - req.slippageBps)) / 10_000n,
+          priceImpactBps: 0,
+          route: `${inMeta.symbol} → ${outMeta.symbol} (mock venue)`,
+          liquidityUsd: this.venueDepthUsd,
+          gasEstimate: FEE_PER_TX,
+          payload: { amountIn: req.amountIn.toString() },
+          quotedAt: Date.now(),
+        };
+      }
+    }
     const expectedOut = this.amountOut(req.assetIn, req.assetOut, req.amountIn);
     const spot = this.amountOut(req.assetIn, req.assetOut, req.amountIn / 1000n || 1n) * 1000n;
     const impact = spot > 0n ? Number(((spot - expectedOut) * 10_000n) / spot) : null;
@@ -169,6 +192,21 @@ export class MockDriver implements ChainDriver {
       quotedAt: Date.now(),
     };
   }
+
+  /** Test hook: the asset stock buys may be converted to first (see ChainDriver.stockHub); null (default): none. */
+  stockHubAsset: string | null = null;
+  stockHubAdvantageBps = 50;
+  stockHub(assetIn: string): { asset: string; minAdvantageBps: number } | null {
+    if (!this.stockHubAsset || assetIn.toLowerCase() === this.stockHubAsset.toLowerCase()) return null;
+    return { asset: this.stockHubAsset, minAdvantageBps: this.stockHubAdvantageBps };
+  }
+  /** Test hook: a venue only a buy to the wallet may use, quoted as `venueDepthUsd` (see ChainDriver.directSkipsVenues). */
+  venueDepthUsd: number | null = null;
+  directSkipsVenues(): boolean {
+    return this.venueDepthUsd !== null;
+  }
+  /** Test hook: the depth of one pair's pool, USD, by `${assetIn}>${assetOut}` (lowercase): a venue deep for one input only. */
+  readonly pairDepthUsd = new Map<string, number>();
 
   /** Test hook: fee multiplier, to simulate gas spikes. */
   feeMultiplier = 1n;
@@ -199,6 +237,8 @@ export class MockDriver implements ChainDriver {
       assetOut: quote.assetOut,
       amountIn: quote.amountIn.toString(),
       minOut: quote.minOut.toString(),
+      // A quote of the test venue fills at the venue's depth (see venueDepthUsd).
+      ...(quote.dex === ("mock-venue" as SwapQuote["dex"]) && quote.liquidityUsd !== null ? { venueDepthUsd: String(quote.liquidityUsd) } : {}),
     };
     const setup: PreparedTx[] =
       this.recipientSetup.has(recipient.toLowerCase()) && !this.prepared.has(key(recipient, quote.assetOut))
@@ -244,7 +284,7 @@ export class MockDriver implements ChainDriver {
     if (p.type === "swap") {
       if (p.assetOut === MOCK_TOKENS[4]!.address)
         return { ok: false, error: "execution reverted: TRANSFER_FROM_FAILED (honeypot)", fee: FEE_PER_TX, amountOut: null };
-      const out = this.amountOut(p.assetIn!, p.assetOut!, BigInt(p.amountIn!));
+      const out = this.amountOut(p.assetIn!, p.assetOut!, BigInt(p.amountIn!), p.venueDepthUsd ? Number(p.venueDepthUsd) : undefined);
       if (out < BigInt(p.minOut!)) return { ok: false, error: "execution reverted: INSUFFICIENT_OUTPUT_AMOUNT", fee: FEE_PER_TX, amountOut: out };
       return { ok: true, error: null, fee: FEE_PER_TX, amountOut: out };
     }
@@ -276,7 +316,7 @@ export class MockDriver implements ChainDriver {
     }
     if (!fail && p.type === "swap") {
       const amountIn = BigInt(p.amountIn!);
-      const out = this.amountOut(p.assetIn!, p.assetOut!, amountIn);
+      const out = this.amountOut(p.assetIn!, p.assetOut!, amountIn, p.venueDepthUsd ? Number(p.venueDepthUsd) : undefined);
       const rent = await this.accountSetupCost(p.to!, p.assetOut!);
       if (rent > 0n) this.debit(from, NATIVE, rent); // locked in the new account: a deposit, not a fee
       this.debit(from, p.assetIn!, amountIn);
@@ -356,8 +396,8 @@ export class MockDriver implements ChainDriver {
     return (asset === NATIVE ? undefined : findMockToken(asset)?.poolDepthUsd) ?? POOL_DEPTH_USD;
   }
   /** Constant-product pool with POOL_DEPTH_USD on each side (or a registered token's own depth: the thinner side sets it), 0.3% fee. */
-  private amountOut(assetIn: string, assetOut: string, amountIn: bigint): bigint {
-    const depth = Math.min(this.depthOf(assetIn), this.depthOf(assetOut));
+  private amountOut(assetIn: string, assetOut: string, amountIn: bigint, depthUsd?: number): bigint {
+    const depth = depthUsd ?? this.pairDepthUsd.get(`${assetIn}>${assetOut}`.toLowerCase()) ?? Math.min(this.depthOf(assetIn), this.depthOf(assetOut));
     const reserveIn = (BigInt(Math.round((depth / this.priceOf(assetIn)) * 1e6)) * 10n ** BigInt(this.decimalsOf(assetIn))) / 1_000_000n;
     const reserveOut = (BigInt(Math.round((depth / this.priceOf(assetOut)) * 1e6)) * 10n ** BigInt(this.decimalsOf(assetOut))) / 1_000_000n;
     const inWithFee = amountIn * 997n;
