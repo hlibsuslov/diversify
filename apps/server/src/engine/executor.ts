@@ -462,6 +462,8 @@ export class Executor {
     const assetOut = e.assetOut;
     if (e.kind !== "auto_buy" || !strategy || usdIn === null || !assetOut || assetOut === NATIVE) return null;
     if (e.params.cash === true || conversionFor(e) || !isPotFunded(e)) return null;
+    // A one-time run and a closing strategy's final investment spend what the owner chose now: no slices left for later.
+    if (typeof e.params.runId === "string" || strategy.lifecycle === "closing") return null;
     const cap = liquidityCapUsd(lastTradability(this.store, e.chain, assetOut), usdIn, strategy.maxPriceImpactBps / 100, new Date().toISOString());
     if (cap === null) return null;
     // A buy of a shared fee budget carries its own allowance, whatever its size; no fee limit: nothing to keep a slice above.
@@ -635,10 +637,6 @@ export class Executor {
     }
     amountIn = limits.amountIn;
     if (limits.usdIn !== null) this.reserved.set(e.id, { usd: limits.usdIn, strategyId: strategy?.id ?? null });
-    // Cut to the token's depth: the rest goes back kept for the token on confirmation, and its next slice waits (liquidity-pace.ts).
-    if (strategy && depthCapUsd !== null && limits.notes.some((n) => n.endsWith("by measured liquidity"))) {
-      markSliceBought(this.store, strategy.id, e.chain, typeof e.params.legToken === "string" ? e.params.legToken : assetOut);
-    }
 
     // The token's risk flags are stored for the owner to read; they never stop a buy. The refresh also
     // keeps the market data (liquidity, price) the guards below rely on from going stale.
@@ -823,6 +821,11 @@ export class Executor {
       await guardFees(
         converting && strategy ? { swaps: 2, transfers: plannedTransfers(strategy.destination) } : choice.mode === "forward" ? { transfers: 1 } : {},
       );
+    // A slice cut to the token's depth passed its checks: the rest comes back kept for the token on confirmation, and the next
+    // slice waits (liquidity-pace.ts). Marked only now, so a refused quote leaves no pause behind.
+    if (strategy && depthCapUsd !== null && limits.notes.some((n) => n.endsWith("by measured liquidity"))) {
+      markSliceBought(this.store, strategy.id, e.chain, typeof e.params.legToken === "string" ? e.params.legToken : assetOut);
+    }
 
     let delivery: DeliveryMode = choice.mode;
     if (delivery === "direct") this.assertRecipientAllowed(e, strategy);

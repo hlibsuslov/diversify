@@ -138,6 +138,14 @@ describe("liquidityCapUsd", () => {
     expect(liquidityCapUsd(thin, 50_000, 10, NOW)).toBe(1_000);
   });
 
+  it("reads a size over the assessment's own 3% threshold by its cost, against the strategy's limit", () => {
+    const over = { ...size(1_000, 8), status: "EXCESSIVE_PRICE_IMPACT" as const };
+    const t = assessed([size(10, 0.4), size(100, 2.4), over]);
+    // 4% one way at $1k: under a 5% limit nothing is cut; under 3% the buy is cut to $100.
+    expect(liquidityCapUsd(t, 1_000, 5, NOW)).toBeNull();
+    expect(liquidityCapUsd(t, 1_000, 3, NOW)).toBe(100);
+  });
+
   it("cuts nothing when the size covering the buy passes, or above a ladder that passes everywhere", () => {
     expect(liquidityCapUsd(thin, 80, 5, NOW)).toBeNull();
     const deep = assessed([size(10, 0.01), size(100, 0.01), size(1_000, 0.04), size(10_000, 0.09)]);

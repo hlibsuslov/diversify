@@ -387,11 +387,33 @@ describe("market data", () => {
       updatedAt: clock.toISOString(),
       poolsUsd: 5,
       poolCount: 1,
+      poolsAt: clock.toISOString(),
     });
     refresh.mockClear();
     w.enqueue({ chain: "ethereum", address: known });
     await w.step();
     expect(refresh).not.toHaveBeenCalled();
+
+    // Prices refreshed a minute ago, pools a day ago: the pools are read again (the trust floor must not go stale).
+    const kept = token("ethereum", addr(42));
+    const dayAgo = new Date(clock.getTime() - 24 * 3_600_000).toISOString();
+    app.store.setTokenMarket("ethereum", kept, {
+      priceUsd: 1,
+      liquidityUsd: 1,
+      volume24hUsd: 1,
+      fdvUsd: null,
+      marketCapUsd: null,
+      priceChange24hPct: null,
+      pairCreatedAt: null,
+      topPairUrl: null,
+      updatedAt: clock.toISOString(),
+      poolsUsd: 5,
+      poolCount: 1,
+      poolsAt: dayAgo,
+    });
+    w.enqueue({ chain: "ethereum", address: kept });
+    await w.step();
+    expect(refresh).toHaveBeenCalledWith("ethereum", kept);
   });
 });
 

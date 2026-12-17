@@ -235,7 +235,8 @@ export class LiquidityWatch {
     const refresh = this.deps.refreshMarket;
     if (!refresh) return;
     const m = this.deps.store.getToken(entry.chain, entry.address)?.market;
-    const old = !m || m.poolsUsd === undefined || this.now().getTime() - Date.parse(m.updatedAt) > MARKET_FRESH_MS;
+    // Pools by when they were read: the catalog's price refresh keeps the sums and moves only updatedAt.
+    const old = !m || m.poolsUsd === undefined || !m.poolsAt || this.now().getTime() - Date.parse(m.poolsAt) > MARKET_FRESH_MS;
     if (old) await refresh(entry.chain, entry.address).catch(() => undefined);
   }
 

@@ -367,7 +367,7 @@ export class TokenCatalog {
       const before = this.store.getToken(chain, address)?.market;
       const merged: TokenMarket =
         market.poolsUsd === undefined && before?.poolsUsd !== undefined
-          ? { ...market, poolsUsd: before.poolsUsd, poolCount: before.poolCount ?? null }
+          ? { ...market, poolsUsd: before.poolsUsd, poolCount: before.poolCount ?? null, ...(before.poolsAt && { poolsAt: before.poolsAt }) }
           : market;
       this.store.setTokenMarket(chain, address, merged);
       result.set(address, merged);

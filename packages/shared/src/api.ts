@@ -211,6 +211,8 @@ export const TokenMarket = z.object({
   poolsUsd: z.number().nullable().optional(),
   /** How many such pools. */
   poolCount: z.number().int().nullable().optional(),
+  /** When poolsUsd was read: a refresh of prices alone keeps the pool sums and this time. */
+  poolsAt: Iso.optional(),
 });
 export type TokenMarket = z.infer<typeof TokenMarket>;
 

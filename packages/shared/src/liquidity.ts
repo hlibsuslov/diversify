@@ -150,7 +150,9 @@ export const LIQUIDITY_CAP_MAX_AGE_MS = 24 * 3_600_000;
 export function liquidityCapUsd(t: Tradability | null, buyUsd: number, limitPct: number, now: string): number | null {
   if (!t || t.sizes.length === 0 || !(buyUsd > 0)) return null;
   if (Date.parse(now) - Date.parse(t.checkedAt) > LIQUIDITY_CAP_MAX_AGE_MS) return null;
-  const steps = [...t.sizes].sort((a, b) => a.usd - b.usd).map((s) => ({ usd: s.usd, status: s.status, costPct: FILLS.has(s.status) ? buyCostPct(s) : null }));
+  // A size over the assessment's own impact threshold still carries its cost: the strategy's limit, not that one, decides here.
+  const priced = (s: (typeof t.sizes)[number]) => FILLS.has(s.status) || s.status === "EXCESSIVE_PRICE_IMPACT";
+  const steps = [...t.sizes].sort((a, b) => a.usd - b.usd).map((s) => ({ usd: s.usd, status: s.status, costPct: priced(s) ? buyCostPct(s) : null }));
   const fails = (s: (typeof steps)[number]) => (s.costPct === null ? NO_FILL_STATUSES.has(s.status) : s.costPct > limitPct);
   // The size covering the buy; above the largest measured size, the largest only when it already fails.
   const covering = steps.find((s) => s.usd >= buyUsd) ?? steps.at(-1);

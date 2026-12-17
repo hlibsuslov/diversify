@@ -254,7 +254,7 @@ export async function fetchMarketData(chain: ChainKey, addresses: readonly strin
     for (const [address, market] of result) {
       if (limited) break;
       const pools = await fetchPoolDepth(chain, dexChain, address, opts);
-      if (pools.ok) result.set(address, { ...market, ...pools.depth });
+      if (pools.ok) result.set(address, { ...market, ...pools.depth, poolsAt: market.updatedAt });
       else if (pools.status === 429) limited = true;
     }
   }
