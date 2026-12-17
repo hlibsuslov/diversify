@@ -122,11 +122,8 @@ export function DepositAddress({ wallet, triggerAssets, gasTopUp, tokens = 0, fo
 
   return (
     <div className="flex flex-col gap-4">
-      <section
-        aria-label={t("strategies.deposit.title")}
-        className="grid gap-5 rounded-2xl border bg-card p-4 sm:grid-cols-[11rem_minmax(0,1fr)] sm:gap-6 sm:p-5"
-      >
-        <div className="mx-auto flex w-48 flex-col items-center gap-2 sm:w-full">
+      <section aria-label={t("strategies.deposit.title")} className="grid items-start gap-5 sm:grid-cols-[10rem_minmax(0,1fr)] sm:gap-6">
+        <div className="mx-auto flex w-40 max-w-full flex-col items-center gap-1 sm:w-full">
           <div ref={qr} className="w-full">
             <QrCode value={wallet.address} label={t("strategies.deposit.qr", { chain: chain.name })} className="ring-1 ring-foreground/10" />
           </div>
@@ -156,7 +153,7 @@ export function DepositAddress({ wallet, triggerAssets, gasTopUp, tokens = 0, fo
           </div>
         </div>
 
-        <div className="flex min-w-0 flex-col gap-4">
+        <div className="flex min-w-0 flex-col gap-3">
           <div className="flex flex-col gap-1">
             <p className="flex items-center gap-2 text-base font-semibold">
               <ChainIcon chain={wallet.chain} size={22} />
@@ -185,7 +182,7 @@ export function DepositAddress({ wallet, triggerAssets, gasTopUp, tokens = 0, fo
 
           <div className="flex flex-col gap-2">
             <p className="text-xs font-medium text-muted-foreground">{t("strategies.deposit.title")}</p>
-            <p data-private className="rounded-lg bg-muted/60 px-3 py-2.5 font-mono text-[13px] leading-relaxed [overflow-wrap:anywhere] select-all">
+            <p data-private className="font-mono text-[13px] leading-relaxed wrap-anywhere select-all">
               {wallet.address}
             </p>
             <div ref={copyArea} className="flex flex-wrap items-center gap-2">
@@ -218,7 +215,7 @@ export function DepositAddress({ wallet, triggerAssets, gasTopUp, tokens = 0, fo
       </section>
 
       <NetworkFees wallet={wallet} tokens={tokens} forwarding={forwarding} topUp={gasTopUp} onTopUp={goToAddress} />
-      {sharedWith > 0 && <p className="px-1 text-sm text-muted-foreground">{t.plural("strategies.cards.sharedWith", sharedWith)}</p>}
+      {sharedWith > 0 && <p className="text-sm text-muted-foreground">{t.plural("strategies.cards.sharedWith", sharedWith)}</p>}
 
       <Modal
         open={enlarged}

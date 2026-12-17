@@ -223,8 +223,7 @@ export function SeedFlow({ mode, onClose, inline = false, onBackedUp, onLater }:
 
       {step === "done" && (
         <div className="flex flex-col gap-4">
-          <Alert variant="success">
-            <CheckCircle2Icon />
+          <Alert variant="success" icon={<CheckCircle2Icon />}>
             <AlertTitle>{t("wallets.security.seed.backedUp")}</AlertTitle>
             <AlertDescription>{t("wallets.security.seed.backedUpDesc")}</AlertDescription>
           </Alert>
@@ -263,8 +262,7 @@ function Write({ inline, words, reveal, onWritten, onDone }: { inline: boolean; 
 
   return (
     <div className="flex flex-col gap-4">
-      <Alert variant="warning">
-        <TriangleAlertIcon />
+      <Alert variant="warning" icon={<TriangleAlertIcon />}>
         <AlertTitle>{t("wallets.security.seed.warningTitle")}</AlertTitle>
         <AlertDescription>{t("wallets.security.seed.warning")}</AlertDescription>
       </Alert>

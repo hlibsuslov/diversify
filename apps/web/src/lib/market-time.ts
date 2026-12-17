@@ -1,4 +1,3 @@
-import type { MarketPhase, ReferenceCoverage } from "@diversify/shared";
 import { getLocale, INTL_TAG, tNow } from "@/lib/i18n";
 
 const pad = (n: number) => String(n).padStart(2, "0");
@@ -21,23 +20,4 @@ export function spanText(ms: number): string {
   const days = Math.floor(hours / 24);
   const extra = hours % 24;
   return extra ? tNow("time.span.daysHours", { d: days, h: extra }) : tNow("time.span.days", { d: days });
-}
-
-/** How many configured sources price the share in a market phase (a closed market has none). */
-export function pricedBy(phase: MarketPhase, coverage: ReferenceCoverage): number {
-  switch (phase) {
-    case "regular":
-      return coverage.regular;
-    case "pre":
-    case "post":
-      return coverage.extended;
-    case "overnight":
-      return coverage.overnight;
-    case "closed":
-      return 0;
-    default: {
-      const never: never = phase;
-      return never;
-    }
-  }
 }

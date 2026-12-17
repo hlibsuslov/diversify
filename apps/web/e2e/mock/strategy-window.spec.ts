@@ -2,7 +2,7 @@ import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "../support/fixtures.ts";
 import { t } from "../support/i18n.ts";
 
-// The strategy cards list their rules, and the strategy window's summary rail reads the settings back with marks for edits and errors.
+// The strategy cards list their rules, while the settings navigation marks edits and errors.
 
 const NAME = "Solana majors at $20";
 
@@ -15,17 +15,112 @@ test("a card lists its rules and the pot against its target", async ({ page }) =
   await expect(page.getByText(t("strategies.glance.toGo", { amount: "$5.80" }))).toBeVisible();
 });
 
+test("the strategy overview names the assets beside the count and keeps its sections flat on small screens", async ({ page }) => {
+  const name = "Weekly rotation from ETH and USDC";
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/strategies");
+  await page.getByRole("button", { name, exact: true }).click();
+  const dialog = page.getByRole("dialog", { name });
+  const summary = dialog.getByRole("region", { name: t("strategies.overview.summary") });
+  const assets = summary.getByRole("list", { name: t("strategies.overview.assets") });
+  await expect(assets.getByRole("listitem")).toHaveCount(3);
+  for (const symbol of ["LINK", "UNI", "AAVE"]) {
+    await expect(assets.getByText(symbol, { exact: true })).toBeVisible();
+  }
+  await expect(summary).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  await expect(dialog.getByRole("region", { name: t("strategies.overview.nextBuy"), exact: true })).toHaveCSS("border-left-width", "0px");
+
+  await page.setViewportSize({ width: 360, height: 740 });
+  await expect(assets.getByText("LINK", { exact: true })).toBeInViewport();
+  expect(await summary.evaluate((node) => node.scrollWidth - node.clientWidth)).toBe(0);
+  await expect(dialog.getByRole("button", { name: t("strategies.overview.previewNext") })).toBeVisible();
+});
+
+test("the deposit tab keeps the QR and a compact fee summary on a shared surface", async ({ page }) => {
+  const name = "Weekly rotation from ETH and USDC";
+  await page.goto("/strategies");
+  await page.getByRole("button", { name, exact: true }).click();
+  const dialog = page.getByRole("dialog", { name });
+  await dialog.getByRole("tab", { name: t("strategies.dialog.tabDeposit") }).click();
+  const address = dialog.getByRole("region", { name: t("strategies.deposit.title") });
+  const fees = dialog.getByRole("region", { name: t("strategies.fees.title") });
+  const reserve = fees.getByText(t("strategies.fees.partReserve"), { exact: true });
+
+  await expect(address).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  await expect(fees).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  await expect(fees.getByRole("heading", { level: 3, name: t("strategies.fees.title") })).toBeAttached();
+  await expect(fees.getByText(t("strategies.fees.enough", { symbol: "ETH" }), { exact: true })).toBeVisible();
+  await expect(fees.getByRole("meter")).toHaveCount(0);
+  await expect(reserve).toBeHidden();
+  await fees.locator("summary").press("Enter");
+  await expect(reserve).toBeVisible();
+
+  await page.setViewportSize({ width: 360, height: 740 });
+  await expect(address.getByRole("img", { name: t("strategies.deposit.qr", { chain: "Ethereum" }) })).toBeVisible();
+  for (const section of [address, fees]) {
+    await expect.poll(() => section.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+  }
+});
+
+test("the deposit tab keeps the fee shortfall and top-up action visible with details closed", async ({ page }) => {
+  const name = "Weekly rotation from ETH and USDC";
+  await page.goto("/strategies?mock=lowgas");
+  await page.getByRole("button", { name, exact: true }).click();
+  const dialog = page.getByRole("dialog", { name });
+  await dialog.getByRole("tab", { name: t("strategies.dialog.tabDeposit") }).click();
+  const fees = dialog.getByRole("region", { name: t("strategies.fees.title") });
+  await expect(fees.getByText(t("strategies.fees.notEnough", { symbol: "ETH" }))).toBeVisible();
+  await expect(fees.getByText(t("strategies.fees.missing", { amount: "0.0049", symbol: "ETH" }))).toBeVisible();
+  await fees.getByRole("button", { name: t("strategies.fees.topUp", { symbol: "ETH" }) }).click();
+  await expect(dialog.getByRole("button", { name: t("explorer.copyAddress") })).toBeFocused();
+});
+
+test("editing a strategy shows one settings section at a time and keeps edits between sections", async ({ page }) => {
+  await page.goto("/strategies");
+  await page.getByRole("button", { name: NAME, exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: NAME });
+  await dialog.getByRole("tab", { name: t("strategies.dialog.tabSettings") }).click();
+  const navigation = dialog.getByRole("navigation", { name: t("strategies.form.sections") });
+  const deposits = navigation.getByRole("button", { name: t("strategies.source.title"), exact: true });
+  const costs = navigation.getByRole("button", { name: t("strategies.advanced.costs"), exact: true });
+  const share = dialog.getByRole("textbox", { name: t("strategies.source.share") });
+  await expect(deposits).toHaveAttribute("aria-current", "true");
+  await expect(dialog.getByText(t("strategies.dialog.noUnsavedChanges"))).toBeVisible();
+  const save = dialog.getByRole("button", { name: t("strategies.dialog.saveChanges") });
+  await expect(save).toBeDisabled();
+  await expect(share).toBeVisible();
+  await expect(dialog.getByRole("radiogroup", { name: t("strategies.fee.label") })).toHaveCount(0);
+
+  await share.fill("42");
+  await costs.press("Enter");
+  await expect(costs).toHaveAttribute("aria-current", "true");
+  await expect(dialog.getByRole("region", { name: t("strategies.advanced.costs") })).toBeFocused();
+  await expect(share).toHaveCount(0);
+  await expect(dialog.getByRole("radiogroup", { name: t("strategies.fee.label") })).toBeVisible();
+  await navigation.getByRole("button", { name: `${t("strategies.source.title")}, ${t("strategies.form.edited")}` }).click();
+  await expect(share).toHaveValue("42");
+
+  await share.fill("101");
+  await costs.click();
+  await save.click();
+  await expect(navigation.getByRole("button", { name: `${t("strategies.source.title")}, ${t("strategies.form.hasError")}` })).toHaveAttribute(
+    "aria-current",
+    "true",
+  );
+  await expect(share).toBeFocused();
+});
+
 test("the settings list marks an edited group; closing keeps the edit as a draft and Discard drops it", async ({ page }) => {
   await page.goto("/strategies");
   await page.getByRole("button", { name: NAME, exact: true }).click();
   const dialog = page.getByRole("dialog", { name: NAME });
   await dialog.getByRole("tab", { name: t("strategies.dialog.tabSettings") }).click();
   const sections = dialog.getByRole("navigation", { name: t("strategies.form.sections") });
-  const deposits = sections.getByRole("link", { name: t("strategies.source.title"), exact: true });
+  const deposits = sections.getByRole("button", { name: t("strategies.source.title"), exact: true });
   await expect(deposits).toBeVisible();
 
   await dialog.getByRole("textbox", { name: t("strategies.source.share") }).fill("40");
-  await expect(sections.getByRole("link", { name: `${t("strategies.source.title")}, ${t("strategies.form.edited")}` })).toBeVisible();
+  await expect(sections.getByRole("button", { name: `${t("strategies.source.title")}, ${t("strategies.form.edited")}` })).toBeVisible();
   await expect(dialog.getByText(t("drafts.saved"))).toBeVisible();
 
   // Kept as a draft: closing does not ask.
@@ -183,30 +278,28 @@ test.describe("where a new strategy sends its purchases", () => {
   });
 });
 
-test("the secondary settings open from the keyboard and say their current value", async ({ page }) => {
+test("reset keeps focus in the active section and preserves the fee level chosen elsewhere", async ({ page }) => {
   await page.goto("/strategies");
   await page.getByRole("button", { name: NAME, exact: true }).click();
   const dialog = page.getByRole("dialog", { name: NAME });
   await dialog.getByRole("tab", { name: t("strategies.dialog.tabSettings") }).click();
-  const advanced = dialog.getByRole("button", { name: new RegExp(`^${t("strategies.advanced.title")}`) });
-  await expect(advanced).toHaveAttribute("aria-expanded", "false");
-  await advanced.focus();
-  await page.keyboard.press("Enter");
-  await expect(advanced).toHaveAttribute("aria-expanded", "true");
-
-  const costs = dialog.getByRole("button", { name: new RegExp(`^${t("strategies.advanced.costs")}`) });
-  await expect(costs).toContainText("economy");
-  await page.keyboard.press("Tab");
-  await expect(costs).toBeFocused();
-  await page.keyboard.press("Space");
-  await expect(costs).toHaveAttribute("aria-expanded", "true");
+  const navigation = dialog.getByRole("navigation", { name: t("strategies.form.sections") });
+  const costs = navigation.getByRole("button", { name: new RegExp(`^${t("strategies.advanced.costs")}`) });
+  await costs.click();
   const level = dialog.getByRole("radiogroup", { name: t("strategies.fee.label") });
   await expect(level.getByRole("radio", { name: t("strategies.fee.economy") })).toBeChecked();
   await level.getByRole("radio", { name: t("strategies.fee.fast") }).click();
-  await expect(costs).toContainText("fast");
-
-  await page.keyboard.press("Shift+Tab");
-  await costs.focus();
-  await page.keyboard.press("Enter");
-  await expect(costs).toHaveAttribute("aria-expanded", "false");
+  await expect(costs).toHaveAccessibleName(`${t("strategies.advanced.costs")}, ${t("strategies.form.edited")}`);
+  await navigation.getByRole("button", { name: new RegExp(`^${t("strategies.advanced.protection")}`) }).click();
+  await expect(level).toHaveCount(0);
+  const protection = dialog.getByRole("region", { name: t("strategies.advanced.protection") });
+  const slippage = protection.getByRole("textbox", { name: t("strategies.costs.slippage") });
+  await slippage.fill("2.75");
+  const reset = protection.getByRole("button", { name: t("strategies.settings.reset") });
+  await reset.press("Enter");
+  await expect(reset).toHaveCount(0);
+  await expect(slippage).not.toHaveValue("2.75");
+  await expect(protection).toBeFocused();
+  await costs.click();
+  await expect(level.getByRole("radio", { name: t("strategies.fee.fast") })).toBeChecked();
 });

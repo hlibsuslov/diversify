@@ -1,4 +1,5 @@
 import { useMemo } from "react";
+import { InlineAlert } from "@/components/ui/alert";
 import { cva, type VariantProps } from "class-variance-authority";
 import { cn } from "cn";
 
@@ -156,9 +157,9 @@ function FieldError({
   }
 
   return (
-    <div role="alert" data-slot="field-error" className={cn("text-sm font-normal text-destructive", className)} {...props}>
+    <InlineAlert role="alert" data-slot="field-error" variant="destructive" className={cn("min-h-0 p-0 font-normal text-destructive", className)} {...props}>
       {content}
-    </div>
+    </InlineAlert>
   );
 }
 

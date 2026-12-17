@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { Notice } from "@/components/common/notice";
 import { ArrowDownIcon, ArrowRightIcon, ArrowUpRightIcon, CircleXIcon, PlayIcon, RotateCcwIcon, XIcon } from "lucide-react";
 import type { ActivityTrace, BatchSummary, ChainKey, Execution } from "@diversify/shared";
 import { Button } from "@/components/ui/button";
@@ -164,12 +165,16 @@ function Steps({ id, lookups, onAction, children }: { id: string; lookups: Looku
     );
   if (q.isError)
     return (
-      <div className="flex flex-wrap items-center gap-3" role="alert">
-        <span className="text-danger">{t("activity.trace.loadFailed")}</span>
-        <Button variant="outline" size="sm" onClick={() => void q.refetch()}>
-          {t("common.tryAgain")}
-        </Button>
-      </div>
+      <Notice
+        role="alert"
+        tone="danger"
+        title={t("activity.trace.loadFailed")}
+        actions={
+          <Button variant="ghost" size="sm" onClick={() => void q.refetch()}>
+            {t("common.tryAgain")}
+          </Button>
+        }
+      />
     );
   return (
     <>

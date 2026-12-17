@@ -19,7 +19,7 @@ import { sectionId, StrategySummaryNav } from "./strategy-form-nav";
 import { autoStrategyName, summaryValues } from "./strategy-summary";
 import { SettingRow } from "./strategy-ui";
 
-interface Props {
+export interface StrategyFieldsProps {
   draft: StrategyDraft;
   /** What the form is compared with for the "edited" marks: the saved strategy, or the form as it opened. */
   baseline: StrategyDraft;
@@ -46,6 +46,25 @@ const reducedMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)"
 /** Groups that live in the details list: jumping to one opens the list and that row. */
 const DETAIL_OF: Partial<Record<FormSection, DetailKey>> = { fee: "costs" };
 
+export function StrategyNameField({ draft, baskets, errors, onChange }: Pick<StrategyFieldsProps, "draft" | "baskets" | "errors" | "onChange">) {
+  const t = useT();
+  return (
+    <SettingRow id="s-name" label={t("strategies.advanced.name")} error={errors.name} layout="stack">
+      <Input
+        id="s-name"
+        size="xl"
+        value={draft.name}
+        maxLength={80}
+        onChange={(e) => onChange({ name: e.target.value })}
+        placeholder={autoStrategyName(draft, baskets)}
+        aria-invalid={Boolean(errors.name)}
+        aria-describedby={errors.name ? "s-name-error" : undefined}
+        autoComplete="off"
+      />
+    </SettingRow>
+  );
+}
+
 /**
  * The strategy settings, in two tiers. The four decisions that move money (deposits, what to buy, when, where purchases go)
  * share one surface as plain controls, with a fifth, when to buy stocks, while a basket holds one; everything else is one list
@@ -69,7 +88,7 @@ export function StrategyFields({
   gasTopUp,
   onChange,
   notice,
-}: Props) {
+}: StrategyFieldsProps) {
   const t = useT();
   const wide = useMediaQuery("(min-width: 64rem)");
   const book = useAddressBook();
@@ -115,19 +134,7 @@ export function StrategyFields({
         {notice}
         <div className="flex flex-col divide-y rounded-2xl border bg-card">
           <section id={sectionId("name")} tabIndex={-1} aria-label={t("strategies.advanced.name")} className="scroll-mt-4 px-4 pt-5 pb-5 outline-none sm:px-6">
-            <SettingRow id="s-name" label={t("strategies.advanced.name")} error={errors.name} layout="stack">
-              <Input
-                id="s-name"
-                size="xl"
-                value={draft.name}
-                maxLength={80}
-                onChange={(e) => onChange({ name: e.target.value })}
-                placeholder={autoStrategyName(draft, baskets)}
-                aria-invalid={Boolean(errors.name)}
-                aria-describedby={errors.name ? "s-name-error" : undefined}
-                autoComplete="off"
-              />
-            </SettingRow>
+            <StrategyNameField draft={draft} baskets={baskets} errors={errors} onChange={onChange} />
           </section>
           <StepSource
             draft={draft}

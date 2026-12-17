@@ -2,6 +2,7 @@ import { useId, type ReactNode } from "react";
 import { TriangleAlertIcon } from "lucide-react";
 import { CHAINS, formatUnits, type ChainKey, type ConvertLeg, type ConvertPreview, type Wallet } from "@diversify/shared";
 import { ChainIcon } from "@/components/common/chain-icon";
+import { Notice } from "@/components/common/notice";
 import { TokenIcon } from "@/components/common/token-icon";
 import { Button } from "@/components/ui/button";
 import { Field, FieldError, FieldLabel } from "@/components/ui/field";
@@ -200,16 +201,18 @@ function PlanLeg({
           {leg.action === "send" ? t("convert.sentAsIs", { symbol }) : t("convert.yields", { amount: out ?? "?", symbol: target })}
         </p>
       ) : (
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-          <p className="min-w-0 flex-1 text-sm text-danger" role="alert">
-            {t("convert.refused", { reason: leg.check.reason ?? leg.check.code ?? "" })}
-          </p>
-          {onLeaveOut && (
-            <Button type="button" variant="outline" size="xs" onClick={() => onLeaveOut(leg.asset)}>
-              {t("convert.leaveOut")}
-            </Button>
-          )}
-        </div>
+        <Notice
+          contentRole="alert"
+          tone="danger"
+          title={t("convert.refused", { reason: leg.check.reason ?? leg.check.code ?? "" })}
+          actions={
+            onLeaveOut && (
+              <Button type="button" variant="ghost" size="xs" onClick={() => onLeaveOut(leg.asset)}>
+                {t("convert.leaveOut")}
+              </Button>
+            )
+          }
+        />
       )}
       {details.length > 0 && <p className="text-xs text-muted-foreground tabular-nums">{details.join(" · ")}</p>}
       {leg.warnings.map((w) => (
@@ -273,11 +276,7 @@ export function PlanSummary({ plan, onLeaveOut }: { plan: ConvertPreview; onLeav
           })}
         </p>
       )}
-      {!r.canReceive.ok && (
-        <p className="text-sm text-danger" role="alert">
-          {t("convert.cannotReceive", { reason: r.canReceive.reason ?? r.canReceive.code ?? "" })}
-        </p>
-      )}
+      {!r.canReceive.ok && <Notice role="alert" tone="danger" title={t("convert.cannotReceive", { reason: r.canReceive.reason ?? r.canReceive.code ?? "" })} />}
       {r.warnings.map((w) => (
         <p key={w} className="flex items-start gap-1.5 text-sm text-warning">
           <TriangleAlertIcon className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
@@ -285,9 +284,7 @@ export function PlanSummary({ plan, onLeaveOut }: { plan: ConvertPreview; onLeav
         </p>
       ))}
       {plan.blockers.map((b) => (
-        <p key={b.code} className="text-sm text-danger" role="alert">
-          {b.message}. {b.nextAction}
-        </p>
+        <Notice key={b.code} role="alert" tone="danger" title={`${b.message}.`} detail={b.nextAction} />
       ))}
       {plan.signs && plan.mode === "live" ? (
         <p className="text-sm text-muted-foreground">{t("convert.live")}</p>

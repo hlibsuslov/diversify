@@ -1,3 +1,4 @@
+import { useId } from "react";
 import { CircleAlertIcon, CircleCheckIcon, FuelIcon, RepeatIcon } from "lucide-react";
 import { CHAINS, formatUnits, type Wallet } from "@diversify/shared";
 import { ExpandableDetails } from "@/components/common/expandable-details";
@@ -36,10 +37,7 @@ export function feeNeed(chain: Wallet["chain"], gas: { native: string; reserve: 
   return { have, parts, need, short: need > have ? need - have : 0n };
 }
 
-/**
- * Network fees of a deposit address in one compact block: a status word on the right, what is there against what is needed, a thin
- * bar, and what is missing. The breakdown and why on request; whether gas tops itself up in one quiet line.
- */
+/** Fee balance and status in one disclosure row, with the shortfall and its action always visible. */
 export function NetworkFees({
   wallet,
   tokens,
@@ -55,16 +53,16 @@ export function NetworkFees({
   onTopUp?: () => void;
 }) {
   const t = useT();
+  const titleId = useId();
   const gas = useWalletGas(wallet.id, wallet.hasKey);
   if (!wallet.hasKey) return null;
-  if (gas.isPending) return <Skeleton className="h-20 rounded-2xl" role="status" aria-label={t("wallets.gas.loading")} />;
-  if (!gas.data) return <p className="px-1 text-sm text-muted-foreground">{t("home.addresses.gasUnavailable")}</p>;
+  if (gas.isPending) return <Skeleton className="h-8 w-48 max-w-full rounded" role="status" aria-label={t("wallets.gas.loading")} />;
+  if (!gas.data) return <p className="border-t pt-3 text-sm text-muted-foreground">{t("home.addresses.gasUnavailable")}</p>;
   const meta = CHAINS[wallet.chain];
   const symbol = meta.nativeSymbol;
   const { have, parts, need, short } = feeNeed(wallet.chain, gas.data, tokens, forwarding);
   const fmt = (v: bigint) => formatUnits(v, meta.nativeDecimals, 4);
   const enough = short === 0n;
-  const share = need === 0n ? 100 : Math.min(100, Number((have * 10_000n) / need) / 100);
   const partLabel = (key: FeeNeed["parts"][number]["key"]) =>
     key === "fees"
       ? t("strategies.fees.partFees")
@@ -73,59 +71,36 @@ export function NetworkFees({
         : t("strategies.fees.partReserve");
 
   return (
-    <section aria-label={t("strategies.fees.title")} className="flex flex-col gap-3 rounded-2xl border bg-card p-4 sm:p-5">
-      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
-        <h3 className="flex items-center gap-2 text-sm font-medium">
-          <FuelIcon className="size-4 text-muted-foreground" aria-hidden="true" />
-          {t("strategies.fees.title")}
-        </h3>
-        <p className={cn("flex items-center gap-1.5 text-sm font-medium", enough ? "text-success" : "text-warning")}>
-          {enough ? <CircleCheckIcon className="size-4" aria-hidden="true" /> : <CircleAlertIcon className="size-4" aria-hidden="true" />}
-          {enough ? t("strategies.fees.enough", { symbol }) : t("strategies.fees.notEnough", { symbol })}
-        </p>
-      </div>
-
-      <div className="flex flex-col gap-2">
-        <p className="text-sm tabular-nums">
-          <span className="font-semibold">{fmt(have)}</span>
-          <span className="text-muted-foreground">
-            {" "}
-            / ≈{fmt(need)} {symbol}
+    <section aria-labelledby={titleId} className="relative min-w-0 border-t pt-2">
+      <h3 id={titleId} className="sr-only">
+        {t("strategies.fees.title")}
+      </h3>
+      <ExpandableDetails
+        summary={
+          <span className="flex flex-wrap items-center justify-between gap-x-5 gap-y-1">
+            <span className="inline-flex items-center gap-2 font-medium text-foreground">
+              <FuelIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+              {t("strategies.fees.title")}
+            </span>
+            <span className="flex flex-wrap items-center gap-x-4 gap-y-1">
+              <span aria-hidden="true" className="text-muted-foreground tabular-nums">
+                {fmt(have)} / ≈{fmt(need)} {symbol}
+              </span>
+              <span className="sr-only">{t("strategies.fees.balance", { have: fmt(have), need: fmt(need), symbol })}</span>
+              <span className={cn("inline-flex items-center gap-1.5 font-medium", enough ? "text-success" : "text-warning")}>
+                {enough ? (
+                  <CircleCheckIcon className="size-4 shrink-0" aria-hidden="true" />
+                ) : (
+                  <CircleAlertIcon className="size-4 shrink-0" aria-hidden="true" />
+                )}
+                {enough ? t("strategies.fees.enough", { symbol }) : t("strategies.fees.notEnough", { symbol })}
+              </span>
+            </span>
           </span>
-        </p>
-        {/* biome-ignore lint/a11y/useSemanticElements: <meter> can't be styled alike in every browser; the role says the same. */}
-        <div
-          role="meter"
-          aria-valuemin={0}
-          aria-valuemax={100}
-          aria-valuenow={Math.round(share)}
-          aria-label={t("strategies.fees.meter", { have: fmt(have), need: fmt(need), symbol })}
-          className="h-1.5 overflow-hidden rounded-full bg-muted"
-        >
-          <span
-            className={cn("block h-full rounded-full transition-[width] duration-300", enough ? "bg-success" : "bg-warning")}
-            style={{ width: `${Math.max(share, 2)}%` }}
-          />
-        </div>
-        {!enough && <p className="text-sm font-medium">{t("strategies.fees.missing", { amount: fmt(short), symbol })}</p>}
-      </div>
-
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-        {!enough && onTopUp && (
-          <Button type="button" variant="outline" size="sm" onClick={onTopUp}>
-            {t("strategies.fees.topUp", { symbol })}
-          </Button>
-        )}
-        {topUp && (
-          <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
-            <RepeatIcon className="size-3.5" aria-hidden="true" />
-            {t("strategies.fees.autoTopUp")}
-          </p>
-        )}
-      </div>
-
-      <ExpandableDetails summary={t("strategies.fees.details")} className="border-t pt-3">
-        <dl className="flex flex-col gap-1.5 text-sm tabular-nums">
+        }
+        summaryClassName="min-h-9 gap-3 py-1"
+      >
+        <dl className="flex max-w-xl flex-col gap-1.5 text-sm tabular-nums">
           <div className="flex justify-between gap-4">
             <dt className="text-muted-foreground">{t("strategies.fees.available")}</dt>
             <dd>
@@ -150,7 +125,23 @@ export function NetworkFees({
         {wallet.chain === "solana" && tokens > 0 && (
           <p className="mt-2 text-xs text-muted-foreground">{t("strategies.deposit.gasWhy", { tokens, sides: forwarding ? 2 : 1 })}</p>
         )}
+        {topUp && (
+          <p className="mt-2 flex items-center gap-1.5 text-xs text-muted-foreground">
+            <RepeatIcon className="size-3.5 shrink-0" aria-hidden="true" />
+            {t("strategies.fees.autoTopUp")}
+          </p>
+        )}
       </ExpandableDetails>
+      {!enough && (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 py-1 ps-6">
+          <p className="text-sm font-medium">{t("strategies.fees.missing", { amount: fmt(short), symbol })}</p>
+          {onTopUp && (
+            <Button type="button" variant="link" size="sm" className="px-0" onClick={onTopUp}>
+              {t("strategies.fees.topUp", { symbol })}
+            </Button>
+          )}
+        </div>
+      )}
     </section>
   );
 }

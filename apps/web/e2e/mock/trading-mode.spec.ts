@@ -50,7 +50,7 @@ test("trading mode: live needs the confirmation phrase, then shows everywhere", 
     await expect(mode).toContainText(t("mode.live"));
     await expect(mode).toContainText(t("settings.mode.descLive"));
     const menu = await openAccountMenu(page);
-    await expect(menu.getByRole("link", { name: t("mode.live") })).toBeVisible();
+    await expect(menu.getByRole("menuitem", { name: t("mode.live") })).toBeVisible();
     await page.keyboard.press("Escape");
   });
 
@@ -70,5 +70,5 @@ test("trading mode: ?mock=live shows the live state", async ({ page }) => {
   await expect(mode).toContainText(t("mode.live"));
   await expect(mode.getByRole("button", { name: t("settings.mode.backToPaper") })).toBeVisible();
   const menu = await openAccountMenu(page);
-  await expect(menu.getByRole("link", { name: t("mode.live") })).toBeVisible();
+  await expect(menu.getByRole("menuitem", { name: t("mode.live") })).toBeVisible();
 });

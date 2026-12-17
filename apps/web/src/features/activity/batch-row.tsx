@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { Notice } from "@/components/common/notice";
 import { FuelIcon, RepeatIcon } from "lucide-react";
 import type { BatchSummary, Execution, TraceLeg } from "@diversify/shared";
 import { Button } from "@/components/ui/button";
@@ -97,12 +98,16 @@ function BatchAssets({ batch, onAction }: { batch: BatchSummary; onAction: (ex: 
     );
   if (q.isError)
     return (
-      <p className="flex items-center gap-3" role="alert">
-        <span className="text-danger">{t("activity.trace.loadFailed")}</span>
-        <Button variant="outline" size="sm" onClick={() => void q.refetch()}>
-          {t("common.tryAgain")}
-        </Button>
-      </p>
+      <Notice
+        role="alert"
+        tone="danger"
+        title={t("activity.trace.loadFailed")}
+        actions={
+          <Button variant="ghost" size="sm" onClick={() => void q.refetch()}>
+            {t("common.tryAgain")}
+          </Button>
+        }
+      />
     );
   const legs = q.data.legs.filter((l) => l.execution.kind === "auto_buy" || l.execution.kind === "gas_topup");
   // The actions column only when a line has something to do, so a phone keeps the room for the figures.

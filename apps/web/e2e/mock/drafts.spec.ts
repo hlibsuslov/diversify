@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 import { basketRow, setWeight, weightOf } from "../support/basket.ts";
-import { goTo } from "../support/app.ts";
+import { chooseStrategySection, goTo } from "../support/app.ts";
 import { expect, test } from "../support/fixtures.ts";
 import { t } from "../support/i18n.ts";
 
@@ -56,8 +56,10 @@ test("a strategy draft survives a trip to Connections, stays apart from the live
   const dialog = await openStrategySettings(page);
 
   await test.step("edit the basket and the share, then leave", async () => {
+    await chooseStrategySection(dialog, "allocation");
     await basketSelect(dialog).click();
     await page.getByRole("option", { name: "DeFi core" }).click();
+    await chooseStrategySection(dialog, "source");
     await dialog.getByRole("textbox", { name: t("strategies.source.share") }).fill("12");
     await expect(dialog.getByText(t("drafts.saved"))).toBeVisible();
     await page.keyboard.press("Escape");
@@ -82,10 +84,11 @@ test("a strategy draft survives a trip to Connections, stays apart from the live
     await dialog.getByRole("tab", { name: t("strategies.dialog.tabSettings") }).click();
     await expect(dialog.getByText(t("drafts.restored"))).toBeVisible();
     await expect(dialog.getByText(t("drafts.differs"))).toBeVisible();
-    await expect(basketSelect(dialog)).toContainText("DeFi core");
     await expect(dialog.getByRole("textbox", { name: t("strategies.source.share") })).toHaveValue("12");
     const sections = dialog.getByRole("navigation", { name: t("strategies.form.sections") });
-    await expect(sections.getByRole("link", { name: `${t("strategies.allocation.title")}, ${t("strategies.form.edited")}` })).toBeVisible();
+    await expect(sections.getByRole("button", { name: `${t("strategies.allocation.title")}, ${t("strategies.form.edited")}` })).toBeVisible();
+    await chooseStrategySection(dialog, "allocation");
+    await expect(basketSelect(dialog)).toContainText("DeFi core");
   });
 
   await test.step("Save sends that version once and the draft is gone", async () => {
@@ -96,6 +99,7 @@ test("a strategy draft survives a trip to Connections, stays apart from the live
     expect(await serverStrategy(page)).toEqual({ percentBps: 1200, basketId: "b_defi" });
     const again = await openStrategySettings(page);
     await expect(again.getByText(t("drafts.restored"))).toHaveCount(0);
+    await chooseStrategySection(again, "allocation");
     await expect(basketSelect(again)).toContainText("DeFi core");
   });
 });
@@ -153,6 +157,7 @@ test("a draft that changes where the money goes is offered with a line saying so
   await page.goto("/strategies");
   let dialog = await openStrategySettings(page);
   const modes = () => dialog.getByRole("radiogroup", { name: t("strategies.destination.aria") });
+  await chooseStrategySection(dialog, "destination");
   await modes()
     .getByRole("radio", { name: t("strategies.destination.holdShort") })
     .click();
@@ -165,6 +170,7 @@ test("a draft that changes where the money goes is offered with a line saying so
   await expect(dialog.getByText(t("drafts.routing"))).toBeVisible();
   await expect(dialog.getByText(t("drafts.restored"))).toHaveCount(0);
   // The form still shows the saved destination until the person takes the draft.
+  await chooseStrategySection(dialog, "destination");
   await expect(modes().getByRole("radio", { name: t("strategies.destination.forwardShort") })).toBeChecked();
   await expect(dialog.getByRole("combobox", { name: t("strategies.destination.sendTo") })).toContainText("Cold storage");
   await dialog.getByRole("button", { name: t("drafts.use") }).click();

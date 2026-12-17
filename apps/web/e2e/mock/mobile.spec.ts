@@ -1,4 +1,4 @@
-import { expectCurrentPage, goTo, mainNav, type PageName } from "../support/app.ts";
+import { chooseStrategySection, expectCurrentPage, goTo, mainNav, type PageName } from "../support/app.ts";
 import { basketRow, pickerOption, tokenPicker } from "../support/basket.ts";
 import { expect, test } from "../support/fixtures.ts";
 import { t, tPlural } from "../support/i18n.ts";
@@ -235,26 +235,16 @@ test("phone: Activity puts its tabs above one Filters button, and an entry opens
   expect(wide, "the open entry scrolls sideways").toBeLessThanOrEqual(0);
 });
 
-test("phone: the US market sits in the top bar with its name, and the stock policy cards stack inside the screen", async ({ page }) => {
+test("phone: the stock policy cards stack inside the screen", async ({ page }) => {
   // Thursday 17 December 2026, 07:00 in New York: the pre-market.
   await page.clock.setFixedTime(new Date("2026-12-17T12:00:00Z"));
   await page.goto("/strategies");
   const size = page.viewportSize()!;
-  const pill = page.getByRole("button", { name: t("market.trigger", { phase: t("market.phase.pre"), until: t("market.until", { time: "14:30 UTC" }) }) });
-  await expect(pill).toContainText(t("market.phase.pre"));
-  const pillBox = (await pill.boundingBox())!;
-  expect(pillBox.x + pillBox.width, "the market status sticks out of the top bar").toBeLessThanOrEqual(size.width);
-  await pill.click();
-  const popover = page.getByRole("dialog");
-  await expect(popover.getByText(t("market.title"))).toBeVisible();
-  const popoverBox = (await popover.boundingBox())!;
-  expect(popoverBox.x).toBeGreaterThanOrEqual(0);
-  expect(popoverBox.x + popoverBox.width, "the market popover sticks out").toBeLessThanOrEqual(size.width);
-  await page.keyboard.press("Escape");
 
   await page.getByRole("button", { name: "Daily stocks and blue chips", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Daily stocks and blue chips" });
   await dialog.getByRole("tab", { name: t("strategies.dialog.tabSettings") }).click();
+  await chooseStrategySection(dialog, "timing");
   const group = dialog.getByRole("radiogroup", { name: t("strategies.stockPolicy.title") });
   await expect(group).toBeVisible();
   const cards = group.getByRole("radio");
@@ -270,4 +260,8 @@ test("phone: the US market sits in the top bar with its name, and the stock poli
   }
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   expect(overflow, "the strategy form scrolls sideways").toBeLessThanOrEqual(0);
+  await cards.last().scrollIntoViewIfNeeded();
+  await expect(dialog.getByRole("combobox", { name: t("strategies.form.sections") })).toBeInViewport();
+  await chooseStrategySection(dialog, "source");
+  await expect(dialog.getByRole("heading", { name: t("strategies.source.title") })).toBeInViewport();
 });

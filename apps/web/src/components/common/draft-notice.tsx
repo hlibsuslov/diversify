@@ -53,7 +53,7 @@ export function DraftNotice({ state, hasSaved, changesRouting = false, onUse, on
           actions={
             <>
               {discard}
-              <Button variant="outline" onClick={onUse}>
+              <Button variant="ghost" onClick={onUse}>
                 {t("drafts.use")}
               </Button>
             </>
@@ -72,7 +72,7 @@ export function DraftNotice({ state, hasSaved, changesRouting = false, onUse, on
               <Button variant="ghost" onClick={onKeepMine}>
                 {t("drafts.keepMine")}
               </Button>
-              <Button variant="outline" onClick={onTakeOther}>
+              <Button variant="ghost" onClick={onTakeOther}>
                 {t("drafts.useOther")}
               </Button>
             </>

@@ -77,32 +77,39 @@ export function TokenReadiness({ strategy }: { strategy: Strategy }) {
   return (
     <div className="flex flex-col gap-4">
       <div className="flex flex-col gap-2.5">
-        <div className="flex items-baseline justify-between gap-3">
-          <h3 className="text-sm font-medium text-muted-foreground">{t("strategies.readiness.title")}</h3>
-          <p className="text-xl font-semibold tabular-nums">
-            <span aria-hidden="true">
-              {ready}
-              <span className="text-muted-foreground"> / {total}</span>
-            </span>
-            <span className="sr-only">{t("strategies.readiness.summary", { ready, total })}</span>
-          </p>
-        </div>
-        {/* biome-ignore lint/a11y/useSemanticElements: <meter> can't be styled alike in every browser; the role says the same. */}
-        <div
-          role="meter"
-          aria-valuemin={0}
-          aria-valuemax={total}
-          aria-valuenow={ready}
-          aria-label={t("strategies.readiness.summary", { ready, total })}
-          className="flex h-1.5 gap-0.5 overflow-hidden rounded-full"
-        >
-          {/* One segment per token for small baskets, a plain bar for large ones. */}
-          {total <= 24 ? (
-            data.assets.map((a) => <span key={a.token} className={a.state === "ready" ? "flex-1 bg-success" : "flex-1 bg-muted-foreground/15"} />)
-          ) : (
-            <span className="relative flex-1 bg-muted-foreground/15">
-              <span className="absolute inset-y-0 left-0 bg-success" style={{ width: `${(ready / Math.max(total, 1)) * 100}%` }} />
-            </span>
+        <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2">
+          <div className="flex min-w-0 flex-wrap items-baseline gap-x-2.5 gap-y-1">
+            <h3 className="text-sm font-medium">{t("strategies.readiness.title")}</h3>
+            <p className="text-base font-semibold tabular-nums">
+              <span aria-hidden="true">
+                {ready}
+                <span className="text-muted-foreground"> / {total}</span>
+              </span>
+              <span className="sr-only">{t("strategies.readiness.summary", { ready, total })}</span>
+            </p>
+          </div>
+          {/* biome-ignore lint/a11y/useSemanticElements: <meter> can't be styled alike in every browser; the role says the same. */}
+          <div
+            role="meter"
+            aria-valuemin={0}
+            aria-valuemax={total}
+            aria-valuenow={ready}
+            aria-label={t("strategies.readiness.summary", { ready, total })}
+            className="flex h-1.5 max-w-48 min-w-20 flex-1 basis-24 gap-0.5 overflow-hidden rounded-full"
+          >
+            {/* One segment per token for small baskets, a plain bar for large ones. */}
+            {total <= 24 ? (
+              data.assets.map((a) => <span key={a.token} className={a.state === "ready" ? "flex-1 bg-success" : "flex-1 bg-muted-foreground/15"} />)
+            ) : (
+              <span className="relative flex-1 bg-muted-foreground/15">
+                <span className="absolute inset-y-0 left-0 bg-success" style={{ width: `${(ready / Math.max(total, 1)) * 100}%` }} />
+              </span>
+            )}
+          </div>
+          {status === "ready" && (
+            <FinancialStatus state="ready" className="max-w-full [&>span]:whitespace-normal">
+              {t("strategies.readiness.allReady")}
+            </FinancialStatus>
           )}
         </div>
         {stockNext && (
@@ -117,8 +124,6 @@ export function TokenReadiness({ strategy }: { strategy: Strategy }) {
             {clock.coverage && <ScheduleStrip policy={strategy.pricingPolicy} coverage={clock.coverage} marker={nowOnSchedule(clock.now)} />}
           </div>
         )}
-        {/* Everything ready is the one message; otherwise the reasons below say it, each with its count. */}
-        {status === "ready" && <FinancialStatus state="ready">{t("strategies.readiness.allReady")}</FinancialStatus>}
         {ready < total && (
           <dl className="flex flex-wrap gap-x-6 gap-y-1 text-sm tabular-nums">
             <div className="flex gap-1.5">
@@ -136,12 +141,12 @@ export function TokenReadiness({ strategy }: { strategy: Strategy }) {
       </div>
 
       {status !== "ready" && groups.length > 0 && (
-        <ul className="flex flex-col divide-y rounded-xl border" aria-label={t("strategies.readiness.waiting")}>
+        <ul className="flex flex-col divide-y border-t border-border/70" aria-label={t("strategies.readiness.waiting")}>
           {groups.map((g) => {
             const tokens = data.assets.filter((a) => a.state === g.state);
             const group = data.groups.find((x) => x.state === g.state);
             return (
-              <li key={g.state} className="px-3 py-2.5">
+              <li key={g.state} className="py-2.5">
                 <ExpandableDetails
                   summary={
                     <FinancialStatus state={READINESS_STATUS[g.state]} className="text-foreground">

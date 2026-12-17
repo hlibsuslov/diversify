@@ -61,6 +61,44 @@ test("the Wallets page groups wallets by strategy, then the unassigned ones, the
   });
 });
 
+test("a strategy wallet groups technical details and gives the full address its own actions", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/wallets");
+  const wallet = card(page, "strategies", "Solana deposits");
+  const details = wallet.getByRole("button", { name: t("wallets.card.technical") });
+  const panel = wallet.locator(`[id="${await details.getAttribute("aria-controls")}"]`);
+  await expect(details).toHaveAttribute("aria-expanded", "false");
+  await expect(panel).toBeHidden();
+  await details.press("Enter");
+  await expect(details).toHaveAttribute("aria-expanded", "true");
+  await expect(panel.getByRole("button", { name: t("explorer.copyAddress") })).toBeVisible();
+  await expect(panel.getByRole("link", { name: t("explorer.openAddress") })).toHaveAttribute("href", /solscan\.io\/account\//);
+
+  const source = panel.getByText(t("wallets.card.keyLabel"), { exact: true });
+  const path = panel.getByText(t("wallets.card.pathLabel"), { exact: true });
+  const positions = () =>
+    source.or(path).evaluateAll((nodes) =>
+      nodes.map((node) => {
+        const { x, y } = node.getBoundingClientRect();
+        return { x, y };
+      }),
+    );
+  const [desktopSource, desktopPath] = await positions();
+  expect(desktopPath!.y).toBe(desktopSource!.y);
+  expect(desktopPath!.x).toBeGreaterThan(desktopSource!.x);
+
+  await page.setViewportSize({ width: 360, height: 740 });
+  const [mobileSource, mobilePath] = await positions();
+  expect(mobilePath!.y).toBeGreaterThan(mobileSource!.y);
+  expect(await panel.evaluate((node) => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(0);
+  await panel.getByRole("button", { name: t("wallets.card.reveal") }).click();
+  const reveal = page.getByRole("dialog", { name: t("wallets.reveal.title") });
+  await expect(reveal).toBeVisible();
+  await expect(reveal.getByLabel(t("auth.vault.masterPassword"))).toBeVisible();
+  await expect(reveal.getByRole("button", { name: t("wallets.reveal.show"), exact: true })).toBeDisabled();
+  await expect(reveal.getByLabel(t("wallets.reveal.keyLabel"), { exact: true })).toHaveCount(0);
+});
+
 test("Send all from the unassigned wallet lines up what it holds and offers strategy wallets, with nothing picked for the owner", async ({ page }) => {
   await page.goto("/wallets");
   await card(page, "unassigned", SPARE)
