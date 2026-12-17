@@ -12,6 +12,7 @@ import {
   CHAINS,
   ChainKey,
   DEFAULT_EXECUTION_MODE,
+  DEFAULT_PRICING_POLICY,
   diffBasket,
   FundingSource,
   GasStatus,
@@ -280,15 +281,37 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
 
   r.get("/api/strategies/:id", { schema: { params: IdParam, response: { 200: Strategy } } }, async (req) => view(strategyOr404(req.params.id)));
 
-  r.post("/api/strategies", { schema: { body: StrategyInput, response: { 200: Strategy } } }, async (req) => {
-    requireAdmin(req);
-    const chain = validateStrategy(req.body);
-    assertDestinationAllowed(req, chain, { mode: "hold" }, req.body.destination);
-    // A new strategy starts on the adaptive mode unless it asks for another (older ones keep what they always did).
-    const s = app.store.saveStrategy(null, chain, normalize(chain, { ...req.body, executionMode: req.body.executionMode ?? DEFAULT_EXECUTION_MODE }));
-    app.bus.log("info", "strategies", `Strategy '${s.name}' created (${s.enabled ? "enabled" : "disabled"})`);
-    return view(s);
-  });
+  // Whether the client named a pricing policy, itself or in the older stock rules (tradingHours): read from the body as sent,
+  // since the schema fills tradingHours in when it is left out.
+  const namesPolicy = new WeakSet<object>();
+  r.post(
+    "/api/strategies",
+    {
+      schema: { body: StrategyInput, response: { 200: Strategy } },
+      preValidation: async (req) => {
+        const raw = req.body as { pricingPolicy?: unknown; stockRules?: { tradingHours?: unknown } } | null;
+        if (raw && (raw.pricingPolicy !== undefined || raw.stockRules?.tradingHours !== undefined)) namesPolicy.add(req);
+      },
+    },
+    async (req) => {
+      requireAdmin(req);
+      const chain = validateStrategy(req.body);
+      assertDestinationAllowed(req, chain, { mode: "hold" }, req.body.destination);
+      // A new strategy starts on the adaptive mode and on buying at once (ANY_TIME_DEX) unless it asks for others (older ones keep
+      // what they always did).
+      const s = app.store.saveStrategy(
+        null,
+        chain,
+        normalize(chain, {
+          ...req.body,
+          executionMode: req.body.executionMode ?? DEFAULT_EXECUTION_MODE,
+          ...(namesPolicy.has(req) ? {} : { pricingPolicy: DEFAULT_PRICING_POLICY }),
+        }),
+      );
+      app.bus.log("info", "strategies", `Strategy '${s.name}' created (${s.enabled ? "enabled" : "disabled"})`);
+      return view(s);
+    },
+  );
 
   r.put("/api/strategies/:id", { schema: { params: IdParam, body: StrategyInput, response: { 200: Strategy } } }, async (req) => {
     requireAdmin(req);

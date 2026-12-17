@@ -9,6 +9,12 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 
 ## [Unreleased]
 
+### Changed
+
+- **New strategies buy at once by default (`ANY_TIME_DEX`), on every chain.** The panel's new-strategy form starts on it, and
+  `POST /api/strategies` uses it when the request names no policy (neither `pricingPolicy` nor `stockRules.tradingHours`). A
+  request that sends the older `stockRules.tradingHours` keeps the policy it stands for; saved strategies keep theirs.
+
 ### Added
 
 - **Stocks bought the moment money arrives: pricing policy `ANY_TIME_DEX`.** Any hour, at once. While a current share price
