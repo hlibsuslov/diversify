@@ -45,7 +45,8 @@ Among tokens that pass every rule the cheapest expected buy wins: impact + netwo
 is the larger of half the quoted round trip and the buy's own impact. An option with missing data is measured (looking queues
 the measurement), then ranked; it is never recommended on a guess. A cheap option that fails a rule stays unrecommended whatever
 its price. The panel shows liquidity as one profile per token (`packages/shared/src/liquidity.ts`): cost at $10 to $10k,
-"comfortable up to", a grade; its advice never changes a weight.
+"comfortable up to", a grade; its advice never changes a weight. A buy larger than a token's measured depth is cut to it and
+the rest bought in later slices (ADR 0004).
 
 Rules change only with the owner's decision: a new ADR, then the code, then this list.
 

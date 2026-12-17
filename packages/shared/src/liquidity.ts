@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { ChainKey } from "./chains.ts";
 import { buyCostPct, isMarketMakerVenue } from "./placement.ts";
-import type { Tradability } from "./tradability.ts";
+import { NO_FILL_STATUSES, type Tradability } from "./tradability.ts";
 
 /**
  * A token's liquidity in one look: what a buy costs at a few sizes, up to which size it stays comfortable, and one grade. Built
@@ -25,7 +25,7 @@ export type LiquidityGrade = z.infer<typeof LiquidityGrade>;
 
 export const LiquidityStep = z.object({
   usd: z.number(),
-  /** One way, % (the larger of half the round trip and the buy's impact); null when that size didn't fill. */
+  /** One way, % (the larger of half the round trip and the buy's impact); null when that size didn't fill or wasn't measured. */
   costPct: z.number().nullable(),
   status: z.string(),
 });
@@ -126,13 +126,37 @@ export function liquidityProfile(chain: ChainKey, token: string, t: Tradability 
   if (stale) grade = "unknown";
   else if (filled.length === 0 && steps.some((s) => s.status === "MARKET_CLOSED")) grade = "closed";
   else if (!at) grade = "unknown";
-  else if (cost === null) grade = at.status === "MARKET_CLOSED" ? "closed" : "none";
+  // A size that didn't fill is "none" only when the token itself is the reason; a venue that didn't answer is not a measurement.
+  else if (cost === null) grade = at.status === "MARKET_CLOSED" ? "closed" : NO_FILL_STATUSES.has(at.status) ? "none" : "unknown";
   else if (cost <= DEEP_COST_PCT && comfortableUsd !== null && comfortableUsd >= 10 * buyUsd) grade = "deep";
   else if (cost <= COMFORT_COST_PCT) grade = "ok";
   else if (cost <= limit) grade = "thin";
   else grade = "none";
 
   return { ...base, checkedAt: t.checkedAt, stale, steps, comfortableUsd, limitUsd, testedUpToUsd, grade, buyCostPct: cost, marketMaker };
+}
+
+// ---------- buy cap ----------
+
+/** A measurement older than this caps no buy: depth moves, and an old figure would hold a buy back on a guess. */
+export const LIQUIDITY_CAP_MAX_AGE_MS = 24 * 3_600_000;
+
+/**
+ * The size a buy of `buyUsd` is cut to because the token is too thin for it (docs/adr/0004-thin-tokens-buy-in-slices.md), or null
+ * when nothing is cut: the measured size covering the buy costs at most `limitPct` one way, or the measurement is missing, old or
+ * doesn't cover the buy and fails nowhere. The cut is the largest smaller measured size that fills within `limitPct`; none: null
+ * (the live quote check decides, as without a measurement). Never extrapolated, and it only ever makes a buy smaller.
+ */
+export function liquidityCapUsd(t: Tradability | null, buyUsd: number, limitPct: number, now: string): number | null {
+  if (!t || t.sizes.length === 0 || !(buyUsd > 0)) return null;
+  if (Date.parse(now) - Date.parse(t.checkedAt) > LIQUIDITY_CAP_MAX_AGE_MS) return null;
+  const steps = [...t.sizes].sort((a, b) => a.usd - b.usd).map((s) => ({ usd: s.usd, status: s.status, costPct: FILLS.has(s.status) ? buyCostPct(s) : null }));
+  const fails = (s: (typeof steps)[number]) => (s.costPct === null ? NO_FILL_STATUSES.has(s.status) : s.costPct > limitPct);
+  // The size covering the buy; above the largest measured size, the largest only when it already fails.
+  const covering = steps.find((s) => s.usd >= buyUsd) ?? steps.at(-1);
+  if (!covering || !fails(covering)) return null;
+  const below = Math.min(covering.usd, buyUsd);
+  return steps.filter((s) => s.usd < below && s.costPct !== null && s.costPct <= limitPct).at(-1)?.usd ?? null;
 }
 
 // ---------- basket advice ----------
@@ -184,7 +208,7 @@ export function basketLiquidityAdvice(
     }
     // Read at the row's own buy, from the steps: the profile may have been graded at another size.
     const covering = p.steps.find((s) => s.usd >= buyUsd);
-    if (!covering) {
+    if (!covering || (covering.costPct === null && !NO_FILL_STATUSES.has(covering.status))) {
       out.push({ token: row.token, code: "unmeasured", buyUsd, boundUsd: null });
       continue;
     }

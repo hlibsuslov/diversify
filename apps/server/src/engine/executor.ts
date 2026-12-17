@@ -1,4 +1,4 @@
-import { CHAINS, formatUnits, NATIVE, type ExecutionStatus } from "@diversify/shared";
+import { CHAINS, formatUnits, liquidityCapUsd, NATIVE, type ExecutionStatus } from "@diversify/shared";
 import { withRpcPriority } from "../lib/rpc-priority.ts";
 import { JupiterError } from "../chains/solana/jupiter.ts";
 import { normalizeError } from "../lib/errors.ts";
@@ -30,6 +30,9 @@ import { backoffMs, classifyFailure } from "./failure.ts";
 import { isPotFunded, potAmount, settleUnspent } from "./settlement.ts";
 import { closableNow, supportsClosingAccounts } from "./token-accounts.ts";
 import { applyLimits } from "./limits.ts";
+import { buyFee } from "./fees.ts";
+import { markSliceBought } from "./liquidity-pace.ts";
+import { lastTradability } from "./tradability.ts";
 import { stockLegWaits } from "./market-hours.ts";
 import { stockWindow } from "./pricing-policy.ts";
 import type { StrategyRow } from "../db/store.ts";
@@ -443,6 +446,38 @@ export class Executor {
     return e.depositId ? Boolean(this.store.getDeposit(e.depositId)?.simulated) : false;
   }
 
+  /**
+   * The size a strategy's buy of a thin token is cut to (docs/adr/0004-thin-tokens-buy-in-slices.md), or null: the token's last
+   * measurement (not older than a day) says the size covering this buy costs more than the strategy's impact limit, and a smaller
+   * measured size passes it. Never below the smallest buy whose network fee fits the strategy's fee limit (a slice the fee check
+   * refuses buys nothing), and never when that can't be told. It only makes a buy smaller; the live quote checks still decide.
+   */
+  private async liquidityCap(
+    e: ExecutionRow,
+    strategy: StrategyRow | null,
+    usdIn: number | null,
+    driver: ChainDriver,
+    wallet: WalletRow,
+  ): Promise<number | null> {
+    const assetOut = e.assetOut;
+    if (e.kind !== "auto_buy" || !strategy || usdIn === null || !assetOut || assetOut === NATIVE) return null;
+    if (e.params.cash === true || conversionFor(e) || !isPotFunded(e)) return null;
+    const cap = liquidityCapUsd(lastTradability(this.store, e.chain, assetOut), usdIn, strategy.maxPriceImpactBps / 100, new Date().toISOString());
+    if (cap === null) return null;
+    // A buy of a shared fee budget carries its own allowance, whatever its size; no fee limit: nothing to keep a slice above.
+    if (strategy.maxFeePct === null || typeof e.params.feeAllowanceUsd === "number") return cap;
+    const fee = await buyFee(driver, this.feeLevel(e), e.assetIn, {
+      vault: wallet.keySource === "contract",
+      transfers: plannedTransfers(strategy.destination),
+      assetOut,
+    }).catch(() => null);
+    const feeUsd = fee === null ? null : await this.prices.valueUsd(e.chain, NATIVE, fee).catch(() => null);
+    if (feeUsd === null) return null;
+    // Up to the next cent: a floor rounded down would put the fee a hair over the limit.
+    const cut = Math.max(cap, Math.ceil((100 * feeUsd * 100) / strategy.maxFeePct) / 100);
+    return cut < usdIn ? cut : null;
+  }
+
   private feeLevel(e: ExecutionRow): FeeLevel {
     return (
       (e.params.feeLevel as FeeLevel | undefined) ??
@@ -559,6 +594,7 @@ export class Executor {
     const globalMaxTradeUsd = isTopUp ? null : settings.globalMaxTradeUsd;
     const globalDailyCapUsd = settings.globalDailyCapUsd;
     const capped = [maxTradeUsd, dailyCapUsd, globalMaxTradeUsd, globalDailyCapUsd].some((v) => v !== null);
+    const depthCapUsd = await this.liquidityCap(e, strategy, usdIn, driver, wallet);
     const rentUsd = async (rent: bigint): Promise<number> => {
       if (rent <= 0n) return 0;
       const usd = await this.prices.valueUsd(e.chain, NATIVE, rent).catch(() => null);
@@ -587,6 +623,7 @@ export class Executor {
         globalMaxTradeUsd: room(globalMaxTradeUsd),
         globalDailyCapUsd,
         globalSpentTodayUsd: this.store.spentTodayUsd(undefined, sizing) + reservedUsd() + rent,
+        liquidityCapUsd: depthCapUsd,
       });
     };
     const limits = sizeTrade(amountIn, usdIn, rentPaidUsd);
@@ -598,6 +635,10 @@ export class Executor {
     }
     amountIn = limits.amountIn;
     if (limits.usdIn !== null) this.reserved.set(e.id, { usd: limits.usdIn, strategyId: strategy?.id ?? null });
+    // Cut to the token's depth: the rest goes back kept for the token on confirmation, and its next slice waits (liquidity-pace.ts).
+    if (strategy && depthCapUsd !== null && limits.notes.some((n) => n.endsWith("by measured liquidity"))) {
+      markSliceBought(this.store, strategy.id, e.chain, typeof e.params.legToken === "string" ? e.params.legToken : assetOut);
+    }
 
     // The token's risk flags are stored for the owner to read; they never stop a buy. The refresh also
     // keeps the market data (liquidity, price) the guards below rely on from going stale.

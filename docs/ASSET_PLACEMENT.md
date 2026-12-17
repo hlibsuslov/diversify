@@ -89,7 +89,9 @@ deepens, BNB starts to qualify on its own.
 
 ## Liquidity profile (ADR 0003)
 
-Every token gets one profile, from executable quotes only (`packages/shared/src/liquidity.ts`):
+Every token gets one profile, from executable quotes only (`packages/shared/src/liquidity.ts`). Buys read it too: a buy larger
+than the depth that passes the strategy's impact limit is cut to it and the rest is bought in slices 30 minutes apart (ADR 0004).
+A size the venue didn't answer (rate limit, closed market, missing data) reads as not measured, never as no liquidity.
 
 | Field | Meaning |
 |---|---|
@@ -124,7 +126,9 @@ so and suggests the size from which it can.
 - The picker itself (needs multi-chain baskets, `CHAIN_LANES.md` phase 2). Today the API, the MCP tool and the rules exist.
 - Ondo's and xStocks' lists say which stablecoin each chain's primary market uses (xStocks: USDC on Solana and BNB, USDT and
   USDC on Ethereum); placement could read it to set a lane's coin.
-- A verified source for crypto issuance (native or bridged): today crypto reads "not known" and passes rule 3.
+- A verified source for crypto issuance (native or bridged): today crypto reads "not known" and passes rule 3, except a token
+  whose name carries a bridge's mark (Binance-Peg, Wormhole, Portal, Bridged, Axelar, Multichain, Allbridge, Celer), which is a
+  bridged copy (`bridgedByName`, 2026-12-18).
 - More commodities (silver, oil) and their issuers' pinned addresses.
 
 ## Sources

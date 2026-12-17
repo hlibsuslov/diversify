@@ -21,6 +21,7 @@ import {
 import { holdsSmallLegs, legFeePct, planFeePct, pooledFees, representations } from "./execution-mode.ts";
 import type { EventBus } from "./events.ts";
 import { buyFee, feeFloor, legFloor, minBuyUsd, usdText, type AssetFee } from "./fees.ts";
+import { sliceWaiting } from "./liquidity-pace.ts";
 import { plannedTransfers } from "./delivery.ts";
 import { stockLegWaits, utcMinute } from "./market-hours.ts";
 import { stockWindow } from "./pricing-policy.ts";
@@ -521,6 +522,8 @@ export class BatchScheduler {
       const bought = simulated ? token : this.actualToken(s, item);
       if (bought === null) continue;
       if (closed && this.store.getToken(s.chain, bought)?.assetClass === "stock") continue;
+      // A slice of a thin token was just bought: the rest waits for the price to settle (ADR 0004); Run now doesn't wait.
+      if (!ownerForced && sliceWaiting(this.store, s.id, s.chain, token)) continue;
       if (simulated) {
         out.set(token, list);
         continue;
