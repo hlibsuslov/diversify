@@ -610,9 +610,7 @@ describe('maxAssetsPerBuy "all" and the adaptive mode: every token keeps its sha
     const second = await deposit(w, mUSD, usd(10));
     await driveAll(second);
     await app.scheduler.tick();
-    const aave = app.store
-      .listExecutions({ kind: "auto_buy", limit: 100, offset: 0 })
-      .items.filter((e) => e.strategyId === s.id && e.assetOut === AAVE);
+    const aave = app.store.listExecutions({ kind: "auto_buy", limit: 100, offset: 0 }).items.filter((e) => e.strategyId === s.id && e.assetOut === AAVE);
     expect(aave).toHaveLength(1);
     expect(BigInt(aave[0]!.amountIn)).toBe(usd(3.24) + usd(2.25));
     // A confirmed buy clears the floor: the tests after this one see AAVE as any other token.
