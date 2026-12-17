@@ -1164,7 +1164,10 @@ export const uk: typeof en = {
     stockPolicy: {
       title: "Коли купувати акції",
       recommended: "Рекомендовано",
-      safest: "Найбезпечніше, може чекати години чи дні",
+      safest: "Найбезпечніше",
+      nextShort: { now: "Зараз", at: "{when} · {span}" },
+      scale: { pre: "До", regular: "Ринок", post: "Після", overnight: "Ніч", closed: "Сб–Нд" },
+      legend: { reference: "ціна акції", dex: "ціна DEX", waits: "чекає", now: "зараз" },
       protects: "Що захищає ціну",
       tradeoff: "Компроміс",
       next: {

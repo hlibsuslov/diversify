@@ -1166,7 +1166,10 @@ export const en = {
     stockPolicy: {
       title: "When to buy stocks",
       recommended: "Recommended",
-      safest: "Safest, may wait hours or days",
+      safest: "Safest",
+      nextShort: { now: "Now", at: "{when} · {span}" },
+      scale: { pre: "Pre", regular: "Market", post: "After", overnight: "Night", closed: "Sat–Sun" },
+      legend: { reference: "share price", dex: "DEX price", waits: "waits", now: "now" },
       protects: "Protects the price",
       tradeoff: "Trade-off",
       next: {

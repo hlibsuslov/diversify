@@ -49,6 +49,12 @@ export function nextBuyText(next: NextBuy, now: Date): string {
   return tNow("strategies.stockPolicy.next.at", { when: utcTimeText(next.at, now), span: spanText(next.at.getTime() - now.getTime()) });
 }
 
+/** The time on a policy's card: "Now" or "14:30 UTC · 2 h 37 min". */
+export function nextBuyShort(next: NextBuy, now: Date): string {
+  if (next.now) return tNow("strategies.stockPolicy.nextShort.now");
+  return tNow("strategies.stockPolicy.nextShort.at", { when: utcTimeText(next.at, now), span: spanText(next.at.getTime() - now.getTime()) });
+}
+
 // ---------- The premium example ----------
 
 const pct = (value: number) => formatPct(value, { digits: Number.isInteger(value) ? 0 : 1 });

@@ -39,17 +39,26 @@ const card = (scope: Locator, policy: Policy, locale: Locale = "en") =>
   policyGroup(scope, locale).getByRole("radio", { name: name(policy, locale), exact: true });
 const premium = (scope: Locator) => scope.getByRole("textbox", { name: new RegExp(`^${t("strategies.costs.premium")}`) });
 const save = (scope: Locator) => scope.getByRole("button", { name: t("strategies.dialog.saveChanges") });
+/** What a card's strip draws for each part of the day: pre, regular, post, overnight, closed (the weekend). */
+const strip = async (scope: Locator, policy: Policy) =>
+  card(scope, policy)
+    .locator("[data-phase]")
+    .evaluateAll((parts) => parts.map((p) => `${p.getAttribute("data-phase")}:${p.getAttribute("data-mode")}`));
 
 test("When to buy stocks: a card per policy with its name and when it buys, the recommended one marked, the safest two too", async ({ page }) => {
   const dialog = await openSettings(page);
   const group = policyGroup(dialog);
 
-  await test.step("every policy is a card, with when it buys", async () => {
+  await test.step("every policy is a card with a strip of the day, and says in words when it buys to a screen reader", async () => {
     await expect(group.getByRole("radio")).toHaveCount(POLICIES.length);
     for (const policy of POLICIES) {
       await expect(card(dialog, policy)).toBeVisible();
-      await expect(group.getByText(t(`strategies.policy.${policy}.when`))).toBeVisible();
+      await expect(card(dialog, policy).locator("[data-phase]")).toHaveCount(5);
+      await expect(card(dialog, policy)).toHaveAccessibleDescription(new RegExp(t(`strategies.policy.${policy}.when`).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
     }
+    // One key for every strip: the parts of the day and what the fills mean.
+    await expect(dialog.getByText(t("strategies.stockPolicy.legend.dex"), { exact: true })).toBeVisible();
+    await expect(dialog.getByText(t("strategies.stockPolicy.scale.regular"), { exact: true })).toBeVisible();
   });
 
   await test.step("buying at once is the recommended one; strict and verified are the safest and may wait", async () => {
@@ -60,15 +69,20 @@ test("When to buy stocks: a card per policy with its name and when it buys, the 
       await expect(card(dialog, policy).getByText(t("strategies.stockPolicy.safest"))).toBeVisible();
   });
 
-  await test.step("the saved policy is checked and says what protects the price and what it costs; the others stay short", async () => {
+  await test.step("the strips show when each buys and against which price: at once uses the DEX price only on the weekend", async () => {
     await expect(card(dialog, "ANY_TIME_DEX")).toBeChecked();
-    await expect(group.getByText(t("strategies.policy.ANY_TIME_DEX.price"))).toBeVisible();
-    await expect(group.getByText(t("strategies.policy.ANY_TIME_DEX.tradeoff"))).toBeVisible();
-    await expect(group.getByText(t("strategies.policy.STRICT_MARKET_HOURS.price"))).toBeHidden();
+    expect(await strip(dialog, "ANY_TIME_DEX")).toEqual(["pre:reference", "regular:reference", "post:reference", "overnight:reference", "closed:dex"]);
+    expect(await strip(dialog, "STRICT_MARKET_HOURS")).toEqual(["pre:waits", "regular:reference", "post:waits", "overnight:waits", "closed:waits"]);
+    expect(await strip(dialog, "EXTENDED_HOURS")).toEqual(["pre:reference", "regular:reference", "post:reference", "overnight:waits", "closed:waits"]);
+    expect(await strip(dialog, "TWENTY_FOUR_SEVEN_VERIFIED")).toEqual([
+      "pre:reference",
+      "regular:reference",
+      "post:reference",
+      "overnight:reference",
+      "closed:waits",
+    ]);
     await card(dialog, "STRICT_MARKET_HOURS").click();
     await expect(card(dialog, "STRICT_MARKET_HOURS")).toBeChecked();
-    await expect(group.getByText(t("strategies.policy.STRICT_MARKET_HOURS.price"))).toBeVisible();
-    await expect(group.getByText(t("strategies.policy.ANY_TIME_DEX.price"))).toBeHidden();
   });
 
   await test.step("the choice no longer sits in Advanced settings, and the summary rail lists it", async () => {
@@ -98,18 +112,20 @@ test("the cards are an accessible radio group: reachable by keyboard, arrows mov
   await expect(premium(dialog)).toBeFocused();
 });
 
-test("the live line under each card says when the next buy could run: now, or at a time in UTC with the wait", async ({ page }) => {
+test("each card says when the next buy could run: now, or at a time in UTC with the wait", async ({ page }) => {
   const dialog = await openSettings(page);
-  const line = (policy: Policy, text: string) => expect(card(dialog, policy).getByText(text)).toBeVisible();
+  const line = (policy: Policy, text: string) => expect(card(dialog, policy).getByText(text, { exact: true })).toBeVisible();
 
   await test.step("pre-market: the issuer's price covers it, so five of the policies differ only in the session", async () => {
-    await line("ANY_TIME_DEX", t("strategies.stockPolicy.next.reference"));
-    await line("EXTENDED_HOURS", t("strategies.stockPolicy.next.reference"));
-    await line("TWENTY_FOUR_SEVEN_VERIFIED", t("strategies.stockPolicy.next.reference"));
+    await line("ANY_TIME_DEX", t("strategies.stockPolicy.nextShort.now"));
+    await line("EXTENDED_HOURS", t("strategies.stockPolicy.nextShort.now"));
+    await line("TWENTY_FOUR_SEVEN_VERIFIED", t("strategies.stockPolicy.nextShort.now"));
     // Strict waits for the open: 09:30 New York is 14:30 UTC, two and a half hours from 12:00.
-    await line("STRICT_MARKET_HOURS", t("strategies.stockPolicy.next.at", { when: "14:30 UTC", span: "2 h 30 min" }));
+    await line("STRICT_MARKET_HOURS", t("strategies.stockPolicy.nextShort.at", { when: "14:30 UTC", span: "2 h 30 min" }));
     // Adaptive wants two agreeing prices outside the session and the mock has one source.
-    await line("ADAPTIVE", t("strategies.stockPolicy.next.at", { when: "14:30 UTC", span: "2 h 30 min" }));
+    await line("ADAPTIVE", t("strategies.stockPolicy.nextShort.at", { when: "14:30 UTC", span: "2 h 30 min" }));
+    // In words, for a screen reader: now, against the share price.
+    await expect(card(dialog, "ANY_TIME_DEX")).toHaveAccessibleDescription(new RegExp(t("strategies.stockPolicy.next.reference")));
   });
 
   await test.step("a weekend: buying at once goes at the DEX price, the others wait for their window with the weekday", async () => {
@@ -118,12 +134,15 @@ test("the live line under each card says when the next buy could run: now, or at
     await page.getByRole("button", { name: STRATEGY, exact: true }).click();
     const again = page.getByRole("dialog", { name: STRATEGY });
     await again.getByRole("tab", { name: t("strategies.dialog.tabSettings") }).click();
-    await expect(card(again, "ANY_TIME_DEX").getByText(t("strategies.stockPolicy.next.dex"))).toBeVisible();
+    await expect(card(again, "ANY_TIME_DEX").getByText(t("strategies.stockPolicy.nextShort.now"), { exact: true })).toBeVisible();
+    await expect(card(again, "ANY_TIME_DEX")).toHaveAccessibleDescription(new RegExp(t("strategies.stockPolicy.next.dex")));
     // Monday 14:30 UTC, two days and two and a half hours from Saturday noon.
-    await expect(card(again, "STRICT_MARKET_HOURS").getByText(t("strategies.stockPolicy.next.at", { when: "Mon 14:30 UTC", span: "2 d 2 h" }))).toBeVisible();
+    await expect(
+      card(again, "STRICT_MARKET_HOURS").getByText(t("strategies.stockPolicy.nextShort.at", { when: "Mon 14:30 UTC", span: "2 d 2 h" })),
+    ).toBeVisible();
     // The overnight session opens Sunday evening in New York (Monday 01:00 UTC) and the issuer prices it.
     await expect(
-      card(again, "TWENTY_FOUR_SEVEN_VERIFIED").getByText(t("strategies.stockPolicy.next.at", { when: "Mon 01:00 UTC", span: "1 d 13 h" })),
+      card(again, "TWENTY_FOUR_SEVEN_VERIFIED").getByText(t("strategies.stockPolicy.nextShort.at", { when: "Mon 01:00 UTC", span: "1 d 13 h" })),
     ).toBeVisible();
   });
 });
@@ -364,7 +383,7 @@ test("in Ukrainian the cards, the premium example, Settings and the market eleme
   await expect(dialog.getByRole("radiogroup", { name: t("strategies.stockPolicy.title", undefined, "uk") })).toBeVisible();
   await expect(dialog.getByText(t("strategies.stockPolicy.recommended", undefined, "uk"))).toBeVisible();
   await expect(
-    card(dialog, "STRICT_MARKET_HOURS", "uk").getByText(t("strategies.stockPolicy.next.at", { when: "14:30 UTC", span: "2 год 30 хв" }, "uk")),
+    card(dialog, "STRICT_MARKET_HOURS", "uk").getByText(t("strategies.stockPolicy.nextShort.at", { when: "14:30 UTC", span: "2 год 30 хв" }, "uk")),
   ).toBeVisible();
   expect(await untranslatedKeys(page), "untranslated in the stock section").toEqual([]);
   await page.keyboard.press("Escape");
