@@ -48,7 +48,8 @@ const DETAIL_OF: Partial<Record<FormSection, DetailKey>> = { fee: "costs" };
 
 /**
  * The strategy settings, in two tiers. The four decisions that move money (deposits, what to buy, when, where purchases go)
- * share one surface as plain controls; everything else is one list of rows with their current values, opened on demand.
+ * share one surface as plain controls, with a fifth, when to buy stocks, while a basket holds one; everything else is one list
+ * of rows with their current values, opened on demand.
  * The summary rail reads the strategy back group by group, marks edits and errors and jumps to them: beside the form on wide
  * screens, under it on narrow ones. A saved strategy is switched on and off from its header.
  */

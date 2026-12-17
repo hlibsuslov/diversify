@@ -1,7 +1,7 @@
 import type { Execution, Wallet } from "@diversify/shared";
 import { expectCurrentPage, goTo, openAccountMenu } from "../support/app.ts";
 import { basketRow, pickToken } from "../support/basket.ts";
-import { t } from "../support/i18n.ts";
+import { t, tPattern } from "../support/i18n.ts";
 import { finishFirstRun } from "../support/setup.ts";
 import { installWallet } from "../support/wallet.ts";
 import { expect, test } from "./fixtures.ts";
@@ -31,6 +31,28 @@ test("owner: sign-in, vault, strategy, deposits, emergency stop, lock and sign-o
   await test.step("master password and a checked recovery phrase; no wallet is made until a strategy needs one", async () => {
     await finishFirstRun(page, PASSWORD);
     expect(await api(page, "GET", "/api/wallets")).toEqual([]);
+  });
+
+  await test.step("the US market in the top bar comes from the server, and the default pricing policy of new strategies is stored there", async () => {
+    await expect(page.getByRole("button", { name: tPattern("market.trigger") })).toBeVisible();
+    await goTo(page, "settings");
+    const pricing = page.getByRole("region", { name: t("settings.pricing.title") });
+    const choose = pricing.getByRole("combobox", { name: t("settings.pricing.defaultLabel") });
+    await expect(choose).toContainText(t("strategies.policy.ANY_TIME_DEX.name"));
+    await choose.click();
+    await page.getByRole("option", { name: t("strategies.policy.STRICT_MARKET_HOURS.name"), exact: true }).click();
+    await expect(page.getByText(t("settings.pricing.saved"))).toBeVisible();
+    expect(await api(page, "GET", "/api/settings")).toMatchObject({ defaultPricingPolicy: "STRICT_MARKET_HOURS" });
+    // The preview asks the server which strategies the policy would change; there is none that buys stocks yet.
+    await pricing.getByRole("button", { name: t("settings.pricing.apply") }).click();
+    const dialog = page.getByRole("dialog", { name: t("settings.pricing.dialog.title") });
+    await expect(dialog.getByText(t("settings.pricing.dialog.none"))).toBeVisible();
+    await dialog.getByRole("button", { name: t("common.cancel") }).click();
+    // Back to the default the rest of the flow expects.
+    await choose.click();
+    await page.getByRole("option", { name: t("strategies.policy.ANY_TIME_DEX.name"), exact: true }).click();
+    await expect(choose).toContainText(t("strategies.policy.ANY_TIME_DEX.name"));
+    expect(await api(page, "GET", "/api/settings")).toMatchObject({ defaultPricingPolicy: "ANY_TIME_DEX" });
   });
 
   await test.step("a basket on the simulator chain", async () => {

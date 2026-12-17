@@ -280,7 +280,11 @@ export const ROUTES: Record<string, RouteContract> = {
     declared: "Settings",
     schema: Settings,
     input: SettingsPatch,
-    samples: () => [{ path: "/settings", body: { maxDepositAgeSec: 3600, globalDailyCapUsd: 500, gasTopUp: { enabled: true, refillMultiple: 3 } } }],
+    samples: () => [
+      { path: "/settings", body: { maxDepositAgeSec: 3600, globalDailyCapUsd: 500, gasTopUp: { enabled: true, refillMultiple: 3 } } },
+      // The default pricing policy of new strategies, changed on its own.
+      { path: "/settings", body: { defaultPricingPolicy: "STRICT_MARKET_HOURS" } },
+    ],
   },
   "PATCH /settings/sources": {
     declared: "Settings",
