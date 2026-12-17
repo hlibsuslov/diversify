@@ -10,6 +10,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { ErrorState } from "@/components/common/states";
 import { Modal } from "@/components/common/modal";
 import { POLICY_ORDER } from "@/features/strategies/policy-model";
+import { PolicyStripPreview } from "@/features/strategies/policy-strip";
 import { useApplyPricingPolicy, usePricingPolicyPreview } from "@/hooks/use-market";
 import { useUpdateSettings } from "@/hooks/use-settings";
 import { useT } from "@/lib/i18n";
@@ -115,6 +116,7 @@ function ApplyDialog({ initial, onClose }: { initial: PricingPolicy; onClose: ()
         <div className="flex flex-col gap-2">
           <FieldLabel htmlFor="apply-policy">{t("settings.pricing.dialog.policy")}</FieldLabel>
           <PolicySelect id="apply-policy" value={policy} onChange={setPolicy} disabled={apply.isPending} />
+          <PolicyStripPreview policy={policy} className="mt-1" />
         </div>
         <div aria-live="polite" className="flex flex-col gap-3">
           {preview.isPending ? (
@@ -168,6 +170,7 @@ export function PricingPolicyCard({ settings }: { settings: Settings }) {
             className="sm:w-72"
             onChange={(defaultPricingPolicy) => void mutation.mutateAsync({ defaultPricingPolicy }).then(() => toast.success(t("settings.pricing.saved")))}
           />
+          <PolicyStripPreview policy={current} className="mt-3 sm:w-72" />
         </SettingsRow>
         <SettingsRow label={t("settings.pricing.applyLabel")} help={t("settings.pricing.applyHelp")}>
           <Button variant="outline" size="lg" onClick={() => setApplying(true)}>

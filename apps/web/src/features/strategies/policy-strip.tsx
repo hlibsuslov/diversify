@@ -1,7 +1,8 @@
 import type { PolicyBuyMode, PricingPolicy, ReferenceCoverage } from "@diversify/shared";
 import { useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
-import { SCHEDULE, scheduleOf } from "./policy-schedule";
+import { useMarketClock } from "@/hooks/use-market";
+import { nowOnSchedule, SCHEDULE, scheduleOf } from "./policy-schedule";
 
 /** A pricing policy drawn as a strip of the trading day and the weekend (see policy-schedule.ts). */
 
@@ -31,10 +32,10 @@ export function ScheduleStrip({ policy, coverage, marker }: { policy: PricingPol
 }
 
 /** The strip's scale and legend, once above the cards: the parts of the day, and what the fills mean. */
-export function ScheduleKey() {
+export function ScheduleKey({ className }: { className?: string }) {
   const t = useT();
   return (
-    <div aria-hidden="true" className="flex flex-col gap-1.5 px-3.5 text-[11px] leading-none text-muted-foreground">
+    <div aria-hidden="true" className={cn("flex flex-col gap-1.5 px-3.5 text-[11px] leading-none text-muted-foreground", className)}>
       <span className="flex w-full gap-0.5">
         {SCHEDULE.map((s) => (
           <span key={s.phase} style={{ flexGrow: s.hours }} className="basis-0 truncate last:ml-1.5">
@@ -54,6 +55,18 @@ export function ScheduleKey() {
           {t("strategies.stockPolicy.legend.now")}
         </span>
       </span>
+    </div>
+  );
+}
+
+/** One policy's strip with its scale and legend, on its own (outside the cards): what a select's choice does across the day. */
+export function PolicyStripPreview({ policy, className }: { policy: PricingPolicy; className?: string }) {
+  const clock = useMarketClock();
+  if (!clock.coverage) return null;
+  return (
+    <div className={cn("flex flex-col gap-2", className)}>
+      <ScheduleStrip policy={policy} coverage={clock.coverage} marker={nowOnSchedule(clock.now)} />
+      <ScheduleKey className="px-0" />
     </div>
   );
 }
