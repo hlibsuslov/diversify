@@ -602,7 +602,10 @@ describe('maxAssetsPerBuy "all" and the adaptive mode: every token keeps its sha
     expect(keptFor(s.id, AAVE!)).toBe(usd(3.24));
     await driveAll(first);
     await app.scheduler.tick();
-    expect(app.store.listExecutions({ kind: "auto_buy", status: "pending", limit: 50, offset: 0 }).items.some((e) => e.assetOut === AAVE)).toBe(false);
+    const pendingAave = app.store
+      .listExecutions({ kind: "auto_buy", status: "pending", limit: 100, offset: 0 })
+      .items.filter((e) => e.strategyId === s.id && e.assetOut === AAVE);
+    expect(pendingAave).toEqual([]);
     // +$10: its share ($2.25) joins what is kept ($5.49 in all): now worth the check, it is bought once.
     const second = await deposit(w, mUSD, usd(10));
     await driveAll(second);
@@ -612,6 +615,9 @@ describe('maxAssetsPerBuy "all" and the adaptive mode: every token keeps its sha
       .items.filter((e) => e.strategyId === s.id && e.assetOut === AAVE);
     expect(aave).toHaveLength(1);
     expect(BigInt(aave[0]!.amountIn)).toBe(usd(3.24) + usd(2.25));
+    // A confirmed buy clears the floor: the tests after this one see AAVE as any other token.
+    expect(await app.executor.drive(aave[0]!.id)).toMatchObject({ status: "confirmed" });
+    expect(app.store.getAssetStatus("mock", AAVE!)).toMatchObject({ state: "available", detail: null });
     expect(books(s.id).unexplained).toBe(0n);
   });
 
