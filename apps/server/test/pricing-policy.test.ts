@@ -426,6 +426,47 @@ describe("the buy check says which check refused a stock buy, and when to look a
     expect(free.stockReference).not.toHaveBeenCalled();
   });
 
+  it("ANY_TIME_DEX buys at the DEX price when there is no current share price, but never past sources that disagree", async () => {
+    const closed = {
+      stockReference: async () => null,
+      referenceFailure: () => ({ code: "session_closed" as const, reason: "closed", untilMs: 1, check: "market_session" as const }),
+    };
+    const night = await run(strategy("ANY_TIME_DEX"), closed);
+    expect(night).toMatchObject({ ok: true });
+    expect(night).not.toHaveProperty("reference");
+    const none = {
+      stockReference: async () => null,
+      referenceFailure: () => ({ code: "no_reference_price" as const, reason: "none", check: "reference_price" as const }),
+    };
+    expect(await run(strategy("ANY_TIME_DEX"), none)).toMatchObject({ ok: true });
+    // The same moment under any other policy waits.
+    expect(await run(strategy("TWENTY_FOUR_SEVEN_VERIFIED"), closed)).toMatchObject({ ok: false, code: "session_closed" });
+    const diverged = {
+      stockReference: async () => null,
+      referenceFailure: () => ({ code: "diverged" as const, reason: "a $1, b $2", check: "reference_agreement" as const }),
+    };
+    expect(await run(strategy("ANY_TIME_DEX"), diverged)).toMatchObject({ ok: false, code: "reference_diverged" });
+    const action = {
+      stockReference: async () => null,
+      referenceFailure: () => ({ code: "corporate_action" as const, reason: "split", check: "corporate_action" as const }),
+    };
+    expect(await run(strategy("ANY_TIME_DEX"), action)).toMatchObject({ ok: false, code: "corporate_action" });
+  });
+
+  it("ANY_TIME_DEX still checks the premium whenever a current share price exists", async () => {
+    const priced = { stockReference: async () => ({ priceUsd: 90, unitsPerToken: 1, quote: null, others: [] }), referenceFailure: () => null };
+    expect(await run(strategy("ANY_TIME_DEX"), priced as never)).toMatchObject({ ok: false, code: "premium" });
+    const fair = { stockReference: async () => ({ priceUsd: 100, unitsPerToken: 1, quote: null, others: [] }), referenceFailure: () => null };
+    expect(await run(strategy("ANY_TIME_DEX"), fair as never)).toMatchObject({ ok: true, reference: { premiumPct: 0 } });
+  });
+
+  it("ANY_TIME_DEX has no time gate and may be saved without a premium limit", () => {
+    for (const at of ["2026-12-19T15:00:00Z", "2026-12-17T03:00:00Z", "2026-12-25T15:00:00Z"]) {
+      expect(stockWindow("ANY_TIME_DEX", new Date(at), { extendedSource: false })).toMatchObject({ open: true, nextCheckAt: null });
+    }
+    expect(needsPremiumLimit("ANY_TIME_DEX")).toBe(false);
+  });
+
   it("the last-close fallback is read from the older rule and only with TWENTY_FOUR_SEVEN_VERIFIED", async () => {
     const stockReference = vi.fn().mockResolvedValue(null);
     const catalog = { stockReference, referenceFailure: () => null };

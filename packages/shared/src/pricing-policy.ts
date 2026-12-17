@@ -10,8 +10,11 @@ import { z } from "zod";
  *   With no extended-hours price source configured it behaves exactly like STRICT_MARKET_HOURS.
  * - ADAPTIVE: the regular session as above; outside it only when two independent current reference prices agree within the premium limit.
  * - TWENTY_FOUR_SEVEN_VERIFIED: any time, but only with a verified current reference price; never without one.
+ * - ANY_TIME_DEX: any time, at once. With a current reference price (the regular session, and pre-market and after-hours from a
+ *   source that prices them) the premium is checked as usual; without one (night, weekends, holidays) the buy goes ahead at the
+ *   DEX price, guarded only by the slippage, the price impact limit and the aggregator check against our own token prices.
  */
-export const PRICING_POLICIES = ["STRICT_MARKET_HOURS", "EXTENDED_HOURS", "ADAPTIVE", "TWENTY_FOUR_SEVEN_VERIFIED"] as const;
+export const PRICING_POLICIES = ["STRICT_MARKET_HOURS", "EXTENDED_HOURS", "ADAPTIVE", "TWENTY_FOUR_SEVEN_VERIFIED", "ANY_TIME_DEX"] as const;
 export const PricingPolicy = z.enum(PRICING_POLICIES);
 export type PricingPolicy = z.infer<typeof PricingPolicy>;
 
@@ -45,4 +48,7 @@ export function stockRulesWithPolicy<R extends LegacyStockHours>(rules: R, polic
 }
 
 /** Policies that mean nothing without a share price to check: they can't be saved with the premium limit turned off. */
-export const needsPremiumLimit = (policy: PricingPolicy): boolean => policy !== "STRICT_MARKET_HOURS";
+export const needsPremiumLimit = (policy: PricingPolicy): boolean => policy !== "STRICT_MARKET_HOURS" && policy !== "ANY_TIME_DEX";
+
+/** Policies that buy a stock without a reference share price when there is none (at the DEX price). */
+export const buysWithoutReference = (policy: PricingPolicy): boolean => policy === "ANY_TIME_DEX";

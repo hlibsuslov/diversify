@@ -1,4 +1,4 @@
-import { NATIVE, toFloat, type ChainKey, type Token } from "@diversify/shared";
+import { buysWithoutReference, NATIVE, toFloat, type ChainKey, type Token } from "@diversify/shared";
 import type { ChainDriver, FeeLevel, SwapQuote } from "../chains/types.ts";
 import type { StrategyRow } from "../db/store.ts";
 import type { TokenCatalog } from "../tokens/catalog.ts";
@@ -138,9 +138,13 @@ export async function checkQuote(deps: { prices: PriceService; catalog: TokenCat
       const ref = await deps.catalog
         .stockReference(i.chain, i.token.address, { allowLastClose, ...(strategy ? { policy: strategy.pricingPolicy } : {}), maxSpreadPct: maxPremium })
         .catch(() => null);
-      if (ref === null) {
+      // ANY_TIME_DEX: no current share price (night, weekends) is no reason to wait; the buy goes at the DEX price. Two sources
+      // that disagree or a pending corporate action still stop it: those say a price is wrong, not that there is none.
+      const why = ref === null ? deps.catalog.referenceFailure(i.chain, i.token.address) : null;
+      const dexPrice =
+        ref === null && !!strategy && buysWithoutReference(strategy.pricingPolicy) && why?.code !== "diverged" && why?.code !== "corporate_action";
+      if (ref === null && !dexPrice) {
         // Why there is none decides how long the token waits: the session's open, or the usual growing wait.
-        const why = deps.catalog.referenceFailure(i.chain, i.token.address);
         const reason =
           why && why.code !== "no_reference_price" ? `${stock.ticker}: ${why.reason}` : `${stock.ticker}: no reference share price to check the premium`;
         const code =
@@ -160,20 +164,22 @@ export async function checkQuote(deps: { prices: PriceService; catalog: TokenCat
           { check: why?.check ?? "reference_price", nextCheckAt: why?.untilMs },
         );
       }
-      const shares = toFloat(quote.expectedOut, i.token.decimals) * ref.unitsPerToken;
-      const premiumPct = (i.usdIn / shares / ref.priceUsd - 1) * 100;
-      reference = {
-        priceUsd: ref.priceUsd,
-        unitsPerToken: ref.unitsPerToken,
-        premiumPct: Math.round(premiumPct * 100) / 100,
-        source: ref.quote?.source ?? null,
-        quoteTime: ref.quote?.quoteTime ?? null,
-        fetchedAt: ref.quote?.fetchedAt ?? null,
-        confirmedBy: (ref.others ?? []).map((q) => q.source),
-      };
-      if (premiumPct > maxPremium) {
-        const reason = `${stock.ticker}: DEX price is ${premiumPct.toFixed(2)}% above the share price ($${ref.priceUsd.toFixed(2)}), limit ${maxPremium}%`;
-        return refuse("premium", reason, { scope: "asset", code: "premium", class: "market" }, reason, reference, { check: "premium" });
+      if (ref !== null) {
+        const shares = toFloat(quote.expectedOut, i.token.decimals) * ref.unitsPerToken;
+        const premiumPct = (i.usdIn / shares / ref.priceUsd - 1) * 100;
+        reference = {
+          priceUsd: ref.priceUsd,
+          unitsPerToken: ref.unitsPerToken,
+          premiumPct: Math.round(premiumPct * 100) / 100,
+          source: ref.quote?.source ?? null,
+          quoteTime: ref.quote?.quoteTime ?? null,
+          fetchedAt: ref.quote?.fetchedAt ?? null,
+          confirmedBy: (ref.others ?? []).map((q) => q.source),
+        };
+        if (premiumPct > maxPremium) {
+          const reason = `${stock.ticker}: DEX price is ${premiumPct.toFixed(2)}% above the share price ($${ref.priceUsd.toFixed(2)}), limit ${maxPremium}%`;
+          return refuse("premium", reason, { scope: "asset", code: "premium", class: "market" }, reason, reference, { check: "premium" });
+        }
       }
     }
   }

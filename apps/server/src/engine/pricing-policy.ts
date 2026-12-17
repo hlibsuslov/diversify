@@ -27,11 +27,12 @@ export const NO_EXTENDED_SOURCE =
 
 /**
  * STRICT_MARKET_HOURS waits for the regular session; EXTENDED_HOURS for any session (pre-market, regular, after-hours), but only
- * when a source prices extended hours; ADAPTIVE and TWENTY_FOUR_SEVEN_VERIFIED have no time gate: their price checks decide.
+ * when a source prices extended hours; ADAPTIVE, TWENTY_FOUR_SEVEN_VERIFIED and ANY_TIME_DEX have no time gate: their price checks decide.
  */
 export function stockWindow(policy: PricingPolicy, at: Date, opts: { extendedSource: boolean }): StockWindow {
   const session = usSessionAt(at);
-  if (policy === "ADAPTIVE" || policy === "TWENTY_FOUR_SEVEN_VERIFIED") return { open: true, session, effective: policy, nextCheckAt: null, note: null };
+  if (policy === "ADAPTIVE" || policy === "TWENTY_FOUR_SEVEN_VERIFIED" || policy === "ANY_TIME_DEX")
+    return { open: true, session, effective: policy, nextCheckAt: null, note: null };
   const extended = policy === "EXTENDED_HOURS" && opts.extendedSource;
   const open = session === "regular" || (extended && session !== "closed");
   return {

@@ -11,6 +11,13 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 
 ### Added
 
+- **Stocks bought the moment money arrives: pricing policy `ANY_TIME_DEX`.** Any hour, at once. While a current share price
+  exists (the regular session, and pre-market and after-hours) the premium is checked against it as before; at night, on
+  weekends and holidays the buy goes at the DEX price, guarded by the slippage, the price impact limit and the aggregator check
+  against our own token prices. Sources that disagree or a pending corporate action still hold it. It may be saved without a
+  premium limit.
+- **The xStocks issuer price counts in pre-market and after-hours.** Its quote follows the share then (it moves minute to
+  minute), so `EXTENDED_HOURS` now buys from 04:00 to 20:00 New York time instead of behaving like `STRICT_MARKET_HOURS`.
 - **Transfers you hold to confirm.** Send is Amount → Recipient → Review → Result: the amount is the main figure (token chips,
   25/50/75/Max), the review shows the amount, from, the whole recipient address with its ends emphasised, network and fee in one
   block with LIVE or PAPER beside the title, and the transfer goes only after the button is held until it fills (Space or Enter

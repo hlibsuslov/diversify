@@ -337,13 +337,15 @@ describe("the strategy's pricing policy through the API", () => {
     expect(new Set([legacy, adaptive, extended]).size).toBe(3);
   });
 
-  it("capabilities say whether a reference source prices extended hours (none does yet) and list the policies", async () => {
+  it("capabilities say whether a reference source prices extended hours (the issuer API does) and list the policies", async () => {
     const caps = (await (await server.inject({ method: "GET", url: "/api/capabilities" })).json()) as {
       referencePrices: { id: string; extendedHours: boolean }[];
       features: string[];
     };
     expect(caps.referencePrices.length).toBeGreaterThan(0);
-    expect(caps.referencePrices.every((p) => p.extendedHours === false)).toBe(true);
+    expect(caps.referencePrices.find((p) => p.id === "xstocks")?.extendedHours).toBe(true);
+    expect(caps.referencePrices.find((p) => p.id === "pyth")?.extendedHours).toBe(false);
     expect(caps.features.join(" ")).toMatch(/EXTENDED_HOURS/);
+    expect(caps.features.join(" ")).toMatch(/ANY_TIME_DEX/);
   });
 });
