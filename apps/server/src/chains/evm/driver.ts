@@ -355,7 +355,7 @@ export class EvmDriver implements ChainDriver {
   async quote(req: SwapQuoteRequest): Promise<SwapQuote> {
     if (!this.uniswap.usableFor(req)) return this.onChainQuote(req);
     const [pinned, api] = await Promise.allSettled([this.onChainQuote(req), this.uniswap.quote(req)]);
-    return chooseQuote(pinned, api, this.uniswap.settings().minAdvantageBps);
+    return chooseQuote(pinned, api, req.venueMarginBps ?? this.uniswap.settings().minAdvantageBps);
   }
 
   /** Uniswap's own price (UniswapX routes included) next to the on-chain routes: whether it can be bought through says `executable`. */

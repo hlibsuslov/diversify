@@ -576,7 +576,7 @@ export class SolanaDriver implements ChainDriver {
     if (!venue.enabled || this.chain !== "solana" || req.directDelivery === true) return this.pinnedQuote(req);
     this.checkQuoteRequest(req);
     const [pinned, order] = await Promise.allSettled([this.pinnedQuote(req), this.orderVenue.quote(req)]);
-    return chooseQuote(pinned, order, venue.minAdvantageBps);
+    return chooseQuote(pinned, order, req.venueMarginBps ?? venue.minAdvantageBps);
   }
 
   directSkipsVenues(): boolean {

@@ -668,6 +668,37 @@ export class Executor {
         }
       }
     }
+    // A stock whose pinned route was refused by a check may still be filled by a venue that pays less than the owner's margin more:
+    // with no buy as the alternative, any better quote of the venue will do. Bought to the wallet (the venue can't pay a third party).
+    if (!verdict.ok && checked?.assetClass === "stock" && choice.mode !== "direct" && driver.directSkipsVenues?.()) {
+      const anyBetter = await driver
+        .quote({ assetIn: e.assetIn, assetOut, amountIn, slippageBps, wallet: wallet.address, directDelivery: false, venueMarginBps: 0 })
+        .catch(() => null);
+      if (anyBetter && anyBetter.dex !== quote.dex) {
+        const venueVerdict = await checkQuote({ prices: this.prices, catalog: this.catalog }, checkInput(anyBetter));
+        if (venueVerdict.ok) {
+          quote = anyBetter;
+          verdict = venueVerdict;
+        }
+      }
+    }
+    // A strategy that never forwards (direct_or_defer) can't use a venue that can't pay its recipient. When only that venue fills the
+    // stock fairly, the refusal says so and what would buy it; the hold applies to such strategies only (asset-health.ts venue_only).
+    if (!verdict.ok && checked?.assetClass === "stock" && choice.mode === "direct" && choice.policy === "direct_or_defer" && driver.directSkipsVenues?.()) {
+      const toWallet = await driver
+        .quote({ assetIn: e.assetIn, assetOut, amountIn, slippageBps, wallet: wallet.address, directDelivery: false, venueMarginBps: 0 })
+        .catch(() => null);
+      if (toWallet && toWallet.dex !== quote.dex && (await checkQuote({ prices: this.prices, catalog: this.catalog }, checkInput(toWallet))).ok) {
+        const reason = `only ${toWallet.route ?? toWallet.dex} fills ${checked.symbol} within the limits, and it can't pay ${shortAddress(e.toAddress ?? "")} directly; this strategy never forwards (delivery direct_or_defer): switch its delivery to "direct, else forward" to buy it now`;
+        verdict = {
+          ok: false,
+          code: "venue_only",
+          reason,
+          message: `Not bought: ${reason}`,
+          hold: { scope: "asset", code: "venue_only", class: "market" },
+        };
+      }
+    }
     // A stock that a venue quotes better from the hub asset (Solana: USDC through JupiterZ) is bought through it: this buy becomes the
     // conversion, and the stock is bought from what it receives (engine/conversion.ts). Nothing is signed before it is prepared again.
     const through = await this.throughHub(e, driver, {
