@@ -1,6 +1,6 @@
 import { z } from "zod";
-import { ChainKey } from "./chains.ts";
-import type { Tradability } from "./tradability.ts";
+import { CHAINS, ChainKey } from "./chains.ts";
+import type { SizeAssessment, Tradability } from "./tradability.ts";
 import { type LaneAsset, type LaneRoute, type StableCoin, lanePaths, minTransferUsd, routeCostUsd } from "./lanes.ts";
 
 /**
@@ -100,8 +100,21 @@ export const ETF_TICKERS: ReadonlySet<string> = new Set([
   "MSTY",
 ]);
 
-/** Gold and other commodities as tokens, by the address their issuer publishes: never found by symbol (look-alikes abound). */
-export const COMMODITY_TOKENS: readonly { chain: ChainKey; address: string; symbol: string; issuer: string; underlying: string; name: string }[] = [
+/**
+ * Gold and other commodities as tokens, by the address their issuer publishes: never found by symbol (look-alikes abound).
+ * `native: false` marks the issuer's own bridged copies (LayerZero OFT): listed by the issuer, still behind a bridge.
+ * Sources (read 2026-12-17): Tether/USDT0 deployments https://docs.tenet.network/api/deployments (xaut0.native), Paxos
+ * https://docs.paxos.com/guides/stablecoin/paxg/mainnet.md.
+ */
+export const COMMODITY_TOKENS: readonly {
+  chain: ChainKey;
+  address: string;
+  symbol: string;
+  issuer: string;
+  underlying: string;
+  name: string;
+  native: boolean;
+}[] = [
   {
     chain: "ethereum",
     address: "0x68749665ff8d2d112fa859aa293f07a622782f38",
@@ -109,15 +122,52 @@ export const COMMODITY_TOKENS: readonly { chain: ChainKey; address: string; symb
     issuer: "tether",
     underlying: "XAU",
     name: "Tether Gold",
+    native: true,
   },
-  { chain: "ethereum", address: "0x45804880de22913dafe09f4980848ece6ecbaf78", symbol: "PAXG", issuer: "paxos", underlying: "XAU", name: "PAX Gold" },
+  {
+    chain: "bsc",
+    address: "0x21caef8a43163eea865baee23b9c2e327696a3bf",
+    symbol: "XAUt0",
+    issuer: "tether",
+    underlying: "XAU",
+    name: "Tether Gold",
+    native: false,
+  },
+  {
+    chain: "solana",
+    address: "AymATz4TCL9sWNEEV9Kvyz45CHVhDZ6kUgjTJPzLpU9P",
+    symbol: "XAUt0",
+    issuer: "tether",
+    underlying: "XAU",
+    name: "Tether Gold",
+    native: false,
+  },
+  {
+    chain: "ethereum",
+    address: "0x45804880de22913dafe09f4980848ece6ecbaf78",
+    symbol: "PAXG",
+    issuer: "paxos",
+    underlying: "XAU",
+    name: "PAX Gold",
+    native: true,
+  },
+  {
+    chain: "solana",
+    address: "5GgRAEmv8ZxF2PR5hY72Qs5x1bnQ6UK2RbTPoqJ3wSwW",
+    symbol: "PAXG",
+    issuer: "paxos",
+    underlying: "XAU",
+    name: "PAX Gold",
+    native: false,
+  },
 ];
 
 /** Names an owner may type for a commodity's underlying. */
-export const COMMODITY_ALIASES: Readonly<Record<string, string>> = { XAU: "XAU", GOLD: "XAU", XAUT: "XAU", PAXG: "XAU" };
+export const COMMODITY_ALIASES: Readonly<Record<string, string>> = { XAU: "XAU", GOLD: "XAU", XAUT: "XAU", XAUT0: "XAU", PAXG: "XAU" };
 
 export function commodityToken(chain: ChainKey, address: string) {
-  const a = address.toLowerCase();
+  // EVM addresses are case-free; Solana mints are not.
+  const a = CHAINS[chain].kind === "evm" ? address.toLowerCase() : address;
   return COMMODITY_TOKENS.find((c) => c.chain === chain && c.address === a) ?? null;
 }
 
@@ -128,23 +178,40 @@ export function assetKindOf(t: { chain: ChainKey; address: string; assetClass: "
   return "crypto";
 }
 
+/**
+ * What buying at one assessed size costs, one way, %: the larger of half the quoted round trip and the venue's own price impact for
+ * the buy. A DCA only buys, and the two legs of a thin market are not symmetric (measured 2026-12-17: Wormhole UNI on Solana at
+ * $10k, buy 56.9% against half the round trip 30.8%), so the larger one is taken: never the kinder reading.
+ */
+export function buyCostPct(s: Pick<z.infer<typeof SizeAssessment>, "roundTripCostPct" | "buy">): number | null {
+  const half = s.roundTripCostPct !== null ? Math.max(0, s.roundTripCostPct / 2) : null;
+  const impact = s.buy?.priceImpactBps != null ? Math.max(0, s.buy.priceImpactBps / 100) : null;
+  if (half === null && impact === null) return null;
+  return Math.max(half ?? 0, impact ?? 0);
+}
+
+/** Venues that are market makers quoting a firm price (RFQ), not pools: their depth isn't in any pool figure. */
+export function isMarketMakerVenue(venue: string | null): boolean {
+  return venue !== null && /jupiterz|jupiter-order|rfq|pmm|market.?maker/i.test(venue);
+}
+
 /** The executable quote at the smallest assessed size that covers one buy (else the largest), as the rules read it. */
 export function placementQuote(t: Tradability | null, buyUsd: number): PlacementCandidate["quote"] {
   if (!t || t.sizes.length === 0) return null;
   const sizes = [...t.sizes].sort((a, b) => a.usd - b.usd);
   const s = sizes.find((x) => x.usd >= buyUsd) ?? sizes[sizes.length - 1];
   if (!s) return null;
-  const oneWay = s.roundTripCostPct !== null ? Math.max(0, s.roundTripCostPct / 2) : s.buy?.priceImpactBps != null ? s.buy.priceImpactBps / 100 : null;
-  return { sizeUsd: s.usd, status: s.status, oneWayCostPct: oneWay, venue: s.buy?.source ?? null, checkedAt: t.checkedAt };
+  return { sizeUsd: s.usd, status: s.status, oneWayCostPct: buyCostPct(s), venue: s.buy?.source ?? null, checkedAt: t.checkedAt };
 }
 
 // ---------- rules ----------
 
 export const PlacementRules = z.object({
-  /** A pool this deep at least, USD, or a market maker's executable quote at the size: liquidity is also trust. */
+  /**
+   * A trust floor, not a measure of depth: the token's pools against stablecoins and major coins together at least this deep, USD,
+   * or a market maker quoting it. Depth itself is proven by an executable quote at the buy's size (rule "liquidity").
+   */
   minLiquidityUsd: z.number().min(0).max(100_000_000).default(50_000),
-  /** And at least this many times one buy. */
-  liquidityMultiple: z.number().min(1).max(1_000).default(100),
   /** Most a buy may lose to price impact and venue fees, one way, %. */
   maxOneWayCostPct: z.number().min(0.05).max(10).default(1.5),
   /** Bridged or wrapped copies (XAUt0, Binance-Peg tokens) carry their bridge's risk: refused unless the owner allows them. */
@@ -180,6 +247,8 @@ export interface PlacementCandidate {
   chainEnabled: boolean;
   /** The deepest DEX pool, USD (DexScreener). Market makers' quotes (RFQ) are not in it. */
   liquidityUsd: number | null;
+  /** All pools against stablecoins and major coins, USD; null when not read (then the deepest pool stands in). Meme pairs don't count. */
+  poolsUsd?: number | null;
   /** The last executable quote at the size nearest above one buy (get_tradability); null when never assessed. */
   quote: { sizeUsd: number; status: string; oneWayCostPct: number | null; venue: string | null; checkedAt: string } | null;
 }
@@ -242,12 +311,23 @@ function checksOf(c: PlacementCandidate, ctx: PlacementContext): { checks: Place
   else if (!tradable) checks.push({ code: "assessed", ok: false, text: `${q.status} at ${usd(q.sizeUsd)}` });
   else checks.push({ code: "assessed", ok: true, text: `Quoted at ${usd(q.sizeUsd)}${q.sizeUsd < ctx.buyUsd ? " (below one buy)" : ""}` });
 
-  const needPool = Math.max(r.minLiquidityUsd, r.liquidityMultiple * ctx.buyUsd);
-  const rfq = tradable && fresh && q.venue !== null && /jupiterz|rfq|order/i.test(q.venue) && q.sizeUsd >= ctx.buyUsd;
-  if (c.liquidityUsd !== null && c.liquidityUsd >= needPool) checks.push({ code: "liquidity", ok: true, text: `Pools ${usd(c.liquidityUsd)}` });
-  else if (rfq) checks.push({ code: "liquidity", ok: true, text: "A market maker quotes this size" });
-  else if (c.liquidityUsd === null && !q) checks.push({ code: "liquidity", ok: null, text: "Liquidity not known" });
-  else checks.push({ code: "liquidity", ok: false, text: `Pools ${usd(c.liquidityUsd ?? 0)}, under ${usd(needPool)}` });
+  // Liquidity: proven by a quote at the buy's size (any venue: pools, proprietary AMMs, market makers), with a trust floor on top.
+  // Pool size never proves depth on its own: concentrated liquidity and market makers fill far more than pools suggest, and a big
+  // pool against a meme coin fills nothing (measured 2026-12-17, docs/ASSET_PLACEMENT.md).
+  const pools = c.poolsUsd ?? c.liquidityUsd;
+  const marketMaker = tradable && fresh && isMarketMakerVenue(q.venue);
+  const trusted = marketMaker || (pools !== null && pools >= r.minLiquidityUsd);
+  const floorText = marketMaker ? "a market maker quotes it" : pools !== null ? `pools ${usd(pools)}` : "pools not known";
+  if (!q || !fresh) checks.push({ code: "liquidity", ok: null, text: "Liquidity not measured yet" });
+  else if (!tradable) checks.push({ code: "liquidity", ok: false, text: `No fill at ${usd(q.sizeUsd)}` });
+  else if (q.sizeUsd < ctx.buyUsd) checks.push({ code: "liquidity", ok: null, text: `Quoted only up to ${usd(q.sizeUsd)}, below one buy` });
+  else if (!trusted)
+    checks.push({
+      code: "liquidity",
+      ok: pools === null ? null : false,
+      text: `Fills ${usd(q.sizeUsd)}, but ${floorText}: under the ${usd(r.minLiquidityUsd)} floor`,
+    });
+  else checks.push({ code: "liquidity", ok: true, text: `Fills ${usd(q.sizeUsd)}; ${floorText}` });
 
   const impact = tradable && fresh ? q.oneWayCostPct : null;
   if (impact === null) checks.push({ code: "impact", ok: null, text: "Price impact not known" });

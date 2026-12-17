@@ -1,6 +1,8 @@
 import {
   DEFAULT_PLACEMENT_RULES,
   assetKindOf,
+  buyCostPct,
+  commodityToken,
   fundingPctOf,
   laneRoutes,
   placementReason,
@@ -84,7 +86,7 @@ describe("rankPlacements", () => {
   it("a market maker's quote stands in for pools (Ondo on Solana has none)", () => {
     const onSol = cand({ chain: "solana", address: "ondosol", symbol: "NVDAon", issuer: "ondo", liquidityUsd: null, quote: quote(0.1, "jupiterz") });
     const [o] = rankPlacements([onSol], ctx());
-    expect(o?.checks.find((c) => c.code === "liquidity")).toEqual({ code: "liquidity", ok: true, text: "A market maker quotes this size" });
+    expect(o?.checks.find((c) => c.code === "liquidity")).toEqual({ code: "liquidity", ok: true, text: "Fills $100.00; a market maker quotes it" });
     expect(o?.recommended).toBe(true);
   });
 
@@ -151,5 +153,44 @@ describe("fundingPctOf", () => {
     expect(toBsc).toBeLessThanOrEqual(0.5);
     // A small buy moves at the route's minimum: at most the limit.
     expect(fundingPctOf(routes, { chain: "solana", coin: "USDT" }, "ethereum", 1, 0.5)).toBeLessThanOrEqual(0.5);
+  });
+});
+
+describe("the liquidity rule after the 2026-12-17 research", () => {
+  it("a proprietary AMM's fill counts: pools against majors above the floor, whatever their size against the buy", () => {
+    // NVDAx on Solana routes through GoonFi V2 (not a market maker by name): the quote at the size is the proof.
+    const goon = cand({ ...nvda.xSol, liquidityUsd: 60_000, quote: quote(0.05, "goonfi-v2", 10_000) });
+    const [o] = rankPlacements([goon], ctx({ buyUsd: 5_000 }));
+    expect(o?.checks.find((c) => c.code === "liquidity")).toMatchObject({ ok: true });
+  });
+
+  it("pools paired with a meme coin don't make the floor: only pools against stablecoins and majors count", () => {
+    // NVDAon on BNB: $161k of pools, 98% against a meme coin.
+    const memeHeavy = cand({ ...nvda.onBsc, liquidityUsd: 161_000, poolsUsd: 3_200, quote: quote(0.1, "pancake-v3") });
+    const [o] = rankPlacements([memeHeavy], ctx({ fundingPct: { bsc: 0 } }));
+    expect(o?.checks.find((c) => c.code === "liquidity")).toMatchObject({ ok: false });
+  });
+
+  it("a quote below one buy proves nothing about the buy", () => {
+    const small = cand({ ...nvda.onEth, quote: quote(0.2, "uniswap-v3", 100) });
+    const [o] = rankPlacements([small], ctx({ buyUsd: 500, fundingPct: { ethereum: 0 } }));
+    expect(o?.checks.find((c) => c.code === "liquidity")).toMatchObject({ ok: null, text: "Quoted only up to $100.00, below one buy" });
+  });
+
+  it("takes the larger of half the round trip and the buy's own impact", () => {
+    const size = (roundTripCostPct: number | null, priceImpactBps: number | null) => ({
+      roundTripCostPct,
+      buy: priceImpactBps === null ? null : { source: "x", router: null, executable: true, amountOut: "1", priceImpactBps, error: null },
+    });
+    expect(buyCostPct(size(61.6, 5_690))).toBe(56.9); // Wormhole UNI on Solana at $10k
+    expect(buyCostPct(size(0.4, 5))).toBe(0.2);
+    expect(buyCostPct(size(null, null))).toBeNull();
+  });
+
+  it("gold's bridged copies are the issuers' own, and still bridged", () => {
+    expect(commodityToken("bsc", "0x21CAEF8A43163EEA865BAEE23B9C2E327696A3BF")).toMatchObject({ symbol: "XAUt0", issuer: "tether", native: false });
+    expect(commodityToken("solana", "5GgRAEmv8ZxF2PR5hY72Qs5x1bnQ6UK2RbTPoqJ3wSwW")).toMatchObject({ symbol: "PAXG", native: false });
+    // Solana mints are case-sensitive.
+    expect(commodityToken("solana", "5ggraemv8zxf2pr5hy72qs5x1bnq6uk2rbtpoqj3wsww")).toBeNull();
   });
 });

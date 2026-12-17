@@ -203,6 +203,14 @@ export const TokenMarket = z.object({
   pairCreatedAt: Iso.nullable(),
   topPairUrl: z.string().nullable(),
   updatedAt: Iso,
+  /**
+   * All of the token's pools paired with a stablecoin or a major coin (the chain's wrapped native, BTC and ETH wrappers), USD.
+   * Pools against meme coins are left out: they fill nothing (NVDAon on BNB, 2026-12-17: $161k of pools, 98% against one meme
+   * coin). The placement rules' trust floor reads this; absent until the market data was refreshed with it.
+   */
+  poolsUsd: z.number().nullable().optional(),
+  /** How many such pools. */
+  poolCount: z.number().int().nullable().optional(),
 });
 export type TokenMarket = z.infer<typeof TokenMarket>;
 

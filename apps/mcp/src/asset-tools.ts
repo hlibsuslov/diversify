@@ -28,7 +28,7 @@ const pctText = (n: number | null) => (n === null ? "?" : `${n.toFixed(2)}%`);
 export function placementText(p: PlacementT): string {
   return [
     `${p.kind.toUpperCase()} ${p.underlying ? untrusted(p.underlying, 16) : ""}${p.name ? ` (${untrusted(p.name, 40)})` : ""}, one buy ${usd(p.buyUsd)}. Read-only.`,
-    `Rules: verified issuer address; not halted; issued on its chain${p.rules.allowBridged ? " (bridged copies allowed)" : ""}; pools at least ${usd(p.rules.minLiquidityUsd)} and ${p.rules.liquidityMultiple}x a buy, or a market maker's quote at the size; impact and venue fees at most ${p.rules.maxOneWayCostPct}%; network fee within the strategy's limit; money can reach the chain.`,
+    `Rules: verified issuer address; not halted; issued on its chain${p.rules.allowBridged ? " (bridged copies allowed)" : ""}; liquidity proven by an executable quote at the buy size, with pools against stablecoins and majors of at least ${usd(p.rules.minLiquidityUsd)} or a market maker quoting it; impact and venue fees at most ${p.rules.maxOneWayCostPct}%; network fee within the strategy's limit; money can reach the chain.`,
     `Recommendation: ${untrusted(p.reason, 300)}`,
     ...p.options.map((o) => {
       const head = `- ${o.recommended ? "RECOMMENDED " : ""}${untrusted(o.symbol, 24)}${o.issuer ? ` by ${untrusted(o.issuer, 24)}` : ""} on ${o.chain} ${o.address}: ${o.eligible === true ? "passes every rule" : o.eligible === null ? "data missing" : "fails a rule"}; cost per buy ${pctText(o.costPct.total)} (impact ${pctText(o.costPct.impact)}, network ${pctText(o.costPct.network)}, moving money ${pctText(o.costPct.funding)})`;
