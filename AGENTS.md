@@ -1,0 +1,57 @@
+# diversify: rules for agents and contributors
+
+Self-hosted DCA engine: deposits on a strategy's address buy a basket of crypto, tokenized stocks, ETFs and commodities on DEXes.
+Architecture: `docs/ARCHITECTURE.md`. Current state and next steps: `HANDOFF.md` (newest entry first).
+
+## Before "done"
+
+Run what the change touches, then the whole set before a PR: `pnpm ci:lint`, `pnpm -r typecheck`, `pnpm -r test`, and for the
+panel `pnpm --filter @diversify/web test:e2e -- --project=mock --project=mobile` (a running `vite` dev server holds the lock the
+e2e server needs: stop it first). UI changes are looked at in a browser at desktop width and at 360 px.
+
+## Money
+
+These hold in every change. A change that needs to break one is a question for the owner, asked before any code.
+
+1. **Correctness over speed.** A credit is spent once, a signed transaction is stored before it is sent and re-sent, never
+   re-signed. New money paths reuse the existing state machines (`engine/settlement.ts`, `engine/bridge.ts`).
+2. **Live trading and moving money between chains are owner switches**, re-checked before every signature; an API key of any
+   scope never turns them on.
+3. **Money moves between chains only as USDT or USDC, only between the same strategy's own wallets.** Bought assets stay on the
+   chain they were bought on. Protocol: `docs/CHAIN_LANES.md`.
+4. **A provider's transaction is untrusted input**: checked field by field against what was asked (pinned contracts and
+   programs, exact approvals, own recipient) before signing.
+
+## Asset placement
+
+The owner chooses **what**: kind (crypto, stock, ETF, commodity), then the asset (ticker), then, optionally, the issuer. The
+engine chooses **where**: the issuer's token and the chain. Every screen, API and agent tool follows this order, and shows the
+chain as the engine's choice with its reason. Algorithm, data and sources: `docs/ASSET_PLACEMENT.md`; the decision:
+`docs/adr/0002-asset-first-placement.md`.
+
+The placement rules (`packages/shared/src/placement.ts`, `rankPlacements`) decide which token of an asset may be bought:
+
+1. **Verified address**: from the issuer's own list, a pinned address in code, or a CoinGecko-matched contract. A symbol proves
+   nothing.
+2. **Not halted**, and the chain is enabled.
+3. **Native issuance**: the issuer's own token on that chain. A bridged or wrapped copy is bought only when the owner allows it.
+4. **Liquidity is trust**: pools at least `minLiquidityUsd` and `liquidityMultiple` × one buy, or a market maker's executable
+   quote at the buy's size.
+5. **Cost within limits**: impact and venue fees at most `maxOneWayCostPct`; the network fee within the strategy's `maxFeePct`.
+6. **The money can reach the chain** within the bridge fee limit.
+
+Among tokens that pass every rule the cheapest expected buy wins: impact + network fee + moving the money there, measured by
+executable quotes at the buy's size (`get_tradability`), never by pool size alone. An option with missing data is assessed,
+then ranked; it is never recommended on a guess. A cheap option that fails a rule stays unrecommended whatever its price.
+
+Rules change only with the owner's decision: a new ADR, then the code, then this list.
+
+## Conventions
+
+- Contracts are zod schemas in `packages/shared`; the server validates with them, the panel and MCP type against them.
+- Pure logic (planners, rules) lives in `packages/shared` or `apps/server/src/engine` with unit tests; the server gathers data,
+  the pure function decides.
+- Facts about the outside world (fees, addresses, liquidity) carry their date and source, in the code comment and in the doc;
+  a measured fixture backs a fitted model.
+- Panel copy is short (one line where one line does): the owner prefers less text and a clear hierarchy.
+- Conversation with the owner is in Russian; code, commits and docs in English.

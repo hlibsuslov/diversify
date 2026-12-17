@@ -133,7 +133,7 @@ export const PlacementRules = z.object({
   /** A pool this deep at least, USD, or a market maker's executable quote at the size: liquidity is also trust. */
   minLiquidityUsd: z.number().min(0).max(100_000_000).default(50_000),
   /** And at least this many times one buy. */
-  liquidityMultiple: z.number().min(1).max(1_000).default(20),
+  liquidityMultiple: z.number().min(1).max(1_000).default(100),
   /** Most a buy may lose to price impact and venue fees, one way, %. */
   maxOneWayCostPct: z.number().min(0.05).max(10).default(1.5),
   /** Bridged or wrapped copies (XAUt0, Binance-Peg tokens) carry their bridge's risk: refused unless the owner allows them. */
