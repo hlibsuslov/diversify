@@ -9,6 +9,8 @@ import {
   marketPhaseAt,
   nextMarketPhaseChange,
   Operation,
+  Placement,
+  PlacementRequest,
   Tradability,
   TradabilityRequest,
   normalizeAsset,
@@ -16,6 +18,7 @@ import {
 } from "@diversify/shared";
 import { z } from "zod";
 import type { App } from "../app.ts";
+import { PlacementError, previewPlacement } from "../engine/placement.ts";
 import { basketAlternatives, representationsOf } from "../engine/representations.ts";
 import { DEFAULT_SIZES_USD, assessTradability, lastTradability } from "../engine/tradability.ts";
 
@@ -28,6 +31,7 @@ import { benchmarkReports, runBenchmark } from "../engine/benchmark.ts";
  * Capabilities, tradability and representations: what an agent needs to choose assets without probing token by token.
  *
  *   GET  /api/capabilities                         chains, venues (executable or quotes only), reference sources, issuers in the catalog
+ *   POST /api/assets/placement                     where to buy an asset: every issuer's token on every chain, checked by the placement rules, by cost
  *   GET  /api/market                               the US market now (pre, regular, after-hours, overnight, closed), when that changes,
  *                                                  and which reference sources price the share in each part of the day
  *   POST /api/tradability                          start quoting tokens at sizes, both ways (an operation; read it by id)
@@ -243,5 +247,20 @@ export function registerAssetRoutes(r: ZodApi, app: App): void {
     "/api/assets/representations",
     { schema: { querystring: z.object({ query: z.string().min(1).max(64) }), response: { 200: z.array(AssetRepresentationGroup) } } },
     async (req) => representationsOf(app.store, req.query.query),
+  );
+
+  // Where to buy an asset: the last assessments, each chain's fee now and the lane model. Reads the chains' fee estimates: bounded.
+  r.post(
+    "/api/assets/placement",
+    { config: { rateLimit: { max: 30, timeWindow: "1 minute" } }, schema: { body: PlacementRequest, response: { 200: Placement } } },
+    async (req) => {
+      try {
+        return await previewPlacement({ store: app.store, chains: app.chains, prices: app.prices }, req.body);
+      } catch (err) {
+        if (err instanceof PlacementError)
+          throw new HttpError(err.code === "not_found" || err.code === "not_in_catalog" ? 404 : 400, err.code, err.message, err.nextAction);
+        throw err;
+      }
+    },
   );
 }
