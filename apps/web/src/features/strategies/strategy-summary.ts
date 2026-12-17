@@ -1,7 +1,7 @@
 import type { AddressBookEntry, Basket, ChainKey, Wallet } from "@diversify/shared";
 import { shortMiddle } from "@/lib/format";
 import { tNow } from "@/lib/i18n";
-import { costsSummary, scheduleSummary } from "./advanced-summary";
+import { costsSummary, scheduleSummary, stocksSummary } from "./advanced-summary";
 import type { FormSection } from "./settings-form-model";
 import { detectTiming, speedLabel, timingLabel } from "./speed-presets";
 import { percentValue, triggerAssets, type StrategyDraft } from "./strategy-draft";
@@ -56,6 +56,7 @@ export function summaryValues(d: StrategyDraft, ctx: Context): Record<FormSectio
     source,
     allocation,
     timing: { text: timing === "custom" ? scheduleSummary(d) : timingLabel(timing) },
+    stocks: { text: stocksSummary(d) },
     destination,
     fee: { text: costsSummary(d) },
     advanced: { text: ctx.customized > 0 ? t("strategies.settings.changedCount", { count: ctx.customized }) : t("strategies.settings.defaults") },
