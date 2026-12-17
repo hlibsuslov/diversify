@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { ArrowUpRightIcon, CircleAlertIcon, EyeIcon, EyeOffIcon, FingerprintIcon, TriangleAlertIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { FieldError } from "@/components/ui/field";
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group";
 import { Spinner } from "@/components/ui/spinner";
 import { passkeysSupported, usePasskeys, useUnlockWithPasskey } from "@/features/wallets/security/passkeys";
@@ -209,12 +210,7 @@ export function UnlockVault() {
                 {withPasskey.isPending ? <Spinner data-icon="inline-start" /> : <FingerprintIcon data-icon="inline-start" />}
                 {t("security.passkeys.unlock")}
               </Button>
-              {withPasskey.isError && (
-                <p role="alert" className="flex items-start justify-center gap-1.5 text-center text-[0.8125rem] leading-5 text-destructive">
-                  <CircleAlertIcon className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
-                  {withPasskey.error.message}
-                </p>
-              )}
+              {withPasskey.isError && <FieldError className="text-[0.8125rem] leading-5">{withPasskey.error.message}</FieldError>}
             </div>
           )}
         </div>

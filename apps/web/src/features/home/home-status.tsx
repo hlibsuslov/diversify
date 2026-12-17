@@ -178,7 +178,7 @@ export function HomeStatus({ overview }: { overview: Overview }) {
                 tone="warning"
                 title={t("home.stats.failed")}
                 actions={
-                  <Button variant="outline" loading={recent.isFetching} onClick={retry}>
+                  <Button variant="ghost" loading={recent.isFetching} onClick={retry}>
                     <RefreshCwIcon data-icon="inline-start" />
                     {t("common.tryAgain")}
                   </Button>

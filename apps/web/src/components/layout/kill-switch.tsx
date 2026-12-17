@@ -107,7 +107,7 @@ export function KillBanner() {
         title={t("killSwitch.bannerTitle")}
         detail={held > 0 ? t.plural("killSwitch.bannerHeld", held) : t("killSwitch.bannerNew")}
         actions={
-          <Button variant="outline" onClick={openDialog}>
+          <Button variant="ghost" onClick={openDialog}>
             <PlayIcon data-icon="inline-start" />
             {t("killSwitch.resume")}
           </Button>

@@ -66,7 +66,7 @@ export function StepAllocation({ draft, errors, chain, baskets, onChange }: Prop
         <Notice
           title={t("strategies.allocation.noBaskets")}
           actions={
-            <Button variant="outline" asChild>
+            <Button variant="link" asChild>
               <Link to="/strategies/baskets">{t("strategies.allocation.createBasket")}</Link>
             </Button>
           }

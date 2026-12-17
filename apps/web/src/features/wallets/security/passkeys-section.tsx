@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from "react";
+import { Notice } from "@/components/common/notice";
 import { FingerprintIcon, KeyRoundIcon, PlusIcon, RotateCwIcon, Trash2Icon } from "lucide-react";
 import { toast } from "sonner";
 import { ConfirmDialog } from "@/components/common/confirm-dialog";
@@ -46,12 +47,18 @@ export function PasskeysGroup({ unlocked }: { unlocked: boolean }) {
             <Skeleton className="h-10 w-full" role="status" aria-label={t("security.passkeys.loading")} />
           </li>
         ) : passkeys.isError ? (
-          <li className="flex flex-wrap items-center justify-between gap-3 px-4 py-4 text-sm text-muted-foreground sm:px-5" role="alert">
-            {t("security.passkeys.loadFailed")}
-            <Button variant="outline" loading={passkeys.isFetching} onClick={() => void passkeys.refetch()}>
-              <RotateCwIcon data-icon="inline-start" />
-              {t("common.tryAgain")}
-            </Button>
+          <li className="px-4 sm:px-5">
+            <Notice
+              role="alert"
+              tone="danger"
+              title={t("security.passkeys.loadFailed")}
+              actions={
+                <Button variant="ghost" loading={passkeys.isFetching} onClick={() => void passkeys.refetch()}>
+                  <RotateCwIcon data-icon="inline-start" />
+                  {t("common.tryAgain")}
+                </Button>
+              }
+            />
           </li>
         ) : list.length === 0 ? (
           <li className="px-4 py-4 text-sm text-muted-foreground sm:px-5">{t("security.passkeys.empty")}</li>

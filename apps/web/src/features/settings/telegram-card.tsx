@@ -135,8 +135,7 @@ function SetupForm({ current, onDone, onCancel }: { current?: TelegramStatus; on
           </Field>
         </FieldGroup>
         {errors.form && (
-          <Alert variant="danger" aria-live="assertive">
-            <TriangleAlertIcon />
+          <Alert variant="danger" aria-live="assertive" icon={<TriangleAlertIcon />}>
             <AlertDescription>{errors.form}</AlertDescription>
           </Alert>
         )}

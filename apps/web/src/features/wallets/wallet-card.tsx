@@ -29,6 +29,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Address } from "@/components/common/address";
 import { ChainBadge } from "@/components/common/chain-badge";
 import { ConfirmDialog } from "@/components/common/confirm-dialog";
+import { Notice } from "@/components/common/notice";
 import { TokenIcon } from "@/components/common/token-icon";
 import { useDeleteWallet, usePrimaryWallets, useSetPrimaryWallet, useUpdateWallet, useWalletBalances, useWalletGas } from "@/hooks/use-wallets";
 import { formatUsd, timeAgo } from "@/lib/format";
@@ -43,21 +44,25 @@ function BalanceError({ error, onRetry }: { error: unknown; onRetry: () => void 
   const t = useT();
   const detail = error instanceof Error ? error.message : null;
   return (
-    <div className="flex flex-col gap-2 rounded-lg border border-dashed p-3 text-sm" role="alert">
-      <p className="font-medium">{t("wallets.card.balanceFailed")}</p>
-      <p className="text-muted-foreground">{t("wallets.card.balanceRetrySoon")}</p>
-      <div className="flex flex-wrap items-center gap-3">
-        <Button variant="outline" size="sm" onClick={onRetry}>
-          <RefreshCwIcon data-icon="inline-start" />
-          {t("common.tryAgain")}
-        </Button>
-        {detail && (
-          <details className="min-w-0 flex-1 text-xs text-muted-foreground">
-            <summary className="cursor-pointer select-none">{t("wallets.card.details")}</summary>
-            <p className="mt-1 break-words [overflow-wrap:anywhere]">{detail}</p>
-          </details>
-        )}
-      </div>
+    <div>
+      <Notice
+        role="alert"
+        tone="danger"
+        title={t("wallets.card.balanceFailed")}
+        detail={t("wallets.card.balanceRetrySoon")}
+        actions={
+          <Button variant="ghost" size="sm" onClick={onRetry}>
+            <RefreshCwIcon data-icon="inline-start" />
+            {t("common.tryAgain")}
+          </Button>
+        }
+      />
+      {detail && (
+        <details className="pl-8 text-xs wrap-anywhere text-muted-foreground">
+          <summary className="cursor-pointer select-none">{t("wallets.card.details")}</summary>
+          <p className="mt-1">{detail}</p>
+        </details>
+      )}
     </div>
   );
 }
@@ -93,12 +98,17 @@ function Balances({ wallet }: { wallet: Wallet }) {
         <span className="text-2xl font-semibold tracking-tight tabular-nums">{formatUsd(total)}</span>
         {q.isError && (
           // The last balance read, marked as such: it is not presented as current.
-          <p className="flex flex-wrap items-center gap-x-2 text-xs text-warning" role="status">
-            {t("wallets.card.staleBalance", { when: timeAgo(new Date(q.dataUpdatedAt).toISOString()) })}
-            <Button variant="link" size="sm" className="h-auto p-0 text-xs" onClick={() => void q.refetch()}>
-              {t("common.tryAgain")}
-            </Button>
-          </p>
+          <Notice
+            role="status"
+            tone="warning"
+            className="text-xs"
+            title={t("wallets.card.staleBalance", { when: timeAgo(new Date(q.dataUpdatedAt).toISOString()) })}
+            actions={
+              <Button variant="link" size="sm" onClick={() => void q.refetch()}>
+                {t("common.tryAgain")}
+              </Button>
+            }
+          />
         )}
       </div>
       <ul className="flex flex-col divide-y">
