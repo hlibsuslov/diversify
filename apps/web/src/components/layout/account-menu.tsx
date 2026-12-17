@@ -99,15 +99,15 @@ export function AccountMenu() {
           align="end"
           sideOffset={10}
           collisionPadding={8}
-          className="w-[25rem] max-w-[calc(100vw-1rem)] rounded-2xl p-3.5 shadow-xl ring-foreground/8"
+          className="w-[20rem] max-w-[calc(100vw-1rem)] rounded-xl p-2.5 shadow-lg ring-foreground/8"
         >
           <Identity address={address} kind={kind} mode={settings.data?.tradingMode} stopped={killSwitch.on} stream={stream} />
-          <DropdownMenuSeparator className="mx-1.5 my-3.5" />
-          <div className="grid gap-2.5 px-1.5">
+          <DropdownMenuSeparator className="mx-1 my-2.5" />
+          <div className="grid gap-2 px-1">
             <ThemeRow />
             <LanguageRow />
           </div>
-          <DropdownMenuGroup className="mt-2.5">
+          <DropdownMenuGroup className="mt-2">
             <DropdownMenuItem asChild className={ROW}>
               <Link to="/settings/account">
                 <UserRoundCogIcon />
@@ -136,7 +136,7 @@ export function AccountMenu() {
               ))}
           </DropdownMenuGroup>
 
-          <DropdownMenuSeparator className="mx-0 my-2.5" />
+          <DropdownMenuSeparator className="mx-0 my-2" />
           <DropdownMenuGroup className="flex gap-2 *:not-first:before:absolute *:not-first:before:inset-y-2 *:not-first:before:-left-1 *:not-first:before:w-px *:not-first:before:bg-border">
             {canLock && (
               <ActionItem
@@ -191,7 +191,7 @@ export function AccountMenu() {
 
 const noop = () => {};
 
-const ROW = "min-h-11 gap-3.5 rounded-lg px-2 text-base [&_svg:not([class*='size-'])]:size-5";
+const ROW = "min-h-10 gap-3 rounded-md px-2 text-sm [&_svg:not([class*='size-'])]:size-4";
 const MENU_FOCUS = "focus-visible:ring-0 focus-visible:ring-inset focus-visible:ring-foreground/45 focus-visible:not-hover:ring-2";
 
 /** Who is signed in, then trading and sync as two separate words (a stop is a third, beside them). */
@@ -210,28 +210,24 @@ function Identity({
 }) {
   const t = useT();
   const live = mode === "live";
-  const status = "inline-flex items-center gap-2 text-sm text-muted-foreground";
+  const status = "inline-flex items-center gap-1.5 text-xs text-muted-foreground";
   return (
-    <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3.5 gap-y-1.5 px-1.5 pt-1.5">
-      <span className="grid size-12 place-items-center rounded-full bg-foreground/5">
-        {address ? <WalletIcon className="size-6" aria-hidden="true" /> : <UserRoundIcon className="size-6" aria-hidden="true" />}
+    <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 px-1 pt-1">
+      <span className="grid size-10 place-items-center rounded-full bg-foreground/5">
+        {address ? <WalletIcon className="size-5" aria-hidden="true" /> : <UserRoundIcon className="size-5" aria-hidden="true" />}
       </span>
       <div className="min-w-0">
-        <span className="block text-sm text-muted-foreground">{kind}</span>
-        <span className="block truncate font-mono text-lg font-medium" title={address ?? undefined} translate="no">
+        <span className="block text-xs text-muted-foreground">{kind}</span>
+        <span className="block truncate font-mono text-base font-medium" title={address ?? undefined} translate="no">
           {address ? shortAddress(address) : "—"}
         </span>
       </div>
       {address && (
         <DropdownMenuItem asChild onSelect={(event) => event.preventDefault()}>
-          <CopyButton
-            value={address}
-            label={t("account.copyAddress")}
-            className={cn("size-10 rounded-lg [&_svg:not([class*='size-'])]:size-[18px]", MENU_FOCUS)}
-          />
+          <CopyButton value={address} label={t("account.copyAddress")} className={cn("size-8 rounded-md [&_svg:not([class*='size-'])]:size-4", MENU_FOCUS)} />
         </DropdownMenuItem>
       )}
-      <div className="col-span-2 col-start-2 flex flex-wrap items-center gap-x-4 gap-y-1">
+      <div className="col-span-2 col-start-2 flex flex-wrap items-center gap-x-3 gap-y-1">
         <DropdownMenuItem asChild className={cn(status, "-my-0.5 -mx-1 rounded-sm px-1 py-0.5", MENU_FOCUS)}>
           <Link to="/settings" aria-label={!mode ? t("account.modeUnknownLabel") : live ? t("mode.liveLabel") : t("mode.paperLabel")}>
             {mode && <span aria-hidden="true" className={cn("size-2 shrink-0 rounded-full", ACCOUNT_STATE_DOT[mode])} />}
@@ -272,13 +268,13 @@ function ActionItem({
       aria-label={name ?? label}
       aria-describedby={description}
       className={cn(
-        "min-h-16 min-w-0 flex-1 flex-col justify-center gap-1.5 rounded-xl px-1 py-2 text-center font-medium data-[variant=default]:focus:bg-foreground/5",
+        "min-h-13 min-w-0 flex-1 flex-col justify-center gap-1 rounded-lg px-1 py-1.5 text-center text-xs font-medium data-[variant=default]:focus:bg-foreground/5",
         MENU_FOCUS,
         className,
       )}
       {...props}
     >
-      <Icon className="size-6" aria-hidden="true" />
+      <Icon className="size-5" aria-hidden="true" />
       {label}
       <span id={description} className="sr-only">
         {effect}

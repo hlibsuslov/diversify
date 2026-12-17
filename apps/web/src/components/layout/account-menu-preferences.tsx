@@ -11,10 +11,10 @@ const THEMES = [
   ["system", MonitorIcon],
 ] as const;
 
-const ROW = "flex items-center justify-between gap-2 text-base";
-const TRACK = "flex shrink-0 rounded-xl bg-foreground/5 p-0.5";
+const ROW = "flex items-center justify-between gap-2 text-sm";
+const TRACK = "flex shrink-0 rounded-lg bg-foreground/5 p-0.5";
 const TILE =
-  "grid h-9 min-w-11 place-items-center rounded-[10px] px-2 text-sm font-medium text-muted-foreground outline-hidden select-none hover:text-foreground focus-visible:ring-inset focus-visible:ring-foreground/45 focus-visible:not-hover:ring-2 data-[state=checked]:bg-foreground/10 data-[state=checked]:text-foreground";
+  "grid h-8 min-w-9 place-items-center rounded-md px-2 text-xs font-medium text-muted-foreground outline-hidden select-none hover:text-foreground focus-visible:ring-inset focus-visible:ring-foreground/45 focus-visible:not-hover:ring-2 data-[state=checked]:bg-foreground/10 data-[state=checked]:text-foreground";
 
 /** Theme row: a label and three icon tiles (menu radio items), so arrows reach each choice and the menu stays open to show it. */
 export function ThemeRow() {
@@ -34,7 +34,7 @@ export function ThemeRow() {
             onSelect={(e) => e.preventDefault()}
             className={TILE}
           >
-            <Icon className="size-5" aria-hidden="true" />
+            <Icon className="size-4" aria-hidden="true" />
           </DropdownMenuPrimitive.RadioItem>
         ))}
       </DropdownMenuRadioGroup>
@@ -49,7 +49,7 @@ export function LanguageRow() {
   return (
     <div className={ROW}>
       <span id={label}>{t("language.title")}</span>
-      <DropdownMenuRadioGroup aria-labelledby={label} value={locale} onValueChange={(value) => setLocale(value as Locale)} className={`${TRACK} *:min-w-12`}>
+      <DropdownMenuRadioGroup aria-labelledby={label} value={locale} onValueChange={(value) => setLocale(value as Locale)} className={`${TRACK} *:min-w-10`}>
         {LOCALES.map((value) => (
           <DropdownMenuPrimitive.RadioItem
             key={value}
