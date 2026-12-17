@@ -267,12 +267,18 @@ function ActionItem({
       aria-label={name ?? label}
       aria-describedby={description}
       title={effect}
-      className={cn("min-h-16 min-w-0 flex-1 flex-col justify-center gap-1.5 rounded-xl px-1 py-2 text-center font-medium", className)}
+      className={cn(
+        "min-h-16 min-w-0 flex-1 flex-col justify-center gap-1.5 rounded-xl px-1 py-2 text-center font-medium pointer-coarse:justify-start",
+        className,
+      )}
       {...props}
     >
       <Icon className="size-6" aria-hidden="true" />
       {label}
-      <span id={description} className="sr-only">
+      <span
+        id={description}
+        className="sr-only max-w-full text-xs leading-tight font-normal wrap-break-word text-muted-foreground group-focus-visible/dropdown-menu-item:not-sr-only pointer-coarse:not-sr-only"
+      >
         {effect}
       </span>
     </DropdownMenuItem>

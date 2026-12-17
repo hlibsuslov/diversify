@@ -59,7 +59,7 @@ export function CopyTextButton({
   );
 }
 
-export function CopyButton({ value, label, ...props }: Omit<ComponentProps<"button">, "children" | "onClick"> & { value: string; label?: string }) {
+export function CopyButton({ value, label, onClick, ...props }: Omit<ComponentProps<"button">, "children"> & { value: string; label?: string }) {
   const t = useT();
   const [copied, setCopied] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -82,7 +82,10 @@ export function CopyButton({ value, label, ...props }: Omit<ComponentProps<"butt
       variant="ghost"
       size="icon-xs"
       aria-label={copied ? t("common.copied") : (label ?? t("common.copy"))}
-      onClick={() => void copy()}
+      onClick={(event) => {
+        onClick?.(event);
+        if (!event.defaultPrevented) void copy();
+      }}
     >
       {copied ? <CheckIcon className="text-success" /> : <CopyIcon />}
     </Button>
