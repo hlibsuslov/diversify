@@ -11,6 +11,7 @@ import { BasketMix } from "./basket-mix";
 import { LastBuys } from "./last-buys";
 import { CardControls, OPEN_LINK, type CardActions } from "./strategy-card-parts";
 import { PotGlance, StrategyRules } from "./strategy-glance";
+import { StockPolicyLine } from "./stock-policy-line";
 import { StatusPill } from "./strategy-state";
 import { Heading } from "./strategy-ui";
 
@@ -93,6 +94,7 @@ export function StrategyCardLarge({ strategy: s, baskets, wallet, walletLabel, s
           <DepositBlock strategy={s} wallet={wallet} walletLabel={walletLabel} sharedWith={sharedWith} />
         </div>
         <StrategyRules strategy={s} className="@lg:col-span-2 @5xl:col-span-3 @5xl:grid-cols-4 @5xl:border-t @5xl:pt-6" />
+        <StockPolicyLine strategy={s} baskets={baskets} className="@lg:col-span-2 @5xl:col-span-3" />
         <LastBuys
           strategy={s}
           className="@lg:col-span-2 @5xl:col-span-3 @5xl:border-t @5xl:pt-6"
