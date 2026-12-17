@@ -54,6 +54,7 @@ const READ_TOOLS = [
   "preview_convert",
   "preview_cross_chain_route",
   "preview_chain_lanes",
+  "recommend_asset_placement",
 ];
 const CONTROL_TOOLS = ["set_strategy_enabled", "emergency_stop", "resume_trading"];
 const ADMIN_TOOLS = [

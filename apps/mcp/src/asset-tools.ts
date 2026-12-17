@@ -18,8 +18,26 @@ import {
   BenchmarkReport,
   type Operation as OperationT,
   type Tradability as TradabilityT,
+  Placement,
+  type Placement as PlacementT,
 } from "@diversify/shared";
 import { TRADING_WORDS, untrusted, usd } from "./format.ts";
+
+const pctText = (n: number | null) => (n === null ? "?" : `${n.toFixed(2)}%`);
+
+export function placementText(p: PlacementT): string {
+  return [
+    `${p.kind.toUpperCase()} ${p.underlying ? untrusted(p.underlying, 16) : ""}${p.name ? ` (${untrusted(p.name, 40)})` : ""}, one buy ${usd(p.buyUsd)}. Read-only.`,
+    `Rules: verified issuer address; not halted; issued on its chain${p.rules.allowBridged ? " (bridged copies allowed)" : ""}; pools at least ${usd(p.rules.minLiquidityUsd)} and ${p.rules.liquidityMultiple}x a buy, or a market maker's quote at the size; impact and venue fees at most ${p.rules.maxOneWayCostPct}%; network fee within the strategy's limit; money can reach the chain.`,
+    `Recommendation: ${untrusted(p.reason, 300)}`,
+    ...p.options.map((o) => {
+      const head = `- ${o.recommended ? "RECOMMENDED " : ""}${untrusted(o.symbol, 24)}${o.issuer ? ` by ${untrusted(o.issuer, 24)}` : ""} on ${o.chain} ${o.address}: ${o.eligible === true ? "passes every rule" : o.eligible === null ? "data missing" : "fails a rule"}; cost per buy ${pctText(o.costPct.total)} (impact ${pctText(o.costPct.impact)}, network ${pctText(o.costPct.network)}, moving money ${pctText(o.costPct.funding)})`;
+      const failed = o.checks.filter((c) => c.ok !== true).map((c) => `    ${c.ok === false ? "fails" : "unknown"} ${c.code}: ${untrusted(c.text, 160)}`);
+      return [head, ...failed].join("\n");
+    }),
+    ...p.notes.map((n) => `Note: ${untrusted(n, 300)}`),
+  ].join("\n");
+}
 import { ADDS, CHANGES, READ_ONLY, SAFE_WRITE, ToolError, defineTool, idField, type Tool, type ToolContext } from "./toolkit.ts";
 
 /**
@@ -215,6 +233,34 @@ export function assetReadTools(): Tool[] {
           )
           .join("\n\n");
         return { text, data: { groups } };
+      },
+    }),
+    defineTool({
+      name: "recommend_asset_placement",
+      title: "Where to buy an asset: issuer and chain",
+      description:
+        "For an asset the owner wants (a stock or ETF ticker such as NVDA or SPY, gold as XAU or gold, a crypto symbol, or one token by chain and address): every issuer's token of it on every chain, each checked against the placement rules (the issuer's own address, not halted, issued on that chain rather than bridged, liquidity deep enough for the buy or a market maker's quote at the size, impact and venue fees, the network fee within the strategy's limit, money able to reach the chain) and ranked by the expected cost of one buy (impact + network fee + moving the money there). Only an option that passes every rule is recommended. Uses the last assessments: options marked unknown need get_tradability first. Read-only.",
+      inputSchema: {
+        query: z.string().min(1).max(40).optional().describe("Ticker, gold/XAU, or crypto symbol. Or give chain and token."),
+        chain: z.enum(["ethereum", "bsc", "solana", "sepolia", "bsc-testnet", "solana-devnet", "mock"]).optional().describe("With token."),
+        token: z.string().min(20).max(100).optional().describe("With chain: one token's address."),
+        buyUsd: z.number().positive().max(1_000_000).describe("One buy of this asset, USD (its weight times a typical batch)."),
+        depositChain: z.enum(["ethereum", "bsc", "solana"]).optional().describe("Where the strategy's money lands."),
+        depositCoin: z.enum(["USDT", "USDC"]).optional().describe("With depositChain."),
+        maxFeePct: z.number().min(0.1).max(50).optional().describe("The strategy's fee limit, %. Default 2."),
+      },
+      annotations: READ_ONLY,
+      async run({ query, chain, token, buyUsd, depositChain, depositCoin, maxFeePct }, { api }) {
+        const body = {
+          ...(query !== undefined && { query }),
+          ...(chain !== undefined && { chain }),
+          ...(token !== undefined && { token }),
+          buyUsd,
+          ...(depositChain !== undefined && { deposit: { chain: depositChain, coin: depositCoin ?? "USDT" } }),
+          ...(maxFeePct !== undefined && { maxFeePct }),
+        };
+        const placement = await api.post("/api/assets/placement", body, Placement, { timeoutMs: 30_000 });
+        return { text: placementText(placement), data: { placement } };
       },
     }),
     defineTool({
