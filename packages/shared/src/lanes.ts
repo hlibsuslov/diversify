@@ -202,7 +202,8 @@ export function planLanes(i: LanePlanInput): LanePlan {
     if (pct > i.maxFeePct + 1e-9) {
       // The cheapest route for this amount may not be the one with the smallest minimum: say the smallest the owner can reach.
       const mins = paths.map((p) => minTransferUsd(p, i.maxFeePct)).filter((m): m is number => m !== null);
-      const min = mins.length ? round(Math.min(...mins), 2) : null;
+      // Up to the next cent: a minimum rounded down could still be over the limit.
+      const min = mins.length ? Math.ceil(Math.min(...mins) * 100 - 1e-9) / 100 : null;
       waits.push({
         ...o,
         usd,
@@ -264,7 +265,7 @@ export const LaneScenario = z.object({
    * time. Null when some share can never move within the limit.
    */
   steadyCostPct: z.number().nullable(),
-  /** Every transfer it needs can run on this engine now. */
+  /** Every transfer it needs can run on this engine now: the ones it makes, and the ones its waiting shares will make later. */
   executable: z.boolean(),
 });
 export type LaneScenario = z.infer<typeof LaneScenario>;
@@ -321,7 +322,9 @@ export function previewLanes(req: LanePreviewRequest, routes: LaneRoute[], defau
           movedUsd,
           waitingUsd: round(p.waits.reduce((s, w) => s + w.usd, 0)),
           steadyCostPct: steadyCostPct(p, input),
-          executable: p.transfers.every((t) => t.executable) && p.waits.length === 0,
+          executable:
+            p.transfers.every((t) => t.executable) &&
+            p.waits.every((w) => lanePaths(routes, w.from, w.toChain, req.preferredCoin?.[w.toChain]).some((x) => x.executable)),
         });
       }
     }

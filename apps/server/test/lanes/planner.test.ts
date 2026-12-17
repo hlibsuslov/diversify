@@ -140,8 +140,8 @@ describe("previewLanes", () => {
     // 2 chains x 2 coins x 2 sizes.
     expect(p.scenarios).toHaveLength(8);
     const small = p.scenarios.find((s) => s.deposit.chain === "solana" && s.deposit.coin === "USDT" && s.usd === 2);
-    // $1 waits for $10; once it moves it pays $0.05 per $10: $0.005 of a $2 deposit.
-    expect(small).toMatchObject({ costUsd: 0, movedUsd: 0, waitingUsd: 1, steadyCostPct: 0.25, executable: false });
+    // $1 waits for $10; once it moves it pays $0.05 per $10: $0.005 of a $2 deposit. It moves later on a route that runs here.
+    expect(small).toMatchObject({ costUsd: 0, movedUsd: 0, waitingUsd: 1, steadyCostPct: 0.25, executable: true });
     const big = p.scenarios.find((s) => s.deposit.chain === "ethereum" && s.deposit.coin === "USDC" && s.usd === 100);
     expect(big).toMatchObject({ costUsd: 0.1, movedUsd: 50, executable: false });
     expect(p.notes[0]).toMatch(/can't run/);
