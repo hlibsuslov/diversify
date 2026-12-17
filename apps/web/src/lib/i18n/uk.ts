@@ -1743,6 +1743,8 @@ export const uk: typeof en = {
       },
     },
     table: {
+      rfq: "+ маркетмейкер",
+      rfqHint: "Її виконує маркетмейкер (RFQ): пул — не весь ринок.",
       favorite: "Обране",
       token: "Токен",
       chain: "Мережа",

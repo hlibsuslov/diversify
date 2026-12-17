@@ -80,9 +80,11 @@ test("availability filters read each token's last check; a token never checked i
     await expect(panel.getByRole("checkbox", { name: t("tokens.filters.availableToBuy") })).toBeChecked();
     await expect(page).toHaveURL(/buy=1/);
     await page.keyboard.press("Escape");
-    await expect(count(page, 2)).toBeVisible();
+    await expect(count(page, 3)).toBeVisible();
     await expect(row(page, "NVDAx")).toHaveCount(1);
     await expect(row(page, "NVDAon", "BNB")).toHaveCount(1);
+    // Vx: a thin pool, but a market maker fills it.
+    await expect(row(page, "Vx")).toHaveCount(1);
     await expect(all.getByText(state("tokens.availability.state.not_checked"))).toHaveCount(0);
     // The chip says what is filtered, and removing it brings the others back.
     await page.getByRole("button", { name: t("filterBar.remove", { label: t("tokens.filters.availableToBuy") }) }).click();
@@ -94,12 +96,12 @@ test("availability filters read each token's last check; a token never checked i
     const amount = panel.getByLabel(t("tokens.filters.amount"));
     await amount.fill("5");
     await amount.press("Enter");
-    // $5 is within NVDAx's checked sizes ($1 to $100), but Ondo's only work from $10.
-    await expect(count(page, 1)).toBeVisible();
+    // $5 is within NVDAx's and Vx's checked sizes ($1 to $100), but Ondo's only work from $10.
+    await expect(count(page, 2)).toBeVisible();
     await expect(row(page, "NVDAx")).toHaveCount(1);
     await amount.fill("50");
     await amount.press("Enter");
-    await expect(count(page, 2)).toBeVisible();
+    await expect(count(page, 3)).toBeVisible();
     // Above the largest size that was checked, nothing is claimed.
     await amount.fill("5000");
     await amount.press("Enter");
