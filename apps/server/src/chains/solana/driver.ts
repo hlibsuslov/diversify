@@ -377,7 +377,7 @@ export class SolanaDriver implements ChainDriver {
     const candidates = new Map<string, SignatureEntry>();
     const lists = await mapLimit(watched, TX_FETCH_CONCURRENCY, async (addr) => {
       const known = cursor.sigs[addr];
-      const entries = await this.listSignatures(addr, known ? { until: known } : { afterSlot: cursor.height });
+      const entries = known ? await this.listSince(addr, known, cursor.height) : await this.listSignatures(addr, { afterSlot: cursor.height });
       return { addr, known, entries };
     });
     for (const { addr, known, entries } of lists) {
@@ -439,6 +439,21 @@ export class SolanaDriver implements ChainDriver {
     );
     const accounts = lists.flatMap((l) => l.value.map((a) => a.pubkey as string));
     return [wallet, ...[...new Set(accounts)].sort()];
+  }
+
+  /**
+   * Signatures newer than the cursor's `known` one. A node that keeps only recent history (public RPCs keep two or three days) no
+   * longer finds a signature from before that and refuses the whole request ("Transaction … not found", -32020): a wallet that saw
+   * nothing for a few days would never be scanned again. Then the cursor's height bounds the list instead: everything above it is
+   * newer than `known` too, and what the node no longer has can't be listed by any bound.
+   */
+  private async listSince(addr: string, known: string, height: bigint): Promise<SignatureEntry[]> {
+    try {
+      return await this.listSignatures(addr, { until: known });
+    } catch (err) {
+      if (!isPrunedSignature(err)) throw err;
+      return this.listSignatures(addr, { afterSlot: height });
+    }
   }
 
   /** Signatures newer than `until` (or above `afterSlot`), newest first. */
@@ -1922,6 +1937,12 @@ function endpointLabel(url: string): string {
 }
 
 /** JSON-RPC answers that mean "not here" rather than "no": rate limits and methods a free endpoint won't serve. */
+/** The node answered that a signature it was given is unknown to it (pruned history): -32020 "Transaction … not found". */
+function isPrunedSignature(err: unknown): boolean {
+  const text = err instanceof Error ? `${err.message} ${String((err as { cause?: unknown }).cause ?? "")}` : String(err);
+  return /not found/i.test(text) && /transaction|signature|-32020/i.test(text);
+}
+
 function isEndpointRefusal(res: unknown): boolean {
   const error = (res as { error?: { code?: number; message?: string } } | null)?.error;
   if (!error) return false;
