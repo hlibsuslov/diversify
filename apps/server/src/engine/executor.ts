@@ -521,6 +521,16 @@ export class Executor {
   }
 
   private async prepareBuy(e: ExecutionRow, wallet: WalletRow, driver: ChainDriver): Promise<Prepared> {
+    // A conversion that never got a transaction out (its preparation failed and this is a retry) is the stock's buy again: whether
+    // going through the hub still pays is decided anew, never assumed from an earlier quote.
+    const stock = conversionFor(e);
+    if (stock && e.txs.length === 0 && e.attempts > 1) {
+      e = this.saveWithParams(
+        e,
+        { assetOut: stock },
+        { convertFor: undefined, convertVia: undefined, convertDirectOut: undefined, convertExpectedOut: undefined },
+      );
+    }
     const settings = this.store.getSettings();
     const strategy = e.strategyId ? this.store.getStrategy(e.strategyId) : null;
     // A one-time run's buys were confirmed for this batch and go ahead while the strategy itself is off; so do the buys of a
@@ -1623,7 +1633,8 @@ export class Executor {
     if (hold.scope === "none") return;
     if (hold.scope === "asset") {
       if (!e.assetOut) return;
-      this.health.recordFailure(e.chain, e.assetOut, {
+      // A conversion's refusal is about reaching its stock: the stock waits, never the hub asset every other buy of it uses.
+      this.health.recordFailure(e.chain, conversionFor(e) ?? e.assetOut, {
         code: hold.code,
         class: hold.class,
         reason,
