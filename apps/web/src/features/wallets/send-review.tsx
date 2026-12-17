@@ -1,5 +1,6 @@
 import type { FormEvent, ReactNode } from "react";
 import { ArrowLeftIcon, ArrowUpFromLineIcon, ShieldAlertIcon } from "lucide-react";
+import { Notice } from "@/components/common/notice";
 import { CHAINS, formatUnits, NATIVE, type Balance, type Wallet, type WithdrawEstimate } from "@diversify/shared";
 import { DestinationAvatar } from "@/components/common/destination-avatar";
 import { AddressBlock } from "@/components/common/address-block";
@@ -223,13 +224,8 @@ export function SendReview({ facts, live, newAddress, onPassword, error, pending
       </ExpandableDetails>
 
       {needsPassword && (
-        <div className="flex flex-col gap-3 rounded-xl border border-warning/40 p-4">
-          <p className="flex items-start gap-2 text-sm">
-            <ShieldAlertIcon className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden="true" />
-            <span>
-              <span className="font-medium">{t("wallets.transfer.newAddressCheckTitle")}</span> {t("wallets.transfer.newAddressCheck")}
-            </span>
-          </p>
+        <div className="flex flex-col gap-2">
+          <Notice tone="warning" icon={ShieldAlertIcon} title={t("wallets.transfer.newAddressCheckTitle")} detail={t("wallets.transfer.newAddressCheck")} />
           <Field>
             <FieldLabel htmlFor="send-password">{t("wallets.transfer.masterPassword")}</FieldLabel>
             <Input

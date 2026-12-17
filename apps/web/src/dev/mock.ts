@@ -52,6 +52,20 @@ import {
   type Wallet,
   type WalletResiduals,
   type TransferRequest,
+  laneRoutes,
+  LanePreviewRequest,
+  LiquidityRequest,
+  liquidityProfile,
+  PlacementRequest,
+  COMMODITY_ALIASES,
+  DEFAULT_PLACEMENT_RULES,
+  assetKindOf,
+  commodityToken,
+  fundingPctOf,
+  placementQuote,
+  placementReason,
+  rankPlacements,
+  previewLanes,
 } from "@diversify/shared";
 import type { BatchPreview } from "@/lib/types";
 import { setTokenIconResolver } from "@/components/common/token-icon";
@@ -368,6 +382,15 @@ route("PATCH", "/settings/cross-chain", ({ body }) => {
   return db.settings;
 });
 route("POST", "/crosschain/preview", ({ body }) => seed.buildCrossChainPreview(body as Parameters<typeof seed.buildCrossChainPreview>[0], db.settings));
+route("POST", "/crosschain/lanes/preview", ({ body }) => {
+  const req = LanePreviewRequest.safeParse(body);
+  if (!req.success) throw new MockHttpError(400, "bad_request", req.error.message);
+  return previewLanes(
+    req.data,
+    laneRoutes(() => true),
+    db.settings.crossChain.maxBridgeFeePct,
+  );
+});
 route("POST", "/settings/trading-mode", ({ body }) => {
   if (body.mode === "live") {
     if (!db.settings.liveAllowedByEnv) throw new MockHttpError(403, "live_disabled", "Live trading is disabled by the server.");
@@ -1108,6 +1131,74 @@ route("GET", "/assets/representations", ({ query: q }) => {
     groups.set(ticker, group);
   }
   return [...groups.values()];
+});
+route("POST", "/assets/placement", ({ body }) => {
+  const parsed = PlacementRequest.safeParse(body);
+  if (!parsed.success) throw new MockHttpError(400, "bad_request", parsed.error.message);
+  const req = parsed.data;
+  const q = (req.query ?? "").trim().toUpperCase();
+  const commodity = COMMODITY_ALIASES[q];
+  const tokens = db.tokens.filter((t) =>
+    commodity
+      ? commodityToken(t.chain, t.address)?.underlying === commodity
+      : t.stock
+        ? t.stock.ticker.toUpperCase() === q
+        : t.symbol.toUpperCase() === q && t.verified,
+  );
+  if (!tokens.length) throw new MockHttpError(404, "not_found", `Nothing in the catalog matches ${req.query ?? ""}`);
+  const rules = { ...DEFAULT_PLACEMENT_RULES, ...req.rules };
+  const maxFeePct = req.maxFeePct ?? 2;
+  const fee: Partial<Record<ChainKey, number>> = { ethereum: 0.18, bsc: 0.01, solana: 0.001, mock: 0.001 };
+  const routes = laneRoutes(() => true);
+  const chains = [...new Set(tokens.map((t) => t.chain))];
+  const fundingPct = Object.fromEntries(
+    chains.map((c) => [c, req.deposit ? fundingPctOf(routes, req.deposit, c, req.buyUsd, db.settings.crossChain.maxBridgeFeePct) : 0]),
+  );
+  const options = rankPlacements(
+    tokens.map((t) => ({
+      chain: t.chain,
+      address: t.address,
+      symbol: t.symbol,
+      issuer: commodityToken(t.chain, t.address)?.issuer ?? t.stock?.provider ?? null,
+      kind: assetKindOf(t),
+      verified: t.verified || Boolean(t.stock),
+      native: t.stock || commodity ? true : null,
+      halted: t.stock?.halted ?? false,
+      chainEnabled: true,
+      liquidityUsd: t.market?.liquidityUsd ?? null,
+      quote: placementQuote(db.assessments[`${t.chain}:${t.address}`] ?? null, req.buyUsd),
+    })),
+    { buyUsd: req.buyUsd, maxFeePct, now: new Date().toISOString(), rules, networkFeeUsd: fee, fundingPct },
+  );
+  const first = tokens[0];
+  return {
+    kind: first ? assetKindOf(first) : "crypto",
+    underlying: commodity ?? first?.stock?.ticker ?? first?.symbol ?? null,
+    name: first ? (first.stock ? stockCompany(first.stock.ticker) : first.name) : null,
+    buyUsd: req.buyUsd,
+    rules,
+    options,
+    reason: placementReason(options),
+    notes: req.deposit ? [] : ["Where the money lands wasn't given: moving it between chains is not counted."],
+  };
+});
+// What a buy of each token costs at $10 to $10k, from the last assessments the mock keeps, with the pool size and volume as context.
+// Nothing waits in a queue here: a token never assessed is "not measured" for good.
+route("POST", "/liquidity", ({ body }) => {
+  const parsed = LiquidityRequest.safeParse(body);
+  if (!parsed.success) throw new MockHttpError(400, "bad_request", parsed.error.message);
+  const now = new Date().toISOString();
+  const profiles = parsed.data.tokens.map((req) => {
+    const t = tokenOf(req.chain, req.address);
+    const market = t?.market ? { poolsUsd: t.market.poolsUsd ?? t.market.liquidityUsd, volume24hUsd: t.market.volume24hUsd } : null;
+    const profile = liquidityProfile(req.chain, t?.address ?? req.address, t ? (db.assessments[`${t.chain}:${t.address}`] ?? null) : null, {
+      now,
+      market,
+      ...(req.buyUsd !== undefined && { buyUsd: req.buyUsd }),
+    });
+    return { ...profile, queued: false };
+  });
+  return { profiles, pending: 0 };
 });
 route("POST", "/tokens/import", ({ body }) => {
   const existing = tokenOf(body.chain, body.address);

@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { Link } from "react-router";
 import { ArrowRightIcon, KeyRoundIcon, TerminalIcon, TriangleAlertIcon } from "lucide-react";
+import { Notice } from "@/components/common/notice";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ErrorState } from "@/components/common/states";
@@ -76,10 +77,7 @@ export function TelegramIntegration() {
       facts={facts}
       note={
         status.status === "error" && (
-          <p role="alert" className="flex items-start gap-2 rounded-lg bg-danger-soft px-3 py-2 text-sm text-danger">
-            <TriangleAlertIcon className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-            <span className="min-w-0 [overflow-wrap:anywhere]">{status.lastError ?? t("settings.telegram.notAccepted")}</span>
-          </p>
+          <Notice role="alert" tone="danger" icon={TriangleAlertIcon} title={status.lastError ?? t("settings.telegram.notAccepted")} />
         )
       }
       actions={

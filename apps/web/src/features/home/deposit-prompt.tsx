@@ -4,7 +4,7 @@ import { CHAINS, type Wallet } from "@diversify/shared";
 import { Button } from "@/components/ui/button";
 import { ChainIcon } from "@/components/common/chain-icon";
 import { CopyButton } from "@/components/common/copy-button";
-import { Surface } from "@/components/common/section";
+import { Notice } from "@/components/common/notice";
 import { useDeposits } from "@/hooks/use-activity";
 import { useWallets } from "@/hooks/use-wallets";
 import { ORDERED_CHAIN_KEYS } from "@/lib/chains";
@@ -26,35 +26,33 @@ export function DepositPrompt() {
   const rows = addressPerChain(wallets.data).slice(0, 3);
 
   return (
-    <Surface className="flex flex-col gap-5 bg-info-soft p-6 ring-info/20 md:flex-row md:items-center md:gap-8 md:p-8">
-      <div className="flex items-center gap-4 md:w-72 md:shrink-0">
-        <span className="flex size-12 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground">
-          <ArrowDownToLineIcon className="size-5" aria-hidden="true" />
-        </span>
-        <div className="flex flex-col gap-0.5">
-          <p className="text-lg font-semibold">{t("home.deposit.title")}</p>
-          <p className="text-sm text-muted-foreground">{t("home.deposit.subtitle")}</p>
-        </div>
-      </div>
+    <div className="min-w-0">
+      <Notice
+        icon={ArrowDownToLineIcon}
+        title={t("home.deposit.title")}
+        detail={t("home.deposit.subtitle")}
+        actions={
+          <Button asChild size="lg">
+            <Link to="/wallets">
+              {rows.length > 0 ? t("home.deposit.qr") : t("home.deposit.create")} <ArrowRightIcon data-icon="inline-end" />
+            </Link>
+          </Button>
+        }
+      />
       {rows.length > 0 ? (
-        <ul className="flex min-w-0 flex-1 flex-col gap-1">
+        <ul className="divide-y divide-border/70 pl-8">
           {rows.map((w) => (
-            <li key={w.id} className="flex items-center gap-3 rounded-2xl bg-card/70 px-4 py-2.5">
-              <ChainIcon chain={w.chain} size={24} />
-              <span className="font-medium">{CHAINS[w.chain].name.replace("BNB Smart Chain", "BNB Chain")}</span>
-              <span className="ml-auto truncate font-mono text-sm text-muted-foreground">{shortMiddle(w.address, 8, 6)}</span>
+            <li key={w.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-1.5">
+              <ChainIcon chain={w.chain} size={17} />
+              <span className="min-w-0 text-sm font-medium">{CHAINS[w.chain].name.replace("BNB Smart Chain", "BNB Chain")}</span>
+              <span className="ml-auto min-w-0 truncate font-mono text-sm text-muted-foreground">{shortMiddle(w.address, 8, 6)}</span>
               <CopyButton value={w.address} label={t("home.deposit.copy", { chain: CHAINS[w.chain].name })} />
             </li>
           ))}
         </ul>
       ) : (
-        <p className="flex-1 text-muted-foreground">{t("home.deposit.noAddress")}</p>
+        <p className="pl-8 text-sm text-muted-foreground">{t("home.deposit.noAddress")}</p>
       )}
-      <Button asChild size="lg" className="h-11 rounded-xl px-5 text-base md:shrink-0">
-        <Link to="/wallets">
-          {rows.length > 0 ? t("home.deposit.qr") : t("home.deposit.create")} <ArrowRightIcon data-icon="inline-end" />
-        </Link>
-      </Button>
-    </Surface>
+    </div>
   );
 }

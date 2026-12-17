@@ -105,8 +105,7 @@ function StockSection({ token }: { token: Token }) {
         {t("tokens.dialog.stockTitle")}
       </h3>
       {s.halted && (
-        <Alert variant="danger">
-          <TriangleAlertIcon />
+        <Alert variant="danger" icon={<TriangleAlertIcon />}>
           <AlertDescription>{t("tokens.dialog.halted")}</AlertDescription>
         </Alert>
       )}
@@ -180,8 +179,7 @@ function Body({ token }: { token: Token }) {
         </dl>
         {!m && <p className="text-sm text-muted-foreground">{t("tokens.dialog.noMarket")}</p>}
         {isThinLiquidity(token) && (
-          <Alert variant="warning">
-            <TriangleAlertIcon />
+          <Alert variant="warning" icon={<TriangleAlertIcon />}>
             <AlertDescription>{t("pickers.thinLiquidity")}</AlertDescription>
           </Alert>
         )}

@@ -15,7 +15,7 @@ import { IconTile } from "./strategy-ui";
 
 interface ShellProps {
   onOpenChange: (open: boolean) => void;
-  tab: string;
+  tab: HeaderTab;
   onTabChange: (tab: string) => void;
   header: ReactNode;
   /** Fixed bar under the content, for Save and Cancel. */
@@ -29,11 +29,14 @@ interface ShellProps {
  * tabs), a scrolling body and an optional fixed footer. Edits to the form never slide in from the side.
  */
 export function StrategyShell({ onOpenChange, tab, onTabChange, header, footer, bodyRef, children }: ShellProps) {
+  const mutedBody = tab === "performance";
   return (
     <Dialog open onOpenChange={onOpenChange}>
       <DialogContent
         // Wide on a desktop (the Modal "xl" width), the whole screen on a phone, like a sheet.
-        className="flex max-h-[92dvh] flex-col gap-0 overflow-hidden rounded-2xl p-0 sm:max-w-5xl max-sm:inset-0 max-sm:h-dvh max-sm:max-h-none max-sm:max-w-none max-sm:translate-x-0 max-sm:translate-y-0 max-sm:rounded-none max-sm:ring-0"
+        className={cn(
+          "flex max-h-[92dvh] flex-col gap-0 overflow-hidden rounded-2xl p-0 sm:h-[min(42rem,92dvh)] sm:max-w-5xl max-sm:inset-0 max-sm:h-dvh max-sm:max-h-none max-sm:max-w-none max-sm:translate-x-0 max-sm:translate-y-0 max-sm:rounded-none max-sm:ring-0",
+        )}
         // Keep focus on the dialog itself: auto-focusing the first field would select its text.
         onOpenAutoFocus={(e) => {
           e.preventDefault();
@@ -42,7 +45,7 @@ export function StrategyShell({ onOpenChange, tab, onTabChange, header, footer, 
       >
         <Tabs value={tab} onValueChange={onTabChange} className="contents">
           {header}
-          <div ref={bodyRef} className="min-h-0 flex-1 overflow-y-auto bg-muted/30 px-4 py-5 sm:px-6">
+          <div ref={bodyRef} className={cn("min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-6", mutedBody && "bg-muted/30")}>
             {children}
           </div>
           {footer}
@@ -91,7 +94,7 @@ export function StrategyHeader({ strategy: s, walletLabel, live, onToggle, onSpe
               {/* A strategy's own address is named after it: do not say the name twice. */}
               {walletLabel === s.name ? chainShortName(s.chain) : `${chainShortName(s.chain)} · ${walletLabel}`}
             </span>
-            <StatusPill strategy={s} />
+            <StatusPill strategy={s} inline />
             {live && <ModeIndicator live />}
           </DialogDescription>
         </div>
@@ -102,14 +105,14 @@ export function StrategyHeader({ strategy: s, walletLabel, live, onToggle, onSpe
           aria-label={t(s.enabled ? "home.brief.pause" : "home.brief.start", { name: s.name })}
         />
         <div className="order-3 flex w-full items-center gap-2 sm:w-auto">
-          <Button variant="outline" className={ACTION} disabled={empty} onClick={onSpend} aria-label={t("strategies.card.spendPot")}>
+          <Button variant="ghost" className={ACTION} disabled={empty} onClick={onSpend} aria-label={t("strategies.card.spendPot")}>
             <PlayIcon data-icon="inline-start" />
             {/* The pot is on this screen, so a phone can do with the short label. */}
             <span className="sm:hidden">{t("strategies.status.spendNow")}</span>
             <span className="hidden sm:inline">{t("strategies.card.spendPot")}</span>
           </Button>
           {onFund && (
-            <Button variant="outline" className={ACTION} disabled={!s.enabled} onClick={onFund}>
+            <Button variant="ghost" className={ACTION} disabled={!s.enabled} onClick={onFund}>
               <WalletIcon data-icon="inline-start" />
               {t("strategies.card.useBalance")}
             </Button>

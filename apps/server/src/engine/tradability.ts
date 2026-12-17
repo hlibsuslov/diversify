@@ -28,11 +28,14 @@ export class NotInCatalogError extends Error {
  */
 const YIELD_MAX_MS = 120_000;
 const YIELD_STEP_MS = 3_000;
+/** A real buy is due: pending and due now, or being quoted or simulated. */
+export function buysDue(store: Store): boolean {
+  return store.executionsByStatus(["pending", "quoted", "simulated"]).some((e) => e.status !== "pending" || e.nextAttemptAt <= Date.now());
+}
 async function yieldToBuys(store: Store): Promise<void> {
   const until = Date.now() + YIELD_MAX_MS;
   while (Date.now() < until) {
-    const due = store.executionsByStatus(["pending", "quoted", "simulated"]).some((e) => e.status !== "pending" || e.nextAttemptAt <= Date.now());
-    if (!due) return;
+    if (!buysDue(store)) return;
     await new Promise((resolve) => setTimeout(resolve, YIELD_STEP_MS));
   }
 }

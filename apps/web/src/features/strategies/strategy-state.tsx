@@ -34,11 +34,11 @@ const STATUS = {
 } as const;
 
 /** Paused, waiting, accumulating or active, as a small pill with a dot. */
-export function StatusPill({ strategy, className }: { strategy: Strategy; className?: string }) {
+export function StatusPill({ strategy, inline = false, className }: { strategy: Strategy; inline?: boolean; className?: string }) {
   const t = useT();
   const { variant, label } = STATUS[strategyStatus(strategy)];
   return (
-    <Badge variant={variant} className={cn("shrink-0 gap-1.5", className)}>
+    <Badge variant={variant} className={cn("shrink-0 gap-1.5", inline && "h-auto border-0 bg-transparent p-0 text-sm", className)}>
       <span aria-hidden="true" className="size-1.5 rounded-full bg-current" />
       {t(label)}
     </Badge>

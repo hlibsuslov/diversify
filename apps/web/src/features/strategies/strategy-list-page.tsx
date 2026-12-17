@@ -109,8 +109,7 @@ export default function StrategyListPage() {
         }
       />
       {overbooked.length > 0 && wallets.data && (
-        <Alert variant="warning">
-          <TriangleAlertIcon />
+        <Alert variant="warning" icon={<TriangleAlertIcon />}>
           <AlertTitle>{t("strategies.list.overbookedTitle")}</AlertTitle>
           <AlertDescription>
             {overbooked.map(([id, total]) => (

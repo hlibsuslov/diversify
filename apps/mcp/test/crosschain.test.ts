@@ -1,3 +1,4 @@
+import { previewLanes } from "@diversify/shared";
 import { describe, expect, it } from "vitest";
 import { createToolContext } from "../src/tools.ts";
 import { fakeApi, textOf, tool } from "./helpers.ts";
@@ -90,5 +91,44 @@ describe("preview_cross_chain_route", () => {
     );
     expect(res.isError).toBe(true);
     expect(textOf(res)).toContain("not in the catalog");
+  });
+});
+
+describe("preview_chain_lanes", () => {
+  const route = (from: string, to: string, executable: boolean) => {
+    const [fc, fk] = from.split(".") as ["solana", "USDT"];
+    const [tc, tk] = to.split(".") as ["ethereum", "USDT"];
+    return {
+      from: { chain: fc, coin: fk },
+      to: { chain: tc, coin: tk },
+      provider: "relay" as const,
+      fixedUsd: 0.05,
+      bps: 0,
+      timeSec: 5,
+      executable,
+      reason: executable ? null : "plan-only",
+      basis: "measured" as const,
+      asOf: "2026-12-17",
+    };
+  };
+  const shares = [
+    { chain: "solana" as const, bps: 5_000 },
+    { chain: "ethereum" as const, bps: 5_000 },
+  ];
+  const body = previewLanes({ shares, deposit: { chain: "solana", coin: "USDT", usd: 2 }, sizesUsd: [2] }, [route("solana.USDT", "ethereum.USDT", false)], 0.5);
+
+  it("posts the shares and the deposit, and says what waits and why", async () => {
+    const { api, calls } = fakeApi({ "POST /api/crosschain/lanes/preview": { body } });
+    const res = await tool("preview_chain_lanes").call({ shares, depositChain: "solana", depositCoin: "USDT", depositUsd: 2 }, createToolContext(api));
+    expect(calls[0]).toMatchObject({ method: "POST", body: { shares, deposit: { chain: "solana", coin: "USDT", usd: 2 } } });
+    const text = textOf(res);
+    expect(text).toContain("Preview only: nothing was sent");
+    expect(text).toContain("Waits until $10.00");
+    expect(text).toContain("straight to its chain");
+    expect(text).toContain("not runnable yet");
+  });
+
+  it("is read-only", () => {
+    expect(tool("preview_chain_lanes").annotations).toMatchObject({ readOnlyHint: true, destructiveHint: false });
   });
 });

@@ -31,7 +31,7 @@ export function AttentionNotice({ failed24h }: { failed24h: number }) {
       title={text}
       actions={
         <>
-          <Button asChild variant="outline">
+          <Button asChild variant="link">
             <Link to="/activity?type=failed" onClick={markSeen}>
               {t("home.attention.review")}
             </Link>

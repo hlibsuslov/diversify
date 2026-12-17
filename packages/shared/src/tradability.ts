@@ -25,6 +25,20 @@ export const TradabilityStatus = z.enum([
 ]);
 export type TradabilityStatus = z.infer<typeof TradabilityStatus>;
 
+/**
+ * Statuses that say something about the token at that size: it doesn't fill, or can't be bought or sold. The others (a closed
+ * market, a venue that didn't answer, no reference price, our own gas, UNKNOWN) say nothing about its liquidity: they read as
+ * "not measured", never as "no liquidity".
+ */
+export const NO_FILL_STATUSES: ReadonlySet<string> = new Set<TradabilityStatus>([
+  "INSUFFICIENT_LIQUIDITY",
+  "EXCESSIVE_PRICE_IMPACT",
+  "NO_BUY_ROUTE",
+  "NO_SELL_ROUTE",
+  "ACCESS_RESTRICTED",
+  "HALTED",
+]);
+
 export const VenueQuote = z.object({
   /** jupiter-metis (executable here), jupiter-order (quotes only), uniswap-v3, … */
   source: z.string(),

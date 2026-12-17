@@ -9,6 +9,54 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 
 ## [Unreleased]
 
+### Added
+
+- **Basket across chains: a preview (Settings › Cross-chain › Basket across chains, `POST /api/crosschain/lanes/preview`, MCP
+  `preview_chain_lanes`).** For a basket whose weight sits on several chains it splits a deposit of USDT or USDC by chain, prices
+  moving every other chain's share there (Relay, Circle CCTP, a swap into the coin that chain buys with), says which shares wait
+  for an amount worth moving, and shows the same basket fed from every stablecoin of its chains at $2 to $1,000, now and over
+  time. Arithmetic over a route model fitted from 60 read-only Relay quotes (2026-12-17); moves between chains are priced, not
+  run. The protocol for running them, in phases: [docs/CHAIN_LANES.md](docs/CHAIN_LANES.md).
+- **Asset placement: pick the asset, the engine picks where (Baskets › Find an asset, `POST /api/assets/placement`, MCP
+  `recommend_asset_placement`).** Kind (crypto, stocks, ETFs, metals), then the asset, then every issuer's token on every chain,
+  checked against binding rules (the issuer's own address, not halted, native rather than bridged, liquidity proven by pools or a
+  market maker's quote at the size, impact and network fee within limits, money able to reach the chain) and ranked by the
+  expected cost of one buy. Gold is Tether's XAUt and Paxos' PAXG by their published addresses only. Rules: `AGENTS.md`;
+  algorithm and sources: [docs/ASSET_PLACEMENT.md](docs/ASSET_PLACEMENT.md); decision: ADR 0002.
+- **Liquidity in one look (basket editor, Find an asset, `POST /api/liquidity`, MCP `get_liquidity`).** Every token gets a profile
+  from executable quotes at $10, $100, $1k and $10k: a grade (deep, OK, thin, not buyable, market closed), "comfortable up to"
+  (within 0.5% one way, from the buy upward), how far it was tested; pools and volume only as context. Looking measures: a queue
+  measures what the panel shows (and enabled strategies' tokens every 12 h; stocks in the US session), yields to buys and backs
+  off. The basket editor says, per row, when one buy is above the comfortable size, above the limit, or below the network-fee
+  minimum; it never changes a weight. Based on a live study of 127 stock and 30 crypto and gold tokens
+  ([docs/research/2026-12-17-liquidity.md](docs/research/2026-12-17-liquidity.md), ADR 0003).
+- **Thin tokens are bought in slices** (ADR 0004). A strategy's buy that the token's last measurement (under a day old) says costs
+  more than the strategy's price impact limit is cut to the largest measured size within it, never below the smallest buy whose
+  network fee fits the fee limit; the rest goes back kept for the token and its next slice waits 30 minutes. Before, such a buy
+  was refused and its money came back to be spent at once with the next share, so every attempt was larger and a thin token
+  could fall behind its weight for good. Weights never change; nothing is cut without a measurement.
+
+### Changed
+
+- **New strategies use the sectioned settings** of a saved strategy: one group at a time with the same list on the left (a
+  menu on a phone), opening on the name; "Next" walks name, deposits, what to buy, when and where purchases go; Save opens the
+  first group with a problem. The single long form with its summary rail and details list is gone.
+- **The account menu is smaller**: 20rem instead of 25rem, with smaller type, icons and rows.
+- **Liquidity: a venue that didn't answer is "not measured", never "no liquidity".** A rate limit, a closed market, missing data
+  or our own gas no longer grades a token "none" or fails placement; only statuses that are about the token itself do. The
+  measurement queue retries a half answer (keeping the last good measurement until the last try), keeps at most three buy sizes
+  per queued token, measures again when a buy is larger than the last measurement covers, and can't run two loops after a
+  restart. The catalog's 10-minute market refresh no longer reads pool lists (one request per token).
+- **Placement**: a crypto token whose name carries a bridge's mark (Binance-Peg, Wormhole, Portal, Bridged, …) is a bridged copy;
+  a note says when moving money between chains is priced but not run here yet.
+- **Chain lanes preview**: a waiting share's minimum is rounded up to the cent, and a scenario whose waiting shares will move on a
+  route this engine runs counts as runnable. The cross-chain planner reads a buy's cost the ADR 0003 way.
+
+- **Placement's liquidity rule is proven by a quote, not by pools** (ADR 0003): an executable quote at the buy's size, from any
+  venue; pools only as a trust floor and only those against stablecoins and major coins (`TokenMarket.poolsUsd`); the 100×
+  multiple is gone; a buy's cost is the larger of half the round trip and the buy's own impact. Tether's XAUt0 (BNB, Solana)
+  and Paxos' PAXG on Solana are pinned as the issuers' bridged copies.
+
 ### Changed
 
 - **Stock buys go through USDC when that fills them better (Solana, the "USDC leg").** JupiterZ market makers quote xStocks and

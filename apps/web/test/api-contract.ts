@@ -34,6 +34,12 @@ import {
   CloseTokenAccountsResult,
   CrossChainPreview,
   CrossChainPreviewRequest,
+  LanePreview,
+  LanePreviewRequest,
+  LiquidityAnswer,
+  LiquidityRequest,
+  Placement,
+  PlacementRequest,
   CrossChainSettingsPatch,
   Deposit,
   EventEntry,
@@ -318,6 +324,51 @@ export const ROUTES: Record<string, RouteContract> = {
       { path: "/crosschain/preview", body: { sourceChain: "ethereum", amountUsd: 100, target: { underlying: "NVDA" } } },
       { path: "/crosschain/preview", body: { sourceChain: "solana", amountUsd: 25, target: { underlying: "TSLA" }, speed: "fast" } },
     ],
+  },
+  "POST /crosschain/lanes/preview": {
+    declared: "LanePreview",
+    schema: LanePreview,
+    input: LanePreviewRequest,
+    samples: () => [
+      {
+        path: "/crosschain/lanes/preview",
+        body: {
+          shares: [
+            { chain: "solana", bps: 6_000 },
+            { chain: "bsc", bps: 2_000 },
+            { chain: "ethereum", bps: 2_000 },
+          ],
+          deposit: { chain: "solana", coin: "USDT", usd: 100 },
+        },
+      },
+      {
+        path: "/crosschain/lanes/preview",
+        body: { shares: [{ chain: "ethereum", bps: 10_000 }], deposit: { chain: "bsc", coin: "USDC", usd: 2 }, maxFeePct: 0.3 },
+      },
+    ],
+  },
+  "POST /assets/placement": {
+    declared: "Placement",
+    schema: Placement,
+    input: PlacementRequest,
+    samples: () => [
+      { path: "/assets/placement", body: { query: "NVDA", buyUsd: 10 } },
+      { path: "/assets/placement", body: { query: "gold", buyUsd: 50, deposit: { chain: "solana", coin: "USDT" } } },
+    ],
+  },
+  "POST /liquidity": {
+    declared: "LiquidityAnswer",
+    schema: LiquidityAnswer,
+    input: LiquidityRequest,
+    samples: (seed) => {
+      const tokens = seed.tokens.slice(0, 6).map((t) => ({ chain: t.chain, address: t.address }));
+      return [
+        { path: "/liquidity", body: { tokens } },
+        { path: "/liquidity", body: { tokens: tokens.map((t, i) => ({ ...t, buyUsd: 25 * (i + 1) })), check: false } },
+        // Known to the mock with every grade: gold and a few ladders.
+        { path: "/liquidity", body: { tokens: [{ chain: "ethereum", address: "0x68749665ff8d2d112fa859aa293f07a622782f38", buyUsd: 10 }] } },
+      ];
+    },
   },
   "POST /settings/trading-mode": {
     declared: "Settings",

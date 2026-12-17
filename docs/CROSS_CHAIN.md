@@ -188,6 +188,8 @@ service (`test/crosschain/harness.ts`), the simulator.
   long the operation asks for recovery, and the owner re-attests with Circle by hand and resumes it.
 - Circle's forwarding service and hooks (the destination caller is zero and the hook empty, on purpose).
 - Chains beyond this installation's set (Base, Arbitrum, Optimism and the like): they need their driver and a row in the CCTP table.
+- Automatic moves between a strategy's own wallets on different chains (one basket across chains): planned in
+  [CHAIN_LANES.md](CHAIN_LANES.md), with Relay for the pairs CCTP doesn't connect.
 
 ## Sources
 

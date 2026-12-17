@@ -28,7 +28,7 @@ export function TransferRequests({ wallets }: { wallets: Wallet[] }) {
       void qc.invalidateQueries({ queryKey: ["transfer-requests"] });
       void qc.invalidateQueries({ queryKey: ["wallets"] });
       if (r.status === "approved") toast.success(t("wallets.transferRequests.approved"));
-      else toast(t("wallets.transferRequests.rejected"));
+      else toast.info(t("wallets.transferRequests.rejected"));
     },
   });
   const requests = pending.data ?? [];
@@ -36,7 +36,7 @@ export function TransferRequests({ wallets }: { wallets: Wallet[] }) {
   const label = (id: string) => wallets.find((w) => w.id === id)?.label ?? id.slice(0, 8);
 
   return (
-    <section aria-label={t("wallets.transferRequests.title")} className="flex flex-col gap-2">
+    <section aria-label={t("wallets.transferRequests.title")} className="flex flex-col">
       {requests.map((r) => (
         <Notice
           key={r.id}
@@ -61,7 +61,7 @@ export function TransferRequests({ wallets }: { wallets: Wallet[] }) {
           }
           actions={
             <>
-              <Button variant="outline" disabled={decide.isPending} onClick={() => decide.mutate({ id: r.id, decision: "reject" })}>
+              <Button variant="ghost" disabled={decide.isPending} onClick={() => decide.mutate({ id: r.id, decision: "reject" })}>
                 {t("wallets.transferRequests.reject")}
               </Button>
               <Button disabled={decide.isPending} onClick={() => setApproving(r)}>

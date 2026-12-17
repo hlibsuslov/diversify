@@ -205,7 +205,7 @@ export function SettingsRow({
 
 /** A full-width note inside a group: quieter than a row, for context that belongs to the rows above. */
 export function SettingsNote({ children, className }: { children: ReactNode; className?: string }) {
-  return <div className={cn("flex items-start gap-2.5 bg-muted/40 px-4 py-3 text-sm text-muted-foreground sm:px-5", className)}>{children}</div>;
+  return <div className={cn("flex min-w-0 items-start gap-2.5 px-4 py-2 text-sm wrap-anywhere text-muted-foreground sm:px-5", className)}>{children}</div>;
 }
 
 /**
@@ -232,22 +232,22 @@ export function SettingsSaveBar({
   useUnsavedChanges(dirty);
   if (!dirty) return null;
   return (
-    <section
-      className="sticky bottom-20 z-20 flex flex-wrap items-center justify-between gap-x-4 gap-y-3 rounded-2xl border bg-card p-3 pl-4 shadow-lg md:bottom-4"
-      aria-label={t("settings.form.unsaved")}
-    >
-      <div className="flex min-w-0 flex-1 basis-56 flex-col gap-0.5">
-        <span className="text-sm font-medium">{scope ? t("settings.save.unsavedIn", { scope }) : t("settings.form.unsaved")}</span>
-        {children && <span className="text-sm text-muted-foreground">{children}</span>}
-      </div>
-      <span className="flex gap-2">
-        <Button variant="outline" size="lg" disabled={pending} onClick={onDiscard}>
-          {t("settings.form.discard")}
-        </Button>
-        <Button size="lg" loading={pending} onClick={onSave}>
-          {t("settings.form.save")}
-        </Button>
-      </span>
+    <section className="sticky bottom-20 z-20 bg-background md:bottom-4" aria-label={t("settings.form.unsaved")}>
+      <Notice
+        tone="warning"
+        title={scope ? t("settings.save.unsavedIn", { scope }) : t("settings.form.unsaved")}
+        detail={children}
+        actions={
+          <>
+            <Button variant="ghost" size="lg" disabled={pending} onClick={onDiscard}>
+              {t("settings.form.discard")}
+            </Button>
+            <Button size="lg" loading={pending} onClick={onSave}>
+              {t("settings.form.save")}
+            </Button>
+          </>
+        }
+      />
     </section>
   );
 }
@@ -256,3 +256,4 @@ export function SettingsSaveBar({
 export function focusFirstInvalid(root: ParentNode = document) {
   requestAnimationFrame(() => root.querySelector<HTMLElement>("[aria-invalid='true']")?.focus());
 }
+import { Notice } from "@/components/common/notice";

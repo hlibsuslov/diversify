@@ -1,6 +1,8 @@
-import { useId, useState, type ComponentProps, type ReactNode } from "react";
+import { useId, useState, type ComponentProps } from "react";
 import { Link, useLocation } from "react-router";
+import type { Settings } from "@diversify/shared";
 import {
+  ChevronDownIcon,
   CircleHelpIcon,
   KeyRoundIcon,
   LockKeyholeIcon,
@@ -9,6 +11,7 @@ import {
   PlayIcon,
   UserRoundCogIcon,
   UserRoundIcon,
+  WalletIcon,
   type LucideIcon,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -41,13 +44,6 @@ const shortAddress = (address: string) => shortMiddle(address, 6, 4);
 
 type SessionAction = "lock" | "signOut";
 
-/**
- * The account menu, top to bottom: who is signed in and the state of trading and sync; theme and language, each one tap
- * away; the account page and help; then the three actions people mix up, each with its one-line effect so they read as
- * different things: Lock vault (keys sealed on the server, live buys wait), Sign out (this browser only), and, set apart
- * as the one danger action, Emergency stop (no buying at all until resumed). Lock and sign out act at once and only ask
- * when a form on the page has unsaved changes; the stop always asks.
- */
 export function AccountMenu() {
   const { data: session } = useSession();
   const vault = useVault();
@@ -87,24 +83,31 @@ export function AccountMenu() {
             variant="ghost"
             size="lg"
             aria-label={t("account.menuLabel", { name: address ?? kind, status: t(ACCOUNT_STATE_LABEL[state]) })}
-            className="relative gap-2 rounded-full px-2.5"
+            className={cn("gap-2.5 rounded-xl bg-foreground/5 px-2.5 hover:bg-foreground/10 aria-expanded:bg-foreground/10 lg:px-3", MENU_FOCUS)}
           >
-            <span className="relative flex size-7 items-center justify-center rounded-full bg-muted">
-              <UserRoundIcon className="size-4" aria-hidden="true" />
+            <span className="relative grid size-6 place-items-center">
+              <UserRoundIcon className="size-5" aria-hidden="true" />
               {dot && <span aria-hidden="true" className={cn("absolute -right-0.5 -bottom-0.5 size-2.5 rounded-full ring-2 ring-background", dot)} />}
             </span>
-            <span className="hidden max-w-[9rem] truncate font-mono text-xs lg:inline">{address ? shortAddress(address) : kind}</span>
+            <span className={cn("hidden max-w-36 truncate lg:inline", address && "font-mono")} translate={address ? "no" : undefined}>
+              {address ? shortAddress(address) : kind}
+            </span>
+            <ChevronDownIcon className="size-4 text-muted-foreground" aria-hidden="true" />
           </Button>
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="end" collisionPadding={8} className="w-80 max-w-[calc(100vw-1rem)] p-1.5">
-          <Identity address={address} kind={kind} state={state} stopped={killSwitch.on} stream={stream} />
-
-          <DropdownMenuSeparator className="my-1.5" />
-          <ThemeRow />
-          <LanguageRow />
-
-          <DropdownMenuSeparator className="my-1.5" />
-          <DropdownMenuGroup>
+        <DropdownMenuContent
+          align="end"
+          sideOffset={10}
+          collisionPadding={8}
+          className="w-[20rem] max-w-[calc(100vw-1rem)] rounded-xl p-2.5 shadow-lg ring-foreground/8"
+        >
+          <Identity address={address} kind={kind} mode={settings.data?.tradingMode} stopped={killSwitch.on} stream={stream} />
+          <DropdownMenuSeparator className="mx-1 my-2.5" />
+          <div className="grid gap-2 px-1">
+            <ThemeRow />
+            <LanguageRow />
+          </div>
+          <DropdownMenuGroup className="mt-2">
             <DropdownMenuItem asChild className={ROW}>
               <Link to="/settings/account">
                 <UserRoundCogIcon />
@@ -133,41 +136,41 @@ export function AccountMenu() {
               ))}
           </DropdownMenuGroup>
 
-          {(canLock || canSignOut) && (
-            <>
-              <DropdownMenuSeparator className="my-1.5" />
-              <DropdownMenuGroup>
-                {canLock && (
-                  <ActionItem icon={LockKeyholeIcon} title={t("account.lockVault")} effect={t("account.lockEffect")} onSelect={() => request("lock")} />
-                )}
-                {canSignOut && (
-                  <ActionItem icon={LogOutIcon} title={t("account.signOut")} effect={t("account.signOutEffect")} onSelect={() => request("signOut")} />
-                )}
-              </DropdownMenuGroup>
-            </>
-          )}
-
-          {/* The one danger action, set apart at the end and framed so it never reads as another session item. It still asks. */}
-          <DropdownMenuSeparator className="my-1.5" />
-          {killSwitch.on ? (
-            <ActionItem
-              icon={PlayIcon}
-              title={t("killSwitch.resume")}
-              effect={t("killSwitch.bannerTitle")}
-              disabled={!killSwitch.ready}
-              onSelect={killSwitch.openDialog}
-            />
-          ) : (
-            <ActionItem
-              icon={OctagonXIcon}
-              title={t("killSwitch.stopTitle")}
-              effect={t("account.stopEffect")}
-              variant="destructive"
-              disabled={!killSwitch.ready}
-              onSelect={killSwitch.openDialog}
-              className="border border-danger/30"
-            />
-          )}
+          <DropdownMenuSeparator className="mx-0 my-2" />
+          <DropdownMenuGroup className="flex gap-2 *:not-first:before:absolute *:not-first:before:inset-y-2 *:not-first:before:-left-1 *:not-first:before:w-px *:not-first:before:bg-border">
+            {canLock && (
+              <ActionItem
+                icon={LockKeyholeIcon}
+                label={t("account.lockShort")}
+                name={t("account.lockVault")}
+                effect={t("account.lockEffect")}
+                onSelect={() => request("lock")}
+              />
+            )}
+            {canSignOut && (
+              <ActionItem icon={LogOutIcon} label={t("account.signOut")} effect={t("account.signOutEffect")} onSelect={() => request("signOut")} />
+            )}
+            {killSwitch.on ? (
+              <ActionItem
+                icon={PlayIcon}
+                label={t("killSwitch.resume")}
+                effect={t("killSwitch.bannerTitle")}
+                disabled={!killSwitch.ready}
+                onSelect={killSwitch.openDialog}
+              />
+            ) : (
+              <ActionItem
+                icon={OctagonXIcon}
+                label={t("account.stopShort")}
+                name={t("killSwitch.stopTitle")}
+                effect={t("account.stopEffect")}
+                variant="destructive"
+                disabled={!killSwitch.ready}
+                onSelect={killSwitch.openDialog}
+                className="bg-destructive/6 dark:bg-destructive/12"
+              />
+            )}
+          </DropdownMenuGroup>
         </DropdownMenuContent>
       </DropdownMenu>
       <ConfirmDialog
@@ -188,84 +191,93 @@ export function AccountMenu() {
 
 const noop = () => {};
 
-/** Menu rows at the regular control height (40), icons at 18 px. */
-const ROW = "min-h-10 gap-3 px-2.5 [&_svg:not([class*='size-'])]:size-[18px]";
+const ROW = "min-h-10 gap-3 rounded-md px-2 text-sm [&_svg:not([class*='size-'])]:size-4";
+const MENU_FOCUS = "focus-visible:ring-0 focus-visible:ring-inset focus-visible:ring-foreground/45 focus-visible:not-hover:ring-2";
 
 /** Who is signed in, then trading and sync as two separate words (a stop is a third, beside them). */
 function Identity({
   address,
   kind,
-  state,
+  mode,
   stopped,
   stream,
 }: {
   address: string | null | undefined;
   kind: string;
-  state: ReturnType<typeof accountState>;
+  mode: Settings["tradingMode"] | undefined;
   stopped: boolean;
   stream: ReturnType<typeof useStreamStatus>;
 }) {
   const t = useT();
-  const live = state === "live";
-  const pill = "inline-flex h-6 items-center gap-1.5 rounded-full border px-2 text-xs font-medium";
+  const live = mode === "live";
+  const status = "inline-flex items-center gap-1.5 text-xs text-muted-foreground";
   return (
-    <div className="flex flex-col gap-2.5 px-2.5 pt-2 pb-1">
-      <div className="flex items-center gap-3">
-        <span className="grid size-10 shrink-0 place-items-center rounded-full border text-muted-foreground">
-          <UserRoundIcon className="size-5" aria-hidden="true" />
+    <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 px-1 pt-1">
+      <span className="grid size-10 place-items-center rounded-full bg-foreground/5">
+        {address ? <WalletIcon className="size-5" aria-hidden="true" /> : <UserRoundIcon className="size-5" aria-hidden="true" />}
+      </span>
+      <div className="min-w-0">
+        <span className="block text-xs text-muted-foreground">{kind}</span>
+        <span className="block truncate font-mono text-base font-medium" title={address ?? undefined} translate="no">
+          {address ? shortAddress(address) : "—"}
         </span>
-        <span className="flex min-w-0 flex-1 flex-col">
-          <span className="text-xs text-muted-foreground">{kind}</span>
-          <span className="truncate font-mono text-sm" title={address ?? undefined} translate="no">
-            {address ? shortAddress(address) : "—"}
-          </span>
-        </span>
-        {address && <CopyButton value={address} label={t("account.copyAddress")} />}
       </div>
-      <div className="flex flex-wrap items-center gap-1.5">
+      {address && (
+        <DropdownMenuItem asChild onSelect={(event) => event.preventDefault()}>
+          <CopyButton value={address} label={t("account.copyAddress")} className={cn("size-8 rounded-md [&_svg:not([class*='size-'])]:size-4", MENU_FOCUS)} />
+        </DropdownMenuItem>
+      )}
+      <div className="col-span-2 col-start-2 flex flex-wrap items-center gap-x-3 gap-y-1">
+        <DropdownMenuItem asChild className={cn(status, "-my-0.5 -mx-1 rounded-sm px-1 py-0.5", MENU_FOCUS)}>
+          <Link to="/settings" aria-label={!mode ? t("account.modeUnknownLabel") : live ? t("mode.liveLabel") : t("mode.paperLabel")}>
+            {mode && <span aria-hidden="true" className={cn("size-2 shrink-0 rounded-full", ACCOUNT_STATE_DOT[mode])} />}
+            {!mode ? t("account.modeUnknown") : live ? t("mode.liveTag") : t("mode.paperTag")}
+          </Link>
+        </DropdownMenuItem>
+        <span className={status} role="status" aria-label={t("account.syncLabel", { status: t(STREAM_LABEL[stream]) })}>
+          <span aria-hidden="true" className={cn("size-2 shrink-0 rounded-full", STREAM_DOT[stream])} />
+          {t(STREAM_LABEL[stream])}
+        </span>
         {stopped && (
-          <span className={cn(pill, "border-danger/40 text-danger")}>
-            <OctagonXIcon className="size-3" aria-hidden="true" />
+          <span className={cn(status, "text-danger")}>
+            <OctagonXIcon className="size-3.5 shrink-0" aria-hidden="true" />
             {t("account.stoppedTag")}
           </span>
         )}
-        <Link
-          to="/settings"
-          aria-label={state === "unknown" ? t("account.modeUnknownLabel") : live ? t("mode.liveLabel") : t("mode.paperLabel")}
-          className={cn(pill, "outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring/50", live && "border-warning/40 text-warning")}
-        >
-          {state !== "unknown" && <span aria-hidden="true" className={cn("size-1.5 rounded-full", live ? "bg-warning" : "bg-muted-foreground/60")} />}
-          {state === "unknown" ? t("account.modeUnknown") : live ? t("mode.liveTag") : t("mode.paperTag")}
-        </Link>
-        <span className={cn(pill, "text-muted-foreground")} role="status" aria-label={t("account.syncLabel", { status: t(STREAM_LABEL[stream]) })}>
-          <span aria-hidden="true" className={cn("size-1.5 rounded-full", STREAM_DOT[stream])} />
-          {t(STREAM_LABEL[stream])}
-        </span>
       </div>
     </div>
   );
 }
 
-/** A menu action named by its title, with what it does on one muted line under it (read as the item's description). */
 function ActionItem({
   icon: Icon,
-  title,
+  label,
+  name,
   effect,
   className,
   ...props
-}: Omit<ComponentProps<typeof DropdownMenuItem>, "title" | "children"> & { icon: LucideIcon; title: ReactNode; effect: ReactNode }) {
-  const name = useId();
-  const line = useId();
+}: Omit<ComponentProps<typeof DropdownMenuItem>, "title" | "children"> & {
+  icon: LucideIcon;
+  label: string;
+  name?: string;
+  effect: string;
+}) {
+  const description = useId();
   return (
-    <DropdownMenuItem aria-labelledby={name} aria-describedby={line} className={cn(ROW, "min-h-12 items-start py-2", className)} {...props}>
-      <Icon className="mt-0.5" />
-      <span className="flex min-w-0 flex-col">
-        <span id={name} className="font-medium">
-          {title}
-        </span>
-        <span id={line} className="text-xs text-muted-foreground group-data-[variant=destructive]/dropdown-menu-item:text-danger/80">
-          {effect}
-        </span>
+    <DropdownMenuItem
+      aria-label={name ?? label}
+      aria-describedby={description}
+      className={cn(
+        "min-h-13 min-w-0 flex-1 flex-col justify-center gap-1 rounded-lg px-1 py-1.5 text-center text-xs font-medium data-[variant=default]:focus:bg-foreground/5",
+        MENU_FOCUS,
+        className,
+      )}
+      {...props}
+    >
+      <Icon className="size-5" aria-hidden="true" />
+      {label}
+      <span id={description} className="sr-only">
+        {effect}
       </span>
     </DropdownMenuItem>
   );

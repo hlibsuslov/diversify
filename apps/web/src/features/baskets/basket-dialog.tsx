@@ -6,18 +6,21 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Field, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Slider } from "@/components/ui/slider";
 import { Textarea } from "@/components/ui/textarea";
 import { ChainLabel } from "@/components/common/chain-icon";
 import { ConfirmDialog } from "@/components/common/confirm-dialog";
 import { DraftNotice, DraftStatusLine } from "@/components/common/draft-notice";
+import { LiquidityChip } from "@/components/common/liquidity-chip";
 import { Modal } from "@/components/common/modal";
 import { TokenPicker } from "@/components/common/token-picker";
 import { AssetPicker } from "@/components/common/asset-picker";
 import { StockBadges } from "@/components/common/stock-badges";
 import { useSaveBasket } from "@/hooks/use-baskets";
 import { loadDraft, useDraftAutosave, useDraftScope } from "@/hooks/use-form-draft";
+import { useLiquidity } from "@/hooks/use-liquidity";
 import { useTokensByAddress } from "@/hooks/use-tokens";
 import { ORDERED_CHAIN_KEYS } from "@/lib/chains";
 import { draftNoticeState, NEW_BASE, stableJson } from "@/lib/drafts";
@@ -28,6 +31,7 @@ import { isThinLiquidity } from "@/lib/token-check";
 import { cn } from "@/lib/utils";
 import { addTokens, roomFor } from "./add-tokens";
 import { BasketEffect } from "./basket-effect";
+import { DEFAULT_BATCH_USD, parseBatch, rowAdvice, rowTokens } from "./basket-liquidity";
 import {
   basketBase,
   basketPayload,
@@ -39,7 +43,8 @@ import {
   type BasketForm,
   type BasketSeed,
 } from "./basket-form";
-import { Alternatives, IssuerFallbacks, PinButton, RowMenu, WeightInput, WeightRowLayout } from "./basket-rows";
+import { Alternatives, IssuerFallbacks, LiquidityAdviceLine, PinButton, RowMenu, WeightInput, WeightRowLayout } from "./basket-rows";
+import { useTypicalBatchUsd } from "./use-typical-batch";
 import { StockMixNote } from "./stock-mix-note";
 import { segmentColor, WeightBar } from "./weight-bar";
 import {
@@ -100,6 +105,8 @@ function Editor({ target, sectors, onClose }: { target: BasketTarget; sectors: s
   const [picking, setPicking] = useState(false);
   /** The row an alternative is being picked for. */
   const [pickingAlternative, setPickingAlternative] = useState<number | null>(null);
+  /** The typical batch as typed; null until it is touched, when it is the strategies' own (or $100). Not part of the basket. */
+  const [batchText, setBatchText] = useState<string | null>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   const save = useSaveBasket();
 
@@ -121,6 +128,12 @@ function Editor({ target, sectors, onClose }: { target: BasketTarget; sectors: s
     listedTokens(rows).filter((t) => t !== CASH),
   );
   const byAddress = new Map(known.map((t) => [t.address.toLowerCase(), t]));
+  const defaultBatch = String(useTypicalBatchUsd(editing?.id));
+  const batch = parseBatch(batchText ?? defaultBatch);
+  // Each token's liquidity at its share of the batch; looking measures it, and the advice waits for a batch that is a number.
+  const looked = rowTokens(chain, rows, batch ?? DEFAULT_BATCH_USD);
+  const liquidity = useLiquidity(looked);
+  const advice = rowAdvice(rows, (token) => liquidity.profileOf(chain, token), batch);
   // Test chains have no market-cap ranking, so nothing there counts as unranked.
   const ranked = !CHAINS[chain].testnet;
 
@@ -413,9 +426,32 @@ function Editor({ target, sectors, onClose }: { target: BasketTarget; sectors: s
                   {releasedNames.length > 0 && <span className="text-foreground">{t("baskets.dialog.unpinned", { list: releasedNames.join(", ") })}</span>}
                 </p>
               </div>
-              <p id="b-alloc-hint" className="text-xs text-muted-foreground">
-                {t("baskets.dialog.weightsHint")}
-              </p>
+              <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+                <p id="b-alloc-hint" className="text-xs text-muted-foreground">
+                  {t("baskets.dialog.weightsHint")}
+                </p>
+                {looked.length > 0 && (
+                  <div className="flex items-center gap-2">
+                    <Label htmlFor="b-batch" className={cn(LABEL, "whitespace-nowrap")}>
+                      {t("liquidity.batch.label")}
+                    </Label>
+                    <Input
+                      id="b-batch"
+                      size="lg"
+                      inputMode="decimal"
+                      autoComplete="off"
+                      className="w-24 text-right tabular-nums"
+                      value={batchText ?? defaultBatch}
+                      onChange={(e) => setBatchText(e.target.value)}
+                      aria-invalid={batch === null || undefined}
+                      aria-describedby="b-batch-hint"
+                    />
+                    <span id="b-batch-hint" className="sr-only">
+                      {t("liquidity.batch.hint")}
+                    </span>
+                  </div>
+                )}
+              </div>
 
               <ul className={cn("flex flex-col", long ? "gap-1" : "gap-2")}>
                 {entries.map(({ row, i }, pos) => {
@@ -437,9 +473,21 @@ function Editor({ target, sectors, onClose }: { target: BasketTarget; sectors: s
                     </>
                   );
                   const alternatives = row.alternatives ?? [];
-                  const notes = (flags || alternatives.length > 0) && (
+                  const lookedAt = looked.some((l) => l.address === row.token);
+                  const tip = advice.get(row.token);
+                  const notes = (lookedAt || flags || alternatives.length > 0) && (
                     <>
+                      {lookedAt && <LiquidityChip profile={liquidity.profileOf(chain, row.token)} loading={liquidity.loading} />}
                       {flags}
+                      {tip && (
+                        <LiquidityAdviceLine
+                          advice={tip}
+                          chain={chain}
+                          token={meta}
+                          listed={listedTokens(rows)}
+                          full={alternatives.length >= MAX_ALTERNATIVES}
+                        />
+                      )}
                       <Alternatives
                         alternatives={alternatives}
                         tokens={byAddress}

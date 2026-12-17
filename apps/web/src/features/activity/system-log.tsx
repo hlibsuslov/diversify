@@ -1,65 +1,74 @@
 import { useId, useState } from "react";
-import { ChevronRightIcon, ScrollTextIcon, SearchXIcon } from "lucide-react";
+import { BugIcon, ChevronRightIcon, ScrollTextIcon, SearchXIcon } from "lucide-react";
 import type { EventEntry } from "@diversify/shared";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { FilterChoice, FilterChoices } from "@/components/common/filter-bar";
 import { EmptyState, ErrorState } from "@/components/common/states";
-import { EventLevelBadge } from "@/components/common/status-badges";
+import { Notice } from "@/components/common/notice";
 import { useEvents } from "@/hooks/use-events";
 import { formatDateTime } from "@/lib/format";
 import { useT, type Translate } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { CATEGORIES, impossiblePair, LEVEL_NAME, LEVELS, redactDetails, type CategoryFilter, type LevelFilter } from "./system-log-model";
 
-/** Time, level, source and category on one line, the engine's message as written under it, details on request. */
+/** The engine's message, its metadata and optional expandable details. */
 function EventRow({ event }: { event: EventEntry }) {
   const t = useT();
   const [open, setOpen] = useState(false);
   const detailsId = useId();
   const hasData = event.data !== null && Object.keys(event.data).length > 0;
   return (
-    <li className={cn("flex flex-col gap-1 py-3", event.level === "error" && "-mx-3 rounded-lg bg-danger-soft/50 px-3")}>
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-        <time dateTime={event.ts} className="font-mono text-xs text-muted-foreground tabular-nums">
-          {formatDateTime(event.ts)}
-        </time>
-        <EventLevelBadge level={event.level} />
-        <span className="font-mono text-xs text-muted-foreground">{event.type}</span>
-        {event.category && (
-          <span className="text-xs text-muted-foreground">
-            <span aria-hidden="true">· </span>
-            {t(`activity.log.category.${event.category}`)}
-          </span>
-        )}
-        {event.count !== undefined && event.count > 1 && (
-          // One problem repeated: how often and until when, not twenty identical rows.
-          <span className="text-xs text-muted-foreground tabular-nums">
-            {t("activity.log.repeated", { count: event.count, last: formatDateTime(event.lastTs ?? event.ts) })}
-            {Array.isArray(event.data?.wallets) && event.data.wallets.length > 0 && t.plural("activity.log.repeatedWallets", event.data.wallets.length)}
-          </span>
-        )}
-      </div>
-      {/* The engine's own words, shown as written. */}
-      <p className="text-sm break-words [overflow-wrap:anywhere]">{event.message}</p>
-      {hasData && (
-        <div>
-          <button
-            type="button"
-            aria-expanded={open}
-            aria-controls={detailsId}
-            onClick={() => setOpen((o) => !o)}
-            className="-mx-1 inline-flex min-h-7 items-center gap-1 rounded-sm px-1 text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50"
-          >
-            <ChevronRightIcon className={cn("size-3 transition-transform", open && "rotate-90")} aria-hidden="true" />
-            {t("activity.log.details")}
-          </button>
-          {open && (
-            <pre id={detailsId} className="mt-1.5 max-h-64 overflow-auto rounded-md bg-muted p-3 font-mono text-xs break-words whitespace-pre-wrap">
-              {JSON.stringify(redactDetails(event.data), null, 2)}
-            </pre>
-          )}
-        </div>
+    <li className="min-w-0">
+      <Notice
+        tone={event.level === "error" ? "danger" : event.level === "warn" ? "warning" : "info"}
+        icon={event.level === "debug" ? BugIcon : undefined}
+        title={event.message}
+        detail={
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs">
+            <time dateTime={event.ts} className="font-mono text-xs text-muted-foreground tabular-nums">
+              {formatDateTime(event.ts)}
+            </time>
+            <span data-slot="log-level" className="font-mono uppercase">
+              {event.level}
+            </span>
+            <span className="font-mono text-xs text-muted-foreground">{event.type}</span>
+            {event.category && (
+              <span className="text-xs text-muted-foreground">
+                <span aria-hidden="true">· </span>
+                {t(`activity.log.category.${event.category}`)}
+              </span>
+            )}
+            {event.count !== undefined && event.count > 1 && (
+              // One problem repeated: how often and until when, not twenty identical rows.
+              <span className="text-xs text-muted-foreground tabular-nums">
+                {t("activity.log.repeated", { count: event.count, last: formatDateTime(event.lastTs ?? event.ts) })}
+                {Array.isArray(event.data?.wallets) && event.data.wallets.length > 0 && t.plural("activity.log.repeatedWallets", event.data.wallets.length)}
+              </span>
+            )}
+          </div>
+        }
+        actions={
+          hasData && (
+            <Button
+              variant="ghost"
+              size="sm"
+              type="button"
+              aria-expanded={open}
+              aria-controls={detailsId}
+              onClick={() => setOpen((o) => !o)}
+              className="text-xs text-muted-foreground"
+            >
+              <ChevronRightIcon className={cn("size-3 transition-transform", open && "rotate-90")} aria-hidden="true" />
+              {t("activity.log.details")}
+            </Button>
+          )
+        }
+      />
+      {hasData && open && (
+        <pre id={detailsId} className="ml-8 mb-2 max-h-64 overflow-auto font-mono text-xs wrap-anywhere whitespace-pre-wrap text-muted-foreground">
+          {JSON.stringify(redactDetails(event.data), null, 2)}
+        </pre>
       )}
     </li>
   );
@@ -91,12 +100,12 @@ export function SystemLog() {
   const resetActions = (
     <div className="flex flex-wrap justify-center gap-2">
       {level !== "all" && (
-        <Button variant="outline" onClick={() => setLevel("all")}>
+        <Button variant="ghost" onClick={() => setLevel("all")}>
           {t("activity.log.allLevelsAction")}
         </Button>
       )}
       {category !== "all" && (
-        <Button variant="outline" onClick={() => setCategory("all")}>
+        <Button variant="ghost" onClick={() => setCategory("all")}>
           {t("activity.log.allCategoriesAction")}
         </Button>
       )}

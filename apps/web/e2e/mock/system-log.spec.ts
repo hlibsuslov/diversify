@@ -9,12 +9,12 @@ const levels = (page: Page) => page.getByRole("radiogroup", { name: t("activity.
 const categories = (page: Page) => page.getByRole("radiogroup", { name: t("activity.log.categoryLabel") });
 const entries = (page: Page) => page.getByRole("listitem").filter({ has: page.locator("time") });
 
-/** Every row on screen has this level badge (the badge shows the raw level, as the log writes it). */
+/** Every row on screen shows the raw level, as the log writes it. */
 async function expectOnlyLevel(page: Page, level: string) {
   await expect(entries(page).first()).toBeVisible();
-  const badges = await entries(page).locator("[data-slot=badge]").allTextContents();
-  expect(badges.length).toBeGreaterThan(0);
-  expect(new Set(badges.map((b) => b.trim().toLowerCase()))).toEqual(new Set([level]));
+  const labels = await entries(page).locator("[data-slot=log-level]").allTextContents();
+  expect(labels.length).toBeGreaterThan(0);
+  expect(new Set(labels.map((label) => label.trim().toLowerCase()))).toEqual(new Set([level]));
 }
 
 test("the old /events link opens the log, a view of the Activity page named next to the transactions", async ({ page }) => {

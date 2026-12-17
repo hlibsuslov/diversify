@@ -94,7 +94,16 @@ function Gates() {
 
 function AppToaster() {
   const t = useT();
-  return <Toaster position="bottom-right" closeButton richColors={false} containerAriaLabel={t("common.notifications")} />;
+  return (
+    <Toaster
+      position="top-right"
+      offset={{ top: 80 }}
+      mobileOffset={{ top: 72 }}
+      closeButton
+      richColors={false}
+      containerAriaLabel={t("common.notifications")}
+    />
+  );
 }
 
 export function App() {

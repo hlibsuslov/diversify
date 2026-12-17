@@ -5,6 +5,7 @@ import {
   defaultSources,
   defaultTriggerAssets,
   eventCategory,
+  LIQUIDITY_LADDER_USD,
   NATIVE,
   readableTokenName,
   type AddressBookEntry,
@@ -475,6 +476,40 @@ const CURATED: Seed[] = [
   },
   {
     chain: "ethereum",
+    symbol: "XAUt",
+    name: "Tether Gold",
+    address: "0x68749665ff8d2d112fa859aa293f07a622782f38",
+    decimals: 6,
+    price: 4310,
+    change: 0.4,
+    liq: 15_172_161,
+    vol: 3_941_747,
+    mcap: 3_025_000_000,
+    fdv: null,
+    ageDays: 2_100,
+    level: "low",
+    verified: true,
+    tags: ["gold"],
+  },
+  {
+    chain: "ethereum",
+    symbol: "PAXG",
+    name: "PAX Gold",
+    address: "0x45804880de22913dafe09f4980848ece6ecbaf78",
+    decimals: 18,
+    price: 4305,
+    change: 0.4,
+    liq: 14_830_095,
+    vol: 1_976_190,
+    mcap: 1_200_000_000,
+    fdv: null,
+    ageDays: 2_300,
+    level: "low",
+    verified: true,
+    tags: ["gold"],
+  },
+  {
+    chain: "ethereum",
     symbol: "TSLAx",
     name: "Tesla xStock",
     address: "0x8ad3c73f833d3f9a523ab01476625f269aeb7cf0",
@@ -793,11 +828,25 @@ const size = (usd: number, status: TradabilityStatus, over: Partial<Size> = {}):
 };
 
 /**
+ * A ladder at the sizes a liquidity profile is measured at ($10 to $10k): what a buy costs one way at each, in %, or null where that
+ * size doesn't fill.
+ */
+const ladder = (costs: readonly (number | null)[]): Size[] =>
+  LIQUIDITY_LADDER_USD.map((usd, i) => {
+    const cost = costs[i] ?? null;
+    return cost === null
+      ? size(usd, "INSUFFICIENT_LIQUIDITY")
+      : size(usd, "TRADABLE", { roundTripCostPct: cost * 2, buy: { ...WAY, priceImpactBps: Math.round(cost * 100) } });
+  });
+
+/**
  * The last tradability assessments the mock keeps (as the server keeps them, by `chain:address`): a few NVIDIA tokens, each in a
- * different state, and a Tesla and an Apple token. Every other token was never assessed ("not checked yet").
+ * different state, a Tesla and an Apple token, gold and some crypto on the liquidity ladder (every grade of it, one of them old).
+ * Every other token was never assessed ("not checked yet").
  */
 export function buildAssessments(tokens: readonly Token[]): Record<string, Tradability> {
-  const spec: { chain: ChainKey; symbol: string; sizes: Size[] }[] = [
+  // ageMs: how long ago it was checked (7 minutes when left out).
+  const spec: { chain: ChainKey; symbol: string; sizes: Size[]; ageMs?: number }[] = [
     { chain: "bsc", symbol: "NVDAx", sizes: [size(1, "TRADABLE"), size(10, "TRADABLE"), size(100, "TRADABLE")] },
     {
       chain: "bsc",
@@ -821,9 +870,16 @@ export function buildAssessments(tokens: readonly Token[]): Record<string, Trada
         }),
       ],
     },
+    { chain: "ethereum", symbol: "XAUt", sizes: ladder([0.06, 0.09, 0.18, 0.4]) },
+    { chain: "ethereum", symbol: "PAXG", sizes: ladder([0.35, 0.45, 1.2, null]) },
+    { chain: "ethereum", symbol: "LINK", sizes: ladder([0.05, 0.07, 0.15, 0.45]) },
+    { chain: "ethereum", symbol: "UNI", sizes: ladder([0.12, 0.2, 0.4, 1.3]) },
+    { chain: "ethereum", symbol: "AAVE", sizes: ladder([0.1, 0.14, 0.3, 0.8]), ageMs: 3 * DAY },
+    { chain: "ethereum", symbol: "PEPE", sizes: ladder([0.7, 0.95, 2.2, null]) },
+    { chain: "ethereum", symbol: "ZKAI", sizes: ladder([null, null, null, null]) },
   ];
   const out: Record<string, Tradability> = {};
-  for (const { chain, symbol, sizes } of spec) {
+  for (const { chain, symbol, sizes, ageMs } of spec) {
     const token = tokens.find((t) => t.chain === chain && t.symbol === symbol);
     if (!token) continue;
     const working = sizes.filter((x) => x.status === "TRADABLE" || x.status === "TRADABLE_WITH_LIMITS");
@@ -832,7 +888,7 @@ export function buildAssessments(tokens: readonly Token[]): Record<string, Trada
       token: token.address,
       symbol: token.symbol,
       quoteAsset: CHAIN_STABLES[chain][0]?.address ?? "",
-      checkedAt: iso(7 * MIN),
+      checkedAt: iso(ageMs ?? 7 * MIN),
       sizes,
       maxTradableUsd: working.length ? Math.max(...working.map((x) => x.usd)) : null,
       status: sizes[0]!.status,

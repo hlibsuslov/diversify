@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react";
-import { ArrowRightIcon, CheckIcon, CircleAlertIcon, EyeIcon, EyeOffIcon } from "lucide-react";
+import { ArrowRightIcon, CheckIcon, EyeIcon, EyeOffIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Field, FieldError, FieldLabel } from "@/components/ui/field";
@@ -7,7 +7,6 @@ import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "
 import { Spinner } from "@/components/ui/spinner";
 import { useVaultSetup } from "@/hooks/use-vault";
 import { useT } from "@/lib/i18n";
-import { cn } from "@/lib/utils";
 import { PasswordStrength } from "./password-strength";
 
 const MIN_LENGTH = 12;
@@ -108,10 +107,7 @@ export function CreatePasswordForm() {
           )}
         </Field>
 
-        <label
-          htmlFor="vault-understood"
-          className={cn("flex cursor-pointer items-start gap-3 rounded-xl bg-warning-soft p-3.5 transition-shadow", missingAck && "ring-2 ring-destructive/50")}
-        >
+        <label htmlFor="vault-understood" className="flex cursor-pointer items-start gap-3 px-1 py-2">
           <Checkbox
             id="vault-understood"
             className="mt-0.5"
@@ -126,12 +122,7 @@ export function CreatePasswordForm() {
         </label>
       </div>
 
-      {create.isError && (
-        <p role="alert" className="flex items-start gap-1.5 text-[0.8125rem] leading-5 text-destructive">
-          <CircleAlertIcon className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
-          {create.error.message}
-        </p>
-      )}
+      {create.isError && <FieldError className="text-[0.8125rem] leading-5">{create.error.message}</FieldError>}
       <Button type="submit" size="2xl" className="w-full" disabled={create.isPending}>
         {create.isPending ? <Spinner data-icon="inline-start" /> : null}
         {t("common.continue")}

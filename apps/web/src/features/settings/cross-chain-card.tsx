@@ -8,6 +8,7 @@ import { ConfirmDialog } from "@/components/common/confirm-dialog";
 import { useSetCrossChain } from "@/hooks/use-settings";
 import { normalizeDecimal } from "@/lib/format";
 import { useT } from "@/lib/i18n";
+import { ChainLanesDialog } from "./chain-lanes-dialog";
 import { CrossChainPreviewDialog } from "./cross-chain-preview-dialog";
 import { NumberInput } from "./settings-form";
 import { focusFirstInvalid, SettingsGroup, SettingsNote, SettingsRow, SettingsSaveBar, SettingsSection } from "./settings-section";
@@ -77,6 +78,9 @@ export function CrossChainCard({ settings }: { settings: Settings }) {
         </SettingsRow>
         <SettingsRow label={t("settings.crossChain.compare")} help={t("settings.crossChain.compareHelp")}>
           <CrossChainPreviewDialog />
+        </SettingsRow>
+        <SettingsRow label={t("settings.crossChain.lanes.row")} help={t("settings.crossChain.lanes.rowHelp")}>
+          <ChainLanesDialog />
         </SettingsRow>
         <SettingsNote>
           <InfoIcon className="mt-0.5 size-4 shrink-0" aria-hidden="true" />

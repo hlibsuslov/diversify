@@ -1,46 +1,76 @@
-import type * as React from "react";
-import { cva, type VariantProps } from "class-variance-authority";
-import { cn } from "cn";
+import { Children, isValidElement, type ComponentProps, type ReactNode } from "react";
+import { CircleCheckIcon, InfoIcon, ShieldAlertIcon, TriangleAlertIcon } from "lucide-react";
+import { cn } from "@/lib/utils";
 
-const alertVariants = cva(
-  "group/alert relative grid w-full gap-0.5 rounded-lg border px-2.5 py-2 text-left text-sm has-data-[slot=alert-action]:relative has-data-[slot=alert-action]:pr-18 has-[>svg]:grid-cols-[auto_1fr] has-[>svg]:gap-x-2 *:[svg]:row-span-2 *:[svg]:translate-y-0.5 *:[svg]:text-current *:[svg:not([class*='size-'])]:size-4",
-  {
-    variants: {
-      variant: {
-        default: "bg-card text-card-foreground",
-        destructive: "bg-card text-destructive *:data-[slot=alert-description]:text-destructive/90 *:[svg]:text-current",
-        warning: "border-warning/30 bg-warning-soft text-warning *:data-[slot=alert-description]:text-warning/90",
-        danger: "border-danger/30 bg-danger-soft text-danger *:data-[slot=alert-description]:text-danger/90",
-        info: "border-info/25 bg-info-soft text-info *:data-[slot=alert-description]:text-info/90",
-        success: "border-success/30 bg-success-soft text-success *:data-[slot=alert-description]:text-success/90",
-      },
-    },
-    defaultVariants: {
-      variant: "default",
-    },
-  },
-);
+const TONE = {
+  default: { icon: InfoIcon, color: "text-info" },
+  info: { icon: InfoIcon, color: "text-info" },
+  warning: { icon: TriangleAlertIcon, color: "text-warning" },
+  danger: { icon: ShieldAlertIcon, color: "text-danger" },
+  destructive: { icon: ShieldAlertIcon, color: "text-destructive" },
+  success: { icon: CircleCheckIcon, color: "text-success" },
+} as const;
 
-function Alert({ className, variant, ...props }: React.ComponentProps<"div"> & VariantProps<typeof alertVariants>) {
-  return <div data-slot="alert" role="alert" className={cn(alertVariants({ variant }), className)} {...props} />;
-}
+type Tone = keyof typeof TONE;
 
-function AlertTitle({ className, ...props }: React.ComponentProps<"div">) {
+/** Shared row for feedback with optional detail and trailing actions. */
+function InlineAlert({
+  variant = "default",
+  icon,
+  actions,
+  contentRole,
+  className,
+  children,
+  ...props
+}: ComponentProps<"div"> & { variant?: Tone; icon?: ReactNode; actions?: ReactNode; contentRole?: ComponentProps<"div">["role"] }) {
+  const { icon: Icon, color } = TONE[variant];
   return (
     <div
-      data-slot="alert-title"
-      className={cn("font-medium group-has-[>svg]/alert:col-start-2 [&_a]:underline [&_a]:underline-offset-3 [&_a]:hover:text-foreground", className)}
+      data-inline-alert=""
+      className={cn(
+        "flex min-h-10 w-full min-w-0 flex-wrap items-center gap-x-4 gap-y-1 px-1 py-2 text-left text-sm [[data-inline-alert]+&]:border-t [[data-inline-alert]+&]:border-border/70",
+        className,
+      )}
       {...props}
-    />
+    >
+      <div className="flex min-w-0 flex-1 basis-60 items-start gap-3">
+        <span aria-hidden="true" className={cn("mt-0.5 grid size-[17px] shrink-0 place-items-center [&>svg]:size-full", color)}>
+          {icon ?? <Icon />}
+        </span>
+        <div role={contentRole} className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-3 gap-y-0.5 leading-snug wrap-anywhere">
+          {children}
+        </div>
+      </div>
+      {actions && (
+        <div className="ms-auto flex min-w-0 max-w-full flex-wrap items-center justify-end gap-x-2 gap-y-1 [&_[data-slot=button]]:max-w-full [&_[data-slot=button]]:whitespace-normal">
+          {actions}
+        </div>
+      )}
+    </div>
   );
 }
 
-function AlertDescription({ className, ...props }: React.ComponentProps<"div">) {
+function Alert({ children, icon, ...props }: ComponentProps<"div"> & { variant?: Tone; icon?: ReactNode }) {
+  const parts = Children.toArray(children);
+  const actions = parts.filter((part) => isValidElement(part) && part.type === AlertAction);
+  const content = parts.filter((part) => !(isValidElement(part) && part.type === AlertAction));
+  return (
+    <InlineAlert data-slot="alert" role="alert" icon={icon} actions={actions.length ? actions : undefined} {...props}>
+      {content}
+    </InlineAlert>
+  );
+}
+
+function AlertTitle({ className, ...props }: ComponentProps<"div">) {
+  return <div data-slot="alert-title" className={cn("min-w-0 font-medium text-foreground [&_a]:underline [&_a]:underline-offset-3", className)} {...props} />;
+}
+
+function AlertDescription({ className, ...props }: ComponentProps<"div">) {
   return (
     <div
       data-slot="alert-description"
       className={cn(
-        "text-sm text-balance text-muted-foreground md:text-pretty [&_a]:underline [&_a]:underline-offset-3 [&_a]:hover:text-foreground [&_p:not(:last-child)]:mb-4",
+        "min-w-0 text-muted-foreground [&_a]:underline [&_a]:underline-offset-3 [&_a]:hover:text-foreground [&_p:not(:last-child)]:mb-2",
         className,
       )}
       {...props}
@@ -48,8 +78,8 @@ function AlertDescription({ className, ...props }: React.ComponentProps<"div">) 
   );
 }
 
-function AlertAction({ className, ...props }: React.ComponentProps<"div">) {
-  return <div data-slot="alert-action" className={cn("absolute top-2 right-2", className)} {...props} />;
+function AlertAction({ className, ...props }: ComponentProps<"div">) {
+  return <div data-slot="alert-action" className={cn("flex min-w-0 flex-wrap items-center gap-2", className)} {...props} />;
 }
 
-export { Alert, AlertTitle, AlertDescription, AlertAction };
+export { Alert, AlertTitle, AlertDescription, AlertAction, InlineAlert };

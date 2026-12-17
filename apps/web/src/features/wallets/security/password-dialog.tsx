@@ -57,8 +57,7 @@ function Form({ onClose }: { onClose: () => void }) {
       </DialogHeader>
       <form onSubmit={submit} className="flex flex-col gap-5" noValidate>
         {passkeys > 0 && (
-          <Alert variant="warning">
-            <TriangleAlertIcon />
+          <Alert variant="warning" icon={<TriangleAlertIcon />}>
             <AlertDescription>{t.plural("wallets.security.passwordRemovesPasskeys", passkeys)}</AlertDescription>
           </Alert>
         )}

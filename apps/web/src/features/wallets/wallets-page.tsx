@@ -235,14 +235,14 @@ function PrimarySuggestions() {
   const suggestions = primary.data?.suggestions ?? [];
   if (!suggestions.length) return null;
   return (
-    <div className="flex flex-col gap-2">
+    <div className="flex flex-col">
       {suggestions.map((s) => (
         <Notice
           key={s.chain}
           title={t("wallets.page.primarySuggest", { chain: CHAINS[s.chain as ChainKey]?.name ?? s.chain, label: s.label })}
           detail={t("wallets.page.primarySuggestWhy")}
           actions={
-            <Button variant="outline" disabled={set.isPending} onClick={() => set.mutate({ chain: s.chain, walletId: s.walletId })}>
+            <Button variant="ghost" disabled={set.isPending} onClick={() => set.mutate({ chain: s.chain, walletId: s.walletId })}>
               {t("wallets.card.setPrimary")}
             </Button>
           }

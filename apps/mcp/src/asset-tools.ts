@@ -18,8 +18,64 @@ import {
   BenchmarkReport,
   type Operation as OperationT,
   type Tradability as TradabilityT,
+  Placement,
+  type Placement as PlacementT,
+  LiquidityAnswer,
+  type LiquidityAnswer as LiquidityAnswerT,
+  type LiquidityGrade,
 } from "@diversify/shared";
 import { TRADING_WORDS, untrusted, usd } from "./format.ts";
+
+const pctText = (n: number | null) => (n === null ? "?" : `${n.toFixed(2)}%`);
+
+export function placementText(p: PlacementT): string {
+  return [
+    `${p.kind.toUpperCase()} ${p.underlying ? untrusted(p.underlying, 16) : ""}${p.name ? ` (${untrusted(p.name, 40)})` : ""}, one buy ${usd(p.buyUsd)}. Read-only.`,
+    `Rules: verified issuer address; not halted; issued on its chain${p.rules.allowBridged ? " (bridged copies allowed)" : ""}; liquidity proven by an executable quote at the buy size, with pools against stablecoins and majors of at least ${usd(p.rules.minLiquidityUsd)} or a market maker quoting it; impact and venue fees at most ${p.rules.maxOneWayCostPct}%; network fee within the strategy's limit; money can reach the chain.`,
+    `Recommendation: ${untrusted(p.reason, 300)}`,
+    ...p.options.map((o) => {
+      const head = `- ${o.recommended ? "RECOMMENDED " : ""}${untrusted(o.symbol, 24)}${o.issuer ? ` by ${untrusted(o.issuer, 24)}` : ""} on ${o.chain} ${o.address}: ${o.eligible === true ? "passes every rule" : o.eligible === null ? "data missing" : "fails a rule"}; cost per buy ${pctText(o.costPct.total)} (impact ${pctText(o.costPct.impact)}, network ${pctText(o.costPct.network)}, moving money ${pctText(o.costPct.funding)})`;
+      const failed = o.checks.filter((c) => c.ok !== true).map((c) => `    ${c.ok === false ? "fails" : "unknown"} ${c.code}: ${untrusted(c.text, 160)}`);
+      return [head, ...failed].join("\n");
+    }),
+    ...p.notes.map((n) => `Note: ${untrusted(n, 300)}`),
+  ].join("\n");
+}
+const compactUsd = (n: number | null) =>
+  n === null ? "n/a" : n >= 1_000_000 ? `$${(n / 1_000_000).toFixed(1)}M` : n >= 1_000 ? `$${Math.round(n / 1_000)}k` : `$${n % 1 === 0 ? n : n.toFixed(2)}`;
+
+const GRADE_WORDS: Record<LiquidityGrade, string> = {
+  deep: "DEEP",
+  ok: "OK",
+  thin: "THIN (within the cost limit, above comfortable)",
+  none: "NONE (doesn't fill at this size, or costs over the limit)",
+  closed: "CLOSED (market closed)",
+  unknown: "UNKNOWN (not measured, or the measurement is old)",
+};
+
+function ageText(ms: number): string {
+  const minutes = Math.max(0, Math.round(ms / 60_000));
+  return minutes < 90 ? `${minutes} min` : minutes < 2_880 ? `${Math.round(minutes / 60)} h` : `${Math.round(minutes / 1_440)} days`;
+}
+
+/** One line per token: the grade first, then what a buy costs, how far it stays comfortable, how far it was tested, context, age. */
+export function liquidityText(a: LiquidityAnswerT, nowMs: number = Date.now()): string {
+  const lines = a.profiles.map((p) => {
+    const parts = [`${p.chain} ${p.token}: ${GRADE_WORDS[p.grade]}`];
+    if (p.buyCostPct !== null) parts.push(`a buy of ${compactUsd(p.buyUsd)} costs ${pctText(p.buyCostPct)} one way`);
+    if (p.steps.length > 0)
+      parts.push(p.comfortableUsd === null ? "not comfortable even at the smallest size" : `comfortable up to ${compactUsd(p.comfortableUsd)}`);
+    if (p.testedUpToUsd !== null) parts.push(`tested up to ${compactUsd(p.testedUpToUsd)}`);
+    if (p.marketMaker) parts.push("a market maker fills it (firm quotes with last look, often only in market hours)");
+    parts.push(`context, not graded: pools ${compactUsd(p.poolsUsd)}, 24h volume ${compactUsd(p.volume24hUsd)}`);
+    parts.push(p.checkedAt === null ? "never measured" : `measured ${ageText(nowMs - Date.parse(p.checkedAt))} ago${p.stale ? " (too old to grade)" : ""}`);
+    if (p.queued) parts.push("queued for a measurement");
+    return `- ${parts.join("; ")}`;
+  });
+  if (a.pending > 0)
+    lines.push(`${a.pending} measurement${a.pending === 1 ? "" : "s"} waiting in the queue (one at a time, behind real buys): ask again in a minute or two.`);
+  return lines.join("\n");
+}
 import { ADDS, CHANGES, READ_ONLY, SAFE_WRITE, ToolError, defineTool, idField, type Tool, type ToolContext } from "./toolkit.ts";
 
 /**
@@ -168,6 +224,30 @@ export function assetReadTools(): Tool[] {
       },
     }),
     defineTool({
+      name: "get_liquidity",
+      title: "How liquid these tokens are, in one look",
+      description:
+        "Liquidity profile of up to 40 catalog tokens from the engine's own executable quotes (buy, then sell straight back) at $10, $100, $1,000 and $10,000 and at the token's own buy size: a grade at that size (deep, ok, thin, none, closed, unknown), what the buy costs one way, up to which size it stays comfortable (about 0.5% one way), and up to which size it was tested. Pools and 24h volume are shown as context and never graded. A token not measured lately is queued for a measurement (one at a time, behind real buys; tokenized stocks only in the US session), so a first look may say unknown and queued: ask again in a minute or two. check false only reads. Nothing is traded or signed.",
+      inputSchema: {
+        tokens: z
+          .array(
+            z.object({
+              chain: ChainKey.describe("The token's chain."),
+              address: z.string().min(20).max(100).describe("Token address (catalog tokens only)."),
+              buyUsd: z.number().positive().max(1_000_000).optional().describe("One buy of this token, USD (its weight times a typical batch). Default $100."),
+            }),
+          )
+          .min(1)
+          .max(40),
+        check: z.boolean().optional().describe("Queue a measurement for tokens not measured lately. Default true."),
+      },
+      annotations: { ...READ_ONLY, idempotentHint: false },
+      async run({ tokens, check }, { api }) {
+        const liquidity = await api.post("/api/liquidity", { tokens, ...(check !== undefined && { check }) }, LiquidityAnswer, { timeoutMs: 30_000 });
+        return { text: liquidityText(liquidity), data: { liquidity } };
+      },
+    }),
+    defineTool({
       name: "analyze_basket",
       title: "Tradability of a basket at an amount",
       description:
@@ -215,6 +295,34 @@ export function assetReadTools(): Tool[] {
           )
           .join("\n\n");
         return { text, data: { groups } };
+      },
+    }),
+    defineTool({
+      name: "recommend_asset_placement",
+      title: "Where to buy an asset: issuer and chain",
+      description:
+        "For an asset the owner wants (a stock or ETF ticker such as NVDA or SPY, gold as XAU or gold, a crypto symbol, or one token by chain and address): every issuer's token of it on every chain, each checked against the placement rules (the issuer's own address, not halted, issued on that chain rather than bridged, liquidity deep enough for the buy or a market maker's quote at the size, impact and venue fees, the network fee within the strategy's limit, money able to reach the chain) and ranked by the expected cost of one buy (impact + network fee + moving the money there). Only an option that passes every rule is recommended. Uses the last assessments: options marked unknown need get_tradability first. Read-only.",
+      inputSchema: {
+        query: z.string().min(1).max(40).optional().describe("Ticker, gold/XAU, or crypto symbol. Or give chain and token."),
+        chain: z.enum(["ethereum", "bsc", "solana", "sepolia", "bsc-testnet", "solana-devnet", "mock"]).optional().describe("With token."),
+        token: z.string().min(20).max(100).optional().describe("With chain: one token's address."),
+        buyUsd: z.number().positive().max(1_000_000).describe("One buy of this asset, USD (its weight times a typical batch)."),
+        depositChain: z.enum(["ethereum", "bsc", "solana"]).optional().describe("Where the strategy's money lands."),
+        depositCoin: z.enum(["USDT", "USDC"]).optional().describe("With depositChain."),
+        maxFeePct: z.number().min(0.1).max(50).optional().describe("The strategy's fee limit, %. Default 2."),
+      },
+      annotations: READ_ONLY,
+      async run({ query, chain, token, buyUsd, depositChain, depositCoin, maxFeePct }, { api }) {
+        const body = {
+          ...(query !== undefined && { query }),
+          ...(chain !== undefined && { chain }),
+          ...(token !== undefined && { token }),
+          buyUsd,
+          ...(depositChain !== undefined && { deposit: { chain: depositChain, coin: depositCoin ?? "USDT" } }),
+          ...(maxFeePct !== undefined && { maxFeePct }),
+        };
+        const placement = await api.post("/api/assets/placement", body, Placement, { timeoutMs: 30_000 });
+        return { text: placementText(placement), data: { placement } };
       },
     }),
     defineTool({
