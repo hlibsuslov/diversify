@@ -6,7 +6,7 @@ import { untranslatedKeys } from "../support/untranslated.ts";
 import type { Locale } from "../../src/lib/i18n/core.ts";
 
 // When a strategy buys stocks is a decision of its own ("When to buy stocks"): the policies as cards with the time of the next
-// possible buy under each, the premium limit with an example, a default for new strategies in Settings, and the market now in the top bar.
+// possible buy under each, the premium limit with an example, and a default for new strategies in Settings.
 
 const STRATEGY = "Daily stocks and blue chips";
 const POLICIES = ["ANY_TIME_DEX", "EXTENDED_HOURS", "STRICT_MARKET_HOURS", "ADAPTIVE", "TWENTY_FOUR_SEVEN_VERIFIED"] as const;
@@ -351,44 +351,7 @@ test("the strategy's overview says its policy, why stocks wait and when the next
   await expect(dialog.getByText(t("strategies.readiness.label.awaiting_session"))).toHaveCount(0);
 });
 
-test("the market status in the top bar: the session now and when it changes, and which sources price the share", async ({ page }) => {
-  await page.goto("/strategies");
-  const pill = page.getByRole("button", { name: t("market.trigger", { phase: t("market.phase.pre"), until: t("market.until", { time: "14:30 UTC" }) }) });
-  await expect(pill).toBeVisible();
-  await expect(pill).toContainText(t("market.phase.pre"));
-
-  await pill.click();
-  const popover = page.getByRole("dialog");
-  await expect(popover.getByText(t("market.title"))).toBeVisible();
-  await expect(popover.getByText(t("market.next", { phase: t("market.phase.regular"), time: "14:30 UTC", span: "2 h 30 min" }))).toBeVisible();
-  await expect(popover.getByText(tPlural("market.pricedNow", 1))).toBeVisible();
-
-  const issuer = popover.getByRole("listitem").filter({ hasText: "xStocks (issuer API)" });
-  await expect(issuer).toContainText(t("market.source.live"));
-  await expect(issuer).toContainText(`${t("market.covers.regular")} · ${t("market.covers.extended")} · ${t("market.covers.overnight")}`);
-  const pyth = popover.getByRole("listitem").filter({ hasText: "Pyth (US equity feeds)" });
-  await expect(pyth).toContainText(t("market.source.off"));
-
-  // Escape closes it and returns focus to the pill.
-  await page.keyboard.press("Escape");
-  await expect(popover).toBeHidden();
-  await expect(pill).toBeFocused();
-});
-
-test("the market status on a weekend says it is closed and that nothing prices the share", async ({ page }) => {
-  await page.clock.setFixedTime(WEEKEND);
-  await page.goto("/strategies");
-  // The overnight session starts Sunday evening in New York: Monday 01:00 UTC.
-  const pill = page.getByRole("button", {
-    name: t("market.trigger", { phase: t("market.phase.closed"), until: t("market.until", { time: "Mon 01:00 UTC" }) }),
-  });
-  await pill.click();
-  const popover = page.getByRole("dialog");
-  await expect(popover.getByText(t("market.unpricedNow"))).toBeVisible();
-  await expect(popover.getByText(t("market.next", { phase: t("market.phase.overnight"), time: "Mon 01:00 UTC", span: "1 d 13 h" }))).toBeVisible();
-});
-
-test("in Ukrainian the cards, the premium example, Settings and the market element are translated", async ({ page }) => {
+test("in Ukrainian the cards, the premium example and Settings are translated", async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem("diversify-locale", "uk"));
   await page.goto("/strategies");
   await page.getByRole("button", { name: STRATEGY, exact: true }).click();
@@ -403,7 +366,6 @@ test("in Ukrainian the cards, the premium example, Settings and the market eleme
   expect(await untranslatedKeys(page), "untranslated in the stock section").toEqual([]);
   await page.keyboard.press("Escape");
 
-  await expect(page.getByRole("button", { name: new RegExp(t("market.phase.pre", undefined, "uk")) })).toBeVisible();
   await page.goto("/settings");
   await expect(page.getByRole("region", { name: t("settings.pricing.title", undefined, "uk") })).toBeVisible();
   expect(await untranslatedKeys(page), "untranslated in Settings").toEqual([]);

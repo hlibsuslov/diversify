@@ -16,7 +16,7 @@ import {
   SAFEST_POLICIES,
   stockWaitLine,
 } from "../src/features/strategies/policy-model.ts";
-import { pricedBy, spanText, utcTimeText } from "../src/lib/market-time.ts";
+import { spanText, utcTimeText } from "../src/lib/market-time.ts";
 
 const at = (iso: string) => new Date(iso);
 /** The issuer's API prices pre/after-hours and overnight; one source in every part of the day. */
@@ -157,16 +157,5 @@ describe("a held token's numbers", () => {
     expect(holdDetail({ code: "independent_price", minUsd: 1.6667 })).toBe("needs ≥ $1.67 per buy");
     expect(holdDetail({ code: "session" })).toBeNull();
     expect(holdDetail(undefined)).toBeNull();
-  });
-});
-
-describe("which sources price the share", () => {
-  it("counts the ones that cover the phase; a closed market has none", () => {
-    const c: ReferenceCoverage = { regular: 3, extended: 2, overnight: 1 };
-    expect(pricedBy("regular", c)).toBe(3);
-    expect(pricedBy("pre", c)).toBe(2);
-    expect(pricedBy("post", c)).toBe(2);
-    expect(pricedBy("overnight", c)).toBe(1);
-    expect(pricedBy("closed", c)).toBe(0);
   });
 });

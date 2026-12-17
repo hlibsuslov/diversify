@@ -1,7 +1,7 @@
 import type { Execution, Wallet } from "@diversify/shared";
 import { expectCurrentPage, goTo, openAccountMenu } from "../support/app.ts";
 import { basketRow, pickToken } from "../support/basket.ts";
-import { t, tPattern } from "../support/i18n.ts";
+import { t } from "../support/i18n.ts";
 import { finishFirstRun } from "../support/setup.ts";
 import { installWallet } from "../support/wallet.ts";
 import { expect, test } from "./fixtures.ts";
@@ -33,8 +33,7 @@ test("owner: sign-in, vault, strategy, deposits, emergency stop, lock and sign-o
     expect(await api(page, "GET", "/api/wallets")).toEqual([]);
   });
 
-  await test.step("the US market in the top bar comes from the server, and the default pricing policy of new strategies is stored there", async () => {
-    await expect(page.getByRole("button", { name: tPattern("market.trigger") })).toBeVisible();
+  await test.step("the default pricing policy of new strategies is stored on the server", async () => {
     await goTo(page, "settings");
     const pricing = page.getByRole("region", { name: t("settings.pricing.title") });
     const choose = pricing.getByRole("combobox", { name: t("settings.pricing.defaultLabel") });
