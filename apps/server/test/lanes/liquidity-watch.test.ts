@@ -13,6 +13,7 @@ import {
   IDLE_MS,
   LiquidityWatch,
   MAX_ATTEMPTS,
+  MAX_OWN_SIZES,
   MAX_QUEUE,
   YIELD_MS,
   type LiquidityWatchDeps,
@@ -168,6 +169,25 @@ describe("enqueue", () => {
     expect(watch(assessing(measure)).enqueue({ chain: "ethereum", address: addr(6) })).toBe("skipped");
   });
 
+  it("keeps the latest MAX_OWN_SIZES buy sizes of a queued token, however many looks ask", async () => {
+    const t = token("ethereum", addr(0xdef));
+    const assess = assessing(measure);
+    const w = watch(assess);
+    for (let usd = 1; usd <= 40; usd++) w.enqueue({ chain: "ethereum", address: t, buyUsd: usd * 3 });
+    await w.step();
+    const asked = assess.mock.calls[0]![0].sizesUsd;
+    expect(asked.length).toBe(LIQUIDITY_LADDER_USD.length + MAX_OWN_SIZES);
+    expect(asked).toEqual(expect.arrayContaining([114, 117, 120]));
+  });
+
+  it("measures a buy bigger than the last measurement covers, however young it is", () => {
+    const t = token("ethereum", addr(0xdee));
+    app.store.setKv(`tradability:ethereum:${t}`, tradability("ethereum", t, clock, "TRADABLE", [1, 10, 100]));
+    const w = watch(assessing(measure));
+    expect(w.enqueue({ chain: "ethereum", address: t, buyUsd: 80 })).toBe("fresh");
+    expect(w.enqueue({ chain: "ethereum", address: t, buyUsd: 1_000 })).toBe("queued");
+  });
+
   it("stops queueing at MAX_QUEUE so a read key can't grow it without bound", () => {
     const w = watch(assessing(measure));
     for (let n = 0; n < MAX_QUEUE; n++) expect(w.enqueue({ chain: "ethereum", address: token("ethereum", addr(1_000 + n)) })).toBe("queued");
@@ -306,6 +326,32 @@ describe("errors", () => {
     await w.step();
     await w.step();
     expect(lastTradability(app.store, "ethereum", fresh)).toBeNull();
+  });
+
+  it("a half answer is retried with the last good measurement kept, and only the last try keeps it", async () => {
+    const t = token("ethereum", addr(36));
+    const good = tradability("ethereum", t, new Date(clock.getTime() - FRESH_MS - 1_000), "TRADABLE", [10, 100]);
+    app.store.setKv(`tradability:ethereum:${t}`, good);
+    const half = assessing((i) => {
+      const r = tradability(i.chain, i.token, clock, "TRADABLE", i.sizesUsd);
+      r.sizes = r.sizes.map((s) => (s.usd >= 1_000 ? { ...s, status: "PROVIDER_UNAVAILABLE" as const } : s));
+      return r;
+    });
+    const w = watch(half);
+    w.enqueue({ chain: "ethereum", address: t });
+    for (let i = 1; i < MAX_ATTEMPTS; i++) {
+      await w.step();
+      expect(lastTradability(app.store, "ethereum", t)).toEqual(good);
+      expect(w.isQueued("ethereum", t)).toBe(true);
+    }
+    expect(await w.step()).toBe(GAP_MS);
+    expect(lastTradability(app.store, "ethereum", t)?.sizes.map((s) => s.status)).toEqual([
+      "TRADABLE",
+      "TRADABLE",
+      "PROVIDER_UNAVAILABLE",
+      "PROVIDER_UNAVAILABLE",
+    ]);
+    expect(w.isQueued("ethereum", t)).toBe(false);
   });
 
   it("a token that left the catalog is dropped without a pause", async () => {

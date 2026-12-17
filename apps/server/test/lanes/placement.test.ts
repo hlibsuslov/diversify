@@ -1,6 +1,7 @@
 import {
   DEFAULT_PLACEMENT_RULES,
   assetKindOf,
+  bridgedByName,
   buyCostPct,
   commodityToken,
   fundingPctOf,
@@ -136,6 +137,27 @@ describe("rankPlacements", () => {
     expect(options.every((o) => !o.recommended)).toBe(true);
     expect(old.quote && options.find((o) => o.chain === "solana")?.eligible).toBeNull();
     expect(placementReason(options)).toMatch(/assess/);
+  });
+
+  it("a venue that didn't answer, a closed market or missing data is 'not measured', never 'no liquidity'", () => {
+    const at = (status: string) => cand({ ...nvda.xSol, quote: { ...quote(0.3), status } });
+    for (const status of ["PROVIDER_UNAVAILABLE", "MARKET_CLOSED", "STALE_DATA", "UNKNOWN", "INSUFFICIENT_GAS"]) {
+      const [o] = rankPlacements([at(status)], ctx());
+      expect(o?.eligible, status).toBeNull();
+      expect(o?.checks.find((c) => c.code === "liquidity")?.ok, status).toBeNull();
+    }
+    for (const status of ["INSUFFICIENT_LIQUIDITY", "EXCESSIVE_PRICE_IMPACT", "NO_BUY_ROUTE"]) {
+      const [o] = rankPlacements([at(status)], ctx());
+      expect(o?.eligible, status).toBe(false);
+    }
+  });
+
+  it("a bridge's mark in a crypto token's name makes it a bridged copy; no mark proves nothing", () => {
+    expect(bridgedByName("Binance-Peg Ethereum Token")).toBe(true);
+    expect(bridgedByName("Uniswap (Wormhole)")).toBe(true);
+    expect(bridgedByName("Bridged USDC (Polygon PoS Bridge)")).toBe(true);
+    expect(bridgedByName("Wrapped Ether")).toBe(false);
+    expect(bridgedByName("Chainlink")).toBe(false);
   });
 
   it("never recommends a chain the money can't reach", () => {

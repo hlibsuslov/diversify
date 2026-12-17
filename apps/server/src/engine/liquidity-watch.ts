@@ -32,6 +32,8 @@ export const BACKOFF_MAX_MS = 10 * 60_000;
 export const MAX_ATTEMPTS = 3;
 /** A read key can queue tokens: the queue stays this short (the rest isn't queued, and shows as not queued). */
 export const MAX_QUEUE = 200;
+/** Buy sizes kept per queued token besides the ladder: the latest asks win (a token is measured at most at ladder + this many). */
+export const MAX_OWN_SIZES = 3;
 /** A market refresh (pools, volume) is read along with a measurement when the stored one is older than this. */
 const MARKET_FRESH_MS = FRESH_MS;
 
@@ -40,7 +42,7 @@ export type EnqueueResult =
   | "queued"
   /** Already in the queue (or being measured now). */
   | "waiting"
-  /** Measured less than FRESH_MS ago. */
+  /** Measured less than FRESH_MS ago, at a size covering the asked buy. */
   | "fresh"
   /** Not measurable here: the simulator, a chain that is off, a token outside the catalog, a full queue. */
   | "skipped";
@@ -72,8 +74,18 @@ interface Entry {
 
 const keyOf = (chain: ChainKey, address: string) => `${chain}:${normalizeAsset(chain, address)}`;
 
-/** A venue that answered nothing at any size (rate limit, outage): not a measurement of the token. */
-const isOutage = (t: Tradability) => t.sizes.length > 0 && t.sizes.every((s) => s.status === "PROVIDER_UNAVAILABLE");
+/** Sizes the venue didn't answer (rate limit, outage): not a measurement of the token at those sizes. */
+const unanswered = (t: Tradability) => t.sizes.filter((s) => s.status === "PROVIDER_UNAVAILABLE").length;
+
+/** Adds a buy size to a queued token's own sizes, the oldest out past MAX_OWN_SIZES. */
+function addSize(sizes: Set<number>, usd: number): void {
+  sizes.delete(usd);
+  sizes.add(usd);
+  for (const old of sizes) {
+    if (sizes.size <= MAX_OWN_SIZES) break;
+    sizes.delete(old);
+  }
+}
 
 export class LiquidityWatch {
   private readonly deps: LiquidityWatchDeps;
@@ -81,6 +93,8 @@ export class LiquidityWatch {
   private failures = 0;
   private timer: NodeJS.Timeout | null = null;
   private stopped = true;
+  /** Bumped by start(): a loop of an earlier start() that is still awaiting a step ends instead of running beside the new one. */
+  private generation = 0;
 
   constructor(deps: LiquidityWatchDeps) {
     this.deps = deps;
@@ -111,11 +125,11 @@ export class LiquidityWatch {
     const key = keyOf(chain, address);
     const queued = this.entries.get(key);
     if (queued) {
-      if (own !== null) queued.buyUsd.add(own);
+      if (own !== null) addSize(queued.buyUsd, own);
       if (!opts.background) queued.background = false;
       return "waiting";
     }
-    if (this.measuredLately(chain, address)) return "fresh";
+    if (this.measuredLately(chain, address, own)) return "fresh";
     if (this.entries.size >= MAX_QUEUE) return "skipped";
     this.entries.set(key, {
       chain,
@@ -151,9 +165,11 @@ export class LiquidityWatch {
     return queued;
   }
 
-  private measuredLately(chain: ChainKey, address: string): boolean {
+  /** Measured less than FRESH_MS ago, and (when a buy size is asked) at a size at least as large: a bigger buy is measured anew. */
+  private measuredLately(chain: ChainKey, address: string, buyUsd: number | null = null): boolean {
     const last = lastTradability(this.deps.store, chain, address);
-    return last !== null && this.now().getTime() - Date.parse(last.checkedAt) < FRESH_MS;
+    if (last === null || this.now().getTime() - Date.parse(last.checkedAt) >= FRESH_MS) return false;
+    return buyUsd === null || last.sizes.some((s) => s.usd >= buyUsd);
   }
 
   /** What a person looked at first, then the background; a stock only while the US session runs. */
@@ -168,7 +184,7 @@ export class LiquidityWatch {
     const entry = this.pick();
     if (!entry) return IDLE_MS;
     const key = keyOf(entry.chain, entry.address);
-    if (this.measuredLately(entry.chain, entry.address)) {
+    if (this.measuredLately(entry.chain, entry.address, Math.max(0, ...entry.buyUsd) || null)) {
       this.entries.delete(key); // measured meanwhile (by hand, or another look)
       return 0;
     }
@@ -180,8 +196,10 @@ export class LiquidityWatch {
       await this.refreshMarket(entry);
       const sizesUsd = [...new Set([...LIQUIDITY_LADDER_USD, ...entry.buyUsd])].sort((a, b) => a - b);
       const t = await withRpcPriority(3, () => this.deps.assess({ chain: entry.chain, token: entry.address, sizesUsd }));
-      if (isOutage(t)) {
-        // assessTradability stored it: it would read as "no liquidity" and hide the token for 6 h. Put the last good one back.
+      const missing = unanswered(t);
+      // assessTradability stored it. No answer at all is never kept, and a half answer only on the last try (the sizes the venue
+      // skipped then read as not measured, never as no liquidity): until then the last good one is put back and the token retried.
+      if (missing > 0 && (missing === t.sizes.length || entry.attempts + 1 < MAX_ATTEMPTS)) {
         const kvKey = `tradability:${entry.chain}:${entry.address}`;
         if (before) store.setKv(kvKey, before);
         else store.db.prepare("DELETE FROM settings WHERE key = ?").run(kvKey);
@@ -225,6 +243,7 @@ export class LiquidityWatch {
   start(): void {
     if (!this.stopped) return;
     this.stopped = false;
+    const generation = ++this.generation;
     const loop = async () => {
       this.timer = null;
       let wait = IDLE_MS;
@@ -233,7 +252,7 @@ export class LiquidityWatch {
       } catch {
         // step() reports its own failures; this is a database closed under it.
       }
-      if (this.stopped) return;
+      if (this.stopped || generation !== this.generation) return;
       this.timer = setTimeout(() => void loop(), wait);
       this.timer.unref();
     };

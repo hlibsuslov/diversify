@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { CHAINS, ChainKey } from "./chains.ts";
-import type { SizeAssessment, Tradability } from "./tradability.ts";
+import { NO_FILL_STATUSES, type SizeAssessment, type Tradability } from "./tradability.ts";
 import { type LaneAsset, type LaneRoute, type StableCoin, lanePaths, minTransferUsd, routeCostUsd } from "./lanes.ts";
 
 /**
@@ -190,6 +190,15 @@ export function buyCostPct(s: Pick<z.infer<typeof SizeAssessment>, "roundTripCos
   return Math.max(half ?? 0, impact ?? 0);
 }
 
+/**
+ * A crypto token whose own name says it is a bridge's copy (Binance-Peg ETH, a Wormhole or Portal token, "Bridged USDC"). Only ever
+ * marks a token as not native (one more risk, refused unless the owner allows bridged copies); a name without a marker proves
+ * nothing, so issuance stays unknown. Bridges' naming read on 2026-12-18 from the tokens in the catalog and CoinGecko.
+ */
+export function bridgedByName(name: string): boolean {
+  return /\b(binance-peg|wormhole|portal|bridged|axelar|multichain|allbridge|celer)\b/i.test(name);
+}
+
 /** Venues that are market makers quoting a firm price (RFQ), not pools: their depth isn't in any pool figure. */
 export function isMarketMakerVenue(venue: string | null): boolean {
   return venue !== null && /jupiterz|jupiter-order|rfq|pmm|market.?maker/i.test(venue);
@@ -313,7 +322,8 @@ function checksOf(c: PlacementCandidate, ctx: PlacementContext): { checks: Place
   const tradable = q !== null && (q.status === "TRADABLE" || q.status === "TRADABLE_WITH_LIMITS");
   if (!q) checks.push({ code: "assessed", ok: null, text: "Not assessed yet" });
   else if (!fresh) checks.push({ code: "assessed", ok: null, text: "The assessment is old" });
-  else if (!tradable) checks.push({ code: "assessed", ok: false, text: `${statusWords(q.status)} at ${usd(q.sizeUsd)}` });
+  else if (!tradable)
+    checks.push({ code: "assessed", ok: NO_FILL_STATUSES.has(q.status) ? false : null, text: `${statusWords(q.status)} at ${usd(q.sizeUsd)}` });
   else checks.push({ code: "assessed", ok: true, text: `Quoted at ${usd(q.sizeUsd)}${q.sizeUsd < ctx.buyUsd ? " (below one buy)" : ""}` });
 
   // Liquidity: proven by a quote at the buy's size (any venue: pools, proprietary AMMs, market makers), with a trust floor on top.
@@ -324,7 +334,12 @@ function checksOf(c: PlacementCandidate, ctx: PlacementContext): { checks: Place
   const trusted = marketMaker || (pools !== null && pools >= r.minLiquidityUsd);
   const floorText = marketMaker ? "a market maker quotes it" : pools !== null ? `pools ${usd(pools)}` : "pools not known";
   if (!q || !fresh) checks.push({ code: "liquidity", ok: null, text: "Liquidity not measured yet" });
-  else if (!tradable) checks.push({ code: "liquidity", ok: false, text: `No fill at ${usd(q.sizeUsd)}` });
+  else if (!tradable)
+    checks.push(
+      NO_FILL_STATUSES.has(q.status)
+        ? { code: "liquidity", ok: false, text: `No fill at ${usd(q.sizeUsd)}` }
+        : { code: "liquidity", ok: null, text: `Not measured at ${usd(q.sizeUsd)}: ${statusWords(q.status).toLowerCase()}` },
+    );
   else if (q.sizeUsd < ctx.buyUsd) checks.push({ code: "liquidity", ok: null, text: `Quoted only up to ${usd(q.sizeUsd)}, below one buy` });
   else if (!trusted)
     checks.push({

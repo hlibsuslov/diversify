@@ -398,7 +398,8 @@ export class TokenCatalog {
     const byChain = new Map<ChainKey, string[]>();
     for (const t of this.store.tokensToRefresh(200)) byChain.set(t.chain, [...(byChain.get(t.chain) ?? []), t.address]);
     for (const [chain, addresses] of byChain) {
-      await this.refreshMarket(chain, addresses).catch((err) =>
+      // Prices and volume only: pool lists cost one request per token, and the liquidity queue reads them for what it measures.
+      await this.refreshMarket(chain, addresses, { pools: false }).catch((err) =>
         this.bus.logThrottled(`market:${chain}`, 30 * 60_000, "warn", "tokens.market", `Market refresh failed: ${errorMessage(err)}`),
       );
     }

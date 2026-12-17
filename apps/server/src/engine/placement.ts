@@ -7,6 +7,7 @@ import {
   TokenQuery,
   TRUSTED_STOCK_PROVIDERS,
   assetKindOf,
+  bridgedByName,
   commodityToken,
   fundingPctOf,
   laneRoutes,
@@ -70,7 +71,8 @@ function resolve(store: Store, req: PlacementRequest): Resolved {
     const pinned = commodityToken(t.chain, t.address);
     if (pinned) return { token: t, native: pinned.native, verified: true, issuer: pinned.issuer };
     if (t.stock) return { token: t, native: true, verified: stockIssuerVerified(t) || t.verified, issuer: t.stock.provider };
-    return { token: t, native: null, verified: t.verified, issuer: null };
+    // Crypto: issuance is not known from any verified source yet; a bridge's own name on the token still marks it a copy.
+    return { token: t, native: bridgedByName(t.name) ? false : null, verified: t.verified, issuer: null };
   };
 
   // A commodity: the issuers' pinned tokens on every chain, and whatever else the catalog ties to them (bridged copies: not native).
@@ -166,6 +168,8 @@ export async function previewPlacement(deps: PlacementDeps, req: PlacementReques
     else fundingPct[chain] = fundingPctOf(routes, req.deposit, chain, req.buyUsd, settings.crossChain.maxBridgeFeePct);
   }
   if (!req.deposit) notes.push("Where the money lands wasn't given: moving it between chains is not counted.");
+  else if (!routes.some((r) => r.from.chain !== r.to.chain && r.executable))
+    notes.push("Moving money between chains is priced, not run by this engine yet: buying on another chain needs a deposit there.");
 
   const candidates: PlacementCandidate[] = resolved.tokens.map(({ token: t, native, verified, issuer }) => ({
     chain: t.chain,
