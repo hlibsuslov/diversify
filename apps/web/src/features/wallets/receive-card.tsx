@@ -29,7 +29,7 @@ function depositWallets(wallets: Wallet[], strategies: Strategy[], chain: ChainK
 const nameOf = ({ strategies }: StrategyWallet) => strategies.map((s) => s.name).join(" · ");
 
 /** QR and address as one centered stack; side by side once the card is wide enough (container query on the card). */
-function AddressPanel({ option }: { option: StrategyWallet }) {
+function AddressPanel({ option, named }: { option: StrategyWallet; named: boolean }) {
   const t = useT();
   const { wallet } = option;
   const chain = CHAINS[wallet.chain];
@@ -41,11 +41,11 @@ function AddressPanel({ option }: { option: StrategyWallet }) {
       <div className="flex w-full min-w-0 flex-1 flex-col items-center gap-4 @md:items-start">
         <div className="flex flex-col items-center gap-1.5 @md:items-start">
           <p className="flex flex-wrap items-center justify-center gap-2 text-sm text-muted-foreground @md:justify-start">
-            <span className="min-w-0 [overflow-wrap:anywhere]">{nameOf(option)}</span>
+            {named && <span className="min-w-0 [overflow-wrap:anywhere]">{nameOf(option)}</span>}
             {wallet.keySource === "contract" && <Badge variant="info">{t("wallets.contract.title")}</Badge>}
             {!wallet.enabled && <Badge variant="warning">{t("home.brief.paused")}</Badge>}
           </p>
-          <p className="max-w-xs font-mono text-sm leading-relaxed break-all select-all @md:max-w-none">{wallet.address}</p>
+          <p className="max-w-xs font-mono text-sm leading-relaxed text-balance break-all select-all @md:max-w-none">{wallet.address}</p>
         </div>
         <div className="flex items-center gap-2">
           <CopyTextButton value={wallet.address} className="h-11 rounded-xl px-5 text-base">
@@ -99,7 +99,7 @@ export function ReceiveCard({ wallets, strategies, chains }: { wallets: Wallet[]
               <>
                 {options.length > 1 && (
                   <Select value={option.wallet.id} onValueChange={setWalletId}>
-                    <SelectTrigger aria-label={t("wallets.receive.whichAddress")} className="h-10 w-full">
+                    <SelectTrigger aria-label={t("wallets.receive.whichAddress")} size="lg" className="w-full">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -113,7 +113,8 @@ export function ReceiveCard({ wallets, strategies, chains }: { wallets: Wallet[]
                     </SelectContent>
                   </Select>
                 )}
-                <AddressPanel key={option.wallet.id} option={option} />
+                {/* With a picker above, the strategy name is already on screen. */}
+                <AddressPanel key={option.wallet.id} option={option} named={options.length === 1} />
               </>
             ) : (
               <div className="flex flex-col items-center gap-4 py-6 text-center">
@@ -141,13 +142,14 @@ function ChainPicker({ chains, value, onChange }: { chains: ChainKey[]; value: C
     return (
       <SegmentedControl
         role="radiogroup"
+        size="xl"
         aria-label={t("wallets.chainLabel")}
         value={value}
         onValueChange={(v) => onChange(v as ChainKey)}
-        className="h-auto w-full rounded-full p-1"
+        className="w-full rounded-full p-1"
       >
         {chains.map((key) => (
-          <SegmentedControlItem key={key} value={key} className="h-10 flex-auto gap-2 rounded-full px-2 text-[13px] @sm:flex-1 @sm:px-4 @sm:text-[15px]">
+          <SegmentedControlItem key={key} value={key} className="flex-auto gap-2 rounded-full px-2 @sm:flex-1 @sm:px-4">
             {/* On a narrow card the name alone fits; the icon comes back once there is room for both. */}
             <span className="hidden @sm:inline-flex">
               <ChainIcon chain={key} size={18} />

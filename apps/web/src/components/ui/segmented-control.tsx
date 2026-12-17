@@ -5,12 +5,13 @@ import type * as React from "react";
 import { cn } from "cn";
 import { ToggleGroup as ToggleGroupPrimitive } from "radix-ui";
 
-type SegmentSize = "sm" | "default" | "lg";
+type SegmentSize = "sm" | "default" | "lg" | "xl";
 
 const TRACK: Record<SegmentSize, string> = {
   sm: "h-control-dense",
   default: "h-control-compact",
   lg: "h-control-regular",
+  xl: "h-control-prominent",
 };
 
 const SizeContext = createContext<SegmentSize>("lg");
@@ -19,7 +20,8 @@ const SizeContext = createContext<SegmentSize>("lg");
  * One choice out of two to four short options that switch a view or a mode (Single / Multiple / All). The chosen segment is a
  * raised tile with an outline and a shadow, so it reads without colour (same weight, so nothing shifts); arrows move between segments, Space or Enter picks one.
  * The choice can't be cleared by pressing it again. For filters that can hold several values use ToggleGroup instead.
- * Default height 40 (lg); sm 32 and default 36 for dense toolbars.
+ * Default height 40 (lg); sm 32 and default 36 for dense toolbars; xl 48 for a primary choice at the top of a card.
+ * Set the height with `size` only: segments stretch to the track, so a height class on a segment makes it spill out.
  */
 function SegmentedControl({
   className,
