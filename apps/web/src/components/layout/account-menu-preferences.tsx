@@ -14,7 +14,7 @@ const THEMES = [
 const ROW = "flex items-center justify-between gap-2 text-base";
 const TRACK = "flex shrink-0 rounded-xl bg-foreground/5 p-0.5";
 const TILE =
-  "grid h-9 min-w-11 place-items-center rounded-[10px] border border-transparent px-2 text-sm font-medium text-muted-foreground outline-hidden select-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-[state=checked]:border-foreground/40 data-[state=checked]:bg-foreground/8 data-[state=checked]:text-foreground";
+  "grid h-9 min-w-11 place-items-center rounded-[10px] px-2 text-sm font-medium text-muted-foreground outline-hidden select-none hover:text-foreground focus-visible:ring-inset focus-visible:ring-foreground/45 focus-visible:not-hover:ring-2 data-[state=checked]:bg-foreground/10 data-[state=checked]:text-foreground";
 
 /** Theme row: a label and three icon tiles (menu radio items), so arrows reach each choice and the menu stays open to show it. */
 export function ThemeRow() {

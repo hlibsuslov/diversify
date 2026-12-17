@@ -83,7 +83,7 @@ export function AccountMenu() {
             variant="ghost"
             size="lg"
             aria-label={t("account.menuLabel", { name: address ?? kind, status: t(ACCOUNT_STATE_LABEL[state]) })}
-            className="gap-2.5 rounded-xl bg-foreground/5 px-2.5 hover:bg-foreground/10 aria-expanded:bg-foreground/10 lg:px-3"
+            className={cn("gap-2.5 rounded-xl bg-foreground/5 px-2.5 hover:bg-foreground/10 aria-expanded:bg-foreground/10 lg:px-3", MENU_FOCUS)}
           >
             <span className="relative grid size-6 place-items-center">
               <UserRoundIcon className="size-5" aria-hidden="true" />
@@ -192,6 +192,7 @@ export function AccountMenu() {
 const noop = () => {};
 
 const ROW = "min-h-11 gap-3.5 rounded-lg px-2 text-base [&_svg:not([class*='size-'])]:size-5";
+const MENU_FOCUS = "focus-visible:ring-0 focus-visible:ring-inset focus-visible:ring-foreground/45 focus-visible:not-hover:ring-2";
 
 /** Who is signed in, then trading and sync as two separate words (a stop is a third, beside them). */
 function Identity({
@@ -223,11 +224,15 @@ function Identity({
       </div>
       {address && (
         <DropdownMenuItem asChild onSelect={(event) => event.preventDefault()}>
-          <CopyButton value={address} label={t("account.copyAddress")} className="size-10 rounded-lg [&_svg:not([class*='size-'])]:size-[18px]" />
+          <CopyButton
+            value={address}
+            label={t("account.copyAddress")}
+            className={cn("size-10 rounded-lg [&_svg:not([class*='size-'])]:size-[18px]", MENU_FOCUS)}
+          />
         </DropdownMenuItem>
       )}
       <div className="col-span-2 col-start-2 flex flex-wrap items-center gap-x-4 gap-y-1">
-        <DropdownMenuItem asChild className={cn(status, "-my-0.5 -mx-1 rounded-sm px-1 py-0.5 focus-visible:ring-2 focus-visible:ring-ring/50")}>
+        <DropdownMenuItem asChild className={cn(status, "-my-0.5 -mx-1 rounded-sm px-1 py-0.5", MENU_FOCUS)}>
           <Link to="/settings" aria-label={!mode ? t("account.modeUnknownLabel") : live ? t("mode.liveLabel") : t("mode.paperLabel")}>
             {mode && <span aria-hidden="true" className={cn("size-2 shrink-0 rounded-full", ACCOUNT_STATE_DOT[mode])} />}
             {!mode ? t("account.modeUnknown") : live ? t("mode.liveTag") : t("mode.paperTag")}
@@ -266,19 +271,16 @@ function ActionItem({
     <DropdownMenuItem
       aria-label={name ?? label}
       aria-describedby={description}
-      title={effect}
       className={cn(
-        "min-h-16 min-w-0 flex-1 flex-col justify-center gap-1.5 rounded-xl px-1 py-2 text-center font-medium pointer-coarse:justify-start",
+        "min-h-16 min-w-0 flex-1 flex-col justify-center gap-1.5 rounded-xl px-1 py-2 text-center font-medium data-[variant=default]:focus:bg-foreground/5",
+        MENU_FOCUS,
         className,
       )}
       {...props}
     >
       <Icon className="size-6" aria-hidden="true" />
       {label}
-      <span
-        id={description}
-        className="sr-only max-w-full text-xs leading-tight font-normal wrap-break-word text-muted-foreground group-focus-visible/dropdown-menu-item:not-sr-only pointer-coarse:not-sr-only"
-      >
+      <span id={description} className="sr-only">
         {effect}
       </span>
     </DropdownMenuItem>

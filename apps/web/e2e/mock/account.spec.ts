@@ -16,12 +16,24 @@ test("account menu: compact, Escape gives focus back, the emergency stop is one 
   await expect(lock).toHaveAccessibleDescription(t("account.lockEffect"));
   await expect(signOut).toHaveAccessibleDescription(t("account.signOutEffect"));
   await expect(stop).toHaveAccessibleDescription(t("account.stopEffect"));
+  await lock.hover();
   const lockBox = (await lock.boundingBox())!;
   const signOutBox = (await signOut.boundingBox())!;
   const stopBox = (await stop.boundingBox())!;
   expect([signOutBox.y, stopBox.y]).toEqual([lockBox.y, lockBox.y]);
   expect(lockBox.x).toBeLessThan(signOutBox.x);
   expect(signOutBox.x).toBeLessThan(stopBox.x);
+  await page.keyboard.press("End");
+  await expect(stop).toBeFocused();
+  expect(await stop.boundingBox()).toEqual(stopBox);
+  for (const [action, box] of [
+    [lock, lockBox],
+    [signOut, signOutBox],
+    [stop, stopBox],
+  ] as const) {
+    await action.hover();
+    expect(await action.boundingBox()).toEqual(box);
+  }
   await page.keyboard.press("Escape");
   await expect(menu).toBeHidden();
   await expect(trigger).toBeFocused();
