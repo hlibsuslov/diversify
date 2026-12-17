@@ -317,6 +317,9 @@ describe("the pricing policy through the API", () => {
     expect(patch.statusCode, patch.body).toBe(200);
     expect(patch.json()).toMatchObject({ defaultPricingPolicy: "EXTENDED_HOURS" });
     expect((await create()).pricingPolicy).toBe("EXTENDED_HOURS");
+    // Another settings change leaves it as it is (a patch fills in no default).
+    await server.inject({ method: "PATCH", url: "/api/settings", payload: { globalMaxTradeUsd: 100 } });
+    expect((await server.inject({ method: "GET", url: "/api/settings" })).json()).toMatchObject({ defaultPricingPolicy: "EXTENDED_HOURS" });
     // Naming one still wins.
     expect((await create({ pricingPolicy: "STRICT_MARKET_HOURS" })).pricingPolicy).toBe("STRICT_MARKET_HOURS");
   });

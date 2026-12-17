@@ -11,12 +11,37 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 
 ### Changed
 
+- **A token's hold is read against each strategy's own rules.** No share price or a closed session no longer keeps an
+  `ANY_TIME_DEX` strategy off a stock another strategy's policy waits for, and a premium hold applies only to strategies whose
+  limit it is over (pre-market IBMx 3.2%: a 2% limit waits, 4% buys). A change of a strategy's policy, premium limit or last-close
+  limit looks at the tokens held under the old rules again at once: they no longer have to be cleared in the database by hand.
+- **Readiness never says "waiting for the session" under `ANY_TIME_DEX`:** a stock it buys without a share price reads "buys now
+  at the DEX price".
+
 - **New strategies buy at once by default (`ANY_TIME_DEX`), on every chain.** The panel's new-strategy form starts on it, and
   `POST /api/strategies` uses it when the request names no policy (neither `pricingPolicy` nor `stockRules.tradingHours`). A
   request that sends the older `stockRules.tradingHours` keeps the policy it stands for; saved strategies keep theirs.
 
 ### Added
 
+- **Overnight share price from the issuer.** xStocks trades 24/5 (its API reports an `overnight` period with its own order
+  limits); its quote now counts as a current share price overnight (20:00 to 04:00 New York, into a trading day) while it moves
+  away from its last quote of the session before. An unchanged quote is the close and never counts. So
+  `TWENTY_FOUR_SEVEN_VERIFIED` buys on weekday nights and `ANY_TIME_DEX` checks the premium then instead of going at the DEX
+  price; a policy's wait now ends at its next priced window (Sunday 20:00 New York after a weekend), not always at the open.
+- **The owner's default pricing policy.** `Settings.defaultPricingPolicy` (initially `ANY_TIME_DEX`) is what
+  `POST /api/strategies` uses when a request names no policy. `POST /api/strategies/pricing-policy` previews (`dryRun`, the
+  default) which strategies a policy would change, with their unsigned buys, and applies it (owner only); each change replans.
+- **Market status.** `GET /api/market`: the US market phase now (pre, regular, post, overnight, closed), when it changes, and
+  which reference sources price the share in each part of the day. MCP `get_market_status`.
+- **Why a strategy's stocks wait.** `Strategy.state.stockWaits` lists each waiting stock with its reason in numbers (the session
+  and when it opens, a premium against the limit, the smallest buy that passes the price check); readiness gains `stockWindow`
+  (when the policy lets the next stock buy run, and whether against a share price or at the DEX price) and per-token `hold`.
+- **Optional guard for buys without a share price.** `stockRules.maxLastClosePremiumPct` (`ANY_TIME_DEX`, off by default): while
+  no current share price exists the DEX price may be at most this far above the share's last close.
+- **Small buys accumulate to the size the price check passes.** A buy refused because the aggregator pays a few cents less than
+  our own prices on a tiny amount (a route's fixed cost) now says about how large a buy would pass, and in the modes that keep a
+  token's share its money is kept until it reaches that size instead of retrying every few minutes.
 - **Stocks bought the moment money arrives: pricing policy `ANY_TIME_DEX`.** Any hour, at once. While a current share price
   exists (the regular session, and pre-market and after-hours) the premium is checked against it as before; at night, on
   weekends and holidays the buy goes at the DEX price, guarded by the slippage, the price impact limit and the aggregator check

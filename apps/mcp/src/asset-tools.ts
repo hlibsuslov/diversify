@@ -4,6 +4,7 @@ import {
   CLOSE_CONFIRMATION,
   Capabilities,
   ChainKey,
+  MarketStatus,
   Operation,
   StrategyClosePreview,
   StrategyCloseResult,
@@ -93,10 +94,35 @@ export function assetReadTools(): Tool[] {
           ...c.chains
             .filter((ch) => ch.enabled)
             .map((ch) => `${ch.chain}: ${ch.venues.map((v) => `${v.id}${v.executable ? "" : " (quotes only)"}`).join(", ")}`),
-          `Reference prices: ${c.referencePrices.map((r) => `${r.id} ${r.configured ? "configured" : "NOT configured"}`).join(", ")}`,
+          `Reference prices: ${c.referencePrices
+            .map(
+              (r) =>
+                `${r.id} ${r.configured ? "configured" : "NOT configured"}${r.extendedHours ? ", pre/after-hours" : ""}${r.overnight ? ", overnight while its quote moves" : ""}`,
+            )
+            .join("; ")}`,
           `Issuers in the catalog: ${c.issuers.map((i) => `${i.provider} on ${i.chain}: ${i.tokens} (${i.withLiquidity} with liquidity data)`).join("; ") || "none"}`,
         ];
         return { text: lines.join("\n"), data: { capabilities: c } };
+      },
+    }),
+    defineTool({
+      name: "get_market_status",
+      title: "The US market now and the reference prices that cover it",
+      description:
+        "The US equity market right now: pre (04:00-09:30 New York), regular (09:30-16:00), post (16:00-20:00), overnight (20:00-04:00 into a trading day) or closed (weekends, holidays), when that changes, and which reference price sources price the share in each part of the day (regular, extended, overnight) and whether they are healthy. Tells why a stock buy runs or waits under a pricing policy (get_strategy_readiness gives a strategy's own next possible stock buy). Read-only.",
+      inputSchema: {},
+      annotations: READ_ONLY,
+      async run(_args, { api }) {
+        const m = await api.get("/api/market", MarketStatus);
+        const lines = [
+          `US market: ${m.phase} (at ${m.at}); changes at ${m.nextChangeAt}`,
+          `Sources pricing the share: regular ${m.coverage.regular}, pre-market/after-hours ${m.coverage.extended}, overnight ${m.coverage.overnight}`,
+          ...m.sources.map(
+            (s) =>
+              `- ${s.id}: ${s.configured ? s.state : "not configured"}${s.extendedHours ? ", pre/after-hours" : ""}${s.overnight ? ", overnight while its quote moves" : ""}`,
+          ),
+        ];
+        return { text: lines.join("\n"), data: { market: m } };
       },
     }),
     defineTool({

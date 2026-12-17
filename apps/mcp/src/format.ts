@@ -9,6 +9,7 @@ import {
   formatUnits,
   normalizeAsset,
   type AddressBookEntry,
+  type StockBuyWindow,
   type Analytics,
   type Balance,
   type Basket,
@@ -265,7 +266,11 @@ export function strategyLine(s: Strategy, baskets: readonly Basket[]): string {
     `${scheduleText(s)}; ${catchUpText(s.catchUpBps)} of each batch to tokens under target, ${maxAssetsText(s.maxAssetsPerBuy)}; ${s.executionMode} mode`,
     `fees: ${s.feeLevel}, no buy with a network fee over ${s.maxFeePct}% of it${s.minBatchUsd !== null ? `, min batch ${usd(s.minBatchUsd)}` : ""}`,
     `slippage ${bpsToPct(s.slippageBps)}, max impact ${bpsToPct(s.maxPriceImpactBps)}, dex ${s.dex}`,
-    `stocks: ${s.pricingPolicy} (${POLICY_WORDS[s.pricingPolicy]}), max premium ${s.stockRules.maxPremiumPct === null ? "none" : `${s.stockRules.maxPremiumPct}%`}`,
+    `stocks: ${s.pricingPolicy} (${POLICY_WORDS[s.pricingPolicy]}), max premium ${s.stockRules.maxPremiumPct === null ? "none" : `${s.stockRules.maxPremiumPct}%`}${
+      s.pricingPolicy === "ANY_TIME_DEX" && s.stockRules.maxLastClosePremiumPct != null
+        ? `, max ${s.stockRules.maxLastClosePremiumPct}% over the last close while no share price exists`
+        : ""
+    }`,
     payingText(s),
   ];
   if (s.minDepositUsd !== null) parts.push(`min deposit ${usd(s.minDepositUsd)}`);
@@ -297,7 +302,33 @@ export function strategyStateText(s: Strategy, lookup: AssetLookup): string {
   if (st.nextRunAt) out.push(`Next scheduled run: ${st.nextRunAt}`);
   if (st.lastBatchAt) out.push(`Last batch: ${st.lastBatchAt}`);
   if (st.waitingReason) out.push(`Waiting: ${untrusted(st.waitingReason, 200)}`);
+  if (st.stockWaits.length) out.push(`Stocks waiting: ${stockWaitsText(st.stockWaits)}`);
   return out.join("\n");
+}
+
+/** "AAPLx: its policy waits for a session until …; IBMx: premium 3.2% > 2%": why each of a strategy's stocks waits. */
+export function stockWaitsText(waits: Strategy["state"]["stockWaits"]): string {
+  const one = (w: Strategy["state"]["stockWaits"][number]) => {
+    const name = w.symbol ? untrusted(w.symbol, 24) : w.token;
+    if (w.code === "session") return `${name}: its policy waits for a session${w.nextCheckAt ? ` until ${w.nextCheckAt}` : ""}`;
+    if (w.premiumPct !== undefined)
+      return `${name}: ${w.code === "last_close_premium" ? "over the last close" : "premium"} ${w.premiumPct}% > ${w.limitPct ?? "?"}%`;
+    if (w.minUsd !== undefined) return `${name}: needs about $${w.minUsd.toFixed(2)} or more per buy`;
+    return `${name}: ${w.code}${w.nextCheckAt ? `, checked again ${w.nextCheckAt}` : ""}`;
+  };
+  const shown = waits.slice(0, 8).map(one);
+  return `${shown.join("; ")}${waits.length > 8 ? `; and ${waits.length - 8} more` : ""}`;
+}
+
+/** When a strategy's policy lets its next stock buy run. */
+export function stockWindowText(w: StockBuyWindow): string {
+  const when =
+    w.mode === "waits"
+      ? `waits until ${w.nextAt ?? "unknown"}`
+      : w.mode === "dex"
+        ? "can run now, at the DEX price (no current share price)"
+        : "can run now, checked against the current share price";
+  return `Stock buys (${w.policy}, market ${w.phase}): ${when}${w.note ? ` (${untrusted(w.note, 200)})` : ""}`;
 }
 
 export function strategiesText(strategies: Strategy[], baskets: readonly Basket[], lookup: AssetLookup): string {
@@ -524,6 +555,7 @@ export function settingsText(s: Settings): string {
   return [
     `Mode: ${s.tradingMode.toUpperCase()} (live allowed by server env: ${s.liveAllowedByEnv ? "yes" : "no"}) | Kill switch: ${s.killSwitch ? "ON" : "off"}`,
     `Global limits: max trade ${s.globalMaxTradeUsd === null ? "none" : usd(s.globalMaxTradeUsd)}, daily cap ${s.globalDailyCapUsd === null ? "none" : usd(s.globalDailyCapUsd)}`,
+    `New strategies start on pricing policy ${s.defaultPricingPolicy} unless they name one (the owner's default)`,
     `Gas reserve: ${reserve || "defaults"} | gas top-up: ${s.gasTopUp.enabled ? `on (refill to x${s.gasTopUp.refillMultiple})` : "off"}`,
     `Cross-chain bridging: ${s.crossChain.enabled ? "ON" : "off (only the owner turns it on)"} | bridge fee limit ${s.crossChain.maxBridgeFeePct}%, minimum gain to leave the local chain ${s.crossChain.minGainPct}%`,
     `Confirmations: ${

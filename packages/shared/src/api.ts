@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { ChainKey, ChainKind, DexId } from "./chains.ts";
 import { DestinationIcon } from "./destination-icon.ts";
-import { PricingPolicy } from "./pricing-policy.ts";
+import { DEFAULT_PRICING_POLICY, PricingPolicy } from "./pricing-policy.ts";
 import { Sources } from "./sources.ts";
 import { TradabilitySummary, TradingStatus } from "./trading-status.ts";
 
@@ -1161,7 +1161,7 @@ export const Settings = z.object({
   /** Upper bound for any single trade across all strategies, USD. Null = none. */
   globalMaxTradeUsd: Usd,
   /** The pricing policy a new strategy starts on when it names none (POST /api/strategies). Saved strategies keep theirs. */
-  defaultPricingPolicy: PricingPolicy,
+  defaultPricingPolicy: PricingPolicy.default(DEFAULT_PRICING_POLICY),
   /** Upper bound for all trades per UTC day, USD. Null = none. */
   globalDailyCapUsd: Usd,
   /**
@@ -1195,7 +1195,7 @@ export type Settings = z.infer<typeof Settings>;
 /** A gas reserve above zero: at 0 a buy could spend the wallet's last coin and leave it unable to pay any fee. */
 const GasReserve = BaseUnits.refine((v) => BigInt(v) > 0n, "The gas reserve must be above 0");
 export const SettingsPatch = Settings.omit({ tradingMode: true, liveAllowedByEnv: true, killSwitch: true, sources: true, crossChain: true })
-  .extend({ gasReserve: z.record(z.string(), GasReserve) })
+  .extend({ gasReserve: z.record(z.string(), GasReserve), defaultPricingPolicy: PricingPolicy })
   .partial();
 export const LIVE_CONFIRM_PHRASE = "I understand real funds will be spent";
 export const TradingModeChange = z.object({ mode: z.enum(["paper", "live"]), confirmPhrase: z.string().optional() });

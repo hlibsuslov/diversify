@@ -65,6 +65,7 @@ import {
   strategiesText,
   strategyLine,
   strategyStateText,
+  stockWindowText,
   tokenAccountsText,
   tokenDetailText,
   tokensText,
@@ -494,7 +495,7 @@ function readTools(): Tool[] {
       name: "get_strategy_readiness",
       title: "Readiness of each basket token",
       description:
-        "Per basket token, what the strategy's next batch will do and why, by the engine's own rules (no quotes are made): ready (planned now, with the USD planned), accumulating, awaiting_session (a stock outside the US session), low_liquidity, needs_native (the wallet needs the chain's coin for the token's account rent), no_reference_price, no_route (the aggregator can't route it), deferred, infrastructure_error. Tokens set aside show when they are checked again. Also the reference share price used (source, quote time, fetch time), what each token is owed, its latest buy, and the pot's available and reserved funds.",
+        "Per basket token, what the strategy's next batch will do and why, by the engine's own rules (no quotes are made): ready (planned now, with the USD planned), accumulating (including a buy too small for the price check, with the size that passes), awaiting_session (a stock outside its policy's session), low_liquidity, needs_native (the wallet needs the chain's coin for the token's account rent), no_reference_price, no_route (the aggregator can't route it), deferred, infrastructure_error. Tokens set aside show when they are checked again and, where known, the premium found against the limit. For a basket with stocks, stockWindow says when the strategy's pricing policy lets the next stock buy run (now, checked against the share price or at the DEX price, or the first minute it may). Also the reference share price used (source, quote time, fetch time), what each token is owed, its latest buy, and the pot's available and reserved funds.",
       inputSchema: { strategyId: idField("Strategy") },
       annotations: READ_ONLY,
       async run({ strategyId }, { api }) {
@@ -508,6 +509,10 @@ function readTools(): Tool[] {
             a.nextCheckAt ? `next check ${a.nextCheckAt}` : null,
             a.owedUsd ? `owed $${a.owedUsd.toFixed(2)}` : null,
             a.boughtAs ? `bought as its alternative ${a.boughtAs}` : null,
+            a.hold?.premiumPct !== undefined
+              ? `premium ${a.hold.premiumPct}% against a limit of ${a.hold.limitPct === null || a.hold.limitPct === undefined ? "none" : `${a.hold.limitPct}%`}`
+              : null,
+            a.hold?.minUsd !== undefined ? `needs about $${a.hold.minUsd.toFixed(2)} or more per buy` : null,
             a.minimum?.reason
               ? `minimum: ${untrusted(a.minimum.reason, 200)}${a.minimum.technicalUsd !== null ? ` (technical $${a.minimum.technicalUsd.toFixed(4)})` : ""}`
               : null,
@@ -529,6 +534,7 @@ function readTools(): Tool[] {
         return {
           text: [
             `Pot: ${r.potReason ? untrusted(r.potReason, 300) : "a batch would be planned now"}`,
+            ...(r.stockWindow ? [stockWindowText(r.stockWindow)] : []),
             ...(r.basketMinimum ? [minimumText(r.basketMinimum)] : []),
             ...funds,
             ...(groups.length ? ["Waiting, by reason:", ...groups, "Per token:"] : []),
