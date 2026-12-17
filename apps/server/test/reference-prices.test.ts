@@ -3,7 +3,14 @@ import type { Token } from "@diversify/shared";
 import { openDb } from "../src/db/db.ts";
 import { Store } from "../src/db/store.ts";
 import { fetchXStockReferencePrice, readXStockPrice } from "../src/tokens/providers/xstocks.ts";
-import { MAX_CONFIDENCE_PCT, MAX_DIVERGENCE_PCT, PythReference, ReferencePriceService, type ReferenceProvider } from "../src/tokens/reference-prices.ts";
+import {
+  MAX_CONFIDENCE_PCT,
+  MAX_DIVERGENCE_PCT,
+  PythReference,
+  ReferencePriceService,
+  type ReferenceProvider,
+  XStocksReference,
+} from "../src/tokens/reference-prices.ts";
 
 /**
  * The reference price service decides whether a buy of a tokenized stock has a price to be checked against. Every rule is
@@ -121,6 +128,29 @@ describe("ReferencePriceService", () => {
     const r = await service(scripted("issuer", [{ price: 600 }])).check(token);
     expect(r).toMatchObject({ ok: false, code: "session_closed" });
     expect(!r.ok && r.untilMs).toBe(Date.parse("2026-12-21T14:30:00Z")); // Monday's open
+  });
+
+  it("an untimed quote from a source that prices extended hours is current in pre-market and after-hours, not at night", async () => {
+    const PRE = Date.parse("2026-12-16T11:00:00Z"); // Wednesday 06:00 New York
+    const POST = Date.parse("2026-12-16T22:00:00Z"); // 17:00
+    const NIGHT = Date.parse("2026-12-17T03:00:00Z"); // 22:00
+    const extended = () => ({ ...scripted("issuer", () => ({ price: 600 })), extendedHours: true });
+    for (const moment of [PRE, POST]) {
+      now = moment;
+      expect(await service(extended()).check(token, { policy: "EXTENDED_HOURS" })).toMatchObject({
+        ok: true,
+        quote: { source: "issuer", priceUsd: 600, quoteTime: null, fetchedAt: moment },
+      });
+      // A source that doesn't price these hours still gives only its last close.
+      expect(await service(scripted("regular", () => ({ price: 600 }))).check(token)).toMatchObject({ ok: false, code: "session_closed" });
+    }
+    now = NIGHT;
+    expect(await service(extended()).check(token, { policy: "EXTENDED_HOURS" })).toMatchObject({ ok: false, code: "session_closed" });
+  });
+
+  it("the issuer API is an extended-hours source", () => {
+    expect(service(scripted("a", [])).hasExtendedSource()).toBe(false);
+    expect(new XStocksReference().extendedHours).toBe(true);
   });
 
   it("outside the session a source that sets a current quote time is still used", async () => {

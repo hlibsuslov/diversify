@@ -894,6 +894,7 @@ export const en = {
         EXTENDED_HOURS: "Extended hours",
         ADAPTIVE: "Adaptive",
         TWENTY_FOUR_SEVEN_VERIFIED: "Any time, verified",
+        ANY_TIME_DEX: "Any time, at once",
       },
       premium: " · ≤{pct}% premium",
       depositMin: "Deposit ≥ {amount}",
@@ -1125,6 +1126,10 @@ export const en = {
       TWENTY_FOUR_SEVEN_VERIFIED: {
         name: "Any time, verified price only",
         help: "Buys at any hour, but only while a verified current share price exists to check against. Without one, the buy waits.",
+      },
+      ANY_TIME_DEX: {
+        name: "Any time, at once (DEX price)",
+        help: "Buys as soon as the money arrives, at any hour. While a current share price exists (the session, pre-market, after-hours) the premium is checked against it; at night and on weekends the buy goes at the DEX price, guarded by slippage and the price impact limit.",
       },
       extendedNote:
         "Needs a price source for extended hours. Where none is configured, this works like “US market hours only”, and every buy it holds back says so.",

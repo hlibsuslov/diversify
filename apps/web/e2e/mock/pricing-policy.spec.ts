@@ -4,7 +4,7 @@ import { t, tPattern } from "../support/i18n.ts";
 // A strategy that buys tokenized stocks picks one pricing policy for them, in its advanced settings, with a plain explanation each.
 
 const STRATEGY = "Daily stocks and blue chips";
-const POLICIES = ["STRICT_MARKET_HOURS", "EXTENDED_HOURS", "ADAPTIVE", "TWENTY_FOUR_SEVEN_VERIFIED"] as const;
+const POLICIES = ["STRICT_MARKET_HOURS", "EXTENDED_HOURS", "ADAPTIVE", "TWENTY_FOUR_SEVEN_VERIFIED", "ANY_TIME_DEX"] as const;
 
 test("the stock pricing policy: four choices, each explained, the saved one is kept, and all but the strict one need a premium limit", async ({ page }) => {
   await page.goto("/strategies");

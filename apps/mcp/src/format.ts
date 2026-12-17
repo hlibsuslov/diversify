@@ -251,6 +251,7 @@ const POLICY_WORDS: Record<PricingPolicy, string> = {
   EXTENDED_HOURS: "also pre-market and after-hours, with a current extended-hours reference price; like STRICT_MARKET_HOURS while no source prices those hours",
   ADAPTIVE: "regular session; outside it only when two independent current reference prices agree within the premium limit",
   TWENTY_FOUR_SEVEN_VERIFIED: "any time, but only with a verified current reference price",
+  ANY_TIME_DEX: "any time, at once: premium checked when a current reference price exists, otherwise at the DEX price",
 };
 function maxAssetsText(max: Strategy["maxAssetsPerBuy"]): string {
   if (max === "auto") return "as many assets per buy as the fee limit allows";

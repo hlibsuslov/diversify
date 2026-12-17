@@ -14,11 +14,11 @@ import { readXStockPrice } from "./providers/xstocks.ts";
  *   Pyth's US equity feeds (Equity.US.<TICKER>/USD). Never the token's own pool or a feed of the token (Pyth's Crypto.<X>X/USD):
  *   a price can't vouch for itself.
  * - A quote has two times: when the source set it (Pyth's publish_time) and when it was fetched. The issuer API gives no quote time,
- *   so its quote counts as current only while the US session is open; outside it, it is the last close, which is not a price for a
- *   token that trades around the clock. Pyth's equity feed stops publishing outside the session, so its quote ages out by itself.
+ *   so its quote counts as current only while the US session or, as it prices them, pre-market and after-hours are running; at
+ *   night and on weekends it is the last close, which is not a price for a token that trades around the clock. Pyth's equity feed stops publishing outside the session, so its quote ages out by itself.
  * - Two current quotes that disagree by more than MAX_DIVERGENCE_PCT mean one is wrong: no reference (the buy waits).
  * - A strategy's pricing policy (shared/pricing-policy.ts) narrows what counts: EXTENDED_HOURS takes only sources that price
- *   pre-market and after-hours (`extendedHours`; none does yet, so it waits for the regular session); ADAPTIVE outside the regular
+ *   pre-market and after-hours (`extendedHours`: the issuer API); ADAPTIVE outside the regular
  *   session needs two independent current quotes that agree within the premium limit.
  * - A Pyth quote whose confidence interval is wider than MAX_CONFIDENCE_PCT of the price is not used.
  * - The last good quote of each token is kept (never overwritten by an empty answer) and reused while it is still current.
@@ -80,6 +80,8 @@ export class XStocksReference implements ReferenceProvider {
   readonly id = "xstocks";
   readonly label = "xStocks (issuer API)";
   readonly configured = true;
+  /** The issuer API's quote follows the share in pre-market and after-hours (it moves minute to minute then), not overnight. */
+  readonly extendedHours = true;
   supports(token: Token): boolean {
     return issuerSymbol(token) !== null;
   }
@@ -187,6 +189,9 @@ export class ReferencePriceService {
     const now = this.now();
     const session = usSessionAt(new Date(now));
     const open = session === "regular";
+    // An untimed quote stands for the price now in the regular session, and in pre-market and after-hours too when its source
+    // prices those hours (the issuer API's quote moves with them).
+    const live = (source: string) => open || ((session === "pre" || session === "post") && this.coversExtendedHours(source));
     const policy = opts.policy ?? "TWENTY_FOUR_SEVEN_VERIFIED";
     // In pre-market and after-hours an EXTENDED_HOURS buy takes only the prices of sources that cover those hours.
     const extendedOnly = policy === "EXTENDED_HOURS" && (session === "pre" || session === "post");
@@ -197,13 +202,13 @@ export class ReferencePriceService {
       const raw = await this.read(provider, token, now);
       if (!raw) continue;
       const quote: ReferenceQuote = { ...raw, source: provider.id, fetchedAt: raw.fetchedAt };
-      if (this.current(quote, now, open) && (quote.confidencePct === null || quote.confidencePct <= MAX_CONFIDENCE_PCT) && covers(provider.id))
+      if (this.current(quote, now, live(provider.id)) && (quote.confidencePct === null || quote.confidencePct <= MAX_CONFIDENCE_PCT) && covers(provider.id))
         fresh.push(quote);
     }
     // Nothing current from any source right now: the last good quote, if it is still current itself.
     if (fresh.length === 0) {
       const last = this.lastGood(token);
-      if (last && this.current(last, now, open) && covers(last.source)) fresh.push(last);
+      if (last && this.current(last, now, live(last.source)) && covers(last.source)) fresh.push(last);
     }
     if (fresh.length === 0) {
       if (!open && opts.allowLastClose) {
@@ -265,10 +270,10 @@ export class ReferencePriceService {
     return this.providers.some((p) => p.id === id && p.extendedHours === true);
   }
 
-  /** Whether a quote can stand for the price now: set recently by its source, or (no quote time) fetched recently during the session. */
-  private current(q: { quoteTime: number | null; fetchedAt: number }, now: number, open: boolean): boolean {
+  /** Whether a quote can stand for the price now: set recently by its source, or (no quote time) fetched recently while `live`. */
+  private current(q: { quoteTime: number | null; fetchedAt: number }, now: number, live: boolean): boolean {
     if (q.quoteTime !== null) return now - q.quoteTime <= MAX_QUOTE_AGE_MS;
-    return open && now - q.fetchedAt <= MAX_QUOTE_AGE_MS;
+    return live && now - q.fetchedAt <= MAX_QUOTE_AGE_MS;
   }
 
   private async read(provider: ReferenceProvider, token: Token, now: number): Promise<(RawQuote & { fetchedAt: number }) | null> {

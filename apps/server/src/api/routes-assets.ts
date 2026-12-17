@@ -89,7 +89,7 @@ export function registerAssetRoutes(r: ZodApi, app: App): void {
         "one-time runs",
         "unavailableFunds keep/redistribute",
         "closedMarket wait/last_close",
-        "pricing policies (STRICT_MARKET_HOURS, EXTENDED_HOURS, ADAPTIVE, TWENTY_FOUR_SEVEN_VERIFIED)",
+        "pricing policies (STRICT_MARKET_HOURS, EXTENDED_HOURS, ADAPTIVE, TWENTY_FOUR_SEVEN_VERIFIED, ANY_TIME_DEX)",
         "tradability (buy and sell quotes)",
         "catalog availability filters",
         "reconciliation",
