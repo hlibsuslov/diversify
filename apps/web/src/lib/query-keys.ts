@@ -6,6 +6,7 @@ export const qk = {
   vault: ["vault"] as const,
   overview: ["overview"] as const,
   settings: ["settings"] as const,
+  market: ["market"] as const,
   providers: ["providers"] as const,
   wallets: ["wallets"] as const,
   balances: (walletId: string) => ["wallets", walletId, "balances"] as const,

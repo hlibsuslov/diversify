@@ -7,9 +7,9 @@ import { SegmentedControl, SegmentedControlItem } from "@/components/ui/segmente
 import { HelpLink } from "@/features/help/help-link";
 import { useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
-import { batchSummary, costsSummary, limitsSummary, protectionSummary, scheduleSummary, stocksSummary, venueSummary } from "./advanced-summary";
+import { batchSummary, costsSummary, limitsSummary, protectionSummary, scheduleSummary, venueSummary } from "./advanced-summary";
 import { BatchFields } from "./step-allocation";
-import { CostFields, LimitFields, ProtectionFields, StockFields, VenueFields, type StockContext } from "./step-costs";
+import { CostFields, LimitFields, ProtectionFields, VenueFields } from "./step-costs";
 import { DeliveryFields } from "./step-destination";
 import { ScheduleFields } from "./step-schedule";
 import { baselineOf, customizedKeys, DETAIL_FIELDS, detailKeys, type DetailKey } from "./details-model";
@@ -104,7 +104,6 @@ interface Props {
   errors: DraftErrors;
   chain: ChainKey | undefined;
   baskets: Basket[];
-  stocks: StockContext;
   /** Whether the list is open: the summary rail opens it (and one of its rows) when it jumps here. */
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -120,11 +119,11 @@ export const detailRowId = (key: DetailKey) => (key === "costs" ? sectionId("fee
  * Everything that is not one of the four decisions, as one list: each row names a setting group and its current value, and opens
  * in place. A dot marks what differs from the defaults; an error opens the list and its row.
  */
-export function AdvancedSettings({ draft, errors, chain, stocks, open, onOpenChange, request, onChange }: Props) {
+export function AdvancedSettings({ draft, errors, chain, open, onOpenChange, request, onChange }: Props) {
   const t = useT();
   const [openRows, setOpenRows] = useState<DetailKey[]>([]);
-  const keys = detailKeys(draft, stocks.hasStocks);
-  const changedKeys = customizedKeys(draft, stocks.hasStocks);
+  const keys = detailKeys(draft);
+  const changedKeys = customizedKeys(draft);
   const baseline = baselineOf(draft);
 
   const rows: Record<DetailKey, { title: string; summary: string; body: ReactNode }> = {
@@ -155,11 +154,6 @@ export function AdvancedSettings({ draft, errors, chain, stocks, open, onOpenCha
       body: <ProtectionFields draft={draft} errors={errors} onChange={onChange} />,
     },
     venue: { title: t("strategies.advanced.venue"), summary: venueSummary(draft), body: <VenueFields draft={draft} chain={chain} onChange={onChange} /> },
-    stocks: {
-      title: t("strategies.advanced.stocks"),
-      summary: stocksSummary(draft),
-      body: <StockFields draft={draft} errors={errors} stocks={stocks} onChange={onChange} />,
-    },
     limits: { title: t("strategies.advanced.limits"), summary: limitsSummary(draft), body: <LimitFields draft={draft} errors={errors} onChange={onChange} /> },
   };
 

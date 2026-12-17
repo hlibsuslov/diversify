@@ -5,7 +5,7 @@
 import { describe, expect, it } from "vitest";
 import { StrategyInput, type PricingPolicy, type Strategy } from "@diversify/shared";
 import { buildStrategies } from "../src/dev/mock-data.ts";
-import { buildInput, draftFromStrategy, emptyDraft } from "../src/features/strategies/strategy-draft.ts";
+import { buildInput, draftFromStrategy, emptyDraft, newStrategyDraft } from "../src/features/strategies/strategy-draft.ts";
 
 const saved = (over: Partial<Strategy> = {}): Strategy => ({ ...buildStrategies()[0]!, ...over });
 
@@ -50,6 +50,15 @@ describe("the pricing policy in the strategy form", () => {
     expect(strict.input).toMatchObject({ pricingPolicy: "STRICT_MARKET_HOURS", stockRules: { maxPremiumPct: null } });
   });
 
+  it("starts a new strategy on the owner's default policy from Settings, and on buying at once without one", () => {
+    expect(newStrategyDraft().pricingPolicy).toBe("ANY_TIME_DEX");
+    for (const policy of ["STRICT_MARKET_HOURS", "EXTENDED_HOURS", "ADAPTIVE", "TWENTY_FOUR_SEVEN_VERIFIED"] as const) {
+      expect(newStrategyDraft("", policy).pricingPolicy).toBe(policy);
+    }
+    // Only the policy follows the setting: the rest of the form is the same.
+    expect({ ...newStrategyDraft("", "ADAPTIVE"), pricingPolicy: "ANY_TIME_DEX" }).toEqual(newStrategyDraft());
+  });
+
   it("keeps a saved last-close fallback with the any-time policy only", () => {
     const legacy = draftFromStrategy(
       saved({
@@ -62,5 +71,40 @@ describe("the pricing policy in the strategy form", () => {
     // Any other policy drops it: none of them offers it.
     expect(buildInput({ ...legacy, pricingPolicy: "ADAPTIVE" }).input?.stockRules).toMatchObject({ closedMarket: "wait" });
     expect(buildInput({ ...legacy, pricingPolicy: "STRICT_MARKET_HOURS" }).input?.stockRules).toMatchObject({ closedMarket: "wait" });
+  });
+});
+
+describe("the guard against the last close (ANY_TIME_DEX)", () => {
+  const rules = (over: Record<string, unknown> = {}) => ({
+    tradingHours: "any" as const,
+    maxPremiumPct: 2,
+    closedMarket: "wait" as const,
+    maxLastClosePremiumPct: null,
+    ...over,
+  });
+
+  it("is off when the field is blank, and a saved value comes back into the form", () => {
+    expect(emptyDraft().stockLastClosePremium).toBe("");
+    expect(buildInput(valid("ANY_TIME_DEX")).input?.stockRules).toMatchObject({ maxLastClosePremiumPct: null });
+    const saved5 = draftFromStrategy(saved({ pricingPolicy: "ANY_TIME_DEX", stockRules: rules({ maxLastClosePremiumPct: 5 }) }));
+    expect(saved5.stockLastClosePremium).toBe("5");
+    expect(buildInput(saved5).input?.stockRules).toMatchObject({ maxLastClosePremiumPct: 5 });
+  });
+
+  it("takes a percent from 0.1 to 50, with a decimal comma, and refuses anything else", () => {
+    expect(buildInput(valid("ANY_TIME_DEX", { stockLastClosePremium: "2,5" })).input?.stockRules).toMatchObject({ maxLastClosePremiumPct: 2.5 });
+    for (const bad of ["0", "0.05", "51", "abc", "-1"]) {
+      const { input, errors } = buildInput(valid("ANY_TIME_DEX", { stockLastClosePremium: bad }));
+      expect(input, bad).toBeNull();
+      expect(errors.stockLastClosePremium, bad).toBeTruthy();
+    }
+  });
+
+  it("is not sent, and not checked, under any other policy", () => {
+    for (const policy of ["STRICT_MARKET_HOURS", "EXTENDED_HOURS", "ADAPTIVE", "TWENTY_FOUR_SEVEN_VERIFIED"] as const) {
+      const { input, errors } = buildInput(valid(policy, { stockLastClosePremium: "200" }));
+      expect(errors, policy).toEqual({});
+      expect(input?.stockRules, policy).toMatchObject({ maxLastClosePremiumPct: null });
+    }
   });
 });

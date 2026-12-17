@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react";
-import type { Basket, ChainKey, Wallet } from "@diversify/shared";
+import type { Basket, ChainKey, StockWait, Wallet } from "@diversify/shared";
 import { FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
@@ -9,11 +9,11 @@ import { useT } from "@/lib/i18n";
 import type { DraftErrors, StrategyDraft } from "./strategy-draft";
 import { AdvancedSettings, detailRowId } from "./advanced-settings";
 import { customizedKeys, type DetailKey } from "./details-model";
-import { sectionMarks, type FormSection } from "./settings-form-model";
+import { FORM_SECTIONS, sectionMarks, type FormSection } from "./settings-form-model";
 import { StepAllocation } from "./step-allocation";
-import type { StockContext } from "./step-costs";
 import { StepDestination } from "./step-destination";
 import { StepSource } from "./step-source";
+import { StepStocks, type StockContext } from "./step-stocks";
 import { StepTiming } from "./step-speed";
 import { sectionId, StrategySummaryNav } from "./strategy-form-nav";
 import { autoStrategyName, summaryValues } from "./strategy-summary";
@@ -29,6 +29,8 @@ interface Props {
   chain: ChainKey | undefined;
   otherPercent: number;
   stocks: StockContext;
+  /** Why the saved strategy's stocks wait now (none for a new strategy): the premium limit's example uses its numbers. */
+  stockWaits?: readonly StockWait[];
   /** Address choices: only a new strategy can start on a fresh address. It also decides its own start state here. */
   canChooseAddress: boolean;
   canDeriveAddress: boolean;
@@ -59,6 +61,7 @@ export function StrategyFields({
   chain,
   otherPercent,
   stocks,
+  stockWaits = [],
   canChooseAddress,
   canDeriveAddress,
   newAddressChains,
@@ -77,7 +80,7 @@ export function StrategyFields({
     wallet: wallets.find((w) => w.id === draft.walletId),
     baskets,
     book: book.data ?? [],
-    customized: customizedKeys(draft, stocks.hasStocks).length,
+    customized: customizedKeys(draft).length,
   });
 
   /** Scroll to an element once a row it sits in had a moment to open. */
@@ -100,7 +103,8 @@ export function StrategyFields({
     reveal(sectionId(section), 0);
   };
 
-  const summary = <StrategySummaryNav marks={marks} values={values} onJump={jump} />;
+  const sections = FORM_SECTIONS.filter((s) => s !== "stocks" || stocks.hasStocks);
+  const summary = <StrategySummaryNav sections={sections} marks={marks} values={values} onJump={jump} />;
 
   return (
     <div className="lg:grid lg:grid-cols-[15rem_minmax(0,1fr)] lg:items-start lg:gap-6">
@@ -138,6 +142,7 @@ export function StrategyFields({
           />
           <StepAllocation draft={draft} errors={errors} chain={chain} baskets={baskets} onChange={onChange} />
           <StepTiming draft={draft} onChange={onChange} onCustomize={() => openDetail("schedule")} />
+          {stocks.hasStocks && <StepStocks draft={draft} errors={errors} stocks={stocks} waits={stockWaits} onChange={onChange} />}
           <StepDestination chain={chain} draft={draft} errors={errors} onChange={onChange} />
           {canChooseAddress && (
             <div className="flex items-center justify-between gap-4 px-4 py-4 sm:px-6">
@@ -151,7 +156,6 @@ export function StrategyFields({
           errors={errors}
           chain={chain}
           baskets={baskets}
-          stocks={stocks}
           open={advancedOpen}
           onOpenChange={setAdvancedOpen}
           request={request}

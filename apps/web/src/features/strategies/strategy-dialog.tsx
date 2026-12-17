@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { CircleAlertIcon, InfoIcon } from "lucide-react";
 import { formatUsd } from "@/lib/format";
 import { toast } from "sonner";
-import { CASH, type Basket, type ChainKey, type Strategy, type Wallet } from "@diversify/shared";
+import { CASH, DEFAULT_PRICING_POLICY, type Basket, type ChainKey, type Strategy, type Wallet } from "@diversify/shared";
 import { Button } from "@/components/ui/button";
 import { TabsContent } from "@/components/ui/tabs";
 import { ConfirmDialog } from "@/components/common/confirm-dialog";
@@ -70,9 +70,12 @@ function basketTokensOf(d: StrategyDraft, baskets: Basket[]): string[] {
 function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFund, onToggle }: Props & { target: SheetTarget }) {
   const t = useT();
   const editing = target.strategy;
+  const settings = useSettings();
+  // A new strategy starts on the owner's default stock pricing policy from Settings (the shared constant while those load).
+  const defaultPolicy = settings.data?.defaultPricingPolicy ?? DEFAULT_PRICING_POLICY;
   const initial = useMemo<StrategyDraft>(
-    () => (editing ? draftFromStrategy(editing) : { ...newStrategyDraft(wallets.length === 1 ? (wallets[0]?.id ?? "") : ""), ...target.seed }),
-    [editing, target.seed, wallets],
+    () => (editing ? draftFromStrategy(editing) : { ...newStrategyDraft(wallets.length === 1 ? (wallets[0]?.id ?? "") : "", defaultPolicy), ...target.seed }),
+    [editing, target.seed, wallets, defaultPolicy],
   );
   // An unsaved draft of this strategy (or of a new one) left in this browser. It refills the form on its own only when it was made
   // from the version saved now, the window did not open with values of its own, and it leaves the wallet and the destination of a
@@ -104,7 +107,13 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
   const createWallet = useCreateWallet();
   const vault = useVault();
   const overview = useOverview();
-  const settings = useSettings();
+
+  // The form opened before Settings arrived: once they do, a policy nobody chose follows the owner's default.
+  const [seededPolicy, setSeededPolicy] = useState(defaultPolicy);
+  if (!saved && seededPolicy !== defaultPolicy) {
+    setSeededPolicy(defaultPolicy);
+    if (!touched.has("pricingPolicy")) setDraft((d) => (d.pricingPolicy === seededPolicy ? { ...d, pricingPolicy: defaultPolicy } : d));
+  }
 
   // A new address is derived from the recovery phrase. While the vault status loads, assume it exists.
   const canDerive = vault.data?.hasSeed ?? vault.isPending;
@@ -399,6 +408,7 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
             chain={chain}
             otherPercent={otherPercent}
             stocks={stocks}
+            stockWaits={current?.state.stockWaits ?? []}
             canChooseAddress={canChooseAddress}
             canDeriveAddress={canDerive}
             newAddressChains={newAddressChains}
