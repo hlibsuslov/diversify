@@ -1,11 +1,10 @@
 import { useEffect } from "react";
 import { RefreshCwIcon } from "lucide-react";
 import { CHAINS, type Strategy } from "@diversify/shared";
-import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
-import { Hint } from "@/components/common/hint";
 import { ErrorState } from "@/components/common/states";
 import { ExpandableDetails } from "@/components/common/expandable-details";
 import { TokenAmount } from "@/components/common/token-amount";
@@ -14,55 +13,61 @@ import { WeightCompare } from "@/components/common/weight-compare";
 import { useStrategyPreview } from "@/hooks/use-strategies";
 import { dexName } from "@/lib/chains";
 import { formatDateTime, formatPct, formatUsd, shortMiddle } from "@/lib/format";
-import { useRich, useT } from "@/lib/i18n";
+import { useT } from "@/lib/i18n";
 import type { BatchPreview } from "@/lib/types";
+import { cn } from "@/lib/utils";
 
 type Leg = BatchPreview["legs"][number];
 type Delivery = NonNullable<BatchPreview["delivery"]>;
 
 function LegRow({ leg, chain, policy }: { leg: Leg; chain: Strategy["chain"]; policy: Delivery["policy"] | undefined }) {
   const t = useT();
-  const rich = useRich();
   const q = leg.quote;
+  const assetName = leg.symbolOut ?? shortMiddle(leg.assetOut);
   return (
-    <li className="flex flex-col gap-2 rounded-lg border p-3">
-      <div className="flex items-baseline justify-between gap-3">
-        <span className="flex items-center gap-2 font-semibold">
+    <li className="flex min-w-0 flex-col gap-3 py-3.5">
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+        <h5 className="flex min-w-0 items-center gap-2 font-semibold wrap-anywhere">
           <TokenIcon chain={chain} asset={leg.assetOut} symbol={leg.symbolOut} size="sm" />
-          {leg.symbolOut ?? <span className="font-mono text-xs">{shortMiddle(leg.assetOut)}</span>}
-        </span>
-        <span className="text-sm tabular-nums">{formatUsd(leg.usdValue)}</span>
-      </div>
-      <div className="flex flex-col gap-1">
-        <WeightCompare targetBps={leg.targetWeightBps} currentBps={leg.currentWeightBps} />
-        <p className="text-xs text-muted-foreground tabular-nums">
-          {t("strategies.preview.holding", {
-            current: leg.currentWeightBps === null ? "—" : formatPct(leg.currentWeightBps / 100, { digits: 1 }),
-            target: formatPct(leg.targetWeightBps / 100, { digits: 1 }),
-          })}
-        </p>
+          {leg.symbolOut ?? <span className="font-mono text-xs">{assetName}</span>}
+        </h5>
+        <span className="font-medium tabular-nums">{formatUsd(leg.usdValue)}</span>
       </div>
       {leg.error ? (
-        <p className="text-sm text-danger">{leg.error}</p>
+        <p className="text-sm wrap-anywhere text-danger">{leg.error}</p>
       ) : q ? (
-        <div className="flex flex-col gap-1 text-sm">
-          <p>
-            {rich("strategies.preview.expect", {
-              amount: <TokenAmount chain={chain} asset={leg.assetOut} amount={q.expectedOut} className="font-medium" />,
-              dex: dexName(q.dex),
-            })}
-            {q.priceImpactBps !== null && t("strategies.preview.impact", { pct: formatPct(q.priceImpactBps / 100) })}
-          </p>
-          <p className="text-xs text-muted-foreground">
-            {rich("strategies.preview.minimum", { amount: <TokenAmount chain={chain} asset={leg.assetOut} amount={q.minOut} icon={false} /> })}
-          </p>
+        <div className="flex min-w-0 flex-col gap-2">
+          <dl className="grid grid-cols-2 gap-x-3 gap-y-2 text-sm">
+            <div className="min-w-0">
+              <dt className="text-xs text-muted-foreground">{t("strategies.preview.estimate")}</dt>
+              <dd className="font-medium">
+                <TokenAmount chain={chain} asset={leg.assetOut} amount={q.expectedOut} icon={false} className="flex-wrap wrap-anywhere" />
+              </dd>
+            </div>
+            <div className="min-w-0">
+              <dt className="text-xs text-muted-foreground">{t("strategies.preview.minimum")}</dt>
+              <dd>
+                <TokenAmount chain={chain} asset={leg.assetOut} amount={q.minOut} icon={false} className="flex-wrap wrap-anywhere" />
+              </dd>
+            </div>
+            <div className="min-w-0">
+              <dt className="text-xs text-muted-foreground">{t("strategies.preview.venue")}</dt>
+              <dd className="wrap-anywhere">{dexName(q.dex)}</dd>
+            </div>
+            {q.priceImpactBps !== null && (
+              <div className="min-w-0">
+                <dt className="text-xs text-muted-foreground">{t("strategies.preview.priceImpact")}</dt>
+                <dd className="tabular-nums">{formatPct(q.priceImpactBps / 100)}</dd>
+              </div>
+            )}
+          </dl>
           {q.warnings.map((w) => (
-            <p key={w} className="text-xs text-warning">
+            <p key={w} className="text-xs wrap-anywhere text-warning">
               {w}
             </p>
           ))}
           {leg.directBlocked && (
-            <p className="text-xs text-warning">
+            <p className="text-xs wrap-anywhere text-warning">
               {t(policy === "direct_or_forward" ? "strategies.preview.sendOn" : "strategies.preview.waiting", { reason: leg.directBlocked })}
             </p>
           )}
@@ -72,8 +77,25 @@ function LegRow({ leg, chain, policy }: { leg: Leg; chain: Strategy["chain"]; po
       )}
       {/* The executor's own checks on this quote: a leg it would hold back says so, with the reason. */}
       {leg.check && !leg.check.ok && !leg.error && (
-        <p className="text-xs text-warning">{t("strategies.preview.heldBack", { reason: leg.check.reason ?? leg.check.code ?? "" })}</p>
+        <p className="text-xs wrap-anywhere text-warning">{t("strategies.preview.heldBack", { reason: leg.check.reason ?? leg.check.code ?? "" })}</p>
       )}
+      <ExpandableDetails
+        summary={
+          <>
+            {t("strategies.preview.allocation")}
+            <span className="sr-only"> · {assetName}</span>
+          </>
+        }
+        summaryClassName="w-fit text-xs"
+      >
+        <WeightCompare targetBps={leg.targetWeightBps} currentBps={leg.currentWeightBps} />
+        <p className="mt-2 text-xs text-muted-foreground tabular-nums">
+          {t("strategies.preview.holding", {
+            current: leg.currentWeightBps === null ? "—" : formatPct(leg.currentWeightBps / 100, { digits: 1 }),
+            target: formatPct(leg.targetWeightBps / 100, { digits: 1 }),
+          })}
+        </p>
+      </ExpandableDetails>
     </li>
   );
 }
@@ -81,74 +103,86 @@ function LegRow({ leg, chain, policy }: { leg: Leg; chain: Strategy["chain"]; po
 /** Where the batch's output goes and what the whole operation costs in transactions and fees. */
 function DeliveryBlock({ delivery: d }: { delivery: Delivery }) {
   const t = useT();
-  const rows: [string, React.ReactNode][] = [
-    [t("strategies.preview.delivery.network"), CHAINS[d.chain].name],
-    [
-      t("strategies.preview.delivery.source"),
-      <span key="a" className="font-mono text-xs">
-        {shortMiddle(d.source, 6, 5)}
-      </span>,
-    ],
-    [
-      t("strategies.preview.delivery.recipient"),
-      d.recipient ? (
-        <span key="b" className="flex flex-wrap items-baseline justify-end gap-x-1.5">
-          {d.recipientLabel && <span>{d.recipientLabel}</span>}
-          <span className="font-mono text-xs text-muted-foreground">{shortMiddle(d.recipient, 6, 5)}</span>
-        </span>
-      ) : (
-        t("strategies.preview.delivery.stays")
-      ),
-    ],
-    [t("strategies.preview.delivery.swapFee"), formatUsd(d.swapFeeUsd)],
-    ...(d.recipient && d.forwardFeeUsd !== null && d.plan !== "direct"
-      ? ([[t("strategies.preview.delivery.forwardFee"), formatUsd(d.forwardFeeUsd)]] as [string, React.ReactNode][])
-      : []),
-    [t("strategies.preview.delivery.transactions"), String(d.transactions)],
-  ];
   return (
-    <section aria-label={t("strategies.preview.delivery.title")} className="flex flex-col gap-2 rounded-lg border p-3">
-      <h3 className="text-sm font-medium text-muted-foreground">{t("strategies.preview.delivery.title")}</h3>
-      <p className="text-sm">{t(`strategies.preview.delivery.plan.${d.plan}`)}</p>
-      <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
-        {rows.map(([k, v]) => (
-          <div key={k} className="contents">
-            <dt className="text-muted-foreground">{k}</dt>
-            <dd className="text-right tabular-nums">{v}</dd>
-          </div>
-        ))}
+    <section aria-label={t("strategies.preview.delivery.title")} className="flex min-w-0 flex-col gap-3">
+      <h4 className="text-base font-semibold">{t("strategies.preview.delivery.title")}</h4>
+      <dl className="grid min-w-0 grid-cols-2 gap-x-3 gap-y-3 text-sm">
+        <div className="col-span-2 min-w-0">
+          <dt className="text-xs text-muted-foreground">{t("strategies.preview.delivery.network")}</dt>
+          <dd className="font-medium">{CHAINS[d.chain].name}</dd>
+        </div>
+        <div className="min-w-0">
+          <dt className="text-xs text-muted-foreground">{t("strategies.preview.delivery.source")}</dt>
+          <dd data-private className="font-mono text-xs wrap-anywhere">
+            {shortMiddle(d.source, 6, 5)}
+          </dd>
+        </div>
+        <div className="min-w-0">
+          <dt className="text-xs text-muted-foreground">{t("strategies.preview.delivery.recipient")}</dt>
+          <dd className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 wrap-anywhere">
+            {d.plan !== "none" && d.recipient ? (
+              <>
+                {d.recipientLabel && <span>{d.recipientLabel}</span>}
+                <span data-private className="font-mono text-xs text-muted-foreground">
+                  {shortMiddle(d.recipient, 6, 5)}
+                </span>
+              </>
+            ) : (
+              t("strategies.preview.delivery.stays")
+            )}
+          </dd>
+        </div>
       </dl>
-      <p className="text-xs text-muted-foreground">
-        {d.recipient && d.plan !== "none" ? `${t("strategies.preview.delivery.forwardFeeNote")} ` : ""}
-        {t("strategies.preview.delivery.transactionsNote")}
-        {d.setupTransactions ? ` ${t("strategies.preview.delivery.setupNote")}` : ""}
-      </p>
+      {d.plan !== "none" && <p className="text-sm text-muted-foreground">{t(`strategies.preview.delivery.plan.${d.plan}`)}</p>}
+      <ExpandableDetails summary={t("strategies.preview.delivery.costDetails")} className="border-t border-border/70 pt-3">
+        <dl className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-1.5 text-sm">
+          <dt className="text-muted-foreground">{t("strategies.preview.delivery.swapFee")}</dt>
+          <dd className="text-right tabular-nums">{formatUsd(d.swapFeeUsd)}</dd>
+          {d.recipient && d.forwardFeeUsd !== null && d.plan === "forward" && (
+            <>
+              <dt className="text-muted-foreground">{t("strategies.preview.delivery.forwardFee")}</dt>
+              <dd className="text-right tabular-nums">{formatUsd(d.forwardFeeUsd)}</dd>
+            </>
+          )}
+        </dl>
+        {d.recipient && d.plan !== "none" && <p className="mt-2 text-xs text-muted-foreground">{t("strategies.preview.delivery.forwardFeeNote")}</p>}
+        {d.setupTransactions ? <p className="mt-2 text-xs text-muted-foreground">{t("strategies.preview.delivery.setupNote")}</p> : null}
+      </ExpandableDetails>
     </section>
   );
 }
 
 /** What the next batch would buy right now: legs, weights and live quotes. */
-export function StrategyPreview({ strategy }: { strategy: Strategy }) {
+export function StrategyPreview({ strategy, dirty }: { strategy: Strategy; dirty: boolean }) {
   const t = useT();
-  const rich = useRich();
   const preview = useStrategyPreview();
   const { mutate } = preview;
   useEffect(() => mutate(strategy.id), [mutate, strategy.id]);
 
   const data = preview.data;
   const feePct = data && data.feeEstimateUsd !== null && data.totalUsd ? (data.feeEstimateUsd / data.totalUsd) * 100 : null;
+  // A batch-wide estimate can be compared to a shared limit, or to the limit for its only buy.
+  const compareFee = data && (data.legs.length === 1 || (strategy.feePolicy && strategy.feePolicy !== "individual"));
+  const aboveLimit = compareFee && data.status !== "ready" && feePct !== null && feePct > strategy.maxFeePct;
+  const marketClosed = data?.blockingReasons?.includes("MARKET_CLOSED");
   return (
-    <div className="flex flex-col gap-4">
-      <div className="flex items-center justify-between gap-3">
-        <p className="text-sm text-muted-foreground">
-          {rich("strategies.preview.intro", { batch: <Hint term="batch">{t("strategies.preview.introTerm")}</Hint> })}
-        </p>
-        <Button variant="outline" size="sm" onClick={() => mutate(strategy.id)} disabled={preview.isPending}>
+    <div className="flex min-w-0 flex-col gap-4">
+      <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
+        <div className="min-w-0 flex-1 basis-52">
+          <h3 className="text-xl font-semibold tracking-tight sm:text-2xl">{t("strategies.overview.previewTitle")}</h3>
+          <p className="mt-1 text-sm text-muted-foreground">{t("strategies.preview.intro")}</p>
+        </div>
+        <Button variant="outline" size="sm" className="shrink-0" onClick={() => mutate(strategy.id)} disabled={preview.isPending}>
           {preview.isPending ? <Spinner data-icon="inline-start" /> : <RefreshCwIcon data-icon="inline-start" />}
           {t("strategies.preview.refresh")}
         </Button>
       </div>
-      {preview.isPending && !data ? (
+      {dirty && (
+        <Alert variant="info">
+          <AlertDescription>{t("strategies.dialog.unsaved")}</AlertDescription>
+        </Alert>
+      )}
+      {(preview.isIdle || preview.isPending) && !data ? (
         <div className="flex flex-col gap-2" role="status" aria-label={t("strategies.preview.asking")}>
           <Skeleton className="h-16 w-full" />
           <Skeleton className="h-28 w-full" />
@@ -157,54 +191,81 @@ export function StrategyPreview({ strategy }: { strategy: Strategy }) {
         <ErrorState error={preview.error} onRetry={() => mutate(strategy.id)} title={t("strategies.preview.buildError")} />
       ) : data ? (
         <>
-          <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-lg border bg-border">
-            <div className="flex flex-col gap-0.5 bg-card p-3">
+          <div className="empty:hidden">
+            {aboveLimit && (
+              <Alert variant="warning">
+                <AlertTitle>{t("strategies.preview.feeLimitTitle")}</AlertTitle>
+                <AlertDescription>{t("strategies.preview.feeAbove", { pct: formatPct(strategy.maxFeePct, { digits: 1 }) })}</AlertDescription>
+              </Alert>
+            )}
+            {data.status === "waiting" && (
+              <Alert variant="info">
+                <AlertTitle>{t("financialStatus.waiting")}</AlertTitle>
+                <AlertDescription>
+                  {marketClosed
+                    ? t("strategies.preview.waitMarket", { when: data.nextCheckAt ? formatDateTime(data.nextCheckAt) : "—" })
+                    : t("strategies.preview.notYetCalm")}
+                  {data.waitingReason && !marketClosed && (
+                    <ExpandableDetails summary={t("wallets.transfer.technicalDetails")} className="mt-1.5" summaryClassName="text-xs">
+                      <span className="block font-mono text-xs wrap-anywhere text-muted-foreground">{data.waitingReason}</span>
+                    </ExpandableDetails>
+                  )}
+                </AlertDescription>
+              </Alert>
+            )}
+            {data.status === "ready" && (
+              <Alert variant="success">
+                <AlertTitle>{t("strategies.preview.ready")}</AlertTitle>
+              </Alert>
+            )}
+          </div>
+
+          <dl className="grid min-w-0 grid-cols-2 gap-x-4 gap-y-3 border-y border-border/70 py-3.5 @min-[36rem]/preview:grid-cols-3">
+            <div className="min-w-0">
               <dt className="text-xs text-muted-foreground">{t("strategies.preview.size")}</dt>
-              <dd className="text-lg font-semibold tabular-nums">{formatUsd(data.totalUsd)}</dd>
+              <dd className="text-2xl leading-tight font-semibold wrap-anywhere tabular-nums">{formatUsd(data.totalUsd)}</dd>
             </div>
-            <div className="flex flex-col gap-0.5 bg-card p-3">
+            <div className="min-w-0">
               <dt className="text-xs text-muted-foreground">{t("strategies.preview.fee")}</dt>
-              <dd className="text-lg font-semibold tabular-nums">
-                {formatUsd(data.feeEstimateUsd)}
+              <dd className="flex flex-wrap items-baseline gap-x-2">
+                <span className="text-2xl leading-tight font-semibold wrap-anywhere tabular-nums">{formatUsd(data.feeEstimateUsd)}</span>
                 {feePct !== null && (
-                  <span className="ml-1.5 text-xs font-normal text-muted-foreground">
-                    {t("strategies.preview.feeShare", { pct: formatPct(feePct, { digits: 1 }) })}
-                  </span>
+                  <span className="text-xs text-muted-foreground">{t("strategies.preview.feeShare", { pct: formatPct(feePct, { digits: 1 }) })}</span>
                 )}
               </dd>
             </div>
+            {data.delivery && (
+              <div className="min-w-0">
+                <dt className="text-xs text-muted-foreground">{t("strategies.preview.delivery.transactions")}</dt>
+                <dd className="flex flex-wrap items-baseline gap-x-2">
+                  <span className="text-2xl leading-tight font-semibold tabular-nums">{data.delivery.transactions}</span>
+                  <span className="text-xs text-muted-foreground">{t("strategies.preview.delivery.transactionsNote")}</span>
+                </dd>
+              </div>
+            )}
           </dl>
-          {feePct !== null && feePct > strategy.maxFeePct && (
-            <Alert variant="warning">
-              <AlertDescription>{t("strategies.preview.feeAbove", { pct: formatPct(strategy.maxFeePct, { digits: 1 }) })}</AlertDescription>
-            </Alert>
-          )}
-          {data.status === "waiting" && (
-            // Waiting is a normal state: why, that the money is kept, and when it is checked again; the legs below are for information.
-            <Alert variant="info">
-              <AlertDescription>
-                {data.blockingReasons?.includes("MARKET_CLOSED")
-                  ? t("strategies.preview.waitMarket", { when: data.nextCheckAt ? formatDateTime(data.nextCheckAt) : "—" })
-                  : t("strategies.preview.notYetCalm")}
-                {data.legs.length > 0 && <span className="block text-muted-foreground">{t("strategies.preview.informational")}</span>}
-                {data.waitingReason && !data.blockingReasons?.includes("MARKET_CLOSED") && (
-                  <ExpandableDetails summary={t("wallets.transfer.technicalDetails")} className="mt-1.5" summaryClassName="text-xs">
-                    <span className="block font-mono text-xs break-words text-muted-foreground [overflow-wrap:anywhere]">{data.waitingReason}</span>
-                  </ExpandableDetails>
-                )}
-              </AlertDescription>
-            </Alert>
-          )}
-          {data.delivery && <DeliveryBlock delivery={data.delivery} />}
-          {data.legs.length === 0 ? (
-            <p className="rounded-lg border border-dashed p-4 text-sm text-muted-foreground">{t("strategies.preview.nothing")}</p>
-          ) : (
-            <ul className="flex flex-col gap-2">
-              {data.legs.map((leg) => (
-                <LegRow key={leg.assetOut} leg={leg} chain={strategy.chain} policy={data.delivery?.policy} />
-              ))}
-            </ul>
-          )}
+
+          <div className={cn("grid min-w-0 gap-4", data.delivery && "@min-[40rem]/preview:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] @min-[40rem]/preview:gap-6")}>
+            <section aria-label={t("strategies.preview.buys")} className="min-w-0">
+              <h4 className="text-base font-semibold">{t("strategies.preview.buys")}</h4>
+              {data.legs.length === 0 ? (
+                <p className="pt-2 text-sm text-muted-foreground">
+                  {t(data.status === "empty" || data.totalUsd === 0 ? "strategies.preview.nothing" : "strategies.preview.noPlan")}
+                </p>
+              ) : (
+                <ul className="divide-y divide-border/70">
+                  {data.legs.map((leg) => (
+                    <LegRow key={leg.assetOut} leg={leg} chain={strategy.chain} policy={data.delivery?.policy} />
+                  ))}
+                </ul>
+              )}
+            </section>
+            {data.delivery && (
+              <div className="min-w-0 border-t border-border/70 pt-4 @min-[40rem]/preview:border-s @min-[40rem]/preview:border-t-0 @min-[40rem]/preview:ps-6 @min-[40rem]/preview:pt-0">
+                <DeliveryBlock delivery={data.delivery} />
+              </div>
+            )}
+          </div>
         </>
       ) : null}
     </div>

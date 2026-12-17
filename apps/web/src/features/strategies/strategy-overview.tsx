@@ -1,5 +1,5 @@
-import { useEffect, useRef } from "react";
-import { ArrowUpRightIcon, CircleDollarSignIcon, InfoIcon, WalletIcon, XIcon } from "lucide-react";
+import { useEffect, useRef, type Ref } from "react";
+import { ArrowLeftIcon, ArrowRightIcon, CircleCheckIcon, CircleDollarSignIcon, InfoIcon, WalletIcon } from "lucide-react";
 import { CASH, type Basket, type Strategy } from "@diversify/shared";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
@@ -17,7 +17,7 @@ import { DestinationAvatar } from "@/components/common/destination-avatar";
 import { useAddressBook } from "@/hooks/use-address-book";
 import { useNextSplit, useStrategyReadiness } from "@/hooks/use-strategies";
 import { formatDateTime, formatPct, formatUsd, shortMiddle, timeUntil } from "@/lib/format";
-import { useT } from "@/lib/i18n";
+import { useRich, useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { BasketHistory } from "./basket-history";
 import { activeBasketOf, BasketMix } from "./basket-mix";
@@ -53,18 +53,18 @@ function AssetPreview({ chain, assets }: { chain: Strategy["chain"]; assets: rea
   return (
     <ul
       aria-label={t("strategies.overview.assets")}
-      className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs font-normal tracking-normal text-muted-foreground"
+      className="flex min-h-7 flex-wrap items-center gap-x-3 gap-y-2 text-xs font-medium tracking-normal text-foreground"
     >
       {assets.slice(0, limit).map(({ token, symbol }) => (
         <li key={token} className="min-w-0">
           {token === CASH ? (
             <span className="inline-flex items-center gap-1.5">
-              <CircleDollarSignIcon aria-hidden="true" className="size-4 shrink-0" />
+              <CircleDollarSignIcon aria-hidden="true" className="size-5 shrink-0" />
               {t("baskets.bar.stablecoins")}
             </span>
           ) : symbol ? (
             <span className="inline-flex min-w-0 items-center gap-1.5 font-medium">
-              <TokenIcon chain={chain} asset={token} symbol={symbol} size="xs" />
+              <TokenIcon chain={chain} asset={token} symbol={symbol} size="sm" />
               <span>{symbol}</span>
             </span>
           ) : (
@@ -73,7 +73,7 @@ function AssetPreview({ chain, assets }: { chain: Strategy["chain"]; assets: rea
         </li>
       ))}
       {remaining > 0 && (
-        <li>
+        <li className="text-[0.6875rem] font-normal text-muted-foreground">
           <span aria-hidden="true">+{remaining}</span>
           <span className="sr-only">{t("strategies.cards.more", { count: remaining })}</span>
         </li>
@@ -88,6 +88,7 @@ function AssetPreview({ chain, assets }: { chain: Strategy["chain"]; assets: rea
  */
 function StrategySummary({ strategy, baskets }: { strategy: Strategy; baskets: Basket[] }) {
   const t = useT();
+  const rich = useRich();
   const { state } = strategy;
   const readiness = useStrategyReadiness(strategy.id);
   const target = potTarget(strategy);
@@ -129,16 +130,26 @@ function StrategySummary({ strategy, baskets }: { strategy: Strategy; baskets: B
             ) : (
               "—"
             )
+          ) : total === 0 ? (
+            <span className="text-sm font-normal text-muted-foreground">—</span>
           ) : (
-            <>
-              {ready}
-              <span className="text-muted-foreground">/{total}</span>
-            </>
+            <span className="flex flex-wrap items-baseline gap-x-2 text-sm font-normal tracking-normal text-muted-foreground">
+              <span>
+                {rich("strategies.overview.readyCount", {
+                  ready: <span className="text-2xl font-semibold tracking-tight text-foreground">{ready}</span>,
+                  total,
+                })}
+              </span>
+              {ready === total && <CircleCheckIcon aria-hidden="true" className="size-4 shrink-0 self-center text-success" />}
+            </span>
           )}
         </Metric>
         <Metric label={t("strategies.overview.assets")}>
-          {total ?? "—"}
-          {assets && assets.length > 0 && <AssetPreview chain={strategy.chain} assets={assets} />}
+          {assets && assets.length > 0 ? (
+            <AssetPreview chain={strategy.chain} assets={assets} />
+          ) : (
+            <span className="text-sm font-normal text-muted-foreground">{assets ? t("home.brief.noBasket") : "—"}</span>
+          )}
         </Metric>
         <Metric label={t("strategies.overview.mode")}>
           <span className="block text-base leading-snug font-semibold tracking-normal">{scheduleWords(strategy.schedule)}</span>
@@ -198,7 +209,17 @@ function StrategySummary({ strategy, baskets }: { strategy: Strategy; baskets: B
  * What the next buy does: its amount, the tokens as icons, and the split in one line ("20 assets · 5% each") or as a compact bar
  * when the shares differ. The basket's full list and history on request; the dry run is one link away.
  */
-function NextBuy({ strategy, baskets, onPreview }: { strategy: Strategy; baskets: Basket[]; onPreview: () => void }) {
+function NextBuy({
+  strategy,
+  baskets,
+  onPreview,
+  previewTrigger,
+}: {
+  strategy: Strategy;
+  baskets: Basket[];
+  onPreview: () => void;
+  previewTrigger: Ref<HTMLButtonElement>;
+}) {
   const t = useT();
   const split = useNextSplit(strategy.id);
   const basket = activeBasketOf(strategy, baskets);
@@ -253,9 +274,9 @@ function NextBuy({ strategy, baskets, onPreview }: { strategy: Strategy; baskets
           </p>
         </div>
       )}
-      <Button variant="link" size="sm" className="h-auto self-start p-0" onClick={onPreview}>
+      <Button ref={previewTrigger} variant="link" size="sm" className="h-auto self-start p-0" onClick={onPreview}>
         {t("strategies.overview.previewNext")}
-        <ArrowUpRightIcon data-icon="inline-end" />
+        <ArrowRightIcon data-icon="inline-end" />
       </Button>
       <ExpandableDetails summary={t("strategies.overview.basketDetails")} className="border-t pt-3">
         <div className="flex flex-col gap-4">
@@ -342,21 +363,40 @@ interface Props {
 /** The strategy at a glance: the summary, the next buy, the latest buys, where they go, whether the basket is ready, and a dry run on request. */
 export function StrategyOverview({ strategy, baskets, previewOpen, onPreviewOpenChange, dirty }: Props) {
   const t = useT();
-  const preview = useRef<HTMLElement>(null);
-  const openedAtStart = useRef(previewOpen);
-  // Opened from the "Preview next batch" menu item: bring the dry run into view.
+  const backButton = useRef<HTMLButtonElement>(null);
+  const previewTrigger = useRef<HTMLButtonElement>(null);
+  const focusTarget = useRef<"preview" | "trigger" | null>(null);
   useEffect(() => {
-    if (openedAtStart.current) preview.current?.scrollIntoView({ block: "start" });
-  }, []);
-  function openPreview() {
-    onPreviewOpenChange(true);
-    requestAnimationFrame(() => preview.current?.scrollIntoView({ block: "start", behavior: "smooth" }));
+    const target = focusTarget.current;
+    focusTarget.current = null;
+    if (!previewOpen && target === "trigger") previewTrigger.current?.focus();
+    if (previewOpen && (target === "preview" || document.activeElement?.getAttribute("role") !== "tab")) {
+      backButton.current?.focus();
+    }
+  }, [previewOpen]);
+
+  function showPreview(open: boolean) {
+    focusTarget.current = open ? "preview" : "trigger";
+    onPreviewOpenChange(open);
   }
+
+  if (previewOpen) {
+    return (
+      <section aria-label={t("strategies.overview.previewTitle")} className="@container/preview min-w-0">
+        <Button ref={backButton} variant="ghost" size="sm" className="-ms-2 mb-2" onClick={() => showPreview(false)}>
+          <ArrowLeftIcon data-icon="inline-start" />
+          {t("common.back")}
+        </Button>
+        <StrategyPreview strategy={strategy} dirty={dirty} />
+      </section>
+    );
+  }
+
   return (
     <div className="@container/strategy flex min-w-0 flex-col gap-5">
       <StrategySummary strategy={strategy} baskets={baskets} />
       <div className={cn("grid min-w-0 gap-4 @min-[44rem]/strategy:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] @min-[44rem]/strategy:gap-6", SECTION_LINE)}>
-        <NextBuy strategy={strategy} baskets={baskets} onPreview={openPreview} />
+        <NextBuy strategy={strategy} baskets={baskets} onPreview={() => showPreview(true)} previewTrigger={previewTrigger} />
         <section aria-label={t("strategies.cards.lastBuys")} className={cn("min-w-0", COLUMN_LINE)}>
           <LastBuys
             strategy={strategy}
@@ -375,20 +415,6 @@ export function StrategyOverview({ strategy, baskets, previewOpen, onPreviewOpen
           <DeliveryCard strategy={strategy} />
         </div>
       </div>
-      {previewOpen && (
-        <section ref={preview} aria-label={t("strategies.overview.previewTitle")} className={cn(BLOCK, SECTION_LINE, "scroll-mt-2")}>
-          <div className="flex items-start justify-between gap-3">
-            <div className="flex min-w-0 flex-col gap-0.5">
-              <Heading>{t("strategies.overview.previewTitle")}</Heading>
-            </div>
-            <Button variant="ghost" size="icon-sm" onClick={() => onPreviewOpenChange(false)} aria-label={t("strategies.overview.previewHide")}>
-              <XIcon />
-            </Button>
-          </div>
-          {dirty && <p className="text-sm text-muted-foreground">{t("strategies.dialog.unsaved")}</p>}
-          <StrategyPreview strategy={strategy} />
-        </section>
-      )}
     </div>
   );
 }
