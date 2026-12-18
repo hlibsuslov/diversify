@@ -1,5 +1,26 @@
 # HANDOFF
 
+## 2026-12-19 00:05 — Claude Code (Opus 5.5), `feat/error-codes`: коды ошибок DVF (#67)
+
+**Что сделано**
+- Каталог `packages/shared/src/error-codes.ts` (zod): 43 кода `DVF-<BUY|FND|TX|BRG|RPC|PRV|GEN>-NNN`, у каждого тип, этап,
+  повторяется ли сам, название, смысл, что делать. API для #68: `ERROR_CODES`, `errorCodeInfo`, `classifyError`, `errorCodeOf`,
+  `redactSecrets` (перенесён в shared, сервер реэкспортирует; теперь режет и `wss://`, и `user:pass@`).
+- Классификатор: сначала тексты площадок и программ (Jupiter 6001 = проскальзывание, «No routes found» = нет маршрута, Kyber 4008/4011,
+  Relay AMOUNT_TOO_LOW, 429 агрегатора = PRV, а не RPC), затем код движка, затем общие тексты. Тесты на реальных строках и ошибках.
+- Код выводится, а не хранится: `Execution.dvfCode`, `BridgeOp.dvfCode` (RECOVERY_REQUIRED = DVF-BRG-005). Ретраи и деньги не тронуты.
+- Панель: чип с кодом рядом с ошибкой (детали операции, шаги пачки, перевод) ведёт на `/help/errors#<код>`; страница справки по
+  областям, en из каталога, uk в `features/help/error-code-text.ts`. Telegram: «DVF-… · причина» (без DVF-GEN-000). MCP: код в строках.
+- Проверки: ci:lint, typecheck; server 3060/3061 (data-files падает по таймауту и на main — нагрузка машины), web 886, mcp 204,
+  e2e mock+mobile 222/222; браузер 360 и 1280, консоль чистая (`docs/media/error-codes/`).
+
+**Что дальше**
+- #68 (MCP) строит инструменты чтения каталога на этом API.
+- Если код окажется неточным на проде — добавить правило с реальной строкой и тест.
+
+**Открытые вопросы**
+- Нет.
+
 ## 2026-12-18 23:10 — Claude Code (Opus 5.5), `feat/error-codes`: дизайн кодов ошибок (#67)
 
 **Что сделано**

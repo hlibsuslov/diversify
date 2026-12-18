@@ -84,11 +84,15 @@ executor, and rows recorded before this change get a code too. The engine's deci
 not read it.
 
 - API: `Execution.dvfCode` and `BridgeOp.dvfCode` (null when there is no error), computed in `publicExecution` and
-  `publicBridgeOp`. A batch preview leg's error gets `errorCode` the same way.
+  `publicBridgeOp`. A transfer waiting in `RECOVERY_REQUIRED` reads `DVF-BRG-005` whatever its last error. A success or a
+  cancel has no code. The panel and MCP classify a batch preview leg's error themselves with the same function.
 - Panel: the code is shown as a small monospace chip next to the error text, linking to `/help/errors#<code>`. The help page
-  lists every code with its title, what it means and what to do.
-- Telegram: failure lines read `DVF-BUY-001 · <reason>`. Only the text changes; no flow, button or command.
-- MCP: execution and transfer lines carry the code; a failed tool call's error keeps its HTTP code and adds nothing new here.
+  lists every code with its title, what it means and what to do (English from the catalog, Ukrainian from
+  `apps/web/src/features/help/error-code-text.ts`).
+- Telegram: failure lines read `DVF-BUY-001 · <reason>` (failed buys, failed or stuck transfers, a chain's error in the
+  status). `DVF-GEN-000` is left out there: it would only make the line longer. Only the text changes; no flow, button or command.
+- MCP: execution lines and batch preview legs carry the code; a failed tool call's error keeps its HTTP code and adds nothing
+  new here.
   Tools to read the catalog are #68's.
 
 ## Risks
