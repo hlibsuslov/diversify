@@ -15,6 +15,7 @@ import { useLookups } from "@/hooks/use-lookups";
 import { useStrategies } from "@/hooks/use-strategies";
 import { formatDayHeader } from "@/lib/format";
 import { useT, type MessageKey } from "@/lib/i18n";
+import { cn } from "@/lib/utils";
 import { dayName, groupByDay, type Lookups } from "./activity-model";
 import { BatchDetails, EntryDetails } from "./activity-details";
 import { ActivityFilters, ANY, TYPES } from "./activity-filters";
@@ -100,7 +101,7 @@ export default function ActivityPage() {
   return (
     <>
       <PageTitle>{t("nav.activity")}</PageTitle>
-      <div className={PAGE_COLUMN.feed}>
+      <div className={cn(PAGE_COLUMN.feed, showLog && "gap-2 md:gap-3")}>
         <div className="flex flex-col gap-4">
           <PageHead
             nav={
