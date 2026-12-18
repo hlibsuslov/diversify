@@ -398,6 +398,44 @@ describe("the owner's switches", () => {
     expect(eth.signed).toHaveLength(0);
   });
 
+  it("end a transfer whose approval is mined and whose deposit was never signed, once its order expires while a switch is off: credits back", async () => {
+    const { id } = await started();
+    await step(id);
+    eth.confirm(eth.last().hash);
+    store().updateSettings({ crossChain: { ...store().getSettings().crossChain, autoLanes: false } });
+    expect((await step(id)).state).toBe("SOURCE_SUBMITTED"); // waits while its order is good: the owner may turn it back on
+    clock.now += 3_600_000;
+    const failed = await step(id);
+    expect(failed.state).toBe("FAILED");
+    expect(failed.error).toMatch(/nothing was deposited/);
+    expect(eth.labels()).toEqual(["approve"]);
+    expect(credits().filter((c) => c.batch_id === `lane:${id}`)).toHaveLength(0);
+  });
+
+  it("drop a deposit signed and held back once its order expires, even while the stop is still on", async () => {
+    const { id } = await started();
+    await step(id);
+    eth.confirm(eth.last().hash);
+    await step(id);
+    eth.afterSign = () => store().updateSettings({ killSwitch: true });
+    await step(id);
+    eth.afterSign = null;
+    const hash = eth.last().hash;
+    clock.now += 3_600_000;
+    const failed = await step(id);
+    expect(failed.state).toBe("FAILED");
+    expect(failed.error).toMatch(/never sent/);
+    expect(eth.sent).not.toContain(hash);
+  });
+
+  it("sign nothing for a strategy that was closed after its transfer was approved", async () => {
+    const { id } = await started();
+    store().setStrategyLifecycle(w.strategy.id, "closing");
+    const waiting = await step(id);
+    expect(waiting.note).toMatch(/strategy is not active/);
+    expect(eth.signed).toHaveLength(0);
+  });
+
   it("let a transfer already under way finish when automatic lane transfers are turned off (it only needs live, the stop off and the vault)", async () => {
     const { id } = await started();
     await toPending(id);

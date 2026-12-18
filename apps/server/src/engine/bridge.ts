@@ -546,6 +546,15 @@ export class BridgeEngine {
           );
         }
         const blocked = this.startBlocker(fresh);
+        if (blocked && this.laneOrderExpiring(fresh)) {
+          // Turning a switch off never strands money: with no deposit out and its order gone, the transfer ends and its credits return.
+          return this.move(
+            fresh,
+            ["SOURCE_SUBMITTED"],
+            { state: "FAILED", error: `Stopped (${blocked}) until its Relay order expired; nothing was deposited.` },
+            "warn",
+          );
+        }
         if (blocked) return this.wait(fresh, `Waiting: ${blocked}`, 30_000);
         return this.signNextSource(fresh);
       }
@@ -866,13 +875,12 @@ export class BridgeEngine {
     const driver = this.deps.chains.get(side === "source" ? op.sourceChain : op.destChain);
     if (record.state === "signed") {
       // First send: the switches are checked again (the emergency stop may have gone on since the signature). The transaction waits, signed.
+      // An unsent deposit whose order has expired is dropped first, whatever the switches say: waiting for them would strand its money.
+      if (record.sentAt === undefined && (await this.dropUnsentLaneDeposit(op, side, record))) return;
       const blocked = side === "source" ? this.startBlocker(op) : this.signingBlocker();
       if (blocked) return void this.wait(op, `Signed, not sent: ${blocked}`, 10_000);
       // From the first attempt on a node may hold it, whatever the call answers: the mark is stored before the call.
-      if (record.sentAt === undefined) {
-        if (await this.dropUnsentLaneDeposit(op, side, record)) return;
-        op = this.markTx(op, side, record.signed.hash, { sentAt: this.now() });
-      }
+      if (record.sentAt === undefined) op = this.markTx(op, side, record.signed.hash, { sentAt: this.now() });
     }
     await driver.broadcast(record.signed);
     this.markTx(op, side, record.signed.hash, { state: "submitted", lastBroadcastAt: this.now() });
@@ -887,7 +895,7 @@ export class BridgeEngine {
   private async dropUnsentLaneDeposit(op: BridgeOpRow, side: Side, record: BridgeTxRecord): Promise<boolean> {
     const lane = op.plan.lane;
     if (op.kind !== "lane" || side !== "source" || !lane || record.label !== this.moneyLabel(op) || record.sentAt !== undefined) return false;
-    if (this.now() / 1000 < lane.quote.expiresAt - LANE_SEND_MARGIN_SEC) return false;
+    if (!this.laneOrderExpiring(op)) return false;
     const status = await this.deps.chains.get(op.sourceChain).getTxStatus(record.signed);
     if (status.state !== "pending" && status.state !== "expired") return false;
     this.markTx(op, side, record.signed.hash, { state: "expired" });
@@ -946,11 +954,19 @@ export class BridgeEngine {
   // ------------------------------------------------------------------ helpers
 
   /** Starting a new bridge needs the owner's flag and the switches; finishing one already underway needs only the switches. */
-  private startBlocker(op: Pick<BridgeOpRow, "kind">): string | null {
+  private startBlocker(op: Pick<BridgeOpRow, "kind" | "strategyId">): string | null {
     const cc = this.store.getSettings().crossChain;
     if (!cc.enabled) return "cross-chain execution is off (Settings)";
     if (op.kind === "lane" && !cc.autoLanes) return "automatic lane transfers are off (Settings)";
+    // The funder starts transfers for active strategies only; one closed after that signs nothing more (lifecycle.ts waits for it).
+    if (op.kind === "lane" && (!op.strategyId || this.store.getStrategy(op.strategyId)?.lifecycle !== "active")) return "the strategy is not active";
     return this.signingBlocker();
+  }
+
+  /** A lane transfer whose Relay order expires within the send margin: nothing may be signed or sent for it any more. */
+  private laneOrderExpiring(op: BridgeOpRow): boolean {
+    const lane = op.plan.lane;
+    return op.kind === "lane" && lane !== undefined && this.now() / 1000 >= lane.quote.expiresAt - LANE_SEND_MARGIN_SEC;
   }
 
   /** The label of the transaction that moves this operation's money; the burn's when its adapter is not installed (the error path must not throw). */
