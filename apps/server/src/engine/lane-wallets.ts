@@ -66,10 +66,10 @@ export const LANE_WALLET_STATUS: Record<LaneWalletErrorCode, number> = {
  * changes for a strategy on one chain: it gets no lanes. A lane that exists is never touched: its wallet holds money and history.
  *
  * The wallets come from the recovery phrase like the strategy's own, so every lane's money is recoverable from it:
- * EVM lanes take the primary wallet's account (the same address on Ethereum and BNB Smart Chain); a Solana lane takes that account
- * too when its address is free, else the next free one. Needs the vault unlocked, and a primary wallet that is itself derived
- * from the phrase (a vault contract or an imported key can't have siblings). Call inside the transaction that saves what
- * made the strategy multi-chain, so a refusal leaves nothing half done.
+ * EVM lanes take the primary wallet's account (the same address on Ethereum and BNB Smart Chain) unless another strategy has that
+ * address there; a Solana lane takes that account too when its address is free, else the next free one. Needs the vault unlocked,
+ * and a primary wallet that is itself derived from the phrase (a vault contract or an imported key can't have siblings). Call
+ * inside the transaction that saves what made the strategy multi-chain, so a refusal leaves nothing half done.
  */
 export function ensureLaneWallets(app: App, s: StrategyRow): Lane[] {
   const chains = strategyChains(app.store, s);
@@ -92,13 +92,13 @@ export function ensureLaneWallets(app: App, s: StrategyRow): Lane[] {
       continue;
     }
     if (!app.chains.enabled(chain)) throw new LaneWalletError("chain_disabled", `${CHAINS[chain].name} is disabled on this server (DIVERSIFY_CHAINS)`);
-    app.store.addLane(s.id, chain, walletOn(app, primary, primary.hdIndex, chain).id);
+    app.store.addLane(s.id, chain, walletOn(app, s.id, primary, primary.hdIndex, chain).id);
   }
   return app.store.lanesOf(s);
 }
 
 /** The strategy's wallet on `chain`: an existing seed wallet with the address its account has there, or a new one. */
-function walletOn(app: App, primary: WalletRow, primaryIndex: number, chain: ChainKey): WalletRow {
+function walletOn(app: App, strategyId: string, primary: WalletRow, primaryIndex: number, chain: ChainKey): WalletRow {
   if (!app.vault.unlocked)
     throw new LaneWalletError(
       "vault_locked",
@@ -134,9 +134,11 @@ function walletOn(app: App, primary: WalletRow, primaryIndex: number, chain: Cha
         `The address this strategy would use on ${CHAINS[chain].name} (${same.address}) is already a ${same.role === "deposit" ? "wallet whose key is not derived from the recovery phrase" : `${same.role} wallet`}`,
         "Remove that wallet, or keep the basket on one chain.",
       );
-    return same;
+    // A wallet another strategy runs on (as its own or a lane's) is never shared: one deposit there would credit both.
+    if (!app.store.strategiesOnWallet(same.id).some((x) => x.id !== strategyId)) return same;
   }
-  // Another chain family: that account's address is another strategy's already, so the lane takes the next free account.
+  // That account's address is taken on this chain (another family, or another strategy's wallet), so the lane takes the next free
+  // account.
   for (let index = nextHdIndex(app, chain), skips = 0; ; index++, skips++) {
     k = attempt(index);
     if (!onChain(k.address)) return insert(k);

@@ -230,8 +230,17 @@ export class BatchScheduler {
     // A strategy with lanes runs once per lane, each on its own view (engine/lanes.ts); one on a single chain runs as it always did.
     const views = s.lane ? [] : laneViews(this.store, s);
     if (views.length === 0) return this.runLane(s, force);
+    // One lane failing doesn't hold back the others; the first failure is reported once every lane has had its turn.
     const created: string[] = [];
-    for (const view of views) created.push(...(await this.runLane(view, force)));
+    let failure: unknown = null;
+    for (const view of views) {
+      try {
+        created.push(...(await this.runLane(view, force)));
+      } catch (err) {
+        failure ??= err;
+      }
+    }
+    if (failure !== null) throw failure;
     return created;
   }
 
