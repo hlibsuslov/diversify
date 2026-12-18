@@ -82,6 +82,17 @@
   (no route, TOKEN_NOT_TRADABLE, quote_rejected, token account); строка NO_SELL_ROUTE уточнена; #64 → #72; комментарий `liquidity.status`.
 - Группа readiness `no_route` называется «No market here» (en/uk); thin-совет readiness без обещания «частями» (только после замера).
 - «Edit basket» и сеть берутся из корзины, где лежит токен (ротация корзин), без ссылки, если токены в разных корзинах.
+## 2026-12-19 00:30 — Claude Code (Opus 5.5), `feat/batch-progress`: правки по ревью PR #73
+
+**Что сделано**
+- Лента читает настройки и транзакции «в пути» один раз на запрос (`summaryContext`), а не на каждую пачку.
+- Аварийная остановка точнее: `kill_switch` — только `pending`-покупка при включённой остановке, `held` и покупка, которую
+  остановка припарковала у подписи («Not signed: …» / «Signed, not sent: …», последняя больше не считается «подтверждается»).
+  `quoted`/`simulated` при остановке показываются как «покупается» (executor доводит их до подписи).
+- Новая причина `wallet_busy`: шаг пора делать, но у кошелька есть чужая транзакция, которая может быть в сети. Захват кошелька
+  мостом/фандером (память executor'а, `walletsHeldByOthers`) отсюда не виден — отмечено в коде.
+- Тест среза в реальном порядке (пауза до подписи, возврат после подтверждения); тесты на остановку и `wallet_busy`.
+- Док: `held` охраняет повторную отправку и проверку expire; отправленная транзакция опрашивается раз в ~1.5 с, а не 50 мс.
 
 **Что дальше**
 - Как в записи ниже.
@@ -107,6 +118,28 @@
 
 **Открытые вопросы**
 - См. QUESTIONS.md, #64.
+- Нет.
+
+## 2026-12-18 23:40 — Claude Code (Opus 5.5), `feat/batch-progress`: прогресс пачки в панели и дизайн ускорения (#61)
+
+**Что сделано**
+- `packages/shared/src/batch-progress.ts`: чистая `batchProgress()` — куплено / осталось / не куплено, начало и конец, что пачка
+  ждёт сейчас и почему (`buying`, `confirming`, `delivering`, `rate_limit`, `network`, `retry`, `market_closed`, `gas`, `vault`,
+  `kill_switch`, `liquidity_slice`) и до когда. Читает то, что executor уже пишет: статус, `error`/`errorCode`, `next_attempt_at`,
+  `not_before`; пауза среза (ADR 0004) — из `liquidity-pace` (`sliceWaitsUntil`), только если её поставила покупка этой пачки.
+- `BatchSummary.progress` (необязательное поле) считает `summarizeBatch` в `engine/trace.ts`; лента активности отдаёт его.
+- Панель: под строкой идущей пачки тонкая полоса и одна строка «2 of 4 bought · 4 min · Confirming WIF on chain»; на 360 px
+  причина переносится на свою строку. en/uk. Мок: две идущие пачки (Solana — подтверждение, Ethereum — акция ждёт рынок США).
+- Тесты: unit 13 (`apps/server/test/batch-progress.test.ts`), интеграция 2 в `activity-trace.test.ts`, e2e в `e2e/mock/activity.spec.ts`.
+  Скриншоты: `docs/media/batch-progress/`.
+- Часть B (только дизайн): `docs/design/buy-speed.md` — замер по шагам, подсказки свой RPC/ключ Jupiter, переводы одной
+  транзакцией, параллельные ноги; риски для денежных инвариантов, рекомендация.
+
+**Что дальше**
+- Решение владельца по `docs/design/buy-speed.md` (вопросы в `docs/tasks/QUESTIONS.md`, 2026-12-18, #61).
+
+**Открытые вопросы**
+- Флейки под нагрузкой: `mcp/test/bin.test.ts`, `server/test/reference-prices.test.ts` (по отдельности зелёные).
 
 ## 2026-12-18 22:30 — Claude Code (Opus 5.5, профиль claude3), `feat/chain-lanes-funder`: общий PR #58 (полосы, ускорение Solana, UI Codex)
 

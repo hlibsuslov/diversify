@@ -4,6 +4,7 @@
  */
 import {
   batchHealth,
+  batchProgress,
   CHAINS,
   legDelivery,
   NATIVE,
@@ -66,10 +67,15 @@ interface LegSpec {
   /** Status of the transfer after a confirmed buy (default confirmed). */
   forward?: Execution["status"];
   forwardError?: string;
+  /** A buy the engine tries again in this many minutes (a retry, a rate limit), or that waits for the market until then. */
+  retryInMin?: number;
+  notBeforeInMin?: number;
 }
 
 export function createActivityMock({ db, info }: Deps) {
   const batches: MockBatch[] = [];
+  /** The engine's own timing of a waiting buy, which the public execution doesn't carry: what batchProgress reads on the server. */
+  const waits = new Map<string, { retryAt: string | null; notBefore: string | null }>();
   let counter = 0;
   const units = (human: number, decimals: number) => (BigInt(Math.round(human * 1e6)) * 10n ** BigInt(Math.max(0, decimals - 6))).toString();
   const txHash = (chain: ChainKey) => (chain === "solana" ? `5${hex(87)}` : `0x${hex(64)}`);
@@ -227,6 +233,11 @@ export function createActivityMock({ db, info }: Deps) {
           ...(leg.direct && leg.unmeasured && done ? { actualOut: units((usd * 0.985) / out.price, out.decimals), outMeasured: false } : {}),
         });
         db.executions.unshift(buy);
+        if (leg.retryInMin !== undefined || leg.notBeforeInMin !== undefined)
+          waits.set(buy.id, {
+            retryAt: leg.retryInMin !== undefined ? iso(-leg.retryInMin * MIN) : null,
+            notBefore: leg.notBeforeInMin !== undefined ? iso(-leg.notBeforeInMin * MIN) : null,
+          });
         if (done && forwardTo && !leg.direct) {
           const fwdStatus = leg.forward ?? "confirmed";
           db.executions.unshift(
@@ -346,6 +357,46 @@ export function createActivityMock({ db, info }: Deps) {
       { out: T.link, usd: 6 },
       { out: T.uni, usd: 4.5, forward: "submitted" },
       { out: T.aave, usd: 4.5, forward: "pending" },
+    ],
+  });
+
+  // Running now: a stock buy waits for the US session while the rest is bought.
+  addBatch({
+    id: "batch_act_market",
+    strategyId: "s_week",
+    minsAgo: 12,
+    sources: [{ kind: "deposit", asset: usdc, usd: 120, share: 0.25 }],
+    legs: [
+      { out: T.link, usd: 10 },
+      {
+        out: T.tsla,
+        usd: 10,
+        status: "pending",
+        error: "Waiting for the US market to open (stock leg): buys from 14:30 UTC",
+        notBeforeInMin: 170,
+        retryInMin: 170,
+      },
+      {
+        out: T.aapl,
+        usd: 10,
+        status: "pending",
+        error: "Waiting for the US market to open (stock leg): buys from 14:30 UTC",
+        notBeforeInMin: 170,
+        retryInMin: 170,
+      },
+    ],
+  });
+  // Running now on Solana: two bought, one on the chain, one in line.
+  addBatch({
+    id: "batch_act_running",
+    strategyId: s2,
+    minsAgo: 4,
+    sources: [{ kind: "deposit", asset: NATIVE, usd: 40 }],
+    legs: [
+      { out: T.jup, usd: 12 },
+      { out: T.bonk, usd: 10 },
+      { out: T.wif, usd: 10, status: "submitted" },
+      { out: T.vx, usd: 8, status: "pending" },
     ],
   });
 
@@ -482,6 +533,11 @@ export function createActivityMock({ db, info }: Deps) {
       gasTopUp: legs.some((e) => e.kind === "gas_topup"),
       delivery,
       error: all.find((e) => e.status === "failed" && e.error)?.error ?? all.find((e) => e.status === "skipped" && e.error)?.error ?? null,
+      progress: batchProgress({
+        createdAt: b.createdAt,
+        legs: legs.map((e) => ({ ...e, ...waits.get(e.id) })),
+        forwards: children,
+      }),
     };
   }
 

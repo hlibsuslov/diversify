@@ -1,5 +1,6 @@
 import {
   batchHealth,
+  batchProgress,
   CHAINS,
   legDelivery,
   NATIVE,
@@ -7,10 +8,13 @@ import {
   toFloat,
   type ActivityTrace,
   type BatchSummary,
+  type BatchProgress,
   type ChainKey,
   type Deposit,
+  type ProgressLeg,
   type TraceLeg,
   type TraceSource,
+  TERMINAL_STATUSES,
 } from "@diversify/shared";
 import {
   publicExecution,
@@ -23,6 +27,8 @@ import {
   type WalletRow,
 } from "../db/store.ts";
 import { addressBook } from "./address-book.ts";
+import { mayBeSent } from "./executor.ts";
+import { LIQUIDITY_PACE_MS, sliceWaitsUntil } from "./liquidity-pace.ts";
 import type { PriceService } from "./prices.ts";
 
 /**
@@ -175,8 +181,65 @@ export async function buildTrace(store: Store, prices: Pick<PriceService, "value
   };
 }
 
+const progressLeg = (e: ExecutionRow): ProgressLeg => ({
+  ...publicExecution(e),
+  retryAt: e.nextAttemptAt > 0 ? new Date(e.nextAttemptAt).toISOString() : null,
+  notBefore: e.notBefore,
+});
+
+/**
+ * A thin token of this batch cut to its depth whose rest still waits for the next slice (liquidity-pace.ts). The pause belongs to
+ * this batch only when its buy set it: marked between the batch's start and the buy's last update, and money came back from it.
+ */
+function pendingSlice(store: Store, l: Loaded, now: number): { token: string; until: string } | null {
+  for (const e of l.executions) {
+    // A pause set by this buy ends at most LIQUIDITY_PACE_MS after its last update: older buys need no lookup.
+    if (e.kind !== "auto_buy" || e.status !== "confirmed" || !e.assetOut || Date.parse(e.updatedAt) + LIQUIDITY_PACE_MS <= now) continue;
+    const token = typeof e.params.legToken === "string" ? e.params.legToken : e.assetOut;
+    const until = sliceWaitsUntil(store, l.batch.strategyId, e.chain, token, now);
+    if (until === null) continue;
+    const markedAt = until - LIQUIDITY_PACE_MS;
+    if (markedAt >= Date.parse(l.batch.createdAt) && markedAt <= Date.parse(e.updatedAt) && store.hasReturnedCredit(e.id))
+      return { token, until: new Date(until).toISOString() };
+  }
+  return null;
+}
+
+/** What every batch of one feed page shares, read once per request. */
+export interface SummaryContext {
+  killSwitch: boolean;
+  /** Per wallet, the executions whose transaction may be on the chain: the executor starts nothing else on that wallet meanwhile. */
+  inFlight: ReadonlyMap<string, ReadonlySet<string>>;
+}
+
+export function summaryContext(store: Store): SummaryContext {
+  const inFlight = new Map<string, Set<string>>();
+  for (const e of store.executionsByStatus(["signed", "submitted"]))
+    if (mayBeSent(e)) inFlight.set(e.walletId, (inFlight.get(e.walletId) ?? new Set()).add(e.id));
+  return { killSwitch: store.getSettings().killSwitch, inFlight };
+}
+
+function progressOf(l: Loaded, ctx: SummaryContext, store: Store, now = new Date()): BatchProgress {
+  const all = [...l.executions, ...l.forwardOf.values()];
+  const open = all.some((e) => !TERMINAL_STATUSES.includes(e.status));
+  const own = new Set(all.map((e) => e.id));
+  // Not seen here: a bridge or lane transfer claiming the wallet (the executor's walletsHeldByOthers, kept in memory).
+  const walletBusy = [...new Set(all.map((e) => e.walletId))].some((w) => [...(ctx.inFlight.get(w) ?? [])].some((id) => !own.has(id)));
+  return batchProgress(
+    {
+      createdAt: l.batch.createdAt,
+      legs: l.executions.map(progressLeg),
+      forwards: [...l.forwardOf.values()].map(progressLeg),
+      killSwitch: ctx.killSwitch,
+      walletBusy,
+      slice: open ? null : pendingSlice(store, l, now.getTime()),
+    },
+    now,
+  );
+}
+
 /** The one-line version of a batch for the timeline. Reads only stored data: no prices, no network. */
-export function summarizeBatch(store: Store, batchId: string): BatchSummary | null {
+export function summarizeBatch(store: Store, batchId: string, ctx: SummaryContext = summaryContext(store)): BatchSummary | null {
   const l = load(store, batchId);
   if (!l) return null;
   const buys = l.executions.filter((e) => e.kind === "auto_buy");
@@ -233,5 +296,6 @@ export function summarizeBatch(store: Store, batchId: string): BatchSummary | nu
       all.find((e) => e.status === "failed" && e.error)?.error ??
       all.find((e) => (e.status === "skipped" || e.status === "cancelled") && e.error)?.error ??
       null,
+    progress: progressOf(l, ctx, store),
   };
 }

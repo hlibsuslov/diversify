@@ -17,6 +17,7 @@ import {
 import { buildServer } from "../src/api/http.ts";
 import { createApp, type App } from "../src/app.ts";
 import { MOCK_TOKENS } from "../src/chains/mock/driver.ts";
+import { LIQUIDITY_PACE_MS, markSliceBought } from "../src/engine/liquidity-pace.ts";
 import { loadConfig } from "../src/config.ts";
 
 const E18 = 10n ** 18n;
@@ -330,6 +331,98 @@ describe("activity feed", () => {
     for (const f of app.store.listExecutions({ kind: "forward", limit: 10, offset: 0 }).items) await app.executor.drive(f.id);
     const done = (await feed()).items.find((i) => i.kind === "batch");
     expect(done?.kind === "batch" && done.batch).toMatchObject({ health: "completed", delivery: { delivered: 2, inTransit: 0 } });
+  });
+
+  it("carries how a running batch goes: bought vs left, and what it waits for", async () => {
+    const w = await setupWallet();
+    await addDestination();
+    await strategy(w.id, { destination: { mode: "forward", address: COLD } });
+    const { buys } = await deposit(w.id, mUSD, usd(100));
+    const progress = async () => {
+      const item = (await feed()).items.find((i) => i.kind === "batch");
+      return item?.kind === "batch" ? item.batch.progress : undefined;
+    };
+
+    expect(await progress()).toMatchObject({ total: 2, bought: 0, left: 2, finishedAt: null, wait: { reason: "buying" } });
+
+    // The executor's retry time is the server's own: a buy put off by a rate limit says so, and until when.
+    const retryAt = Date.now() + 60_000;
+    app.store.db
+      .prepare("UPDATE executions SET next_attempt_at = ?, error = ? WHERE batch_id = ?")
+      .run(retryAt, "Waiting for the network: RPC provider is rate limiting", buys[0]!.batchId);
+    expect((await progress())?.wait).toMatchObject({ reason: "rate_limit", until: new Date(retryAt).toISOString() });
+    app.store.db.prepare("UPDATE executions SET next_attempt_at = 0, error = NULL WHERE batch_id = ?").run(buys[0]!.batchId);
+
+    for (const b of buys) await app.executor.drive(b.id);
+    expect(await progress()).toMatchObject({ bought: 2, left: 0, finishedAt: null, wait: { reason: "delivering" } });
+
+    for (const f of app.store.listExecutions({ kind: "forward", limit: 10, offset: 0 }).items) await app.executor.drive(f.id);
+    const done = await progress();
+    expect(done).toMatchObject({ bought: 2, left: 0, wait: null });
+    expect(done?.finishedAt).not.toBeNull();
+  });
+
+  it("a thin token's buy cut to its depth: the finished batch waits for the next slice of that token only", async () => {
+    const w = await setupWallet();
+    const s = await strategy(w.id);
+    const { buys } = await deposit(w.id, mUSD, usd(100));
+    for (const b of buys) await app.executor.drive(b.id);
+    const cut = app.store.getExecution(buys.find((b) => b.assetOut === mBTC)!.id)!;
+    const progress = async () => {
+      const item = (await feed()).items.find((i) => i.kind === "batch");
+      return item?.kind === "batch" ? item.batch.progress : undefined;
+    };
+    // The pause alone (another batch's slice) is not this batch's.
+    markSliceBought(app.store, s.id, "mock", mBTC, Date.parse(cut.updatedAt));
+    expect((await progress())?.wait).toBeNull();
+
+    app.store.addCredit({
+      strategyId: s.id,
+      walletId: w.id,
+      depositId: null,
+      sourceExecutionId: cut.id,
+      asset: mUSD,
+      amount: "1",
+      note: "Returned: left over after a smaller buy",
+    });
+    expect((await progress())?.wait).toEqual({
+      reason: "liquidity_slice",
+      token: mBTC,
+      until: new Date(Date.parse(cut.updatedAt) + LIQUIDITY_PACE_MS).toISOString(),
+    });
+  });
+
+  it("a slice in the engine's own order: the pause is marked before signing, the money comes back on confirmation", async () => {
+    const w = await setupWallet();
+    const s = await strategy(w.id);
+    const { buys } = await deposit(w.id, mUSD, usd(100));
+    const cutId = buys.find((b) => b.assetOut === mBTC)!.id;
+    // executor.ts marks the pause after the quote's checks, before the signature: before the buy's last update.
+    markSliceBought(app.store, s.id, "mock", mBTC);
+    const marked = Date.now();
+    for (const b of buys) await app.executor.drive(b.id);
+    app.store.addCredit({
+      strategyId: s.id,
+      walletId: w.id,
+      depositId: null,
+      sourceExecutionId: cutId,
+      asset: mUSD,
+      amount: "1",
+      note: "Returned: left over after a smaller buy",
+    });
+    const item = (await feed()).items.find((i) => i.kind === "batch");
+    const wait = item?.kind === "batch" ? item.batch.progress?.wait : undefined;
+    expect(wait).toMatchObject({ reason: "liquidity_slice", token: mBTC });
+    expect(Date.parse(wait!.until!)).toBeGreaterThanOrEqual(marked - 1000 + LIQUIDITY_PACE_MS - 1000);
+  });
+
+  it("a due buy waits for its wallet while another batch's transaction may be on the chain", async () => {
+    const w = await setupWallet();
+    await strategy(w.id);
+    const { buys } = await deposit(w.id, mUSD, usd(100));
+    app.store.db.prepare("UPDATE executions SET batch_id = NULL, status = 'submitted' WHERE id = ?").run(buys[0]!.id);
+    const item = (await feed()).items.find((i) => i.kind === "batch");
+    expect(item?.kind === "batch" && item.batch.progress?.wait?.reason).toBe("wallet_busy");
   });
 
   it("filters by type, chain and strategy, and pages", async () => {
