@@ -24,6 +24,12 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
   verification of the quote against the strategy's own wallets. Arrivals and refunds are credited once; deposits are held while a
   transfer may still pay into the wallet. On paper a transfer is delivered at once at the quoted output. Schema v20.
   `DIVERSIFY_RELAY_API_KEY` is optional. See [docs/CHAIN_LANES.md](docs/CHAIN_LANES.md), phase 4.
+- **Relay API key in Settings › Connections, and Relay's `/quote/v3` when there is one.** Set it in the panel (owner only, masked,
+  applies at once, checked with one small read-only request) or in `DIVERSIFY_RELAY_API_KEY`; without a key the old keyless
+  `/quote/v2` keeps working until Relay retires it on 2027-02-23. With a key, quotes are asked of `/quote/v3`, read on a strict schema
+  and verified exactly as before; a v3 answer with anything the parser does not understand (a signature step, an unknown step,
+  an app fee) is refused. Every key row now says in one line what it serves (swaps, transfers, prices, ranking) and on which chains.
+  `/quote/v3` has not been seen live (no key was available): its test fixtures are derived from the recorded v2 quotes.
 - **Basket across chains: a preview (Settings › Cross-chain › Basket across chains, `POST /api/crosschain/lanes/preview`, MCP
   `preview_chain_lanes`).** For a basket whose weight sits on several chains it splits a deposit of USDT or USDC by chain, prices
   moving every other chain's share there (Relay, Circle CCTP, a swap into the coin that chain buys with), says which shares wait

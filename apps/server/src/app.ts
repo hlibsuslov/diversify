@@ -45,6 +45,8 @@ export interface App {
   bridgeAdapter: BridgeAdapter;
   /** Moves a strategy's money between its own chains by Relay under the owner's policy (engine/lane-funder.ts). */
   laneFunder: LaneFunder;
+  /** The Relay client the adapter and the funder share; a key saved in the panel is handed to it at once (engine/key-providers.ts). */
+  relay: RelayClient;
   readiness: Readiness;
   auth: Auth;
   /** Owner reports and emergency controls over Telegram; polls only once configured. */
@@ -154,6 +156,7 @@ export async function createApp(config: Config, opts: { dbPath?: string; liquidi
     bridge,
     bridgeAdapter,
     laneFunder,
+    relay,
     readiness,
     auth,
     autoUnlocked,

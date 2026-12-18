@@ -2750,6 +2750,11 @@ export const en = {
           purpose: "Ethereum and BNB Chain swap quotes.",
           removed: "Quotes from the Uniswap Trading API stop at once.",
         },
+        relay: {
+          label: "Relay API key",
+          purpose: "Transfers between your own chains.",
+          removed: "Transfers go back to Relay's keyless endpoint, which closes on 2027-02-23.",
+        },
         pyth: {
           label: "Pyth (Hermes) API key",
           purpose: "Second price for tokenized stocks.",
@@ -2760,6 +2765,12 @@ export const en = {
           purpose: "Market-cap ranking of tokens.",
           removed: "After the next restart, the ranking sync runs without a key.",
         },
+      },
+      unlocks: {
+        swaps: "Swaps",
+        transfers: "Transfers",
+        prices: "Stock prices",
+        ranking: "Token ranking",
       },
       setUp: "Set up",
       change: "Change",
@@ -3550,7 +3561,7 @@ export const en = {
       },
       serviceKeys: {
         title: "Get a service key",
-        summary: "Optional keys for Jupiter, Uniswap, Pyth and CoinGecko.",
+        summary: "Optional keys for Jupiter, Uniswap, Relay, Pyth and CoinGecko.",
         s1: "Open the provider's developer site (links below).",
         s2: "Sign up and create an API key. A free tier is enough to start.",
         s3: "Copy the key.",

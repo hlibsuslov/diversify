@@ -18,9 +18,9 @@ import { SettingsGroup, SettingsSection } from "./settings-section";
 
 type VenueKey = keyof Settings["venues"];
 
-const VENUES: { key: VenueKey; label: MessageKey; help: MessageKey; chains: ChainKey[]; keyId: string | null }[] = [
-  { key: "jupiterOrder", label: "settings.venues.jupiter", help: "settings.venues.jupiterHelp", chains: ["solana"], keyId: null },
-  { key: "uniswapApi", label: "settings.venues.uniswap", help: "settings.venues.uniswapHelp", chains: ["ethereum", "bsc"], keyId: "uniswap" },
+const VENUES: { key: VenueKey; label: MessageKey; help: MessageKey; chains: ChainKey[] }[] = [
+  { key: "jupiterOrder", label: "settings.venues.jupiter", help: "settings.venues.jupiterHelp", chains: ["solana"] },
+  { key: "uniswapApi", label: "settings.venues.uniswap", help: "settings.venues.uniswapHelp", chains: ["ethereum", "bsc"] },
 ];
 
 /** A venue's route margin as a percent in the reader's number format, with only the decimals it has (50 bps → 0.5%). */
@@ -41,10 +41,12 @@ export function VenuesCard({ settings }: { settings: Settings }) {
   const providers = useProviders();
   const [confirming, setConfirming] = useState<VenueKey | null>(null);
 
-  const keyState = (keyId: string | null): KeyState => {
-    if (keyId === null) return "notNeeded";
-    const item = providers.data?.items.find((i) => i.id === keyId);
-    if (!item) return "unknown";
+  /** The key a venue cannot run without is the one the server marks with that venue (engine/key-providers.ts); none marked: not needed. */
+  const keyItem = (venue: VenueKey) => providers.data?.items.find((i) => i.venue === venue);
+  const keyState = (venue: VenueKey): KeyState => {
+    if (!providers.data) return "unknown";
+    const item = keyItem(venue);
+    if (!item) return "notNeeded";
     return item.source === "none" ? "missing" : "set";
   };
 
@@ -59,7 +61,7 @@ export function VenuesCard({ settings }: { settings: Settings }) {
     <SettingsSection id="venues" icon={StoreIcon} title={t("settings.venues.title")} description={t("settings.venues.desc")}>
       <SettingsGroup list>
         {VENUES.map((v) => {
-          const key = keyState(v.keyId);
+          const key = keyState(v.key);
           const state = venueState(venues[v.key].enabled, key);
           const id = `venue-${v.key}`;
           return (
@@ -102,7 +104,7 @@ export function VenuesCard({ settings }: { settings: Settings }) {
                       </span>
                       {key === "missing" && (
                         <Button asChild variant="link" size="sm" className="h-auto px-0 py-0.5">
-                          <Link to="/settings/connections#provider-uniswap" state={{ back: "/settings#venues" }}>
+                          <Link to={`/settings/connections#provider-${keyItem(v.key)?.id}`} state={{ back: "/settings#venues" }}>
                             {t("settings.venues.setUpKey")}
                             <ArrowRightIcon data-icon="inline-end" aria-hidden="true" />
                           </Link>
@@ -133,7 +135,7 @@ export function VenuesCard({ settings }: { settings: Settings }) {
           <ul className="flex flex-col gap-1.5 rounded-xl bg-muted/50 px-3 py-2.5 text-sm">
             <li className="font-medium">{t(pending.label)}</li>
             <li className="text-muted-foreground">{t("settings.venues.usedWhenValue", { pct: margin(venues[pending.key].minAdvantageBps) })}</li>
-            {keyState(pending.keyId) === "missing" && <li className="text-warning">{t("settings.venues.waitingForKey")}</li>}
+            {keyState(pending.key) === "missing" && <li className="text-warning">{t("settings.venues.waitingForKey")}</li>}
           </ul>
         )}
       </ConfirmDialog>

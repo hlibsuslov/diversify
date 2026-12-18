@@ -1,4 +1,4 @@
-import { CHAINS } from "@diversify/shared";
+import { CHAINS, type ChainKey, type ProviderKeyRole } from "@diversify/shared";
 import type { ProviderItem } from "@/hooks/use-providers";
 import { chainName } from "@/lib/chains";
 import type { MessageKey, Translate } from "@/lib/i18n";
@@ -24,6 +24,11 @@ const KEY_TEXT = {
     purpose: "settings.connections.items.pyth.purpose",
     removed: "settings.connections.items.pyth.removed",
   },
+  relay: {
+    label: "settings.connections.items.relay.label",
+    purpose: "settings.connections.items.relay.purpose",
+    removed: "settings.connections.items.relay.removed",
+  },
   coingecko: {
     label: "settings.connections.items.coingecko.label",
     purpose: "settings.connections.items.coingecko.purpose",
@@ -31,8 +36,20 @@ const KEY_TEXT = {
   },
 } as const satisfies Record<string, { label: MessageKey; purpose: MessageKey; removed: MessageKey }>;
 
-/** Keys the running engine takes as soon as they are saved (routes-providers.ts rebuilds the drivers); the others wait for a restart. */
-export const APPLIES_AT_ONCE = new Set(["jupiter", "uniswap"]);
+const UNLOCK_ROLE = {
+  swaps: "settings.connections.unlocks.swaps",
+  transfers: "settings.connections.unlocks.transfers",
+  prices: "settings.connections.unlocks.prices",
+  ranking: "settings.connections.unlocks.ranking",
+} as const satisfies Record<ProviderKeyRole, MessageKey>;
+
+/** What a service key serves, as the server describes it: its role in words and the chains it matters on; null when there is nothing to say. */
+export function describeUnlocks(item: ProviderItem, t: Translate): { role: string | null; chains: ChainKey[] } | null {
+  if (!item.unlocks) return null;
+  const role = Object.hasOwn(UNLOCK_ROLE, item.unlocks.role) ? t(UNLOCK_ROLE[item.unlocks.role]) : null;
+  const chains = item.unlocks.chains.filter((c): c is ChainKey => Object.hasOwn(CHAINS, c));
+  return role || chains.length > 0 ? { role, chains } : null;
+}
 
 export interface ProviderText {
   label: string;

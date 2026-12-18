@@ -39,17 +39,12 @@ export function parseDraft(kind: ProviderItem["kind"], text: string): { values: 
 
 /**
  * The PUT body that sets an item to `values`, or clears it with null. The server replaces a chain's whole list ([] clears it)
- * and clears a key with null.
+ * and takes a key by its provider id (`keys`), null clearing it; an id the server does not know is refused there.
  */
 export function saveBody(id: string, values: string[] | null): ProviderUpdate {
   const chain = chainOf(id);
   if (chain) return { rpc: { [chain]: values ?? [] } };
-  const key = values?.[0] ?? null;
-  if (id === "jupiter") return { jupiterApiKey: key };
-  if (id === "uniswap") return { uniswapApiKey: key };
-  if (id === "pyth") return { pythApiKey: key };
-  if (id === "coingecko") return { coingeckoApiKey: key };
-  throw new Error(`Unknown provider ${id}`);
+  return { keys: { [id]: values?.[0] ?? null } };
 }
 
 /** The host of a URL typed in a text box, to name it in a result without echoing a key that sits in its path or query. */

@@ -11,11 +11,12 @@ import { Notice } from "@/components/common/notice";
 import { ErrorState } from "@/components/common/states";
 import { useOverview } from "@/hooks/use-overview";
 import { useProviders, useSaveProviders, type ProviderItem } from "@/hooks/use-providers";
+import { chainName } from "@/lib/chains";
 import { timeAgo } from "@/lib/format";
 import { useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { chainOf, maskRpcUrl, saveBody } from "./connections-model";
-import { describeProvider, type ProviderText } from "./connections-text";
+import { describeProvider, describeUnlocks, type ProviderText } from "./connections-text";
 import { KeyEditorDialog } from "./key-editor-dialog";
 import { RpcEditorDialog } from "./rpc-editor-dialog";
 import { HelpLink } from "@/features/help/help-link";
@@ -213,7 +214,26 @@ function KeyRow({ item }: { item: ProviderItem }) {
       }
     >
       <p className="text-sm text-muted-foreground">{item.values[0] ? <span className="font-mono">{item.values[0]}</span> : text.purpose}</p>
+      <Unlocks item={item} />
     </Row>
+  );
+}
+
+/** What the key serves, in one muted line: its role, then the chains it matters on. */
+function Unlocks({ item }: { item: ProviderItem }) {
+  const t = useT();
+  const unlocks = describeUnlocks(item, t);
+  if (!unlocks) return null;
+  return (
+    <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+      {unlocks.role && <span>{unlocks.role}</span>}
+      {unlocks.chains.map((chain) => (
+        <span key={chain} className="inline-flex items-center gap-1">
+          <ChainIcon chain={chain} size={14} />
+          {chainName(chain)}
+        </span>
+      ))}
+    </p>
   );
 }
 

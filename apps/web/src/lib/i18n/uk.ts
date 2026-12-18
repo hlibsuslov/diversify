@@ -2755,6 +2755,11 @@ export const uk: typeof en = {
           purpose: "Котирування обмінів в Ethereum і BNB Chain.",
           removed: "Котирування від Uniswap Trading API одразу припиняться.",
         },
+        relay: {
+          label: "API-ключ Relay",
+          purpose: "Перекази між вашими мережами.",
+          removed: "Перекази повернуться до безключової точки Relay, яку закривають 2027-02-23.",
+        },
         pyth: {
           label: "API-ключ Pyth (Hermes)",
           purpose: "Друга ціна токенізованих акцій.",
@@ -2765,6 +2770,12 @@ export const uk: typeof en = {
           purpose: "Рейтинг токенів за капіталізацією.",
           removed: "Після наступного перезапуску синхронізація рейтингу працюватиме без ключа.",
         },
+      },
+      unlocks: {
+        swaps: "Обміни",
+        transfers: "Перекази",
+        prices: "Ціни акцій",
+        ranking: "Рейтинг токенів",
       },
       setUp: "Налаштувати",
       change: "Змінити",
@@ -3558,7 +3569,7 @@ export const uk: typeof en = {
       },
       serviceKeys: {
         title: "Ключ сервісу",
-        summary: "Необов’язкові ключі для Jupiter, Uniswap, Pyth і CoinGecko.",
+        summary: "Необов’язкові ключі для Jupiter, Uniswap, Relay, Pyth і CoinGecko.",
         s1: "Відкрийте сайт для розробників потрібного провайдера (посилання нижче).",
         s2: "Зареєструйтеся та створіть API-ключ. Для початку вистачить безкоштовного тарифу.",
         s3: "Скопіюйте ключ.",
