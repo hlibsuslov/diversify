@@ -430,6 +430,21 @@ const MIGRATIONS: string[] = [
   );
   CREATE INDEX strategy_lanes_wallet ON strategy_lanes (wallet_id);
   `,
+  // v20: lane transfers (docs/CHAIN_LANES.md, phase 4). A bridge operation is either the owner's (kind 'manual', as before) or the
+  // engine moving a strategy's money between its own chains (kind 'lane': strategy_id, provider, the policy it started under, its
+  // USD value for the caps, and mode 'paper' for one that only happened on paper). credits.transferred_from: the arrival (or refund)
+  // credit of one lane transfer; unique, so a restart can never credit one transfer twice. Additive for every row that exists.
+  `
+  ALTER TABLE bridge_ops ADD COLUMN kind TEXT NOT NULL DEFAULT 'manual';
+  ALTER TABLE bridge_ops ADD COLUMN strategy_id TEXT;
+  ALTER TABLE bridge_ops ADD COLUMN provider TEXT;
+  ALTER TABLE bridge_ops ADD COLUMN policy_hash TEXT;
+  ALTER TABLE bridge_ops ADD COLUMN usd_value REAL;
+  ALTER TABLE bridge_ops ADD COLUMN mode TEXT NOT NULL DEFAULT 'live';
+  CREATE INDEX bridge_ops_lane ON bridge_ops (created_at) WHERE kind = 'lane';
+  ALTER TABLE credits ADD COLUMN transferred_from TEXT;
+  CREATE UNIQUE INDEX credits_transferred ON credits (transferred_from) WHERE transferred_from IS NOT NULL;
+  `,
 ];
 
 export function openDb(path: string): Db {

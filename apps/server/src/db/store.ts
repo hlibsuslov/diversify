@@ -596,12 +596,14 @@ export class Store {
     convertedFrom?: string | null;
     /** The lane (chain) this money is owed to: it landed on another chain's wallet and no scheduler spends it there. */
     reservedForLane?: ChainKey | null;
+    /** The lane transfer (bridge operation) this money is the arrival or the refund of; one credit per transfer. */
+    transferredFrom?: string | null;
     /** The credit's id, when the caller needs to refer to it (a one-time run spends exactly this credit). */
     id?: string;
   }): boolean {
     const res = this.db
       .prepare(
-        "INSERT OR IGNORE INTO credits (id, strategy_id, wallet_id, deposit_id, source_execution_id, asset, amount, note, simulated, reserved_for, source_batch_id, source_strategy_id, converted_from, reserved_for_lane, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT OR IGNORE INTO credits (id, strategy_id, wallet_id, deposit_id, source_execution_id, asset, amount, note, simulated, reserved_for, source_batch_id, source_strategy_id, converted_from, reserved_for_lane, transferred_from, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
       )
       .run(
         c.id ?? randomUUID(),
@@ -618,6 +620,7 @@ export class Store {
         c.sourceStrategyId ?? null,
         c.convertedFrom ?? null,
         c.reservedForLane ?? null,
+        c.transferredFrom ?? null,
         now(),
       );
     return res.changes > 0;
