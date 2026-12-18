@@ -1,5 +1,17 @@
 # HANDOFF
 
+## 2026-12-18 20:55 — Codex, codex/account-menu-redesign
+
+**Done**
+- Redesigned the Home Price watchlist as one dialog with ticker/name search across mainnets, popular tokens, prices, and removable followed-token chips. Network, issuer and address details distinguish matching listings. Existing browser storage and the limit of 12 followed listings are preserved. UI commit `d4d22fe`.
+- Verified keyboard selection, persisted entries, ambiguous USDC listings, and mobile removal. Passed 20 Playwright scenarios, 26 unit tests, Biome and the production build. Browser checks at 1074 and 360 px showed no console errors or horizontal overflow.
+
+**Next**
+- Include the UI commit from `codex/account-menu-redesign` in the combined PR. [Home preview](http://127.0.0.1:5200/).
+
+**Open questions**
+- None.
+
 ## 2026-12-18 20:46 — Codex, codex/account-menu-redesign
 
 **Done**
