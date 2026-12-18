@@ -6,7 +6,19 @@ import { laneKey, laneView, laneViews } from "../../src/engine/lanes.ts";
 import { readOwed, writeOwed, oweReturned } from "../../src/engine/owed.ts";
 import { planDeposit } from "../../src/engine/planner.ts";
 import { allocationFingerprint, configFingerprint, replanStrategy } from "../../src/engine/replan.ts";
-import { bootLanes, deriveWallet, depositOf, makeBasket, makeStrategy, seedToken, stable, stubLaneChains, withSeed, type LaneRig } from "./rig.ts";
+import {
+  bootLanes,
+  deriveWallet,
+  depositOf,
+  makeBasket,
+  makeStrategy,
+  seedToken,
+  stable,
+  stubLaneChains,
+  stubLaneQuotes,
+  withSeed,
+  type LaneRig,
+} from "./rig.ts";
 
 const ETH_TOKEN = `0x${"1".repeat(40)}`;
 const BSC_TOKEN = `0x${"2".repeat(40)}`;
@@ -387,5 +399,140 @@ describe("the story of a lane's batch", () => {
       ["ethereum", ethWalletId],
       ["bsc", bscWalletId],
     ]);
+  });
+});
+
+describe("one lane that can't buy", () => {
+  const kv = (key: string) => rig.app.store.getKv<{ until: number; reason: string }>(key);
+  const buys = (chain: "ethereum" | "bsc") => executions().filter((e) => e.chain === chain);
+  const skipped = (chain: "ethereum" | "bsc", n: number) => {
+    const wallet = chain === "bsc" ? bscWalletId : ethWalletId;
+    for (let i = 0; i < n; i++)
+      rig.app.store.insertExecution({
+        kind: "auto_buy",
+        mode: "paper",
+        status: "skipped",
+        chain,
+        walletId: wallet,
+        depositId: null,
+        strategyId: strategy.id,
+        parentId: null,
+        assetIn: stable(chain, "USDT"),
+        assetOut: chain === "bsc" ? BSC_TOKEN : ETH_TOKEN,
+        amountIn: "1000",
+        toAddress: null,
+      });
+  };
+
+  it("pauses that lane alone: a BNB wallet with no BNB for fees leaves the Ethereum lane buying", async () => {
+    await setup();
+    deposit(ethWalletId, "ethereum", "USDC", 10);
+    deposit(bscWalletId, "bsc", "USDT", 10);
+    await rig.app.scheduler.run(row(), "owner");
+    // The BNB lane's wallet has no BNB for the network fee when its buy comes to run.
+    const get = vi.mocked(rig.app.chains.get);
+    const unmocked = get.getMockImplementation()!;
+    get.mockImplementation((chain) =>
+      chain === "bsc"
+        ? ({ ...unmocked(chain), getBalance: async (_wallet: string, asset: string) => (asset === "native" ? 0n : 10n ** 20n) } as never)
+        : unmocked(chain),
+    );
+    const refused = await rig.app.executor.drive(buys("bsc")[0]!.id);
+    expect(refused).toMatchObject({ status: "skipped", error: expect.stringMatching(/Not enough BNB for network fees/) });
+
+    // Its own lane is paused; the strategy and the other lane are not.
+    expect(kv(`cooldown:${strategy.id}:bsc`)!.until).toBeGreaterThan(Date.now());
+    expect(kv(`cooldown:${strategy.id}`)).toBeNull();
+    expect(kv(`cooldown:${strategy.id}:ethereum`)).toBeNull();
+    deposit(ethWalletId, "ethereum", "USDC", 10);
+    const ethBefore = buys("ethereum").length;
+    await rig.app.scheduler.tick();
+    expect(buys("ethereum")).toHaveLength(ethBefore + 1);
+    expect(buys("bsc")).toHaveLength(1);
+    const lanes = laneViews(rig.app.store, row());
+    expect(rig.app.scheduler.state(lanes[1]!).waitingReason).toMatch(/^Paused until \d\d:\d\d UTC: Not enough BNB for network fees/);
+    expect(rig.app.scheduler.state(lanes[0]!).waitingReason).toBeNull();
+    expect(rig.app.scheduler.state(row()).waitingReason).toMatch(/^BNB Smart Chain: Paused until/);
+  });
+
+  it("holds a lane's retry storm against that lane's own buys: the other lane's buys don't make one", async () => {
+    await setup();
+    skipped("bsc", 30);
+    deposit(ethWalletId, "ethereum", "USDC", 10);
+    deposit(bscWalletId, "bsc", "USDT", 10);
+    await rig.app.scheduler.tick();
+    expect(buys("ethereum")).toHaveLength(1);
+    expect(buys("bsc")).toHaveLength(30);
+    expect(rig.app.scheduler.state(laneViews(rig.app.store, row())[1]!).waitingReason).toMatch(
+      /retry storm: 30 buys planned in the last hour and none went through/,
+    );
+    expect(rig.app.scheduler.state(laneViews(rig.app.store, row())[0]!).waitingReason).toBeNull();
+    expect(kv(`cooldown:${strategy.id}:bsc`)!.reason).toMatch(/retry storm/);
+    expect(kv(`cooldown:${strategy.id}`)).toBeNull();
+  });
+
+  it("counts buys lane by lane: 20 and 20 on two lanes are no storm", async () => {
+    await setup();
+    skipped("bsc", 20);
+    skipped("ethereum", 20);
+    deposit(ethWalletId, "ethereum", "USDC", 10);
+    deposit(bscWalletId, "bsc", "USDT", 10);
+    await rig.app.scheduler.tick();
+    expect(buys("ethereum")).toHaveLength(21);
+    expect(buys("bsc")).toHaveLength(21);
+  });
+
+  it("is lifted by a replan, which lifts a storm on every lane", async () => {
+    await setup();
+    const storm = { until: Date.now() + 3_600_000, reason: "retry storm: 30 buys planned in the last hour and none went through" };
+    rig.app.store.setKv(`cooldown:${strategy.id}:bsc`, storm);
+    rig.app.store.setKv(`cooldown:${strategy.id}:ethereum`, storm);
+    deposit(ethWalletId, "ethereum", "USDC", 10);
+    await rig.app.scheduler.run(row(), "owner");
+    // A change of the weights retires the plan made before it, and with it a storm that was about that plan.
+    const edit = {
+      name: "Mix",
+      chain: "ethereum",
+      items: [
+        { token: ETH_TOKEN, weightBps: 5_000 },
+        { token: BSC_TOKEN, weightBps: 5_000, chain: "bsc" },
+      ],
+    };
+    expect((await rig.call("PUT", `/api/baskets/${basketId}`, edit)).status).toBe(200);
+    expect(kv(`cooldown:${strategy.id}:bsc`)).toBeNull();
+    expect(kv(`cooldown:${strategy.id}:ethereum`)).toBeNull();
+  });
+
+  it("keeps the daily cap the strategy's: a lane that reaches it pauses every lane until the next UTC day", async () => {
+    await setup({ dailyCapUsd: 5 });
+    deposit(ethWalletId, "ethereum", "USDC", 10);
+    deposit(bscWalletId, "bsc", "USDT", 10);
+    await rig.app.scheduler.run(row(), "owner");
+    stubLaneQuotes(rig.app);
+    // The Ethereum lane's $6 buy is already counted against the day's $5: the BNB lane's buy meets the cap.
+    rig.app.store.db.prepare("UPDATE executions SET usd_value = 6 WHERE id = ?").run(buys("ethereum")[0]!.id);
+    const refused = await rig.app.executor.drive(buys("bsc")[0]!.id);
+    expect(refused).toMatchObject({ status: "skipped", error: expect.stringMatching(/Daily cap of \$5 reached/) });
+    expect(kv(`cooldown:${strategy.id}`)!.until).toBeGreaterThan(Date.now());
+    expect(kv(`cooldown:${strategy.id}:bsc`)).toBeNull();
+    deposit(ethWalletId, "ethereum", "USDC", 10);
+    const ethBefore = buys("ethereum").length;
+    await rig.app.scheduler.tick();
+    expect(buys("ethereum")).toHaveLength(ethBefore);
+    for (const lane of laneViews(rig.app.store, row()))
+      expect(rig.app.scheduler.state(lane).waitingReason).toMatch(/^Paused until \d\d:\d\d UTC: Daily cap of \$5 reached/);
+  });
+
+  it("keeps a single-chain strategy on the key it always had", async () => {
+    await withSeed(rig);
+    const eth = await deriveWallet(rig, "ethereum");
+    const basket = await makeBasket(rig, "ethereum", [{ token: ETH_TOKEN, weightBps: 10_000 }]);
+    const single = await makeStrategy(rig, eth.id, basket.id);
+    stubLaneChains(rig.app);
+    rig.app.store.setKv(`cooldown:${single.id}`, { until: Date.now() + 600_000, reason: "fee" });
+    planDeposit(rig.app.store, wallet(eth.id), depositOf(rig.app, wallet(eth.id), stable("ethereum", "USDC"), usd(10)));
+    await rig.app.scheduler.tick();
+    expect(rig.app.store.listExecutions({ strategyId: single.id, limit: 10, offset: 0 }).total).toBe(0);
+    expect(rig.app.scheduler.state(rig.app.store.getStrategy(single.id)!).waitingReason).toMatch(/^Paused until \d\d:\d\d UTC: fee/);
   });
 });

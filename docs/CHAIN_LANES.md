@@ -290,6 +290,11 @@ Phase 2, **built** (backend; the panel is the next step):
   another lane (`spendableCredits`); money owed to a lane just waits where it landed, and the strategy's state says how much, with
   what it would take to move it. Per lane: why it waits, what its tokens are owed, its interval schedule, its holdings. The
   configuration fingerprint is the strategy's, the same from every lane, so one edit of any chain's items replans every lane.
+- A pause is a lane's own: a buy sent back to the pot (no gas for the fee, a fee over the limit, a recipient it can't deliver to), a failing
+  outside service and a retry storm (30 buys of the lane's chain in an hour, none confirmed) hold back that lane alone, kept under
+  `cooldown:<strategy>:<chain>`; the others go on. The daily cap counts the strategy's buys on every chain and pauses every lane
+  (`cooldown:<strategy>`, as on one chain). A strategy on one chain keeps its one key, and a forced run (owner or agent) ignores
+  pauses as it always did.
 - Closing a strategy with lanes only releases its pot (the money stays on each chain's wallet); a basket across chains isn't assessed
   in one go (`POST /api/tradability` per chain). Settings: `crossChain.autoLanes` (off), `maxInTransitUsd`, `dailyTransferUsd`
   exist and are the owner's alone (phase 4 reads them).

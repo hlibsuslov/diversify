@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { itemChain, normalizeAsset, pricingPolicyOf, type ChainKey, type ExecutionStatus } from "@diversify/shared";
 import type { CreditRow, ExecutionRow, Store, StrategyRow } from "../db/store.ts";
+import { cooldownKey } from "./lanes.ts";
 import { isPotFunded, settleUnspent } from "./settlement.ts";
 
 /**
@@ -260,10 +261,13 @@ export function replanStrategy(store: Store, s: StrategyRow, opts: { dryRun: boo
       cancelled.push(e.id);
     }
     store.releaseReservations(reserved.map((c) => ({ id: c.id, reservedFor: c.reservedFor! })));
-    const cooldown = store.getKv<{ until: number; reason: string }>(`cooldown:${s.id}`);
-    if (cooldown && /retry storm/.test(cooldown.reason)) {
-      store.db.prepare("DELETE FROM settings WHERE key = ?").run(`cooldown:${s.id}`);
-      report.cooldownCleared = true;
+    // A retry storm is per lane on a strategy with lanes: all of them were about the plan that was retired.
+    for (const key of [cooldownKey(s.id), ...store.lanesOf(s).map((l) => cooldownKey(s.id, l.chain))]) {
+      const cooldown = store.getKv<{ until: number; reason: string }>(key);
+      if (cooldown && /retry storm/.test(cooldown.reason)) {
+        store.db.prepare("DELETE FROM settings WHERE key = ?").run(key);
+        report.cooldownCleared = true;
+      }
     }
     report.staleBuys = report.staleBuys.filter((b) => cancelled.includes(b.executionId));
     // The journal: enough to see, and undo by hand, what was retired (reserved_for of each credit, the buys cancelled).

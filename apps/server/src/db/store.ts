@@ -1116,14 +1116,14 @@ export class Store {
         s.detail && Object.keys(s.detail).length ? JSON.stringify(s.detail) : null,
       );
   }
-  /** Buys of a strategy created and confirmed since `since` (ISO): what the retry-storm check compares. */
-  buyOutcomesSince(strategyId: string, since: string): { created: number; confirmed: number } {
+  /** Buys of a strategy created and confirmed since `since` (ISO): what the retry-storm check compares. A lane counts its own chain's. */
+  buyOutcomesSince(strategyId: string, since: string, chain?: ChainKey): { created: number; confirmed: number } {
     const r = this.db
       .prepare(
         `SELECT COUNT(*) created, COALESCE(SUM(status = 'confirmed'), 0) confirmed FROM executions
-         WHERE strategy_id = ? AND created_at >= ? AND kind IN ('auto_buy', 'gas_topup')`,
+         WHERE strategy_id = ? AND created_at >= ? AND kind IN ('auto_buy', 'gas_topup')${chain ? " AND chain = ?" : ""}`,
       )
-      .get(strategyId, since) as Row;
+      .get(...(chain ? [strategyId, since, chain] : [strategyId, since])) as Row;
     return { created: Number(r.created), confirmed: Number(r.confirmed) };
   }
 

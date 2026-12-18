@@ -36,6 +36,7 @@ import { lastTradability } from "./tradability.ts";
 import { stockLegWaits } from "./market-hours.ts";
 import { stockWindow } from "./pricing-policy.ts";
 import type { StrategyRow } from "../db/store.ts";
+import { cooldownKey } from "./lanes.ts";
 import { SUPERSEDED, isStaleBuy, retiredMoneyIsFree } from "./replan.ts";
 import type { PriceService } from "./prices.ts";
 
@@ -632,7 +633,8 @@ export class Executor {
     if (!limits.ok) {
       if (limits.retryable) throw new Error(limits.reason);
       // A daily cap that is spent opens again at the next UTC midnight: the strategy waits for it instead of planning the money again.
-      if (isPotFunded(e) && /daily cap/i.test(limits.reason)) this.deferToPot(e, limits.reason, { scope: "strategy", cooldownMs: msToNextUtcDay() });
+      if (isPotFunded(e) && /daily cap/i.test(limits.reason))
+        this.deferToPot(e, limits.reason, { scope: "strategy", cooldownMs: msToNextUtcDay(), wide: true });
       throw new SkipError(limits.reason);
     }
     amountIn = limits.amountIn;
@@ -1719,9 +1721,12 @@ export class Executor {
       return;
     }
     if (!e.strategyId) return;
-    const current = this.store.getKv<{ until: number; reason: string }>(`cooldown:${e.strategyId}`);
+    // A strategy with lanes pauses the lane whose buy was refused (its chain), not the others: the daily cap is the strategy's.
+    const strategy = hold.wide ? null : this.store.getStrategy(e.strategyId);
+    const key = cooldownKey(e.strategyId, strategy && this.store.lanesOf(strategy).length > 0 ? e.chain : null);
+    const current = this.store.getKv<{ until: number; reason: string }>(key);
     const until = Date.now() + hold.cooldownMs;
-    if (!current || current.until < until) this.store.setKv(`cooldown:${e.strategyId}`, { until, reason });
+    if (!current || current.until < until) this.store.setKv(key, { until, reason });
   }
 
   private save(e: ExecutionRow, patch: Partial<ExecutionPatch>): ExecutionRow {
