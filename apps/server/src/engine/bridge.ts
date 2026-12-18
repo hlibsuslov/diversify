@@ -62,6 +62,8 @@ const EXPIRY_GAP_MS = 15_000;
 const PHASE_DEADLINE_MS = 6 * 3_600_000;
 /** A lane transfer that has not signed its money transaction this long after the funder made it is dropped (its quote is stale): the credits return to the pot. */
 export const LANE_START_DEADLINE_MS = 10 * 60_000;
+/** A signed lane deposit is not sent for the first time this close to its order's deadline (the same margin its quote is verified with). */
+const LANE_SEND_MARGIN_SEC = 60;
 const DEFAULT_MAX_WAIT_SEC = 6 * 3_600;
 const ERROR_BASE_MS = 5_000;
 const ERROR_CAP_MS = 5 * 60_000;
@@ -867,10 +869,35 @@ export class BridgeEngine {
       const blocked = side === "source" ? this.startBlocker(op) : this.signingBlocker();
       if (blocked) return void this.wait(op, `Signed, not sent: ${blocked}`, 10_000);
       // From the first attempt on a node may hold it, whatever the call answers: the mark is stored before the call.
-      if (record.sentAt === undefined) op = this.markTx(op, side, record.signed.hash, { sentAt: this.now() });
+      if (record.sentAt === undefined) {
+        if (await this.dropUnsentLaneDeposit(op, side, record)) return;
+        op = this.markTx(op, side, record.signed.hash, { sentAt: this.now() });
+      }
     }
     await driver.broadcast(record.signed);
     this.markTx(op, side, record.signed.hash, { state: "submitted", lastBroadcastAt: this.now() });
+  }
+
+  /**
+   * A lane transfer's deposit that was signed and never sent (a switch was off when it was signed), whose Relay order has expired or
+   * is about to: sent now, it could land after the order's deadline. It is dropped only when it is certain it never left: no send was
+   * ever tried (`sentAt` is written before the first one), and the chain still shows its nonce unused (or taken by another
+   * transaction, which can only mean it can never be mined). The transfer then ends FAILED and its credits return to the pot.
+   */
+  private async dropUnsentLaneDeposit(op: BridgeOpRow, side: Side, record: BridgeTxRecord): Promise<boolean> {
+    const lane = op.plan.lane;
+    if (op.kind !== "lane" || side !== "source" || !lane || record.label !== this.moneyLabel(op) || record.sentAt !== undefined) return false;
+    if (this.now() / 1000 < lane.quote.expiresAt - LANE_SEND_MARGIN_SEC) return false;
+    const status = await this.deps.chains.get(op.sourceChain).getTxStatus(record.signed);
+    if (status.state !== "pending" && status.state !== "expired") return false;
+    this.markTx(op, side, record.signed.hash, { state: "expired" });
+    this.move(
+      getBridgeOp(this.store, op.id) ?? op,
+      ["SOURCE_SUBMITTED"],
+      { state: "FAILED", error: "The deposit was signed but never sent, and its Relay order has expired. Nothing was deposited." },
+      "error",
+    );
+    return true;
   }
 
   private markTx(op: BridgeOpRow, side: Side, hash: string, change: Partial<BridgeTxRecord>): BridgeOpRow {

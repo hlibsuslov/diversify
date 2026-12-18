@@ -332,6 +332,57 @@ describe("a lane transfer that fails", () => {
   });
 });
 
+describe("a deposit that was signed but held back", () => {
+  /** The approval is mined, the deposit signed, and the emergency stop goes on while the key is in use: stored, not sent. */
+  async function heldBack(): Promise<{ id: string; hash: string }> {
+    const { id } = await started();
+    await step(id);
+    eth.confirm(eth.last().hash);
+    await step(id);
+    eth.afterSign = () => store().updateSettings({ killSwitch: true });
+    await step(id);
+    eth.afterSign = null;
+    expect(eth.labels()).toEqual(["approve", "deposit"]);
+    const hash = eth.last().hash;
+    expect(eth.sent).not.toContain(hash);
+    store().updateSettings({ killSwitch: false });
+    return { id, hash };
+  }
+
+  it("is sent once the stop is off, while its order is good", async () => {
+    const { id, hash } = await heldBack();
+    expect((await step(id)).state).toBe("SOURCE_SUBMITTED");
+    expect(eth.sent).toContain(hash);
+  });
+
+  it("is never sent after its Relay order has expired: it never left, so the transfer ends and the credits go back", async () => {
+    const { id, hash } = await heldBack();
+    clock.now += 3_600_000; // the order's own deadline
+    const failed = await step(id);
+    expect(failed.state).toBe("FAILED");
+    expect(failed.error).toMatch(/never sent/);
+    expect(eth.sent).not.toContain(hash);
+    expect(credits().filter((c) => c.batch_id === `lane:${id}`)).toHaveLength(0);
+    expect(
+      store()
+        .openCredits(w.strategy.id)
+        .some((c) => c.reservedForLane === "bsc"),
+    ).toBe(true);
+  });
+
+  it("is left alone when a send was already tried: it may be out there, so it is followed, not dropped", async () => {
+    const { id } = await started();
+    await step(id);
+    eth.confirm(eth.last().hash);
+    await step(id);
+    eth.broadcastError = new Error("node unreachable");
+    await step(id); // signed, the first send is tried (and fails): from now on a node may hold it
+    eth.broadcastError = null;
+    clock.now += 3_600_000;
+    expect((await step(id)).state).toBe("SOURCE_SUBMITTED");
+  });
+});
+
 describe("the owner's switches", () => {
   it("do not start a transfer made earlier while automatic lane transfers are off, and sign nothing", async () => {
     const { id } = await started();
