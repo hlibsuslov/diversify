@@ -1,0 +1,167 @@
+# Small buys on Ethereum (design, awaits the owner)
+
+Status: proposal, 2026-12-19. Issue #26. Nothing here is built. It starts from main `9ed6f66`, where #30 (approvals and nonces)
+and #32 (fee-aware planning) are merged, and covers what #26 still lists as open.
+
+## Problem, in numbers
+
+One buy on Ethereum costs the same gas whatever its size. The engine's model (`chains/evm/fees.ts`): a swap 150k gas, an
+approval 50k (two while the Uniswap API venue is on), a token send 65k. ETH at $1,440 (issue #26: 0.0005 ETH = $0.72,
+2026-12-11). Gas was ~0.1 gwei on 2026-12-11 and 2026-12-17 and 8 gwei on 2026-12-04 (`docs/CHAIN_LANES.md`).
+
+| Gas | One buy (swap + approval) | Smallest buy at 2% | at 1% | Deposit that buys all 7 of #26's basket at 2% |
+|---|---|---|---|---|
+| 0.05 gwei | $0.014 | $0.72 | $1.44 | $10.67 |
+| 0.1 gwei | $0.029 | $1.44 | $2.88 | $21.33 |
+| 0.3 gwei | $0.086 | $4.32 | $8.64 | $64 |
+| 1 gwei | $0.29 | $14.40 | $28.80 | $213 |
+| 8 gwei | $2.30 | $115 | $230 | $1,707 |
+
+Forwarding to a HOLD address adds a token send (+33%); the Uniswap API venue adds a second approval (+25%).
+
+What the planner on main does with #26's basket (weights 22.5 / 19.5 / 14.5 × 3 / 7.75 / 6.75%), `maxAssetsPerBuy: "auto"`, catch-up
+off, one deposit, computed by running `feeFloor` and `splitBatch` from main with the figures above:
+
+| Gas, limit | $4.40 | $10 | $25 | $50 | $100 | $500 |
+|---|---|---|---|---|---|---|
+| 0.1 gwei, 2% | 2 legs (1.3%) | 5 (1.4%) | 7 (0.8%) | 7 (0.4%) | 7 (0.2%) | 7 |
+| 0.1 gwei, 1% | 1 (0.65%) | 2 | 5 | 7 | 7 | 7 |
+| 1 gwei, 2% | waits | waits | 1 (1.15%) | 2 | 5 | 7 |
+| 8 gwei, 2% | waits | waits | waits | waits | waits | 3 (1.4%) |
+
+In brackets: the batch's fees as a share of the deposit. The same deposit repeated, with what each token is owed carried over
+(`owedAfter`), until every token was bought at least once: at 0.1 gwei and 2%, 6 deposits of $4.40 or 3 of $10; at 1 gwei and 2%,
+60 deposits of $4.40 or 15 of $25. Fees stay under the limit in every row: small deposits now pay with time, as #26 asked.
+
+## How it works today (main `9ed6f66`)
+
+1. **Deposit → pot.** `planDeposit` credits the strategy's share; on a lane wallet it splits by lane (`docs/CHAIN_LANES.md`).
+2. **Fee per buy** (`engine/fees.ts`, `buyFee`): swap + one approval for every token-paid buy + the planned sends, × 2.1 through a
+   vault. EVM: typical gas × the current effective gas price, cached 30 s (`FEE_CACHE_MS`). One rule for planner and executor.
+3. **Floor** (`feeFloor`, `legFloor`): smallest leg = fee / `maxFeePct` (half of it in economy mode). A pot asset that can't pay for
+   one leg stays in the pot; with none, the strategy waits: "Accumulating: … the smallest buy within the 2% fee limit is $1.44".
+4. **Split** (`splitBatch`): at most `floor(batch / minLeg)` legs, the smallest dropped until every leg clears the floor (instant
+   mode), or held with their money kept for their token (`hold`: economy, adaptive, or `maxAssetsPerBuy: "all"`). Catch-up off
+   remembers what a dropped token is owed (`engine/owed.ts`), so it goes first next time.
+5. **Gas refill** (`gasTopUp`): only when the wallet is below its reserve, sized for the planned swaps, counted in the batch's fee,
+   at most 15% of the largest asset, and dropped when it would leave no leg at the floor.
+6. **Commit**: credits consumed and buys created in one database transaction.
+7. **Executor**, per buy: liquidity cut (ADR 0004, never below the fee floor), then `checkFee` with the same `buyFee` and the buy's
+   actual USD in. Over the limit: `fee_limit`, the buy goes back to the pot (`settleUnspent`: kept for its token under policy
+   "keep", free and owed under "redistribute") and the lane pauses 5 minutes. One approval covers every open buy of the wallet from
+   that token (`allowanceTarget`), so most legs after the first sign no approval.
+
+## What still goes wrong
+
+1. **No headroom at the floor.** The smallest leg is planned exactly at the fee limit. The executor reads the fee again when the
+   buy runs: a 7-leg batch on Ethereum runs one transaction at a time per wallet, so the last legs run minutes later, and the base
+   fee may rise up to 12.5% a block (EIP-1559). Any rise sends a floor-sized leg back to the pot and pauses the lane for 5
+   minutes. This is the bounce #26 describes, now limited to fee spikes, but it hits exactly the small legs.
+2. **Every leg is planned with an approval it won't send.** Since #30 one approval covers all of the batch's buys from that token,
+   but `buyFee` still counts one per leg, in the planner and in the executor. At 0.1 gwei and 2% the floor is $1.44 where $1.08
+   would do: a $4.40 deposit makes 2 legs instead of 3.
+3. **The fee is checked against a model, not the route.** EVM quotes carry no gas (`gasEstimate: null` in every EVM venue), so a
+   multi-hop aggregator route is checked at the single-hop 150k. Aggregators quoted $0.10 to $0.17 of gas per Ethereum swap on
+   2026-12-17 (`docs/research/2026-12-17-liquidity.md`). What a buy really paid is recorded per transaction (`txs.fee`) but never
+   compared with the limit, and the panel does not show the actual fee % per batch.
+4. **Over-buying is forgotten.** `owedAfter` keeps only positive debts. When a batch can afford one leg, that leg takes the whole
+   batch: at 1 gwei and 1%, $50 buys AAVE whose fair share was $11.25, and the $38.75 surplus is not remembered, so the basket drifts
+   towards whatever was bought last. Catch-up > 0 does not have this problem (it reads holdings).
+5. **No waiting for cheaper gas.** A strategy waits for more deposits only. At 8 gwei a $100 pot waits for $115; at 0.1 gwei the same
+   wait ends at $1.44. Gas moved 60× within two weeks in December.
+6. **The next-split preview ignores the floor and the owed carry-over** (issue comment), so it shows legs the batch won't make.
+
+## Options
+
+| | What | Saves | Changes money logic | Owner decision |
+|---|---|---|---|---|
+| A | Plan with headroom; count the approval once per batch; check the route's own gas | the bounces of (1); one more leg in many batches | planner floor, `buyFee`, executor check | no (stricter, never a higher limit) |
+| B | Accumulate per token: carry over surplus as well as debt | basket accuracy (4) | `owedAfter` | no |
+| C | Route small legs to a cheaper lane | fees on Ethereum legs at high gas | placement per buy size | yes, ADR |
+| D | Wait for cheaper gas | fees when gas is high (5) | scheduler wait rule | yes: maximum wait |
+| E | One transaction per batch (Universal Router, Permit2) | ~21k gas per extra leg, all approvals but one | executor, settlement per leg | yes: Permit2 |
+
+**A. Fee-aware planning that skips and merges before quoting.** Already the base (#32); three corrections:
+- Plan the floor at the fee × 1.25 (`PLAN_FEE_HEADROOM`: two full blocks of base-fee growth), while the executor still holds each
+  buy to `maxFeePct` itself. A stricter plan, not a higher limit.
+- Count the approval once per (wallet, input token, spender) per batch: on the largest leg, which must clear swap + approval on its
+  own; the other legs clear the swap. The executor counts an approval only when the allowance it reads doesn't cover the buy.
+  Measured: approval once + 25% headroom gives the same number of legs as today in every row of the table above (2, 5, 7, 7 at 0.1
+  gwei; 0, 0, 1, 5 at 1 gwei), with the spike bounce gone.
+- Estimate the gas of the swap actually built (`eth_estimateGas` on the transaction about to be signed; the executor already
+  simulates it) and check the larger of that and the model in `checkFee`. After the buy, record the actual fee % and say when it
+  went over the limit (a log line and the batch view; nothing to undo).
+
+**B. Accumulate per token.** Hold mode and policy "keep" already accumulate per token. For catch-up off, keep a signed carry-over:
+a token bought above its fair share gets a credit that lowers its next scores. Same table and key (`owed:<lane>`), pure function,
+no money state.
+
+**C. Route small legs to a cheaper lane.** Measured against the rules, it rarely helps:
+- Moving money is not free: Ethereum USDT → BNB Smart Chain USDT is $0.069 fixed + 7 bps (`docs/CHAIN_LANES.md`, Relay quotes
+  2026-12-17), more than one Ethereum buy at 0.1 gwei ($0.029). It only pays at high gas, and only batched.
+- Rule 3 (native issuance): LINK and UNI on BNB Smart Chain are Binance-Peg copies (`docs/research/2026-12-17-liquidity.md`); their
+  round trip at $100 is 0.49% and 0.43% against 0.03% and 0% on Ethereum. For #26's basket there is no other lane.
+- Placement is per asset, chosen at basket edit and shown with its reason (ADR 0002). Moving a token's buys between chains by buy
+  size splits one position across chains and changes what the owner saw. That is a new ADR, not a planner tweak.
+What does fit the rules: rank placement at the size of one leg (typical deposit × weight), not of the batch, so a small weight is
+placed on a cheap chain when the basket is edited, in the open.
+
+**D. Wait for cheaper gas.** When the pot can't make a leg at the current fee but could at the cheaper fees of the last 24 h, wait
+for the base fee to drop below their 25th percentile (sampled by the scheduler from the snapshots the driver already reads), at
+most `maxGasWaitHours`; after that, wait as today (no buy above the limit, ever). The waiting reason says both numbers: "needs
+$X more, or gas under Y gwei". Pays with time only.
+
+**E. One transaction per batch.** Several swaps in one Universal Router `execute` with one Permit2 approval. The largest cut
+(the 21k base gas of every extra leg, all approvals but one), and the largest change: one signature for several buys, per-leg
+accounting from `Transfer` logs, a partial failure reverts all legs. Settlement stays per leg (each buy's `potAmountIn` is
+spent or returned once).
+
+## Invariants every option keeps
+
+- The engine never raises `maxFeePct`, and no buy pays more than it of itself (or of its batch under a shared budget). Headroom
+  only makes the plan stricter.
+- A credit is spent once; money not spent goes back through `settleUnspent` once (UNIQUE source execution). No new money state.
+- A signed transaction is stored before it is sent and re-sent, never re-signed (`docs/CROSS_CHAIN.md`, executor).
+- Approvals are bounded: never unlimited, at most the wallet's open buys from that token, capped at its balance.
+- Bought tokens stay on the chain they were bought on; money moves between chains only as USDT or USDC, between the strategy's own
+  wallets (CHAIN_LANES invariants 2 and 3). Option C may only change *where the next buy is made*, never move a bought token.
+- A fee that can't be estimated is never zero: the buy waits.
+- Weights never change; a token below its weight catches up from later deposits.
+
+## Risks
+
+- Headroom leaves a pot waiting a little longer at the edge of the limit ($1.35 against $1.08 at 0.1 gwei and 2%).
+- Approval once depends on the allowance read being current: a node behind the approval's block would see none. #30 already
+  simulates at or past the approval's block; the executor's per-buy check must read the same way.
+- A gas estimate of the built swap may only raise the fee checked, never lower it below the model; it costs one RPC call per buy.
+- D adds a reason to wait that depends on a sampled history: after a restart the history is empty and the rule must fall back to
+  today's (no wait for gas).
+- E changes what one signature can do; it needs its own guard (every command's recipient is the wallet, every input bounded) and a
+  security review before code.
+
+## Recommendation
+
+1. **A now**, in three slices with failing tests first: the approval counted once, the headroom, the route's gas and the actual
+   fee % per batch. Together they keep today's leg counts and remove the spike bounces.
+2. **B** with A: small, pure, and it makes catch-up off converge on the weights.
+3. **The preview** follows the same floor and carry-over (open item 6).
+4. **D** after the owner sets the maximum wait. **E** after A has run on mainnet for a while: it is the biggest saving and the
+   biggest change. **C** stays out; placement at leg size is a separate, small change to the asset finder.
+
+## Test plan
+
+- Unit (`fee-floor.test.ts`, `allocator.test.ts`): #26's $4.40 over 7 tokens at $0.0216 swap + $0.0072 approval gives 3 legs
+  without headroom and 2 with it; the largest leg clears swap + approval; no leg below its floor.
+- Executor: the fee rises 20% between plan and run; a leg planned with headroom is bought, without it goes back (today's behaviour,
+  kept as the regression). A buy whose allowance is already set is checked without the approval.
+- Route gas: a built swap estimated at 300k gas is checked at 300k; one at 100k at the 150k model.
+- Carry-over: one leg per batch rotates through all 7 tokens and the holdings end within 2 points of the weights after N batches
+  (today they don't).
+- D: base-fee history mocked; the pot waits while over the 25th percentile, buys when under it, and after the maximum wait keeps
+  waiting with the reason; a restart with no history behaves as today.
+- Replay of #26's case on the mock chain: zero buys sent back to the pot, fees ≤ 2% of what was bought.
+
+## Decisions for the owner
+
+In `docs/tasks/QUESTIONS.md` (2026-12-19, #26): default `maxFeePct` on Ethereum, the maximum wait for cheaper gas, Permit2 and one
+transaction per batch, placement per buy size.
