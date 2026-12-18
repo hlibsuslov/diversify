@@ -46,6 +46,8 @@ import { returnRemovedLegs } from "../engine/basket-edit.ts";
 import { basketKeepsCash, basketTokens, creditMissedDeposits } from "../engine/planner.ts";
 import type { RunForce } from "../engine/scheduler.ts";
 import { addressBook } from "../engine/address-book.ts";
+import { ensureLaneWallets, LANE_WALLET_STATUS, LaneWalletError } from "../engine/lane-wallets.ts";
+import { strategyChains } from "../engine/lanes.ts";
 import { isClosed, lifecycleOf } from "../engine/lifecycle.ts";
 import { registerLifecycleRoutes } from "./routes-lifecycle.ts";
 import { planState, registerReplanRoutes, replanAfterChange } from "./routes-replan.ts";
@@ -80,31 +82,63 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
 
   const validateBasket = async (input: BasketInput): Promise<BasketInput> => {
     if (!app.chains.enabled(input.chain)) throw new HttpError(400, "chain_disabled", `${CHAINS[input.chain].name} is disabled on this server`);
-    const d = app.chains.get(input.chain);
     const items = [];
+    const listed = new Set<string>();
     for (const item of input.items) {
       if (item.token === CASH) {
         items.push(item);
         continue;
       }
+      // An item names its chain only when it is not the basket's own, so a basket on one chain is stored as it always was.
+      const chain = item.chain ?? input.chain;
+      if (!app.chains.enabled(chain)) throw new HttpError(400, "chain_disabled", `${CHAINS[chain].name} is disabled on this server`);
+      const d = app.chains.get(chain);
       if (item.token === NATIVE || !d.isValidAddress(item.token)) throw new HttpError(400, "bad_token", `Invalid token address: ${item.token}`);
-      const token = normalizeAsset(input.chain, item.token);
-      await app.catalog.ensure(input.chain, token).catch((err) => {
+      const token = normalizeAsset(chain, item.token);
+      await app.catalog.ensure(chain, token).catch((err) => {
         throw new HttpError(400, "bad_token", `Can't read token ${item.token}: ${(err as Error).message}`);
       });
-      // Logical baskets: the owner's own list of other tokens for the same thing, each a real token of this chain.
+      // Logical baskets: the owner's own list of other tokens for the same thing, each a real token of the item's chain.
       const alternatives: string[] = [];
       for (const alt of item.alternatives ?? []) {
         if (alt === NATIVE || alt === CASH || !d.isValidAddress(alt)) throw new HttpError(400, "bad_token", `Invalid alternative token address: ${alt}`);
-        const normal = normalizeAsset(input.chain, alt);
-        await app.catalog.ensure(input.chain, normal).catch((err) => {
+        const normal = normalizeAsset(chain, alt);
+        await app.catalog.ensure(chain, normal).catch((err) => {
           throw new HttpError(400, "bad_token", `Can't read token ${alt}: ${(err as Error).message}`);
         });
         alternatives.push(normal);
       }
-      items.push({ token, weightBps: item.weightBps, ...(alternatives.length ? { alternatives } : {}) });
+      // The same token twice, one naming the basket's chain and one not, is only seen once the chain is filled in.
+      for (const t of [token, ...alternatives]) {
+        if (listed.has(`${chain}:${t}`)) throw new HttpError(400, "bad_token", `A token can be listed once, as an item or as one alternative: ${t}`);
+        listed.add(`${chain}:${t}`);
+      }
+      items.push({ token, weightBps: item.weightBps, ...(chain !== input.chain ? { chain } : {}), ...(alternatives.length ? { alternatives } : {}) });
     }
     return { ...input, items };
+  };
+
+  /**
+   * Gives a strategy with a basket on several chains its wallets, one per chain (engine/lane-wallets.ts). Throws an HttpError;
+   * call it inside the transaction that saves what made the strategy multi-chain, so a refusal leaves nothing half done.
+   */
+  const ensureLanes = (s: StrategyRow): void => {
+    const lanes = app.store.lanesOf(s).length;
+    if (strategyChains(app.store, s).length <= 1 && lanes === 0) return;
+    // Each lane delivers to its own chain family's address, which a strategy has one of: delivery per family is a later phase.
+    if (strategyChains(app.store, s).length > 1 && s.destination.mode === "forward")
+      throw new HttpError(
+        409,
+        "forward_multi_chain",
+        "A strategy with a basket on several chains holds what it buys: forwarding is not available for it yet",
+        "Set the destination to hold, or keep the basket on one chain.",
+      );
+    try {
+      ensureLaneWallets(app, s);
+    } catch (err) {
+      if (err instanceof LaneWalletError) throw new HttpError(LANE_WALLET_STATUS[err.code], err.code, err.message, err.nextAction);
+      throw err;
+    }
   };
 
   r.get("/api/baskets", { schema: { response: { 200: z.array(Basket) } } }, async () => app.store.listBaskets());
@@ -124,7 +158,13 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
       throw new HttpError(409, "in_use", "Strategies use this basket; its network can't change");
     // The version each strategy's plans were made with, written down before the edit (replan.ts counts the change).
     for (const s of usedBy(req.params.id)) configVersion(app.store, s);
-    const saved = app.store.saveBasket(req.params.id, await validateBasket(req.body));
+    const checked = await validateBasket(req.body);
+    // A new chain in a basket in use gives each strategy that uses it a wallet there, or the edit is refused as a whole.
+    const saved = app.store.transaction(() => {
+      const b = app.store.saveBasket(req.params.id, checked);
+      for (const s of usedBy(b.id)) ensureLanes(s);
+      return b;
+    });
     const diff = diffBasket(saved.chain, existing.items, saved.items);
     // A change of an item's alternatives changes what plans are made of, though no token or weight of the basket moved.
     const alternativesChanged = alternativesOf(existing.items) !== alternativesOf(saved.items);
@@ -277,7 +317,8 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
         assetId === NATIVE ? { symbol: CHAINS[s.chain].nativeSymbol, decimals: CHAINS[s.chain].nativeDecimals } : app.store.getToken(s.chain, assetId);
       pot.push({ asset: assetId, symbol: meta?.symbol ?? null, decimals: meta?.decimals ?? null, amount: amount.toString(), usdValue: usd });
     }
-    return { ...s, lanes: [], lifecycle: lifecycleOf(app.store, s), state: { ...app.scheduler.state(s), pot, potUsd: pot.length ? potUsd : 0, lanes: [] } };
+    const lanes = app.store.lanesOf(s).map((l) => ({ chain: l.chain, walletId: l.walletId, address: app.store.getWallet(l.walletId)?.address ?? "" }));
+    return { ...s, lanes, lifecycle: lifecycleOf(app.store, s), state: { ...app.scheduler.state(s), pot, potUsd: pot.length ? potUsd : 0, lanes: [] } };
   };
 
   r.get("/api/strategies", { schema: { response: { 200: z.array(Strategy) } } }, async () => Promise.all(app.store.listStrategies().map(view)));
@@ -304,7 +345,11 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
       const body: StrategyInput = namesPolicy.has(req) ? req.body : { ...req.body, pricingPolicy: app.store.getSettings().defaultPricingPolicy };
       const chain = validateStrategy(body);
       assertDestinationAllowed(req, chain, { mode: "hold" }, body.destination);
-      const s = app.store.saveStrategy(null, chain, normalize(chain, { ...body, executionMode: body.executionMode ?? DEFAULT_EXECUTION_MODE }));
+      const s = app.store.transaction(() => {
+        const saved = app.store.saveStrategy(null, chain, normalize(chain, { ...body, executionMode: body.executionMode ?? DEFAULT_EXECUTION_MODE }));
+        ensureLanes(saved);
+        return saved;
+      });
       app.bus.log("info", "strategies", `Strategy '${s.name}' created (${s.enabled ? "enabled" : "disabled"})`);
       return view(s);
     },
@@ -339,7 +384,19 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
     const before = configVersion(app.store, existing).fingerprint;
     // An edit that doesn't name the execution mode leaves it as it is.
     const mode = { executionMode: req.body.executionMode ?? existing.executionMode };
-    const s = app.store.saveStrategy(req.params.id, chain, normalize(chain, { ...body, ...speed, ...mode }));
+    // Its lanes follow the wallet it started on: a strategy with lanes keeps it, like one with history.
+    if (body.walletId !== existing.walletId && app.store.lanesOf(existing).length > 0)
+      throw new HttpError(
+        409,
+        "wallet_locked",
+        "This strategy has a wallet on each chain of its basket, so it can't move to another address",
+        "Create a new strategy for that address.",
+      );
+    const s = app.store.transaction(() => {
+      const saved = app.store.saveStrategy(req.params.id, chain, normalize(chain, { ...body, ...speed, ...mode }));
+      ensureLanes(saved);
+      return saved;
+    });
     app.bus.log("info", "strategies", `Strategy '${s.name}' updated`);
     const oldDest = describeDestination(existing.destination);
     const newDest = describeDestination(s.destination);

@@ -440,8 +440,34 @@ export class Store {
     const row = this.db.prepare("SELECT * FROM strategies WHERE id = ?").get(id) as Row | undefined;
     return row ? strategyRow(row) : null;
   }
+  /** Every strategy that has this wallet: as its own (primary) wallet, or as the wallet of one of its lanes. */
+  strategiesOnWallet(walletId: string): StrategyRow[] {
+    return (
+      this.db
+        .prepare("SELECT * FROM strategies WHERE wallet_id = ? OR id IN (SELECT strategy_id FROM strategy_lanes WHERE wallet_id = ?) ORDER BY created_at")
+        .all(walletId, walletId) as Row[]
+    ).map(strategyRow);
+  }
   enabledStrategiesForWallet(walletId: string): StrategyRow[] {
-    return (this.db.prepare("SELECT * FROM strategies WHERE wallet_id = ? AND enabled = 1 ORDER BY created_at").all(walletId) as Row[]).map(strategyRow);
+    return this.strategiesOnWallet(walletId).filter((s) => s.enabled);
+  }
+  /**
+   * The chains a strategy runs on, each with its wallet there, the primary first. Empty for a strategy on one chain (it has no lane
+   * rows and works as it always did).
+   */
+  lanesOf(s: { id: string; chain: ChainKey; walletId: string }): { chain: ChainKey; walletId: string }[] {
+    const rows = this.db.prepare("SELECT chain, wallet_id FROM strategy_lanes WHERE strategy_id = ?").all(s.id) as { chain: ChainKey; wallet_id: string }[];
+    if (rows.length === 0) return [];
+    const lanes = rows.map((r) => ({ chain: r.chain, walletId: r.wallet_id }));
+    return [...lanes.filter((l) => l.chain === s.chain), ...lanes.filter((l) => l.chain !== s.chain)];
+  }
+  /** Gives a strategy a wallet on a chain; a lane that exists is left as it is (its wallet holds its money and history). */
+  addLane(strategyId: string, chain: ChainKey, walletId: string): void {
+    this.db.prepare("INSERT OR IGNORE INTO strategy_lanes (strategy_id, chain, wallet_id) VALUES (?, ?, ?)").run(strategyId, chain, walletId);
+  }
+  /** Whether a strategy uses this wallet as a lane's wallet (such a wallet can't be deleted: its owed money lives there). */
+  isLaneWallet(walletId: string): boolean {
+    return this.db.prepare("SELECT 1 FROM strategy_lanes WHERE wallet_id = ? LIMIT 1").get(walletId) !== undefined;
   }
   saveStrategy(id: string | null, chain: ChainKey, input: StrategyInput): StrategyRow {
     const t = now();
@@ -597,7 +623,25 @@ export class Store {
     return res.changes > 0;
   }
   openCredits(strategyId: string): CreditRow[] {
-    return (this.db.prepare("SELECT * FROM credits WHERE strategy_id = ? AND batch_id IS NULL ORDER BY created_at").all(strategyId) as Row[]).map((r) => ({
+    return this.creditRows(this.db.prepare("SELECT * FROM credits WHERE strategy_id = ? AND batch_id IS NULL ORDER BY created_at").all(strategyId) as Row[]);
+  }
+  /**
+   * What one lane may spend: its wallet's open credits that are not owed to another lane. Money that landed here for another
+   * lane stays out of every plan, preview and fee check of this one until it is moved (or never, in this phase).
+   */
+  spendableCredits(strategyId: string, walletId: string): CreditRow[] {
+    return this.creditRows(
+      this.db
+        .prepare("SELECT * FROM credits WHERE strategy_id = ? AND wallet_id = ? AND batch_id IS NULL AND reserved_for_lane IS NULL ORDER BY created_at")
+        .all(strategyId, walletId) as Row[],
+    );
+  }
+  /** Whether any part of this deposit was credited to the strategy already, whichever lane it went to. */
+  hasDepositCredit(depositId: string, strategyId: string): boolean {
+    return this.db.prepare("SELECT 1 FROM credits WHERE deposit_id = ? AND strategy_id = ? LIMIT 1").get(depositId, strategyId) !== undefined;
+  }
+  private creditRows(rows: Row[]): CreditRow[] {
+    return rows.map((r) => ({
       id: String(r.id),
       strategyId: String(r.strategy_id),
       walletId: String(r.wallet_id),
@@ -677,14 +721,20 @@ export class Store {
    * "keep in stablecoins" share are left out: they count as cash (cashHeldUsd), or the same dollars would count twice once
    * that stablecoin is held outside the basket. By rowid, so the holdings still come from the covering index.
    */
-  acquiredByToken(strategyId: string): Map<string, { acquired: bigint; investedUsd: number }> {
+  acquiredByToken(strategyId: string, chain?: ChainKey): Map<string, { acquired: bigint; investedUsd: number }> {
+    // A strategy with lanes asks per chain (a token's address means a token only on its chain); one without asks for all, as ever.
+    const onChain = chain ? " AND chain = ?" : "";
     const rows = this.db
       .prepare(
         `SELECT asset_out, actual_out, usd_value FROM executions
-         WHERE strategy_id = ? AND kind = 'auto_buy' AND status = 'confirmed' AND asset_out IS NOT NULL AND ${NOT_CONVERSION}
+         WHERE strategy_id = ? AND kind = 'auto_buy' AND status = 'confirmed' AND asset_out IS NOT NULL AND ${NOT_CONVERSION}${onChain}
            AND rowid NOT IN (SELECT rowid FROM executions WHERE strategy_id = ? AND kind = 'auto_buy' AND status = 'confirmed' AND json_extract(params, '$.cash') = 1)`,
       )
-      .all(strategyId, strategyId) as { asset_out: string; actual_out: string | null; usd_value: number | null }[];
+      .all(...(chain ? [strategyId, chain, strategyId] : [strategyId, strategyId])) as {
+      asset_out: string;
+      actual_out: string | null;
+      usd_value: number | null;
+    }[];
     const out = new Map<string, { acquired: bigint; investedUsd: number }>();
     for (const r of rows) {
       const cur = out.get(r.asset_out) ?? { acquired: 0n, investedUsd: 0 };
@@ -1339,12 +1389,12 @@ function basketRow(r: Row): Basket {
 
 /**
  * A strategy as the engine reads it. `lane` and `primary` are set only on a lane view (engine/lanes.ts): the strategy as one
- * chain of its lanes sees it, with that chain's wallet. `primary` keeps what the strategy itself is (its own wallet and DEX), so
+ * chain of its lanes sees it, with that chain's wallet. `primary` keeps what the strategy itself is (its own wallet, DEX and destination), so
  * the configuration fingerprint is the same whichever lane computes it.
  */
 export type StrategyRow = Omit<Strategy, "state" | "lanes"> & {
   lane?: ChainKey;
-  primary?: { chain: ChainKey; walletId: string; dex: Strategy["dex"] };
+  primary?: { chain: ChainKey; walletId: string; dex: Strategy["dex"]; destination: Strategy["destination"] };
 };
 function strategyRow(r: Row): StrategyRow {
   const config = json<Omit<StrategyInput, "name" | "enabled" | "walletId">>(r.config, {} as never);

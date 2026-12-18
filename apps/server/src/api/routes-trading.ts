@@ -84,6 +84,9 @@ export function registerTradingRoutes(r: ZodApi, app: App): void {
     const w = wallet(req.params.id);
     const busy = app.store.executionsByStatus(["signed", "submitted"]).some((e) => e.walletId === w.id);
     if (busy) throw new HttpError(409, "in_flight", "Wallet has transactions in flight; wait for them to settle");
+    // A wallet of a strategy's lane holds money owed to that lane: removing it would take the credits with it.
+    if (app.store.isLaneWallet(w.id))
+      throw new HttpError(409, "lane_wallet", "This wallet is a chain of a strategy with a basket on several chains", "Close that strategy first.");
     app.store.deleteWallet(w.id);
     app.bus.log("warn", "wallets", `Wallet '${w.label}' removed (${w.address})${w.hasKey ? " — its encrypted key was deleted" : ""}`);
     return { ok: true as const };

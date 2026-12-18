@@ -1,0 +1,242 @@
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { derivationPath } from "../../src/vault/hd.ts";
+import { bootLanes, deriveWallet, makeBasket, makeStrategy, seedToken, strategyBody, withSeed, type LaneRig } from "./rig.ts";
+
+const ETH_TOKEN = `0x${"1".repeat(40)}`;
+const BSC_TOKEN = `0x${"2".repeat(40)}`;
+const SOL_TOKEN = "So11111111111111111111111111111111111111112";
+
+let rig: LaneRig;
+beforeEach(async () => {
+  rig = await bootLanes();
+  seedToken(rig.app, "ethereum", ETH_TOKEN, "ETHT");
+  seedToken(rig.app, "bsc", BSC_TOKEN, "BSCT");
+  seedToken(rig.app, "solana", SOL_TOKEN, "SOLT", 9);
+});
+afterEach(() => rig.close());
+
+const walletsOn = (chain: string) => rig.app.store.listWallets().filter((w) => w.chain === chain);
+
+describe("a strategy with a basket on Ethereum and BNB Smart Chain", () => {
+  it("gets a wallet on each chain, with the same address and account, from the same recovery phrase", async () => {
+    await withSeed(rig);
+    const eth = await deriveWallet(rig, "ethereum");
+    const basket = await makeBasket(rig, "ethereum", [
+      { token: ETH_TOKEN, weightBps: 6_000 },
+      { token: BSC_TOKEN, weightBps: 4_000, chain: "bsc" },
+    ]);
+    const s = await makeStrategy(rig, eth.id, basket.id);
+
+    expect(s.lanes.map((l) => l.chain)).toEqual(["ethereum", "bsc"]);
+    expect(s.lanes[0]).toMatchObject({ walletId: eth.id, address: eth.address });
+    const bsc = walletsOn("bsc");
+    expect(bsc).toHaveLength(1);
+    expect(s.lanes[1]).toMatchObject({ walletId: bsc[0]?.id, address: eth.address });
+    // A wallet like any the vault derives: in the vault's list of derived wallets, with the path and account of the first.
+    const ethRow = rig.app.store.getWallet(eth.id);
+    expect(bsc[0]).toMatchObject({ role: "deposit", keySource: "seed", hdIndex: ethRow?.hdIndex, derivationPath: ethRow?.derivationPath, enabled: true });
+    expect(bsc[0]?.derivationPath).toBe(derivationPath("evm", ethRow?.hdIndex ?? -1));
+    expect(bsc[0]?.hasKey).toBe(true);
+    expect(rig.app.store.lanesOf(rig.app.store.getStrategy(s.id)!)).toEqual([
+      { chain: "ethereum", walletId: eth.id },
+      { chain: "bsc", walletId: bsc[0]?.id },
+    ]);
+  });
+
+  it("is saved again without making wallets again, and an edit of the basket that adds nothing changes nothing", async () => {
+    await withSeed(rig);
+    const eth = await deriveWallet(rig, "ethereum");
+    const basket = await makeBasket(rig, "ethereum", [
+      { token: ETH_TOKEN, weightBps: 6_000 },
+      { token: BSC_TOKEN, weightBps: 4_000, chain: "bsc" },
+    ]);
+    const s = await makeStrategy(rig, eth.id, basket.id);
+    const before = rig.app.store.listWallets().length;
+    expect((await rig.call("PUT", `/api/strategies/${s.id}`, strategyBody(eth.id, basket.id, { name: "Renamed" }))).status).toBe(200);
+    const edit = {
+      name: basket.name,
+      chain: "ethereum",
+      items: [
+        { token: ETH_TOKEN, weightBps: 5_000 },
+        { token: BSC_TOKEN, weightBps: 5_000, chain: "bsc" },
+      ],
+    };
+    expect((await rig.call("PUT", `/api/baskets/${basket.id}`, edit)).status).toBe(200);
+    expect(rig.app.store.listWallets()).toHaveLength(before);
+    expect(rig.app.store.lanesOf(rig.app.store.getStrategy(s.id)!)).toHaveLength(2);
+  });
+
+  it("uses the wallet that already has that address on the other chain", async () => {
+    await withSeed(rig);
+    const eth = await deriveWallet(rig, "ethereum");
+    const bsc = await deriveWallet(rig, "bsc", "Already there");
+    // The vault hands out account 1 on each chain: the same address.
+    expect(bsc.address).toBe(eth.address);
+    const basket = await makeBasket(rig, "ethereum", [
+      { token: ETH_TOKEN, weightBps: 6_000 },
+      { token: BSC_TOKEN, weightBps: 4_000, chain: "bsc" },
+    ]);
+    const s = await makeStrategy(rig, eth.id, basket.id);
+    expect(walletsOn("bsc")).toHaveLength(1);
+    expect(s.lanes[1]?.walletId).toBe(bsc.id);
+  });
+
+  it("gets its lanes when a basket it already uses gets a token on another chain, and not before", async () => {
+    await withSeed(rig);
+    const eth = await deriveWallet(rig, "ethereum");
+    const basket = await makeBasket(rig, "ethereum", [{ token: ETH_TOKEN, weightBps: 10_000 }]);
+    const s = await makeStrategy(rig, eth.id, basket.id);
+    expect(s.lanes).toEqual([]);
+    expect(walletsOn("bsc")).toHaveLength(0);
+
+    const edit = {
+      name: basket.name,
+      chain: "ethereum",
+      items: [
+        { token: ETH_TOKEN, weightBps: 7_000 },
+        { token: BSC_TOKEN, weightBps: 3_000, chain: "bsc" },
+      ],
+    };
+    expect((await rig.call("PUT", `/api/baskets/${basket.id}`, edit)).status).toBe(200);
+    expect(rig.app.store.lanesOf(rig.app.store.getStrategy(s.id)!).map((l) => l.chain)).toEqual(["ethereum", "bsc"]);
+    expect(walletsOn("bsc")).toHaveLength(1);
+  });
+
+  it("takes a Solana lane on the primary's account when its address is free", async () => {
+    await withSeed(rig);
+    const eth = await deriveWallet(rig, "ethereum");
+    const basket = await makeBasket(rig, "ethereum", [
+      { token: ETH_TOKEN, weightBps: 5_000 },
+      { token: SOL_TOKEN, weightBps: 5_000, chain: "solana" },
+    ]);
+    const first = await makeStrategy(rig, eth.id, basket.id);
+    const sol = walletsOn("solana");
+    expect(sol).toHaveLength(1);
+    expect(sol[0]).toMatchObject({ keySource: "seed", hdIndex: rig.app.store.getWallet(eth.id)?.hdIndex });
+    expect(sol[0]?.derivationPath).toMatch(/^m\/44'\/501'\/\d+'\/0'$/);
+    expect(first.lanes[1]?.walletId).toBe(sol[0]?.id);
+  });
+
+  it("takes the next free Solana account when the primary's account is already a wallet there", async () => {
+    await withSeed(rig);
+    const eth = await deriveWallet(rig, "ethereum");
+    const taken = await deriveWallet(rig, "solana", "Taken");
+    const basket = await makeBasket(rig, "ethereum", [
+      { token: ETH_TOKEN, weightBps: 5_000 },
+      { token: SOL_TOKEN, weightBps: 5_000, chain: "solana" },
+    ]);
+    const s = await makeStrategy(rig, eth.id, basket.id);
+    const sol = walletsOn("solana");
+    expect(sol).toHaveLength(2);
+    const lane = sol.find((w) => w.id !== taken.id);
+    expect(s.lanes[1]?.walletId).toBe(lane?.id);
+    expect(lane?.hdIndex).toBe((rig.app.store.getWallet(taken.id)?.hdIndex ?? 0) + 1);
+  });
+});
+
+describe("a strategy that can't have a wallet on every chain of its basket", () => {
+  const multi = () =>
+    makeBasket(rig, "ethereum", [
+      { token: ETH_TOKEN, weightBps: 6_000 },
+      { token: BSC_TOKEN, weightBps: 4_000, chain: "bsc" },
+    ]);
+
+  it("is refused with the vault locked, and nothing is saved", async () => {
+    await withSeed(rig);
+    const eth = await deriveWallet(rig, "ethereum");
+    const basket = await multi();
+    expect((await rig.call("POST", "/api/vault/lock")).status).toBe(200);
+    const res = await rig.call<{ error: string; message: string }>("POST", "/api/strategies", strategyBody(eth.id, basket.id));
+    expect(res.status).toBe(423);
+    expect(res.body.error).toBe("vault_locked");
+    expect(rig.app.store.listStrategies()).toHaveLength(0);
+    expect(walletsOn("bsc")).toHaveLength(0);
+  });
+
+  it("is refused when a basket in use gets a new chain with the vault locked, and the basket stays as it was", async () => {
+    await withSeed(rig);
+    const eth = await deriveWallet(rig, "ethereum");
+    const basket = await makeBasket(rig, "ethereum", [{ token: ETH_TOKEN, weightBps: 10_000 }]);
+    await makeStrategy(rig, eth.id, basket.id);
+    expect((await rig.call("POST", "/api/vault/lock")).status).toBe(200);
+    const edit = {
+      name: basket.name,
+      chain: "ethereum",
+      items: [
+        { token: ETH_TOKEN, weightBps: 7_000 },
+        { token: BSC_TOKEN, weightBps: 3_000, chain: "bsc" },
+      ],
+    };
+    const res = await rig.call("PUT", `/api/baskets/${basket.id}`, edit);
+    expect(res.status).toBe(423);
+    expect(rig.app.store.getBasket(basket.id)?.items).toHaveLength(1);
+  });
+
+  it("is refused on a wallet whose key isn't derived from the phrase", async () => {
+    await withSeed(rig);
+    const generated = await rig.call<{ id: string }>("POST", "/api/wallets", { mode: "generate", chain: "ethereum", label: "Loose", role: "deposit" });
+    const basket = await multi();
+    const res = await rig.call<{ error: string }>("POST", "/api/strategies", strategyBody(generated.body.id, basket.id));
+    expect(res.status).toBe(409);
+    expect(res.body.error).toBe("not_seed_wallet");
+    expect(rig.app.store.listStrategies()).toHaveLength(0);
+  });
+
+  it("is refused when it forwards what it buys: delivery per chain family is a later phase", async () => {
+    await withSeed(rig);
+    const eth = await deriveWallet(rig, "ethereum");
+    const basket = await multi();
+    const destination = { mode: "forward", address: `0x${"9".repeat(40)}`, delivery: "forward" };
+    const res = await rig.call<{ error: string }>("POST", "/api/strategies", strategyBody(eth.id, basket.id, { destination }));
+    expect([400, 409]).toContain(res.status);
+    expect(rig.app.store.listStrategies()).toHaveLength(0);
+  });
+
+  it("is refused when the chain of an item is not enabled on this server", async () => {
+    await rig.close();
+    rig = await bootLanes("mock,ethereum");
+    seedToken(rig.app, "ethereum", ETH_TOKEN, "ETHT");
+    seedToken(rig.app, "bsc", BSC_TOKEN, "BSCT");
+    const res = await rig.call<{ error: string }>("POST", "/api/baskets", {
+      name: "Mix",
+      chain: "ethereum",
+      items: [
+        { token: ETH_TOKEN, weightBps: 6_000 },
+        { token: BSC_TOKEN, weightBps: 4_000, chain: "bsc" },
+      ],
+    });
+    expect(res.status).toBe(400);
+    expect(res.body.error).toBe("chain_disabled");
+  });
+});
+
+describe("the wallet of a lane", () => {
+  it("can't be deleted while a strategy runs a lane on it, and no wallet is lost", async () => {
+    await withSeed(rig);
+    const eth = await deriveWallet(rig, "ethereum");
+    const basket = await makeBasket(rig, "ethereum", [
+      { token: ETH_TOKEN, weightBps: 6_000 },
+      { token: BSC_TOKEN, weightBps: 4_000, chain: "bsc" },
+    ]);
+    const s = await makeStrategy(rig, eth.id, basket.id);
+    const bscWallet = s.lanes[1]?.walletId ?? "";
+    const res = await rig.call<{ error: string }>("DELETE", `/api/wallets/${bscWallet}`);
+    expect(res.status).toBe(409);
+    expect(res.body.error).toBe("lane_wallet");
+    expect(rig.app.store.getWallet(bscWallet)).not.toBeNull();
+  });
+
+  it("is also a deposit address the strategy answers to", async () => {
+    await withSeed(rig);
+    const eth = await deriveWallet(rig, "ethereum");
+    const basket = await makeBasket(rig, "ethereum", [
+      { token: ETH_TOKEN, weightBps: 6_000 },
+      { token: BSC_TOKEN, weightBps: 4_000, chain: "bsc" },
+    ]);
+    const s = await makeStrategy(rig, eth.id, basket.id);
+    const bscWallet = s.lanes[1]?.walletId ?? "";
+    expect(rig.app.store.strategiesOnWallet(bscWallet).map((x) => x.id)).toEqual([s.id]);
+    expect(rig.app.store.enabledStrategiesForWallet(bscWallet).map((x) => x.id)).toEqual([s.id]);
+    expect(rig.app.store.strategiesOnWallet(eth.id).map((x) => x.id)).toEqual([s.id]);
+  });
+});

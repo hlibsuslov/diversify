@@ -1,0 +1,66 @@
+import { basketChains, subBasket, type Basket, type ChainKey } from "@diversify/shared";
+import type { Store, StrategyRow } from "../db/store.ts";
+
+/**
+ * Lanes of a strategy with a basket on several chains (docs/CHAIN_LANES.md, phase 2). The scheduler, the executor and settlement
+ * stay per chain: a lane is the strategy seen as one chain of it, a lane view, so none of their code learns about lanes. A view
+ * is the strategy's row with that chain and that chain's wallet, plus `lane` (which chain) and `primary` (what the strategy itself
+ * is: its own wallet, DEX and destination). Executions made on a view keep the strategy's id.
+ */
+
+/** A lane: a chain and the strategy's wallet there. */
+export interface Lane {
+  chain: ChainKey;
+  walletId: string;
+}
+
+/** Every chain the strategy's baskets touch (all rotation slots), its own chain first. */
+export function strategyChains(store: Store, s: Pick<StrategyRow, "chain" | "allocation">): ChainKey[] {
+  const ids = s.allocation.mode === "basket" ? [s.allocation.basketId] : s.allocation.basketIds;
+  const out: ChainKey[] = [s.chain];
+  for (const id of ids) {
+    const basket = store.getBasket(id);
+    for (const chain of basket ? basketChains(basket) : []) if (!out.includes(chain)) out.push(chain);
+  }
+  return out;
+}
+
+/**
+ * The strategy as one lane sees it. The primary lane is the strategy itself; another lane has its chain and wallet, buys on the
+ * best DEX of its chain (a DEX named for the home chain means nothing there) and holds what it buys (delivery is per chain family
+ * and comes later).
+ */
+export function laneView(s: StrategyRow, lane: Lane): StrategyRow {
+  const primary = { chain: s.chain, walletId: s.walletId, dex: s.dex, destination: s.destination };
+  if (lane.chain === s.chain && lane.walletId === s.walletId) return { ...s, lane: lane.chain, primary };
+  return { ...s, chain: lane.chain, walletId: lane.walletId, dex: "auto", destination: { mode: "hold" }, lane: lane.chain, primary };
+}
+
+/** The views of every lane of a strategy, the primary first; empty for a strategy on one chain. */
+export function laneViews(store: Store, s: StrategyRow): StrategyRow[] {
+  return store.lanesOf(s).map((lane) => laneView(s, lane));
+}
+
+/** The same lane of the strategy as it is stored now (what a plan made on a view is checked against before it is committed). */
+export function refreshLane(store: Store, s: StrategyRow): StrategyRow | null {
+  const current = store.getStrategy(s.id);
+  if (!current || !s.lane) return current;
+  const lane = store.lanesOf(current).find((l) => l.chain === s.lane);
+  return lane ? laneView(current, lane) : null;
+}
+
+/** A basket as the lane `s` sees it: only the items on its chain, weights back to 100%. The whole basket for a strategy on one chain. */
+export function laneBasket(store: Store, s: Pick<StrategyRow, "lane">, basketId: string): Basket | null {
+  const basket = store.getBasket(basketId);
+  return basket && s.lane ? subBasket(basket, s.lane) : basket;
+}
+
+/** Whether this view is a lane other than the strategy's own (its wallet and chain are not the strategy's). */
+export function isRemoteLane(s: Pick<StrategyRow, "lane" | "primary">): boolean {
+  return s.lane !== undefined && s.primary !== undefined && s.lane !== s.primary.chain;
+}
+
+/** What per-lane memory (why a lane waits, what a lane owes its tokens) is keyed by: the strategy's id, plus the chain of a remote lane. */
+export function laneKey(s: Pick<StrategyRow, "id" | "lane" | "primary">): string {
+  return isRemoteLane(s) ? `${s.id}:${s.lane}` : s.id;
+}
