@@ -29,15 +29,15 @@ export function BasketChainField({ chain, fixed, onChange }: { chain: ChainKey; 
 
   if (fixed)
     return (
-      <div className="flex flex-col gap-1.5">
-        {label}
-        <div role="group" aria-labelledby={`${id}-label`} aria-describedby={`${id}-fixed`} className="flex items-center gap-2 text-sm font-medium">
+      <fieldset aria-describedby={`${id}-fixed`} className="flex flex-col gap-1.5">
+        <legend className="mb-1.5 text-xs text-muted-foreground">{t("baskets.dialog.chain")}</legend>
+        <div className="flex items-center gap-2 text-sm font-medium">
           <ChainLabel chain={chain} short />
           <span className="text-xs font-normal text-muted-foreground">
             · <span id={`${id}-fixed`}>{t("baskets.dialog.chainFixed")}</span>
           </span>
         </div>
-      </div>
+      </fieldset>
     );
 
   return (
