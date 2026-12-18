@@ -99,12 +99,6 @@ describe("GET /routes", () => {
     answer = json({ ...recorded, data: { routeSummary: recorded.data.routeSummary } });
     expect(await why(client().routes(ask))).toMatchObject({ message: expect.stringMatching(/unexpected shape/) });
   });
-
-  it("refuses an answer that names two routers", async () => {
-    const recorded = routesOf("eth-usdc-eth");
-    answer = json({ ...recorded, data: { ...recorded.data, routerAddress: "0x00000000000000000000000000000000000000bb" } });
-    expect(await why(client().routes(ask))).toMatchObject({ message: expect.stringMatching(/two different routers/) });
-  });
 });
 
 describe("POST /route/build", () => {

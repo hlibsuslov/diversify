@@ -52,6 +52,8 @@ const Env = z.object({
   DIVERSIFY_JUPITER_API_KEY: z.string().optional(),
   /** Uniswap Trading API key (developers.uniswap.org/dashboard): enables the venue's quotes; executing them is a separate setting. */
   DIVERSIFY_UNISWAP_API_KEY: z.string().optional(),
+  /** KyberSwap aggregator API key (optional: the public host answers without one; a key raises the rate limit). Sent only to Kyber, never logged. */
+  DIVERSIFY_KYBER_API_KEY: z.string().optional(),
   DIVERSIFY_COINGECKO_API_KEY: z.string().optional(),
   /** Pyth Hermes API key: enables Pyth's US equity feeds as a second reference price source for tokenized stocks. */
   DIVERSIFY_PYTH_API_KEY: z.string().optional(),
@@ -95,6 +97,7 @@ export interface Config {
   jupiterUrl: string | undefined;
   jupiterApiKey: string | undefined;
   uniswapApiKey: string | undefined;
+  kyberApiKey: string | undefined;
   /** CoinGecko demo key for the market-cap ranking; optional (the keyless limits are enough for one daily sync). */
   coingeckoApiKey: string | undefined;
   pythApiKey: string | undefined;
@@ -150,6 +153,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     jupiterUrl: e.DIVERSIFY_JUPITER_URL,
     jupiterApiKey: e.DIVERSIFY_JUPITER_API_KEY,
     uniswapApiKey: e.DIVERSIFY_UNISWAP_API_KEY,
+    kyberApiKey: e.DIVERSIFY_KYBER_API_KEY,
     coingeckoApiKey: e.DIVERSIFY_COINGECKO_API_KEY,
     pythApiKey: e.DIVERSIFY_PYTH_API_KEY,
     pythUrl: e.DIVERSIFY_PYTH_URL,

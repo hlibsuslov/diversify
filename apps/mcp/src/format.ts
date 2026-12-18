@@ -564,7 +564,7 @@ export function settingsText(s: Settings): string {
         .join(", ") || "defaults"
     } | max deposit age ${s.maxDepositAgeSec} s`,
     `Market data sources (only public token addresses are sent): ${sources}`,
-    `Execution venues beyond the pinned routes (owner-only): Jupiter /order ${s.venues.jupiterOrder.enabled ? "on" : "off"}, Uniswap API ${s.venues.uniswapApi.enabled ? "on" : "off"}`,
+    `Execution venues beyond the pinned routes (owner-only): Jupiter /order ${s.venues.jupiterOrder.enabled ? "on" : "off"}, Uniswap API ${s.venues.uniswapApi.enabled ? "on" : "off"}, KyberSwap ${s.venues.kyberswap.enabled ? "on" : "off"}`,
   ].join("\n");
 }
 

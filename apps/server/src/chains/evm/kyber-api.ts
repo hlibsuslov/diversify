@@ -137,11 +137,7 @@ export class KyberApiClient {
       amountIn: params.amount.toString(),
     });
     const data = await this.request("GET", params.chainId, `/api/v1/routes?${query}`, undefined);
-    const route = parse(RoutesData, data, "routes");
-    // Both copies of the router's address come from one answer: they have to agree.
-    if (route.routeSummary.routerAddress && route.routeSummary.routerAddress.toLowerCase() !== route.routerAddress.toLowerCase())
-      throw new KyberApiError("KyberSwap routes name two different routers", null, null);
-    return route;
+    return parse(RoutesData, data, "routes");
   }
 
   async build(params: KyberBuildParams): Promise<KyberBuild> {

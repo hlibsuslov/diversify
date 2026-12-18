@@ -66,7 +66,7 @@ export interface ChainDriver {
   directSkipsVenues?(): boolean;
   /**
    * Quotes from venues beyond the chain's pinned route (Solana: Jupiter's /swap/v2/order, which reaches RFQ market makers and other
-   * aggregators; Ethereum and BNB Chain: the Uniswap Trading API). For comparing what exists against what the pinned route offers; a
+   * aggregators; Ethereum and BNB Chain: the Uniswap Trading API and KyberSwap). For comparing what exists against what the pinned route offers; a
    * quote is only bought through when the venue is turned on and says `executable` (see ReadOnlyQuote), and quote() makes that choice.
    */
   readOnlyQuotes?(req: { assetIn: string; assetOut: string; amountIn: bigint }): Promise<ReadOnlyQuote[]>;
@@ -338,7 +338,7 @@ export interface SwapQuoteRequest {
   wallet: string;
   /**
    * The output is meant to be paid to someone else by the swap itself (direct delivery). Venues whose transactions can't be proven to
-   * pay a third party (Jupiter's /order, the Uniswap Trading API) are not offered then, so the owner's delivery policy keeps its
+   * pay a third party (Jupiter's /order, the Uniswap Trading API, KyberSwap) are not offered then, so the owner's delivery policy keeps its
    * meaning: the buy goes through a route that can be delivered directly, or follows the policy's fallback.
    */
   directDelivery?: boolean;
@@ -352,7 +352,7 @@ export interface SwapQuoteRequest {
 export interface SwapQuote {
   dex: DexId;
   /**
-   * What produced the quote, where `dex` says too little: "jupiter-metis", "jupiter-order", "uniswap-api" or the on-chain DEX's id.
+   * What produced the quote, where `dex` says too little: "jupiter-metis", "jupiter-order", "uniswap-api", "kyberswap" or the on-chain DEX's id.
    * Absent: the pinned route of the chain (`dex`).
    */
   venue?: string;
@@ -522,4 +522,9 @@ export interface ReadOnlyQuote {
    * transactions): the engine would use it when it beats the pinned route. Absent or false: shown for comparison only.
    */
   executable?: boolean;
+  /**
+   * The venue could not answer (an outage, a timeout, a rate limit), as opposed to answering that it has nothing: a measurement then reads
+   * "not measured" where the pinned route has no route, never "no liquidity".
+   */
+  unavailable?: boolean;
 }

@@ -11,13 +11,14 @@ import { applyProviderSettings, providerSettings, saveProviderSettings } from ".
 /** The owner's switches for execution venues beyond the pinned routes: off by default, kept as saved, and read by the drivers at every quote. */
 
 const store = () => new Store(openDb(":memory:"));
-const venues = (driver: unknown) => driver as { orderVenue?: { settings(): unknown }; uniswap?: { settings(): unknown } };
+const venues = (driver: unknown) => driver as { orderVenue?: { settings(): unknown }; uniswap?: { settings(): unknown }; kyber?: { settings(): unknown } };
 
 describe("venue settings", () => {
   it("are off by default, with a margin of 0.5%", () => {
     expect(store().getSettings().venues).toEqual({
       jupiterOrder: { enabled: false, minAdvantageBps: 50 },
       uniswapApi: { enabled: false, minAdvantageBps: 50 },
+      kyberswap: { enabled: false, minAdvantageBps: 50 },
     });
   });
 
@@ -27,18 +28,28 @@ describe("venue settings", () => {
     expect(s.getSettings().venues).toEqual({
       jupiterOrder: { enabled: true, minAdvantageBps: 50 },
       uniswapApi: { enabled: false, minAdvantageBps: 50 },
+      kyberswap: { enabled: false, minAdvantageBps: 50 },
     });
-    s.updateSettings({ venues: { jupiterOrder: { enabled: true, minAdvantageBps: 120 }, uniswapApi: { enabled: true, minAdvantageBps: 0 } } });
+    s.updateSettings({
+      venues: {
+        jupiterOrder: { enabled: true, minAdvantageBps: 120 },
+        uniswapApi: { enabled: true, minAdvantageBps: 0 },
+        kyberswap: { enabled: true, minAdvantageBps: 30 },
+      },
+    });
     expect(s.getSettings().venues.uniswapApi).toEqual({ enabled: true, minAdvantageBps: 0 });
+    expect(s.getSettings().venues.kyberswap).toEqual({ enabled: true, minAdvantageBps: 30 });
   });
 
   it("are changed through the settings patch, with a margin of at most 10%", () => {
-    const ok = { venues: { jupiterOrder: { enabled: true, minAdvantageBps: 1000 }, uniswapApi: { enabled: false, minAdvantageBps: 0 } } };
+    const off = { enabled: false, minAdvantageBps: 0 };
+    const ok = { venues: { jupiterOrder: { enabled: true, minAdvantageBps: 1000 }, uniswapApi: off, kyberswap: off } };
     expect(SettingsPatch.safeParse(ok).success).toBe(true);
-    expect(SettingsPatch.safeParse({ venues: { jupiterOrder: { enabled: true, minAdvantageBps: 1001 }, uniswapApi: ok.venues.uniswapApi } }).success).toBe(
-      false,
-    );
-    expect(SettingsPatch.safeParse({ venues: { jupiterOrder: { enabled: true, minAdvantageBps: 1.5 }, uniswapApi: ok.venues.uniswapApi } }).success).toBe(
+    const bad = (minAdvantageBps: number) => SettingsPatch.safeParse({ venues: { ...ok.venues, kyberswap: { enabled: true, minAdvantageBps } } }).success;
+    expect(bad(1000)).toBe(true);
+    expect(bad(1001)).toBe(false);
+    expect(bad(1.5)).toBe(false);
+    expect(SettingsPatch.safeParse({ venues: { jupiterOrder: { enabled: true, minAdvantageBps: 1001 }, uniswapApi: off, kyberswap: off } }).success).toBe(
       false,
     );
   });
@@ -49,9 +60,27 @@ describe("venue settings", () => {
     const solana = venues(registry.get("solana") as SolanaDriver);
     const evm = venues(registry.get("ethereum") as EvmDriver);
     expect(solana.orderVenue!.settings()).toEqual({ enabled: false, minAdvantageBps: 50 });
-    s.updateSettings({ venues: { jupiterOrder: { enabled: true, minAdvantageBps: 75 }, uniswapApi: { enabled: true, minAdvantageBps: 25 } } });
+    expect(evm.kyber!.settings()).toEqual({ enabled: false, minAdvantageBps: 50 });
+    s.updateSettings({
+      venues: {
+        jupiterOrder: { enabled: true, minAdvantageBps: 75 },
+        uniswapApi: { enabled: true, minAdvantageBps: 25 },
+        kyberswap: { enabled: true, minAdvantageBps: 40 },
+      },
+    });
     expect(solana.orderVenue!.settings()).toEqual({ enabled: true, minAdvantageBps: 75 });
     expect(evm.uniswap!.settings()).toEqual({ enabled: true, minAdvantageBps: 25 });
+    expect(evm.kyber!.settings()).toEqual({ enabled: true, minAdvantageBps: 40 });
+  });
+
+  it("share one KyberSwap client between the chains, kept when the drivers are made anew: its rate limit is one", () => {
+    const registry = new ChainRegistry(loadConfig({ DIVERSIFY_CHAINS: "ethereum,bsc" }), store());
+    const clientOf = (driver: unknown) => (driver as { kyber: { deps: { client: unknown } } }).kyber.deps.client;
+    const before = clientOf(registry.get("ethereum"));
+    expect(before).not.toBeNull();
+    expect(clientOf(registry.get("bsc"))).toBe(before);
+    registry.reset();
+    expect(clientOf(registry.get("ethereum"))).toBe(before);
   });
 
   it("say what they did not use through the registry's log", () => {
