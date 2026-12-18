@@ -907,6 +907,8 @@ export const ROUTES: Record<string, RouteContract> = {
     samples: () => [
       { path: "/providers", body: { rpc: { ethereum: ["https://rpc.example.org/key-1234"] }, jupiterApiKey: "jup-key-1234" } },
       { path: "/providers", body: { rpc: { ethereum: [] }, jupiterApiKey: null } },
+      { path: "/providers", body: { keys: { relay: "relay-key-1234" } } },
+      { path: "/providers", body: { keys: { relay: null } } },
     ],
   },
   "POST /providers/test": {
@@ -919,6 +921,7 @@ export const ROUTES: Record<string, RouteContract> = {
       { path: "/providers/test", body: { id: "rpc:ethereum", value: "https://down.example.org" } },
       { path: "/providers/test", body: { id: "jupiter", value: "jup-key-1234" } },
       { path: "/providers/test", body: { id: "jupiter", value: "bad-key" } },
+      { path: "/providers/test", body: { id: "relay", value: "relay-key-1234" } },
     ],
   },
 

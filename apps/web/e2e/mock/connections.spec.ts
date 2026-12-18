@@ -8,6 +8,7 @@ const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&
 
 const JUPITER = t("settings.connections.items.jupiter.label");
 const UNISWAP = t("settings.connections.items.uniswap.label");
+const RELAY = t("settings.connections.items.relay.label");
 const COINGECKO = t("settings.connections.items.coingecko.label");
 const ETHEREUM = t("settings.connections.rpcLabel", { chain: CHAINS.ethereum.name });
 
@@ -30,7 +31,7 @@ test("connections: what each service is for, where its value comes from, never t
     const rpc = page.getByRole("region", { name: t("settings.connections.rpcTitle") });
     const keys = page.getByRole("region", { name: t("settings.connections.keysTitle") });
     await expect(rpc.locator("li[id^='provider-']")).toHaveCount(3);
-    await expect(keys.locator("li[id^='provider-']")).toHaveCount(4);
+    await expect(keys.locator("li[id^='provider-']")).toHaveCount(5);
     // A chain without an endpoint of its own runs on the public one, shown by its host.
     await expect(row(page, ETHEREUM)).toContainText(t("settings.connections.source.default"));
     await expect(row(page, ETHEREUM)).toContainText("eth-mainnet.g.alchemy.com");
@@ -38,6 +39,15 @@ test("connections: what each service is for, where its value comes from, never t
     await expect(row(page, JUPITER)).toContainText(t("settings.connections.source.none"));
     await expect(row(page, JUPITER)).toContainText(t("settings.connections.items.jupiter.purpose"));
     await expect(row(page, JUPITER).getByText(t("settings.connections.source.none"))).toHaveCount(1);
+  });
+
+  await test.step("a key says in one line what it serves: its role and the chains", async () => {
+    await expect(row(page, JUPITER)).toContainText(t("settings.connections.unlocks.swaps"));
+    await expect(row(page, JUPITER)).toContainText(CHAINS.solana.name);
+    await expect(row(page, RELAY)).toContainText(t("settings.connections.unlocks.transfers"));
+    for (const chain of ["ethereum", "bsc", "solana"] as const) await expect(row(page, RELAY)).toContainText(CHAINS[chain].name);
+    // A key not tied to a chain names its role only.
+    await expect(row(page, COINGECKO)).toContainText(t("settings.connections.unlocks.ranking"));
   });
 
   await test.step("a key from the environment is read-only: the variable wins, the value shows masked", async () => {
@@ -142,6 +152,17 @@ test("connections: a key the engine reads at start asks for a restart; the Unisw
   await uniswap.getByLabel(t("settings.connections.keyDialog.field")).fill("uni-live-key-5678");
   await uniswap.getByRole("button", { name: t("settings.connections.keyDialog.save") }).click();
   await expect(row(page, UNISWAP)).toContainText("••••5678");
+  await expect(restartBanner(page)).toBeHidden();
+
+  // The Relay key is handed to the running client, like the Jupiter and Uniswap keys.
+  await row(page, RELAY)
+    .getByRole("button", { name: `${t("settings.connections.setUp")}: ${RELAY}` })
+    .click();
+  const relay = dialog(page, t("settings.connections.keyDialog.setUpTitle", { name: RELAY }));
+  await expect(relay).toContainText(t("settings.connections.keyDialog.appliesNow"));
+  await relay.getByLabel(t("settings.connections.keyDialog.field")).fill("relay-live-key-9012");
+  await relay.getByRole("button", { name: t("settings.connections.keyDialog.save") }).click();
+  await expect(row(page, RELAY)).toContainText("••••9012");
   await expect(restartBanner(page)).toBeHidden();
 
   const PYTH = t("settings.connections.items.pyth.label");
