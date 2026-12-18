@@ -81,6 +81,26 @@ describe("a strategy with a basket on Ethereum and BNB Smart Chain", () => {
     expect(s.lanes[1]?.walletId).toBe(bsc.id);
   });
 
+  it("never takes the wallet of another strategy that has that address on the other chain", async () => {
+    await withSeed(rig);
+    const eth = await deriveWallet(rig, "ethereum");
+    const bsc = await deriveWallet(rig, "bsc", "Another strategy's");
+    expect(bsc.address).toBe(eth.address);
+    const bscBasket = await makeBasket(rig, "bsc", [{ token: BSC_TOKEN, weightBps: 10_000 }]);
+    const other = await makeStrategy(rig, bsc.id, bscBasket.id);
+    const basket = await makeBasket(rig, "ethereum", [
+      { token: ETH_TOKEN, weightBps: 6_000 },
+      { token: BSC_TOKEN, weightBps: 4_000, chain: "bsc" },
+    ]);
+    const s = await makeStrategy(rig, eth.id, basket.id);
+    const lane = s.lanes[1]!;
+    expect(lane.chain).toBe("bsc");
+    expect(lane.walletId).not.toBe(bsc.id);
+    expect(lane.address).not.toBe(bsc.address);
+    // One deposit on that address feeds one strategy only.
+    expect(rig.app.store.strategiesOnWallet(bsc.id).map((x) => x.id)).toEqual([other.id]);
+  });
+
   it("gets its lanes when a basket it already uses gets a token on another chain, and not before", async () => {
     await withSeed(rig);
     const eth = await deriveWallet(rig, "ethereum");
