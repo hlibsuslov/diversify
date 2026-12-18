@@ -202,6 +202,8 @@ export class BatchScheduler {
           continue;
         }
         await this.run(s, false).catch((err) => {
+          // A strategy with lanes has recorded the failure on the lane it happened on (run); one on a single chain records it here.
+          if (this.store.lanesOf(s).length > 0) return;
           this.waiting.set(s.id, errorMessage(err));
           this.bus.logThrottled(`sched:${s.id}`, 120_000, "warn", "scheduler", `${s.name}: ${errorMessage(err)}`, { strategyId: s.id });
         });
@@ -227,6 +229,11 @@ export class BatchScheduler {
       try {
         created.push(...(await this.runLane(view, force)));
       } catch (err) {
+        // The lane says why it waits (the strategy's state names its chain), instead of the primary lane carrying a reason that isn't its own.
+        this.wait(view, errorMessage(err));
+        this.bus.logThrottled(`sched:${laneKey(view)}`, 120_000, "warn", "scheduler", `${s.name}: ${CHAINS[view.chain].name}: ${errorMessage(err)}`, {
+          strategyId: s.id,
+        });
         failure ??= err;
       }
     }

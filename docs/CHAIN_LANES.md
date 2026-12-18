@@ -295,7 +295,8 @@ Phase 2, **built** (backend; the panel is the next step):
   outside service and a retry storm (30 buys of the lane's chain in an hour, none confirmed) hold back that lane alone, kept under
   `cooldown:<strategy>:<chain>`; the others go on. The daily cap counts the strategy's buys on every chain and pauses every lane
   (`cooldown:<strategy>`, as on one chain). A strategy on one chain keeps its one key, and a forced run (owner or agent) ignores
-  pauses as it always did.
+  pauses as it always did. An error a lane's run throws is that lane's reason to wait (the strategy's state names its chain), and the
+  other lanes still run.
 - Closing a strategy with lanes only releases its pot (the money stays on each chain's wallet); a basket across chains isn't assessed
   in one go (`POST /api/tradability` per chain). Settings: `crossChain.autoLanes` (off), `maxInTransitUsd`, `dailyTransferUsd`
   exist and are the owner's alone (phase 4 reads them).

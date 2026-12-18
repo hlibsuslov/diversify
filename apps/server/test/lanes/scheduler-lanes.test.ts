@@ -455,6 +455,26 @@ describe("one lane that can't buy", () => {
     expect(rig.app.scheduler.state(row()).waitingReason).toMatch(/^BNB Smart Chain: Paused until/);
   });
 
+  it("says which lane failed: an error one lane's run throws is that lane's reason, with its chain named, and the others still buy", async () => {
+    await setup();
+    deposit(ethWalletId, "ethereum", "USDC", 10);
+    deposit(bscWalletId, "bsc", "USDT", 10);
+    const scheduler = rig.app.scheduler as unknown as { plan: (s: StrategyRow, ...rest: unknown[]) => Promise<unknown> };
+    const plan = scheduler.plan.bind(scheduler);
+    vi.spyOn(scheduler, "plan").mockImplementation(async (s, ...rest) => {
+      if (s.chain === "bsc") throw new Error("rpc down");
+      return plan(s, ...rest);
+    });
+    await rig.app.scheduler.tick();
+    expect(buys("ethereum")).toHaveLength(1);
+    const lanes = laneViews(rig.app.store, row());
+    expect(rig.app.scheduler.state(lanes[1]!).waitingReason).toBe("rpc down");
+    expect(rig.app.scheduler.state(lanes[0]!).waitingReason).toBeNull();
+    expect(rig.app.scheduler.state(row()).waitingReason).toBe("BNB Smart Chain: rpc down");
+    // A forced run still reports the failure to whoever forced it.
+    await expect(rig.app.scheduler.run(row(), "owner")).rejects.toThrow("rpc down");
+  });
+
   it("holds a lane's retry storm against that lane's own buys: the other lane's buys don't make one", async () => {
     await setup();
     skipped("bsc", 30);
