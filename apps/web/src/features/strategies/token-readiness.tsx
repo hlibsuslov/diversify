@@ -1,12 +1,16 @@
-import type { AssetReadiness, AssetReadinessState, Strategy } from "@diversify/shared";
+import { type AssetReadiness, type AssetReadinessState, itemChain, type Strategy } from "@diversify/shared";
+import { Link } from "react-router";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ExpandableDetails } from "@/components/common/expandable-details";
 import { FinancialStatus } from "@/components/common/financial-status";
+import { attentionAdvice, OPENS_BASKET } from "@/components/common/liquidity-status-words";
+import { useBaskets } from "@/hooks/use-baskets";
 import { TokenIcon } from "@/components/common/token-icon";
 import { useStrategyReadiness } from "@/hooks/use-strategies";
 import { formatUsd, timeUntil } from "@/lib/format";
 import { useT } from "@/lib/i18n";
 import { basketStatus, READINESS_STATUS, readinessGroups } from "./overview-model";
+import { activeBasketOf } from "./basket-mix";
 import { useMarketClock } from "@/hooks/use-market";
 import { cn } from "@/lib/utils";
 import { holdDetail, nextBuyOfWindow, nextBuyShort, nextBuyText } from "./policy-model";
@@ -46,6 +50,12 @@ export function TokenReadiness({ strategy }: { strategy: Strategy }) {
   const t = useT();
   const { data, isPending, isError } = useStrategyReadiness(strategy.id);
   const clock = useMarketClock();
+  const basket = activeBasketOf(strategy, useBaskets().data ?? []);
+  /** A token of a basket with lanes may be on another chain than the strategy's own. */
+  const chainOf = (token: string) => {
+    const item = basket?.items.find((i) => i.token === token);
+    return basket && item ? itemChain(item, basket) : strategy.chain;
+  };
   if (isPending)
     return (
       <div className="flex flex-col gap-3" role="status" aria-label={t("strategies.readiness.title")}>
@@ -142,8 +152,10 @@ export function TokenReadiness({ strategy }: { strategy: Strategy }) {
           {groups.map((g) => {
             const tokens = data.assets.filter((a) => a.state === g.state);
             const group = data.groups.find((x) => x.state === g.state);
+            // What needs the owner is said at once, under the line, with the way to act on it; normal waiting stays quiet.
+            const advice = attentionAdvice(tokens, chainOf, t);
             return (
-              <li key={g.state} className="py-2.5">
+              <li key={g.state} className="flex flex-col gap-1.5 py-2.5">
                 <ExpandableDetails
                   summary={
                     <FinancialStatus state={READINESS_STATUS[g.state]} className="text-foreground">
@@ -167,6 +179,22 @@ export function TokenReadiness({ strategy }: { strategy: Strategy }) {
                     </ul>
                   </div>
                 </ExpandableDetails>
+                {advice.map((a) => (
+                  <p key={a.key} className="pl-6 text-xs text-muted-foreground">
+                    {a.meaning} {a.todo}
+                    {basket && OPENS_BASKET.has(a.action) && (
+                      <>
+                        {" "}
+                        <Link
+                          to={`/strategies/baskets?edit=${encodeURIComponent(basket.id)}`}
+                          className="font-medium whitespace-nowrap text-foreground underline underline-offset-2"
+                        >
+                          {t("liquidity.status.editBasket")}
+                        </Link>
+                      </>
+                    )}
+                  </p>
+                ))}
               </li>
             );
           })}

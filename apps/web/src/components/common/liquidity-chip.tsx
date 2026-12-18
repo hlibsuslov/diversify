@@ -6,7 +6,9 @@ import type { LiquidityView } from "@/hooks/use-liquidity";
 import { formatCompactUsd, formatPct, timeAgo } from "@/lib/format";
 import { useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
+import { tradabilityStatusKey } from "@diversify/shared";
 import { type ChipModel, type ChipTone, chipLabel, chipModel, chipText, ladderRows, sizeText } from "./liquidity-chip-model";
+import { statusWords } from "./liquidity-status-words";
 
 /** The dot says the grade at a glance; the words beside it say the same, so colour is never the only signal. */
 const DOT: Record<ChipTone, string> = {
@@ -83,6 +85,14 @@ function Ladder({ profile, model, label, className }: { profile: LiquidityView; 
   const pools = profile.poolsUsd !== null ? `${t("liquidity.pools")} ${formatCompactUsd(profile.poolsUsd)}` : null;
   const volume = profile.volume24hUsd !== null ? `${t("liquidity.volume")} ${formatCompactUsd(profile.volume24hUsd)}` : null;
   const context = [pools, volume].filter(Boolean).join(" · ");
+  // A token the buy can't fill says why and what to do, in the same words as the strategy's readiness.
+  const covering = profile.steps.find((s) => s.usd >= profile.buyUsd);
+  // A size that fills but costs over the limit is "none" too: that is a thin market, not a missing one.
+  const noneKey = covering ? tradabilityStatusKey(covering.status) : "thin";
+  const advice =
+    model.tone === "none" || model.tone === "thin"
+      ? statusWords(model.tone === "none" && noneKey !== "buyable" && noneKey !== "buyable_limited" ? noneKey : "thin", t, profile.chain)
+      : null;
 
   return (
     <Popover open={open} onOpenChange={(o) => !o && setOpen(false)}>
@@ -128,6 +138,11 @@ function Ladder({ profile, model, label, className }: { profile: LiquidityView; 
         }}
       >
         <p className="text-sm font-medium">{chipLabel(model, t)}</p>
+        {advice?.tone === "attention" && (
+          <p className="text-foreground">
+            {advice.meaning} {advice.todo}
+          </p>
+        )}
         <table className="w-full tabular-nums">
           <caption className="pb-1 text-left text-muted-foreground">{t("liquidity.cost")}</caption>
           <tbody>

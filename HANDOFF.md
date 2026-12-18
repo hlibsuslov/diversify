@@ -1,5 +1,24 @@
 # HANDOFF
 
+## 2026-12-18 23:30 — Claude Code (Opus 5.5), `docs/liquidity`: ликвидность — что сделано и как показать (#64)
+
+**Что сделано**
+- `docs/LIQUIDITY.md`: простыми словами, что делают замер ликвидности, placement и проверки перед покупкой для крипты, акций,
+  стейблов и мостовых копий; таблица PR (#36…#58); все статусы движка (tradability, readiness + коды hold, грейды чипа, каталог) →
+  статус владельца, смысл, действие, где в панели; разбор KYIVx.
+- `packages/shared/src/liquidity-status.ts`: чистое отображение статус → ключ, тон, действие, английские слова (тест
+  `apps/server/test/liquidity-status.test.ts`). Панель: переводы `liquidity.status.*` (en = shared, тест
+  `apps/web/test/liquidity-status.test.ts`), в «Token readiness» под группой «внимания» сразу строка смысла и действия + ссылка
+  «Edit basket» (`/strategies/baskets?edit=<id>`); в таблице чипа ликвидности то же для none/thin. Движок не менялся.
+- Мок: KYIVx на Solana в корзине `b_sol` (no_route), e2e `e2e/mock/liquidity-status.spec.ts`, скриншоты `docs/media/liquidity-statuses/`.
+
+**Что дальше**
+- Владелец: вопрос в `docs/tasks/QUESTIONS.md` (уведомление/перераспределение после долгого no_route).
+- При слиянии с #67 (коды ошибок): связать коды с ключами статусов, файлы не пересекаются.
+
+**Открытые вопросы**
+- См. QUESTIONS.md, #64.
+
 ## 2026-12-18 22:30 — Claude Code (Opus 5.5, профиль claude3), `feat/chain-lanes-funder`: общий PR #58 (полосы, ускорение Solana, UI Codex)
 
 **Что сделано**

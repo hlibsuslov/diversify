@@ -602,6 +602,26 @@ const CURATED: Seed[] = [
     stock: { provider: "xstocks", ticker: "V", isin: "US92826C8394", halted: false, referencePriceUsd: 419.55 },
   },
   {
+    // The KYIVx case (2026-12-18, production): the xStock exists on Solana but nothing trades it there. Jupiter answers
+    // "No routes found" to every buy, so the token is set aside and checked again (docs/LIQUIDITY.md). Placeholder mint.
+    chain: "solana",
+    symbol: "KYIVx",
+    name: "Kyivstar xStock",
+    address: "XsKyivstarMockMint1111111111111111111111111",
+    decimals: 8,
+    price: 12.4,
+    change: 0,
+    liq: 0,
+    vol: 0,
+    mcap: null,
+    fdv: null,
+    ageDays: 60,
+    level: "low",
+    verified: true,
+    // No stock metadata on purpose: the mock's session and pricing-policy scenarios stay as they are; the case is about the route.
+    tags: ["stock", "xstocks"],
+  },
+  {
     chain: "sepolia",
     symbol: "WETH",
     name: "Wrapped Ether (Sepolia)",
@@ -862,6 +882,7 @@ export function buildAssessments(tokens: readonly Token[]): Record<string, Trada
       symbol: "Vx",
       sizes: [1, 10, 100].map((usd) => size(usd, "TRADABLE", { buy: { ...WAY, source: "jupiter-order", router: "jupiterz" } })),
     },
+    { chain: "solana", symbol: "KYIVx", sizes: LIQUIDITY_LADDER_USD.map((usd) => size(usd, "NO_BUY_ROUTE")) },
     {
       chain: "ethereum",
       symbol: "AAPLon",
@@ -1114,6 +1135,7 @@ export const T = {
   xvs: "0xcf6bb5389c92bdda8a3747ddb454cb7a64626c63",
   jup: "JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN",
   bonk: "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263",
+  kyiv: "XsKyivstarMockMint1111111111111111111111111",
   wif: "EKpQGSJtjMFqKZ9KQanSqYXRcF8fBopzLHYxdM65zcjm",
   usdc: "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48",
   xaut: "0x68749665ff8d2d112fa859aa293f07a622782f38",
@@ -1174,7 +1196,8 @@ export function buildBaskets(): Basket[] {
     mk("b_sol", "Solana majors", "solana", "Memes", "Jupiter plus the two biggest memes.", [
       [T.jup, 5000],
       [T.bonk, 3000],
-      [T.wif, 2000],
+      [T.wif, 1500],
+      [T.kyiv, 500],
     ]),
   ];
 }

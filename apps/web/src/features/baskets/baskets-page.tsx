@@ -48,6 +48,15 @@ export default function BasketsPage() {
     setParams({}, { replace: true });
   }, [params, setParams]);
 
+  // Arriving from a strategy's advice ("No market here: edit basket"): ?edit=<id> opens that basket's editor.
+  useEffect(() => {
+    const id = params.get("edit");
+    if (!id || !baskets.data) return;
+    const basket = baskets.data.find((b) => b.id === id);
+    if (basket) setTarget({ basket });
+    setParams({}, { replace: true });
+  }, [params, setParams, baskets.data]);
+
   const usage = useMemo(() => {
     const map = new Map<string, number>();
     for (const s of strategies.data ?? []) {
