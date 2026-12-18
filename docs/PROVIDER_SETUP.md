@@ -22,6 +22,11 @@ Diversify works in the free configuration: every row marked A below. Everything 
 | Jupiter API key (free tier) | 1 call per second instead of one in 2 s: previews, buys and tradability checks wait less | free account at portal.jup.ag | `DIVERSIFY_JUPITER_API_KEY` |
 | A second and third RPC endpoint per chain | rate limits and 403s of one provider no longer stop scans or withdrawals (the pool moves to the next one) | free accounts at any RPC provider | add the URLs to the chain's `DIVERSIFY_RPC_<CHAIN>` |
 | Pyth (Hermes) | a second reference price for stocks; weekend and pre-market checks have a source besides the issuer | API key from Pyth/Douro Labs | `DIVERSIFY_PYTH_API_KEY` |
+| Relay API key (free) | moving a strategy's USDT/USDC between its own chains (chain lanes). With a key: `/quote/v3`, one quote in 1.3 s. Without: the keyless `/quote/v2`, one in 20 s, throttled since 2026-12-11 and **retired 2027-02-23** (docs.relay.link, read 2026-12-18), after which lanes can't move money without a key | Relay dashboard, Apps → Create (self-serve) | `DIVERSIFY_RELAY_API_KEY` |
+
+Every key in this file can also be entered in the panel, Settings › Connections (owner only, stored masked; a value in the environment
+wins). Each row there says what the key unlocks and on which chains; Jupiter, Uniswap and Relay keys apply at once, Pyth and CoinGecko
+at the next start.
 
 ## C. Extends liquidity coverage (keys, no partnership)
 

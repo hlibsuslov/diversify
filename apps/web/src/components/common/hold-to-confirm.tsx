@@ -18,6 +18,7 @@ interface Props {
   /** After the hold, while the parent works on it: "Signing…", "Sending…". Shows a spinner and keeps the button shut. */
   busyLabel?: string | null;
   disabled?: boolean;
+  destructive?: boolean;
   /** Called once per completed hold (or second press). The parent sets `busyLabel` while it acts on it. */
   onConfirm: () => void;
   /**
@@ -34,7 +35,17 @@ interface Props {
  * page or a change of the facts drops the hold. The keyboard holds Space or Enter; a single key press never confirms. For anyone
  * who can't hold, "Press twice instead" turns it into an ordinary button that confirms on a second press within a few seconds.
  */
-export function HoldToConfirm({ label, holdingLabel, busyLabel = null, disabled = false, onConfirm, resetKey, duration = HOLD_MS, className }: Props) {
+export function HoldToConfirm({
+  label,
+  holdingLabel,
+  busyLabel = null,
+  disabled = false,
+  destructive = false,
+  onConfirm,
+  resetKey,
+  duration = HOLD_MS,
+  className,
+}: Props) {
   const t = useT();
   const hintId = useId();
   const fill = useRef<HTMLSpanElement>(null);
@@ -198,6 +209,7 @@ export function HoldToConfirm({ label, holdingLabel, busyLabel = null, disabled 
           !busy && "disabled:opacity-50",
           holding && "motion-safe:scale-[0.99]",
           armed && "ring-3 ring-primary/30",
+          destructive && "bg-destructive text-destructive-foreground",
         )}
       >
         <span

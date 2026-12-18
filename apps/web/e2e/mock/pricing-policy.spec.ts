@@ -278,7 +278,7 @@ test("Settings: apply a policy to existing strategies: the preview first, then t
   await goTo(page, "settings");
   const pricing = page.getByRole("region", { name: t("settings.pricing.title") });
   await pricing.getByRole("button", { name: t("settings.pricing.apply") }).click();
-  const dialog = page.getByRole("dialog", { name: t("settings.pricing.dialog.title") });
+  const dialog = page.getByRole("alertdialog", { name: t("settings.pricing.dialog.title") });
   await expect(dialog.getByText(t("settings.pricing.dialog.desc"))).toBeVisible();
   // It opens on the default policy: nothing to change yet.
   await expect(dialog.getByRole("combobox", { name: t("settings.pricing.dialog.policy") })).toContainText(name("ANY_TIME_DEX"));
@@ -327,7 +327,7 @@ test("Settings: a strategy that has no premium limit is skipped and says so", as
     .getByRole("region", { name: t("settings.pricing.title") })
     .getByRole("button", { name: t("settings.pricing.apply") })
     .click();
-  const dialog = page.getByRole("dialog", { name: t("settings.pricing.dialog.title") });
+  const dialog = page.getByRole("alertdialog", { name: t("settings.pricing.dialog.title") });
   await dialog.getByRole("combobox", { name: t("settings.pricing.dialog.policy") }).click();
   await page.getByRole("option", { name: name("EXTENDED_HOURS"), exact: true }).click();
   await expect(dialog.getByText(t("settings.pricing.dialog.needsPremium"))).toBeVisible();

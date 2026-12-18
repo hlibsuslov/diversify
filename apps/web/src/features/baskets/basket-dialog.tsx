@@ -695,7 +695,7 @@ function Editor({ target, sectors, onClose }: { target: BasketTarget; sectors: s
         description={t("drafts.discardDesc")}
         confirmLabel={t("drafts.discard")}
         cancelLabel={t("strategies.dialog.keepEditing")}
-        destructive
+        variant="warning"
         onConfirm={() => {
           const closing = askDiscard === "close";
           discard();

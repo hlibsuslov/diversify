@@ -19,6 +19,7 @@ import { createApp, type App } from "../src/app.ts";
 import { publicExecution } from "../src/db/store.ts";
 import { MOCK_NATIVE_PRICE_USD, MOCK_TOKENS } from "../src/chains/mock/driver.ts";
 import { loadConfig } from "../src/config.ts";
+import { providerSettings } from "../src/engine/providers.ts";
 import type { ExecutionRow, NewExecution } from "../src/db/store.ts";
 
 // The trading routes (wallets, executions, manual trades, withdrawals) through HTTP, as the panel and API keys reach them.
@@ -1219,5 +1220,73 @@ describe("provider settings entered in the panel", () => {
     expect(tested.body).toMatchObject({ ok: false, results: [{ message: "HTTP 401 (the key is refused)" }] });
     await call("PUT", "/api/providers", { uniswapApiKey: null });
     expect((await call<Err>("POST", "/api/providers/test", { id: "uniswap" })).body).toMatchObject({ error: "not_set" });
+  });
+
+  type Item = { id: string; source: string; values: string[]; applies: string; unlocks?: { role: string; chains: string[] }; venue?: string };
+  it("take any key by its provider id, and say how each applies and what it serves", async () => {
+    const keys = (await call<{ items: Item[] }>("GET", "/api/providers")).body.items.filter((i) => !i.id.startsWith("rpc:"));
+    expect(keys.map((i) => i.id)).toEqual(["jupiter", "uniswap", "relay", "pyth", "coingecko"]);
+    const byId = Object.fromEntries(keys.map((i) => [i.id, i]));
+    expect(byId.pyth).toMatchObject({ applies: "restart" });
+    expect(byId.relay).toMatchObject({ source: "none", applies: "now", unlocks: { role: "transfers", chains: ["ethereum", "bsc", "solana"] } });
+    expect(byId.jupiter).toMatchObject({ applies: "now", unlocks: { role: "swaps", chains: ["solana"] } });
+    expect(byId.uniswap).toMatchObject({ applies: "now", venue: "uniswapApi" });
+    expect(byId.jupiter).not.toHaveProperty("venue");
+
+    const saved = await call<{ items: Item[]; restartRequired: boolean }>("PUT", "/api/providers", { keys: { relay: "relay-secret-key-0042" } });
+    expect(saved.status, JSON.stringify(saved.body)).toBe(200);
+    expect(saved.body.items.find((i) => i.id === "relay")).toMatchObject({ source: "panel", values: ["••••0042"] });
+    expect(JSON.stringify(saved.body)).not.toContain("relay-secret-key");
+    expect(saved.body.restartRequired).toBe(false); // the Relay client takes the key at once
+    expect(app.config.relayApiKey).toBe("relay-secret-key-0042");
+    expect(providerSettings(app.store)).toMatchObject({ relayApiKey: "relay-secret-key-0042" });
+    expect(JSON.stringify(app.store.listEvents({ limit: 20 }))).not.toContain("relay-secret-key");
+
+    // The running client sends it: no rebuild of the adapters or the funder is needed.
+    const seen: (string | null)[] = [];
+    vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
+      seen.push(new Headers(init.headers).get("x-api-key"));
+      return new Response(JSON.stringify({ status: "waiting" }), { status: 200 });
+    });
+    await app.relay.status(`0x${"ab".repeat(32)}`);
+    expect(seen).toEqual(["relay-secret-key-0042"]);
+
+    // Removing it takes it back at once; the old field names still work beside `keys`.
+    await call("PUT", "/api/providers", { keys: { relay: null } });
+    await app.relay.status(`0x${"cd".repeat(32)}`);
+    vi.unstubAllGlobals();
+    expect(seen[1]).toBeNull();
+    expect(app.config.relayApiKey).toBeUndefined();
+    const both = await call<{ items: Item[] }>("PUT", "/api/providers", { keys: { jupiter: "jup-by-id-key-9999" }, uniswapApiKey: "uni-by-field-key-1111" });
+    expect(both.body.items.find((i) => i.id === "jupiter")).toMatchObject({ source: "panel", values: ["••••9999"] });
+    expect(both.body.items.find((i) => i.id === "uniswap")).toMatchObject({ source: "panel", values: ["••••1111"] });
+    await call("PUT", "/api/providers", { keys: { jupiter: null, uniswap: null } });
+  });
+
+  it("refuse a provider id it does not know, before anything is saved", async () => {
+    const before = JSON.stringify(providerSettings(app.store));
+    const res = await call<Err>("PUT", "/api/providers", { keys: { relay: "relay-secret-key-0042", bing: "k" } });
+    expect(res.status).toBe(400);
+    expect(res.body).toMatchObject({ error: "bad_provider" });
+    expect(JSON.stringify(providerSettings(app.store))).toBe(before);
+    expect((await call<Err>("POST", "/api/providers/test", { id: "bing", value: "k" })).body).toMatchObject({ error: "bad_provider" });
+  });
+
+  it("check the Relay key with one small /quote/v3 request, and never echo it", async () => {
+    const key = "relay-secret-key-7777";
+    const seen: { url: string; method: string | undefined; key: string | null; body: string }[] = [];
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+      seen.push({ url, method: init.method, key: new Headers(init.headers).get("x-api-key"), body: String(init.body) });
+      return new Response(JSON.stringify({ message: "Unauthorized", errorCode: "UNAUTHORIZED_QUOTE" }), { status: 401 });
+    });
+    const tested = await call<{ ok: boolean; results: { target: string; message: string }[] }>("POST", "/api/providers/test", { id: "relay", value: key });
+    vi.unstubAllGlobals();
+    expect(seen).toHaveLength(1);
+    expect(seen[0]).toMatchObject({ url: "https://api.relay.link/quote/v3", method: "POST", key });
+    expect(JSON.parse(seen[0]!.body)).toMatchObject({ tradeType: "EXACT_INPUT", originChainId: 1, destinationChainId: 792703809, amount: "10000000" });
+    expect(seen[0]!.body).not.toContain(key);
+    expect(tested.body).toMatchObject({ ok: false, results: [{ target: "api.relay.link", message: "HTTP 401 (the key is refused)" }] });
+    expect(JSON.stringify(tested.body)).not.toContain(key);
+    expect((await call<Err>("POST", "/api/providers/test", { id: "relay" })).body).toMatchObject({ error: "not_set" });
   });
 });

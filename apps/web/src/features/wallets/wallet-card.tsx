@@ -363,7 +363,7 @@ export function WalletCard({
         title={t("wallets.card.deleteTitle", { label: wallet.label })}
         description={wallet.hasKey ? t("wallets.card.deleteWithKey") : t("wallets.card.deleteWatch")}
         confirmLabel={t("wallets.card.deleteConfirm")}
-        destructive
+        variant="destructive"
         disabled={wallet.hasKey && !ack}
         pending={remove.isPending}
         onConfirm={async () => {

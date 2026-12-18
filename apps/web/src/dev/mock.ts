@@ -2153,6 +2153,8 @@ const PROVIDER_KEYS = {
     freeTier: "Free tier available",
     getItAt: "https://portal.jup.ag",
     host: "api.jup.ag",
+    applies: "now",
+    unlocks: { role: "swaps", chains: ["solana"] },
   },
   uniswap: {
     label: "Uniswap Trading API key",
@@ -2160,6 +2162,18 @@ const PROVIDER_KEYS = {
     freeTier: "Free developer key",
     getItAt: "https://developers.uniswap.org/dashboard",
     host: "trade-api.gateway.uniswap.org",
+    applies: "now",
+    unlocks: { role: "swaps", chains: ["ethereum", "bsc"] },
+    venue: "uniswapApi",
+  },
+  relay: {
+    label: "Relay API key",
+    purpose: "Moves USDT/USDC between a strategy's own chains. Without a key the old keyless endpoint works until 2027-02-23.",
+    freeTier: "Free key, self-serve",
+    getItAt: "https://dashboard.relay.link",
+    host: "api.relay.link",
+    applies: "now",
+    unlocks: { role: "transfers", chains: ["ethereum", "bsc", "solana"] },
   },
   pyth: {
     label: "Pyth (Hermes) API key",
@@ -2167,6 +2181,8 @@ const PROVIDER_KEYS = {
     freeTier: "Key on request",
     getItAt: "https://docs.pyth.network/price-feeds",
     host: "hermes",
+    applies: "restart",
+    unlocks: { role: "prices", chains: [] },
   },
   coingecko: {
     label: "CoinGecko demo key",
@@ -2174,6 +2190,8 @@ const PROVIDER_KEYS = {
     freeTier: "Free demo key",
     getItAt: "https://www.coingecko.com/en/api",
     host: "coingecko",
+    applies: "restart",
+    unlocks: { role: "ranking", chains: [] },
   },
 };
 type ProviderKeyId = keyof typeof PROVIDER_KEYS;
@@ -2181,7 +2199,7 @@ const providerKeyIds = Object.keys(PROVIDER_KEYS) as ProviderKeyId[];
 const providerEnv: Partial<Record<ProviderKeyId, string>> = { coingecko: "cg-demo-env-7f3a" };
 // RPC lists live in the data sources (settings.sources.rpc), as on the server: Connections and Data sources share them.
 const providerSaved = { keys: {} as Partial<Record<ProviderKeyId, string>> };
-// Jupiter and Uniswap keys apply at once (the drivers are rebuilt); Pyth and CoinGecko wait for a restart, as on the server.
+// Jupiter, Uniswap and Relay keys apply at once (the drivers are rebuilt, the Relay client takes the key); Pyth and CoinGecko wait for a restart, as on the server.
 const restartKeys = () => JSON.stringify([providerSaved.keys.pyth, providerSaved.keys.coingecko]);
 const providerAtStart = restartKeys();
 
@@ -2219,11 +2237,12 @@ function providerView() {
       freeTier: "Public endpoints work (rate-limited); free tiers of RPC providers are steadier",
       getItAt: "Any Solana/EVM RPC provider of your choice",
       effect: rpcEnvName(c.key),
+      applies: "now" as const,
     };
   });
   const keys = providerKeyIds.map((id) => {
     const value = providerEnv[id] ?? providerSaved.keys[id];
-    const { label, purpose, freeTier, getItAt } = PROVIDER_KEYS[id];
+    const { label, purpose, freeTier, getItAt, applies, unlocks, ...rest } = PROVIDER_KEYS[id];
     return {
       id,
       kind: "key" as const,
@@ -2235,6 +2254,9 @@ function providerView() {
       freeTier,
       getItAt,
       effect: `DIVERSIFY_${id.toUpperCase()}_API_KEY`,
+      applies,
+      unlocks,
+      ...("venue" in rest ? { venue: rest.venue } : {}),
     };
   });
   return { items: [...rpc, ...keys], restartRequired: restartKeys() !== providerAtStart };
@@ -2249,8 +2271,11 @@ route("PUT", "/providers", ({ body }) => {
     else delete db.settings.sources.rpc[chain as ChainKey];
   }
   syncRpcHosts();
+  for (const id of Object.keys(body.keys ?? {})) {
+    if (!providerKeyIds.some((k) => k === id)) throw new MockHttpError(400, "bad_provider", `Unknown provider ${id}`);
+  }
   for (const id of providerKeyIds) {
-    const value = body[`${id}ApiKey`];
+    const value = body.keys && id in body.keys ? body.keys[id] : body[`${id}ApiKey`];
     if (value === null) delete providerSaved.keys[id];
     else if (typeof value === "string" && value.trim()) providerSaved.keys[id] = value.trim();
   }

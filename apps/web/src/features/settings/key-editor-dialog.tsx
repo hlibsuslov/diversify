@@ -10,7 +10,7 @@ import { useSaveProviders, useTestProvider, type ProviderItem } from "@/hooks/us
 import { useT } from "@/lib/i18n";
 import { CheckLine, type CheckResult } from "./connection-test";
 import { MAX_KEY, parseDraft, saveBody, type DraftError } from "./connections-model";
-import { APPLIES_AT_ONCE, type ProviderText } from "./connections-text";
+import type { ProviderText } from "./connections-text";
 import { HelpLink } from "@/features/help/help-link";
 
 /**
@@ -174,7 +174,7 @@ export function KeyEditorDialog({
               </InputGroup>
               <FieldDescription id={helpId}>
                 {t("settings.connections.keyDialog.help")}{" "}
-                {t(APPLIES_AT_ONCE.has(item.id) ? "settings.connections.keyDialog.appliesNow" : "settings.connections.keyDialog.appliesRestart")}
+                {t(item.applies === "now" ? "settings.connections.keyDialog.appliesNow" : "settings.connections.keyDialog.appliesRestart")}
               </FieldDescription>
               {error && <FieldError>{t(`settings.connections.${error}`, { max: MAX_KEY })}</FieldError>}
             </Field>

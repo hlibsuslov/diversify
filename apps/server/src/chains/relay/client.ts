@@ -1,20 +1,22 @@
 import { z } from "zod";
 import { RELAY_CHAIN_INFO, RELAY_CHAINS, type RelayMove } from "./contracts.ts";
-import { cleanText, type RelayQuote, RelayQuoteSchema, type RelayStatusAnswer, RelayStatusSchema } from "./schema.ts";
+import { cleanText, type RelayQuote, RelayQuoteSchema, RelayQuoteV3Schema, type RelayStatusAnswer, RelayStatusSchema } from "./schema.ts";
 
 /**
  * Relay's HTTP API, read only: it asks for quotes and reads the status of a request. It signs and sends nothing, and it believes
  * nothing it reads: the quote it returns is parsed down to the fields this adapter uses and then goes through `verifyRelayQuote`
  * (checks.ts) before any part of it is signed.
  *
- *   POST /quote/v2                     docs.relay.link/references/api/get-quote-v2
+ *   POST /quote/v3                     docs.relay.link/references/api/get-quote-v3 (an API key is required), asked when there is a key
+ *   POST /quote/v2                     docs.relay.link/references/api/get-quote-v2, asked when there is none
  *   GET  /intents/status/v3?requestId  docs.relay.link/references/api/get-intents-status-v3 (no key needed)
  *
  * /quote/v2 is the endpoint that still answers without an API key (checked 2026-12-18). Relay deprecated it on 2026-11-25, throttles
  * keyless calls to it since 2026-12-11, cuts its rate in stages from 2027-01-09 and retires it on 2027-02-23; its successor
- * /quote/v3 requires a key (docs.relay.link/references/api/api_guides/migrating-to-quote-v3). `sunset` on every quote result carries
- * Relay's `Sunset` header so the engine can log it. Moving to v3 changes the step shapes read in schema.ts (flat steps, no `items`),
- * not the checks.
+ * /quote/v3 requires a key (docs.relay.link/references/api/api_guides/migrating-to-quote-v3). So with a key every quote is asked of
+ * v3 and without one of v2, and both answers come out as the same `RelayQuote` (schema.ts): v3's flat steps and new fees are read on
+ * a strict schema of their own and anything it does not understand is refused. The checks, the order hash and the bridge adapter do
+ * not know which endpoint answered. `sunset` on a v2 quote result carries Relay's `Sunset` header so the engine can log it.
  *
  * Quotes are spaced (one per `quoteMinIntervalMs`, 20 s without a key), a 429 backs off and retries, and a call that takes longer
  * than `timeoutMs` is abandoned. The key, when there is one, is passed in by the caller from its configuration (see RELAY_API_KEY_ENV);
@@ -78,8 +80,10 @@ export interface RelayClientOptions {
 }
 
 export interface RelayQuoteResult {
-  /** The answer cut down to the fields this adapter reads. Still untrusted: pass it to verifyRelayQuote. */
+  /** The answer cut down to the fields this adapter reads, the same whether /quote/v2 or /quote/v3 gave it. Still untrusted: pass it to verifyRelayQuote. */
   quote: RelayQuote;
+  /** Which endpoint answered: v3 when the client had a key, v2 when it had none. */
+  api: "v2" | "v3";
   /** When it arrived (ms), by our clock: Relay's answer carries no timestamp, so this is the quote's age reference. */
   receivedAtMs: number;
   /** Relay's `Sunset` header on this deprecated endpoint (an HTTP date), else null. */
@@ -90,7 +94,7 @@ export interface RelayQuoteResult {
 class Spacer {
   private turn: Promise<void> = Promise.resolve();
   private lastStart = Number.NEGATIVE_INFINITY;
-  private readonly minIntervalMs: number;
+  private minIntervalMs: number;
   private readonly now: () => number;
   private readonly sleep: (ms: number) => Promise<void>;
 
@@ -98,6 +102,11 @@ class Spacer {
     this.minIntervalMs = minIntervalMs;
     this.now = now;
     this.sleep = sleep;
+  }
+
+  /** Applies to the calls that have not started yet; the spacing from the last start is kept. */
+  setInterval(minIntervalMs: number): void {
+    this.minIntervalMs = minIntervalMs;
   }
 
   wait(): Promise<void> {
@@ -112,13 +121,62 @@ class Spacer {
   }
 }
 
+/**
+ * The quote request. v3 takes v2's request minus the parameters it dropped and refuses any it does not know, so nothing else is sent.
+ * v3 also gets `includeProtocolData`, which Relay's input-validation guide has an integrator pass to receive the settlement order
+ * (`protocol.v2`) the checks bind the deposit to; v2 returns it without being asked.
+ */
+function quoteBody(move: RelayMove, slippageBps: number, api: "v2" | "v3") {
+  return {
+    user: move.user,
+    originChainId: RELAY_CHAIN_INFO[move.originChain].relayChainId,
+    destinationChainId: RELAY_CHAIN_INFO[move.destChain].relayChainId,
+    originCurrency: move.originCurrency,
+    destinationCurrency: move.destCurrency,
+    recipient: move.recipient,
+    refundTo: move.refundTo,
+    tradeType: "EXACT_INPUT",
+    amount: move.amount.toString(),
+    slippageTolerance: String(slippageBps),
+    ...(api === "v3" && { includeProtocolData: true }),
+  };
+}
+
+/**
+ * The request that proves a key (Settings › Connections › Test): the first recorded quote, ten USDC from Ethereum to Solana between
+ * two public exchange wallets, asked of /quote/v3, which checks the key before it looks at anything else (a bad or missing key is a
+ * 401 UNAUTHORIZED_QUOTE). Read-only: nothing is signed, and the wallets are not ours.
+ */
+export function relayKeyProbe(apiKey: string): { url: string; init: RequestInit } {
+  const move: RelayMove = {
+    originChain: "ethereum",
+    destChain: "solana",
+    originCurrency: "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48",
+    destCurrency: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+    amount: 10_000_000n,
+    user: "0x28C6c06298d514Db089934071355E5743bf21d60",
+    recipient: "5tzFkiKscXHK5ZXCGbXZxdw7gTjjD1mBwuoFbhUvuAi9",
+    refundTo: "0x28C6c06298d514Db089934071355E5743bf21d60",
+  };
+  return {
+    url: `${RELAY_API_URL}/quote/v3`,
+    init: {
+      method: "POST",
+      headers: { accept: "application/json", "content-type": "application/json", "x-api-key": apiKey },
+      body: JSON.stringify(quoteBody(move, DEFAULT_SLIPPAGE_BPS, "v3")),
+    },
+  };
+}
+
 const ErrorBody = z.object({ message: z.string().optional(), errorCode: z.string().optional() });
 
 const REQUEST_ID = /^0x[0-9a-fA-F]{64}$/;
 
 export class RelayClient {
   private readonly baseUrl: string;
-  private readonly apiKey: string | undefined;
+  private apiKey: string | undefined;
+  /** What the caller asked for explicitly; without it the interval follows the key. */
+  private readonly quoteIntervalOverride: number | undefined;
   private readonly fetchImpl: FetchLike;
   private readonly timeoutMs: number;
   private readonly maxRetries: number;
@@ -137,8 +195,23 @@ export class RelayClient {
     this.backoffBaseMs = options.backoffBaseMs ?? BACKOFF_BASE_MS;
     this.sleep = options.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
     this.now = options.now ?? Date.now;
-    this.quotes = new Spacer(options.quoteMinIntervalMs ?? (this.apiKey ? KEYED_QUOTE_INTERVAL_MS : KEYLESS_QUOTE_INTERVAL_MS), this.now, this.sleep);
+    this.quoteIntervalOverride = options.quoteMinIntervalMs;
+    this.quotes = new Spacer(this.quoteInterval(), this.now, this.sleep);
     this.statuses = new Spacer(options.statusMinIntervalMs ?? STATUS_INTERVAL_MS, this.now, this.sleep);
+  }
+
+  /**
+   * Takes a new key (or none) from now on, and the quote spacing that goes with it unless the caller fixed one. The adapters and the
+   * lane funder hold this client, so a key entered in the panel reaches them without rebuilding anything. A call already on its way
+   * keeps the key it started with.
+   */
+  setApiKey(apiKey: string | undefined): void {
+    this.apiKey = apiKey || undefined;
+    this.quotes.setInterval(this.quoteInterval());
+  }
+
+  private quoteInterval(): number {
+    return this.quoteIntervalOverride ?? (this.apiKey ? KEYED_QUOTE_INTERVAL_MS : KEYLESS_QUOTE_INTERVAL_MS);
   }
 
   /** An exact-input quote for `move`, with the slippage tolerance in basis points (default DEFAULT_SLIPPAGE_BPS). */
@@ -148,37 +221,41 @@ export class RelayClient {
       throw new RangeError("Relay moves only between Ethereum, BNB Smart Chain and Solana");
     if (move.amount <= 0n) throw new RangeError("The amount must be positive");
     if (!Number.isInteger(slippageBps) || slippageBps < 0 || slippageBps > 10_000) throw new RangeError("slippageBps must be an integer from 0 to 10000");
-    const body = {
-      user: move.user,
-      originChainId: RELAY_CHAIN_INFO[move.originChain].relayChainId,
-      destinationChainId: RELAY_CHAIN_INFO[move.destChain].relayChainId,
-      originCurrency: move.originCurrency,
-      destinationCurrency: move.destCurrency,
-      recipient: move.recipient,
-      refundTo: move.refundTo,
-      tradeType: "EXACT_INPUT",
-      amount: move.amount.toString(),
-      slippageTolerance: String(slippageBps),
-    };
-    const { json, headers } = await this.request(this.quotes, "/quote/v2", { method: "POST", body: JSON.stringify(body) }, "quote");
-    const parsed = RelayQuoteSchema.safeParse(json);
-    if (!parsed.success) throw new RelayError("invalid", `Relay's quote does not have the documented shape (${describe(parsed.error)})`);
-    return { quote: parsed.data, receivedAtMs: this.now(), sunset: headers.get("sunset") };
+    // The endpoint follows the key that is held now; the same key goes with the request, whatever happens while it waits its turn.
+    const apiKey = this.apiKey;
+    const api = apiKey ? "v3" : "v2";
+    const body = JSON.stringify(quoteBody(move, slippageBps, api));
+    const { json, headers } = await this.request(this.quotes, `/quote/${api}`, { method: "POST", body }, "quote", apiKey);
+    const parsed = (api === "v3" ? RelayQuoteV3Schema : RelayQuoteSchema).safeParse(json);
+    if (!parsed.success)
+      throw new RelayError(
+        "invalid",
+        api === "v3"
+          ? `Relay's /quote/v3 quote is not one this adapter accepts (${describe(parsed.error)})`
+          : `Relay's quote does not have the documented shape (${describe(parsed.error)})`,
+      );
+    return { quote: parsed.data, api, receivedAtMs: this.now(), sunset: api === "v2" ? headers.get("sunset") : null };
   }
 
   /** Where a request stands. Only `success` and `refund` are final; confirm money by the wallet's balance, never by this alone. */
   async status(requestId: string): Promise<RelayStatusAnswer> {
     if (!REQUEST_ID.test(requestId)) throw new RangeError("A Relay request id is 0x and 64 hex digits");
-    const { json } = await this.request(this.statuses, `/intents/status/v3?requestId=${requestId}`, { method: "GET" }, "status");
+    const { json } = await this.request(this.statuses, `/intents/status/v3?requestId=${requestId}`, { method: "GET" }, "status", this.apiKey);
     const parsed = RelayStatusSchema.safeParse(json);
     if (!parsed.success) throw new RelayError("invalid", `Relay's status does not have the documented shape (${describe(parsed.error)})`);
     return parsed.data;
   }
 
-  private async request(spacer: Spacer, path: string, init: { method: string; body?: string }, what: string): Promise<{ json: unknown; headers: Headers }> {
+  private async request(
+    spacer: Spacer,
+    path: string,
+    init: { method: string; body?: string },
+    what: string,
+    apiKey: string | undefined,
+  ): Promise<{ json: unknown; headers: Headers }> {
     const headers = new Headers({ accept: "application/json" });
     if (init.body !== undefined) headers.set("content-type", "application/json");
-    if (this.apiKey) headers.set("x-api-key", this.apiKey);
+    if (apiKey) headers.set("x-api-key", apiKey);
 
     for (let attempt = 0; ; attempt++) {
       await spacer.wait();
@@ -196,6 +273,14 @@ export class RelayClient {
       }
       if (!res.ok) {
         const detail = errorDetail(text);
+        if (res.status === 401 || res.status === 403)
+          throw new RelayError(
+            "http",
+            apiKey
+              ? `Relay refused the API key (${res.status}${detail.errorCode ? ` ${detail.errorCode}` : ""}): check the Relay key in Settings › Connections`
+              : `Relay needs an API key for ${what} requests (${res.status}${detail.errorCode ? ` ${detail.errorCode}` : ""}): add one in Settings › Connections`,
+            { status: res.status, errorCode: detail.errorCode },
+          );
         throw new RelayError("http", `Relay ${what} request answered ${res.status}${detail.message ? `: ${detail.message}` : ""}`, {
           status: res.status,
           errorCode: detail.errorCode,

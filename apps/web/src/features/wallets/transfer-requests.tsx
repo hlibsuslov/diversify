@@ -81,6 +81,7 @@ export function TransferRequests({ wallets }: { wallets: Wallet[] }) {
             : ""
         }
         confirmLabel={t("wallets.transferRequests.approve")}
+        variant="destructive"
         pending={decide.isPending}
         onConfirm={async () => {
           if (approving) await decide.mutateAsync({ id: approving.id, decision: "approve" });
