@@ -1,5 +1,17 @@
 # HANDOFF
 
+## 2026-12-18 18:13 — Codex, codex/account-menu-redesign
+
+**Done**
+- Replaced the System log filter panel with a one-line toolbar of Level and Category selects. Aligned log metadata in columns on desktop and let it wrap on phones. All event messages, repetition counts, redacted details and filter combinations remain available. UI commit `f5883c0`.
+- At 1074 × 646 px the toolbar shrank from 167 to 41 px and the first screen grew from five to nine complete entries. Verified 360 px dark mode, keyboard selection, detail disclosure, and no horizontal scrolling or console errors. The production build and 11 Activity/System log Playwright tests passed.
+
+**Next**
+- Include this change from `codex/account-menu-redesign` in the combined PR. [System log preview](http://127.0.0.1:5200/activity?log=1).
+
+**Open questions**
+- None.
+
 ## 2026-12-18 18:02 — Codex, codex/account-menu-redesign
 
 **Done**
