@@ -380,8 +380,11 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
       <StrategyShell
         onOpenChange={(open) => !open && requestClose()}
         tab={tab}
-        splitSettings={Boolean(current)}
-        onTabChange={(v) => setTab(v as HeaderTab)}
+        saved={Boolean(current)}
+        onTabChange={(v) => {
+          bodyRef.current?.scrollTo({ top: 0 });
+          setTab(v as HeaderTab);
+        }}
         bodyRef={bodyRef}
         header={
           current ? (

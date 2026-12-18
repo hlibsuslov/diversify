@@ -81,10 +81,7 @@ export function TokenReadiness({ strategy }: { strategy: Strategy }) {
           <div className="flex min-w-0 flex-wrap items-baseline gap-x-2.5 gap-y-1">
             <h3 className="text-sm font-medium">{t("strategies.readiness.title")}</h3>
             <p className="text-base font-semibold tabular-nums">
-              <span aria-hidden="true">
-                {ready}
-                <span className="text-muted-foreground"> / {total}</span>
-              </span>
+              <span aria-hidden="true">{t("strategies.overview.readyCount", { ready, total })}</span>
               <span className="sr-only">{t("strategies.readiness.summary", { ready, total })}</span>
             </p>
           </div>

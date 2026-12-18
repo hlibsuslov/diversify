@@ -15,7 +15,7 @@ test("a card lists its rules and the pot against its target", async ({ page }) =
   await expect(page.getByText(t("strategies.glance.toGo", { amount: "$5.80" }))).toBeVisible();
 });
 
-test("the strategy overview names the assets beside the count and keeps its sections flat on small screens", async ({ page }) => {
+test("the strategy overview leads with the asset names and spells out readiness", async ({ page }) => {
   const name = "Weekly rotation from ETH and USDC";
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/strategies");
@@ -27,6 +27,7 @@ test("the strategy overview names the assets beside the count and keeps its sect
   for (const symbol of ["LINK", "UNI", "AAVE"]) {
     await expect(assets.getByText(symbol, { exact: true })).toBeVisible();
   }
+  await expect(summary.getByText(t("strategies.overview.readyCount", { ready: 3, total: 3 }), { exact: true })).toBeVisible();
   await expect(summary).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
   await expect(dialog.getByRole("region", { name: t("strategies.overview.nextBuy"), exact: true })).toHaveCSS("border-left-width", "0px");
 
@@ -38,15 +39,24 @@ test("the strategy overview names the assets beside the count and keeps its sect
 
 test("the deposit tab keeps the QR and a compact fee summary on a shared surface", async ({ page }) => {
   const name = "Weekly rotation from ETH and USDC";
+  await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/strategies");
   await page.getByRole("button", { name, exact: true }).click();
   const dialog = page.getByRole("dialog", { name });
+  const height = await dialog.evaluate((el) => el.clientHeight);
+  await dialog.getByRole("tab", { name: t("strategies.dialog.tabSettings") }).click();
+  expect(await dialog.evaluate((el) => el.clientHeight)).toBe(height);
   await dialog.getByRole("tab", { name: t("strategies.dialog.tabDeposit") }).click();
+  expect(await dialog.evaluate((el) => el.clientHeight)).toBe(height);
   const address = dialog.getByRole("region", { name: t("strategies.deposit.title") });
   const fees = dialog.getByRole("region", { name: t("strategies.fees.title") });
+  const network = dialog.getByRole("heading", { name: t("strategies.deposit.onlyNetwork", { chain: "Ethereum" }) });
   const reserve = fees.getByText(t("strategies.fees.partReserve"), { exact: true });
 
+  const addressBox = (await address.boundingBox())!;
+  expect((await network.boundingBox())!.x).toBeGreaterThan(addressBox.x + addressBox.width);
   await expect(address).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  await expect(address).toHaveAccessibleDescription(`${t("strategies.deposit.onlyNetwork", { chain: "Ethereum" })} ${t("strategies.deposit.lostWarning")}`);
   await expect(fees).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
   await expect(fees.getByRole("heading", { level: 3, name: t("strategies.fees.title") })).toBeAttached();
   await expect(fees.getByText(t("strategies.fees.enough", { symbol: "ETH" }), { exact: true })).toBeVisible();
@@ -60,6 +70,31 @@ test("the deposit tab keeps the QR and a compact fee summary on a shared surface
   for (const section of [address, fees]) {
     await expect.poll(() => section.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
   }
+});
+
+test("the next-batch preview replaces the overview and returns keyboard focus to its trigger", async ({ page }) => {
+  const name = "Weekly rotation from ETH and USDC";
+  await page.goto("/strategies");
+  await page.getByRole("button", { name, exact: true }).click();
+  const dialog = page.getByRole("dialog", { name });
+  const trigger = dialog.getByRole("button", { name: t("strategies.overview.previewNext") });
+  const overview = dialog.getByRole("region", { name: t("strategies.overview.summary") });
+  await trigger.press("Enter");
+  const preview = dialog.getByRole("region", { name: t("strategies.overview.previewTitle") });
+  const back = preview.getByRole("button", { name: t("common.back"), exact: true });
+  await expect(back).toBeFocused();
+  await expect(overview).toHaveCount(0);
+  await expect(preview.getByText(t("strategies.preview.feeShare", { pct: "4.2%" }), { exact: true })).toBeVisible();
+  await expect(preview.getByRole("region", { name: t("strategies.preview.delivery.title") })).toBeVisible();
+  await expect(preview.getByText(t("strategies.preview.delivery.transactionsNote"), { exact: true })).toBeVisible();
+  await expect(preview.getByRole("region", { name: t("strategies.preview.buys") }).getByRole("heading", { name: "AAVE", exact: true })).toBeVisible();
+  await expect(preview.getByRole("alert")).toContainText("2.0%");
+
+  await page.setViewportSize({ width: 360, height: 740 });
+  await expect.poll(() => preview.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+  await back.press("Enter");
+  await expect(overview).toBeVisible();
+  await expect(trigger).toBeFocused();
 });
 
 test("the deposit tab keeps the fee shortfall and top-up action visible with details closed", async ({ page }) => {
