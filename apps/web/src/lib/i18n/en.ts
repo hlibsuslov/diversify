@@ -2106,6 +2106,15 @@ export const en = {
       all: "All wallets",
       allDesc: "The server signs for wallets with a key. Watch-only ones are only observed.",
     },
+    tree: {
+      title: "Wallet hierarchy",
+      description: "Key sources, networks, and the strategies linked to each wallet.",
+      standalone: "Standalone keys",
+      contract: "Contract wallets",
+      watch: "Watch-only addresses",
+      walletCount: "{count} wallet | {count} wallets",
+      open: "Go to {wallet} card",
+    },
     groups: {
       strategies: "Strategy wallets",
       strategiesDesc: "Each strategy takes its deposits at an address of its own, which also pays its network fees.",

@@ -25,6 +25,7 @@ import { RevealKeyDialog } from "./reveal-key-dialog";
 import { SecuritySummary } from "./security-summary";
 import { SendToCard } from "./send-to-card";
 import { WalletCard } from "./wallet-card";
+import { WalletTree } from "./wallet-tree";
 import { groupWallets, isIndexZero } from "./wallet-groups";
 import { strategiesOf } from "./wallet-role";
 import type { SendMode } from "./send-model";
@@ -137,6 +138,8 @@ export default function WalletsPage() {
               <Skeleton className="min-h-[26rem] rounded-3xl" role="status" aria-label={t("wallets.destinations.loading")} />
             )}
           </div>
+
+          <WalletTree wallets={showEmpty ? wallets.data : wallets.data.filter((wallet) => !empty.has(wallet.id))} strategies={strategies.data} />
 
           {wallets.data.length > 0 && (
             <section aria-labelledby="wallets-all" className="flex flex-col gap-6">

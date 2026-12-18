@@ -61,6 +61,28 @@ test("the Wallets page groups wallets by strategy, then the unassigned ones, the
   });
 });
 
+test("the wallet hierarchy groups key sources and networks, and links to the existing wallet card", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 740 });
+  await page.goto("/wallets");
+  const tree = page.getByRole("region", { name: t("wallets.tree.title"), exact: true });
+  const seed = tree.locator("details").filter({ has: page.getByText(t("wallets.card.sourceSeed"), { exact: true }) });
+  await expect(seed.getByText("Ethereum", { exact: true })).toBeVisible();
+  await expect(seed.getByText("Weekly rotation from ETH and USDC", { exact: true })).toBeVisible();
+  const watch = tree.getByText(t("wallets.tree.watch"), { exact: true });
+  await expect(tree.getByText(CONTROL.label, { exact: true })).toBeHidden();
+  await watch.click();
+  await expect(tree.getByText(CONTROL.label, { exact: true })).toBeVisible();
+  expect(await tree.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
+
+  const main = card(page, "strategies", MAIN.label);
+  const jump = tree.getByRole("link", { name: t("wallets.tree.open", { wallet: MAIN.label }) });
+  const id = await main.getAttribute("id");
+  expect(id).toBeTruthy();
+  await expect(jump).toHaveAttribute("href", `#${id}`);
+  await jump.press("Enter");
+  await expect(main).toBeInViewport();
+});
+
 test("a strategy wallet groups technical details and gives the full address its own actions", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/wallets");
