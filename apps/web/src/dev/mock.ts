@@ -43,6 +43,12 @@ import {
   type ConvertPreview,
   type ConvertResult,
   type Deposit,
+  type DepositAllocation,
+  type DepositPart,
+  type DepositSplit,
+  cashBps,
+  laneShares,
+  splitDeposit,
   type Execution,
   type PricingPolicy,
   type QuoteView,
@@ -130,6 +136,8 @@ const db = {
   apiKeys: empty ? [] : seed.buildApiKeys(),
   addressBook: empty ? ([] as AddressBookEntry[]) : seed.buildAddressBook(),
   bridges: empty ? ([] as BridgeOp[]) : seed.buildBridgeOps(),
+  /** What became of each deposit, by deposit id (GET /deposits/:id/split): the seeded scenarios, then each test deposit. */
+  splits: (empty ? {} : seed.buildDepositSplits()) as Record<string, DepositSplit>,
   telegram: seed.buildTelegram(flags.has("tg-active") ? "active" : flags.has("tg-error") ? "error" : flags.has("tg-waiting") ? "waiting_for_start" : "off"),
 };
 /** The public endpoint each chain starts with, to fall back to when the owner's own list is cleared. */
@@ -2052,9 +2060,53 @@ route("POST", "/deposits/simulate", ({ body }) => {
   };
   db.deposits.unshift(dep);
   emit({ type: "deposit", deposit: dep });
-  for (const s of db.strategies.filter(
-    (x) => x.enabled && x.walletId === w.id && (x.triggerAssets.includes(body.asset) || (x.triggerAssets.includes("*") && body.asset !== NATIVE)),
-  )) {
+  const allocations: DepositAllocation[] = [];
+  // A strategy with lanes takes USDT and USDC on each lane's wallet: the coins its trigger list names on its own chain (planDeposit).
+  const coinOf = (chain: ChainKey, asset: string) => CHAIN_STABLES[chain].find((c) => c.address.toLowerCase() === asset.toLowerCase())?.symbol ?? null;
+  const takes = (x: Strategy) =>
+    x.lanes.length > 0
+      ? x.lanes.some((l) => l.walletId === w.id) &&
+        coinOf(w.chain, body.asset) !== null &&
+        (x.triggerAssets.includes("*") || x.triggerAssets.some((a) => coinOf(x.chain, a) === coinOf(w.chain, body.asset)))
+      : x.walletId === w.id && (x.triggerAssets.includes(body.asset) || (x.triggerAssets.includes("*") && body.asset !== NATIVE));
+  for (const s of db.strategies.filter(takes)) {
+    const shareUsd = cents((usd * s.percentBps) / 10_000);
+    if (!s.enabled) {
+      // Off when it came: a test deposit is never picked up later (the server looks back only for real ones).
+      if (!["closing", "settlement_pending", "archived"].includes(s.lifecycle))
+        allocations.push({ strategyId: s.id, name: s.name, state: "paused", usd: shareUsd, parts: [], pickup: false, minDepositUsd: s.minDepositUsd });
+      continue;
+    }
+    if (s.minDepositUsd !== null && usd < s.minDepositUsd) {
+      allocations.push({
+        strategyId: s.id,
+        name: s.name,
+        state: "credited",
+        usd: shareUsd,
+        // Set aside whole, but per chain as the server books it: each lane's part, the cash with the landing lane's.
+        parts:
+          s.lanes.length > 0
+            ? creditLanes(s, w.chain, info.symbol === "USDT" ? "USDT" : "USDC", BigInt(body.amount), shareUsd, true)
+            : [
+                {
+                  chain: w.chain,
+                  amount: ((BigInt(body.amount) * BigInt(s.percentBps)) / 10_000n).toString(),
+                  usd: shareUsd,
+                  status: "ignored",
+                  reason: null,
+                  nextAt: null,
+                },
+              ],
+        minDepositUsd: s.minDepositUsd,
+        pickup: false,
+      });
+      continue;
+    }
+    if (s.lanes.length > 0) {
+      const parts = creditLanes(s, w.chain, info.symbol === "USDT" ? "USDT" : "USDC", BigInt(body.amount), shareUsd);
+      allocations.push({ strategyId: s.id, name: s.name, state: "credited", usd: shareUsd, parts, pickup: false, minDepositUsd: s.minDepositUsd });
+      continue;
+    }
     const share = (BigInt(body.amount) * BigInt(s.percentBps)) / 10_000n;
     const entry = s.state.pot.find((p) => p.asset === body.asset);
     const addUsd = Math.round(((usd * s.percentBps) / 10_000) * 100) / 100;
@@ -2064,11 +2116,96 @@ route("POST", "/deposits/simulate", ({ body }) => {
     } else s.state.pot.push({ asset: body.asset, symbol: info.symbol, decimals: info.decimals, amount: share.toString(), usdValue: addUsd });
     s.state.potUsd = Math.round(s.state.pot.reduce((n, p) => n + (p.usdValue ?? 0), 0) * 100) / 100;
     const need = s.schedule.mode === "threshold" ? s.schedule.minBatchUsd : (s.minBatchUsd ?? 0);
-    if (s.schedule.mode === "per_deposit" && (s.state.potUsd ?? 0) >= need) runBatch(s);
-    else if (s.schedule.mode === "threshold" && (s.state.potUsd ?? 0) >= need) runBatch(s);
+    const buys = (s.schedule.mode === "per_deposit" || s.schedule.mode === "threshold") && (s.state.potUsd ?? 0) >= need;
+    if (buys) runBatch(s);
+    const part = {
+      chain: w.chain,
+      amount: share.toString(),
+      usd: shareUsd,
+      reason: buys ? null : s.state.waitingReason,
+      nextAt: buys ? null : s.state.nextRunAt,
+    };
+    allocations.push({
+      strategyId: s.id,
+      name: s.name,
+      state: "credited",
+      usd: shareUsd,
+      parts: [{ ...part, status: buys ? "bought" : "scheduled" }],
+      pickup: false,
+      minDepositUsd: s.minDepositUsd,
+    });
   }
+  db.splits[dep.id] = { depositId: dep.id, strategies: allocations };
   return dep;
 });
+route("GET", "/deposits/:id/split", ({ params }) => {
+  const d = find(db.deposits, params.id as string, "Deposit");
+  return db.splits[d.id] ?? { depositId: d.id, strategies: [] };
+});
+
+const cents = (n: number) => Math.round(n * 100) / 100;
+
+/**
+ * A test deposit on a wallet of a strategy with lanes, split as the server splits it (planDeposit): the landing lane's share and the
+ * basket's cash share stay where it landed (all of it cash when the basket has no token there), every other lane's share is owed to
+ * that lane. The strategy's state follows. `dust`: the deposit is under minDepositUsd: the same parts, set aside, nothing credited.
+ */
+function creditLanes(s: Strategy, landed: ChainKey, coin: "USDT" | "USDC", amount: bigint, usd: number, dust = false): DepositPart[] {
+  const basket = db.baskets.find((b) => b.id === (withState(s).state.activeBasketId ?? ""));
+  if (!basket) return [];
+  const cash = cashBps(basket);
+  const shares = laneShares(basket).map((x) => (x.chain === landed ? { ...x, bps: x.bps + cash } : x));
+  if (cash > 0 && !shares.some((x) => x.chain === landed)) shares.push({ chain: landed, bps: cash });
+  const scaled = (amount * BigInt(s.percentBps)) / 10_000n;
+  const priced = (part: bigint) => (scaled === 0n ? 0 : cents((usd * Number((part * 1_000_000n) / scaled)) / 1e6));
+  const parts: DepositPart[] = [];
+  const laneOf = (chain: ChainKey) => {
+    let lane = s.state.lanes.find((l) => l.chain === chain);
+    if (!lane) s.state.lanes.push((lane = { chain, potUsd: 0, cashUsd: 0, inTransitUsd: 0, owed: [] }));
+    return lane;
+  };
+  const tokensHere = (shares.find((x) => x.chain === landed)?.bps ?? 0) > cash;
+  if (dust)
+    return splitDeposit(scaled, shares, landed).map((p) => ({
+      chain: p.chain,
+      amount: p.amount.toString(),
+      usd: priced(p.amount),
+      status: "ignored" as const,
+      reason: null,
+      nextAt: null,
+    }));
+  for (const part of splitDeposit(scaled, shares, landed)) {
+    if (part.chain === landed) {
+      const kept = cash > 0 ? (tokensHere ? (scaled * BigInt(cash)) / 10_000n : part.amount) : 0n;
+      const lane = laneOf(landed);
+      const buy = priced(part.amount - kept);
+      if (buy > 0) {
+        lane.potUsd = cents((lane.potUsd ?? 0) + buy);
+        parts.unshift({
+          chain: landed,
+          amount: (part.amount - kept).toString(),
+          usd: buy,
+          status: "scheduled",
+          reason: s.state.waitingReason,
+          nextAt: s.state.nextRunAt,
+        });
+      }
+      if (kept > 0n) {
+        lane.cashUsd = cents((lane.cashUsd ?? 0) + priced(kept));
+        parts.push({ chain: landed, amount: kept.toString(), usd: priced(kept), status: "cash", reason: null, nextAt: null });
+      }
+      continue;
+    }
+    const lane = laneOf(part.chain);
+    const owed = lane.owed.find((o) => o.from.chain === landed && o.from.coin === coin);
+    const add = priced(part.amount);
+    const reason = owed?.reason ?? "Waits until moving it fits the fee limit";
+    if (owed) owed.usd = cents(owed.usd + add);
+    else lane.owed.push({ from: { chain: landed, coin }, toChain: part.chain, usd: add, minTransferUsd: 13.06, reason });
+    parts.push({ chain: part.chain, amount: part.amount.toString(), usd: add, status: "held", reason, nextAt: null });
+  }
+  return parts;
+}
 route("GET", "/executions", ({ query: q }) =>
   paged(
     db.executions.filter(

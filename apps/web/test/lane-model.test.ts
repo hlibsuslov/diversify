@@ -184,7 +184,10 @@ describe("the preview by chain", () => {
 
   it("takes what is owed to the strategy's own chain from its state: the preview's top level does not carry it", () => {
     const preview: BatchPreview = { basketId: "b", ...plan, lanes: [{ chain: "solana", walletId: "w_sol", ...plan, owed: [] }] };
-    const sections = previewSections({ chain: "ethereum", state: { lanes: [{ chain: "ethereum", potUsd: 3, owed: [owedToHome] }] } }, preview);
+    const sections = previewSections(
+      { chain: "ethereum", state: { lanes: [{ chain: "ethereum", potUsd: 3, cashUsd: 0, inTransitUsd: 0, owed: [owedToHome] }] } },
+      preview,
+    );
     expect(sections[0]?.owed).toEqual([owedToHome]);
     expect(sections[1]?.owed).toEqual([]);
   });

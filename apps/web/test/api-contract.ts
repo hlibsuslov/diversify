@@ -28,6 +28,7 @@ import {
   BridgeOp,
   BridgeOpList,
   BridgeOpResolve,
+  DepositSplit,
   BuyFee,
   ConvertExecuteRequest,
   ConvertPreview,
@@ -834,6 +835,11 @@ export const ROUTES: Record<string, RouteContract> = {
     declared: "Page(Deposit)",
     schema: Page(Deposit),
     samples: (s) => [{ path: "/deposits" }, { path: `/deposits?walletId=${keyWallet(s).id}&limit=3` }],
+  },
+  "GET /deposits/:id/split": {
+    declared: "DepositSplit",
+    schema: DepositSplit,
+    samples: () => ["d_new_plain", "d_new_lanes", "d_new_lane_sol", "d_new_dust", "d_lane_transit"].map((id) => ({ path: `/deposits/${id}/split` })),
   },
   "POST /deposits/simulate": {
     declared: "Deposit",

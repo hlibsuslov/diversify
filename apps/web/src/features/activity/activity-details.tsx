@@ -14,6 +14,7 @@ import { useT, type MessageKey } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { traceTransactions, type Lookups, type Party, type TxRef } from "./activity-model";
 import { useSingleLine } from "./activity-row";
+import { DepositSplitView } from "./deposit-split";
 import { availableActions, type RowAction } from "./execution-actions";
 import { healthLook, PartyMark, PartyName, StatusTag, useSymbol } from "./feed-parts";
 import { TraceSteps } from "./trace-panel";
@@ -237,6 +238,7 @@ export function EntryDetails({ item, lookups, onAction }: { item: Exclude<FeedIt
             ...(d.simulated ? [[t("activity.details.kind"), t("status.test")] as [string, ReactNode]] : []),
           ]}
         />
+        {d.status === "confirmed" && <DepositSplitView depositId={d.id} />}
         <Technical txs={tx} />
       </div>
     );

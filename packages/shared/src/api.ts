@@ -695,7 +695,19 @@ export const StrategyState = z.object({
    * A strategy with lanes (a basket on several chains): per lane, what it holds to buy with and what is owed to it from deposits that
    * landed on another chain. Empty on a single-chain strategy.
    */
-  lanes: z.array(z.object({ chain: ChainKey, potUsd: z.number().nullable(), owed: z.array(LaneWait) })).default([]),
+  lanes: z
+    .array(
+      z.object({
+        chain: ChainKey,
+        potUsd: z.number().nullable(),
+        owed: z.array(LaneWait),
+        /** The basket's stablecoin share of deposits that landed here, kept on this chain (no lane's pot). Absent from older servers. */
+        cashUsd: z.number().nullable().default(0),
+        /** Money moving to this lane from another chain (a lane transfer under way), priced where it left. Absent from older servers. */
+        inTransitUsd: z.number().nullable().default(0),
+      }),
+    )
+    .default([]),
 });
 export type StrategyState = z.infer<typeof StrategyState>;
 
@@ -949,6 +961,62 @@ export const Deposit = z.object({
   detectedAt: Iso,
 });
 export type Deposit = z.infer<typeof Deposit>;
+
+/**
+ * What became of one part of a deposit in a strategy's books (docs/CHAIN_LANES.md, "How a deposit flows"):
+ * scheduled: on the lane it landed on, waiting for that lane's next buy; bought: spent by a buy; returned: a buy didn't go through
+ * and gave it back to the pot; held: owed to another lane, kept on the chain it landed on until it moves (a transfer planned but not
+ * sent included); in_transit: moving to its lane; stopped: its transfer waits for the owner; arrived: on its lane (credited there);
+ * refunded: the move was refunded and the money is owed again; cash: the basket's stablecoin share, kept where it landed; ignored: set aside, the
+ * deposit is below the strategy's minDepositUsd; closed: taken out when the strategy closed.
+ */
+export const DepositPartStatus = z.enum([
+  "scheduled",
+  "bought",
+  "returned",
+  "held",
+  "in_transit",
+  "stopped",
+  "arrived",
+  "refunded",
+  "cash",
+  "ignored",
+  "closed",
+]);
+export type DepositPartStatus = z.infer<typeof DepositPartStatus>;
+
+export const DepositPart = z.object({
+  /** The chain the part is for: its lane (held, in transit, arrived), else the chain it landed on. */
+  chain: ChainKey,
+  amount: BaseUnits,
+  usd: Usd,
+  status: DepositPartStatus,
+  /** What it waits for, in the engine's words; null when nothing is left to wait for. */
+  reason: z.string().nullable(),
+  /** When its lane buys next (scheduled, on an interval). */
+  nextAt: Iso.nullable(),
+});
+export type DepositPart = z.infer<typeof DepositPart>;
+
+/**
+ * One strategy's take of a deposit. credited: split into `parts`; paused: the strategy was off, nothing was credited; it is picked
+ * up when the strategy is turned on, if `pickup` (a real deposit within the age limit).
+ */
+export const DepositAllocation = z.object({
+  strategyId: Id,
+  name: z.string(),
+  state: z.enum(["credited", "paused"]),
+  /** The strategy's share of the deposit (its percent of it). */
+  usd: Usd,
+  parts: z.array(DepositPart),
+  pickup: z.boolean(),
+  /** The strategy's minDepositUsd, when a part is ignored for it. */
+  minDepositUsd: z.number().nullable(),
+});
+export type DepositAllocation = z.infer<typeof DepositAllocation>;
+
+export const DepositSplit = z.object({ depositId: Id, strategies: z.array(DepositAllocation) });
+export type DepositSplit = z.infer<typeof DepositSplit>;
 
 export const SimulateDeposit = z.object({
   walletId: Id,

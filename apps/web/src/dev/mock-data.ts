@@ -18,6 +18,7 @@ import {
   type CrossChainPreview,
   type CrossChainPreviewRequest,
   type Deposit,
+  type DepositSplit,
   type EventEntry,
   type Execution,
   type GasStatus,
@@ -1183,11 +1184,12 @@ export function buildBaskets(): Basket[] {
       [T.link, 5000],
     ]),
     // Home chain Ethereum; Visa is bought on Solana and CAKE on BNB Smart Chain: three lanes.
-    mk("b_lanes", "Gold and Visa", "ethereum", "Stocks", "Gold on Ethereum, Visa on Solana, CAKE on BNB Smart Chain.", [
-      [T.xaut, 4000],
+    mk("b_lanes", "Gold and Visa", "ethereum", "Stocks", "Gold on Ethereum, Visa on Solana, CAKE on BNB Smart Chain, 5% kept as cash.", [
+      [T.xaut, 3500],
       [T.link, 2000],
       [T.vx, 3000, "solana"],
       [T.cake, 1000, "bsc"],
+      ["cash", 500],
     ]),
     mk("b_bsc", "BNB DeFi", "bsc", "DeFi", "PancakeSwap and Venus.", [
       [T.cake, 6000],
@@ -1375,6 +1377,7 @@ export function buildStrategies(): Strategy[] {
       percentBps: 1000,
       allocation: { mode: "basket", basketId: "b_lanes" },
       schedule: { mode: "threshold", minBatchUsd: 25 },
+      minDepositUsd: 5,
       maxAssetsPerBuy: 4,
       // Primary first; Ethereum and BNB Smart Chain are one address.
       lanes: [
@@ -1393,10 +1396,14 @@ export function buildStrategies(): Strategy[] {
         lastBatchAt: iso(2 * DAY),
         waitingReason: "pot $24.60 is under the $25 batch",
         lanes: [
-          { chain: "ethereum", potUsd: 18.4, owed: [] },
+          // The 5% cash share of deposits that landed on Ethereum stays there.
+          { chain: "ethereum", potUsd: 18.4, cashUsd: 1.2, inTransitUsd: 0, owed: [] },
           {
             chain: "solana",
             potUsd: 6.2,
+            cashUsd: 0,
+            // The transfer in flight ($120); the one stopped for the owner ($60) is not moving, so it is not in transit.
+            inTransitUsd: 120,
             owed: [
               {
                 from: { chain: "ethereum", coin: "USDC" },
@@ -1410,13 +1417,15 @@ export function buildStrategies(): Strategy[] {
           {
             chain: "bsc",
             potUsd: 0,
+            cashUsd: 0,
+            inTransitUsd: 0,
             owed: [
               {
                 from: { chain: "ethereum", coin: "USDC" },
                 toChain: "bsc",
                 usd: 13.3,
                 minTransferUsd: 13.06,
-                reason: "Moves with the next lane transfer",
+                reason: "Moves when the lane's pot reaches $25.00",
               },
               {
                 from: { chain: "solana", coin: "USDT" },
@@ -1554,7 +1563,139 @@ export function buildDepositsAndExecutions(): { deposits: Deposit[]; executions:
   // A few coherent, recent buys so Home reads like a live account (newest first, ahead of the generated history).
   executions.unshift(...recentBuys());
   deposits.push(...heldLaneDeposits());
+  deposits.unshift(...newDeposits());
   return { deposits, executions };
+}
+
+/** Fresh deposits, one per case of what a deposit becomes (issue #60); their splits are in buildDepositSplits. Fixed: no seeded draws. */
+export const NEW_DEPOSITS = {
+  plain: "d_new_plain",
+  lanes: "d_new_lanes",
+  otherChain: "d_new_lane_sol",
+  dust: "d_new_dust",
+  transit: "d_lane_transit",
+} as const;
+const usdcOn = (chain: ChainKey) => CHAIN_STABLES[chain].find((s) => s.symbol === "USDC")?.address ?? "";
+const usdtOn = (chain: ChainKey) => CHAIN_STABLES[chain].find((s) => s.symbol === "USDT")?.address ?? "";
+function newDeposits(): Deposit[] {
+  const dep = (id: string, walletId: string, chain: ChainKey, symbol: "USDC" | "USDT", usd: number, minAgo: number, n: number): Deposit => {
+    const decimals = chain === "bsc" ? 18 : 6;
+    return {
+      id,
+      chain,
+      walletId,
+      txHash:
+        chain === "solana" ? `5Kd${n}vQm8sXp2RtYb7LcWnF4hJ9gZ3eA6uD1oK8iM5qT2wE7rN4yB9cV3xP6sL1fH8jG2dS5aQ7zU4${n}` : `0x${String(n).repeat(64).slice(0, 64)}`,
+      logIndex: 0,
+      asset: symbol === "USDC" ? usdcOn(chain) : usdtOn(chain),
+      symbol,
+      decimals,
+      amount: (BigInt(Math.round(usd * 100)) * 10n ** BigInt(decimals - 2)).toString(),
+      fromAddress: chain === "solana" ? "7vYc4Jm2QpX8sR3tWb6nLd9fK1hZ5eA2uG4oN8iM3qT" : "0x4e1b8c7a3d92f06e5b1a8c47d3e90f26a5b7c418",
+      blockNumber: "21430200",
+      status: "confirmed",
+      usdValue: usd,
+      simulated: false,
+      detectedAt: iso(minAgo * MIN),
+    };
+  };
+  return [
+    dep(NEW_DEPOSITS.plain, "w_eth1", "ethereum", "USDC", 40, 2, 1),
+    dep(NEW_DEPOSITS.lanes, "w_lane_eth", "ethereum", "USDC", 100, 3, 2),
+    dep(NEW_DEPOSITS.otherChain, "w_lane_sol", "solana", "USDC", 50, 26 * 60, 3),
+    dep(NEW_DEPOSITS.dust, "w_lane_bsc", "bsc", "USDT", 3, 27 * 60, 4),
+    dep(NEW_DEPOSITS.transit, "w_lane_eth", "ethereum", "USDC", 1200, 30 * 60, 5),
+  ];
+}
+
+/**
+ * What the server answers for each new deposit (GET /deposits/:id/split), worked out the way it splits (planDeposit): the strategy's
+ * percent of the deposit, then the basket's chains (Ethereum 55%, Solana 30%, BNB Smart Chain 10%) and its 5% cash, which stays where
+ * the money landed.
+ */
+export function buildDepositSplits(): Record<string, DepositSplit> {
+  const LANES = "Gold and Visa across chains";
+  const potReason = "pot $24.60 is under the $25 batch";
+  const part = (
+    chain: ChainKey,
+    usd: number,
+    status: DepositSplit["strategies"][number]["parts"][number]["status"],
+    reason: string | null = null,
+    nextAt: string | null = null,
+  ) => ({
+    chain,
+    amount: String(Math.round(usd * 1e6)),
+    usd,
+    status,
+    reason,
+    nextAt,
+  });
+  const lanes = (usd: number, parts: ReturnType<typeof part>[]) => ({
+    strategyId: "s_lanes",
+    name: LANES,
+    state: "credited" as const,
+    usd,
+    parts,
+    pickup: false,
+    minDepositUsd: 5,
+  });
+  const toSolana = "Waits until $50.00: moving $40.00 costs 0.62%, the limit is 0.5%";
+  const toBsc = "Moves when the lane's pot reaches $25.00";
+  return {
+    [NEW_DEPOSITS.plain]: {
+      depositId: NEW_DEPOSITS.plain,
+      strategies: [
+        {
+          strategyId: "s_week",
+          name: "Weekly rotation from ETH and USDC",
+          state: "credited",
+          usd: 10,
+          parts: [part("ethereum", 10, "scheduled", null, iso(-3 * DAY))],
+          pickup: false,
+          minDepositUsd: null,
+        },
+        { strategyId: "s_fwd", name: "Forward blue chips to cold storage", state: "paused", usd: 4, parts: [], pickup: true, minDepositUsd: null },
+      ],
+    },
+    [NEW_DEPOSITS.lanes]: {
+      depositId: NEW_DEPOSITS.lanes,
+      strategies: [
+        lanes(10, [
+          part("ethereum", 5.5, "scheduled", potReason),
+          part("ethereum", 0.5, "cash"),
+          part("solana", 3, "held", toSolana),
+          part("bsc", 1, "held", toBsc),
+        ]),
+      ],
+    },
+    [NEW_DEPOSITS.otherChain]: {
+      depositId: NEW_DEPOSITS.otherChain,
+      strategies: [
+        lanes(5, [
+          part("solana", 1.5, "scheduled", "Solana: pot $6.20 is under the $25 batch"),
+          part("solana", 0.25, "cash"),
+          part("ethereum", 2.75, "held", "Waits until $13.06: moving $2.75 costs 0.9%, the limit is 0.5%"),
+          part("bsc", 0.5, "held", toBsc),
+        ]),
+      ],
+    },
+    [NEW_DEPOSITS.dust]: {
+      depositId: NEW_DEPOSITS.dust,
+      strategies: [lanes(0.3, [part("bsc", 0.04, "ignored"), part("ethereum", 0.17, "ignored"), part("solana", 0.09, "ignored")])],
+    },
+    [NEW_DEPOSITS.transit]: {
+      depositId: NEW_DEPOSITS.transit,
+      strategies: [
+        lanes(120, [
+          part("ethereum", 60, "bought"),
+          part("ethereum", 6, "returned"),
+          part("ethereum", 6, "cash"),
+          part("solana", 36, "in_transit"),
+          part("bsc", 12, "arrived"),
+        ]),
+      ],
+    },
+  };
 }
 
 /** What the strategy with lanes' own wallets have seen of the stopped transfer's money: pending deposits, no hash is generated. */
