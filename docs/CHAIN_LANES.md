@@ -278,15 +278,16 @@ Phase 2, **built** (backend; the panel is the next step):
   configuration fingerprint is the strategy's, the same from every lane, so one edit of any chain's items replans every lane.
 - Closing a strategy with lanes only releases its pot (the money stays on each chain's wallet); a basket across chains isn't assessed
   in one go (`POST /api/tradability` per chain). Settings: `crossChain.autoLanes` (off), `maxInTransitUsd`, `dailyTransferUsd`
-  exist and are the owner's alone; nothing reads them yet.
-- Not built: any transfer between chains, the panel's picker and lane views, delivery per chain family, paper simulation of lane
-  transfers, the plan state's per-lane view (it reads the strategy's own chain's lane).
+  exist and are the owner's alone (phase 4 reads them).
+- Not built in phase 2: any transfer between chains (phase 4), the panel's picker and lane views, delivery per chain family, the plan
+  state's per-lane view (it reads the strategy's own chain's lane).
 
 Phase 3, Relay adapter. **Built, standalone** (`apps/server/src/chains/relay/`, not wired into the engine): the quote and status
 client (`client.ts`), the pinned addresses (`contracts.ts`), the checks above (`checks.ts`, `verifyRelayQuote`, refusals carry a
 code) and the order-id hash they rest on (`order.ts`); tests against eight real quotes recorded 2026-12-18
-(`apps/server/test/fixtures/relay/`, three origin chains, 6 and 18 decimals). Still to do: EVM and Solana signing of the verified
-steps through the existing drivers (and the simulation), status polling with the balance check, refunds.
+(`apps/server/test/fixtures/relay/`, three origin chains, 6 and 18 decimals). Wired in by phase 4: the verified steps are signed through
+the existing drivers (EVM: calldata as verified; Solana: `ChainDriver.buildInstructions` over the verified instructions), status is
+read and believed only with the destination wallet's measured deposit, refunds are credited back.
 
 - **Client.** `POST /quote/v2` keyless, one quote per 20 s (1.3 s with a key; the key is an option, `DIVERSIFY_RELAY_API_KEY` is
   the name to read it from), a 429 waits Relay's `Retry-After` or 5, 10, 20 s and retries three times, a call over 20 s is
@@ -324,9 +325,45 @@ Found while building, for the owner:
   the checks; the quote result carries Relay's `Sunset` header for the log. Without a key, the "keyless" default of this phase
   ends in February.
 
-Phase 4, the lane funder: the decide loop, `bridge_ops` extended with `kind = lane`, `strategy_id`, `provider`; auto-approval by
-policy instead of the owner's plan-hash approval (the policy hash is stored); `crossChain.autoLanes`, `maxInTransitUsd`,
-`dailyTransferUsd`; arrival credits; reconciliation of money in transit; Telegram notice on recovery.
+Phase 4, the lane funder. **Built** (`engine/lane-funder.ts`, `engine/bridge-relay.ts`, `engine/lane-holds.ts`; schema v20). All
+transfers go through Relay (CCTP has no USDC on BNB Smart Chain, and its Solana legs are phase 5).
+
+- **Decide.** Every 30 s, per strategy with lanes, the funder sums the open credits owed to another lane per (source wallet, coin,
+  destination lane, real or simulated). The route model only says whether it is time to ask (below the smallest transfer the
+  limit allows it waits, asking nobody; the next deposit changes the sum). Above, it reads a Relay quote of exactly that sum, runs
+  `verifyRelayQuote` on it, and a quote over `maxBridgeFeePct` waits (10 minutes, then asks again; the limit is never raised). A
+  quote that can't be read backs off 1, 2, 4... minutes, up to 30.
+- **Start, in one database transaction:** the gates are read again (`crossChain.enabled`, `autoLanes`, live trading, the emergency
+  stop off, an unlocked vault), the caps are summed in SQL (`maxInTransitUsd` over live lane transfers not yet delivered, failed or
+  settled; `dailyTransferUsd` over those created since 00:00 UTC, a transfer that failed before it signed anything not counted), the
+  quoted credits are checked to be still open and adding up to the amount, they are consumed (`batch_id = lane:<id>`, a count short
+  of the list rolls everything back), the operation is inserted (`kind = lane`, `approved_by = policy`, the policy's hash, its USD value
+  for the caps) and approved. A deposit that lands while the quote is read is another credit and waits for the next round.
+- **Carry out** (the bridge stepper, unchanged for CCTP; adapters are found by the id stored in the operation). Before every signature
+  `RelayBridgeAdapter` verifies the stored quote again against the operation alone: the chains and coins, the exact amount (also
+  held against the sum of the consumed credits), the source wallet as sender and refund address, the destination wallet as recipient,
+  both wallets being lanes of the operation's strategy, the pinned depository and programs, an exact approval, the output floor and the
+  cost within the limit as it is now. A quote that no longer passes, or is older than 10 minutes, ends the operation before anything
+  is signed: FAILED, and its credits are open again in the same write. Signed transactions are stored before they are sent and re-sent,
+  never re-signed. Starting needs the flag and `autoLanes`; finishing needs only live, the emergency stop off and the vault, so turning
+  the feature off never strands money.
+- **Arrive.** Relay's status says what happened; it is believed when the monitor has recorded the money: a fill on the destination
+  wallet (at least the order's floor) is credited there, a refund on the source wallet is credited back as owed to the same lane.
+  One credit per transfer (`credits.transferred_from` is unique), written in the write that settles it. Status `failure` without a
+  refund, a fill below the floor, and no fill or refund by the deadline (6 h) stop the transfer for the owner (`RECOVERY_REQUIRED`).
+- **Held deposits.** While a live transfer may still pay into a wallet and coin (from its deposit being signed until it is credited,
+  and while it waits for the owner), new deposits there are stored `pending` with the note `lane:held` and planned by nobody. The
+  deposit of the transaction that paid the transfer is marked ignored (`lane:<id>`), the others are released and planned. The funder's
+  tick releases what no transfer holds. A deposit of another coin or on another wallet is not held.
+- **Money in transit is counted.** The credits of a transfer no longer claim its money, so a wallet's free balance subtracts the
+  transfer's amount on the source wallet until its deposit is mined, and the quoted floor on the destination until it is credited.
+- **Paper.** With paper trading (or credits of a simulated deposit) the same transaction records the transfer as delivered at once
+  (`mode = paper`, nothing signed or sent) and credits the simulated arrival, at Relay's quoted output (the route model when no quote
+  could be read); no real balance is touched and no cap is used.
+- **Relay key.** Optional, `DIVERSIFY_RELAY_API_KEY`, sent only as Relay's header, never logged; `/quote/v2` still answers without one.
+
+Not built: the panel's transfers list and switches (phase 4's panel), a Telegram message of its own for a lane transfer (it reports
+`RECOVERY_REQUIRED` of any bridge already), Solana-origin transfers have the transaction builder and its test but no live run yet.
 
 Phase 5, the Solana legs of CCTP (USDC Ethereum ↔ Solana without a solver), and catch-up over the whole basket.
 

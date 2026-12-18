@@ -11,6 +11,13 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 
 ### Added
 
+- **Lane funder: a strategy's money moves between its own chains by itself (Relay, USDT and USDC only).** What a deposit owes to
+  another chain's lane is summed per wallet and coin, quoted and verified, and moved once the fresh quote costs at most
+  *Max bridge fee*; below that it waits and grows with the next deposits. Off until the owner turns on `crossChain.enabled` and the
+  new owner-only `autoLanes`; capped by `maxInTransitUsd` and `dailyTransferUsd`; every signature is preceded by a second, full
+  verification of the quote against the strategy's own wallets. Arrivals and refunds are credited once; deposits are held while a
+  transfer may still pay into the wallet. On paper a transfer is delivered at once at the quoted output. Schema v20.
+  `DIVERSIFY_RELAY_API_KEY` is optional. See [docs/CHAIN_LANES.md](docs/CHAIN_LANES.md), phase 4.
 - **Basket across chains: a preview (Settings › Cross-chain › Basket across chains, `POST /api/crosschain/lanes/preview`, MCP
   `preview_chain_lanes`).** For a basket whose weight sits on several chains it splits a deposit of USDT or USDC by chain, prices
   moving every other chain's share there (Relay, Circle CCTP, a swap into the coin that chain buys with), says which shares wait
