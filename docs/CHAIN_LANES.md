@@ -31,7 +31,8 @@ These hold in every phase. A change that breaks one is a bug.
    chains; a strategy has one lane per chain its basket touches.
 2. **Money moves only between the strategy's own addresses.** A lane transfer's recipient is the same strategy's wallet on the
    other chain, derived from the same recovery phrase (the EVM address is the same on Ethereum and BNB Smart Chain; Solana has
-   its own). No lane transfer ever names an outside address, not even the owner's cold wallet: delivery stays what it is today.
+   its own). No lane transfer ever names an outside address, not even the owner's cold wallet: delivery is each lane's own buys going
+   to an address of its chain family, never a move between chains (phase 6, below).
    A refund (a Relay intent that wasn't filled) goes back to the sending wallet.
 3. **Only stablecoins move.** USDT and USDC (the addresses of `CHAIN_STABLES`). A bought token is never bridged, wrapped or
    unwrapped. A position on one chain stays there.
@@ -222,12 +223,25 @@ CCTP already has its checks (`chains/cctp/message.ts`): every field of the burn 
 
 ## Delivery and withdrawals
 
-`destination` becomes per chain family: `{ mode: "forward", evm?: address, solana?: address, delivery }`. A forward strategy needs
-an address for every family its basket touches; hold needs none. Each lane delivers what it buys on its own chain, as today;
-nothing bought is moved across chains to reach a cold wallet. One EVM address covers Ethereum and BNB Smart Chain.
+**Built (phase 6).** A forward destination keeps `address` as the address of the strategy's own chain family (so every stored
+strategy reads unchanged) and gains an optional `family: { evm?, solana? }` for the other family's address:
+`{ mode: "forward", address, delivery, family?: { solana: address } }`. A strategy that forwards needs an address for every chain
+family its baskets touch (a rotation's baskets all count); hold needs none. One EVM address covers Ethereum and BNB Smart Chain,
+and it must be in the address book on each of those chains. The check runs at strategy save and at a basket edit that adds a chain
+family to a forwarding strategy (the edit is refused as a whole, the lane wallet is not made). Each address is checked for its family
+and against the address book of its chain; the strategy's own family is never in `family`. An address for a family the baskets
+don't touch yet may be kept, if valid and in the book, so a token of that family can be added later.
 
-Closing a strategy: lane transfers in flight finish first (the strategy waits in `settlement_pending`); then each lane's pot is
-handled as today, on its own chain.
+Each lane delivers what it buys on its own chain to its family's address, under the strategy's one delivery policy (direct,
+forward, direct-or-forward, as on one chain); the lane view (`laneView`) carries that destination, and a lane whose family has no
+address holds. Nothing bought is moved across chains to reach a cold wallet. The configuration fingerprint reads the strategy's
+own destination, so it is the same from every lane and changes with any family's address. An API key may resend the destination
+unchanged but never change any of its addresses or its policy (`sameDestination`). An address-book entry can't be removed while
+any strategy uses it for a family. The panel asks for one address per family in the destination settings (and, for an EVM family on
+two chains, offers to save the address for the second chain); MCP's destination takes `family` too.
+
+Closing a strategy: lane transfers in flight finish first (the strategy waits in `settlement_pending`); then its pot is released
+(a strategy with lanes only releases, as in phase 2): the money stays on each chain's wallet.
 
 ## What changes in the code (plan)
 
@@ -267,7 +281,7 @@ Phase 2, **built** (backend; the panel is the next step):
 - Lane wallets (`engine/lane-wallets.ts`): made at strategy save and when a basket in use gains a chain, in the same transaction, from
   the same recovery phrase (the EVM account is shared by Ethereum and BNB Smart Chain; a Solana lane takes that account if its address
   is free, else the next free one). Refused: a locked vault (423), a primary wallet that isn't derived from the phrase (a vault
-  contract, an imported key), forwarding (delivery per chain family is phase 6), a chain this server doesn't run.
+  contract, an imported key), a chain this server doesn't run.
 - Deposits (`planDeposit`): only USDT and USDC are credited on a lane wallet (other assets are recorded, never planned; the strategy's
   triggers name the coins, the same on every chain). After the strategy's share of deposits, `splitDeposit` gives each other lane its
   floored share as a credit reserved for it; the lane the money landed on takes the rest. Never split twice, whatever the shares are
@@ -279,7 +293,7 @@ Phase 2, **built** (backend; the panel is the next step):
 - Closing a strategy with lanes only releases its pot (the money stays on each chain's wallet); a basket across chains isn't assessed
   in one go (`POST /api/tradability` per chain). Settings: `crossChain.autoLanes` (off), `maxInTransitUsd`, `dailyTransferUsd`
   exist and are the owner's alone (phase 4 reads them).
-- Not built in phase 2: any transfer between chains (phase 4), the panel's picker and lane views, delivery per chain family, the plan
+- Not built in phase 2: any transfer between chains (phase 4), the panel's picker and lane views, the plan
   state's per-lane view (it reads the strategy's own chain's lane).
 
 Phase 3, Relay adapter. **Built, standalone** (`apps/server/src/chains/relay/`, not wired into the engine): the quote and status
@@ -385,8 +399,8 @@ Not built: the panel's transfers list and switches (phase 4's panel), a Telegram
 
 Phase 5, the Solana legs of CCTP (USDC Ethereum ↔ Solana without a solver), and catch-up over the whole basket.
 
-Phase 6, delivery per chain family and the strategy configurator's last parts; paper mode simulates lane transfers (an instant
-fill at the quoted output) so a multi-chain strategy can run on paper end to end before live.
+Phase 6, delivery per chain family (**built**, above) and the strategy configurator's last parts; paper mode simulates lane transfers
+(an instant fill at the quoted output) so a multi-chain strategy can run on paper end to end before live.
 
 ## Risks
 
