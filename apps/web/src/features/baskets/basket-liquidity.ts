@@ -7,7 +7,7 @@ import { basketLiquidityAdvice, CASH, type ChainKey, type LiquidityAdvice, type 
 import type { LiquidityToken, LiquidityView } from "@/hooks/use-liquidity";
 import { sizeText } from "@/components/common/liquidity-chip-model";
 import type { Translate } from "@/lib/i18n";
-import type { WeightRow } from "./weight-math";
+import { rowKey, type WeightRow } from "./weight-math";
 
 /** A batch when no strategy says what its batches are. */
 export const DEFAULT_BATCH_USD = 100;
@@ -41,27 +41,28 @@ export function parseBatch(text: string): number | null {
 
 /** Each token row at its share of the batch. */
 export function rowTokens(chain: ChainKey, rows: readonly WeightRow[], batchUsd: number): LiquidityToken[] {
-  return rows.filter(lookedAt).map((r) => ({ chain, address: r.token, buyUsd: (batchUsd * r.bps) / 10_000 }));
+  return rows.filter(lookedAt).map((r) => ({ chain: r.chain ?? chain, address: r.token, buyUsd: (batchUsd * r.bps) / 10_000 }));
 }
 
 /**
- * One piece of advice per row at most, by row token. A token still being measured, or measured too long ago, gets none: its chip
- * says so. No fee data reaches the panel, so the "too small for the network fee" advice stays quiet until it does.
+ * One piece of advice per row at most, by the row's key (its token, and its chain when it is not the basket's own). A token still
+ * being measured, or measured too long ago, gets none: its chip says so. No fee data reaches the panel, so the "too small for the
+ * network fee" advice stays quiet until it does.
  */
 export function rowAdvice(
   rows: readonly WeightRow[],
-  profileOf: (token: string) => LiquidityView | undefined,
+  profileOf: (token: string, chain?: ChainKey) => LiquidityView | undefined,
   batchUsd: number | null,
   minBuyUsd: (token: string) => number | null = () => null,
 ): Map<string, LiquidityAdvice> {
   if (batchUsd === null) return new Map();
   const profiles = new Map<string, LiquidityView>();
   for (const row of rows.filter(lookedAt)) {
-    const p = profileOf(row.token);
-    if (p && !p.queued) profiles.set(row.token, p);
+    const p = profileOf(row.token, row.chain);
+    if (p && !p.queued) profiles.set(rowKey(row), p);
   }
   const advice = basketLiquidityAdvice(
-    rows.filter(lookedAt).map((r) => ({ token: r.token, weightBps: r.bps })),
+    rows.filter(lookedAt).map((r) => ({ token: rowKey(r), weightBps: r.bps })),
     profiles,
     batchUsd,
     minBuyUsd,

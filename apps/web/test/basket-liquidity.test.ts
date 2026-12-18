@@ -44,6 +44,14 @@ describe("rows to look at", () => {
     ]);
   });
 
+  it("looks at a row on another chain there, not on the basket's", () => {
+    const rows: WeightRow[] = [row(A, 5_000), { ...row(B, 5_000), chain: "solana" }];
+    expect(rowTokens("ethereum", rows, 100)).toEqual([
+      { chain: "ethereum", address: A, buyUsd: 50 },
+      { chain: "solana", address: B, buyUsd: 50 },
+    ]);
+  });
+
   it("sends each token once, a buy size to the cent, and no size for a row at 0%", () => {
     const sent = liquidityTokens([
       { chain: "ethereum", address: A, buyUsd: 33.3333 },
@@ -142,6 +150,23 @@ describe("advice per row", () => {
       () => 80,
     );
     expect(advice.get(A)).toEqual({ token: A, code: "below_fee_minimum", buyUsd: 50, boundUsd: 80 });
+  });
+});
+
+describe("advice for rows on two chains", () => {
+  it("keys a row on another chain by its chain, so the same address on two chains is two rows", () => {
+    const rows: WeightRow[] = [row(A, 5_000), { ...row(A, 5_000), chain: "bsc" }];
+    const asked: (string | undefined)[] = [];
+    const advice = rowAdvice(
+      rows,
+      (token, chain) => {
+        asked.push(chain);
+        return chain === "bsc" ? profile(token, { limitPct: 0.1 }) : profile(token);
+      },
+      100,
+    );
+    expect(asked).toEqual([undefined, "bsc"]);
+    expect([...advice.keys()]).toEqual([`bsc:${A}`]);
   });
 });
 

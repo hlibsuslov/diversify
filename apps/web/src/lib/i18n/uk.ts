@@ -1588,6 +1588,12 @@ export const uk: typeof en = {
       noneYet: "Поки нічого не рекомендовано: частину варіантів треба перевірити.",
       noneFits: "Жоден варіант не проходить усі правила за такої суми покупки.",
       otherNetworks: "Інші мережі ({count})",
+      addLabel: "Додати {name} до кошика",
+      inBasket: "У кошику",
+    },
+    lanes: {
+      best: "Найвигідніше місце: близько {pct} за покупку",
+      cheaper: "Дешевше в мережі {chain}: близько {pct} за покупку",
     },
     card: {
       stocksCrypto: "Акції + крипто",
@@ -1597,6 +1603,7 @@ export const uk: typeof en = {
       delete: "Видалити «{name}»",
       usedBy: "Використовується в стратегіях: {count}",
       unused: "Ще не використовується в жодній стратегії",
+      chains: "{count} мережа | {count} мережі | {count} мереж",
     },
     page: {
       noSector: "Без сектора",
@@ -1668,6 +1675,7 @@ export const uk: typeof en = {
       rowN: "рядок {n}",
       splitEqually: "Розподілити порівну",
       addToken: "Додати токени…",
+      foundAdded: "Додано {name} ({chain})",
       heldAsWrapped: "{coin} · зберігається як {wrapped} (обгорнутий {coin})",
       addAlternative: "Додати альтернативу",
       alternativesFor: "Альтернативи для {name}",

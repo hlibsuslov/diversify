@@ -12,6 +12,8 @@ export const segmentColor = (index: number, count: number) =>
 export interface WeightItem {
   token: string | null;
   bps: number;
+  /** The token's chain when it is not the basket's own (chain lanes). */
+  chain?: ChainKey;
 }
 
 interface WeightBarProps {
@@ -85,7 +87,7 @@ export function WeightBar({
                   {t("baskets.bar.stablecoins")}
                 </span>
               ) : item.token ? (
-                <AssetSymbol chain={chain} asset={item.token} />
+                <AssetSymbol chain={item.chain ?? chain} asset={item.token} />
               ) : (
                 <span className="text-muted-foreground">{t("baskets.bar.notChosen")}</span>
               )}

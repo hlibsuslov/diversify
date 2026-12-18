@@ -1586,6 +1586,12 @@ export const en = {
       noneYet: "Nothing recommended yet: some options need a check.",
       noneFits: "No option passes every rule at this buy size.",
       otherNetworks: "Other networks ({count})",
+      addLabel: "Add {name} to the basket",
+      inBasket: "In basket",
+    },
+    lanes: {
+      best: "Cheapest place: about {pct} per buy",
+      cheaper: "Cheaper on {chain}: about {pct} per buy",
     },
     card: {
       stocksCrypto: "Stocks + crypto",
@@ -1595,6 +1601,7 @@ export const en = {
       delete: "Delete {name}",
       usedBy: "Used by {count} strategy | Used by {count} strategies",
       unused: "Not used by any strategy yet",
+      chains: "{count} chain | {count} chains",
     },
     page: {
       noSector: "No sector",
@@ -1665,6 +1672,7 @@ export const en = {
       rowN: "row {n}",
       splitEqually: "Split equally",
       addToken: "Add tokens…",
+      foundAdded: "Added {name} on {chain}",
       heldAsWrapped: "{coin} · held as {wrapped} (wrapped {coin})",
       addAlternative: "Add alternative",
       alternativesFor: "Alternatives of {name}",
