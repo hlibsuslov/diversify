@@ -32,11 +32,12 @@ export function BasketByChain({
   const t = useT();
   const { groups, cashBps } = groupByChain(rows, chain);
   // Weights dragged on a slider ask once they hold still; the same request is the same cache entry.
-  const key = useDebounced(JSON.stringify(lanePreviewRequest(groups, cashBps, chain, depositUsd)), 400);
-  const request = useMemo(() => JSON.parse(key) as LanePreviewRequest | null, [key]);
+  // The deposit travels with its request, so a preview is never read against a batch typed after it was asked.
+  const key = useDebounced(JSON.stringify({ request: lanePreviewRequest(groups, cashBps, chain, depositUsd), depositUsd }), 400);
+  const { request, depositUsd: asked } = useMemo(() => JSON.parse(key) as { request: LanePreviewRequest | null; depositUsd: number }, [key]);
   const preview = useLanePreviewOf(request);
   const data = request ? preview.data : undefined;
-  const split = data && depositSplit(data, depositUsd);
+  const split = data && depositSplit(data, asked);
 
   return (
     <div className="flex flex-col gap-3" data-testid="basket-by-chain">
@@ -47,7 +48,7 @@ export function BasketByChain({
               <ChainIcon chain={g.chain} size={16} />
               <span className="font-medium">{chainShortName(g.chain)}</span>
               <span className="tabular-nums text-muted-foreground">{pct(g.bps)}</span>
-              <CostNote cost={g.chain === chain ? { kind: "home" } : data ? laneCost(data, g.chain, depositUsd) : null} />
+              <CostNote cost={g.chain === chain ? { kind: "home" } : data ? laneCost(data, g.chain, asked) : null} />
             </div>
             <ul className="flex flex-col gap-1 pl-6">
               {g.rows.map(({ row, i }) => (
@@ -72,7 +73,7 @@ export function BasketByChain({
       {split && (
         <p className="text-xs tabular-nums text-muted-foreground" data-testid="by-chain-deposit">
           {[
-            t("baskets.byChain.deposit", { usd: formatUsd(depositUsd), chain: chainShortName(chain), stays: formatUsd(split.stays) }),
+            t("baskets.byChain.deposit", { usd: formatUsd(asked), chain: chainShortName(chain), stays: formatUsd(split.stays) }),
             split.moves > 0 && t("baskets.byChain.movesNow", { usd: formatUsd(split.moves) }),
             split.waits > 0 &&
               (split.minUsd === null
