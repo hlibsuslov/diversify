@@ -1,5 +1,26 @@
 # HANDOFF
 
+## 2026-12-18 23:10 — Claude Code (Opus 5.5), `docs/tunnels`: дизайн туннелей для панели и MCP (#69, направление 10)
+
+**Что сделано**
+- `docs/design/tunnels.md`: проблема, таблица вариантов (Cloudflare quick/named, Tailscale Serve/Funnel, ngrok, frp, WireGuard+VPS,
+  без туннеля) с фактами из официальных доков (ссылки, прочитано 2026-12-18), компромисс «централизация против некастодиальности»
+  (кто видит открытый текст: Cloudflare и ngrok — да, Tailscale — нет), модель доступа (отдельный порт для туннеля, действия только
+  с машины, сопряжение по коду в локальной панели, отзыв, `access.audit`), фазы 0–4, риски.
+- Рекомендация: по умолчанию без туннеля; панель — только Tailscale Serve; облачные MCP-клиенты — Funnel только на путь MCP (после
+  направления 9); Cloudflare named + Access — документированная альтернатива; сервер сам туннель не запускает (сайдкар).
+- Флаг `DIVERSIFY_TUNNEL` (по умолчанию false): ничего не открывает, при `true` не даёт стартовать без `DIVERSIFY_AUTH=wallet`,
+  `DIVERSIFY_COOKIE_SECURE=true` и не-loopback имени в `DIVERSIFY_ALLOWED_HOSTS`. Тесты `config-tunnel.test.ts`; README, `.env.example`,
+  THREAT_MODEL.
+- Проверки: `pnpm ci:lint`, `pnpm -r typecheck`, `pnpm -r test` (server 3054, web 883, mcp 203) — зелёные.
+
+**Что дальше**
+- Ждёт одобрения дизайна владельцем; затем фаза 1 (отдельный слушатель, список local-only, лимиты по клиенту, аудит).
+
+**Открытые вопросы**
+- В `docs/tasks/QUESTIONS.md` (направление 10): провайдер, панель через терминирующий TLS туннель, список local-only, максимальный
+  scope удалённого клиента, включение туннеля из панели, судьба ручного туннеля на сервере.
+
 ## 2026-12-18 22:30 — Claude Code (Opus 5.5, профиль claude3), `feat/chain-lanes-funder`: общий PR #58 (полосы, ускорение Solana, UI Codex)
 
 **Что сделано**

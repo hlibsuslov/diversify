@@ -53,6 +53,9 @@ const Env = z.object({
   DIVERSIFY_EVENT_MAX_ROWS: z.coerce.number().int().min(1000).default(50_000),
   DIVERSIFY_SESSION_HOURS: z.coerce.number().min(1).default(12),
   DIVERSIFY_COOKIE_SECURE: bool.default(false),
+  // The owner says a tunnel (Cloudflare, Tailscale Funnel...) publishes this server. It starts nothing: it only refuses
+  // settings that are unsafe behind one. Off until the owner approves docs/design/tunnels.md.
+  DIVERSIFY_TUNNEL: bool.default(false),
   DIVERSIFY_JUPITER_URL: z.string().url().optional(),
   ...keyEnv,
   DIVERSIFY_PYTH_URL: z.string().url().optional(),
@@ -91,6 +94,8 @@ export interface Config extends Record<KeyField, string | undefined> {
   eventMaxRows: number;
   sessionHours: number;
   cookieSecure: boolean;
+  /** A tunnel publishes this server (DIVERSIFY_TUNNEL); checked in loadConfig, opens nothing by itself. */
+  tunnel: boolean;
   jupiterUrl: string | undefined;
   pythUrl: string | undefined;
   logLevel: string;
@@ -103,6 +108,8 @@ export interface Config extends Record<KeyField, string | undefined> {
   deprecatedEnv: string[];
 }
 
+const LOOPBACK = ["127.0.0.1", "localhost", "::1"];
+
 /** Every variable the server reads, taken from the schema: each is looked up as DIVERSIFY_X, then as ACCRUE_X. */
 const ENV_NAMES = Env.keyof().options;
 
@@ -112,19 +119,27 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const e = Env.parse(values);
   const keys = Object.fromEntries(KEY_PROVIDERS.map((k) => [k.field, e[k.env]])) as Record<KeyField, string | undefined>;
   const keysFromEnv = Object.fromEntries(KEY_PROVIDERS.map((k) => [k.field, e[k.env] !== undefined])) as Record<KeyField, boolean>;
-  const isLoopback = ["127.0.0.1", "localhost", "::1"].includes(e.DIVERSIFY_HOST);
+  const isLoopback = LOOPBACK.includes(e.DIVERSIFY_HOST);
   if (e.DIVERSIFY_AUTH === "none" && !isLoopback) {
     throw new Error("DIVERSIFY_AUTH=none is only allowed when DIVERSIFY_HOST is a loopback address");
   }
+  const extraHosts = (e.DIVERSIFY_ALLOWED_HOSTS ?? "")
+    .split(",")
+    .map((h) => h.trim())
+    .filter(Boolean);
+  if (e.DIVERSIFY_TUNNEL) {
+    // A tunnel's connector reaches the server on loopback, so the loopback guard above does not protect it.
+    const missing = [
+      e.DIVERSIFY_AUTH !== "wallet" && "DIVERSIFY_AUTH=wallet",
+      !e.DIVERSIFY_COOKIE_SECURE && "DIVERSIFY_COOKIE_SECURE=true",
+      // A loopback name proves nothing: the tunnel's public name is what the Host check, sign-in and passkeys rely on.
+      !extraHosts.some((h) => !LOOPBACK.includes(h)) && "the tunnel's host name in DIVERSIFY_ALLOWED_HOSTS",
+    ].filter(Boolean);
+    if (missing.length > 0) throw new Error(`DIVERSIFY_TUNNEL=true needs ${missing.join(", ")}`);
+  }
   return {
     host: e.DIVERSIFY_HOST,
-    allowedHosts: [
-      ...(e.DIVERSIFY_ALLOWED_HOSTS ?? "")
-        .split(",")
-        .map((h) => h.trim())
-        .filter(Boolean),
-      ...(["0.0.0.0", "::"].includes(e.DIVERSIFY_HOST) ? [] : [e.DIVERSIFY_HOST]),
-    ],
+    allowedHosts: [...extraHosts, ...(["0.0.0.0", "::"].includes(e.DIVERSIFY_HOST) ? [] : [e.DIVERSIFY_HOST])],
     port: e.DIVERSIFY_PORT,
     dataDir: resolve(e.DIVERSIFY_DATA_DIR),
     webDir: e.DIVERSIFY_WEB_DIR ? resolve(e.DIVERSIFY_WEB_DIR) : null,
@@ -142,6 +157,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     eventMaxRows: e.DIVERSIFY_EVENT_MAX_ROWS,
     sessionHours: e.DIVERSIFY_SESSION_HOURS,
     cookieSecure: e.DIVERSIFY_COOKIE_SECURE,
+    tunnel: e.DIVERSIFY_TUNNEL,
     jupiterUrl: e.DIVERSIFY_JUPITER_URL,
     ...keys,
     pythUrl: e.DIVERSIFY_PYTH_URL,
