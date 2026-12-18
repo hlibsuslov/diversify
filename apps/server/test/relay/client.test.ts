@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { verifyRelayQuote } from "../../src/chains/relay/checks.ts";
 import { DEFAULT_SLIPPAGE_BPS, type FetchLike, RELAY_API_URL, RelayClient, type RelayClientOptions, RelayError } from "../../src/chains/relay/client.ts";
-import { expectedFor, fixture, loadFixtures, moveOf } from "./fixtures.ts";
+import { expectedFor, fixture, loadFixtures, moveOf, v3Fixture } from "./fixtures.ts";
+import { RelayQuoteSchema } from "../../src/chains/relay/schema.ts";
 
 const ETH_TO_SOL = "ethereum-usdc-to-solana-usdc-10";
 const SOL_TO_BSC = "solana-usdc-to-bsc-usdt-10";
@@ -44,6 +45,8 @@ function harness(options: RelayClientOptions = {}, replies: Reply[] = []) {
 
 const json = (body: unknown, init: ResponseInit = {}) => new Response(JSON.stringify(body), { status: 200, ...init });
 const quoteReply = (name = ETH_TO_SOL, headers: Record<string, string> = {}) => json(fixture(name).response, { headers });
+/** What /quote/v3 answers (derived from the recording, not recorded: test/fixtures/relay-v3/README.md). */
+const quoteReplyV3 = (name = ETH_TO_SOL) => json(v3Fixture(name).response);
 
 describe("RelayClient.quote", () => {
   it.each(loadFixtures().map((f) => [f.name, f] as const))("asks exactly what was recorded, and keeps only what it reads: %s", async (_name, f) => {
@@ -98,7 +101,7 @@ describe("RelayClient.quote", () => {
     const key = "k-secret-0123456789";
     const f = fixture(ETH_TO_SOL);
     const h = harness({ apiKey: key }, [
-      quoteReply(),
+      quoteReplyV3(),
       json({ message: "Unauthorized", errorCode: "UNAUTHORIZED_QUOTE" }, { status: 401 }),
       json({ status: "waiting" }),
     ]);
@@ -111,6 +114,100 @@ describe("RelayClient.quote", () => {
     expect(JSON.stringify([(err as Error).message, (err as Error).stack?.split("\n")[0]])).not.toContain(key);
     await h.client.status(REQUEST_ID);
     expect(h.calls[2]?.headers.get("x-api-key")).toBe(key);
+  });
+});
+
+describe("RelayClient.quote with a key: /quote/v3", () => {
+  const KEY = "k-secret-0123456789";
+
+  it.each(loadFixtures().map((f) => [f.name, f] as const))(
+    "asks /quote/v3 with the key and reads the answer as the quote the recording reads as: %s",
+    async (name, f) => {
+      const h = harness({ apiKey: KEY }, [quoteReplyV3(name)]);
+      const result = await h.client.quote(moveOf(f));
+      const [call] = h.calls;
+      expect(call?.url).toBe(`${RELAY_API_URL}/quote/v3`);
+      expect(call?.method).toBe("POST");
+      expect(call?.headers.get("x-api-key")).toBe(KEY);
+      expect(call?.headers.get("content-type")).toBe("application/json");
+      // The recorded request, plus the flag that has Relay return the settlement order the checks bind the deposit to; nothing v3 would refuse.
+      expect(JSON.parse(call?.body ?? "null")).toEqual({ ...f.request, includeProtocolData: true });
+      expect(call?.body).not.toContain(KEY);
+      expect(result.api).toBe("v3");
+      expect(result.sunset).toBeNull();
+      expect(result.receivedAtMs).toBe(h.now());
+      expect(result.quote).toEqual(RelayQuoteSchema.parse(f.response));
+    },
+  );
+
+  it("feeds the verification just as a v2 answer does", async () => {
+    for (const name of [ETH_TO_SOL, SOL_TO_BSC]) {
+      const f = fixture(name);
+      const h = harness({ apiKey: KEY }, [quoteReplyV3(name)]);
+      const { quote } = await h.client.quote(moveOf(f));
+      const verdict = await verifyRelayQuote(quote, expectedFor(f));
+      expect(verdict.ok, verdict.ok ? "" : verdict.reason).toBe(true);
+    }
+  });
+
+  it("asks /quote/v2, keyless and without the v3 flag, when there is no key", async () => {
+    const f = fixture(ETH_TO_SOL);
+    const h = harness({}, [quoteReply()]);
+    const result = await h.client.quote(moveOf(f));
+    expect(h.calls[0]?.url).toBe(`${RELAY_API_URL}/quote/v2`);
+    expect(h.calls[0]?.headers.has("x-api-key")).toBe(false);
+    expect(JSON.parse(h.calls[0]?.body ?? "null")).toEqual(f.request);
+    expect(result.api).toBe("v2");
+  });
+
+  it("asks /quote/v2 again for an empty key, which is no key", async () => {
+    const h = harness({ apiKey: "" }, [quoteReply()]);
+    await h.client.quote(moveOf(fixture(ETH_TO_SOL)));
+    expect(h.calls[0]?.url).toBe(`${RELAY_API_URL}/quote/v2`);
+  });
+
+  it("says plainly that the key is refused, once, without the key and without retrying", async () => {
+    const h = harness({ apiKey: KEY, quoteMinIntervalMs: 0 }, [
+      json({ message: "Invalid API key", errorCode: "UNAUTHORIZED_QUOTE" }, { status: 401 }),
+      quoteReplyV3(),
+    ]);
+    const err = (await h.client.quote(moveOf(fixture(ETH_TO_SOL))).catch((e: unknown) => e)) as RelayError;
+    expect(err).toBeInstanceOf(RelayError);
+    expect(err).toMatchObject({ kind: "http", status: 401, errorCode: "UNAUTHORIZED_QUOTE" });
+    expect(err.message).toBe("Relay refused the API key (401 UNAUTHORIZED_QUOTE): check the Relay key in Settings › Connections");
+    expect(JSON.stringify([err.message, err.stack?.split("\n")[0]])).not.toContain(KEY);
+    expect(h.calls).toHaveLength(1);
+    expect(h.queue).toHaveLength(1);
+  });
+
+  it("says that a key is needed when v2 asks for one", async () => {
+    const h = harness({ quoteMinIntervalMs: 0 }, [json({ message: "Unauthorized", errorCode: "UNAUTHORIZED_QUOTE" }, { status: 401 })]);
+    const err = (await h.client.quote(moveOf(fixture(ETH_TO_SOL))).catch((e: unknown) => e)) as RelayError;
+    expect(err).toMatchObject({ kind: "http", status: 401 });
+    expect(err.message).toBe("Relay needs an API key for quote requests (401 UNAUTHORIZED_QUOTE): add one in Settings › Connections");
+  });
+
+  it("refuses a v3 answer it does not understand, and names why", async () => {
+    const f = fixture(ETH_TO_SOL);
+    const unknownStep = structuredClone(v3Fixture(ETH_TO_SOL).response) as { steps: { id: string }[] };
+    unknownStep.steps[1]!.id = "swap";
+    const v2Shape = fixture(ETH_TO_SOL).response;
+    const h = harness({ apiKey: KEY, quoteMinIntervalMs: 0 }, [json(unknownStep), json(v2Shape)]);
+    await expect(h.client.quote(moveOf(f))).rejects.toMatchObject({ kind: "invalid", message: expect.stringContaining("steps.1.id") });
+    await expect(h.client.quote(moveOf(f))).rejects.toMatchObject({
+      kind: "invalid",
+      message: expect.stringContaining("/quote/v3 quote is not one this adapter accepts"),
+    });
+  });
+
+  it("backs off on a 429 from v3 as from v2", async () => {
+    const f = fixture(ETH_TO_SOL);
+    const h = harness({ apiKey: KEY, quoteMinIntervalMs: 0 }, [
+      json({ message: "Too many requests", errorCode: "RATE_LIMITED" }, { status: 429, headers: { "retry-after": "3" } }),
+      quoteReplyV3(),
+    ]);
+    await expect(h.client.quote(moveOf(f))).resolves.toMatchObject({ api: "v3" });
+    expect(h.sleeps).toEqual([3_000]);
   });
 });
 
@@ -128,7 +225,7 @@ describe("request spacing", () => {
 
   it("is faster with a key, and configurable", async () => {
     const f = fixture(ETH_TO_SOL);
-    const keyed = harness({ apiKey: "k" }, [quoteReply(), quoteReply()]);
+    const keyed = harness({ apiKey: "k" }, [quoteReplyV3(), quoteReplyV3()]);
     await keyed.client.quote(moveOf(f));
     await keyed.client.quote(moveOf(f));
     expect(keyed.sleeps).toEqual([1_300]);
@@ -144,19 +241,21 @@ describe("request spacing", () => {
 
   it("takes a new key at once with the spacing that goes with it, and gives it up again, without being rebuilt", async () => {
     const f = fixture(ETH_TO_SOL);
-    const h = harness({}, [quoteReply(), quoteReply(), quoteReply()]);
+    const h = harness({}, [quoteReply(), quoteReplyV3(), quoteReply()]);
     await h.client.quote(moveOf(f));
     h.client.setApiKey("k-later-0123456789");
     await h.client.quote(moveOf(f));
     h.client.setApiKey(undefined);
     await h.client.quote(moveOf(f));
     expect(h.calls.map((c) => c.headers.get("x-api-key"))).toEqual([null, "k-later-0123456789", null]);
+    // The endpoint follows the key: v3 while there is one, v2 again once it is given up.
+    expect(h.calls.map((c) => c.url)).toEqual([`${RELAY_API_URL}/quote/v2`, `${RELAY_API_URL}/quote/v3`, `${RELAY_API_URL}/quote/v2`]);
     expect(h.sleeps).toEqual([1_300, 20_000]);
   });
 
   it("keeps an interval the caller fixed when the key changes", async () => {
     const f = fixture(ETH_TO_SOL);
-    const h = harness({ quoteMinIntervalMs: 7_000 }, [quoteReply(), quoteReply()]);
+    const h = harness({ quoteMinIntervalMs: 7_000 }, [quoteReply(), quoteReplyV3()]);
     await h.client.quote(moveOf(f));
     h.client.setApiKey("k");
     await h.client.quote(moveOf(f));
@@ -370,6 +469,11 @@ describe("RelayClient.status", () => {
     const failed = await h.client.status(REQUEST_ID);
     expect(failed).toMatchObject({ status: "failure", refundFailReason: "MANUAL_ACTION_REQUIRED" });
     expect(failed.failReason).not.toMatch(/[\u0000-\u001f]/);
+  });
+
+  it("reads Relay's N/A as no reason, and the status v3 adds (submitted) as a status", async () => {
+    const h = harness({ statusMinIntervalMs: 0 }, [json({ status: "submitted", failReason: "N/A", refundFailReason: null })]);
+    await expect(h.client.status(REQUEST_ID)).resolves.toEqual({ status: "submitted", failReason: null, refundFailReason: null });
   });
 
   it("only takes a request id that is 0x and 64 hex digits, so nothing else reaches the URL", async () => {

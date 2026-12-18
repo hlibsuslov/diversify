@@ -8,12 +8,18 @@ import type { RelayEvmTx, RelayQuote, RelaySolanaInstruction, RelaySolanaTx } fr
 /**
  * Real, read-only answers of Relay's `POST /quote/v2` (keyless), recorded 2026-12-18 with public exchange hot wallets as user and
  * recipient (never an address of this repository or its owner); each file keeps the request it was recorded with. Nothing was signed.
+ *
+ * `relay-v3/` holds what `POST /quote/v3` would answer for the same eight, derived by Relay's migration guide, NOT recorded (its README).
  */
 const DIR = join(import.meta.dirname, "../fixtures/relay");
+const DIR_V3 = join(import.meta.dirname, "../fixtures/relay-v3");
 
 export interface RelayFixture {
   name: string;
   recordedAt: string;
+  /** Set on the v3 files: derived from the recorded v2 file named by `derivedFrom`, not recorded. */
+  derived?: boolean;
+  derivedFrom?: string;
   request: {
     user: string;
     originChainId: number;
@@ -25,16 +31,26 @@ export interface RelayFixture {
     tradeType: string;
     amount: string;
     slippageTolerance: string;
+    includeProtocolData?: boolean;
   };
   response: unknown;
 }
 
-export function loadFixtures(): RelayFixture[] {
-  return readdirSync(DIR)
+function load(dir: string): RelayFixture[] {
+  return readdirSync(dir)
     .filter((f) => f.endsWith(".json"))
     .sort()
-    .map((f) => ({ name: f.replace(/\.json$/, ""), ...(JSON.parse(readFileSync(join(DIR, f), "utf8")) as Omit<RelayFixture, "name">) }));
+    .map((f) => ({ name: f.replace(/\.json$/, ""), ...(JSON.parse(readFileSync(join(dir, f), "utf8")) as Omit<RelayFixture, "name">) }));
 }
+
+export const loadFixtures = (): RelayFixture[] => load(DIR);
+/** The derived v3 answers, same names as the recorded ones. */
+export const loadV3Fixtures = (): RelayFixture[] => load(DIR_V3);
+export const v3Fixture = (name: string): RelayFixture => {
+  const hit = loadV3Fixtures().find((f) => f.name === name);
+  if (!hit) throw new Error(`No v3 fixture ${name}`);
+  return hit;
+};
 
 export function fixture(name: string): RelayFixture {
   const hit = loadFixtures().find((f) => f.name === name);

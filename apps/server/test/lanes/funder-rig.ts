@@ -104,7 +104,7 @@ export class FakeRelay implements LaneQuoter {
     this.asked.push(move);
     await this.during?.();
     if (this.error) throw this.error;
-    return { quote: relayQuote(move, { nowSec: Math.floor(this.now() / 1000), ...this.options }), receivedAtMs: this.now(), sunset: null };
+    return { quote: relayQuote(move, { nowSec: Math.floor(this.now() / 1000), ...this.options }), api: "v3", receivedAtMs: this.now(), sunset: null };
   }
 
   async status(requestId: string): Promise<RelayStatusAnswer> {
