@@ -1,3 +1,4 @@
+import type { Page } from "@playwright/test";
 import { expect, test } from "../support/fixtures.ts";
 import { t } from "../support/i18n.ts";
 
@@ -7,14 +8,11 @@ import { t } from "../support/i18n.ts";
 const LANES = "Gold and Visa across chains";
 const EVM_SHORT = "0x6F2c…8e47";
 
-test("overview: moves between chains are off by default, and the line leads to the switches; once on, it says so with the limits", async ({ page }) => {
-  await page.goto("/strategies");
-  await page.getByRole("button", { name: LANES, exact: true }).click();
+/** From the strategy's line, turns on bridging and lane transfers (each after its confirmation), then comes back to the strategies. */
+async function turnOnMoves(page: Page) {
   const dialog = page.getByRole("dialog", { name: LANES });
-  await expect(dialog.getByText(t("strategies.laneMoves.off"), { exact: true })).toBeVisible();
-
   await dialog.getByRole("link", { name: t("strategies.laneMoves.settings") }).click();
-  await expect(page).toHaveURL(/\/settings#cross-chain$/);
+  await expect(page).toHaveURL(/\/settings(\?[^#]*)?#cross-chain$/);
   const card = page.getByRole("region", { name: t("settings.crossChain.title") });
   await card.getByRole("switch", { name: t("settings.crossChain.enable") }).click();
   await page
@@ -27,11 +25,34 @@ test("overview: moves between chains are off by default, and the line leads to t
     .getByRole("button", { name: t("settings.crossChain.autoLanesConfirmLabel") })
     .click();
   await expect(card.getByRole("switch", { name: t("settings.crossChain.autoLanes") })).toBeChecked();
-
   await page.goBack();
   await page.getByRole("button", { name: LANES, exact: true }).click();
+  return page.getByRole("dialog", { name: LANES });
+}
+
+test("overview: moves between chains are off by default, and the line leads to the switches; once on, paper says so", async ({ page }) => {
+  await page.goto("/strategies");
+  await page.getByRole("button", { name: LANES, exact: true }).click();
+  await expect(page.getByRole("dialog", { name: LANES }).getByText(t("strategies.laneMoves.off"), { exact: true })).toBeVisible();
+  const dialog = await turnOnMoves(page);
   // The mock trades on paper: moves are simulated, within the fee limit.
-  await expect(page.getByRole("dialog", { name: LANES }).getByText(t("strategies.laneMoves.paper", { fee: "0.5%" }), { exact: true })).toBeVisible();
+  await expect(dialog.getByText(t("strategies.laneMoves.paper", { fee: "0.5%" }), { exact: true })).toBeVisible();
+});
+
+test("overview: live trading names every limit a move stays within", async ({ page }) => {
+  await page.goto("/strategies?mock=live");
+  await page.getByRole("button", { name: LANES, exact: true }).click();
+  const dialog = await turnOnMoves(page);
+  await expect(dialog.getByText(t("strategies.laneMoves.live", { fee: "0.5%", inTransit: "$500", daily: "$1,000" }), { exact: true })).toBeVisible();
+});
+
+test("overview: the emergency stop holds moves, and the line has no link to the switches", async ({ page }) => {
+  await page.goto("/strategies?mock=kill");
+  await page.getByRole("button", { name: LANES, exact: true }).click();
+  const dialog = await turnOnMoves(page);
+  const line = dialog.getByTestId("lane-moves");
+  await expect(line).toHaveText(t("strategies.laneMoves.stopped"));
+  await expect(line.getByRole("link")).toHaveCount(0);
 });
 
 test("overview: the basket by chain, each lane with its share, tokens and wallet", async ({ page }) => {

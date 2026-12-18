@@ -1,5 +1,21 @@
 # HANDOFF
 
+## 2026-12-18 23:55 — Claude Code (Opus 5.5), `docs/cross-chain-ux`: правки по ревью PR #71
+
+**Что сделано**
+- Q1–Q3 перенесены в сам док (раздел «Decisions for the owner»), ссылки на `docs/tasks/QUESTIONS.md` убраны (его нет в ветке).
+- `laneMoveGate` принимает `active`: приостановленная или закрытая стратегия не финансируется (как `startLaneTransfer`), строка
+  «The strategy is not active: owed money waits.» без ссылки. `lanesOff` переименован в «Automatic lane transfers are off» (переключатель
+  глобальный). Комментарий к `live`: сервер всё равно решает по каждому переводу.
+- `lane-moves.tsx`: текст через `gateText` (switch с проверкой `never`), один источник `strategy.lanes`.
+- Тесты: unit 6 (неактивная стратегия), e2e 5 (живой режим с лимитами, аварийная остановка без ссылки).
+
+**Что дальше**
+- Как в записи ниже: ответы владельца на Q1–Q3.
+
+**Открытые вопросы**
+- Q1–Q3 в доке.
+
 ## 2026-12-18 23:30 — Claude Code (Opus 5.5), `docs/cross-chain-ux`: кросс-чейн стратегии и корзины, дизайн и показ (#63)
 
 **Что сделано**
@@ -20,7 +36,7 @@
   (сначала падающие тесты, денежная логика), вид «By chain» в редакторе корзины поверх #65/#66.
 
 **Открытые вопросы**
-- Q1–Q3 в `docs/tasks/QUESTIONS.md` (2026-12-18, направление 4).
+- Q1–Q3 в `docs/design/cross-chain-ux.md`, раздел «Decisions for the owner».
 
 ## 2026-12-18 22:30 — Claude Code (Opus 5.5, профиль claude3), `feat/chain-lanes-funder`: общий PR #58 (полосы, ускорение Solana, UI Codex)
 

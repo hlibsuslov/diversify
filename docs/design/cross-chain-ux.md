@@ -1,7 +1,7 @@
 # Cross-chain strategies and baskets: what the owner sees and decides
 
 Issue #63. Status: design; the read-only parts are built (below, "Built"), the rest waits for the owner's decisions
-(`docs/tasks/QUESTIONS.md`, 2026-12-18, direction 4).
+(below, "Decisions for the owner", Q1 to Q3).
 
 Binding rules this follows: `AGENTS.md` ("Money" 1 to 4, "Asset placement"), `docs/CHAIN_LANES.md` (invariants, phases 2 to 4),
 `docs/adr/0002-asset-first-placement.md`. Nothing here changes a rule.
@@ -115,15 +115,18 @@ Desktop (strategy overview)
 └──────────────────────────────┘
 ```
 
-The transfers line, by state (the same order as the server's `startBlocker`, `engine/lane-funder.ts`):
+The transfers line, by state (the server's order: `startBlocker`, then the strategy's lifecycle, `engine/lane-funder.ts`):
 
 | State | Line |
 |---|---|
 | `crossChain.enabled` off | Moves between chains are off: owed money waits. *Cross-chain settings* |
-| `autoLanes` off | Moves between a strategy's chains are off: owed money waits. *Cross-chain settings* |
-| emergency stop on | Emergency stop: no move starts. |
+| `autoLanes` off (global) | Automatic lane transfers are off: owed money waits. *Cross-chain settings* |
+| emergency stop on | Emergency stop: no move between chains starts. |
+| strategy paused or closed | The strategy is not active: owed money waits. |
 | on, paper (paper trading, or live not allowed) | Moves between chains: on, on paper. Fee ≤ 0.5% |
 | on, live | Moves between chains: on. Fee ≤ 0.5% · $500 in transit · $1,000 a day |
+
+"On, live" means real moves may start; the server still decides per transfer (money of a simulated deposit moves on paper).
 
 The vault being locked is not shown here: it already holds every signature and the panel says so globally.
 
@@ -215,19 +218,30 @@ issuers, Ondo on Ethereum and BNB Smart Chain).
 
 ## Decisions for the owner
 
-Each is in `docs/tasks/QUESTIONS.md` (2026-12-18, direction 4, #63) with options and a recommendation.
+Asked 2026-12-18 (#63). Nothing below is built until the owner answers.
 
-- **Q1.** Before a strategy's first live transfer: approve it once on the exact quote (B), keep the global switch only (A), or
-  approve every transfer (C)? Recommended: B.
-- **Q2.** When a re-check finds a better chain for an item (a market thinned), does the engine follow on its own or flag it for the
-  owner? And may the owner pin an item's chain? Recommended: flag, owner accepts; no pin for now.
-- **Q3.** A per-strategy switch for moves between chains, and per-strategy caps? Recommended: the switch yes (off for new
-  strategies, on for the one strategy that already has lanes only if the owner says so); per-strategy caps no.
+- **Q1. The confirmation before a strategy's first transfer.** Today `autoLanes` is one global switch: the owner never sees a
+  concrete transfer before money moves.
+  - A: keep it so.
+  - B: the funder does not start a strategy's first live transfer; it stores a proposal with the exact Relay quote (what, from and to
+    which wallet and chain, amount, output floor, fee with its source and time). The owner approves once; later transfers of that
+    strategy start by policy within the limits. A changed policy (`policyHashOf`) or a new lane asks again.
+  - C: approve every transfer by hand. Breaks the lane design: a move is needed about 30 minutes before a buy, when the owner is
+    usually not there.
+  - Recommended: B.
+- **Q2. An item's chain after a placement re-check.** When a re-check finds a better chain (a market thinned), does the engine move
+  the item on its own, or flag it for the owner to accept? And may the owner pin an item's chain?
+  - Recommended: flag and owner accepts (ADR 0002: the engine never changes an instrument on its own); no pin for now, since
+    choosing the issuer already fixes the chain almost always.
+- **Q3. A per-strategy switch.** Add "Move money between this strategy's chains" (owner only, off for new strategies; the global
+  switches still apply), and per-strategy caps?
+  - Recommended: the switch yes, and for the strategy that already has lanes only on the owner's word; per-strategy caps no, while
+    the global `maxInTransitUsd` and `dailyTransferUsd` bound the total.
 
 ## Built in this branch (read-only)
 
 - `apps/web/src/features/strategies/lane-gate.ts`: `laneMoveGate`, the panel's reading of whether a lane transfer may start (the
-  server's `startBlocker` order, without the vault), with unit tests.
+  server's `startBlocker` order, then the strategy being active, without the vault), with unit tests.
 - `LaneMoves` (`lane-moves.tsx`): the transfers line under "Pot by chain", with the limits and a link to Settings › Cross-chain.
 - `LaneMap` (`lane-map.tsx`): "Basket by chain" in the overview's basket details (wallet on its own line, so every row reads the same at 360 px): each lane's share, tokens and wallet.
 

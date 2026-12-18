@@ -16,18 +16,25 @@ const on: GateSettings = {
 
 describe("laneMoveGate", () => {
   it("names the first switch that holds a move, in the server's order", () => {
-    expect(laneMoveGate({ ...on, crossChain: { ...DEFAULT_CROSS_CHAIN } })).toBe("off");
+    expect(laneMoveGate({ ...on, crossChain: { ...DEFAULT_CROSS_CHAIN } }, true)).toBe("off");
     // Bridging off wins even when the lane switch was left on.
-    expect(laneMoveGate({ ...on, crossChain: { ...on.crossChain, enabled: false } })).toBe("off");
-    expect(laneMoveGate({ ...on, crossChain: { ...on.crossChain, autoLanes: false } })).toBe("lanesOff");
-    expect(laneMoveGate({ ...on, killSwitch: true })).toBe("stopped");
-    expect(laneMoveGate({ ...on, crossChain: { ...DEFAULT_CROSS_CHAIN }, killSwitch: true })).toBe("off");
+    expect(laneMoveGate({ ...on, crossChain: { ...on.crossChain, enabled: false } }, true)).toBe("off");
+    expect(laneMoveGate({ ...on, crossChain: { ...on.crossChain, autoLanes: false } }, true)).toBe("lanesOff");
+    expect(laneMoveGate({ ...on, killSwitch: true }, true)).toBe("stopped");
+    expect(laneMoveGate({ ...on, crossChain: { ...DEFAULT_CROSS_CHAIN }, killSwitch: true }, true)).toBe("off");
   });
 
   it("moves on paper unless live trading is on and allowed", () => {
-    expect(laneMoveGate(on)).toBe("live");
-    expect(laneMoveGate({ ...on, tradingMode: "paper" })).toBe("paper");
-    expect(laneMoveGate({ ...on, liveAllowedByEnv: false })).toBe("paper");
+    expect(laneMoveGate(on, true)).toBe("live");
+    expect(laneMoveGate({ ...on, tradingMode: "paper" }, true)).toBe("paper");
+    expect(laneMoveGate({ ...on, liveAllowedByEnv: false }, true)).toBe("paper");
+  });
+
+  it("a paused or closed strategy is never funded, after the switches are read", () => {
+    expect(laneMoveGate(on, false)).toBe("inactive");
+    expect(laneMoveGate({ ...on, tradingMode: "paper" }, false)).toBe("inactive");
+    expect(laneMoveGate({ ...on, killSwitch: true }, false)).toBe("stopped");
+    expect(laneMoveGate({ ...on, crossChain: { ...DEFAULT_CROSS_CHAIN } }, false)).toBe("off");
   });
 });
 

@@ -1086,8 +1086,9 @@ export const en = {
     },
     laneMoves: {
       off: "Moves between chains are off: owed money waits.",
-      lanesOff: "Moves between a strategy's chains are off: owed money waits.",
+      lanesOff: "Automatic lane transfers are off: owed money waits.",
       stopped: "Emergency stop: no move between chains starts.",
+      inactive: "The strategy is not active: owed money waits.",
       paper: "Moves between chains: on, on paper. Fee ≤ {fee}",
       live: "Moves between chains: on. Fee ≤ {fee} · {inTransit} in transit · {daily} a day",
       settings: "Cross-chain settings",
