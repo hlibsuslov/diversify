@@ -1,5 +1,9 @@
 import { defineConfig } from "vitest/config";
 
+// CI runs the tests in shards (one part each, `--shard`) and checks the thresholds once on the merged report (`--merge-reports`):
+// a part alone covers only what its own tests reach, so a shard run skips them.
+const SHARD = process.argv.some((a) => a.startsWith("--shard"));
+
 export default defineConfig({
   test: {
     testTimeout: 30_000,
@@ -12,7 +16,7 @@ export default defineConfig({
       reporter: ["text-summary", "json-summary"],
       // A ratchet: each value is the measured coverage rounded down, minus 0.5. Raise them when coverage grows; never
       // lower them to make a change pass.
-      thresholds: {
+      thresholds: SHARD ? {} : {
         lines: 93.5,
         statements: 89.5,
         functions: 89.5,
