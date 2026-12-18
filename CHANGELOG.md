@@ -11,6 +11,10 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 
 ### Added
 
+- **Telegram reports lane transfers and any bridge that needs you.** A bridge that stopped with money possibly in transit
+  (`RECOVERY_REQUIRED`, a lane transfer or your own) pings with its strategy, chains, coin, amount and reason, and points to Resolve
+  in Activity › Transfers (under the failures report); a live lane transfer's start and its end (delivered, refunded, failed) arrive as
+  silent messages (under the confirmations report). Paper transfers stay quiet. See [docs/CHAIN_LANES.md](docs/CHAIN_LANES.md).
 - **KyberSwap as a second venue on Ethereum and BNB Chain (`settings.venues.kyberswap`, off by default, owner only).** Needs no key
   (`DIVERSIFY_KYBER_API_KEY` only raises its rate limit). Its prices are read always, beside the on-chain routes, so a market maker's
   depth shows where the pools are thin (live: TSLAon on BNB Chain at $10k through `pmm-1` while its pools hold a few thousand

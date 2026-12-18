@@ -15,6 +15,7 @@ import {
 } from "@diversify/shared";
 import type { ChainRegistry } from "../chains/registry.ts";
 import type { Config } from "../config.ts";
+import { getBridgeOp, type BridgeOpRow } from "../db/bridge-store.ts";
 import { NOT_CONVERSION, type ExecutionRow, type Store } from "../db/store.ts";
 import { addressBook } from "../engine/address-book.ts";
 import type { EventBus } from "../engine/events.ts";
@@ -24,6 +25,7 @@ import { VaultLockedError, type Vault } from "../vault/vault.ts";
 import {
   addressesMessages,
   batchMessage,
+  bridgeRecoveryMessage,
   buysMessage,
   CB,
   esc,
@@ -35,6 +37,8 @@ import {
   hhmm,
   killConfirmMessage,
   killSwitchMessage,
+  laneFinishedMessage,
+  laneStartedMessage,
   lowGasMessage,
   outcome,
   statusMessage,
@@ -51,6 +55,7 @@ import {
   type FailureItem,
   type InlineKeyboard,
   type OutMessage,
+  type TransferItem,
   signInWalletMessage,
   type AddressBlock,
 } from "./telegram-format.ts";
@@ -78,6 +83,7 @@ const MAX_429_RETRIES = 3;
 const BIND_TTL_MS = 15 * 60_000;
 /** 144 bits, base64url: 24 chars, inside Telegram's 64-char [A-Za-z0-9_-] start parameter. */
 const BIND_CODE_BYTES = 18;
+const LANE_STARTS = "lanes:started";
 
 export interface TelegramConfig {
   sealedToken: string;
@@ -814,6 +820,26 @@ export class TelegramBot {
         if (on.failures && ex) this.burst(`fail:${ex.batchId ?? ex.id}`, ex.id, (ids) => this.renderFailures(ids));
         return;
       }
+      case "lanes.transfer": {
+        const opId = id("operationId");
+        // A transfer made on paper moves nothing: the paper deposits and batches around it already say so.
+        if (on.confirmations && opId && data.paper !== true) this.burst(LANE_STARTS, opId, (ids) => this.renderLaneStarts(ids));
+        return;
+      }
+      case "bridge.state": {
+        const opId = id("operationId");
+        const state = id("state");
+        if (!opId) return;
+        if (state === "RECOVERY_REQUIRED") {
+          if (on.failures) await this.notify(this.renderBridgeRecovery(opId, id("note")));
+        } else if ((state === "DELIVERED" || state === "FAILED") && on.confirmations) {
+          const end = this.renderLaneEnd(opId, state);
+          // An end never overtakes the start it belongs to, which may still be waiting to be merged.
+          if (end) await this.flushBurst(LANE_STARTS);
+          await this.notify(end);
+        }
+        return;
+      }
       case "kill-switch": {
         if (data.source === "telegram") return;
         const by = / by (.+?)(?::|$)/.exec(ev.message)?.[1] ?? "admin panel";
@@ -949,6 +975,54 @@ export class TelegramBot {
   private recipientName(chain: ChainKey, address: string): string {
     const label = addressBook(this.deps.store).find((a) => a.chain === chain && a.address.toLowerCase() === address.toLowerCase())?.label;
     return label ?? `${address.slice(0, 6)}…${address.slice(-4)}`;
+  }
+
+  private transferItem(op: BridgeOpRow): TransferItem {
+    const { store } = this.deps;
+    return {
+      strategy: op.kind === "lane" ? (store.getStrategy(op.strategyId ?? "")?.name ?? "A deleted strategy") : null,
+      amount: this.amount(op.sourceChain, op.sourceAsset, op.amount),
+      symbol: this.symbol(op.sourceChain, op.sourceAsset),
+      destSymbol: this.symbol(op.destChain, op.destAsset),
+      fromChain: CHAINS[op.sourceChain].name,
+      toChain: CHAINS[op.destChain].name,
+    };
+  }
+
+  private async renderLaneStarts(ids: string[]): Promise<OutMessage | null> {
+    const ops = ids.map((i) => getBridgeOp(this.deps.store, i)).filter((o): o is BridgeOpRow => o !== null && o.kind === "lane" && o.mode === "live");
+    return ops.length
+      ? laneStartedMessage(
+          ops.map((o) => this.transferItem(o)),
+          this.now(),
+        )
+      : null;
+  }
+
+  /** Any bridge, lane or manual. The why is the operation's own error; the event's note is the generic line of the state. */
+  private renderBridgeRecovery(opId: string, eventNote: string | null): OutMessage | null {
+    const op = getBridgeOp(this.deps.store, opId);
+    return op ? bridgeRecoveryMessage(this.transferItem(op), op.error ?? op.note ?? eventNote ?? "unknown reason", this.now()) : null;
+  }
+
+  /** How a live lane transfer ended; null for anything else (a bridge of the owner's, paper, or one the owner settled as lost). */
+  private renderLaneEnd(opId: string, state: "DELIVERED" | "FAILED"): OutMessage | null {
+    const op = getBridgeOp(this.deps.store, opId);
+    if (!op || op.kind !== "lane" || op.mode !== "live") return null;
+    const item = this.transferItem(op);
+    if (state === "FAILED") return laneFinishedMessage("failed", { ...item, reason: op.error }, this.now());
+    // Where the money was credited tells an arrival from a refund; nothing was credited when the owner settled it as lost.
+    const credit = this.deps.store.db.prepare("SELECT wallet_id, amount FROM credits WHERE transferred_from = ?").get(op.id) as
+      | { wallet_id: string; amount: string }
+      | undefined;
+    if (!credit) return null;
+    const refunded = credit.wallet_id === op.sourceWalletId;
+    const [chain, asset] = refunded ? [op.sourceChain, op.sourceAsset] : [op.destChain, op.destAsset];
+    return laneFinishedMessage(
+      refunded ? "refunded" : "delivered",
+      { ...item, received: this.amount(chain, asset, credit.amount), receivedSymbol: this.symbol(chain, asset) },
+      this.now(),
+    );
   }
 
   private async renderFailures(ids: string[]): Promise<OutMessage | null> {

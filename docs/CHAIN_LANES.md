@@ -414,8 +414,12 @@ a strategy's overview its latest ones, a stopped transfer (`RECOVERY_REQUIRED`) 
 picked from the wallet's pending deposits), and Settings > Cross-chain shows what the live ones use of the two caps, counted from the
 bridge list the way the funder counts them (the server sends no total).
 
-Not built: a Telegram message of its own for a lane transfer (it reports `RECOVERY_REQUIRED` of any bridge already), Solana-origin
-transfers have the transaction builder and its test but no live run yet.
+Telegram reports them (`notify/telegram.ts`), every figure read from the transfer's row: a bridge that stopped (`RECOVERY_REQUIRED`,
+a lane transfer or the owner's) pings, with its strategy, chains, coin, amount and why, under "Buy failed or skipped"; a live lane
+transfer's start (one message for those started together) and its end (delivered, refunded or failed) are silent, under "Buy
+confirmed". Paper transfers, and one the owner settled as lost, are not reported.
+
+Not built: Solana-origin transfers have the transaction builder and its test but no live run yet.
 
 Phase 5, the Solana legs of CCTP (USDC Ethereum ↔ Solana without a solver), and catch-up over the whole basket.
 
