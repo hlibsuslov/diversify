@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { BaseUnits, Strategy, StrategyLifecycle } from "./api.ts";
+import { ChainKey } from "./chains.ts";
 import { ConvertSendPot } from "./convert.ts";
 
 const Id = z.string().min(1);
@@ -120,7 +121,7 @@ export type PlanNextAction = z.infer<typeof PlanNextAction>;
  * plans keep for a token, what unsigned buys hold, what is signed and still settling, whether plans of an earlier
  * configuration are left, and whether it can buy now.
  */
-export const StrategyPlanState = z.object({
+const StrategyPlanStateBase = z.object({
   strategyId: z.string(),
   checkedAt: z.string(),
   configurationVersion: z.number().int(),
@@ -158,6 +159,30 @@ export const StrategyPlanState = z.object({
   waitingReason: z.string().nullable(),
   nextCheckAt: z.string().nullable(),
   nextAction: PlanNextAction,
+});
+
+/**
+ * One lane of a strategy with a basket on several chains, as the strategy itself is above: its own wallet's pot, the buys it would
+ * make there, and what keeps it from buying. Money owed to a lane is not in its funds until it has moved.
+ */
+export const LanePlanState = StrategyPlanStateBase.pick({
+  funds: true,
+  totalUsd: true,
+  availableUsd: true,
+  reservedUsd: true,
+  pendingSettlementUsd: true,
+  stalePlans: true,
+  canExecuteNow: true,
+  blockingReasons: true,
+  waitingReason: true,
+  nextCheckAt: true,
+  nextAction: true,
+}).extend({ chain: ChainKey, walletId: z.string() });
+export type LanePlanState = z.infer<typeof LanePlanState>;
+
+export const StrategyPlanState = StrategyPlanStateBase.extend({
+  /** The strategy's other chains, each read on its own wallet; everything above is its own chain's lane. Absent on a single-chain strategy. */
+  lanes: z.array(LanePlanState).optional(),
 });
 export type StrategyPlanState = z.infer<typeof StrategyPlanState>;
 
