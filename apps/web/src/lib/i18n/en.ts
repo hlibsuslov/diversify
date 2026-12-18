@@ -1084,6 +1084,19 @@ export const en = {
       transfers: "Transfers",
       allTransfers: "All transfers",
     },
+    laneMoves: {
+      off: "Moves between chains are off: owed money waits.",
+      lanesOff: "Automatic lane transfers are off: owed money waits.",
+      stopped: "Emergency stop: no move between chains starts.",
+      inactive: "The strategy is not active: owed money waits.",
+      paper: "Moves between chains: on, on paper. Fee ≤ {fee}",
+      live: "Moves between chains: on. Fee ≤ {fee} · {inTransit} in transit · {daily} a day",
+      settings: "Cross-chain settings",
+    },
+    laneMap: {
+      title: "Basket by chain",
+      wallet: "Wallet",
+    },
     trigger: {
       label: "Pays with",
       any: "Any token (not {symbol})",

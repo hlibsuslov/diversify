@@ -24,6 +24,8 @@ import { BasketHistory } from "./basket-history";
 import { activeBasketOf, BasketMix } from "./basket-mix";
 import { onTargetText, speedWord } from "./holdings-table";
 import { deliveryTargets } from "./lane-model";
+import { LaneMap } from "./lane-map";
+import { LaneMoves } from "./lane-moves";
 import { LaneState } from "./lane-state";
 import { LastBuys } from "./last-buys";
 import { nextBuyShape, potProgress, strategyActivity } from "./overview-model";
@@ -190,6 +192,7 @@ function StrategySummary({ strategy, baskets }: { strategy: Strategy; baskets: B
       </div>
       <StockPolicyLine strategy={strategy} baskets={baskets} className="text-sm" />
       <LaneState strategy={strategy} />
+      <LaneMoves strategy={strategy} />
       <StrategyTransfers strategy={strategy} />
       {(state.pot.length > 0 || state.waitingReason) && (
         <div className="flex min-w-0 flex-wrap items-start gap-x-5 gap-y-2">
@@ -294,6 +297,7 @@ function NextBuy({
       <ExpandableDetails summary={t("strategies.overview.basketDetails")} className="border-t pt-3">
         <div className="flex flex-col gap-4">
           <BasketMix strategy={strategy} baskets={baskets} limit={50} heading={false} summarizeEven={false} />
+          <LaneMap strategy={strategy} baskets={baskets} />
           <BasketHistory strategy={strategy} />
         </div>
       </ExpandableDetails>
