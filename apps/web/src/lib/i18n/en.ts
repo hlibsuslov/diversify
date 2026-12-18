@@ -930,6 +930,8 @@ export const en = {
       threshold: "Enter an amount above 0.",
       forward: "Choose where to send purchases, or keep them in the wallet.",
       forwardChain: "Choose an address saved for this network.",
+      forwardFamily: "Choose an address for {chains}.",
+      forwardAlso: "Save this address for {chain} too.",
       checkForm: "Check the form.",
     },
     status: {
@@ -1020,6 +1022,7 @@ export const en = {
       choose: "Choose an address",
       noneOnChain: "No saved addresses on {chain}",
       addNew: "Add new address",
+      addFor: "Add for {chain}",
       sendTo: "Send to",
       delivery: {
         title: "How they get there",

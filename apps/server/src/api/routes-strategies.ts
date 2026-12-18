@@ -160,7 +160,8 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
       const running = (Object.keys(CHAINS) as ChainKey[]).filter((c) => addressFamily(c) === family && app.chains.enabled(c));
       const name = family === "solana" ? "Solana" : "an EVM chain";
       if (running.length === 0) throw new HttpError(400, "chain_disabled", `This server runs no chain for the ${name} address`);
-      if (!running.some((c) => app.chains.get(c).isValidAddress(address))) throw new HttpError(400, "bad_destination", `Invalid destination address for ${name}`);
+      if (!running.some((c) => app.chains.get(c).isValidAddress(address)))
+        throw new HttpError(400, "bad_destination", `Invalid destination address for ${name}`);
       if (!running.some((c) => inAddressBook(app.store, c, address))) assertInAddressBook(app.store, running[0]!, address);
     }
     for (const chain of chains) {

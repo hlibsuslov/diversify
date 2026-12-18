@@ -80,9 +80,7 @@ export function registerBookRoutes(r: ZodApi, app: App): void {
     const book = addressBook(app.store);
     const entry = book.find((e) => e.id === req.params.id);
     if (!entry) throw new HttpError(404, "not_found", "Not in the address book");
-    const users = app.store
-      .listStrategies()
-      .filter((s) => destinationAddresses(s.destination).some((a) => normalizeAsset(entry.chain, a) === entry.address));
+    const users = app.store.listStrategies().filter((s) => destinationAddresses(s.destination).some((a) => normalizeAsset(entry.chain, a) === entry.address));
     if (users.length) throw new HttpError(409, "in_use", `Strategies forward to it: ${users.map((s) => s.name).join(", ")}`);
     app.store.setKv(
       BOOK_KEY,

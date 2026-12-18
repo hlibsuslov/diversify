@@ -4,7 +4,8 @@ import { SegmentedControl, SegmentedControlItem } from "@/components/ui/segmente
 import { Notice } from "@/components/common/notice";
 import { useT } from "@/lib/i18n";
 import { DestinationPicker } from "./destination-picker";
-import type { DraftErrors, StrategyDraft } from "./strategy-draft";
+import { familyLabel, type DeliveryFamily } from "./lane-model";
+import { familyField, type DraftErrors, type StrategyDraft } from "./strategy-draft";
 import { Decision, Reveal } from "./step-section";
 import { sectionId } from "./strategy-form-nav";
 import { describedBy, RadioRows, SettingRow } from "./strategy-ui";
@@ -14,13 +15,15 @@ interface Props {
   draft: StrategyDraft;
   errors: DraftErrors;
   onChange: (patch: Partial<StrategyDraft>) => void;
+  /** The chain families the strategy's baskets buy on: with more than one, each lane sends to its own family's address. */
+  families?: readonly DeliveryFamily[];
 }
 
 /**
  * Where purchases go: sent to an address from the address book (a new strategy starts here, with nothing picked), or kept in
- * the strategy's wallet. How they get there is in the details list.
+ * the strategy's wallet. A basket across chain families takes one address per family. How they get there is in the details list.
  */
-export function StepDestination({ chain, draft, errors, onChange }: Props) {
+export function StepDestination({ chain, draft, errors, onChange, families = [] }: Props) {
   const t = useT();
   const forward = draft.destMode === "forward";
   return (
@@ -42,16 +45,36 @@ export function StepDestination({ chain, draft, errors, onChange }: Props) {
     >
       {forward ? (
         <Reveal key="forward" className="flex flex-col gap-3">
-          <SettingRow id="s-forward" label={t("strategies.destination.sendTo")} error={errors.forwardTo} layout="stack">
-            <DestinationPicker
-              id="s-forward"
-              chain={chain}
-              value={draft.forwardTo}
-              onChange={(forwardTo) => onChange({ forwardTo })}
-              invalid={Boolean(errors.forwardTo)}
-              describedBy={describedBy("s-forward", Boolean(errors.forwardTo), false)}
-            />
-          </SettingRow>
+          {families.length > 1 ? (
+            families.map((f) => {
+              const field = familyField(f);
+              const id = `s-forward-${f.family}`;
+              return (
+                <SettingRow key={f.family} id={id} label={familyLabel(f)} error={errors[field]} layout="stack">
+                  <DestinationPicker
+                    id={id}
+                    chain={f.chains[0]}
+                    alsoOn={f.chains.slice(1)}
+                    value={draft[field]}
+                    onChange={(address) => onChange({ [field]: address })}
+                    invalid={Boolean(errors[field])}
+                    describedBy={describedBy(id, Boolean(errors[field]), false)}
+                  />
+                </SettingRow>
+              );
+            })
+          ) : (
+            <SettingRow id="s-forward" label={t("strategies.destination.sendTo")} error={errors.forwardTo} layout="stack">
+              <DestinationPicker
+                id="s-forward"
+                chain={chain}
+                value={draft.forwardTo}
+                onChange={(forwardTo) => onChange({ forwardTo })}
+                invalid={Boolean(errors.forwardTo)}
+                describedBy={describedBy("s-forward", Boolean(errors.forwardTo), false)}
+              />
+            </SettingRow>
+          )}
           {draft.legacyForward && draft.delivery === "forward" && (
             <Notice icon={ZapIcon} title={t("strategies.destination.delivery.legacyTitle")} detail={t("strategies.destination.delivery.legacyBody")} />
           )}

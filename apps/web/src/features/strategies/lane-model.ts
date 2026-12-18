@@ -1,4 +1,14 @@
-import { CHAINS, itemChain, type Basket, type ChainKey, type LaneWait, type StrategyLane } from "@diversify/shared";
+import {
+  addressFamily,
+  basketChains,
+  CHAINS,
+  itemChain,
+  type AddressFamily,
+  type Basket,
+  type ChainKey,
+  type LaneWait,
+  type StrategyLane,
+} from "@diversify/shared";
 
 /** The lanes that are paid to one address: an EVM wallet can be the same address on Ethereum and BNB Smart Chain, or a different one. */
 export interface DepositGroup {
@@ -39,3 +49,31 @@ export function owedStatus(wait: Pick<LaneWait, "usd" | "minTransferUsd">): "nev
   if (wait.minTransferUsd === null) return "never";
   return wait.usd >= wait.minTransferUsd ? "ready" : "waits";
 }
+
+/** One chain family a strategy buys on, with the chains of it: a forwarding strategy needs one address for each. */
+export interface DeliveryFamily {
+  family: AddressFamily;
+  /** The chains of this family the baskets touch, the strategy's own chain first when it is of this family. */
+  chains: ChainKey[];
+  /** The strategy's own family: its address is the destination's `address`, the others' are in `family`. */
+  own: boolean;
+}
+
+/** The chain families a strategy on `home` buys on with these baskets, its own first. One entry (or none) for a basket on one family. */
+export function deliveryFamilies(home: ChainKey | undefined, baskets: readonly Basket[]): DeliveryFamily[] {
+  if (!home) return [];
+  const chains = [home];
+  for (const basket of baskets) for (const chain of basketChains(basket)) if (!chains.includes(chain)) chains.push(chain);
+  const out: DeliveryFamily[] = [];
+  for (const chain of chains) {
+    const family = addressFamily(chain);
+    if (!family) continue;
+    const found = out.find((f) => f.family === family);
+    if (found) found.chains.push(chain);
+    else out.push({ family, chains: [chain], own: family === addressFamily(home) });
+  }
+  return out;
+}
+
+/** The chains of a family as one label: "Ethereum · BNB Smart Chain". */
+export const familyLabel = (f: Pick<DeliveryFamily, "chains">): string => f.chains.map((c) => CHAINS[c].name).join(" · ");

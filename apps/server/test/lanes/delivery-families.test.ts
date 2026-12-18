@@ -7,7 +7,19 @@ import { BOOK_KEY } from "../../src/engine/address-book.ts";
 import { laneViews } from "../../src/engine/lanes.ts";
 import { planDeposit } from "../../src/engine/planner.ts";
 import { configFingerprint } from "../../src/engine/replan.ts";
-import { bootLanes, deriveWallet, depositOf, makeBasket, makeStrategy, seedToken, stable, stubLaneChains, withSeed, strategyBody, type LaneRig } from "./rig.ts";
+import {
+  bootLanes,
+  deriveWallet,
+  depositOf,
+  makeBasket,
+  makeStrategy,
+  seedToken,
+  stable,
+  stubLaneChains,
+  withSeed,
+  strategyBody,
+  type LaneRig,
+} from "./rig.ts";
 
 const ETH_TOKEN = `0x${"1".repeat(40)}`;
 const BSC_TOKEN = `0x${"2".repeat(40)}`;
@@ -32,7 +44,13 @@ afterEach(async () => {
 function book(...entries: [ChainKey, string][]): void {
   rig.app.store.setKv(
     BOOK_KEY,
-    entries.map(([chain, address], i) => ({ id: `b${i}`, chain, address: normalizeAsset(chain, address), label: `Cold ${i}`, createdAt: new Date().toISOString() })),
+    entries.map(([chain, address], i) => ({
+      id: `b${i}`,
+      chain,
+      address: normalizeAsset(chain, address),
+      label: `Cold ${i}`,
+      createdAt: new Date().toISOString(),
+    })),
   );
 }
 
@@ -70,7 +88,8 @@ describe("a strategy that forwards, with a basket across chain families", () => 
     await withSeed(rig);
     const eth = await deriveWallet(rig, "ethereum");
     const basket = await ethSol();
-    const post = (family: Record<string, string>) => rig.call<Err>("POST", "/api/strategies", strategyBody(eth.id, basket.id, { destination: forward({ family }) }));
+    const post = (family: Record<string, string>) =>
+      rig.call<Err>("POST", "/api/strategies", strategyBody(eth.id, basket.id, { destination: forward({ family }) }));
 
     book(["ethereum", EVM_TO]);
     // A Solana address that is not in the book.
@@ -210,7 +229,9 @@ describe("each lane delivers on its own chain", () => {
     const { row, strategy } = await setup(ethSol, { mode: "hold" });
     expect(laneViews(rig.app.store, row).map((v) => v.destination)).toEqual([{ mode: "hold" }, { mode: "hold" }]);
     // A forwarding strategy stored without the family's address (it can't be saved so): the lane holds rather than guess.
-    rig.app.store.db.prepare("UPDATE strategies SET config = json_set(config, '$.destination', json(?)) WHERE id = ?").run(JSON.stringify(forward()), strategy.id);
+    rig.app.store.db
+      .prepare("UPDATE strategies SET config = json_set(config, '$.destination', json(?)) WHERE id = ?")
+      .run(JSON.stringify(forward()), strategy.id);
     const stored = rig.app.store.getStrategy(strategy.id)!;
     expect(laneViews(rig.app.store, stored).map((v) => v.destination.mode)).toEqual(["forward", "hold"]);
   });
@@ -231,10 +252,20 @@ describe("each lane delivers on its own chain", () => {
   });
 
   it("buys to the Solana address on the Solana lane and to the EVM address on the Ethereum lane", async () => {
-    const { strategy, eth, row } = await setup(ethSol, forward({ delivery: "direct_or_defer", family: { solana: SOL_TO } }), ["ethereum", EVM_TO], ["solana", SOL_TO]);
+    const { strategy, eth, row } = await setup(
+      ethSol,
+      forward({ delivery: "direct_or_defer", family: { solana: SOL_TO } }),
+      ["ethereum", EVM_TO],
+      ["solana", SOL_TO],
+    );
     stubLaneChains(rig.app);
     const stubbed = vi.mocked(rig.app.chains.get).getMockImplementation()!;
-    const solana = { kind: "solana", getBalance: async () => 10n ** 12n, estimateSwapFee: async () => 5_000n, isValidAddress: () => true } as unknown as ChainDriver;
+    const solana = {
+      kind: "solana",
+      getBalance: async () => 10n ** 12n,
+      estimateSwapFee: async () => 5_000n,
+      isValidAddress: () => true,
+    } as unknown as ChainDriver;
     vi.spyOn(rig.app.chains, "get").mockImplementation((chain) => (chain === "solana" ? solana : stubbed(chain)));
     const solWalletId = strategy.lanes.find((l) => l.chain === "solana")!.walletId;
     const wallet = (id: string) => rig.app.store.getWallet(id)!;

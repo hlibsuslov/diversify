@@ -17,7 +17,7 @@ export const SECTION_FIELDS: Record<FormSection, readonly (keyof StrategyDraft)[
   allocation: ["allocMode", "basketId", "rotationPeriod", "rotationBasketIds", "rotationAnchor"],
   timing: ["scheduleMode", "every", "atUtc", "weekday", "thresholdUsd", "minBatchUsd"],
   stocks: ["pricingPolicy", "stockPremium", "stockLastClosePremium", "stockClosedMarket"],
-  destination: ["destMode", "forwardTo", "delivery"],
+  destination: ["destMode", "forwardTo", "forwardEvm", "forwardSolana", "delivery"],
   fee: ["feeLevel", "maxFeePct", "slippagePct"],
   advanced: [
     "feeLevel",

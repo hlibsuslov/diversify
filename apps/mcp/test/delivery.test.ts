@@ -43,7 +43,9 @@ describe("delivery in the agent's view", () => {
     const destination = { mode: "forward", address: COLD, delivery: "direct_or_defer", family: { solana: SOL } };
     const line = strategyLine(strategyFixture({ destination }) as never, []);
     expect(line).toContain("destination 0x1111...1111, Solana 9xQeWv...VFin");
-    expect(strategyLine(strategyFixture({ destination: { mode: "forward", address: COLD, delivery: "forward" } }) as never, [])).toContain("destination 0x1111...1111:");
+    expect(strategyLine(strategyFixture({ destination: { mode: "forward", address: COLD, delivery: "forward" } }) as never, [])).toContain(
+      "destination 0x1111...1111:",
+    );
 
     const current = strategyFixture({ destination });
     const { api, calls } = fakeApi({
@@ -55,7 +57,10 @@ describe("delivery in the agent's view", () => {
     const base = { name: "S", walletId: "w1", percentBps: 2500, allocation: { mode: "basket", basketId: "b1" } };
     await tool("create_strategy").call({ ...base, destination }, createToolContext(api));
     await tool("update_strategy").call({ strategyId: "s1", maxFeePct: 5 }, createToolContext(api));
-    expect(calls.filter((c) => c.method === "POST" || c.method === "PUT").map((c) => (c.body as { destination: unknown }).destination)).toEqual([destination, destination]);
+    expect(calls.filter((c) => c.method === "POST" || c.method === "PUT").map((c) => (c.body as { destination: unknown }).destination)).toEqual([
+      destination,
+      destination,
+    ]);
     const bad = await tool("create_strategy").call({ ...base, destination: { ...destination, family: { solana: 5 } } }, createToolContext(api));
     expect(bad.isError).toBe(true);
   });
