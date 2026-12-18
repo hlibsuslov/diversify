@@ -5,8 +5,9 @@ import { CASH, CHAIN_STABLES, ChainKey } from "./chains.ts";
  * Chain lanes: one basket whose tokens live on several chains, paid from one pot of stablecoins that may land on any of them.
  * A lane is the part of a basket on one chain. A deposit is split over the lanes by their weights; the share of a lane on the
  * chain the money landed on stays there, and so does the basket's stablecoin share (cash); the share of every other lane is owed to
- * it and moved (a "lane transfer") once moving it costs no more than the owner's limit. Until then it waits and grows with the next
- * deposits, so fixed network fees are paid down instead of being paid on every small deposit.
+ * it and moved (a "lane transfer") once moving it costs no more than the owner's limit and, on a schedule, the lane is about to need
+ * it. Until then it waits and grows with the next deposits, so fixed network fees are paid down instead of being paid on every small
+ * deposit.
  *
  * This file is the pure part (contracts, the cost model, the planner); it reads nothing and moves nothing. See docs/CHAIN_LANES.md.
  */

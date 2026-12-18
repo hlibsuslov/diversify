@@ -14,7 +14,8 @@ import { LANE_START_DEADLINE_MS } from "./bridge.ts";
 import { setAsideDust } from "./dust.ts";
 import type { EventBus } from "./events.ts";
 import { releaseHeldDeposits } from "./lane-holds.ts";
-import { releaseStrandedReservations, strategyChains } from "./lanes.ts";
+import { fundingWaitsFor, laneView, releaseStrandedReservations, strategyChains } from "./lanes.ts";
+import { utcMinute } from "./market-hours.ts";
 
 /**
  * The lane funder (docs/CHAIN_LANES.md, phase 4): the loop that moves money a deposit owes to another chain of the same strategy.
@@ -448,6 +449,12 @@ export class LaneFunder {
     const paper = g.simulated || settings.tradingMode === "paper" || !this.deps.config.allowLive;
     const blocked = startBlocker(this.store, this.deps.config, this.deps.vault, paper);
     if (blocked) return { group: g.key, outcome: "blocked", reason: blocked };
+
+    // Money moves only when it is needed: a lane on a schedule can't spend it before its next buy, so it waits where it landed, grows
+    // with the next deposits, and travels in one transfer shortly before that buy. A strategy that spends deposits as they come needs
+    // it now. Paper does the same: it rehearses what would happen. Nobody is asked for a quote while it waits.
+    const nextBuy = destLane ? fundingWaitsFor(this.store, laneView(s, destLane), this.now()) : null;
+    if (nextBuy) return { group: g.key, outcome: "waiting", reason: `Moves shortly before the lane's next buy, ${utcMinute(nextBuy)} UTC` };
 
     // The model decides only whether it is time to ask (is the sum above the smallest transfer the limit allows); the quote decides.
     const usd = Number(g.amount) / 10 ** stable.decimals;

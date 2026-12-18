@@ -1,0 +1,176 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { listBridgeOps } from "../../src/db/bridge-store.ts";
+import { LaneFunder } from "../../src/engine/lane-funder.ts";
+import { LANE_FUNDING_LEAD_MS } from "../../src/engine/lanes.ts";
+import { planDeposit } from "../../src/engine/planner.ts";
+import { depositOf } from "./rig.ts";
+import { FakeRelay, ethUsdc, laneWorld, usd, type LaneWorld } from "./funder-rig.ts";
+
+/**
+ * When the lane funder moves money owed to a lane: at once for a strategy that spends deposits as they come, and for a scheduled
+ * strategy shortly before the lane's next scheduled buy, so deposits pile up and travel in one transfer, right before they are needed.
+ */
+
+const at = (iso: string) => Date.parse(`${iso}:00.000Z`);
+/** The day schedule's next buy of a lane that never bought: 12:00 on the day the strategy was made. */
+const NOON = at("2026-12-18T12:00");
+
+let w: LaneWorld;
+let relay: FakeRelay;
+let clock: { now: number };
+
+const store = () => w.rig.app.store;
+const ops = () => listBridgeOps(store());
+const owed = () =>
+  store()
+    .openCredits(w.strategy.id)
+    .filter((c) => c.reservedForLane !== null);
+
+const funderOf = (allowLive = true) =>
+  new LaneFunder({
+    store: store(),
+    chains: w.rig.app.chains,
+    vault: { unlocked: true },
+    bus: w.rig.app.bus,
+    config: { allowLive },
+    relay,
+    now: () => clock.now,
+  });
+
+/** A deposit on the Ethereum wallet: 60% stays, 40% is owed to BNB Smart Chain. */
+function deposit(total: number) {
+  planDeposit(store(), w.eth, depositOf(w.rig.app, w.eth, ethUsdc(), usd(total)));
+}
+
+function schedule(s: object) {
+  store()
+    .db.prepare("UPDATE strategies SET config = json_set(config, '$.schedule', json(?)), created_at = '2026-12-18T00:00:00.000Z' WHERE id = ?")
+    .run(JSON.stringify(s), w.strategy.id);
+}
+
+/** The lane on BNB Smart Chain bought at `iso` (its batch is what its next run follows). */
+function laneBought(iso: string) {
+  const basketId = (store().getStrategy(w.strategy.id)!.allocation as { basketId: string }).basketId;
+  store().insertBatch({ id: "b-lane", strategyId: w.strategy.id, basketId, totalUsd: 1, plan: { lane: "bsc", legs: [] } });
+  store()
+    .db.prepare("UPDATE batches SET created_at = ? WHERE id = 'b-lane'")
+    .run(new Date(at(iso)).toISOString());
+}
+
+beforeEach(async () => {
+  w = await laneWorld();
+  clock = { now: NOON - 6 * 3_600_000 };
+  relay = new FakeRelay();
+  relay.now = () => clock.now;
+});
+afterEach(async () => {
+  vi.useRealTimers();
+  await w.rig.close();
+});
+
+describe("a strategy that spends deposits as they come", () => {
+  it("has its money moved as soon as the limit allows, at any hour: it is needed now", async () => {
+    deposit(40);
+    expect(await funderOf().tick()).toMatchObject([{ outcome: "started" }]);
+    expect(ops()).toHaveLength(1);
+  });
+});
+
+describe("a strategy on an interval", () => {
+  beforeEach(() => schedule({ mode: "interval", every: "day", atUtc: "12:00", weekday: 1 }));
+
+  it("keeps what is owed where it landed while the lane's next buy is far, and asks Relay for nothing", async () => {
+    deposit(40);
+    const [r] = await funderOf().tick();
+    expect(r).toMatchObject({ outcome: "waiting" });
+    expect(r && "reason" in r && r.reason).toMatch(/next buy/);
+    expect(relay.asked).toHaveLength(0);
+    expect(ops()).toHaveLength(0);
+    expect(owed()).toHaveLength(1);
+  });
+
+  it("moves all that piled up in one transfer once the next buy is within the lead time, not a minute sooner", async () => {
+    const funder = funderOf();
+    deposit(20);
+    deposit(20);
+    clock.now = NOON - LANE_FUNDING_LEAD_MS - 1_000;
+    expect(await funder.tick()).toMatchObject([{ outcome: "waiting" }]);
+    deposit(20);
+    expect(ops()).toHaveLength(0);
+    clock.now = NOON - LANE_FUNDING_LEAD_MS;
+    expect(await funder.tick()).toMatchObject([{ outcome: "started", paper: false }]);
+    expect(ops().map((o) => o.amount)).toEqual([usd(24).toString()]);
+    expect(owed()).toHaveLength(0);
+  });
+
+  it("moves at once when the lane's buy is overdue, since the money would be spent the moment it arrives", async () => {
+    deposit(40);
+    clock.now = NOON + 5 * 60_000;
+    expect(await funderOf().tick()).toMatchObject([{ outcome: "started" }]);
+  });
+
+  it("follows the lane's own last buy: after it bought, the next interval is the one that counts", async () => {
+    laneBought("2026-12-18T12:00");
+    clock.now = at("2026-12-18T12:05");
+    deposit(40);
+    const funder = funderOf();
+    expect(await funder.tick()).toMatchObject([{ outcome: "waiting" }]);
+    clock.now = at("2026-12-19T11:00");
+    expect(await funder.tick()).toMatchObject([{ outcome: "waiting" }]);
+    clock.now = at("2026-12-19T11:31");
+    expect(await funder.tick()).toMatchObject([{ outcome: "started" }]);
+  });
+
+  it("is the lane it is owed to that counts, not the lane the money sits on", async () => {
+    // The Ethereum lane bought a minute ago; the BNB Smart Chain lane never did and its buy is overdue.
+    store().insertBatch({ id: "b-home", strategyId: w.strategy.id, basketId: null, totalUsd: 1, plan: { legs: [] } });
+    clock.now = NOON + 60_000;
+    deposit(40);
+    expect(await funderOf().tick()).toMatchObject([{ outcome: "started" }]);
+  });
+
+  it("waits the same way on paper, and makes the paper transfer inside the lead time", async () => {
+    deposit(40);
+    const paper = funderOf(false);
+    expect(await paper.tick()).toMatchObject([{ outcome: "waiting" }]);
+    expect(ops()).toHaveLength(0);
+    clock.now = NOON - 10 * 60_000;
+    expect(await paper.tick()).toMatchObject([{ outcome: "started", paper: true }]);
+    expect(ops().map((o) => o.mode)).toEqual(["paper"]);
+  });
+
+  it("works on an hourly clock: a transfer in the half hour before each hour", async () => {
+    schedule({ mode: "interval", every: "hour", atUtc: "00:00", weekday: 1 });
+    laneBought("2026-12-18T10:00");
+    deposit(40);
+    clock.now = at("2026-12-18T10:20");
+    const funder = funderOf();
+    expect(await funder.tick()).toMatchObject([{ outcome: "waiting" }]);
+    clock.now = at("2026-12-18T10:31");
+    expect(await funder.tick()).toMatchObject([{ outcome: "started" }]);
+  });
+});
+
+describe("a strategy with no clock", () => {
+  it("moves as soon as the limit allows when it buys once a pot is big enough: nothing says when that is", async () => {
+    schedule({ mode: "threshold", minBatchUsd: 50 });
+    deposit(40);
+    expect(await funderOf().tick()).toMatchObject([{ outcome: "started" }]);
+  });
+});
+
+describe("what the strategy's state says of money owed to a lane", () => {
+  it("says it moves shortly before the lane's next buy, and after that that it moves in the next round", async () => {
+    schedule({ mode: "interval", every: "day", atUtc: "12:00", weekday: 1 });
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(NOON - 6 * 3_600_000);
+    deposit(40);
+    const reasonNow = async () => {
+      const res = await w.rig.call<{ state: { lanes: { chain: string; owed: { reason: string }[] }[] } }>("GET", `/api/strategies/${w.strategy.id}`);
+      return res.body.state.lanes.find((l) => l.chain === "bsc")?.owed[0]?.reason;
+    };
+    expect(await reasonNow()).toBe("Moves shortly before the lane's next buy, 2026-12-18 12:00 UTC");
+    vi.setSystemTime(NOON - 10 * 60_000);
+    expect(await reasonNow()).toBe("Moves in the next round of transfers");
+  });
+});

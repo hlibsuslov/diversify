@@ -7,8 +7,9 @@ way every time, and the owner runs **one** strategy, not one per chain.
 Short answer: yes, and it does not have to cost much, on one condition: **money between chains moves in batches, not per
 buy**. A move has a fixed part (network fees, a provider's flat fee) that a $2 buy can't carry, and a share of the amount that
 is small (0 to 0.1%). So each chain's share of a deposit is owed to that chain and moves once it is big enough for the fixed
-part to fit inside the owner's fee limit; until then it waits and grows with the next deposits. Measured, this makes moving
-money cost about 0.05 to 0.5% of what moves, once it moves (below).
+part to fit inside the owner's fee limit, and, for a strategy that buys on a schedule, only shortly before the chain's next buy,
+when it is needed; until then it waits and grows with the next deposits. Measured, this makes moving money cost about 0.05 to
+0.5% of what moves, once it moves (below).
 
 This document is the protocol. What is built today is marked; the rest is the plan, in phases.
 
@@ -56,8 +57,8 @@ flowchart LR
     dep["Deposit<br>USDT or USDC<br>on chain X"] --> split["Split by lane shares"]
     split -- "lane X share" --> buyX["Lane X pot<br>buys now (as today)"]
     split -- "lane Y share" --> owed["Owed to Y<br>(credit on X, reserved for Y)"]
-    owed -- "sum ≥ minimum transfer<br>and fresh quote ≤ limit" --> xfer["Lane transfer<br>X → Y (state machine)"]
-    owed -- "below" --> wait["Waits for the next deposits"]
+    owed -- "sum ≥ minimum transfer,<br>Y's next buy is near (or none is scheduled),<br>and fresh quote ≤ limit" --> xfer["Lane transfer<br>X → Y (state machine)"]
+    owed -- "below, or not needed yet" --> wait["Waits for the next deposits"]
     xfer -- "arrived, measured" --> potY["Lane Y pot<br>(credit on Y)"]
     xfer -- "not filled" --> refund["Refund to X<br>owed again"]
     potY --> buyY["Lane Y buys"]
@@ -74,7 +75,7 @@ flowchart LR
    reserved credits; price the cheapest route with the model; below the minimum transfer it waits. Above, it reads a fresh quote;
    over the limit it waits (and backs off); within, it creates a lane transfer and consumes those credits **in one database
    transaction** (the same guarantee as a batch: a credit is spent once). A part of a deposit below `minDepositUsd` is never moved:
-   the funder sets the whole deposit aside first.
+   the funder sets the whole deposit aside first. Money is moved when it is needed (below, "Decide").
 4. **Move.** The transfer runs its state machine on the source wallet's turn (`Executor.exclusive`, as bridges do today), so
    nonces stay ordered and the executor yields to it.
 5. **Arrive.** What the destination wallet measurably received is credited to the same strategy's pot on that chain, once
@@ -388,10 +389,19 @@ Phase 4, the lane funder. **Built** (`engine/lane-funder.ts`, `engine/bridge-rel
 transfers go through Relay (CCTP has no USDC on BNB Smart Chain, and its Solana legs are phase 5).
 
 - **Decide.** Every 30 s, per strategy with lanes, the funder sums the open credits owed to another lane per (source wallet, coin,
-  destination lane, real or simulated). The route model only says whether it is time to ask (below the smallest transfer the
-  limit allows it waits, asking nobody; the next deposit changes the sum). Above, it reads a Relay quote of exactly that sum, runs
-  `verifyRelayQuote` on it, and a quote over `maxBridgeFeePct` waits (10 minutes, then asks again; the limit is never raised). A
-  quote that can't be read backs off 1, 2, 4... minutes, up to 30.
+  destination lane, real or simulated). It first asks whether the money is needed yet. A strategy that spends deposits as they come
+  (`per_deposit`) or once a pot is big enough (`threshold`: no clock says when) needs it now, so the sum goes on to the next step at
+  once. A strategy on an interval doesn't: the destination lane can't spend before its next buy, so the money waits where it landed,
+  grows with the next deposits, and goes on once that buy is within `LANE_FUNDING_LEAD_MS` (30 minutes) or already due. The next buy
+  is the scheduler's own (`nextRunOf`: the interval after the lane's last batch, or after the strategy was made if it never bought),
+  and a lane that was never funded is due at once, since the money would be spent the moment it arrives. The lead covers what a
+  transfer needs besides Relay's fill (1 to 12 s): the funder's tick, the source chain's confirmations (about 2.5 minutes on
+  Ethereum), the monitor seeing the fill, and a few rounds of waiting out a quote over the limit (10 minutes each). Paper does the
+  same; a waiting sum asks nobody for a quote, and the strategy's state says "Moves shortly before the lane's next buy". Then the
+  route model only says whether it is time to ask (below the smallest transfer the limit allows it waits, asking nobody; the next
+  deposit changes the sum). Above, it reads a Relay quote of exactly that sum, runs `verifyRelayQuote` on it, and a quote over
+  `maxBridgeFeePct` waits (10 minutes, then asks again; the limit is never raised). A quote that can't be read backs off 1, 2,
+  4... minutes, up to 30.
 - **Start, in one database transaction:** the gates are read again (`crossChain.enabled`, `autoLanes`, live trading, the emergency
   stop off, an unlocked vault), the caps are summed in SQL (`maxInTransitUsd` over live lane transfers not yet delivered, failed or
   settled; `dailyTransferUsd` over those created since 00:00 UTC, a transfer that failed before it signed anything not counted), the

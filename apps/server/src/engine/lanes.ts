@@ -1,5 +1,6 @@
 import { basketChains, destinationOn, laneCoinAddress, normalizeAsset, StableCoin, subBasket, type Basket, type ChainKey } from "@diversify/shared";
 import type { Store, StrategyRow } from "../db/store.ts";
+import { nextIntervalRun } from "./allocator.ts";
 
 /**
  * Lanes of a strategy with a basket on several chains (docs/CHAIN_LANES.md, phase 2). The scheduler, the executor and settlement
@@ -93,6 +94,34 @@ export function laneBasket(store: Store, s: Pick<StrategyRow, "lane">, basketId:
 /** Whether this view is a lane other than the strategy's own (its wallet and chain are not the strategy's). */
 export function isRemoteLane(s: Pick<StrategyRow, "lane" | "primary">): boolean {
   return s.lane !== undefined && s.primary !== undefined && s.lane !== s.primary.chain;
+}
+
+/**
+ * When this lane (or a strategy on one chain) next buys on its schedule: the next run after its own last batch, or after the strategy
+ * was made when it never bought. A time already past means the buy is due and happens as soon as there is money. Null for a schedule
+ * with no clock (per deposit, threshold): those spend whenever there is money (or enough of it).
+ */
+export function nextRunOf(store: Store, s: StrategyRow): Date | null {
+  if (s.schedule.mode !== "interval") return null;
+  const last = s.lane ? store.lastLaneBatchAt(s.id, isRemoteLane(s) ? s.chain : null) : store.lastBatchAt(s.id);
+  return nextIntervalRun(s.schedule, new Date(last ?? s.createdAt));
+}
+
+/**
+ * How long before a lane's next scheduled buy the money owed to it starts moving there. Relay fills in seconds (docs/CHAIN_LANES.md:
+ * 1 to 12 s), but a transfer also waits for the funder's 30 s tick, the source chain's confirmations (about 2.5 minutes on Ethereum),
+ * the monitor to see the fill, and, when a quote is over the owner's limit, a 10-minute wait before the next ask. Half an hour covers
+ * a few such rounds, and still leaves the money where it landed for nearly the whole interval, which is the point of waiting.
+ */
+export const LANE_FUNDING_LEAD_MS = 30 * 60_000;
+
+/**
+ * The next scheduled buy of a lane whose owed money should still wait where it landed: now is earlier than the lead time before that
+ * buy. Null when the money should move: the lane's strategy spends it as it comes (it is needed now), or the buy is near or overdue.
+ */
+export function fundingWaitsFor(store: Store, lane: StrategyRow, nowMs: number): Date | null {
+  const next = nextRunOf(store, lane);
+  return next && next.getTime() - LANE_FUNDING_LEAD_MS > nowMs ? next : null;
 }
 
 /**
