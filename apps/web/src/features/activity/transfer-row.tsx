@@ -100,7 +100,9 @@ export function TransferRow({ op, lookups, when, open, onToggle, details }: RowP
       {who}
     </>
   );
-  return <FeedRow open={open} instantClose={false} onToggle={onToggle} line={<FeedLine {...line} sub={sub} />} details={details} testId={`transfer-${op.id}`} />;
+  return (
+    <FeedRow open={open} instantClose={false} onToggle={onToggle} line={<FeedLine {...line} sub={sub} />} details={details} testId={`transfer-${op.id}`} />
+  );
 }
 
 /** A transfer in full: the amount with its state and time, why it stopped, what it was, the transactions folded away, and the owner's way out. */
@@ -117,7 +119,11 @@ export function TransferDetails({ op, lookups, onResolve }: { op: BridgeOp; look
     facts.push([t("activity.details.to"), lookups.wallet(op.destWalletId)?.label ?? "—"]);
   }
   facts.push([t("activity.transfers.provider"), providerName(op)]);
-  if (op.receivedAmount) facts.push([t("activity.transfers.received"), <SignedAmount chain={op.destChain} asset={op.destAsset} amount={op.receivedAmount} sign={null} />]);
+  if (op.receivedAmount)
+    facts.push([
+      t("activity.transfers.received"),
+      <SignedAmount key="received" chain={op.destChain} asset={op.destAsset} amount={op.receivedAmount} sign={null} />,
+    ]);
   const txs = [
     ...op.sourceTxs.map((tx) => ({ chain: op.sourceChain, hash: tx.hash, label: t("activity.transfers.txSource", { chain: chainShortName(op.sourceChain) }) })),
     ...op.destTxs.map((tx) => ({ chain: op.destChain, hash: tx.hash, label: t("activity.transfers.txDest", { chain: chainShortName(op.destChain) }) })),
@@ -126,11 +132,7 @@ export function TransferDetails({ op, lookups, onResolve }: { op: BridgeOp; look
     <div className={STACK}>
       <Summary amount={line.amount} usd={null} status={line.tags} at={op.createdAt} />
       {reason &&
-        (phase === "stopped" || phase === "failed" ? (
-          <ErrorLine text={reason} tone="danger" />
-        ) : (
-          <p className="break-words text-muted-foreground">{reason}</p>
-        ))}
+        (phase === "stopped" || phase === "failed" ? <ErrorLine text={reason} tone="danger" /> : <p className="break-words text-muted-foreground">{reason}</p>)}
       <Facts rows={facts} />
       {txs.length > 0 && (
         <ExpandableDetails

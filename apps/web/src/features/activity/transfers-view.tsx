@@ -122,7 +122,8 @@ export function TransfersList({ strategyId, onStrategyChange }: Props) {
           )}
           {days.map((day) => {
             const name = dayName(day.key, now);
-            const label = name.kind === "today" ? t("activity.today") : name.kind === "yesterday" ? t("activity.yesterday") : formatDayHeader(day.key, name.withYear);
+            const label =
+              name.kind === "today" ? t("activity.today") : name.kind === "yesterday" ? t("activity.yesterday") : formatDayHeader(day.key, name.withYear);
             return (
               <section key={day.key} aria-labelledby={`transfers-${day.key}`} className="flex flex-col">
                 <h2 id={`transfers-${day.key}`} className={DAY_HEADER}>

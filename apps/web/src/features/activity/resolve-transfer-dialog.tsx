@@ -1,4 +1,4 @@
-import { useEffect, useId, useState, type FormEvent } from "react";
+import { useId, useState, type FormEvent } from "react";
 import { toast } from "sonner";
 import { formatUnits, parseUnits, type BridgeOp, type Deposit } from "@diversify/shared";
 import { Modal } from "@/components/common/modal";
@@ -56,8 +56,8 @@ function ResolveForm({ op, onDone }: { op: BridgeOp; onDone: () => void }) {
   const hashId = useId();
   const amountId = useId();
   const [outcome, setOutcome] = useState<Outcome | "">("");
-  const [txHash, setTxHash] = useState("");
-  const [amount, setAmount] = useState("");
+  // What the owner typed or picked; null while they have not touched the fields (a single deposit seen fills them in).
+  const [typed, setTyped] = useState<{ txHash: string; amount: string } | null>(null);
   const [problem, setProblem] = useState<{ hash?: string; amount?: string }>({});
   const [failure, setFailure] = useState<{ message: string; hint?: string } | null>(null);
 
@@ -69,26 +69,25 @@ function ResolveForm({ op, onDone }: { op: BridgeOp; onDone: () => void }) {
   const wallet = lookups.wallet(onDest ? op.destWalletId : op.sourceWalletId);
   const deposits = useDeposits({ walletId: onDest ? op.destWalletId : op.sourceWalletId, limit: 100, offset: 0 }, { enabled: pays });
   const meta = useAssetMetaState(chain, asset).meta;
+  // The server settles from a deposit it holds for this transfer: a pending one on that wallet, in that coin, that no one has planned.
   const seen = (deposits.data?.items ?? []).filter((d) => d.status === "pending" && !d.simulated && d.asset.toLowerCase() === asset.toLowerCase());
   const decimals = meta?.decimals ?? seen[0]?.decimals ?? null;
   const symbol = meta?.symbol ?? seen[0]?.symbol ?? "";
 
-  function pick(d: Deposit) {
-    setTxHash(d.txHash);
-    setAmount(d.decimals === null ? d.amount : formatUnits(d.amount, d.decimals, d.decimals).replace(/,/g, ""));
+  const fieldsOf = (d: Deposit) => ({ txHash: d.txHash, amount: decimals === null ? "" : formatUnits(d.amount, decimals, decimals).replace(/,/g, "") });
+  const only = seen.length === 1 ? seen[0] : undefined;
+  const fields = typed ?? (only ? fieldsOf(only) : { txHash: "", amount: "" });
+  const { txHash, amount } = fields;
+
+  function edit(next: Partial<typeof fields>) {
+    setTyped({ ...fields, ...next });
     setProblem({});
     setFailure(null);
   }
-  // One deposit seen: it is the one, so the fields are filled in.
-  const only = seen.length === 1 ? seen[0] : undefined;
-  useEffect(() => {
-    if (only && !txHash && !amount) pick(only);
-  }, [only?.id]);
 
   function choose(next: Outcome) {
     setOutcome(next);
-    setTxHash("");
-    setAmount("");
+    setTyped(null);
     setProblem({});
     setFailure(null);
   }
@@ -105,7 +104,10 @@ function ResolveForm({ op, onDone }: { op: BridgeOp; onDone: () => void }) {
     } catch {
       base = null;
     }
-    const found = { ...(hash === "" && { hash: t("activity.transfers.resolve.txMissing") }), ...((base === null || BigInt(base) <= 0n) && { amount: t("activity.transfers.resolve.amountBad") }) };
+    const found = {
+      ...(hash === "" && { hash: t("activity.transfers.resolve.txMissing") }),
+      ...((base === null || BigInt(base) <= 0n) && { amount: t("activity.transfers.resolve.amountBad") }),
+    };
     setProblem(found);
     if (found.hash || found.amount || base === null) return;
     return send({ outcome, txHash: hash, amount: base });
@@ -156,7 +158,7 @@ function ResolveForm({ op, onDone }: { op: BridgeOp; onDone: () => void }) {
                       <button
                         type="button"
                         aria-pressed={on}
-                        onClick={() => pick(d)}
+                        onClick={() => edit(fieldsOf(d))}
                         className={cn(
                           "flex w-full min-w-0 items-center justify-between gap-3 rounded-lg border bg-background px-3 py-2 text-left text-sm outline-none transition-colors hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring/60",
                           on && "border-primary bg-primary/5 ring-1 ring-primary dark:bg-primary/15",
@@ -173,7 +175,9 @@ function ResolveForm({ op, onDone }: { op: BridgeOp; onDone: () => void }) {
                 })}
               </ul>
             ) : (
-              !deposits.isPending && <p className="text-sm text-muted-foreground">{t("activity.transfers.resolve.noneSeen", { wallet: wallet?.label ?? chainShortName(chain) })}</p>
+              !deposits.isPending && (
+                <p className="text-sm text-muted-foreground">{t("activity.transfers.resolve.noneSeen", { wallet: wallet?.label ?? chainShortName(chain) })}</p>
+              )
             )}
           </div>
           <Field data-invalid={Boolean(problem.hash) || undefined}>
@@ -181,7 +185,7 @@ function ResolveForm({ op, onDone }: { op: BridgeOp; onDone: () => void }) {
             <Input
               id={hashId}
               value={txHash}
-              onChange={(e) => setTxHash(e.target.value)}
+              onChange={(e) => edit({ txHash: e.target.value })}
               autoComplete="off"
               spellCheck={false}
               aria-invalid={Boolean(problem.hash)}
@@ -198,7 +202,7 @@ function ResolveForm({ op, onDone }: { op: BridgeOp; onDone: () => void }) {
                 inputMode="decimal"
                 autoComplete="off"
                 value={amount}
-                onChange={(e) => setAmount(e.target.value)}
+                onChange={(e) => edit({ amount: e.target.value })}
                 aria-invalid={Boolean(problem.amount)}
                 aria-describedby={problem.amount ? `${amountId}-error` : undefined}
                 className="tabular-nums"
