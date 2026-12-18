@@ -1,11 +1,11 @@
 import { useEffect, type ReactNode } from "react";
 import { RefreshCwIcon } from "lucide-react";
-import { CHAINS, type Strategy } from "@diversify/shared";
+import { CHAINS, type LaneWait, type Strategy } from "@diversify/shared";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
-import { ChainIcon } from "@/components/common/chain-icon";
+import { ChainBadge } from "@/components/common/chain-badge";
 import { ErrorState } from "@/components/common/states";
 import { ExpandableDetails } from "@/components/common/expandable-details";
 import { TokenAmount } from "@/components/common/token-amount";
@@ -18,7 +18,8 @@ import { formatDateTime, formatPct, formatUsd, shortMiddle } from "@/lib/format"
 import { useT } from "@/lib/i18n";
 import type { BatchPreview } from "@/lib/types";
 import { cn } from "@/lib/utils";
-import { owedStatus, previewSections, type PlanData, type PreviewSection } from "./lane-model";
+import { previewSections, type PlanData } from "./lane-model";
+import { OwedLine } from "./lane-state";
 
 type Leg = BatchPreview["legs"][number];
 type Delivery = NonNullable<BatchPreview["delivery"]>;
@@ -255,44 +256,17 @@ function PlanView({ strategy, chain, plan, compact = false }: { strategy: Strate
   );
 }
 
-/** Money that landed on another chain for this lane and has not moved yet, with what it waits for (the same lines as the pot by chain). */
-function OwedNotes({ lane }: { lane: Pick<PreviewSection, "chain" | "owed"> }) {
-  const t = useT();
-  const name = chainShortName(lane.chain);
-  if (lane.owed.length === 0) return null;
-  return (
-    <ul className="flex flex-col gap-1 text-xs text-muted-foreground tabular-nums">
-      {lane.owed.map((wait) => {
-        const status = owedStatus(wait);
-        return (
-          <li key={`${wait.from.chain}:${wait.from.coin}`}>
-            <span className="text-foreground">{t("strategies.lanes.owed", { chain: name, usd: formatUsd(wait.usd) })}</span>
-            {" · "}
-            {status === "never"
-              ? t("strategies.lanes.never")
-              : status === "ready"
-                ? t("strategies.lanes.ready")
-                : t("strategies.lanes.waits", { min: formatUsd(wait.minTransferUsd) })}
-            {lane.owed.length > 1 && <> · {t("strategies.lanes.from", { coin: wait.from.coin, chain: chainShortName(wait.from.chain) })}</>}
-          </li>
-        );
-      })}
-    </ul>
-  );
-}
-
-/** A lane of a strategy with a basket on several chains: its chain, then its own plan. */
-function LaneSection({ chain, children }: { chain: Strategy["chain"]; children: ReactNode }) {
+/** A lane of a strategy with a basket on several chains: its chain, what is owed to it from other chains, then its own plan. */
+function LaneSection({ chain, owed, children }: { chain: Strategy["chain"]; owed: LaneWait[]; children: ReactNode }) {
   const t = useT();
   return (
-    <section
-      aria-label={t("strategies.preview.lane", { chain: chainShortName(chain) })}
-      className="flex min-w-0 flex-col gap-4 border-t border-border/70 pt-4 first:border-t-0 first:pt-0"
-    >
-      <h4 className="inline-flex w-fit items-center gap-2 rounded-full border border-border/70 py-1 ps-2 pe-3 text-sm font-medium">
-        <ChainIcon chain={chain} size={16} />
-        {chainShortName(chain)}
-      </h4>
+    <section aria-label={t("strategies.preview.lane", { chain: chainShortName(chain) })} className="flex min-w-0 flex-col gap-4 py-5 first:pt-0 last:pb-0">
+      <div className="flex min-w-0 flex-col items-start gap-1.5">
+        <ChainBadge chain={chain} />
+        {owed.map((wait) => (
+          <OwedLine key={`${wait.from.chain}:${wait.from.coin}`} wait={wait} chain={chain} showSource={owed.length > 1} />
+        ))}
+      </div>
       {children}
     </section>
   );
@@ -333,12 +307,13 @@ export function StrategyPreview({ strategy, dirty }: { strategy: Strategy; dirty
         <ErrorState error={preview.error} onRetry={() => mutate(strategy.id)} title={t("strategies.preview.buildError")} />
       ) : data ? (
         sections.length ? (
-          sections.map((section) => (
-            <LaneSection key={section.chain} chain={section.chain}>
-              <OwedNotes lane={section} />
-              <PlanView strategy={strategy} chain={section.chain} plan={section.plan} compact />
-            </LaneSection>
-          ))
+          <div className="flex min-w-0 flex-col divide-y divide-border/70">
+            {sections.map((section) => (
+              <LaneSection key={section.chain} chain={section.chain} owed={section.owed}>
+                <PlanView strategy={strategy} chain={section.chain} plan={section.plan} compact />
+              </LaneSection>
+            ))}
+          </div>
         ) : (
           <PlanView strategy={strategy} chain={strategy.chain} plan={data} />
         )

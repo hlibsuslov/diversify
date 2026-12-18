@@ -64,11 +64,13 @@ export interface PreviewSection {
 
 /**
  * The preview of a strategy with lanes as sections: its own chain's lane first (the preview's top level), then the others in the
- * order the server sends them. Empty for a strategy on one chain: its preview is one plan.
+ * order the server sends them. Empty for a strategy on one chain: its preview is one plan. The top level carries no `owed`, so what
+ * is owed to the strategy's own chain is read from the strategy's state.
  */
-export function previewSections(strategy: Pick<Strategy, "chain">, preview: BatchPreview): PreviewSection[] {
+export function previewSections(strategy: Pick<Strategy, "chain"> & { state: Pick<Strategy["state"], "lanes"> }, preview: BatchPreview): PreviewSection[] {
   if (!preview.lanes?.length) return [];
-  return [{ chain: strategy.chain, plan: preview, owed: [] }, ...preview.lanes.map(({ chain, owed, ...plan }) => ({ chain, plan, owed }))];
+  const homeOwed = strategy.state.lanes.find((l) => l.chain === strategy.chain)?.owed ?? [];
+  return [{ chain: strategy.chain, plan: preview, owed: homeOwed }, ...preview.lanes.map(({ chain, owed, ...plan }) => ({ chain, plan, owed }))];
 }
 
 /** One chain family a strategy buys on, with the chains of it: a forwarding strategy needs one address for each. */
