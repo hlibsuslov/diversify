@@ -268,7 +268,7 @@ export function registerAdminRoutes(r: ZodApi, app: App): void {
     app.bus.log(
       "warn",
       "settings.audit",
-      `Cross-chain ${next.enabled ? "ON" : "off"} (max bridge fee ${next.maxBridgeFeePct}%, min gain ${next.minGainPct}%)`,
+      `Cross-chain ${next.enabled ? "ON" : "off"} (max bridge fee ${next.maxBridgeFeePct}%, min gain ${next.minGainPct}%; automatic lane transfers ${next.autoLanes ? "ON" : "off"}, in transit up to $${next.maxInTransitUsd}, $${next.dailyTransferUsd} a day)`,
       {
         by: req.principal?.address ?? "local",
         ip: req.ip,

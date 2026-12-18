@@ -365,3 +365,27 @@ describe("what a lane owes its tokens", () => {
     expect([...readOwed(rig.app.store, `${id}:bsc`)]).toEqual([[BSC_TOKEN, 5]]);
   });
 });
+
+describe("the story of a lane's batch", () => {
+  it("is told on that lane's chain and wallet", async () => {
+    await setup();
+    deposit(ethWalletId, "ethereum", "USDC", 10);
+    deposit(bscWalletId, "bsc", "USDT", 10);
+    await rig.app.scheduler.run(row(), "owner");
+    const batches = rig.app.store.db.prepare("SELECT id, json_extract(plan, '$.lane') lane FROM batches ORDER BY created_at").all() as {
+      id: string;
+      lane: string | null;
+    }[];
+    expect(batches).toHaveLength(2);
+    const traces = [];
+    for (const b of batches) {
+      const res = await rig.call<{ batch: { chain: string; walletId: string | null; walletAddress: string | null } }>("GET", `/api/activity/trace/${b.id}`);
+      expect(res.status).toBe(200);
+      traces.push(res.body.batch);
+    }
+    expect(traces.map((t) => [t.chain, t.walletId])).toEqual([
+      ["ethereum", ethWalletId],
+      ["bsc", bscWalletId],
+    ]);
+  });
+});
