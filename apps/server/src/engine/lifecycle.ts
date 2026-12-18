@@ -1,6 +1,7 @@
 import { CHAINS, ClosePotAction, NATIVE, type ChainKey, type StrategyClosePreview, type StrategyLifecycle } from "@diversify/shared";
 import type { ExecutionStatus } from "@diversify/shared";
 import type { Store, StrategyRow } from "../db/store.ts";
+import { transitionBridgeOp } from "../db/bridge-store.ts";
 import { settleUnspent } from "./settlement.ts";
 
 /**
@@ -12,6 +13,9 @@ import { settleUnspent } from "./settlement.ts";
  *     open strategy on the same wallet. Nothing moves on chain: the money is already in that wallet. No address is ever paid.
  *  5. buys already signed or sent settle on chain; what they give back follows the same choice, and once none is left the
  *     strategy is archived. Bought tokens are never sold.
+ *  Lane transfers (money moving between a strategy's own chains) are legs too: one that has signed nothing is cancelled with the
+ *     unsigned buys (its credits go back and are released with the pot); one that is on its way, or waits for the owner, is
+ *     settled first, and what it pays is released like the rest.
  * Credits, batches and executions stay; a closed strategy reads like any other in reconciliation and activity.
  */
 
@@ -29,6 +33,26 @@ interface LegRow {
   tx_hash: string | null;
 }
 
+/** Lane transfers of the strategy that have not ended: money is on its way (or the owner has to say where it is). */
+function openLaneOps(store: Store, strategyId: string): number {
+  return Number(
+    (
+      store.db
+        .prepare("SELECT COUNT(*) n FROM bridge_ops WHERE kind = 'lane' AND strategy_id = ? AND state NOT IN ('SETTLED', 'DELIVERED', 'FAILED')")
+        .get(strategyId) as { n: number }
+    ).n,
+  );
+}
+
+/** A lane transfer that was approved and has signed nothing is stopped; its credits return to the pot in the same write. */
+function cancelUnsignedLaneOps(store: Store, strategyId: string): void {
+  const ids = store.db
+    .prepare("SELECT id FROM bridge_ops WHERE kind = 'lane' AND strategy_id = ? AND state = 'APPROVED' AND source_txs = '[]'")
+    .all(strategyId) as { id: string }[];
+  for (const { id } of ids)
+    transitionBridgeOp(store, id, ["APPROVED"], { state: "FAILED", error: "Cancelled: the strategy was closed; nothing was sent", note: null });
+}
+
 function legs(store: Store, strategyId: string, statuses: ExecutionStatus[], potOnly: boolean): LegRow[] {
   const marks = statuses.map(() => "?").join(", ");
   const kinds = potOnly ? "AND kind IN ('auto_buy', 'gas_topup') AND parent_id IS NULL" : "";
@@ -39,7 +63,7 @@ function legs(store: Store, strategyId: string, statuses: ExecutionStatus[], pot
 
 /** The lifecycle as shown: draft vs paused needs the history, closing vs settlement_pending the buys still settling. */
 export function lifecycleOf(store: Store, s: StrategyRow): StrategyLifecycle {
-  if (s.lifecycle === "closing") return legs(store, s.id, UNSETTLED, false).length ? "settlement_pending" : "closing";
+  if (s.lifecycle === "closing") return legs(store, s.id, UNSETTLED, false).length || openLaneOps(store, s.id) ? "settlement_pending" : "closing";
   if (s.lifecycle === "paused" && !store.strategyHasHistory(s.id)) return "draft";
   return s.lifecycle;
 }
@@ -190,6 +214,7 @@ export function closeStrategy(store: Store, s: StrategyRow, plan: ClosePotAction
         )
         .run(new Date().toISOString(), s.id).changes,
     );
+    cancelUnsignedLaneOps(store, s.id);
     const released = new Map<string, bigint>();
     const moved = movePot(store, s, plan, released);
     const lifecycle = finishIfSettled(store, s.id);
@@ -203,7 +228,7 @@ function finishIfSettled(store: Store, id: string): StrategyLifecycle {
   if (!s || s.lifecycle !== "closing") return s ? lifecycleOf(store, s) : "archived";
   const plan = ClosePotAction.safeParse(store.closePlanOf(id));
   movePot(store, s, plan.success ? plan.data : { action: "release" });
-  if (legs(store, id, [...UNSETTLED, ...CANCELLABLE], false).length) return "settlement_pending";
+  if (legs(store, id, [...UNSETTLED, ...CANCELLABLE], false).length || openLaneOps(store, id)) return "settlement_pending";
   store.setStrategyLifecycle(id, "archived");
   return "archived";
 }
@@ -228,6 +253,13 @@ export function archiveStrategy(store: Store, s: StrategyRow): void {
   }
   if (legs(store, s.id, [...UNSETTLED, ...CANCELLABLE], false).length) {
     throw new CloseError("unsettled_buys", "Buys of this strategy are still in flight", "Close it with close_strategy; it is archived once they settle.");
+  }
+  if (openLaneOps(store, s.id)) {
+    throw new CloseError(
+      "unsettled_transfers",
+      "A transfer between this strategy's chains is still under way",
+      "Close it with close_strategy; it is archived once the transfer has landed.",
+    );
   }
   store.setStrategyLifecycle(s.id, "archived");
 }

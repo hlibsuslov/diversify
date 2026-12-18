@@ -122,6 +122,9 @@ export function startLaneTransfer(store: Store, i: StartLaneTransfer): StartResu
       const blocked = startBlocker(store, i.config, i.vault, i.paper);
       if (blocked) throw new Refused(blocked);
       const cc = store.getSettings().crossChain;
+      // A strategy closed or paused while the quote was read is not funded: what it owes its lanes goes with its pot.
+      const strategy = store.getStrategy(i.strategyId);
+      if (!strategy || strategy.lifecycle !== "active") throw new Refused("the strategy is not active");
 
       if (!i.paper) {
         // Caps over every lane transfer of every strategy that is really moving money; paper ones count against nothing.
