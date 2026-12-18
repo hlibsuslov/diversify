@@ -70,6 +70,7 @@ export function HomeStatus({ overview }: { overview: Overview }) {
   // The all-time history when it loaded; otherwise the 30 days alone, labelled as such.
   const history = all.data ?? (all.isError ? recent.data : undefined);
   const series = useMemo(() => (history ? boughtSeries(history.daily, today) : null), [history, today]);
+  const trendValues = useMemo(() => series?.map((p) => p.total) ?? [], [series]);
   const funded = useMemo(() => (deposits.data ? periodDeposits(deposits.data, Date.now()) : null), [deposits.data]);
   const ordered = useMemo(() => orderStrategies(strategies.data ?? []), [strategies.data]);
   const nextBuyAt = soonestBuy(ordered);
@@ -131,7 +132,7 @@ export function HomeStatus({ overview }: { overview: Overview }) {
               </div>
               {series ? (
                 <TrendLine
-                  values={series.map((p) => p.total)}
+                  values={trendValues}
                   summary={t("home.stats.chart", {
                     from: formatUsdWhole(series[0]?.total ?? 0),
                     to: formatUsdWhole(series.at(-1)?.total ?? 0),
@@ -143,13 +144,23 @@ export function HomeStatus({ overview }: { overview: Overview }) {
                       total: formatUsdWhole(series[i]?.total ?? 0),
                     })
                   }
-                  tip={(i) => (
-                    <span className="flex flex-col gap-0.5 tabular-nums">
-                      <span className="text-muted-foreground">{formatDay(series[i]?.day ?? "")}</span>
-                      <span className="font-semibold">{(series[i]?.usd ?? 0) > 0 ? `+${formatUsd(series[i]?.usd)}` : t("home.stats.noneThatDay")}</span>
-                      <span className="text-muted-foreground">{t("home.stats.tipTotal", { amount: formatUsdWhole(series[i]?.total ?? 0) })}</span>
-                    </span>
-                  )}
+                  tip={(i) => {
+                    const point = series[i];
+                    if (!point) return null;
+                    return (
+                      <span className="flex flex-col gap-1 tabular-nums">
+                        <time dateTime={point.day} className="font-medium text-muted-foreground">
+                          {formatDay(point.day)}
+                        </time>
+                        <span className="text-base leading-tight font-semibold tracking-tight">
+                          {point.usd > 0 ? `+${formatUsd(point.usd)}` : t("home.stats.noneThatDay")}
+                        </span>
+                        <span className="mt-1 border-t border-border/70 pt-1.5 text-muted-foreground">
+                          {t("home.stats.tipTotal", { amount: formatUsdWhole(point.total) })}
+                        </span>
+                      </span>
+                    );
+                  }}
                 />
               ) : (
                 <Skeleton className="h-16 w-full" />
