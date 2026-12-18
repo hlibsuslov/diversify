@@ -1,5 +1,17 @@
 # HANDOFF
 
+## 2026-12-18 18:02 — Codex, codex/account-menu-redesign
+
+**Done**
+- Centered Activity delivery statuses vertically with their action menus and kept the column aligned across rows. Restored a themed, borderless surface for top-right toasts with a soft shadow. UI commit `f342df2`.
+- All 10 Activity and Attention Playwright scenarios passed. Biome, web typecheck, and the production build passed. Browser checks at 1440 and 360 px showed no console errors.
+
+**Next**
+- Include the UI commit from `codex/account-menu-redesign` in the combined PR. Preview is running at http://127.0.0.1:5200/.
+
+**Open questions**
+- None.
+
 ## 2026-12-18 13:50 — Codex, codex/account-menu-redesign
 
 **Что сделано**
