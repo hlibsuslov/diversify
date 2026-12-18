@@ -1,5 +1,17 @@
 # HANDOFF
 
+## 2026-12-18 23:10 — Claude Code (Opus 5.5), `feat/error-codes`: дизайн кодов ошибок (#67)
+
+**Что сделано**
+- `docs/design/error-codes.md`: где возникают ошибки сейчас, схема `DVF-<AREA>-<NNN>` (BUY, FND, TX, BRG, RPC, PRV, GEN), каталог в
+  `packages/shared`, классификатор, где показывается код (API, панель, Telegram, MCP), риски.
+
+**Что дальше**
+- Каталог и классификатор с тестами, затем API, панель (страница справки), Telegram, MCP.
+
+**Открытые вопросы**
+- Нет.
+
 ## 2026-12-18 22:30 — Claude Code (Opus 5.5, профиль claude3), `feat/chain-lanes-funder`: общий PR #58 (полосы, ускорение Solana, UI Codex)
 
 **Что сделано**

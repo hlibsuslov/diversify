@@ -1,0 +1,104 @@
+# Error codes (#67)
+
+Status: design, 2026-12-18. Implementation follows in the same branch.
+
+## Problem
+
+A failed buy or transfer reaches the owner as raw text: `Jupiter quote failed (HTTP 400): No routes found`,
+`Simulation failed: ... custom program error: 0x1772`, `HTTP error (429): Too Many Requests`. The text is accurate, but it does
+not say what kind of failure it is, whether waiting helps, or what the owner can do. The same failure reads differently in the
+panel, Telegram and MCP, and there is nothing short to search for or quote in a report.
+
+### Where errors arise today
+
+| Stage | Source | What is recorded |
+|---|---|---|
+| Quote | `chains/solana/jupiter.ts` (`JupiterError`: status + Jupiter code), `chains/evm/kyber-api.ts` (`KyberApiError`: status + Kyber code 4008–4011), `chains/evm/uniswap-api.ts`, `chains/evm/errors.ts` (`NoRouteError`), `chains/venue.ts` (`VenueUnavailableError`) | message text in `executions.error`; class in `engine/failure.ts` (`no_route`, `not_tradable`, `quote_rejected`, `rate_limited`, …) |
+| Pre-trade checks | `engine/buy-checks.ts`, `engine/pricing-policy.ts`, `engine/stock-waits.ts` | `BuyCheck.code` (`price_impact`, `premium`, `halted`, `session_closed`, `low_liquidity`, `fee_limit`, …), asset-health `code` + `reason` |
+| Simulation | `chains/solana/program-error.ts` (`SwapSimulationError`: Jupiter 6001 slippage, 6014/6025 token account, 6024 funds, venue errors), EVM `execution reverted: …` (`STF`, `Too little received`, `TRANSFER_FROM_FAILED`) | `PermanentError(..., "simulation_failed")` text, asset-health `swap_*` codes |
+| Signing | `vault/vault.ts` (`VaultLockedError`), `chains/solana/swap-guard.ts`, `chains/evm/kyber-guard.ts`, `uniswap-guard.ts` (a provider's transaction that contradicts the request) | text; `Watch-only wallet`, `Live trading is not enabled` |
+| Sending / confirming | `chains/solana/driver.ts` (blockhash expiry, re-broadcast), `chains/evm/driver.ts` (`nonce too low`, `replacement transaction underpriced`, on-chain revert) | text; `TX_NOT_FOUND` |
+| Transfer / bridge | `engine/bridge.ts` (`BridgeError` codes), `chains/relay/client.ts` (`RelayError`: kind + Relay `errorCode` such as `AMOUNT_TOO_LOW`, `NO_ROUTES_FOUND`), `chains/relay/order.ts`, CCTP `iris.ts` | `bridge_ops.error`, `note` |
+| RPC | `lib/errors.ts` `normalizeError` (`RPC_RATE_LIMITED`, `RPC_FORBIDDEN`, `RPC_UNAVAILABLE`, `RPC_TIMEOUT`, `TX_NOT_FOUND`) | `params.errorCode` + `errorDetail` of an execution, chain `lastError` |
+| Provider HTTP | price and market sources (CoinGecko, DexScreener, Jupiter price), Relay, aggregators | logs, text |
+
+So the engine already classifies failures for its own decisions (`engine/failure.ts`, `lib/errors.ts`). What is missing is one
+public vocabulary on top of it.
+
+## Decision
+
+### Code scheme
+
+`DVF-<AREA>-<NNN>`, three digits, never reused or renumbered. Areas:
+
+| Area | Covers |
+|---|---|
+| `BUY` | a buy's quote, route, market checks and simulation: something about the token or the market |
+| `FND` | funds and the strategy's own limits: balance, gas, fee limits |
+| `TX` | signing and sending a transaction: keys, the vault, nonces, blockhashes, on-chain reverts |
+| `BRG` | moving money between chains (Relay, CCTP, lane transfers) |
+| `RPC` | the chain's RPC node |
+| `PRV` | an outside service's HTTP API (aggregators, Relay API, price sources) |
+| `GEN` | not recognised (`DVF-GEN-000`) |
+
+### Catalog
+
+`packages/shared/src/error-codes.ts` holds the catalog: a zod schema for an entry and a frozen list. Each entry:
+
+- `code` (`DVF-BUY-001`), `kind` (`asset`, `market`, `funds`, `infrastructure`, `config`, `safety`, `unknown`),
+  `stage` (`quote`, `check`, `simulation`, `signing`, `sending`, `transfer`, `network`), `retryable` (whether the engine tries
+  again by itself), `title` (a few words), `meaning` (one sentence), `action` (one sentence: what the owner can do).
+
+The text is English (API, MCP, Telegram, docs). The panel translates title and action through i18n (en, uk), keyed by code; a
+test keeps the two in step.
+
+Public API (kept small for MCP, #68):
+
+- `ERROR_CODES`: every entry, in code order.
+- `errorCodeInfo(code)`: one entry, or the `DVF-GEN-000` entry for an unknown code.
+- `classifyError({ text, hint, area })`: a pure function from what was recorded (the error text, the engine's own code such as
+  `no_route` or `RPC_RATE_LIMITED`, and whether it was a transfer) to `{ code, detail }`. `detail` is the text with secrets
+  redacted and cut to 300 characters.
+- `redactSecrets(text)`: moved here from `apps/server/src/lib/redact.ts` (which re-exports it) so the classifier and the server
+  use one implementation.
+
+### Classification
+
+Rules are ordered, first match wins: the engine's code first (it was taken from the structured error: HTTP status, Jupiter or
+Kyber code, the failing program), then the text. Examples, all from real errors in the code and tests:
+
+| Input | Code |
+|---|---|
+| `Jupiter quote failed (HTTP 400): No routes found`, `NO_ROUTES_FOUND`, `COULD_NOT_FIND_ANY_ROUTE`, Kyber 4008, `NoRouteError` | `DVF-BUY-001` no route |
+| `TOKEN_NOT_TRADABLE`, Kyber 4011 | `DVF-BUY-002` not tradable |
+| Jupiter `6001` / `0x1771` `SlippageToleranceExceeded`, `Too little received`, `INSUFFICIENT_OUTPUT_AMOUNT` | `DVF-BUY-004` slippage |
+| `Jupiter rate limit reached (HTTP 429)`, `KyberSwap rate limit reached` | `DVF-PRV-001` |
+| `HTTP error (429): Too Many Requests` (RPC), `RPC_RATE_LIMITED` | `DVF-RPC-001` |
+| Relay `AMOUNT_TOO_LOW` | `DVF-BRG-002` |
+
+### Where codes are attached
+
+Derived, not stored: the code is computed from what is already recorded when a row is read. No migration, no new write in the
+executor, and rows recorded before this change get a code too. The engine's decisions (`classifyFailure`, holds, retries) do
+not read it.
+
+- API: `Execution.dvfCode` and `BridgeOp.dvfCode` (null when there is no error), computed in `publicExecution` and
+  `publicBridgeOp`. A batch preview leg's error gets `errorCode` the same way.
+- Panel: the code is shown as a small monospace chip next to the error text, linking to `/help/errors#<code>`. The help page
+  lists every code with its title, what it means and what to do.
+- Telegram: failure lines read `DVF-BUY-001 · <reason>`. Only the text changes; no flow, button or command.
+- MCP: execution and transfer lines carry the code; a failed tool call's error keeps its HTTP code and adds nothing new here.
+  Tools to read the catalog are #68's.
+
+## Risks
+
+- **A wrong code is worse than none.** Rules match only patterns seen in real errors; anything else is `DVF-GEN-000`, and the
+  raw text stays visible next to it. Unit tests cover each rule with a real string.
+- **Secrets in error texts.** RPC URLs carry API keys (`?api-key=`, a key in the path, `wss://`). The classifier never returns
+  the input text unredacted; `redactSecrets` cuts URLs to their host and masks key-like parameters and bearer tokens. Tests
+  check it with keys in the query, the path and a WebSocket URL.
+- **Codes are a public contract.** Once shown, a code keeps its meaning; a new case gets a new number.
+- **Behaviour.** Nothing about retries, holds or money changes: the code is display only. A rule that would need the engine to
+  act differently is a question for the owner, not part of this change.
+- **Overlap with #64.** `liquidity-status.ts` (liquidity statuses for the panel) is #64's; liquidity refusals here
+  (`low_liquidity`, `liquidity_unknown`) map to one `DVF-BUY` code and can later point to #64's status.
