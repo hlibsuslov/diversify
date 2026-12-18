@@ -292,6 +292,16 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
     const w = app.store.getWallet(input.walletId);
     if (!w) throw new HttpError(404, "not_found", "Wallet not found");
     if (w.role !== "deposit") throw new HttpError(400, "bad_wallet", "Strategies run on deposit wallets");
+    // A wallet that is a chain of another strategy's lanes is that strategy's: it splits and credits every deposit there by its own
+    // basket (lane-wallets.ts never hands such a wallet out twice), so a second strategy on it would be credited the same deposit.
+    const laneOwner = app.store.strategiesOnWallet(w.id).find((x) => x.id !== existing?.id && app.store.lanesOf(x).some((l) => l.walletId === w.id));
+    if (laneOwner)
+      throw new HttpError(
+        409,
+        "lane_wallet_taken",
+        `This wallet is a chain of the strategy '${laneOwner.name}', which has a basket on several chains: its deposits there belong to it`,
+        "Use another wallet for this strategy.",
+      );
     const d = app.chains.get(w.chain);
     const basketIds = input.allocation.mode === "basket" ? [input.allocation.basketId] : input.allocation.basketIds;
     for (const id of basketIds) {

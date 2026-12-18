@@ -281,7 +281,8 @@ Phase 2, **built** (backend; the panel is the next step):
 - Lane wallets (`engine/lane-wallets.ts`): made at strategy save and when a basket in use gains a chain, in the same transaction, from
   the same recovery phrase (the EVM account is shared by Ethereum and BNB Smart Chain; a Solana lane takes that account if its address
   is free, else the next free one). Refused: a locked vault (423), a primary wallet that isn't derived from the phrase (a vault
-  contract, an imported key), a chain this server doesn't run.
+  contract, an imported key), a chain this server doesn't run. A lane's wallet belongs to its strategy: another strategy can't be saved
+  on it (409 `lane_wallet_taken`, at create and at an edit that names it), since each deposit there is split and credited by the first.
 - Deposits (`planDeposit`): only USDT and USDC are credited on a lane wallet (other assets are recorded, never planned; the strategy's
   triggers name the coins, the same on every chain). After the strategy's share of deposits, `splitDeposit` gives each other lane its
   floored share as a credit reserved for it; the lane the money landed on takes the rest. Never split twice, whatever the shares are
