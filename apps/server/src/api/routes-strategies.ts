@@ -13,6 +13,7 @@ import {
   CHAINS,
   ChainKey,
   DEFAULT_EXECUTION_MODE,
+  DepositSplit,
   destinationOn,
   diffBasket,
   FundingSource,
@@ -56,7 +57,9 @@ import { batchCosts } from "../engine/costs.ts";
 import { foldAlternatives, holdingsInScope, nextSplit } from "../engine/allocator.ts";
 import { holdsSmallLegs } from "../engine/execution-mode.ts";
 import { returnRemovedLegs } from "../engine/basket-edit.ts";
-import { basketKeepsCash, basketTokens, creditMissedDeposits } from "../engine/planner.ts";
+import { basketKeepsCash, basketTokens, creditMissedDeposits, takesDeposit } from "../engine/planner.ts";
+import { depositParts } from "../engine/deposit-split.ts";
+import { getBridgeOp } from "../db/bridge-store.ts";
 import type { BatchPlan, RunForce } from "../engine/scheduler.ts";
 import { addressBook, inAddressBook } from "../engine/address-book.ts";
 import { ensureLaneWallets, LANE_WALLET_STATUS, LaneWalletError } from "../engine/lane-wallets.ts";
@@ -67,6 +70,7 @@ import {
   laneView,
   laneViews,
   nextBuyReason,
+  nextRunOf,
   potReason,
   releaseStrandedReservations,
   strategyChains,
@@ -438,15 +442,22 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
     const settings = app.store.getSettings();
     const routes = laneRoutes((chain) => app.chains.enabled(chain), new Set(["relay"]));
     const credits = app.store.openCredits(s.id);
+    const moving = app.store.inTransitCredits(s.id);
     const out: StrategyState["lanes"] = [];
+    // A sum of credits priced each on its own chain: null when any of them has no price.
+    const sum = async (list: { walletId: string; asset: string; amount: string }[]): Promise<number | null> => {
+      let total: number | null = 0;
+      for (const c of list) {
+        const v = await app.prices.valueUsd(chainOf(c.walletId, s), c.asset, BigInt(c.amount)).catch(() => null);
+        total = v === null || total === null ? null : total + v;
+      }
+      return total;
+    };
     for (const chain of chains) {
       const lane = app.store.lanesOf(s).find((l) => l.chain === chain);
-      let usd: number | null = 0;
-      for (const c of credits) {
-        if (c.walletId !== lane?.walletId || c.reservedForLane !== null) continue;
-        const v = await app.prices.valueUsd(chain, c.asset, BigInt(c.amount)).catch(() => null);
-        usd = v === null || usd === null ? null : usd + v;
-      }
+      const usd = await sum(credits.filter((c) => c.walletId === lane?.walletId && c.reservedForLane === null));
+      const cashUsd = await sum(credits.filter((c) => c.walletId === lane?.walletId && c.reservedForLane === CASH));
+      const inTransitUsd = await sum(moving.filter((c) => c.toChain === chain));
       // Owed to this lane: credits on other lanes' wallets reserved for it, per source chain and coin.
       const owed = new Map<string, LaneOwed>();
       for (const c of credits) {
@@ -469,6 +480,8 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
       out.push({
         chain,
         potUsd: usd,
+        cashUsd,
+        inTransitUsd,
         owed: [
           ...plan.waits,
           // Within the limit already: the lane funder moves it on its next round when the owner has allowed it.
@@ -497,6 +510,54 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
   r.get("/api/strategies", { schema: { response: { 200: z.array(Strategy) } } }, async () => Promise.all(app.store.listStrategies().map(view)));
 
   r.get("/api/strategies/:id", { schema: { params: IdParam, response: { 200: Strategy } } }, async (req) => view(strategyOr404(req.params.id)));
+
+  /**
+   * What became of a deposit, strategy by strategy: the part bought or waiting for the next buy where it landed, the stablecoin share
+   * kept there, each other lane's share held for it, moving or arrived, a deposit set aside as dust; and the strategies that were
+   * off when it came, which pick it up when turned on.
+   */
+  r.get("/api/deposits/:id/split", { schema: { params: IdParam, response: { 200: DepositSplit } } }, async (req) => {
+    const d = app.store.getDeposit(req.params.id);
+    if (!d) throw new HttpError(404, "not_found", "Deposit not found");
+    const wallet = app.store.getWallet(d.walletId);
+    const credits = app.store.depositCredits(d.id);
+    const usd = await app.scheduler.depositUsd(d);
+    const coin = (["USDT", "USDC"] as const).find((k) => laneCoinAddress(d.chain, k) === d.asset);
+    const out: DepositSplit["strategies"] = [];
+    for (const s of wallet ? app.store.strategiesOnWallet(wallet.id) : []) {
+      const own = credits.filter((c) => c.strategyId === s.id);
+      const share = usd === null ? null : Math.round(((usd * s.percentBps) / 10_000) * 100) / 100;
+      if (own.length === 0) {
+        // Off when it came: crediting on turning it on looks back to the later of its creation and the age limit (creditMissedDeposits).
+        if (s.enabled || isClosed(s) || !wallet || !takesDeposit(app.store, s, wallet, d)) continue;
+        const since = Math.max(Date.parse(s.createdAt), Date.now() - app.store.getSettings().maxDepositAgeSec * 1000);
+        const pickup = !d.simulated && Date.parse(d.detectedAt) >= since;
+        out.push({ strategyId: s.id, name: s.name, state: "paused", usd: share, parts: [], pickup, minDepositUsd: s.minDepositUsd });
+        continue;
+      }
+      const lanes = app.store.lanesOf(s);
+      const lane = lanes.find((l) => l.walletId === d.walletId);
+      const here = lane ? laneView(s, lane) : s;
+      const states = lanes.length
+        ? await laneStates(
+            s,
+            lanes.map((l) => l.chain),
+          )
+        : [];
+      const amount = own.reduce((n, c) => n + BigInt(c.amount), 0n);
+      const parts = depositParts(own, {
+        chain: d.chain,
+        amount,
+        usd: share,
+        dust: s.minDepositUsd !== null && usd !== null && usd < s.minDepositUsd,
+        transferState: (id) => getBridgeOp(app.store, id)?.state ?? null,
+        heldReason: (chain) => states.find((l) => l.chain === chain)?.owed.find((o) => o.from.chain === d.chain && o.from.coin === coin)?.reason ?? null,
+        scheduled: { reason: app.scheduler.state(here).waitingReason, nextAt: nextRunOf(app.store, here)?.toISOString() ?? null },
+      });
+      out.push({ strategyId: s.id, name: s.name, state: "credited", usd: share, parts, pickup: false, minDepositUsd: s.minDepositUsd });
+    }
+    return { depositId: d.id, strategies: out };
+  });
 
   // Whether the client named a pricing policy, itself or in the older stock rules (tradingHours): read from the body as sent,
   // since the schema fills tradingHours in when it is left out.

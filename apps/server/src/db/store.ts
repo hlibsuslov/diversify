@@ -676,6 +676,23 @@ export class Store {
   hasDepositCredit(depositId: string, strategyId: string): boolean {
     return this.db.prepare("SELECT 1 FROM credits WHERE deposit_id = ? AND strategy_id = ? LIMIT 1").get(depositId, strategyId) !== undefined;
   }
+  /** Credits moving to one of a strategy's lanes: taken by a lane transfer (`lane:<id>`) that hasn't delivered, been refunded or failed. */
+  inTransitCredits(strategyId: string): { walletId: string; asset: string; amount: string; toChain: ChainKey }[] {
+    return (
+      this.db
+        .prepare(
+          `SELECT c.wallet_id, c.asset, c.amount, c.reserved_for_lane FROM credits c JOIN bridge_ops b ON c.batch_id = 'lane:' || b.id
+           WHERE c.strategy_id = ? AND b.state NOT IN ('DELIVERED', 'SETTLED', 'FAILED')`,
+        )
+        .all(strategyId) as Row[]
+    ).map((r) => ({ walletId: String(r.wallet_id), asset: String(r.asset), amount: String(r.amount), toChain: r.reserved_for_lane as ChainKey }));
+  }
+  /** Every credit a deposit made, open or taken, with its lane reservation and what took it as stored (deposit-split.ts reads them). */
+  depositCredits(depositId: string): { strategyId: string; amount: string; reservedForLane: string | null; batchId: string | null }[] {
+    return (
+      this.db.prepare("SELECT strategy_id, amount, reserved_for_lane, batch_id FROM credits WHERE deposit_id = ? ORDER BY created_at").all(depositId) as Row[]
+    ).map((r) => ({ strategyId: String(r.strategy_id), amount: String(r.amount), reservedForLane: str(r.reserved_for_lane), batchId: str(r.batch_id) }));
+  }
   private creditRows(rows: Row[]): CreditRow[] {
     return rows.map((r) => ({
       id: String(r.id),

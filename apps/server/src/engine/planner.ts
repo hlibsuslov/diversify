@@ -28,17 +28,34 @@ export function planDeposit(store: Store, wallet: WalletRow, deposit: DepositRow
   return credited;
 }
 
+/**
+ * Whether a strategy would take a share of this deposit on this wallet if it were on (the same checks crediting makes), whether
+ * or not it is on or already credited it. What the panel says of a deposit that landed while the strategy was off.
+ */
+export function takesDeposit(store: Store, s: StrategyRow, wallet: WalletRow, deposit: DepositRow): boolean {
+  if (deposit.status !== "confirmed" || wallet.role !== "deposit") return false;
+  const lanes = store.lanesOf(s);
+  if (lanes.length > 0) return laneShareOf(store, s, lanes, wallet, deposit) !== null;
+  return s.walletId === wallet.id && singleChainShareOf(store, s, deposit) !== null;
+}
+
+/** What a strategy on one chain takes of a deposit; null when it takes none of it. */
+function singleChainShareOf(store: Store, s: StrategyRow, deposit: DepositRow): bigint | null {
+  if (basketTokens(store, s).has(deposit.asset)) return null; // never re-spend what we accumulate
+  const triggers = s.triggerAssets.map((a) => (a === "*" ? a : normalizeAsset(s.chain, a)));
+  if (!triggers.includes("*") && !triggers.includes(deposit.asset)) return null;
+  // The chain's coin on a strategy wallet pays the network fees. It funds buys only when the strategy names it
+  // explicitly; "any token" never includes it, whatever the amount (a fee top-up must not be bought with).
+  if (deposit.asset === NATIVE && !triggers.includes(NATIVE)) return null;
+  const amount = applyBps(BigInt(deposit.amount), s.percentBps);
+  return amount > 0n ? amount : null;
+}
+
 function creditStrategy(store: Store, s: StrategyRow, wallet: WalletRow, deposit: DepositRow): boolean {
   const lanes = store.lanesOf(s);
   if (lanes.length > 0) return creditLanes(store, s, lanes, wallet, deposit);
-  if (basketTokens(store, s).has(deposit.asset)) return false; // never re-spend what we accumulate
-  const triggers = s.triggerAssets.map((a) => (a === "*" ? a : normalizeAsset(s.chain, a)));
-  if (!triggers.includes("*") && !triggers.includes(deposit.asset)) return false;
-  // The chain's coin on a strategy wallet pays the network fees. It funds buys only when the strategy names it
-  // explicitly; "any token" never includes it, whatever the amount (a fee top-up must not be bought with).
-  if (deposit.asset === NATIVE && !triggers.includes(NATIVE)) return false;
-  const amount = applyBps(BigInt(deposit.amount), s.percentBps);
-  if (amount <= 0n) return false;
+  const amount = singleChainShareOf(store, s, deposit);
+  if (amount === null) return false;
   return store.addCredit({
     strategyId: s.id,
     walletId: wallet.id,
@@ -70,13 +87,8 @@ function laneCoinsOf(s: StrategyRow): Set<StableCoin> {
  * left alone. A deposit already credited, on whatever shares, is never split again.
  */
 function creditLanes(store: Store, s: StrategyRow, lanes: { chain: ChainKey; walletId: string }[], wallet: WalletRow, deposit: DepositRow): boolean {
-  if (!lanes.some((l) => l.walletId === wallet.id)) return false;
-  const coin = laneCoinOf(wallet.chain, deposit.asset);
-  if (!coin || !laneCoinsOf(s).has(coin)) return false;
-  if (basketTokens(store, s, wallet.chain).has(deposit.asset)) return false;
-  if (store.hasDepositCredit(deposit.id, s.id)) return false;
-  const amount = applyBps(BigInt(deposit.amount), s.percentBps);
-  if (amount <= 0n) return false;
+  const amount = laneShareOf(store, s, lanes, wallet, deposit);
+  if (amount === null || store.hasDepositCredit(deposit.id, s.id)) return false;
   const { shares, cash } = depositShares(store, s, lanes, wallet.chain);
   const tokensHere = (shares.find((x) => x.chain === wallet.chain)?.bps ?? 0) > cash;
   let credited = false;
@@ -102,6 +114,16 @@ function creditLanes(store: Store, s: StrategyRow, lanes: { chain: ChainKey; wal
     }
   }
   return credited;
+}
+
+/** What a strategy with lanes takes of a deposit on one of its lane wallets, before the split; null when it takes none of it. */
+function laneShareOf(store: Store, s: StrategyRow, lanes: { chain: ChainKey; walletId: string }[], wallet: WalletRow, deposit: DepositRow): bigint | null {
+  if (!lanes.some((l) => l.walletId === wallet.id)) return null;
+  const coin = laneCoinOf(wallet.chain, deposit.asset);
+  if (!coin || !laneCoinsOf(s).has(coin)) return null;
+  if (basketTokens(store, s, wallet.chain).has(deposit.asset)) return null;
+  const amount = applyBps(BigInt(deposit.amount), s.percentBps);
+  return amount > 0n ? amount : null;
 }
 
 /**

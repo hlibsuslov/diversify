@@ -17,7 +17,8 @@ export function OwedLine({ wait, chain, showSource }: { wait: LaneWait; chain: C
       {status === "never"
         ? t("strategies.lanes.never")
         : status === "ready"
-          ? t("strategies.lanes.ready")
+          ? // Within the fee limit, but it moves when the lane needs it (its next buy, its minimum batch) and transfers are on: the reason says which.
+            wait.reason || t("strategies.lanes.ready")
           : t("strategies.lanes.waits", { min: formatUsd(wait.minTransferUsd) })}
       {showSource && <> · {t("strategies.lanes.from", { coin: wait.from.coin, chain: chainShortName(wait.from.chain) })}</>}
     </p>
@@ -47,6 +48,12 @@ export function LaneState({ strategy }: { strategy: Strategy }) {
                 </span>
                 <span className="font-medium tabular-nums">{formatUsd(lane.potUsd)}</span>
               </div>
+              {(lane.inTransitUsd ?? 0) > 0 && (
+                <p className="text-xs text-muted-foreground tabular-nums">{t("strategies.lanes.inTransit", { usd: formatUsd(lane.inTransitUsd) })}</p>
+              )}
+              {(lane.cashUsd ?? 0) > 0 && (
+                <p className="text-xs text-muted-foreground tabular-nums">{t("strategies.lanes.cash", { usd: formatUsd(lane.cashUsd) })}</p>
+              )}
               {lane.owed.map((wait) => (
                 <OwedLine key={`${wait.from.chain}:${wait.from.coin}`} wait={wait} chain={lane.chain} showSource={lane.owed.length > 1} />
               ))}
