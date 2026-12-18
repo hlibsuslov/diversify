@@ -48,9 +48,11 @@ function load(store: Store, batchId: string): Loaded | null {
   const executions = store.batchExecutions(batchId);
   const forwardOf = new Map<string, ExecutionRow>();
   for (const child of store.childExecutions(executions.map((e) => e.id))) if (child.parentId && child.kind === "forward") forwardOf.set(child.parentId, child);
-  const chain = strategy?.chain ?? executions[0]?.chain;
+  // A batch of a lane other than the strategy's own was made on that lane's chain and wallet.
+  const chain = batch.plan.lane ?? strategy?.chain ?? executions[0]?.chain;
   if (!chain) return null;
-  return { batch, strategy, wallet: strategy ? store.getWallet(strategy.walletId) : null, chain, credits: store.batchCredits(batchId), executions, forwardOf };
+  const walletId = strategy ? (store.lanesOf(strategy).find((l) => l.chain === chain)?.walletId ?? strategy.walletId) : null;
+  return { batch, strategy, wallet: walletId ? store.getWallet(walletId) : null, chain, credits: store.batchCredits(batchId), executions, forwardOf };
 }
 
 /** The batch an id belongs to: a batch id, a buy of the batch, or the transfer that followed one. */

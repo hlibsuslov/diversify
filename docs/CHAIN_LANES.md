@@ -242,9 +242,9 @@ Phase 1, **built**:
 
 Phase 2, multi-chain baskets and lanes (no money moves between chains yet). Lanes follow placement: a basket's chains are where
 its assets are best bought, not a choice the owner makes first.
-- Schema v19: `baskets.chain` may be `multi`; basket items name `chain` (an item without one is on the basket's chain, so every
-  stored basket reads as before). Table `strategy_lanes (strategy_id, chain, wallet_id)`; `strategies.wallet_id` stays the
-  primary lane. `credits.reserved_for_lane`.
+- Schema v19: `baskets.chain` stays the basket's home chain (a basket is multi-chain when an item names another chain); basket
+  items name `chain` (an item without one is on the basket's chain, so every stored basket reads as before). Table
+  `strategy_lanes (strategy_id, chain, wallet_id)`; `strategies.wallet_id` stays the primary lane. `credits.reserved_for_lane`.
 - The scheduler runs once per lane on a **lane view** of the strategy (`chain`, `walletId` and a sub-basket of that chain's items,
   weights renormalized), so its code, the executor and settlement stay per chain as they are. Executions keep the strategy id.
 - `planDeposit` splits by lane shares; owed credits are visible in the strategy's state ("waits for $10 to move to BNB Smart
@@ -256,6 +256,31 @@ its assets are best bought, not a choice the owner makes first.
   are re-checked on a schedule and a row whose placement no longer passes (a market thinned) is flagged with the better option.
 - Lane shares come from the placed items; consolidation counts: a chain holding a small weight pays a lane's moving cost, so the
   placement's funding part is computed against the basket's other lanes.
+
+Phase 2, **built** (backend; the panel is the next step):
+- `baskets.chain` is the home chain, not `multi`: the stablecoin share (`cash`) and the primary wallet live there. An item on another
+  chain says so (`BasketItem.chain`, never on `cash`); a token is a chain and an address everywhere (basket validation, the diff
+  and history of a basket, holdings, statistics, the alternatives, the liquidity queue, stock pricing holds).
+- Migration v19: `credits.reserved_for_lane`; the credits guard is now (deposit, strategy, lane), so a split deposit is several
+  credits and the same part still can't be credited twice; `strategy_lanes` has a row per lane, the primary included, and only for a
+  strategy with a multi-chain basket. A single-chain strategy has no rows and runs exactly as before. A lane's wallet can't be deleted.
+- Lane wallets (`engine/lane-wallets.ts`): made at strategy save and when a basket in use gains a chain, in the same transaction, from
+  the same recovery phrase (the EVM account is shared by Ethereum and BNB Smart Chain; a Solana lane takes that account if its address
+  is free, else the next free one). Refused: a locked vault (423), a primary wallet that isn't derived from the phrase (a vault
+  contract, an imported key), forwarding (delivery per chain family is phase 6), a chain this server doesn't run.
+- Deposits (`planDeposit`): only USDT and USDC are credited on a lane wallet (other assets are recorded, never planned; the strategy's
+  triggers name the coins, the same on every chain). After the strategy's share of deposits, `splitDeposit` gives each other lane its
+  floored share as a credit reserved for it; the lane the money landed on takes the rest. Never split twice, whatever the shares are
+  by then.
+- The scheduler runs once per lane on a lane view (`engine/lanes.ts`). A lane spends only its wallet's credits that aren't owed to
+  another lane (`spendableCredits`); money owed to a lane just waits where it landed, and the strategy's state says how much, with
+  what it would take to move it. Per lane: why it waits, what its tokens are owed, its interval schedule, its holdings. The
+  configuration fingerprint is the strategy's, the same from every lane, so one edit of any chain's items replans every lane.
+- Closing a strategy with lanes only releases its pot (the money stays on each chain's wallet); a basket across chains isn't assessed
+  in one go (`POST /api/tradability` per chain). Settings: `crossChain.autoLanes` (off), `maxInTransitUsd`, `dailyTransferUsd`
+  exist and are the owner's alone; nothing reads them yet.
+- Not built: any transfer between chains, the panel's picker and lane views, delivery per chain family, paper simulation of lane
+  transfers, the plan state's per-lane view (it reads the strategy's own chain's lane).
 
 Phase 3, Relay adapter. **Built, standalone** (`apps/server/src/chains/relay/`, not wired into the engine): the quote and status
 client (`client.ts`), the pinned addresses (`contracts.ts`), the checks above (`checks.ts`, `verifyRelayQuote`, refusals carry a
