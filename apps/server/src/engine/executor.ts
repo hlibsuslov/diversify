@@ -1325,18 +1325,23 @@ export class Executor {
       // the wallet waits for it (tick()). Stored before the call, so a stop during it can't lose the mark.
       if (record.sentAt === undefined) e = this.save(e, { txs: e.txs.map((t) => (t.signed.hash === record.signed.hash ? { ...t, sentAt: Date.now() } : t)) });
     }
-    const sent = await driver.broadcast(record.signed);
+    // The signature is made and its blockhash is running out: sending goes before the buys and scans waiting for the same endpoint.
+    const sent = await withRpcPriority(0, () => driver.broadcast(record.signed));
     // A venue that lands the transaction itself (Jupiter /execute) learns its id only now: from here on that id is the transaction's hash.
     const hash = sent?.hash ?? record.signed.hash;
+    const again = record.lastBroadcastAt !== undefined;
     const txs = e.txs.map((t) =>
       t.signed.hash === record.signed.hash ? { ...t, signed: { ...t.signed, hash }, state: "submitted" as const, lastBroadcastAt: Date.now() } : t,
     );
     this.save(e, { status: "submitted", txs, ...(hash === record.signed.hash ? {} : { txHash: hash }) });
-    this.bus.log("info", "executor.broadcast", `${record.label} sent: ${hash}`, {
-      executionId: e.id,
-      chain: e.chain,
-      txHash: hash,
-    });
+    // A transaction may be sent again every few seconds (see rebroadcastMs): the first send is the event, the rest is a line a minute.
+    if (again)
+      this.bus.logThrottled(`resent:${e.id}`, 60_000, "info", "executor.resent", `${record.label} sent again: ${hash}`, {
+        executionId: e.id,
+        chain: e.chain,
+        txHash: hash,
+      });
+    else this.bus.log("info", "executor.broadcast", `${record.label} sent: ${hash}`, { executionId: e.id, chain: e.chain, txHash: hash });
   }
 
   private async track(e: ExecutionRow): Promise<void> {
@@ -1369,7 +1374,19 @@ export class Executor {
     if (status.state === "pending") {
       // A tx persisted as "signed" may never have reached the network (crash right after signing); broadcast() re-checks the switches first.
       if (record.state === "signed") return this.broadcast(e, record);
-      if (Date.now() - (record.lastBroadcastAt ?? 0) > REBROADCAST_MS) await this.broadcast(e, record).catch(() => undefined);
+      // The same signed bytes, so at most one of the sends can ever land; the tx is only given up on once its blockhash is gone (below).
+      // A venue that lands it itself (Jupiter /execute) is asked at the default pace: the driver's interval is for sending to the network.
+      const every = record.signed.order ? REBROADCAST_MS : (driver.rebroadcastMs ?? REBROADCAST_MS);
+      if (Date.now() - (record.lastBroadcastAt ?? 0) > every) {
+        await this.broadcast(e, record).catch((err: unknown) => {
+          // Tried again on the next tick; said once a minute so a rate-limited node shows in the log instead of looking like a silent chain.
+          this.bus.logThrottled(`resend:${e.id}`, 60_000, "warn", "executor.rebroadcast", `${record.label} could not be sent again: ${errorMessage(err)}`, {
+            executionId: e.id,
+            chain: e.chain,
+            txHash: record.signed.hash,
+          });
+        });
+      }
       return;
     }
     if (status.state === "expired") {
