@@ -1,0 +1,112 @@
+# MCP: more capabilities, stricter rules (#68)
+
+Status: design, 2026-12-18. Read tools, resources, prompts, annotations, error codes and the API-key audit are built in the same
+branch; the owner-confirmation part waits for the owner's decision (end of this file, and `docs/tasks/QUESTIONS.md`).
+
+## Sources checked (2026-12-18)
+
+- Specification, current version `2026-07-28`: <https://modelcontextprotocol.io/specification/latest>,
+  [versioning](https://modelcontextprotocol.io/specification/versioning),
+  [tools](https://modelcontextprotocol.io/specification/latest/server/tools),
+  [resources](https://modelcontextprotocol.io/specification/latest/server/resources),
+  [prompts](https://modelcontextprotocol.io/specification/latest/server/prompts),
+  [authorization](https://modelcontextprotocol.io/specification/latest/basic/authorization).
+- TypeScript SDK in use: `@modelcontextprotocol/sdk` 1.32.2 (its `LATEST_PROTOCOL_VERSION` is `2025-11-25`; it negotiates down
+  with clients). Docs: Context7 `/modelcontextprotocol/typescript-sdk` at 1.32.2, and the SDK's own `spec.types.d.ts`.
+
+What matters here:
+
+| Topic | Rule | Here |
+|---|---|---|
+| `inputSchema` | JSON Schema object; no parameters: `{type: object}` | zod shapes, converted by the SDK |
+| `outputSchema` | optional; when given, `structuredContent` MUST conform; text SHOULD also carry it | new tools declare one; the SDK validates every non-error result against it |
+| Annotations | hints only, untrusted unless the server is trusted. Defaults: `readOnlyHint` false, `destructiveHint` true, `idempotentHint` false, `openWorldHint` true | every tool sets all four explicitly (a test checks) |
+| Errors | input validation and execution failures are tool results with `isError: true` (the model can fix them); unknown tool or malformed request are JSON-RPC errors | `isError` + `structuredContent.error` with a stable code, a DVF code where one applies, `retryable`, `nextAction` |
+| Resources | `resources/list`, `resources/read`, templates (RFC 6570); unknown resource is `-32602` | guide, error-code catalog, strategies, baskets |
+| Prompts | user-controlled; `prompts/get` with arguments | design, review, diagnose a failure, review lanes |
+| Authorization | OAuth applies to HTTP transports only; a stdio server SHOULD take credentials from the environment | stdio, `DIVERSIFY_API_KEY`; scopes are the server's |
+| `tools/list` | may differ by the authorization presented | tools above the key's scope are hidden |
+
+## What exists
+
+`apps/mcp` is a stdio client of the HTTP API (no keys, no database, no chain access). About 70 tools, one guide resource, two
+prompts. Every result has a text summary and `structuredContent`; third-party text is marked untrusted. The server decides what a
+key may do (`apps/server/src/api/http.ts`): scopes `read` < `control` < `admin`, an `OWNER_ONLY` list no key passes, and
+`requireOwner` in routes. New keys default to `read` in the panel.
+
+## Gaps
+
+1. The panel shows things the MCP can't read: a strategy's lanes (wallet per chain, pot and what is owed per lane), lane
+   transfers (bridge operations) and what can be bridged, the error-code catalog, the next deposit's split, a batch's money path,
+   a basket's edit history.
+2. No `outputSchema` anywhere; the shape of `structuredContent` is implicit.
+3. Annotations: tools that sign transactions (`run_strategy_now`, `execute_run`) say `openWorldHint: false`.
+4. Tool errors carry the API's code (`plan_changed`, `vault_locked`) but not the public DVF code.
+5. A `read` key still sees every write tool in `tools/list` and learns of the refusal only by calling.
+6. Writes made with an API key leave no common audit trail (the vault and settings keep their own `*.audit` events).
+7. "Confirmation" of a money-moving step is the agent's word: `confirm_run` with `acknowledgeLive` trusts the agent to have
+   asked. Nothing proves the owner saw it.
+
+## Plan (this branch)
+
+- **Read tools** (scope `read`, `READ_ONLY`): `list_strategy_lanes`, `list_lane_transfers`, `get_lane_transfer`,
+  `get_cross_chain_capabilities`, `lookup_error_code` (offline: the catalog and the classifier from `packages/shared`),
+  `preview_next_split`, `get_activity_trace`, `list_basket_changes`. Each with an exact `outputSchema`.
+- **Resources**: `diversify://guide` (existing), `diversify://error-codes` and `diversify://error-codes/{code}`,
+  `diversify://strategies`, `diversify://strategies/{id}`, `diversify://baskets`. JSON for data, markdown for the guide.
+- **Prompts**: `diagnose_failure` (a DVF code or an execution id), `review_lanes` (a strategy).
+- **Errors**: `structuredContent.error.dvfCode` and the code's title and action in the text when the failure maps to one
+  (never `DVF-GEN-000`).
+- **Annotations**: a `SPENDS` preset (`openWorldHint: true`) for the tools that sign; a test that every tool states all four hints
+  and that read-named tools are read-only.
+- **Scope-aware listing**: each tool states the least scope the server accepts. At start the MCP reads `/api/whoami` and disables
+  the tools above the key's scope; if the server is not up yet, only `read` tools are on until `get_permissions` succeeds. The
+  server still decides; hiding only saves the agent a refused call.
+- **Audit**: the server logs every API-key request that is not a read (`apikey.audit`, category security): key id, scope,
+  method, path, status. Bodies are not logged (they may carry addresses and amounts the event log doesn't need).
+- **Agent rules** at the top of the guide resource and in `apps/mcp/README.md` (a test keeps them equal).
+
+Still not covered, deliberately: the activity feed and funding sources (the panel's lists; `list_executions`, `list_deposits` and
+`preflight_strategy` give the same facts), and `outputSchema` on the older tools (their data is the API's own schema; adding them
+one by one is safe, all at once is a large diff).
+
+## Permission model
+
+| Action | Who | How it is enforced |
+|---|---|---|
+| Read anything, quote, preview, dry runs | any key (`read`) | server: GET and the read POSTs in `apiKeyAllowed` |
+| Strategy on/off, emergency stop on | `control` | server |
+| Configure baskets, strategies, settings; one-time runs; run a pot now | `admin` | server; audited (`apikey.audit`) |
+| Live mode, cross-chain switch, bridges and lane-transfer recovery, withdrawals, convert and send, address book, keys, vault, providers, primary wallets | owner only, in the panel | `OWNER_ONLY` / `requireOwner`: 403 for every key (money rule 2) |
+| Transfer between the owner's wallets | agent asks (`request_wallet_transfer`), owner approves in the panel | existing transfer requests |
+
+Money rule 2 holds: no key scope turns on live trading or cross-chain transfers, and nothing in this branch adds a route an API
+key can reach that moves money.
+
+## Owner confirmation for money and settings (proposal, not built)
+
+The task asks that anything that moves money or changes settings needs the owner's explicit confirmation. Today an `admin` key
+can, without the owner seeing it: `run_strategy_now`, `prepare_run` → `confirm_run` → `execute_run` (in live mode too, the agent
+sets `acknowledgeLive`), `close_strategy` (moves a pot), `update_settings`, `update_strategy`, `replan_strategy` (apply).
+
+Proposal: **action requests**, the transfer-request pattern made general.
+
+1. A gated route called with an API key does not act: it stores a pending action (kind, the exact request body, the hash of the
+   plan it would run, the key id, expiry 15 min) and answers `202 {actionId, status: "pending_owner"}`.
+2. The owner sees it in the panel (and Telegram), with the plan in plain words, and approves or rejects. Approving re-checks
+   everything (mode, kill switch, the plan hash) and runs the same code path the owner's own click runs.
+3. The MCP polls `get_action_status`. The tool says "waiting for the owner", never "done".
+4. Both decisions are `apikey.audit` events.
+
+Which actions to gate is the owner's decision:
+
+- A. Gate only what spends in live mode (`execute_run`, `run_strategy_now` when live). Paper stays as today.
+- B. A plus every settings change (`update_settings`, `update_strategy` on an enabled strategy, `close_strategy`, replan apply).
+- C. Every `admin` write.
+
+Recommendation: B. Paper runs and drafts stay fast for designing with an agent; anything that can spend real money or change
+limits waits for one tap. The `control` scope (on/off, emergency stop) stays immediate: stopping must never wait.
+
+Risks: an agent loop that expects an immediate result (the tool must say clearly that it waits); a pending action approved
+after the world changed (approval re-checks the plan hash, as `execute_run` does today); notification noise (one Telegram
+message per request, collapsed when several arrive).
