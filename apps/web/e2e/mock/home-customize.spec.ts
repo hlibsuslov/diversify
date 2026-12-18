@@ -40,6 +40,7 @@ test("customize: reorder by keyboard, resize, hide and bring back; Done saves an
   const deposits = dialog.locator('[data-tile="deposits"]');
   await deposits.getByRole("radio", { name: t("home.customize.wide") }).click();
   await expect(deposits).toHaveAttribute("data-place", "full");
+  await expect(deposits.getByRole("radio", { name: t("home.customize.wide") })).toHaveAttribute("data-selected", "");
 
   // Hidden blocks wait in the catalog and come back once.
   await dialog.getByRole("button", { name: t("home.customize.hide", { name: name("holdings") }) }).click();
@@ -115,6 +116,106 @@ test("customize: a tile dragged by its grip moves, and Escape during the drag pu
   await page.mouse.up();
   expect(await tileOrder(page)).toEqual(["status", "recent", "deposits", "holdings", "strategies", "network"]);
   await expect(dialog.getByRole("button", { name: t("home.customize.undo") })).toBeEnabled();
+});
+
+test("customize: the overlay follows the pointer across columns and one drag creates one undo step", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 1100 });
+  await page.goto("/");
+  const dialog = await openCustomize(page);
+  const tile = dialog.locator('[data-tile="deposits"]');
+  const original = (await tile.boundingBox())!;
+  const grip = (await tile.locator('[data-act="grip"]').boundingBox())!;
+  const neighbour = (await dialog.locator('[data-tile="holdings"]').boundingBox())!;
+  const x = grip.x + grip.width / 2;
+  const y = grip.y + grip.height / 2;
+  const boundary = (original.x + original.width + neighbour.x) / 2;
+  const undo = dialog.getByRole("button", { name: t("home.customize.undo") });
+
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(boundary + 24, y, { steps: 10 });
+  await expect(tile).toHaveAttribute("data-drop-slot", "");
+  await expect(tile).toHaveAttribute("data-place", "right");
+  const overlay = page.locator("[data-drag-overlay]");
+  await expect(overlay).toBeVisible();
+  const lifted = (await overlay.boundingBox())!;
+  expect(lifted.width).toBeCloseTo(original.width, 0);
+  expect(lifted.height).toBeCloseTo(original.height, 0);
+  expect(lifted.x - original.x).toBeCloseTo(boundary + 24 - x, 0);
+  await page.mouse.move(boundary - 3, y);
+  await page.mouse.move(boundary + 3, y);
+  await expect(tile).toHaveAttribute("data-place", "right");
+  await expect(undo).toBeDisabled();
+  expect(await page.evaluate(() => localStorage.getItem("diversify-home-layout"))).toBeNull();
+
+  await page.mouse.up();
+  await expect(overlay).toHaveCount(0);
+  await expect(undo).toBeEnabled();
+  await undo.click();
+  await expect(undo).toBeDisabled();
+  await expect(tile).toHaveAttribute("data-place", "left");
+});
+
+test("customize: the block library filters and adds on a 360px screen", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 720 });
+  await page.goto("/");
+  const dialog = await openCustomize(page);
+  const search = dialog.getByRole("searchbox");
+  await search.fill(name("gas"));
+  await expect(dialog.locator("[data-avail]")).toHaveCount(1);
+  await dialog.getByRole("button", { name: t("home.customize.add", { name: name("gas") }) }).click();
+  await expect(dialog.locator('[data-tile="gas"]')).toBeVisible();
+  await expect(dialog.locator('[data-avail="gas"]')).toHaveCount(0);
+  expect(await dialog.evaluate((el) => el.scrollWidth)).toBeLessThanOrEqual(360);
+});
+
+test("customize: a full-width block can move past compact rows while the canvas scrolls", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 650 });
+  await page.goto("/");
+  const dialog = await openCustomize(page);
+  const canvas = dialog.locator("[data-customize-pane]");
+  const status = canvas.locator('[data-tile="status"]');
+  const grip = (await status.locator('[data-act="grip"]').boundingBox())!;
+  const edge = (await canvas.boundingBox())!;
+  await expect(status.getByRole("radiogroup")).toHaveCount(0);
+
+  await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(edge.x + edge.width / 2, edge.y + edge.height - 4);
+  await expect.poll(() => canvas.evaluate((el) => el.scrollTop)).toBeGreaterThan(50);
+  const overlay = page.locator("[data-drag-overlay]");
+  const before = (await overlay.boundingBox())!;
+  await expect.poll(() => tileOrder(page)).toEqual(["deposits", "holdings", "strategies", "recent", "network", "status"]);
+  expect((await overlay.boundingBox())?.y).toBeCloseTo(before.y, 0);
+  await page.mouse.up();
+  await expect(overlay).toHaveCount(0);
+  await expect(status).toHaveAttribute("data-place", "full");
+  expect(await tileOrder(page)).toEqual(["deposits", "holdings", "strategies", "recent", "network", "status"]);
+});
+
+test("customize: scrolling during a drag updates the preview and dropping over the footer cancels it", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 650 });
+  await page.goto("/");
+  const dialog = await openCustomize(page);
+  const canvas = dialog.locator("[data-customize-pane]");
+  const status = canvas.locator('[data-tile="status"]');
+  const grip = (await status.locator('[data-act="grip"]').boundingBox())!;
+  const area = (await canvas.boundingBox())!;
+
+  await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(area.x + area.width / 4, area.y + area.height / 2);
+  await expect(status).toHaveAttribute("data-drop-slot", "");
+  const before = await tileOrder(page);
+  await page.mouse.wheel(0, 250);
+  await expect.poll(() => canvas.evaluate((el) => el.scrollTop)).toBeGreaterThan(50);
+  await expect.poll(() => tileOrder(page)).not.toEqual(before);
+
+  await page.mouse.move(area.x + area.width / 4, area.y + area.height + 15);
+  await page.mouse.up();
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByRole("button", { name: t("home.customize.undo") })).toBeDisabled();
+  expect(await tileOrder(page)).toEqual(["status", "deposits", "holdings", "strategies", "recent", "network"]);
 });
 
 test("customize: a layout saved by an older version keeps its blocks, order and sizes; hidden ones stay hidden", async ({ page }) => {

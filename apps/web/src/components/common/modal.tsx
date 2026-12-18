@@ -29,13 +29,14 @@ interface ModalProps {
   tabs?: { value: string; onValueChange: (value: string) => void };
   children: ReactNode;
   bodyClassName?: string;
+  footerClassName?: string;
 }
 
 /**
  * Centered dialog for every form and detail view: fixed header and footer, scrolling body.
  * Details and editors never slide in from the side.
  */
-export function Modal({ open, onOpenChange, title, description, size = "lg", toolbar, footer, tabs, children, bodyClassName }: ModalProps) {
+export function Modal({ open, onOpenChange, title, description, size = "lg", toolbar, footer, tabs, children, bodyClassName, footerClassName }: ModalProps) {
   const t = useT();
   // A dialog opened from a button, not from a DialogTrigger, has no trigger to give focus back to: remember what had it.
   const opener = useRef<HTMLElement | null>(null);
@@ -43,7 +44,7 @@ export function Modal({ open, onOpenChange, title, description, size = "lg", too
     <>
       {toolbar && <div className="shrink-0 border-b px-4 py-2">{toolbar}</div>}
       <div className={cn("min-h-0 flex-1 overflow-y-auto p-4", bodyClassName)}>{children}</div>
-      {footer && <DialogFooter className="mx-0 mb-0 flex-wrap items-center rounded-b-xl max-sm:rounded-none">{footer}</DialogFooter>}
+      {footer && <DialogFooter className={cn("mx-0 mb-0 flex-wrap items-center rounded-b-xl max-sm:rounded-none", footerClassName)}>{footer}</DialogFooter>}
     </>
   );
   return (
