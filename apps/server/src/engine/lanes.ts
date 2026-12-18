@@ -1,4 +1,4 @@
-import { basketChains, destinationOn, subBasket, type Basket, type ChainKey } from "@diversify/shared";
+import { basketChains, destinationOn, laneCoinAddress, normalizeAsset, StableCoin, subBasket, type Basket, type ChainKey } from "@diversify/shared";
 import type { Store, StrategyRow } from "../db/store.ts";
 
 /**
@@ -45,6 +45,26 @@ function laneDestination(s: Pick<StrategyRow, "chain" | "destination">, chain: C
 /** The views of every lane of a strategy, the primary first; empty for a strategy on one chain. */
 export function laneViews(store: Store, s: StrategyRow): StrategyRow[] {
   return store.lanesOf(s).map((lane) => laneView(s, lane));
+}
+
+/** The lane of a strategy whose wallet this is, as a view; null when the wallet is not one of its lanes (nothing for a strategy on one chain). */
+export function laneOfWallet(store: Store, s: StrategyRow, walletId: string): StrategyRow | null {
+  return laneViews(store, s).find((v) => v.walletId === walletId) ?? null;
+}
+
+/**
+ * The assets a strategy's trigger list names, as they are on `chain`. On the strategy's own chain they are the list; on another
+ * lane's chain only the stablecoins that exist there (the same coin by name), the one money a lane is paid in, and nothing for a
+ * coin the chain doesn't have. "Any token" (`*`) stays as it is.
+ */
+export function triggerAssetsOn(s: Pick<StrategyRow, "chain" | "triggerAssets" | "primary">, chain: ChainKey): string[] {
+  const home = s.primary?.chain ?? s.chain;
+  return s.triggerAssets.flatMap((t) => {
+    if (t === "*" || chain === home) return [t === "*" ? t : normalizeAsset(chain, t)];
+    const coin = StableCoin.options.find((c) => laneCoinAddress(home, c) === normalizeAsset(home, t));
+    const there = coin ? laneCoinAddress(chain, coin) : null;
+    return there ? [there] : [];
+  });
 }
 
 /** The same lane of the strategy as it is stored now (what a plan made on a view is checked against before it is committed). */
