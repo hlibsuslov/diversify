@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { CASH, type LiquidityAdvice, type Strategy } from "@diversify/shared";
 import { adviceText, DEFAULT_BATCH_USD, parseBatch, rowAdvice, rowTokens, typicalBatchUsd } from "../src/features/baskets/basket-liquidity.ts";
 import type { WeightRow } from "../src/features/baskets/weight-math.ts";
-import { liquidityPollMs, liquidityTokens, type LiquidityView } from "../src/hooks/use-liquidity.ts";
+import { liquidityPollMs, liquidityTokens, lookupChunks, lookupState, type LiquidityView } from "../src/hooks/use-liquidity.ts";
 import { setLocale, TRANSLATORS } from "../src/lib/i18n/core.ts";
 
 const t = TRANSLATORS.en;
@@ -189,5 +189,26 @@ describe("advice text", () => {
 
   it("names the smallest buy the network fee allows", () => {
     expect(adviceText(advice({ code: "below_fee_minimum", buyUsd: 4, boundUsd: 10 }), t, false)).toBe("One buy ≈ $4: network fees need $10+: buy less often");
+  });
+});
+
+describe("a picker's liquidity lookup (issue #65)", () => {
+  const addr = (i: number) => `0x${i.toString(16).padStart(40, "0")}`;
+  it("asks 40 tokens a request, each token once, with no buy size", () => {
+    const tokens = Array.from({ length: 95 }, (_, i) => ({ chain: "bsc" as const, address: addr(i % 90) }));
+    const chunks = lookupChunks(tokens);
+    expect(chunks.map((c) => c.length)).toEqual([40, 40, 10]);
+    expect(chunks.flat().every((c) => c.buyUsd === undefined)).toBe(true);
+  });
+  it("reads a token's state from its request: waiting, failed or answered", () => {
+    const chunks = lookupChunks([
+      { chain: "bsc", address: A },
+      { chain: "bsc", address: B },
+    ]);
+    expect(lookupState(chunks, [{ isPending: true, isError: false }], "bsc", A)).toBe("loading");
+    expect(lookupState(chunks, [{ isPending: false, isError: true }], "bsc", B)).toBe("failed");
+    expect(lookupState(chunks, [{ isPending: false, isError: false }], "bsc", A)).toBe("ready");
+    // A token no request asked about is not claimed either way.
+    expect(lookupState(chunks, [{ isPending: false, isError: false }], "bsc", addr(7))).toBe("failed");
   });
 });

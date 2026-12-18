@@ -1565,6 +1565,7 @@ export const en = {
     measuring: "Measuring…",
     unknown: "Not measured",
     stale: "Outdated",
+    failed: "Couldn't check",
     beyond: "Untested above {usd}",
     upTo: "up to {usd}",
     max: "{usd} max",

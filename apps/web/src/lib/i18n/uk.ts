@@ -1567,6 +1567,7 @@ export const uk: typeof en = {
     measuring: "Вимірюємо…",
     unknown: "Не виміряно",
     stale: "Застаріло",
+    failed: "Не вдалося перевірити",
     beyond: "Не перевірено вище {usd}",
     upTo: "до {usd}",
     max: "макс. {usd}",

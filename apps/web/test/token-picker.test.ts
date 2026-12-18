@@ -11,6 +11,7 @@ import {
   matchesText,
   nativeMatch,
   optionsOf,
+  pickerGroups,
   readRecent,
   rememberRecent,
   sectionQuery,
@@ -235,5 +236,17 @@ describe("issuers (issue #65)", () => {
     expect(tokenIssuer(token("XAUt0", { address: "0x21caef8a43163eea865baee23b9c2e327696a3bf" }))).toBe("tether");
     expect(tokenIssuer(token("XAUt0"))).toBeNull();
     expect(tokenIssuer(token("CAKE"))).toBeNull();
+  });
+});
+
+describe("when the list is grouped by kind (issue #65 review)", () => {
+  const usdt = token("USDT", { address: "0x55d398326f99059ff775485246999027b3197955" });
+  const usdtPeg = token("USDTX");
+  it("groups everything at once only without a search: a search keeps the closest match first", () => {
+    const entries = buildEntries([usdt, usdtPeg]);
+    expect(pickerGroups(entries, { section: "all", q: "" }).map((g) => g.kind)).toEqual(["crypto", "stablecoin"]);
+    const searched = pickerGroups(entries, { section: "all", q: "usdt" });
+    expect(searched).toEqual([{ kind: null, entries }]);
+    expect(pickerGroups(entries, { section: "stocks", q: "" })).toEqual([{ kind: null, entries }]);
   });
 });
