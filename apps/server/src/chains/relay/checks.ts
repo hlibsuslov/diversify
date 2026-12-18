@@ -135,7 +135,9 @@ const ATA_CREATE = 0;
 const ATA_CREATE_IDEMPOTENT = 1;
 const CB_SET_LIMIT = 2;
 const CB_SET_PRICE = 3;
+/** What the runtime gives each instruction when no limit is set, and the most one transaction may have. */
 const DEFAULT_COMPUTE_UNITS = 200_000n;
+const MAX_COMPUTE_UNITS = 1_400_000n;
 const PPM = 1_000_000n;
 
 /**
@@ -496,9 +498,18 @@ async function checkSolanaSteps(steps: RelayQuote["steps"], m: Move, orderId: He
     system_program: SOLANA_PROGRAMS.system,
   };
 
-  let limit = DEFAULT_COMPUTE_UNITS;
+  // The units the priority fee is priced on: the limit the transaction names, else what the runtime gives it (200,000 per instruction
+  // that is not a budget one, at most 1,400,000), so a price can't hide behind a limit that was left out.
+  let limit: bigint | null = null;
   let microLamports = 0n;
   let deposits = 0;
+  let creates = 0;
+  let work = 0n;
+  const once = (count: number, what: string) => {
+    if (count > 1) refuse("unexpected_instruction", `The transaction has more than one ${what}`);
+  };
+  let limits = 0;
+  let prices = 0;
   const instructions: VerifiedSolanaInstruction[] = [];
   for (const ix of item.data.instructions) {
     const data = hexToBytes(`0x${ix.data}`);
@@ -508,9 +519,13 @@ async function checkSolanaSteps(steps: RelayQuote["steps"], m: Move, orderId: He
     switch (ix.programId) {
       case SOLANA_PROGRAMS.computeBudget:
         if (keys.length !== 0) return refuse("unexpected_instruction", "A compute-budget instruction names accounts");
-        if (data[0] === CB_SET_LIMIT && data.length === 5) limit = u32le(data, 1);
-        else if (data[0] === CB_SET_PRICE && data.length === 9) microLamports = u64le(data, 1);
-        else return refuse("unexpected_instruction", `Unexpected compute-budget instruction ${data[0] ?? "(empty)"}: only a limit and a price are allowed`);
+        if (data[0] === CB_SET_LIMIT && data.length === 5) {
+          once(++limits, "compute-budget limit");
+          limit = u32le(data, 1);
+        } else if (data[0] === CB_SET_PRICE && data.length === 9) {
+          once(++prices, "compute-budget price");
+          microLamports = u64le(data, 1);
+        } else return refuse("unexpected_instruction", `Unexpected compute-budget instruction ${data[0] ?? "(empty)"}: only a limit and a price are allowed`);
         break;
       case SOLANA_PROGRAMS.associatedToken: {
         // Opening the wallet's own account for the coin it spends: nothing else is a reason for this program to appear.
@@ -518,10 +533,13 @@ async function checkSolanaSteps(steps: RelayQuote["steps"], m: Move, orderId: He
         const own = [m.user, userAta, m.user, m.originCoin.address, SOLANA_PROGRAMS.system, SOLANA_PROGRAMS.token];
         if (!create || keys.length !== own.length || own.some((key, i) => keys[i] !== key))
           return refuse("unexpected_instruction", "An associated-token instruction does anything but open the source wallet's own account for the origin coin");
+        once(++creates, "associated-token instruction");
+        work++;
         break;
       }
       case SOLANA_PROGRAMS.relayDepository: {
         deposits++;
+        work++;
         if (keys.length !== DEPOSIT_KEYS.length) return refuse("bad_accounts", "The Relay instruction does not have the accounts of deposit_token");
         for (const [i, want] of DEPOSIT_KEYS.entries()) {
           const key = ix.keys[i];
@@ -542,7 +560,8 @@ async function checkSolanaSteps(steps: RelayQuote["steps"], m: Move, orderId: He
     instructions.push({ programId: ix.programId, keys: ix.keys.map((k) => ({ ...k })), data });
   }
   if (deposits !== 1) return refuse("unexpected_instruction", `Expected exactly one Relay deposit instruction, found ${deposits}`);
-  if ((microLamports * limit) / PPM > m.maxPriorityLamports)
+  const units = limit ?? (work * DEFAULT_COMPUTE_UNITS < MAX_COMPUTE_UNITS ? work * DEFAULT_COMPUTE_UNITS : MAX_COMPUTE_UNITS);
+  if ((microLamports * units) / PPM > m.maxPriorityLamports)
     return refuse("priority_fee", "The compute-budget price and limit pay a priority fee above the allowed maximum");
   return [{ family: "svm", id: "deposit", instructions }];
 }

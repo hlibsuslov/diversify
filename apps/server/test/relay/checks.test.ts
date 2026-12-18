@@ -631,6 +631,52 @@ describe("Solana origin: one deposit instruction", () => {
     );
   });
 
+  it("bounds the priority fee by what the transaction may use when it names no limit, and allows each budget instruction once", async () => {
+    const CB = "ComputeBudget111111111111111111111111111111";
+    const u32 = (n: number) => [n & 255, (n >> 8) & 255, (n >> 16) & 255, (n >>> 24) & 255];
+    const u64 = (n: number) => [...u32(n % 2 ** 32), ...u32(Math.floor(n / 2 ** 32))];
+    const budget = (data: number[]) => (q: RelayQuote) =>
+      void solanaTx(q).instructions.unshift({ programId: CB, keys: [], data: Buffer.from(data).toString("hex") });
+    const create = (q: RelayQuote) =>
+      void solanaTx(q).instructions.unshift({
+        programId: "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL",
+        keys: [
+          move.user,
+          keyAt(q, 5).pubkey,
+          move.user,
+          move.originCurrency,
+          "11111111111111111111111111111111",
+          "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+        ].map((pubkey, i) => ({ pubkey, isSigner: i === 0, isWritable: i < 2 })),
+        data: "01",
+      });
+    // No limit: the runtime gives 200,000 units per instruction (at most 1,400,000), so two instructions may use 400,000 and the fee is
+    // priced on that. 400,000 micro-lamports a unit over 400,000 units is 160,000 lamports, above the 100,000 allowed.
+    refused(
+      await run(f, (q) => {
+        create(q);
+        budget([3, ...u64(400_000)])(q);
+      }),
+      "priority_fee",
+    );
+    // The same price over the deposit alone (200,000 units, 80,000 lamports) is within the allowance.
+    expect((await run(f, budget([3, ...u64(400_000)]))).ok).toBe(true);
+    // A limit that is named is the limit.
+    expect(
+      (
+        await run(f, (q) => {
+          create(q);
+          budget([2, ...u32(200_000)])(q);
+          budget([3, ...u64(400_000)])(q);
+        })
+      ).ok,
+    ).toBe(true);
+    // Each instruction of the budget program once, and one account opened.
+    refused(await run(f, (q) => (budget([2, ...u32(100_000)])(q), budget([2, ...u32(1_400_000)])(q))), "unexpected_instruction", /more than one/);
+    refused(await run(f, (q) => (budget([3, ...u64(1)])(q), budget([3, ...u64(2)])(q))), "unexpected_instruction", /more than one/);
+    refused(await run(f, (q) => (create(q), create(q))), "unexpected_instruction", /more than one/);
+  });
+
   it("takes the wallet opening its own account for the coin it spends, and nothing else of the associated-token program", async () => {
     const ata = (q: RelayQuote) => keyAt(q, 5).pubkey;
     const create = (q: RelayQuote, patch: (keys: string[]) => void, data = "01") => {
