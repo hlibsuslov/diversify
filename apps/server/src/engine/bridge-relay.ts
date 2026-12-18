@@ -40,6 +40,15 @@ export const LANE_QUOTE_MAX_AGE_MS = 10 * 60_000;
 /** How far above its quote a fill may be (a solver paying a little more than quoted): anything beyond is not this transfer. */
 const ARRIVAL_SLACK_PCT = 1;
 
+/**
+ * The most a transfer can pay out: a fill, or a refund that lands on the destination chain, up to its quote and a little over; a
+ * refund on the source chain up to what was sent. Applies to what Relay's status leads to and to what the owner states alike.
+ */
+export function payoutCeiling(op: Pick<BridgeOpRow, "amount" | "plan">, kind: "fill" | "refund"): bigint {
+  if (kind === "refund") return BigInt(op.amount);
+  return (BigInt(op.plan.lane?.quote.outAmount ?? "0") * BigInt(100 + ARRIVAL_SLACK_PCT)) / 100n;
+}
+
 /** What a transfer asks of Relay and what its quote is verified against: the operation's own fields, never the quote's. */
 export function relayMoveOf(i: {
   sourceChain: ChainKey;
@@ -184,14 +193,19 @@ export class RelayBridgeAdapter implements BridgeAdapter {
         error: `Relay reports that the transfer failed${status.failReason ? ` (${status.failReason})` : ""} and has not refunded it`,
       };
     if (status.status !== "success" && status.status !== "refund") return { state: "pending" };
-    const refund = status.status === "refund";
-    // Not believed until the monitor shows the money on the wallet that should have it.
-    const hit = this.paidBy(op.id, refund ? op.sourceWalletId : op.destWalletId, refund ? op.sourceAsset : op.destAsset, status.txHashes ?? []);
+    const hashes = status.txHashes ?? [];
+    // Not believed until the monitor shows the money on the wallet that should have it. A refund goes back to the source wallet; the
+    // order also names a refund on the destination chain (to the destination wallet, in its coin), which is money of the strategy that
+    // is already where the transfer was going: it is credited as an arrival, without the fill's floor.
+    const onSource = status.status === "refund" ? this.paidBy(op.id, op.sourceWalletId, op.sourceAsset, hashes) : null;
+    const onDest = onSource ? null : this.paidBy(op.id, op.destWalletId, op.destAsset, hashes);
+    const hit = onSource ?? onDest;
     if (!hit) return { state: "pending" };
-    if (!refund && hit.amount < BigInt(lane.quote.minOut))
+    const refund = onSource !== null;
+    if (status.status === "success" && hit.amount < BigInt(lane.quote.minOut))
       return { state: "mismatch", error: `The destination wallet received ${hit.amount}, below the order's floor of ${lane.quote.minOut}` };
     // Never more than the transfer can pay: a status naming someone's larger deposit is not this transfer's money.
-    const ceiling = refund ? BigInt(op.amount) : (BigInt(lane.quote.outAmount) * BigInt(100 + ARRIVAL_SLACK_PCT)) / 100n;
+    const ceiling = payoutCeiling(op, refund ? "refund" : "fill");
     if (hit.amount > ceiling)
       return { state: "mismatch", error: `The ${refund ? "refund" : "fill"} Relay names paid ${hit.amount}, more than this transfer can pay (${ceiling})` };
     return { state: refund ? "refunded" : "arrived", amount: hit.amount, txHash: hit.txHash };

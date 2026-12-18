@@ -5,6 +5,7 @@ import {
   normalizeAsset,
   type BridgeCapabilities,
   type BridgeOpCreate,
+  type BridgeOpResolve,
   type BridgePlan,
   type BridgeState,
   type ChainKey,
@@ -27,7 +28,8 @@ import { backoffMs } from "../lib/backoff.ts";
 import { VaultLockedError, walletAad, type Vault } from "../vault/vault.ts";
 import { BridgeRefusal, SourceRefusal, type BridgeAdapter, type BridgeWallets } from "./bridge-cctp.ts";
 import type { EventBus } from "./events.ts";
-import { ignoreLanePayout, releaseHeldDeposits } from "./lane-holds.ts";
+import { payoutCeiling } from "./bridge-relay.ts";
+import { HELD_NOTE, ignoreLanePayout, releaseHeldDeposits } from "./lane-holds.ts";
 
 /**
  * Bridge operations: one transfer of USDC from burn to delivery, kept as a persisted state machine (BRIDGE_TRANSITIONS).
@@ -371,6 +373,73 @@ export class BridgeEngine {
     return this.startBuy(op, buy, ["REQUOTE_REQUIRED"]);
   }
 
+  /**
+   * The owner settles a lane transfer that stopped for them: what became of its money (BridgeOpResolve). A fill or a refund is
+   * credited exactly as the stepper would have, from the deposit the monitor holds for it (named by its transaction; its own amount,
+   * which the owner's must equal and which stays within what the transfer could pay), in one transaction that also releases the
+   * deposits held for the transfer. A loss credits nothing. Either way the transfer is over: nothing is retried and nothing holds
+   * the wallets any more.
+   */
+  resolveLane(id: string, input: BridgeOpResolve, by: string): BridgeOpRow {
+    const op = this.operation(id);
+    if (op.kind !== "lane" || op.mode !== "live") throw new BridgeError("not_lane", "Only a lane transfer can be settled this way");
+    if (op.state !== "RECOVERY_REQUIRED") throw new BridgeError("bad_state", `The transfer is ${op.state}; only one waiting for the owner can be settled`);
+    if (input.outcome === "lost") {
+      const lost = this.store.transaction(() => {
+        const next = transitionBridgeOp(this.store, id, ["RECOVERY_REQUIRED"], {
+          state: "SETTLED",
+          error: null,
+          resumeState: null,
+          note: `Settled by ${by}: the money is lost; nothing was credited`,
+          nextCheckAt: 0,
+        });
+        if (next) releaseHeldDeposits(this.store);
+        return next;
+      });
+      if (!lost) throw new BridgeError("bad_state", "The transfer moved while it was settled: read it again");
+      this.deps.bus.log("error", "bridge.resolved", `Bridge ${id} settled by ${by} as lost`, { operationId: id });
+      return lost;
+    }
+    if (!input.amount || !input.txHash) throw new BridgeError("bad_request", "Say which transaction paid it and how much (the deposit the wallet shows)");
+    const arrived = input.outcome === "arrived";
+    const walletId = arrived ? op.destWalletId : op.sourceWalletId;
+    const asset = arrived ? op.destAsset : op.sourceAsset;
+    const deposit = this.store.db
+      .prepare(
+        "SELECT amount FROM deposits WHERE wallet_id = ? AND asset = ? AND status = 'pending' AND note = ? AND simulated = 0 AND LOWER(tx_hash) = LOWER(?)",
+      )
+      .get(walletId, asset, HELD_NOTE, input.txHash) as { amount: string } | undefined;
+    if (!deposit)
+      throw new BridgeError(
+        "no_deposit",
+        "No deposit held for this transfer has that transaction on that wallet",
+        "Wait until the deposit scan has seen the money, then try again.",
+      );
+    if (BigInt(deposit.amount) !== BigInt(input.amount))
+      throw new BridgeError("amount_mismatch", `The wallet recorded ${deposit.amount} for that transaction, not ${input.amount}`);
+    const ceiling = payoutCeiling(op, arrived ? "fill" : "refund");
+    if (BigInt(deposit.amount) > ceiling)
+      throw new BridgeError("over_limit", `That deposit is ${deposit.amount}, more than this transfer could have paid (${ceiling})`);
+    let done: boolean;
+    try {
+      done = this.creditLane(
+        op,
+        ["RECOVERY_REQUIRED"],
+        arrived ? "dest" : "source",
+        BigInt(deposit.amount),
+        input.txHash,
+        `Settled by ${by}: ${arrived ? "arrived" : "refunded"}`,
+      );
+    } catch (err) {
+      if (err instanceof Error && /UNIQUE/i.test(err.message))
+        throw new BridgeError("payout_taken", "Another transfer has already been paid by that transaction");
+      throw err;
+    }
+    if (!done) throw new BridgeError("bad_state", "The transfer moved while it was settled: read it again");
+    this.deps.bus.log("error", "bridge.resolved", `Bridge ${id} settled by ${by} as ${input.outcome}`, { operationId: id, txHash: input.txHash });
+    return this.operation(id);
+  }
+
   capabilities(): BridgeCapabilities {
     const chains = (Object.keys(CHAINS) as ChainKey[]).filter((c) => c !== "mock");
     const pairs = chains.flatMap((from) =>
@@ -692,7 +761,8 @@ export class BridgeEngine {
           "warn",
         );
       case "refunded":
-        return this.creditLane(op, ["BRIDGE_PENDING"], "source", out.amount, out.txHash);
+        this.creditLane(op, ["BRIDGE_PENDING"], "source", out.amount, out.txHash);
+        return;
       case "mismatch":
         return this.recover(op, "BRIDGE_PENDING", out.error);
     }
@@ -704,16 +774,25 @@ export class BridgeEngine {
    * unique), so a restart or a second step can never credit it twice. The transaction that paid is not a deposit, and the deposits
    * held while it was under way are released.
    */
-  private creditLane(op: BridgeOpRow, from: readonly BridgeState[], side: "dest" | "source", amount: bigint, txHash: string | null): void {
+  private creditLane(
+    op: BridgeOpRow,
+    from: readonly BridgeState[],
+    side: "dest" | "source",
+    amount: bigint,
+    txHash: string | null,
+    noteOverride?: string,
+  ): boolean {
     if (!op.strategyId) throw new BridgeError("bad_operation", "A lane transfer names no strategy");
     const wallet = this.wallet(side === "dest" ? op.destWalletId : op.sourceWalletId);
     const asset = side === "dest" ? op.destAsset : op.sourceAsset;
-    const note = side === "dest" ? "Filled: credited to the destination lane" : "Refunded: owed to the destination lane again";
+    const note = noteOverride ?? (side === "dest" ? "Filled: credited to the destination lane" : "Refunded: owed to the destination lane again");
     const moved = this.store.transaction(() => {
       const next = transitionBridgeOp(this.store, op.id, from, {
         state: "SETTLED",
         receivedAmount: amount.toString(),
         ...(txHash ? { destTxHash: txHash } : {}),
+        // Settled by the owner: the stop that asked for them is over.
+        ...(op.state === "RECOVERY_REQUIRED" ? { error: null, resumeState: null } : {}),
         note,
         attempts: 0,
         nextCheckAt: 0,
@@ -737,6 +816,7 @@ export class BridgeEngine {
     if (moved) {
       this.deps.bus.log("warn", "bridge.state", `Bridge ${op.id}: ${op.state} → SETTLED`, { operationId: op.id, state: "SETTLED", note });
     }
+    return moved;
   }
 
   // ------------------------------------------------------------------ signing and tracking

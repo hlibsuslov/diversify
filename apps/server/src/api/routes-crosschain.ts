@@ -5,6 +5,7 @@ import {
   BridgeOpCreate,
   BridgeOpList,
   BridgeOpRequote,
+  BridgeOpResolve,
   CrossChainPreview,
   CrossChainPreviewRequest,
   LanePreview,
@@ -48,6 +49,7 @@ function asHttp(err: unknown): never {
  *   POST /api/crosschain/bridges/:id/approve   approve that exact plan (owner only)
  *   POST /api/crosschain/bridges/:id/cancel    stop one that has sent nothing (owner only)
  *   POST /api/crosschain/bridges/:id/resume    continue after a recovery stop (owner only)
+ *   POST /api/crosschain/bridges/:id/resolve   say what became of a lane transfer that stopped for the owner (owner only)
  *   POST /api/crosschain/bridges/:id/requote   buy again after a stale or failed purchase, or keep the USDC (owner only)
  */
 export function registerCrossChainRoutes(r: ZodApi, app: App): void {
@@ -125,6 +127,15 @@ export function registerCrossChainRoutes(r: ZodApi, app: App): void {
     requireOwner(req, "resuming a bridge");
     try {
       return publicBridgeOp(app.bridge.resume(req.params.id, who(req)));
+    } catch (err) {
+      return asHttp(err);
+    }
+  });
+
+  r.post("/api/crosschain/bridges/:id/resolve", { schema: { params: Id, body: BridgeOpResolve, response: { 200: BridgeOp } } }, async (req) => {
+    requireOwner(req, "settling a lane transfer by hand");
+    try {
+      return publicBridgeOp(app.bridge.resolveLane(req.params.id, req.body, who(req)));
     } catch (err) {
       return asHttp(err);
     }

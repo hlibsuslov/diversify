@@ -5,7 +5,7 @@ import type { ChainDriver } from "../../src/chains/types.ts";
 import { fundingSources } from "../../src/api/funding.ts";
 import { walletResiduals } from "../../src/api/residuals.ts";
 import { getBridgeOp, type BridgeOpRow } from "../../src/db/bridge-store.ts";
-import { BridgeEngine } from "../../src/engine/bridge.ts";
+import { BridgeEngine, BridgeError } from "../../src/engine/bridge.ts";
 import { CctpAdapter } from "../../src/engine/bridge-cctp.ts";
 import { RelayBridgeAdapter } from "../../src/engine/bridge-relay.ts";
 import { LaneFunder } from "../../src/engine/lane-funder.ts";
@@ -218,6 +218,31 @@ describe("a lane transfer that is refunded", () => {
     ).toBe(true);
     clock.now += 61_000;
     expect(await funder.tick()).toMatchObject([{ outcome: "started" }]);
+  });
+});
+
+describe("a refund Relay's order names on the destination chain", () => {
+  it("lands on the destination wallet in its coin, and is credited there as money the strategy has", async () => {
+    const { id } = await started();
+    await toPending(id);
+    relay.answer(op(id).plan.lane!.quote.requestId, "refund", [REFUND]);
+    expect((await step(id)).state).toBe("BRIDGE_PENDING"); // nothing has landed yet
+    const back = depositOf(w.rig.app, w.bsc, op(id).destAsset, 15n * 10n ** 18n, { txHash: REFUND, status: "pending", note: "lane:held" });
+    expect((await step(id)).state).toBe("DESTINATION_RECEIVED");
+    expect((await step(id)).state).toBe("SETTLED");
+    const credit = credits().filter((c) => c.transferred_from === id);
+    expect(credit).toHaveLength(1);
+    expect(credit[0]).toMatchObject({ wallet_id: w.bsc.id, amount: back.amount, reserved_for_lane: null, simulated: 0 });
+    expect(store().getDeposit(back.id)).toMatchObject({ status: "ignored", note: `lane:${id}` });
+  });
+
+  it("is not taken for more than the transfer could have paid", async () => {
+    const { id } = await started();
+    await toPending(id);
+    relay.answer(op(id).plan.lane!.quote.requestId, "refund", [REFUND]);
+    depositOf(w.rig.app, w.bsc, op(id).destAsset, 1_000n * 10n ** 18n, { txHash: REFUND, status: "pending", note: "lane:held" });
+    expect((await step(id)).state).toBe("RECOVERY_REQUIRED");
+    expect(credits().filter((c) => c.transferred_from === id)).toHaveLength(0);
   });
 });
 
@@ -454,5 +479,101 @@ describe("a wallet's free money", () => {
     store().db.prepare("UPDATE bridge_ops SET state = 'RECOVERY_REQUIRED', resume_state = 'BRIDGE_PENDING' WHERE id = ?").run(id);
     expect((await eth_()).inFlight).toBe(usd(16).toString());
     expect((await bsc_(op(id).destAsset)).inFlight).toBe(op(id).plan.lane!.quote.minOut);
+  });
+});
+
+describe("the owner settles a transfer that asked for recovery", () => {
+  /** A transfer that stopped for the owner, with its deposit signed and Relay's word that it failed. */
+  async function stopped(): Promise<string> {
+    const { id } = await started();
+    await toPending(id);
+    relay.answer(op(id).plan.lane!.quote.requestId, "failure");
+    expect((await step(id)).state).toBe("RECOVERY_REQUIRED");
+    return id;
+  }
+  const out = (id: string) => BigInt(op(id).plan.lane!.quote.outAmount);
+  const held = (wallet: typeof w.eth, asset: string, amount: bigint, txHash: string) =>
+    depositOf(w.rig.app, wallet, asset, amount, { txHash, status: "pending", note: "lane:held" });
+  const USER = `0x${"a7".repeat(32)}`;
+  const resolve = (id: string, input: Parameters<BridgeEngine["resolveLane"]>[1]) => engine.resolveLane(id, input, "owner");
+
+  it("credits a fill the owner names on the destination wallet, once, and releases what was held", async () => {
+    const id = await stopped();
+    const paid = held(w.bsc, op(id).destAsset, out(id), FILL);
+    const other = held(w.bsc, op(id).destAsset, 10n * 10n ** 18n, USER);
+    const settled = resolve(id, { confirm: true, outcome: "arrived", amount: paid.amount, txHash: FILL });
+    expect(settled).toMatchObject({ state: "SETTLED", receivedAmount: paid.amount, destTxHash: FILL });
+    expect(credits().filter((c) => c.transferred_from === id)).toEqual([
+      expect.objectContaining({ wallet_id: w.bsc.id, amount: paid.amount, reserved_for_lane: null }),
+    ]);
+    expect(store().getDeposit(paid.id)).toMatchObject({ status: "ignored", note: `lane:${id}` });
+    expect(store().getDeposit(other.id)).toMatchObject({ status: "confirmed", note: null });
+    // It is over: nothing more to credit, and nothing holds the wallet.
+    expect(() => resolve(id, { confirm: true, outcome: "arrived", amount: paid.amount, txHash: FILL })).toThrow(BridgeError);
+    expect(credits().filter((c) => c.transferred_from === id)).toHaveLength(1);
+    expect((await step(id)).state).toBe("DELIVERED");
+  });
+
+  it("credits a refund the owner names on the source wallet, owed to the destination lane again", async () => {
+    const id = await stopped();
+    const back = held(w.eth, ethUsdc(), usd(16), REFUND);
+    expect(resolve(id, { confirm: true, outcome: "refunded", amount: back.amount, txHash: REFUND })).toMatchObject({ state: "SETTLED" });
+    expect(credits().filter((c) => c.transferred_from === id)).toEqual([
+      expect.objectContaining({ wallet_id: w.eth.id, asset: ethUsdc(), amount: back.amount, reserved_for_lane: "bsc" }),
+    ]);
+  });
+
+  it("writes the money off when the owner says it is lost: no credit, and the deposits held for it are released", async () => {
+    const id = await stopped();
+    const other = held(w.bsc, op(id).destAsset, 10n * 10n ** 18n, USER);
+    const before = credits().length;
+    expect(resolve(id, { confirm: true, outcome: "lost" })).toMatchObject({ state: "SETTLED" });
+    expect(credits().filter((c) => c.transferred_from === id)).toHaveLength(0);
+    expect(store().getDeposit(other.id)).toMatchObject({ status: "confirmed" });
+    expect(credits().length).toBeGreaterThan(before); // the released deposit was planned
+    // What was consumed for it stays consumed: that money is gone.
+    expect(credits().filter((c) => c.batch_id === `lane:${id}`)).toHaveLength(1);
+  });
+
+  it("holds the owner to what the wallet shows: the deposit must be held, the amount its own, within what the transfer can pay", async () => {
+    const id = await stopped();
+    const bad = (input: Parameters<BridgeEngine["resolveLane"]>[1], code: string) => {
+      expect(() => resolve(id, input)).toThrow(expect.objectContaining({ code }));
+      expect(op(id).state).toBe("RECOVERY_REQUIRED");
+    };
+    bad({ confirm: true, outcome: "arrived", amount: "1", txHash: FILL }, "no_deposit");
+    bad({ confirm: true, outcome: "arrived" }, "bad_request");
+    const paid = held(w.bsc, op(id).destAsset, out(id), FILL);
+    bad({ confirm: true, outcome: "arrived", amount: (BigInt(paid.amount) - 1n).toString(), txHash: FILL }, "amount_mismatch");
+    const huge = held(w.bsc, op(id).destAsset, out(id) * 2n, USER);
+    bad({ confirm: true, outcome: "arrived", amount: huge.amount, txHash: USER }, "over_limit");
+    const bigRefund = held(w.eth, ethUsdc(), usd(17), REFUND);
+    bad({ confirm: true, outcome: "refunded", amount: bigRefund.amount, txHash: REFUND }, "over_limit");
+    // An arrival on the wrong wallet is not a deposit of that wallet.
+    bad({ confirm: true, outcome: "refunded", amount: paid.amount, txHash: FILL }, "no_deposit");
+    expect(credits().filter((c) => c.transferred_from === id)).toHaveLength(0);
+  });
+
+  it("is only for a lane transfer that is waiting for the owner", async () => {
+    const { id } = await started();
+    expect(() => resolve(id, { confirm: true, outcome: "lost" })).toThrow(expect.objectContaining({ code: "bad_state" }));
+    expect(op(id).state).toBe("APPROVED");
+  });
+
+  it("is the owner's alone over the API", async () => {
+    const id = await stopped();
+    const body = { confirm: true, outcome: "lost" };
+    const key = await w.rig.call<{ secret: string }>("POST", "/api/api-keys", { name: "agent", scope: "admin" });
+    const denied = await w.rig.server.inject({
+      method: "POST",
+      url: `/api/crosschain/bridges/${id}/resolve`,
+      payload: body,
+      headers: { authorization: `Bearer ${key.body.secret}` },
+    });
+    expect(denied.statusCode).toBe(403);
+    expect(op(id).state).toBe("RECOVERY_REQUIRED");
+    expect((await w.rig.call("POST", `/api/crosschain/bridges/${id}/resolve`, { confirm: true, outcome: "bogus" })).status).toBe(400);
+    const done = await w.rig.call<{ state: string }>("POST", `/api/crosschain/bridges/${id}/resolve`, body);
+    expect(done).toMatchObject({ status: 200, body: { state: "SETTLED" } });
   });
 });

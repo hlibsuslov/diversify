@@ -148,7 +148,8 @@ export const BRIDGE_TRANSITIONS: Record<BridgeState, readonly BridgeState[]> = {
   DESTINATION_EXECUTION: ["SETTLED", "REQUOTE_REQUIRED", "RECOVERY_REQUIRED"],
   SETTLED: ["DELIVERED"],
   DELIVERED: [],
-  RECOVERY_REQUIRED: ["SOURCE_SUBMITTED", "SOURCE_CONFIRMED", "BRIDGE_PENDING", "DESTINATION_EXECUTION"],
+  // RECOVERY_REQUIRED -> SETTLED is only a lane transfer the owner settled by hand (BridgeEngine.resolveLane), whatever came of the money.
+  RECOVERY_REQUIRED: ["SOURCE_SUBMITTED", "SOURCE_CONFIRMED", "BRIDGE_PENDING", "DESTINATION_EXECUTION", "SETTLED"],
   FAILED: [],
 };
 export const BRIDGE_TERMINAL: readonly BridgeState[] = ["DELIVERED", "FAILED"];
@@ -291,6 +292,19 @@ export const BridgeCapabilities = z.object({
   ),
 });
 export type BridgeCapabilities = z.infer<typeof BridgeCapabilities>;
+
+/**
+ * The owner settles a lane transfer that stopped for them (RECOVERY_REQUIRED): what became of the money. `arrived`: it was paid to the
+ * destination wallet; `refunded`: it came back to the source wallet. Both name the deposit the monitor holds for it (its transaction)
+ * and the amount that deposit has, so the credit is the wallet's own record and never a number typed in. `lost`: nothing is coming back.
+ */
+export const BridgeOpResolve = z.strictObject({
+  confirm: z.literal(true),
+  outcome: z.enum(["arrived", "refunded", "lost"]),
+  amount: BaseUnits.optional(),
+  txHash: z.string().min(1).max(128).optional(),
+});
+export type BridgeOpResolve = z.infer<typeof BridgeOpResolve>;
 
 /** Re-quote after a stale or failed purchase: buy again within (new) bounds, or keep the USDC where it arrived. */
 export const BridgeOpRequote = z.strictObject({
