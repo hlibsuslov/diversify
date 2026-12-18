@@ -144,6 +144,12 @@ export interface ChainDriver {
    */
   broadcast(signed: SignedTx): Promise<BroadcastResult | undefined>;
   /**
+   * The least time between two sends of a transaction still pending, in ms (the engine's default is 15 s). Solana sets 1.5 s: a node
+   * forwards a transaction to the leader once and a congested leader drops it, so only sending it again, as the same signed bytes,
+   * keeps it in the race until its blockhash is gone. Not used for a transaction a venue lands itself (see `SignedTx.order`).
+   */
+  readonly rebroadcastMs?: number;
+  /**
    * Status of a broadcast tx. `expired` means it can never land (Solana blockhash expiry, EVM nonce
    * used by another tx). With `watch`, a confirmed status reports how much of `watch.asset` the
    * `watch.owner` received in this tx (from receipt logs / pre-post token balances; for the native coin
