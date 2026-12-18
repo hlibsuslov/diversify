@@ -17,7 +17,8 @@ export function LaneMoves({ strategy }: { strategy: Strategy }) {
   const s = settings.data;
   const gate = laneMoveGate(s);
   const cc = s.crossChain;
-  const fee = formatPct(cc.maxBridgeFeePct, { digits: cc.maxBridgeFeePct % 1 === 0 ? 0 : 1 });
+  const pct = cc.maxBridgeFeePct;
+  const fee = formatPct(pct, { digits: Number.isInteger(pct) ? 0 : Number.isInteger(pct * 10) ? 1 : 2 });
   const held = gate === "off" || gate === "lanesOff" || gate === "stopped";
   const Icon = gate === "stopped" ? TriangleAlertIcon : held ? InfoIcon : RouteIcon;
   return (
