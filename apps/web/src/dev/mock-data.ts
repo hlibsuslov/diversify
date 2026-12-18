@@ -1826,6 +1826,7 @@ export function buildBridgeOps(): BridgeOp[] {
       sourceTxs: [tx(42, "ethereum", "deposit")],
       resumeState: "BRIDGE_PENDING",
       error: "Relay reported the order failed and no refund was found by the deadline",
+      dvfCode: "DVF-BRG-005",
     }),
     op("br_done", {
       state: "DELIVERED",

@@ -3707,6 +3707,21 @@ export const en = {
     open: "Open {name}",
     allTopics: "All help topics",
     providerSites: "Provider sites",
+    errors: {
+      title: "Error codes",
+      summary: "What each code means and what to do.",
+      open: "What {code} means",
+      areas: {
+        BUY: "Buying a token",
+        FND: "Funds and limits",
+        TX: "Signing and sending",
+        BRG: "Moving money between chains",
+        RPC: "Network nodes (RPC)",
+        PRV: "Outside services",
+        GEN: "Other",
+      },
+      retryable: "Retried by itself",
+    },
     topics: {
       rpc: {
         title: "Get your own RPC endpoint",

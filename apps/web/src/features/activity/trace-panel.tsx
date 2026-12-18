@@ -3,6 +3,7 @@ import { ArrowDownToLineIcon, ArrowUpRightIcon, FuelIcon, Undo2Icon, WalletIcon 
 import {
   batchHealth,
   CASH,
+  errorCodeOf,
   NATIVE,
   type ActivityTrace,
   type BatchHealth,
@@ -19,6 +20,7 @@ import { dexName } from "@/lib/chains";
 import { formatPct, formatPriceUsd, formatUsd } from "@/lib/format";
 import { useRich, useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
+import { ErrorCodeChip } from "@/features/help/error-code-chip";
 import type { Lookups, Party } from "./activity-model";
 import { availableActions, ExecutionActions, type RowAction } from "./execution-actions";
 import { ExecutionSwap } from "./execution-swap";
@@ -308,7 +310,12 @@ function LegRow({ leg, onAction }: { leg: TraceLeg; onAction: OnAction | undefin
                 )}
               </span>
             )}
-            {ex.error && <span className={cn("line-clamp-3", ex.status === "failed" && "text-danger")}>{ex.error}</span>}
+            {ex.error && (
+              <span className={cn("line-clamp-3", ex.status === "failed" && "text-danger")}>
+                <LegErrorCode execution={ex} />
+                {ex.error}
+              </span>
+            )}
           </span>
         )
       }
@@ -316,6 +323,11 @@ function LegRow({ leg, onAction }: { leg: TraceLeg; onAction: OnAction | undefin
       end={onAction && <ExecutionActions execution={ex} onAction={onAction} />}
     />
   );
+}
+
+function LegErrorCode({ execution: ex }: { execution: Execution }) {
+  const code = ex.dvfCode !== undefined ? ex.dvfCode : errorCodeOf(ex.error, ex.errorCode);
+  return code ? <ErrorCodeChip code={code} className="mr-1.5 h-4 align-text-bottom" /> : null;
 }
 
 // ---------------------------------------------------------------- delivery

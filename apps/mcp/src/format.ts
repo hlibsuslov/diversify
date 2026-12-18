@@ -5,6 +5,7 @@ import {
   CHAINS,
   NATIVE,
   TOKEN_ACCOUNT_BLOCK_TEXT,
+  errorCodeOf,
   explorerUrl,
   formatUnits,
   normalizeAsset,
@@ -348,7 +349,7 @@ function legLine(leg: z.infer<typeof BatchPreview>["legs"][number], chain: Chain
   const outInfo = lookup(chain, leg.assetOut);
   const weights = `target ${bpsToPct(leg.targetWeightBps)}, now ${leg.currentWeightBps === null ? "n/a" : bpsToPct(leg.currentWeightBps)}`;
   const spend = `${units(leg.amountIn, inInfo)} (${usd(leg.usdValue)})`;
-  if (leg.error) return `buy ${symbol}: spend ${spend}; ${weights}; QUOTE FAILED: ${untrusted(leg.error, 160)}`;
+  if (leg.error) return `buy ${symbol}: spend ${spend}; ${weights}; QUOTE FAILED ${errorCodeOf(leg.error)}: ${untrusted(leg.error, 160)}`;
   const q = leg.quote;
   const quote = q
     ? `expect ${units(q.expectedOut, outInfo)} via ${q.dex}, impact ${q.priceImpactBps === null ? "n/a" : bpsToPct(q.priceImpactBps)}${q.warnings.length ? `, warnings: ${q.warnings.map((w) => untrusted(w, 100)).join(" | ")}` : ""}`
@@ -356,7 +357,7 @@ function legLine(leg: z.infer<typeof BatchPreview>["legs"][number], chain: Chain
   const check = leg.check
     ? leg.check.ok
       ? "; executor checks: pass"
-      : `; executor would NOT buy it now: ${leg.check.code} - ${untrusted(leg.check.reason ?? "", 200)}`
+      : `; executor would NOT buy it now: ${leg.check.code} ${errorCodeOf(leg.check.reason ?? leg.check.code, leg.check.code) ?? ""} - ${untrusted(leg.check.reason ?? "", 200)}`
     : "";
   return `buy ${symbol}: spend ${spend}; ${weights}; ${quote}${check}`;
 }
@@ -521,7 +522,8 @@ export function executionsText(executions: Execution[], total: number, lookup: A
         ? ` -> ${units(e.actualOut ?? e.expectedOut, info(e.chain, e.assetOut))}${e.actualOut === null && e.expectedOut !== null ? " (expected)" : unproven ? " (guaranteed minimum, not measured)" : ""}${e.delivery === "direct" && e.toAddress ? ` paid straight to ${shortAddress(e.toAddress)}` : ""}`
         : "";
       const via = e.dex ? ` via ${e.dex}` : "";
-      const err = e.error ? ` | error${e.errorCode ? ` ${e.errorCode}` : ""}: ${untrusted(e.error, 160)}` : "";
+      // The public code (DVF-…) first: it is the one the panel's help and Telegram show; the RPC code, when any, follows.
+      const err = e.error ? ` | error${e.dvfCode ? ` ${e.dvfCode}` : ""}${e.errorCode ? ` ${e.errorCode}` : ""}: ${untrusted(e.error, 160)}` : "";
       // The lifecycle as codes: where it stands, whether anything was ever signed, and (transfers) where the funds are.
       const life = e.phase
         ? ` phase ${e.phase}${e.transactionSubmitted === false ? ", nothing signed" : ""}${e.fundsStatus ? `, funds ${e.fundsStatus}` : ""}${e.groupId ? `, group ${safeText(e.groupId, 100)}` : ""}`

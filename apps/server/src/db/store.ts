@@ -36,6 +36,8 @@ import {
   type Tradability,
   type TradabilitySummary,
   type Wallet,
+  errorCodeOf,
+  redactSecrets,
 } from "@diversify/shared";
 import type { SignedTx } from "../chains/types.ts";
 import { type Db, tx } from "./db.ts";
@@ -1658,6 +1660,8 @@ export function publicExecution(e: ExecutionRow): Execution {
   };
   return {
     ...rest,
+    // Redacted on read, whatever an older or another path stored (the executor stores errorMessage(), already redacted).
+    error: rest.error === null ? null : redactSecrets(rest.error),
     deliveryPolicy: (params.delivery as DeliveryPolicy | undefined) ?? null,
     outMeasured: typeof params.outMeasured === "boolean" ? params.outMeasured : null,
     rentNative: sum(txs.filter((t) => t.state === "confirmed").map((t) => t.rentNative)),
@@ -1675,7 +1679,7 @@ function lifecycleOf(
   error: string | null,
   attempts: number,
   kind: Execution["kind"],
-): Pick<Execution, "phase" | "transactionSubmitted" | "fundsStatus" | "errorCode" | "errorDetail" | "groupId"> {
+): Pick<Execution, "phase" | "transactionSubmitted" | "fundsStatus" | "errorCode" | "errorDetail" | "dvfCode" | "groupId"> {
   const waiting = typeof params.rpcWaitSince === "number" ? "rpc" : params.waitingFor;
   const phase: NonNullable<Execution["phase"]> =
     status === "pending"
@@ -1720,7 +1724,9 @@ function lifecycleOf(
     transactionSubmitted: signedTxs > 0,
     fundsStatus,
     errorCode: typeof params.errorCode === "string" ? params.errorCode : null,
-    errorDetail: typeof params.errorDetail === "string" ? params.errorDetail : null,
+    errorDetail: typeof params.errorDetail === "string" ? redactSecrets(params.errorDetail) : null,
+    // A success or a cancel is not a failure, whatever text it kept.
+    dvfCode: status === "confirmed" || status === "cancelled" ? null : errorCodeOf(error, typeof params.errorCode === "string" ? params.errorCode : null),
     groupId: typeof params.groupId === "string" ? params.groupId : null,
   };
 }

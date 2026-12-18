@@ -1,7 +1,8 @@
 import type { ReactNode } from "react";
 import { Notice } from "@/components/common/notice";
 import { ArrowDownIcon, ArrowRightIcon, ArrowUpRightIcon, CircleXIcon, PlayIcon, RotateCcwIcon, XIcon } from "lucide-react";
-import type { ActivityTrace, BatchSummary, ChainKey, Execution } from "@diversify/shared";
+import { errorCodeOf, type ActivityTrace, type BatchSummary, type ChainKey, type Execution } from "@diversify/shared";
+import { ErrorCodeChip } from "@/features/help/error-code-chip";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Address } from "@/components/common/address";
@@ -106,11 +107,15 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
-export function ErrorLine({ text, tone }: { text: string; tone: "danger" | "muted" }) {
+/** A failure's text; its public code (DVF-…), when it has one, leads to what it means. */
+export function ErrorLine({ text, tone, code }: { text: string; tone: "danger" | "muted"; code?: string | null }) {
   return (
     <p className={cn("flex items-start gap-2 break-words", tone === "danger" ? "text-danger" : "text-muted-foreground")}>
       <CircleXIcon className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-      <span className="min-w-0">{text}</span>
+      <span className="min-w-0">
+        {code && <ErrorCodeChip code={code} className="mr-2 align-text-bottom" />}
+        {text}
+      </span>
     </p>
   );
 }
@@ -271,7 +276,13 @@ export function EntryDetails({ item, lookups, onAction }: { item: Exclude<FeedIt
   return (
     <div className={STACK}>
       <Summary amount={line.amount} usd={ex.usdValue !== null ? formatUsd(ex.usdValue) : null} status={line.status} at={item.at} />
-      {ex.error && <ErrorLine text={ex.error} tone={ex.status === "failed" ? "danger" : "muted"} />}
+      {ex.error && (
+        <ErrorLine
+          text={ex.error}
+          tone={ex.status === "failed" ? "danger" : "muted"}
+          code={ex.dvfCode !== undefined ? ex.dvfCode : errorCodeOf(ex.error, ex.errorCode)}
+        />
+      )}
       <Route from={from} to={to} chain={ex.chain} />
       <Facts rows={facts} />
       {traceable ? (
