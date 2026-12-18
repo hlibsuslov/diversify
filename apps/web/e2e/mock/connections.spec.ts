@@ -31,7 +31,7 @@ test("connections: what each service is for, where its value comes from, never t
     const rpc = page.getByRole("region", { name: t("settings.connections.rpcTitle") });
     const keys = page.getByRole("region", { name: t("settings.connections.keysTitle") });
     await expect(rpc.locator("li[id^='provider-']")).toHaveCount(3);
-    await expect(keys.locator("li[id^='provider-']")).toHaveCount(5);
+    await expect(keys.locator("li[id^='provider-']")).toHaveCount(6);
     // A chain without an endpoint of its own runs on the public one, shown by its host.
     await expect(row(page, ETHEREUM)).toContainText(t("settings.connections.source.default"));
     await expect(row(page, ETHEREUM)).toContainText("eth-mainnet.g.alchemy.com");
