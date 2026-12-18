@@ -123,7 +123,7 @@ function RemovePasskeyDialog({ passkey, others, onClose }: { passkey: Passkey | 
         )
       }
       confirmLabel={t("security.passkeys.removeShort")}
-      destructive
+      variant="destructive"
       pending={remove.isPending}
       onConfirm={async () => {
         if (!passkey) return;

@@ -1,0 +1,372 @@
+{
+  "derived": true,
+  "derivedFrom": "relay/solana-usdt-to-ethereum-usdc-10.json",
+  "recordedAt": "2026-12-18T00:10:18.216Z",
+  "endpoint": "POST https://api.relay.link/quote/v3 (derived from the recorded /quote/v2 answer, not recorded)",
+  "request": {
+    "user": "5tzFkiKscXHK5ZXCGbXZxdw7gTjjD1mBwuoFbhUvuAi9",
+    "originChainId": 792703809,
+    "destinationChainId": 1,
+    "originCurrency": "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB",
+    "destinationCurrency": "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48",
+    "recipient": "0x000000000000000000000000000000000000dEaD",
+    "tradeType": "EXACT_INPUT",
+    "amount": "10000000",
+    "refundTo": "5tzFkiKscXHK5ZXCGbXZxdw7gTjjD1mBwuoFbhUvuAi9",
+    "slippageTolerance": "30",
+    "includeProtocolData": true
+  },
+  "response": {
+    "requestId": "0x1797552616d8bf82fc4619afc005dd1914da622bad79f226b8e4fb1cfd07ca4b",
+    "steps": [
+      {
+        "id": "deposit",
+        "action": "Confirm transaction in your wallet",
+        "description": "Depositing funds to the relayer to execute the swap for USDC",
+        "kind": "transaction",
+        "status": "incomplete",
+        "data": {
+          "instructions": [
+            {
+              "keys": [
+                {
+                  "pubkey": "Dodg2HifwU8rmaVVyMyUZDGTRbqAJTyVYxXPwcbNpBKc",
+                  "isSigner": false,
+                  "isWritable": false
+                },
+                {
+                  "pubkey": "5tzFkiKscXHK5ZXCGbXZxdw7gTjjD1mBwuoFbhUvuAi9",
+                  "isSigner": true,
+                  "isWritable": true
+                },
+                {
+                  "pubkey": "5tzFkiKscXHK5ZXCGbXZxdw7gTjjD1mBwuoFbhUvuAi9",
+                  "isSigner": false,
+                  "isWritable": false
+                },
+                {
+                  "pubkey": "7uTT8Xi5RWXzy7h9XL244GRgEycDYDhLjr3ZyNdXi8pZ",
+                  "isSigner": false,
+                  "isWritable": false
+                },
+                {
+                  "pubkey": "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB",
+                  "isSigner": false,
+                  "isWritable": false
+                },
+                {
+                  "pubkey": "CyBjGpte4Npi5zNkdtWumPxVW4kpMR8BuFSbA587xZES",
+                  "isSigner": false,
+                  "isWritable": true
+                },
+                {
+                  "pubkey": "58uq9pWmY52bqZrnJ6JQBv4wRQZWZrBWdBHjwhGmFJxF",
+                  "isSigner": false,
+                  "isWritable": true
+                },
+                {
+                  "pubkey": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+                  "isSigner": false,
+                  "isWritable": false
+                },
+                {
+                  "pubkey": "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL",
+                  "isSigner": false,
+                  "isWritable": false
+                },
+                {
+                  "pubkey": "11111111111111111111111111111111",
+                  "isSigner": false,
+                  "isWritable": false
+                }
+              ],
+              "programId": "99vQwtBwYtrqqD9YSXbdum3KBdxPAVxYTaQ3cfnJSrN2",
+              "data": "0b9c60da27a3b413809698000000000024a9f5f408b94fe0f39149f834217d266c3069ee9f6ed9f39aa6e8a17dd6c5ea"
+            }
+          ],
+          "addressLookupTableAddresses": [
+            "Hm9fUgcn7qwDaiNTFiGh6pNtVATgnaRcmK6Bbx6EMZfP"
+          ]
+        },
+        "check": {
+          "endpoint": "/intents/status/v3?requestId=0x1797552616d8bf82fc4619afc005dd1914da622bad79f226b8e4fb1cfd07ca4b",
+          "method": "GET"
+        }
+      }
+    ],
+    "fees": {
+      "execution": {
+        "usd": "-0.043725",
+        "amount": "43725",
+        "amountFormatted": "0.043725"
+      },
+      "swap": {
+        "usd": "-0.006469",
+        "amount": "6469",
+        "amountFormatted": "0.006469"
+      },
+      "platform": {
+        "usd": "-0.000997",
+        "amount": "997",
+        "amountFormatted": "0.000997"
+      },
+      "app": {
+        "usd": "0",
+        "amount": "0",
+        "amountFormatted": "0"
+      },
+      "sponsored": {
+        "usd": "0",
+        "amount": "0",
+        "amountFormatted": "0"
+      },
+      "currency": {
+        "chainId": 792703809,
+        "address": "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB",
+        "symbol": "USDT",
+        "name": "USDT",
+        "decimals": 6,
+        "metadata": {
+          "logoURI": "https://coin-images.coingecko.com/coins/images/325/large/Tether.png?1696501661",
+          "verified": true
+        }
+      }
+    },
+    "originGas": {
+      "currency": {
+        "chainId": 792703809,
+        "address": "11111111111111111111111111111111",
+        "symbol": "SOL",
+        "name": "Solana",
+        "decimals": 9,
+        "metadata": {
+          "logoURI": "https://upload.wikimedia.org/wikipedia/en/b/b9/Solana_logo.png",
+          "verified": true
+        }
+      },
+      "amount": "2663",
+      "amountFormatted": "0.000002663",
+      "amountUsd": "0.000150",
+      "minimumAmount": "2663"
+    },
+    "details": {
+      "operation": "swap",
+      "sender": "5tzFkiKscXHK5ZXCGbXZxdw7gTjjD1mBwuoFbhUvuAi9",
+      "recipient": "0x000000000000000000000000000000000000dEaD",
+      "currencyIn": {
+        "currency": {
+          "chainId": 792703809,
+          "address": "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB",
+          "symbol": "USDT",
+          "name": "USDT",
+          "decimals": 6,
+          "metadata": {
+            "logoURI": "https://coin-images.coingecko.com/coins/images/325/large/Tether.png?1696501661",
+            "verified": true
+          }
+        },
+        "amount": "10000000",
+        "amountFormatted": "10.0",
+        "amountUsd": "9.984820",
+        "minimumAmount": "10000000"
+      },
+      "currencyOut": {
+        "currency": {
+          "chainId": 1,
+          "address": "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48",
+          "symbol": "USDC",
+          "name": "USD Coin",
+          "decimals": 6,
+          "metadata": {
+            "logoURI": "https://coin-images.coingecko.com/coins/images/6319/large/usdc.png?1696506694",
+            "verified": true
+          }
+        },
+        "amount": "9936352",
+        "amountFormatted": "9.936352",
+        "amountUsd": "9.933629",
+        "minimumAmount": "9906543"
+      },
+      "refundCurrency": {
+        "currency": {
+          "chainId": 792703809,
+          "address": "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB",
+          "symbol": "USDT",
+          "name": "USDT",
+          "decimals": 6,
+          "metadata": {
+            "logoURI": "https://coin-images.coingecko.com/coins/images/325/large/Tether.png?1696501661",
+            "verified": true
+          }
+        },
+        "amount": "10000000",
+        "amountFormatted": "10.0",
+        "amountUsd": "9.984820",
+        "minimumAmount": "10000000"
+      },
+      "totalImpact": {
+        "usd": "-0.051191",
+        "percent": "-0.51"
+      },
+      "swapImpact": {
+        "usd": "-0.001478",
+        "percent": "-0.01"
+      },
+      "rate": "0.9936351999999999",
+      "slippageTolerance": {
+        "total": "30",
+        "origin": {
+          "usd": "0.000000",
+          "value": "0",
+          "percent": "0.00"
+        },
+        "destination": {
+          "usd": "0.028808",
+          "value": "29809",
+          "percent": "0.29"
+        }
+      },
+      "timeEstimate": 3,
+      "userBalance": "0",
+      "isFixedRate": false,
+      "marketRateCharge": null,
+      "route": {
+        "origin": {
+          "inputCurrency": {
+            "currency": {
+              "chainId": 792703809,
+              "address": "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB",
+              "symbol": "USDT",
+              "name": "USDT",
+              "decimals": 6,
+              "metadata": {
+                "logoURI": "https://coin-images.coingecko.com/coins/images/325/large/Tether.png?1696501661",
+                "verified": true
+              }
+            },
+            "amount": "10000000",
+            "amountFormatted": "10.0",
+            "amountUsd": "9.984820",
+            "minimumAmount": "10000000"
+          },
+          "outputCurrency": {
+            "currency": {
+              "chainId": 792703809,
+              "address": "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB",
+              "symbol": "USDT",
+              "name": "USDT",
+              "decimals": 6,
+              "metadata": {
+                "logoURI": "https://coin-images.coingecko.com/coins/images/325/large/Tether.png?1696501661",
+                "verified": true
+              }
+            },
+            "amount": "10000000",
+            "amountFormatted": "10.0",
+            "amountUsd": "9.984820",
+            "minimumAmount": "10000000"
+          },
+          "router": "relay"
+        },
+        "destination": {
+          "inputCurrency": {
+            "currency": {
+              "chainId": 1,
+              "address": "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48",
+              "symbol": "USDC",
+              "name": "USD Coin",
+              "decimals": 6,
+              "metadata": {
+                "logoURI": "https://coin-images.coingecko.com/coins/images/6319/large/usdc.png?1696506694",
+                "verified": true
+              }
+            },
+            "amount": "9936352",
+            "amountFormatted": "9.936352",
+            "amountUsd": "9.933629",
+            "minimumAmount": "9906543"
+          },
+          "outputCurrency": {
+            "currency": {
+              "chainId": 1,
+              "address": "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48",
+              "symbol": "USDC",
+              "name": "USD Coin",
+              "decimals": 6,
+              "metadata": {
+                "logoURI": "https://coin-images.coingecko.com/coins/images/6319/large/usdc.png?1696506694",
+                "verified": true
+              }
+            },
+            "amount": "9936352",
+            "amountFormatted": "9.936352",
+            "amountUsd": "9.933629",
+            "minimumAmount": "9906543"
+          },
+          "router": "relay"
+        }
+      }
+    },
+    "protocol": {
+      "v2": {
+        "orderId": "0x24a9f5f408b94fe0f39149f834217d266c3069ee9f6ed9f39aa6e8a17dd6c5ea",
+        "hubType": "onchain",
+        "orderData": {
+          "version": "v1",
+          "solverChainId": "base",
+          "solver": "0xf70da97812cb96acdf810712aa562db8dfa3dbef",
+          "salt": "0x86aabb052a1a57a15346572efc552751cff111d82fda18a02d3b7d7f29c41c3e",
+          "inputs": [
+            {
+              "payment": {
+                "chainId": "solana",
+                "currency": "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB",
+                "amount": "10000000",
+                "weight": "1"
+              },
+              "refunds": [
+                {
+                  "chainId": "solana",
+                  "recipient": "5tzFkiKscXHK5ZXCGbXZxdw7gTjjD1mBwuoFbhUvuAi9",
+                  "currency": "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB",
+                  "minimumAmount": "0",
+                  "deadline": 1798157416,
+                  "extraData": "0x"
+                },
+                {
+                  "chainId": "ethereum",
+                  "recipient": "0x000000000000000000000000000000000000dEaD",
+                  "currency": "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48",
+                  "minimumAmount": "0",
+                  "deadline": 1798157416,
+                  "extraData": "0x0000000000000000000000000729e2a4716d9f7dd17858d5d504426d228697f7"
+                }
+              ]
+            }
+          ],
+          "output": {
+            "chainId": "ethereum",
+            "payments": [
+              {
+                "recipient": "0x000000000000000000000000000000000000dEaD",
+                "currency": "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48",
+                "minimumAmount": "9906543",
+                "expectedAmount": "9936352"
+              }
+            ],
+            "calls": [],
+            "deadline": 1798157416,
+            "extraData": "0x0000000000000000000000000729e2a4716d9f7dd17858d5d504426d228697f7"
+          },
+          "fees": []
+        },
+        "paymentDetails": {
+          "chainId": "solana",
+          "depository": "99vQwtBwYtrqqD9YSXbdum3KBdxPAVxYTaQ3cfnJSrN2",
+          "currency": "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB",
+          "amount": "10000000"
+        }
+      }
+    }
+  }
+}

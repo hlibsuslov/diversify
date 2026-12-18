@@ -249,7 +249,7 @@ function SettingsPanelBody({ section, label, ...props }: StrategyFieldsProps & {
     case "destination":
       return (
         <>
-          <StepDestination {...fields} chain={chain} />
+          <StepDestination {...fields} chain={chain} families={props.families} />
           {draft.destMode === "forward" && (
             <div className="flex flex-col gap-4 border-t border-border/70 pt-4">
               <DeliveryFields draft={draft} onChange={onChange} />

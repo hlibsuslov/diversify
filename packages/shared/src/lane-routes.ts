@@ -73,7 +73,7 @@ const CCTP: Partial<Record<`${Key}>${Key}`, Fit>> = {
 
 const PLAN_ONLY: Record<Exclude<LaneRouteProvider, "local_swap">, string> = {
   cctp: "Solana legs of CCTP are plan-only on this engine (docs/CROSS_CHAIN.md)",
-  relay: "The Relay adapter isn't built yet (docs/CHAIN_LANES.md, phase 3)",
+  relay: "Relay transfers are not turned on in this engine",
 };
 
 function parse(k: string): { chain: ChainKey; coin: StableCoin } {
@@ -83,9 +83,10 @@ function parse(k: string): { chain: ChainKey; coin: StableCoin } {
 
 /**
  * Every route between the stablecoins of the enabled chains. A same-chain swap runs on this engine (a manual buy of the other
- * coin); routes between chains are priced but can't run until their adapter exists, and say why.
+ * coin); a route between chains runs when its provider is in `runnable` (the engine has an adapter for it: Relay, in the lane
+ * funder), and is only priced otherwise, saying why.
  */
-export function laneRoutes(enabled: (chain: ChainKey) => boolean): LaneRoute[] {
+export function laneRoutes(enabled: (chain: ChainKey) => boolean, runnable: ReadonlySet<LaneRouteProvider> = new Set()): LaneRoute[] {
   const out: LaneRoute[] = [];
   const push = (via: Exclude<LaneRouteProvider, "local_swap">, pair: string, fit: Fit) => {
     const [a, b] = pair.split(">") as [string, string];
@@ -94,13 +95,14 @@ export function laneRoutes(enabled: (chain: ChainKey) => boolean): LaneRoute[] {
     if (!enabled(from.chain) || !enabled(to.chain)) return;
     if (!CHAIN_STABLES[from.chain].some((s) => s.symbol === from.coin) || !CHAIN_STABLES[to.chain].some((s) => s.symbol === to.coin)) return;
     const local = from.chain === to.chain;
+    const executable = local || runnable.has(via);
     out.push({
       from,
       to,
       provider: local ? "local_swap" : via,
       ...fit,
-      executable: local,
-      reason: local ? null : PLAN_ONLY[via],
+      executable,
+      reason: executable ? null : PLAN_ONLY[via],
       basis: "measured",
       asOf: MEASURED_AT,
     });

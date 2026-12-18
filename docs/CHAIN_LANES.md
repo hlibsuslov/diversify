@@ -7,8 +7,9 @@ way every time, and the owner runs **one** strategy, not one per chain.
 Short answer: yes, and it does not have to cost much, on one condition: **money between chains moves in batches, not per
 buy**. A move has a fixed part (network fees, a provider's flat fee) that a $2 buy can't carry, and a share of the amount that
 is small (0 to 0.1%). So each chain's share of a deposit is owed to that chain and moves once it is big enough for the fixed
-part to fit inside the owner's fee limit; until then it waits and grows with the next deposits. Measured, this makes moving
-money cost about 0.05 to 0.5% of what moves, once it moves (below).
+part to fit inside the owner's fee limit, and, for a strategy that buys on a schedule or once a pot is big enough, only when the
+chain needs it; until then it waits and grows with the next deposits. Measured, this makes moving money cost about 0.05 to
+0.5% of what moves, once it moves (below).
 
 This document is the protocol. What is built today is marked; the rest is the plan, in phases.
 
@@ -17,7 +18,7 @@ This document is the protocol. What is built today is marked; the rest is the pl
 | Term | Meaning |
 |---|---|
 | lane | the part of a strategy on one chain: its wallet there, the basket's tokens on that chain, the pot on that chain |
-| share | a lane's weight: the weights of the basket's tokens on its chain, summed. The `cash` item stays wherever money lands |
+| share | a lane's weight: the weights of the basket's tokens on its chain, summed. The `cash` item is no lane's: it stays wherever money lands |
 | owed | a lane's share of a deposit that landed on another chain and hasn't moved yet |
 | lane transfer | one move of owed money from one chain (and coin) to another: a route, or a route and a swap on arrival |
 | route | one way to move stablecoins: `local_swap` (USDT↔USDC on one chain), `cctp` (Circle burn and mint, USDC), `relay` (an intent filled by Relay's solver) |
@@ -31,7 +32,8 @@ These hold in every phase. A change that breaks one is a bug.
    chains; a strategy has one lane per chain its basket touches.
 2. **Money moves only between the strategy's own addresses.** A lane transfer's recipient is the same strategy's wallet on the
    other chain, derived from the same recovery phrase (the EVM address is the same on Ethereum and BNB Smart Chain; Solana has
-   its own). No lane transfer ever names an outside address, not even the owner's cold wallet: delivery stays what it is today.
+   its own). No lane transfer ever names an outside address, not even the owner's cold wallet: delivery is each lane's own buys going
+   to an address of its chain family, never a move between chains (phase 6, below).
    A refund (a Relay intent that wasn't filled) goes back to the sending wallet.
 3. **Only stablecoins move.** USDT and USDC (the addresses of `CHAIN_STABLES`). A bought token is never bridged, wrapped or
    unwrapped. A position on one chain stays there.
@@ -55,8 +57,8 @@ flowchart LR
     dep["Deposit<br>USDT or USDC<br>on chain X"] --> split["Split by lane shares"]
     split -- "lane X share" --> buyX["Lane X pot<br>buys now (as today)"]
     split -- "lane Y share" --> owed["Owed to Y<br>(credit on X, reserved for Y)"]
-    owed -- "sum ≥ minimum transfer<br>and fresh quote ≤ limit" --> xfer["Lane transfer<br>X → Y (state machine)"]
-    owed -- "below" --> wait["Waits for the next deposits"]
+    owed -- "sum ≥ minimum transfer,<br>Y needs it (next buy near, or pot reaches its minimum batch),<br>and fresh quote ≤ limit" --> xfer["Lane transfer<br>X → Y (state machine)"]
+    owed -- "below, or not needed yet" --> wait["Waits for the next deposits"]
     xfer -- "arrived, measured" --> potY["Lane Y pot<br>(credit on Y)"]
     xfer -- "not filled" --> refund["Refund to X<br>owed again"]
     potY --> buyY["Lane Y buys"]
@@ -66,11 +68,14 @@ flowchart LR
    the panel shows one EVM address (Ethereum and BNB Smart Chain) and one Solana address, both taking either coin.
 2. **Split** (`planDeposit`). The deposit is credited in parts in the same database transaction: the deposit chain's share as a
    normal credit; each other lane's share as a credit on the same wallet and asset, **reserved for that lane**
-   (`credits.reserved_for_lane`). The scheduler of the deposit chain never spends a credit reserved for another lane.
+   (`credits.reserved_for_lane`); the basket's stablecoin share (`cash`) as a credit **reserved for `cash`**, which stays on the
+   wallet it landed on and is owed to nobody. The scheduler of the deposit chain never spends a credit reserved for another lane
+   or for cash.
 3. **Decide** (the lane funder, a loop like the scheduler). Per strategy, per (source wallet, coin, destination lane): sum the
    reserved credits; price the cheapest route with the model; below the minimum transfer it waits. Above, it reads a fresh quote;
    over the limit it waits (and backs off); within, it creates a lane transfer and consumes those credits **in one database
-   transaction** (the same guarantee as a batch: a credit is spent once).
+   transaction** (the same guarantee as a batch: a credit is spent once). A part of a deposit below `minDepositUsd` is never moved:
+   the funder sets the whole deposit aside first. Money is moved when it is needed (below, "Decide").
 4. **Move.** The transfer runs its state machine on the source wallet's turn (`Executor.exclusive`, as bridges do today), so
    nonces stay ordered and the executor yields to it.
 5. **Arrive.** What the destination wallet measurably received is credited to the same strategy's pot on that chain, once
@@ -206,12 +211,14 @@ call (EVM), or one Solana transaction. Before signing, the engine requires:
 
 - the quote's `user`, `recipient` and `refundTo` are this strategy's own wallets (source, destination, source);
 - the origin and destination chain and currency are the ones asked for, the amount is exactly the transfer's amount;
-- EVM: the approval's spender and the deposit's `to` are the Relay contracts pinned in code for that chain; the approval is the
-  exact amount, never unlimited; the deposit's calldata names the same depositor, token and amount; `value` is zero for a token;
+- EVM: the approval's spender and the deposit's `to` are Relay's Depository pinned in code for that chain; the approval is the
+  exact amount, never unlimited; the deposit's calldata names the same depositor, token and amount, and the id of the order that
+  was read (below); `value` is zero for a token;
 - Solana: every instruction belongs to an allowed program (compute budget, associated token account, token program, Relay's
   depository program pinned in code), and the transfer is of the asked token and amount from the wallet's own account;
 - the simulation succeeds and moves exactly the amount out;
-- the quote's output, after fees, is at least `amount × (1 − limit)`, and the quote is younger than its own expiry.
+- the quote's output, after fees, is at least `amount × (1 − limit)`, and the order's own deadline is not past (a quote has no
+  timestamp: the client notes when it arrived, and the funder re-quotes right before signing).
 
 Anything else refuses the transfer with the reason; the credits stay owed. Status is read from Relay's status endpoint and
 confirmed on the destination chain by the wallet's measured balance change, never from the API alone.
@@ -220,12 +227,25 @@ CCTP already has its checks (`chains/cctp/message.ts`): every field of the burn 
 
 ## Delivery and withdrawals
 
-`destination` becomes per chain family: `{ mode: "forward", evm?: address, solana?: address, delivery }`. A forward strategy needs
-an address for every family its basket touches; hold needs none. Each lane delivers what it buys on its own chain, as today;
-nothing bought is moved across chains to reach a cold wallet. One EVM address covers Ethereum and BNB Smart Chain.
+**Built (phase 6).** A forward destination keeps `address` as the address of the strategy's own chain family (so every stored
+strategy reads unchanged) and gains an optional `family: { evm?, solana? }` for the other family's address:
+`{ mode: "forward", address, delivery, family?: { solana: address } }`. A strategy that forwards needs an address for every chain
+family its baskets touch (a rotation's baskets all count); hold needs none. One EVM address covers Ethereum and BNB Smart Chain,
+and it must be in the address book on each of those chains. The check runs at strategy save and at a basket edit that adds a chain
+family to a forwarding strategy (the edit is refused as a whole, the lane wallet is not made). Each address is checked for its family
+and against the address book of its chain; the strategy's own family is never in `family`. An address for a family the baskets
+don't touch yet may be kept, if valid and in the book, so a token of that family can be added later.
 
-Closing a strategy: lane transfers in flight finish first (the strategy waits in `settlement_pending`); then each lane's pot is
-handled as today, on its own chain.
+Each lane delivers what it buys on its own chain to its family's address, under the strategy's one delivery policy (direct,
+forward, direct-or-forward, as on one chain); the lane view (`laneView`) carries that destination, and a lane whose family has no
+address holds. Nothing bought is moved across chains to reach a cold wallet. The configuration fingerprint reads the strategy's
+own destination, so it is the same from every lane and changes with any family's address. An API key may resend the destination
+unchanged but never change any of its addresses or its policy (`sameDestination`). An address-book entry can't be removed while
+any strategy uses it for a family. The panel asks for one address per family in the destination settings (and, for an EVM family on
+two chains, offers to save the address for the second chain); MCP's destination takes `family` too.
+
+Closing a strategy: lane transfers in flight finish first (the strategy waits in `settlement_pending`); then its pot is released
+(a strategy with lanes only releases, as in phase 2): the money stays on each chain's wallet.
 
 ## What changes in the code (plan)
 
@@ -240,9 +260,9 @@ Phase 1, **built**:
 
 Phase 2, multi-chain baskets and lanes (no money moves between chains yet). Lanes follow placement: a basket's chains are where
 its assets are best bought, not a choice the owner makes first.
-- Schema v19: `baskets.chain` may be `multi`; basket items name `chain` (an item without one is on the basket's chain, so every
-  stored basket reads as before). Table `strategy_lanes (strategy_id, chain, wallet_id)`; `strategies.wallet_id` stays the
-  primary lane. `credits.reserved_for_lane`.
+- Schema v19: `baskets.chain` stays the basket's home chain (a basket is multi-chain when an item names another chain); basket
+  items name `chain` (an item without one is on the basket's chain, so every stored basket reads as before). Table
+  `strategy_lanes (strategy_id, chain, wallet_id)`; `strategies.wallet_id` stays the primary lane. `credits.reserved_for_lane`.
 - The scheduler runs once per lane on a **lane view** of the strategy (`chain`, `walletId` and a sub-basket of that chain's items,
   weights renormalized), so its code, the executor and settlement stay per chain as they are. Executions keep the strategy id.
 - `planDeposit` splits by lane shares; owed credits are visible in the strategy's state ("waits for $10 to move to BNB Smart
@@ -255,17 +275,210 @@ its assets are best bought, not a choice the owner makes first.
 - Lane shares come from the placed items; consolidation counts: a chain holding a small weight pays a lane's moving cost, so the
   placement's funding part is computed against the basket's other lanes.
 
-Phase 3, Relay adapter: quote client (keyless, rate-limited, backoff), the checks above, EVM and Solana signing through the
-existing drivers, status reading, refunds; tests against recorded answers and fake chains.
+Phase 2, **built** (backend; the panel is the next step):
+- `baskets.chain` is the home chain, not `multi`: the primary wallet lives there. The stablecoin share (`cash`) lives on no chain of
+  its own: it stays on the wallet a deposit landed on and is never moved (below). An item on another
+  chain says so (`BasketItem.chain`, never on `cash`); a token is a chain and an address everywhere (basket validation, the diff
+  and history of a basket, holdings, statistics, the alternatives, the liquidity queue, stock pricing holds).
+- Migration v19: `credits.reserved_for_lane`; the credits guard is now (deposit, strategy, lane), so a split deposit is several
+  credits and the same part still can't be credited twice; `strategy_lanes` has a row per lane, the primary included, and only for a
+  strategy with a multi-chain basket. A single-chain strategy has no rows and runs exactly as before. A lane's wallet can't be deleted.
+- Lane wallets (`engine/lane-wallets.ts`): made at strategy save and when a basket in use gains a chain, in the same transaction, from
+  the same recovery phrase (the EVM account is shared by Ethereum and BNB Smart Chain; a Solana lane takes that account if its address
+  is free, else the next free one). Refused: a locked vault (423), a primary wallet that isn't derived from the phrase (a vault
+  contract, an imported key), a chain this server doesn't run. A lane's wallet belongs to its strategy: another strategy can't be saved
+  on it (409 `lane_wallet_taken`, at create and at an edit that names it), since each deposit there is split and credited by the first.
+- Deposits (`planDeposit`): only USDT and USDC are credited on a lane wallet (other assets are recorded, never planned; the strategy's
+  triggers name the coins, the same on every chain). After the strategy's share of deposits, `splitDeposit` gives each other lane its
+  floored share of the tokens' weight as a credit reserved for it; the lane the money landed on takes the rest, and of that rest the
+  basket's stablecoin share (`laneShares` leaves `cash` out, `cashBps` is its weight) is a credit of its own, reserved for `cash`: a
+  lane with no token of the basket keeps all of it, so rounding strands no dust where nothing is bought. Never split twice, whatever
+  the shares are by then.
+- **A dust deposit is set aside whole.** A deposit worth less than the strategy's `minDepositUsd` has none of its parts spent or
+  moved: whoever sees one part first, a lane's scheduler or the lane funder, consumes every open part of it as `ignored:` (the lane's
+  own, what is owed to other lanes, the cash share), with one log line (`engine/dust.ts`). Without this the owed parts would be bridged
+  and spent on arrival, where the delivered credit no longer names its deposit. The value is the monitor's (`usdValue`), else the
+  coin's price (the funder reads a stablecoin at its face value).
+- **Cash stays where it landed.** A lane's scheduler books its wallet's cash credits as a batch of its own before it plans anything
+  (`keepCash`): the credits are consumed and the batch records their value (`cashKeptUsd`; 0 for test money), so the strategy's cash
+  total (`cashHeldUsd`, the books' `cashKept`) counts it once, on the chain it sits. The batch has no basket, so it is not a run of the
+  lane and moves no interval schedule. A lane's plan, preview and catch-up see its tokens only (`subBasket` leaves `cash` out, the lane's
+  holdings carry no cash), because what a lane spends is never cash: the cash share was set aside where the deposit landed, so money
+  that arrives for a lane by transfer buys its tokens in full. A lane holds no cash of its own, so catch-up measures its tokens
+  against one another; only the strategy as a whole (`holdingsUsd` of the strategy) holds cash.
+- The scheduler runs once per lane on a lane view (`engine/lanes.ts`). A lane spends only its wallet's credits that aren't owed to
+  another lane (`spendableCredits`); money owed to a lane just waits where it landed, and the strategy's state says how much, with
+  what it would take to move it (`minTransferUsd`: the smallest amount that moves within the fee limit; `null` only when no route ever
+  does, so money already above it carries a number at or under what is owed, and the panel reads that as ready). Per lane: why it waits, what its tokens are owed, its interval schedule, its holdings. The
+  configuration fingerprint is the strategy's, the same from every lane, so one edit of any chain's items replans every lane.
+- A pause is a lane's own: a buy sent back to the pot (no gas for the fee, a fee over the limit, a recipient it can't deliver to), a failing
+  outside service and a retry storm (30 buys of the lane's chain in an hour, none confirmed) hold back that lane alone, kept under
+  `cooldown:<strategy>:<chain>`; the others go on. The daily cap counts the strategy's buys on every chain and pauses every lane
+  (`cooldown:<strategy>`, as on one chain). A strategy on one chain keeps its one key, and a forced run (owner or agent) ignores
+  pauses as it always did. An error a lane's run throws is that lane's reason to wait (the strategy's state names its chain), and the
+  other lanes still run.
+- Closing a strategy with lanes only releases its pot (the money stays on each chain's wallet); a basket across chains isn't assessed
+  in one go (`POST /api/tradability` per chain). Settings: `crossChain.autoLanes` (off), `maxInTransitUsd`, `dailyTransferUsd`
+  exist and are the owner's alone (phase 4 reads them).
+- The preview and the plan state show every lane. `POST /api/strategies/:id/preview` keeps its top level for the strategy's own
+  chain and adds `lanes`: each other lane planned as its scheduler plans it, on its own wallet and chain, from what that wallet
+  can spend, quoted and checked there, with its costs in its chain's coin, its delivery to its family's address, its status, why it
+  waits and what is owed to it. The plan state lists the same per lane; MCP `preview_batch` prints them. A one-time run names the
+  wallet it pays from and runs on that lane. The panel (Preview next buy) shows one section per lane, the strategy's own chain
+  first: the chain, what is owed to it and what that waits for, then size, fee, buys and delivery, or, for a lane with nothing to
+  buy, why. A strategy on one chain shows one plan, as before (`previewSections` is empty for it). The preview's top level carries
+  no `owed`, so what is owed to the strategy's own chain is read from the strategy's state.
+- Not built in phase 2: any transfer between chains (phase 4), the panel's picker.
 
-Phase 4, the lane funder: the decide loop, `bridge_ops` extended with `kind = lane`, `strategy_id`, `provider`; auto-approval by
-policy instead of the owner's plan-hash approval (the policy hash is stored); `crossChain.autoLanes`, `maxInTransitUsd`,
-`dailyTransferUsd`; arrival credits; reconciliation of money in transit; Telegram notice on recovery.
+Phase 3, Relay adapter. **Built, standalone** (`apps/server/src/chains/relay/`, not wired into the engine): the quote and status
+client (`client.ts`), the pinned addresses (`contracts.ts`), the checks above (`checks.ts`, `verifyRelayQuote`, refusals carry a
+code) and the order-id hash they rest on (`order.ts`); tests against eight real quotes recorded 2026-12-18
+(`apps/server/test/fixtures/relay/`, three origin chains, 6 and 18 decimals). Wired in by phase 4: the verified steps are signed through
+the existing drivers (EVM: calldata as verified; Solana: `ChainDriver.buildInstructions` over the verified instructions), status is
+read and believed only with the destination wallet's measured deposit, refunds are credited back.
+
+- **Client.** With a key, `POST /quote/v3` (header `x-api-key`), one quote per 1.3 s; without one, `POST /quote/v2` keyless, one
+  per 20 s. A 429 waits Relay's `Retry-After` or 5, 10, 20 s and retries three times, a call over 20 s is abandoned. The client
+  takes a new key (or none) while it runs (`setApiKey`), with the spacing that goes with it, so a key saved in Settings ›
+  Connections reaches the adapter and the funder at once. `GET /intents/status/v3?requestId=` needs no key (`submitted` is a status,
+  Relay's `"N/A"` reason reads as none). Answers are cut by zod to the fields used.
+- **v3 with a key.** A `/quote/v3` answer is parsed on a strict schema of its own (`schema.ts`, `RelayQuoteV3Schema`) and turned into
+  the same `RelayQuote` a `/quote/v2` answer parses to, so the checks, the order hash and `bridge-relay.ts` do not know which
+  endpoint answered; the request is v2's plus `includeProtocolData` (Relay's input-validation guide has an integrator pass it to
+  receive the settlement order). Refused, not guessed: a step id other than `approve` then `deposit` (so `authorize`, `swap`, `send`,
+  repeats), a signature step, a deposit that is not open, a step with `items` or any key the schema does not know, a deposit
+  address, an app fee or a sponsorship (`fees.app`, `fees.sponsored`, `feeSponsorship`), a fee component it has no name for,
+  `warnings`, another `hubType`. A 401 on a keyed call says the key is refused (never the key itself), a 401 without one says a key is
+  needed. **Not seen live:** `/quote/v3` needs a key and none was available, so the test fixtures (`test/fixtures/relay-v3/`) are the
+  eight recorded v2 quotes mapped by Relay's migration guide, marked derived in their README, and a test requires each to normalise
+  to its original and to verify with the same order id and the same verdict. Record real v3 answers once a key exists.
+- **The recipient is bound by a hash, not by a field.** The deposit carries the id of Relay's settlement order, and that id is a
+  hash of the whole order: recipient, output floor, refunds, the fill contract. `order.ts` recomputes it (viem `hashStruct`, a port
+  of `getOrderId` of Relay's settlement SDK, which Relay's input-validation guide prescribes; no new dependency) and the deposit
+  has to carry it. It reproduces all eight recorded order ids.
+- **The floor is bounded too.** An order guarantees only its `minimumAmount`, 2% under the quote by default. The client asks for
+  30 bps; the checks require the quoted output to cost at most `maxFeePct` and the floor to be at most `maxSlippagePct` (0.5%)
+  under it. Cost is compared in dollars with the coins' decimals pinned (USDC and USDT are 6 on Ethereum and Solana, **18 on BNB
+  Smart Chain, both of them**).
+- **Refused by default:** same-chain moves, Router and ApprovalProxy flows (calldata that cannot be read), signature steps,
+  orders with fees or destination calls, any fill or refund contract that is not a pinned router, a quote without an order. The
+  quote's gas fields and lookup tables are not carried into what is signed.
+
+Pinned (read 2026-12-18; each also has its source in `contracts.ts`):
+
+| What | Address | Source |
+|---|---|---|
+| Relay Depository, Ethereum and BNB Smart Chain (approval spender, deposit target) | `0x4cd00e387622c35bddb9b4c962c136462338bc31` | `GET https://api.relay.link/chains`, `protocol.v2.depository` (the endpoint Relay's docs name as canonical: docs.relay.link/references/protocol/addresses); 8,628 bytes of code on both chains |
+| Routers v3 and v3.2 (the fill and refund contract an order names) | `0xb92fe925dc43a0ecde6c8b1a2709c170ec4fff4f`, `0x0729e2a4716d9f7dd17858d5d504426d228697f7` | `/chains` `contracts`; docs.relay.link/references/api/api_resources/contract-addresses |
+| Solana Depository program (`deposit_token`) | `99vQwtBwYtrqqD9YSXbdum3KBdxPAVxYTaQ3cfnJSrN2` | `/chains` (chain 792703809) `protocol.v2.depository`; an executable program on-chain, **upgradeable** (BPFLoaderUpgradeable) |
+| Solana vault PDA | `7uTT8Xi5RWXzy7h9XL244GRgEycDYDhLjr3ZyNdXi8pZ` | `/chains` `protocol.v2.depositoryVault`; the deposit's vault token account has to be its associated account |
+
+Not pinned: the `relay_depository` config account of the Solana instruction (not in `/chains`; Anchor checks its owner and type),
+and Relay's solver address (the order's floor, not the solver, protects the amount).
+
+Found while building, for the owner:
+
+- **`/quote/v2` is being retired.** Relay deprecated it on 2026-11-25, throttles keyless calls since 2026-12-11, cuts its rate in
+  stages from 2027-01-09 and shuts it on **2027-02-23**. It still answered keyless on 2026-12-18 (Relay's API-keys page says a key
+  has been required since 2026-10-02; the live endpoint did not ask for one). Its successor `/quote/v3` **requires an API key**
+  (a free key from the Relay dashboard). The client now asks v3 whenever it has a key and normalises the answer (above); the checks
+  did not change, and a v2 quote result still carries Relay's `Sunset` header. Without a key, the "keyless" default of this phase
+  ends in February: **set the key (Settings › Connections › Relay API key, or `DIVERSIFY_RELAY_API_KEY`) before 2027-02-23.**
+
+Phase 4, the lane funder. **Built** (`engine/lane-funder.ts`, `engine/bridge-relay.ts`, `engine/lane-holds.ts`; schema v20). All
+transfers go through Relay (CCTP has no USDC on BNB Smart Chain, and its Solana legs are phase 5).
+
+- **Decide.** Every 30 s, per strategy with lanes, the funder sums the open credits owed to another lane per (source wallet, coin,
+  destination lane, real or simulated). It first asks whether the money is needed yet. A strategy that spends deposits as they come
+  (`per_deposit`) needs it now, so the sum goes on to the next step at once. A strategy on an interval doesn't: the destination lane
+  can't spend before its next buy, so the money waits where it landed, grows with the next deposits, and goes on once that buy is
+  within `LANE_FUNDING_LEAD_MS` (30 minutes) or already due. The next buy is the scheduler's own (`nextRunOf`: the interval after the
+  lane's last batch, or after the strategy was made if it never bought), and a lane that was never funded is due at once, since the
+  money would be spent the moment it arrives. The lead covers what a transfer needs besides Relay's fill (1 to 12 s): the funder's
+  tick, the source chain's confirmations (about 2.5 minutes on Ethereum), the monitor seeing the fill, and a few rounds of waiting
+  out a quote over the limit (10 minutes each). A `threshold` strategy buys once the lane's pot reaches its minimum batch (the
+  larger of the schedule's and the strategy's own, `minBatchOf`, the scheduler's formula): the money is needed when the lane's open
+  spendable pot (the scheduler's `potUsd`) plus everything owed to the lane, from every wallet and coin of the strategy, reaches it.
+  That sum is read once before any transfer of the pass starts, so the groups of one lane move together, and real money and test
+  money are judged apart. Paper does the same; a waiting sum asks nobody for a quote, and the strategy's state says why ("Moves
+  shortly before the lane's next buy", "Moves when the lane's pot reaches $X"). Then the
+  route model only says whether it is time to ask (below the smallest transfer the limit allows it waits, asking nobody; the next
+  deposit changes the sum). Above, it reads a Relay quote of exactly that sum, runs `verifyRelayQuote` on it, and a quote over
+  `maxBridgeFeePct` waits (10 minutes, then asks again; the limit is never raised). A quote that can't be read backs off 1, 2,
+  4... minutes, up to 30.
+- **Start, in one database transaction:** the gates are read again (`crossChain.enabled`, `autoLanes`, live trading, the emergency
+  stop off, an unlocked vault), the caps are summed in SQL (`maxInTransitUsd` over live lane transfers not yet delivered, failed or
+  settled; `dailyTransferUsd` over those created since 00:00 UTC, a transfer that failed before it signed anything not counted), the
+  quoted credits are checked to be still open and adding up to the amount, they are consumed (`batch_id = lane:<id>`, a count short
+  of the list rolls everything back), the operation is inserted (`kind = lane`, `approved_by = policy`, the policy's hash, its USD value
+  for the caps) and approved. A deposit that lands while the quote is read is another credit and waits for the next round.
+- **Carry out** (the bridge stepper, unchanged for CCTP; adapters are found by the id stored in the operation). Before every signature
+  `RelayBridgeAdapter` verifies the stored quote again against the operation alone: the chains and coins, the exact amount (also
+  held against the sum of the consumed credits), the source wallet as sender and refund address, the destination wallet as recipient,
+  both wallets being lanes of the operation's strategy, the pinned depository and programs, an exact approval, the output floor and the
+  cost within the limit as it is now. A quote that no longer passes, or is older than 10 minutes, ends the operation before anything
+  is signed: FAILED, and its credits are open again in the same write. Signed transactions are stored before they are sent and re-sent,
+  never re-signed. A deposit that was signed and held back (a switch was off) is not sent for the first time within a minute of its
+  order's deadline: when no send was ever tried and the chain shows its nonce unused (or taken by another transaction) the transfer
+  ends FAILED instead; one a send was tried for is followed as before. Starting needs the flag and `autoLanes`; finishing needs only live, the emergency stop off and the vault, so turning
+  the feature off never strands money.
+- **Arrive.** Relay's status says what happened; it is believed when the monitor has recorded the money: a fill on the destination
+  wallet (at least the order's floor) is credited there, a refund on the source wallet is credited back as owed to the same lane.
+  One credit per transfer (`credits.transferred_from` is unique), written in the write that settles it. The order Relay builds also
+  names a refund on the destination chain (to the destination wallet, in its coin: every recorded quote has it, so quotes with it are
+  not refused); money that lands there is credited as an arrival, without the fill's floor. A payout is never more than the transfer
+  could pay (a fill: the quote and 1%; a refund: what was sent), and one transaction pays one transfer. Status `failure` without a
+  refund, a fill below the floor, or a payout above its ceiling, and no fill or refund by the deadline (6 h) stop the transfer for
+  the owner (`RECOVERY_REQUIRED`).
+- **The owner settles a stopped transfer** (`POST /api/crosschain/bridges/:id/resolve`, owner session only, never a key): `arrived` or
+  `refunded` name the held deposit that paid it (its transaction and its amount, which must be the deposit's and within the ceiling),
+  credited as the stepper would have; `lost` credits nothing. One transaction ends the transfer (SETTLED) and releases the deposits
+  held for it, so a stop never holds a wallet's deposits for ever.
+- **Held deposits.** While a live transfer may still pay into a wallet and coin (from its deposit being signed until it is credited,
+  and while it waits for the owner), new deposits there are stored `pending` with the note `lane:held` and planned by nobody. The
+  deposit of the transaction that paid the transfer is marked ignored (`lane:<id>`), the others are released and planned. The funder's
+  tick releases what no transfer holds. A deposit of another coin or on another wallet is not held.
+- **A chain that leaves the basket.** An edit that takes a chain's tokens out of every basket of a strategy (a basket edit, or the
+  strategy pointed at another basket) frees, in the same transaction, what is owed to that chain's lane: the lane the money landed on
+  spends it, and nobody pays to bridge it to a wallet that would wait for tokens that are gone. The funder frees it the same way on
+  every pass (a refund that came back after the edit), and never starts a transfer to a chain no basket touches. A closing or archived strategy is left out of a basket edit
+  altogether (no wallet made, no check of the vault, nothing freed: its pot is released with the close). The lane's wallet stays (it holds its money and history). A released credit keeps its row and its
+  `reserved_for_lane` as `released:<chain>`: the guard against crediting a part of a deposit twice is unique on (deposit, strategy,
+  lane), and the deposit's own part holds the empty lane.
+- **Money in transit is counted.** The credits of a transfer no longer claim its money, so a wallet's free balance (withdrawals,
+  transfer requests, manual bridges, fundings: `engine/lane-claims.ts`) subtracts the transfer's amount on the source wallet until its
+  deposit is mined, the quoted floor on the destination until it is credited, both while it waits for the owner, and every deposit
+  held for a transfer.
+- **Closing a strategy** waits for its lane transfers like it does for buys: it stays `settlement_pending` and can't be archived
+  until they have landed or been settled; an approved one that signed nothing is cancelled and its credits are released with the pot.
+  The funder funds only an active strategy, checked inside the transaction that starts a transfer.
+- **Paper.** With paper trading (or credits of a simulated deposit) the same transaction records the transfer as delivered at once
+  (`mode = paper`, nothing signed or sent) and credits the simulated arrival, at Relay's quoted output (the route model when no quote
+  could be read); no real balance is touched and no cap is used.
+- **Solana deposits.** The priority fee is priced on the limit the transaction names, else on what the runtime gives it (200,000 units
+  per instruction that is not a budget one, at most 1,400,000); each budget instruction and the account-opening instruction may
+  appear once.
+- **Relay key.** Optional until 2027-02-23: `DIVERSIFY_RELAY_API_KEY` (wins) or Settings › Connections (owner only, masked, applies
+  at once), sent only as Relay's header, never logged. It is one entry of the table of service keys (`engine/key-providers.ts`),
+  which also checks it: Test sends a small read-only `/quote/v3` request that Relay answers 401 for a bad key. With the key, quotes
+  go to `/quote/v3`; `/quote/v2` still answers without one until it is retired.
+
+The panel shows them: Activity > Transfers lists lane transfers (strategy, chains, coin, amount, state, Paper) beside the owner's bridges,
+a strategy's overview its latest ones, a stopped transfer (`RECOVERY_REQUIRED`) offers the owner Resolve (the deposit that paid it is
+picked from the wallet's pending deposits), and Settings > Cross-chain shows what the live ones use of the two caps, counted from the
+bridge list the way the funder counts them (the server sends no total).
+
+Telegram reports them (`notify/telegram.ts`), every figure read from the transfer's row: a bridge that stopped (`RECOVERY_REQUIRED`,
+a lane transfer or the owner's) pings, with its strategy, chains, coin, amount and why, under "Buy failed or skipped"; a live lane
+transfer's start (one message for those started together) and its end (delivered, refunded or failed) are silent, under "Buy
+confirmed". Paper transfers, and one the owner settled as lost, are not reported.
+
+Not built: Solana-origin transfers have the transaction builder and its test but no live run yet.
 
 Phase 5, the Solana legs of CCTP (USDC Ethereum ↔ Solana without a solver), and catch-up over the whole basket.
 
-Phase 6, delivery per chain family and the strategy configurator's last parts; paper mode simulates lane transfers (an instant
-fill at the quoted output) so a multi-chain strategy can run on paper end to end before live.
+Phase 6, delivery per chain family (**built**, above) and the strategy configurator's last parts; paper mode simulates lane transfers
+(an instant fill at the quoted output) so a multi-chain strategy can run on paper end to end before live.
 
 ## Risks
 
@@ -286,5 +499,9 @@ Read on 2026-12-17.
 - deBridge DLN fees: https://docs.debridge.com/dln-details/overview/fees-supported-chains
 - Circle CCTP chains and fees: see `docs/CROSS_CHAIN.md` (BNB Smart Chain has no USDC CCTP route, checked live 2026-12-14)
 - USDT0 legacy mesh and fees (secondary): https://solanaguides.com/bridge-usdt-to-solana
+- Relay, phase 3 (read 2026-12-18): contract addresses https://docs.relay.link/references/api/api_resources/contract-addresses ;
+  settlement protocol addresses https://docs.relay.link/references/protocol/addresses ; input validation (the order id)
+  https://docs.relay.link/references/api/api_core_concepts/input-validation ; status https://docs.relay.link/references/api/get-intents-status-v3 ;
+  `/quote/v2` sunset https://docs.relay.link/references/api/api_guides/migrating-to-quote-v3
 - Live, read-only: Relay `/chains`, `/quote/v2` for every pair of the six stablecoins at $10 and $1,000 (no key, a public
   address as user, nothing signed); Jupiter `/swap/v1/quote` USDT → USDC on Solana.

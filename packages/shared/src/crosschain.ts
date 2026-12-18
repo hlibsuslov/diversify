@@ -140,21 +140,47 @@ export const BRIDGE_TRANSITIONS: Record<BridgeState, readonly BridgeState[]> = {
   APPROVED: ["SOURCE_SUBMITTED", "FAILED"],
   SOURCE_SUBMITTED: ["SOURCE_CONFIRMED", "FAILED", "RECOVERY_REQUIRED"],
   SOURCE_CONFIRMED: ["BRIDGE_PENDING", "RECOVERY_REQUIRED"],
-  BRIDGE_PENDING: ["DESTINATION_RECEIVED", "RECOVERY_REQUIRED"],
+  // BRIDGE_PENDING -> SETTLED is only a lane transfer whose money was refunded to the source wallet (engine/bridge.ts); the table can't
+  // say "only" (the bridge_ops CHECK on states couldn't change without rebuilding the table), the stepper does.
+  BRIDGE_PENDING: ["DESTINATION_RECEIVED", "SETTLED", "RECOVERY_REQUIRED"],
   DESTINATION_RECEIVED: ["REQUOTE_REQUIRED", "DESTINATION_EXECUTION", "SETTLED"],
   REQUOTE_REQUIRED: ["DESTINATION_EXECUTION", "SETTLED"],
   DESTINATION_EXECUTION: ["SETTLED", "REQUOTE_REQUIRED", "RECOVERY_REQUIRED"],
   SETTLED: ["DELIVERED"],
   DELIVERED: [],
-  RECOVERY_REQUIRED: ["SOURCE_SUBMITTED", "SOURCE_CONFIRMED", "BRIDGE_PENDING", "DESTINATION_EXECUTION"],
+  // RECOVERY_REQUIRED -> SETTLED is only a lane transfer the owner settled by hand (BridgeEngine.resolveLane), whatever came of the money.
+  RECOVERY_REQUIRED: ["SOURCE_SUBMITTED", "SOURCE_CONFIRMED", "BRIDGE_PENDING", "DESTINATION_EXECUTION", "SETTLED"],
   FAILED: [],
 };
 export const BRIDGE_TERMINAL: readonly BridgeState[] = ["DELIVERED", "FAILED"];
 /** States where the stepper has nothing to do until a person acts. */
 export const BRIDGE_WAITING_FOR_OWNER: readonly BridgeState[] = ["PLANNED", "REQUOTE_REQUIRED", "RECOVERY_REQUIRED"];
 
+/**
+ * What a lane transfer (money between one strategy's own chains, chosen by the engine, never by a person) adds to its plan: the
+ * provider's quote as it was read and verified, and the policy it was started under. The raw quote is kept whole: it is verified
+ * again, against the operation alone, before every signature (nothing in it is believed twice).
+ */
+export const BridgeLanePlan = z.object({
+  provider: z.string(),
+  strategyId: z.string(),
+  policyHash: z.string(),
+  quote: z.object({
+    requestId: z.string(),
+    /** What the quote says arrives, and the least the order guarantees (destination base units). */
+    outAmount: BaseUnits,
+    minOut: BaseUnits,
+    /** Unix seconds: the order's own deadline. */
+    expiresAt: z.number().int(),
+    /** Unix ms by our clock when the quote arrived (a quote has no timestamp of its own). */
+    quotedAt: z.number().int(),
+    raw: z.unknown(),
+  }),
+});
+export type BridgeLanePlan = z.infer<typeof BridgeLanePlan>;
+
 export const BridgePlan = z.object({
-  /** The route's adapter ("cctp-v2"). */
+  /** The route's adapter ("cctp-v2", "relay"). */
   adapter: z.string(),
   speed: BridgeSpeed,
   /** CCTP finality threshold the burn asks for: 1000 fast, 2000 standard. */
@@ -167,6 +193,8 @@ export const BridgePlan = z.object({
   buy: z.object({ token: z.string(), maxPriceImpactBps: z.number().int().min(1).max(2_000), slippageBps: z.number().int().min(1).max(1_000) }).nullable(),
   /** Past this many seconds between approval and arrival the buy is re-quoted by the owner instead of run on a stale plan. */
   maxWaitSec: z.number().int(),
+  /** Lane transfers only. */
+  lane: BridgeLanePlan.optional(),
 });
 export type BridgePlan = z.infer<typeof BridgePlan>;
 
@@ -176,10 +204,19 @@ export const BridgeTx = z.object({
   state: z.enum(["signed", "submitted", "confirmed", "failed", "expired"]),
 });
 
+/** manual: the owner's own bridge. lane: the engine moving a strategy's money between its own chains (docs/CHAIN_LANES.md). */
+export const BridgeKind = z.enum(["manual", "lane"]);
+export type BridgeKind = z.infer<typeof BridgeKind>;
+
 export const BridgeOp = z.object({
   id: z.string(),
   state: BridgeState,
   adapter: z.string(),
+  kind: BridgeKind.optional(),
+  /** Lane transfers: the strategy whose money moves. */
+  strategyId: z.string().nullable().optional(),
+  /** paper: a lane transfer made on paper, nothing was signed or sent. */
+  mode: z.enum(["live", "paper"]).optional(),
   sourceChain: ChainKey,
   destChain: ChainKey,
   sourceWalletId: z.string(),
@@ -255,6 +292,19 @@ export const BridgeCapabilities = z.object({
   ),
 });
 export type BridgeCapabilities = z.infer<typeof BridgeCapabilities>;
+
+/**
+ * The owner settles a lane transfer that stopped for them (RECOVERY_REQUIRED): what became of the money. `arrived`: it was paid to the
+ * destination wallet; `refunded`: it came back to the source wallet. Both name the deposit the monitor holds for it (its transaction)
+ * and the amount that deposit has, so the credit is the wallet's own record and never a number typed in. `lost`: nothing is coming back.
+ */
+export const BridgeOpResolve = z.strictObject({
+  confirm: z.literal(true),
+  outcome: z.enum(["arrived", "refunded", "lost"]),
+  amount: BaseUnits.optional(),
+  txHash: z.string().min(1).max(128).optional(),
+});
+export type BridgeOpResolve = z.infer<typeof BridgeOpResolve>;
 
 /** Re-quote after a stale or failed purchase: buy again within (new) bounds, or keep the USDC where it arrived. */
 export const BridgeOpRequote = z.strictObject({

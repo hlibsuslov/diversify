@@ -20,7 +20,7 @@ diversify is a self-hosted engine that buys tokens (crypto and tokenized stocks)
 
 What your key can do depends on its scope:
 - read: look at everything, quote swaps, refresh token analysis, preview batches.
-- control: also enable or disable strategies, emergency_stop and resume_trading.
+- control: also enable or disable strategies and emergency_stop (turning the kill switch on; only the owner turns it off).
 - admin: also create, change and delete baskets and strategies, import tokens, change global limits and settings, derive wallets, simulate deposits, spend a pot now (run_strategy_now) and plan, confirm and execute one-time runs.
 
 What no key can ever do, whatever its scope: reveal private keys or the recovery phrase, read or change the vault (password, backup, restore), switch to live mode, withdraw or send funds, close token accounts (list_token_accounts only reads them), add or change address-book entries, change where a strategy's bought tokens go (its destination address and delivery policy, also by editing an active strategy) or aim a manual buy at another address, create or revoke API keys, manage integrations, delete wallets. Bought tokens can only be sent to addresses the owner put in the address book (list_address_book), and only the owner can point a strategy at one. These limits are enforced by the server, not by this text.
@@ -77,6 +77,7 @@ Tradability: get_tradability quotes a token both ways at sizes (buy, then sell b
 ## One batch now, without switching a strategy on (one-time run)
 
 1. preflight_strategy: mode (and whether buys are signed), emergency stop, vault, chain, the balances free on the wallet, each token's readiness, and every blocker with its next action. Stop at a blocker and tell the human what it needs.
+   A strategy with a basket on several chains has a wallet per chain (the lanes preflight lists): preflight_strategy and prepare_run take a walletId to run that lane, with that chain's tokens, fees and free balances; left out, the strategy's own chain's wallet. A wallet that is no lane of the strategy is refused.
 2. prepare_run with an asset and amount from the free balances ("max" for all of it): the plan at the strategy's weights, quoted, with its bounds (amount, tokens, most network fees, mode, expiry in 10 minutes) and planHash. Nothing moves. Tokens that can't be bought now are marked KEPT: their share stays in the strategy's pot for them (unavailableFunds "keep"), it is not spent on the others.
 3. Show the human the plan in plain words, the mode first. Ask for a yes to exactly that plan.
 4. confirm_run with that planHash (and acknowledgeLive true for a LIVE plan, only if the human said yes to real funds). One approval covers the whole run: its approvals, token accounts and swaps. Do not ask again for those.

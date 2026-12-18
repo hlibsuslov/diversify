@@ -1,5 +1,331 @@
 # HANDOFF
 
+## 2026-12-18 22:30 — Claude Code (Opus 5.5, профиль claude3), `feat/chain-lanes-funder`: общий PR #58 (полосы, ускорение Solana, UI Codex)
+
+**Что сделано**
+- Решение владельца «деньги лежат, где пришли, и двигаются, когда нужны»: доля `cash` остаётся на сети депозита; пыльный депозит
+  гасится целиком; перевод полосы — за 30 мин до покупки по расписанию, при `threshold` — когда пот полосы плюс долг дойдут до минимума.
+- Влита `perf/solana-throughput` (повторная отправка той же подписанной транзакции каждые ~1,5 с, без паузы между шагами кошелька,
+  фоновые RPC-запросы реже к узлу, который ограничивал). Влиты UI-правки Codex `codex/account-menu-redesign` 73b55dd..da0cb88.
+- Ревью (Claude, без Codex): Critical/Important нет. Исправлена Minor: фандер и полоса оценивали пыльный депозит по-разному
+  (`scheduler.depositUsd` теперь общая оценка).
+- Проверки: biome, typecheck; server 3047, web 883, mcp 203; сборка web; e2e mock+mobile 219/220 (флейк account «unsaved settings
+  asks first» под нагрузкой, отдельно 8/8 трижды).
+- Ошибка 400 «No routes found» на проде — KYIVx (Kyivstar xStock): у токена нет рынка на Solana, не баг кода.
+
+**Что дальше**
+- Владелец: решить по KYIVx (убрать из корзины или «перераспределять недоступные средства»).
+- Обновление Pi — владелец сам после merge. На Pi нет своего Solana RPC и ключа Jupiter: добавить при обновлении.
+- 19–20 декабря: Codex `-Cyber` по PR #58, когда будет доступ; откат Kyber на закреплённый маршрут.
+- Minor ревью без исправлений: подъём `minDepositUsd` гасит уже ждущие части; кредиты, разделённые до обновления, тратят долю cash на
+  токены (важно, только если у полос уже есть деньги); сумма `threshold` учитывает долг, который сейчас не может двигаться.
+- Не сделано сознательно: пересылка нескольких токенов одной транзакцией и параллельные покупки (нужен отдельный дизайн).
+
+**Открытые вопросы**
+- Нет.
+
+## 2026-12-18 21:15 — Claude Code (Opus 5.5, профиль claude3), `feat/chain-lanes-funder`: деньги остаются, где пришли, и двигаются по необходимости
+
+**Что сделано** (три коммита поверх PR #58, не запушено; решения владельца от 18.12 по `cash`, `minDepositUsd` и переводам «в срок»)
+- Доля `cash` остаётся на сети депозита (2fc760f): `laneShares` её не считает (`cashBps` — её вес), `planDeposit` кладёт её отдельным
+  кредитом `reserved_for_lane = cash` (никто не тратит, никому не должна), планировщик полосы проводит такие кредиты батчем без корзины
+  (`keepCash`, не считается запуском полосы). `cashHeldUsd`, `cashKept` в сверке (стейблы берутся с сети полосы) и живые цифры считают
+  её один раз. Подкорзина и холдинги полосы без cash; кредит перевода тратится на токены целиком. Док: фаза 2 исправлена.
+- `minDepositUsd` игнорирует депозит целиком (c843152): кто первым увидел любую часть (планировщик полосы или фандер), гасит все
+  открытые части как `ignored:`, одна строка лога (`engine/dust.ts`).
+- Переводы «в срок» (cfedd99): при `interval` фандер ждёт, пока следующая покупка полосы-получателя ближе `LANE_FUNDING_LEAD_MS`
+  (30 мин) или уже просрочена; `per_deposit` двигает как раньше; бумага так же. Следующий запуск считает общий `nextRunOf`
+  (`engine/lanes.ts`); им пользуются планировщик, состояние стратегии и фандер. Состояние говорит, когда деньги поедут.
+- `threshold` (решение владельца: деньги едут, только когда полосе нужны): фандер ждёт, пока пот полосы (`scheduler.potUsd`) плюс
+  всё, что ей должны со всех кошельков и монет, не достигнет её минимального батча (`minBatchOf`, формула планировщика); сумма
+  считается один раз до начала переводов прохода, реальные и бумажные деньги раздельно. Причина в состоянии: «Moves when the lane's
+  pot reaches $X».
+- Проверки: `pnpm ci:lint`, `pnpm -r typecheck`, `pnpm -r test` — зелёные (server 3030, web 882, mcp 203); e2e и браузер не гонялись
+  (панель не менялась).
+
+**Что дальше**
+- Как в записи ниже: Codex `-Cyber` по диффу PR #58 (после 19-го), merge #55, #49, затем #58 (только по просьбе владельца).
+
+**Открытые вопросы**
+- Открытые кредиты до этого изменения с долей cash внутри локального кредита потратятся на токены целиком (ветка не в проде).
+- Батч «только cash» (без покупок) теперь считается в живой аналитике (`cashKeptUsdSince`); в режиме paper при реальном депозите
+  он тоже попадёт в «live».
+
+## 2026-12-18 21:05 — Claude Code (Opus 5.5, профиль claude3), `perf/solana-throughput` (от `main` @ c441357)
+
+**Что сделано**
+- Разбор замера с прода (Pi, корзина из 20 токенов, один депозит $10 = 45 мин): ноги идут по одной, каждая транзакция уходила один раз и
+  ещё раз через 15 с (`REBROADCAST_MS`), а при `maxRetries: 0` нода передаёт её лидеру один раз и загруженный лидер её роняет. Около
+  половины swap'ов и forward'ов не успевали до смерти blockhash (60–90 с), потом ещё 3 проверки «expired» с шагом 15 с и пересборка:
+  минута на каждую.
+- `SolanaDriver.rebroadcastMs = 1500` (+ необязательное поле в `ChainDriver`): executor отправляет те же подписанные байты при каждом
+  осмотре ожидающей транзакции (осмотр раз в ~2 с), пока blockhash жив; заново не подписывается ничего, «expired» определяется как
+  раньше. Транзакции Jupiter /execute (`signed.order`) остались на 15 с. Первая отправка идёт с RPC-приоритетом 0, повторные пишутся
+  в журнал раз в минуту (`executor.resent`), неудачная повторная отправка — предупреждение `executor.rebroadcast` вместо тихого
+  `catch`.
+- Цикл executor'а: завершённое исполнение (confirmed/failed/skipped…) ставит следующий tick через 50 мс вместо 1.5 с (на пакет из
+  20 ног и 20 forward'ов выходило ~1 мин простоя). Ожидающее цепь исполнение опрашивается как раньше.
+- `RpcPool`: у эндпоинта, который выдал 429 за последние 5 мин, фоновые запросы (приоритет 2–3: скан депозитов, каталог) идут не чаще
+  одного в 200 мс; срочные и здоровые эндпоинты не замедляются. Скан кошелька с 21 адресом — десятки запросов пачкой, это он
+  вызывал «RPC provider is rate limiting», а cooldown после каждого 429 ждали отправки и подтверждения.
+- Тесты (сначала падающие): `executor-guards` (интервал драйвера, Jupiter-ордер на 15 с, ошибка повторной отправки в журнале,
+  приоритет первой отправки, цикл ускоряется только после завершения), `solana/swap` (драйвер просит 1.5 с, байты те же),
+  `resilience` (спейсинг фона после 429, здоровый эндпоинт не тормозит, память о лимите гаснет). biome ci, `pnpm -r typecheck`,
+  `pnpm -r test` (server 2509, web 819, mcp 199) зелёные.
+
+**Ожидание на 20 ногах** (оценка, не замер): без потерь на expire нога = Jupiter (2 запроса по 2.1 с без ключа) + simulate + подтверждение
+≈ 8 с, forward ≈ 4 с, итого ≈ 4 мин вместо 45; потолок для 20 покупок без ключа Jupiter ≈ 84 с на котировки.
+
+**Что дальше**
+- Не сделано, forward'ы одной транзакцией (-1 мин из ~4): каждый forward — своя строка `executions` (уникальный индекс `parent_id,kind`,
+  свой tx_hash, статус, комиссия, отмена, трассировка). Одна транзакция на N строк требует общей записи tx у строк-спутников,
+  захвата и отпускания спутников, атомарной записи подписи, деления комиссии и разбора частичного отказа в денежном пути. Нужен
+  отдельный дизайн (+ Codex -Cyber), не правка по ходу. Влезает ~6 токенов с созданием ATA на транзакцию (лимит 1232 байта).
+- Не сделано, параллельные ноги одного кошелька: инварианты «один шаг на кошелёк» (`busy`, `exclusive`, `held`, `inFlight`) держат
+  мосты и порядок баланса; `clampToBalance` читает баланс до того, как параллельная нога его потратила; swap из SOL делит wSOL-аккаунт
+  между транзакциями; выигрыш ограничен Jupiter без ключа (≈4.2 с на ногу), т.е. не более ~2×.
+- Economy-переводы без priority fee — вероятный, но не доказанный вклад: у них нет compute-budget инструкций, и под нагрузкой они
+  последними в очереди лидера. Главной причиной считаю отправку один раз (она бьёт и swap'ы с приоритетом medium). Разумный фикс
+  только по решению владельца: для economy ставить цену порядка 1000 мкламп/CU при лимите токен-перевода (≈80 лампортов, правка
+  `compileWithFeeVariants`, `estimateDeliveryFee/TransferFee`, `closeIntent`).
+- Проверить на проде после деплоя: время пакета, доли `executor.expired`, `executor.rebroadcast`. Ключевой RPC в `DIVERSIFY_RPC_SOLANA`
+  всё равно лучший фикс 429 (публичные эндпоинты делят лимит на IP).
+- Codex `-Cyber` на этот дифф не запускался (путь отправки транзакций); ничего не запушено.
+
+**Открытые вопросы**
+- Нужен ли владельцу маленький приоритет у economy-переводов (см. выше) и ключевой Solana RPC.
+- Если у владельца выставлено `confirmations` > 1 для Solana, драйвер ждёт `finalized` (~13 с на транзакцию): на проде проверить.
+
+## 2026-12-18 21:00 — Claude Code (Opus 5.5, профиль claude3), `feat/chain-lanes-funder`: план на 19–20 декабря
+
+**НАПОМНИТЬ ВЛАДЕЛЬЦУ в начале работы 19 или 20 декабря**
+- Codex `-Cyber` по всему диффу PR #58 (`feat/chain-lanes-funder` → main) отложен: доступа к модели Daybreak Blue пока нет. Как только
+  он появится — прогнать, находки проверить, Critical/Important исправить до merge.
+- Откат Kyber на закреплённый маршрут при сбое сборки свопа площадки — отложен по решению владельца, вернуться вместе с Cyber.
+
+**Ждут решения владельца** (подробно с примерами объяснено ему 2026-12-18)
+- Доля `cash`: код относит её к домашней сети (`laneShares` → `itemChain(cash) = basket.chain`, при депозите на другой сети
+  она уходит переводом), док `CHAIN_LANES.md` говорит «остаётся, где пришла». Рекомендация: оставить код, поправить док.
+- `minDepositUsd`: `Scheduler.filterDust` игнорирует только местную часть разделённого депозита; части, отложенные под другие сети,
+  уходят переводом и на месте покупаются (кредит доставки без `depositId`). Рекомендация: игнорировать все части пыльного депозита.
+
+**Дальше**: решения выше → правки → merge #55, #49, затем #58 (только по просьбе владельца) → живой перевод с Solana на малой сумме
+→ фаза 5 (CCTP Solana, докупка по всей корзине) отдельной веткой. Интерфейс Codex (`codex/account-menu-redesign`, 8 коммитов) — отдельный PR.
+
+## 2026-12-18 20:10 — Claude Code (Opus 5.5, профиль claude3), `feat/chain-lanes-funder`: PR #58
+
+**Что сделано**
+- Влита `feat/lanes-core-fixes` (исправления ревью ядра полос: резервы под убранную сеть освобождаются меткой `released:<chain>`,
+  пауза и шторм по полосе, кошелёк полосы не отдать другой стратегии, ошибка полосы на своей полосе, правка корзины не трогает
+  закрытые стратегии, `minTransferUsd` для денег в пределах лимита). e2e Connections: шесть ключей.
+- Проверки: biome, typecheck; server 2996, web 882, mcp 203; сборка web; e2e mock+mobile 210/211 (флейк «Test runs once per press»
+  проходит отдельно и последовательно).
+- Ветка запушена в github и origin, открыт PR https://github.com/hlibsuslov/diversify/pull/58 (не мержить без просьбы владельца).
+
+**Что дальше**
+- Дождаться CI PR #58; Codex `-Cyber` по диффу PR после 2026-12-19.
+- Minor Kyber: откат на закреплённый маршрут при сбое сборки свопа площадки.
+- Можно удалить влитые worktree: diversify-kyber, -preview, -providers, -lanes-transfers, -lanes-delivery, -lanes-panel, -lanes-fixes.
+
+**Открытые вопросы**
+- Доля `cash` (док против кода), `minDepositUsd` для частей разделённого депозита (агент: игнорировать все кредиты пыльного депозита).
+
+## 2026-12-18 18:40 — Claude Code (Opus 5.5, профиль claude3), `feat/chain-lanes-funder`: Kyber и превью влиты, ревью и исправления
+
+**Что сделано** (ничего не запушено, PR нет)
+- Влиты `feat/lanes-kyber` (f6caca3; ключ Kyber в реестре провайдеров, применяется после перезапуска) и `feat/lanes-preview`
+  (836bc47; превью следующей партии по полосам, разовый запуск с кошелька любой полосы).
+- Codex `-Cyber` недоступен (нет Daybreak Blue; владелец: не использовать до 19-го). Вместо него — Claude-ревью безопасности и кода.
+- Исправлено по ревью: котировка внешней EVM-площадки (Uniswap API, KyberSwap) проверяется по нашим ценам, без цены отклоняется;
+  не подписывается после выключения площадки (67d2020). Перевод полосы не застревает при выключенном переключателе: истёк ордер Relay —
+  FAILED, кредиты назад; закрытая стратегия больше не подписывает (43bcb82). Депозит Relay на Solana подписывается, только если
+  симуляция списывает ровно сумму (9c5f222). Telegram сообщает о переводах полос и о любом мосте в RECOVERY_REQUIRED (313d25c).
+- Проверки на 836bc47: lint, typecheck; server 2964, web 882, mcp 203; e2e mock+mobile 211 (в ветке превью).
+
+**Что дальше**
+- Ветка `feat/lanes-core-fixes` (`C:\Projects\diversify-lanes-fixes`): агент исправляет находки ревью ядра полос — резервы под убранную
+  сеть, пауза одной полосы стопорит все, кошелёк полосы можно взять другой стратегией, подпись «не переедет» у денег в пределах лимита.
+  Проверить, влить в funder, полный прогон, PR в main (не мержить).
+- Minor Kyber: завышенный `amountOut` стопорит покупки на ETH/BSC, пока площадка включена (денег не теряет) — откат на закреплённый маршрут.
+- Codex `-Cyber` по всему диффу после 2026-12-19.
+
+**Открытые вопросы**
+- Доля `cash`: документ говорит «остаётся, где пришла», код относит её к домашней сети — решить.
+- `minDepositUsd` проверяет только местную часть разделённого депозита.
+
+## 2026-12-18 15:00 — Claude Code (Sonnet 5.5), `feat/chain-lanes-transfers`: панель переводов полос (фаза 4) доделана
+
+**Что сделано** (только `apps/web`, сервер не менялся; ничего не запушено)
+- Activity > Transfers: переводы полос (стратегия, сети, монета, сумма, состояние, Paper) рядом с ручными мостами, требующие владельца
+  и идущие сверху; на обзоре стратегии три последних перевода и ссылка на весь список; `RECOVERY_REQUIRED` показывает причину
+  и «Resolve» (arrived / refunded / lost; депозит берётся из pending-депозитов кошелька, ошибки сервера внутри диалога).
+- Settings > Cross-chain: «В пути» и «За добу (UTC)» против сохранённых лимитов; считается из списка мостов по правилам
+  `lane-funder.ts` (live lane, не DELIVERED/FAILED/SETTLED; созданные с 00:00 UTC, кроме FAILED без `sourceTxHash`), сервер сумм не отдаёт.
+- Мок: пять переводов, два held-депозита, обработчик resolve по правилам `BridgeEngine.resolveLane`; маршруты в `api-contract.ts`.
+- Тесты: web 862, e2e `lane-transfers.spec.ts` (10) + телефонный в `mobile.spec.ts`.
+
+**Что дальше**
+- Влить в `feat/chain-lanes-funder` вместе с веткой доставки; Codex `-Cyber` по диффу (панель не трогает деньги: одна owner-ручка resolve).
+- Telegram-сообщение о переводе полосы и живой прогон Solana-перевода по-прежнему не сделаны.
+
+**Открытые вопросы**
+- Публичный `BridgeOp` не отдаёт `usdValue` и заметку депозита: суммы лимитов считаются из `amount` и десятичных монеты (у полосы
+  это доллары 1:1, как `usd` в `LaneFunder`), а список депозитов для Resolve не отличает held от прочих pending (сервер отклонит лишний).
+
+## 2026-12-18 14:00 — Claude Code (Opus 5.5), полосы между сетями (фазы 2–4, 6), ПРИОСТАНОВЛЕНО по просьбе владельца
+
+**Что сделано** (ничего не запушено, PR нет)
+- Ветки (каждая содержит предыдущую):
+  - `feat/chain-lanes-phase2` (основная папка `C:\Projects\diversify`): корзины на нескольких сетях, кошельки полос из одной
+    фразы, деление депозитов USDT/USDC (`credits.reserved_for_lane`, схема v19), планировщик по полосам. Исправлено после
+    ревью (4844a14): полоса не берёт кошелёк чужой стратегии; сбой одной полосы не пропускает остальные.
+  - Адаптер Relay (фаза 3) влит в `feat/chain-lanes-funder` (`C:\Projects\diversify-lanes-funder`), там же фаза 4: `LaneFunder`,
+    `bridge-relay.ts`, схема v20, задержка депозитов на время перевода, лимиты, бумажный режим, ручка владельца
+    `POST /api/crosschain/bridges/:id/resolve`; исправлены находки аудита (поддельный статус Relay, свободные деньги, закрытие
+    стратегии, вечные задержки, просроченный ордер, комиссия Solana, выключение kill switch ключом, удалён MCP `resume_trading`).
+    Влита панель (`feat/chain-lanes-panel`): сеть у строк корзины, адреса пополнения по адресу, долги полос, `autoLanes` и лимиты.
+    HEAD `aa55e36`: lint, typecheck, server 2777, web 819 (+панель 836), mcp 198, e2e mock+mobile 192 — зелёные.
+- Остановлены на ходу (WIP-коммиты, не проверены):
+  - `feat/chain-lanes-delivery` (`C:\Projects\diversify-lanes-delivery`, 44bf1a2): доставка по семействам сетей; сервер и MCP
+    закоммичены агентом (d34e0c4, 062de74), WIP — mock панели.
+  - `feat/chain-lanes-transfers` (`C:\Projects\diversify-lanes-transfers`, 65f4cee): список переводов полос, диалог Resolve,
+    счётчики лимитов; всё WIP.
+
+**Что дальше**
+1. Доделать и проверить две WIP-ветки (lint, typecheck, `pnpm -r test`, e2e mock+mobile, экраны 1440/360), влить в
+   `feat/chain-lanes-funder`.
+2. Ревью диффа доставки (деньги уходят на внешний адрес), Codex `-Cyber` (был недоступен: нет Daybreak Blue, exit 6).
+3. Одна PR в main, CI, слияние; удалить worktree `diversify-lanes-*` и `.claude/worktrees/agent-ab7eceee5b9395040`.
+
+**Открытые вопросы**
+- Ключ Relay (`DIVERSIFY_RELAY_API_KEY`) нужен до 2027-02-23 (закрытие `/quote/v2`).
+- Лимиты по умолчанию: в пути $500, в день $1000 — подтвердить.
+- Бумажный режим расходует реальные зачисления так же, как бумажные покупки; включается только при `enabled` и `autoLanes`.
+- Удалён MCP-инструмент `resume_trading` (снимать kill switch может только владелец).
+
+## 2026-12-18 20:55 — Codex, codex/account-menu-redesign
+
+**Done**
+- Redesigned the Home Price watchlist as one dialog with ticker/name search across mainnets, popular tokens, prices, and removable followed-token chips. Network, issuer and address details distinguish matching listings. Existing browser storage and the limit of 12 followed listings are preserved. UI commit `d4d22fe`.
+- Verified keyboard selection, persisted entries, ambiguous USDC listings, and mobile removal. Passed 20 Playwright scenarios, 26 unit tests, Biome and the production build. Browser checks at 1074 and 360 px showed no console errors or horizontal overflow.
+
+**Next**
+- Include the UI commit from `codex/account-menu-redesign` in the combined PR. [Home preview](http://127.0.0.1:5200/).
+
+**Open questions**
+- None.
+
+## 2026-12-18 20:46 — Codex, codex/account-menu-redesign
+
+**Done**
+- Fixed the disappearing Solana network logo. The library reused SVG gradient IDs, so visible marks could reference a hidden icon at narrow widths. The shared Solana network mark now gives each instance its own paint definitions. UI commit `c1a1091`.
+- Verified the icon at 1074 px in light mode and 360 px in dark mode. The production build and 16 relevant Playwright scenarios passed.
+
+**Next**
+- Include the UI commit from `codex/account-menu-redesign` in the combined PR. [Wallets preview](http://127.0.0.1:5200/wallets).
+
+**Open questions**
+- None.
+
+## 2026-12-18 20:39 — Codex, codex/account-menu-redesign
+
+**Done**
+- Exposed the stored derivation path as a node above each seed-derived wallet. The tree and its network summary show the owner-selected primary return wallet independently from strategy deposit addresses. An empty legacy wallet stays visible if selected as primary.
+- Strategy deposit links use the strategy's explicit wallet assignment and any explicit additional network wallets in its response. Derivation paths describe key origin. The UI commit is `41efd67`.
+- Passed 16 Playwright mock/mobile scenarios, six wallet unit tests, Biome and the production build. Reassigning Primary updates both the branch and network summary without moving the strategy's deposit label. Verified at 1074 and 360 px in the browser.
+
+**Next**
+- Include the UI commit from `codex/account-menu-redesign` in the combined PR. [Wallets preview](http://127.0.0.1:5200/wallets).
+
+**Open questions**
+- None.
+
+## 2026-12-18 18:25 — Codex, codex/account-menu-redesign
+
+**Done**
+- Centered the Deposit content inside the saved strategy dialog, with natural scrolling on narrower screens. The QR, full address, network warning and fee controls stay available. Added a wrapping opportunity for long addresses on phones.
+- Added a read-only Wallet hierarchy in the middle of Wallets. It uses the existing key-source, network, wallet and strategy data, with collapsible source groups and links to existing wallet cards. UI commit `e95cf2a`.
+- Thirty relevant Playwright mock/mobile tests and the production build passed. Checked Wallets and Daily BNB DeFi Deposit in the browser at 1074 and 360 px with no horizontal overflow or console errors.
+
+**Next**
+- Include the UI commit from `codex/account-menu-redesign` in the combined PR. [Wallets preview](http://127.0.0.1:5200/wallets).
+
+**Open questions**
+- None.
+
+## 2026-12-18 18:18 — Codex, codex/account-menu-redesign
+
+**Done**
+- The Home purchases chart now moves its marker and guide directly along the plotted line. The tooltip shows the nearest day's date, purchases and cumulative amount. It stays horizontally within the chart and opens below the chart on narrow layouts. Touch retains the selected day until dismissal. UI commit `962a983`.
+- Verified fast pointer movement, touch selection and keyboard controls. Five Home status Playwright scenarios, Biome and the production build passed. At 1074 and 360 px the marker matched the pointer within 1 px, with no browser console errors.
+
+**Next**
+- Include the UI commit from `codex/account-menu-redesign` in the combined PR. [Home preview](http://127.0.0.1:5200/).
+
+**Open questions**
+- None.
+
+## 2026-12-18 18:13 — Codex, codex/account-menu-redesign
+
+**Done**
+- Replaced the System log filter panel with a one-line toolbar of Level and Category selects. Aligned log metadata in columns on desktop and let it wrap on phones. All event messages, repetition counts, redacted details and filter combinations remain available. UI commit `f5883c0`.
+- At 1074 × 646 px the toolbar shrank from 167 to 41 px and the first screen grew from five to nine complete entries. Verified 360 px dark mode, keyboard selection, detail disclosure, and no horizontal scrolling or console errors. The production build and 11 Activity/System log Playwright tests passed.
+
+**Next**
+- Include this change from `codex/account-menu-redesign` in the combined PR. [System log preview](http://127.0.0.1:5200/activity?log=1).
+
+**Open questions**
+- None.
+
+## 2026-12-18 18:02 — Codex, codex/account-menu-redesign
+
+**Done**
+- Centered Activity delivery statuses vertically with their action menus and kept the column aligned across rows. Restored a themed, borderless surface for top-right toasts with a soft shadow. UI commit `f342df2`.
+- All 10 Activity and Attention Playwright scenarios passed. Biome, web typecheck, and the production build passed. Browser checks at 1440 and 360 px showed no console errors.
+
+**Next**
+- Include the UI commit from `codex/account-menu-redesign` in the combined PR. Preview is running at http://127.0.0.1:5200/.
+
+**Open questions**
+- None.
+
+## 2026-12-18 13:50 — Codex, codex/account-menu-redesign
+
+**Что сделано**
+- Customize Home получил визуальную сетку и библиотеку с поиском. В заголовках карточек находятся управление порядком, шириной и скрытием. Сохранены каталог блоков, формат настроек, Undo и Reset. Изменения записываются по Done. Коммит `62d28d5`.
+- Перетаскивание использует DragOverlay исходного размера, стабильные зоны вставки, пунктирный заполнитель и перестроение за 200 мс. Автопрокрутка и колесо обновляют позицию, Escape и отпускание за пределами редактора отменяют перенос.
+- Прошли 9 целевых сценариев Playwright после финальной правки и 13 тестов модели раскладки. Предыдущий общий прогон прошёл все 185 сценариев mock, mobile и real. Проверены сборка, Biome, браузер на 1440 и 360 px, клавиатура и тач.
+
+**Что дальше**
+- [Локальный предпросмотр Home](http://127.0.0.1:5200/). В общий PR включать ветку `codex/account-menu-redesign` из worktree `C:/Users/Hlib/.codex/worktrees/account-menu-redesign/diversify`.
+
+**Открытые вопросы**
+- Нет.
+
+## 2026-12-18 13:34 — Codex, codex/account-menu-redesign
+
+**Что сделано**
+- Диалоги подтверждения используют общий ConfirmDialog с вариантами default, warning и destructive. Единая разметка, клавиатурный фокус, защита от повторного запуска и состояние загрузки. Сохранены дополнительные условия подтверждения и удержание кнопки.
+- Прошли 182 сценария Playwright, включая mock/mobile и реальный сервер. Проверены светлая и тёмная темы, размеры и клавиатурный фокус. Коммит `244a495`.
+
+**Что дальше**
+- Для общего PR использовать ветку `codex/account-menu-redesign`. Предпросмотр доступен на http://127.0.0.1:5200/.
+
+**Открытые вопросы**
+- Нет.
+
+## 2026-12-18 13:13 — Codex, codex/account-menu-redesign
+
+**Что сделано**
+- Уплотнён блок Technical details в карточках кошельков. Сокращены отступы, размер иконок и высота второстепенной кнопки. Коммит `5524560`.
+- Прошли Biome, typecheck и 6 сценариев Playwright для кошельков. Карточка BSC проверена в браузере на 1440 и 360 px.
+
+**Что дальше**
+- [Предпросмотр Wallets](http://127.0.0.1:5200/wallets). Для общего PR использовать ветку `codex/account-menu-redesign`.
+
+**Открытые вопросы**
+- Нет.
+
 ## 2026-12-18 01:30 — Claude Code (Opus 5.5), `feat/chain-agnostic-funding`
 
 **Что сделано**
@@ -68,6 +394,18 @@
 **Открытые вопросы**
 - Порог ликвидности 100× покупки и $50k, влияние ≤1.5%: проверить на реальных корзинах владельца.
 - Источник «нативный/мостовой» для крипты (сейчас «неизвестно» и проходит правило).
+
+## 2026-12-18 12:58 — Codex, codex/account-menu-redesign
+
+**Что сделано**
+- В Overview активы показаны иконками и тикерами, готовность записана словами без дроби. Прогноз покупки открывается внутри Overview и показывает лимит комиссии, суммы, план покупок и маршрут. Deposit разделён на колонки, все вкладки сохранённой стратегии одинакового размера.
+- Прошли typecheck, Biome и 178 сценариев Playwright mock/mobile. Коммит интерфейса — `494fbb7`.
+
+**Что дальше**
+- Предпросмотр запущен на http://127.0.0.1:5200/strategies. Для общего PR включить ветку `codex/account-menu-redesign` из worktree `C:/Users/Hlib/.codex/worktrees/account-menu-redesign/diversify`.
+
+**Открытые вопросы**
+- Нет.
 
 ## 2026-12-17 23:13 — Codex, codex/account-menu-redesign
 

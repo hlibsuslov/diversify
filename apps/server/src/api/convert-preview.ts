@@ -117,9 +117,11 @@ export async function planConvert(app: App, req: ConvertRequest): Promise<Conver
   if (req.strategyId) {
     const s = app.store.getStrategy(req.strategyId);
     if (!s) throw new HttpError(404, "not_found", "Strategy not found", "List strategies (list_strategies) for valid ids.");
-    if (s.walletId !== w.id) throw new HttpError(400, "wrong_wallet", "That strategy runs on another wallet", "Use the strategy's own wallet.");
+    if (!app.store.strategiesOnWallet(w.id).some((x) => x.id === s.id))
+      throw new HttpError(400, "wrong_wallet", "That strategy runs on another wallet", "Use the strategy's own wallet.");
     for (const c of app.store.openCredits(s.id)) {
-      if (c.simulated) continue;
+      // A strategy with lanes has a pot on each of its wallets: this wallet's part only.
+      if (c.simulated || c.walletId !== w.id) continue;
       const cur = held.get(c.asset);
       held.set(c.asset, {
         free: (cur?.free ?? 0n) + BigInt(c.amount),
@@ -319,13 +321,9 @@ export async function planConvert(app: App, req: ConvertRequest): Promise<Conver
   }
   if (recipient.walletId && !recipient.same) {
     const spenders = app.store
-      .listStrategies()
+      .strategiesOnWallet(recipient.walletId)
       .filter(
-        (s) =>
-          s.walletId === recipient.walletId &&
-          s.enabled &&
-          !isClosed(s) &&
-          (s.triggerAssets.includes("*") || s.triggerAssets.some((t) => t !== "*" && normalizeAsset(chain, t) === target)),
+        (s) => s.enabled && !isClosed(s) && (s.triggerAssets.includes("*") || s.triggerAssets.some((t) => t !== "*" && normalizeAsset(chain, t) === target)),
       )
       .map((s) => s.name);
     if (spenders.length) recipientWarnings.push(`${spenders.join(", ")} on that wallet buy with deposits of this asset: they may spend what arrives`);

@@ -165,7 +165,7 @@ export default function BasketsPage() {
         title={t("baskets.page.deleteTitle", { name: deleting?.name ?? "" })}
         description={(usage.get(deleting?.id ?? "") ?? 0) > 0 ? t("baskets.page.deleteUsed") : t("baskets.page.deleteUnused")}
         confirmLabel={t("baskets.page.deleteConfirm")}
-        destructive
+        variant="destructive"
         pending={remove.isPending}
         onConfirm={async () => {
           if (!deleting) return;

@@ -21,8 +21,8 @@ import { z } from "zod";
 import type { App } from "../app.ts";
 import type { ChainDriver } from "../chains/types.ts";
 import { publicWallet, type WalletRow } from "../db/store.ts";
-import { derivationPath } from "../vault/hd.ts";
 import { VaultError, walletAad, type VaultErrorCode } from "../vault/vault.ts";
+import { deriveWalletAt, MAX_DERIVE_SKIPS, nextHdIndex } from "../engine/lane-wallets.ts";
 import { HttpError, requireAdmin, requireOwner, type ZodApi } from "./http.ts";
 import { registerPasskeyRoutes } from "./routes-passkeys.ts";
 
@@ -30,7 +30,6 @@ const Ok = z.object({ ok: z.literal(true) });
 const authLimit = { rateLimit: { max: 20, timeWindow: "1 minute" } };
 /** Anything that reads or rewrites key material: five tries a minute. */
 const sensitive = { rateLimit: { max: 5, timeWindow: "1 minute" } };
-const MAX_DERIVE_SKIPS = 20;
 
 const VAULT_ERROR_STATUS: Record<VaultErrorCode, number> = {
   wrong_password: 401,
@@ -189,18 +188,12 @@ export function registerKeyRoutes(r: ZodApi, app: App): void {
   /** Next unused seed address for a chain; synchronous from index pick to insert, so no races. */
   const deriveWallet = (chain: ChainKey, id: string): { address: string; secret: Uint8Array; index: number; path: string } => {
     if (!app.vault.hasSeed) throw new HttpError(409, "no_seed", "Create or import a recovery phrase first");
-    const d = driver(chain);
-    const kind = CHAINS[chain].kind;
+    driver(chain);
     const taken = (address: string) => app.store.listWallets().some((w) => w.chain === chain && w.address === address);
     let index = nextHdIndex(app, chain);
     for (let skips = 0; ; skips++) {
-      const raw = app.vault.deriveSecret(kind, index);
-      try {
-        const address = normalizeAsset(chain, d.addressFromSecret(raw));
-        if (!taken(address)) return { address, secret: app.vault.encrypt(raw, walletAad({ id, chain, address })), index, path: derivationPath(kind, index) };
-      } finally {
-        raw.fill(0);
-      }
+      const k = deriveWalletAt(app, chain, id, index);
+      if (!taken(k.address)) return k;
       if (skips >= MAX_DERIVE_SKIPS) throw new HttpError(409, "no_free_index", "No free address found near the next index");
       index++;
     }
@@ -285,20 +278,6 @@ export function registerKeyRoutes(r: ZodApi, app: App): void {
       return noStore(reply, { privateKey, format: solana ? ("base58" as const) : ("hex" as const) });
     },
   );
-}
-
-/**
- * Index 0 is never handed out: it is the address every wallet app shows first for the same phrase, so the owner may use
- * it for other things, and money sent there out of habit must not feed a strategy. The vault still derives it for
- * recovery, and an index-0 wallet created by an older version keeps working.
- */
-const FIRST_FREE_INDEX = 1;
-
-/** One past the highest derived index on this chain, so an address that was ever handed out is not reused. */
-function nextHdIndex(app: App, chain: WalletCreate["chain"]): number {
-  let max = FIRST_FREE_INDEX - 1;
-  for (const w of app.store.listWallets()) if (w.chain === chain && w.hdIndex !== null && w.hdIndex > max) max = w.hdIndex;
-  return max + 1;
 }
 
 export function toHttp(err: unknown): unknown {

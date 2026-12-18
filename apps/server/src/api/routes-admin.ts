@@ -34,7 +34,7 @@ import { z } from "zod";
 import type { App } from "../app.ts";
 import { probeRpc } from "../chains/rpc-probe.ts";
 import { AdminError, AuthError, LEGACY_SESSION_COOKIE, SESSION_COOKIE, sha256, type Principal } from "./auth.ts";
-import { clearSessionCookie, HttpError, requireAdmin, setSessionCookie, type ZodApi } from "./http.ts";
+import { clearSessionCookie, HttpError, requireAdmin, requireOwner as requireOwnerFor, setSessionCookie, type ZodApi } from "./http.ts";
 import { vaultStatus } from "./routes-keys.ts";
 import { NOT_CONVERSION } from "../db/store.ts";
 import pkg from "../../package.json" with { type: "json" };
@@ -268,7 +268,7 @@ export function registerAdminRoutes(r: ZodApi, app: App): void {
     app.bus.log(
       "warn",
       "settings.audit",
-      `Cross-chain ${next.enabled ? "ON" : "off"} (max bridge fee ${next.maxBridgeFeePct}%, min gain ${next.minGainPct}%)`,
+      `Cross-chain ${next.enabled ? "ON" : "off"} (max bridge fee ${next.maxBridgeFeePct}%, min gain ${next.minGainPct}%; automatic lane transfers ${next.autoLanes ? "ON" : "off"}, in transit up to $${next.maxInTransitUsd}, $${next.dailyTransferUsd} a day)`,
       {
         by: req.principal?.address ?? "local",
         ip: req.ip,
@@ -289,7 +289,9 @@ export function registerAdminRoutes(r: ZodApi, app: App): void {
   );
 
   r.post("/api/settings/trading-mode", { config: authLimit, schema: { body: TradingModeChange, response: { 200: Settings } } }, async (req) => {
-    requireAdmin(req);
+    // Live mode is the owner's switch (AGENTS.md, money rule 2). The key gate refuses every key for this path already; this holds
+    // the same line if that list ever changes.
+    requireOwnerFor(req, "switching the trading mode");
     if (req.body.mode === "live") {
       if (!app.config.allowLive)
         throw new HttpError(403, "live_disabled", "Live trading is disabled on this server. Set DIVERSIFY_ALLOW_LIVE=true and restart.");
@@ -304,6 +306,8 @@ export function registerAdminRoutes(r: ZodApi, app: App): void {
   });
 
   r.post("/api/settings/kill-switch", { schema: { body: KillSwitchChange, response: { 200: Settings } } }, async (req) => {
+    // Stopping is for anyone who may use the stop (a key of the control scope included); resuming lets money move again: the owner's.
+    if (!req.body.on) requireOwnerFor(req, "turning the emergency stop off");
     app.store.updateSettings({ killSwitch: req.body.on });
     const s = app.store.getSettings();
     const who = req.principal?.kind === "apikey" ? "API key" : (req.principal?.address ?? "local");

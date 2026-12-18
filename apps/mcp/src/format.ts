@@ -228,7 +228,10 @@ const DELIVERY_WORDS = {
 } as const;
 
 function destinationText(d: Strategy["destination"]): string {
-  return d.mode === "hold" ? "holds in wallet" : `destination ${shortAddress(d.address)}: ${DELIVERY_WORDS[d.delivery]}`;
+  if (d.mode === "hold") return "holds in wallet";
+  // A basket across chain families sends each chain's buys to its family's address.
+  const others = Object.entries(d.family ?? {}).map(([family, address]) => `${family === "solana" ? "Solana" : "EVM"} ${shortAddress(address)}`);
+  return `destination ${[shortAddress(d.address), ...others].join(", ")}: ${DELIVERY_WORDS[d.delivery]}`;
 }
 
 /** What pays for the strategy's buys. The native coin is spoken of apart: unless it is listed it stays on the wallet for fees. */
@@ -378,8 +381,11 @@ export function costsText(c: NonNullable<z.infer<typeof BatchPreview>["costs"]>,
   ].join("\n");
 }
 
-export function batchPreviewText(p: z.infer<typeof BatchPreview>, chain: ChainKey, lookup: AssetLookup): string {
-  const head = `Next batch: total ${usd(p.totalUsd)}, estimated network fees ${usd(p.feeEstimateUsd)}${p.totalUsd && p.feeEstimateUsd ? ` (${((p.feeEstimateUsd / p.totalUsd) * 100).toFixed(1)}% of the batch)` : ""}.`;
+type PlanText = Pick<z.infer<typeof BatchPreview>, "totalUsd" | "feeEstimateUsd" | "delivery" | "costs" | "legs">;
+
+/** One chain's batch: its size and fees, where it is delivered, what it costs in that chain's coin, and its legs. */
+function planText(title: string, p: PlanText, chain: ChainKey, lookup: AssetLookup): string {
+  const head = `${title}: total ${usd(p.totalUsd)}, estimated network fees ${usd(p.feeEstimateUsd)}${p.totalUsd && p.feeEstimateUsd ? ` (${((p.feeEstimateUsd / p.totalUsd) * 100).toFixed(1)}% of the batch)` : ""}.`;
   const d = p.delivery;
   const delivery = d
     ? `\nDelivery on ${CHAINS[d.chain].name}: ${d.recipient ? `${d.plan === "direct" ? "the swap pays" : d.plan === "forward" ? "bought to the wallet, then forwarded to" : "kept on the wallet, not sent to"} ${d.recipientLabel ? `${untrusted(d.recipientLabel, 40)} ` : ""}${shortAddress(d.recipient)}` : "tokens stay on the wallet"}; spending wallet ${shortAddress(d.source)}; ${d.transactions} transaction(s) planned (approvals not counted); ${d.plan === "direct" ? `no forward step (a separate transfer would add about ${usd(d.forwardFeeUsd)})` : d.forwardFeeUsd !== null ? `forwards add about ${usd(d.forwardFeeUsd)}` : ""}.`
@@ -388,7 +394,31 @@ export function batchPreviewText(p: z.infer<typeof BatchPreview>, chain: ChainKe
   return `${head}${delivery}${costs}\n${lines(
     "Legs",
     p.legs.map((l) => legLine(l, chain, lookup)),
-  )}\nThis is a preview; nothing was executed. Each leg says whether the executor's own checks pass for it now.`;
+  )}`;
+}
+
+/** What waits for a lane: the scheduler's reason, and the money that landed on another chain for it and has not moved yet. */
+function laneWaitText(l: NonNullable<z.infer<typeof BatchPreview>["lanes"]>[number]): string {
+  const status = `${l.status.toUpperCase()}${l.waitingReason ? ` - ${untrusted(l.waitingReason, 300)}` : ""}${l.blockingReasons.length ? ` [${l.blockingReasons.join(", ")}]` : ""}${l.nextCheckAt ? `; next check ${l.nextCheckAt}` : ""}`;
+  const owed = l.owed.map(
+    (w) =>
+      `\n  Owed to this lane: ${usd(w.usd)} from ${w.from.coin} on ${CHAINS[w.from.chain].name}, ${w.minTransferUsd === null ? "no route moves it within the fee limit" : `moves from ${usd(w.minTransferUsd)}`}: ${untrusted(w.reason, 200)}`,
+  );
+  return `${status}${owed.join("")}`;
+}
+
+/**
+ * The next batch. A strategy with a basket on several chains has one batch per chain, each on its own wallet: the top level is the
+ * strategy's own chain, the others follow as lanes, with the chain's own legs, costs in its coin and delivery.
+ */
+export function batchPreviewText(p: z.infer<typeof BatchPreview>, chain: ChainKey, lookup: AssetLookup): string {
+  const lanes = p.lanes ?? [];
+  const own = planText(lanes.length ? `Next batch on ${CHAINS[chain].name} (the strategy's own chain)` : "Next batch", p, chain, lookup);
+  const others = lanes.map(
+    (l) =>
+      `\n\nLane ${CHAINS[l.chain].name} (wallet ${l.walletId}): ${laneWaitText(l)}\n${planText(`Next batch on ${CHAINS[l.chain].name}`, l, l.chain, lookup)}`,
+  );
+  return `${own}${others.join("")}\nThis is a preview; nothing was executed. Each leg says whether the executor's own checks pass for it now.`;
 }
 
 // ---------- tokens ----------
@@ -564,7 +594,7 @@ export function settingsText(s: Settings): string {
         .join(", ") || "defaults"
     } | max deposit age ${s.maxDepositAgeSec} s`,
     `Market data sources (only public token addresses are sent): ${sources}`,
-    `Execution venues beyond the pinned routes (owner-only): Jupiter /order ${s.venues.jupiterOrder.enabled ? "on" : "off"}, Uniswap API ${s.venues.uniswapApi.enabled ? "on" : "off"}`,
+    `Execution venues beyond the pinned routes (owner-only): Jupiter /order ${s.venues.jupiterOrder.enabled ? "on" : "off"}, Uniswap API ${s.venues.uniswapApi.enabled ? "on" : "off"}, KyberSwap ${s.venues.kyberswap.enabled ? "on" : "off"}`,
   ].join("\n");
 }
 

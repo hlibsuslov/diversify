@@ -121,3 +121,25 @@ test("a batch opens with one control into one line per asset, then the path the 
   await row.click();
   await expect(panel).toBeHidden();
 });
+
+test("delivery statuses are centered next to the action menu and share one column", async ({ page }) => {
+  await page.goto("/activity");
+  const batch = page.locator('[data-feed-row="batch-batch_act_sending"]');
+  await batch.locator("> div > button").click();
+  const delivery = batch.getByRole("heading", { name: t("activity.trace.deliveryTitle"), exact: true }).locator("..");
+  const actionControl = page.getByRole("button", { name: t("activity.actionsFor") });
+  const action = delivery.getByRole("button", { name: t("activity.actionsFor") });
+  const activeRow = delivery.getByRole("listitem").filter({ has: actionControl });
+  const activeStatus = activeRow.getByText(t("activity.trace.delivery.in_transit"), { exact: true });
+  const otherStatus = delivery.getByRole("listitem").filter({ hasNot: actionControl }).getByText(t("activity.trace.delivery.in_transit"), { exact: true });
+  await expect(activeStatus).toBeVisible();
+  await expect(otherStatus).toBeVisible();
+
+  for (const width of [1440, 360]) {
+    await page.setViewportSize({ width, height: 900 });
+    const [a, b, c] = await Promise.all([activeStatus.boundingBox(), action.boundingBox(), otherStatus.boundingBox()]);
+    if (!a || !b || !c) throw new Error("Delivery controls are not laid out");
+    expect(Math.abs(a.y + a.height / 2 - (b.y + b.height / 2))).toBeLessThanOrEqual(1);
+    expect(Math.abs(a.x + a.width - (c.x + c.width))).toBeLessThanOrEqual(1);
+  }
+});

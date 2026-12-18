@@ -124,6 +124,7 @@ UniswapX; Dinari's current chains; xStocks and Ondo API rate limits.
 | Jupiter Metis `/swap/v1` (used) | optional | plain transaction, guard-checked | own RPC | no RFQ |
 | Jupiter `/swap/v2/order` + `/execute` (used for `jupiterz` when `venues.jupiterOrder` is on) | none: both answer keyless (live); `/execute` has its own bucket [4] | transaction built for `/execute`, partly signed: the wallet, then the maker [2] | Jupiter | RFQ (JupiterZ) used; OKX and DFlow never; 2 to 10 bps in the RFQ price [3] |
 | Uniswap Trading API: classic routes (used when `venues.uniswapApi` is on) | `x-api-key` [20b] | transaction through the Universal Router 2.1.2, allowances as transactions of the wallet | you | V2 and V3 pools only; see below |
+| KyberSwap aggregator (used when `venues.kyberswap` is on; priced always) | none; `x-client-id` (a generic name); optional `X-Api-Key` to the keyed gateway | MetaAggregationRouterV2 `swap` with the input sent to Kyber's executor; exact ERC-20 approval to the router | you | pools and RFQ market makers (`pmm-*`); see ASSET_PLACEMENT.md, "KyberSwap" |
 | Uniswap Trading API: UniswapX | `x-api-key` [20b] | a signed Dutch-auction order (typed data) | fillers | **quoted only**; about $300+ per order [21]; Ondo listed 2026-06-30 [15] secondary |
 | 0x Swap v2 | required; stocks opt-in by email [18][19] | Permit2 / AllowanceHolder | you | |
 | CoW | none for basics [29] | EIP-712 order | solvers | |

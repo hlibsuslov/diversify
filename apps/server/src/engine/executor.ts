@@ -36,6 +36,7 @@ import { lastTradability } from "./tradability.ts";
 import { stockLegWaits } from "./market-hours.ts";
 import { stockWindow } from "./pricing-policy.ts";
 import type { StrategyRow } from "../db/store.ts";
+import { cooldownKey } from "./lanes.ts";
 import { SUPERSEDED, isStaleBuy, retiredMoneyIsFree } from "./replan.ts";
 import type { PriceService } from "./prices.ts";
 
@@ -87,6 +88,8 @@ const GAS_WAIT_MS = 5 * 60_000;
 const VAULT_WAIT_MS = 60_000;
 const VAULT_WAIT = "Waiting for the vault to be unlocked: nothing can be signed while it is locked";
 const REBROADCAST_MS = 15_000;
+/** The wait before the next tick when an execution just ended: long enough for the event loop to breathe, short enough to be no wait. */
+const HURRY_MS = 50;
 const ANALYSIS_MAX_AGE_MS = 24 * 3600_000;
 /**
  * A tx is only given up on after this many consecutive "expired" answers, at least EXPIRY_GAP_MS apart: nodes behind one
@@ -130,6 +133,8 @@ export class Executor {
   private reserved = new Map<string, { usd: number; strategyId: string | null }>();
   private timer: NodeJS.Timeout | null = null;
   private stopped = true;
+  /** An execution ended in the tick that just ran: its wallet is free and may have more waiting, so the next tick comes at once. */
+  private hurry = false;
   private store: Store;
   private chains: ChainRegistry;
   private vault: Vault;
@@ -178,7 +183,9 @@ export class Executor {
     this.stopped = false;
     const loop = () => {
       if (this.stopped) return;
-      this.timer = setTimeout(() => void this.tick().finally(loop), intervalMs);
+      const wait = this.hurry ? HURRY_MS : intervalMs;
+      this.hurry = false;
+      this.timer = setTimeout(() => void this.tick().finally(loop), wait);
     };
     loop();
   }
@@ -278,6 +285,18 @@ export class Executor {
       else this.bus.log("warn", "executor.gone", `Execution ${e.id} was deleted while it ran: ${errorMessage(err)}`, { executionId: e.id });
     } finally {
       this.reserved.delete(e.id);
+      // One execution per wallet at a time: a batch of N legs and their forwards would otherwise wait out a whole idle tick between
+      // any two of its 2N steps. Only an ended execution speeds the loop up; one waiting on the chain is polled at the normal pace.
+      if (this.ended(e.id)) this.hurry = true;
+    }
+  }
+
+  private ended(id: string): boolean {
+    try {
+      const row = this.store.getExecution(id);
+      return row === null || !ACTIVE.includes(row.status);
+    } catch {
+      return false; // the database closed under a running step (shutdown)
     }
   }
 
@@ -632,7 +651,8 @@ export class Executor {
     if (!limits.ok) {
       if (limits.retryable) throw new Error(limits.reason);
       // A daily cap that is spent opens again at the next UTC midnight: the strategy waits for it instead of planning the money again.
-      if (isPotFunded(e) && /daily cap/i.test(limits.reason)) this.deferToPot(e, limits.reason, { scope: "strategy", cooldownMs: msToNextUtcDay() });
+      if (isPotFunded(e) && /daily cap/i.test(limits.reason))
+        this.deferToPot(e, limits.reason, { scope: "strategy", cooldownMs: msToNextUtcDay(), wide: true });
       throw new SkipError(limits.reason);
     }
     amountIn = limits.amountIn;
@@ -1325,18 +1345,23 @@ export class Executor {
       // the wallet waits for it (tick()). Stored before the call, so a stop during it can't lose the mark.
       if (record.sentAt === undefined) e = this.save(e, { txs: e.txs.map((t) => (t.signed.hash === record.signed.hash ? { ...t, sentAt: Date.now() } : t)) });
     }
-    const sent = await driver.broadcast(record.signed);
+    // The signature is made and its blockhash is running out: sending goes before the buys and scans waiting for the same endpoint.
+    const sent = await withRpcPriority(0, () => driver.broadcast(record.signed));
     // A venue that lands the transaction itself (Jupiter /execute) learns its id only now: from here on that id is the transaction's hash.
     const hash = sent?.hash ?? record.signed.hash;
+    const again = record.lastBroadcastAt !== undefined;
     const txs = e.txs.map((t) =>
       t.signed.hash === record.signed.hash ? { ...t, signed: { ...t.signed, hash }, state: "submitted" as const, lastBroadcastAt: Date.now() } : t,
     );
     this.save(e, { status: "submitted", txs, ...(hash === record.signed.hash ? {} : { txHash: hash }) });
-    this.bus.log("info", "executor.broadcast", `${record.label} sent: ${hash}`, {
-      executionId: e.id,
-      chain: e.chain,
-      txHash: hash,
-    });
+    // A transaction may be sent again every few seconds (see rebroadcastMs): the first send is the event, the rest is a line a minute.
+    if (again)
+      this.bus.logThrottled(`resent:${e.id}`, 60_000, "info", "executor.resent", `${record.label} sent again: ${hash}`, {
+        executionId: e.id,
+        chain: e.chain,
+        txHash: hash,
+      });
+    else this.bus.log("info", "executor.broadcast", `${record.label} sent: ${hash}`, { executionId: e.id, chain: e.chain, txHash: hash });
   }
 
   private async track(e: ExecutionRow): Promise<void> {
@@ -1369,7 +1394,19 @@ export class Executor {
     if (status.state === "pending") {
       // A tx persisted as "signed" may never have reached the network (crash right after signing); broadcast() re-checks the switches first.
       if (record.state === "signed") return this.broadcast(e, record);
-      if (Date.now() - (record.lastBroadcastAt ?? 0) > REBROADCAST_MS) await this.broadcast(e, record).catch(() => undefined);
+      // The same signed bytes, so at most one of the sends can ever land; the tx is only given up on once its blockhash is gone (below).
+      // A venue that lands it itself (Jupiter /execute) is asked at the default pace: the driver's interval is for sending to the network.
+      const every = record.signed.order ? REBROADCAST_MS : (driver.rebroadcastMs ?? REBROADCAST_MS);
+      if (Date.now() - (record.lastBroadcastAt ?? 0) > every) {
+        await this.broadcast(e, record).catch((err: unknown) => {
+          // Tried again on the next tick; said once a minute so a rate-limited node shows in the log instead of looking like a silent chain.
+          this.bus.logThrottled(`resend:${e.id}`, 60_000, "warn", "executor.rebroadcast", `${record.label} could not be sent again: ${errorMessage(err)}`, {
+            executionId: e.id,
+            chain: e.chain,
+            txHash: record.signed.hash,
+          });
+        });
+      }
       return;
     }
     if (status.state === "expired") {
@@ -1719,9 +1756,12 @@ export class Executor {
       return;
     }
     if (!e.strategyId) return;
-    const current = this.store.getKv<{ until: number; reason: string }>(`cooldown:${e.strategyId}`);
+    // A strategy with lanes pauses the lane whose buy was refused (its chain), not the others: the daily cap is the strategy's.
+    const strategy = hold.wide ? null : this.store.getStrategy(e.strategyId);
+    const key = cooldownKey(e.strategyId, strategy && this.store.lanesOf(strategy).length > 0 ? e.chain : null);
+    const current = this.store.getKv<{ until: number; reason: string }>(key);
     const until = Date.now() + hold.cooldownMs;
-    if (!current || current.until < until) this.store.setKv(`cooldown:${e.strategyId}`, { until, reason });
+    if (!current || current.until < until) this.store.setKv(key, { until, reason });
   }
 
   private save(e: ExecutionRow, patch: Partial<ExecutionPatch>): ExecutionRow {

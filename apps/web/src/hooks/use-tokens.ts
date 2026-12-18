@@ -110,6 +110,20 @@ export function useTokensByAddress(chain: ChainKey | undefined, addresses: strin
   return results.flatMap((r) => (r.data ? [r.data] : []));
 }
 
+/** Tokens that may be on different chains (a basket with lanes), sharing the per-token cache. Unknown or still-loading ones are left out. */
+export function useTokensOnChains(refs: readonly { chain: ChainKey; address: string }[]): Token[] {
+  const results = useQueries({
+    queries: refs.map(({ chain, address }) => ({
+      queryKey: qk.token(chain, address),
+      queryFn: () => api.get<Token>(`/tokens/${chain}/${address}`),
+      enabled: Boolean(address) && address !== NATIVE,
+      staleTime: 60_000,
+      retry: false,
+    })),
+  });
+  return results.flatMap((r) => (r.data ? [r.data] : []));
+}
+
 export interface AssetMeta {
   symbol: string;
   decimals: number;

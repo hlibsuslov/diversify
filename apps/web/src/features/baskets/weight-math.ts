@@ -1,4 +1,4 @@
-import { CASH, MAX_ALTERNATIVES } from "@diversify/shared";
+import { CASH, MAX_ALTERNATIVES, type ChainKey } from "@diversify/shared";
 
 /**
  * Basket weights are integers in basis points and always add up to exactly 10,000 (100%). Setting a weight pins that row:
@@ -20,21 +20,33 @@ export interface WeightRow {
   pinned: number;
   /** Logical baskets: other tokens of the chain for the same thing, bought in place of `token` while it can't be bought. */
   alternatives?: string[];
+  /**
+   * The chain `token` is on when it is not the basket's own (chain lanes). Left out: the basket's chain, never the chain itself, so
+   * a token is a chain and an address and the same address on two chains is two rows.
+   */
+  chain?: ChainKey;
 }
 
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
-/** Every token the basket lists, as an item or as an alternative: a token can be listed once. */
+/** What a row holds, as one key: the address, and the chain when it is not the basket's own. */
+export const rowKey = (row: Pick<WeightRow, "token" | "chain">): string => (row.chain ? `${row.chain}:${row.token}` : row.token);
+
+/** Every token the basket lists, as an item or as an alternative, on every chain: a token can be listed once per chain. */
 export const listedTokens = (rows: readonly WeightRow[]): string[] => rows.flatMap((r) => (r.token ? [r.token, ...(r.alternatives ?? [])] : []));
+
+/** The tokens listed on one chain (`undefined`: the basket's own), as items or as alternatives. */
+export const listedOn = (rows: readonly WeightRow[], chain: ChainKey | undefined): string[] => listedTokens(rows.filter((r) => r.chain === chain));
 
 /**
  * Adds `token` to the alternatives of row `index`. Refused (null) for the stablecoin share, a row still waiting for its token,
- * a token the basket already lists (as an item or an alternative), or a row that holds as many as are allowed.
+ * a token the basket already lists on that chain (as an item or an alternative), or a row that holds as many as are allowed.
+ * An alternative is on its item's chain.
  */
 export function addAlternative(rows: readonly WeightRow[], index: number, token: string): WeightRow[] | null {
   const row = rows[index];
   if (!row || !row.token || row.token === CASH || !token || token === CASH) return null;
-  if (listedTokens(rows).some((t) => same(t, token))) return null;
+  if (listedOn(rows, row.chain).some((t) => same(t, token))) return null;
   if ((row.alternatives?.length ?? 0) >= MAX_ALTERNATIVES) return null;
   return rows.map((r, i) => (i === index ? { ...r, alternatives: [...(r.alternatives ?? []), token] } : r));
 }
@@ -144,8 +156,8 @@ export function togglePin(rows: readonly WeightRow[], index: number): WeightRow[
  * A new row gets an equal share of the new total (a stablecoin row 10%), and the free rows make room for it. The new
  * row itself is not pinned.
  */
-export function addRow(rows: readonly WeightRow[], token: string): WeightRow[] {
-  const grown = [...rows, { token, bps: 0, pinned: 0 }];
+export function addRow(rows: readonly WeightRow[], token: string, chain?: ChainKey): WeightRow[] {
+  const grown = [...rows, { token, bps: 0, pinned: 0, ...(chain && { chain }) }];
   const share = Math.round(TOTAL / grown.length);
   return place(grown, grown.length - 1, token === CASH ? Math.min(CASH_SHARE, share) : share, 0);
 }

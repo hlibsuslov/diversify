@@ -1,4 +1,4 @@
-import { CASH, CHAINS, LIQUIDITY_LADDER_USD, normalizeAsset, type ChainKey, type Tradability } from "@diversify/shared";
+import { CASH, CHAINS, itemChain, LIQUIDITY_LADDER_USD, normalizeAsset, type ChainKey, type Tradability } from "@diversify/shared";
 import type { Store } from "../db/store.ts";
 import { withRpcPriority } from "../lib/rpc-priority.ts";
 import { isUsMarketOpen } from "./market-hours.ts";
@@ -156,8 +156,10 @@ export class LiquidityWatch {
         for (const item of basket.items) {
           if (item.token === CASH) continue;
           const buyUsd = batchUsd === null ? undefined : (batchUsd * item.weightBps) / 10_000;
+          // A token is measured on its own chain.
+          const chain = itemChain(item, basket);
           for (const address of [item.token, ...(item.alternatives ?? [])]) {
-            if (this.enqueue({ chain: basket.chain, address, ...(buyUsd === undefined ? {} : { buyUsd }) }, { background: true }) === "queued") queued++;
+            if (this.enqueue({ chain, address, ...(buyUsd === undefined ? {} : { buyUsd }) }, { background: true }) === "queued") queued++;
           }
         }
       }

@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { CHAINS, readStored, type ChainKey } from "@diversify/shared";
+import { ChainKey, normalizeAsset, readStored } from "@diversify/shared";
 import { readLayout, type HomeLayout, type LayoutItem } from "./layout-model";
 
 /**
@@ -13,6 +13,7 @@ export interface WatchToken {
   chain: ChainKey;
   address: string;
 }
+export const watchTokenKey = (token: WatchToken): string => `${token.chain}:${normalizeAsset(token.chain, token.address)}`;
 export interface Watchlist {
   v: 1;
   tokens: WatchToken[];
@@ -74,11 +75,13 @@ function parseWatchlist(raw: unknown): Watchlist | null {
   const tokens: WatchToken[] = [];
   for (const entry of raw.tokens as unknown[]) {
     if (!isRecord(entry) || typeof entry.chain !== "string" || typeof entry.address !== "string") continue;
-    if (!(entry.chain in CHAINS) || entry.address.length < 20) continue;
-    const id = `${entry.chain}:${entry.address.toLowerCase()}`;
+    const chain = ChainKey.safeParse(entry.chain);
+    if (!chain.success || entry.address.length < 20) continue;
+    const token = { chain: chain.data, address: entry.address };
+    const id = watchTokenKey(token);
     if (seen.has(id) || tokens.length >= MAX_WATCHED) continue;
     seen.add(id);
-    tokens.push({ chain: entry.chain as ChainKey, address: entry.address });
+    tokens.push(token);
   }
   return { v: 1, tokens };
 }
@@ -115,14 +118,14 @@ export function useWatchlist(): WatchToken[] {
   return useSyncExternalStore(watchStore.subscribe, watchStore.get).tokens;
 }
 
-const sameToken = (a: WatchToken, b: WatchToken) => a.chain === b.chain && a.address.toLowerCase() === b.address.toLowerCase();
-
 export function watchToken(token: WatchToken): void {
   const { tokens } = watchStore.get();
-  if (tokens.length >= MAX_WATCHED || tokens.some((x) => sameToken(x, token))) return;
+  const key = watchTokenKey(token);
+  if (tokens.length >= MAX_WATCHED || tokens.some((x) => watchTokenKey(x) === key)) return;
   watchStore.set({ v: 1, tokens: [...tokens, token] });
 }
 
 export function unwatchToken(token: WatchToken): void {
-  watchStore.set({ v: 1, tokens: watchStore.get().tokens.filter((x) => !sameToken(x, token)) });
+  const key = watchTokenKey(token);
+  watchStore.set({ v: 1, tokens: watchStore.get().tokens.filter((x) => watchTokenKey(x) !== key) });
 }

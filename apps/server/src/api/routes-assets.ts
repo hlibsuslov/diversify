@@ -1,4 +1,5 @@
 import {
+  isMultiChain,
   AssetRepresentationGroup,
   BenchmarkReport,
   BenchmarkRequest,
@@ -87,21 +88,33 @@ export function registerAssetRoutes(r: ZodApi, app: App): void {
         ];
       if (kind === "evm") {
         const own = CHAINS[chain].dexes.map((d) => ({ id: d, executable: true, note: "on-chain quoter, router pinned in code" }));
-        // The Trading API covers the chains whose Universal Router is pinned; its key is what makes it available at all.
-        if (!app.chains.uniswapRouterPinned(chain)) return own;
+        // Each venue covers the chains whose router it has pinned; the Trading API also needs its key to be available at all.
         const keyed = Boolean(app.config.uniswapApiKey);
-        return [
-          ...own,
-          {
-            id: "uniswap-api",
-            executable: keyed && settings.uniswapApi.enabled,
-            note: !keyed
-              ? "Uniswap Trading API: not connected (needs DIVERSIFY_UNISWAP_API_KEY)"
-              : settings.uniswapApi.enabled
-                ? `Uniswap Trading API classic routes (V2/V3 pools) through the Universal Router, used when they pay at least ${settings.uniswapApi.minAdvantageBps / 100}% more than the on-chain routes; exact-amount approvals, bought to the wallet. UniswapX is quoted only`
-                : "Uniswap Trading API: quotes only until venues.uniswapApi is turned on in Settings; UniswapX is never executed",
-          },
-        ];
+        const uniswap = app.chains.uniswapRouterPinned(chain)
+          ? [
+              {
+                id: "uniswap-api",
+                executable: keyed && settings.uniswapApi.enabled,
+                note: !keyed
+                  ? "Uniswap Trading API: not connected (needs DIVERSIFY_UNISWAP_API_KEY)"
+                  : settings.uniswapApi.enabled
+                    ? `Uniswap Trading API classic routes (V2/V3 pools) through the Universal Router, used when they pay at least ${settings.uniswapApi.minAdvantageBps / 100}% more than the on-chain routes; exact-amount approvals, bought to the wallet. UniswapX is quoted only`
+                    : "Uniswap Trading API: quotes only until venues.uniswapApi is turned on in Settings; UniswapX is never executed",
+              },
+            ]
+          : [];
+        const kyber = app.chains.kyberRouterPinned(chain)
+          ? [
+              {
+                id: "kyberswap",
+                executable: settings.kyberswap.enabled,
+                note: settings.kyberswap.enabled
+                  ? `KyberSwap aggregator (pools and market makers) through its pinned router, used when it pays at least ${settings.kyberswap.minAdvantageBps / 100}% more than the on-chain routes; exact-amount approvals, bought to the wallet`
+                  : "KyberSwap aggregator: quotes only until venues.kyberswap is turned on in Settings",
+              },
+            ]
+          : [];
+        return [...own, ...uniswap, ...kyber];
       }
       return [{ id: "simulator", executable: true, note: "in-memory pools, no real funds" }];
     };
@@ -195,6 +208,14 @@ export function registerAssetRoutes(r: ZodApi, app: App): void {
     async (req) => {
       const basket = app.store.getBasket(req.params.id);
       if (!basket) throw new HttpError(404, "not_found", "Basket not found", "List baskets (list_baskets) for valid ids.");
+      // One assessment covers one chain; a basket across chains is assessed one chain at a time.
+      if (isMultiChain(basket))
+        throw new HttpError(
+          409,
+          "multi_chain_basket",
+          "This basket has tokens on several chains",
+          "Assess each chain's tokens with POST /api/tradability (chain, tokens).",
+        );
       const tokens = basket.items.filter((i) => i.token !== "cash").map((i) => i.token);
       // Each token at the share of the amount its weight gives it: what a batch of that size would buy of it.
       const share = new Map(basket.items.map((i) => [i.token, Math.max(0.01, Math.round(((req.body.amountUsd * i.weightBps) / 10_000) * 100) / 100)]));

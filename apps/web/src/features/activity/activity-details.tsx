@@ -27,7 +27,7 @@ type OnAction = (ex: Execution, action: RowAction) => void;
  */
 
 /** The exact amount first (a batch's total is on its row already), then its dollar value, status and time on one muted line. */
-function Summary({ amount, usd, status, at }: { amount?: ReactNode; usd: string | null; status: ReactNode; at: string }) {
+export function Summary({ amount, usd, status, at }: { amount?: ReactNode; usd: string | null; status: ReactNode; at: string }) {
   return (
     <div className="flex flex-col gap-1">
       {amount && <p className="text-base leading-tight font-semibold tabular-nums">{amount}</p>}
@@ -82,7 +82,7 @@ function PartyLine({ label, party, chain }: { label: string; party: Party; chain
 }
 
 /** A short list of facts: label, then value. */
-function Facts({ rows }: { rows: [string, ReactNode][] }) {
+export function Facts({ rows }: { rows: [string, ReactNode][] }) {
   if (rows.length === 0) return null;
   return (
     <dl className="grid grid-cols-[max-content_minmax(0,1fr)] gap-x-6 gap-y-1">
@@ -105,7 +105,7 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
-function ErrorLine({ text, tone }: { text: string; tone: "danger" | "muted" }) {
+export function ErrorLine({ text, tone }: { text: string; tone: "danger" | "muted" }) {
   return (
     <p className={cn("flex items-start gap-2 break-words", tone === "danger" ? "text-danger" : "text-muted-foreground")}>
       <CircleXIcon className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
@@ -186,7 +186,7 @@ function Steps({ id, lookups, onAction, children }: { id: string; lookups: Looku
   );
 }
 
-const STACK = "flex flex-col gap-4";
+export const STACK = "flex flex-col gap-4";
 
 // ---------------------------------------------------------------- batch
 

@@ -4,9 +4,11 @@
  * (passkeys: three registered passkeys, two sharing a name, one never used, one made on another host)
  */
 import {
+  basketChains,
   basketDiffIsEmpty,
   DestinationIcon,
   destinationImageProblem,
+  destinationOn,
   CASH,
   catchUpOf,
   CHAINS,
@@ -26,6 +28,7 @@ import {
   tradabilitySummary,
   type AssetRepresentationGroup,
   type SplitPreview,
+  type StrategyLane,
   CHAIN_STABLES,
   stockTickersFor,
   toFloat,
@@ -35,6 +38,7 @@ import {
   type AddressBookEntry,
   type Basket,
   type BasketChange,
+  type BridgeOp,
   type ChainKey,
   type ConvertPreview,
   type ConvertResult,
@@ -66,6 +70,7 @@ import {
   placementReason,
   rankPlacements,
   previewLanes,
+  subBasket,
 } from "@diversify/shared";
 import type { BatchPreview } from "@/lib/types";
 import { setTokenIconResolver } from "@/components/common/token-icon";
@@ -124,6 +129,7 @@ const db = {
   events: empty ? [] : seed.buildEvents(),
   apiKeys: empty ? [] : seed.buildApiKeys(),
   addressBook: empty ? ([] as AddressBookEntry[]) : seed.buildAddressBook(),
+  bridges: empty ? ([] as BridgeOp[]) : seed.buildBridgeOps(),
   telegram: seed.buildTelegram(flags.has("tg-active") ? "active" : flags.has("tg-error") ? "error" : flags.has("tg-waiting") ? "waiting_for_start" : "off"),
 };
 /** The public endpoint each chain starts with, to fall back to when the owner's own list is cleared. */
@@ -390,6 +396,40 @@ route("POST", "/crosschain/lanes/preview", ({ body }) => {
     laneRoutes(() => true),
     db.settings.crossChain.maxBridgeFeePct,
   );
+});
+// Lane transfers and manual bridges. The server's own rules for settling one by hand (BridgeEngine.resolveLane) and its error codes.
+route("GET", "/crosschain/bridges", () => db.bridges);
+route("GET", "/crosschain/bridges/:id", ({ params }) => find(db.bridges, params.id, "Bridge operation"));
+route("POST", "/crosschain/bridges/:id/resolve", ({ params, body }) => {
+  const op = find(db.bridges, params.id, "Bridge operation");
+  if (op.kind !== "lane" || op.mode !== "live") throw new MockHttpError(400, "not_lane", "Only a lane transfer can be settled this way");
+  if (op.state !== "RECOVERY_REQUIRED") throw new MockHttpError(409, "bad_state", `The transfer is ${op.state}; only one waiting for the owner can be settled`);
+  const settle = (note: string) => {
+    op.state = "SETTLED";
+    op.error = null;
+    op.resumeState = null;
+    op.note = note;
+    op.updatedAt = new Date().toISOString();
+    return op;
+  };
+  if (body.outcome === "lost") return settle("Settled by owner: the money is lost; nothing was credited");
+  if (!body.amount || !body.txHash) throw new MockHttpError(400, "bad_request", "Say which transaction paid it and how much (the deposit the wallet shows)");
+  const arrived = body.outcome === "arrived";
+  const walletId = arrived ? op.destWalletId : op.sourceWalletId;
+  const asset = arrived ? op.destAsset : op.sourceAsset;
+  const deposit = db.deposits.find(
+    (d) =>
+      d.walletId === walletId && d.asset === asset && d.status === "pending" && !d.simulated && d.txHash.toLowerCase() === String(body.txHash).toLowerCase(),
+  );
+  if (!deposit) throw new MockHttpError(400, "no_deposit", "No deposit held for this transfer has that transaction on that wallet");
+  if (BigInt(deposit.amount) !== BigInt(body.amount))
+    throw new MockHttpError(400, "amount_mismatch", `The wallet recorded ${deposit.amount} for that transaction, not ${body.amount}`);
+  const ceiling = arrived ? (BigInt(op.plan.lane?.quote.outAmount ?? op.amount) * 101n) / 100n : BigInt(op.amount);
+  if (BigInt(deposit.amount) > ceiling)
+    throw new MockHttpError(400, "over_limit", `That deposit is ${deposit.amount}, more than this transfer could have paid (${ceiling})`);
+  deposit.status = "ignored";
+  if (arrived) op.receivedAmount = deposit.amount;
+  return settle(`Settled by owner: ${arrived ? "arrived" : "refunded"}`);
 });
 route("POST", "/settings/trading-mode", ({ body }) => {
   if (body.mode === "live") {
@@ -1136,14 +1176,18 @@ route("POST", "/assets/placement", ({ body }) => {
   const parsed = PlacementRequest.safeParse(body);
   if (!parsed.success) throw new MockHttpError(400, "bad_request", parsed.error.message);
   const req = parsed.data;
-  const q = (req.query ?? "").trim().toUpperCase();
-  const commodity = COMMODITY_ALIASES[q];
+  // One token and its other deployments (same issuer, same asset), as a basket row asks.
+  const one = req.chain && req.token ? db.tokens.find((t) => t.chain === req.chain && t.address.toLowerCase() === req.token?.toLowerCase()) : undefined;
+  if (req.chain && req.token && !one) throw new MockHttpError(404, "not_found", "That token isn't in the catalog");
+  const oneGold = one ? commodityToken(one.chain, one.address) : null;
+  const q = one ? (one.stock?.ticker ?? one.symbol).toUpperCase() : (req.query ?? "").trim().toUpperCase();
+  const commodity = oneGold ? oneGold.underlying : one ? undefined : COMMODITY_ALIASES[q];
   const tokens = db.tokens.filter((t) =>
     commodity
-      ? commodityToken(t.chain, t.address)?.underlying === commodity
+      ? commodityToken(t.chain, t.address)?.underlying === commodity && (!oneGold || commodityToken(t.chain, t.address)?.issuer === oneGold.issuer)
       : t.stock
-        ? t.stock.ticker.toUpperCase() === q
-        : t.symbol.toUpperCase() === q && t.verified,
+        ? t.stock.ticker.toUpperCase() === q && (!one?.stock || t.stock.provider === one.stock.provider)
+        : t.symbol.toUpperCase() === q && t.verified && !one?.stock,
   );
   if (!tokens.length) throw new MockHttpError(404, "not_found", `Nothing in the catalog matches ${req.query ?? ""}`);
   const rules = { ...DEFAULT_PLACEMENT_RULES, ...req.rules };
@@ -1350,13 +1394,9 @@ function usdToBase(chain: ChainKey, asset: string, usd: number): string {
   return (BigInt(Math.round((usd / a.price) * 1e6)) * 10n ** BigInt(Math.max(0, a.decimals - 6))).toString();
 }
 
-function previewOf(s: Strategy): BatchPreview {
-  const basket = db.baskets.find((b) => b.id === (withState(s).state.activeBasketId ?? ""));
-  const potAsset = s.state.pot[0]?.asset ?? NATIVE;
-  const total = s.state.potUsd ?? 0;
-  if (!basket || total === 0) return { basketId: basket?.id ?? "", totalUsd: total, feeEstimateUsd: 0, legs: [] };
-  // Deterministic stand-in for "what you hold now" so the weights look plausible.
-  const scored = basket.items.map((it, i) => ({ it, current: Math.max(100, it.weightBps + (((i * 7 + 3) % 9) - 4) * 100) }));
+/** One chain's batch in the mock: a deterministic stand-in for "what you hold now" so the weights look plausible. */
+function planOn(s: Strategy, chain: ChainKey, items: Basket["items"], potAsset: string, total: number, walletId: string) {
+  const scored = items.map((it, i) => ({ it, current: Math.max(100, it.weightBps + (((i * 7 + 3) % 9) - 4) * 100) }));
   const chosen = (
     s.catchUpBps > 0
       ? [...scored].sort((a, b) => a.current - a.it.weightBps - (b.current - b.it.weightBps))
@@ -1365,18 +1405,18 @@ function previewOf(s: Strategy): BatchPreview {
   const weightSum = chosen.reduce((n, c) => n + c.it.weightBps, 0);
   const legs = chosen.map((c) => {
     const usd = s.catchUpBps > 0 ? total / chosen.length : (total * c.it.weightBps) / weightSum;
-    const amountIn = usdToBase(s.chain, potAsset, usd);
+    const amountIn = usdToBase(chain, potAsset, usd);
     let q: QuoteView | null = null;
     let error: string | null = null;
     try {
-      q = quote(s.chain, potAsset, c.it.token, amountIn, s.slippageBps);
+      q = quote(chain, potAsset, c.it.token, amountIn, s.slippageBps);
     } catch (err) {
       error = err instanceof Error ? err.message : "No route";
     }
     return {
       assetIn: potAsset,
       assetOut: c.it.token,
-      symbolOut: tokenOf(s.chain, c.it.token)?.symbol ?? null,
+      symbolOut: tokenOf(chain, c.it.token)?.symbol ?? null,
       amountIn,
       usdValue: Math.round(usd * 100) / 100,
       targetWeightBps: c.it.weightBps,
@@ -1385,27 +1425,67 @@ function previewOf(s: Strategy): BatchPreview {
       error,
     };
   });
-  const dest = s.destination;
-  const policy = dest.mode === "forward" ? dest.delivery : null;
-  const plan = dest.mode === "hold" ? ("none" as const) : policy === "forward" ? ("forward" as const) : ("direct" as const);
-  const swapFeeUsd = Math.round(legs.length * 0.31 * 100) / 100;
+  const to = destinationOn(s.destination, s.chain, chain);
+  const forward = s.destination.mode === "forward" && to !== null;
+  const policy = forward && s.destination.mode === "forward" ? s.destination.delivery : null;
+  const plan = !forward ? ("none" as const) : policy === "forward" ? ("forward" as const) : ("direct" as const);
+  const swapFeeUsd = Math.round(legs.length * (chain === "solana" ? 0.02 : 0.31) * 100) / 100;
   return {
-    basketId: basket.id,
     totalUsd: total,
     feeEstimateUsd: swapFeeUsd,
     legs,
     delivery: {
-      chain: s.chain,
-      source: db.wallets.find((w) => w.id === s.walletId)?.address ?? "",
-      recipient: dest.mode === "forward" ? dest.address : null,
-      recipientLabel: dest.mode === "forward" ? (db.addressBook.find((e) => e.address.toLowerCase() === dest.address.toLowerCase())?.label ?? null) : null,
+      chain,
+      source: db.wallets.find((w) => w.id === walletId)?.address ?? "",
+      recipient: forward ? to : null,
+      recipientLabel: forward ? (db.addressBook.find((e) => e.chain === chain && e.address.toLowerCase() === to.toLowerCase())?.label ?? null) : null,
       policy,
       plan,
       swapFeeUsd,
-      forwardFeeUsd: dest.mode === "forward" ? Math.round(legs.length * 0.2 * 100) / 100 : null,
+      forwardFeeUsd: forward ? Math.round(legs.length * 0.2 * 100) / 100 : null,
       transactions: legs.length * (plan === "forward" ? 2 : 1),
     },
   };
+}
+
+/** A strategy with lanes: its own chain's lane on top, the others under `lanes`, each from its own chain's tokens and pot. */
+function laneBatches(s: Strategy, basket: Basket): BatchPreview {
+  const minBatch = s.schedule.mode === "threshold" ? s.schedule.minBatchUsd : 0;
+  const lane = (chain: ChainKey, walletId: string) => {
+    const pot = s.state.pot.find((p) => p.chain === chain);
+    const total = s.state.lanes.find((l) => l.chain === chain)?.potUsd ?? 0;
+    const items = subBasket(basket, chain).items;
+    const base = total > 0 && pot ? planOn(s, chain, items, pot.asset, total, walletId) : { totalUsd: 0, feeEstimateUsd: null, legs: [], delivery: undefined };
+    const status = total > 0 ? ("waiting" as const) : ("empty" as const);
+    return {
+      ...base,
+      status,
+      waitingReason: total > 0 ? `Accumulating: $${total.toFixed(2)} of $${minBatch.toFixed(2)}` : "The pot is empty",
+      blockingReasons: [total > 0 ? "BELOW_MINIMUM" : "POT_EMPTY"],
+      nextCheckAt: null,
+    };
+  };
+  const [home, ...others] = s.lanes;
+  return {
+    basketId: basket.id,
+    ...lane(home?.chain ?? s.chain, home?.walletId ?? s.walletId),
+    configurationVersion: 1,
+    lanes: others.map((l) => ({
+      chain: l.chain,
+      walletId: l.walletId,
+      ...lane(l.chain, l.walletId),
+      owed: s.state.lanes.find((x) => x.chain === l.chain)?.owed ?? [],
+    })),
+  };
+}
+
+function previewOf(s: Strategy): BatchPreview {
+  const basket = db.baskets.find((b) => b.id === (withState(s).state.activeBasketId ?? ""));
+  const potAsset = s.state.pot[0]?.asset ?? NATIVE;
+  const total = s.state.potUsd ?? 0;
+  if (basket && s.lanes.length > 0) return laneBatches(s, basket);
+  if (!basket || total === 0) return { basketId: basket?.id ?? "", totalUsd: total, feeEstimateUsd: 0, legs: [] };
+  return { basketId: basket.id, ...planOn(s, s.chain, basket.items, potAsset, total, s.walletId) };
 }
 
 type Items = Basket["items"];
@@ -1671,7 +1751,7 @@ route("GET", "/strategies/:id/readiness", ({ params }) => {
   const items = db.baskets.find((b) => b.id === basketId)?.items ?? [];
   const potUsd = s.state.potUsd ?? 0;
   const assets = items.map((i) => {
-    const token = i.token === CASH ? null : db.tokens.find((t) => t.chain === s.chain && t.address === i.token);
+    const token = i.token === CASH ? null : db.tokens.find((t) => t.chain === (i.chain ?? s.chain) && t.address === i.token);
     const halted = token?.stock?.halted === true;
     const wait = s.state.stockWaits.find((w) => w.token === i.token);
     const state = halted
@@ -1746,6 +1826,40 @@ route("GET", "/strategies/:id/basket-changes", ({ params }) => {
   const ids = s.allocation.mode === "basket" ? [s.allocation.basketId] : s.allocation.basketIds;
   return db.basketChanges.filter((c) => ids.includes(c.basketId));
 });
+/**
+ * The lanes of a strategy as the server derives them: its own wallet on every chain its baskets touch, the primary one first; none
+ * when it runs on one chain. A lane that exists is kept; a new EVM lane takes the primary's address, a Solana one its own.
+ */
+function lanesOf(s: Strategy, primary: Wallet): StrategyLane[] {
+  const ids = s.allocation.mode === "basket" ? [s.allocation.basketId] : s.allocation.basketIds;
+  const chains = new Set<ChainKey>([primary.chain]);
+  for (const b of db.baskets.filter((x) => ids.includes(x.id))) for (const chain of basketChains(b)) chains.add(chain);
+  if (chains.size === 1) return [];
+  return [...chains].map((chain) => {
+    if (chain === primary.chain) return { chain, walletId: primary.id, address: primary.address };
+    const kept = s.lanes?.find((l) => l.chain === chain);
+    if (kept) return kept;
+    const index = Math.max(0, ...db.wallets.filter((w) => w.chain === chain).map((w) => hdIndexOf(w.derivationPath))) + 1;
+    const solana = CHAINS[chain].kind === "solana";
+    const wallet: Wallet = {
+      id: seed.newId("w"),
+      chain,
+      address: solana ? `${seed.hex(8)}Lane${seed.hex(30)}`.slice(0, 44) : primary.address,
+      label: s.name,
+      role: "deposit",
+      hasKey: true,
+      keySource: "seed",
+      derivationPath: solana ? `m/44'/501'/${index}'/0'` : `m/44'/60'/0'/0/${hdIndexOf(primary.derivationPath)}`,
+      vault: null,
+      enabled: true,
+      createdAt: new Date().toISOString(),
+    };
+    db.wallets.push(wallet);
+    db.balances[wallet.id] = [];
+    return { chain, walletId: wallet.id, address: wallet.address };
+  });
+}
+
 const saveStrategy = (existing: Strategy | undefined, body: Json): Strategy => {
   const w = find(db.wallets, body.walletId, "Wallet");
   // Same rule as the server: a strategy's pot and trades belong to the address it runs on.
@@ -1755,6 +1869,16 @@ const saveStrategy = (existing: Strategy | undefined, body: Json): Strategy => {
       "wallet_locked",
       "This strategy already has deposits or trades on its address, so it can't move to another one. Create a new strategy for that address; this one keeps its history.",
     );
+  // Same rule as the server: a strategy that forwards needs an address for every chain family its baskets buy on.
+  const basketIds: string[] = body.allocation?.mode === "rotation" ? body.allocation.basketIds : [body.allocation?.basketId];
+  const chains = [...new Set([w.chain, ...basketIds.flatMap((id) => basketChains(find(db.baskets, id, "Basket")))])];
+  for (const chain of body.destination?.mode === "forward" ? chains : [])
+    if (!destinationOn(body.destination, w.chain, chain))
+      throw new MockHttpError(
+        400,
+        "bad_destination",
+        `A strategy that forwards what it buys needs an address for every chain family its basket buys on: add one for ${CHAINS[chain].name}`,
+      );
   const now = new Date().toISOString();
   const state = existing?.state ?? seed.emptyState();
   // As the server stores it: the speed decides (rebalance alone is mapped; neither is 0 when new, unchanged on an edit),
@@ -1767,7 +1891,7 @@ const saveStrategy = (existing: Strategy | undefined, body: Json): Strategy => {
     body.pricingPolicy ?? (existing ? undefined : db.settings.defaultPricingPolicy),
   );
   const next = {
-    ...(existing ?? { id: seed.newId("s"), createdAt: now, lifecycle: "draft", closedAt: null }),
+    ...(existing ?? { id: seed.newId("s"), createdAt: now, lifecycle: "draft", closedAt: null, lanes: [] }),
     ...body,
     // The guard against the last close belongs to ANY_TIME_DEX only.
     stockRules: { ...stock.rules, maxLastClosePremiumPct: stock.policy === "ANY_TIME_DEX" ? (stock.rules.maxLastClosePremiumPct ?? null) : null },
@@ -1782,6 +1906,7 @@ const saveStrategy = (existing: Strategy | undefined, body: Json): Strategy => {
     updatedAt: now,
     state,
   } as Strategy;
+  next.lanes = lanesOf(next, w);
   if (existing) db.strategies[db.strategies.indexOf(existing)] = next;
   else db.strategies.push(next);
   return withState(next);
@@ -2028,6 +2153,8 @@ const PROVIDER_KEYS = {
     freeTier: "Free tier available",
     getItAt: "https://portal.jup.ag",
     host: "api.jup.ag",
+    applies: "now",
+    unlocks: { role: "swaps", chains: ["solana"] },
   },
   uniswap: {
     label: "Uniswap Trading API key",
@@ -2035,6 +2162,27 @@ const PROVIDER_KEYS = {
     freeTier: "Free developer key",
     getItAt: "https://developers.uniswap.org/dashboard",
     host: "trade-api.gateway.uniswap.org",
+    applies: "now",
+    unlocks: { role: "swaps", chains: ["ethereum", "bsc"] },
+    venue: "uniswapApi",
+  },
+  kyber: {
+    label: "KyberSwap API key",
+    purpose: "Ethereum and BNB Chain quotes from KyberSwap's aggregator. Without a key the public host answers about three requests a second.",
+    freeTier: "Key on request",
+    getItAt: "https://docs.kyberswap.com/developer-guide/start-here/rate-limits-and-client-id",
+    host: "api.kyberswap.com",
+    applies: "restart",
+    unlocks: { role: "swaps", chains: ["ethereum", "bsc"] },
+  },
+  relay: {
+    label: "Relay API key",
+    purpose: "Moves USDT/USDC between a strategy's own chains. Without a key the old keyless endpoint works until 2027-02-23.",
+    freeTier: "Free key, self-serve",
+    getItAt: "https://dashboard.relay.link",
+    host: "api.relay.link",
+    applies: "now",
+    unlocks: { role: "transfers", chains: ["ethereum", "bsc", "solana"] },
   },
   pyth: {
     label: "Pyth (Hermes) API key",
@@ -2042,6 +2190,8 @@ const PROVIDER_KEYS = {
     freeTier: "Key on request",
     getItAt: "https://docs.pyth.network/price-feeds",
     host: "hermes",
+    applies: "restart",
+    unlocks: { role: "prices", chains: [] },
   },
   coingecko: {
     label: "CoinGecko demo key",
@@ -2049,6 +2199,8 @@ const PROVIDER_KEYS = {
     freeTier: "Free demo key",
     getItAt: "https://www.coingecko.com/en/api",
     host: "coingecko",
+    applies: "restart",
+    unlocks: { role: "ranking", chains: [] },
   },
 };
 type ProviderKeyId = keyof typeof PROVIDER_KEYS;
@@ -2056,8 +2208,8 @@ const providerKeyIds = Object.keys(PROVIDER_KEYS) as ProviderKeyId[];
 const providerEnv: Partial<Record<ProviderKeyId, string>> = { coingecko: "cg-demo-env-7f3a" };
 // RPC lists live in the data sources (settings.sources.rpc), as on the server: Connections and Data sources share them.
 const providerSaved = { keys: {} as Partial<Record<ProviderKeyId, string>> };
-// Jupiter and Uniswap keys apply at once (the drivers are rebuilt); Pyth and CoinGecko wait for a restart, as on the server.
-const restartKeys = () => JSON.stringify([providerSaved.keys.pyth, providerSaved.keys.coingecko]);
+// Jupiter, Uniswap and Relay keys apply at once (the drivers are rebuilt, the Relay client takes the key); Kyber, Pyth and CoinGecko wait for a restart, as on the server.
+const restartKeys = () => JSON.stringify([providerSaved.keys.kyber, providerSaved.keys.pyth, providerSaved.keys.coingecko]);
 const providerAtStart = restartKeys();
 
 const maskKey = (key: string) => (key.length <= 8 ? "••••" : `••••${key.slice(-4)}`);
@@ -2094,11 +2246,12 @@ function providerView() {
       freeTier: "Public endpoints work (rate-limited); free tiers of RPC providers are steadier",
       getItAt: "Any Solana/EVM RPC provider of your choice",
       effect: rpcEnvName(c.key),
+      applies: "now" as const,
     };
   });
   const keys = providerKeyIds.map((id) => {
     const value = providerEnv[id] ?? providerSaved.keys[id];
-    const { label, purpose, freeTier, getItAt } = PROVIDER_KEYS[id];
+    const { label, purpose, freeTier, getItAt, applies, unlocks, ...rest } = PROVIDER_KEYS[id];
     return {
       id,
       kind: "key" as const,
@@ -2110,6 +2263,9 @@ function providerView() {
       freeTier,
       getItAt,
       effect: `DIVERSIFY_${id.toUpperCase()}_API_KEY`,
+      applies,
+      unlocks,
+      ...("venue" in rest ? { venue: rest.venue } : {}),
     };
   });
   return { items: [...rpc, ...keys], restartRequired: restartKeys() !== providerAtStart };
@@ -2124,8 +2280,11 @@ route("PUT", "/providers", ({ body }) => {
     else delete db.settings.sources.rpc[chain as ChainKey];
   }
   syncRpcHosts();
+  for (const id of Object.keys(body.keys ?? {})) {
+    if (!providerKeyIds.some((k) => k === id)) throw new MockHttpError(400, "bad_provider", `Unknown provider ${id}`);
+  }
   for (const id of providerKeyIds) {
-    const value = body[`${id}ApiKey`];
+    const value = body.keys && id in body.keys ? body.keys[id] : body[`${id}ApiKey`];
     if (value === null) delete providerSaved.keys[id];
     else if (typeof value === "string" && value.trim()) providerSaved.keys[id] = value.trim();
   }

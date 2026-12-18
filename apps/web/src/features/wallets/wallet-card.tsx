@@ -37,7 +37,7 @@ import { useT, type MessageKey } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { RenameWalletDialog } from "./rename-wallet-dialog";
 import { WalletDetails } from "./wallet-details";
-import { walletRole, type WalletRole } from "./wallet-role";
+import { walletCardId, walletRole, type WalletRole } from "./wallet-role";
 
 /** A balance that couldn't be read: one plain sentence, when it is tried again, Retry, and the server's detail folded away. */
 function BalanceError({ error, onRetry }: { error: unknown; onRetry: () => void }) {
@@ -219,7 +219,14 @@ export function WalletCard({
   }
 
   return (
-    <Card className={cn("min-w-0 rounded-3xl [--card-spacing:--spacing(5)] sm:[--card-spacing:--spacing(6)]", !wallet.enabled && "opacity-80")}>
+    <Card
+      id={walletCardId(wallet.id)}
+      tabIndex={-1}
+      className={cn(
+        "min-w-0 scroll-mt-24 rounded-3xl outline-none target:ring-2 target:ring-primary/45 focus-visible:ring-2 focus-visible:ring-ring/50 [--card-spacing:--spacing(5)] sm:[--card-spacing:--spacing(6)]",
+        !wallet.enabled && "opacity-80",
+      )}
+    >
       <CardHeader className="gap-2 has-data-[slot=card-action]:grid-cols-[minmax(0,1fr)_auto]">
         <CardTitle className="min-w-0 text-base">
           <span className="line-clamp-2 [overflow-wrap:anywhere]" title={wallet.label}>
@@ -363,7 +370,7 @@ export function WalletCard({
         title={t("wallets.card.deleteTitle", { label: wallet.label })}
         description={wallet.hasKey ? t("wallets.card.deleteWithKey") : t("wallets.card.deleteWatch")}
         confirmLabel={t("wallets.card.deleteConfirm")}
-        destructive
+        variant="destructive"
         disabled={wallet.hasKey && !ack}
         pending={remove.isPending}
         onConfirm={async () => {

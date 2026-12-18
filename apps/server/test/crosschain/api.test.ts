@@ -46,7 +46,7 @@ afterEach(async () => {
 describe("Settings > Cross-chain", () => {
   it("is off by default, with bounds", async () => {
     const s = await call<Settings>("GET", "/api/settings");
-    expect(s.body.crossChain).toEqual({ enabled: false, maxBridgeFeePct: 0.5, minGainPct: 1 });
+    expect(s.body.crossChain).toEqual({ enabled: false, maxBridgeFeePct: 0.5, minGainPct: 1, autoLanes: false, maxInTransitUsd: 500, dailyTransferUsd: 1_000 });
   });
 
   it("is turned on only by the owner, never by an API key of any scope, and the general settings route can't do it", async () => {
@@ -62,9 +62,24 @@ describe("Settings > Cross-chain", () => {
 
     const on = await call<Settings>("PATCH", "/api/settings/cross-chain", { enabled: true, minGainPct: 2 });
     expect(on.status).toBe(200);
-    expect(on.body.crossChain).toEqual({ enabled: true, maxBridgeFeePct: 0.5, minGainPct: 2 });
+    expect(on.body.crossChain).toEqual({ enabled: true, maxBridgeFeePct: 0.5, minGainPct: 2, autoLanes: false, maxInTransitUsd: 500, dailyTransferUsd: 1_000 });
     expect(app.store.getSettings().crossChain.enabled).toBe(true);
     expect(app.store.listEvents({ type: "settings.audit", limit: 5 }).map((e) => e.message)).toEqual([expect.stringMatching(/Cross-chain ON/)]);
+  });
+
+  it("keeps the switch and the caps of automatic lane transfers to the owner too, off and bounded by default", async () => {
+    expect((await call<Settings>("GET", "/api/settings")).body.crossChain).toMatchObject({ autoLanes: false, maxInTransitUsd: 500, dailyTransferUsd: 1_000 });
+    for (const patch of [{ autoLanes: true }, { maxInTransitUsd: 5_000 }, { dailyTransferUsd: 5_000 }]) {
+      const res = await call<Err>("PATCH", "/api/settings/cross-chain", patch, await apiKey("admin"));
+      expect(res.status, JSON.stringify(patch)).toBe(403);
+    }
+    expect(app.store.getSettings().crossChain).toMatchObject({ autoLanes: false, maxInTransitUsd: 500, dailyTransferUsd: 1_000 });
+    const owner = await call<Settings>("PATCH", "/api/settings/cross-chain", { autoLanes: true, maxInTransitUsd: 100 });
+    expect(owner.body.crossChain).toMatchObject({ autoLanes: true, maxInTransitUsd: 100, dailyTransferUsd: 1_000, enabled: false });
+    expect(app.store.listEvents({ type: "settings.audit", limit: 5 }).map((e) => e.message)).toEqual([
+      expect.stringMatching(/lane transfers ON, in transit up to \$100/),
+    ]);
+    expect((await call<Err>("PATCH", "/api/settings/cross-chain", { maxInTransitUsd: -1 })).status).toBe(400);
   });
 
   it("validates its bounds and refuses unknown fields", async () => {

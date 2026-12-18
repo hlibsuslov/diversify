@@ -40,31 +40,51 @@ interface AssetRow {
   chains: ChainKey[];
 }
 
+/** What the finder does with an option when it is opened from a basket: put it in. */
+export interface FinderAdd {
+  onAdd: (option: PlacementOption) => void;
+  /** The basket already lists this token on this chain. */
+  has: (option: PlacementOption) => boolean;
+  /** The basket can take no more tokens. */
+  full: boolean;
+}
+
 /**
  * Asset first: the owner picks a kind, then an asset; the engine says which issuer's token on which chain to buy, and why
- * (docs/ASSET_PLACEMENT.md). Read-only until baskets span chains.
+ * (docs/ASSET_PLACEMENT.md). On its own it only reads. Opened from a basket (`add`, and `open` controlled by the basket's editor),
+ * every option can be added to it: a token on another chain than the basket's own becomes a row with that chain.
  */
-export function AssetFinderDialog() {
+export function AssetFinderDialog({ add, open: openProp, onOpenChange }: { add?: FinderAdd; open?: boolean; onOpenChange?: (open: boolean) => void } = {}) {
   const t = useT();
-  const [open, setOpen] = useState(false);
+  const [own, setOwn] = useState(false);
+  const controlled = openProp !== undefined;
+  const open = controlled ? openProp : own;
   const [kind, setKind] = useState<AssetKind>("stock");
   const [search, setSearch] = useState("");
   const [asset, setAsset] = useState<AssetRow | null>(null);
+  // Closed by the basket after an add, or by the dialog itself: either way the next opening starts at the list.
+  const [wasOpen, setWasOpen] = useState(open);
+  if (wasOpen !== open) {
+    setWasOpen(open);
+    if (!open) setAsset(null);
+  }
 
   return (
     <Dialog
       open={open}
       onOpenChange={(o) => {
-        setOpen(o);
-        if (!o) setAsset(null);
+        if (!controlled) setOwn(o);
+        onOpenChange?.(o);
       }}
     >
-      <DialogTrigger asChild>
-        <Button size="lg" variant="outline">
-          <SearchIcon data-icon="inline-start" />
-          {t("baskets.finder.trigger")}
-        </Button>
-      </DialogTrigger>
+      {!controlled && (
+        <DialogTrigger asChild>
+          <Button size="lg" variant="outline">
+            <SearchIcon data-icon="inline-start" />
+            {t("baskets.finder.trigger")}
+          </Button>
+        </DialogTrigger>
+      )}
       <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-2xl">
         <DialogHeader>
           <DialogTitle>{t("baskets.finder.title")}</DialogTitle>
@@ -87,7 +107,7 @@ export function AssetFinderDialog() {
             ))}
           </SegmentedControl>
           {asset ? (
-            <PlacementView asset={asset} onBack={() => setAsset(null)} />
+            <PlacementView asset={asset} onBack={() => setAsset(null)} {...(add && { add })} />
           ) : (
             <AssetList kind={kind} search={search} onSearch={setSearch} onPick={setAsset} />
           )}
@@ -174,7 +194,7 @@ function AssetList({ kind, search, onSearch, onPick }: { kind: AssetKind; search
 
 const DEPOSITS: { chain: ChainKey; coin: StableCoin }[] = MAINNET_KEYS.flatMap((chain) => (["USDT", "USDC"] as const).map((coin) => ({ chain, coin })));
 
-function PlacementView({ asset, onBack }: { asset: AssetRow; onBack: () => void }) {
+function PlacementView({ asset, onBack, add }: { asset: AssetRow; onBack: () => void; add?: FinderAdd }) {
   const t = useT();
   const [buy, setBuy] = useState("10");
   const [deposit, setDeposit] = useState(ANYWHERE);
@@ -234,12 +254,12 @@ function PlacementView({ asset, onBack }: { asset: AssetRow; onBack: () => void 
           <AlertDescription>{placement.error instanceof Error ? placement.error.message : t("baskets.finder.failed")}</AlertDescription>
         </Alert>
       )}
-      {placement.data && <PlacementResult placement={placement.data} />}
+      {placement.data && <PlacementResult placement={placement.data} {...(add && { add })} />}
     </div>
   );
 }
 
-function PlacementResult({ placement }: { placement: Placement }) {
+function PlacementResult({ placement, add }: { placement: Placement; add?: FinderAdd }) {
   const t = useT();
   // One card per issuer: its best option (the ranking already put it first); the rest under "Other networks".
   const byIssuer = new Map<string, PlacementOption>();
@@ -250,7 +270,13 @@ function PlacementResult({ placement }: { placement: Placement }) {
   // One look at every option, at the buy size asked about: unmeasured ones are queued by looking, no button.
   const liquidity = useLiquidity(placement.options.map((o) => ({ chain: o.chain, address: o.address, buyUsd: placement.buyUsd })));
   const card = (o: PlacementOption) => (
-    <OptionCard key={`${o.chain}:${o.address}`} option={o} liquidity={liquidity.profileOf(o.chain, o.address)} loading={liquidity.loading} />
+    <OptionCard
+      key={`${o.chain}:${o.address}`}
+      option={o}
+      liquidity={liquidity.profileOf(o.chain, o.address)}
+      loading={liquidity.loading}
+      {...(add && { add })}
+    />
   );
   return (
     <div className="flex flex-col gap-3" data-testid="placement-result">
@@ -276,7 +302,17 @@ function PlacementResult({ placement }: { placement: Placement }) {
   );
 }
 
-function OptionCard({ option: o, liquidity, loading }: { option: PlacementOption; liquidity: LiquidityView | undefined; loading: boolean }) {
+function OptionCard({
+  option: o,
+  liquidity,
+  loading,
+  add,
+}: {
+  option: PlacementOption;
+  liquidity: LiquidityView | undefined;
+  loading: boolean;
+  add?: FinderAdd;
+}) {
   const t = useT();
   const failed = o.checks.find((c) => c.ok === false);
   // A token not measured yet is the chip's to say ("Measuring…"), not a second line.
@@ -291,12 +327,13 @@ function OptionCard({ option: o, liquidity, loading }: { option: PlacementOption
           <ChainIcon chain={o.chain} size={12} />
           {chainName(o.chain)}
         </Badge>
-        <span className="ml-auto">
+        <span className="ml-auto flex items-center gap-2">
           {o.recommended ? (
             <Badge variant="success">{t("baskets.finder.recommended")}</Badge>
           ) : o.eligible === false ? (
             <Badge variant="neutral">{t("baskets.finder.notEligible")}</Badge>
           ) : null}
+          {add && <AddOption option={o} add={add} />}
         </span>
       </div>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-muted-foreground tabular-nums">
@@ -313,5 +350,27 @@ function OptionCard({ option: o, liquidity, loading }: { option: PlacementOption
       </div>
       {!o.recommended && (failed ?? unknown) && <p className="text-xs text-muted-foreground">{(failed ?? unknown)?.text}</p>}
     </li>
+  );
+}
+
+/**
+ * Puts an option in the basket. The rules decide what may be bought, so an option that fails one can't be added; one that can't be
+ * told yet can (it is measured, never recommended on a guess). Only the recommended one is the primary action.
+ */
+function AddOption({ option: o, add }: { option: PlacementOption; add: FinderAdd }) {
+  const t = useT();
+  const added = add.has(o);
+  const name = `${issuerName(o.issuer) ?? o.symbol} · ${chainName(o.chain)}`;
+  return (
+    <Button
+      type="button"
+      size="sm"
+      variant={o.recommended ? "default" : "outline"}
+      disabled={added || add.full || o.eligible === false}
+      aria-label={t("baskets.finder.addLabel", { name })}
+      onClick={() => add.onAdd(o)}
+    >
+      {added ? t("baskets.finder.inBasket") : t("common.add")}
+    </Button>
   );
 }

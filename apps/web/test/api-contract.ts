@@ -25,6 +25,9 @@ import {
   BasketChange,
   BasketInput,
   BatchPreview,
+  BridgeOp,
+  BridgeOpList,
+  BridgeOpResolve,
   BuyFee,
   ConvertExecuteRequest,
   ConvertPreview,
@@ -107,6 +110,7 @@ import {
   WithdrawEstimateQuery,
 } from "@diversify/shared";
 import { z } from "zod";
+import { LANE_STUCK_PAID_TX } from "../src/dev/mock-data.ts";
 import type { MockCall } from "./mock-api.ts";
 
 // The server defines these next to its routes rather than in @diversify/shared.
@@ -345,6 +349,25 @@ export const ROUTES: Record<string, RouteContract> = {
         path: "/crosschain/lanes/preview",
         body: { shares: [{ chain: "ethereum", bps: 10_000 }], deposit: { chain: "bsc", coin: "USDC", usd: 2 }, maxFeePct: 0.3 },
       },
+    ],
+  },
+  "GET /crosschain/bridges": {
+    declared: "BridgeOpList",
+    schema: BridgeOpList,
+    samples: () => [{ path: "/crosschain/bridges" }],
+  },
+  "GET /crosschain/bridges/:id": {
+    declared: "BridgeOp",
+    schema: BridgeOp,
+    samples: () => [{ path: "/crosschain/bridges/br_stuck" }, { path: "/crosschain/bridges/br_flight" }],
+  },
+  // The stopped transfer of the seed is settled by the pending deposit the mock holds for it (mock-data.ts).
+  "POST /crosschain/bridges/:id/resolve": {
+    declared: "BridgeOp",
+    schema: BridgeOp,
+    input: BridgeOpResolve,
+    samples: () => [
+      { path: "/crosschain/bridges/br_stuck/resolve", body: { confirm: true, outcome: "arrived", amount: "59840000", txHash: LANE_STUCK_PAID_TX } },
     ],
   },
   "POST /assets/placement": {
@@ -907,6 +930,8 @@ export const ROUTES: Record<string, RouteContract> = {
     samples: () => [
       { path: "/providers", body: { rpc: { ethereum: ["https://rpc.example.org/key-1234"] }, jupiterApiKey: "jup-key-1234" } },
       { path: "/providers", body: { rpc: { ethereum: [] }, jupiterApiKey: null } },
+      { path: "/providers", body: { keys: { relay: "relay-key-1234" } } },
+      { path: "/providers", body: { keys: { relay: null } } },
     ],
   },
   "POST /providers/test": {
@@ -919,6 +944,7 @@ export const ROUTES: Record<string, RouteContract> = {
       { path: "/providers/test", body: { id: "rpc:ethereum", value: "https://down.example.org" } },
       { path: "/providers/test", body: { id: "jupiter", value: "jup-key-1234" } },
       { path: "/providers/test", body: { id: "jupiter", value: "bad-key" } },
+      { path: "/providers/test", body: { id: "relay", value: "relay-key-1234" } },
     ],
   },
 

@@ -97,7 +97,10 @@ const OWNER_ONLY: [RegExp, RegExp][] = [
   [/^POST$/, /^\/api\/diagnostics\/reconciliation\/repair$/],
 ];
 
-/** read: reads, quotes and analysis. control: + strategy on/off and the kill switch. admin: + configuration. */
+/**
+ * read: reads, quotes and analysis. control: + strategy on/off and the kill switch (turning it ON; the route lets only the owner
+ * turn it off). admin: + configuration.
+ */
 export function apiKeyAllowed(scope: Principal["scope"], method: string, url: string): boolean {
   const path = url.split("?")[0]!;
   if (OWNER_ONLY.some(([m, p]) => m.test(method) && p.test(path))) return false;

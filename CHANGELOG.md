@@ -11,6 +11,57 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 
 ### Added
 
+- **Telegram reports lane transfers and any bridge that needs you.** A bridge that stopped with money possibly in transit
+  (`RECOVERY_REQUIRED`, a lane transfer or your own) pings with its strategy, chains, coin, amount and reason, and points to Resolve
+  in Activity › Transfers (under the failures report); a live lane transfer's start and its end (delivered, refunded, failed) arrive as
+  silent messages (under the confirmations report). Paper transfers stay quiet. See [docs/CHAIN_LANES.md](docs/CHAIN_LANES.md).
+- **KyberSwap as a second venue on Ethereum and BNB Chain (`settings.venues.kyberswap`, off by default, owner only).** Needs no key
+  (`DIVERSIFY_KYBER_API_KEY` only raises its rate limit). Its prices are read always, beside the on-chain routes, so a market maker's
+  depth shows where the pools are thin (live: TSLAon on BNB Chain at $10k through `pmm-1` while its pools hold a few thousand
+  dollars); a buy goes through it only when the switch is on and it pays at least `minAdvantageBps` more than the pinned route. The
+  transaction is built only for a route that would win, and checked before any signature (`chains/evm/kyber-guard.ts`): the pinned
+  router and executor, the wallet as the only recipient, the exact tokens and amount, no fee, no permit, a floor no lower than ours,
+  nothing but `swap` in canonical encoding; approvals are exact, to the router. Its quote, like any EVM venue's (the Uniswap Trading API too), must meet our own prices: a venue
+  quote paying less than they say, or one we have no price for, is refused, since with no pinned quote nothing on-chain anchors its
+  minimum; a quote taken before the owner turned a venue off is not signed after. A venue that could not answer (429, timeout) now reads
+  "not measured", never "no liquidity". See [docs/ASSET_PLACEMENT.md](docs/ASSET_PLACEMENT.md), "KyberSwap".
+- **The next-batch preview shows every lane of a strategy with a basket across chains.** One section per chain, the strategy's own
+  first: what is owed to it from other chains and what that waits for, then its size, fee, buys and delivery address, or why it
+  waits. Each lane is planned on its own wallet and chain (`POST /api/strategies/:id/preview` gained `lanes`; MCP `preview_batch`
+  prints them), and a one-time run can pay from any lane's wallet. A strategy on one chain looks and behaves as before.
+- **Delivery per chain family: a strategy with a basket across chains can send what it buys to your addresses.** A destination
+  keeps `address` for the strategy's own chain family and takes `family: { evm?, solana? }` for the other; a strategy that forwards
+  needs an address for every family its baskets buy on (one EVM address covers Ethereum and BNB Smart Chain, saved for both), checked
+  when the strategy is saved and when a basket edit adds a family. Each lane sends what it buys on its own chain to its family's
+  address under the strategy's delivery policy; nothing bought crosses chains. Panel: one address per family under Bought assets;
+  MCP: `destination.family`. Strategies saved before are unchanged. See [docs/CHAIN_LANES.md](docs/CHAIN_LANES.md), phase 6.
+- **Lane funder: a strategy's money moves between its own chains by itself (Relay, USDT and USDC only).** What a deposit owes to
+  another chain's lane is summed per wallet and coin, quoted and verified, and moved once the fresh quote costs at most
+  *Max bridge fee*; below that it waits and grows with the next deposits. Off until the owner turns on `crossChain.enabled` and the
+  new owner-only `autoLanes`; capped by `maxInTransitUsd` and `dailyTransferUsd`; every signature is preceded by a second, full
+  verification of the quote against the strategy's own wallets. Arrivals and refunds are credited once; deposits are held while a
+  transfer may still pay into the wallet. On paper a transfer is delivered at once at the quoted output. Schema v20.
+  `DIVERSIFY_RELAY_API_KEY` is optional. A switch turned off mid-transfer never strands it: a transfer whose deposit never left
+  ends once its Relay order expires and its credits return; a closed strategy's transfer signs nothing more. A Solana deposit is
+  signed only when its simulation shows the wallet giving exactly the amount of the coin, no other token, and SOL only for the fee
+  and rent (Relay's program is upgradeable). See [docs/CHAIN_LANES.md](docs/CHAIN_LANES.md), phase 4.
+- **Lanes, review fixes.** Money owed to a chain that left the basket is freed for the lane it sits on instead of being bridged; a
+  pause or retry storm holds back one lane, not the strategy (the daily cap still stops all); a lane wallet can't be given to a second
+  strategy; basket edits skip closed strategies; a lane's error is recorded on that lane; owed money within the fee limit shows the
+  amount that moves, not "never". See [docs/CHAIN_LANES.md](docs/CHAIN_LANES.md).
+- **Lanes keep money where it landed and move it only when it is needed.** A deposit's stablecoin share stays on the chain it landed on
+  and is never bridged (it is booked as cash kept there); a deposit below `minDepositUsd` is set aside whole, the parts owed to other
+  lanes included (they used to be bridged and spent on arrival); and on a strategy with an interval schedule the lane funder moves
+  what is owed in one transfer shortly before the destination lane's next buy (30 minutes ahead, at once when it is due) instead of as
+  soon as the fee limit allows; on a threshold strategy it moves once the lane's pot plus everything owed to it reaches the minimum
+  batch (the strategy's state says "Moves when the lane's pot reaches $X"). Strategies that spend deposits as they come move money as
+  before. See [docs/CHAIN_LANES.md](docs/CHAIN_LANES.md).
+- **Relay API key in Settings › Connections, and Relay's `/quote/v3` when there is one.** Set it in the panel (owner only, masked,
+  applies at once, checked with one small read-only request) or in `DIVERSIFY_RELAY_API_KEY`; without a key the old keyless
+  `/quote/v2` keeps working until Relay retires it on 2027-02-23. With a key, quotes are asked of `/quote/v3`, read on a strict schema
+  and verified exactly as before; a v3 answer with anything the parser does not understand (a signature step, an unknown step,
+  an app fee) is refused. Every key row now says in one line what it serves (swaps, transfers, prices, ranking) and on which chains.
+  `/quote/v3` has not been seen live (no key was available): its test fixtures are derived from the recorded v2 quotes.
 - **Basket across chains: a preview (Settings › Cross-chain › Basket across chains, `POST /api/crosschain/lanes/preview`, MCP
   `preview_chain_lanes`).** For a basket whose weight sits on several chains it splits a deposit of USDT or USDC by chain, prices
   moving every other chain's share there (Relay, Circle CCTP, a swap into the coin that chain buys with), says which shares wait
@@ -409,6 +460,12 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 
 ### Fixed
 
+- **A 20-token Solana batch took 45 minutes.** A pending transaction was sent once and again 15 s later; a loaded leader drops a
+  transaction it was handed once, so about half of the swaps and forwards missed their blockhash and were rebuilt, a minute lost
+  each time. Solana now sends the same signed transaction again at every look of the engine (1.5 s apart at least) until its
+  blockhash is gone, and the first send goes before scans at a shared RPC. The engine also starts a wallet's next execution as
+  soon as one ends (it waited a full 1.5 s tick between any two steps), and an RPC endpoint that rate limited is asked by
+  background scans at most every 200 ms for five minutes, so their 429s stop holding up the sends.
 - **Micro-buys refused for a fee they don't pay.** A forward was priced as a second swap: a $0.15 buy of a 20-token Solana basket was
   refused at "fee ~$0.0017, over 1%" while it paid $0.00115 (0.76%). A send is now priced as a transfer (Solana: exactly the signed
   variant's fee), and the planner counts it where the executor does, so preview and execution agree.

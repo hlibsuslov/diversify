@@ -317,6 +317,67 @@ describe("RpcPool: 429, 403 and priorities (the GOOGLx withdrawal incident)", ()
     await Promise.all([...urgent, background]);
     expect(order.indexOf("scan")).toBe(3);
   });
+
+  describe("an endpoint that rate limited is asked less often by background work (a 20-token wallet's scan tripped the limit for the sends too)", () => {
+    const burst = async (p: RpcPool, count: number, priority: 0 | 2) => {
+      const { withRpcPriority } = await import("../src/lib/rpc-priority.ts");
+      await Promise.all(
+        Array.from({ length: count }, () => withRpcPriority(priority, () => p.transport({ payload: { method: "getSignaturesForAddress" } } as never))),
+      );
+    };
+    const pool = (starts: number[], limitFirst: boolean) => {
+      let limited = limitFirst;
+      return new RpcPool(["https://a.example/"], {
+        random: () => 0.5,
+        retryBaseMs: 0,
+        minIntervalMs: 0,
+        backgroundGapMs: 60,
+        create: () =>
+          (async () => {
+            if (limited) {
+              limited = false;
+              throw httpError(429, { "retry-after": "0" });
+            }
+            starts.push(Date.now());
+            return { result: 1 };
+          }) as never,
+      });
+    };
+
+    it("background requests are spaced out after a 429, urgent ones are not held back", async () => {
+      const starts: number[] = [];
+      const p = pool(starts, true);
+      await burst(p, 1, 0); // takes the 429 and goes through on the retry
+      starts.length = 0;
+      await burst(p, 4, 2);
+      expect(starts[3]! - starts[0]!).toBeGreaterThanOrEqual(150); // 3 gaps of 60 ms
+      starts.length = 0;
+      await burst(p, 4, 0);
+      expect(starts[3]! - starts[0]!).toBeLessThan(40);
+    });
+
+    it("an endpoint that never limited is not slowed down", async () => {
+      const starts: number[] = [];
+      const p = pool(starts, false);
+      await burst(p, 6, 2);
+      expect(starts[5]! - starts[0]!).toBeLessThan(100); // a gap of 60 ms would take 300
+    });
+
+    it("the memory of a rate limit fades: later background requests are paced as before", async () => {
+      const starts: number[] = [];
+      const p = pool(starts, true);
+      await burst(p, 1, 0);
+      const real = Date.now;
+      Date.now = () => real() + 6 * 60_000;
+      try {
+        starts.length = 0;
+        await burst(p, 4, 2);
+        expect(starts[3]! - starts[0]!).toBeLessThan(100); // 3 gaps of 60 ms would take 180
+      } finally {
+        Date.now = real;
+      }
+    });
+  });
 });
 
 describe("normalizeError", () => {

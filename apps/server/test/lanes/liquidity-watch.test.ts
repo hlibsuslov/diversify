@@ -4,6 +4,8 @@ import { join } from "node:path";
 import { LIQUIDITY_LADDER_USD, type ChainKey, type Tradability } from "@diversify/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createApp, type App } from "../../src/app.ts";
+import { NoRouteError } from "../../src/chains/evm/errors.ts";
+import { MOCK_TOKENS } from "../../src/chains/mock/driver.ts";
 import { loadConfig } from "../../src/config.ts";
 import {
   BACKOFF_BASE_MS,
@@ -18,7 +20,7 @@ import {
   YIELD_MS,
   type LiquidityWatchDeps,
 } from "../../src/engine/liquidity-watch.ts";
-import { lastTradability, NotInCatalogError } from "../../src/engine/tradability.ts";
+import { assessTradability, lastTradability, NotInCatalogError } from "../../src/engine/tradability.ts";
 
 // The queue is driven one step at a time with a fake clock and a fake assessment: nothing waits, nothing is quoted.
 
@@ -326,6 +328,22 @@ describe("errors", () => {
     await w.step();
     await w.step();
     expect(lastTradability(app.store, "ethereum", fresh)).toBeNull();
+  });
+
+  it("a Kyber outage beside pinned routes that have none is not 'no liquidity': nothing is kept, and the token is tried again", async () => {
+    const [, mBTC] = MOCK_TOKENS.map((t) => t.address) as [string, string];
+    await app.catalog.ensure("mock", mBTC);
+    Object.assign(app.chains.mock, {
+      readOnlyQuotes: async () => [
+        { source: "kyberswap", router: null, amountOut: null, priceImpactBps: null, error: "KyberSwap rate limit reached (HTTP 429)", unavailable: true },
+      ],
+    });
+    vi.spyOn(app.chains.mock, "quote").mockRejectedValue(new NoRouteError("no route for this token"));
+    const w = watch((i) => assessTradability(app, i), { simulator: true });
+    w.enqueue({ chain: "mock", address: mBTC });
+    expect(await w.step()).toBe(BACKOFF_BASE_MS);
+    expect(lastTradability(app.store, "mock", mBTC)).toBeNull();
+    expect(w.isQueued("mock", mBTC)).toBe(true);
   });
 
   it("a half answer is retried with the last good measurement kept, and only the last try keeps it", async () => {

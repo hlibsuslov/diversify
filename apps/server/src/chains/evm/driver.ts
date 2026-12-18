@@ -53,10 +53,13 @@ import type { ScanLog, ScanOptions, ScanSource } from "./scan.ts";
 import { QUOTE_MAX_AGE_MS, SWAP_DEADLINE_SECONDS, approveTx, callTx, checkedQuote, parseTxPayload, permit2ApproveTx, swapTx, transferTx } from "./swap.ts";
 import type { SwapPayload } from "./swap.ts";
 import { EvmCctp } from "./cctp.ts";
+import { KyberApiClient } from "./kyber-api.ts";
+import { KYBER_ROUTER, KyberGuardError, assertSafeKyberSwap } from "./kyber-guard.ts";
+import { KyberQuotePayload, KyberVenue, isKyberPayload } from "./kyber-venue.ts";
 import { UniswapApiClient } from "./uniswap-api.ts";
 import { PERMIT2, UNIVERSAL_ROUTER, UniswapGuardError, assertSafeUniswapSwap } from "./uniswap-guard.ts";
 import { UniswapQuotePayload, UniswapVenue, isUniswapPayload } from "./uniswap-venue.ts";
-import { VENUE_OFF, chooseQuote, type VenueLog, type VenueSetting } from "../venue.ts";
+import { VENUE_OFF, chooseAmong, type VenueLog, type VenueSetting } from "../venue.ts";
 import { EvmVault } from "./vault.ts";
 
 export interface EvmDriverOptions {
@@ -77,6 +80,20 @@ export interface EvmDriverOptions {
    * default off) and where it says why a route was not used.
    */
   uniswapApi?: { apiKey?: string; settings?: () => VenueSetting; onVenue?: VenueLog; baseUrl?: string; minIntervalMs?: number };
+  /**
+   * The KyberSwap venue: its optional key, the owner's `venues.kyberswap` setting (read at every quote, default off) and where it says why a
+   * route was not used. Absent: the venue is not wired in and Kyber is never asked. `client` is one shared by the drivers of both chains, so that
+   * they keep to one rate limit between them (the limit is per caller, not per chain).
+   */
+  kyberApi?: {
+    client?: KyberApiClient;
+    apiKey?: string;
+    settings?: () => VenueSetting;
+    onVenue?: VenueLog;
+    baseUrl?: string;
+    minIntervalMs?: number;
+    backoffMs?: number;
+  };
 }
 
 const DEFAULT_FEE_LEVEL: FeeLevel = "standard";
@@ -211,6 +228,7 @@ export class EvmDriver implements ChainDriver {
   private readonly scanSource: ScanSource;
   private readonly tokenMetaCache = new Map<string, TokenMeta>();
   private readonly uniswap: UniswapVenue;
+  private readonly kyber: KyberVenue;
 
   constructor(options: EvmDriverOptions) {
     if (!isEvmChainKey(options.chain)) throw new Error(`EvmDriver does not support chain "${options.chain}"`);
@@ -237,6 +255,18 @@ export class EvmDriver implements ChainDriver {
       nativeSymbol: this.meta.nativeSymbol,
       symbolOf: async (token) => (await this.symbolsOf([toAddress(token)]))(toAddress(token)),
       log: api?.onVenue ?? (() => undefined),
+    });
+    const kyberApi = options.kyberApi;
+    this.kyber = new KyberVenue({
+      client: kyberApi
+        ? (kyberApi.client ??
+          new KyberApiClient({ apiKey: kyberApi.apiKey, baseUrl: kyberApi.baseUrl, minIntervalMs: kyberApi.minIntervalMs, backoffMs: kyberApi.backoffMs }))
+        : null,
+      settings: kyberApi?.settings ?? (() => VENUE_OFF),
+      cfg: this.cfg,
+      nativeSymbol: this.meta.nativeSymbol,
+      symbolOf: async (token) => (await this.symbolsOf([toAddress(token)]))(toAddress(token)),
+      log: kyberApi?.onVenue ?? (() => undefined),
     });
     this.scanOptions = { scanNative: options.scanNative ?? true, maxLogBlocks, maxNativeBlocks };
     this.vault = new EvmVault({
@@ -349,18 +379,36 @@ export class EvmDriver implements ChainDriver {
   }
 
   /**
-   * The best on-chain route among the pinned DEXes, or, when the Uniswap Trading API venue is on (key and setting), its classic route if it
-   * pays at least `minAdvantageBps` more and its transaction passed the guard. Pinned DEXes, vaults and direct delivery keep the on-chain routes.
+   * The best on-chain route among the pinned DEXes, or, when a venue is on (the Uniswap Trading API: key and setting; KyberSwap: setting), the
+   * venue's route if it pays at least its `minAdvantageBps` more and its transaction passed the guard; of several venues, the one paying most.
+   * Pinned DEXes, vaults and direct delivery keep the on-chain routes.
    */
   async quote(req: SwapQuoteRequest): Promise<SwapQuote> {
-    if (!this.uniswap.usableFor(req)) return this.onChainQuote(req);
-    const [pinned, api] = await Promise.allSettled([this.onChainQuote(req), this.uniswap.quote(req)]);
-    return chooseQuote(pinned, api, req.venueMarginBps ?? this.uniswap.settings().minAdvantageBps);
+    const uniswap = this.uniswap.usableFor(req);
+    const kyber = this.kyber.usableFor(req);
+    if (!uniswap && !kyber) return this.onChainQuote(req);
+    const margin = (venue: { settings(): VenueSetting }) => req.venueMarginBps ?? venue.settings().minAdvantageBps;
+    const pinned = this.onChainQuote(req);
+    // KyberSwap builds a transaction only for a route that wins, so it needs to know what the pinned route pays.
+    const pinnedOut = pinned.then(
+      (q) => q.expectedOut,
+      () => null,
+    );
+    const [onChain, ...answers] = await Promise.allSettled([
+      pinned,
+      ...(uniswap ? [this.uniswap.quote(req)] : []),
+      ...(kyber ? [this.kyber.quote(req, { pinnedOut, marginBps: margin(this.kyber) })] : []),
+    ]);
+    const marginBps = [...(uniswap ? [margin(this.uniswap)] : []), ...(kyber ? [margin(this.kyber)] : [])];
+    return chooseAmong(
+      onChain as PromiseSettledResult<SwapQuote>,
+      answers.map((result, i) => ({ result: result as PromiseSettledResult<SwapQuote | null>, marginBps: marginBps[i]! })),
+    );
   }
 
-  /** Uniswap's own price (UniswapX routes included) next to the on-chain routes: whether it can be bought through says `executable`. */
-  readOnlyQuotes(req: { assetIn: string; assetOut: string; amountIn: bigint }): Promise<ReadOnlyQuote[]> {
-    return this.uniswap.readOnly(req);
+  /** The venues' own prices (UniswapX routes included) next to the on-chain routes: whether one can be bought through says `executable`. */
+  async readOnlyQuotes(req: { assetIn: string; assetOut: string; amountIn: bigint }): Promise<ReadOnlyQuote[]> {
+    return (await Promise.all([this.uniswap.readOnly(req), this.kyber.readOnly(req)])).flat();
   }
 
   private async onChainQuote(req: SwapQuoteRequest): Promise<SwapQuote> {
@@ -421,6 +469,7 @@ export class EvmDriver implements ChainDriver {
    * It pays the wallet; a recipient is served by the forward that follows the buy.
    */
   private async buildUniswapSwap(quote: SwapQuote, wallet: string, recipient: string, opts?: SwapBuildOptions): Promise<PreparedTx[]> {
+    if (!this.uniswap.active) throw new Error("The Uniswap venue was turned off after this quote; request a new one");
     const owner = toAddress(wallet);
     if (toAddress(recipient) !== owner) throw new DirectUnsupportedError("The Uniswap API's transactions are bought to the wallet and sent on afterwards");
     const age = Date.now() - quote.quotedAt;
@@ -458,8 +507,45 @@ export class EvmDriver implements ChainDriver {
     return txs;
   }
 
+  /**
+   * KyberSwap's transaction, with the approval it needs built here, never taken from the API: the token's allowance to the pinned router for this
+   * swap's amount (or the total of the wallet's open buys of the token) and no more. The swap itself is the transaction the guard read when the
+   * quote was made, read again. It pays the wallet; a recipient is served by the forward that follows the buy.
+   */
+  private async buildKyberSwap(quote: SwapQuote, wallet: string, recipient: string, opts?: SwapBuildOptions): Promise<PreparedTx[]> {
+    // The owner may have turned the venue off since the quote: a quote taken while it was on is not signed after.
+    if (!this.kyber.active) throw new Error("KyberSwap was turned off after this quote; request a new one");
+    const owner = toAddress(wallet);
+    if (toAddress(recipient) !== owner) throw new DirectUnsupportedError("KyberSwap's transactions are bought to the wallet and sent on afterwards");
+    const age = Date.now() - quote.quotedAt;
+    if (age > QUOTE_MAX_AGE_MS) throw new Error(`Quote is ${Math.round(age / 1000)}s old (limit ${QUOTE_MAX_AGE_MS / 1000}s); request a new one`);
+    const { tx } = KyberQuotePayload.parse(quote.payload);
+    try {
+      assertSafeKyberSwap(tx, this.kyber.intentOf({ ...quote, wallet: owner }, quote.minOut));
+    } catch (err) {
+      if (err instanceof KyberGuardError) throw new Error(`KyberSwap's transaction fails the safety check: ${err.message}`);
+      throw err;
+    }
+    const txs: PreparedTx[] = [];
+    if (quote.assetIn !== NATIVE) {
+      const token = toAddress(quote.assetIn);
+      const router = KYBER_ROUTER[this.cfg.evmChainId]!;
+      const need = opts?.allowance !== undefined && opts.allowance > quote.amountIn ? opts.allowance : quote.amountIn;
+      if (need >= MAX_APPROVAL) throw new Error("Refusing an unlimited approval");
+      const held = await this.client.readContract({ address: token, abi: erc20Abi, functionName: "allowance", args: [owner, router] });
+      if (held < need) {
+        // USDT-style tokens refuse approve(non-zero -> non-zero), so clear a stale allowance first.
+        if (held > 0n) txs.push(approveTx("approve-reset", token, router, 0n, false));
+        txs.push(approveTx("approve", token, router, need, txs.length > 0));
+      }
+    }
+    txs.push({ ...callTx("swap", toAddress(tx.to), tx.data as Hex, BigInt(tx.value), txs.length > 0), recipient: owner });
+    return txs;
+  }
+
   async buildSwap(quote: SwapQuote, wallet: string, recipient: string, opts?: SwapBuildOptions): Promise<PreparedTx[]> {
     if (isUniswapPayload(quote.payload)) return this.buildUniswapSwap(quote, wallet, recipient, opts);
+    if (isKyberPayload(quote.payload)) return this.buildKyberSwap(quote, wallet, recipient, opts);
     const { dex, payload } = checkedQuote(this.cfg, this.meta.name, quote);
     const nativeIn = quote.assetIn === NATIVE;
 

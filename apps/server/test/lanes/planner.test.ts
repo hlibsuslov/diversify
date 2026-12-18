@@ -1,4 +1,23 @@
-import { minTransferUsd, planLanes, previewLanes, routeCostUsd, type LaneAsset, type LanePlanInput, type LaneRoute } from "@diversify/shared";
+import {
+  BasketInput,
+  basketChains,
+  cashBps,
+  isMultiChain,
+  itemChain,
+  laneShares,
+  minTransferUsd,
+  planLanes,
+  planOwed,
+  previewLanes,
+  routeCostUsd,
+  smallestTransferUsd,
+  splitDeposit,
+  subBasket,
+  type ChainKey,
+  type LaneAsset,
+  type LanePlanInput,
+  type LaneRoute,
+} from "@diversify/shared";
 import { describe, expect, it } from "vitest";
 
 const A = (chain: LaneAsset["chain"], coin: LaneAsset["coin"]): LaneAsset => ({ chain, coin });
@@ -36,6 +55,26 @@ describe("lane cost model", () => {
     expect(minTransferUsd({ fixedUsd: 0.05, bps: 0 }, 0.5)).toBeCloseTo(10);
     expect(minTransferUsd({ fixedUsd: 0.05, bps: 25 }, 0.5)).toBeCloseTo(20);
     expect(minTransferUsd({ fixedUsd: 0.05, bps: 50 }, 0.5)).toBeNull();
+  });
+
+  it("takes the smallest minimum of the routes, up to the next cent, and none when every route is over the limit", () => {
+    const routes = [
+      { fixedUsd: 0.05, bps: 25 },
+      { fixedUsd: 0.06, bps: 0 },
+      { fixedUsd: 0.01, bps: 60 },
+    ];
+    expect(smallestTransferUsd(routes, 0.5)).toBe(12);
+    expect(smallestTransferUsd([{ fixedUsd: 0.07, bps: 0 }], 0.5)).toBe(14);
+    expect(
+      smallestTransferUsd(
+        [
+          { fixedUsd: 0.05, bps: 50 },
+          { fixedUsd: 0.01, bps: 60 },
+        ],
+        0.5,
+      ),
+    ).toBeNull();
+    expect(smallestTransferUsd([], 0.5)).toBeNull();
   });
 });
 
@@ -145,5 +184,233 @@ describe("previewLanes", () => {
     const big = p.scenarios.find((s) => s.deposit.chain === "ethereum" && s.deposit.coin === "USDC" && s.usd === 100);
     expect(big).toMatchObject({ costUsd: 0.1, movedUsd: 50, executable: false });
     expect(p.notes[0]).toMatch(/can't run/);
+  });
+});
+
+// Token addresses are placeholders: the pure functions never read them.
+const SOL_A = "A".repeat(32);
+const SOL_B = "B".repeat(32);
+const EVM_A = `0x${"a".repeat(40)}`;
+const EVM_B = `0x${"b".repeat(40)}`;
+const EVM_C = `0x${"c".repeat(40)}`;
+const basket = (chain: ChainKey, items: { token: string; weightBps: number; chain?: ChainKey }[]) => ({ chain, items });
+
+describe("a basket across chains", () => {
+  const multi = basket("solana", [
+    { token: SOL_A, weightBps: 3_000 },
+    { token: EVM_A, weightBps: 2_500, chain: "ethereum" },
+    { token: EVM_B, weightBps: 1_500, chain: "ethereum" },
+    { token: EVM_C, weightBps: 2_000, chain: "bsc" },
+    { token: "cash", weightBps: 1_000 },
+  ]);
+
+  it("puts an item without a chain, and the stablecoin share, on the basket's own chain", () => {
+    expect(itemChain({ token: SOL_A }, multi)).toBe("solana");
+    expect(itemChain({ token: EVM_A, chain: "ethereum" }, multi)).toBe("ethereum");
+    expect(itemChain({ token: "cash" }, multi)).toBe("solana");
+    expect(isMultiChain(multi)).toBe(true);
+    expect(isMultiChain(basket("solana", [{ token: SOL_A, weightBps: 10_000 }]))).toBe(false);
+    // Naming its own chain on an item changes nothing.
+    expect(isMultiChain(basket("solana", [{ token: SOL_A, weightBps: 10_000, chain: "solana" }]))).toBe(false);
+  });
+
+  it("lists the home chain first, then the others as they appear", () => {
+    expect(basketChains(multi)).toEqual(["solana", "ethereum", "bsc"]);
+  });
+
+  it("sums the weights of the tokens per chain: the lane shares; the stablecoin share is no lane's", () => {
+    expect(laneShares(multi)).toEqual([
+      { chain: "solana", bps: 3_000 },
+      { chain: "ethereum", bps: 4_000 },
+      { chain: "bsc", bps: 2_000 },
+    ]);
+    expect(cashBps(multi)).toBe(1_000);
+    expect(cashBps(basket("solana", [{ token: SOL_A, weightBps: 10_000 }]))).toBe(0);
+  });
+
+  it("leaves a home chain that holds only the stablecoin share out of the lane shares", () => {
+    const cashHome = basket("solana", [
+      { token: EVM_A, weightBps: 8_000, chain: "ethereum" },
+      { token: "cash", weightBps: 2_000 },
+    ]);
+    expect(laneShares(cashHome)).toEqual([{ chain: "ethereum", bps: 8_000 }]);
+    expect(basketChains(cashHome)).toEqual(["solana", "ethereum"]);
+  });
+
+  it("leaves out a home chain with no weight, but keeps it first in the chain list", () => {
+    const away = basket("solana", [{ token: EVM_A, weightBps: 10_000, chain: "ethereum" }]);
+    expect(laneShares(away)).toEqual([{ chain: "ethereum", bps: 10_000 }]);
+    expect(basketChains(away)).toEqual(["solana", "ethereum"]);
+  });
+
+  it("hands each lane its own items with the weights scaled back to 100%", () => {
+    const eth = subBasket(multi, "ethereum");
+    expect(eth.chain).toBe("ethereum");
+    expect(eth.items).toEqual([
+      { token: EVM_A, weightBps: 6_250 },
+      { token: EVM_B, weightBps: 3_750 },
+    ]);
+    // The stablecoin share is kept where a deposit lands (planner.ts), so no lane's plan holds it back a second time.
+    const home = subBasket(multi, "solana");
+    expect(home.items).toEqual([{ token: SOL_A, weightBps: 10_000 }]);
+    expect(subBasket(multi, "bsc").items).toEqual([{ token: EVM_C, weightBps: 10_000 }]);
+    expect(subBasket(multi, "mock").items).toEqual([]);
+  });
+
+  it("gives what rounding leaves to the largest item, so every lane still adds up to 100%", () => {
+    const b = basket("ethereum", [
+      { token: EVM_A, weightBps: 1_000 },
+      { token: EVM_B, weightBps: 1_000 },
+      { token: EVM_C, weightBps: 1_000 },
+      { token: SOL_A, weightBps: 7_000, chain: "solana" },
+    ]);
+    const home = subBasket(b, "ethereum").items;
+    expect(home.map((i) => i.weightBps)).toEqual([3_334, 3_333, 3_333]);
+    expect(home.reduce((s, i) => s + i.weightBps, 0)).toBe(10_000);
+    // A basket that is on one chain is its own sub-basket.
+    const single = basket("solana", [
+      { token: SOL_A, weightBps: 2_500 },
+      { token: SOL_B, weightBps: 7_500 },
+    ]);
+    expect(subBasket(single, "solana").items).toEqual(single.items);
+  });
+
+  it("keeps the rest of the basket (id, name) in the sub-basket", () => {
+    const named = { id: "b1", name: "Mix", ...multi };
+    expect(subBasket(named, "bsc")).toMatchObject({ id: "b1", name: "Mix", chain: "bsc" });
+  });
+});
+
+describe("BasketInput with items on several chains", () => {
+  const parse = (items: object[], chain = "solana") => BasketInput.safeParse({ name: "Mix", chain, items });
+
+  it("reads a basket saved before lanes, where no item names a chain, as it is", () => {
+    const r = parse([
+      { token: SOL_A, weightBps: 6_000 },
+      { token: "cash", weightBps: 4_000 },
+    ]);
+    expect(r.success).toBe(true);
+    expect(r.success && r.data.items[0]).toEqual({ token: SOL_A, weightBps: 6_000 });
+  });
+
+  it("takes the same address on two chains for two tokens, and the same address twice on one chain for one", () => {
+    expect(
+      parse([
+        { token: EVM_A, weightBps: 5_000, chain: "ethereum" },
+        { token: EVM_A, weightBps: 5_000, chain: "bsc" },
+      ]).success,
+    ).toBe(true);
+    expect(
+      parse([
+        { token: EVM_A, weightBps: 5_000, chain: "ethereum" },
+        { token: EVM_A.toUpperCase().replace("0X", "0x"), weightBps: 5_000, chain: "ethereum" },
+      ]).success,
+    ).toBe(false);
+  });
+
+  it("gives the stablecoin share no chain of its own", () => {
+    expect(
+      parse([
+        { token: SOL_A, weightBps: 5_000 },
+        { token: "cash", weightBps: 5_000, chain: "ethereum" },
+      ]).success,
+    ).toBe(false);
+  });
+
+  it("lists an alternative on the item's chain", () => {
+    const ok = parse([
+      { token: EVM_A, weightBps: 5_000, chain: "ethereum", alternatives: [EVM_B] },
+      { token: EVM_B, weightBps: 5_000, chain: "bsc" },
+    ]);
+    expect(ok.success).toBe(true);
+    const clash = parse([
+      { token: EVM_A, weightBps: 5_000, chain: "ethereum", alternatives: [EVM_B] },
+      { token: EVM_B, weightBps: 5_000, chain: "ethereum" },
+    ]);
+    expect(clash.success).toBe(false);
+  });
+});
+
+describe("splitDeposit", () => {
+  const shares = [
+    { chain: "solana" as const, bps: 3_333 },
+    { chain: "ethereum" as const, bps: 3_333 },
+    { chain: "bsc" as const, bps: 3_334 },
+  ];
+  const sum = (parts: { amount: bigint }[]) => parts.reduce((s, p) => s + p.amount, 0n);
+
+  it("rounds the other lanes down and gives the lane the money landed on the rest: the parts add up exactly", () => {
+    for (const amount of [1n, 2n, 7n, 100n, 1_000_003n, 10n ** 18n + 12_345n]) {
+      for (const on of ["solana", "ethereum", "bsc"] as const) {
+        const parts = splitDeposit(amount, shares, on);
+        expect(sum(parts)).toBe(amount);
+        // The landing lane comes first.
+        expect(parts[0]?.chain).toBe(on);
+      }
+    }
+    expect(splitDeposit(1_000_003n, shares, "solana")).toEqual([
+      { chain: "solana", amount: 1_000_003n - 333_300n - 333_401n },
+      { chain: "ethereum", amount: 333_300n },
+      { chain: "bsc", amount: 333_401n },
+    ]);
+  });
+
+  it("leaves a part of 0 out and keeps a deposit on a single lane whole", () => {
+    expect(splitDeposit(5n, [{ chain: "solana", bps: 10_000 }], "solana")).toEqual([{ chain: "solana", amount: 5n }]);
+    expect(splitDeposit(1n, shares, "solana")).toEqual([{ chain: "solana", amount: 1n }]);
+  });
+
+  it("gives the left-over of a deposit on a chain the basket has no weight on to its largest lane", () => {
+    const away = [
+      { chain: "ethereum" as const, bps: 4_000 },
+      { chain: "bsc" as const, bps: 6_000 },
+    ];
+    expect(splitDeposit(1_000n, away, "solana")).toEqual([
+      { chain: "ethereum", amount: 400n },
+      { chain: "bsc", amount: 600n },
+    ]);
+    const odd = splitDeposit(1_001n, away, "solana");
+    expect(sum(odd)).toBe(1_001n);
+    expect(odd.find((p) => p.chain === "bsc")?.amount).toBe(601n);
+  });
+
+  it("refuses shares that are not 100%", () => {
+    expect(() => splitDeposit(10n, [{ chain: "solana", bps: 9_000 }], "solana")).toThrow(/100%/);
+  });
+});
+
+describe("planOwed", () => {
+  it("is what planLanes does with the shares owed: the same transfers and waits", () => {
+    const owed = [{ from: A("bsc", "USDT"), toChain: "ethereum" as const, usd: 30 }];
+    const routes = [...input().routes, route(A("bsc", "USDT"), A("ethereum", "USDT"))];
+    const plan = planLanes(input({ routes, owed }));
+    // The deposit's own share of the other lane is owed money like any other.
+    const all = planOwed([...owed, { from: A("solana", "USDT"), toChain: "ethereum", usd: 50 }], routes, 0.5, undefined, true);
+    expect(all.transfers).toEqual(plan.transfers);
+    expect(all.waits).toEqual(plan.waits);
+  });
+
+  it("adds rows of one source and destination into one amount, and skips what is already on the chain or empty", () => {
+    const r = planOwed(
+      [
+        { from: A("solana", "USDT"), toChain: "ethereum", usd: 4 },
+        { from: A("solana", "USDT"), toChain: "ethereum", usd: 6 },
+        { from: A("solana", "USDT"), toChain: "solana", usd: 99 },
+        { from: A("solana", "USDT"), toChain: "bsc", usd: 0 },
+      ],
+      input().routes,
+      0.5,
+      undefined,
+      true,
+    );
+    expect(r.transfers).toHaveLength(1);
+    expect(r.transfers[0]).toMatchObject({ usd: 10, costUsd: 0.05 });
+    expect(r.waits).toEqual([]);
+  });
+
+  it("waits, saying for how much, when the money is not worth moving yet", () => {
+    const r = planOwed([{ from: A("solana", "USDT"), toChain: "ethereum", usd: 3 }], input().routes, 0.5, undefined, true);
+    expect(r.transfers).toEqual([]);
+    expect(r.waits[0]).toMatchObject({ toChain: "ethereum", usd: 3, minTransferUsd: 10 });
   });
 });

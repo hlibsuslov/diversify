@@ -114,7 +114,7 @@ export default function DestinationsPage() {
         title={t("wallets.destinations.removeTitle", { label: deleting?.label ?? "" })}
         description={t("wallets.destinations.removeDesc")}
         confirmLabel={t("wallets.destinations.removeConfirm")}
-        destructive
+        variant="destructive"
         pending={remove.isPending}
         onConfirm={async () => {
           if (!deleting) return;

@@ -79,7 +79,7 @@ export function UnsavedChangesProvider({ children }: { children: ReactNode }) {
         description={t("settings.save.leaveDesc")}
         confirmLabel={t("settings.save.leaveConfirm")}
         cancelLabel={t("settings.save.stay")}
-        destructive
+        variant="warning"
         onConfirm={() => {
           const to = target;
           setTarget(null);

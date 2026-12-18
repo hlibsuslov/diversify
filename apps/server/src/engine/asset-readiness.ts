@@ -1,6 +1,15 @@
-import { CASH, type AssetMinimum, type AssetReadiness, type AssetReadinessState, type ReferenceCoverage, type StrategyReadiness } from "@diversify/shared";
+import {
+  CASH,
+  itemChain,
+  type AssetMinimum,
+  type AssetReadiness,
+  type AssetReadinessState,
+  type ReferenceCoverage,
+  type StrategyReadiness,
+} from "@diversify/shared";
 import type { Store, StrategyRow } from "../db/store.ts";
 import type { AssetHealth } from "./asset-health.ts";
+import { laneBasket, laneKey } from "./lanes.ts";
 import { readOwed } from "./owed.ts";
 import { potAmount } from "./settlement.ts";
 import type { BatchPlan, TokenMinimums } from "./scheduler.ts";
@@ -73,12 +82,16 @@ export function strategyReadiness(
   } catch {
     basketId = null;
   }
-  const items = (basketId ? store.getBasket(basketId)?.items : null) ?? [];
-  const owed = s.catchUpBps === 0 ? readOwed(store, s.id) : new Map<string, number>();
+  // A lane (a view of a strategy on one of its chains) lists its chain's items with the weights the basket gives them; the lane's own
+  // split of them, scaled back to 100%, is what the batch and its minimum are worked out from.
+  const basket = basketId ? store.getBasket(basketId) : null;
+  const items = (basket ? (s.lane ? basket.items.filter((i) => itemChain(i, basket) === s.chain) : basket.items) : null) ?? [];
+  const laneItems = (basketId ? laneBasket(store, s, basketId)?.items : null) ?? [];
+  const owed = s.catchUpBps === 0 ? readOwed(store, laneKey(s)) : new Map<string, number>();
   const potReason = typeof plan === "string" ? plan : null;
   const planned = typeof plan === "string" ? null : plan;
 
-  const open = store.openCredits(s.id).filter((c) => !c.simulated);
+  const open = (s.lane ? store.spendableCredits(s.id, s.walletId) : store.openCredits(s.id)).filter((c) => !c.simulated);
   const keptFor = (token: string) => {
     const byAsset = new Map<string, bigint>();
     for (const c of open) if (c.reservedFor === token) byAsset.set(c.asset, (byAsset.get(c.asset) ?? 0n) + BigInt(c.amount));
@@ -207,6 +220,7 @@ export function strategyReadiness(
   for (const c of open) fund(c.asset).available += BigInt(c.amount);
   for (const e of store.executionsByStatus(ACTIVE as never)) {
     if (e.strategyId !== s.id || (e.kind !== "auto_buy" && e.kind !== "gas_topup") || e.params.simulated === true) continue;
+    if (s.lane && e.chain !== s.chain) continue;
     fund(e.assetIn).reserved += potAmount(e);
   }
   return {
@@ -216,7 +230,7 @@ export function strategyReadiness(
     funds: [...funds].map(([asset, f]) => ({ asset, available: f.available.toString(), reserved: f.reserved.toString() })),
     assets,
     groups: waitingGroups(assets),
-    ...(minimums ? { basketMinimum: basketMinimum(s, items, minimums) } : {}),
+    ...(minimums ? { basketMinimum: basketMinimum(s, s.lane ? laneItems : items, minimums) } : {}),
   };
 }
 

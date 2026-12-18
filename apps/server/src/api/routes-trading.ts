@@ -1,4 +1,6 @@
 import {
+  laneCoinAddress,
+  StableCoin,
   Balance,
   CHAINS,
   ChainKey,
@@ -84,6 +86,14 @@ export function registerTradingRoutes(r: ZodApi, app: App): void {
     const w = wallet(req.params.id);
     const busy = app.store.executionsByStatus(["signed", "submitted"]).some((e) => e.walletId === w.id);
     if (busy) throw new HttpError(409, "in_flight", "Wallet has transactions in flight; wait for them to settle");
+    // A wallet of a strategy's lane holds money owed to that lane: removing it would take the credits with it.
+    if (app.store.isLaneWallet(w.id))
+      throw new HttpError(
+        409,
+        "lane_wallet",
+        "This wallet is a chain of a strategy with a basket on several chains: its money and history are on it",
+        "Disable the wallet instead.",
+      );
     app.store.deleteWallet(w.id);
     app.bus.log("warn", "wallets", `Wallet '${w.label}' removed (${w.address})${w.hasKey ? " — its encrypted key was deleted" : ""}`);
     return { ok: true as const };
@@ -461,9 +471,15 @@ export type { ExecutionRow };
 export async function walletBalances(app: App, w: WalletRow): Promise<z.infer<typeof Balance>[]> {
   const d = app.chains.get(w.chain);
   const assets = new Set<string>([NATIVE]);
-  for (const s of app.store.listStrategies().filter((s) => s.walletId === w.id)) {
-    for (const t of basketTokens(app.store, s)) assets.add(t);
-    for (const t of s.triggerAssets) if (t !== "*") assets.add(normalizeAsset(w.chain, t));
+  for (const s of app.store.strategiesOnWallet(w.id)) {
+    // This wallet's chain only: a strategy with lanes has tokens on others, with wallets there.
+    for (const t of basketTokens(app.store, s, w.chain)) assets.add(t);
+    if (s.walletId === w.id) {
+      for (const t of s.triggerAssets) if (t !== "*") assets.add(normalizeAsset(w.chain, t));
+    } else {
+      // A lane's wallet takes USDT and USDC.
+      for (const coin of StableCoin.options) assets.add(laneCoinAddress(w.chain, coin) ?? NATIVE);
+    }
   }
   const seen = app.store.db
     .prepare(

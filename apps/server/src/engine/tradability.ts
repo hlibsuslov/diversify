@@ -206,10 +206,14 @@ export async function assessTradability(
     }
     await yieldToBuys(deps.store);
     // Optional and read-only: a venue that fails here costs its own line, never the assessment.
+    const unreachable: string[] = [];
     const alternatives = driver.readOnlyQuotes
       ? await driver
           .readOnlyQuotes({ assetIn: quoteAsset, assetOut: token, amountIn })
-          .then((qs) => qs.map(readOnlyVenue))
+          .then((qs) => {
+            unreachable.push(...qs.filter((q) => q.unavailable).map((q) => q.source));
+            return qs.map(readOnlyVenue);
+          })
           .catch((err: unknown) => [
             { source: "read-only", router: null, executable: false, amountOut: null, priceImpactBps: null, error: errorMessage(err).slice(0, 200) },
           ])
@@ -220,6 +224,11 @@ export async function assessTradability(
     } catch (err) {
       const f = statusOfFailure(err, "buy");
       const better = alternatives.find((a) => a.amountOut !== null);
+      // The pinned route has none, and a venue that might have one could not be reached: nothing is known about this size, which is not "no route".
+      if (f.status === "NO_BUY_ROUTE" && !better && unreachable.length > 0) {
+        sizes.push({ ...base, alternatives, status: "PROVIDER_UNAVAILABLE", reason: `${f.reason}; ${unreachable.join(", ")} could not be reached` });
+        continue;
+      }
       sizes.push({
         ...base,
         alternatives,

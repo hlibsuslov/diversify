@@ -20,6 +20,7 @@ import {
 } from "@diversify/shared";
 import { bpsToPct, pctToBps, normalizeDecimal } from "@/lib/format";
 import { tNow } from "@/lib/i18n";
+import { familyLabel, type DeliveryFamily } from "./lane-model";
 import { DEFAULT_FEE, DEFAULT_TIMING, feePatch, timingPatch } from "./speed-presets";
 
 /** Form-friendly shape: numbers stay strings until submit so people can type freely. */
@@ -86,6 +87,9 @@ export interface StrategyDraft {
   dex: "auto" | DexId;
   destMode: "hold" | "forward";
   forwardTo: string;
+  /** The addresses of the chain families other than the strategy's own, for a basket across chains (`forwardTo` is the own family's). */
+  forwardEvm: string;
+  forwardSolana: string;
   /** How a forward destination gets the tokens: paid by the swap itself (and what to do when a route can't), or the original buy-then-send. */
   delivery: DeliveryPolicy;
   /** A saved strategy that still buys first and sends on: it is told about the cheaper way once, where it is edited. */
@@ -163,6 +167,8 @@ export const emptyDraft = (walletId = ""): StrategyDraft => ({
   dex: "auto",
   destMode: "hold",
   forwardTo: "",
+  forwardEvm: "",
+  forwardSolana: "",
   // New strategies pay the address straight from the swap where a route can prove it, and buy-then-send where it
   // can't (contract vaults, Token-2022 stocks with transfer hooks…), so no basket gets stuck waiting.
   delivery: "direct_or_forward",
@@ -230,6 +236,8 @@ export function draftFromStrategy(s: Strategy): StrategyDraft {
     dex: s.dex,
     destMode: s.destination.mode,
     forwardTo: s.destination.mode === "forward" ? s.destination.address : "",
+    forwardEvm: (s.destination.mode === "forward" && s.destination.family?.evm) || "",
+    forwardSolana: (s.destination.mode === "forward" && s.destination.family?.solana) || "",
     // A saved strategy keeps the way it has always worked until the owner changes it here.
     delivery: s.destination.mode === "forward" ? s.destination.delivery : d.delivery,
     legacyForward: s.destination.mode === "forward" && s.destination.delivery === "forward",
@@ -257,14 +265,19 @@ function scheduleOf(d: StrategyDraft): Schedule {
   return { mode: "interval", every: d.every, atUtc: d.atUtc, weekday: Number(d.weekday) };
 }
 
+/** The draft field that holds a family's address: the strategy's own family is `forwardTo`, each other family has one of its own. */
+export const familyField = (f: Pick<DeliveryFamily, "family" | "own">): "forwardTo" | "forwardEvm" | "forwardSolana" =>
+  f.own ? "forwardTo" : f.family === "evm" ? "forwardEvm" : "forwardSolana";
+
 /** Stand-in for the wallet that does not exist yet while the draft is validated; the caller swaps in the derived wallet's id. */
 export const NEW_ADDRESS_WALLET = "new-address";
 
 /**
- * Validates the draft and builds the payload; errors are keyed by draft field.
+ * Validates the draft and builds the payload; errors are keyed by draft field. `families`: the chain families the strategy's baskets
+ * buy on; a forwarding strategy needs an address for each and sends the other families' in `destination.family`.
  * With a new address the share is 100% (everything sent there belongs to the strategy) and `walletId` is NEW_ADDRESS_WALLET.
  */
-export function buildInput(d: StrategyDraft): { input: StrategyInput | null; errors: DraftErrors } {
+export function buildInput(d: StrategyDraft, families: readonly DeliveryFamily[] = []): { input: StrategyInput | null; errors: DraftErrors } {
   const errors: DraftErrors = {};
   const ownAddress = d.addressMode === "new";
   const usdFields = ["minBatchUsd", "minDepositUsd", "minTradeUsd", "maxTradeUsd", "dailyCapUsd", "minLiquidityUsd"] as const;
@@ -318,8 +331,10 @@ export function buildInput(d: StrategyDraft): { input: StrategyInput | null; err
   }
   if (d.scheduleMode === "interval" && !/^([01]\d|2[0-3]):[0-5]\d$/.test(d.atUtc)) errors.atUtc = tNow("strategies.errors.time");
   if (d.scheduleMode === "threshold" && !(Number(d.thresholdUsd) > 0)) errors.thresholdUsd = tNow("strategies.errors.threshold");
+  const others = families.filter((f) => !f.own);
   if (d.destMode === "forward") {
     if (!d.forwardTo.trim()) errors.forwardTo = tNow("strategies.errors.forward");
+    for (const f of others) if (!d[familyField(f)].trim()) errors[familyField(f)] = tNow("strategies.errors.forwardFamily", { chains: familyLabel(f) });
   }
   if (Object.keys(errors).length > 0) return { input: null, errors };
 
@@ -356,7 +371,15 @@ export function buildInput(d: StrategyDraft): { input: StrategyInput | null; err
     maxPriceImpactBps: pctToBps(impact),
     minLiquidityUsd: usd.minLiquidityUsd,
     dex: d.dex,
-    destination: d.destMode === "hold" ? { mode: "hold" } : { mode: "forward", address: d.forwardTo.trim(), delivery: d.delivery },
+    destination:
+      d.destMode === "hold"
+        ? { mode: "hold" }
+        : {
+            mode: "forward",
+            address: d.forwardTo.trim(),
+            delivery: d.delivery,
+            ...(others.length ? { family: Object.fromEntries(others.map((f) => [f.family, d[familyField(f)].trim()])) } : {}),
+          },
   });
   if (parsed.success) return { input: parsed.data, errors };
   // Defensive: surface anything the shared schema rejects that the checks above did not catch.

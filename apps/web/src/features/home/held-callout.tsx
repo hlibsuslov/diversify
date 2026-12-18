@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { PauseCircleIcon } from "lucide-react";
+import { CirclePlayIcon, PauseCircleIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/common/confirm-dialog";
 import { Notice } from "@/components/common/notice";
@@ -41,7 +41,8 @@ export function HeldCallout({ held, killSwitch, live }: { held: number; killSwit
         title={t.plural("home.held.releaseTitle", held)}
         description={live ? t("home.held.releaseLive") : t("home.held.releasePaper")}
         confirmLabel={t("home.held.releaseAll")}
-        destructive={live}
+        variant={live ? "destructive" : "default"}
+        icon={CirclePlayIcon}
         pending={release.isPending}
         onConfirm={async () => {
           const { count } = await release.mutateAsync();
@@ -53,8 +54,9 @@ export function HeldCallout({ held, killSwitch, live }: { held: number; killSwit
         onOpenChange={(o) => !o && setDialog(null)}
         title={t.plural("home.held.cancelTitle", held)}
         description={t("home.held.cancelDesc")}
-        confirmLabel={t("home.held.cancelAll")}
-        destructive
+        confirmLabel={t("home.held.cancelConfirm")}
+        cancelLabel={t("common.back")}
+        variant="warning"
         pending={cancel.isPending}
         onConfirm={async () => {
           const { count } = await cancel.mutateAsync();

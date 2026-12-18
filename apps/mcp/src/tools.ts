@@ -310,7 +310,7 @@ function readTools(): Tool[] {
       name: "preview_batch",
       title: "Preview the next batch",
       description:
-        "Dry run with live quotes, on the strategy's current configuration (enabled or not): what it would buy with the money in its pot (per token: amount, target vs current weight, expected output, price impact, the executor's checks) and the estimated network fees, plus status (ready, waiting, empty), why it waits (blockingReasons: MARKET_CLOSED, SCHEDULE, ...) and the next check. A closed market is a normal waiting state, not an error. Nothing is executed.",
+        "Dry run with live quotes, on the strategy's current configuration (enabled or not): what it would buy with the money in its pot (per token: amount, target vs current weight, expected output, price impact, the executor's checks) and the estimated network fees, plus status (ready, waiting, empty), why it waits (blockingReasons: MARKET_CLOSED, SCHEDULE, ...) and the next check. A closed market is a normal waiting state, not an error. A strategy with a basket on several chains has one batch per chain: the top level is its own chain, `lanes` holds the others, each on its own wallet with its own legs, fees in that chain's coin, delivery address, status, why it waits and what is owed to it from deposits that landed on another chain. Nothing is executed.",
       inputSchema: { strategyId: idField("Strategy") },
       annotations: READ_ONLY,
       async run({ strategyId }, { api, resolveAssets }) {
@@ -326,12 +326,19 @@ function readTools(): Tool[] {
           }
           throw error;
         }
-        const lookup = await resolveAssets(
-          preview.legs.flatMap((l) => [
+        const lookup = await resolveAssets([
+          ...preview.legs.flatMap((l) => [
             { chain: strategy.chain, asset: l.assetIn },
             { chain: strategy.chain, asset: l.assetOut },
           ]),
-        );
+          // Another lane's legs are assets of that lane's chain.
+          ...(preview.lanes ?? []).flatMap((lane) =>
+            lane.legs.flatMap((l) => [
+              { chain: lane.chain, asset: l.assetIn },
+              { chain: lane.chain, asset: l.assetOut },
+            ]),
+          ),
+        ]);
         const status = preview.status
           ? `\nStatus: ${preview.status.toUpperCase()}${preview.waitingReason ? ` — ${untrusted(preview.waitingReason, 300)}` : ""}${preview.blockingReasons?.length ? ` [${preview.blockingReasons.join(", ")}]` : ""}${preview.nextCheckAt ? `; next check ${preview.nextCheckAt}` : ""}${preview.configurationVersion ? `; configuration v${preview.configurationVersion}` : ""}${preview.status === "waiting" && preview.legs.length ? ". The legs show the plan for information; they are not executable now." : ""}`
           : "";
@@ -699,35 +706,15 @@ function readTools(): Tool[] {
       name: "emergency_stop",
       title: "Emergency stop (kill switch on)",
       description:
-        "Switch the kill switch ON: the engine starts no new buys or gas top-ups (they wait as pending, and one already signed is not sent) until trading is resumed; withdrawals and forwards of what was already bought still go out. Use at the first sign of trouble. Requires an API key with the control scope. Safe to call repeatedly.",
+        "Switch the kill switch ON: the engine starts no new buys or gas top-ups (they wait as pending, and one already signed is not sent) until the owner resumes trading (the panel or Telegram: no API key can turn the stop off); withdrawals and forwards of what was already bought still go out. Use at the first sign of trouble. Requires an API key with the control scope. Safe to call repeatedly.",
       inputSchema: { reason: z.string().min(1).max(200).describe("Why trading is being stopped (logged in the event log).") },
       annotations: SAFE_WRITE,
       async run({ reason }, { api }) {
         const result = await api.post("/api/settings/kill-switch", { on: true, reason }, z.unknown());
         return {
-          text: `Kill switch is ON. New buys wait as pending until trading is resumed. Reason: ${safeText(reason, 200)}`,
+          text: `Kill switch is ON. New buys wait as pending until the owner resumes trading. Reason: ${safeText(reason, 200)}`,
           data: { killSwitch: true, reason, result },
         };
-      },
-    }),
-
-    defineTool({
-      name: "resume_trading",
-      title: "Resume trading (kill switch off)",
-      description:
-        "Switch the kill switch OFF so enabled strategies can trade again, in whatever mode the engine is in (paper or live; the mode itself cannot be changed here). Requires an API key with the control scope. Only call after the reason for the stop is understood.",
-      inputSchema: { reason: z.string().max(200).optional().describe("Why trading is being resumed (logged in the event log).") },
-      annotations: CHANGES,
-      async run({ reason }, { api }) {
-        const result = await api.post("/api/settings/kill-switch", { on: false, ...(reason !== undefined && { reason }) }, z.unknown());
-        let state = "";
-        try {
-          const overview = await api.get("/api/overview", Overview);
-          state = ` Engine mode: ${overview.tradingMode.toUpperCase()}; executions still held: ${overview.counts.held}.`;
-        } catch {
-          // The kill switch is already off; the status line is only a courtesy.
-        }
-        return { text: `Kill switch is OFF. Enabled strategies may trade again.${state}`, data: { killSwitch: false, reason: reason ?? null, result } };
       },
     }),
   ];

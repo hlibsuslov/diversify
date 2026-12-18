@@ -21,7 +21,11 @@ const settings = {
   globalDailyCapUsd: null,
   gasTopUp: { enabled: false, refillMultiple: 3 },
   crossChain: { enabled: false, maxBridgeFeePct: 0.5, minGainPct: 1 },
-  venues: { jupiterOrder: { enabled: false, minAdvantageBps: 50 }, uniswapApi: { enabled: false, minAdvantageBps: 50 } },
+  venues: {
+    jupiterOrder: { enabled: false, minAdvantageBps: 50 },
+    uniswapApi: { enabled: false, minAdvantageBps: 50 },
+    kyberswap: { enabled: false, minAdvantageBps: 50 },
+  },
 };
 
 /** What a read-only step may need before the write; reads are open to every scope. */
@@ -36,7 +40,6 @@ const reads = {
 const WRITES: { tool: string; needs: Exclude<Scope, "read">; write: string; args: Record<string, unknown> }[] = [
   { tool: "set_strategy_enabled", needs: "control", write: "PATCH /api/strategies/s1", args: { strategyId: "s1", enabled: true } },
   { tool: "emergency_stop", needs: "control", write: "POST /api/settings/kill-switch", args: { reason: "unexpected buy" } },
-  { tool: "resume_trading", needs: "control", write: "POST /api/settings/kill-switch", args: {} },
   {
     tool: "create_basket",
     needs: "admin",

@@ -1,3 +1,4 @@
+import type { ChainKey } from "@diversify/shared";
 import { publicExecution, type ExecutionRow, type Store, type StrategyRow } from "../db/store.ts";
 import type { EventBus } from "./events.ts";
 import { basketKeepsCash, basketTokens } from "./planner.ts";
@@ -23,11 +24,17 @@ export const REMOVED_FROM_BASKET = "removed from the basket";
  * already deferred to the pot by the engine, or returned by an earlier call, is never paid back twice.
  */
 export function returnRemovedLegs(store: Store, bus: EventBus, s: StrategyRow): ExecutionRow[] {
-  const wanted = basketTokens(store, s);
+  // A token is an address on a chain: a buy is judged against the tokens of the chain it was made on.
+  const listed = new Map<ChainKey, Set<string>>();
+  const wanted = (chain: ChainKey): Set<string> => {
+    const known = listed.get(chain) ?? basketTokens(store, s, chain);
+    listed.set(chain, known);
+    return known;
+  };
   const cash = basketKeepsCash(store, s);
   const gone = store
     .executionsByStatus([...UNSIGNED])
-    .filter((e) => e.strategyId === s.id && e.kind === "auto_buy" && e.assetOut !== null && !(e.params.cash === true ? cash : wanted.has(e.assetOut)));
+    .filter((e) => e.strategyId === s.id && e.kind === "auto_buy" && e.assetOut !== null && !(e.params.cash === true ? cash : wanted(e.chain).has(e.assetOut)));
 
   const cancelled: ExecutionRow[] = [];
   for (const e of gone) {

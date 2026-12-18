@@ -1,6 +1,7 @@
 import { z } from "zod";
-import { ChainKey, ChainKind, DexId } from "./chains.ts";
+import { CHAINS, ChainKey, ChainKind, DexId } from "./chains.ts";
 import { DestinationIcon } from "./destination-icon.ts";
+import { LaneWait } from "./lanes.ts";
 import { DEFAULT_PRICING_POLICY, PricingPolicy } from "./pricing-policy.ts";
 import { Sources } from "./sources.ts";
 import { TradabilitySummary, TradingStatus } from "./trading-status.ts";
@@ -355,11 +356,48 @@ export type DeliveryPolicy = z.infer<typeof DeliveryPolicy>;
 export const DeliveryMode = z.enum(["direct", "forward", "none"]);
 export type DeliveryMode = z.infer<typeof DeliveryMode>;
 
+/** Addresses differ by chain family: Ethereum and BNB Smart Chain share one EVM address, Solana has its own. */
+export const AddressFamily = z.enum(["evm", "solana"]);
+export type AddressFamily = z.infer<typeof AddressFamily>;
+
 export const Destination = z.discriminatedUnion("mode", [
   z.object({ mode: z.literal("hold") }),
-  z.object({ mode: z.literal("forward"), address: z.string().min(20), delivery: DeliveryPolicy.default("forward") }),
+  z.object({
+    mode: z.literal("forward"),
+    /** Where what the strategy buys on its own chain family goes. */
+    address: z.string().min(20),
+    delivery: DeliveryPolicy.default("forward"),
+    /**
+     * A basket across chains (docs/CHAIN_LANES.md) buys on several families, each lane delivering on its own chain to its family's
+     * address: this names the other families' addresses, never the strategy's own (that is `address`). Left out: a basket on one family.
+     */
+    family: z.object({ evm: z.string().min(20).optional(), solana: z.string().min(20).optional() }).optional(),
+  }),
 ]);
 export type Destination = z.infer<typeof Destination>;
+
+/** The address family of a chain's addresses; null for the simulator, which has no other family. */
+export function addressFamily(chain: ChainKey): AddressFamily | null {
+  const kind = CHAINS[chain].kind;
+  return kind === "mock" ? null : kind;
+}
+
+/**
+ * The address a forward destination names for what a strategy whose own chain is `home` buys on `chain`: `address` on its own family,
+ * else that family's entry. Null when it names none (hold, or a family it has no address for).
+ */
+export function destinationOn(destination: Destination, home: ChainKey, chain: ChainKey): string | null {
+  if (destination.mode !== "forward") return null;
+  const family = addressFamily(chain);
+  if (family === addressFamily(home)) return destination.address;
+  return family ? (destination.family?.[family] ?? null) : null;
+}
+
+/** Every address a destination forwards to: the strategy's own and each other family's. */
+export function destinationAddresses(destination: Destination): string[] {
+  if (destination.mode !== "forward") return [];
+  return [destination.address, ...Object.values(destination.family ?? {}).filter((a): a is string => a !== undefined)];
+}
 
 // ---------- Baskets (what to buy) ----------
 
@@ -369,6 +407,11 @@ export const MAX_ALTERNATIVES = 5;
 export const BasketItem = z.object({
   token: z.union([z.literal("cash"), z.string().min(20)]),
   weightBps: z.number().int().min(1).max(10_000),
+  /**
+   * The chain this token is on when it is not the basket's own (chain lanes, docs/CHAIN_LANES.md). Left out: the basket's chain, so
+   * every basket saved before lanes reads as it did. Never on the stablecoin share, which lives on the basket's chain.
+   */
+  chain: ChainKey.optional(),
   /**
    * A logical basket item: other tokens on the same chain that stand for the same underlying (for example an issuer's other
    * tokenized share), chosen by the owner. The planner buys the first one that isn't set aside, and only while `token` itself
@@ -388,10 +431,13 @@ export const BasketInput = z.object({
     .min(1)
     .max(20)
     .refine((items) => items.reduce((s, i) => s + i.weightBps, 0) === 10_000, "Weights must add up to 100%")
-    .refine((items) => new Set(items.map((i) => i.token.toLowerCase())).size === items.length, "Each token once")
+    // A token is a chain and an address: the same address on two chains is two tokens.
+    .refine((items) => new Set(items.map((i) => `${i.chain ?? ""}:${i.token.toLowerCase()}`)).size === items.length, "Each token once")
+    .refine((items) => items.every((i) => i.token !== "cash" || i.chain === undefined), "The stablecoin share has no chain of its own")
     .refine((items) => {
-      // A token is the item or one of its alternatives, once in the whole basket; the stablecoin share has none.
-      const all = items.flatMap((i) => [i.token, ...(i.alternatives ?? [])].map((t) => t.toLowerCase()));
+      // A token is the item or one of its alternatives, once in the whole basket; the stablecoin share has none. Alternatives are
+      // on the item's chain.
+      const all = items.flatMap((i) => [i.token, ...(i.alternatives ?? [])].map((t) => `${i.chain ?? ""}:${t.toLowerCase()}`));
       return new Set(all).size === all.length && items.every((i) => i.token !== "cash" || !i.alternatives?.length);
     }, "A token can be listed once, as an item or as one alternative"),
 });
@@ -619,7 +665,15 @@ export const StockWait = z.object({
 });
 export type StockWait = z.infer<typeof StockWait>;
 
-export const PotEntry = z.object({ asset: z.string(), symbol: z.string().nullable(), decimals: z.number().nullable(), amount: BaseUnits, usdValue: Usd });
+export const PotEntry = z.object({
+  asset: z.string(),
+  symbol: z.string().nullable(),
+  decimals: z.number().nullable(),
+  amount: BaseUnits,
+  usdValue: Usd,
+  /** The chain the asset is on, for a strategy with lanes (the pot spans chains); absent on a single-chain strategy. */
+  chain: ChainKey.optional(),
+});
 export const StrategyState = z.object({
   pot: z.array(PotEntry),
   potUsd: z.number().nullable(),
@@ -637,6 +691,11 @@ export const StrategyState = z.object({
    * older servers.
    */
   stockWaits: z.array(StockWait).default([]),
+  /**
+   * A strategy with lanes (a basket on several chains): per lane, what it holds to buy with and what is owed to it from deposits that
+   * landed on another chain. Empty on a single-chain strategy.
+   */
+  lanes: z.array(z.object({ chain: ChainKey, potUsd: z.number().nullable(), owed: z.array(LaneWait) })).default([]),
 });
 export type StrategyState = z.infer<typeof StrategyState>;
 
@@ -647,6 +706,10 @@ export type StrategyState = z.infer<typeof StrategyState>;
  */
 export const StrategyLifecycle = z.enum(["draft", "active", "paused", "closing", "settlement_pending", "archived"]);
 export type StrategyLifecycle = z.infer<typeof StrategyLifecycle>;
+
+/** One chain of a strategy with a multi-chain basket: its own wallet there (the first is the strategy's primary one). */
+export const StrategyLane = z.object({ chain: ChainKey, walletId: Id, address: z.string() });
+export type StrategyLane = z.infer<typeof StrategyLane>;
 
 export const Strategy = StrategyInput.extend({
   id: Id,
@@ -659,6 +722,8 @@ export const Strategy = StrategyInput.extend({
   pricingPolicy: PricingPolicy,
   /** Always set: "instant" for a strategy saved before the setting existed (and for a server that doesn't send it). */
   executionMode: ExecutionMode.default("instant"),
+  /** The strategy's wallet on every chain its basket touches, primary first; empty when it runs on one chain. */
+  lanes: z.array(StrategyLane).default([]),
   createdAt: Iso,
   updatedAt: Iso,
   state: StrategyState,
@@ -743,67 +808,101 @@ export type StrategyFund = z.infer<typeof StrategyFund>;
 export const StrategyFundResult = z.object({ added: z.string(), executions: z.number().int(), waitingReason: z.string().nullable() });
 export type StrategyFundResult = z.infer<typeof StrategyFundResult>;
 
+const BatchPreviewLeg = z.object({
+  assetIn: z.string(),
+  assetOut: z.string(),
+  symbolOut: z.string().nullable(),
+  amountIn: BaseUnits,
+  usdValue: Usd,
+  targetWeightBps: z.number(),
+  currentWeightBps: z.number().nullable(),
+  quote: z.lazy(() => QuoteView).nullable(),
+  error: z.string().nullable(),
+  /** Why this leg can't be paid to the recipient directly right now (the owner's policy then applies: wait, or buy and send on); null when it can. */
+  directBlocked: z.string().nullable().optional(),
+  /** The executor's own checks on this quote: what it would do with the buy now. */
+  check: z.object({ ok: z.boolean(), code: z.string().nullable(), reason: z.string().nullable() }).nullable().optional(),
+});
+
+/** Where the bought tokens go and what getting them there costs, so the owner sees the whole operation before it runs. */
+const BatchPreviewDelivery = z.object({
+  chain: ChainKey,
+  /** The strategy wallet: it spends the input and signs. */
+  source: z.string(),
+  /** Who receives the output: the destination, or null when the tokens stay on the wallet. */
+  recipient: z.string().nullable(),
+  recipientLabel: z.string().nullable(),
+  policy: DeliveryPolicy.nullable(),
+  /** What the engine tries first: direct (the swap pays the recipient), forward (buy to the wallet, send on), none (stay on the wallet). */
+  plan: DeliveryMode,
+  /** Estimated network fees of the buys themselves (swaps and token approvals), USD. */
+  swapFeeUsd: z.number().nullable(),
+  /** What one extra transfer per bought token would add: paid only on the forward path (never on a direct delivery), USD. */
+  forwardFeeUsd: z.number().nullable(),
+  /** Transactions the owner's wallet signs for this batch on the planned path (approvals included only when known). */
+  transactions: z.number().int(),
+  /**
+   * The most transactions a direct delivery can add for opening the recipient's token account (Solana: one per bought token whose
+   * account the recipient doesn't have yet; the plan can't tell which without reading the chain). 0 where no setup exists.
+   */
+  setupTransactions: z.number().int().optional(),
+});
+
+/** ready: the batch could run now. waiting: it can't yet. empty: nothing to plan. */
+const BatchPreviewStatus = z.enum(["ready", "waiting", "empty"]);
+
+/**
+ * One lane of a strategy with a basket on several chains, planned as the scheduler plans it: on the lane's own wallet and chain,
+ * with the money that wallet can spend (not what is owed to another lane), quoted and checked there, its costs in its chain's coin
+ * and its tokens delivered to the address of its chain family. The strategy's own chain is the preview's top level, not a lane here.
+ */
+export const BatchLanePreview = z.object({
+  chain: ChainKey,
+  walletId: Id,
+  totalUsd: z.number().nullable(),
+  feeEstimateUsd: z.number().nullable(),
+  legs: z.array(BatchPreviewLeg),
+  costs: z
+    .lazy(() => BatchCosts)
+    .nullable()
+    .optional(),
+  delivery: BatchPreviewDelivery.optional(),
+  status: BatchPreviewStatus,
+  /** Why this lane can't buy yet, in the scheduler's words. */
+  waitingReason: z.string().nullable(),
+  blockingReasons: z.array(z.string()),
+  nextCheckAt: z.string().nullable(),
+  /** Money that landed on another chain for this lane and has not moved here yet, with what it waits for. */
+  owed: z.array(LaneWait),
+});
+export type BatchLanePreview = z.infer<typeof BatchLanePreview>;
+
 export const BatchPreview = z.object({
   basketId: Id,
   totalUsd: z.number().nullable(),
   feeEstimateUsd: z.number().nullable(),
-  legs: z.array(
-    z.object({
-      assetIn: z.string(),
-      assetOut: z.string(),
-      symbolOut: z.string().nullable(),
-      amountIn: BaseUnits,
-      usdValue: Usd,
-      targetWeightBps: z.number(),
-      currentWeightBps: z.number().nullable(),
-      quote: z.lazy(() => QuoteView).nullable(),
-      error: z.string().nullable(),
-      /** Why this leg can't be paid to the recipient directly right now (the owner's policy then applies: wait, or buy and send on); null when it can. */
-      directBlocked: z.string().nullable().optional(),
-      /** The executor's own checks on this quote: what it would do with the buy now. */
-      check: z.object({ ok: z.boolean(), code: z.string().nullable(), reason: z.string().nullable() }).nullable().optional(),
-    }),
-  ),
+  legs: z.array(BatchPreviewLeg),
   /** What the batch costs in the chain's coin: fees spent, rent locked (refundable), and whether the wallet has enough of it. */
   costs: z
     .lazy(() => BatchCosts)
     .nullable()
     .optional(),
-  /** Where the bought tokens go and what getting them there costs, so the owner sees the whole operation before it runs. */
-  delivery: z
-    .object({
-      chain: ChainKey,
-      /** The strategy wallet: it spends the input and signs. */
-      source: z.string(),
-      /** Who receives the output: the destination, or null when the tokens stay on the wallet. */
-      recipient: z.string().nullable(),
-      recipientLabel: z.string().nullable(),
-      policy: DeliveryPolicy.nullable(),
-      /** What the engine tries first: direct (the swap pays the recipient), forward (buy to the wallet, send on), none (stay on the wallet). */
-      plan: DeliveryMode,
-      /** Estimated network fees of the buys themselves (swaps and token approvals), USD. */
-      swapFeeUsd: z.number().nullable(),
-      /** What one extra transfer per bought token would add: paid only on the forward path (never on a direct delivery), USD. */
-      forwardFeeUsd: z.number().nullable(),
-      /** Transactions the owner's wallet signs for this batch on the planned path (approvals included only when known). */
-      transactions: z.number().int(),
-      /**
-       * The most transactions a direct delivery can add for opening the recipient's token account (Solana: one per bought token whose
-       * account the recipient doesn't have yet; the plan can't tell which without reading the chain). 0 where no setup exists.
-       */
-      setupTransactions: z.number().int().optional(),
-    })
-    .optional(),
+  delivery: BatchPreviewDelivery.optional(),
   /**
    * ready: the batch could run now. waiting: it can't yet (session, schedule, minimum, a token set aside, the strategy is off):
    * the legs, if any, show the plan on the current configuration for information, with each one's checks. empty: nothing to plan.
    */
-  status: z.enum(["ready", "waiting", "empty"]).optional(),
+  status: BatchPreviewStatus.optional(),
   waitingReason: z.string().nullable().optional(),
   blockingReasons: z.array(z.string()).optional(),
   nextCheckAt: z.string().nullable().optional(),
   /** The strategy configuration this preview was planned with (it changes when the basket or rules change). */
   configurationVersion: z.number().int().optional(),
+  /**
+   * Everything above is the strategy's own chain's lane. A strategy with a basket on several chains adds the other lanes here, each
+   * planned on its own wallet and chain. Absent on a strategy on one chain.
+   */
+  lanes: z.array(BatchLanePreview).optional(),
 });
 
 /** Gas health of a wallet: how many swaps its native balance still pays for. */
@@ -1151,11 +1250,24 @@ export const CrossChainSettings = z.object({
   maxBridgeFeePct: z.number().min(0).max(5),
   /** A cross-chain route is preferred over the best local one only when it saves at least this share of the amount (percent). */
   minGainPct: z.number().min(0).max(50),
+  /** Lane transfers (money between a strategy's own chains) without the owner's approval of each. Owner-only; nothing moves yet. */
+  autoLanes: z.boolean().default(false),
+  /** Most money in transit between chains at once, USD, all strategies (docs/CHAIN_LANES.md, invariant 7). */
+  maxInTransitUsd: z.number().min(0).default(500),
+  /** Most lane transfers move in one day, USD, all strategies. */
+  dailyTransferUsd: z.number().min(0).default(1_000),
 });
 export type CrossChainSettings = z.infer<typeof CrossChainSettings>;
 export const CrossChainSettingsPatch = CrossChainSettings.partial().strict();
 export type CrossChainSettingsPatch = z.infer<typeof CrossChainSettingsPatch>;
-export const DEFAULT_CROSS_CHAIN: CrossChainSettings = { enabled: false, maxBridgeFeePct: 0.5, minGainPct: 1 };
+export const DEFAULT_CROSS_CHAIN: CrossChainSettings = {
+  enabled: false,
+  maxBridgeFeePct: 0.5,
+  minGainPct: 1,
+  autoLanes: false,
+  maxInTransitUsd: 500,
+  dailyTransferUsd: 1_000,
+};
 
 export const Settings = z.object({
   tradingMode: z.enum(["paper", "live"]),
@@ -1190,13 +1302,16 @@ export const Settings = z.object({
   /**
    * Execution venues beyond the routes pinned in code, each off until the owner turns it on. A venue is only used when its quote
    * beats the pinned route by `minAdvantageBps` (what the wallet receives, after the venue's own fees), and only after the
-   * transaction it returns passed the venue's own guard (chains/solana/order-guard.ts, chains/evm/uniswap-guard.ts).
+   * transaction it returns passed the venue's own guard (chains/solana/order-guard.ts, chains/evm/uniswap-guard.ts, chains/evm/kyber-guard.ts).
    * - jupiterOrder: Solana, Jupiter Swap API V2 /order + /execute (RFQ market makers).
    * - uniswapApi: Ethereum and BNB Chain, Uniswap Trading API classic routes; also needs DIVERSIFY_UNISWAP_API_KEY (or the panel's key).
+   * - kyberswap: Ethereum and BNB Chain, KyberSwap aggregator (pools and market makers); needs no key (DIVERSIFY_KYBER_API_KEY only raises its
+   *   rate limit). Its prices are read whether or not this is on; only a buy needs it.
    */
   venues: z.object({
     jupiterOrder: z.object({ enabled: z.boolean(), minAdvantageBps: z.number().int().min(0).max(1000) }),
     uniswapApi: z.object({ enabled: z.boolean(), minAdvantageBps: z.number().int().min(0).max(1000) }),
+    kyberswap: z.object({ enabled: z.boolean(), minAdvantageBps: z.number().int().min(0).max(1000) }),
   }),
   /** The owner's own explorers, contract checkers, AI assistant and RPC nodes. Changed only through PATCH /api/settings/sources (owner session). */
   sources: Sources,

@@ -1,4 +1,4 @@
-import { CHAINS, normalizeAsset, type ChainKey, type DeliveryPolicy } from "@diversify/shared";
+import { CHAINS, normalizeAsset, type AddressFamily, type ChainKey, type DeliveryPolicy, type Destination } from "@diversify/shared";
 import type { DeliveryMode } from "../chains/types.ts";
 import type { ExecutionRow, WalletRow } from "../db/store.ts";
 
@@ -55,6 +55,17 @@ export function accountSetupTransactions(chain: ChainKey, mode: DeliveryMode, le
 
 export function sameAddress(chain: ChainKey, a: string, b: string): boolean {
   return normalizeAsset(chain, a) === normalizeAsset(chain, b);
+}
+
+/** Whether two destinations of a strategy whose own chain is `home` send to the same addresses under the same policy. */
+export function sameDestination(home: ChainKey, a: Destination, b: Destination): boolean {
+  if (a.mode !== "forward" || b.mode !== "forward") return a.mode === b.mode;
+  // The other families' addresses are compared as their own family writes them (an EVM address is case-insensitive).
+  const sameOther = (family: AddressFamily, chain: ChainKey) => {
+    const [x, y] = [a.family?.[family], b.family?.[family]];
+    return x === undefined || y === undefined ? x === y : sameAddress(chain, x, y);
+  };
+  return a.delivery === b.delivery && sameAddress(home, a.address, b.address) && sameOther("evm", "ethereum") && sameOther("solana", "solana");
 }
 
 export function shortAddress(address: string): string {

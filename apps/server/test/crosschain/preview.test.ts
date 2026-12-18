@@ -257,7 +257,7 @@ describe("what the comparison reads", () => {
     seed();
     store.updateSettings({ crossChain: { ...DEFAULT_CROSS_CHAIN, enabled: true, minGainPct: 7 } });
     const p = await previewCrossChain(deps(), { sourceChain: "ethereum", amountUsd: 100, target: { underlying: "NVDA" } });
-    expect(p.settings).toEqual({ enabled: true, maxBridgeFeePct: 0.5, minGainPct: 7 });
+    expect(p.settings).toEqual({ enabled: true, maxBridgeFeePct: 0.5, minGainPct: 7, autoLanes: false, maxInTransitUsd: 500, dailyTransferUsd: 1_000 });
   });
 });
 

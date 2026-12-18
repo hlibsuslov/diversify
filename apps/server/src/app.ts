@@ -15,6 +15,9 @@ import { EventBus } from "./engine/events.ts";
 import { BASKETS_EVERY_MS, LiquidityWatch, type LiquidityWatchDeps } from "./engine/liquidity-watch.ts";
 import { BridgeEngine } from "./engine/bridge.ts";
 import { CctpAdapter, type BridgeAdapter } from "./engine/bridge-cctp.ts";
+import { RelayBridgeAdapter } from "./engine/bridge-relay.ts";
+import { RelayClient } from "./chains/relay/client.ts";
+import { LaneFunder } from "./engine/lane-funder.ts";
 import { freeOf } from "./api/residuals.ts";
 import { Executor } from "./engine/executor.ts";
 import { DepositMonitor } from "./engine/monitor.ts";
@@ -40,6 +43,10 @@ export interface App {
   /** Bridge operations (cross-chain USDC): stepped only while the owner's flag is on, see engine/bridge.ts. */
   bridge: BridgeEngine;
   bridgeAdapter: BridgeAdapter;
+  /** Moves a strategy's money between its own chains by Relay under the owner's policy (engine/lane-funder.ts). */
+  laneFunder: LaneFunder;
+  /** The Relay client the adapter and the funder share; a key saved in the panel is handed to it at once (engine/key-providers.ts). */
+  relay: RelayClient;
   readiness: Readiness;
   auth: Auth;
   /** Owner reports and emergency controls over Telegram; polls only once configured. */
@@ -90,6 +97,8 @@ export async function createApp(config: Config, opts: { dbPath?: string; liquidi
   const scheduler = new BatchScheduler({ store, chains, bus, prices, catalog, health, cantSign });
   const auth = new Auth(store, config);
   const bridgeAdapter = new CctpAdapter({ chains });
+  // The key is optional and only ever sent as Relay's header: it is not logged or stored anywhere.
+  const relay = new RelayClient({ ...(config.relayApiKey ? { apiKey: config.relayApiKey } : {}) });
   const bridge = new BridgeEngine({
     store,
     chains,
@@ -97,6 +106,7 @@ export async function createApp(config: Config, opts: { dbPath?: string; liquidi
     bus,
     config,
     adapter: bridgeAdapter,
+    adapters: [new RelayBridgeAdapter({ store, chains, client: relay })],
     // `app` is assigned below; the callback only runs once a bridge is planned.
     freeBalance: (w, asset) => freeOf(app, w, asset),
     executor,
@@ -129,6 +139,8 @@ export async function createApp(config: Config, opts: { dbPath?: string; liquidi
     ...opts.liquidity,
   });
 
+  const laneFunder = new LaneFunder({ store, chains, vault, bus, config, relay, scheduler, onStarted: () => void bridge.tick() });
+
   const timers: NodeJS.Timeout[] = [];
   const app: App = {
     config,
@@ -143,6 +155,8 @@ export async function createApp(config: Config, opts: { dbPath?: string; liquidi
     scheduler,
     bridge,
     bridgeAdapter,
+    laneFunder,
+    relay,
     readiness,
     auth,
     autoUnlocked,
@@ -160,6 +174,7 @@ export async function createApp(config: Config, opts: { dbPath?: string; liquidi
       executor.start();
       scheduler.start();
       bridge.start();
+      laneFunder.start();
       readiness.markStarted();
       let reported = false;
       const watchReady = setInterval(() => {
@@ -204,8 +219,15 @@ export async function createApp(config: Config, opts: { dbPath?: string; liquidi
       executor.stop();
       scheduler.stop();
       bridge.stop();
+      laneFunder.stop();
       for (const t of timers) clearInterval(t);
-      await Promise.all([monitor.drain(timeoutMs), executor.drain(timeoutMs), scheduler.drain(timeoutMs), bridge.drain(timeoutMs)]);
+      await Promise.all([
+        monitor.drain(timeoutMs),
+        executor.drain(timeoutMs),
+        scheduler.drain(timeoutMs),
+        bridge.drain(timeoutMs),
+        laneFunder.drain(timeoutMs),
+      ]);
     },
     stop() {
       app.telegram.stop();
@@ -214,6 +236,7 @@ export async function createApp(config: Config, opts: { dbPath?: string; liquidi
       executor.stop();
       scheduler.stop();
       bridge.stop();
+      laneFunder.stop();
       for (const t of timers) clearInterval(t);
       // Scan positions kept in memory go to the database, then the WAL is folded into the main file.
       try {

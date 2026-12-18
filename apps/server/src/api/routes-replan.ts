@@ -11,6 +11,7 @@ import {
 import { z } from "zod";
 import type { App } from "../app.ts";
 import type { StrategyRow } from "../db/store.ts";
+import { isRemoteLane, laneViews } from "../engine/lanes.ts";
 import { lifecycleOf } from "../engine/lifecycle.ts";
 import { stockWindow } from "../engine/pricing-policy.ts";
 import { configVersion, isStaleBuy, replanStrategy, staleReservations } from "../engine/replan.ts";
@@ -60,24 +61,68 @@ export function planState(app: App, s: StrategyRow): Promise<PlanStateT> {
   // Keyed on the strategy's row and its pot: any change (an edit, a deposit, a batch, a replan) is a new answer at once.
   const key = `${s.updatedAt}|${s.enabled}|${s.lifecycle}|${app.store
     .openCredits(s.id)
-    .map((c) => `${c.id}:${c.reservedFor}`)
+    .map((c) => `${c.id}:${c.reservedFor}:${c.reservedForLane}`)
     .join(",")}`;
   const hit = recent.get(s.id);
   if (hit && hit.key === key && Date.now() - hit.at < STATE_TTL_MS) return hit.state;
-  const state = computePlanState(app, s);
+  const state = computeStrategyPlanState(app, s);
   recent.set(s.id, { at: Date.now(), key, state });
   if (recent.size > 500) recent.delete(recent.keys().next().value!);
   state.catch(() => recent.delete(s.id));
   return state;
 }
 
+/** The strategy's own chain's lane as it always was, and for a strategy with lanes each other chain's lane read on its own wallet. */
+async function computeStrategyPlanState(app: App, s: StrategyRow): Promise<PlanStateT> {
+  const own = await computePlanState(app, s);
+  const remote = laneViews(app.store, s).filter(isRemoteLane);
+  if (remote.length === 0) return own;
+  const lanes: NonNullable<PlanStateT["lanes"]> = [];
+  for (const v of remote) {
+    const {
+      funds,
+      totalUsd,
+      availableUsd,
+      reservedUsd,
+      pendingSettlementUsd,
+      stalePlans,
+      canExecuteNow,
+      blockingReasons,
+      waitingReason,
+      nextCheckAt,
+      nextAction,
+    } = await computePlanState(app, v);
+    lanes.push({
+      chain: v.chain,
+      walletId: v.walletId,
+      funds,
+      totalUsd,
+      availableUsd,
+      reservedUsd,
+      pendingSettlementUsd,
+      stalePlans,
+      canExecuteNow,
+      blockingReasons,
+      waitingReason,
+      nextCheckAt,
+      nextAction,
+    });
+  }
+  return { ...own, lanes };
+}
+
+/** One lane of a strategy: a stored strategy is read as its own chain's lane, a lane view as the lane it is. */
 async function computePlanState(app: App, s: StrategyRow): Promise<PlanStateT> {
   const { version, fingerprint } = configVersion(app.store, s, { peek: true });
-  const open = app.store.openCredits(s.id).filter((c) => !c.simulated);
+  // A strategy with lanes is read as its own chain's lane here (its pot there, its buys there); the panel shows the others per lane.
+  const laned = app.store.lanesOf(s).length > 0;
+  const open = (laned ? app.store.spendableCredits(s.id, s.walletId) : app.store.openCredits(s.id)).filter((c) => !c.simulated);
   const stale = new Set(staleReservations(app.store, s, open).map((c) => c.id));
   const rows = app.store
     .executionsByStatus([...UNSIGNED, ...SETTLING])
-    .filter((e) => e.strategyId === s.id && (e.kind === "auto_buy" || e.kind === "gas_topup") && e.params.simulated !== true);
+    .filter(
+      (e) => e.strategyId === s.id && (e.kind === "auto_buy" || e.kind === "gas_topup") && e.params.simulated !== true && (!laned || e.chain === s.chain),
+    );
   const staleBuys = rows.filter((e) => (UNSIGNED as readonly string[]).includes(e.status) && isStaleBuy(app.store, s, e, fingerprint));
 
   type Acc = { total: bigint; available: bigint; reserved: bigint; staleReserved: bigint; unsigned: bigint; settling: bigint };
