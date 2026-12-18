@@ -66,7 +66,7 @@ import {
   type TransferFee,
   type TxStatus,
 } from "../types.ts";
-import { WSOL_MINT, extractDeposits, lamportDelta, receivedAmount, type ParsedTransaction } from "./balances.ts";
+import { WSOL_MINT, exactSpendError, extractDeposits, lamportDelta, receivedAmount, type ParsedTransaction } from "./balances.ts";
 import { decodeCursor, encodeCursor, type ScanCursor } from "./cursor.ts";
 import { currentRpcPriority, withRpcPriority, type RpcPriority } from "../../lib/rpc-priority.ts";
 import { normalizeError } from "../../lib/errors.ts";
@@ -221,6 +221,9 @@ type DirectPayload = z.infer<typeof DirectPayload>;
 const PrepPayload = z.object({ recipient: z.string(), mint: z.string(), tokenProgram: z.string(), ata: z.string() });
 
 /** Payload of every PreparedTx this driver builds: an unsigned wire transaction. */
+/** Rent a program call that spends a coin may pay from the wallet: two token accounts (2,039,280 lamports each) and a margin. */
+const SPEND_RENT_ALLOWANCE_LAMPORTS = 5_000_000n;
+
 const TxPayload = z.object({
   txBase64: z.string().min(1),
   lastValidBlockHeight: z.coerce.number().int().nonnegative(),
@@ -236,6 +239,8 @@ const TxPayload = z.object({
   close: z.object({ accounts: z.array(z.string()).min(1) }).optional(),
   /** Jupiter /order swaps only: what was approved and verified, and the request /execute needs. */
   order: OrderTxPayload.optional(),
+  /** Program calls that move a coin (a Relay deposit): simulate() proves the wallet gives exactly `amount` of `mint` and nothing else. */
+  spend: z.object({ mint: z.string().min(1), amount: z.string().regex(/^\d+$/) }).optional(),
 });
 type TxPayload = z.infer<typeof TxPayload>;
 
@@ -956,7 +961,7 @@ export class SolanaDriver implements ChainDriver {
     return [{ label: "transfer", payload }];
   }
 
-  async buildInstructions(wallet: string, label: string, instructions: ProgramInstruction[]): Promise<PreparedTx> {
+  async buildInstructions(wallet: string, label: string, instructions: ProgramInstruction[], spend?: { mint: string; amount: bigint }): Promise<PreparedTx> {
     assertAddress(wallet, "wallet");
     if (instructions.length === 0) throw new Error("A transaction needs at least one instruction");
     const role = (k: { isSigner: boolean; isWritable: boolean }) =>
@@ -976,6 +981,7 @@ export class SolanaDriver implements ChainDriver {
     const payload: TxPayload = {
       txBase64: getBase64EncodedWireTransaction(compileTransaction(buildMessage(wallet, blockhash, built))),
       lastValidBlockHeight: Number(blockhash.lastValidBlockHeight),
+      ...(spend ? { spend: { mint: spend.mint, amount: spend.amount.toString() } } : {}),
     };
     return { label, payload };
   }
@@ -1136,6 +1142,25 @@ export class SolanaDriver implements ChainDriver {
         walletIndex >= 0 ? walletIndex : null,
         walletIndex === 0 ? (fee ?? 0n) : 0n,
       );
+    }
+    if (payload.spend && value.err === null) {
+      // The program may have changed since its accounts and arguments were checked: what it would take is read from the simulation.
+      // The wallet is the fee payer (index 0); beyond the fee it may pay the rent of the accounts the transaction may open.
+      const proof =
+        value.preBalances && value.postBalances && value.preTokenBalances && value.postTokenBalances
+          ? exactSpendError(
+              {
+                preBalances: value.preBalances,
+                postBalances: value.postBalances,
+                preTokenBalances: value.preTokenBalances,
+                postTokenBalances: value.postTokenBalances,
+              },
+              wallet,
+              0,
+              { mint: payload.spend.mint, amount: BigInt(payload.spend.amount), maxLamports: (fee ?? 0n) + SPEND_RENT_ALLOWANCE_LAMPORTS },
+            )
+          : "the RPC did not return the simulation's balances";
+      if (proof !== null) return { ok: false, error: `Safety check failed: ${proof}`, fee, amountOut: null, logs: value.logs ?? undefined };
     }
     return { ok: value.err === null, error: value.err === null ? null : describeError(value.err), fee, amountOut, logs: value.logs ?? undefined };
   }

@@ -37,7 +37,10 @@ minimum; a quote taken before the owner turned a venue off is not signed after. 
   new owner-only `autoLanes`; capped by `maxInTransitUsd` and `dailyTransferUsd`; every signature is preceded by a second, full
   verification of the quote against the strategy's own wallets. Arrivals and refunds are credited once; deposits are held while a
   transfer may still pay into the wallet. On paper a transfer is delivered at once at the quoted output. Schema v20.
-  `DIVERSIFY_RELAY_API_KEY` is optional. See [docs/CHAIN_LANES.md](docs/CHAIN_LANES.md), phase 4.
+  `DIVERSIFY_RELAY_API_KEY` is optional. A switch turned off mid-transfer never strands it: a transfer whose deposit never left
+  ends once its Relay order expires and its credits return; a closed strategy's transfer signs nothing more. A Solana deposit is
+  signed only when its simulation shows the wallet giving exactly the amount of the coin, no other token, and SOL only for the fee
+  and rent (Relay's program is upgradeable). See [docs/CHAIN_LANES.md](docs/CHAIN_LANES.md), phase 4.
 - **Relay API key in Settings › Connections, and Relay's `/quote/v3` when there is one.** Set it in the panel (owner only, masked,
   applies at once, checked with one small read-only request) or in `DIVERSIFY_RELAY_API_KEY`; without a key the old keyless
   `/quote/v2` keeps working until Relay retires it on 2027-02-23. With a key, quotes are asked of `/quote/v3`, read on a strict schema

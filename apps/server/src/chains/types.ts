@@ -86,8 +86,9 @@ export interface ChainDriver {
    * Solana only: one unsigned transaction made of instructions the caller has already verified (engine/bridge-relay.ts, against
    * Relay's pinned program and the wallet's own accounts). The driver adds nothing of its own and signs it like any other: the
    * wallet pays and is the only signer.
+   * `spend`: the coin and amount the transaction must take from the wallet, exactly; simulate() refuses anything else.
    */
-  buildInstructions?(wallet: string, label: string, instructions: ProgramInstruction[]): Promise<PreparedTx>;
+  buildInstructions?(wallet: string, label: string, instructions: ProgramInstruction[], spend?: { mint: string; amount: bigint }): Promise<PreparedTx>;
 
   /** Dry run against current chain state (eth_call/estimateGas, simulateTransaction). */
   simulate(tx: PreparedTx, wallet: string, opts?: ReadOptions): Promise<SimulationResult>;

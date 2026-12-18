@@ -129,7 +129,7 @@ export class RelayBridgeAdapter implements BridgeAdapter {
     }
     const build = this.chains.get(op.sourceChain).buildInstructions;
     if (!build) throw new SourceRefusal(`${CHAINS[op.sourceChain].name} can't build a program call`);
-    return build.call(this.chains.get(op.sourceChain), w.source, step.id, step.instructions);
+    return build.call(this.chains.get(op.sourceChain), w.source, step.id, step.instructions, { mint: op.sourceAsset, amount: BigInt(op.amount) });
   }
 
   /** Verifies the stored quote against the operation alone. Throws SourceRefusal (nothing was signed) with the reason. */
