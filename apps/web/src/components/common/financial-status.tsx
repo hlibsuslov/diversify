@@ -16,17 +16,7 @@ import { cn } from "@/lib/utils";
 
 /** The states money and strategies go through, one look each across the panel. */
 export type FinancialState =
-  | "ready"
-  | "active"
-  | "paused"
-  | "waiting"
-  | "accumulating"
-  | "processing"
-  | "confirming"
-  | "completed"
-  | "partial"
-  | "attention"
-  | "failed";
+  "ready" | "active" | "paused" | "waiting" | "accumulating" | "processing" | "confirming" | "completed" | "partial" | "attention" | "failed";
 
 type Tone = "success" | "info" | "muted" | "warning" | "danger" | "primary";
 
