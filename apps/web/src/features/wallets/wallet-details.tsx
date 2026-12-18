@@ -19,9 +19,9 @@ const KEY_SOURCE = {
 
 function Row({ icon: Icon, label, children, className }: { icon: LucideIcon; label: string; children: ReactNode; className?: string }) {
   return (
-    <div className={cn("relative flex min-w-0 flex-col gap-0.5 pl-9", className)}>
+    <div className={cn("relative flex min-w-0 flex-col ps-6", className)}>
       <dt className="text-xs text-muted-foreground">
-        <Icon aria-hidden="true" className="absolute top-1 left-0.5 size-4.5" />
+        <Icon aria-hidden="true" className="absolute start-0 top-0.5 size-4 text-muted-foreground" />
         {label}
       </dt>
       <dd className="min-w-0 text-sm">{children}</dd>
@@ -48,15 +48,15 @@ export function WalletDetails({
   const source = KEY_SOURCE[wallet.keySource];
   const panelId = `wallet-details-${wallet.id}`;
   return (
-    <div className="@container/wallet-details border-t pt-2">
+    <div className="@container/wallet-details border-t pt-1">
       <button
         type="button"
-        className="flex min-h-10 w-full items-center gap-4 rounded-lg px-0.5 text-left text-base font-semibold outline-hidden hover:bg-muted/70 focus-visible:ring-2 focus-visible:ring-ring/50"
+        className="flex min-h-9 w-full items-center gap-2 rounded-lg text-start text-sm font-semibold outline-hidden hover:bg-muted/70 focus-visible:ring-2 focus-visible:ring-ring/50"
         aria-expanded={open}
         aria-controls={panelId}
         onClick={() => onOpenChange(!open)}
       >
-        <SlidersHorizontalIcon aria-hidden="true" className="size-5 shrink-0 text-muted-foreground" />
+        <SlidersHorizontalIcon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
         {t("wallets.card.technical")}
         <ChevronDownIcon
           aria-hidden="true"
@@ -65,9 +65,9 @@ export function WalletDetails({
       </button>
       <div id={panelId} hidden={!open}>
         {open && (
-          <dl className="grid gap-x-6 gap-y-5 pt-3 @min-[24rem]/wallet-details:grid-cols-2">
+          <dl className="grid gap-x-4 gap-y-2.5 pt-1.5 @min-[24rem]/wallet-details:grid-cols-2">
             <Row icon={ShieldIcon} label={t("wallets.card.keyLabel")} className={cn(!wallet.derivationPath && "col-span-full")}>
-              <span className="block text-base font-medium">{t(source.label)}</span>
+              <span className="block font-medium">{t(source.label)}</span>
               <span className="block text-xs text-muted-foreground">{t(source.hint)}</span>
             </Row>
             {wallet.derivationPath && (
@@ -76,7 +76,7 @@ export function WalletDetails({
               </Row>
             )}
             <Row icon={WalletIcon} label={t("wallets.card.addressLabel")} className="col-span-full">
-              <AddressBlock address={wallet.address} chain={wallet.chain} verify />
+              <AddressBlock address={wallet.address} chain={wallet.chain} className="items-center [&>p]:py-0 [&>p]:leading-snug" verify />
             </Row>
             {wallet.hasKey && (
               <Row icon={ZapIcon} label={t("wallets.card.gasLabel")} className="col-span-full">
@@ -101,8 +101,8 @@ export function WalletDetails({
           </dl>
         )}
         {open && wallet.hasKey && (
-          <Button type="button" variant="ghost" size="lg" className="mt-4 gap-3 px-0.5" onClick={() => onReveal(wallet)}>
-            <KeyRoundIcon aria-hidden="true" className="size-5 text-muted-foreground" />
+          <Button type="button" variant="ghost" size="sm" className="mt-2 gap-2 px-0" onClick={() => onReveal(wallet)}>
+            <KeyRoundIcon aria-hidden="true" className="size-4 text-muted-foreground" />
             {t("wallets.card.reveal")}
           </Button>
         )}
