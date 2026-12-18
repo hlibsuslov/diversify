@@ -710,6 +710,16 @@ export class Store {
       .get(strategyId, last) as Row;
     return row.v === null ? null : Number(row.v);
   }
+  /** The last batch of one lane: a lane other than the strategy's own (`lane` its chain), or the strategy's own (null). */
+  lastLaneBatchAt(strategyId: string, lane: ChainKey | null): string | null {
+    const row = this.db
+      .prepare(
+        `SELECT created_at FROM batches WHERE strategy_id = ? AND basket_id IS NOT NULL AND ${lane ? "json_extract(plan, '$.lane') = ?" : "json_extract(plan, '$.lane') IS NULL"}
+         ORDER BY created_at DESC LIMIT 1`,
+      )
+      .get(...(lane ? [strategyId, lane] : [strategyId])) as Row | undefined;
+    return row ? String(row.created_at) : null;
+  }
   lastBatchAt(strategyId: string): string | null {
     const row = this.db
       .prepare("SELECT created_at FROM batches WHERE strategy_id = ? AND basket_id IS NOT NULL ORDER BY created_at DESC LIMIT 1")
@@ -1362,6 +1372,8 @@ export interface StoredPlan {
   configFingerprint?: string;
   /** What the strategy owed its tokens when the batch was planned (engine/replan.ts allocationFingerprint); absent on older batches. */
   allocationFingerprint?: string;
+  /** The chain of the lane that made the batch, for a lane other than the strategy's own (absent: the strategy's own lane). */
+  lane?: ChainKey;
 }
 export interface BatchRow {
   id: string;

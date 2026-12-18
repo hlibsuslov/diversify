@@ -26,6 +26,7 @@ import { plannedTransfers } from "./delivery.ts";
 import { stockLegWaits, utcMinute } from "./market-hours.ts";
 import { stockWindow } from "./pricing-policy.ts";
 import { stockWaits } from "./stock-waits.ts";
+import { isRemoteLane, laneBasket, laneKey, laneView, laneViews, refreshLane } from "./lanes.ts";
 import { readOwed, writeOwed } from "./owed.ts";
 import { finishClosing } from "./lifecycle.ts";
 import { allocationFingerprint, configFingerprint, staleReservations } from "./replan.ts";
@@ -197,7 +198,7 @@ export class BatchScheduler {
       for (const s of this.store.listStrategies()) {
         // A strategy that is off waits for nothing: an old reason would outlive every change made to it meanwhile.
         if (!s.enabled) {
-          this.waiting.delete(s.id);
+          this.forget(s.id);
           continue;
         }
         const cooldown = this.store.getKv<{ until: number; reason: string }>(`cooldown:${s.id}`);
@@ -226,9 +227,18 @@ export class BatchScheduler {
    * agent can't move a stock buy out of the session the owner chose.
    */
   async run(s: StrategyRow, force: RunForce): Promise<string[]> {
+    // A strategy with lanes runs once per lane, each on its own view (engine/lanes.ts); one on a single chain runs as it always did.
+    const views = s.lane ? [] : laneViews(this.store, s);
+    if (views.length === 0) return this.runLane(s, force);
+    const created: string[] = [];
+    for (const view of views) created.push(...(await this.runLane(view, force)));
+    return created;
+  }
+
+  private async runLane(s: StrategyRow, force: RunForce): Promise<string[]> {
     const wallet = this.store.getWallet(s.walletId);
     if (!wallet?.enabled) return this.wait(s, "Wallet is disabled");
-    const credits = await this.filterDust(s, this.store.openCredits(s.id));
+    const credits = await this.filterDust(s, this.potCredits(s));
     if (credits.length === 0) return this.wait(s, null);
 
     const created: string[] = [];
@@ -253,9 +263,9 @@ export class BatchScheduler {
    * Read-only: what the next batch would look like now (for previews), on the current configuration, whether the strategy is on
    * or off. Informational: tokens that wait (session, set aside) keep their legs, and the preview's checks say why each waits.
    */
-  async preview(s: StrategyRow): Promise<BatchPlan | string> {
-    const credits = this.store.openCredits(s.id);
-    const groups = await this.groups(s, credits);
+  async preview(strategy: StrategyRow): Promise<BatchPlan | string> {
+    const s = this.primaryLane(strategy);
+    const groups = await this.groups(s, this.potCredits(s));
     const group = groups.find((g) => !g.simulated) ?? groups[0];
     if (!group) return "The pot is empty";
     return this.plan(s, group, true, true, true);
@@ -264,14 +274,16 @@ export class BatchScheduler {
   /** Forgets why a strategy waited: its configuration changed, or it was switched off (the next tick says it again). */
   forget(strategyId: string): void {
     this.waiting.delete(strategyId);
+    for (const key of [...this.waiting.keys()]) if (key.startsWith(`${strategyId}:`)) this.waiting.delete(key);
   }
 
   /**
    * Read-only: the batch the scheduler would plan now on its own (schedule, minimum batch and US session included), from the real
    * money of the pot, or why it would wait. What the readiness of each token is worked out from.
    */
-  async scheduledPlan(s: StrategyRow): Promise<BatchPlan | string> {
-    const groups = await this.groups(s, this.store.openCredits(s.id));
+  async scheduledPlan(strategy: StrategyRow): Promise<BatchPlan | string> {
+    const s = this.primaryLane(strategy);
+    const groups = await this.groups(s, this.potCredits(s));
     const group = groups.find((g) => !g.simulated);
     if (!group) return "The pot is empty";
     return this.plan(s, group, false, false);
@@ -281,8 +293,9 @@ export class BatchScheduler {
    * Read-only: what a buy has to be worth right now, from the network fee of the assets the pot pays with (the chain's first
    * stablecoin when it is empty), and what is kept in the pot for each basket item. The readiness view reports it per token.
    */
-  async tokenMinimums(s: StrategyRow): Promise<TokenMinimums> {
-    const open = this.store.openCredits(s.id).filter((c) => !c.simulated);
+  async tokenMinimums(strategy: StrategyRow): Promise<TokenMinimums> {
+    const s = this.primaryLane(strategy);
+    const open = this.potCredits(s).filter((c) => !c.simulated);
     const reservedUsd = new Map<string, number>();
     for (const c of open) {
       if (c.reservedFor === null) continue;
@@ -309,14 +322,17 @@ export class BatchScheduler {
   }
 
   /** USD of the pot's real money (null without a price for every asset of it; 0 when empty). */
-  async potUsd(s: StrategyRow): Promise<number | null> {
-    const real = this.store.openCredits(s.id).filter((c) => !c.simulated);
+  async potUsd(strategy: StrategyRow): Promise<number | null> {
+    const s = this.primaryLane(strategy);
+    const real = this.potCredits(s).filter((c) => !c.simulated);
     if (real.length === 0) return 0;
     return (await this.potOf(s, real, false)).usd;
   }
 
   state(s: StrategyRow): Omit<StrategyState, "pot" | "potUsd" | "lanes"> {
     const now = new Date();
+    // The lanes of a strategy on several chains each have a view; one on a single chain is its own.
+    const views = s.lane ? [s] : laneViews(this.store, s);
     const active = safeActive(s, now);
     const last = this.store.lastBatchAt(s.id);
     const nextRunAt = s.schedule.mode === "interval" ? nextIntervalRun(s.schedule, new Date(last ?? s.createdAt)).toISOString() : null;
@@ -325,8 +341,8 @@ export class BatchScheduler {
       nextBasketAt: active?.nextSwitchAt?.toISOString() ?? null,
       nextRunAt,
       lastBatchAt: last,
-      waitingReason: this.waiting.get(s.id) ?? null,
-      stockWaits: stockWaits(this.store, this.health ?? null, s, this.catalog.references.coverage(), now),
+      waitingReason: this.waitingReason(s, views),
+      stockWaits: (views.length ? views : [s]).flatMap((v) => stockWaits(this.store, this.health ?? null, v, this.catalog.references.coverage(), now)),
     };
   }
 
@@ -345,8 +361,30 @@ export class BatchScheduler {
   }
 
   private wait(s: StrategyRow, reason: string | null): string[] {
-    this.waiting.set(s.id, reason);
+    this.waiting.set(laneKey(s), reason);
     return [];
+  }
+
+  /** Why a strategy waits: its own lane's reason first, else the first other lane that waits, with the chain named. */
+  private waitingReason(s: StrategyRow, views: StrategyRow[]): string | null {
+    const own = this.waiting.get(laneKey(s)) ?? null;
+    if (own || s.lane) return own;
+    for (const v of views) {
+      const reason = isRemoteLane(v) ? this.waiting.get(laneKey(v)) : null;
+      if (reason) return `${CHAINS[v.chain].name}: ${reason}`;
+    }
+    return null;
+  }
+
+  /** What a pot is made of: a lane's own spendable credits (not the money owed to another lane), or every open credit on a single chain. */
+  private potCredits(s: StrategyRow): CreditRow[] {
+    return s.lane ? this.store.spendableCredits(s.id, s.walletId) : this.store.openCredits(s.id);
+  }
+
+  /** A strategy with lanes read as its own chain's lane: what a plan, a preview or a minimum is worked out on. */
+  private primaryLane(s: StrategyRow): StrategyRow {
+    const primary = s.lane ? null : this.store.lanesOf(s)[0];
+    return primary ? laneView(s, primary) : s;
   }
 
   /** Credits from deposits under minDepositUsd are set aside for good (dust and spam transfers). */
@@ -409,7 +447,7 @@ export class BatchScheduler {
     const reservedAll = group.credits.filter((c) => c.reservedFor !== null && !stale.has(c.id));
     if (reservedAll.length === 0) return this.planFree(s, group, force, ownerForced, keep);
     const active = safeActive(s, new Date());
-    const basket = active ? this.store.getBasket(active.basketId) : null;
+    const basket = active ? laneBasket(this.store, s, active.basketId) : null;
     if (!basket) return "The active basket no longer exists";
     const listed = new Set(basket.items.map((i) => i.token));
     const freeCredits = group.credits.filter((c) => c.reservedFor === null || stale.has(c.id) || !listed.has(c.reservedFor) || c.reservedFor === CASH);
@@ -559,7 +597,7 @@ export class BatchScheduler {
     const potLabel = usd === null ? "the pot" : `$${usd.toFixed(2)}`;
     if (!force) {
       if (s.schedule.mode === "interval") {
-        const last = new Date(this.store.lastBatchAt(s.id) ?? s.createdAt);
+        const last = new Date((s.lane ? this.store.lastLaneBatchAt(s.id, isRemoteLane(s) ? s.chain : null) : this.store.lastBatchAt(s.id)) ?? s.createdAt);
         if (!intervalDue(s.schedule, last, new Date())) return `Next run ${nextIntervalRun(s.schedule, last).toISOString().slice(0, 16).replace("T", " ")} UTC`;
       }
       const min = s.schedule.mode === "threshold" ? Math.max(s.schedule.minBatchUsd, s.minBatchUsd ?? 0) : s.minBatchUsd;
@@ -570,8 +608,10 @@ export class BatchScheduler {
     }
 
     const active = safeActive(s, new Date());
-    const basket = active ? this.store.getBasket(active.basketId) : null;
+    const basket = active ? laneBasket(this.store, s, active.basketId) : null;
     if (!basket) return "The active basket no longer exists";
+    // A lane whose chain the active basket has no tokens on has nothing to buy (a basket of a rotation, or one edited since).
+    if (basket.items.length === 0) return `The active basket has no tokens on ${CHAINS[s.chain].name}`;
 
     // Tokens set aside (no route, no reference price, a halt, …) get no leg until their next check; they keep their weight. Simulated
     // money skips this: it never asks the DEX for a route that could fail.
@@ -635,7 +675,7 @@ export class BatchScheduler {
       batchUsd,
       maxAssets: s.maxAssetsPerBuy,
       minLegUsd: Math.max(s.minTradeUsd ?? 0, floor?.minLegUsd ?? 0) || null,
-      owedUsd: owes ? readOwed(this.store, s.id) : null,
+      owedUsd: owes ? readOwed(this.store, laneKey(s)) : null,
       // Policy "redistribute": a token set aside gets no leg and its share goes to the others. "keep": it keeps its leg, which
       // buys nothing now: its money stays in the pot, reserved for it (held below).
       ...(!keep && exclude.size ? { exclude } : {}),
@@ -934,17 +974,18 @@ export class BatchScheduler {
    */
   async holdingsUsd(s: StrategyRow): Promise<Map<string, number>> {
     const out = new Map<string, number>();
-    for (const [token, h] of this.store.acquiredByToken(s.id)) {
+    for (const [token, h] of this.store.acquiredByToken(s.id, s.lane ? s.chain : undefined)) {
       const v = await this.prices.valueUsd(s.chain, token, h.acquired).catch(() => null);
       const key = normalizeAsset(s.chain, token);
       out.set(key, (out.get(key) ?? 0) + (v ?? h.investedUsd)); // no price: fall back to cost basis
     }
-    out.set(CASH, this.store.cashHeldUsd(s.id));
+    // The stablecoin share lives on the home lane.
+    if (!isRemoteLane(s)) out.set(CASH, this.store.cashHeldUsd(s.id));
     // Stock legs planned and waiting for the US market to open are money already given to their token. Left out, every batch while
     // the market is closed would find the stock as far below its weight as before and send it the same deficit again. Only those:
     // a buy planned to run at once is held a moment later, and is read from the confirmed buys like before.
     for (const e of this.store.executionsByStatus(["pending", "quoted", "simulated"])) {
-      if (e.strategyId !== s.id || e.notBefore === null || e.assetOut === null) continue;
+      if (e.strategyId !== s.id || e.notBefore === null || e.assetOut === null || (s.lane && e.chain !== s.chain)) continue;
       const v = await this.prices.valueUsd(s.chain, e.assetIn, BigInt(e.amountIn)).catch(() => null);
       out.set(e.assetOut, (out.get(e.assetOut) ?? 0) + (v ?? 0));
     }
@@ -1000,13 +1041,14 @@ export class BatchScheduler {
    * A one-time run's plan: the batch the strategy's rules make of `credit` alone (money of the wallet not yet in the pot), as a run
    * forced now (schedule and minimum batch skipped; fee limit, set-aside tokens and, unless the owner forced it, the US session kept).
    */
-  async planRun(s: StrategyRow, credit: CreditRow, ownerForced: boolean): Promise<BatchPlan | string> {
+  async planRun(strategy: StrategyRow, credit: CreditRow, ownerForced: boolean): Promise<BatchPlan | string> {
+    const s = this.primaryLane(strategy);
     return this.plan(s, await this.potOf(s, [credit], false), true, ownerForced);
   }
 
   /** Commits a one-time run's plan as one batch; its buys carry the run's id (they run even while the strategy is off). */
-  commitRun(s: StrategyRow, plan: BatchPlan, runId: string, ownerForced: boolean, mode: "paper" | "live"): { batchId: string; ids: string[] } {
-    return this.commitBatch(s, false, plan, ownerForced, { id: runId, mode });
+  commitRun(strategy: StrategyRow, plan: BatchPlan, runId: string, ownerForced: boolean, mode: "paper" | "live"): { batchId: string; ids: string[] } {
+    return this.commitBatch(this.primaryLane(strategy), false, plan, ownerForced, { id: runId, mode });
   }
 
   private commit(s: StrategyRow, group: PotGroup, plan: BatchPlan, forced: boolean): string[] {
@@ -1035,9 +1077,10 @@ export class BatchScheduler {
     this.store.transaction(() => {
       // An edit of the basket can land while the plan waits for prices and fees. Buys planned from the old basket would then
       // include a token that was just taken out (and slip past the cleanup of unsigned buys), so the plan starts over.
-      if (JSON.stringify(this.store.getBasket(plan.basketId)?.items) !== plan.basketItems) throw new Error("Basket changed while planning; will retry");
-      // The same for the strategy's own configuration: a batch is never written down for settings that no longer hold.
-      const current = this.store.getStrategy(s.id);
+      if (JSON.stringify(laneBasket(this.store, s, plan.basketId)?.items) !== plan.basketItems) throw new Error("Basket changed while planning; will retry");
+      // The same for the strategy's own configuration: a batch is never written down for settings that no longer hold. A lane is
+      // compared as the lane it is: the strategy's stored row is not what the lane's plan was made on.
+      const current = refreshLane(this.store, s);
       if (!current || configFingerprint(this.store, current) !== configFingerprint(this.store, s))
         throw new Error("Strategy changed while planning; will retry");
       const reservedCredits = [...plan.reserved.values()].flat();
@@ -1048,8 +1091,9 @@ export class BatchScheduler {
       );
       if (taken !== spent.length) throw new Error("Pot changed while planning; will retry");
       // Read and written inside the transaction: a buy sent back to the pot meanwhile has added to it (oweReturned).
-      if (plan.owed === "clear") writeOwed(this.store, s.id, new Map());
-      else if (plan.owed) writeOwed(this.store, s.id, owedAfter(plan.owed, plan.legs, readOwed(this.store, s.id)));
+      // Per lane: another lane's debts are not this plan's to clear.
+      if (plan.owed === "clear") writeOwed(this.store, laneKey(s), new Map());
+      else if (plan.owed) writeOwed(this.store, laneKey(s), owedAfter(plan.owed, plan.legs, readOwed(this.store, laneKey(s))));
       const pot = new Map(plan.pot);
       const boughtAs = (token: string) => plan.substitutes?.get(token) ?? token;
       if (plan.gasTopUp) pot.set(plan.gasTopUp.asset, pot.get(plan.gasTopUp.asset)! - plan.gasTopUp.amount);
@@ -1076,6 +1120,8 @@ export class BatchScheduler {
           ...(reservedCredits.length ? { reservedSpent: reservedCredits.map((c) => ({ token: c.reservedFor, asset: c.asset, amount: c.amount })) } : {}),
           configFingerprint: configFingerprint(this.store, s),
           allocationFingerprint: allocationFingerprint(this.store, s),
+          // The chain of a lane other than the strategy's own: its interval runs apart from the primary lane's.
+          ...(isRemoteLane(s) ? { lane: s.chain } : {}),
         },
       });
       if (plan.gasTopUp) {

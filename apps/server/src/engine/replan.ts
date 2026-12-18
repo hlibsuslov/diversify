@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { normalizeAsset, pricingPolicyOf, type ExecutionStatus } from "@diversify/shared";
+import { itemChain, normalizeAsset, pricingPolicyOf, type ChainKey, type ExecutionStatus } from "@diversify/shared";
 import type { CreditRow, ExecutionRow, Store, StrategyRow } from "../db/store.ts";
 import { isPotFunded, settleUnspent } from "./settlement.ts";
 
@@ -47,8 +47,15 @@ function canonical(v: unknown): string {
 function basketsOf(store: Store, s: StrategyRow) {
   return basketIds(s).map((id) => {
     const b = store.getBasket(id);
-    // Alternatives are listed only where an item has some, so a basket without them keeps the fingerprint it always had.
-    return { id, items: b ? b.items.map((i) => (i.alternatives?.length ? [i.token, i.weightBps, i.alternatives] : [i.token, i.weightBps])) : null };
+    // Alternatives and a chain are listed only where an item has them, so a basket without keeps the fingerprint it always had.
+    // The whole basket, whichever lane asks: an edit of any chain's items replans every lane.
+    const row = (i: NonNullable<typeof b>["items"][number]) => {
+      const out: unknown[] = [i.token, i.weightBps];
+      if (i.alternatives?.length || i.chain) out.push(i.alternatives ?? []);
+      if (i.chain) out.push(i.chain);
+      return out;
+    };
+    return { id, items: b ? b.items.map(row) : null };
   });
 }
 
@@ -58,17 +65,28 @@ function basketsOf(store: Store, s: StrategyRow) {
  * change of how buys are made (fees, priority, slippage, venue, delivery, limits) changes configFingerprint only.
  */
 export function allocationFingerprint(store: Store, s: StrategyRow): string {
-  const relevant = { allocation: s.allocation, baskets: basketsOf(store, s), unavailableFunds: s.unavailableFunds, walletId: s.walletId };
+  const relevant = {
+    allocation: s.allocation,
+    baskets: basketsOf(store, s),
+    unavailableFunds: s.unavailableFunds,
+    walletId: s.primary?.walletId ?? s.walletId,
+  };
   return createHash("sha256").update(canonical(relevant)).digest("hex").slice(0, 16);
 }
 
-/** The tokens the strategy's baskets list now, alternatives included. */
+/** A token as one set holds it: its chain and its address, since an address means a token only on its chain. */
+const tokenKey = (chain: ChainKey, token: string) => `${chain}:${normalizeAsset(chain, token)}`;
+
+/** The tokens the strategy's baskets list now on every chain, alternatives included, as tokenKey makes them. */
 function basketTokens(store: Store, s: StrategyRow): Set<string> {
   const out = new Set<string>();
   for (const id of basketIds(s)) {
-    for (const i of store.getBasket(id)?.items ?? []) {
-      out.add(normalizeAsset(s.chain, i.token));
-      for (const a of i.alternatives ?? []) out.add(normalizeAsset(s.chain, a));
+    const basket = store.getBasket(id);
+    if (!basket) continue;
+    for (const i of basket.items) {
+      const chain = itemChain(i, basket);
+      out.add(tokenKey(chain, i.token));
+      for (const a of i.alternatives ?? []) out.add(tokenKey(chain, a));
     }
   }
   return out;
@@ -81,13 +99,14 @@ function basketTokens(store: Store, s: StrategyRow): Set<string> {
 function stillOwed(
   store: Store,
   s: StrategyRow,
+  chain: ChainKey,
   batchId: string | null,
   token: string,
   allocation: string,
   tokens = basketTokens(store, s),
   config = () => configFingerprint(store, s),
 ): boolean {
-  if (!tokens.has(normalizeAsset(s.chain, token))) return false;
+  if (!tokens.has(tokenKey(chain, token))) return false;
   if (!batchId) return true;
   const b = store.getBatch(batchId);
   if (!b) return true;
@@ -101,7 +120,8 @@ function stillOwed(
 /** Whether a retired buy's money goes back free (its token is no longer owed it) or stays kept for its token. */
 export function retiredMoneyIsFree(store: Store, s: StrategyRow, e: ExecutionRow, allocation = allocationFingerprint(store, s)): boolean {
   const token = typeof e.params.legToken === "string" ? e.params.legToken : e.assetOut;
-  return !token || !stillOwed(store, s, e.batchId, token, allocation);
+  // The chain the buy was made on: a lane's buy is judged against its own chain's tokens.
+  return !token || !stillOwed(store, s, e.chain, e.batchId, token, allocation);
 }
 
 export function configFingerprint(store: Store, s: StrategyRow): string {
@@ -125,12 +145,13 @@ export function configFingerprint(store: Store, s: StrategyRow): string {
     feePolicy: s.feePolicy === "individual" ? undefined : s.feePolicy,
     maxLegFeePct: s.maxLegFeePct ?? undefined,
     feeLevel: s.feeLevel,
-    dex: s.dex,
+    dex: s.primary?.dex ?? s.dex,
     slippageBps: s.slippageBps,
     minTradeUsd: s.minTradeUsd,
     maxTradeUsd: s.maxTradeUsd,
-    walletId: s.walletId,
-    destination: s.destination,
+    // The strategy's own wallet and destination, whichever lane computes it: one configuration, one fingerprint.
+    walletId: s.primary?.walletId ?? s.walletId,
+    destination: s.primary?.destination ?? s.destination,
   };
   return createHash("sha256").update(canonical(relevant)).digest("hex").slice(0, 16);
 }
@@ -174,7 +195,11 @@ function originBatch(store: Store, c: CreditRow): string | null {
 export function staleReservations(store: Store, s: StrategyRow, credits: CreditRow[], allocation = allocationFingerprint(store, s)): CreditRow[] {
   const tokens = basketTokens(store, s);
   const config = configFingerprint(store, s);
-  return credits.filter((c) => c.reservedFor !== null && !stillOwed(store, s, originBatch(store, c), c.reservedFor, allocation, tokens, () => config));
+  // Each credit on its own wallet's chain: a strategy with lanes keeps money for tokens on several chains.
+  const chainOf = (c: CreditRow) => store.getWallet(c.walletId)?.chain ?? s.chain;
+  return credits.filter(
+    (c) => c.reservedFor !== null && !stillOwed(store, s, chainOf(c), originBatch(store, c), c.reservedFor, allocation, tokens, () => config),
+  );
 }
 
 /** An unsigned pot buy planned with an earlier configuration. */

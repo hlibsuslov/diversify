@@ -3,7 +3,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { laneCoinAddress, type Basket, type ChainKey, type Strategy, type Wallet } from "@diversify/shared";
 import type { FastifyInstance } from "fastify";
+import { vi } from "vitest";
 import { buildServer } from "../../src/api/http.ts";
+import type { ChainDriver } from "../../src/chains/types.ts";
 import { createApp, type App } from "../../src/app.ts";
 import { loadConfig } from "../../src/config.ts";
 import type { DepositRow, WalletRow } from "../../src/db/store.ts";
@@ -120,4 +122,28 @@ export function depositOf(app: App, wallet: Pick<WalletRow, "id" | "chain">, ass
   });
   if (!row) throw new Error("deposit already known");
   return row;
+}
+
+/**
+ * Makes Ethereum and BNB Smart Chain answer the scheduler without a network: a wallet with plenty of the coin, a fee of nothing
+ * worth counting, stablecoins at $1 with 6 decimals, any other token at $10 with 18, the coin at $2,000. Call it after the
+ * strategies exist (wallet derivation needs the real drivers).
+ */
+export function stubLaneChains(app: App): void {
+  const real = app.chains.get.bind(app.chains);
+  const fake = (chain: ChainKey) =>
+    ({
+      kind: "evm",
+      getBalance: async () => 10n ** 20n,
+      estimateSwapFee: async () => 1_000n,
+      estimateApprovalFee: async () => 500n,
+      isValidAddress: (a: string) => /^0x[0-9a-fA-F]{40}$/.test(a),
+      addressFromSecret: (k: Uint8Array) => real(chain).addressFromSecret(k),
+    }) as unknown as ChainDriver;
+  vi.spyOn(app.chains, "get").mockImplementation((chain) => (chain === "ethereum" || chain === "bsc" ? fake(chain) : real(chain)));
+  vi.spyOn(app.prices, "valueUsd").mockImplementation(async (chain, asset, amount) => {
+    if (asset === "native") return (Number(amount) / 1e18) * 2_000;
+    const stable = laneCoinAddress(chain, "USDC") === asset || laneCoinAddress(chain, "USDT") === asset;
+    return stable ? Number(amount) / 1e6 : (Number(amount) / 1e18) * 10;
+  });
 }
