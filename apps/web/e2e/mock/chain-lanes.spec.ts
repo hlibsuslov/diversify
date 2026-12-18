@@ -1,3 +1,4 @@
+import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "../support/fixtures.ts";
 import { chooseStrategySection } from "../support/app.ts";
 import { basketRow } from "../support/basket.ts";
@@ -196,8 +197,7 @@ test("a new strategy on a basket across chains gets an address for each chain, l
   await dialog.getByRole("combobox", { name: new RegExp(`^${t("strategies.allocation.basket")}`) }).click();
   await page.getByRole("option", { name: "Gold and Visa" }).click();
   await chooseStrategySection(dialog, "destination");
-  await dialog.getByRole("combobox", { name: t("strategies.destination.sendTo") }).click();
-  await page.getByRole("option", { name: /^Cold storage \(Ledger\)/ }).click();
+  await pickFamilyAddresses(page, dialog);
   await dialog.getByRole("button", { name: t("strategies.dialog.create") }).click();
 
   const saved = page.getByRole("dialog", { name: "E2E lanes" });
@@ -205,4 +205,93 @@ test("a new strategy on a basket across chains gets an address for each chain, l
   await expect(saved.getByRole("region", { name: "Ethereum · BNB Smart Chain" })).toBeVisible();
   await expect(saved.getByRole("region", { name: "Solana", exact: true })).toBeVisible();
   await expect(saved.getByText(t("strategies.lanes.splitNote"))).toBeVisible();
+});
+
+// Delivery per chain family (docs/CHAIN_LANES.md, "Delivery and withdrawals"): each lane sends what it buys on its own chain to an
+// address of its family, so a forwarding strategy asks for one address per family and the EVM one must be saved for both its chains.
+const COLD = "0x5ad3b8e1c72f94a06db3e5c1f8a790d24b6c3e1f";
+const EVM_FAMILY = "Ethereum · BNB Smart Chain";
+
+/** The EVM address from the book (saved for Ethereum only) is saved for BNB Smart Chain too, then the Solana address is picked. */
+async function pickFamilyAddresses(page: Page, dialog: Locator): Promise<void> {
+  await dialog.getByRole("combobox", { name: EVM_FAMILY, exact: true }).click();
+  await page.getByRole("option", { name: /^Cold storage \(Ledger\)/ }).click();
+  await dialog.getByRole("button", { name: t("strategies.destination.addFor", { chain: "BNB Smart Chain" }) }).click();
+  const add = page.getByRole("dialog", { name: t("wallets.addDest.title") });
+  await add.getByLabel(t("wallets.addDest.name"), { exact: true }).fill("Cold storage (BNB)");
+  await add.getByLabel(t("wallets.addDest.address"), { exact: true }).fill(COLD);
+  await add.getByLabel(t("wallets.addDest.confirmLabel"), { exact: true }).fill(COLD.slice(-4));
+  await add.getByLabel(t("wallets.addDest.password"), { exact: true }).fill("a master password");
+  await add.getByRole("button", { name: t("wallets.addDest.title") }).click();
+  await expect(add).toBeHidden();
+  await expect(dialog.getByRole("button", { name: t("strategies.destination.addFor", { chain: "BNB Smart Chain" }) })).toHaveCount(0);
+
+  await dialog.getByRole("combobox", { name: "Solana", exact: true }).click();
+  await page.getByRole("option", { name: /^Phantom \(Solana\)/ }).click();
+}
+
+test("destination: a basket across chain families takes one address per family, saved for each of its chains, and Save waits for them", async ({ page }) => {
+  await page.goto("/strategies");
+  await page.getByRole("button", { name: LANES, exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: LANES });
+  await dialog.getByRole("tab", { name: t("strategies.dialog.tabSettings") }).click();
+  await chooseStrategySection(dialog, "destination");
+  await dialog
+    .getByRole("radiogroup", { name: t("strategies.destination.aria") })
+    .getByRole("radio", { name: t("strategies.destination.forwardShort") })
+    .click();
+
+  await test.step("one picker per family replaces the single one; Save names what is missing", async () => {
+    await expect(dialog.getByRole("combobox", { name: t("strategies.destination.sendTo") })).toHaveCount(0);
+    const evm = dialog.getByRole("combobox", { name: EVM_FAMILY, exact: true });
+    const solana = dialog.getByRole("combobox", { name: "Solana", exact: true });
+    await dialog.getByRole("button", { name: t("strategies.dialog.saveChanges") }).click();
+    await expect(dialog.getByText(t("strategies.errors.forward"))).toBeVisible();
+    await expect(dialog.getByText(t("strategies.errors.forwardFamily", { chains: "Solana" }))).toBeVisible();
+    await expect(evm).toHaveAttribute("aria-invalid", "true");
+    await expect(solana).toHaveAttribute("aria-invalid", "true");
+    await expect(page.getByText(t("strategies.dialog.updated"))).toBeHidden();
+  });
+
+  await test.step("an address saved for Ethereum only is not enough for BNB Smart Chain: Save says where it is still missing", async () => {
+    await dialog.getByRole("combobox", { name: EVM_FAMILY, exact: true }).click();
+    // Solana's own addresses are not offered for an EVM family.
+    await expect(page.getByRole("option", { name: /^Phantom/ })).toHaveCount(0);
+    await page.getByRole("option", { name: /^Cold storage \(Ledger\)/ }).click();
+    await dialog.getByRole("button", { name: t("strategies.dialog.saveChanges") }).click();
+    await expect(dialog.getByText(t("strategies.errors.forwardAlso", { chain: "BNB Smart Chain" }))).toBeVisible();
+  });
+
+  await test.step("saving it for BNB Smart Chain too and picking Solana's address lets Save through", async () => {
+    await pickFamilyAddresses(page, dialog);
+    await dialog.getByRole("button", { name: t("strategies.dialog.saveChanges") }).click();
+    await expect(page.getByText(t("strategies.dialog.updated"))).toBeVisible();
+  });
+
+  const card = page.locator("[data-slot=card]").filter({ has: page.getByRole("button", { name: LANES, exact: true }) });
+  await test.step("the card names the first address and counts the other; the overview names each with the chains it serves", async () => {
+    await expect(card.getByRole("list", { name: t("strategies.cards.rules") })).toContainText(`${t("strategies.destination.sendTo")} Cold storage (Ledger)`);
+    await expect(card.getByRole("list", { name: t("strategies.cards.rules") })).toContainText("+1");
+    await page.getByRole("button", { name: LANES, exact: true }).click();
+    const reopened = page.getByRole("dialog", { name: LANES });
+    await reopened.getByRole("tab", { name: t("strategies.dialog.tabOverview") }).click();
+    const delivery = reopened.getByRole("region", { name: t("strategies.destination.title") });
+    await expect(delivery.getByText(EVM_FAMILY, { exact: true })).toBeVisible();
+    await expect(delivery.getByText("Cold storage (Ledger)")).toBeVisible();
+    await expect(delivery.getByText("Solana", { exact: true })).toBeVisible();
+    await expect(delivery.getByText("Phantom (Solana)")).toBeVisible();
+  });
+
+  await test.step("holding needs no address of either family", async () => {
+    const reopened = page.getByRole("dialog", { name: LANES });
+    await reopened.getByRole("tab", { name: t("strategies.dialog.tabSettings") }).click();
+    await chooseStrategySection(reopened, "destination");
+    await reopened
+      .getByRole("radiogroup", { name: t("strategies.destination.aria") })
+      .getByRole("radio", { name: t("strategies.destination.holdShort") })
+      .click();
+    await reopened.getByRole("button", { name: t("strategies.dialog.saveChanges") }).click();
+    await expect(page.getByText(t("strategies.dialog.updated"))).toBeVisible();
+    await expect(card.getByRole("list", { name: t("strategies.cards.rules") })).toContainText(t("strategies.destination.hold"));
+  });
 });
