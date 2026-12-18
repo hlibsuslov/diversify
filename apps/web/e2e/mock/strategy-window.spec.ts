@@ -1,5 +1,5 @@
 import type { Locator, Page } from "@playwright/test";
-import { chooseStrategySection } from "../support/app.ts";
+import { chooseStrategySection, createStrategy } from "../support/app.ts";
 import { expect, test } from "../support/fixtures.ts";
 import { t } from "../support/i18n.ts";
 
@@ -190,7 +190,7 @@ test("a new strategy saved without a basket marks What to buy and the list jumps
     .first()
     .click();
   const dialog = page.getByRole("dialog", { name: t("strategies.dialog.newTitle") });
-  await dialog.getByRole("button", { name: t("strategies.dialog.create") }).click();
+  await createStrategy(dialog);
   // The first group with a problem opens by itself, and the list marks it.
   const sections = dialog.getByRole("navigation", { name: t("strategies.form.sections") });
   const buy = sections.getByRole("button", { name: `${t("strategies.allocation.title")}, ${t("strategies.form.hasError")}` });
@@ -229,7 +229,7 @@ test.describe("where a new strategy sends its purchases", () => {
     await dialog.getByRole("combobox", { name: new RegExp(`^${t("strategies.allocation.basket")}`) }).click();
     await page.getByRole("option", { name: /^Blue chips/ }).click();
     // Save opens the group with the problem and focuses its field.
-    await dialog.getByRole("button", { name: t("strategies.dialog.create") }).click();
+    await createStrategy(dialog);
     await expect(dialog.getByText(t("strategies.errors.forward"))).toBeVisible();
     await expect(picker).toBeFocused();
     await expect(picker).toHaveAttribute("aria-invalid", "true");
@@ -263,7 +263,7 @@ test.describe("where a new strategy sends its purchases", () => {
     await chooseStrategySection(dialog, "destination");
     const picker = dialog.getByRole("combobox", { name: t("strategies.destination.sendTo") });
     await expect(picker).toHaveText(t("strategies.destination.choose"));
-    await dialog.getByRole("button", { name: t("strategies.dialog.create") }).click();
+    await createStrategy(dialog);
     await expect(dialog.getByText(t("strategies.errors.forward"))).toBeVisible();
     await expect(picker).toBeFocused();
     await expect(page.getByText(t("strategies.dialog.created"))).toBeHidden();
@@ -278,7 +278,7 @@ test.describe("where a new strategy sends its purchases", () => {
       forwardTo: "0x1111111111111111111111111111111111111111",
     });
     const picker = dialog.getByRole("combobox", { name: t("strategies.destination.sendTo") });
-    await dialog.getByRole("button", { name: t("strategies.dialog.create") }).click();
+    await createStrategy(dialog);
     await expect(dialog.getByText(t("strategies.errors.forwardChain"))).toBeVisible();
     await expect(picker).toBeFocused();
     await expect(page.getByText(t("strategies.dialog.created"))).toBeHidden();
@@ -298,7 +298,7 @@ test.describe("where a new strategy sends its purchases", () => {
     await page.getByRole("option", { name: /^Exchange deposit/ }).click();
     await expect(picker).toContainText("Exchange deposit");
 
-    await dialog.getByRole("button", { name: t("strategies.dialog.create") }).click();
+    await createStrategy(dialog);
     await expect(page.getByText(t("strategies.dialog.created"))).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(created(page)).toContainText(`${t("strategies.destination.sendTo")} Exchange deposit`);
@@ -319,7 +319,7 @@ test.describe("where a new strategy sends its purchases", () => {
     // The delivery way only exists for an address.
     await expect(delivery).toBeHidden();
 
-    await dialog.getByRole("button", { name: t("strategies.dialog.create") }).click();
+    await createStrategy(dialog);
     await expect(page.getByText(t("strategies.dialog.created"))).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(created(page)).toContainText(t("strategies.destination.hold"));

@@ -1,5 +1,5 @@
 import type { Execution, Wallet } from "@diversify/shared";
-import { chooseStrategySection, expectCurrentPage, goTo, openAccountMenu } from "../support/app.ts";
+import { chooseStrategySection, createStrategy, expectCurrentPage, goTo, openAccountMenu } from "../support/app.ts";
 import { basketRow, pickToken } from "../support/basket.ts";
 import { t } from "../support/i18n.ts";
 import { finishFirstRun } from "../support/setup.ts";
@@ -104,7 +104,7 @@ test("owner: sign-in, vault, strategy, deposits, emergency stop, lock and sign-o
       .getByRole("radiogroup", { name: t("strategies.destination.aria") })
       .getByRole("radio", { name: t("strategies.destination.holdShort") })
       .click();
-    await dialog.getByRole("button", { name: t("strategies.dialog.create") }).click();
+    await createStrategy(dialog);
     const saved = page.getByRole("dialog", { name: STRATEGY });
     await expect(saved.getByRole("switch", { name: t("home.brief.start", { name: STRATEGY }) })).not.toBeChecked();
     await page.keyboard.press("Escape");

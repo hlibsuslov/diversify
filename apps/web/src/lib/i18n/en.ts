@@ -1569,6 +1569,21 @@ export const en = {
     },
     glance: { whyWaiting: "Why it waits", toGo: "{amount} to go" },
     form: { next: "Next: {section}", sections: "Settings sections", general: "General", edited: "edited", hasError: "needs attention" },
+    wizard: {
+      stepOf: "Step {step} of {total}",
+      name: "Name",
+      review: "Review",
+      optional: "Optional",
+      back: "Back",
+      edit: "Edit",
+      fix: "Fix",
+      editStep: "Edit {step}",
+      fixStep: "Fix {step}",
+      defaults: "Defaults",
+      newAddressOn: "New address on {chain}",
+      startsPaused: "Starts paused: switch it on under Deposits, or later from its card.",
+      startsCollecting: "Starts collecting deposits as soon as it is created.",
+    },
   },
   liquidity: {
     status: {

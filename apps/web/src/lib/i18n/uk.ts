@@ -1571,6 +1571,21 @@ export const uk: typeof en = {
     },
     glance: { whyWaiting: "Чому чекає", toGo: "ще {amount}" },
     form: { next: "Далі: {section}", sections: "Розділи налаштувань", general: "Загальні", edited: "змінено", hasError: "потребує уваги" },
+    wizard: {
+      stepOf: "Крок {step} з {total}",
+      name: "Назва",
+      review: "Перевірка",
+      optional: "Додатково",
+      back: "Назад",
+      edit: "Змінити",
+      fix: "Виправити",
+      editStep: "Змінити: {step}",
+      fixStep: "Виправити: {step}",
+      defaults: "За замовчуванням",
+      newAddressOn: "Нова адреса в {chain}",
+      startsPaused: "Стартує на паузі: увімкніть у «Депозити» або пізніше з картки.",
+      startsCollecting: "Почне збирати депозити одразу після створення.",
+    },
   },
   liquidity: {
     status: {

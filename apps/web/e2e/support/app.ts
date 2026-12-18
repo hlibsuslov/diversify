@@ -49,3 +49,9 @@ export async function chooseStrategySection(dialog: Locator, section: StrategySe
     await dialog.getByRole("navigation", { name: label }).locator(`button[value="${section}"]`).click();
   }
 }
+
+/** Creates a new strategy the way the window allows it: from its last step, Review. */
+export async function createStrategy(dialog: Locator, locale: Locale = "en"): Promise<void> {
+  await chooseStrategySection(dialog, "review", locale);
+  await dialog.getByRole("button", { name: t("strategies.dialog.create", undefined, locale) }).click();
+}
