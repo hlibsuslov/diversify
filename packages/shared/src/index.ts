@@ -22,3 +22,5 @@ export * from "./lanes.ts";
 export * from "./lane-routes.ts";
 export * from "./placement.ts";
 export * from "./liquidity.ts";
+export * from "./redact.ts";
+export * from "./error-codes.ts";

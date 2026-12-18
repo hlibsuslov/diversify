@@ -64,8 +64,9 @@ Public API (kept small for MCP, #68):
 
 ### Classification
 
-Rules are ordered, first match wins: the engine's code first (it was taken from the structured error: HTTP status, Jupiter or
-Kyber code, the failing program), then the text. Examples, all from real errors in the code and tests:
+Rules are ordered, first match wins: provider- and program-specific texts first (`Jupiter ... 429` is the provider's limit,
+even though the engine's RPC reading of the same error says `RPC_RATE_LIMITED`), then the engine's own code (taken from the
+structured error: HTTP status, Jupiter or Kyber code, the failing program, a buy check), then generic texts, else `DVF-GEN-000`. Examples, all from real errors in the code and tests:
 
 | Input | Code |
 |---|---|
