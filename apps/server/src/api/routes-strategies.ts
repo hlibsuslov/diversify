@@ -36,6 +36,8 @@ import {
   type LaneOwed,
   type StrategyState,
 } from "@diversify/shared";
+import { isAddress } from "viem";
+import { isValidSolanaAddress } from "../chains/solana/keys.ts";
 import type { FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { App } from "../app.ts";
@@ -176,9 +178,14 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
           "Add the address in the destination settings, or set the destination to hold.",
         );
       }
-      // A chain this server doesn't run is refused with its lane's wallet (ensureLaneWallets).
-      if (!app.chains.enabled(chain)) continue;
-      if (!app.chains.get(chain).isValidAddress(address)) throw new HttpError(400, "bad_destination", `Invalid destination address for ${CHAINS[chain].name}`);
+      // A lane can outlive its chain being turned off here: its address is checked all the same, without the chain's driver, so
+      // turning the chain back on can't leave its buys waiting on an address the executor refuses.
+      const valid = app.chains.enabled(chain)
+        ? app.chains.get(chain).isValidAddress(address)
+        : addressFamily(chain) === "solana"
+          ? isValidSolanaAddress(address)
+          : isAddress(address);
+      if (!valid) throw new HttpError(400, "bad_destination", `Invalid destination address for ${CHAINS[chain].name}`);
       assertInAddressBook(app.store, chain, address);
     }
   };

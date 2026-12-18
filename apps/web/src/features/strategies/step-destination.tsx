@@ -1,5 +1,5 @@
 import { ZapIcon } from "lucide-react";
-import type { ChainKey, DeliveryPolicy } from "@diversify/shared";
+import { CHAINS, type ChainKey, type DeliveryPolicy } from "@diversify/shared";
 import { SegmentedControl, SegmentedControlItem } from "@/components/ui/segmented-control";
 import { Notice } from "@/components/common/notice";
 import { useT } from "@/lib/i18n";
@@ -26,6 +26,10 @@ interface Props {
 export function StepDestination({ chain, draft, errors, onChange, families = [] }: Props) {
   const t = useT();
   const forward = draft.destMode === "forward";
+  // An address not saved yet for another chain of its family: the picker's "Add for <chain>" says it and fixes it, so the row
+  // keeps its red outline without repeating the same thing in words.
+  const shownError = (error: string | undefined, alsoOn: readonly ChainKey[]) =>
+    alsoOn.some((c) => error === t("strategies.errors.forwardAlso", { chain: CHAINS[c].name })) ? undefined : error;
   return (
     <Decision
       id={sectionId("destination")}
@@ -49,8 +53,9 @@ export function StepDestination({ chain, draft, errors, onChange, families = [] 
             families.map((f) => {
               const field = familyField(f);
               const id = `s-forward-${f.family}`;
+              const error = shownError(errors[field], f.chains.slice(1));
               return (
-                <SettingRow key={f.family} id={id} label={familyLabel(f)} error={errors[field]} layout="stack">
+                <SettingRow key={f.family} id={id} label={familyLabel(f)} error={error} layout="stack">
                   <DestinationPicker
                     id={id}
                     chain={f.chains[0]}
@@ -58,13 +63,18 @@ export function StepDestination({ chain, draft, errors, onChange, families = [] 
                     value={draft[field]}
                     onChange={(address) => onChange({ [field]: address })}
                     invalid={Boolean(errors[field])}
-                    describedBy={describedBy(id, Boolean(errors[field]), false)}
+                    describedBy={describedBy(id, Boolean(error), false)}
                   />
                 </SettingRow>
               );
             })
           ) : (
-            <SettingRow id="s-forward" label={t("strategies.destination.sendTo")} error={errors.forwardTo} layout="stack">
+            <SettingRow
+              id="s-forward"
+              label={t("strategies.destination.sendTo")}
+              error={shownError(errors.forwardTo, families[0]?.chains.slice(1) ?? [])}
+              layout="stack"
+            >
               <DestinationPicker
                 id="s-forward"
                 chain={chain}
@@ -72,7 +82,7 @@ export function StepDestination({ chain, draft, errors, onChange, families = [] 
                 value={draft.forwardTo}
                 onChange={(forwardTo) => onChange({ forwardTo })}
                 invalid={Boolean(errors.forwardTo)}
-                describedBy={describedBy("s-forward", Boolean(errors.forwardTo), false)}
+                describedBy={describedBy("s-forward", Boolean(shownError(errors.forwardTo, families[0]?.chains.slice(1) ?? [])), false)}
               />
             </SettingRow>
           )}

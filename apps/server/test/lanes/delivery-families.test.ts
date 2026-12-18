@@ -163,6 +163,24 @@ describe("a strategy that forwards, with a basket across chain families", () => 
     expect(res.status).toBe(200);
   });
 
+  it("checks the address of a lane whose chain this server doesn't run now, so turning it back on can't strand buys", async () => {
+    await withSeed(rig);
+    const eth = await deriveWallet(rig, "ethereum");
+    const basket = await ethBsc();
+    const created = await rig.call<{ id: string }>("POST", "/api/strategies", strategyBody(eth.id, basket.id));
+    expect(created.status).toBe(200);
+    book(["ethereum", EVM_TO]);
+    const enabled = rig.app.chains.enabled.bind(rig.app.chains);
+    vi.spyOn(rig.app.chains, "enabled").mockImplementation((c) => c !== "bsc" && enabled(c));
+    const put = (destination: unknown) => rig.call<Err>("PUT", `/api/strategies/${created.body.id}`, strategyBody(eth.id, basket.id, { destination }));
+    const res = await put(forward());
+    expect(res.status).toBe(400);
+    expect(res.body.error).toBe("not_in_address_book");
+    expect(res.body.message).toMatch(/BNB Smart Chain/);
+    book(["ethereum", EVM_TO], ["bsc", EVM_TO]);
+    expect((await put(forward())).status).toBe(200);
+  });
+
   it("is refused a basket edit that adds a family it has no address for, and the edit is rolled back", async () => {
     await withSeed(rig);
     const eth = await deriveWallet(rig, "ethereum");

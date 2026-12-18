@@ -259,7 +259,10 @@ test("destination: a basket across chain families takes one address per family, 
     await expect(page.getByRole("option", { name: /^Phantom/ })).toHaveCount(0);
     await page.getByRole("option", { name: /^Cold storage \(Ledger\)/ }).click();
     await dialog.getByRole("button", { name: t("strategies.dialog.saveChanges") }).click();
-    await expect(dialog.getByText(t("strategies.errors.forwardAlso", { chain: "BNB Smart Chain" }))).toBeVisible();
+    // One way to say it: the row stays invalid and its "Add for BNB Smart Chain" is both the reason and the fix.
+    await expect(dialog.getByRole("combobox", { name: EVM_FAMILY, exact: true })).toHaveAttribute("aria-invalid", "true");
+    await expect(dialog.getByRole("button", { name: t("strategies.destination.addFor", { chain: "BNB Smart Chain" }) })).toBeVisible();
+    await expect(dialog.getByText(t("strategies.errors.forwardAlso", { chain: "BNB Smart Chain" }))).toBeHidden();
   });
 
   await test.step("saving it for BNB Smart Chain too and picking Solana's address lets Save through", async () => {
