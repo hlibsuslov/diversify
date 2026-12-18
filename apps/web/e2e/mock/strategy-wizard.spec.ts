@@ -66,7 +66,13 @@ test("a new strategy walks numbered steps, reads them back on Review and is crea
     await expect(dialog.getByText(t("strategies.wizard.startsPaused"))).toBeVisible();
     await dialog.getByRole("button", { name: t("strategies.dialog.create") }).click();
     await expect(page.getByText(t("strategies.dialog.created"))).toBeVisible();
-    await expect(page.getByRole("dialog", { name: "E2E wizard" })).toBeVisible();
+    const saved = page.getByRole("dialog", { name: "E2E wizard" });
+    await expect(saved).toBeVisible();
+    // Saved, its settings open as any saved strategy's: on Deposits, with no steps and no Review.
+    await saved.getByRole("tab", { name: t("strategies.dialog.tabSettings") }).click();
+    const sections = saved.getByRole("navigation", { name: t("strategies.form.sections") });
+    await expect(sections.getByRole("button", { name: t("strategies.source.title"), exact: true })).toHaveAttribute("aria-current", "true");
+    await expect(sections.getByRole("button", { name: t("strategies.wizard.review") })).toHaveCount(0);
   });
 });
 

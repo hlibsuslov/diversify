@@ -316,8 +316,9 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
         setDraft(draftFromStrategy(result));
         setTouched(new Set());
         setAttempted(false);
-        // A new strategy needs funding first: show where to send it.
+        // A new strategy needs funding first: show where to send it. Its settings then open as a saved strategy's do.
         setTab("deposit");
+        setSettingsSection("source");
       } else {
         onClose();
       }
