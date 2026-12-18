@@ -310,7 +310,7 @@ function readTools(): Tool[] {
       name: "preview_batch",
       title: "Preview the next batch",
       description:
-        "Dry run with live quotes, on the strategy's current configuration (enabled or not): what it would buy with the money in its pot (per token: amount, target vs current weight, expected output, price impact, the executor's checks) and the estimated network fees, plus status (ready, waiting, empty), why it waits (blockingReasons: MARKET_CLOSED, SCHEDULE, ...) and the next check. A closed market is a normal waiting state, not an error. Nothing is executed.",
+        "Dry run with live quotes, on the strategy's current configuration (enabled or not): what it would buy with the money in its pot (per token: amount, target vs current weight, expected output, price impact, the executor's checks) and the estimated network fees, plus status (ready, waiting, empty), why it waits (blockingReasons: MARKET_CLOSED, SCHEDULE, ...) and the next check. A closed market is a normal waiting state, not an error. A strategy with a basket on several chains has one batch per chain: the top level is its own chain, `lanes` holds the others, each on its own wallet with its own legs, fees in that chain's coin, delivery address, status, why it waits and what is owed to it from deposits that landed on another chain. Nothing is executed.",
       inputSchema: { strategyId: idField("Strategy") },
       annotations: READ_ONLY,
       async run({ strategyId }, { api, resolveAssets }) {
@@ -326,12 +326,19 @@ function readTools(): Tool[] {
           }
           throw error;
         }
-        const lookup = await resolveAssets(
-          preview.legs.flatMap((l) => [
+        const lookup = await resolveAssets([
+          ...preview.legs.flatMap((l) => [
             { chain: strategy.chain, asset: l.assetIn },
             { chain: strategy.chain, asset: l.assetOut },
           ]),
-        );
+          // Another lane's legs are assets of that lane's chain.
+          ...(preview.lanes ?? []).flatMap((lane) =>
+            lane.legs.flatMap((l) => [
+              { chain: lane.chain, asset: l.assetIn },
+              { chain: lane.chain, asset: l.assetOut },
+            ]),
+          ),
+        ]);
         const status = preview.status
           ? `\nStatus: ${preview.status.toUpperCase()}${preview.waitingReason ? ` — ${untrusted(preview.waitingReason, 300)}` : ""}${preview.blockingReasons?.length ? ` [${preview.blockingReasons.join(", ")}]` : ""}${preview.nextCheckAt ? `; next check ${preview.nextCheckAt}` : ""}${preview.configurationVersion ? `; configuration v${preview.configurationVersion}` : ""}${preview.status === "waiting" && preview.legs.length ? ". The legs show the plan for information; they are not executable now." : ""}`
           : "";
