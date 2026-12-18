@@ -409,6 +409,12 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 
 ### Fixed
 
+- **A 20-token Solana batch took 45 minutes.** A pending transaction was sent once and again 15 s later; a loaded leader drops a
+  transaction it was handed once, so about half of the swaps and forwards missed their blockhash and were rebuilt, a minute lost
+  each time. Solana now sends the same signed transaction again at every look of the engine (1.5 s apart at least) until its
+  blockhash is gone, and the first send goes before scans at a shared RPC. The engine also starts a wallet's next execution as
+  soon as one ends (it waited a full 1.5 s tick between any two steps), and an RPC endpoint that rate limited is asked by
+  background scans at most every 200 ms for five minutes, so their 429s stop holding up the sends.
 - **Micro-buys refused for a fee they don't pay.** A forward was priced as a second swap: a $0.15 buy of a 20-token Solana basket was
   refused at "fee ~$0.0017, over 1%" while it paid $0.00115 (0.76%). A send is now priced as a transfer (Solana: exactly the signed
   variant's fee), and the planner counts it where the executor does, so preview and execution agree.
