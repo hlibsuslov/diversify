@@ -179,6 +179,92 @@
 - Бумажный режим расходует реальные зачисления так же, как бумажные покупки; включается только при `enabled` и `autoLanes`.
 - Удалён MCP-инструмент `resume_trading` (снимать kill switch может только владелец).
 
+## 2026-12-18 20:55 — Codex, codex/account-menu-redesign
+
+**Done**
+- Redesigned the Home Price watchlist as one dialog with ticker/name search across mainnets, popular tokens, prices, and removable followed-token chips. Network, issuer and address details distinguish matching listings. Existing browser storage and the limit of 12 followed listings are preserved. UI commit `d4d22fe`.
+- Verified keyboard selection, persisted entries, ambiguous USDC listings, and mobile removal. Passed 20 Playwright scenarios, 26 unit tests, Biome and the production build. Browser checks at 1074 and 360 px showed no console errors or horizontal overflow.
+
+**Next**
+- Include the UI commit from `codex/account-menu-redesign` in the combined PR. [Home preview](http://127.0.0.1:5200/).
+
+**Open questions**
+- None.
+
+## 2026-12-18 20:46 — Codex, codex/account-menu-redesign
+
+**Done**
+- Fixed the disappearing Solana network logo. The library reused SVG gradient IDs, so visible marks could reference a hidden icon at narrow widths. The shared Solana network mark now gives each instance its own paint definitions. UI commit `c1a1091`.
+- Verified the icon at 1074 px in light mode and 360 px in dark mode. The production build and 16 relevant Playwright scenarios passed.
+
+**Next**
+- Include the UI commit from `codex/account-menu-redesign` in the combined PR. [Wallets preview](http://127.0.0.1:5200/wallets).
+
+**Open questions**
+- None.
+
+## 2026-12-18 20:39 — Codex, codex/account-menu-redesign
+
+**Done**
+- Exposed the stored derivation path as a node above each seed-derived wallet. The tree and its network summary show the owner-selected primary return wallet independently from strategy deposit addresses. An empty legacy wallet stays visible if selected as primary.
+- Strategy deposit links use the strategy's explicit wallet assignment and any explicit additional network wallets in its response. Derivation paths describe key origin. The UI commit is `41efd67`.
+- Passed 16 Playwright mock/mobile scenarios, six wallet unit tests, Biome and the production build. Reassigning Primary updates both the branch and network summary without moving the strategy's deposit label. Verified at 1074 and 360 px in the browser.
+
+**Next**
+- Include the UI commit from `codex/account-menu-redesign` in the combined PR. [Wallets preview](http://127.0.0.1:5200/wallets).
+
+**Open questions**
+- None.
+
+## 2026-12-18 18:25 — Codex, codex/account-menu-redesign
+
+**Done**
+- Centered the Deposit content inside the saved strategy dialog, with natural scrolling on narrower screens. The QR, full address, network warning and fee controls stay available. Added a wrapping opportunity for long addresses on phones.
+- Added a read-only Wallet hierarchy in the middle of Wallets. It uses the existing key-source, network, wallet and strategy data, with collapsible source groups and links to existing wallet cards. UI commit `e95cf2a`.
+- Thirty relevant Playwright mock/mobile tests and the production build passed. Checked Wallets and Daily BNB DeFi Deposit in the browser at 1074 and 360 px with no horizontal overflow or console errors.
+
+**Next**
+- Include the UI commit from `codex/account-menu-redesign` in the combined PR. [Wallets preview](http://127.0.0.1:5200/wallets).
+
+**Open questions**
+- None.
+
+## 2026-12-18 18:18 — Codex, codex/account-menu-redesign
+
+**Done**
+- The Home purchases chart now moves its marker and guide directly along the plotted line. The tooltip shows the nearest day's date, purchases and cumulative amount. It stays horizontally within the chart and opens below the chart on narrow layouts. Touch retains the selected day until dismissal. UI commit `962a983`.
+- Verified fast pointer movement, touch selection and keyboard controls. Five Home status Playwright scenarios, Biome and the production build passed. At 1074 and 360 px the marker matched the pointer within 1 px, with no browser console errors.
+
+**Next**
+- Include the UI commit from `codex/account-menu-redesign` in the combined PR. [Home preview](http://127.0.0.1:5200/).
+
+**Open questions**
+- None.
+
+## 2026-12-18 18:13 — Codex, codex/account-menu-redesign
+
+**Done**
+- Replaced the System log filter panel with a one-line toolbar of Level and Category selects. Aligned log metadata in columns on desktop and let it wrap on phones. All event messages, repetition counts, redacted details and filter combinations remain available. UI commit `f5883c0`.
+- At 1074 × 646 px the toolbar shrank from 167 to 41 px and the first screen grew from five to nine complete entries. Verified 360 px dark mode, keyboard selection, detail disclosure, and no horizontal scrolling or console errors. The production build and 11 Activity/System log Playwright tests passed.
+
+**Next**
+- Include this change from `codex/account-menu-redesign` in the combined PR. [System log preview](http://127.0.0.1:5200/activity?log=1).
+
+**Open questions**
+- None.
+
+## 2026-12-18 18:02 — Codex, codex/account-menu-redesign
+
+**Done**
+- Centered Activity delivery statuses vertically with their action menus and kept the column aligned across rows. Restored a themed, borderless surface for top-right toasts with a soft shadow. UI commit `f342df2`.
+- All 10 Activity and Attention Playwright scenarios passed. Biome, web typecheck, and the production build passed. Browser checks at 1440 and 360 px showed no console errors.
+
+**Next**
+- Include the UI commit from `codex/account-menu-redesign` in the combined PR. Preview is running at http://127.0.0.1:5200/.
+
+**Open questions**
+- None.
+
 ## 2026-12-18 13:50 — Codex, codex/account-menu-redesign
 
 **Что сделано**

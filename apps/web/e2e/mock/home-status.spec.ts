@@ -41,6 +41,53 @@ test("the total bought leads, its last 30 days read point by point, then four fi
   await expect(status).not.toContainText("NaN");
 });
 
+test("the chart marker tracks fast pointer moves and the tooltip updates by day", async ({ page }) => {
+  await page.goto("/");
+  const chart = block(page).getByRole("img", { name: chartName });
+  await chart.scrollIntoViewIfNeeded();
+  await page.locator("#boot").waitFor({ state: "detached" });
+  const plot = (await chart.boundingBox())!;
+  const marker = chart.locator("[data-slot=trend-marker]");
+  const tip = chart.locator("[data-slot=trend-tooltip]");
+  async function moveTo(fraction: number) {
+    const x = plot.x + plot.width * fraction;
+    await page.mouse.move(x, plot.y + plot.height / 2);
+    await expect(tip).toBeVisible();
+    const point = (await marker.boundingBox())!;
+    expect(Math.abs(point.x + point.width / 2 - x)).toBeLessThanOrEqual(1);
+  }
+
+  await moveTo(0.17);
+  const earlyDay = await tip.textContent();
+  await moveTo(0.91);
+  await expect(tip).not.toHaveText(earlyDay ?? "");
+  const card = (await tip.boundingBox())!;
+  expect(card.x).toBeGreaterThanOrEqual(plot.x - 1);
+  expect(card.x + card.width).toBeLessThanOrEqual(plot.x + plot.width + 1);
+  await page.mouse.move(plot.x, plot.y + plot.height + 10);
+  await expect(tip).toBeHidden();
+});
+
+test.describe("the chart on a touch screen", () => {
+  test.use({ hasTouch: true, viewport: { width: 360, height: 740 } });
+
+  test("a tap keeps the point visible until the user taps away", async ({ page }) => {
+    await page.goto("/");
+    const chart = block(page).getByRole("img", { name: chartName });
+    await chart.scrollIntoViewIfNeeded();
+    await page.locator("#boot").waitFor({ state: "detached" });
+    const plot = (await chart.boundingBox())!;
+    const tip = chart.locator("[data-slot=trend-tooltip]");
+    await page.touchscreen.tap(plot.x + plot.width - 2, plot.y + plot.height / 2);
+    await expect(tip).toBeVisible();
+    const card = (await tip.boundingBox())!;
+    expect(card.x + card.width).toBeLessThanOrEqual(plot.x + plot.width + 1);
+    expect(card.y).toBeGreaterThan(plot.y + plot.height);
+    await page.touchscreen.tap(plot.x + plot.width / 2, plot.y - 15);
+    await expect(tip).toBeHidden();
+  });
+});
+
 test("an account that never bought: one calm line and the next step, no figures", async ({ page }) => {
   await page.goto("/?mock=empty");
   const status = block(page);

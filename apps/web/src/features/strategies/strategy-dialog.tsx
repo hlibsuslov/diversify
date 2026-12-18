@@ -466,7 +466,7 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
             <TabsContent value="overview" className="mt-0">
               <StrategyOverview strategy={current} baskets={baskets} previewOpen={previewOpen} onPreviewOpenChange={setPreviewOpen} dirty={dirty} />
             </TabsContent>
-            <TabsContent value="deposit" className="mt-0">
+            <TabsContent value="deposit" className="mt-0 min-h-full content-center data-[state=active]:grid">
               {current.lanes.length > 0 ? (
                 <LaneDeposits
                   lanes={current.lanes}

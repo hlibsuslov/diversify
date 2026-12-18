@@ -34,6 +34,28 @@ test("Home alerts share a single divider and fit their actions on a narrow scree
   await expect(held.getByRole("button", { name: t("home.held.releaseAll") })).toBeVisible();
 });
 
+test("a temporary toast has its own surface without a border", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 740 });
+  await page.addInitScript(() => localStorage.setItem("diversify-theme", "dark"));
+  await page.goto("/");
+  await page.getByRole("button", { name: t("home.held.cancelAll"), exact: true }).click();
+  await page
+    .getByRole("alertdialog")
+    .getByRole("button", { name: t("home.held.cancelConfirm"), exact: true })
+    .click();
+  const toast = page.locator("[data-sonner-toast]").filter({ hasText: tPlural("home.held.cancelled", 2) });
+  await expect(toast).toBeVisible();
+  await expect(toast).toHaveCSS("border-top-width", "0px");
+  const surfaces = await toast.evaluate((el) => ({
+    toast: getComputedStyle(el).backgroundColor,
+    page: getComputedStyle(document.body).backgroundColor,
+  }));
+  expect(surfaces.toast).not.toBe(surfaces.page);
+  expect(surfaces.toast).not.toBe("rgba(0, 0, 0, 0)");
+  await toast.getByRole("button", { name: "Close toast" }).click();
+  await expect(toast).toBeHidden();
+});
+
 test("confirmation tones share the compact surface and keep keyboard cancellation", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/");

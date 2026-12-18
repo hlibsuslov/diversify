@@ -113,6 +113,7 @@ export function DepositAddress({ wallet, triggerAssets, gasTopUp, tokens = 0, fo
   const network = chainShortName(wallet.chain);
   const networkId = useId();
   const riskId = useId();
+  const addressBreak = Math.ceil(wallet.address.length / 2);
   const [enlarged, setEnlarged] = useState(false);
   const qr = useRef<HTMLDivElement>(null);
   const copyArea = useRef<HTMLDivElement>(null);
@@ -125,7 +126,7 @@ export function DepositAddress({ wallet, triggerAssets, gasTopUp, tokens = 0, fo
   return (
     <div className="@container/deposit">
       <div className="grid min-w-0 items-start gap-y-5 @min-[46rem]/deposit:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] @min-[46rem]/deposit:gap-x-7 @min-[46rem]/deposit:gap-y-0">
-        <div className="flex min-w-0 flex-col gap-3 @min-[46rem]/deposit:col-start-2 @min-[46rem]/deposit:row-start-1 @min-[46rem]/deposit:border-s @min-[46rem]/deposit:ps-6">
+        <div className="flex min-w-0 flex-col gap-3 @min-[46rem]/deposit:col-start-2 @min-[46rem]/deposit:row-start-1 @min-[46rem]/deposit:self-stretch @min-[46rem]/deposit:border-s @min-[46rem]/deposit:ps-6">
           <div className="flex flex-col gap-1.5">
             <div className="flex items-center gap-2">
               <h3 id={networkId} className="flex items-center gap-2 text-base font-semibold">
@@ -158,7 +159,7 @@ export function DepositAddress({ wallet, triggerAssets, gasTopUp, tokens = 0, fo
         <section
           aria-label={t("strategies.deposit.title")}
           aria-describedby={`${networkId} ${riskId}`}
-          className="grid min-w-0 items-start gap-5 sm:grid-cols-[10rem_minmax(0,1fr)] sm:items-center @min-[46rem]/deposit:col-start-1 @min-[46rem]/deposit:row-span-2 @min-[46rem]/deposit:row-start-1 @min-[46rem]/deposit:grid-cols-[12rem_minmax(0,1fr)]"
+          className="grid min-w-0 items-start gap-4 sm:grid-cols-[10rem_minmax(0,1fr)] sm:items-center sm:gap-5 @min-[46rem]/deposit:col-start-1 @min-[46rem]/deposit:row-span-2 @min-[46rem]/deposit:row-start-1 @min-[46rem]/deposit:grid-cols-[12rem_minmax(0,1fr)]"
         >
           <div className="mx-auto flex w-40 max-w-full flex-col items-center gap-1 sm:w-full">
             <div ref={qr} className="w-full">
@@ -193,7 +194,9 @@ export function DepositAddress({ wallet, triggerAssets, gasTopUp, tokens = 0, fo
           <div className="flex min-w-0 flex-col gap-2">
             <h3 className="text-base font-semibold">{t("strategies.deposit.title")}</h3>
             <p data-private className="font-mono text-[13px] leading-relaxed wrap-anywhere select-all">
-              {wallet.address}
+              {wallet.address.slice(0, addressBreak)}
+              <wbr />
+              {wallet.address.slice(addressBreak)}
             </p>
             <div ref={copyArea} className="flex flex-wrap items-center gap-2">
               <CopyTextButton value={wallet.address} size="lg" variant="default" className="flex-1 sm:flex-none">
@@ -223,7 +226,7 @@ export function DepositAddress({ wallet, triggerAssets, gasTopUp, tokens = 0, fo
           </div>
         </section>
 
-        <div className="flex min-w-0 flex-col gap-3 @min-[46rem]/deposit:col-start-2 @min-[46rem]/deposit:row-start-2 @min-[46rem]/deposit:border-s @min-[46rem]/deposit:ps-6 @min-[46rem]/deposit:pt-4">
+        <div className="flex min-w-0 flex-col gap-3 @min-[46rem]/deposit:col-start-2 @min-[46rem]/deposit:row-start-2 @min-[46rem]/deposit:self-stretch @min-[46rem]/deposit:border-s @min-[46rem]/deposit:ps-6 @min-[46rem]/deposit:pt-4">
           <NetworkFees wallet={wallet} tokens={tokens} forwarding={forwarding} topUp={gasTopUp} onTopUp={goToAddress} />
           {sharedWith > 0 && <p className="text-xs text-muted-foreground">{t.plural("strategies.cards.sharedWith", sharedWith)}</p>}
         </div>

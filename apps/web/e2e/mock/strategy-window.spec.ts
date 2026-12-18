@@ -56,6 +56,11 @@ test("the deposit tab keeps the QR and a compact fee summary on a shared surface
 
   const addressBox = (await address.boundingBox())!;
   expect((await network.boundingBox())!.x).toBeGreaterThan(addressBox.x + addressBox.width);
+  const viewport = await dialog.getByRole("tabpanel").evaluate((node) => {
+    const body = node.parentElement!;
+    return { y: body.getBoundingClientRect().top, h: body.clientHeight };
+  });
+  expect(Math.abs(addressBox.y + addressBox.height / 2 - (viewport.y + viewport.h / 2))).toBeLessThanOrEqual(2);
   await expect(address).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
   await expect(address).toHaveAccessibleDescription(`${t("strategies.deposit.onlyNetwork", { chain: "Ethereum" })} ${t("strategies.deposit.lostWarning")}`);
   await expect(fees).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
