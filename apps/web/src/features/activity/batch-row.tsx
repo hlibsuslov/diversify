@@ -10,6 +10,7 @@ import { useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import type { Lookups } from "./activity-model";
 import { availableActions, ExecutionActions, type RowAction } from "./execution-actions";
+import { BatchProgressLine, showsProgress } from "./batch-progress-line";
 import { FeedRow } from "./feed-row";
 import { executionLook, FeedLine, GlyphMark, PartyName, SignedAmount, StatusTag, TokenMark, TokenPairMark, healthLook, useSymbol } from "./feed-parts";
 
@@ -58,7 +59,8 @@ export function BatchRow({ batch, lookups, open, instantClose, onToggle, onActio
   const firstSymbol = useSymbol(batch.chain, batch.tokens[0] ?? null);
   const title =
     batch.buys.total === 1 && firstSymbol ? t("activity.row.bought", { symbol: firstSymbol }) : t.plural("activity.row.boughtMany", batch.buys.total);
-  const line = (
+  const progress = batch.progress;
+  const feedLine = (
     <FeedLine
       mark={<TokenPairMark chain={batch.chain} tokens={batch.tokens} fallback={RepeatIcon} />}
       title={title}
@@ -67,6 +69,14 @@ export function BatchRow({ batch, lookups, open, instantClose, onToggle, onActio
       amount={formatUsd(batch.totalUsd)}
       meta={formatClock(batch.createdAt)}
     />
+  );
+  const line = showsProgress(progress) ? (
+    <span className="flex min-w-0 flex-1 flex-col">
+      {feedLine}
+      <BatchProgressLine chain={batch.chain} progress={progress} />
+    </span>
+  ) : (
+    feedLine
   );
   return (
     <FeedRow
