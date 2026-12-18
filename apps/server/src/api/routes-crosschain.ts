@@ -1,4 +1,6 @@
 import {
+  BRIDGE_STATES,
+  BRIDGE_TERMINAL,
   BridgeCapabilities,
   BridgeOp,
   BridgeOpApprove,
@@ -86,7 +88,14 @@ export function registerCrossChainRoutes(r: ZodApi, app: App): void {
     }
   });
 
-  r.get("/api/crosschain/bridges", { schema: { response: { 200: BridgeOpList } } }, async () => listBridgeOps(app.store).map(publicBridgeOp));
+  // Filters apply before the list's row cap, so an old operation still open is never cut off by newer finished ones.
+  const ListQuery = z.object({ open: z.enum(["true", "false"]).optional(), strategyId: z.string().min(1).max(100).optional() });
+  r.get("/api/crosschain/bridges", { schema: { querystring: ListQuery, response: { 200: BridgeOpList } } }, async (req) =>
+    listBridgeOps(app.store, {
+      ...(req.query.open === "true" ? { states: BRIDGE_STATES.filter((s) => !BRIDGE_TERMINAL.includes(s)) } : {}),
+      ...(req.query.strategyId ? { strategyId: req.query.strategyId } : {}),
+    }).map(publicBridgeOp),
+  );
 
   r.get("/api/crosschain/bridges/:id", { schema: { params: Id, response: { 200: BridgeOp } } }, async (req) => {
     const op = getBridgeOp(app.store, req.params.id);

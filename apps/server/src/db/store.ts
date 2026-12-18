@@ -1311,17 +1311,18 @@ export class Store {
 
   /**
    * Writes an event. A system event (not financial, not security) that repeats one written in the last 15 minutes under the same
-   * group key adds to that row (count, last time, the wallets it touched) instead of another row; everything else is a row of its own.
+   * group key adds to that row (count, last time, the wallets it touched) instead of another row; so does any event given an explicit
+   * `data.groupKey` (an API key's repeated refusals). Everything else is a row of its own.
    */
   insertEvent(level: EventEntry["level"], type: string, message: string, data: Record<string, unknown> | null): EventEntry {
     const ts = now();
     const category = eventCategory(type, level);
     const groupKey =
-      category === "system" && level !== "info"
-        ? typeof data?.groupKey === "string"
-          ? data.groupKey
-          : `${type}|${level}|${message.replace(/[1-9A-HJ-NP-Za-km-z]{24,}|0x[0-9a-fA-F]{8,}|\d+(\.\d+)?/g, "#")}`
-        : null;
+      typeof data?.groupKey === "string"
+        ? data.groupKey
+        : category === "system" && level !== "info"
+          ? `${type}|${level}|${message.replace(/[1-9A-HJ-NP-Za-km-z]{24,}|0x[0-9a-fA-F]{8,}|\d+(\.\d+)?/g, "#")}`
+          : null;
     if (groupKey) {
       const since = new Date(Date.now() - EVENT_GROUP_MS).toISOString();
       const row = this.db.prepare("SELECT * FROM events WHERE group_key = ? AND COALESCE(last_ts, ts) >= ? ORDER BY id DESC LIMIT 1").get(groupKey, since) as
@@ -1360,7 +1361,15 @@ export class Store {
    * (type *.audit: sign-in wallets, data sources) are only ever trimmed by the row cap. Returns how many rows went.
    */
   pruneEvents(keep: number, maxAgeDays = 0): number {
-    let deleted = Number(this.db.prepare("DELETE FROM events WHERE id < (SELECT COALESCE(MAX(id), 0) - ? FROM events)").run(keep).changes);
+    // API-key audit entries are capped on their own: a key that floods them must never push out the vault's, sign-in's or
+    // settings' audit entries, nor the operational log. Each set keeps its newest keep + 1 rows.
+    const cap = (filter: string, n: number) =>
+      Number(
+        this.db
+          .prepare(`DELETE FROM events WHERE ${filter} AND id < COALESCE((SELECT id FROM events WHERE ${filter} ORDER BY id DESC LIMIT 1 OFFSET ?), 0)`)
+          .run(n).changes,
+      );
+    let deleted = cap("type != 'apikey.audit'", keep) + cap("type = 'apikey.audit'", Math.min(keep, APIKEY_AUDIT_MAX_ROWS));
     if (maxAgeDays > 0) {
       const cutoff = new Date(Date.now() - maxAgeDays * 86_400_000).toISOString();
       // ids grow with time, so the first recent row marks the boundary; the scan stops there instead of reading the whole table.
@@ -1866,6 +1875,8 @@ function runRow(r: Row): RunRow {
 
 /** Repeats of one system event within this window are one row. */
 const EVENT_GROUP_MS = 15 * 60_000;
+/** Most API-key audit rows kept (their own cap, below the table's): refused calls are folded per key, so this is weeks of writes. */
+const APIKEY_AUDIT_MAX_ROWS = 10_000;
 
 function eventRow(r: Row): EventEntry {
   const level = r.level as EventEntry["level"];

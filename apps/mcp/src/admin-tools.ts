@@ -23,6 +23,7 @@ import {
   ADDS,
   CHANGES,
   SAFE_WRITE,
+  SPENDS,
   ToolError,
   addressField,
   amountFields,
@@ -271,7 +272,7 @@ export function adminTools(): Tool[] {
         strategyId: idField("Strategy"),
         confirm: z.literal(true).describe("Must be true: confirms the human approved spending the pot now."),
       },
-      annotations: CHANGES,
+      annotations: SPENDS,
       async run({ strategyId }, { api }) {
         const strategy = await currentStrategy(api, strategyId);
         const result = await api.post(`/api/strategies/${encodeURIComponent(strategyId)}/run-now`, {}, z.object({ executions: z.number() }), {

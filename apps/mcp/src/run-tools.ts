@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { CHAINS, NATIVE, Preflight, Run, type Run as RunT } from "@diversify/shared";
 import { costsText, untrusted, usd } from "./format.ts";
-import { ADDS, CHANGES, READ_ONLY, SAFE_WRITE, ToolError, defineTool, idField, type Tool } from "./toolkit.ts";
+import { ADDS, READ_ONLY, SAFE_WRITE, SPENDS, ToolError, defineTool, idField, type Tool } from "./toolkit.ts";
 
 /**
  * One-time runs for agents: check, plan, get the human's yes, execute, follow. Each step answers with everything the next one
@@ -150,7 +150,8 @@ export function runAdminTools(): Tool[] {
       description:
         "Starts a confirmed run: it is checked again against its bounds (amount free on the wallet, tokens, fees, mode); if anything material changed it is refused with plan_changed and needs a new prepare_run and a new approval. Otherwise the batch starts and this returns at once with status executing: follow it with get_run_status. Calling it twice starts nothing twice. In LIVE mode this trades real funds. Needs the admin scope.",
       inputSchema: { runId: idField("Run") },
-      annotations: CHANGES,
+      // Calling it twice starts nothing twice.
+      annotations: { ...SPENDS, idempotentHint: true },
       async run({ runId }, { api }) {
         const r = await api.post(`/api/runs/${encodeURIComponent(runId)}/execute`, {}, Run, { timeoutMs: 120_000 });
         if (r.status !== "executing" && r.status !== "done") throw new ToolError(`The run is ${r.status}.`, "Read it with get_run_status.");

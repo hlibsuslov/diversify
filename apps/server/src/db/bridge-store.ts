@@ -264,11 +264,19 @@ export function getBridgeOp(store: Store, id: string): BridgeOpRow | null {
   return row ? bridgeRow(row) : null;
 }
 
-export function listBridgeOps(store: Store, opts: { states?: readonly BridgeState[]; limit?: number } = {}): BridgeOpRow[] {
-  const where = opts.states?.length ? `WHERE state IN (${opts.states.map(() => "?").join(",")})` : "";
-  return (store.db.prepare(`SELECT * FROM bridge_ops ${where} ORDER BY created_at DESC LIMIT ?`).all(...(opts.states ?? []), opts.limit ?? 200) as Row[]).map(
-    bridgeRow,
-  );
+export function listBridgeOps(store: Store, opts: { states?: readonly BridgeState[]; strategyId?: string; limit?: number } = {}): BridgeOpRow[] {
+  const where: string[] = [];
+  const args: string[] = [];
+  if (opts.states?.length) {
+    where.push(`state IN (${opts.states.map(() => "?").join(",")})`);
+    args.push(...opts.states);
+  }
+  if (opts.strategyId !== undefined) {
+    where.push("strategy_id = ?");
+    args.push(opts.strategyId);
+  }
+  const clause = where.length ? `WHERE ${where.join(" AND ")}` : "";
+  return (store.db.prepare(`SELECT * FROM bridge_ops ${clause} ORDER BY created_at DESC LIMIT ?`).all(...args, opts.limit ?? 200) as Row[]).map(bridgeRow);
 }
 
 /** Operations the stepper may act on now: not finished, not waiting for a person, and due. */

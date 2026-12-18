@@ -9,6 +9,8 @@ export interface Principal {
   kind: "evm" | "solana" | "local" | "apikey";
   address: string | null;
   scope: "admin" | "read" | "control";
+  /** The API key's id (never its secret), for the audit log. */
+  keyId?: string;
 }
 
 interface Admin {
@@ -212,7 +214,7 @@ export class Auth {
       | undefined;
     if (!row) return null;
     this.store.db.prepare("UPDATE api_keys SET last_used_at = ? WHERE id = ?").run(new Date().toISOString(), row.id);
-    return { kind: "apikey", address: null, scope: row.scope };
+    return { kind: "apikey", address: null, scope: row.scope, keyId: row.id };
   }
 }
 
