@@ -228,7 +228,10 @@ const DELIVERY_WORDS = {
 } as const;
 
 function destinationText(d: Strategy["destination"]): string {
-  return d.mode === "hold" ? "holds in wallet" : `destination ${shortAddress(d.address)}: ${DELIVERY_WORDS[d.delivery]}`;
+  if (d.mode === "hold") return "holds in wallet";
+  // A basket across chain families sends each chain's buys to its family's address.
+  const others = Object.entries(d.family ?? {}).map(([family, address]) => `${family === "solana" ? "Solana" : "EVM"} ${shortAddress(address)}`);
+  return `destination ${[shortAddress(d.address), ...others].join(", ")}: ${DELIVERY_WORDS[d.delivery]}`;
 }
 
 /** What pays for the strategy's buys. The native coin is spoken of apart: unless it is listed it stays on the wallet for fees. */
