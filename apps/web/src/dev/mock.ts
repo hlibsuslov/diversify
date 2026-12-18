@@ -1336,6 +1336,8 @@ const marketCoverage = (): ReferenceCoverage => {
 
 /** What the engine would find for a stock token against its share, %: the mock has one stock above the usual 2% limit. */
 const MOCK_PREMIUMS: Record<string, number> = { TSLAx: 3.2 };
+/** Tokens the aggregator can't route (Jupiter "No routes found"), set aside by asset health as on the server: the KYIVx case. */
+const MOCK_NO_ROUTE = new Set(["KYIVx"]);
 
 const strategyBasketIds = (s: Strategy): string[] => (s.allocation.mode === "basket" ? [s.allocation.basketId] : s.allocation.basketIds);
 
@@ -1753,29 +1755,45 @@ route("GET", "/strategies/:id/readiness", ({ params }) => {
   const assets = items.map((i) => {
     const token = i.token === CASH ? null : db.tokens.find((t) => t.chain === (i.chain ?? s.chain) && t.address === i.token);
     const halted = token?.stock?.halted === true;
-    const wait = s.state.stockWaits.find((w) => w.token === i.token);
-    const state = halted
-      ? ("deferred" as const)
-      : wait
-        ? wait.code === "session"
-          ? ("awaiting_session" as const)
-          : ("deferred" as const)
-        : potUsd > 0
-          ? ("ready" as const)
-          : ("accumulating" as const);
+    const noRoute = token !== null && token !== undefined && MOCK_NO_ROUTE.has(token.symbol);
+    const wait = noRoute ? undefined : s.state.stockWaits.find((w) => w.token === i.token);
+    const state = noRoute
+      ? ("no_route" as const)
+      : halted
+        ? ("deferred" as const)
+        : wait
+          ? wait.code === "session"
+            ? ("awaiting_session" as const)
+            : ("deferred" as const)
+          : potUsd > 0
+            ? ("ready" as const)
+            : ("accumulating" as const);
     return {
       token: i.token,
       symbol: i.token === CASH ? "cash" : (token?.symbol ?? null),
       weightBps: i.weightBps,
       state,
-      reason: halted ? "the issuer halted trading" : wait ? wait.reason : state === "accumulating" ? "The pot is empty" : null,
+      reason: noRoute
+        ? "Jupiter 400: No routes found"
+        : halted
+          ? "the issuer halted trading"
+          : wait
+            ? wait.reason
+            : state === "accumulating"
+              ? "The pot is empty"
+              : null,
       plannedUsd: state === "ready" ? (potUsd * i.weightBps) / 10_000 : null,
       rentNative: null,
-      nextCheckAt: halted ? new Date(Date.now() + 30 * 60_000).toISOString() : (wait?.nextCheckAt ?? null),
+      nextCheckAt: noRoute
+        ? new Date(Date.now() + 2 * 3_600_000).toISOString()
+        : halted
+          ? new Date(Date.now() + 30 * 60_000).toISOString()
+          : (wait?.nextCheckAt ?? null),
       owedUsd: null,
       kept: [],
       reference: null,
       lastExecution: null,
+      ...(noRoute ? { hold: { code: "no_route" } } : {}),
       ...(wait
         ? {
             hold: {

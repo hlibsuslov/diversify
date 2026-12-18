@@ -73,6 +73,40 @@
 
 **Открытые вопросы**
 - Q1–Q3 в `docs/design/cross-chain-ux.md`, раздел «Decisions for the owner».
+## 2026-12-19 00:10 — Claude Code (Opus 5.5), `docs/liquidity`: правки по ревью PR #72
+
+**Что сделано**
+- Чип «thin» больше не показывает фразу readiness (thin укладывается в лимит); совет в чипе только для «none» без заполнения и не для
+  thin-статусов; такой чип называется как статус («No market here»), «Not buyable» остаётся для заполнения дороже лимита.
+- NO_BUY_ROUTE из замера → новый ключ `no_buy_quote` (мягче: «нет маршрута или майданчик отказал»); в доке перечислены все причины
+  (no route, TOKEN_NOT_TRADABLE, quote_rejected, token account); строка NO_SELL_ROUTE уточнена; #64 → #72; комментарий `liquidity.status`.
+- Группа readiness `no_route` называется «No market here» (en/uk); thin-совет readiness без обещания «частями» (только после замера).
+- «Edit basket» и сеть берутся из корзины, где лежит токен (ротация корзин), без ссылки, если токены в разных корзинах.
+
+**Что дальше**
+- Как в записи ниже.
+
+**Открытые вопросы**
+- Нет новых.
+
+## 2026-12-18 23:30 — Claude Code (Opus 5.5), `docs/liquidity`: ликвидность — что сделано и как показать (#64)
+
+**Что сделано**
+- `docs/LIQUIDITY.md`: простыми словами, что делают замер ликвидности, placement и проверки перед покупкой для крипты, акций,
+  стейблов и мостовых копий; таблица PR (#36…#58); все статусы движка (tradability, readiness + коды hold, грейды чипа, каталог) →
+  статус владельца, смысл, действие, где в панели; разбор KYIVx.
+- `packages/shared/src/liquidity-status.ts`: чистое отображение статус → ключ, тон, действие, английские слова (тест
+  `apps/server/test/liquidity-status.test.ts`). Панель: переводы `liquidity.status.*` (en = shared, тест
+  `apps/web/test/liquidity-status.test.ts`), в «Token readiness» под группой «внимания» сразу строка смысла и действия + ссылка
+  «Edit basket» (`/strategies/baskets?edit=<id>`); в таблице чипа ликвидности то же для none/thin. Движок не менялся.
+- Мок: KYIVx на Solana в корзине `b_sol` (no_route), e2e `e2e/mock/liquidity-status.spec.ts`, скриншоты `docs/media/liquidity-statuses/`.
+
+**Что дальше**
+- Владелец: вопрос в `docs/tasks/QUESTIONS.md` (уведомление/перераспределение после долгого no_route).
+- При слиянии с #67 (коды ошибок): связать коды с ключами статусов, файлы не пересекаются.
+
+**Открытые вопросы**
+- См. QUESTIONS.md, #64.
 
 ## 2026-12-18 22:30 — Claude Code (Opus 5.5, профиль claude3), `feat/chain-lanes-funder`: общий PR #58 (полосы, ускорение Solana, UI Codex)
 
