@@ -1060,6 +1060,16 @@ export const en = {
       nativeFees: "{symbol} sent here pays the network fees.",
       nativeSpent: "{symbol} sent here is spent on buys too.",
     },
+    lanes: {
+      depositTitle: "Deposit addresses",
+      splitNote: "Only USDT and USDC deposits are split across chains.",
+      title: "Pot by chain",
+      owed: "Owed to {chain}: {usd}",
+      waits: "waiting for {min} minimum",
+      ready: "ready to move",
+      never: "can't move within the fee limit",
+      from: "from {coin} on {chain}",
+    },
     trigger: {
       label: "Pays with",
       any: "Any token (not {symbol})",

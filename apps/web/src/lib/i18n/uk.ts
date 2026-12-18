@@ -1059,6 +1059,16 @@ export const uk: typeof en = {
       nativeFees: "{symbol} на цій адресі йде на комісії мережі.",
       nativeSpent: "{symbol} на цій адресі теж іде на купівлі.",
     },
+    lanes: {
+      depositTitle: "Адреси депозиту",
+      splitNote: "Між мережами діляться лише депозити в USDT і USDC.",
+      title: "Накопичення за мережами",
+      owed: "Належить мережі {chain}: {usd}",
+      waits: "чекає мінімум {min}",
+      ready: "готово до переказу",
+      never: "не переїде в межах ліміту комісії",
+      from: "із {coin} в мережі {chain}",
+    },
     trigger: {
       label: "Чим платити",
       any: "Будь-який токен (не {symbol})",
