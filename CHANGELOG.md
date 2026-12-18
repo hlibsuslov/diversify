@@ -49,6 +49,12 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
   pause or retry storm holds back one lane, not the strategy (the daily cap still stops all); a lane wallet can't be given to a second
   strategy; basket edits skip closed strategies; a lane's error is recorded on that lane; owed money within the fee limit shows the
   amount that moves, not "never". See [docs/CHAIN_LANES.md](docs/CHAIN_LANES.md).
+- **Lanes keep money where it landed and move it only when it is needed.** A deposit's stablecoin share stays on the chain it landed on
+  and is never bridged (it is booked as cash kept there); a deposit below `minDepositUsd` is set aside whole, the parts owed to other
+  lanes included (they used to be bridged and spent on arrival); and on a strategy with an interval schedule the lane funder moves
+  what is owed in one transfer shortly before the destination lane's next buy (30 minutes ahead, at once when it is due) instead of as
+  soon as the fee limit allows. Strategies that spend deposits as they come, or once a pot is big enough, move money as before. See
+  [docs/CHAIN_LANES.md](docs/CHAIN_LANES.md).
 - **Relay API key in Settings › Connections, and Relay's `/quote/v3` when there is one.** Set it in the panel (owner only, masked,
   applies at once, checked with one small read-only request) or in `DIVERSIFY_RELAY_API_KEY`; without a key the old keyless
   `/quote/v2` keeps working until Relay retires it on 2027-02-23. With a key, quotes are asked of `/quote/v3`, read on a strict schema
