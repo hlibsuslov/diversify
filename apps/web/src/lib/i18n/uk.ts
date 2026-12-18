@@ -289,6 +289,7 @@ export const uk: typeof en = {
       addNone: "Оберіть токени",
       noFavorites: "У цій мережі немає обраних. Позначте токени зірочкою на сторінці «Токени», і вони з’являться тут.",
       noRecent: "Тут з’являться токени, які ви додаєте до кошика в цій мережі.",
+      kinds: { crypto: "Крипто", stablecoin: "Стейблкоїни", stock: "Акції", etf: "ETF", commodity: "Метали" },
     },
   },
   explorer: {
@@ -1649,6 +1650,7 @@ export const uk: typeof en = {
     measuring: "Вимірюємо…",
     unknown: "Не виміряно",
     stale: "Застаріло",
+    failed: "Не вдалося перевірити",
     beyond: "Не перевірено вище {usd}",
     upTo: "до {usd}",
     max: "макс. {usd}",

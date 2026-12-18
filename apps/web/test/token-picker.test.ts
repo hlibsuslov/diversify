@@ -6,14 +6,18 @@ import { CHAINS, WRAPPED_NATIVE, type ChainKey, type KeyValueStorage, type Stock
 import { describe, expect, it } from "vitest";
 import {
   buildEntries,
+  groupByKind,
   MAX_RECENT,
   matchesText,
   nativeMatch,
   optionsOf,
+  pickerGroups,
   readRecent,
   rememberRecent,
   sectionQuery,
   toggleSelection,
+  tokenIssuer,
+  tokenKind,
 } from "../src/components/common/token-picker-model.ts";
 import { sharesPerToken, stockPremiumPct } from "../src/lib/stocks.ts";
 
@@ -196,5 +200,53 @@ describe("Recent", () => {
     expect(readRecent(storage, "bsc")).toEqual([]);
     storage.data.set("diversify-recent-tokens", JSON.stringify({ bsc: [1, "0xok"] }));
     expect(readRecent(storage, "bsc")).toEqual(["0xok"]);
+  });
+});
+
+describe("kinds (issue #65)", () => {
+  const usdt = token("USDT", { address: "0x55d398326f99059ff775485246999027b3197955" });
+  const tagged = token("FDUSD", { tags: ["stablecoin"] });
+  const cake = token("CAKE");
+  const nvda = token("NVDAx", { stock: { ticker: "NVDA" } });
+  const spy = token("SPYx", { stock: { ticker: "SPY" } });
+  const gold = token("XAUt0", { address: "0x21caef8a43163eea865baee23b9c2e327696a3bf" });
+
+  it("tell crypto, stablecoins, stocks, ETFs and metals apart", () => {
+    expect([cake, usdt, tagged, nvda, spy, gold].map(tokenKind)).toEqual(["crypto", "stablecoin", "stablecoin", "stock", "etf", "commodity"]);
+  });
+
+  it("group the list in a fixed order, the chain's coin with crypto, and keep the order within a kind", () => {
+    const shiba = token("SHIB");
+    const entries = buildEntries([usdt, nvda, cake, gold, shiba, spy], { native: nativeMatch("bsc", "bnb") });
+    const groups = groupByKind(entries);
+    expect(groups.map((g) => g.kind)).toEqual(["crypto", "stablecoin", "stock", "etf", "commodity"]);
+    expect(groups[0]!.entries.map((e) => e.kind)).toEqual(["native", "token", "token"]);
+    expect(groups[0]!.entries.slice(1).map((e) => (e.kind === "token" ? e.token.symbol : ""))).toEqual(["CAKE", "SHIB"]);
+  });
+
+  it("leave out kinds with nothing in them", () => {
+    expect(groupByKind(buildEntries([nvda])).map((g) => g.kind)).toEqual(["stock"]);
+    expect(groupByKind([])).toEqual([]);
+  });
+});
+
+describe("issuers (issue #65)", () => {
+  it("name a stock's issuer and a metal's, by its published address only", () => {
+    expect(tokenIssuer(token("NVDAon", { stock: { provider: "ondo" } }))).toBe("ondo");
+    expect(tokenIssuer(token("XAUt0", { address: "0x21caef8a43163eea865baee23b9c2e327696a3bf" }))).toBe("tether");
+    expect(tokenIssuer(token("XAUt0"))).toBeNull();
+    expect(tokenIssuer(token("CAKE"))).toBeNull();
+  });
+});
+
+describe("when the list is grouped by kind (issue #65 review)", () => {
+  const usdt = token("USDT", { address: "0x55d398326f99059ff775485246999027b3197955" });
+  const usdtPeg = token("USDTX");
+  it("groups everything at once only without a search: a search keeps the closest match first", () => {
+    const entries = buildEntries([usdt, usdtPeg]);
+    expect(pickerGroups(entries, { section: "all", q: "" }).map((g) => g.kind)).toEqual(["crypto", "stablecoin"]);
+    const searched = pickerGroups(entries, { section: "all", q: "usdt" });
+    expect(searched).toEqual([{ kind: null, entries }]);
+    expect(pickerGroups(entries, { section: "stocks", q: "" })).toEqual([{ kind: null, entries }]);
   });
 });

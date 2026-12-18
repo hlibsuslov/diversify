@@ -95,7 +95,12 @@ test("phone: the token picker is a sheet from the bottom of the screen", async (
     })
     .toEqual([0, viewport.width, viewport.height]);
   await picker.getByRole("combobox", { name: t("pickers.dialog.search") }).fill("link");
-  await pickerOption(picker, "LINK").click();
+  // The row keeps its liquidity grade inside the screen, next to the symbol.
+  const link = pickerOption(picker, "LINK");
+  await expect(link).toContainText(t("liquidity.deep"));
+  const row = await link.boundingBox();
+  expect(row && Math.round(row.x + row.width)).toBeLessThanOrEqual(viewport.width);
+  await link.click();
   await picker.getByRole("button", { name: tPlural("pickers.dialog.add", 1) }).click();
   await expect(picker).toBeHidden();
   await expect(basketRow(dialog, 1).getByRole("combobox")).toContainText("LINK");

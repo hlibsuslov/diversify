@@ -1,7 +1,7 @@
 /** What a liquidity chip says for each state of a profile, and the ladder its popover tabulates. */
 import { beforeEach, describe, expect, it } from "vitest";
 import type { LiquidityGrade } from "@diversify/shared";
-import { chipLabel, chipModel, chipText, ladderRows } from "../src/components/common/liquidity-chip-model.ts";
+import { chipLabel, chipModel, chipText, ladderRows, lookupChipModel } from "../src/components/common/liquidity-chip-model.ts";
 import type { LiquidityView } from "../src/hooks/use-liquidity.ts";
 import { setLocale, TRANSLATORS } from "../src/lib/i18n/core.ts";
 
@@ -113,5 +113,13 @@ describe("ladder rows", () => {
     const rows = ladderRows(steps, 10);
     expect(rows.map((r) => r.dear)).toEqual([false, false, true, true, true]);
     expect(rows.map((r) => r.closed)).toEqual([false, false, false, false, true]);
+  });
+});
+
+describe("a picker row's label (issue #65)", () => {
+  it("says the check failed, never 'Not measured', when the lookup failed", () => {
+    expect(lookupChipModel(view(), "failed")).toEqual({ tone: "failed", usd: null, muted: true });
+    expect(chipLabel(lookupChipModel(undefined, "failed"), t)).toBe(t("liquidity.failed"));
+    expect(chipLabel(lookupChipModel(view(), "ready"), t)).toBe(chipLabel(chipModel(view()), t));
   });
 });

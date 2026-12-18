@@ -22,6 +22,15 @@ test("token picker: the coin first, a stock from every issuer, three tokens adde
   // The search box has the focus, so typing starts at once.
   await expect(search).toBeFocused();
   const add = (n: number) => picker.getByRole("button", { name: tPlural("pickers.dialog.add", n) });
+  const kind = (k: "crypto" | "stablecoin" | "stock") => picker.getByRole("group", { name: t(`pickers.dialog.kinds.${k}`), exact: true });
+
+  await test.step("issue #65: the list is the basket's chain, grouped by kind, each row with its liquidity grade", async () => {
+    await expect(picker).toContainText("BNB Smart Chain");
+    await expect(pickerOption(kind("crypto"), "CAKE")).toBeVisible();
+    await expect(pickerOption(kind("stablecoin"), "USDT")).toBeVisible();
+    // Unmeasured is said as much; looking at the list queues nothing.
+    await expect(pickerOption(kind("crypto"), "CAKE")).toContainText(t("liquidity.unknown"));
+  });
 
   await test.step('"bnb" shows BNB first, held as WBNB, and Enter picks it', async () => {
     await search.fill("bnb");
@@ -42,6 +51,9 @@ test("token picker: the coin first, a stock from every issuer, three tokens adde
         name: `${t("pickers.dialog.stockGroup", { name: "NVIDIA", ticker: "NVDA" })} · ${tPlural("pickers.dialog.issuers", issuers)}`,
       });
     await expect(group(2).getByRole("option")).toHaveCount(2);
+    // A search keeps the closest match first, with no kind headings; each row names its issuer and its measured grade.
+    await expect(kind("stock")).toHaveCount(0);
+    await expect(pickerOption(group(2), "NVDAon")).toContainText(t("liquidity.ok"));
     await expect(pickerOption(group(2), "NVDAon")).toContainText("Ondo");
     await expect(pickerOption(group(2), "NVDAx")).toContainText("xStocks");
     const hidden = picker.getByRole("group", { name: new RegExp(`^${tPlural("pickers.dialog.hidden", 1, { n: 1000 })}`) });

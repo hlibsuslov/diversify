@@ -2,6 +2,10 @@ import type { StockInfo, Token } from "@diversify/shared";
 
 export const PROVIDER_NAME: Record<StockInfo["provider"], string> = { xstocks: "xStocks", ondo: "Ondo", bstocks: "bStocks" };
 
+const ISSUER_NAME: Record<string, string> = { ...PROVIDER_NAME, tether: "Tether", paxos: "Paxos" };
+/** An issuer by the id the catalog and the placement data use: the stock issuers and the metal issuers (COMMODITY_TOKENS). */
+export const issuerName = (id: string | null): string | null => (id ? (ISSUER_NAME[id] ?? id) : null);
+
 export const isStock = (t: Pick<Token, "assetClass"> | undefined | null): boolean => t?.assetClass === "stock";
 
 /** DEX price against the underlying share's reference price, in percent. Positive = the token trades above the share. */
