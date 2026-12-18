@@ -11,6 +11,7 @@ import { useT } from "@/lib/i18n";
 import { ChainLanesDialog } from "./chain-lanes-dialog";
 import { CrossChainPreviewDialog } from "./cross-chain-preview-dialog";
 import { NumberInput } from "./settings-form";
+import { TransferUsage } from "./transfer-usage";
 import { focusFirstInvalid, SettingsGroup, SettingsNote, SettingsRow, SettingsSaveBar, SettingsSection } from "./settings-section";
 
 function pctOf(value: string, max: number): number | null {
@@ -128,6 +129,7 @@ export function CrossChainCard({ settings }: { settings: Settings }) {
         >
           <NumberInput id="cc-daily" mode="decimal" value={daily} invalid={Boolean(errors.daily)} suffix="USD" onChange={setDaily} />
         </SettingsRow>
+        <TransferUsage settings={cc} />
         <SettingsRow label={t("settings.crossChain.compare")} help={t("settings.crossChain.compareHelp")}>
           <CrossChainPreviewDialog />
         </SettingsRow>

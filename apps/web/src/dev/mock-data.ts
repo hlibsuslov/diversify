@@ -12,6 +12,7 @@ import {
   type Analytics,
   type Basket,
   type BasketChange,
+  type BridgeOp,
   type ChainKey,
   type ChainStatus,
   type CrossChainPreview,
@@ -1529,7 +1530,166 @@ export function buildDepositsAndExecutions(): { deposits: Deposit[]; executions:
   }
   // A few coherent, recent buys so Home reads like a live account (newest first, ahead of the generated history).
   executions.unshift(...recentBuys());
+  deposits.push(...heldLaneDeposits());
   return { deposits, executions };
+}
+
+/** What the strategy with lanes' own wallets have seen of the stopped transfer's money: pending deposits, no hash is generated. */
+export const LANE_STUCK_PAID_TX = "0x7a1f3c9e5d2b84a60c9e1f73b5d8a24c6e0f19b37d5a8c42e1b60f93a7d4c825";
+export const LANE_STUCK_REFUND_TX = "0x2d9b6e4a1c7f830e5b2a96d4c1f78e03a5b9d27c6e48f1a03b7d5c92e6a4180f";
+function heldLaneDeposits(): Deposit[] {
+  const held = (id: string, walletId: string, chain: ChainKey, asset: string, amount: string, txHash: string, minAgo: number): Deposit => ({
+    id,
+    chain,
+    walletId,
+    txHash,
+    logIndex: 0,
+    asset,
+    symbol: "USDC",
+    decimals: 6,
+    amount,
+    fromAddress: "0x4e1b8c7a3d92f06e5b1a8c47d3e90f26a5b7c418",
+    blockNumber: "21430110",
+    status: "pending",
+    usdValue: Number(amount) / 1e6,
+    simulated: false,
+    detectedAt: iso(minAgo * MIN),
+  });
+  return [
+    // The fill Relay paid after all, to the destination wallet; and a refund of the same transfer, to the source wallet.
+    held("d_held_fill", "w_lane_sol", "solana", T.solUsdc, "59840000", LANE_STUCK_PAID_TX, 18),
+    held("d_held_refund", "w_lane_eth", "ethereum", T.usdc, "60000000", LANE_STUCK_REFUND_TX, 9),
+  ];
+}
+
+/**
+ * Lane transfers of the strategy with lanes, and one manual bridge: one in flight, one delivered on paper, one that stopped for the owner,
+ * and a finished live one. Fixed hashes: nothing here draws from the seeded generator, so the other seed data does not move.
+ */
+export function buildBridgeOps(): BridgeOp[] {
+  const op = (
+    id: string,
+    p: Pick<BridgeOp, "state" | "sourceChain" | "destChain" | "sourceWalletId" | "destWalletId" | "sourceAsset" | "destAsset" | "amount" | "createdAt"> &
+      Partial<BridgeOp>,
+  ): BridgeOp => {
+    const lane = p.kind !== "manual";
+    return {
+      id,
+      adapter: lane ? "relay" : "cctp-v2",
+      kind: "lane",
+      strategyId: lane ? "s_lanes" : null,
+      mode: "live",
+      recipient: p.destChain === "solana" ? LANE_SOL_ADDRESS : LANE_EVM_ADDRESS,
+      plan: {
+        adapter: lane ? "relay" : "cctp-v2",
+        speed: "standard",
+        minFinalityThreshold: 2000,
+        maxFee: "0",
+        minReceive: p.amount,
+        buy: null,
+        maxWaitSec: 21_600,
+        ...(lane && {
+          lane: {
+            provider: "relay",
+            strategyId: "s_lanes",
+            policyHash: "9f2c41e87ab3d05c",
+            quote: { requestId: `req_${id}`, outAmount: p.amount, minOut: p.amount, expiresAt: Math.floor(NOW / 1000) + 600, quotedAt: NOW, raw: null },
+          },
+        }),
+      },
+      planHash: `plan_${id}_0f3a9c71d2e84b65`,
+      receivedAmount: null,
+      sourceTxs: [],
+      destTxs: [],
+      sourceTxHash: null,
+      messageHash: null,
+      nonce: null,
+      destTxHash: null,
+      buyExecutionId: null,
+      deadlineAt: null,
+      note: null,
+      error: null,
+      resumeState: null,
+      createdBy: lane ? "policy" : OWNER_ADDRESS,
+      approvedBy: lane ? "policy" : OWNER_ADDRESS,
+      updatedAt: p.createdAt,
+      ...p,
+    };
+  };
+  const tx = (n: number, chain: ChainKey, label: string): BridgeOp["sourceTxs"][number] => ({ label, hash: fakeHash(n, chain === "solana"), state: "confirmed" });
+  return [
+    op("br_flight", {
+      state: "BRIDGE_PENDING",
+      sourceChain: "ethereum",
+      destChain: "solana",
+      sourceWalletId: "w_lane_eth",
+      destWalletId: "w_lane_sol",
+      sourceAsset: T.usdc,
+      destAsset: T.solUsdc,
+      amount: "120000000",
+      createdAt: iso(12 * MIN),
+      sourceTxs: [tx(41, "ethereum", "deposit")],
+      note: "Waiting for Relay to fill the order",
+    }),
+    // Paper: nothing was signed or sent; the arrival was credited at once.
+    op("br_paper", {
+      state: "DELIVERED",
+      mode: "paper",
+      sourceChain: "ethereum",
+      destChain: "bsc",
+      sourceWalletId: "w_lane_eth",
+      destWalletId: "w_lane_bsc",
+      sourceAsset: "0xdac17f958d2ee523a2206206994597c13d831ec7",
+      destAsset: "0x55d398326f99059ff775485246999027b3197955",
+      amount: "13300000",
+      receivedAmount: "13300000000000000000",
+      createdAt: iso(26 * HOUR),
+    }),
+    op("br_stuck", {
+      state: "RECOVERY_REQUIRED",
+      sourceChain: "ethereum",
+      destChain: "solana",
+      sourceWalletId: "w_lane_eth",
+      destWalletId: "w_lane_sol",
+      sourceAsset: T.usdc,
+      destAsset: T.solUsdc,
+      amount: "60000000",
+      createdAt: iso(3 * HOUR),
+      sourceTxs: [tx(42, "ethereum", "deposit")],
+      resumeState: "BRIDGE_PENDING",
+      error: "Relay reported the order failed and no refund was found by the deadline",
+    }),
+    op("br_done", {
+      state: "DELIVERED",
+      sourceChain: "ethereum",
+      destChain: "bsc",
+      sourceWalletId: "w_lane_eth",
+      destWalletId: "w_lane_bsc",
+      sourceAsset: "0xdac17f958d2ee523a2206206994597c13d831ec7",
+      destAsset: "0x55d398326f99059ff775485246999027b3197955",
+      amount: "45000000",
+      receivedAmount: "44910000000000000000",
+      createdAt: iso(2 * DAY + 3 * HOUR),
+      sourceTxs: [tx(43, "ethereum", "deposit")],
+      destTxs: [tx(44, "bsc", "fill")],
+    }),
+    // The owner's own bridge, for contrast with the engine's.
+    op("br_manual", {
+      kind: "manual",
+      state: "DELIVERED",
+      sourceChain: "ethereum",
+      destChain: "solana",
+      sourceWalletId: "w_eth1",
+      destWalletId: "w_sol1",
+      sourceAsset: T.usdc,
+      destAsset: T.solUsdc,
+      amount: "250000000",
+      receivedAmount: "249870000",
+      createdAt: iso(5 * DAY),
+      sourceTxs: [tx(45, "ethereum", "burn")],
+      destTxs: [tx(46, "solana", "mint")],
+    }),
+  ];
 }
 
 const fakeHash = (n: number, solana = false) =>

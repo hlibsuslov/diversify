@@ -10,8 +10,10 @@ import { EmptyState, ErrorState } from "@/components/common/states";
 import { PAGE as PAGE_COLUMN } from "@/components/layout/frame";
 import { PageHead, PageTitle, SubNav } from "@/components/layout/sub-nav";
 import { useExecutionAction, type ExecutionAction } from "@/hooks/use-activity";
+import { useBridgeOps } from "@/hooks/use-bridges";
 import { feedKey, useActivityFeed, type FeedItem } from "@/hooks/use-activity-feed";
 import { useLookups } from "@/hooks/use-lookups";
+import { useSettings } from "@/hooks/use-settings";
 import { useStrategies } from "@/hooks/use-strategies";
 import { formatDayHeader } from "@/lib/format";
 import { useT, type MessageKey } from "@/lib/i18n";
@@ -22,6 +24,7 @@ import { ActivityRow } from "./activity-row";
 import { BatchRow } from "./batch-row";
 import type { RowAction } from "./execution-actions";
 import { SystemLog } from "./system-log";
+import { TransferFilters, TransfersList } from "./transfers-view";
 
 const PAGE = 30;
 
@@ -31,23 +34,29 @@ const ACTION_COPY: Record<ExecutionAction, { label: MessageKey; title: MessageKe
   release: { label: "activity.release", title: "activity.releaseTitle", done: "activity.releaseDone" },
 };
 
-/** The search string for one of the two views, keeping the feed's filters so going back to Operations finds them. */
-function viewHref(params: URLSearchParams, log: boolean): string {
+type View = "feed" | "transfers" | "log";
+
+/** The search string for one of the views, keeping the filters so going back to Operations finds them. */
+function viewHref(params: URLSearchParams, view: View): string {
   const next = new URLSearchParams(params);
-  if (log) next.set("log", "1");
-  else next.delete("log");
+  next.delete("log");
+  next.delete("transfers");
+  if (view === "log") next.set("log", "1");
+  if (view === "transfers") next.set("transfers", "1");
   const qs = next.toString();
   return qs ? `/activity?${qs}` : "/activity";
 }
 
 /**
- * Money movements day by day (Operations), and the engine's own log as the second view of the same page (`?log=1`, where
- * /events also lands). The filters stay in the URL (type, chain, strategy), so a link from elsewhere opens a narrowed feed.
+ * Money movements day by day (Operations), the transfers between chains (`?transfers=1`, once there are any or bridging is allowed),
+ * and the engine's own log (`?log=1`, where /events also lands). The filters stay in the URL (type, chain, strategy), so a link from
+ * elsewhere opens a narrowed feed.
  */
 export default function ActivityPage() {
   const t = useT();
   const [params, setParams] = useSearchParams();
   const showLog = params.get("log") === "1";
+  const showTransfers = !showLog && params.get("transfers") === "1";
   const type = TYPES.find((ty) => ty.value === params.get("type"))?.value ?? "all";
   const chainParam = ChainKey.safeParse(params.get("chain"));
   const chain = chainParam.success ? chainParam.data : undefined;
@@ -63,6 +72,10 @@ export default function ActivityPage() {
   const lookups = useLookups();
   const strategies = useStrategies();
   const act = useExecutionAction();
+  const transfers = useBridgeOps();
+  const settings = useSettings();
+  // The tab appears with the first transfer or once bridging is allowed; a link that opens it keeps it.
+  const hasTransfers = showTransfers || (transfers.data?.length ?? 0) > 0 || Boolean(settings.data?.crossChain.enabled);
   const filtered = type !== "all" || Boolean(chain) || Boolean(strategyId);
 
   function setParam(key: string, value: string | null) {
@@ -107,13 +120,15 @@ export default function ActivityPage() {
               <SubNav
                 label={t("activity.view")}
                 items={[
-                  { to: viewHref(params, false), label: t("activity.viewFeed"), active: !showLog },
-                  { to: viewHref(params, true), label: t("activity.systemLog"), active: showLog },
+                  { to: viewHref(params, "feed"), label: t("activity.viewFeed"), active: !showLog && !showTransfers },
+                  ...(hasTransfers ? [{ to: viewHref(params, "transfers"), label: t("activity.viewTransfers"), active: showTransfers }] : []),
+                  { to: viewHref(params, "log"), label: t("activity.systemLog"), active: showLog },
                 ]}
               />
             }
           />
-          {!showLog && (
+          {showTransfers && <TransferFilters strategyId={strategyId} onStrategyChange={(id) => setParam("strategy", id)} />}
+          {!showLog && !showTransfers && (
             <ActivityFilters
               type={type}
               chain={chain}
@@ -133,6 +148,8 @@ export default function ActivityPage() {
             </h2>
             <SystemLog />
           </section>
+        ) : showTransfers ? (
+          <TransfersList strategyId={strategyId} onStrategyChange={(id) => setParam("strategy", id)} />
         ) : feed.isPending ? (
           <FeedSkeleton />
         ) : feed.error ? (

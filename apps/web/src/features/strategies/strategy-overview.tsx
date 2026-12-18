@@ -27,6 +27,7 @@ import { LaneState } from "./lane-state";
 import { LastBuys } from "./last-buys";
 import { nextBuyShape, potProgress, strategyActivity } from "./overview-model";
 import { StockPolicyLine } from "./stock-policy-line";
+import { StrategyTransfers } from "./strategy-transfers";
 import { StrategyPreview } from "./strategy-preview";
 import { isClosing, potTarget } from "./strategy-state";
 import { Heading } from "./strategy-ui";
@@ -188,6 +189,7 @@ function StrategySummary({ strategy, baskets }: { strategy: Strategy; baskets: B
       </div>
       <StockPolicyLine strategy={strategy} baskets={baskets} className="text-sm" />
       <LaneState strategy={strategy} />
+      <StrategyTransfers strategy={strategy} />
       {(state.pot.length > 0 || state.waitingReason) && (
         <div className="flex min-w-0 flex-wrap items-start gap-x-5 gap-y-2">
           {state.pot.length > 0 && (

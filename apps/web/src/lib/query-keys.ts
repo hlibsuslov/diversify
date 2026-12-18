@@ -34,6 +34,7 @@ export const qk = {
   eventsAll: ["events"] as const,
   apiKeys: ["api-keys"] as const,
   addressBook: ["address-book"] as const,
+  bridges: ["bridges"] as const,
   telegram: ["telegram"] as const,
   // Own root: invalidating qk.telegram must not refetch (and wipe) the in-memory bind link.
   telegramBind: ["telegram-bind"] as const,

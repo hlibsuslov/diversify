@@ -37,6 +37,7 @@ import {
   type AddressBookEntry,
   type Basket,
   type BasketChange,
+  type BridgeOp,
   type ChainKey,
   type ConvertPreview,
   type ConvertResult,
@@ -126,6 +127,7 @@ const db = {
   events: empty ? [] : seed.buildEvents(),
   apiKeys: empty ? [] : seed.buildApiKeys(),
   addressBook: empty ? ([] as AddressBookEntry[]) : seed.buildAddressBook(),
+  bridges: empty ? ([] as BridgeOp[]) : seed.buildBridgeOps(),
   telegram: seed.buildTelegram(flags.has("tg-active") ? "active" : flags.has("tg-error") ? "error" : flags.has("tg-waiting") ? "waiting_for_start" : "off"),
 };
 /** The public endpoint each chain starts with, to fall back to when the owner's own list is cleared. */
@@ -392,6 +394,40 @@ route("POST", "/crosschain/lanes/preview", ({ body }) => {
     laneRoutes(() => true),
     db.settings.crossChain.maxBridgeFeePct,
   );
+});
+// Lane transfers and manual bridges. The server's own rules for settling one by hand (BridgeEngine.resolveLane) and its error codes.
+route("GET", "/crosschain/bridges", () => db.bridges);
+route("GET", "/crosschain/bridges/:id", ({ params }) => find(db.bridges, params.id, "Bridge operation"));
+route("POST", "/crosschain/bridges/:id/resolve", ({ params, body }) => {
+  const op = find(db.bridges, params.id, "Bridge operation");
+  if (op.kind !== "lane" || op.mode !== "live") throw new MockHttpError(400, "not_lane", "Only a lane transfer can be settled this way");
+  if (op.state !== "RECOVERY_REQUIRED")
+    throw new MockHttpError(409, "bad_state", `The transfer is ${op.state}; only one waiting for the owner can be settled`);
+  const settle = (note: string) => {
+    op.state = "SETTLED";
+    op.error = null;
+    op.resumeState = null;
+    op.note = note;
+    op.updatedAt = new Date().toISOString();
+    return op;
+  };
+  if (body.outcome === "lost") return settle("Settled by owner: the money is lost; nothing was credited");
+  if (!body.amount || !body.txHash) throw new MockHttpError(400, "bad_request", "Say which transaction paid it and how much (the deposit the wallet shows)");
+  const arrived = body.outcome === "arrived";
+  const walletId = arrived ? op.destWalletId : op.sourceWalletId;
+  const asset = arrived ? op.destAsset : op.sourceAsset;
+  const deposit = db.deposits.find(
+    (d) => d.walletId === walletId && d.asset === asset && d.status === "pending" && !d.simulated && d.txHash.toLowerCase() === String(body.txHash).toLowerCase(),
+  );
+  if (!deposit) throw new MockHttpError(400, "no_deposit", "No deposit held for this transfer has that transaction on that wallet");
+  if (BigInt(deposit.amount) !== BigInt(body.amount))
+    throw new MockHttpError(400, "amount_mismatch", `The wallet recorded ${deposit.amount} for that transaction, not ${body.amount}`);
+  const ceiling = arrived ? (BigInt(op.plan.lane?.quote.outAmount ?? op.amount) * 101n) / 100n : BigInt(op.amount);
+  if (BigInt(deposit.amount) > ceiling)
+    throw new MockHttpError(400, "over_limit", `That deposit is ${deposit.amount}, more than this transfer could have paid (${ceiling})`);
+  deposit.status = "ignored";
+  if (arrived) op.receivedAmount = deposit.amount;
+  return settle(`Settled by owner: ${arrived ? "arrived" : "refunded"}`);
 });
 route("POST", "/settings/trading-mode", ({ body }) => {
   if (body.mode === "live") {
