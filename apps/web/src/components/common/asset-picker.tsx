@@ -598,7 +598,8 @@ function TokenRow({ token, ranked, rowProps, liquidity }: { token: Token; ranked
     <Row
       {...rowProps({ key: token.address, address: token.address, symbol: token.symbol })}
       symbol={token.symbol}
-      secondary={issuer ? `${token.name} · ${issuer}` : token.name}
+      secondary={token.name}
+      issuer={issuer}
       token={token}
       ranked={ranked}
       liquidity={liquidity(token.chain, token.address)}
@@ -656,11 +657,20 @@ function Row({
   onPick,
   symbol,
   secondary,
+  issuer = null,
   icon,
   token,
   ranked,
   liquidity,
-}: RowState & { symbol: string; secondary: string; icon: ReactNode; token: Token | null; ranked: boolean; liquidity?: LiquidityView | undefined }) {
+}: RowState & {
+  symbol: string;
+  secondary: string;
+  issuer?: string | null;
+  icon: ReactNode;
+  token: Token | null;
+  ranked: boolean;
+  liquidity?: LiquidityView | undefined;
+}) {
   const t = useT();
   const premium = token?.assetClass === "stock" ? stockPremiumPct(token) : null;
   const pools = token?.market?.liquidityUsd ?? null;
@@ -702,7 +712,11 @@ function Row({
           <span className="truncate font-medium">{symbol}</span>
           {token && <RiskMarks token={token} ranked={ranked} />}
         </span>
-        <span className="truncate text-xs text-muted-foreground">{secondary}</span>
+        {/* The issuer first: on a phone the name is cut, and the issuer is what tells one stock's tokens apart. */}
+        <span className="flex min-w-0 gap-1 text-xs text-muted-foreground">
+          {issuer && <span className="shrink-0 font-medium text-foreground/80">{issuer} ·</span>}
+          <span className="truncate">{secondary}</span>
+        </span>
       </span>
       <span className="flex max-w-[45%] shrink-0 flex-col items-end gap-0.5 text-xs text-muted-foreground tabular-nums">
         {taken ? (
