@@ -4,7 +4,7 @@ import { listBridgeOps } from "../../src/db/bridge-store.ts";
 import { LaneFunder } from "../../src/engine/lane-funder.ts";
 import { planDeposit } from "../../src/engine/planner.ts";
 import { depositOf, stable } from "./rig.ts";
-import { FakeRelay, ethUsdc, laneWorld, usd, type LaneWorld } from "./funder-rig.ts";
+import { BSC_TOKEN, ETH_TOKEN, FakeRelay, ethUsdc, laneWorld, usd, type LaneWorld } from "./funder-rig.ts";
 
 const T0 = Date.parse("2026-12-18T12:00:00.000Z");
 
@@ -329,6 +329,108 @@ describe("what the funder leaves alone", () => {
     expect(await funder.tick()).toEqual([]);
     expect(relay.asked).toHaveLength(0);
     expect(store().spendableCredits(w.strategy.id, w.eth.id)).toHaveLength(1);
+  });
+
+  describe("a chain the strategy no longer buys on", () => {
+    const basketId = () => (w.strategy.allocation.mode === "basket" ? w.strategy.allocation.basketId : "");
+    const ethOnly = [{ token: ETH_TOKEN, weightBps: 10_000 }];
+    const bscOnly = [{ token: BSC_TOKEN, weightBps: 10_000, chain: "bsc" }];
+    const putBasket = (items: Record<string, unknown>[]) => w.rig.call("PUT", `/api/baskets/${basketId()}`, { name: "Mix", chain: "ethereum", items });
+    const spendableOnEth = () =>
+      store()
+        .spendableCredits(w.strategy.id, w.eth.id)
+        .map((c) => c.amount);
+
+    it("is released when a basket edit takes the chain's tokens out: the lane the money landed on spends it, nobody pays to move it", async () => {
+      const d = deposit(40);
+      expect(owed().map((c) => c.reservedForLane)).toEqual(["bsc"]);
+      expect((await putBasket(ethOnly)).status).toBe(200);
+      expect(owed()).toHaveLength(0);
+      expect(spendableOnEth().sort()).toEqual([usd(24).toString(), usd(16).toString()].sort());
+      // The deposit is still credited once: planning it again adds nothing.
+      planDeposit(store(), w.eth, d);
+      expect(store().openCredits(w.strategy.id)).toHaveLength(2);
+      expect(await funder.tick()).toEqual([]);
+      expect(relay.asked).toHaveLength(0);
+      expect(ops()).toHaveLength(0);
+    });
+
+    it("is released when a strategy edit points it at a basket without the chain", async () => {
+      deposit(40);
+      const single = await w.rig.call<{ id: string }>("POST", "/api/baskets", { name: "ETH only", chain: "ethereum", items: ethOnly });
+      const body = {
+        name: "Lanes",
+        enabled: true,
+        walletId: w.eth.id,
+        percentBps: 10_000,
+        triggerAssets: ["*"],
+        allocation: { mode: "basket", basketId: single.body.id },
+      };
+      expect((await w.rig.call("PUT", `/api/strategies/${w.strategy.id}`, body)).status).toBe(200);
+      expect(owed()).toHaveLength(0);
+      expect(spendableOnEth()).toHaveLength(2);
+      expect(await funder.tick()).toEqual([]);
+      expect(relay.asked).toHaveLength(0);
+    });
+
+    it("keeps what a reweighted basket still owes its lanes, and frees it once the chain is gone", async () => {
+      deposit(40);
+      // The BNB token leaves for Ethereum; the Ethereum token stays (a reweighted basket on the same chains keeps what is owed).
+      expect(
+        (
+          await putBasket([
+            { token: ETH_TOKEN, weightBps: 7_000 },
+            { token: BSC_TOKEN, weightBps: 3_000, chain: "bsc" },
+          ])
+        ).status,
+      ).toBe(200);
+      expect(owed().map((c) => [c.reservedForLane, c.amount])).toEqual([["bsc", usd(16).toString()]]);
+      expect((await putBasket(ethOnly)).status).toBe(200);
+      expect(owed()).toHaveLength(0);
+    });
+
+    it("keeps a reservation for a chain another basket of the strategy's rotation still buys on", async () => {
+      deposit(40);
+      const other = await w.rig.call<{ id: string }>("POST", "/api/baskets", { name: "BNB", chain: "ethereum", items: bscOnly });
+      const body = {
+        name: "Lanes",
+        enabled: true,
+        walletId: w.eth.id,
+        percentBps: 10_000,
+        triggerAssets: ["*"],
+        allocation: { mode: "rotation", basketIds: [basketId(), other.body.id], period: "week", anchor: new Date().toISOString() },
+      };
+      expect((await w.rig.call("PUT", `/api/strategies/${w.strategy.id}`, body)).status).toBe(200);
+      expect((await putBasket(ethOnly)).status).toBe(200);
+      expect(owed().map((c) => c.reservedForLane)).toEqual(["bsc"]);
+    });
+
+    it("is never moved by the funder: a refund credited back as owed to a lane the strategy has left is released, and Relay is not asked", async () => {
+      deposit(10);
+      expect((await putBasket(ethOnly)).status).toBe(200);
+      store().addCredit({
+        strategyId: w.strategy.id,
+        walletId: w.eth.id,
+        depositId: null,
+        asset: ethUsdc(),
+        amount: usd(40).toString(),
+        reservedForLane: "bsc",
+      });
+      expect(await funder.tick()).toEqual([]);
+      expect(relay.asked).toHaveLength(0);
+      expect(ops()).toHaveLength(0);
+      expect(owed()).toHaveLength(0);
+      expect(spendableOnEth()).toContain(usd(40).toString());
+    });
+
+    it("leaves money in a transfer alone: only open credits are released", async () => {
+      deposit(40);
+      expect(await funder.tick()).toMatchObject([{ outcome: "started" }]);
+      expect((await putBasket(ethOnly)).status).toBe(200);
+      const [op] = ops();
+      expect(consumedBy(op!.id)).toHaveLength(1);
+      expect(owed()).toHaveLength(0);
+    });
   });
 
   it("releases a held deposit with no transfer open, and plans it like any deposit", async () => {

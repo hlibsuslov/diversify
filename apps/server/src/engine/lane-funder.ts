@@ -13,6 +13,7 @@ import { isRelayChain, relayMoveOf } from "./bridge-relay.ts";
 import { LANE_START_DEADLINE_MS } from "./bridge.ts";
 import type { EventBus } from "./events.ts";
 import { releaseHeldDeposits } from "./lane-holds.ts";
+import { releaseStrandedReservations, strategyChains } from "./lanes.ts";
 
 /**
  * The lane funder (docs/CHAIN_LANES.md, phase 4): the loop that moves money a deposit owes to another chain of the same strategy.
@@ -332,13 +333,29 @@ export class LaneFunder {
     } catch (err) {
       this.deps.bus.logThrottled("lanes.release", 60_000, "warn", "lanes.funder", `Releasing held deposits failed: ${errorMessage(err)}`);
     }
+    try {
+      // Money owed to a chain a strategy no longer buys on (a refund that came back after its basket changed) is nobody's to move:
+      // the lane it sits on spends it. Like held deposits, whatever the switches say.
+      for (const strategy of this.store.listStrategies()) if (strategy.lifecycle === "active") releaseStrandedReservations(this.store, strategy);
+    } catch (err) {
+      this.deps.bus.logThrottled(
+        "lanes.stranded",
+        60_000,
+        "warn",
+        "lanes.funder",
+        `Releasing money owed to a chain that left the basket failed: ${errorMessage(err)}`,
+      );
+    }
     const s = this.store.getSettings();
     if (!s.crossChain.enabled || !s.crossChain.autoLanes || s.killSwitch) return out;
     for (const strategy of this.store.listStrategies()) {
       if (strategy.lifecycle !== "active") continue;
       const lanes = this.store.lanesOf(strategy);
       if (lanes.length < 2) continue;
+      const chains = strategyChains(this.store, strategy);
       for (const group of this.groupsOf(strategy)) {
+        // Never pay to bring money to a chain with no tokens left (the credits are freed on the next pass).
+        if (!chains.includes(group.toChain)) continue;
         try {
           out.push(await this.fund(strategy, lanes, group));
         } catch (err) {

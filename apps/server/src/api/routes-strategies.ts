@@ -58,7 +58,7 @@ import { basketKeepsCash, basketTokens, creditMissedDeposits } from "../engine/p
 import type { BatchPlan, RunForce } from "../engine/scheduler.ts";
 import { addressBook, inAddressBook } from "../engine/address-book.ts";
 import { ensureLaneWallets, LANE_WALLET_STATUS, LaneWalletError } from "../engine/lane-wallets.ts";
-import { isRemoteLane, laneViews, strategyChains } from "../engine/lanes.ts";
+import { isRemoteLane, laneViews, releaseStrandedReservations, strategyChains } from "../engine/lanes.ts";
 import { isClosed, lifecycleOf } from "../engine/lifecycle.ts";
 import { registerLifecycleRoutes } from "./routes-lifecycle.ts";
 import { planState, registerReplanRoutes, replanAfterChange } from "./routes-replan.ts";
@@ -217,6 +217,8 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
         // A forwarding strategy whose basket gains a chain family needs that family's address first: nothing bought is left without one.
         if (!isClosed(s)) assertDeliveryFamilies(s);
         ensureLanes(s);
+        // A chain the basket no longer touches no longer waits for the money owed to it.
+        releaseStrandedReservations(app.store, s);
       }
       return b;
     });
@@ -529,6 +531,7 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
     const s = app.store.transaction(() => {
       const saved = app.store.saveStrategy(req.params.id, chain, normalize(chain, { ...body, ...speed, ...mode }));
       ensureLanes(saved);
+      releaseStrandedReservations(app.store, saved);
       return saved;
     });
     app.bus.log("info", "strategies", `Strategy '${s.name}' updated`);

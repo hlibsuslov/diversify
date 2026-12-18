@@ -26,6 +26,15 @@ export function strategyChains(store: Store, s: Pick<StrategyRow, "chain" | "all
 }
 
 /**
+ * Frees what is owed to a lane on a chain the strategy's baskets no longer touch: no lane there would ever spend it, and the lane
+ * funder would pay to bridge it to a wallet that waits for tokens that are gone. The lane the money sits on spends it instead.
+ * Credits already in a transfer are not touched (a refund comes back through here on the funder's next pass).
+ */
+export function releaseStrandedReservations(store: Store, s: StrategyRow): number {
+  return store.releaseLaneReservations(s.id, strategyChains(store, s));
+}
+
+/**
  * The strategy as one lane sees it. The primary lane is the strategy itself; another lane has its chain and wallet, buys on the
  * best DEX of its chain (a DEX named for the home chain means nothing there) and delivers what it buys on its own chain to its chain
  * family's address, under the strategy's delivery policy. Nothing bought ever moves across chains.
