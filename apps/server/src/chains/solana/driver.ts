@@ -91,6 +91,7 @@ import {
   type DirectSwapIntent,
 } from "./swap-guard.ts";
 import type { ProviderStatus } from "@diversify/shared";
+import { noteWait } from "../../lib/wait-meter.ts";
 import { Breaker, backoffMs } from "../../lib/backoff.ts";
 import { redactSecrets } from "../../lib/redact.ts";
 import { JupiterClient, JupiterError, type JupiterPriorityLevel, type JupiterToken } from "./jupiter.ts";
@@ -1924,7 +1925,11 @@ export class RpcPool {
     let refused: unknown = null;
     let forbidden: unknown = null;
     for (let round = 0; round < this.rounds; round++) {
-      if (round > 0) await new Promise((resolve) => setTimeout(resolve, backoffMs(this.retryBaseMs, round, 4_000, 0.5, this.random)));
+      if (round > 0) {
+        const pause = backoffMs(this.retryBaseMs, round, 4_000, 0.5, this.random);
+        await new Promise((resolve) => setTimeout(resolve, pause));
+        noteWait("rpcWait", pause);
+      }
       const now = Date.now();
       const usable = this.order(now).filter((i) => (this.endpoints[i]!.denied.get(method) ?? 0) <= now);
       // Every endpoint refused this method with 403: asking again changes nothing until the configuration does.
@@ -1941,8 +1946,11 @@ export class RpcPool {
             continue;
           }
           await new Promise((resolve) => setTimeout(resolve, cooling));
+          noteWait("rpcWait", cooling);
         }
+        const queued = Date.now();
         await this.pace(endpoint, priority);
+        noteWait("rpcWait", Date.now() - queued);
         try {
           const res = await endpoint.send(config);
           // Some free endpoints answer a method they don't serve (or a rate limit) with a JSON-RPC error: try the next.

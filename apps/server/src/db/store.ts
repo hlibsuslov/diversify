@@ -1344,6 +1344,14 @@ export class Store {
       .run(ts, level, type, message, stored ? JSON.stringify(stored) : null, groupKey);
     return { id: Number(res.lastInsertRowid), ts, level, type, message, data: stored, category, count: 1, lastTs: null };
   }
+  /** The `executor.timing` events of one batch's transactions (engine/step-timing.ts), written since `since` (the batch's start). */
+  timingEvents(batchId: string, since: string): Record<string, unknown>[] {
+    const rows = this.db
+      .prepare("SELECT data FROM events WHERE type = 'executor.timing' AND ts >= ? AND json_extract(data, '$.batchId') = ? ORDER BY id")
+      .all(since, batchId) as Row[];
+    return rows.map((r) => json<Record<string, unknown> | null>(r.data, null)).filter((d): d is Record<string, unknown> => d !== null);
+  }
+
   listEvents(q: { level?: string; type?: string; category?: EventCategory; limit: number; beforeId?: number }): EventEntry[] {
     const where: string[] = [];
     const args: (string | number)[] = [];
