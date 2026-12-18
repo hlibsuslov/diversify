@@ -18,7 +18,9 @@ export function BasketChainField({ chain, fixed, onChange }: { chain: ChainKey; 
   const t = useT();
   const id = useId();
   const testnet = CHAINS[chain].testnet;
-  const [showTests, setShowTests] = useState(testnet);
+  // A test network chosen (by hand, or by a draft restored after the window opened) keeps the list unfolded.
+  const [unfolded, setUnfolded] = useState(false);
+  const showTests = unfolded || testnet;
   const label = (
     <span id={`${id}-label`} className="text-xs text-muted-foreground">
       {t("baskets.dialog.chain")}
@@ -29,9 +31,11 @@ export function BasketChainField({ chain, fixed, onChange }: { chain: ChainKey; 
     return (
       <div className="flex flex-col gap-1.5">
         {label}
-        <div className="flex items-center gap-2 text-sm font-medium">
+        <div role="group" aria-labelledby={`${id}-label`} aria-describedby={`${id}-fixed`} className="flex items-center gap-2 text-sm font-medium">
           <ChainLabel chain={chain} short />
-          <span className="text-xs font-normal text-muted-foreground">· {t("baskets.dialog.chainFixed")}</span>
+          <span className="text-xs font-normal text-muted-foreground">
+            · <span id={`${id}-fixed`}>{t("baskets.dialog.chainFixed")}</span>
+          </span>
         </div>
       </div>
     );
@@ -56,8 +60,9 @@ export function BasketChainField({ chain, fixed, onChange }: { chain: ChainKey; 
         type="button"
         aria-expanded={showTests}
         aria-controls={`${id}-tests`}
-        onClick={() => setShowTests((s) => !s)}
-        className="flex w-fit items-center gap-1 rounded-sm py-0.5 text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
+        disabled={testnet}
+        onClick={() => setUnfolded((s) => !s)}
+        className="flex w-fit items-center gap-1 rounded-sm py-0.5 text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 disabled:cursor-default disabled:hover:text-muted-foreground focus-visible:ring-ring/50"
       >
         {t("baskets.dialog.testNetworks")}
         <ChevronDownIcon className={cn("size-3.5 transition-transform motion-reduce:transition-none", showTests && "rotate-180")} aria-hidden="true" />

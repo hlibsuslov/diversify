@@ -32,17 +32,35 @@ test("basket chain: main networks first, test networks folded away, fixed once s
     await expect(simulator).toHaveAttribute("aria-checked", "false");
   });
 
-  await test.step("a saved basket names its chain and offers no other", async () => {
+  await test.step("a draft on a test network opens with Test networks unfolded", async () => {
+    await dialog.getByRole("radio", { name: "Simulator" }).click();
+    // The draft is kept in this browser, so the window closes without asking.
     await page.keyboard.press("Escape");
-    // A changed form asks before it closes; nothing here is worth keeping.
-    const discard = page.getByRole("button", { name: t("drafts.discard") });
-    if (await discard.isVisible().catch(() => false)) await discard.click();
+    await expect(dialog).toBeHidden();
+    await page
+      .getByRole("button", { name: t("baskets.page.newBasket") })
+      .first()
+      .click();
+    await expect(tests).toHaveAttribute("aria-expanded", "true");
+    await expect(dialog.getByRole("radio", { name: "Simulator" })).toHaveAttribute("aria-checked", "true");
+    await dialog.getByRole("button", { name: t("drafts.discard") }).click();
+    await page
+      .getByRole("alertdialog")
+      .getByRole("button", { name: t("drafts.discard") })
+      .click();
+    await expect(dialog.getByRole("radio", { name: "Ethereum" })).toHaveAttribute("aria-checked", "true");
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
+  });
+
+  await test.step("a saved basket names its chain and offers no other", async () => {
     await page
       .getByRole("button", { name: /^Edit / })
       .first()
       .click();
     const edit = page.getByRole("dialog", { name: t("baskets.dialog.editTitle") });
-    await expect(edit.getByText(t("baskets.dialog.chainFixed"), { exact: false })).toBeVisible();
+    // The fixed chain is said where the chain is, and read out with it.
+    await expect(edit.getByRole("group", { name: t("baskets.dialog.chain"), exact: true })).toHaveAccessibleDescription(t("baskets.dialog.chainFixed"));
     await expect(edit.getByRole("radio")).toHaveCount(0);
   });
 });
