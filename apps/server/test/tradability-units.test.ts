@@ -4,7 +4,10 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createApp, type App } from "../src/app.ts";
 import { MOCK_TOKENS } from "../src/chains/mock/driver.ts";
+import { NO_FILL_STATUSES } from "@diversify/shared";
+import { NoRouteError } from "../src/chains/evm/errors.ts";
 import { JupiterError } from "../src/chains/solana/jupiter.ts";
+import { VenueUnavailableError } from "../src/chains/venue.ts";
 import { loadConfig } from "../src/config.ts";
 import { Operations } from "../src/engine/operations.ts";
 import { assessTradability, lastTradability } from "../src/engine/tradability.ts";
@@ -124,6 +127,72 @@ describe("assessTradability", () => {
         error: "Trading is not available outside of market hours",
       },
     ]);
+  });
+
+  it("shows KyberSwap's market-maker depth beside a pinned route that has none, executable only with the venue on", async () => {
+    const kyber = (executable: boolean) => ({
+      source: "kyberswap",
+      router: "lunarbase, pmm-1",
+      amountOut: 9_963n,
+      priceImpactBps: 17,
+      error: null,
+      executable,
+    });
+    const real = app.chains.mock.quote.bind(app.chains.mock);
+    Object.assign(app.chains.mock, { readOnlyQuotes: async () => [kyber(false)] });
+    vi.spyOn(app.chains.mock, "quote").mockRejectedValueOnce(new NoRouteError("no route for this token"));
+    const off = await assess([1]);
+    expect(off.sizes[0]).toMatchObject({ status: "NO_BUY_ROUTE", reason: expect.stringMatching(/kyberswap quotes it \(not executable here\)/) });
+    expect(off.sizes[0]!.alternatives).toEqual([
+      { source: "kyberswap", router: "lunarbase, pmm-1", executable: false, amountOut: "9963", priceImpactBps: 17, error: null },
+    ]);
+
+    // With the venue on the buy itself goes through it: that quote is the executable one.
+    Object.assign(app.chains.mock, { readOnlyQuotes: async () => [kyber(true)] });
+    vi.spyOn(app.chains.mock, "quote").mockImplementation(async (req) => ({ ...(await real(req)), venue: "kyberswap" }));
+    const on = await assess([1]);
+    expect(on.sizes[0]!.buy).toMatchObject({ source: "kyberswap", executable: true });
+    expect(on.sizes[0]!.status).toBe("TRADABLE");
+  });
+
+  it("a venue that could not answer makes a size not measured, never 'no liquidity'", async () => {
+    const down = {
+      source: "kyberswap",
+      router: null,
+      amountOut: null,
+      priceImpactBps: null,
+      error: "KyberSwap rate limit reached (HTTP 429)",
+      unavailable: true,
+    };
+    const noRoute = {
+      source: "kyberswap",
+      router: null,
+      amountOut: null,
+      priceImpactBps: null,
+      error: "KyberSwap /api/v1/routes failed (HTTP 400, code 4008): route not found",
+    };
+    const none = () => vi.spyOn(app.chains.mock, "quote").mockRejectedValueOnce(new NoRouteError("no route for this token"));
+
+    // The pinned routes have none and Kyber could not be reached: nothing is known.
+    Object.assign(app.chains.mock, { readOnlyQuotes: async () => [down] });
+    none();
+    const unknown = (await assess([1])).sizes[0]!;
+    expect(unknown).toMatchObject({ status: "PROVIDER_UNAVAILABLE", reason: expect.stringMatching(/kyberswap could not be reached/) });
+    expect(NO_FILL_STATUSES.has(unknown.status)).toBe(false);
+
+    // Kyber answered that it has nothing either: that is a measurement.
+    Object.assign(app.chains.mock, { readOnlyQuotes: async () => [noRoute] });
+    none();
+    expect((await assess([1])).sizes[0]!.status).toBe("NO_BUY_ROUTE");
+
+    // The venue is on, and its outage is the buy's error: infrastructure, not an asset that cannot be bought.
+    Object.assign(app.chains.mock, { readOnlyQuotes: async () => [] });
+    vi.spyOn(app.chains.mock, "quote").mockRejectedValueOnce(new VenueUnavailableError("KyberSwap rate limit reached (HTTP 429)"));
+    expect((await assess([1])).sizes[0]).toMatchObject({ status: "PROVIDER_UNAVAILABLE" });
+
+    // An outage of the venue changes nothing when the pinned route fills the size.
+    Object.assign(app.chains.mock, { readOnlyQuotes: async () => [down] });
+    expect((await assess([1])).sizes[0]).toMatchObject({ status: "TRADABLE", alternatives: [{ source: "kyberswap", amountOut: null }] });
   });
 
   it("assesses only catalog tokens: a read-only key can't make the engine import or store arbitrary addresses", async () => {
