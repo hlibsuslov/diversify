@@ -83,28 +83,28 @@ export function GasStatus({
   if (q.isError) return <span className={cn("text-sm text-muted-foreground", className)}>{t("home.addresses.gasUnavailable")}</span>;
   const g = q.data;
   const meta = CHAINS[wallet.chain];
+  const critical = g.runway === 0 || BigInt(g.native) === 0n;
+  const guidance = g.low || (compact && critical) ? t("home.addresses.lowGas", { symbol: meta.nativeSymbol }) : undefined;
+  const compactTone = critical ? "text-danger" : g.low ? "text-warning" : "text-muted-foreground";
+
   return (
     <span className={cn("flex min-w-0 flex-col gap-0.5 text-sm", className)}>
-      <span className={cn("flex flex-wrap items-center gap-x-2 gap-y-0.5 tabular-nums", alignEnd && "md:justify-end")}>
-        <span className="inline-flex shrink-0 items-center gap-1">
-          {g.low && compact && (
-            <span className="text-warning" title={t("home.addresses.lowGas", { symbol: meta.nativeSymbol })}>
-              <TriangleAlertIcon className="size-3.5" aria-hidden="true" />
-              <span className="sr-only">{t("home.addresses.lowGas", { symbol: meta.nativeSymbol })}</span>
-            </span>
-          )}
-          <FuelIcon className={cn("size-4 shrink-0", g.low ? "text-warning" : "text-muted-foreground")} aria-hidden="true" />
-        </span>
+      <span
+        className={cn("flex flex-wrap items-center gap-x-2 gap-y-0.5 tabular-nums", alignEnd && "md:justify-end", compact && compactTone)}
+        title={compact ? guidance : undefined}
+      >
+        <FuelIcon className={cn("size-4 shrink-0", !compact && (g.low ? "text-warning" : "text-muted-foreground"))} aria-hidden="true" />
         <span className="sr-only">{t("home.gas.title")}:</span>
-        <span className={cn("font-medium", g.low ? "text-warning" : "text-foreground")}>
+        <span className={cn("font-medium", !compact && (g.low ? "text-warning" : "text-foreground"))}>
           {formatUnits(g.native, meta.nativeDecimals, 4)} {meta.nativeSymbol}
         </span>
-        {g.runway !== null && <span className="text-muted-foreground">{t.plural("home.gas.swaps", g.runway)}</span>}
+        {g.runway !== null && <span className={cn(!compact && "text-muted-foreground")}>{t.plural("home.gas.swaps", g.runway)}</span>}
+        {compact && guidance && <span className="sr-only">{guidance}</span>}
       </span>
-      {g.low && !compact && (
+      {guidance && !compact && (
         <span className="flex items-start gap-1.5 text-warning">
           <TriangleAlertIcon className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
-          {t("home.addresses.lowGas", { symbol: meta.nativeSymbol })}
+          {guidance}
         </span>
       )}
     </span>
