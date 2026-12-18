@@ -1,0 +1,414 @@
+import { vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import type { ChainKey } from "@diversify/shared";
+import type { ChainDriver } from "../../src/chains/types.ts";
+import { walletResiduals } from "../../src/api/residuals.ts";
+import { getBridgeOp, type BridgeOpRow } from "../../src/db/bridge-store.ts";
+import { BridgeEngine } from "../../src/engine/bridge.ts";
+import { CctpAdapter } from "../../src/engine/bridge-cctp.ts";
+import { RelayBridgeAdapter } from "../../src/engine/bridge-relay.ts";
+import { LaneFunder } from "../../src/engine/lane-funder.ts";
+import { planDeposit } from "../../src/engine/planner.ts";
+import { FakeChain } from "../crosschain/harness.ts";
+import { FakeRelay, ethUsdc, laneWorld, usd, type LaneWorld } from "./funder-rig.ts";
+import { depositOf } from "./rig.ts";
+
+const T0 = Date.parse("2026-12-18T12:00:00.000Z");
+const FILL = `0x${"f1".repeat(32)}`;
+const REFUND = `0x${"e2".repeat(32)}`;
+
+let w: LaneWorld;
+let relay: FakeRelay;
+let clock: { now: number };
+let funder: LaneFunder;
+let engine: BridgeEngine;
+let eth: FakeChain;
+let bsc: FakeChain;
+const vault = { unlocked: true, withSecret: vi.fn(async (_s: Uint8Array, _a: string, fn: (k: Uint8Array) => Promise<unknown>) => fn(new Uint8Array(32))) };
+
+const store = () => w.rig.app.store;
+const config = { allowLive: true };
+
+function makeEngine(): BridgeEngine {
+  const drivers = new Map<ChainKey, ChainDriver>([
+    ["ethereum", eth.driver()],
+    ["bsc", bsc.driver()],
+  ]);
+  const chains = { get: (c: ChainKey) => drivers.get(c)!, enabled: () => true };
+  return new BridgeEngine({
+    store: store(),
+    chains,
+    vault: vault as never,
+    bus: w.rig.app.bus,
+    config,
+    adapter: new CctpAdapter({ chains }),
+    adapters: [new RelayBridgeAdapter({ store: store(), chains, client: relay, now: () => clock.now })],
+    freeBalance: async () => 10n ** 30n,
+    executor: { exclusive: async (_id: string, fn: () => Promise<unknown>) => fn(), inFlight: () => false, tick: async () => undefined } as never,
+    now: () => clock.now,
+  });
+}
+
+const op = (id: string): BridgeOpRow => getBridgeOp(store(), id)!;
+const step = async (id: string): Promise<BridgeOpRow> => {
+  await engine.step(op(id));
+  return op(id);
+};
+const credits = () => store().db.prepare("SELECT * FROM credits ORDER BY created_at, rowid").all() as Record<string, unknown>[];
+const open = () => store().openCredits(w.strategy.id);
+
+/** A deposit on the Ethereum wallet of `total` USD, then one funder round: returns the transfer that started. */
+async function started(total = 40): Promise<BridgeOpRow> {
+  planDeposit(store(), w.eth, depositOf(w.rig.app, w.eth, ethUsdc(), usd(total)));
+  const [r] = await funder.tick();
+  if (r?.outcome !== "started") throw new Error(`not started: ${JSON.stringify(r)}`);
+  return op(r.opId);
+}
+
+/** Drives a started transfer until its deposit is signed, confirmed and read, and it waits for the fill. */
+async function toPending(id: string): Promise<BridgeOpRow> {
+  await step(id); // approval signed
+  eth.confirm(eth.last().hash);
+  await step(id); // approval seen
+  await step(id); // deposit signed
+  expect(eth.labels()).toEqual(["approve", "deposit"]);
+  eth.confirm(eth.last().hash);
+  await step(id); // deposit confirmed and read
+  await step(id); // SOURCE_CONFIRMED -> BRIDGE_PENDING
+  expect(op(id).state).toBe("BRIDGE_PENDING");
+  return op(id);
+}
+
+/** What the monitor records when the solver pays the destination wallet. */
+const fill = (o: BridgeOpRow, amount = BigInt(o.plan.lane!.quote.outAmount), txHash = FILL) =>
+  depositOf(w.rig.app, w.bsc, o.destAsset, amount, { txHash, status: "pending", note: "lane:held" });
+
+beforeEach(async () => {
+  w = await laneWorld();
+  clock = { now: T0 };
+  relay = new FakeRelay();
+  relay.now = () => clock.now;
+  eth = new FakeChain();
+  bsc = new FakeChain();
+  funder = new LaneFunder({ store: store(), chains: w.rig.app.chains, vault, bus: w.rig.app.bus, config, relay, now: () => clock.now });
+  engine = makeEngine();
+});
+afterEach(() => w.rig.close());
+
+describe("a lane transfer that arrives", () => {
+  it("is signed from the verified quote, filled, credited once on the destination wallet and delivered", async () => {
+    const started1 = await started();
+    const id = started1.id;
+    await toPending(id);
+    // Relay's own words are not enough: the fill counts when the destination wallet shows it.
+    relay.answer(op(id).plan.lane!.quote.requestId, "success", [FILL]);
+    expect((await step(id)).state).toBe("BRIDGE_PENDING");
+    const paid = fill(op(id), BigInt(op(id).plan.lane!.quote.outAmount) - 5n);
+    expect((await step(id)).state).toBe("DESTINATION_RECEIVED");
+    expect(op(id).receivedAmount).toBe(paid.amount);
+    expect((await step(id)).state).toBe("SETTLED");
+    expect((await step(id)).state).toBe("DELIVERED");
+
+    const arrival = credits().filter((c) => c.transferred_from === id);
+    expect(arrival).toHaveLength(1);
+    expect(arrival[0]).toMatchObject({
+      strategy_id: w.strategy.id,
+      wallet_id: w.bsc.id,
+      asset: op(id).destAsset,
+      amount: paid.amount,
+      reserved_for_lane: null,
+      simulated: 0,
+      batch_id: null,
+    });
+    // It is the destination lane's to spend, where it is; the money that left is not the pot's any more.
+    expect(
+      store()
+        .spendableCredits(w.strategy.id, w.bsc.id)
+        .map((c) => c.amount),
+    ).toEqual([paid.amount]);
+    expect(store().getDeposit(paid.id)).toMatchObject({ status: "ignored", note: `lane:${id}` });
+    expect(credits().filter((c) => c.batch_id === `lane:${id}`)).toHaveLength(1);
+    // Every transaction was the verified quote's: an exact approval, then the deposit, both from the strategy's own wallet.
+    expect(eth.signed.map((s) => s.tx.label)).toEqual(["approve", "deposit"]);
+    expect(bsc.signed).toHaveLength(0);
+  });
+
+  it("credits an arrival once, whatever steps it twice (a restart, a second engine with the old row)", async () => {
+    const { id } = await started();
+    await toPending(id);
+    relay.answer(op(id).plan.lane!.quote.requestId, "success", [FILL]);
+    fill(op(id));
+    await step(id); // DESTINATION_RECEIVED
+    const stale = op(id);
+    const other = makeEngine(); // as after a restart
+    await Promise.all([engine.step(stale), other.step(stale), other.step(stale)]);
+    expect(op(id).state).toBe("SETTLED");
+    expect(credits().filter((c) => c.transferred_from === id)).toHaveLength(1);
+    // And the guard holds even if something tried to add it a second time.
+    expect(
+      store().addCredit({ strategyId: w.strategy.id, walletId: w.bsc.id, depositId: null, asset: op(id).destAsset, amount: "1", transferredFrom: id }),
+    ).toBe(false);
+    await other.step(op(id));
+    expect(op(id).state).toBe("DELIVERED");
+    expect(credits().filter((c) => c.transferred_from === id)).toHaveLength(1);
+  });
+
+  it("asks for the owner when the destination wallet received less than the order guarantees", async () => {
+    const { id } = await started();
+    await toPending(id);
+    relay.answer(op(id).plan.lane!.quote.requestId, "success", [FILL]);
+    fill(op(id), BigInt(op(id).plan.lane!.quote.minOut) - 1n);
+    expect((await step(id)).state).toBe("RECOVERY_REQUIRED");
+    expect(credits().filter((c) => c.transferred_from === id)).toHaveLength(0);
+  });
+
+  it("asks for the owner, crediting nothing, when Relay says the transfer failed without a refund", async () => {
+    const { id } = await started();
+    await toPending(id);
+    relay.answer(op(id).plan.lane!.quote.requestId, "failure");
+    expect((await step(id)).state).toBe("RECOVERY_REQUIRED");
+    expect(credits().filter((c) => c.transferred_from === id)).toHaveLength(0);
+  });
+
+  it("asks for the owner when neither a fill nor a refund shows by the deadline", async () => {
+    const { id } = await started();
+    await toPending(id);
+    clock.now += 7 * 3_600_000;
+    expect((await step(id)).state).toBe("RECOVERY_REQUIRED");
+  });
+});
+
+describe("a lane transfer that is refunded", () => {
+  it("credits the refund to the source wallet, owed to the destination lane again", async () => {
+    const { id } = await started();
+    await toPending(id);
+    relay.answer(op(id).plan.lane!.quote.requestId, "refund", [REFUND]);
+    const refund = depositOf(w.rig.app, w.eth, ethUsdc(), usd(16), { txHash: REFUND, status: "pending", note: "lane:held" });
+    expect((await step(id)).state).toBe("SETTLED");
+    const back = credits().filter((c) => c.transferred_from === id);
+    expect(back).toHaveLength(1);
+    expect(back[0]).toMatchObject({ wallet_id: w.eth.id, asset: ethUsdc(), amount: refund.amount, reserved_for_lane: "bsc", batch_id: null });
+    expect(store().getDeposit(refund.id)).toMatchObject({ status: "ignored", note: `lane:${id}` });
+    // Owed again: the funder moves it with the next round, and the pot of the lane it landed on does not spend it.
+    expect(
+      store()
+        .spendableCredits(w.strategy.id, w.eth.id)
+        .every((c) => c.reservedForLane === null),
+    ).toBe(true);
+    clock.now += 61_000;
+    expect(await funder.tick()).toMatchObject([{ outcome: "started" }]);
+  });
+});
+
+describe("a lane transfer that fails", () => {
+  const credited = (id: string) => credits().filter((c) => c.batch_id === `lane:${id}`).length;
+
+  it("gives its credits back when the quote no longer passes the owner's limit right before the signature", async () => {
+    const { id } = await started();
+    expect(credited(id)).toBe(1);
+    store().updateSettings({ crossChain: { ...store().getSettings().crossChain, maxBridgeFeePct: 0.001 } });
+    const failed = await step(id);
+    expect(failed.state).toBe("FAILED");
+    expect(failed.error).toMatch(/fee_over_limit.*Nothing was deposited/);
+    expect(eth.signed).toHaveLength(0);
+    expect(credited(id)).toBe(0);
+    expect(
+      open()
+        .filter((c) => c.reservedForLane === "bsc")
+        .map((c) => c.amount),
+    ).toEqual([usd(16).toString()]);
+  });
+
+  it("is refused when the order is about to expire, and a bent quote is refused: nothing signed, credits back", async () => {
+    relay.options = { ttlSec: 120 };
+    const { id } = await started();
+    clock.now += 90_000;
+    expect((await step(id)).error).toMatch(/expired/);
+    expect(eth.signed).toHaveLength(0);
+    expect(credited(id)).toBe(0);
+
+    relay.options = {};
+    const bent = await started(40);
+    const plan = JSON.parse(String((store().db.prepare("SELECT plan FROM bridge_ops WHERE id = ?").get(bent.id) as { plan: string }).plan));
+    plan.lane.quote.raw.details.recipient = "0x00000000000000000000000000000000DeaDBeef";
+    store().db.prepare("UPDATE bridge_ops SET plan = ? WHERE id = ?").run(JSON.stringify(plan), bent.id);
+    const refused = await step(bent.id);
+    expect(refused.state).toBe("FAILED");
+    expect(refused.error).toMatch(/wallet_mismatch/);
+    expect(eth.signed).toHaveLength(0);
+    expect(credited(bent.id)).toBe(0);
+  });
+
+  it("is refused when its recipient or wallets are not the strategy's own lanes", async () => {
+    const { id } = await started();
+    store().db.prepare("UPDATE bridge_ops SET recipient = '0x00000000000000000000000000000000DeaDBeef' WHERE id = ?").run(id);
+    const refused = await step(id);
+    expect(refused.state).toBe("FAILED");
+    expect(refused.error).toMatch(/recipient is not its destination wallet/);
+    expect(eth.signed).toHaveLength(0);
+  });
+
+  it("is refused when its amount is not the sum of the credits it consumed", async () => {
+    const { id } = await started();
+    store().db.prepare("UPDATE bridge_ops SET amount = ? WHERE id = ?").run(usd(17).toString(), id);
+    const refused = await step(id);
+    expect(refused.state).toBe("FAILED");
+    expect(refused.error).toMatch(/sum of the credits/);
+    expect(credited(id)).toBe(0);
+  });
+
+  it("is dropped when it was not started in time (its quote is stale), and the credits go back", async () => {
+    const { id } = await started();
+    clock.now += 11 * 60_000;
+    const dropped = await step(id);
+    expect(dropped.state).toBe("FAILED");
+    expect(dropped.error).toMatch(/Not started in time/);
+    expect(credited(id)).toBe(0);
+  });
+
+  it("gives its credits back when the owner cancels it before anything is sent", async () => {
+    const { id } = await started();
+    expect(engine.cancel(id, "owner").state).toBe("FAILED");
+    expect(credited(id)).toBe(0);
+    expect(open().some((c) => c.reservedForLane === "bsc")).toBe(true);
+  });
+
+  it("gives its credits back when the deposit reverts on chain", async () => {
+    const { id } = await started();
+    await step(id);
+    eth.confirm(eth.last().hash);
+    await step(id);
+    await step(id); // deposit signed
+    eth.statuses.set(eth.last().hash, { state: "failed", fee: 10n, error: "reverted" });
+    const failed = await step(id);
+    expect(failed.state).toBe("FAILED");
+    expect(credited(id)).toBe(0);
+  });
+});
+
+describe("the owner's switches", () => {
+  it("do not start a transfer made earlier while automatic lane transfers are off, and sign nothing", async () => {
+    const { id } = await started();
+    store().updateSettings({ crossChain: { ...store().getSettings().crossChain, autoLanes: false } });
+    const waiting = await step(id);
+    expect(waiting.state).toBe("APPROVED");
+    expect(waiting.note).toMatch(/automatic lane transfers are off/);
+    expect(eth.signed).toHaveLength(0);
+    store().updateSettings({ crossChain: { ...store().getSettings().crossChain, autoLanes: true, enabled: false } });
+    expect((await step(id)).note).toMatch(/cross-chain execution is off/);
+    store().updateSettings({ crossChain: { ...store().getSettings().crossChain, enabled: true }, killSwitch: true });
+    expect((await step(id)).note).toMatch(/emergency stop/);
+    expect(eth.signed).toHaveLength(0);
+  });
+
+  it("let a transfer already under way finish when automatic lane transfers are turned off (it only needs live, the stop off and the vault)", async () => {
+    const { id } = await started();
+    await toPending(id);
+    store().updateSettings({ crossChain: { ...store().getSettings().crossChain, autoLanes: false } });
+    relay.answer(op(id).plan.lane!.quote.requestId, "success", [FILL]);
+    fill(op(id));
+    expect((await step(id)).state).toBe("DESTINATION_RECEIVED");
+    expect((await step(id)).state).toBe("SETTLED");
+  });
+});
+
+describe("deposits while a transfer is under way", () => {
+  const scanning = (deposits: { txHash: string; asset: string; amount: bigint }[]) =>
+    ({
+      kind: "evm",
+      getSafeHeight: async () => 100n,
+      setWatchedTokens: () => undefined,
+      scanDeposits: async () => ({
+        deposits: deposits.map((d, i) => ({ ...d, logIndex: i, from: "0xsolver", height: 50n, timestamp: Date.now() })),
+        cursor: "100",
+        probe: null,
+      }),
+    }) as unknown as ChainDriver;
+  const scan = async (chain: ChainKey, deposits: { txHash: string; asset: string; amount: bigint }[]) => {
+    vi.spyOn(w.rig.app.chains, "get").mockImplementation(() => scanning(deposits));
+    await w.rig.app.monitor.tick(chain);
+  };
+  const stored = (hash: string) =>
+    store().db.prepare("SELECT status, note FROM deposits WHERE tx_hash = ?").get(hash) as { status: string; note: string | null };
+
+  it("are held, not planned, on the wallet and coin the fill may land on; the fill is ignored and the rest released", async () => {
+    const { id } = await started();
+    await toPending(id);
+    const dest = op(id).destAsset;
+    const USER = `0x${"a7".repeat(32)}`;
+    const OTHER_COIN = `0x${"b8".repeat(32)}`;
+    const before = credits().length;
+    // The solver's fill, an owner's deposit of the same coin on the same wallet, and one of another coin (bsc USDC, not the destination coin).
+    const usdc =
+      op(id).destAsset === "0x8ac76a51cc950d9822d68b83fe1ad97b32cd580d"
+        ? "0x55d398326f99059ff775485246999027b3197955"
+        : "0x8ac76a51cc950d9822d68b83fe1ad97b32cd580d";
+    await scan("bsc", [
+      { txHash: FILL, asset: dest, amount: BigInt(op(id).plan.lane!.quote.outAmount) },
+      { txHash: USER, asset: dest, amount: 10n * 10n ** 18n },
+      { txHash: OTHER_COIN, asset: usdc, amount: 10n * 10n ** 18n },
+    ]);
+    expect(stored(FILL)).toEqual({ status: "pending", note: "lane:held" });
+    expect(stored(USER)).toEqual({ status: "pending", note: "lane:held" });
+    expect(stored(OTHER_COIN).status).toBe("confirmed");
+    // Only the other coin was planned (4 and 6 of its $10, split over the lanes): the held ones created no credit.
+    expect(credits().length - before).toBe(2);
+
+    relay.answer(op(id).plan.lane!.quote.requestId, "success", [FILL]);
+    expect((await step(id)).state).toBe("DESTINATION_RECEIVED");
+    expect((await step(id)).state).toBe("SETTLED");
+    expect(stored(FILL)).toEqual({ status: "ignored", note: `lane:${id}` });
+    expect(stored(USER)).toEqual({ status: "confirmed", note: null });
+    // The owner's own deposit is planned now (split by the lanes), and the fill became exactly one credit.
+    expect(credits().length - before).toBe(2 + 2 + 1);
+    expect(credits().filter((c) => c.transferred_from === id)).toHaveLength(1);
+  });
+
+  it("hold on the source wallet too, where a refund may land, until the transfer ends", async () => {
+    const { id } = await started();
+    await toPending(id);
+    const before = credits().length;
+    await scan("ethereum", [{ txHash: REFUND, asset: ethUsdc(), amount: usd(16) }]);
+    expect(stored(REFUND)).toEqual({ status: "pending", note: "lane:held" });
+    expect(credits().length).toBe(before);
+    relay.answer(op(id).plan.lane!.quote.requestId, "refund", [REFUND]);
+    expect((await step(id)).state).toBe("SETTLED");
+    expect(stored(REFUND).status).toBe("ignored");
+  });
+
+  it("an engine that already knows the transaction that paid a transfer ignores its deposit at once", async () => {
+    const { id } = await started();
+    await toPending(id);
+    store().db.prepare("UPDATE bridge_ops SET dest_tx_hash = ? WHERE id = ?").run(FILL.toUpperCase().replace("0X", "0x"), id);
+    await scan("bsc", [{ txHash: FILL, asset: op(id).destAsset, amount: usd(1) }]);
+    expect(stored(FILL)).toEqual({ status: "ignored", note: `lane:${id}` });
+  });
+
+  it("are not held when no transfer is under way", async () => {
+    await scan("bsc", [{ txHash: FILL, asset: "0x55d398326f99059ff775485246999027b3197955", amount: 10n * 10n ** 18n }]);
+    expect(stored(FILL).status).toBe("confirmed");
+  });
+});
+
+describe("a wallet's free money", () => {
+  const eth_ = async () => (await walletResiduals(w.rig.app, w.eth)).assets.find((a) => a.asset === ethUsdc())!;
+  const bsc_ = async (asset: string) => (await walletResiduals(w.rig.app, w.bsc)).assets.find((a) => a.asset === asset)!;
+
+  it("counts the money of a transfer as its own: not the pot's any more, and not free either, until it has left", async () => {
+    const { id } = await started();
+    // The credits it consumed no longer claim the $16; the transfer does, so a withdrawal or a manual bridge can't take it.
+    const row = await eth_();
+    expect(row.claimedByPots).toBe(usd(24).toString());
+    expect(row.inFlight).toBe(usd(16).toString());
+    expect(BigInt(row.free)).toBe(BigInt(row.balance) - usd(24) - usd(16));
+    await toPending(id);
+    expect((await eth_()).inFlight).toBe("0"); // the deposit is mined: the balance already shows it gone
+    // On the destination wallet the fill is claimed from the moment it may land until it is credited.
+    expect((await bsc_(op(id).destAsset)).inFlight).toBe(op(id).plan.lane!.quote.minOut);
+    relay.answer(op(id).plan.lane!.quote.requestId, "success", [FILL]);
+    fill(op(id));
+    await step(id);
+    await step(id);
+    expect((await bsc_(op(id).destAsset)).inFlight).toBe("0");
+  });
+});

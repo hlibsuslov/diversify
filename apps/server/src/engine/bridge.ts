@@ -467,7 +467,12 @@ export class BridgeEngine {
       case "idle": {
         if (fresh.sourceTxs.some((t) => t.label === money && t.state === "confirmed")) return this.afterBurn(fresh);
         if (fresh.sourceTxs.filter((t) => t.state === "expired").length >= MAX_EXPIRED_SIGNINGS) {
-          return this.move(fresh, ["SOURCE_SUBMITTED"], { state: "FAILED", error: `Source transactions kept expiring; nothing was ${this.past(fresh)}.` }, "error");
+          return this.move(
+            fresh,
+            ["SOURCE_SUBMITTED"],
+            { state: "FAILED", error: `Source transactions kept expiring; nothing was ${this.past(fresh)}.` },
+            "error",
+          );
         }
         const blocked = this.startBlocker(fresh);
         if (blocked) return this.wait(fresh, `Waiting: ${blocked}`, 30_000);
@@ -586,7 +591,10 @@ export class BridgeEngine {
   }
 
   private stepDestinationReceived(op: BridgeOpRow): void {
-    if (op.kind === "lane") return this.creditLane(op, ["DESTINATION_RECEIVED"], "dest", BigInt(op.receivedAmount ?? "0"), op.destTxHash);
+    if (op.kind === "lane") {
+      this.creditLane(op, ["DESTINATION_RECEIVED"], "dest", BigInt(op.receivedAmount ?? "0"), op.destTxHash);
+      return;
+    }
     const buy = op.plan.buy;
     const approvedAt = op.approvedAt ? Date.parse(op.approvedAt) : this.now();
     if (!buy) {

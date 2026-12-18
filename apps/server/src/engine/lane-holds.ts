@@ -39,7 +39,9 @@ export function laneHolds(store: Store): Set<string> {
 
 /** The lane transfer that was paid out by this transaction (its fill or its refund), once the engine has learnt the hash. */
 export function laneOpPaidBy(store: Store, txHash: string): string | null {
-  const row = store.db.prepare("SELECT id FROM bridge_ops WHERE kind = 'lane' AND LOWER(dest_tx_hash) = LOWER(?) LIMIT 1").get(txHash) as { id: string } | undefined;
+  const row = store.db.prepare("SELECT id FROM bridge_ops WHERE kind = 'lane' AND LOWER(dest_tx_hash) = LOWER(?) LIMIT 1").get(txHash) as
+    | { id: string }
+    | undefined;
   return row?.id ?? null;
 }
 

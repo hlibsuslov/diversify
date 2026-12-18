@@ -218,7 +218,13 @@ export async function createApp(config: Config, opts: { dbPath?: string; liquidi
       bridge.stop();
       laneFunder.stop();
       for (const t of timers) clearInterval(t);
-      await Promise.all([monitor.drain(timeoutMs), executor.drain(timeoutMs), scheduler.drain(timeoutMs), bridge.drain(timeoutMs), laneFunder.drain(timeoutMs)]);
+      await Promise.all([
+        monitor.drain(timeoutMs),
+        executor.drain(timeoutMs),
+        scheduler.drain(timeoutMs),
+        bridge.drain(timeoutMs),
+        laneFunder.drain(timeoutMs),
+      ]);
     },
     stop() {
       app.telegram.stop();

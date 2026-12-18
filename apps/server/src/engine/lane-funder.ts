@@ -1,13 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import {
-  laneCoinAddress,
-  laneRoutes,
-  planOwed,
-  StableCoin,
-  type BridgePlan,
-  type ChainKey,
-  type CrossChainSettings,
-} from "@diversify/shared";
+import { laneCoinAddress, laneRoutes, planOwed, StableCoin, type BridgePlan, type ChainKey, type CrossChainSettings } from "@diversify/shared";
 import { verifyRelayQuote } from "../chains/relay/checks.ts";
 import type { RelayQuoteResult } from "../chains/relay/client.ts";
 import { relayStable, type RelayChain, type RelayMove } from "../chains/relay/contracts.ts";
@@ -137,7 +129,9 @@ export function startLaneTransfer(store: Store, i: StartLaneTransfer): StartResu
         const inTransit = Number(
           (
             store.db
-              .prepare("SELECT COALESCE(SUM(usd_value), 0) v FROM bridge_ops WHERE kind = 'lane' AND mode = 'live' AND state NOT IN ('DELIVERED', 'FAILED', 'SETTLED')")
+              .prepare(
+                "SELECT COALESCE(SUM(usd_value), 0) v FROM bridge_ops WHERE kind = 'lane' AND mode = 'live' AND state NOT IN ('DELIVERED', 'FAILED', 'SETTLED')",
+              )
               .get() as { v: number }
           ).v,
         );
@@ -163,7 +157,16 @@ export function startLaneTransfer(store: Store, i: StartLaneTransfer): StartResu
         .prepare(
           `SELECT id, strategy_id, wallet_id, asset, amount, reserved_for_lane, reserved_for, simulated FROM credits WHERE batch_id IS NULL AND id IN (${ids.map(() => "?").join(",")})`,
         )
-        .all(...ids) as { id: string; strategy_id: string; wallet_id: string; asset: string; amount: string; reserved_for_lane: string | null; reserved_for: string | null; simulated: number }[];
+        .all(...ids) as {
+        id: string;
+        strategy_id: string;
+        wallet_id: string;
+        asset: string;
+        amount: string;
+        reserved_for_lane: string | null;
+        reserved_for: string | null;
+        simulated: number;
+      }[];
       const sum = rows.reduce((total, r) => total + BigInt(r.amount), 0n);
       const same = rows.every(
         (r) =>
@@ -274,7 +277,7 @@ export class LaneFunder {
   private stopped = true;
   private running: Promise<unknown> | null = null;
   /** When a group may be tried again, and how many times in a row it didn't start. */
-  private retry = new Map<string, { at: number; attempts: number }>();
+  private retry = new Map<string, { at: number; attempts: number; amount: bigint }>();
 
   constructor(deps: LaneFunderDeps) {
     this.deps = deps;
@@ -352,7 +355,15 @@ export class LaneFunder {
     for (const c of this.store.openCredits(s.id)) {
       if (!c.reservedForLane || c.reservedFor !== null) continue;
       const key = `${s.id}|${c.walletId}|${c.asset}|${c.reservedForLane}|${c.simulated ? "paper" : "live"}`;
-      const g: Group = groups.get(key) ?? { key, walletId: c.walletId, asset: c.asset, toChain: c.reservedForLane, simulated: c.simulated, credits: [], amount: 0n };
+      const g: Group = groups.get(key) ?? {
+        key,
+        walletId: c.walletId,
+        asset: c.asset,
+        toChain: c.reservedForLane,
+        simulated: c.simulated,
+        credits: [],
+        amount: 0n,
+      };
       g.credits.push(c);
       g.amount += BigInt(c.amount);
       groups.set(key, g);
@@ -363,18 +374,20 @@ export class LaneFunder {
   /** A group that did not start: it is not asked again before `retry` says, and the first time it says why. */
   private later(g: Group, reason: string, outcome: "waiting" | "blocked", waitMs?: number): FunderOutcome {
     const attempts = (this.retry.get(g.key)?.attempts ?? 0) + 1;
-    this.retry.set(g.key, { at: this.now() + (waitMs ?? backoffMs(RETRY_BASE_MS, attempts, RETRY_CAP_MS)), attempts });
+    this.retry.set(g.key, { at: this.now() + (waitMs ?? backoffMs(RETRY_BASE_MS, attempts, RETRY_CAP_MS)), attempts, amount: g.amount });
     return { group: g.key, outcome, reason };
   }
 
   private async fund(s: StrategyRow, lanes: { chain: ChainKey; walletId: string }[], g: Group): Promise<FunderOutcome> {
+    // A group that was refused is asked again later, or at once when more money joined it (a bigger sum costs a smaller share).
     const waiting = this.retry.get(g.key);
-    if (waiting && waiting.at > this.now()) return { group: g.key, outcome: "waiting", reason: "Waiting before asking again" };
+    if (waiting && waiting.at > this.now() && waiting.amount === g.amount) return { group: g.key, outcome: "waiting", reason: "Waiting before asking again" };
 
     const source = this.store.getWallet(g.walletId);
     const destLane = lanes.find((l) => l.chain === g.toChain);
     const dest = destLane ? this.store.getWallet(destLane.walletId) : null;
-    if (!source || !dest || !lanes.some((l) => l.walletId === source.id)) return this.later(g, "The strategy has no wallet on one of the two chains", "blocked");
+    if (!source || !dest || !lanes.some((l) => l.walletId === source.id))
+      return this.later(g, "The strategy has no wallet on one of the two chains", "blocked");
     if (!source.enabled || !dest.enabled || !source.secret || source.keySource === "contract" || !dest.secret || dest.keySource === "contract")
       return this.later(g, "A lane wallet is disabled or can't sign", "blocked");
     if (!isRelayChain(source.chain) || !isRelayChain(dest.chain) || !this.deps.chains.enabled(source.chain) || !this.deps.chains.enabled(dest.chain))
@@ -394,7 +407,8 @@ export class LaneFunder {
     const routes = laneRoutes((chain) => this.deps.chains.enabled(chain), new Set(["relay"]));
     const plan = planOwed([{ from: { chain: source.chain, coin }, toChain: g.toChain, usd }], routes, cc.maxBridgeFeePct, undefined, true);
     const transfer = plan.transfers[0];
-    if (!transfer) return this.later(g, plan.waits[0]?.reason ?? "No route this engine can run", "waiting", OVER_LIMIT_WAIT_MS / 2);
+    // Below the smallest amount the limit allows nothing is asked of anyone: the next deposit changes the sum, and the next tick sees it.
+    if (!transfer) return { group: g.key, outcome: "waiting", reason: plan.waits[0]?.reason ?? "No route this engine can run" };
     const destCoin = transfer.to.coin;
     const destAsset = laneCoinAddress(g.toChain, destCoin);
     const dst = destAsset ? relayStable(dest.chain as RelayChain, destAsset) : null;
@@ -423,10 +437,17 @@ export class LaneFunder {
       const verdict = await verifyRelayQuote(received.quote, { ...move, maxFeePct: cc.maxBridgeFeePct, now: Math.floor(this.now() / 1000) });
       if (!verdict.ok) {
         const over = verdict.code === "fee_over_limit" || verdict.code === "slippage_over_limit";
-        this.deps.bus.logThrottled(`lanes.refused:${g.key}`, 10 * 60_000, over ? "info" : "warn", "lanes.funder", `Relay's quote was not used: ${verdict.reason}`, {
-          strategyId: s.id,
-          code: verdict.code,
-        });
+        this.deps.bus.logThrottled(
+          `lanes.refused:${g.key}`,
+          10 * 60_000,
+          over ? "info" : "warn",
+          "lanes.funder",
+          `Relay's quote was not used: ${verdict.reason}`,
+          {
+            strategyId: s.id,
+            code: verdict.code,
+          },
+        );
         return this.later(g, verdict.reason, "waiting", over ? OVER_LIMIT_WAIT_MS : undefined);
       }
       quoted = {

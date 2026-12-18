@@ -88,7 +88,8 @@ export class RelayBridgeAdapter implements BridgeAdapter {
 
   support(from: ChainKey, to: ChainKey): CctpSupport {
     if (from === to) return { supported: false, executable: false, reason: "Source and destination are the same chain" };
-    if (!isRelayChain(from) || !isRelayChain(to)) return { supported: false, executable: false, reason: "Relay moves only between Ethereum, BNB Smart Chain and Solana" };
+    if (!isRelayChain(from) || !isRelayChain(to))
+      return { supported: false, executable: false, reason: "Relay moves only between Ethereum, BNB Smart Chain and Solana" };
     return { supported: true, executable: true, reason: null };
   }
 
@@ -174,7 +175,10 @@ export class RelayBridgeAdapter implements BridgeAdapter {
     if (!lane) return { state: "mismatch", error: "This operation has no Relay quote" };
     const status = await this.client.status(lane.quote.requestId);
     if (status.status === "failure")
-      return { state: "mismatch", error: `Relay reports that the transfer failed${status.failReason ? ` (${status.failReason})` : ""} and has not refunded it` };
+      return {
+        state: "mismatch",
+        error: `Relay reports that the transfer failed${status.failReason ? ` (${status.failReason})` : ""} and has not refunded it`,
+      };
     if (status.status !== "success" && status.status !== "refund") return { state: "pending" };
     const refund = status.status === "refund";
     // Not believed until the monitor shows the money on the wallet that should have it.
