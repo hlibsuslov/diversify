@@ -66,7 +66,7 @@ are usually thin (Wormhole UNI on Solana: 56.9% to buy $10k, 2026-12-17); when a
 | #56 | 2026-12-17 | Tradability and readiness judge the best executable path; "+ market maker" in the token list. |
 | #57 | 2026-12-17 | Placement by rules; liquidity as one profile per token (ADR 0003); thin tokens bought in slices (ADR 0004). |
 | #58 | 2026-12-18 | Baskets across chains (lanes); KyberSwap as a second EVM venue; cash stays where it landed. |
-| #64 (this) | 2026-12-18 | Every status explained with an action in the panel; KYIVx-like "no market" said at once. |
+| #72 (#64) | 2026-12-18 | Every status explained with an action in the panel; KYIVx-like "no market" said at once. |
 
 ## Statuses in the panel
 
@@ -82,8 +82,9 @@ itself, the owner may act.
 | `buyable` | Buyable | Quotes fill this size both ways. | Nothing. | ok |
 | `buyable_limited` | Buyable, costly | It fills, but a buy and sale back cost more than usual. | Nothing. | ok |
 | `accumulating` | Accumulating | Its share waits for a large enough buy. | Nothing. | waiting |
-| `thin` | Thin market | One buy moves the price past the strategy's limit. | Bought in slices; to go faster, lower its weight or pick another issuer. | attention |
+| `thin` | Thin market | One buy moves the price past the strategy's limit. | Tried again later, in slices once its depth is measured (ADR 0004); to go faster, lower its weight or pick another issuer. | attention |
 | `no_market` | No market here | Nobody trades this token on {chain}: no venue quotes a buy. | Pick another issuer or chain, or remove it. | attention |
+| `no_buy_quote` | No market here | No venue on {chain} quoted a buy at this size: no route, or the venue refused it. | If it stays so, pick another issuer or chain, or remove it. | attention |
 | `venue_refused` | Venue refused | The venue refused this exact buy, often too small. | Tried again later; a larger buy may pass. | attention |
 | `no_sell` | Can't sell back | A buy fills, but nothing quotes selling it back. | Pick another issuer or chain before buying more. | attention |
 | `market_closed` | Market closed | The stock's market is shut now. | Buys resume when the session opens. | waiting |
@@ -107,8 +108,8 @@ MCP `get_tradability` and in the liquidity chip's table):
 | TRADABLE_WITH_LIMITS | impact over 1% or round trip over 3%, or the sale back couldn't be quoted | buyable_limited |
 | INSUFFICIENT_LIQUIDITY | the route returns nothing for the amount | thin |
 | EXCESSIVE_PRICE_IMPACT | impact over the limit (default 3%), or selling straight back loses more than twice it | thin |
-| NO_BUY_ROUTE | the venue has no route (Jupiter `NO_ROUTES_FOUND`, `TOKEN_NOT_TRADABLE`, EVM no route) | no_market |
-| NO_SELL_ROUTE | the buy quotes, the sale back has no route | no_sell |
+| NO_BUY_ROUTE | the buy quote failed for a reason of the token (failure class "asset", `engine/failure.ts`): no route (Jupiter `NO_ROUTES_FOUND`, `COULD_NOT_FIND_ANY_ROUTE`, EVM no route), a token Jupiter calls `TOKEN_NOT_TRADABLE`, any other 4xx refusal of the request (`quote_rejected`, e.g. an amount below the venue's minimum) or a token account it can't open. So it does not always mean "no market" | no_buy_quote (softer than no_market) |
+| NO_SELL_ROUTE | the buy quotes, and the sale back failed for any reason other than a venue outage or a closed market | no_sell |
 | MARKET_CLOSED | the venue or the reference says the market is closed | market_closed |
 | REFERENCE_PRICE_UNAVAILABLE | quotes exist, but no current share price | no_reference |
 | PROVIDER_UNAVAILABLE | a venue failed (429, 5xx, timeout) or one that might route couldn't be reached | provider_down |
@@ -135,8 +136,9 @@ MCP `get_strategy_readiness`). A held token's state comes from its hold code (`e
 
 **Liquidity grade** (`LiquidityGrade`, the chip in the asset finder and basket editor): deep, ok (comfortable), thin (within the
 placement limit), none (doesn't fill at the buy, or costs over the limit), closed, unknown, plus the panel's own measuring, stale
-and "untested above". The chip's table now says why and what to do for `none` and `thin`, from the status of the size that covers
-the buy.
+and "untested above". When the size covering the buy doesn't fill for a reason that says why (no buy quote, no sale back, a halt),
+the chip takes that status's label ("No market here") and its table starts with the meaning and what to do. "Thin" (fills within
+the placement limit) and a fill that costs over the limit get no advice line: their cost is in the table.
 
 **Catalog availability** (`TradingStatus`, the token list): available now, available from $X, waiting for market, insufficient
 liquidity, alternative route (only a read-only venue quotes it), restricted, data unavailable, not checked. Unchanged here.
@@ -146,9 +148,10 @@ liquidity, alternative route (only a read-only venue quotes it), restricted, dat
 1. **Strategy › Token readiness** (the KYIVx place). Tokens that wait are grouped, one line per reason with a count. Under a
    group whose tokens need the owner (tone attention), one muted line is shown at once, without opening anything: the meaning and
    what to do. When the action is to change the basket (`no_market`, `no_sell`, `restricted`, `thin`), an **Edit basket** link
-   opens that basket's editor (`/strategies/baskets?edit=<id>`). Normal waiting (session, accumulating, set aside) adds nothing.
-2. **Basket editor and asset finder › liquidity chip.** The chip already reads "Not buyable" or "Thin · $100 max"; its table now
-   starts with the same meaning and action. The basket editor is where the owner acts: remove the row, add a fallback issuer (PR
+   opens the basket that holds those tokens (`/strategies/baskets?edit=<id>`; with a rotation of baskets, the one holding them, and
+   no link when they sit in different baskets). Normal waiting (session, accumulating, set aside) adds nothing.
+2. **Basket editor and asset finder › liquidity chip.** A token with no buy quote at the buy's size reads "No market here", like
+   the strategy's group; its table starts with the meaning and action. "Not buyable" stays for a fill that costs over the limit. The basket editor is where the owner acts: remove the row, add a fallback issuer (PR
    #53), or pick the asset again on another chain through placement.
 3. **MCP and Telegram** can use `liquidityStatusAdvice()` for the same English words. The error-code catalog (#67) will give
    each venue error a code; this mapping stays separate and keyed by status.
@@ -164,12 +167,12 @@ Now, on the strategy's overview, at once:
 
 ```
 Token readiness   3 of 4   ▮▮▮▯
-⚠ No route available                                    1
+⚠ No market here                                        1
   Nobody trades this token on Solana: no venue quotes a buy.
   Pick another issuer or chain for it, or remove it from the basket. Edit basket
 ```
 
-"Edit basket" opens the basket. There the KYIVx row's chip reads "Not buyable"; the owner removes it or, if another issuer or
+"Edit basket" opens the basket. There the KYIVx row's chip reads "No market here"; the owner removes it or, if another issuer or
 chain has a market (placement decides, by the rules), picks that. Nothing changes the basket or moves money by itself: the engine
 keeps checking the token with a growing wait, and its share follows the strategy's policy for money that can't be spent ("keep"
 for the token, or "redistribute").

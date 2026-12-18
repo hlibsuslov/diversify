@@ -3,7 +3,7 @@ import { Link } from "react-router";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ExpandableDetails } from "@/components/common/expandable-details";
 import { FinancialStatus } from "@/components/common/financial-status";
-import { attentionAdvice, OPENS_BASKET } from "@/components/common/liquidity-status-words";
+import { attentionAdvice, OPENS_BASKET, type TokenPlace } from "@/components/common/liquidity-status-words";
 import { useBaskets } from "@/hooks/use-baskets";
 import { TokenIcon } from "@/components/common/token-icon";
 import { useStrategyReadiness } from "@/hooks/use-strategies";
@@ -50,11 +50,18 @@ export function TokenReadiness({ strategy }: { strategy: Strategy }) {
   const t = useT();
   const { data, isPending, isError } = useStrategyReadiness(strategy.id);
   const clock = useMarketClock();
-  const basket = activeBasketOf(strategy, useBaskets().data ?? []);
-  /** A token of a basket with lanes may be on another chain than the strategy's own. */
-  const chainOf = (token: string) => {
-    const item = basket?.items.find((i) => i.token === token);
-    return basket && item ? itemChain(item, basket) : strategy.chain;
+  const allBaskets = useBaskets().data ?? [];
+  const active = activeBasketOf(strategy, allBaskets);
+  const ids = strategy.allocation.mode === "basket" ? [strategy.allocation.basketId] : strategy.allocation.basketIds;
+  // The active basket first, then the strategy's others (rotation): the one that holds the token gives its chain (a basket with
+  // lanes may put it on another chain than the strategy's own) and is the one "Edit basket" opens.
+  const own = [...(active ? [active] : []), ...allBaskets.filter((b) => b !== active && ids.includes(b.id))];
+  const placeOf = (token: string): TokenPlace => {
+    for (const b of own) {
+      const item = b.items.find((i) => i.token === token);
+      if (item) return { chain: itemChain(item, b), basketId: b.id };
+    }
+    return { chain: strategy.chain, basketId: null };
   };
   if (isPending)
     return (
@@ -153,7 +160,7 @@ export function TokenReadiness({ strategy }: { strategy: Strategy }) {
             const tokens = data.assets.filter((a) => a.state === g.state);
             const group = data.groups.find((x) => x.state === g.state);
             // What needs the owner is said at once, under the line, with the way to act on it; normal waiting stays quiet.
-            const advice = attentionAdvice(tokens, chainOf, t);
+            const advice = attentionAdvice(tokens, placeOf, t);
             return (
               <li key={g.state} className="flex flex-col gap-1.5 py-2.5">
                 <ExpandableDetails
@@ -182,11 +189,11 @@ export function TokenReadiness({ strategy }: { strategy: Strategy }) {
                 {advice.map((a) => (
                   <p key={a.key} className="pl-6 text-xs text-muted-foreground">
                     {a.meaning} {a.todo}
-                    {basket && OPENS_BASKET.has(a.action) && (
+                    {a.basketId && OPENS_BASKET.has(a.action) && (
                       <>
                         {" "}
                         <Link
-                          to={`/strategies/baskets?edit=${encodeURIComponent(basket.id)}`}
+                          to={`/strategies/baskets?edit=${encodeURIComponent(a.basketId)}`}
                           className="font-medium whitespace-nowrap text-foreground underline underline-offset-2"
                         >
                           {t("liquidity.status.editBasket")}

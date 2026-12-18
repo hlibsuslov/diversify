@@ -27,8 +27,9 @@ describe("liquidity status advice", () => {
     expect(a).toMatchObject({ key: "no_market", tone: "attention", action: "change_placement" });
     expect(a.meaning).toBe("Nobody trades this token on Solana: no venue quotes a buy.");
     expect(a.todo).toBe("Pick another issuer or chain for it, or remove it from the basket.");
-    // The same token read from a quote (asset finder, MCP) reads the same.
-    expect(tradabilityStatusKey("NO_BUY_ROUTE")).toBe("no_market");
+    // Read from a measurement (asset finder, MCP) it says less: NO_BUY_ROUTE also covers a refused quote.
+    expect(tradabilityStatusKey("NO_BUY_ROUTE")).toBe("no_buy_quote");
+    expect(liquidityStatusAdvice("no_buy_quote", "solana").label).toBe(a.label);
     expect(readinessStatusKey("no_route", "not_tradable")).toBe("no_market");
   });
 

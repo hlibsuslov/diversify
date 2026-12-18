@@ -26,11 +26,12 @@ describe("liquidity status words", () => {
   });
 
   it("KYIVx with no route on Solana: says there is no market there at once and opens the basket", () => {
-    const advice = attentionAdvice([{ token: "KYIVx", state: "no_route", hold: { code: "no_route" } }], () => "solana", t);
+    const advice = attentionAdvice([{ token: "KYIVx", state: "no_route", hold: { code: "no_route" } }], () => ({ chain: "solana", basketId: "b_sol" }), t);
     expect(advice).toHaveLength(1);
     expect(advice[0]?.meaning).toBe("Nobody trades this token on Solana: no venue quotes a buy.");
     expect(advice[0]?.todo).toBe("Pick another issuer or chain for it, or remove it from the basket.");
     expect(OPENS_BASKET.has(advice[0]?.action ?? "none")).toBe(true);
+    expect(advice[0]?.basketId).toBe("b_sol");
   });
 
   it("normal waiting adds no advice; tokens on different chains don't name one", () => {
@@ -40,7 +41,7 @@ describe("liquidity status words", () => {
           { token: "a", state: "awaiting_session" },
           { token: "b", state: "accumulating" },
         ],
-        () => "solana",
+        () => ({ chain: "solana", basketId: "b_sol" }),
         t,
       ),
     ).toEqual([]);
@@ -49,11 +50,13 @@ describe("liquidity status words", () => {
         { token: "a", state: "no_route", hold: { code: "no_route" } },
         { token: "b", state: "no_route", hold: { code: "not_tradable" } },
       ],
-      (token) => (token === "a" ? "solana" : "bsc"),
+      (token) => (token === "a" ? { chain: "solana", basketId: "b1" } : { chain: "bsc", basketId: "b2" }),
       t,
     );
     expect(advice).toHaveLength(1);
     expect(advice[0]?.meaning).toBe("Nobody trades this token on this chain: no venue quotes a buy.");
+    // Tokens in two baskets of a rotation: no single basket to open.
+    expect(advice[0]?.basketId).toBeNull();
   });
 
   it("a refused quote in the same group gets its own line and doesn't open the basket", () => {
@@ -62,7 +65,7 @@ describe("liquidity status words", () => {
         { token: "a", state: "no_route", hold: { code: "no_route" } },
         { token: "b", state: "no_route", hold: { code: "quote_rejected" } },
       ],
-      () => "solana",
+      () => ({ chain: "solana", basketId: "b_sol" }),
       t,
     );
     expect(advice.map((a) => a.key)).toEqual(["no_market", "venue_refused"]);

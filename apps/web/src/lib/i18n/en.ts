@@ -1479,7 +1479,7 @@ export const en = {
         low_liquidity: "Low liquidity",
         needs_native: "Not enough for fees",
         no_reference_price: "No current price",
-        no_route: "No route available",
+        no_route: "No market here",
         deferred: "Deferred",
         infrastructure_error: "Service unavailable",
       },
@@ -1499,7 +1499,7 @@ export const en = {
         low_liquidity: "pool too thin",
         needs_native: "needs coin for its account",
         no_reference_price: "no reference price",
-        no_route: "no route",
+        no_route: "no market here",
         deferred: "set aside for now",
         infrastructure_error: "service unavailable",
       },
@@ -1565,12 +1565,17 @@ export const en = {
       thin: {
         label: "Thin market",
         meaning: "One buy moves the price past the strategy's limit.",
-        todo: "It is bought in smaller slices. To go faster, lower its weight or pick another issuer.",
+        todo: "It is tried again later, in slices once its depth is measured. To go faster, lower its weight or pick another issuer.",
       },
       no_market: {
         label: "No market here",
         meaning: "Nobody trades this token on {chain}: no venue quotes a buy.",
         todo: "Pick another issuer or chain for it, or remove it from the basket.",
+      },
+      no_buy_quote: {
+        label: "No market here",
+        meaning: "No venue on {chain} quoted a buy at this size: no route, or the venue refused it.",
+        todo: "If it stays so, pick another issuer or chain for it, or remove it from the basket.",
       },
       venue_refused: {
         label: "Venue refused",

@@ -24,6 +24,7 @@ export const LIQUIDITY_STATUS_KEYS = [
   "accumulating",
   "thin",
   "no_market",
+  "no_buy_quote",
   "venue_refused",
   "no_sell",
   "market_closed",
@@ -57,7 +58,7 @@ interface Entry {
   todo: string | null;
 }
 
-/** The English words, also the panel's English translations (apps/web/src/lib/i18n/en.ts, `liquidityStatus`; a test keeps them equal). */
+/** The English words, also the panel's English translations (apps/web/src/lib/i18n/en.ts, `liquidity.status`; a test keeps them equal). */
 export const LIQUIDITY_STATUS_TEXT: Record<LiquidityStatusKey, Entry> = {
   buyable: { tone: "ok", action: "none", label: "Buyable", meaning: "Quotes fill this size both ways.", todo: null },
   buyable_limited: {
@@ -73,7 +74,7 @@ export const LIQUIDITY_STATUS_TEXT: Record<LiquidityStatusKey, Entry> = {
     action: "buy_smaller",
     label: "Thin market",
     meaning: "One buy moves the price past the strategy's limit.",
-    todo: "It is bought in smaller slices. To go faster, lower its weight or pick another issuer.",
+    todo: "It is tried again later, in slices once its depth is measured. To go faster, lower its weight or pick another issuer.",
   },
   no_market: {
     tone: "attention",
@@ -81,6 +82,15 @@ export const LIQUIDITY_STATUS_TEXT: Record<LiquidityStatusKey, Entry> = {
     label: "No market here",
     meaning: "Nobody trades this token on {chain}: no venue quotes a buy.",
     todo: "Pick another issuer or chain for it, or remove it from the basket.",
+  },
+  // From a measurement, not a buy: the engine reads every refusal of the token itself as "no buy route" (no route, a mint the venue
+  // rejects, an amount below its minimum, a token account it can't open), so this one says less than no_market.
+  no_buy_quote: {
+    tone: "attention",
+    action: "change_placement",
+    label: "No market here",
+    meaning: "No venue on {chain} quoted a buy at this size: no route, or the venue refused it.",
+    todo: "If it stays so, pick another issuer or chain for it, or remove it from the basket.",
   },
   venue_refused: {
     tone: "attention",
@@ -149,7 +159,7 @@ export const TRADABILITY_STATUS_KEY: Record<TradabilityStatus, LiquidityStatusKe
   TRADABLE_WITH_LIMITS: "buyable_limited",
   INSUFFICIENT_LIQUIDITY: "thin",
   EXCESSIVE_PRICE_IMPACT: "thin",
-  NO_BUY_ROUTE: "no_market",
+  NO_BUY_ROUTE: "no_buy_quote",
   NO_SELL_ROUTE: "no_sell",
   MARKET_CLOSED: "market_closed",
   REFERENCE_PRICE_UNAVAILABLE: "no_reference",

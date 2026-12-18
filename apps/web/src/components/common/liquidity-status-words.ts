@@ -39,22 +39,34 @@ export function statusWords(key: LiquidityStatusKey, t: Translate, chain?: Chain
 /** Actions that open the basket: another issuer or chain, a lower weight, or removing the token are all the owner's choice there. */
 export const OPENS_BASKET: ReadonlySet<StatusAction> = new Set<StatusAction>(["change_placement", "buy_smaller"]);
 
+/** Where a basket token sits: its chain, and the basket that holds it (null when none of the strategy's baskets is known to). */
+export interface TokenPlace {
+  chain: ChainKey;
+  basketId: string | null;
+}
+
 /**
  * What a group of tokens that wait for one reason should tell the owner at once: one advice per distinct status that needs them
- * (tone "attention"), with the chain named when every token behind it is on the same one. Normal waiting says nothing more.
+ * (tone "attention"), with the chain named, and the basket to open, when every token behind it shares one. Normal waiting says
+ * nothing more.
  */
 export function attentionAdvice(
   assets: readonly Pick<AssetReadiness, "token" | "state" | "hold">[],
-  chainOf: (token: string) => ChainKey,
+  placeOf: (token: string) => TokenPlace,
   t: Translate,
-): StatusWords[] {
-  const byKey = new Map<LiquidityStatusKey, Set<ChainKey>>();
+): (StatusWords & { basketId: string | null })[] {
+  const byKey = new Map<LiquidityStatusKey, { chains: Set<ChainKey>; baskets: Set<string | null> }>();
   for (const a of assets) {
     const key = readinessStatusKey(a.state, a.hold?.code);
     if (liquidityStatusAdvice(key).tone !== "attention") continue;
-    const chains = byKey.get(key) ?? new Set<ChainKey>();
-    chains.add(chainOf(a.token));
-    byKey.set(key, chains);
+    const seen = byKey.get(key) ?? { chains: new Set<ChainKey>(), baskets: new Set<string | null>() };
+    const place = placeOf(a.token);
+    seen.chains.add(place.chain);
+    seen.baskets.add(place.basketId);
+    byKey.set(key, seen);
   }
-  return [...byKey].map(([key, chains]) => statusWords(key, t, chains.size === 1 ? [...chains][0] : null));
+  return [...byKey].map(([key, { chains, baskets }]) => ({
+    ...statusWords(key, t, chains.size === 1 ? [...chains][0] : null),
+    basketId: baskets.size === 1 ? ([...baskets][0] ?? null) : null,
+  }));
 }
