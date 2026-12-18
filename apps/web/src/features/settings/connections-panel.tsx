@@ -239,7 +239,7 @@ function RemoveKeyDialog({ item, text, open, onOpenChange }: { item: ProviderIte
       title={t("settings.connections.removeTitle", { name: text.label })}
       description={text.removed ?? undefined}
       confirmLabel={t("settings.connections.remove")}
-      destructive
+      variant="warning"
       pending={save.isPending}
       onConfirm={remove}
     />

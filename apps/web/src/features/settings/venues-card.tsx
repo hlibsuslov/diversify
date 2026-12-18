@@ -122,7 +122,8 @@ export function VenuesCard({ settings }: { settings: Settings }) {
         onOpenChange={(open) => !open && setConfirming(null)}
         title={t("settings.venues.confirmTitle")}
         description={t("settings.venues.confirmDesc")}
-        confirmLabel={t("settings.venues.confirmLabel")}
+        confirmLabel={t("settings.venues.confirmLabel", { venue: pending ? t(pending.label) : "" })}
+        variant="warning"
         pending={mutation.isPending}
         onConfirm={async () => {
           if (confirming) await set(confirming, true);
@@ -130,7 +131,7 @@ export function VenuesCard({ settings }: { settings: Settings }) {
         }}
       >
         {pending && (
-          <ul className="flex flex-col gap-1.5 rounded-xl bg-muted/50 px-3 py-2.5 text-sm">
+          <ul className="flex flex-col gap-1 text-sm">
             <li className="font-medium">{t(pending.label)}</li>
             <li className="text-muted-foreground">{t("settings.venues.usedWhenValue", { pct: margin(venues[pending.key].minAdvantageBps) })}</li>
             {keyState(pending.keyId) === "missing" && <li className="text-warning">{t("settings.venues.waitingForKey")}</li>}

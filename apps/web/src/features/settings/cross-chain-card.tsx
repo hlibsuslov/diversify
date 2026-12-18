@@ -100,6 +100,7 @@ export function CrossChainCard({ settings }: { settings: Settings }) {
         title={t("settings.crossChain.confirmTitle")}
         description={t("settings.crossChain.confirmDesc")}
         confirmLabel={t("settings.crossChain.confirmLabel")}
+        variant="warning"
         pending={mutation.isPending}
         onConfirm={async () => {
           await mutation.mutateAsync({ enabled: true });

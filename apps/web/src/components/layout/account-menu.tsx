@@ -180,7 +180,7 @@ export function AccountMenu() {
         description={t("settings.save.leaveDesc")}
         confirmLabel={asking === "lock" ? t("account.lockVault") : t("account.signOut")}
         cancelLabel={t("settings.save.stay")}
-        destructive
+        variant="warning"
         onConfirm={() => asking && run(asking)}
       />
       <SeedFlowDialog mode={backupOpen ? "backup" : null} onClose={() => setBackupOpen(false)} />

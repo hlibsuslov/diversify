@@ -173,7 +173,7 @@ export default function ActivityPage() {
                 : undefined
           }
           confirmLabel={pending ? t(ACTION_COPY[pending.action].label) : t("activity.confirm")}
-          destructive={pending?.action === "cancel" || pending?.ex.mode === "live"}
+          variant={pending?.action === "cancel" ? "warning" : pending?.ex.mode === "live" ? "destructive" : "default"}
           pending={act.isPending}
           onConfirm={async () => {
             if (!pending) return;

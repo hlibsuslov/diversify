@@ -2,15 +2,7 @@ import { useRef, useState } from "react";
 import { PlusIcon, RotateCcwIcon, SlidersHorizontalIcon, Undo2Icon } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
-import {
-  AlertDialog,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
+import { ConfirmDialog } from "@/components/common/confirm-dialog";
 import { Modal } from "@/components/common/modal";
 import { useT } from "@/lib/i18n";
 import { CustomizeCanvas } from "./customize-canvas";
@@ -149,21 +141,16 @@ function CustomizeDialog({ session, onSession, onClose }: { session: LayoutSessi
         </div>
       </Modal>
 
-      <AlertDialog open={asking} onOpenChange={setAsking}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{t("home.customize.unsavedTitle")}</AlertDialogTitle>
-            <AlertDialogDescription>{t("home.customize.unsavedDesc")}</AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>{t("home.customize.keepEditing")}</AlertDialogCancel>
-            <Button variant="outline" onClick={onClose}>
-              {t("home.customize.discard")}
-            </Button>
-            <Button onClick={save}>{t("home.customize.save")}</Button>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <ConfirmDialog
+        open={asking}
+        onOpenChange={setAsking}
+        title={t("home.customize.unsavedTitle")}
+        description={t("home.customize.unsavedDesc")}
+        cancelLabel={t("home.customize.keepEditing")}
+        confirmLabel={t("home.customize.save")}
+        onConfirm={save}
+        secondaryAction={{ label: t("home.customize.discard"), onClick: onClose }}
+      />
     </>
   );
 }

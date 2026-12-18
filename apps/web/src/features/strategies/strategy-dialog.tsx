@@ -469,7 +469,7 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
         description={t("strategies.dialog.discardDesc")}
         confirmLabel={t("strategies.dialog.discardConfirm")}
         cancelLabel={t("strategies.dialog.keepEditing")}
-        destructive
+        variant="warning"
         onConfirm={onClose}
       />
       <ConfirmDialog
@@ -479,7 +479,7 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
         description={t("drafts.discardDesc")}
         confirmLabel={t("drafts.discard")}
         cancelLabel={t("strategies.dialog.keepEditing")}
-        destructive
+        variant="warning"
         onConfirm={discardDraft}
       />
     </>

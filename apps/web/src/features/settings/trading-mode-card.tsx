@@ -136,7 +136,7 @@ function GoLiveDialog({
       title={t("settings.mode.liveConfirmTitle")}
       description={t("settings.mode.liveConfirmDesc")}
       confirmLabel={t("settings.mode.goLive")}
-      destructive
+      variant="destructive"
       pending={pending}
       disabled={locked}
       onConfirm={onConfirm}
