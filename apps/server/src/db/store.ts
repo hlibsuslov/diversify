@@ -681,8 +681,9 @@ export class Store {
     return (
       this.db
         .prepare(
-          `SELECT c.wallet_id, c.asset, c.amount, c.reserved_for_lane FROM credits c JOIN bridge_ops b ON c.batch_id = 'lane:' || b.id
-           WHERE c.strategy_id = ? AND b.state NOT IN ('DELIVERED', 'SETTLED', 'FAILED')`,
+          // From the strategy's few open transfers to their credits (credits_batch index), not a scan of every credit.
+          `SELECT c.wallet_id, c.asset, c.amount, c.reserved_for_lane FROM bridge_ops b JOIN credits c ON c.batch_id = 'lane:' || b.id
+           WHERE b.strategy_id = ? AND b.state NOT IN ('DELIVERED', 'SETTLED', 'FAILED')`,
         )
         .all(strategyId) as Row[]
     ).map((r) => ({ walletId: String(r.wallet_id), asset: String(r.asset), amount: String(r.amount), toChain: r.reserved_for_lane as ChainKey }));

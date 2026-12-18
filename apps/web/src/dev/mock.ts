@@ -2061,7 +2061,16 @@ route("POST", "/deposits/simulate", ({ body }) => {
         name: s.name,
         state: "credited",
         usd: shareUsd,
-        parts: [{ chain: w.chain, amount: "0", usd: shareUsd, status: "ignored", reason: null, nextAt: null }],
+        parts: [
+          {
+            chain: w.chain,
+            amount: ((BigInt(body.amount) * BigInt(s.percentBps)) / 10_000n).toString(),
+            usd: shareUsd,
+            status: "ignored",
+            reason: null,
+            nextAt: null,
+          },
+        ],
         minDepositUsd: s.minDepositUsd,
         pickup: false,
       });
