@@ -302,3 +302,33 @@ test("phone: the transfers list, a stopped transfer's details and its settle dia
   expect(await dialog.evaluate((node) => node.scrollWidth - node.clientWidth), "the dialog scrolls sideways").toBeLessThanOrEqual(0);
   expect(await overflow(), "the page scrolls sideways").toBeLessThanOrEqual(0);
 });
+
+test("phone: a new strategy shows its step and progress, walks with the footer and jumps from Review to an error", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 780 });
+  await page.goto("/strategies");
+  await page
+    .getByRole("button", { name: t("home.brief.newStrategy") })
+    .first()
+    .click();
+  const dialog = page.getByRole("dialog", { name: t("strategies.dialog.newTitle") });
+  const progress = (step: number) => dialog.getByRole("progressbar", { name: t("strategies.wizard.stepOf", { step, total: 6 }) });
+  await expect(progress(1)).toBeInViewport();
+
+  const forward = dialog.getByRole("button", { name: t("strategies.form.next", { section: t("strategies.source.title") }) });
+  await expect(forward).toBeInViewport();
+  await forward.click();
+  await expect(progress(2)).toBeInViewport();
+  await expect(dialog.getByRole("button", { name: t("strategies.wizard.back") })).toBeInViewport();
+
+  await chooseStrategySection(dialog, "review");
+  await expect(progress(6)).toBeInViewport();
+  await expect(dialog.getByRole("button", { name: t("strategies.dialog.create") })).toBeInViewport();
+  await dialog
+    .getByRole("list", { name: t("strategies.wizard.review") })
+    .getByRole("button", { name: t("strategies.wizard.fixStep", { step: t("strategies.allocation.title") }) })
+    .click();
+  await expect(progress(3)).toBeInViewport();
+  await expect(dialog.getByRole("combobox", { name: new RegExp(`^${t("strategies.allocation.basket")}`) })).toBeInViewport();
+  const overflow = await dialog.evaluate((node) => node.scrollWidth - node.clientWidth);
+  expect(overflow, "the new-strategy window scrolls sideways").toBeLessThanOrEqual(0);
+});

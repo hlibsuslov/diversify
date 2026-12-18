@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { chooseStrategySection, goTo } from "../support/app.ts";
+import { chooseStrategySection, createStrategy, goTo } from "../support/app.ts";
 import { expect, test } from "../support/fixtures.ts";
 import { t } from "../support/i18n.ts";
 
@@ -299,7 +299,7 @@ test("attach: a strategy with history keeps its address; a new strategy can star
       .getByRole("radiogroup", { name: t("strategies.destination.aria") })
       .getByRole("radio", { name: t("strategies.destination.holdShort") })
       .click();
-    await dialog.getByRole("button", { name: t("strategies.dialog.create") }).click();
+    await createStrategy(dialog);
     await expect(page.getByText(t("strategies.dialog.created"))).toBeVisible();
     await page.keyboard.press("Escape");
   });

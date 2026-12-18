@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { CheckIcon, CircleAlertIcon, InfoIcon } from "lucide-react";
+import { ArrowLeftIcon, ArrowRightIcon, CheckIcon, CircleAlertIcon, InfoIcon } from "lucide-react";
 import { formatUsd } from "@/lib/format";
 import { toast } from "sonner";
 import { CASH, CHAINS, DEFAULT_PRICING_POLICY, destinationOn, itemChain, type Basket, type ChainKey, type Strategy, type Wallet } from "@diversify/shared";
@@ -28,9 +28,10 @@ import { buildInput, defaultTriggers, draftFromStrategy, familyField, newStrateg
 import { changedFields, changesRouting, sanitizeStrategyDraft, strategyBase } from "./strategy-draft-store";
 import { StrategyOverview } from "./strategy-overview";
 import { StrategyPerformance } from "./strategy-performance";
-import { firstInvalidSettingsSection, StrategySettingsPanels, type StrategySettingsSection } from "./strategy-settings-panels";
+import { firstInvalidSettingsSection, sectionLabel, StrategySettingsPanels, type StrategySettingsSection } from "./strategy-settings-panels";
 import { NewStrategyHeader, SettingsFooter, StrategyHeader, StrategyShell, type HeaderTab } from "./strategy-shell";
 import { autoStrategyName } from "./strategy-summary";
+import { wizardNav } from "./wizard-model";
 
 /** "preview" opens the overview with the dry run already showing. */
 export type SheetTab = HeaderTab | "preview";
@@ -342,6 +343,25 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
     return () => window.clearTimeout(timer);
   }, [failedSaves]);
 
+  /** Opens a settings section. Review shows every error at once, as a first Save would. */
+  function openSection(section: StrategySettingsSection) {
+    bodyRef.current?.scrollTo({ top: 0 });
+    if (section === "review") setAttempted(true);
+    setSettingsSection(section);
+  }
+  // Back and Next live in the footer: after one, focus moves to the step it opened.
+  const focusStep = useRef<StrategySettingsSection | null>(null);
+  useEffect(() => {
+    if (focusStep.current !== settingsSection) return;
+    focusStep.current = null;
+    bodyRef.current?.querySelector<HTMLElement>("[data-strategy-settings-panel]")?.focus({ preventScroll: true });
+  }, [settingsSection]);
+  const step = saved ? null : wizardNav(settingsSection);
+  const walk = (section: StrategySettingsSection) => {
+    focusStep.current = section;
+    openSection(section);
+  };
+
   // A kept draft survives closing: only an edit the browser could not keep asks first.
   const requestClose = () => (atRisk ? setDiscarding(true) : onClose());
   const status = formError ? (
@@ -451,12 +471,26 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
                 )
               }
             >
-              <Button variant={saved ? "ghost" : "outline"} onClick={requestClose}>
-                {atRisk ? t("common.cancel") : t("common.close")}
-              </Button>
-              <Button onClick={() => void submit()} loading={pending} disabled={Boolean(saved) && !dirty}>
-                {saved ? t("strategies.dialog.saveChanges") : t("strategies.dialog.create")}
-              </Button>
+              {step?.back ? (
+                <Button variant="outline" onClick={() => step.back && walk(step.back)}>
+                  <ArrowLeftIcon data-icon="inline-start" />
+                  {t("strategies.wizard.back")}
+                </Button>
+              ) : (
+                <Button variant={saved ? "ghost" : "outline"} onClick={requestClose}>
+                  {atRisk ? t("common.cancel") : t("common.close")}
+                </Button>
+              )}
+              {step?.next ? (
+                <Button onClick={() => step.next && walk(step.next)}>
+                  {t("strategies.form.next", { section: t(sectionLabel(step.next, true)) })}
+                  <ArrowRightIcon data-icon="inline-end" />
+                </Button>
+              ) : (
+                <Button onClick={() => void submit()} loading={pending} disabled={Boolean(saved) && !dirty}>
+                  {saved ? t("strategies.dialog.saveChanges") : t("strategies.dialog.create")}
+                </Button>
+              )}
             </SettingsFooter>
           ) : null
         }
@@ -494,14 +528,7 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
           </>
         )}
         <TabsContent value="settings" className="mt-0 h-full">
-          <StrategySettingsPanels
-            {...settingsProps}
-            section={settingsSection}
-            onSectionChange={(section) => {
-              bodyRef.current?.scrollTo({ top: 0 });
-              setSettingsSection(section);
-            }}
-          />
+          <StrategySettingsPanels {...settingsProps} section={settingsSection} onSectionChange={openSection} />
         </TabsContent>
       </StrategyShell>
       <ConfirmDialog

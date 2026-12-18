@@ -1,4 +1,4 @@
-import { chooseStrategySection } from "../support/app.ts";
+import { chooseStrategySection, createStrategy } from "../support/app.ts";
 import { basketRow, pickToken, pinOf, setWeight, weightOf } from "../support/basket.ts";
 import { expect, test } from "../support/fixtures.ts";
 import { t, tPattern } from "../support/i18n.ts";
@@ -70,7 +70,7 @@ test("basket and strategy: a basket saves at 100%, the strategy pays with stable
     await dialog.getByRole("combobox", { name: t("strategies.destination.sendTo") }).click();
     await page.getByRole("option", { name: /^Cold storage \(Ledger\)/ }).click();
 
-    await dialog.getByRole("button", { name: t("strategies.dialog.create") }).click();
+    await createStrategy(dialog);
     await expect(page.getByText(t("strategies.dialog.created"))).toBeVisible();
     // Once saved, the window is titled with the strategy's name, shows it paused and opens on its deposit address.
     const saved = page.getByRole("dialog", { name: "E2E strategy" });

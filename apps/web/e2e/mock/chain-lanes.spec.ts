@@ -1,6 +1,6 @@
 import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "../support/fixtures.ts";
-import { chooseStrategySection } from "../support/app.ts";
+import { chooseStrategySection, createStrategy } from "../support/app.ts";
 import { basketRow } from "../support/basket.ts";
 import { t, tPlural } from "../support/i18n.ts";
 
@@ -260,7 +260,7 @@ test("a new strategy on a basket across chains gets an address for each chain, l
   await page.getByRole("option", { name: "Gold and Visa" }).click();
   await chooseStrategySection(dialog, "destination");
   await pickFamilyAddresses(page, dialog);
-  await dialog.getByRole("button", { name: t("strategies.dialog.create") }).click();
+  await createStrategy(dialog);
 
   const saved = page.getByRole("dialog", { name: "E2E lanes" });
   await expect(saved.getByRole("tab", { name: t("strategies.dialog.tabDeposit") })).toHaveAttribute("aria-selected", "true");
