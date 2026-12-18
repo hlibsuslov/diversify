@@ -26,6 +26,15 @@ export function strategyChains(store: Store, s: Pick<StrategyRow, "chain" | "all
 }
 
 /**
+ * Frees what is owed to a lane on a chain the strategy's baskets no longer touch: no lane there would ever spend it, and the lane
+ * funder would pay to bridge it to a wallet that waits for tokens that are gone. The lane the money sits on spends it instead.
+ * Credits already in a transfer are not touched (a refund comes back through here on the funder's next pass).
+ */
+export function releaseStrandedReservations(store: Store, s: StrategyRow): number {
+  return store.releaseLaneReservations(s.id, strategyChains(store, s));
+}
+
+/**
  * The strategy as one lane sees it. The primary lane is the strategy itself; another lane has its chain and wallet, buys on the
  * best DEX of its chain (a DEX named for the home chain means nothing there) and delivers what it buys on its own chain to its chain
  * family's address, under the strategy's delivery policy. Nothing bought ever moves across chains.
@@ -84,6 +93,20 @@ export function laneBasket(store: Store, s: Pick<StrategyRow, "lane">, basketId:
 /** Whether this view is a lane other than the strategy's own (its wallet and chain are not the strategy's). */
 export function isRemoteLane(s: Pick<StrategyRow, "lane" | "primary">): boolean {
   return s.lane !== undefined && s.primary !== undefined && s.lane !== s.primary.chain;
+}
+
+/**
+ * Where a cooldown is kept. A strategy on one chain has one, under its id as it always did; so does a pause that is about the strategy
+ * as a whole (its daily cap). A lane of a strategy on several chains has its own, under the id and its chain (`lane`), so one lane
+ * that can't buy (no gas for fees, a fee over the limit, a refused token) pauses that lane and none of the others.
+ */
+export function cooldownKey(strategyId: string, lane?: ChainKey | null): string {
+  return lane ? `cooldown:${strategyId}:${lane}` : `cooldown:${strategyId}`;
+}
+
+/** The cooldowns that hold a lane back: the strategy's, then (for a lane view) the lane's own. */
+export function cooldownKeysOf(s: Pick<StrategyRow, "id" | "lane">): string[] {
+  return s.lane ? [cooldownKey(s.id), cooldownKey(s.id, s.lane)] : [cooldownKey(s.id)];
 }
 
 /** What per-lane memory (why a lane waits, what a lane owes its tokens) is keyed by: the strategy's id, plus the chain of a remote lane. */

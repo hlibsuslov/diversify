@@ -9,6 +9,7 @@ import {
   planOwed,
   previewLanes,
   routeCostUsd,
+  smallestTransferUsd,
   splitDeposit,
   subBasket,
   type ChainKey,
@@ -53,6 +54,26 @@ describe("lane cost model", () => {
     expect(minTransferUsd({ fixedUsd: 0.05, bps: 0 }, 0.5)).toBeCloseTo(10);
     expect(minTransferUsd({ fixedUsd: 0.05, bps: 25 }, 0.5)).toBeCloseTo(20);
     expect(minTransferUsd({ fixedUsd: 0.05, bps: 50 }, 0.5)).toBeNull();
+  });
+
+  it("takes the smallest minimum of the routes, up to the next cent, and none when every route is over the limit", () => {
+    const routes = [
+      { fixedUsd: 0.05, bps: 25 },
+      { fixedUsd: 0.06, bps: 0 },
+      { fixedUsd: 0.01, bps: 60 },
+    ];
+    expect(smallestTransferUsd(routes, 0.5)).toBe(12);
+    expect(smallestTransferUsd([{ fixedUsd: 0.07, bps: 0 }], 0.5)).toBe(14);
+    expect(
+      smallestTransferUsd(
+        [
+          { fixedUsd: 0.05, bps: 50 },
+          { fixedUsd: 0.01, bps: 60 },
+        ],
+        0.5,
+      ),
+    ).toBeNull();
+    expect(smallestTransferUsd([], 0.5)).toBeNull();
   });
 });
 

@@ -19,11 +19,13 @@ import {
   GasStatus,
   itemChain,
   laneCoinAddress,
+  lanePaths,
   laneRoutes,
   NATIVE,
   needsPremiumLimit,
   normalizeAsset,
   planOwed,
+  smallestTransferUsd,
   SplitPreview,
   SplitPreviewRequest,
   Strategy,
@@ -58,7 +60,7 @@ import { basketKeepsCash, basketTokens, creditMissedDeposits } from "../engine/p
 import type { BatchPlan, RunForce } from "../engine/scheduler.ts";
 import { addressBook, inAddressBook } from "../engine/address-book.ts";
 import { ensureLaneWallets, LANE_WALLET_STATUS, LaneWalletError } from "../engine/lane-wallets.ts";
-import { isRemoteLane, laneViews, strategyChains } from "../engine/lanes.ts";
+import { isRemoteLane, laneViews, releaseStrandedReservations, strategyChains } from "../engine/lanes.ts";
 import { isClosed, lifecycleOf } from "../engine/lifecycle.ts";
 import { registerLifecycleRoutes } from "./routes-lifecycle.ts";
 import { planState, registerReplanRoutes, replanAfterChange } from "./routes-replan.ts";
@@ -214,9 +216,14 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
     const saved = app.store.transaction(() => {
       const b = app.store.saveBasket(req.params.id, checked);
       for (const s of usedBy(b.id)) {
+        // A closed strategy buys nothing more: no wallet is made for it (a locked vault would refuse the edit for a strategy that is gone),
+        // and what it owes its lanes goes with its pot.
+        if (isClosed(s)) continue;
         // A forwarding strategy whose basket gains a chain family needs that family's address first: nothing bought is left without one.
-        if (!isClosed(s)) assertDeliveryFamilies(s);
+        assertDeliveryFamilies(s);
         ensureLanes(s);
+        // A chain the basket no longer touches no longer waits for the money owed to it.
+        releaseStrandedReservations(app.store, s);
       }
       return b;
     });
@@ -290,6 +297,16 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
     const w = app.store.getWallet(input.walletId);
     if (!w) throw new HttpError(404, "not_found", "Wallet not found");
     if (w.role !== "deposit") throw new HttpError(400, "bad_wallet", "Strategies run on deposit wallets");
+    // A wallet that is a chain of another strategy's lanes is that strategy's: it splits and credits every deposit there by its own
+    // basket (lane-wallets.ts never hands such a wallet out twice), so a second strategy on it would be credited the same deposit.
+    const laneOwner = app.store.strategiesOnWallet(w.id).find((x) => x.id !== existing?.id && app.store.lanesOf(x).some((l) => l.walletId === w.id));
+    if (laneOwner)
+      throw new HttpError(
+        409,
+        "lane_wallet_taken",
+        `This wallet is a chain of the strategy '${laneOwner.name}', which has a basket on several chains: its deposits there belong to it`,
+        "Use another wallet for this strategy.",
+      );
     const d = app.chains.get(w.chain);
     const basketIds = input.allocation.mode === "basket" ? [input.allocation.basketId] : input.allocation.basketIds;
     for (const id of basketIds) {
@@ -431,7 +448,8 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
         const k = `${from}:${coin}`;
         owed.set(k, { from: { chain: from, coin }, toChain: chain, usd: (owed.get(k)?.usd ?? 0) + v });
       }
-      const plan = planOwed([...owed.values()], routes, settings.crossChain.maxBridgeFeePct, undefined, false);
+      const maxFeePct = settings.crossChain.maxBridgeFeePct;
+      const plan = planOwed([...owed.values()], routes, maxFeePct, undefined, false);
       out.push({
         chain,
         potUsd: usd,
@@ -442,7 +460,8 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
             from: t.from,
             toChain: chain,
             usd: t.usd,
-            minTransferUsd: null,
+            // null means no amount ever moves; this does, so the smallest one (never above what is owed: a cent of rounding at the edge).
+            minTransferUsd: Math.min(smallestTransferUsd(lanePaths(routes, t.from, chain), maxFeePct) ?? t.usd, t.usd),
             reason: !t.executable
               ? "No route this engine can run yet; it stays here"
               : settings.crossChain.enabled && settings.crossChain.autoLanes
@@ -529,6 +548,7 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
     const s = app.store.transaction(() => {
       const saved = app.store.saveStrategy(req.params.id, chain, normalize(chain, { ...body, ...speed, ...mode }));
       ensureLanes(saved);
+      releaseStrandedReservations(app.store, saved);
       return saved;
     });
     app.bus.log("info", "strategies", `Strategy '${s.name}' updated`);

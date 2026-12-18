@@ -281,15 +281,23 @@ Phase 2, **built** (backend; the panel is the next step):
 - Lane wallets (`engine/lane-wallets.ts`): made at strategy save and when a basket in use gains a chain, in the same transaction, from
   the same recovery phrase (the EVM account is shared by Ethereum and BNB Smart Chain; a Solana lane takes that account if its address
   is free, else the next free one). Refused: a locked vault (423), a primary wallet that isn't derived from the phrase (a vault
-  contract, an imported key), a chain this server doesn't run.
+  contract, an imported key), a chain this server doesn't run. A lane's wallet belongs to its strategy: another strategy can't be saved
+  on it (409 `lane_wallet_taken`, at create and at an edit that names it), since each deposit there is split and credited by the first.
 - Deposits (`planDeposit`): only USDT and USDC are credited on a lane wallet (other assets are recorded, never planned; the strategy's
   triggers name the coins, the same on every chain). After the strategy's share of deposits, `splitDeposit` gives each other lane its
   floored share as a credit reserved for it; the lane the money landed on takes the rest. Never split twice, whatever the shares are
   by then.
 - The scheduler runs once per lane on a lane view (`engine/lanes.ts`). A lane spends only its wallet's credits that aren't owed to
   another lane (`spendableCredits`); money owed to a lane just waits where it landed, and the strategy's state says how much, with
-  what it would take to move it. Per lane: why it waits, what its tokens are owed, its interval schedule, its holdings. The
+  what it would take to move it (`minTransferUsd`: the smallest amount that moves within the fee limit; `null` only when no route ever
+  does, so money already above it carries a number at or under what is owed, and the panel reads that as ready). Per lane: why it waits, what its tokens are owed, its interval schedule, its holdings. The
   configuration fingerprint is the strategy's, the same from every lane, so one edit of any chain's items replans every lane.
+- A pause is a lane's own: a buy sent back to the pot (no gas for the fee, a fee over the limit, a recipient it can't deliver to), a failing
+  outside service and a retry storm (30 buys of the lane's chain in an hour, none confirmed) hold back that lane alone, kept under
+  `cooldown:<strategy>:<chain>`; the others go on. The daily cap counts the strategy's buys on every chain and pauses every lane
+  (`cooldown:<strategy>`, as on one chain). A strategy on one chain keeps its one key, and a forced run (owner or agent) ignores
+  pauses as it always did. An error a lane's run throws is that lane's reason to wait (the strategy's state names its chain), and the
+  other lanes still run.
 - Closing a strategy with lanes only releases its pot (the money stays on each chain's wallet); a basket across chains isn't assessed
   in one go (`POST /api/tradability` per chain). Settings: `crossChain.autoLanes` (off), `maxInTransitUsd`, `dailyTransferUsd`
   exist and are the owner's alone (phase 4 reads them).
@@ -398,6 +406,13 @@ transfers go through Relay (CCTP has no USDC on BNB Smart Chain, and its Solana 
   and while it waits for the owner), new deposits there are stored `pending` with the note `lane:held` and planned by nobody. The
   deposit of the transaction that paid the transfer is marked ignored (`lane:<id>`), the others are released and planned. The funder's
   tick releases what no transfer holds. A deposit of another coin or on another wallet is not held.
+- **A chain that leaves the basket.** An edit that takes a chain's tokens out of every basket of a strategy (a basket edit, or the
+  strategy pointed at another basket) frees, in the same transaction, what is owed to that chain's lane: the lane the money landed on
+  spends it, and nobody pays to bridge it to a wallet that would wait for tokens that are gone. The funder frees it the same way on
+  every pass (a refund that came back after the edit), and never starts a transfer to a chain no basket touches. A closing or archived strategy is left out of a basket edit
+  altogether (no wallet made, no check of the vault, nothing freed: its pot is released with the close). The lane's wallet stays (it holds its money and history). A released credit keeps its row and its
+  `reserved_for_lane` as `released:<chain>`: the guard against crediting a part of a deposit twice is unique on (deposit, strategy,
+  lane), and the deposit's own part holds the empty lane.
 - **Money in transit is counted.** The credits of a transfer no longer claim its money, so a wallet's free balance (withdrawals,
   transfer requests, manual bridges, fundings: `engine/lane-claims.ts`) subtracts the transfer's amount on the source wallet until its
   deposit is mined, the quoted floor on the destination until it is credited, both while it waits for the owner, and every deposit

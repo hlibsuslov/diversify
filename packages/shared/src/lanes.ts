@@ -111,6 +111,15 @@ export function minTransferUsd(r: Pick<LaneRoute, "fixedUsd" | "bps">, maxFeePct
   return r.fixedUsd / room;
 }
 
+/**
+ * The smallest amount that moves within `maxFeePct` on whichever of these routes needs least, up to the next cent (a minimum rounded
+ * down could still be over the limit); null when no route ever does.
+ */
+export function smallestTransferUsd(paths: Pick<LaneRoute, "fixedUsd" | "bps">[], maxFeePct: number): number | null {
+  const mins = paths.map((p) => minTransferUsd(p, maxFeePct)).filter((m): m is number => m !== null);
+  return mins.length ? Math.ceil(Math.min(...mins) * 100 - 1e-9) / 100 : null;
+}
+
 interface Path {
   legs: LaneRoute[];
   to: LaneAsset;
@@ -194,9 +203,7 @@ export function planOwed(
     const pct = (100 * cost) / usd;
     if (pct > maxFeePct + 1e-9) {
       // The cheapest route for this amount may not be the one with the smallest minimum: say the smallest the owner can reach.
-      const mins = paths.map((p) => minTransferUsd(p, maxFeePct)).filter((m): m is number => m !== null);
-      // Up to the next cent: a minimum rounded down could still be over the limit.
-      const min = mins.length ? Math.ceil(Math.min(...mins) * 100 - 1e-9) / 100 : null;
+      const min = smallestTransferUsd(paths, maxFeePct);
       waits.push({
         ...o,
         usd,

@@ -26,7 +26,7 @@ import { plannedTransfers } from "./delivery.ts";
 import { stockLegWaits, utcMinute } from "./market-hours.ts";
 import { stockWindow } from "./pricing-policy.ts";
 import { stockWaits } from "./stock-waits.ts";
-import { isRemoteLane, laneBasket, laneKey, laneView, laneViews, refreshLane } from "./lanes.ts";
+import { cooldownKey, cooldownKeysOf, isRemoteLane, laneBasket, laneKey, laneView, laneViews, refreshLane } from "./lanes.ts";
 import { readOwed, writeOwed } from "./owed.ts";
 import { finishClosing } from "./lifecycle.ts";
 import { allocationFingerprint, configFingerprint, staleReservations } from "./replan.ts";
@@ -201,17 +201,9 @@ export class BatchScheduler {
           this.forget(s.id);
           continue;
         }
-        const cooldown = this.store.getKv<{ until: number; reason: string }>(`cooldown:${s.id}`);
-        if (cooldown && cooldown.until > Date.now()) {
-          this.waiting.set(s.id, `Paused until ${new Date(cooldown.until).toISOString().slice(11, 16)} UTC: ${cooldown.reason}`);
-          continue;
-        }
-        const storm = this.retryStorm(s);
-        if (storm) {
-          this.waiting.set(s.id, storm);
-          continue;
-        }
         await this.run(s, false).catch((err) => {
+          // A strategy with lanes has recorded the failure on the lane it happened on (run); one on a single chain records it here.
+          if (this.store.lanesOf(s).length > 0) return;
           this.waiting.set(s.id, errorMessage(err));
           this.bus.logThrottled(`sched:${s.id}`, 120_000, "warn", "scheduler", `${s.name}: ${errorMessage(err)}`, { strategyId: s.id });
         });
@@ -237,6 +229,11 @@ export class BatchScheduler {
       try {
         created.push(...(await this.runLane(view, force)));
       } catch (err) {
+        // The lane says why it waits (the strategy's state names its chain), instead of the primary lane carrying a reason that isn't its own.
+        this.wait(view, errorMessage(err));
+        this.bus.logThrottled(`sched:${laneKey(view)}`, 120_000, "warn", "scheduler", `${s.name}: ${CHAINS[view.chain].name}: ${errorMessage(err)}`, {
+          strategyId: s.id,
+        });
         failure ??= err;
       }
     }
@@ -245,6 +242,12 @@ export class BatchScheduler {
   }
 
   private async runLane(s: StrategyRow, force: RunForce): Promise<string[]> {
+    // A cooldown or a retry storm holds back the scheduled run, not one the owner or an agent forces; on a strategy with lanes it holds
+    // back the lane it is about, and the others go on.
+    if (force === false) {
+      const paused = this.pausedReason(s);
+      if (paused) return this.wait(s, paused);
+    }
     const wallet = this.store.getWallet(s.walletId);
     if (!wallet?.enabled) return this.wait(s, "Wallet is disabled");
     const credits = await this.filterDust(s, this.potCredits(s));
@@ -359,15 +362,24 @@ export class BatchScheduler {
 
   // -------------------------------------------------------------------------------------------
 
-  /** Pauses a strategy caught in a retry storm (see STORM_MIN_BUYS) and says why; null when there is none. */
+  /** Why a lane (or a strategy on one chain) is paused now: a cooldown that holds it back, or its own retry storm; null when it may run. */
+  private pausedReason(s: StrategyRow): string | null {
+    for (const key of cooldownKeysOf(s)) {
+      const cooldown = this.store.getKv<{ until: number; reason: string }>(key);
+      if (cooldown && cooldown.until > Date.now()) return `Paused until ${new Date(cooldown.until).toISOString().slice(11, 16)} UTC: ${cooldown.reason}`;
+    }
+    return this.retryStorm(s);
+  }
+
+  /** Pauses a lane caught in a retry storm (see STORM_MIN_BUYS; a lane counts the buys of its own chain) and says why; null when there is none. */
   private retryStorm(s: StrategyRow): string | null {
     const now = Date.now();
-    const { created, confirmed } = this.store.buyOutcomesSince(s.id, new Date(now - STORM_WINDOW_MS).toISOString());
+    const { created, confirmed } = this.store.buyOutcomesSince(s.id, new Date(now - STORM_WINDOW_MS).toISOString(), s.lane ? s.chain : undefined);
     if (created < STORM_MIN_BUYS || confirmed > 0) return null;
     const until = now + STORM_PAUSE_MS;
     const reason = `retry storm: ${created} buys planned in the last hour and none went through; the money stays in the pot`;
-    this.store.setKv(`cooldown:${s.id}`, { until, reason });
-    this.bus.logThrottled(`storm:${s.id}`, STORM_PAUSE_MS, "warn", "scheduler.retry_storm", `${s.name}: ${reason}`, { strategyId: s.id, created });
+    this.store.setKv(cooldownKey(s.id, s.lane), { until, reason });
+    this.bus.logThrottled(`storm:${laneKey(s)}`, STORM_PAUSE_MS, "warn", "scheduler.retry_storm", `${s.name}: ${reason}`, { strategyId: s.id, created });
     return `Paused until ${new Date(until).toISOString().slice(11, 16)} UTC: ${reason}`;
   }
 

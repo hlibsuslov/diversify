@@ -45,6 +45,17 @@ type Row = Record<string, unknown>;
 const now = () => new Date().toISOString();
 const json = <T>(v: unknown, fallback: T): T => (typeof v === "string" && v ? (JSON.parse(v) as T) : fallback);
 const str = (v: unknown) => (v === null || v === undefined ? null : String(v));
+
+/**
+ * What a credit's `reserved_for_lane` becomes when its lane leaves the strategy ("released:bsc"): the money is spendable where it
+ * sits, but the column is not set back to NULL, because the guard against crediting a part of a deposit twice is unique on (deposit,
+ * strategy, lane) and the deposit's own part already holds the NULL slot. A reader that looks for a chain never matches it.
+ */
+const RELEASED_LANE = "released:";
+const owedLane = (v: unknown): ChainKey | null => {
+  const lane = str(v);
+  return lane === null || lane.startsWith(RELEASED_LANE) ? null : (lane as ChainKey);
+};
 const num = (v: unknown) => (v === null || v === undefined ? null : Number(v));
 /** Tag of tokens at CoinGecko's canonical contract that rank in the top list. */
 const TOP_TAG = "top1000";
@@ -640,7 +651,9 @@ export class Store {
   spendableCredits(strategyId: string, walletId: string): CreditRow[] {
     return this.creditRows(
       this.db
-        .prepare("SELECT * FROM credits WHERE strategy_id = ? AND wallet_id = ? AND batch_id IS NULL AND reserved_for_lane IS NULL ORDER BY created_at")
+        .prepare(
+          `SELECT * FROM credits WHERE strategy_id = ? AND wallet_id = ? AND batch_id IS NULL AND (reserved_for_lane IS NULL OR reserved_for_lane LIKE '${RELEASED_LANE}%') ORDER BY created_at`,
+        )
         .all(strategyId, walletId) as Row[],
     );
   }
@@ -661,7 +674,7 @@ export class Store {
       sourceExecutionId: str(r.source_execution_id),
       sourceBatchId: str(r.source_batch_id),
       convertedFrom: str(r.converted_from),
-      reservedForLane: (str(r.reserved_for_lane) as ChainKey | null) ?? null,
+      reservedForLane: owedLane(r.reserved_for_lane),
       createdAt: String(r.created_at),
     }));
   }
@@ -674,6 +687,20 @@ export class Store {
     let n = 0;
     for (const c of credits) n += Number(stmt.run(c.id, c.reservedFor).changes);
     return n;
+  }
+  /**
+   * Frees the open credits of a strategy that are owed to a lane outside `keep` (a chain it no longer buys on): the lane they sit on
+   * spends them (the column keeps a RELEASED_LANE marker). Credits already in a transfer (or spent) are not touched. Returns how many changed.
+   */
+  releaseLaneReservations(strategyId: string, keep: ChainKey[]): number {
+    const marks = keep.map(() => "?").join(", ");
+    const res = this.db
+      .prepare(
+        `UPDATE credits SET reserved_for_lane = '${RELEASED_LANE}' || reserved_for_lane
+         WHERE strategy_id = ? AND batch_id IS NULL AND reserved_for_lane IS NOT NULL AND reserved_for_lane NOT LIKE '${RELEASED_LANE}%' AND reserved_for_lane NOT IN (${marks})`,
+      )
+      .run(strategyId, ...keep);
+    return Number(res.changes);
   }
   /** Marks credits as spent (or ignored). Only credits still open are taken: a batch can't double-spend. */
   consumeCredits(ids: string[], batchId: string): number {
@@ -1089,14 +1116,14 @@ export class Store {
         s.detail && Object.keys(s.detail).length ? JSON.stringify(s.detail) : null,
       );
   }
-  /** Buys of a strategy created and confirmed since `since` (ISO): what the retry-storm check compares. */
-  buyOutcomesSince(strategyId: string, since: string): { created: number; confirmed: number } {
+  /** Buys of a strategy created and confirmed since `since` (ISO): what the retry-storm check compares. A lane counts its own chain's. */
+  buyOutcomesSince(strategyId: string, since: string, chain?: ChainKey): { created: number; confirmed: number } {
     const r = this.db
       .prepare(
         `SELECT COUNT(*) created, COALESCE(SUM(status = 'confirmed'), 0) confirmed FROM executions
-         WHERE strategy_id = ? AND created_at >= ? AND kind IN ('auto_buy', 'gas_topup')`,
+         WHERE strategy_id = ? AND created_at >= ? AND kind IN ('auto_buy', 'gas_topup')${chain ? " AND chain = ?" : ""}`,
       )
-      .get(strategyId, since) as Row;
+      .get(...(chain ? [strategyId, since, chain] : [strategyId, since])) as Row;
     return { created: Number(r.created), confirmed: Number(r.confirmed) };
   }
 

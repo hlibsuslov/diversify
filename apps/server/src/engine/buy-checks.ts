@@ -17,7 +17,8 @@ import type { PriceService } from "./prices.ts";
 /** What waits after a buy went back to the pot: its token (the rest of the basket goes on), or the whole strategy. */
 export type Hold =
   | { scope: "asset"; code: string; class: FailureClass; untilMs?: number; detail?: AssetHoldDetail }
-  | { scope: "strategy"; cooldownMs: number }
+  /** `wide`: the strategy as a whole (its daily cap), not only the chain of the buy; a strategy on one chain has no difference. */
+  | { scope: "strategy"; cooldownMs: number; wide?: true }
   /** Nothing new waits: the token was already set aside when the buy came due. */
   | { scope: "none" };
 
