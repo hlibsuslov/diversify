@@ -401,8 +401,7 @@ route("GET", "/crosschain/bridges/:id", ({ params }) => find(db.bridges, params.
 route("POST", "/crosschain/bridges/:id/resolve", ({ params, body }) => {
   const op = find(db.bridges, params.id, "Bridge operation");
   if (op.kind !== "lane" || op.mode !== "live") throw new MockHttpError(400, "not_lane", "Only a lane transfer can be settled this way");
-  if (op.state !== "RECOVERY_REQUIRED")
-    throw new MockHttpError(409, "bad_state", `The transfer is ${op.state}; only one waiting for the owner can be settled`);
+  if (op.state !== "RECOVERY_REQUIRED") throw new MockHttpError(409, "bad_state", `The transfer is ${op.state}; only one waiting for the owner can be settled`);
   const settle = (note: string) => {
     op.state = "SETTLED";
     op.error = null;
@@ -417,7 +416,8 @@ route("POST", "/crosschain/bridges/:id/resolve", ({ params, body }) => {
   const walletId = arrived ? op.destWalletId : op.sourceWalletId;
   const asset = arrived ? op.destAsset : op.sourceAsset;
   const deposit = db.deposits.find(
-    (d) => d.walletId === walletId && d.asset === asset && d.status === "pending" && !d.simulated && d.txHash.toLowerCase() === String(body.txHash).toLowerCase(),
+    (d) =>
+      d.walletId === walletId && d.asset === asset && d.status === "pending" && !d.simulated && d.txHash.toLowerCase() === String(body.txHash).toLowerCase(),
   );
   if (!deposit) throw new MockHttpError(400, "no_deposit", "No deposit held for this transfer has that transaction on that wallet");
   if (BigInt(deposit.amount) !== BigInt(body.amount))

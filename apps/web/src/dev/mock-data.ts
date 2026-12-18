@@ -1601,7 +1601,7 @@ export function buildBridgeOps(): BridgeOp[] {
       receivedAmount: null,
       sourceTxs: [],
       destTxs: [],
-      sourceTxHash: null,
+      sourceTxHash: p.sourceTxs?.[0]?.hash ?? null,
       messageHash: null,
       nonce: null,
       destTxHash: null,
@@ -1616,7 +1616,11 @@ export function buildBridgeOps(): BridgeOp[] {
       ...p,
     };
   };
-  const tx = (n: number, chain: ChainKey, label: string): BridgeOp["sourceTxs"][number] => ({ label, hash: fakeHash(n, chain === "solana"), state: "confirmed" });
+  const tx = (n: number, chain: ChainKey, label: string): BridgeOp["sourceTxs"][number] => ({
+    label,
+    hash: fakeHash(n, chain === "solana"),
+    state: "confirmed",
+  });
   return [
     op("br_flight", {
       state: "BRIDGE_PENDING",
