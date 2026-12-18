@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { listBridgeOps } from "../../src/db/bridge-store.ts";
 import { LaneFunder } from "../../src/engine/lane-funder.ts";
 import { planDeposit } from "../../src/engine/planner.ts";
@@ -135,8 +135,19 @@ describe("a deposit below minDepositUsd, on a strategy with lanes", () => {
   it("is checked on deposits of any coin the lane takes", async () => {
     const d = depositOf(w.rig.app, w.bsc, stable("bsc", "USDT"), 40n * 10n ** 18n);
     planDeposit(store(), w.bsc, d);
-    // BNB Smart Chain's stablecoins have 18 decimals: the funder reads the value from them, not from six.
+    // BNB Smart Chain's stablecoins have 18 decimals: priced as such (the rig's default price reads every stablecoin as six).
+    vi.spyOn(w.rig.app.prices, "valueUsd").mockImplementation(async (chain, _asset, amount) => Number(amount) / 10 ** (chain === "bsc" ? 18 : 6));
     expect(await funder.tick()).toEqual([]);
+    expect(ignored().map((c) => c.deposit_id)).toEqual([d.id, d.id]);
+  });
+
+  it("is valued the same way by the funder and the lane: a deposit with no stored value is priced, not read at face value", async () => {
+    // A stablecoin a little under its peg: $100 at face value, $99.95 at the price both loops must agree on.
+    vi.spyOn(w.rig.app.prices, "valueUsd").mockImplementation(async (_chain, _asset, amount) => (Number(amount) / 1e6) * 0.9995);
+    const d = deposit(MIN);
+    expect(await funder.tick()).toEqual([]);
+    expect(relay.asked).toHaveLength(0);
+    expect(ops()).toHaveLength(0);
     expect(ignored().map((c) => c.deposit_id)).toEqual([d.id, d.id]);
   });
 });

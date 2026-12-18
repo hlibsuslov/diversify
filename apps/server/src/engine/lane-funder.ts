@@ -52,7 +52,7 @@ export interface LaneFunderDeps {
   config: Pick<Config, "allowLive">;
   relay: LaneQuoter;
   /** What a lane's pot is worth (the scheduler's own reading), to tell when a threshold lane needs money. */
-  scheduler: Pick<BatchScheduler, "potUsd">;
+  scheduler: Pick<BatchScheduler, "potUsd" | "depositUsd">;
   /** Called after a live transfer was made, to wake the stepper. */
   onStarted?: () => void;
   now?: () => number;
@@ -366,7 +366,7 @@ export class LaneFunder {
       const lanes = this.store.lanesOf(strategy);
       if (lanes.length < 2) continue;
       try {
-        this.setAsideDust(strategy);
+        await this.setAsideDust(strategy);
       } catch (err) {
         // Nothing of this strategy moves until the check can be made: a part of a dust deposit must never be bridged.
         this.deps.bus.logThrottled("lanes.dust", 60_000, "warn", "lanes.funder", `Setting aside dust deposits failed: ${errorMessage(err)}`, {
@@ -404,16 +404,16 @@ export class LaneFunder {
 
   /**
    * A part owed to another lane of a deposit below the strategy's minDepositUsd is not moved: the whole deposit is set aside first
-   * (engine/dust.ts), whether or not its own lane has seen it yet. Its value is the monitor's, else the stablecoin's face value.
+   * (engine/dust.ts), whether or not its own lane has seen it yet. It is valued as the lane values it (scheduler.depositUsd).
    */
-  private setAsideDust(s: StrategyRow): void {
+  private async setAsideDust(s: StrategyRow): Promise<void> {
     if (s.minDepositUsd === null) return;
     const seen = new Set<string>();
     for (const c of this.store.openCredits(s.id)) {
       if (!c.reservedForLane || c.reservedForLane === CASH || !c.depositId || seen.has(c.depositId)) continue;
       seen.add(c.depositId);
       const d = this.store.getDeposit(c.depositId);
-      if (d) setAsideDust(this.store, this.deps.bus, s, d.id, d.usdValue ?? stableUsd(d.chain, d.asset, d.amount));
+      if (d) setAsideDust(this.store, this.deps.bus, s, d.id, await this.deps.scheduler.depositUsd(d));
     }
   }
 

@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { CASH, CHAINS, formatUnits, NATIVE, normalizeAsset, type BasketItem, type ChainKey, type StrategyState } from "@diversify/shared";
 import { errorMessage, type ChainRegistry } from "../chains/registry.ts";
 import type { FeeLevel } from "../chains/types.ts";
-import type { CreditRow, Store, StrategyRow } from "../db/store.ts";
+import type { CreditRow, DepositRow, Store, StrategyRow } from "../db/store.ts";
 import { publicExecution } from "../db/store.ts";
 import type { TokenCatalog } from "../tokens/catalog.ts";
 import type { AssetHealth } from "./asset-health.ts";
@@ -438,10 +438,14 @@ export class BatchScheduler {
     const keep: CreditRow[] = [];
     for (const c of credits) {
       const d = c.depositId ? this.store.getDeposit(c.depositId) : null;
-      const usd = d ? (d.usdValue ?? (await this.prices.valueUsd(d.chain, d.asset, BigInt(d.amount)).catch(() => null))) : null;
-      if (!d || !setAsideDust(this.store, this.bus, s, d.id, usd)) keep.push(c);
+      if (!d || !setAsideDust(this.store, this.bus, s, d.id, await this.depositUsd(d))) keep.push(c);
     }
     return keep;
+  }
+
+  /** What a deposit is worth against minDepositUsd: the monitor's value, else its price now. The lane funder asks the same. */
+  async depositUsd(d: Pick<DepositRow, "usdValue" | "chain" | "asset" | "amount">): Promise<number | null> {
+    return d.usdValue ?? (await this.prices.valueUsd(d.chain, d.asset, BigInt(d.amount)).catch(() => null));
   }
 
   /** Simulated (test) money is never mixed with real money: separate batches, always paper. */
