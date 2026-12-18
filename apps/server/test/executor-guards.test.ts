@@ -1073,6 +1073,62 @@ describe("executor guards on the simulator chain", () => {
       expect((await drive(e.id, 1)).status).toBe("submitted");
       expect(seen).toBe(0);
     });
+
+    it("the loop starts the wallet's next execution as soon as one ends, not at the next idle tick (a 40-step batch lost a minute to the waits)", async () => {
+      const w = await wallet();
+      const first = queue(w);
+      const second = queue(w);
+      const loop = new Executor({
+        store: app.store,
+        chains: app.chains,
+        vault: app.vault,
+        bus: app.bus,
+        prices: app.prices,
+        catalog: app.catalog,
+        config: app.config,
+      });
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+      loop.start(1_500);
+      try {
+        await vi.advanceTimersByTimeAsync(1_500); // sent
+        expect(app.store.getExecution(first.id)!.status).toBe("submitted");
+        await vi.advanceTimersByTimeAsync(1_500); // confirmed: the wallet is free
+        expect(app.store.getExecution(first.id)!.status).toBe("confirmed");
+        expect(app.store.getExecution(second.id)!.status).toBe("pending");
+        await vi.advanceTimersByTimeAsync(200);
+        expect(app.store.getExecution(second.id)!.status).toBe("submitted");
+      } finally {
+        loop.stop();
+      }
+    });
+
+    it("an execution still waiting on the chain keeps the loop at its normal pace", async () => {
+      const w = await wallet();
+      const e = queue(w);
+      const loop = new Executor({
+        store: app.store,
+        chains: app.chains,
+        vault: app.vault,
+        bus: app.bus,
+        prices: app.prices,
+        catalog: app.catalog,
+        config: app.config,
+      });
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+      const status = vi.spyOn(app.chains.mock, "getTxStatus").mockResolvedValue({ state: "pending" });
+      loop.start(1_500);
+      try {
+        await vi.advanceTimersByTimeAsync(1_500); // sent
+        status.mockClear();
+        await vi.advanceTimersByTimeAsync(1_499);
+        expect(status).toHaveBeenCalledTimes(0);
+        await vi.advanceTimersByTimeAsync(2);
+        expect(status).toHaveBeenCalledTimes(1);
+        expect(app.store.getExecution(e.id)!.status).toBe("submitted");
+      } finally {
+        loop.stop();
+      }
+    });
   });
 
   describe("vault wallets (the vault holds the money, the operator key signs)", () => {

@@ -87,6 +87,8 @@ const GAS_WAIT_MS = 5 * 60_000;
 const VAULT_WAIT_MS = 60_000;
 const VAULT_WAIT = "Waiting for the vault to be unlocked: nothing can be signed while it is locked";
 const REBROADCAST_MS = 15_000;
+/** The wait before the next tick when an execution just ended: long enough for the event loop to breathe, short enough to be no wait. */
+const HURRY_MS = 50;
 const ANALYSIS_MAX_AGE_MS = 24 * 3600_000;
 /**
  * A tx is only given up on after this many consecutive "expired" answers, at least EXPIRY_GAP_MS apart: nodes behind one
@@ -130,6 +132,8 @@ export class Executor {
   private reserved = new Map<string, { usd: number; strategyId: string | null }>();
   private timer: NodeJS.Timeout | null = null;
   private stopped = true;
+  /** An execution ended in the tick that just ran: its wallet is free and may have more waiting, so the next tick comes at once. */
+  private hurry = false;
   private store: Store;
   private chains: ChainRegistry;
   private vault: Vault;
@@ -178,7 +182,9 @@ export class Executor {
     this.stopped = false;
     const loop = () => {
       if (this.stopped) return;
-      this.timer = setTimeout(() => void this.tick().finally(loop), intervalMs);
+      const wait = this.hurry ? HURRY_MS : intervalMs;
+      this.hurry = false;
+      this.timer = setTimeout(() => void this.tick().finally(loop), wait);
     };
     loop();
   }
@@ -278,6 +284,18 @@ export class Executor {
       else this.bus.log("warn", "executor.gone", `Execution ${e.id} was deleted while it ran: ${errorMessage(err)}`, { executionId: e.id });
     } finally {
       this.reserved.delete(e.id);
+      // One execution per wallet at a time: a batch of N legs and their forwards would otherwise wait out a whole idle tick between
+      // any two of its 2N steps. Only an ended execution speeds the loop up; one waiting on the chain is polled at the normal pace.
+      if (this.ended(e.id)) this.hurry = true;
+    }
+  }
+
+  private ended(id: string): boolean {
+    try {
+      const row = this.store.getExecution(id);
+      return row === null || !ACTIVE.includes(row.status);
+    } catch {
+      return false; // the database closed under a running step (shutdown)
     }
   }
 
