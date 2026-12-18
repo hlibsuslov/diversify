@@ -30,8 +30,14 @@ test("entries sit under day headers, newest day first, with the count of what th
   const days = page.getByRole("main").getByRole("heading", { level: 2 });
   await expect(days.first()).toHaveText(t("activity.today"));
   await expect(page.getByText(/^\d+ operations$/)).toBeVisible();
-  // Older entries get a header of their own further down.
-  await expect.poll(async () => await days.count()).toBeGreaterThan(1);
+  // Older entries get a header of their own further down (past "Show more" once today fills the first page).
+  const more = page.getByRole("button", { name: t("activity.showMore") });
+  await expect
+    .poll(async () => {
+      if ((await days.count()) < 2 && (await more.isVisible())) await more.click();
+      return await days.count();
+    })
+    .toBeGreaterThan(1);
   const second = await days.nth(1).textContent();
   expect(second).not.toBe(t("activity.today"));
 

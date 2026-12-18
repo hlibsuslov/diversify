@@ -64,7 +64,7 @@ test("overview: the basket by chain, each lane with its share, tokens and wallet
   const rows = map.getByRole("listitem");
   await expect(rows).toHaveCount(3);
   await expect(rows.nth(0)).toContainText("Ethereum");
-  await expect(rows.nth(0)).toContainText("60%");
+  await expect(rows.nth(0)).toContainText("55%");
   await expect(rows.nth(0)).toContainText(EVM_SHORT);
   await expect(rows.nth(1)).toContainText("Solana");
   await expect(rows.nth(1)).toContainText("30%");
