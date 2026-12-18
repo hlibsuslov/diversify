@@ -3339,6 +3339,7 @@ export const en = {
         gas: "Needs {coin} on the wallet for fees",
         vault: "Vault locked: unlock to go on",
         kill_switch: "Emergency stop is on",
+        wallet_busy: "Waiting for the wallet: another transaction is on chain",
         liquidity_slice: "Thin market: next {symbol} slice {in}",
       },
     },

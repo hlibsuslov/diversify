@@ -27,6 +27,7 @@ import {
   type WalletRow,
 } from "../db/store.ts";
 import { addressBook } from "./address-book.ts";
+import { mayBeSent } from "./executor.ts";
 import { LIQUIDITY_PACE_MS, sliceWaitsUntil } from "./liquidity-pace.ts";
 import type { PriceService } from "./prices.ts";
 
@@ -204,14 +205,33 @@ function pendingSlice(store: Store, l: Loaded, now: number): { token: string; un
   return null;
 }
 
-function progressOf(store: Store, l: Loaded, now = new Date()): BatchProgress {
-  const open = [...l.executions, ...l.forwardOf.values()].some((e) => !TERMINAL_STATUSES.includes(e.status));
+/** What every batch of one feed page shares, read once per request. */
+export interface SummaryContext {
+  killSwitch: boolean;
+  /** Per wallet, the executions whose transaction may be on the chain: the executor starts nothing else on that wallet meanwhile. */
+  inFlight: ReadonlyMap<string, ReadonlySet<string>>;
+}
+
+export function summaryContext(store: Store): SummaryContext {
+  const inFlight = new Map<string, Set<string>>();
+  for (const e of store.executionsByStatus(["signed", "submitted"]))
+    if (mayBeSent(e)) inFlight.set(e.walletId, (inFlight.get(e.walletId) ?? new Set()).add(e.id));
+  return { killSwitch: store.getSettings().killSwitch, inFlight };
+}
+
+function progressOf(l: Loaded, ctx: SummaryContext, store: Store, now = new Date()): BatchProgress {
+  const all = [...l.executions, ...l.forwardOf.values()];
+  const open = all.some((e) => !TERMINAL_STATUSES.includes(e.status));
+  const own = new Set(all.map((e) => e.id));
+  // Not seen here: a bridge or lane transfer claiming the wallet (the executor's walletsHeldByOthers, kept in memory).
+  const walletBusy = [...new Set(all.map((e) => e.walletId))].some((w) => [...(ctx.inFlight.get(w) ?? [])].some((id) => !own.has(id)));
   return batchProgress(
     {
       createdAt: l.batch.createdAt,
       legs: l.executions.map(progressLeg),
       forwards: [...l.forwardOf.values()].map(progressLeg),
-      killSwitch: store.getSettings().killSwitch,
+      killSwitch: ctx.killSwitch,
+      walletBusy,
       slice: open ? null : pendingSlice(store, l, now.getTime()),
     },
     now,
@@ -219,7 +239,7 @@ function progressOf(store: Store, l: Loaded, now = new Date()): BatchProgress {
 }
 
 /** The one-line version of a batch for the timeline. Reads only stored data: no prices, no network. */
-export function summarizeBatch(store: Store, batchId: string): BatchSummary | null {
+export function summarizeBatch(store: Store, batchId: string, ctx: SummaryContext = summaryContext(store)): BatchSummary | null {
   const l = load(store, batchId);
   if (!l) return null;
   const buys = l.executions.filter((e) => e.kind === "auto_buy");
@@ -276,6 +296,6 @@ export function summarizeBatch(store: Store, batchId: string): BatchSummary | nu
       all.find((e) => e.status === "failed" && e.error)?.error ??
       all.find((e) => (e.status === "skipped" || e.status === "cancelled") && e.error)?.error ??
       null,
-    progress: progressOf(store, l),
+    progress: progressOf(l, ctx, store),
   };
 }

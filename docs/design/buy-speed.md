@@ -23,7 +23,9 @@ Where a token's time goes, from the code (not measured per step yet):
 - **One step per wallet.** The executor runs one transaction per wallet at a time (`executor.tick`, `busy`, `held`): legs never
   overlap.
 
-The gap between ~12 s expected and ~28 s seen is not explained yet. The progress line of part A now shows what a batch waits for
+The gap between ~12 s expected and ~28 s seen is not explained yet. One known part: a sent transaction is polled at the normal
+executor tick (~1.5 s), not the 50 ms "hurry" that follows a finished step, so each confirmation costs up to a tick more than the
+chain needs. The progress line of part A now shows what a batch waits for
 (confirming, rate limit, retry), which is the first thing to read on the next real batch.
 
 ## Options
@@ -77,6 +79,9 @@ Money invariants at stake:
 - Buys paid in SOL share one wrapped-SOL account between transactions: parallel legs from SOL must stay serial.
 - The "one step per wallet" rule also guards bridges and forwards (`busy`, `exclusive`, `held`, `inFlight`); parallelism must
   stay limited to auto buys of one batch, paid in a token, with nothing else in flight on the wallet.
+- `held` (executor.tick) also guards re-sending and expiry tracking: while a transaction a node may hold is unsettled, nothing else
+  of the wallet starts, so a re-send of the same bytes and the "expired" checks never race another signature from the wallet.
+  Parallel legs need that guarantee per leg instead of per wallet.
 - EVM wallets keep one step at a time (nonces).
 
 ## Recommendation

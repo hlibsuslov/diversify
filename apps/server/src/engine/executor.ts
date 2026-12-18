@@ -1776,7 +1776,7 @@ export class Executor {
  * taken it although the call failed). A transaction only signed and parked by the switches (emergency stop, live trading off) never
  * reached one: another execution of the wallet may still run, a withdrawal during the emergency stop included, and takes its nonce.
  */
-function mayBeSent(e: ExecutionRow): boolean {
+export function mayBeSent(e: ExecutionRow): boolean {
   return e.status === "submitted" || e.txs.some((t) => t.state === "submitted" || (t.state === "signed" && t.sentAt !== undefined));
 }
 

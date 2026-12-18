@@ -48,6 +48,22 @@ describe("batchProgress", () => {
     expect(batchProgress({ createdAt: START, legs: [leg({ status: "held" })] }, NOW).wait?.reason).toBe("kill_switch");
   });
 
+  it("the emergency stop: a quoted buy still runs to its signature, where the stop parks it (executor tick, sign, broadcast)", () => {
+    expect(batchProgress({ createdAt: START, legs: [leg({ status: "quoted" })], killSwitch: true }, NOW).wait?.reason).toBe("buying");
+    expect(batchProgress({ createdAt: START, legs: [leg({ status: "simulated" })], killSwitch: true }, NOW).wait?.reason).toBe("buying");
+    const parked = leg({ retryAt: at(0.2), error: "Not signed: emergency stop is on" });
+    expect(batchProgress({ createdAt: START, legs: [parked] }, NOW).wait?.reason).toBe("kill_switch");
+    // Signed but never sent: not on the chain, whatever its status says.
+    const unsent = leg({ status: "signed", retryAt: at(0.2), error: "Signed, not sent: emergency stop is on" });
+    expect(batchProgress({ createdAt: START, legs: [unsent] }, NOW).wait).toEqual({ reason: "kill_switch", until: at(0.2), token: "TOKEN" });
+  });
+
+  it("a due step waits for its wallet while another transaction of the wallet may be on the chain", () => {
+    expect(batchProgress({ createdAt: START, legs: [leg()], walletBusy: true }, NOW).wait?.reason).toBe("wallet_busy");
+    // Its own transaction on the chain is the batch's own wait.
+    expect(batchProgress({ createdAt: START, legs: [leg({ status: "submitted" })], walletBusy: true }, NOW).wait?.reason).toBe("confirming");
+  });
+
   it("nothing due: the step that comes back first, and why it waits", () => {
     const p = batchProgress(
       {

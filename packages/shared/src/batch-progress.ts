@@ -11,7 +11,9 @@ import type { Execution } from "./api.ts";
  * buying: a buy is being quoted, signed or sent (the wallet does one at a time). confirming: sent, waiting for the chain.
  * delivering: the transfers after the buys. rate_limit / network: a provider limits requests or fails, retried after a pause.
  * retry: an attempt failed and is retried after a pause. market_closed: a stock buy waits for the US session. gas: the wallet needs
- * the chain's coin for fees. vault: nothing can be signed while the vault is locked. kill_switch: the emergency stop is on.
+ * the chain's coin for fees. vault: nothing can be signed while the vault is locked. kill_switch: the emergency stop holds a buy
+ * (one not yet quoted, or one it parked at its signature). wallet_busy: the next step is due, but another transaction of the same
+ * wallet may be on the chain (another batch, a withdrawal) and the wallet does one at a time.
  * liquidity_slice: every buy is done, and the rest of a thin token's money waits for its next slice (ADR 0004).
  */
 export const BatchWaitReason = z.enum([
@@ -25,6 +27,7 @@ export const BatchWaitReason = z.enum([
   "gas",
   "vault",
   "kill_switch",
+  "wallet_busy",
   "liquidity_slice",
 ]);
 export type BatchWaitReason = z.infer<typeof BatchWaitReason>;
@@ -85,7 +88,8 @@ function waitOf(leg: ProgressLeg, now: number): BatchWaitReason {
 
 /**
  * The progress of one batch. `legs` are its own transactions (buys and a gas top-up), `forwards` the transfers that followed them.
- * `killSwitch`: the emergency stop is on (the executor then starts no buy). `slice`: a thin token of this batch was cut to its depth
+ * `killSwitch`: the emergency stop is on (the executor then starts no pending buy; one already quoted runs to its signature and is
+ * parked there). `walletBusy`: another transaction of the wallet, outside this batch, may be on the chain. `slice`: a thin token of this batch was cut to its depth
  * and the rest waits until then. Rules, in order: the stop; a transaction on the chain; a step due now; otherwise the step that comes
  * back first, and why it waits; when nothing is open, a pending slice.
  */
@@ -95,6 +99,7 @@ export function batchProgress(
     legs: readonly ProgressLeg[];
     forwards?: readonly ProgressLeg[];
     killSwitch?: boolean;
+    walletBusy?: boolean;
     slice?: { token: string; until: string } | null;
   },
   now = new Date(),
@@ -120,15 +125,19 @@ export function batchProgress(
     const slice = input.slice && Date.parse(input.slice.until) > t ? input.slice : null;
     return slice ? { ...progress, wait: { reason: "liquidity_slice", until: slice.until, token: slice.token } } : { ...progress, wait: null };
   }
-  const held = open.find((l) => l.status === "held" || (input.killSwitch && BUYS.has(l.kind) && !IN_FLIGHT.has(l.status)));
+  // engine/executor.ts: tick() skips a pending buy while the stop is on; sign() puts a quoted one back as "Not signed: …"; broadcast()
+  // parks one signed before the stop as "Signed, not sent: …".
+  const stoppedHere = (l: ProgressLeg) => /^(Not signed|Signed, not sent): emergency stop/.test(l.error ?? "");
+  const held = open.find((l) => l.status === "held" || stoppedHere(l) || (input.killSwitch === true && BUYS.has(l.kind) && l.status === "pending"));
   // A transaction already sent goes on whatever the stop says: the chain decides it.
-  const sent = open.find((l) => IN_FLIGHT.has(l.status));
+  const sent = open.find((l) => IN_FLIGHT.has(l.status) && !stoppedHere(l));
   if (sent) return wait(BUYS.has(sent.kind) ? "confirming" : "delivering", sent);
-  if (held) return wait("kill_switch", held);
+  if (held) return wait("kill_switch", held, later(held.retryAt, held.notBefore));
   const due = (l: ProgressLeg) => (!l.retryAt || Date.parse(l.retryAt) <= t) && (!l.notBefore || Date.parse(l.notBefore) <= t);
   const dueBuy = open.find((l) => BUYS.has(l.kind) && due(l));
-  if (dueBuy) return wait("buying", dueBuy);
   const dueOther = open.find(due);
+  if (input.walletBusy && (dueBuy ?? dueOther)) return wait("wallet_busy", dueBuy ?? dueOther ?? null);
+  if (dueBuy) return wait("buying", dueBuy);
   if (dueOther) return wait("delivering", dueOther);
   // Nothing open is due, so every open step has a retryAt or notBefore in the future: `later` of the two is never null here.
   const next = open.reduce((a, b) => (Date.parse(later(b.retryAt, b.notBefore)!) < Date.parse(later(a.retryAt, a.notBefore)!) ? b : a));
