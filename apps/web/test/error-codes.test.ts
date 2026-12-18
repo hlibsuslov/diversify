@@ -4,6 +4,7 @@
 import { describe, expect, it } from "vitest";
 import { ERROR_CODES } from "@diversify/shared";
 import { ERROR_CODES_UK, errorCodeText } from "../src/features/help/error-code-text.ts";
+import { codeFromHash } from "../src/features/help/error-codes-view.tsx";
 import { en } from "../src/lib/i18n/en.ts";
 import { uk } from "../src/lib/i18n/uk.ts";
 
@@ -29,5 +30,11 @@ describe("error codes in the panel", () => {
     expect(errorCodeText("DVF-BUY-001", "en").title).toBe("No route for this token");
     expect(errorCodeText("DVF-BUY-001", "uk").title).toBe("Немає маршруту для токена");
     expect(errorCodeText("DVF-NOPE-1", "uk").title).toBe(ERROR_CODES_UK["DVF-GEN-000"]?.title);
+  });
+
+  it("reads the code from the URL's hash, and a malformed hash marks nothing instead of throwing", () => {
+    expect(codeFromHash("#DVF-BUY-004")).toBe("DVF-BUY-004");
+    expect(codeFromHash("")).toBe("");
+    expect(codeFromHash("#%E0")).toBe("");
   });
 });

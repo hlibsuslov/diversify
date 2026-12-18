@@ -428,7 +428,11 @@ export interface Classified {
 
 type Rule = readonly [RegExp, DvfCode];
 
-/** Provider-specific and program-specific texts: matched before the engine's code, which can be a generic reading of the same error. */
+/** An HTTP status in its context ("HTTP 503", "Status: 429", "answered 403", "(429)"), never a bare number such as an amount. */
+const S = String.raw`(?:HTTP(?: error)?|status(?: code)?|answered|code)\W{0,3}`;
+const status = (codes: string) => String.raw`(?:${S}(?:${codes})\b|\((?:${codes})\))`;
+
+/** Program-specific and route texts: matched before anything else. */
 const SPECIFIC: readonly Rule[] = [
   // Safety checks of a provider's transaction (swap-guard, kyber-guard, uniswap-guard, relay order) and the executor's recipient check.
   [/relay order|RelayOrderError/i, "DVF-BRG-006"],
@@ -438,7 +442,7 @@ const SPECIFIC: readonly Rule[] = [
   ],
   // Jupiter Swap program errors (program-error.ts) and their hex forms; 6001 / 0x1771 and 6017 / 0x1781 are slippage.
   [
-    /SlippageToleranceExceeded|ExactOutAmountNotMatched|custom program error: (?:0x1771|0x1781)\b|\bCustom"?:\s*(?:6001|6017)\b|\berror 60(?:01|17)\b/i,
+    /SlippageToleranceExceeded|ExactOutAmountNotMatched|custom program error: (?:0x1771|0x1781)\b|\bCustom"?:\s*(?:6001|6017)\b|\berror 60(?:01|17)\b|Error Number: 60(?:01|17)\b/i,
     "DVF-BUY-004",
   ],
   [/A venue inside the route failed|venue in the route kept failing/i, "DVF-BUY-005"],
@@ -448,13 +452,28 @@ const SPECIFIC: readonly Rule[] = [
   [/Too little received|INSUFFICIENT_OUTPUT_AMOUNT|price kept moving past the quote|returned \d+ below the minimum/i, "DVF-BUY-004"],
   [/TOKEN_NOT_TRADABLE|token is not tradable|token not found|\bcode 4011\b/i, "DVF-BUY-002"],
   [/AMOUNT_TOO_LOW|amount (?:is )?too low/i, "DVF-BRG-002"],
-  [/No routes? found|NO_ROUTES_FOUND|COULD_NOT_FIND_ANY_ROUTE|route not found|\bcode 40(?:08|09|10)\b|no route/i, "DVF-BUY-001"],
-  // Outside services named in the text: their HTTP failures are the provider's, not the RPC's.
-  [/(?:Jupiter|KyberSwap|Kyber|Uniswap API|Relay|dexscreener|coingecko|jupiter-price|Iris)\b[^\n]{0,80}(?:\b429\b|rate limit)/i, "DVF-PRV-001"],
-  [/(?:Jupiter|KyberSwap|Uniswap API|Relay)\b[^\n]{0,80}(?:\b40[13]\b|refused the request)/i, "DVF-PRV-003"],
+  [/No routes? found|NO_ROUTES_FOUND|COULD_NOT_FIND_ANY_ROUTE|could not find any route|route not found|\bcode 40(?:08|09|10)\b|no route/i, "DVF-BUY-001"],
+];
+
+/**
+ * Outside services named in the text: their HTTP failures are the provider's, not the RPC's. After the engine's own code (a
+ * recorded no_route says more than "Jupiter … failed (HTTP 400)"), before its RPC reading of the same error.
+ */
+const PROVIDER: readonly Rule[] = [
+  [
+    new RegExp(
+      String.raw`(?:Jupiter|KyberSwap|Kyber|Uniswap API|Relay|dexscreener|coingecko|jupiter-price|Iris)\b[^\n]{0,80}(?:${status("429")}|rate limit)`,
+      "i",
+    ),
+    "DVF-PRV-001",
+  ],
+  [new RegExp(String.raw`(?:Jupiter|KyberSwap|Uniswap API|Relay)\b[^\n]{0,80}(?:${status("40[13]")}|refused the request)`, "i"), "DVF-PRV-003"],
   [/(?:Jupiter|KyberSwap|Uniswap API|Relay)\b[^\n]{0,80}(?:unexpected shape|not JSON|invalid JSON|documented shape)/i, "DVF-PRV-004"],
   [
-    /(?:Jupiter|KyberSwap|Uniswap API|Relay|dexscreener|coingecko|jupiter-price|Iris)\b[^\n]{0,80}(?:\b5\d\d\b|timed? ?out|took longer|request failed|fetch failed|could not be read|unavailable)/i,
+    new RegExp(
+      String.raw`(?:Jupiter|KyberSwap|Uniswap API|Relay|dexscreener|coingecko|jupiter-price|Iris)\b[^\n]{0,80}(?:${status(String.raw`5\d\d`)}|timed? ?out|took longer|request failed|fetch failed|could not be read|unavailable)`,
+      "i",
+    ),
     "DVF-PRV-002",
   ],
   [/(?:Jupiter|KyberSwap|Uniswap API) \S+ failed \(HTTP 4\d\d/i, "DVF-BUY-003"],
@@ -462,7 +481,8 @@ const SPECIFIC: readonly Rule[] = [
 
 /**
  * The engine's own codes (engine/failure.ts, lib/errors.ts, buy-checks, asset health, bridge). failure.ts's rate_limited,
- * forbidden and unreachable are left out: they read the RPC and the providers alike, so the text decides.
+ * forbidden and unreachable are left out: they read the RPC and the providers alike, so the text decides. The RPC_* and
+ * TX_NOT_FOUND codes (RPC_HINTS) come after the providers' texts: lib/errors.ts reads a provider's 429 as RPC_RATE_LIMITED too.
  */
 const HINTS: Record<string, DvfCode> = {
   no_route: "DVF-BUY-001",
@@ -487,14 +507,17 @@ const HINTS: Record<string, DvfCode> = {
   fee_limit: "DVF-FND-003",
   aggregator_unavailable: "DVF-PRV-002",
   venue_unavailable: "DVF-PRV-002",
+  cross_chain_disabled: "DVF-BRG-003",
+  no_quote: "DVF-BRG-004",
+};
+
+const RPC_HINTS: Record<string, DvfCode> = {
   RPC_RATE_LIMITED: "DVF-RPC-001",
   RPC_FORBIDDEN: "DVF-RPC-002",
   RPC_UNAVAILABLE: "DVF-RPC-003",
   RPC_TIMEOUT: "DVF-RPC-004",
   RPC_REFUSED: "DVF-RPC-005",
   TX_NOT_FOUND: "DVF-TX-007",
-  cross_chain_disabled: "DVF-BRG-003",
-  no_quote: "DVF-BRG-004",
 };
 
 /** Generic texts, after the engine's code. */
@@ -514,10 +537,10 @@ const GENERIC: readonly Rule[] = [
   [/\bhalted\b/i, "DVF-BUY-012"],
   [/liquidity|too thin|depth/i, "DVF-BUY-009"],
   [/transaction .* not found|listed but not retrievable/i, "DVF-TX-007"],
-  [/\b429\b|too many requests|rate.?limit/i, "DVF-RPC-001"],
-  [/\b40[13]\b|forbidden|access denied|unauthori[sz]ed/i, "DVF-RPC-002"],
+  [new RegExp(`${status("429")}|too many requests|rate.?limit`, "i"), "DVF-RPC-001"],
+  [new RegExp(`${status("40[13]")}|forbidden|access denied|unauthori[sz]ed`, "i"), "DVF-RPC-002"],
   [/timed? ?out|timeout/i, "DVF-RPC-004"],
-  [/\b50[0-4]\b|ECONNRESET|ECONNREFUSED|ENOTFOUND|EAI_AGAIN|fetch failed|socket hang up|network can't be reached/i, "DVF-RPC-003"],
+  [new RegExp(`${status("50[0-4]")}|ECONNRESET|ECONNREFUSED|ENOTFOUND|EAI_AGAIN|fetch failed|socket hang up|network can't be reached`, "i"), "DVF-RPC-003"],
 ];
 
 /** Codes whose meaning changes for a transfer between chains. */
@@ -530,8 +553,8 @@ const TRANSFER: Partial<Record<DvfCode, DvfCode>> = {
 const MAX_DETAIL = 300;
 
 /**
- * What was recorded, read as one public code. First match wins: provider- and program-specific texts, then the engine's own code,
- * then generic texts, else DVF-GEN-000. The input text is never returned unredacted.
+ * What was recorded, read as one public code. First match wins: program- and route-specific texts, the engine's own code, the
+ * providers' texts, the engine's RPC code, generic texts, else DVF-GEN-000. The input text is never returned unredacted.
  */
 export function classifyError(input: ClassifyInput): Classified {
   const redacted = redactSecrets(input.text ?? "").trim();
@@ -539,6 +562,8 @@ export function classifyError(input: ClassifyInput): Classified {
   const code =
     SPECIFIC.find(([re]) => re.test(redacted))?.[1] ??
     (input.hint ? HINTS[input.hint] : undefined) ??
+    PROVIDER.find(([re]) => re.test(redacted))?.[1] ??
+    (input.hint ? RPC_HINTS[input.hint] : undefined) ??
     GENERIC.find(([re]) => re.test(redacted))?.[1] ??
     UNKNOWN_ERROR_CODE;
   return { code: (input.area === "transfer" && TRANSFER[code]) || code, detail };

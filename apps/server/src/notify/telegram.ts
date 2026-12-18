@@ -13,6 +13,7 @@ import {
   type TelegramBind,
   type TelegramNotifications,
   type TelegramStatus,
+  redactSecrets,
   UNKNOWN_ERROR_CODE,
 } from "@diversify/shared";
 import type { ChainRegistry } from "../chains/registry.ts";
@@ -136,7 +137,9 @@ export interface TelegramOptions {
  * A failure's text with its public code in front (DVF-BUY-001 · …), so a message can be looked up in the panel's help. An
  * unrecognised one stays as it was: DVF-GEN-000 would only make the line longer.
  */
-function coded(text: string, hint: string | null = null, area: "buy" | "transfer" = "buy"): string {
+function coded(stored: string, hint: string | null = null, area: "buy" | "transfer" = "buy"): string {
+  // Redacted here whatever was stored: a message leaves the server.
+  const text = redactSecrets(stored);
   const code = errorCodeOf(text, hint, area);
   return code && code !== UNKNOWN_ERROR_CODE ? `${code} · ${text}` : text;
 }

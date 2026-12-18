@@ -261,6 +261,25 @@ describe("reports", () => {
     expect(h.tg.sent().every((s) => s.params.chat_id === OWNER.id)).toBe(true);
   });
 
+  it("a failure's reason is redacted before it is sent, whatever was stored", async () => {
+    await configureAndBind(h);
+    h.bot.start();
+    const w = await wallet();
+    await strategy(w.id);
+    const [a] = await legs(w);
+    await h.bot.flushBursts();
+    h.app.store.updateExecution(a!.id, { status: "failed", error: "fetch failed at https://rpc.example/v2/SECRETPATH?api-key=SECRETQ" });
+    h.app.bus.log("error", "executor.failed", "fetch failed", { executionId: a!.id, strategyId: a!.strategyId });
+    await h.bot.flushBursts();
+    expect(lastSent().text).toContain("DVF-RPC-003 · fetch failed at rpc.example");
+    expect(lastSent().text).not.toContain("SECRET");
+    // The API reads it redacted too; what is stored is left as it is.
+    const res = await h.call<{ items: { id: string; error: string | null; dvfCode?: string | null }[] }>("GET", "/api/executions?limit=50");
+    const row = res.body.items.find((e) => e.id === a!.id);
+    expect(row?.error).toBe("fetch failed at rpc.example");
+    expect(row?.dvfCode).toBe("DVF-RPC-003");
+  });
+
   it("switched-off deposit, batch and buy reports stay off", async () => {
     await configureAndBind(h);
     await h.call("PATCH", "/api/integrations/telegram", { notifications: { deposits: false, batches: false, confirmations: false } });

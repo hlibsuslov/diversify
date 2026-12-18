@@ -9,12 +9,21 @@ import { errorCodeText } from "./error-code-text";
 const AREAS = ["BUY", "FND", "TX", "BRG", "RPC", "PRV", "GEN"] as const;
 const areaOf = (code: string) => code.split("-")[1] ?? "GEN";
 
+/** The code a link points at (#DVF-BUY-004); a malformed hash points at nothing. */
+export function codeFromHash(hash: string): string {
+  try {
+    return decodeURIComponent(hash.slice(1));
+  } catch {
+    return "";
+  }
+}
+
 /** /help/errors: every public error code, grouped by area; a code linked from a failure (#DVF-…) is scrolled to and marked. */
 export function ErrorCodesList() {
   const t = useT();
   const { locale } = useLocale();
   const { hash } = useLocation();
-  const target = decodeURIComponent(hash.slice(1));
+  const target = codeFromHash(hash);
 
   // The page is lazy-loaded: the browser's own jump to #DVF-… happens before the list exists.
   useEffect(() => {

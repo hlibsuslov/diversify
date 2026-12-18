@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { classifyError, ERROR_CODES, errorCodeInfo, errorCodeOf, ErrorCodeInfo, UNKNOWN_ERROR_CODE } from "@diversify/shared";
+import { classifyError, ERROR_CODES, errorCodeInfo, errorCodeOf, ErrorCodeInfo, redactSecrets, UNKNOWN_ERROR_CODE } from "@diversify/shared";
 import { errorMessage } from "../src/chains/registry.ts";
 import { JupiterError } from "../src/chains/solana/jupiter.ts";
 import { KyberApiError } from "../src/chains/evm/kyber-api.ts";
@@ -163,5 +163,68 @@ describe("classifyError never echoes secrets", () => {
 
   it("cuts long texts", () => {
     expect(classifyError({ text: "x".repeat(1000) }).detail.length).toBeLessThanOrEqual(301);
+  });
+});
+
+describe("review fixes", () => {
+  // The redaction before it moved to shared: every URL cut to `new URL(url).host`, "[url]" when it can't be parsed.
+  const before = (text: string) =>
+    text.replace(/https?:\/\/[^\s"'<>)]+/gi, (url) => {
+      try {
+        return new URL(url).host;
+      } catch {
+        return "[url]";
+      }
+    });
+
+  it("never redacts a URL less than the URL parser did", () => {
+    const cases = [
+      "https://user:SEC/RET@host/x failed",
+      "https://a.io\\SECRET failed",
+      "https://u:SECRETPW@h.io:8545/ failed",
+      "https://h.io?k=SECRET failed",
+      "https://h.io#SECRET failed",
+      "https://user@SECRET@h.io/ failed",
+      "https://[::1]:8545/SECRET failed",
+    ];
+    for (const text of cases) {
+      const now = redactSecrets(text);
+      expect(now, text).not.toMatch(/SEC/);
+      expect(now, text).toBe(before(text));
+    }
+    expect(redactSecrets("https://user:SEC/RET@host/x failed")).toBe("[url] failed");
+    expect(redactSecrets("https://a.io\\SECRET failed")).toBe("a.io failed");
+  });
+
+  it("masks a scheme-less bot token, API-key headers, JSON keys and auth=", () => {
+    const cases = [
+      "POST api.telegram.org/bot123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsawSECRET/sendMessage failed",
+      "x-api-key: SECRETHEADER refused",
+      'body {"apiKey":"SECRETJSON","x":1}',
+      'body {"api_key": "SECRETJSON2"}',
+      "GET /v1?auth=SECRETAUTH&x=1",
+      "password=SECRETPW",
+    ];
+    for (const text of cases) expect(redactSecrets(text), text).not.toMatch(/SECRET/);
+  });
+
+  it("Jupiter's own no-route text is a missing route, and a recorded engine code beats a provider's HTTP line", () => {
+    // jupiter.ts keeps the body's `error`: {"error":"Could not find any route","errorCode":"COULD_NOT_FIND_ANY_ROUTE"}.
+    expect(codeOf("Jupiter quote failed (HTTP 400): Could not find any route")).toBe("DVF-BUY-001");
+    expect(codeOf("Jupiter quote failed (HTTP 400): something new", "no_route")).toBe("DVF-BUY-001");
+    // An RPC reading of a provider's 429 is less specific than the provider's own line.
+    expect(codeOf("Jupiter rate limit reached (HTTP 429)", "RPC_RATE_LIMITED")).toBe("DVF-PRV-001");
+  });
+
+  it("amounts are not HTTP statuses", () => {
+    expect(codeOf("Not bought: spend 500 USDC")).toBe(UNKNOWN_ERROR_CODE);
+    expect(codeOf("Spend 403 USDC on 429 TOK")).toBe(UNKNOWN_ERROR_CODE);
+    expect(codeOf("Relay quote request answered 503: busy")).toBe("DVF-PRV-002");
+    expect(codeOf("HTTP 502 from the node")).toBe("DVF-RPC-003");
+    expect(codeOf("Status: 403")).toBe("DVF-RPC-002");
+  });
+
+  it("Anchor's Error Number 6001 is slippage", () => {
+    expect(codeOf("Program log: AnchorError occurred. Error Number: 6001. Error Message: slippage.")).toBe("DVF-BUY-004");
   });
 });

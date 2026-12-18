@@ -8,6 +8,7 @@ import {
   type BridgeState,
   type ChainKey,
   errorCodeOf,
+  redactSecrets,
 } from "@diversify/shared";
 import type { SignedTx } from "../chains/types.ts";
 import type { Store } from "./store.ts";
@@ -353,7 +354,7 @@ export function publicBridgeOp(op: BridgeOpRow): BridgeOp {
     buyExecutionId: op.buyExecutionId,
     deadlineAt: op.deadlineAt,
     note: op.note,
-    error: op.error,
+    error: op.error === null ? null : redactSecrets(op.error),
     // Waiting for the owner is the operation's state, whatever its last error says.
     dvfCode: op.state === "RECOVERY_REQUIRED" ? "DVF-BRG-005" : errorCodeOf(op.error, null, "transfer"),
     resumeState: op.resumeState,
