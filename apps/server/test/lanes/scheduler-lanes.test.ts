@@ -5,6 +5,7 @@ import type { Store, StrategyRow } from "../../src/db/store.ts";
 import { laneKey, laneView, laneViews } from "../../src/engine/lanes.ts";
 import { readOwed, writeOwed, oweReturned } from "../../src/engine/owed.ts";
 import { planDeposit } from "../../src/engine/planner.ts";
+import { reconcileStrategy } from "../../src/engine/reconcile.ts";
 import { allocationFingerprint, configFingerprint, replanStrategy } from "../../src/engine/replan.ts";
 import {
   bootLanes,
@@ -187,8 +188,10 @@ describe("the scheduler on a strategy with lanes", () => {
     expect([...rig.app.store.acquiredByToken(strategy.id, "bsc").keys()].sort()).toEqual([BSC_TOKEN, ETH_TOKEN].sort());
     expect(rig.app.store.acquiredByToken(strategy.id).get(ETH_TOKEN)?.investedUsd).toBe(7);
     const [home, remote] = laneViews(rig.app.store, row());
-    expect([...(await rig.app.scheduler.holdingsUsd(home!)).keys()].sort()).toEqual(["cash", ETH_TOKEN].sort());
+    // The stablecoin share is kept where a deposit lands, not by a lane: only the strategy as a whole holds cash.
+    expect([...(await rig.app.scheduler.holdingsUsd(home!)).keys()].sort()).toEqual([ETH_TOKEN]);
     expect([...(await rig.app.scheduler.holdingsUsd(remote!)).keys()].sort()).toEqual([BSC_TOKEN, ETH_TOKEN].sort());
+    expect([...(await rig.app.scheduler.holdingsUsd(row())).keys()].sort()).toEqual(["cash", BSC_TOKEN, ETH_TOKEN].sort());
   });
 });
 
@@ -554,5 +557,97 @@ describe("one lane that can't buy", () => {
     await rig.app.scheduler.tick();
     expect(rig.app.store.listExecutions({ strategyId: single.id, limit: 10, offset: 0 }).total).toBe(0);
     expect(rig.app.scheduler.state(rig.app.store.getStrategy(single.id)!).waitingReason).toMatch(/^Paused until \d\d:\d\d UTC: fee/);
+  });
+});
+
+describe("the stablecoin share of a deposit, on the lane it landed on", () => {
+  async function setupCash(weights = { eth: 4_000, bsc: 4_000, cash: 2_000 }) {
+    await withSeed(rig);
+    const eth = await deriveWallet(rig, "ethereum");
+    const basket = await makeBasket(rig, "ethereum", [
+      ...(weights.eth > 0 ? [{ token: ETH_TOKEN, weightBps: weights.eth }] : []),
+      { token: BSC_TOKEN, weightBps: weights.bsc, chain: "bsc" as const },
+      { token: "cash", weightBps: weights.cash },
+    ]);
+    strategy = await makeStrategy(rig, eth.id, basket.id);
+    ethWalletId = eth.id;
+    bscWalletId = strategy.lanes[1]?.walletId ?? "";
+    basketId = basket.id;
+    stubLaneChains(rig.app);
+  }
+  const cashBatches = () =>
+    rig.app.store.db
+      .prepare(
+        "SELECT basket_id, total_usd, json_extract(plan, '$.lane') lane, json_extract(plan, '$.cashKeptUsd') kept FROM batches WHERE strategy_id = ? AND basket_id IS NULL",
+      )
+      .all(strategy.id);
+
+  it("is booked as cash kept on that lane, and its tokens are bought with the tokens' share only", async () => {
+    await setupCash();
+    deposit(bscWalletId, "bsc", "USDT", 10);
+    expect(await rig.app.scheduler.run(row(), "owner")).toHaveLength(1);
+    const [buy] = executions();
+    expect(buy).toMatchObject({ chain: "bsc", assetOut: BSC_TOKEN, amountIn: usd(4).toString() });
+    expect(rig.app.store.keptCashCredits(strategy.id, bscWalletId)).toEqual([]);
+    // What is open is only what is owed to the home chain, and that is its tokens' share: the cash share is not owed.
+    expect(rig.app.store.openCredits(strategy.id).map((c) => [c.amount, c.reservedForLane])).toEqual([[usd(4).toString(), "ethereum"]]);
+    expect(cashBatches()).toEqual([{ basket_id: null, total_usd: 2, lane: "bsc", kept: 2 }]);
+    expect(rig.app.store.cashHeldUsd(strategy.id)).toBe(2);
+  });
+
+  it("is counted once in the strategy's books", async () => {
+    await setupCash();
+    deposit(bscWalletId, "bsc", "USDT", 10);
+    deposit(ethWalletId, "ethereum", "USDC", 10);
+    await rig.app.scheduler.run(row(), "owner");
+    expect(rig.app.store.cashHeldUsd(strategy.id)).toBe(4);
+    const books = reconcileStrategy(rig.app.store, strategy.id);
+    expect(books?.assets.find((a) => a.asset === stable("bsc", "USDT"))).toMatchObject({
+      deposited: usd(10).toString(),
+      cashKept: usd(2).toString(),
+      unexplained: "0",
+    });
+    expect(books?.assets.find((a) => a.asset === stable("ethereum", "USDC"))).toMatchObject({ cashKept: usd(2).toString(), unexplained: "0" });
+  });
+
+  it("is booked when the lane has no token of the basket to buy, and doesn't count as a run of the lane", async () => {
+    await setupCash({ eth: 0, bsc: 8_000, cash: 2_000 });
+    deposit(ethWalletId, "ethereum", "USDC", 10);
+    expect(await rig.app.scheduler.run(row(), "owner")).toEqual([]);
+    expect(cashBatches()).toEqual([{ basket_id: null, total_usd: 2, lane: null, kept: 2 }]);
+    expect(rig.app.store.lastBatchAt(strategy.id)).toBeNull();
+  });
+
+  it("shows in the live figures: a batch that bought nothing is still real money kept", async () => {
+    await setupCash();
+    deposit(bscWalletId, "bsc", "USDT", 10);
+    await rig.app.scheduler.run(row(), "owner");
+    const since = new Date(Date.now() - 3_600_000).toISOString();
+    expect(rig.app.store.cashKeptUsdSince(strategy.id, since, true)).toBe(2);
+    expect(rig.app.store.cashKeptUsdSince(strategy.id, since, false)).toBe(2);
+  });
+
+  it("is booked for test money too, without a value that would count as real cash", async () => {
+    await setupCash();
+    planDeposit(rig.app.store, wallet(bscWalletId), depositOf(rig.app, wallet(bscWalletId), stable("bsc", "USDT"), usd(10), { simulated: true }));
+    await rig.app.scheduler.run(row(), "owner");
+    expect(cashBatches()).toEqual([{ basket_id: null, total_usd: 2, lane: "bsc", kept: 0 }]);
+    expect(rig.app.store.cashHeldUsd(strategy.id)).toBe(0);
+  });
+
+  it("leaves what arrived for the lane whole for its tokens: the cash share was kept where the deposit landed", async () => {
+    await setupCash();
+    rig.app.store.addCredit({
+      strategyId: strategy.id,
+      walletId: ethWalletId,
+      depositId: null,
+      asset: stable("ethereum", "USDC"),
+      amount: usd(4).toString(),
+      transferredFrom: "t1",
+    });
+    await rig.app.scheduler.run(row(), "owner");
+    expect(executions()).toHaveLength(1);
+    expect(executions()[0]).toMatchObject({ chain: "ethereum", assetOut: ETH_TOKEN, amountIn: usd(4).toString() });
+    expect(cashBatches()).toEqual([]);
   });
 });

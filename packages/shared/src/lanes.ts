@@ -4,9 +4,9 @@ import { CASH, CHAIN_STABLES, ChainKey } from "./chains.ts";
 /**
  * Chain lanes: one basket whose tokens live on several chains, paid from one pot of stablecoins that may land on any of them.
  * A lane is the part of a basket on one chain. A deposit is split over the lanes by their weights; the share of a lane on the
- * chain the money landed on stays there, the share of every other lane is owed to it and moved (a "lane transfer") once moving
- * it costs no more than the owner's limit. Until then it waits and grows with the next deposits, so fixed network fees are paid
- * down instead of being paid on every small deposit.
+ * chain the money landed on stays there, and so does the basket's stablecoin share (cash); the share of every other lane is owed to
+ * it and moved (a "lane transfer") once moving it costs no more than the owner's limit. Until then it waits and grows with the next
+ * deposits, so fixed network fees are paid down instead of being paid on every small deposit.
  *
  * This file is the pure part (contracts, the cost model, the planner); it reads nothing and moves nothing. See docs/CHAIN_LANES.md.
  */
@@ -384,7 +384,7 @@ export interface LaneBasket<I extends LaneBasketItem = LaneBasketItem> {
   items: I[];
 }
 
-/** The chain a basket item is bought on: its own, else the basket's. The stablecoin share stays wherever the basket's home is. */
+/** The chain a basket item is bought on: its own, else the basket's. The stablecoin share counts as the home chain's, which keeps the home chain a lane. */
 export function itemChain(item: Pick<LaneBasketItem, "token" | "chain">, basket: Pick<LaneBasket, "chain">): ChainKey {
   return item.token === CASH ? basket.chain : (item.chain ?? basket.chain);
 }
@@ -404,21 +404,33 @@ export function isMultiChain(basket: LaneBasket): boolean {
   return basket.items.some((i) => itemChain(i, basket) !== basket.chain);
 }
 
-/** The weight of each chain the basket's items are on, summed (the stablecoin share on the home chain); chains with no weight are left out. */
+/**
+ * The weight of the tokens on each chain the basket's items are on, summed; chains with no weight are left out. The stablecoin share
+ * is no lane's: it stays on the chain a deposit landed on (`cashBps`), so these add up to 100% less that share.
+ */
 export function laneShares(basket: LaneBasket): LaneShare[] {
   const bps = new Map<ChainKey, number>();
-  for (const item of basket.items) bps.set(itemChain(item, basket), (bps.get(itemChain(item, basket)) ?? 0) + item.weightBps);
+  for (const item of basket.items) {
+    if (item.token === CASH) continue;
+    bps.set(itemChain(item, basket), (bps.get(itemChain(item, basket)) ?? 0) + item.weightBps);
+  }
   return basketChains(basket)
     .filter((chain) => bps.has(chain))
     .map((chain) => ({ chain, bps: bps.get(chain)! }));
 }
 
+/** The basket's stablecoin share, bps: kept as stablecoins on whichever lane a deposit lands, never moved to another chain. */
+export function cashBps(basket: Pick<LaneBasket, "items">): number {
+  return basket.items.reduce((sum, item) => (item.token === CASH ? sum + item.weightBps : sum), 0);
+}
+
 /**
- * The basket as one lane sees it: only the items on `chain`, their weights scaled back to 100% (what the rounding leaves goes to the
- * largest item), and no item naming a chain: on its own chain every token is just the basket's. Everything else of the basket is kept.
+ * The basket as one lane sees it: only the tokens on `chain`, their weights scaled back to 100% (what the rounding leaves goes to the
+ * largest item), and no item naming a chain: on its own chain every token is just the basket's. The stablecoin share is not in it: a
+ * deposit sets it aside where it lands. Everything else of the basket is kept.
  */
 export function subBasket<I extends LaneBasketItem, B extends LaneBasket<I>>(basket: B, chain: ChainKey): B {
-  const mine = basket.items.filter((i) => itemChain(i, basket) === chain);
+  const mine = basket.items.filter((i) => i.token !== CASH && itemChain(i, basket) === chain);
   const total = mine.reduce((sum, i) => sum + i.weightBps, 0);
   const scaled = mine.map((i) => Math.floor((i.weightBps * 10_000) / total));
   if (mine.length > 0) {

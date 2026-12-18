@@ -80,6 +80,33 @@ describe("when a lane transfer may start", () => {
   });
 });
 
+describe("the stablecoin share of a deposit", () => {
+  it("is never moved: the funder carries the other lane's tokens' share and leaves the cash on the wallet the money landed on", async () => {
+    await w.rig.close();
+    w = await laneWorld([
+      { token: ETH_TOKEN, weightBps: 4_000 },
+      { token: BSC_TOKEN, weightBps: 4_000, chain: "bsc" },
+      { token: "cash", weightBps: 2_000 },
+    ]);
+    funder = new LaneFunder({ store: store(), chains: w.rig.app.chains, vault, bus: w.rig.app.bus, config: { allowLive: true }, relay, now: () => clock.now });
+    // BNB Smart Chain's stablecoins have 18 decimals.
+    const hundred = 100n * 10n ** 18n;
+    planDeposit(store(), w.bsc, depositOf(w.rig.app, w.bsc, stable("bsc", "USDT"), hundred));
+    expect(await funder.tick()).toMatchObject([{ outcome: "started", paper: false }]);
+    const [op] = ops();
+    expect(op).toMatchObject({ sourceChain: "bsc", destChain: "ethereum", amount: (40n * 10n ** 18n).toString() });
+    expect(consumedBy(op!.id)).toHaveLength(1);
+    expect(
+      store()
+        .openCredits(w.strategy.id)
+        .map((c) => [c.amount, c.reservedForLane]),
+    ).toEqual([
+      [(40n * 10n ** 18n).toString(), null],
+      [(20n * 10n ** 18n).toString(), "cash"],
+    ]);
+  });
+});
+
 describe("what it waits for", () => {
   it("waits below the smallest amount the limit allows, without asking Relay", async () => {
     deposit(10); // $4 owed: moving it costs more than 0.5%

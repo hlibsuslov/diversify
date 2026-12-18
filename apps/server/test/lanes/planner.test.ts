@@ -1,6 +1,7 @@
 import {
   BasketInput,
   basketChains,
+  cashBps,
   isMultiChain,
   itemChain,
   laneShares,
@@ -217,12 +218,23 @@ describe("a basket across chains", () => {
     expect(basketChains(multi)).toEqual(["solana", "ethereum", "bsc"]);
   });
 
-  it("sums the weights per chain: the lane shares, the stablecoin share on the home chain", () => {
+  it("sums the weights of the tokens per chain: the lane shares; the stablecoin share is no lane's", () => {
     expect(laneShares(multi)).toEqual([
-      { chain: "solana", bps: 4_000 },
+      { chain: "solana", bps: 3_000 },
       { chain: "ethereum", bps: 4_000 },
       { chain: "bsc", bps: 2_000 },
     ]);
+    expect(cashBps(multi)).toBe(1_000);
+    expect(cashBps(basket("solana", [{ token: SOL_A, weightBps: 10_000 }]))).toBe(0);
+  });
+
+  it("leaves a home chain that holds only the stablecoin share out of the lane shares", () => {
+    const cashHome = basket("solana", [
+      { token: EVM_A, weightBps: 8_000, chain: "ethereum" },
+      { token: "cash", weightBps: 2_000 },
+    ]);
+    expect(laneShares(cashHome)).toEqual([{ chain: "ethereum", bps: 8_000 }]);
+    expect(basketChains(cashHome)).toEqual(["solana", "ethereum"]);
   });
 
   it("leaves out a home chain with no weight, but keeps it first in the chain list", () => {
@@ -238,11 +250,9 @@ describe("a basket across chains", () => {
       { token: EVM_A, weightBps: 6_250 },
       { token: EVM_B, weightBps: 3_750 },
     ]);
+    // The stablecoin share is kept where a deposit lands (planner.ts), so no lane's plan holds it back a second time.
     const home = subBasket(multi, "solana");
-    expect(home.items).toEqual([
-      { token: SOL_A, weightBps: 7_500 },
-      { token: "cash", weightBps: 2_500 },
-    ]);
+    expect(home.items).toEqual([{ token: SOL_A, weightBps: 10_000 }]);
     expect(subBasket(multi, "bsc").items).toEqual([{ token: EVM_C, weightBps: 10_000 }]);
     expect(subBasket(multi, "mock").items).toEqual([]);
   });

@@ -171,3 +171,93 @@ describe("what a lane may spend", () => {
     expect(spendableBsc.map((c) => [c.amount, c.reservedForLane])).toEqual([[usd(4).toString(), null]]);
   });
 });
+
+describe("the stablecoin share of a deposit", () => {
+  const items = [
+    { token: ETH_TOKEN, weightBps: 4_000 },
+    { token: BSC_TOKEN, weightBps: 4_000, chain: "bsc" as const },
+    { token: "cash", weightBps: 2_000 },
+  ];
+  async function setupCash(weights = items) {
+    await withSeed(rig);
+    const eth = await deriveWallet(rig, "ethereum");
+    const basket = await makeBasket(rig, "ethereum", weights);
+    strategy = await makeStrategy(rig, eth.id, basket.id);
+    ethWalletId = eth.id;
+    bscWalletId = strategy.lanes[1]?.walletId ?? "";
+  }
+
+  it("stays on the wallet the deposit landed on, whichever chain is the basket's home: it is never owed to another lane", async () => {
+    await setupCash();
+    planDeposit(rig.app.store, wallet(ethWalletId), depositOf(rig.app, wallet(ethWalletId), stable("ethereum", "USDC"), usd(10)));
+    expect(credits()).toEqual([
+      { wallet: "eth", amount: usd(4), lane: null },
+      { wallet: "eth", amount: usd(4), lane: "bsc" },
+      { wallet: "eth", amount: usd(2), lane: "cash" },
+    ]);
+    planDeposit(rig.app.store, wallet(bscWalletId), depositOf(rig.app, wallet(bscWalletId), stable("bsc", "USDT"), usd(10)));
+    // The home chain is owed its tokens' share only; the cash share is not hers.
+    expect(credits().filter((c) => c.wallet === "bsc")).toEqual([
+      { wallet: "bsc", amount: usd(4), lane: null },
+      { wallet: "bsc", amount: usd(2), lane: "cash" },
+      { wallet: "bsc", amount: usd(4), lane: "ethereum" },
+    ]);
+  });
+
+  it("is a credit no lane spends: the lane's pot has its tokens' share only", async () => {
+    await setupCash();
+    planDeposit(rig.app.store, wallet(bscWalletId), depositOf(rig.app, wallet(bscWalletId), stable("bsc", "USDC"), usd(10)));
+    expect(rig.app.store.spendableCredits(strategy.id, bscWalletId).map((c) => c.amount)).toEqual([usd(4).toString()]);
+    expect(rig.app.store.keptCashCredits(strategy.id, bscWalletId).map((c) => c.amount)).toEqual([usd(2).toString()]);
+    expect(rig.app.store.keptCashCredits(strategy.id, ethWalletId)).toEqual([]);
+  });
+
+  it("adds up to the amount exactly: the tokens' part takes what rounding leaves", async () => {
+    await setupCash([
+      { token: ETH_TOKEN, weightBps: 3_333 },
+      { token: BSC_TOKEN, weightBps: 3_333, chain: "bsc" as const },
+      { token: "cash", weightBps: 3_334 },
+    ]);
+    const amount = 10n * USDC + 1n;
+    planDeposit(rig.app.store, wallet(ethWalletId), depositOf(rig.app, wallet(ethWalletId), stable("ethereum", "USDC"), amount));
+    const parts = credits();
+    expect(parts.reduce((s, c) => s + c.amount, 0n)).toBe(amount);
+    expect(parts.find((c) => c.lane === "bsc")?.amount).toBe((amount * 3_333n) / 10_000n);
+    expect(parts.find((c) => c.lane === "cash")?.amount).toBe((amount * 3_334n) / 10_000n);
+  });
+
+  it("is the whole of what stays on a lane that has no token of the basket: no dust is left for tokens that are not there", async () => {
+    await setupCash([
+      { token: BSC_TOKEN, weightBps: 8_000, chain: "bsc" as const },
+      { token: "cash", weightBps: 2_000 },
+    ]);
+    const amount = 10n * USDC + 3n;
+    planDeposit(rig.app.store, wallet(ethWalletId), depositOf(rig.app, wallet(ethWalletId), stable("ethereum", "USDC"), amount));
+    expect(credits()).toEqual([
+      { wallet: "eth", amount: (amount * 8_000n) / 10_000n, lane: "bsc" },
+      { wallet: "eth", amount: amount - (amount * 8_000n) / 10_000n, lane: "cash" },
+    ]);
+  });
+
+  it("is not freed when a chain leaves the basket: it was never owed to a lane", async () => {
+    await setupCash();
+    planDeposit(rig.app.store, wallet(ethWalletId), depositOf(rig.app, wallet(ethWalletId), stable("ethereum", "USDC"), usd(10)));
+    expect(rig.app.store.releaseLaneReservations(strategy.id, ["ethereum"])).toBe(1);
+    expect(rig.app.store.keptCashCredits(strategy.id, ethWalletId).map((c) => c.amount)).toEqual([usd(2).toString()]);
+  });
+
+  it("is credited once, like every part of a deposit", async () => {
+    await setupCash();
+    const d = depositOf(rig.app, wallet(ethWalletId), stable("ethereum", "USDC"), usd(10));
+    planDeposit(rig.app.store, wallet(ethWalletId), d);
+    const first = credits();
+    expect(planDeposit(rig.app.store, wallet(ethWalletId), d)).toBe(0);
+    expect(credits()).toEqual(first);
+  });
+
+  it("marks the credit of a simulated deposit as test money too", async () => {
+    await setupCash();
+    planDeposit(rig.app.store, wallet(ethWalletId), depositOf(rig.app, wallet(ethWalletId), stable("ethereum", "USDC"), usd(10), { simulated: true }));
+    expect(rig.app.store.openCredits(strategy.id).map((c) => c.simulated)).toEqual([true, true, true]);
+  });
+});

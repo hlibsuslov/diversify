@@ -123,17 +123,19 @@ export interface LaneWorld {
   bsc: WalletRow;
 }
 
-/** An app with a strategy on Ethereum and BNB Smart Chain (60/40), the owner's switches on and a live engine. */
-export async function laneWorld(): Promise<LaneWorld> {
+/** An app with a strategy on Ethereum and BNB Smart Chain (60/40 unless `items` say otherwise), the owner's switches on and a live engine. */
+export async function laneWorld(
+  items: { token: string; weightBps: number; chain?: "bsc" }[] = [
+    { token: ETH_TOKEN, weightBps: 6_000 },
+    { token: BSC_TOKEN, weightBps: 4_000, chain: "bsc" },
+  ],
+): Promise<LaneWorld> {
   const rig = await bootLanes();
   seedToken(rig.app, "ethereum", ETH_TOKEN, "ETHT");
   seedToken(rig.app, "bsc", BSC_TOKEN, "BSCT");
   await withSeed(rig);
   const ethWallet = await deriveWallet(rig, "ethereum");
-  const basket = await makeBasket(rig, "ethereum", [
-    { token: ETH_TOKEN, weightBps: 6_000 },
-    { token: BSC_TOKEN, weightBps: 4_000, chain: "bsc" },
-  ]);
+  const basket = await makeBasket(rig, "ethereum", items);
   const strategy = await makeStrategy(rig, ethWallet.id, basket.id);
   stubLaneChains(rig.app);
   const store = rig.app.store;

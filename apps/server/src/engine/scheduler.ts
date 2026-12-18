@@ -242,6 +242,8 @@ export class BatchScheduler {
   }
 
   private async runLane(s: StrategyRow, force: RunForce): Promise<string[]> {
+    // Book-keeping only (nothing is bought or signed), so no pause, wallet switch or schedule holds it back.
+    await this.keepCash(s);
     // A cooldown or a retry storm holds back the scheduled run, not one the owner or an agent forces; on a strategy with lanes it holds
     // back the lane it is about, and the others go on.
     if (force === false) {
@@ -269,6 +271,38 @@ export class BatchScheduler {
       this.wait(s, null);
     }
     return created;
+  }
+
+  /**
+   * Books the stablecoin share of the deposits that landed on this lane's wallet (planner.ts) as cash kept: the money stays on the
+   * wallet as it is, so there is nothing to buy or sign. A batch of its own consumes the credits and records their value, which is
+   * where cashHeldUsd and the reconciliation read cash from. It has no basket, so it is not a run of the lane: an interval schedule
+   * doesn't move for it.
+   */
+  private async keepCash(s: StrategyRow): Promise<void> {
+    const credits = await this.filterDust(s, this.store.keptCashCredits(s.id, s.walletId));
+    for (const group of await this.groups(s, credits)) {
+      // Without a price the value would be recorded as 0 for good: it is booked on a later pass.
+      if (group.usd === null) continue;
+      const batchId = randomUUID();
+      this.store.transaction(() => {
+        const ids = group.credits.map((c) => c.id);
+        if (this.store.consumeCredits(ids, batchId) !== ids.length) throw new Error("Pot changed while planning; will retry");
+        this.store.insertBatch({
+          id: batchId,
+          strategyId: s.id,
+          basketId: null,
+          totalUsd: group.usd,
+          plan: {
+            legs: [{ token: CASH, shareBps: 10_000, targetWeightBps: 10_000 }],
+            simulated: group.simulated,
+            cashKeptUsd: group.simulated ? 0 : group.usd,
+            pot: Object.fromEntries([...group.byAsset].map(([asset, amount]) => [asset, amount.toString()])),
+            ...(isRemoteLane(s) ? { lane: s.chain } : {}),
+          },
+        });
+      });
+    }
   }
 
   /**
@@ -1002,8 +1036,8 @@ export class BatchScheduler {
       const key = normalizeAsset(s.chain, token);
       out.set(key, (out.get(key) ?? 0) + (v ?? h.investedUsd)); // no price: fall back to cost basis
     }
-    // The stablecoin share lives on the home lane.
-    if (!isRemoteLane(s)) out.set(CASH, this.store.cashHeldUsd(s.id));
+    // The stablecoin share is the strategy's, kept on whichever wallet a deposit landed (keepCash): no lane's batch is split against it.
+    if (!s.lane) out.set(CASH, this.store.cashHeldUsd(s.id));
     // Stock legs planned and waiting for the US market to open are money already given to their token. Left out, every batch while
     // the market is closed would find the stock as far below its weight as before and send it the same deficit again. Only those:
     // a buy planned to run at once is held a moment later, and is read from the confirmed buys like before.

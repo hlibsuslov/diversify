@@ -1,4 +1,17 @@
-import { applyBps, CASH, type ChainKey, itemChain, laneCoinAddress, laneShares, NATIVE, normalizeAsset, splitDeposit, StableCoin } from "@diversify/shared";
+import {
+  applyBps,
+  CASH,
+  cashBps,
+  type ChainKey,
+  itemChain,
+  laneCoinAddress,
+  type LaneShare,
+  laneShares,
+  NATIVE,
+  normalizeAsset,
+  splitDeposit,
+  StableCoin,
+} from "@diversify/shared";
 import type { DepositRow, Store, StrategyRow, WalletRow } from "../db/store.ts";
 import { activeBasket } from "./allocator.ts";
 
@@ -51,8 +64,10 @@ function laneCoinsOf(s: StrategyRow): Set<StableCoin> {
 /**
  * A deposit on one of a strategy's lane wallets, credited in parts in one transaction: the lane's own part as a normal credit,
  * every other lane's part on the same wallet, owed to that lane (reserved_for_lane), which no scheduler spends where the money
- * is. Only USDT and USDC are credited: money moves between chains only as those (AGENTS.md, Money rule 3), so any other asset on
- * a lane wallet is recorded as a deposit and left alone. A deposit already credited, on whatever shares, is never split again.
+ * is. The basket's stablecoin share is nobody's debt: it stays on the wallet the money landed on, as a credit of its own that no
+ * lane spends (reserved_for_lane = cash) and that the lane's scheduler books as cash kept. Only USDT and USDC are credited: money
+ * moves between chains only as those (AGENTS.md, Money rule 3), so any other asset on a lane wallet is recorded as a deposit and
+ * left alone. A deposit already credited, on whatever shares, is never split again.
  */
 function creditLanes(store: Store, s: StrategyRow, lanes: { chain: ChainKey; walletId: string }[], wallet: WalletRow, deposit: DepositRow): boolean {
   if (!lanes.some((l) => l.walletId === wallet.id)) return false;
@@ -62,36 +77,50 @@ function creditLanes(store: Store, s: StrategyRow, lanes: { chain: ChainKey; wal
   if (store.hasDepositCredit(deposit.id, s.id)) return false;
   const amount = applyBps(BigInt(deposit.amount), s.percentBps);
   if (amount <= 0n) return false;
+  const { shares, cash } = depositShares(store, s, lanes, wallet.chain);
+  const tokensHere = (shares.find((x) => x.chain === wallet.chain)?.bps ?? 0) > cash;
   let credited = false;
-  for (const part of splitDeposit(amount, depositShares(store, s, lanes, wallet.chain), wallet.chain)) {
-    const added = store.addCredit({
-      strategyId: s.id,
-      walletId: wallet.id,
-      depositId: deposit.id,
-      asset: deposit.asset,
-      amount: part.amount.toString(),
-      simulated: deposit.simulated,
-      reservedForLane: part.chain === wallet.chain ? null : part.chain,
-    });
-    credited ||= added;
+  for (const part of splitDeposit(amount, shares, wallet.chain)) {
+    const here = part.chain === wallet.chain;
+    // The landing part holds the stablecoin share. A lane with no token of the basket keeps all of it: rounding must not strand dust there.
+    const kept = here && cash > 0 ? (tokensHere ? (amount * BigInt(cash)) / 10_000n : part.amount) : 0n;
+    for (const [amountOf, reservedForLane] of [
+      [part.amount - kept, here ? null : part.chain],
+      [kept, CASH],
+    ] as const) {
+      if (amountOf <= 0n) continue;
+      const added = store.addCredit({
+        strategyId: s.id,
+        walletId: wallet.id,
+        depositId: deposit.id,
+        asset: deposit.asset,
+        amount: amountOf.toString(),
+        simulated: deposit.simulated,
+        reservedForLane,
+      });
+      credited ||= added;
+    }
   }
   return credited;
 }
 
 /**
- * The weight of each lane in the strategy's active basket. A chain the basket names that the strategy has no wallet on (it can't
- * be paid there) counts as the chain the money landed on; without a basket the deposit stays where it landed.
+ * The weight of each lane in the strategy's active basket, and the stablecoin share (`cash`) that the lane the money landed on keeps
+ * on top of its own weight. A chain the basket names that the strategy has no wallet on (it can't be paid there) counts as the chain
+ * the money landed on; without a basket the deposit stays where it landed.
  */
-function depositShares(store: Store, s: StrategyRow, lanes: { chain: ChainKey }[], depositChain: ChainKey): { chain: ChainKey; bps: number }[] {
+function depositShares(store: Store, s: StrategyRow, lanes: { chain: ChainKey }[], depositChain: ChainKey): { shares: LaneShare[]; cash: number } {
   const active = safeActiveBasket(store, s);
-  if (!active) return [{ chain: depositChain, bps: 10_000 }];
+  if (!active) return { shares: [{ chain: depositChain, bps: 10_000 }], cash: 0 };
   const known = new Set(lanes.map((l) => l.chain));
   const shares = new Map<ChainKey, number>();
   for (const x of laneShares(active)) {
     const chain = known.has(x.chain) ? x.chain : depositChain;
     shares.set(chain, (shares.get(chain) ?? 0) + x.bps);
   }
-  return [...shares].map(([chain, bps]) => ({ chain, bps }));
+  const cash = cashBps(active);
+  if (cash > 0) shares.set(depositChain, (shares.get(depositChain) ?? 0) + cash);
+  return { shares: [...shares].map(([chain, bps]) => ({ chain, bps })), cash };
 }
 
 function safeActiveBasket(store: Store, s: StrategyRow) {

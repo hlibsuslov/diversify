@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { laneCoinAddress, laneRoutes, planOwed, StableCoin, type BridgePlan, type ChainKey, type CrossChainSettings } from "@diversify/shared";
+import { CASH, laneCoinAddress, laneRoutes, planOwed, StableCoin, type BridgePlan, type ChainKey, type CrossChainSettings } from "@diversify/shared";
 import { verifyRelayQuote } from "../chains/relay/checks.ts";
 import type { RelayQuoteResult } from "../chains/relay/client.ts";
 import { relayStable, type RelayChain, type RelayMove } from "../chains/relay/contracts.ts";
@@ -373,7 +373,8 @@ export class LaneFunder {
   private groupsOf(s: StrategyRow): Group[] {
     const groups = new Map<string, Group>();
     for (const c of this.store.openCredits(s.id)) {
-      if (!c.reservedForLane || c.reservedFor !== null) continue;
+      // The stablecoin share stays on the wallet it landed on: it is nobody's debt.
+      if (!c.reservedForLane || c.reservedForLane === CASH || c.reservedFor !== null) continue;
       const key = `${s.id}|${c.walletId}|${c.asset}|${c.reservedForLane}|${c.simulated ? "paper" : "live"}`;
       const g: Group = groups.get(key) ?? {
         key,

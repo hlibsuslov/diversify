@@ -17,7 +17,7 @@ This document is the protocol. What is built today is marked; the rest is the pl
 | Term | Meaning |
 |---|---|
 | lane | the part of a strategy on one chain: its wallet there, the basket's tokens on that chain, the pot on that chain |
-| share | a lane's weight: the weights of the basket's tokens on its chain, summed. The `cash` item stays wherever money lands |
+| share | a lane's weight: the weights of the basket's tokens on its chain, summed. The `cash` item is no lane's: it stays wherever money lands |
 | owed | a lane's share of a deposit that landed on another chain and hasn't moved yet |
 | lane transfer | one move of owed money from one chain (and coin) to another: a route, or a route and a swap on arrival |
 | route | one way to move stablecoins: `local_swap` (USDT↔USDC on one chain), `cctp` (Circle burn and mint, USDC), `relay` (an intent filled by Relay's solver) |
@@ -67,7 +67,9 @@ flowchart LR
    the panel shows one EVM address (Ethereum and BNB Smart Chain) and one Solana address, both taking either coin.
 2. **Split** (`planDeposit`). The deposit is credited in parts in the same database transaction: the deposit chain's share as a
    normal credit; each other lane's share as a credit on the same wallet and asset, **reserved for that lane**
-   (`credits.reserved_for_lane`). The scheduler of the deposit chain never spends a credit reserved for another lane.
+   (`credits.reserved_for_lane`); the basket's stablecoin share (`cash`) as a credit **reserved for `cash`**, which stays on the
+   wallet it landed on and is owed to nobody. The scheduler of the deposit chain never spends a credit reserved for another lane
+   or for cash.
 3. **Decide** (the lane funder, a loop like the scheduler). Per strategy, per (source wallet, coin, destination lane): sum the
    reserved credits; price the cheapest route with the model; below the minimum transfer it waits. Above, it reads a fresh quote;
    over the limit it waits (and backs off); within, it creates a lane transfer and consumes those credits **in one database
@@ -272,7 +274,8 @@ its assets are best bought, not a choice the owner makes first.
   placement's funding part is computed against the basket's other lanes.
 
 Phase 2, **built** (backend; the panel is the next step):
-- `baskets.chain` is the home chain, not `multi`: the stablecoin share (`cash`) and the primary wallet live there. An item on another
+- `baskets.chain` is the home chain, not `multi`: the primary wallet lives there. The stablecoin share (`cash`) lives on no chain of
+  its own: it stays on the wallet a deposit landed on and is never moved (below). An item on another
   chain says so (`BasketItem.chain`, never on `cash`); a token is a chain and an address everywhere (basket validation, the diff
   and history of a basket, holdings, statistics, the alternatives, the liquidity queue, stock pricing holds).
 - Migration v19: `credits.reserved_for_lane`; the credits guard is now (deposit, strategy, lane), so a split deposit is several
@@ -285,8 +288,17 @@ Phase 2, **built** (backend; the panel is the next step):
   on it (409 `lane_wallet_taken`, at create and at an edit that names it), since each deposit there is split and credited by the first.
 - Deposits (`planDeposit`): only USDT and USDC are credited on a lane wallet (other assets are recorded, never planned; the strategy's
   triggers name the coins, the same on every chain). After the strategy's share of deposits, `splitDeposit` gives each other lane its
-  floored share as a credit reserved for it; the lane the money landed on takes the rest. Never split twice, whatever the shares are
-  by then.
+  floored share of the tokens' weight as a credit reserved for it; the lane the money landed on takes the rest, and of that rest the
+  basket's stablecoin share (`laneShares` leaves `cash` out, `cashBps` is its weight) is a credit of its own, reserved for `cash`: a
+  lane with no token of the basket keeps all of it, so rounding strands no dust where nothing is bought. Never split twice, whatever
+  the shares are by then.
+- **Cash stays where it landed.** A lane's scheduler books its wallet's cash credits as a batch of its own before it plans anything
+  (`keepCash`): the credits are consumed and the batch records their value (`cashKeptUsd`; 0 for test money), so the strategy's cash
+  total (`cashHeldUsd`, the books' `cashKept`) counts it once, on the chain it sits. The batch has no basket, so it is not a run of the
+  lane and moves no interval schedule. A lane's plan, preview and catch-up see its tokens only (`subBasket` leaves `cash` out, the lane's
+  holdings carry no cash), because what a lane spends is never cash: the cash share was set aside where the deposit landed, so money
+  that arrives for a lane by transfer buys its tokens in full. A lane holds no cash of its own, so catch-up measures its tokens
+  against one another; only the strategy as a whole (`holdingsUsd` of the strategy) holds cash.
 - The scheduler runs once per lane on a lane view (`engine/lanes.ts`). A lane spends only its wallet's credits that aren't owed to
   another lane (`spendableCredits`); money owed to a lane just waits where it landed, and the strategy's state says how much, with
   what it would take to move it (`minTransferUsd`: the smallest amount that moves within the fee limit; `null` only when no route ever

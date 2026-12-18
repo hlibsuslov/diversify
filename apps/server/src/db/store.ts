@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import {
   basketDiffIsEmpty,
+  CASH,
   catchUpOf,
   CHAINS,
   DEFAULT_CROSS_CHAIN,
@@ -52,9 +53,15 @@ const str = (v: unknown) => (v === null || v === undefined ? null : String(v));
  * strategy, lane) and the deposit's own part already holds the NULL slot. A reader that looks for a chain never matches it.
  */
 const RELEASED_LANE = "released:";
-const owedLane = (v: unknown): ChainKey | null => {
+/**
+ * What `reserved_for_lane` holds besides a chain: `cash`, the part of a deposit that stays on the wallet it landed on as the
+ * strategy's stablecoin share. No lane spends it and none is owed it: the scheduler of that wallet's lane books it as cash kept.
+ * Like a chain, it is a slot of the guard against crediting a part of a deposit twice.
+ */
+export type LaneReservation = ChainKey | typeof CASH;
+const owedLane = (v: unknown): LaneReservation | null => {
   const lane = str(v);
-  return lane === null || lane.startsWith(RELEASED_LANE) ? null : (lane as ChainKey);
+  return lane === null || lane.startsWith(RELEASED_LANE) ? null : (lane as LaneReservation);
 };
 const num = (v: unknown) => (v === null || v === undefined ? null : Number(v));
 /** Tag of tokens at CoinGecko's canonical contract that rank in the top list. */
@@ -610,8 +617,8 @@ export class Store {
     sourceStrategyId?: string | null;
     /** The conversion (a pot buy of another stablecoin for a stock buy) this money is the output of; one credit per conversion. */
     convertedFrom?: string | null;
-    /** The lane (chain) this money is owed to: it landed on another chain's wallet and no scheduler spends it there. */
-    reservedForLane?: ChainKey | null;
+    /** The lane (chain) this money is owed to (it landed on another chain's wallet and no scheduler spends it there), or `cash`. */
+    reservedForLane?: LaneReservation | null;
     /** The lane transfer (bridge operation) this money is the arrival or the refund of; one credit per transfer. */
     transferredFrom?: string | null;
     /** The credit's id, when the caller needs to refer to it (a one-time run spends exactly this credit). */
@@ -657,6 +664,14 @@ export class Store {
         .all(strategyId, walletId) as Row[],
     );
   }
+  /** The stablecoin share of deposits that landed on this wallet, still to be booked as cash kept (never part of a lane's pot). */
+  keptCashCredits(strategyId: string, walletId: string): CreditRow[] {
+    return this.creditRows(
+      this.db
+        .prepare(`SELECT * FROM credits WHERE strategy_id = ? AND wallet_id = ? AND batch_id IS NULL AND reserved_for_lane = '${CASH}' ORDER BY created_at`)
+        .all(strategyId, walletId) as Row[],
+    );
+  }
   /** Whether any part of this deposit was credited to the strategy already, whichever lane it went to. */
   hasDepositCredit(depositId: string, strategyId: string): boolean {
     return this.db.prepare("SELECT 1 FROM credits WHERE deposit_id = ? AND strategy_id = ? LIMIT 1").get(depositId, strategyId) !== undefined;
@@ -697,7 +712,8 @@ export class Store {
     const res = this.db
       .prepare(
         `UPDATE credits SET reserved_for_lane = '${RELEASED_LANE}' || reserved_for_lane
-         WHERE strategy_id = ? AND batch_id IS NULL AND reserved_for_lane IS NOT NULL AND reserved_for_lane NOT LIKE '${RELEASED_LANE}%' AND reserved_for_lane NOT IN (${marks})`,
+         WHERE strategy_id = ? AND batch_id IS NULL AND reserved_for_lane IS NOT NULL AND reserved_for_lane NOT LIKE '${RELEASED_LANE}%'
+           AND reserved_for_lane != '${CASH}' AND reserved_for_lane NOT IN (${marks})`,
       )
       .run(strategyId, ...keep);
     return Number(res.changes);
@@ -726,10 +742,15 @@ export class Store {
   }
   /**
    * USD of stablecoin input a strategy's batches left untouched since a moment ("keep in stablecoins" on a stablecoin deposit).
-   * A batch records no mode of its own, so live-only counts the batches that have a live trade.
+   * A batch records no mode of its own, so live-only counts the batches that have a live trade, and those with no trade at all: a
+   * batch that only kept cash (the stablecoin share of a deposit on a lane, planner.ts) is real money sitting in the wallet; test
+   * money values its cash at 0.
    */
   cashKeptUsdSince(strategyId: string, since: string, liveOnly: boolean): number {
-    const live = liveOnly ? "AND EXISTS (SELECT 1 FROM executions x WHERE x.batch_id = batches.id AND x.mode = 'live')" : "";
+    const live = liveOnly
+      ? `AND (EXISTS (SELECT 1 FROM executions x WHERE x.batch_id = batches.id AND x.mode = 'live')
+              OR NOT EXISTS (SELECT 1 FROM executions x WHERE x.batch_id = batches.id))`
+      : "";
     const row = this.db
       .prepare(`SELECT COALESCE(SUM(json_extract(plan, '$.cashKeptUsd')), 0) v FROM batches WHERE strategy_id = ? AND created_at >= ? ${live}`)
       .get(strategyId, since) as Row;
@@ -1391,8 +1412,8 @@ export interface CreditRow {
   sourceBatchId?: string | null;
   /** The conversion whose output this money is (see engine/conversion.ts). */
   convertedFrom?: string | null;
-  /** The chain whose lane this money is owed to (it landed on another chain's wallet); null: it is spent where it is. */
-  reservedForLane?: ChainKey | null;
+  /** The chain whose lane this money is owed to (it landed on another chain's wallet), or `cash`; null: it is spent where it is. */
+  reservedForLane?: LaneReservation | null;
   createdAt: string;
 }
 

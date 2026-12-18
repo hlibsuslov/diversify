@@ -263,8 +263,10 @@ export function reconcileStrategy(store: Store, strategyId: string): StrategyRec
     const batch = store.getBatch(id);
     if (!batch || batch.plan.simulated) continue;
     const pot = (batch.plan as { pot?: Record<string, string> }).pot ?? {};
+    // A lane's batch was made on that lane's chain: its stablecoins are that chain's.
+    const chain = batch.plan.lane ?? s.chain;
     for (const [asset, amount] of Object.entries(pot)) {
-      if (!isStable(s.chain, asset)) continue;
+      if (!isStable(chain, asset)) continue;
       const parts = splitAmount(BigInt(amount), batch.plan.legs ?? []);
       (batch.plan.legs ?? []).forEach((leg, i) => {
         if (leg.token === CASH && parts[i]! > 0n) bucket(asset).cashKept += parts[i]!;
