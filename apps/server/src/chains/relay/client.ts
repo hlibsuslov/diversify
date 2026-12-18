@@ -1,0 +1,265 @@
+import { z } from "zod";
+import { RELAY_CHAIN_INFO, RELAY_CHAINS, type RelayMove } from "./contracts.ts";
+import { cleanText, type RelayQuote, RelayQuoteSchema, type RelayStatusAnswer, RelayStatusSchema } from "./schema.ts";
+
+/**
+ * Relay's HTTP API, read only: it asks for quotes and reads the status of a request. It signs and sends nothing, and it believes
+ * nothing it reads: the quote it returns is parsed down to the fields this adapter uses and then goes through `verifyRelayQuote`
+ * (checks.ts) before any part of it is signed.
+ *
+ *   POST /quote/v2                     docs.relay.link/references/api/get-quote-v2
+ *   GET  /intents/status/v3?requestId  docs.relay.link/references/api/get-intents-status-v3 (no key needed)
+ *
+ * /quote/v2 is the endpoint that still answers without an API key (checked 2026-12-18). Relay deprecated it on 2026-11-25, throttles
+ * keyless calls to it since 2026-12-11, cuts its rate in stages from 2027-01-09 and retires it on 2027-02-23; its successor
+ * /quote/v3 requires a key (docs.relay.link/references/api/api_guides/migrating-to-quote-v3). `sunset` on every quote result carries
+ * Relay's `Sunset` header so the engine can log it. Moving to v3 changes the step shapes read in schema.ts (flat steps, no `items`),
+ * not the checks.
+ *
+ * Quotes are spaced (one per `quoteMinIntervalMs`, 20 s without a key), a 429 backs off and retries, and a call that takes longer
+ * than `timeoutMs` is abandoned. The key, when there is one, is passed in by the caller from its configuration (see RELAY_API_KEY_ENV);
+ * it is sent only as the `x-api-key` header and is never logged or put in an error.
+ */
+
+export const RELAY_API_URL = "https://api.relay.link";
+/** The environment variable the server's configuration reads the optional key from; this module only takes the value as an option. */
+export const RELAY_API_KEY_ENV = "DIVERSIFY_RELAY_API_KEY";
+
+/**
+ * Slippage the quote request asks for, basis points. Without it Relay picks its own (200 bps on the pairs measured), which would put
+ * the order's guaranteed floor 2% under the quote; 30 bps puts it 0.3% under (measured 2026-12-18), inside DEFAULT_MAX_SLIPPAGE_PCT.
+ */
+export const DEFAULT_SLIPPAGE_BPS = 30;
+
+/** Keyless: one quote per 20 s. With a key: Relay's default App limit is 50 quotes a minute (docs.relay.link/references/api/api-keys). */
+const KEYLESS_QUOTE_INTERVAL_MS = 20_000;
+const KEYED_QUOTE_INTERVAL_MS = 1_300;
+/** Status has its own limit (200 a minute) and needs no key. */
+const STATUS_INTERVAL_MS = 500;
+const TIMEOUT_MS = 20_000;
+const MAX_RETRIES = 3;
+const BACKOFF_BASE_MS = 5_000;
+const BACKOFF_MAX_MS = 120_000;
+const MAX_BODY_CHARS = 1_000_000;
+
+export type RelayErrorKind = "network" | "timeout" | "rate_limited" | "http" | "invalid";
+
+export class RelayError extends Error {
+  readonly kind: RelayErrorKind;
+  readonly status: number | null;
+  /** Relay's `errorCode` (RATE_LIMITED, AMOUNT_TOO_LOW, NO_ROUTES_FOUND, ...) when it sent one. */
+  readonly errorCode: string | null;
+  constructor(kind: RelayErrorKind, message: string, details: { status?: number; errorCode?: string | null } = {}) {
+    super(message);
+    this.name = "RelayError";
+    this.kind = kind;
+    this.status = details.status ?? null;
+    this.errorCode = details.errorCode ?? null;
+  }
+}
+
+export type FetchLike = (url: string, init: RequestInit) => Promise<Response>;
+
+export interface RelayClientOptions {
+  baseUrl?: string;
+  /** Optional `x-api-key`; read from the server's configuration by the caller, never written in code. */
+  apiKey?: string;
+  fetch?: FetchLike;
+  /** Minimum gap between quote requests (default 20 s without a key, 1.3 s with one; 0 = none). */
+  quoteMinIntervalMs?: number;
+  statusMinIntervalMs?: number;
+  timeoutMs?: number;
+  /** Retries after a 429 (default 3), each after a longer pause: Relay's Retry-After when it sends one, else 5 s, 10 s, 20 s. */
+  maxRetries?: number;
+  backoffBaseMs?: number;
+  /** Injected by tests. */
+  sleep?: (ms: number) => Promise<void>;
+  now?: () => number;
+}
+
+export interface RelayQuoteResult {
+  /** The answer cut down to the fields this adapter reads. Still untrusted: pass it to verifyRelayQuote. */
+  quote: RelayQuote;
+  /** When it arrived (ms), by our clock: Relay's answer carries no timestamp, so this is the quote's age reference. */
+  receivedAtMs: number;
+  /** Relay's `Sunset` header on this deprecated endpoint (an HTTP date), else null. */
+  sunset: string | null;
+}
+
+/** Starts calls at least `minIntervalMs` apart, in the order they ask, across concurrent callers. */
+class Spacer {
+  private turn: Promise<void> = Promise.resolve();
+  private lastStart = Number.NEGATIVE_INFINITY;
+  private readonly minIntervalMs: number;
+  private readonly now: () => number;
+  private readonly sleep: (ms: number) => Promise<void>;
+
+  constructor(minIntervalMs: number, now: () => number, sleep: (ms: number) => Promise<void>) {
+    this.minIntervalMs = minIntervalMs;
+    this.now = now;
+    this.sleep = sleep;
+  }
+
+  wait(): Promise<void> {
+    if (this.minIntervalMs <= 0) return Promise.resolve();
+    const mine = this.turn.then(async () => {
+      const pause = this.lastStart + this.minIntervalMs - this.now();
+      if (pause > 0) await this.sleep(pause);
+      this.lastStart = this.now();
+    });
+    this.turn = mine;
+    return mine;
+  }
+}
+
+const ErrorBody = z.object({ message: z.string().optional(), errorCode: z.string().optional() });
+
+const REQUEST_ID = /^0x[0-9a-fA-F]{64}$/;
+
+export class RelayClient {
+  private readonly baseUrl: string;
+  private readonly apiKey: string | undefined;
+  private readonly fetchImpl: FetchLike;
+  private readonly timeoutMs: number;
+  private readonly maxRetries: number;
+  private readonly backoffBaseMs: number;
+  private readonly sleep: (ms: number) => Promise<void>;
+  private readonly now: () => number;
+  private readonly quotes: Spacer;
+  private readonly statuses: Spacer;
+
+  constructor(options: RelayClientOptions = {}) {
+    this.baseUrl = (options.baseUrl ?? RELAY_API_URL).replace(/\/+$/, "");
+    this.apiKey = options.apiKey || undefined;
+    this.fetchImpl = options.fetch ?? ((url, init) => fetch(url, init));
+    this.timeoutMs = options.timeoutMs ?? TIMEOUT_MS;
+    this.maxRetries = options.maxRetries ?? MAX_RETRIES;
+    this.backoffBaseMs = options.backoffBaseMs ?? BACKOFF_BASE_MS;
+    this.sleep = options.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
+    this.now = options.now ?? Date.now;
+    this.quotes = new Spacer(options.quoteMinIntervalMs ?? (this.apiKey ? KEYED_QUOTE_INTERVAL_MS : KEYLESS_QUOTE_INTERVAL_MS), this.now, this.sleep);
+    this.statuses = new Spacer(options.statusMinIntervalMs ?? STATUS_INTERVAL_MS, this.now, this.sleep);
+  }
+
+  /** An exact-input quote for `move`, with the slippage tolerance in basis points (default DEFAULT_SLIPPAGE_BPS). */
+  async quote(move: RelayMove, options: { slippageBps?: number } = {}): Promise<RelayQuoteResult> {
+    const slippageBps = options.slippageBps ?? DEFAULT_SLIPPAGE_BPS;
+    if (!RELAY_CHAINS.includes(move.originChain) || !RELAY_CHAINS.includes(move.destChain))
+      throw new RangeError("Relay moves only between Ethereum, BNB Smart Chain and Solana");
+    if (move.amount <= 0n) throw new RangeError("The amount must be positive");
+    if (!Number.isInteger(slippageBps) || slippageBps < 0 || slippageBps > 10_000) throw new RangeError("slippageBps must be an integer from 0 to 10000");
+    const body = {
+      user: move.user,
+      originChainId: RELAY_CHAIN_INFO[move.originChain].relayChainId,
+      destinationChainId: RELAY_CHAIN_INFO[move.destChain].relayChainId,
+      originCurrency: move.originCurrency,
+      destinationCurrency: move.destCurrency,
+      recipient: move.recipient,
+      refundTo: move.refundTo,
+      tradeType: "EXACT_INPUT",
+      amount: move.amount.toString(),
+      slippageTolerance: String(slippageBps),
+    };
+    const { json, headers } = await this.request(this.quotes, "/quote/v2", { method: "POST", body: JSON.stringify(body) }, "quote");
+    const parsed = RelayQuoteSchema.safeParse(json);
+    if (!parsed.success) throw new RelayError("invalid", `Relay's quote does not have the documented shape (${describe(parsed.error)})`);
+    return { quote: parsed.data, receivedAtMs: this.now(), sunset: headers.get("sunset") };
+  }
+
+  /** Where a request stands. Only `success` and `refund` are final; confirm money by the wallet's balance, never by this alone. */
+  async status(requestId: string): Promise<RelayStatusAnswer> {
+    if (!REQUEST_ID.test(requestId)) throw new RangeError("A Relay request id is 0x and 64 hex digits");
+    const { json } = await this.request(this.statuses, `/intents/status/v3?requestId=${requestId}`, { method: "GET" }, "status");
+    const parsed = RelayStatusSchema.safeParse(json);
+    if (!parsed.success) throw new RelayError("invalid", `Relay's status does not have the documented shape (${describe(parsed.error)})`);
+    return parsed.data;
+  }
+
+  private async request(spacer: Spacer, path: string, init: { method: string; body?: string }, what: string): Promise<{ json: unknown; headers: Headers }> {
+    const headers = new Headers({ accept: "application/json" });
+    if (init.body !== undefined) headers.set("content-type", "application/json");
+    if (this.apiKey) headers.set("x-api-key", this.apiKey);
+
+    for (let attempt = 0; ; attempt++) {
+      await spacer.wait();
+      const res = await this.send(`${this.baseUrl}${path}`, { ...init, headers }, what);
+      const text = await this.read(res, what);
+      if (res.status === 429) {
+        const detail = errorDetail(text);
+        if (attempt >= this.maxRetries)
+          throw new RelayError("rate_limited", `Relay is rate limiting ${what} requests (429) and still did after ${attempt} retries`, {
+            status: 429,
+            errorCode: detail.errorCode,
+          });
+        await this.sleep(this.backoff(res, attempt));
+        continue;
+      }
+      if (!res.ok) {
+        const detail = errorDetail(text);
+        throw new RelayError("http", `Relay ${what} request answered ${res.status}${detail.message ? `: ${detail.message}` : ""}`, {
+          status: res.status,
+          errorCode: detail.errorCode,
+        });
+      }
+      let json: unknown;
+      try {
+        json = JSON.parse(text);
+      } catch {
+        throw new RelayError("invalid", `Relay ${what} answer is not JSON`, { status: res.status });
+      }
+      return { json, headers: res.headers };
+    }
+  }
+
+  private async send(url: string, init: RequestInit, what: string): Promise<Response> {
+    try {
+      return await this.fetchImpl(url, { ...init, signal: AbortSignal.timeout(this.timeoutMs) });
+    } catch (err) {
+      if (err instanceof Error && (err.name === "TimeoutError" || err.name === "AbortError"))
+        throw new RelayError("timeout", `Relay ${what} request took longer than ${this.timeoutMs} ms`);
+      throw new RelayError("network", `Relay ${what} request failed: ${err instanceof Error ? cleanText(err.message, 120) : "unknown error"}`);
+    }
+  }
+
+  private async read(res: Response, what: string): Promise<string> {
+    let text: string;
+    try {
+      text = await res.text();
+    } catch (err) {
+      if (err instanceof Error && (err.name === "TimeoutError" || err.name === "AbortError"))
+        throw new RelayError("timeout", `Relay ${what} answer took longer than ${this.timeoutMs} ms`);
+      throw new RelayError("network", `Relay ${what} answer could not be read`);
+    }
+    if (text.length > MAX_BODY_CHARS)
+      throw new RelayError("invalid", `Relay ${what} answer is larger than ${MAX_BODY_CHARS} characters`, { status: res.status });
+    return text;
+  }
+
+  /** Relay's Retry-After (whole seconds) when it sends one, else base x 2^attempt; never longer than two minutes. */
+  private backoff(res: Response, attempt: number): number {
+    const header = res.headers.get("retry-after");
+    const seconds = header !== null && /^\d{1,6}$/.test(header.trim()) ? Number(header) : null;
+    return Math.min(seconds !== null ? seconds * 1000 : this.backoffBaseMs * 2 ** attempt, BACKOFF_MAX_MS);
+  }
+}
+
+function errorDetail(text: string): { message: string | null; errorCode: string | null } {
+  try {
+    const parsed = ErrorBody.safeParse(JSON.parse(text));
+    if (parsed.success)
+      return {
+        message: parsed.data.message ? cleanText(parsed.data.message) : null,
+        errorCode: parsed.data.errorCode ? cleanText(parsed.data.errorCode, 64) : null,
+      };
+  } catch {
+    // not JSON: a proxy's error page; the status says enough
+  }
+  return { message: null, errorCode: null };
+}
+
+function describe(error: z.ZodError): string {
+  return error.issues
+    .slice(0, 3)
+    .map((i) => `${i.path.join(".") || "(root)"}: ${i.message}`)
+    .join("; ");
+}
