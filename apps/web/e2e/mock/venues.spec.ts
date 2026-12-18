@@ -22,7 +22,7 @@ test("venues: each is off by default, turned on only after a confirmation, and t
   await test.step("confirming turns only that venue on", async () => {
     await jupiter.click();
     const dialog = page.getByRole("alertdialog", { name: t("settings.venues.confirmTitle") });
-    await dialog.getByRole("button", { name: t("settings.venues.confirmLabel") }).click();
+    await dialog.getByRole("button", { name: t("settings.venues.confirmLabel", { venue: t("settings.venues.jupiter") }) }).click();
     await expect(dialog).toBeHidden();
     await expect(jupiter).toBeChecked();
     await expect(uniswap).not.toBeChecked();

@@ -50,7 +50,7 @@ export function useKillSwitchDialog() {
       title={stopping ? t("killSwitch.stopTitle") : t("killSwitch.resumeTitle")}
       description={stopping ? t("killSwitch.stopDesc") : t("killSwitch.resumeDesc")}
       confirmLabel={stopping ? t("killSwitch.stopConfirm") : t("killSwitch.resumeConfirm")}
-      destructive={stopping}
+      variant={stopping ? "destructive" : "warning"}
       pending={mutation.isPending}
       onConfirm={confirm}
     >

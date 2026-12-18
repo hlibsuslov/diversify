@@ -44,7 +44,7 @@ test("owner: sign-in, vault, strategy, deposits, emergency stop, lock and sign-o
     expect(await api(page, "GET", "/api/settings")).toMatchObject({ defaultPricingPolicy: "STRICT_MARKET_HOURS" });
     // The preview asks the server which strategies the policy would change; there is none that buys stocks yet.
     await pricing.getByRole("button", { name: t("settings.pricing.apply") }).click();
-    const dialog = page.getByRole("dialog", { name: t("settings.pricing.dialog.title") });
+    const dialog = page.getByRole("alertdialog", { name: t("settings.pricing.dialog.title") });
     await expect(dialog.getByText(t("settings.pricing.dialog.none"))).toBeVisible();
     await dialog.getByRole("button", { name: t("common.cancel") }).click();
     // Back to the default the rest of the flow expects.

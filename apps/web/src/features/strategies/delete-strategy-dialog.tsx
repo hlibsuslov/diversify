@@ -7,7 +7,6 @@ import { useConvertPotPreview } from "@/hooks/use-convert";
 import { useClosePreview, useCloseStrategy, useDeleteStrategy } from "@/hooks/use-strategies";
 import { usePrimaryWallets, useWalletBalances, useWallets } from "@/hooks/use-wallets";
 import { useT } from "@/lib/i18n";
-import { cn } from "@/lib/utils";
 import { CloseConvertOptions } from "./close-convert";
 import { ChoiceCards } from "./strategy-ui";
 
@@ -77,9 +76,7 @@ export function DeleteStrategyDialog({ strategy, wallet, onClose, onSweep }: Pro
       title={t(draft ? "strategies.list.deleteTitle" : "strategies.close.title", { name: strategy?.name ?? "" })}
       description={t(draft ? "strategies.list.deleteDraftDesc" : "strategies.close.desc")}
       confirmLabel={t(draft ? "strategies.list.deleteConfirm" : "strategies.close.confirm")}
-      destructive
-      // The choices (and, for converting the pot, the asset, the recipient and the plan) can be taller than a short screen: it scrolls.
-      className={draft ? undefined : cn("max-h-[calc(100dvh-2rem)] overflow-y-auto", converting && "sm:max-w-md")}
+      variant="destructive"
       pending={remove.isPending || close.isPending}
       disabled={(!draft && !preview.data?.closable) || (keyed !== undefined && balances.isPending) || (ask && !choice) || convertIncomplete}
       onConfirm={async () => {

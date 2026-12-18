@@ -8,7 +8,7 @@ import { FieldLabel } from "@/components/ui/field";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ErrorState } from "@/components/common/states";
-import { Modal } from "@/components/common/modal";
+import { ConfirmDialog } from "@/components/common/confirm-dialog";
 import { POLICY_ORDER } from "@/features/strategies/policy-model";
 import { PolicyStripPreview } from "@/features/strategies/policy-strip";
 import { useApplyPricingPolicy, usePricingPolicyPreview } from "@/hooks/use-market";
@@ -54,7 +54,7 @@ function ApplyRow({ row, policy }: { row: PricingPolicyApplyResult["strategies"]
   const t = useT();
   const changes = row.changes && !row.needsPremiumLimit;
   return (
-    <li className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 px-3.5 py-3">
+    <li className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
       <div className="flex min-w-0 flex-1 basis-40 flex-col gap-0.5">
         <span className={cn("truncate text-sm font-medium", !row.changes && "text-muted-foreground")}>{row.name}</span>
         {changes && row.unsignedBuys > 0 && (
@@ -91,26 +91,19 @@ function ApplyDialog({ initial, onClose }: { initial: PricingPolicy; onClose: ()
     const result = await apply.mutateAsync(policy);
     const done = result.strategies.filter((r) => r.changes && !r.needsPremiumLimit).length;
     toast.success(t("settings.pricing.dialog.done"), { description: t.plural("settings.pricing.dialog.doneDetail", done) });
-    onClose();
   }
 
   return (
-    <Modal
+    <ConfirmDialog
       open
       onOpenChange={(open) => !open && onClose()}
-      size="md"
       title={t("settings.pricing.dialog.title")}
       description={t("settings.pricing.dialog.desc")}
-      footer={
-        <>
-          <Button variant="outline" size="lg" onClick={onClose} disabled={apply.isPending}>
-            {t("common.cancel")}
-          </Button>
-          <Button size="lg" loading={apply.isPending} disabled={changing.length === 0 || preview.isPending} onClick={() => void confirm()}>
-            {t.plural("settings.pricing.dialog.confirm", changing.length)}
-          </Button>
-        </>
-      }
+      variant="warning"
+      confirmLabel={t.plural("settings.pricing.dialog.confirm", changing.length)}
+      pending={apply.isPending}
+      disabled={changing.length === 0 || preview.isPending}
+      onConfirm={confirm}
     >
       <div className="flex flex-col gap-4">
         <div className="flex flex-col gap-2">
@@ -128,7 +121,7 @@ function ApplyDialog({ initial, onClose }: { initial: PricingPolicy; onClose: ()
           ) : preview.isError ? (
             <ErrorState error={preview.error} onRetry={() => void preview.refetch()} />
           ) : rows.length === 0 ? (
-            <p className="rounded-xl border border-dashed p-4 text-sm text-muted-foreground">{t("settings.pricing.dialog.none")}</p>
+            <p className="text-sm text-muted-foreground">{t("settings.pricing.dialog.none")}</p>
           ) : (
             <>
               <p className="text-sm font-medium">
@@ -136,7 +129,7 @@ function ApplyDialog({ initial, onClose }: { initial: PricingPolicy; onClose: ()
                   ? t("settings.pricing.dialog.nothing")
                   : `${t.plural("settings.pricing.dialog.changes", changing.length)} · ${t.plural("settings.pricing.dialog.replanned", replanned)}`}
               </p>
-              <ul aria-label={t("settings.pricing.dialog.list")} className="flex flex-col divide-y overflow-hidden rounded-xl border">
+              <ul aria-label={t("settings.pricing.dialog.list")} className="flex flex-col gap-2">
                 {rows.map((row) => (
                   <ApplyRow key={row.id} row={row} policy={policy} />
                 ))}
@@ -145,7 +138,7 @@ function ApplyDialog({ initial, onClose }: { initial: PricingPolicy; onClose: ()
           )}
         </div>
       </div>
-    </Modal>
+    </ConfirmDialog>
   );
 }
 
