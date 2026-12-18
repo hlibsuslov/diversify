@@ -315,7 +315,7 @@ export class BatchScheduler {
     return (await this.potOf(s, real, false)).usd;
   }
 
-  state(s: StrategyRow): Omit<StrategyState, "pot" | "potUsd"> {
+  state(s: StrategyRow): Omit<StrategyState, "pot" | "potUsd" | "lanes"> {
     const now = new Date();
     const active = safeActive(s, now);
     const last = this.store.lastBatchAt(s.id);

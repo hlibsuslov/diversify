@@ -277,7 +277,7 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
         assetId === NATIVE ? { symbol: CHAINS[s.chain].nativeSymbol, decimals: CHAINS[s.chain].nativeDecimals } : app.store.getToken(s.chain, assetId);
       pot.push({ asset: assetId, symbol: meta?.symbol ?? null, decimals: meta?.decimals ?? null, amount: amount.toString(), usdValue: usd });
     }
-    return { ...s, lifecycle: lifecycleOf(app.store, s), state: { ...app.scheduler.state(s), pot, potUsd: pot.length ? potUsd : 0 } };
+    return { ...s, lanes: [], lifecycle: lifecycleOf(app.store, s), state: { ...app.scheduler.state(s), pot, potUsd: pot.length ? potUsd : 0, lanes: [] } };
   };
 
   r.get("/api/strategies", { schema: { response: { 200: z.array(Strategy) } } }, async () => Promise.all(app.store.listStrategies().map(view)));

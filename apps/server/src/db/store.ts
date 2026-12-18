@@ -549,7 +549,7 @@ export class Store {
 
   // ---------------- pots (credits) and batches ----------------
 
-  /** Insert-if-absent: one credit per (deposit, strategy) — the deposit double-processing guard. */
+  /** Insert-if-absent: one credit per (deposit, strategy, lane) — the deposit double-processing guard. */
   addCredit(c: {
     strategyId: string;
     walletId: string;
@@ -568,12 +568,14 @@ export class Store {
     sourceStrategyId?: string | null;
     /** The conversion (a pot buy of another stablecoin for a stock buy) this money is the output of; one credit per conversion. */
     convertedFrom?: string | null;
+    /** The lane (chain) this money is owed to: it landed on another chain's wallet and no scheduler spends it there. */
+    reservedForLane?: ChainKey | null;
     /** The credit's id, when the caller needs to refer to it (a one-time run spends exactly this credit). */
     id?: string;
   }): boolean {
     const res = this.db
       .prepare(
-        "INSERT OR IGNORE INTO credits (id, strategy_id, wallet_id, deposit_id, source_execution_id, asset, amount, note, simulated, reserved_for, source_batch_id, source_strategy_id, converted_from, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT OR IGNORE INTO credits (id, strategy_id, wallet_id, deposit_id, source_execution_id, asset, amount, note, simulated, reserved_for, source_batch_id, source_strategy_id, converted_from, reserved_for_lane, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
       )
       .run(
         c.id ?? randomUUID(),
@@ -589,6 +591,7 @@ export class Store {
         c.sourceBatchId ?? null,
         c.sourceStrategyId ?? null,
         c.convertedFrom ?? null,
+        c.reservedForLane ?? null,
         now(),
       );
     return res.changes > 0;
@@ -606,6 +609,7 @@ export class Store {
       sourceExecutionId: str(r.source_execution_id),
       sourceBatchId: str(r.source_batch_id),
       convertedFrom: str(r.converted_from),
+      reservedForLane: (str(r.reserved_for_lane) as ChainKey | null) ?? null,
       createdAt: String(r.created_at),
     }));
   }
@@ -1292,6 +1296,8 @@ export interface CreditRow {
   sourceBatchId?: string | null;
   /** The conversion whose output this money is (see engine/conversion.ts). */
   convertedFrom?: string | null;
+  /** The chain whose lane this money is owed to (it landed on another chain's wallet); null: it is spent where it is. */
+  reservedForLane?: ChainKey | null;
   createdAt: string;
 }
 
@@ -1331,7 +1337,15 @@ function basketRow(r: Row): Basket {
   return { ...config, id: String(r.id), name: String(r.name), chain: r.chain as ChainKey, createdAt: String(r.created_at), updatedAt: String(r.updated_at) };
 }
 
-export type StrategyRow = Omit<Strategy, "state">;
+/**
+ * A strategy as the engine reads it. `lane` and `primary` are set only on a lane view (engine/lanes.ts): the strategy as one
+ * chain of its lanes sees it, with that chain's wallet. `primary` keeps what the strategy itself is (its own wallet and DEX), so
+ * the configuration fingerprint is the same whichever lane computes it.
+ */
+export type StrategyRow = Omit<Strategy, "state" | "lanes"> & {
+  lane?: ChainKey;
+  primary?: { chain: ChainKey; walletId: string; dex: Strategy["dex"] };
+};
 function strategyRow(r: Row): StrategyRow {
   const config = json<Omit<StrategyInput, "name" | "enabled" | "walletId">>(r.config, {} as never);
   // Configs saved before direct delivery have no policy: they keep buying to the wallet and forwarding afterwards.

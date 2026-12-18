@@ -46,7 +46,7 @@ afterEach(async () => {
 describe("Settings > Cross-chain", () => {
   it("is off by default, with bounds", async () => {
     const s = await call<Settings>("GET", "/api/settings");
-    expect(s.body.crossChain).toEqual({ enabled: false, maxBridgeFeePct: 0.5, minGainPct: 1 });
+    expect(s.body.crossChain).toEqual({ enabled: false, maxBridgeFeePct: 0.5, minGainPct: 1, autoLanes: false, maxInTransitUsd: 500, dailyTransferUsd: 1_000 });
   });
 
   it("is turned on only by the owner, never by an API key of any scope, and the general settings route can't do it", async () => {
@@ -62,7 +62,7 @@ describe("Settings > Cross-chain", () => {
 
     const on = await call<Settings>("PATCH", "/api/settings/cross-chain", { enabled: true, minGainPct: 2 });
     expect(on.status).toBe(200);
-    expect(on.body.crossChain).toEqual({ enabled: true, maxBridgeFeePct: 0.5, minGainPct: 2 });
+    expect(on.body.crossChain).toEqual({ enabled: true, maxBridgeFeePct: 0.5, minGainPct: 2, autoLanes: false, maxInTransitUsd: 500, dailyTransferUsd: 1_000 });
     expect(app.store.getSettings().crossChain.enabled).toBe(true);
     expect(app.store.listEvents({ type: "settings.audit", limit: 5 }).map((e) => e.message)).toEqual([expect.stringMatching(/Cross-chain ON/)]);
   });

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { ChainKey, ChainKind, DexId } from "./chains.ts";
 import { DestinationIcon } from "./destination-icon.ts";
+import { LaneWait } from "./lanes.ts";
 import { DEFAULT_PRICING_POLICY, PricingPolicy } from "./pricing-policy.ts";
 import { Sources } from "./sources.ts";
 import { TradabilitySummary, TradingStatus } from "./trading-status.ts";
@@ -370,6 +371,11 @@ export const BasketItem = z.object({
   token: z.union([z.literal("cash"), z.string().min(20)]),
   weightBps: z.number().int().min(1).max(10_000),
   /**
+   * The chain this token is on when it is not the basket's own (chain lanes, docs/CHAIN_LANES.md). Left out: the basket's chain, so
+   * every basket saved before lanes reads as it did. Never on the stablecoin share, which lives on the basket's chain.
+   */
+  chain: ChainKey.optional(),
+  /**
    * A logical basket item: other tokens on the same chain that stand for the same underlying (for example an issuer's other
    * tokenized share), chosen by the owner. The planner buys the first one that isn't set aside, and only while `token` itself
    * is; it never buys a token that isn't listed. What the alternatives hold counts toward the item's weight.
@@ -388,10 +394,13 @@ export const BasketInput = z.object({
     .min(1)
     .max(20)
     .refine((items) => items.reduce((s, i) => s + i.weightBps, 0) === 10_000, "Weights must add up to 100%")
-    .refine((items) => new Set(items.map((i) => i.token.toLowerCase())).size === items.length, "Each token once")
+    // A token is a chain and an address: the same address on two chains is two tokens.
+    .refine((items) => new Set(items.map((i) => `${i.chain ?? ""}:${i.token.toLowerCase()}`)).size === items.length, "Each token once")
+    .refine((items) => items.every((i) => i.token !== "cash" || i.chain === undefined), "The stablecoin share has no chain of its own")
     .refine((items) => {
-      // A token is the item or one of its alternatives, once in the whole basket; the stablecoin share has none.
-      const all = items.flatMap((i) => [i.token, ...(i.alternatives ?? [])].map((t) => t.toLowerCase()));
+      // A token is the item or one of its alternatives, once in the whole basket; the stablecoin share has none. Alternatives are
+      // on the item's chain.
+      const all = items.flatMap((i) => [i.token, ...(i.alternatives ?? [])].map((t) => `${i.chain ?? ""}:${t.toLowerCase()}`));
       return new Set(all).size === all.length && items.every((i) => i.token !== "cash" || !i.alternatives?.length);
     }, "A token can be listed once, as an item or as one alternative"),
 });
@@ -619,7 +628,15 @@ export const StockWait = z.object({
 });
 export type StockWait = z.infer<typeof StockWait>;
 
-export const PotEntry = z.object({ asset: z.string(), symbol: z.string().nullable(), decimals: z.number().nullable(), amount: BaseUnits, usdValue: Usd });
+export const PotEntry = z.object({
+  asset: z.string(),
+  symbol: z.string().nullable(),
+  decimals: z.number().nullable(),
+  amount: BaseUnits,
+  usdValue: Usd,
+  /** The chain the asset is on, for a strategy with lanes (the pot spans chains); absent on a single-chain strategy. */
+  chain: ChainKey.optional(),
+});
 export const StrategyState = z.object({
   pot: z.array(PotEntry),
   potUsd: z.number().nullable(),
@@ -637,6 +654,11 @@ export const StrategyState = z.object({
    * older servers.
    */
   stockWaits: z.array(StockWait).default([]),
+  /**
+   * A strategy with lanes (a basket on several chains): per lane, what it holds to buy with and what is owed to it from deposits that
+   * landed on another chain. Empty on a single-chain strategy.
+   */
+  lanes: z.array(z.object({ chain: ChainKey, potUsd: z.number().nullable(), owed: z.array(LaneWait) })).default([]),
 });
 export type StrategyState = z.infer<typeof StrategyState>;
 
@@ -647,6 +669,10 @@ export type StrategyState = z.infer<typeof StrategyState>;
  */
 export const StrategyLifecycle = z.enum(["draft", "active", "paused", "closing", "settlement_pending", "archived"]);
 export type StrategyLifecycle = z.infer<typeof StrategyLifecycle>;
+
+/** One chain of a strategy with a multi-chain basket: its own wallet there (the first is the strategy's primary one). */
+export const StrategyLane = z.object({ chain: ChainKey, walletId: Id, address: z.string() });
+export type StrategyLane = z.infer<typeof StrategyLane>;
 
 export const Strategy = StrategyInput.extend({
   id: Id,
@@ -659,6 +685,8 @@ export const Strategy = StrategyInput.extend({
   pricingPolicy: PricingPolicy,
   /** Always set: "instant" for a strategy saved before the setting existed (and for a server that doesn't send it). */
   executionMode: ExecutionMode.default("instant"),
+  /** The strategy's wallet on every chain its basket touches, primary first; empty when it runs on one chain. */
+  lanes: z.array(StrategyLane).default([]),
   createdAt: Iso,
   updatedAt: Iso,
   state: StrategyState,
@@ -1151,11 +1179,24 @@ export const CrossChainSettings = z.object({
   maxBridgeFeePct: z.number().min(0).max(5),
   /** A cross-chain route is preferred over the best local one only when it saves at least this share of the amount (percent). */
   minGainPct: z.number().min(0).max(50),
+  /** Lane transfers (money between a strategy's own chains) without the owner's approval of each. Owner-only; nothing moves yet. */
+  autoLanes: z.boolean().default(false),
+  /** Most money in transit between chains at once, USD, all strategies (docs/CHAIN_LANES.md, invariant 7). */
+  maxInTransitUsd: z.number().min(0).default(500),
+  /** Most lane transfers move in one day, USD, all strategies. */
+  dailyTransferUsd: z.number().min(0).default(1_000),
 });
 export type CrossChainSettings = z.infer<typeof CrossChainSettings>;
 export const CrossChainSettingsPatch = CrossChainSettings.partial().strict();
 export type CrossChainSettingsPatch = z.infer<typeof CrossChainSettingsPatch>;
-export const DEFAULT_CROSS_CHAIN: CrossChainSettings = { enabled: false, maxBridgeFeePct: 0.5, minGainPct: 1 };
+export const DEFAULT_CROSS_CHAIN: CrossChainSettings = {
+  enabled: false,
+  maxBridgeFeePct: 0.5,
+  minGainPct: 1,
+  autoLanes: false,
+  maxInTransitUsd: 500,
+  dailyTransferUsd: 1_000,
+};
 
 export const Settings = z.object({
   tradingMode: z.enum(["paper", "live"]),

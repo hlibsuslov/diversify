@@ -1767,7 +1767,7 @@ const saveStrategy = (existing: Strategy | undefined, body: Json): Strategy => {
     body.pricingPolicy ?? (existing ? undefined : db.settings.defaultPricingPolicy),
   );
   const next = {
-    ...(existing ?? { id: seed.newId("s"), createdAt: now, lifecycle: "draft", closedAt: null }),
+    ...(existing ?? { id: seed.newId("s"), createdAt: now, lifecycle: "draft", closedAt: null, lanes: [] }),
     ...body,
     // The guard against the last close belongs to ANY_TIME_DEX only.
     stockRules: { ...stock.rules, maxLastClosePremiumPct: stock.policy === "ANY_TIME_DEX" ? (stock.rules.maxLastClosePremiumPct ?? null) : null },

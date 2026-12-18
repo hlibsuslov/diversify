@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { CHAIN_STABLES, ChainKey } from "./chains.ts";
+import { CASH, CHAIN_STABLES, ChainKey } from "./chains.ts";
 
 /**
  * Chain lanes: one basket whose tokens live on several chains, paid from one pot of stablecoins that may land on any of them.
@@ -161,6 +161,68 @@ export function cheapestPath(paths: Path[], usd: number): Path | null {
 }
 
 /**
+ * What is owed to lanes on other chains, per source asset and destination chain: the cheapest route that moves it within the limit,
+ * or why it waits (and the amount it waits for). Rows of the same source and destination are one amount, so one fixed fee pays for
+ * all of them.
+ */
+export function planOwed(
+  owed: LaneOwed[],
+  routes: LaneRoute[],
+  maxFeePct: number,
+  preferredCoin: Partial<Record<ChainKey, StableCoin>> | undefined,
+  executableOnly: boolean,
+): { transfers: LaneTransfer[]; waits: LaneWait[] } {
+  const merged = new Map<string, LaneOwed>();
+  for (const o of owed) {
+    if (o.usd <= 0 || o.from.chain === o.toChain) continue;
+    const k = `${o.from.chain}:${o.from.coin}>${o.toChain}`;
+    const cur = merged.get(k);
+    merged.set(k, cur ? { ...cur, usd: cur.usd + o.usd } : { ...o });
+  }
+
+  const transfers: LaneTransfer[] = [];
+  const waits: LaneWait[] = [];
+  for (const o of merged.values()) {
+    const usd = round(o.usd);
+    const paths = lanePaths(routes, o.from, o.toChain, preferredCoin?.[o.toChain]).filter((p) => !executableOnly || p.executable);
+    const best = cheapestPath(paths, usd);
+    if (!best) {
+      waits.push({ ...o, usd, minTransferUsd: null, reason: executableOnly ? "No route this engine can run yet" : "No route between these chains" });
+      continue;
+    }
+    const cost = routeCostUsd(best, usd);
+    const pct = (100 * cost) / usd;
+    if (pct > maxFeePct + 1e-9) {
+      // The cheapest route for this amount may not be the one with the smallest minimum: say the smallest the owner can reach.
+      const mins = paths.map((p) => minTransferUsd(p, maxFeePct)).filter((m): m is number => m !== null);
+      // Up to the next cent: a minimum rounded down could still be over the limit.
+      const min = mins.length ? Math.ceil(Math.min(...mins) * 100 - 1e-9) / 100 : null;
+      waits.push({
+        ...o,
+        usd,
+        minTransferUsd: min,
+        reason:
+          min === null
+            ? `Moving it costs more than ${maxFeePct}% at any size`
+            : `Waits until $${min.toFixed(2)}: moving $${usd.toFixed(2)} costs ${pct.toFixed(2)}%, the limit is ${maxFeePct}%`,
+      });
+      continue;
+    }
+    transfers.push({
+      from: o.from,
+      to: best.to,
+      providers: best.legs.map((l) => l.provider),
+      usd,
+      costUsd: round(cost),
+      costPct: round(pct, 3),
+      timeSec: best.timeSec,
+      executable: best.executable,
+    });
+  }
+  return { transfers, waits };
+}
+
+/**
  * Splits a deposit over the lanes and decides, for every share owed to a lane on another chain, whether to move it now or let it
  * wait. Money owed from earlier deposits on the same asset is moved together with this deposit's share (one fixed fee).
  */
@@ -177,55 +239,9 @@ export function planLanes(i: LanePlanInput): LanePlan {
   }));
 
   // What each lane is owed from each source asset: this deposit's shares plus what waits from before.
-  const owed = new Map<string, LaneOwed>();
-  const add = (o: LaneOwed) => {
-    if (o.usd <= 0 || o.from.chain === o.toChain) return;
-    const k = `${o.from.chain}:${o.from.coin}>${o.toChain}`;
-    const cur = owed.get(k);
-    owed.set(k, cur ? { ...cur, usd: cur.usd + o.usd } : { ...o });
-  };
-  for (const o of i.owed ?? []) add(o);
-  for (const l of lanes) if (!l.local) add({ from: { chain: i.deposit.chain, coin: i.deposit.coin }, toChain: l.chain, usd: l.usd });
-
-  const transfers: LaneTransfer[] = [];
-  const waits: LaneWait[] = [];
-  for (const o of owed.values()) {
-    const usd = round(o.usd);
-    const paths = lanePaths(i.routes, o.from, o.toChain, i.preferredCoin?.[o.toChain]).filter((p) => !i.executableOnly || p.executable);
-    const best = cheapestPath(paths, usd);
-    if (!best) {
-      waits.push({ ...o, usd, minTransferUsd: null, reason: i.executableOnly ? "No route this engine can run yet" : "No route between these chains" });
-      continue;
-    }
-    const cost = routeCostUsd(best, usd);
-    const pct = (100 * cost) / usd;
-    if (pct > i.maxFeePct + 1e-9) {
-      // The cheapest route for this amount may not be the one with the smallest minimum: say the smallest the owner can reach.
-      const mins = paths.map((p) => minTransferUsd(p, i.maxFeePct)).filter((m): m is number => m !== null);
-      // Up to the next cent: a minimum rounded down could still be over the limit.
-      const min = mins.length ? Math.ceil(Math.min(...mins) * 100 - 1e-9) / 100 : null;
-      waits.push({
-        ...o,
-        usd,
-        minTransferUsd: min,
-        reason:
-          min === null
-            ? `Moving it costs more than ${i.maxFeePct}% at any size`
-            : `Waits until $${min.toFixed(2)}: moving $${usd.toFixed(2)} costs ${pct.toFixed(2)}%, the limit is ${i.maxFeePct}%`,
-      });
-      continue;
-    }
-    transfers.push({
-      from: o.from,
-      to: best.to,
-      providers: best.legs.map((l) => l.provider),
-      usd,
-      costUsd: round(cost),
-      costPct: round(pct, 3),
-      timeSec: best.timeSec,
-      executable: best.executable,
-    });
-  }
+  const owed: LaneOwed[] = [...(i.owed ?? [])];
+  for (const l of lanes) if (!l.local) owed.push({ from: { chain: i.deposit.chain, coin: i.deposit.coin }, toChain: l.chain, usd: l.usd });
+  const { transfers, waits } = planOwed(owed, i.routes, i.maxFeePct, i.preferredCoin, i.executableOnly);
 
   const costUsd = round(transfers.reduce((s, t) => s + t.costUsd, 0));
   return { lanes, transfers, waits, costUsd, costPct: i.deposit.usd > 0 ? round((100 * costUsd) / i.deposit.usd, 3) : 0 };
@@ -346,4 +362,85 @@ export function previewLanes(req: LanePreviewRequest, routes: LaneRoute[], defau
 /** The stablecoin addresses of a chain by coin, from CHAIN_STABLES. */
 export function laneCoinAddress(chain: ChainKey, coin: StableCoin): string | null {
   return CHAIN_STABLES[chain].find((s) => s.symbol === coin)?.address ?? null;
+}
+
+// ---------- baskets across chains ----------
+
+/** What the lane functions read of a basket item; BasketItem (api.ts, which imports this file) has more. */
+export interface LaneBasketItem {
+  token: string;
+  weightBps: number;
+  chain?: ChainKey | undefined;
+}
+export interface LaneBasket<I extends LaneBasketItem = LaneBasketItem> {
+  chain: ChainKey;
+  items: I[];
+}
+
+/** The chain a basket item is bought on: its own, else the basket's. The stablecoin share stays wherever the basket's home is. */
+export function itemChain(item: Pick<LaneBasketItem, "token" | "chain">, basket: Pick<LaneBasket, "chain">): ChainKey {
+  return item.token === CASH ? basket.chain : (item.chain ?? basket.chain);
+}
+
+/** The chains a basket touches: its home chain first (always, it holds the stablecoin share and the primary wallet), then the others in order. */
+export function basketChains(basket: LaneBasket): ChainKey[] {
+  const out: ChainKey[] = [basket.chain];
+  for (const item of basket.items) {
+    const chain = itemChain(item, basket);
+    if (!out.includes(chain)) out.push(chain);
+  }
+  return out;
+}
+
+/** Whether the basket has a token on a chain other than its home chain. */
+export function isMultiChain(basket: LaneBasket): boolean {
+  return basket.items.some((i) => itemChain(i, basket) !== basket.chain);
+}
+
+/** The weight of each chain the basket's items are on, summed (the stablecoin share on the home chain); chains with no weight are left out. */
+export function laneShares(basket: LaneBasket): LaneShare[] {
+  const bps = new Map<ChainKey, number>();
+  for (const item of basket.items) bps.set(itemChain(item, basket), (bps.get(itemChain(item, basket)) ?? 0) + item.weightBps);
+  return basketChains(basket)
+    .filter((chain) => bps.has(chain))
+    .map((chain) => ({ chain, bps: bps.get(chain)! }));
+}
+
+/**
+ * The basket as one lane sees it: only the items on `chain`, their weights scaled back to 100% (what the rounding leaves goes to the
+ * largest item), and no item naming a chain: on its own chain every token is just the basket's. Everything else of the basket is kept.
+ */
+export function subBasket<I extends LaneBasketItem, B extends LaneBasket<I>>(basket: B, chain: ChainKey): B {
+  const mine = basket.items.filter((i) => itemChain(i, basket) === chain);
+  const total = mine.reduce((sum, i) => sum + i.weightBps, 0);
+  const scaled = mine.map((i) => Math.floor((i.weightBps * 10_000) / total));
+  if (mine.length > 0) {
+    let largest = 0;
+    for (let k = 1; k < mine.length; k++) if (mine[k]!.weightBps > mine[largest]!.weightBps) largest = k;
+    scaled[largest] = scaled[largest]! + (10_000 - scaled.reduce((sum, w) => sum + w, 0));
+  }
+  const items = mine.map(({ chain: _own, ...item }, k) => ({ ...item, weightBps: scaled[k]! }));
+  return { ...basket, chain, items } as unknown as B;
+}
+
+/**
+ * A deposit's amount over the lanes, in base units, parts adding up to it exactly: every other lane's part is rounded down, the
+ * lane the money landed on takes what is left (so rounding never costs the owner a unit, and the part that buys at once is the
+ * largest). A deposit on a chain the basket has no weight on gives the left-over to its largest lane. Parts of 0 are left out.
+ */
+export function splitDeposit(amount: bigint, shares: LaneShare[], depositChain: ChainKey): { chain: ChainKey; amount: bigint }[] {
+  if (amount < 0n) throw new Error("A deposit can't be negative");
+  const total = shares.reduce((sum, x) => sum + x.bps, 0);
+  if (total !== 10_000) throw new Error(`Lane shares must add up to 100% (got ${total / 100}%)`);
+  const parts = shares.map((x) => ({ chain: x.chain, bps: x.bps, amount: x.chain === depositChain ? 0n : (amount * BigInt(x.bps)) / 10_000n }));
+  const rest = amount - parts.reduce((sum, x) => sum + x.amount, 0n);
+  let takes = parts.find((x) => x.chain === depositChain);
+  if (!takes) {
+    takes = parts[0]!;
+    for (const x of parts) if (x.bps > takes.bps) takes = x;
+  }
+  takes.amount += rest;
+  const local = parts.filter((x) => x.chain === depositChain);
+  const others = parts.filter((x) => x.chain !== depositChain);
+  return [...local, ...others].filter((x) => x.amount > 0n).map(({ chain, amount }) => ({ chain, amount }));
 }

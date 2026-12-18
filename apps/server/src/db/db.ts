@@ -413,6 +413,23 @@ const MIGRATIONS: string[] = [
   ALTER TABLE credits ADD COLUMN converted_from TEXT;
   CREATE UNIQUE INDEX credits_converted ON credits (converted_from) WHERE converted_from IS NOT NULL;
   `,
+  // v19: chain lanes (docs/CHAIN_LANES.md, phase 2). A basket may hold tokens on several chains; its strategy then has one lane per
+  // chain, each with a wallet of its own (strategy_lanes; a single-chain strategy has no rows and runs as it always did).
+  // credits.reserved_for_lane: the part of a deposit that belongs to another lane (owed there), never spent by the lane it landed on.
+  // A split deposit is several credits for one (deposit, strategy), one per lane, so the double-processing guard now includes the
+  // lane: the same part of the same deposit still can't be credited twice. Additive for every row that exists.
+  `
+  ALTER TABLE credits ADD COLUMN reserved_for_lane TEXT;
+  DROP INDEX credits_deposit;
+  CREATE UNIQUE INDEX credits_deposit ON credits (deposit_id, strategy_id, IFNULL(reserved_for_lane, '')) WHERE deposit_id IS NOT NULL;
+  CREATE TABLE strategy_lanes (
+    strategy_id TEXT NOT NULL REFERENCES strategies(id) ON DELETE CASCADE,
+    chain TEXT NOT NULL,
+    wallet_id TEXT NOT NULL REFERENCES wallets(id),
+    PRIMARY KEY (strategy_id, chain)
+  );
+  CREATE INDEX strategy_lanes_wallet ON strategy_lanes (wallet_id);
+  `,
 ];
 
 export function openDb(path: string): Db {

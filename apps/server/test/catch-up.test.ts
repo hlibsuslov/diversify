@@ -39,6 +39,9 @@ describe("migration v10", () => {
       insert.run("drift", "Drift", config({ rebalance: "drift" }));
       insert.run("weights", "Weights", config({ rebalance: "weights" }));
       insert.run("unset", "Saved without the field", config({})); // the old default was drift
+      first.exec(
+        "DROP TABLE strategy_lanes; DROP INDEX credits_deposit; CREATE UNIQUE INDEX credits_deposit ON credits (deposit_id, strategy_id) WHERE deposit_id IS NOT NULL; ALTER TABLE credits DROP COLUMN reserved_for_lane",
+      ); // v19: chain lanes
       first.exec("DROP INDEX credits_converted; ALTER TABLE credits DROP COLUMN converted_from"); // v18: conversions
       first.exec("DROP TABLE bridge_ops"); // v16: bridge operations
       first.exec("DROP TABLE token_logos; DROP INDEX tokens_coingecko"); // v15
@@ -54,7 +57,7 @@ describe("migration v10", () => {
       closeDb(first);
 
       const upgraded = openDb(path);
-      expect(upgraded.prepare("PRAGMA user_version").get()).toEqual({ user_version: 18 });
+      expect(upgraded.prepare("PRAGMA user_version").get()).toEqual({ user_version: 19 });
       const store = new Store(upgraded);
       const speed = (id: string) => {
         const s = store.getStrategy(id)!;

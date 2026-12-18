@@ -1156,6 +1156,7 @@ export const emptyState = (over: Partial<StrategyState> = {}): StrategyState => 
   lastBatchAt: null,
   waitingReason: null,
   stockWaits: [],
+  lanes: [],
   ...over,
 });
 
@@ -1169,6 +1170,7 @@ export function buildStrategies(): Strategy[] {
     catchUpBps: 10_000,
     maxAssetsPerBuy: 1,
     executionMode: "instant" as const,
+    lanes: [],
     minBatchUsd: null,
     maxFeePct: 2,
     feePolicy: "individual" as const,
@@ -1679,7 +1681,7 @@ export function buildSettings(): Settings {
     globalDailyCapUsd: null,
     defaultPricingPolicy: "ANY_TIME_DEX",
     gasTopUp: { enabled: true, refillMultiple: 3 },
-    crossChain: { enabled: false, maxBridgeFeePct: 0.5, minGainPct: 1 },
+    crossChain: { enabled: false, maxBridgeFeePct: 0.5, minGainPct: 1, autoLanes: false, maxInTransitUsd: 500, dailyTransferUsd: 1_000 },
     venues: { jupiterOrder: { enabled: false, minAdvantageBps: 50 }, uniswapApi: { enabled: false, minAdvantageBps: 50 } },
     sources: defaultSources(),
   };

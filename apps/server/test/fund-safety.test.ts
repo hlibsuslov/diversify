@@ -8,6 +8,8 @@ import { buildServer } from "../src/api/http.ts";
 import { createApp, type App } from "../src/app.ts";
 import { MOCK_TOKENS } from "../src/chains/mock/driver.ts";
 import { loadConfig } from "../src/config.ts";
+import { closeDb, openDb, type Db } from "../src/db/db.ts";
+import { Store } from "../src/db/store.ts";
 import { Executor } from "../src/engine/executor.ts";
 
 // Regression tests for the fund-safety audit: each one fails against the engine before its fix.
@@ -629,5 +631,63 @@ describe("a token the aggregator can't route (the Tech Future 20 incident)", () 
     expect(app.store.hasReturnedCredit(leg!.id)).toBe(true);
     const pot = app.store.openCredits(s.id).reduce((sum, c) => sum + BigInt(c.amount), 0n);
     expect(pot).toBe(usd(100));
+  });
+});
+
+describe("the deposit guard once a deposit can be split over lanes (schema v19)", () => {
+  const seedDeposit = (store: Store, db: Db) => {
+    store.insertWallet({ id: "w1", chain: "mock", address: "0x1", label: "w", role: "deposit", secret: null });
+    db.exec("INSERT INTO strategies (id, wallet_id, chain, name, enabled, config, created_at, updated_at) VALUES ('s1', 'w1', 'mock', 's', 1, '{}', 't', 't')");
+    store.insertDeposit({
+      chain: "mock",
+      walletId: "w1",
+      txHash: "0xaa",
+      logIndex: 0,
+      asset: mUSD,
+      amount: "100",
+      fromAddress: null,
+      blockNumber: "1",
+      blockTime: null,
+      status: "confirmed",
+      note: null,
+      usdValue: null,
+      simulated: false,
+    });
+    return store.db.prepare("SELECT id FROM deposits").get() as { id: string };
+  };
+  const credit = (store: Store, depositId: string, over: { reservedForLane?: "ethereum" | null } = {}) =>
+    store.addCredit({ strategyId: "s1", walletId: "w1", depositId, asset: mUSD, amount: "10", ...over });
+
+  it("allows one credit per lane for a deposit and still refuses the same part twice", () => {
+    const db = openDb(":memory:");
+    const store = new Store(db);
+    const dep = seedDeposit(store, db);
+    expect(credit(store, dep.id)).toBe(true);
+    expect(credit(store, dep.id)).toBe(false);
+    expect(credit(store, dep.id, { reservedForLane: "ethereum" })).toBe(true);
+    expect(credit(store, dep.id, { reservedForLane: "ethereum" })).toBe(false);
+    expect(store.openCredits("s1").map((c) => c.reservedForLane)).toEqual([null, "ethereum"]);
+    closeDb(db);
+  });
+
+  it("keeps the credits of a database made before it, and its guard keeps working after the upgrade", () => {
+    const path = join(dir, "old.sqlite");
+    const first = openDb(path);
+    const old = new Store(first);
+    const dep = seedDeposit(old, first);
+    expect(credit(old, dep.id)).toBe(true);
+    // Back to the v18 shape: the guard on (deposit, strategy) alone, no lane column, no lanes table.
+    first.exec(
+      "DROP TABLE strategy_lanes; DROP INDEX credits_deposit; CREATE UNIQUE INDEX credits_deposit ON credits (deposit_id, strategy_id) WHERE deposit_id IS NOT NULL; ALTER TABLE credits DROP COLUMN reserved_for_lane; PRAGMA user_version = 18",
+    );
+    closeDb(first);
+
+    const upgraded = openDb(path);
+    const store = new Store(upgraded);
+    expect(store.openCredits("s1")).toMatchObject([{ amount: "10", reservedForLane: null }]);
+    expect(credit(store, dep.id)).toBe(false);
+    expect(credit(store, dep.id, { reservedForLane: "ethereum" })).toBe(true);
+    expect(store.openCredits("s1")).toHaveLength(2);
+    closeDb(upgraded);
   });
 });
