@@ -290,6 +290,7 @@ export const en = {
       addNone: "Pick tokens to add",
       noFavorites: "No favorites on this network. Star tokens on the Tokens page to see them here.",
       noRecent: "Tokens you add to a basket on this network show up here.",
+      kinds: { crypto: "Crypto", stablecoin: "Stablecoins", stock: "Stocks", etf: "ETFs", commodity: "Metals" },
     },
   },
   explorer: {

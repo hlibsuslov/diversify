@@ -36,6 +36,22 @@ function Words({ model }: { model: ChipModel }) {
 }
 
 /**
+ * The chip's dot and words without the chip, for a row that is itself the control (a picker's option): nothing in it opens.
+ */
+export function LiquidityLabel({ profile, className }: { profile: LiquidityView | undefined; className?: string }) {
+  const t = useT();
+  const model = chipModel(profile);
+  return (
+    <span className={cn("inline-flex min-w-0 items-center gap-1.5 text-xs", className)}>
+      <span className="sr-only">{t("liquidity.aria", { label: chipLabel(model, t) })}</span>
+      <span aria-hidden="true" className="contents">
+        <Words model={model} />
+      </span>
+    </span>
+  );
+}
+
+/**
  * One look at a token's liquidity: a coloured dot and a short label ("Deep · up to $10K", "Thin · $100 max", "Measuring…"). A
  * measured token opens a small table on hover, focus or tap: what a buy costs at each size, how far it was tested, and pool size
  * and volume as context only. `loading`: the profile is still on its way.

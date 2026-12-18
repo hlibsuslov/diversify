@@ -4,7 +4,10 @@
  * tested on its own (test/token-picker.test.ts).
  */
 import {
+  CHAIN_STABLES,
   CHAINS,
+  COMMODITY_TOKENS,
+  ETF_TICKERS,
   NATIVE,
   stockCompany,
   WRAPPED_NATIVE,
@@ -146,6 +149,47 @@ export function optionsOf(entries: readonly PickerEntry[]): PickerOption[] {
     if (e.kind === "native") return [{ key: e.key, address: e.native.address, symbol: e.native.coin }];
     if (e.kind === "token") return [{ key: e.key, address: e.token.address, symbol: e.token.symbol }];
     return e.tokens.map((t) => ({ key: t.address, address: t.address, symbol: t.symbol }));
+  });
+}
+
+/** What the owner picks first (docs/ASSET_PLACEMENT.md): the list is grouped by it, in this order. */
+export const PICKER_KINDS = ["crypto", "stablecoin", "stock", "etf", "commodity"] as const;
+export type PickerKind = (typeof PICKER_KINDS)[number];
+
+/**
+ * A token's kind. Stablecoins as the catalog's stablecoin filter has them (the chain's own, or tagged so by a list); metals only
+ * by the issuer's published address, never by symbol (look-alikes abound).
+ */
+export function tokenKind(token: Pick<Token, "chain" | "address" | "assetClass" | "stock" | "tags">): PickerKind {
+  if (token.assetClass === "stock") return token.stock && ETF_TICKERS.has(token.stock.ticker.toUpperCase()) ? "etf" : "stock";
+  const key = assetKey(token.chain, token.address);
+  if (COMMODITY_TOKENS.some((c) => c.chain === token.chain && assetKey(c.chain, c.address) === key)) return "commodity";
+  if (token.tags.includes("stablecoin") || CHAIN_STABLES[token.chain].some((s) => assetKey(token.chain, s.address) === key)) return "stablecoin";
+  return "crypto";
+}
+
+/** Who issues the token, when that tells tokens of one asset apart: a stock's issuer, a metal's (by its published address). */
+export function tokenIssuer(token: Pick<Token, "chain" | "address" | "stock">): string | null {
+  if (token.stock) return token.stock.provider;
+  const key = assetKey(token.chain, token.address);
+  return COMMODITY_TOKENS.find((c) => c.chain === token.chain && assetKey(c.chain, c.address) === key)?.issuer ?? null;
+}
+
+const entryKind = (e: PickerEntry): PickerKind =>
+  e.kind === "native" ? "crypto" : e.kind === "token" ? tokenKind(e.token) : e.tokens[0] ? tokenKind(e.tokens[0]) : "stock";
+
+/** The list under one heading per kind, in PICKER_KINDS order; within a kind the catalog's order stays. Empty kinds are left out. */
+export function groupByKind(entries: readonly PickerEntry[]): { kind: PickerKind; entries: PickerEntry[] }[] {
+  const by = new Map<PickerKind, PickerEntry[]>();
+  for (const e of entries) {
+    const kind = entryKind(e);
+    const list = by.get(kind);
+    if (list) list.push(e);
+    else by.set(kind, [e]);
+  }
+  return PICKER_KINDS.flatMap((kind) => {
+    const list = by.get(kind);
+    return list ? [{ kind, entries: list }] : [];
   });
 }
 

@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ChainKey, LiquidityAnswer } from "@diversify/shared";
 import { api } from "@/lib/api";
 import { qk } from "@/lib/query-keys";
@@ -25,8 +25,8 @@ const SETTLE_MS = 300;
 
 export const liquidityKey = (chain: ChainKey, address: string): string => `${chain}:${address.toLowerCase()}`;
 
-/** Each token once, its buy size to the cent (left out when it is not a positive amount), at most 40 tokens. */
-export function liquidityTokens(tokens: readonly LiquidityToken[]): LiquidityToken[] {
+/** Each token once, its buy size to the cent (left out when it is not a positive amount), at most `max` (one request's 40). */
+export function liquidityTokens(tokens: readonly LiquidityToken[], max = MAX_TOKENS): LiquidityToken[] {
   const seen = new Set<string>();
   const out: LiquidityToken[] = [];
   for (const { chain, address, buyUsd } of tokens) {
@@ -35,7 +35,7 @@ export function liquidityTokens(tokens: readonly LiquidityToken[]): LiquidityTok
     seen.add(key);
     const cents = buyUsd !== undefined && Number.isFinite(buyUsd) ? Math.round(buyUsd * 100) / 100 : 0;
     out.push({ chain, address, ...(cents > 0 && { buyUsd: Math.min(cents, 1_000_000) }) });
-    if (out.length === MAX_TOKENS) break;
+    if (out.length === max) break;
   }
   return out;
 }
@@ -74,5 +74,32 @@ export function useLiquidity(tokens: readonly LiquidityToken[]) {
     profileOf: (chain: ChainKey, address: string): LiquidityView | undefined => byToken.get(liquidityKey(chain, address)),
     /** The first answer is still on its way. */
     loading: query.isFetching,
+  };
+}
+
+/**
+ * The last profile of each token of a long list (a picker's rows), 40 to a request, without queueing anything: a list scrolled past
+ * is not a request to measure every row, so a token never measured reads "Not measured". At the server's default buy size.
+ */
+export function useLiquidityLookup(tokens: readonly { chain: ChainKey; address: string }[]) {
+  const unique = liquidityTokens(
+    tokens.map(({ chain, address }) => ({ chain, address })),
+    Number.POSITIVE_INFINITY,
+  );
+  const chunks: LiquidityToken[][] = [];
+  for (let i = 0; i < unique.length; i += MAX_TOKENS) chunks.push(unique.slice(i, i + MAX_TOKENS));
+  const answers = useQueries({
+    queries: chunks.map((list) => ({
+      queryKey: [...qk.liquidity(list), "lookup"] as const,
+      queryFn: () => api.post<LiquidityAnswer>("/liquidity", { tokens: list, check: false }),
+      staleTime: 60_000,
+      retry: false,
+    })),
+  });
+  const byToken = new Map<string, LiquidityView>();
+  for (const a of answers) for (const p of a.data?.profiles ?? []) byToken.set(liquidityKey(p.chain, p.token), p);
+  return {
+    profileOf: (chain: ChainKey, address: string): LiquidityView | undefined => byToken.get(liquidityKey(chain, address)),
+    loading: answers.some((a) => a.isPending),
   };
 }
