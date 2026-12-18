@@ -1,5 +1,18 @@
 # HANDOFF
 
+## 2026-12-18 20:39 — Codex, codex/account-menu-redesign
+
+**Done**
+- Exposed the stored derivation path as a node above each seed-derived wallet. The tree and its network summary show the owner-selected primary return wallet independently from strategy deposit addresses. An empty legacy wallet stays visible if selected as primary.
+- Strategy deposit links use the strategy's explicit wallet assignment and any explicit additional network wallets in its response. Derivation paths describe key origin. The UI commit is `41efd67`.
+- Passed 16 Playwright mock/mobile scenarios, six wallet unit tests, Biome and the production build. Reassigning Primary updates both the branch and network summary without moving the strategy's deposit label. Verified at 1074 and 360 px in the browser.
+
+**Next**
+- Include the UI commit from `codex/account-menu-redesign` in the combined PR. [Wallets preview](http://127.0.0.1:5200/wallets).
+
+**Open questions**
+- None.
+
 ## 2026-12-18 18:25 — Codex, codex/account-menu-redesign
 
 **Done**
