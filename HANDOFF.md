@@ -1,5 +1,23 @@
 # HANDOFF
 
+## 2026-12-18 20:10 — Claude Code (Opus 5.5, профиль claude3), `feat/chain-lanes-funder`: PR #58
+
+**Что сделано**
+- Влита `feat/lanes-core-fixes` (исправления ревью ядра полос: резервы под убранную сеть освобождаются меткой `released:<chain>`,
+  пауза и шторм по полосе, кошелёк полосы не отдать другой стратегии, ошибка полосы на своей полосе, правка корзины не трогает
+  закрытые стратегии, `minTransferUsd` для денег в пределах лимита). e2e Connections: шесть ключей.
+- Проверки: biome, typecheck; server 2996, web 882, mcp 203; сборка web; e2e mock+mobile 210/211 (флейк «Test runs once per press»
+  проходит отдельно и последовательно).
+- Ветка запушена в github и origin, открыт PR https://github.com/hlibsuslov/diversify/pull/58 (не мержить без просьбы владельца).
+
+**Что дальше**
+- Дождаться CI PR #58; Codex `-Cyber` по диффу PR после 2026-12-19.
+- Minor Kyber: откат на закреплённый маршрут при сбое сборки свопа площадки.
+- Можно удалить влитые worktree: diversify-kyber, -preview, -providers, -lanes-transfers, -lanes-delivery, -lanes-panel, -lanes-fixes.
+
+**Открытые вопросы**
+- Доля `cash` (док против кода), `minDepositUsd` для частей разделённого депозита (агент: игнорировать все кредиты пыльного депозита).
+
 ## 2026-12-18 18:40 — Claude Code (Opus 5.5, профиль claude3), `feat/chain-lanes-funder`: Kyber и превью влиты, ревью и исправления
 
 **Что сделано** (ничего не запушено, PR нет)
