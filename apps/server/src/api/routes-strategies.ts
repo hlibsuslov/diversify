@@ -529,7 +529,8 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
       const share = usd === null ? null : Math.round(((usd * s.percentBps) / 10_000) * 100) / 100;
       if (own.length === 0) {
         // Off when it came: crediting on turning it on looks back to the later of its creation and the age limit (creditMissedDeposits).
-        if (s.enabled || isClosed(s) || !wallet || !takesDeposit(app.store, s, wallet, d)) continue;
+        // A strategy made after the deposit came was never that deposit's.
+        if (s.enabled || isClosed(s) || Date.parse(s.createdAt) > Date.parse(d.detectedAt) || !wallet || !takesDeposit(app.store, s, wallet, d)) continue;
         const since = Math.max(Date.parse(s.createdAt), Date.now() - app.store.getSettings().maxDepositAgeSec * 1000);
         const pickup = !d.simulated && Date.parse(d.detectedAt) >= since;
         out.push({ strategyId: s.id, name: s.name, state: "paused", usd: share, parts: [], pickup, minDepositUsd: s.minDepositUsd });
@@ -550,9 +551,22 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
         amount,
         usd: share,
         dust: s.minDepositUsd !== null && usd !== null && usd < s.minDepositUsd,
-        transferState: (id) => getBridgeOp(app.store, id)?.state ?? null,
+        transfer: (id) => {
+          const op = getBridgeOp(app.store, id);
+          if (!op) return null;
+          const landed = app.store.transferLandedOn(id);
+          return {
+            state: op.state,
+            landed: landed.includes(op.destWalletId) ? "dest" : landed.includes(op.sourceWalletId) ? "source" : null,
+          };
+        },
+        returned: (batchId) => app.store.batchReturned(batchId, d.asset),
         heldReason: (chain) => states.find((l) => l.chain === chain)?.owed.find((o) => o.from.chain === d.chain && o.from.coin === coin)?.reason ?? null,
-        scheduled: { reason: app.scheduler.state(here).waitingReason, nextAt: nextRunOf(app.store, here)?.toISOString() ?? null },
+        // A paused strategy buys nothing, so it has no next buy to name (nextRunOf reads only the schedule).
+        scheduled: {
+          reason: app.scheduler.state(here).waitingReason,
+          nextAt: s.enabled ? (nextRunOf(app.store, here)?.toISOString() ?? null) : null,
+        },
       });
       out.push({ strategyId: s.id, name: s.name, state: "credited", usd: share, parts, pickup: false, minDepositUsd: s.minDepositUsd });
     }

@@ -130,6 +130,29 @@ describe("a deposit's split, strategy by strategy", () => {
     expect((await split(test.id)).strategies[0]).toMatchObject({ state: "paused", pickup: false });
   });
 
+  it("a strategy paused after it took its share gives no next buy time: it buys nothing while off", async () => {
+    await withSeed(rig);
+    const eth = await deriveWallet(rig, "ethereum");
+    const basket = await makeBasket(rig, "ethereum", [{ token: ETH_TOKEN, weightBps: 10_000 }]);
+    const s = await makeStrategy(rig, eth.id, basket.id, { schedule: { mode: "interval", every: "day" } });
+    stubLaneChains(rig.app);
+    const d = deposit(eth.id, "USDC", 10);
+    expect((await split(d.id)).strategies[0]?.parts[0]?.nextAt).not.toBeNull();
+    rig.app.store.db.prepare("UPDATE strategies SET enabled = 0 WHERE id = ?").run(s.id);
+    expect((await split(d.id)).strategies[0]?.parts[0]).toMatchObject({ status: "scheduled", nextAt: null });
+  });
+
+  it("leaves out a strategy created after the deposit came: it was never that deposit's", async () => {
+    await withSeed(rig);
+    const eth = await deriveWallet(rig, "ethereum");
+    const basket = await makeBasket(rig, "ethereum", [{ token: ETH_TOKEN, weightBps: 10_000 }]);
+    stubLaneChains(rig.app);
+    const d = depositOf(rig.app, wallet(eth.id), stable("ethereum", "USDC"), usd(10), { usdValue: 10 });
+    rig.app.store.db.prepare("UPDATE deposits SET detected_at = ? WHERE id = ?").run(new Date(Date.now() - 3_600_000).toISOString(), d.id);
+    await makeStrategy(rig, eth.id, basket.id, { enabled: false });
+    expect((await split(d.id)).strategies).toEqual([]);
+  });
+
   it("leaves out a paused strategy that would not take the coin, and answers 404 for an unknown deposit", async () => {
     const { eth } = await lanes({ enabled: false, triggerAssets: [stable("ethereum", "USDT")] });
     const d = deposit(eth, "USDC", 10);
@@ -191,8 +214,21 @@ describe("the pot by chain", () => {
       ["bsc", "in_transit", 4],
     ]);
 
+    // Stopped for the owner: not moving, so not in transit.
+    rig.app.store.db.prepare("UPDATE bridge_ops SET state = 'RECOVERY_REQUIRED' WHERE id = ?").run(op.id);
+    expect((await view())[1]?.inTransitUsd).toBe(0);
+    expect((await split(d.id)).strategies[0]?.parts[2]?.status).toBe("stopped");
+
+    // Refunded: credited back to the source wallet, then DELIVERED on the next tick like an arrival. Still a refund.
+    const refund = { strategyId: strategy.id, depositId: null, asset: stable("ethereum", "USDC"), amount: usd(4).toString(), simulated: false };
+    rig.app.store.addCredit({ ...refund, walletId: eth, reservedForLane: "bsc", transferredFrom: op.id });
     rig.app.store.db.prepare("UPDATE bridge_ops SET state = 'DELIVERED' WHERE id = ?").run(op.id);
     expect((await view())[1]?.inTransitUsd).toBe(0);
+    expect((await split(d.id)).strategies[0]?.parts[2]?.status).toBe("refunded");
+
+    // Filled: credited to the destination wallet.
+    rig.app.store.db.prepare("DELETE FROM credits WHERE transferred_from = ?").run(op.id);
+    rig.app.store.addCredit({ ...refund, walletId: bsc, asset: stable("bsc", "USDT"), transferredFrom: op.id });
     expect((await split(d.id)).strategies[0]?.parts[2]?.status).toBe("arrived");
   });
 });
@@ -203,19 +239,43 @@ describe("depositParts", () => {
     amount: 10_000_000n,
     usd: 10,
     dust: false,
-    transferState: () => null,
+    transfer: () => null,
+    returned: () => ({ returned: 0n, spent: 1n }),
     heldReason: () => "Waits for $13.06",
     scheduled: { reason: "pot $6.00 is under the $25 batch", nextAt: null },
     ...over,
   });
 
-  it("a held share moving is in transit; delivered, it arrived; refunded, it is owed again", () => {
-    const parts = (state: string) =>
-      depositParts([{ amount: "4000000", reservedForLane: "bsc", batchId: "lane:op1" }], ctx({ transferState: () => state as never }));
+  it("a held share moving is in transit; credited on its lane it arrived, credited back where it left it was refunded", () => {
+    const parts = (state: string, landed: "dest" | "source" | null = null) =>
+      depositParts([{ amount: "4000000", reservedForLane: "bsc", batchId: "lane:op1" }], ctx({ transfer: () => ({ state: state as never, landed }) }));
     expect(parts("BRIDGE_PENDING")).toEqual([{ chain: "bsc", amount: "4000000", usd: 4, status: "in_transit", reason: null, nextAt: null }]);
-    expect(parts("RECOVERY_REQUIRED")[0]?.status).toBe("in_transit");
-    expect(parts("DELIVERED")[0]?.status).toBe("arrived");
-    expect(parts("SETTLED")[0]?.status).toBe("refunded");
+    expect(parts("SOURCE_SUBMITTED")[0]?.status).toBe("in_transit");
+    // Both an arrival and a refund pass SETTLED and end DELIVERED: the credit the transfer made says which it was.
+    expect(parts("SETTLED", "dest")[0]?.status).toBe("arrived");
+    expect(parts("DELIVERED", "dest")[0]?.status).toBe("arrived");
+    expect(parts("SETTLED", "source")[0]?.status).toBe("refunded");
+    expect(parts("DELIVERED", "source")[0]?.status).toBe("refunded");
+  });
+
+  it("a transfer not sent yet keeps the share held; one stopped for the owner says so, not in transit", () => {
+    const parts = (state: string) =>
+      depositParts([{ amount: "4000000", reservedForLane: "bsc", batchId: "lane:op1" }], ctx({ transfer: () => ({ state: state as never, landed: null }) }));
+    for (const state of ["PLANNED", "APPROVED"]) expect(parts(state)[0]).toMatchObject({ status: "held", reason: "A transfer is planned; nothing sent yet" });
+    for (const state of ["RECOVERY_REQUIRED", "REQUOTE_REQUIRED"]) expect(parts(state)[0]?.status).toBe("stopped");
+  });
+
+  it("a buy that didn't go through gives its share back to the pot: that part is returned, not bought", () => {
+    const parts = depositParts(
+      [{ amount: "6000000", reservedForLane: null, batchId: "batch_1" }],
+      ctx({ returned: (id) => (id === "batch_1" ? { returned: 2_000_000n, spent: 6_000_000n } : { returned: 0n, spent: 1n }) }),
+    );
+    expect(parts.map((p) => [p.chain, p.status, p.amount, p.usd])).toEqual([
+      ["ethereum", "bought", "4000000", 4],
+      ["ethereum", "returned", "2000000", 2],
+    ]);
+    const all = depositParts([{ amount: "6000000", reservedForLane: null, batchId: "batch_1" }], ctx({ returned: () => ({ returned: 9n, spent: 6n }) }));
+    expect(all.map((p) => p.status)).toEqual(["returned"]);
   });
 
   it("merges parts of one chain and status, orders them, carries each one's reason and prices them in proportion", () => {

@@ -1379,8 +1379,8 @@ export function buildStrategies(): Strategy[] {
             chain: "solana",
             potUsd: 6.2,
             cashUsd: 0,
-            // The transfer in flight ($120) and the one stopped for the owner ($60): both are on their way to Solana.
-            inTransitUsd: 180,
+            // The transfer in flight ($120); the one stopped for the owner ($60) is not moving, so it is not in transit.
+            inTransitUsd: 120,
             owed: [
               {
                 from: { chain: "ethereum", coin: "USDC" },
@@ -1662,7 +1662,15 @@ export function buildDepositSplits(): Record<string, DepositSplit> {
     },
     [NEW_DEPOSITS.transit]: {
       depositId: NEW_DEPOSITS.transit,
-      strategies: [lanes(120, [part("ethereum", 66, "bought"), part("ethereum", 6, "cash"), part("solana", 36, "in_transit"), part("bsc", 12, "arrived")])],
+      strategies: [
+        lanes(120, [
+          part("ethereum", 60, "bought"),
+          part("ethereum", 6, "returned"),
+          part("ethereum", 6, "cash"),
+          part("solana", 36, "in_transit"),
+          part("bsc", 12, "arrived"),
+        ]),
+      ],
     },
   };
 }

@@ -676,17 +676,35 @@ export class Store {
   hasDepositCredit(depositId: string, strategyId: string): boolean {
     return this.db.prepare("SELECT 1 FROM credits WHERE deposit_id = ? AND strategy_id = ? LIMIT 1").get(depositId, strategyId) !== undefined;
   }
-  /** Credits moving to one of a strategy's lanes: taken by a lane transfer (`lane:<id>`) that hasn't delivered, been refunded or failed. */
+  /**
+   * Credits moving to one of a strategy's lanes: taken by a lane transfer (`lane:<id>`) that has sent its money and not settled yet.
+   * One planned but not sent, or stopped for the owner, is not moving.
+   */
   inTransitCredits(strategyId: string): { walletId: string; asset: string; amount: string; toChain: ChainKey }[] {
     return (
       this.db
         .prepare(
-          // From the strategy's few open transfers to their credits (credits_batch index), not a scan of every credit.
+          // From the strategy's transfers (bridge_ops_strategy) to their credits (credits_batch), not a scan of every credit.
           `SELECT c.wallet_id, c.asset, c.amount, c.reserved_for_lane FROM bridge_ops b JOIN credits c ON c.batch_id = 'lane:' || b.id
-           WHERE b.strategy_id = ? AND b.state NOT IN ('DELIVERED', 'SETTLED', 'FAILED')`,
+           WHERE b.strategy_id = ? AND b.state IN ('SOURCE_SUBMITTED', 'SOURCE_CONFIRMED', 'BRIDGE_PENDING', 'DESTINATION_RECEIVED', 'DESTINATION_EXECUTION')`,
         )
         .all(strategyId) as Row[]
     ).map((r) => ({ walletId: String(r.wallet_id), asset: String(r.asset), amount: String(r.amount), toChain: r.reserved_for_lane as ChainKey }));
+  }
+  /** The wallets a lane transfer's money was credited to when it settled (the destination when filled, the source when refunded). */
+  transferLandedOn(transferId: string): string[] {
+    return (this.db.prepare("SELECT wallet_id FROM credits WHERE transferred_from = ?").all(transferId) as Row[]).map((r) => String(r.wallet_id));
+  }
+  /** Of what a batch took in one asset, what its buys gave back to the pot (settleUnspent), both in base units. */
+  batchReturned(batchId: string, asset: string): { returned: bigint; spent: bigint } {
+    const sum = (rows: Row[]) => rows.reduce((n, r) => n + BigInt(String(r.amount)), 0n);
+    const spent = sum(this.db.prepare("SELECT amount FROM credits WHERE batch_id = ? AND asset = ?").all(batchId, asset) as Row[]);
+    const returned = sum(
+      this.db
+        .prepare("SELECT c.amount FROM executions e JOIN credits c ON c.source_execution_id = e.id WHERE e.batch_id = ? AND c.asset = ?")
+        .all(batchId, asset) as Row[],
+    );
+    return { returned, spent };
   }
   /** Every credit a deposit made, open or taken, with its lane reservation and what took it as stored (deposit-split.ts reads them). */
   depositCredits(depositId: string): { strategyId: string; amount: string; reservedForLane: string | null; batchId: string | null }[] {

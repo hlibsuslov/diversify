@@ -2043,11 +2043,15 @@ route("POST", "/deposits/simulate", ({ body }) => {
   db.deposits.unshift(dep);
   emit({ type: "deposit", deposit: dep });
   const allocations: DepositAllocation[] = [];
-  for (const s of db.strategies.filter(
-    (x) =>
-      (x.walletId === w.id || x.lanes.some((l) => l.walletId === w.id)) &&
-      (x.triggerAssets.includes(body.asset) || (x.triggerAssets.includes("*") && body.asset !== NATIVE)),
-  )) {
+  // A strategy with lanes takes USDT and USDC on each lane's wallet: the coins its trigger list names on its own chain (planDeposit).
+  const coinOf = (chain: ChainKey, asset: string) => CHAIN_STABLES[chain].find((c) => c.address.toLowerCase() === asset.toLowerCase())?.symbol ?? null;
+  const takes = (x: Strategy) =>
+    x.lanes.length > 0
+      ? x.lanes.some((l) => l.walletId === w.id) &&
+        coinOf(w.chain, body.asset) !== null &&
+        (x.triggerAssets.includes("*") || x.triggerAssets.some((a) => coinOf(x.chain, a) === coinOf(w.chain, body.asset)))
+      : x.walletId === w.id && (x.triggerAssets.includes(body.asset) || (x.triggerAssets.includes("*") && body.asset !== NATIVE));
+  for (const s of db.strategies.filter(takes)) {
     const shareUsd = cents((usd * s.percentBps) / 10_000);
     if (!s.enabled) {
       // Off when it came: a test deposit is never picked up later (the server looks back only for real ones).
@@ -2061,16 +2065,20 @@ route("POST", "/deposits/simulate", ({ body }) => {
         name: s.name,
         state: "credited",
         usd: shareUsd,
-        parts: [
-          {
-            chain: w.chain,
-            amount: ((BigInt(body.amount) * BigInt(s.percentBps)) / 10_000n).toString(),
-            usd: shareUsd,
-            status: "ignored",
-            reason: null,
-            nextAt: null,
-          },
-        ],
+        // Set aside whole, but per chain as the server books it: each lane's part, the cash with the landing lane's.
+        parts:
+          s.lanes.length > 0
+            ? creditLanes(s, w.chain, info.symbol === "USDT" ? "USDT" : "USDC", BigInt(body.amount), shareUsd, true)
+            : [
+                {
+                  chain: w.chain,
+                  amount: ((BigInt(body.amount) * BigInt(s.percentBps)) / 10_000n).toString(),
+                  usd: shareUsd,
+                  status: "ignored",
+                  reason: null,
+                  nextAt: null,
+                },
+              ],
         minDepositUsd: s.minDepositUsd,
         pickup: false,
       });
@@ -2121,9 +2129,10 @@ const cents = (n: number) => Math.round(n * 100) / 100;
 
 /**
  * A test deposit on a wallet of a strategy with lanes, split as the server splits it (planDeposit): the landing lane's share and the
- * basket's cash share stay where it landed, every other lane's share is owed to that lane. The strategy's state follows.
+ * basket's cash share stay where it landed (all of it cash when the basket has no token there), every other lane's share is owed to
+ * that lane. The strategy's state follows. `dust`: the deposit is under minDepositUsd: the same parts, set aside, nothing credited.
  */
-function creditLanes(s: Strategy, landed: ChainKey, coin: "USDT" | "USDC", amount: bigint, usd: number): DepositPart[] {
+function creditLanes(s: Strategy, landed: ChainKey, coin: "USDT" | "USDC", amount: bigint, usd: number, dust = false): DepositPart[] {
   const basket = db.baskets.find((b) => b.id === (withState(s).state.activeBasketId ?? ""));
   if (!basket) return [];
   const cash = cashBps(basket);
@@ -2137,9 +2146,19 @@ function creditLanes(s: Strategy, landed: ChainKey, coin: "USDT" | "USDC", amoun
     if (!lane) s.state.lanes.push((lane = { chain, potUsd: 0, cashUsd: 0, inTransitUsd: 0, owed: [] }));
     return lane;
   };
+  const tokensHere = (shares.find((x) => x.chain === landed)?.bps ?? 0) > cash;
+  if (dust)
+    return splitDeposit(scaled, shares, landed).map((p) => ({
+      chain: p.chain,
+      amount: p.amount.toString(),
+      usd: priced(p.amount),
+      status: "ignored" as const,
+      reason: null,
+      nextAt: null,
+    }));
   for (const part of splitDeposit(scaled, shares, landed)) {
     if (part.chain === landed) {
-      const kept = (scaled * BigInt(cash)) / 10_000n;
+      const kept = cash > 0 ? (tokensHere ? (scaled * BigInt(cash)) / 10_000n : part.amount) : 0n;
       const lane = laneOf(landed);
       const buy = priced(part.amount - kept);
       if (buy > 0) {

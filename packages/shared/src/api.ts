@@ -964,12 +964,25 @@ export type Deposit = z.infer<typeof Deposit>;
 
 /**
  * What became of one part of a deposit in a strategy's books (docs/CHAIN_LANES.md, "How a deposit flows"):
- * scheduled: on the lane it landed on, waiting for that lane's next buy; bought: spent by a buy; held: owed to another lane, kept on
- * the chain it landed on until it moves; in_transit: moving to its lane; arrived: on its lane (credited there); refunded: the move
- * was refunded and the money is owed again; cash: the basket's stablecoin share, kept where it landed; ignored: set aside, the
+ * scheduled: on the lane it landed on, waiting for that lane's next buy; bought: spent by a buy; returned: a buy didn't go through
+ * and gave it back to the pot; held: owed to another lane, kept on the chain it landed on until it moves (a transfer planned but not
+ * sent included); in_transit: moving to its lane; stopped: its transfer waits for the owner; arrived: on its lane (credited there);
+ * refunded: the move was refunded and the money is owed again; cash: the basket's stablecoin share, kept where it landed; ignored: set aside, the
  * deposit is below the strategy's minDepositUsd; closed: taken out when the strategy closed.
  */
-export const DepositPartStatus = z.enum(["scheduled", "bought", "held", "in_transit", "arrived", "refunded", "cash", "ignored", "closed"]);
+export const DepositPartStatus = z.enum([
+  "scheduled",
+  "bought",
+  "returned",
+  "held",
+  "in_transit",
+  "stopped",
+  "arrived",
+  "refunded",
+  "cash",
+  "ignored",
+  "closed",
+]);
 export type DepositPartStatus = z.infer<typeof DepositPartStatus>;
 
 export const DepositPart = z.object({

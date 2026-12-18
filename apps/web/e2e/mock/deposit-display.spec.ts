@@ -59,9 +59,10 @@ test("a deposit below the strategy's minimum is set aside whole, said once", asy
   await expect(split.getByText(t("activity.split.held"))).toHaveCount(0);
 });
 
-test("a share being moved is in transit; one that got there has arrived; the bought share says so", async ({ page }) => {
+test("a share being moved is in transit; one that got there has arrived; the bought share says so, and what a failed buy gave back", async ({ page }) => {
   const split = await openDeposit(page, "d_lane_transit");
-  await expect(part(split, "Ethereum", t("activity.split.bought"))).toContainText("$66.00");
+  await expect(part(split, "Ethereum", t("activity.split.bought"))).toContainText("$60.00");
+  await expect(part(split, "Ethereum", t("activity.split.returned"))).toContainText("$6.00");
   await expect(part(split, "Solana", t("activity.split.in_transit"))).toContainText("$36.00");
   await expect(part(split, "BNB Chain", t("activity.split.arrived"))).toContainText("$12.00");
 
@@ -75,7 +76,7 @@ test("pot by chain: the cash kept on a lane and the money in transit to one are 
   const lanes = page.getByRole("dialog", { name: LANES }).getByRole("region", { name: t("strategies.lanes.title") });
   const lane = (chain: string) => lanes.getByRole("listitem").filter({ has: page.getByText(chain, { exact: true }) });
   await expect(lane("Ethereum")).toContainText(t("strategies.lanes.cash", { usd: "$1.20" }));
-  await expect(lane("Solana")).toContainText(t("strategies.lanes.inTransit", { usd: "$180.00" }));
+  await expect(lane("Solana")).toContainText(t("strategies.lanes.inTransit", { usd: "$120.00" }));
   await expect(lane("BNB Chain")).toContainText("Moves when the lane's pot reaches $25.00");
 });
 

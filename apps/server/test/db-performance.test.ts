@@ -102,7 +102,7 @@ describe("schema v6", () => {
   it("creates the new indexes on a fresh database", () => {
     const names = (db.prepare("SELECT name FROM sqlite_master WHERE type = 'index'").all() as { name: string }[]).map((r) => r.name);
     for (const index of NEW_INDEXES) expect(names).toContain(index);
-    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 20 });
+    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 21 });
   });
 
   it("upgrades a v5 database in place and keeps its data", () => {
@@ -189,7 +189,7 @@ describe("schema v6", () => {
       closeDb(first);
 
       const upgraded = openDb(path);
-      expect(upgraded.prepare("PRAGMA user_version").get()).toEqual({ user_version: 20 });
+      expect(upgraded.prepare("PRAGMA user_version").get()).toEqual({ user_version: 21 });
       expect(upgraded.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'executions_not_before'").all()).toHaveLength(1);
       const s = new Store(upgraded);
       expect(s.getExecution("old")).toMatchObject({ status: "confirmed", usdValue: 25, notBefore: null });
@@ -293,6 +293,13 @@ describe("hot queries use an index", () => {
     expect(miss.join("\n")).toContain("executions_created");
     noScan(miss);
     expect(store.executionByTxHash("solana", `0x${"cd".repeat(32)}`)).toBeNull();
+  });
+
+  it("the money in transit to a strategy's lanes reads its transfers by strategy, then their credits by batch", () => {
+    const plans = plansOf(() => store.inTransitCredits(strategyId));
+    expect(plans.join("\n")).toContain("bridge_ops_strategy");
+    expect(plans.join("\n")).toContain("credits_batch");
+    noScan(plans);
   });
 
   it("the activity feed: loose trades from the unbatched index, per-kind views from the kind index", () => {
