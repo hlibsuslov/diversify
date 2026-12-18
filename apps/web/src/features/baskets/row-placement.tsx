@@ -32,16 +32,21 @@ export function placementLine(placement: Placement | undefined, chain: ChainKey,
  * this very token at this row's buy). The owner chose what to buy; the chain is the engine's choice.
  */
 export function RowPlacement({ chain, token, buyUsd }: { chain: ChainKey; token: string; buyUsd: number }) {
+  return (
+    <>
+      <ChainBadge chain={chain} />
+      <PlacementReason chain={chain} token={token} buyUsd={buyUsd} />
+    </>
+  );
+}
+
+/** The engine's reason for a token's chain, in one line, or nothing while it can't tell. */
+export function PlacementReason({ chain, token, buyUsd }: { chain: ChainKey; token: string; buyUsd: number }) {
   const t = useT();
   // A slider dragged over many weights asks once it holds still, for a buy rounded to the dollar.
   const buy = useDebounced(Math.max(1, Math.round(buyUsd)), 400);
   const request = useMemo(() => ({ chain, token, buyUsd: buy }), [chain, token, buy]);
   const placement = usePlacement(token.length >= 20 ? request : null);
   const line = placementLine(placement.data, chain, token, t);
-  return (
-    <>
-      <ChainBadge chain={chain} />
-      {line && <span className={cn("text-xs", line.tone === "warning" ? "text-warning" : "text-muted-foreground")}>{line.text}</span>}
-    </>
-  );
+  return line ? <span className={cn("text-xs", line.tone === "warning" ? "text-warning" : "text-muted-foreground")}>{line.text}</span> : null;
 }

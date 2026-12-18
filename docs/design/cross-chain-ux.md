@@ -245,10 +245,17 @@ Asked 2026-12-18 (#63). Nothing below is built until the owner answers.
 - `LaneMoves` (`lane-moves.tsx`): the transfers line under "Pot by chain", with the limits and a link to Settings › Cross-chain.
 - `LaneMap` (`lane-map.tsx`): "Basket by chain" in the overview's basket details (wallet on its own line, so every row reads the same at 360 px): each lane's share, tokens and wallet.
 
-Nothing turns a switch on, changes a limit or signs. Tests: `apps/web/test/lane-gate.test.ts`, `apps/web/e2e/mock/lane-moves.spec.ts`.
-Screenshots: `docs/media/cross-chain-ux/`.
+- "By chain" in the basket editor (`basket-by-chain.tsx`, pure parts in `by-chain.ts`): a List / By chain toggle shown only for a
+  basket that spans chains. Each chain with its share and its assets, each asset with the engine's reason (the placement line of the
+  list view); each other chain with what moving its share costs for the typical batch landing on the basket's chain (`previewLanes`,
+  the waiting share priced at its minimum, as the preview's steady cost); stablecoins stay where deposits land; one line on what
+  stays, moves now and waits. Read-only: no slider, no chain picker; the hint says a chain changes only with the asset or issuer.
+
+Nothing turns a switch on, changes a limit or signs. Tests: `apps/web/test/lane-gate.test.ts`, `apps/web/test/basket-by-chain.test.ts`, `apps/web/e2e/mock/lane-moves.spec.ts`,
+`apps/web/e2e/mock/basket-by-chain.spec.ts`.
+Screenshots: `docs/media/cross-chain-ux/`, `docs/media/basket-by-chain/`.
 
 ## Not built (needs Q1 to Q3)
 
-The basket editor's "By chain" toggle (overlaps #65/#66; to build on top of them), the per-strategy switch, the proposal state and
+The per-strategy switch, the proposal state and
 the first-transfer dialog, and the placement drift flag's accept action.
