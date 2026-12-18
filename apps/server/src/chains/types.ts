@@ -137,7 +137,7 @@ export interface ChainDriver {
    */
   broadcast(signed: SignedTx): Promise<BroadcastResult | undefined>;
   /**
-   * How often a transaction still pending is sent again, in ms (the engine's default is 15 s). Solana sets a few seconds: a node
+   * The least time between two sends of a transaction still pending, in ms (the engine's default is 15 s). Solana sets 1.5 s: a node
    * forwards a transaction to the leader once and a congested leader drops it, so only sending it again, as the same signed bytes,
    * keeps it in the race until its blockhash is gone. Not used for a transaction a venue lands itself (see `SignedTx.order`).
    */

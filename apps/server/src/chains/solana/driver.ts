@@ -176,11 +176,12 @@ class TxNotReturnedError extends Error {
 /** A blockhash is only declared dead this many blocks after its last valid height, to ride out lagging RPC nodes. */
 const EXPIRY_MARGIN_BLOCKS = 5n;
 /**
- * A pending transaction is sent again this often. The RPC node hands it to the current leader once (maxRetries is 0 on purpose: the
- * engine owns the retries) and a leader under load drops it, so a transaction sent once and again 15 s later often never lands
- * before its blockhash dies (about 60 to 90 s). A leader's turn is four slots, 1.6 s: this is about one send per turn.
+ * A pending transaction is sent again when it is looked at and this long has passed since the last send. The RPC node hands it to the
+ * current leader once (maxRetries is 0 on purpose: the engine owns the retries) and a leader under load drops it, so a transaction
+ * sent once and again 15 s later often never landed before its blockhash died (60 to 90 s). The engine looks at a pending
+ * transaction every tick, about 2 s, and a leader's turn is four slots, 1.6 s: this makes it every look, about one send per turn.
  */
-const REBROADCAST_MS = 2_000;
+const REBROADCAST_MS = 1_500;
 const COMMITMENT_RANK: Record<Commitment, number> = { processed: 0, confirmed: 1, finalized: 2 };
 
 export interface SolanaDriverOptions {
