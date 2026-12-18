@@ -38,7 +38,7 @@ import { useT } from "@/lib/i18n";
 import { issuerName, stockPremiumPct } from "@/lib/stocks";
 import { isThinLiquidity } from "@/lib/token-check";
 import { cn } from "@/lib/utils";
-import { useLiquidityLookup, type LiquidityView } from "@/hooks/use-liquidity";
+import { useLiquidityLookup, type LiquidityView, type LookupState } from "@/hooks/use-liquidity";
 import { ChainIcon, ChainLabel } from "./chain-icon";
 import { LiquidityLabel } from "./liquidity-chip";
 import { contractNotes, useNoteLabel } from "./status-badges";
@@ -48,10 +48,10 @@ import {
   buildEntries,
   coinMatch,
   effectiveSort,
-  groupByKind,
   matchesText,
   nativeMatch,
   optionsOf,
+  pickerGroups,
   PICKER_SECTIONS,
   type PickerEntry,
   type PickerOption,
@@ -196,7 +196,7 @@ function Picker({ chain, selection, assetClass, coin, onOpenChange, searchRef }:
     return buildEntries(mainItems, { native }).map((e) => (e.kind === "native" && !e.token ? { ...e, token: nativeToken.data ?? null } : e));
   }, [section, recentTokens, q, mainItems, native, nativeToken.data]);
   // Everything at once is grouped by kind, what the owner picks first; a quick section is one kind or the owner's own list.
-  const groups = useMemo(() => (section === "all" ? groupByKind(built) : [{ kind: null, entries: built }]), [section, built]);
+  const groups = useMemo(() => pickerGroups(built, { section, q }), [section, q, built]);
   const entries = useMemo(() => groups.flatMap((g) => g.entries), [groups]);
   const hiddenEntries = useMemo(
     () => buildEntries(hiddenItems, { exclude: new Set([...mainItems.map((tk) => assetKey(chain, tk.address)), ...(native ? [native.address] : [])]) }),
@@ -204,7 +204,12 @@ function Picker({ chain, selection, assetClass, coin, onOpenChange, searchRef }:
   );
   const options = useMemo(() => [...optionsOf(entries), ...optionsOf(hiddenEntries)], [entries, hiddenEntries]);
   // The last measurement of each listed catalog token (the server refuses a request naming one it doesn't have); looking queues nothing.
-  const liquidity = useLiquidityLookup([...(section === "recent" ? recentTokens : mainItems), ...hiddenItems]);
+  const liquidity = useLiquidityLookup([
+    ...(section === "recent" ? recentTokens : mainItems),
+    ...hiddenItems,
+    // The coin's wrapped token, when the catalog page didn't carry it.
+    ...(native && nativeToken.data ? [nativeToken.data] : []),
+  ]);
   const optionId = (i: number) => `${id}-option-${i}`;
   const indexOf = new Map(options.map((o, i) => [o.key, i]));
   const activeIndex = Math.min(active, options.length - 1);
@@ -442,10 +447,10 @@ function Picker({ chain, selection, assetClass, coin, onOpenChange, searchRef }:
                 <div id={`${id}-kind-${g.kind}`} className="px-4 pt-2.5 pb-1 text-xs font-medium text-muted-foreground">
                   {t(`pickers.dialog.kinds.${g.kind}`)}
                 </div>
-                <Entries entries={g.entries} chain={chain} ranked={ranked} rowProps={rowProps} liquidity={liquidity.profileOf} />
+                <Entries entries={g.entries} chain={chain} ranked={ranked} rowProps={rowProps} liquidity={liquidity} />
               </div>
             ) : (
-              <Entries key={g.kind ?? "list"} entries={g.entries} chain={chain} ranked={ranked} rowProps={rowProps} liquidity={liquidity.profileOf} />
+              <Entries key={g.kind ?? "list"} entries={g.entries} chain={chain} ranked={ranked} rowProps={rowProps} liquidity={liquidity} />
             ),
           )}
           <LoadMore root={listEl} list={main} />
@@ -455,7 +460,7 @@ function Picker({ chain, selection, assetClass, coin, onOpenChange, searchRef }:
                 <ShieldAlertIcon className="size-3.5" aria-hidden="true" />
                 <span className="font-medium">{t.plural("pickers.dialog.hidden", hiddenCount, { n: TRUSTED_RANK_MAX })}</span>
               </div>
-              <Entries entries={hiddenEntries} chain={chain} ranked={ranked} rowProps={rowProps} liquidity={liquidity.profileOf} />
+              <Entries entries={hiddenEntries} chain={chain} ranked={ranked} rowProps={rowProps} liquidity={liquidity} />
               {hidden.isFetching && hiddenItems.length === 0 && (
                 <div className="flex items-center gap-2 px-4 py-2 text-xs text-muted-foreground" role="status">
                   <Spinner /> {t("common.searching")}
@@ -543,7 +548,7 @@ interface RowState {
   onPick: () => void;
 }
 
-type ProfileOf = (chain: ChainKey, address: string) => LiquidityView | undefined;
+type Lookup = ReturnType<typeof useLiquidityLookup>;
 
 function Entries({
   entries,
@@ -556,7 +561,7 @@ function Entries({
   chain: ChainKey;
   ranked: boolean;
   rowProps: (o: PickerOption) => RowState;
-  liquidity: ProfileOf;
+  liquidity: Lookup;
 }) {
   const t = useT();
   const id = useId();
@@ -592,7 +597,7 @@ function Entries({
   });
 }
 
-function TokenRow({ token, ranked, rowProps, liquidity }: { token: Token; ranked: boolean; rowProps: (o: PickerOption) => RowState; liquidity: ProfileOf }) {
+function TokenRow({ token, ranked, rowProps, liquidity }: { token: Token; ranked: boolean; rowProps: (o: PickerOption) => RowState; liquidity: Lookup }) {
   const issuer = issuerName(tokenIssuer(token));
   return (
     <Row
@@ -669,7 +674,7 @@ function Row({
   icon: ReactNode;
   token: Token | null;
   ranked: boolean;
-  liquidity?: LiquidityView | undefined;
+  liquidity?: { profile: LiquidityView | undefined; state: LookupState } | undefined;
 }) {
   const t = useT();
   const premium = token?.assetClass === "stock" ? stockPremiumPct(token) : null;
@@ -723,7 +728,7 @@ function Row({
           <span>{t("pickers.dialog.inBasket")}</span>
         ) : (
           <>
-            {token && <LiquidityLabel profile={liquidity} className="max-w-full justify-end" />}
+            {token && <LiquidityLabel profile={liquidity?.profile} state={liquidity?.state ?? "loading"} className="max-w-full justify-end" />}
             {(pools !== null || premium !== null) && (
               <span className="flex flex-wrap justify-end gap-x-2">
                 {pools !== null && (

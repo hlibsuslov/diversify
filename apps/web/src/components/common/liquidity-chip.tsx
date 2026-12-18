@@ -2,11 +2,11 @@ import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Skeleton } from "@/components/ui/skeleton";
-import type { LiquidityView } from "@/hooks/use-liquidity";
+import type { LiquidityView, LookupState } from "@/hooks/use-liquidity";
 import { formatCompactUsd, formatPct, timeAgo } from "@/lib/format";
 import { useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
-import { type ChipModel, type ChipTone, chipLabel, chipModel, chipText, ladderRows, sizeText } from "./liquidity-chip-model";
+import { type ChipModel, type ChipTone, chipLabel, chipModel, chipText, ladderRows, lookupChipModel, sizeText } from "./liquidity-chip-model";
 
 /** The dot says the grade at a glance; the words beside it say the same, so colour is never the only signal. */
 const DOT: Record<ChipTone, string> = {
@@ -18,6 +18,7 @@ const DOT: Record<ChipTone, string> = {
   unknown: "bg-muted-foreground/40",
   stale: "bg-muted-foreground/40",
   beyond: "bg-muted-foreground/40",
+  failed: "bg-muted-foreground/40",
   measuring: "animate-pulse bg-muted-foreground/60 motion-reduce:animate-none",
 };
 
@@ -38,9 +39,10 @@ function Words({ model }: { model: ChipModel }) {
 /**
  * The chip's dot and words without the chip, for a row that is itself the control (a picker's option): nothing in it opens.
  */
-export function LiquidityLabel({ profile, className }: { profile: LiquidityView | undefined; className?: string }) {
+export function LiquidityLabel({ profile, state, className }: { profile: LiquidityView | undefined; state: LookupState; className?: string }) {
   const t = useT();
-  const model = chipModel(profile);
+  if (state === "loading") return <Skeleton aria-hidden="true" className={cn("h-4 w-20", className)} />;
+  const model = lookupChipModel(profile, state);
   return (
     <span className={cn("inline-flex min-w-0 items-center gap-1.5 text-xs", className)}>
       <span className="sr-only">{t("liquidity.aria", { label: chipLabel(model, t) })}</span>

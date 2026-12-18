@@ -4,12 +4,13 @@
  * nothing is graded or extrapolated here.
  */
 import { COMFORT_COST_PCT, type LiquidityStep } from "@diversify/shared";
-import type { LiquidityView } from "@/hooks/use-liquidity";
+import type { LiquidityView, LookupState } from "@/hooks/use-liquidity";
 import { formatCompactUsd, formatUsd, formatUsdWhole } from "@/lib/format";
 import type { Translate } from "@/lib/i18n";
 
 /** A grade, or a state with none: its measurement waits, it is old, or the buy is above the largest size tested. */
-export type ChipTone = "deep" | "ok" | "thin" | "none" | "closed" | "unknown" | "measuring" | "stale" | "beyond";
+/** "failed": the profile couldn't be read (refused, offline), which says nothing about the token. */
+export type ChipTone = "deep" | "ok" | "thin" | "none" | "closed" | "unknown" | "measuring" | "stale" | "beyond" | "failed";
 
 export interface ChipModel {
   tone: ChipTone;
@@ -56,6 +57,11 @@ export function chipModel(profile: LiquidityView | undefined): ChipModel {
   }
 }
 
+/** A looked-up row: its profile when the answer came, "failed" when it didn't (never "Not measured" for an unanswered question). */
+export function lookupChipModel(profile: LiquidityView | undefined, state: Exclude<LookupState, "loading">): ChipModel {
+  return state === "failed" ? { tone: "failed", usd: null, muted: true } : chipModel(profile);
+}
+
 /** The chip's words: the grade, and the size after it when there is one ("Deep", "up to $10K"). */
 export function chipText(model: ChipModel, t: Translate): { name: string; detail: string | null } {
   const usd = model.usd === null ? null : sizeText(model.usd);
@@ -73,6 +79,7 @@ export function chipText(model: ChipModel, t: Translate): { name: string; detail
     case "unknown":
     case "measuring":
     case "stale":
+    case "failed":
       return { name: t(`liquidity.${model.tone}`), detail: null };
   }
 }

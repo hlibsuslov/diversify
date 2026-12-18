@@ -193,6 +193,14 @@ export function groupByKind(entries: readonly PickerEntry[]): { kind: PickerKind
   });
 }
 
+/**
+ * What the list shows under which heading. Only everything at once, with no search, is grouped by kind: a search ranks the closest
+ * match first (Enter picks it), and grouping would put a looser match of another kind above it.
+ */
+export function pickerGroups(entries: PickerEntry[], opts: { section: PickerSection; q: string }): { kind: PickerKind | null; entries: PickerEntry[] }[] {
+  return opts.section === "all" && !opts.q.trim() ? groupByKind(entries) : [{ kind: null, entries }];
+}
+
 /** Search the lists the catalog does not draw up (Recent) the way the catalog searches: symbol, name or address. */
 export function matchesText(token: Pick<Token, "symbol" | "name" | "address">, q: string): boolean {
   const text = q.trim().toLowerCase();

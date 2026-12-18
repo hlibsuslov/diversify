@@ -77,17 +77,42 @@ export function useLiquidity(tokens: readonly LiquidityToken[]) {
   };
 }
 
-/**
- * The last profile of each token of a long list (a picker's rows), 40 to a request, without queueing anything: a list scrolled past
- * is not a request to measure every row, so a token never measured reads "Not measured". At the server's default buy size.
- */
-export function useLiquidityLookup(tokens: readonly { chain: ChainKey; address: string }[]) {
+/** A long list's tokens, each once and without a buy size, 40 to a request (the request's own limit). */
+export function lookupChunks(tokens: readonly { chain: ChainKey; address: string }[]): LiquidityToken[][] {
   const unique = liquidityTokens(
     tokens.map(({ chain, address }) => ({ chain, address })),
     Number.POSITIVE_INFINITY,
   );
   const chunks: LiquidityToken[][] = [];
   for (let i = 0; i < unique.length; i += MAX_TOKENS) chunks.push(unique.slice(i, i + MAX_TOKENS));
+  return chunks;
+}
+
+export type LookupState = "loading" | "failed" | "ready";
+
+/**
+ * Where a token's answer stands: its request still on its way, refused (rate limit, a token the server doesn't know, offline) or
+ * answered. A token no request asked about reads as failed, so nothing claims it was never measured.
+ */
+export function lookupState(
+  chunks: readonly LiquidityToken[][],
+  answers: readonly { isPending: boolean; isError: boolean }[],
+  chain: ChainKey,
+  address: string,
+): LookupState {
+  const key = liquidityKey(chain, address);
+  const at = chunks.findIndex((c) => c.some((t) => liquidityKey(t.chain, t.address) === key));
+  const answer = answers[at];
+  if (!answer) return "failed";
+  return answer.isPending ? "loading" : answer.isError ? "failed" : "ready";
+}
+
+/**
+ * The last profile of each token of a long list (a picker's rows), 40 to a request, without queueing anything: a list scrolled past
+ * is not a request to measure every row, so a token never measured reads "Not measured". At the server's default buy size.
+ */
+export function useLiquidityLookup(tokens: readonly { chain: ChainKey; address: string }[]) {
+  const chunks = lookupChunks(tokens);
   const answers = useQueries({
     queries: chunks.map((list) => ({
       queryKey: [...qk.liquidity(list), "lookup"] as const,
@@ -98,8 +123,8 @@ export function useLiquidityLookup(tokens: readonly { chain: ChainKey; address: 
   });
   const byToken = new Map<string, LiquidityView>();
   for (const a of answers) for (const p of a.data?.profiles ?? []) byToken.set(liquidityKey(p.chain, p.token), p);
-  return {
-    profileOf: (chain: ChainKey, address: string): LiquidityView | undefined => byToken.get(liquidityKey(chain, address)),
-    loading: answers.some((a) => a.isPending),
-  };
+  return (chain: ChainKey, address: string): { profile: LiquidityView | undefined; state: LookupState } => ({
+    profile: byToken.get(liquidityKey(chain, address)),
+    state: lookupState(chunks, answers, chain, address),
+  });
 }

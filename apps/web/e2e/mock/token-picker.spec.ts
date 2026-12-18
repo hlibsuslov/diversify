@@ -51,8 +51,8 @@ test("token picker: the coin first, a stock from every issuer, three tokens adde
         name: `${t("pickers.dialog.stockGroup", { name: "NVIDIA", ticker: "NVDA" })} · ${tPlural("pickers.dialog.issuers", issuers)}`,
       });
     await expect(group(2).getByRole("option")).toHaveCount(2);
-    // Stocks sit under their kind; each row names its issuer and its measured grade.
-    await expect(kind("stock").getByRole("option")).toHaveCount(2);
+    // A search keeps the closest match first, with no kind headings; each row names its issuer and its measured grade.
+    await expect(kind("stock")).toHaveCount(0);
     await expect(pickerOption(group(2), "NVDAon")).toContainText(t("liquidity.ok"));
     await expect(pickerOption(group(2), "NVDAon")).toContainText("Ondo");
     await expect(pickerOption(group(2), "NVDAx")).toContainText("xStocks");
