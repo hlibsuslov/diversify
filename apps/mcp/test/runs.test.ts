@@ -85,6 +85,7 @@ describe("one-time run tools", () => {
     expect(result.structuredContent).toEqual({
       error: {
         code: "plan_changed",
+        dvfCode: null,
         kind: "rejected",
         category: "state",
         status: 409,

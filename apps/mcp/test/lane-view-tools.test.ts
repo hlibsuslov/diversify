@@ -1,0 +1,346 @@
+import { ERROR_CODES } from "@diversify/shared";
+import { describe, expect, it } from "vitest";
+import { connectServer, strategyFixture, textOf, walletFixture } from "./helpers.ts";
+
+// Every call goes through a real MCP server and client, so the SDK checks each result against the tool's outputSchema.
+
+const BSC_USDT = "0x55d398326f99059ff775485246999027b3197955";
+
+const laneStrategy = strategyFixture({
+  chain: "ethereum",
+  walletId: "w1",
+  lanes: [
+    { chain: "ethereum", walletId: "w1", address: walletFixture.address },
+    { chain: "bsc", walletId: "w_bsc", address: "0x3333333333333333333333333333333333333333" },
+  ],
+  state: {
+    pot: [],
+    potUsd: 12,
+    activeBasketId: "b1",
+    nextBasketAt: null,
+    nextRunAt: null,
+    lastBatchAt: null,
+    waitingReason: null,
+    lanes: [
+      { chain: "ethereum", potUsd: 12, owed: [] },
+      {
+        chain: "bsc",
+        potUsd: 3,
+        owed: [{ from: { chain: "ethereum", coin: "USDC" }, toChain: "bsc", usd: 4, minTransferUsd: 25, reason: "below the smallest transfer" }],
+      },
+    ],
+  },
+});
+
+function bridgeOp(over: Record<string, unknown> = {}) {
+  return {
+    id: "br1",
+    state: "RECOVERY_REQUIRED",
+    adapter: "relay",
+    kind: "lane",
+    strategyId: "s1",
+    mode: "live",
+    sourceChain: "ethereum",
+    destChain: "bsc",
+    sourceWalletId: "w1",
+    destWalletId: "w_bsc",
+    recipient: "0x3333333333333333333333333333333333333333",
+    sourceAsset: "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48",
+    destAsset: BSC_USDT,
+    amount: "25000000",
+    plan: {
+      adapter: "relay",
+      speed: "standard",
+      minFinalityThreshold: 2000,
+      maxFee: "100000",
+      minReceive: "24900000000000000000",
+      buy: null,
+      maxWaitSec: 1800,
+      lane: {
+        provider: "relay",
+        strategyId: "s1",
+        policyHash: "p".repeat(16),
+        quote: {
+          requestId: "q1",
+          outAmount: "24950000000000000000",
+          minOut: "24900000000000000000",
+          expiresAt: 1_800_000_000,
+          quotedAt: 1,
+          raw: { secret: "x" },
+        },
+      },
+    },
+    planHash: "h".repeat(32),
+    receivedAmount: null,
+    sourceTxs: [{ label: "deposit", hash: "0xabc", state: "confirmed" }],
+    destTxs: [],
+    sourceTxHash: "0xabc",
+    messageHash: null,
+    nonce: null,
+    destTxHash: null,
+    buyExecutionId: null,
+    deadlineAt: null,
+    note: "Relay did not fill the order in time",
+    error: "relay order expired",
+    dvfCode: "DVF-BRG-005",
+    resumeState: null,
+    createdBy: "engine",
+    approvedBy: null,
+    createdAt: "2026-12-18T10:00:00.000Z",
+    updatedAt: "2026-12-18T10:30:00.000Z",
+    ...over,
+  };
+}
+
+const usdcToken = { status: 404, body: { error: "not_found", message: "no" } };
+
+describe("list_strategy_lanes", () => {
+  it("names each lane's wallet, pot and what is owed to it, the own chain first", async () => {
+    const { client, calls } = await connectServer({
+      "GET /api/strategies/s1": { body: laneStrategy },
+      "GET /api/wallets": {
+        body: [walletFixture, { ...walletFixture, id: "w_bsc", chain: "bsc", address: "0x3333333333333333333333333333333333333333", label: "BSC lane" }],
+      },
+    });
+    const res = await client.callTool({ name: "list_strategy_lanes", arguments: { strategyId: "s1" } });
+    expect(res.isError, textOf(res)).toBeFalsy();
+    expect(calls.every((c) => c.method === "GET")).toBe(true);
+    const data = res.structuredContent as { lanes: Array<{ chain: string; primary: boolean; potUsd: number; owed: unknown[] }> };
+    expect(data.lanes.map((l) => [l.chain, l.primary, l.potUsd, l.owed.length])).toEqual([
+      ["ethereum", true, 12, 0],
+      ["bsc", false, 3, 1],
+    ]);
+    const text = textOf(res);
+    expect(text).toContain("2 lanes");
+    expect(text).toContain("owed $4.00 from USDC on Ethereum, moves from $25.00");
+  });
+
+  it("shows a strategy on one chain as one lane on its own wallet", async () => {
+    const { client } = await connectServer({ "GET /api/strategies/s1": { body: strategyFixture() }, "GET /api/wallets": { body: [walletFixture] } });
+    const res = await client.callTool({ name: "list_strategy_lanes", arguments: { strategyId: "s1" } });
+    const data = res.structuredContent as { lanes: Array<{ walletId: string; address: string; primary: boolean }> };
+    expect(data.lanes).toEqual([expect.objectContaining({ walletId: "w1", address: walletFixture.address, primary: true })]);
+  });
+});
+
+describe("lane transfers", () => {
+  const routes = {
+    "GET /api/crosschain/bridges": {
+      body: [
+        bridgeOp(),
+        bridgeOp({ id: "br0", state: "DELIVERED", kind: "manual", strategyId: null, error: null, dvfCode: null, createdAt: "2026-12-17T10:00:00.000Z" }),
+      ],
+    },
+    "GET /api/crosschain/bridges/br1": { body: bridgeOp() },
+    "GET /api/tokens/ethereum/0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48": usdcToken,
+  };
+
+  it("lists them newest first, filters open ones and says which wait for the owner", async () => {
+    const { client } = await connectServer(routes);
+    const all = await client.callTool({ name: "list_lane_transfers", arguments: {} });
+    expect((all.structuredContent as { transfers: Array<{ id: string }> }).transfers.map((t) => t.id)).toEqual(["br1", "br0"]);
+    const open = await client.callTool({ name: "list_lane_transfers", arguments: { openOnly: true, kind: "lane", strategyId: "s1" } });
+    const data = open.structuredContent as { total: number; transfers: Array<{ id: string; waitingForOwner: boolean; dvfCode: string }> };
+    expect(data.total).toBe(1);
+    expect(data.transfers[0]).toMatchObject({ id: "br1", waitingForOwner: true, dvfCode: "DVF-BRG-005" });
+    expect(textOf(open)).toContain("waits for the OWNER in the panel");
+    expect(textOf(open)).toContain("error DVF-BRG-005: «relay order expired»");
+  });
+
+  it("shows one in full without the provider's raw quote, with what its error means", async () => {
+    const { client } = await connectServer(routes);
+    const res = await client.callTool({ name: "get_lane_transfer", arguments: { transferId: "br1" } });
+    expect(res.isError).toBeFalsy();
+    const t = (res.structuredContent as { transfer: Record<string, unknown> }).transfer;
+    expect(t.quote).toEqual({ outAmount: "24950000000000000000", minOut: "24900000000000000000", expiresAt: 1_800_000_000 });
+    expect(JSON.stringify(res)).not.toContain("secret");
+    expect(t.errorMeaning).toMatchObject({ title: expect.any(String), action: expect.any(String) });
+    expect(textOf(res)).toContain("Only the owner can move it on, in the panel");
+  });
+
+  it("reports a missing transfer as a tool error", async () => {
+    const { client } = await connectServer({});
+    const res = await client.callTool({ name: "get_lane_transfer", arguments: { transferId: "nope" } });
+    expect(res.isError).toBe(true);
+    expect((res.structuredContent as { error: { category: string } }).error.category).toBe("not_found");
+  });
+
+  it("says what can move between chains and that the switch is the owner's", async () => {
+    const caps = {
+      enabled: false,
+      adapters: [
+        {
+          id: "cctp-v2",
+          asset: "USDC",
+          pairs: [
+            { from: "ethereum", to: "solana", supported: true, executable: false, reason: "Solana legs are plan-only" },
+            { from: "ethereum", to: "bsc", supported: false, executable: false, reason: null },
+          ],
+        },
+      ],
+    };
+    const { client } = await connectServer({ "GET /api/crosschain/capabilities": { body: caps } });
+    const res = await client.callTool({ name: "get_cross_chain_capabilities", arguments: {} });
+    expect(res.structuredContent).toEqual(caps);
+    expect(textOf(res)).toContain("OFF (only the owner turns it on");
+    expect(textOf(res)).toContain("Ethereum -> Solana: plan only");
+  });
+});
+
+describe("lookup_error_code", () => {
+  it("explains a code, classifies a text with secrets redacted, and lists the catalog", async () => {
+    const { client, calls } = await connectServer({});
+    const one = await client.callTool({ name: "lookup_error_code", arguments: { code: "DVF-BUY-001" } });
+    expect(textOf(one)).toMatch(/^DVF-BUY-001 No route for this token/);
+    const text = await client.callTool({
+      name: "lookup_error_code",
+      arguments: { text: "Jupiter quote failed (HTTP 400): No routes found via https://rpc.example/?api-key=abcdef0123456789" },
+    });
+    const classified = (text.structuredContent as { classified: { code: string; detail: string } }).classified;
+    expect(classified.code).toBe("DVF-BUY-001");
+    expect(classified.detail).not.toContain("abcdef0123456789");
+    const transfer = await client.callTool({ name: "lookup_error_code", arguments: { text: "No routes found", transfer: true } });
+    expect((transfer.structuredContent as { classified: { code: string } }).classified.code).toBe("DVF-BRG-001");
+    const all = await client.callTool({ name: "lookup_error_code", arguments: {} });
+    expect((all.structuredContent as { codes: unknown[] }).codes).toHaveLength(ERROR_CODES.length);
+    expect(calls).toEqual([]);
+  });
+
+  it("refuses an unknown code and both arguments at once", async () => {
+    const { client } = await connectServer({});
+    const unknown = await client.callTool({ name: "lookup_error_code", arguments: { code: "DVF-XYZ-999" } });
+    expect(unknown.isError).toBe(true);
+    expect(textOf(unknown)).toContain("not a known code");
+    const both = await client.callTool({ name: "lookup_error_code", arguments: { code: "DVF-BUY-001", text: "x" } });
+    expect(both.isError).toBe(true);
+  });
+});
+
+describe("strategy views", () => {
+  it("preview_next_split posts nothing to change and shows each token's share of the next batch", async () => {
+    const split = {
+      basketId: "b1",
+      catchUpBps: 10_000,
+      batchUsd: 10,
+      heldUsd: 90,
+      rows: [
+        { token: "0xa", symbol: "AAA", targetWeightBps: 5000, currentWeightBps: 3000, valueUsd: 27, nextShareBps: 10_000, inBasket: true, status: "under" },
+        { token: "0xb", symbol: null, targetWeightBps: 5000, currentWeightBps: 7000, valueUsd: 63, nextShareBps: 0, inBasket: true, status: "over" },
+      ],
+      batchesToTarget: 4,
+    };
+    const { client, calls } = await connectServer({ "POST /api/strategies/s1/next-split": { body: split } });
+    const res = await client.callTool({ name: "preview_next_split", arguments: { strategyId: "s1" } });
+    expect(calls[0]).toMatchObject({ method: "POST", path: "/api/strategies/s1/next-split", body: {} });
+    expect(res.structuredContent).toEqual(split);
+    expect(textOf(res)).toContain("- «AAA»: next 100.00% | target 50.00%, now 30.00%, held $27.00 (under)");
+    expect(textOf(res)).toContain("On target after about 4 batch(es).");
+  });
+
+  it("get_activity_trace follows a batch's money from its sources to each buy and its delivery", async () => {
+    const execution = {
+      id: "e1",
+      kind: "auto_buy",
+      mode: "live",
+      status: "skipped",
+      chain: "ethereum",
+      walletId: "w1",
+      depositId: null,
+      strategyId: "s1",
+      batchId: "bt1",
+      parentId: null,
+      assetIn: "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48",
+      assetOut: "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2",
+      amountIn: "10000000",
+      expectedOut: null,
+      minOut: null,
+      actualOut: null,
+      toAddress: null,
+      dex: null,
+      route: null,
+      priceImpactBps: null,
+      usdValue: 10,
+      txHash: null,
+      feeNative: null,
+      feeUsd: 0,
+      error: "Deferred: no route",
+      dvfCode: "DVF-BUY-001",
+      attempts: 1,
+      createdAt: "2026-12-18T00:00:00.000Z",
+      updatedAt: "2026-12-18T00:00:00.000Z",
+    };
+    const trace = {
+      batch: {
+        id: "bt1",
+        createdAt: "2026-12-18T00:00:00.000Z",
+        chain: "ethereum",
+        strategyId: "s1",
+        strategyName: "Weekly",
+        walletId: "w1",
+        walletLabel: null,
+        walletAddress: null,
+        basketId: "b1",
+        basketName: "Blue",
+        simulated: false,
+        totalUsd: 10,
+        plan: { legs: [], gasTopUp: null, cashKeptUsd: 0, feeEstimateUsd: 0.5 },
+      },
+      sources: [
+        {
+          id: "c1",
+          kind: "returned",
+          at: "2026-12-18T00:00:00.000Z",
+          asset: "native",
+          amount: "1000000000000000",
+          usdValue: 1,
+          deposit: null,
+          returnedFrom: "e0",
+          reason: "price moved",
+        },
+      ],
+      legs: [{ execution, priceUsd: null, delivery: { state: "cancelled", mode: "hold", address: null, label: null, execution: null, reason: "not bought" } }],
+      health: "failed",
+    };
+    const { client } = await connectServer({
+      "GET /api/activity/trace/e1": { body: trace },
+      "GET /api/tokens/ethereum/0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48": usdcToken,
+    });
+    const res = await client.callTool({ name: "get_activity_trace", arguments: { id: "e1" } });
+    expect(res.isError).toBeFalsy();
+    const data = res.structuredContent as { health: string; legs: Array<{ dvfCode: string; delivery: { state: string } }> };
+    expect(data.health).toBe("failed");
+    expect(data.legs[0]).toMatchObject({ dvfCode: "DVF-BUY-001", delivery: { state: "cancelled" } });
+    expect(textOf(res)).toContain("error DVF-BUY-001: «Deferred: no route»");
+    expect(textOf(res), textOf(res)).toContain("- returned 0.001 ETH ($1.00): «price moved»");
+  });
+
+  it("list_basket_changes says what each edit added, removed and reweighted", async () => {
+    const A = `0x${"a".repeat(40)}`;
+    const B = `0x${"b".repeat(40)}`;
+    const C = `0x${"c".repeat(40)}`;
+    const changes = [
+      {
+        id: 1,
+        basketId: "b1",
+        basketName: "Blue",
+        at: "2026-12-18T00:00:00.000Z",
+        before: [
+          { token: A, weightBps: 5000 },
+          { token: B, weightBps: 5000 },
+        ],
+        after: [
+          { token: A, weightBps: 6000 },
+          { token: C, weightBps: 4000 },
+        ],
+      },
+    ];
+    const { client, calls } = await connectServer({
+      "GET /api/strategies/s1": { body: strategyFixture() },
+      "GET /api/strategies/s1/basket-changes": { body: changes },
+    });
+    const res = await client.callTool({ name: "list_basket_changes", arguments: { strategyId: "s1", limit: 5 } });
+    expect(calls.find((c) => c.path.endsWith("basket-changes"))?.query).toEqual({ limit: "5" });
+    expect(textOf(res)).toContain(`+${C} 40.00%, -${B}, ${A} 50.00% -> 60.00%`);
+    expect((res.structuredContent as { changes: unknown[] }).changes).toHaveLength(1);
+  });
+});

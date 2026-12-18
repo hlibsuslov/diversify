@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { CallToolResult, ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
-import { BaseUnits, NATIVE, Token, Wallet, normalizeAsset, parseUnits, type ChainKey } from "@diversify/shared";
+import { BaseUnits, NATIVE, Token, UNKNOWN_ERROR_CODE, Wallet, errorCodeInfo, errorCodeOf, normalizeAsset, parseUnits, type ChainKey } from "@diversify/shared";
 import { DiversifyApiError, type DiversifyClient } from "./client.ts";
 import { nativeInfo, untrusted, UNTRUSTED_NOTE, UNTRUSTED_OPEN, type AssetInfo, type AssetLookup } from "./format.ts";
 
@@ -15,9 +15,15 @@ export interface ToolOutput {
   data: Record<string, unknown>;
 }
 
+/** API key scopes, least first: each includes the one before it (apps/server/src/api/http.ts apiKeyAllowed). */
+export const SCOPES = ["read", "control", "admin"] as const;
+export type Scope = (typeof SCOPES)[number];
+
 export interface ToolContext {
   api: DiversifyClient;
   resolveAssets: AssetResolver;
+  /** Told the key's scope whenever a tool reads it (get_permissions), so the server can show the tools that scope may use. */
+  onScope?: (scope: Scope) => void;
 }
 
 export interface Tool {
@@ -25,7 +31,11 @@ export interface Tool {
   title: string;
   description: string;
   inputSchema: Shape;
+  /** The shape of structuredContent on success; the SDK checks every result against it. */
+  outputSchema?: Shape;
   annotations: ToolAnnotations;
+  /** The least API key scope the server accepts for this tool. */
+  scope: Scope;
   /** Validates the arguments, runs the tool and maps every failure to an `isError` result. */
   call(rawArgs: unknown, ctx: ToolContext): Promise<CallToolResult>;
 }
@@ -35,7 +45,10 @@ export interface ToolDef<S extends Shape> {
   title: string;
   description: string;
   inputSchema: S;
+  outputSchema?: Shape;
   annotations: ToolAnnotations;
+  /** Default: "read" for a read-only tool, else "admin". */
+  scope?: Scope;
   run(args: z.output<z.ZodObject<S>>, ctx: ToolContext): Promise<ToolOutput>;
 }
 
@@ -70,17 +83,28 @@ export function errorCategory(kind: string, status: number | null): string {
 
 export function errorResult(
   message: string,
-  error: { code: string; kind?: string; status?: number | null; retryable?: boolean; nextAction?: string | null; nextRetryAt?: string | null } = {
+  error: {
+    code: string;
+    kind?: string;
+    status?: number | null;
+    retryable?: boolean;
+    nextAction?: string | null;
+    nextRetryAt?: string | null;
+    dvfCode?: string | null;
+  } = {
     code: "error",
   },
 ): CallToolResult {
+  const dvf = error.dvfCode ? errorCodeInfo(error.dvfCode) : null;
+  const meaning = dvf ? `\n${dvf.code} (${dvf.title}): ${dvf.action}` : "";
   const next = error.nextAction ? `\nNext: ${error.nextAction}` : "";
   return {
     isError: true,
-    content: [{ type: "text", text: withUntrustedNote(`${message}${next}`) }],
+    content: [{ type: "text", text: withUntrustedNote(`${message}${meaning}${next}`) }],
     structuredContent: {
       error: {
         code: error.code,
+        dvfCode: dvf?.code ?? null,
         kind: error.kind ?? error.code,
         category: errorCategory(error.kind ?? error.code, error.status ?? null),
         status: error.status ?? null,
@@ -91,6 +115,17 @@ export function errorResult(
       },
     },
   };
+}
+
+/**
+ * The public DVF code of a refusal the engine explained (a state or a check: vault locked, cross-chain off, fee limit), or null.
+ * Failures of the hop between this server and the API (auth, not found, network, the API's own 5xx) have no DVF code: those
+ * codes name the chain's RPC and outside providers, and reading "502" as an RPC outage would mislead.
+ */
+export function dvfCodeOf(error: DiversifyApiError): string | null {
+  if (error.kind !== "rejected" && error.kind !== "invalid") return null;
+  const code = errorCodeOf(error.message, error.code);
+  return code && code !== UNKNOWN_ERROR_CODE ? code : null;
 }
 
 export function issuesText(error: z.ZodError): string {
@@ -109,7 +144,9 @@ export function defineTool<S extends Shape>(def: ToolDef<S>): Tool {
     title: def.title,
     description: def.description,
     inputSchema: def.inputSchema,
+    ...(def.outputSchema ? { outputSchema: def.outputSchema } : {}),
     annotations: def.annotations,
+    scope: def.scope ?? (def.annotations.readOnlyHint ? "read" : "admin"),
     async call(rawArgs, ctx) {
       const parsed = schema.safeParse(rawArgs ?? {});
       if (!parsed.success) {
@@ -130,6 +167,7 @@ export function defineTool<S extends Shape>(def: ToolDef<S>): Tool {
             retryable: error.retryable,
             nextAction: error.nextAction,
             nextRetryAt: error.nextRetryAt,
+            dvfCode: dvfCodeOf(error),
           });
         }
         if (error instanceof ToolError) return errorResult(error.message, { code: "invalid_input", nextAction: error.nextAction });
@@ -148,6 +186,8 @@ export const ADDS: ToolAnnotations = { readOnlyHint: false, destructiveHint: fal
 export const CHANGES: ToolAnnotations = { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false };
 /** Changes something but can be repeated or undone without loss. */
 export const SAFE_WRITE: ToolAnnotations = { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false };
+/** Signs and sends transactions to a chain (in live mode, real funds): reaches beyond the engine. */
+export const SPENDS: ToolAnnotations = { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true };
 
 // ---------- asset lookup (symbols and decimals for readable amounts) ----------
 

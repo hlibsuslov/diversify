@@ -56,6 +56,14 @@ const READ_TOOLS = [
   "preview_chain_lanes",
   "recommend_asset_placement",
   "get_liquidity",
+  "list_strategy_lanes",
+  "list_lane_transfers",
+  "get_lane_transfer",
+  "get_cross_chain_capabilities",
+  "lookup_error_code",
+  "preview_next_split",
+  "get_activity_trace",
+  "list_basket_changes",
 ];
 const CONTROL_TOOLS = ["set_strategy_enabled", "emergency_stop"];
 const ADMIN_TOOLS = [
@@ -108,6 +116,28 @@ describe("tool catalog", () => {
     }
     for (const name of ["create_strategy", "create_basket", "derive_wallet", "simulate_deposit"]) {
       expect(tool(name).annotations).toMatchObject({ readOnlyHint: false, destructiveHint: false });
+    }
+  });
+
+  it("states all four hints on every tool, and marks the tools that sign as reaching beyond the engine", () => {
+    for (const t of tools) {
+      for (const hint of ["readOnlyHint", "destructiveHint", "idempotentHint", "openWorldHint"] as const) {
+        expect(typeof t.annotations[hint], `${t.name} ${hint}`).toBe("boolean");
+      }
+      if (/^(get|list|preview|inspect|lookup|analyze|compare|recommend|quote|search|preflight)_/.test(t.name)) {
+        expect(t.annotations.readOnlyHint, t.name).toBe(true);
+      }
+    }
+    for (const name of ["run_strategy_now", "execute_run"]) expect(tool(name).annotations).toMatchObject({ destructiveHint: true, openWorldHint: true });
+    expect(tool("execute_run").annotations.idempotentHint).toBe(true);
+  });
+
+  it("states the least scope the server accepts for every tool", () => {
+    // replan_strategy: the dry run is open to every key, applying it is checked by the server; refresh_token_analysis is open to every key.
+    const readScope = new Set([...READ_TOOLS, "replan_strategy"]);
+    for (const t of tools) {
+      const expected = readScope.has(t.name) ? "read" : CONTROL_TOOLS.includes(t.name) ? "control" : "admin";
+      expect(t.scope, t.name).toBe(expected);
     }
   });
 
@@ -827,7 +857,7 @@ describe("over the MCP protocol", () => {
     expect((denied.content as Array<{ text: string }>)[0]?.text).toContain("Authentication failed");
   });
 
-  it("serves the guide resource and both prompts", async () => {
+  it("serves the guide resource and the prompts", async () => {
     const { client } = await connect({});
 
     const { resources } = await client.listResources();
@@ -836,7 +866,7 @@ describe("over the MCP protocol", () => {
     expect((guide.contents[0] as { text: string }).text).toContain("What no key can ever do");
 
     const { prompts } = await client.listPrompts();
-    expect(prompts.map((p) => p.name).sort()).toEqual(["design_strategy", "review_portfolio"]);
+    expect(prompts.map((p) => p.name).sort()).toEqual(["design_strategy", "diagnose_failure", "review_lanes", "review_portfolio"]);
     expect(prompts.find((p) => p.name === "design_strategy")?.arguments?.map((a) => a.name)).toEqual(["budgetPerDeposit", "chains", "goals"]);
 
     const design = await client.getPrompt({ name: "design_strategy", arguments: { budgetPerDeposit: "10 USD", chains: "solana, bsc" } });
