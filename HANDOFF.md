@@ -156,6 +156,36 @@
 
 **Что дальше**
 - Ревью и merge владельцем. Если другая ветка тоже добавит миграцию v21 — перенумеровать при слиянии.
+## 2026-12-19 02:20 — Claude Code (Opus 5.5), `feat/basket-screen`: правки по ревью PR #79, в ветку влита исправленная #74
+
+**Что сделано**
+- В `feat/basket-screen` влита исправленная `feat/asset-picker` (merge: force-push запрещён правами, rebase не публиковался).
+- «Test networks» раскрыт всегда, пока сеть корзины тестовая (и когда черновик восстановлен уже после открытия окна).
+- У сохранённой корзины сеть — `fieldset` с подписью «Chain», «Fixed once the basket exists» читается как её описание.
+- `basket-networks.spec.ts`: черновик на симуляторе открывается с раскрытым «Test networks»; ожидания без `isVisible().catch()`.
+- Проверки: biome ci, typecheck, web 891, e2e mock+mobile 222/222 (до перехода на fieldset; после — basket-networks и mobile 13/13).
+- Сервер не менялся. В `docs/tasks/QUESTIONS.md`: смена сети сохранённой корзины через `PUT /api/baskets/:id`; сеть первой против
+  ADR 0002.
+
+**Что дальше**
+- Merge #74, затем #79 — решение владельца.
+
+**Открытые вопросы**
+- Два вопроса выше в QUESTIONS.md.
+
+## 2026-12-19 00:40 — Claude Code (Opus 5.5), `feat/basket-screen` (поверх `feat/asset-picker`, PR #74): экран создания корзины (#66)
+
+**Что сделано**
+- Сеть корзины — не выпадающий список, а выбор на виду (`basket-chain-field.tsx`): Ethereum, BNB Chain, Solana сегментами;
+  Sepolia, BSC Testnet, Solana Devnet и симулятор — под свёрнутым «Test networks» (раскрыт, только если сеть корзины тестовая).
+  У сохранённой корзины сеть показана текстом «· Fixed once the basket exists», выбора нет.
+- Порядок формы: имя и сектор, сеть, веса, описание (необязательное — в конце). Смена сети, как раньше, очищает токены строк.
+- e2e: новый `basket-networks.spec.ts`, проверка 360 px в `mobile.spec.ts`; выбор сети в `token-picker`, `issuer-fallbacks`,
+  `real/owner.spec.ts` переведён на радиокнопки.
+- Скриншоты: `docs/media/basket-screen/`.
+
+**Что дальше**
+- После merge #74 — переоткрыть этот PR на main без промежуточных коммитов (или merge по порядку).
 ## 2026-12-19 01:30 — Claude Code (Opus 5.5), `feat/asset-picker`: правки по ревью PR #74
 
 **Что сделано**

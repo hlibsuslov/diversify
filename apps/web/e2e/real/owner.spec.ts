@@ -66,8 +66,9 @@ test("owner: sign-in, vault, strategy, deposits, emergency stop, lock and sign-o
       .click();
     const dialog = page.getByRole("dialog", { name: t("baskets.dialog.newTitle") });
     await dialog.getByRole("textbox", { name: t("baskets.dialog.name") }).fill(BASKET);
-    await dialog.getByRole("combobox", { name: t("baskets.dialog.chain") }).click();
-    await page.getByRole("option", { name: "Simulator" }).click();
+    // The simulator is a test network: folded away under the main networks.
+    await dialog.getByRole("button", { name: t("baskets.dialog.testNetworks") }).click();
+    await dialog.getByRole("radio", { name: "Simulator" }).click();
     await pickToken(page, basketRow(dialog, 1), "mBTC");
     await pickToken(page, basketRow(dialog, 2), "mETH");
     await dialog.getByRole("button", { name: t("baskets.dialog.create") }).click();

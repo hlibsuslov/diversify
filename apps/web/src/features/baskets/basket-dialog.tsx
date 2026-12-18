@@ -18,23 +18,21 @@ import { Button } from "@/components/ui/button";
 import { Field, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Slider } from "@/components/ui/slider";
 import { Textarea } from "@/components/ui/textarea";
-import { ChainLabel } from "@/components/common/chain-icon";
 import { ConfirmDialog } from "@/components/common/confirm-dialog";
 import { DraftNotice, DraftStatusLine } from "@/components/common/draft-notice";
 import { LiquidityChip } from "@/components/common/liquidity-chip";
 import { Modal } from "@/components/common/modal";
 import { TokenPicker } from "@/components/common/token-picker";
 import { AssetPicker } from "@/components/common/asset-picker";
+import { BasketChainField } from "./basket-chain-field";
 import { StockBadges } from "@/components/common/stock-badges";
 import { useSaveBasket } from "@/hooks/use-baskets";
 import { loadDraft, useDraftAutosave, useDraftScope } from "@/hooks/use-form-draft";
 import { useLiquidity } from "@/hooks/use-liquidity";
 import { useTokensOnChains } from "@/hooks/use-tokens";
 import { chainShortName } from "@/features/wallets/chain-names";
-import { ORDERED_CHAIN_KEYS } from "@/lib/chains";
 import { draftNoticeState, NEW_BASE, stableJson } from "@/lib/drafts";
 import { formatPct } from "@/lib/format";
 import { useT } from "@/lib/i18n";
@@ -265,6 +263,14 @@ function Editor({ target, sectors, onClose }: { target: BasketTarget; sectors: s
     return i < 0 ? key : rowName(rows[i]!, i);
   });
 
+  /** Tokens belong to one chain: on another chain the rows keep their shares and lose their tokens. */
+  function chooseChain(next: ChainKey) {
+    if (next === chain) return;
+    touch();
+    setReleased([]);
+    setForm((f) => ({ ...f, chain: next, rows: f.rows.map((x) => (x.token === CASH ? x : { token: "", bps: x.bps, pinned: x.pinned })) }));
+  }
+
   /** An option of the asset finder joins the basket; on a chain other than the basket's own, the row names it. */
   const addFound = (option: PlacementOption) => {
     setFinding(false);
@@ -341,57 +347,6 @@ function Editor({ target, sectors, onClose }: { target: BasketTarget; sectors: s
                 />
               </Field>
               <Field className="gap-1.5">
-                <FieldLabel htmlFor="b-chain" className={LABEL}>
-                  {t("baskets.dialog.chain")}
-                </FieldLabel>
-                <Select
-                  value={chain}
-                  disabled={Boolean(editing)}
-                  onValueChange={(v) => {
-                    // Tokens belong to one chain: the rows keep their shares and lose their tokens.
-                    touch();
-                    setReleased([]);
-                    setForm((f) => ({
-                      ...f,
-                      chain: v as ChainKey,
-                      rows: f.rows.map((x) => (x.token === CASH ? x : { token: "", bps: x.bps, pinned: x.pinned })),
-                    }));
-                  }}
-                >
-                  <SelectTrigger id="b-chain" size="xl" className="w-full" aria-describedby={editing ? "b-chain-hint" : undefined}>
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectGroup>
-                      {ORDERED_CHAIN_KEYS.map((k) => (
-                        <SelectItem key={k} value={k}>
-                          <ChainLabel chain={k} short />
-                        </SelectItem>
-                      ))}
-                    </SelectGroup>
-                  </SelectContent>
-                </Select>
-                {editing && (
-                  <p id="b-chain-hint" className="text-xs text-muted-foreground">
-                    {t("baskets.dialog.chainFixed")}
-                  </p>
-                )}
-              </Field>
-              <Field className="gap-1.5 sm:col-span-2">
-                <FieldLabel htmlFor="b-desc" className={LABEL}>
-                  {t("baskets.dialog.descriptionLabel")}
-                </FieldLabel>
-                <Textarea
-                  id="b-desc"
-                  rows={2}
-                  value={description}
-                  maxLength={300}
-                  onChange={(e) => patch({ description: e.target.value })}
-                  placeholder={t("baskets.dialog.optional")}
-                  className="max-h-40 min-h-11"
-                />
-              </Field>
-              <Field className="gap-1.5">
                 <FieldLabel htmlFor="b-sector" className={LABEL}>
                   {t("baskets.dialog.sector")}
                 </FieldLabel>
@@ -412,6 +367,7 @@ function Editor({ target, sectors, onClose }: { target: BasketTarget; sectors: s
                 </datalist>
               </Field>
             </div>
+            <BasketChainField chain={chain} fixed={Boolean(editing)} onChange={chooseChain} />
 
             <section className="flex flex-col gap-3" aria-labelledby="b-alloc" aria-describedby="b-alloc-hint">
               {/* The total stays in view while a long basket scrolls under it. */}
@@ -677,6 +633,20 @@ function Editor({ target, sectors, onClose }: { target: BasketTarget; sectors: s
                 </>
               )}
             </section>
+            <Field className="gap-1.5">
+              <FieldLabel htmlFor="b-desc" className={LABEL}>
+                {t("baskets.dialog.descriptionLabel")}
+              </FieldLabel>
+              <Textarea
+                id="b-desc"
+                rows={2}
+                value={description}
+                maxLength={300}
+                onChange={(e) => patch({ description: e.target.value })}
+                placeholder={t("baskets.dialog.optional")}
+                className="max-h-40 min-h-11"
+              />
+            </Field>
           </FieldGroup>
         </div>
       </Modal>
