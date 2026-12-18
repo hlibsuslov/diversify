@@ -8,6 +8,7 @@ import {
   basketDiffIsEmpty,
   DestinationIcon,
   destinationImageProblem,
+  destinationOn,
   CASH,
   catchUpOf,
   CHAINS,
@@ -1795,6 +1796,16 @@ const saveStrategy = (existing: Strategy | undefined, body: Json): Strategy => {
       "wallet_locked",
       "This strategy already has deposits or trades on its address, so it can't move to another one. Create a new strategy for that address; this one keeps its history.",
     );
+  // Same rule as the server: a strategy that forwards needs an address for every chain family its baskets buy on.
+  const basketIds: string[] = body.allocation?.mode === "rotation" ? body.allocation.basketIds : [body.allocation?.basketId];
+  const chains = [...new Set([w.chain, ...basketIds.flatMap((id) => basketChains(find(db.baskets, id, "Basket")))])];
+  for (const chain of body.destination?.mode === "forward" ? chains : [])
+    if (!destinationOn(body.destination, w.chain, chain))
+      throw new MockHttpError(
+        400,
+        "bad_destination",
+        `A strategy that forwards what it buys needs an address for every chain family its basket buys on: add one for ${CHAINS[chain].name}`,
+      );
   const now = new Date().toISOString();
   const state = existing?.state ?? seed.emptyState();
   // As the server stores it: the speed decides (rebalance alone is mapped; neither is 0 when new, unchanged on an edit),
