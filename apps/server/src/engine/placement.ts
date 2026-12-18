@@ -1,0 +1,210 @@
+import {
+  CHAINS,
+  COMMODITY_ALIASES,
+  COMMODITY_TOKENS,
+  DEFAULT_PLACEMENT_RULES,
+  NATIVE,
+  TokenQuery,
+  TRUSTED_STOCK_PROVIDERS,
+  assetKindOf,
+  bridgedByName,
+  commodityToken,
+  fundingPctOf,
+  laneRoutes,
+  normalizeAsset,
+  placementQuote,
+  placementReason,
+  rankPlacements,
+  type AssetKind,
+  type ChainKey,
+  type Placement,
+  type PlacementCandidate,
+  type PlacementRequest,
+  type Token,
+} from "@diversify/shared";
+import type { ChainRegistry } from "../chains/registry.ts";
+import type { Store } from "../db/store.ts";
+import { FRESH_MS, type LiquidityWatch } from "./liquidity-watch.ts";
+import type { PriceService } from "./prices.ts";
+import { representationsOf } from "./representations.ts";
+import { lastTradability } from "./tradability.ts";
+
+/**
+ * Gathers the inputs of an asset placement (packages/shared/src/placement.ts): every token of the asked asset in the catalog, by
+ * issuer and chain, with the last executable quote, the pools, each chain's network fee now and what bringing the money there
+ * costs. Read-only: quotes are the last assessments (get_tradability makes new ones), nothing is sent.
+ */
+
+export class PlacementError extends Error {
+  readonly code: string;
+  readonly nextAction: string;
+  constructor(code: string, message: string, nextAction: string) {
+    super(message);
+    this.name = "PlacementError";
+    this.code = code;
+    this.nextAction = nextAction;
+  }
+}
+
+export interface PlacementDeps {
+  store: Store;
+  chains: Pick<ChainRegistry, "get" | "enabled">;
+  prices: Pick<PriceService, "valueUsd">;
+  /** Options with no quote, or an old one, are queued for a measurement (check on view). */
+  liquidity?: Pick<LiquidityWatch, "enqueue">;
+  now?: () => Date;
+}
+
+interface Resolved {
+  kind: AssetKind;
+  underlying: string | null;
+  name: string | null;
+  tokens: { token: Token; native: boolean | null; verified: boolean; issuer: string | null }[];
+}
+
+function stockIssuerVerified(t: Token): boolean {
+  return t.stock !== null && (TRUSTED_STOCK_PROVIDERS as readonly string[]).includes(t.stock.provider);
+}
+
+function resolve(store: Store, req: PlacementRequest): Resolved {
+  const fromToken = (t: Token) => {
+    const pinned = commodityToken(t.chain, t.address);
+    if (pinned) return { token: t, native: pinned.native, verified: true, issuer: pinned.issuer };
+    if (t.stock) return { token: t, native: true, verified: stockIssuerVerified(t) || t.verified, issuer: t.stock.provider };
+    // Crypto: issuance is not known from any verified source yet; a bridge's own name on the token still marks it a copy.
+    return { token: t, native: bridgedByName(t.name) ? false : null, verified: t.verified, issuer: null };
+  };
+
+  // A commodity: the issuers' pinned tokens on every chain, and whatever else the catalog ties to them (bridged copies: not native).
+  const commodity = req.query
+    ? COMMODITY_ALIASES[req.query.trim().toUpperCase()]
+    : req.chain && req.token
+      ? commodityToken(req.chain, req.token)?.underlying
+      : undefined;
+  if (commodity) {
+    const tokens: Resolved["tokens"] = [];
+    const seen = new Set<string>();
+    const add = (r: Resolved["tokens"][number]) => {
+      const key = `${r.token.chain}:${normalizeAsset(r.token.chain, r.token.address)}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      tokens.push(r);
+    };
+    const held = COMMODITY_TOKENS.filter((x) => x.underlying === commodity).flatMap((c) => {
+      const t = store.getToken(c.chain, c.address);
+      return t ? [{ c, t }] : [];
+    });
+    // Pinned first: an address the issuer published keeps its pinned values over what a catalog match says about it.
+    for (const { t } of held) add(fromToken(t));
+    for (const { c, t } of held) {
+      for (const other of store.sameAssetElsewhere(t)) {
+        const o = store.getToken(other.chain, other.address);
+        if (o) add({ token: o, native: false, verified: o.verified, issuer: c.issuer });
+      }
+    }
+    if (tokens.length === 0)
+      throw new PlacementError(
+        "not_in_catalog",
+        `No ${commodity} token is in the catalog`,
+        "Import the issuer's token first (import_token), e.g. XAUt on Ethereum.",
+      );
+    return { kind: "commodity", underlying: commodity, name: COMMODITY_TOKENS.find((c) => c.underlying === commodity)?.name ?? null, tokens };
+  }
+
+  // One token named by address: its asset's other tokens with it.
+  if (req.chain && req.token) {
+    const t = store.getToken(req.chain, normalizeAsset(req.chain, req.token));
+    if (!t)
+      throw new PlacementError("not_in_catalog", `That token is not in the catalog of ${CHAINS[req.chain].name}`, "Find it with search_tokens, or import it.");
+    if (t.stock) return resolve(store, { ...req, chain: undefined, token: undefined, query: t.stock.ticker });
+    const others = store.sameAssetElsewhere(t).flatMap((o) => store.getToken(o.chain, o.address) ?? []);
+    return { kind: "crypto", underlying: t.symbol, name: t.name, tokens: [t, ...others].map(fromToken) };
+  }
+
+  const q = (req.query ?? "").trim();
+  const group = representationsOf(store, q).find((g) => g.underlying === q.toUpperCase()) ?? representationsOf(store, q)[0];
+  if (group) {
+    const tokens = group.representations.flatMap((r) => store.getToken(r.chain as ChainKey, r.address) ?? []).map(fromToken);
+    const first = tokens[0]?.token;
+    return { kind: first ? assetKindOf(first) : "stock", underlying: group.underlying, name: group.name, tokens };
+  }
+
+  // Crypto by symbol: only a verified, ranked token, then its deployments by CoinGecko id. Never every token with that symbol.
+  const page = store.queryTokens(TokenQuery.parse({ q, assetClass: "crypto", verified: true, limit: 20, relevance: true }));
+  const hit =
+    page.items.find((t) => t.symbol.toUpperCase() === q.toUpperCase() && t.rank !== null) ?? page.items.find((t) => t.symbol.toUpperCase() === q.toUpperCase());
+  if (!hit)
+    throw new PlacementError("not_found", `Nothing in the catalog matches ${q}`, "Search the catalog (search_tokens), or name the token by chain and address.");
+  const others = store.sameAssetElsewhere(hit).flatMap((o) => store.getToken(o.chain, o.address) ?? []);
+  return { kind: "crypto", underlying: hit.symbol, name: hit.name, tokens: [hit, ...others].map(fromToken) };
+}
+
+export async function previewPlacement(deps: PlacementDeps, req: PlacementRequest): Promise<Placement> {
+  const now = (deps.now?.() ?? new Date()).toISOString();
+  const settings = deps.store.getSettings();
+  const rules = { ...DEFAULT_PLACEMENT_RULES, ...req.rules };
+  const maxFeePct = req.maxFeePct ?? 2;
+  const resolved = resolve(deps.store, req);
+  const notes: string[] = [];
+
+  const chains = [...new Set(resolved.tokens.map((t) => t.token.chain))];
+  const networkFeeUsd: Partial<Record<ChainKey, number | null>> = {};
+  for (const chain of chains) {
+    if (!deps.chains.enabled(chain)) continue;
+    const driver = deps.chains.get(chain);
+    const swap = await driver.estimateSwapFee("standard").catch(() => null);
+    const approval = driver.estimateApprovalFee ? await driver.estimateApprovalFee("standard").catch(() => null) : 0n;
+    if (swap === null || approval === null) {
+      networkFeeUsd[chain] = null;
+      continue;
+    }
+    networkFeeUsd[chain] = await deps.prices.valueUsd(chain, NATIVE, swap + approval).catch(() => null);
+  }
+
+  const routes = laneRoutes((c) => deps.chains.enabled(c));
+  const fundingPct: Partial<Record<ChainKey, number | null>> = {};
+  for (const chain of chains) {
+    if (!req.deposit) fundingPct[chain] = 0;
+    else fundingPct[chain] = fundingPctOf(routes, req.deposit, chain, req.buyUsd, settings.crossChain.maxBridgeFeePct);
+  }
+  if (!req.deposit) notes.push("Where the money lands wasn't given: moving it between chains is not counted.");
+  else if (!routes.some((r) => r.from.chain !== r.to.chain && r.executable))
+    notes.push("Moving money between chains is priced, not run by this engine yet: buying on another chain needs a deposit there.");
+
+  const candidates: PlacementCandidate[] = resolved.tokens.map(({ token: t, native, verified, issuer }) => ({
+    chain: t.chain,
+    address: normalizeAsset(t.chain, t.address),
+    symbol: t.symbol,
+    issuer,
+    kind: assetKindOf(t),
+    verified,
+    native,
+    halted: t.stock?.halted ?? false,
+    chainEnabled: deps.chains.enabled(t.chain),
+    liquidityUsd: t.market?.liquidityUsd ?? null,
+    poolsUsd: t.market?.poolsUsd ?? null,
+    quote: placementQuote(lastTradability(deps.store, t.chain, t.address), req.buyUsd),
+  }));
+  // Check on view: an option nobody quoted lately is measured now, behind real buys, so the next look has numbers.
+  let measuring = 0;
+  for (const c of candidates) {
+    const old = c.quote === null || Date.parse(now) - Date.parse(c.quote.checkedAt) > FRESH_MS;
+    if (!old || !deps.liquidity) continue;
+    const queued = deps.liquidity.enqueue({ chain: c.chain, address: c.address, buyUsd: req.buyUsd });
+    if (queued === "queued" || queued === "waiting") measuring++;
+  }
+  const options = rankPlacements(candidates, { buyUsd: req.buyUsd, maxFeePct, now, rules, networkFeeUsd, fundingPct });
+  if (options.some((o) => o.checks.some((c) => c.code === "assessed" && c.ok === null)))
+    notes.push(`Assess the options marked unknown (get_tradability at $${req.buyUsd}): quotes, not pools, decide.`);
+  if (measuring > 0) notes.push(`${measuring} option${measuring === 1 ? " is" : "s are"} being measured now: ask again in a minute or two.`);
+  return {
+    kind: resolved.kind,
+    underlying: resolved.underlying,
+    name: resolved.name,
+    buyUsd: req.buyUsd,
+    rules,
+    options,
+    reason: placementReason(options),
+    notes,
+  };
+}

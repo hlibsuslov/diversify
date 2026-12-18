@@ -1,7 +1,12 @@
 import { UNTRUSTED_NOTE } from "../src/format.ts";
 import { vi } from "vitest";
 import { createClient, type DiversifyClient } from "../src/client.ts";
-import { createTools } from "../src/tools.ts";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { createToolContext, createTools, registerTools } from "../src/tools.ts";
+import { registerPrompts } from "../src/prompts.ts";
+import { registerResources } from "../src/resources.ts";
 
 export interface RecordedCall {
   method: string;
@@ -176,6 +181,23 @@ export function tool(name: string) {
   return found;
 }
 
-export const textOf = (result: { content: unknown }) => (result.content as Array<{ text: string }>)[0]?.text ?? "";
+export const textOf = (result: unknown) => (result as { content: Array<{ text: string }> }).content[0]?.text ?? "";
 /** Tool text that carries untrusted values ends with the one-line warning. */
 export const noted = (text: string) => `${text}\n${UNTRUSTED_NOTE}`;
+
+/**
+ * A real MCP server (tools, resources, prompts) on the fake API, and a client connected to it in memory: calls go through the SDK,
+ * which checks inputs and every result against the tool's outputSchema.
+ */
+export async function connectServer(routes: Record<string, Handler>) {
+  const { api, calls } = fakeApi(routes);
+  const server = new McpServer({ name: "diversify", version: "test" });
+  const ctx = createToolContext(api);
+  const applyScope = registerTools(server, ctx);
+  registerResources(server, ctx);
+  registerPrompts(server);
+  const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
+  const client = new Client({ name: "test", version: "0.0.0" });
+  await Promise.all([server.connect(serverSide), client.connect(clientSide)]);
+  return { client, calls, applyScope };
+}

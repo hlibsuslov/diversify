@@ -117,6 +117,8 @@ Adding a chain = implementing this interface and registering it.
 
 Moving USDC between chains (the read-only route planner, and bridge operations through Circle's CCTP) is a separate, owner-gated
 layer on top of the drivers: off by default, one persisted state machine per transfer. See [CROSS_CHAIN.md](CROSS_CHAIN.md).
+A basket spread over several chains (one strategy, one pot, money moved between its own wallets in batches) is planned in
+[CHAIN_LANES.md](CHAIN_LANES.md); today only its read-only preview exists.
 
 Drivers must:
 - return deterministic deposit ids (tx hash + log index) for the same scan range;
@@ -204,7 +206,8 @@ route, not tradable, thin pool, price impact, premium, no reference price, halt,
 check and keeps its weight (it is owed what it missed), and a buy of it already planned goes back without a quote.
 Reasons of the strategy or wallet (fee limit, caps, gas, recipient) pause the strategy instead. Rate limits and outages
 retry with a 30 s jittered backoff; after five attempts the money goes back. 30 buys in an hour with none confirmed pause
-the strategy (retry storm). Once a transaction is `signed` or `submitted`, an error keeps the status and tracking goes on.
+the strategy (retry storm); on a strategy with lanes (`CHAIN_LANES.md`) a pause and a storm belong to the lane they happened on, and only the
+daily cap pauses every lane. Once a transaction is `signed` or `submitted`, an error keeps the status and tracking goes on.
 The books can be checked at any time: `GET /api/diagnostics/reconciliation`, `pnpm cli reconcile`.
 
 ### One deposit, from detection to delivery

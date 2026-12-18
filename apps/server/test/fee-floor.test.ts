@@ -585,6 +585,40 @@ describe('maxAssetsPerBuy "all" and the adaptive mode: every token keeps its sha
     expect(b.report.balanced).toBe(true);
   });
 
+  it("a token whose last buy was too small for the price check is kept for until it reaches the size that check passes", async () => {
+    issueFees();
+    const w = await wallet();
+    const s = await strategy(w, { maxAssetsPerBuy: "all", executionMode: "adaptive" });
+    // AAVE's last buy came back: the route's fixed cost made it fail the price check; about $5 would pass. Its wait is over.
+    app.executor.health.recordFailure(
+      "mock",
+      AAVE!,
+      { code: "independent_price", class: "market", reason: "Quote pays $0.39 for $0.44", detail: { minUsd: 5 } },
+      Date.now() - 6 * 3_600_000,
+    );
+    // $14.40: AAVE's $3.24 share is worth its fee but not the $5 the check needs: kept for it, not tried again.
+    const first = await deposit(w, mUSD, usd(14.4));
+    expect(first.map((e) => e.assetOut)).not.toContain(AAVE);
+    expect(keptFor(s.id, AAVE!)).toBe(usd(3.24));
+    await driveAll(first);
+    await app.scheduler.tick();
+    const pendingAave = app.store
+      .listExecutions({ kind: "auto_buy", status: "pending", limit: 100, offset: 0 })
+      .items.filter((e) => e.strategyId === s.id && e.assetOut === AAVE);
+    expect(pendingAave).toEqual([]);
+    // +$10: its share ($2.25) joins what is kept ($5.49 in all): now worth the check, it is bought once.
+    const second = await deposit(w, mUSD, usd(10));
+    await driveAll(second);
+    await app.scheduler.tick();
+    const aave = app.store.listExecutions({ kind: "auto_buy", limit: 100, offset: 0 }).items.filter((e) => e.strategyId === s.id && e.assetOut === AAVE);
+    expect(aave).toHaveLength(1);
+    expect(BigInt(aave[0]!.amountIn)).toBe(usd(3.24) + usd(2.25));
+    // A confirmed buy clears the floor: the tests after this one see AAVE as any other token.
+    expect(await app.executor.drive(aave[0]!.id)).toMatchObject({ status: "confirmed" });
+    expect(app.store.getAssetStatus("mock", AAVE!)).toMatchObject({ state: "available", detail: null });
+    expect(books(s.id).unexplained).toBe(0n);
+  });
+
   it("a token the batch buys anyway takes the money kept for it along, and no extra swap is made", async () => {
     issueFees();
     const w = await wallet();
@@ -689,7 +723,12 @@ describe("execution mode on strategies: new ones adaptive, older ones as they we
   it("the fingerprint of a strategy that uses neither new setting is the one the previous version computed", async () => {
     const { createHash } = await import("node:crypto");
     const w = await wallet();
-    const s = await strategy(w, { executionMode: "instant", maxAssetsPerBuy: 5 });
+    // The older stock rules named outright: a strategy that names no policy now starts on ANY_TIME_DEX, a new setting.
+    const s = await strategy(w, {
+      executionMode: "instant",
+      maxAssetsPerBuy: 5,
+      stockRules: { tradingHours: "market_hours", maxPremiumPct: 2, closedMarket: "wait" },
+    });
     const row = app.store.getStrategy(s.id)!;
     // The previous version's recipe, written out: keys sorted, token and weight alone per basket item, no execution mode.
     const canonical = (v: unknown): string => {

@@ -1193,14 +1193,15 @@ describe("the closed stock market, by the strategy's explicit policy", () => {
     }
   };
 
-  it("'wait' (the default): on Saturday stock buys wait for Monday's open, their money kept for them", async () => {
+  it("'wait' (the default): on Saturday stock buys wait for the next priced session (Sunday's overnight, 20:00 New York), their money kept for them", async () => {
     const w = await setupWallet();
     const s = await techFuture20(w.id, { maxPriceImpactBps: 300 }); // tradingHours "any", closedMarket "wait"
     fridayCloses();
     vi.setSystemTime(SATURDAY);
     const done = await driveAll((await depositUsdt(w, DEPOSIT)).filter((e) => e.assetOut === tokenOf("AAPL")));
     expect(done[0]!.error).toMatch(/the US market is closed and the last close is not a current price/);
-    expect(app.store.getAssetStatus("mock", tokenOf("AAPL"))!.nextCheckAt).toBe(Date.parse("2026-12-21T14:30:00Z"));
+    // The issuer prices the share 24/5: its overnight quote (counted while it moves) is the first current price after the weekend.
+    expect(app.store.getAssetStatus("mock", tokenOf("AAPL"))!.nextCheckAt).toBe(Date.parse("2026-12-21T01:00:00Z"));
     expect(app.store.openCredits(s.id).find((c) => c.reservedFor === tokenOf("AAPL"))?.amount).toBe("190000");
   });
 

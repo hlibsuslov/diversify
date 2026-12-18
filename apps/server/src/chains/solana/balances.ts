@@ -103,3 +103,23 @@ export function receivedAmount(meta: BalanceMeta, owner: string, asset: string, 
   }
   return total > 0n ? total : 0n;
 }
+
+/**
+ * Why a transaction does not spend exactly `amount` of `mint` from `owner` (null when it does): the owner's accounts of that coin
+ * go down by the amount, no other token of the owner's goes down, and its SOL (at `ownerIndex`) by no more than `maxLamports`.
+ */
+export function exactSpendError(
+  meta: BalanceMeta,
+  owner: string,
+  ownerIndex: number,
+  spend: { mint: string; amount: bigint; maxLamports: bigint },
+): string | null {
+  const deltas = tokenBalanceDeltas(meta, owner);
+  const coin = deltas.filter((d) => d.mint === spend.mint).reduce((sum, d) => sum + d.delta, 0n);
+  if (coin !== -spend.amount) return `it would move ${-coin} of the coin, not exactly the ${spend.amount} being deposited`;
+  if (deltas.some((d) => d.mint !== spend.mint && d.delta < 0n)) return "it would take another token of the wallet's";
+  const sol = lamportDelta(meta, ownerIndex);
+  if (sol === null) return "the simulation shows no SOL balance for the wallet";
+  if (-sol > spend.maxLamports) return `it would take ${-sol} lamports of SOL, more than the fee and rent allowed (${spend.maxLamports})`;
+  return null;
+}

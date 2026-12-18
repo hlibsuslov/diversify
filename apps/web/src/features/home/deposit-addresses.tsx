@@ -96,6 +96,7 @@ function AddressRow({ row }: { row: Row }) {
           wallet={wallet}
           className="col-start-2 justify-self-start @2xl:col-start-3 @2xl:row-start-2 @2xl:max-w-80 @2xl:items-end @2xl:justify-self-end @2xl:text-right"
           alignEnd
+          compact
         />
       )}
     </li>

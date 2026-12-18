@@ -1,18 +1,30 @@
 import {
+  isMultiChain,
   AssetRepresentationGroup,
   BenchmarkReport,
   BenchmarkRequest,
+  BasketAlternatives,
   CHAINS,
   Capabilities,
+  DEFAULT_PLACEMENT_RULES,
+  LiquidityAnswer,
+  LiquidityRequest,
+  MarketStatus,
+  marketPhaseAt,
+  nextMarketPhaseChange,
   Operation,
+  Placement,
+  PlacementRequest,
   Tradability,
   TradabilityRequest,
+  liquidityProfile,
   normalizeAsset,
   type ChainKey,
 } from "@diversify/shared";
 import { z } from "zod";
 import type { App } from "../app.ts";
-import { representationsOf } from "../engine/representations.ts";
+import { PlacementError, previewPlacement } from "../engine/placement.ts";
+import { basketAlternatives, representationsOf } from "../engine/representations.ts";
 import { DEFAULT_SIZES_USD, assessTradability, lastTradability } from "../engine/tradability.ts";
 
 /** Token × size pairs one assessment may quote (each is a buy, a sell and a read-only quote). */
@@ -24,8 +36,14 @@ import { benchmarkReports, runBenchmark } from "../engine/benchmark.ts";
  * Capabilities, tradability and representations: what an agent needs to choose assets without probing token by token.
  *
  *   GET  /api/capabilities                         chains, venues (executable or quotes only), reference sources, issuers in the catalog
+ *   POST /api/assets/placement                     where to buy an asset: every issuer's token on every chain, checked by the placement rules, by cost
+ *   POST /api/liquidity                            liquidity profiles of up to 40 tokens from their last quotes; tokens not measured lately are queued
+ *   GET  /api/market                               the US market now (pre, regular, after-hours, overnight, closed), when that changes,
+ *                                                  and which reference sources price the share in each part of the day
  *   POST /api/tradability                          start quoting tokens at sizes, both ways (an operation; read it by id)
  *   POST /api/baskets/:id/tradability              the same for a basket, each token at its share of an amount
+ *   GET  /api/baskets/:id/alternatives             for each stock of a basket, the same share from other issuers on its chain that may be
+ *                                                  added as the item's fallbacks (catalog only, no quotes)
  *   GET  /api/tradability/:chain/:address          the last assessment of a token (with its time)
  *   GET  /api/operations/:id                       a background operation and its result
  *   GET  /api/assets/representations?query=NVDA    every token of one underlying, by issuer and chain, with its last assessment
@@ -33,6 +51,25 @@ import { benchmarkReports, runBenchmark } from "../engine/benchmark.ts";
  * Quotes are read, never executed. All of it is open to any API key scope: nothing here moves money or changes settings.
  */
 export function registerAssetRoutes(r: ZodApi, app: App): void {
+  r.get("/api/market", { schema: { response: { 200: MarketStatus } } }, async () => {
+    const refs = app.catalog.references;
+    const at = new Date();
+    return {
+      at: at.toISOString(),
+      phase: marketPhaseAt(at),
+      nextChangeAt: nextMarketPhaseChange(at).toISOString(),
+      coverage: refs.coverage(),
+      sources: refs.status().map((p) => ({
+        id: p.id,
+        label: p.label,
+        configured: p.configured,
+        state: p.state,
+        extendedHours: refs.coversExtendedHours(p.id),
+        overnight: refs.coversOvernight(p.id),
+      })),
+    };
+  });
+
   r.get("/api/capabilities", { schema: { response: { 200: Capabilities } } }, async () => {
     const enabled = (Object.keys(CHAINS) as ChainKey[]).filter((c) => app.chains.enabled(c));
     const settings = app.store.getSettings().venues;
@@ -51,21 +88,33 @@ export function registerAssetRoutes(r: ZodApi, app: App): void {
         ];
       if (kind === "evm") {
         const own = CHAINS[chain].dexes.map((d) => ({ id: d, executable: true, note: "on-chain quoter, router pinned in code" }));
-        // The Trading API covers the chains whose Universal Router is pinned; its key is what makes it available at all.
-        if (!app.chains.uniswapRouterPinned(chain)) return own;
+        // Each venue covers the chains whose router it has pinned; the Trading API also needs its key to be available at all.
         const keyed = Boolean(app.config.uniswapApiKey);
-        return [
-          ...own,
-          {
-            id: "uniswap-api",
-            executable: keyed && settings.uniswapApi.enabled,
-            note: !keyed
-              ? "Uniswap Trading API: not connected (needs DIVERSIFY_UNISWAP_API_KEY)"
-              : settings.uniswapApi.enabled
-                ? `Uniswap Trading API classic routes (V2/V3 pools) through the Universal Router, used when they pay at least ${settings.uniswapApi.minAdvantageBps / 100}% more than the on-chain routes; exact-amount approvals, bought to the wallet. UniswapX is quoted only`
-                : "Uniswap Trading API: quotes only until venues.uniswapApi is turned on in Settings; UniswapX is never executed",
-          },
-        ];
+        const uniswap = app.chains.uniswapRouterPinned(chain)
+          ? [
+              {
+                id: "uniswap-api",
+                executable: keyed && settings.uniswapApi.enabled,
+                note: !keyed
+                  ? "Uniswap Trading API: not connected (needs DIVERSIFY_UNISWAP_API_KEY)"
+                  : settings.uniswapApi.enabled
+                    ? `Uniswap Trading API classic routes (V2/V3 pools) through the Universal Router, used when they pay at least ${settings.uniswapApi.minAdvantageBps / 100}% more than the on-chain routes; exact-amount approvals, bought to the wallet. UniswapX is quoted only`
+                    : "Uniswap Trading API: quotes only until venues.uniswapApi is turned on in Settings; UniswapX is never executed",
+              },
+            ]
+          : [];
+        const kyber = app.chains.kyberRouterPinned(chain)
+          ? [
+              {
+                id: "kyberswap",
+                executable: settings.kyberswap.enabled,
+                note: settings.kyberswap.enabled
+                  ? `KyberSwap aggregator (pools and market makers) through its pinned router, used when it pays at least ${settings.kyberswap.minAdvantageBps / 100}% more than the on-chain routes; exact-amount approvals, bought to the wallet`
+                  : "KyberSwap aggregator: quotes only until venues.kyberswap is turned on in Settings",
+              },
+            ]
+          : [];
+        return [...own, ...uniswap, ...kyber];
       }
       return [{ id: "simulator", executable: true, note: "in-memory pools, no real funds" }];
     };
@@ -81,8 +130,11 @@ export function registerAssetRoutes(r: ZodApi, app: App): void {
         id: p.id,
         configured: p.configured,
         extendedHours: app.catalog.references.coversExtendedHours(p.id),
+        overnight: app.catalog.references.coversOvernight(p.id),
         note:
-          p.id === "pyth" ? "Pyth US equity feeds (needs DIVERSIFY_PYTH_API_KEY)" : "issuer API (xStocks; Ondo tokens use the xStocks price of the same share)",
+          p.id === "pyth"
+            ? "Pyth US equity feeds (needs DIVERSIFY_PYTH_API_KEY)"
+            : "issuer API (xStocks; Ondo tokens use the xStocks price of the same share); overnight only while its quote moves",
       })),
       issuers: rows.map((r) => ({ provider: r.provider ?? "unknown", chain: r.chain, tokens: Number(r.n), withLiquidity: Number(r.liq) })),
       features: [
@@ -156,12 +208,26 @@ export function registerAssetRoutes(r: ZodApi, app: App): void {
     async (req) => {
       const basket = app.store.getBasket(req.params.id);
       if (!basket) throw new HttpError(404, "not_found", "Basket not found", "List baskets (list_baskets) for valid ids.");
+      // One assessment covers one chain; a basket across chains is assessed one chain at a time.
+      if (isMultiChain(basket))
+        throw new HttpError(
+          409,
+          "multi_chain_basket",
+          "This basket has tokens on several chains",
+          "Assess each chain's tokens with POST /api/tradability (chain, tokens).",
+        );
       const tokens = basket.items.filter((i) => i.token !== "cash").map((i) => i.token);
       // Each token at the share of the amount its weight gives it: what a batch of that size would buy of it.
       const share = new Map(basket.items.map((i) => [i.token, Math.max(0.01, Math.round(((req.body.amountUsd * i.weightBps) / 10_000) * 100) / 100)]));
       return startAssessment(basket.chain, tokens, (t) => [share.get(t)!]);
     },
   );
+
+  r.get("/api/baskets/:id/alternatives", { schema: { params: z.object({ id: z.string() }), response: { 200: BasketAlternatives } } }, async (req) => {
+    const basket = app.store.getBasket(req.params.id);
+    if (!basket) throw new HttpError(404, "not_found", "Basket not found", "List baskets (list_baskets) for valid ids.");
+    return basketAlternatives(app.store, basket);
+  });
 
   r.get(
     "/api/tradability/:chain/:address",
@@ -207,5 +273,62 @@ export function registerAssetRoutes(r: ZodApi, app: App): void {
     "/api/assets/representations",
     { schema: { querystring: z.object({ query: z.string().min(1).max(64) }), response: { 200: z.array(AssetRepresentationGroup) } } },
     async (req) => representationsOf(app.store, req.query.query),
+  );
+
+  // Where to buy an asset: the last assessments, each chain's fee now and the lane model. Reads the chains' fee estimates: bounded.
+  r.post(
+    "/api/assets/placement",
+    { config: { rateLimit: { max: 30, timeWindow: "1 minute" } }, schema: { body: PlacementRequest, response: { 200: Placement } } },
+    async (req) => {
+      try {
+        return await previewPlacement({ store: app.store, chains: app.chains, prices: app.prices, liquidity: app.liquidity }, req.body);
+      } catch (err) {
+        if (err instanceof PlacementError)
+          throw new HttpError(err.code === "not_found" || err.code === "not_in_catalog" ? 404 : 400, err.code, err.message, err.nextAction);
+        throw err;
+      }
+    },
+  );
+
+  // Liquidity profiles from the last quotes. Looking is enough to measure: tokens never measured, or not lately, go into the queue
+  // (engine/liquidity-watch.ts), which is bounded and paced behind real buys. Reads the store only.
+  r.post(
+    "/api/liquidity",
+    { config: { rateLimit: { max: 60, timeWindow: "1 minute" } }, schema: { body: LiquidityRequest, response: { 200: LiquidityAnswer } } },
+    async (req) => {
+      const rows = req.body.tokens.map((t) => {
+        const address = normalizeAsset(t.chain, t.address);
+        return { chain: t.chain, address, buyUsd: t.buyUsd, token: app.store.getToken(t.chain, address) };
+      });
+      const unknown = rows.filter((r) => !r.token);
+      if (unknown.length) {
+        throw new HttpError(
+          404,
+          "not_in_catalog",
+          `Not in the catalog: ${unknown
+            .slice(0, 5)
+            .map((r) => r.address)
+            .join(", ")}${unknown.length > 5 ? ", ..." : ""}`,
+          "Find them with search_tokens, or have them imported first (import_token, admin scope).",
+        );
+      }
+      if (req.body.check)
+        for (const r of rows) app.liquidity.enqueue({ chain: r.chain, address: r.address, ...(r.buyUsd === undefined ? {} : { buyUsd: r.buyUsd }) });
+      const now = new Date().toISOString();
+      return {
+        profiles: rows.map((r) => {
+          const m = r.token?.market ?? null;
+          const profile = liquidityProfile(r.chain, r.address, lastTradability(app.store, r.chain, r.address), {
+            now,
+            ...(r.buyUsd === undefined ? {} : { buyUsd: r.buyUsd }),
+            maxOneWayCostPct: DEFAULT_PLACEMENT_RULES.maxOneWayCostPct,
+            maxAgeHours: DEFAULT_PLACEMENT_RULES.maxQuoteAgeHours,
+            market: m ? { poolsUsd: m.poolsUsd ?? m.liquidityUsd, volume24hUsd: m.volume24hUsd } : null,
+          });
+          return { ...profile, queued: app.liquidity.isQueued(r.chain, r.address) };
+        }),
+        pending: app.liquidity.pending(),
+      };
+    },
   );
 }

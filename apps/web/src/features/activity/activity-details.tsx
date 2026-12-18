@@ -1,6 +1,8 @@
 import type { ReactNode } from "react";
+import { Notice } from "@/components/common/notice";
 import { ArrowDownIcon, ArrowRightIcon, ArrowUpRightIcon, CircleXIcon, PlayIcon, RotateCcwIcon, XIcon } from "lucide-react";
-import type { ActivityTrace, BatchSummary, ChainKey, Execution } from "@diversify/shared";
+import { errorCodeOf, type ActivityTrace, type BatchSummary, type ChainKey, type Execution } from "@diversify/shared";
+import { ErrorCodeChip } from "@/features/help/error-code-chip";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Address } from "@/components/common/address";
@@ -13,6 +15,7 @@ import { useT, type MessageKey } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { traceTransactions, type Lookups, type Party, type TxRef } from "./activity-model";
 import { useSingleLine } from "./activity-row";
+import { DepositSplitView } from "./deposit-split";
 import { availableActions, type RowAction } from "./execution-actions";
 import { healthLook, PartyMark, PartyName, StatusTag, useSymbol } from "./feed-parts";
 import { TraceSteps } from "./trace-panel";
@@ -26,7 +29,7 @@ type OnAction = (ex: Execution, action: RowAction) => void;
  */
 
 /** The exact amount first (a batch's total is on its row already), then its dollar value, status and time on one muted line. */
-function Summary({ amount, usd, status, at }: { amount?: ReactNode; usd: string | null; status: ReactNode; at: string }) {
+export function Summary({ amount, usd, status, at }: { amount?: ReactNode; usd: string | null; status: ReactNode; at: string }) {
   return (
     <div className="flex flex-col gap-1">
       {amount && <p className="text-base leading-tight font-semibold tabular-nums">{amount}</p>}
@@ -81,7 +84,7 @@ function PartyLine({ label, party, chain }: { label: string; party: Party; chain
 }
 
 /** A short list of facts: label, then value. */
-function Facts({ rows }: { rows: [string, ReactNode][] }) {
+export function Facts({ rows }: { rows: [string, ReactNode][] }) {
   if (rows.length === 0) return null;
   return (
     <dl className="grid grid-cols-[max-content_minmax(0,1fr)] gap-x-6 gap-y-1">
@@ -104,11 +107,15 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
-function ErrorLine({ text, tone }: { text: string; tone: "danger" | "muted" }) {
+/** A failure's text; its public code (DVF-…), when it has one, leads to what it means. */
+export function ErrorLine({ text, tone, code }: { text: string; tone: "danger" | "muted"; code?: string | null }) {
   return (
     <p className={cn("flex items-start gap-2 break-words", tone === "danger" ? "text-danger" : "text-muted-foreground")}>
       <CircleXIcon className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-      <span className="min-w-0">{text}</span>
+      <span className="min-w-0">
+        {code && <ErrorCodeChip code={code} className="mr-2 align-text-bottom" />}
+        {text}
+      </span>
     </p>
   );
 }
@@ -164,12 +171,16 @@ function Steps({ id, lookups, onAction, children }: { id: string; lookups: Looku
     );
   if (q.isError)
     return (
-      <div className="flex flex-wrap items-center gap-3" role="alert">
-        <span className="text-danger">{t("activity.trace.loadFailed")}</span>
-        <Button variant="outline" size="sm" onClick={() => void q.refetch()}>
-          {t("common.tryAgain")}
-        </Button>
-      </div>
+      <Notice
+        role="alert"
+        tone="danger"
+        title={t("activity.trace.loadFailed")}
+        actions={
+          <Button variant="ghost" size="sm" onClick={() => void q.refetch()}>
+            {t("common.tryAgain")}
+          </Button>
+        }
+      />
     );
   return (
     <>
@@ -181,7 +192,7 @@ function Steps({ id, lookups, onAction, children }: { id: string; lookups: Looku
   );
 }
 
-const STACK = "flex flex-col gap-4";
+export const STACK = "flex flex-col gap-4";
 
 // ---------------------------------------------------------------- batch
 
@@ -232,6 +243,7 @@ export function EntryDetails({ item, lookups, onAction }: { item: Exclude<FeedIt
             ...(d.simulated ? [[t("activity.details.kind"), t("status.test")] as [string, ReactNode]] : []),
           ]}
         />
+        {d.status === "confirmed" && <DepositSplitView depositId={d.id} />}
         <Technical txs={tx} />
       </div>
     );
@@ -264,7 +276,13 @@ export function EntryDetails({ item, lookups, onAction }: { item: Exclude<FeedIt
   return (
     <div className={STACK}>
       <Summary amount={line.amount} usd={ex.usdValue !== null ? formatUsd(ex.usdValue) : null} status={line.status} at={item.at} />
-      {ex.error && <ErrorLine text={ex.error} tone={ex.status === "failed" ? "danger" : "muted"} />}
+      {ex.error && (
+        <ErrorLine
+          text={ex.error}
+          tone={ex.status === "failed" ? "danger" : "muted"}
+          code={ex.dvfCode !== undefined ? ex.dvfCode : errorCodeOf(ex.error, ex.errorCode)}
+        />
+      )}
       <Route from={from} to={to} chain={ex.chain} />
       <Facts rows={facts} />
       {traceable ? (

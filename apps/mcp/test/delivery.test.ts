@@ -38,6 +38,33 @@ describe("delivery in the agent's view", () => {
     });
   });
 
+  it("a basket across chain families has an address per family: create sends it, the line shows it, an edit of other fields sends it back", async () => {
+    const SOL = "9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin";
+    const destination = { mode: "forward", address: COLD, delivery: "direct_or_defer", family: { solana: SOL } };
+    const line = strategyLine(strategyFixture({ destination }) as never, []);
+    expect(line).toContain("destination 0x1111...1111, Solana 9xQeWv...VFin");
+    expect(strategyLine(strategyFixture({ destination: { mode: "forward", address: COLD, delivery: "forward" } }) as never, [])).toContain(
+      "destination 0x1111...1111:",
+    );
+
+    const current = strategyFixture({ destination });
+    const { api, calls } = fakeApi({
+      "GET /api/wallets": { body: [walletFixture] },
+      "POST /api/strategies": { body: current },
+      "GET /api/strategies/s1": { body: current },
+      "PUT /api/strategies/s1": { body: current },
+    });
+    const base = { name: "S", walletId: "w1", percentBps: 2500, allocation: { mode: "basket", basketId: "b1" } };
+    await tool("create_strategy").call({ ...base, destination }, createToolContext(api));
+    await tool("update_strategy").call({ strategyId: "s1", maxFeePct: 5 }, createToolContext(api));
+    expect(calls.filter((c) => c.method === "POST" || c.method === "PUT").map((c) => (c.body as { destination: unknown }).destination)).toEqual([
+      destination,
+      destination,
+    ]);
+    const bad = await tool("create_strategy").call({ ...base, destination: { ...destination, family: { solana: 5 } } }, createToolContext(api));
+    expect(bad.isError).toBe(true);
+  });
+
   it("an execution shows a direct payment and never passes a minimum off as received", () => {
     const base = {
       id: "e1",

@@ -3,7 +3,8 @@ import { Link } from "react-router";
 import { ArrowRightIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { SectionHead, Surface } from "@/components/common/section";
+import { SectionHead } from "@/components/common/section";
+import { Notice } from "@/components/common/notice";
 import { formatPct } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
@@ -54,16 +55,7 @@ export function WidgetEmpty({
   description?: string;
   action?: ReactNode;
 }) {
-  return (
-    <Surface className="flex flex-col items-center gap-3 px-6 py-10 text-center">
-      <span className="flex size-12 items-center justify-center rounded-full bg-muted text-muted-foreground">
-        <Icon className="size-5" aria-hidden="true" />
-      </span>
-      <p className="text-lg font-semibold">{title}</p>
-      {description && <p className="text-muted-foreground">{description}</p>}
-      {action}
-    </Surface>
-  );
+  return <Notice icon={Icon} title={title} detail={description} actions={action} />;
 }
 
 export function WidgetLoading({ label, rows = 3, className }: { label: string; rows?: number; className?: string }) {

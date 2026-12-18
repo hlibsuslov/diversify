@@ -1,7 +1,10 @@
-import type { DraftErrors, StrategyDraft } from "./strategy-draft";
+import type { StrategyDraft } from "./strategy-draft";
 
-/** The groups of the strategy settings form, in the order the summary rail reads them back and jumps between them. */
-export const FORM_SECTIONS = ["name", "source", "allocation", "timing", "destination", "fee", "advanced"] as const;
+/**
+ * The groups of the strategy settings form, in the order the summary rail reads them back and jumps between them. "stocks" (when to
+ * buy stocks) is there only while a basket the strategy may buy holds a stock.
+ */
+export const FORM_SECTIONS = ["name", "source", "allocation", "timing", "stocks", "destination", "fee", "advanced"] as const;
 export type FormSection = (typeof FORM_SECTIONS)[number];
 
 /**
@@ -13,7 +16,8 @@ export const SECTION_FIELDS: Record<FormSection, readonly (keyof StrategyDraft)[
   source: ["addressMode", "newChain", "walletId", "percent", "triggerMode", "triggerNative", "triggerTokens"],
   allocation: ["allocMode", "basketId", "rotationPeriod", "rotationBasketIds", "rotationAnchor"],
   timing: ["scheduleMode", "every", "atUtc", "weekday", "thresholdUsd", "minBatchUsd"],
-  destination: ["destMode", "forwardTo", "delivery"],
+  stocks: ["pricingPolicy", "stockPremium", "stockLastClosePremium", "stockClosedMarket"],
+  destination: ["destMode", "forwardTo", "forwardEvm", "forwardSolana", "delivery"],
   fee: ["feeLevel", "maxFeePct", "slippagePct"],
   advanced: [
     "feeLevel",
@@ -34,9 +38,6 @@ export const SECTION_FIELDS: Record<FormSection, readonly (keyof StrategyDraft)[
     "maxImpactPct",
     "minLiquidityUsd",
     "dex",
-    "pricingPolicy",
-    "stockPremium",
-    "stockClosedMarket",
     "minDepositUsd",
     "dailyCapUsd",
     "minTradeUsd",
@@ -44,28 +45,6 @@ export const SECTION_FIELDS: Record<FormSection, readonly (keyof StrategyDraft)[
     "unavailableFunds",
   ],
 };
-
-export interface SectionMark {
-  /** Differs from the saved strategy (or, for a new one, from how the form opened). */
-  changed: boolean;
-  /** Holds a field with an error that is being shown. */
-  invalid: boolean;
-}
-
-const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
-
-/** Which groups were edited and which hold an error, for the marks in the section list. */
-export function sectionMarks(draft: StrategyDraft, baseline: StrategyDraft, errors: DraftErrors): Record<FormSection, SectionMark> {
-  const marks = {} as Record<FormSection, SectionMark>;
-  for (const section of FORM_SECTIONS) {
-    const fields = SECTION_FIELDS[section];
-    marks[section] = {
-      changed: fields.some((f) => !same(draft[f], baseline[f])),
-      invalid: fields.some((f) => Boolean(errors[f])),
-    };
-  }
-  return marks;
-}
 
 /**
  * How a wallet's deposits are split: this strategy's share, the other enabled strategies' shares, and what is left. All in percent;

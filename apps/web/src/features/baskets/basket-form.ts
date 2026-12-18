@@ -1,6 +1,6 @@
 import { CASH, ChainKey, type Basket } from "@diversify/shared";
 import { fingerprint } from "@/lib/drafts";
-import { allocated, equalWeights, TOTAL, type WeightRow } from "./weight-math";
+import { allocated, equalWeights, rowKey, TOTAL, type WeightRow } from "./weight-math";
 
 /** Everything the basket editor edits; also what its draft keeps. */
 export interface BasketForm {
@@ -24,7 +24,13 @@ export function initialForm(basket: Basket | undefined, seed: BasketSeed | undef
       chain: basket.chain,
       sector: basket.sector,
       description: basket.description,
-      rows: basket.items.map((i) => ({ token: i.token, bps: i.weightBps, pinned: 0, ...(i.alternatives?.length ? { alternatives: i.alternatives } : {}) })),
+      rows: basket.items.map((i) => ({
+        token: i.token,
+        bps: i.weightBps,
+        pinned: 0,
+        ...(i.chain ? { chain: i.chain } : {}),
+        ...(i.alternatives?.length ? { alternatives: i.alternatives } : {}),
+      })),
     };
   }
   return {
@@ -43,7 +49,12 @@ export function basketPayload(form: BasketForm) {
     chain: form.chain,
     description: form.description.trim(),
     sector: form.sector.trim(),
-    items: form.rows.map((r) => ({ token: r.token, weightBps: r.bps, ...(r.alternatives?.length ? { alternatives: r.alternatives } : {}) })),
+    items: form.rows.map((r) => ({
+      token: r.token,
+      weightBps: r.bps,
+      ...(r.chain ? { chain: r.chain } : {}),
+      ...(r.alternatives?.length ? { alternatives: r.alternatives } : {}),
+    })),
   };
 }
 
@@ -60,7 +71,15 @@ function rowOf(raw: unknown): WeightRow | null {
   const pinned = r.pinned as number;
   if (bps < 0 || bps > TOTAL || pinned < 0) return null;
   if (r.alternatives !== undefined && !isStrings(r.alternatives)) return null;
-  return { token: r.token, bps, pinned, ...(isStrings(r.alternatives) && r.alternatives.length ? { alternatives: [...r.alternatives] } : {}) };
+  const chain = r.chain === undefined ? undefined : ChainKey.safeParse(r.chain);
+  if (chain && !chain.success) return null;
+  return {
+    token: r.token,
+    bps,
+    pinned,
+    ...(chain ? { chain: chain.data } : {}),
+    ...(isStrings(r.alternatives) && r.alternatives.length ? { alternatives: [...r.alternatives] } : {}),
+  };
 }
 
 /**
@@ -88,8 +107,8 @@ export function releasedPins(before: readonly WeightRow[], after: readonly Weigh
   const out: string[] = [];
   for (const row of after) {
     if (!row.token || row.pinned > 0) continue;
-    const was = before.find((b) => b.token === row.token);
-    if (was && was.pinned > 0 && was.bps !== row.bps) out.push(row.token);
+    const was = before.find((b) => b.token === row.token && b.chain === row.chain);
+    if (was && was.pinned > 0 && was.bps !== row.bps) out.push(rowKey(row));
   }
   return out;
 }

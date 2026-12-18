@@ -33,8 +33,8 @@ export function stepKeys(topic: HelpTopic): MessageKey[] {
 /**
  * Where "Back" leads: the page the help was opened from (router state, same-origin path only), else the topic's settings page.
  */
-export function backTarget(state: unknown, topic: HelpTopic | undefined): string {
+export function backTarget(state: unknown, topic: HelpTopic | undefined, fallback = "/settings"): string {
   const from = (state as { from?: unknown } | null)?.from;
   if (typeof from === "string" && from.startsWith("/") && !from.startsWith("//") && !from.startsWith("/help")) return from;
-  return topic?.back ?? "/settings";
+  return topic?.back ?? fallback;
 }

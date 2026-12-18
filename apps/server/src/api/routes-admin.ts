@@ -34,8 +34,9 @@ import { z } from "zod";
 import type { App } from "../app.ts";
 import { probeRpc } from "../chains/rpc-probe.ts";
 import { AdminError, AuthError, LEGACY_SESSION_COOKIE, SESSION_COOKIE, sha256, type Principal } from "./auth.ts";
-import { clearSessionCookie, HttpError, requireAdmin, setSessionCookie, type ZodApi } from "./http.ts";
+import { clearSessionCookie, eventVisibleTo, HttpError, requireAdmin, requireOwner as requireOwnerFor, setSessionCookie, type ZodApi } from "./http.ts";
 import { vaultStatus } from "./routes-keys.ts";
+import { NOT_CONVERSION } from "../db/store.ts";
 import pkg from "../../package.json" with { type: "json" };
 
 const Ok = z.object({ ok: z.literal(true) });
@@ -165,14 +166,16 @@ export function registerAdminRoutes(r: ZodApi, app: App): void {
         inFlight: one("SELECT COUNT(*) FROM executions WHERE status IN ('pending','quoted','simulated','signed','submitted')"),
       },
       volume24hUsd: one(
-        "SELECT COALESCE(SUM(usd_value),0) FROM executions WHERE kind IN ('auto_buy','manual_buy') AND status = 'confirmed' AND created_at >= ?",
+        `SELECT COALESCE(SUM(usd_value),0) FROM executions WHERE kind IN ('auto_buy','manual_buy') AND status = 'confirmed' AND ${NOT_CONVERSION} AND created_at >= ?`,
         since,
       ),
       fees24hUsd: one("SELECT COALESCE(SUM(fee_usd),0) FROM executions WHERE created_at >= ?", since),
     };
   });
 
-  r.get("/api/events", { schema: { querystring: EventQuery, response: { 200: z.array(EventEntry) } } }, async (req) => app.store.listEvents(req.query));
+  r.get("/api/events", { schema: { querystring: EventQuery, response: { 200: z.array(EventEntry) } } }, async (req) =>
+    app.store.listEvents(req.query).filter((e) => eventVisibleTo(req.principal, e)),
+  );
 
   r.get("/api/stream", async (req, reply) => {
     reply.hijack();
@@ -185,7 +188,10 @@ export function registerAdminRoutes(r: ZodApi, app: App): void {
     reply.raw.write(
       `data: ${JSON.stringify({ type: "state", tradingMode: app.store.getSettings().tradingMode, killSwitch: app.store.getSettings().killSwitch })}\n\n`,
     );
-    const unsubscribe = app.bus.subscribe((e) => reply.raw.write(`data: ${JSON.stringify(e)}\n\n`));
+    const unsubscribe = app.bus.subscribe((e) => {
+      if (e.type === "event" && !eventVisibleTo(req.principal, e.event)) return;
+      reply.raw.write(`data: ${JSON.stringify(e)}\n\n`);
+    });
     const ping = setInterval(() => reply.raw.write(": ping\n\n"), 20_000);
     req.raw.on("close", () => {
       clearInterval(ping);
@@ -267,7 +273,7 @@ export function registerAdminRoutes(r: ZodApi, app: App): void {
     app.bus.log(
       "warn",
       "settings.audit",
-      `Cross-chain ${next.enabled ? "ON" : "off"} (max bridge fee ${next.maxBridgeFeePct}%, min gain ${next.minGainPct}%)`,
+      `Cross-chain ${next.enabled ? "ON" : "off"} (max bridge fee ${next.maxBridgeFeePct}%, min gain ${next.minGainPct}%; automatic lane transfers ${next.autoLanes ? "ON" : "off"}, in transit up to $${next.maxInTransitUsd}, $${next.dailyTransferUsd} a day)`,
       {
         by: req.principal?.address ?? "local",
         ip: req.ip,
@@ -288,7 +294,9 @@ export function registerAdminRoutes(r: ZodApi, app: App): void {
   );
 
   r.post("/api/settings/trading-mode", { config: authLimit, schema: { body: TradingModeChange, response: { 200: Settings } } }, async (req) => {
-    requireAdmin(req);
+    // Live mode is the owner's switch (AGENTS.md, money rule 2). The key gate refuses every key for this path already; this holds
+    // the same line if that list ever changes.
+    requireOwnerFor(req, "switching the trading mode");
     if (req.body.mode === "live") {
       if (!app.config.allowLive)
         throw new HttpError(403, "live_disabled", "Live trading is disabled on this server. Set DIVERSIFY_ALLOW_LIVE=true and restart.");
@@ -303,6 +311,8 @@ export function registerAdminRoutes(r: ZodApi, app: App): void {
   });
 
   r.post("/api/settings/kill-switch", { schema: { body: KillSwitchChange, response: { 200: Settings } } }, async (req) => {
+    // Stopping is for anyone who may use the stop (a key of the control scope included); resuming lets money move again: the owner's.
+    if (!req.body.on) requireOwnerFor(req, "turning the emergency stop off");
     app.store.updateSettings({ killSwitch: req.body.on });
     const s = app.store.getSettings();
     const who = req.principal?.kind === "apikey" ? "API key" : (req.principal?.address ?? "local");

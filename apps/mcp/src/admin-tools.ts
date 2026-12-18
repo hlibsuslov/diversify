@@ -1,5 +1,6 @@
 import { z } from "zod";
 import {
+  PricingPolicy,
   BaseUnits,
   Basket,
   BasketInput,
@@ -22,6 +23,7 @@ import {
   ADDS,
   CHANGES,
   SAFE_WRITE,
+  SPENDS,
   ToolError,
   addressField,
   amountFields,
@@ -69,12 +71,12 @@ const STRATEGY_DOCS: Record<string, string> = {
   maxPriceImpactBps: "Skip a swap whose price impact exceeds this many basis points (default 300 = 3%).",
   minLiquidityUsd: "Skip tokens whose pool liquidity is below this many USD. Null = none.",
   stockRules:
-    '{"maxPremiumPct":number|null,"tradingHours":"market_hours"|"any","closedMarket":"wait"|"last_close"}: every stock buy must be within maxPremiumPct (default 2) of the underlying share price (null: no premium limit, and then only STRICT_MARKET_HOURS is allowed). tradingHours and closedMarket are the older form of pricingPolicy, still read: when you send only these, pricingPolicy follows them. Crypto legs are unaffected.',
+    '{"maxPremiumPct":number|null,"tradingHours":"market_hours"|"any","closedMarket":"wait"|"last_close","maxLastClosePremiumPct":number|null}: every stock buy with a current share price must be within maxPremiumPct (default 2) of it (null: no premium limit, allowed only with STRICT_MARKET_HOURS and ANY_TIME_DEX). maxLastClosePremiumPct (ANY_TIME_DEX only, default null = off): while no current share price exists (nights, weekends) the DEX price may be at most this percent above the last close of the share, so a broken pool cannot fill far off it. tradingHours and closedMarket are the older form of pricingPolicy, still read: when you send only these, pricingPolicy follows them. Crypto legs are unaffected.',
   pricingPolicy:
-    'When and against which price tokenized stocks are bought; crypto legs are unaffected. "STRICT_MARKET_HOURS" (the default): only in the regular US session (09:30-16:00 New York), with a current reference price. "EXTENDED_HOURS": also pre-market and after-hours (04:00-20:00 New York), only with a current extended-hours reference price; while no reference source prices those hours (get_capabilities: extendedHours) it behaves exactly like STRICT_MARKET_HOURS. "ADAPTIVE": the regular session as above, and outside it only when two independent current reference prices agree within the premium limit. "TWENTY_FOUR_SEVEN_VERIFIED": any time, but only with a verified current reference price, never without one. "ANY_TIME_DEX": any time, at once; the premium is checked when a current reference price exists, otherwise (night, weekends) the buy goes at the DEX price, guarded by slippage, the price impact limit and the aggregator check. Every policy but STRICT_MARKET_HOURS and ANY_TIME_DEX needs stockRules.maxPremiumPct. Changing it is a change of plan: unsigned buys planned under the old one are replanned. When both it and stockRules are sent, the policy wins; the older fields are stored to match.',
+    'When and against which price tokenized stocks are bought; crypto legs are unaffected. "STRICT_MARKET_HOURS": only in the regular US session (09:30-16:00 New York), with a current reference price. "EXTENDED_HOURS": also pre-market and after-hours (04:00-20:00 New York), only with a current extended-hours reference price; while no reference source prices those hours (get_capabilities: extendedHours) it behaves exactly like STRICT_MARKET_HOURS. "ADAPTIVE": the regular session as above, and outside it only when two independent current reference prices agree within the premium limit. "TWENTY_FOUR_SEVEN_VERIFIED": any time, but only with a verified current reference price, never without one (overnight the 24/5 quote of the issuer counts while it moves; weekends wait). "ANY_TIME_DEX" (the default for a new strategy unless the owner set another in Settings: get_settings): any time, at once; the premium is checked when a current reference price exists, otherwise (night, weekends) the buy goes at the DEX price, guarded by slippage, the price impact limit and the aggregator check. Every policy but STRICT_MARKET_HOURS and ANY_TIME_DEX needs stockRules.maxPremiumPct. Changing it is a change of plan: unsigned buys planned under the old one are replanned, and tokens set aside under the old policy are looked at again at once. get_market_status and get_strategy_readiness (stockWindow) say when the next stock buy could run. When both it and stockRules are sent, the policy wins; the older fields are stored to match.',
   dex: '"auto" (default, best quote across the chain\'s DEXes) or one DEX id.',
   destination:
-    '{"mode":"hold"} keeps bought tokens in the wallet (default, the only value an agent key may create with). {"mode":"forward","address":"...","delivery":"forward"|"direct_or_defer"|"direct_or_forward"} sends them to an address-book address (list_address_book): "forward" buys to the wallet and sends on, "direct_or_defer" pays the address in the swap itself and waits where a route cannot, "direct_or_forward" does the same but forwards where a route cannot. The owner sets this in the panel: an API key, whatever its scope, is refused when it creates a strategy with a forward destination or changes the address or policy of an existing one (resend the current destination unchanged to edit other fields).',
+    '{"mode":"hold"} keeps bought tokens in the wallet (default, the only value an agent key may create with). {"mode":"forward","address":"...","delivery":"forward"|"direct_or_defer"|"direct_or_forward"} sends them to an address-book address (list_address_book): "forward" buys to the wallet and sends on, "direct_or_defer" pays the address in the swap itself and waits where a route cannot, "direct_or_forward" does the same but forwards where a route cannot. The owner sets this in the panel: an API key, whatever its scope, is refused when it creates a strategy with a forward destination or changes the address or policy of an existing one (resend the current destination unchanged to edit other fields). A basket with tokens on several chain families (Ethereum or BNB Smart Chain, and Solana) delivers chain by chain: "address" is for the own family of the strategy and "family":{"evm"?:"...","solana"?:"..."} holds an address-book address for each other family the basket buys on (one EVM address covers Ethereum and BNB Smart Chain; it must be in the book on each chain). A strategy that forwards is refused without an address for every family its basket buys on.',
 };
 
 /** Create: every field of StrategyInput except `enabled` (strategies are always created disabled). */
@@ -270,7 +272,7 @@ export function adminTools(): Tool[] {
         strategyId: idField("Strategy"),
         confirm: z.literal(true).describe("Must be true: confirms the human approved spending the pot now."),
       },
-      annotations: CHANGES,
+      annotations: SPENDS,
       async run({ strategyId }, { api }) {
         const strategy = await currentStrategy(api, strategyId);
         const result = await api.post(`/api/strategies/${encodeURIComponent(strategyId)}/run-now`, {}, z.object({ executions: z.number() }), {
@@ -330,7 +332,7 @@ export function adminTools(): Tool[] {
       name: "update_settings",
       title: "Update engine settings",
       description:
-        "Change global limits and engine options: global per-trade and daily USD caps, gas reserve per chain, gas top-up, confirmations, deposit age guard and market-data sources. Pass only what changes; nested objects are merged with the current values. Cannot change trading mode or the kill switch. Needs the admin scope.",
+        "Change global limits and engine options: global per-trade and daily USD caps, gas reserve per chain, gas top-up, confirmations, deposit age guard, market-data sources and the pricing policy new strategies start on. Pass only what changes; nested objects are merged with the current values. Cannot change trading mode or the kill switch. Needs the admin scope.",
       inputSchema: {
         globalMaxTradeUsd: z
           .number()
@@ -363,6 +365,9 @@ export function adminTools(): Tool[] {
           .object({ enabled: z.boolean().optional(), refillMultiple: z.number().min(1).max(10).optional() })
           .optional()
           .describe("Swap part of a token batch to the native coin when the wallet runs low on gas."),
+        defaultPricingPolicy: PricingPolicy.optional().describe(
+          "The pricing policy a new strategy starts on when it names none (see create_strategy pricingPolicy). Saved strategies keep theirs. Change it only when the human asked.",
+        ),
       },
       annotations: CHANGES,
       async run(args, { api }) {

@@ -279,7 +279,11 @@ describe("tokens, settings, wallets and test deposits", () => {
       globalDailyCapUsd: null,
       gasTopUp: { enabled: false, refillMultiple: 3 },
       crossChain: { enabled: false, maxBridgeFeePct: 0.5, minGainPct: 1 },
-      venues: { jupiterOrder: { enabled: false, minAdvantageBps: 50 }, uniswapApi: { enabled: false, minAdvantageBps: 50 } },
+      venues: {
+        jupiterOrder: { enabled: false, minAdvantageBps: 50 },
+        uniswapApi: { enabled: false, minAdvantageBps: 50 },
+        kyberswap: { enabled: false, minAdvantageBps: 50 },
+      },
     };
     const { api, calls } = fakeApi({ "GET /api/settings": { body: current }, "PATCH /api/settings": { body: current } });
     const ctx = createToolContext(api);

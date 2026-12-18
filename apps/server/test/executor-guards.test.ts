@@ -997,6 +997,138 @@ describe("executor guards on the simulator chain", () => {
       expect(broadcast).toHaveBeenCalledTimes(1);
       expect(broadcast.mock.calls[0]![0].hash).toBe(app.store.getExecution(e.id)!.txHash);
     });
+
+    describe("a chain that asks for faster re-sends (Solana: a leader may drop a transaction sent once)", () => {
+      const resendEvery = (ms: number | undefined) => Object.assign(app.chains.mock, { rebroadcastMs: ms });
+      afterEach(() => resendEvery(undefined));
+
+      async function submitted() {
+        const w = await wallet();
+        const e = queue(w);
+        expect((await drive(e.id, 1)).status).toBe("submitted");
+        vi.useFakeTimers({ toFake: ["Date"] });
+        vi.spyOn(app.chains.mock, "getTxStatus").mockResolvedValue({ state: "pending" });
+        return e;
+      }
+
+      it("sends the same signed transaction again after the driver's interval, and not before", async () => {
+        resendEvery(2_000);
+        const e = await submitted();
+        const broadcast = vi.spyOn(app.chains.mock, "broadcast");
+        vi.setSystemTime(Date.now() + 1_900);
+        await drive(e.id, 1);
+        expect(broadcast).not.toHaveBeenCalled();
+        vi.setSystemTime(Date.now() + 200);
+        await drive(e.id, 1);
+        expect(broadcast).toHaveBeenCalledTimes(1);
+        expect(broadcast.mock.calls[0]![0].hash).toBe(app.store.getExecution(e.id)!.txHash);
+        // Every further interval sends it again: until its blockhash is gone the transaction is never signed anew.
+        const sign = vi.spyOn(app.chains.mock, "sign");
+        for (let i = 0; i < 3; i++) {
+          vi.setSystemTime(Date.now() + 2_001);
+          await drive(e.id, 1);
+        }
+        expect(broadcast).toHaveBeenCalledTimes(4);
+        expect(sign).not.toHaveBeenCalled();
+      });
+
+      it("keeps the default pace for a transaction a venue lands itself (Jupiter /execute is not asked every few seconds)", async () => {
+        resendEvery(2_000);
+        const e = await submitted();
+        const [record] = app.store.getExecution(e.id)!.txs;
+        const order = { requestId: "req", signedAt: 1, taker: "w", takerSignature: record!.signed.hash };
+        app.store.updateExecution(e.id, { txs: [{ ...record!, signed: { ...record!.signed, order } }] });
+        const broadcast = vi.spyOn(app.chains.mock, "broadcast");
+        vi.setSystemTime(Date.now() + 14_000);
+        await drive(e.id, 1);
+        expect(broadcast).not.toHaveBeenCalled();
+        vi.setSystemTime(Date.now() + 1_001);
+        await drive(e.id, 1);
+        expect(broadcast).toHaveBeenCalledTimes(1);
+      });
+
+      it("a send that fails is said once in the log instead of being swallowed, and tried again on the next interval", async () => {
+        resendEvery(2_000);
+        const e = await submitted();
+        const broadcast = vi.spyOn(app.chains.mock, "broadcast").mockRejectedValue(new Error("HTTP error (429): rpc.test is rate limiting requests"));
+        for (let i = 0; i < 3; i++) {
+          vi.setSystemTime(Date.now() + 2_001);
+          await drive(e.id, 1);
+        }
+        expect(broadcast).toHaveBeenCalledTimes(3);
+        expect(logged("executor.rebroadcast", e.id)).toHaveLength(1);
+        expect(logged("executor.rebroadcast", e.id)[0]).toMatchObject({ level: "warn" });
+        expect(app.store.getExecution(e.id)!.status).toBe("submitted"); // nothing is lost: the transaction is still tracked
+      });
+    });
+
+    it("sends a signed transaction for the first time at the top RPC priority: its blockhash is already running out", async () => {
+      const { currentRpcPriority } = await import("../src/lib/rpc-priority.ts");
+      const w = await wallet();
+      const e = queue(w);
+      let seen: number | null = null;
+      vi.spyOn(app.chains.mock, "broadcast").mockImplementationOnce(async () => {
+        seen = currentRpcPriority();
+      });
+      expect((await drive(e.id, 1)).status).toBe("submitted");
+      expect(seen).toBe(0);
+    });
+
+    it("the loop starts the wallet's next execution as soon as one ends, not at the next idle tick (a 40-step batch lost a minute to the waits)", async () => {
+      const w = await wallet();
+      const first = queue(w);
+      const second = queue(w);
+      const loop = new Executor({
+        store: app.store,
+        chains: app.chains,
+        vault: app.vault,
+        bus: app.bus,
+        prices: app.prices,
+        catalog: app.catalog,
+        config: app.config,
+      });
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+      loop.start(1_500);
+      try {
+        await vi.advanceTimersByTimeAsync(1_500); // sent
+        expect(app.store.getExecution(first.id)!.status).toBe("submitted");
+        await vi.advanceTimersByTimeAsync(1_500); // confirmed: the wallet is free
+        expect(app.store.getExecution(first.id)!.status).toBe("confirmed");
+        expect(app.store.getExecution(second.id)!.status).toBe("pending");
+        await vi.advanceTimersByTimeAsync(200);
+        expect(app.store.getExecution(second.id)!.status).toBe("submitted");
+      } finally {
+        loop.stop();
+      }
+    });
+
+    it("an execution still waiting on the chain keeps the loop at its normal pace", async () => {
+      const w = await wallet();
+      const e = queue(w);
+      const loop = new Executor({
+        store: app.store,
+        chains: app.chains,
+        vault: app.vault,
+        bus: app.bus,
+        prices: app.prices,
+        catalog: app.catalog,
+        config: app.config,
+      });
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+      const status = vi.spyOn(app.chains.mock, "getTxStatus").mockResolvedValue({ state: "pending" });
+      loop.start(1_500);
+      try {
+        await vi.advanceTimersByTimeAsync(1_500); // sent
+        status.mockClear();
+        await vi.advanceTimersByTimeAsync(1_499);
+        expect(status).toHaveBeenCalledTimes(0);
+        await vi.advanceTimersByTimeAsync(2);
+        expect(status).toHaveBeenCalledTimes(1);
+        expect(app.store.getExecution(e.id)!.status).toBe("submitted");
+      } finally {
+        loop.stop();
+      }
+    });
   });
 
   describe("vault wallets (the vault holds the money, the operator key signs)", () => {

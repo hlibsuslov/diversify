@@ -1,3 +1,4 @@
+import { DEFAULT_CROSS_CHAIN } from "@diversify/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { type BridgeOpRow, getBridgeOp, transitionBridgeOp } from "../../src/db/bridge-store.ts";
 import { BridgeError } from "../../src/engine/bridge.ts";
@@ -170,7 +171,7 @@ describe("the source leg at its edges", () => {
     w.src.confirm(w.src.last().hash);
     w.src.allowance = AMOUNT;
     await stepOnce(w, a.id);
-    w.store.updateSettings({ crossChain: { enabled: false, maxBridgeFeePct: 0.5, minGainPct: 1 } });
+    w.store.updateSettings({ crossChain: { ...DEFAULT_CROSS_CHAIN, enabled: false } });
     expect((await stepOnce(w, a.id)).note).toMatch(/cross-chain execution is off/);
     expect(w.src.labels()).toEqual(["approve"]);
   });

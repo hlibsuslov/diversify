@@ -102,7 +102,7 @@ describe("schema v6", () => {
   it("creates the new indexes on a fresh database", () => {
     const names = (db.prepare("SELECT name FROM sqlite_master WHERE type = 'index'").all() as { name: string }[]).map((r) => r.name);
     for (const index of NEW_INDEXES) expect(names).toContain(index);
-    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 16 });
+    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 21 });
   });
 
   it("upgrades a v5 database in place and keeps its data", () => {
@@ -118,6 +118,11 @@ describe("schema v6", () => {
       first.exec("ALTER TABLE executions DROP COLUMN delivery");
       first.exec("DROP INDEX executions_not_before"); // v9: the not_before column and its index
       first.exec("ALTER TABLE executions DROP COLUMN not_before");
+      first.exec("DROP INDEX credits_transferred; ALTER TABLE credits DROP COLUMN transferred_from"); // v20: lane transfers (bridge_ops goes with v16 below)
+      first.exec(
+        "DROP TABLE strategy_lanes; DROP INDEX credits_deposit; CREATE UNIQUE INDEX credits_deposit ON credits (deposit_id, strategy_id) WHERE deposit_id IS NOT NULL; ALTER TABLE credits DROP COLUMN reserved_for_lane",
+      ); // v19: chain lanes
+      first.exec("DROP INDEX credits_converted; ALTER TABLE credits DROP COLUMN converted_from"); // v18: conversions
       first.exec("DROP TABLE bridge_ops"); // v16: bridge operations
       first.exec("DROP TABLE token_logos; DROP INDEX tokens_coingecko"); // v15: the logo sources table and the CoinGecko id index
       first.exec(
@@ -152,6 +157,11 @@ describe("schema v6", () => {
       const first = openDb(path);
       first.exec("DROP INDEX executions_not_before");
       first.exec("ALTER TABLE executions DROP COLUMN not_before");
+      first.exec("DROP INDEX credits_transferred; ALTER TABLE credits DROP COLUMN transferred_from"); // v20: lane transfers (bridge_ops goes with v16 below)
+      first.exec(
+        "DROP TABLE strategy_lanes; DROP INDEX credits_deposit; CREATE UNIQUE INDEX credits_deposit ON credits (deposit_id, strategy_id) WHERE deposit_id IS NOT NULL; ALTER TABLE credits DROP COLUMN reserved_for_lane",
+      ); // v19: chain lanes
+      first.exec("DROP INDEX credits_converted; ALTER TABLE credits DROP COLUMN converted_from"); // v18: conversions
       first.exec("DROP TABLE bridge_ops"); // v16: bridge operations
       first.exec("DROP TABLE token_logos; DROP INDEX tokens_coingecko"); // v15: the logo sources table and the CoinGecko id index
       first.exec(
@@ -179,7 +189,7 @@ describe("schema v6", () => {
       closeDb(first);
 
       const upgraded = openDb(path);
-      expect(upgraded.prepare("PRAGMA user_version").get()).toEqual({ user_version: 16 });
+      expect(upgraded.prepare("PRAGMA user_version").get()).toEqual({ user_version: 21 });
       expect(upgraded.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'executions_not_before'").all()).toHaveLength(1);
       const s = new Store(upgraded);
       expect(s.getExecution("old")).toMatchObject({ status: "confirmed", usdValue: 25, notBefore: null });
@@ -283,6 +293,13 @@ describe("hot queries use an index", () => {
     expect(miss.join("\n")).toContain("executions_created");
     noScan(miss);
     expect(store.executionByTxHash("solana", `0x${"cd".repeat(32)}`)).toBeNull();
+  });
+
+  it("the money in transit to a strategy's lanes reads its transfers by strategy, then their credits by batch", () => {
+    const plans = plansOf(() => store.inTransitCredits(strategyId));
+    expect(plans.join("\n")).toContain("bridge_ops_strategy");
+    expect(plans.join("\n")).toContain("credits_batch");
+    noScan(plans);
   });
 
   it("the activity feed: loose trades from the unbatched index, per-kind views from the kind index", () => {
@@ -421,6 +438,18 @@ describe("event retention", () => {
     for (let i = 0; i < 20; i++) add("auth.audit", 0);
     store.pruneEvents(9, 30);
     expect(types()).toHaveLength(10);
+  });
+
+  it("API-key audit entries have a cap of their own: a flood of them never pushes out another audit entry", () => {
+    add("vault.audit", 0);
+    add("auth.audit", 0);
+    for (let i = 0; i < 30; i++) add("apikey.audit", 0);
+    add("deposit", 0);
+    store.pruneEvents(9, 30);
+    const left = types();
+    expect(left.slice(0, 2)).toEqual(["vault.audit", "auth.audit"]);
+    expect(left.filter((t) => t === "apikey.audit")).toHaveLength(10);
+    expect(left).toContain("deposit");
   });
 
   it("runMaintenance applies the configured retention", () => {

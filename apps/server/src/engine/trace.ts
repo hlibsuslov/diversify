@@ -1,5 +1,6 @@
 import {
   batchHealth,
+  batchProgress,
   CHAINS,
   legDelivery,
   NATIVE,
@@ -7,10 +8,13 @@ import {
   toFloat,
   type ActivityTrace,
   type BatchSummary,
+  type BatchProgress,
   type ChainKey,
   type Deposit,
+  type ProgressLeg,
   type TraceLeg,
   type TraceSource,
+  TERMINAL_STATUSES,
 } from "@diversify/shared";
 import {
   publicExecution,
@@ -23,6 +27,8 @@ import {
   type WalletRow,
 } from "../db/store.ts";
 import { addressBook } from "./address-book.ts";
+import { mayBeSent } from "./executor.ts";
+import { LIQUIDITY_PACE_MS, sliceWaitsUntil } from "./liquidity-pace.ts";
 import type { PriceService } from "./prices.ts";
 
 /**
@@ -48,9 +54,11 @@ function load(store: Store, batchId: string): Loaded | null {
   const executions = store.batchExecutions(batchId);
   const forwardOf = new Map<string, ExecutionRow>();
   for (const child of store.childExecutions(executions.map((e) => e.id))) if (child.parentId && child.kind === "forward") forwardOf.set(child.parentId, child);
-  const chain = strategy?.chain ?? executions[0]?.chain;
+  // A batch of a lane other than the strategy's own was made on that lane's chain and wallet.
+  const chain = batch.plan.lane ?? strategy?.chain ?? executions[0]?.chain;
   if (!chain) return null;
-  return { batch, strategy, wallet: strategy ? store.getWallet(strategy.walletId) : null, chain, credits: store.batchCredits(batchId), executions, forwardOf };
+  const walletId = strategy ? (store.lanesOf(strategy).find((l) => l.chain === chain)?.walletId ?? strategy.walletId) : null;
+  return { batch, strategy, wallet: walletId ? store.getWallet(walletId) : null, chain, credits: store.batchCredits(batchId), executions, forwardOf };
 }
 
 /** The batch an id belongs to: a batch id, a buy of the batch, or the transfer that followed one. */
@@ -113,8 +121,11 @@ async function sourceUsd(
   return prices.valueUsd(chain, c.asset, amount).catch(() => null);
 }
 
+/** The execution a credit came back from: a buy that gave money back, or a conversion whose output it is (engine/conversion.ts). */
+const backFrom = (c: BatchCreditRow): string | null => c.sourceExecutionId ?? c.convertedFrom ?? null;
+
 function sourceKind(c: BatchCreditRow): TraceSource["kind"] {
-  return c.depositId ? "deposit" : c.sourceExecutionId ? "returned" : "wallet";
+  return c.depositId ? "deposit" : backFrom(c) ? "returned" : "wallet";
 }
 
 /** The full story of a batch, or null when it does not exist. */
@@ -126,7 +137,8 @@ export async function buildTrace(store: Store, prices: Pick<PriceService, "value
   const sources: TraceSource[] = [];
   for (const c of l.credits) {
     const deposit = c.depositId ? store.getDeposit(c.depositId) : null;
-    const returnedFrom = c.sourceExecutionId ? store.getExecution(c.sourceExecutionId) : null;
+    const from = backFrom(c);
+    const returnedFrom = from ? store.getExecution(from) : null;
     sources.push({
       id: c.id,
       kind: sourceKind(c),
@@ -135,8 +147,8 @@ export async function buildTrace(store: Store, prices: Pick<PriceService, "value
       amount: c.amount,
       usdValue: await sourceUsd(prices, l.chain, c, deposit, returnedFrom),
       deposit: deposit ? toDepositView(store, deposit) : null,
-      returnedFrom: c.sourceExecutionId,
-      reason: c.sourceExecutionId ? (c.note ?? "").replace(/^Returned:\s*/, "") || null : null,
+      returnedFrom: from,
+      reason: from ? (c.note ?? "").replace(/^Returned:\s*/, "") || null : null,
     });
   }
 
@@ -169,8 +181,65 @@ export async function buildTrace(store: Store, prices: Pick<PriceService, "value
   };
 }
 
+const progressLeg = (e: ExecutionRow): ProgressLeg => ({
+  ...publicExecution(e),
+  retryAt: e.nextAttemptAt > 0 ? new Date(e.nextAttemptAt).toISOString() : null,
+  notBefore: e.notBefore,
+});
+
+/**
+ * A thin token of this batch cut to its depth whose rest still waits for the next slice (liquidity-pace.ts). The pause belongs to
+ * this batch only when its buy set it: marked between the batch's start and the buy's last update, and money came back from it.
+ */
+function pendingSlice(store: Store, l: Loaded, now: number): { token: string; until: string } | null {
+  for (const e of l.executions) {
+    // A pause set by this buy ends at most LIQUIDITY_PACE_MS after its last update: older buys need no lookup.
+    if (e.kind !== "auto_buy" || e.status !== "confirmed" || !e.assetOut || Date.parse(e.updatedAt) + LIQUIDITY_PACE_MS <= now) continue;
+    const token = typeof e.params.legToken === "string" ? e.params.legToken : e.assetOut;
+    const until = sliceWaitsUntil(store, l.batch.strategyId, e.chain, token, now);
+    if (until === null) continue;
+    const markedAt = until - LIQUIDITY_PACE_MS;
+    if (markedAt >= Date.parse(l.batch.createdAt) && markedAt <= Date.parse(e.updatedAt) && store.hasReturnedCredit(e.id))
+      return { token, until: new Date(until).toISOString() };
+  }
+  return null;
+}
+
+/** What every batch of one feed page shares, read once per request. */
+export interface SummaryContext {
+  killSwitch: boolean;
+  /** Per wallet, the executions whose transaction may be on the chain: the executor starts nothing else on that wallet meanwhile. */
+  inFlight: ReadonlyMap<string, ReadonlySet<string>>;
+}
+
+export function summaryContext(store: Store): SummaryContext {
+  const inFlight = new Map<string, Set<string>>();
+  for (const e of store.executionsByStatus(["signed", "submitted"]))
+    if (mayBeSent(e)) inFlight.set(e.walletId, (inFlight.get(e.walletId) ?? new Set()).add(e.id));
+  return { killSwitch: store.getSettings().killSwitch, inFlight };
+}
+
+function progressOf(l: Loaded, ctx: SummaryContext, store: Store, now = new Date()): BatchProgress {
+  const all = [...l.executions, ...l.forwardOf.values()];
+  const open = all.some((e) => !TERMINAL_STATUSES.includes(e.status));
+  const own = new Set(all.map((e) => e.id));
+  // Not seen here: a bridge or lane transfer claiming the wallet (the executor's walletsHeldByOthers, kept in memory).
+  const walletBusy = [...new Set(all.map((e) => e.walletId))].some((w) => [...(ctx.inFlight.get(w) ?? [])].some((id) => !own.has(id)));
+  return batchProgress(
+    {
+      createdAt: l.batch.createdAt,
+      legs: l.executions.map(progressLeg),
+      forwards: [...l.forwardOf.values()].map(progressLeg),
+      killSwitch: ctx.killSwitch,
+      walletBusy,
+      slice: open ? null : pendingSlice(store, l, now.getTime()),
+    },
+    now,
+  );
+}
+
 /** The one-line version of a batch for the timeline. Reads only stored data: no prices, no network. */
-export function summarizeBatch(store: Store, batchId: string): BatchSummary | null {
+export function summarizeBatch(store: Store, batchId: string, ctx: SummaryContext = summaryContext(store)): BatchSummary | null {
   const l = load(store, batchId);
   if (!l) return null;
   const buys = l.executions.filter((e) => e.kind === "auto_buy");
@@ -227,5 +296,6 @@ export function summarizeBatch(store: Store, batchId: string): BatchSummary | nu
       all.find((e) => e.status === "failed" && e.error)?.error ??
       all.find((e) => (e.status === "skipped" || e.status === "cancelled") && e.error)?.error ??
       null,
+    progress: progressOf(l, ctx, store),
   };
 }

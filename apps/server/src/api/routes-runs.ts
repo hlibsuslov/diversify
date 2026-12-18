@@ -5,11 +5,12 @@ import type { FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { App } from "../app.ts";
 import type { CreditRow, ExecutionRow, RunRow, StrategyRow } from "../db/store.ts";
-import { strategyReadiness } from "../engine/asset-readiness.ts";
+import { isRemoteLane, laneBasket, laneOfWallet, laneViews, triggerAssetsOn } from "../engine/lanes.ts";
 import { batchBuys, type BatchPlan } from "../engine/scheduler.ts";
 import { potAmount } from "../engine/settlement.ts";
 import { redactSecrets } from "../lib/redact.ts";
 import { fundingSources, walletTurn } from "./funding.ts";
+import { readinessOf } from "./routes-diagnostics.ts";
 import { HttpError, isOwner, requireAdmin, type ZodApi } from "./http.ts";
 import { checkBuys } from "./buy-preview.ts";
 import { batchCosts } from "../engine/costs.ts";
@@ -18,8 +19,10 @@ import { batchCosts } from "../engine/costs.ts";
  * One-time runs: one batch of a strategy's basket from money already on its wallet, without switching the strategy on.
  *
  *   GET  /api/strategies/:id/preflight   everything that decides whether a run can go (mode, switches, vault, chain, free balances,
- *                                         each token's readiness), with what to do about each blocker
- *   POST /api/runs                       prepare: the plan, quoted, with its bounds (amount, tokens, fees, mode, expiry) and a hash
+ *                                         each token's readiness), with what to do about each blocker; ?walletId= reads it for
+ *                                         the wallet of another lane of a strategy with a basket on several chains
+ *   POST /api/runs                       prepare: the plan, quoted, with its bounds (amount, tokens, fees, mode, expiry) and a hash;
+ *                                         walletId picks the lane it pays from (the strategy's own wallet when left out)
  *   POST /api/runs/:id/confirm           the owner's intent for exactly that plan (its hash), once; live mode must say so
  *   POST /api/runs/:id/execute           within the confirmed bounds only; a material change needs a new plan and confirmation
  *   GET  /api/runs/:id                   status and the report: each buy, its transaction, why one was skipped, what went back
@@ -39,19 +42,38 @@ function modeOf(app: App): "paper" | "live" {
   return app.config.allowLive && app.store.getSettings().tradingMode === "live" ? "live" : "paper";
 }
 
-async function preflight(app: App, s: StrategyRow): Promise<Preflight> {
-  const w = app.store.getWallet(s.walletId);
+/**
+ * The lane a run pays from: the strategy's own wallet (as a run always did), or the wallet of another of its lanes, planned as that
+ * lane (its chain's tokens, its own fees and pot). A wallet that is no lane of the strategy is refused.
+ */
+function runLane(app: App, s: StrategyRow, walletId: string | undefined): StrategyRow {
+  if (walletId === undefined || walletId === s.walletId) return s;
+  const lane = laneOfWallet(app.store, s, walletId);
+  if (!lane) {
+    throw new HttpError(
+      400,
+      "not_a_lane_wallet",
+      "This wallet is not one of the strategy's lanes: a run can only pay from the wallet of a chain the strategy buys on",
+      "Pick a wallet from preflight.lanes, or leave walletId out for the strategy's own wallet.",
+    );
+  }
+  return lane;
+}
+
+/** `lane` is the lane the run pays from: the strategy itself for its own wallet. */
+async function preflight(app: App, s: StrategyRow, lane: StrategyRow = s): Promise<Preflight> {
+  const w = app.store.getWallet(lane.walletId);
   if (!w) throw new HttpError(404, "not_found", "The strategy's wallet no longer exists");
   const settings = app.store.getSettings();
   const mode = modeOf(app);
-  const signs = s.chain === "mock" || mode === "live";
-  const chain = app.chains.status().find((c) => c.key === s.chain);
+  const signs = lane.chain === "mock" || mode === "live";
+  const chain = app.chains.status().find((c) => c.key === lane.chain);
   const blockers: Blocker[] = [];
   if (settings.killSwitch) {
     blockers.push({
       code: "kill_switch",
       message: "The emergency stop is on: no buy starts",
-      nextAction: "Ask the owner to turn the emergency stop off (resume_trading, control scope), then preflight again.",
+      nextAction: "Ask the owner to turn the emergency stop off (panel or Telegram; no API key can), then preflight again.",
     });
   }
   if (signs && !app.vault.unlocked) {
@@ -65,7 +87,7 @@ async function preflight(app: App, s: StrategyRow): Promise<Preflight> {
   if (!w.enabled) blockers.push({ code: "wallet_disabled", message: "The strategy's wallet is disabled", nextAction: "The owner enables the wallet." });
   let funding: Preflight["funding"] = [];
   try {
-    funding = await fundingSources(app, s);
+    funding = await fundingSources(app, lane);
   } catch (err) {
     if (!(err instanceof HttpError)) throw err;
     blockers.push({
@@ -81,7 +103,7 @@ async function preflight(app: App, s: StrategyRow): Promise<Preflight> {
       nextAction: "Check get_provider_status; retry when an endpoint answers.",
     });
   }
-  const plan = await app.scheduler.scheduledPlan(s).catch((err: unknown) => `Waiting: ${redactSecrets(err instanceof Error ? err.message : String(err))}`);
+  const plan = await app.scheduler.scheduledPlan(lane).catch((err: unknown) => `Waiting: ${redactSecrets(err instanceof Error ? err.message : String(err))}`);
   // The books against the chain: what the pots of this wallet claim must be on it. Less means money left another way (or was
   // counted twice): no run should plan on it before the owner looks.
   const { reconcile } = await import("../engine/reconcile.ts");
@@ -97,7 +119,7 @@ async function preflight(app: App, s: StrategyRow): Promise<Preflight> {
   }
   return {
     strategyId: s.id,
-    chain: s.chain,
+    chain: lane.chain,
     tradingMode: mode,
     signs,
     killSwitch: settings.killSwitch,
@@ -105,9 +127,12 @@ async function preflight(app: App, s: StrategyRow): Promise<Preflight> {
     chainHealthy: chain?.healthy ?? false,
     chainError: chain?.lastError ? redactSecrets(chain.lastError) : null,
     wallet: { id: w.id, address: w.address },
+    ...(app.store.lanesOf(s).length
+      ? { lanes: app.store.lanesOf(s).map((l) => ({ chain: l.chain, walletId: l.walletId, address: app.store.getWallet(l.walletId)?.address ?? "" })) }
+      : {}),
     funding,
-    readiness: strategyReadiness(app.store, app.executor.health, s, plan, await app.scheduler.tokenMinimums(s).catch(() => null)),
-    allocation: await allocationOf(app, s, funding),
+    readiness: await readinessOf(app, s, lane === s ? plan : undefined),
+    allocation: await allocationOf(app, lane, funding),
     blockers,
   };
 }
@@ -123,14 +148,18 @@ async function allocationOf(app: App, s: StrategyRow, funding: Preflight["fundin
   const { holdsSmallLegs, planFeePct } = await import("../engine/execution-mode.ts");
   let items = 0;
   try {
-    items = app.store.getBasket(activeBasket(s.allocation, new Date()).basketId)?.items.length ?? 0;
+    // A run is one lane's: the tokens of that lane's chain (the strategy's own, unless it pays from another lane's wallet).
+    const view = s.lane ? s : (laneViews(app.store, s)[0] ?? s);
+    items = laneBasket(app.store, view, activeBasket(s.allocation, new Date()).basketId)?.items.length ?? 0;
   } catch {
     items = 0;
   }
   const potUsd = (await app.scheduler.potUsd(s)) ?? 0;
-  const paying = funding.filter((f) => (s.triggerAssets.includes("*") ? f.asset !== NATIVE : s.triggerAssets.includes(f.asset)));
+  // On another lane's chain the strategy's trigger list means that chain's stablecoins.
+  const triggers = isRemoteLane(s) ? triggerAssetsOn(s, s.chain) : s.triggerAssets;
+  const paying = funding.filter((f) => (triggers.includes("*") ? f.asset !== NATIVE : triggers.includes(f.asset)));
   const forUsd = potUsd > 0 ? potUsd : paying.reduce((sum, f) => sum + (f.availableUsd ?? 0), 0) || null;
-  const asset = paying[0]?.asset ?? s.triggerAssets.find((t) => t !== "*") ?? NATIVE;
+  const asset = paying[0]?.asset ?? triggers.find((t) => t !== "*") ?? NATIVE;
   const fee = await buyFee(app.chains.get(s.chain), s.feeLevel, asset, { vault: app.store.getWallet(s.walletId)?.keySource === "contract" }).catch(() => null);
   const feeUsd = fee === null ? null : await app.prices.valueUsd(s.chain, NATIVE, fee).catch(() => null);
   const feePct = planFeePct(s);
@@ -163,6 +192,7 @@ function hashPlan(parts: unknown): string {
   return createHash("sha256").update(JSON.stringify(parts)).digest("hex");
 }
 
+/** `s` is the lane the run pays from (a view of the strategy), so the credit sits on that lane's wallet. */
 function virtualCredit(runId: string, s: StrategyRow, asset: string, amount: bigint): CreditRow {
   return {
     id: `run:${runId}`,
@@ -303,17 +333,24 @@ export function registerRunRoutes(r: ZodApi, app: App): void {
   };
   const who = (req: FastifyRequest) => (req.principal?.kind === "apikey" ? "api-key" : "owner");
 
-  r.get("/api/strategies/:id/preflight", { schema: { params: IdParam, response: { 200: Preflight } } }, async (req) =>
-    preflight(app, strategyOr404(req.params.id)),
+  // `walletId`: a lane's wallet of a strategy with lanes, to read what a run from that wallet would meet (default: the strategy's own).
+  r.get(
+    "/api/strategies/:id/preflight",
+    { schema: { params: IdParam, querystring: z.object({ walletId: z.string().min(1).optional() }), response: { 200: Preflight } } },
+    async (req) => {
+      const s = strategyOr404(req.params.id);
+      return preflight(app, s, runLane(app, s, req.query.walletId));
+    },
   );
 
   r.post("/api/runs", { schema: { body: RunPrepareRequest, response: { 200: Run } } }, async (req) => {
     requireAdmin(req);
     const s = strategyOr404(req.body.strategyId);
-    const check = await preflight(app, s);
+    const lane = runLane(app, s, req.body.walletId);
+    const check = await preflight(app, s, lane);
     const fatal = check.blockers.find((b) => FATAL.has(b.code));
     if (fatal) throw new HttpError(409, fatal.code, fatal.message, fatal.nextAction);
-    const w = app.store.getWallet(s.walletId)!;
+    const w = app.store.getWallet(lane.walletId)!;
     const asset = req.body.asset === NATIVE ? NATIVE : normalizeAsset(w.chain, req.body.asset);
     const unread = check.blockers.find((b) => b.code === "balances_unavailable");
     if (unread) throw new HttpError(503, unread.code, unread.message, unread.nextAction);
@@ -337,7 +374,7 @@ export function registerRunRoutes(r: ZodApi, app: App): void {
     }
     const id = randomUUID();
     const ownerForced = isOwner(req);
-    const plan = await app.scheduler.planRun(s, virtualCredit(id, s, asset, amount), ownerForced);
+    const plan = await app.scheduler.planRun(lane, virtualCredit(id, lane, asset, amount), ownerForced);
     if (typeof plan === "string")
       throw new HttpError(
         409,
@@ -346,10 +383,10 @@ export function registerRunRoutes(r: ZodApi, app: App): void {
         "Read the reason: add money, wait for the tokens or the session it names, or change the strategy's limits.",
       );
     // Each buy quoted and run through the executor's own checks (buy-checks.ts): the plan says what the executor would do with it.
-    const checked = await checkBuys(app, s, w, plan);
+    const checked = await checkBuys(app, lane, w, plan);
     const legs: Run["legs"] = checked.map((b) => ({
       token: b.token,
-      symbol: app.store.getToken(s.chain, b.token)?.symbol ?? null,
+      symbol: app.store.getToken(lane.chain, b.token)?.symbol ?? null,
       amountIn: b.amount.toString(),
       usdValue: b.usdValue,
       action: b.kept ? ("kept" as const) : ("buy" as const),
@@ -360,7 +397,7 @@ export function registerRunRoutes(r: ZodApi, app: App): void {
     }));
     const costs = await batchCosts(
       app,
-      s,
+      lane,
       checked.filter((b) => !b.kept).map((b) => ({ assetIn: b.assetIn, token: b.token })),
     ).catch(() => null);
     const expiresAt = Date.now() + RUN_TTL_MS;
@@ -371,6 +408,8 @@ export function registerRunRoutes(r: ZodApi, app: App): void {
       maxFeesUsd: plan.feeEstimateUsd === null ? null : Math.ceil(plan.feeEstimateUsd * FEE_HEADROOM * 10_000 + 1) / 10_000,
       mode: check.tradingMode,
       expiresAt: new Date(expiresAt).toISOString(),
+      // Only a run that pays from another lane's wallet says so: a run on the strategy's own wallet reads as it always did.
+      ...(lane === s ? {} : { walletId: lane.walletId }),
     };
     const planHash = hashPlan({ id, strategyId: s.id, bounds, legs: legs.map((l) => [l.token, l.amountIn, l.action]) });
     const stored: StoredRunPlan = {
@@ -441,7 +480,12 @@ export function registerRunRoutes(r: ZodApi, app: App): void {
       );
     };
     if (modeOf(app) !== view.bounds.mode) supersede(`trading mode is now ${modeOf(app)}, the run was confirmed for ${view.bounds.mode}`);
-    if ((s.chain === "mock" || view.bounds.mode === "live") && !app.vault.unlocked) {
+    // The lane the run was confirmed for; a wallet that has since stopped being one of the strategy's lanes ends the run.
+    const lane =
+      stored.bounds.walletId === undefined
+        ? s
+        : (laneOfWallet(app.store, s, stored.bounds.walletId) ?? supersede("the wallet is no longer one of the strategy's lanes"));
+    if ((lane.chain === "mock" || view.bounds.mode === "live") && !app.vault.unlocked) {
       throw new HttpError(
         423,
         "vault_locked",
@@ -449,15 +493,15 @@ export function registerRunRoutes(r: ZodApi, app: App): void {
         "The owner unlocks the vault; the confirmation stays valid until it expires.",
       );
     }
-    const w = app.store.getWallet(s.walletId)!;
+    const w = app.store.getWallet(lane.walletId)!;
     const amount = BigInt(view.bounds.amount);
     const batch = await walletTurn(w.id, async () => {
       // A second execute that waited for this turn behind the first finds the run started: nothing more to do, the same answer.
       if (app.store.getRun(view.id)?.status !== "confirmed") return null;
       // The wallet's free balance is read inside its turn, like a funding: what another request credited is already counted.
-      const source = (await fundingSources(app, s)).find((f) => f.asset === view.bounds.asset);
+      const source = (await fundingSources(app, lane)).find((f) => f.asset === view.bounds.asset);
       if (!source || BigInt(source.available) < amount) supersede(`only ${source?.available ?? "0"} of the asset is free on the wallet now`);
-      const plan = await app.scheduler.planRun(s, virtualCredit(view.id, s, view.bounds.asset, amount), stored.ownerForced);
+      const plan = await app.scheduler.planRun(lane, virtualCredit(view.id, lane, view.bounds.asset, amount), stored.ownerForced);
       if (typeof plan === "string") supersede(plan);
       const p = plan as BatchPlan;
       // The confirmation covers exactly this plan: the same strategy settings (slippage, impact, DEX, destination, weights), the same
@@ -483,7 +527,7 @@ export function registerRunRoutes(r: ZodApi, app: App): void {
             note: `One-time run ${view.id}`,
           });
           p.credits = app.store.openCredits(s.id).filter((c) => c.id === creditId);
-          const committed = app.scheduler.commitRun(s, p, view.id, stored.ownerForced, view.bounds.mode);
+          const committed = app.scheduler.commitRun(lane, p, view.id, stored.ownerForced, view.bounds.mode);
           app.store.transitionRun(view.id, ["executing"], { status: "executing", batchId: committed.batchId });
           return committed;
         });

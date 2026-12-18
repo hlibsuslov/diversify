@@ -75,22 +75,18 @@ describe("the body of a save", () => {
     expect(saveBody("rpc:solana", null)).toEqual({ rpc: { solana: [] } });
   });
 
-  it("sets a key by its field, and clears it with null", () => {
-    expect(saveBody("jupiter", ["k1"])).toEqual({ jupiterApiKey: "k1" });
-    expect(saveBody("pyth", ["k2"])).toEqual({ pythApiKey: "k2" });
-    expect(saveBody("coingecko", ["k3"])).toEqual({ coingeckoApiKey: "k3" });
-    expect(saveBody("uniswap", ["k4"])).toEqual({ uniswapApiKey: "k4" });
-    expect(saveBody("jupiter", null)).toEqual({ jupiterApiKey: null });
+  it("sets a key by its provider id, whichever provider it is, and clears it with null", () => {
+    expect(saveBody("jupiter", ["k1"])).toEqual({ keys: { jupiter: "k1" } });
+    expect(saveBody("relay", ["k2"])).toEqual({ keys: { relay: "k2" } });
+    expect(saveBody("a-provider-added-later", ["k3"])).toEqual({ keys: { "a-provider-added-later": "k3" } });
+    expect(saveBody("jupiter", null)).toEqual({ keys: { jupiter: null } });
   });
 
   it("is a body the server's schema accepts, and touches nothing else", () => {
-    for (const body of [saveBody("rpc:bsc", ["https://a.example.org"]), saveBody("rpc:bsc", null), saveBody("pyth", ["k"]), saveBody("coingecko", null)])
+    for (const body of [saveBody("rpc:bsc", ["https://a.example.org"]), saveBody("rpc:bsc", null), saveBody("pyth", ["k"]), saveBody("relay", null)])
       expect(ProviderSettingsUpdate.safeParse(body).success, JSON.stringify(body)).toBe(true);
-    expect(Object.keys(saveBody("jupiter", ["k"]))).toEqual(["jupiterApiKey"]);
-  });
-
-  it("refuses a provider it does not know", () => {
-    expect(() => saveBody("bing", ["k"])).toThrow("Unknown provider bing");
+    expect(Object.keys(saveBody("jupiter", ["k"]))).toEqual(["keys"]);
+    expect(Object.keys(saveBody("rpc:bsc", ["https://a.example.org"]))).toEqual(["rpc"]);
   });
 });
 

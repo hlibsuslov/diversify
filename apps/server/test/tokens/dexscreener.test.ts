@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { fetchMarketData, searchTokens } from "../../src/tokens/providers/dexscreener.ts";
+import { fetchMarketData, poolDepth, searchTokens } from "../../src/tokens/providers/dexscreener.ts";
 import { errorCollector, json, mockFetch, requestedUrls } from "./mockFetch.ts";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -243,5 +243,112 @@ describe("searchTokens", () => {
     const { errors, onError } = errorCollector();
     expect(await searchTokens("pepe", { ...FAST, onError })).toEqual([]);
     expect(errors).toEqual(["dexscreener: HTTP 500"]);
+  });
+});
+
+// The token's own pool list (token-pairs endpoint): the shape and the values of a recorded answer for XAUt on Ethereum,
+// 2026-12-17, trimmed to one pool per quote coin that matters here.
+describe("pools against stablecoins and majors", () => {
+  const XAUT = "0x68749665FF8D2d112Fa859AA293F07A622782F38";
+  const QUOTES = {
+    usdt: { address: "0xdAC17F958D2ee523a2206206994597C13D831ec7", name: "Tether USD", symbol: "USDT" },
+    usdc: { address: "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48", name: "USD Coin", symbol: "USDC" },
+    weth: { address: "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2", name: "Wrapped Ether", symbol: "WETH" },
+    wbtc: { address: "0x2260FAC5E5542a773Aa44fBCfeDf7C193bc2C599", name: "Wrapped BTC", symbol: "WBTC" },
+    eth: { address: "0x0000000000000000000000000000000000000000", name: "Ether", symbol: "ETH" },
+    paxg: { address: "0x45804880De22913dAFE09f4980848ECE6EcbAf78", name: "Paxos Gold", symbol: "PAXG" },
+    meme: { address: "0x6982508145454Ce325dDbE47a25d4ec3d2311933", name: "Pepe", symbol: "PEPE" },
+  };
+  const poolOf = (quote: keyof typeof QUOTES, liquidityUsd: number, n: number, over: Record<string, unknown> = {}) => ({
+    chainId: "ethereum",
+    dexId: "uniswap",
+    url: `https://dexscreener.com/ethereum/pool${n}`,
+    pairAddress: `0x${n.toString(16).padStart(40, "0")}`,
+    baseToken: { address: XAUT, name: "Tether Gold", symbol: "XAUt" },
+    quoteToken: QUOTES[quote],
+    priceUsd: "3691.63",
+    volume: { h24: 1000 },
+    liquidity: { base: 1, quote: 1, usd: liquidityUsd },
+    ...over,
+  });
+  const recorded = [
+    poolOf("usdt", 1_607_210.52, 1),
+    poolOf("paxg", 6_029_849.14, 2), // a gold-for-gold pool: not a stablecoin or a major
+    poolOf("weth", 1_363_696.33, 3),
+    poolOf("wbtc", 375_948.24, 4),
+    poolOf("eth", 153_515.46, 5), // Uniswap v4: the native coin as the zero address
+    poolOf("usdc", 464_515.92, 6),
+  ];
+
+  it("sums the pools whose other side is a stablecoin or a major, and counts them", () => {
+    expect(poolDepth("ethereum", XAUT, recorded)).toEqual({ poolsUsd: 3_964_886.47, poolCount: 5 });
+  });
+
+  it("leaves out meme-paired pools (NVDAon on BNB: $161k of pools, nearly all against one meme coin)", () => {
+    const pools = [poolOf("meme", 158_000, 7), poolOf("usdt", 3_200, 8)];
+    expect(poolDepth("ethereum", XAUT, pools)).toEqual({ poolsUsd: 3_200, poolCount: 1 });
+  });
+
+  it("counts a pool where the token is the quote side, once per pool, and ignores other chains and pools without liquidity", () => {
+    const asQuote = poolOf("usdc", 50_000, 9, { baseToken: QUOTES.usdc, quoteToken: { address: XAUT, name: "Tether Gold", symbol: "XAUt" } });
+    const pools = [asQuote, poolOf("usdt", 10_000, 10), poolOf("usdt", 10_000, 10), poolOf("usdt", 99_000, 11, { chainId: "bsc" }), poolOf("usdt", 0, 12)];
+    expect(poolDepth("ethereum", XAUT.toLowerCase(), pools)).toEqual({ poolsUsd: 60_000, poolCount: 2 });
+  });
+
+  it("uses each chain's own coins: Solana's wrapped SOL counts, the same address on another chain does not", () => {
+    const MINT = "XsbEhLAtcf6HdfpFZ5xEMdqW8nfAvcsP5bdudRLJzJp";
+    const sol = (quote: string, liquidityUsd: number, n: number) => ({
+      chainId: "solana",
+      pairAddress: `pool${n}`,
+      baseToken: { address: MINT, name: "NVDAx", symbol: "NVDAx" },
+      quoteToken: { address: quote, name: "q", symbol: "q" },
+      liquidity: { usd: liquidityUsd },
+    });
+    const pools = [
+      sol("So11111111111111111111111111111111111111112", 100_000, 1),
+      sol("EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", 3_800_000, 2),
+      sol("DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263", 900_000, 3), // BONK
+    ];
+    expect(poolDepth("solana", MINT, pools)).toEqual({ poolsUsd: 3_900_000, poolCount: 2 });
+    expect(poolDepth("ethereum", MINT, pools)).toEqual({ poolsUsd: 0, poolCount: 0 });
+  });
+
+  it("fetchMarketData reads each found token's pool list with pools: true, and keeps liquidityUsd as the deepest pool", async () => {
+    const fetchMock = mockFetch((url) =>
+      url.includes("/token-pairs/v1/") ? json(recorded) : json([{ ...poolOf("usdt", 1_607_210.52, 1), pairAddress: undefined }]),
+    );
+    const market = await fetchMarketData("ethereum", [XAUT], { ...FAST, pools: true });
+
+    expect(requestedUrls(fetchMock)).toEqual([
+      `https://api.dexscreener.com/tokens/v1/ethereum/${XAUT.toLowerCase()}`,
+      `https://api.dexscreener.com/token-pairs/v1/ethereum/${XAUT.toLowerCase()}`,
+    ]);
+    expect(market.get(XAUT.toLowerCase())).toMatchObject({ liquidityUsd: 1_607_210.52, poolsUsd: 3_964_886.47, poolCount: 5 });
+  });
+
+  it("reads no pool lists unless asked", async () => {
+    const fetchMock = mockFetch(() => json([poolOf("usdt", 1_000, 1)]));
+    const market = await fetchMarketData("ethereum", [XAUT], FAST);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(market.get(XAUT.toLowerCase())?.poolsUsd).toBeUndefined();
+  });
+
+  it("a pool list that fails leaves the sums unset and says why; a 429 stops the rest", async () => {
+    const A = `0x${"a".repeat(40)}`;
+    const B = `0x${"b".repeat(40)}`;
+    const C = `0x${"c".repeat(40)}`;
+    const fetchMock = mockFetch((url) => {
+      if (!url.includes("/token-pairs/v1/"))
+        return json([A, B, C].map((base) => poolOf("usdt", 5_000, 1, { baseToken: { address: base, symbol: "T", name: "T" } })));
+      return url.endsWith(A) ? json({}, 500) : json({}, 429);
+    });
+    const { errors, onError } = errorCollector();
+    const market = await fetchMarketData("ethereum", [A, B, C], { ...FAST, pools: true, onError });
+
+    expect(market.size).toBe(3);
+    expect([...market.values()].every((m) => m.poolsUsd === undefined && m.liquidityUsd === 5_000)).toBe(true);
+    expect(errors).toEqual(["dexscreener: HTTP 500", "dexscreener: HTTP 429"]);
+    // A was tried (500), B hit the limit (429), C was never asked.
+    expect(requestedUrls(fetchMock).filter((u) => u.includes("/token-pairs/v1/"))).toHaveLength(2);
   });
 });

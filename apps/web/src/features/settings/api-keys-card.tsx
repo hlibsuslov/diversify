@@ -193,6 +193,7 @@ export function ApiKeysCard() {
         title={t("settings.keys.createConfirmTitle", { scope: scopeLabel(scope) })}
         description={t("settings.keys.createConfirmDesc", { name: name.trim() })}
         confirmLabel={t("settings.keys.create")}
+        variant="warning"
         pending={create.isPending}
         onConfirm={createKey}
       >
@@ -240,7 +241,7 @@ export function ApiKeysCard() {
         title={t("settings.keys.revokeTitle", { name: revoking?.name ?? "" })}
         description={t("settings.keys.revokeDesc")}
         confirmLabel={t("settings.keys.revokeConfirm")}
-        destructive
+        variant="destructive"
         pending={remove.isPending}
         onConfirm={async () => {
           if (!revoking) return;

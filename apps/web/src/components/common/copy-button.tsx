@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useRef, useState, type ComponentProps } from "react";
 import { CheckIcon, CopyIcon } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -59,7 +59,7 @@ export function CopyTextButton({
   );
 }
 
-export function CopyButton({ value, label, className }: { value: string; label?: string; className?: string }) {
+export function CopyButton({ value, label, onClick, ...props }: Omit<ComponentProps<"button">, "children"> & { value: string; label?: string }) {
   const t = useT();
   const [copied, setCopied] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -77,12 +77,15 @@ export function CopyButton({ value, label, className }: { value: string; label?:
 
   return (
     <Button
+      {...props}
       type="button"
       variant="ghost"
       size="icon-xs"
-      className={className}
       aria-label={copied ? t("common.copied") : (label ?? t("common.copy"))}
-      onClick={() => void copy()}
+      onClick={(event) => {
+        onClick?.(event);
+        if (!event.defaultPrevented) void copy();
+      }}
     >
       {copied ? <CheckIcon className="text-success" /> : <CopyIcon />}
     </Button>

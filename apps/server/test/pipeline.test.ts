@@ -613,6 +613,30 @@ describe("signed-but-unsent transactions", () => {
 });
 
 describe("safety switches", () => {
+  it("lets a key turn the emergency stop on, never off: resuming spending is the owner's, and so is the trading mode", async () => {
+    const { createHash } = await import("node:crypto");
+    for (const scope of ["control", "admin"] as const) {
+      app.store.db
+        .prepare("INSERT INTO api_keys (id, name, scope, key_hash, created_at) VALUES (?, ?, ?, ?, ?)")
+        .run(`k-${scope}`, scope, scope, createHash("sha256").update(`acr_${scope}`).digest("hex"), new Date().toISOString());
+      const auth = { authorization: `Bearer acr_${scope}` };
+      expect((await call("POST", "/api/settings/kill-switch", { on: true, reason: "test" }, auth)).status, `${scope}: on`).toBe(200);
+      expect(app.store.getSettings().killSwitch).toBe(true);
+      const off = await call<{ error: string }>("POST", "/api/settings/kill-switch", { on: false }, auth);
+      expect(off.status, `${scope}: off`).toBe(403);
+      expect(off.body.error).toBe("owner_required");
+      expect(app.store.getSettings().killSwitch).toBe(true);
+      for (const mode of ["live", "paper"] as const)
+        expect(
+          (await call("POST", "/api/settings/trading-mode", { mode, confirmPhrase: "I understand real funds will be spent" }, auth)).status,
+          `${scope}: ${mode}`,
+        ).toBe(403);
+    }
+    // The owner turns it off.
+    expect((await call("POST", "/api/settings/kill-switch", { on: false })).status).toBe(200);
+    expect(app.store.getSettings().killSwitch).toBe(false);
+  });
+
   it("refuses a gas reserve of 0, which would let a buy spend the wallet's last coin", async () => {
     expect((await call("PATCH", "/api/settings", { gasReserve: { mock: "0" } })).status).toBe(400);
     expect((await call("PATCH", "/api/settings", { gasReserve: { mock: "1000" } })).status).toBe(200);

@@ -66,8 +66,7 @@ export function SignInPage({ setupRequired }: { setupRequired: boolean }) {
         onSelect={(wallet) => signIn.mutate({ wallet, ...(setupRequired && code && { setupCode: code }) })}
       />
       {shown && (
-        <Alert variant={shown.variant} aria-live="assertive">
-          <shown.icon />
+        <Alert variant={shown.variant} aria-live="assertive" icon={<shown.icon />}>
           <AlertTitle>{t(shown.title)}</AlertTitle>
           <AlertDescription>{signIn.error?.message}</AlertDescription>
         </Alert>

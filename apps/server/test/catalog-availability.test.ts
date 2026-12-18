@@ -73,6 +73,7 @@ function size(usd: number, status: TradabilityStatus, over: Partial<Size> = {}):
     amountIn: String(usd * 1e6),
     status,
     reason: null,
+    paths: [],
     buy: works ? venue : null,
     sell: works ? venue : null,
     alternatives: [],
@@ -267,8 +268,14 @@ describe("the strategy's pricing policy through the API", () => {
   };
   const put = (id: string, body: unknown) => server.inject({ method: "PUT", url: `/api/strategies/${id}`, payload: body as object });
 
+  it("a new strategy that names no policy buys at once (ANY_TIME_DEX)", async () => {
+    const res = await create({});
+    expect(res.statusCode, res.body).toBe(200);
+    expect(res.json()).toMatchObject({ pricingPolicy: "ANY_TIME_DEX", stockRules: { tradingHours: "any", maxPremiumPct: 2 } });
+  });
+
   it("a strategy created with only the older stock rules reads back with the policy they stand for", async () => {
-    const strict = await create({});
+    const strict = await create({ stockRules: { tradingHours: "market_hours", maxPremiumPct: 2, closedMarket: "wait" } });
     expect(strict.statusCode, strict.body).toBe(200);
     expect(strict.json()).toMatchObject({ pricingPolicy: "STRICT_MARKET_HOURS", stockRules: { tradingHours: "market_hours" } });
     const anyTime = await create({ stockRules: { tradingHours: "any", maxPremiumPct: 2, closedMarket: "last_close" } });

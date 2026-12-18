@@ -32,6 +32,7 @@ interface Props {
   chains: ChainKey[];
   /** Gas is refilled from deposits automatically. */
   gasTopUp: boolean;
+  panel?: boolean;
   onChange: (patch: Partial<StrategyDraft>) => void;
 }
 
@@ -39,12 +40,25 @@ interface Props {
  * Where the money comes from: a new address of its own (a new strategy's default) or a share of an existing wallet's deposits,
  * and which tokens pay for the buys.
  */
-export function StepSource({ draft, errors, chain, wallets, otherPercent, canChooseAddress, canDeriveAddress, chains, gasTopUp, onChange }: Props) {
+export function StepSource({
+  draft,
+  errors,
+  chain,
+  wallets,
+  otherPercent,
+  canChooseAddress,
+  canDeriveAddress,
+  chains,
+  gasTopUp,
+  panel = false,
+  onChange,
+}: Props) {
   const t = useT();
   const percent = percentValue(draft);
   const sliderValue = Number.isFinite(percent) ? Math.min(100, Math.max(0, percent)) : 0;
   const total = otherPercent + (draft.enabled && Number.isFinite(percent) ? percent : 0);
   const ownAddress = draft.addressMode === "new";
+  const formColumns = panel ? "sm:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]" : undefined;
   return (
     <Decision
       id={sectionId("source")}
@@ -105,7 +119,8 @@ export function StepSource({ draft, errors, chain, wallets, otherPercent, canCho
             label={t("strategies.source.wallet")}
             help={canChooseAddress ? undefined : t("strategies.source.walletLocked")}
             error={errors.walletId}
-            layout="stack"
+            layout={panel ? "side" : "stack"}
+            className={formColumns}
           >
             <Select value={draft.walletId} onValueChange={(walletId) => onChange({ walletId })}>
               <SelectTrigger
@@ -131,7 +146,14 @@ export function StepSource({ draft, errors, chain, wallets, otherPercent, canCho
               </SelectContent>
             </Select>
           </SettingRow>
-          <SettingRow id="s-percent" label={t("strategies.source.share")} labelExtra={<InfoHint term="pot" />} error={errors.percent} layout="stack">
+          <SettingRow
+            id="s-percent"
+            label={t("strategies.source.share")}
+            labelExtra={<InfoHint term="pot" />}
+            error={errors.percent}
+            layout={panel ? "side" : "stack"}
+            className={formColumns}
+          >
             <div className="flex items-center gap-4">
               <Slider
                 aria-label={t("strategies.source.shareAria")}
@@ -142,7 +164,7 @@ export function StepSource({ draft, errors, chain, wallets, otherPercent, canCho
                 onValueChange={([v]) => onChange({ percent: String(v ?? 0) })}
                 className="flex-1"
               />
-              <InputGroup size="xl" className="w-28 shrink-0">
+              <InputGroup size="xl" className="w-24 shrink-0">
                 <InputGroupInput
                   id="s-percent"
                   inputMode="decimal"
@@ -163,7 +185,7 @@ export function StepSource({ draft, errors, chain, wallets, otherPercent, canCho
           {total > 100 && <Notice tone="warning" title={t("strategies.source.overbooked", { pct: formatPct(total, { digits: 1 }) })} />}
         </Reveal>
       )}
-      <TriggerAssetsField chain={chain} draft={draft} error={errors.triggerMode} onChange={onChange} />
+      <TriggerAssetsField chain={chain} draft={draft} error={errors.triggerMode} onChange={onChange} panel={panel} />
     </Decision>
   );
 }

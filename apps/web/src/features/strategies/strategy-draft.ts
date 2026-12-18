@@ -1,5 +1,6 @@
 import {
   CATCH_UP_PRESETS,
+  DEFAULT_PRICING_POLICY,
   defaultTriggerAssets,
   legacyHoursOf,
   NATIVE,
@@ -19,6 +20,7 @@ import {
 } from "@diversify/shared";
 import { bpsToPct, pctToBps, normalizeDecimal } from "@/lib/format";
 import { tNow } from "@/lib/i18n";
+import { familyLabel, type DeliveryFamily } from "./lane-model";
 import { DEFAULT_FEE, DEFAULT_TIMING, feePatch, timingPatch } from "./speed-presets";
 
 /** Form-friendly shape: numbers stay strings until submit so people can type freely. */
@@ -73,6 +75,8 @@ export interface StrategyDraft {
   unavailableFunds: "keep" | "redistribute";
   /** Percent; blank = no limit. */
   stockPremium: string;
+  /** ANY_TIME_DEX only. Percent: the most the DEX price may be above the share's last close while no share price exists; blank = off. */
+  stockLastClosePremium: string;
   minDepositUsd: string;
   minTradeUsd: string;
   maxTradeUsd: string;
@@ -83,6 +87,9 @@ export interface StrategyDraft {
   dex: "auto" | DexId;
   destMode: "hold" | "forward";
   forwardTo: string;
+  /** The addresses of the chain families other than the strategy's own, for a basket across chains (`forwardTo` is the own family's). */
+  forwardEvm: string;
+  forwardSolana: string;
   /** How a forward destination gets the tokens: paid by the swap itself (and what to do when a route can't), or the original buy-then-send. */
   delivery: DeliveryPolicy;
   /** A saved strategy that still buys first and sends on: it is told about the cheaper way once, where it is edited. */
@@ -144,8 +151,9 @@ export const emptyDraft = (walletId = ""): StrategyDraft => ({
   feePolicy: "individual",
   maxLegFeePct: "",
   feeLevel: "economy",
-  pricingPolicy: "STRICT_MARKET_HOURS",
+  pricingPolicy: DEFAULT_PRICING_POLICY,
   stockPremium: "2",
+  stockLastClosePremium: "",
   stockClosedMarket: "wait",
   legacyLastClose: false,
   unavailableFunds: "keep",
@@ -159,6 +167,8 @@ export const emptyDraft = (walletId = ""): StrategyDraft => ({
   dex: "auto",
   destMode: "hold",
   forwardTo: "",
+  forwardEvm: "",
+  forwardSolana: "",
   // New strategies pay the address straight from the swap where a route can prove it, and buy-then-send where it
   // can't (contract vaults, Token-2022 stocks with transfer hooks…), so no basket gets stuck waiting.
   delivery: "direct_or_forward",
@@ -170,9 +180,14 @@ export const emptyDraft = (walletId = ""): StrategyDraft => ({
 
 /**
  * The form a brand-new strategy opens with: purchases go to an address the owner picks (none is picked for them, so Save waits
- * for one); "keep in the wallet" stays a choice. `emptyDraft` stays the neutral base saved strategies are read onto.
+ * for one); "keep in the wallet" stays a choice. Its stock pricing policy is the owner's default from Settings (the shared
+ * constant while those load). `emptyDraft` stays the neutral base saved strategies are read onto.
  */
-export const newStrategyDraft = (walletId = ""): StrategyDraft => ({ ...emptyDraft(walletId), destMode: "forward" });
+export const newStrategyDraft = (walletId = "", pricingPolicy: PricingPolicy = DEFAULT_PRICING_POLICY): StrategyDraft => ({
+  ...emptyDraft(walletId),
+  destMode: "forward",
+  pricingPolicy,
+});
 
 const str = (n: number | null) => (n === null ? "" : String(n));
 
@@ -207,6 +222,7 @@ export function draftFromStrategy(s: Strategy): StrategyDraft {
     feeLevel: s.feeLevel,
     pricingPolicy: s.pricingPolicy,
     stockPremium: str(s.stockRules.maxPremiumPct),
+    stockLastClosePremium: str(s.stockRules.maxLastClosePremiumPct ?? null),
     stockClosedMarket: s.stockRules.closedMarket ?? "wait",
     legacyLastClose: s.stockRules.closedMarket === "last_close",
     unavailableFunds: s.unavailableFunds ?? "keep",
@@ -220,6 +236,8 @@ export function draftFromStrategy(s: Strategy): StrategyDraft {
     dex: s.dex,
     destMode: s.destination.mode,
     forwardTo: s.destination.mode === "forward" ? s.destination.address : "",
+    forwardEvm: (s.destination.mode === "forward" && s.destination.family?.evm) || "",
+    forwardSolana: (s.destination.mode === "forward" && s.destination.family?.solana) || "",
     // A saved strategy keeps the way it has always worked until the owner changes it here.
     delivery: s.destination.mode === "forward" ? s.destination.delivery : d.delivery,
     legacyForward: s.destination.mode === "forward" && s.destination.delivery === "forward",
@@ -247,14 +265,19 @@ function scheduleOf(d: StrategyDraft): Schedule {
   return { mode: "interval", every: d.every, atUtc: d.atUtc, weekday: Number(d.weekday) };
 }
 
+/** The draft field that holds a family's address: the strategy's own family is `forwardTo`, each other family has one of its own. */
+export const familyField = (f: Pick<DeliveryFamily, "family" | "own">): "forwardTo" | "forwardEvm" | "forwardSolana" =>
+  f.own ? "forwardTo" : f.family === "evm" ? "forwardEvm" : "forwardSolana";
+
 /** Stand-in for the wallet that does not exist yet while the draft is validated; the caller swaps in the derived wallet's id. */
 export const NEW_ADDRESS_WALLET = "new-address";
 
 /**
- * Validates the draft and builds the payload; errors are keyed by draft field.
+ * Validates the draft and builds the payload; errors are keyed by draft field. `families`: the chain families the strategy's baskets
+ * buy on; a forwarding strategy needs an address for each and sends the other families' in `destination.family`.
  * With a new address the share is 100% (everything sent there belongs to the strategy) and `walletId` is NEW_ADDRESS_WALLET.
  */
-export function buildInput(d: StrategyDraft): { input: StrategyInput | null; errors: DraftErrors } {
+export function buildInput(d: StrategyDraft, families: readonly DeliveryFamily[] = []): { input: StrategyInput | null; errors: DraftErrors } {
   const errors: DraftErrors = {};
   const ownAddress = d.addressMode === "new";
   const usdFields = ["minBatchUsd", "minDepositUsd", "minTradeUsd", "maxTradeUsd", "dailyCapUsd", "minLiquidityUsd"] as const;
@@ -289,6 +312,10 @@ export function buildInput(d: StrategyDraft): { input: StrategyInput | null; err
   if (premium !== null && (!Number.isFinite(premium) || premium < 0.1 || premium > 50)) errors.stockPremium = tNow("strategies.errors.premium");
   // Every policy but the strict one rests on a share price to check a buy against: no limit, no policy.
   else if (premium === null && needsPremiumLimit(d.pricingPolicy)) errors.stockPremium = tNow("strategies.errors.premiumNeeded");
+  // Only ANY_TIME_DEX has this guard; a value left in the form under another policy is not sent, so it is not checked either.
+  const lastClose = d.pricingPolicy === "ANY_TIME_DEX" ? parseNum(d.stockLastClosePremium) : null;
+  if (lastClose !== null && (!Number.isFinite(lastClose) || lastClose < 0.1 || lastClose > 50))
+    errors.stockLastClosePremium = tNow("strategies.errors.lastClose");
   const maxAssetsText = d.maxAssetsPerBuy.trim().toLowerCase();
   const maxAssets = maxAssetsText === "" ? "auto" : maxAssetsText === "all" ? "all" : Number(maxAssetsText);
   if (maxAssets !== "auto" && maxAssets !== "all" && (!Number.isInteger(maxAssets) || maxAssets < 1 || maxAssets > 20))
@@ -304,8 +331,10 @@ export function buildInput(d: StrategyDraft): { input: StrategyInput | null; err
   }
   if (d.scheduleMode === "interval" && !/^([01]\d|2[0-3]):[0-5]\d$/.test(d.atUtc)) errors.atUtc = tNow("strategies.errors.time");
   if (d.scheduleMode === "threshold" && !(Number(d.thresholdUsd) > 0)) errors.thresholdUsd = tNow("strategies.errors.threshold");
+  const others = families.filter((f) => !f.own);
   if (d.destMode === "forward") {
     if (!d.forwardTo.trim()) errors.forwardTo = tNow("strategies.errors.forward");
+    for (const f of others) if (!d[familyField(f)].trim()) errors[familyField(f)] = tNow("strategies.errors.forwardFamily", { chains: familyLabel(f) });
   }
   if (Object.keys(errors).length > 0) return { input: null, errors };
 
@@ -331,6 +360,7 @@ export function buildInput(d: StrategyDraft): { input: StrategyInput | null; err
       tradingHours: legacyHoursOf(d.pricingPolicy),
       maxPremiumPct: premium,
       closedMarket: d.pricingPolicy === "TWENTY_FOUR_SEVEN_VERIFIED" ? d.stockClosedMarket : "wait",
+      maxLastClosePremiumPct: lastClose,
     },
     unavailableFunds: d.unavailableFunds,
     minDepositUsd: usd.minDepositUsd,
@@ -341,7 +371,15 @@ export function buildInput(d: StrategyDraft): { input: StrategyInput | null; err
     maxPriceImpactBps: pctToBps(impact),
     minLiquidityUsd: usd.minLiquidityUsd,
     dex: d.dex,
-    destination: d.destMode === "hold" ? { mode: "hold" } : { mode: "forward", address: d.forwardTo.trim(), delivery: d.delivery },
+    destination:
+      d.destMode === "hold"
+        ? { mode: "hold" }
+        : {
+            mode: "forward",
+            address: d.forwardTo.trim(),
+            delivery: d.delivery,
+            ...(others.length ? { family: Object.fromEntries(others.map((f) => [f.family, d[familyField(f)].trim()])) } : {}),
+          },
   });
   if (parsed.success) return { input: parsed.data, errors };
   // Defensive: surface anything the shared schema rejects that the checks above did not catch.

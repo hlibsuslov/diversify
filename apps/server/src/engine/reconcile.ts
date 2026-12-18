@@ -59,6 +59,8 @@ export interface AssetLedger {
   transferredIn: string;
   transferredOut: string;
   released: string;
+  /** Bought into this asset by the pot's conversions for a stock buy (see engine/conversion.ts). */
+  convertedIn: string;
   unexplained: string;
 }
 
@@ -166,6 +168,7 @@ interface Bucket {
   transferredIn: bigint;
   transferredOut: bigint;
   released: bigint;
+  convertedIn: bigint;
 }
 const emptyBucket = (): Bucket => ({
   deposited: 0n,
@@ -181,6 +184,7 @@ const emptyBucket = (): Bucket => ({
   transferredIn: 0n,
   transferredOut: 0n,
   released: 0n,
+  convertedIn: 0n,
 });
 
 interface CreditDbRow {
@@ -190,6 +194,7 @@ interface CreditDbRow {
   source_execution_id: string | null;
   source_batch_id: string | null;
   source_strategy_id: string | null;
+  converted_from: string | null;
   batch_id: string | null;
 }
 
@@ -207,14 +212,16 @@ export function reconcileStrategy(store: Store, strategyId: string): StrategyRec
 
   const credits = store.db
     .prepare(
-      "SELECT asset, amount, deposit_id, source_execution_id, source_batch_id, source_strategy_id, batch_id FROM credits WHERE strategy_id = ? AND simulated = 0",
+      "SELECT asset, amount, deposit_id, source_execution_id, source_batch_id, source_strategy_id, converted_from, batch_id FROM credits WHERE strategy_id = ? AND simulated = 0",
     )
     .all(strategyId) as unknown as CreditDbRow[];
   for (const c of credits) {
     const b = bucket(c.asset);
     const amount = BigInt(c.amount);
     // Money a buy gave back, or a batch kept for a token, came out of the pot before: only the rest came in from outside.
-    if (c.source_strategy_id !== null) b.transferredIn += amount;
+    // What a conversion bought came in as this asset (its input left the pot as that buy's spend).
+    if (c.converted_from !== null) b.convertedIn += amount;
+    else if (c.source_strategy_id !== null) b.transferredIn += amount;
     else if (c.source_execution_id === null && c.source_batch_id === null) b.deposited += amount;
     if (c.batch_id === null) b.available += amount;
     else if (c.batch_id.startsWith("ignored:")) b.ignored += amount;
@@ -256,8 +263,10 @@ export function reconcileStrategy(store: Store, strategyId: string): StrategyRec
     const batch = store.getBatch(id);
     if (!batch || batch.plan.simulated) continue;
     const pot = (batch.plan as { pot?: Record<string, string> }).pot ?? {};
+    // A lane's batch was made on that lane's chain: its stablecoins are that chain's.
+    const chain = batch.plan.lane ?? s.chain;
     for (const [asset, amount] of Object.entries(pot)) {
-      if (!isStable(s.chain, asset)) continue;
+      if (!isStable(chain, asset)) continue;
       const parts = splitAmount(BigInt(amount), batch.plan.legs ?? []);
       (batch.plan.legs ?? []).forEach((leg, i) => {
         if (leg.token === CASH && parts[i]! > 0n) bucket(asset).cashKept += parts[i]!;
@@ -270,7 +279,7 @@ export function reconcileStrategy(store: Store, strategyId: string): StrategyRec
   for (const [asset, b] of buckets) {
     // The money of this asset that left the pot and is accounted for by a buy, a cash share or a set-aside.
     const accounted = b.available + b.ignored + b.spent + b.inFlight + b.cashKept + b.unbacked + b.orphaned + b.transferredOut + b.released;
-    const unexplained = b.deposited + b.transferredIn - accounted;
+    const unexplained = b.deposited + b.transferredIn + b.convertedIn - accounted;
     if (unexplained !== 0n || b.orphaned > 0n) balanced = false;
     assets.push({
       asset,
@@ -286,10 +295,26 @@ export function reconcileStrategy(store: Store, strategyId: string): StrategyRec
       transferredIn: b.transferredIn.toString(),
       transferredOut: b.transferredOut.toString(),
       released: b.released.toString(),
+      convertedIn: b.convertedIn.toString(),
       unexplained: unexplained.toString(),
     });
   }
   return { strategyId, name: s.name, chain: s.chain, walletId: s.walletId, assets, orphans, uncertain, balanced };
+}
+
+/** The wallet and chain an asset of a strategy is on: the strategy's own, unless it has lanes and its credits or buys of the asset are elsewhere. */
+function walletOfAsset(
+  store: Store,
+  r: Pick<StrategyReconciliation, "strategyId" | "walletId" | "chain">,
+  asset: string,
+): { walletId: string; chain: ChainKey } {
+  if (store.lanesOf({ id: r.strategyId, chain: r.chain, walletId: r.walletId }).length === 0) return { walletId: r.walletId, chain: r.chain };
+  const row = (store.db.prepare("SELECT wallet_id FROM credits WHERE strategy_id = ? AND asset = ? LIMIT 1").get(r.strategyId, asset) ??
+    store.db.prepare("SELECT wallet_id FROM executions WHERE strategy_id = ? AND asset_in = ? LIMIT 1").get(r.strategyId, asset)) as
+    | { wallet_id: string }
+    | undefined;
+  const wallet = row ? store.getWallet(row.wallet_id) : null;
+  return wallet ? { walletId: wallet.id, chain: wallet.chain } : { walletId: r.walletId, chain: r.chain };
 }
 
 /** The books of every strategy, and (with `chains`) whether each wallet holds what its pots claim. */
@@ -303,8 +328,10 @@ export async function reconcile(store: Store, chains?: ChainRegistry): Promise<R
     const claims = new Map<string, { walletId: string; chain: ChainKey; asset: string; claimed: bigint }>();
     for (const r of strategies) {
       for (const a of r.assets) {
-        const k = `${r.walletId}:${a.asset}`;
-        const c = claims.get(k) ?? { walletId: r.walletId, chain: r.chain, asset: a.asset, claimed: 0n };
+        // A strategy with lanes has its money on several wallets: an asset's claim is on the wallet its credits and buys are on.
+        const at = walletOfAsset(store, r, a.asset);
+        const k = `${at.walletId}:${a.asset}`;
+        const c = claims.get(k) ?? { walletId: at.walletId, chain: at.chain, asset: a.asset, claimed: 0n };
         c.claimed += BigInt(a.available) + BigInt(a.inFlight);
         claims.set(k, c);
       }

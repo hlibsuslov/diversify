@@ -8,7 +8,16 @@ import {
   type InfiniteData,
   type QueryClient,
 } from "@tanstack/react-query";
-import { CHAINS, NATIVE, type AssetRepresentationGroup, type ChainKey, type Token, type TokenQuery } from "@diversify/shared";
+import {
+  CHAINS,
+  NATIVE,
+  type AssetRepresentationGroup,
+  type ChainKey,
+  type Placement,
+  type PlacementRequest,
+  type Token,
+  type TokenQuery,
+} from "@diversify/shared";
 import { api } from "@/lib/api";
 import { qk } from "@/lib/query-keys";
 import type { TokenPage } from "@/lib/types";
@@ -101,6 +110,20 @@ export function useTokensByAddress(chain: ChainKey | undefined, addresses: strin
   return results.flatMap((r) => (r.data ? [r.data] : []));
 }
 
+/** Tokens that may be on different chains (a basket with lanes), sharing the per-token cache. Unknown or still-loading ones are left out. */
+export function useTokensOnChains(refs: readonly { chain: ChainKey; address: string }[]): Token[] {
+  const results = useQueries({
+    queries: refs.map(({ chain, address }) => ({
+      queryKey: qk.token(chain, address),
+      queryFn: () => api.get<Token>(`/tokens/${chain}/${address}`),
+      enabled: Boolean(address) && address !== NATIVE,
+      staleTime: 60_000,
+      retry: false,
+    })),
+  });
+  return results.flatMap((r) => (r.data ? [r.data] : []));
+}
+
 export interface AssetMeta {
   symbol: string;
   decimals: number;
@@ -176,5 +199,18 @@ export function useSyncTokens() {
   return useMutation({
     mutationFn: (v: { chain?: ChainKey }) => api.post<{ added: number }>("/tokens/sync", v),
     onSuccess: () => qc.invalidateQueries({ queryKey: qk.tokensAll }),
+  });
+}
+
+export const PLACEMENT_KEY = ["placement"] as const;
+
+/** Where to buy an asset: every issuer's token on every chain, by the placement rules. Read-only. */
+export function usePlacement(req: PlacementRequest | null) {
+  return useQuery({
+    queryKey: [...PLACEMENT_KEY, req],
+    queryFn: () => api.post<Placement>("/assets/placement", req),
+    enabled: req !== null,
+    staleTime: 30_000,
+    retry: false,
   });
 }

@@ -199,6 +199,102 @@ export function failuresMessage(strategy: string | null, chainName: string, item
   };
 }
 
+/** What a bridge operation moves, read from its row. */
+export interface TransferItem {
+  /** The strategy whose money moves (a lane transfer); null for a bridge the owner made. */
+  strategy: string | null;
+  amount: string;
+  symbol: string;
+  /** The coin that arrives, when it is not the one that leaves. */
+  destSymbol: string;
+  fromChain: string;
+  toChain: string;
+}
+
+const transferRoute = (t: TransferItem) =>
+  `<b>${esc(t.amount)} ${esc(t.symbol)}</b> · ${esc(t.fromChain)} → ${esc(t.toChain)}${t.destSymbol !== t.symbol ? ` (as ${esc(t.destSymbol)})` : ""}`;
+
+/** incident, ping: a bridge stopped with money possibly in transit and waits for the owner (lane transfer or manual). */
+export function bridgeRecoveryMessage(t: TransferItem, reason: string, now: Date): OutMessage {
+  return {
+    silent: false,
+    text: join(
+      `${header("🚨", t.strategy ? "Lane transfer needs you" : "Bridge needs you")}\n${t.strategy ? `${esc(t.strategy)} · ` : ""}${esc(t.fromChain)} → ${esc(t.toChain)}`,
+      `Amount: <b>${esc(t.amount)} ${esc(t.symbol)}</b>\nWhy: ${esc(truncate(reason, 300))}`,
+      "The money may be in transit. The engine has stopped moving it.",
+      footer(`${t.strategy ? "Resolve it" : "Look at it"} in the admin panel → Activity › Transfers · ${esc(hhmm(now))}`),
+    ),
+  };
+}
+
+/** status-change, silent. Lane transfers that start in the same moment arrive as one message. */
+export function laneStartedMessage(items: TransferItem[], now: Date): OutMessage {
+  if (items.length === 1) {
+    const t = items[0]!;
+    return {
+      silent: true,
+      text: join(
+        `${header("🔀", "Lane transfer started")}\n${esc(t.strategy ?? "Strategy")}`,
+        transferRoute(t),
+        footer(`Between the strategy's own chains; nothing to do · ${esc(hhmm(now))}`),
+      ),
+    };
+  }
+  return {
+    silent: true,
+    text: join(
+      header("🔀", `${items.length} lane transfers started`),
+      capped(items, (t) => `• ${esc(t.strategy ?? "Strategy")}: ${transferRoute(t)}`),
+      footer(`Between the strategies' own chains; nothing to do · ${esc(hhmm(now))}`),
+    ),
+  };
+}
+
+export type LaneEnd = "delivered" | "refunded" | "failed";
+export interface LaneEndItem extends TransferItem {
+  /** What was credited, in the coin it was credited in (delivered, refunded). */
+  received?: string | null;
+  receivedSymbol?: string | null;
+  /** Why it failed. */
+  reason?: string | null;
+}
+
+/** status-change, silent: how one lane transfer ended. */
+export function laneFinishedMessage(end: LaneEnd, t: LaneEndItem, now: Date): OutMessage {
+  const subject = esc(t.strategy ?? "Strategy");
+  const got = t.received ? `<b>${esc(t.received)} ${esc(t.receivedSymbol ?? t.destSymbol)}</b>` : null;
+  const time = esc(hhmm(now));
+  switch (end) {
+    case "delivered":
+      return {
+        silent: true,
+        text: join(
+          `${header("✅", "Lane transfer delivered")}\n${subject}`,
+          [transferRoute(t), got ? `Arrived: ${got}` : null].filter(Boolean).join("\n"),
+          footer(`Now in its pot on ${esc(t.toChain)} · ${time}`),
+        ),
+      };
+    case "refunded":
+      return {
+        silent: true,
+        text: join(
+          `${header("↩️", "Lane transfer refunded")}\n${subject}`,
+          [transferRoute(t), got ? `Back on ${esc(t.fromChain)}: ${got}` : null].filter(Boolean).join("\n"),
+          footer(`The money is owed to the ${esc(t.toChain)} lane again · ${time}`),
+        ),
+      };
+    case "failed":
+      return {
+        silent: true,
+        text: join(
+          `${header("⚠️", "Lane transfer failed")}\n${subject}`,
+          [transferRoute(t), t.reason ? `Why: ${esc(truncate(t.reason, 300))}` : null].filter(Boolean).join("\n"),
+          footer(`Its money is back in the pot · ${time}`),
+        ),
+      };
+  }
+}
+
 export interface LowGasInfo {
   walletLabel: string;
   chainName: string;
@@ -323,7 +419,7 @@ export function helpMessage(): OutMessage {
     silent: true,
     text: join(
       header("ℹ️", "What this bot does"),
-      "It reports deposits, batches, buys, failures, low gas and a daily summary, and lets you pause things.\n\n" +
+      "It reports deposits, batches, buys, transfers between chains, failures, low gas and a daily summary, and lets you pause things.\n\n" +
         COMMANDS.map((c) => `/${c.command} — ${esc(c.description.toLowerCase())}`).join("\n"),
       footer("It never moves funds, shows keys or switches to live mode."),
     ),

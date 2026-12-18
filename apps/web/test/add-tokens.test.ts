@@ -21,6 +21,13 @@ describe("adding picked tokens to a basket", () => {
     expect(addTokens([row("0xa", 10_000)], [])).toEqual([row("0xa", 10_000)]);
   });
 
+  it("tokens found on another chain come with it, in a waiting row or a new one", () => {
+    expect(addTokens([row("", 5000), row("0xa", 5000)], ["0xb"], "solana")).toEqual([{ ...row("0xb", 5000), chain: "solana" }, row("0xa", 5000)]);
+    const rows = addTokens([row("0xa", 10_000)], ["0xb"], "bsc");
+    expect(rows.map((r) => r.chain)).toEqual([undefined, "bsc"]);
+    expect(allocated(rows)).toBe(10_000);
+  });
+
   it("has room for the free places plus the rows still waiting for a token", () => {
     expect(roomFor([row("", 5000), row("", 5000)], 20)).toBe(20);
     expect(roomFor([row("0xa", 5000), row("cash", 5000)], 20)).toBe(18);

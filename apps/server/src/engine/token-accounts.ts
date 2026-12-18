@@ -1,4 +1,4 @@
-import { NATIVE, normalizeAsset, TOKEN_ACCOUNT_BLOCK_TEXT, type TokenAccountBlock } from "@diversify/shared";
+import { destinationOn, laneCoinAddress, NATIVE, normalizeAsset, StableCoin, TOKEN_ACCOUNT_BLOCK_TEXT, type TokenAccountBlock } from "@diversify/shared";
 import type { ChainDriver, TokenAccountInfo } from "../chains/types.ts";
 import type { Store, WalletRow } from "../db/store.ts";
 import { isClosed } from "./lifecycle.ts";
@@ -41,13 +41,19 @@ function tokensInUse(store: Store, wallet: WalletRow, exceptExecutionId: string)
   const inUse = new Map<string, { reason: "strategy" | "execution"; note: string }>();
   const mine = normalizeAsset(wallet.chain, wallet.address);
   for (const s of store.listStrategies()) {
-    if (s.chain !== wallet.chain || isClosed(s)) continue;
-    const owns = s.walletId === wallet.id;
-    const delivers = s.destination.mode === "forward" && normalizeAsset(s.chain, s.destination.address) === mine;
+    if (isClosed(s)) continue;
+    // A strategy with lanes has a wallet on each chain of its basket: this wallet may be one of them.
+    const owns = s.walletId === wallet.id || store.lanesOf(s).some((l) => l.walletId === wallet.id);
+    // A lane delivers on its own chain to its family's address (destinationOn), so a destination may be this wallet on any lane's chain.
+    const onChain = s.chain === wallet.chain || store.lanesOf(s).some((l) => l.chain === wallet.chain);
+    const to = onChain ? destinationOn(s.destination, s.chain, wallet.chain) : null;
+    const delivers = to !== null && normalizeAsset(wallet.chain, to) === mine;
     if (!owns && !delivers) continue;
-    const tokens = new Set(basketTokens(store, s));
-    if (basketKeepsCash(store, s)) for (const stable of STABLECOINS[s.chain] ?? []) tokens.add(stable);
-    if (owns) for (const t of s.triggerAssets) if (t !== "*" && t !== NATIVE) tokens.add(normalizeAsset(s.chain, t));
+    const tokens = new Set(basketTokens(store, s, wallet.chain));
+    if (basketKeepsCash(store, s) && s.chain === wallet.chain) for (const stable of STABLECOINS[s.chain] ?? []) tokens.add(stable);
+    if (owns && s.walletId === wallet.id) for (const t of s.triggerAssets) if (t !== "*" && t !== NATIVE) tokens.add(normalizeAsset(s.chain, t));
+    // A lane's wallet takes USDT and USDC.
+    if (owns && s.walletId !== wallet.id) for (const coin of StableCoin.options) tokens.add(laneCoinAddress(wallet.chain, coin) ?? NATIVE);
     for (const token of tokens) if (!inUse.has(token)) inUse.set(token, { reason: "strategy", note: s.name });
   }
   for (const e of store.executionsByStatus([...OPEN])) {

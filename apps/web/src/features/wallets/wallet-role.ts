@@ -27,3 +27,5 @@ export function walletRole({ wallet, strategies, archived, isPrimary }: RoleInpu
 
 /** Strategies of `wallet` in `list`, for the card's "linked strategies" line. */
 export const strategiesOf = (list: readonly Strategy[], walletId: string): Strategy[] => list.filter((s) => s.walletId === walletId);
+
+export const walletCardId = (walletId: string) => `wallet-card-${walletId}`;

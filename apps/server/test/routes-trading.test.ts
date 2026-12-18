@@ -19,6 +19,7 @@ import { createApp, type App } from "../src/app.ts";
 import { publicExecution } from "../src/db/store.ts";
 import { MOCK_NATIVE_PRICE_USD, MOCK_TOKENS } from "../src/chains/mock/driver.ts";
 import { loadConfig } from "../src/config.ts";
+import { providerSettings } from "../src/engine/providers.ts";
 import type { ExecutionRow, NewExecution } from "../src/db/store.ts";
 
 // The trading routes (wallets, executions, manual trades, withdrawals) through HTTP, as the panel and API keys reach them.
@@ -1051,29 +1052,48 @@ describe("the event log: repeats grouped, categories", () => {
 
 describe("execution venues", () => {
   type Caps = { chains: { chain: string; venues: { id: string; executable: boolean; note: string }[] }[] };
-  type Venues = { venues: { jupiterOrder: { enabled: boolean; minAdvantageBps: number }; uniswapApi: { enabled: boolean; minAdvantageBps: number } } };
-  const on = { venues: { jupiterOrder: { enabled: true, minAdvantageBps: 120 }, uniswapApi: { enabled: true, minAdvantageBps: 50 } } };
+  type Setting = { enabled: boolean; minAdvantageBps: number };
+  type Venues = { venues: { jupiterOrder: Setting; uniswapApi: Setting; kyberswap: Setting } };
+  const on = {
+    venues: {
+      jupiterOrder: { enabled: true, minAdvantageBps: 120 },
+      uniswapApi: { enabled: true, minAdvantageBps: 50 },
+      kyberswap: { enabled: true, minAdvantageBps: 30 },
+    },
+  };
+  const allOff = {
+    venues: {
+      jupiterOrder: { enabled: false, minAdvantageBps: 50 },
+      uniswapApi: { enabled: false, minAdvantageBps: 50 },
+      kyberswap: { enabled: false, minAdvantageBps: 50 },
+    },
+  };
   const venue = (caps: Caps, chain: string, id: string) => caps.chains.find((c) => c.chain === chain)!.venues.find((v) => v.id === id)!;
 
   it("are off until the owner turns them on, which no API key can do", async () => {
     const before = (await call<Caps>("GET", "/api/capabilities")).body;
     expect(venue(before, "solana", "jupiter-order")).toMatchObject({ executable: false, note: expect.stringMatching(/quotes only/) });
     expect(venue(before, "ethereum", "uniswap-api")).toMatchObject({ executable: false, note: expect.stringMatching(/not connected/) });
+    expect(venue(before, "bsc", "kyberswap")).toMatchObject({ executable: false, note: expect.stringMatching(/quotes only/) });
     expect(before.chains.find((c) => c.chain === "sepolia")!.venues.map((v) => v.id)).not.toContain("uniswap-api");
+    expect(before.chains.find((c) => c.chain === "sepolia")!.venues.map((v) => v.id)).not.toContain("kyberswap");
 
     expect((await call<Err>("PATCH", "/api/settings", on, await apiKey("admin"))).body).toMatchObject({ error: "forbidden" });
     expect((await call<Venues>("GET", "/api/settings")).body.venues.jupiterOrder.enabled).toBe(false);
+    expect((await call<Venues>("GET", "/api/settings")).body.venues.kyberswap.enabled).toBe(false);
 
     const saved = await call<Venues>("PATCH", "/api/settings", on);
     expect(saved.status, JSON.stringify(saved.body)).toBe(200);
     expect(saved.body.venues).toEqual(on.venues);
     const after = (await call<Caps>("GET", "/api/capabilities")).body;
     expect(venue(after, "solana", "jupiter-order")).toMatchObject({ executable: true, note: expect.stringMatching(/at least 1\.2% more than Metis/) });
-    // The Uniswap route also needs its key.
+    // The Uniswap route also needs its key; KyberSwap needs none.
     expect(venue(after, "ethereum", "uniswap-api")).toMatchObject({ executable: false, note: expect.stringMatching(/not connected/) });
-    await call("PATCH", "/api/settings", {
-      venues: { jupiterOrder: { enabled: false, minAdvantageBps: 50 }, uniswapApi: { enabled: false, minAdvantageBps: 50 } },
+    expect(venue(after, "ethereum", "kyberswap")).toMatchObject({
+      executable: true,
+      note: expect.stringMatching(/at least 0.3% more than the on-chain routes/),
     });
+    await call("PATCH", "/api/settings", allOff);
   });
 
   it("show the Uniswap route as executable only with its key and the setting", async () => {
@@ -1090,9 +1110,7 @@ describe("execution venues", () => {
       });
     } finally {
       (app.config as { uniswapApiKey?: string }).uniswapApiKey = undefined;
-      await call("PATCH", "/api/settings", {
-        venues: { jupiterOrder: { enabled: false, minAdvantageBps: 50 }, uniswapApi: { enabled: false, minAdvantageBps: 50 } },
-      });
+      await call("PATCH", "/api/settings", allOff);
     }
   });
 });
@@ -1219,5 +1237,76 @@ describe("provider settings entered in the panel", () => {
     expect(tested.body).toMatchObject({ ok: false, results: [{ message: "HTTP 401 (the key is refused)" }] });
     await call("PUT", "/api/providers", { uniswapApiKey: null });
     expect((await call<Err>("POST", "/api/providers/test", { id: "uniswap" })).body).toMatchObject({ error: "not_set" });
+  });
+
+  type Item = { id: string; source: string; values: string[]; applies: string; unlocks?: { role: string; chains: string[] }; venue?: string };
+  it("take any key by its provider id, and say how each applies and what it serves", async () => {
+    const keys = (await call<{ items: Item[] }>("GET", "/api/providers")).body.items.filter((i) => !i.id.startsWith("rpc:"));
+    expect(keys.map((i) => i.id)).toEqual(["jupiter", "uniswap", "kyber", "relay", "pyth", "coingecko"]);
+    const byId = Object.fromEntries(keys.map((i) => [i.id, i]));
+    expect(byId.pyth).toMatchObject({ applies: "restart" });
+    // Kyber answers without a key, so its venue does not wait for one; the shared client reads a new key at the next start.
+    expect(byId.kyber).toMatchObject({ applies: "restart", unlocks: { role: "swaps", chains: ["ethereum", "bsc"] } });
+    expect(byId.kyber).not.toHaveProperty("venue");
+    expect(byId.relay).toMatchObject({ source: "none", applies: "now", unlocks: { role: "transfers", chains: ["ethereum", "bsc", "solana"] } });
+    expect(byId.jupiter).toMatchObject({ applies: "now", unlocks: { role: "swaps", chains: ["solana"] } });
+    expect(byId.uniswap).toMatchObject({ applies: "now", venue: "uniswapApi" });
+    expect(byId.jupiter).not.toHaveProperty("venue");
+
+    const saved = await call<{ items: Item[]; restartRequired: boolean }>("PUT", "/api/providers", { keys: { relay: "relay-secret-key-0042" } });
+    expect(saved.status, JSON.stringify(saved.body)).toBe(200);
+    expect(saved.body.items.find((i) => i.id === "relay")).toMatchObject({ source: "panel", values: ["••••0042"] });
+    expect(JSON.stringify(saved.body)).not.toContain("relay-secret-key");
+    expect(saved.body.restartRequired).toBe(false); // the Relay client takes the key at once
+    expect(app.config.relayApiKey).toBe("relay-secret-key-0042");
+    expect(providerSettings(app.store)).toMatchObject({ relayApiKey: "relay-secret-key-0042" });
+    expect(JSON.stringify(app.store.listEvents({ limit: 20 }))).not.toContain("relay-secret-key");
+
+    // The running client sends it: no rebuild of the adapters or the funder is needed.
+    const seen: (string | null)[] = [];
+    vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
+      seen.push(new Headers(init.headers).get("x-api-key"));
+      return new Response(JSON.stringify({ status: "waiting" }), { status: 200 });
+    });
+    await app.relay.status(`0x${"ab".repeat(32)}`);
+    expect(seen).toEqual(["relay-secret-key-0042"]);
+
+    // Removing it takes it back at once; the old field names still work beside `keys`.
+    await call("PUT", "/api/providers", { keys: { relay: null } });
+    await app.relay.status(`0x${"cd".repeat(32)}`);
+    vi.unstubAllGlobals();
+    expect(seen[1]).toBeNull();
+    expect(app.config.relayApiKey).toBeUndefined();
+    const both = await call<{ items: Item[] }>("PUT", "/api/providers", { keys: { jupiter: "jup-by-id-key-9999" }, uniswapApiKey: "uni-by-field-key-1111" });
+    expect(both.body.items.find((i) => i.id === "jupiter")).toMatchObject({ source: "panel", values: ["••••9999"] });
+    expect(both.body.items.find((i) => i.id === "uniswap")).toMatchObject({ source: "panel", values: ["••••1111"] });
+    await call("PUT", "/api/providers", { keys: { jupiter: null, uniswap: null } });
+  });
+
+  it("refuse a provider id it does not know, before anything is saved", async () => {
+    const before = JSON.stringify(providerSettings(app.store));
+    const res = await call<Err>("PUT", "/api/providers", { keys: { relay: "relay-secret-key-0042", bing: "k" } });
+    expect(res.status).toBe(400);
+    expect(res.body).toMatchObject({ error: "bad_provider" });
+    expect(JSON.stringify(providerSettings(app.store))).toBe(before);
+    expect((await call<Err>("POST", "/api/providers/test", { id: "bing", value: "k" })).body).toMatchObject({ error: "bad_provider" });
+  });
+
+  it("check the Relay key with one small /quote/v3 request, and never echo it", async () => {
+    const key = "relay-secret-key-7777";
+    const seen: { url: string; method: string | undefined; key: string | null; body: string }[] = [];
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+      seen.push({ url, method: init.method, key: new Headers(init.headers).get("x-api-key"), body: String(init.body) });
+      return new Response(JSON.stringify({ message: "Unauthorized", errorCode: "UNAUTHORIZED_QUOTE" }), { status: 401 });
+    });
+    const tested = await call<{ ok: boolean; results: { target: string; message: string }[] }>("POST", "/api/providers/test", { id: "relay", value: key });
+    vi.unstubAllGlobals();
+    expect(seen).toHaveLength(1);
+    expect(seen[0]).toMatchObject({ url: "https://api.relay.link/quote/v3", method: "POST", key });
+    expect(JSON.parse(seen[0]!.body)).toMatchObject({ tradeType: "EXACT_INPUT", originChainId: 1, destinationChainId: 792703809, amount: "10000000" });
+    expect(seen[0]!.body).not.toContain(key);
+    expect(tested.body).toMatchObject({ ok: false, results: [{ target: "api.relay.link", message: "HTTP 401 (the key is refused)" }] });
+    expect(JSON.stringify(tested.body)).not.toContain(key);
+    expect((await call<Err>("POST", "/api/providers/test", { id: "relay" })).body).toMatchObject({ error: "not_set" });
   });
 });

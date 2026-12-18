@@ -42,6 +42,8 @@ import { convertReadTools } from "./convert-tools.ts";
 import { crossChainTools } from "./crosschain-tools.ts";
 import { assetAdminTools, assetReadTools, coverageTools, walletTools, withdrawalTools, transferRequestTools } from "./asset-tools.ts";
 import { replanTools } from "./replan-tools.ts";
+import { laneTools } from "./lane-tools.ts";
+import { viewTools } from "./view-tools.ts";
 import {
   addressBookText,
   analyticsText,
@@ -65,6 +67,7 @@ import {
   strategiesText,
   strategyLine,
   strategyStateText,
+  stockWindowText,
   tokenAccountsText,
   tokenDetailText,
   tokensText,
@@ -74,6 +77,8 @@ import {
   CHANGES,
   READ_ONLY,
   SAFE_WRITE,
+  SCOPES,
+  type Scope,
   ToolError,
   addressField,
   amountFields,
@@ -121,11 +126,12 @@ function readTools(): Tool[] {
         "The permissions of this connection, so you can tell before asking whether an action is allowed: read, control (strategies on/off, emergency stop), manageStrategies, trade, transfer and withdraw. Moving funds off a wallet (withdrawals, transfers, convert and send) is only ever the owner's, in the panel; an API key never may. Also whether the vault is unlocked (needed to sign), the trading mode and the emergency stop.",
       inputSchema: {},
       annotations: READ_ONLY,
-      async run(_args, { api }) {
+      async run(_args, { api, onScope }) {
         const w = await api.get("/api/whoami", Whoami);
         const allowed = Object.entries(w.permissions)
           .map(([k, v]) => `${k}: ${v ? "yes" : "no"}`)
           .join(", ");
+        onScope?.(w.scope);
         const who = w.kind === "owner" ? "the owner" : `an API key (scope ${w.scope})`;
         const state = `Vault ${w.vaultUnlocked ? "unlocked" : "locked"}, ${w.tradingMode} mode${w.killSwitch ? ", emergency stop ON" : ""}.`;
         return { text: `Connected as ${who}. ${allowed}. ${state}`, data: w };
@@ -309,7 +315,7 @@ function readTools(): Tool[] {
       name: "preview_batch",
       title: "Preview the next batch",
       description:
-        "Dry run with live quotes, on the strategy's current configuration (enabled or not): what it would buy with the money in its pot (per token: amount, target vs current weight, expected output, price impact, the executor's checks) and the estimated network fees, plus status (ready, waiting, empty), why it waits (blockingReasons: MARKET_CLOSED, SCHEDULE, ...) and the next check. A closed market is a normal waiting state, not an error. Nothing is executed.",
+        "Dry run with live quotes, on the strategy's current configuration (enabled or not): what it would buy with the money in its pot (per token: amount, target vs current weight, expected output, price impact, the executor's checks) and the estimated network fees, plus status (ready, waiting, empty), why it waits (blockingReasons: MARKET_CLOSED, SCHEDULE, ...) and the next check. A closed market is a normal waiting state, not an error. A strategy with a basket on several chains has one batch per chain: the top level is its own chain, `lanes` holds the others, each on its own wallet with its own legs, fees in that chain's coin, delivery address, status, why it waits and what is owed to it from deposits that landed on another chain. Nothing is executed.",
       inputSchema: { strategyId: idField("Strategy") },
       annotations: READ_ONLY,
       async run({ strategyId }, { api, resolveAssets }) {
@@ -325,12 +331,19 @@ function readTools(): Tool[] {
           }
           throw error;
         }
-        const lookup = await resolveAssets(
-          preview.legs.flatMap((l) => [
+        const lookup = await resolveAssets([
+          ...preview.legs.flatMap((l) => [
             { chain: strategy.chain, asset: l.assetIn },
             { chain: strategy.chain, asset: l.assetOut },
           ]),
-        );
+          // Another lane's legs are assets of that lane's chain.
+          ...(preview.lanes ?? []).flatMap((lane) =>
+            lane.legs.flatMap((l) => [
+              { chain: lane.chain, asset: l.assetIn },
+              { chain: lane.chain, asset: l.assetOut },
+            ]),
+          ),
+        ]);
         const status = preview.status
           ? `\nStatus: ${preview.status.toUpperCase()}${preview.waitingReason ? ` — ${untrusted(preview.waitingReason, 300)}` : ""}${preview.blockingReasons?.length ? ` [${preview.blockingReasons.join(", ")}]` : ""}${preview.nextCheckAt ? `; next check ${preview.nextCheckAt}` : ""}${preview.configurationVersion ? `; configuration v${preview.configurationVersion}` : ""}${preview.status === "waiting" && preview.legs.length ? ". The legs show the plan for information; they are not executable now." : ""}`
           : "";
@@ -423,6 +436,8 @@ function readTools(): Tool[] {
         "Ask the engine to re-fetch market data and re-run the risk checks for one token now, then return the updated token. Only the public token address leaves the engine. Can take up to a minute.",
       inputSchema: { chain: ChainKey.describe("Chain key, e.g. ethereum, bsc, solana."), address: addressField },
       annotations: SAFE_WRITE,
+      // The server lets every key refresh (quotes and lookups only).
+      scope: "read",
       async run({ chain, address }, { api }) {
         const result = await api.post(`${tokenPath(chain, address)}/refresh`, {}, z.unknown(), { timeoutMs: 90_000 });
         const token = Token.safeParse(result);
@@ -494,7 +509,7 @@ function readTools(): Tool[] {
       name: "get_strategy_readiness",
       title: "Readiness of each basket token",
       description:
-        "Per basket token, what the strategy's next batch will do and why, by the engine's own rules (no quotes are made): ready (planned now, with the USD planned), accumulating, awaiting_session (a stock outside the US session), low_liquidity, needs_native (the wallet needs the chain's coin for the token's account rent), no_reference_price, no_route (the aggregator can't route it), deferred, infrastructure_error. Tokens set aside show when they are checked again. Also the reference share price used (source, quote time, fetch time), what each token is owed, its latest buy, and the pot's available and reserved funds.",
+        "Per basket token, what the strategy's next batch will do and why, by the engine's own rules (no quotes are made): ready (planned now, with the USD planned), accumulating (including a buy too small for the price check, with the size that passes), awaiting_session (a stock outside its policy's session), low_liquidity, needs_native (the wallet needs the chain's coin for the token's account rent), no_reference_price, no_route (the aggregator can't route it), deferred, infrastructure_error. Tokens set aside show when they are checked again and, where known, the premium found against the limit. For a basket with stocks, stockWindow says when the strategy's pricing policy lets the next stock buy run (now, checked against the share price or at the DEX price, or the first minute it may). Also the reference share price used (source, quote time, fetch time), what each token is owed, its latest buy, and the pot's available and reserved funds.",
       inputSchema: { strategyId: idField("Strategy") },
       annotations: READ_ONLY,
       async run({ strategyId }, { api }) {
@@ -508,6 +523,10 @@ function readTools(): Tool[] {
             a.nextCheckAt ? `next check ${a.nextCheckAt}` : null,
             a.owedUsd ? `owed $${a.owedUsd.toFixed(2)}` : null,
             a.boughtAs ? `bought as its alternative ${a.boughtAs}` : null,
+            a.hold?.premiumPct !== undefined
+              ? `premium ${a.hold.premiumPct}% against a limit of ${a.hold.limitPct === null || a.hold.limitPct === undefined ? "none" : `${a.hold.limitPct}%`}`
+              : null,
+            a.hold?.minUsd !== undefined ? `needs about $${a.hold.minUsd.toFixed(2)} or more per buy` : null,
             a.minimum?.reason
               ? `minimum: ${untrusted(a.minimum.reason, 200)}${a.minimum.technicalUsd !== null ? ` (technical $${a.minimum.technicalUsd.toFixed(4)})` : ""}`
               : null,
@@ -529,6 +548,7 @@ function readTools(): Tool[] {
         return {
           text: [
             `Pot: ${r.potReason ? untrusted(r.potReason, 300) : "a batch would be planned now"}`,
+            ...(r.stockWindow ? [stockWindowText(r.stockWindow)] : []),
             ...(r.basketMinimum ? [minimumText(r.basketMinimum)] : []),
             ...funds,
             ...(groups.length ? ["Waiting, by reason:", ...groups, "Per token:"] : []),
@@ -665,6 +685,7 @@ function readTools(): Tool[] {
         enabled: z.boolean().describe("true to enable, false to disable."),
       },
       annotations: CHANGES,
+      scope: "control",
       async run({ strategyId, enabled }, { api }) {
         const result = await api.patch(`/api/strategies/${encodeURIComponent(strategyId)}`, { enabled }, z.unknown());
         const strategy = Strategy.safeParse(result);
@@ -693,35 +714,16 @@ function readTools(): Tool[] {
       name: "emergency_stop",
       title: "Emergency stop (kill switch on)",
       description:
-        "Switch the kill switch ON: the engine starts no new buys or gas top-ups (they wait as pending, and one already signed is not sent) until trading is resumed; withdrawals and forwards of what was already bought still go out. Use at the first sign of trouble. Requires an API key with the control scope. Safe to call repeatedly.",
+        "Switch the kill switch ON: the engine starts no new buys or gas top-ups (they wait as pending, and one already signed is not sent) until the owner resumes trading (the panel or Telegram: no API key can turn the stop off); withdrawals and forwards of what was already bought still go out. Use at the first sign of trouble. Requires an API key with the control scope. Safe to call repeatedly.",
       inputSchema: { reason: z.string().min(1).max(200).describe("Why trading is being stopped (logged in the event log).") },
       annotations: SAFE_WRITE,
+      scope: "control",
       async run({ reason }, { api }) {
         const result = await api.post("/api/settings/kill-switch", { on: true, reason }, z.unknown());
         return {
-          text: `Kill switch is ON. New buys wait as pending until trading is resumed. Reason: ${safeText(reason, 200)}`,
+          text: `Kill switch is ON. New buys wait as pending until the owner resumes trading. Reason: ${safeText(reason, 200)}`,
           data: { killSwitch: true, reason, result },
         };
-      },
-    }),
-
-    defineTool({
-      name: "resume_trading",
-      title: "Resume trading (kill switch off)",
-      description:
-        "Switch the kill switch OFF so enabled strategies can trade again, in whatever mode the engine is in (paper or live; the mode itself cannot be changed here). Requires an API key with the control scope. Only call after the reason for the stop is understood.",
-      inputSchema: { reason: z.string().max(200).optional().describe("Why trading is being resumed (logged in the event log).") },
-      annotations: CHANGES,
-      async run({ reason }, { api }) {
-        const result = await api.post("/api/settings/kill-switch", { on: false, ...(reason !== undefined && { reason }) }, z.unknown());
-        let state = "";
-        try {
-          const overview = await api.get("/api/overview", Overview);
-          state = ` Engine mode: ${overview.tradingMode.toUpperCase()}; executions still held: ${overview.counts.held}.`;
-        } catch {
-          // The kill switch is already off; the status line is only a courtesy.
-        }
-        return { text: `Kill switch is OFF. Enabled strategies may trade again.${state}`, data: { killSwitch: false, reason: reason ?? null, result } };
       },
     }),
   ];
@@ -734,6 +736,8 @@ export function createTools(): Tool[] {
     ...convertReadTools(),
     ...assetReadTools(),
     ...crossChainTools(),
+    ...laneTools(),
+    ...viewTools(),
     ...withdrawalTools(),
     ...transferRequestTools(),
     ...walletTools(),
@@ -745,13 +749,37 @@ export function createTools(): Tool[] {
   ];
 }
 
-/** Registers every tool on an MCP server. */
-export function registerTools(server: McpServer, ctx: ToolContext, tools: Tool[] = createTools()): void {
-  for (const tool of tools) {
-    server.registerTool(
+/** The tools a key of this scope may call: its own scope's and every scope below it. */
+export function allowedFor(scope: Scope, tool: Pick<Tool, "scope">): boolean {
+  return SCOPES.indexOf(tool.scope) <= SCOPES.indexOf(scope);
+}
+
+/**
+ * Registers every tool on an MCP server and returns a switch that shows only the tools a key's scope may use (tools/list may
+ * differ by authorization); get_permissions applies the scope it reads. The server decides every call whatever is shown: hiding only spares the agent a refused call.
+ */
+export function registerTools(server: McpServer, ctx: ToolContext, tools: Tool[] = createTools()): (scope: Scope) => void {
+  const registered = tools.map((tool) => ({
+    tool,
+    handle: server.registerTool(
       tool.name,
-      { title: tool.title, description: tool.description, inputSchema: tool.inputSchema, annotations: tool.annotations },
+      {
+        title: tool.title,
+        description: tool.description,
+        inputSchema: tool.inputSchema,
+        ...(tool.outputSchema ? { outputSchema: tool.outputSchema } : {}),
+        annotations: tool.annotations,
+      },
       async (args) => tool.call(args, ctx),
-    );
-  }
+    ),
+  }));
+  const applyScope = (scope: Scope) => {
+    for (const { tool, handle } of registered) {
+      const allowed = allowedFor(scope, tool);
+      if (allowed && !handle.enabled) handle.enable();
+      else if (!allowed && handle.enabled) handle.disable();
+    }
+  };
+  ctx.onScope = applyScope;
+  return applyScope;
 }
