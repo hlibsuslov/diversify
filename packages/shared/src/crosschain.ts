@@ -244,6 +244,8 @@ export const BridgeOp = z.object({
   /** What the operation waits for, or why it stopped. */
   note: z.string().nullable(),
   error: z.string().nullable(),
+  /** The error's public code (DVF-BRG-001, …; see ERROR_CODES); null when there is no error. */
+  dvfCode: z.string().nullable().optional(),
   /** The state a recovery resumes into. */
   resumeState: BridgeState.nullable(),
   createdBy: z.string(),

@@ -1051,6 +1051,8 @@ export const Execution = z.object({
   /** The last error as a code (RPC_RATE_LIMITED, RPC_FORBIDDEN, …) and its technical detail, for a Details section. */
   errorCode: z.string().nullable().optional(),
   errorDetail: z.string().nullable().optional(),
+  /** The error's public code (DVF-BUY-001, …; see ERROR_CODES), derived from what was recorded; null when nothing failed. */
+  dvfCode: z.string().nullable().optional(),
   /** Withdrawals sent together (one request of several assets) share this id; see GET /api/withdrawals/:groupId. */
   groupId: z.string().nullable().optional(),
   /** Rent deposited into accounts opened for the recipient (Solana token accounts), native base units. Not a fee: it stays on that account. */

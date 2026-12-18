@@ -36,6 +36,7 @@ import {
   type Tradability,
   type TradabilitySummary,
   type Wallet,
+  errorCodeOf,
 } from "@diversify/shared";
 import type { SignedTx } from "../chains/types.ts";
 import { type Db, tx } from "./db.ts";
@@ -1639,7 +1640,7 @@ function lifecycleOf(
   error: string | null,
   attempts: number,
   kind: Execution["kind"],
-): Pick<Execution, "phase" | "transactionSubmitted" | "fundsStatus" | "errorCode" | "errorDetail" | "groupId"> {
+): Pick<Execution, "phase" | "transactionSubmitted" | "fundsStatus" | "errorCode" | "errorDetail" | "dvfCode" | "groupId"> {
   const waiting = typeof params.rpcWaitSince === "number" ? "rpc" : params.waitingFor;
   const phase: NonNullable<Execution["phase"]> =
     status === "pending"
@@ -1685,6 +1686,8 @@ function lifecycleOf(
     fundsStatus,
     errorCode: typeof params.errorCode === "string" ? params.errorCode : null,
     errorDetail: typeof params.errorDetail === "string" ? params.errorDetail : null,
+    // A success or a cancel is not a failure, whatever text it kept.
+    dvfCode: status === "confirmed" || status === "cancelled" ? null : errorCodeOf(error, typeof params.errorCode === "string" ? params.errorCode : null),
     groupId: typeof params.groupId === "string" ? params.groupId : null,
   };
 }

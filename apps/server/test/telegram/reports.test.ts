@@ -249,7 +249,7 @@ describe("reports", () => {
     h.app.bus.log("info", "executor.skipped", "liquidity below the minimum", { executionId: b!.id, strategyId: b!.strategyId });
     await h.bot.flushBursts();
     expect(lastSent().text).toContain("Buy skipped");
-    expect(lastSent().text).toContain("(skipped): liquidity below the minimum");
+    expect(lastSent().text).toContain("(skipped): DVF-BUY-009 · liquidity below the minimum");
     expect(lastSent().params.disable_notification).toBe(true);
     expect(textsSince(sent)).toHaveLength(2);
 

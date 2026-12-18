@@ -91,6 +91,7 @@ describe("classifyError: real errors as the engine records them", () => {
     expect(codeOf("Relay quote request took longer than 15000 ms")).toBe("DVF-PRV-002");
     expect(codeOf("No route between these chains", "no_route", "transfer")).toBe("DVF-BRG-001");
     expect(codeOf("Cross-chain execution is off", "cross_chain_disabled", "transfer")).toBe("DVF-BRG-003");
+    expect(codeOf("Simulation failed (deposit): reverted. Nothing was deposited.", undefined, "transfer")).toBe("DVF-BRG-007");
   });
 
   it("RPC: the engine's normalized code decides; generic texts read the same", () => {

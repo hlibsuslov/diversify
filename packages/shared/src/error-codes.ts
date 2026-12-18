@@ -312,6 +312,15 @@ export const ERROR_CODES: readonly ErrorCodeInfo[] = Object.freeze([
     "Nothing was sent. Report it with this code.",
   ),
   e(
+    "DVF-BRG-007",
+    "unknown",
+    "transfer",
+    false,
+    "Transfer fails in simulation",
+    "A step of the transfer reverted when simulated; nothing was signed or sent.",
+    "The transfer stops before any money moves. If it repeats, report it with this code.",
+  ),
+  e(
     "DVF-RPC-001",
     "infrastructure",
     "network",
@@ -503,6 +512,7 @@ const GENERIC: readonly Rule[] = [
   [/session (?:is )?closed|market (?:is )?closed|waits for (?:a|the) session/i, "DVF-BUY-010"],
   [/premium/i, "DVF-BUY-011"],
   [/\bhalted\b/i, "DVF-BUY-012"],
+  [/liquidity|too thin|depth/i, "DVF-BUY-009"],
   [/transaction .* not found|listed but not retrievable/i, "DVF-TX-007"],
   [/\b429\b|too many requests|rate.?limit/i, "DVF-RPC-001"],
   [/\b40[13]\b|forbidden|access denied|unauthori[sz]ed/i, "DVF-RPC-002"],
@@ -514,6 +524,7 @@ const GENERIC: readonly Rule[] = [
 const TRANSFER: Partial<Record<DvfCode, DvfCode>> = {
   "DVF-BUY-001": "DVF-BRG-001",
   "DVF-BUY-003": "DVF-BRG-004",
+  "DVF-BUY-007": "DVF-BRG-007",
 };
 
 const MAX_DETAIL = 300;
