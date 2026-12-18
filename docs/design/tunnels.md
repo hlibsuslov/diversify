@@ -28,7 +28,7 @@ Facts are from the vendors' docs, read 2026-12-18 (links below the table).
 | **Cloudflare quick tunnel** (`cloudflared tunnel --url`) | Best: no account, no domain [1] | Free | Cloudflare (TLS ends at its edge [3]) | Cloudflare | None for non-browser clients [1] | "For testing and development", no uptime guarantee, random host name each start, 200 in-flight requests, **no SSE** [1] | Yes / yes / yes [4] |
 | **Cloudflare named tunnel** | Account + a domain on Cloudflare, then one token (`tunnel run --token`) [2] | Free plan includes tunnels and Access up to 50 users [5] | Cloudflare [3] | Cloudflare, plus DNS | Cloudflare Access: IdP login, service tokens (`CF-Access-Client-Id/Secret` headers) for clients [5][6] | Production grade, outbound-only connections to several data centres [2] | Yes / yes / yes (`cloudflare/cloudflared`) [4] |
 | **Tailscale Serve** (tailnet only) | Account, one auth key or login per device | Personal plan free, 6 users, non-commercial [9] | Nobody else: WireGuard end to end | Tailscale coordination server (keys, not traffic) | Tailnet membership; `Tailscale-User-Login` header [8] | Good; devices must run Tailscale | Yes / yes / yes (`TS_USERSPACE`) [10] |
-| **Tailscale Funnel** (public) | Same as Serve, plus a `funnel` attribute in the policy | Free on all plans [7] | **Only the box**: the relay "cannot decrypt", TLS ends on the device [7] | Tailscale relay | None at the edge (no identity headers for Funnel [8]); the app must authenticate | **Beta**, non-configurable bandwidth limits, ports 443/8443/10000 only, `*.ts.net` name only [7] | Yes / yes / Docker unconfirmed for Funnel |
+| **Tailscale Funnel** (public) | Same as Serve, plus a `funnel` attribute in the policy | Free on all plans [7] | **Only the box**: the relay "cannot decrypt", TLS ends on the device [7] | Tailscale relay | None at the edge (no identity headers for Funnel [8]); the app must authenticate | **Beta**, non-configurable bandwidth limits, ports 443/8443/10000 only, a whole port becomes public (not a path), `*.ts.net` name only [7] | Yes / yes / Docker unconfirmed for Funnel |
 | **ngrok** | Account + authtoken [12] | Free: 1 auto-assigned domain, 1 GB/month, **20,000 HTTP requests/month**, then usage stops [11] | ngrok (TLS ends at its edge on Free [11]) | ngrok | OAuth capped at 3 users on Free; traffic policy and IP rules paid [11] | Fine, but the Free quota runs out for a polling panel | Yes / yes / Docker unconfirmed |
 | **frp** (own relay) | Own server running `frps`, shared token in both configs [13] | A VPS (~EUR 4–5/month) | The VPS if it terminates TLS; nobody if the box terminates (`https2http` plugin on the client) [13] | None (your VPS host) | Token or OIDC between client and relay; app auth on top [13] | Depends on your VPS; v2 will break v1 configs [13] | Yes / yes / yes; some antivirus flags `frpc` [13] |
 | **WireGuard + own VPS** | VPS, keys exchanged by hand ("out of scope" for WireGuard [14]), reverse proxy and TLS | A VPS | The VPS, unless it only forwards TCP and the box terminates TLS | None | Your reverse proxy | As good as your VPS | Yes / yes / yes [14] |
@@ -72,10 +72,14 @@ secret or owner powers.**
 2. **The panel remotely: Tailscale Serve only** (tailnet-private, end-to-end encrypted, HTTPS name for passkeys, which
    ADR 0001 already plans for). The panel is never put on a public tunnel.
 3. **MCP for the owner's own machines** (Claude Code, Codex on a laptop): the same Serve name, API key as today.
-4. **MCP for cloud clients** (a public URL is unavoidable): **Tailscale Funnel on the MCP path only**, TLS ending on the box,
-   after direction 9 adds an HTTP MCP endpoint. Each client is paired and scoped (below).
+4. **MCP for cloud clients** (a public URL is unavoidable): **Tailscale Funnel on a port of its own**, TLS ending on the box,
+   after direction 9 adds an HTTP MCP endpoint. Funnel opens a whole port, not a path: "If the most recent command to
+   configure the port was `funnel`, then the port will be completely public", and one port cannot be Serve and Funnel at the
+   same time ([7], read 2026-12-18). So the panel stays on Serve (443) and Funnel points at the tunnel listener (8443 or
+   10000), which answers only the routes listed below. Each client is paired and scoped.
 5. **Cloudflare named tunnel + Access** documented as the alternative for owners who already run their DNS there and accept
-   that Cloudflare sees the traffic, again for the MCP path only.
+   that Cloudflare sees the traffic: **`read` clients only**. A bearer token passes Cloudflare's edge in clear, so by the
+   line above nothing that can change a strategy or the kill switch goes through it.
 6. **The server never starts a tunnel binary itself.** The tunnel runs as a sidecar (a Docker Compose profile, or the
    Tailscale app on a desktop install), so the server keeps its read-only, no-capabilities container, and turning it off is
    stopping one container.
@@ -88,29 +92,42 @@ secret or owner powers.**
 |---|---|---|---|
 | Owner's browser | Wallet sign-in → session cookie (`Secure`, `SameSite=Strict`) | Loopback, or Serve | Owner, minus the local-only actions below when remote |
 | MCP on the owner's machine | API key (`read` / `control` / `admin`) | Loopback, or Serve | The key's scope; owner-only routes refused as today |
-| Cloud MCP client | Per-client token from pairing | Funnel or Cloudflare, MCP path only | `read` by default, at most `control` (question for the owner) |
+| Cloud MCP client | Per-client bearer token from pairing (never a cookie) | Funnel: tunnel listener only | `read` by default, at most `control` (question for the owner) |
+| Cloud MCP client via Cloudflare | Same | Cloudflare: tunnel listener only | `read` only |
 | Telegram | Bound user id | Telegram's servers (outbound) | Unchanged |
 
 **A separate listener for the tunnel.** The tunnel points at its own port (e.g. 8788), never at 8787. A request's origin is
-then decided by the socket it arrived on, which a client cannot forge; a `Host` header can be. On that listener:
+then decided by the socket it arrived on, which a client cannot forge. The `Host` header can't do this job: loopback names
+always pass the Host check (`hostAllowed` in `api/http.ts`), so a client through a tunnel can send `Host: localhost`; the
+allowlist stops DNS rebinding in a browser, it does not tell tunnel traffic from local. On the tunnel listener:
 
+- **an allowlist, not a denylist**: only the MCP endpoint and the pairing routes (`POST /api/pair`, its poll) are routed;
+  every other path, the panel's files included, is 404. New routes are closed there until added on purpose;
+- **bearer tokens only**: the session cookie is ignored and never set, so a stolen or replayed owner session is useless
+  there, and no owner-only route can be reached through it;
 - `DIVERSIFY_AUTH=none` can never apply (already enforced by the flag's validation);
-- **local-only actions are refused**: vault unlock with the password, key and phrase reveal, backup export and restore,
-  password change, the live switch, address-book writes, API-key and client management, sign-in wallet linking, turning the
-  kill switch off. They need a secret typed in or raise powers, so they need the owner at the box (or on Serve);
-- the client address comes from the tunnel's header (`Cf-Connecting-IP`, `X-Forwarded-For`) and only on this listener;
-  today `trustProxy` is off and every tunnelled request looks like `127.0.0.1`;
-- rate limits are keyed by client token or session, not by IP, so a stranger cannot use up the owner's sign-in attempts;
-- sign-in is refused while no owner exists (the one-time setup code is only for the box).
+- the owner-only and secret-typing actions (vault unlock with the password, key and phrase reveal, backup, password change,
+  the live switch, address-book writes, API-key and client management, wallet linking, turning the kill switch off) are not
+  on the allowlist; they stay on loopback and Serve;
+- **rate limits have their own bucket per listener**: today every tunnelled request looks like `127.0.0.1` (`trustProxy` is
+  off), so it would share the owner's 20/min sign-in and key limits (`routes-admin.ts`, `routes-keys.ts`). Unauthenticated
+  routes (pairing) are limited per listener and per client address, authenticated ones per token;
+- the client address is read only on this listener, only from the provider's own header (`Cf-Connecting-IP` for Cloudflare)
+  or the rightmost `X-Forwarded-For` entry added by the local connector (Funnel's headers are not documented [7][8]: to be
+  measured), and is used for the audit log and rate limits, **never for authorization**;
+- pairing is refused while no owner exists (the one-time setup code is only for the box).
 
 **Approving a new device or client (pairing).** The same shape as the Telegram binding, which the owner already uses:
 
-1. The client calls `POST /api/pair` with a name. The server creates a pending request: a random code (8 characters,
-   10 minutes, single use, stored as a hash), the client's address and user agent.
-2. The **local** panel (Settings → Access) shows the pending request with the code; the owner compares it with what the
-   client shows, picks the scope (default `read`) and approves.
-3. The client polls with its request id and receives its token once; it is stored hashed (like `api_keys`), with name, scope,
-   created, last used, last address.
+1. The client calls `POST /api/pair` with a name. The server answers with a **request secret** (32 random bytes, returned
+   once, stored as a hash) and a short **display code** (8 characters, 10 minutes). The display code is not a credential: it
+   is kept in plain text only so the panel can show it, and only lets the owner match the two screens. `POST /api/pair` is
+   rate-limited per listener and per client address, and at most 5 requests may be pending at once (the oldest expires first).
+2. The **local** panel (Settings → Access) shows the pending request with the code, the client's name, address and user
+   agent; the owner compares the code with what the client shows, picks the scope (default `read`) and approves or denies.
+3. The client polls with its request secret, which binds the answer to the client that asked; once approved it receives its
+   token once (stored hashed, like `api_keys`, with name, scope, created, last used, last address). The request is then
+   consumed.
 
 For cloud MCP clients that expect OAuth, the same approval screen becomes the consent step of the MCP authorization flow;
 which flow the clients need is checked in direction 9.
@@ -142,10 +159,10 @@ Connected                Laptop (session) · last used 2 min ago           [Revo
 | Phase | What | Opens anything? |
 |---|---|---|
 | 0 (this PR) | This design; `DIVERSIFY_TUNNEL` flag: refuses `AUTH=none`, insecure cookies and an empty host allowlist | No |
-| 1 | Separate tunnel listener (off unless the flag is on), local-only list, client address from the tunnel header, rate limits by client, sign-in refused before setup, `access.audit` | Only a local port, when the flag is on |
+| 1 | Separate tunnel listener (off unless the flag is on) with a route allowlist and bearer tokens only, its own rate-limit bucket, client address from the provider's header, sign-in refused before setup, `access.audit` | Only a local port, when the flag is on |
 | 2 | Pairing, client tokens, the Access screen, revocation | No |
 | 3 | Compose profile with a Tailscale sidecar (Serve), owner docs in `SETUP.ru.md` | Tailnet only |
-| 4 | After direction 9: Funnel on the MCP path; Cloudflare profile as the documented alternative | Public, MCP path only |
+| 4 | After direction 9: Funnel on its own port, pointed at the tunnel listener; Cloudflare profile as the documented alternative (`read` only) | Public, tunnel listener routes only |
 
 Phases 1 and 2 need the owner's approval of this design; 3 and 4 open access and wait for an explicit "yes".
 
@@ -153,6 +170,7 @@ Phases 1 and 2 need the owner's approval of this design; 3 and 4 open access and
 
 - **TLS-terminating provider** sees secrets and sessions: kept away from the panel by design; the docs say so plainly.
 - **Every name in `DIVERSIFY_ALLOWED_HOSTS` is trusted**: the tunnel name joins it; a wrong name there is the owner's to fix.
+  Loopback names pass the Host check from anywhere, which is why the tunnel listener, not the Host header, marks remote traffic.
 - **Funnel is beta** with unpublished bandwidth limits; Tailscale's free plan is for non-commercial use.
 - **Account takeover** at Tailscale or Cloudflare lets an attacker reach the login page and the MCP path, not past them:
   wallet sign-in, pairing and scopes still apply. 2FA on that account is part of the setup.

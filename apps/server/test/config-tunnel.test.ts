@@ -31,6 +31,13 @@ describe("DIVERSIFY_TUNNEL", () => {
     expect(() => loadConfig({ ...ready, DIVERSIFY_ALLOWED_HOSTS: "localhost,127.0.0.1" })).toThrow(/DIVERSIFY_ALLOWED_HOSTS/);
   });
 
+  it("does not count a loopback name in any spelling as the tunnel's name", () => {
+    for (const hosts of ["[::1]", "LOCALHOST", "localhost:8787", "127.0.0.1:8787", "[::1]:8787", "::1", " Localhost "]) {
+      expect(() => loadConfig({ ...ready, DIVERSIFY_ALLOWED_HOSTS: hosts }), hosts).toThrow(/DIVERSIFY_ALLOWED_HOSTS/);
+    }
+    expect(loadConfig({ ...ready, DIVERSIFY_ALLOWED_HOSTS: "localhost,Box.Example.ts.net:443" }).tunnel).toBe(true);
+  });
+
   it("names every missing setting at once", () => {
     expect(() => loadConfig({ DIVERSIFY_TUNNEL: "yes", DIVERSIFY_AUTH: "none" })).toThrow(
       /DIVERSIFY_AUTH=wallet.*DIVERSIFY_COOKIE_SECURE=true.*DIVERSIFY_ALLOWED_HOSTS/,

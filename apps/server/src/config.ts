@@ -110,6 +110,14 @@ export interface Config extends Record<KeyField, string | undefined> {
 
 const LOOPBACK = ["127.0.0.1", "localhost", "::1"];
 
+/** Loopback in any spelling a Host header or the allowlist may use: any case, bracketed IPv6, with a port. */
+function isLoopbackName(host: string): boolean {
+  let name = host.trim().toLowerCase();
+  if (name.startsWith("[")) name = name.slice(1, name.indexOf("]"));
+  else if (name.split(":").length === 2) name = name.replace(/:\d*$/, "");
+  return LOOPBACK.includes(name);
+}
+
 /** Every variable the server reads, taken from the schema: each is looked up as DIVERSIFY_X, then as ACCRUE_X. */
 const ENV_NAMES = Env.keyof().options;
 
@@ -132,8 +140,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     const missing = [
       e.DIVERSIFY_AUTH !== "wallet" && "DIVERSIFY_AUTH=wallet",
       !e.DIVERSIFY_COOKIE_SECURE && "DIVERSIFY_COOKIE_SECURE=true",
-      // A loopback name proves nothing: the tunnel's public name is what the Host check, sign-in and passkeys rely on.
-      !extraHosts.some((h) => !LOOPBACK.includes(h)) && "the tunnel's host name in DIVERSIFY_ALLOWED_HOSTS",
+      // The tunnel's public name is what sign-in messages and passkeys are bound to; a loopback name always passes the
+      // Host check anyway (api/http.ts), so it does not count. The Host check does not tell tunnel traffic from local.
+      !extraHosts.some((h) => !isLoopbackName(h)) && "the tunnel's host name in DIVERSIFY_ALLOWED_HOSTS",
     ].filter(Boolean);
     if (missing.length > 0) throw new Error(`DIVERSIFY_TUNNEL=true needs ${missing.join(", ")}`);
   }
