@@ -206,12 +206,14 @@ call (EVM), or one Solana transaction. Before signing, the engine requires:
 
 - the quote's `user`, `recipient` and `refundTo` are this strategy's own wallets (source, destination, source);
 - the origin and destination chain and currency are the ones asked for, the amount is exactly the transfer's amount;
-- EVM: the approval's spender and the deposit's `to` are the Relay contracts pinned in code for that chain; the approval is the
-  exact amount, never unlimited; the deposit's calldata names the same depositor, token and amount; `value` is zero for a token;
+- EVM: the approval's spender and the deposit's `to` are Relay's Depository pinned in code for that chain; the approval is the
+  exact amount, never unlimited; the deposit's calldata names the same depositor, token and amount, and the id of the order that
+  was read (below); `value` is zero for a token;
 - Solana: every instruction belongs to an allowed program (compute budget, associated token account, token program, Relay's
   depository program pinned in code), and the transfer is of the asked token and amount from the wallet's own account;
 - the simulation succeeds and moves exactly the amount out;
-- the quote's output, after fees, is at least `amount × (1 − limit)`, and the quote is younger than its own expiry.
+- the quote's output, after fees, is at least `amount × (1 − limit)`, and the order's own deadline is not past (a quote has no
+  timestamp: the client notes when it arrived, and the funder re-quotes right before signing).
 
 Anything else refuses the transfer with the reason; the credits stay owed. Status is read from Relay's status endpoint and
 confirmed on the destination chain by the wallet's measured balance change, never from the API alone.
@@ -255,8 +257,47 @@ its assets are best bought, not a choice the owner makes first.
 - Lane shares come from the placed items; consolidation counts: a chain holding a small weight pays a lane's moving cost, so the
   placement's funding part is computed against the basket's other lanes.
 
-Phase 3, Relay adapter: quote client (keyless, rate-limited, backoff), the checks above, EVM and Solana signing through the
-existing drivers, status reading, refunds; tests against recorded answers and fake chains.
+Phase 3, Relay adapter. **Built, standalone** (`apps/server/src/chains/relay/`, not wired into the engine): the quote and status
+client (`client.ts`), the pinned addresses (`contracts.ts`), the checks above (`checks.ts`, `verifyRelayQuote`, refusals carry a
+code) and the order-id hash they rest on (`order.ts`); tests against eight real quotes recorded 2026-12-18
+(`apps/server/test/fixtures/relay/`, three origin chains, 6 and 18 decimals). Still to do: EVM and Solana signing of the verified
+steps through the existing drivers (and the simulation), status polling with the balance check, refunds.
+
+- **Client.** `POST /quote/v2` keyless, one quote per 20 s (1.3 s with a key; the key is an option, `DIVERSIFY_RELAY_API_KEY` is
+  the name to read it from), a 429 waits Relay's `Retry-After` or 5, 10, 20 s and retries three times, a call over 20 s is
+  abandoned. `GET /intents/status/v3?requestId=` needs no key. Answers are cut by zod to the fields used.
+- **The recipient is bound by a hash, not by a field.** The deposit carries the id of Relay's settlement order, and that id is a
+  hash of the whole order: recipient, output floor, refunds, the fill contract. `order.ts` recomputes it (viem `hashStruct`, a port
+  of `getOrderId` of Relay's settlement SDK, which Relay's input-validation guide prescribes; no new dependency) and the deposit
+  has to carry it. It reproduces all eight recorded order ids.
+- **The floor is bounded too.** An order guarantees only its `minimumAmount`, 2% under the quote by default. The client asks for
+  30 bps; the checks require the quoted output to cost at most `maxFeePct` and the floor to be at most `maxSlippagePct` (0.5%)
+  under it. Cost is compared in dollars with the coins' decimals pinned (USDC and USDT are 6 on Ethereum and Solana, **18 on BNB
+  Smart Chain, both of them**).
+- **Refused by default:** same-chain moves, Router and ApprovalProxy flows (calldata that cannot be read), signature steps,
+  orders with fees or destination calls, any fill or refund contract that is not a pinned router, a quote without an order. The
+  quote's gas fields and lookup tables are not carried into what is signed.
+
+Pinned (read 2026-12-18; each also has its source in `contracts.ts`):
+
+| What | Address | Source |
+|---|---|---|
+| Relay Depository, Ethereum and BNB Smart Chain (approval spender, deposit target) | `0x4cd00e387622c35bddb9b4c962c136462338bc31` | `GET https://api.relay.link/chains`, `protocol.v2.depository` (the endpoint Relay's docs name as canonical: docs.relay.link/references/protocol/addresses); 8,628 bytes of code on both chains |
+| Routers v3 and v3.2 (the fill and refund contract an order names) | `0xb92fe925dc43a0ecde6c8b1a2709c170ec4fff4f`, `0x0729e2a4716d9f7dd17858d5d504426d228697f7` | `/chains` `contracts`; docs.relay.link/references/api/api_resources/contract-addresses |
+| Solana Depository program (`deposit_token`) | `99vQwtBwYtrqqD9YSXbdum3KBdxPAVxYTaQ3cfnJSrN2` | `/chains` (chain 792703809) `protocol.v2.depository`; an executable program on-chain, **upgradeable** (BPFLoaderUpgradeable) |
+| Solana vault PDA | `7uTT8Xi5RWXzy7h9XL244GRgEycDYDhLjr3ZyNdXi8pZ` | `/chains` `protocol.v2.depositoryVault`; the deposit's vault token account has to be its associated account |
+
+Not pinned: the `relay_depository` config account of the Solana instruction (not in `/chains`; Anchor checks its owner and type),
+and Relay's solver address (the order's floor, not the solver, protects the amount).
+
+Found while building, for the owner:
+
+- **`/quote/v2` is being retired.** Relay deprecated it on 2026-11-25, throttles keyless calls since 2026-12-11, cuts its rate in
+  stages from 2027-01-09 and shuts it on **2027-02-23**. It still answered keyless on 2026-12-18 (Relay's API-keys page says a key
+  has been required since 2026-10-02; the live endpoint did not ask for one). Its successor `/quote/v3` **requires an API key**
+  (a free key from the Relay dashboard). Moving over changes the step shapes read in `schema.ts` (flat steps, no `items`), not
+  the checks; the quote result carries Relay's `Sunset` header for the log. Without a key, the "keyless" default of this phase
+  ends in February.
 
 Phase 4, the lane funder: the decide loop, `bridge_ops` extended with `kind = lane`, `strategy_id`, `provider`; auto-approval by
 policy instead of the owner's plan-hash approval (the policy hash is stored); `crossChain.autoLanes`, `maxInTransitUsd`,
@@ -286,5 +327,9 @@ Read on 2026-12-17.
 - deBridge DLN fees: https://docs.debridge.com/dln-details/overview/fees-supported-chains
 - Circle CCTP chains and fees: see `docs/CROSS_CHAIN.md` (BNB Smart Chain has no USDC CCTP route, checked live 2026-12-14)
 - USDT0 legacy mesh and fees (secondary): https://solanaguides.com/bridge-usdt-to-solana
+- Relay, phase 3 (read 2026-12-18): contract addresses https://docs.relay.link/references/api/api_resources/contract-addresses ;
+  settlement protocol addresses https://docs.relay.link/references/protocol/addresses ; input validation (the order id)
+  https://docs.relay.link/references/api/api_core_concepts/input-validation ; status https://docs.relay.link/references/api/get-intents-status-v3 ;
+  `/quote/v2` sunset https://docs.relay.link/references/api/api_guides/migrating-to-quote-v3
 - Live, read-only: Relay `/chains`, `/quote/v2` for every pair of the six stablecoins at $10 and $1,000 (no key, a public
   address as user, nothing signed); Jupiter `/swap/v1/quote` USDT → USDC on Solana.
