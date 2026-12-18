@@ -97,6 +97,34 @@ const OWNER_ONLY: [RegExp, RegExp][] = [
   [/^POST$/, /^\/api\/diagnostics\/reconciliation\/repair$/],
 ];
 
+/** POSTs that only read (quotes, previews, dry runs): open to every key scope, like GET. */
+const READ_POSTS: RegExp[] = [
+  /^\/api\/trade\/quote$/,
+  // Convert and send: the plan only (quotes and checks); executing it is the owner's.
+  /^\/api\/convert\/preview$/,
+  /^\/api\/strategies\/[^/]+\/preview$/,
+  /^\/api\/strategies\/[^/]+\/next-split$/,
+  // Tradability: quotes only, nothing moves.
+  /^\/api\/tradability$/,
+  /^\/api\/baskets\/[^/]+\/tradability$/,
+  // Cross-chain route comparison: quotes and fee estimates only.
+  /^\/api\/crosschain\/preview$/,
+  // Lane split of a deposit over a basket's chains: arithmetic over the route model.
+  /^\/api\/crosschain\/lanes\/preview$/,
+  // Asset placement: the rules and the last assessments, nothing moves.
+  /^\/api\/assets\/placement$/,
+  // Liquidity profiles: the last quotes; looking may queue a measurement (quotes only, paced behind real buys).
+  /^\/api\/liquidity$/,
+  // Replanning: a dry run reads only; applying it checks the admin scope in the route.
+  /^\/api\/strategies\/[^/]+\/replan$/,
+  /^\/api\/tokens\/[^/]+\/[^/]+\/refresh$/,
+];
+
+/** A request that changes nothing: what every key scope may send, and what the API-key audit leaves out. */
+export function isReadRequest(method: string, path: string): boolean {
+  return method === "GET" || (method === "POST" && READ_POSTS.some((r) => r.test(path)));
+}
+
 /**
  * read: reads, quotes and analysis. control: + strategy on/off and the kill switch (turning it ON; the route lets only the owner
  * turn it off). admin: + configuration.
@@ -104,29 +132,7 @@ const OWNER_ONLY: [RegExp, RegExp][] = [
 export function apiKeyAllowed(scope: Principal["scope"], method: string, url: string): boolean {
   const path = url.split("?")[0]!;
   if (OWNER_ONLY.some(([m, p]) => m.test(method) && p.test(path))) return false;
-  if (method === "GET") return true;
-  const readPosts = [
-    /^\/api\/trade\/quote$/,
-    // Convert and send: the plan only (quotes and checks); executing it is the owner's.
-    /^\/api\/convert\/preview$/,
-    /^\/api\/strategies\/[^/]+\/preview$/,
-    /^\/api\/strategies\/[^/]+\/next-split$/,
-    // Tradability: quotes only, nothing moves.
-    /^\/api\/tradability$/,
-    /^\/api\/baskets\/[^/]+\/tradability$/,
-    // Cross-chain route comparison: quotes and fee estimates only.
-    /^\/api\/crosschain\/preview$/,
-    // Lane split of a deposit over a basket's chains: arithmetic over the route model.
-    /^\/api\/crosschain\/lanes\/preview$/,
-    // Asset placement: the rules and the last assessments, nothing moves.
-    /^\/api\/assets\/placement$/,
-    // Liquidity profiles: the last quotes; looking may queue a measurement (quotes only, paced behind real buys).
-    /^\/api\/liquidity$/,
-    // Replanning: a dry run reads only; applying it checks the admin scope in the route.
-    /^\/api\/strategies\/[^/]+\/replan$/,
-    /^\/api\/tokens\/[^/]+\/[^/]+\/refresh$/,
-  ];
-  if (method === "POST" && readPosts.some((r) => r.test(path))) return true;
+  if (isReadRequest(method, path)) return true;
   if (scope === "admin") return true;
   if (scope !== "control") return false;
   return (method === "PATCH" && /^\/api\/strategies\/[^/]+$/.test(path)) || (method === "POST" && path === "/api/settings/kill-switch");
@@ -162,6 +168,28 @@ export async function buildServer(app: App): Promise<FastifyInstance> {
     if (req.method !== "GET" && req.principal.kind !== "apikey" && !sameOrigin(req)) {
       return reply.code(403).send({ error: "bad_origin", message: "Cross-origin request rejected" });
     }
+  });
+
+  // Every write an API key sends, allowed or refused, is audited: which key, what, and the answer. Never the body or the secret.
+  server.addHook("onResponse", async (req, reply) => {
+    const p = req.principal;
+    if (p?.kind !== "apikey") return;
+    const path = canonicalPath(req);
+    if (path === null) return;
+    // A replan is a read only as a dry run; applied, it changes the pots.
+    const appliedReplan = /^\/api\/strategies\/[^/]+\/replan$/.test(path) && (req.body as { dryRun?: unknown } | undefined)?.dryRun !== true;
+    if (isReadRequest(req.method, path) && !appliedReplan) return;
+    // path is the route's pattern; the ids it was called with (strategy, run, basket) are its params.
+    const params = Object.fromEntries(Object.entries((req.params ?? {}) as Record<string, unknown>).map(([k, v]) => [k, String(v).slice(0, 100)]));
+    const data = {
+      keyId: p.keyId ?? null,
+      scope: p.scope,
+      method: req.method,
+      path,
+      ...(Object.keys(params).length ? { params } : {}),
+      status: reply.statusCode,
+    };
+    app.bus.log("info", "apikey.audit", `API key (${p.scope}) ${req.method} ${path}: ${reply.statusCode}`, data);
   });
 
   // Every response, including errors and the web app. No script-src on purpose: index.html carries a small inline boot script.
