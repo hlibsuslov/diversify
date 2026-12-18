@@ -45,6 +45,10 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
   ends once its Relay order expires and its credits return; a closed strategy's transfer signs nothing more. A Solana deposit is
   signed only when its simulation shows the wallet giving exactly the amount of the coin, no other token, and SOL only for the fee
   and rent (Relay's program is upgradeable). See [docs/CHAIN_LANES.md](docs/CHAIN_LANES.md), phase 4.
+- **Lanes, review fixes.** Money owed to a chain that left the basket is freed for the lane it sits on instead of being bridged; a
+  pause or retry storm holds back one lane, not the strategy (the daily cap still stops all); a lane wallet can't be given to a second
+  strategy; basket edits skip closed strategies; a lane's error is recorded on that lane; owed money within the fee limit shows the
+  amount that moves, not "never". See [docs/CHAIN_LANES.md](docs/CHAIN_LANES.md).
 - **Relay API key in Settings › Connections, and Relay's `/quote/v3` when there is one.** Set it in the panel (owner only, masked,
   applies at once, checked with one small read-only request) or in `DIVERSIFY_RELAY_API_KEY`; without a key the old keyless
   `/quote/v2` keeps working until Relay retires it on 2027-02-23. With a key, quotes are asked of `/quote/v3`, read on a strict schema
