@@ -2961,7 +2961,7 @@ export const uk: typeof en = {
       usdRange: "0 або більше",
       usage: "Зараз використано",
       usageInTransit: "В дорозі",
-      usageToday: "Переказано за добу (UTC)",
+      usageToday: "За добу (UTC)",
       usageOf: "{used} із {cap}",
       note: "Дві окремі транзакції, не атомарні. Solana поки лише в планах; для BNB Smart Chain маршруту USDC немає.",
       compare: "Порівняти маршрути",
@@ -3312,7 +3312,6 @@ export const uk: typeof en = {
       auto: "Автоматично",
       provider: "Провайдер",
       received: "Отримано",
-      reason: "Чому зупинився",
       txSource: "Надіслано в мережі {chain}",
       txDest: "Виплачено в мережі {chain}",
       state: {
@@ -3330,7 +3329,7 @@ export const uk: typeof en = {
         FAILED: "Не вдалося",
       },
       resolve: {
-        action: "Вирішити",
+        action: "Закрити",
         title: "Закрити цей переказ",
         question: "Що сталося з грошима?",
         arrived: "Дійшли в мережі {chain}",

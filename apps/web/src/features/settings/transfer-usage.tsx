@@ -36,7 +36,7 @@ export function TransferUsage({ settings }: { settings: Settings["crossChain"] }
   if (!usage || !(settings.autoLanes || ops.some(isLaneTransfer))) return null;
   return (
     <SettingsRow label={t("settings.crossChain.usage")}>
-      <div className="flex w-full min-w-0 flex-col gap-3 sm:w-72">
+      <div className="flex w-full min-w-0 flex-col gap-3 sm:w-80">
         <Meter label={t("settings.crossChain.usageInTransit")} used={usage.inTransitUsd} cap={settings.maxInTransitUsd} />
         <Meter label={t("settings.crossChain.usageToday")} used={usage.todayUsd} cap={settings.dailyTransferUsd} />
       </div>

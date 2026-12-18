@@ -1,4 +1,5 @@
 import { useId, useState, type FormEvent } from "react";
+import { CheckIcon } from "lucide-react";
 import { toast } from "sonner";
 import { formatUnits, parseUnits, type BridgeOp, type Deposit } from "@diversify/shared";
 import { Modal } from "@/components/common/modal";
@@ -68,11 +69,13 @@ function ResolveForm({ op, onDone }: { op: BridgeOp; onDone: () => void }) {
   const asset = onDest ? op.destAsset : op.sourceAsset;
   const wallet = lookups.wallet(onDest ? op.destWalletId : op.sourceWalletId);
   const deposits = useDeposits({ walletId: onDest ? op.destWalletId : op.sourceWalletId, limit: 100, offset: 0 }, { enabled: pays });
-  const meta = useAssetMetaState(chain, asset).meta;
+  const { meta, pending: metaPending } = useAssetMetaState(chain, asset);
   // The server settles from a deposit it holds for this transfer: a pending one on that wallet, in that coin, that no one has planned.
   const seen = (deposits.data?.items ?? []).filter((d) => d.status === "pending" && !d.simulated && d.asset.toLowerCase() === asset.toLowerCase());
   const decimals = meta?.decimals ?? seen[0]?.decimals ?? null;
   const symbol = meta?.symbol ?? seen[0]?.symbol ?? "";
+  // An amount can only be read in base units once the coin's decimals are known: from the catalog or from a deposit seen.
+  const readingCoin = pays && decimals === null && (metaPending || deposits.isPending);
 
   const fieldsOf = (d: Deposit) => ({ txHash: d.txHash, amount: decimals === null ? "" : formatUnits(d.amount, decimals, decimals).replace(/,/g, "") });
   const only = seen.length === 1 ? seen[0] : undefined;
@@ -161,10 +164,13 @@ function ResolveForm({ op, onDone }: { op: BridgeOp; onDone: () => void }) {
                         onClick={() => edit(fieldsOf(d))}
                         className={cn(
                           "flex w-full min-w-0 items-center justify-between gap-3 rounded-lg border bg-background px-3 py-2 text-left text-sm outline-none transition-colors hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring/60",
-                          on && "border-primary bg-primary/5 ring-1 ring-primary dark:bg-primary/15",
+                          on && "border-foreground/30 bg-muted/60",
                         )}
                       >
-                        <span className="min-w-0 truncate font-mono text-xs text-muted-foreground">{shortMiddle(d.txHash, 8, 6)}</span>
+                        <span className="flex min-w-0 items-center gap-2">
+                          {on && <CheckIcon className="size-3.5 shrink-0" aria-hidden="true" />}
+                          <span className="truncate font-mono text-xs text-muted-foreground">{shortMiddle(d.txHash, 8, 6)}</span>
+                        </span>
                         <span className="flex shrink-0 flex-col items-end leading-tight">
                           <SignedAmount chain={d.chain} asset={d.asset} amount={d.amount} sign={null} className="font-medium" />
                           <span className="text-xs text-muted-foreground tabular-nums">{formatClock(d.detectedAt)}</span>
@@ -222,7 +228,7 @@ function ResolveForm({ op, onDone }: { op: BridgeOp; onDone: () => void }) {
         <Button type="button" variant="outline" onClick={onDone} disabled={resolve.isPending}>
           {t("common.cancel")}
         </Button>
-        <Button type="submit" variant={lost ? "destructive" : "default"} disabled={!outcome || resolve.isPending}>
+        <Button type="submit" variant={lost ? "destructive" : "default"} disabled={!outcome || resolve.isPending || readingCoin}>
           {resolve.isPending && <Spinner data-icon="inline-start" />}
           {t(lost ? "activity.transfers.resolve.markLost" : "activity.transfers.resolve.settle")}
         </Button>

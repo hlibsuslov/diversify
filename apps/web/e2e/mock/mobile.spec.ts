@@ -282,3 +282,23 @@ test("phone: the addresses and lanes of a strategy across chains fit the screen"
   const body = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   expect(body, "the page scrolls sideways").toBeLessThanOrEqual(0);
 });
+
+test("phone: the transfers list, a stopped transfer's details and its settle dialog fit the screen", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 780 });
+  const overflow = () => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  await page.goto("/activity?transfers=1");
+  const stuck = page.locator("[data-feed-row=transfer-br_stuck]");
+  await expect(stuck).toBeVisible();
+  expect(await overflow(), "the transfers list scrolls sideways").toBeLessThanOrEqual(0);
+
+  await stuck.locator("> div > button").click();
+  await stuck.getByRole("button", { name: t("activity.transfers.resolve.action") }).click();
+  const dialog = page.getByRole("dialog", { name: t("activity.transfers.resolve.title") });
+  await dialog.getByRole("radio", { name: t("activity.transfers.resolve.arrived", { chain: "Solana" }) }).click();
+  await expect(dialog.getByRole("textbox", { name: t("activity.transfers.resolve.txHash") })).toBeVisible();
+  const box = (await dialog.boundingBox())!;
+  expect(box.x, "the dialog starts inside the screen").toBeGreaterThanOrEqual(0);
+  expect(box.x + box.width, "the dialog sticks out").toBeLessThanOrEqual(360);
+  expect(await dialog.evaluate((node) => node.scrollWidth - node.clientWidth), "the dialog scrolls sideways").toBeLessThanOrEqual(0);
+  expect(await overflow(), "the page scrolls sideways").toBeLessThanOrEqual(0);
+});

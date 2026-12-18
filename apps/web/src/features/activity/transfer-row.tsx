@@ -72,7 +72,7 @@ export function useTransferLine(op: BridgeOp, lookups: Lookups, when: "ago" | "c
       </>
     ),
     who: (
-      <span className="min-w-0 truncate">
+      <span className="min-w-0 max-sm:line-clamp-2 max-sm:basis-full sm:truncate">
         {t(lane ? "activity.transfers.auto" : "activity.manual")}
         {source && ` · ${source}`}
       </span>
@@ -94,11 +94,12 @@ interface RowProps {
 /** One transfer: its two chains, who moved it, the amount and where it stands; opens in place into its details. */
 export function TransferRow({ op, lookups, when, open, onToggle, details }: RowProps) {
   const { tags, who, ...line } = useTransferLine(op, lookups, when);
+  // On a phone the who-line drops under the tags rather than being cut to "Autom…".
   const sub = (
-    <>
+    <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-1 gap-y-0.5">
       {tags}
       {who}
-    </>
+    </span>
   );
   return (
     <FeedRow open={open} instantClose={false} onToggle={onToggle} line={<FeedLine {...line} sub={sub} />} details={details} testId={`transfer-${op.id}`} />

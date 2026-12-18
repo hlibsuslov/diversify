@@ -2954,7 +2954,7 @@ export const en = {
       usdRange: "0 or more",
       usage: "In use now",
       usageInTransit: "In transit",
-      usageToday: "Moved today (UTC)",
+      usageToday: "Today (UTC)",
       usageOf: "{used} of {cap}",
       note: "Two separate transactions, never atomic. Solana is plan-only for now; BNB Smart Chain has no USDC route.",
       compare: "Compare routes",
@@ -3304,7 +3304,6 @@ export const en = {
       auto: "Automatic",
       provider: "Provider",
       received: "Received",
-      reason: "Why it stopped",
       txSource: "Sent on {chain}",
       txDest: "Paid on {chain}",
       state: {
