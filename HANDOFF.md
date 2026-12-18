@@ -1,5 +1,17 @@
 # HANDOFF
 
+## 2026-12-18 20:46 — Codex, codex/account-menu-redesign
+
+**Done**
+- Fixed the disappearing Solana network logo. The library reused SVG gradient IDs, so visible marks could reference a hidden icon at narrow widths. The shared Solana network mark now gives each instance its own paint definitions. UI commit `c1a1091`.
+- Verified the icon at 1074 px in light mode and 360 px in dark mode. The production build and 16 relevant Playwright scenarios passed.
+
+**Next**
+- Include the UI commit from `codex/account-menu-redesign` in the combined PR. [Wallets preview](http://127.0.0.1:5200/wallets).
+
+**Open questions**
+- None.
+
 ## 2026-12-18 20:39 — Codex, codex/account-menu-redesign
 
 **Done**
