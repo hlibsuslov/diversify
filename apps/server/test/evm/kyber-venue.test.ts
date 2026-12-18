@@ -440,6 +440,14 @@ describe("building the swap from a Kyber quote", () => {
     expect(decodeFunctionData({ abi: erc20Abi, data: decoded(txs[1]!).data }).args).toEqual([KYBER_ROUTER[1], 25_000_000_000n]);
   });
 
+  it("signs nothing for a quote taken before the owner turned the venue off", async () => {
+    let settings = ON;
+    const driver = await driverWith(name, { settings: () => settings }, chain(0n));
+    const q = await quoted(driver);
+    settings = { ...ON, enabled: false };
+    await expect(driver.buildSwap(q, lower(WALLET), lower(WALLET))).rejects.toThrow(/turned off/);
+  });
+
   it("builds only the swap when the allowance already covers it", async () => {
     const driver = await driverWith(name, {}, chain(CASES[name].amountIn));
     expect((await driver.buildSwap(await quoted(driver), lower(WALLET), lower(WALLET))).map((t) => t.label)).toEqual(["swap"]);

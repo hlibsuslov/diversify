@@ -17,7 +17,9 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
   dollars); a buy goes through it only when the switch is on and it pays at least `minAdvantageBps` more than the pinned route. The
   transaction is built only for a route that would win, and checked before any signature (`chains/evm/kyber-guard.ts`): the pinned
   router and executor, the wallet as the only recipient, the exact tokens and amount, no fee, no permit, a floor no lower than ours,
-  nothing but `swap` in canonical encoding; approvals are exact, to the router. A venue that could not answer (429, timeout) now reads
+  nothing but `swap` in canonical encoding; approvals are exact, to the router. Its quote, like any EVM venue's (the Uniswap Trading API too), must meet our own prices: a venue
+quote paying less than they say, or one we have no price for, is refused, since with no pinned quote nothing on-chain anchors its
+minimum; a quote taken before the owner turned a venue off is not signed after. A venue that could not answer (429, timeout) now reads
   "not measured", never "no liquidity". See [docs/ASSET_PLACEMENT.md](docs/ASSET_PLACEMENT.md), "KyberSwap".
 - **Delivery per chain family: a strategy with a basket across chains can send what it buys to your addresses.** A destination
   keeps `address` for the strategy's own chain family and takes `family: { evm?, solana? }` for the other; a strategy that forwards

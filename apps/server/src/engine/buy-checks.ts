@@ -50,6 +50,9 @@ export type Verdict =
       nextCheckAt?: number;
     };
 
+/** EVM venues whose routes and figures come from their own API (chains/evm/uniswap-venue.ts, kyber-venue.ts), not from the pools we read. */
+const OFF_CHAIN_EVM_VENUES: ReadonlySet<string> = new Set(["uniswap-api", "kyberswap"]);
+
 const refuse = (
   code: string,
   reason: string,
@@ -114,11 +117,18 @@ export async function checkQuote(deps: { prices: PriceService; catalog: TokenCat
 
   // An aggregator's quote is an answer from outside: a spoofed or faulty one can report a tiny output with a matching minimum, and
   // every later check would still pass. On-chain quoters (EVM) read the pools themselves and need no second opinion.
-  if (quote.dex === "jupiter") {
+  // An EVM venue (Uniswap Trading API, KyberSwap) reports its own output and USD figures too, and when the pinned route has no quote
+  // nothing on-chain anchors its minimum: without a price of ours to hold it against, it is refused.
+  const offChainVenue = quote.venue !== undefined && OFF_CHAIN_EVM_VENUES.has(quote.venue);
+  if (quote.dex === "jupiter" || offChainVenue) {
     const [inUsd, outUsd] = await Promise.all([
       deps.prices.valueUsd(i.chain, quote.assetIn, quote.amountIn).catch(() => null),
       deps.prices.valueUsd(i.chain, quote.assetOut, quote.expectedOut).catch(() => null),
     ]);
+    if (offChainVenue && (inUsd === null || outUsd === null || inUsd <= 0)) {
+      const reason = `${quote.venue}'s quote can't be checked: no price of ours for ${inUsd === null || inUsd <= 0 ? "what it pays with" : "what it buys"}`;
+      return refuse("independent_price", reason, { scope: "asset", code: "independent_price", class: "market" });
+    }
     if (inUsd !== null && outUsd !== null && inUsd > 0 && outUsd < inUsd * (1 - i.maxImpactBps / 10_000)) {
       const minUsd = smallBuyMinimum(inUsd, outUsd, i.maxImpactBps);
       const reason =

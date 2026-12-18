@@ -469,6 +469,7 @@ export class EvmDriver implements ChainDriver {
    * It pays the wallet; a recipient is served by the forward that follows the buy.
    */
   private async buildUniswapSwap(quote: SwapQuote, wallet: string, recipient: string, opts?: SwapBuildOptions): Promise<PreparedTx[]> {
+    if (!this.uniswap.active) throw new Error("The Uniswap venue was turned off after this quote; request a new one");
     const owner = toAddress(wallet);
     if (toAddress(recipient) !== owner) throw new DirectUnsupportedError("The Uniswap API's transactions are bought to the wallet and sent on afterwards");
     const age = Date.now() - quote.quotedAt;
@@ -512,6 +513,8 @@ export class EvmDriver implements ChainDriver {
    * quote was made, read again. It pays the wallet; a recipient is served by the forward that follows the buy.
    */
   private async buildKyberSwap(quote: SwapQuote, wallet: string, recipient: string, opts?: SwapBuildOptions): Promise<PreparedTx[]> {
+    // The owner may have turned the venue off since the quote: a quote taken while it was on is not signed after.
+    if (!this.kyber.active) throw new Error("KyberSwap was turned off after this quote; request a new one");
     const owner = toAddress(wallet);
     if (toAddress(recipient) !== owner) throw new DirectUnsupportedError("KyberSwap's transactions are bought to the wallet and sent on afterwards");
     const age = Date.now() - quote.quotedAt;
