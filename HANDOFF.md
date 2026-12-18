@@ -1,5 +1,26 @@
 # HANDOFF
 
+## 2026-12-18 23:40 — Claude Code (Opus 5.5), `feat/batch-progress`: прогресс пачки в панели и дизайн ускорения (#61)
+
+**Что сделано**
+- `packages/shared/src/batch-progress.ts`: чистая `batchProgress()` — куплено / осталось / не куплено, начало и конец, что пачка
+  ждёт сейчас и почему (`buying`, `confirming`, `delivering`, `rate_limit`, `network`, `retry`, `market_closed`, `gas`, `vault`,
+  `kill_switch`, `liquidity_slice`) и до когда. Читает то, что executor уже пишет: статус, `error`/`errorCode`, `next_attempt_at`,
+  `not_before`; пауза среза (ADR 0004) — из `liquidity-pace` (`sliceWaitsUntil`), только если её поставила покупка этой пачки.
+- `BatchSummary.progress` (необязательное поле) считает `summarizeBatch` в `engine/trace.ts`; лента активности отдаёт его.
+- Панель: под строкой идущей пачки тонкая полоса и одна строка «2 of 4 bought · 4 min · Confirming WIF on chain»; на 360 px
+  причина переносится на свою строку. en/uk. Мок: две идущие пачки (Solana — подтверждение, Ethereum — акция ждёт рынок США).
+- Тесты: unit 13 (`apps/server/test/batch-progress.test.ts`), интеграция 2 в `activity-trace.test.ts`, e2e в `e2e/mock/activity.spec.ts`.
+  Скриншоты: `docs/media/batch-progress/`.
+- Часть B (только дизайн): `docs/design/buy-speed.md` — замер по шагам, подсказки свой RPC/ключ Jupiter, переводы одной
+  транзакцией, параллельные ноги; риски для денежных инвариантов, рекомендация.
+
+**Что дальше**
+- Решение владельца по `docs/design/buy-speed.md` (вопросы в `docs/tasks/QUESTIONS.md`, 2026-12-18, #61).
+
+**Открытые вопросы**
+- Флейки под нагрузкой: `mcp/test/bin.test.ts`, `server/test/reference-prices.test.ts` (по отдельности зелёные).
+
 ## 2026-12-18 22:30 — Claude Code (Opus 5.5, профиль claude3), `feat/chain-lanes-funder`: общий PR #58 (полосы, ускорение Solana, UI Codex)
 
 **Что сделано**

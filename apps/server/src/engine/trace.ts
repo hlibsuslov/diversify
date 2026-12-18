@@ -14,6 +14,7 @@ import {
   type ProgressLeg,
   type TraceLeg,
   type TraceSource,
+  TERMINAL_STATUSES,
 } from "@diversify/shared";
 import {
   publicExecution,
@@ -191,7 +192,8 @@ const progressLeg = (e: ExecutionRow): ProgressLeg => ({
  */
 function pendingSlice(store: Store, l: Loaded, now: number): { token: string; until: string } | null {
   for (const e of l.executions) {
-    if (e.kind !== "auto_buy" || e.status !== "confirmed" || !e.assetOut) continue;
+    // A pause set by this buy ends at most LIQUIDITY_PACE_MS after its last update: older buys need no lookup.
+    if (e.kind !== "auto_buy" || e.status !== "confirmed" || !e.assetOut || Date.parse(e.updatedAt) + LIQUIDITY_PACE_MS <= now) continue;
     const token = typeof e.params.legToken === "string" ? e.params.legToken : e.assetOut;
     const until = sliceWaitsUntil(store, l.batch.strategyId, e.chain, token, now);
     if (until === null) continue;
@@ -203,13 +205,14 @@ function pendingSlice(store: Store, l: Loaded, now: number): { token: string; un
 }
 
 function progressOf(store: Store, l: Loaded, now = new Date()): BatchProgress {
+  const open = [...l.executions, ...l.forwardOf.values()].some((e) => !TERMINAL_STATUSES.includes(e.status));
   return batchProgress(
     {
       createdAt: l.batch.createdAt,
       legs: l.executions.map(progressLeg),
       forwards: [...l.forwardOf.values()].map(progressLeg),
       killSwitch: store.getSettings().killSwitch,
-      slice: pendingSlice(store, l, now.getTime()),
+      slice: open ? null : pendingSlice(store, l, now.getTime()),
     },
     now,
   );
