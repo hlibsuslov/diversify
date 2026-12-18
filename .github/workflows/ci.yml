@@ -14,10 +14,12 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+# Every job starts at once (no job waits for another but the coverage merge): the slow suites run in shards on runners of
+# their own, so a run takes about as long as its slowest shard.
 jobs:
-  app:
+  lint:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -31,27 +33,98 @@ jobs:
       # Formatting and lint (Biome, biome.jsonc): fails on unformatted files and on lint errors.
       - run: pnpm ci:lint
       - run: pnpm -r typecheck
-      # Tests with coverage (see vitest.config.ts in each package).
-      - run: pnpm --filter @diversify/server test:coverage
-      - run: pnpm --filter @diversify/mcp test:coverage
+
+  # Server tests with coverage, in three parts. Each part's results and coverage go to a blob report; the coverage job below
+  # merges them and checks the thresholds once, on the whole (apps/server/vitest.config.ts).
+  server:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - working-directory: apps/server
+        run: pnpm exec vitest run --coverage --reporter=blob --shard=${{ matrix.shard }}/3
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with:
-          name: coverage-summary
-          path: |
-            apps/server/coverage/coverage-summary.json
-            apps/mcp/coverage/coverage-summary.json
+          name: server-blob-${{ matrix.shard }}
+          path: apps/server/.vitest/blob/
+          include-hidden-files: true
+          retention-days: 1
+
+  coverage:
+    needs: server
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: server-blob-*
+          path: apps/server/.vitest/blob
+          merge-multiple: true
+      - working-directory: apps/server
+        run: pnpm exec vitest run --merge-reports=.vitest/blob --coverage
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: coverage-summary-server
+          path: apps/server/coverage/coverage-summary.json
           retention-days: 30
+
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @diversify/mcp test:coverage
       # The dev mock answers what the API schemas say (test/mock-contract.test.ts).
       - run: pnpm --filter @diversify/web test
       - run: pnpm --filter @diversify/web build
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: coverage-summary-mcp
+          path: apps/mcp/coverage/coverage-summary.json
+          retention-days: 30
 
   # The panel in a browser: on the dev mock, on a phone viewport, and against a real server on the simulator chain
   # (apps/web/playwright.config.ts). Paper mode only, no keys but anvil's public test keys, no network beyond loopback.
+  # Five parts on five runners (Playwright --shard).
   e2e:
-    needs: app
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -71,11 +144,11 @@ jobs:
           key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}
       # Downloads Chromium unless the cache has this version; the system libraries are installed every time.
       - run: pnpm --filter @diversify/web exec playwright install --with-deps chromium
-      - run: pnpm --filter @diversify/web test:e2e
+      - run: pnpm --filter @diversify/web test:e2e --shard=${{ matrix.shard }}/5
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ failure() }}
         with:
-          name: playwright-report
+          name: playwright-report-${{ matrix.shard }}
           path: apps/web/playwright-report/
           retention-days: 14
 

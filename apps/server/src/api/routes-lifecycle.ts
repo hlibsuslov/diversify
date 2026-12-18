@@ -10,7 +10,7 @@ import {
 } from "@diversify/shared";
 import { z } from "zod";
 import type { App } from "../app.ts";
-import { CloseError, archiveStrategy, closePreview, closeStrategy, isClosed } from "../engine/lifecycle.ts";
+import { CloseError, archiveStrategy, assertLaneClose, closePreview, closeStrategy, isClosed } from "../engine/lifecycle.ts";
 import { HttpError, requireAdmin, requireOwner, type ZodApi } from "./http.ts";
 import { getPrimary, isBlockedAddress } from "../engine/primary-wallet.ts";
 import { isAllowedTransferDestination } from "../engine/address-book.ts";
@@ -60,6 +60,11 @@ export function registerLifecycleRoutes(r: ZodApi, app: App, view: (id: string) 
       }
       const s = strategyOr404(req.params.id);
       const pot = req.body.pot;
+      try {
+        assertLaneClose(app.store, s, pot);
+      } catch (err) {
+        asHttp(err);
+      }
       // Sending the pot off the wallet is a withdrawal: the owner's alone, to the primary wallet or an allowed recipient.
       let to: string | null = null;
       if (pot.action === "return_primary" || pot.action === "send") {

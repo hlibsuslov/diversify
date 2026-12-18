@@ -73,6 +73,7 @@ function size(usd: number, status: TradabilityStatus, over: Partial<Size> = {}):
     amountIn: String(usd * 1e6),
     status,
     reason: null,
+    paths: [],
     buy: works ? venue : null,
     sell: works ? venue : null,
     alternatives: [],

@@ -3,6 +3,7 @@ import { ArrowDownToLineIcon, ArrowUpRightIcon, FuelIcon, Undo2Icon, WalletIcon 
 import {
   batchHealth,
   CASH,
+  errorCodeOf,
   NATIVE,
   type ActivityTrace,
   type BatchHealth,
@@ -19,8 +20,9 @@ import { dexName } from "@/lib/chains";
 import { formatPct, formatPriceUsd, formatUsd } from "@/lib/format";
 import { useRich, useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
+import { ErrorCodeChip } from "@/features/help/error-code-chip";
 import type { Lookups, Party } from "./activity-model";
-import { ExecutionActions, type RowAction } from "./execution-actions";
+import { availableActions, ExecutionActions, type RowAction } from "./execution-actions";
 import { ExecutionSwap } from "./execution-swap";
 import { executionLook, PartyMark, PartyName, StatusTag } from "./feed-parts";
 import { groupSources, type SourceLine } from "./source-groups";
@@ -121,15 +123,27 @@ function Step({ title, tone, last = false, children }: { title: string; tone: To
 }
 
 /** A step's line: words on the left, figures on the right, an optional control at the end. */
-function StepLine({ main, sub, figure, end }: { main: ReactNode; sub?: ReactNode; figure?: ReactNode; end?: ReactNode }) {
+function StepLine({
+  main,
+  sub,
+  figure,
+  end,
+  reserveAction = false,
+}: {
+  main: ReactNode;
+  sub?: ReactNode;
+  figure?: ReactNode;
+  end?: ReactNode;
+  reserveAction?: boolean;
+}) {
   return (
-    <li className="flex items-start gap-2 py-1.5">
+    <li className="flex items-center gap-2 py-1.5">
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
         <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-sm">{main}</div>
         {sub && <div className="text-xs break-words text-muted-foreground">{sub}</div>}
       </div>
-      {figure && <span className="shrink-0 text-right text-sm tabular-nums">{figure}</span>}
-      {end}
+      {figure && <span className="flex shrink-0 items-center text-right text-sm tabular-nums">{figure}</span>}
+      {reserveAction ? <span className="flex w-control-dense shrink-0 justify-center">{end}</span> : end}
     </li>
   );
 }
@@ -296,7 +310,12 @@ function LegRow({ leg, onAction }: { leg: TraceLeg; onAction: OnAction | undefin
                 )}
               </span>
             )}
-            {ex.error && <span className={cn("line-clamp-3", ex.status === "failed" && "text-danger")}>{ex.error}</span>}
+            {ex.error && (
+              <span className={cn("line-clamp-3", ex.status === "failed" && "text-danger")}>
+                <LegErrorCode execution={ex} />
+                {ex.error}
+              </span>
+            )}
           </span>
         )
       }
@@ -304,6 +323,11 @@ function LegRow({ leg, onAction }: { leg: TraceLeg; onAction: OnAction | undefin
       end={onAction && <ExecutionActions execution={ex} onAction={onAction} />}
     />
   );
+}
+
+function LegErrorCode({ execution: ex }: { execution: Execution }) {
+  const code = ex.dvfCode !== undefined ? ex.dvfCode : errorCodeOf(ex.error, ex.errorCode);
+  return code ? <ErrorCodeChip code={code} className="mr-1.5 h-4 align-text-bottom" /> : null;
 }
 
 // ---------------------------------------------------------------- delivery
@@ -318,6 +342,8 @@ function Delivery({ legs, chain, lookups, onAction }: { legs: TraceLeg[]; chain:
   const sent = legs.filter((l) => l.delivery.mode === "direct" || l.delivery.mode === "forward");
   const kept = legs.filter((l) => l.delivery.mode === "hold" && l.delivery.state === "kept");
   const waiting = legs.filter((l) => l.delivery.mode === "hold" && l.delivery.state === "waiting");
+  const reserveAction =
+    onAction !== undefined && sent.some(({ delivery }) => delivery.mode === "forward" && delivery.execution && availableActions(delivery.execution).length > 0);
   // One destination for every token (the usual case) is named once, above its lines.
   const addresses = new Set(sent.map((l) => l.delivery.address?.toLowerCase() ?? ""));
   const shared = sent.length > 0 && addresses.size === 1 ? destinationOf(sent[0]!.delivery, chain, lookups) : null;
@@ -331,10 +357,10 @@ function Delivery({ legs, chain, lookups, onAction }: { legs: TraceLeg[]; chain:
         </li>
       )}
       {sent.map((l) => (
-        <SentRow key={l.execution.id} leg={l} chain={chain} lookups={lookups} onAction={onAction} named={shared === null} />
+        <SentRow key={l.execution.id} leg={l} chain={chain} lookups={lookups} onAction={onAction} named={shared === null} reserveAction={reserveAction} />
       ))}
-      {kept.length > 0 && <KeptRow legs={kept} chain={chain} state="kept" />}
-      {waiting.length > 0 && <KeptRow legs={waiting} chain={chain} state="waiting" />}
+      {kept.length > 0 && <KeptRow legs={kept} chain={chain} state="kept" reserveAction={reserveAction} />}
+      {waiting.length > 0 && <KeptRow legs={waiting} chain={chain} state="waiting" reserveAction={reserveAction} />}
     </ul>
   );
 }
@@ -356,6 +382,7 @@ function SentRow({
   lookups,
   onAction,
   named,
+  reserveAction,
 }: {
   leg: TraceLeg;
   chain: ChainKey;
@@ -363,6 +390,7 @@ function SentRow({
   onAction: OnAction | undefined;
   /** Name the destination on the line itself (when the batch's tokens went to more than one). */
   named: boolean;
+  reserveAction: boolean;
 }) {
   const t = useT();
   const rich = useRich();
@@ -404,12 +432,13 @@ function SentRow({
       sub={sub.length > 0 && <span className="flex flex-col gap-0.5">{sub}</span>}
       figure={<DeliveryBadge state={d.state} />}
       end={onAction && !direct && fwd && <ExecutionActions execution={fwd} onAction={onAction} />}
+      reserveAction={reserveAction}
     />
   );
 }
 
 /** Tokens that stay on the strategy wallet: one line for all of them, not one per token. */
-function KeptRow({ legs, chain, state }: { legs: TraceLeg[]; chain: ChainKey; state: "kept" | "waiting" }) {
+function KeptRow({ legs, chain, state, reserveAction }: { legs: TraceLeg[]; chain: ChainKey; state: "kept" | "waiting"; reserveAction: boolean }) {
   const t = useT();
   const d = legs[0]!.delivery;
   const tokens = [...new Set(legs.map((l) => l.execution.assetOut).filter((a): a is string => a !== null))];
@@ -422,6 +451,7 @@ function KeptRow({ legs, chain, state }: { legs: TraceLeg[]; chain: ChainKey; st
         </>
       }
       figure={<DeliveryBadge state={state} />}
+      reserveAction={reserveAction}
     />
   );
 }

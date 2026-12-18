@@ -50,7 +50,7 @@ export function useKillSwitchDialog() {
       title={stopping ? t("killSwitch.stopTitle") : t("killSwitch.resumeTitle")}
       description={stopping ? t("killSwitch.stopDesc") : t("killSwitch.resumeDesc")}
       confirmLabel={stopping ? t("killSwitch.stopConfirm") : t("killSwitch.resumeConfirm")}
-      destructive={stopping}
+      variant={stopping ? "destructive" : "warning"}
       pending={mutation.isPending}
       onConfirm={confirm}
     >
@@ -107,7 +107,7 @@ export function KillBanner() {
         title={t("killSwitch.bannerTitle")}
         detail={held > 0 ? t.plural("killSwitch.bannerHeld", held) : t("killSwitch.bannerNew")}
         actions={
-          <Button variant="outline" onClick={openDialog}>
+          <Button variant="ghost" onClick={openDialog}>
             <PlayIcon data-icon="inline-start" />
             {t("killSwitch.resume")}
           </Button>

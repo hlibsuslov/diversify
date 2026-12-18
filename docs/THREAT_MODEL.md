@@ -50,7 +50,9 @@ rails that protect funds and keys hold even if that operator is careless, compro
 ### Authentication and authorization (`api/http.ts`, `api/auth.ts`)
 
 - Binds to `127.0.0.1` by default; Docker publishes on loopback only. `DIVERSIFY_AUTH=none` is refused unless the host
-  is loopback.
+  is loopback. A tunnel's connector arrives on loopback too, so `DIVERSIFY_TUNNEL=true` (the owner says one publishes the
+  server) refuses to start without wallet sign-in, `DIVERSIFY_COOKIE_SECURE=true` and the tunnel's name in
+  `DIVERSIFY_ALLOWED_HOSTS` (`config.ts`; design: `docs/design/tunnels.md`).
 - Owner sign-in by wallet signature (EVM message / Solana ed25519); the first owner needs the one-time setup code
   printed in the server log. Sessions are httpOnly, `SameSite=Strict` cookies; non-GET cookie requests must pass an
   origin check; auth endpoints are rate-limited (20/min, sensitive key routes 5/min).
@@ -71,8 +73,8 @@ rails that protect funds and keys hold even if that operator is careless, compro
   sign-in wallets and linking them, and data-source writes (RPC endpoints, explorers, checkers) (`OWNER_ONLY` in
   `api/http.ts`). A strategy's destination and delivery policy, and a manual buy paid to another address, need the
   owner's session too (`requireOwner`).
-- **API key scopes**: `read` (reads, quotes, previews, analysis), `control` (plus strategy on/off and the kill
-  switch), `admin` (everything else that is not owner-only: baskets, strategies, settings, token import, deriving,
+- **API key scopes**: `read` (reads, quotes, previews, analysis), `control` (plus strategy on/off and turning the kill
+  switch on; turning it off lets money move again, so it is the owner's session only), `admin` (everything else that is not owner-only: baskets, strategies, settings, token import, deriving,
   generating and editing wallets, simulated deposits, spending a pot or the wallet balance now, retrying and
   cancelling executions, manual buys into the wallet itself). Watch-only and imported wallets and every
   `/api/vaults/…` route need the owner's session, so an agent cannot bring in an address it controls. Keys are stored
@@ -99,7 +101,7 @@ rails that protect funds and keys hold even if that operator is careless, compro
   marked `simulated` and right before signing (`assertLiveAllowed`), and again before the first broadcast of a signed
   transaction (`firstSendBlocked`). A start without the flag switches the panel back to paper.
 - Simulated deposits and the simulator chain are always paper.
-- Kill switch: panel, `pnpm cli kill`, MCP `emergency_stop` (control scope), Telegram. It stops new buys and gas
+- Kill switch: panel, `pnpm cli kill`, MCP `emergency_stop` (control scope; on only), Telegram. Only the owner turns it off. It stops new buys and gas
   top-ups and pauses batching. A buy caught between simulation and signing goes back to `pending` unsigned; a buy
   signed but not yet sent is parked. Transactions already sent are tracked to completion; forwards and withdrawals
   go on.

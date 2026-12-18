@@ -1,0 +1,1 @@
+{"status":400,"body":{"code":4000,"message":"bad request","details":[{"fieldViolations":[{"field":"amountIn","description":"invalid"}]}],"requestId":"79228516-08a5-4fee-8b92-23ec2b663bf8"}}

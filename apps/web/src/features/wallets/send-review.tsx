@@ -1,5 +1,6 @@
 import type { FormEvent, ReactNode } from "react";
 import { ArrowLeftIcon, ArrowUpFromLineIcon, ShieldAlertIcon } from "lucide-react";
+import { Notice } from "@/components/common/notice";
 import { CHAINS, formatUnits, NATIVE, type Balance, type Wallet, type WithdrawEstimate } from "@diversify/shared";
 import { DestinationAvatar } from "@/components/common/destination-avatar";
 import { AddressBlock } from "@/components/common/address-block";
@@ -97,9 +98,7 @@ export function SendReview({ facts, live, newAddress, onPassword, error, pending
     <form onSubmit={swallow} className="flex flex-col gap-5" aria-describedby="send-review-mode">
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
         <span className="flex items-center gap-2.5 text-sm font-medium">
-          <span aria-hidden="true" className="flex size-8 items-center justify-center rounded-lg bg-primary/10 text-primary">
-            <ArrowUpFromLineIcon className="size-4" />
-          </span>
+          <ArrowUpFromLineIcon aria-hidden="true" className={cn("size-5", live ? "text-destructive" : "text-primary")} />
           {t("wallets.transfer.confirmTitle")}
         </span>
         <span id="send-review-mode">
@@ -223,13 +222,8 @@ export function SendReview({ facts, live, newAddress, onPassword, error, pending
       </ExpandableDetails>
 
       {needsPassword && (
-        <div className="flex flex-col gap-3 rounded-xl border border-warning/40 p-4">
-          <p className="flex items-start gap-2 text-sm">
-            <ShieldAlertIcon className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden="true" />
-            <span>
-              <span className="font-medium">{t("wallets.transfer.newAddressCheckTitle")}</span> {t("wallets.transfer.newAddressCheck")}
-            </span>
-          </p>
+        <div className="flex flex-col gap-2">
+          <Notice tone="warning" icon={ShieldAlertIcon} title={t("wallets.transfer.newAddressCheckTitle")} detail={t("wallets.transfer.newAddressCheck")} />
           <Field>
             <FieldLabel htmlFor="send-password">{t("wallets.transfer.masterPassword")}</FieldLabel>
             <Input
@@ -247,13 +241,13 @@ export function SendReview({ facts, live, newAddress, onPassword, error, pending
       {error && <FieldError role="alert">{error}</FieldError>}
 
       {/* The hold stays in view at the bottom of the window however far the review scrolls. */}
-      <div className="sticky -bottom-4 z-10 -mx-4 -mb-4 flex flex-col gap-3 rounded-b-xl border-t bg-popover px-4 pt-3 pb-4">
+      <div className="sticky -bottom-4 z-10 -mx-4 -mb-4 flex flex-col gap-3 rounded-b-xl bg-popover px-4 pt-3 pb-4">
         {/* PAPER is said by the label above and the button; LIVE also gets the one consequence that matters. */}
         {live && <p className="text-center text-xs text-foreground">{t("wallets.transfer.irreversible")}</p>}
         <div className="flex items-start gap-2">
           <Button
             type="button"
-            variant="outline"
+            variant="ghost"
             className="h-14 shrink-0 rounded-xl px-4"
             onClick={onBack}
             disabled={pending}
@@ -263,6 +257,7 @@ export function SendReview({ facts, live, newAddress, onPassword, error, pending
             <span className="hidden sm:inline">{t("wallets.transfer.back")}</span>
           </Button>
           <HoldToConfirm
+            destructive={live}
             className="min-w-0 flex-1"
             label={checking ? t("wallets.transfer.rowChecking") : live ? t("hold.toSend") : t("hold.toSimulate")}
             holdingLabel={t("hold.confirming")}

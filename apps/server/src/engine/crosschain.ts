@@ -2,6 +2,7 @@ import {
   CHAINS,
   CHAIN_STABLES,
   NATIVE,
+  buyCostPct,
   normalizeAsset,
   type BridgeSpeed,
   type ChainKey,
@@ -120,7 +121,8 @@ function buyCost(rep: PlanRep, usd: number, costs: ChainCosts | undefined, nowIs
     if (size.status !== "TRADABLE" && size.status !== "TRADABLE_WITH_LIMITS") {
       out.blockers.push(`${size.status}${size.reason ? `: ${size.reason}` : ""} (assessed at ${usdText(size.usd)})`);
     } else {
-      const oneWayPct = size.roundTripCostPct !== null ? size.roundTripCostPct / 2 : size.buy?.priceImpactBps != null ? size.buy.priceImpactBps / 100 : null;
+      // ADR 0003: the larger of half the round trip and the buy's own impact (a DCA only buys).
+      const oneWayPct = buyCostPct(size);
       if (oneWayPct === null) {
         out.needs.push(`get_tradability ${rep.chain} ${rep.address}`);
         out.blockers.push("The assessment has no price impact figure");

@@ -2,7 +2,7 @@
  * The basket editor's form model. The payload cases were captured from the expression Save used before the editor was redesigned
  * (stage 04b): a redesign may change how the choices are shown, never what is sent for them.
  */
-import { BasketInput, CASH } from "@diversify/shared";
+import { BasketInput, CASH, isMultiChain } from "@diversify/shared";
 import { describe, expect, it } from "vitest";
 import { buildBaskets } from "../src/dev/mock-data.ts";
 import {
@@ -29,12 +29,31 @@ const previous = (f: BasketForm) => ({
 const row = (token: string, bps: number, pinned = 0, alternatives?: string[]): WeightRow => ({ token, bps, pinned, ...(alternatives ? { alternatives } : {}) });
 
 describe("the basket payload", () => {
-  it("is the same as before for every seeded basket, opened and saved unchanged", () => {
-    for (const b of buildBaskets()) {
+  it("is the same as before for every seeded basket on one chain, opened and saved unchanged", () => {
+    for (const b of buildBaskets().filter((x) => !isMultiChain(x))) {
       const form = initialForm(b, undefined);
       expect(basketPayload(form)).toEqual(previous(form));
       expect(BasketInput.safeParse(basketPayload(form)).success).toBe(true);
     }
+  });
+
+  it("keeps the chain of an item on another chain than the basket's, and only of that item", () => {
+    const lanes = buildBaskets().filter(isMultiChain);
+    expect(lanes.length).toBeGreaterThan(0);
+    for (const b of lanes) {
+      const payload = basketPayload(initialForm(b, undefined));
+      expect(payload.items).toEqual(b.items.map((i) => ({ token: i.token, weightBps: i.weightBps, ...(i.chain && { chain: i.chain }) })));
+      expect(payload.items.some((i) => i.chain === undefined)).toBe(true);
+      expect(BasketInput.safeParse(payload).success).toBe(true);
+    }
+  });
+
+  it("the same address on two chains is two items", () => {
+    const rows: WeightRow[] = [
+      row("0xsame0000000000000000000000000000000000aa", 5000),
+      { ...row("0xsame0000000000000000000000000000000000aa", 5000), chain: "bsc" },
+    ];
+    expect(BasketInput.safeParse(basketPayload({ name: "Twins", chain: "ethereum", sector: "", description: "", rows })).success).toBe(true);
   });
 
   it("trims the texts, keeps alternatives, leaves pins out", () => {
@@ -105,6 +124,12 @@ describe("a basket draft", () => {
     expect(sanitizeBasketDraft({ ...form, rows: [row("a", 6000), row("c", 3000)] })).toBeNull();
     expect(sanitizeBasketDraft({ ...form, rows: [{ token: "a", bps: "6000", pinned: 0 }, row("c", 4000)] })).toBeNull();
     expect(sanitizeBasketDraft({ ...form, rows: [row("a", 6000.5), row("c", 3999.5)] })).toBeNull();
+  });
+
+  it("keeps the chain of a row, and refuses a draft whose row names an unknown chain", () => {
+    const lanes: BasketForm = { ...form, rows: [row("a", 6000), { ...row("c", 4000), chain: "solana" }] };
+    expect(sanitizeBasketDraft(JSON.parse(JSON.stringify(lanes)))).toEqual(lanes);
+    expect(sanitizeBasketDraft({ ...form, rows: [row("a", 6000), { ...row("c", 4000), chain: "atlantis" }] })).toBeNull();
   });
 
   it("drops unknown fields and fills missing texts", () => {

@@ -2,7 +2,7 @@ import { ActivityFeedPage, ActivityFeedQuery, ActivityTrace, type ActivityFeedIt
 import { z } from "zod";
 import type { App } from "../app.ts";
 import { publicExecution } from "../db/store.ts";
-import { batchIdFor, buildTrace, summarizeBatch, toDepositView } from "../engine/trace.ts";
+import { batchIdFor, buildTrace, summarizeBatch, summaryContext, toDepositView } from "../engine/trace.ts";
 import { HttpError, type ZodApi } from "./http.ts";
 
 /** Read-only views of the money's path. Same access as every other read: any signed-in owner or API key. */
@@ -10,9 +10,10 @@ export function registerActivityRoutes(r: ZodApi, app: App): void {
   r.get("/api/activity/feed", { schema: { querystring: ActivityFeedQuery, response: { 200: ActivityFeedPage } } }, async (req) => {
     const page = app.store.activityFeed(req.query);
     const items: ActivityFeedItem[] = [];
+    const ctx = summaryContext(app.store);
     for (const ref of page.items) {
       if (ref.kind === "batch") {
-        const batch = summarizeBatch(app.store, ref.id);
+        const batch = summarizeBatch(app.store, ref.id, ctx);
         if (batch) items.push({ kind: "batch", at: ref.at, batch });
       } else if (ref.kind === "deposit") {
         const deposit = app.store.getDeposit(ref.id);

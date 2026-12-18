@@ -1,12 +1,16 @@
-import type { AssetReadiness, AssetReadinessState, Strategy } from "@diversify/shared";
+import { type AssetReadiness, type AssetReadinessState, itemChain, type Strategy } from "@diversify/shared";
+import { Link } from "react-router";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ExpandableDetails } from "@/components/common/expandable-details";
 import { FinancialStatus } from "@/components/common/financial-status";
+import { attentionAdvice, OPENS_BASKET, type TokenPlace } from "@/components/common/liquidity-status-words";
+import { useBaskets } from "@/hooks/use-baskets";
 import { TokenIcon } from "@/components/common/token-icon";
 import { useStrategyReadiness } from "@/hooks/use-strategies";
 import { formatUsd, timeUntil } from "@/lib/format";
 import { useT } from "@/lib/i18n";
 import { basketStatus, READINESS_STATUS, readinessGroups } from "./overview-model";
+import { activeBasketOf } from "./basket-mix";
 import { useMarketClock } from "@/hooks/use-market";
 import { cn } from "@/lib/utils";
 import { holdDetail, nextBuyOfWindow, nextBuyShort, nextBuyText } from "./policy-model";
@@ -46,6 +50,19 @@ export function TokenReadiness({ strategy }: { strategy: Strategy }) {
   const t = useT();
   const { data, isPending, isError } = useStrategyReadiness(strategy.id);
   const clock = useMarketClock();
+  const allBaskets = useBaskets().data ?? [];
+  const active = activeBasketOf(strategy, allBaskets);
+  const ids = strategy.allocation.mode === "basket" ? [strategy.allocation.basketId] : strategy.allocation.basketIds;
+  // The active basket first, then the strategy's others (rotation): the one that holds the token gives its chain (a basket with
+  // lanes may put it on another chain than the strategy's own) and is the one "Edit basket" opens.
+  const own = [...(active ? [active] : []), ...allBaskets.filter((b) => b !== active && ids.includes(b.id))];
+  const placeOf = (token: string): TokenPlace => {
+    for (const b of own) {
+      const item = b.items.find((i) => i.token === token);
+      if (item) return { chain: itemChain(item, b), basketId: b.id };
+    }
+    return { chain: strategy.chain, basketId: null };
+  };
   if (isPending)
     return (
       <div className="flex flex-col gap-3" role="status" aria-label={t("strategies.readiness.title")}>
@@ -77,32 +94,36 @@ export function TokenReadiness({ strategy }: { strategy: Strategy }) {
   return (
     <div className="flex flex-col gap-4">
       <div className="flex flex-col gap-2.5">
-        <div className="flex items-baseline justify-between gap-3">
-          <h3 className="text-sm font-medium text-muted-foreground">{t("strategies.readiness.title")}</h3>
-          <p className="text-xl font-semibold tabular-nums">
-            <span aria-hidden="true">
-              {ready}
-              <span className="text-muted-foreground"> / {total}</span>
-            </span>
-            <span className="sr-only">{t("strategies.readiness.summary", { ready, total })}</span>
-          </p>
-        </div>
-        {/* biome-ignore lint/a11y/useSemanticElements: <meter> can't be styled alike in every browser; the role says the same. */}
-        <div
-          role="meter"
-          aria-valuemin={0}
-          aria-valuemax={total}
-          aria-valuenow={ready}
-          aria-label={t("strategies.readiness.summary", { ready, total })}
-          className="flex h-1.5 gap-0.5 overflow-hidden rounded-full"
-        >
-          {/* One segment per token for small baskets, a plain bar for large ones. */}
-          {total <= 24 ? (
-            data.assets.map((a) => <span key={a.token} className={a.state === "ready" ? "flex-1 bg-success" : "flex-1 bg-muted-foreground/15"} />)
-          ) : (
-            <span className="relative flex-1 bg-muted-foreground/15">
-              <span className="absolute inset-y-0 left-0 bg-success" style={{ width: `${(ready / Math.max(total, 1)) * 100}%` }} />
-            </span>
+        <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2">
+          <div className="flex min-w-0 flex-wrap items-baseline gap-x-2.5 gap-y-1">
+            <h3 className="text-sm font-medium">{t("strategies.readiness.title")}</h3>
+            <p className="text-base font-semibold tabular-nums">
+              <span aria-hidden="true">{t("strategies.overview.readyCount", { ready, total })}</span>
+              <span className="sr-only">{t("strategies.readiness.summary", { ready, total })}</span>
+            </p>
+          </div>
+          {/* biome-ignore lint/a11y/useSemanticElements: <meter> can't be styled alike in every browser; the role says the same. */}
+          <div
+            role="meter"
+            aria-valuemin={0}
+            aria-valuemax={total}
+            aria-valuenow={ready}
+            aria-label={t("strategies.readiness.summary", { ready, total })}
+            className="flex h-1.5 max-w-48 min-w-20 flex-1 basis-24 gap-0.5 overflow-hidden rounded-full"
+          >
+            {/* One segment per token for small baskets, a plain bar for large ones. */}
+            {total <= 24 ? (
+              data.assets.map((a) => <span key={a.token} className={a.state === "ready" ? "flex-1 bg-success" : "flex-1 bg-muted-foreground/15"} />)
+            ) : (
+              <span className="relative flex-1 bg-muted-foreground/15">
+                <span className="absolute inset-y-0 left-0 bg-success" style={{ width: `${(ready / Math.max(total, 1)) * 100}%` }} />
+              </span>
+            )}
+          </div>
+          {status === "ready" && (
+            <FinancialStatus state="ready" className="max-w-full [&>span]:whitespace-normal">
+              {t("strategies.readiness.allReady")}
+            </FinancialStatus>
           )}
         </div>
         {stockNext && (
@@ -117,8 +138,6 @@ export function TokenReadiness({ strategy }: { strategy: Strategy }) {
             {clock.coverage && <ScheduleStrip policy={strategy.pricingPolicy} coverage={clock.coverage} marker={nowOnSchedule(clock.now)} />}
           </div>
         )}
-        {/* Everything ready is the one message; otherwise the reasons below say it, each with its count. */}
-        {status === "ready" && <FinancialStatus state="ready">{t("strategies.readiness.allReady")}</FinancialStatus>}
         {ready < total && (
           <dl className="flex flex-wrap gap-x-6 gap-y-1 text-sm tabular-nums">
             <div className="flex gap-1.5">
@@ -136,12 +155,14 @@ export function TokenReadiness({ strategy }: { strategy: Strategy }) {
       </div>
 
       {status !== "ready" && groups.length > 0 && (
-        <ul className="flex flex-col divide-y rounded-xl border" aria-label={t("strategies.readiness.waiting")}>
+        <ul className="flex flex-col divide-y border-t border-border/70" aria-label={t("strategies.readiness.waiting")}>
           {groups.map((g) => {
             const tokens = data.assets.filter((a) => a.state === g.state);
             const group = data.groups.find((x) => x.state === g.state);
+            // What needs the owner is said at once, under the line, with the way to act on it; normal waiting stays quiet.
+            const advice = attentionAdvice(tokens, placeOf, t);
             return (
-              <li key={g.state} className="px-3 py-2.5">
+              <li key={g.state} className="flex flex-col gap-1.5 py-2.5">
                 <ExpandableDetails
                   summary={
                     <FinancialStatus state={READINESS_STATUS[g.state]} className="text-foreground">
@@ -165,6 +186,22 @@ export function TokenReadiness({ strategy }: { strategy: Strategy }) {
                     </ul>
                   </div>
                 </ExpandableDetails>
+                {advice.map((a) => (
+                  <p key={a.key} className="pl-6 text-xs text-muted-foreground">
+                    {a.meaning} {a.todo}
+                    {a.basketId && OPENS_BASKET.has(a.action) && (
+                      <>
+                        {" "}
+                        <Link
+                          to={`/strategies/baskets?edit=${encodeURIComponent(a.basketId)}`}
+                          className="font-medium whitespace-nowrap text-foreground underline underline-offset-2"
+                        >
+                          {t("liquidity.status.editBasket")}
+                        </Link>
+                      </>
+                    )}
+                  </p>
+                ))}
               </li>
             );
           })}

@@ -6,6 +6,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { ChainIcon } from "@/components/common/chain-icon";
 import { CopyButton } from "@/components/common/copy-button";
+import { Notice } from "@/components/common/notice";
 import { ErrorState } from "@/components/common/states";
 import { shortMiddle } from "@/lib/format";
 import { useT } from "@/lib/i18n";
@@ -104,11 +105,7 @@ export function SignInWalletsPanel() {
           }}
         />
       </div>
-      {error && (
-        <p role="alert" className="text-sm text-danger">
-          {error.message}
-        </p>
-      )}
+      {error && <Notice role="alert" tone="danger" title={error.message} />}
     </div>
   );
 }

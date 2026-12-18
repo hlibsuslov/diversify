@@ -25,6 +25,20 @@ export const TradabilityStatus = z.enum([
 ]);
 export type TradabilityStatus = z.infer<typeof TradabilityStatus>;
 
+/**
+ * Statuses that say something about the token at that size: it doesn't fill, or can't be bought or sold. The others (a closed
+ * market, a venue that didn't answer, no reference price, our own gas, UNKNOWN) say nothing about its liquidity: they read as
+ * "not measured", never as "no liquidity".
+ */
+export const NO_FILL_STATUSES: ReadonlySet<string> = new Set<TradabilityStatus>([
+  "INSUFFICIENT_LIQUIDITY",
+  "EXCESSIVE_PRICE_IMPACT",
+  "NO_BUY_ROUTE",
+  "NO_SELL_ROUTE",
+  "ACCESS_RESTRICTED",
+  "HALTED",
+]);
+
 export const VenueQuote = z.object({
   /** jupiter-metis (executable here), jupiter-order (quotes only), uniswap-v3, … */
   source: z.string(),
@@ -35,6 +49,26 @@ export const VenueQuote = z.object({
   priceImpactBps: z.number().nullable(),
   error: z.string().nullable(),
 });
+
+/**
+ * One way a pot in another stablecoin reaches the token at this size: straight to it, or through the chain's hub asset (Solana: USDC,
+ * which market makers quote stocks against; see the engine's conversion). Quotes only, both executable when listed.
+ */
+export const PathQuote = z.object({
+  /** The stablecoin the pot pays with. */
+  from: z.string(),
+  fromSymbol: z.string(),
+  route: z.enum(["direct", "via_hub"]),
+  /** The hub asset, for via_hub. */
+  hub: z.string().nullable(),
+  amountOut: BaseUnits.nullable(),
+  /** What it pays less than the buy from the quote asset, % (negative: more). Null without a quote. */
+  costPct: z.number().nullable(),
+  /** Of the paths from this stablecoin, the one the engine would take (the larger output). */
+  best: z.boolean(),
+  error: z.string().nullable(),
+});
+export type PathQuote = z.infer<typeof PathQuote>;
 
 export const SizeAssessment = z.object({
   usd: z.number(),
@@ -52,6 +86,8 @@ export const SizeAssessment = z.object({
   roundTripCostPct: z.number().nullable(),
   /** The buy's price against the reference share price (tokenized stocks); null without one. */
   referenceDeviationPct: z.number().nullable(),
+  /** Tokenized stocks: how a pot in each other stablecoin of the chain reaches the token, directly or through the hub. */
+  paths: z.array(PathQuote).optional(),
 });
 
 export const Tradability = z.object({

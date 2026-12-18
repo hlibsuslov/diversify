@@ -95,8 +95,7 @@ export function CreateVaultDialog({ chain, onClose }: { chain: ChainKey | null; 
     >
       <form id="create-vault-form" onSubmit={(e) => void submit(e)} className="flex flex-col gap-5" noValidate>
         {!walletFound && (
-          <Alert variant="warning">
-            <TriangleAlertIcon />
+          <Alert variant="warning" icon={<TriangleAlertIcon />}>
             <AlertDescription>{t("auth.walletErrors.noEvm")}</AlertDescription>
           </Alert>
         )}

@@ -300,6 +300,19 @@ describe("sign / broadcast", () => {
     ]);
   });
 
+  it("asks to be sent again at every look of the engine (1.5 s apart at least), and every send is the same signed bytes", async () => {
+    const tx = await transfer(WALLET.address);
+    const signed = await driver().sign(tx, WALLET.secret);
+    const net = mockNetwork({ rpc: { sendTransaction: () => signed.hash } });
+    const d = driver();
+    expect(d.rebroadcastMs).toBe(1_500);
+    await d.broadcast(signed);
+    await d.broadcast(signed);
+    const [first, second] = net.calls("sendTransaction");
+    expect(second!.params).toEqual(first!.params);
+    expect(first!.params[0]).toBe(signed.raw);
+  });
+
   it("treats an already processed transaction as success and rethrows real failures", async () => {
     const tx = await transfer(WALLET.address);
     const signed = await driver().sign(tx, WALLET.secret);

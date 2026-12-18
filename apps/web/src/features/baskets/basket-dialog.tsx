@@ -1,25 +1,38 @@
 import { useMemo, useRef, useState } from "react";
-import { CircleDollarSignIcon, PlusIcon, SplitIcon } from "lucide-react";
+import { CircleDollarSignIcon, PlusIcon, SearchIcon, SplitIcon } from "lucide-react";
 import { toast } from "sonner";
-import { BasketInput, CASH, CHAINS, MAX_ALTERNATIVES, TRUSTED_RANK_MAX, WRAPPED_NATIVE, type Basket, type ChainKey } from "@diversify/shared";
+import {
+  BasketInput,
+  CASH,
+  CHAINS,
+  MAX_ALTERNATIVES,
+  TRUSTED_RANK_MAX,
+  WRAPPED_NATIVE,
+  type Basket,
+  type ChainKey,
+  type PlacementOption,
+  type Token,
+} from "@diversify/shared";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Field, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Label } from "@/components/ui/label";
 import { Slider } from "@/components/ui/slider";
 import { Textarea } from "@/components/ui/textarea";
-import { ChainLabel } from "@/components/common/chain-icon";
 import { ConfirmDialog } from "@/components/common/confirm-dialog";
 import { DraftNotice, DraftStatusLine } from "@/components/common/draft-notice";
+import { LiquidityChip } from "@/components/common/liquidity-chip";
 import { Modal } from "@/components/common/modal";
 import { TokenPicker } from "@/components/common/token-picker";
 import { AssetPicker } from "@/components/common/asset-picker";
+import { BasketChainField } from "./basket-chain-field";
 import { StockBadges } from "@/components/common/stock-badges";
 import { useSaveBasket } from "@/hooks/use-baskets";
 import { loadDraft, useDraftAutosave, useDraftScope } from "@/hooks/use-form-draft";
-import { useTokensByAddress } from "@/hooks/use-tokens";
-import { ORDERED_CHAIN_KEYS } from "@/lib/chains";
+import { useLiquidity } from "@/hooks/use-liquidity";
+import { useTokensOnChains } from "@/hooks/use-tokens";
+import { chainShortName } from "@/features/wallets/chain-names";
 import { draftNoticeState, NEW_BASE, stableJson } from "@/lib/drafts";
 import { formatPct } from "@/lib/format";
 import { useT } from "@/lib/i18n";
@@ -27,7 +40,9 @@ import { isStock } from "@/lib/stocks";
 import { isThinLiquidity } from "@/lib/token-check";
 import { cn } from "@/lib/utils";
 import { addTokens, roomFor } from "./add-tokens";
+import { AssetFinderDialog } from "./asset-finder-dialog";
 import { BasketEffect } from "./basket-effect";
+import { DEFAULT_BATCH_USD, parseBatch, rowAdvice, rowTokens } from "./basket-liquidity";
 import {
   basketBase,
   basketPayload,
@@ -39,17 +54,20 @@ import {
   type BasketForm,
   type BasketSeed,
 } from "./basket-form";
-import { Alternatives, IssuerFallbacks, PinButton, RowMenu, WeightInput, WeightRowLayout } from "./basket-rows";
+import { Alternatives, IssuerFallbacks, LiquidityAdviceLine, PinButton, RowMenu, WeightInput, WeightRowLayout } from "./basket-rows";
+import { RowPlacement } from "./row-placement";
+import { useTypicalBatchUsd } from "./use-typical-batch";
 import { StockMixNote } from "./stock-mix-note";
 import { segmentColor, WeightBar } from "./weight-bar";
 import {
   addAlternative,
   addRow,
   isComplete,
-  listedTokens,
+  listedOn,
   removeAlternative,
   removeRow,
   replaceToken,
+  rowKey,
   setWeight,
   splitEqually,
   TOTAL,
@@ -98,8 +116,12 @@ function Editor({ target, sectors, onClose }: { target: BasketTarget; sectors: s
   /** Discard the draft: on its own ("discard"), or because the window closes and no draft could be kept ("close"). */
   const [askDiscard, setAskDiscard] = useState<"discard" | "close" | null>(null);
   const [picking, setPicking] = useState(false);
+  /** The asset finder, opened from the basket: it can add a token of any chain. */
+  const [finding, setFinding] = useState(false);
   /** The row an alternative is being picked for. */
   const [pickingAlternative, setPickingAlternative] = useState<number | null>(null);
+  /** The typical batch as typed; null until it is touched, when it is the strategies' own (or $100). Not part of the basket. */
+  const [batchText, setBatchText] = useState<string | null>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   const save = useSaveBasket();
 
@@ -116,26 +138,35 @@ function Editor({ target, sectors, onClose }: { target: BasketTarget; sectors: s
   });
   const atRisk = dirty && (autosave.status === "failed" || autosave.status === "conflict");
 
-  const known = useTokensByAddress(
-    chain,
-    listedTokens(rows).filter((t) => t !== CASH),
+  /** The chain a row's token is on: its own when it names one, else the basket's. */
+  const chainOf = (row: Pick<WeightRow, "chain">): ChainKey => row.chain ?? chain;
+  const known = useTokensOnChains(
+    rows.flatMap((r) => (r.token && r.token !== CASH ? [r.token, ...(r.alternatives ?? [])].map((address) => ({ chain: chainOf(r), address })) : [])),
   );
-  const byAddress = new Map(known.map((t) => [t.address.toLowerCase(), t]));
+  const byAddressOn = (on: ChainKey) => new Map(known.filter((k) => k.chain === on).map((k) => [k.address.toLowerCase(), k]));
+  const metaOf = (row: WeightRow): Token | undefined => known.find((k) => k.chain === chainOf(row) && k.address.toLowerCase() === row.token.toLowerCase());
+  /** A basket with a token on another chain: every row then says which chain it is on, and why. */
+  const multi = rows.some((r) => r.chain);
+  const defaultBatch = String(useTypicalBatchUsd(editing?.id));
+  const batch = parseBatch(batchText ?? defaultBatch);
+  // Each token's liquidity at its share of the batch; looking measures it, and the advice waits for a batch that is a number.
+  const looked = rowTokens(chain, rows, batch ?? DEFAULT_BATCH_USD);
+  const liquidity = useLiquidity(looked);
+  const advice = rowAdvice(rows, (token, on) => liquidity.profileOf(on ?? chain, token), batch);
   // Test chains have no market-cap ranking, so nothing there counts as unranked.
-  const ranked = !CHAINS[chain].testnet;
+  const rankedOn = (on: ChainKey) => !CHAINS[on].testnet;
 
   const entries = orderedEntries(rows);
   const cashEntry = entries.find((e) => e.row.token === CASH);
   const full = rows.length >= MAX_ITEMS;
   const long = rows.length > LONG_BASKET;
   const summary = weightSummary(rows);
-  const wrapped = WRAPPED_NATIVE[chain];
 
   // The weights always add up to 100%; a row pushed down to 0% still needs a share before Save.
   const ready = isComplete(rows);
 
   const rowName = (row: WeightRow, i: number) =>
-    row.token === CASH ? t("baskets.bar.stablecoins") : (byAddress.get(row.token.toLowerCase())?.symbol ?? t("baskets.dialog.rowN", { n: i + 1 }));
+    row.token === CASH ? t("baskets.bar.stablecoins") : (metaOf(row)?.symbol ?? t("baskets.dialog.rowN", { n: i + 1 }));
 
   /** Any edit answers the draft question: the new edit becomes the draft. */
   const touch = () => {
@@ -227,10 +258,25 @@ function Editor({ target, sectors, onClose }: { target: BasketTarget; sectors: s
     el?.focus({ preventScroll: true });
   };
 
-  const releasedNames = released.map((token) => {
-    const i = rows.findIndex((r) => r.token === token);
-    return i < 0 ? token : rowName(rows[i]!, i);
+  const releasedNames = released.map((key) => {
+    const i = rows.findIndex((r) => rowKey(r) === key);
+    return i < 0 ? key : rowName(rows[i]!, i);
   });
+
+  /** Tokens belong to one chain: on another chain the rows keep their shares and lose their tokens. */
+  function chooseChain(next: ChainKey) {
+    if (next === chain) return;
+    touch();
+    setReleased([]);
+    setForm((f) => ({ ...f, chain: next, rows: f.rows.map((x) => (x.token === CASH ? x : { token: "", bps: x.bps, pinned: x.pinned })) }));
+  }
+
+  /** An option of the asset finder joins the basket; on a chain other than the basket's own, the row names it. */
+  const addFound = (option: PlacementOption) => {
+    setFinding(false);
+    editRows((r) => addTokens(r, [option.address], option.chain === chain ? undefined : option.chain));
+    toast.success(t("baskets.dialog.foundAdded", { name: option.symbol, chain: chainShortName(option.chain) }));
+  };
 
   return (
     <>
@@ -301,57 +347,6 @@ function Editor({ target, sectors, onClose }: { target: BasketTarget; sectors: s
                 />
               </Field>
               <Field className="gap-1.5">
-                <FieldLabel htmlFor="b-chain" className={LABEL}>
-                  {t("baskets.dialog.chain")}
-                </FieldLabel>
-                <Select
-                  value={chain}
-                  disabled={Boolean(editing)}
-                  onValueChange={(v) => {
-                    // Tokens belong to one chain: the rows keep their shares and lose their tokens.
-                    touch();
-                    setReleased([]);
-                    setForm((f) => ({
-                      ...f,
-                      chain: v as ChainKey,
-                      rows: f.rows.map((x) => (x.token === CASH ? x : { token: "", bps: x.bps, pinned: x.pinned })),
-                    }));
-                  }}
-                >
-                  <SelectTrigger id="b-chain" size="xl" className="w-full" aria-describedby={editing ? "b-chain-hint" : undefined}>
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectGroup>
-                      {ORDERED_CHAIN_KEYS.map((k) => (
-                        <SelectItem key={k} value={k}>
-                          <ChainLabel chain={k} short />
-                        </SelectItem>
-                      ))}
-                    </SelectGroup>
-                  </SelectContent>
-                </Select>
-                {editing && (
-                  <p id="b-chain-hint" className="text-xs text-muted-foreground">
-                    {t("baskets.dialog.chainFixed")}
-                  </p>
-                )}
-              </Field>
-              <Field className="gap-1.5 sm:col-span-2">
-                <FieldLabel htmlFor="b-desc" className={LABEL}>
-                  {t("baskets.dialog.descriptionLabel")}
-                </FieldLabel>
-                <Textarea
-                  id="b-desc"
-                  rows={2}
-                  value={description}
-                  maxLength={300}
-                  onChange={(e) => patch({ description: e.target.value })}
-                  placeholder={t("baskets.dialog.optional")}
-                  className="max-h-40 min-h-11"
-                />
-              </Field>
-              <Field className="gap-1.5">
                 <FieldLabel htmlFor="b-sector" className={LABEL}>
                   {t("baskets.dialog.sector")}
                 </FieldLabel>
@@ -372,6 +367,7 @@ function Editor({ target, sectors, onClose }: { target: BasketTarget; sectors: s
                 </datalist>
               </Field>
             </div>
+            <BasketChainField chain={chain} fixed={Boolean(editing)} onChange={chooseChain} />
 
             <section className="flex flex-col gap-3" aria-labelledby="b-alloc" aria-describedby="b-alloc-hint">
               {/* The total stays in view while a long basket scrolls under it. */}
@@ -397,7 +393,7 @@ function Editor({ target, sectors, onClose }: { target: BasketTarget; sectors: s
                 </div>
                 <WeightBar
                   chain={chain}
-                  items={entries.map(({ row }) => ({ token: row.token || null, bps: row.bps }))}
+                  items={entries.map(({ row }) => ({ token: row.token || null, bps: row.bps, ...(row.chain && { chain: row.chain }) }))}
                   legend={false}
                   labels={entries.map(({ row, i }) => rowName(row, i))}
                   activeIndex={active}
@@ -413,17 +409,42 @@ function Editor({ target, sectors, onClose }: { target: BasketTarget; sectors: s
                   {releasedNames.length > 0 && <span className="text-foreground">{t("baskets.dialog.unpinned", { list: releasedNames.join(", ") })}</span>}
                 </p>
               </div>
-              <p id="b-alloc-hint" className="text-xs text-muted-foreground">
-                {t("baskets.dialog.weightsHint")}
-              </p>
+              <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+                <p id="b-alloc-hint" className="text-xs text-muted-foreground">
+                  {t("baskets.dialog.weightsHint")}
+                </p>
+                {looked.length > 0 && (
+                  <div className="flex items-center gap-2">
+                    <Label htmlFor="b-batch" className={cn(LABEL, "whitespace-nowrap")}>
+                      {t("liquidity.batch.label")}
+                    </Label>
+                    <Input
+                      id="b-batch"
+                      size="lg"
+                      inputMode="decimal"
+                      autoComplete="off"
+                      className="w-24 text-right tabular-nums"
+                      value={batchText ?? defaultBatch}
+                      onChange={(e) => setBatchText(e.target.value)}
+                      aria-invalid={batch === null || undefined}
+                      aria-describedby="b-batch-hint"
+                    />
+                    <span id="b-batch-hint" className="sr-only">
+                      {t("liquidity.batch.hint")}
+                    </span>
+                  </div>
+                )}
+              </div>
 
               <ul className={cn("flex flex-col", long ? "gap-1" : "gap-2")}>
                 {entries.map(({ row, i }, pos) => {
                   const cash = row.token === CASH;
-                  const meta = cash ? undefined : byAddress.get(row.token.toLowerCase());
+                  const meta = cash ? undefined : metaOf(row);
                   const name = rowName(row, i);
+                  const rowChain = chainOf(row);
+                  const wrapped = WRAPPED_NATIVE[rowChain];
                   const heldAsWrapped = wrapped?.address === row.token.toLowerCase();
-                  const unranked = Boolean(meta && ranked && !isStock(meta) && meta.rank === null);
+                  const unranked = Boolean(meta && rankedOn(rowChain) && !isStock(meta) && meta.rank === null);
                   const flags = meta && (isStock(meta) || unranked || isThinLiquidity(meta) || heldAsWrapped) && (
                     <>
                       {isStock(meta) && <StockBadges token={meta} />}
@@ -431,27 +452,41 @@ function Editor({ target, sectors, onClose }: { target: BasketTarget; sectors: s
                       {isThinLiquidity(meta) && <span className="text-xs text-warning">{t("pickers.thinLiquidity")}</span>}
                       {heldAsWrapped && wrapped && (
                         <span className="text-xs text-muted-foreground">
-                          {t("baskets.dialog.heldAsWrapped", { coin: CHAINS[chain].nativeSymbol, wrapped: wrapped.symbol })}
+                          {t("baskets.dialog.heldAsWrapped", { coin: CHAINS[rowChain].nativeSymbol, wrapped: wrapped.symbol })}
                         </span>
                       )}
                     </>
                   );
                   const alternatives = row.alternatives ?? [];
-                  const notes = (flags || alternatives.length > 0) && (
+                  const lookedAt = looked.some((l) => l.chain === rowChain && l.address === row.token);
+                  const tip = advice.get(rowKey(row));
+                  const placed = multi && !cash && row.token.length >= 20;
+                  const notes = (placed || lookedAt || flags || alternatives.length > 0) && (
                     <>
+                      {placed && <RowPlacement chain={rowChain} token={row.token} buyUsd={(batch ?? DEFAULT_BATCH_USD) * (row.bps / 10_000)} />}
+                      {lookedAt && <LiquidityChip profile={liquidity.profileOf(rowChain, row.token)} loading={liquidity.loading} />}
                       {flags}
+                      {tip && (
+                        <LiquidityAdviceLine
+                          advice={tip}
+                          chain={rowChain}
+                          token={meta}
+                          listed={listedOn(rows, row.chain)}
+                          full={alternatives.length >= MAX_ALTERNATIVES}
+                        />
+                      )}
                       <Alternatives
                         alternatives={alternatives}
-                        tokens={byAddress}
+                        tokens={byAddressOn(rowChain)}
                         itemName={name}
                         onRemove={(token) => editRows((r) => removeAlternative(r, i, token))}
                       />
                       {meta && isStock(meta) && (
                         <IssuerFallbacks
-                          chain={chain}
+                          chain={rowChain}
                           token={meta}
                           itemName={name}
-                          listed={listedTokens(rows)}
+                          listed={listedOn(rows, row.chain)}
                           full={alternatives.length >= MAX_ALTERNATIVES}
                           onAdd={(token) => {
                             const next = addAlternative(rows, i, token);
@@ -488,7 +523,7 @@ function Editor({ target, sectors, onClose }: { target: BasketTarget; sectors: s
                             ) : (
                               <div className="min-w-0 flex-1">
                                 <TokenPicker
-                                  chain={chain}
+                                  chain={rowChain}
                                   value={row.token || null}
                                   onChange={(token) => editRows((r) => replaceToken(r, i, token))}
                                   invalid={Boolean(error) && !row.token}
@@ -541,6 +576,10 @@ function Editor({ target, sectors, onClose }: { target: BasketTarget; sectors: s
                   <PlusIcon data-icon="inline-start" />
                   {t("baskets.dialog.addToken")}
                 </Button>
+                <Button type="button" variant="outline" disabled={full} onClick={() => setFinding(true)}>
+                  <SearchIcon data-icon="inline-start" />
+                  {t("baskets.finder.trigger")}
+                </Button>
                 {!cashEntry && (
                   <Button type="button" variant="ghost" className="text-muted-foreground" disabled={full} onClick={() => editRows((r) => addRow(r, CASH))}>
                     <CircleDollarSignIcon data-icon="inline-start" />
@@ -556,18 +595,27 @@ function Editor({ target, sectors, onClose }: { target: BasketTarget; sectors: s
                 coin="wrapped"
                 selection={{
                   mode: "multi",
-                  taken: rows.map((r) => r.token).filter((token) => token && token !== CASH),
+                  taken: listedOn(rows, undefined).filter((token) => token && token !== CASH),
                   room: roomFor(rows, MAX_ITEMS),
                   max: MAX_ITEMS,
                   onAdd: (tokens) => editRows((r) => addTokens(r, tokens)),
                 }}
               />
+              <AssetFinderDialog
+                open={finding}
+                onOpenChange={setFinding}
+                add={{
+                  onAdd: addFound,
+                  has: (o) => listedOn(rows, o.chain === chain ? undefined : o.chain).some((token) => token.toLowerCase() === o.address.toLowerCase()),
+                  full: roomFor(rows, MAX_ITEMS) < 1,
+                }}
+              />
               <AssetPicker
                 open={pickingAlternative !== null}
                 onOpenChange={(o) => !o && setPickingAlternative(null)}
-                chain={chain}
+                chain={pickingAlternative === null ? chain : chainOf(rows[pickingAlternative] ?? {})}
                 title={t("baskets.dialog.alternativeTitle", {
-                  name: pickingAlternative === null ? "" : (byAddress.get(rows[pickingAlternative]?.token.toLowerCase() ?? "")?.symbol ?? ""),
+                  name: pickingAlternative === null ? "" : (metaOf(rows[pickingAlternative]!)?.symbol ?? ""),
                 })}
                 selection={{ mode: "single", value: null, onPick: pickAlternative }}
               />
@@ -581,10 +629,24 @@ function Editor({ target, sectors, onClose }: { target: BasketTarget; sectors: s
               {editing && (
                 <>
                   <p className="text-xs text-muted-foreground">{t("baskets.dialog.editNote")}</p>
-                  <BasketEffect basketId={editing.id} items={rows.map((r) => ({ token: r.token, weightBps: r.bps }))} />
+                  <BasketEffect basketId={editing.id} items={rows.map((r) => ({ token: r.token, weightBps: r.bps, ...(r.chain && { chain: r.chain }) }))} />
                 </>
               )}
             </section>
+            <Field className="gap-1.5">
+              <FieldLabel htmlFor="b-desc" className={LABEL}>
+                {t("baskets.dialog.descriptionLabel")}
+              </FieldLabel>
+              <Textarea
+                id="b-desc"
+                rows={2}
+                value={description}
+                maxLength={300}
+                onChange={(e) => patch({ description: e.target.value })}
+                placeholder={t("baskets.dialog.optional")}
+                className="max-h-40 min-h-11"
+              />
+            </Field>
           </FieldGroup>
         </div>
       </Modal>
@@ -603,7 +665,7 @@ function Editor({ target, sectors, onClose }: { target: BasketTarget; sectors: s
         description={t("drafts.discardDesc")}
         confirmLabel={t("drafts.discard")}
         cancelLabel={t("strategies.dialog.keepEditing")}
-        destructive
+        variant="warning"
         onConfirm={() => {
           const closing = askDiscard === "close";
           discard();

@@ -1,4 +1,5 @@
 import {
+  itemChain,
   MAX_ALTERNATIVES,
   type AssetRepresentationGroup,
   type BasketAlternatives,
@@ -42,14 +43,16 @@ const TRADABLE_FIRST: Record<string, number> = { available: 0, available_from: 1
 export function basketAlternatives(store: Store, basket: Pick<Basket, "id" | "chain" | "items">): BasketAlternatives {
   const items: BasketAlternatives["items"] = [];
   for (const item of basket.items) {
-    const token = store.getToken(basket.chain, item.token);
+    // An item's alternatives are on its own chain.
+    const chain = itemChain(item, basket);
+    const token = store.getToken(chain, item.token);
     const stock = token?.stock;
     if (!token || token.assetClass !== "stock" || !stock?.ticker) continue;
     const listed = item.alternatives ?? [];
-    const taken = new Set([item.token, ...listed].map((a) => normalizeAsset(basket.chain, a)));
+    const taken = new Set([item.token, ...listed].map((a) => normalizeAsset(chain, a)));
     const suggestions = store
-      .sameShareOnChain(basket.chain, stock.ticker, stock.isin)
-      .filter((t) => !taken.has(normalizeAsset(basket.chain, t.address)) && t.stock)
+      .sameShareOnChain(chain, stock.ticker, stock.isin)
+      .filter((t) => !taken.has(normalizeAsset(chain, t.address)) && t.stock)
       .map((t) => {
         const tradability = representationTradability(lastTradability(store, t.chain, t.address));
         return {
@@ -69,7 +72,7 @@ export function basketAlternatives(store: Store, basket: Pick<Basket, "id" | "ch
           (b.liquidityUsd ?? -1) - (a.liquidityUsd ?? -1),
       );
     items.push({
-      token: normalizeAsset(basket.chain, item.token),
+      token: normalizeAsset(chain, item.token),
       symbol: token.symbol,
       ticker: stock.ticker.toUpperCase(),
       provider: stock.provider,

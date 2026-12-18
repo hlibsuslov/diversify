@@ -153,7 +153,8 @@ export class MockDriver implements ChainDriver {
     if (this.venueDepthUsd !== null && req.directDelivery !== true) {
       const viaVenue = this.amountOut(req.assetIn, req.assetOut, req.amountIn, this.venueDepthUsd);
       const pool = this.amountOut(req.assetIn, req.assetOut, req.amountIn);
-      if (viaVenue > pool) {
+      const margin = BigInt(req.venueMarginBps ?? this.venueAdvantageBps);
+      if (viaVenue > pool && viaVenue * 10_000n >= pool * (10_000n + margin)) {
         const inMeta = await this.getTokenMeta(req.assetIn);
         const outMeta = await this.getTokenMeta(req.assetOut);
         return {
@@ -202,6 +203,8 @@ export class MockDriver implements ChainDriver {
   }
   /** Test hook: a venue only a buy to the wallet may use, quoted as `venueDepthUsd` (see ChainDriver.directSkipsVenues). */
   venueDepthUsd: number | null = null;
+  /** Test hook: how much more the venue must pay than the pool to be chosen (a request's venueMarginBps overrides it). */
+  venueAdvantageBps = 0;
   directSkipsVenues(): boolean {
     return this.venueDepthUsd !== null;
   }

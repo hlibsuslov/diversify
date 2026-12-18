@@ -1,6 +1,7 @@
 import { CASH, type ReferenceCoverage, type StockWait } from "@diversify/shared";
 import type { Store, StrategyRow } from "../db/store.ts";
 import { activeBasket } from "./allocator.ts";
+import { laneBasket } from "./lanes.ts";
 import type { AssetHealth } from "./asset-health.ts";
 import { stockBuyWindow } from "./pricing-policy.ts";
 
@@ -16,7 +17,7 @@ export function stockWaits(store: Store, health: AssetHealth | null, s: Strategy
   } catch {
     return [];
   }
-  const items = (basketId ? store.getBasket(basketId)?.items : null) ?? [];
+  const items = (basketId ? laneBasket(store, s, basketId)?.items : null) ?? [];
   const stocks = items.filter((i) => i.token !== CASH && i.weightBps > 0 && store.getToken(s.chain, i.token)?.assetClass === "stock");
   if (stocks.length === 0) return [];
   const window = stockBuyWindow(s.pricingPolicy, now, coverage);

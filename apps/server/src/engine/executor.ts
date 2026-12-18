@@ -1,4 +1,4 @@
-import { CHAINS, formatUnits, NATIVE, type ExecutionStatus } from "@diversify/shared";
+import { CHAINS, formatUnits, liquidityCapUsd, NATIVE, type ExecutionStatus } from "@diversify/shared";
 import { withRpcPriority } from "../lib/rpc-priority.ts";
 import { JupiterError } from "../chains/solana/jupiter.ts";
 import { normalizeError } from "../lib/errors.ts";
@@ -30,9 +30,13 @@ import { backoffMs, classifyFailure } from "./failure.ts";
 import { isPotFunded, potAmount, settleUnspent } from "./settlement.ts";
 import { closableNow, supportsClosingAccounts } from "./token-accounts.ts";
 import { applyLimits } from "./limits.ts";
+import { buyFee } from "./fees.ts";
+import { markSliceBought } from "./liquidity-pace.ts";
+import { lastTradability } from "./tradability.ts";
 import { stockLegWaits } from "./market-hours.ts";
 import { stockWindow } from "./pricing-policy.ts";
 import type { StrategyRow } from "../db/store.ts";
+import { cooldownKey } from "./lanes.ts";
 import { SUPERSEDED, isStaleBuy, retiredMoneyIsFree } from "./replan.ts";
 import type { PriceService } from "./prices.ts";
 
@@ -84,6 +88,8 @@ const GAS_WAIT_MS = 5 * 60_000;
 const VAULT_WAIT_MS = 60_000;
 const VAULT_WAIT = "Waiting for the vault to be unlocked: nothing can be signed while it is locked";
 const REBROADCAST_MS = 15_000;
+/** The wait before the next tick when an execution just ended: long enough for the event loop to breathe, short enough to be no wait. */
+const HURRY_MS = 50;
 const ANALYSIS_MAX_AGE_MS = 24 * 3600_000;
 /**
  * A tx is only given up on after this many consecutive "expired" answers, at least EXPIRY_GAP_MS apart: nodes behind one
@@ -127,6 +133,8 @@ export class Executor {
   private reserved = new Map<string, { usd: number; strategyId: string | null }>();
   private timer: NodeJS.Timeout | null = null;
   private stopped = true;
+  /** An execution ended in the tick that just ran: its wallet is free and may have more waiting, so the next tick comes at once. */
+  private hurry = false;
   private store: Store;
   private chains: ChainRegistry;
   private vault: Vault;
@@ -175,7 +183,9 @@ export class Executor {
     this.stopped = false;
     const loop = () => {
       if (this.stopped) return;
-      this.timer = setTimeout(() => void this.tick().finally(loop), intervalMs);
+      const wait = this.hurry ? HURRY_MS : intervalMs;
+      this.hurry = false;
+      this.timer = setTimeout(() => void this.tick().finally(loop), wait);
     };
     loop();
   }
@@ -275,6 +285,18 @@ export class Executor {
       else this.bus.log("warn", "executor.gone", `Execution ${e.id} was deleted while it ran: ${errorMessage(err)}`, { executionId: e.id });
     } finally {
       this.reserved.delete(e.id);
+      // One execution per wallet at a time: a batch of N legs and their forwards would otherwise wait out a whole idle tick between
+      // any two of its 2N steps. Only an ended execution speeds the loop up; one waiting on the chain is polled at the normal pace.
+      if (this.ended(e.id)) this.hurry = true;
+    }
+  }
+
+  private ended(id: string): boolean {
+    try {
+      const row = this.store.getExecution(id);
+      return row === null || !ACTIVE.includes(row.status);
+    } catch {
+      return false; // the database closed under a running step (shutdown)
     }
   }
 
@@ -443,6 +465,40 @@ export class Executor {
     return e.depositId ? Boolean(this.store.getDeposit(e.depositId)?.simulated) : false;
   }
 
+  /**
+   * The size a strategy's buy of a thin token is cut to (docs/adr/0004-thin-tokens-buy-in-slices.md), or null: the token's last
+   * measurement (not older than a day) says the size covering this buy costs more than the strategy's impact limit, and a smaller
+   * measured size passes it. Never below the smallest buy whose network fee fits the strategy's fee limit (a slice the fee check
+   * refuses buys nothing), and never when that can't be told. It only makes a buy smaller; the live quote checks still decide.
+   */
+  private async liquidityCap(
+    e: ExecutionRow,
+    strategy: StrategyRow | null,
+    usdIn: number | null,
+    driver: ChainDriver,
+    wallet: WalletRow,
+  ): Promise<number | null> {
+    const assetOut = e.assetOut;
+    if (e.kind !== "auto_buy" || !strategy || usdIn === null || !assetOut || assetOut === NATIVE) return null;
+    if (e.params.cash === true || conversionFor(e) || !isPotFunded(e)) return null;
+    // A one-time run and a closing strategy's final investment spend what the owner chose now: no slices left for later.
+    if (typeof e.params.runId === "string" || strategy.lifecycle === "closing") return null;
+    const cap = liquidityCapUsd(lastTradability(this.store, e.chain, assetOut), usdIn, strategy.maxPriceImpactBps / 100, new Date().toISOString());
+    if (cap === null) return null;
+    // A buy of a shared fee budget carries its own allowance, whatever its size; no fee limit: nothing to keep a slice above.
+    if (strategy.maxFeePct === null || typeof e.params.feeAllowanceUsd === "number") return cap;
+    const fee = await buyFee(driver, this.feeLevel(e), e.assetIn, {
+      vault: wallet.keySource === "contract",
+      transfers: plannedTransfers(strategy.destination),
+      assetOut,
+    }).catch(() => null);
+    const feeUsd = fee === null ? null : await this.prices.valueUsd(e.chain, NATIVE, fee).catch(() => null);
+    if (feeUsd === null) return null;
+    // Up to the next cent: a floor rounded down would put the fee a hair over the limit.
+    const cut = Math.max(cap, Math.ceil((100 * feeUsd * 100) / strategy.maxFeePct) / 100);
+    return cut < usdIn ? cut : null;
+  }
+
   private feeLevel(e: ExecutionRow): FeeLevel {
     return (
       (e.params.feeLevel as FeeLevel | undefined) ??
@@ -559,6 +615,7 @@ export class Executor {
     const globalMaxTradeUsd = isTopUp ? null : settings.globalMaxTradeUsd;
     const globalDailyCapUsd = settings.globalDailyCapUsd;
     const capped = [maxTradeUsd, dailyCapUsd, globalMaxTradeUsd, globalDailyCapUsd].some((v) => v !== null);
+    const depthCapUsd = await this.liquidityCap(e, strategy, usdIn, driver, wallet);
     const rentUsd = async (rent: bigint): Promise<number> => {
       if (rent <= 0n) return 0;
       const usd = await this.prices.valueUsd(e.chain, NATIVE, rent).catch(() => null);
@@ -587,13 +644,15 @@ export class Executor {
         globalMaxTradeUsd: room(globalMaxTradeUsd),
         globalDailyCapUsd,
         globalSpentTodayUsd: this.store.spentTodayUsd(undefined, sizing) + reservedUsd() + rent,
+        liquidityCapUsd: depthCapUsd,
       });
     };
     const limits = sizeTrade(amountIn, usdIn, rentPaidUsd);
     if (!limits.ok) {
       if (limits.retryable) throw new Error(limits.reason);
       // A daily cap that is spent opens again at the next UTC midnight: the strategy waits for it instead of planning the money again.
-      if (isPotFunded(e) && /daily cap/i.test(limits.reason)) this.deferToPot(e, limits.reason, { scope: "strategy", cooldownMs: msToNextUtcDay() });
+      if (isPotFunded(e) && /daily cap/i.test(limits.reason))
+        this.deferToPot(e, limits.reason, { scope: "strategy", cooldownMs: msToNextUtcDay(), wide: true });
       throw new SkipError(limits.reason);
     }
     amountIn = limits.amountIn;
@@ -666,6 +725,37 @@ export class Executor {
           verdict = walletVerdict;
           choice = { mode: "forward", policy: choice.policy };
         }
+      }
+    }
+    // A stock whose pinned route was refused by a check may still be filled by a venue that pays less than the owner's margin more:
+    // with no buy as the alternative, any better quote of the venue will do. Bought to the wallet (the venue can't pay a third party).
+    if (!verdict.ok && checked?.assetClass === "stock" && choice.mode !== "direct" && driver.directSkipsVenues?.()) {
+      const anyBetter = await driver
+        .quote({ assetIn: e.assetIn, assetOut, amountIn, slippageBps, wallet: wallet.address, directDelivery: false, venueMarginBps: 0 })
+        .catch(() => null);
+      if (anyBetter && anyBetter.dex !== quote.dex) {
+        const venueVerdict = await checkQuote({ prices: this.prices, catalog: this.catalog }, checkInput(anyBetter));
+        if (venueVerdict.ok) {
+          quote = anyBetter;
+          verdict = venueVerdict;
+        }
+      }
+    }
+    // A strategy that never forwards (direct_or_defer) can't use a venue that can't pay its recipient. When only that venue fills the
+    // stock fairly, the refusal says so and what would buy it; the hold applies to such strategies only (asset-health.ts venue_only).
+    if (!verdict.ok && checked?.assetClass === "stock" && choice.mode === "direct" && choice.policy === "direct_or_defer" && driver.directSkipsVenues?.()) {
+      const toWallet = await driver
+        .quote({ assetIn: e.assetIn, assetOut, amountIn, slippageBps, wallet: wallet.address, directDelivery: false, venueMarginBps: 0 })
+        .catch(() => null);
+      if (toWallet && toWallet.dex !== quote.dex && (await checkQuote({ prices: this.prices, catalog: this.catalog }, checkInput(toWallet))).ok) {
+        const reason = `only ${toWallet.route ?? toWallet.dex} fills ${checked.symbol} within the limits, and it can't pay ${shortAddress(e.toAddress ?? "")} directly; this strategy never forwards (delivery direct_or_defer): switch its delivery to "direct, else forward" to buy it now`;
+        verdict = {
+          ok: false,
+          code: "venue_only",
+          reason,
+          message: `Not bought: ${reason}`,
+          hold: { scope: "asset", code: "venue_only", class: "market" },
+        };
       }
     }
     // A stock that a venue quotes better from the hub asset (Solana: USDC through JupiterZ) is bought through it: this buy becomes the
@@ -751,6 +841,11 @@ export class Executor {
       await guardFees(
         converting && strategy ? { swaps: 2, transfers: plannedTransfers(strategy.destination) } : choice.mode === "forward" ? { transfers: 1 } : {},
       );
+    // A slice cut to the token's depth passed its checks: the rest comes back kept for the token on confirmation, and the next
+    // slice waits (liquidity-pace.ts). Marked only now, so a refused quote leaves no pause behind.
+    if (strategy && depthCapUsd !== null && limits.notes.some((n) => n.endsWith("by measured liquidity"))) {
+      markSliceBought(this.store, strategy.id, e.chain, typeof e.params.legToken === "string" ? e.params.legToken : assetOut);
+    }
 
     let delivery: DeliveryMode = choice.mode;
     if (delivery === "direct") this.assertRecipientAllowed(e, strategy);
@@ -1250,18 +1345,23 @@ export class Executor {
       // the wallet waits for it (tick()). Stored before the call, so a stop during it can't lose the mark.
       if (record.sentAt === undefined) e = this.save(e, { txs: e.txs.map((t) => (t.signed.hash === record.signed.hash ? { ...t, sentAt: Date.now() } : t)) });
     }
-    const sent = await driver.broadcast(record.signed);
+    // The signature is made and its blockhash is running out: sending goes before the buys and scans waiting for the same endpoint.
+    const sent = await withRpcPriority(0, () => driver.broadcast(record.signed));
     // A venue that lands the transaction itself (Jupiter /execute) learns its id only now: from here on that id is the transaction's hash.
     const hash = sent?.hash ?? record.signed.hash;
+    const again = record.lastBroadcastAt !== undefined;
     const txs = e.txs.map((t) =>
       t.signed.hash === record.signed.hash ? { ...t, signed: { ...t.signed, hash }, state: "submitted" as const, lastBroadcastAt: Date.now() } : t,
     );
     this.save(e, { status: "submitted", txs, ...(hash === record.signed.hash ? {} : { txHash: hash }) });
-    this.bus.log("info", "executor.broadcast", `${record.label} sent: ${hash}`, {
-      executionId: e.id,
-      chain: e.chain,
-      txHash: hash,
-    });
+    // A transaction may be sent again every few seconds (see rebroadcastMs): the first send is the event, the rest is a line a minute.
+    if (again)
+      this.bus.logThrottled(`resent:${e.id}`, 60_000, "info", "executor.resent", `${record.label} sent again: ${hash}`, {
+        executionId: e.id,
+        chain: e.chain,
+        txHash: hash,
+      });
+    else this.bus.log("info", "executor.broadcast", `${record.label} sent: ${hash}`, { executionId: e.id, chain: e.chain, txHash: hash });
   }
 
   private async track(e: ExecutionRow): Promise<void> {
@@ -1294,7 +1394,19 @@ export class Executor {
     if (status.state === "pending") {
       // A tx persisted as "signed" may never have reached the network (crash right after signing); broadcast() re-checks the switches first.
       if (record.state === "signed") return this.broadcast(e, record);
-      if (Date.now() - (record.lastBroadcastAt ?? 0) > REBROADCAST_MS) await this.broadcast(e, record).catch(() => undefined);
+      // The same signed bytes, so at most one of the sends can ever land; the tx is only given up on once its blockhash is gone (below).
+      // A venue that lands it itself (Jupiter /execute) is asked at the default pace: the driver's interval is for sending to the network.
+      const every = record.signed.order ? REBROADCAST_MS : (driver.rebroadcastMs ?? REBROADCAST_MS);
+      if (Date.now() - (record.lastBroadcastAt ?? 0) > every) {
+        await this.broadcast(e, record).catch((err: unknown) => {
+          // Tried again on the next tick; said once a minute so a rate-limited node shows in the log instead of looking like a silent chain.
+          this.bus.logThrottled(`resend:${e.id}`, 60_000, "warn", "executor.rebroadcast", `${record.label} could not be sent again: ${errorMessage(err)}`, {
+            executionId: e.id,
+            chain: e.chain,
+            txHash: record.signed.hash,
+          });
+        });
+      }
       return;
     }
     if (status.state === "expired") {
@@ -1644,9 +1756,12 @@ export class Executor {
       return;
     }
     if (!e.strategyId) return;
-    const current = this.store.getKv<{ until: number; reason: string }>(`cooldown:${e.strategyId}`);
+    // A strategy with lanes pauses the lane whose buy was refused (its chain), not the others: the daily cap is the strategy's.
+    const strategy = hold.wide ? null : this.store.getStrategy(e.strategyId);
+    const key = cooldownKey(e.strategyId, strategy && this.store.lanesOf(strategy).length > 0 ? e.chain : null);
+    const current = this.store.getKv<{ until: number; reason: string }>(key);
     const until = Date.now() + hold.cooldownMs;
-    if (!current || current.until < until) this.store.setKv(`cooldown:${e.strategyId}`, { until, reason });
+    if (!current || current.until < until) this.store.setKv(key, { until, reason });
   }
 
   private save(e: ExecutionRow, patch: Partial<ExecutionPatch>): ExecutionRow {
@@ -1661,7 +1776,7 @@ export class Executor {
  * taken it although the call failed). A transaction only signed and parked by the switches (emergency stop, live trading off) never
  * reached one: another execution of the wallet may still run, a withdrawal during the emergency stop included, and takes its nonce.
  */
-function mayBeSent(e: ExecutionRow): boolean {
+export function mayBeSent(e: ExecutionRow): boolean {
   return e.status === "submitted" || e.txs.some((t) => t.state === "submitted" || (t.state === "signed" && t.sentAt !== undefined));
 }
 

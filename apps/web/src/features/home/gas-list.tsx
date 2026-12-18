@@ -61,7 +61,7 @@ export function GasList() {
                 <p className="truncate text-base font-semibold" title={name}>
                   {name}
                 </p>
-                <GasStatus wallet={wallet} className="col-start-2" />
+                <GasStatus wallet={wallet} className="col-start-2" compact />
               </li>
             ))}
           </ul>

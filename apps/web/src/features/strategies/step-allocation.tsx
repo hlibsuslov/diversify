@@ -66,7 +66,7 @@ export function StepAllocation({ draft, errors, chain, baskets, onChange }: Prop
         <Notice
           title={t("strategies.allocation.noBaskets")}
           actions={
-            <Button variant="outline" asChild>
+            <Button variant="link" asChild>
               <Link to="/strategies/baskets">{t("strategies.allocation.createBasket")}</Link>
             </Button>
           }
@@ -96,7 +96,12 @@ export function StepAllocation({ draft, errors, chain, baskets, onChange }: Prop
               </SelectContent>
             </Select>
             {selected && (
-              <WeightBar chain={selected.chain} items={selected.items.map((i) => ({ token: i.token, bps: i.weightBps }))} size="sm" legendLimit={6} />
+              <WeightBar
+                chain={selected.chain}
+                items={selected.items.map((i) => ({ token: i.token, bps: i.weightBps, ...(i.chain && { chain: i.chain }) }))}
+                size="sm"
+                legendLimit={6}
+              />
             )}
           </div>
         </SettingRow>

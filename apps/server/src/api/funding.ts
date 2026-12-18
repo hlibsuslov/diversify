@@ -1,6 +1,8 @@
 import { CHAINS, NATIVE, normalizeAsset, type FundingSource } from "@diversify/shared";
 import type { App } from "../app.ts";
 import type { StrategyRow } from "../db/store.ts";
+import { laneClaims } from "../engine/lane-claims.ts";
+import { isRemoteLane, triggerAssetsOn } from "../engine/lanes.ts";
 import { basketTokens } from "../engine/planner.ts";
 import { redactSecrets } from "../lib/redact.ts";
 import { HttpError } from "./http.ts";
@@ -16,13 +18,15 @@ export async function fundingSources(app: App, s: StrategyRow): Promise<FundingS
   if (!w) throw new HttpError(404, "not_found", "Wallet not found");
   if (!w.hasKey && w.keySource !== "contract") throw new HttpError(409, "watch_only", "This wallet is watch-only: it can't trade");
   const d = app.chains.get(w.chain);
-  const buys = basketTokens(app.store, s);
+  const buys = basketTokens(app.store, s, w.chain);
   const assets = new Set<string>([NATIVE]);
   const seen = app.store.db
     .prepare("SELECT DISTINCT asset FROM deposits WHERE wallet_id = ? AND simulated = 0 UNION SELECT DISTINCT asset FROM credits WHERE wallet_id = ?")
     .all(w.id, w.id) as { asset: string }[];
   for (const row of seen) assets.add(row.asset);
-  for (const t of s.triggerAssets) if (t !== "*") assets.add(normalizeAsset(w.chain, t));
+  // On another lane's chain the strategy's trigger list means that chain's stablecoins: the home chain's addresses are no assets there.
+  for (const t of isRemoteLane(s) ? triggerAssetsOn(s, w.chain) : s.triggerAssets) if (t !== "*") assets.add(normalizeAsset(w.chain, t));
+  const lane = laneClaims(app.store, w.id);
   const reservedOf = (asset: string): bigint => {
     const credits = app.store.db.prepare("SELECT amount FROM credits WHERE wallet_id = ? AND asset = ? AND batch_id IS NULL").all(w.id, asset) as {
       amount: string;
@@ -30,7 +34,8 @@ export async function fundingSources(app: App, s: StrategyRow): Promise<FundingS
     const trades = app.store.db
       .prepare(`SELECT amount_in FROM executions WHERE wallet_id = ? AND asset_in = ? AND status IN (${UNFINISHED.map(() => "?").join(",")})`)
       .all(w.id, asset, ...UNFINISHED) as { amount_in: string }[];
-    let sum = 0n;
+    // Money a lane transfer speaks for, or held for one, is not free for a funding either.
+    let sum = lane.get(asset) ?? 0n;
     for (const c of credits) sum += BigInt(c.amount);
     for (const t of trades) sum += BigInt(t.amount_in);
     if (asset === NATIVE) sum += BigInt(app.store.getSettings().gasReserve[w.chain] ?? CHAINS[w.chain].defaultGasReserve);

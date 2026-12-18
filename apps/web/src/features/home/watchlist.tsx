@@ -1,22 +1,16 @@
 import { useRef, useState } from "react";
-import { ListPlusIcon, StarIcon, XIcon } from "lucide-react";
-import { CHAINS, type ChainKey } from "@diversify/shared";
+import { ListPlusIcon, StarIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
-import { ChainIcon, ChainLabel } from "@/components/common/chain-icon";
-import { Modal } from "@/components/common/modal";
+import { ChainIcon } from "@/components/common/chain-icon";
 import { Surface } from "@/components/common/section";
 import { TokenIcon } from "@/components/common/token-icon";
-import { TokenPicker } from "@/components/common/token-picker";
 import { formatCompactUsd, formatPriceUsd, shortMiddle } from "@/lib/format";
-import { MAINNET_KEYS } from "@/lib/chains";
 import { useT } from "@/lib/i18n";
-import { MAX_WATCHED, unwatchToken, useWatchlist, watchToken } from "./layout";
+import { useWatchlist, watchTokenKey } from "./layout";
 import { useTokenLookups, type TokenLookup } from "./use-token-lookups";
+import { WatchlistEditor } from "./watchlist-editor";
 import { PriceChange, Widget, WidgetEmpty } from "./widget-parts";
-
-const CHAIN_CHOICES = MAINNET_KEYS.filter((k) => CHAINS[k].kind !== "mock");
 
 function Figure({ label, value }: { label: string; value: string }) {
   return (
@@ -65,79 +59,6 @@ function WatchRow({ lookup }: { lookup: TokenLookup }) {
   );
 }
 
-/** Pick the tokens to follow: a network, then the same searchable catalog picker used for strategies. */
-function WatchlistEditor({ open, onOpenChange, lookups }: { open: boolean; onOpenChange: (open: boolean) => void; lookups: TokenLookup[] }) {
-  const t = useT();
-  const [chain, setChain] = useState<ChainKey>(CHAIN_CHOICES[0] ?? "ethereum");
-  const full = lookups.length >= MAX_WATCHED;
-  return (
-    <Modal
-      open={open}
-      onOpenChange={onOpenChange}
-      title={t("home.watch.editTitle")}
-      description={t("home.watch.editDesc", { max: MAX_WATCHED })}
-      size="sm"
-      bodyClassName="p-5"
-      footer={<Button onClick={() => onOpenChange(false)}>{t("home.watch.done")}</Button>}
-    >
-      <div className="flex flex-col gap-6">
-        <section aria-labelledby="watch-following" className="flex flex-col gap-2">
-          <h3 id="watch-following" className="text-sm font-semibold">
-            {t("home.watch.following")}
-          </h3>
-          {lookups.length === 0 ? (
-            <p className="text-sm text-muted-foreground">{t("home.watch.noneYet")}</p>
-          ) : (
-            <ul className="divide-y divide-border/70 rounded-xl ring-1 ring-foreground/10">
-              {lookups.map(({ ref, token }) => (
-                <li key={`${ref.chain}:${ref.address}`} className="flex items-center gap-3 py-1.5 pr-1.5 pl-3">
-                  <TokenIcon chain={ref.chain} asset={ref.address} symbol={token?.symbol} size="md" />
-                  <span className="min-w-0 flex-1 truncate text-sm font-medium">{token?.symbol ?? shortMiddle(ref.address, 6, 4)}</span>
-                  <ChainIcon chain={ref.chain} size={16} />
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    aria-label={t("home.watch.remove", { symbol: token?.symbol ?? shortMiddle(ref.address, 6, 4) })}
-                    onClick={() => unwatchToken(ref)}
-                  >
-                    <XIcon />
-                  </Button>
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
-        <section aria-labelledby="watch-add" className="flex flex-col gap-2">
-          <h3 id="watch-add" className="text-sm font-semibold">
-            {t("home.watch.addLabel")}
-          </h3>
-          {full ? (
-            <p className="text-sm text-muted-foreground">{t("home.watch.full")}</p>
-          ) : (
-            <div className="flex flex-col gap-2">
-              <Select value={chain} onValueChange={(v) => setChain(v as ChainKey)}>
-                <SelectTrigger className="w-full" aria-label={t("home.watch.chain")}>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectGroup>
-                    {CHAIN_CHOICES.map((k) => (
-                      <SelectItem key={k} value={k}>
-                        <ChainLabel chain={k} short />
-                      </SelectItem>
-                    ))}
-                  </SelectGroup>
-                </SelectContent>
-              </Select>
-              <TokenPicker chain={chain} value={null} onChange={(address) => watchToken({ chain, address })} />
-            </div>
-          )}
-        </section>
-      </div>
-    </Modal>
-  );
-}
-
 /** Prices of the tokens the owner follows, read from the token catalog the server already keeps. */
 export function Watchlist() {
   const t = useT();
@@ -181,13 +102,13 @@ export function Watchlist() {
           <Surface className="overflow-hidden">
             <ul className="divide-y divide-border/70">
               {lookups.map((l) => (
-                <WatchRow key={`${l.ref.chain}:${l.ref.address}`} lookup={l} />
+                <WatchRow key={watchTokenKey(l.ref)} lookup={l} />
               ))}
             </ul>
           </Surface>
         )}
       </Widget>
-      <WatchlistEditor open={editing} onOpenChange={onOpenChange} lookups={lookups} />
+      {editing && <WatchlistEditor onOpenChange={onOpenChange} lookups={lookups} />}
     </>
   );
 }

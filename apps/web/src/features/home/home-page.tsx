@@ -44,8 +44,7 @@ export default function HomePage() {
   return (
     <div className={PAGE.wide}>
       <PageTitle>{t("nav.home")}</PageTitle>
-      {/* What needs an answer comes first: one stack of notice rows, 8 px apart. */}
-      <div className="flex flex-col gap-2 empty:hidden">
+      <div className="flex flex-col empty:hidden">
         {overview.data && <AttentionNotice failed24h={overview.data.counts.failed24h} />}
         {overview.data && <HeldCallout held={overview.data.counts.held} killSwitch={overview.data.killSwitch} live={overview.data.tradingMode === "live"} />}
       </div>

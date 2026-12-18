@@ -26,6 +26,7 @@ const POLICY: Record<string, { base: number; cap: number }> = {
   independent_price: { base: 15 * MINUTE, cap: 6 * 60 * MINUTE },
   premium: { base: 15 * MINUTE, cap: 6 * 60 * MINUTE },
   last_close_premium: { base: 30 * MINUTE, cap: 6 * 60 * MINUTE },
+  venue_only: { base: 30 * MINUTE, cap: 6 * 60 * MINUTE },
   halted: { base: 30 * MINUTE, cap: 6 * 60 * MINUTE },
   no_reference_price: { base: 10 * MINUTE, cap: 2 * 60 * MINUTE },
   reference_diverged: { base: 10 * MINUTE, cap: 2 * 60 * MINUTE },
@@ -50,6 +51,7 @@ export interface AssetFailure {
 export interface HoldRules {
   pricingPolicy: PricingPolicy;
   stockRules: { maxPremiumPct: number | null; maxLastClosePremiumPct?: number | null | undefined };
+  destination?: { mode: string; delivery?: string | undefined };
 }
 
 /** Holds that come from no current share price: a policy that buys at the DEX price without one isn't held back by them. */
@@ -65,6 +67,8 @@ export function holdApplies(status: AssetStatusRow, rules: HoldRules | null): bo
     if (limit === null) return false;
     if (found !== undefined && found <= limit) return false;
   }
+  // Only a venue that can't pay a third party fills the token: that holds back the strategies that never forward, no one else.
+  if (status.reasonCode === "venue_only") return rules.destination?.mode === "forward" && rules.destination.delivery === "direct_or_defer";
   if (status.reasonCode === "last_close_premium") {
     // Only ANY_TIME_DEX checks against the last close, each strategy with its own limit.
     const limit = rules.stockRules.maxLastClosePremiumPct ?? null;

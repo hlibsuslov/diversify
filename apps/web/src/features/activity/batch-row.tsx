@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { Notice } from "@/components/common/notice";
 import { FuelIcon, RepeatIcon } from "lucide-react";
 import type { BatchSummary, Execution, TraceLeg } from "@diversify/shared";
 import { Button } from "@/components/ui/button";
@@ -9,6 +10,7 @@ import { useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import type { Lookups } from "./activity-model";
 import { availableActions, ExecutionActions, type RowAction } from "./execution-actions";
+import { BatchProgressLine, showsProgress } from "./batch-progress-line";
 import { FeedRow } from "./feed-row";
 import { executionLook, FeedLine, GlyphMark, PartyName, SignedAmount, StatusTag, TokenMark, TokenPairMark, healthLook, useSymbol } from "./feed-parts";
 
@@ -57,7 +59,8 @@ export function BatchRow({ batch, lookups, open, instantClose, onToggle, onActio
   const firstSymbol = useSymbol(batch.chain, batch.tokens[0] ?? null);
   const title =
     batch.buys.total === 1 && firstSymbol ? t("activity.row.bought", { symbol: firstSymbol }) : t.plural("activity.row.boughtMany", batch.buys.total);
-  const line = (
+  const progress = batch.progress;
+  const feedLine = (
     <FeedLine
       mark={<TokenPairMark chain={batch.chain} tokens={batch.tokens} fallback={RepeatIcon} />}
       title={title}
@@ -66,6 +69,14 @@ export function BatchRow({ batch, lookups, open, instantClose, onToggle, onActio
       amount={formatUsd(batch.totalUsd)}
       meta={formatClock(batch.createdAt)}
     />
+  );
+  const line = showsProgress(progress) ? (
+    <span className="flex min-w-0 flex-1 flex-col">
+      {feedLine}
+      <BatchProgressLine chain={batch.chain} progress={progress} />
+    </span>
+  ) : (
+    feedLine
   );
   return (
     <FeedRow
@@ -97,12 +108,16 @@ function BatchAssets({ batch, onAction }: { batch: BatchSummary; onAction: (ex: 
     );
   if (q.isError)
     return (
-      <p className="flex items-center gap-3" role="alert">
-        <span className="text-danger">{t("activity.trace.loadFailed")}</span>
-        <Button variant="outline" size="sm" onClick={() => void q.refetch()}>
-          {t("common.tryAgain")}
-        </Button>
-      </p>
+      <Notice
+        role="alert"
+        tone="danger"
+        title={t("activity.trace.loadFailed")}
+        actions={
+          <Button variant="ghost" size="sm" onClick={() => void q.refetch()}>
+            {t("common.tryAgain")}
+          </Button>
+        }
+      />
     );
   const legs = q.data.legs.filter((l) => l.execution.kind === "auto_buy" || l.execution.kind === "gas_topup");
   // The actions column only when a line has something to do, so a phone keeps the room for the figures.

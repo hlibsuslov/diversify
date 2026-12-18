@@ -25,6 +25,10 @@ import {
   BasketChange,
   BasketInput,
   BatchPreview,
+  BridgeOp,
+  BridgeOpList,
+  BridgeOpResolve,
+  DepositSplit,
   BuyFee,
   ConvertExecuteRequest,
   ConvertPreview,
@@ -34,6 +38,12 @@ import {
   CloseTokenAccountsResult,
   CrossChainPreview,
   CrossChainPreviewRequest,
+  LanePreview,
+  LanePreviewRequest,
+  LiquidityAnswer,
+  LiquidityRequest,
+  Placement,
+  PlacementRequest,
   CrossChainSettingsPatch,
   Deposit,
   EventEntry,
@@ -101,6 +111,7 @@ import {
   WithdrawEstimateQuery,
 } from "@diversify/shared";
 import { z } from "zod";
+import { LANE_STUCK_PAID_TX } from "../src/dev/mock-data.ts";
 import type { MockCall } from "./mock-api.ts";
 
 // The server defines these next to its routes rather than in @diversify/shared.
@@ -318,6 +329,70 @@ export const ROUTES: Record<string, RouteContract> = {
       { path: "/crosschain/preview", body: { sourceChain: "ethereum", amountUsd: 100, target: { underlying: "NVDA" } } },
       { path: "/crosschain/preview", body: { sourceChain: "solana", amountUsd: 25, target: { underlying: "TSLA" }, speed: "fast" } },
     ],
+  },
+  "POST /crosschain/lanes/preview": {
+    declared: "LanePreview",
+    schema: LanePreview,
+    input: LanePreviewRequest,
+    samples: () => [
+      {
+        path: "/crosschain/lanes/preview",
+        body: {
+          shares: [
+            { chain: "solana", bps: 6_000 },
+            { chain: "bsc", bps: 2_000 },
+            { chain: "ethereum", bps: 2_000 },
+          ],
+          deposit: { chain: "solana", coin: "USDT", usd: 100 },
+        },
+      },
+      {
+        path: "/crosschain/lanes/preview",
+        body: { shares: [{ chain: "ethereum", bps: 10_000 }], deposit: { chain: "bsc", coin: "USDC", usd: 2 }, maxFeePct: 0.3 },
+      },
+    ],
+  },
+  "GET /crosschain/bridges": {
+    declared: "BridgeOpList",
+    schema: BridgeOpList,
+    samples: () => [{ path: "/crosschain/bridges" }],
+  },
+  "GET /crosschain/bridges/:id": {
+    declared: "BridgeOp",
+    schema: BridgeOp,
+    samples: () => [{ path: "/crosschain/bridges/br_stuck" }, { path: "/crosschain/bridges/br_flight" }],
+  },
+  // The stopped transfer of the seed is settled by the pending deposit the mock holds for it (mock-data.ts).
+  "POST /crosschain/bridges/:id/resolve": {
+    declared: "BridgeOp",
+    schema: BridgeOp,
+    input: BridgeOpResolve,
+    samples: () => [
+      { path: "/crosschain/bridges/br_stuck/resolve", body: { confirm: true, outcome: "arrived", amount: "59840000", txHash: LANE_STUCK_PAID_TX } },
+    ],
+  },
+  "POST /assets/placement": {
+    declared: "Placement",
+    schema: Placement,
+    input: PlacementRequest,
+    samples: () => [
+      { path: "/assets/placement", body: { query: "NVDA", buyUsd: 10 } },
+      { path: "/assets/placement", body: { query: "gold", buyUsd: 50, deposit: { chain: "solana", coin: "USDT" } } },
+    ],
+  },
+  "POST /liquidity": {
+    declared: "LiquidityAnswer",
+    schema: LiquidityAnswer,
+    input: LiquidityRequest,
+    samples: (seed) => {
+      const tokens = seed.tokens.slice(0, 6).map((t) => ({ chain: t.chain, address: t.address }));
+      return [
+        { path: "/liquidity", body: { tokens } },
+        { path: "/liquidity", body: { tokens: tokens.map((t, i) => ({ ...t, buyUsd: 25 * (i + 1) })), check: false } },
+        // Known to the mock with every grade: gold and a few ladders.
+        { path: "/liquidity", body: { tokens: [{ chain: "ethereum", address: "0x68749665ff8d2d112fa859aa293f07a622782f38", buyUsd: 10 }] } },
+      ];
+    },
   },
   "POST /settings/trading-mode": {
     declared: "Settings",
@@ -761,6 +836,11 @@ export const ROUTES: Record<string, RouteContract> = {
     schema: Page(Deposit),
     samples: (s) => [{ path: "/deposits" }, { path: `/deposits?walletId=${keyWallet(s).id}&limit=3` }],
   },
+  "GET /deposits/:id/split": {
+    declared: "DepositSplit",
+    schema: DepositSplit,
+    samples: () => ["d_new_plain", "d_new_lanes", "d_new_lane_sol", "d_new_dust", "d_lane_transit"].map((id) => ({ path: `/deposits/${id}/split` })),
+  },
   "POST /deposits/simulate": {
     declared: "Deposit",
     schema: Deposit,
@@ -856,6 +936,8 @@ export const ROUTES: Record<string, RouteContract> = {
     samples: () => [
       { path: "/providers", body: { rpc: { ethereum: ["https://rpc.example.org/key-1234"] }, jupiterApiKey: "jup-key-1234" } },
       { path: "/providers", body: { rpc: { ethereum: [] }, jupiterApiKey: null } },
+      { path: "/providers", body: { keys: { relay: "relay-key-1234" } } },
+      { path: "/providers", body: { keys: { relay: null } } },
     ],
   },
   "POST /providers/test": {
@@ -868,6 +950,7 @@ export const ROUTES: Record<string, RouteContract> = {
       { path: "/providers/test", body: { id: "rpc:ethereum", value: "https://down.example.org" } },
       { path: "/providers/test", body: { id: "jupiter", value: "jup-key-1234" } },
       { path: "/providers/test", body: { id: "jupiter", value: "bad-key" } },
+      { path: "/providers/test", body: { id: "relay", value: "relay-key-1234" } },
     ],
   },
 

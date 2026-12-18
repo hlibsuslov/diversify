@@ -134,8 +134,7 @@ function RestoreForm({ onClose }: { onClose: () => void }) {
         <DialogDescription>{t("wallets.security.backup.restoreDesc")}</DialogDescription>
       </DialogHeader>
       <form onSubmit={(e) => void submit(e)} className="flex flex-col gap-5" noValidate>
-        <Alert>
-          <InfoIcon />
+        <Alert icon={<InfoIcon />}>
           <AlertDescription>{t("wallets.security.backup.mergeRule")}</AlertDescription>
         </Alert>
         <FieldGroup>

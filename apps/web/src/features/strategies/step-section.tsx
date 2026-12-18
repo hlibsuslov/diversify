@@ -24,10 +24,10 @@ export function Decision({
       id={id}
       tabIndex={id ? -1 : undefined}
       aria-labelledby={titleId}
-      className={cn("flex scroll-mt-4 flex-col gap-4 px-4 py-5 outline-none sm:px-6 sm:py-6", className)}
+      className={cn("flex scroll-mt-4 flex-col gap-4 px-4 py-5 outline-none sm:px-6 sm:py-6 in-[[data-strategy-settings-panel]]:p-0!", className)}
     >
       <header className="flex min-h-9 flex-wrap items-center justify-between gap-x-4 gap-y-2">
-        <h3 id={titleId} className="text-base leading-snug font-semibold">
+        <h3 id={titleId} className="text-base leading-snug font-semibold in-[[data-strategy-settings-panel]]:text-xl">
           {title}
         </h3>
         {aside}

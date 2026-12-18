@@ -1,5 +1,5 @@
+import type { ReactNode } from "react";
 import { SegmentedControl, SegmentedControlItem } from "@/components/ui/segmented-control";
-import { Button } from "@/components/ui/button";
 import { formatUsdWhole } from "@/lib/format";
 import { useT } from "@/lib/i18n";
 import { scheduleSummary } from "./advanced-summary";
@@ -11,12 +11,11 @@ import { sectionId } from "./strategy-form-nav";
 interface Props {
   draft: StrategyDraft;
   onChange: (patch: Partial<StrategyDraft>) => void;
-  /** Opens the schedule details, for a schedule none of the three choices matches. */
-  onCustomize: () => void;
+  children?: ReactNode;
 }
 
-/** When the pot is spent: three short choices and one line on the chosen one. Other schedules are set in the details. */
-export function StepTiming({ draft, onChange, onCustomize }: Props) {
+/** When the pot is spent: three short choices and one line on the chosen one. Other schedules are set in the fields below. */
+export function StepTiming({ draft, onChange, children }: Props) {
   const t = useT();
   const timing = detectTiming(draft);
   const short = (id: TimingId) =>
@@ -37,15 +36,11 @@ export function StepTiming({ draft, onChange, onCustomize }: Props) {
         ))}
       </SegmentedControl>
       {timing === "custom" ? (
-        <p className="flex flex-wrap items-center gap-x-2 text-sm text-muted-foreground">
-          <span>{t("strategies.timing.customLine", { schedule: scheduleSummary(draft) })}</span>
-          <Button type="button" variant="link" className="h-auto p-0 text-sm" onClick={onCustomize}>
-            {t("strategies.timing.change")}
-          </Button>
-        </p>
+        <p className="text-sm text-muted-foreground">{t("strategies.timing.customLine", { schedule: scheduleSummary(draft) })}</p>
       ) : (
         <p className="text-sm text-muted-foreground">{timingBlurb(timing)}</p>
       )}
+      {children}
     </Decision>
   );
 }

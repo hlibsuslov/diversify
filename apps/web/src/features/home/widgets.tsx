@@ -46,7 +46,7 @@ function StatusWidget() {
         title={t("common.couldNotLoad")}
         detail={overview.error instanceof Error ? overview.error.message : undefined}
         actions={
-          <Button variant="outline" loading={overview.isFetching} onClick={() => void overview.refetch()}>
+          <Button variant="ghost" loading={overview.isFetching} onClick={() => void overview.refetch()}>
             <RefreshCwIcon data-icon="inline-start" />
             {t("common.tryAgain")}
           </Button>

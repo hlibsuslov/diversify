@@ -1,7 +1,7 @@
 import type { Execution, Wallet } from "@diversify/shared";
-import { expectCurrentPage, goTo, openAccountMenu } from "../support/app.ts";
+import { chooseStrategySection, createStrategy, expectCurrentPage, goTo, openAccountMenu } from "../support/app.ts";
 import { basketRow, pickToken } from "../support/basket.ts";
-import { t, tPattern } from "../support/i18n.ts";
+import { t } from "../support/i18n.ts";
 import { finishFirstRun } from "../support/setup.ts";
 import { installWallet } from "../support/wallet.ts";
 import { expect, test } from "./fixtures.ts";
@@ -33,8 +33,7 @@ test("owner: sign-in, vault, strategy, deposits, emergency stop, lock and sign-o
     expect(await api(page, "GET", "/api/wallets")).toEqual([]);
   });
 
-  await test.step("the US market in the top bar comes from the server, and the default pricing policy of new strategies is stored there", async () => {
-    await expect(page.getByRole("button", { name: tPattern("market.trigger") })).toBeVisible();
+  await test.step("the default pricing policy of new strategies is stored on the server", async () => {
     await goTo(page, "settings");
     const pricing = page.getByRole("region", { name: t("settings.pricing.title") });
     const choose = pricing.getByRole("combobox", { name: t("settings.pricing.defaultLabel") });
@@ -45,7 +44,7 @@ test("owner: sign-in, vault, strategy, deposits, emergency stop, lock and sign-o
     expect(await api(page, "GET", "/api/settings")).toMatchObject({ defaultPricingPolicy: "STRICT_MARKET_HOURS" });
     // The preview asks the server which strategies the policy would change; there is none that buys stocks yet.
     await pricing.getByRole("button", { name: t("settings.pricing.apply") }).click();
-    const dialog = page.getByRole("dialog", { name: t("settings.pricing.dialog.title") });
+    const dialog = page.getByRole("alertdialog", { name: t("settings.pricing.dialog.title") });
     await expect(dialog.getByText(t("settings.pricing.dialog.none"))).toBeVisible();
     await dialog.getByRole("button", { name: t("common.cancel") }).click();
     // Back to the default the rest of the flow expects.
@@ -67,8 +66,9 @@ test("owner: sign-in, vault, strategy, deposits, emergency stop, lock and sign-o
       .click();
     const dialog = page.getByRole("dialog", { name: t("baskets.dialog.newTitle") });
     await dialog.getByRole("textbox", { name: t("baskets.dialog.name") }).fill(BASKET);
-    await dialog.getByRole("combobox", { name: t("baskets.dialog.chain") }).click();
-    await page.getByRole("option", { name: "Simulator" }).click();
+    // The simulator is a test network: folded away under the main networks.
+    await dialog.getByRole("button", { name: t("baskets.dialog.testNetworks") }).click();
+    await dialog.getByRole("radio", { name: "Simulator" }).click();
     await pickToken(page, basketRow(dialog, 1), "mBTC");
     await pickToken(page, basketRow(dialog, 2), "mETH");
     await dialog.getByRole("button", { name: t("baskets.dialog.create") }).click();
@@ -87,22 +87,25 @@ test("owner: sign-in, vault, strategy, deposits, emergency stop, lock and sign-o
       .click();
     const dialog = page.getByRole("dialog", { name: t("strategies.dialog.newTitle") });
     await dialog.getByRole("textbox", { name: t("strategies.advanced.name") }).fill(STRATEGY);
+    await chooseStrategySection(dialog, "source");
     await expect(dialog.getByRole("combobox", { name: t("strategies.source.network") })).toHaveText("Simulator");
     // The simulator's stablecoin pays for buys unless changed.
     await expect(dialog.getByRole("toolbar", { name: t("strategies.trigger.stablecoins") }).getByRole("button", { name: "mUSD" })).toHaveAttribute(
       "aria-pressed",
       "true",
     );
+    // New strategies start paused: the switch is off and is left off.
+    await expect(dialog.getByRole("switch", { name: t("strategies.fields.startCollecting") })).not.toBeChecked();
+    await chooseStrategySection(dialog, "allocation");
     await dialog.getByRole("combobox", { name: new RegExp(`^${t("strategies.allocation.basket")}`) }).click();
     await page.getByRole("option", { name: BASKET }).click();
     // No address book on the simulator: the bought tokens stay in the strategy's wallet.
+    await chooseStrategySection(dialog, "destination");
     await dialog
       .getByRole("radiogroup", { name: t("strategies.destination.aria") })
       .getByRole("radio", { name: t("strategies.destination.holdShort") })
       .click();
-    // New strategies start paused: the switch is off and is left off.
-    await expect(dialog.getByRole("switch", { name: t("strategies.fields.startCollecting") })).not.toBeChecked();
-    await dialog.getByRole("button", { name: t("strategies.dialog.create") }).click();
+    await createStrategy(dialog);
     const saved = page.getByRole("dialog", { name: STRATEGY });
     await expect(saved.getByRole("switch", { name: t("home.brief.start", { name: STRATEGY }) })).not.toBeChecked();
     await page.keyboard.press("Escape");

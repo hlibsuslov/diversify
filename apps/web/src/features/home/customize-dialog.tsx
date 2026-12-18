@@ -1,17 +1,25 @@
 import { useRef, useState } from "react";
-import { PlusIcon, RotateCcwIcon, SlidersHorizontalIcon, Undo2Icon } from "lucide-react";
+import {
+  ActivityIcon,
+  ChartNoAxesColumnIncreasingIcon,
+  CoinsIcon,
+  FuelIcon,
+  LayersIcon,
+  ListIcon,
+  PlusIcon,
+  RotateCcwIcon,
+  SearchIcon,
+  SlidersHorizontalIcon,
+  TrendingUpIcon,
+  Undo2Icon,
+  WalletIcon,
+  type LucideIcon,
+} from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
-import {
-  AlertDialog,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
+import { ConfirmDialog } from "@/components/common/confirm-dialog";
 import { Modal } from "@/components/common/modal";
+import { Input } from "@/components/ui/input";
 import { useT } from "@/lib/i18n";
 import { CustomizeCanvas } from "./customize-canvas";
 import {
@@ -29,21 +37,41 @@ import {
   type LayoutSession,
   type WidgetId,
 } from "./layout";
-import { WidgetThumb } from "./widget-thumbs";
+
+const BLOCK_ICONS: Record<WidgetId, LucideIcon> = {
+  status: ActivityIcon,
+  deposits: WalletIcon,
+  holdings: CoinsIcon,
+  strategies: LayersIcon,
+  recent: ListIcon,
+  network: ActivityIcon,
+  gas: FuelIcon,
+  watchlist: ChartNoAxesColumnIncreasingIcon,
+  buysChart: ChartNoAxesColumnIncreasingIcon,
+  pots: LayersIcon,
+  nextBuys: ListIcon,
+  feeSpend: CoinsIcon,
+  movers: TrendingUpIcon,
+};
 
 /**
  * Arrange Home on a copy: move, resize, hide and add blocks, take steps back with Undo, and only Done saves. Closing
- * with changes asks whether to save them. A spacious dialog rather than editing Home in place: the tiles show the
- * wide-screen arrangement at any window size, and nothing on Home fetches or acts while it is being arranged.
+ * with changes asks whether to save them. The previews are schematic and never fetch data or execute actions.
  */
 function CustomizeDialog({ session, onSession, onClose }: { session: LayoutSession; onSession: (next: LayoutSession) => void; onClose: () => void }) {
   const t = useT();
   const [note, setNote] = useState("");
   const [asking, setAsking] = useState(false);
+  const [query, setQuery] = useState("");
+  const search = useRef<HTMLInputElement>(null);
+  const library = useRef<HTMLElement>(null);
   const { draft } = session;
   const shown = new Set(draft.items.map((x) => x.id));
   const hidden = WIDGET_IDS.filter((id) => !shown.has(id));
   const nameOf = (id: WidgetId) => t(`home.widget.${id}.name`);
+  const descriptionOf = (id: WidgetId) => t(`home.widget.${id}.desc`);
+  const term = query.trim().toLocaleLowerCase();
+  const available = hidden.filter((id) => `${nameOf(id)} ${descriptionOf(id)}`.toLocaleLowerCase().includes(term));
 
   // A new text each time, even when it repeats, so screen readers say it again.
   const announce = (text: string) => setNote((prev) => (prev === text ? `${text} ` : text));
@@ -53,6 +81,13 @@ function CustomizeDialog({ session, onSession, onClose }: { session: LayoutSessi
     change(showWidget(draft, id));
     announce(t("home.customize.added", { name: nameOf(id) }));
     requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-tile="${id}"] [data-act="grip"]`)?.focus());
+  }
+
+  function focusLibrary(id: WidgetId) {
+    requestAnimationFrame(() => {
+      const addButton = library.current?.querySelector<HTMLButtonElement>(`[data-avail="${id}"] button`);
+      (addButton ?? search.current)?.focus();
+    });
   }
 
   function save() {
@@ -70,12 +105,14 @@ function CustomizeDialog({ session, onSession, onClose }: { session: LayoutSessi
         title={t("home.customize.title")}
         description={t("home.customize.description")}
         size="xl"
-        bodyClassName="p-4 sm:p-5"
+        bodyClassName="p-0 [overflow-anchor:none] sm:basis-[min(72dvh,40rem)] md:overflow-hidden"
+        footerClassName="gap-1.5 bg-transparent px-3 py-2.5 max-sm:flex-row max-sm:justify-between sm:px-5"
         footer={
           <>
-            <div className="flex flex-wrap gap-2 sm:mr-auto">
+            <div className="flex min-w-0 flex-1 flex-wrap gap-1 sm:mr-auto">
               <Button
                 variant="ghost"
+                className="max-sm:px-2!"
                 disabled={sameLayout(draft, DEFAULT_LAYOUT)}
                 onClick={() => {
                   change(DEFAULT_LAYOUT);
@@ -87,6 +124,7 @@ function CustomizeDialog({ session, onSession, onClose }: { session: LayoutSessi
               </Button>
               <Button
                 variant="ghost"
+                className="max-sm:px-2!"
                 disabled={session.past.length === 0}
                 onClick={() => {
                   onSession(undoChange(session));
@@ -97,73 +135,98 @@ function CustomizeDialog({ session, onSession, onClose }: { session: LayoutSessi
                 {t("home.customize.undo")}
               </Button>
             </div>
-            <Button onClick={save}>{t("home.customize.done")}</Button>
+            <div className="shrink-0">
+              <Button className="max-sm:px-3!" onClick={save}>
+                {t("home.customize.done")}
+              </Button>
+            </div>
           </>
         }
       >
-        <div className="@container flex flex-col gap-8">
+        <div className="grid min-h-full items-start md:h-full md:grid-cols-[minmax(0,1fr)_minmax(15rem,29%)] md:grid-rows-[minmax(0,1fr)]">
           <p role="status" className="sr-only">
             {note}
           </p>
 
-          <section aria-labelledby="customize-shown" className="flex flex-col gap-3">
-            <div className="flex flex-col gap-0.5">
+          <section
+            data-customize-pane
+            aria-labelledby="customize-shown"
+            className="@container flex min-w-0 flex-col gap-4 px-4 py-4 md:h-full md:overflow-y-auto md:px-5 md:[overflow-anchor:none]"
+          >
+            <div className="flex flex-wrap items-baseline gap-x-4 gap-y-0.5">
               <h3 id="customize-shown" className="text-base font-semibold">
                 {t("home.customize.shown")}
               </h3>
               <p className="text-sm text-muted-foreground">{t("home.customize.howToMove")}</p>
             </div>
             {draft.items.length === 0 ? (
-              <p className="rounded-xl bg-muted/50 px-4 py-6 text-center text-sm text-muted-foreground">{t("home.customize.noneShown")}</p>
+              <p className="py-5 text-sm text-muted-foreground">{t("home.customize.noneShown")}</p>
             ) : (
-              <CustomizeCanvas layout={draft} onChange={change} announce={announce} />
+              <CustomizeCanvas layout={draft} onChange={change} announce={announce} focusLibrary={focusLibrary} />
             )}
           </section>
 
-          <section aria-labelledby="customize-available" className="flex flex-col gap-3">
+          <section
+            ref={library}
+            aria-labelledby="customize-available"
+            className="flex min-w-0 flex-col gap-3 border-t px-4 py-4 md:h-full md:overflow-y-auto md:border-t-0 md:border-l"
+          >
             <h3 id="customize-available" className="text-base font-semibold">
               {t("home.customize.available")}
             </h3>
-            {hidden.length === 0 ? (
-              <p className="text-sm text-muted-foreground">{t("home.customize.allShown")}</p>
+            <div className="relative">
+              <SearchIcon aria-hidden="true" className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
+              <Input
+                ref={search}
+                type="search"
+                value={query}
+                onChange={(e) => setQuery(e.currentTarget.value)}
+                placeholder={t("home.customize.search")}
+                aria-label={t("home.customize.search")}
+                className="pl-8"
+              />
+            </div>
+            {available.length === 0 ? (
+              <p className="text-sm text-muted-foreground">{t(hidden.length ? "home.customize.noMatches" : "home.customize.allShown")}</p>
             ) : (
-              <ul className="grid gap-3 @xl:grid-cols-2 @4xl:grid-cols-3">
-                {hidden.map((id) => (
-                  <li key={id} data-avail={id} className="flex min-w-0 flex-col gap-2.5 rounded-2xl p-3 ring-1 ring-foreground/10">
-                    <WidgetThumb id={id} className="h-16" />
-                    <div className="flex min-w-0 flex-1 items-start gap-3">
+              <ul className="divide-y divide-border">
+                {available.map((id) => {
+                  const Icon = BLOCK_ICONS[id];
+                  return (
+                    <li key={id} data-avail={id} className="flex min-w-0 items-start gap-3 py-2.5">
+                      <Icon aria-hidden="true" className="mt-0.5 size-[18px] shrink-0 text-muted-foreground" />
                       <div className="min-w-0 flex-1">
-                        <p className="font-medium">{nameOf(id)}</p>
-                        <p className="line-clamp-2 text-xs text-muted-foreground">{t(`home.widget.${id}.desc`)}</p>
+                        <p className="font-semibold">{nameOf(id)}</p>
+                        <p className="text-xs text-muted-foreground">{descriptionOf(id)}</p>
                       </div>
-                      <Button variant="outline" aria-label={t("home.customize.add", { name: nameOf(id) })} onClick={() => add(id)}>
-                        <PlusIcon data-icon="inline-start" />
-                        {t("home.customize.addShort")}
+                      <Button
+                        variant="ghost"
+                        size="icon-sm"
+                        aria-label={t("home.customize.add", { name: nameOf(id) })}
+                        title={t("home.customize.add", { name: nameOf(id) })}
+                        onClick={() => add(id)}
+                      >
+                        <PlusIcon />
                       </Button>
-                    </div>
-                  </li>
-                ))}
+                    </li>
+                  );
+                })}
               </ul>
             )}
           </section>
         </div>
       </Modal>
 
-      <AlertDialog open={asking} onOpenChange={setAsking}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{t("home.customize.unsavedTitle")}</AlertDialogTitle>
-            <AlertDialogDescription>{t("home.customize.unsavedDesc")}</AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>{t("home.customize.keepEditing")}</AlertDialogCancel>
-            <Button variant="outline" onClick={onClose}>
-              {t("home.customize.discard")}
-            </Button>
-            <Button onClick={save}>{t("home.customize.save")}</Button>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <ConfirmDialog
+        open={asking}
+        onOpenChange={setAsking}
+        title={t("home.customize.unsavedTitle")}
+        description={t("home.customize.unsavedDesc")}
+        cancelLabel={t("home.customize.keepEditing")}
+        confirmLabel={t("home.customize.save")}
+        onConfirm={save}
+        secondaryAction={{ label: t("home.customize.discard"), onClick: onClose }}
+      />
     </>
   );
 }

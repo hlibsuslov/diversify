@@ -48,3 +48,31 @@ test("cross-chain: off by default, turned on only after a confirmation, compared
     await expect(card.getByText(t("settings.crossChain.feeRange"))).toBeVisible();
   });
 });
+
+test("cross-chain: a basket across chains splits a deposit and prices each move, reading only", async ({ page }) => {
+  await page.goto("/settings");
+  const card = page.getByRole("region", { name: t("settings.crossChain.title") });
+  await card.getByRole("button", { name: t("settings.crossChain.lanes.trigger") }).click();
+  const dialog = page.getByRole("dialog", { name: t("settings.crossChain.lanes.title") });
+
+  await test.step("weights that aren't 100% are refused before anything is asked", async () => {
+    await dialog.locator("#lane-ethereum").fill("50");
+    await dialog.getByRole("button", { name: t("settings.crossChain.lanes.run") }).click();
+    await expect(dialog.getByText(t("settings.crossChain.lanes.weightsError"))).toBeVisible();
+    await dialog.locator("#lane-ethereum").fill("20");
+  });
+
+  await test.step("$100 on Solana: Solana's share stays, the others move on routes that are plans only", async () => {
+    await dialog.getByRole("button", { name: t("settings.crossChain.lanes.run") }).click();
+    const result = dialog.getByTestId("lanes-result");
+    await expect(result.getByText(t("settings.crossChain.lanes.stays"), { exact: true })).toBeVisible();
+    await expect(result.getByText(t("settings.crossChain.lanes.planOnly"), { exact: true })).toHaveCount(2);
+    await expect(result.getByRole("table")).toBeVisible();
+  });
+
+  await test.step("$2: the other shares wait for an amount worth moving", async () => {
+    await dialog.locator("#lane-amount").fill("2");
+    await dialog.getByRole("button", { name: t("settings.crossChain.lanes.run") }).click();
+    await expect(dialog.getByText(/Waits until \$/).first()).toBeVisible();
+  });
+});

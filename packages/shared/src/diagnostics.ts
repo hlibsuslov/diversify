@@ -218,6 +218,11 @@ export const AssetReadiness = z.object({
   minimum: AssetMinimum.optional(),
   /** The token actually bought for this basket item right now when it is an alternative of the item's primary token (logical baskets). */
   boughtAs: z.string().optional(),
+  /**
+   * How the next buy of it goes: straight from the pot ("direct"), from money a conversion kept for it in the hub asset ("via_hub",
+   * Solana: USDC for a market maker), or as the item's alternative ("alternative", see boughtAs). Absent from older servers.
+   */
+  route: z.enum(["direct", "via_hub", "alternative"]).optional(),
   /** Why it is set aside, in numbers where there are some: the premium found against the limit, the smallest buy that would pass. */
   hold: z.object({ code: z.string(), premiumPct: z.number().optional(), limitPct: z.number().nullable().optional(), minUsd: z.number().optional() }).optional(),
 });

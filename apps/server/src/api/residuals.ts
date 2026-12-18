@@ -1,6 +1,7 @@
 import type { WalletResiduals } from "@diversify/shared";
 import type { App } from "../app.ts";
 import type { WalletRow } from "../db/store.ts";
+import { laneClaims } from "../engine/lane-claims.ts";
 import { lifecycleOf } from "../engine/lifecycle.ts";
 import { potAmount } from "../engine/settlement.ts";
 import { walletBalances } from "./routes-trading.ts";
@@ -11,11 +12,13 @@ import { walletBalances } from "./routes-trading.ts";
  */
 export async function walletResiduals(app: App, w: WalletRow): Promise<WalletResiduals> {
   const balances = await walletBalances(app, w);
-  const strategies = app.store.listStrategies().filter((s) => s.walletId === w.id);
+  // A strategy with lanes has a wallet on each chain: only the credits on this wallet claim its balance, those owed to another lane
+  // included (they are money of the strategy on this wallet, never a residual).
+  const strategies = app.store.strategiesOnWallet(w.id);
   const claims = new Map<string, Map<string, bigint>>(); // asset -> strategy -> amount
   for (const s of strategies) {
     for (const c of app.store.openCredits(s.id)) {
-      if (c.simulated) continue;
+      if (c.simulated || c.walletId !== w.id) continue;
       const m = claims.get(c.asset) ?? new Map<string, bigint>();
       m.set(s.id, (m.get(s.id) ?? 0n) + BigInt(c.amount));
       claims.set(c.asset, m);
@@ -26,6 +29,8 @@ export async function walletResiduals(app: App, w: WalletRow): Promise<WalletRes
     if (e.walletId !== w.id || e.params.simulated === true) continue;
     flying.set(e.assetIn, (flying.get(e.assetIn) ?? 0n) + (e.kind === "withdraw" || e.kind === "forward" ? BigInt(e.amountIn) : potAmount(e)));
   }
+  // A lane transfer's money, and deposits held for one: not a pot's, not free (engine/lane-claims.ts).
+  for (const [asset, amount] of laneClaims(app.store, w.id)) flying.set(asset, (flying.get(asset) ?? 0n) + amount);
   return {
     walletId: w.id,
     checkedAt: new Date().toISOString(),

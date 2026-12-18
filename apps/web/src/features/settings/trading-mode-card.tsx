@@ -4,6 +4,7 @@ import { toast } from "sonner";
 import { LIVE_CONFIRM_PHRASE, type Settings } from "@diversify/shared";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/common/confirm-dialog";
+import { Notice } from "@/components/common/notice";
 import { ModeIndicator } from "@/components/common/mode-indicator";
 import { useOverview } from "@/hooks/use-overview";
 import { useSetTradingMode } from "@/hooks/use-settings";
@@ -135,7 +136,7 @@ function GoLiveDialog({
       title={t("settings.mode.liveConfirmTitle")}
       description={t("settings.mode.liveConfirmDesc")}
       confirmLabel={t("settings.mode.goLive")}
-      destructive
+      variant="destructive"
       pending={pending}
       disabled={locked}
       onConfirm={onConfirm}
@@ -147,12 +148,7 @@ function GoLiveDialog({
           <li>{t("settings.mode.limitsNow", { max: limit(settings.globalMaxTradeUsd), daily: limit(settings.globalDailyCapUsd) })}</li>
           <li>{t("settings.mode.stopHint")}</li>
         </ul>
-        {locked && (
-          <p className="flex items-start gap-2 rounded-xl bg-warning-soft px-3 py-2.5 text-warning">
-            <LockKeyholeIcon className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-            {t("settings.mode.vaultLocked")}
-          </p>
-        )}
+        {locked && <Notice tone="warning" icon={LockKeyholeIcon} title={t("settings.mode.vaultLocked")} />}
       </div>
     </ConfirmDialog>
   );

@@ -46,9 +46,9 @@ export function registerVaultRoutes(r: ZodApi, app: App): void {
   const policies = async (wallet: WalletRow, caps: VaultCaps): Promise<VaultTokenPolicy[]> => {
     const inputs = new Set<string>([WRAPPED[wallet.chain], ...(STABLECOINS[wallet.chain] ?? [])].filter((t): t is string => Boolean(t)));
     const outs = new Set<string>();
-    for (const s of app.store.listStrategies().filter((x) => x.walletId === wallet.id)) {
+    for (const s of app.store.strategiesOnWallet(wallet.id)) {
       for (const t of s.triggerAssets) if (t !== "*" && t !== NATIVE) inputs.add(normalizeAsset(wallet.chain, t));
-      for (const t of basketTokens(app.store, s)) outs.add(t);
+      for (const t of basketTokens(app.store, s, wallet.chain)) outs.add(t);
     }
     const result: VaultTokenPolicy[] = [];
     for (const token of new Set([...inputs, ...outs])) {
@@ -70,7 +70,7 @@ export function registerVaultRoutes(r: ZodApi, app: App): void {
   const view = async (wallet: WalletRow, meta: VaultMeta): Promise<z.infer<typeof VaultView>> => {
     const { vault } = support(wallet.chain);
     const wanted = new Set<string>();
-    for (const s of app.store.listStrategies().filter((x) => x.walletId === wallet.id)) for (const t of basketTokens(app.store, s)) wanted.add(t);
+    for (const s of app.store.strategiesOnWallet(wallet.id)) for (const t of basketTokens(app.store, s, wallet.chain)) wanted.add(t);
     const state = await vault.readVault(wallet.address, [...wanted]);
     if (state.deployed !== meta.deployed) setVaultMeta(app.store, wallet.id, { ...meta, deployed: state.deployed });
     const allowed = new Set(state.policies.filter((p) => p.allowOut).map((p) => p.token.toLowerCase()));

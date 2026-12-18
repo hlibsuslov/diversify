@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import { PlusIcon } from "lucide-react";
-import type { ChainKey } from "@diversify/shared";
+import { CHAINS, type ChainKey } from "@diversify/shared";
+import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectSeparator, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { AddDestinationDialog } from "@/features/wallets/add-destination-dialog";
 import { chainShortName } from "@/features/wallets/chain-names";
@@ -22,20 +23,32 @@ interface Props {
   onChange: (address: string) => void;
   invalid?: boolean;
   describedBy?: string | undefined;
+  /** The other chains of the same family this address must be saved for too: one EVM address serves Ethereum and BNB Smart Chain. */
+  alsoOn?: readonly ChainKey[];
 }
+
+/** An address as its chain family writes it: EVM addresses don't care about case, Solana ones do. */
+const addressKey = (chain: ChainKey, address: string) => (CHAINS[chain].kind === "solana" ? address.trim() : address.trim().toLowerCase());
 
 /**
  * Where purchases are sent: the address book of the strategy's chain, each entry with its mark, name and short address, and
  * "Add new address" at the end, which opens the checked add dialog locked to that chain and picks the new entry. Nothing is
  * picked for the person.
  */
-export function DestinationPicker({ id, chain, value, onChange, invalid, describedBy }: Props) {
+export function DestinationPicker({ id, chain, value, onChange, invalid, describedBy, alsoOn = [] }: Props) {
   const t = useT();
   const book = useAddressBook();
   const [adding, setAdding] = useState(false);
+  const [addingOn, setAddingOn] = useState<ChainKey | null>(null);
   const trigger = useRef<HTMLButtonElement>(null);
-  const entries = (book.data ?? []).filter((e) => e.chain === chain);
-  const selected = entries.find((e) => e.address.toLowerCase() === value.trim().toLowerCase());
+  const chains = chain ? [chain, ...alsoOn] : [];
+  // A family on several chains lists each address once, whichever of its chains it was saved for.
+  const entries = [...new Map((book.data ?? []).filter((e) => chains.includes(e.chain)).map((e) => [addressKey(e.chain, e.address), e])).values()];
+  const selected = entries.find((e) => addressKey(e.chain, e.address) === addressKey(e.chain, value));
+  // The chains of its family the picked address is not saved for yet: the strategy can't send there until it is.
+  const missing = selected
+    ? chains.filter((c) => !(book.data ?? []).some((e) => e.chain === c && addressKey(c, e.address) === addressKey(c, selected.address)))
+    : [];
   const kept = !selected && value.trim() !== "" ? value.trim() : null;
   const placeholder = !chain
     ? t("pickers.chooseWalletFirst")
@@ -109,7 +122,14 @@ export function DestinationPicker({ id, chain, value, onChange, invalid, describ
           </SelectGroup>
         </SelectContent>
       </Select>
+      {missing[0] && (
+        <Button type="button" variant="ghost" size="sm" className="self-start" onClick={() => setAddingOn(missing[0] ?? null)}>
+          <PlusIcon data-icon="inline-start" />
+          {t("strategies.destination.addFor", { chain: CHAINS[missing[0]].name })}
+        </Button>
+      )}
       <AddDestinationDialog open={adding} onOpenChange={closeAdding} chain={chain} onAdded={(e) => onChange(e.address)} />
+      <AddDestinationDialog open={addingOn !== null} onOpenChange={() => setAddingOn(null)} chain={addingOn ?? undefined} />
     </>
   );
 }

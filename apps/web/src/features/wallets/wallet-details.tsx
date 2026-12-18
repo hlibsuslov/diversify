@@ -1,4 +1,5 @@
-import { ChevronDownIcon, KeyRoundIcon } from "lucide-react";
+import type { ReactNode } from "react";
+import { ChevronDownIcon, KeyRoundIcon, NetworkIcon, ShieldIcon, SlidersHorizontalIcon, WalletIcon, ZapIcon, type LucideIcon } from "lucide-react";
 import type { Wallet } from "@diversify/shared";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -16,10 +17,13 @@ const KEY_SOURCE = {
   contract: { label: "wallets.card.sourceContract", hint: "wallets.card.hintContract" },
 } as const satisfies Record<Wallet["keySource"], { label: MessageKey; hint: MessageKey }>;
 
-function Row({ label, children }: { label: string; children: React.ReactNode }) {
+function Row({ icon: Icon, label, children, className }: { icon: LucideIcon; label: string; children: ReactNode; className?: string }) {
   return (
-    <div className="flex flex-col gap-0.5">
-      <dt className="text-xs text-muted-foreground">{label}</dt>
+    <div className={cn("relative flex min-w-0 flex-col ps-6", className)}>
+      <dt className="text-xs text-muted-foreground">
+        <Icon aria-hidden="true" className="absolute start-0 top-0.5 size-4 text-muted-foreground" />
+        {label}
+      </dt>
       <dd className="min-w-0 text-sm">{children}</dd>
     </div>
   );
@@ -27,8 +31,7 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
 
 /**
  * Everything the owner rarely needs: how the key exists, the derivation path, the full address, the gas reserve and the
- * state of a contract wallet, then the private key apart at the end. A whole-width row opens it; folded, the row says how the
- * key is kept. Opening it loads nothing secret: the key is fetched only after the password in the reveal dialog.
+ * state of a contract wallet, then the private key action. The reveal dialog fetches the key after password confirmation.
  */
 export function WalletDetails({
   wallet,
@@ -45,68 +48,65 @@ export function WalletDetails({
   const source = KEY_SOURCE[wallet.keySource];
   const panelId = `wallet-details-${wallet.id}`;
   return (
-    <div className="flex flex-col gap-3 border-t pt-2">
+    <div className="@container/wallet-details border-t pt-1">
       <button
         type="button"
-        className="-mx-2 flex min-h-9 items-center gap-2 rounded-lg px-2 text-left text-sm text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
+        className="flex min-h-9 w-full items-center gap-2 rounded-lg text-start text-sm font-semibold outline-hidden hover:bg-muted/70 focus-visible:ring-2 focus-visible:ring-ring/50"
         aria-expanded={open}
         aria-controls={panelId}
         onClick={() => onOpenChange(!open)}
       >
-        <span className="shrink-0 font-medium">{t("wallets.card.technical")}</span>
-        {!open && <span className="ml-auto min-w-0 truncate text-xs">{t(source.label)}</span>}
+        <SlidersHorizontalIcon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+        {t("wallets.card.technical")}
         <ChevronDownIcon
           aria-hidden="true"
-          className={cn("size-4 shrink-0 transition-transform motion-reduce:transition-none", open && "ml-auto rotate-180")}
+          className={cn("ml-auto size-4 shrink-0 transition-transform motion-reduce:transition-none", open && "rotate-180")}
         />
       </button>
-      {open && (
-        <div id={panelId} className="flex flex-col gap-3">
-          <dl className="flex flex-col gap-3">
-            <Row label={t("wallets.card.keyLabel")}>
-              <span className="block">{t(source.label)}</span>
+      <div id={panelId} hidden={!open}>
+        {open && (
+          <dl className="grid gap-x-4 gap-y-2.5 pt-1.5 @min-[24rem]/wallet-details:grid-cols-2">
+            <Row icon={ShieldIcon} label={t("wallets.card.keyLabel")} className={cn(!wallet.derivationPath && "col-span-full")}>
+              <span className="block font-medium">{t(source.label)}</span>
               <span className="block text-xs text-muted-foreground">{t(source.hint)}</span>
             </Row>
             {wallet.derivationPath && (
-              <Row label={t("wallets.card.pathLabel")}>
-                <span className="font-mono text-xs break-all">{wallet.derivationPath}</span>
+              <Row icon={NetworkIcon} label={t("wallets.card.pathLabel")}>
+                <span className="font-mono wrap-anywhere">{wallet.derivationPath}</span>
               </Row>
             )}
-            <Row label={t("wallets.card.addressLabel")}>
-              <AddressBlock address={wallet.address} chain={wallet.chain} verify actions={false} />
+            <Row icon={WalletIcon} label={t("wallets.card.addressLabel")} className="col-span-full">
+              <AddressBlock address={wallet.address} chain={wallet.chain} className="items-center [&>p]:py-0 [&>p]:leading-snug" verify />
             </Row>
             {wallet.hasKey && (
-              <Row label={t("wallets.card.gasLabel")}>
+              <Row icon={ZapIcon} label={t("wallets.card.gasLabel")} className="col-span-full">
                 <GasLine wallet={wallet} />
               </Row>
             )}
             {wallet.vault && (
               <>
-                <Row label={t("wallets.card.contractLabel")}>
+                <Row icon={ShieldIcon} label={t("wallets.card.contractLabel")} className="col-span-full">
                   <Badge variant={wallet.vault.deployed ? "success" : "info"}>
                     {wallet.vault.deployed ? t("wallets.card.vaultActive") : t("wallets.card.vaultConfirming")}
                   </Badge>
                 </Row>
-                <Row label={t("wallets.card.vaultOwner")}>
+                <Row icon={WalletIcon} label={t("wallets.card.vaultOwner")}>
                   <Address value={wallet.vault.owner} chain={wallet.chain} head={10} tail={8} />
                 </Row>
-                <Row label={t("wallets.card.vaultOperator")}>
+                <Row icon={WalletIcon} label={t("wallets.card.vaultOperator")}>
                   <Address value={wallet.vault.operator} chain={wallet.chain} head={10} tail={8} />
                 </Row>
               </>
             )}
           </dl>
-          {wallet.hasKey && (
-            // The one sensitive action, apart from the facts: it opens the password dialog and nothing more.
-            <div className="border-t pt-3">
-              <Button type="button" variant="outline" size="sm" onClick={() => onReveal(wallet)}>
-                <KeyRoundIcon data-icon="inline-start" />
-                {t("wallets.card.reveal")}
-              </Button>
-            </div>
-          )}
-        </div>
-      )}
+        )}
+        {open && wallet.hasKey && (
+          <Button type="button" variant="ghost" size="sm" className="mt-2 gap-2 px-0" onClick={() => onReveal(wallet)}>
+            <KeyRoundIcon aria-hidden="true" className="size-4 text-muted-foreground" />
+            {t("wallets.card.reveal")}
+          </Button>
+        )}
+      </div>
     </div>
   );
 }

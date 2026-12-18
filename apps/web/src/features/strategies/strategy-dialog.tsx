@@ -1,8 +1,8 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { CircleAlertIcon, InfoIcon } from "lucide-react";
+import { type MouseEvent, useEffect, useMemo, useRef, useState } from "react";
+import { ArrowLeftIcon, ArrowRightIcon, CheckIcon, CircleAlertIcon, InfoIcon } from "lucide-react";
 import { formatUsd } from "@/lib/format";
 import { toast } from "sonner";
-import { CASH, DEFAULT_PRICING_POLICY, type Basket, type ChainKey, type Strategy, type Wallet } from "@diversify/shared";
+import { CASH, CHAINS, DEFAULT_PRICING_POLICY, destinationOn, itemChain, type Basket, type ChainKey, type Strategy, type Wallet } from "@diversify/shared";
 import { Button } from "@/components/ui/button";
 import { TabsContent } from "@/components/ui/tabs";
 import { ConfirmDialog } from "@/components/common/confirm-dialog";
@@ -13,7 +13,7 @@ import { useAddressBook } from "@/hooks/use-address-book";
 import { useOverview } from "@/hooks/use-overview";
 import { useSettings } from "@/hooks/use-settings";
 import { useSaveStrategy } from "@/hooks/use-strategies";
-import { useTokensByAddress } from "@/hooks/use-tokens";
+import { useTokensOnChains } from "@/hooks/use-tokens";
 import { useVault } from "@/hooks/use-vault";
 import { useCreateWallet } from "@/hooks/use-wallets";
 import { loadDraft, useDraftAutosave, useDraftScope } from "@/hooks/use-form-draft";
@@ -21,14 +21,17 @@ import { draftNoticeState, NEW_BASE } from "@/lib/drafts";
 import { MAINNET_KEYS, ORDERED_CHAIN_KEYS } from "@/lib/chains";
 import { useT } from "@/lib/i18n";
 import { DepositAddress } from "./deposit-address";
-import { forwardAllowed, forwardOnChain } from "./forward-guard";
-import { buildInput, defaultTriggers, draftFromStrategy, newStrategyDraft, type DraftErrors, type StrategyDraft } from "./strategy-draft";
+import { forwardAllowed, forwardOnChain, type SavedForward } from "./forward-guard";
+import { LaneDeposits } from "./lane-deposits";
+import { deliveryFamilies, tokensPerChain } from "./lane-model";
+import { buildInput, defaultTriggers, draftFromStrategy, familyField, newStrategyDraft, type DraftErrors, type StrategyDraft } from "./strategy-draft";
 import { changedFields, changesRouting, sanitizeStrategyDraft, strategyBase } from "./strategy-draft-store";
-import { StrategyFields } from "./strategy-fields";
 import { StrategyOverview } from "./strategy-overview";
 import { StrategyPerformance } from "./strategy-performance";
+import { firstInvalidSettingsSection, sectionLabel, StrategySettingsPanels, type StrategySettingsSection } from "./strategy-settings-panels";
 import { NewStrategyHeader, SettingsFooter, StrategyHeader, StrategyShell, type HeaderTab } from "./strategy-shell";
 import { autoStrategyName } from "./strategy-summary";
+import { wizardNav } from "./wizard-model";
 
 /** "preview" opens the overview with the dry run already showing. */
 export type SheetTab = HeaderTab | "preview";
@@ -67,6 +70,15 @@ function basketTokensOf(d: StrategyDraft, baskets: Basket[]): string[] {
   return [...new Set(baskets.filter((b) => ids.includes(b.id)).flatMap((b) => b.items.map((i) => i.token)))].filter((t) => t !== CASH);
 }
 
+/** The same tokens with their chains (a token is a chain and an address), for looking them up. */
+function basketTokenRefs(d: StrategyDraft, baskets: Basket[]): { chain: ChainKey; address: string }[] {
+  const ids = d.allocMode === "basket" ? [d.basketId] : d.rotationBasketIds;
+  const refs = baskets
+    .filter((b) => ids.includes(b.id))
+    .flatMap((b) => b.items.filter((i) => i.token !== CASH).map((i) => ({ chain: itemChain(i, b), address: i.token })));
+  return [...new Map(refs.map((r) => [`${r.chain}:${r.address}`, r])).values()];
+}
+
 function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFund, onToggle }: Props & { target: SheetTarget }) {
   const t = useT();
   const editing = target.strategy;
@@ -99,6 +111,7 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
   /** The deposit wallet derived for this strategy; kept so a retry after a failed save does not derive a second one. */
   const [created, setCreated] = useState<Wallet | undefined>();
   const [tab, setTab] = useState<HeaderTab>(editing ? (target.tab === undefined || target.tab === "preview" ? "overview" : target.tab) : "settings");
+  const [settingsSection, setSettingsSection] = useState<StrategySettingsSection>(editing ? "source" : "general");
   const [previewOpen, setPreviewOpen] = useState(target.tab === "preview");
   const [discarding, setDiscarding] = useState(false);
   const [discardingDraft, setDiscardingDraft] = useState(false);
@@ -155,7 +168,7 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
   const depositWallet = live ? (wallets.find((w) => w.id === live.walletId) ?? (created?.id === live.walletId ? created : undefined)) : undefined;
   const chainBaskets = useMemo(() => baskets.filter((b) => b.chain === chain), [baskets, chain]);
   // Stock rules only matter when one of the baskets the strategy may buy holds a stock.
-  const stocks = classMix(useTokensByAddress(chain, basketTokensOf(draft, baskets)));
+  const stocks = classMix(useTokensOnChains(basketTokenRefs(draft, baskets)));
   // The on/off switch lives in the header of a saved strategy, so it is not part of what "unsaved" means there.
   const baseline = saved ? { ...draftFromStrategy(saved), enabled: draft.enabled } : initial;
   const dirty = JSON.stringify(draft) !== JSON.stringify(baseline);
@@ -193,11 +206,36 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
   // Second guard: purchases go only to an address saved for this chain, or to the strategy's own saved one on that chain.
   const savedWallet = saved && (wallets.find((w) => w.id === saved.walletId) ?? (created?.id === saved.walletId ? created : undefined));
   const savedForward = saved?.destination.mode === "forward" ? { address: saved.destination.address, chain: savedWallet?.chain } : undefined;
-  const forwardBlocked = form.destMode === "forward" && form.forwardTo.trim() !== "" && !forwardAllowed(form.forwardTo, chain, book.data ?? [], savedForward);
-  const found: DraftErrors = {
-    ...buildInput({ ...form, enabled, name }).errors,
-    ...(forwardBlocked && { forwardTo: t("strategies.errors.forwardChain") }),
+  // The chain families the picked baskets buy on. A forwarding strategy sends to an address of each, saved for every chain of it.
+  const pickedIds = draft.allocMode === "basket" ? [draft.basketId] : draft.rotationBasketIds;
+  const families = deliveryFamilies(
+    chain,
+    baskets.filter((b) => pickedIds.includes(b.id)),
+  );
+  const savedOn = (c: ChainKey): SavedForward | undefined => {
+    const address = saved ? destinationOn(saved.destination, saved.chain, c) : null;
+    return address ? { address, chain: c } : undefined;
   };
+  const forwardErrors: DraftErrors = {};
+  if (form.destMode === "forward") {
+    const checks =
+      families.length > 0
+        ? families.map((f) => ({
+            field: familyField(f),
+            chains: f.chains as (ChainKey | undefined)[],
+            saved: (c: ChainKey | undefined) => (c ? savedOn(c) : undefined),
+          }))
+        : [{ field: "forwardTo" as const, chains: [chain], saved: () => savedForward }];
+    for (const { field, chains, saved: savedAt } of checks) {
+      const address = form[field].trim();
+      const at = address === "" ? -1 : chains.findIndex((c) => !forwardAllowed(address, c, book.data ?? [], savedAt(c)));
+      // The first chain keeps its wording; another chain of the same family says where the address still has to be saved.
+      if (at >= 0)
+        forwardErrors[field] = at === 0 ? t("strategies.errors.forwardChain") : t("strategies.errors.forwardAlso", { chain: CHAINS[chains[at]!].name });
+    }
+  }
+  const forwardBlocked = Object.keys(forwardErrors).length > 0;
+  const found: DraftErrors = { ...buildInput({ ...form, enabled, name }, families).errors, ...forwardErrors };
   const errors: DraftErrors = attempted
     ? found
     : (Object.fromEntries(Object.entries(found).filter(([k]) => touched.has(k as keyof StrategyDraft))) as DraftErrors);
@@ -218,7 +256,8 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
     autosave.clear();
     setDraft(baseline);
     setTouched(new Set());
-    setAttempted(false);
+    // Review shows every error, the empty form's too.
+    setAttempted(settingsSection === "review");
     setRestored(false);
     setOffer(null);
     setFormError(null);
@@ -229,13 +268,13 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
     if (offer) setOffer(null);
     const editsTriggers = TRIGGER_KEYS.some((k) => k in patch);
     // An address is picked from the book of the chain the form shows now.
-    if ("forwardTo" in patch) setForwardChain(chain);
+    if ("forwardTo" in patch || "forwardEvm" in patch || "forwardSolana" in patch) setForwardChain(chain);
     setDraft((d) => {
       // The first edit of the payment tokens starts from what the form was showing.
       const next = { ...(editsTriggers && !saved && !triggersTouched ? { ...d, ...defaultTriggers(chainOf(d)) } : d), ...patch };
       // Tokens, baskets and DEX choices belong to one chain; do not carry them across. Payment goes back to the new chain's stablecoins.
       return chainOf(next) !== chainOf(d)
-        ? { ...next, basketId: "", rotationBasketIds: [], ...defaultTriggers(chainOf(next)), dex: "auto", forwardTo: "" }
+        ? { ...next, basketId: "", rotationBasketIds: [], ...defaultTriggers(chainOf(next)), dex: "auto", forwardTo: "", forwardEvm: "", forwardSolana: "" }
         : next;
     });
     setFormError(null);
@@ -249,9 +288,11 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
     if (submitting.current) return;
     setFormError(null);
     setAttempted(true);
-    const { input } = buildInput({ ...form, enabled, name });
+    const { input } = buildInput({ ...form, enabled, name }, families);
     if (!input || forwardBlocked) {
       // The footer says how many fields need attention and the first one takes focus: a toast would only cover the buttons.
+      const first = firstInvalidSettingsSection(found);
+      if (first) setSettingsSection(first);
       setFailedSaves((n) => n + 1);
       return;
     }
@@ -276,8 +317,9 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
         setDraft(draftFromStrategy(result));
         setTouched(new Set());
         setAttempted(false);
-        // A new strategy needs funding first: show where to send it.
+        // A new strategy needs funding first: show where to send it. Its settings then open as a saved strategy's do.
         setTab("deposit");
+        setSettingsSection("source");
       } else {
         onClose();
       }
@@ -293,12 +335,42 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
     if (failedSaves === 0) return;
     const timer = window.setTimeout(() => {
       const body = bodyRef.current;
-      const el = body?.querySelector<HTMLElement>('[aria-invalid="true"]') ?? body?.querySelector<HTMLElement>('[data-invalid="true"]');
+      const el =
+        body?.querySelector<HTMLElement>('[aria-invalid="true"]') ??
+        body?.querySelector<HTMLElement>('[data-invalid="true"] :is(input, button, select, textarea)') ??
+        body?.querySelector<HTMLElement>("[data-strategy-settings-panel]");
       el?.scrollIntoView({ block: "center", behavior: "smooth" });
       el?.focus({ preventScroll: true });
     }, 150);
     return () => window.clearTimeout(timer);
   }, [failedSaves]);
+
+  /** Opens a settings section. Review shows every error at once, as a first Save would. */
+  function openSection(section: StrategySettingsSection) {
+    bodyRef.current?.scrollTo({ top: 0 });
+    if (section === "review") setAttempted(true);
+    setSettingsSection(section);
+  }
+  // Back and Next live in the footer: after one, focus moves to the step it opened.
+  const focusStep = useRef<StrategySettingsSection | null>(null);
+  useEffect(() => {
+    if (focusStep.current !== settingsSection) return;
+    focusStep.current = null;
+    bodyRef.current?.querySelector<HTMLElement>("[data-strategy-settings-panel]")?.focus({ preventScroll: true });
+  }, [settingsSection]);
+  const step = saved ? null : wizardNav(settingsSection);
+  const walk = (section: StrategySettingsSection) => {
+    focusStep.current = section;
+    openSection(section);
+  };
+  /**
+   * Back and Next swap into Close and Create in the same place: the second click of a double click would close the window or
+   * create the strategy without its review, so a new strategy's footer takes single clicks only.
+   */
+  const single = (action: () => void) => (event: MouseEvent) => {
+    if (!saved && event.detail > 1) return;
+    action();
+  };
 
   // A kept draft survives closing: only an edit the browser could not keep asks first.
   const requestClose = () => (atRisk ? setDiscarding(true) : onClose());
@@ -325,17 +397,62 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
       <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-primary" />
       {t("strategies.dialog.unsavedChanges")}
     </p>
+  ) : saved && !offer ? (
+    <p className="flex items-center gap-2 text-muted-foreground">
+      <CheckIcon className="size-4 shrink-0" aria-hidden="true" />
+      {t("strategies.dialog.noUnsavedChanges")}
+    </p>
   ) : null;
 
   const current = live ?? saved;
   const savedDraft = saved ? draftFromStrategy(saved) : undefined;
+  const laneTokens = tokensPerChain(
+    baskets.filter((b) => (savedDraft ? (savedDraft.allocMode === "basket" ? [savedDraft.basketId] : savedDraft.rotationBasketIds) : []).includes(b.id)),
+  );
   const sharedWith = current ? strategies.filter((o) => o.id !== current.id && o.walletId === current.walletId).length : 0;
+  const settingsProps = {
+    draft: form,
+    baseline: formBaseline,
+    errors,
+    wallets,
+    baskets: chainBaskets,
+    chain,
+    families,
+    otherPercent,
+    stocks,
+    stockWaits: current?.state.stockWaits ?? [],
+    canChooseAddress,
+    canDeriveAddress: canDerive,
+    newAddressChains,
+    gasTopUp,
+    onChange: change,
+    notice: (
+      <DraftNotice
+        state={draftNoticeState(offer, restored && dirty, autosave.status)}
+        hasSaved={Boolean(saved)}
+        changesRouting={routing}
+        onUse={() => {
+          if (stored) fillFrom(stored.values);
+          setOffer(null);
+        }}
+        onDiscard={discardDraft}
+        onKeepMine={autosave.keepMine}
+        onTakeOther={() => {
+          const other = autosave.takeOther(sanitizeStrategyDraft);
+          if (other) fillFrom(other.values);
+        }}
+      />
+    ),
+  };
   return (
     <>
       <StrategyShell
         onOpenChange={(open) => !open && requestClose()}
         tab={tab}
-        onTabChange={(v) => setTab(v as HeaderTab)}
+        onTabChange={(v) => {
+          bodyRef.current?.scrollTo({ top: 0 });
+          setTab(v as HeaderTab);
+        }}
         bodyRef={bodyRef}
         header={
           current ? (
@@ -364,12 +481,26 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
                 )
               }
             >
-              <Button variant="outline" onClick={requestClose}>
-                {atRisk ? t("common.cancel") : t("common.close")}
-              </Button>
-              <Button onClick={() => void submit()} loading={pending} disabled={Boolean(saved) && !dirty}>
-                {saved ? t("strategies.dialog.saveChanges") : t("strategies.dialog.create")}
-              </Button>
+              {step?.back ? (
+                <Button variant="outline" onClick={single(() => step.back && walk(step.back))}>
+                  <ArrowLeftIcon data-icon="inline-start" />
+                  {t("strategies.wizard.back")}
+                </Button>
+              ) : (
+                <Button variant={saved ? "ghost" : "outline"} onClick={single(requestClose)}>
+                  {atRisk ? t("common.cancel") : t("common.close")}
+                </Button>
+              )}
+              {step?.next ? (
+                <Button onClick={single(() => step.next && walk(step.next))}>
+                  {t("strategies.form.next", { section: t(sectionLabel(step.next, true)) })}
+                  <ArrowRightIcon data-icon="inline-end" />
+                </Button>
+              ) : (
+                <Button onClick={single(() => void submit())} loading={pending} disabled={Boolean(saved) && !dirty}>
+                  {saved ? t("strategies.dialog.saveChanges") : t("strategies.dialog.create")}
+                </Button>
+              )}
             </SettingsFooter>
           ) : null
         }
@@ -379,8 +510,16 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
             <TabsContent value="overview" className="mt-0">
               <StrategyOverview strategy={current} baskets={baskets} previewOpen={previewOpen} onPreviewOpenChange={setPreviewOpen} dirty={dirty} />
             </TabsContent>
-            <TabsContent value="deposit" className="mt-0">
-              {depositWallet ? (
+            <TabsContent value="deposit" className="mt-0 min-h-full content-center data-[state=active]:grid">
+              {current.lanes.length > 0 ? (
+                <LaneDeposits
+                  lanes={current.lanes}
+                  wallets={wallets}
+                  gasTopUp={gasTopUp}
+                  tokens={(on) => laneTokens.get(on) ?? 0}
+                  forwarding={savedDraft?.destMode === "forward" && savedDraft.delivery !== "direct_or_defer"}
+                />
+              ) : depositWallet ? (
                 <DepositAddress
                   wallet={depositWallet}
                   triggerAssets={current.triggerAssets}
@@ -398,40 +537,8 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
             </TabsContent>
           </>
         )}
-        <TabsContent value="settings" className="mt-0">
-          <StrategyFields
-            draft={form}
-            baseline={formBaseline}
-            errors={errors}
-            wallets={wallets}
-            baskets={chainBaskets}
-            chain={chain}
-            otherPercent={otherPercent}
-            stocks={stocks}
-            stockWaits={current?.state.stockWaits ?? []}
-            canChooseAddress={canChooseAddress}
-            canDeriveAddress={canDerive}
-            newAddressChains={newAddressChains}
-            gasTopUp={gasTopUp}
-            onChange={change}
-            notice={
-              <DraftNotice
-                state={draftNoticeState(offer, restored && dirty, autosave.status)}
-                hasSaved={Boolean(saved)}
-                changesRouting={routing}
-                onUse={() => {
-                  if (stored) fillFrom(stored.values);
-                  setOffer(null);
-                }}
-                onDiscard={discardDraft}
-                onKeepMine={autosave.keepMine}
-                onTakeOther={() => {
-                  const other = autosave.takeOther(sanitizeStrategyDraft);
-                  if (other) fillFrom(other.values);
-                }}
-              />
-            }
-          />
+        <TabsContent value="settings" className="mt-0 h-full">
+          <StrategySettingsPanels {...settingsProps} section={settingsSection} onSectionChange={openSection} />
         </TabsContent>
       </StrategyShell>
       <ConfirmDialog
@@ -441,7 +548,7 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
         description={t("strategies.dialog.discardDesc")}
         confirmLabel={t("strategies.dialog.discardConfirm")}
         cancelLabel={t("strategies.dialog.keepEditing")}
-        destructive
+        variant="warning"
         onConfirm={onClose}
       />
       <ConfirmDialog
@@ -451,7 +558,7 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
         description={t("drafts.discardDesc")}
         confirmLabel={t("drafts.discard")}
         cancelLabel={t("strategies.dialog.keepEditing")}
-        destructive
+        variant="warning"
         onConfirm={discardDraft}
       />
     </>

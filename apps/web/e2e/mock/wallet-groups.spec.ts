@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { goTo } from "../support/app.ts";
+import { chooseStrategySection, createStrategy, goTo } from "../support/app.ts";
 import { expect, test } from "../support/fixtures.ts";
 import { t } from "../support/i18n.ts";
 
@@ -61,6 +61,109 @@ test("the Wallets page groups wallets by strategy, then the unassigned ones, the
   });
 });
 
+test("the wallet hierarchy groups key sources and networks, and links to the existing wallet card", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 740 });
+  await page.goto("/wallets");
+  const tree = page.getByRole("region", { name: t("wallets.tree.title"), exact: true });
+  const seed = tree.locator("details").filter({ has: page.getByText(t("wallets.card.sourceSeed"), { exact: true }) });
+  const jump = seed.getByRole("link", { name: t("wallets.tree.open", { wallet: MAIN.label }) });
+  await expect(seed.getByText("Ethereum", { exact: true })).toBeVisible();
+  await expect(jump.locator("xpath=ancestor::li[1]").getByText("m/44'/60'/0'/0/0", { exact: true })).toBeVisible();
+  await expect(seed.getByText("m/44'/501'/0'/0'", { exact: true })).toBeVisible();
+  await expect(seed.getByText("Weekly rotation from ETH and USDC", { exact: true })).toBeVisible();
+  const solanaIcon = tree.getByRole("group", { name: "Solana", exact: true }).locator("legend svg");
+  const paintSources = await solanaIcon.locator('path[fill^="url(#"]').evaluateAll((paths) =>
+    paths.map((path) => {
+      const id = path.getAttribute("fill")?.match(/^url\(#(.+)\)$/)?.[1];
+      const gradient = id ? document.getElementById(id) : null;
+      return gradient !== null && gradient.closest("svg") === path.closest("svg");
+    }),
+  );
+  expect(paintSources).toEqual([true, true, true]);
+  const watch = tree.getByText(t("wallets.tree.watch"), { exact: true });
+  await expect(tree.getByText(CONTROL.label, { exact: true })).toBeHidden();
+  await watch.click();
+  await expect(tree.getByText(CONTROL.label, { exact: true })).toBeVisible();
+  expect(await tree.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
+
+  const main = card(page, "strategies", MAIN.label);
+  const id = await main.getAttribute("id");
+  expect(id).toBeTruthy();
+  await expect(jump).toHaveAttribute("href", `#${id}`);
+  await jump.press("Enter");
+  await expect(main).toBeInViewport();
+});
+
+test("changing the network's primary return wallet updates the hierarchy and leaves strategy deposits assigned", async ({ page }) => {
+  await page.goto("/wallets");
+  const tree = page.getByRole("region", { name: t("wallets.tree.title"), exact: true });
+  const ethereum = tree.getByRole("group", { name: "Ethereum", exact: true });
+  const main = tree.getByRole("link", { name: t("wallets.tree.open", { wallet: MAIN.label }) });
+  const spare = tree.getByRole("link", { name: t("wallets.tree.open", { wallet: SPARE }) });
+  const primary = t("wallets.tree.primaryReturns");
+  const deposits = t("wallets.tree.strategyDeposits");
+
+  async function setPrimary(wallet: string, group: "strategies" | "unassigned") {
+    await card(page, group, wallet)
+      .getByRole("button", { name: t("wallets.card.actions", { label: wallet }) })
+      .click();
+    await page.getByRole("menuitem", { name: t("wallets.card.setPrimary") }).click();
+  }
+
+  await expect(ethereum.getByText(t("wallets.tree.primaryNotSet"), { exact: true })).toBeVisible();
+  await expect(main.getByText(deposits, { exact: true })).toBeVisible();
+  await expect(spare.getByText(deposits, { exact: true })).toHaveCount(0);
+  await setPrimary(MAIN.label, "strategies");
+  await expect(main.getByText(primary, { exact: true })).toBeVisible();
+  await expect(ethereum.getByText(MAIN.label, { exact: true })).toBeVisible();
+
+  await setPrimary(SPARE, "unassigned");
+  await expect(spare.getByText(primary, { exact: true })).toBeVisible();
+  await expect(ethereum.getByText(SPARE, { exact: true })).toBeVisible();
+  await expect(main.getByText(primary, { exact: true })).toHaveCount(0);
+  await expect(main.getByText(deposits, { exact: true })).toBeVisible();
+  await expect(spare.getByText(deposits, { exact: true })).toHaveCount(0);
+  await expect(spare.getByText(t("wallets.card.roleUnassigned"), { exact: true })).toBeVisible();
+});
+
+test("a strategy wallet groups technical details and gives the full address its own actions", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/wallets");
+  const wallet = card(page, "strategies", "Solana deposits");
+  const details = wallet.getByRole("button", { name: t("wallets.card.technical") });
+  const panel = wallet.locator(`[id="${await details.getAttribute("aria-controls")}"]`);
+  await expect(details).toHaveAttribute("aria-expanded", "false");
+  await expect(panel).toBeHidden();
+  await details.press("Enter");
+  await expect(details).toHaveAttribute("aria-expanded", "true");
+  await expect(panel.getByRole("button", { name: t("explorer.copyAddress") })).toBeVisible();
+  await expect(panel.getByRole("link", { name: t("explorer.openAddress") })).toHaveAttribute("href", /solscan\.io\/account\//);
+
+  const source = panel.getByText(t("wallets.card.keyLabel"), { exact: true });
+  const path = panel.getByText(t("wallets.card.pathLabel"), { exact: true });
+  const positions = () =>
+    source.or(path).evaluateAll((nodes) =>
+      nodes.map((node) => {
+        const { x, y } = node.getBoundingClientRect();
+        return { x, y };
+      }),
+    );
+  const [desktopSource, desktopPath] = await positions();
+  expect(desktopPath!.y).toBe(desktopSource!.y);
+  expect(desktopPath!.x).toBeGreaterThan(desktopSource!.x);
+
+  await page.setViewportSize({ width: 360, height: 740 });
+  const [mobileSource, mobilePath] = await positions();
+  expect(mobilePath!.y).toBeGreaterThan(mobileSource!.y);
+  expect(await panel.evaluate((node) => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(0);
+  await panel.getByRole("button", { name: t("wallets.card.reveal") }).click();
+  const reveal = page.getByRole("dialog", { name: t("wallets.reveal.title") });
+  await expect(reveal).toBeVisible();
+  await expect(reveal.getByLabel(t("auth.vault.masterPassword"))).toBeVisible();
+  await expect(reveal.getByRole("button", { name: t("wallets.reveal.show"), exact: true })).toBeDisabled();
+  await expect(reveal.getByLabel(t("wallets.reveal.keyLabel"), { exact: true })).toHaveCount(0);
+});
+
 test("Send all from the unassigned wallet lines up what it holds and offers strategy wallets, with nothing picked for the owner", async ({ page }) => {
   await page.goto("/wallets");
   await card(page, "unassigned", SPARE)
@@ -77,7 +180,7 @@ test("Send all from the unassigned wallet lines up what it holds and offers stra
 
   // Among your own wallets only those strategies use are offered; saved addresses stay. None is picked until the owner does.
   const own = dialog.getByRole("list", { name: t("wallets.transfer.ownWallets") }).getByRole("radio");
-  await expect(own).toHaveCount(2);
+  await expect(own).toHaveCount(3);
   await expect(own.filter({ hasText: MAIN.label })).toHaveAttribute("aria-checked", "false");
   await expect(own.filter({ hasText: MIX })).toHaveAttribute("aria-checked", "false");
   await expect(dialog.getByRole("list", { name: t("wallets.transfer.addressBook") }).getByRole("radio")).toHaveCount(2);
@@ -173,7 +276,7 @@ test("attach: a strategy with history keeps its address; a new strategy can star
     const dialog = page.getByRole("dialog", { name: t("wallets.attach.title", { label: SPARE }) });
     const strategies = dialog.getByRole("radiogroup", { name: t("wallets.attach.strategy") });
     // Only the strategies on the wallet's own network.
-    await expect(strategies.getByRole("radio")).toHaveCount(3);
+    await expect(strategies.getByRole("radio")).toHaveCount(4);
     await expect(strategies.getByRole("radio", { name: new RegExp(`^${MIX}`) })).toBeVisible();
     await strategies.getByRole("radio", { name: new RegExp(`^${MIX}`) }).click();
     await dialog.getByRole("button", { name: t("wallets.attach.submit") }).click();
@@ -184,16 +287,19 @@ test("attach: a strategy with history keeps its address; a new strategy can star
 
   await test.step("the new strategy opens on the unassigned address and takes it", async () => {
     const dialog = page.getByRole("dialog", { name: t("strategies.dialog.newTitle") });
-    await expect(dialog.getByRole("combobox", { name: t("strategies.source.wallet") })).toHaveText(SPARE);
     await dialog.getByRole("textbox", { name: t("strategies.advanced.name") }).fill("E2E on the spare address");
+    await chooseStrategySection(dialog, "source");
+    await expect(dialog.getByRole("combobox", { name: t("strategies.source.wallet") })).toHaveText(SPARE);
+    await chooseStrategySection(dialog, "allocation");
     await dialog.getByRole("combobox", { name: new RegExp(`^${t("strategies.allocation.basket")}`) }).click();
     await page.getByRole("option", { name: "DeFi core" }).click();
     // Purchases go to an address the owner picks; this one keeps them in the wallet instead.
+    await chooseStrategySection(dialog, "destination");
     await dialog
       .getByRole("radiogroup", { name: t("strategies.destination.aria") })
       .getByRole("radio", { name: t("strategies.destination.holdShort") })
       .click();
-    await dialog.getByRole("button", { name: t("strategies.dialog.create") }).click();
+    await createStrategy(dialog);
     await expect(page.getByText(t("strategies.dialog.created"))).toBeVisible();
     await page.keyboard.press("Escape");
   });

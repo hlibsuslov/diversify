@@ -1,6 +1,7 @@
 import { CHAINS, ProviderSettingsUpdate, ProviderSettingsView, ProviderTestRequest, ProviderTestResult, type ChainKey } from "@diversify/shared";
 import type { App } from "../app.ts";
 import { loadConfig } from "../config.ts";
+import { KEY_PROVIDERS, type KeyField, keyProvider } from "../engine/key-providers.ts";
 import { RPC_CHAINS, applyProviderSettings, maskKey, maskUrl, providerSettings, saveProviderSettings, validRpcUrl } from "../engine/providers.ts";
 import { redactSecrets } from "../lib/redact.ts";
 import { HttpError, requireOwner, type ZodApi } from "./http.ts";
@@ -9,40 +10,9 @@ import { HttpError, requireOwner, type ZodApi } from "./http.ts";
  * The provider settings of this installation (engine/providers.ts), for the owner to enter and check in the panel:
  *
  *   GET  /api/providers        what each setting is for, where its value comes from (environment, panel, default), masked
- *   PUT  /api/providers        save (owner only); takes effect at the next start
+ *   PUT  /api/providers        save (owner only); each setting says whether it applies at once or at the next start
  *   POST /api/providers/test   one request to the provider with the given or the configured value (owner only); nothing is saved
  */
-
-const KEYS = {
-  jupiter: {
-    field: "jupiterApiKey" as const,
-    label: "Jupiter API key",
-    purpose: "Solana swap quotes and routes. Without a key: one request every 2 s; with the free key: one a second.",
-    freeTier: "Free tier available",
-    getItAt: "https://portal.jup.ag",
-  },
-  uniswap: {
-    field: "uniswapApiKey" as const,
-    label: "Uniswap Trading API key",
-    purpose: "Ethereum and BNB Chain swap quotes from Uniswap's router. Quotes are read-only until the Uniswap venue is turned on in Settings.",
-    freeTier: "Free developer key",
-    getItAt: "https://developers.uniswap.org/dashboard",
-  },
-  pyth: {
-    field: "pythApiKey" as const,
-    label: "Pyth (Hermes) API key",
-    purpose: "A second reference price for tokenized stocks, besides the issuer's.",
-    freeTier: "Key on request",
-    getItAt: "https://docs.pyth.network/price-feeds",
-  },
-  coingecko: {
-    field: "coingeckoApiKey" as const,
-    label: "CoinGecko demo key",
-    purpose: "Market-cap ranking of the trusted crypto universe; the keyless limits are enough for the daily sync.",
-    freeTier: "Free demo key",
-    getItAt: "https://www.coingecko.com/en/api",
-  },
-};
 
 export function registerProviderRoutes(r: ZodApi, app: App): void {
   // The environment as it is, to tell what it set apart from what the panel saved.
@@ -68,13 +38,14 @@ export function registerProviderRoutes(r: ZodApi, app: App): void {
         freeTier: "Public endpoints work (rate-limited); free tiers of RPC providers are steadier",
         getItAt: "Any Solana/EVM RPC provider of your choice",
         effect: `DIVERSIFY_RPC_${chain.toUpperCase().replace("-", "_")}`,
+        applies: "now" as const,
       };
     });
-    const keyItems = Object.entries(KEYS).map(([id, k]) => {
+    const keyItems = KEY_PROVIDERS.map((k) => {
       const fromEnv = e.fromEnv[k.field];
       const value = fromEnv ? e[k.field] : saved[k.field];
       return {
-        id,
+        id: k.id,
         kind: "key" as const,
         label: k.label,
         purpose: k.purpose,
@@ -83,13 +54,16 @@ export function registerProviderRoutes(r: ZodApi, app: App): void {
         required: false,
         freeTier: k.freeTier,
         getItAt: k.getItAt,
-        effect: `DIVERSIFY_${k.field.replace(/[A-Z]/g, (c) => `_${c}`).toUpperCase()}`,
+        effect: k.env,
+        applies: k.applies === "restart" ? ("restart" as const) : ("now" as const),
+        unlocks: { role: k.unlocks.role, chains: [...k.unlocks.chains] },
+        ...("venue" in k && { venue: k.venue }),
       };
     });
-    // What the engine runs with now, against what it would start with: saved changes wait for a restart.
+    // What the engine runs with now, against what it would start with: only a key read at start can differ (the others are handed over on save).
     const running = app.config;
     const wouldRun = applyProviderSettings(e, app.store);
-    const restartRequired = wouldRun.pythApiKey !== running.pythApiKey || wouldRun.coingeckoApiKey !== running.coingeckoApiKey;
+    const restartRequired = KEY_PROVIDERS.some((k) => k.applies === "restart" && wouldRun[k.field] !== running[k.field]);
     return { items: [...rpcItems, ...keyItems], restartRequired };
   };
 
@@ -104,8 +78,15 @@ export function registerProviderRoutes(r: ZodApi, app: App): void {
       if (bad) throw new HttpError(400, "bad_url", "An RPC endpoint must be an http(s) or wss URL");
       rpc[chain as ChainKey] = urls.map((u) => u.trim());
     }
-    const { rpc: _rpc, ...keys } = req.body;
-    saveProviderSettings(app.store, keys);
+    // A key goes by its provider's id (`keys`) or by its field (the four older ones): either way it ends up as one patch of fields.
+    const { rpc: _rpc, keys: byId = {}, ...byField } = req.body;
+    const patch: Partial<Record<KeyField, string | null>> = { ...byField };
+    for (const [id, value] of Object.entries(byId)) {
+      const provider = keyProvider(id);
+      if (!provider) throw new HttpError(400, "bad_provider", `Unknown provider ${id}`);
+      patch[provider.field] = value;
+    }
+    saveProviderSettings(app.store, patch);
     // RPC endpoints go to the owner's data sources and apply at once (the chain's driver is rebuilt), as Settings › Data sources does.
     if (Object.keys(rpc).length) {
       const sources = app.store.getSettings().sources;
@@ -117,23 +98,21 @@ export function registerProviderRoutes(r: ZodApi, app: App): void {
       }
       app.store.updateSettings({ sources: { ...sources, rpc: next } });
     }
-    // The Jupiter key applies at once too: the running configuration takes it and the Solana driver is rebuilt with it.
-    if ("jupiterApiKey" in keys) {
-      const e2 = env();
-      app.config.jupiterApiKey = e2.fromEnv.jupiterApiKey ? e2.jupiterApiKey : (providerSettings(app.store).jupiterApiKey ?? e2.jupiterApiKey);
-      for (const c of RPC_CHAINS) if (CHAINS[c].kind === "solana") app.chains.reset(c);
-    }
-    // So does the Uniswap key: the EVM drivers are rebuilt with it.
-    if ("uniswapApiKey" in keys) {
-      const e2 = env();
-      app.config.uniswapApiKey = e2.fromEnv.uniswapApiKey ? e2.uniswapApiKey : (providerSettings(app.store).uniswapApiKey ?? e2.uniswapApiKey);
-      for (const c of RPC_CHAINS) if (CHAINS[c].kind === "evm") app.chains.reset(c);
+    // A key that applies at once: the running configuration takes the value (the environment's, else the one just saved), then the provider hands it to what uses it.
+    const touched = KEY_PROVIDERS.filter((k) => k.field in patch);
+    if (touched.some((k) => k.applies !== "restart")) {
+      const next = applyProviderSettings(env(), app.store);
+      for (const k of touched) {
+        if (k.applies === "restart") continue;
+        app.config[k.field] = next[k.field];
+        k.applies(app);
+      }
     }
     // The values themselves never reach the log.
     app.bus.log(
       "warn",
       "security.providers",
-      `Provider settings changed: ${[...Object.keys(rpc).map((c) => `rpc:${c}`), ...["jupiterApiKey", "uniswapApiKey", "pythApiKey", "coingeckoApiKey"].filter((k) => k in req.body)].join(", ")}`,
+      `Provider settings changed: ${[...Object.keys(rpc).map((c) => `rpc:${c}`), ...touched.map((k) => k.field)].join(", ")}`,
     );
     return view();
   });
@@ -185,46 +164,12 @@ export function registerProviderRoutes(r: ZodApi, app: App): void {
       }
       return { id, ok: results.length > 0 && results.every((r) => r.ok), results };
     }
-    const k = KEYS[id as keyof typeof KEYS];
+    const k = keyProvider(id);
     if (!k) throw new HttpError(400, "bad_provider", `Unknown provider ${id}`);
     const key = req.body.value ?? (e.fromEnv[k.field] ? e[k.field] : saved[k.field]);
     if (!key) throw new HttpError(400, "not_set", `${k.label} is not set`, "Enter a key to test it.");
-    const result =
-      id === "jupiter"
-        ? await timed("api.jup.ag", () =>
-            fetch(
-              "https://api.jup.ag/swap/v1/quote?inputMint=So11111111111111111111111111111111111111112&outputMint=EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v&amount=1000000",
-              {
-                headers: { "x-api-key": key },
-                signal: signal(),
-              },
-            ),
-          )
-        : id === "uniswap"
-          ? await timed("trade-api.gateway.uniswap.org", () =>
-              fetch("https://trade-api.gateway.uniswap.org/v1/quote", {
-                method: "POST",
-                headers: { "x-api-key": key, "content-type": "application/json" },
-                // A small price-only quote: the key is checked by the answer (a bad one is refused before any route is looked for).
-                body: JSON.stringify({
-                  type: "EXACT_INPUT",
-                  amount: "1000000000000000",
-                  tokenInChainId: 1,
-                  tokenOutChainId: 1,
-                  tokenIn: "0x0000000000000000000000000000000000000000",
-                  tokenOut: "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48",
-                }),
-                signal: signal(),
-              }),
-            )
-          : id === "pyth"
-            ? await timed("hermes", () =>
-                fetch(`${e.pythUrl ?? "https://pyth.dourolabs.app/hermes"}/v2/price_feeds?query=AAPL&asset_type=equity`, {
-                  headers: { authorization: `Bearer ${key}` },
-                  signal: signal(),
-                }),
-              )
-            : await timed("coingecko", () => fetch("https://api.coingecko.com/api/v3/ping", { headers: { "x-cg-demo-api-key": key }, signal: signal() }));
+    const probe = k.probe(key, { pythUrl: e.pythUrl });
+    const result = await timed(probe.target, () => fetch(probe.url, { ...probe.init, signal: signal() }));
     return { id, ok: result.ok, results: [result] };
   });
 }

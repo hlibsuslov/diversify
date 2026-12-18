@@ -1,7 +1,21 @@
 import { expect, test } from "../support/fixtures.ts";
+import { t, tPattern } from "../support/i18n.ts";
 
 // Every page column is centered on the axis of the header tabs: a page narrower than the frame never hugs the left edge.
 const PAGES = ["/", "/strategies", "/wallets", "/wallets/destinations", "/wallets/security", "/settings", "/settings/advanced", "/help", "/help/rpc"];
+
+test("the shared header keeps just the privacy and account buttons at desktop and phone widths", async ({ page }) => {
+  const header = page.getByRole("banner");
+  const privacy = header.getByRole("button", { name: t("privacy.hide") });
+  const account = header.getByRole("button", { name: tPattern("account.menuLabel") });
+  for (const width of [1440, 360]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto("/settings");
+    await expect(privacy).toBeInViewport();
+    await expect(account).toBeInViewport();
+    await expect(header.getByRole("button").or(header.getByRole("status"))).toHaveCount(2);
+  }
+});
 
 for (const width of [1440, 1920]) {
   test(`at ${width}px every page column is centered`, async ({ page }) => {

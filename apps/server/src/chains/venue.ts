@@ -1,8 +1,8 @@
 import type { SwapQuote } from "./types.ts";
 
 /**
- * Execution venues beyond a chain's pinned route (Jupiter's /order on Solana, the Uniswap Trading API on Ethereum and BNB Chain): the
- * owner's setting for one, where a venue says why it was not used, and how its quote is weighed against the pinned route's.
+ * Execution venues beyond a chain's pinned route (Jupiter's /order on Solana, the Uniswap Trading API and KyberSwap on Ethereum and BNB
+ * Chain): the owner's setting for one, where a venue says why it was not used, and how its quote is weighed against the pinned route's.
  */
 
 export interface VenueSetting {
@@ -14,21 +14,47 @@ export type VenueLog = (level: "info" | "warn", code: string, message: string, d
 
 export const VENUE_OFF: VenueSetting = { enabled: false, minAdvantageBps: 0 };
 
+/**
+ * A venue could not answer (an outage, a timeout, a rate limit): not a statement about the token. When the pinned route has nothing either,
+ * this is what the buy fails with, so it is retried later and a measurement reads "not measured" instead of "no route".
+ */
+export class VenueUnavailableError extends Error {
+  constructor(message: string, options?: ErrorOptions) {
+    super(message, options);
+    this.name = "VenueUnavailableError";
+  }
+}
+
 /** `candidate` pays more than `base` by at least `marginBps` of `base` (never equal output, even at a margin of zero). */
 export function beatsBy(candidate: bigint, base: bigint, marginBps: number): boolean {
   return candidate > base && candidate * 10_000n >= base * BigInt(10_000 + marginBps);
 }
 
 /**
- * The quote to buy through when a venue was asked alongside the pinned route. The venue's quote needs the margin; when the pinned route
- * could not quote at all (an Ondo token Metis cannot route) any quote of the venue will do; when neither can, the pinned route's own error
- * is the one to raise, since that is what every other caller of the pinned route would have seen.
+ * The quote to buy through when venues were asked alongside the pinned route. A venue's quote needs its margin; when the pinned route could
+ * not quote at all (an Ondo token Metis cannot route) any quote of a venue will do; among the venues' quotes that qualify the one paying most
+ * wins (the earlier venue on a tie). When nothing qualifies the pinned route's own error is the one to raise, since that is what every other
+ * caller of the pinned route would have seen, unless a venue was merely unavailable: then that is the error, because the token may well be
+ * buyable and nothing has proved otherwise.
  */
-export function chooseQuote(pinned: PromiseSettledResult<SwapQuote>, venue: PromiseSettledResult<SwapQuote | null>, marginBps: number): SwapQuote {
-  const alternative = venue.status === "fulfilled" ? venue.value : null;
+export function chooseAmong(
+  pinned: PromiseSettledResult<SwapQuote>,
+  venues: { result: PromiseSettledResult<SwapQuote | null>; marginBps: number }[],
+): SwapQuote {
+  const quotes = venues.flatMap((v) => (v.result.status === "fulfilled" && v.result.value ? [{ quote: v.result.value, marginBps: v.marginBps }] : []));
   if (pinned.status === "rejected") {
-    if (!alternative) throw pinned.reason;
-    return alternative;
+    const best = quotes.reduce<SwapQuote | null>((b, q) => (b === null || q.quote.expectedOut > b.expectedOut ? q.quote : b), null);
+    if (best) return best;
+    const unavailable = venues.find((v) => v.result.status === "rejected" && v.result.reason instanceof VenueUnavailableError);
+    throw unavailable && unavailable.result.status === "rejected" ? unavailable.result.reason : pinned.reason;
   }
-  return alternative && beatsBy(alternative.expectedOut, pinned.value.expectedOut, marginBps) ? alternative : pinned.value;
+  let best = pinned.value;
+  for (const { quote, marginBps } of quotes)
+    if (beatsBy(quote.expectedOut, pinned.value.expectedOut, marginBps) && quote.expectedOut > best.expectedOut) best = quote;
+  return best;
+}
+
+/** One venue beside the pinned route: see chooseAmong. */
+export function chooseQuote(pinned: PromiseSettledResult<SwapQuote>, venue: PromiseSettledResult<SwapQuote | null>, marginBps: number): SwapQuote {
+  return chooseAmong(pinned, [{ result: venue, marginBps }]);
 }

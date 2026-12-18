@@ -1,6 +1,6 @@
-import { CASH, type Basket, type Strategy } from "@diversify/shared";
+import { CASH, itemChain, type Basket, type Strategy } from "@diversify/shared";
 import { Badge } from "@/components/ui/badge";
-import { useTokensByAddress } from "@/hooks/use-tokens";
+import { useTokensOnChains } from "@/hooks/use-tokens";
 import { useT } from "@/lib/i18n";
 import { isStock } from "@/lib/stocks";
 import { cn } from "@/lib/utils";
@@ -14,8 +14,8 @@ import { stockWaitLine } from "./policy-model";
  */
 export function StockPolicyLine({ strategy: s, baskets, className }: { strategy: Strategy; baskets: Basket[]; className?: string }) {
   const t = useT();
-  const addresses = (activeBasketOf(s, baskets)?.items ?? []).map((i) => i.token).filter((token) => token !== CASH);
-  const tokens = useTokensByAddress(s.chain, addresses);
+  const basket = activeBasketOf(s, baskets);
+  const tokens = useTokensOnChains((basket?.items ?? []).filter((i) => i.token !== CASH).map((i) => ({ chain: itemChain(i, basket!), address: i.token })));
   // Absent from a server that predates the field.
   const waits = s.state.stockWaits ?? [];
   if (waits.length === 0 && !tokens.some(isStock)) return null;

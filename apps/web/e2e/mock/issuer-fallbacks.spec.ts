@@ -12,8 +12,7 @@ test("a stock row offers the same share from other issuers as fallbacks, and one
     .first()
     .click();
   const dialog = page.getByRole("dialog", { name: t("baskets.dialog.newTitle") });
-  await dialog.getByRole("combobox", { name: t("baskets.dialog.chain") }).click();
-  await page.getByRole("option", { name: "BNB Chain" }).click();
+  await dialog.getByRole("radio", { name: "BNB Chain" }).click();
   const row = basketRow(dialog, 1);
   await pickToken(page, row, "NVDAx");
 

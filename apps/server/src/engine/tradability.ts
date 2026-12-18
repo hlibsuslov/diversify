@@ -1,6 +1,6 @@
 import { CHAIN_STABLES, CHAINS, normalizeAsset, type ChainKey, type Tradability, type TradabilityStatus } from "@diversify/shared";
 import type { ChainRegistry } from "../chains/registry.ts";
-import type { ReadOnlyQuote, SwapQuote } from "../chains/types.ts";
+import type { ChainDriver, ReadOnlyQuote, SwapQuote } from "../chains/types.ts";
 import type { Store } from "../db/store.ts";
 import type { TokenCatalog } from "../tokens/catalog.ts";
 import { errorMessage } from "../chains/registry.ts";
@@ -28,11 +28,14 @@ export class NotInCatalogError extends Error {
  */
 const YIELD_MAX_MS = 120_000;
 const YIELD_STEP_MS = 3_000;
+/** A real buy is due: pending and due now, or being quoted or simulated. */
+export function buysDue(store: Store): boolean {
+  return store.executionsByStatus(["pending", "quoted", "simulated"]).some((e) => e.status !== "pending" || e.nextAttemptAt <= Date.now());
+}
 async function yieldToBuys(store: Store): Promise<void> {
   const until = Date.now() + YIELD_MAX_MS;
   while (Date.now() < until) {
-    const due = store.executionsByStatus(["pending", "quoted", "simulated"]).some((e) => e.status !== "pending" || e.nextAttemptAt <= Date.now());
-    if (!due) return;
+    if (!buysDue(store)) return;
     await new Promise((resolve) => setTimeout(resolve, YIELD_STEP_MS));
   }
 }
@@ -75,6 +78,92 @@ function statusOfFailure(err: unknown, side: "buy" | "sell"): { status: Tradabil
   return { status: "UNKNOWN", reason: message };
 }
 
+/**
+ * How a pot in each other stablecoin of the chain reaches a stock at one size: a quote straight to it and, where the chain has a hub for
+ * stocks (Solana: USDC), one through the hub (stablecoin → hub → stock). Each is weighed against the buy from the quote asset
+ * (`reference`, what the assessment's status is decided on); the larger output of a stablecoin's two is its best. Stablecoins are taken
+ * at $1 each, which is what the engine prices them at.
+ */
+export async function stockPaths(
+  driver: ChainDriver,
+  deps: { store: Store; catalog: TokenCatalog },
+  chain: ChainKey,
+  quoteAsset: string,
+  token: string,
+  usd: number,
+  reference: bigint,
+  wallet: string,
+): Promise<NonNullable<Size["paths"]>> {
+  const out: NonNullable<Size["paths"]> = [];
+  const costPct = (amount: bigint | null) => (amount === null || reference <= 0n ? null : Math.round((1 - Number(amount) / Number(reference)) * 10_000) / 100);
+  for (const stable of CHAIN_STABLES[chain]) {
+    const from = normalizeAsset(chain, stable.address);
+    if (from === quoteAsset) continue;
+    const decimals = await deps.catalog.decimals(chain, from).catch(() => null);
+    if (decimals === null) continue;
+    const amountIn = BigInt(Math.floor(usd * 10 ** decimals));
+    const mine: NonNullable<Size["paths"]> = [];
+    try {
+      const direct = await driver.quote({ assetIn: from, assetOut: token, amountIn, slippageBps: 100, wallet });
+      mine.push({
+        from,
+        fromSymbol: stable.symbol,
+        route: "direct",
+        hub: null,
+        amountOut: direct.expectedOut.toString(),
+        costPct: costPct(direct.expectedOut),
+        best: false,
+        error: null,
+      });
+    } catch (err) {
+      mine.push({
+        from,
+        fromSymbol: stable.symbol,
+        route: "direct",
+        hub: null,
+        amountOut: null,
+        costPct: null,
+        best: false,
+        error: errorMessage(err).slice(0, 200),
+      });
+    }
+    const hub = driver.stockHub?.(from) ?? null;
+    if (hub && hub.asset !== token) {
+      try {
+        await yieldToBuys(deps.store);
+        const toHub = await driver.quote({ assetIn: from, assetOut: hub.asset, amountIn, slippageBps: 100, wallet });
+        const viaHub = await driver.quote({ assetIn: hub.asset, assetOut: token, amountIn: toHub.expectedOut, slippageBps: 100, wallet });
+        mine.push({
+          from,
+          fromSymbol: stable.symbol,
+          route: "via_hub",
+          hub: hub.asset,
+          amountOut: viaHub.expectedOut.toString(),
+          costPct: costPct(viaHub.expectedOut),
+          best: false,
+          error: null,
+        });
+      } catch (err) {
+        mine.push({
+          from,
+          fromSymbol: stable.symbol,
+          route: "via_hub",
+          hub: hub.asset,
+          amountOut: null,
+          costPct: null,
+          best: false,
+          error: errorMessage(err).slice(0, 200),
+        });
+      }
+    }
+    const quoted = mine.filter((p) => p.amountOut !== null);
+    const best = quoted.reduce<(typeof mine)[number] | null>((b, p) => (b === null || BigInt(p.amountOut!) > BigInt(b.amountOut!) ? p : b), null);
+    if (best) best.best = true;
+    out.push(...mine);
+  }
+  return out;
+}
+
 export async function assessTradability(
   deps: { store: Store; chains: ChainRegistry; catalog: TokenCatalog },
   i: { chain: ChainKey; token: string; sizesUsd?: number[]; maxImpactBps?: number },
@@ -97,7 +186,16 @@ export async function assessTradability(
 
   for (const usd of [...(i.sizesUsd ?? DEFAULT_SIZES_USD)].sort((a, b) => a - b)) {
     const amountIn = BigInt(Math.floor(usd * 10 ** stableDecimals));
-    const base = { usd, amountIn: amountIn.toString(), buy: null, sell: null, alternatives: [], roundTripCostPct: null, referenceDeviationPct: null };
+    const base = {
+      usd,
+      amountIn: amountIn.toString(),
+      buy: null,
+      sell: null,
+      alternatives: [],
+      roundTripCostPct: null,
+      referenceDeviationPct: null,
+      paths: [] as NonNullable<Size["paths"]>,
+    };
     if (amountIn <= 0n) {
       sizes.push({ ...base, status: "UNKNOWN", reason: "below the stablecoin's smallest unit" });
       continue;
@@ -108,10 +206,14 @@ export async function assessTradability(
     }
     await yieldToBuys(deps.store);
     // Optional and read-only: a venue that fails here costs its own line, never the assessment.
+    const unreachable: string[] = [];
     const alternatives = driver.readOnlyQuotes
       ? await driver
           .readOnlyQuotes({ assetIn: quoteAsset, assetOut: token, amountIn })
-          .then((qs) => qs.map(readOnlyVenue))
+          .then((qs) => {
+            unreachable.push(...qs.filter((q) => q.unavailable).map((q) => q.source));
+            return qs.map(readOnlyVenue);
+          })
           .catch((err: unknown) => [
             { source: "read-only", router: null, executable: false, amountOut: null, priceImpactBps: null, error: errorMessage(err).slice(0, 200) },
           ])
@@ -122,6 +224,11 @@ export async function assessTradability(
     } catch (err) {
       const f = statusOfFailure(err, "buy");
       const better = alternatives.find((a) => a.amountOut !== null);
+      // The pinned route has none, and a venue that might have one could not be reached: nothing is known about this size, which is not "no route".
+      if (f.status === "NO_BUY_ROUTE" && !better && unreachable.length > 0) {
+        sizes.push({ ...base, alternatives, status: "PROVIDER_UNAVAILABLE", reason: `${f.reason}; ${unreachable.join(", ")} could not be reached` });
+        continue;
+      }
       sizes.push({
         ...base,
         alternatives,
@@ -178,8 +285,11 @@ export async function assessTradability(
       status = /closed|session/i.test(referenceNote) ? "MARKET_CLOSED" : "REFERENCE_PRICE_UNAVAILABLE";
       reason = referenceNote;
     }
+    // A stock bought from the chain's other stablecoins: straight, or through the hub (engine/conversion.ts), as the engine would choose.
+    const paths = meta?.assetClass === "stock" ? await stockPaths(driver, deps, i.chain, quoteAsset, token, usd, buy.expectedOut, wallet) : [];
     sizes.push({
       ...base,
+      paths,
       buy: venueOf(buy, true),
       sell: sell ? venueOf(sell, true) : null,
       alternatives,

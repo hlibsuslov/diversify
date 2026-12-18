@@ -1,3 +1,4 @@
+import { chooseStrategySection } from "../support/app.ts";
 import { expect, test } from "../support/fixtures.ts";
 import { t } from "../support/i18n.ts";
 
@@ -8,8 +9,7 @@ test("fee policy: each buy by default; the whole batch adds the per-buy cap, whi
     .first()
     .click();
   const dialog = page.getByRole("dialog", { name: t("strategies.dialog.newTitle") });
-  await dialog.getByRole("button", { name: new RegExp(`^${t("strategies.advanced.title")}`) }).click();
-  await dialog.getByRole("button", { name: new RegExp(`^${t("strategies.advanced.costs")}`) }).click();
+  await chooseStrategySection(dialog, "costs");
 
   await dialog.getByRole("textbox", { name: new RegExp(`^${t("strategies.costs.maxFee")}`) }).fill("2");
   const policy = dialog.getByRole("combobox", { name: t("strategies.costs.feePolicy") });

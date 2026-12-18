@@ -1,4 +1,4 @@
-import { useState, type KeyboardEvent, type ReactNode } from "react";
+import { useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { cn } from "@/lib/utils";
 
 /**
@@ -9,6 +9,21 @@ import { cn } from "@/lib/utils";
 
 const HEIGHT = 64;
 const INSET = 4;
+
+function plotX(index: number, count: number) {
+  return count === 1 ? 50 : (index / (count - 1)) * 100;
+}
+
+/** Keep the marker on the line between days, while the tooltip rounds to an actual sample. */
+function paintGuide(chart: HTMLElement, points: number[], fraction: number) {
+  const position = fraction * (points.length - 1);
+  const before = Math.floor(position);
+  const from = points[before] ?? HEIGHT / 2;
+  const to = points[before + 1] ?? from;
+  const y = from + (to - from) * (position - before);
+  chart.style.setProperty("--trend-x", `${plotX(position, points.length)}%`);
+  chart.style.setProperty("--trend-y", `${(y / HEIGHT) * 100}%`);
+}
 
 /**
  * A line with a faint area under it. Hover, touch or focus it to read a point (the arrow keys, Home and End move along
@@ -27,57 +42,90 @@ export function TrendLine({
   describe: (index: number) => string;
   className?: string;
 }) {
+  const chart = useRef<HTMLDivElement>(null);
+  const position = useRef<number | null>(null);
   const [active, setActive] = useState<number | null>(null);
   const [spoken, setSpoken] = useState("");
+  const { points, line } = useMemo(() => {
+    const lo = Math.min(...values);
+    const span = Math.max(...values) - lo;
+    const plot = HEIGHT - INSET * 2;
+    // A flat line sits in the middle of the chart.
+    const points = values.map((v) => (span === 0 ? HEIGHT / 2 : INSET + (1 - (v - lo) / span) * plot));
+    const line = points.map((y, i) => `${i === 0 ? "M" : "L"} ${plotX(i, points.length)} ${y}`).join(" ");
+    return { points, line };
+  }, [values]);
+  useLayoutEffect(() => {
+    if (chart.current && position.current !== null && points.length > 0) paintGuide(chart.current, points, position.current);
+  }, [points]);
+
   const n = values.length;
   if (n === 0) return null;
 
-  const lo = Math.min(...values);
-  const span = Math.max(...values) - lo;
-  const plot = HEIGHT - INSET * 2;
-  // A flat line sits in the middle rather than on the floor, so "nothing changed" does not read as "nothing".
-  const yOf = (v: number) => (span === 0 ? HEIGHT / 2 : INSET + (1 - (v - lo) / span) * plot);
-  const xOf = (i: number) => (n === 1 ? 50 : (i / (n - 1)) * 100);
-  const line = values.map((v, i) => `${i === 0 ? "M" : "L"} ${xOf(i).toFixed(2)} ${yOf(v).toFixed(2)}`).join(" ");
   const area = `${line} L 100 ${HEIGHT} L 0 ${HEIGHT} Z`;
-
-  const shown = active ?? n - 1;
-  const left = xOf(shown);
-  const top = (yOf(values[shown] ?? 0) / HEIGHT) * 100;
-
-  const pick = (clientX: number, rect: DOMRect) => {
-    if (rect.width === 0) return;
-    setActive(Math.round(Math.min(1, Math.max(0, (clientX - rect.left) / rect.width)) * (n - 1)));
+  const show = (element: HTMLDivElement, fraction: number) => {
+    position.current = fraction;
+    paintGuide(element, points, fraction);
+    setActive(Math.round(fraction * (n - 1)));
   };
-  const move = (next: number) => {
+  const pick = (element: HTMLDivElement, clientX: number) => {
+    const rect = element.getBoundingClientRect();
+    if (rect.width === 0) return;
+    show(element, Math.min(1, Math.max(0, (clientX - rect.left) / rect.width)));
+  };
+  const dismiss = () => {
+    position.current = null;
+    chart.current?.style.removeProperty("--trend-x");
+    chart.current?.style.removeProperty("--trend-y");
+    setActive(null);
+    setSpoken("");
+  };
+  const move = (element: HTMLDivElement, next: number) => {
     const i = Math.min(n - 1, Math.max(0, next));
-    setActive(i);
+    show(element, n === 1 ? 0.5 : i / (n - 1));
     setSpoken(describe(i));
   };
-  const onKeyDown = (e: KeyboardEvent) => {
+  const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    delete e.currentTarget.dataset.pointerFocus;
     const at = active ?? n - 1;
     const step = { ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1 }[e.key];
-    if (step !== undefined) move(at + step);
-    else if (e.key === "Home") move(0);
-    else if (e.key === "End") move(n - 1);
+    if (step !== undefined) move(e.currentTarget, at + step);
+    else if (e.key === "Home") move(e.currentTarget, 0);
+    else if (e.key === "End") move(e.currentTarget, n - 1);
+    else if (e.key === "Escape" && active !== null) dismiss();
     else return;
     e.preventDefault();
   };
 
   return (
     <div
+      ref={chart}
       role="img"
       aria-label={summary}
       // biome-ignore lint/a11y/noNoninteractiveTabindex: the chart is read point by point with the arrow keys.
       tabIndex={0}
-      className={cn("group/trend relative w-full touch-pan-y rounded-md outline-none focus-visible:ring-3 focus-visible:ring-ring/50", className)}
+      className={cn(
+        "relative w-full touch-pan-y cursor-crosshair rounded-md outline-none focus-visible:not-data-[pointer-focus]:ring-3 focus-visible:ring-ring/50",
+        className,
+      )}
       style={{ height: HEIGHT }}
-      onPointerDown={(e) => pick(e.clientX, e.currentTarget.getBoundingClientRect())}
-      onPointerMove={(e) => pick(e.clientX, e.currentTarget.getBoundingClientRect())}
-      onPointerLeave={() => setActive(null)}
-      onPointerUp={(e) => e.pointerType !== "mouse" && setActive(null)}
-      onFocus={() => setActive((a) => a ?? n - 1)}
-      onBlur={() => setActive(null)}
+      onPointerDown={(e) => {
+        e.currentTarget.dataset.pointerFocus = "";
+        if (e.pointerType === "touch") e.currentTarget.focus({ preventScroll: true });
+        pick(e.currentTarget, e.clientX);
+      }}
+      onPointerMove={(e) => pick(e.currentTarget, e.clientX)}
+      onPointerLeave={(e) => {
+        if (e.pointerType !== "touch") dismiss();
+      }}
+      onPointerCancel={dismiss}
+      onFocus={(e) => {
+        if (position.current === null) show(e.currentTarget, 1);
+      }}
+      onBlur={(e) => {
+        delete e.currentTarget.dataset.pointerFocus;
+        dismiss();
+      }}
       onKeyDown={onKeyDown}
     >
       <svg width="100%" height={HEIGHT} viewBox={`0 0 100 ${HEIGHT}`} preserveAspectRatio="none" aria-hidden="true" className="block overflow-visible">
@@ -93,24 +141,25 @@ export function TrendLine({
         />
       </svg>
       {active !== null && (
-        <span aria-hidden="true" className="pointer-events-none absolute inset-y-0 w-px -translate-x-1/2 bg-chart-1/30" style={{ left: `${left}%` }} />
+        <span aria-hidden="true" className="pointer-events-none absolute inset-y-0 left-(--trend-x) border-l border-chart-1/50 border-dashed" />
       )}
       <span
+        data-slot="trend-marker"
         aria-hidden="true"
-        className="pointer-events-none absolute size-2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-chart-1 ring-2 ring-card motion-safe:transition-[left,top] motion-safe:duration-150"
-        style={{ left: `${left}%`, top: `${top}%` }}
+        className="pointer-events-none absolute size-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-chart-1 ring-2 ring-card"
+        style={{
+          left: `var(--trend-x, ${plotX(n - 1, n)}%)`,
+          top: `var(--trend-y, ${((points[n - 1] ?? HEIGHT / 2) / HEIGHT) * 100}%)`,
+        }}
       />
       {active !== null && (
         <div
+          data-slot="trend-tooltip"
           aria-hidden="true"
-          className={cn(
-            "pointer-events-none absolute top-1/2 z-10 w-max -translate-y-1/2 rounded-lg border bg-popover px-2.5 py-1.5 text-xs text-popover-foreground shadow-md",
-            // Beside the guide, inside the chart: it never covers the figures around it.
-            left > 55 ? "-translate-x-[calc(100%+0.75rem)]" : "translate-x-3",
-          )}
-          style={{ left: `${left}%` }}
+          className="pointer-events-none absolute top-full z-10 mt-2 w-44 max-w-full -translate-x-1/2 rounded-xl bg-popover px-3 py-2.5 text-xs text-popover-foreground shadow-lg ring-1 ring-foreground/10 @3xl:top-auto @3xl:bottom-full @3xl:mt-0 @3xl:mb-2"
+          style={{ left: "clamp(min(5.5rem, 50%), var(--trend-x), max(50%, calc(100% - 5.5rem)))" }}
         >
-          {tip(active)}
+          {tip(Math.min(active, n - 1))}
         </div>
       )}
       <span aria-live="polite" className="sr-only">

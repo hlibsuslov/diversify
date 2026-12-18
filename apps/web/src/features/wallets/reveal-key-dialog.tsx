@@ -68,8 +68,7 @@ function RevealForm({ wallet, onClose }: { wallet: Wallet; onClose: () => void }
           {t(wallet.keySource === "seed" ? "wallets.reveal.fromPhrase" : "wallets.reveal.standalone", { label: wallet.label })}
         </DialogDescription>
       </DialogHeader>
-      <Alert variant="warning">
-        <TriangleAlertIcon />
+      <Alert variant="warning" icon={<TriangleAlertIcon />}>
         <AlertDescription>{t("wallets.reveal.warning", { seconds: VISIBLE_SECONDS })}</AlertDescription>
       </Alert>
       {secret ? (

@@ -8,7 +8,6 @@ import { PrivacyToggle } from "./privacy-toggle";
 import { FRAME } from "./frame";
 import { KillBanner } from "./kill-switch";
 import { LogoMark } from "./logo";
-import { MarketStatusPill } from "./market-status";
 import { BottomTabs, TopTabs } from "./top-nav";
 
 export function AppShell() {
@@ -36,7 +35,6 @@ export function AppShell() {
           </Link>
           <TopTabs className="hidden md:flex" />
           <div className="flex items-center justify-end gap-1">
-            <MarketStatusPill />
             <PrivacyToggle />
             <AccountMenu />
           </div>

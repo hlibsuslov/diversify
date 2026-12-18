@@ -263,6 +263,6 @@ describe("route planner: the other routes", () => {
 describe("settings the planner reads", () => {
   it("is off by default with sane bounds", () => {
     const s: CrossChainSettings = DEFAULT_CROSS_CHAIN;
-    expect(s).toEqual({ enabled: false, maxBridgeFeePct: 0.5, minGainPct: 1 });
+    expect(s).toEqual({ enabled: false, maxBridgeFeePct: 0.5, minGainPct: 1, autoLanes: false, maxInTransitUsd: 500, dailyTransferUsd: 1_000 });
   });
 });

@@ -17,8 +17,7 @@ export function StockMixNote({ tokens }: { tokens: Token[] }) {
   const mix = classMix(tokens);
   if (!mix.hasStocks) return null;
   return mix.mixed ? (
-    <Alert variant="info">
-      <InfoIcon />
+    <Alert variant="info" icon={<InfoIcon />}>
       <AlertDescription>{t("baskets.mix.mixed")}</AlertDescription>
     </Alert>
   ) : (

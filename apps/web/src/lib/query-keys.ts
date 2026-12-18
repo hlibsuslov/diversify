@@ -15,6 +15,7 @@ export const qk = {
   tokensAll: ["tokens"] as const,
   representations: (query: string) => ["tokens", "representations", query] as const,
   token: (chain: string, address: string) => ["tokens", "one", chain, address] as const,
+  liquidity: (tokens: readonly object[]) => ["liquidity", tokens] as const,
   strategies: ["strategies"] as const,
   baskets: ["baskets"] as const,
   gas: (walletId: string) => ["wallets", walletId, "gas"] as const,
@@ -27,12 +28,15 @@ export const qk = {
   activityFeed: (q: object) => ["executions", "feed", q] as const,
   activityFeedAll: ["executions", "feed"] as const,
   activityTrace: (id: string) => ["executions", "trace", id] as const,
+  // Under "executions" too: a buy or a transfer changes what became of a deposit.
+  depositSplit: (id: string) => ["executions", "deposit-split", id] as const,
   analytics: (q: object) => ["analytics", q] as const,
   analyticsAll: ["analytics"] as const,
   events: (q: object) => ["events", q] as const,
   eventsAll: ["events"] as const,
   apiKeys: ["api-keys"] as const,
   addressBook: ["address-book"] as const,
+  bridges: ["bridges"] as const,
   telegram: ["telegram"] as const,
   // Own root: invalidating qk.telegram must not refetch (and wipe) the in-memory bind link.
   telegramBind: ["telegram-bind"] as const,

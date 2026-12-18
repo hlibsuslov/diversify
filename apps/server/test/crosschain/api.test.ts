@@ -1,13 +1,14 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { BridgeCapabilities, CrossChainPreview, Settings, Wallet } from "@diversify/shared";
+import type { BridgeCapabilities, BridgeOp, BridgePlan, CrossChainPreview, Settings, Wallet } from "@diversify/shared";
 import type { FastifyInstance } from "fastify";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { buildServer } from "../../src/api/http.ts";
 import { type App, createApp } from "../../src/app.ts";
 import { MOCK_TOKENS } from "../../src/chains/mock/driver.ts";
 import { loadConfig } from "../../src/config.ts";
+import { insertBridgeOp } from "../../src/db/bridge-store.ts";
 import { assessTradability } from "../../src/engine/tradability.ts";
 
 // The cross-chain routes through HTTP, as the panel and API keys reach them.
@@ -46,7 +47,7 @@ afterEach(async () => {
 describe("Settings > Cross-chain", () => {
   it("is off by default, with bounds", async () => {
     const s = await call<Settings>("GET", "/api/settings");
-    expect(s.body.crossChain).toEqual({ enabled: false, maxBridgeFeePct: 0.5, minGainPct: 1 });
+    expect(s.body.crossChain).toEqual({ enabled: false, maxBridgeFeePct: 0.5, minGainPct: 1, autoLanes: false, maxInTransitUsd: 500, dailyTransferUsd: 1_000 });
   });
 
   it("is turned on only by the owner, never by an API key of any scope, and the general settings route can't do it", async () => {
@@ -62,9 +63,24 @@ describe("Settings > Cross-chain", () => {
 
     const on = await call<Settings>("PATCH", "/api/settings/cross-chain", { enabled: true, minGainPct: 2 });
     expect(on.status).toBe(200);
-    expect(on.body.crossChain).toEqual({ enabled: true, maxBridgeFeePct: 0.5, minGainPct: 2 });
+    expect(on.body.crossChain).toEqual({ enabled: true, maxBridgeFeePct: 0.5, minGainPct: 2, autoLanes: false, maxInTransitUsd: 500, dailyTransferUsd: 1_000 });
     expect(app.store.getSettings().crossChain.enabled).toBe(true);
     expect(app.store.listEvents({ type: "settings.audit", limit: 5 }).map((e) => e.message)).toEqual([expect.stringMatching(/Cross-chain ON/)]);
+  });
+
+  it("keeps the switch and the caps of automatic lane transfers to the owner too, off and bounded by default", async () => {
+    expect((await call<Settings>("GET", "/api/settings")).body.crossChain).toMatchObject({ autoLanes: false, maxInTransitUsd: 500, dailyTransferUsd: 1_000 });
+    for (const patch of [{ autoLanes: true }, { maxInTransitUsd: 5_000 }, { dailyTransferUsd: 5_000 }]) {
+      const res = await call<Err>("PATCH", "/api/settings/cross-chain", patch, await apiKey("admin"));
+      expect(res.status, JSON.stringify(patch)).toBe(403);
+    }
+    expect(app.store.getSettings().crossChain).toMatchObject({ autoLanes: false, maxInTransitUsd: 500, dailyTransferUsd: 1_000 });
+    const owner = await call<Settings>("PATCH", "/api/settings/cross-chain", { autoLanes: true, maxInTransitUsd: 100 });
+    expect(owner.body.crossChain).toMatchObject({ autoLanes: true, maxInTransitUsd: 100, dailyTransferUsd: 1_000, enabled: false });
+    expect(app.store.listEvents({ type: "settings.audit", limit: 5 }).map((e) => e.message)).toEqual([
+      expect.stringMatching(/lane transfers ON, in transit up to \$100/),
+    ]);
+    expect((await call<Err>("PATCH", "/api/settings/cross-chain", { maxInTransitUsd: -1 })).status).toBe(400);
   });
 
   it("validates its bounds and refuses unknown fields", async () => {
@@ -160,6 +176,45 @@ describe("bridge operations over HTTP", () => {
     expect((await call("GET", "/api/crosschain/bridges/nope", undefined, keyed)).status).toBe(404);
     expect((await call("POST", "/api/crosschain/bridges/nope/approve", { planHash: "x".repeat(32), confirm: true })).status).toBe(404);
     expect((await call("POST", "/api/crosschain/bridges/nope/cancel")).status).toBe(404);
+  });
+
+  it("filters to open operations and one strategy before the list's row cap", async () => {
+    const op = (state: "PLANNED" | "DELIVERED" | "RECOVERY_REQUIRED", strategyId: string | null) => {
+      const row = insertBridgeOp(app.store, {
+        kind: strategyId ? "lane" : "manual",
+        strategyId,
+        adapter: "relay",
+        sourceChain: "ethereum",
+        destChain: "bsc",
+        sourceWalletId: "a",
+        destWalletId: "b",
+        recipient: `0x${"3".repeat(40)}`,
+        sourceAsset: `0x${"4".repeat(40)}`,
+        destAsset: `0x${"5".repeat(40)}`,
+        amount: "1000000",
+        plan: {
+          adapter: "relay",
+          speed: "standard",
+          minFinalityThreshold: 2000,
+          maxFee: "0",
+          minReceive: "990000",
+          buy: null,
+          maxWaitSec: 1800,
+        } satisfies BridgePlan,
+        createdBy: "policy",
+      });
+      app.store.db.prepare("UPDATE bridge_ops SET state = ? WHERE id = ?").run(state, row.id);
+      return row.id;
+    };
+    const done = op("DELIVERED", "s1");
+    const stuck = op("RECOVERY_REQUIRED", "s1");
+    const other = op("PLANNED", "s2");
+    const ids = async (query: string) =>
+      (await call<BridgeOp[]>("GET", `/api/crosschain/bridges${query}`, undefined, await apiKey("read"))).body.map((o) => o.id).sort();
+    expect(await ids("")).toEqual([done, stuck, other].sort());
+    expect(await ids("?open=true")).toEqual([stuck, other].sort());
+    expect(await ids("?strategyId=s1")).toEqual([done, stuck].sort());
+    expect(await ids("?open=true&strategyId=s1")).toEqual([stuck]);
   });
 
   it("reports what can be bridged where: Ethereum and Solana planned only, never BNB Smart Chain", async () => {
