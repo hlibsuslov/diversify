@@ -1,4 +1,5 @@
-import { Destination, normalizeAsset, type ChainKey, type Strategy } from "@diversify/shared";
+import { createHash } from "node:crypto";
+import { addressFamily, Destination, destinationAddresses, destinationOn, normalizeAsset, type ChainKey, type Strategy } from "@diversify/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ChainDriver } from "../../src/chains/types.ts";
 import type { StrategyRow } from "../../src/db/store.ts";
@@ -122,6 +123,25 @@ describe("a strategy that forwards, with a basket across chain families", () => 
     expect(res.body.lanes.map((l) => l.chain)).toEqual(["ethereum", "solana"]);
   });
 
+  it("counts every basket of a rotation: a family any of them buys on needs its address", async () => {
+    await withSeed(rig);
+    const eth = await deriveWallet(rig, "ethereum");
+    const single = await makeBasket(rig, "ethereum", [{ token: ETH_TOKEN, weightBps: 10_000 }]);
+    const across = await ethSol();
+    book(["ethereum", EVM_TO], ["solana", SOL_TO]);
+    const allocation = { mode: "rotation", period: "week", basketIds: [single.id, across.id], anchor: new Date().toISOString() };
+    let res = await rig.call<Err>("POST", "/api/strategies", strategyBody(eth.id, single.id, { allocation, destination: forward() }));
+    expect(res.status).toBe(400);
+    expect(res.body.message).toMatch(/Solana/);
+    expect(rig.app.store.listStrategies()).toHaveLength(0);
+    res = (await rig.call(
+      "POST",
+      "/api/strategies",
+      strategyBody(eth.id, single.id, { allocation, destination: forward({ family: { solana: SOL_TO } }) }),
+    )) as never;
+    expect(res.status).toBe(200);
+  });
+
   it("needs nothing when it holds", async () => {
     await withSeed(rig);
     const eth = await deriveWallet(rig, "ethereum");
@@ -194,6 +214,33 @@ describe("a strategy that forwards, with a basket across chain families", () => 
     const res = await rig.call<Err>("DELETE", "/api/address-book/b1");
     expect(res.status).toBe(409);
     expect(res.body.error).toBe("in_use");
+  });
+
+  it("is the owner's call to point it at another family's address: an API key may resend it unchanged, never change it", async () => {
+    await withSeed(rig);
+    const eth = await deriveWallet(rig, "ethereum");
+    const basket = await ethSol();
+    const other = "Vote111111111111111111111111111111111111111";
+    const otherEvm = `0x${"8".repeat(40)}`;
+    book(["ethereum", EVM_TO], ["ethereum", otherEvm], ["solana", SOL_TO], ["solana", other]);
+    const s = await makeStrategy(rig, eth.id, basket.id, { destination: forward({ family: { solana: SOL_TO } }) });
+    const secret = "acr_family_admin";
+    rig.app.store.db
+      .prepare("INSERT INTO api_keys (id, name, scope, key_hash, created_at) VALUES (?, ?, ?, ?, ?)")
+      .run("k-family", "agent", "admin", createHash("sha256").update(secret).digest("hex"), new Date().toISOString());
+    const put = async (destination: unknown, name: string) => {
+      const res = await rig.server.inject({
+        method: "PUT",
+        url: `/api/strategies/${s.id}`,
+        payload: strategyBody(eth.id, basket.id, { name, destination }) as object,
+        headers: { authorization: `Bearer ${secret}` },
+      });
+      return { status: res.statusCode, error: (res.json() as { error?: string }).error };
+    };
+    expect(await put(forward({ family: { solana: other } }), "Lanes")).toEqual({ status: 403, error: "owner_required" });
+    expect(await put(forward({ address: otherEvm, family: { solana: SOL_TO } }), "Lanes")).toEqual({ status: 403, error: "owner_required" });
+    expect((await put(forward({ family: { solana: SOL_TO } }), "Renamed")).status).toBe(200);
+    expect(rig.app.store.getStrategy(s.id)!.destination).toEqual(forward({ family: { solana: SOL_TO } }));
   });
 });
 
@@ -321,5 +368,35 @@ describe("the configuration and the stored form", () => {
     expect(sameDestination("ethereum", a, { ...a, delivery: "direct_or_defer" })).toBe(false);
     expect(sameDestination("ethereum", { mode: "hold" }, { mode: "hold" })).toBe(true);
     expect(sameDestination("ethereum", { mode: "hold" }, a)).toBe(false);
+  });
+});
+
+describe("which address a destination names for a chain", () => {
+  const d = { mode: "forward", address: EVM_TO, delivery: "forward", family: { solana: SOL_TO } } as const;
+
+  it("is `address` on the strategy's own family and the family's entry on another", () => {
+    expect(destinationOn(d, "ethereum", "ethereum")).toBe(EVM_TO);
+    expect(destinationOn(d, "ethereum", "bsc")).toBe(EVM_TO);
+    expect(destinationOn(d, "ethereum", "solana")).toBe(SOL_TO);
+    // A strategy on Solana: its own address is `address`, the EVM chains read the family entry.
+    const home = { mode: "forward", address: SOL_TO, delivery: "forward", family: { evm: EVM_TO } } as const;
+    expect([destinationOn(home, "solana", "solana"), destinationOn(home, "solana", "ethereum"), destinationOn(home, "solana", "bsc")]).toEqual([
+      SOL_TO,
+      EVM_TO,
+      EVM_TO,
+    ]);
+  });
+
+  it("is none for a family with no address, for hold, and for the simulator", () => {
+    expect(destinationOn({ mode: "forward", address: EVM_TO, delivery: "forward" }, "ethereum", "solana")).toBeNull();
+    expect(destinationOn({ mode: "hold" }, "ethereum", "ethereum")).toBeNull();
+    expect(addressFamily("mock")).toBeNull();
+    expect([addressFamily("ethereum"), addressFamily("bsc"), addressFamily("solana")]).toEqual(["evm", "evm", "solana"]);
+  });
+
+  it("lists every address a destination forwards to", () => {
+    expect(destinationAddresses(d)).toEqual([EVM_TO, SOL_TO]);
+    expect(destinationAddresses({ mode: "forward", address: EVM_TO, delivery: "forward" })).toEqual([EVM_TO]);
+    expect(destinationAddresses({ mode: "hold" })).toEqual([]);
   });
 });
