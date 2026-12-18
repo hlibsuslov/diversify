@@ -11,10 +11,12 @@ import {
   distribute,
   equalWeights,
   isComplete,
+  listedOn,
   listedTokens,
   removeAlternative,
   removeRow,
   replaceToken,
+  rowKey,
   setWeight,
   splitEqually,
   TOTAL,
@@ -190,5 +192,52 @@ describe("alternatives of a row (a logical basket)", () => {
     const next = replaceToken(rows, 0, A1);
     expect(next[0]).toMatchObject({ token: A1, alternatives: [A2] });
     expect(new Set(listedTokens(next)).size).toBe(listedTokens(next).length);
+  });
+});
+
+describe("rows on other chains", () => {
+  const A = "0xa000000000000000000000000000000000000001";
+  const B = "0xb000000000000000000000000000000000000002";
+
+  it("a new row can name its chain, and keeps it through weight changes", () => {
+    let rows = addRow(rowsOf(10_000), A, "solana");
+    expect(rows[1]).toMatchObject({ token: A, chain: "solana" });
+    rows = setWeight(rows, 0, 7000);
+    expect(rows[1]).toMatchObject({ chain: "solana", bps: 3000 });
+    expect("chain" in addRow(rowsOf(10_000), A)[1]!).toBe(false);
+  });
+
+  it("a row is its address and its chain", () => {
+    expect(rowKey({ token: A })).toBe(A);
+    expect(rowKey({ token: A, chain: "bsc" })).toBe(`bsc:${A}`);
+  });
+
+  it("lists the tokens of one chain, the basket's own with undefined", () => {
+    const rows: WeightRow[] = [
+      { token: A, bps: 4000, pinned: 0 },
+      { token: B, bps: 3000, pinned: 0, chain: "solana", alternatives: ["0xalt"] },
+      { token: A, bps: 3000, pinned: 0, chain: "bsc" },
+    ];
+    expect(listedOn(rows, undefined)).toEqual([A]);
+    expect(listedOn(rows, "solana")).toEqual([B, "0xalt"]);
+    expect(listedOn(rows, "bsc")).toEqual([A]);
+    expect(listedTokens(rows)).toHaveLength(4);
+  });
+
+  it("an alternative is refused only against what its own chain lists", () => {
+    const rows: WeightRow[] = [
+      { token: A, bps: 5000, pinned: 0 },
+      { token: B, bps: 5000, pinned: 0, chain: "solana" },
+    ];
+    // B on the basket's own chain is another token than B on Solana.
+    expect(addAlternative(rows, 0, B)).not.toBeNull();
+    expect(addAlternative(rows, 1, A)).not.toBeNull();
+    expect(addAlternative(rows, 1, B)).toBeNull();
+    expect(addAlternative(rows, 0, A)).toBeNull();
+  });
+
+  it("changing a row's token keeps its chain", () => {
+    const rows: WeightRow[] = [{ token: A, bps: 10_000, pinned: 0, chain: "solana" }];
+    expect(replaceToken(rows, 0, B)[0]).toMatchObject({ token: B, chain: "solana" });
   });
 });

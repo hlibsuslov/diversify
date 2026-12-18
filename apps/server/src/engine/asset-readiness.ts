@@ -1,11 +1,21 @@
-import { CASH, type AssetMinimum, type AssetReadiness, type AssetReadinessState, type StrategyReadiness } from "@diversify/shared";
+import {
+  CASH,
+  itemChain,
+  type AssetMinimum,
+  type AssetReadiness,
+  type AssetReadinessState,
+  type ReferenceCoverage,
+  type StrategyReadiness,
+} from "@diversify/shared";
 import type { Store, StrategyRow } from "../db/store.ts";
 import type { AssetHealth } from "./asset-health.ts";
+import { laneBasket, laneKey } from "./lanes.ts";
 import { readOwed } from "./owed.ts";
 import { potAmount } from "./settlement.ts";
 import type { BatchPlan, TokenMinimums } from "./scheduler.ts";
 import { activeBasket } from "./allocator.ts";
 import { planFeePct, pooledFees, representations } from "./execution-mode.ts";
+import { stockBuyWindow } from "./pricing-policy.ts";
 
 /**
  * Where each basket token of a strategy stands, from the same sources the engine acts on: the plan the scheduler would make now
@@ -63,6 +73,7 @@ export function strategyReadiness(
   s: StrategyRow,
   plan: BatchPlan | string,
   minimums: TokenMinimums | null = null,
+  coverage: ReferenceCoverage | null = null,
 ): StrategyReadiness {
   const now = Date.now();
   let basketId: string | null = null;
@@ -71,17 +82,24 @@ export function strategyReadiness(
   } catch {
     basketId = null;
   }
-  const items = (basketId ? store.getBasket(basketId)?.items : null) ?? [];
-  const owed = s.catchUpBps === 0 ? readOwed(store, s.id) : new Map<string, number>();
+  // A lane (a view of a strategy on one of its chains) lists its chain's items with the weights the basket gives them; the lane's own
+  // split of them, scaled back to 100%, is what the batch and its minimum are worked out from.
+  const basket = basketId ? store.getBasket(basketId) : null;
+  const items = (basket ? (s.lane ? basket.items.filter((i) => itemChain(i, basket) === s.chain) : basket.items) : null) ?? [];
+  const laneItems = (basketId ? laneBasket(store, s, basketId)?.items : null) ?? [];
+  const owed = s.catchUpBps === 0 ? readOwed(store, laneKey(s)) : new Map<string, number>();
   const potReason = typeof plan === "string" ? plan : null;
   const planned = typeof plan === "string" ? null : plan;
 
-  const open = store.openCredits(s.id).filter((c) => !c.simulated);
+  const open = (s.lane ? store.spendableCredits(s.id, s.walletId) : store.openCredits(s.id)).filter((c) => !c.simulated);
   const keptFor = (token: string) => {
     const byAsset = new Map<string, bigint>();
     for (const c of open) if (c.reservedFor === token) byAsset.set(c.asset, (byAsset.get(c.asset) ?? 0n) + BigInt(c.amount));
     return [...byAsset].map(([asset, amount]) => ({ asset, amount: amount.toString() }));
   };
+  const isStock = (token: string) => token !== CASH && store.getToken(s.chain, token)?.assetClass === "stock";
+  const hasStocks = items.some((i) => i.weightBps > 0 && isStock(i.token));
+  const window = coverage && hasStocks ? stockBuyWindow(s.pricingPolicy, new Date(now), coverage) : null;
   const assets: AssetReadiness[] = items.map((item) => {
     const token = item.token;
     const known = token === CASH ? null : store.getToken(s.chain, token);
@@ -111,14 +129,24 @@ export function strategyReadiness(
       ...(minimums && token !== CASH ? { minimum: minimumOf(token, minimums) } : {}),
     };
     // Logical baskets: an item whose own token is set aside is bought as the first alternative that isn't.
-    const blocked = token === CASH ? null : health.blocked(s.chain, token, now);
-    const alternative = blocked ? (item.alternatives ?? []).find((a) => !health.blocked(s.chain, a, now)) : undefined;
+    const blocked = token === CASH ? null : health.blockedFor(s.chain, token, s, now);
+    const alternative = blocked ? (item.alternatives ?? []).find((a) => !health.blockedFor(s.chain, a, s, now)) : undefined;
     const hold = alternative ? null : blocked;
     if (alternative) base.boughtAs = alternative;
     if (hold) {
+      const code = hold.reasonCode ?? "unavailable";
+      const limitPct =
+        code === "premium" ? s.stockRules.maxPremiumPct : code === "last_close_premium" ? (s.stockRules.maxLastClosePremiumPct ?? null) : undefined;
       return {
         ...base,
-        state: stateOfHold(hold.reasonCode, hold.errorClass),
+        hold: {
+          code,
+          ...(hold.detail?.premiumPct !== undefined ? { premiumPct: hold.detail.premiumPct } : {}),
+          ...(limitPct !== undefined ? { limitPct } : {}),
+          ...(hold.detail?.minUsd !== undefined ? { minUsd: hold.detail.minUsd } : {}),
+        },
+        // A buy too small for the price check waits for its kept money to grow: that is accumulating, with the size it needs.
+        state: hold.detail?.minUsd !== undefined ? "accumulating" : stateOfHold(hold.reasonCode, hold.errorClass),
         reason: hold.reason,
         plannedUsd: null,
         nextCheckAt: new Date(hold.nextCheckAt).toISOString(),
@@ -148,7 +176,15 @@ export function strategyReadiness(
           nextCheckAt: planned.waitForOpen.at.toISOString(),
         };
       }
-      return { ...base, state: "ready", reason: null, plannedUsd: usd, nextCheckAt: null };
+      // A stock bought now without a share price (ANY_TIME_DEX at night) says so: never "waiting for the session".
+      const dex = window?.mode === "dex" && isStock(base.boughtAs ?? token);
+      return {
+        ...base,
+        state: "ready",
+        reason: dex ? "buys now at the DEX price: no current share price, so slippage, price impact and the aggregator check guard it" : null,
+        plannedUsd: usd,
+        nextCheckAt: null,
+      };
     }
     if (potReason && /US market closed/.test(potReason)) {
       return { ...base, state: "awaiting_session", reason: potReason, plannedUsd: null, nextCheckAt: null };
@@ -162,6 +198,16 @@ export function strategyReadiness(
     };
   });
 
+  // Money a conversion kept for a stock (engine/conversion.ts) is that stock's next buy: said where nothing else is.
+  for (const a of assets) {
+    const converted = open.find((c) => c.reservedFor === a.token && c.convertedFrom);
+    if (a.token !== CASH) a.route = a.boughtAs ? "alternative" : converted ? "via_hub" : "direct";
+    if (converted && a.reason === null && (a.state === "ready" || a.state === "accumulating")) {
+      const hub = store.getToken(s.chain, converted.asset)?.symbol ?? "the hub asset";
+      a.reason = `kept for it in ${hub} by a conversion (the market makers quote it against ${hub}); bought from that next`;
+    }
+  }
+
   // Funds: the open credits (real money) and what open buys of the strategy hold, per input asset.
   const funds = new Map<string, { available: bigint; reserved: bigint }>();
   const fund = (asset: string) => {
@@ -174,15 +220,17 @@ export function strategyReadiness(
   for (const c of open) fund(c.asset).available += BigInt(c.amount);
   for (const e of store.executionsByStatus(ACTIVE as never)) {
     if (e.strategyId !== s.id || (e.kind !== "auto_buy" && e.kind !== "gas_topup") || e.params.simulated === true) continue;
+    if (s.lane && e.chain !== s.chain) continue;
     fund(e.assetIn).reserved += potAmount(e);
   }
   return {
     strategyId: s.id,
+    ...(coverage ? { stockWindow: window } : {}),
     potReason,
     funds: [...funds].map(([asset, f]) => ({ asset, available: f.available.toString(), reserved: f.reserved.toString() })),
     assets,
     groups: waitingGroups(assets),
-    ...(minimums ? { basketMinimum: basketMinimum(s, items, minimums) } : {}),
+    ...(minimums ? { basketMinimum: basketMinimum(s, s.lane ? laneItems : items, minimums) } : {}),
   };
 }
 

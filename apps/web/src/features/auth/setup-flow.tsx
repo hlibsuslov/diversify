@@ -398,8 +398,7 @@ function DoneStep({ onExit }: { onExit: () => void }) {
         </ol>
       </section>
       {paper && (
-        <Alert variant="info">
-          <InfoIcon />
+        <Alert variant="info" icon={<InfoIcon />}>
           <AlertDescription>{t("auth.setup.paperNote")}</AlertDescription>
         </Alert>
       )}

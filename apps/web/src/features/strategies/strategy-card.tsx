@@ -8,6 +8,7 @@ import { StrategyCardLarge } from "./strategy-card-large";
 import { activeBasketOf } from "./basket-mix";
 import { CardControls, OPEN_LINK, type CardActions } from "./strategy-card-parts";
 import { PotGlance, StrategyRules } from "./strategy-glance";
+import { StockPolicyLine } from "./stock-policy-line";
 import { basketName, StatusPill } from "./strategy-state";
 
 interface Props extends CardActions {
@@ -81,6 +82,7 @@ function CompactCard({ strategy: s, baskets, walletLabel, ...actions }: Omit<Pro
         </div>
 
         <StrategyRules strategy={s} />
+        <StockPolicyLine strategy={s} baskets={baskets} />
 
         <div className="mt-auto">
           <PotGlance strategy={s} />

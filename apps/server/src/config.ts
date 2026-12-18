@@ -1,6 +1,7 @@
 import { resolve } from "node:path";
 import { z } from "zod";
 import { ChainKey, resolveEnv } from "@diversify/shared";
+import { KEY_PROVIDERS, type KeyField } from "./engine/key-providers.ts";
 
 const bool = z.enum(["true", "false", "1", "0", "yes", "no"]).transform((v) => v === "true" || v === "1" || v === "yes");
 const list = z.string().transform((v) =>
@@ -20,6 +21,10 @@ const DEFAULT_RPC: Record<ChainKey, string[]> = {
   "solana-devnet": ["https://api.devnet.solana.com"],
   mock: [],
 };
+
+/** One optional variable per service key, from the table of key providers (engine/key-providers.ts). */
+type KeyEnvShape = { [K in (typeof KEY_PROVIDERS)[number] as K["env"]]: z.ZodOptional<z.ZodString> };
+const keyEnv = Object.fromEntries(KEY_PROVIDERS.map((k) => [k.env, z.string().optional()])) as KeyEnvShape;
 
 const Env = z.object({
   DIVERSIFY_HOST: z.string().default("127.0.0.1"),
@@ -48,13 +53,11 @@ const Env = z.object({
   DIVERSIFY_EVENT_MAX_ROWS: z.coerce.number().int().min(1000).default(50_000),
   DIVERSIFY_SESSION_HOURS: z.coerce.number().min(1).default(12),
   DIVERSIFY_COOKIE_SECURE: bool.default(false),
+  // The owner says a tunnel (Cloudflare, Tailscale Funnel...) publishes this server. It starts nothing: it only refuses
+  // settings that are unsafe behind one. Off until the owner approves docs/design/tunnels.md.
+  DIVERSIFY_TUNNEL: bool.default(false),
   DIVERSIFY_JUPITER_URL: z.string().url().optional(),
-  DIVERSIFY_JUPITER_API_KEY: z.string().optional(),
-  /** Uniswap Trading API key (developers.uniswap.org/dashboard): enables the venue's quotes; executing them is a separate setting. */
-  DIVERSIFY_UNISWAP_API_KEY: z.string().optional(),
-  DIVERSIFY_COINGECKO_API_KEY: z.string().optional(),
-  /** Pyth Hermes API key: enables Pyth's US equity feeds as a second reference price source for tokenized stocks. */
-  DIVERSIFY_PYTH_API_KEY: z.string().optional(),
+  ...keyEnv,
   DIVERSIFY_PYTH_URL: z.string().url().optional(),
   DIVERSIFY_LOG_LEVEL: z.enum(["trace", "debug", "info", "warn", "error"]).default("info"),
   DIVERSIFY_RPC_ETHEREUM: list.optional(),
@@ -69,7 +72,8 @@ const Env = z.object({
   DIVERSIFY_VAULT_FACTORY_BSC_TESTNET: z.string().optional(),
 });
 
-export interface Config {
+/** The service keys are the fields of KEY_PROVIDERS: each is the environment's value, or undefined (the panel's is merged in by applyProviderSettings). */
+export interface Config extends Record<KeyField, string | undefined> {
   host: string;
   allowedHosts: string[];
   port: number;
@@ -90,21 +94,28 @@ export interface Config {
   eventMaxRows: number;
   sessionHours: number;
   cookieSecure: boolean;
+  /** A tunnel publishes this server (DIVERSIFY_TUNNEL); checked in loadConfig, opens nothing by itself. */
+  tunnel: boolean;
   jupiterUrl: string | undefined;
-  jupiterApiKey: string | undefined;
-  uniswapApiKey: string | undefined;
-  /** CoinGecko demo key for the market-cap ranking; optional (the keyless limits are enough for one daily sync). */
-  coingeckoApiKey: string | undefined;
-  pythApiKey: string | undefined;
   pythUrl: string | undefined;
   logLevel: string;
   rpc: Record<ChainKey, string[]>;
   /** Which provider settings the environment set (they win over the ones entered in the panel). */
-  fromEnv: { rpc: Partial<Record<ChainKey, boolean>>; jupiterApiKey: boolean; uniswapApiKey: boolean; pythApiKey: boolean; coingeckoApiKey: boolean };
+  fromEnv: { rpc: Partial<Record<ChainKey, boolean>> } & Record<KeyField, boolean>;
   /** Deployed DiversifyVaultFactory per EVM chain (non-custodial mode). Unset = mode unavailable there. */
   vaultFactory: Partial<Record<ChainKey, string>>;
   /** Former ACCRUE_* names in use, one line each: printed once at start-up. */
   deprecatedEnv: string[];
+}
+
+const LOOPBACK = ["127.0.0.1", "localhost", "::1"];
+
+/** Loopback in any spelling a Host header or the allowlist may use: any case, bracketed IPv6, with a port. */
+function isLoopbackName(host: string): boolean {
+  let name = host.trim().toLowerCase();
+  if (name.startsWith("[")) name = name.slice(1, name.indexOf("]"));
+  else if (name.split(":").length === 2) name = name.replace(/:\d*$/, "");
+  return LOOPBACK.includes(name);
 }
 
 /** Every variable the server reads, taken from the schema: each is looked up as DIVERSIFY_X, then as ACCRUE_X. */
@@ -114,19 +125,30 @@ const ENV_NAMES = Env.keyof().options;
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const { values, deprecated } = resolveEnv(ENV_NAMES, env);
   const e = Env.parse(values);
-  const isLoopback = ["127.0.0.1", "localhost", "::1"].includes(e.DIVERSIFY_HOST);
+  const keys = Object.fromEntries(KEY_PROVIDERS.map((k) => [k.field, e[k.env]])) as Record<KeyField, string | undefined>;
+  const keysFromEnv = Object.fromEntries(KEY_PROVIDERS.map((k) => [k.field, e[k.env] !== undefined])) as Record<KeyField, boolean>;
+  const isLoopback = LOOPBACK.includes(e.DIVERSIFY_HOST);
   if (e.DIVERSIFY_AUTH === "none" && !isLoopback) {
     throw new Error("DIVERSIFY_AUTH=none is only allowed when DIVERSIFY_HOST is a loopback address");
   }
+  const extraHosts = (e.DIVERSIFY_ALLOWED_HOSTS ?? "")
+    .split(",")
+    .map((h) => h.trim())
+    .filter(Boolean);
+  if (e.DIVERSIFY_TUNNEL) {
+    // A tunnel's connector reaches the server on loopback, so the loopback guard above does not protect it.
+    const missing = [
+      e.DIVERSIFY_AUTH !== "wallet" && "DIVERSIFY_AUTH=wallet",
+      !e.DIVERSIFY_COOKIE_SECURE && "DIVERSIFY_COOKIE_SECURE=true",
+      // The tunnel's public name is what sign-in messages and passkeys are bound to; a loopback name always passes the
+      // Host check anyway (api/http.ts), so it does not count. The Host check does not tell tunnel traffic from local.
+      !extraHosts.some((h) => !isLoopbackName(h)) && "the tunnel's host name in DIVERSIFY_ALLOWED_HOSTS",
+    ].filter(Boolean);
+    if (missing.length > 0) throw new Error(`DIVERSIFY_TUNNEL=true needs ${missing.join(", ")}`);
+  }
   return {
     host: e.DIVERSIFY_HOST,
-    allowedHosts: [
-      ...(e.DIVERSIFY_ALLOWED_HOSTS ?? "")
-        .split(",")
-        .map((h) => h.trim())
-        .filter(Boolean),
-      ...(["0.0.0.0", "::"].includes(e.DIVERSIFY_HOST) ? [] : [e.DIVERSIFY_HOST]),
-    ],
+    allowedHosts: [...extraHosts, ...(["0.0.0.0", "::"].includes(e.DIVERSIFY_HOST) ? [] : [e.DIVERSIFY_HOST])],
     port: e.DIVERSIFY_PORT,
     dataDir: resolve(e.DIVERSIFY_DATA_DIR),
     webDir: e.DIVERSIFY_WEB_DIR ? resolve(e.DIVERSIFY_WEB_DIR) : null,
@@ -144,11 +166,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     eventMaxRows: e.DIVERSIFY_EVENT_MAX_ROWS,
     sessionHours: e.DIVERSIFY_SESSION_HOURS,
     cookieSecure: e.DIVERSIFY_COOKIE_SECURE,
+    tunnel: e.DIVERSIFY_TUNNEL,
     jupiterUrl: e.DIVERSIFY_JUPITER_URL,
-    jupiterApiKey: e.DIVERSIFY_JUPITER_API_KEY,
-    uniswapApiKey: e.DIVERSIFY_UNISWAP_API_KEY,
-    coingeckoApiKey: e.DIVERSIFY_COINGECKO_API_KEY,
-    pythApiKey: e.DIVERSIFY_PYTH_API_KEY,
+    ...keys,
     pythUrl: e.DIVERSIFY_PYTH_URL,
     logLevel: e.DIVERSIFY_LOG_LEVEL,
     vaultFactory: {
@@ -175,10 +195,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
         "bsc-testnet": e.DIVERSIFY_RPC_BSC_TESTNET !== undefined,
         "solana-devnet": e.DIVERSIFY_RPC_SOLANA_DEVNET !== undefined,
       },
-      jupiterApiKey: e.DIVERSIFY_JUPITER_API_KEY !== undefined,
-      uniswapApiKey: e.DIVERSIFY_UNISWAP_API_KEY !== undefined,
-      pythApiKey: e.DIVERSIFY_PYTH_API_KEY !== undefined,
-      coingeckoApiKey: e.DIVERSIFY_COINGECKO_API_KEY !== undefined,
+      ...keysFromEnv,
     },
     deprecatedEnv: deprecated,
   };

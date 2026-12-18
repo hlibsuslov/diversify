@@ -25,6 +25,8 @@ import { RevealKeyDialog } from "./reveal-key-dialog";
 import { SecuritySummary } from "./security-summary";
 import { SendToCard } from "./send-to-card";
 import { WalletCard } from "./wallet-card";
+import { walletDepositLinks } from "./wallet-deposit-links";
+import { WalletTree } from "./wallet-tree";
 import { groupWallets, isIndexZero } from "./wallet-groups";
 import { strategiesOf } from "./wallet-role";
 import type { SendMode } from "./send-model";
@@ -80,6 +82,7 @@ export default function WalletsPage() {
   const overview = useOverview();
   const book = useAddressBook();
   const closed = useArchivedStrategies();
+  const primary = usePrimaryWallets();
   const [sending, setSending] = useState<{ wallet: Wallet; sweep: boolean; mode: SendMode } | null>(null);
   const [receiving, setReceiving] = useState<Wallet | null>(null);
   const [converting, setConverting] = useState<Wallet | null>(null);
@@ -91,8 +94,10 @@ export default function WalletsPage() {
   const enabled = overview.data ? ORDERED_CHAIN_KEYS.filter((k) => overview.data.chains.some((c) => c.key === k && c.enabled)) : null;
   const chains = usableChains(enabled, wallets.data ?? []);
   const groups = groupWallets(wallets.data ?? [], strategies.data ?? []);
+  const depositLinks = walletDepositLinks(strategies.data ?? []);
+  const primaryIds = new Set(primary.data?.primary.map((entry) => entry.walletId));
   // The index-0 wallets older versions created at setup: those that never received anything stay out of the way.
-  const empty = useEmptyUnused(groups.unassigned.filter(isIndexZero));
+  const empty = useEmptyUnused(groups.unassigned.filter((wallet) => isIndexZero(wallet) && !primaryIds.has(wallet.id) && !depositLinks.has(wallet.id)));
   const unassigned = showEmpty ? groups.unassigned : groups.unassigned.filter((w) => !empty.has(w.id));
   const failed = wallets.isError ? wallets : strategies.isError ? strategies : null;
   const send = (wallet: Wallet) => setSending({ wallet, sweep: false, mode: "single" });
@@ -137,6 +142,13 @@ export default function WalletsPage() {
               <Skeleton className="min-h-[26rem] rounded-3xl" role="status" aria-label={t("wallets.destinations.loading")} />
             )}
           </div>
+
+          <WalletTree
+            wallets={showEmpty ? wallets.data : wallets.data.filter((wallet) => !empty.has(wallet.id))}
+            depositLinks={depositLinks}
+            primary={primary.data?.primary}
+            primaryPending={primary.isPending}
+          />
 
           {wallets.data.length > 0 && (
             <section aria-labelledby="wallets-all" className="flex flex-col gap-6">
@@ -235,14 +247,14 @@ function PrimarySuggestions() {
   const suggestions = primary.data?.suggestions ?? [];
   if (!suggestions.length) return null;
   return (
-    <div className="flex flex-col gap-2">
+    <div className="flex flex-col">
       {suggestions.map((s) => (
         <Notice
           key={s.chain}
           title={t("wallets.page.primarySuggest", { chain: CHAINS[s.chain as ChainKey]?.name ?? s.chain, label: s.label })}
           detail={t("wallets.page.primarySuggestWhy")}
           actions={
-            <Button variant="outline" disabled={set.isPending} onClick={() => set.mutate({ chain: s.chain, walletId: s.walletId })}>
+            <Button variant="ghost" disabled={set.isPending} onClick={() => set.mutate({ chain: s.chain, walletId: s.walletId })}>
               {t("wallets.card.setPrimary")}
             </Button>
           }

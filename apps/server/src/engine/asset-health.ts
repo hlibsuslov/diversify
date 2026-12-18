@@ -1,5 +1,5 @@
-import type { ChainKey } from "@diversify/shared";
-import type { AssetStatusRow, Store } from "../db/store.ts";
+import { buysWithoutReference, type ChainKey, type PricingPolicy } from "@diversify/shared";
+import type { AssetHoldDetail, AssetStatusRow, Store } from "../db/store.ts";
 import { redactSecrets } from "../lib/redact.ts";
 import { backoffMs, type FailureClass } from "./failure.ts";
 
@@ -9,6 +9,10 @@ import { backoffMs, type FailureClass } from "./failure.ts";
  * back to the pot without asking the aggregator, until the next check is due. Its weight stays in the basket, so the strategy
  * catches up on it once it can be bought again. Consecutive failures double the wait (with jitter), up to a cap, so a token
  * that is gone for good costs a handful of quotes a day instead of one every few minutes. A confirmed buy clears it.
+ *
+ * A hold is per token, but some reasons are only reasons under a strategy's own rules: no share price (or a closed session) holds
+ * nothing back for a policy that buys at the DEX price, and a premium over one strategy's limit says nothing to a strategy with a
+ * higher one. Those are read against the strategy asking (blockedFor), so one strategy's rules never keep another off a token.
  */
 
 const MINUTE = 60_000;
@@ -21,6 +25,8 @@ const POLICY: Record<string, { base: number; cap: number }> = {
   price_impact: { base: 15 * MINUTE, cap: 6 * 60 * MINUTE },
   independent_price: { base: 15 * MINUTE, cap: 6 * 60 * MINUTE },
   premium: { base: 15 * MINUTE, cap: 6 * 60 * MINUTE },
+  last_close_premium: { base: 30 * MINUTE, cap: 6 * 60 * MINUTE },
+  venue_only: { base: 30 * MINUTE, cap: 6 * 60 * MINUTE },
   halted: { base: 30 * MINUTE, cap: 6 * 60 * MINUTE },
   no_reference_price: { base: 10 * MINUTE, cap: 2 * 60 * MINUTE },
   reference_diverged: { base: 10 * MINUTE, cap: 2 * 60 * MINUTE },
@@ -38,6 +44,39 @@ export interface AssetFailure {
   reason: string;
   /** A wait to use instead of the policy's (e.g. until the next market open). */
   untilMs?: number;
+  detail?: AssetHoldDetail;
+}
+
+/** What of a strategy decides whether a hold applies to it. */
+export interface HoldRules {
+  pricingPolicy: PricingPolicy;
+  stockRules: { maxPremiumPct: number | null; maxLastClosePremiumPct?: number | null | undefined };
+  destination?: { mode: string; delivery?: string | undefined };
+}
+
+/** Holds that come from no current share price: a policy that buys at the DEX price without one isn't held back by them. */
+export const REFERENCE_HOLDS = new Set(["session_closed", "no_reference_price"]);
+
+/** Whether a token's hold keeps this strategy from buying it (see the class comment); null rules: any hold does. */
+export function holdApplies(status: AssetStatusRow, rules: HoldRules | null): boolean {
+  if (!rules) return true;
+  if (REFERENCE_HOLDS.has(status.reasonCode ?? "") && buysWithoutReference(rules.pricingPolicy)) return false;
+  if (status.reasonCode === "premium") {
+    const found = status.detail?.premiumPct;
+    const limit = rules.stockRules.maxPremiumPct;
+    if (limit === null) return false;
+    if (found !== undefined && found <= limit) return false;
+  }
+  // Only a venue that can't pay a third party fills the token: that holds back the strategies that never forward, no one else.
+  if (status.reasonCode === "venue_only") return rules.destination?.mode === "forward" && rules.destination.delivery === "direct_or_defer";
+  if (status.reasonCode === "last_close_premium") {
+    // Only ANY_TIME_DEX checks against the last close, each strategy with its own limit.
+    const limit = rules.stockRules.maxLastClosePremiumPct ?? null;
+    if (!buysWithoutReference(rules.pricingPolicy) || limit === null) return false;
+    const found = status.detail?.premiumPct;
+    if (found !== undefined && found <= limit) return false;
+  }
+  return true;
 }
 
 export class AssetHealth {
@@ -57,6 +96,28 @@ export class AssetHealth {
   blocked(chain: ChainKey, asset: string, now = Date.now()): AssetStatusRow | null {
     const s = this.store.getAssetStatus(chain, asset);
     return s && s.state === "unavailable" && s.nextCheckAt > now ? s : null;
+  }
+
+  /** As blocked, read against a strategy's own rules: a hold its policy or limits make no reason (see holdApplies) is none. */
+  blockedFor(chain: ChainKey, asset: string, rules: HoldRules | null, now = Date.now()): AssetStatusRow | null {
+    const s = this.blocked(chain, asset, now);
+    return s && holdApplies(s, rules) ? s : null;
+  }
+
+  /**
+   * Looks at tokens again at once: their holds for the given reasons end now (a change of the rules that made them, such as a
+   * strategy's pricing policy or premium limit). The failure count stays: a token that fails again waits as long as it would have,
+   * so changing a limit back and forth can't wear its backoff down. Returns the tokens released.
+   */
+  release(chain: ChainKey, assets: Iterable<string>, codes: ReadonlySet<string>, now = Date.now()): string[] {
+    const out: string[] = [];
+    for (const asset of new Set(assets)) {
+      const s = this.blocked(chain, asset, now);
+      if (!s || !codes.has(s.reasonCode ?? "")) continue;
+      this.store.putAssetStatus({ ...s, nextCheckAt: now, updatedAt: new Date(now).toISOString() });
+      out.push(asset);
+    }
+    return out;
   }
 
   recordFailure(chain: ChainKey, asset: string, f: AssetFailure, now = Date.now()): AssetStatusRow {
@@ -80,6 +141,7 @@ export class AssetHealth {
       lastFailureAt: new Date(now).toISOString(),
       lastSuccessAt: prev?.lastSuccessAt ?? null,
       updatedAt: new Date(now).toISOString(),
+      detail: f.detail ?? null,
     };
     this.store.putAssetStatus(row);
     return row;
@@ -100,6 +162,7 @@ export class AssetHealth {
       lastFailureAt: prev?.lastFailureAt ?? null,
       lastSuccessAt: new Date(now).toISOString(),
       updatedAt: new Date(now).toISOString(),
+      detail: null,
     });
   }
 }

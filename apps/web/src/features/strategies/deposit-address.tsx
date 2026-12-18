@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { DownloadIcon, ExternalLinkIcon, InfoIcon, Maximize2Icon, TriangleAlertIcon } from "lucide-react";
 import { CHAIN_STABLES, CHAINS, explorerUrl, NATIVE, normalizeAsset, type ChainKey, type Wallet } from "@diversify/shared";
 import { Button } from "@/components/ui/button";
@@ -111,6 +111,9 @@ export function DepositAddress({ wallet, triggerAssets, gasTopUp, tokens = 0, fo
   const t = useT();
   const chain = CHAINS[wallet.chain];
   const network = chainShortName(wallet.chain);
+  const networkId = useId();
+  const riskId = useId();
+  const addressBreak = Math.ceil(wallet.address.length / 2);
   const [enlarged, setEnlarged] = useState(false);
   const qr = useRef<HTMLDivElement>(null);
   const copyArea = useRef<HTMLDivElement>(null);
@@ -121,72 +124,79 @@ export function DepositAddress({ wallet, triggerAssets, gasTopUp, tokens = 0, fo
   }
 
   return (
-    <div className="flex flex-col gap-4">
-      <section
-        aria-label={t("strategies.deposit.title")}
-        className="grid gap-5 rounded-2xl border bg-card p-4 sm:grid-cols-[11rem_minmax(0,1fr)] sm:gap-6 sm:p-5"
-      >
-        <div className="mx-auto flex w-48 flex-col items-center gap-2 sm:w-full">
-          <div ref={qr} className="w-full">
-            <QrCode value={wallet.address} label={t("strategies.deposit.qr", { chain: chain.name })} className="ring-1 ring-foreground/10" />
-          </div>
-          <div className="flex gap-1">
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button type="button" variant="ghost" size="icon-sm" aria-label={t("strategies.deposit.enlargeQr")} onClick={() => setEnlarged(true)}>
-                  <Maximize2Icon />
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent>{t("strategies.deposit.enlargeQr")}</TooltipContent>
-            </Tooltip>
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label={t("strategies.deposit.downloadQr")}
-                  onClick={() => downloadQr(qr.current, `${network}-${wallet.address.slice(0, 8)}`)}
-                >
-                  <DownloadIcon />
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent>{t("strategies.deposit.downloadQr")}</TooltipContent>
-            </Tooltip>
-          </div>
-        </div>
-
-        <div className="flex min-w-0 flex-col gap-4">
-          <div className="flex flex-col gap-1">
-            <p className="flex items-center gap-2 text-base font-semibold">
-              <ChainIcon chain={wallet.chain} size={22} />
-              {t("strategies.deposit.onlyNetwork", { chain: network })}
+    <div className="@container/deposit">
+      <div className="grid min-w-0 items-start gap-y-5 @min-[46rem]/deposit:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] @min-[46rem]/deposit:gap-x-7 @min-[46rem]/deposit:gap-y-0">
+        <div className="flex min-w-0 flex-col gap-3 @min-[46rem]/deposit:col-start-2 @min-[46rem]/deposit:row-start-1 @min-[46rem]/deposit:self-stretch @min-[46rem]/deposit:border-s @min-[46rem]/deposit:ps-6">
+          <div className="flex flex-col gap-1.5">
+            <div className="flex items-center gap-2">
+              <h3 id={networkId} className="flex items-center gap-2 text-base font-semibold">
+                <ChainIcon chain={wallet.chain} size={22} />
+                {t("strategies.deposit.onlyNetwork", { chain: network })}
+              </h3>
               <Tooltip>
                 <TooltipTrigger asChild>
                   <button
                     type="button"
                     aria-label={t("strategies.deposit.networkWhy", { chain: network })}
-                    className="inline-flex size-5 items-center justify-center rounded-full text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
+                    className="inline-flex size-5 shrink-0 items-center justify-center rounded-full text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
                   >
                     <InfoIcon className="size-4" aria-hidden="true" />
                   </button>
                 </TooltipTrigger>
                 <TooltipContent className="max-w-64 text-left leading-snug">{t("strategies.deposit.networkWhy", { chain: network })}</TooltipContent>
               </Tooltip>
-            </p>
-            {/* A loss of money is never only in a tooltip: the short version stays in view. */}
-            <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
-              <TriangleAlertIcon className="size-3.5 shrink-0 text-warning" aria-hidden="true" />
+            </div>
+            {/* The risk of using the wrong network stays visible before the address. */}
+            <p id={riskId} className="flex items-start gap-1.5 text-xs text-muted-foreground">
+              <TriangleAlertIcon className="mt-px size-3.5 shrink-0 text-warning" aria-hidden="true" />
               {t("strategies.deposit.lostWarning")}
             </p>
           </div>
 
           <SupportedAssets chain={wallet.chain} assets={triggerAssets} />
+        </div>
 
-          <div className="flex flex-col gap-2">
-            <p className="text-xs font-medium text-muted-foreground">{t("strategies.deposit.title")}</p>
-            <p data-private className="rounded-lg bg-muted/60 px-3 py-2.5 font-mono text-[13px] leading-relaxed [overflow-wrap:anywhere] select-all">
-              {wallet.address}
+        <section
+          aria-label={t("strategies.deposit.title")}
+          aria-describedby={`${networkId} ${riskId}`}
+          className="grid min-w-0 items-start gap-4 sm:grid-cols-[10rem_minmax(0,1fr)] sm:items-center sm:gap-5 @min-[46rem]/deposit:col-start-1 @min-[46rem]/deposit:row-span-2 @min-[46rem]/deposit:row-start-1 @min-[46rem]/deposit:grid-cols-[12rem_minmax(0,1fr)]"
+        >
+          <div className="mx-auto flex w-40 max-w-full flex-col items-center gap-1 sm:w-full">
+            <div ref={qr} className="w-full">
+              <QrCode value={wallet.address} label={t("strategies.deposit.qr", { chain: chain.name })} className="ring-1 ring-foreground/10" />
+            </div>
+            <div className="flex gap-1">
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button type="button" variant="ghost" size="icon-sm" aria-label={t("strategies.deposit.enlargeQr")} onClick={() => setEnlarged(true)}>
+                    <Maximize2Icon />
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent>{t("strategies.deposit.enlargeQr")}</TooltipContent>
+              </Tooltip>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label={t("strategies.deposit.downloadQr")}
+                    onClick={() => downloadQr(qr.current, `${network}-${wallet.address.slice(0, 8)}`)}
+                  >
+                    <DownloadIcon />
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent>{t("strategies.deposit.downloadQr")}</TooltipContent>
+              </Tooltip>
+            </div>
+          </div>
+
+          <div className="flex min-w-0 flex-col gap-2">
+            <h3 className="text-base font-semibold">{t("strategies.deposit.title")}</h3>
+            <p data-private className="font-mono text-[13px] leading-relaxed wrap-anywhere select-all">
+              {wallet.address.slice(0, addressBreak)}
+              <wbr />
+              {wallet.address.slice(addressBreak)}
             </p>
             <div ref={copyArea} className="flex flex-wrap items-center gap-2">
               <CopyTextButton value={wallet.address} size="lg" variant="default" className="flex-1 sm:flex-none">
@@ -214,11 +224,13 @@ export function DepositAddress({ wallet, triggerAssets, gasTopUp, tokens = 0, fo
               )}
             </div>
           </div>
-        </div>
-      </section>
+        </section>
 
-      <NetworkFees wallet={wallet} tokens={tokens} forwarding={forwarding} topUp={gasTopUp} onTopUp={goToAddress} />
-      {sharedWith > 0 && <p className="px-1 text-sm text-muted-foreground">{t.plural("strategies.cards.sharedWith", sharedWith)}</p>}
+        <div className="flex min-w-0 flex-col gap-3 @min-[46rem]/deposit:col-start-2 @min-[46rem]/deposit:row-start-2 @min-[46rem]/deposit:self-stretch @min-[46rem]/deposit:border-s @min-[46rem]/deposit:ps-6 @min-[46rem]/deposit:pt-4">
+          <NetworkFees wallet={wallet} tokens={tokens} forwarding={forwarding} topUp={gasTopUp} onTopUp={goToAddress} />
+          {sharedWith > 0 && <p className="text-xs text-muted-foreground">{t.plural("strategies.cards.sharedWith", sharedWith)}</p>}
+        </div>
+      </div>
 
       <Modal
         open={enlarged}

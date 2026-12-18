@@ -5,17 +5,20 @@ import {
   defaultSources,
   defaultTriggerAssets,
   eventCategory,
+  LIQUIDITY_LADDER_USD,
   NATIVE,
   readableTokenName,
   type AddressBookEntry,
   type Analytics,
   type Basket,
   type BasketChange,
+  type BridgeOp,
   type ChainKey,
   type ChainStatus,
   type CrossChainPreview,
   type CrossChainPreviewRequest,
   type Deposit,
+  type DepositSplit,
   type EventEntry,
   type Execution,
   type GasStatus,
@@ -475,6 +478,40 @@ const CURATED: Seed[] = [
   },
   {
     chain: "ethereum",
+    symbol: "XAUt",
+    name: "Tether Gold",
+    address: "0x68749665ff8d2d112fa859aa293f07a622782f38",
+    decimals: 6,
+    price: 4310,
+    change: 0.4,
+    liq: 15_172_161,
+    vol: 3_941_747,
+    mcap: 3_025_000_000,
+    fdv: null,
+    ageDays: 2_100,
+    level: "low",
+    verified: true,
+    tags: ["gold"],
+  },
+  {
+    chain: "ethereum",
+    symbol: "PAXG",
+    name: "PAX Gold",
+    address: "0x45804880de22913dafe09f4980848ece6ecbaf78",
+    decimals: 18,
+    price: 4305,
+    change: 0.4,
+    liq: 14_830_095,
+    vol: 1_976_190,
+    mcap: 1_200_000_000,
+    fdv: null,
+    ageDays: 2_300,
+    level: "low",
+    verified: true,
+    tags: ["gold"],
+  },
+  {
+    chain: "ethereum",
     symbol: "TSLAx",
     name: "Tesla xStock",
     address: "0x8ad3c73f833d3f9a523ab01476625f269aeb7cf0",
@@ -545,6 +582,45 @@ const CURATED: Seed[] = [
     verified: true,
     tags: ["stock", "xstocks"],
     stock: { provider: "xstocks", ticker: "TSLA", isin: "US88160R1014", halted: false, referencePriceUsd: 341.2 },
+  },
+  {
+    // Issue #48: a $721 pool, but a market maker (JupiterZ) fills it from USDC at about the share price.
+    chain: "solana",
+    symbol: "Vx",
+    name: "Visa xStock",
+    address: "XsqgsbXwWogGJsNcVZ3TyVouy2MbTkfCFhCGGGcQZ2p",
+    decimals: 8,
+    price: 420.1,
+    change: 0.4,
+    liq: 721,
+    vol: 1_200,
+    mcap: null,
+    fdv: null,
+    ageDays: 330,
+    level: "low",
+    verified: true,
+    tags: ["stock", "xstocks"],
+    stock: { provider: "xstocks", ticker: "V", isin: "US92826C8394", halted: false, referencePriceUsd: 419.55 },
+  },
+  {
+    // The KYIVx case (2026-12-18, production): the xStock exists on Solana but nothing trades it there. Jupiter answers
+    // "No routes found" to every buy, so the token is set aside and checked again (docs/LIQUIDITY.md). Placeholder mint.
+    chain: "solana",
+    symbol: "KYIVx",
+    name: "Kyivstar xStock",
+    address: "XsKyivstarMockMint1111111111111111111111111",
+    decimals: 8,
+    price: 12.4,
+    change: 0,
+    liq: 0,
+    vol: 0,
+    mcap: null,
+    fdv: null,
+    ageDays: 60,
+    level: "low",
+    verified: true,
+    // No stock metadata on purpose: the mock's session and pricing-policy scenarios stay as they are; the case is about the route.
+    tags: ["stock", "xstocks"],
   },
   {
     chain: "sepolia",
@@ -763,6 +839,7 @@ const size = (usd: number, status: TradabilityStatus, over: Partial<Size> = {}):
     amountIn: String(usd * 1_000_000),
     status,
     reason: null,
+    paths: [],
     buy: works ? WAY : null,
     sell: works ? WAY : null,
     alternatives: [],
@@ -773,11 +850,25 @@ const size = (usd: number, status: TradabilityStatus, over: Partial<Size> = {}):
 };
 
 /**
+ * A ladder at the sizes a liquidity profile is measured at ($10 to $10k): what a buy costs one way at each, in %, or null where that
+ * size doesn't fill.
+ */
+const ladder = (costs: readonly (number | null)[]): Size[] =>
+  LIQUIDITY_LADDER_USD.map((usd, i) => {
+    const cost = costs[i] ?? null;
+    return cost === null
+      ? size(usd, "INSUFFICIENT_LIQUIDITY")
+      : size(usd, "TRADABLE", { roundTripCostPct: cost * 2, buy: { ...WAY, priceImpactBps: Math.round(cost * 100) } });
+  });
+
+/**
  * The last tradability assessments the mock keeps (as the server keeps them, by `chain:address`): a few NVIDIA tokens, each in a
- * different state, and a Tesla and an Apple token. Every other token was never assessed ("not checked yet").
+ * different state, a Tesla and an Apple token, gold and some crypto on the liquidity ladder (every grade of it, one of them old).
+ * Every other token was never assessed ("not checked yet").
  */
 export function buildAssessments(tokens: readonly Token[]): Record<string, Tradability> {
-  const spec: { chain: ChainKey; symbol: string; sizes: Size[] }[] = [
+  // ageMs: how long ago it was checked (7 minutes when left out).
+  const spec: { chain: ChainKey; symbol: string; sizes: Size[]; ageMs?: number }[] = [
     { chain: "bsc", symbol: "NVDAx", sizes: [size(1, "TRADABLE"), size(10, "TRADABLE"), size(100, "TRADABLE")] },
     {
       chain: "bsc",
@@ -788,6 +879,12 @@ export function buildAssessments(tokens: readonly Token[]): Record<string, Trada
     { chain: "ethereum", symbol: "NVDAon", sizes: [size(1, "HALTED")] },
     { chain: "solana", symbol: "TSLAx", sizes: [size(1, "NO_SELL_ROUTE", { buy: WAY }), size(10, "EXCESSIVE_PRICE_IMPACT", { buy: WAY })] },
     {
+      chain: "solana",
+      symbol: "Vx",
+      sizes: [1, 10, 100].map((usd) => size(usd, "TRADABLE", { buy: { ...WAY, source: "jupiter-order", router: "jupiterz" } })),
+    },
+    { chain: "solana", symbol: "KYIVx", sizes: LIQUIDITY_LADDER_USD.map((usd) => size(usd, "NO_BUY_ROUTE")) },
+    {
       chain: "ethereum",
       symbol: "AAPLon",
       sizes: [
@@ -796,9 +893,16 @@ export function buildAssessments(tokens: readonly Token[]): Record<string, Trada
         }),
       ],
     },
+    { chain: "ethereum", symbol: "XAUt", sizes: ladder([0.06, 0.09, 0.18, 0.4]) },
+    { chain: "ethereum", symbol: "PAXG", sizes: ladder([0.35, 0.45, 1.2, null]) },
+    { chain: "ethereum", symbol: "LINK", sizes: ladder([0.05, 0.07, 0.15, 0.45]) },
+    { chain: "ethereum", symbol: "UNI", sizes: ladder([0.12, 0.2, 0.4, 1.3]) },
+    { chain: "ethereum", symbol: "AAVE", sizes: ladder([0.1, 0.14, 0.3, 0.8]), ageMs: 3 * DAY },
+    { chain: "ethereum", symbol: "PEPE", sizes: ladder([0.7, 0.95, 2.2, null]) },
+    { chain: "ethereum", symbol: "ZKAI", sizes: ladder([null, null, null, null]) },
   ];
   const out: Record<string, Tradability> = {};
-  for (const { chain, symbol, sizes } of spec) {
+  for (const { chain, symbol, sizes, ageMs } of spec) {
     const token = tokens.find((t) => t.chain === chain && t.symbol === symbol);
     if (!token) continue;
     const working = sizes.filter((x) => x.status === "TRADABLE" || x.status === "TRADABLE_WITH_LIMITS");
@@ -807,7 +911,7 @@ export function buildAssessments(tokens: readonly Token[]): Record<string, Trada
       token: token.address,
       symbol: token.symbol,
       quoteAsset: CHAIN_STABLES[chain][0]?.address ?? "",
-      checkedAt: iso(7 * MIN),
+      checkedAt: iso(ageMs ?? 7 * MIN),
       sizes,
       maxTradableUsd: working.length ? Math.max(...working.map((x) => x.usd)) : null,
       status: sizes[0]!.status,
@@ -860,6 +964,10 @@ export function buildBulkTokens(count: number): Token[] {
 // ---------- Wallets, balances, strategies ----------
 
 export const OWNER_ADDRESS = "0x71C7656EC7ab88b098defB751B7401B5f6d8976F";
+
+/** The addresses of the strategy with lanes: one EVM address on Ethereum and BNB Smart Chain, and one on Solana. */
+export const LANE_EVM_ADDRESS = "0x6F2c8A41d09B7e35C1a8E4b7D3f9026A5c1B8e47";
+export const LANE_SOL_ADDRESS = "Hq3Tn7WvXk2RbYd9LpFz5sMcAe8UjGo4NiVt6KxBrZwD";
 
 export function buildWallets(): Wallet[] {
   return [
@@ -942,6 +1050,46 @@ export function buildWallets(): Wallet[] {
       enabled: true,
       createdAt: iso(4 * DAY),
     },
+    // The strategy with lanes: its wallet on each chain its basket touches. Ethereum and BNB Smart Chain share one address.
+    {
+      id: "w_lane_eth",
+      chain: "ethereum",
+      address: LANE_EVM_ADDRESS,
+      label: "Gold and Visa across chains",
+      role: "deposit",
+      hasKey: true,
+      keySource: "seed",
+      derivationPath: "m/44'/60'/0'/0/3",
+      vault: null,
+      enabled: true,
+      createdAt: iso(6 * DAY),
+    },
+    {
+      id: "w_lane_bsc",
+      chain: "bsc",
+      address: LANE_EVM_ADDRESS,
+      label: "Gold and Visa across chains",
+      role: "deposit",
+      hasKey: true,
+      keySource: "seed",
+      derivationPath: "m/44'/60'/0'/0/3",
+      vault: null,
+      enabled: true,
+      createdAt: iso(6 * DAY),
+    },
+    {
+      id: "w_lane_sol",
+      chain: "solana",
+      address: LANE_SOL_ADDRESS,
+      label: "Gold and Visa across chains",
+      role: "deposit",
+      hasKey: true,
+      keySource: "seed",
+      derivationPath: "m/44'/501'/1'/0'",
+      vault: null,
+      enabled: true,
+      createdAt: iso(6 * DAY),
+    },
     // What setup made in older versions: an index-0 address per chain. This one never received anything.
     {
       id: "w_bsc0",
@@ -962,13 +1110,14 @@ export function buildWallets(): Wallet[] {
 export function buildGas(walletId: string): GasStatus {
   const empty = walletId === "w_eth_spare" || walletId === "w_bsc0";
   const low = walletId === "w_bsc1" || empty;
-  const native = walletId === "w_bsc1" ? "4000000000000000" : empty ? "0" : walletId === "w_sol1" ? "38600000000" : "1284000000000000000";
+  const solana = walletId === "w_sol1" || walletId === "w_lane_sol";
+  const native = walletId === "w_bsc1" ? "4000000000000000" : empty ? "0" : solana ? "38600000000" : "1284000000000000000";
   return {
     native,
-    reserve: walletId === "w_sol1" ? "20000000" : "5000000000000000",
+    reserve: solana ? "20000000" : "5000000000000000",
     swapFee: { economy: "310000000000000", standard: "520000000000000", fast: "900000000000000" },
     swapFeeUsd: { economy: 0.31, standard: 0.52, fast: 0.9 },
-    runway: empty ? 0 : low ? 12 : walletId === "w_sol1" ? 7700 : 4140,
+    runway: empty ? 0 : low ? 12 : solana ? 7700 : 4140,
     low,
   };
 }
@@ -987,18 +1136,22 @@ export const T = {
   xvs: "0xcf6bb5389c92bdda8a3747ddb454cb7a64626c63",
   jup: "JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN",
   bonk: "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263",
+  kyiv: "XsKyivstarMockMint1111111111111111111111111",
   wif: "EKpQGSJtjMFqKZ9KQanSqYXRcF8fBopzLHYxdM65zcjm",
   usdc: "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48",
+  xaut: "0x68749665ff8d2d112fa859aa293f07a622782f38",
+  vx: "XsqgsbXwWogGJsNcVZ3TyVouy2MbTkfCFhCGGGcQZ2p",
+  solUsdc: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
 } as const;
 
 export function buildBaskets(): Basket[] {
-  const mk = (id: string, name: string, chain: ChainKey, sector: string, description: string, items: [string, number][]): Basket => ({
+  const mk = (id: string, name: string, chain: ChainKey, sector: string, description: string, items: [string, number, ChainKey?][]): Basket => ({
     id,
     name,
     chain,
     sector,
     description,
-    items: items.map(([token, weightBps]) => ({ token, weightBps })),
+    items: items.map(([token, weightBps, on]) => ({ token, weightBps, ...(on && { chain: on }) })),
     createdAt: iso(30 * DAY),
     updatedAt: iso(3 * DAY),
   });
@@ -1030,6 +1183,14 @@ export function buildBaskets(): Basket[] {
       [T.aapl, 2000],
       [T.link, 5000],
     ]),
+    // Home chain Ethereum; Visa is bought on Solana and CAKE on BNB Smart Chain: three lanes.
+    mk("b_lanes", "Gold and Visa", "ethereum", "Stocks", "Gold on Ethereum, Visa on Solana, CAKE on BNB Smart Chain, 5% kept as cash.", [
+      [T.xaut, 3500],
+      [T.link, 2000],
+      [T.vx, 3000, "solana"],
+      [T.cake, 1000, "bsc"],
+      ["cash", 500],
+    ]),
     mk("b_bsc", "BNB DeFi", "bsc", "DeFi", "PancakeSwap and Venus.", [
       [T.cake, 6000],
       [T.xvs, 4000],
@@ -1037,7 +1198,8 @@ export function buildBaskets(): Basket[] {
     mk("b_sol", "Solana majors", "solana", "Memes", "Jupiter plus the two biggest memes.", [
       [T.jup, 5000],
       [T.bonk, 3000],
-      [T.wif, 2000],
+      [T.wif, 1500],
+      [T.kyiv, 500],
     ]),
   ];
 }
@@ -1074,12 +1236,14 @@ export const emptyState = (over: Partial<StrategyState> = {}): StrategyState => 
   nextRunAt: null,
   lastBatchAt: null,
   waitingReason: null,
+  stockWaits: [],
+  lanes: [],
   ...over,
 });
 
 export function buildStrategies(): Strategy[] {
   const base = {
-    stockRules: { tradingHours: "market_hours" as const, maxPremiumPct: 2, closedMarket: "wait" as const },
+    stockRules: { tradingHours: "market_hours" as const, maxPremiumPct: 2, closedMarket: "wait" as const, maxLastClosePremiumPct: null },
     pricingPolicy: "STRICT_MARKET_HOURS" as const,
     unavailableFunds: "keep" as const,
     onClose: "ask" as const,
@@ -1087,6 +1251,7 @@ export function buildStrategies(): Strategy[] {
     catchUpBps: 10_000,
     maxAssetsPerBuy: 1,
     executionMode: "instant" as const,
+    lanes: [],
     minBatchUsd: null,
     maxFeePct: 2,
     feePolicy: "individual" as const,
@@ -1147,8 +1312,9 @@ export function buildStrategies(): Strategy[] {
       maxAssetsPerBuy: 2,
       // Catches up gently after NVDA left its basket.
       catchUpBps: 3_000,
-      stockRules: { tradingHours: "market_hours" as const, maxPremiumPct: 2, closedMarket: "wait" as const },
-      pricingPolicy: "STRICT_MARKET_HOURS" as const,
+      // Buys stocks the moment money arrives, at any hour (the default policy of a new strategy).
+      stockRules: { tradingHours: "any" as const, maxPremiumPct: 2, closedMarket: "wait" as const, maxLastClosePremiumPct: null },
+      pricingPolicy: "ANY_TIME_DEX" as const,
       unavailableFunds: "keep" as const,
       createdAt: iso(9 * DAY),
       updatedAt: iso(1 * DAY),
@@ -1199,6 +1365,79 @@ export function buildStrategies(): Strategy[] {
       createdAt: iso(12 * DAY),
       updatedAt: iso(1 * DAY),
       state: emptyState({ pot: [{ asset: NATIVE, symbol: "SOL", decimals: 9, amount: "75800000", usdValue: 14.2 }], potUsd: 14.2, lastBatchAt: iso(3 * DAY) }),
+    },
+    {
+      ...base,
+      id: "s_lanes",
+      name: "Gold and Visa across chains",
+      enabled: true,
+      walletId: "w_lane_eth",
+      chain: "ethereum",
+      triggerAssets: defaultTriggerAssets("ethereum"),
+      percentBps: 1000,
+      allocation: { mode: "basket", basketId: "b_lanes" },
+      schedule: { mode: "threshold", minBatchUsd: 25 },
+      minDepositUsd: 5,
+      maxAssetsPerBuy: 4,
+      // Primary first; Ethereum and BNB Smart Chain are one address.
+      lanes: [
+        { chain: "ethereum", walletId: "w_lane_eth", address: LANE_EVM_ADDRESS },
+        { chain: "solana", walletId: "w_lane_sol", address: LANE_SOL_ADDRESS },
+        { chain: "bsc", walletId: "w_lane_bsc", address: LANE_EVM_ADDRESS },
+      ],
+      createdAt: iso(6 * DAY),
+      updatedAt: iso(1 * DAY),
+      state: emptyState({
+        pot: [
+          { asset: T.usdc, symbol: "USDC", decimals: 6, amount: "18400000", usdValue: 18.4, chain: "ethereum" },
+          { asset: T.solUsdc, symbol: "USDC", decimals: 6, amount: "6200000", usdValue: 6.2, chain: "solana" },
+        ],
+        potUsd: 24.6,
+        lastBatchAt: iso(2 * DAY),
+        waitingReason: "pot $24.60 is under the $25 batch",
+        lanes: [
+          // The 5% cash share of deposits that landed on Ethereum stays there.
+          { chain: "ethereum", potUsd: 18.4, cashUsd: 1.2, inTransitUsd: 0, owed: [] },
+          {
+            chain: "solana",
+            potUsd: 6.2,
+            cashUsd: 0,
+            // The transfer in flight ($120); the one stopped for the owner ($60) is not moving, so it is not in transit.
+            inTransitUsd: 120,
+            owed: [
+              {
+                from: { chain: "ethereum", coin: "USDC" },
+                toChain: "solana",
+                usd: 40,
+                minTransferUsd: 50,
+                reason: "Waits until $50.00: moving $40.00 costs 0.62%, the limit is 0.5%",
+              },
+            ],
+          },
+          {
+            chain: "bsc",
+            potUsd: 0,
+            cashUsd: 0,
+            inTransitUsd: 0,
+            owed: [
+              {
+                from: { chain: "ethereum", coin: "USDC" },
+                toChain: "bsc",
+                usd: 13.3,
+                minTransferUsd: 13.06,
+                reason: "Moves when the lane's pot reaches $25.00",
+              },
+              {
+                from: { chain: "solana", coin: "USDT" },
+                toChain: "bsc",
+                usd: 4.1,
+                minTransferUsd: null,
+                reason: "Moving it costs more than 0.5% at any size",
+              },
+            ],
+          },
+        ],
+      }),
     },
     {
       ...base,
@@ -1323,7 +1562,303 @@ export function buildDepositsAndExecutions(): { deposits: Deposit[]; executions:
   }
   // A few coherent, recent buys so Home reads like a live account (newest first, ahead of the generated history).
   executions.unshift(...recentBuys());
+  deposits.push(...heldLaneDeposits());
+  deposits.unshift(...newDeposits());
   return { deposits, executions };
+}
+
+/** Fresh deposits, one per case of what a deposit becomes (issue #60); their splits are in buildDepositSplits. Fixed: no seeded draws. */
+export const NEW_DEPOSITS = {
+  plain: "d_new_plain",
+  lanes: "d_new_lanes",
+  otherChain: "d_new_lane_sol",
+  dust: "d_new_dust",
+  transit: "d_lane_transit",
+} as const;
+const usdcOn = (chain: ChainKey) => CHAIN_STABLES[chain].find((s) => s.symbol === "USDC")?.address ?? "";
+const usdtOn = (chain: ChainKey) => CHAIN_STABLES[chain].find((s) => s.symbol === "USDT")?.address ?? "";
+function newDeposits(): Deposit[] {
+  const dep = (id: string, walletId: string, chain: ChainKey, symbol: "USDC" | "USDT", usd: number, minAgo: number, n: number): Deposit => {
+    const decimals = chain === "bsc" ? 18 : 6;
+    return {
+      id,
+      chain,
+      walletId,
+      txHash:
+        chain === "solana" ? `5Kd${n}vQm8sXp2RtYb7LcWnF4hJ9gZ3eA6uD1oK8iM5qT2wE7rN4yB9cV3xP6sL1fH8jG2dS5aQ7zU4${n}` : `0x${String(n).repeat(64).slice(0, 64)}`,
+      logIndex: 0,
+      asset: symbol === "USDC" ? usdcOn(chain) : usdtOn(chain),
+      symbol,
+      decimals,
+      amount: (BigInt(Math.round(usd * 100)) * 10n ** BigInt(decimals - 2)).toString(),
+      fromAddress: chain === "solana" ? "7vYc4Jm2QpX8sR3tWb6nLd9fK1hZ5eA2uG4oN8iM3qT" : "0x4e1b8c7a3d92f06e5b1a8c47d3e90f26a5b7c418",
+      blockNumber: "21430200",
+      status: "confirmed",
+      usdValue: usd,
+      simulated: false,
+      detectedAt: iso(minAgo * MIN),
+    };
+  };
+  return [
+    dep(NEW_DEPOSITS.plain, "w_eth1", "ethereum", "USDC", 40, 2, 1),
+    dep(NEW_DEPOSITS.lanes, "w_lane_eth", "ethereum", "USDC", 100, 3, 2),
+    dep(NEW_DEPOSITS.otherChain, "w_lane_sol", "solana", "USDC", 50, 26 * 60, 3),
+    dep(NEW_DEPOSITS.dust, "w_lane_bsc", "bsc", "USDT", 3, 27 * 60, 4),
+    dep(NEW_DEPOSITS.transit, "w_lane_eth", "ethereum", "USDC", 1200, 30 * 60, 5),
+  ];
+}
+
+/**
+ * What the server answers for each new deposit (GET /deposits/:id/split), worked out the way it splits (planDeposit): the strategy's
+ * percent of the deposit, then the basket's chains (Ethereum 55%, Solana 30%, BNB Smart Chain 10%) and its 5% cash, which stays where
+ * the money landed.
+ */
+export function buildDepositSplits(): Record<string, DepositSplit> {
+  const LANES = "Gold and Visa across chains";
+  const potReason = "pot $24.60 is under the $25 batch";
+  const part = (
+    chain: ChainKey,
+    usd: number,
+    status: DepositSplit["strategies"][number]["parts"][number]["status"],
+    reason: string | null = null,
+    nextAt: string | null = null,
+  ) => ({
+    chain,
+    amount: String(Math.round(usd * 1e6)),
+    usd,
+    status,
+    reason,
+    nextAt,
+  });
+  const lanes = (usd: number, parts: ReturnType<typeof part>[]) => ({
+    strategyId: "s_lanes",
+    name: LANES,
+    state: "credited" as const,
+    usd,
+    parts,
+    pickup: false,
+    minDepositUsd: 5,
+  });
+  const toSolana = "Waits until $50.00: moving $40.00 costs 0.62%, the limit is 0.5%";
+  const toBsc = "Moves when the lane's pot reaches $25.00";
+  return {
+    [NEW_DEPOSITS.plain]: {
+      depositId: NEW_DEPOSITS.plain,
+      strategies: [
+        {
+          strategyId: "s_week",
+          name: "Weekly rotation from ETH and USDC",
+          state: "credited",
+          usd: 10,
+          parts: [part("ethereum", 10, "scheduled", null, iso(-3 * DAY))],
+          pickup: false,
+          minDepositUsd: null,
+        },
+        { strategyId: "s_fwd", name: "Forward blue chips to cold storage", state: "paused", usd: 4, parts: [], pickup: true, minDepositUsd: null },
+      ],
+    },
+    [NEW_DEPOSITS.lanes]: {
+      depositId: NEW_DEPOSITS.lanes,
+      strategies: [
+        lanes(10, [
+          part("ethereum", 5.5, "scheduled", potReason),
+          part("ethereum", 0.5, "cash"),
+          part("solana", 3, "held", toSolana),
+          part("bsc", 1, "held", toBsc),
+        ]),
+      ],
+    },
+    [NEW_DEPOSITS.otherChain]: {
+      depositId: NEW_DEPOSITS.otherChain,
+      strategies: [
+        lanes(5, [
+          part("solana", 1.5, "scheduled", "Solana: pot $6.20 is under the $25 batch"),
+          part("solana", 0.25, "cash"),
+          part("ethereum", 2.75, "held", "Waits until $13.06: moving $2.75 costs 0.9%, the limit is 0.5%"),
+          part("bsc", 0.5, "held", toBsc),
+        ]),
+      ],
+    },
+    [NEW_DEPOSITS.dust]: {
+      depositId: NEW_DEPOSITS.dust,
+      strategies: [lanes(0.3, [part("bsc", 0.04, "ignored"), part("ethereum", 0.17, "ignored"), part("solana", 0.09, "ignored")])],
+    },
+    [NEW_DEPOSITS.transit]: {
+      depositId: NEW_DEPOSITS.transit,
+      strategies: [
+        lanes(120, [
+          part("ethereum", 60, "bought"),
+          part("ethereum", 6, "returned"),
+          part("ethereum", 6, "cash"),
+          part("solana", 36, "in_transit"),
+          part("bsc", 12, "arrived"),
+        ]),
+      ],
+    },
+  };
+}
+
+/** What the strategy with lanes' own wallets have seen of the stopped transfer's money: pending deposits, no hash is generated. */
+export const LANE_STUCK_PAID_TX = "0x7a1f3c9e5d2b84a60c9e1f73b5d8a24c6e0f19b37d5a8c42e1b60f93a7d4c825";
+export const LANE_STUCK_REFUND_TX = "0x2d9b6e4a1c7f830e5b2a96d4c1f78e03a5b9d27c6e48f1a03b7d5c92e6a4180f";
+function heldLaneDeposits(): Deposit[] {
+  const held = (id: string, walletId: string, chain: ChainKey, asset: string, amount: string, txHash: string, minAgo: number): Deposit => ({
+    id,
+    chain,
+    walletId,
+    txHash,
+    logIndex: 0,
+    asset,
+    symbol: "USDC",
+    decimals: 6,
+    amount,
+    fromAddress: "0x4e1b8c7a3d92f06e5b1a8c47d3e90f26a5b7c418",
+    blockNumber: "21430110",
+    status: "pending",
+    usdValue: Number(amount) / 1e6,
+    simulated: false,
+    detectedAt: iso(minAgo * MIN),
+  });
+  return [
+    // The fill Relay paid after all, to the destination wallet; and a refund of the same transfer, to the source wallet.
+    held("d_held_fill", "w_lane_sol", "solana", T.solUsdc, "59840000", LANE_STUCK_PAID_TX, 18),
+    held("d_held_refund", "w_lane_eth", "ethereum", T.usdc, "60000000", LANE_STUCK_REFUND_TX, 9),
+  ];
+}
+
+/**
+ * Lane transfers of the strategy with lanes, and one manual bridge: one in flight, one delivered on paper, one that stopped for the owner,
+ * and a finished live one. Fixed hashes: nothing here draws from the seeded generator, so the other seed data does not move.
+ */
+export function buildBridgeOps(): BridgeOp[] {
+  const op = (
+    id: string,
+    p: Pick<BridgeOp, "state" | "sourceChain" | "destChain" | "sourceWalletId" | "destWalletId" | "sourceAsset" | "destAsset" | "amount" | "createdAt"> &
+      Partial<BridgeOp>,
+  ): BridgeOp => {
+    const lane = p.kind !== "manual";
+    return {
+      id,
+      adapter: lane ? "relay" : "cctp-v2",
+      kind: "lane",
+      strategyId: lane ? "s_lanes" : null,
+      mode: "live",
+      recipient: p.destChain === "solana" ? LANE_SOL_ADDRESS : LANE_EVM_ADDRESS,
+      plan: {
+        adapter: lane ? "relay" : "cctp-v2",
+        speed: "standard",
+        minFinalityThreshold: 2000,
+        maxFee: "0",
+        minReceive: p.amount,
+        buy: null,
+        maxWaitSec: 21_600,
+        ...(lane && {
+          lane: {
+            provider: "relay",
+            strategyId: "s_lanes",
+            policyHash: "9f2c41e87ab3d05c",
+            quote: { requestId: `req_${id}`, outAmount: p.amount, minOut: p.amount, expiresAt: Math.floor(NOW / 1000) + 600, quotedAt: NOW, raw: null },
+          },
+        }),
+      },
+      planHash: `plan_${id}_0f3a9c71d2e84b65`,
+      receivedAmount: null,
+      sourceTxs: [],
+      destTxs: [],
+      sourceTxHash: p.sourceTxs?.[0]?.hash ?? null,
+      messageHash: null,
+      nonce: null,
+      destTxHash: null,
+      buyExecutionId: null,
+      deadlineAt: null,
+      note: null,
+      error: null,
+      resumeState: null,
+      createdBy: lane ? "policy" : OWNER_ADDRESS,
+      approvedBy: lane ? "policy" : OWNER_ADDRESS,
+      updatedAt: p.createdAt,
+      ...p,
+    };
+  };
+  const tx = (n: number, chain: ChainKey, label: string): BridgeOp["sourceTxs"][number] => ({
+    label,
+    hash: fakeHash(n, chain === "solana"),
+    state: "confirmed",
+  });
+  return [
+    op("br_flight", {
+      state: "BRIDGE_PENDING",
+      sourceChain: "ethereum",
+      destChain: "solana",
+      sourceWalletId: "w_lane_eth",
+      destWalletId: "w_lane_sol",
+      sourceAsset: T.usdc,
+      destAsset: T.solUsdc,
+      amount: "120000000",
+      createdAt: iso(12 * MIN),
+      sourceTxs: [tx(41, "ethereum", "deposit")],
+      note: "Waiting for Relay to fill the order",
+    }),
+    // Paper: nothing was signed or sent; the arrival was credited at once.
+    op("br_paper", {
+      state: "DELIVERED",
+      mode: "paper",
+      sourceChain: "ethereum",
+      destChain: "bsc",
+      sourceWalletId: "w_lane_eth",
+      destWalletId: "w_lane_bsc",
+      sourceAsset: "0xdac17f958d2ee523a2206206994597c13d831ec7",
+      destAsset: "0x55d398326f99059ff775485246999027b3197955",
+      amount: "13300000",
+      receivedAmount: "13300000000000000000",
+      createdAt: iso(26 * HOUR),
+    }),
+    op("br_stuck", {
+      state: "RECOVERY_REQUIRED",
+      sourceChain: "ethereum",
+      destChain: "solana",
+      sourceWalletId: "w_lane_eth",
+      destWalletId: "w_lane_sol",
+      sourceAsset: T.usdc,
+      destAsset: T.solUsdc,
+      amount: "60000000",
+      createdAt: iso(3 * HOUR),
+      sourceTxs: [tx(42, "ethereum", "deposit")],
+      resumeState: "BRIDGE_PENDING",
+      error: "Relay reported the order failed and no refund was found by the deadline",
+      dvfCode: "DVF-BRG-005",
+    }),
+    op("br_done", {
+      state: "DELIVERED",
+      sourceChain: "ethereum",
+      destChain: "bsc",
+      sourceWalletId: "w_lane_eth",
+      destWalletId: "w_lane_bsc",
+      sourceAsset: "0xdac17f958d2ee523a2206206994597c13d831ec7",
+      destAsset: "0x55d398326f99059ff775485246999027b3197955",
+      amount: "45000000",
+      receivedAmount: "44910000000000000000",
+      createdAt: iso(2 * DAY + 3 * HOUR),
+      sourceTxs: [tx(43, "ethereum", "deposit")],
+      destTxs: [tx(44, "bsc", "fill")],
+    }),
+    // The owner's own bridge, for contrast with the engine's.
+    op("br_manual", {
+      kind: "manual",
+      state: "DELIVERED",
+      sourceChain: "ethereum",
+      destChain: "solana",
+      sourceWalletId: "w_eth1",
+      destWalletId: "w_sol1",
+      sourceAsset: T.usdc,
+      destAsset: T.solUsdc,
+      amount: "250000000",
+      receivedAmount: "249870000",
+      createdAt: iso(5 * DAY),
+      sourceTxs: [tx(45, "ethereum", "burn")],
+      destTxs: [tx(46, "solana", "mint")],
+    }),
+  ];
 }
 
 const fakeHash = (n: number, solana = false) =>
@@ -1594,9 +2129,14 @@ export function buildSettings(): Settings {
     maxDepositAgeSec: 900,
     globalMaxTradeUsd: 5000,
     globalDailyCapUsd: null,
+    defaultPricingPolicy: "ANY_TIME_DEX",
     gasTopUp: { enabled: true, refillMultiple: 3 },
-    crossChain: { enabled: false, maxBridgeFeePct: 0.5, minGainPct: 1 },
-    venues: { jupiterOrder: { enabled: false, minAdvantageBps: 50 }, uniswapApi: { enabled: false, minAdvantageBps: 50 } },
+    crossChain: { enabled: false, maxBridgeFeePct: 0.5, minGainPct: 1, autoLanes: false, maxInTransitUsd: 500, dailyTransferUsd: 1_000 },
+    venues: {
+      jupiterOrder: { enabled: false, minAdvantageBps: 50 },
+      uniswapApi: { enabled: false, minAdvantageBps: 50 },
+      kyberswap: { enabled: false, minAdvantageBps: 50 },
+    },
     sources: defaultSources(),
   };
 }

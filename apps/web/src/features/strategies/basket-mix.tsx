@@ -1,9 +1,10 @@
 import { CircleDollarSignIcon } from "lucide-react";
-import { CASH, type Basket, type Strategy } from "@diversify/shared";
+import { CASH, isMultiChain, itemChain, type Basket, type Strategy } from "@diversify/shared";
 import { Badge } from "@/components/ui/badge";
+import { ChainBadge } from "@/components/common/chain-badge";
 import { AssetSymbol } from "@/components/common/token-amount";
 import { TokenStack } from "@/components/common/token-stack";
-import { useTokensByAddress } from "@/hooks/use-tokens";
+import { useTokensOnChains } from "@/hooks/use-tokens";
 import { formatPct } from "@/lib/format";
 import { useT } from "@/lib/i18n";
 import { isStock } from "@/lib/stocks";
@@ -41,15 +42,21 @@ export function BasketMix({
   const t = useT();
   const basket = activeBasketOf(s, baskets);
   const items = [...(basket?.items ?? [])].sort((a, b) => b.weightBps - a.weightBps);
-  const addresses = items.filter((i) => i.token !== CASH).map((i) => i.token);
-  const tokens = useTokensByAddress(s.chain, addresses);
-  const known = new Map(tokens.map((tk) => [tk.address.toLowerCase(), tk]));
+  const home = basket?.chain ?? s.chain;
+  const chainOf = (item: (typeof items)[number]) => (basket ? itemChain(item, basket) : home);
+  const bought = items.filter((i) => i.token !== CASH);
+  const addresses = bought.map((i) => i.token);
+  const tokens = useTokensOnChains(bought.map((i) => ({ chain: chainOf(i), address: i.token })));
+  const known = new Map(tokens.map((tk) => [`${tk.chain}:${tk.address.toLowerCase()}`, tk]));
+  const keyOf = (item: (typeof items)[number]) => `${chainOf(item)}:${item.token.toLowerCase()}`;
+  /** A basket with a token on another chain says which chain each token is bought on. */
+  const lanes = basket ? isMultiChain(basket) : false;
   // Classes are only shown once every token is known, so a slow lookup never reads as "all crypto".
   const loaded = addresses.length > 0 && tokens.length >= addresses.length;
-  const kindOf = (token: string): Kind => (token === CASH ? "cash" : isStock(known.get(token.toLowerCase())) ? "stock" : "crypto");
+  const kindOf = (item: (typeof items)[number]): Kind => (item.token === CASH ? "cash" : isStock(known.get(keyOf(item))) ? "stock" : "crypto");
 
   const share: Record<Kind, number> = { crypto: 0, stock: 0, cash: 0 };
-  if (loaded || items.every((i) => i.token === CASH)) for (const i of items) share[kindOf(i.token)] += i.weightBps / 100;
+  if (loaded || items.every((i) => i.token === CASH)) for (const i of items) share[kindOf(i)] += i.weightBps / 100;
   const kinds = (Object.keys(share) as Kind[]).filter((k) => share[k] > 0);
   const label: Record<Kind, string> = { crypto: t("strategies.cards.crypto"), stock: t("baskets.card.stocks"), cash: t("baskets.bar.stablecoins") };
   const classBadge = !loaded
@@ -106,7 +113,7 @@ export function BasketMix({
         <p className="text-sm text-muted-foreground">{t("home.brief.noBasket")}</p>
       ) : even !== null ? (
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-          <TokenStack chain={s.chain} tokens={addresses} max={8} size="md" />
+          <TokenStack chain={home} tokens={addresses} chains={bought.map(chainOf)} max={8} size="md" />
           <p className="text-sm text-muted-foreground tabular-nums">
             {t.plural("strategies.overview.equalSplit", items.length, { pct: formatPct(even / 100, { digits: even % 100 === 0 ? 0 : 1 }) })}
           </p>
@@ -114,18 +121,19 @@ export function BasketMix({
       ) : (
         <ul className="flex flex-col gap-2.5">
           {items.slice(0, limit).map((item) => {
-            const kind = kindOf(item.token);
+            const kind = kindOf(item);
             return (
-              <li key={item.token} className="grid grid-cols-[minmax(0,1fr)_3.5rem_2.75rem] items-center gap-3 text-sm">
-                <span className="flex min-w-0 items-center gap-2">
+              <li key={`${item.chain ?? ""}:${item.token}`} className="grid grid-cols-[minmax(0,1fr)_3.5rem_2.75rem] items-center gap-3 text-sm">
+                <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
                   {item.token === CASH ? (
                     <span className="inline-flex items-center gap-2 font-medium">
                       <CircleDollarSignIcon className="size-6 text-muted-foreground" aria-hidden="true" />
                       {t("baskets.bar.stablecoins")}
                     </span>
                   ) : (
-                    <AssetSymbol chain={s.chain} asset={item.token} iconSize="md" className="min-w-0 gap-2" />
+                    <AssetSymbol chain={chainOf(item)} asset={item.token} iconSize="md" className="min-w-0 gap-2" />
                   )}
+                  {lanes && item.token !== CASH && <ChainBadge chain={chainOf(item)} />}
                   {loaded && kind === "stock" && (
                     <Badge variant="info" className="shrink-0">
                       {t("status.stock")}

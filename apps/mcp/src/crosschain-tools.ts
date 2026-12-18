@@ -1,4 +1,12 @@
-import { ChainKey, CrossChainPreview, type CrossChainPreview as PreviewT, type RouteOption } from "@diversify/shared";
+import {
+  ChainKey,
+  CrossChainPreview,
+  LanePreview,
+  StableCoin,
+  type CrossChainPreview as PreviewT,
+  type LanePreview as LanePreviewT,
+  type RouteOption,
+} from "@diversify/shared";
 import { z } from "zod";
 import { untrusted, usd } from "./format.ts";
 import { READ_ONLY, defineTool, type Tool } from "./toolkit.ts";
@@ -33,6 +41,30 @@ export function previewText(p: PreviewT): string {
   ].join("\n");
 }
 
+const pct = (n: number | null) => (n === null ? "never within the limit" : `${n.toFixed(2)}%`);
+
+export function lanesText(p: LanePreviewT): string {
+  const d = p.plan;
+  const lines = [
+    `Lane split of the deposit (limit for a lane transfer: ${p.maxFeePct}% of what it moves). Preview only: nothing was sent.`,
+    ...d.lanes.map((l) => `- ${l.chain}: ${(l.bps / 100).toFixed(2)}% = ${usd(l.usd)}${l.local ? " (stays: the money is already there)" : ""}`),
+    ...d.transfers.map(
+      (t) =>
+        `Move ${usd(t.usd)} ${t.from.chain} ${t.from.coin} -> ${t.to.chain} ${t.to.coin} via ${t.providers.join(" + ")}: ${usd(t.costUsd)} (${t.costPct.toFixed(2)}%), about ${mins(t.timeSec)}, ${t.executable ? "can run now" : "can't run on this engine yet"}`,
+    ),
+    ...d.waits.map((w) => `Waits: ${usd(w.usd)} ${w.from.chain} ${w.from.coin} -> ${w.toChain}. ${untrusted(w.reason, 200)}`),
+    `Cost now: ${usd(d.costUsd)} (${d.costPct.toFixed(2)}% of the deposit).`,
+    `Or deposit each share straight to its chain (no transfer, no fee): ${p.splitDeposit.map((s) => `${s.chain} ${usd(s.usd)}`).join(", ")}.`,
+    "Scenarios (deposit asset, size: cost now; over time):",
+    ...p.scenarios.map(
+      (s) =>
+        `- ${s.deposit.chain} ${s.deposit.coin} ${usd(s.usd)}: ${usd(s.costUsd)} (${s.costPct.toFixed(2)}%), waiting ${usd(s.waitingUsd)}; over time ${pct(s.steadyCostPct)}${s.executable ? "" : "; not runnable yet"}`,
+    ),
+    ...p.notes.map((n) => `Note: ${untrusted(n, 300)}`),
+  ];
+  return lines.join("\n");
+}
+
 /** Read-only: open to any API key scope (quotes and fee estimates only). */
 export function crossChainTools(): Tool[] {
   return [
@@ -65,6 +97,32 @@ export function crossChainTools(): Tool[] {
           { timeoutMs: 60_000 },
         );
         return { text: previewText(preview), data: { preview } };
+      },
+    }),
+    defineTool({
+      name: "preview_chain_lanes",
+      title: "Price a basket spread over several chains",
+      description:
+        "For a basket whose tokens live on several chains (its weight per chain, 100% in all): splits a deposit of USDT or USDC landing on one chain over the chains by weight, and prices moving every other chain's share there (Relay intents, Circle CCTP for USDC, a same-chain swap into the coin a chain buys with). A share whose move would cost more than the limit waits for later deposits and says the size it waits for. Also prices the same basket fed from every stablecoin of its chains at a few sizes, with the cost now and over time, and the split deposit (each share sent straight to its chain: no fee). Arithmetic over a dated cost model; routes between chains are priced but may not run on this engine yet and say so. Nothing is sent.",
+      inputSchema: {
+        shares: z
+          .array(z.object({ chain: ChainKey, bps: z.number().int().min(1).max(10_000) }))
+          .min(1)
+          .max(10)
+          .describe("The basket's weight on each chain, basis points, 10000 in all; each chain once."),
+        depositChain: ChainKey.describe("Where the deposit lands."),
+        depositCoin: StableCoin.describe("USDT or USDC."),
+        depositUsd: z.number().positive().max(1_000_000).describe("The deposit, USD."),
+        maxFeePct: z.number().min(0.01).max(5).optional().describe("Most a lane transfer may cost, % of what it moves. Default: the owner's bridge fee limit."),
+      },
+      annotations: { ...READ_ONLY, openWorldHint: false },
+      async run({ shares, depositChain, depositCoin, depositUsd, maxFeePct }, { api }) {
+        const preview = await api.post(
+          "/api/crosschain/lanes/preview",
+          { shares, deposit: { chain: depositChain, coin: depositCoin, usd: depositUsd }, ...(maxFeePct !== undefined && { maxFeePct }) },
+          LanePreview,
+        );
+        return { text: lanesText(preview), data: { preview } };
       },
     }),
   ];

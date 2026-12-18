@@ -1,3 +1,4 @@
+import { UNTRUSTED_NOTE } from "../src/format.ts";
 import { defaultSources } from "@diversify/shared";
 import { describe, expect, it } from "vitest";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -20,6 +21,7 @@ const READ_TOOLS = [
   "list_token_accounts",
   "get_wallet_gas",
   "get_deposit_addresses",
+  "get_market_status",
   "list_address_book",
   "list_baskets",
   "list_strategies",
@@ -52,8 +54,19 @@ const READ_TOOLS = [
   "get_coverage",
   "preview_convert",
   "preview_cross_chain_route",
+  "preview_chain_lanes",
+  "recommend_asset_placement",
+  "get_liquidity",
+  "list_strategy_lanes",
+  "list_lane_transfers",
+  "get_lane_transfer",
+  "get_cross_chain_capabilities",
+  "lookup_error_code",
+  "preview_next_split",
+  "get_activity_trace",
+  "list_basket_changes",
 ];
-const CONTROL_TOOLS = ["set_strategy_enabled", "emergency_stop", "resume_trading"];
+const CONTROL_TOOLS = ["set_strategy_enabled", "emergency_stop"];
 const ADMIN_TOOLS = [
   "create_basket",
   "update_basket",
@@ -99,19 +112,33 @@ describe("tool catalog", () => {
       else expect(t.annotations).toMatchObject({ readOnlyHint: true, destructiveHint: false });
     }
     expect(tool("emergency_stop").annotations.destructiveHint).toBe(false);
-    for (const name of [
-      "resume_trading",
-      "set_strategy_enabled",
-      "run_strategy_now",
-      "update_strategy",
-      "delete_strategy",
-      "update_settings",
-      "close_strategy",
-    ]) {
+    for (const name of ["set_strategy_enabled", "run_strategy_now", "update_strategy", "delete_strategy", "update_settings", "close_strategy"]) {
       expect(tool(name).annotations.destructiveHint).toBe(true);
     }
     for (const name of ["create_strategy", "create_basket", "derive_wallet", "simulate_deposit"]) {
       expect(tool(name).annotations).toMatchObject({ readOnlyHint: false, destructiveHint: false });
+    }
+  });
+
+  it("states all four hints on every tool, and marks the tools that sign as reaching beyond the engine", () => {
+    for (const t of tools) {
+      for (const hint of ["readOnlyHint", "destructiveHint", "idempotentHint", "openWorldHint"] as const) {
+        expect(typeof t.annotations[hint], `${t.name} ${hint}`).toBe("boolean");
+      }
+      if (/^(get|list|preview|inspect|lookup|analyze|compare|recommend|quote|search|preflight)_/.test(t.name)) {
+        expect(t.annotations.readOnlyHint, t.name).toBe(true);
+      }
+    }
+    for (const name of ["run_strategy_now", "execute_run"]) expect(tool(name).annotations).toMatchObject({ destructiveHint: true, openWorldHint: true });
+    expect(tool("execute_run").annotations.idempotentHint).toBe(true);
+  });
+
+  it("states the least scope the server accepts for every tool", () => {
+    // replan_strategy: the dry run is open to every key, applying it is checked by the server; refresh_token_analysis is open to every key.
+    const readScope = new Set([...READ_TOOLS, "replan_strategy"]);
+    for (const t of tools) {
+      const expected = readScope.has(t.name) ? "read" : CONTROL_TOOLS.includes(t.name) ? "control" : "admin";
+      expect(t.scope, t.name).toBe(expected);
     }
   });
 
@@ -134,7 +161,7 @@ describe("read tool handlers", () => {
     expect(calls[0]?.path).toBe("/api/wallets/w%2F1/balances");
     expect(textOf(result)).toContain("ETH: 1.5 ($4,500.00)");
     expect(textOf(result)).toContain("«USDC»: 1,234.56789 ($1,234.57)");
-    expect(result.structuredContent).toEqual({ walletId: "w/1", balances });
+    expect(result.structuredContent).toEqual({ walletId: "w/1", balances, untrusted: UNTRUSTED_NOTE });
   });
 
   it("list_token_accounts shows what can be closed and what it returns, keeps third-party text marked, and only reads", async () => {
@@ -482,7 +509,7 @@ describe("read tool handlers", () => {
     // A search asks for the closest matches first ("nvidia" finds NVDA from every issuer).
     const result = await tool("search_tokens").call({ query: "usdc", chain: "ethereum", verifiedOnly: false }, ctx);
     expect(calls[0]?.query).toEqual({ q: "usdc", chain: "ethereum", sort: "liquidity", limit: "20", relevance: "true" });
-    expect(result.structuredContent).toEqual({ items: [usdcToken], total: 1 });
+    expect(result.structuredContent).toEqual({ items: [usdcToken], total: 1, untrusted: UNTRUSTED_NOTE });
     expect(textOf(result)).toContain("«USDC» («USD Coin») ethereum");
 
     await tool("search_tokens").call({ verifiedOnly: true, minLiquidityUsd: 1000, assetClass: "stock", maxRisk: "medium" }, ctx);
@@ -691,7 +718,11 @@ describe("read tool handlers", () => {
       globalDailyCapUsd: null,
       gasTopUp: { enabled: true, refillMultiple: 3 },
       crossChain: { enabled: false, maxBridgeFeePct: 0.5, minGainPct: 1 },
-      venues: { jupiterOrder: { enabled: false, minAdvantageBps: 50 }, uniswapApi: { enabled: false, minAdvantageBps: 50 } },
+      venues: {
+        jupiterOrder: { enabled: false, minAdvantageBps: 50 },
+        uniswapApi: { enabled: false, minAdvantageBps: 50 },
+        kyberswap: { enabled: false, minAdvantageBps: 50 },
+      },
     };
     const { api } = fakeApi({
       "GET /api/address-book": {
@@ -708,6 +739,7 @@ describe("read tool handlers", () => {
     expect(text).toContain("max trade $250.00, daily cap none");
     expect(text).toContain("gas top-up: on (refill to x3)");
     expect(text).toContain("jupiterTokens off");
+    expect(text).toContain("Uniswap API off, KyberSwap off");
   });
 });
 
@@ -732,20 +764,14 @@ describe("control tool handlers", () => {
     expect(textOf(denied)).toMatch(/Forbidden \(403\): API key scope is read.*"control" scope.*"admin" scope/);
   });
 
-  it("emergency_stop and resume_trading drive the kill switch endpoint", async () => {
-    const { api, calls } = fakeApi({
-      "POST /api/settings/kill-switch": { body: { killSwitch: true } },
-      "GET /api/overview": { body: { ...overviewFixture, tradingMode: "live", counts: { ...overviewFixture.counts, held: 2 } } },
-    });
+  it("emergency_stop turns the kill switch on, and no tool turns it off: that is the owner's", async () => {
+    const { api, calls } = fakeApi({ "POST /api/settings/kill-switch": { body: { killSwitch: true } } });
     const ctx = createToolContext(api);
 
     const stop = await tool("emergency_stop").call({ reason: "unexpected buy" }, ctx);
     expect(calls[0]?.body).toEqual({ on: true, reason: "unexpected buy" });
     expect(textOf(stop)).toContain("Kill switch is ON");
-
-    const resume = await tool("resume_trading").call({}, ctx);
-    expect(calls[1]?.body).toEqual({ on: false });
-    expect(textOf(resume)).toContain("Engine mode: LIVE; executions still held: 2.");
+    expect(createTools().map((t) => t.name)).not.toContain("resume_trading");
 
     expect((await tool("emergency_stop").call({}, ctx)).isError).toBe(true);
   });
@@ -832,7 +858,7 @@ describe("over the MCP protocol", () => {
     expect((denied.content as Array<{ text: string }>)[0]?.text).toContain("Authentication failed");
   });
 
-  it("serves the guide resource and both prompts", async () => {
+  it("serves the guide resource and the prompts", async () => {
     const { client } = await connect({});
 
     const { resources } = await client.listResources();
@@ -841,7 +867,7 @@ describe("over the MCP protocol", () => {
     expect((guide.contents[0] as { text: string }).text).toContain("What no key can ever do");
 
     const { prompts } = await client.listPrompts();
-    expect(prompts.map((p) => p.name).sort()).toEqual(["design_strategy", "review_portfolio"]);
+    expect(prompts.map((p) => p.name).sort()).toEqual(["design_strategy", "diagnose_failure", "review_lanes", "review_portfolio"]);
     expect(prompts.find((p) => p.name === "design_strategy")?.arguments?.map((a) => a.name)).toEqual(["budgetPerDeposit", "chains", "goals"]);
 
     const design = await client.getPrompt({ name: "design_strategy", arguments: { budgetPerDeposit: "10 USD", chains: "solana, bsc" } });

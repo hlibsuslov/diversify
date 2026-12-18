@@ -10,13 +10,51 @@ test("account menu: compact, Escape gives focus back, the emergency stop is one 
   await expect(trigger).toBeVisible();
   const menu = await openAccountMenu(page);
   await expect(menu.getByRole("status", { name: new RegExp(t("account.liveOn")) })).toBeVisible();
-  // Each of the three actions people mix up carries its own one-line effect.
-  await expect(menu.getByRole("menuitem", { name: t("killSwitch.stopTitle"), exact: true })).toHaveAccessibleDescription(t("account.stopEffect"));
-  await expect(menu.getByRole("menuitem", { name: t("account.lockVault"), exact: true })).toHaveAccessibleDescription(t("account.lockEffect"));
-  await expect(menu.getByRole("menuitem", { name: t("account.signOut"), exact: true })).toHaveAccessibleDescription(t("account.signOutEffect"));
+  const lock = menu.getByRole("menuitem", { name: t("account.lockVault"), exact: true });
+  const signOut = menu.getByRole("menuitem", { name: t("account.signOut"), exact: true });
+  const stop = menu.getByRole("menuitem", { name: t("killSwitch.stopTitle"), exact: true });
+  await expect(lock).toHaveAccessibleDescription(t("account.lockEffect"));
+  await expect(signOut).toHaveAccessibleDescription(t("account.signOutEffect"));
+  await expect(stop).toHaveAccessibleDescription(t("account.stopEffect"));
+  await lock.hover();
+  const lockBox = (await lock.boundingBox())!;
+  const signOutBox = (await signOut.boundingBox())!;
+  const stopBox = (await stop.boundingBox())!;
+  expect([signOutBox.y, stopBox.y]).toEqual([lockBox.y, lockBox.y]);
+  expect(lockBox.x).toBeLessThan(signOutBox.x);
+  expect(signOutBox.x).toBeLessThan(stopBox.x);
+  await page.keyboard.press("End");
+  await expect(stop).toBeFocused();
+  expect(await stop.boundingBox()).toEqual(stopBox);
+  for (const [action, box] of [
+    [lock, lockBox],
+    [signOut, signOutBox],
+    [stop, stopBox],
+  ] as const) {
+    await action.hover();
+    expect(await action.boundingBox()).toEqual(box);
+  }
   await page.keyboard.press("Escape");
   await expect(menu).toBeHidden();
   await expect(trigger).toBeFocused();
+});
+
+test("account menu: the keyboard copy action copies the full address and leaves the menu open", async ({ context, page }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.goto("/");
+  await expectCurrentPage(page, "home");
+  const trigger = page.getByRole("button", { name: new RegExp(t("account.state.paper")) });
+  const accountLabel = await trigger.getAttribute("aria-label");
+  await trigger.press("ArrowDown");
+  const menu = page.getByRole("menu");
+  const copy = menu.getByRole("menuitem", { name: t("account.copyAddress"), exact: true });
+  await expect(copy).toBeFocused();
+  await copy.press("Enter");
+  await expect(menu.getByRole("menuitem", { name: t("common.copied") })).toBeVisible();
+  await expect(menu).toBeVisible();
+  const copied = await page.evaluate(() => navigator.clipboard.readText());
+  expect(copied).toMatch(/^0x[0-9a-f]{40}$/i);
+  expect(accountLabel).toContain(copied);
 });
 
 test("account page: opens from the menu, has its own URL and Back returns", async ({ page }) => {
@@ -48,16 +86,23 @@ test("account page: a direct link works", async ({ page }) => {
   await expect(page.getByRole("heading", { level: 1, name: t("settings.nav.account") })).toBeVisible();
 });
 
-test("account menu: one tap switches the language, and the menu stays open in the new one", async ({ page }) => {
+test("account menu: each language segment selects its language and keeps the menu open", async ({ page }) => {
   await page.goto("/");
   await expectCurrentPage(page, "home");
   const menu = await openAccountMenu(page);
-  await menu.getByRole("menuitem", { name: t("account.switchLanguage", { name: "Українська" }) }).click();
+  const english = menu.getByRole("menuitemradio", { name: "English" });
+  const ukrainian = menu.getByRole("menuitemradio", { name: "Українська" });
+  await expect(english).toHaveAttribute("aria-checked", "true");
+  await english.click();
+  await expect(page.locator("html")).toHaveAttribute("lang", "en");
+  await ukrainian.click();
   await expect(page.locator("html")).toHaveAttribute("lang", "uk");
   await expect(menu).toBeVisible();
   await expect(menu.getByRole("menuitem", { name: t("account.signOut", undefined, "uk"), exact: true })).toBeVisible();
-  // The same row now leads back.
-  await menu.getByRole("menuitem", { name: t("account.switchLanguage", { name: "English" }, "uk") }).click();
+  await expect(ukrainian).toHaveAttribute("aria-checked", "true");
+  await ukrainian.press("ArrowUp");
+  await expect(english).toBeFocused();
+  await english.press("Enter");
   await expect(page.locator("html")).toHaveAttribute("lang", "en");
   await page.keyboard.press("Escape");
   await expectCurrentPage(page, "home");

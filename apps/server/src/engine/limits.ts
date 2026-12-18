@@ -16,6 +16,8 @@ export interface LimitInput {
   globalMaxTradeUsd: number | null;
   globalDailyCapUsd: number | null;
   globalSpentTodayUsd: number;
+  /** A thin token's buy cut to its measured depth (shared/liquidity.ts liquidityCapUsd); never a reason to refuse a buy. */
+  liquidityCapUsd?: number | null;
 }
 
 export type LimitResult = { ok: true; amountIn: bigint; usdIn: number | null; notes: string[] } | { ok: false; reason: string; retryable: boolean };
@@ -41,6 +43,7 @@ export function applyLimits(i: LimitInput): LimitResult {
     usd = limitUsd;
   };
 
+  if (i.liquidityCapUsd != null) cap(i.liquidityCapUsd, "measured liquidity");
   if (i.maxTradeUsd !== null) cap(i.maxTradeUsd, "max trade");
   if (i.globalMaxTradeUsd !== null) cap(i.globalMaxTradeUsd, "global max trade");
   if (i.dailyCapUsd !== null) {

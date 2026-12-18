@@ -59,8 +59,25 @@ export type AttestationOutcome =
   | { state: "mismatch"; error: string }
   | { state: "complete"; message: string; attestation: string; nonce: string };
 
+/**
+ * Where a transfer that is filled by someone else (a solver) stands. Money is believed only when the destination wallet shows it:
+ * `arrived` carries what the wallet measurably received and the transaction that paid it; `refunded` is the same for the source wallet.
+ */
+export type ArrivalOutcome =
+  | { state: "pending" }
+  | { state: "arrived"; amount: bigint; txHash: string }
+  | { state: "refunded"; amount: bigint; txHash: string }
+  | { state: "mismatch"; error: string };
+
 export interface BridgeAdapter {
   readonly id: string;
+  /** The label of the source transaction that moves the money (the burn of CCTP, the deposit of Relay): its confirmation ends the point of no return. */
+  readonly moneyTxLabel: "burn" | "deposit";
+  /**
+   * Adapters whose transfers are filled by a third party (no attestation, no mint of ours) say how it ended. Present: the stepper
+   * leaves BRIDGE_PENDING by this instead of by attestation and receive transaction.
+   */
+  arrival?(op: BridgeOpRow, w: BridgeWallets): Promise<ArrivalOutcome>;
   /** USDC on this chain, or null when the adapter can't bridge from or to it. */
   assetOn(chain: ChainKey): string | null;
   support(from: ChainKey, to: ChainKey): CctpSupport;
@@ -82,6 +99,14 @@ export class BridgeRefusal extends Error {
   }
 }
 
+/** The next source transaction must not be signed (a quote that no longer verifies): nothing was sent, so it ends the operation before the money moves. */
+export class SourceRefusal extends BridgeRefusal {
+  constructor(message: string) {
+    super(message);
+    this.name = "SourceRefusal";
+  }
+}
+
 export interface CctpAdapterDeps {
   chains: { get(chain: ChainKey): ChainDriver };
   /** The CCTP chains (default: Circle's published ones). Tests pass their own. */
@@ -93,6 +118,7 @@ const ZERO32 = `0x${"00".repeat(32)}` as Hex;
 
 export class CctpAdapter implements BridgeAdapter {
   readonly id = "cctp-v2";
+  readonly moneyTxLabel = "burn";
   private chains: CctpAdapterDeps["chains"];
   private table: Partial<Record<ChainKey, CctpChain>>;
   private iris: NonNullable<CctpAdapterDeps["iris"]>;

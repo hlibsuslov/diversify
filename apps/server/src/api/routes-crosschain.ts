@@ -1,12 +1,19 @@
 import {
+  BRIDGE_STATES,
+  BRIDGE_TERMINAL,
   BridgeCapabilities,
   BridgeOp,
   BridgeOpApprove,
   BridgeOpCreate,
   BridgeOpList,
   BridgeOpRequote,
+  BridgeOpResolve,
   CrossChainPreview,
   CrossChainPreviewRequest,
+  LanePreview,
+  LanePreviewRequest,
+  laneRoutes,
+  previewLanes,
 } from "@diversify/shared";
 import { z } from "zod";
 import type { App } from "../app.ts";
@@ -38,11 +45,13 @@ function asHttp(err: unknown): never {
  *
  *   GET  /api/crosschain/capabilities          what can be bridged between which chains, and what stops a pair
  *   POST /api/crosschain/preview               compare routes for putting money into an asset (read-only, any key scope)
+ *   POST /api/crosschain/lanes/preview         split a deposit over a basket's chains, price each move (read-only, any key scope)
  *   GET  /api/crosschain/bridges[/:id]         bridge operations and where each stands
  *   POST /api/crosschain/bridges               plan a transfer (owner only; needs Settings > Cross-chain on)
  *   POST /api/crosschain/bridges/:id/approve   approve that exact plan (owner only)
  *   POST /api/crosschain/bridges/:id/cancel    stop one that has sent nothing (owner only)
  *   POST /api/crosschain/bridges/:id/resume    continue after a recovery stop (owner only)
+ *   POST /api/crosschain/bridges/:id/resolve   say what became of a lane transfer that stopped for the owner (owner only)
  *   POST /api/crosschain/bridges/:id/requote   buy again after a stale or failed purchase, or keep the USDC (owner only)
  */
 export function registerCrossChainRoutes(r: ZodApi, app: App): void {
@@ -64,7 +73,29 @@ export function registerCrossChainRoutes(r: ZodApi, app: App): void {
     },
   );
 
-  r.get("/api/crosschain/bridges", { schema: { response: { 200: BridgeOpList } } }, async () => listBridgeOps(app.store).map(publicBridgeOp));
+  // Pure arithmetic over the route model (packages/shared/src/lane-routes.ts): no outbound call.
+  r.post("/api/crosschain/lanes/preview", { schema: { body: LanePreviewRequest, response: { 200: LanePreview } } }, async (req) => {
+    for (const c of [req.body.deposit.chain, ...req.body.shares.map((s) => s.chain)])
+      if (!app.chains.enabled(c)) throw new HttpError(400, "chain_disabled", `${c} is disabled on this server`, "Enable it with DIVERSIFY_CHAINS.");
+    try {
+      return previewLanes(
+        req.body,
+        laneRoutes((c) => app.chains.enabled(c)),
+        app.store.getSettings().crossChain.maxBridgeFeePct,
+      );
+    } catch (err) {
+      throw new HttpError(400, "bad_shares", err instanceof Error ? err.message : String(err), "Give each chain once, 100% in all.");
+    }
+  });
+
+  // Filters apply before the list's row cap, so an old operation still open is never cut off by newer finished ones.
+  const ListQuery = z.object({ open: z.enum(["true", "false"]).optional(), strategyId: z.string().min(1).max(100).optional() });
+  r.get("/api/crosschain/bridges", { schema: { querystring: ListQuery, response: { 200: BridgeOpList } } }, async (req) =>
+    listBridgeOps(app.store, {
+      ...(req.query.open === "true" ? { states: BRIDGE_STATES.filter((s) => !BRIDGE_TERMINAL.includes(s)) } : {}),
+      ...(req.query.strategyId ? { strategyId: req.query.strategyId } : {}),
+    }).map(publicBridgeOp),
+  );
 
   r.get("/api/crosschain/bridges/:id", { schema: { params: Id, response: { 200: BridgeOp } } }, async (req) => {
     const op = getBridgeOp(app.store, req.params.id);
@@ -105,6 +136,15 @@ export function registerCrossChainRoutes(r: ZodApi, app: App): void {
     requireOwner(req, "resuming a bridge");
     try {
       return publicBridgeOp(app.bridge.resume(req.params.id, who(req)));
+    } catch (err) {
+      return asHttp(err);
+    }
+  });
+
+  r.post("/api/crosschain/bridges/:id/resolve", { schema: { params: Id, body: BridgeOpResolve, response: { 200: BridgeOp } } }, async (req) => {
+    requireOwner(req, "settling a lane transfer by hand");
+    try {
+      return publicBridgeOp(app.bridge.resolveLane(req.params.id, req.body, who(req)));
     } catch (err) {
       return asHttp(err);
     }

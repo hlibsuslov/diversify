@@ -1,4 +1,4 @@
-import { BRIDGE_STATES, BRIDGE_TRANSITIONS, type BridgeState } from "@diversify/shared";
+import { BRIDGE_STATES, BRIDGE_TRANSITIONS, DEFAULT_CROSS_CHAIN, type BridgeState } from "@diversify/shared";
 import { decodeFunctionData } from "viem";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { messageTransmitterAbi, tokenMessengerAbi } from "../../src/chains/cctp/abis.ts";
@@ -9,7 +9,8 @@ import { type World, attestedMessage, world } from "./harness.ts";
 import { AMOUNT, DST, DST_KEY, NONCE, SRC, SRC_KEY, burnMessage } from "./helpers.ts";
 
 const TOKEN = "0x4444444444444444444444444444444444444444";
-const BOUNDS = { maxBridgeFeePct: 0.5, minGainPct: 1 };
+const { enabled: _off, ...LIMITS } = DEFAULT_CROSS_CHAIN;
+const BOUNDS = { ...LIMITS, maxBridgeFeePct: 0.5, minGainPct: 1 };
 
 const make = async (w: World, over: { buy?: boolean; speed?: "standard" | "fast" } = {}) => {
   w.store.upsertTokenSeed({

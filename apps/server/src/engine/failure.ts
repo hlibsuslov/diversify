@@ -1,6 +1,7 @@
 import { NoRouteError } from "../chains/evm/errors.ts";
 import { isInfrastructureError, normalizeError } from "../lib/errors.ts";
 import { JupiterError } from "../chains/solana/jupiter.ts";
+import { VenueUnavailableError } from "../chains/venue.ts";
 import { SwapSimulationError } from "../chains/solana/program-error.ts";
 
 /**
@@ -37,6 +38,8 @@ export function classifyFailure(err: unknown): Failure {
     return { class: "asset", code: "quote_rejected", retryable: false };
   }
   if (err instanceof NoRouteError) return { class: "asset", code: "no_route", retryable: false };
+  // A venue that could not answer says nothing about the token: try again later, never set the token aside for it.
+  if (err instanceof VenueUnavailableError) return { class: "infrastructure", code: "venue_unavailable", retryable: true };
   // A simulated swap that fails, by the program that failed it (chains/solana/program-error.ts).
   if (err instanceof SwapSimulationError) {
     switch (err.failure.kind) {

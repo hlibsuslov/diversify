@@ -1,9 +1,11 @@
 import { randomUUID } from "node:crypto";
 import {
   basketDiffIsEmpty,
+  CASH,
   catchUpOf,
   CHAINS,
   DEFAULT_CROSS_CHAIN,
+  DEFAULT_PRICING_POLICY,
   eventCategory,
   type EventCategory,
   defaultSources,
@@ -34,6 +36,8 @@ import {
   type Tradability,
   type TradabilitySummary,
   type Wallet,
+  errorCodeOf,
+  redactSecrets,
 } from "@diversify/shared";
 import type { SignedTx } from "../chains/types.ts";
 import { type Db, tx } from "./db.ts";
@@ -44,9 +48,28 @@ type Row = Record<string, unknown>;
 const now = () => new Date().toISOString();
 const json = <T>(v: unknown, fallback: T): T => (typeof v === "string" && v ? (JSON.parse(v) as T) : fallback);
 const str = (v: unknown) => (v === null || v === undefined ? null : String(v));
+
+/**
+ * What a credit's `reserved_for_lane` becomes when its lane leaves the strategy ("released:bsc"): the money is spendable where it
+ * sits, but the column is not set back to NULL, because the guard against crediting a part of a deposit twice is unique on (deposit,
+ * strategy, lane) and the deposit's own part already holds the NULL slot. A reader that looks for a chain never matches it.
+ */
+const RELEASED_LANE = "released:";
+/**
+ * What `reserved_for_lane` holds besides a chain: `cash`, the part of a deposit that stays on the wallet it landed on as the
+ * strategy's stablecoin share. No lane spends it and none is owed it: the scheduler of that wallet's lane books it as cash kept.
+ * Like a chain, it is a slot of the guard against crediting a part of a deposit twice.
+ */
+export type LaneReservation = ChainKey | typeof CASH;
+const owedLane = (v: unknown): LaneReservation | null => {
+  const lane = str(v);
+  return lane === null || lane.startsWith(RELEASED_LANE) ? null : (lane as LaneReservation);
+};
 const num = (v: unknown) => (v === null || v === undefined ? null : Number(v));
 /** Tag of tokens at CoinGecko's canonical contract that rank in the top list. */
 const TOP_TAG = "top1000";
+/** SQL: an execution that is not a conversion (engine/conversion.ts): its money is bought and counted when the stock is. */
+export const NOT_CONVERSION = "json_extract(params, '$.convertFor') IS NULL";
 
 // ---------------- settings ----------------
 
@@ -61,9 +84,14 @@ export function defaultSettings(): Omit<Settings, "liveAllowedByEnv"> {
     maxDepositAgeSec: 86_400,
     globalMaxTradeUsd: null,
     globalDailyCapUsd: null,
+    defaultPricingPolicy: DEFAULT_PRICING_POLICY,
     gasTopUp: { enabled: true, refillMultiple: 3 },
     crossChain: { ...DEFAULT_CROSS_CHAIN },
-    venues: { jupiterOrder: { enabled: false, minAdvantageBps: 50 }, uniswapApi: { enabled: false, minAdvantageBps: 50 } },
+    venues: {
+      jupiterOrder: { enabled: false, minAdvantageBps: 50 },
+      uniswapApi: { enabled: false, minAdvantageBps: 50 },
+      kyberswap: { enabled: false, minAdvantageBps: 50 },
+    },
     sources: defaultSources(),
   };
 }
@@ -111,6 +139,7 @@ export class Store {
       venues: {
         jupiterOrder: { ...defaults.venues.jupiterOrder, ...stored.venues?.jupiterOrder },
         uniswapApi: { ...defaults.venues.uniswapApi, ...stored.venues?.uniswapApi },
+        kyberswap: { ...defaults.venues.kyberswap, ...stored.venues?.kyberswap },
       },
       sources: mergeSources(stored.sources),
     };
@@ -236,6 +265,18 @@ export class Store {
       )
       .all(token.chain, token.address, token.stock?.provider ?? null, token.stock?.ticker ?? null) as Row[];
     return rows.map((r) => ({ chain: r.chain as ChainKey, address: String(r.address) }));
+  }
+  /** The tokenized-stock tokens of one share on one chain, by ticker or ISIN (any issuer), deepest pool first. */
+  sameShareOnChain(chain: ChainKey, ticker: string, isin: string | null): Token[] {
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM tokens
+         WHERE chain = ?1 AND asset_class = 'stock'
+           AND (upper(json_extract(stock, '$.ticker')) = upper(?2) OR (?3 IS NOT NULL AND json_extract(stock, '$.isin') = ?3))
+         ORDER BY liquidity_usd IS NULL, liquidity_usd DESC, address`,
+      )
+      .all(chain, ticker, isin) as Row[];
+    return rows.map(tokenRow);
   }
   setTokenMarket(chain: ChainKey, address: string, m: TokenMarket): void {
     this.db
@@ -424,8 +465,34 @@ export class Store {
     const row = this.db.prepare("SELECT * FROM strategies WHERE id = ?").get(id) as Row | undefined;
     return row ? strategyRow(row) : null;
   }
+  /** Every strategy that has this wallet: as its own (primary) wallet, or as the wallet of one of its lanes. */
+  strategiesOnWallet(walletId: string): StrategyRow[] {
+    return (
+      this.db
+        .prepare("SELECT * FROM strategies WHERE wallet_id = ? OR id IN (SELECT strategy_id FROM strategy_lanes WHERE wallet_id = ?) ORDER BY created_at")
+        .all(walletId, walletId) as Row[]
+    ).map(strategyRow);
+  }
   enabledStrategiesForWallet(walletId: string): StrategyRow[] {
-    return (this.db.prepare("SELECT * FROM strategies WHERE wallet_id = ? AND enabled = 1 ORDER BY created_at").all(walletId) as Row[]).map(strategyRow);
+    return this.strategiesOnWallet(walletId).filter((s) => s.enabled);
+  }
+  /**
+   * The chains a strategy runs on, each with its wallet there, the primary first. Empty for a strategy on one chain (it has no lane
+   * rows and works as it always did).
+   */
+  lanesOf(s: { id: string; chain: ChainKey; walletId: string }): { chain: ChainKey; walletId: string }[] {
+    const rows = this.db.prepare("SELECT chain, wallet_id FROM strategy_lanes WHERE strategy_id = ?").all(s.id) as { chain: ChainKey; wallet_id: string }[];
+    if (rows.length === 0) return [];
+    const lanes = rows.map((r) => ({ chain: r.chain, walletId: r.wallet_id }));
+    return [...lanes.filter((l) => l.chain === s.chain), ...lanes.filter((l) => l.chain !== s.chain)];
+  }
+  /** Gives a strategy a wallet on a chain; a lane that exists is left as it is (its wallet holds its money and history). */
+  addLane(strategyId: string, chain: ChainKey, walletId: string): void {
+    this.db.prepare("INSERT OR IGNORE INTO strategy_lanes (strategy_id, chain, wallet_id) VALUES (?, ?, ?)").run(strategyId, chain, walletId);
+  }
+  /** Whether a strategy uses this wallet as a lane's wallet (such a wallet can't be deleted: its owed money lives there). */
+  isLaneWallet(walletId: string): boolean {
+    return this.db.prepare("SELECT 1 FROM strategy_lanes WHERE wallet_id = ? LIMIT 1").get(walletId) !== undefined;
   }
   saveStrategy(id: string | null, chain: ChainKey, input: StrategyInput): StrategyRow {
     const t = now();
@@ -533,7 +600,7 @@ export class Store {
 
   // ---------------- pots (credits) and batches ----------------
 
-  /** Insert-if-absent: one credit per (deposit, strategy) — the deposit double-processing guard. */
+  /** Insert-if-absent: one credit per (deposit, strategy, lane) — the deposit double-processing guard. */
   addCredit(c: {
     strategyId: string;
     walletId: string;
@@ -550,12 +617,18 @@ export class Store {
     sourceBatchId?: string | null;
     /** The closed strategy this money was transferred from. */
     sourceStrategyId?: string | null;
+    /** The conversion (a pot buy of another stablecoin for a stock buy) this money is the output of; one credit per conversion. */
+    convertedFrom?: string | null;
+    /** The lane (chain) this money is owed to (it landed on another chain's wallet and no scheduler spends it there), or `cash`. */
+    reservedForLane?: LaneReservation | null;
+    /** The lane transfer (bridge operation) this money is the arrival or the refund of; one credit per transfer. */
+    transferredFrom?: string | null;
     /** The credit's id, when the caller needs to refer to it (a one-time run spends exactly this credit). */
     id?: string;
   }): boolean {
     const res = this.db
       .prepare(
-        "INSERT OR IGNORE INTO credits (id, strategy_id, wallet_id, deposit_id, source_execution_id, asset, amount, note, simulated, reserved_for, source_batch_id, source_strategy_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT OR IGNORE INTO credits (id, strategy_id, wallet_id, deposit_id, source_execution_id, asset, amount, note, simulated, reserved_for, source_batch_id, source_strategy_id, converted_from, reserved_for_lane, transferred_from, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
       )
       .run(
         c.id ?? randomUUID(),
@@ -570,12 +643,79 @@ export class Store {
         c.reservedFor ?? null,
         c.sourceBatchId ?? null,
         c.sourceStrategyId ?? null,
+        c.convertedFrom ?? null,
+        c.reservedForLane ?? null,
+        c.transferredFrom ?? null,
         now(),
       );
     return res.changes > 0;
   }
   openCredits(strategyId: string): CreditRow[] {
-    return (this.db.prepare("SELECT * FROM credits WHERE strategy_id = ? AND batch_id IS NULL ORDER BY created_at").all(strategyId) as Row[]).map((r) => ({
+    return this.creditRows(this.db.prepare("SELECT * FROM credits WHERE strategy_id = ? AND batch_id IS NULL ORDER BY created_at").all(strategyId) as Row[]);
+  }
+  /**
+   * What one lane may spend: its wallet's open credits that are not owed to another lane. Money that landed here for another
+   * lane stays out of every plan, preview and fee check of this one until it is moved (or never, in this phase).
+   */
+  spendableCredits(strategyId: string, walletId: string): CreditRow[] {
+    return this.creditRows(
+      this.db
+        .prepare(
+          `SELECT * FROM credits WHERE strategy_id = ? AND wallet_id = ? AND batch_id IS NULL AND (reserved_for_lane IS NULL OR reserved_for_lane LIKE '${RELEASED_LANE}%') ORDER BY created_at`,
+        )
+        .all(strategyId, walletId) as Row[],
+    );
+  }
+  /** The stablecoin share of deposits that landed on this wallet, still to be booked as cash kept (never part of a lane's pot). */
+  keptCashCredits(strategyId: string, walletId: string): CreditRow[] {
+    return this.creditRows(
+      this.db
+        .prepare(`SELECT * FROM credits WHERE strategy_id = ? AND wallet_id = ? AND batch_id IS NULL AND reserved_for_lane = '${CASH}' ORDER BY created_at`)
+        .all(strategyId, walletId) as Row[],
+    );
+  }
+  /** Whether any part of this deposit was credited to the strategy already, whichever lane it went to. */
+  hasDepositCredit(depositId: string, strategyId: string): boolean {
+    return this.db.prepare("SELECT 1 FROM credits WHERE deposit_id = ? AND strategy_id = ? LIMIT 1").get(depositId, strategyId) !== undefined;
+  }
+  /**
+   * Credits moving to one of a strategy's lanes: taken by a lane transfer (`lane:<id>`) that has sent its money and not settled yet.
+   * One planned but not sent, or stopped for the owner, is not moving.
+   */
+  inTransitCredits(strategyId: string): { walletId: string; asset: string; amount: string; toChain: ChainKey }[] {
+    return (
+      this.db
+        .prepare(
+          // From the strategy's transfers (bridge_ops_strategy) to their credits (credits_batch), not a scan of every credit.
+          `SELECT c.wallet_id, c.asset, c.amount, c.reserved_for_lane FROM bridge_ops b JOIN credits c ON c.batch_id = 'lane:' || b.id
+           WHERE b.strategy_id = ? AND b.state IN ('SOURCE_SUBMITTED', 'SOURCE_CONFIRMED', 'BRIDGE_PENDING', 'DESTINATION_RECEIVED', 'DESTINATION_EXECUTION')`,
+        )
+        .all(strategyId) as Row[]
+    ).map((r) => ({ walletId: String(r.wallet_id), asset: String(r.asset), amount: String(r.amount), toChain: r.reserved_for_lane as ChainKey }));
+  }
+  /** The wallets a lane transfer's money was credited to when it settled (the destination when filled, the source when refunded). */
+  transferLandedOn(transferId: string): string[] {
+    return (this.db.prepare("SELECT wallet_id FROM credits WHERE transferred_from = ?").all(transferId) as Row[]).map((r) => String(r.wallet_id));
+  }
+  /** Of what a batch took in one asset, what its buys gave back to the pot (settleUnspent), both in base units. */
+  batchReturned(batchId: string, asset: string): { returned: bigint; spent: bigint } {
+    const sum = (rows: Row[]) => rows.reduce((n, r) => n + BigInt(String(r.amount)), 0n);
+    const spent = sum(this.db.prepare("SELECT amount FROM credits WHERE batch_id = ? AND asset = ?").all(batchId, asset) as Row[]);
+    const returned = sum(
+      this.db
+        .prepare("SELECT c.amount FROM executions e JOIN credits c ON c.source_execution_id = e.id WHERE e.batch_id = ? AND c.asset = ?")
+        .all(batchId, asset) as Row[],
+    );
+    return { returned, spent };
+  }
+  /** Every credit a deposit made, open or taken, with its lane reservation and what took it as stored (deposit-split.ts reads them). */
+  depositCredits(depositId: string): { strategyId: string; amount: string; reservedForLane: string | null; batchId: string | null }[] {
+    return (
+      this.db.prepare("SELECT strategy_id, amount, reserved_for_lane, batch_id FROM credits WHERE deposit_id = ? ORDER BY created_at").all(depositId) as Row[]
+    ).map((r) => ({ strategyId: String(r.strategy_id), amount: String(r.amount), reservedForLane: str(r.reserved_for_lane), batchId: str(r.batch_id) }));
+  }
+  private creditRows(rows: Row[]): CreditRow[] {
+    return rows.map((r) => ({
       id: String(r.id),
       strategyId: String(r.strategy_id),
       walletId: String(r.wallet_id),
@@ -586,6 +726,8 @@ export class Store {
       reservedFor: str(r.reserved_for),
       sourceExecutionId: str(r.source_execution_id),
       sourceBatchId: str(r.source_batch_id),
+      convertedFrom: str(r.converted_from),
+      reservedForLane: owedLane(r.reserved_for_lane),
       createdAt: String(r.created_at),
     }));
   }
@@ -599,11 +741,38 @@ export class Store {
     for (const c of credits) n += Number(stmt.run(c.id, c.reservedFor).changes);
     return n;
   }
+  /**
+   * Frees the open credits of a strategy that are owed to a lane outside `keep` (a chain it no longer buys on): the lane they sit on
+   * spends them (the column keeps a RELEASED_LANE marker). Credits already in a transfer (or spent) are not touched. Returns how many changed.
+   */
+  releaseLaneReservations(strategyId: string, keep: ChainKey[]): number {
+    const marks = keep.map(() => "?").join(", ");
+    const res = this.db
+      .prepare(
+        `UPDATE credits SET reserved_for_lane = '${RELEASED_LANE}' || reserved_for_lane
+         WHERE strategy_id = ? AND batch_id IS NULL AND reserved_for_lane IS NOT NULL AND reserved_for_lane NOT LIKE '${RELEASED_LANE}%'
+           AND reserved_for_lane != '${CASH}' AND reserved_for_lane NOT IN (${marks})`,
+      )
+      .run(strategyId, ...keep);
+    return Number(res.changes);
+  }
   /** Marks credits as spent (or ignored). Only credits still open are taken: a batch can't double-spend. */
   consumeCredits(ids: string[], batchId: string): number {
     let n = 0;
     const stmt = this.db.prepare("UPDATE credits SET batch_id = ? WHERE id = ? AND batch_id IS NULL");
     for (const id of ids) n += Number(stmt.run(batchId, id).changes);
+    return n;
+  }
+  /**
+   * Sets aside for good every part of a deposit still open in a strategy's books (a deposit below minDepositUsd): the lane's own,
+   * what is owed to other lanes, the stablecoin share. Parts already in a batch or a transfer are not touched. Returns how many.
+   */
+  ignoreDepositCredits(depositId: string, strategyId: string): number {
+    const parts = this.db.prepare("SELECT id FROM credits WHERE deposit_id = ? AND strategy_id = ? AND batch_id IS NULL").all(depositId, strategyId) as {
+      id: string;
+    }[];
+    let n = 0;
+    for (const { id } of parts) n += this.consumeCredits([id], `ignored:${id}`);
     return n;
   }
   insertBatch(b: { id: string; strategyId: string; basketId: string | null; totalUsd: number | null; plan: unknown }): void {
@@ -623,10 +792,15 @@ export class Store {
   }
   /**
    * USD of stablecoin input a strategy's batches left untouched since a moment ("keep in stablecoins" on a stablecoin deposit).
-   * A batch records no mode of its own, so live-only counts the batches that have a live trade.
+   * A batch records no mode of its own, so live-only counts the batches that have a live trade, and those with no trade at all: a
+   * batch that only kept cash (the stablecoin share of a deposit on a lane, planner.ts) is real money sitting in the wallet; test
+   * money values its cash at 0.
    */
   cashKeptUsdSince(strategyId: string, since: string, liveOnly: boolean): number {
-    const live = liveOnly ? "AND EXISTS (SELECT 1 FROM executions x WHERE x.batch_id = batches.id AND x.mode = 'live')" : "";
+    const live = liveOnly
+      ? `AND (EXISTS (SELECT 1 FROM executions x WHERE x.batch_id = batches.id AND x.mode = 'live')
+              OR NOT EXISTS (SELECT 1 FROM executions x WHERE x.batch_id = batches.id))`
+      : "";
     const row = this.db
       .prepare(`SELECT COALESCE(SUM(json_extract(plan, '$.cashKeptUsd')), 0) v FROM batches WHERE strategy_id = ? AND created_at >= ? ${live}`)
       .get(strategyId, since) as Row;
@@ -642,6 +816,16 @@ export class Store {
       .get(strategyId, last) as Row;
     return row.v === null ? null : Number(row.v);
   }
+  /** The last batch of one lane: a lane other than the strategy's own (`lane` its chain), or the strategy's own (null). */
+  lastLaneBatchAt(strategyId: string, lane: ChainKey | null): string | null {
+    const row = this.db
+      .prepare(
+        `SELECT created_at FROM batches WHERE strategy_id = ? AND basket_id IS NOT NULL AND ${lane ? "json_extract(plan, '$.lane') = ?" : "json_extract(plan, '$.lane') IS NULL"}
+         ORDER BY created_at DESC LIMIT 1`,
+      )
+      .get(...(lane ? [strategyId, lane] : [strategyId])) as Row | undefined;
+    return row ? String(row.created_at) : null;
+  }
   lastBatchAt(strategyId: string): string | null {
     const row = this.db
       .prepare("SELECT created_at FROM batches WHERE strategy_id = ? AND basket_id IS NOT NULL ORDER BY created_at DESC LIMIT 1")
@@ -653,14 +837,20 @@ export class Store {
    * "keep in stablecoins" share are left out: they count as cash (cashHeldUsd), or the same dollars would count twice once
    * that stablecoin is held outside the basket. By rowid, so the holdings still come from the covering index.
    */
-  acquiredByToken(strategyId: string): Map<string, { acquired: bigint; investedUsd: number }> {
+  acquiredByToken(strategyId: string, chain?: ChainKey): Map<string, { acquired: bigint; investedUsd: number }> {
+    // A strategy with lanes asks per chain (a token's address means a token only on its chain); one without asks for all, as ever.
+    const onChain = chain ? " AND chain = ?" : "";
     const rows = this.db
       .prepare(
         `SELECT asset_out, actual_out, usd_value FROM executions
-         WHERE strategy_id = ? AND kind = 'auto_buy' AND status = 'confirmed' AND asset_out IS NOT NULL
+         WHERE strategy_id = ? AND kind = 'auto_buy' AND status = 'confirmed' AND asset_out IS NOT NULL AND ${NOT_CONVERSION}${onChain}
            AND rowid NOT IN (SELECT rowid FROM executions WHERE strategy_id = ? AND kind = 'auto_buy' AND status = 'confirmed' AND json_extract(params, '$.cash') = 1)`,
       )
-      .all(strategyId, strategyId) as { asset_out: string; actual_out: string | null; usd_value: number | null }[];
+      .all(...(chain ? [strategyId, chain, strategyId] : [strategyId, strategyId])) as {
+      asset_out: string;
+      actual_out: string | null;
+      usd_value: number | null;
+    }[];
     const out = new Map<string, { acquired: bigint; investedUsd: number }>();
     for (const r of rows) {
       const cur = out.get(r.asset_out) ?? { acquired: 0n, investedUsd: 0 };
@@ -790,6 +980,7 @@ export class Store {
       nextAttemptAt: "next_attempt_at",
       notBefore: "not_before",
       delivery: "delivery",
+      assetOut: "asset_out",
     };
     for (const [k, v] of Object.entries(patch) as [keyof ExecutionPatch, unknown][]) {
       cols.push(`${map[k]} = ?`);
@@ -897,7 +1088,8 @@ export class Store {
     start.setUTCHours(0, 0, 0, 0);
     const from = start.toISOString();
     const to = new Date(start.getTime() + 86_400_000).toISOString();
-    const rest = `kind IN ('auto_buy','manual_buy','gas_topup') AND status NOT IN ('failed','skipped','cancelled','held')
+    // A conversion's money is counted when its stock is bought from what it converted, not twice.
+    const rest = `kind IN ('auto_buy','manual_buy','gas_topup') AND status NOT IN ('failed','skipped','cancelled','held') AND ${NOT_CONVERSION}
       ${strategyId ? "AND strategy_id = ?" : ""} ${excludeIds.length ? `AND id NOT IN (${excludeIds.map(() => "?").join(",")})` : ""}`;
     const sql = `SELECT
       (SELECT COALESCE(SUM(usd_value), 0) FROM executions WHERE created_at >= ? AND created_at < ? AND not_before IS NULL AND ${rest}) +
@@ -973,22 +1165,36 @@ export class Store {
   putAssetStatus(s: AssetStatusRow): void {
     this.db
       .prepare(
-        `INSERT INTO asset_status (chain, asset, state, reason_code, reason, error_class, failures, next_check_at, last_failure_at, last_success_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO asset_status (chain, asset, state, reason_code, reason, error_class, failures, next_check_at, last_failure_at, last_success_at, updated_at, detail)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (chain, asset) DO UPDATE SET state = excluded.state, reason_code = excluded.reason_code, reason = excluded.reason,
            error_class = excluded.error_class, failures = excluded.failures, next_check_at = excluded.next_check_at,
-           last_failure_at = excluded.last_failure_at, last_success_at = excluded.last_success_at, updated_at = excluded.updated_at`,
+           last_failure_at = excluded.last_failure_at, last_success_at = excluded.last_success_at, updated_at = excluded.updated_at,
+           detail = excluded.detail`,
       )
-      .run(s.chain, s.asset, s.state, s.reasonCode, s.reason, s.errorClass, s.failures, s.nextCheckAt, s.lastFailureAt, s.lastSuccessAt, s.updatedAt);
+      .run(
+        s.chain,
+        s.asset,
+        s.state,
+        s.reasonCode,
+        s.reason,
+        s.errorClass,
+        s.failures,
+        s.nextCheckAt,
+        s.lastFailureAt,
+        s.lastSuccessAt,
+        s.updatedAt,
+        s.detail && Object.keys(s.detail).length ? JSON.stringify(s.detail) : null,
+      );
   }
-  /** Buys of a strategy created and confirmed since `since` (ISO): what the retry-storm check compares. */
-  buyOutcomesSince(strategyId: string, since: string): { created: number; confirmed: number } {
+  /** Buys of a strategy created and confirmed since `since` (ISO): what the retry-storm check compares. A lane counts its own chain's. */
+  buyOutcomesSince(strategyId: string, since: string, chain?: ChainKey): { created: number; confirmed: number } {
     const r = this.db
       .prepare(
         `SELECT COUNT(*) created, COALESCE(SUM(status = 'confirmed'), 0) confirmed FROM executions
-         WHERE strategy_id = ? AND created_at >= ? AND kind IN ('auto_buy', 'gas_topup')`,
+         WHERE strategy_id = ? AND created_at >= ? AND kind IN ('auto_buy', 'gas_topup')${chain ? " AND chain = ?" : ""}`,
       )
-      .get(strategyId, since) as Row;
+      .get(...(chain ? [strategyId, since, chain] : [strategyId, since])) as Row;
     return { created: Number(r.created), confirmed: Number(r.confirmed) };
   }
 
@@ -1015,6 +1221,7 @@ export class Store {
       walletId: String(r.wallet_id),
       depositId: str(r.deposit_id),
       sourceExecutionId: str(r.source_execution_id),
+      convertedFrom: str(r.converted_from),
       asset: String(r.asset),
       amount: String(r.amount),
       note: str(r.note),
@@ -1104,17 +1311,18 @@ export class Store {
 
   /**
    * Writes an event. A system event (not financial, not security) that repeats one written in the last 15 minutes under the same
-   * group key adds to that row (count, last time, the wallets it touched) instead of another row; everything else is a row of its own.
+   * group key adds to that row (count, last time, the wallets it touched) instead of another row; so does any event given an explicit
+   * `data.groupKey` (an API key's repeated refusals). Everything else is a row of its own.
    */
   insertEvent(level: EventEntry["level"], type: string, message: string, data: Record<string, unknown> | null): EventEntry {
     const ts = now();
     const category = eventCategory(type, level);
     const groupKey =
-      category === "system" && level !== "info"
-        ? typeof data?.groupKey === "string"
-          ? data.groupKey
-          : `${type}|${level}|${message.replace(/[1-9A-HJ-NP-Za-km-z]{24,}|0x[0-9a-fA-F]{8,}|\d+(\.\d+)?/g, "#")}`
-        : null;
+      typeof data?.groupKey === "string"
+        ? data.groupKey
+        : category === "system" && level !== "info"
+          ? `${type}|${level}|${message.replace(/[1-9A-HJ-NP-Za-km-z]{24,}|0x[0-9a-fA-F]{8,}|\d+(\.\d+)?/g, "#")}`
+          : null;
     if (groupKey) {
       const since = new Date(Date.now() - EVENT_GROUP_MS).toISOString();
       const row = this.db.prepare("SELECT * FROM events WHERE group_key = ? AND COALESCE(last_ts, ts) >= ? ORDER BY id DESC LIMIT 1").get(groupKey, since) as
@@ -1153,7 +1361,15 @@ export class Store {
    * (type *.audit: sign-in wallets, data sources) are only ever trimmed by the row cap. Returns how many rows went.
    */
   pruneEvents(keep: number, maxAgeDays = 0): number {
-    let deleted = Number(this.db.prepare("DELETE FROM events WHERE id < (SELECT COALESCE(MAX(id), 0) - ? FROM events)").run(keep).changes);
+    // API-key audit entries are capped on their own: a key that floods them must never push out the vault's, sign-in's or
+    // settings' audit entries, nor the operational log. Each set keeps its newest keep + 1 rows.
+    const cap = (filter: string, n: number) =>
+      Number(
+        this.db
+          .prepare(`DELETE FROM events WHERE ${filter} AND id < COALESCE((SELECT id FROM events WHERE ${filter} ORDER BY id DESC LIMIT 1 OFFSET ?), 0)`)
+          .run(n).changes,
+      );
+    let deleted = cap("type != 'apikey.audit'", keep) + cap("type = 'apikey.audit'", Math.min(keep, APIKEY_AUDIT_MAX_ROWS));
     if (maxAgeDays > 0) {
       const cutoff = new Date(Date.now() - maxAgeDays * 86_400_000).toISOString();
       // ids grow with time, so the first recent row marks the boundary; the scan stops there instead of reading the whole table.
@@ -1253,6 +1469,10 @@ export interface CreditRow {
   /** Where a reservation came from: the buy that gave the money back, or the batch that kept it (to tell a stale plan). */
   sourceExecutionId?: string | null;
   sourceBatchId?: string | null;
+  /** The conversion whose output this money is (see engine/conversion.ts). */
+  convertedFrom?: string | null;
+  /** The chain whose lane this money is owed to (it landed on another chain's wallet), or `cash`; null: it is spent where it is. */
+  reservedForLane?: LaneReservation | null;
   createdAt: string;
 }
 
@@ -1267,6 +1487,8 @@ export interface StoredPlan {
   configFingerprint?: string;
   /** What the strategy owed its tokens when the batch was planned (engine/replan.ts allocationFingerprint); absent on older batches. */
   allocationFingerprint?: string;
+  /** The chain of the lane that made the batch, for a lane other than the strategy's own (absent: the strategy's own lane). */
+  lane?: ChainKey;
 }
 export interface BatchRow {
   id: string;
@@ -1292,7 +1514,15 @@ function basketRow(r: Row): Basket {
   return { ...config, id: String(r.id), name: String(r.name), chain: r.chain as ChainKey, createdAt: String(r.created_at), updatedAt: String(r.updated_at) };
 }
 
-export type StrategyRow = Omit<Strategy, "state">;
+/**
+ * A strategy as the engine reads it. `lane` and `primary` are set only on a lane view (engine/lanes.ts): the strategy as one
+ * chain of its lanes sees it, with that chain's wallet. `primary` keeps what the strategy itself is (its own wallet, DEX and destination), so
+ * the configuration fingerprint is the same whichever lane computes it.
+ */
+export type StrategyRow = Omit<Strategy, "state" | "lanes"> & {
+  lane?: ChainKey;
+  primary?: { chain: ChainKey; walletId: string; dex: Strategy["dex"]; destination: Strategy["destination"] };
+};
 function strategyRow(r: Row): StrategyRow {
   const config = json<Omit<StrategyInput, "name" | "enabled" | "walletId">>(r.config, {} as never);
   // Configs saved before direct delivery have no policy: they keep buying to the wallet and forwarding afterwards.
@@ -1439,6 +1669,8 @@ export function publicExecution(e: ExecutionRow): Execution {
   };
   return {
     ...rest,
+    // Redacted on read, whatever an older or another path stored (the executor stores errorMessage(), already redacted).
+    error: rest.error === null ? null : redactSecrets(rest.error),
     deliveryPolicy: (params.delivery as DeliveryPolicy | undefined) ?? null,
     outMeasured: typeof params.outMeasured === "boolean" ? params.outMeasured : null,
     rentNative: sum(txs.filter((t) => t.state === "confirmed").map((t) => t.rentNative)),
@@ -1456,7 +1688,7 @@ function lifecycleOf(
   error: string | null,
   attempts: number,
   kind: Execution["kind"],
-): Pick<Execution, "phase" | "transactionSubmitted" | "fundsStatus" | "errorCode" | "errorDetail" | "groupId"> {
+): Pick<Execution, "phase" | "transactionSubmitted" | "fundsStatus" | "errorCode" | "errorDetail" | "dvfCode" | "groupId"> {
   const waiting = typeof params.rpcWaitSince === "number" ? "rpc" : params.waitingFor;
   const phase: NonNullable<Execution["phase"]> =
     status === "pending"
@@ -1501,7 +1733,9 @@ function lifecycleOf(
     transactionSubmitted: signedTxs > 0,
     fundsStatus,
     errorCode: typeof params.errorCode === "string" ? params.errorCode : null,
-    errorDetail: typeof params.errorDetail === "string" ? params.errorDetail : null,
+    errorDetail: typeof params.errorDetail === "string" ? redactSecrets(params.errorDetail) : null,
+    // A success or a cancel is not a failure, whatever text it kept.
+    dvfCode: status === "confirmed" || status === "cancelled" ? null : errorCodeOf(error, typeof params.errorCode === "string" ? params.errorCode : null),
     groupId: typeof params.groupId === "string" ? params.groupId : null,
   };
 }
@@ -1550,6 +1784,8 @@ export interface ExecutionPatch {
   notBefore: string | null;
   /** The mode this buy's output is routed with, written with the quote before anything is signed. */
   delivery: DeliveryMode | null;
+  /** Only before signing: a stock buy turned into its conversion (engine/conversion.ts) buys the hub asset instead. */
+  assetOut: string;
 }
 
 /** Whether a token can be bought on a chain right now (see engine/asset-health.ts). */
@@ -1569,6 +1805,25 @@ export interface AssetStatusRow {
   lastFailureAt: string | null;
   lastSuccessAt: string | null;
   updatedAt: string;
+  /** The numbers behind the hold, where it has some (see AssetHoldDetail). */
+  detail?: AssetHoldDetail | null;
+}
+/** premium: the premium found over the share price, %. independent_price: about the smallest buy that would pass, USD. */
+export interface AssetHoldDetail {
+  premiumPct?: number;
+  minUsd?: number;
+}
+function holdDetail(v: unknown): AssetHoldDetail | null {
+  if (typeof v !== "string" || v === "") return null;
+  try {
+    const o = JSON.parse(v) as Record<string, unknown>;
+    const out: AssetHoldDetail = {};
+    if (typeof o.premiumPct === "number" && Number.isFinite(o.premiumPct)) out.premiumPct = o.premiumPct;
+    if (typeof o.minUsd === "number" && Number.isFinite(o.minUsd)) out.minUsd = o.minUsd;
+    return out;
+  } catch {
+    return null;
+  }
 }
 function assetStatusRow(r: Row): AssetStatusRow {
   return {
@@ -1583,6 +1838,7 @@ function assetStatusRow(r: Row): AssetStatusRow {
     lastFailureAt: str(r.last_failure_at),
     lastSuccessAt: str(r.last_success_at),
     updatedAt: String(r.updated_at),
+    detail: holdDetail(r.detail),
   };
 }
 
@@ -1619,6 +1875,8 @@ function runRow(r: Row): RunRow {
 
 /** Repeats of one system event within this window are one row. */
 const EVENT_GROUP_MS = 15 * 60_000;
+/** Most API-key audit rows kept (their own cap, below the table's): refused calls are folded per key, so this is weeks of writes. */
+const APIKEY_AUDIT_MAX_ROWS = 10_000;
 
 function eventRow(r: Row): EventEntry {
   const level = r.level as EventEntry["level"];

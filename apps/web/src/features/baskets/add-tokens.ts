@@ -1,15 +1,16 @@
+import type { ChainKey } from "@diversify/shared";
 import { addRow, type WeightRow } from "./weight-math";
 
 /**
  * Tokens picked in the token picker dialog, added to the basket in the order they were picked. Rows still waiting for a
  * token get one first, keeping their share; every other token comes as a new row the way `addRow` adds one: an equal
- * share of the new total, taken from the rows not pinned.
+ * share of the new total, taken from the rows not pinned. `chain`: the tokens are on a chain other than the basket's own.
  */
-export function addTokens(rows: readonly WeightRow[], tokens: readonly string[]): WeightRow[] {
+export function addTokens(rows: readonly WeightRow[], tokens: readonly string[], chain?: ChainKey): WeightRow[] {
   let next = [...rows];
   for (const token of tokens) {
     const waiting = next.findIndex((r) => r.token === "");
-    next = waiting >= 0 ? next.map((r, i) => (i === waiting ? { ...r, token } : r)) : addRow(next, token);
+    next = waiting >= 0 ? next.map((r, i) => (i === waiting ? { ...r, token, ...(chain && { chain }) } : r)) : addRow(next, token, chain);
   }
   return next;
 }

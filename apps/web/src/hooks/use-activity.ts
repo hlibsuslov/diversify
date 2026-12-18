@@ -1,5 +1,5 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { ActivityTrace, Deposit, Execution, ExecutionStatus, ChainKey } from "@diversify/shared";
+import type { ActivityTrace, Deposit, DepositSplit, Execution, ExecutionStatus, ChainKey } from "@diversify/shared";
 import { api } from "@/lib/api";
 import { qk } from "@/lib/query-keys";
 import type { ExecutionKind, Page } from "@/lib/types";
@@ -77,5 +77,13 @@ export function useActivityTrace(id: string, opts: { enabled: boolean }) {
     enabled: opts.enabled,
     queryKey: qk.activityTrace(id),
     queryFn: ({ signal }) => api.get<ActivityTrace>(`/activity/trace/${encodeURIComponent(id)}`, undefined, signal),
+  });
+}
+
+/** What became of a deposit, strategy by strategy (its share, each lane's part and where each part stands). */
+export function useDepositSplit(id: string) {
+  return useQuery({
+    queryKey: qk.depositSplit(id),
+    queryFn: ({ signal }) => api.get<DepositSplit>(`/deposits/${encodeURIComponent(id)}/split`, undefined, signal),
   });
 }

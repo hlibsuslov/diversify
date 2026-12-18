@@ -1,5 +1,5 @@
 import { Link } from "react-router";
-import { ArrowUpRightIcon, CircleAlertIcon, CircleXIcon, LoaderCircleIcon } from "lucide-react";
+import { ArrowUpRightIcon, LoaderCircleIcon } from "lucide-react";
 import { CHAINS, explorerUrl, formatUnits, type Execution, type Wallet } from "@diversify/shared";
 import { ExpandableDetails } from "@/components/common/expandable-details";
 import { FinancialStatus, type FinancialState } from "@/components/common/financial-status";
@@ -10,7 +10,7 @@ import { useExecutionAction } from "@/hooks/use-activity";
 import { useTrackedWithdrawals } from "@/hooks/use-wallets";
 import { formatFeeUsd, shortMiddle } from "@/lib/format";
 import { useT, type MessageKey } from "@/lib/i18n";
-import { cn } from "@/lib/utils";
+import { Notice } from "@/components/common/notice";
 import type { Destination } from "./send-recipient";
 import { canRetry, feeText, transferOutcome, transferPhase, type Planned, type TransferOutcome, type TransferPhase } from "./send-model";
 
@@ -50,45 +50,6 @@ const OUTCOME_TEXT: Record<TransferOutcome, { title: MessageKey; body: MessageKe
   unknown: { title: "wallets.transfer.outcome.unknownTitle", body: "wallets.transfer.outcome.unknownBody" },
 };
 
-/** The mark above the headline. Only a settled, confirmed transfer gets the tick, and it draws itself once. */
-function OutcomeMark({ outcome }: { outcome: TransferOutcome }) {
-  const ring = "flex size-14 items-center justify-center rounded-full animate-ring-in";
-  if (outcome === "confirmed")
-    return (
-      <span className={cn(ring, "bg-success-soft text-success")} aria-hidden="true">
-        <svg
-          aria-hidden="true"
-          viewBox="0 0 24 24"
-          className="size-7"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth={2.5}
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        >
-          <path d="M5 12.5 10 17.5 19 7" className="animate-check-draw" />
-        </svg>
-      </span>
-    );
-  if (outcome === "queued" || outcome === "submitted" || outcome === "awaiting")
-    return (
-      <span className={cn(ring, "bg-info-soft text-info")} aria-hidden="true">
-        <LoaderCircleIcon className="size-7 motion-safe:animate-spin [animation-duration:1.6s]" />
-      </span>
-    );
-  if (outcome === "unknown" || outcome === "partial")
-    return (
-      <span className={cn(ring, "bg-warning-soft text-warning")} aria-hidden="true">
-        <CircleAlertIcon className="size-7" />
-      </span>
-    );
-  return (
-    <span className={cn(ring, "bg-danger-soft text-danger")} aria-hidden="true">
-      <CircleXIcon className="size-7" />
-    </span>
-  );
-}
-
 /**
  * Step "Result": one headline for the whole send (in progress, done, partly done, not sent, failed, or unknown while the chain is
  * checked), then each asset with its own status, the explorer link and, where nothing can have left the wallet, a retry. A tick
@@ -124,6 +85,14 @@ export function SendResult({
   const outcome = transferOutcome(phases, Math.max(0, planned - sent.length));
   const done = phases.filter((p) => p === "confirmed").length;
   const text = OUTCOME_TEXT[outcome];
+  const tone =
+    outcome === "confirmed"
+      ? "success"
+      : outcome === "unknown" || outcome === "partial"
+        ? "warning"
+        : outcome === "failed" || outcome === "not_sent"
+          ? "danger"
+          : "info";
   const fees = current.filter((e) => e.feeNative !== null);
   const feeNative = fees.length === current.length && fees.length > 0 ? fees.reduce((n, e) => n + BigInt(e.feeNative ?? "0"), 0n) : null;
   const feeUsd = current.every((e) => e.feeUsd !== null) ? current.reduce((n, e) => n + (e.feeUsd ?? 0), 0) : null;
@@ -131,21 +100,18 @@ export function SendResult({
 
   return (
     <div className="flex flex-col gap-5">
-      <div className="flex flex-col items-center gap-3 pt-2 text-center" aria-live="polite">
-        <OutcomeMark key={outcome} outcome={outcome} />
-        <div className="flex flex-col gap-1">
-          <p className="text-lg font-semibold">
-            {t(outcome === "confirmed" && !live ? "wallets.transfer.outcome.simulatedTitle" : text.title, { done, total: Math.max(planned, sent.length) })}
+      <div aria-live="polite">
+        <Notice
+          tone={tone}
+          icon={tone === "info" ? LoaderCircleIcon : undefined}
+          title={t(outcome === "confirmed" && !live ? "wallets.transfer.outcome.simulatedTitle" : text.title, { done, total: Math.max(planned, sent.length) })}
+          detail={outcome === "confirmed" && !live ? t("wallets.withdraw.noFundsMoved") : t(text.body)}
+        />
+        {single && (
+          <p className="pl-8 text-2xl font-semibold tracking-tight tabular-nums wrap-anywhere">
+            {formatUnits(BigInt(current[0]?.amountIn ?? single.amount), single.decimals, 6)} <span className="text-muted-foreground">{single.symbol}</span>
           </p>
-          {single && (
-            <p className="text-2xl font-semibold tracking-tight tabular-nums [overflow-wrap:anywhere]">
-              {formatUnits(BigInt(current[0]?.amountIn ?? single.amount), single.decimals, 6)} <span className="text-muted-foreground">{single.symbol}</span>
-            </p>
-          )}
-          <p className="max-w-sm text-sm text-pretty text-muted-foreground">
-            {outcome === "confirmed" && !live ? t("wallets.withdraw.noFundsMoved") : t(text.body)}
-          </p>
-        </div>
+        )}
       </div>
 
       <dl className="flex flex-col divide-y rounded-xl border bg-card text-sm">

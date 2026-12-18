@@ -5,10 +5,12 @@ import {
   CHAINS,
   NATIVE,
   TOKEN_ACCOUNT_BLOCK_TEXT,
+  errorCodeOf,
   explorerUrl,
   formatUnits,
   normalizeAsset,
   type AddressBookEntry,
+  type StockBuyWindow,
   type Analytics,
   type Balance,
   type Basket,
@@ -227,7 +229,10 @@ const DELIVERY_WORDS = {
 } as const;
 
 function destinationText(d: Strategy["destination"]): string {
-  return d.mode === "hold" ? "holds in wallet" : `destination ${shortAddress(d.address)}: ${DELIVERY_WORDS[d.delivery]}`;
+  if (d.mode === "hold") return "holds in wallet";
+  // A basket across chain families sends each chain's buys to its family's address.
+  const others = Object.entries(d.family ?? {}).map(([family, address]) => `${family === "solana" ? "Solana" : "EVM"} ${shortAddress(address)}`);
+  return `destination ${[shortAddress(d.address), ...others].join(", ")}: ${DELIVERY_WORDS[d.delivery]}`;
 }
 
 /** What pays for the strategy's buys. The native coin is spoken of apart: unless it is listed it stays on the wallet for fees. */
@@ -265,7 +270,11 @@ export function strategyLine(s: Strategy, baskets: readonly Basket[]): string {
     `${scheduleText(s)}; ${catchUpText(s.catchUpBps)} of each batch to tokens under target, ${maxAssetsText(s.maxAssetsPerBuy)}; ${s.executionMode} mode`,
     `fees: ${s.feeLevel}, no buy with a network fee over ${s.maxFeePct}% of it${s.minBatchUsd !== null ? `, min batch ${usd(s.minBatchUsd)}` : ""}`,
     `slippage ${bpsToPct(s.slippageBps)}, max impact ${bpsToPct(s.maxPriceImpactBps)}, dex ${s.dex}`,
-    `stocks: ${s.pricingPolicy} (${POLICY_WORDS[s.pricingPolicy]}), max premium ${s.stockRules.maxPremiumPct === null ? "none" : `${s.stockRules.maxPremiumPct}%`}`,
+    `stocks: ${s.pricingPolicy} (${POLICY_WORDS[s.pricingPolicy]}), max premium ${s.stockRules.maxPremiumPct === null ? "none" : `${s.stockRules.maxPremiumPct}%`}${
+      s.pricingPolicy === "ANY_TIME_DEX" && s.stockRules.maxLastClosePremiumPct != null
+        ? `, max ${s.stockRules.maxLastClosePremiumPct}% over the last close while no share price exists`
+        : ""
+    }`,
     payingText(s),
   ];
   if (s.minDepositUsd !== null) parts.push(`min deposit ${usd(s.minDepositUsd)}`);
@@ -297,7 +306,33 @@ export function strategyStateText(s: Strategy, lookup: AssetLookup): string {
   if (st.nextRunAt) out.push(`Next scheduled run: ${st.nextRunAt}`);
   if (st.lastBatchAt) out.push(`Last batch: ${st.lastBatchAt}`);
   if (st.waitingReason) out.push(`Waiting: ${untrusted(st.waitingReason, 200)}`);
+  if (st.stockWaits.length) out.push(`Stocks waiting: ${stockWaitsText(st.stockWaits)}`);
   return out.join("\n");
+}
+
+/** "AAPLx: its policy waits for a session until …; IBMx: premium 3.2% > 2%": why each of a strategy's stocks waits. */
+export function stockWaitsText(waits: Strategy["state"]["stockWaits"]): string {
+  const one = (w: Strategy["state"]["stockWaits"][number]) => {
+    const name = w.symbol ? untrusted(w.symbol, 24) : w.token;
+    if (w.code === "session") return `${name}: its policy waits for a session${w.nextCheckAt ? ` until ${w.nextCheckAt}` : ""}`;
+    if (w.premiumPct !== undefined)
+      return `${name}: ${w.code === "last_close_premium" ? "over the last close" : "premium"} ${w.premiumPct}% > ${w.limitPct ?? "?"}%`;
+    if (w.minUsd !== undefined) return `${name}: needs about $${w.minUsd.toFixed(2)} or more per buy`;
+    return `${name}: ${w.code}${w.nextCheckAt ? `, checked again ${w.nextCheckAt}` : ""}`;
+  };
+  const shown = waits.slice(0, 8).map(one);
+  return `${shown.join("; ")}${waits.length > 8 ? `; and ${waits.length - 8} more` : ""}`;
+}
+
+/** When a strategy's policy lets its next stock buy run. */
+export function stockWindowText(w: StockBuyWindow): string {
+  const when =
+    w.mode === "waits"
+      ? `waits until ${w.nextAt ?? "unknown"}`
+      : w.mode === "dex"
+        ? "can run now, at the DEX price (no current share price)"
+        : "can run now, checked against the current share price";
+  return `Stock buys (${w.policy}, market ${w.phase}): ${when}${w.note ? ` (${untrusted(w.note, 200)})` : ""}`;
 }
 
 export function strategiesText(strategies: Strategy[], baskets: readonly Basket[], lookup: AssetLookup): string {
@@ -314,7 +349,7 @@ function legLine(leg: z.infer<typeof BatchPreview>["legs"][number], chain: Chain
   const outInfo = lookup(chain, leg.assetOut);
   const weights = `target ${bpsToPct(leg.targetWeightBps)}, now ${leg.currentWeightBps === null ? "n/a" : bpsToPct(leg.currentWeightBps)}`;
   const spend = `${units(leg.amountIn, inInfo)} (${usd(leg.usdValue)})`;
-  if (leg.error) return `buy ${symbol}: spend ${spend}; ${weights}; QUOTE FAILED: ${untrusted(leg.error, 160)}`;
+  if (leg.error) return `buy ${symbol}: spend ${spend}; ${weights}; QUOTE FAILED ${errorCodeOf(leg.error)}: ${untrusted(leg.error, 160)}`;
   const q = leg.quote;
   const quote = q
     ? `expect ${units(q.expectedOut, outInfo)} via ${q.dex}, impact ${q.priceImpactBps === null ? "n/a" : bpsToPct(q.priceImpactBps)}${q.warnings.length ? `, warnings: ${q.warnings.map((w) => untrusted(w, 100)).join(" | ")}` : ""}`
@@ -322,7 +357,7 @@ function legLine(leg: z.infer<typeof BatchPreview>["legs"][number], chain: Chain
   const check = leg.check
     ? leg.check.ok
       ? "; executor checks: pass"
-      : `; executor would NOT buy it now: ${leg.check.code} - ${untrusted(leg.check.reason ?? "", 200)}`
+      : `; executor would NOT buy it now: ${leg.check.code} ${errorCodeOf(leg.check.reason ?? leg.check.code, leg.check.code) ?? ""} - ${untrusted(leg.check.reason ?? "", 200)}`
     : "";
   return `buy ${symbol}: spend ${spend}; ${weights}; ${quote}${check}`;
 }
@@ -347,8 +382,11 @@ export function costsText(c: NonNullable<z.infer<typeof BatchPreview>["costs"]>,
   ].join("\n");
 }
 
-export function batchPreviewText(p: z.infer<typeof BatchPreview>, chain: ChainKey, lookup: AssetLookup): string {
-  const head = `Next batch: total ${usd(p.totalUsd)}, estimated network fees ${usd(p.feeEstimateUsd)}${p.totalUsd && p.feeEstimateUsd ? ` (${((p.feeEstimateUsd / p.totalUsd) * 100).toFixed(1)}% of the batch)` : ""}.`;
+type PlanText = Pick<z.infer<typeof BatchPreview>, "totalUsd" | "feeEstimateUsd" | "delivery" | "costs" | "legs">;
+
+/** One chain's batch: its size and fees, where it is delivered, what it costs in that chain's coin, and its legs. */
+function planText(title: string, p: PlanText, chain: ChainKey, lookup: AssetLookup): string {
+  const head = `${title}: total ${usd(p.totalUsd)}, estimated network fees ${usd(p.feeEstimateUsd)}${p.totalUsd && p.feeEstimateUsd ? ` (${((p.feeEstimateUsd / p.totalUsd) * 100).toFixed(1)}% of the batch)` : ""}.`;
   const d = p.delivery;
   const delivery = d
     ? `\nDelivery on ${CHAINS[d.chain].name}: ${d.recipient ? `${d.plan === "direct" ? "the swap pays" : d.plan === "forward" ? "bought to the wallet, then forwarded to" : "kept on the wallet, not sent to"} ${d.recipientLabel ? `${untrusted(d.recipientLabel, 40)} ` : ""}${shortAddress(d.recipient)}` : "tokens stay on the wallet"}; spending wallet ${shortAddress(d.source)}; ${d.transactions} transaction(s) planned (approvals not counted); ${d.plan === "direct" ? `no forward step (a separate transfer would add about ${usd(d.forwardFeeUsd)})` : d.forwardFeeUsd !== null ? `forwards add about ${usd(d.forwardFeeUsd)}` : ""}.`
@@ -357,7 +395,31 @@ export function batchPreviewText(p: z.infer<typeof BatchPreview>, chain: ChainKe
   return `${head}${delivery}${costs}\n${lines(
     "Legs",
     p.legs.map((l) => legLine(l, chain, lookup)),
-  )}\nThis is a preview; nothing was executed. Each leg says whether the executor's own checks pass for it now.`;
+  )}`;
+}
+
+/** What waits for a lane: the scheduler's reason, and the money that landed on another chain for it and has not moved yet. */
+function laneWaitText(l: NonNullable<z.infer<typeof BatchPreview>["lanes"]>[number]): string {
+  const status = `${l.status.toUpperCase()}${l.waitingReason ? ` - ${untrusted(l.waitingReason, 300)}` : ""}${l.blockingReasons.length ? ` [${l.blockingReasons.join(", ")}]` : ""}${l.nextCheckAt ? `; next check ${l.nextCheckAt}` : ""}`;
+  const owed = l.owed.map(
+    (w) =>
+      `\n  Owed to this lane: ${usd(w.usd)} from ${w.from.coin} on ${CHAINS[w.from.chain].name}, ${w.minTransferUsd === null ? "no route moves it within the fee limit" : `moves from ${usd(w.minTransferUsd)}`}: ${untrusted(w.reason, 200)}`,
+  );
+  return `${status}${owed.join("")}`;
+}
+
+/**
+ * The next batch. A strategy with a basket on several chains has one batch per chain, each on its own wallet: the top level is the
+ * strategy's own chain, the others follow as lanes, with the chain's own legs, costs in its coin and delivery.
+ */
+export function batchPreviewText(p: z.infer<typeof BatchPreview>, chain: ChainKey, lookup: AssetLookup): string {
+  const lanes = p.lanes ?? [];
+  const own = planText(lanes.length ? `Next batch on ${CHAINS[chain].name} (the strategy's own chain)` : "Next batch", p, chain, lookup);
+  const others = lanes.map(
+    (l) =>
+      `\n\nLane ${CHAINS[l.chain].name} (wallet ${l.walletId}): ${laneWaitText(l)}\n${planText(`Next batch on ${CHAINS[l.chain].name}`, l, l.chain, lookup)}`,
+  );
+  return `${own}${others.join("")}\nThis is a preview; nothing was executed. Each leg says whether the executor's own checks pass for it now.`;
 }
 
 // ---------- tokens ----------
@@ -460,7 +522,8 @@ export function executionsText(executions: Execution[], total: number, lookup: A
         ? ` -> ${units(e.actualOut ?? e.expectedOut, info(e.chain, e.assetOut))}${e.actualOut === null && e.expectedOut !== null ? " (expected)" : unproven ? " (guaranteed minimum, not measured)" : ""}${e.delivery === "direct" && e.toAddress ? ` paid straight to ${shortAddress(e.toAddress)}` : ""}`
         : "";
       const via = e.dex ? ` via ${e.dex}` : "";
-      const err = e.error ? ` | error${e.errorCode ? ` ${e.errorCode}` : ""}: ${untrusted(e.error, 160)}` : "";
+      // The public code (DVF-…) first: it is the one the panel's help and Telegram show; the RPC code, when any, follows.
+      const err = e.error ? ` | error${e.dvfCode ? ` ${e.dvfCode}` : ""}${e.errorCode ? ` ${e.errorCode}` : ""}: ${untrusted(e.error, 160)}` : "";
       // The lifecycle as codes: where it stands, whether anything was ever signed, and (transfers) where the funds are.
       const life = e.phase
         ? ` phase ${e.phase}${e.transactionSubmitted === false ? ", nothing signed" : ""}${e.fundsStatus ? `, funds ${e.fundsStatus}` : ""}${e.groupId ? `, group ${safeText(e.groupId, 100)}` : ""}`
@@ -524,6 +587,7 @@ export function settingsText(s: Settings): string {
   return [
     `Mode: ${s.tradingMode.toUpperCase()} (live allowed by server env: ${s.liveAllowedByEnv ? "yes" : "no"}) | Kill switch: ${s.killSwitch ? "ON" : "off"}`,
     `Global limits: max trade ${s.globalMaxTradeUsd === null ? "none" : usd(s.globalMaxTradeUsd)}, daily cap ${s.globalDailyCapUsd === null ? "none" : usd(s.globalDailyCapUsd)}`,
+    `New strategies start on pricing policy ${s.defaultPricingPolicy} unless they name one (the owner's default)`,
     `Gas reserve: ${reserve || "defaults"} | gas top-up: ${s.gasTopUp.enabled ? `on (refill to x${s.gasTopUp.refillMultiple})` : "off"}`,
     `Cross-chain bridging: ${s.crossChain.enabled ? "ON" : "off (only the owner turns it on)"} | bridge fee limit ${s.crossChain.maxBridgeFeePct}%, minimum gain to leave the local chain ${s.crossChain.minGainPct}%`,
     `Confirmations: ${
@@ -532,7 +596,7 @@ export function settingsText(s: Settings): string {
         .join(", ") || "defaults"
     } | max deposit age ${s.maxDepositAgeSec} s`,
     `Market data sources (only public token addresses are sent): ${sources}`,
-    `Execution venues beyond the pinned routes (owner-only): Jupiter /order ${s.venues.jupiterOrder.enabled ? "on" : "off"}, Uniswap API ${s.venues.uniswapApi.enabled ? "on" : "off"}`,
+    `Execution venues beyond the pinned routes (owner-only): Jupiter /order ${s.venues.jupiterOrder.enabled ? "on" : "off"}, Uniswap API ${s.venues.uniswapApi.enabled ? "on" : "off"}, KyberSwap ${s.venues.kyberswap.enabled ? "on" : "off"}`,
   ].join("\n");
 }
 

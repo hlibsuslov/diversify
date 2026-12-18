@@ -2,8 +2,10 @@ import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import {
   CASH,
   CHAINS,
+  errorCodeOf,
   explorerUrl,
   formatUnits,
+  itemChain,
   NATIVE,
   type Analytics,
   type ChainKey,
@@ -11,10 +13,13 @@ import {
   type TelegramBind,
   type TelegramNotifications,
   type TelegramStatus,
+  redactSecrets,
+  UNKNOWN_ERROR_CODE,
 } from "@diversify/shared";
 import type { ChainRegistry } from "../chains/registry.ts";
 import type { Config } from "../config.ts";
-import type { ExecutionRow, Store } from "../db/store.ts";
+import { getBridgeOp, type BridgeOpRow } from "../db/bridge-store.ts";
+import { NOT_CONVERSION, type ExecutionRow, type Store } from "../db/store.ts";
 import { addressBook } from "../engine/address-book.ts";
 import type { EventBus } from "../engine/events.ts";
 import type { PriceService } from "../engine/prices.ts";
@@ -23,6 +28,7 @@ import { VaultLockedError, type Vault } from "../vault/vault.ts";
 import {
   addressesMessages,
   batchMessage,
+  bridgeRecoveryMessage,
   buysMessage,
   CB,
   esc,
@@ -34,6 +40,8 @@ import {
   hhmm,
   killConfirmMessage,
   killSwitchMessage,
+  laneFinishedMessage,
+  laneStartedMessage,
   lowGasMessage,
   outcome,
   statusMessage,
@@ -50,6 +58,7 @@ import {
   type FailureItem,
   type InlineKeyboard,
   type OutMessage,
+  type TransferItem,
   signInWalletMessage,
   type AddressBlock,
 } from "./telegram-format.ts";
@@ -77,6 +86,7 @@ const MAX_429_RETRIES = 3;
 const BIND_TTL_MS = 15 * 60_000;
 /** 144 bits, base64url: 24 chars, inside Telegram's 64-char [A-Za-z0-9_-] start parameter. */
 const BIND_CODE_BYTES = 18;
+const LANE_STARTS = "lanes:started";
 
 export interface TelegramConfig {
   sealedToken: string;
@@ -121,6 +131,17 @@ export interface TelegramOptions {
   burstMs?: number;
   sleep?: (ms: number) => Promise<void>;
   now?: () => Date;
+}
+
+/**
+ * A failure's text with its public code in front (DVF-BUY-001 · …), so a message can be looked up in the panel's help. An
+ * unrecognised one stays as it was: DVF-GEN-000 would only make the line longer.
+ */
+function coded(stored: string, hint: string | null = null, area: "buy" | "transfer" = "buy"): string {
+  // Redacted here whatever was stored: a message leaves the server.
+  const text = redactSecrets(stored);
+  const code = errorCodeOf(text, hint, area);
+  return code && code !== UNKNOWN_ERROR_CODE ? `${code} · ${text}` : text;
 }
 
 export class TelegramApiError extends Error {
@@ -648,18 +669,28 @@ export class TelegramBot {
   /** Every enabled deposit address on a real chain, the strategies it feeds and its gas. Mock wallets are left out, as in the admin panel. */
   private async addressesView(): Promise<OutMessage[]> {
     const { store, chains } = this.deps;
-    const strategies = store.listStrategies();
     const reserves = store.getSettings().gasReserve;
     const wallets = store.listWallets().filter((w) => w.role === "deposit" && w.enabled && CHAINS[w.chain].kind !== "mock");
     const blocks = await Promise.all(
       wallets.map(async (w): Promise<AddressBlock> => {
         const meta = CHAINS[w.chain];
-        const own = strategies.filter((s) => s.walletId === w.id);
-        const tokensOf = (basketIds: string[]) =>
-          new Set(basketIds.flatMap((id) => store.getBasket(id)?.items.map((i) => i.token) ?? []).filter((t) => t !== CASH));
+        const own = store.strategiesOnWallet(w.id);
+        // A strategy with lanes has a wallet, and tokens, on each of its chains: this wallet's are those of its chain.
+        const tokensOf = (strategies: typeof own) =>
+          new Set(
+            strategies
+              .flatMap((s) =>
+                basketIds(s).flatMap((id) => {
+                  const basket = store.getBasket(id);
+                  const here = store.lanesOf(s).length > 0 ? basket?.items.filter((i) => basket && itemChain(i, basket) === w.chain) : basket?.items;
+                  return here?.map((i) => i.token) ?? [];
+                }),
+              )
+              .filter((t) => t !== CASH),
+          );
         const basketIds = (s: (typeof own)[number]) => (s.allocation.mode === "basket" ? [s.allocation.basketId] : s.allocation.basketIds);
         const basketName = (id: string) => store.getBasket(id)?.name ?? "missing basket";
-        const allTokens = tokensOf(own.flatMap(basketIds));
+        const allTokens = tokensOf(own);
         let gas: AddressBlock["gas"] = null;
         if (w.hasKey && chains.enabled(w.chain)) {
           try {
@@ -694,7 +725,7 @@ export class TelegramBot {
             name: s.name,
             enabled: s.enabled,
             basket: basketIds(s).map(basketName).join(" → "),
-            tokens: tokensOf(basketIds(s)).size,
+            tokens: tokensOf([s]).size,
           })),
         };
       }),
@@ -707,11 +738,17 @@ export class TelegramBot {
     const settings = store.getSettings();
     const strategies = await Promise.all(
       store.listStrategies().map(async (s) => {
-        const byAsset = new Map<string, bigint>();
-        for (const c of store.openCredits(s.id)) byAsset.set(c.asset, (byAsset.get(c.asset) ?? 0n) + BigInt(c.amount));
+        // Priced on the chain of the wallet each credit is on (a strategy with lanes has a pot on each).
+        const byAsset = new Map<string, { chain: ChainKey; asset: string; amount: bigint }>();
+        for (const c of store.openCredits(s.id)) {
+          const chain = store.getWallet(c.walletId)?.chain ?? s.chain;
+          const k = `${chain}:${c.asset}`;
+          const cur = byAsset.get(k) ?? { chain, asset: c.asset, amount: 0n };
+          byAsset.set(k, { ...cur, amount: cur.amount + BigInt(c.amount) });
+        }
         let potUsd: number | null = 0;
-        for (const [asset, amount] of byAsset) {
-          const v = await prices.valueUsd(s.chain, asset, amount).catch(() => null);
+        for (const { chain, asset, amount } of byAsset.values()) {
+          const v = await prices.valueUsd(chain, asset, amount).catch(() => null);
           potUsd = v === null || potUsd === null ? null : potUsd + v;
         }
         return { name: s.name, enabled: s.enabled, potUsd, potEmpty: byAsset.size === 0, waiting: byAsset.size ? scheduler.state(s).waitingReason : null };
@@ -739,7 +776,7 @@ export class TelegramBot {
         chains: chains
           .status()
           .filter((c) => c.enabled)
-          .map((c) => ({ name: c.name, healthy: c.healthy, error: c.lastError })),
+          .map((c) => ({ name: c.name, healthy: c.healthy, error: c.lastError ? coded(c.lastError) : null })),
         strategies,
         lastBuys,
       },
@@ -795,6 +832,26 @@ export class TelegramBot {
       case "executor.skipped": {
         const ex = this.execution(id("executionId"));
         if (on.failures && ex) this.burst(`fail:${ex.batchId ?? ex.id}`, ex.id, (ids) => this.renderFailures(ids));
+        return;
+      }
+      case "lanes.transfer": {
+        const opId = id("operationId");
+        // A transfer made on paper moves nothing: the paper deposits and batches around it already say so.
+        if (on.confirmations && opId && data.paper !== true) this.burst(LANE_STARTS, opId, (ids) => this.renderLaneStarts(ids));
+        return;
+      }
+      case "bridge.state": {
+        const opId = id("operationId");
+        const state = id("state");
+        if (!opId) return;
+        if (state === "RECOVERY_REQUIRED") {
+          if (on.failures) await this.notify(this.renderBridgeRecovery(opId, id("note")));
+        } else if ((state === "DELIVERED" || state === "FAILED") && on.confirmations) {
+          const end = this.renderLaneEnd(opId, state);
+          // An end never overtakes the start it belongs to, which may still be waiting to be merged.
+          if (end) await this.flushBurst(LANE_STARTS);
+          await this.notify(end);
+        }
         return;
       }
       case "kill-switch": {
@@ -934,13 +991,63 @@ export class TelegramBot {
     return label ?? `${address.slice(0, 6)}…${address.slice(-4)}`;
   }
 
+  private transferItem(op: BridgeOpRow): TransferItem {
+    const { store } = this.deps;
+    return {
+      strategy: op.kind === "lane" ? (store.getStrategy(op.strategyId ?? "")?.name ?? "A deleted strategy") : null,
+      amount: this.amount(op.sourceChain, op.sourceAsset, op.amount),
+      symbol: this.symbol(op.sourceChain, op.sourceAsset),
+      destSymbol: this.symbol(op.destChain, op.destAsset),
+      fromChain: CHAINS[op.sourceChain].name,
+      toChain: CHAINS[op.destChain].name,
+    };
+  }
+
+  private async renderLaneStarts(ids: string[]): Promise<OutMessage | null> {
+    const ops = ids.map((i) => getBridgeOp(this.deps.store, i)).filter((o): o is BridgeOpRow => o !== null && o.kind === "lane" && o.mode === "live");
+    return ops.length
+      ? laneStartedMessage(
+          ops.map((o) => this.transferItem(o)),
+          this.now(),
+        )
+      : null;
+  }
+
+  /** Any bridge, lane or manual. The why is the operation's own error; the event's note is the generic line of the state. */
+  private renderBridgeRecovery(opId: string, eventNote: string | null): OutMessage | null {
+    const op = getBridgeOp(this.deps.store, opId);
+    return op
+      ? bridgeRecoveryMessage(this.transferItem(op), op.error ? coded(op.error, null, "transfer") : (op.note ?? eventNote ?? "unknown reason"), this.now())
+      : null;
+  }
+
+  /** How a live lane transfer ended; null for anything else (a bridge of the owner's, paper, or one the owner settled as lost). */
+  private renderLaneEnd(opId: string, state: "DELIVERED" | "FAILED"): OutMessage | null {
+    const op = getBridgeOp(this.deps.store, opId);
+    if (!op || op.kind !== "lane" || op.mode !== "live") return null;
+    const item = this.transferItem(op);
+    if (state === "FAILED") return laneFinishedMessage("failed", { ...item, reason: op.error ? coded(op.error, null, "transfer") : null }, this.now());
+    // Where the money was credited tells an arrival from a refund; nothing was credited when the owner settled it as lost.
+    const credit = this.deps.store.db.prepare("SELECT wallet_id, amount FROM credits WHERE transferred_from = ?").get(op.id) as
+      | { wallet_id: string; amount: string }
+      | undefined;
+    if (!credit) return null;
+    const refunded = credit.wallet_id === op.sourceWalletId;
+    const [chain, asset] = refunded ? [op.sourceChain, op.sourceAsset] : [op.destChain, op.destAsset];
+    return laneFinishedMessage(
+      refunded ? "refunded" : "delivered",
+      { ...item, received: this.amount(chain, asset, credit.amount), receivedSymbol: this.symbol(chain, asset) },
+      this.now(),
+    );
+  }
+
   private async renderFailures(ids: string[]): Promise<OutMessage | null> {
     const list = ids.map((i) => this.deps.store.getExecution(i)).filter((e): e is ExecutionRow => e !== null);
     if (!list.length) return null;
     const first = list[0]!;
     const items: FailureItem[] = list.map((e) => ({
       what: `${e.kind.replace("_", " ")} ${this.symbol(e.chain, e.assetIn)}${e.assetOut ? ` → ${this.symbol(e.chain, e.assetOut)}` : ""}`,
-      reason: e.error ?? "unknown error",
+      reason: e.error ? coded(e.error, typeof e.params.errorCode === "string" ? e.params.errorCode : null) : "unknown error",
       skipped: e.status === "skipped",
       paper: e.mode === "paper",
       txUrl: e.txHash && e.mode === "live" ? explorerUrl(e.chain, "tx", e.txHash) : null,
@@ -988,7 +1095,7 @@ export class TelegramBot {
       this.deps.store
         .listStrategies()
         .filter((s) => s.enabled)
-        .map((s) => s.walletId),
+        .flatMap((s) => [s.walletId, ...this.deps.store.lanesOf(s).map((l) => l.walletId)]),
     );
     for (const id of wallets) await this.checkGas(id).catch(() => undefined);
   }
@@ -1020,8 +1127,8 @@ export class TelegramBot {
     };
     const ex = db
       .prepare(
-        `SELECT SUM(CASE WHEN status = 'confirmed' THEN 1 ELSE 0 END) buys,
-         COALESCE(SUM(CASE WHEN status = 'confirmed' THEN usd_value END), 0) volume,
+        `SELECT SUM(CASE WHEN status = 'confirmed' AND ${NOT_CONVERSION} THEN 1 ELSE 0 END) buys,
+         COALESCE(SUM(CASE WHEN status = 'confirmed' AND ${NOT_CONVERSION} THEN usd_value END), 0) volume,
          COALESCE(SUM(fee_usd), 0) fees,
          SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END) failed
        FROM executions WHERE kind IN ('auto_buy','manual_buy') AND created_at >= ? ${modeFilter}`,

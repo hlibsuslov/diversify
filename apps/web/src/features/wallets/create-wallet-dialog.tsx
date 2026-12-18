@@ -121,7 +121,7 @@ export function CreateWalletDialog({ defaultChain, trigger }: { defaultChain?: C
             <Notice
               title={t("wallets.create.noPhrase")}
               actions={
-                <Button variant="outline" asChild>
+                <Button variant="link" asChild>
                   <Link to="/wallets/security" onClick={() => setOpen(false)}>
                     {t("wallets.create.createInSecurity")}
                   </Link>
@@ -176,8 +176,7 @@ export function CreateWalletDialog({ defaultChain, trigger }: { defaultChain?: C
             </Field>
             {mode === "import" && (
               <>
-                <Alert variant="warning">
-                  <TriangleAlertIcon />
+                <Alert variant="warning" icon={<TriangleAlertIcon />}>
                   <AlertTitle>{t("wallets.create.keyWarningTitle")}</AlertTitle>
                   <AlertDescription>{t("wallets.create.keyWarning")}</AlertDescription>
                 </Alert>

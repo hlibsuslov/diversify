@@ -109,8 +109,7 @@ export default function StrategyListPage() {
         }
       />
       {overbooked.length > 0 && wallets.data && (
-        <Alert variant="warning">
-          <TriangleAlertIcon />
+        <Alert variant="warning" icon={<TriangleAlertIcon />}>
           <AlertTitle>{t("strategies.list.overbookedTitle")}</AlertTitle>
           <AlertDescription>
             {overbooked.map(([id, total]) => (
@@ -207,7 +206,7 @@ export default function StrategyListPage() {
         title={t("strategies.list.spendTitle")}
         description={t(live ? "strategies.list.spendLive" : "strategies.list.spendPaper", { amount: formatUsd(spending?.state.potUsd ?? 0) })}
         confirmLabel={t("strategies.status.spendNow")}
-        destructive={live}
+        variant={live ? "destructive" : "default"}
         pending={runNow.isPending}
         onConfirm={async () => {
           if (!spending) return;

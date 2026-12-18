@@ -1,12 +1,18 @@
 import { describe, expect, it } from "vitest";
-import { GUIDE, GUIDE_URI, designStrategyText, reviewPortfolioText } from "../src/guide.ts";
+import { GUIDE, GUIDE_URI, designStrategyText, diagnoseFailureText, reviewLanesText, reviewPortfolioText } from "../src/guide.ts";
 import { createTools } from "../src/tools.ts";
 
 const toolNames = createTools().map((t) => t.name);
 
 describe("guide and prompts", () => {
   it("only mention tools that exist", () => {
-    const mentioned = new Set([...`${GUIDE}\n${designStrategyText({})}\n${reviewPortfolioText({})}`.matchAll(/\b[a-z]+(?:_[a-z]+)+\b/g)].map((m) => m[0]));
+    const mentioned = new Set(
+      [
+        ...`${GUIDE}\n${designStrategyText({})}\n${reviewPortfolioText({})}\n${diagnoseFailureText({})}\n${reviewLanesText({})}`.matchAll(
+          /\b[a-z]+(?:_[a-z]+)+\b/g,
+        ),
+      ].map((m) => m[0]),
+    );
     const toolLike = [...mentioned].filter((name) =>
       /^(get|list|set|create|update|delete|run|import|derive|simulate|preview|search|refresh|quote|emergency|resume)_/.test(name),
     );

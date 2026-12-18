@@ -1,7 +1,7 @@
 import { z } from "zod";
-import { NATIVE, Preflight, Run, type Run as RunT } from "@diversify/shared";
+import { CHAINS, NATIVE, Preflight, Run, type Run as RunT } from "@diversify/shared";
 import { costsText, untrusted, usd } from "./format.ts";
-import { ADDS, CHANGES, READ_ONLY, SAFE_WRITE, ToolError, defineTool, idField, type Tool } from "./toolkit.ts";
+import { ADDS, READ_ONLY, SAFE_WRITE, SPENDS, ToolError, defineTool, idField, type Tool } from "./toolkit.ts";
 
 /**
  * One-time runs for agents: check, plan, get the human's yes, execute, follow. Each step answers with everything the next one
@@ -17,6 +17,11 @@ export function preflightText(p: z.infer<typeof Preflight>): string {
   const states = new Map<string, number>();
   for (const a of p.readiness.assets) states.set(a.state, (states.get(a.state) ?? 0) + 1);
   return [
+    ...(p.lanes
+      ? [
+          `Strategy with lanes: this is the ${CHAINS[p.chain].name} lane, paying from wallet ${p.wallet.id}. Wallets of the lanes: ${p.lanes.map((l) => `${CHAINS[l.chain].name} ${l.walletId}`).join("; ")}.`,
+        ]
+      : []),
     `Mode ${p.tradingMode.toUpperCase()}${p.signs ? " (buys are signed)" : " (paper: nothing is signed)"}, emergency stop ${p.killSwitch ? "ON" : "off"}, vault ${p.vaultUnlocked ? "unlocked" : "LOCKED"}, chain ${p.chainHealthy ? "healthy" : `not healthy${p.chainError ? `: ${untrusted(p.chainError, 160)}` : ""}`}.`,
     `Free on the wallet: ${free.length ? free.join("; ") : "nothing"}.`,
     `Basket tokens: ${[...states].map(([s, n]) => `${n} ${s}`).join(", ")}.`,
@@ -57,6 +62,12 @@ const assetField = z
   .min(1)
   .describe("What pays: the token address on the strategy's chain, or \"native\" for the chain's coin. Pick one of preflight_strategy's free balances.");
 
+const walletField = idField("Wallet")
+  .optional()
+  .describe(
+    "Only for a strategy with a basket on several chains: the wallet of one of its lanes (preflight lists them), to read or run that lane. Left out: the strategy's own wallet.",
+  );
+
 /** Read-only: the check before a run and the state of runs. */
 export function runReadTools(): Tool[] {
   return [
@@ -65,10 +76,11 @@ export function runReadTools(): Tool[] {
       title: "Check whether a strategy can run now",
       description:
         "Everything that decides whether a strategy's basket can be bought now, in one answer: trading mode (and whether buys are signed), emergency stop, vault, chain health, what the wallet holds that no pot claims (the balances a one-time run can spend), each basket token's readiness (ready, no route, no reference price, waiting for the session or for coin, ...) and every blocker with a code and the next action. Read-only, no quotes. Start a one-time run here.",
-      inputSchema: { strategyId: idField("Strategy") },
+      inputSchema: { strategyId: idField("Strategy"), walletId: walletField },
       annotations: READ_ONLY,
-      async run({ strategyId }, { api }) {
-        const p = await api.get(`/api/strategies/${encodeURIComponent(strategyId)}/preflight`, Preflight, { timeoutMs: 60_000 });
+      async run({ strategyId, walletId }, { api }) {
+        const query = walletId ? `?walletId=${encodeURIComponent(walletId)}` : "";
+        const p = await api.get(`/api/strategies/${encodeURIComponent(strategyId)}/preflight${query}`, Preflight, { timeoutMs: 60_000 });
         return { text: preflightText(p), data: { preflight: p } };
       },
     }),
@@ -102,10 +114,11 @@ export function runAdminTools(): Tool[] {
           .string()
           .regex(/^(\d+|max)$/)
           .describe('Base units of the asset, or "max" for everything of it free on the wallet.'),
+        walletId: walletField,
       },
       annotations: ADDS,
-      async run({ strategyId, asset, amount }, { api }) {
-        const r = await api.post("/api/runs", { strategyId, asset, amount }, Run, { timeoutMs: 120_000 });
+      async run({ strategyId, asset, amount, walletId }, { api }) {
+        const r = await api.post("/api/runs", { strategyId, asset, amount, ...(walletId ? { walletId } : {}) }, Run, { timeoutMs: 120_000 });
         return {
           text: `${runText(r)}\nNext: show this plan to the human; if they agree, confirm_run with runId ${r.id} and planHash ${r.planHash}${r.bounds.mode === "live" ? " and acknowledgeLive true (LIVE: real funds)" : ""}.`,
           data: { run: r },
@@ -137,7 +150,8 @@ export function runAdminTools(): Tool[] {
       description:
         "Starts a confirmed run: it is checked again against its bounds (amount free on the wallet, tokens, fees, mode); if anything material changed it is refused with plan_changed and needs a new prepare_run and a new approval. Otherwise the batch starts and this returns at once with status executing: follow it with get_run_status. Calling it twice starts nothing twice. In LIVE mode this trades real funds. Needs the admin scope.",
       inputSchema: { runId: idField("Run") },
-      annotations: CHANGES,
+      // Calling it twice starts nothing twice.
+      annotations: { ...SPENDS, idempotentHint: true },
       async run({ runId }, { api }) {
         const r = await api.post(`/api/runs/${encodeURIComponent(runId)}/execute`, {}, Run, { timeoutMs: 120_000 });
         if (r.status !== "executing" && r.status !== "done") throw new ToolError(`The run is ${r.status}.`, "Read it with get_run_status.");

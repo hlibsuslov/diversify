@@ -1,22 +1,18 @@
 import { CHAINS, type ChainKey } from "@diversify/shared";
 import type { Config } from "../config.ts";
 import type { Store } from "../db/store.ts";
+import { KEY_PROVIDERS, type KeyField } from "./key-providers.ts";
 
 /**
- * Service keys entered in the panel (Jupiter, Uniswap, Pyth, CoinGecko): each installation uses its own,
- * never shared, never sent anywhere but to the provider itself. Kept in this installation's database (settings "providers");
- * returned only masked; changed by the owner only. A value set in the environment wins over the panel's. The Jupiter key applies at
- * once (the Solana driver is rebuilt); Pyth and CoinGecko at the next start. RPC endpoints are not kept here: they are the owner's
- * data sources (settings.sources.rpc), which apply at once and win over DIVERSIFY_RPC_* (ChainRegistry.rpcUrls).
+ * Service keys entered in the panel (the table of them is key-providers.ts): each installation uses its own, never shared, never
+ * sent anywhere but to the provider itself. Kept in this installation's database (settings "providers"); returned only masked;
+ * changed by the owner only. A value set in the environment wins over the panel's. A key whose provider says it applies at once is
+ * handed to the running engine on save; the others are read at the next start. RPC endpoints are not kept here: they are the
+ * owner's data sources (settings.sources.rpc), which apply at once and win over DIVERSIFY_RPC_* (ChainRegistry.rpcUrls).
  *
  * These are service credentials, not wallet keys: they give access to a provider's quota, never to funds.
  */
-export interface ProviderSettings {
-  jupiterApiKey?: string;
-  uniswapApiKey?: string;
-  pythApiKey?: string;
-  coingeckoApiKey?: string;
-}
+export type ProviderSettings = Partial<Record<KeyField, string>>;
 
 const KEY = "providers";
 
@@ -24,17 +20,13 @@ export function providerSettings(store: Store): ProviderSettings {
   return store.getKv<ProviderSettings>(KEY) ?? {};
 }
 
-/** Merges a change: a string sets, null clears; an RPC list replaces the chain's list ([] clears it). */
-export function saveProviderSettings(
-  store: Store,
-  patch: { jupiterApiKey?: string | null; uniswapApiKey?: string | null; pythApiKey?: string | null; coingeckoApiKey?: string | null },
-): ProviderSettings {
-  const cur = providerSettings(store);
-  const next: ProviderSettings = { ...cur };
-  for (const k of ["jupiterApiKey", "uniswapApiKey", "pythApiKey", "coingeckoApiKey"] as const) {
-    const v = patch[k];
-    if (v === null) delete next[k];
-    else if (typeof v === "string" && v.trim()) next[k] = v.trim();
+/** Merges a change: a string sets, null clears, a field not named stays as it was. */
+export function saveProviderSettings(store: Store, patch: Partial<Record<KeyField, string | null>>): ProviderSettings {
+  const next: ProviderSettings = { ...providerSettings(store) };
+  for (const { field } of KEY_PROVIDERS) {
+    const v = patch[field];
+    if (v === null) delete next[field];
+    else if (typeof v === "string" && v.trim()) next[field] = v.trim();
   }
   store.setKv(KEY, next);
   return next;
@@ -42,14 +34,10 @@ export function saveProviderSettings(
 
 /** The configuration the engine starts with: the environment's values, then the panel's for what the environment left unset. */
 export function applyProviderSettings(config: Config, store: Store): Config {
-  const p = providerSettings(store);
-  return {
-    ...config,
-    jupiterApiKey: config.fromEnv.jupiterApiKey ? config.jupiterApiKey : (p.jupiterApiKey ?? config.jupiterApiKey),
-    uniswapApiKey: config.fromEnv.uniswapApiKey ? config.uniswapApiKey : (p.uniswapApiKey ?? config.uniswapApiKey),
-    pythApiKey: config.fromEnv.pythApiKey ? config.pythApiKey : (p.pythApiKey ?? config.pythApiKey),
-    coingeckoApiKey: config.fromEnv.coingeckoApiKey ? config.coingeckoApiKey : (p.coingeckoApiKey ?? config.coingeckoApiKey),
-  };
+  const saved = providerSettings(store);
+  const merged = { ...config };
+  for (const { field } of KEY_PROVIDERS) merged[field] = config.fromEnv[field] ? config[field] : (saved[field] ?? config[field]);
+  return merged;
 }
 
 /** A key shown as its last four characters; an RPC URL as its host (paths and queries often carry a key). */

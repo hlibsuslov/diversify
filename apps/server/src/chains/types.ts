@@ -54,8 +54,19 @@ export interface ChainDriver {
   /** Best quote across `dexes` (or the chain's defaults). Must not need a secret key. */
   quote(req: SwapQuoteRequest): Promise<SwapQuote>;
   /**
+   * The asset a tokenized-stock buy paid with `assetIn` may be converted to first, because an execution venue quotes stocks against it
+   * (Solana: USDC, the only stablecoin JupiterZ market makers quote xStocks and Ondo tokens against), and how much more the two steps
+   * must pay than the direct route. Null when there is none, the venue is off, or `assetIn` already is it (engine/conversion.ts).
+   */
+  stockHub?(assetIn: string): { asset: string; minAdvantageBps: number } | null;
+  /**
+   * Whether a quote for direct delivery leaves out a venue that a buy to the wallet may use (Solana: the order venue, whose
+   * transactions are not proven to pay a third party). A buy that may fall back to forwarding then compares both.
+   */
+  directSkipsVenues?(): boolean;
+  /**
    * Quotes from venues beyond the chain's pinned route (Solana: Jupiter's /swap/v2/order, which reaches RFQ market makers and other
-   * aggregators; Ethereum and BNB Chain: the Uniswap Trading API). For comparing what exists against what the pinned route offers; a
+   * aggregators; Ethereum and BNB Chain: the Uniswap Trading API and KyberSwap). For comparing what exists against what the pinned route offers; a
    * quote is only bought through when the venue is turned on and says `executable` (see ReadOnlyQuote), and quote() makes that choice.
    */
   readOnlyQuotes?(req: { assetIn: string; assetOut: string; amountIn: bigint }): Promise<ReadOnlyQuote[]>;
@@ -71,6 +82,13 @@ export interface ChainDriver {
    */
   buildSwap(quote: SwapQuote, wallet: string, recipient: string, opts?: SwapBuildOptions): Promise<PreparedTx[]>;
   buildTransfer(wallet: string, asset: string, to: string, amount: bigint): Promise<PreparedTx[]>;
+  /**
+   * Solana only: one unsigned transaction made of instructions the caller has already verified (engine/bridge-relay.ts, against
+   * Relay's pinned program and the wallet's own accounts). The driver adds nothing of its own and signs it like any other: the
+   * wallet pays and is the only signer.
+   * `spend`: the coin and amount the transaction must take from the wallet, exactly; simulate() refuses anything else.
+   */
+  buildInstructions?(wallet: string, label: string, instructions: ProgramInstruction[], spend?: { mint: string; amount: bigint }): Promise<PreparedTx>;
 
   /** Dry run against current chain state (eth_call/estimateGas, simulateTransaction). */
   simulate(tx: PreparedTx, wallet: string, opts?: ReadOptions): Promise<SimulationResult>;
@@ -125,6 +143,12 @@ export interface ChainDriver {
    * /execute) and learns the transaction's id only then returns it; the engine keeps it as the tx's hash from there on.
    */
   broadcast(signed: SignedTx): Promise<BroadcastResult | undefined>;
+  /**
+   * The least time between two sends of a transaction still pending, in ms (the engine's default is 15 s). Solana sets 1.5 s: a node
+   * forwards a transaction to the leader once and a congested leader drops it, so only sending it again, as the same signed bytes,
+   * keeps it in the race until its blockhash is gone. Not used for a transaction a venue lands itself (see `SignedTx.order`).
+   */
+  readonly rebroadcastMs?: number;
   /**
    * Status of a broadcast tx. `expired` means it can never land (Solana blockhash expiry, EVM nonce
    * used by another tx). With `watch`, a confirmed status reports how much of `watch.asset` the
@@ -321,16 +345,21 @@ export interface SwapQuoteRequest {
   wallet: string;
   /**
    * The output is meant to be paid to someone else by the swap itself (direct delivery). Venues whose transactions can't be proven to
-   * pay a third party (Jupiter's /order, the Uniswap Trading API) are not offered then, so the owner's delivery policy keeps its
+   * pay a third party (Jupiter's /order, the Uniswap Trading API, KyberSwap) are not offered then, so the owner's delivery policy keeps its
    * meaning: the buy goes through a route that can be delivered directly, or follows the policy's fallback.
    */
   directDelivery?: boolean;
+  /**
+   * How much more a venue must pay than the pinned route to be chosen, instead of the owner's `minAdvantageBps`: 0 when the pinned
+   * route's quote was refused by a check, so any better quote of the venue will do (the alternative is no buy at all).
+   */
+  venueMarginBps?: number;
 }
 
 export interface SwapQuote {
   dex: DexId;
   /**
-   * What produced the quote, where `dex` says too little: "jupiter-metis", "jupiter-order", "uniswap-api" or the on-chain DEX's id.
+   * What produced the quote, where `dex` says too little: "jupiter-metis", "jupiter-order", "uniswap-api", "kyberswap" or the on-chain DEX's id.
    * Absent: the pinned route of the chain (`dex`).
    */
   venue?: string;
@@ -351,6 +380,13 @@ export interface SwapQuote {
   payload: unknown;
   /** Unix ms; buildSwap must refuse quotes older than the driver's limit. */
   quotedAt: number;
+}
+
+/** One Solana instruction as a provider's quote states it: the program, its accounts with their flags, its data. */
+export interface ProgramInstruction {
+  programId: string;
+  keys: { pubkey: string; isSigner: boolean; isWritable: boolean }[];
+  data: Uint8Array;
 }
 
 export interface PreparedTx {
@@ -493,4 +529,9 @@ export interface ReadOnlyQuote {
    * transactions): the engine would use it when it beats the pinned route. Absent or false: shown for comparison only.
    */
   executable?: boolean;
+  /**
+   * The venue could not answer (an outage, a timeout, a rate limit), as opposed to answering that it has nothing: a measurement then reads
+   * "not measured" where the pinned route has no route, never "no liquidity".
+   */
+  unavailable?: boolean;
 }

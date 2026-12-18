@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { RefreshCwIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Notice } from "@/components/common/notice";
 import { useVault } from "@/hooks/use-vault";
 import { useT } from "@/lib/i18n";
 import { FullscreenLoader, QuietShell } from "./auth-layout";
@@ -15,14 +16,18 @@ export function VaultGate({ children }: { children: ReactNode }) {
   if (vault.isError) {
     return (
       <QuietShell>
-        <div role="alert" className="flex flex-col gap-2 text-center">
-          <h1 className="text-2xl leading-tight font-semibold tracking-tight text-balance">{t("auth.vault.cannotReach")}</h1>
-          <p className="text-sm text-balance text-muted-foreground">{vault.error.message}</p>
-        </div>
-        <Button size="2xl" className="w-full" disabled={vault.isFetching} onClick={() => void vault.refetch()}>
-          <RefreshCwIcon data-icon="inline-start" className={vault.isFetching ? "motion-safe:animate-spin" : undefined} />
-          {t("common.tryAgain")}
-        </Button>
+        <Notice
+          contentRole="alert"
+          tone="danger"
+          title={<h1 className="font-semibold">{t("auth.vault.cannotReach")}</h1>}
+          detail={vault.error.message}
+          actions={
+            <Button disabled={vault.isFetching} onClick={() => void vault.refetch()}>
+              <RefreshCwIcon data-icon="inline-start" className={vault.isFetching ? "motion-safe:animate-spin" : undefined} />
+              {t("common.tryAgain")}
+            </Button>
+          }
+        />
       </QuietShell>
     );
   }

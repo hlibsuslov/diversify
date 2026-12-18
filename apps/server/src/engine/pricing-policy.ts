@@ -1,4 +1,4 @@
-import type { PricingPolicy } from "@diversify/shared";
+import { nextPolicyBuy, type PricingPolicy, type ReferenceCoverage, type StockBuyWindow } from "@diversify/shared";
 import { nextUsExtendedOpen, nextUsMarketOpen, usSessionAt, type UsSession } from "./market-hours.ts";
 
 /**
@@ -41,5 +41,21 @@ export function stockWindow(policy: PricingPolicy, at: Date, opts: { extendedSou
     effective: extended ? "EXTENDED_HOURS" : "STRICT_MARKET_HOURS",
     nextCheckAt: open ? null : extended ? nextUsExtendedOpen(at) : nextUsMarketOpen(at),
     note: policy === "EXTENDED_HOURS" && !opts.extendedSource ? NO_EXTENDED_SOURCE : null,
+  };
+}
+
+/**
+ * A strategy's stock buys right now, for the panel and agents: whether its policy lets one run, how the price is checked then
+ * (against a share price, or at the DEX price), and the first minute it may when not now. From the calendar and the configured
+ * sources (shared/pricing-policy.ts), the same model the reference service waits by.
+ */
+export function stockBuyWindow(policy: PricingPolicy, at: Date, coverage: ReferenceCoverage): StockBuyWindow {
+  const next = nextPolicyBuy(policy, at, coverage);
+  return {
+    policy,
+    phase: next.phase,
+    mode: next.now ? next.mode : "waits",
+    nextAt: next.now ? null : next.at.toISOString(),
+    note: policy === "EXTENDED_HOURS" && coverage.extended === 0 ? NO_EXTENDED_SOURCE : null,
   };
 }

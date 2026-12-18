@@ -183,11 +183,12 @@ service (`test/crosschain/harness.ts`), the simulator.
 
 - The Solana legs (burn and mint), so no pair is executable with today's chain set.
 - A panel flow to plan, approve and follow a bridge: it is API-only (the panel has the switch, the bounds and the comparison).
-- Notifications for a bridge that asks for recovery are events in the log (`bridge.state`, error level), not a Telegram message.
 - Re-attestation (`POST /v2/reattest/{nonce}`): a fast transfer's attestation expires after 24 hours; if a mint was held back that
   long the operation asks for recovery, and the owner re-attests with Circle by hand and resumes it.
 - Circle's forwarding service and hooks (the destination caller is zero and the hook empty, on purpose).
 - Chains beyond this installation's set (Base, Arbitrum, Optimism and the like): they need their driver and a row in the CCTP table.
+- Automatic moves between a strategy's own wallets on different chains (one basket across chains): planned in
+  [CHAIN_LANES.md](CHAIN_LANES.md), with Relay for the pairs CCTP doesn't connect.
 
 ## Sources
 

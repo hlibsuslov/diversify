@@ -29,6 +29,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Address } from "@/components/common/address";
 import { ChainBadge } from "@/components/common/chain-badge";
 import { ConfirmDialog } from "@/components/common/confirm-dialog";
+import { Notice } from "@/components/common/notice";
 import { TokenIcon } from "@/components/common/token-icon";
 import { useDeleteWallet, usePrimaryWallets, useSetPrimaryWallet, useUpdateWallet, useWalletBalances, useWalletGas } from "@/hooks/use-wallets";
 import { formatUsd, timeAgo } from "@/lib/format";
@@ -36,28 +37,32 @@ import { useT, type MessageKey } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { RenameWalletDialog } from "./rename-wallet-dialog";
 import { WalletDetails } from "./wallet-details";
-import { walletRole, type WalletRole } from "./wallet-role";
+import { walletCardId, walletRole, type WalletRole } from "./wallet-role";
 
 /** A balance that couldn't be read: one plain sentence, when it is tried again, Retry, and the server's detail folded away. */
 function BalanceError({ error, onRetry }: { error: unknown; onRetry: () => void }) {
   const t = useT();
   const detail = error instanceof Error ? error.message : null;
   return (
-    <div className="flex flex-col gap-2 rounded-lg border border-dashed p-3 text-sm" role="alert">
-      <p className="font-medium">{t("wallets.card.balanceFailed")}</p>
-      <p className="text-muted-foreground">{t("wallets.card.balanceRetrySoon")}</p>
-      <div className="flex flex-wrap items-center gap-3">
-        <Button variant="outline" size="sm" onClick={onRetry}>
-          <RefreshCwIcon data-icon="inline-start" />
-          {t("common.tryAgain")}
-        </Button>
-        {detail && (
-          <details className="min-w-0 flex-1 text-xs text-muted-foreground">
-            <summary className="cursor-pointer select-none">{t("wallets.card.details")}</summary>
-            <p className="mt-1 break-words [overflow-wrap:anywhere]">{detail}</p>
-          </details>
-        )}
-      </div>
+    <div>
+      <Notice
+        role="alert"
+        tone="danger"
+        title={t("wallets.card.balanceFailed")}
+        detail={t("wallets.card.balanceRetrySoon")}
+        actions={
+          <Button variant="ghost" size="sm" onClick={onRetry}>
+            <RefreshCwIcon data-icon="inline-start" />
+            {t("common.tryAgain")}
+          </Button>
+        }
+      />
+      {detail && (
+        <details className="pl-8 text-xs wrap-anywhere text-muted-foreground">
+          <summary className="cursor-pointer select-none">{t("wallets.card.details")}</summary>
+          <p className="mt-1">{detail}</p>
+        </details>
+      )}
     </div>
   );
 }
@@ -93,12 +98,17 @@ function Balances({ wallet }: { wallet: Wallet }) {
         <span className="text-2xl font-semibold tracking-tight tabular-nums">{formatUsd(total)}</span>
         {q.isError && (
           // The last balance read, marked as such: it is not presented as current.
-          <p className="flex flex-wrap items-center gap-x-2 text-xs text-warning" role="status">
-            {t("wallets.card.staleBalance", { when: timeAgo(new Date(q.dataUpdatedAt).toISOString()) })}
-            <Button variant="link" size="sm" className="h-auto p-0 text-xs" onClick={() => void q.refetch()}>
-              {t("common.tryAgain")}
-            </Button>
-          </p>
+          <Notice
+            role="status"
+            tone="warning"
+            className="text-xs"
+            title={t("wallets.card.staleBalance", { when: timeAgo(new Date(q.dataUpdatedAt).toISOString()) })}
+            actions={
+              <Button variant="link" size="sm" onClick={() => void q.refetch()}>
+                {t("common.tryAgain")}
+              </Button>
+            }
+          />
         )}
       </div>
       <ul className="flex flex-col divide-y">
@@ -209,7 +219,14 @@ export function WalletCard({
   }
 
   return (
-    <Card className={cn("min-w-0 rounded-3xl [--card-spacing:--spacing(5)] sm:[--card-spacing:--spacing(6)]", !wallet.enabled && "opacity-80")}>
+    <Card
+      id={walletCardId(wallet.id)}
+      tabIndex={-1}
+      className={cn(
+        "min-w-0 scroll-mt-24 rounded-3xl outline-none target:ring-2 target:ring-primary/45 focus-visible:ring-2 focus-visible:ring-ring/50 [--card-spacing:--spacing(5)] sm:[--card-spacing:--spacing(6)]",
+        !wallet.enabled && "opacity-80",
+      )}
+    >
       <CardHeader className="gap-2 has-data-[slot=card-action]:grid-cols-[minmax(0,1fr)_auto]">
         <CardTitle className="min-w-0 text-base">
           <span className="line-clamp-2 [overflow-wrap:anywhere]" title={wallet.label}>
@@ -353,7 +370,7 @@ export function WalletCard({
         title={t("wallets.card.deleteTitle", { label: wallet.label })}
         description={wallet.hasKey ? t("wallets.card.deleteWithKey") : t("wallets.card.deleteWatch")}
         confirmLabel={t("wallets.card.deleteConfirm")}
-        destructive
+        variant="destructive"
         disabled={wallet.hasKey && !ack}
         pending={remove.isPending}
         onConfirm={async () => {

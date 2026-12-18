@@ -25,6 +25,20 @@ export const TradabilityStatus = z.enum([
 ]);
 export type TradabilityStatus = z.infer<typeof TradabilityStatus>;
 
+/**
+ * Statuses that say something about the token at that size: it doesn't fill, or can't be bought or sold. The others (a closed
+ * market, a venue that didn't answer, no reference price, our own gas, UNKNOWN) say nothing about its liquidity: they read as
+ * "not measured", never as "no liquidity".
+ */
+export const NO_FILL_STATUSES: ReadonlySet<string> = new Set<TradabilityStatus>([
+  "INSUFFICIENT_LIQUIDITY",
+  "EXCESSIVE_PRICE_IMPACT",
+  "NO_BUY_ROUTE",
+  "NO_SELL_ROUTE",
+  "ACCESS_RESTRICTED",
+  "HALTED",
+]);
+
 export const VenueQuote = z.object({
   /** jupiter-metis (executable here), jupiter-order (quotes only), uniswap-v3, … */
   source: z.string(),
@@ -35,6 +49,26 @@ export const VenueQuote = z.object({
   priceImpactBps: z.number().nullable(),
   error: z.string().nullable(),
 });
+
+/**
+ * One way a pot in another stablecoin reaches the token at this size: straight to it, or through the chain's hub asset (Solana: USDC,
+ * which market makers quote stocks against; see the engine's conversion). Quotes only, both executable when listed.
+ */
+export const PathQuote = z.object({
+  /** The stablecoin the pot pays with. */
+  from: z.string(),
+  fromSymbol: z.string(),
+  route: z.enum(["direct", "via_hub"]),
+  /** The hub asset, for via_hub. */
+  hub: z.string().nullable(),
+  amountOut: BaseUnits.nullable(),
+  /** What it pays less than the buy from the quote asset, % (negative: more). Null without a quote. */
+  costPct: z.number().nullable(),
+  /** Of the paths from this stablecoin, the one the engine would take (the larger output). */
+  best: z.boolean(),
+  error: z.string().nullable(),
+});
+export type PathQuote = z.infer<typeof PathQuote>;
 
 export const SizeAssessment = z.object({
   usd: z.number(),
@@ -52,6 +86,8 @@ export const SizeAssessment = z.object({
   roundTripCostPct: z.number().nullable(),
   /** The buy's price against the reference share price (tokenized stocks); null without one. */
   referenceDeviationPct: z.number().nullable(),
+  /** Tokenized stocks: how a pot in each other stablecoin of the chain reaches the token, directly or through the hub. */
+  paths: z.array(PathQuote).optional(),
 });
 
 export const Tradability = z.object({
@@ -116,6 +152,41 @@ export const AssetRepresentationGroup = z.object({
 });
 export type AssetRepresentationGroup = z.infer<typeof AssetRepresentationGroup>;
 
+/**
+ * For each tokenized stock of a basket, the other tokens of the same share on the same chain (another issuer: xStocks, Ondo, bStocks)
+ * that are not listed for the item yet: what may be added as its fallbacks (BasketItem.alternatives). The strategy buys the first
+ * listed token that is not set aside, so a fallback only buys while the item's own token can't. Read from the catalog, no quotes.
+ */
+export const BasketAlternatives = z.object({
+  basketId: z.string(),
+  items: z.array(
+    z.object({
+      token: z.string(),
+      symbol: z.string().nullable(),
+      ticker: z.string(),
+      provider: z.string(),
+      /** Alternatives the item already lists. */
+      listed: z.array(z.string()),
+      /** Whether the item can take more (at most MAX_ALTERNATIVES). */
+      room: z.number().int(),
+      suggestions: z.array(
+        z.object({
+          token: z.string(),
+          symbol: z.string(),
+          provider: z.string(),
+          halted: z.boolean(),
+          liquidityUsd: z.number().nullable(),
+          /** The token's last assessment, as in representations; null: not assessed yet. */
+          tradability: TradabilitySummary.omit({ status: true }).extend({ status: z.string(), tradingStatus: TradingStatus }).nullable(),
+          /** What to know before adding it (Ondo: bought with USDC through the order venue, mostly in US market hours). */
+          note: z.string().nullable(),
+        }),
+      ),
+    }),
+  ),
+});
+export type BasketAlternatives = z.infer<typeof BasketAlternatives>;
+
 /** What this installation can do: chains, venues (executable or quotes only), reference sources, issuers in its catalog. */
 export const Capabilities = z.object({
   chains: z.array(
@@ -129,8 +200,10 @@ export const Capabilities = z.object({
     z.object({
       id: z.string(),
       configured: z.boolean(),
-      /** Whether this source prices stocks in pre-market and after-hours; none does today, so EXTENDED_HOURS buys behave like STRICT_MARKET_HOURS. */
+      /** Whether this source prices stocks in pre-market and after-hours (without one, EXTENDED_HOURS buys behave like STRICT_MARKET_HOURS). */
       extendedHours: z.boolean().default(false),
+      /** Whether it prices the share overnight (20:00 to 04:00 New York) too: the issuer's 24/5 quote, counted only while it moves. */
+      overnight: z.boolean().default(false),
       note: z.string(),
     }),
   ),

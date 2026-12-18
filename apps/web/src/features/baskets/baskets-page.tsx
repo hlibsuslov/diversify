@@ -16,6 +16,7 @@ import { useStrategies } from "@/hooks/use-strategies";
 import { draftIds, useDraftScope } from "@/hooks/use-form-draft";
 import { chainName, ORDERED_CHAIN_KEYS } from "@/lib/chains";
 import { useT } from "@/lib/i18n";
+import { AssetFinderDialog } from "./asset-finder-dialog";
 import { BasketCard } from "./basket-card";
 import { BasketDialog, type BasketTarget } from "./basket-dialog";
 
@@ -46,6 +47,15 @@ export default function BasketsPage() {
     setTarget({ seed: { ...(c.success && { chain: c.data }), ...(token && { token }) } });
     setParams({}, { replace: true });
   }, [params, setParams]);
+
+  // Arriving from a strategy's advice ("No market here: edit basket"): ?edit=<id> opens that basket's editor.
+  useEffect(() => {
+    const id = params.get("edit");
+    if (!id || !baskets.data) return;
+    const basket = baskets.data.find((b) => b.id === id);
+    if (basket) setTarget({ basket });
+    setParams({}, { replace: true });
+  }, [params, setParams, baskets.data]);
 
   const usage = useMemo(() => {
     const map = new Map<string, number>();
@@ -78,12 +88,15 @@ export default function BasketsPage() {
         nav={<StrategiesNav />}
         actions={
           // An empty page offers the same action in its empty state: one primary per screen.
-          !(baskets.isSuccess && total === 0) && (
-            <Button size="lg" onClick={() => setTarget({})}>
-              <PlusIcon data-icon="inline-start" />
-              {t("baskets.page.newBasket")}
-            </Button>
-          )
+          <div className="flex flex-wrap gap-2">
+            <AssetFinderDialog />
+            {!(baskets.isSuccess && total === 0) && (
+              <Button size="lg" onClick={() => setTarget({})}>
+                <PlusIcon data-icon="inline-start" />
+                {t("baskets.page.newBasket")}
+              </Button>
+            )}
+          </div>
         }
       />
       {total > 0 && (
@@ -161,7 +174,7 @@ export default function BasketsPage() {
         title={t("baskets.page.deleteTitle", { name: deleting?.name ?? "" })}
         description={(usage.get(deleting?.id ?? "") ?? 0) > 0 ? t("baskets.page.deleteUsed") : t("baskets.page.deleteUnused")}
         confirmLabel={t("baskets.page.deleteConfirm")}
-        destructive
+        variant="destructive"
         pending={remove.isPending}
         onConfirm={async () => {
           if (!deleting) return;

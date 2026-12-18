@@ -23,22 +23,23 @@ const BAR_HEIGHTS = [40, 65, 30, 80, 55, 20, 70, 45, 90, 35, 60, 50];
 const THUMBS: Record<WidgetId, () => ReactNode> = {
   status: () => (
     <>
-      <Row className="items-end gap-3">
-        <span className="flex w-1/3 flex-col gap-1">
-          {line("50%", "h-1")}
-          {line("90%", "h-3 bg-foreground/25")}
-        </span>
-        <svg aria-hidden="true" viewBox="0 0 100 20" preserveAspectRatio="none" className="h-5 flex-1">
-          <path d="M0 18 L20 15 L40 13 L55 9 L75 7 L100 2" fill="none" className="stroke-primary/50" strokeWidth={2} vectorEffect="non-scaling-stroke" />
-        </svg>
-      </Row>
-      <span className="grid flex-1 grid-cols-4 gap-2 border-t border-foreground/10 pt-1.5">
+      <svg aria-hidden="true" viewBox="0 0 100 36" preserveAspectRatio="none" className="h-9 w-full">
+        <path d="M0 29 C6 15 9 29 16 25 S30 13 39 12 S49 16 58 12 S79 7 86 7 S94 5 100 3 V36 H0 Z" className="fill-primary/8" />
+        <path
+          d="M0 29 C6 15 9 29 16 25 S30 13 39 12 S49 16 58 12 S79 7 86 7 S94 5 100 3"
+          fill="none"
+          className="stroke-primary/75"
+          strokeWidth={1.5}
+          vectorEffect="non-scaling-stroke"
+        />
+      </svg>
+      <span className="grid grid-cols-4 gap-2 pb-1.5">
         <Rows n={4}>
           {(i) => (
-            <span key={i} className="flex flex-col gap-1">
-              {line("60%", "h-1")}
-              {line("80%", "h-2.5 bg-foreground/25")}
-            </span>
+            <Row key={i}>
+              {dot("size-1.5")}
+              {line("60%")}
+            </Row>
           )}
         </Rows>
       </span>
@@ -102,7 +103,7 @@ const THUMBS: Record<WidgetId, () => ReactNode> = {
     <Row className="flex-1 flex-wrap content-center gap-2">
       <Rows n={4}>
         {(i) => (
-          <span key={i} className="flex items-center gap-1 rounded-full bg-foreground/[0.06] px-1.5 py-1">
+          <span key={i} className="flex items-center gap-1.5 px-1.5 py-1">
             {dot("size-1.5 bg-success/70")}
             {line("1.25rem", "h-1")}
           </span>
@@ -204,7 +205,12 @@ export function WidgetThumb({ id, className, style }: { id: WidgetId; className?
   return (
     <span
       aria-hidden="true"
-      className={cn("flex h-20 flex-col justify-between gap-1.5 overflow-hidden rounded-xl bg-muted/60 p-2.5 ring-1 ring-foreground/5 ring-inset", className)}
+      className={cn(
+        "flex h-16 flex-col justify-between gap-1.5 overflow-hidden px-1.5 py-0.5",
+        id === "status" && "h-[4.5rem]",
+        id === "network" && "h-8",
+        className,
+      )}
       style={style}
     >
       {THUMBS[id]()}

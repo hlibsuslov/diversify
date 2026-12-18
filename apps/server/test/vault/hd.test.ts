@@ -136,3 +136,15 @@ describe("derivation paths", () => {
     expect(indexFromPath("m/44'/60'/0'/0/99999999999")).toBeNull();
   });
 });
+
+describe("one account on every EVM chain (the wallets of a strategy's lanes)", () => {
+  it("is one key, so Ethereum and BNB Smart Chain have the same address and the same path, and Solana has its own", () => {
+    const seed = mnemonicToSeed(ABANDON);
+    const evm = privateKeyToAddress(`0x${hex(deriveEvmKey(seed, 1))}`);
+    // The chain is not part of an EVM derivation: both chains are the same account.
+    expect(derivationPath("evm", 1)).toBe("m/44'/60'/0'/0/1");
+    expect(privateKeyToAddress(`0x${hex(deriveEvmKey(seed, 1))}`)).toBe(evm);
+    expect(solanaAddress(deriveSolanaKey(seed, 1))).not.toBe(evm);
+    expect(derivationPath("solana", 1)).not.toBe(derivationPath("evm", 1));
+  });
+});

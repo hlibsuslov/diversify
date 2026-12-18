@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { EllipsisIcon, LockIcon, LockOpenIcon, PlusIcon, ScanSearchIcon, Trash2Icon, XIcon } from "lucide-react";
-import { MAX_ALTERNATIVES, type Token } from "@diversify/shared";
+import { MAX_ALTERNATIVES, type ChainKey, type LiquidityAdvice, type Token } from "@diversify/shared";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -20,7 +20,10 @@ import { normalizeDecimal, shortMiddle } from "@/lib/format";
 import { useT } from "@/lib/i18n";
 import { PROVIDER_NAME } from "@/lib/stocks";
 import { isCheckable } from "@/lib/token-check";
+import { useRepresentations } from "@/hooks/use-tokens";
 import { cn } from "@/lib/utils";
+import { InlineAlert } from "@/components/ui/alert";
+import { adviceText } from "./basket-liquidity";
 import { clampBps } from "./weight-math";
 
 /**
@@ -182,6 +185,94 @@ export function Alternatives({
         );
       })}
     </fieldset>
+  );
+}
+
+/** The same share from other issuers on the basket's chain, not listed yet: at most two, deepest pool first. */
+function useIssuerOptions(chain: ChainKey, token: Token | undefined, listed: readonly string[], full: boolean) {
+  const ticker = token?.stock?.ticker?.toUpperCase() ?? "";
+  const groups = useRepresentations(ticker, { enabled: Boolean(ticker) && !full });
+  if (!ticker || full) return [];
+  const taken = new Set(listed.map((a) => a.toLowerCase()));
+  return (groups.data?.find((g) => g.underlying.toUpperCase() === ticker)?.representations ?? [])
+    .filter((r) => r.chain === chain && !r.halted && !taken.has(r.address.toLowerCase()))
+    .sort((a, b) => (b.liquidityUsd ?? -1) - (a.liquidityUsd ?? -1))
+    .slice(0, 2);
+}
+
+/**
+ * The same share from other issuers on the basket's chain (xStocks, Ondo, bStocks), one click each to add as the row's fallback: bought
+ * only while the row's own token can't be (no route, a thin pool, a closed venue). Halted tokens and tokens the basket lists are left
+ * out; at most two are offered, deepest pool first.
+ */
+export function IssuerFallbacks({
+  chain,
+  token,
+  itemName,
+  listed,
+  full,
+  onAdd,
+}: {
+  chain: ChainKey;
+  token: Token;
+  itemName: string;
+  /** Every token the basket lists, as items or alternatives. */
+  listed: readonly string[];
+  /** The row holds as many alternatives as it may. */
+  full: boolean;
+  onAdd: (token: string) => void;
+}) {
+  const t = useT();
+  const options = useIssuerOptions(chain, token, listed, full);
+  if (options.length === 0) return null;
+  return (
+    <span className="flex flex-wrap items-center gap-1.5">
+      {options.map((r) => {
+        const issuer = PROVIDER_NAME[r.provider as keyof typeof PROVIDER_NAME] ?? r.provider;
+        return (
+          <Button
+            key={r.address}
+            type="button"
+            variant="outline"
+            size="xs"
+            className="border-dashed"
+            title={t("baskets.dialog.fallbackHint", { name: itemName, issuer })}
+            aria-label={t("baskets.dialog.addFallback", { symbol: r.symbol, issuer, name: itemName })}
+            onClick={() => onAdd(r.address)}
+          >
+            <PlusIcon data-icon="inline-start" />
+            {r.symbol}
+            <span className="text-muted-foreground">· {issuer}</span>
+          </Button>
+        );
+      })}
+    </span>
+  );
+}
+
+/**
+ * The one line a row may carry about its liquidity at the typed batch. "Add another issuer" only when the row has other issuers
+ * to add (the buttons right under it); a weight is never changed from here.
+ */
+export function LiquidityAdviceLine({
+  advice,
+  chain,
+  token,
+  listed,
+  full,
+}: {
+  advice: LiquidityAdvice;
+  chain: ChainKey;
+  token: Token | undefined;
+  listed: readonly string[];
+  full: boolean;
+}) {
+  const t = useT();
+  const issuers = useIssuerOptions(chain, token, listed, full).length > 0;
+  return (
+    <InlineAlert variant={advice.code === "above_limit" ? "warning" : "info"} className="min-h-0 basis-full py-1 text-xs">
+      <span className="text-muted-foreground">{adviceText(advice, t, issuers)}</span>
+    </InlineAlert>
   );
 }
 

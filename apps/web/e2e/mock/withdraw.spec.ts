@@ -2,10 +2,10 @@ import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "../support/fixtures.ts";
 import { t, tPlural } from "../support/i18n.ts";
 
-// The dev mock's Ethereum data: two saved addresses and four other wallets, one of them the sender. Of the other wallets
+// The dev mock's Ethereum data: two saved addresses and five other wallets, one of them the sender (one more is the strategy across chains). Of the other wallets
 // only those whose key the server holds may receive, the one a strategy uses first; the watch-only one is not offered.
 const SAVED = ["Cold storage (Ledger)", "Exchange deposit"];
-const OWN = ["Daily stocks and blue chips", "Spare address"];
+const OWN = ["Daily stocks and blue chips", "Gold and Visa across chains", "Spare address"];
 // Main deposits holds 1.284 ETH; the mock charges 0.000042 ETH for a transfer and, like the engine on EVM, keeps three
 // times that for it, so 1.283874 ETH can be sent.
 const MAX_ETH = "1.283874";
@@ -301,7 +301,7 @@ test("withdraw: Change on the From line opens the choice of wallet", async ({ pa
   const dialog = page.getByRole("dialog");
   await expect(dialog).toHaveAccessibleName(t("wallets.transfer.button"));
   await expect(step(dialog)).toHaveText(t("wallets.transfer.stepFrom"));
-  await expect(dialog.getByRole("radiogroup", { name: t("wallets.transfer.fromTitle") }).getByRole("radio")).toHaveCount(3);
+  await expect(dialog.getByRole("radiogroup", { name: t("wallets.transfer.fromTitle") }).getByRole("radio")).toHaveCount(4);
 });
 
 test("withdraw: whoever can't hold may press twice instead", async ({ page }) => {
@@ -423,7 +423,7 @@ test("withdraw: sending from a saved address's button starts with From, where an
   await expect(dialog).toHaveAccessibleName(t("wallets.transfer.button"));
   await expect(step(dialog)).toHaveText(t("wallets.transfer.stepFrom"));
   const sources = dialog.getByRole("radiogroup", { name: t("wallets.transfer.fromTitle") }).getByRole("radio");
-  await expect(sources).toHaveCount(3);
+  await expect(sources).toHaveCount(4);
   await expect(sources.filter({ hasText: "Main deposits" })).toHaveAttribute("aria-checked", "true");
 
   await sources.filter({ hasText: "Spare address" }).click();

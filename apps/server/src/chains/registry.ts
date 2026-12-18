@@ -5,6 +5,8 @@ import type { Config } from "../config.ts";
 import { redactSecrets } from "../lib/redact.ts";
 import type { Store } from "../db/store.ts";
 import { EvmDriver } from "./evm/driver.ts";
+import { KyberApiClient } from "./evm/kyber-api.ts";
+import { KYBER_ROUTER } from "./evm/kyber-guard.ts";
 import { UNIVERSAL_ROUTER } from "./evm/uniswap-guard.ts";
 import { MockDriver } from "./mock/driver.ts";
 import { SolanaDriver } from "./solana/driver.ts";
@@ -27,7 +29,7 @@ export class ChainRegistry {
   private venueLog: VenueLog;
   readonly mock = new MockDriver();
 
-  /** `venueLog` is where the execution venues (Jupiter /order, Uniswap Trading API) say why a route was not used. */
+  /** `venueLog` is where the execution venues (Jupiter /order, Uniswap Trading API, KyberSwap) say why a route was not used. */
   constructor(config: Config, store: Store, venueLog: VenueLog = () => undefined) {
     this.config = config;
     this.store = store;
@@ -38,6 +40,19 @@ export class ChainRegistry {
   uniswapRouterPinned(chain: ChainKey): boolean {
     const id = CHAINS[chain].evmChainId;
     return id !== undefined && UNIVERSAL_ROUTER[id] !== undefined;
+  }
+
+  /** One client for every chain: the rate limit of KyberSwap's host is shared by them, and a driver made anew keeps the cool-down. */
+  private kyberApi: KyberApiClient | null = null;
+  private kyberClient(): KyberApiClient {
+    this.kyberApi ??= new KyberApiClient({ apiKey: this.config.kyberApiKey });
+    return this.kyberApi;
+  }
+
+  /** KyberSwap is offered on this chain: a router is pinned for it (Ethereum, BNB Chain). */
+  kyberRouterPinned(chain: ChainKey): boolean {
+    const id = CHAINS[chain].evmChainId;
+    return id !== undefined && KYBER_ROUTER[id] !== undefined;
   }
 
   enabled(chain: ChainKey): boolean {
@@ -66,6 +81,7 @@ export class ChainRegistry {
         confirmations,
         vaultFactory: this.config.vaultFactory[chain],
         uniswapApi: { apiKey: this.config.uniswapApiKey, settings: () => this.store.getSettings().venues.uniswapApi, onVenue: this.venueLog },
+        kyberApi: { client: this.kyberClient(), settings: () => this.store.getSettings().venues.kyberswap, onVenue: this.venueLog },
       });
     }
     return new SolanaDriver({

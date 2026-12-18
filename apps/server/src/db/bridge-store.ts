@@ -1,5 +1,15 @@
 import { createHash, randomUUID } from "node:crypto";
-import { BRIDGE_TERMINAL, BRIDGE_TRANSITIONS, type BridgeOp, type BridgePlan, type BridgeState, type ChainKey } from "@diversify/shared";
+import {
+  BRIDGE_TERMINAL,
+  BRIDGE_TRANSITIONS,
+  type BridgeKind,
+  type BridgeOp,
+  type BridgePlan,
+  type BridgeState,
+  type ChainKey,
+  errorCodeOf,
+  redactSecrets,
+} from "@diversify/shared";
 import type { SignedTx } from "../chains/types.ts";
 import type { Store } from "./store.ts";
 
@@ -26,6 +36,17 @@ export interface BridgeOpRow {
   id: string;
   state: BridgeState;
   adapter: string;
+  /** manual: the owner's bridge. lane: the engine moving a strategy's money between its own chains. */
+  kind: BridgeKind;
+  /** Lane transfers: the strategy whose money moves; the credits it consumed are those with batch_id `lane:<id>`. */
+  strategyId: string | null;
+  provider: string | null;
+  /** Lane transfers: the hash of the policy (switches and caps) it was started under, in place of an owner's plan-hash approval. */
+  policyHash: string | null;
+  /** Lane transfers: what moves, USD (the stablecoins' face value), the figure the caps count. */
+  usdValue: number | null;
+  /** paper: a lane transfer made on paper; nothing was signed or sent and no real balance was touched. */
+  mode: "live" | "paper";
   sourceChain: ChainKey;
   destChain: ChainKey;
   sourceWalletId: string;
@@ -63,6 +84,16 @@ export interface BridgeOpRow {
 }
 
 export interface NewBridgeOp {
+  /** Chosen by the caller when other rows must name it in the same transaction (a lane transfer's credits). */
+  id?: string;
+  /** PLANNED unless a lane transfer of paper mode is recorded as already delivered. */
+  state?: "PLANNED" | "DELIVERED";
+  kind?: BridgeKind;
+  strategyId?: string | null;
+  provider?: string | null;
+  policyHash?: string | null;
+  usdValue?: number | null;
+  mode?: "live" | "paper";
   adapter: string;
   sourceChain: ChainKey;
   destChain: ChainKey;
@@ -82,6 +113,12 @@ export type BridgeOpPatch = Partial<
     | "id"
     | "state"
     | "adapter"
+    | "kind"
+    | "strategyId"
+    | "provider"
+    | "policyHash"
+    | "usdValue"
+    | "mode"
     | "sourceChain"
     | "destChain"
     | "sourceWalletId"
@@ -146,6 +183,12 @@ function bridgeRow(r: Row): BridgeOpRow {
     id: String(r.id),
     state: String(r.state) as BridgeState,
     adapter: String(r.adapter),
+    kind: r.kind === "lane" ? "lane" : "manual",
+    strategyId: str(r.strategy_id),
+    provider: str(r.provider),
+    policyHash: str(r.policy_hash),
+    usdValue: r.usd_value === null || r.usd_value === undefined ? null : Number(r.usd_value),
+    mode: r.mode === "paper" ? "paper" : "live",
     sourceChain: String(r.source_chain) as ChainKey,
     destChain: String(r.dest_chain) as ChainKey,
     sourceWalletId: String(r.source_wallet_id),
@@ -182,16 +225,23 @@ function bridgeRow(r: Row): BridgeOpRow {
 }
 
 export function insertBridgeOp(store: Store, n: NewBridgeOp): BridgeOpRow {
-  const id = randomUUID();
+  const id = n.id ?? randomUUID();
   const t = now();
   store.db
     .prepare(
-      `INSERT INTO bridge_ops (id, state, adapter, source_chain, dest_chain, source_wallet_id, dest_wallet_id, recipient, source_asset, dest_asset, amount, plan, plan_hash, created_by, created_at, updated_at)
-       VALUES (?, 'PLANNED', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO bridge_ops (id, state, adapter, kind, strategy_id, provider, policy_hash, usd_value, mode, source_chain, dest_chain, source_wallet_id, dest_wallet_id, recipient, source_asset, dest_asset, amount, plan, plan_hash, created_by, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       id,
+      n.state ?? "PLANNED",
       n.adapter,
+      n.kind ?? "manual",
+      n.strategyId ?? null,
+      n.provider ?? null,
+      n.policyHash ?? null,
+      n.usdValue ?? null,
+      n.mode ?? "live",
       n.sourceChain,
       n.destChain,
       n.sourceWalletId,
@@ -214,11 +264,19 @@ export function getBridgeOp(store: Store, id: string): BridgeOpRow | null {
   return row ? bridgeRow(row) : null;
 }
 
-export function listBridgeOps(store: Store, opts: { states?: readonly BridgeState[]; limit?: number } = {}): BridgeOpRow[] {
-  const where = opts.states?.length ? `WHERE state IN (${opts.states.map(() => "?").join(",")})` : "";
-  return (store.db.prepare(`SELECT * FROM bridge_ops ${where} ORDER BY created_at DESC LIMIT ?`).all(...(opts.states ?? []), opts.limit ?? 200) as Row[]).map(
-    bridgeRow,
-  );
+export function listBridgeOps(store: Store, opts: { states?: readonly BridgeState[]; strategyId?: string; limit?: number } = {}): BridgeOpRow[] {
+  const where: string[] = [];
+  const args: string[] = [];
+  if (opts.states?.length) {
+    where.push(`state IN (${opts.states.map(() => "?").join(",")})`);
+    args.push(...opts.states);
+  }
+  if (opts.strategyId !== undefined) {
+    where.push("strategy_id = ?");
+    args.push(opts.strategyId);
+  }
+  const clause = where.length ? `WHERE ${where.join(" AND ")}` : "";
+  return (store.db.prepare(`SELECT * FROM bridge_ops ${clause} ORDER BY created_at DESC LIMIT ?`).all(...args, opts.limit ?? 200) as Row[]).map(bridgeRow);
 }
 
 /** Operations the stepper may act on now: not finished, not waiting for a person, and due. */
@@ -260,11 +318,19 @@ export function transitionBridgeOp(store: Store, id: string, from: readonly Brid
     sets.push(`${COLUMNS[key]} = ?`);
     args.push(JSON_COLUMNS.has(key) ? JSON.stringify(value) : (value as string | number | null));
   }
-  const res = store.db
-    .prepare(`UPDATE bridge_ops SET ${sets.join(", ")} WHERE id = ? AND state IN (${from.map(() => "?").join(",")})`)
-    .run(...args, id, ...from);
-  return res.changes === 0 ? null : getBridgeOp(store, id);
+  // A lane transfer that ends FAILED sent nothing the pot can't get back: the credits it consumed are open again, in the same write.
+  return store.transaction(() => {
+    const res = store.db
+      .prepare(`UPDATE bridge_ops SET ${sets.join(", ")} WHERE id = ? AND state IN (${from.map(() => "?").join(",")})`)
+      .run(...args, id, ...from);
+    if (res.changes === 0) return null;
+    if (patch.state === "FAILED") store.db.prepare("UPDATE credits SET batch_id = NULL WHERE batch_id = ?").run(laneBatchId(id));
+    return getBridgeOp(store, id);
+  });
 }
+
+/** What a lane transfer writes into `credits.batch_id` of the credits it consumes: the way back from FAILED, and the sum its amount is checked against. */
+export const laneBatchId = (opId: string): string => `lane:${opId}`;
 
 export function publicBridgeOp(op: BridgeOpRow): BridgeOp {
   const tx = (t: BridgeTxRecord) => ({ label: t.label, hash: t.signed.hash, state: t.state });
@@ -272,6 +338,9 @@ export function publicBridgeOp(op: BridgeOpRow): BridgeOp {
     id: op.id,
     state: op.state,
     adapter: op.adapter,
+    kind: op.kind,
+    strategyId: op.strategyId,
+    mode: op.mode,
     sourceChain: op.sourceChain,
     destChain: op.destChain,
     sourceWalletId: op.sourceWalletId,
@@ -280,7 +349,8 @@ export function publicBridgeOp(op: BridgeOpRow): BridgeOp {
     sourceAsset: op.sourceAsset,
     destAsset: op.destAsset,
     amount: op.amount,
-    plan: op.plan,
+    // The provider's whole quote (calldata and all) stays in the database: the panel needs its figures, not the transaction.
+    plan: op.plan.lane ? { ...op.plan, lane: { ...op.plan.lane, quote: { ...op.plan.lane.quote, raw: null } } } : op.plan,
     planHash: op.planHash,
     receivedAmount: op.receivedAmount,
     sourceTxs: op.sourceTxs.map(tx),
@@ -292,7 +362,9 @@ export function publicBridgeOp(op: BridgeOpRow): BridgeOp {
     buyExecutionId: op.buyExecutionId,
     deadlineAt: op.deadlineAt,
     note: op.note,
-    error: op.error,
+    error: op.error === null ? null : redactSecrets(op.error),
+    // Waiting for the owner is the operation's state, whatever its last error says.
+    dvfCode: op.state === "RECOVERY_REQUIRED" ? "DVF-BRG-005" : errorCodeOf(op.error, null, "transfer"),
     resumeState: op.resumeState,
     createdBy: op.createdBy,
     approvedBy: op.approvedBy,

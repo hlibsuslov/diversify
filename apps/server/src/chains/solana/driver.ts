@@ -9,6 +9,7 @@ import {
 } from "@solana-program/token";
 import { getTransferSolInstruction } from "@solana-program/system";
 import {
+  AccountRole,
   address,
   appendTransactionMessageInstructions,
   compileTransaction,
@@ -50,6 +51,7 @@ import {
   type FeeLevel,
   type FeeOptions,
   type PreparedTx,
+  type ProgramInstruction,
   type ReadOnlyQuote,
   type RiskFlag,
   type ScanResult,
@@ -64,7 +66,7 @@ import {
   type TransferFee,
   type TxStatus,
 } from "../types.ts";
-import { WSOL_MINT, extractDeposits, lamportDelta, receivedAmount, type ParsedTransaction } from "./balances.ts";
+import { WSOL_MINT, exactSpendError, extractDeposits, lamportDelta, receivedAmount, type ParsedTransaction } from "./balances.ts";
 import { decodeCursor, encodeCursor, type ScanCursor } from "./cursor.ts";
 import { currentRpcPriority, withRpcPriority, type RpcPriority } from "../../lib/rpc-priority.ts";
 import { normalizeError } from "../../lib/errors.ts";
@@ -175,6 +177,13 @@ class TxNotReturnedError extends Error {
 }
 /** A blockhash is only declared dead this many blocks after its last valid height, to ride out lagging RPC nodes. */
 const EXPIRY_MARGIN_BLOCKS = 5n;
+/**
+ * A pending transaction is sent again when it is looked at and this long has passed since the last send. The RPC node hands it to the
+ * current leader once (maxRetries is 0 on purpose: the engine owns the retries) and a leader under load drops it, so a transaction
+ * sent once and again 15 s later often never landed before its blockhash died (60 to 90 s). The engine looks at a pending
+ * transaction every tick, about 2 s, and a leader's turn is four slots, 1.6 s: this makes it every look, about one send per turn.
+ */
+const REBROADCAST_MS = 1_500;
 const COMMITMENT_RANK: Record<Commitment, number> = { processed: 0, confirmed: 1, finalized: 2 };
 
 export interface SolanaDriverOptions {
@@ -219,6 +228,9 @@ type DirectPayload = z.infer<typeof DirectPayload>;
 const PrepPayload = z.object({ recipient: z.string(), mint: z.string(), tokenProgram: z.string(), ata: z.string() });
 
 /** Payload of every PreparedTx this driver builds: an unsigned wire transaction. */
+/** Rent a program call that spends a coin may pay from the wallet: two token accounts (2,039,280 lamports each) and a margin. */
+const SPEND_RENT_ALLOWANCE_LAMPORTS = 5_000_000n;
+
 const TxPayload = z.object({
   txBase64: z.string().min(1),
   lastValidBlockHeight: z.coerce.number().int().nonnegative(),
@@ -234,6 +246,8 @@ const TxPayload = z.object({
   close: z.object({ accounts: z.array(z.string()).min(1) }).optional(),
   /** Jupiter /order swaps only: what was approved and verified, and the request /execute needs. */
   order: OrderTxPayload.optional(),
+  /** Program calls that move a coin (a Relay deposit): simulate() proves the wallet gives exactly `amount` of `mint` and nothing else. */
+  spend: z.object({ mint: z.string().min(1), amount: z.string().regex(/^\d+$/) }).optional(),
 });
 type TxPayload = z.infer<typeof TxPayload>;
 
@@ -298,6 +312,7 @@ interface SignatureEntry {
 export class SolanaDriver implements ChainDriver {
   readonly chain: ChainKey;
   readonly kind = "solana" as const;
+  readonly rebroadcastMs = REBROADCAST_MS;
   private readonly rpc: Rpc<SolanaRpcApi>;
   /** The RPC endpoints and their health (see RpcPool). */
   readonly rpcPool: RpcPool;
@@ -576,7 +591,18 @@ export class SolanaDriver implements ChainDriver {
     if (!venue.enabled || this.chain !== "solana" || req.directDelivery === true) return this.pinnedQuote(req);
     this.checkQuoteRequest(req);
     const [pinned, order] = await Promise.allSettled([this.pinnedQuote(req), this.orderVenue.quote(req)]);
-    return chooseQuote(pinned, order, venue.minAdvantageBps);
+    return chooseQuote(pinned, order, req.venueMarginBps ?? venue.minAdvantageBps);
+  }
+
+  directSkipsVenues(): boolean {
+    return this.chain === "solana" && this.orderVenue.settings().enabled;
+  }
+
+  /** USDC while the owner's order venue is on (mainnet): JupiterZ market makers quote stocks against it, never against USDT. */
+  stockHub(assetIn: string): { asset: string; minAdvantageBps: number } | null {
+    const venue = this.orderVenue.settings();
+    if (this.chain !== "solana" || !venue.enabled || toMint(assetIn) === USDC_MINT) return null;
+    return { asset: USDC_MINT, minAdvantageBps: venue.minAdvantageBps };
   }
 
   private checkQuoteRequest(req: SwapQuoteRequest): { inputMint: string; outputMint: string } {
@@ -943,6 +969,31 @@ export class SolanaDriver implements ChainDriver {
     return [{ label: "transfer", payload }];
   }
 
+  async buildInstructions(wallet: string, label: string, instructions: ProgramInstruction[], spend?: { mint: string; amount: bigint }): Promise<PreparedTx> {
+    assertAddress(wallet, "wallet");
+    if (instructions.length === 0) throw new Error("A transaction needs at least one instruction");
+    const role = (k: { isSigner: boolean; isWritable: boolean }) =>
+      k.isSigner ? (k.isWritable ? AccountRole.WRITABLE_SIGNER : AccountRole.READONLY_SIGNER) : k.isWritable ? AccountRole.WRITABLE : AccountRole.READONLY;
+    const built: Instruction[] = instructions.map((ix) => {
+      assertAddress(ix.programId, "program");
+      return {
+        programAddress: address(ix.programId),
+        accounts: ix.keys.map((k) => {
+          assertAddress(k.pubkey, "account");
+          return { address: address(k.pubkey), role: role(k) };
+        }),
+        data: ix.data,
+      };
+    });
+    const { value: blockhash } = await send(this.rpc.getLatestBlockhash({ commitment: "confirmed" }));
+    const payload: TxPayload = {
+      txBase64: getBase64EncodedWireTransaction(compileTransaction(buildMessage(wallet, blockhash, built))),
+      lastValidBlockHeight: Number(blockhash.lastValidBlockHeight),
+      ...(spend ? { spend: { mint: spend.mint, amount: spend.amount.toString() } } : {}),
+    };
+    return { label, payload };
+  }
+
   // ── closing token accounts ─────────────────────────────────────────────────
 
   readonly closeAccountsPerTx = CLOSE_ACCOUNTS_PER_TX;
@@ -1099,6 +1150,25 @@ export class SolanaDriver implements ChainDriver {
         walletIndex >= 0 ? walletIndex : null,
         walletIndex === 0 ? (fee ?? 0n) : 0n,
       );
+    }
+    if (payload.spend && value.err === null) {
+      // The program may have changed since its accounts and arguments were checked: what it would take is read from the simulation.
+      // The wallet is the fee payer (index 0); beyond the fee it may pay the rent of the accounts the transaction may open.
+      const proof =
+        value.preBalances && value.postBalances && value.preTokenBalances && value.postTokenBalances
+          ? exactSpendError(
+              {
+                preBalances: value.preBalances,
+                postBalances: value.postBalances,
+                preTokenBalances: value.preTokenBalances,
+                postTokenBalances: value.postTokenBalances,
+              },
+              wallet,
+              0,
+              { mint: payload.spend.mint, amount: BigInt(payload.spend.amount), maxLamports: (fee ?? 0n) + SPEND_RENT_ALLOWANCE_LAMPORTS },
+            )
+          : "the RPC did not return the simulation's balances";
+      if (proof !== null) return { ok: false, error: `Safety check failed: ${proof}`, fee, amountOut: null, logs: value.logs ?? undefined };
     }
     return { ok: value.err === null, error: value.err === null ? null : describeError(value.err), fee, amountOut, logs: value.logs ?? undefined };
   }
@@ -1677,6 +1747,14 @@ function isAlreadyProcessed(err: unknown, depth = 0): boolean {
  * gives up at once on an endpoint that is cooling down from a rate limit (its caller retries on its own schedule).
  */
 const BACKGROUND_YIELD_MS = 10_000;
+/**
+ * Once an endpoint has rate limited, background requests (priority 2-3) start at least this far apart on it, for as long as the limit
+ * is remembered. A scan of a wallet with a token account per basket asset is dozens of requests in a burst: it is what tripped the
+ * public endpoints' limits, and every cooldown it caused was waited out by the sends and confirmations. An endpoint that never
+ * limited is not slowed.
+ */
+const LIMITED_BACKGROUND_GAP_MS = 200;
+const LIMITED_MEMORY_MS = 5 * 60_000;
 /** How long a request waits for a rate-limited endpoint when no other one is left, by priority. */
 const COOLDOWN_WAIT_MS: Record<RpcPriority, number> = { 0: 15_000, 1: 8_000, 2: 0, 3: 0 };
 /** A method an endpoint answered 403 for is not asked of it again for this long. */
@@ -1705,6 +1783,11 @@ interface Endpoint {
   urgentWaiting: number;
   /** Rate limited: not asked before this time (Retry-After when the provider gave one). */
   cooldownUntil: number;
+  /** When it last rate limited (0: never): see LIMITED_BACKGROUND_GAP_MS. */
+  limitedAt: number;
+  /** The earliest start of the next background request, and how many of them are waiting for it. */
+  nextBackgroundAt: number;
+  backgroundWaiting: number;
   /** Methods this endpoint refused with 403, and until when they are not asked of it. */
   denied: Map<string, number>;
   outcomes: Map<RpcCapability, { outcome: CapabilityOutcome; at: number }>;
@@ -1733,16 +1816,25 @@ export class RpcPool {
   private retryBaseMs: number;
   /** Least gap between two requests to one endpoint: bursts are what free endpoints answer with 429. */
   private minIntervalMs: number;
+  private backgroundGapMs: number;
 
   constructor(
     urls: string[],
-    opts: { random?: () => number; create?: (url: string) => RpcTransport; rounds?: number; retryBaseMs?: number; minIntervalMs?: number } = {},
+    opts: {
+      random?: () => number;
+      create?: (url: string) => RpcTransport;
+      rounds?: number;
+      retryBaseMs?: number;
+      minIntervalMs?: number;
+      backgroundGapMs?: number;
+    } = {},
   ) {
     const create = opts.create ?? ((url: string) => createDefaultRpcTransport({ url }));
     this.random = opts.random ?? Math.random;
     this.rounds = Math.max(1, opts.rounds ?? 3);
     this.retryBaseMs = opts.retryBaseMs ?? 400;
     this.minIntervalMs = opts.minIntervalMs ?? 40;
+    this.backgroundGapMs = opts.backgroundGapMs ?? LIMITED_BACKGROUND_GAP_MS;
     this.endpoints = [...new Set(urls)].map((url) => ({
       url,
       label: endpointLabel(url),
@@ -1752,6 +1844,9 @@ export class RpcPool {
       waiting: 0,
       urgentWaiting: 0,
       cooldownUntil: 0,
+      limitedAt: 0,
+      nextBackgroundAt: 0,
+      backgroundWaiting: 0,
       denied: new Map(),
       outcomes: new Map(),
     }));
@@ -1766,6 +1861,7 @@ export class RpcPool {
       const until = Date.now() + BACKGROUND_YIELD_MS;
       while (endpoint.urgentWaiting > 0 && Date.now() < until) await new Promise((resolve) => setTimeout(resolve, Math.max(this.minIntervalMs, 25)));
     }
+    if (priority >= 2 && Date.now() - endpoint.limitedAt < LIMITED_MEMORY_MS) await this.spaceBackground(endpoint);
     if (this.minIntervalMs <= 0) return;
     const now = Date.now();
     // The queue is never longer than the requests waiting in it: a slot further ahead means the clock went back, and the old slots
@@ -1781,6 +1877,22 @@ export class RpcPool {
     } finally {
       endpoint.waiting--;
       if (priority <= 1) endpoint.urgentWaiting--;
+    }
+  }
+
+  /** Background requests to an endpoint that rate limited recently start `backgroundGapMs` apart (the urgent ones are not in this queue). */
+  private async spaceBackground(endpoint: Endpoint): Promise<void> {
+    const now = Date.now();
+    // As in pace(): a slot further ahead than the queue can explain means the clock went back.
+    if (endpoint.nextBackgroundAt - now > (endpoint.backgroundWaiting + 1) * this.backgroundGapMs) endpoint.nextBackgroundAt = now;
+    const wait = endpoint.nextBackgroundAt - now;
+    endpoint.nextBackgroundAt = Math.max(now, endpoint.nextBackgroundAt) + this.backgroundGapMs;
+    if (wait <= 0) return;
+    endpoint.backgroundWaiting++;
+    try {
+      await new Promise((resolve) => setTimeout(resolve, wait));
+    } finally {
+      endpoint.backgroundWaiting--;
     }
   }
 
@@ -1838,6 +1950,7 @@ export class RpcPool {
             endpoint.breaker.failure("refused the request (rate limit or method not served)");
             // A JSON-RPC rate limit cools the endpoint too (shortly: these refusals carry no Retry-After).
             endpoint.cooldownUntil = Date.now() + Math.min(500 * 2 ** Math.max(0, endpoint.breaker.failures - 1), 10_000);
+            endpoint.limitedAt = Date.now();
             this.record(endpoint, method, "rate_limited");
             refused = res;
             continue;
@@ -1859,6 +1972,7 @@ export class RpcPool {
           if (n.code === "RPC_RATE_LIMITED") {
             const seconds = n.serverRetryAfter ?? Math.min(2 ** Math.max(0, endpoint.breaker.failures), 30);
             endpoint.cooldownUntil = Date.now() + seconds * 1000;
+            endpoint.limitedAt = Date.now();
             this.record(endpoint, method, "rate_limited");
           } else this.record(endpoint, method, "unavailable");
           endpoint.breaker.failure(redactSecrets(n.detail));

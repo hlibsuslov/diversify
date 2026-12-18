@@ -135,8 +135,7 @@ function SetupForm({ current, onDone, onCancel }: { current?: TelegramStatus; on
           </Field>
         </FieldGroup>
         {errors.form && (
-          <Alert variant="danger" aria-live="assertive">
-            <TriangleAlertIcon />
+          <Alert variant="danger" aria-live="assertive" icon={<TriangleAlertIcon />}>
             <AlertDescription>{errors.form}</AlertDescription>
           </Alert>
         )}
@@ -308,7 +307,7 @@ function RemoveButton({ status, label }: { status: TelegramStatus; label: string
         description={status.boundUserId ? t("settings.telegram.disconnectDesc", { recipient }) : t("settings.telegram.cancelSetupDesc")}
         confirmLabel={label}
         cancelLabel={status.boundUserId ? undefined : t("settings.telegram.keepSetup")}
-        destructive
+        variant="warning"
         pending={remove.isPending}
         onConfirm={async () => {
           await remove.mutateAsync();

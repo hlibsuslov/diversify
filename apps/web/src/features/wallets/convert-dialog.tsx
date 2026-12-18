@@ -11,6 +11,7 @@ import {
 } from "@diversify/shared";
 import { Address } from "@/components/common/address";
 import { Modal } from "@/components/common/modal";
+import { ConfirmAction, ConfirmActions } from "@/components/common/confirm-dialog";
 import { TokenIcon } from "@/components/common/token-icon";
 import { TokenPicker } from "@/components/common/token-picker";
 import { Button } from "@/components/ui/button";
@@ -127,15 +128,19 @@ function ConvertFlow({ wallet, onClose }: { wallet: Wallet; onClose: () => void 
         <PlanSummary plan={plan} onLeaveOut={leaveOut} />
         {!plan.ready && <p className="text-sm text-muted-foreground">{t("convert.notReady")}</p>}
         {error && <FieldError role="alert">{error}</FieldError>}
-        <div className="flex justify-end gap-2">
-          <Button variant="outline" onClick={() => setStep("form")} disabled={execute.isPending || preview.isPending}>
+        <ConfirmActions>
+          <Button variant="ghost" onClick={() => setStep("form")} disabled={execute.isPending || preview.isPending}>
             {t("wallets.transfer.back")}
           </Button>
-          <Button onClick={() => void confirm()} disabled={!plan.ready || !plan.confirmation || execute.isPending || preview.isPending}>
-            {(execute.isPending || preview.isPending) && <Spinner data-icon="inline-start" />}
+          <ConfirmAction
+            tone={plan.mode === "live" ? "destructive" : "default"}
+            onClick={() => void confirm()}
+            disabled={!plan.ready || !plan.confirmation}
+            loading={execute.isPending || preview.isPending}
+          >
             {t("convert.confirm")}
-          </Button>
-        </div>
+          </ConfirmAction>
+        </ConfirmActions>
       </div>
     );
   }

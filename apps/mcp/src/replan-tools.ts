@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { ReplanResult, StrategyPlanState, type StrategyPlanState as PlanStateT } from "@diversify/shared";
+import { CHAINS, ReplanResult, StrategyPlanState, type StrategyPlanState as PlanStateT } from "@diversify/shared";
 import { untrusted, usd } from "./format.ts";
 import { CHANGES, READ_ONLY, defineTool, idField, type Tool } from "./toolkit.ts";
 
@@ -20,6 +20,11 @@ export function planStateText(p: PlanStateT): string {
     `Stale plans: ${p.stalePlans}${p.requiresReplanning ? " (replan_strategy retires them)" : ""}. Can execute now: ${p.canExecuteNow ? "yes" : "no"}${p.blockingReasons.length ? ` [${p.blockingReasons.join(", ")}]` : ""}.`,
     ...(p.waitingReason ? [`Waiting: ${untrusted(p.waitingReason, 300)}${p.nextCheckAt ? `; next check ${p.nextCheckAt}` : ""}.`] : []),
     `Next action: ${p.nextAction}.`,
+    // A strategy with lanes: everything above is its own chain's lane; the others follow, each on its own wallet.
+    ...(p.lanes ?? []).flatMap((l) => [
+      `Lane ${CHAINS[l.chain].name} (wallet ${l.walletId}): USD total ${usd(l.totalUsd)}, available ${usd(l.availableUsd)}, reserved ${usd(l.reservedUsd)}, settling ${usd(l.pendingSettlementUsd)}; ${l.funds.map((f) => `${f.symbol ? untrusted(f.symbol, 16) : f.asset} ${f.available} available of ${f.total}`).join("; ") || "no funds"}.`,
+      `  Can execute now: ${l.canExecuteNow ? "yes" : "no"}${l.blockingReasons.length ? ` [${l.blockingReasons.join(", ")}]` : ""}${l.waitingReason ? `; waiting: ${untrusted(l.waitingReason, 300)}${l.nextCheckAt ? `, next check ${l.nextCheckAt}` : ""}` : ""}. Next action: ${l.nextAction}.`,
+    ]),
   ].join("\n");
 }
 
@@ -47,6 +52,8 @@ export function replanTools(): Tool[] {
         dryRun: z.boolean().default(true).describe("true: report only. false: retire the stale plans (admin scope)."),
       },
       annotations: CHANGES,
+      // A dry run is open to every key; applying it is checked for the admin scope by the server.
+      scope: "read",
       async run({ strategyId, dryRun }, { api }) {
         const r = await api.post(`/api/strategies/${encodeURIComponent(strategyId)}/replan`, { dryRun }, ReplanResult, { timeoutMs: 60_000 });
         const what = `${r.staleBuys.length} unsigned buy(s) and ${r.staleReservations.length} reservation(s) of earlier plans`;
