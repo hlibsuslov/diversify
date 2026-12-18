@@ -2,6 +2,7 @@ import { vi } from "vitest";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { ChainKey } from "@diversify/shared";
 import type { ChainDriver } from "../../src/chains/types.ts";
+import { fundingSources } from "../../src/api/funding.ts";
 import { walletResiduals } from "../../src/api/residuals.ts";
 import { getBridgeOp, type BridgeOpRow } from "../../src/db/bridge-store.ts";
 import { BridgeEngine } from "../../src/engine/bridge.ts";
@@ -430,5 +431,28 @@ describe("a wallet's free money", () => {
     await step(id);
     await step(id);
     expect((await bsc_(op(id).destAsset)).inFlight).toBe("0");
+  });
+
+  it("does not offer a deposit held for a transfer as free money: nobody has planned it yet", async () => {
+    const { id } = await started();
+    await toPending(id);
+    const before = BigInt((await eth_()).free);
+    depositOf(w.rig.app, w.eth, ethUsdc(), usd(7), { status: "pending", note: "lane:held" });
+    const row = await eth_();
+    expect(row.inFlight).toBe(usd(7).toString());
+    expect(BigInt(row.free)).toBe(before - usd(7));
+    // A funding of the strategy (or a one-time run) reads the same books.
+    vi.spyOn(w.rig.app.catalog, "symbol").mockResolvedValue("USDC");
+    vi.spyOn(w.rig.app.catalog, "decimals").mockResolvedValue(6);
+    const funding = await fundingSources(w.rig.app, w.rig.app.store.getStrategy(w.strategy.id)!);
+    expect(funding.find((f) => f.asset === ethUsdc())?.reserved).toBe((BigInt(usd(24)) + usd(7)).toString());
+  });
+
+  it("still counts the money of a transfer that waits for the owner, on both wallets", async () => {
+    const { id } = await started();
+    await toPending(id);
+    store().db.prepare("UPDATE bridge_ops SET state = 'RECOVERY_REQUIRED', resume_state = 'BRIDGE_PENDING' WHERE id = ?").run(id);
+    expect((await eth_()).inFlight).toBe(usd(16).toString());
+    expect((await bsc_(op(id).destAsset)).inFlight).toBe(op(id).plan.lane!.quote.minOut);
   });
 });

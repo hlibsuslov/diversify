@@ -1,13 +1,10 @@
 import type { WalletResiduals } from "@diversify/shared";
 import type { App } from "../app.ts";
-import { listBridgeOps } from "../db/bridge-store.ts";
 import type { WalletRow } from "../db/store.ts";
+import { laneClaims } from "../engine/lane-claims.ts";
 import { lifecycleOf } from "../engine/lifecycle.ts";
 import { potAmount } from "../engine/settlement.ts";
 import { walletBalances } from "./routes-trading.ts";
-
-/** The states of a lane transfer whose money no pot claims: made, on its way, or arrived and not yet credited. */
-const LANE_IN_FLIGHT = ["APPROVED", "SOURCE_SUBMITTED", "SOURCE_CONFIRMED", "BRIDGE_PENDING", "DESTINATION_RECEIVED"] as const;
 
 /**
  * What a wallet holds that no strategy's pot and no open trade claims, per asset: the only money that can be sent or bridged
@@ -32,17 +29,8 @@ export async function walletResiduals(app: App, w: WalletRow): Promise<WalletRes
     if (e.walletId !== w.id || e.params.simulated === true) continue;
     flying.set(e.assetIn, (flying.get(e.assetIn) ?? 0n) + (e.kind === "withdraw" || e.kind === "forward" ? BigInt(e.amountIn) : potAmount(e)));
   }
-  // Lane transfers: the credits they consumed no longer claim their money, so the transfer claims it itself, on the source wallet
-  // until its deposit is mined and on the destination wallet from the moment the fill may land until it is credited.
-  for (const op of listBridgeOps(app.store, { states: LANE_IN_FLIGHT, limit: 1_000 })) {
-    if (op.kind !== "lane" || op.mode !== "live") continue;
-    if (op.sourceWalletId === w.id && (op.state === "APPROVED" || op.state === "SOURCE_SUBMITTED")) {
-      flying.set(op.sourceAsset, (flying.get(op.sourceAsset) ?? 0n) + BigInt(op.amount));
-    }
-    if (op.destWalletId === w.id && op.state !== "APPROVED" && op.state !== "SOURCE_SUBMITTED") {
-      flying.set(op.destAsset, (flying.get(op.destAsset) ?? 0n) + BigInt(op.receivedAmount ?? op.plan.lane?.quote.minOut ?? "0"));
-    }
-  }
+  // A lane transfer's money, and deposits held for one: not a pot's, not free (engine/lane-claims.ts).
+  for (const [asset, amount] of laneClaims(app.store, w.id)) flying.set(asset, (flying.get(asset) ?? 0n) + amount);
   return {
     walletId: w.id,
     checkedAt: new Date().toISOString(),
