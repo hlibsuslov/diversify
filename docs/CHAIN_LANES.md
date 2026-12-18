@@ -289,7 +289,8 @@ Phase 2, **built** (backend; the panel is the next step):
   by then.
 - The scheduler runs once per lane on a lane view (`engine/lanes.ts`). A lane spends only its wallet's credits that aren't owed to
   another lane (`spendableCredits`); money owed to a lane just waits where it landed, and the strategy's state says how much, with
-  what it would take to move it. Per lane: why it waits, what its tokens are owed, its interval schedule, its holdings. The
+  what it would take to move it (`minTransferUsd`: the smallest amount that moves within the fee limit; `null` only when no route ever
+  does, so money already above it carries a number at or under what is owed, and the panel reads that as ready). Per lane: why it waits, what its tokens are owed, its interval schedule, its holdings. The
   configuration fingerprint is the strategy's, the same from every lane, so one edit of any chain's items replans every lane.
 - A pause is a lane's own: a buy sent back to the pot (no gas for the fee, a fee over the limit, a recipient it can't deliver to), a failing
   outside service and a retry storm (30 buys of the lane's chain in an hour, none confirmed) hold back that lane alone, kept under

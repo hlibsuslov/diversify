@@ -69,6 +69,30 @@ describe("the strategy as the API shows it", () => {
     expect(bsc?.owed[0]?.reason.length).toBeGreaterThan(0);
   });
 
+  it("gives money owed within the fee limit the smallest amount that moves, never null: null is only 'no route ever moves it'", async () => {
+    await setup();
+    deposit(ethWalletId, "ethereum", "USDC", 40); // $16 owed to BNB Smart Chain: past the minimum
+    deposit(ethWalletId, "ethereum", "USDC", 2); // and $0.80 more, which only grows it
+    const ready = (await view()).state.lanes[1]?.owed[0];
+    expect(ready?.usd).toBeCloseTo(16.8);
+    expect(ready?.minTransferUsd).not.toBeNull();
+    expect(ready?.minTransferUsd).toBeGreaterThan(0);
+    expect(ready?.minTransferUsd).toBeLessThanOrEqual(ready?.usd ?? 0);
+    expect(ready?.reason).toMatch(/turned on|next round/);
+
+    // Below the minimum it waits for exactly that amount.
+    const smaller = rig.app.store.openCredits(strategy.id).map((c) => c.id);
+    rig.app.store.consumeCredits(smaller, "spent");
+    deposit(ethWalletId, "ethereum", "USDC", 10); // $4 owed
+    const waits = (await view()).state.lanes[1]?.owed[0];
+    expect(waits?.minTransferUsd).toBeGreaterThan(waits?.usd ?? Infinity);
+    expect(waits?.minTransferUsd).toBeCloseTo(ready?.minTransferUsd ?? 0, 2);
+
+    // A limit under every route's own share (about 1 bp at the least): no amount ever moves it.
+    rig.app.store.updateSettings({ crossChain: { ...rig.app.store.getSettings().crossChain, maxBridgeFeePct: 0.005 } });
+    expect((await view()).state.lanes[1]?.owed[0]?.minTransferUsd).toBeNull();
+  });
+
   it("is the same as before for a strategy on one chain: no lanes, no chain on the pot", async () => {
     await withSeed(rig);
     const eth = await deriveWallet(rig, "ethereum");

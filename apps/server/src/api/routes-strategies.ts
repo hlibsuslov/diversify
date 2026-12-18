@@ -19,11 +19,13 @@ import {
   GasStatus,
   itemChain,
   laneCoinAddress,
+  lanePaths,
   laneRoutes,
   NATIVE,
   needsPremiumLimit,
   normalizeAsset,
   planOwed,
+  smallestTransferUsd,
   SplitPreview,
   SplitPreviewRequest,
   Strategy,
@@ -446,7 +448,8 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
         const k = `${from}:${coin}`;
         owed.set(k, { from: { chain: from, coin }, toChain: chain, usd: (owed.get(k)?.usd ?? 0) + v });
       }
-      const plan = planOwed([...owed.values()], routes, settings.crossChain.maxBridgeFeePct, undefined, false);
+      const maxFeePct = settings.crossChain.maxBridgeFeePct;
+      const plan = planOwed([...owed.values()], routes, maxFeePct, undefined, false);
       out.push({
         chain,
         potUsd: usd,
@@ -457,7 +460,8 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
             from: t.from,
             toChain: chain,
             usd: t.usd,
-            minTransferUsd: null,
+            // null means no amount ever moves; this does, so the smallest one (never above what is owed: a cent of rounding at the edge).
+            minTransferUsd: Math.min(smallestTransferUsd(lanePaths(routes, t.from, chain), maxFeePct) ?? t.usd, t.usd),
             reason: !t.executable
               ? "No route this engine can run yet; it stays here"
               : settings.crossChain.enabled && settings.crossChain.autoLanes
