@@ -1,5 +1,18 @@
 # HANDOFF
 
+## 2026-12-18 18:25 — Codex, codex/account-menu-redesign
+
+**Done**
+- Centered the Deposit content inside the saved strategy dialog, with natural scrolling on narrower screens. The QR, full address, network warning and fee controls stay available. Added a wrapping opportunity for long addresses on phones.
+- Added a read-only Wallet hierarchy in the middle of Wallets. It uses the existing key-source, network, wallet and strategy data, with collapsible source groups and links to existing wallet cards. UI commit `e95cf2a`.
+- Thirty relevant Playwright mock/mobile tests and the production build passed. Checked Wallets and Daily BNB DeFi Deposit in the browser at 1074 and 360 px with no horizontal overflow or console errors.
+
+**Next**
+- Include the UI commit from `codex/account-menu-redesign` in the combined PR. [Wallets preview](http://127.0.0.1:5200/wallets).
+
+**Open questions**
+- None.
+
 ## 2026-12-18 18:18 — Codex, codex/account-menu-redesign
 
 **Done**
