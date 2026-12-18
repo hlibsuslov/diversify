@@ -9,6 +9,7 @@ import {
 } from "@solana-program/token";
 import { getTransferSolInstruction } from "@solana-program/system";
 import {
+  AccountRole,
   address,
   appendTransactionMessageInstructions,
   compileTransaction,
@@ -50,6 +51,7 @@ import {
   type FeeLevel,
   type FeeOptions,
   type PreparedTx,
+  type ProgramInstruction,
   type ReadOnlyQuote,
   type RiskFlag,
   type ScanResult,
@@ -952,6 +954,30 @@ export class SolanaDriver implements ChainDriver {
       lastValidBlockHeight: Number(blockhash.lastValidBlockHeight),
     };
     return [{ label: "transfer", payload }];
+  }
+
+  async buildInstructions(wallet: string, label: string, instructions: ProgramInstruction[]): Promise<PreparedTx> {
+    assertAddress(wallet, "wallet");
+    if (instructions.length === 0) throw new Error("A transaction needs at least one instruction");
+    const role = (k: { isSigner: boolean; isWritable: boolean }) =>
+      k.isSigner ? (k.isWritable ? AccountRole.WRITABLE_SIGNER : AccountRole.READONLY_SIGNER) : k.isWritable ? AccountRole.WRITABLE : AccountRole.READONLY;
+    const built: Instruction[] = instructions.map((ix) => {
+      assertAddress(ix.programId, "program");
+      return {
+        programAddress: address(ix.programId),
+        accounts: ix.keys.map((k) => {
+          assertAddress(k.pubkey, "account");
+          return { address: address(k.pubkey), role: role(k) };
+        }),
+        data: ix.data,
+      };
+    });
+    const { value: blockhash } = await send(this.rpc.getLatestBlockhash({ commitment: "confirmed" }));
+    const payload: TxPayload = {
+      txBase64: getBase64EncodedWireTransaction(compileTransaction(buildMessage(wallet, blockhash, built))),
+      lastValidBlockHeight: Number(blockhash.lastValidBlockHeight),
+    };
+    return { label, payload };
   }
 
   // ── closing token accounts ─────────────────────────────────────────────────

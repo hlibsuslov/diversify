@@ -82,6 +82,12 @@ export interface ChainDriver {
    */
   buildSwap(quote: SwapQuote, wallet: string, recipient: string, opts?: SwapBuildOptions): Promise<PreparedTx[]>;
   buildTransfer(wallet: string, asset: string, to: string, amount: bigint): Promise<PreparedTx[]>;
+  /**
+   * Solana only: one unsigned transaction made of instructions the caller has already verified (engine/bridge-relay.ts, against
+   * Relay's pinned program and the wallet's own accounts). The driver adds nothing of its own and signs it like any other: the
+   * wallet pays and is the only signer.
+   */
+  buildInstructions?(wallet: string, label: string, instructions: ProgramInstruction[]): Promise<PreparedTx>;
 
   /** Dry run against current chain state (eth_call/estimateGas, simulateTransaction). */
   simulate(tx: PreparedTx, wallet: string, opts?: ReadOptions): Promise<SimulationResult>;
@@ -367,6 +373,13 @@ export interface SwapQuote {
   payload: unknown;
   /** Unix ms; buildSwap must refuse quotes older than the driver's limit. */
   quotedAt: number;
+}
+
+/** One Solana instruction as a provider's quote states it: the program, its accounts with their flags, its data. */
+export interface ProgramInstruction {
+  programId: string;
+  keys: { pubkey: string; isSigner: boolean; isWritable: boolean }[];
+  data: Uint8Array;
 }
 
 export interface PreparedTx {
