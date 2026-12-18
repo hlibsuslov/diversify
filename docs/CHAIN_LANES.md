@@ -380,8 +380,13 @@ transfers go through Relay (CCTP has no USDC on BNB Smart Chain, and its Solana 
   appear once.
 - **Relay key.** Optional, `DIVERSIFY_RELAY_API_KEY`, sent only as Relay's header, never logged; `/quote/v2` still answers without one.
 
-Not built: the panel's transfers list and switches (phase 4's panel), a Telegram message of its own for a lane transfer (it reports
-`RECOVERY_REQUIRED` of any bridge already), Solana-origin transfers have the transaction builder and its test but no live run yet.
+The panel shows them: Activity > Transfers lists lane transfers (strategy, chains, coin, amount, state, Paper) beside the owner's bridges,
+a strategy's overview its latest ones, a stopped transfer (`RECOVERY_REQUIRED`) offers the owner Resolve (the deposit that paid it is
+picked from the wallet's pending deposits), and Settings > Cross-chain shows what the live ones use of the two caps, counted from the
+bridge list the way the funder counts them (the server sends no total).
+
+Not built: a Telegram message of its own for a lane transfer (it reports `RECOVERY_REQUIRED` of any bridge already), Solana-origin
+transfers have the transaction builder and its test but no live run yet.
 
 Phase 5, the Solana legs of CCTP (USDC Ethereum ↔ Solana without a solver), and catch-up over the whole basket.
 
