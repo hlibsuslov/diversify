@@ -264,7 +264,9 @@ test("connections: RPC endpoints are added, tested, reordered and saved in a dia
 
 test("connections: Test runs once per press", async ({ page }) => {
   await page.goto("/settings/connections");
-  // The mock API answers inside the page, so count the calls there.
+  // The mock API answers inside the page, so count the calls there. It wraps fetch after an async import and never calls
+  // the fetch it wrapped, so the counter goes on top of it: once the app has rendered, which happens after the mock is in.
+  await expect(row(page, ETHEREUM)).toBeVisible();
   await page.evaluate(() => {
     const w = window as unknown as { fetch: typeof fetch; probes: number };
     const inner = w.fetch.bind(window);
