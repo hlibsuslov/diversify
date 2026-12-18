@@ -289,9 +289,21 @@ code) and the order-id hash they rest on (`order.ts`); tests against eight real 
 the existing drivers (EVM: calldata as verified; Solana: `ChainDriver.buildInstructions` over the verified instructions), status is
 read and believed only with the destination wallet's measured deposit, refunds are credited back.
 
-- **Client.** `POST /quote/v2` keyless, one quote per 20 s (1.3 s with a key; the key is an option, `DIVERSIFY_RELAY_API_KEY` is
-  the name to read it from), a 429 waits Relay's `Retry-After` or 5, 10, 20 s and retries three times, a call over 20 s is
-  abandoned. `GET /intents/status/v3?requestId=` needs no key. Answers are cut by zod to the fields used.
+- **Client.** With a key, `POST /quote/v3` (header `x-api-key`), one quote per 1.3 s; without one, `POST /quote/v2` keyless, one
+  per 20 s. A 429 waits Relay's `Retry-After` or 5, 10, 20 s and retries three times, a call over 20 s is abandoned. The client
+  takes a new key (or none) while it runs (`setApiKey`), with the spacing that goes with it, so a key saved in Settings ›
+  Connections reaches the adapter and the funder at once. `GET /intents/status/v3?requestId=` needs no key (`submitted` is a status,
+  Relay's `"N/A"` reason reads as none). Answers are cut by zod to the fields used.
+- **v3 with a key.** A `/quote/v3` answer is parsed on a strict schema of its own (`schema.ts`, `RelayQuoteV3Schema`) and turned into
+  the same `RelayQuote` a `/quote/v2` answer parses to, so the checks, the order hash and `bridge-relay.ts` do not know which
+  endpoint answered; the request is v2's plus `includeProtocolData` (Relay's input-validation guide has an integrator pass it to
+  receive the settlement order). Refused, not guessed: a step id other than `approve` then `deposit` (so `authorize`, `swap`, `send`,
+  repeats), a signature step, a deposit that is not open, a step with `items` or any key the schema does not know, a deposit
+  address, an app fee or a sponsorship (`fees.app`, `fees.sponsored`, `feeSponsorship`), a fee component it has no name for,
+  `warnings`, another `hubType`. A 401 on a keyed call says the key is refused (never the key itself), a 401 without one says a key is
+  needed. **Not seen live:** `/quote/v3` needs a key and none was available, so the test fixtures (`test/fixtures/relay-v3/`) are the
+  eight recorded v2 quotes mapped by Relay's migration guide, marked derived in their README, and a test requires each to normalise
+  to its original and to verify with the same order id and the same verdict. Record real v3 answers once a key exists.
 - **The recipient is bound by a hash, not by a field.** The deposit carries the id of Relay's settlement order, and that id is a
   hash of the whole order: recipient, output floor, refunds, the fill contract. `order.ts` recomputes it (viem `hashStruct`, a port
   of `getOrderId` of Relay's settlement SDK, which Relay's input-validation guide prescribes; no new dependency) and the deposit
@@ -321,9 +333,9 @@ Found while building, for the owner:
 - **`/quote/v2` is being retired.** Relay deprecated it on 2026-11-25, throttles keyless calls since 2026-12-11, cuts its rate in
   stages from 2027-01-09 and shuts it on **2027-02-23**. It still answered keyless on 2026-12-18 (Relay's API-keys page says a key
   has been required since 2026-10-02; the live endpoint did not ask for one). Its successor `/quote/v3` **requires an API key**
-  (a free key from the Relay dashboard). Moving over changes the step shapes read in `schema.ts` (flat steps, no `items`), not
-  the checks; the quote result carries Relay's `Sunset` header for the log. Without a key, the "keyless" default of this phase
-  ends in February.
+  (a free key from the Relay dashboard). The client now asks v3 whenever it has a key and normalises the answer (above); the checks
+  did not change, and a v2 quote result still carries Relay's `Sunset` header. Without a key, the "keyless" default of this phase
+  ends in February: **set the key (Settings › Connections › Relay API key, or `DIVERSIFY_RELAY_API_KEY`) before 2027-02-23.**
 
 Phase 4, the lane funder. **Built** (`engine/lane-funder.ts`, `engine/bridge-relay.ts`, `engine/lane-holds.ts`; schema v20). All
 transfers go through Relay (CCTP has no USDC on BNB Smart Chain, and its Solana legs are phase 5).
@@ -378,7 +390,10 @@ transfers go through Relay (CCTP has no USDC on BNB Smart Chain, and its Solana 
 - **Solana deposits.** The priority fee is priced on the limit the transaction names, else on what the runtime gives it (200,000 units
   per instruction that is not a budget one, at most 1,400,000); each budget instruction and the account-opening instruction may
   appear once.
-- **Relay key.** Optional, `DIVERSIFY_RELAY_API_KEY`, sent only as Relay's header, never logged; `/quote/v2` still answers without one.
+- **Relay key.** Optional until 2027-02-23: `DIVERSIFY_RELAY_API_KEY` (wins) or Settings › Connections (owner only, masked, applies
+  at once), sent only as Relay's header, never logged. It is one entry of the table of service keys (`engine/key-providers.ts`),
+  which also checks it: Test sends a small read-only `/quote/v3` request that Relay answers 401 for a bad key. With the key, quotes
+  go to `/quote/v3`; `/quote/v2` still answers without one until it is retired.
 
 Not built: the panel's transfers list and switches (phase 4's panel), a Telegram message of its own for a lane transfer (it reports
 `RECOVERY_REQUIRED` of any bridge already), Solana-origin transfers have the transaction builder and its test but no live run yet.
