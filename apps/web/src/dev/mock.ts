@@ -4,6 +4,7 @@
  * (passkeys: three registered passkeys, two sharing a name, one never used, one made on another host)
  */
 import {
+  basketChains,
   basketDiffIsEmpty,
   DestinationIcon,
   destinationImageProblem,
@@ -26,6 +27,7 @@ import {
   tradabilitySummary,
   type AssetRepresentationGroup,
   type SplitPreview,
+  type StrategyLane,
   CHAIN_STABLES,
   stockTickersFor,
   toFloat,
@@ -1136,14 +1138,18 @@ route("POST", "/assets/placement", ({ body }) => {
   const parsed = PlacementRequest.safeParse(body);
   if (!parsed.success) throw new MockHttpError(400, "bad_request", parsed.error.message);
   const req = parsed.data;
-  const q = (req.query ?? "").trim().toUpperCase();
-  const commodity = COMMODITY_ALIASES[q];
+  // One token and its other deployments (same issuer, same asset), as a basket row asks.
+  const one = req.chain && req.token ? db.tokens.find((t) => t.chain === req.chain && t.address.toLowerCase() === req.token?.toLowerCase()) : undefined;
+  if (req.chain && req.token && !one) throw new MockHttpError(404, "not_found", "That token isn't in the catalog");
+  const oneGold = one ? commodityToken(one.chain, one.address) : null;
+  const q = one ? (one.stock?.ticker ?? one.symbol).toUpperCase() : (req.query ?? "").trim().toUpperCase();
+  const commodity = oneGold ? oneGold.underlying : one ? undefined : COMMODITY_ALIASES[q];
   const tokens = db.tokens.filter((t) =>
     commodity
-      ? commodityToken(t.chain, t.address)?.underlying === commodity
+      ? commodityToken(t.chain, t.address)?.underlying === commodity && (!oneGold || commodityToken(t.chain, t.address)?.issuer === oneGold.issuer)
       : t.stock
-        ? t.stock.ticker.toUpperCase() === q
-        : t.symbol.toUpperCase() === q && t.verified,
+        ? t.stock.ticker.toUpperCase() === q && (!one?.stock || t.stock.provider === one.stock.provider)
+        : t.symbol.toUpperCase() === q && t.verified && !one?.stock,
   );
   if (!tokens.length) throw new MockHttpError(404, "not_found", `Nothing in the catalog matches ${req.query ?? ""}`);
   const rules = { ...DEFAULT_PLACEMENT_RULES, ...req.rules };
@@ -1671,7 +1677,7 @@ route("GET", "/strategies/:id/readiness", ({ params }) => {
   const items = db.baskets.find((b) => b.id === basketId)?.items ?? [];
   const potUsd = s.state.potUsd ?? 0;
   const assets = items.map((i) => {
-    const token = i.token === CASH ? null : db.tokens.find((t) => t.chain === s.chain && t.address === i.token);
+    const token = i.token === CASH ? null : db.tokens.find((t) => t.chain === (i.chain ?? s.chain) && t.address === i.token);
     const halted = token?.stock?.halted === true;
     const wait = s.state.stockWaits.find((w) => w.token === i.token);
     const state = halted
@@ -1746,6 +1752,40 @@ route("GET", "/strategies/:id/basket-changes", ({ params }) => {
   const ids = s.allocation.mode === "basket" ? [s.allocation.basketId] : s.allocation.basketIds;
   return db.basketChanges.filter((c) => ids.includes(c.basketId));
 });
+/**
+ * The lanes of a strategy as the server derives them: its own wallet on every chain its baskets touch, the primary one first; none
+ * when it runs on one chain. A lane that exists is kept; a new EVM lane takes the primary's address, a Solana one its own.
+ */
+function lanesOf(s: Strategy, primary: Wallet): StrategyLane[] {
+  const ids = s.allocation.mode === "basket" ? [s.allocation.basketId] : s.allocation.basketIds;
+  const chains = new Set<ChainKey>([primary.chain]);
+  for (const b of db.baskets.filter((x) => ids.includes(x.id))) for (const chain of basketChains(b)) chains.add(chain);
+  if (chains.size === 1) return [];
+  return [...chains].map((chain) => {
+    if (chain === primary.chain) return { chain, walletId: primary.id, address: primary.address };
+    const kept = s.lanes?.find((l) => l.chain === chain);
+    if (kept) return kept;
+    const index = Math.max(0, ...db.wallets.filter((w) => w.chain === chain).map((w) => hdIndexOf(w.derivationPath))) + 1;
+    const solana = CHAINS[chain].kind === "solana";
+    const wallet: Wallet = {
+      id: seed.newId("w"),
+      chain,
+      address: solana ? `${seed.hex(8)}Lane${seed.hex(30)}`.slice(0, 44) : primary.address,
+      label: s.name,
+      role: "deposit",
+      hasKey: true,
+      keySource: "seed",
+      derivationPath: solana ? `m/44'/501'/${index}'/0'` : `m/44'/60'/0'/0/${hdIndexOf(primary.derivationPath)}`,
+      vault: null,
+      enabled: true,
+      createdAt: new Date().toISOString(),
+    };
+    db.wallets.push(wallet);
+    db.balances[wallet.id] = [];
+    return { chain, walletId: wallet.id, address: wallet.address };
+  });
+}
+
 const saveStrategy = (existing: Strategy | undefined, body: Json): Strategy => {
   const w = find(db.wallets, body.walletId, "Wallet");
   // Same rule as the server: a strategy's pot and trades belong to the address it runs on.
@@ -1782,6 +1822,7 @@ const saveStrategy = (existing: Strategy | undefined, body: Json): Strategy => {
     updatedAt: now,
     state,
   } as Strategy;
+  next.lanes = lanesOf(next, w);
   if (existing) db.strategies[db.strategies.indexOf(existing)] = next;
   else db.strategies.push(next);
   return withState(next);

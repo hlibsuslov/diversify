@@ -1,10 +1,10 @@
 import { PencilIcon, Trash2Icon } from "lucide-react";
-import { CASH, type Basket } from "@diversify/shared";
+import { basketChains, CASH, itemChain, type Basket } from "@diversify/shared";
 import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { ChainBadge } from "@/components/common/chain-badge";
 import { Badge } from "@/components/ui/badge";
-import { useTokensByAddress } from "@/hooks/use-tokens";
+import { useTokensOnChains } from "@/hooks/use-tokens";
 import { useT } from "@/lib/i18n";
 import { classMix } from "./stock-mix-note";
 import { WeightBar } from "./weight-bar";
@@ -22,12 +22,8 @@ interface Props {
 
 export function BasketCard({ basket, usedBy, onEdit, onDelete, draft, eyebrow }: Props) {
   const t = useT();
-  const mix = classMix(
-    useTokensByAddress(
-      basket.chain,
-      basket.items.map((i) => i.token).filter((t) => t !== CASH),
-    ),
-  );
+  const mix = classMix(useTokensOnChains(basket.items.filter((i) => i.token !== CASH).map((i) => ({ chain: itemChain(i, basket), address: i.token }))));
+  const chains = basketChains(basket).length;
   return (
     <Card className="min-w-0">
       <CardHeader>
@@ -35,6 +31,7 @@ export function BasketCard({ basket, usedBy, onEdit, onDelete, draft, eyebrow }:
         <CardTitle className="flex flex-wrap items-center gap-2">
           <span className="truncate">{basket.name}</span>
           <ChainBadge chain={basket.chain} />
+          {chains > 1 && <Badge variant="outline">{t.plural("baskets.card.chains", chains)}</Badge>}
           {mix.hasStocks && <Badge variant="info">{mix.mixed ? t("baskets.card.stocksCrypto") : t("baskets.card.stocks")}</Badge>}
           {draft && <Badge variant="outline">{t("drafts.badge")}</Badge>}
         </CardTitle>
@@ -49,7 +46,12 @@ export function BasketCard({ basket, usedBy, onEdit, onDelete, draft, eyebrow }:
         </CardAction>
       </CardHeader>
       <CardContent className="flex flex-col gap-3">
-        <WeightBar chain={basket.chain} items={basket.items.map((i) => ({ token: i.token, bps: i.weightBps }))} size="sm" legendLimit={5} />
+        <WeightBar
+          chain={basket.chain}
+          items={basket.items.map((i) => ({ token: i.token, bps: i.weightBps, ...(i.chain && { chain: i.chain }) }))}
+          size="sm"
+          legendLimit={5}
+        />
         <p className="text-xs text-muted-foreground">{usedBy > 0 ? t.plural("baskets.card.usedBy", usedBy) : t("baskets.card.unused")}</p>
       </CardContent>
     </Card>

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { CheckIcon, CircleAlertIcon, InfoIcon } from "lucide-react";
 import { formatUsd } from "@/lib/format";
 import { toast } from "sonner";
-import { CASH, DEFAULT_PRICING_POLICY, type Basket, type ChainKey, type Strategy, type Wallet } from "@diversify/shared";
+import { CASH, DEFAULT_PRICING_POLICY, itemChain, type Basket, type ChainKey, type Strategy, type Wallet } from "@diversify/shared";
 import { Button } from "@/components/ui/button";
 import { TabsContent } from "@/components/ui/tabs";
 import { ConfirmDialog } from "@/components/common/confirm-dialog";
@@ -13,7 +13,7 @@ import { useAddressBook } from "@/hooks/use-address-book";
 import { useOverview } from "@/hooks/use-overview";
 import { useSettings } from "@/hooks/use-settings";
 import { useSaveStrategy } from "@/hooks/use-strategies";
-import { useTokensByAddress } from "@/hooks/use-tokens";
+import { useTokensOnChains } from "@/hooks/use-tokens";
 import { useVault } from "@/hooks/use-vault";
 import { useCreateWallet } from "@/hooks/use-wallets";
 import { loadDraft, useDraftAutosave, useDraftScope } from "@/hooks/use-form-draft";
@@ -22,6 +22,8 @@ import { MAINNET_KEYS, ORDERED_CHAIN_KEYS } from "@/lib/chains";
 import { useT } from "@/lib/i18n";
 import { DepositAddress } from "./deposit-address";
 import { forwardAllowed, forwardOnChain } from "./forward-guard";
+import { LaneDeposits } from "./lane-deposits";
+import { tokensPerChain } from "./lane-model";
 import { buildInput, defaultTriggers, draftFromStrategy, newStrategyDraft, type DraftErrors, type StrategyDraft } from "./strategy-draft";
 import { changedFields, changesRouting, sanitizeStrategyDraft, strategyBase } from "./strategy-draft-store";
 import { StrategyOverview } from "./strategy-overview";
@@ -65,6 +67,15 @@ const TRIGGER_KEYS = ["triggerMode", "triggerNative", "triggerTokens"] as const;
 function basketTokensOf(d: StrategyDraft, baskets: Basket[]): string[] {
   const ids = d.allocMode === "basket" ? [d.basketId] : d.rotationBasketIds;
   return [...new Set(baskets.filter((b) => ids.includes(b.id)).flatMap((b) => b.items.map((i) => i.token)))].filter((t) => t !== CASH);
+}
+
+/** The same tokens with their chains (a token is a chain and an address), for looking them up. */
+function basketTokenRefs(d: StrategyDraft, baskets: Basket[]): { chain: ChainKey; address: string }[] {
+  const ids = d.allocMode === "basket" ? [d.basketId] : d.rotationBasketIds;
+  const refs = baskets
+    .filter((b) => ids.includes(b.id))
+    .flatMap((b) => b.items.filter((i) => i.token !== CASH).map((i) => ({ chain: itemChain(i, b), address: i.token })));
+  return [...new Map(refs.map((r) => [`${r.chain}:${r.address}`, r])).values()];
 }
 
 function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFund, onToggle }: Props & { target: SheetTarget }) {
@@ -156,7 +167,7 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
   const depositWallet = live ? (wallets.find((w) => w.id === live.walletId) ?? (created?.id === live.walletId ? created : undefined)) : undefined;
   const chainBaskets = useMemo(() => baskets.filter((b) => b.chain === chain), [baskets, chain]);
   // Stock rules only matter when one of the baskets the strategy may buy holds a stock.
-  const stocks = classMix(useTokensByAddress(chain, basketTokensOf(draft, baskets)));
+  const stocks = classMix(useTokensOnChains(basketTokenRefs(draft, baskets)));
   // The on/off switch lives in the header of a saved strategy, so it is not part of what "unsaved" means there.
   const baseline = saved ? { ...draftFromStrategy(saved), enabled: draft.enabled } : initial;
   const dirty = JSON.stringify(draft) !== JSON.stringify(baseline);
@@ -340,6 +351,9 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
 
   const current = live ?? saved;
   const savedDraft = saved ? draftFromStrategy(saved) : undefined;
+  const laneTokens = tokensPerChain(
+    baskets.filter((b) => (savedDraft ? (savedDraft.allocMode === "basket" ? [savedDraft.basketId] : savedDraft.rotationBasketIds) : []).includes(b.id)),
+  );
   const sharedWith = current ? strategies.filter((o) => o.id !== current.id && o.walletId === current.walletId).length : 0;
   const settingsProps = {
     draft: form,
@@ -427,7 +441,15 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
               <StrategyOverview strategy={current} baskets={baskets} previewOpen={previewOpen} onPreviewOpenChange={setPreviewOpen} dirty={dirty} />
             </TabsContent>
             <TabsContent value="deposit" className="mt-0">
-              {depositWallet ? (
+              {current.lanes.length > 0 ? (
+                <LaneDeposits
+                  lanes={current.lanes}
+                  wallets={wallets}
+                  gasTopUp={gasTopUp}
+                  tokens={(on) => laneTokens.get(on) ?? 0}
+                  forwarding={savedDraft?.destMode === "forward" && savedDraft.delivery !== "direct_or_defer"}
+                />
+              ) : depositWallet ? (
                 <DepositAddress
                   wallet={depositWallet}
                   triggerAssets={current.triggerAssets}

@@ -1,0 +1,53 @@
+import type { Strategy } from "@diversify/shared";
+import { ChainIcon } from "@/components/common/chain-icon";
+import { chainShortName } from "@/features/wallets/chain-names";
+import { formatUsd } from "@/lib/format";
+import { useT } from "@/lib/i18n";
+import { owedStatus } from "./lane-model";
+import { Heading } from "./strategy-ui";
+
+/**
+ * A strategy with lanes, chain by chain: what each lane holds to buy with, and what is owed to it from deposits that landed on
+ * another chain, with what it waits for. Nothing for a single-chain strategy.
+ */
+export function LaneState({ strategy }: { strategy: Strategy }) {
+  const t = useT();
+  const lanes = strategy.state.lanes;
+  if (lanes.length === 0) return null;
+  return (
+    <section aria-label={t("strategies.lanes.title")} className="flex min-w-0 flex-col gap-2">
+      <Heading>{t("strategies.lanes.title")}</Heading>
+      <ul className="flex flex-col divide-y divide-border/70 text-sm">
+        {lanes.map((lane) => {
+          const name = chainShortName(lane.chain);
+          return (
+            <li key={lane.chain} className="flex min-w-0 flex-col gap-1 py-2 first:pt-0 last:pb-0">
+              <div className="flex min-w-0 items-center justify-between gap-3">
+                <span className="inline-flex min-w-0 items-center gap-2 font-medium">
+                  <ChainIcon chain={lane.chain} size={16} />
+                  <span className="truncate">{name}</span>
+                </span>
+                <span className="font-medium tabular-nums">{formatUsd(lane.potUsd)}</span>
+              </div>
+              {lane.owed.map((wait) => {
+                const status = owedStatus(wait);
+                return (
+                  <p key={`${wait.from.chain}:${wait.from.coin}`} className="text-xs text-muted-foreground tabular-nums">
+                    <span className="text-foreground">{t("strategies.lanes.owed", { chain: name, usd: formatUsd(wait.usd) })}</span>
+                    {" · "}
+                    {status === "never"
+                      ? t("strategies.lanes.never")
+                      : status === "ready"
+                        ? t("strategies.lanes.ready")
+                        : t("strategies.lanes.waits", { min: formatUsd(wait.minTransferUsd) })}
+                    {lane.owed.length > 1 && <> · {t("strategies.lanes.from", { coin: wait.from.coin, chain: chainShortName(wait.from.chain) })}</>}
+                  </p>
+                );
+              })}
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}

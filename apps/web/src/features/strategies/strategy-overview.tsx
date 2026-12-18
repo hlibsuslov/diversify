@@ -1,10 +1,11 @@
 import { useEffect, useRef, type Ref } from "react";
 import { ArrowLeftIcon, ArrowRightIcon, CircleCheckIcon, CircleDollarSignIcon, InfoIcon, WalletIcon } from "lucide-react";
-import { CASH, type Basket, type Strategy } from "@diversify/shared";
+import { CASH, itemChain, type Basket, type Strategy } from "@diversify/shared";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { ChainBadge } from "@/components/common/chain-badge";
 import { CopyButton } from "@/components/common/copy-button";
 import { ExpandableDetails } from "@/components/common/expandable-details";
 import { WalletForwardIcon } from "@/components/common/financial-icons";
@@ -22,6 +23,7 @@ import { cn } from "@/lib/utils";
 import { BasketHistory } from "./basket-history";
 import { activeBasketOf, BasketMix } from "./basket-mix";
 import { onTargetText, speedWord } from "./holdings-table";
+import { LaneState } from "./lane-state";
 import { LastBuys } from "./last-buys";
 import { nextBuyShape, potProgress, strategyActivity } from "./overview-model";
 import { StockPolicyLine } from "./stock-policy-line";
@@ -46,7 +48,7 @@ function Metric({ label, children }: { label: React.ReactNode; children: React.R
   );
 }
 
-function AssetPreview({ chain, assets }: { chain: Strategy["chain"]; assets: readonly { token: string; symbol?: string | null }[] }) {
+function AssetPreview({ chainOf, assets }: { chainOf: (token: string) => Strategy["chain"]; assets: readonly { token: string; symbol?: string | null }[] }) {
   const t = useT();
   const limit = 3;
   const remaining = assets.length - limit;
@@ -64,11 +66,11 @@ function AssetPreview({ chain, assets }: { chain: Strategy["chain"]; assets: rea
             </span>
           ) : symbol ? (
             <span className="inline-flex min-w-0 items-center gap-1.5 font-medium">
-              <TokenIcon chain={chain} asset={token} symbol={symbol} size="sm" />
+              <TokenIcon chain={chainOf(token)} asset={token} symbol={symbol} size="sm" />
               <span>{symbol}</span>
             </span>
           ) : (
-            <AssetSymbol chain={chain} asset={token} className="min-w-0" />
+            <AssetSymbol chain={chainOf(token)} asset={token} className="min-w-0" />
           )}
         </li>
       ))}
@@ -95,7 +97,13 @@ function StrategySummary({ strategy, baskets }: { strategy: Strategy; baskets: B
   const pot = state.potUsd ?? 0;
   const progress = potProgress(pot, target);
   const ready = readiness.data ? readiness.data.assets.filter((a) => a.state === "ready").length : null;
-  const assets = readiness.data?.assets ?? activeBasketOf(strategy, baskets)?.items;
+  const basket = activeBasketOf(strategy, baskets);
+  const assets = readiness.data?.assets ?? basket?.items;
+  /** A token of a basket with lanes may be on another chain than the strategy's own. */
+  const chainOf = (token: string) => {
+    const item = basket?.items.find((i) => i.token === token);
+    return basket && item ? itemChain(item, basket) : strategy.chain;
+  };
   const total = assets?.length ?? null;
   const status = strategyActivity({ enabled: strategy.enabled, closing: isClosing(strategy), potUsd: pot, waitingReason: state.waitingReason });
   const next = !strategy.enabled
@@ -146,7 +154,7 @@ function StrategySummary({ strategy, baskets }: { strategy: Strategy; baskets: B
         </Metric>
         <Metric label={t("strategies.overview.assets")}>
           {assets && assets.length > 0 ? (
-            <AssetPreview chain={strategy.chain} assets={assets} />
+            <AssetPreview chainOf={chainOf} assets={assets} />
           ) : (
             <span className="text-sm font-normal text-muted-foreground">{assets ? t("home.brief.noBasket") : "—"}</span>
           )}
@@ -179,13 +187,15 @@ function StrategySummary({ strategy, baskets }: { strategy: Strategy; baskets: B
         </dl>
       </div>
       <StockPolicyLine strategy={strategy} baskets={baskets} className="text-sm" />
+      <LaneState strategy={strategy} />
       {(state.pot.length > 0 || state.waitingReason) && (
         <div className="flex min-w-0 flex-wrap items-start gap-x-5 gap-y-2">
           {state.pot.length > 0 && (
             <ul className="flex min-w-0 flex-wrap gap-x-4 gap-y-1.5 text-sm" aria-label={t("strategies.status.pot")}>
               {state.pot.map((p) => (
-                <li key={p.asset}>
-                  <TokenAmount chain={strategy.chain} asset={p.asset} amount={p.amount} className="flex-wrap wrap-anywhere" />
+                <li key={`${p.chain ?? ""}:${p.asset}`} className="inline-flex flex-wrap items-center gap-x-2 gap-y-1">
+                  <TokenAmount chain={p.chain ?? strategy.chain} asset={p.asset} amount={p.amount} className="flex-wrap wrap-anywhere" />
+                  {p.chain && <ChainBadge chain={p.chain} />}
                 </li>
               ))}
             </ul>

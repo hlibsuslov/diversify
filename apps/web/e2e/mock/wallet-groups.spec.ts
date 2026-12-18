@@ -115,7 +115,7 @@ test("Send all from the unassigned wallet lines up what it holds and offers stra
 
   // Among your own wallets only those strategies use are offered; saved addresses stay. None is picked until the owner does.
   const own = dialog.getByRole("list", { name: t("wallets.transfer.ownWallets") }).getByRole("radio");
-  await expect(own).toHaveCount(2);
+  await expect(own).toHaveCount(3);
   await expect(own.filter({ hasText: MAIN.label })).toHaveAttribute("aria-checked", "false");
   await expect(own.filter({ hasText: MIX })).toHaveAttribute("aria-checked", "false");
   await expect(dialog.getByRole("list", { name: t("wallets.transfer.addressBook") }).getByRole("radio")).toHaveCount(2);
@@ -211,7 +211,7 @@ test("attach: a strategy with history keeps its address; a new strategy can star
     const dialog = page.getByRole("dialog", { name: t("wallets.attach.title", { label: SPARE }) });
     const strategies = dialog.getByRole("radiogroup", { name: t("wallets.attach.strategy") });
     // Only the strategies on the wallet's own network.
-    await expect(strategies.getByRole("radio")).toHaveCount(3);
+    await expect(strategies.getByRole("radio")).toHaveCount(4);
     await expect(strategies.getByRole("radio", { name: new RegExp(`^${MIX}`) })).toBeVisible();
     await strategies.getByRole("radio", { name: new RegExp(`^${MIX}`) }).click();
     await dialog.getByRole("button", { name: t("wallets.attach.submit") }).click();

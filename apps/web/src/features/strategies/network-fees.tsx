@@ -44,6 +44,7 @@ export function NetworkFees({
   forwarding,
   topUp,
   onTopUp,
+  showChain = false,
 }: {
   wallet: Wallet;
   tokens: number;
@@ -51,6 +52,8 @@ export function NetworkFees({
   topUp: boolean;
   /** Takes the owner to the address to send the coin to. */
   onTopUp?: () => void;
+  /** Names the chain in the title, where one address has a row per chain. */
+  showChain?: boolean;
 }) {
   const t = useT();
   const titleId = useId();
@@ -74,6 +77,7 @@ export function NetworkFees({
     <section aria-labelledby={titleId} className="relative min-w-0 border-t pt-2">
       <h3 id={titleId} className="sr-only">
         {t("strategies.fees.title")}
+        {showChain ? ` · ${CHAINS[wallet.chain].name}` : ""}
       </h3>
       <ExpandableDetails
         summary={
@@ -81,6 +85,7 @@ export function NetworkFees({
             <span className="inline-flex items-center gap-2 font-medium text-foreground">
               <FuelIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
               {t("strategies.fees.title")}
+              {showChain && <span className="font-normal text-muted-foreground">· {CHAINS[wallet.chain].name}</span>}
             </span>
             <span className="flex flex-wrap items-center gap-x-4 gap-y-1">
               <span aria-hidden="true" className="text-muted-foreground tabular-nums">
