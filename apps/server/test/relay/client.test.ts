@@ -142,6 +142,27 @@ describe("request spacing", () => {
     expect(none.sleeps).toEqual([]);
   });
 
+  it("takes a new key at once with the spacing that goes with it, and gives it up again, without being rebuilt", async () => {
+    const f = fixture(ETH_TO_SOL);
+    const h = harness({}, [quoteReply(), quoteReply(), quoteReply()]);
+    await h.client.quote(moveOf(f));
+    h.client.setApiKey("k-later-0123456789");
+    await h.client.quote(moveOf(f));
+    h.client.setApiKey(undefined);
+    await h.client.quote(moveOf(f));
+    expect(h.calls.map((c) => c.headers.get("x-api-key"))).toEqual([null, "k-later-0123456789", null]);
+    expect(h.sleeps).toEqual([1_300, 20_000]);
+  });
+
+  it("keeps an interval the caller fixed when the key changes", async () => {
+    const f = fixture(ETH_TO_SOL);
+    const h = harness({ quoteMinIntervalMs: 7_000 }, [quoteReply(), quoteReply()]);
+    await h.client.quote(moveOf(f));
+    h.client.setApiKey("k");
+    await h.client.quote(moveOf(f));
+    expect(h.sleeps).toEqual([7_000]);
+  });
+
   it("queues callers that ask at the same time, one after another", async () => {
     const f = fixture(ETH_TO_SOL);
     const h = harness({}, [quoteReply(), quoteReply(), quoteReply()]);
