@@ -265,3 +265,20 @@ test("phone: the stock policy cards stack inside the screen", async ({ page }) =
   await chooseStrategySection(dialog, "source");
   await expect(dialog.getByRole("heading", { name: t("strategies.source.title") })).toBeInViewport();
 });
+
+test("phone: the addresses and lanes of a strategy across chains fit the screen", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 780 });
+  const name = "Gold and Visa across chains";
+  await page.goto("/strategies");
+  await page.getByRole("button", { name, exact: true }).click();
+  const dialog = page.getByRole("dialog", { name });
+  const lanes = dialog.getByRole("region", { name: t("strategies.lanes.title") });
+  await expect(lanes).toBeVisible();
+  await dialog.getByRole("tab", { name: t("strategies.dialog.tabDeposit") }).click();
+  const evm = dialog.getByRole("region", { name: "Ethereum · BNB Smart Chain" });
+  await expect(evm.getByRole("button", { name: t("explorer.copyAddress") })).toBeVisible();
+  const overflow = await dialog.evaluate((node) => node.scrollWidth - node.clientWidth);
+  expect(overflow, "the deposit tab scrolls sideways").toBeLessThanOrEqual(0);
+  const body = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  expect(body, "the page scrolls sideways").toBeLessThanOrEqual(0);
+});
