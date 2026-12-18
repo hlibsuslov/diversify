@@ -2050,13 +2050,17 @@ function endpointLabel(url: string): string {
   }
 }
 
-/** JSON-RPC answers that mean "not here" rather than "no": rate limits and methods a free endpoint won't serve. */
-/** The node answered that a signature it was given is unknown to it (pruned history): -32020 "Transaction … not found". */
+/**
+ * The node answered that a signature it was given is unknown to it (pruned history): -32020 "Transaction … not found". With
+ * NODE_ENV=production a SolanaError's message is only "Solana error #-32020; …": the server's text is in its context.
+ */
 function isPrunedSignature(err: unknown): boolean {
-  const text = err instanceof Error ? `${err.message} ${String((err as { cause?: unknown }).cause ?? "")}` : String(err);
+  const serverMessage = (err as { context?: { __serverMessage?: unknown } } | null)?.context?.__serverMessage;
+  const text = err instanceof Error ? `${err.message} ${String(serverMessage ?? "")} ${String((err as { cause?: unknown }).cause ?? "")}` : String(err);
   return /not found/i.test(text) && /transaction|signature|-32020/i.test(text);
 }
 
+/** JSON-RPC answers that mean "not here" rather than "no": rate limits and methods a free endpoint won't serve. */
 function isEndpointRefusal(res: unknown): boolean {
   const error = (res as { error?: { code?: number; message?: string } } | null)?.error;
   if (!error) return false;
