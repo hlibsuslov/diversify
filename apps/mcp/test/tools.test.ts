@@ -687,7 +687,11 @@ describe("read tool handlers", () => {
       globalDailyCapUsd: null,
       gasTopUp: { enabled: true, refillMultiple: 3 },
       crossChain: { enabled: false, maxBridgeFeePct: 0.5, minGainPct: 1 },
-      venues: { jupiterOrder: { enabled: false, minAdvantageBps: 50 }, uniswapApi: { enabled: false, minAdvantageBps: 50 } },
+      venues: {
+        jupiterOrder: { enabled: false, minAdvantageBps: 50 },
+        uniswapApi: { enabled: false, minAdvantageBps: 50 },
+        kyberswap: { enabled: false, minAdvantageBps: 50 },
+      },
     };
     const { api } = fakeApi({
       "GET /api/address-book": {
@@ -704,6 +708,7 @@ describe("read tool handlers", () => {
     expect(text).toContain("max trade $250.00, daily cap none");
     expect(text).toContain("gas top-up: on (refill to x3)");
     expect(text).toContain("jupiterTokens off");
+    expect(text).toContain("Uniswap API off, KyberSwap off");
   });
 });
 

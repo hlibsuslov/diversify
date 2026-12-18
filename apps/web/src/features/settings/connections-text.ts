@@ -19,6 +19,11 @@ const KEY_TEXT = {
     purpose: "settings.connections.items.uniswap.purpose",
     removed: "settings.connections.items.uniswap.removed",
   },
+  kyber: {
+    label: "settings.connections.items.kyber.label",
+    purpose: "settings.connections.items.kyber.purpose",
+    removed: "settings.connections.items.kyber.removed",
+  },
   pyth: {
     label: "settings.connections.items.pyth.label",
     purpose: "settings.connections.items.pyth.purpose",

@@ -2758,6 +2758,11 @@ export const uk: typeof en = {
           purpose: "Котирування обмінів в Ethereum і BNB Chain.",
           removed: "Котирування від Uniswap Trading API одразу припиняться.",
         },
+        kyber: {
+          label: "API-ключ KyberSwap",
+          purpose: "Вищий ліміт котирувань KyberSwap в Ethereum і BNB Chain.",
+          removed: "Після наступного перезапуску котирування KyberSwap підуть за безключовим лімітом.",
+        },
         relay: {
           label: "API-ключ Relay",
           purpose: "Перекази між вашими мережами.",
@@ -2928,6 +2933,8 @@ export const uk: typeof en = {
       jupiterHelp: "API ордерів Jupiter з маркет-мейкерами.",
       uniswap: "Uniswap Trading API",
       uniswapHelp: "API маршрутизації Uniswap. Дозволи лише на точну суму.",
+      kyber: "KyberSwap",
+      kyberHelp: "Агрегатор KyberSwap із маркет-мейкерами. Дозволи лише на точну суму. Ключ не потрібен.",
       confirmTitle: "Увімкнути цей майданчик?",
       confirmDesc: "Купівлі тоді можуть підписуватися через нього, коли він кращий за вбудований маршрут.",
       confirmLabel: "Увімкнути {venue}",

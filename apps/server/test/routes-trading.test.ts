@@ -1052,29 +1052,48 @@ describe("the event log: repeats grouped, categories", () => {
 
 describe("execution venues", () => {
   type Caps = { chains: { chain: string; venues: { id: string; executable: boolean; note: string }[] }[] };
-  type Venues = { venues: { jupiterOrder: { enabled: boolean; minAdvantageBps: number }; uniswapApi: { enabled: boolean; minAdvantageBps: number } } };
-  const on = { venues: { jupiterOrder: { enabled: true, minAdvantageBps: 120 }, uniswapApi: { enabled: true, minAdvantageBps: 50 } } };
+  type Setting = { enabled: boolean; minAdvantageBps: number };
+  type Venues = { venues: { jupiterOrder: Setting; uniswapApi: Setting; kyberswap: Setting } };
+  const on = {
+    venues: {
+      jupiterOrder: { enabled: true, minAdvantageBps: 120 },
+      uniswapApi: { enabled: true, minAdvantageBps: 50 },
+      kyberswap: { enabled: true, minAdvantageBps: 30 },
+    },
+  };
+  const allOff = {
+    venues: {
+      jupiterOrder: { enabled: false, minAdvantageBps: 50 },
+      uniswapApi: { enabled: false, minAdvantageBps: 50 },
+      kyberswap: { enabled: false, minAdvantageBps: 50 },
+    },
+  };
   const venue = (caps: Caps, chain: string, id: string) => caps.chains.find((c) => c.chain === chain)!.venues.find((v) => v.id === id)!;
 
   it("are off until the owner turns them on, which no API key can do", async () => {
     const before = (await call<Caps>("GET", "/api/capabilities")).body;
     expect(venue(before, "solana", "jupiter-order")).toMatchObject({ executable: false, note: expect.stringMatching(/quotes only/) });
     expect(venue(before, "ethereum", "uniswap-api")).toMatchObject({ executable: false, note: expect.stringMatching(/not connected/) });
+    expect(venue(before, "bsc", "kyberswap")).toMatchObject({ executable: false, note: expect.stringMatching(/quotes only/) });
     expect(before.chains.find((c) => c.chain === "sepolia")!.venues.map((v) => v.id)).not.toContain("uniswap-api");
+    expect(before.chains.find((c) => c.chain === "sepolia")!.venues.map((v) => v.id)).not.toContain("kyberswap");
 
     expect((await call<Err>("PATCH", "/api/settings", on, await apiKey("admin"))).body).toMatchObject({ error: "forbidden" });
     expect((await call<Venues>("GET", "/api/settings")).body.venues.jupiterOrder.enabled).toBe(false);
+    expect((await call<Venues>("GET", "/api/settings")).body.venues.kyberswap.enabled).toBe(false);
 
     const saved = await call<Venues>("PATCH", "/api/settings", on);
     expect(saved.status, JSON.stringify(saved.body)).toBe(200);
     expect(saved.body.venues).toEqual(on.venues);
     const after = (await call<Caps>("GET", "/api/capabilities")).body;
     expect(venue(after, "solana", "jupiter-order")).toMatchObject({ executable: true, note: expect.stringMatching(/at least 1\.2% more than Metis/) });
-    // The Uniswap route also needs its key.
+    // The Uniswap route also needs its key; KyberSwap needs none.
     expect(venue(after, "ethereum", "uniswap-api")).toMatchObject({ executable: false, note: expect.stringMatching(/not connected/) });
-    await call("PATCH", "/api/settings", {
-      venues: { jupiterOrder: { enabled: false, minAdvantageBps: 50 }, uniswapApi: { enabled: false, minAdvantageBps: 50 } },
+    expect(venue(after, "ethereum", "kyberswap")).toMatchObject({
+      executable: true,
+      note: expect.stringMatching(/at least 0.3% more than the on-chain routes/),
     });
+    await call("PATCH", "/api/settings", allOff);
   });
 
   it("show the Uniswap route as executable only with its key and the setting", async () => {
@@ -1091,9 +1110,7 @@ describe("execution venues", () => {
       });
     } finally {
       (app.config as { uniswapApiKey?: string }).uniswapApiKey = undefined;
-      await call("PATCH", "/api/settings", {
-        venues: { jupiterOrder: { enabled: false, minAdvantageBps: 50 }, uniswapApi: { enabled: false, minAdvantageBps: 50 } },
-      });
+      await call("PATCH", "/api/settings", allOff);
     }
   });
 });
@@ -1225,9 +1242,12 @@ describe("provider settings entered in the panel", () => {
   type Item = { id: string; source: string; values: string[]; applies: string; unlocks?: { role: string; chains: string[] }; venue?: string };
   it("take any key by its provider id, and say how each applies and what it serves", async () => {
     const keys = (await call<{ items: Item[] }>("GET", "/api/providers")).body.items.filter((i) => !i.id.startsWith("rpc:"));
-    expect(keys.map((i) => i.id)).toEqual(["jupiter", "uniswap", "relay", "pyth", "coingecko"]);
+    expect(keys.map((i) => i.id)).toEqual(["jupiter", "uniswap", "kyber", "relay", "pyth", "coingecko"]);
     const byId = Object.fromEntries(keys.map((i) => [i.id, i]));
     expect(byId.pyth).toMatchObject({ applies: "restart" });
+    // Kyber answers without a key, so its venue does not wait for one; the shared client reads a new key at the next start.
+    expect(byId.kyber).toMatchObject({ applies: "restart", unlocks: { role: "swaps", chains: ["ethereum", "bsc"] } });
+    expect(byId.kyber).not.toHaveProperty("venue");
     expect(byId.relay).toMatchObject({ source: "none", applies: "now", unlocks: { role: "transfers", chains: ["ethereum", "bsc", "solana"] } });
     expect(byId.jupiter).toMatchObject({ applies: "now", unlocks: { role: "swaps", chains: ["solana"] } });
     expect(byId.uniswap).toMatchObject({ applies: "now", venue: "uniswapApi" });

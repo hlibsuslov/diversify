@@ -2753,6 +2753,11 @@ export const en = {
           purpose: "Ethereum and BNB Chain swap quotes.",
           removed: "Quotes from the Uniswap Trading API stop at once.",
         },
+        kyber: {
+          label: "KyberSwap API key",
+          purpose: "Higher rate limit for KyberSwap quotes on Ethereum and BNB Chain.",
+          removed: "After the next restart, KyberSwap quotes use the keyless limit.",
+        },
         relay: {
           label: "Relay API key",
           purpose: "Transfers between your own chains.",
@@ -2921,6 +2926,8 @@ export const en = {
       jupiterHelp: "Jupiter's order API with market makers.",
       uniswap: "Uniswap Trading API",
       uniswapHelp: "Uniswap's routing API. Approvals are exact, never unlimited.",
+      kyber: "KyberSwap",
+      kyberHelp: "KyberSwap's aggregator, with market makers. Approvals are exact. No key needed.",
       confirmTitle: "Turn this venue on?",
       confirmDesc: "Buys may then be signed through it when it beats the built-in route.",
       confirmLabel: "Enable {venue}",

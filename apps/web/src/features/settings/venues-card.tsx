@@ -21,6 +21,7 @@ type VenueKey = keyof Settings["venues"];
 const VENUES: { key: VenueKey; label: MessageKey; help: MessageKey; chains: ChainKey[] }[] = [
   { key: "jupiterOrder", label: "settings.venues.jupiter", help: "settings.venues.jupiterHelp", chains: ["solana"] },
   { key: "uniswapApi", label: "settings.venues.uniswap", help: "settings.venues.uniswapHelp", chains: ["ethereum", "bsc"] },
+  { key: "kyberswap", label: "settings.venues.kyber", help: "settings.venues.kyberHelp", chains: ["ethereum", "bsc"] },
 ];
 
 /** A venue's route margin as a percent in the reader's number format, with only the decimals it has (50 bps → 0.5%). */

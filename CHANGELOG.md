@@ -11,6 +11,14 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 
 ### Added
 
+- **KyberSwap as a second venue on Ethereum and BNB Chain (`settings.venues.kyberswap`, off by default, owner only).** Needs no key
+  (`DIVERSIFY_KYBER_API_KEY` only raises its rate limit). Its prices are read always, beside the on-chain routes, so a market maker's
+  depth shows where the pools are thin (live: TSLAon on BNB Chain at $10k through `pmm-1` while its pools hold a few thousand
+  dollars); a buy goes through it only when the switch is on and it pays at least `minAdvantageBps` more than the pinned route. The
+  transaction is built only for a route that would win, and checked before any signature (`chains/evm/kyber-guard.ts`): the pinned
+  router and executor, the wallet as the only recipient, the exact tokens and amount, no fee, no permit, a floor no lower than ours,
+  nothing but `swap` in canonical encoding; approvals are exact, to the router. A venue that could not answer (429, timeout) now reads
+  "not measured", never "no liquidity". See [docs/ASSET_PLACEMENT.md](docs/ASSET_PLACEMENT.md), "KyberSwap".
 - **Delivery per chain family: a strategy with a basket across chains can send what it buys to your addresses.** A destination
   keeps `address` for the strategy's own chain family and takes `family: { evm?, solana? }` for the other; a strategy that forwards
   needs an address for every family its baskets buy on (one EVM address covers Ethereum and BNB Smart Chain, saved for both), checked

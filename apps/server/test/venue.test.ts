@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { beatsBy, chooseQuote } from "../src/chains/venue.ts";
+import { beatsBy, chooseAmong, chooseQuote, VenueUnavailableError } from "../src/chains/venue.ts";
 import type { SwapQuote } from "../src/chains/types.ts";
 
 const quote = (out: bigint, venue?: string): SwapQuote => ({
@@ -41,5 +41,40 @@ describe("chooseQuote", () => {
     expect(chooseQuote(failed(new Error("no route")), ok(quote(1n, "v")), 500).venue).toBe("v");
     expect(() => chooseQuote(failed(new Error("no route")), ok(null), 50)).toThrow("no route");
     expect(() => chooseQuote(failed(new Error("no route")), failed(new Error("other")), 50)).toThrow("no route");
+  });
+});
+
+describe("chooseAmong", () => {
+  const pinned = ok(quote(1_000n));
+  const venue = (result: PromiseSettledResult<SwapQuote | null>, marginBps = 0) => ({ result, marginBps });
+
+  it("takes the venue paying most among those that beat the pinned route by their own margin, the earlier one on a tie", () => {
+    const venues = (a: bigint, b: bigint) => [venue(ok(quote(a, "a")), 50), venue(ok(quote(b, "b")), 200)];
+    expect(chooseAmong(pinned, venues(1_010n, 1_030n)).venue).toBe("b");
+    // The second pays more but not by its larger margin: the first stands.
+    expect(chooseAmong(pinned, venues(1_010n, 1_015n)).venue).toBe("a");
+    expect(chooseAmong(pinned, venues(1_004n, 1_015n)).venue).toBeUndefined();
+    expect(chooseAmong(pinned, venues(1_020n, 1_020n)).venue).toBe("a");
+    expect(chooseAmong(pinned, []).venue).toBeUndefined();
+  });
+
+  it("ignores a venue that has nothing or failed", () => {
+    expect(chooseAmong(pinned, [venue(failed(new Error("down"))), venue(ok(null)), venue(ok(quote(1_100n, "c")))]).venue).toBe("c");
+    expect(chooseAmong(pinned, [venue(ok(quote(1_100n, "c"))), venue(ok(quote(1_050n, "d")))]).venue).toBe("c");
+  });
+
+  it("takes the best quote of any venue when the pinned route has none, whatever their margins", () => {
+    const none = failed(new Error("no route"));
+    expect(chooseAmong(none, [venue(ok(quote(1n, "a")), 500), venue(ok(quote(3n, "b")), 500)]).venue).toBe("b");
+  });
+
+  it("raises the pinned route's error when no venue has a quote, unless a venue merely could not answer: that is the error then", () => {
+    const none = failed(new Error("no route"));
+    expect(() => chooseAmong(none, [venue(ok(null)), venue(failed(new Error("other")))])).toThrow("no route");
+    const down = new VenueUnavailableError("KyberSwap rate limit reached (HTTP 429)");
+    expect(() => chooseAmong(none, [venue(ok(null)), venue(failed(down))])).toThrow(down);
+    // The pinned route's quote wins over an outage of a venue, and a venue that did quote over another one's outage.
+    expect(chooseAmong(pinned, [venue(failed(down))]).venue).toBeUndefined();
+    expect(chooseAmong(none, [venue(failed(down)), venue(ok(quote(2n, "ok")))]).venue).toBe("ok");
   });
 });

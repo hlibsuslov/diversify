@@ -67,7 +67,11 @@ export function defaultSettings(): Omit<Settings, "liveAllowedByEnv"> {
     defaultPricingPolicy: DEFAULT_PRICING_POLICY,
     gasTopUp: { enabled: true, refillMultiple: 3 },
     crossChain: { ...DEFAULT_CROSS_CHAIN },
-    venues: { jupiterOrder: { enabled: false, minAdvantageBps: 50 }, uniswapApi: { enabled: false, minAdvantageBps: 50 } },
+    venues: {
+      jupiterOrder: { enabled: false, minAdvantageBps: 50 },
+      uniswapApi: { enabled: false, minAdvantageBps: 50 },
+      kyberswap: { enabled: false, minAdvantageBps: 50 },
+    },
     sources: defaultSources(),
   };
 }
@@ -115,6 +119,7 @@ export class Store {
       venues: {
         jupiterOrder: { ...defaults.venues.jupiterOrder, ...stored.venues?.jupiterOrder },
         uniswapApi: { ...defaults.venues.uniswapApi, ...stored.venues?.uniswapApi },
+        kyberswap: { ...defaults.venues.kyberswap, ...stored.venues?.kyberswap },
       },
       sources: mergeSources(stored.sources),
     };

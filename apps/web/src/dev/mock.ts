@@ -2129,6 +2129,15 @@ const PROVIDER_KEYS = {
     unlocks: { role: "swaps", chains: ["ethereum", "bsc"] },
     venue: "uniswapApi",
   },
+  kyber: {
+    label: "KyberSwap API key",
+    purpose: "Ethereum and BNB Chain quotes from KyberSwap's aggregator. Without a key the public host answers about three requests a second.",
+    freeTier: "Key on request",
+    getItAt: "https://docs.kyberswap.com/developer-guide/start-here/rate-limits-and-client-id",
+    host: "api.kyberswap.com",
+    applies: "restart",
+    unlocks: { role: "swaps", chains: ["ethereum", "bsc"] },
+  },
   relay: {
     label: "Relay API key",
     purpose: "Moves USDT/USDC between a strategy's own chains. Without a key the old keyless endpoint works until 2027-02-23.",
@@ -2162,8 +2171,8 @@ const providerKeyIds = Object.keys(PROVIDER_KEYS) as ProviderKeyId[];
 const providerEnv: Partial<Record<ProviderKeyId, string>> = { coingecko: "cg-demo-env-7f3a" };
 // RPC lists live in the data sources (settings.sources.rpc), as on the server: Connections and Data sources share them.
 const providerSaved = { keys: {} as Partial<Record<ProviderKeyId, string>> };
-// Jupiter, Uniswap and Relay keys apply at once (the drivers are rebuilt, the Relay client takes the key); Pyth and CoinGecko wait for a restart, as on the server.
-const restartKeys = () => JSON.stringify([providerSaved.keys.pyth, providerSaved.keys.coingecko]);
+// Jupiter, Uniswap and Relay keys apply at once (the drivers are rebuilt, the Relay client takes the key); Kyber, Pyth and CoinGecko wait for a restart, as on the server.
+const restartKeys = () => JSON.stringify([providerSaved.keys.kyber, providerSaved.keys.pyth, providerSaved.keys.coingecko]);
 const providerAtStart = restartKeys();
 
 const maskKey = (key: string) => (key.length <= 8 ? "••••" : `••••${key.slice(-4)}`);

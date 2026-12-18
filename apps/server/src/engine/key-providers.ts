@@ -1,5 +1,6 @@
 import { CHAINS, type ChainKey, type ProviderKeyRole, type Settings } from "@diversify/shared";
 import type { App } from "../app.ts";
+import { KYBER_GATEWAY_URL } from "../chains/evm/kyber-api.ts";
 import { relayKeyProbe } from "../chains/relay/client.ts";
 
 /**
@@ -93,6 +94,23 @@ export const KEY_PROVIDERS = [
           tokenOut: "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48",
         }),
       },
+    }),
+  },
+  {
+    id: "kyber",
+    field: "kyberApiKey",
+    env: "DIVERSIFY_KYBER_API_KEY",
+    label: "KyberSwap API key",
+    purpose: "Ethereum and BNB Chain quotes from KyberSwap's aggregator. Without a key the public host answers about three requests a second.",
+    freeTier: "Key on request",
+    getItAt: "https://docs.kyberswap.com/developer-guide/start-here/rate-limits-and-client-id",
+    unlocks: { role: "swaps", chains: ["ethereum", "bsc"] },
+    // One KyberSwap client is shared by every chain and keeps its cool-down, so a new key is read at the next start.
+    applies: "restart",
+    probe: (key) => ({
+      target: "api.kyberswap.com",
+      url: `${KYBER_GATEWAY_URL}/ethereum/api/v1/routes?tokenIn=0xEeeeeEeeeEeEeeEeEeEeeEEEeeeeEeeeeeeeEEeE&tokenOut=0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48&amountIn=1000000000000000`,
+      init: { headers: { "x-api-key": key, "x-client-id": "diversify" } },
     }),
   },
   {
