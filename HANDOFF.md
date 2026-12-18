@@ -1,5 +1,17 @@
 # HANDOFF
 
+## 2026-12-18 18:18 — Codex, codex/account-menu-redesign
+
+**Done**
+- The Home purchases chart now moves its marker and guide directly along the plotted line. The tooltip shows the nearest day's date, purchases and cumulative amount. It stays horizontally within the chart and opens below the chart on narrow layouts. Touch retains the selected day until dismissal. UI commit `962a983`.
+- Verified fast pointer movement, touch selection and keyboard controls. Five Home status Playwright scenarios, Biome and the production build passed. At 1074 and 360 px the marker matched the pointer within 1 px, with no browser console errors.
+
+**Next**
+- Include the UI commit from `codex/account-menu-redesign` in the combined PR. [Home preview](http://127.0.0.1:5200/).
+
+**Open questions**
+- None.
+
 ## 2026-12-18 18:13 — Codex, codex/account-menu-redesign
 
 **Done**
