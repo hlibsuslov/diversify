@@ -203,8 +203,8 @@ function Picker({ chain, selection, assetClass, coin, onOpenChange, searchRef }:
     [hiddenItems, mainItems, native, chain],
   );
   const options = useMemo(() => [...optionsOf(entries), ...optionsOf(hiddenEntries)], [entries, hiddenEntries]);
-  // The last measurement of each row; looking at a list queues nothing.
-  const liquidity = useLiquidityLookup(options.filter((o) => o.address !== NATIVE).map((o) => ({ chain, address: o.address })));
+  // The last measurement of each listed catalog token (the server refuses a request naming one it doesn't have); looking queues nothing.
+  const liquidity = useLiquidityLookup([...(section === "recent" ? recentTokens : mainItems), ...hiddenItems]);
   const optionId = (i: number) => `${id}-option-${i}`;
   const indexOf = new Map(options.map((o, i) => [o.key, i]));
   const activeIndex = Math.min(active, options.length - 1);
