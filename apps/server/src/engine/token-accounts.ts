@@ -1,4 +1,4 @@
-import { laneCoinAddress, NATIVE, normalizeAsset, StableCoin, TOKEN_ACCOUNT_BLOCK_TEXT, type TokenAccountBlock } from "@diversify/shared";
+import { destinationOn, laneCoinAddress, NATIVE, normalizeAsset, StableCoin, TOKEN_ACCOUNT_BLOCK_TEXT, type TokenAccountBlock } from "@diversify/shared";
 import type { ChainDriver, TokenAccountInfo } from "../chains/types.ts";
 import type { Store, WalletRow } from "../db/store.ts";
 import { isClosed } from "./lifecycle.ts";
@@ -44,7 +44,10 @@ function tokensInUse(store: Store, wallet: WalletRow, exceptExecutionId: string)
     if (isClosed(s)) continue;
     // A strategy with lanes has a wallet on each chain of its basket: this wallet may be one of them.
     const owns = s.walletId === wallet.id || store.lanesOf(s).some((l) => l.walletId === wallet.id);
-    const delivers = s.chain === wallet.chain && s.destination.mode === "forward" && normalizeAsset(s.chain, s.destination.address) === mine;
+    // A lane delivers on its own chain to its family's address (destinationOn), so a destination may be this wallet on any lane's chain.
+    const onChain = s.chain === wallet.chain || store.lanesOf(s).some((l) => l.chain === wallet.chain);
+    const to = onChain ? destinationOn(s.destination, s.chain, wallet.chain) : null;
+    const delivers = to !== null && normalizeAsset(wallet.chain, to) === mine;
     if (!owns && !delivers) continue;
     const tokens = new Set(basketTokens(store, s, wallet.chain));
     if (basketKeepsCash(store, s) && s.chain === wallet.chain) for (const stable of STABLECOINS[s.chain] ?? []) tokens.add(stable);

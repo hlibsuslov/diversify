@@ -1,4 +1,5 @@
 import {
+  addressFamily,
   Analytics,
   AnalyticsQuery,
   Basket,
@@ -12,6 +13,7 @@ import {
   CHAINS,
   ChainKey,
   DEFAULT_EXECUTION_MODE,
+  destinationOn,
   diffBasket,
   FundingSource,
   GasStatus,
@@ -50,7 +52,7 @@ import { holdsSmallLegs } from "../engine/execution-mode.ts";
 import { returnRemovedLegs } from "../engine/basket-edit.ts";
 import { basketKeepsCash, basketTokens, creditMissedDeposits } from "../engine/planner.ts";
 import type { RunForce } from "../engine/scheduler.ts";
-import { addressBook } from "../engine/address-book.ts";
+import { addressBook, inAddressBook } from "../engine/address-book.ts";
 import { ensureLaneWallets, LANE_WALLET_STATUS, LaneWalletError } from "../engine/lane-wallets.ts";
 import { strategyChains } from "../engine/lanes.ts";
 import { isClosed, lifecycleOf } from "../engine/lifecycle.ts";
@@ -58,7 +60,7 @@ import { registerLifecycleRoutes } from "./routes-lifecycle.ts";
 import { planState, registerReplanRoutes, replanAfterChange } from "./routes-replan.ts";
 import { registerPricingRoutes, releaseStaleHolds } from "./routes-pricing.ts";
 import { configFingerprint, configVersion } from "../engine/replan.ts";
-import { accountSetupTransactions, chooseDelivery, sameAddress } from "../engine/delivery.ts";
+import { accountSetupTransactions, chooseDelivery, sameAddress, sameDestination } from "../engine/delivery.ts";
 import { buildDirectRoute } from "../engine/direct-route.ts";
 import { buyFee } from "../engine/fees.ts";
 
@@ -130,19 +132,53 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
   const ensureLanes = (s: StrategyRow): void => {
     const lanes = app.store.lanesOf(s).length;
     if (strategyChains(app.store, s).length <= 1 && lanes === 0) return;
-    // Each lane delivers to its own chain family's address, which a strategy has one of: delivery per family is a later phase.
-    if (strategyChains(app.store, s).length > 1 && s.destination.mode === "forward")
-      throw new HttpError(
-        409,
-        "forward_multi_chain",
-        "A strategy with a basket on several chains holds what it buys: forwarding is not available for it yet",
-        "Set the destination to hold, or keep the basket on one chain.",
-      );
     try {
       ensureLaneWallets(app, s);
     } catch (err) {
       if (err instanceof LaneWalletError) throw new HttpError(LANE_WALLET_STATUS[err.code], err.code, err.message, err.nextAction);
       throw err;
+    }
+  };
+
+  /**
+   * A strategy that forwards delivers lane by lane: each lane sends what it buys on its own chain to its chain family's address
+   * (docs/CHAIN_LANES.md). So every family its baskets buy on needs an address, valid for that family and in the address book on each
+   * of its chains. An address kept for a family it doesn't buy on yet (so that a token of that family can be added to the basket) is
+   * checked as far as it can be: valid, and in the book on a chain this server runs. The strategy's own family is `address`, never
+   * listed in `family`, and its own chain keeps the checks of validateStrategy. Throws an HttpError 400.
+   */
+  const assertDeliveryFamilies = (s: Pick<StrategyRow, "chain" | "allocation" | "destination">): void => {
+    const d = s.destination;
+    if (d.mode !== "forward") return;
+    const chains = strategyChains(app.store, s);
+    const home = addressFamily(s.chain);
+    if (home && d.family?.[home] !== undefined)
+      throw new HttpError(400, "bad_destination", "The strategy's own address is `address`: `family` lists the other chain families only");
+    for (const family of ["evm", "solana"] as const) {
+      const address = d.family?.[family];
+      if (address === undefined || chains.some((c) => addressFamily(c) === family)) continue;
+      const running = (Object.keys(CHAINS) as ChainKey[]).filter((c) => addressFamily(c) === family && app.chains.enabled(c));
+      const name = family === "solana" ? "Solana" : "an EVM chain";
+      if (running.length === 0) throw new HttpError(400, "chain_disabled", `This server runs no chain for the ${name} address`);
+      if (!running.some((c) => app.chains.get(c).isValidAddress(address))) throw new HttpError(400, "bad_destination", `Invalid destination address for ${name}`);
+      if (!running.some((c) => inAddressBook(app.store, c, address))) assertInAddressBook(app.store, running[0]!, address);
+    }
+    for (const chain of chains) {
+      if (chain === s.chain) continue;
+      const address = destinationOn(d, s.chain, chain);
+      if (!address) {
+        const names = chains.filter((c) => addressFamily(c) === addressFamily(chain)).map((c) => CHAINS[c].name);
+        throw new HttpError(
+          400,
+          "bad_destination",
+          `A strategy that forwards what it buys needs an address for every chain family its basket buys on: add one for ${names.join(" and ")}`,
+          "Add the address in the destination settings, or set the destination to hold.",
+        );
+      }
+      // A chain this server doesn't run is refused with its lane's wallet (ensureLaneWallets).
+      if (!app.chains.enabled(chain)) continue;
+      if (!app.chains.get(chain).isValidAddress(address)) throw new HttpError(400, "bad_destination", `Invalid destination address for ${CHAINS[chain].name}`);
+      assertInAddressBook(app.store, chain, address);
     }
   };
 
@@ -167,7 +203,11 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
     // A new chain in a basket in use gives each strategy that uses it a wallet there, or the edit is refused as a whole.
     const saved = app.store.transaction(() => {
       const b = app.store.saveBasket(req.params.id, checked);
-      for (const s of usedBy(b.id)) ensureLanes(s);
+      for (const s of usedBy(b.id)) {
+        // A forwarding strategy whose basket gains a chain family needs that family's address first: nothing bought is left without one.
+        if (!isClosed(s)) assertDeliveryFamilies(s);
+        ensureLanes(s);
+      }
       return b;
     });
     const diff = diffBasket(saved.chain, existing.items, saved.items);
@@ -253,6 +293,7 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
     if (input.destination.mode === "forward" && !d.isValidAddress(input.destination.address))
       throw new HttpError(400, "bad_destination", "Invalid destination address");
     if (input.destination.mode === "forward") assertInAddressBook(app.store, w.chain, input.destination.address);
+    assertDeliveryFamilies({ chain: w.chain, allocation: input.allocation, destination: input.destination });
     if (input.dex !== "auto" && !CHAINS[w.chain].dexes.includes(input.dex))
       throw new HttpError(400, "bad_dex", `${input.dex} is not available on ${CHAINS[w.chain].name}`);
     if (input.feePolicy === "hybrid" && input.maxLegFeePct === null)
@@ -288,17 +329,15 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
       );
     return w.chain;
   };
-  const describeDestination = (d: StrategyInput["destination"]): string => (d.mode === "hold" ? "stays on the wallet" : `${d.address} (${d.delivery})`);
+  const describeDestination = (d: StrategyInput["destination"]): string =>
+    d.mode === "hold" ? "stays on the wallet" : [`${d.address} (${d.delivery})`, ...Object.values(d.family ?? {})].join(", ");
   /**
    * Where bought tokens go, and how, is the owner's decision: an agent's API key may configure a strategy but never point it at
    * another address or change its delivery policy, not even by editing an enabled strategy. A new strategy starts on "hold".
    */
   const assertDestinationAllowed = (req: FastifyRequest, chain: ChainKey, before: StrategyInput["destination"], after: StrategyInput["destination"]): void => {
     if (isOwner(req)) return;
-    const unchanged =
-      before.mode === after.mode &&
-      (after.mode === "hold" || (before.mode === "forward" && sameAddress(chain, before.address, after.address) && before.delivery === after.delivery));
-    if (!unchanged)
+    if (!sameDestination(chain, before, after))
       throw new HttpError(
         403,
         "owner_required",

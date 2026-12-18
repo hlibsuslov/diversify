@@ -1,4 +1,4 @@
-import { basketChains, subBasket, type Basket, type ChainKey } from "@diversify/shared";
+import { basketChains, destinationOn, subBasket, type Basket, type ChainKey } from "@diversify/shared";
 import type { Store, StrategyRow } from "../db/store.ts";
 
 /**
@@ -27,13 +27,19 @@ export function strategyChains(store: Store, s: Pick<StrategyRow, "chain" | "all
 
 /**
  * The strategy as one lane sees it. The primary lane is the strategy itself; another lane has its chain and wallet, buys on the
- * best DEX of its chain (a DEX named for the home chain means nothing there) and holds what it buys (delivery is per chain family
- * and comes later).
+ * best DEX of its chain (a DEX named for the home chain means nothing there) and delivers what it buys on its own chain to its chain
+ * family's address, under the strategy's delivery policy. Nothing bought ever moves across chains.
  */
 export function laneView(s: StrategyRow, lane: Lane): StrategyRow {
   const primary = { chain: s.chain, walletId: s.walletId, dex: s.dex, destination: s.destination };
   if (lane.chain === s.chain && lane.walletId === s.walletId) return { ...s, lane: lane.chain, primary };
-  return { ...s, chain: lane.chain, walletId: lane.walletId, dex: "auto", destination: { mode: "hold" }, lane: lane.chain, primary };
+  return { ...s, chain: lane.chain, walletId: lane.walletId, dex: "auto", destination: laneDestination(s, lane.chain), lane: lane.chain, primary };
+}
+
+/** Where a lane on `chain` delivers: the strategy's address for that chain's family, else (a family with no address) it holds. */
+function laneDestination(s: Pick<StrategyRow, "chain" | "destination">, chain: ChainKey): StrategyRow["destination"] {
+  const address = destinationOn(s.destination, s.chain, chain);
+  return s.destination.mode === "forward" && address ? { mode: "forward", address, delivery: s.destination.delivery } : { mode: "hold" };
 }
 
 /** The views of every lane of a strategy, the primary first; empty for a strategy on one chain. */
