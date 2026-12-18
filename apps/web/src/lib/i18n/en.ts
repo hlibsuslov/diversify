@@ -3570,7 +3570,7 @@ export const en = {
         handoff: "Waiting for its turn",
         quote: "Quote and build",
         pacing: "of which DEX rate limit",
-        rpcWait: "of which RPC limits and retries",
+        rpcWait: "of the steps above: RPC limits and retries",
         simulate: "Simulate",
         sign: "Sign",
         send: "Send",

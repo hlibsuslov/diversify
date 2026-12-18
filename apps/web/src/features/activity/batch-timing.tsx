@@ -4,12 +4,11 @@ import { formatDecimal } from "@/lib/format";
 import { useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
-/** The lines, in the order a buy goes through them; `part` lines are shares of the line above, not added to the total. */
+/** The lines, in the order a buy goes through them; `part` lines are shares of what is above them, not added to the total. */
 const LINES: { key: Exclude<keyof StepTiming, "total">; part?: boolean }[] = [
   { key: "handoff" },
   { key: "quote" },
   { key: "pacing", part: true },
-  { key: "rpcWait", part: true },
   { key: "simulate" },
   { key: "sign" },
   { key: "send" },
@@ -17,6 +16,8 @@ const LINES: { key: Exclude<keyof StepTiming, "total">; part?: boolean }[] = [
   { key: "tick" },
   { key: "retry" },
   { key: "other" },
+  // Spread over the steps above (quotes, simulation, sending, asking the chain): shown after all of them.
+  { key: "rpcWait", part: true },
 ];
 
 /** Below a tenth of a second a line says nothing about where the time goes. */

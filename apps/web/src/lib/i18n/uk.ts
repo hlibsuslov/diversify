@@ -3582,7 +3582,7 @@ export const uk: typeof en = {
         handoff: "Очікування черги",
         quote: "Котирування і збирання",
         pacing: "з них ліміт DEX",
-        rpcWait: "з них ліміти RPC і повтори",
+        rpcWait: "з кроків вище: ліміти RPC і повтори",
         simulate: "Симуляція",
         sign: "Підпис",
         send: "Надсилання",

@@ -1,5 +1,25 @@
 # HANDOFF
 
+## 2026-12-19 01:10 — Claude Code (Opus 5.5), `feat/buy-step-timing`: замер времени покупки по шагам и подсказки в Connections (#61, шаг 1)
+
+**Что сделано**
+- Замер (вариант 0 из `docs/design/buy-speed.md`): `engine/step-timing.ts` (StepClock, в памяти) считает по каждой транзакции quote,
+  simulate, sign, send, confirm, паузы между шагами (`tick` — цикл/опрос 1,5 с, `retry` — пауза повтора), `handoff` до первого шага,
+  и «из них» `pacing` (очередь Jupiter) и `rpcWait` (кулдаун 429, раунды, очередь RpcPool) через `lib/wait-meter.ts` (AsyncLocalStorage).
+  Порядок, повторы, подпись и денежные записи не тронуты: только обёртки-таймеры вокруг тех же вызовов.
+- Подтверждённая покупка/пересылка пишет debug-событие `executor.timing`; трасса пачки (`/api/activity/trace/:id`) отдаёт `timing` —
+  медианы по покупкам и по пересылкам (`shared/buy-timing.ts`). В панели — свёрнутая строка «Time per buy · N s» под покупками.
+- Connections: строка на Solana RPC (пока публичный) и на ключе Jupiter (2,1 с без ключа, ~4,2 с на покупку; 1,1 с с ключом;
+  числа из `JUPITER_MIN_INTERVAL_MS`, перенесён из jupiter.ts в shared). Доку дописан раздел «Reading the measurement».
+- Тесты: unit (StepClock, медианы, отчёт ожиданий RpcPool и Jupiter), интеграция (трасса с timing), e2e (детали пачки, подсказки).
+
+**Что дальше**
+- После дня реальных пачек на Pi прочитать `timing` (как — в доке) и решить про шаги 2–4. Не сделано: ссылка из строки
+  прогресса `rate_limit` в Settings › Connections; ожидания EVM RPC отдельно не меряются.
+
+**Открытые вопросы**
+- Нет.
+
 ## 2026-12-18 23:40 — Claude Code (Opus 5.5), `docs/tunnels`: исправления по ревью безопасности PR #70
 
 **Что сделано**
