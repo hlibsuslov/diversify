@@ -1,5 +1,36 @@
 # HANDOFF
 
+## 2026-12-18 14:00 — Claude Code (Opus 5.5), полосы между сетями (фазы 2–4, 6), ПРИОСТАНОВЛЕНО по просьбе владельца
+
+**Что сделано** (ничего не запушено, PR нет)
+- Ветки (каждая содержит предыдущую):
+  - `feat/chain-lanes-phase2` (основная папка `C:\Projects\diversify`): корзины на нескольких сетях, кошельки полос из одной
+    фразы, деление депозитов USDT/USDC (`credits.reserved_for_lane`, схема v19), планировщик по полосам. Исправлено после
+    ревью (4844a14): полоса не берёт кошелёк чужой стратегии; сбой одной полосы не пропускает остальные.
+  - Адаптер Relay (фаза 3) влит в `feat/chain-lanes-funder` (`C:\Projects\diversify-lanes-funder`), там же фаза 4: `LaneFunder`,
+    `bridge-relay.ts`, схема v20, задержка депозитов на время перевода, лимиты, бумажный режим, ручка владельца
+    `POST /api/crosschain/bridges/:id/resolve`; исправлены находки аудита (поддельный статус Relay, свободные деньги, закрытие
+    стратегии, вечные задержки, просроченный ордер, комиссия Solana, выключение kill switch ключом, удалён MCP `resume_trading`).
+    Влита панель (`feat/chain-lanes-panel`): сеть у строк корзины, адреса пополнения по адресу, долги полос, `autoLanes` и лимиты.
+    HEAD `aa55e36`: lint, typecheck, server 2777, web 819 (+панель 836), mcp 198, e2e mock+mobile 192 — зелёные.
+- Остановлены на ходу (WIP-коммиты, не проверены):
+  - `feat/chain-lanes-delivery` (`C:\Projects\diversify-lanes-delivery`, 44bf1a2): доставка по семействам сетей; сервер и MCP
+    закоммичены агентом (d34e0c4, 062de74), WIP — mock панели.
+  - `feat/chain-lanes-transfers` (`C:\Projects\diversify-lanes-transfers`, 65f4cee): список переводов полос, диалог Resolve,
+    счётчики лимитов; всё WIP.
+
+**Что дальше**
+1. Доделать и проверить две WIP-ветки (lint, typecheck, `pnpm -r test`, e2e mock+mobile, экраны 1440/360), влить в
+   `feat/chain-lanes-funder`.
+2. Ревью диффа доставки (деньги уходят на внешний адрес), Codex `-Cyber` (был недоступен: нет Daybreak Blue, exit 6).
+3. Одна PR в main, CI, слияние; удалить worktree `diversify-lanes-*` и `.claude/worktrees/agent-ab7eceee5b9395040`.
+
+**Открытые вопросы**
+- Ключ Relay (`DIVERSIFY_RELAY_API_KEY`) нужен до 2027-02-23 (закрытие `/quote/v2`).
+- Лимиты по умолчанию: в пути $500, в день $1000 — подтвердить.
+- Бумажный режим расходует реальные зачисления так же, как бумажные покупки; включается только при `enabled` и `autoLanes`.
+- Удалён MCP-инструмент `resume_trading` (снимать kill switch может только владелец).
+
 ## 2026-12-18 01:30 — Claude Code (Opus 5.5), `feat/chain-agnostic-funding`
 
 **Что сделано**
