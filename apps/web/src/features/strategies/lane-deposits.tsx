@@ -53,7 +53,18 @@ function GroupCard({ group, wallets, gasTopUp, tokens, forwarding }: Omit<Props,
       <div className="flex min-w-0 flex-col gap-1">
         {group.lanes.flatMap((lane) => {
           const wallet = wallets.find((w) => w.id === lane.walletId);
-          return wallet ? [<NetworkFees key={lane.chain} wallet={wallet} tokens={tokens(lane.chain)} forwarding={forwarding} topUp={gasTopUp} />] : [];
+          return wallet
+            ? [
+                <NetworkFees
+                  key={lane.chain}
+                  wallet={wallet}
+                  tokens={tokens(lane.chain)}
+                  forwarding={forwarding}
+                  topUp={gasTopUp}
+                  showChain={group.lanes.length > 1}
+                />,
+              ]
+            : [];
         })}
       </div>
     </section>
