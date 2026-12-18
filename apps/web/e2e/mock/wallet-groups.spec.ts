@@ -66,7 +66,10 @@ test("the wallet hierarchy groups key sources and networks, and links to the exi
   await page.goto("/wallets");
   const tree = page.getByRole("region", { name: t("wallets.tree.title"), exact: true });
   const seed = tree.locator("details").filter({ has: page.getByText(t("wallets.card.sourceSeed"), { exact: true }) });
+  const jump = seed.getByRole("link", { name: t("wallets.tree.open", { wallet: MAIN.label }) });
   await expect(seed.getByText("Ethereum", { exact: true })).toBeVisible();
+  await expect(jump.locator("xpath=ancestor::li[1]").getByText("m/44'/60'/0'/0/0", { exact: true })).toBeVisible();
+  await expect(seed.getByText("m/44'/501'/0'/0'", { exact: true })).toBeVisible();
   await expect(seed.getByText("Weekly rotation from ETH and USDC", { exact: true })).toBeVisible();
   const watch = tree.getByText(t("wallets.tree.watch"), { exact: true });
   await expect(tree.getByText(CONTROL.label, { exact: true })).toBeHidden();
@@ -75,12 +78,43 @@ test("the wallet hierarchy groups key sources and networks, and links to the exi
   expect(await tree.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
 
   const main = card(page, "strategies", MAIN.label);
-  const jump = tree.getByRole("link", { name: t("wallets.tree.open", { wallet: MAIN.label }) });
   const id = await main.getAttribute("id");
   expect(id).toBeTruthy();
   await expect(jump).toHaveAttribute("href", `#${id}`);
   await jump.press("Enter");
   await expect(main).toBeInViewport();
+});
+
+test("changing the network's primary return wallet updates the hierarchy and leaves strategy deposits assigned", async ({ page }) => {
+  await page.goto("/wallets");
+  const tree = page.getByRole("region", { name: t("wallets.tree.title"), exact: true });
+  const ethereum = tree.getByRole("group", { name: "Ethereum", exact: true });
+  const main = tree.getByRole("link", { name: t("wallets.tree.open", { wallet: MAIN.label }) });
+  const spare = tree.getByRole("link", { name: t("wallets.tree.open", { wallet: SPARE }) });
+  const primary = t("wallets.tree.primaryReturns");
+  const deposits = t("wallets.tree.strategyDeposits");
+
+  async function setPrimary(wallet: string, group: "strategies" | "unassigned") {
+    await card(page, group, wallet)
+      .getByRole("button", { name: t("wallets.card.actions", { label: wallet }) })
+      .click();
+    await page.getByRole("menuitem", { name: t("wallets.card.setPrimary") }).click();
+  }
+
+  await expect(ethereum.getByText(t("wallets.tree.primaryNotSet"), { exact: true })).toBeVisible();
+  await expect(main.getByText(deposits, { exact: true })).toBeVisible();
+  await expect(spare.getByText(deposits, { exact: true })).toHaveCount(0);
+  await setPrimary(MAIN.label, "strategies");
+  await expect(main.getByText(primary, { exact: true })).toBeVisible();
+  await expect(ethereum.getByText(MAIN.label, { exact: true })).toBeVisible();
+
+  await setPrimary(SPARE, "unassigned");
+  await expect(spare.getByText(primary, { exact: true })).toBeVisible();
+  await expect(ethereum.getByText(SPARE, { exact: true })).toBeVisible();
+  await expect(main.getByText(primary, { exact: true })).toHaveCount(0);
+  await expect(main.getByText(deposits, { exact: true })).toBeVisible();
+  await expect(spare.getByText(deposits, { exact: true })).toHaveCount(0);
+  await expect(spare.getByText(t("wallets.card.roleUnassigned"), { exact: true })).toBeVisible();
 });
 
 test("a strategy wallet groups technical details and gives the full address its own actions", async ({ page }) => {
