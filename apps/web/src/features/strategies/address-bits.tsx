@@ -65,7 +65,17 @@ export function WalletAddress({ wallet, name, note, className }: { wallet: Walle
 }
 
 /** Native balance of a deposit address and how many swaps it still pays for; a clear warning once it runs low. */
-export function GasStatus({ wallet, className, alignEnd = false }: { wallet: Wallet; className?: string; alignEnd?: boolean }) {
+export function GasStatus({
+  wallet,
+  className,
+  alignEnd = false,
+  compact = false,
+}: {
+  wallet: Wallet;
+  className?: string;
+  alignEnd?: boolean;
+  compact?: boolean;
+}) {
   const t = useT();
   const q = useWalletGas(wallet.id, wallet.hasKey);
   if (!wallet.hasKey) return null;
@@ -76,25 +86,27 @@ export function GasStatus({ wallet, className, alignEnd = false }: { wallet: Wal
   return (
     <span className={cn("flex min-w-0 flex-col gap-0.5 text-sm", className)}>
       <span className={cn("flex flex-wrap items-center gap-x-2 gap-y-0.5 tabular-nums", alignEnd && "md:justify-end")}>
-        <FuelIcon className={cn("size-4 shrink-0", g.low ? "text-warning" : "text-muted-foreground")} aria-hidden="true" />
+        <span className="inline-flex shrink-0 items-center gap-1">
+          {g.low && compact && (
+            <span className="text-warning" title={t("home.addresses.lowGas", { symbol: meta.nativeSymbol })}>
+              <TriangleAlertIcon className="size-3.5" aria-hidden="true" />
+              <span className="sr-only">{t("home.addresses.lowGas", { symbol: meta.nativeSymbol })}</span>
+            </span>
+          )}
+          <FuelIcon className={cn("size-4 shrink-0", g.low ? "text-warning" : "text-muted-foreground")} aria-hidden="true" />
+        </span>
         <span className="sr-only">{t("home.gas.title")}:</span>
         <span className={cn("font-medium", g.low ? "text-warning" : "text-foreground")}>
           {formatUnits(g.native, meta.nativeDecimals, 4)} {meta.nativeSymbol}
         </span>
         {g.runway !== null && <span className="text-muted-foreground">{t.plural("home.gas.swaps", g.runway)}</span>}
       </span>
-      {g.low &&
-        (alignEnd ? (
-          <span className="text-warning md:text-right">
-            <TriangleAlertIcon className="mr-1.5 inline size-3.5 align-[-2px]" aria-hidden="true" />
-            {t("home.addresses.lowGas", { symbol: meta.nativeSymbol })}
-          </span>
-        ) : (
-          <span className="flex items-start gap-1.5 text-warning">
-            <TriangleAlertIcon className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
-            {t("home.addresses.lowGas", { symbol: meta.nativeSymbol })}
-          </span>
-        ))}
+      {g.low && !compact && (
+        <span className="flex items-start gap-1.5 text-warning">
+          <TriangleAlertIcon className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+          {t("home.addresses.lowGas", { symbol: meta.nativeSymbol })}
+        </span>
+      )}
     </span>
   );
 }
