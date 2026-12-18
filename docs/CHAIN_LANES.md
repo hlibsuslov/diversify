@@ -293,8 +293,15 @@ Phase 2, **built** (backend; the panel is the next step):
 - Closing a strategy with lanes only releases its pot (the money stays on each chain's wallet); a basket across chains isn't assessed
   in one go (`POST /api/tradability` per chain). Settings: `crossChain.autoLanes` (off), `maxInTransitUsd`, `dailyTransferUsd`
   exist and are the owner's alone (phase 4 reads them).
-- Not built in phase 2: any transfer between chains (phase 4), the panel's picker and lane views, the plan
-  state's per-lane view (it reads the strategy's own chain's lane).
+- The preview and the plan state show every lane. `POST /api/strategies/:id/preview` keeps its top level for the strategy's own
+  chain and adds `lanes`: each other lane planned as its scheduler plans it, on its own wallet and chain, from what that wallet
+  can spend, quoted and checked there, with its costs in its chain's coin, its delivery to its family's address, its status, why it
+  waits and what is owed to it. The plan state lists the same per lane; MCP `preview_batch` prints them. A one-time run names the
+  wallet it pays from and runs on that lane. The panel (Preview next buy) shows one section per lane, the strategy's own chain
+  first: the chain, what is owed to it and what that waits for, then size, fee, buys and delivery, or, for a lane with nothing to
+  buy, why. A strategy on one chain shows one plan, as before (`previewSections` is empty for it). The preview's top level carries
+  no `owed`, so what is owed to the strategy's own chain is read from the strategy's state.
+- Not built in phase 2: any transfer between chains (phase 4), the panel's picker.
 
 Phase 3, Relay adapter. **Built, standalone** (`apps/server/src/chains/relay/`, not wired into the engine): the quote and status
 client (`client.ts`), the pinned addresses (`contracts.ts`), the checks above (`checks.ts`, `verifyRelayQuote`, refusals carry a
