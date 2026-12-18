@@ -725,6 +725,18 @@ export class Store {
     for (const id of ids) n += Number(stmt.run(batchId, id).changes);
     return n;
   }
+  /**
+   * Sets aside for good every part of a deposit still open in a strategy's books (a deposit below minDepositUsd): the lane's own,
+   * what is owed to other lanes, the stablecoin share. Parts already in a batch or a transfer are not touched. Returns how many.
+   */
+  ignoreDepositCredits(depositId: string, strategyId: string): number {
+    const parts = this.db.prepare("SELECT id FROM credits WHERE deposit_id = ? AND strategy_id = ? AND batch_id IS NULL").all(depositId, strategyId) as {
+      id: string;
+    }[];
+    let n = 0;
+    for (const { id } of parts) n += this.consumeCredits([id], `ignored:${id}`);
+    return n;
+  }
   insertBatch(b: { id: string; strategyId: string; basketId: string | null; totalUsd: number | null; plan: unknown }): void {
     this.db
       .prepare("INSERT INTO batches (id, strategy_id, basket_id, total_usd, plan, created_at) VALUES (?, ?, ?, ?, ?, ?)")

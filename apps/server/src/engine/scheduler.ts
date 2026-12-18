@@ -18,6 +18,7 @@ import {
   type Leg,
   type SplitInput,
 } from "./allocator.ts";
+import { setAsideDust } from "./dust.ts";
 import { holdsSmallLegs, legFeePct, planFeePct, pooledFees, representations } from "./execution-mode.ts";
 import type { EventBus } from "./events.ts";
 import { buyFee, feeFloor, legFloor, minBuyUsd, usdText, type AssetFee } from "./fees.ts";
@@ -444,20 +445,14 @@ export class BatchScheduler {
     return primary ? laneView(s, primary) : s;
   }
 
-  /** Credits from deposits under minDepositUsd are set aside for good (dust and spam transfers). */
+  /** Credits from deposits under minDepositUsd are set aside for good (dust and spam transfers), the deposit's other parts with them. */
   private async filterDust(s: StrategyRow, credits: CreditRow[]): Promise<CreditRow[]> {
     if (s.minDepositUsd === null) return credits;
     const keep: CreditRow[] = [];
     for (const c of credits) {
       const d = c.depositId ? this.store.getDeposit(c.depositId) : null;
       const usd = d ? (d.usdValue ?? (await this.prices.valueUsd(d.chain, d.asset, BigInt(d.amount)).catch(() => null))) : null;
-      if (d && usd !== null && usd < s.minDepositUsd) {
-        this.store.consumeCredits([c.id], `ignored:${c.id}`);
-        this.bus.log("info", "scheduler.dust", `${s.name}: deposit of $${usd.toFixed(2)} ignored (below $${s.minDepositUsd})`, {
-          strategyId: s.id,
-          depositId: d.id,
-        });
-      } else keep.push(c);
+      if (!d || !setAsideDust(this.store, this.bus, s, d.id, usd)) keep.push(c);
     }
     return keep;
   }

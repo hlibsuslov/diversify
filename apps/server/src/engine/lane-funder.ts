@@ -11,6 +11,7 @@ import type { Config } from "../config.ts";
 import type { Vault } from "../vault/vault.ts";
 import { isRelayChain, relayMoveOf } from "./bridge-relay.ts";
 import { LANE_START_DEADLINE_MS } from "./bridge.ts";
+import { setAsideDust } from "./dust.ts";
 import type { EventBus } from "./events.ts";
 import { releaseHeldDeposits } from "./lane-holds.ts";
 import { releaseStrandedReservations, strategyChains } from "./lanes.ts";
@@ -352,6 +353,15 @@ export class LaneFunder {
       if (strategy.lifecycle !== "active") continue;
       const lanes = this.store.lanesOf(strategy);
       if (lanes.length < 2) continue;
+      try {
+        this.setAsideDust(strategy);
+      } catch (err) {
+        // Nothing of this strategy moves until the check can be made: a part of a dust deposit must never be bridged.
+        this.deps.bus.logThrottled("lanes.dust", 60_000, "warn", "lanes.funder", `Setting aside dust deposits failed: ${errorMessage(err)}`, {
+          strategyId: strategy.id,
+        });
+        continue;
+      }
       const chains = strategyChains(this.store, strategy);
       for (const group of this.groupsOf(strategy)) {
         // Never pay to bring money to a chain with no tokens left (the credits are freed on the next pass).
@@ -367,6 +377,22 @@ export class LaneFunder {
       }
     }
     return out;
+  }
+
+  /**
+   * A part owed to another lane of a deposit below the strategy's minDepositUsd is not moved: the whole deposit is set aside first
+   * (engine/dust.ts), whether or not its own lane has seen it yet. Its value is the monitor's, else the stablecoin's face value.
+   */
+  private setAsideDust(s: StrategyRow): void {
+    if (s.minDepositUsd === null) return;
+    const seen = new Set<string>();
+    for (const c of this.store.openCredits(s.id)) {
+      if (!c.reservedForLane || c.reservedForLane === CASH || !c.depositId || seen.has(c.depositId)) continue;
+      seen.add(c.depositId);
+      const d = this.store.getDeposit(c.depositId);
+      const stable = d && isRelayChain(d.chain) ? relayStable(d.chain, d.asset) : null;
+      if (d) setAsideDust(this.store, this.deps.bus, s, d.id, d.usdValue ?? (stable ? Number(d.amount) / 10 ** stable.decimals : null));
+    }
   }
 
   /** The credits owed to other lanes, per (source wallet, coin, destination lane, real or simulated): the money one transfer moves. */

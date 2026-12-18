@@ -73,7 +73,8 @@ flowchart LR
 3. **Decide** (the lane funder, a loop like the scheduler). Per strategy, per (source wallet, coin, destination lane): sum the
    reserved credits; price the cheapest route with the model; below the minimum transfer it waits. Above, it reads a fresh quote;
    over the limit it waits (and backs off); within, it creates a lane transfer and consumes those credits **in one database
-   transaction** (the same guarantee as a batch: a credit is spent once).
+   transaction** (the same guarantee as a batch: a credit is spent once). A part of a deposit below `minDepositUsd` is never moved:
+   the funder sets the whole deposit aside first.
 4. **Move.** The transfer runs its state machine on the source wallet's turn (`Executor.exclusive`, as bridges do today), so
    nonces stay ordered and the executor yields to it.
 5. **Arrive.** What the destination wallet measurably received is credited to the same strategy's pot on that chain, once
@@ -292,6 +293,11 @@ Phase 2, **built** (backend; the panel is the next step):
   basket's stablecoin share (`laneShares` leaves `cash` out, `cashBps` is its weight) is a credit of its own, reserved for `cash`: a
   lane with no token of the basket keeps all of it, so rounding strands no dust where nothing is bought. Never split twice, whatever
   the shares are by then.
+- **A dust deposit is set aside whole.** A deposit worth less than the strategy's `minDepositUsd` has none of its parts spent or
+  moved: whoever sees one part first, a lane's scheduler or the lane funder, consumes every open part of it as `ignored:` (the lane's
+  own, what is owed to other lanes, the cash share), with one log line (`engine/dust.ts`). Without this the owed parts would be bridged
+  and spent on arrival, where the delivered credit no longer names its deposit. The value is the monitor's (`usdValue`), else the
+  coin's price (the funder reads a stablecoin at its face value).
 - **Cash stays where it landed.** A lane's scheduler books its wallet's cash credits as a batch of its own before it plans anything
   (`keepCash`): the credits are consumed and the batch records their value (`cashKeptUsd`; 0 for test money), so the strategy's cash
   total (`cashHeldUsd`, the books' `cashKept`) counts it once, on the chain it sits. The batch has no basket, so it is not a run of the
