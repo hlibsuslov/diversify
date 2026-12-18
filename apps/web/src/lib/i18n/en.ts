@@ -1988,6 +1988,7 @@ export const en = {
       above: "token trades above the share",
       below: "token trades below the share",
       provider: "Provider",
+      issuerLink: "About {issuer}",
       isin: "ISIN {isin}",
       multiplier: "Corporate actions apply a multiplier of {value} to displayed amounts. Balances are tracked in raw units.",
       premiumNote:
