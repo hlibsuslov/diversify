@@ -360,7 +360,7 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
    */
   const laneStates = async (s: StrategyRow, chains: ChainKey[]): Promise<StrategyState["lanes"]> => {
     const settings = app.store.getSettings();
-    const routes = laneRoutes((chain) => app.chains.enabled(chain));
+    const routes = laneRoutes((chain) => app.chains.enabled(chain), new Set(["relay"]));
     const credits = app.store.openCredits(s.id);
     const out: StrategyState["lanes"] = [];
     for (const chain of chains) {
@@ -388,13 +388,17 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
         potUsd: usd,
         owed: [
           ...plan.waits,
-          // Within the limit already, but no route runs in this phase: it waits for the transfers to exist.
+          // Within the limit already: the lane funder moves it on its next round when the owner has allowed it.
           ...plan.transfers.map((t) => ({
             from: t.from,
             toChain: chain,
             usd: t.usd,
             minTransferUsd: null,
-            reason: "Moving money between chains is not available yet; it stays here",
+            reason: !t.executable
+              ? "No route this engine can run yet; it stays here"
+              : settings.crossChain.enabled && settings.crossChain.autoLanes
+                ? "Moves in the next round of transfers"
+                : "Waits for automatic transfers between chains to be turned on",
           })),
         ],
       });

@@ -56,6 +56,8 @@ const Env = z.object({
   /** Pyth Hermes API key: enables Pyth's US equity feeds as a second reference price source for tokenized stocks. */
   DIVERSIFY_PYTH_API_KEY: z.string().optional(),
   DIVERSIFY_PYTH_URL: z.string().url().optional(),
+  /** Relay API key (relay.link dashboard): optional while /quote/v2 answers without one; raises the quote rate. Never logged. */
+  DIVERSIFY_RELAY_API_KEY: z.string().optional(),
   DIVERSIFY_LOG_LEVEL: z.enum(["trace", "debug", "info", "warn", "error"]).default("info"),
   DIVERSIFY_RPC_ETHEREUM: list.optional(),
   DIVERSIFY_RPC_BSC: list.optional(),
@@ -97,6 +99,7 @@ export interface Config {
   coingeckoApiKey: string | undefined;
   pythApiKey: string | undefined;
   pythUrl: string | undefined;
+  relayApiKey: string | undefined;
   logLevel: string;
   rpc: Record<ChainKey, string[]>;
   /** Which provider settings the environment set (they win over the ones entered in the panel). */
@@ -150,6 +153,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     coingeckoApiKey: e.DIVERSIFY_COINGECKO_API_KEY,
     pythApiKey: e.DIVERSIFY_PYTH_API_KEY,
     pythUrl: e.DIVERSIFY_PYTH_URL,
+    relayApiKey: e.DIVERSIFY_RELAY_API_KEY,
     logLevel: e.DIVERSIFY_LOG_LEVEL,
     vaultFactory: {
       ethereum: e.DIVERSIFY_VAULT_FACTORY_ETHEREUM,
