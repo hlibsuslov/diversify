@@ -100,3 +100,32 @@ test("Review marks the steps with an error, and Fix opens the step and focuses i
   await expect(picker).toHaveAttribute("aria-invalid", "true");
   await expect(page.getByText(t("strategies.dialog.created"))).toBeHidden();
 });
+
+test("a double click on Next: Review stops on Review and creates nothing", async ({ page }) => {
+  const dialog = await openNew(page);
+  await dialog
+    .getByRole("navigation", { name: t("strategies.form.sections") })
+    .locator('button[value="destination"]')
+    .click();
+  await dialog.getByRole("button", { name: next(t("strategies.wizard.review")) }).dblclick();
+  await expect(position(dialog, 6)).toBeVisible();
+  await expect(dialog.getByRole("list", { name: t("strategies.wizard.review") })).toContainText(t("strategies.errors.basket"));
+  await expect(page.getByText(t("strategies.dialog.created"))).toBeHidden();
+});
+
+test("discarding the draft on Review keeps the errors of the empty form in sight", async ({ page }) => {
+  const dialog = await openNew(page);
+  await dialog.getByRole("textbox", { name: t("strategies.advanced.name") }).fill("E2E discard");
+  await dialog
+    .getByRole("navigation", { name: t("strategies.form.sections") })
+    .locator('button[value="review"]')
+    .click();
+  await dialog.getByRole("button", { name: t("drafts.discard"), exact: true }).click();
+  await page
+    .getByRole("alertdialog")
+    .getByRole("button", { name: t("drafts.discard") })
+    .click();
+  const review = dialog.getByRole("list", { name: t("strategies.wizard.review") });
+  await expect(review).not.toContainText("E2E discard");
+  await expect(review).toContainText(t("strategies.errors.basket"));
+});

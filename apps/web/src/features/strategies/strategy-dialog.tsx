@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { type MouseEvent, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeftIcon, ArrowRightIcon, CheckIcon, CircleAlertIcon, InfoIcon } from "lucide-react";
 import { formatUsd } from "@/lib/format";
 import { toast } from "sonner";
@@ -256,7 +256,8 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
     autosave.clear();
     setDraft(baseline);
     setTouched(new Set());
-    setAttempted(false);
+    // Review shows every error, the empty form's too.
+    setAttempted(settingsSection === "review");
     setRestored(false);
     setOffer(null);
     setFormError(null);
@@ -361,6 +362,14 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
   const walk = (section: StrategySettingsSection) => {
     focusStep.current = section;
     openSection(section);
+  };
+  /**
+   * Back and Next swap into Close and Create in the same place: the second click of a double click would close the window or
+   * create the strategy without its review, so a new strategy's footer takes single clicks only.
+   */
+  const single = (action: () => void) => (event: MouseEvent) => {
+    if (!saved && event.detail > 1) return;
+    action();
   };
 
   // A kept draft survives closing: only an edit the browser could not keep asks first.
@@ -473,22 +482,22 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
               }
             >
               {step?.back ? (
-                <Button variant="outline" onClick={() => step.back && walk(step.back)}>
+                <Button variant="outline" onClick={single(() => step.back && walk(step.back))}>
                   <ArrowLeftIcon data-icon="inline-start" />
                   {t("strategies.wizard.back")}
                 </Button>
               ) : (
-                <Button variant={saved ? "ghost" : "outline"} onClick={requestClose}>
+                <Button variant={saved ? "ghost" : "outline"} onClick={single(requestClose)}>
                   {atRisk ? t("common.cancel") : t("common.close")}
                 </Button>
               )}
               {step?.next ? (
-                <Button onClick={() => step.next && walk(step.next)}>
+                <Button onClick={single(() => step.next && walk(step.next))}>
                   {t("strategies.form.next", { section: t(sectionLabel(step.next, true)) })}
                   <ArrowRightIcon data-icon="inline-end" />
                 </Button>
               ) : (
-                <Button onClick={() => void submit()} loading={pending} disabled={Boolean(saved) && !dirty}>
+                <Button onClick={single(() => void submit())} loading={pending} disabled={Boolean(saved) && !dirty}>
                   {saved ? t("strategies.dialog.saveChanges") : t("strategies.dialog.create")}
                 </Button>
               )}
