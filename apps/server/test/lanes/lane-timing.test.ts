@@ -3,12 +3,13 @@ import { listBridgeOps } from "../../src/db/bridge-store.ts";
 import { LaneFunder } from "../../src/engine/lane-funder.ts";
 import { LANE_FUNDING_LEAD_MS } from "../../src/engine/lanes.ts";
 import { planDeposit } from "../../src/engine/planner.ts";
-import { depositOf } from "./rig.ts";
+import { depositOf, stable } from "./rig.ts";
 import { FakeRelay, ethUsdc, laneWorld, usd, type LaneWorld } from "./funder-rig.ts";
 
 /**
- * When the lane funder moves money owed to a lane: at once for a strategy that spends deposits as they come, and for a scheduled
- * strategy shortly before the lane's next scheduled buy, so deposits pile up and travel in one transfer, right before they are needed.
+ * When the lane funder moves money owed to a lane: at once for a strategy that spends deposits as they come, for a scheduled
+ * strategy shortly before the lane's next scheduled buy, and for a threshold strategy once the lane's pot plus what is owed to it
+ * reaches its minimum batch: deposits pile up and travel in one transfer, right before they are needed.
  */
 
 const at = (iso: string) => Date.parse(`${iso}:00.000Z`);
@@ -34,6 +35,7 @@ const funderOf = (allowLive = true) =>
     bus: w.rig.app.bus,
     config: { allowLive },
     relay,
+    scheduler: w.rig.app.scheduler,
     now: () => clock.now,
   });
 
@@ -151,15 +153,108 @@ describe("a strategy on an interval", () => {
   });
 });
 
-describe("a strategy with no clock", () => {
-  it("moves as soon as the limit allows when it buys once a pot is big enough: nothing says when that is", async () => {
-    schedule({ mode: "threshold", minBatchUsd: 50 });
+describe("a strategy that buys once a pot is big enough (threshold)", () => {
+  const owedTo = () =>
+    store()
+      .openCredits(w.strategy.id)
+      .filter((c) => c.reservedForLane === "bsc");
+  /** Money in the BNB Smart Chain lane's own pot (the stub prices stablecoins at amount / 1e6 on every chain). */
+  const potOnBsc = (usdAmount: number, over: { simulated?: boolean } = {}) =>
+    store().addCredit({
+      strategyId: w.strategy.id,
+      walletId: w.bsc.id,
+      depositId: null,
+      asset: stable("bsc", "USDT"),
+      amount: usd(usdAmount).toString(),
+      transferredFrom: `t-pot-${usdAmount}-${over.simulated ? "paper" : "live"}`,
+      simulated: over.simulated ?? false,
+    });
+  const minBatch = (scheduleMin: number, strategyMin: number | null = null) => {
+    schedule({ mode: "threshold", minBatchUsd: scheduleMin });
+    store().db.prepare("UPDATE strategies SET config = json_set(config, '$.minBatchUsd', ?) WHERE id = ?").run(strategyMin, w.strategy.id);
+  };
+
+  it("keeps what is owed where it landed while the lane's pot plus what is owed is below the minimum batch, and asks Relay for nothing", async () => {
+    minBatch(50);
+    deposit(40); // $16 owed
+    const [r] = await funderOf().tick();
+    expect(r).toMatchObject({ outcome: "waiting" });
+    expect(r && "reason" in r && r.reason).toBe("Moves when the lane's pot reaches $50.00");
+    expect(relay.asked).toHaveLength(0);
+    expect(ops()).toHaveLength(0);
+    expect(owedTo()).toHaveLength(1);
+  });
+
+  it("counts the lane's own pot: moves once pot and debt together reach the minimum batch, not a cent sooner", async () => {
+    minBatch(50);
     deposit(40);
+    potOnBsc(33.99);
+    expect(await funderOf().tick()).toMatchObject([{ outcome: "waiting" }]);
+    potOnBsc(0.01);
+    expect(await funderOf().tick()).toMatchObject([{ outcome: "started", paper: false }]);
+    expect(ops().map((o) => o.amount)).toEqual([usd(16).toString()]);
+  });
+
+  it("holds the lane to the larger of the schedule's minimum and the strategy's own", async () => {
+    minBatch(14, 50);
+    deposit(40);
+    expect(await funderOf().tick()).toMatchObject([{ outcome: "waiting" }]);
+    minBatch(14, 10);
     expect(await funderOf().tick()).toMatchObject([{ outcome: "started" }]);
+  });
+
+  it("adds up everything owed to the lane, from every coin it sits in: they move together", async () => {
+    minBatch(30);
+    deposit(40);
+    planDeposit(store(), w.eth, depositOf(w.rig.app, w.eth, stable("ethereum", "USDT"), usd(50)));
+    // $16 in one coin, $20 in the other: alone neither reaches $30, together they do.
+    const results = await funderOf().tick();
+    expect(results).toMatchObject([{ outcome: "started" }, { outcome: "started" }]);
+    expect(ops()).toHaveLength(2);
+  });
+
+  it("keeps real money and paper apart: test money's debt doesn't count the real pot", async () => {
+    minBatch(50);
+    potOnBsc(34);
+    planDeposit(store(), w.eth, depositOf(w.rig.app, w.eth, ethUsdc(), usd(40), { simulated: true }));
+    const [r] = await funderOf().tick();
+    expect(r).toMatchObject({ outcome: "waiting" });
+    expect(r && "reason" in r && r.reason).toBe("Moves when the lane's pot reaches $50.00");
+    potOnBsc(34, { simulated: true });
+    expect(await funderOf().tick()).toMatchObject([{ outcome: "started", paper: true }]);
+  });
+
+  it("still holds to the smallest transfer the fee limit allows once the pot is there", async () => {
+    minBatch(50);
+    deposit(10); // $4 owed, far below what moves within the limit
+    potOnBsc(46);
+    const [r] = await funderOf().tick();
+    expect(r).toMatchObject({ outcome: "waiting" });
+    expect(r && "reason" in r && r.reason).toMatch(/Waits until \$/);
+    expect(relay.asked).toHaveLength(0);
   });
 });
 
 describe("what the strategy's state says of money owed to a lane", () => {
+  it("says a threshold lane gets its money when its pot reaches the minimum batch, and after that that it moves in the next round", async () => {
+    schedule({ mode: "threshold", minBatchUsd: 50 });
+    deposit(40);
+    const reason = async () => {
+      const res = await w.rig.call<{ state: { lanes: { chain: string; owed: { reason: string }[] }[] } }>("GET", `/api/strategies/${w.strategy.id}`);
+      return res.body.state.lanes.find((l) => l.chain === "bsc")?.owed[0]?.reason;
+    };
+    expect(await reason()).toBe("Moves when the lane's pot reaches $50.00");
+    store().addCredit({
+      strategyId: w.strategy.id,
+      walletId: w.bsc.id,
+      depositId: null,
+      asset: stable("bsc", "USDT"),
+      amount: usd(34).toString(),
+      transferredFrom: "t-pot",
+    });
+    expect(await reason()).toBe("Moves in the next round of transfers");
+  });
+
   it("says it moves shortly before the lane's next buy, and after that that it moves in the next round", async () => {
     schedule({ mode: "interval", every: "day", atUtc: "12:00", weekday: 1 });
     vi.useFakeTimers({ toFake: ["Date"] });

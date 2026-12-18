@@ -36,7 +36,16 @@ beforeEach(async () => {
   relay = new FakeRelay();
   relay.now = () => clock.now;
   vault = { unlocked: true };
-  funder = new LaneFunder({ store: store(), chains: w.rig.app.chains, vault, bus: w.rig.app.bus, config: { allowLive: true }, relay, now: () => clock.now });
+  funder = new LaneFunder({
+    store: store(),
+    chains: w.rig.app.chains,
+    scheduler: w.rig.app.scheduler,
+    vault,
+    bus: w.rig.app.bus,
+    config: { allowLive: true },
+    relay,
+    now: () => clock.now,
+  });
 });
 afterEach(() => w.rig.close());
 
@@ -69,6 +78,7 @@ describe("when a lane transfer may start", () => {
     const offline = new LaneFunder({
       store: store(),
       chains: w.rig.app.chains,
+      scheduler: w.rig.app.scheduler,
       vault,
       bus: w.rig.app.bus,
       config: { allowLive: false },
@@ -88,7 +98,16 @@ describe("the stablecoin share of a deposit", () => {
       { token: BSC_TOKEN, weightBps: 4_000, chain: "bsc" },
       { token: "cash", weightBps: 2_000 },
     ]);
-    funder = new LaneFunder({ store: store(), chains: w.rig.app.chains, vault, bus: w.rig.app.bus, config: { allowLive: true }, relay, now: () => clock.now });
+    funder = new LaneFunder({
+      store: store(),
+      chains: w.rig.app.chains,
+      scheduler: w.rig.app.scheduler,
+      vault,
+      bus: w.rig.app.bus,
+      config: { allowLive: true },
+      relay,
+      now: () => clock.now,
+    });
     // BNB Smart Chain's stablecoins have 18 decimals.
     const hundred = 100n * 10n ** 18n;
     planDeposit(store(), w.bsc, depositOf(w.rig.app, w.bsc, stable("bsc", "USDT"), hundred));

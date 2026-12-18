@@ -14,8 +14,8 @@ import { LANE_START_DEADLINE_MS } from "./bridge.ts";
 import { setAsideDust } from "./dust.ts";
 import type { EventBus } from "./events.ts";
 import { releaseHeldDeposits } from "./lane-holds.ts";
-import { fundingWaitsFor, laneView, releaseStrandedReservations, strategyChains } from "./lanes.ts";
-import { utcMinute } from "./market-hours.ts";
+import { fundingWaitsFor, fundingWaitsForPot, laneView, nextBuyReason, potReason, releaseStrandedReservations, strategyChains } from "./lanes.ts";
+import type { BatchScheduler } from "./scheduler.ts";
 
 /**
  * The lane funder (docs/CHAIN_LANES.md, phase 4): the loop that moves money a deposit owes to another chain of the same strategy.
@@ -51,10 +51,15 @@ export interface LaneFunderDeps {
   bus: Pick<EventBus, "log" | "logThrottled">;
   config: Pick<Config, "allowLive">;
   relay: LaneQuoter;
+  /** What a lane's pot is worth (the scheduler's own reading), to tell when a threshold lane needs money. */
+  scheduler: Pick<BatchScheduler, "potUsd">;
   /** Called after a live transfer was made, to wake the stepper. */
   onStarted?: () => void;
   now?: () => number;
 }
+
+/** One lane's money of one kind: a destination lane, real or test. */
+const laneKeyOf = (g: Pick<Group, "toChain" | "simulated">): string => `${g.toChain}|${g.simulated ? "paper" : "live"}`;
 
 export type FunderOutcome =
   | { group: string; outcome: "started"; opId: string; paper: boolean }
@@ -89,6 +94,12 @@ export function policyHashOf(cc: CrossChainSettings, mode: "live" | "paper"): st
 }
 
 class Refused extends Error {}
+
+/** A stablecoin amount in USD at face value, as every sum of the funder is read (the quote and its checks decide what moving it costs). */
+function stableUsd(chain: ChainKey, asset: string, amount: bigint | string): number | null {
+  const stable = isRelayChain(chain) ? relayStable(chain, asset) : null;
+  return stable ? Number(amount) / 10 ** stable.decimals : null;
+}
 
 export interface StartLaneTransfer {
   strategyId: string;
@@ -364,11 +375,22 @@ export class LaneFunder {
         continue;
       }
       const chains = strategyChains(this.store, strategy);
-      for (const group of this.groupsOf(strategy)) {
+      const groups = this.groupsOf(strategy);
+      let short: Map<string, number>;
+      try {
+        short = await this.potShortfalls(strategy, lanes, groups);
+      } catch (err) {
+        // A threshold lane's need can't be told: nothing of this strategy moves before it can.
+        this.deps.bus.logThrottled("lanes.pot", 60_000, "warn", "lanes.funder", `Reading a lane's pot failed: ${errorMessage(err)}`, {
+          strategyId: strategy.id,
+        });
+        continue;
+      }
+      for (const group of groups) {
         // Never pay to bring money to a chain with no tokens left (the credits are freed on the next pass).
         if (!chains.includes(group.toChain)) continue;
         try {
-          out.push(await this.fund(strategy, lanes, group));
+          out.push(await this.fund(strategy, lanes, group, short.get(laneKeyOf(group)) ?? null));
         } catch (err) {
           this.deps.bus.logThrottled(`lanes.fund:${group.key}`, 60_000, "warn", "lanes.funder", `Lane transfer failed to start: ${errorMessage(err)}`, {
             strategyId: strategy.id,
@@ -391,9 +413,33 @@ export class LaneFunder {
       if (!c.reservedForLane || c.reservedForLane === CASH || !c.depositId || seen.has(c.depositId)) continue;
       seen.add(c.depositId);
       const d = this.store.getDeposit(c.depositId);
-      const stable = d && isRelayChain(d.chain) ? relayStable(d.chain, d.asset) : null;
-      if (d) setAsideDust(this.store, this.deps.bus, s, d.id, d.usdValue ?? (stable ? Number(d.amount) / 10 ** stable.decimals : null));
+      if (d) setAsideDust(this.store, this.deps.bus, s, d.id, d.usdValue ?? stableUsd(d.chain, d.asset, d.amount));
     }
+  }
+
+  /**
+   * For each destination lane on a threshold schedule (real money and test money apart): the minimum batch its pot plus everything
+   * owed to it, from every wallet and coin of the strategy, still falls short of. Read once before any transfer starts, so the groups
+   * of one lane are judged on the same sum and move together.
+   */
+  private async potShortfalls(s: StrategyRow, lanes: { chain: ChainKey; walletId: string }[], groups: Group[]): Promise<Map<string, number>> {
+    const owed = new Map<string, { toChain: ChainKey; simulated: boolean; usd: number }>();
+    for (const g of groups) {
+      const chain = this.store.getWallet(g.walletId)?.chain;
+      const row = owed.get(laneKeyOf(g)) ?? { toChain: g.toChain, simulated: g.simulated, usd: 0 };
+      row.usd += (chain ? stableUsd(chain, g.asset, g.amount) : null) ?? 0;
+      owed.set(laneKeyOf(g), row);
+    }
+    const out = new Map<string, number>();
+    for (const [key, o] of owed) {
+      const lane = lanes.find((l) => l.chain === o.toChain);
+      const view = lane ? laneView(s, lane) : null;
+      if (view?.schedule.mode !== "threshold") continue;
+      // No price for the pot counts as an empty one: money never moves earlier than it is known to be needed.
+      const min = fundingWaitsForPot(view, (await this.deps.scheduler.potUsd(view, o.simulated)) ?? 0, o.usd);
+      if (min !== null) out.set(key, min);
+    }
+    return out;
   }
 
   /** The credits owed to other lanes, per (source wallet, coin, destination lane, real or simulated): the money one transfer moves. */
@@ -426,7 +472,7 @@ export class LaneFunder {
     return { group: g.key, outcome, reason };
   }
 
-  private async fund(s: StrategyRow, lanes: { chain: ChainKey; walletId: string }[], g: Group): Promise<FunderOutcome> {
+  private async fund(s: StrategyRow, lanes: { chain: ChainKey; walletId: string }[], g: Group, potShortfall: number | null): Promise<FunderOutcome> {
     // A group that was refused is asked again later, or at once when more money joined it (a bigger sum costs a smaller share).
     const waiting = this.retry.get(g.key);
     if (waiting && waiting.at > this.now() && waiting.amount === g.amount) return { group: g.key, outcome: "waiting", reason: "Waiting before asking again" };
@@ -450,11 +496,13 @@ export class LaneFunder {
     const blocked = startBlocker(this.store, this.deps.config, this.deps.vault, paper);
     if (blocked) return { group: g.key, outcome: "blocked", reason: blocked };
 
-    // Money moves only when it is needed: a lane on a schedule can't spend it before its next buy, so it waits where it landed, grows
-    // with the next deposits, and travels in one transfer shortly before that buy. A strategy that spends deposits as they come needs
-    // it now. Paper does the same: it rehearses what would happen. Nobody is asked for a quote while it waits.
+    // Money moves only when it is needed: a lane on a schedule can't spend it before its next buy, a threshold lane not before its pot
+    // reaches the minimum batch, so it waits where it landed, grows with the next deposits, and travels in one transfer when it is
+    // needed. A strategy that spends deposits as they come needs it now. Paper does the same: it rehearses what would happen. Nobody
+    // is asked for a quote while it waits.
     const nextBuy = destLane ? fundingWaitsFor(this.store, laneView(s, destLane), this.now()) : null;
-    if (nextBuy) return { group: g.key, outcome: "waiting", reason: `Moves shortly before the lane's next buy, ${utcMinute(nextBuy)} UTC` };
+    if (nextBuy) return { group: g.key, outcome: "waiting", reason: nextBuyReason(nextBuy) };
+    if (potShortfall !== null) return { group: g.key, outcome: "waiting", reason: potReason(potShortfall) };
 
     // The model decides only whether it is time to ask (is the sum above the smallest transfer the limit allows); the quote decides.
     const usd = Number(g.amount) / 10 ** stable.decimals;

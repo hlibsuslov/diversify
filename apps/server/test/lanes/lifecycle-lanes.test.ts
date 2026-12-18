@@ -25,7 +25,15 @@ async function started() {
 beforeEach(async () => {
   w = await laneWorld();
   relay = new FakeRelay();
-  funder = new LaneFunder({ store: store(), chains: w.rig.app.chains, vault: { unlocked: true }, bus: w.rig.app.bus, config: { allowLive: true }, relay });
+  funder = new LaneFunder({
+    store: store(),
+    chains: w.rig.app.chains,
+    scheduler: w.rig.app.scheduler,
+    vault: { unlocked: true },
+    bus: w.rig.app.bus,
+    config: { allowLive: true },
+    relay,
+  });
 });
 afterEach(() => w.rig.close());
 

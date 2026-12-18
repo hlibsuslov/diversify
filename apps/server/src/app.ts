@@ -139,7 +139,7 @@ export async function createApp(config: Config, opts: { dbPath?: string; liquidi
     ...opts.liquidity,
   });
 
-  const laneFunder = new LaneFunder({ store, chains, vault, bus, config, relay, onStarted: () => void bridge.tick() });
+  const laneFunder = new LaneFunder({ store, chains, vault, bus, config, relay, scheduler, onStarted: () => void bridge.tick() });
 
   const timers: NodeJS.Timeout[] = [];
   const app: App = {

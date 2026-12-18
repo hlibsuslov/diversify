@@ -24,7 +24,15 @@ async function boot(items?: Parameters<typeof laneWorld>[0]) {
   w = await laneWorld(items);
   store().db.prepare("UPDATE strategies SET config = json_set(config, '$.minDepositUsd', ?) WHERE id = ?").run(MIN, w.strategy.id);
   relay = new FakeRelay();
-  funder = new LaneFunder({ store: store(), chains: w.rig.app.chains, vault: { unlocked: true }, bus: w.rig.app.bus, config: { allowLive: true }, relay });
+  funder = new LaneFunder({
+    store: store(),
+    chains: w.rig.app.chains,
+    scheduler: w.rig.app.scheduler,
+    vault: { unlocked: true },
+    bus: w.rig.app.bus,
+    config: { allowLive: true },
+    relay,
+  });
 }
 const deposit = (amount: number, opts: { usdValue?: number } = {}) => {
   const d = depositOf(w.rig.app, w.eth, ethUsdc(), usd(amount), opts.usdValue === undefined ? {} : { usdValue: opts.usdValue });
@@ -66,6 +74,7 @@ describe("a deposit below minDepositUsd, on a strategy with lanes", () => {
     const offline = new LaneFunder({
       store: store(),
       chains: w.rig.app.chains,
+      scheduler: w.rig.app.scheduler,
       vault: { unlocked: true },
       bus: w.rig.app.bus,
       config: { allowLive: false },

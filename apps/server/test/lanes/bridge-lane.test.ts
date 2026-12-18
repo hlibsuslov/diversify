@@ -91,7 +91,16 @@ beforeEach(async () => {
   relay.now = () => clock.now;
   eth = new FakeChain();
   bsc = new FakeChain();
-  funder = new LaneFunder({ store: store(), chains: w.rig.app.chains, vault, bus: w.rig.app.bus, config, relay, now: () => clock.now });
+  funder = new LaneFunder({
+    store: store(),
+    chains: w.rig.app.chains,
+    scheduler: w.rig.app.scheduler,
+    vault,
+    bus: w.rig.app.bus,
+    config,
+    relay,
+    now: () => clock.now,
+  });
   engine = makeEngine();
 });
 afterEach(() => w.rig.close());

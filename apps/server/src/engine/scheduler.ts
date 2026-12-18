@@ -16,7 +16,7 @@ import { plannedTransfers } from "./delivery.ts";
 import { stockLegWaits, utcMinute } from "./market-hours.ts";
 import { stockWindow } from "./pricing-policy.ts";
 import { stockWaits } from "./stock-waits.ts";
-import { cooldownKey, cooldownKeysOf, isRemoteLane, laneBasket, laneKey, laneView, laneViews, nextRunOf, refreshLane } from "./lanes.ts";
+import { cooldownKey, cooldownKeysOf, isRemoteLane, laneBasket, laneKey, laneView, laneViews, minBatchOf, nextRunOf, refreshLane } from "./lanes.ts";
 import { readOwed, writeOwed } from "./owed.ts";
 import { finishClosing } from "./lifecycle.ts";
 import { allocationFingerprint, configFingerprint, staleReservations } from "./replan.ts";
@@ -357,12 +357,12 @@ export class BatchScheduler {
     };
   }
 
-  /** USD of the pot's real money (null without a price for every asset of it; 0 when empty). */
-  async potUsd(strategy: StrategyRow): Promise<number | null> {
+  /** USD of the pot's real money, or of its test money (`simulated`): null without a price for every asset of it; 0 when empty. */
+  async potUsd(strategy: StrategyRow, simulated = false): Promise<number | null> {
     const s = this.primaryLane(strategy);
-    const real = this.potCredits(s).filter((c) => !c.simulated);
-    if (real.length === 0) return 0;
-    return (await this.potOf(s, real, false)).usd;
+    const credits = this.potCredits(s).filter((c) => c.simulated === simulated);
+    if (credits.length === 0) return 0;
+    return (await this.potOf(s, credits, simulated)).usd;
   }
 
   state(s: StrategyRow): Omit<StrategyState, "pot" | "potUsd" | "lanes"> {
@@ -637,7 +637,7 @@ export class BatchScheduler {
     if (!force) {
       const next = nextRunOf(this.store, s);
       if (next && next > new Date()) return `Next run ${next.toISOString().slice(0, 16).replace("T", " ")} UTC`;
-      const min = s.schedule.mode === "threshold" ? Math.max(s.schedule.minBatchUsd, s.minBatchUsd ?? 0) : s.minBatchUsd;
+      const min = minBatchOf(s);
       if (min !== null && min > 0) {
         if (usd === null) return "Waiting for a USD price to check the minimum batch";
         if (usd < min) return `Accumulating: ${potLabel} of $${min.toFixed(2)}`;

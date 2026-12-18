@@ -33,7 +33,6 @@ import {
   StrategyFundResult,
   StrategyInput,
   toFloat,
-  utcMinute,
   type BasketDiff,
   type BasketItem,
   type LaneOwed,
@@ -61,7 +60,17 @@ import { basketKeepsCash, basketTokens, creditMissedDeposits } from "../engine/p
 import type { BatchPlan, RunForce } from "../engine/scheduler.ts";
 import { addressBook, inAddressBook } from "../engine/address-book.ts";
 import { ensureLaneWallets, LANE_WALLET_STATUS, LaneWalletError } from "../engine/lane-wallets.ts";
-import { fundingWaitsFor, isRemoteLane, laneView, laneViews, releaseStrandedReservations, strategyChains } from "../engine/lanes.ts";
+import {
+  fundingWaitsFor,
+  fundingWaitsForPot,
+  isRemoteLane,
+  laneView,
+  laneViews,
+  nextBuyReason,
+  potReason,
+  releaseStrandedReservations,
+  strategyChains,
+} from "../engine/lanes.ts";
 import { isClosed, lifecycleOf } from "../engine/lifecycle.ts";
 import { registerLifecycleRoutes } from "./routes-lifecycle.ts";
 import { planState, registerReplanRoutes, replanAfterChange } from "./routes-replan.ts";
@@ -451,8 +460,12 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
       }
       const maxFeePct = settings.crossChain.maxBridgeFeePct;
       const plan = planOwed([...owed.values()], routes, maxFeePct, undefined, false);
-      // A lane on a schedule is funded shortly before its next buy (lane-funder.ts), not as soon as the limit allows.
-      const nextBuy = lane ? fundingWaitsFor(app.store, laneView(s, lane), Date.now()) : null;
+      // A lane is funded when it needs the money (lane-funder.ts), not as soon as the limit allows: shortly before its next buy on a
+      // schedule, once its pot and what is owed to it reach the minimum batch on a threshold.
+      const view = lane ? laneView(s, lane) : null;
+      const nextBuy = view ? fundingWaitsFor(app.store, view, Date.now()) : null;
+      const owedUsd = [...owed.values()].reduce((sum, o) => sum + o.usd, 0);
+      const potShortfall = view ? fundingWaitsForPot(view, usd ?? 0, owedUsd) : null;
       out.push({
         chain,
         potUsd: usd,
@@ -469,8 +482,10 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
               ? "No route this engine can run yet; it stays here"
               : settings.crossChain.enabled && settings.crossChain.autoLanes
                 ? nextBuy
-                  ? `Moves shortly before the lane's next buy, ${utcMinute(nextBuy)} UTC`
-                  : "Moves in the next round of transfers"
+                  ? nextBuyReason(nextBuy)
+                  : potShortfall !== null
+                    ? potReason(potShortfall)
+                    : "Moves in the next round of transfers"
                 : "Waits for automatic transfers between chains to be turned on",
           })),
         ],

@@ -1,4 +1,4 @@
-import { basketChains, destinationOn, laneCoinAddress, normalizeAsset, StableCoin, subBasket, type Basket, type ChainKey } from "@diversify/shared";
+import { basketChains, destinationOn, laneCoinAddress, normalizeAsset, StableCoin, subBasket, utcMinute, type Basket, type ChainKey } from "@diversify/shared";
 import type { Store, StrategyRow } from "../db/store.ts";
 import { nextIntervalRun } from "./allocator.ts";
 
@@ -116,6 +116,25 @@ export function nextRunOf(store: Store, s: StrategyRow): Date | null {
 export const LANE_FUNDING_LEAD_MS = 30 * 60_000;
 
 /**
+ * The smallest pot a lane's scheduler spends on its own schedule (planFree): a threshold strategy's minimum batch is the larger of the
+ * schedule's and the strategy's own; any other schedule has the strategy's own, if it set one.
+ */
+export function minBatchOf(s: Pick<StrategyRow, "schedule" | "minBatchUsd">): number | null {
+  return s.schedule.mode === "threshold" ? Math.max(s.schedule.minBatchUsd, s.minBatchUsd ?? 0) : s.minBatchUsd;
+}
+
+/**
+ * A threshold lane buys once its pot reaches its minimum batch, so money owed to it is needed only when the pot and what is owed
+ * together get there. The minimum batch while they still fall short of it; null when the money should move (they reach it, or the
+ * lane's schedule is not a threshold: see fundingWaitsFor for an interval).
+ */
+export function fundingWaitsForPot(lane: Pick<StrategyRow, "schedule" | "minBatchUsd">, potUsd: number, owedUsd: number): number | null {
+  if (lane.schedule.mode !== "threshold") return null;
+  const min = minBatchOf(lane) ?? 0;
+  return potUsd + owedUsd + 1e-9 < min ? min : null;
+}
+
+/**
  * The next scheduled buy of a lane whose owed money should still wait where it landed: now is earlier than the lead time before that
  * buy. Null when the money should move: the lane's strategy spends it as it comes (it is needed now), or the buy is near or overdue.
  */
@@ -123,6 +142,10 @@ export function fundingWaitsFor(store: Store, lane: StrategyRow, nowMs: number):
   const next = nextRunOf(store, lane);
   return next && next.getTime() - LANE_FUNDING_LEAD_MS > nowMs ? next : null;
 }
+
+/** What is said of money owed to a lane that is not needed there yet (the funder's outcome and the strategy's state). */
+export const nextBuyReason = (nextBuy: Date): string => `Moves shortly before the lane's next buy, ${utcMinute(nextBuy)} UTC`;
+export const potReason = (minBatchUsd: number): string => `Moves when the lane's pot reaches $${minBatchUsd.toFixed(2)}`;
 
 /**
  * Where a cooldown is kept. A strategy on one chain has one, under its id as it always did; so does a pause that is about the strategy
