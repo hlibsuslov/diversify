@@ -7,6 +7,7 @@ import {
   type Basket,
   type ChainKey,
   type LaneWait,
+  type Strategy,
   type StrategyLane,
 } from "@diversify/shared";
 
@@ -77,3 +78,22 @@ export function deliveryFamilies(home: ChainKey | undefined, baskets: readonly B
 
 /** The chains of a family as one label: "Ethereum · BNB Smart Chain". */
 export const familyLabel = (f: Pick<DeliveryFamily, "chains">): string => f.chains.map((c) => CHAINS[c].name).join(" · ");
+
+/** One address a forwarding strategy sends to, with the chains it serves ("Ethereum · BNB Smart Chain"; empty on a strategy on one chain). */
+export interface DeliveryTarget {
+  address: string;
+  label: string;
+}
+
+/** Every address a strategy forwards to, its own family's first; none when it holds. */
+export function deliveryTargets(s: Pick<Strategy, "chain" | "lanes" | "destination">): DeliveryTarget[] {
+  const d = s.destination;
+  if (d.mode !== "forward") return [];
+  const chains = s.lanes.length > 0 ? s.lanes.map((l) => l.chain) : [s.chain];
+  const served = (family: AddressFamily | null) => (s.lanes.length > 0 ? familyLabel({ chains: chains.filter((c) => addressFamily(c) === family) }) : "");
+  const others = (["evm", "solana"] as const).flatMap((family) => {
+    const address = d.family?.[family];
+    return address ? [{ address, label: served(family) || (family === "solana" ? "Solana" : "EVM") }] : [];
+  });
+  return [{ address: d.address, label: served(addressFamily(s.chain)) }, ...others];
+}

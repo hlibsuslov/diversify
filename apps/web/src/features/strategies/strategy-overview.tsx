@@ -23,6 +23,7 @@ import { cn } from "@/lib/utils";
 import { BasketHistory } from "./basket-history";
 import { activeBasketOf, BasketMix } from "./basket-mix";
 import { onTargetText, speedWord } from "./holdings-table";
+import { deliveryTargets } from "./lane-model";
 import { LaneState } from "./lane-state";
 import { LastBuys } from "./last-buys";
 import { nextBuyShape, potProgress, strategyActivity } from "./overview-model";
@@ -313,7 +314,11 @@ function DeliveryCard({ strategy }: { strategy: Strategy }) {
         </div>
       </section>
     );
-  const saved = book.data?.find((a) => a.address.toLowerCase() === dest.address.toLowerCase());
+  const targets = deliveryTargets(strategy).map((target) => ({
+    ...target,
+    saved: book.data?.find((a) => a.address.toLowerCase() === target.address.toLowerCase()),
+  }));
+  const [first] = targets;
   return (
     <section aria-label={t("strategies.destination.title")} className={BLOCK}>
       <div className="flex items-center gap-3">
@@ -324,20 +329,36 @@ function DeliveryCard({ strategy }: { strategy: Strategy }) {
         </div>
       </div>
       <dl className="flex flex-col gap-2 text-sm">
-        <div className="flex items-center justify-between gap-3">
-          <dt className="text-muted-foreground">{t("strategies.preview.delivery.recipient")}</dt>
-          <dd className="flex min-w-0 items-center gap-1.5 font-medium">
-            {saved && <DestinationAvatar label={saved.label} icon={saved.icon} size="xs" />}
-            <span className="truncate">{saved?.label ?? shortMiddle(dest.address, 6, 5)}</span>
-          </dd>
-        </div>
-        <div className="flex items-center justify-between gap-3">
-          <dt className="text-muted-foreground">{t("strategies.overview.address")}</dt>
-          <dd className="flex items-center gap-0.5 font-mono text-xs" title={dest.address}>
-            {shortMiddle(dest.address, 6, 5)}
-            <CopyButton value={dest.address} label={t("explorer.copyAddress")} />
-          </dd>
-        </div>
+        {targets.length > 1 ? (
+          // One address per chain family: each row names the chains it serves.
+          targets.map((target) => (
+            <div key={target.address} className="flex items-center justify-between gap-3">
+              <dt className="min-w-0 truncate text-muted-foreground">{target.label}</dt>
+              <dd className="flex min-w-0 items-center gap-1.5 font-medium" title={target.address}>
+                {target.saved && <DestinationAvatar label={target.saved.label} icon={target.saved.icon} size="xs" />}
+                <span className="truncate">{target.saved?.label ?? shortMiddle(target.address, 6, 5)}</span>
+                <CopyButton value={target.address} label={t("explorer.copyAddress")} />
+              </dd>
+            </div>
+          ))
+        ) : (
+          <>
+            <div className="flex items-center justify-between gap-3">
+              <dt className="text-muted-foreground">{t("strategies.preview.delivery.recipient")}</dt>
+              <dd className="flex min-w-0 items-center gap-1.5 font-medium">
+                {first?.saved && <DestinationAvatar label={first.saved.label} icon={first.saved.icon} size="xs" />}
+                <span className="truncate">{first?.saved?.label ?? shortMiddle(dest.address, 6, 5)}</span>
+              </dd>
+            </div>
+            <div className="flex items-center justify-between gap-3">
+              <dt className="text-muted-foreground">{t("strategies.overview.address")}</dt>
+              <dd className="flex items-center gap-0.5 font-mono text-xs" title={dest.address}>
+                {shortMiddle(dest.address, 6, 5)}
+                <CopyButton value={dest.address} label={t("explorer.copyAddress")} />
+              </dd>
+            </div>
+          </>
+        )}
         <div className="flex items-center justify-between gap-3">
           <dt className="text-muted-foreground">{t("strategies.overview.delivery")}</dt>
           <dd className="flex min-w-0 items-center gap-1">

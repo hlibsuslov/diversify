@@ -8,22 +8,30 @@ import { useAddressBook } from "@/hooks/use-address-book";
 import { formatPct, formatUsd, shortMiddle } from "@/lib/format";
 import { useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
+import { deliveryTargets } from "./lane-model";
 import { potProgress } from "./overview-model";
 import { nextBuyText } from "./strategy-card-parts";
 import { idleLabel, potTarget } from "./strategy-state";
 import { Heading } from "./strategy-ui";
 import { scheduleBrief, sourceWords } from "./strategy-words";
 
-function Rule({ label, value, detail, lead }: { label: string; value: string; detail?: string; lead?: ReactNode }) {
+/** `more`: the other values of a rule that has several, as one short mark ("+1") with the full list on hover and for readers. */
+function Rule({ label, value, detail, lead, more }: { label: string; value: string; detail?: string; lead?: ReactNode; more?: string[] }) {
   return (
     <li className="flex min-w-0 flex-col gap-0.5">
       <span className="text-xs text-muted-foreground">{label}</span>
       <span className="flex min-w-0 items-center gap-1.5 text-sm font-medium">
         {lead}
-        <span className="truncate" title={detail ? `${value}. ${detail}` : value}>
+        <span className="truncate" title={[[value, ...(more ?? [])].join(", "), detail].filter(Boolean).join(". ")}>
           {value}
+          {more && more.length > 0 && <span className="sr-only">, {more.join(", ")}</span>}
           {detail && <span className="sr-only">. {detail}</span>}
         </span>
+        {more && more.length > 0 && (
+          <span aria-hidden="true" className="shrink-0 text-xs font-normal text-muted-foreground">
+            +{more.length}
+          </span>
+        )}
       </span>
     </li>
   );
@@ -37,7 +45,10 @@ export function StrategyRules({ strategy: s, className }: { strategy: Strategy; 
   const t = useT();
   const book = useAddressBook();
   const dest = s.destination;
-  const saved = dest.mode === "forward" ? book.data?.find((a) => a.address.toLowerCase() === dest.address.toLowerCase()) : undefined;
+  // A basket across chain families sends each family to its own address: every one is named, the first gives the mark.
+  const sends = deliveryTargets(s).map(({ address }) => ({ address, entry: book.data?.find((a) => a.address.toLowerCase() === address.toLowerCase()) }));
+  const saved = sends[0]?.entry;
+  const named = (x: (typeof sends)[number] | undefined) => (x ? (x.entry?.label ?? shortMiddle(x.address, 6, 5)) : "");
   const feeLimit = formatPct(s.maxFeePct, { digits: Number.isInteger(s.maxFeePct) ? 0 : 1 });
   return (
     <ul aria-label={t("strategies.cards.rules")} className={cn("grid gap-x-6 gap-y-3 @sm:grid-cols-2", className)}>
@@ -49,7 +60,8 @@ export function StrategyRules({ strategy: s, className }: { strategy: Strategy; 
         <Rule
           label={t("strategies.destination.title")}
           lead={saved && <DestinationAvatar label={saved.label} icon={saved.icon} size="xs" />}
-          value={`${t("strategies.destination.sendTo")} ${saved?.label ?? shortMiddle(dest.address, 6, 5)}`}
+          value={`${t("strategies.destination.sendTo")} ${named(sends[0])}`}
+          more={sends.slice(1).map(named)}
           detail={t(`strategies.destination.delivery.summary.${dest.delivery}`)}
         />
       )}

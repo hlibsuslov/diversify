@@ -68,6 +68,7 @@ export function StepDestination({ chain, draft, errors, onChange, families = [] 
               <DestinationPicker
                 id="s-forward"
                 chain={chain}
+                alsoOn={families[0]?.chains.slice(1) ?? []}
                 value={draft.forwardTo}
                 onChange={(forwardTo) => onChange({ forwardTo })}
                 invalid={Boolean(errors.forwardTo)}
