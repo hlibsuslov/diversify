@@ -11,6 +11,14 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 
 ### Added
 
+- **KyberSwap as a second venue on Ethereum and BNB Chain (`settings.venues.kyberswap`, off by default, owner only).** Needs no key
+  (`DIVERSIFY_KYBER_API_KEY` only raises its rate limit). Its prices are read always, beside the on-chain routes, so a market maker's
+  depth shows where the pools are thin (live: TSLAon on BNB Chain at $10k through `pmm-1` while its pools hold a few thousand
+  dollars); a buy goes through it only when the switch is on and it pays at least `minAdvantageBps` more than the pinned route. The
+  transaction is built only for a route that would win, and checked before any signature (`chains/evm/kyber-guard.ts`): the pinned
+  router and executor, the wallet as the only recipient, the exact tokens and amount, no fee, no permit, a floor no lower than ours,
+  nothing but `swap` in canonical encoding; approvals are exact, to the router. A venue that could not answer (429, timeout) now reads
+  "not measured", never "no liquidity". See [docs/ASSET_PLACEMENT.md](docs/ASSET_PLACEMENT.md), "KyberSwap".
 - **Lane funder: a strategy's money moves between its own chains by itself (Relay, USDT and USDC only).** What a deposit owes to
   another chain's lane is summed per wallet and coin, quoted and verified, and moved once the fresh quote costs at most
   *Max bridge fee*; below that it waits and grows with the next deposits. Off until the owner turns on `crossChain.enabled` and the

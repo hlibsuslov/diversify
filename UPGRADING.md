@@ -30,8 +30,9 @@ What changes for a running installation:
 - Money kept for a token stays kept when only fee, priority, slippage or delivery settings change (it used to be freed and spread
   over the basket). Changing the basket or its weights frees it, as before (`pnpm cli replan` previews it).
 - Transfer requests and `/api/whoami` add no table (settings keys `transferreq:<id>`); approving one is the owner's only.
-- Execution venues are **off**: `settings.venues.jupiterOrder` and `settings.venues.uniswapApi` stay disabled until the owner turns
-  them on; buys keep the routes they used.
+- Execution venues are **off**: `settings.venues.jupiterOrder`, `settings.venues.uniswapApi` and `settings.venues.kyberswap` stay disabled
+  until the owner turns them on; buys keep the routes they used. KyberSwap's prices are read from the first quote on (no key), as
+  read-only quotes beside the on-chain ones.
 - Stock rules become a pricing policy (`pricingPolicy`), read from the existing `stockRules`: "market hours" is
   `STRICT_MARKET_HOURS`, "any time" is `TWENTY_FOUR_SEVEN_VERIFIED`. Plans stay valid. A strategy saved with "any time" and no
   premium limit keeps saving unchanged; changing its policy or limit then needs a premium limit.

@@ -105,6 +105,41 @@ Measured live on 2026-12-17 (`docs/research/2026-12-17-liquidity.md`): xStocks a
 big wrappers on their home chains are deep to $10k; Ondo on Ethereum only for some names; xStocks on Ethereum and BNB and most
 copies away from home are not buyable at any useful size.
 
+## KyberSwap as a second venue (Ethereum, BNB Chain; 2026-12-18)
+
+Rule 4 asks for an executable quote from any venue; on Ethereum and BNB Chain the pinned routes see only the pools. KyberSwap's
+aggregator also reaches market makers, and its price is read beside the pools' for every token whatever the setting says
+(`venues.kyberswap`, off by default, owner only: a buy goes through it only when it is on and it pays `minAdvantageBps` more than the
+pinned route). With the venue off a Kyber price is an alternative in tradability (not executable); with it on, the buy is the better
+of the two, and that quote is what the profile reads. A Kyber outage (429, timeout) is "not measured", never "no liquidity".
+
+Live on 2026-12-18 (~13:00 UTC, `GET /{chain}/api/v1/routes`, no key; fixtures in `apps/server/test/fixtures/kyber`):
+
+| Swap | Kyber output | Through |
+|---|---|---|
+| $10,000 USDT to TSLAon, BNB Chain (pools hold ~$3.9k) | 26.68 TSLAon, $9,962 by Kyber's price (0.2% under) | `lunarbase`, `pmm-1` (RFQ) |
+| $10,000 USDC to TSLAon, Ethereum (pools ~$6.4M) | 26.34 TSLAon, $9,840 by Kyber's price (1.6% under) | `wilbrr-prop`, `community-v3` |
+
+What is pinned, and how it was verified (all 2026-12-18): the router `0x6131B5fae19EA4f9D964eAc0408E4408b66337b5`, the same on both chains,
+is the `routerAddress` of every live `/routes` and `/route/build` answer on both; `eth_getCode` on publicnode's Ethereum and BSC RPCs
+returns code; its source (MetaAggregationRouterV2, solc 0.8.9) is a full match on Sourcify (`sourcify.dev/server/v2/contract/{1,56}/0x6131…37b5`),
+from which the `swap` entry point and its checks were read. The executor it calls, `0x8F10B468b06c6FD214B65F87778827F7D113f996`
+(also on both), is the one in every live build; it has code on both chains but **no published source**, and the router's `isWhitelist` is
+false for it (`swap`, unlike `swapGeneric`, does not read that list), so that pin rests on the API's answers alone. A new executor is refused
+until added in `kyber-guard.ts`.
+
+The guard (`chains/evm/kyber-guard.ts`), before the quote is offered and again before building: `to` is the pinned router, value is the
+amount for the native coin and 0 otherwise; the calldata is exactly `swap` in canonical encoding (any other selector, and bytes the decoder
+does not read, are refused); the executor is pinned and `approveTarget` empty; `srcToken`, `dstToken` and `amount` are what was asked; the input
+goes to the executor alone; no fee receivers or amounts; `dstReceiver` is the wallet; no permit; flags are 0 or the 512 every live build carries;
+`minReturnAmount` is at least our own floor (the route's output less the strategy's slippage) less one unit of Kyber's rounding. The router itself
+checks the wallet's balance of the output token rises by that floor. Kyber builds nothing for a route that would not win, and no fee or referral
+parameter is ever sent. Limits: 3 requests a second keyless (docs.kyberswap.com, "Rate Limits & Authentication"), spaced 350 ms here, with a
+cool-down after a 429; a key goes as `X-Api-Key` to `https://api.kyberswap.com/swap` (the path was checked: a keyless call there answers 401).
+
+Sources: docs.kyberswap.com/kyberswap-solutions/kyberswap-aggregator/aggregator-api-specification/evm-swaps; docs.kyberswap.com/developer-guide/start-here/rate-limits-and-client-id;
+Sourcify v2 contract lookups above; live probes of 2026-12-18. Bought assets stay on the chain they were bought on (Money rule 3): nothing here moves money between chains.
+
 ## The panel (design, phase 2 of `CHAIN_LANES.md`)
 
 Asset-first picker in the basket editor; the network picker goes away for multi-chain baskets.
