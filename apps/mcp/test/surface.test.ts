@@ -90,6 +90,25 @@ describe("tool errors carry the public code", () => {
   });
 });
 
+describe("a write that may have gone through", () => {
+  it("is never offered as a retry: the agent reads the state first", async () => {
+    const { client } = await connectServer({
+      "GET /api/strategies/s1": { body: strategyFixture() },
+      "POST /api/strategies/s1/run-now": { status: 502, raw: "Bad gateway" },
+    });
+    const res = await client.callTool({ name: "run_strategy_now", arguments: { strategyId: "s1", confirm: true } });
+    const error = (res.structuredContent as { error: { retryable: boolean; nextAction: string } }).error;
+    expect(error.retryable).toBe(false);
+    expect(error.nextAction).toMatch(/^It may have gone through\. Do not call it again/);
+  });
+
+  it("a read that failed the same way may be retried", async () => {
+    const { client } = await connectServer({ "GET /api/overview": { status: 502, raw: "Bad gateway" } });
+    const res = await client.callTool({ name: "get_overview", arguments: {} });
+    expect((res.structuredContent as { error: { retryable: boolean } }).error.retryable).toBe(true);
+  });
+});
+
 describe("resources and prompts", () => {
   it("serve the error-code catalog, one code, the strategies and the baskets", async () => {
     const { client } = await connectServer({

@@ -139,7 +139,10 @@ describe("lane transfers", () => {
     const { client } = await connectServer(routes);
     const all = await client.callTool({ name: "list_lane_transfers", arguments: {} });
     expect((all.structuredContent as { transfers: Array<{ id: string }> }).transfers.map((t) => t.id)).toEqual(["br1", "br0"]);
-    const open = await client.callTool({ name: "list_lane_transfers", arguments: { openOnly: true, kind: "lane", strategyId: "s1" } });
+    const { client: c2, calls } = await connectServer(routes);
+    const open = await c2.callTool({ name: "list_lane_transfers", arguments: { openOnly: true, kind: "lane", strategyId: "s1" } });
+    // The server filters before its row cap; the same filters apply here too, for a server that ignores them.
+    expect(calls[0]?.query).toEqual({ open: "true", strategyId: "s1" });
     const data = open.structuredContent as { total: number; transfers: Array<{ id: string; waitingForOwner: boolean; dvfCode: string }> };
     expect(data.total).toBe(1);
     expect(data.transfers[0]).toMatchObject({ id: "br1", waitingForOwner: true, dvfCode: "DVF-BRG-005" });
@@ -298,7 +301,31 @@ describe("strategy views", () => {
           reason: "price moved",
         },
       ],
-      legs: [{ execution, priceUsd: null, delivery: { state: "cancelled", mode: "hold", address: null, label: null, execution: null, reason: "not bought" } }],
+      legs: [
+        { execution, priceUsd: null, delivery: { state: "cancelled", mode: "hold", address: null, label: null, execution: null, reason: "not bought" } },
+        {
+          execution: {
+            ...execution,
+            id: "e2",
+            mode: "paper",
+            status: "confirmed",
+            actualOut: "5000000000000000",
+            outMeasured: false,
+            error: null,
+            dvfCode: null,
+          },
+          priceUsd: 2000,
+          delivery: {
+            state: "delivered",
+            mode: "direct",
+            address: "0x9999999999999999999999999999999999999999",
+            label: null,
+            execution: null,
+            reason: null,
+            measured: false,
+          },
+        },
+      ],
       health: "failed",
     };
     const { client } = await connectServer({
@@ -311,6 +338,8 @@ describe("strategy views", () => {
     expect(data.health).toBe("failed");
     expect(data.legs[0]).toMatchObject({ dvfCode: "DVF-BUY-001", delivery: { state: "cancelled" } });
     expect(textOf(res)).toContain("error DVF-BUY-001: «Deferred: no route»");
+    expect(textOf(res)).toMatch(/- e2 confirmed \(paper\): .* -> at least 5000000000000000 \(raw base units\)/);
+    expect(data.legs[1]).toMatchObject({ mode: "paper", outMeasured: false, delivery: { measured: false } });
     expect(textOf(res), textOf(res)).toContain("- returned 0.001 ETH ($1.00): «price moved»");
   });
 

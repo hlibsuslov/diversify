@@ -65,14 +65,18 @@ export function registerResources(server: McpServer, { api }: Pick<ToolContext, 
   server.registerResource(
     "strategy",
     new ResourceTemplate(`${STRATEGIES_URI}/{id}`, {
-      list: async () => ({
-        resources: (await api.get("/api/strategies", z.array(Strategy))).map((s) => ({
-          uri: `${STRATEGIES_URI}/${encodeURIComponent(s.id)}`,
-          name: s.id,
-          title: s.name.slice(0, 80),
-          mimeType: "application/json",
-        })),
-      }),
+      // An unreachable API must not break resources/list for the rest: the strategies are simply not listed then.
+      list: async () => {
+        const strategies = await api.get("/api/strategies", z.array(Strategy)).catch(() => []);
+        return {
+          resources: strategies.map((s) => ({
+            uri: `${STRATEGIES_URI}/${encodeURIComponent(s.id)}`,
+            name: s.id,
+            title: s.name.slice(0, 80),
+            mimeType: "application/json",
+          })),
+        };
+      },
     }),
     { title: "One strategy", description: `A strategy in full: its configuration and live state. ${UNTRUSTED}`, mimeType: "application/json" },
     async (uri, { id }) => json(uri, await api.get(`/api/strategies/${encodeURIComponent(String(id))}`, Strategy)),

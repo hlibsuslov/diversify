@@ -64,6 +64,9 @@ key may do (`apps/server/src/api/http.ts`): scopes `read` < `control` < `admin`,
   server still decides; hiding only saves the agent a refused call.
 - **Audit**: the server logs every API-key request that is not a read (`apikey.audit`, category security): key id, scope,
   method, path, status. Bodies are not logged (they may carry addresses and amounts the event log doesn't need).
+- **No retry advice for a write that may have gone through**: a timeout, lost connection or 5xx on a non-idempotent write
+  (`run_strategy_now`, `prepare_run`, ...) answers `retryable: false` and "read the state first".
+- **Transfers list filtered on the server** (`GET /api/crosschain/bridges?open=true&strategyId=`), before its 200-row cap.
 - **Agent rules** at the top of the guide resource and in `apps/mcp/README.md` (a test keeps them equal).
 
 Still not covered, deliberately: the activity feed and funding sources (the panel's lists; `list_executions`, `list_deposits` and

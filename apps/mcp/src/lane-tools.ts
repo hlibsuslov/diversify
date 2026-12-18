@@ -187,7 +187,9 @@ export function laneTools(): Tool[] {
       outputSchema: { total: z.number().int(), transfers: z.array(TransferView) },
       annotations: READ_ONLY,
       async run({ strategyId, kind, openOnly, limit }, { api, resolveAssets }) {
-        const all = (await api.get("/api/crosschain/bridges", BridgeOpList)).map(transferView);
+        // The server filters before its row cap (the latest 200), so an old transfer still open is never cut off.
+        const query = { ...(openOnly ? { open: "true" } : {}), ...(strategyId !== undefined ? { strategyId } : {}) };
+        const all = (await api.get("/api/crosschain/bridges", BridgeOpList, { query })).map(transferView);
         const matching = all
           .filter((o) => (strategyId === undefined || o.strategyId === strategyId) && (kind === undefined || o.kind === kind) && (!openOnly || !o.finished))
           .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
