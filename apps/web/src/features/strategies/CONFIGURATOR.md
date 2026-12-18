@@ -21,3 +21,6 @@ Rejected:
 - (b) stepped creation + separate edit view: two layouts to keep in sync, slower for the common edit (one field),
   and a step flow hides the totals until the end; the draft autosave and error focus would need step awareness.
 - The 04a tiles: equal-weight cards for every option flattened the hierarchy and tripled the height on phones.
+
+Update 2026-12 (issue #62): a new strategy now walks numbered steps with a Review step before Create; a saved strategy keeps
+the section rail. See `docs/design/strategy-wizard.md`.

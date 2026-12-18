@@ -1,6 +1,6 @@
 import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "../support/fixtures.ts";
-import { chooseStrategySection } from "../support/app.ts";
+import { chooseStrategySection, createStrategy } from "../support/app.ts";
 import { basketRow } from "../support/basket.ts";
 import { t, tPlural } from "../support/i18n.ts";
 
@@ -59,7 +59,9 @@ test("overview: what each lane holds, what is owed to it and what it waits for; 
 
   // Two owed amounts on one lane say where each comes from; one that never moves says so.
   const bsc = lanes.getByRole("listitem").filter({ has: page.getByText("BNB Chain", { exact: true }) });
-  await expect(bsc).toContainText(t("strategies.lanes.ready"));
+  // Within the fee limit is not "ready to move": it moves when the lane needs it, and the line says when (issue #60).
+  await expect(bsc).toContainText("Moves when the lane's pot reaches $25.00");
+  await expect(bsc).not.toContainText(t("strategies.lanes.ready"));
   await expect(bsc).toContainText(t("strategies.lanes.never"));
   await expect(bsc).toContainText(t("strategies.lanes.from", { coin: "USDT", chain: "Solana" }));
 
@@ -109,7 +111,7 @@ test("next-batch preview: a section per lane, its own chain first, each with its
   await test.step("a lane with nothing to buy shows no size, fee or delivery, only what is owed to it", async () => {
     const bsc = section("BNB Chain");
     await expect(bsc.getByText(t("strategies.preview.nothing"), { exact: true })).toBeVisible();
-    await expect(bsc).toContainText(t("strategies.lanes.ready"));
+    await expect(bsc).toContainText("Moves when the lane's pot reaches $25.00");
     await expect(bsc).toContainText(t("strategies.lanes.never"));
     await expect(bsc).toContainText(t("strategies.lanes.from", { coin: "USDT", chain: "Solana" }));
     await expect(bsc.getByText(t("strategies.preview.size"), { exact: true })).toHaveCount(0);
@@ -260,7 +262,7 @@ test("a new strategy on a basket across chains gets an address for each chain, l
   await page.getByRole("option", { name: "Gold and Visa" }).click();
   await chooseStrategySection(dialog, "destination");
   await pickFamilyAddresses(page, dialog);
-  await dialog.getByRole("button", { name: t("strategies.dialog.create") }).click();
+  await createStrategy(dialog);
 
   const saved = page.getByRole("dialog", { name: "E2E lanes" });
   await expect(saved.getByRole("tab", { name: t("strategies.dialog.tabDeposit") })).toHaveAttribute("aria-selected", "true");

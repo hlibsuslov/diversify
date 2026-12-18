@@ -30,8 +30,14 @@ test("entries sit under day headers, newest day first, with the count of what th
   const days = page.getByRole("main").getByRole("heading", { level: 2 });
   await expect(days.first()).toHaveText(t("activity.today"));
   await expect(page.getByText(/^\d+ operations$/)).toBeVisible();
-  // Older entries get a header of their own further down.
-  await expect.poll(async () => await days.count()).toBeGreaterThan(1);
+  // Older entries get a header of their own further down (past "Show more" once today fills the first page).
+  const more = page.getByRole("button", { name: t("activity.showMore") });
+  await expect
+    .poll(async () => {
+      if ((await days.count()) < 2 && (await more.isVisible())) await more.click();
+      return await days.count();
+    })
+    .toBeGreaterThan(1);
   const second = await days.nth(1).textContent();
   expect(second).not.toBe(t("activity.today"));
 
@@ -142,4 +148,17 @@ test("delivery statuses are centered next to the action menu and share one colum
     expect(Math.abs(a.y + a.height / 2 - (b.y + b.height / 2))).toBeLessThanOrEqual(1);
     expect(Math.abs(a.x + a.width - (c.x + c.width))).toBeLessThanOrEqual(1);
   }
+});
+
+test("a running batch shows bought vs left, how long it runs and what it waits for; a finished one does not", async ({ page }) => {
+  await page.goto("/activity");
+  const running = page.locator('[data-feed-row="batch-batch_act_running"]').getByTestId("batch-progress");
+  await expect(running).toContainText(t("activity.progress.bought", { bought: 2, total: 4 }));
+  await expect(running).toContainText(t("activity.progress.wait.confirming", { symbol: "WIF" }));
+  await expect(running.getByRole("progressbar", { name: t("activity.progress.label") })).toBeVisible();
+  // A stock buy waits for the US session: the line says so and when.
+  const market = page.locator('[data-feed-row="batch-batch_act_market"]').getByTestId("batch-progress");
+  await expect(market).toContainText(t("activity.progress.bought", { bought: 1, total: 3 }));
+  await expect(market).toContainText(/waits for the US market, in \dh/);
+  await expect(page.locator('[data-feed-row="batch-batch_act_delivered"]').getByTestId("batch-progress")).toHaveCount(0);
 });

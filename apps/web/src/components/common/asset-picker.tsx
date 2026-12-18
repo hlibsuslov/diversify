@@ -35,9 +35,12 @@ import { useDebounced } from "@/hooks/use-debounced";
 import { useImportToken, useInfiniteTokens, useToken, useTokensByAddress } from "@/hooks/use-tokens";
 import { formatCompactUsd, formatPct, shortMiddle } from "@/lib/format";
 import { useT } from "@/lib/i18n";
-import { PROVIDER_NAME, stockPremiumPct } from "@/lib/stocks";
+import { issuerName, stockPremiumPct } from "@/lib/stocks";
 import { isThinLiquidity } from "@/lib/token-check";
 import { cn } from "@/lib/utils";
+import { useLiquidityLookup, type LiquidityView, type LookupState } from "@/hooks/use-liquidity";
+import { ChainIcon, ChainLabel } from "./chain-icon";
+import { LiquidityLabel } from "./liquidity-chip";
 import { contractNotes, useNoteLabel } from "./status-badges";
 import { TokenIcon } from "./token-icon";
 import {
@@ -48,6 +51,7 @@ import {
   matchesText,
   nativeMatch,
   optionsOf,
+  pickerGroups,
   PICKER_SECTIONS,
   type PickerEntry,
   type PickerOption,
@@ -58,6 +62,7 @@ import {
   sectionQuery,
   sectionUsesTrust,
   toggleSelection,
+  tokenIssuer,
 } from "./token-picker-model";
 
 /** One token, picked and done; or several, collected and added in one go (a basket). */
@@ -125,7 +130,7 @@ export function AssetPicker(props: AssetPickerProps) {
     <Dialog open={props.open} onOpenChange={props.onOpenChange}>
       <DialogContent
         className={cn(
-          "flex h-[min(42rem,88dvh)] flex-col gap-0 p-0 sm:max-w-xl",
+          "flex h-[min(48rem,90dvh)] flex-col gap-0 p-0 sm:max-w-2xl",
           // A phone gets a sheet from the bottom, as wide as the screen.
           "max-sm:top-auto max-sm:bottom-0 max-sm:left-0 max-sm:h-[92dvh] max-sm:max-w-full max-sm:translate-x-0 max-sm:translate-y-0 max-sm:rounded-b-none",
         )}
@@ -134,8 +139,10 @@ export function AssetPicker(props: AssetPickerProps) {
           searchRef.current?.focus();
         }}
       >
-        <DialogHeader className="gap-0 px-4 pt-3.5 pb-0 pr-14">
+        <DialogHeader className="flex-row items-center gap-2 px-4 pt-3.5 pb-0 pr-14">
           <DialogTitle className="text-sm font-semibold">{props.title}</DialogTitle>
+          {/* The list is this chain's: the basket's own, picked before. Another chain is the engine's to choose (Find an asset). */}
+          <ChainLabel chain={props.chain} size={14} className="text-xs text-muted-foreground" />
           <DialogDescription className="sr-only">{multi ? t("pickers.dialog.description") : t("pickers.dialog.descriptionOne")}</DialogDescription>
         </DialogHeader>
         {props.open && <Picker {...props} searchRef={searchRef} />}
@@ -184,15 +191,25 @@ function Picker({ chain, selection, assetClass, coin, onOpenChange, searchRef }:
   const takenKeys = useMemo(() => new Set(taken.map((a) => assetKey(chain, a))), [taken, chain]);
   const room = selection.mode === "multi" ? selection.room : 1;
 
-  const entries = useMemo(() => {
+  const built = useMemo(() => {
     if (section === "recent") return buildEntries(recentTokens.filter((tk) => matchesText(tk, q)));
     return buildEntries(mainItems, { native }).map((e) => (e.kind === "native" && !e.token ? { ...e, token: nativeToken.data ?? null } : e));
   }, [section, recentTokens, q, mainItems, native, nativeToken.data]);
+  // Everything at once is grouped by kind, what the owner picks first; a quick section is one kind or the owner's own list.
+  const groups = useMemo(() => pickerGroups(built, { section, q }), [section, q, built]);
+  const entries = useMemo(() => groups.flatMap((g) => g.entries), [groups]);
   const hiddenEntries = useMemo(
     () => buildEntries(hiddenItems, { exclude: new Set([...mainItems.map((tk) => assetKey(chain, tk.address)), ...(native ? [native.address] : [])]) }),
     [hiddenItems, mainItems, native, chain],
   );
   const options = useMemo(() => [...optionsOf(entries), ...optionsOf(hiddenEntries)], [entries, hiddenEntries]);
+  // The last measurement of each listed catalog token (the server refuses a request naming one it doesn't have); looking queues nothing.
+  const liquidity = useLiquidityLookup([
+    ...(section === "recent" ? recentTokens : mainItems),
+    ...hiddenItems,
+    // The coin's wrapped token, when the catalog page didn't carry it.
+    ...(native && nativeToken.data ? [nativeToken.data] : []),
+  ]);
   const optionId = (i: number) => `${id}-option-${i}`;
   const indexOf = new Map(options.map((o, i) => [o.key, i]));
   const activeIndex = Math.min(active, options.length - 1);
@@ -424,7 +441,18 @@ function Picker({ chain, selection, assetClass, coin, onOpenChange, searchRef }:
         {main.isError && mainItems.length === 0 && <p className="px-4 py-3 text-sm text-danger">{t("pickers.tokensLoadError")}</p>}
         {empty && !canImport && <p className="px-4 py-8 text-center text-sm text-muted-foreground">{emptyText}</p>}
         <div id={`${id}-list`} role="listbox" aria-multiselectable={multi} aria-label={t("pickers.dialog.list")} className="flex flex-col pb-1">
-          <Entries entries={entries} chain={chain} ranked={ranked} rowProps={rowProps} />
+          {groups.map((g) =>
+            g.kind ? (
+              <div key={g.kind} role="group" aria-labelledby={`${id}-kind-${g.kind}`} className="flex flex-col border-t first:border-t-0">
+                <div id={`${id}-kind-${g.kind}`} className="px-4 pt-2.5 pb-1 text-xs font-medium text-muted-foreground">
+                  {t(`pickers.dialog.kinds.${g.kind}`)}
+                </div>
+                <Entries entries={g.entries} chain={chain} ranked={ranked} rowProps={rowProps} liquidity={liquidity} />
+              </div>
+            ) : (
+              <Entries key={g.kind ?? "list"} entries={g.entries} chain={chain} ranked={ranked} rowProps={rowProps} liquidity={liquidity} />
+            ),
+          )}
           <LoadMore root={listEl} list={main} />
           {hiddenCount > 0 && !main.hasNextPage && (
             <div role="group" aria-labelledby={`${id}-hidden`} className="mt-1 flex flex-col border-t pt-1">
@@ -432,7 +460,7 @@ function Picker({ chain, selection, assetClass, coin, onOpenChange, searchRef }:
                 <ShieldAlertIcon className="size-3.5" aria-hidden="true" />
                 <span className="font-medium">{t.plural("pickers.dialog.hidden", hiddenCount, { n: TRUSTED_RANK_MAX })}</span>
               </div>
-              <Entries entries={hiddenEntries} chain={chain} ranked={ranked} rowProps={rowProps} />
+              <Entries entries={hiddenEntries} chain={chain} ranked={ranked} rowProps={rowProps} liquidity={liquidity} />
               {hidden.isFetching && hiddenItems.length === 0 && (
                 <div className="flex items-center gap-2 px-4 py-2 text-xs text-muted-foreground" role="status">
                   <Spinner /> {t("common.searching")}
@@ -520,16 +548,20 @@ interface RowState {
   onPick: () => void;
 }
 
+type Lookup = ReturnType<typeof useLiquidityLookup>;
+
 function Entries({
   entries,
   chain,
   ranked,
   rowProps,
+  liquidity,
 }: {
   entries: readonly PickerEntry[];
   chain: ChainKey;
   ranked: boolean;
   rowProps: (o: PickerOption) => RowState;
+  liquidity: Lookup;
 }) {
   const t = useT();
   const id = useId();
@@ -544,11 +576,12 @@ function Entries({
           secondary={own ? t("pickers.nativeCoin") : t("pickers.dialog.heldAs", { wrapped: e.native.symbol, coin: e.native.coin })}
           token={own ? null : e.token}
           ranked={ranked}
+          liquidity={own || !e.token ? undefined : liquidity(chain, e.token.address)}
           icon={<TokenIcon chain={chain} asset={NATIVE} symbol={e.native.coin} />}
         />
       );
     }
-    if (e.kind === "token") return <TokenRow key={e.key} token={e.token} ranked={ranked} rowProps={rowProps} />;
+    if (e.kind === "token") return <TokenRow key={e.key} token={e.token} ranked={ranked} rowProps={rowProps} liquidity={liquidity} />;
     const head = `${id}-${e.key}`;
     return (
       <div key={e.key} role="group" aria-labelledby={head} className="flex flex-col">
@@ -557,22 +590,24 @@ function Entries({
           {t.plural("pickers.dialog.issuers", e.tokens.length)}
         </div>
         {e.tokens.map((token) => (
-          <TokenRow key={token.address} token={token} ranked={ranked} rowProps={rowProps} />
+          <TokenRow key={token.address} token={token} ranked={ranked} rowProps={rowProps} liquidity={liquidity} />
         ))}
       </div>
     );
   });
 }
 
-function TokenRow({ token, ranked, rowProps }: { token: Token; ranked: boolean; rowProps: (o: PickerOption) => RowState }) {
-  const stock = token.assetClass === "stock" ? token.stock : null;
+function TokenRow({ token, ranked, rowProps, liquidity }: { token: Token; ranked: boolean; rowProps: (o: PickerOption) => RowState; liquidity: Lookup }) {
+  const issuer = issuerName(tokenIssuer(token));
   return (
     <Row
       {...rowProps({ key: token.address, address: token.address, symbol: token.symbol })}
       symbol={token.symbol}
-      secondary={stock ? `${token.name} · ${PROVIDER_NAME[stock.provider]}` : token.name}
+      secondary={token.name}
+      issuer={issuer}
       token={token}
       ranked={ranked}
+      liquidity={liquidity(token.chain, token.address)}
       icon={<TokenIcon chain={token.chain} asset={token.address} symbol={token.symbol} />}
     />
   );
@@ -627,12 +662,23 @@ function Row({
   onPick,
   symbol,
   secondary,
+  issuer = null,
   icon,
   token,
   ranked,
-}: RowState & { symbol: string; secondary: string; icon: ReactNode; token: Token | null; ranked: boolean }) {
+  liquidity,
+}: RowState & {
+  symbol: string;
+  secondary: string;
+  issuer?: string | null;
+  icon: ReactNode;
+  token: Token | null;
+  ranked: boolean;
+  liquidity?: { profile: LiquidityView | undefined; state: LookupState } | undefined;
+}) {
   const t = useT();
   const premium = token?.assetClass === "stock" ? stockPremiumPct(token) : null;
+  const pools = token?.market?.liquidityUsd ?? null;
   return (
     <div
       id={id}
@@ -642,7 +688,7 @@ function Row({
       data-active={active || undefined}
       onClick={() => !disabled && onPick()}
       className={cn(
-        "flex h-12 shrink-0 cursor-pointer items-center gap-3 px-4 text-sm select-none hover:bg-muted/50 data-active:bg-muted",
+        "flex min-h-14 shrink-0 cursor-pointer items-center gap-3 px-4 py-2 text-sm select-none hover:bg-muted/50 data-active:bg-muted",
         disabled && !picked && "cursor-default opacity-55",
       )}
     >
@@ -657,27 +703,43 @@ function Row({
           {(picked || taken) && <CheckIcon className="size-3" />}
         </span>
       )}
-      {icon}
+      {/* The chain on every row, as a mark on the token's icon: the list is one chain's, so a word per row would only repeat. */}
+      <span className="relative shrink-0">
+        {icon}
+        {token && (
+          <span className="absolute -right-1 -bottom-1 flex rounded-full bg-popover p-px">
+            <ChainIcon chain={token.chain} size={12} />
+          </span>
+        )}
+      </span>
       <span className="flex min-w-0 flex-1 flex-col gap-0.5 leading-tight">
         <span className="flex min-w-0 items-center gap-1.5">
           <span className="truncate font-medium">{symbol}</span>
           {token && <RiskMarks token={token} ranked={ranked} />}
         </span>
-        <span className="truncate text-xs text-muted-foreground">{secondary}</span>
+        {/* The issuer first: on a phone the name is cut, and the issuer is what tells one stock's tokens apart. */}
+        <span className="flex min-w-0 gap-1 text-xs text-muted-foreground">
+          {issuer && <span className="shrink-0 font-medium text-foreground/80">{issuer} ·</span>}
+          <span className="truncate">{secondary}</span>
+        </span>
       </span>
-      <span className="flex shrink-0 flex-col items-end gap-0.5 text-xs text-muted-foreground tabular-nums">
+      <span className="flex max-w-[45%] shrink-0 flex-col items-end gap-0.5 text-xs text-muted-foreground tabular-nums">
         {taken ? (
           <span>{t("pickers.dialog.inBasket")}</span>
         ) : (
           <>
-            {token?.market?.liquidityUsd != null && (
-              <span>
-                <span className="sr-only">{t("pickers.dialog.colLiquidity")}: </span>
-                {formatCompactUsd(token.market.liquidityUsd)}
+            {token && <LiquidityLabel profile={liquidity?.profile} state={liquidity?.state ?? "loading"} className="max-w-full justify-end" />}
+            {(pools !== null || premium !== null) && (
+              <span className="flex flex-wrap justify-end gap-x-2">
+                {pools !== null && (
+                  <span>
+                    {t("liquidity.pools")} {formatCompactUsd(pools)}
+                  </span>
+                )}
+                {premium !== null && (
+                  <span title={t("pickers.dialog.premiumTitle")}>{t("pickers.dialog.premium", { value: formatPct(premium, { sign: true }) })}</span>
+                )}
               </span>
-            )}
-            {premium !== null && (
-              <span title={t("pickers.dialog.premiumTitle")}>{t("pickers.dialog.premium", { value: formatPct(premium, { sign: true }) })}</span>
             )}
           </>
         )}

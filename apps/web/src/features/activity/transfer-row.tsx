@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { CircleCheckIcon, CircleXIcon, ClockIcon, TriangleAlertIcon } from "lucide-react";
-import type { BridgeOp, ChainKey } from "@diversify/shared";
+import { errorCodeOf, type BridgeOp, type ChainKey } from "@diversify/shared";
 import { Address } from "@/components/common/address";
 import { ChainIcon } from "@/components/common/chain-icon";
 import { ExpandableDetails } from "@/components/common/expandable-details";
@@ -133,7 +133,11 @@ export function TransferDetails({ op, lookups, onResolve }: { op: BridgeOp; look
     <div className={STACK}>
       <Summary amount={line.amount} usd={null} status={line.tags} at={op.createdAt} />
       {reason &&
-        (phase === "stopped" || phase === "failed" ? <ErrorLine text={reason} tone="danger" /> : <p className="break-words text-muted-foreground">{reason}</p>)}
+        (phase === "stopped" || phase === "failed" ? (
+          <ErrorLine text={reason} tone="danger" code={op.dvfCode !== undefined ? op.dvfCode : errorCodeOf(op.error, null, "transfer")} />
+        ) : (
+          <p className="break-words text-muted-foreground">{reason}</p>
+        ))}
       <Facts rows={facts} />
       {txs.length > 0 && (
         <ExpandableDetails

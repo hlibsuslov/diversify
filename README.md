@@ -240,6 +240,7 @@ Set in `.env` (see [.env.example](.env.example)); everything else is in the pane
 | `DIVERSIFY_POLL_MS` / `DIVERSIFY_POLL_IDLE_MS` | `4000` / `20000` | Deposit scan interval while active, and while nothing is happening. |
 | `DIVERSIFY_SESSION_HOURS` | `12` | Owner session lifetime. |
 | `DIVERSIFY_COOKIE_SECURE` | `false` | Set `true` behind HTTPS. |
+| `DIVERSIFY_TUNNEL` | `false` | Set `true` when a tunnel publishes the server. Starts nothing; refuses to start without wallet sign-in, `DIVERSIFY_COOKIE_SECURE=true` and the tunnel's name in `DIVERSIFY_ALLOWED_HOSTS`. Design: `docs/design/tunnels.md`. |
 | `DIVERSIFY_SHUTDOWN_GRACE_SEC` | `20` | How long a stop waits for scans and trade steps in progress. |
 | `DIVERSIFY_EVENT_RETENTION_DAYS` / `DIVERSIFY_EVENT_MAX_ROWS` | `30` / `50000` | Event log retention; audit entries are trimmed only by the row cap. |
 | `DIVERSIFY_JUPITER_URL` / `DIVERSIFY_JUPITER_API_KEY` | `https://api.jup.ag/swap/v1`, no key | Jupiter API for Solana swaps. Without a key it is rate-limited. |

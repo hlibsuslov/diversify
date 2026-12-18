@@ -2,11 +2,13 @@ import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Skeleton } from "@/components/ui/skeleton";
-import type { LiquidityView } from "@/hooks/use-liquidity";
+import type { LiquidityView, LookupState } from "@/hooks/use-liquidity";
 import { formatCompactUsd, formatPct, timeAgo } from "@/lib/format";
 import { useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
-import { type ChipModel, type ChipTone, chipLabel, chipModel, chipText, ladderRows, sizeText } from "./liquidity-chip-model";
+import { tradabilityStatusKey } from "@diversify/shared";
+import { type ChipModel, type ChipTone, chipLabel, chipModel, chipText, ladderRows, lookupChipModel, sizeText } from "./liquidity-chip-model";
+import { type StatusWords, statusWords } from "./liquidity-status-words";
 
 /** The dot says the grade at a glance; the words beside it say the same, so colour is never the only signal. */
 const DOT: Record<ChipTone, string> = {
@@ -18,20 +20,54 @@ const DOT: Record<ChipTone, string> = {
   unknown: "bg-muted-foreground/40",
   stale: "bg-muted-foreground/40",
   beyond: "bg-muted-foreground/40",
+  failed: "bg-muted-foreground/40",
   measuring: "animate-pulse bg-muted-foreground/60 motion-reduce:animate-none",
 };
 
 const CHIP = "h-6 max-w-full gap-1.5 rounded-full px-2 text-xs font-normal";
 
-function Words({ model }: { model: ChipModel }) {
+/**
+ * A buy that doesn't fill says why and what to do. Only for "none" from a status that says so: "thin" fills within the limit (its
+ * table says enough), a size that fills but costs over the limit has its cost in the table, and "thin" statuses at the size
+ * (impact over the assessment's limit) are the table's no-fill rows.
+ */
+function noFillAdvice(profile: LiquidityView | undefined, model: ChipModel, t: ReturnType<typeof useT>): StatusWords | null {
+  if (!profile || model.tone !== "none") return null;
+  const covering = profile.steps.find((s) => s.usd >= profile.buyUsd);
+  if (!covering || covering.costPct !== null) return null;
+  const key = tradabilityStatusKey(covering.status);
+  return key === "thin" ? null : statusWords(key, t, profile.chain);
+}
+
+/** `name`: the status's own label when the chip knows why nothing fills ("No market here"), so one state has one name everywhere. */
+function Words({ model, name: own }: { model: ChipModel; name?: string | undefined }) {
   const t = useT();
-  const { name, detail } = chipText(model, t);
+  const text = chipText(model, t);
+  const name = own ?? text.name;
+  const detail = own ? null : text.detail;
   return (
     <>
       <span aria-hidden="true" className={cn("size-2 shrink-0 rounded-full", DOT[model.tone])} />
       <span className={cn("truncate", model.muted ? "text-muted-foreground" : "font-medium text-foreground")}>{name}</span>
       {detail && <span className="truncate text-muted-foreground">· {detail}</span>}
     </>
+  );
+}
+
+/**
+ * The chip's dot and words without the chip, for a row that is itself the control (a picker's option): nothing in it opens.
+ */
+export function LiquidityLabel({ profile, state, className }: { profile: LiquidityView | undefined; state: LookupState; className?: string }) {
+  const t = useT();
+  if (state === "loading") return <Skeleton aria-hidden="true" className={cn("h-4 w-20", className)} />;
+  const model = lookupChipModel(profile, state);
+  return (
+    <span className={cn("inline-flex min-w-0 items-center gap-1.5 text-xs", className)}>
+      <span className="sr-only">{t("liquidity.aria", { label: chipLabel(model, t) })}</span>
+      <span aria-hidden="true" className="contents">
+        <Words model={model} />
+      </span>
+    </span>
   );
 }
 
@@ -44,19 +80,32 @@ export function LiquidityChip({ profile, loading = false, className }: { profile
   const t = useT();
   if (!profile && loading) return <Skeleton aria-hidden="true" className={cn("h-6 w-28 rounded-full", className)} />;
   const model = chipModel(profile);
-  const label = t("liquidity.aria", { label: chipLabel(model, t) });
+  const advice = noFillAdvice(profile, model, t);
+  const label = t("liquidity.aria", { label: advice?.label ?? chipLabel(model, t) });
   if (!profile || profile.steps.length === 0) {
     return (
       // Nothing to open: the label is all there is.
       <span role="img" aria-label={label} className={cn("inline-flex items-center border border-border bg-background dark:bg-input/30", CHIP, className)}>
-        <Words model={model} />
+        <Words model={model} name={advice?.label} />
       </span>
     );
   }
-  return <Ladder profile={profile} model={model} label={label} className={className} />;
+  return <Ladder profile={profile} model={model} advice={advice} label={label} className={className} />;
 }
 
-function Ladder({ profile, model, label, className }: { profile: LiquidityView; model: ChipModel; label: string; className?: string | undefined }) {
+function Ladder({
+  profile,
+  model,
+  advice,
+  label,
+  className,
+}: {
+  profile: LiquidityView;
+  model: ChipModel;
+  advice: StatusWords | null;
+  label: string;
+  className?: string | undefined;
+}) {
   const t = useT();
   const [open, setOpen] = useState(false);
   // Hovering over the chip, or tabbing to it, shows the table without taking focus from what the person is doing; a click, a tap
@@ -108,7 +157,7 @@ function Ladder({ profile, model, label, className }: { profile: LiquidityView; 
             }
           }}
         >
-          <Words model={model} />
+          <Words model={model} name={advice?.label} />
         </Button>
       </PopoverTrigger>
       <PopoverContent
@@ -127,7 +176,12 @@ function Ladder({ profile, model, label, className }: { profile: LiquidityView; 
           if (via.current === "hover") e.preventDefault();
         }}
       >
-        <p className="text-sm font-medium">{chipLabel(model, t)}</p>
+        <p className="text-sm font-medium">{advice?.label ?? chipLabel(model, t)}</p>
+        {advice && advice.tone === "attention" && (
+          <p className="text-foreground">
+            {advice.meaning} {advice.todo}
+          </p>
+        )}
         <table className="w-full tabular-nums">
           <caption className="pb-1 text-left text-muted-foreground">{t("liquidity.cost")}</caption>
           <tbody>

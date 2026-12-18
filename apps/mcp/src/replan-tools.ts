@@ -52,6 +52,8 @@ export function replanTools(): Tool[] {
         dryRun: z.boolean().default(true).describe("true: report only. false: retire the stale plans (admin scope)."),
       },
       annotations: CHANGES,
+      // A dry run is open to every key; applying it is checked for the admin scope by the server.
+      scope: "read",
       async run({ strategyId, dryRun }, { api }) {
         const r = await api.post(`/api/strategies/${encodeURIComponent(strategyId)}/replan`, { dryRun }, ReplanResult, { timeoutMs: 60_000 });
         const what = `${r.staleBuys.length} unsigned buy(s) and ${r.staleReservations.length} reservation(s) of earlier plans`;

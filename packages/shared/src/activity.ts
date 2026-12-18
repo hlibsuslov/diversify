@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { ChainKey, normalizeAsset } from "./chains.ts";
 import { BaseUnits, Deposit, Execution, type ExecutionStatus } from "./api.ts";
+import { BatchProgress } from "./batch-progress.ts";
 
 /**
  * The path of money through diversify: what funded a batch, what the batch bought, and where each
@@ -154,6 +155,8 @@ export const BatchSummary = z.object({
   }),
   /** The first error among the batch's transactions, if any. */
   error: z.string().nullable(),
+  /** Bought vs left, since when, and what it waits for now (batch-progress.ts). Absent from servers before it existed. */
+  progress: BatchProgress.optional(),
 });
 export type BatchSummary = z.infer<typeof BatchSummary>;
 

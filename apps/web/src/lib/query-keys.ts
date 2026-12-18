@@ -28,6 +28,8 @@ export const qk = {
   activityFeed: (q: object) => ["executions", "feed", q] as const,
   activityFeedAll: ["executions", "feed"] as const,
   activityTrace: (id: string) => ["executions", "trace", id] as const,
+  // Under "executions" too: a buy or a transfer changes what became of a deposit.
+  depositSplit: (id: string) => ["executions", "deposit-split", id] as const,
   analytics: (q: object) => ["analytics", q] as const,
   analyticsAll: ["analytics"] as const,
   events: (q: object) => ["events", q] as const,

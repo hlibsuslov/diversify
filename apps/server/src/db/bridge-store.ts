@@ -1,5 +1,15 @@
 import { createHash, randomUUID } from "node:crypto";
-import { BRIDGE_TERMINAL, BRIDGE_TRANSITIONS, type BridgeKind, type BridgeOp, type BridgePlan, type BridgeState, type ChainKey } from "@diversify/shared";
+import {
+  BRIDGE_TERMINAL,
+  BRIDGE_TRANSITIONS,
+  type BridgeKind,
+  type BridgeOp,
+  type BridgePlan,
+  type BridgeState,
+  type ChainKey,
+  errorCodeOf,
+  redactSecrets,
+} from "@diversify/shared";
 import type { SignedTx } from "../chains/types.ts";
 import type { Store } from "./store.ts";
 
@@ -254,11 +264,19 @@ export function getBridgeOp(store: Store, id: string): BridgeOpRow | null {
   return row ? bridgeRow(row) : null;
 }
 
-export function listBridgeOps(store: Store, opts: { states?: readonly BridgeState[]; limit?: number } = {}): BridgeOpRow[] {
-  const where = opts.states?.length ? `WHERE state IN (${opts.states.map(() => "?").join(",")})` : "";
-  return (store.db.prepare(`SELECT * FROM bridge_ops ${where} ORDER BY created_at DESC LIMIT ?`).all(...(opts.states ?? []), opts.limit ?? 200) as Row[]).map(
-    bridgeRow,
-  );
+export function listBridgeOps(store: Store, opts: { states?: readonly BridgeState[]; strategyId?: string; limit?: number } = {}): BridgeOpRow[] {
+  const where: string[] = [];
+  const args: string[] = [];
+  if (opts.states?.length) {
+    where.push(`state IN (${opts.states.map(() => "?").join(",")})`);
+    args.push(...opts.states);
+  }
+  if (opts.strategyId !== undefined) {
+    where.push("strategy_id = ?");
+    args.push(opts.strategyId);
+  }
+  const clause = where.length ? `WHERE ${where.join(" AND ")}` : "";
+  return (store.db.prepare(`SELECT * FROM bridge_ops ${clause} ORDER BY created_at DESC LIMIT ?`).all(...args, opts.limit ?? 200) as Row[]).map(bridgeRow);
 }
 
 /** Operations the stepper may act on now: not finished, not waiting for a person, and due. */
@@ -344,7 +362,9 @@ export function publicBridgeOp(op: BridgeOpRow): BridgeOp {
     buyExecutionId: op.buyExecutionId,
     deadlineAt: op.deadlineAt,
     note: op.note,
-    error: op.error,
+    error: op.error === null ? null : redactSecrets(op.error),
+    // Waiting for the owner is the operation's state, whatever its last error says.
+    dvfCode: op.state === "RECOVERY_REQUIRED" ? "DVF-BRG-005" : errorCodeOf(op.error, null, "transfer"),
     resumeState: op.resumeState,
     createdBy: op.createdBy,
     approvedBy: op.approvedBy,

@@ -34,7 +34,8 @@ export function SimulateDepositDialog() {
   const meta = useAssetMeta(wallet?.chain ?? "mock", wallet ? asset : null);
   // Who could react, said before the action: the running strategies on this wallet. Whether each one takes this token is
   // the engine's call (what it pays with, what its basket holds), so the line names them without promising a buy.
-  const running = wallet ? (strategies.data ?? []).filter((s) => s.enabled && s.walletId === wallet.id) : [];
+  // A strategy with lanes takes deposits on each lane's wallet, not only its primary one.
+  const running = wallet ? (strategies.data ?? []).filter((s) => s.enabled && (s.walletId === wallet.id || s.lanes.some((l) => l.walletId === wallet.id))) : [];
 
   async function submit(e: FormEvent) {
     e.preventDefault();

@@ -36,6 +36,8 @@ import {
   type Tradability,
   type TradabilitySummary,
   type Wallet,
+  errorCodeOf,
+  redactSecrets,
 } from "@diversify/shared";
 import type { SignedTx } from "../chains/types.ts";
 import { type Db, tx } from "./db.ts";
@@ -676,6 +678,42 @@ export class Store {
   hasDepositCredit(depositId: string, strategyId: string): boolean {
     return this.db.prepare("SELECT 1 FROM credits WHERE deposit_id = ? AND strategy_id = ? LIMIT 1").get(depositId, strategyId) !== undefined;
   }
+  /**
+   * Credits moving to one of a strategy's lanes: taken by a lane transfer (`lane:<id>`) that has sent its money and not settled yet.
+   * One planned but not sent, or stopped for the owner, is not moving.
+   */
+  inTransitCredits(strategyId: string): { walletId: string; asset: string; amount: string; toChain: ChainKey }[] {
+    return (
+      this.db
+        .prepare(
+          // From the strategy's transfers (bridge_ops_strategy) to their credits (credits_batch), not a scan of every credit.
+          `SELECT c.wallet_id, c.asset, c.amount, c.reserved_for_lane FROM bridge_ops b JOIN credits c ON c.batch_id = 'lane:' || b.id
+           WHERE b.strategy_id = ? AND b.state IN ('SOURCE_SUBMITTED', 'SOURCE_CONFIRMED', 'BRIDGE_PENDING', 'DESTINATION_RECEIVED', 'DESTINATION_EXECUTION')`,
+        )
+        .all(strategyId) as Row[]
+    ).map((r) => ({ walletId: String(r.wallet_id), asset: String(r.asset), amount: String(r.amount), toChain: r.reserved_for_lane as ChainKey }));
+  }
+  /** The wallets a lane transfer's money was credited to when it settled (the destination when filled, the source when refunded). */
+  transferLandedOn(transferId: string): string[] {
+    return (this.db.prepare("SELECT wallet_id FROM credits WHERE transferred_from = ?").all(transferId) as Row[]).map((r) => String(r.wallet_id));
+  }
+  /** Of what a batch took in one asset, what its buys gave back to the pot (settleUnspent), both in base units. */
+  batchReturned(batchId: string, asset: string): { returned: bigint; spent: bigint } {
+    const sum = (rows: Row[]) => rows.reduce((n, r) => n + BigInt(String(r.amount)), 0n);
+    const spent = sum(this.db.prepare("SELECT amount FROM credits WHERE batch_id = ? AND asset = ?").all(batchId, asset) as Row[]);
+    const returned = sum(
+      this.db
+        .prepare("SELECT c.amount FROM executions e JOIN credits c ON c.source_execution_id = e.id WHERE e.batch_id = ? AND c.asset = ?")
+        .all(batchId, asset) as Row[],
+    );
+    return { returned, spent };
+  }
+  /** Every credit a deposit made, open or taken, with its lane reservation and what took it as stored (deposit-split.ts reads them). */
+  depositCredits(depositId: string): { strategyId: string; amount: string; reservedForLane: string | null; batchId: string | null }[] {
+    return (
+      this.db.prepare("SELECT strategy_id, amount, reserved_for_lane, batch_id FROM credits WHERE deposit_id = ? ORDER BY created_at").all(depositId) as Row[]
+    ).map((r) => ({ strategyId: String(r.strategy_id), amount: String(r.amount), reservedForLane: str(r.reserved_for_lane), batchId: str(r.batch_id) }));
+  }
   private creditRows(rows: Row[]): CreditRow[] {
     return rows.map((r) => ({
       id: String(r.id),
@@ -1273,17 +1311,18 @@ export class Store {
 
   /**
    * Writes an event. A system event (not financial, not security) that repeats one written in the last 15 minutes under the same
-   * group key adds to that row (count, last time, the wallets it touched) instead of another row; everything else is a row of its own.
+   * group key adds to that row (count, last time, the wallets it touched) instead of another row; so does any event given an explicit
+   * `data.groupKey` (an API key's repeated refusals). Everything else is a row of its own.
    */
   insertEvent(level: EventEntry["level"], type: string, message: string, data: Record<string, unknown> | null): EventEntry {
     const ts = now();
     const category = eventCategory(type, level);
     const groupKey =
-      category === "system" && level !== "info"
-        ? typeof data?.groupKey === "string"
-          ? data.groupKey
-          : `${type}|${level}|${message.replace(/[1-9A-HJ-NP-Za-km-z]{24,}|0x[0-9a-fA-F]{8,}|\d+(\.\d+)?/g, "#")}`
-        : null;
+      typeof data?.groupKey === "string"
+        ? data.groupKey
+        : category === "system" && level !== "info"
+          ? `${type}|${level}|${message.replace(/[1-9A-HJ-NP-Za-km-z]{24,}|0x[0-9a-fA-F]{8,}|\d+(\.\d+)?/g, "#")}`
+          : null;
     if (groupKey) {
       const since = new Date(Date.now() - EVENT_GROUP_MS).toISOString();
       const row = this.db.prepare("SELECT * FROM events WHERE group_key = ? AND COALESCE(last_ts, ts) >= ? ORDER BY id DESC LIMIT 1").get(groupKey, since) as
@@ -1322,7 +1361,15 @@ export class Store {
    * (type *.audit: sign-in wallets, data sources) are only ever trimmed by the row cap. Returns how many rows went.
    */
   pruneEvents(keep: number, maxAgeDays = 0): number {
-    let deleted = Number(this.db.prepare("DELETE FROM events WHERE id < (SELECT COALESCE(MAX(id), 0) - ? FROM events)").run(keep).changes);
+    // API-key audit entries are capped on their own: a key that floods them must never push out the vault's, sign-in's or
+    // settings' audit entries, nor the operational log. Each set keeps its newest keep + 1 rows.
+    const cap = (filter: string, n: number) =>
+      Number(
+        this.db
+          .prepare(`DELETE FROM events WHERE ${filter} AND id < COALESCE((SELECT id FROM events WHERE ${filter} ORDER BY id DESC LIMIT 1 OFFSET ?), 0)`)
+          .run(n).changes,
+      );
+    let deleted = cap("type != 'apikey.audit'", keep) + cap("type = 'apikey.audit'", Math.min(keep, APIKEY_AUDIT_MAX_ROWS));
     if (maxAgeDays > 0) {
       const cutoff = new Date(Date.now() - maxAgeDays * 86_400_000).toISOString();
       // ids grow with time, so the first recent row marks the boundary; the scan stops there instead of reading the whole table.
@@ -1622,6 +1669,8 @@ export function publicExecution(e: ExecutionRow): Execution {
   };
   return {
     ...rest,
+    // Redacted on read, whatever an older or another path stored (the executor stores errorMessage(), already redacted).
+    error: rest.error === null ? null : redactSecrets(rest.error),
     deliveryPolicy: (params.delivery as DeliveryPolicy | undefined) ?? null,
     outMeasured: typeof params.outMeasured === "boolean" ? params.outMeasured : null,
     rentNative: sum(txs.filter((t) => t.state === "confirmed").map((t) => t.rentNative)),
@@ -1639,7 +1688,7 @@ function lifecycleOf(
   error: string | null,
   attempts: number,
   kind: Execution["kind"],
-): Pick<Execution, "phase" | "transactionSubmitted" | "fundsStatus" | "errorCode" | "errorDetail" | "groupId"> {
+): Pick<Execution, "phase" | "transactionSubmitted" | "fundsStatus" | "errorCode" | "errorDetail" | "dvfCode" | "groupId"> {
   const waiting = typeof params.rpcWaitSince === "number" ? "rpc" : params.waitingFor;
   const phase: NonNullable<Execution["phase"]> =
     status === "pending"
@@ -1684,7 +1733,9 @@ function lifecycleOf(
     transactionSubmitted: signedTxs > 0,
     fundsStatus,
     errorCode: typeof params.errorCode === "string" ? params.errorCode : null,
-    errorDetail: typeof params.errorDetail === "string" ? params.errorDetail : null,
+    errorDetail: typeof params.errorDetail === "string" ? redactSecrets(params.errorDetail) : null,
+    // A success or a cancel is not a failure, whatever text it kept.
+    dvfCode: status === "confirmed" || status === "cancelled" ? null : errorCodeOf(error, typeof params.errorCode === "string" ? params.errorCode : null),
     groupId: typeof params.groupId === "string" ? params.groupId : null,
   };
 }
@@ -1824,6 +1875,8 @@ function runRow(r: Row): RunRow {
 
 /** Repeats of one system event within this window are one row. */
 const EVENT_GROUP_MS = 15 * 60_000;
+/** Most API-key audit rows kept (their own cap, below the table's): refused calls are folded per key, so this is weeks of writes. */
+const APIKEY_AUDIT_MAX_ROWS = 10_000;
 
 function eventRow(r: Row): EventEntry {
   const level = r.level as EventEntry["level"];

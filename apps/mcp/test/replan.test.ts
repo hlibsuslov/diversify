@@ -1,3 +1,4 @@
+import { UNTRUSTED_NOTE } from "../src/format.ts";
 import { describe, expect, it } from "vitest";
 import { createToolContext } from "../src/tools.ts";
 import { fakeApi, textOf, tool } from "./helpers.ts";
@@ -46,7 +47,7 @@ describe("replanning tools", () => {
     expect(text).toContain("available 3800000 (of it from stale plans 3800000)");
     expect(text).toContain("[STALE_PLAN, MARKET_CLOSED, STRATEGY_DISABLED]");
     expect(text).toContain("Next action: REPLAN.");
-    expect(result.structuredContent).toEqual({ state });
+    expect(result.structuredContent).toEqual({ state, untrusted: UNTRUSTED_NOTE });
   });
 
   it("replan_strategy is a dry run unless asked, and says what it would retire", async () => {

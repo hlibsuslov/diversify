@@ -2,6 +2,7 @@ import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import {
   CASH,
   CHAINS,
+  errorCodeOf,
   explorerUrl,
   formatUnits,
   itemChain,
@@ -12,6 +13,8 @@ import {
   type TelegramBind,
   type TelegramNotifications,
   type TelegramStatus,
+  redactSecrets,
+  UNKNOWN_ERROR_CODE,
 } from "@diversify/shared";
 import type { ChainRegistry } from "../chains/registry.ts";
 import type { Config } from "../config.ts";
@@ -128,6 +131,17 @@ export interface TelegramOptions {
   burstMs?: number;
   sleep?: (ms: number) => Promise<void>;
   now?: () => Date;
+}
+
+/**
+ * A failure's text with its public code in front (DVF-BUY-001 · …), so a message can be looked up in the panel's help. An
+ * unrecognised one stays as it was: DVF-GEN-000 would only make the line longer.
+ */
+function coded(stored: string, hint: string | null = null, area: "buy" | "transfer" = "buy"): string {
+  // Redacted here whatever was stored: a message leaves the server.
+  const text = redactSecrets(stored);
+  const code = errorCodeOf(text, hint, area);
+  return code && code !== UNKNOWN_ERROR_CODE ? `${code} · ${text}` : text;
 }
 
 export class TelegramApiError extends Error {
@@ -762,7 +776,7 @@ export class TelegramBot {
         chains: chains
           .status()
           .filter((c) => c.enabled)
-          .map((c) => ({ name: c.name, healthy: c.healthy, error: c.lastError })),
+          .map((c) => ({ name: c.name, healthy: c.healthy, error: c.lastError ? coded(c.lastError) : null })),
         strategies,
         lastBuys,
       },
@@ -1002,7 +1016,9 @@ export class TelegramBot {
   /** Any bridge, lane or manual. The why is the operation's own error; the event's note is the generic line of the state. */
   private renderBridgeRecovery(opId: string, eventNote: string | null): OutMessage | null {
     const op = getBridgeOp(this.deps.store, opId);
-    return op ? bridgeRecoveryMessage(this.transferItem(op), op.error ?? op.note ?? eventNote ?? "unknown reason", this.now()) : null;
+    return op
+      ? bridgeRecoveryMessage(this.transferItem(op), op.error ? coded(op.error, null, "transfer") : (op.note ?? eventNote ?? "unknown reason"), this.now())
+      : null;
   }
 
   /** How a live lane transfer ended; null for anything else (a bridge of the owner's, paper, or one the owner settled as lost). */
@@ -1010,7 +1026,7 @@ export class TelegramBot {
     const op = getBridgeOp(this.deps.store, opId);
     if (!op || op.kind !== "lane" || op.mode !== "live") return null;
     const item = this.transferItem(op);
-    if (state === "FAILED") return laneFinishedMessage("failed", { ...item, reason: op.error }, this.now());
+    if (state === "FAILED") return laneFinishedMessage("failed", { ...item, reason: op.error ? coded(op.error, null, "transfer") : null }, this.now());
     // Where the money was credited tells an arrival from a refund; nothing was credited when the owner settled it as lost.
     const credit = this.deps.store.db.prepare("SELECT wallet_id, amount FROM credits WHERE transferred_from = ?").get(op.id) as
       | { wallet_id: string; amount: string }
@@ -1031,7 +1047,7 @@ export class TelegramBot {
     const first = list[0]!;
     const items: FailureItem[] = list.map((e) => ({
       what: `${e.kind.replace("_", " ")} ${this.symbol(e.chain, e.assetIn)}${e.assetOut ? ` → ${this.symbol(e.chain, e.assetOut)}` : ""}`,
-      reason: e.error ?? "unknown error",
+      reason: e.error ? coded(e.error, typeof e.params.errorCode === "string" ? e.params.errorCode : null) : "unknown error",
       skipped: e.status === "skipped",
       paper: e.mode === "paper",
       txUrl: e.txHash && e.mode === "live" ? explorerUrl(e.chain, "tx", e.txHash) : null,

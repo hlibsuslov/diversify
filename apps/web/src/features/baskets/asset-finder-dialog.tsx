@@ -27,9 +27,8 @@ import { usePlacement, useRepresentations } from "@/hooks/use-tokens";
 import { MAINNET_KEYS, chainName } from "@/lib/chains";
 import { formatCompactUsd, formatPct, normalizeDecimal } from "@/lib/format";
 import { useT } from "@/lib/i18n";
+import { issuerName } from "@/lib/stocks";
 
-const ISSUERS: Record<string, string> = { xstocks: "xStocks", ondo: "Ondo", bstocks: "bStocks", tether: "Tether", paxos: "Paxos" };
-const issuerName = (id: string | null) => (id ? (ISSUERS[id] ?? id) : null);
 const ANYWHERE = "any";
 
 interface AssetRow {

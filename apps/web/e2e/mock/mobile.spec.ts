@@ -95,7 +95,12 @@ test("phone: the token picker is a sheet from the bottom of the screen", async (
     })
     .toEqual([0, viewport.width, viewport.height]);
   await picker.getByRole("combobox", { name: t("pickers.dialog.search") }).fill("link");
-  await pickerOption(picker, "LINK").click();
+  // The row keeps its liquidity grade inside the screen, next to the symbol.
+  const link = pickerOption(picker, "LINK");
+  await expect(link).toContainText(t("liquidity.deep"));
+  const row = await link.boundingBox();
+  expect(row && Math.round(row.x + row.width)).toBeLessThanOrEqual(viewport.width);
+  await link.click();
   await picker.getByRole("button", { name: tPlural("pickers.dialog.add", 1) }).click();
   await expect(picker).toBeHidden();
   await expect(basketRow(dialog, 1).getByRole("combobox")).toContainText("LINK");
@@ -301,4 +306,49 @@ test("phone: the transfers list, a stopped transfer's details and its settle dia
   expect(box.x + box.width, "the dialog sticks out").toBeLessThanOrEqual(360);
   expect(await dialog.evaluate((node) => node.scrollWidth - node.clientWidth), "the dialog scrolls sideways").toBeLessThanOrEqual(0);
   expect(await overflow(), "the page scrolls sideways").toBeLessThanOrEqual(0);
+});
+
+test("phone: a new strategy shows its step and progress, walks with the footer and jumps from Review to an error", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 780 });
+  await page.goto("/strategies");
+  await page
+    .getByRole("button", { name: t("home.brief.newStrategy") })
+    .first()
+    .click();
+  const dialog = page.getByRole("dialog", { name: t("strategies.dialog.newTitle") });
+  const progress = (step: number) => dialog.getByRole("progressbar", { name: t("strategies.wizard.stepOf", { step, total: 6 }) });
+  await expect(progress(1)).toBeInViewport();
+
+  const forward = dialog.getByRole("button", { name: t("strategies.form.next", { section: t("strategies.source.title") }) });
+  await expect(forward).toBeInViewport();
+  await forward.click();
+  await expect(progress(2)).toBeInViewport();
+  await expect(dialog.getByRole("button", { name: t("strategies.wizard.back") })).toBeInViewport();
+
+  await chooseStrategySection(dialog, "review");
+  await expect(progress(6)).toBeInViewport();
+  await expect(dialog.getByRole("button", { name: t("strategies.dialog.create") })).toBeInViewport();
+  await dialog
+    .getByRole("list", { name: t("strategies.wizard.review") })
+    .getByRole("button", { name: t("strategies.wizard.fixStep", { step: t("strategies.allocation.title") }) })
+    .click();
+  await expect(progress(3)).toBeInViewport();
+  await expect(dialog.getByRole("combobox", { name: new RegExp(`^${t("strategies.allocation.basket")}`) })).toBeInViewport();
+  const overflow = await dialog.evaluate((node) => node.scrollWidth - node.clientWidth);
+  expect(overflow, "the new-strategy window scrolls sideways").toBeLessThanOrEqual(0);
+});
+
+test("phone: the basket's main networks sit in one row inside the screen, the test networks wrap under them", async ({ page }) => {
+  await page.goto("/strategies/baskets");
+  await page
+    .getByRole("button", { name: t("baskets.page.newBasket") })
+    .first()
+    .click();
+  const dialog = page.getByRole("dialog", { name: t("baskets.dialog.newTitle") });
+  await dialog.getByRole("button", { name: t("baskets.dialog.testNetworks") }).click();
+  const width = page.viewportSize()!.width;
+  for (const name of ["Ethereum", "BNB Chain", "Solana", "Simulator"]) {
+    const box = await dialog.getByRole("radio", { name, exact: true }).boundingBox();
+    expect(box && box.x >= 0 && Math.round(box.x + box.width) <= width, name).toBe(true);
+  }
 });

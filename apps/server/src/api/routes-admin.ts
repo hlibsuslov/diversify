@@ -34,7 +34,7 @@ import { z } from "zod";
 import type { App } from "../app.ts";
 import { probeRpc } from "../chains/rpc-probe.ts";
 import { AdminError, AuthError, LEGACY_SESSION_COOKIE, SESSION_COOKIE, sha256, type Principal } from "./auth.ts";
-import { clearSessionCookie, HttpError, requireAdmin, requireOwner as requireOwnerFor, setSessionCookie, type ZodApi } from "./http.ts";
+import { clearSessionCookie, eventVisibleTo, HttpError, requireAdmin, requireOwner as requireOwnerFor, setSessionCookie, type ZodApi } from "./http.ts";
 import { vaultStatus } from "./routes-keys.ts";
 import { NOT_CONVERSION } from "../db/store.ts";
 import pkg from "../../package.json" with { type: "json" };
@@ -173,7 +173,9 @@ export function registerAdminRoutes(r: ZodApi, app: App): void {
     };
   });
 
-  r.get("/api/events", { schema: { querystring: EventQuery, response: { 200: z.array(EventEntry) } } }, async (req) => app.store.listEvents(req.query));
+  r.get("/api/events", { schema: { querystring: EventQuery, response: { 200: z.array(EventEntry) } } }, async (req) =>
+    app.store.listEvents(req.query).filter((e) => eventVisibleTo(req.principal, e)),
+  );
 
   r.get("/api/stream", async (req, reply) => {
     reply.hijack();
@@ -186,7 +188,10 @@ export function registerAdminRoutes(r: ZodApi, app: App): void {
     reply.raw.write(
       `data: ${JSON.stringify({ type: "state", tradingMode: app.store.getSettings().tradingMode, killSwitch: app.store.getSettings().killSwitch })}\n\n`,
     );
-    const unsubscribe = app.bus.subscribe((e) => reply.raw.write(`data: ${JSON.stringify(e)}\n\n`));
+    const unsubscribe = app.bus.subscribe((e) => {
+      if (e.type === "event" && !eventVisibleTo(req.principal, e.event)) return;
+      reply.raw.write(`data: ${JSON.stringify(e)}\n\n`);
+    });
     const ping = setInterval(() => reply.raw.write(": ping\n\n"), 20_000);
     req.raw.on("close", () => {
       clearInterval(ping);

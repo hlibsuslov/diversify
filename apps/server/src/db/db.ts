@@ -447,6 +447,10 @@ const MIGRATIONS: string[] = [
   ALTER TABLE credits ADD COLUMN transferred_from TEXT;
   CREATE UNIQUE INDEX credits_transferred ON credits (transferred_from) WHERE transferred_from IS NOT NULL;
   `,
+  // v21: a strategy's lane transfers, looked up by strategy (the money in transit to each lane, on every view of a strategy with lanes).
+  `
+  CREATE INDEX bridge_ops_strategy ON bridge_ops (strategy_id) WHERE strategy_id IS NOT NULL;
+  `,
 ];
 
 export function openDb(path: string): Db {

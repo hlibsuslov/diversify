@@ -1,8 +1,8 @@
 import { z } from "zod";
 import { ResourceTemplate, type McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { GUIDE, GUIDE_URI, LEGACY_GUIDE_URI, designStrategyText, reviewPortfolioText } from "./guide.ts";
+import { GUIDE, GUIDE_URI, LEGACY_GUIDE_URI, designStrategyText, diagnoseFailureText, reviewLanesText, reviewPortfolioText } from "./guide.ts";
 
-/** Registers the guide resource and the two workflow prompts. */
+/** Registers the guide resource and the workflow prompts. */
 export function registerPrompts(server: McpServer): void {
   server.registerResource(
     "guide",
@@ -52,6 +52,35 @@ export function registerPrompts(server: McpServer): void {
     (args) => ({
       description: "Review the diversify setup",
       messages: [{ role: "user", content: { type: "text", text: reviewPortfolioText(args) } }],
+    }),
+  );
+
+  server.registerPrompt(
+    "diagnose_failure",
+    {
+      title: "Diagnose a failure",
+      description: "Read-only: find a failed buy, batch or transfer, explain its error code and say what the owner should do.",
+      argsSchema: {
+        code: z.string().optional().describe("An error code, e.g. DVF-BUY-001."),
+        executionId: z.string().optional().describe("The execution, batch or transfer id that failed."),
+      },
+    },
+    (args) => ({
+      description: "Diagnose a diversify failure",
+      messages: [{ role: "user", content: { type: "text", text: diagnoseFailureText(args) } }],
+    }),
+  );
+
+  server.registerPrompt(
+    "review_lanes",
+    {
+      title: "Review a strategy's lanes",
+      description: "Read-only review of a strategy spread over several chains: money waiting per lane, transfers, their cost and what is stuck.",
+      argsSchema: { strategyId: z.string().optional().describe("The strategy to review.") },
+    },
+    (args) => ({
+      description: "Review a strategy's lanes",
+      messages: [{ role: "user", content: { type: "text", text: reviewLanesText(args) } }],
     }),
   );
 }

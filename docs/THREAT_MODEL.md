@@ -50,7 +50,9 @@ rails that protect funds and keys hold even if that operator is careless, compro
 ### Authentication and authorization (`api/http.ts`, `api/auth.ts`)
 
 - Binds to `127.0.0.1` by default; Docker publishes on loopback only. `DIVERSIFY_AUTH=none` is refused unless the host
-  is loopback.
+  is loopback. A tunnel's connector arrives on loopback too, so `DIVERSIFY_TUNNEL=true` (the owner says one publishes the
+  server) refuses to start without wallet sign-in, `DIVERSIFY_COOKIE_SECURE=true` and the tunnel's name in
+  `DIVERSIFY_ALLOWED_HOSTS` (`config.ts`; design: `docs/design/tunnels.md`).
 - Owner sign-in by wallet signature (EVM message / Solana ed25519); the first owner needs the one-time setup code
   printed in the server log. Sessions are httpOnly, `SameSite=Strict` cookies; non-GET cookie requests must pass an
   origin check; auth endpoints are rate-limited (20/min, sensitive key routes 5/min).
