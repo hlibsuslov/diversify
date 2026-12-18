@@ -1,6 +1,7 @@
-import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { BridgeOp, BridgeOpResolve, Token } from "@diversify/shared";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import type { BridgeOp, BridgeOpResolve } from "@diversify/shared";
 import { transferPhase } from "@/features/activity/transfer-model";
+import { useTokensOnChains } from "@/hooks/use-tokens";
 import { api } from "@/lib/api";
 import { qk } from "@/lib/query-keys";
 
@@ -39,18 +40,7 @@ export function useResolveTransfer() {
 
 /** The decimals of the coin each transfer sends, from the token catalog (shared with every other per-token lookup). */
 export function useTransferDecimals(ops: readonly BridgeOp[]): (op: BridgeOp) => number | undefined {
-  const keys = [...new Set(ops.map((op) => `${op.sourceChain}:${op.sourceAsset}`))];
-  const results = useQueries({
-    queries: keys.map((key) => {
-      const [chain = "", asset = ""] = key.split(":");
-      return {
-        queryKey: qk.token(chain, asset),
-        queryFn: () => api.get<Token>(`/tokens/${chain}/${asset}`),
-        staleTime: 60_000,
-        retry: false,
-      };
-    }),
-  });
-  const decimals = new Map(keys.map((key, i) => [key, results[i]?.data?.decimals] as const));
-  return (op) => decimals.get(`${op.sourceChain}:${op.sourceAsset}`);
+  const refs = [...new Map(ops.map((op) => [`${op.sourceChain}:${op.sourceAsset}`, { chain: op.sourceChain, address: op.sourceAsset }])).values()];
+  const tokens = useTokensOnChains(refs);
+  return (op) => tokens.find((token) => token.chain === op.sourceChain && token.address === op.sourceAsset)?.decimals;
 }

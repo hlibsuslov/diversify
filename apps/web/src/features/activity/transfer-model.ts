@@ -52,13 +52,17 @@ export function strategyTransfers(ops: readonly BridgeOp[], strategyId: string, 
 // ---------------------------------------------------------------- the caps
 
 /** What the server counts against `maxInTransitUsd`: live lane transfers that have not been delivered, settled or failed. */
-export const countsInTransit = (op: BridgeOp): boolean => op.kind === "lane" && op.mode !== "paper" && PHASE[op.state] !== "done" && PHASE[op.state] !== "failed";
+export const countsInTransit = (op: BridgeOp): boolean =>
+  op.kind === "lane" && op.mode !== "paper" && PHASE[op.state] !== "done" && PHASE[op.state] !== "failed";
 
 const utcDayStart = (now: number): number => Math.floor(now / 86_400_000) * 86_400_000;
 
-/** What it counts against `dailyTransferUsd`: live lane transfers made since 00:00 UTC, but not one that failed before it signed anything. */
+/**
+ * What it counts against `dailyTransferUsd`: live lane transfers made since 00:00 UTC, but not one that failed before its money
+ * transaction was signed (the server's `source_tx_hash IS NULL`: a signed approval alone is not that).
+ */
 export const countsToday = (op: BridgeOp, now: number): boolean =>
-  op.kind === "lane" && op.mode !== "paper" && Date.parse(op.createdAt) >= utcDayStart(now) && !(op.state === "FAILED" && op.sourceTxs.length === 0);
+  op.kind === "lane" && op.mode !== "paper" && Date.parse(op.createdAt) >= utcDayStart(now) && !(op.state === "FAILED" && op.sourceTxHash === null);
 
 export interface TransferUsage {
   inTransitUsd: number;

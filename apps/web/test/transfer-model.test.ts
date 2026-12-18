@@ -26,6 +26,7 @@ const op = (p: Partial<BridgeOp> & { id: string }): BridgeOp =>
     amount: "100000000",
     createdAt: ago(HOUR),
     sourceTxs: [{ label: "deposit", hash: "0xa", state: "confirmed" }],
+    sourceTxHash: "0xa",
     destTxs: [],
     ...p,
   }) as BridgeOp;
@@ -79,8 +80,11 @@ describe("caps", () => {
   it("counts what was made since 00:00 UTC against the daily cap, except one that failed before signing anything", () => {
     expect(countsToday(op({ id: "x", createdAt: ago(1 * HOUR) }), NOW)).toBe(true);
     expect(countsToday(op({ id: "x", createdAt: ago(13 * HOUR) }), NOW)).toBe(false);
-    expect(countsToday(op({ id: "x", state: "FAILED", sourceTxs: [] }), NOW)).toBe(false);
+    expect(countsToday(op({ id: "x", state: "FAILED", sourceTxs: [], sourceTxHash: null }), NOW)).toBe(false);
+    // An approval signed but not the money's own transaction: the server still does not count it.
+    expect(countsToday(op({ id: "x", state: "FAILED", sourceTxHash: null }), NOW)).toBe(false);
     expect(countsToday(op({ id: "x", state: "FAILED" }), NOW)).toBe(true);
+    expect(countsToday(op({ id: "x", state: "RECOVERY_REQUIRED", sourceTxHash: null }), NOW)).toBe(true);
     expect(countsToday(op({ id: "x", mode: "paper" }), NOW)).toBe(false);
   });
 
