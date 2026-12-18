@@ -928,6 +928,8 @@ export const uk: typeof en = {
       threshold: "Введіть суму більше 0.",
       forward: "Оберіть, куди надсилати покупки, або залиште їх у гаманці.",
       forwardChain: "Оберіть адресу, збережену для цієї мережі.",
+      forwardFamily: "Оберіть адресу для {chains}.",
+      forwardAlso: "Збережіть цю адресу ще й для {chain}.",
       checkForm: "Перевірте форму.",
     },
     status: {
@@ -1018,6 +1020,7 @@ export const uk: typeof en = {
       choose: "Оберіть адресу",
       noneOnChain: "Немає збережених адрес у мережі {chain}",
       addNew: "Додати нову адресу",
+      addFor: "Додати для {chain}",
       sendTo: "Надсилати на",
       delivery: {
         title: "Як вони туди потрапляють",

@@ -11,6 +11,12 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 
 ### Added
 
+- **Delivery per chain family: a strategy with a basket across chains can send what it buys to your addresses.** A destination
+  keeps `address` for the strategy's own chain family and takes `family: { evm?, solana? }` for the other; a strategy that forwards
+  needs an address for every family its baskets buy on (one EVM address covers Ethereum and BNB Smart Chain, saved for both), checked
+  when the strategy is saved and when a basket edit adds a family. Each lane sends what it buys on its own chain to its family's
+  address under the strategy's delivery policy; nothing bought crosses chains. Panel: one address per family under Bought assets;
+  MCP: `destination.family`. Strategies saved before are unchanged. See [docs/CHAIN_LANES.md](docs/CHAIN_LANES.md), phase 6.
 - **Lane funder: a strategy's money moves between its own chains by itself (Relay, USDT and USDC only).** What a deposit owes to
   another chain's lane is summed per wallet and coin, quoted and verified, and moved once the fresh quote costs at most
   *Max bridge fee*; below that it waits and grows with the next deposits. Off until the owner turns on `crossChain.enabled` and the

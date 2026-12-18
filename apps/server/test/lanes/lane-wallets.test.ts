@@ -202,16 +202,6 @@ describe("a strategy that can't have a wallet on every chain of its basket", () 
     expect(rig.app.store.listStrategies()).toHaveLength(0);
   });
 
-  it("is refused when it forwards what it buys: delivery per chain family is a later phase", async () => {
-    await withSeed(rig);
-    const eth = await deriveWallet(rig, "ethereum");
-    const basket = await multi();
-    const destination = { mode: "forward", address: `0x${"9".repeat(40)}`, delivery: "forward" };
-    const res = await rig.call<{ error: string }>("POST", "/api/strategies", strategyBody(eth.id, basket.id, { destination }));
-    expect([400, 409]).toContain(res.status);
-    expect(rig.app.store.listStrategies()).toHaveLength(0);
-  });
-
   it("is refused when the chain of an item is not enabled on this server", async () => {
     await rig.close();
     rig = await bootLanes("mock,ethereum");

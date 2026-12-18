@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import type { Basket, ChainKey, StockWait, Wallet } from "@diversify/shared";
 import { Input } from "@/components/ui/input";
 import { useT } from "@/lib/i18n";
+import type { DeliveryFamily } from "./lane-model";
 import type { DraftErrors, StrategyDraft } from "./strategy-draft";
 import type { StockContext } from "./step-stocks";
 import { autoStrategyName } from "./strategy-summary";
@@ -15,6 +16,8 @@ export interface StrategyFieldsProps {
   wallets: Wallet[];
   baskets: Basket[];
   chain: ChainKey | undefined;
+  /** The chain families the baskets the strategy may buy are on: a forwarding strategy sends to an address of each. */
+  families: readonly DeliveryFamily[];
   otherPercent: number;
   stocks: StockContext;
   /** Why the saved strategy's stocks wait now (none for a new strategy): the premium limit's example uses its numbers. */

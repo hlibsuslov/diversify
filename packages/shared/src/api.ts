@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { ChainKey, ChainKind, DexId } from "./chains.ts";
+import { CHAINS, ChainKey, ChainKind, DexId } from "./chains.ts";
 import { DestinationIcon } from "./destination-icon.ts";
 import { LaneWait } from "./lanes.ts";
 import { DEFAULT_PRICING_POLICY, PricingPolicy } from "./pricing-policy.ts";
@@ -356,11 +356,48 @@ export type DeliveryPolicy = z.infer<typeof DeliveryPolicy>;
 export const DeliveryMode = z.enum(["direct", "forward", "none"]);
 export type DeliveryMode = z.infer<typeof DeliveryMode>;
 
+/** Addresses differ by chain family: Ethereum and BNB Smart Chain share one EVM address, Solana has its own. */
+export const AddressFamily = z.enum(["evm", "solana"]);
+export type AddressFamily = z.infer<typeof AddressFamily>;
+
 export const Destination = z.discriminatedUnion("mode", [
   z.object({ mode: z.literal("hold") }),
-  z.object({ mode: z.literal("forward"), address: z.string().min(20), delivery: DeliveryPolicy.default("forward") }),
+  z.object({
+    mode: z.literal("forward"),
+    /** Where what the strategy buys on its own chain family goes. */
+    address: z.string().min(20),
+    delivery: DeliveryPolicy.default("forward"),
+    /**
+     * A basket across chains (docs/CHAIN_LANES.md) buys on several families, each lane delivering on its own chain to its family's
+     * address: this names the other families' addresses, never the strategy's own (that is `address`). Left out: a basket on one family.
+     */
+    family: z.object({ evm: z.string().min(20).optional(), solana: z.string().min(20).optional() }).optional(),
+  }),
 ]);
 export type Destination = z.infer<typeof Destination>;
+
+/** The address family of a chain's addresses; null for the simulator, which has no other family. */
+export function addressFamily(chain: ChainKey): AddressFamily | null {
+  const kind = CHAINS[chain].kind;
+  return kind === "mock" ? null : kind;
+}
+
+/**
+ * The address a forward destination names for what a strategy whose own chain is `home` buys on `chain`: `address` on its own family,
+ * else that family's entry. Null when it names none (hold, or a family it has no address for).
+ */
+export function destinationOn(destination: Destination, home: ChainKey, chain: ChainKey): string | null {
+  if (destination.mode !== "forward") return null;
+  const family = addressFamily(chain);
+  if (family === addressFamily(home)) return destination.address;
+  return family ? (destination.family?.[family] ?? null) : null;
+}
+
+/** Every address a destination forwards to: the strategy's own and each other family's. */
+export function destinationAddresses(destination: Destination): string[] {
+  if (destination.mode !== "forward") return [];
+  return [destination.address, ...Object.values(destination.family ?? {}).filter((a): a is string => a !== undefined)];
+}
 
 // ---------- Baskets (what to buy) ----------
 

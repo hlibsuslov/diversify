@@ -8,8 +8,10 @@ import { draftFromStrategy, emptyDraft, type StrategyDraft } from "./strategy-dr
  * only has as today's default, so a draft does not turn stale at midnight.
  */
 export function strategyBase(s: Strategy): string {
-  const d = draftFromStrategy(s);
-  return fingerprint({ ...d, enabled: null, rotationAnchor: s.allocation.mode === "rotation" ? d.rotationAnchor : "" });
+  const { forwardEvm, forwardSolana, ...d } = draftFromStrategy(s);
+  // The other families' addresses are in it only when there are some, so a strategy saved before them keeps its fingerprint (and its drafts).
+  const others = forwardEvm || forwardSolana ? { forwardEvm, forwardSolana } : {};
+  return fingerprint({ ...d, ...others, enabled: null, rotationAnchor: s.allocation.mode === "rotation" ? d.rotationAnchor : "" });
 }
 
 /** Stored draft values back in the form's shape; anything else is dropped. */
@@ -21,7 +23,7 @@ export function changedFields(draft: StrategyDraft, from: StrategyDraft): Set<ke
 }
 
 /** The fields that decide where the money comes from and where purchases go. */
-const ROUTING_FIELDS = ["walletId", "destMode", "forwardTo"] as const satisfies readonly (keyof StrategyDraft)[];
+const ROUTING_FIELDS = ["walletId", "destMode", "forwardTo", "forwardEvm", "forwardSolana"] as const satisfies readonly (keyof StrategyDraft)[];
 
 /**
  * A draft that would change the strategy's wallet or destination: it is never filled in on its own, only offered, so a quick

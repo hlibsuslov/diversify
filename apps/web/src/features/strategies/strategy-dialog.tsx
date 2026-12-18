@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { CheckIcon, CircleAlertIcon, InfoIcon } from "lucide-react";
 import { formatUsd } from "@/lib/format";
 import { toast } from "sonner";
-import { CASH, DEFAULT_PRICING_POLICY, itemChain, type Basket, type ChainKey, type Strategy, type Wallet } from "@diversify/shared";
+import { CASH, CHAINS, DEFAULT_PRICING_POLICY, destinationOn, itemChain, type Basket, type ChainKey, type Strategy, type Wallet } from "@diversify/shared";
 import { Button } from "@/components/ui/button";
 import { TabsContent } from "@/components/ui/tabs";
 import { ConfirmDialog } from "@/components/common/confirm-dialog";
@@ -21,10 +21,10 @@ import { draftNoticeState, NEW_BASE } from "@/lib/drafts";
 import { MAINNET_KEYS, ORDERED_CHAIN_KEYS } from "@/lib/chains";
 import { useT } from "@/lib/i18n";
 import { DepositAddress } from "./deposit-address";
-import { forwardAllowed, forwardOnChain } from "./forward-guard";
+import { forwardAllowed, forwardOnChain, type SavedForward } from "./forward-guard";
 import { LaneDeposits } from "./lane-deposits";
-import { tokensPerChain } from "./lane-model";
-import { buildInput, defaultTriggers, draftFromStrategy, newStrategyDraft, type DraftErrors, type StrategyDraft } from "./strategy-draft";
+import { deliveryFamilies, tokensPerChain } from "./lane-model";
+import { buildInput, defaultTriggers, draftFromStrategy, familyField, newStrategyDraft, type DraftErrors, type StrategyDraft } from "./strategy-draft";
 import { changedFields, changesRouting, sanitizeStrategyDraft, strategyBase } from "./strategy-draft-store";
 import { StrategyOverview } from "./strategy-overview";
 import { StrategyPerformance } from "./strategy-performance";
@@ -205,11 +205,36 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
   // Second guard: purchases go only to an address saved for this chain, or to the strategy's own saved one on that chain.
   const savedWallet = saved && (wallets.find((w) => w.id === saved.walletId) ?? (created?.id === saved.walletId ? created : undefined));
   const savedForward = saved?.destination.mode === "forward" ? { address: saved.destination.address, chain: savedWallet?.chain } : undefined;
-  const forwardBlocked = form.destMode === "forward" && form.forwardTo.trim() !== "" && !forwardAllowed(form.forwardTo, chain, book.data ?? [], savedForward);
-  const found: DraftErrors = {
-    ...buildInput({ ...form, enabled, name }).errors,
-    ...(forwardBlocked && { forwardTo: t("strategies.errors.forwardChain") }),
+  // The chain families the picked baskets buy on. A forwarding strategy sends to an address of each, saved for every chain of it.
+  const pickedIds = draft.allocMode === "basket" ? [draft.basketId] : draft.rotationBasketIds;
+  const families = deliveryFamilies(
+    chain,
+    baskets.filter((b) => pickedIds.includes(b.id)),
+  );
+  const savedOn = (c: ChainKey): SavedForward | undefined => {
+    const address = saved ? destinationOn(saved.destination, saved.chain, c) : null;
+    return address ? { address, chain: c } : undefined;
   };
+  const forwardErrors: DraftErrors = {};
+  if (form.destMode === "forward") {
+    const checks =
+      families.length > 0
+        ? families.map((f) => ({
+            field: familyField(f),
+            chains: f.chains as (ChainKey | undefined)[],
+            saved: (c: ChainKey | undefined) => (c ? savedOn(c) : undefined),
+          }))
+        : [{ field: "forwardTo" as const, chains: [chain], saved: () => savedForward }];
+    for (const { field, chains, saved: savedAt } of checks) {
+      const address = form[field].trim();
+      const at = address === "" ? -1 : chains.findIndex((c) => !forwardAllowed(address, c, book.data ?? [], savedAt(c)));
+      // The first chain keeps its wording; another chain of the same family says where the address still has to be saved.
+      if (at >= 0)
+        forwardErrors[field] = at === 0 ? t("strategies.errors.forwardChain") : t("strategies.errors.forwardAlso", { chain: CHAINS[chains[at]!].name });
+    }
+  }
+  const forwardBlocked = Object.keys(forwardErrors).length > 0;
+  const found: DraftErrors = { ...buildInput({ ...form, enabled, name }, families).errors, ...forwardErrors };
   const errors: DraftErrors = attempted
     ? found
     : (Object.fromEntries(Object.entries(found).filter(([k]) => touched.has(k as keyof StrategyDraft))) as DraftErrors);
@@ -241,13 +266,13 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
     if (offer) setOffer(null);
     const editsTriggers = TRIGGER_KEYS.some((k) => k in patch);
     // An address is picked from the book of the chain the form shows now.
-    if ("forwardTo" in patch) setForwardChain(chain);
+    if ("forwardTo" in patch || "forwardEvm" in patch || "forwardSolana" in patch) setForwardChain(chain);
     setDraft((d) => {
       // The first edit of the payment tokens starts from what the form was showing.
       const next = { ...(editsTriggers && !saved && !triggersTouched ? { ...d, ...defaultTriggers(chainOf(d)) } : d), ...patch };
       // Tokens, baskets and DEX choices belong to one chain; do not carry them across. Payment goes back to the new chain's stablecoins.
       return chainOf(next) !== chainOf(d)
-        ? { ...next, basketId: "", rotationBasketIds: [], ...defaultTriggers(chainOf(next)), dex: "auto", forwardTo: "" }
+        ? { ...next, basketId: "", rotationBasketIds: [], ...defaultTriggers(chainOf(next)), dex: "auto", forwardTo: "", forwardEvm: "", forwardSolana: "" }
         : next;
     });
     setFormError(null);
@@ -261,7 +286,7 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
     if (submitting.current) return;
     setFormError(null);
     setAttempted(true);
-    const { input } = buildInput({ ...form, enabled, name });
+    const { input } = buildInput({ ...form, enabled, name }, families);
     if (!input || forwardBlocked) {
       // The footer says how many fields need attention and the first one takes focus: a toast would only cover the buttons.
       const first = firstInvalidSettingsSection(found);
@@ -362,6 +387,7 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
     wallets,
     baskets: chainBaskets,
     chain,
+    families,
     otherPercent,
     stocks,
     stockWaits: current?.state.stockWaits ?? [],
