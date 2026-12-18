@@ -120,6 +120,20 @@ const READ_POSTS: RegExp[] = [
   /^\/api\/tokens\/[^/]+\/[^/]+\/refresh$/,
 ];
 
+/** Text from a request, safe for one log line: no control characters, at most `max` characters. */
+function oneLine(text: string, max: number): string {
+  return text.replace(/[\p{C}\p{Zl}\p{Zp}]/gu, "?").slice(0, max);
+}
+
+/**
+ * An API key below admin sees only its own API-key audit rows (another key's ids and calls are not its business); an admin key and
+ * the owner see every row.
+ */
+export function eventVisibleTo(principal: Principal | null, event: { type: string; data: unknown }): boolean {
+  if (event.type !== "apikey.audit" || principal?.kind !== "apikey" || principal.scope === "admin") return true;
+  return (event.data as { keyId?: unknown } | null)?.keyId === principal.keyId;
+}
+
 /** A request that changes nothing: what every key scope may send, and what the API-key audit leaves out. */
 export function isReadRequest(method: string, path: string): boolean {
   return method === "GET" || (method === "POST" && READ_POSTS.some((r) => r.test(path)));
@@ -179,17 +193,21 @@ export async function buildServer(app: App): Promise<FastifyInstance> {
     // A replan is a read only as a dry run; applied, it changes the pots.
     const appliedReplan = /^\/api\/strategies\/[^/]+\/replan$/.test(path) && (req.body as { dryRun?: unknown } | undefined)?.dryRun !== true;
     if (isReadRequest(req.method, path) && !appliedReplan) return;
-    // path is the route's pattern; the ids it was called with (strategy, run, basket) are its params.
-    const params = Object.fromEntries(Object.entries((req.params ?? {}) as Record<string, unknown>).map(([k, v]) => [k, String(v).slice(0, 100)]));
+    // path is the route's pattern (or, unrouted, what was asked for: one line, bounded); the ids it was called with are its params.
+    const route = oneLine(path, 200);
+    const params = Object.fromEntries(Object.entries((req.params ?? {}) as Record<string, unknown>).map(([k, v]) => [k, oneLine(String(v), 100)]));
+    const status = reply.statusCode;
     const data = {
       keyId: p.keyId ?? null,
       scope: p.scope,
       method: req.method,
-      path,
+      path: route,
       ...(Object.keys(params).length ? { params } : {}),
-      status: reply.statusCode,
+      status,
+      // A key's repeated refusals are one row with a count: a read key can't flood the log with them.
+      ...(status >= 400 ? { groupKey: `apikey.audit|${p.keyId ?? "?"}|${req.method}|${route}|${status}` } : {}),
     };
-    app.bus.log("info", "apikey.audit", `API key (${p.scope}) ${req.method} ${path}: ${reply.statusCode}`, data);
+    app.bus.log("info", "apikey.audit", `API key (${p.scope}) ${req.method} ${route}: ${status}`, data);
   });
 
   // Every response, including errors and the web app. No script-src on purpose: index.html carries a small inline boot script.

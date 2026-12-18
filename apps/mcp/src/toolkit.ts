@@ -132,9 +132,18 @@ export function issuesText(error: z.ZodError): string {
   return error.issues.map((i) => `${i.path.join(".") || "input"}: ${i.message}`).join("; ");
 }
 
+/** Whether a tool's text carries third-party values («…» or an <untrusted-data> block). */
+const carriesUntrusted = (text: string) => text.includes(UNTRUSTED_OPEN) || text.includes("<untrusted-data>");
+
+/**
+ * Set in structuredContent when the result carries third-party text: a client that reads only the data sees the warning too.
+ * Which fields are free text is said in each outputSchema's descriptions.
+ */
+export const UNTRUSTED_FIELD = "untrusted";
+
 /** One line of warning, only when the text actually carries third-party values. */
 export function withUntrustedNote(text: string): string {
-  return text.includes(UNTRUSTED_OPEN) || text.includes("<untrusted-data>") ? `${text}\n${UNTRUSTED_NOTE}` : text;
+  return carriesUntrusted(text) ? `${text}\n${UNTRUSTED_NOTE}` : text;
 }
 
 export function defineTool<S extends Shape>(def: ToolDef<S>): Tool {
@@ -144,7 +153,7 @@ export function defineTool<S extends Shape>(def: ToolDef<S>): Tool {
     title: def.title,
     description: def.description,
     inputSchema: def.inputSchema,
-    ...(def.outputSchema ? { outputSchema: def.outputSchema } : {}),
+    ...(def.outputSchema ? { outputSchema: { ...def.outputSchema, [UNTRUSTED_FIELD]: z.string().optional().describe(UNTRUSTED_NOTE) } } : {}),
     annotations: def.annotations,
     scope: def.scope ?? (def.annotations.readOnlyHint ? "read" : "admin"),
     async call(rawArgs, ctx) {
@@ -157,7 +166,8 @@ export function defineTool<S extends Shape>(def: ToolDef<S>): Tool {
       }
       try {
         const out = await def.run(parsed.data, ctx);
-        return { content: [{ type: "text", text: withUntrustedNote(out.text) }], structuredContent: out.data };
+        const data = carriesUntrusted(out.text) ? { ...out.data, [UNTRUSTED_FIELD]: UNTRUSTED_NOTE } : out.data;
+        return { content: [{ type: "text", text: withUntrustedNote(out.text) }], structuredContent: data };
       } catch (error) {
         if (error instanceof DiversifyApiError) {
           // A write that can't be repeated safely (it may have gone through before the answer was lost) is never "retry it":

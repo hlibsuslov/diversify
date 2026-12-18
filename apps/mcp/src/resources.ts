@@ -2,6 +2,7 @@ import { ResourceTemplate, type McpServer } from "@modelcontextprotocol/sdk/serv
 import { ErrorCode, McpError } from "@modelcontextprotocol/sdk/types.js";
 import { Basket, ERROR_CODES, Strategy } from "@diversify/shared";
 import { z } from "zod";
+import { untrusted } from "./format.ts";
 import type { ToolContext } from "./toolkit.ts";
 
 export const ERROR_CODES_URI = "diversify://error-codes";
@@ -72,7 +73,7 @@ export function registerResources(server: McpServer, { api }: Pick<ToolContext, 
           resources: strategies.map((s) => ({
             uri: `${STRATEGIES_URI}/${encodeURIComponent(s.id)}`,
             name: s.id,
-            title: s.name.slice(0, 80),
+            title: untrusted(s.name, 60),
             mimeType: "application/json",
           })),
         };

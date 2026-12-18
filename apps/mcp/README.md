@@ -140,7 +140,9 @@ Tool annotations tell the client what is safe to auto-approve: every tool states
 
 Only the tools the key's scope allows are listed: at start the server reads `/api/whoami` and hides the rest (read tools only until it can, then `get_permissions` lists the others). The diversify server still decides every call.
 
-Every write an API key makes is logged on the server as an `apikey.audit` event (key id, scope, method, path, status), shown under Security in the event log.
+Every write an API key makes is logged on the server as an `apikey.audit` event (key id, scope, method, route, ids, status), shown under Security in the event log. Repeated refusals of one key fold into one row with a count, and a key below `admin` sees only its own rows.
+
+A result that carries third-party text has `structuredContent.untrusted` set, besides the marks in the text.
 
 ## Prompts and the guide
 

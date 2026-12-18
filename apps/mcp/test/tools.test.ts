@@ -1,3 +1,4 @@
+import { UNTRUSTED_NOTE } from "../src/format.ts";
 import { defaultSources } from "@diversify/shared";
 import { describe, expect, it } from "vitest";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -160,7 +161,7 @@ describe("read tool handlers", () => {
     expect(calls[0]?.path).toBe("/api/wallets/w%2F1/balances");
     expect(textOf(result)).toContain("ETH: 1.5 ($4,500.00)");
     expect(textOf(result)).toContain("«USDC»: 1,234.56789 ($1,234.57)");
-    expect(result.structuredContent).toEqual({ walletId: "w/1", balances });
+    expect(result.structuredContent).toEqual({ walletId: "w/1", balances, untrusted: UNTRUSTED_NOTE });
   });
 
   it("list_token_accounts shows what can be closed and what it returns, keeps third-party text marked, and only reads", async () => {
@@ -508,7 +509,7 @@ describe("read tool handlers", () => {
     // A search asks for the closest matches first ("nvidia" finds NVDA from every issuer).
     const result = await tool("search_tokens").call({ query: "usdc", chain: "ethereum", verifiedOnly: false }, ctx);
     expect(calls[0]?.query).toEqual({ q: "usdc", chain: "ethereum", sort: "liquidity", limit: "20", relevance: "true" });
-    expect(result.structuredContent).toEqual({ items: [usdcToken], total: 1 });
+    expect(result.structuredContent).toEqual({ items: [usdcToken], total: 1, untrusted: UNTRUSTED_NOTE });
     expect(textOf(result)).toContain("«USDC» («USD Coin») ethereum");
 
     await tool("search_tokens").call({ verifiedOnly: true, minLiquidityUsd: 1000, assetClass: "stock", maxRisk: "medium" }, ctx);

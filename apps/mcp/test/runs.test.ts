@@ -1,3 +1,4 @@
+import { UNTRUSTED_NOTE } from "../src/format.ts";
 import { describe, expect, it } from "vitest";
 import { createToolContext } from "../src/tools.ts";
 import { fakeApi, textOf, tool } from "./helpers.ts";
@@ -66,7 +67,7 @@ describe("one-time run tools", () => {
     expect(text).toContain("- buy «AAPLx»: 190000 base units ($0.19), impact 0.12%");
     expect(text).toContain("- KEPT «NOWx»");
     expect(text).toContain("acknowledgeLive true (LIVE: real funds)");
-    expect(result.structuredContent).toEqual({ run });
+    expect(result.structuredContent).toEqual({ run, untrusted: UNTRUSTED_NOTE });
   });
 
   it("execute_run passes a plan_changed refusal on as a code with the next action, never as done", async () => {

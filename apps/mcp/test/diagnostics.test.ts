@@ -1,3 +1,4 @@
+import { UNTRUSTED_NOTE } from "../src/format.ts";
 import { describe, expect, it } from "vitest";
 import { createToolContext } from "../src/tools.ts";
 import { fakeApi, textOf, tool } from "./helpers.ts";
@@ -62,7 +63,7 @@ describe("diagnostics tools", () => {
     expect(text).toContain("minimum: «$0.19 is kept for it; a buy needs $0.40, $0.21 more» (technical $0.2000)");
     expect(text).toContain("mUSD: available 1140000, reserved 0");
     expect(text).toContain("1 token(s) no_route, their money kept, next check 2026-12-16T16:00:00.000Z: «INTUx»");
-    expect(result.structuredContent).toEqual({ readiness });
+    expect(result.structuredContent).toEqual({ readiness, untrusted: UNTRUSTED_NOTE });
   });
 
   it("list_unavailable_tokens shows only the tokens set aside", async () => {

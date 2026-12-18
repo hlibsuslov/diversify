@@ -1,3 +1,4 @@
+import { UNTRUSTED_NOTE } from "../src/format.ts";
 import { ERROR_CODES } from "@diversify/shared";
 import { describe, expect, it } from "vitest";
 import { connectServer, strategyFixture, textOf, walletFixture } from "./helpers.ts";
@@ -184,7 +185,7 @@ describe("lane transfers", () => {
     };
     const { client } = await connectServer({ "GET /api/crosschain/capabilities": { body: caps } });
     const res = await client.callTool({ name: "get_cross_chain_capabilities", arguments: {} });
-    expect(res.structuredContent).toEqual(caps);
+    expect(res.structuredContent).toEqual({ ...caps, untrusted: UNTRUSTED_NOTE });
     expect(textOf(res)).toContain("OFF (only the owner turns it on");
     expect(textOf(res)).toContain("Ethereum -> Solana: plan only");
   });
@@ -235,7 +236,7 @@ describe("strategy views", () => {
     const { client, calls } = await connectServer({ "POST /api/strategies/s1/next-split": { body: split } });
     const res = await client.callTool({ name: "preview_next_split", arguments: { strategyId: "s1" } });
     expect(calls[0]).toMatchObject({ method: "POST", path: "/api/strategies/s1/next-split", body: {} });
-    expect(res.structuredContent).toEqual(split);
+    expect(res.structuredContent).toEqual({ ...split, untrusted: UNTRUSTED_NOTE });
     expect(textOf(res)).toContain("- «AAA»: next 100.00% | target 50.00%, now 30.00%, held $27.00 (under)");
     expect(textOf(res)).toContain("On target after about 4 batch(es).");
   });

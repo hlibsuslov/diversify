@@ -63,7 +63,10 @@ key may do (`apps/server/src/api/http.ts`): scopes `read` < `control` < `admin`,
   the tools above the key's scope; if the server is not up yet, only `read` tools are on until `get_permissions` succeeds. The
   server still decides; hiding only saves the agent a refused call.
 - **Audit**: the server logs every API-key request that is not a read (`apikey.audit`, category security): key id, scope,
-  method, path, status. Bodies are not logged (they may carry addresses and amounts the event log doesn't need).
+  method, route, ids, status. Bodies are not logged (they may carry addresses and amounts the event log doesn't need). A key's
+  repeated refusals fold into one row with a count; these rows have their own cap (10,000), so a flood never pushes out the
+  vault's, sign-in's or settings' audit entries; a key below `admin` sees only its own rows (`/api/events` and the stream).
+- **Untrusted text** is flagged in `structuredContent.untrusted` as well as in the text.
 - **No retry advice for a write that may have gone through**: a timeout, lost connection or 5xx on a non-idempotent write
   (`run_strategy_now`, `prepare_run`, ...) answers `retryable: false` and "read the state first".
 - **Transfers list filtered on the server** (`GET /api/crosschain/bridges?open=true&strategyId=`), before its 200-row cap.

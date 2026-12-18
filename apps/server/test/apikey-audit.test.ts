@@ -48,7 +48,14 @@ describe("apikey.audit", () => {
     await server.inject({ method: "POST", url: "/api/settings/kill-switch", payload: { on: true, reason: "test" }, headers: read.auth });
     const events = audits();
     expect(events.map((e) => e.data)).toEqual([
-      { keyId: read.id, scope: "read", method: "POST", path: "/api/settings/kill-switch", status: 403 },
+      {
+        keyId: read.id,
+        scope: "read",
+        method: "POST",
+        path: "/api/settings/kill-switch",
+        status: 403,
+        groupKey: `apikey.audit|${read.id}|POST|/api/settings/kill-switch|403`,
+      },
       { keyId: admin.id, scope: "admin", method: "PATCH", path: "/api/settings", status: 200 },
     ]);
     expect(events.every((e) => e.category === "security")).toBe(true);
@@ -61,5 +68,40 @@ describe("apikey.audit", () => {
     await server.inject({ method: "POST", url: "/api/trade/quote", payload: {}, headers: read.auth });
     await server.inject({ method: "PATCH", url: "/api/settings", payload: { globalMaxTradeUsd: 50 } });
     expect(audits()).toEqual([]);
+  });
+
+  it("folds a key's repeated refusals into one row with a count, so they can't flood the log", async () => {
+    const read = await key("read");
+    for (let i = 0; i < 40; i++) await server.inject({ method: "PATCH", url: "/api/settings", payload: {}, headers: read.auth });
+    const rows = audits();
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ count: 40, data: expect.objectContaining({ keyId: read.id, status: 403 }) });
+  });
+
+  it("records an unrouted path cut short and without control characters", async () => {
+    const admin = await key("admin");
+    await server.inject({ method: "POST", url: `/api/nope/${"a".repeat(400)}%0A%1Bforged`, payload: {}, headers: admin.auth });
+    const [row] = audits();
+    const path = ((row?.data ?? {}) as { path?: string }).path ?? "";
+    expect(path.length).toBeGreaterThan(0);
+    expect(path.length).toBeLessThanOrEqual(200);
+    expect(path).not.toMatch(/[\u0000-\u001f\u007f]/);
+    expect(row?.message).not.toMatch(/[\u0000-\u001f\u007f]/);
+  });
+
+  it("shows a key below admin only its own audit rows; an admin key and the owner see all", async () => {
+    const one = await key("read");
+    const two = await key("control");
+    const admin = await key("admin");
+    await server.inject({ method: "PATCH", url: "/api/settings", payload: {}, headers: one.auth });
+    await server.inject({ method: "PATCH", url: "/api/settings", payload: {}, headers: two.auth });
+    const seen = async (headers: Record<string, string>) =>
+      ((await server.inject({ method: "GET", url: "/api/events?type=apikey.audit&limit=50", headers })).json() as { data: { keyId: string } }[]).map(
+        (e) => e.data.keyId,
+      );
+    expect(await seen(one.auth)).toEqual([one.id]);
+    expect(await seen(two.auth)).toEqual([two.id]);
+    expect((await seen(admin.auth)).sort()).toEqual([one.id, two.id].sort());
+    expect((await seen({})).sort()).toEqual([one.id, two.id].sort());
   });
 });

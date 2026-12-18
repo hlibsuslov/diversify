@@ -433,6 +433,18 @@ describe("event retention", () => {
     expect(types()).toHaveLength(10);
   });
 
+  it("API-key audit entries have a cap of their own: a flood of them never pushes out another audit entry", () => {
+    add("vault.audit", 0);
+    add("auth.audit", 0);
+    for (let i = 0; i < 30; i++) add("apikey.audit", 0);
+    add("deposit", 0);
+    store.pruneEvents(9, 30);
+    const left = types();
+    expect(left.slice(0, 2)).toEqual(["vault.audit", "auth.audit"]);
+    expect(left.filter((t) => t === "apikey.audit")).toHaveLength(10);
+    expect(left).toContain("deposit");
+  });
+
   it("runMaintenance applies the configured retention", () => {
     add("monitor.rpc", 90);
     add("deposit", 1);
