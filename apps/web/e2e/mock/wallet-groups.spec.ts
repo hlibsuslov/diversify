@@ -71,6 +71,15 @@ test("the wallet hierarchy groups key sources and networks, and links to the exi
   await expect(jump.locator("xpath=ancestor::li[1]").getByText("m/44'/60'/0'/0/0", { exact: true })).toBeVisible();
   await expect(seed.getByText("m/44'/501'/0'/0'", { exact: true })).toBeVisible();
   await expect(seed.getByText("Weekly rotation from ETH and USDC", { exact: true })).toBeVisible();
+  const solanaIcon = tree.getByRole("group", { name: "Solana", exact: true }).locator("legend svg");
+  const paintSources = await solanaIcon.locator('path[fill^="url(#"]').evaluateAll((paths) =>
+    paths.map((path) => {
+      const id = path.getAttribute("fill")?.match(/^url\(#(.+)\)$/)?.[1];
+      const gradient = id ? document.getElementById(id) : null;
+      return gradient !== null && gradient.closest("svg") === path.closest("svg");
+    }),
+  );
+  expect(paintSources).toEqual([true, true, true]);
   const watch = tree.getByText(t("wallets.tree.watch"), { exact: true });
   await expect(tree.getByText(CONTROL.label, { exact: true })).toBeHidden();
   await watch.click();
