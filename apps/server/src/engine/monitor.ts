@@ -6,6 +6,7 @@ import type { ScanResult } from "../chains/types.ts";
 import type { DepositRow, ExecutionRow, Store, WalletRow } from "../db/store.ts";
 import type { TokenCatalog } from "../tokens/catalog.ts";
 import type { EventBus } from "./events.ts";
+import { HELD_NOTE, holdKey, laneHolds, laneOpPaidBy } from "./lane-holds.ts";
 import { planDeposit } from "./planner.ts";
 import type { PriceService } from "./prices.ts";
 
@@ -365,38 +366,49 @@ export class DepositMonitor {
     const own = new Map<string, ExecutionRow>();
     const rows = this.store.transaction(() => {
       const out: DepositRow[] = [];
+      // Money a lane transfer of ours may still pay into this wallet is not a deposit (engine/lane-holds.ts): read once per scan.
+      const holds = result.deposits.length > 0 ? laneHolds(this.store) : new Set<string>();
       for (const d of result.deposits) {
         const stale = d.timestamp !== null && Date.now() - d.timestamp > maxAgeMs;
         // The output of one of our own buys or forwards (a direct delivery to this wallet, or a forward from another of ours) is
         // not money that arrived: planning it would buy with what a buy just delivered, and again with that, in a chain.
         const ours = this.ownDelivery(wallet.chain, d.txHash);
-        const ignored = stale || ours !== null;
+        // The fill or the refund of a lane transfer whose transaction the engine already knows: not money that arrived either.
+        const laneOp = ours ? null : laneOpPaidBy(this.store, d.txHash);
+        const ignored = stale || ours !== null || laneOp !== null;
+        const asset = normalizeAsset(wallet.chain, d.asset);
+        // Otherwise it waits (status pending, noted) until the transfer learns which transaction paid it, then is released or ignored.
+        const held = !ignored && holds.has(holdKey(wallet.id, asset));
         const row = this.store.insertDeposit({
           chain: wallet.chain,
           walletId: wallet.id,
           txHash: d.txHash,
           logIndex: d.logIndex,
-          asset: normalizeAsset(wallet.chain, d.asset),
+          asset,
           amount: d.amount.toString(),
           fromAddress: d.from,
           blockNumber: d.height.toString(),
           blockTime: d.timestamp,
-          status: ignored ? "ignored" : "confirmed",
+          status: ignored ? "ignored" : held ? "pending" : "confirmed",
           note: ours
             ? `Delivered by your own ${ours.kind === "forward" ? "transfer" : "buy"}; not a deposit`
-            : stale
-              ? "Older than the max deposit age when first seen"
-              : null,
+            : laneOp
+              ? `lane:${laneOp}`
+              : stale
+                ? "Older than the max deposit age when first seen"
+                : held
+                  ? HELD_NOTE
+                  : null,
           usdValue: null,
           simulated: false,
         });
         if (!row) continue; // already known: dedupe
         if (ours) own.set(row.id, ours);
         out.push(row);
-        planDeposit(this.store, wallet, row); // only confirmed deposits are planned
+        planDeposit(this.store, wallet, row); // only confirmed deposits are planned (a held one waits, see lane-holds.ts)
         // Money arriving on the wallet of strategies that are all closed is recorded, never invested by them and never sent back
         // to its sender by itself: the owner is told, and decides.
-        if (!ignored) {
+        if (!ignored && !held) {
           const own = this.store.strategiesOnWallet(wallet.id);
           if (own.length > 0 && own.every((s) => s.lifecycle === "closing" || s.lifecycle === "archived")) {
             this.bus.log(
