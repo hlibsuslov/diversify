@@ -9,7 +9,7 @@ const Toaster = ({ ...props }: ToasterProps) => {
     <Sonner
       theme={theme as ToasterProps["theme"]}
       className="toaster group font-sans!"
-      gap={2}
+      gap={8}
       icons={{
         success: <CircleCheckIcon className="size-[17px] text-success" />,
         info: <InfoIcon className="size-[17px] text-info" />,
@@ -19,15 +19,14 @@ const Toaster = ({ ...props }: ToasterProps) => {
       }}
       style={
         {
-          "--normal-bg": "var(--background)",
+          "--normal-bg": "var(--popover)",
           "--normal-bg-hover": "var(--muted)",
-          "--normal-text": "var(--foreground)",
+          "--normal-text": "var(--popover-foreground)",
         } as React.CSSProperties
       }
       toastOptions={{
         classNames: {
-          toast:
-            "gap-x-3! rounded-none! border-0! bg-background! px-2! py-2! text-sm! shadow-none! focus-visible:outline-2! focus-visible:outline-ring! [[data-visible=true]+&]:border-b! [[data-visible=true]+&]:border-border/70!",
+          toast: "gap-x-3! rounded-lg! border-0! px-3! py-2! text-sm! shadow-md! focus-visible:outline-2! focus-visible:outline-ring!",
           content: "min-w-0",
           description: "text-muted-foreground!",
           closeButton:
