@@ -1,10 +1,28 @@
-import type { Strategy } from "@diversify/shared";
+import type { ChainKey, LaneWait, Strategy } from "@diversify/shared";
 import { ChainIcon } from "@/components/common/chain-icon";
 import { chainShortName } from "@/features/wallets/chain-names";
 import { formatUsd } from "@/lib/format";
 import { useT } from "@/lib/i18n";
 import { owedStatus } from "./lane-model";
 import { Heading } from "./strategy-ui";
+
+/** One amount owed to a lane, with what it waits for; `showSource` adds where it comes from (a lane owed from several places). */
+export function OwedLine({ wait, chain, showSource }: { wait: LaneWait; chain: ChainKey; showSource: boolean }) {
+  const t = useT();
+  const status = owedStatus(wait);
+  return (
+    <p className="text-xs text-muted-foreground tabular-nums">
+      <span className="text-foreground">{t("strategies.lanes.owed", { chain: chainShortName(chain), usd: formatUsd(wait.usd) })}</span>
+      {" · "}
+      {status === "never"
+        ? t("strategies.lanes.never")
+        : status === "ready"
+          ? t("strategies.lanes.ready")
+          : t("strategies.lanes.waits", { min: formatUsd(wait.minTransferUsd) })}
+      {showSource && <> · {t("strategies.lanes.from", { coin: wait.from.coin, chain: chainShortName(wait.from.chain) })}</>}
+    </p>
+  );
+}
 
 /**
  * A strategy with lanes, chain by chain: what each lane holds to buy with, and what is owed to it from deposits that landed on
@@ -29,21 +47,9 @@ export function LaneState({ strategy }: { strategy: Strategy }) {
                 </span>
                 <span className="font-medium tabular-nums">{formatUsd(lane.potUsd)}</span>
               </div>
-              {lane.owed.map((wait) => {
-                const status = owedStatus(wait);
-                return (
-                  <p key={`${wait.from.chain}:${wait.from.coin}`} className="text-xs text-muted-foreground tabular-nums">
-                    <span className="text-foreground">{t("strategies.lanes.owed", { chain: name, usd: formatUsd(wait.usd) })}</span>
-                    {" · "}
-                    {status === "never"
-                      ? t("strategies.lanes.never")
-                      : status === "ready"
-                        ? t("strategies.lanes.ready")
-                        : t("strategies.lanes.waits", { min: formatUsd(wait.minTransferUsd) })}
-                    {lane.owed.length > 1 && <> · {t("strategies.lanes.from", { coin: wait.from.coin, chain: chainShortName(wait.from.chain) })}</>}
-                  </p>
-                );
-              })}
+              {lane.owed.map((wait) => (
+                <OwedLine key={`${wait.from.chain}:${wait.from.coin}`} wait={wait} chain={lane.chain} showSource={lane.owed.length > 1} />
+              ))}
             </li>
           );
         })}

@@ -344,7 +344,9 @@ export class BatchScheduler {
     const views = s.lane ? [s] : laneViews(this.store, s);
     const active = safeActive(s, now);
     const last = this.store.lastBatchAt(s.id);
-    const nextRunAt = s.schedule.mode === "interval" ? nextIntervalRun(s.schedule, new Date(last ?? s.createdAt)).toISOString() : null;
+    // An interval runs per lane: a lane's next run follows its own last batch (as planFree decides), not the strategy's.
+    const lastOwn = s.lane ? this.store.lastLaneBatchAt(s.id, isRemoteLane(s) ? s.chain : null) : last;
+    const nextRunAt = s.schedule.mode === "interval" ? nextIntervalRun(s.schedule, new Date(lastOwn ?? s.createdAt)).toISOString() : null;
     return {
       activeBasketId: active?.basketId ?? null,
       nextBasketAt: active?.nextSwitchAt?.toISOString() ?? null,

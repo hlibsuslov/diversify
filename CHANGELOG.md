@@ -22,9 +22,13 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
   transaction is built only for a route that would win, and checked before any signature (`chains/evm/kyber-guard.ts`): the pinned
   router and executor, the wallet as the only recipient, the exact tokens and amount, no fee, no permit, a floor no lower than ours,
   nothing but `swap` in canonical encoding; approvals are exact, to the router. Its quote, like any EVM venue's (the Uniswap Trading API too), must meet our own prices: a venue
-quote paying less than they say, or one we have no price for, is refused, since with no pinned quote nothing on-chain anchors its
-minimum; a quote taken before the owner turned a venue off is not signed after. A venue that could not answer (429, timeout) now reads
+  quote paying less than they say, or one we have no price for, is refused, since with no pinned quote nothing on-chain anchors its
+  minimum; a quote taken before the owner turned a venue off is not signed after. A venue that could not answer (429, timeout) now reads
   "not measured", never "no liquidity". See [docs/ASSET_PLACEMENT.md](docs/ASSET_PLACEMENT.md), "KyberSwap".
+- **The next-batch preview shows every lane of a strategy with a basket across chains.** One section per chain, the strategy's own
+  first: what is owed to it from other chains and what that waits for, then its size, fee, buys and delivery address, or why it
+  waits. Each lane is planned on its own wallet and chain (`POST /api/strategies/:id/preview` gained `lanes`; MCP `preview_batch`
+  prints them), and a one-time run can pay from any lane's wallet. A strategy on one chain looks and behaves as before.
 - **Delivery per chain family: a strategy with a basket across chains can send what it buys to your addresses.** A destination
   keeps `address` for the strategy's own chain family and takes `family: { evm?, solana? }` for the other; a strategy that forwards
   needs an address for every family its baskets buy on (one EVM address covers Ethereum and BNB Smart Chain, saved for both), checked

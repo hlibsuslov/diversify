@@ -34,6 +34,8 @@ import {
   type BasketDiff,
   type BasketItem,
   type LaneOwed,
+  type StrategyPlanState,
+  type BatchLanePreview,
   type StrategyState,
 } from "@diversify/shared";
 import { isAddress } from "viem";
@@ -53,10 +55,10 @@ import { foldAlternatives, holdingsInScope, nextSplit } from "../engine/allocato
 import { holdsSmallLegs } from "../engine/execution-mode.ts";
 import { returnRemovedLegs } from "../engine/basket-edit.ts";
 import { basketKeepsCash, basketTokens, creditMissedDeposits } from "../engine/planner.ts";
-import type { RunForce } from "../engine/scheduler.ts";
+import type { BatchPlan, RunForce } from "../engine/scheduler.ts";
 import { addressBook, inAddressBook } from "../engine/address-book.ts";
 import { ensureLaneWallets, LANE_WALLET_STATUS, LaneWalletError } from "../engine/lane-wallets.ts";
-import { strategyChains } from "../engine/lanes.ts";
+import { isRemoteLane, laneViews, strategyChains } from "../engine/lanes.ts";
 import { isClosed, lifecycleOf } from "../engine/lifecycle.ts";
 import { registerLifecycleRoutes } from "./routes-lifecycle.ts";
 import { planState, registerReplanRoutes, replanAfterChange } from "./routes-replan.ts";
@@ -665,32 +667,8 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
     return { added: amount.toString(), executions, waitingReason: executions ? null : (app.scheduler.state(after).waitingReason ?? null) };
   });
 
-  r.post("/api/strategies/:id/preview", { schema: { params: IdParam, response: { 200: BatchPreview } } }, async (req) => {
-    const s = strategyOr404(req.params.id);
-    const plan = await app.scheduler.preview(s);
-    // Waiting is a normal state, not an error: the preview says why and when it is checked again (and shows the plan where
-    // there is one). Only a strategy with no basket to plan from has nothing to show.
-    const state = await planState(app, s);
-    const status = {
-      waitingReason: state.waitingReason,
-      blockingReasons: state.blockingReasons,
-      nextCheckAt: state.nextCheckAt,
-      configurationVersion: state.configurationVersion,
-    };
-    if (typeof plan === "string") {
-      const basketId = app.scheduler.state(s).activeBasketId;
-      if (!basketId || !app.store.getBasket(basketId)) throw new HttpError(409, "nothing_to_preview", plan, "Give the strategy a basket.");
-      return {
-        basketId,
-        totalUsd: state.totalUsd,
-        feeEstimateUsd: null,
-        legs: [],
-        costs: null,
-        ...status,
-        status: state.totalUsd === 0 || state.funds.length === 0 ? ("empty" as const) : ("waiting" as const),
-        waitingReason: state.waitingReason ?? plan,
-      };
-    }
+  /** A plan's buys on the lane `s` (its chain, wallet and destination) as the executor would meet them: quoted and checked, with their costs and delivery. */
+  const checkedPlan = async (s: StrategyRow, plan: BatchPlan) => {
     const w = app.store.getWallet(s.walletId)!;
     const planned = plannedDelivery(s, w);
     // The executor's own checks on each quote (buy-checks.ts), and what the batch costs in the chain's coin.
@@ -718,15 +696,93 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
       s,
       checked.filter((b) => !b.kept && b.check.code !== "session_wait").map((b) => ({ assetIn: b.assetIn, token: b.token })),
     ).catch(() => null);
+    return { legs, costs, delivery: await previewDelivery(s, w, legs.length, plan.feeEstimateUsd) };
+  };
+
+  /**
+   * The strategy's other lanes, each planned as the scheduler plans it: on its own wallet and chain, from what that wallet can
+   * spend (money owed to another lane is not spendable where it landed), quoted and checked on that chain, delivered to its
+   * family's address. A lane that can't plan says why and what it waits for. Empty for a strategy on one chain.
+   */
+  const remoteLanePreviews = async (s: StrategyRow, state: StrategyPlanState): Promise<BatchLanePreview[]> => {
+    const remote = laneViews(app.store, s).filter(isRemoteLane);
+    if (remote.length === 0) return [];
+    const waits = await laneStates(
+      s,
+      remote.map((v) => v.chain),
+    );
+    const out: BatchLanePreview[] = [];
+    for (const v of remote) {
+      const lane = state.lanes?.find((l) => l.chain === v.chain);
+      const plan = await app.scheduler.preview(v);
+      const head = {
+        chain: v.chain,
+        walletId: v.walletId,
+        blockingReasons: lane?.blockingReasons ?? [],
+        nextCheckAt: lane?.nextCheckAt ?? null,
+        owed: waits.find((l) => l.chain === v.chain)?.owed ?? [],
+      };
+      if (typeof plan === "string") {
+        out.push({
+          ...head,
+          totalUsd: lane?.totalUsd ?? 0,
+          feeEstimateUsd: null,
+          legs: [],
+          costs: null,
+          status: !lane || lane.totalUsd === 0 || lane.funds.length === 0 ? "empty" : "waiting",
+          waitingReason: lane?.waitingReason ?? plan,
+        });
+        continue;
+      }
+      out.push({
+        ...head,
+        totalUsd: plan.totalUsd,
+        feeEstimateUsd: plan.feeEstimateUsd,
+        ...(await checkedPlan(v, plan)),
+        status: lane?.canExecuteNow ? "ready" : "waiting",
+        waitingReason: lane?.waitingReason ?? null,
+      });
+    }
+    return out;
+  };
+
+  r.post("/api/strategies/:id/preview", { schema: { params: IdParam, response: { 200: BatchPreview } } }, async (req) => {
+    const s = strategyOr404(req.params.id);
+    const plan = await app.scheduler.preview(s);
+    // Waiting is a normal state, not an error: the preview says why and when it is checked again (and shows the plan where
+    // there is one). Only a strategy with no basket to plan from has nothing to show.
+    const state = await planState(app, s);
+    const status = {
+      waitingReason: state.waitingReason,
+      blockingReasons: state.blockingReasons,
+      nextCheckAt: state.nextCheckAt,
+      configurationVersion: state.configurationVersion,
+    };
+    if (typeof plan === "string") {
+      const basketId = app.scheduler.state(s).activeBasketId;
+      if (!basketId || !app.store.getBasket(basketId)) throw new HttpError(409, "nothing_to_preview", plan, "Give the strategy a basket.");
+      const lanes = await remoteLanePreviews(s, state);
+      return {
+        basketId,
+        totalUsd: state.totalUsd,
+        feeEstimateUsd: null,
+        legs: [],
+        costs: null,
+        ...status,
+        status: state.totalUsd === 0 || state.funds.length === 0 ? ("empty" as const) : ("waiting" as const),
+        waitingReason: state.waitingReason ?? plan,
+        ...(lanes.length ? { lanes } : {}),
+      };
+    }
+    const lanes = await remoteLanePreviews(s, state);
     return {
       basketId: plan.basketId,
       totalUsd: plan.totalUsd,
       feeEstimateUsd: plan.feeEstimateUsd,
-      legs,
-      costs,
-      delivery: await previewDelivery(s, w, legs.length, plan.feeEstimateUsd),
+      ...(await checkedPlan(s, plan)),
       ...status,
       status: state.canExecuteNow ? ("ready" as const) : ("waiting" as const),
+      ...(lanes.length ? { lanes } : {}),
     };
   });
 

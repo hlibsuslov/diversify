@@ -4,6 +4,7 @@
  */
 import { describe, expect, it } from "vitest";
 import type { Basket, Strategy, StrategyLane } from "@diversify/shared";
+import type { BatchPreview } from "../src/lib/types.ts";
 import {
   deliveryFamilies,
   deliveryTargets,
@@ -11,6 +12,7 @@ import {
   familyLabel,
   groupLabel,
   owedStatus,
+  previewSections,
   tokensPerChain,
 } from "../src/features/strategies/lane-model.ts";
 
@@ -140,5 +142,50 @@ describe("delivery per chain family", () => {
   it("a strategy on one chain has one address with no chain names, and holding has none", () => {
     expect(deliveryTargets(strategy({ mode: "forward", address: EVM_2, delivery: "forward" }, []))).toEqual([{ address: EVM_2, label: "" }]);
     expect(deliveryTargets(strategy({ mode: "hold" }, lanes))).toEqual([]);
+  });
+});
+
+describe("the preview by chain", () => {
+  const plan = {
+    totalUsd: 10,
+    feeEstimateUsd: 0.3,
+    legs: [],
+    status: "waiting" as const,
+    waitingReason: "Accumulating",
+    blockingReasons: ["BELOW_MINIMUM"],
+    nextCheckAt: null,
+  };
+  const owed = { from: { chain: "ethereum" as const, coin: "USDC" as const }, toChain: "bsc" as const, usd: 4, minTransferUsd: 5.79, reason: "waits" };
+
+  const home = { chain: "ethereum" as const, state: { lanes: [] } };
+  const owedToHome = { from: { chain: "solana" as const, coin: "USDT" as const }, toChain: "ethereum" as const, usd: 7, minTransferUsd: 6, reason: "ready" };
+
+  it("is one plan, no sections, for a strategy on one chain", () => {
+    expect(previewSections(home, { basketId: "b", ...plan })).toEqual([]);
+  });
+
+  it("puts the strategy's own chain first, then the other lanes in the server's order with what is owed to each", () => {
+    const preview: BatchPreview = {
+      basketId: "b",
+      ...plan,
+      lanes: [
+        { chain: "solana", walletId: "w_sol", ...plan, owed: [] },
+        { chain: "bsc", walletId: "w_bsc", ...plan, status: "empty", owed: [owed] },
+      ],
+    };
+    const sections = previewSections(home, preview);
+    expect(sections.map((s) => s.chain)).toEqual(["ethereum", "solana", "bsc"]);
+    expect(sections.map((s) => s.owed.length)).toEqual([0, 0, 1]);
+    // The top level is the first section's plan; a lane's own fields are its plan, what is owed to it kept apart.
+    expect(sections[0]?.plan.totalUsd).toBe(10);
+    expect(sections[2]?.plan.status).toBe("empty");
+    expect(Object.keys(sections[2]?.plan ?? {})).not.toContain("owed");
+  });
+
+  it("takes what is owed to the strategy's own chain from its state: the preview's top level does not carry it", () => {
+    const preview: BatchPreview = { basketId: "b", ...plan, lanes: [{ chain: "solana", walletId: "w_sol", ...plan, owed: [] }] };
+    const sections = previewSections({ chain: "ethereum", state: { lanes: [{ chain: "ethereum", potUsd: 3, owed: [owedToHome] }] } }, preview);
+    expect(sections[0]?.owed).toEqual([owedToHome]);
+    expect(sections[1]?.owed).toEqual([]);
   });
 });

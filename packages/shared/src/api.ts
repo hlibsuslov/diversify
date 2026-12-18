@@ -808,67 +808,101 @@ export type StrategyFund = z.infer<typeof StrategyFund>;
 export const StrategyFundResult = z.object({ added: z.string(), executions: z.number().int(), waitingReason: z.string().nullable() });
 export type StrategyFundResult = z.infer<typeof StrategyFundResult>;
 
+const BatchPreviewLeg = z.object({
+  assetIn: z.string(),
+  assetOut: z.string(),
+  symbolOut: z.string().nullable(),
+  amountIn: BaseUnits,
+  usdValue: Usd,
+  targetWeightBps: z.number(),
+  currentWeightBps: z.number().nullable(),
+  quote: z.lazy(() => QuoteView).nullable(),
+  error: z.string().nullable(),
+  /** Why this leg can't be paid to the recipient directly right now (the owner's policy then applies: wait, or buy and send on); null when it can. */
+  directBlocked: z.string().nullable().optional(),
+  /** The executor's own checks on this quote: what it would do with the buy now. */
+  check: z.object({ ok: z.boolean(), code: z.string().nullable(), reason: z.string().nullable() }).nullable().optional(),
+});
+
+/** Where the bought tokens go and what getting them there costs, so the owner sees the whole operation before it runs. */
+const BatchPreviewDelivery = z.object({
+  chain: ChainKey,
+  /** The strategy wallet: it spends the input and signs. */
+  source: z.string(),
+  /** Who receives the output: the destination, or null when the tokens stay on the wallet. */
+  recipient: z.string().nullable(),
+  recipientLabel: z.string().nullable(),
+  policy: DeliveryPolicy.nullable(),
+  /** What the engine tries first: direct (the swap pays the recipient), forward (buy to the wallet, send on), none (stay on the wallet). */
+  plan: DeliveryMode,
+  /** Estimated network fees of the buys themselves (swaps and token approvals), USD. */
+  swapFeeUsd: z.number().nullable(),
+  /** What one extra transfer per bought token would add: paid only on the forward path (never on a direct delivery), USD. */
+  forwardFeeUsd: z.number().nullable(),
+  /** Transactions the owner's wallet signs for this batch on the planned path (approvals included only when known). */
+  transactions: z.number().int(),
+  /**
+   * The most transactions a direct delivery can add for opening the recipient's token account (Solana: one per bought token whose
+   * account the recipient doesn't have yet; the plan can't tell which without reading the chain). 0 where no setup exists.
+   */
+  setupTransactions: z.number().int().optional(),
+});
+
+/** ready: the batch could run now. waiting: it can't yet. empty: nothing to plan. */
+const BatchPreviewStatus = z.enum(["ready", "waiting", "empty"]);
+
+/**
+ * One lane of a strategy with a basket on several chains, planned as the scheduler plans it: on the lane's own wallet and chain,
+ * with the money that wallet can spend (not what is owed to another lane), quoted and checked there, its costs in its chain's coin
+ * and its tokens delivered to the address of its chain family. The strategy's own chain is the preview's top level, not a lane here.
+ */
+export const BatchLanePreview = z.object({
+  chain: ChainKey,
+  walletId: Id,
+  totalUsd: z.number().nullable(),
+  feeEstimateUsd: z.number().nullable(),
+  legs: z.array(BatchPreviewLeg),
+  costs: z
+    .lazy(() => BatchCosts)
+    .nullable()
+    .optional(),
+  delivery: BatchPreviewDelivery.optional(),
+  status: BatchPreviewStatus,
+  /** Why this lane can't buy yet, in the scheduler's words. */
+  waitingReason: z.string().nullable(),
+  blockingReasons: z.array(z.string()),
+  nextCheckAt: z.string().nullable(),
+  /** Money that landed on another chain for this lane and has not moved here yet, with what it waits for. */
+  owed: z.array(LaneWait),
+});
+export type BatchLanePreview = z.infer<typeof BatchLanePreview>;
+
 export const BatchPreview = z.object({
   basketId: Id,
   totalUsd: z.number().nullable(),
   feeEstimateUsd: z.number().nullable(),
-  legs: z.array(
-    z.object({
-      assetIn: z.string(),
-      assetOut: z.string(),
-      symbolOut: z.string().nullable(),
-      amountIn: BaseUnits,
-      usdValue: Usd,
-      targetWeightBps: z.number(),
-      currentWeightBps: z.number().nullable(),
-      quote: z.lazy(() => QuoteView).nullable(),
-      error: z.string().nullable(),
-      /** Why this leg can't be paid to the recipient directly right now (the owner's policy then applies: wait, or buy and send on); null when it can. */
-      directBlocked: z.string().nullable().optional(),
-      /** The executor's own checks on this quote: what it would do with the buy now. */
-      check: z.object({ ok: z.boolean(), code: z.string().nullable(), reason: z.string().nullable() }).nullable().optional(),
-    }),
-  ),
+  legs: z.array(BatchPreviewLeg),
   /** What the batch costs in the chain's coin: fees spent, rent locked (refundable), and whether the wallet has enough of it. */
   costs: z
     .lazy(() => BatchCosts)
     .nullable()
     .optional(),
-  /** Where the bought tokens go and what getting them there costs, so the owner sees the whole operation before it runs. */
-  delivery: z
-    .object({
-      chain: ChainKey,
-      /** The strategy wallet: it spends the input and signs. */
-      source: z.string(),
-      /** Who receives the output: the destination, or null when the tokens stay on the wallet. */
-      recipient: z.string().nullable(),
-      recipientLabel: z.string().nullable(),
-      policy: DeliveryPolicy.nullable(),
-      /** What the engine tries first: direct (the swap pays the recipient), forward (buy to the wallet, send on), none (stay on the wallet). */
-      plan: DeliveryMode,
-      /** Estimated network fees of the buys themselves (swaps and token approvals), USD. */
-      swapFeeUsd: z.number().nullable(),
-      /** What one extra transfer per bought token would add: paid only on the forward path (never on a direct delivery), USD. */
-      forwardFeeUsd: z.number().nullable(),
-      /** Transactions the owner's wallet signs for this batch on the planned path (approvals included only when known). */
-      transactions: z.number().int(),
-      /**
-       * The most transactions a direct delivery can add for opening the recipient's token account (Solana: one per bought token whose
-       * account the recipient doesn't have yet; the plan can't tell which without reading the chain). 0 where no setup exists.
-       */
-      setupTransactions: z.number().int().optional(),
-    })
-    .optional(),
+  delivery: BatchPreviewDelivery.optional(),
   /**
    * ready: the batch could run now. waiting: it can't yet (session, schedule, minimum, a token set aside, the strategy is off):
    * the legs, if any, show the plan on the current configuration for information, with each one's checks. empty: nothing to plan.
    */
-  status: z.enum(["ready", "waiting", "empty"]).optional(),
+  status: BatchPreviewStatus.optional(),
   waitingReason: z.string().nullable().optional(),
   blockingReasons: z.array(z.string()).optional(),
   nextCheckAt: z.string().nullable().optional(),
   /** The strategy configuration this preview was planned with (it changes when the basket or rules change). */
   configurationVersion: z.number().int().optional(),
+  /**
+   * Everything above is the strategy's own chain's lane. A strategy with a basket on several chains adds the other lanes here, each
+   * planned on its own wallet and chain. Absent on a strategy on one chain.
+   */
+  lanes: z.array(BatchLanePreview).optional(),
 });
 
 /** Gas health of a wallet: how many swaps its native balance still pays for. */

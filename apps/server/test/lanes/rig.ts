@@ -147,3 +147,44 @@ export function stubLaneChains(app: App): void {
     return stable ? Number(amount) / 1e6 : (Number(amount) / 1e18) * 10;
   });
 }
+
+/**
+ * Adds a quote to what `stubLaneChains` made, so a preview or a run can quote its legs: every swap pays out at the stub's prices
+ * (a token is $10) with deep liquidity and no price impact worth a check. With `solana`, Solana answers too (a fee of nothing worth
+ * counting, 6-decimal stablecoins); without it Solana stays the real driver.
+ */
+export function stubLaneQuotes(app: App, opts: { solana?: boolean } = {}): void {
+  const get = vi.mocked(app.chains.get);
+  const before = get.getMockImplementation();
+  if (!before) throw new Error("stubLaneQuotes needs stubLaneChains first");
+  const dexes = { ethereum: "uniswap-v3", bsc: "pancake-v3", solana: "jupiter" } as const;
+  const withQuote = (chain: "ethereum" | "bsc" | "solana", driver: object) =>
+    ({
+      ...driver,
+      quote: async (q: { assetIn: string; assetOut: string; amountIn: bigint }) => ({
+        dex: dexes[chain],
+        assetIn: q.assetIn,
+        assetOut: q.assetOut,
+        amountIn: q.amountIn,
+        expectedOut: q.amountIn * 10n ** 11n,
+        minOut: (q.amountIn * 10n ** 11n * 99n) / 100n,
+        priceImpactBps: 5,
+        route: `${chain} stub`,
+        liquidityUsd: 1_000_000,
+        gasEstimate: null,
+        payload: {},
+        quotedAt: Date.now(),
+      }),
+    }) as unknown as ChainDriver;
+  const solana = {
+    kind: "solana",
+    getBalance: async () => 10n ** 20n,
+    estimateSwapFee: async () => 1_000n,
+    isValidAddress: (a: string) => a.length >= 32 && a.length <= 44,
+  };
+  get.mockImplementation((chain) => {
+    if (chain === "ethereum" || chain === "bsc") return withQuote(chain, before(chain));
+    if (chain === "solana" && opts.solana) return withQuote(chain, solana);
+    return before(chain);
+  });
+}

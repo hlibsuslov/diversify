@@ -9,6 +9,8 @@ import { t, tPlural } from "../support/i18n.ts";
 const LANES = "Gold and Visa across chains";
 const EVM = "0x6F2c8A41d09B7e35C1a8E4b7D3f9026A5c1B8e47";
 const SOL = "Hq3Tn7WvXk2RbYd9LpFz5sMcAe8UjGo4NiVt6KxBrZwD";
+/** The name of a lane's section in the next-batch preview, whatever its chain. */
+const LANE_REGION = new RegExp(`^${t("strategies.preview.lane", { chain: ".+" })}$`);
 
 test("deposit tab: one address for the chains that share it, one for Solana, and a note on what is split", async ({ page }) => {
   await page.goto("/strategies");
@@ -69,6 +71,66 @@ test("overview: what each lane holds, what is owed to it and what it waits for; 
   await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "Daily BNB DeFi", exact: true }).click();
   await expect(page.getByRole("dialog", { name: "Daily BNB DeFi" }).getByRole("region", { name: t("strategies.lanes.title") })).toHaveCount(0);
+});
+
+test("next-batch preview: a section per lane, its own chain first, each with its buys, fee and delivery or what it waits for", async ({ page }) => {
+  await page.goto("/strategies");
+  await page.getByRole("button", { name: LANES, exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: LANES });
+  await dialog.getByRole("button", { name: t("strategies.overview.previewNext") }).click();
+  const preview = dialog.getByRole("region", { name: t("strategies.overview.previewTitle") });
+  const section = (chain: string) => preview.getByRole("region", { name: t("strategies.preview.lane", { chain }), exact: true });
+
+  await test.step("one section per chain of the basket, the strategy's own chain on top", async () => {
+    const sections = preview.getByRole("region", { name: LANE_REGION });
+    await expect(sections).toHaveCount(3);
+    const names = ["Ethereum", "Solana", "BNB Chain"].map((chain) => t("strategies.preview.lane", { chain }));
+    await expect.poll(() => sections.evaluateAll((els) => els.map((el) => el.getAttribute("aria-label")))).toEqual(names);
+  });
+
+  await test.step("a lane with money shows its size, fee, buys and where they go, on its own chain", async () => {
+    const ethereum = section("Ethereum");
+    await expect(ethereum.getByText(t("strategies.preview.feeShare", { pct: "3.4%" }), { exact: true })).toBeVisible();
+    await expect(ethereum.getByRole("region", { name: t("strategies.preview.buys") }).getByRole("heading", { name: "XAUt", exact: true })).toBeVisible();
+    await expect(ethereum.getByRole("region", { name: t("strategies.preview.delivery.title") }).getByText("Ethereum", { exact: true })).toBeVisible();
+    await expect(ethereum).not.toContainText(t("strategies.lanes.owed", { chain: "Ethereum", usd: "" }).trim());
+
+    const solana = section("Solana");
+    await expect(solana.getByRole("region", { name: t("strategies.preview.buys") }).getByRole("heading", { name: "Vx", exact: true })).toBeVisible();
+    await expect(solana.getByRole("region", { name: t("strategies.preview.delivery.title") }).getByText("Solana", { exact: true })).toBeVisible();
+    await expect(solana.getByText(t("financialStatus.waiting"), { exact: true })).toBeVisible();
+  });
+
+  await test.step("what is owed to a lane is told on it, with what it waits for", async () => {
+    await expect(section("Solana").getByText(t("strategies.lanes.owed", { chain: "Solana", usd: "$40.00" }), { exact: true })).toBeVisible();
+    await expect(section("Solana")).toContainText(t("strategies.lanes.waits", { min: "$50.00" }));
+  });
+
+  await test.step("a lane with nothing to buy shows no size, fee or delivery, only what is owed to it", async () => {
+    const bsc = section("BNB Chain");
+    await expect(bsc.getByText(t("strategies.preview.nothing"), { exact: true })).toBeVisible();
+    await expect(bsc).toContainText(t("strategies.lanes.ready"));
+    await expect(bsc).toContainText(t("strategies.lanes.never"));
+    await expect(bsc).toContainText(t("strategies.lanes.from", { coin: "USDT", chain: "Solana" }));
+    await expect(bsc.getByText(t("strategies.preview.size"), { exact: true })).toHaveCount(0);
+    await expect(bsc.getByRole("region", { name: t("strategies.preview.delivery.title") })).toHaveCount(0);
+  });
+
+  await test.step("at 360 px nothing runs off the side", async () => {
+    await page.setViewportSize({ width: 360, height: 740 });
+    await expect.poll(() => preview.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+  });
+});
+
+test("next-batch preview: a strategy on one chain has one plan and no chain sections", async ({ page }) => {
+  const name = "Weekly rotation from ETH and USDC";
+  await page.goto("/strategies");
+  await page.getByRole("button", { name, exact: true }).click();
+  const dialog = page.getByRole("dialog", { name });
+  await dialog.getByRole("button", { name: t("strategies.overview.previewNext") }).click();
+  const preview = dialog.getByRole("region", { name: t("strategies.overview.previewTitle") });
+  await expect(preview.getByRole("region", { name: t("strategies.preview.buys") })).toHaveCount(1);
+  await expect(preview.getByRole("region", { name: LANE_REGION })).toHaveCount(0);
 });
 
 test("basket: every row of a basket across chains names its chain and why; a token found on another chain joins with it", async ({ page }) => {

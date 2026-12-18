@@ -1,21 +1,25 @@
-import { useEffect } from "react";
+import { useEffect, type ReactNode } from "react";
 import { RefreshCwIcon } from "lucide-react";
-import { CHAINS, type Strategy } from "@diversify/shared";
+import { CHAINS, type LaneWait, type Strategy } from "@diversify/shared";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
+import { ChainBadge } from "@/components/common/chain-badge";
 import { ErrorState } from "@/components/common/states";
 import { ExpandableDetails } from "@/components/common/expandable-details";
 import { TokenAmount } from "@/components/common/token-amount";
 import { TokenIcon } from "@/components/common/token-icon";
 import { WeightCompare } from "@/components/common/weight-compare";
+import { chainShortName } from "@/features/wallets/chain-names";
 import { useStrategyPreview } from "@/hooks/use-strategies";
 import { dexName } from "@/lib/chains";
 import { formatDateTime, formatPct, formatUsd, shortMiddle } from "@/lib/format";
 import { useT } from "@/lib/i18n";
 import type { BatchPreview } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import { previewSections, type PlanData } from "./lane-model";
+import { OwedLine } from "./lane-state";
 
 type Leg = BatchPreview["legs"][number];
 type Delivery = NonNullable<BatchPreview["delivery"]>;
@@ -152,7 +156,123 @@ function DeliveryBlock({ delivery: d }: { delivery: Delivery }) {
   );
 }
 
-/** What the next batch would buy right now: legs, weights and live quotes. */
+/**
+ * One chain's plan: the batch's status, size, fee, buys and delivery. A strategy on one chain is one of these; a strategy with
+ * lanes is one per lane (`compact`: a lane with nothing to buy shows no size, fee or delivery).
+ */
+function PlanView({ strategy, chain, plan, compact = false }: { strategy: Strategy; chain: Strategy["chain"]; plan: PlanData; compact?: boolean }) {
+  const t = useT();
+  const feePct = plan.feeEstimateUsd !== null && plan.totalUsd ? (plan.feeEstimateUsd / plan.totalUsd) * 100 : null;
+  // A batch-wide estimate can be compared to a shared limit, or to the limit for its only buy.
+  const compareFee = plan.legs.length === 1 || (strategy.feePolicy && strategy.feePolicy !== "individual");
+  const aboveLimit = compareFee && plan.status !== "ready" && feePct !== null && feePct > strategy.maxFeePct;
+  const marketClosed = plan.blockingReasons?.includes("MARKET_CLOSED");
+  const nothing = compact && plan.legs.length === 0;
+  return (
+    <>
+      <div className="empty:hidden">
+        {aboveLimit && (
+          <Alert variant="warning">
+            <AlertTitle>{t("strategies.preview.feeLimitTitle")}</AlertTitle>
+            <AlertDescription>{t("strategies.preview.feeAbove", { pct: formatPct(strategy.maxFeePct, { digits: 1 }) })}</AlertDescription>
+          </Alert>
+        )}
+        {plan.status === "waiting" && (
+          <Alert variant="info">
+            <AlertTitle>{t("financialStatus.waiting")}</AlertTitle>
+            <AlertDescription>
+              {marketClosed
+                ? t("strategies.preview.waitMarket", { when: plan.nextCheckAt ? formatDateTime(plan.nextCheckAt) : "—" })
+                : t("strategies.preview.notYetCalm")}
+              {plan.waitingReason && !marketClosed && (
+                <ExpandableDetails summary={t("wallets.transfer.technicalDetails")} className="mt-1.5" summaryClassName="text-xs">
+                  <span className="block font-mono text-xs wrap-anywhere text-muted-foreground">{plan.waitingReason}</span>
+                </ExpandableDetails>
+              )}
+            </AlertDescription>
+          </Alert>
+        )}
+        {plan.status === "ready" && (
+          <Alert variant="success">
+            <AlertTitle>{t("strategies.preview.ready")}</AlertTitle>
+          </Alert>
+        )}
+      </div>
+
+      {!nothing && (
+        <dl className="grid min-w-0 grid-cols-2 gap-x-4 gap-y-3 border-y border-border/70 py-3.5 @min-[36rem]/preview:grid-cols-3">
+          <div className="min-w-0">
+            <dt className="text-xs text-muted-foreground">{t("strategies.preview.size")}</dt>
+            <dd className="text-2xl leading-tight font-semibold wrap-anywhere tabular-nums">{formatUsd(plan.totalUsd)}</dd>
+          </div>
+          <div className="min-w-0">
+            <dt className="text-xs text-muted-foreground">{t("strategies.preview.fee")}</dt>
+            <dd className="flex flex-wrap items-baseline gap-x-2">
+              <span className="text-2xl leading-tight font-semibold wrap-anywhere tabular-nums">{formatUsd(plan.feeEstimateUsd)}</span>
+              {feePct !== null && (
+                <span className="text-xs text-muted-foreground">{t("strategies.preview.feeShare", { pct: formatPct(feePct, { digits: 1 }) })}</span>
+              )}
+            </dd>
+          </div>
+          {plan.delivery && (
+            <div className="min-w-0">
+              <dt className="text-xs text-muted-foreground">{t("strategies.preview.delivery.transactions")}</dt>
+              <dd className="flex flex-wrap items-baseline gap-x-2">
+                <span className="text-2xl leading-tight font-semibold tabular-nums">{plan.delivery.transactions}</span>
+                <span className="text-xs text-muted-foreground">{t("strategies.preview.delivery.transactionsNote")}</span>
+              </dd>
+            </div>
+          )}
+        </dl>
+      )}
+
+      <div
+        className={cn(
+          "grid min-w-0 gap-4",
+          plan.delivery && !nothing && "@min-[40rem]/preview:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] @min-[40rem]/preview:gap-6",
+        )}
+      >
+        <section aria-label={t("strategies.preview.buys")} className="min-w-0">
+          <h4 className="text-base font-semibold">{t("strategies.preview.buys")}</h4>
+          {plan.legs.length === 0 ? (
+            <p className="pt-2 text-sm text-muted-foreground">
+              {t(plan.status === "empty" || plan.totalUsd === 0 ? "strategies.preview.nothing" : "strategies.preview.noPlan")}
+            </p>
+          ) : (
+            <ul className="divide-y divide-border/70">
+              {plan.legs.map((leg) => (
+                <LegRow key={leg.assetOut} leg={leg} chain={chain} policy={plan.delivery?.policy} />
+              ))}
+            </ul>
+          )}
+        </section>
+        {plan.delivery && !nothing && (
+          <div className="min-w-0 border-t border-border/70 pt-4 @min-[40rem]/preview:border-s @min-[40rem]/preview:border-t-0 @min-[40rem]/preview:ps-6 @min-[40rem]/preview:pt-0">
+            <DeliveryBlock delivery={plan.delivery} />
+          </div>
+        )}
+      </div>
+    </>
+  );
+}
+
+/** A lane of a strategy with a basket on several chains: its chain, what is owed to it from other chains, then its own plan. */
+function LaneSection({ chain, owed, children }: { chain: Strategy["chain"]; owed: LaneWait[]; children: ReactNode }) {
+  const t = useT();
+  return (
+    <section aria-label={t("strategies.preview.lane", { chain: chainShortName(chain) })} className="flex min-w-0 flex-col gap-4 py-5 first:pt-0 last:pb-0">
+      <div className="flex min-w-0 flex-col items-start gap-1.5">
+        <ChainBadge chain={chain} />
+        {owed.map((wait) => (
+          <OwedLine key={`${wait.from.chain}:${wait.from.coin}`} wait={wait} chain={chain} showSource={owed.length > 1} />
+        ))}
+      </div>
+      {children}
+    </section>
+  );
+}
+
+/** What the next batch would buy right now: legs, weights and live quotes; a strategy across chains shows each chain's lane. */
 export function StrategyPreview({ strategy, dirty }: { strategy: Strategy; dirty: boolean }) {
   const t = useT();
   const preview = useStrategyPreview();
@@ -160,11 +280,7 @@ export function StrategyPreview({ strategy, dirty }: { strategy: Strategy; dirty
   useEffect(() => mutate(strategy.id), [mutate, strategy.id]);
 
   const data = preview.data;
-  const feePct = data && data.feeEstimateUsd !== null && data.totalUsd ? (data.feeEstimateUsd / data.totalUsd) * 100 : null;
-  // A batch-wide estimate can be compared to a shared limit, or to the limit for its only buy.
-  const compareFee = data && (data.legs.length === 1 || (strategy.feePolicy && strategy.feePolicy !== "individual"));
-  const aboveLimit = compareFee && data.status !== "ready" && feePct !== null && feePct > strategy.maxFeePct;
-  const marketClosed = data?.blockingReasons?.includes("MARKET_CLOSED");
+  const sections = data ? previewSections(strategy, data) : [];
   return (
     <div className="flex min-w-0 flex-col gap-4">
       <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
@@ -190,83 +306,17 @@ export function StrategyPreview({ strategy, dirty }: { strategy: Strategy; dirty
       ) : preview.isError ? (
         <ErrorState error={preview.error} onRetry={() => mutate(strategy.id)} title={t("strategies.preview.buildError")} />
       ) : data ? (
-        <>
-          <div className="empty:hidden">
-            {aboveLimit && (
-              <Alert variant="warning">
-                <AlertTitle>{t("strategies.preview.feeLimitTitle")}</AlertTitle>
-                <AlertDescription>{t("strategies.preview.feeAbove", { pct: formatPct(strategy.maxFeePct, { digits: 1 }) })}</AlertDescription>
-              </Alert>
-            )}
-            {data.status === "waiting" && (
-              <Alert variant="info">
-                <AlertTitle>{t("financialStatus.waiting")}</AlertTitle>
-                <AlertDescription>
-                  {marketClosed
-                    ? t("strategies.preview.waitMarket", { when: data.nextCheckAt ? formatDateTime(data.nextCheckAt) : "—" })
-                    : t("strategies.preview.notYetCalm")}
-                  {data.waitingReason && !marketClosed && (
-                    <ExpandableDetails summary={t("wallets.transfer.technicalDetails")} className="mt-1.5" summaryClassName="text-xs">
-                      <span className="block font-mono text-xs wrap-anywhere text-muted-foreground">{data.waitingReason}</span>
-                    </ExpandableDetails>
-                  )}
-                </AlertDescription>
-              </Alert>
-            )}
-            {data.status === "ready" && (
-              <Alert variant="success">
-                <AlertTitle>{t("strategies.preview.ready")}</AlertTitle>
-              </Alert>
-            )}
+        sections.length ? (
+          <div className="flex min-w-0 flex-col divide-y divide-border/70">
+            {sections.map((section) => (
+              <LaneSection key={section.chain} chain={section.chain} owed={section.owed}>
+                <PlanView strategy={strategy} chain={section.chain} plan={section.plan} compact />
+              </LaneSection>
+            ))}
           </div>
-
-          <dl className="grid min-w-0 grid-cols-2 gap-x-4 gap-y-3 border-y border-border/70 py-3.5 @min-[36rem]/preview:grid-cols-3">
-            <div className="min-w-0">
-              <dt className="text-xs text-muted-foreground">{t("strategies.preview.size")}</dt>
-              <dd className="text-2xl leading-tight font-semibold wrap-anywhere tabular-nums">{formatUsd(data.totalUsd)}</dd>
-            </div>
-            <div className="min-w-0">
-              <dt className="text-xs text-muted-foreground">{t("strategies.preview.fee")}</dt>
-              <dd className="flex flex-wrap items-baseline gap-x-2">
-                <span className="text-2xl leading-tight font-semibold wrap-anywhere tabular-nums">{formatUsd(data.feeEstimateUsd)}</span>
-                {feePct !== null && (
-                  <span className="text-xs text-muted-foreground">{t("strategies.preview.feeShare", { pct: formatPct(feePct, { digits: 1 }) })}</span>
-                )}
-              </dd>
-            </div>
-            {data.delivery && (
-              <div className="min-w-0">
-                <dt className="text-xs text-muted-foreground">{t("strategies.preview.delivery.transactions")}</dt>
-                <dd className="flex flex-wrap items-baseline gap-x-2">
-                  <span className="text-2xl leading-tight font-semibold tabular-nums">{data.delivery.transactions}</span>
-                  <span className="text-xs text-muted-foreground">{t("strategies.preview.delivery.transactionsNote")}</span>
-                </dd>
-              </div>
-            )}
-          </dl>
-
-          <div className={cn("grid min-w-0 gap-4", data.delivery && "@min-[40rem]/preview:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] @min-[40rem]/preview:gap-6")}>
-            <section aria-label={t("strategies.preview.buys")} className="min-w-0">
-              <h4 className="text-base font-semibold">{t("strategies.preview.buys")}</h4>
-              {data.legs.length === 0 ? (
-                <p className="pt-2 text-sm text-muted-foreground">
-                  {t(data.status === "empty" || data.totalUsd === 0 ? "strategies.preview.nothing" : "strategies.preview.noPlan")}
-                </p>
-              ) : (
-                <ul className="divide-y divide-border/70">
-                  {data.legs.map((leg) => (
-                    <LegRow key={leg.assetOut} leg={leg} chain={strategy.chain} policy={data.delivery?.policy} />
-                  ))}
-                </ul>
-              )}
-            </section>
-            {data.delivery && (
-              <div className="min-w-0 border-t border-border/70 pt-4 @min-[40rem]/preview:border-s @min-[40rem]/preview:border-t-0 @min-[40rem]/preview:ps-6 @min-[40rem]/preview:pt-0">
-                <DeliveryBlock delivery={data.delivery} />
-              </div>
-            )}
-          </div>
-        </>
+        ) : (
+          <PlanView strategy={strategy} chain={strategy.chain} plan={data} />
+        )
       ) : null}
     </div>
   );

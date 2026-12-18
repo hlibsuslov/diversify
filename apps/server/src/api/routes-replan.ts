@@ -11,6 +11,7 @@ import {
 import { z } from "zod";
 import type { App } from "../app.ts";
 import type { StrategyRow } from "../db/store.ts";
+import { isRemoteLane, laneViews } from "../engine/lanes.ts";
 import { lifecycleOf } from "../engine/lifecycle.ts";
 import { stockWindow } from "../engine/pricing-policy.ts";
 import { configVersion, isStaleBuy, replanStrategy, staleReservations } from "../engine/replan.ts";
@@ -64,13 +65,53 @@ export function planState(app: App, s: StrategyRow): Promise<PlanStateT> {
     .join(",")}`;
   const hit = recent.get(s.id);
   if (hit && hit.key === key && Date.now() - hit.at < STATE_TTL_MS) return hit.state;
-  const state = computePlanState(app, s);
+  const state = computeStrategyPlanState(app, s);
   recent.set(s.id, { at: Date.now(), key, state });
   if (recent.size > 500) recent.delete(recent.keys().next().value!);
   state.catch(() => recent.delete(s.id));
   return state;
 }
 
+/** The strategy's own chain's lane as it always was, and for a strategy with lanes each other chain's lane read on its own wallet. */
+async function computeStrategyPlanState(app: App, s: StrategyRow): Promise<PlanStateT> {
+  const own = await computePlanState(app, s);
+  const remote = laneViews(app.store, s).filter(isRemoteLane);
+  if (remote.length === 0) return own;
+  const lanes: NonNullable<PlanStateT["lanes"]> = [];
+  for (const v of remote) {
+    const {
+      funds,
+      totalUsd,
+      availableUsd,
+      reservedUsd,
+      pendingSettlementUsd,
+      stalePlans,
+      canExecuteNow,
+      blockingReasons,
+      waitingReason,
+      nextCheckAt,
+      nextAction,
+    } = await computePlanState(app, v);
+    lanes.push({
+      chain: v.chain,
+      walletId: v.walletId,
+      funds,
+      totalUsd,
+      availableUsd,
+      reservedUsd,
+      pendingSettlementUsd,
+      stalePlans,
+      canExecuteNow,
+      blockingReasons,
+      waitingReason,
+      nextCheckAt,
+      nextAction,
+    });
+  }
+  return { ...own, lanes };
+}
+
+/** One lane of a strategy: a stored strategy is read as its own chain's lane, a lane view as the lane it is. */
 async function computePlanState(app: App, s: StrategyRow): Promise<PlanStateT> {
   const { version, fingerprint } = configVersion(app.store, s, { peek: true });
   // A strategy with lanes is read as its own chain's lane here (its pot there, its buys there); the panel shows the others per lane.

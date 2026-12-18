@@ -70,6 +70,7 @@ import {
   placementReason,
   rankPlacements,
   previewLanes,
+  subBasket,
 } from "@diversify/shared";
 import type { BatchPreview } from "@/lib/types";
 import { setTokenIconResolver } from "@/components/common/token-icon";
@@ -1393,13 +1394,9 @@ function usdToBase(chain: ChainKey, asset: string, usd: number): string {
   return (BigInt(Math.round((usd / a.price) * 1e6)) * 10n ** BigInt(Math.max(0, a.decimals - 6))).toString();
 }
 
-function previewOf(s: Strategy): BatchPreview {
-  const basket = db.baskets.find((b) => b.id === (withState(s).state.activeBasketId ?? ""));
-  const potAsset = s.state.pot[0]?.asset ?? NATIVE;
-  const total = s.state.potUsd ?? 0;
-  if (!basket || total === 0) return { basketId: basket?.id ?? "", totalUsd: total, feeEstimateUsd: 0, legs: [] };
-  // Deterministic stand-in for "what you hold now" so the weights look plausible.
-  const scored = basket.items.map((it, i) => ({ it, current: Math.max(100, it.weightBps + (((i * 7 + 3) % 9) - 4) * 100) }));
+/** One chain's batch in the mock: a deterministic stand-in for "what you hold now" so the weights look plausible. */
+function planOn(s: Strategy, chain: ChainKey, items: Basket["items"], potAsset: string, total: number, walletId: string) {
+  const scored = items.map((it, i) => ({ it, current: Math.max(100, it.weightBps + (((i * 7 + 3) % 9) - 4) * 100) }));
   const chosen = (
     s.catchUpBps > 0
       ? [...scored].sort((a, b) => a.current - a.it.weightBps - (b.current - b.it.weightBps))
@@ -1408,18 +1405,18 @@ function previewOf(s: Strategy): BatchPreview {
   const weightSum = chosen.reduce((n, c) => n + c.it.weightBps, 0);
   const legs = chosen.map((c) => {
     const usd = s.catchUpBps > 0 ? total / chosen.length : (total * c.it.weightBps) / weightSum;
-    const amountIn = usdToBase(s.chain, potAsset, usd);
+    const amountIn = usdToBase(chain, potAsset, usd);
     let q: QuoteView | null = null;
     let error: string | null = null;
     try {
-      q = quote(s.chain, potAsset, c.it.token, amountIn, s.slippageBps);
+      q = quote(chain, potAsset, c.it.token, amountIn, s.slippageBps);
     } catch (err) {
       error = err instanceof Error ? err.message : "No route";
     }
     return {
       assetIn: potAsset,
       assetOut: c.it.token,
-      symbolOut: tokenOf(s.chain, c.it.token)?.symbol ?? null,
+      symbolOut: tokenOf(chain, c.it.token)?.symbol ?? null,
       amountIn,
       usdValue: Math.round(usd * 100) / 100,
       targetWeightBps: c.it.weightBps,
@@ -1428,27 +1425,67 @@ function previewOf(s: Strategy): BatchPreview {
       error,
     };
   });
-  const dest = s.destination;
-  const policy = dest.mode === "forward" ? dest.delivery : null;
-  const plan = dest.mode === "hold" ? ("none" as const) : policy === "forward" ? ("forward" as const) : ("direct" as const);
-  const swapFeeUsd = Math.round(legs.length * 0.31 * 100) / 100;
+  const to = destinationOn(s.destination, s.chain, chain);
+  const forward = s.destination.mode === "forward" && to !== null;
+  const policy = forward && s.destination.mode === "forward" ? s.destination.delivery : null;
+  const plan = !forward ? ("none" as const) : policy === "forward" ? ("forward" as const) : ("direct" as const);
+  const swapFeeUsd = Math.round(legs.length * (chain === "solana" ? 0.02 : 0.31) * 100) / 100;
   return {
-    basketId: basket.id,
     totalUsd: total,
     feeEstimateUsd: swapFeeUsd,
     legs,
     delivery: {
-      chain: s.chain,
-      source: db.wallets.find((w) => w.id === s.walletId)?.address ?? "",
-      recipient: dest.mode === "forward" ? dest.address : null,
-      recipientLabel: dest.mode === "forward" ? (db.addressBook.find((e) => e.address.toLowerCase() === dest.address.toLowerCase())?.label ?? null) : null,
+      chain,
+      source: db.wallets.find((w) => w.id === walletId)?.address ?? "",
+      recipient: forward ? to : null,
+      recipientLabel: forward ? (db.addressBook.find((e) => e.chain === chain && e.address.toLowerCase() === to.toLowerCase())?.label ?? null) : null,
       policy,
       plan,
       swapFeeUsd,
-      forwardFeeUsd: dest.mode === "forward" ? Math.round(legs.length * 0.2 * 100) / 100 : null,
+      forwardFeeUsd: forward ? Math.round(legs.length * 0.2 * 100) / 100 : null,
       transactions: legs.length * (plan === "forward" ? 2 : 1),
     },
   };
+}
+
+/** A strategy with lanes: its own chain's lane on top, the others under `lanes`, each from its own chain's tokens and pot. */
+function laneBatches(s: Strategy, basket: Basket): BatchPreview {
+  const minBatch = s.schedule.mode === "threshold" ? s.schedule.minBatchUsd : 0;
+  const lane = (chain: ChainKey, walletId: string) => {
+    const pot = s.state.pot.find((p) => p.chain === chain);
+    const total = s.state.lanes.find((l) => l.chain === chain)?.potUsd ?? 0;
+    const items = subBasket(basket, chain).items;
+    const base = total > 0 && pot ? planOn(s, chain, items, pot.asset, total, walletId) : { totalUsd: 0, feeEstimateUsd: null, legs: [], delivery: undefined };
+    const status = total > 0 ? ("waiting" as const) : ("empty" as const);
+    return {
+      ...base,
+      status,
+      waitingReason: total > 0 ? `Accumulating: $${total.toFixed(2)} of $${minBatch.toFixed(2)}` : "The pot is empty",
+      blockingReasons: [total > 0 ? "BELOW_MINIMUM" : "POT_EMPTY"],
+      nextCheckAt: null,
+    };
+  };
+  const [home, ...others] = s.lanes;
+  return {
+    basketId: basket.id,
+    ...lane(home?.chain ?? s.chain, home?.walletId ?? s.walletId),
+    configurationVersion: 1,
+    lanes: others.map((l) => ({
+      chain: l.chain,
+      walletId: l.walletId,
+      ...lane(l.chain, l.walletId),
+      owed: s.state.lanes.find((x) => x.chain === l.chain)?.owed ?? [],
+    })),
+  };
+}
+
+function previewOf(s: Strategy): BatchPreview {
+  const basket = db.baskets.find((b) => b.id === (withState(s).state.activeBasketId ?? ""));
+  const potAsset = s.state.pot[0]?.asset ?? NATIVE;
+  const total = s.state.potUsd ?? 0;
+  if (basket && s.lanes.length > 0) return laneBatches(s, basket);
+  if (!basket || total === 0) return { basketId: basket?.id ?? "", totalUsd: total, feeEstimateUsd: 0, legs: [] };
+  return { basketId: basket.id, ...planOn(s, s.chain, basket.items, potAsset, total, s.walletId) };
 }
 
 type Items = Basket["items"];

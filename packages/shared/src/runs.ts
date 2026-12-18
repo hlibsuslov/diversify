@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { BaseUnits, BatchCosts, BuyCheck, FundingSource } from "./api.ts";
+import { BaseUnits, BatchCosts, BuyCheck, FundingSource, StrategyLane } from "./api.ts";
 import { ChainKey } from "./chains.ts";
 import { StrategyReadiness } from "./diagnostics.ts";
 
@@ -16,6 +16,7 @@ export type Blocker = z.infer<typeof Blocker>;
 /** Everything an agent needs to know before planning a run, in one answer. */
 export const Preflight = z.object({
   strategyId: z.string(),
+  /** The chain this preflight is for: the strategy's own, or the lane asked for (see `walletId` of the preflight query). */
   chain: ChainKey,
   tradingMode: z.enum(["paper", "live"]),
   /** Buys of this run would be signed: "live" on a real chain, always on the simulator. */
@@ -25,6 +26,8 @@ export const Preflight = z.object({
   chainHealthy: z.boolean(),
   chainError: z.string().nullable(),
   wallet: z.object({ id: z.string(), address: z.string() }),
+  /** A strategy with a basket on several chains: its wallet on each chain, the strategy's own first. A run pays from one of them. */
+  lanes: z.array(StrategyLane).optional(),
   /** What the wallet holds that no pot or open trade claims, per asset. */
   funding: z.array(FundingSource),
   readiness: StrategyReadiness,
@@ -56,6 +59,11 @@ export const RunPrepareRequest = z.strictObject({
   asset: z.string().min(1),
   /** Base units, or "max" for everything of it that is free on the wallet. */
   amount: z.union([BaseUnits, z.literal("max")]),
+  /**
+   * The wallet that pays: one of the strategy's lanes (preflight.lanes), and the run buys that chain's tokens. Left out: the
+   * strategy's own wallet, as before.
+   */
+  walletId: z.string().min(1).optional(),
 });
 
 /** The limits a confirmation covers. Executing outside any of them needs a new plan and a new confirmation. */
@@ -68,6 +76,8 @@ export const RunBounds = z.object({
   maxFeesUsd: z.number().nullable(),
   mode: z.enum(["paper", "live"]),
   expiresAt: z.string(),
+  /** The lane's wallet the run pays from, when it is not the strategy's own. */
+  walletId: z.string().optional(),
 });
 export type RunBounds = z.infer<typeof RunBounds>;
 

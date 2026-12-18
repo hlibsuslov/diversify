@@ -1412,6 +1412,7 @@ export const en = {
       nothing: "Nothing to buy yet. The pot is empty.",
       noPlan: "No buys in this preview.",
       minimum: "Minimum received",
+      lane: "Buys on {chain}",
       delivery: {
         title: "Where it goes",
         network: "Network",

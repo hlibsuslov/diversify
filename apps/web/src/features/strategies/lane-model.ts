@@ -10,6 +10,7 @@ import {
   type Strategy,
   type StrategyLane,
 } from "@diversify/shared";
+import type { BatchPreview } from "@/lib/types";
 
 /** The lanes that are paid to one address: an EVM wallet can be the same address on Ethereum and BNB Smart Chain, or a different one. */
 export interface DepositGroup {
@@ -49,6 +50,27 @@ export function tokensPerChain(baskets: readonly Basket[]): Map<ChainKey, number
 export function owedStatus(wait: Pick<LaneWait, "usd" | "minTransferUsd">): "never" | "ready" | "waits" {
   if (wait.minTransferUsd === null) return "never";
   return wait.usd >= wait.minTransferUsd ? "ready" : "waits";
+}
+
+/** What one lane's batch is made of: its status, size, fee, buys and where they go (the preview's own fields). */
+export type PlanData = Pick<BatchPreview, "status" | "waitingReason" | "blockingReasons" | "nextCheckAt" | "totalUsd" | "feeEstimateUsd" | "legs" | "delivery">;
+
+/** A strategy's next batch chain by chain: one plan per lane, with the money owed to the lane. */
+export interface PreviewSection {
+  chain: ChainKey;
+  plan: PlanData;
+  owed: LaneWait[];
+}
+
+/**
+ * The preview of a strategy with lanes as sections: its own chain's lane first (the preview's top level), then the others in the
+ * order the server sends them. Empty for a strategy on one chain: its preview is one plan. The top level carries no `owed`, so what
+ * is owed to the strategy's own chain is read from the strategy's state.
+ */
+export function previewSections(strategy: Pick<Strategy, "chain"> & { state: Pick<Strategy["state"], "lanes"> }, preview: BatchPreview): PreviewSection[] {
+  if (!preview.lanes?.length) return [];
+  const homeOwed = strategy.state.lanes.find((l) => l.chain === strategy.chain)?.owed ?? [];
+  return [{ chain: strategy.chain, plan: preview, owed: homeOwed }, ...preview.lanes.map(({ chain, owed, ...plan }) => ({ chain, plan, owed }))];
 }
 
 /** One chain family a strategy buys on, with the chains of it: a forwarding strategy needs one address for each. */
