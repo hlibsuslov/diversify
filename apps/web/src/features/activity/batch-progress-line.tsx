@@ -1,12 +1,11 @@
 import { CHAINS, type BatchProgress, type ChainKey } from "@diversify/shared";
-import { Progress } from "@/components/ui/progress";
 import { useNow } from "@/hooks/use-market";
 import { timeUntil } from "@/lib/format";
 import { useT } from "@/lib/i18n";
 import { useSymbol } from "./feed-parts";
 
 /** Minutes and hours since the batch started (to its end once it is over). */
-export function elapsedParts(startedAt: string, finishedAt: string | null, now: Date): { h: number; m: number } {
+function elapsedParts(startedAt: string, finishedAt: string | null, now: Date): { h: number; m: number } {
   const ms = Math.max(0, (finishedAt ? Date.parse(finishedAt) : now.getTime()) - Date.parse(startedAt));
   const minutes = Math.floor(ms / 60_000);
   return { h: Math.floor(minutes / 60), m: minutes % 60 };
@@ -33,7 +32,17 @@ export function BatchProgressLine({ chain, progress }: { chain: ChainKey; progre
     : null;
   return (
     <span className="mt-2 ml-13 flex min-w-0 flex-col gap-1.5" data-testid="batch-progress">
-      <Progress value={settled} aria-label={t("activity.progress.label")} className="h-0.5" />
+      {/* Spans, not the Progress primitive's divs: the line sits inside the row's button, which takes phrasing content only. */}
+      <span
+        role="progressbar"
+        aria-label={t("activity.progress.label")}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={Math.round(settled)}
+        className="block h-0.5 w-full overflow-hidden rounded-full bg-muted"
+      >
+        <span className="block h-full bg-primary transition-[width] motion-reduce:transition-none" style={{ width: `${settled}%` }} />
+      </span>
       {/* A phone gives the reason its own line rather than cut it off. */}
       <span className="flex min-w-0 flex-wrap items-center gap-x-1 gap-y-0.5 text-xs text-muted-foreground">
         <span className="shrink-0 tabular-nums">{t("activity.progress.bought", { bought: progress.bought, total: progress.total })}</span>
