@@ -307,3 +307,18 @@ test("phone: the transfers list, a stopped transfer's details and its settle dia
   expect(await dialog.evaluate((node) => node.scrollWidth - node.clientWidth), "the dialog scrolls sideways").toBeLessThanOrEqual(0);
   expect(await overflow(), "the page scrolls sideways").toBeLessThanOrEqual(0);
 });
+
+test("phone: the basket's main networks sit in one row inside the screen, the test networks wrap under them", async ({ page }) => {
+  await page.goto("/strategies/baskets");
+  await page
+    .getByRole("button", { name: t("baskets.page.newBasket") })
+    .first()
+    .click();
+  const dialog = page.getByRole("dialog", { name: t("baskets.dialog.newTitle") });
+  await dialog.getByRole("button", { name: t("baskets.dialog.testNetworks") }).click();
+  const width = page.viewportSize()!.width;
+  for (const name of ["Ethereum", "BNB Chain", "Solana", "Simulator"]) {
+    const box = await dialog.getByRole("radio", { name, exact: true }).boundingBox();
+    expect(box && box.x >= 0 && Math.round(box.x + box.width) <= width, name).toBe(true);
+  }
+});

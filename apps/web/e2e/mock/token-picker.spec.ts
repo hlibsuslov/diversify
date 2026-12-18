@@ -13,8 +13,7 @@ test("token picker: the coin first, a stock from every issuer, three tokens adde
     .click();
   const dialog = page.getByRole("dialog", { name: t("baskets.dialog.newTitle") });
   await dialog.getByRole("textbox", { name: t("baskets.dialog.name") }).fill("E2E picker");
-  await dialog.getByRole("combobox", { name: t("baskets.dialog.chain") }).click();
-  await page.getByRole("option", { name: "BNB Chain" }).click();
+  await dialog.getByRole("radio", { name: "BNB Chain" }).click();
 
   await dialog.getByRole("button", { name: t("baskets.dialog.addToken") }).click();
   const picker = tokenPicker(page);

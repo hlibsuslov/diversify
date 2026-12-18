@@ -1663,6 +1663,7 @@ export const uk: typeof en = {
     dialog: {
       nameNeeded: "Дайте кошику назву.",
       chainFixed: "Не змінюється після створення кошика",
+      testNetworks: "Тестові мережі",
       itemsOf: "{count} з {max}",
       total: "Разом {pct}",
       pinnedShare: "Закріплено {pct}",

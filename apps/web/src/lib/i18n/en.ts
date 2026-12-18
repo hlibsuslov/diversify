@@ -1660,6 +1660,7 @@ export const en = {
     dialog: {
       nameNeeded: "Give the basket a name.",
       chainFixed: "Fixed once the basket exists",
+      testNetworks: "Test networks",
       itemsOf: "{count} of {max}",
       total: "Total {pct}",
       pinnedShare: "Pinned {pct}",
