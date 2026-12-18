@@ -101,7 +101,6 @@ Every result is a short text summary plus the complete data as `structuredConten
 | --- | --- |
 | `set_strategy_enabled` | Enable or disable one strategy. Enabling can spend real funds in live mode. |
 | `emergency_stop` | Kill switch on: no new batches; pending buys and gas top-ups wait, and nothing is signed or sent for them. Transactions already sent are tracked; forwards and withdrawals go on. Safe to call at any time. |
-| `resume_trading` | Kill switch off. The mode (paper or live) is unchanged. |
 
 ### Scope `admin`
 

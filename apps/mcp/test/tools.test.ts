@@ -57,7 +57,7 @@ const READ_TOOLS = [
   "recommend_asset_placement",
   "get_liquidity",
 ];
-const CONTROL_TOOLS = ["set_strategy_enabled", "emergency_stop", "resume_trading"];
+const CONTROL_TOOLS = ["set_strategy_enabled", "emergency_stop"];
 const ADMIN_TOOLS = [
   "create_basket",
   "update_basket",
@@ -103,15 +103,7 @@ describe("tool catalog", () => {
       else expect(t.annotations).toMatchObject({ readOnlyHint: true, destructiveHint: false });
     }
     expect(tool("emergency_stop").annotations.destructiveHint).toBe(false);
-    for (const name of [
-      "resume_trading",
-      "set_strategy_enabled",
-      "run_strategy_now",
-      "update_strategy",
-      "delete_strategy",
-      "update_settings",
-      "close_strategy",
-    ]) {
+    for (const name of ["set_strategy_enabled", "run_strategy_now", "update_strategy", "delete_strategy", "update_settings", "close_strategy"]) {
       expect(tool(name).annotations.destructiveHint).toBe(true);
     }
     for (const name of ["create_strategy", "create_basket", "derive_wallet", "simulate_deposit"]) {
@@ -736,20 +728,14 @@ describe("control tool handlers", () => {
     expect(textOf(denied)).toMatch(/Forbidden \(403\): API key scope is read.*"control" scope.*"admin" scope/);
   });
 
-  it("emergency_stop and resume_trading drive the kill switch endpoint", async () => {
-    const { api, calls } = fakeApi({
-      "POST /api/settings/kill-switch": { body: { killSwitch: true } },
-      "GET /api/overview": { body: { ...overviewFixture, tradingMode: "live", counts: { ...overviewFixture.counts, held: 2 } } },
-    });
+  it("emergency_stop turns the kill switch on, and no tool turns it off: that is the owner's", async () => {
+    const { api, calls } = fakeApi({ "POST /api/settings/kill-switch": { body: { killSwitch: true } } });
     const ctx = createToolContext(api);
 
     const stop = await tool("emergency_stop").call({ reason: "unexpected buy" }, ctx);
     expect(calls[0]?.body).toEqual({ on: true, reason: "unexpected buy" });
     expect(textOf(stop)).toContain("Kill switch is ON");
-
-    const resume = await tool("resume_trading").call({}, ctx);
-    expect(calls[1]?.body).toEqual({ on: false });
-    expect(textOf(resume)).toContain("Engine mode: LIVE; executions still held: 2.");
+    expect(createTools().map((t) => t.name)).not.toContain("resume_trading");
 
     expect((await tool("emergency_stop").call({}, ctx)).isError).toBe(true);
   });

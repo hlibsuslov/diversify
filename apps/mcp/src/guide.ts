@@ -20,7 +20,7 @@ diversify is a self-hosted engine that buys tokens (crypto and tokenized stocks)
 
 What your key can do depends on its scope:
 - read: look at everything, quote swaps, refresh token analysis, preview batches.
-- control: also enable or disable strategies, emergency_stop and resume_trading.
+- control: also enable or disable strategies and emergency_stop (turning the kill switch on; only the owner turns it off).
 - admin: also create, change and delete baskets and strategies, import tokens, change global limits and settings, derive wallets, simulate deposits, spend a pot now (run_strategy_now) and plan, confirm and execute one-time runs.
 
 What no key can ever do, whatever its scope: reveal private keys or the recovery phrase, read or change the vault (password, backup, restore), switch to live mode, withdraw or send funds, close token accounts (list_token_accounts only reads them), add or change address-book entries, change where a strategy's bought tokens go (its destination address and delivery policy, also by editing an active strategy) or aim a manual buy at another address, create or revoke API keys, manage integrations, delete wallets. Bought tokens can only be sent to addresses the owner put in the address book (list_address_book), and only the owner can point a strategy at one. These limits are enforced by the server, not by this text.

@@ -699,35 +699,15 @@ function readTools(): Tool[] {
       name: "emergency_stop",
       title: "Emergency stop (kill switch on)",
       description:
-        "Switch the kill switch ON: the engine starts no new buys or gas top-ups (they wait as pending, and one already signed is not sent) until trading is resumed; withdrawals and forwards of what was already bought still go out. Use at the first sign of trouble. Requires an API key with the control scope. Safe to call repeatedly.",
+        "Switch the kill switch ON: the engine starts no new buys or gas top-ups (they wait as pending, and one already signed is not sent) until the owner resumes trading (the panel or Telegram: no API key can turn the stop off); withdrawals and forwards of what was already bought still go out. Use at the first sign of trouble. Requires an API key with the control scope. Safe to call repeatedly.",
       inputSchema: { reason: z.string().min(1).max(200).describe("Why trading is being stopped (logged in the event log).") },
       annotations: SAFE_WRITE,
       async run({ reason }, { api }) {
         const result = await api.post("/api/settings/kill-switch", { on: true, reason }, z.unknown());
         return {
-          text: `Kill switch is ON. New buys wait as pending until trading is resumed. Reason: ${safeText(reason, 200)}`,
+          text: `Kill switch is ON. New buys wait as pending until the owner resumes trading. Reason: ${safeText(reason, 200)}`,
           data: { killSwitch: true, reason, result },
         };
-      },
-    }),
-
-    defineTool({
-      name: "resume_trading",
-      title: "Resume trading (kill switch off)",
-      description:
-        "Switch the kill switch OFF so enabled strategies can trade again, in whatever mode the engine is in (paper or live; the mode itself cannot be changed here). Requires an API key with the control scope. Only call after the reason for the stop is understood.",
-      inputSchema: { reason: z.string().max(200).optional().describe("Why trading is being resumed (logged in the event log).") },
-      annotations: CHANGES,
-      async run({ reason }, { api }) {
-        const result = await api.post("/api/settings/kill-switch", { on: false, ...(reason !== undefined && { reason }) }, z.unknown());
-        let state = "";
-        try {
-          const overview = await api.get("/api/overview", Overview);
-          state = ` Engine mode: ${overview.tradingMode.toUpperCase()}; executions still held: ${overview.counts.held}.`;
-        } catch {
-          // The kill switch is already off; the status line is only a courtesy.
-        }
-        return { text: `Kill switch is OFF. Enabled strategies may trade again.${state}`, data: { killSwitch: false, reason: reason ?? null, result } };
       },
     }),
   ];

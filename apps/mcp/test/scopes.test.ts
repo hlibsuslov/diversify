@@ -36,7 +36,6 @@ const reads = {
 const WRITES: { tool: string; needs: Exclude<Scope, "read">; write: string; args: Record<string, unknown> }[] = [
   { tool: "set_strategy_enabled", needs: "control", write: "PATCH /api/strategies/s1", args: { strategyId: "s1", enabled: true } },
   { tool: "emergency_stop", needs: "control", write: "POST /api/settings/kill-switch", args: { reason: "unexpected buy" } },
-  { tool: "resume_trading", needs: "control", write: "POST /api/settings/kill-switch", args: {} },
   {
     tool: "create_basket",
     needs: "admin",

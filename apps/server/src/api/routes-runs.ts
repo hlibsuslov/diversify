@@ -52,7 +52,7 @@ async function preflight(app: App, s: StrategyRow): Promise<Preflight> {
     blockers.push({
       code: "kill_switch",
       message: "The emergency stop is on: no buy starts",
-      nextAction: "Ask the owner to turn the emergency stop off (resume_trading, control scope), then preflight again.",
+      nextAction: "Ask the owner to turn the emergency stop off (panel or Telegram; no API key can), then preflight again.",
     });
   }
   if (signs && !app.vault.unlocked) {
