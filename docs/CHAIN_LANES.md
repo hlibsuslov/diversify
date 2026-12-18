@@ -345,21 +345,39 @@ transfers go through Relay (CCTP has no USDC on BNB Smart Chain, and its Solana 
   both wallets being lanes of the operation's strategy, the pinned depository and programs, an exact approval, the output floor and the
   cost within the limit as it is now. A quote that no longer passes, or is older than 10 minutes, ends the operation before anything
   is signed: FAILED, and its credits are open again in the same write. Signed transactions are stored before they are sent and re-sent,
-  never re-signed. Starting needs the flag and `autoLanes`; finishing needs only live, the emergency stop off and the vault, so turning
+  never re-signed. A deposit that was signed and held back (a switch was off) is not sent for the first time within a minute of its
+  order's deadline: when no send was ever tried and the chain shows its nonce unused (or taken by another transaction) the transfer
+  ends FAILED instead; one a send was tried for is followed as before. Starting needs the flag and `autoLanes`; finishing needs only live, the emergency stop off and the vault, so turning
   the feature off never strands money.
 - **Arrive.** Relay's status says what happened; it is believed when the monitor has recorded the money: a fill on the destination
   wallet (at least the order's floor) is credited there, a refund on the source wallet is credited back as owed to the same lane.
-  One credit per transfer (`credits.transferred_from` is unique), written in the write that settles it. Status `failure` without a
-  refund, a fill below the floor, and no fill or refund by the deadline (6 h) stop the transfer for the owner (`RECOVERY_REQUIRED`).
+  One credit per transfer (`credits.transferred_from` is unique), written in the write that settles it. The order Relay builds also
+  names a refund on the destination chain (to the destination wallet, in its coin: every recorded quote has it, so quotes with it are
+  not refused); money that lands there is credited as an arrival, without the fill's floor. A payout is never more than the transfer
+  could pay (a fill: the quote and 1%; a refund: what was sent), and one transaction pays one transfer. Status `failure` without a
+  refund, a fill below the floor, or a payout above its ceiling, and no fill or refund by the deadline (6 h) stop the transfer for
+  the owner (`RECOVERY_REQUIRED`).
+- **The owner settles a stopped transfer** (`POST /api/crosschain/bridges/:id/resolve`, owner session only, never a key): `arrived` or
+  `refunded` name the held deposit that paid it (its transaction and its amount, which must be the deposit's and within the ceiling),
+  credited as the stepper would have; `lost` credits nothing. One transaction ends the transfer (SETTLED) and releases the deposits
+  held for it, so a stop never holds a wallet's deposits for ever.
 - **Held deposits.** While a live transfer may still pay into a wallet and coin (from its deposit being signed until it is credited,
   and while it waits for the owner), new deposits there are stored `pending` with the note `lane:held` and planned by nobody. The
   deposit of the transaction that paid the transfer is marked ignored (`lane:<id>`), the others are released and planned. The funder's
   tick releases what no transfer holds. A deposit of another coin or on another wallet is not held.
-- **Money in transit is counted.** The credits of a transfer no longer claim its money, so a wallet's free balance subtracts the
-  transfer's amount on the source wallet until its deposit is mined, and the quoted floor on the destination until it is credited.
+- **Money in transit is counted.** The credits of a transfer no longer claim its money, so a wallet's free balance (withdrawals,
+  transfer requests, manual bridges, fundings: `engine/lane-claims.ts`) subtracts the transfer's amount on the source wallet until its
+  deposit is mined, the quoted floor on the destination until it is credited, both while it waits for the owner, and every deposit
+  held for a transfer.
+- **Closing a strategy** waits for its lane transfers like it does for buys: it stays `settlement_pending` and can't be archived
+  until they have landed or been settled; an approved one that signed nothing is cancelled and its credits are released with the pot.
+  The funder funds only an active strategy, checked inside the transaction that starts a transfer.
 - **Paper.** With paper trading (or credits of a simulated deposit) the same transaction records the transfer as delivered at once
   (`mode = paper`, nothing signed or sent) and credits the simulated arrival, at Relay's quoted output (the route model when no quote
   could be read); no real balance is touched and no cap is used.
+- **Solana deposits.** The priority fee is priced on the limit the transaction names, else on what the runtime gives it (200,000 units
+  per instruction that is not a budget one, at most 1,400,000); each budget instruction and the account-opening instruction may
+  appear once.
 - **Relay key.** Optional, `DIVERSIFY_RELAY_API_KEY`, sent only as Relay's header, never logged; `/quote/v2` still answers without one.
 
 Not built: the panel's transfers list and switches (phase 4's panel), a Telegram message of its own for a lane transfer (it reports
