@@ -678,7 +678,7 @@ describe("the deposit guard once a deposit can be split over lanes (schema v19)"
     expect(credit(old, dep.id)).toBe(true);
     // Back to the v18 shape: the guard on (deposit, strategy) alone, no lane column, no lanes table.
     first.exec(
-      "DROP INDEX credits_transferred; ALTER TABLE credits DROP COLUMN transferred_from; DROP INDEX bridge_ops_lane; ALTER TABLE bridge_ops DROP COLUMN kind; ALTER TABLE bridge_ops DROP COLUMN strategy_id; ALTER TABLE bridge_ops DROP COLUMN provider; ALTER TABLE bridge_ops DROP COLUMN policy_hash; ALTER TABLE bridge_ops DROP COLUMN usd_value; ALTER TABLE bridge_ops DROP COLUMN mode",
+      "DROP INDEX credits_transferred; ALTER TABLE credits DROP COLUMN transferred_from; DROP INDEX bridge_ops_lane; DROP INDEX bridge_ops_lane_payout; ALTER TABLE bridge_ops DROP COLUMN kind; ALTER TABLE bridge_ops DROP COLUMN strategy_id; ALTER TABLE bridge_ops DROP COLUMN provider; ALTER TABLE bridge_ops DROP COLUMN policy_hash; ALTER TABLE bridge_ops DROP COLUMN usd_value; ALTER TABLE bridge_ops DROP COLUMN mode",
     ); // v20: lane transfers
     first.exec(
       "DROP TABLE strategy_lanes; DROP INDEX credits_deposit; CREATE UNIQUE INDEX credits_deposit ON credits (deposit_id, strategy_id) WHERE deposit_id IS NOT NULL; ALTER TABLE credits DROP COLUMN reserved_for_lane; PRAGMA user_version = 18",

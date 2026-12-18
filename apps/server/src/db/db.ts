@@ -433,7 +433,8 @@ const MIGRATIONS: string[] = [
   // v20: lane transfers (docs/CHAIN_LANES.md, phase 4). A bridge operation is either the owner's (kind 'manual', as before) or the
   // engine moving a strategy's money between its own chains (kind 'lane': strategy_id, provider, the policy it started under, its
   // USD value for the caps, and mode 'paper' for one that only happened on paper). credits.transferred_from: the arrival (or refund)
-  // credit of one lane transfer; unique, so a restart can never credit one transfer twice. Additive for every row that exists.
+  // credit of one lane transfer; unique, so a restart can never credit one transfer twice. One payout transaction pays one lane
+  // transfer (bridge_ops_lane_payout). Additive for every row that exists.
   `
   ALTER TABLE bridge_ops ADD COLUMN kind TEXT NOT NULL DEFAULT 'manual';
   ALTER TABLE bridge_ops ADD COLUMN strategy_id TEXT;
@@ -442,6 +443,7 @@ const MIGRATIONS: string[] = [
   ALTER TABLE bridge_ops ADD COLUMN usd_value REAL;
   ALTER TABLE bridge_ops ADD COLUMN mode TEXT NOT NULL DEFAULT 'live';
   CREATE INDEX bridge_ops_lane ON bridge_ops (created_at) WHERE kind = 'lane';
+  CREATE UNIQUE INDEX bridge_ops_lane_payout ON bridge_ops (LOWER(dest_tx_hash)) WHERE kind = 'lane' AND dest_tx_hash IS NOT NULL;
   ALTER TABLE credits ADD COLUMN transferred_from TEXT;
   CREATE UNIQUE INDEX credits_transferred ON credits (transferred_from) WHERE transferred_from IS NOT NULL;
   `,

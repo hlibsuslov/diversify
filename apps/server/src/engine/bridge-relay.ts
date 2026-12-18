@@ -6,6 +6,7 @@ import type { CctpSupport } from "../chains/cctp/config.ts";
 import type { ChainDriver, PreparedTx } from "../chains/types.ts";
 import { laneBatchId, type BridgeOpRow } from "../db/bridge-store.ts";
 import type { Store } from "../db/store.ts";
+import { HELD_NOTE } from "./lane-holds.ts";
 import {
   BridgeRefusal,
   SourceRefusal,
@@ -35,6 +36,9 @@ import {
 
 /** A quote older than this is not signed (the deposit may land after the order's own deadline); the funder quotes right before it starts. */
 export const LANE_QUOTE_MAX_AGE_MS = 10 * 60_000;
+
+/** How far above its quote a fill may be (a solver paying a little more than quoted): anything beyond is not this transfer. */
+const ARRIVAL_SLACK_PCT = 1;
 
 /** What a transfer asks of Relay and what its quote is verified against: the operation's own fields, never the quote's. */
 export function relayMoveOf(i: {
@@ -182,21 +186,32 @@ export class RelayBridgeAdapter implements BridgeAdapter {
     if (status.status !== "success" && status.status !== "refund") return { state: "pending" };
     const refund = status.status === "refund";
     // Not believed until the monitor shows the money on the wallet that should have it.
-    const hit = this.paidBy(refund ? op.sourceWalletId : op.destWalletId, refund ? op.sourceAsset : op.destAsset, status.txHashes ?? []);
+    const hit = this.paidBy(op.id, refund ? op.sourceWalletId : op.destWalletId, refund ? op.sourceAsset : op.destAsset, status.txHashes ?? []);
     if (!hit) return { state: "pending" };
     if (!refund && hit.amount < BigInt(lane.quote.minOut))
       return { state: "mismatch", error: `The destination wallet received ${hit.amount}, below the order's floor of ${lane.quote.minOut}` };
+    // Never more than the transfer can pay: a status naming someone's larger deposit is not this transfer's money.
+    const ceiling = refund ? BigInt(op.amount) : (BigInt(lane.quote.outAmount) * BigInt(100 + ARRIVAL_SLACK_PCT)) / 100n;
+    if (hit.amount > ceiling)
+      return { state: "mismatch", error: `The ${refund ? "refund" : "fill"} Relay names paid ${hit.amount}, more than this transfer can pay (${ceiling})` };
     return { state: refund ? "refunded" : "arrived", amount: hit.amount, txHash: hit.txHash };
   }
 
-  /** The largest transfer of `asset` to `walletId` in one of these transactions, as the monitor recorded it. */
-  private paidBy(walletId: string, asset: string, hashes: string[]): { amount: bigint; txHash: string } | null {
+  /**
+   * The largest transfer of `asset` to `walletId` in one of these transactions, among the deposits held while this transfer was
+   * under way (lane-holds.ts) and not taken by another transfer. Relay's status is untrusted: a transaction it names counts only if
+   * it paid this wallet after this transfer's money left, so an older deposit can never be passed off as the fill or the refund.
+   */
+  private paidBy(opId: string, walletId: string, asset: string, hashes: string[]): { amount: bigint; txHash: string } | null {
     let best: { amount: bigint; txHash: string } | null = null;
     const wanted = new Set(hashes.map((h) => h.toLowerCase()));
-    const rows = this.store.db.prepare("SELECT tx_hash, amount FROM deposits WHERE wallet_id = ? AND asset = ? AND simulated = 0").all(walletId, asset) as {
-      tx_hash: string;
-      amount: string;
-    }[];
+    const rows = this.store.db
+      .prepare(
+        `SELECT d.tx_hash, d.amount FROM deposits d
+         WHERE d.wallet_id = ? AND d.asset = ? AND d.simulated = 0 AND d.status = 'pending' AND d.note = ?
+           AND NOT EXISTS (SELECT 1 FROM bridge_ops b WHERE b.kind = 'lane' AND b.id != ? AND LOWER(b.dest_tx_hash) = LOWER(d.tx_hash))`,
+      )
+      .all(walletId, asset, HELD_NOTE, opId) as { tx_hash: string; amount: string }[];
     for (const row of rows) {
       if (!wanted.has(row.tx_hash.toLowerCase())) continue;
       const amount = BigInt(row.amount);

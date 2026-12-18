@@ -162,6 +162,26 @@ describe("a lane transfer that arrives", () => {
     expect(credits().filter((c) => c.transferred_from === id)).toHaveLength(0);
   });
 
+  it("never takes an earlier deposit for the fill, whatever Relay's status names", async () => {
+    // A real $5k deposit, credited long before the transfer: a status naming its transaction must not credit it again.
+    const OLD = `0x${"a".repeat(64)}`;
+    const { id } = await started();
+    depositOf(w.rig.app, w.bsc, op(id).destAsset, BigInt(op(id).plan.lane!.quote.outAmount) * 100n, { txHash: OLD });
+    await toPending(id);
+    relay.answer(op(id).plan.lane!.quote.requestId, "success", [OLD]);
+    expect((await step(id)).state).toBe("BRIDGE_PENDING");
+    expect(credits().filter((c) => c.transferred_from === id)).toHaveLength(0);
+  });
+
+  it("asks for the owner when the transaction Relay names paid more than the transfer can", async () => {
+    const { id } = await started();
+    await toPending(id);
+    relay.answer(op(id).plan.lane!.quote.requestId, "success", [FILL]);
+    fill(op(id), BigInt(op(id).plan.lane!.quote.outAmount) * 2n);
+    expect((await step(id)).state).toBe("RECOVERY_REQUIRED");
+    expect(credits().filter((c) => c.transferred_from === id)).toHaveLength(0);
+  });
+
   it("asks for the owner, crediting nothing, when Relay says the transfer failed without a refund", async () => {
     const { id } = await started();
     await toPending(id);
