@@ -1,5 +1,17 @@
 # HANDOFF
 
+## 2026-12-18 12:58 — Codex, codex/account-menu-redesign
+
+**Что сделано**
+- В Overview активы показаны иконками и тикерами, готовность записана словами без дроби. Прогноз покупки открывается внутри Overview и показывает лимит комиссии, суммы, план покупок и маршрут. Deposit разделён на колонки, все вкладки сохранённой стратегии одинакового размера.
+- Прошли typecheck, Biome и 178 сценариев Playwright mock/mobile. Коммит интерфейса — `494fbb7`.
+
+**Что дальше**
+- Предпросмотр запущен на http://127.0.0.1:5200/strategies. Для общего PR включить ветку `codex/account-menu-redesign` из worktree `C:/Users/Hlib/.codex/worktrees/account-menu-redesign/diversify`.
+
+**Открытые вопросы**
+- Нет.
+
 ## 2026-12-17 23:13 — Codex, codex/account-menu-redesign
 
 **Что сделано**
