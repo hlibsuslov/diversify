@@ -214,8 +214,11 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
     const saved = app.store.transaction(() => {
       const b = app.store.saveBasket(req.params.id, checked);
       for (const s of usedBy(b.id)) {
+        // A closed strategy buys nothing more: no wallet is made for it (a locked vault would refuse the edit for a strategy that is gone),
+        // and what it owes its lanes goes with its pot.
+        if (isClosed(s)) continue;
         // A forwarding strategy whose basket gains a chain family needs that family's address first: nothing bought is left without one.
-        if (!isClosed(s)) assertDeliveryFamilies(s);
+        assertDeliveryFamilies(s);
         ensureLanes(s);
         // A chain the basket no longer touches no longer waits for the money owed to it.
         releaseStrandedReservations(app.store, s);

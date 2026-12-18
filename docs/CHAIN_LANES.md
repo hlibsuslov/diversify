@@ -407,7 +407,8 @@ transfers go through Relay (CCTP has no USDC on BNB Smart Chain, and its Solana 
 - **A chain that leaves the basket.** An edit that takes a chain's tokens out of every basket of a strategy (a basket edit, or the
   strategy pointed at another basket) frees, in the same transaction, what is owed to that chain's lane: the lane the money landed on
   spends it, and nobody pays to bridge it to a wallet that would wait for tokens that are gone. The funder frees it the same way on
-  every pass (a refund that came back after the edit), and never starts a transfer to a chain no basket touches. The lane's wallet stays (it holds its money and history). A released credit keeps its row and its
+  every pass (a refund that came back after the edit), and never starts a transfer to a chain no basket touches. A closing or archived strategy is left out of a basket edit
+  altogether (no wallet made, no check of the vault, nothing freed: its pot is released with the close). The lane's wallet stays (it holds its money and history). A released credit keeps its row and its
   `reserved_for_lane` as `released:<chain>`: the guard against crediting a part of a deposit twice is unique on (deposit, strategy,
   lane), and the deposit's own part holds the empty lane.
 - **Money in transit is counted.** The credits of a transfer no longer claim its money, so a wallet's free balance (withdrawals,

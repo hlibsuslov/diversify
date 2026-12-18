@@ -192,6 +192,27 @@ describe("a strategy that can't have a wallet on every chain of its basket", () 
     expect(rig.app.store.getBasket(basket.id)?.items).toHaveLength(1);
   });
 
+  it("isn't asked of a strategy that is archived: a basket only it uses can still be edited with the vault locked", async () => {
+    await withSeed(rig);
+    const eth = await deriveWallet(rig, "ethereum");
+    const basket = await makeBasket(rig, "ethereum", [{ token: ETH_TOKEN, weightBps: 10_000 }]);
+    const s = await makeStrategy(rig, eth.id, basket.id);
+    rig.app.store.setStrategyLifecycle(s.id, "archived");
+    expect((await rig.call("POST", "/api/vault/lock")).status).toBe(200);
+    const edit = {
+      name: basket.name,
+      chain: "ethereum",
+      items: [
+        { token: ETH_TOKEN, weightBps: 7_000 },
+        { token: BSC_TOKEN, weightBps: 3_000, chain: "bsc" },
+      ],
+    };
+    expect((await rig.call("PUT", `/api/baskets/${basket.id}`, edit)).status).toBe(200);
+    expect(rig.app.store.getBasket(basket.id)?.items).toHaveLength(2);
+    expect(rig.app.store.lanesOf(rig.app.store.getStrategy(s.id)!)).toEqual([]);
+    expect(walletsOn("bsc")).toHaveLength(0);
+  });
+
   it("is refused on a wallet whose key isn't derived from the phrase", async () => {
     await withSeed(rig);
     const generated = await rig.call<{ id: string }>("POST", "/api/wallets", { mode: "generate", chain: "ethereum", label: "Loose", role: "deposit" });
