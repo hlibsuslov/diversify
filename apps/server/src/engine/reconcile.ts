@@ -300,6 +300,21 @@ export function reconcileStrategy(store: Store, strategyId: string): StrategyRec
   return { strategyId, name: s.name, chain: s.chain, walletId: s.walletId, assets, orphans, uncertain, balanced };
 }
 
+/** The wallet and chain an asset of a strategy is on: the strategy's own, unless it has lanes and its credits or buys of the asset are elsewhere. */
+function walletOfAsset(
+  store: Store,
+  r: Pick<StrategyReconciliation, "strategyId" | "walletId" | "chain">,
+  asset: string,
+): { walletId: string; chain: ChainKey } {
+  if (store.lanesOf({ id: r.strategyId, chain: r.chain, walletId: r.walletId }).length === 0) return { walletId: r.walletId, chain: r.chain };
+  const row = (store.db.prepare("SELECT wallet_id FROM credits WHERE strategy_id = ? AND asset = ? LIMIT 1").get(r.strategyId, asset) ??
+    store.db.prepare("SELECT wallet_id FROM executions WHERE strategy_id = ? AND asset_in = ? LIMIT 1").get(r.strategyId, asset)) as
+    | { wallet_id: string }
+    | undefined;
+  const wallet = row ? store.getWallet(row.wallet_id) : null;
+  return wallet ? { walletId: wallet.id, chain: wallet.chain } : { walletId: r.walletId, chain: r.chain };
+}
+
 /** The books of every strategy, and (with `chains`) whether each wallet holds what its pots claim. */
 export async function reconcile(store: Store, chains?: ChainRegistry): Promise<ReconciliationReport> {
   const strategies = store
@@ -311,8 +326,10 @@ export async function reconcile(store: Store, chains?: ChainRegistry): Promise<R
     const claims = new Map<string, { walletId: string; chain: ChainKey; asset: string; claimed: bigint }>();
     for (const r of strategies) {
       for (const a of r.assets) {
-        const k = `${r.walletId}:${a.asset}`;
-        const c = claims.get(k) ?? { walletId: r.walletId, chain: r.chain, asset: a.asset, claimed: 0n };
+        // A strategy with lanes has its money on several wallets: an asset's claim is on the wallet its credits and buys are on.
+        const at = walletOfAsset(store, r, a.asset);
+        const k = `${at.walletId}:${a.asset}`;
+        const c = claims.get(k) ?? { walletId: at.walletId, chain: at.chain, asset: a.asset, claimed: 0n };
         c.claimed += BigInt(a.available) + BigInt(a.inFlight);
         claims.set(k, c);
       }

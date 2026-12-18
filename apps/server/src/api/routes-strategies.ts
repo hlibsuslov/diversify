@@ -15,9 +15,13 @@ import {
   diffBasket,
   FundingSource,
   GasStatus,
+  itemChain,
+  laneCoinAddress,
+  laneRoutes,
   NATIVE,
   needsPremiumLimit,
   normalizeAsset,
+  planOwed,
   SplitPreview,
   SplitPreviewRequest,
   Strategy,
@@ -27,6 +31,7 @@ import {
   toFloat,
   type BasketDiff,
   type BasketItem,
+  type LaneOwed,
   type StrategyState,
 } from "@diversify/shared";
 import type { FastifyRequest } from "fastify";
@@ -305,20 +310,96 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
     triggerAssets: s.triggerAssets.map((t) => (t === "*" ? t : normalizeAsset(chain, t))),
   });
 
+  const chainOf = (walletId: string, s: StrategyRow): ChainKey => app.store.getWallet(walletId)?.chain ?? s.chain;
+
   const view = async (s: StrategyRow): Promise<Strategy> => {
-    const byAsset = new Map<string, bigint>();
-    for (const c of app.store.openCredits(s.id)) byAsset.set(c.asset, (byAsset.get(c.asset) ?? 0n) + BigInt(c.amount));
+    const laneRows = app.store.lanesOf(s);
+    // Each credit is on a wallet of a chain: a strategy with lanes has a pot on each, and an asset is priced on its own chain.
+    const chainOf = (walletId: string): ChainKey => app.store.getWallet(walletId)?.chain ?? s.chain;
+    const byAsset = new Map<string, { chain: ChainKey; asset: string; amount: bigint }>();
+    for (const c of app.store.openCredits(s.id)) {
+      const chain = chainOf(c.walletId);
+      const k = `${chain}:${c.asset}`;
+      const cur = byAsset.get(k) ?? { chain, asset: c.asset, amount: 0n };
+      byAsset.set(k, { ...cur, amount: cur.amount + BigInt(c.amount) });
+    }
     const pot: StrategyState["pot"] = [];
     let potUsd: number | null = 0;
-    for (const [assetId, amount] of byAsset) {
-      const usd = await app.prices.valueUsd(s.chain, assetId, amount).catch(() => null);
+    for (const { chain, asset: assetId, amount } of byAsset.values()) {
+      const usd = await app.prices.valueUsd(chain, assetId, amount).catch(() => null);
       potUsd = usd === null || potUsd === null ? null : potUsd + usd;
-      const meta =
-        assetId === NATIVE ? { symbol: CHAINS[s.chain].nativeSymbol, decimals: CHAINS[s.chain].nativeDecimals } : app.store.getToken(s.chain, assetId);
-      pot.push({ asset: assetId, symbol: meta?.symbol ?? null, decimals: meta?.decimals ?? null, amount: amount.toString(), usdValue: usd });
+      const meta = assetId === NATIVE ? { symbol: CHAINS[chain].nativeSymbol, decimals: CHAINS[chain].nativeDecimals } : app.store.getToken(chain, assetId);
+      pot.push({
+        asset: assetId,
+        symbol: meta?.symbol ?? null,
+        decimals: meta?.decimals ?? null,
+        amount: amount.toString(),
+        usdValue: usd,
+        ...(laneRows.length ? { chain } : {}),
+      });
     }
-    const lanes = app.store.lanesOf(s).map((l) => ({ chain: l.chain, walletId: l.walletId, address: app.store.getWallet(l.walletId)?.address ?? "" }));
-    return { ...s, lanes, lifecycle: lifecycleOf(app.store, s), state: { ...app.scheduler.state(s), pot, potUsd: pot.length ? potUsd : 0, lanes: [] } };
+    const lanes = laneRows.map((l) => ({ chain: l.chain, walletId: l.walletId, address: app.store.getWallet(l.walletId)?.address ?? "" }));
+    const laneState = laneRows.length
+      ? await laneStates(
+          s,
+          laneRows.map((l) => l.chain),
+        )
+      : [];
+    return {
+      ...s,
+      lanes,
+      lifecycle: lifecycleOf(app.store, s),
+      state: { ...app.scheduler.state(s), pot, potUsd: pot.length ? potUsd : 0, lanes: laneState },
+    };
+  };
+
+  /**
+   * Per lane: what the lane can spend (its wallet's credits not owed elsewhere, priced on its chain) and what is owed to it from
+   * deposits that landed on another chain, each with the amount it would take to move at the owner's limit (the cheapest known
+   * route; no route runs yet, so it only says what it would take).
+   */
+  const laneStates = async (s: StrategyRow, chains: ChainKey[]): Promise<StrategyState["lanes"]> => {
+    const settings = app.store.getSettings();
+    const routes = laneRoutes((chain) => app.chains.enabled(chain));
+    const credits = app.store.openCredits(s.id);
+    const out: StrategyState["lanes"] = [];
+    for (const chain of chains) {
+      const lane = app.store.lanesOf(s).find((l) => l.chain === chain);
+      let usd: number | null = 0;
+      for (const c of credits) {
+        if (c.walletId !== lane?.walletId || c.reservedForLane !== null) continue;
+        const v = await app.prices.valueUsd(chain, c.asset, BigInt(c.amount)).catch(() => null);
+        usd = v === null || usd === null ? null : usd + v;
+      }
+      // Owed to this lane: credits on other lanes' wallets reserved for it, per source chain and coin.
+      const owed = new Map<string, LaneOwed>();
+      for (const c of credits) {
+        if (c.reservedForLane !== chain) continue;
+        const from = chainOf(c.walletId, s);
+        const coin = (["USDT", "USDC"] as const).find((k) => laneCoinAddress(from, k) === c.asset);
+        const v = await app.prices.valueUsd(from, c.asset, BigInt(c.amount)).catch(() => null);
+        if (!coin || v === null) continue;
+        const k = `${from}:${coin}`;
+        owed.set(k, { from: { chain: from, coin }, toChain: chain, usd: (owed.get(k)?.usd ?? 0) + v });
+      }
+      const plan = planOwed([...owed.values()], routes, settings.crossChain.maxBridgeFeePct, undefined, false);
+      out.push({
+        chain,
+        potUsd: usd,
+        owed: [
+          ...plan.waits,
+          // Within the limit already, but no route runs in this phase: it waits for the transfers to exist.
+          ...plan.transfers.map((t) => ({
+            from: t.from,
+            toChain: chain,
+            usd: t.usd,
+            minTransferUsd: null,
+            reason: "Moving money between chains is not available yet; it stays here",
+          })),
+        ],
+      });
+    }
+    return out;
   };
 
   r.get("/api/strategies", { schema: { response: { 200: z.array(Strategy) } } }, async () => Promise.all(app.store.listStrategies().map(view)));
@@ -650,7 +731,9 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
    */
   const nextBatchUsd = async (s: StrategyRow): Promise<number | null> => {
     let pot = 0;
-    for (const c of app.store.openCredits(s.id)) {
+    // The strategy's own chain's lane: its credits not owed elsewhere.
+    const credits = app.store.lanesOf(s).length ? app.store.spendableCredits(s.id, s.walletId) : app.store.openCredits(s.id);
+    for (const c of credits) {
       if (c.depositId && app.store.getDeposit(c.depositId)?.simulated) continue;
       const usd = await app.prices.valueUsd(s.chain, c.asset, BigInt(c.amount)).catch(() => null);
       if (usd === null) return null;
@@ -814,10 +897,18 @@ export async function analytics(app: App, range: "7d" | "30d" | "90d" | "all", i
   // basket keeps its row, and one that comes back continues it. `cash` marks the conversions of the "keep in stablecoins" share.
   const rows = db
     .prepare(
-      `SELECT strategy_id, asset_out, actual_out, usd_value, fee_usd, COALESCE(json_extract(params, '$.cash'), 0) AS cash
+      `SELECT strategy_id, chain, asset_out, actual_out, usd_value, fee_usd, COALESCE(json_extract(params, '$.cash'), 0) AS cash
        FROM executions WHERE kind = 'auto_buy' AND status = 'confirmed' AND strategy_id IS NOT NULL AND ${NOT_CONVERSION} AND created_at >= ? ${modeFilter}`,
     )
-    .all(since) as { strategy_id: string; asset_out: string; actual_out: string | null; usd_value: number | null; fee_usd: number | null; cash: number }[];
+    .all(since) as {
+    strategy_id: string;
+    chain: ChainKey;
+    asset_out: string;
+    actual_out: string | null;
+    usd_value: number | null;
+    fee_usd: number | null;
+    cash: number;
+  }[];
 
   const strategies = await Promise.all(
     app.store.listStrategies().map(async (s) => {
@@ -825,25 +916,34 @@ export async function analytics(app: App, range: "7d" | "30d" | "90d" | "all", i
       const active = app.scheduler.state(s).activeBasketId;
       const activeBasket = active ? app.store.getBasket(active) : null;
       // Targets are the CURRENT basket's weights; anything bought that is not in it has a target of 0. Without a basket there is nothing to compare with.
-      const targets = activeBasket ? new Map(activeBasket.items.map((i) => [normalizeAsset(s.chain, i.token), i.weightBps])) : null;
-      const listed = basketTokens(app.store, s);
+      // A token is a chain and an address (a basket may span chains): the same address on two chains is two positions.
+      const keyOf = (chain: ChainKey, token: string) => `${chain}:${normalizeAsset(chain, token)}`;
+      const targets = activeBasket ? new Map(activeBasket.items.map((i) => [keyOf(itemChain(i, activeBasket), i.token), i.weightBps])) : null;
+      const listedOn = new Map<ChainKey, Set<string>>();
+      const isListed = (chain: ChainKey, token: string) => {
+        const known = listedOn.get(chain) ?? basketTokens(app.store, s, chain);
+        listedOn.set(chain, known);
+        return known.has(token);
+      };
       const keepsCash = basketKeepsCash(app.store, s);
-      const targetOf = (token: string) => (targets ? (targets.get(token) ?? 0) : null);
+      const targetOf = (key: string) => (targets ? (targets.get(key) ?? 0) : null);
 
       // The stablecoin share is one bucket: what stayed in stablecoins plus what was converted into them. Its conversions are
       // left out of the token rows, or the same dollars would count twice.
       const keptUsd = app.store.cashKeptUsdSince(s.id, since, !includePaper);
       const cashUsd = keptUsd + mine.filter((r) => r.cash).reduce((sum, r) => sum + (r.usd_value ?? 0), 0);
       const bought = mine.filter((r) => !r.cash);
-      const tokens = new Set([...bought.map((r) => normalizeAsset(s.chain, r.asset_out)), ...(targets?.keys() ?? [])]);
-      tokens.delete(CASH);
+      const tokens = new Set([...bought.map((r) => keyOf(r.chain, r.asset_out)), ...(targets?.keys() ?? [])]);
+      for (const key of tokens) if (key.slice(key.indexOf(":") + 1) === CASH) tokens.delete(key);
 
       const holdings = await Promise.all(
-        [...tokens].map(async (token) => {
-          const legs = bought.filter((r) => normalizeAsset(s.chain, r.asset_out) === token);
+        [...tokens].map(async (key) => {
+          const chain = key.slice(0, key.indexOf(":")) as ChainKey;
+          const token = key.slice(key.indexOf(":") + 1);
+          const legs = bought.filter((r) => keyOf(r.chain, r.asset_out) === key);
           const acquired = legs.reduce((sum, r) => sum + BigInt(r.actual_out ?? "0"), 0n);
-          const meta = app.store.getToken(s.chain, token);
-          const price = await app.prices.priceUsd(s.chain, token).catch(() => null);
+          const meta = app.store.getToken(chain, token);
+          const price = await app.prices.priceUsd(chain, token).catch(() => null);
           const valueUsd = meta && price !== null ? toFloat(acquired, meta.decimals) * price : null;
           return {
             token,
@@ -853,12 +953,12 @@ export async function analytics(app: App, range: "7d" | "30d" | "90d" | "all", i
             investedUsd: legs.reduce((sum, r) => sum + (r.usd_value ?? 0), 0),
             valueUsd,
             weightBps: null as number | null,
-            targetWeightBps: targetOf(token),
-            inBasket: listed.has(token),
+            targetWeightBps: targetOf(key),
+            inBasket: isListed(chain, token),
           };
         }),
       );
-      if (cashUsd > 0 || targets?.has(CASH)) {
+      if (cashUsd > 0 || targets?.has(keyOf(s.chain, CASH))) {
         holdings.push({
           token: CASH,
           symbol: "Cash",
@@ -867,7 +967,7 @@ export async function analytics(app: App, range: "7d" | "30d" | "90d" | "all", i
           investedUsd: cashUsd,
           valueUsd: cashUsd,
           weightBps: null,
-          targetWeightBps: targetOf(CASH),
+          targetWeightBps: targetOf(keyOf(s.chain, CASH)),
           inBasket: keepsCash,
         });
       }

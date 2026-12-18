@@ -60,7 +60,7 @@ export function planState(app: App, s: StrategyRow): Promise<PlanStateT> {
   // Keyed on the strategy's row and its pot: any change (an edit, a deposit, a batch, a replan) is a new answer at once.
   const key = `${s.updatedAt}|${s.enabled}|${s.lifecycle}|${app.store
     .openCredits(s.id)
-    .map((c) => `${c.id}:${c.reservedFor}`)
+    .map((c) => `${c.id}:${c.reservedFor}:${c.reservedForLane}`)
     .join(",")}`;
   const hit = recent.get(s.id);
   if (hit && hit.key === key && Date.now() - hit.at < STATE_TTL_MS) return hit.state;
@@ -73,11 +73,15 @@ export function planState(app: App, s: StrategyRow): Promise<PlanStateT> {
 
 async function computePlanState(app: App, s: StrategyRow): Promise<PlanStateT> {
   const { version, fingerprint } = configVersion(app.store, s, { peek: true });
-  const open = app.store.openCredits(s.id).filter((c) => !c.simulated);
+  // A strategy with lanes is read as its own chain's lane here (its pot there, its buys there); the panel shows the others per lane.
+  const laned = app.store.lanesOf(s).length > 0;
+  const open = (laned ? app.store.spendableCredits(s.id, s.walletId) : app.store.openCredits(s.id)).filter((c) => !c.simulated);
   const stale = new Set(staleReservations(app.store, s, open).map((c) => c.id));
   const rows = app.store
     .executionsByStatus([...UNSIGNED, ...SETTLING])
-    .filter((e) => e.strategyId === s.id && (e.kind === "auto_buy" || e.kind === "gas_topup") && e.params.simulated !== true);
+    .filter(
+      (e) => e.strategyId === s.id && (e.kind === "auto_buy" || e.kind === "gas_topup") && e.params.simulated !== true && (!laned || e.chain === s.chain),
+    );
   const staleBuys = rows.filter((e) => (UNSIGNED as readonly string[]).includes(e.status) && isStaleBuy(app.store, s, e, fingerprint));
 
   type Acc = { total: bigint; available: bigint; reserved: bigint; staleReserved: bigint; unsigned: bigint; settling: bigint };

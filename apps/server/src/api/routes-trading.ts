@@ -1,4 +1,6 @@
 import {
+  laneCoinAddress,
+  StableCoin,
   Balance,
   CHAINS,
   ChainKey,
@@ -464,9 +466,15 @@ export type { ExecutionRow };
 export async function walletBalances(app: App, w: WalletRow): Promise<z.infer<typeof Balance>[]> {
   const d = app.chains.get(w.chain);
   const assets = new Set<string>([NATIVE]);
-  for (const s of app.store.listStrategies().filter((s) => s.walletId === w.id)) {
-    for (const t of basketTokens(app.store, s)) assets.add(t);
-    for (const t of s.triggerAssets) if (t !== "*") assets.add(normalizeAsset(w.chain, t));
+  for (const s of app.store.strategiesOnWallet(w.id)) {
+    // This wallet's chain only: a strategy with lanes has tokens on others, with wallets there.
+    for (const t of basketTokens(app.store, s, w.chain)) assets.add(t);
+    if (s.walletId === w.id) {
+      for (const t of s.triggerAssets) if (t !== "*") assets.add(normalizeAsset(w.chain, t));
+    } else {
+      // A lane's wallet takes USDT and USDC.
+      for (const coin of StableCoin.options) assets.add(laneCoinAddress(w.chain, coin) ?? NATIVE);
+    }
   }
   const seen = app.store.db
     .prepare(

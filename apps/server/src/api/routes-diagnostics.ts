@@ -1,10 +1,74 @@
-import { AssetStatus, ProviderStatus, ReconciliationReport, RepairRequest, RepairResult, StrategyReadiness } from "@diversify/shared";
+import { AssetStatus, laneShares, ProviderStatus, ReconciliationReport, RepairRequest, RepairResult, StrategyReadiness } from "@diversify/shared";
 import { z } from "zod";
 import type { App } from "../app.ts";
-import { strategyReadiness } from "../engine/asset-readiness.ts";
+import type { StrategyRow } from "../db/store.ts";
+import { strategyReadiness, waitingGroups } from "../engine/asset-readiness.ts";
+import { laneViews } from "../engine/lanes.ts";
+import type { BatchPlan } from "../engine/scheduler.ts";
 import { redactSecrets } from "../lib/redact.ts";
 import { reconcile, repairOrphans } from "../engine/reconcile.ts";
 import { HttpError, requireOwner, type ZodApi } from "./http.ts";
+
+/**
+ * What each token of a strategy waits for. A strategy with lanes is read lane by lane (each on its own chain, with its own pot, fees
+ * and split) and put together: the tokens of every lane, the money of every lane, and the deposit that makes every lane buy.
+ * `primaryPlan` is the plan of the strategy's own chain's lane, when the caller has it already.
+ */
+export async function readinessOf(app: App, s: StrategyRow, primaryPlan?: BatchPlan | string): Promise<StrategyReadiness> {
+  const coverage = app.catalog.references.coverage();
+  const one = async (v: StrategyRow, plan?: BatchPlan | string) =>
+    strategyReadiness(
+      app.store,
+      app.executor.health,
+      v,
+      plan ?? (await app.scheduler.scheduledPlan(v).catch((err: unknown) => `Waiting: ${redactSecrets(err instanceof Error ? err.message : String(err))}`)),
+      await app.scheduler.tokenMinimums(v).catch(() => null),
+      coverage,
+    );
+  const views = laneViews(app.store, s);
+  if (views.length === 0) return one(s, primaryPlan);
+
+  const parts: StrategyReadiness[] = [];
+  for (const [i, v] of views.entries()) parts.push(await one(v, i === 0 ? primaryPlan : undefined));
+  const [first] = parts;
+  if (!first) return one(s, primaryPlan);
+  const funds = new Map<string, { asset: string; available: bigint; reserved: bigint }>();
+  for (const f of parts.flatMap((p) => p.funds)) {
+    const cur = funds.get(f.asset) ?? { asset: f.asset, available: 0n, reserved: 0n };
+    funds.set(f.asset, { asset: f.asset, available: cur.available + BigInt(f.available), reserved: cur.reserved + BigInt(f.reserved) });
+  }
+  const assets = parts.flatMap((p) => p.assets);
+  // A pot waits as a whole only when every lane waits.
+  const reasons = parts.map((p, i) => (p.potReason === null ? null : i === 0 ? p.potReason : `${views[i]?.chain}: ${p.potReason}`));
+  // A lane's batch is its share of a deposit: the deposit that makes every lane buy is the largest of them.
+  const activeId = app.scheduler.state(s).activeBasketId;
+  const active = activeId ? app.store.getBasket(activeId) : null;
+  const shares = active ? laneShares(active) : [];
+  const minimums = parts.flatMap((p, i) => {
+    const m = p.basketMinimum;
+    const share = shares.find((x) => x.chain === views[i]?.chain)?.bps ?? 10_000;
+    return m ? [{ ...m, depositUsd: m.depositUsd === null ? null : m.depositUsd / (share / 10_000) }] : [];
+  });
+  const known = minimums.every((m) => m.batchUsd !== null && m.depositUsd !== null);
+  return {
+    ...first,
+    strategyId: s.id,
+    potReason: reasons.every((r) => r !== null) ? reasons.join("; ") : null,
+    funds: [...funds.values()].map((f) => ({ asset: f.asset, available: f.available.toString(), reserved: f.reserved.toString() })),
+    assets,
+    groups: waitingGroups(assets),
+    ...(minimums.length
+      ? {
+          basketMinimum: {
+            batchUsd: known ? Math.max(...minimums.map((m) => m.batchUsd ?? 0)) : null,
+            depositUsd: known ? Math.max(...minimums.map((m) => m.depositUsd ?? 0)) : null,
+            tokens: minimums.reduce((n, m) => n + m.tokens, 0),
+            note: minimums.find((m) => m.note)?.note ?? null,
+          },
+        }
+      : {}),
+  };
+}
 
 /**
  * Diagnostics: which tokens the engine has set aside and why, the reconciliation of every pot with its buys (and with the
@@ -52,9 +116,7 @@ export function registerDiagnosticsRoutes(r: ZodApi, app: App): void {
   r.get("/api/strategies/:id/readiness", { schema: { params: z.object({ id: z.string() }), response: { 200: StrategyReadiness } } }, async (req) => {
     const s = app.store.getStrategy(req.params.id);
     if (!s) throw new HttpError(404, "not_found", "Strategy not found");
-    const plan = await app.scheduler.scheduledPlan(s).catch((err: unknown) => `Waiting: ${redactSecrets(err instanceof Error ? err.message : String(err))}`);
-    const minimums = await app.scheduler.tokenMinimums(s).catch(() => null);
-    return strategyReadiness(app.store, app.executor.health, s, plan, minimums, app.catalog.references.coverage());
+    return readinessOf(app, s);
   });
 
   r.get("/api/diagnostics/providers", { schema: { response: { 200: z.array(ProviderStatus) } } }, async () => app.providerStatus());

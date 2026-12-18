@@ -11,11 +11,13 @@ import { walletBalances } from "./routes-trading.ts";
  */
 export async function walletResiduals(app: App, w: WalletRow): Promise<WalletResiduals> {
   const balances = await walletBalances(app, w);
-  const strategies = app.store.listStrategies().filter((s) => s.walletId === w.id);
+  // A strategy with lanes has a wallet on each chain: only the credits on this wallet claim its balance, those owed to another lane
+  // included (they are money of the strategy on this wallet, never a residual).
+  const strategies = app.store.strategiesOnWallet(w.id);
   const claims = new Map<string, Map<string, bigint>>(); // asset -> strategy -> amount
   for (const s of strategies) {
     for (const c of app.store.openCredits(s.id)) {
-      if (c.simulated) continue;
+      if (c.simulated || c.walletId !== w.id) continue;
       const m = claims.get(c.asset) ?? new Map<string, bigint>();
       m.set(s.id, (m.get(s.id) ?? 0n) + BigInt(c.amount));
       claims.set(c.asset, m);

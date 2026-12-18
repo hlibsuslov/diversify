@@ -1,4 +1,5 @@
 import {
+  isMultiChain,
   AssetRepresentationGroup,
   BenchmarkReport,
   BenchmarkRequest,
@@ -195,6 +196,14 @@ export function registerAssetRoutes(r: ZodApi, app: App): void {
     async (req) => {
       const basket = app.store.getBasket(req.params.id);
       if (!basket) throw new HttpError(404, "not_found", "Basket not found", "List baskets (list_baskets) for valid ids.");
+      // One assessment covers one chain; a basket across chains is assessed one chain at a time.
+      if (isMultiChain(basket))
+        throw new HttpError(
+          409,
+          "multi_chain_basket",
+          "This basket has tokens on several chains",
+          "Assess each chain's tokens with POST /api/tradability (chain, tokens).",
+        );
       const tokens = basket.items.filter((i) => i.token !== "cash").map((i) => i.token);
       // Each token at the share of the amount its weight gives it: what a batch of that size would buy of it.
       const share = new Map(basket.items.map((i) => [i.token, Math.max(0.01, Math.round(((req.body.amountUsd * i.weightBps) / 10_000) * 100) / 100)]));

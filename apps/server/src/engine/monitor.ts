@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { normalizeError } from "../lib/errors.ts";
-import { CHAINS, formatUnits, normalizeAsset, type ChainKey } from "@diversify/shared";
+import { CHAINS, formatUnits, laneCoinAddress, normalizeAsset, StableCoin, type ChainKey } from "@diversify/shared";
 import { errorMessage, type ChainRegistry } from "../chains/registry.ts";
 import type { ScanResult } from "../chains/types.ts";
 import type { DepositRow, ExecutionRow, Store, WalletRow } from "../db/store.ts";
@@ -254,6 +254,11 @@ export class DepositMonitor {
     }
   }
 
+  /** Every wallet a strategy takes deposits on: its own, and each lane's. */
+  private walletsOf(s: { id: string; chain: ChainKey; walletId: string }): string[] {
+    return [s.walletId, ...this.store.lanesOf(s).map((l) => l.walletId)];
+  }
+
   private async runTick(chain: ChainKey, scheduled = false): Promise<TickResult> {
     const state = this.state(chain);
     const wallets = this.depositWallets(chain);
@@ -270,21 +275,21 @@ export class DepositMonitor {
       const driver = this.chains.get(chain);
       if (driver.setWatchedTokens) {
         const ids = new Set(wallets.map((w) => w.id));
-        driver.setWatchedTokens(
-          this.store
-            .listStrategies()
-            .filter((s) => ids.has(s.walletId))
-            .flatMap((s) => s.triggerAssets.filter((a) => a !== "*")),
-        );
+        const onThisChain = this.store.listStrategies().filter((s) => this.walletsOf(s).some((id) => ids.has(id)));
+        driver.setWatchedTokens([
+          ...onThisChain.flatMap((s) => s.triggerAssets.filter((a) => a !== "*")),
+          // A lane's wallet takes deposits in USDT and USDC, whatever the strategy's trigger list names on its own chain.
+          ...(onThisChain.some((s) => this.store.lanesOf(s).length > 0) ? StableCoin.options.flatMap((c) => laneCoinAddress(chain, c) ?? []) : []),
+        ]);
       }
       const safe = await driver.getSafeHeight();
       this.chains.reportOk(chain, safe);
       // Wallets whose strategies are all off, with nothing of theirs in flight, are scanned every IDLE_WALLET_SCAN_MS:
       // deposits to them are still recorded, but nothing waits on them, so they don't cost an active strategy's RPC budget.
       const strategies = this.store.listStrategies();
-      const investing = new Set(strategies.filter((s) => s.enabled).map((s) => s.walletId));
+      const investing = new Set(strategies.filter((s) => s.enabled).flatMap((s) => this.walletsOf(s)));
       // Only wallets whose strategies are all off (or closed): a wallet with no strategy yet is where a new one may start.
-      const withStrategies = new Set(strategies.map((s) => s.walletId));
+      const withStrategies = new Set(strategies.flatMap((s) => this.walletsOf(s)));
       const busy = new Set(this.store.executionsByStatus(["pending", "quoted", "simulated", "signed", "submitted"]).map((e) => e.walletId));
       for (const wallet of wallets) {
         const idle = withStrategies.has(wallet.id) && !investing.has(wallet.id) && !busy.has(wallet.id) && this.store.getCursor(wallet.id) !== null;
@@ -392,7 +397,7 @@ export class DepositMonitor {
         // Money arriving on the wallet of strategies that are all closed is recorded, never invested by them and never sent back
         // to its sender by itself: the owner is told, and decides.
         if (!ignored) {
-          const own = this.store.listStrategies().filter((s) => s.walletId === wallet.id);
+          const own = this.store.strategiesOnWallet(wallet.id);
           if (own.length > 0 && own.every((s) => s.lifecycle === "closing" || s.lifecycle === "archived")) {
             this.bus.log(
               "warn",

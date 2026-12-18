@@ -5,11 +5,12 @@ import type { FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { App } from "../app.ts";
 import type { CreditRow, ExecutionRow, RunRow, StrategyRow } from "../db/store.ts";
-import { strategyReadiness } from "../engine/asset-readiness.ts";
+import { laneBasket, laneViews } from "../engine/lanes.ts";
 import { batchBuys, type BatchPlan } from "../engine/scheduler.ts";
 import { potAmount } from "../engine/settlement.ts";
 import { redactSecrets } from "../lib/redact.ts";
 import { fundingSources, walletTurn } from "./funding.ts";
+import { readinessOf } from "./routes-diagnostics.ts";
 import { HttpError, isOwner, requireAdmin, type ZodApi } from "./http.ts";
 import { checkBuys } from "./buy-preview.ts";
 import { batchCosts } from "../engine/costs.ts";
@@ -106,14 +107,7 @@ async function preflight(app: App, s: StrategyRow): Promise<Preflight> {
     chainError: chain?.lastError ? redactSecrets(chain.lastError) : null,
     wallet: { id: w.id, address: w.address },
     funding,
-    readiness: strategyReadiness(
-      app.store,
-      app.executor.health,
-      s,
-      plan,
-      await app.scheduler.tokenMinimums(s).catch(() => null),
-      app.catalog.references.coverage(),
-    ),
+    readiness: await readinessOf(app, s, plan),
     allocation: await allocationOf(app, s, funding),
     blockers,
   };
@@ -130,7 +124,9 @@ async function allocationOf(app: App, s: StrategyRow, funding: Preflight["fundin
   const { holdsSmallLegs, planFeePct } = await import("../engine/execution-mode.ts");
   let items = 0;
   try {
-    items = app.store.getBasket(activeBasket(s.allocation, new Date()).basketId)?.items.length ?? 0;
+    // A run is the strategy's own chain's lane: the tokens of that chain.
+    const view = laneViews(app.store, s)[0] ?? s;
+    items = laneBasket(app.store, view, activeBasket(s.allocation, new Date()).basketId)?.items.length ?? 0;
   } catch {
     items = 0;
   }

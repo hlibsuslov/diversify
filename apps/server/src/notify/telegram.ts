@@ -4,6 +4,7 @@ import {
   CHAINS,
   explorerUrl,
   formatUnits,
+  itemChain,
   NATIVE,
   type Analytics,
   type ChainKey,
@@ -648,18 +649,28 @@ export class TelegramBot {
   /** Every enabled deposit address on a real chain, the strategies it feeds and its gas. Mock wallets are left out, as in the admin panel. */
   private async addressesView(): Promise<OutMessage[]> {
     const { store, chains } = this.deps;
-    const strategies = store.listStrategies();
     const reserves = store.getSettings().gasReserve;
     const wallets = store.listWallets().filter((w) => w.role === "deposit" && w.enabled && CHAINS[w.chain].kind !== "mock");
     const blocks = await Promise.all(
       wallets.map(async (w): Promise<AddressBlock> => {
         const meta = CHAINS[w.chain];
-        const own = strategies.filter((s) => s.walletId === w.id);
-        const tokensOf = (basketIds: string[]) =>
-          new Set(basketIds.flatMap((id) => store.getBasket(id)?.items.map((i) => i.token) ?? []).filter((t) => t !== CASH));
+        const own = store.strategiesOnWallet(w.id);
+        // A strategy with lanes has a wallet, and tokens, on each of its chains: this wallet's are those of its chain.
+        const tokensOf = (strategies: typeof own) =>
+          new Set(
+            strategies
+              .flatMap((s) =>
+                basketIds(s).flatMap((id) => {
+                  const basket = store.getBasket(id);
+                  const here = store.lanesOf(s).length > 0 ? basket?.items.filter((i) => basket && itemChain(i, basket) === w.chain) : basket?.items;
+                  return here?.map((i) => i.token) ?? [];
+                }),
+              )
+              .filter((t) => t !== CASH),
+          );
         const basketIds = (s: (typeof own)[number]) => (s.allocation.mode === "basket" ? [s.allocation.basketId] : s.allocation.basketIds);
         const basketName = (id: string) => store.getBasket(id)?.name ?? "missing basket";
-        const allTokens = tokensOf(own.flatMap(basketIds));
+        const allTokens = tokensOf(own);
         let gas: AddressBlock["gas"] = null;
         if (w.hasKey && chains.enabled(w.chain)) {
           try {
@@ -694,7 +705,7 @@ export class TelegramBot {
             name: s.name,
             enabled: s.enabled,
             basket: basketIds(s).map(basketName).join(" → "),
-            tokens: tokensOf(basketIds(s)).size,
+            tokens: tokensOf([s]).size,
           })),
         };
       }),
@@ -707,11 +718,17 @@ export class TelegramBot {
     const settings = store.getSettings();
     const strategies = await Promise.all(
       store.listStrategies().map(async (s) => {
-        const byAsset = new Map<string, bigint>();
-        for (const c of store.openCredits(s.id)) byAsset.set(c.asset, (byAsset.get(c.asset) ?? 0n) + BigInt(c.amount));
+        // Priced on the chain of the wallet each credit is on (a strategy with lanes has a pot on each).
+        const byAsset = new Map<string, { chain: ChainKey; asset: string; amount: bigint }>();
+        for (const c of store.openCredits(s.id)) {
+          const chain = store.getWallet(c.walletId)?.chain ?? s.chain;
+          const k = `${chain}:${c.asset}`;
+          const cur = byAsset.get(k) ?? { chain, asset: c.asset, amount: 0n };
+          byAsset.set(k, { ...cur, amount: cur.amount + BigInt(c.amount) });
+        }
         let potUsd: number | null = 0;
-        for (const [asset, amount] of byAsset) {
-          const v = await prices.valueUsd(s.chain, asset, amount).catch(() => null);
+        for (const { chain, asset, amount } of byAsset.values()) {
+          const v = await prices.valueUsd(chain, asset, amount).catch(() => null);
           potUsd = v === null || potUsd === null ? null : potUsd + v;
         }
         return { name: s.name, enabled: s.enabled, potUsd, potEmpty: byAsset.size === 0, waiting: byAsset.size ? scheduler.state(s).waitingReason : null };
@@ -988,7 +1005,7 @@ export class TelegramBot {
       this.deps.store
         .listStrategies()
         .filter((s) => s.enabled)
-        .map((s) => s.walletId),
+        .flatMap((s) => [s.walletId, ...this.deps.store.lanesOf(s).map((l) => l.walletId)]),
     );
     for (const id of wallets) await this.checkGas(id).catch(() => undefined);
   }

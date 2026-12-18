@@ -240,3 +240,33 @@ describe("the wallet of a lane", () => {
     expect(rig.app.store.strategiesOnWallet(eth.id).map((x) => x.id)).toEqual([s.id]);
   });
 });
+
+describe("a strategy with lanes and its own wallet", () => {
+  it("can't be moved to another address, and can't run on a vault contract's wallet", async () => {
+    await withSeed(rig);
+    const eth = await deriveWallet(rig, "ethereum");
+    const other = await deriveWallet(rig, "ethereum", "Other");
+    const basket = await makeBasket(rig, "ethereum", [
+      { token: ETH_TOKEN, weightBps: 6_000 },
+      { token: BSC_TOKEN, weightBps: 4_000, chain: "bsc" },
+    ]);
+    const s = await makeStrategy(rig, eth.id, basket.id);
+    const moved = await rig.call<{ error: string }>("PUT", `/api/strategies/${s.id}`, strategyBody(other.id, basket.id));
+    expect(moved.status).toBe(409);
+    expect(moved.body.error).toBe("wallet_locked");
+
+    // A wallet that is a vault contract has no recovery phrase behind it: no lanes.
+    rig.app.store.insertWallet({
+      id: "vault-w",
+      chain: "ethereum",
+      address: `0x${"5".repeat(40)}`,
+      label: "Vault",
+      role: "deposit",
+      secret: null,
+      keySource: "contract",
+    });
+    const onVault = await rig.call<{ error: string }>("POST", "/api/strategies", strategyBody("vault-w", basket.id));
+    expect(onVault.status).toBe(409);
+    expect(onVault.body.error).toBe("not_seed_wallet");
+  });
+});

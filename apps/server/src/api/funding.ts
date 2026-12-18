@@ -16,7 +16,7 @@ export async function fundingSources(app: App, s: StrategyRow): Promise<FundingS
   if (!w) throw new HttpError(404, "not_found", "Wallet not found");
   if (!w.hasKey && w.keySource !== "contract") throw new HttpError(409, "watch_only", "This wallet is watch-only: it can't trade");
   const d = app.chains.get(w.chain);
-  const buys = basketTokens(app.store, s);
+  const buys = basketTokens(app.store, s, w.chain);
   const assets = new Set<string>([NATIVE]);
   const seen = app.store.db
     .prepare("SELECT DISTINCT asset FROM deposits WHERE wallet_id = ? AND simulated = 0 UNION SELECT DISTINCT asset FROM credits WHERE wallet_id = ?")

@@ -1,4 +1,4 @@
-import { CHAINS, ClosePotAction, NATIVE, type StrategyClosePreview, type StrategyLifecycle } from "@diversify/shared";
+import { CHAINS, ClosePotAction, NATIVE, type ChainKey, type StrategyClosePreview, type StrategyLifecycle } from "@diversify/shared";
 import type { ExecutionStatus } from "@diversify/shared";
 import type { Store, StrategyRow } from "../db/store.ts";
 import { settleUnspent } from "./settlement.ts";
@@ -51,6 +51,8 @@ function openRuns(store: Store, strategyId: string): number {
 }
 
 function transferTargets(store: Store, s: StrategyRow): StrategyRow[] {
+  // A pot spread over several wallets can't be handed to one strategy of one wallet.
+  if (store.lanesOf(s).length > 0) return [];
   return store.listStrategies().filter((t) => t.id !== s.id && t.walletId === s.walletId && !isClosed(t));
 }
 
@@ -58,9 +60,15 @@ export function closePreview(store: Store, s: StrategyRow): StrategyClosePreview
   const blockers: StrategyClosePreview["blockers"] = [];
   if (isClosed(s))
     blockers.push({ code: "already_closed", message: "This strategy is already closed", nextAction: "Nothing to do; its history stays readable." });
-  const symbol = (asset: string) => (asset === NATIVE ? CHAINS[s.chain].nativeSymbol : (store.getToken(s.chain, asset)?.symbol ?? null));
+  // Each asset is on the chain of the wallet its credit is on (a strategy with lanes has a pot on each).
+  const chainOf = new Map<string, ChainKey>();
+  const symbol = (asset: string) => {
+    const chain = chainOf.get(asset) ?? s.chain;
+    return asset === NATIVE ? CHAINS[chain].nativeSymbol : (store.getToken(chain, asset)?.symbol ?? null);
+  };
   const pot = new Map<string, { asset: string; amount: bigint; simulated: boolean }>();
   for (const c of store.openCredits(s.id)) {
+    chainOf.set(c.asset, store.getWallet(c.walletId)?.chain ?? s.chain);
     const k = `${c.asset}|${c.simulated}`;
     const cur = pot.get(k) ?? { asset: c.asset, amount: 0n, simulated: c.simulated };
     cur.amount += BigInt(c.amount);
@@ -137,8 +145,23 @@ export interface CloseResult {
   lifecycle: StrategyLifecycle;
 }
 
+/**
+ * A strategy with lanes has its money on a wallet per chain (owed money included). Releasing leaves each where it is; sending,
+ * converting, transferring or a last batch would each have to be worked out per wallet and chain, and no money moves between chains
+ * in this phase. Checked before anything is done, a last batch included.
+ */
+export function assertLaneClose(store: Store, s: StrategyRow, plan: ClosePotAction): void {
+  if (plan.action !== "release" && store.lanesOf(s).length > 0)
+    throw new CloseError(
+      "lanes_release_only",
+      "A strategy with a basket on several chains has a wallet on each chain: its pot can only be released, and stays on those wallets",
+      "Close it with the pot action release, then withdraw from each wallet.",
+    );
+}
+
 export function closeStrategy(store: Store, s: StrategyRow, plan: ClosePotAction, opts: { keepUnsigned?: boolean } = {}): CloseResult {
   if (isClosed(s)) throw new CloseError("already_closed", "This strategy is already closed", "Nothing to do; its history stays readable.");
+  assertLaneClose(store, s, plan);
   if (plan.action === "transfer") {
     const target = store.getStrategy(plan.strategyId);
     if (!target || target.id === s.id || target.walletId !== s.walletId || isClosed(target)) {

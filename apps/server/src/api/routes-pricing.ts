@@ -1,4 +1,4 @@
-import { CASH, PricingPolicyApply, PricingPolicyApplyResult, StrategyInput, needsPremiumLimit } from "@diversify/shared";
+import { CASH, itemChain, PricingPolicyApply, PricingPolicyApplyResult, StrategyInput, needsPremiumLimit, type ChainKey } from "@diversify/shared";
 import type { App } from "../app.ts";
 import type { StrategyRow } from "../db/store.ts";
 import { REFERENCE_HOLDS } from "../engine/asset-health.ts";
@@ -21,17 +21,23 @@ const UNSIGNED = ["pending", "quoted", "held"] as const;
 
 const basketIdsOf = (a: StrategyRow["allocation"]): string[] => (a.mode === "basket" ? [a.basketId] : a.basketIds);
 
-/** Every token a strategy can buy: the items of all its baskets and their alternatives. */
-function strategyTokens(app: App, s: StrategyRow): string[] {
-  const out: string[] = [];
+/** Every token a strategy can buy: the items of all its baskets and their alternatives, per chain (a basket may span several). */
+function strategyTokens(app: App, s: StrategyRow): Map<ChainKey, string[]> {
+  const out = new Map<ChainKey, string[]>();
   for (const id of basketIdsOf(s.allocation)) {
-    for (const item of app.store.getBasket(id)?.items ?? []) if (item.token !== CASH) out.push(...representations(item));
+    const basket = app.store.getBasket(id);
+    if (!basket) continue;
+    for (const item of basket.items) {
+      if (item.token === CASH) continue;
+      const chain = itemChain(item, basket);
+      out.set(chain, [...(out.get(chain) ?? []), ...representations(item)]);
+    }
   }
   return out;
 }
 
 function holdsStocks(app: App, s: StrategyRow): boolean {
-  return strategyTokens(app, s).some((t) => app.store.getToken(s.chain, t)?.assetClass === "stock");
+  return [...strategyTokens(app, s)].some(([chain, tokens]) => tokens.some((t) => app.store.getToken(chain, t)?.assetClass === "stock"));
 }
 
 /**
@@ -45,12 +51,15 @@ export function releaseStaleHolds(app: App, before: StrategyRow, after: Strategy
   if (before.stockRules.maxPremiumPct !== after.stockRules.maxPremiumPct) codes.add("premium");
   if ((before.stockRules.maxLastClosePremiumPct ?? null) !== (after.stockRules.maxLastClosePremiumPct ?? null)) codes.add("last_close_premium");
   if (codes.size === 0) return 0;
-  const released = app.executor.health.release(after.chain, strategyTokens(app, after), codes);
+  const released: { chain: ChainKey; token: string }[] = [];
+  for (const [chain, tokens] of strategyTokens(app, after)) {
+    for (const token of app.executor.health.release(chain, tokens, codes)) released.push({ chain, token });
+  }
   if (released.length > 0) {
-    const names = released.map((t) => app.store.getToken(after.chain, t)?.symbol ?? t.slice(0, 6));
+    const names = released.map((r) => app.store.getToken(r.chain, r.token)?.symbol ?? r.token.slice(0, 6));
     app.bus.log("info", "strategies.pricing", `Strategy '${after.name}': ${names.join(", ")} looked at again after a change of its stock pricing rules`, {
       strategyId: after.id,
-      tokens: released,
+      tokens: released.map((r) => r.token),
       reasons: [...codes],
     });
     void app.scheduler.tick();
