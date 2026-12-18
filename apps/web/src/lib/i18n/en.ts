@@ -2902,6 +2902,8 @@ export const en = {
       jupiterHelp: "Jupiter's order API with market makers.",
       uniswap: "Uniswap Trading API",
       uniswapHelp: "Uniswap's routing API. Approvals are exact, never unlimited.",
+      kyber: "KyberSwap",
+      kyberHelp: "KyberSwap's aggregator, with market makers. Approvals are exact. No key needed.",
       confirmTitle: "Turn this venue on?",
       confirmDesc: "Buys may then be signed through it when it beats the built-in route.",
       confirmLabel: "Turn on",

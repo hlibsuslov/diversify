@@ -2909,6 +2909,8 @@ export const uk: typeof en = {
       jupiterHelp: "API ордерів Jupiter з маркет-мейкерами.",
       uniswap: "Uniswap Trading API",
       uniswapHelp: "API маршрутизації Uniswap. Дозволи лише на точну суму.",
+      kyber: "KyberSwap",
+      kyberHelp: "Агрегатор KyberSwap із маркет-мейкерами. Дозволи лише на точну суму. Ключ не потрібен.",
       confirmTitle: "Увімкнути цей майданчик?",
       confirmDesc: "Купівлі тоді можуть підписуватися через нього, коли він кращий за вбудований маршрут.",
       confirmLabel: "Увімкнути",

@@ -8,8 +8,10 @@ test("venues: each is off by default, turned on only after a confirmation, and t
   const card = page.getByRole("region", { name: t("settings.venues.title") });
   const jupiter = card.getByRole("switch", { name: t("settings.venues.jupiter") });
   const uniswap = card.getByRole("switch", { name: t("settings.venues.uniswap") });
+  const kyber = card.getByRole("switch", { name: t("settings.venues.kyber") });
   await expect(jupiter).not.toBeChecked();
   await expect(uniswap).not.toBeChecked();
+  await expect(kyber).not.toBeChecked();
 
   await test.step("cancelling the confirmation leaves it off", async () => {
     await jupiter.click();
@@ -26,6 +28,7 @@ test("venues: each is off by default, turned on only after a confirmation, and t
     await expect(dialog).toBeHidden();
     await expect(jupiter).toBeChecked();
     await expect(uniswap).not.toBeChecked();
+    await expect(kyber).not.toBeChecked();
   });
 
   await test.step("turning it off needs no confirmation", async () => {
