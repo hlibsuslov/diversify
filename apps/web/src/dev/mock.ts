@@ -2,7 +2,7 @@
  * Dev-only in-memory API. Enabled with VITE_MOCK=1 (see main.tsx); never part of a production bundle.
  * Query flags on first load: ?mock=signin,setup,vault-new,vault-locked,live,kill,empty,error,bulk
  * (passkeys: three registered passkeys, two sharing a name, one never used, one made on another host;
- * proposal: a strategy's first lane transfer waiting for the owner's approval, ADR 0005; lanes-off: both cross-chain switches off)
+ * proposal: a strategy's first lane transfer waiting for the owner's approval, ADR 0005; lanes-off: both cross-chain switches off; errors: the same failures on several buys and chains)
  */
 import {
   basketChains,
@@ -212,7 +212,7 @@ function assetInfo(chain: ChainKey, asset: string) {
 }
 
 // Coherent batches (deposit -> buys -> forwards) behind the grouped Activity timeline.
-const activity = empty ? null : createActivityMock({ db, info: assetInfo });
+const activity = empty ? null : createActivityMock({ db, info: assetInfo, errors: flags.has("errors") });
 
 function quote(chain: ChainKey, assetIn: string, assetOut: string, amountIn: string, slippageBps: number): QuoteView {
   const a = assetInfo(chain, assetIn);

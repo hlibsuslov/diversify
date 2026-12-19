@@ -1,8 +1,8 @@
 import type { ReactNode } from "react";
 import { Notice } from "@/components/common/notice";
-import { ArrowDownIcon, ArrowRightIcon, ArrowUpRightIcon, CircleXIcon, ExternalLinkIcon, PlayIcon, RotateCcwIcon, XIcon } from "lucide-react";
+import { ArrowDownIcon, ArrowRightIcon, ArrowUpRightIcon, ExternalLinkIcon, PlayIcon, RotateCcwIcon, XIcon } from "lucide-react";
 import { errorCodeOf, explorerUrl, type ActivityTrace, type BatchSummary, type ChainKey, type Execution } from "@diversify/shared";
-import { ErrorCodeChip } from "@/features/help/error-code-chip";
+import { ErrorNotice } from "@/features/help/error-notice";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Address } from "@/components/common/address";
@@ -12,7 +12,6 @@ import { useActivityTrace } from "@/hooks/use-activity";
 import { chainName } from "@/lib/chains";
 import { formatDateTime, formatUsd, shortMiddle } from "@/lib/format";
 import { useT, type MessageKey } from "@/lib/i18n";
-import { cn } from "@/lib/utils";
 import { traceTransactions, type Lookups, type Party, type TxRef } from "./activity-model";
 import { useSingleLine } from "./activity-row";
 import { DepositSplitView } from "./deposit-split";
@@ -107,17 +106,9 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
-/** A failure's text; its public code (DVF-…), when it has one, leads to what it means. */
+/** A failure in plain words: its kind's icon, title and cause; the original text and the code wait in its details. */
 export function ErrorLine({ text, tone, code }: { text: string; tone: "danger" | "muted"; code?: string | null }) {
-  return (
-    <p className={cn("flex items-start gap-2 break-words", tone === "danger" ? "text-danger" : "text-muted-foreground")}>
-      <CircleXIcon className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-      <span className="min-w-0">
-        {code && <ErrorCodeChip code={code} className="mr-2 align-text-bottom" />}
-        {text}
-      </span>
-    </p>
-  );
+  return <ErrorNotice code={code} details={[text]} variant="block" tone={tone === "muted" ? "muted" : "auto"} />;
 }
 
 const TX_LABEL: Record<TxRef["kind"], MessageKey> = {

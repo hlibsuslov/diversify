@@ -20,7 +20,7 @@ import { dexName } from "@/lib/chains";
 import { formatPct, formatPriceUsd, formatUsd } from "@/lib/format";
 import { useRich, useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
-import { ErrorCodeChip } from "@/features/help/error-code-chip";
+import { ErrorNotice } from "@/features/help/error-notice";
 import { BatchTimingDetails } from "./batch-timing";
 import type { Lookups, Party } from "./activity-model";
 import { availableActions, ExecutionActions, type RowAction } from "./execution-actions";
@@ -109,6 +109,18 @@ export function TraceSteps({ trace, lookups, onAction }: { trace: ActivityTrace;
       )}
     </ol>
   );
+}
+
+/** A batch's failed or waiting legs as error occurrences: code, time, original text (the batch's row already names its chain). */
+export function legOccurrences(legs: readonly TraceLeg[]) {
+  return legs
+    .map((l) => l.execution)
+    .filter((ex) => ex.error && ex.status !== "confirmed" && ex.status !== "cancelled")
+    .map((ex) => ({
+      code: ex.dvfCode !== undefined ? ex.dvfCode : errorCodeOf(ex.error, ex.errorCode),
+      at: ex.updatedAt,
+      detail: ex.error,
+    }));
 }
 
 function Step({ title, tone, last = false, children }: { title: string; tone: Tone; last?: boolean; children: ReactNode }) {
@@ -315,10 +327,12 @@ function LegRow({ leg, onAction }: { leg: TraceLeg; onAction: OnAction | undefin
               </span>
             )}
             {ex.error && (
-              <span className={cn("line-clamp-3", ex.status === "failed" && "text-danger")}>
-                <LegErrorCode execution={ex} />
-                {ex.error}
-              </span>
+              <ErrorNotice
+                code={ex.dvfCode !== undefined ? ex.dvfCode : errorCodeOf(ex.error, ex.errorCode)}
+                details={[ex.error]}
+                lastAt={ex.updatedAt}
+                tone={ex.status === "failed" ? "auto" : "muted"}
+              />
             )}
           </span>
         )
@@ -327,11 +341,6 @@ function LegRow({ leg, onAction }: { leg: TraceLeg; onAction: OnAction | undefin
       end={onAction && <ExecutionActions execution={ex} onAction={onAction} />}
     />
   );
-}
-
-function LegErrorCode({ execution: ex }: { execution: Execution }) {
-  const code = ex.dvfCode !== undefined ? ex.dvfCode : errorCodeOf(ex.error, ex.errorCode);
-  return code ? <ErrorCodeChip code={code} className="mr-1.5 h-4 align-text-bottom" /> : null;
 }
 
 // ---------------------------------------------------------------- delivery
