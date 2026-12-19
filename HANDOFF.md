@@ -1,5 +1,31 @@
 # HANDOFF
 
+## 2026-12-19 07:50 — Claude Code (Opus 5.5), `feat/picker-multi`: e2e на ссылку Ondo (ревью PR #85)
+
+**Что сделано**
+- `stock-issuer-link.spec.ts` проверяет и ссылку Ondo (`https://ondo.finance/global-markets`) рядом с xStocks и bStocks.
+
+**Что дальше**
+- Ждёт merge владельца.
+
+**Открытые вопросы**
+- Как в записи ниже.
+
+## 2026-12-19 01:20 — Claude Code (Opus 5.5), `feat/picker-multi`: остаток #28 — ссылка на эмитента акции
+
+**Что сделано**
+- Сверка #28 с main: большой пикер (#74/#65), несколько токенов за раз, «bnb» на BSC (держится как WBNB), bStocks как третий эмитент,
+  поиск по компании — уже в main (#31, #74), покрыто `e2e/mock/token-picker.spec.ts` и `catalog-filters.spec.ts`.
+- Построено безопасное оставшееся: в деталях токенизированной акции ссылка «About {issuer}» на страницу эмитента
+  (`PROVIDER_URL` в `lib/stocks.ts`, источники проверены 2026-12-19). e2e `stock-issuer-link.spec.ts`, скриншоты
+  `docs/media/stock-issuer-link/`.
+
+**Что дальше**
+- PR «Refs #28». Остальное в #28 — решения владельца или внешние данные: настоящая монета или WBNB в корзине (и строка монеты на
+  Solana), `transferRuleRisk` для bStocks (доверие), фид остановок bStocks, множитель в `balanceOf`, документация `type=3`, листинги HK.
+
+**Открытые вопросы**
+- Те же, что в #28 (уже записаны в issue).
 ## 2026-12-19 00:55 — Claude Code (Opus 5.5), `fix/tests-midnight`: тесты, зависящие от времени суток, и флейк catalog-filters
 
 **Что сделано**
