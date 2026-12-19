@@ -451,6 +451,23 @@ const MIGRATIONS: string[] = [
   `
   CREATE INDEX bridge_ops_strategy ON bridge_ops (strategy_id) WHERE strategy_id IS NOT NULL;
   `,
+  // v22 (ADR 0005): lane transfers on by default. A strategy's own switch (on), and the owner's approvals: one per strategy, set of
+  // lanes and policy. Installs whose stored settings say off are turned on, unless the log holds the owner's own cross-chain choice.
+  `
+  ALTER TABLE strategies ADD COLUMN lane_transfers INTEGER NOT NULL DEFAULT 1;
+  CREATE TABLE lane_approvals (
+    strategy_id TEXT NOT NULL REFERENCES strategies(id) ON DELETE CASCADE,
+    lanes_hash TEXT NOT NULL,
+    policy_hash TEXT NOT NULL,
+    op_id TEXT NOT NULL,
+    approved_by TEXT NOT NULL,
+    approved_at TEXT NOT NULL,
+    PRIMARY KEY (strategy_id, lanes_hash, policy_hash)
+  );
+  UPDATE settings SET value = json_set(value, '$.crossChain.enabled', json('true'), '$.crossChain.autoLanes', json('true'))
+   WHERE key = 'settings' AND json_type(value, '$.crossChain') = 'object'
+     AND NOT EXISTS (SELECT 1 FROM events WHERE type = 'settings.audit' AND message LIKE 'Cross-chain %');
+  `,
 ];
 
 export function openDb(path: string): Db {

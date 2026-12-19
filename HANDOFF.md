@@ -1,5 +1,19 @@
 # HANDOFF
 
+## 2026-12-19 10:50 — Claude Code (Opus 5.5), `feat/lanes-default-on`: миграция v22 и значения по умолчанию
+
+**Что сделано**
+- `DEFAULT_CROSS_CHAIN`: `enabled` и `autoLanes` включены. v22: `strategies.lane_transfers` (1), таблица `lane_approvals`,
+  включение переключателей в сохранённых настройках, если в журнале нет `settings.audit` «Cross-chain …». Тесты `lanes/default-on`.
+- Найден и исправлен баг: zod v4 `.partial()` сохраняет default, поэтому PATCH `/api/settings/cross-chain` без поля сбрасывал
+  `autoLanes` и лимиты к значениям по умолчанию. Тест сначала падал.
+
+**Что дальше**
+- Гейты фандера и моста.
+
+**Открытые вопросы**
+- Нет.
+
 ## 2026-12-19 10:20 — Claude Code (Opus 5.5), `feat/lanes-default-on`: ADR 0005 и правило 2 (пакет A, #63)
 
 **Что сделано**

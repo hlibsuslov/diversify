@@ -50,7 +50,7 @@ describe("migration v10", () => {
         "DROP INDEX events_group; ALTER TABLE events DROP COLUMN group_key; ALTER TABLE events DROP COLUMN last_ts; ALTER TABLE events DROP COLUMN count",
       ); // v14
       first.exec(
-        "ALTER TABLE strategies DROP COLUMN lifecycle; ALTER TABLE strategies DROP COLUMN close_plan; ALTER TABLE strategies DROP COLUMN closed_at; ALTER TABLE credits DROP COLUMN source_strategy_id",
+        "DROP TABLE lane_approvals; ALTER TABLE strategies DROP COLUMN lane_transfers; ALTER TABLE strategies DROP COLUMN lifecycle; ALTER TABLE strategies DROP COLUMN close_plan; ALTER TABLE strategies DROP COLUMN closed_at; ALTER TABLE credits DROP COLUMN source_strategy_id",
       ); // v13
       first.exec("DROP INDEX credits_reserved; ALTER TABLE credits DROP COLUMN reserved_for; ALTER TABLE credits DROP COLUMN source_batch_id; DROP TABLE runs"); // v12
       first.exec("ALTER TABLE credits DROP COLUMN simulated; DROP TABLE asset_status"); // v11
@@ -58,7 +58,7 @@ describe("migration v10", () => {
       closeDb(first);
 
       const upgraded = openDb(path);
-      expect(upgraded.prepare("PRAGMA user_version").get()).toEqual({ user_version: 21 });
+      expect(upgraded.prepare("PRAGMA user_version").get()).toEqual({ user_version: 22 });
       const store = new Store(upgraded);
       const speed = (id: string) => {
         const s = store.getStrategy(id)!;

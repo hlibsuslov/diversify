@@ -115,13 +115,13 @@ describe("migration v15", () => {
       seed(old, "ethereum", FAKE_USDC, "USDC", "uniswap", null);
       first.exec("DROP INDEX credits_transferred; ALTER TABLE credits DROP COLUMN transferred_from"); // v20 (bridge_ops goes with v16 below)
       first.exec(
-        "DROP TABLE strategy_lanes; DROP INDEX credits_deposit; CREATE UNIQUE INDEX credits_deposit ON credits (deposit_id, strategy_id) WHERE deposit_id IS NOT NULL; ALTER TABLE credits DROP COLUMN reserved_for_lane; DROP INDEX credits_converted; ALTER TABLE credits DROP COLUMN converted_from; ALTER TABLE asset_status DROP COLUMN detail; DROP TABLE bridge_ops; DROP TABLE token_logos; DROP INDEX tokens_coingecko; PRAGMA user_version = 14",
+        "DROP TABLE lane_approvals; ALTER TABLE strategies DROP COLUMN lane_transfers; DROP TABLE strategy_lanes; DROP INDEX credits_deposit; CREATE UNIQUE INDEX credits_deposit ON credits (deposit_id, strategy_id) WHERE deposit_id IS NOT NULL; ALTER TABLE credits DROP COLUMN reserved_for_lane; DROP INDEX credits_converted; ALTER TABLE credits DROP COLUMN converted_from; ALTER TABLE asset_status DROP COLUMN detail; DROP TABLE bridge_ops; DROP TABLE token_logos; DROP INDEX tokens_coingecko; PRAGMA user_version = 14",
       );
       closeDb(first);
 
       const upgraded = openDb(path);
       const store = new Store(upgraded);
-      expect(upgraded.prepare("PRAGMA user_version").get()).toEqual({ user_version: 21 });
+      expect(upgraded.prepare("PRAGMA user_version").get()).toEqual({ user_version: 22 });
       expect(store.tokenLogos("solana", TSLAX_SOL)).toEqual([{ source: "jupiter", url: "https://cdn.test/jupiter.png" }]);
       expect(store.tokenLogos("ethereum", USDC)).toEqual([{ source: "uniswap", url: "https://cdn.test/usdc.png" }]);
       expect(store.tokenLogos("ethereum", FAKE_USDC)).toEqual([]);
