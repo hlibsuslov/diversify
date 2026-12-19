@@ -81,6 +81,9 @@ function parse(k: string): { chain: ChainKey; coin: StableCoin } {
   return { chain, coin };
 }
 
+/** The providers the lane funder moves money with (engine/lane-funder.ts): what a preview may call executable. */
+export const LANE_RUNNABLE: ReadonlySet<LaneRouteProvider> = new Set(["relay"]);
+
 /**
  * Every route between the stablecoins of the enabled chains. A same-chain swap runs on this engine (a manual buy of the other
  * coin); a route between chains runs when its provider is in `runnable` (the engine has an adapter for it: Relay, in the lane

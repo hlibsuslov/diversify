@@ -18,6 +18,7 @@ import { Button } from "@/components/ui/button";
 import { Field, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { SegmentedControl, SegmentedControlItem } from "@/components/ui/segmented-control";
 import { Slider } from "@/components/ui/slider";
 import { Textarea } from "@/components/ui/textarea";
 import { ConfirmDialog } from "@/components/common/confirm-dialog";
@@ -42,6 +43,7 @@ import { isThinLiquidity } from "@/lib/token-check";
 import { cn } from "@/lib/utils";
 import { addTokens, roomFor } from "./add-tokens";
 import { AssetFinderDialog } from "./asset-finder-dialog";
+import { BasketByChain } from "./basket-by-chain";
 import { BasketEffect } from "./basket-effect";
 import { DEFAULT_BATCH_USD, parseBatch, rowAdvice, rowTokens } from "./basket-liquidity";
 import {
@@ -134,6 +136,8 @@ function Editor({ target, sectors, onClose }: { target: BasketTarget; sectors: s
   const [pickingAlternative, setPickingAlternative] = useState<number | null>(null);
   /** The typical batch as typed; null until it is touched, when it is the strategies' own (or $100). Not part of the basket. */
   const [batchText, setBatchText] = useState<string | null>(null);
+  /** The rows as edited, or grouped by the engine's chain (read-only; only for a basket that spans chains). */
+  const [view, setView] = useState<"list" | "chain">("list");
   const bodyRef = useRef<HTMLDivElement>(null);
   const save = useSaveBasket();
 
@@ -161,6 +165,7 @@ function Editor({ target, sectors, onClose }: { target: BasketTarget; sectors: s
   const metaOf = (row: WeightRow): Token | undefined => known.find((k) => k.chain === chainOf(row) && k.address.toLowerCase() === row.token.toLowerCase());
   /** A basket with a token on another chain: every row then says which chain it is on, and why. */
   const multi = rows.some((r) => r.chain);
+  const byChain = multi && view === "chain";
   const defaultBatch = String(useTypicalBatchUsd(editing?.id));
   const batch = parseBatch(batchText ?? defaultBatch);
   // Each token's liquidity at its share of the batch; looking measures it, and the advice waits for a batch that is a number.
@@ -493,9 +498,15 @@ function Editor({ target, sectors, onClose }: { target: BasketTarget; sectors: s
                   </p>
                 )}
               </div>
+              {multi && (
+                <SegmentedControl size="default" aria-label={t("baskets.byChain.view")} value={view} onValueChange={(v) => setView(v as "list" | "chain")}>
+                  <SegmentedControlItem value="list">{t("baskets.byChain.list")}</SegmentedControlItem>
+                  <SegmentedControlItem value="chain">{t("baskets.byChain.byChain")}</SegmentedControlItem>
+                </SegmentedControl>
+              )}
               <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
                 <p id="b-alloc-hint" className="text-xs text-muted-foreground">
-                  {t("baskets.dialog.weightsHint")}
+                  {byChain ? t("baskets.byChain.engine") : t("baskets.dialog.weightsHint")}
                 </p>
                 {looked.length > 0 && (
                   <div className="flex items-center gap-2">
@@ -520,12 +531,16 @@ function Editor({ target, sectors, onClose }: { target: BasketTarget; sectors: s
                 )}
               </div>
 
-              <div aria-hidden="true" className={cn("hidden items-center gap-x-2 text-xs text-muted-foreground md:grid", WEIGHT_COLUMNS)}>
-                <span className="pl-5">{t("pickers.dialog.colToken")}</span>
-                <span>{t("pickers.dialog.colNetwork")}</span>
-                <span className="col-span-2">{t("baskets.dialog.weightColumn")}</span>
-              </div>
-              <ul className={cn("flex flex-col", long ? "gap-1" : "gap-2")}>
+              {byChain && <BasketByChain basketId={editing?.id} chain={chain} rows={rows} rowName={rowName} depositUsd={batch ?? DEFAULT_BATCH_USD} />}
+              {!byChain && (
+                <div aria-hidden="true" className={cn("hidden items-center gap-x-2 text-xs text-muted-foreground md:grid", WEIGHT_COLUMNS)}>
+                  <span className="pl-5">{t("pickers.dialog.colToken")}</span>
+                  <span>{t("pickers.dialog.colNetwork")}</span>
+                  <span className="col-span-2">{t("baskets.dialog.weightColumn")}</span>
+                </div>
+              )}
+              {/* Kept mounted under By chain, so a row's open picker or typed weight survives switching views. */}
+              <ul hidden={byChain} className={cn("flex flex-col", long ? "gap-1" : "gap-2")}>
                 {entries.map(({ row, i }, pos) => {
                   const cash = row.token === CASH;
                   const meta = cash ? undefined : metaOf(row);

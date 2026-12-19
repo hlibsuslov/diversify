@@ -1,5 +1,15 @@
 import { createHash, randomUUID } from "node:crypto";
-import { CASH, laneCoinAddress, laneRoutes, planOwed, StableCoin, type BridgePlan, type ChainKey, type CrossChainSettings } from "@diversify/shared";
+import {
+  CASH,
+  LANE_RUNNABLE,
+  laneCoinAddress,
+  laneRoutes,
+  planOwed,
+  StableCoin,
+  type BridgePlan,
+  type ChainKey,
+  type CrossChainSettings,
+} from "@diversify/shared";
 import { verifyRelayQuote } from "../chains/relay/checks.ts";
 import type { RelayQuoteResult } from "../chains/relay/client.ts";
 import { relayStable, type RelayChain, type RelayMove } from "../chains/relay/contracts.ts";
@@ -507,7 +517,7 @@ export class LaneFunder {
 
     // The model decides only whether it is time to ask (is the sum above the smallest transfer the limit allows); the quote decides.
     const usd = Number(g.amount) / 10 ** stable.decimals;
-    const routes = laneRoutes((chain) => this.deps.chains.enabled(chain), new Set(["relay"]));
+    const routes = laneRoutes((chain) => this.deps.chains.enabled(chain), LANE_RUNNABLE);
     const plan = planOwed([{ from: { chain: source.chain, coin }, toChain: g.toChain, usd }], routes, cc.maxBridgeFeePct, undefined, true);
     const transfer = plan.transfers[0];
     // Below the smallest amount the limit allows nothing is asked of anyone: the next deposit changes the sum, and the next tick sees it.
