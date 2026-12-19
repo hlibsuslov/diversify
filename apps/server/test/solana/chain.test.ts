@@ -88,6 +88,35 @@ describe("getTxStatus", () => {
     expect(net.calls("getSignatureStatuses")[0]!.params[1]).toEqual({ searchTransactionHistory: true });
   });
 
+  it("a token sent to someone else whose account it opened costs the payer that account's rent too: it is part of the fee", async () => {
+    const payer = addr(9);
+    const ata = addr(4);
+    const tx = parsedTx({
+      slot: 500,
+      fee: 5000,
+      signers: [payer],
+      others: [ata],
+      pre: [sol(2), 0],
+      post: [sol(2) - 5000 - 2_039_280, 2_039_280],
+      preTokens: [],
+      postTokens: [{ accountIndex: 1, mint: JUP, owner: OWNER, amount: 1_000 }],
+    });
+    // The transfer as the driver builds it: open the recipient's account, then transferChecked.
+    mockNetwork({
+      rpc: { getLatestBlockhash: () => rpcContext({ blockhash: addr(77), lastValidBlockHeight: 4242 }), getAccountInfo: () => mintAccount({ decimals: 6 }) },
+    });
+    const [built] = await driver().buildTransfer(payer, JUP, OWNER, 1_000n);
+    const transfer: SignedTx = { hash, raw: (built!.payload as { txBase64: string }).txBase64, validity: { lastValidHeight: "1000" } };
+    mockNetwork({ rpc: { getBlockHeight: () => 10, getSignatureStatuses: () => rpcContext([status("finalized")]), getTransaction: () => tx } });
+    expect(await driver().getTxStatus(transfer, { owner: OWNER, asset: JUP })).toMatchObject({
+      state: "confirmed",
+      fee: 5000n + 2_039_280n,
+      amountOut: 1_000n,
+    });
+    // Anything that is not such a transfer (a swap's lamports may pay for more than rent) keeps the network's fee.
+    expect(await driver().getTxStatus(signed("1000"), { owner: OWNER, asset: JUP })).toMatchObject({ fee: 5000n });
+  });
+
   it("measures a native output with the fee added back", async () => {
     const tx = parsedTx({ slot: 500, fee: 5000, signers: [OWNER], others: [], pre: [sol(1)], post: [sol(1) + 80_000 - 5000] });
     mockNetwork({ rpc: { getBlockHeight: () => 10, getSignatureStatuses: () => rpcContext([status("finalized")]), getTransaction: () => tx } });

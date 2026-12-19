@@ -88,6 +88,7 @@ import {
   assertSafeSwap,
   assertSafeSwapTransaction,
   messageFeeLamports,
+  PROGRAMS,
   type DirectSwapIntent,
 } from "./swap-guard.ts";
 import type { ProviderStatus } from "@diversify/shared";
@@ -1432,6 +1433,7 @@ export class SolanaDriver implements ChainDriver {
     if (!tx?.meta) return { state: "pending" };
 
     let amountOut: bigint | null = null;
+    let fee = walletFee(tx.meta.fee) ?? 0n;
     if (watch) {
       const keys = tx.transaction.message.accountKeys;
       const shape = inspectSignedTransaction(signed.raw);
@@ -1452,9 +1454,20 @@ export class SolanaDriver implements ChainDriver {
         const ownerIndex = keys.findIndex((k) => k.pubkey === watch.owner);
         const paidFee = keys[0]?.pubkey === watch.owner ? tx.meta.fee : 0n;
         amountOut = receivedAmount(tx.meta, watch.owner, watch.asset, ownerIndex >= 0 ? ownerIndex : null, paidFee);
+        // A token sent to someone else: what the payer lost beyond the fee is the rent of the recipient's token account it opened. It left
+        // the wallet like the fee, so it is counted with it (a withdrawal's fee settlement must not give it back as unspent).
+        const transferOnly =
+          shape?.kind === "other" &&
+          shape.instructions.every(
+            (i) => i.program === PROGRAMS.ata || i.program === PROGRAMS.token || i.program === PROGRAMS.token2022 || i.program === PROGRAMS.computeBudget,
+          );
+        if (transferOnly && watch.asset !== NATIVE && !signed.order && keys[0] && keys[0].pubkey !== watch.owner) {
+          const spent = lamportDelta(tx.meta, 0);
+          if (spent !== null && -spent > fee) fee = -spent;
+        }
       }
     }
-    return { state: "confirmed", fee: walletFee(tx.meta.fee) ?? 0n, height: status.slot, amountOut };
+    return { state: "confirmed", fee, height: status.slot, amountOut };
   }
 
   /**
