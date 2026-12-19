@@ -11,7 +11,7 @@ test("basket chain: main networks first, test networks folded away, fixed once s
     .first()
     .click();
   const dialog = page.getByRole("dialog", { name: t("baskets.dialog.newTitle") });
-  const networks = dialog.getByRole("radiogroup", { name: t("baskets.dialog.chain"), exact: true });
+  const networks = dialog.getByRole("radiogroup", { name: t("baskets.dialog.baseNetwork"), exact: true });
   const tests = dialog.getByRole("button", { name: t("baskets.dialog.testNetworks") });
 
   await test.step("the main networks are in view, Ethereum chosen; the simulator is not", async () => {
@@ -60,7 +60,7 @@ test("basket chain: main networks first, test networks folded away, fixed once s
       .click();
     const edit = page.getByRole("dialog", { name: t("baskets.dialog.editTitle") });
     // The fixed chain is said where the chain is, and read out with it.
-    await expect(edit.getByRole("group", { name: t("baskets.dialog.chain"), exact: true })).toHaveAccessibleDescription(t("baskets.dialog.chainFixed"));
+    await expect(edit.getByRole("group", { name: t("baskets.dialog.baseNetwork"), exact: true })).toHaveAccessibleDescription(t("baskets.dialog.chainFixed"));
     await expect(edit.getByRole("radio")).toHaveCount(0);
   });
 });

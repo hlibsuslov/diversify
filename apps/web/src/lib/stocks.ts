@@ -2,6 +2,16 @@ import type { StockInfo, Token } from "@diversify/shared";
 
 export const PROVIDER_NAME: Record<StockInfo["provider"], string> = { xstocks: "xStocks", ondo: "Ondo", bstocks: "bStocks" };
 
+/**
+ * Each stock issuer's own page about its tokens, for the owner to read the terms (checked 2026-12-19): xStocks' site, Ondo's Global
+ * Markets page, and Binance's announcement of bStocks (BTech Holdings Limited, a Binance affiliate, issues them).
+ */
+export const PROVIDER_URL: Record<StockInfo["provider"], string> = {
+  xstocks: "https://xstocks.fi",
+  ondo: "https://ondo.finance/global-markets",
+  bstocks: "https://www.binance.com/en/support/announcement/detail/2c0c92ed15ac42d1b14bb1eac00d22bb",
+};
+
 const ISSUER_NAME: Record<string, string> = { ...PROVIDER_NAME, tether: "Tether", paxos: "Paxos" };
 /** An issuer by the id the catalog and the placement data use: the stock issuers and the metal issuers (COMMODITY_TOKENS). */
 export const issuerName = (id: string | null): string | null => (id ? (ISSUER_NAME[id] ?? id) : null);

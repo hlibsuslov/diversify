@@ -17,6 +17,7 @@ import {
   sectionQuery,
   toggleSelection,
   tokenIssuer,
+  tokenRefKey,
   tokenKind,
 } from "../src/components/common/token-picker-model.ts";
 import { sharesPerToken, stockPremiumPct } from "../src/lib/stocks.ts";
@@ -147,24 +148,43 @@ describe("a stock's issuers", () => {
   });
 });
 
+describe("the all-network catalog", () => {
+  it("keeps the same contract address on different networks and deduplicates within a network", () => {
+    const bsc = token("USD");
+    const ethereum = { ...bsc, chain: "ethereum" as const };
+    const entries = buildEntries([bsc, ethereum, bsc], { acrossChains: true });
+    expect(optionsOf(entries, true).map((o) => [o.chain, o.address])).toEqual([
+      ["bsc", bsc.address],
+      ["ethereum", ethereum.address],
+    ]);
+    expect(optionsOf(buildEntries([bsc, ethereum], { acrossChains: true, exclude: new Set([tokenRefKey(bsc)]) }), true)).toMatchObject([
+      { chain: "ethereum", address: ethereum.address },
+    ]);
+  });
+});
+
 describe("picking", () => {
-  const opts = { chain: "bsc" as ChainKey, taken: new Set(["0xaaaa"]), room: 2 };
+  const ref = (address: string, chain: ChainKey = "bsc") => ({ chain, address });
+  const opts = { taken: new Set([tokenRefKey(ref("0xaaaa"))]), room: 2 };
 
   it("adds and removes, in the order picked, ignoring case on EVM", () => {
-    let s = toggleSelection([], "0xBBBB", opts);
-    s = toggleSelection(s, "0xcccc", opts);
-    expect(s).toEqual(["0xBBBB", "0xcccc"]);
-    expect(toggleSelection(s, "0xbbbb", opts)).toEqual(["0xcccc"]);
+    let s = toggleSelection([], ref("0xBBBB"), opts);
+    s = toggleSelection(s, ref("0xcccc"), opts);
+    expect(s).toEqual([ref("0xBBBB"), ref("0xcccc")]);
+    expect(toggleSelection(s, ref("0xbbbb"), opts)).toEqual([ref("0xcccc")]);
   });
 
   it("never picks a token already in the basket, nor more than the basket has room for", () => {
-    expect(toggleSelection([], "0xAAAA", opts)).toEqual([]);
-    expect(toggleSelection(["0xbbbb", "0xcccc"], "0xdddd", opts)).toEqual(["0xbbbb", "0xcccc"]);
+    expect(toggleSelection([], ref("0xAAAA"), opts)).toEqual([]);
+    expect(toggleSelection([ref("0xbbbb"), ref("0xcccc")], ref("0xdddd"), opts)).toEqual([ref("0xbbbb"), ref("0xcccc")]);
+    // The same contract address on another chain is a different token.
+    expect(toggleSelection([], ref("0xAAAA", "ethereum"), opts)).toEqual([ref("0xAAAA", "ethereum")]);
+    expect(toggleSelection([ref("0xBBBB")], ref("0xbbbb", "ethereum"), opts)).toEqual([ref("0xBBBB"), ref("0xbbbb", "ethereum")]);
   });
 
   it("tells Solana mints apart by case", () => {
-    const sol = { chain: "solana" as ChainKey, taken: new Set<string>(), room: 5 };
-    expect(toggleSelection(["MintA"], "minta", sol)).toEqual(["MintA", "minta"]);
+    const sol = { taken: new Set<string>(), room: 5 };
+    expect(toggleSelection([ref("MintA", "solana")], ref("minta", "solana"), sol)).toEqual([ref("MintA", "solana"), ref("minta", "solana")]);
   });
 
   it("searches Recent by symbol, name or address", () => {

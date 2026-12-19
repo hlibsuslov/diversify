@@ -1,7 +1,7 @@
 # Buy speed: the next step (design, awaits the owner)
 
-Status: proposal, 2026-12-18. Nothing here is built. Issue #61, part B. Part A (the panel shows how a running batch goes) is in
-the same PR.
+Status: proposal, 2026-12-18; step 1 (options 0 and 1) built 2026-12-19, see "Reading the measurement". Options 2–4 are not
+built. Issue #61, part B. Part A (the panel shows how a running batch goes) is in the same PR.
 
 ## Problem, in numbers
 
@@ -83,6 +83,43 @@ Money invariants at stake:
   of the wallet starts, so a re-send of the same bytes and the "expired" checks never race another signature from the wallet.
   Parallel legs need that guarantee per leg instead of per wallet.
 - EVM wallets keep one step at a time (nonces).
+
+## Reading the measurement (built: option 0)
+
+Every buy and forward that confirms writes one debug event, `executor.timing` (System log, category Debug), with where its time went
+in milliseconds. A batch's trace (`GET /api/activity/trace/:id`, field `timing`) carries the median of each field over its buys and
+over its forwards; the panel folds it under the batch's buys as "Time per buy". Contract: `packages/shared/src/buy-timing.ts`;
+measured by `apps/server/src/engine/step-timing.ts`.
+
+| field | what it is | what makes it large |
+|---|---|---|
+| `handoff` | the wallet was free and the buy due, the executor had not started it | the idle tick (1.5 s) when the "hurry" after a finished step was missed |
+| `quote` | quotes, the swap build, balance and fee checks | Jupiter pacing, RPC limits, slow quotes |
+| ↳ `pacing` | of `quote`: waiting for a turn at Jupiter's request spacing | keyless 2.1 s per request, ~4.2 s per buy; 1.1 s with a key |
+| `simulate`, `sign`, `send` | the simulation, the signature, handing the transaction to the network (every re-send counts) | RPC latency |
+| `confirm` | asking the chain whether the transaction landed | RPC latency, a slow or limited endpoint |
+| `tick` | between two steps once the next was due: the poll interval while a transaction is on the chain | the 1.5 s poll; many polls = slow inclusion |
+| `retry` | between two steps before the next was due: a scheduled pause | errors and `RPC_RATE_LIMITED` waits; also a stock buy waiting for the market and the spacing of expiry checks (hours on a stock leg) |
+| `other` | the rest of `total`: the engine's own checks and writes | should stay small |
+| `rpcWait` | waiting at the Solana RPC pool (cooldown after HTTP 429, retry rounds, the queue), mostly inside the steps above, some in `other`; approximate | public endpoints |
+| `total` | first step to the end (`handoff` is before it) | |
+
+The phases, `tick`, `retry` and `other` add up to `total` for one transaction; medians per field need not. How to read a batch:
+
+- `pacing` near 4 s and the rest small: quotes are the floor; a Jupiter key halves them (option 1).
+- `rpcWait` or `retry` large: the public RPC limits the batch; an own endpoint removes it (option 1).
+- `tick` large next to a small `confirm`: the poll interval, not the chain, sets the pace; a shorter poll while a transaction is
+  in flight is the cheap next step.
+- the forward's `total` times the token count close to the gap: packing forwards (option 2) pays.
+
+Limits: in memory, so an execution that ends after a restart is not measured; only Solana's RPC pool and Jupiter report waits
+(EVM RPC waits fall into the phase they happen in); a buy that ends without confirming is not logged.
+
+## Connections hints (built: option 1, without the link from a rate-limited batch)
+
+Settings › Connections says, one line each: on the Solana RPC row while it runs on the public default, that public nodes rate-limit
+and an own endpoint removes those waits; on the Jupiter key row, the engine's spacing (2.1 s keyless, ~4.2 s per buy; 1.1 s with a
+key), read from `JUPITER_MIN_INTERVAL_MS`. Not built: the link from a batch's `rate_limit` progress line to Settings › Connections.
 
 ## Recommendation
 
