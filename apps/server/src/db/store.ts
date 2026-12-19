@@ -18,6 +18,7 @@ import {
   type Basket,
   type BasketChange,
   type BasketInput,
+  type BridgeState,
   type ChainKey,
   type DeliveryMode,
   type DeliveryPolicy,
@@ -686,15 +687,18 @@ export class Store {
    * Credits moving to one of a strategy's lanes: taken by a lane transfer (`lane:<id>`) that has sent its money and not settled yet.
    * One planned but not sent, or stopped for the owner, is not moving.
    */
-  inTransitCredits(strategyId: string): { walletId: string; asset: string; amount: string; toChain: ChainKey }[] {
+  inTransitCredits(
+    strategyId: string,
+    states: readonly BridgeState[] = ["SOURCE_SUBMITTED", "SOURCE_CONFIRMED", "BRIDGE_PENDING", "DESTINATION_RECEIVED", "DESTINATION_EXECUTION"],
+  ): { walletId: string; asset: string; amount: string; toChain: ChainKey }[] {
     return (
       this.db
         .prepare(
           // From the strategy's transfers (bridge_ops_strategy) to their credits (credits_batch), not a scan of every credit.
           `SELECT c.wallet_id, c.asset, c.amount, c.reserved_for_lane FROM bridge_ops b JOIN credits c ON c.batch_id = 'lane:' || b.id
-           WHERE b.strategy_id = ? AND b.state IN ('SOURCE_SUBMITTED', 'SOURCE_CONFIRMED', 'BRIDGE_PENDING', 'DESTINATION_RECEIVED', 'DESTINATION_EXECUTION')`,
+           WHERE b.strategy_id = ? AND b.mode = 'live' AND b.state IN (${states.map(() => "?").join(", ")})`,
         )
-        .all(strategyId) as Row[]
+        .all(strategyId, ...states) as Row[]
     ).map((r) => ({ walletId: String(r.wallet_id), asset: String(r.asset), amount: String(r.amount), toChain: r.reserved_for_lane as ChainKey }));
   }
   /** The wallets a lane transfer's money was credited to when it settled (the destination when filled, the source when refunded). */

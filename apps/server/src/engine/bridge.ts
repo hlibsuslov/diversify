@@ -295,6 +295,8 @@ export class BridgeEngine {
   /** The owner approves this exact plan. Needs the flag, and a live engine: a bridge is never simulated. */
   async approve(id: string, planHash: string, by: string): Promise<BridgeOpRow> {
     const op = this.operation(id);
+    // A lane transfer is approved per strategy (engine/lane-approval.ts), never as a manual bridge.
+    if (op.kind === "lane") throw new BridgeError("not_manual", "A lane transfer is approved as its strategy's proposal");
     if (!this.store.getSettings().crossChain.enabled) throw new BridgeError("cross_chain_disabled", "Cross-chain execution is off");
     if (op.state !== "PLANNED") throw new BridgeError("bad_state", `The operation is ${op.state}; only a PLANNED one can be approved`);
     if (op.planHash !== planHash) throw new BridgeError("plan_changed", "The plan hash is not this operation's: read it again before approving");

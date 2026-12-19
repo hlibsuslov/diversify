@@ -1,5 +1,22 @@
 # HANDOFF
 
+## 2026-12-19 12:30 — Claude Code (Opus 5.5), `feat/lanes-default-on`: API одобрения и переключатель стратегии
+
+**Что сделано**
+- `POST /api/crosschain/bridges/:id/approve` для переводов полос идёт в `engine/lane-approval.ts` (только сессия владельца):
+  повторная проверка переключателей, live, стратегии, хэшей политики и полос (иначе предложение закрыто, 409 `policy_changed`),
+  котировки; одна транзакция — строка `lane_approvals` и APPROVED. Просроченная котировка: одобрение записано, предложение FAILED,
+  деньги снова в долге, следующий раунд стартует по политике. Аудит `lanes.approved`, `lanes.proposal_expired`.
+- `PATCH /api/strategies/:id/lane-transfers` (владелец; ключи — 403), аудит `strategy.lane_transfers` (до/после). Вид стратегии:
+  `laneTransfers`, деньги предложения в `owed` с причиной «Waits for your approval…».
+- Тесты `lanes/approval-api.test.ts` (10). Все серверные тесты зелёные (incident-tech-future-20 один раз упал под нагрузкой, отдельно проходит).
+
+**Что дальше**
+- Панель и MCP.
+
+**Открытые вопросы**
+- Нет.
+
 ## 2026-12-19 11:40 — Claude Code (Opus 5.5), `feat/lanes-default-on`: гейты фандера и моста (ADR 0005)
 
 **Что сделано**
