@@ -98,7 +98,7 @@ export interface BridgeDeps {
   adapter: BridgeAdapter;
   /** Further adapters whose operations the stepper carries on, each found by the id stored in the operation (Relay, for lane transfers). */
   adapters?: readonly BridgeAdapter[];
-  /** What the wallet holds free of `asset`: its balance less every pot's claim and every open trade (never another strategy's money). */
+  /** What the wallet holds free of `asset`: its balance less every pot's claim, open trade and bridge, below zero when over-claimed. */
   freeBalance(wallet: WalletRow, asset: string): Promise<bigint>;
   /** The executor's wallet turn, so a bridge never signs on the same nonce sequence at the same time. */
   executor: {

@@ -30,7 +30,11 @@ export async function fundingSources(app: App, s: StrategyRow): Promise<FundingS
     rows = (await walletResiduals(app, w, [...assets])).assets;
   } catch (err) {
     if (err instanceof HttpError) throw err;
-    throw new HttpError(503, "balances_unavailable", `Couldn't read the wallet's balances right now (${redactSecrets(errorText(err)).slice(0, 120)}). Try again in a few seconds.`);
+    throw new HttpError(
+      503,
+      "balances_unavailable",
+      `Couldn't read the wallet's balances right now (${redactSecrets(errorText(err)).slice(0, 120)}). Try again in a few seconds.`,
+    );
   }
   const gas = BigInt(app.store.getSettings().gasReserve[w.chain] ?? CHAINS[w.chain].defaultGasReserve);
   const out: FundingSource[] = [];

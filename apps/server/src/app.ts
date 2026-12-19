@@ -18,7 +18,7 @@ import { CctpAdapter, type BridgeAdapter } from "./engine/bridge-cctp.ts";
 import { RelayBridgeAdapter } from "./engine/bridge-relay.ts";
 import { RelayClient } from "./chains/relay/client.ts";
 import { LaneFunder } from "./engine/lane-funder.ts";
-import { freeOf } from "./api/residuals.ts";
+import { signedFreeOf } from "./api/residuals.ts";
 import { Executor } from "./engine/executor.ts";
 import { DepositMonitor } from "./engine/monitor.ts";
 import { PriceService } from "./engine/prices.ts";
@@ -108,7 +108,8 @@ export async function createApp(config: Config, opts: { dbPath?: string; liquidi
     adapter: bridgeAdapter,
     adapters: [new RelayBridgeAdapter({ store, chains, client: relay })],
     // `app` is assigned below; the callback only runs once a bridge is planned.
-    freeBalance: (w, asset) => freeOf(app, w, asset),
+    // Unclamped: a bridge adds its own claim back to it, and an over-claimed wallet must stay short (never signs with pots' money).
+    freeBalance: (w, asset) => signedFreeOf(app, w, asset),
     executor,
   });
   executor.walletsHeldByOthers = () => bridge.walletsHeld();

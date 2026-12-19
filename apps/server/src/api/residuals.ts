@@ -73,11 +73,15 @@ function flyingOn(app: App, w: WalletRow): Map<string, bigint> {
   return flying;
 }
 
+/** The free amount of one asset (base units), below zero when the claims on it are more than the wallet holds. */
+export async function signedFreeOf(app: App, w: WalletRow, asset: string): Promise<bigint> {
+  const row = (await walletResiduals(app, w, [asset])).assets.find((a) => a.asset === asset);
+  return row ? BigInt(row.free) : 0n;
+}
+
 /** The free amount of one asset (base units), never below zero. */
 export async function freeOf(app: App, w: WalletRow, asset: string): Promise<bigint> {
-  const row = (await walletResiduals(app, w)).assets.find((a) => a.asset === asset);
-  if (!row) return 0n;
-  const free = BigInt(row.free);
+  const free = await signedFreeOf(app, w, asset);
   return free > 0n ? free : 0n;
 }
 

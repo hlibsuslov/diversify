@@ -362,6 +362,27 @@ describe("POST /api/withdraw takes only the free balance", () => {
     expect(res.body.message).toBe("Wrong master password");
   });
 
+  it("a manual bridge never signs while the wallet's credits are more than its balance, its own share or not", async () => {
+    // 10 on the wallet, 6 + 8 credited: 4 short. An approved bridge of 4 adds its own share back, but nothing of it is free.
+    app.store.addCredit({ id: "c-over", strategyId: s.id, walletId: w.id, depositId: null, asset: mUSD, amount: USD(8).toString() });
+    const op = insertBridgeOp(app.store, {
+      adapter: "cctp-v2",
+      sourceChain: "mock",
+      destChain: "mock",
+      sourceWalletId: w.id,
+      destWalletId: w.id,
+      recipient: w.address,
+      sourceAsset: mUSD,
+      destAsset: mUSD,
+      amount: USD(4).toString(),
+      plan: { adapter: "cctp-v2", speed: "standard", minFinalityThreshold: 2000, maxFee: "0", minReceive: "0", buy: null, maxWaitSec: 1 } as never,
+      createdBy: "owner",
+    });
+    app.store.db.prepare("UPDATE bridge_ops SET state = 'APPROVED' WHERE id = ?").run(op.id);
+    const engine = app.bridge as unknown as { shortOfFree(w: unknown, a: string, n: bigint, id: string | null, lane?: boolean): Promise<bigint | null> };
+    expect(await engine.shortOfFree(app.store.getWallet(w.id), mUSD, USD(4), op.id)).toBe(0n);
+  });
+
   it("a manual buy spends only the free balance too", async () => {
     const res = await call<Err>("POST", "/api/trade/execute", {
       walletId: w.id,
