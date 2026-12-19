@@ -9,6 +9,11 @@ import { cn } from "@/lib/utils";
 export const segmentColor = (index: number, count: number) =>
   `color-mix(in oklab, var(--primary) ${Math.round(100 - (index / Math.max(1, count - 1)) * 62)}%, var(--card))`;
 
+/** Soft, distinct allocations use the same colours as the editor's row markers in either theme. */
+const ALLOCATION_HUES = [285, 165, 235, 65, 330, 195, 25, 120, 305, 85] as const;
+export const allocationColor = (index: number) =>
+  `color-mix(in oklab, oklch(76% 0.14 ${ALLOCATION_HUES[index % ALLOCATION_HUES.length]}) ${index < ALLOCATION_HUES.length ? 44 : 65}%, var(--card))`;
+
 export interface WeightItem {
   token: string | null;
   bps: number;
@@ -24,6 +29,8 @@ interface WeightBarProps {
   legendLimit?: number;
   /** False where each item already has its own row (the basket editor): the rows are the legend. */
   legend?: boolean;
+  /** Larger labelled segments in the editor; blank rows still have their own colour. */
+  showValues?: boolean;
   /** The item to highlight (the row being edited or pointed at); the other segments step back. */
   activeIndex?: number | null;
   /** Names the segments carry on hover, in item order. */
@@ -41,6 +48,7 @@ export function WeightBar({
   size = "md",
   legendLimit,
   legend = true,
+  showValues = false,
   activeIndex = null,
   labels,
   onSegmentHover,
@@ -53,7 +61,7 @@ export function WeightBar({
   return (
     <div className={cn("flex flex-col gap-2", className)}>
       <div
-        className={cn("flex w-full gap-px overflow-hidden rounded-md bg-card", size === "sm" ? "h-2" : "h-3")}
+        className={cn("flex w-full gap-px overflow-hidden rounded-md bg-card", showValues ? "h-7" : size === "sm" ? "h-2" : "h-3")}
         role="img"
         aria-label={t("baskets.bar.weights", { list: items.map((i) => formatPct(i.bps / 100, { digits: 1 })).join(", ") })}
       >
@@ -69,11 +77,14 @@ export function WeightBar({
             onClick={onSegmentClick && (() => onSegmentClick(i))}
             className={cn(
               "transition-opacity motion-reduce:transition-none",
+              showValues && "flex min-w-0 items-center justify-center overflow-hidden whitespace-nowrap text-xs font-medium text-foreground tabular-nums",
               onSegmentClick && "cursor-pointer",
               activeIndex !== null && activeIndex !== i && "opacity-35",
             )}
-            style={{ width: `${item.bps / 100}%`, background: item.token ? segmentColor(i, items.length) : "var(--muted)" }}
-          />
+            style={{ width: `${item.bps / 100}%`, background: showValues ? allocationColor(i) : item.token ? segmentColor(i, items.length) : "var(--muted)" }}
+          >
+            {showValues && item.bps >= 1200 && formatPct(item.bps / 100, { digits: item.bps % 100 === 0 ? 0 : 1 })}
+          </span>
         ))}
       </div>
       {legend && (
