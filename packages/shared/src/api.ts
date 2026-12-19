@@ -236,6 +236,10 @@ export const MarketQuote = z.object({
   source: MarketSource,
   /** When the source measured the figures (its own timestamp when it gives one). */
   asOf: Iso,
+  /** Where the market cap came from when not from `source`: a company's is SEC EDGAR's shares outstanding × the share's price. */
+  marketCapSource: MarketSource.optional(),
+  /** The date the shares outstanding are as of (the filing's cover page). */
+  sharesAsOf: Iso.optional(),
 });
 export type MarketQuote = z.infer<typeof MarketQuote>;
 

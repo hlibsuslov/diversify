@@ -45,10 +45,10 @@ export class MarketDataService {
     const last = store.getKv<string>(QUOTES_SWEPT_KEY);
     if (!force && last && Date.now() - Date.parse(last) < (this.deps.sweepMs ?? COINGECKO_SWEEP_MS)) return 0;
     const errors: string[] = [];
+    // Tried either way (a failure, a throw): a failing CoinGecko is asked again at the next sweep, not at every check.
+    store.setKv(QUOTES_SWEPT_KEY, new Date().toISOString());
     try {
       const quotes = await fetchCoinGeckoQuotes({ ...this.deps.coingecko, onError: (m) => errors.push(m) });
-      // Tried either way: a failing CoinGecko is asked again at the next sweep, not at every tick.
-      store.setKv(QUOTES_SWEPT_KEY, new Date().toISOString());
       if (!quotes) {
         bus.logThrottled(
           "market:coingecko",

@@ -4,7 +4,8 @@ import { openDb } from "../../src/db/db.ts";
 import { Store } from "../../src/db/store.ts";
 import { EventBus } from "../../src/engine/events.ts";
 import { MarketDataService } from "../../src/market/service.ts";
-import { QUOTES_SWEPT_KEY } from "../../src/tokens/catalog.ts";
+import type { ChainRegistry } from "../../src/chains/registry.ts";
+import { QUOTES_SWEPT_KEY, TokenCatalog } from "../../src/tokens/catalog.ts";
 import { json, mockFetch, requestedUrls } from "../tokens/mockFetch.ts";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -75,6 +76,51 @@ describe("asset quotes in the store", () => {
     expect(row).toEqual({ price_usd: 3410, volume24h_usd: 2.1e8, market_cap_usd: 4.1e11 });
   });
 
+  it("a token that leaves the asset (its CoinGecko id removed or changed) loses the asset's quote and the columns it set", () => {
+    store.setAssetQuotes(new Map([["ethereum", quote()]]));
+    store.setTokenRanks([{ chain: "solana", address: ETH_ON_SOL, rank: 2, coingeckoId: "ethereum" }]);
+    expect(store.getToken("bsc", ETH_ON_BSC)?.quote).toBeNull();
+    expect(store.db.prepare("SELECT price_usd FROM tokens WHERE address = ?").get(ETH_ON_BSC)).toEqual({ price_usd: null });
+    expect(store.getToken("solana", ETH_ON_SOL)?.quote?.priceUsd).toBe(3412.5);
+    store.setTokenRanks([{ chain: "solana", address: ETH_ON_SOL, rank: 9, coingeckoId: "other-coin" }]);
+    expect(store.getToken("solana", ETH_ON_SOL)?.quote).toBeNull();
+  });
+
+  it("a stock never takes a coin's quote, and turning into a stock drops a market cap that was not the company's", () => {
+    store.setTokenMarket("bsc", LOOKALIKE, {
+      priceUsd: 1,
+      liquidityUsd: 1,
+      volume24hUsd: 1,
+      fdvUsd: null,
+      marketCapUsd: 5e6,
+      priceChange24hPct: null,
+      pairCreatedAt: null,
+      topPairUrl: null,
+      updatedAt: new Date().toISOString(),
+    });
+    store.setTokenStock("bsc", LOOKALIKE, {
+      provider: "ondo",
+      ticker: "TSLA",
+      isin: null,
+      halted: false,
+      multiplier: null,
+      referencePriceUsd: null,
+      referenceAt: null,
+    });
+    expect(store.db.prepare("SELECT market_cap_usd FROM tokens WHERE address = ?").get(LOOKALIKE)).toEqual({ market_cap_usd: null });
+    store.setTokenStock("bsc", ETH_ON_BSC, {
+      provider: "ondo",
+      ticker: "ETHX",
+      isin: null,
+      halted: false,
+      multiplier: null,
+      referencePriceUsd: null,
+      referenceAt: null,
+    });
+    store.setAssetQuotes(new Map([["ethereum", quote()]]));
+    expect(store.getToken("bsc", ETH_ON_BSC)?.quote).toBeNull();
+  });
+
   it("a stored quote that no longer parses reads as none", () => {
     store.db.prepare('UPDATE tokens SET quote = \'{"priceUsd":"x"}\' WHERE address = ?').run(ETH_ON_BSC);
     expect(store.getToken("bsc", ETH_ON_BSC)?.quote).toBeNull();
@@ -134,5 +180,19 @@ describe("the CoinGecko sweep", () => {
     store.updateSettings({ marketData: { ...store.getSettings().marketData, tokenLists: false } });
     expect(await service.sweepCoinGecko(true)).toBe(0);
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("a DEX refresh", () => {
+  it("marks the tokens it asked as checked when DexScreener answered, even with no pair; a failed request marks nothing", async () => {
+    const store = new Store(openDb(":memory:"));
+    seed(store, "bsc", LOOKALIKE);
+    const catalog = new TokenCatalog(store, { enabled: () => true } as unknown as ChainRegistry, new EventBus(store));
+    mockFetch(() => json({}, 429));
+    await catalog.refreshMarket("bsc", [LOOKALIKE], { pools: false });
+    expect(store.getToken("bsc", LOOKALIKE)?.marketCheckedAt).toBeNull();
+    mockFetch(() => json([]));
+    await catalog.refreshMarket("bsc", [LOOKALIKE], { pools: false });
+    expect(store.getToken("bsc", LOOKALIKE)?.marketCheckedAt).toBeTruthy();
   });
 });

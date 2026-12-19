@@ -260,6 +260,12 @@ describe("CoinGecko market figures", () => {
     expect(quotes.get("no-time")?.asOf).toBe(AT);
   });
 
+  it("a malformed figure drops that figure only, never the coin's rank; a future update time counts as the fetch time", () => {
+    const rows = [market("ethereum", "eth", 2, { current_price: 3400, total_volume: "1000", market_cap: "x", last_updated: "2027-06-01T00:00:00Z" })];
+    expect(mapRankedAssets(rows, [{ id: "ethereum", platforms: {} }])).toHaveLength(1);
+    expect(coinQuotes(rows, AT).get("ethereum")).toMatchObject({ priceUsd: 3400, volume24hUsd: null, marketCapUsd: null, asOf: AT });
+  });
+
   it("the ranking returns the quotes of the same pages", async () => {
     mockFetch((url) => (url.includes("/coins/markets") ? json(pageRows(1).map((r) => ({ ...r, current_price: 2 }))) : json([])));
     const top = await fetchCoinGeckoTop({ ...FAST, top: 250 });

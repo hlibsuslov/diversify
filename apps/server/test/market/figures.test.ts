@@ -65,6 +65,14 @@ describe("market figures of a token", () => {
     expect(f.change).toMatchObject({ value: 3, source: "coingecko" });
   });
 
+  it("the change comes from the price's source; the other source's only when about as recent", () => {
+    const old = marketFigures(token({ market: dex({ updatedAt: at(4 * 24 * 60), priceChange24hPct: 9 }), quote: quote({ change24hPct: null }) }));
+    expect(old.price.source).toBe("coingecko");
+    expect(old.change).toMatchObject({ value: null, state: "none" });
+    const near = marketFigures(token({ market: dex({ updatedAt: at(30) }), quote: quote({ change24hPct: null, asOf: at(10) }) }));
+    expect(near.change).toMatchObject({ value: -1, source: "dexscreener" });
+  });
+
   it("no DEX pair: everything from the asset quote, volume labelled as every venue's", () => {
     const f = marketFigures(token({ quote: quote() }));
     expect(f.price.value).toBe(2.1);
@@ -74,7 +82,10 @@ describe("market figures of a token", () => {
 
   it("crypto without a quote falls back to the DEX pair's market cap, then its FDV", () => {
     expect(marketFigures(token({ market: dex() })).marketCap).toMatchObject({ value: 5_000_000, source: "dexscreener", scope: "token" });
-    expect(marketFigures(token({ market: dex({ marketCapUsd: null }) })).marketCap.value).toBe(9_000_000);
+    // FDV is not a market cap: it stays apart, never shown under the market cap's name.
+    const fdvOnly = marketFigures(token({ market: dex({ marketCapUsd: null }) }));
+    expect(fdvOnly.marketCap).toMatchObject({ value: null, state: "none" });
+    expect(fdvOnly.fdvUsd).toBe(9_000_000);
   });
 
   it("never asked: pending; asked and nothing found: none; a test network: testnet", () => {
@@ -86,14 +97,29 @@ describe("market figures of a token", () => {
   });
 
   it("a stock: the share's price before the token's own pool; never the pool's token supply as the company's market cap", () => {
-    const share = quote({ priceUsd: 180, marketCapUsd: 4.4e12, volume24hUsd: null, change24hPct: 1.2, source: "xstocks", asOf: at(50) });
+    const share = quote({
+      priceUsd: 180,
+      marketCapUsd: 4.4e12,
+      volume24hUsd: null,
+      change24hPct: 1.2,
+      source: "xstocks",
+      asOf: at(50),
+      marketCapSource: "sec-edgar",
+    });
     const f = marketFigures(token({ assetClass: "stock", stock: stock("NVDA"), market: dex({ priceUsd: 181, updatedAt: at(1) }), quote: share }));
     expect(f.price).toMatchObject({ value: 180, source: "xstocks", scope: "asset" });
-    expect(f.marketCap).toMatchObject({ value: 4.4e12, scope: "asset" });
+    expect(f.marketCap).toMatchObject({ value: 4.4e12, scope: "asset", source: "sec-edgar" });
     expect(f.volume).toMatchObject({ value: 40_000, venue: "dex" });
     const noCap = marketFigures(token({ assetClass: "stock", stock: stock("NVDA"), market: dex() }));
     expect(noCap.marketCap).toMatchObject({ value: null, state: "none" });
     expect(noCap.fdvUsd).toBeNull();
+  });
+
+  it("a stock's quote from anything but a share source neither leads the price nor gives a company market cap", () => {
+    const jup = quote({ priceUsd: 170, marketCapUsd: 9e9, source: "jupiter", scope: "token", asOf: at(30) });
+    const f = marketFigures(token({ assetClass: "stock", stock: stock("NVDA"), market: dex({ priceUsd: 181, updatedAt: at(1) }), quote: jup }));
+    expect(f.price).toMatchObject({ value: 181, source: "dexscreener" });
+    expect(f.marketCap.value).toBeNull();
   });
 
   it("an ETF has no market cap: the state says why", () => {

@@ -479,9 +479,7 @@ export function tokenDetailText(t: Token): string {
     `Class: ${t.assetClass} | decimals: ${t.decimals} | sources: ${t.sources.join(", ") || "n/a"}${t.tags.length ? ` | tags: ${t.tags.map((x) => untrusted(x, 24)).join(", ")}` : ""}${t.favorite ? " | favorite" : ""}`,
   ];
   if (t.market) {
-    out.push(
-      `FDV ${usd(t.market.fdvUsd)}, market cap ${usd(t.market.marketCapUsd)}, pair created ${t.market.pairCreatedAt ?? "n/a"}, updated ${t.market.updatedAt}`,
-    );
+    out.push(`DEX pair: FDV ${usd(marketFigures(t).fdvUsd)}, pair created ${t.market.pairCreatedAt ?? "n/a"}, updated ${t.market.updatedAt}`);
   }
   if (t.stock) {
     const s = t.stock;

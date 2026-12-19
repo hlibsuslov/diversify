@@ -372,9 +372,27 @@ export class TokenCatalog {
   }
 
   /** `pools`: also sum each token's stablecoin and major pools (poolsUsd, poolCount); default on. Left off, the stored sums are kept. */
-  async refreshMarket(chain: ChainKey, addresses: string[], opts: { pools?: boolean } = {}): Promise<Map<string, TokenMarket>> {
+  async refreshMarket(
+    chain: ChainKey,
+    addresses: string[],
+    opts: { pools?: boolean; onError?: (message: string) => void } = {},
+  ): Promise<Map<string, TokenMarket>> {
     if (chain === "mock" || CHAINS[chain].testnet || !this.store.getSettings().marketData.dexscreener) return new Map();
-    const result = await fetchMarketData(chain, addresses, { pools: opts.pools ?? true });
+    let failed = false;
+    const result = await fetchMarketData(chain, addresses, {
+      pools: opts.pools ?? true,
+      onError: (message) => {
+        failed = true;
+        opts.onError?.(message);
+      },
+    });
+    // Asked and answered: a token DexScreener has no pair for is "no source" now, not "not asked yet". A failed request (429, a
+    // timeout) proves nothing, so it marks nothing.
+    if (!failed)
+      this.store.markMarketChecked(
+        chain,
+        addresses.map((a) => normalizeAsset(chain, a)),
+      );
     for (const [address, market] of result) {
       await this.ensure(chain, address).catch(() => undefined);
       // A pool list that couldn't be read this time must not erase the last sum.

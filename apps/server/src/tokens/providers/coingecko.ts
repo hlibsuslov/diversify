@@ -54,18 +54,26 @@ const EVM_ADDRESS = /^0x[0-9a-fA-F]{40}$/;
 const SOLANA_ADDRESS = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 
 const RowList = z.array(z.unknown());
+/** The figures of a row, each on its own: a malformed one is dropped alone, and never costs the coin its rank. */
+const figure = z.number().nullish().catch(null);
 const MarketCoin = z.object({
   id: z.string().min(1).max(200),
   symbol: z.string(),
   name: z.string(),
   image: z.string().nullish(),
-  market_cap: z.number().nullish(),
+  market_cap: figure,
   market_cap_rank: z.number().int().positive().nullish(),
-  current_price: z.number().nullish(),
-  total_volume: z.number().nullish(),
-  price_change_percentage_24h: z.number().nullish(),
-  last_updated: z.string().nullish(),
 });
+const CoinFigures = z.object({
+  id: z.string().min(1).max(200),
+  current_price: figure,
+  market_cap: figure,
+  total_volume: figure,
+  price_change_percentage_24h: figure,
+  last_updated: z.string().nullish().catch(null),
+});
+/** CoinGecko's clock may run a little ahead of ours; anything further ahead is not believed. */
+const MAX_CLOCK_SKEW_MS = 5 * 60_000;
 const ListCoin = z.object({
   id: z.string().min(1).max(200),
   platforms: z.record(z.string(), z.string().nullish()).nullish(),
@@ -139,7 +147,7 @@ export function mapRankedAssets(markets: readonly unknown[], coinList: readonly 
 export function coinQuotes(markets: readonly unknown[], fetchedAt: string): Map<string, MarketQuote> {
   const out = new Map<string, MarketQuote>();
   for (const raw of markets) {
-    const parsed = MarketCoin.safeParse(raw);
+    const parsed = CoinFigures.safeParse(raw);
     if (!parsed.success || out.has(parsed.data.id)) continue;
     const c = parsed.data;
     const finite = (v: number | null | undefined) => (v != null && Number.isFinite(v) && v >= 0 ? v : null);
@@ -153,7 +161,7 @@ export function coinQuotes(markets: readonly unknown[], fetchedAt: string): Map<
       change24hPct: c.price_change_percentage_24h != null && Number.isFinite(c.price_change_percentage_24h) ? c.price_change_percentage_24h : null,
       scope: "asset",
       source: "coingecko",
-      asOf: Number.isNaN(updated) ? fetchedAt : new Date(updated).toISOString(),
+      asOf: Number.isNaN(updated) || updated > Date.parse(fetchedAt) + MAX_CLOCK_SKEW_MS ? fetchedAt : new Date(updated).toISOString(),
     });
   }
   return out;
@@ -214,7 +222,7 @@ async function fetchTopMarkets(top: number, opts: CoinGeckoOptions): Promise<unk
       opts.onError?.(res.error);
       return null;
     }
-    markets.push(...res.data);
+    for (const row of res.data) markets.push(row);
     if (res.data.length < PAGE_SIZE) break;
   }
   if (markets.length < Math.min(top, MIN_MARKET_ROWS)) {

@@ -38,12 +38,12 @@ const newer = (a: MarketFigure, b: MarketFigure) => Date.parse(b.asOf ?? "") > D
 
 /**
  * What the panel shows for a token's price, 24h change, 24h volume and market cap, each with its source and age (pure).
- * - Price: the fresher of the asset quote and the DEX pair (a tie goes to the quote); a stock's share price comes first whatever
- *   its age, because a thin pool's last trade is not the share's price. The change comes from the same source as the price.
+ * - Price: the fresher of the quote and the DEX pair (a tie goes to the quote); a stock's share price comes first whatever its
+ *   age, because a thin pool's last trade is not the share's price. The change comes from the price's source.
  * - Volume: the token's DEX volume on its chain (owner's decision 2026-12-19); every venue's volume of the asset only when no pair
  *   is known, labelled as such.
- * - Market cap: the asset's (CoinGecko, or the company's for a stock); for crypto without one the pair's market cap or FDV; an ETF
- *   has none.
+ * - Market cap: the asset's (CoinGecko, or the company's for a stock: SEC EDGAR's shares × the share's price); for crypto without
+ *   one the pair's market cap (its FDV stays apart, `fdvUsd`); an ETF has none.
  */
 export function marketFigures(t: FigureToken): MarketFigures {
   const kind = assetKindOf(t);
@@ -58,15 +58,29 @@ export function marketFigures(t: FigureToken): MarketFigures {
   const fromQuote = (value: number | null | undefined, venue?: "dex" | "all"): MarketFigure | null =>
     q && value != null ? { value, state: "value", source: q.source, scope: q.scope, asOf: q.asOf, ...(venue && { venue }) } : null;
 
+  // A stock's own quote is the share's (the issuer's API, Pyth): only that one leads its price; a coin's or a token's quote does not.
+  const shareQuote = shares && (q?.source === "xstocks" || q?.source === "pyth");
   const qPrice = fromQuote(q?.priceUsd);
   const dPrice = fromDex(m?.priceUsd);
-  const price = !qPrice ? dPrice : !dPrice || shares || !newer(qPrice, dPrice) ? qPrice : dPrice;
+  const price = !qPrice ? dPrice : !dPrice || shareQuote || (!shares && !newer(qPrice, dPrice)) ? qPrice : dPrice;
   const qChange = fromQuote(q?.change24hPct);
   const dChange = fromDex(m?.priceChange24hPct);
-  const change = price && price === dPrice ? (dChange ?? qChange) : (qChange ?? dChange);
+  // The price's own source's change; the other's only when it was measured about as recently (never a days-old change next to
+  // a fresh price).
+  const [own, other] = price === dPrice ? [dChange, qChange] : [qChange, dChange];
+  const change = own ?? (other && (!price || Math.abs(Date.parse(other.asOf ?? "") - Date.parse(price.asOf ?? "")) <= MARKET_STALE_MS) ? other : null);
 
   const volume = fromDex(m?.volume24hUsd, "dex") ?? fromQuote(q?.volume24hUsd, q?.source === "coingecko" ? "all" : "dex");
-  const marketCap = kind === "etf" ? blank("etf") : (fromQuote(q?.marketCapUsd) ?? (shares ? null : (fromDex(m?.marketCapUsd) ?? fromDex(m?.fdvUsd))));
+  // Crypto: the asset's market cap, else the pair's (never its FDV under that name). A stock: the company's only (shares × price).
+  const qCap = fromQuote(q?.marketCapUsd);
+  const marketCap =
+    kind === "etf"
+      ? blank("etf")
+      : shares
+        ? qCap && q?.marketCapSource === "sec-edgar"
+          ? { ...qCap, source: q.marketCapSource }
+          : null
+        : (qCap ?? fromDex(m?.marketCapUsd));
 
   return {
     price: price ?? blank(empty),
