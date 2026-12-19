@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { ChevronDownIcon, EllipsisIcon, LockIcon, LockOpenIcon, PlusIcon, ScanSearchIcon, Trash2Icon, XIcon } from "lucide-react";
-import { CHAINS, MAX_ALTERNATIVES, type ChainKey, type LiquidityAdvice, type Token } from "@diversify/shared";
+import { CHAINS, compareIssuerTokens, MAX_ALTERNATIVES, type ChainKey, type LiquidityAdvice, type Token } from "@diversify/shared";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -192,7 +192,7 @@ export function Alternatives({
   );
 }
 
-/** The same share from other issuers on the basket's chain, not listed yet: at most two, deepest pool first. */
+/** The same share from other issuers on the basket's chain, not listed yet: at most two, in the server's fallback order (compareIssuerTokens). */
 function useIssuerOptions(chain: ChainKey, token: Token | undefined, listed: readonly string[], full: boolean) {
   const ticker = token?.stock?.ticker?.toUpperCase() ?? "";
   const groups = useRepresentations(ticker, { enabled: Boolean(ticker) && !full });
@@ -200,14 +200,14 @@ function useIssuerOptions(chain: ChainKey, token: Token | undefined, listed: rea
   const taken = new Set(listed.map((a) => a.toLowerCase()));
   return (groups.data?.find((g) => g.underlying.toUpperCase() === ticker)?.representations ?? [])
     .filter((r) => r.chain === chain && !r.halted && !taken.has(r.address.toLowerCase()))
-    .sort((a, b) => (b.liquidityUsd ?? -1) - (a.liquidityUsd ?? -1))
+    .sort(compareIssuerTokens)
     .slice(0, 2);
 }
 
 /**
  * The same share from other issuers on the basket's chain (xStocks, Ondo, bStocks), one click each to add as the row's fallback: bought
  * only while the row's own token can't be (no route, a thin pool, a closed venue). Halted tokens and tokens the basket lists are left
- * out; at most two are offered, deepest pool first.
+ * out; at most two are offered, tradable ones, then the deepest pool, first.
  */
 export function IssuerFallbacks({
   chain,

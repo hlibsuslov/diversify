@@ -1,4 +1,19 @@
-import { CHAINS, ChainKey, stockTickersFor, TRUSTED_RANK_MAX, TRUSTED_STOCK_PROVIDERS, WRAPPED_NATIVE } from "@diversify/shared";
+import {
+  asciiLower,
+  CHAINS,
+  ChainKey,
+  companyTickersByTier,
+  MatchTier,
+  MIN_CONTAINS,
+  normalizeHeld,
+  pinnedTokenKeys,
+  searchText,
+  TRUSTED_RANK_MAX,
+  TRUSTED_STOCK_PROVIDERS,
+  TrustTier,
+  WORD_SEPARATORS,
+  WRAPPED_NATIVE,
+} from "@diversify/shared";
 import { STABLECOINS } from "../engine/prices.ts";
 
 /** A piece of SQL with its `?` arguments in order. The text is fixed or built from placeholders only, never from request input. */
@@ -29,49 +44,88 @@ export function stablecoinCondition(chain: ChainKey | undefined): SqlPart {
     parts.push(`(chain = ? AND address IN (${marks(addresses.length)}))`);
     args.push(c, ...addresses);
   }
-  parts.push("EXISTS (SELECT 1 FROM json_each(tokens.tags) WHERE value = 'stablecoin')");
+  parts.push("EXISTS (SELECT 1 FROM json_each(t.tags) WHERE value = 'stablecoin')");
   return { sql: `(${parts.join(" OR ")})`, args };
 }
 
-export interface TokenSearch {
-  /** Which tokens match. */
-  where: SqlPart;
-  /** How closely each one matches, 0 best: the first key of the picker order (TokenQuery.relevance). */
-  tier: SqlPart;
-}
+/** LIKE text matched literally: `\` escapes its own wildcards. */
+const likeText = (text: string) => text.replace(/[\\%_]/g, "\\$&");
+const LIKE = "LIKE ? ESCAPE '\\'";
+
+/** The name with WORD_SEPARATORS as spaces and a leading space, as token-rank.ts's word-prefix match reads it. */
+const NAME_WORDS = WORD_SEPARATORS.reduce((sql, sep) => `REPLACE(${sql}, '${sep}', ' ')`, "(' ' || lower(name))");
+
+const STOCK_TICKER = "UPPER(json_extract(stock, '$.ticker'))";
+const tickerIn = (tickers: readonly string[] | undefined): SqlPart =>
+  tickers?.length ? { sql: `(asset_class = 'stock' AND ${STOCK_TICKER} IN (${marks(tickers.length)}))`, args: [...tickers] } : { sql: "0", args: [] };
 
 /**
- * A free-text search over the catalog. A token matches by symbol or name (substring), by exact address, as a stock whose
- * underlying ticker the text names (the ticker itself or a company name: "nvidia" finds NVDA from every issuer), or as the
- * wrapped token of the chain's coin when the text is the coin's symbol ("bnb" finds WBNB).
- *
- * Tiers: 0 the coin's wrapped token, 1 an exact symbol or a named stock, 2 a symbol or name that starts with the text, 3 the rest.
+ * How closely each token matches a free-text search (MatchTier in packages/shared/src/token-rank.ts, which this mirrors): its
+ * address, the chain's coin as its wrapped token ("bnb" is WBNB), an exact symbol or stock ticker; an exact name or the company a
+ * stock is of ("nvidia"); symbol or ticker prefix; name or company prefix; the start of a word of either; a substring from three
+ * characters. NULL when it doesn't match.
  */
-export function tokenSearch(text: string, chain: ChainKey | undefined): TokenSearch {
-  const plain = text.replace(/[%_]/g, "");
-  const address = text.startsWith("0x") ? text.toLowerCase() : text;
-  const tickers = stockTickersFor(text);
-  const coin = text.toLowerCase();
-  const natives = (chain ? [chain] : ChainKey.options).flatMap((c) => {
+export function matchTierSql(text: string): SqlPart {
+  const q = searchText(text);
+  const like = likeText(q);
+  const companies = companyTickersByTier(text);
+  const natives = ChainKey.options.flatMap((c) => {
     const wrapped = WRAPPED_NATIVE[c];
-    return wrapped && CHAINS[c].nativeSymbol.toLowerCase() === coin ? [{ chain: c, address: wrapped.address }] : [];
+    return wrapped && asciiLower(CHAINS[c].nativeSymbol) === q ? [{ chain: c, address: wrapped.address }] : [];
   });
-
-  const ticker: SqlPart = tickers.length
-    ? { sql: `(asset_class = 'stock' AND UPPER(json_extract(stock, '$.ticker')) IN (${marks(tickers.length)}))`, args: tickers }
-    : { sql: "0", args: [] };
   const native: SqlPart = natives.length
     ? { sql: `(${natives.map(() => "(chain = ? AND address = ?)").join(" OR ")})`, args: natives.flatMap((n) => [n.chain, n.address]) }
     : { sql: "0", args: [] };
-
+  const exactName = tickerIn(companies.get(MatchTier.exactName));
+  const namePrefix = tickerIn(companies.get(MatchTier.namePrefix));
+  const wordPrefix = tickerIn(companies.get(MatchTier.wordPrefix));
+  const contains = q.length >= MIN_CONTAINS ? `(symbol ${LIKE} OR name ${LIKE})` : "0";
   return {
-    where: {
-      sql: `(symbol LIKE ? OR name LIKE ? OR address = ? OR ${ticker.sql} OR ${native.sql})`,
-      args: [`%${plain}%`, `%${plain}%`, address, ...ticker.args, ...native.args],
-    },
-    tier: {
-      sql: `CASE WHEN ${native.sql} THEN 0 WHEN symbol = ? COLLATE NOCASE OR ${ticker.sql} THEN 1 WHEN symbol LIKE ? OR name LIKE ? THEN 2 ELSE 3 END`,
-      args: [...native.args, plain, ...ticker.args, `${plain}%`, `${plain}%`],
-    },
+    sql: `CASE
+      WHEN address = ? OR ${native.sql} OR lower(symbol) = ? OR lower(json_extract(stock, '$.ticker')) = ? THEN ${MatchTier.exact}
+      WHEN lower(name) = ? OR ${exactName.sql} THEN ${MatchTier.exactName}
+      WHEN symbol ${LIKE} OR json_extract(stock, '$.ticker') ${LIKE} THEN ${MatchTier.symbolPrefix}
+      WHEN name ${LIKE} OR ${namePrefix.sql} THEN ${MatchTier.namePrefix}
+      WHEN ${NAME_WORDS} ${LIKE} OR ${wordPrefix.sql} THEN ${MatchTier.wordPrefix}
+      WHEN ${contains} THEN ${MatchTier.contains}
+    END`,
+    args: [
+      exactAddress(text),
+      ...native.args,
+      q,
+      q,
+      q,
+      ...exactName.args,
+      `${like}%`,
+      `${like}%`,
+      `${like}%`,
+      ...namePrefix.args,
+      `% ${like}%`,
+      ...wordPrefix.args,
+      ...(q.length >= MIN_CONTAINS ? [`%${like}%`, `%${like}%`] : []),
+    ],
   };
+}
+
+/** The search as an address the catalog keys: EVM addresses are stored in lower case, Solana mints as they are. */
+export const exactAddress = (text: string): string => (text.trim().startsWith("0x") ? text.trim().toLowerCase() : text.trim());
+
+/** Who vouches for each token (TrustTier in token-rank.ts): issuer list, a rank or CoinGecko id, or pinned in code; a list; nothing. */
+export function trustTierSql(): SqlPart {
+  const pinned = pinnedTokenKeys();
+  return {
+    sql: `CASE
+      WHEN (asset_class = 'stock' AND json_extract(stock, '$.provider') IS NOT NULL AND COALESCE(json_extract(stock, '$.halted'), 0) = 0)
+        OR mcap_rank IS NOT NULL OR coingecko_id IS NOT NULL OR (chain || ':' || address) IN (${marks(pinned.length)}) THEN ${TrustTier.vouched}
+      WHEN verified = 1 OR favorite = 1 THEN ${TrustTier.listed}
+      ELSE ${TrustTier.unverified}
+    END`,
+    args: pinned,
+  };
+}
+
+/** 0 for a token the caller holds (TokenQuery.held), 1 for the rest. */
+export function heldSql(held: readonly string[] | undefined): SqlPart {
+  const keys = (held ?? []).map(normalizeHeld);
+  return keys.length ? { sql: `CASE WHEN (chain || ':' || address) IN (${marks(keys.length)}) THEN 0 ELSE 1 END`, args: keys } : { sql: "1", args: [] };
 }

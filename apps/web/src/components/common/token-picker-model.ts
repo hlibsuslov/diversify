@@ -8,6 +8,7 @@ import {
   CHAINS,
   COMMODITY_TOKENS,
   ETF_TICKERS,
+  matchTier,
   NATIVE,
   stockCompany,
   WRAPPED_NATIVE,
@@ -35,9 +36,9 @@ export interface PickerTokenRef {
 
 export const tokenRefKey = ({ chain, address }: PickerTokenRef): string => `${chain}:${assetKey(chain, address)}`;
 
-/** Ranks exist only for tokens on real chains, and never for stocks: there the list falls back to liquidity. */
-export function effectiveSort(sort: PickerSort, section: PickerSection, ranked: boolean): PickerSort {
-  return sort === "rank" && (!ranked || section === "stocks") ? "liquidity" : sort;
+/** Ranks exist only on real chains (a stock's is its company's market-cap rank): elsewhere the list falls back to liquidity. */
+export function effectiveSort(sort: PickerSort, _section: PickerSection, ranked: boolean): PickerSort {
+  return sort === "rank" && !ranked ? "liquidity" : sort;
 }
 
 /** "Top N only" applies to the lists the catalog draws up, not to the ones the owner made (favorites, recent). */
@@ -49,7 +50,7 @@ export const sectionUsesTrust = (section: PickerSection): boolean => section !==
  */
 export function sectionQuery(
   section: PickerSection,
-  opts: { chain: ChainKey; q: string; sort: PickerSort; trusted: boolean; ranked: boolean; limit: number },
+  opts: { chain: ChainKey; q: string; sort: PickerSort; trusted: boolean; ranked: boolean; limit: number; held?: readonly string[] },
 ): Omit<Partial<TokenQuery>, "offset"> | null {
   if (section === "recent") return null;
   const onlyTrusted = opts.ranked && opts.trusted && sectionUsesTrust(section);
@@ -61,6 +62,7 @@ export function sectionQuery(
     ...(section === "stablecoins" && { stablecoin: true }),
     ...(section === "favorites" && { favorite: true }),
     ...(onlyTrusted && section !== "popular" && { trusted: true }),
+    ...(opts.q && opts.held?.length && { held: [...opts.held] }),
     relevance: true,
     sort: effectiveSort(opts.sort, section, opts.ranked),
     limit: opts.limit,
@@ -215,10 +217,9 @@ export function pickerGroups(entries: PickerEntry[], opts: { section: PickerSect
   return opts.section === "all" && !opts.q.trim() ? groupByKind(entries) : [{ kind: null, entries }];
 }
 
-/** Search the lists the catalog does not draw up (Recent) the way the catalog searches: symbol, name or address. */
-export function matchesText(token: Pick<Token, "symbol" | "name" | "address">, q: string): boolean {
-  const text = q.trim().toLowerCase();
-  return !text || `${token.symbol} ${token.name} ${token.address}`.toLowerCase().includes(text);
+/** Search the lists the catalog does not draw up (Recent) the way the catalog searches (matchTier in token-rank.ts). */
+export function matchesText(token: Pick<Token, "chain" | "symbol" | "name" | "address" | "stock">, q: string): boolean {
+  return !q.trim() || matchTier(token, q) !== null;
 }
 
 /**

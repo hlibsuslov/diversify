@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { ChevronLeftIcon, ChevronRightIcon, SearchIcon } from "lucide-react";
 import {
   AssetKind,
+  assetKindOf,
   COMMODITY_TOKENS,
   ETF_TICKERS,
   type ChainKey,
@@ -23,7 +24,7 @@ import { ChainIcon } from "@/components/common/chain-icon";
 import { Notice } from "@/components/common/notice";
 import { LiquidityChip } from "@/components/common/liquidity-chip";
 import { useLiquidity, type LiquidityView } from "@/hooks/use-liquidity";
-import { usePlacement, useRepresentations } from "@/hooks/use-tokens";
+import { usePlacement, useRepresentations, useTokens } from "@/hooks/use-tokens";
 import { MAINNET_KEYS, chainName } from "@/lib/chains";
 import { formatCompactUsd, formatPct, normalizeDecimal } from "@/lib/format";
 import { useT } from "@/lib/i18n";
@@ -120,6 +121,10 @@ function AssetList({ kind, search, onSearch, onPick }: { kind: AssetKind; search
   const t = useT();
   const shares = kind === "stock" || kind === "etf";
   const groups = useRepresentations(search, { enabled: shares });
+  const q = search.trim();
+  // Crypto: the catalog's ranked search (the picker's), one row per symbol, which is what the placement resolves.
+  const coins = useTokens({ q, assetClass: "crypto", mainnet: true, limit: 30 }, { enabled: kind === "crypto" && q.length >= 2 });
+  const fetching = shares ? groups.isFetching : kind === "crypto" && coins.isFetching;
   const rows = useMemo<AssetRow[]>(() => {
     if (kind === "commodity") {
       const byUnderlying = new Map<string, AssetRow>();
@@ -132,8 +137,16 @@ function AssetList({ kind, search, onSearch, onPick }: { kind: AssetKind; search
       return [...byUnderlying.values()];
     }
     if (kind === "crypto") {
-      const q = search.trim();
-      return q.length >= 2 ? [{ query: q, ticker: q.toUpperCase(), name: null, issuers: [], chains: [] }] : [];
+      if (q.length < 2) return [];
+      const bySymbol = new Map<string, AssetRow>();
+      for (const token of coins.data?.items ?? []) {
+        if (assetKindOf(token) !== "crypto") continue;
+        const ticker = token.symbol.toUpperCase();
+        const row = bySymbol.get(ticker) ?? { query: token.symbol, ticker, name: token.name, issuers: [], chains: [] };
+        row.chains = [...new Set([...row.chains, token.chain])];
+        bySymbol.set(ticker, row);
+      }
+      return [...bySymbol.values()].slice(0, 8);
     }
     return (groups.data ?? [])
       .filter((g) => ETF_TICKERS.has(g.underlying) === (kind === "etf"))
@@ -144,7 +157,7 @@ function AssetList({ kind, search, onSearch, onPick }: { kind: AssetKind; search
         issuers: [...new Set(g.representations.map((r) => r.provider))],
         chains: [...new Set(g.representations.map((r) => r.chain as ChainKey))],
       }));
-  }, [kind, search, groups.data, t]);
+  }, [kind, q, coins.data, groups.data, t]);
 
   return (
     <div className="flex flex-col gap-3">
@@ -157,7 +170,7 @@ function AssetList({ kind, search, onSearch, onPick }: { kind: AssetKind; search
           autoFocus
         />
       )}
-      {shares && groups.isFetching && rows.length === 0 && <Skeleton className="h-14 w-full" />}
+      {fetching && rows.length === 0 && <Skeleton className="h-14 w-full" />}
       {rows.length > 0 ? (
         <ul className="flex flex-col">
           {rows.map((r) => (
@@ -185,7 +198,7 @@ function AssetList({ kind, search, onSearch, onPick }: { kind: AssetKind; search
           ))}
         </ul>
       ) : (
-        shares && search.trim().length >= 2 && !groups.isFetching && <p className="text-sm text-muted-foreground">{t("baskets.finder.none")}</p>
+        kind !== "commodity" && q.length >= 2 && !fetching && <p className="text-sm text-muted-foreground">{t("baskets.finder.none")}</p>
       )}
     </div>
   );

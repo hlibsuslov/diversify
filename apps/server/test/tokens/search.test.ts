@@ -119,7 +119,7 @@ describe("searching the catalog", () => {
     add({ symbol: "WBNB", name: "Wrapped BNB", liq: 50_000_000, rank: 25 });
     add({ symbol: "BNB", name: "BNB look-alike", liq: 90_000_000 });
     add({ symbol: "BNBX", name: "Stader BNBx", liq: 70_000_000, rank: 20 });
-    add({ symbol: "ETH", name: "Binance-Peg Ethereum Token", liq: 80_000_000, rank: 30 });
+    add({ symbol: "ETH", name: "Binance-Peg Ethereum Token", liq: 80_000_000, rank: 150 });
     add({ symbol: "USDT", name: "Binance-Peg BSC-USD", liq: 100_000_000, rank: 3 });
     add({ symbol: "FUSD", name: "Fancy Dollar", tags: ["stablecoin"] });
     add({ symbol: "WETH", name: "Wrapped Ether", chain: "ethereum", rank: 30 });
@@ -139,7 +139,7 @@ describe("searching the catalog", () => {
     expect(query({ assetClass: "stock", sort: "liquidity", relevance: true, limit: 2, offset: 2 }).items.map((t) => t.symbol)).toEqual(["NVDAon", "TSLAx"]);
   });
 
-  it("puts the chain's coin first as its wrapped token, before an exact symbol and anything ranked higher", () => {
+  it("matches the chain's coin as its wrapped token, exactly like its symbol, and pinned so it leads a look-alike", () => {
     expect(symbols({ q: "bnb", relevance: true })).toEqual(["WBNB", "BNB", "BNBX"]);
     expect(symbols({ q: "BNB", relevance: true, sort: "liquidity" })).toEqual(["WBNB", "BNB", "BNBX"]);
     // Ethereum's coin is ETH, so on BNB Chain "eth" is just a symbol: the Binance-Peg copy.
