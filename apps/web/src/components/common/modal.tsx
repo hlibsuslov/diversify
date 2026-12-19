@@ -20,6 +20,7 @@ interface ModalProps {
   onOpenChange: (open: boolean) => void;
   title: ReactNode;
   description?: ReactNode;
+  headerAside?: ReactNode;
   size?: keyof typeof SIZE;
   /** A fixed strip between the header and the scrolling body, such as tabs. */
   toolbar?: ReactNode;
@@ -28,6 +29,8 @@ interface ModalProps {
   /** Makes the toolbar and body share one tab context (TabsList in the toolbar, TabsContent in the body). */
   tabs?: { value: string; onValueChange: (value: string) => void };
   children: ReactNode;
+  contentClassName?: string;
+  headerClassName?: string;
   bodyClassName?: string;
   footerClassName?: string;
 }
@@ -36,7 +39,22 @@ interface ModalProps {
  * Centered dialog for every form and detail view: fixed header and footer, scrolling body.
  * Details and editors never slide in from the side.
  */
-export function Modal({ open, onOpenChange, title, description, size = "lg", toolbar, footer, tabs, children, bodyClassName, footerClassName }: ModalProps) {
+export function Modal({
+  open,
+  onOpenChange,
+  title,
+  description,
+  headerAside,
+  size = "lg",
+  toolbar,
+  footer,
+  tabs,
+  children,
+  contentClassName,
+  headerClassName,
+  bodyClassName,
+  footerClassName,
+}: ModalProps) {
   const t = useT();
   // A dialog opened from a button, not from a DialogTrigger, has no trigger to give focus back to: remember what had it.
   const opener = useRef<HTMLElement | null>(null);
@@ -50,7 +68,7 @@ export function Modal({ open, onOpenChange, title, description, size = "lg", too
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
-        className={cn("flex max-h-[90dvh] flex-col gap-0 p-0", SIZE[size])}
+        className={cn("flex max-h-[90dvh] flex-col gap-0 p-0", SIZE[size], contentClassName)}
         // Keep focus on the dialog itself: auto-focusing the first field would select its text.
         onOpenAutoFocus={(e) => {
           e.preventDefault();
@@ -63,8 +81,15 @@ export function Modal({ open, onOpenChange, title, description, size = "lg", too
           opener.current.focus();
         }}
       >
-        <DialogHeader className="gap-1 border-b p-4 pr-14">
-          <DialogTitle className="text-base">{title}</DialogTitle>
+        <DialogHeader className={cn("gap-1 border-b p-4 pr-14", headerClassName)}>
+          {headerAside ? (
+            <div className="flex min-w-0 flex-wrap items-start justify-between gap-x-4 gap-y-1">
+              <DialogTitle className="text-base">{title}</DialogTitle>
+              {headerAside}
+            </div>
+          ) : (
+            <DialogTitle className="text-base">{title}</DialogTitle>
+          )}
           {description ? <DialogDescription>{description}</DialogDescription> : <DialogDescription className="sr-only">{t("common.dialog")}</DialogDescription>}
         </DialogHeader>
         {tabs ? (

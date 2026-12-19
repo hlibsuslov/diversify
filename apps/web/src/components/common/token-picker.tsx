@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ChevronsUpDownIcon } from "lucide-react";
+import { ChevronDownIcon } from "lucide-react";
 import type { ChainKey, Token } from "@diversify/shared";
 import { Button } from "@/components/ui/button";
 import { useAssetMeta } from "@/hooks/use-tokens";
@@ -8,12 +8,15 @@ import { useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { AssetPicker } from "./asset-picker";
 import { TokenIcon } from "./token-icon";
+import type { PickerTokenRef } from "./token-picker-model";
 
 interface TokenPickerProps {
   chain: ChainKey | undefined;
   /** Token address / mint, or "native". */
   value: string | null;
   onChange: (asset: string) => void;
+  /** A basket item can move to a different network when the owner picks a new token. */
+  onPickRef?: (token: PickerTokenRef) => void;
   /** Offer the chain's coin itself ("native"), as for a send or a deposit. */
   allowNative?: boolean;
   /** Offer the chain's coin as its wrapped token (a basket holds BNB as WBNB). */
@@ -35,6 +38,7 @@ export function TokenPicker({
   chain,
   value,
   onChange,
+  onPickRef,
   allowNative = false,
   wrappedCoin = false,
   assetClass,
@@ -65,14 +69,18 @@ export function TokenPicker({
           <span className="flex min-w-0 items-center gap-2">
             <TokenIcon chain={chain} asset={value} symbol={selected.symbol} size="sm" />
             <span className="font-medium">{selected.symbol}</span>
-            {!selected.isNative && selected.name !== selected.symbol && <span className="truncate text-xs text-muted-foreground">{selected.name}</span>}
+            {!selected.isNative && selected.name !== selected.symbol && (
+              <span data-slot="token-name" className="truncate text-xs text-muted-foreground">
+                {selected.name}
+              </span>
+            )}
           </span>
         ) : value ? (
           <span className="truncate font-mono text-xs">{shortMiddle(value, 6, 4)}</span>
         ) : (
           <span className="truncate text-muted-foreground">{chain ? (placeholder ?? t("pickers.selectToken")) : t("pickers.pickWalletFirst")}</span>
         )}
-        <ChevronsUpDownIcon className="shrink-0 opacity-50" />
+        <ChevronDownIcon className="shrink-0 opacity-60" />
       </Button>
       {chain && (
         <AssetPicker
@@ -82,7 +90,7 @@ export function TokenPicker({
           title={placeholder ?? t("pickers.chooseToken")}
           assetClass={assetClass}
           coin={allowNative ? "native" : wrappedCoin ? "wrapped" : undefined}
-          selection={{ mode: "single", value, onPick: onChange }}
+          selection={{ mode: "single", value, onPick: onChange, ...(onPickRef && { onPickRef }) }}
         />
       )}
     </>
