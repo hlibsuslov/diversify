@@ -66,11 +66,13 @@ describe("search speed on a 50,000-token catalog", () => {
     store.db.prepare("SELECT * FROM tokens WHERE symbol LIKE ? OR name LIKE ? ORDER BY liquidity_usd DESC NULLS LAST LIMIT 50").all(...args);
   };
 
+  // 8x and a 60 ms floor: CI runs under coverage on shared runners (41 vs 8.5 ms seen there); the regression this guards
+  // against scored every row first and was ~50x (263 vs 5 ms).
   for (const q of ["a", "eth", "usdc", "nvidia", "link", "0x0000000000000000000000000000000000000abc"]) {
     it(`ranks "${q}" within a few times the plain substring search`, () => {
       const ranked = time(() => store.queryTokens(TokenQuery.parse({ q, limit: 50 })));
       const baseline = time(plain(q));
-      expect(ranked, `ranked ${ranked.toFixed(1)} ms, plain ${baseline.toFixed(1)} ms`).toBeLessThan(Math.max(30, baseline * 4));
+      expect(ranked, `ranked ${ranked.toFixed(1)} ms, plain ${baseline.toFixed(1)} ms`).toBeLessThan(Math.max(60, baseline * 8));
     });
   }
 });
