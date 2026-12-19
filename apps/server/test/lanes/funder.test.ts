@@ -284,6 +284,12 @@ describe("caps", () => {
     expect(ops()).toHaveLength(2);
   });
 
+  it("dates a transfer by the funder's own clock, the one the daily cap reads its day from", async () => {
+    deposit(40);
+    expect(await funder.tick()).toMatchObject([{ outcome: "started" }]);
+    expect(ops()[0]!.createdAt).toBe(new Date(T0).toISOString());
+  });
+
   it("counts a day's transfers whatever their state, and starts again the next day", async () => {
     cc({ dailyTransferUsd: 20 });
     deposit(40);

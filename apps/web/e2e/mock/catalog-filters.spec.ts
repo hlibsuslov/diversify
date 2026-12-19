@@ -290,3 +290,20 @@ test("on a slow device a tick right after Undo changes still turns the filter on
   await expect(page).toHaveURL(/favorite=1/);
   await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 });
 });
+
+test("on a slow device a chip removed just before the panel opens leaves focus in the panel", async ({ page }) => {
+  // The list behind redraws late: handing focus to the next chip then would pull it out of the panel, which closes it.
+  const cdp = await page.context().newCDPSession(page);
+  await page.goto("/strategies/tokens?class=stock&buy=1");
+  await expect(row(page, "NVDAx")).toHaveCount(1);
+  await cdp.send("Emulation.setCPUThrottlingRate", { rate: 6 });
+  const chip = page.getByRole("button", { name: t("filterBar.remove", { label: t("tokens.filters.availableToBuy") }) });
+  await chip.click();
+  const panel = await openFilters(page);
+  const amount = panel.getByLabel(t("tokens.filters.amount"));
+  await amount.fill("5");
+  await expect(chip).toHaveCount(0);
+  await expect(amount).toBeFocused();
+  await expect(panel).toBeVisible();
+  await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 });
+});
