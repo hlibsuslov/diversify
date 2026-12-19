@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { ChevronLeftIcon, ChevronRightIcon, SearchIcon } from "lucide-react";
 import {
   AssetKind,
+  assetGroupKey,
   assetKindOf,
   COMMODITY_TOKENS,
   ETF_TICKERS,
@@ -34,6 +35,8 @@ const ANYWHERE = "any";
 
 interface AssetRow {
   query: string;
+  /** A crypto suggestion: its best token, which the placement starts from (with the asset's other deployments). */
+  token?: { chain: ChainKey; address: string };
   ticker: string;
   name: string | null;
   issuers: string[];
@@ -122,7 +125,7 @@ function AssetList({ kind, search, onSearch, onPick }: { kind: AssetKind; search
   const shares = kind === "stock" || kind === "etf";
   const groups = useRepresentations(search, { enabled: shares });
   const q = search.trim();
-  // Crypto: the catalog's ranked search (the picker's), one row per symbol, which is what the placement resolves.
+  // Crypto: the catalog's ranked search (the picker's), one row per asset (assetGroupKey), placed from its best token.
   const coins = useTokens({ q, assetClass: "crypto", mainnet: true, limit: 30 }, { enabled: kind === "crypto" && q.length >= 2 });
   const fetching = shares ? groups.isFetching : kind === "crypto" && coins.isFetching;
   const rows = useMemo<AssetRow[]>(() => {
@@ -138,15 +141,22 @@ function AssetList({ kind, search, onSearch, onPick }: { kind: AssetKind; search
     }
     if (kind === "crypto") {
       if (q.length < 2) return [];
-      const bySymbol = new Map<string, AssetRow>();
+      const byAsset = new Map<string, AssetRow>();
       for (const token of coins.data?.items ?? []) {
         if (assetKindOf(token) !== "crypto") continue;
-        const ticker = token.symbol.toUpperCase();
-        const row = bySymbol.get(ticker) ?? { query: token.symbol, ticker, name: token.name, issuers: [], chains: [] };
+        const key = assetGroupKey(token);
+        const row = byAsset.get(key) ?? {
+          query: key,
+          token: { chain: token.chain, address: token.address },
+          ticker: token.symbol.toUpperCase(),
+          name: token.name,
+          issuers: [],
+          chains: [],
+        };
         row.chains = [...new Set([...row.chains, token.chain])];
-        bySymbol.set(ticker, row);
+        byAsset.set(key, row);
       }
-      return [...bySymbol.values()].slice(0, 8);
+      return [...byAsset.values()].slice(0, 8);
     }
     return (groups.data ?? [])
       .filter((g) => ETF_TICKERS.has(g.underlying) === (kind === "etf"))
@@ -214,7 +224,7 @@ function PlacementView({ asset, onBack, add }: { asset: AssetRow; onBack: () => 
   const req: PlacementRequest | null =
     Number.isFinite(buyUsd) && buyUsd > 0
       ? {
-          query: asset.query,
+          ...(asset.token ? { chain: asset.token.chain, token: asset.token.address } : { query: asset.query }),
           buyUsd,
           ...(deposit !== ANYWHERE && { deposit: DEPOSITS.find((d) => `${d.chain}:${d.coin}` === deposit) }),
         }

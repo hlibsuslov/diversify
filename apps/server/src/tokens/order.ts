@@ -1,4 +1,4 @@
-import { STOCK_MARKET_CAP_RANK, TOKEN_SORT_DEFAULT_DIR, type TokenQuery, type TokenSort } from "@diversify/shared";
+import { STOCK_MARKET_CAP_RANK, TOKEN_SORT_DEFAULT_DIR, TrustTier, type TokenQuery, type TokenSort } from "@diversify/shared";
 
 type Sort = TokenSort;
 
@@ -47,11 +47,13 @@ export const ASSET_GROUP_KEY = `CASE
 
 /**
  * ORDER BY terms of the search order (orderTokens in token-rank.ts), over a query that selects `match_tier`, `trust_tier` and
- * `held`: closest match, most trusted, held, then the sort, then liquidity, then symbol A-Z, chain and address.
+ * `held`: unverified last, then closest match, most trusted, held, then the sort, then liquidity, then symbol A-Z, chain and address.
  */
 export function searchOrderBy(sort: Sort, dir: TokenQuery["dir"]): string {
   const direction = (dir ?? TOKEN_SORT_DEFAULT_DIR[sort]) === "asc" ? "ASC" : "DESC";
   return [
+    // What nothing vouches for comes after everything else, whatever it matches (only listed when asked for).
+    `trust_tier = ${TrustTier.unverified} ASC`,
     "match_tier ASC",
     "trust_tier ASC",
     "held ASC",

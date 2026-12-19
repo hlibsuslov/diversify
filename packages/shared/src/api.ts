@@ -275,9 +275,9 @@ export const TRUSTED_STOCK_PROVIDERS: readonly StockProvider[] = ["xstocks", "on
 
 /**
  * A yes/no query-string flag. z.coerce.boolean turns any non-empty string into true, "false" included; this reads "false" and "0"
- * as false.
+ * as false (any case).
  */
-const QueryFlag = z.preprocess((v) => (v === "false" || v === "0" ? false : v), z.coerce.boolean());
+const QueryFlag = z.preprocess((v) => (typeof v === "string" && ["false", "0"].includes(v.trim().toLowerCase()) ? false : v), z.coerce.boolean());
 
 export const TokenQuery = z.object({
   chain: ChainKey.optional(),
@@ -319,7 +319,7 @@ export const TokenQuery = z.object({
   /** A search also lists unverified tokens (nothing vouches for them); without it only their exact address finds them. */
   unverified: QueryFlag.optional(),
   /** `chain:address` of tokens already in the basket, comma-separated: they lead within their match and trust tier. */
-  held: z.preprocess((v) => (typeof v === "string" ? v.split(",").filter(Boolean) : v), z.array(z.string().max(120)).max(100)).optional(),
+  held: z.preprocess((v) => (typeof v === "string" ? v.split(",").filter(Boolean) : v), z.array(z.string().max(120)).max(200)).optional(),
   /** Left out: market-cap rank with a search, liquidity without one. */
   sort: z.enum(["liquidity", "volume", "marketCap", "change24h", "symbol", "updated", "rank", "price", "chain", "pairAge"]).optional(),
   /** Direction of the shown value. Left out, each sort runs its natural way (see TOKEN_SORT_DEFAULT_DIR). Rows with no value always come last. */

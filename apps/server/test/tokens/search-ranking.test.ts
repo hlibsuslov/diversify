@@ -194,6 +194,15 @@ describe("search ranking: server SQL and the shared order agree", () => {
   it("lists unverified matches on request, after everything vouched for", () => {
     const server = store.queryTokens(TokenQuery.parse({ q: "usdc", unverified: true, limit: 100 }));
     expect(server.items.map(label)).toEqual(["USDC.eth", "USDC.sol", "USDC.bsc", "USDC.listed", "USDC.fake"]);
+    // Even an exact symbol: a look-alike never outranks a weaker match that something vouches for.
+    const gold = store.queryTokens(TokenQuery.parse({ q: "gold", unverified: true, limit: 100 }));
+    expect(gold.items.map(label)).toEqual(["XAUt", "PAXG", "GOLD.fake"]);
+    const all = store.queryTokens(TokenQuery.parse({ limit: 500 })).items;
+    expect(orderTokens(searchMatches(all, "gold", { unverified: true }), { q: "gold" }).map(label)).toEqual(["XAUt", "PAXG", "GOLD.fake"]);
+  });
+
+  it("finds a token by its address typed in any case", () => {
+    expect(store.queryTokens(TokenQuery.parse({ q: evm(2).replace("0x", "0X"), limit: 100 })).items.map(label)).toEqual(["USDC.fake"]);
   });
 
   it("keeps testnets out on the server when asked for mainnets only", () => {
@@ -214,6 +223,9 @@ describe("search ranking: server SQL and the shared order agree", () => {
 
   it('reads the query-string flag "false" as false', () => {
     expect(TokenQuery.parse({ verified: "false", trusted: "0", relevance: "true" })).toMatchObject({ verified: false, trusted: false, relevance: true });
+    expect(TokenQuery.parse({ verified: "False" }).verified).toBe(false);
+    // A basket's tokens with their fallbacks: 20 rows of up to 6 tokens each.
+    expect(TokenQuery.parse({ held: Array.from({ length: 120 }, (_, i) => `bsc:${evm(i)}`).join(",") }).held).toHaveLength(120);
   });
 
   it("exposes the CoinGecko id", () => {

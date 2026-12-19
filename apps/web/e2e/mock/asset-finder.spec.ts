@@ -15,6 +15,15 @@ test("asset finder: kind, then asset; the engine names the issuer and chain, and
     await expect(result.getByText("xStocks", { exact: true }).first()).toBeVisible();
   });
 
+  await test.step("crypto: suggestions from the ranked search (a name finds its symbol), placed from the chosen token", async () => {
+    await dialog.getByRole("radio", { name: t("baskets.finder.kinds.crypto") }).click();
+    await dialog.getByLabel(t("baskets.finder.searchLabel")).fill("chainlink");
+    const first = dialog.getByRole("listitem").first().getByRole("button");
+    await expect(first).toHaveAccessibleName(/^LINK/);
+    await first.click();
+    await expect(dialog.getByTestId("placement-result").getByText("LINK").first()).toBeVisible();
+  });
+
   await test.step("gold: Tether's and Paxos' tokens, on Ethereum", async () => {
     await dialog.getByRole("radio", { name: t("baskets.finder.kinds.commodity") }).click();
     await dialog.getByRole("button", { name: /^XAU/ }).click();

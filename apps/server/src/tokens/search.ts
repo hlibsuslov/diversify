@@ -108,7 +108,7 @@ export function matchTierSql(text: string): SqlPart {
 }
 
 /** The search as an address the catalog keys: EVM addresses are stored in lower case, Solana mints as they are. */
-export const exactAddress = (text: string): string => (text.trim().startsWith("0x") ? text.trim().toLowerCase() : text.trim());
+export const exactAddress = (text: string): string => (/^0x/i.test(text.trim()) ? text.trim().toLowerCase() : text.trim());
 
 /** Who vouches for each token (TrustTier in token-rank.ts): issuer list, a rank or CoinGecko id, or pinned in code; a list; nothing. */
 export function trustTierSql(): SqlPart {

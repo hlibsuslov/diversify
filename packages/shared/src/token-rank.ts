@@ -4,7 +4,7 @@
  * (apps/server/test/tokens/search-ranking.test.ts).
  *
  * The order is lexicographic, never a weighted score, so popularity can't lift a weaker match or a less trusted token:
- * match tier, trust tier, already in the basket, the chosen sort (market-cap rank by default), liquidity, symbol A-Z.
+ * unverified tokens last (when asked for at all), then match tier, trust tier, already in the basket, the chosen sort (market-cap rank by default), liquidity, symbol A-Z.
  * Tokens of one asset (one CoinGecko id; one stock's ticker across issuers and chains) then follow the first of them.
  */
 import { CHAIN_STABLES, CHAINS, type ChainKey, normalizeAsset, WRAPPED_NATIVE } from "./chains.ts";
@@ -244,6 +244,7 @@ export function orderTokens<T extends Token>(tokens: readonly T[], opts: SearchO
   }));
   type K = (typeof keyed)[number];
   const compare = (a: K, b: K) =>
+    Number(a.trust === TrustTier.unverified) - Number(b.trust === TrustTier.unverified) ||
     a.tier - b.tier ||
     a.trust - b.trust ||
     a.held - b.held ||
