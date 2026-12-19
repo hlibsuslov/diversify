@@ -46,7 +46,9 @@ money out of the wallet while their credits stayed open. Their next batch or lan
    write. A token withdrawal's fee coin comes back the same way (`withdraw-fee-change:` / `withdraw-fee-return:`), unless its
    transfer reached the chain (a revert pays the fee): then it is kept as spent (`batch_id = withdraw-fee:<execution>`). Strategies'
    coin pays the fee reserve, not the fee: once the transaction is mined, what was kept beyond the fee paid (`feeNative`), up to
-   what they paid (`params.feeTake`), goes back to them once (`withdraw-fee-refund:<execution>`).
+   what they paid (`params.feeTake`; for the coin sent past its free part, the whole reserve up to the amount taken), goes back to
+   them once (`withdraw-fee-refund:<execution>`). On Solana a token transfer that opens the recipient's account counts the rent
+   with its fee (`feeNative`), so it is not given back as unspent.
 8. A withdrawal that ended unconfirmed while its transfer may have gone (given up as expired, or landed but not confirmed) keeps
    its credits taken **and its whole amount reserved**: `flyingOn` counts it as in flight, so it is neither the strategies' nor free,
    not even with the password, not to fundings or one-time runs, and the strategy is not archived; the part of its fee strategies'
@@ -73,7 +75,8 @@ money out of the wallet while their credits stayed open. Their next batch or lan
 - **Transfer requests** (approve): already checked the free balance; the check and the queuing now run in the wallet's turn.
 - **Convert and send**: already spends only free balances (`planConvert`), re-checked in the wallet's turn.
 - **Closing a strategy** with "send to": sends exactly what the close released from that strategy's pot (no longer credited), not
-  the wallet's balance. Unchanged.
+  the wallet's balance. The close and its sends run in the wallet's turn, and the sends' network fees must fit in the coin free
+  before the close (409 `fee_not_free`, nothing closed).
 - **Manual bridges** read `freeBalance`, and every open bridge (manual or lane) counts as claimed on its source wallet from its
   approval until its burn is mined (`lane-claims.ts`), so a withdrawal never sees a manual bridge's money as free. The bridge's
   own free check (approval, and again before the first signature) runs in the wallet's turn, like a withdrawal's; a read that
