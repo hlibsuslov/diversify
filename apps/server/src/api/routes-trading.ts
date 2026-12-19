@@ -320,112 +320,117 @@ export function registerTradingRoutes(r: ZodApi, app: App): void {
     return publicExecution(e);
   });
 
-  r.post("/api/withdraw", { schema: { body: Withdraw, response: { 200: Execution } } }, async (req) => {
-    requireAdmin(req);
-    const w = wallet(req.body.walletId);
-    if (!driver(w.chain).isValidAddress(req.body.to)) throw new HttpError(400, "bad_address", "Invalid destination address");
-    if (normalizeAsset(w.chain, req.body.to) === normalizeAsset(w.chain, w.address)) throw new HttpError(400, "same_wallet", "That is the same wallet");
-    // Zero, burn and system addresses: what is sent there is lost.
-    if (isBlockedAddress(w.chain, req.body.to))
-      throw new HttpError(400, "blocked_address", "That is a zero, burn or system address: nothing can be sent there");
-    if (!isAllowedTransferDestination(app.store, w.chain, req.body.to)) {
-      const confirm = req.body.confirmNewAddress;
-      if (!confirm) {
-        throw new HttpError(
-          400,
-          "not_in_address_book",
-          `${req.body.to} is neither in the address book nor one of your wallets on ${CHAINS[w.chain].name}`,
-          "Confirm the new address with the master password (confirmNewAddress), or add it to the address book first.",
-        );
-      }
-      // A new recipient takes what adding it to the address book takes: the master password, so a stolen session can't send out.
-      await app.vault.verifyPassword(confirm.password).catch((err: unknown) => {
-        app.bus.log("warn", "withdraw", "Withdrawal to a new address refused: wrong master password");
-        throw new HttpError(403, "bad_password", err instanceof Error ? err.message : "Wrong master password");
-      });
-      if (confirm.saveAs) {
-        const address = normalizeAsset(w.chain, req.body.to);
-        const book = addressBook(app.store);
-        if (!book.some((e) => e.chain === w.chain && e.address === address)) {
-          app.store.setKv(BOOK_KEY, [...book, { id: randomUUID(), chain: w.chain, address, label: confirm.saveAs, createdAt: new Date().toISOString() }]);
-          app.bus.log("warn", "address-book", `Address added to the book: ${confirm.saveAs} ${address} (${CHAINS[w.chain].name})`);
-        }
-      }
-      app.bus.log("warn", "withdraw", `Withdrawal to a new address confirmed by the owner: ${req.body.to}`, { walletId: w.id });
-    }
-    // Money credited to strategies or owed to lanes (ADR 0006): the owner's session and the master password, checked before anything.
-    const spendCommitted = req.body.spendCommitted;
-    if (spendCommitted) {
-      requireOwner(req, "withdrawing money credited to strategies");
-      await app.vault.verifyPassword(spendCommitted.password).catch((err: unknown) => {
-        app.bus.log("warn", "withdraw", "Withdrawal of money credited to strategies refused: wrong master password", { walletId: w.id });
-        throw new HttpError(403, "bad_password", err instanceof Error ? err.message : "Wrong master password");
-      });
-    }
-    const a = asset(w.chain, req.body.asset);
-    const amount = BigInt(req.body.amount);
-    const created = await walletTurn(w.id, async () => {
-      // The same request again returns what it created, before the balance it already took is counted against it.
-      const again = req.body.idempotencyKey ? withdrawalByKey(app.store, w.id, req.body.idempotencyKey) : null;
-      if (again) return { id: again, repeated: true, committed: 0n, taken: [] };
-      // Read inside the wallet's turn: what another withdrawal of this wallet queued meanwhile is counted.
-      const room = await roomOf(app, w, a);
-      const committed = amount > room.free ? amount - room.free : 0n;
-      if (committed > 0n) {
-        if (amount > room.free + room.credited) {
+  // Limited: it checks the master password (a new recipient, strategies' money), which must not be guessed at speed.
+  r.post(
+    "/api/withdraw",
+    { config: { rateLimit: { max: 30, timeWindow: "1 minute" } }, schema: { body: Withdraw, response: { 200: Execution } } },
+    async (req) => {
+      requireAdmin(req);
+      const w = wallet(req.body.walletId);
+      if (!driver(w.chain).isValidAddress(req.body.to)) throw new HttpError(400, "bad_address", "Invalid destination address");
+      if (normalizeAsset(w.chain, req.body.to) === normalizeAsset(w.chain, w.address)) throw new HttpError(400, "same_wallet", "That is the same wallet");
+      // Zero, burn and system addresses: what is sent there is lost.
+      if (isBlockedAddress(w.chain, req.body.to))
+        throw new HttpError(400, "blocked_address", "That is a zero, burn or system address: nothing can be sent there");
+      if (!isAllowedTransferDestination(app.store, w.chain, req.body.to)) {
+        const confirm = req.body.confirmNewAddress;
+        if (!confirm) {
           throw new HttpError(
-            409,
-            "not_available",
-            `Only ${room.free + room.credited} of ${a} (base units) is on the wallet outside open buys and transfers; ${room.free} of it is free`,
-            "Wait for the open operations to settle, or send less.",
+            400,
+            "not_in_address_book",
+            `${req.body.to} is neither in the address book nor one of your wallets on ${CHAINS[w.chain].name}`,
+            "Confirm the new address with the master password (confirmNewAddress), or add it to the address book first.",
           );
         }
-        if (!spendCommitted) throw committedFunds(room.free, a);
-        const mode = app.store.getSettings().tradingMode;
-        if (mode !== "live") {
-          throw new HttpError(
-            409,
-            "paper_mode",
-            "A paper withdrawal can't take money credited to strategies: it would leave the books without money the wallet still holds",
-            `Send at most the free ${room.free} (base units).`,
-          );
+        // A new recipient takes what adding it to the address book takes: the master password, so a stolen session can't send out.
+        await app.vault.verifyPassword(confirm.password).catch((err: unknown) => {
+          app.bus.log("warn", "withdraw", "Withdrawal to a new address refused: wrong master password");
+          throw new HttpError(403, "bad_password", err instanceof Error ? err.message : "Wrong master password");
+        });
+        if (confirm.saveAs) {
+          const address = normalizeAsset(w.chain, req.body.to);
+          const book = addressBook(app.store);
+          if (!book.some((e) => e.chain === w.chain && e.address === address)) {
+            app.store.setKv(BOOK_KEY, [...book, { id: randomUUID(), chain: w.chain, address, label: confirm.saveAs, createdAt: new Date().toISOString() }]);
+            app.bus.log("warn", "address-book", `Address added to the book: ${confirm.saveAs} ${address} (${CHAINS[w.chain].name})`);
+          }
         }
+        app.bus.log("warn", "withdraw", `Withdrawal to a new address confirmed by the owner: ${req.body.to}`, { walletId: w.id });
       }
-      try {
-        const queued = queueWithdrawal(app.store, app.bus, w, {
+      // Money credited to strategies or owed to lanes (ADR 0006): the owner's session and the master password, checked before anything.
+      const spendCommitted = req.body.spendCommitted;
+      if (spendCommitted) {
+        requireOwner(req, "withdrawing money credited to strategies");
+        await app.vault.verifyPassword(spendCommitted.password).catch((err: unknown) => {
+          app.bus.log("warn", "withdraw", "Withdrawal of money credited to strategies refused: wrong master password", { walletId: w.id });
+          throw new HttpError(403, "bad_password", err instanceof Error ? err.message : "Wrong master password");
+        });
+      }
+      const a = asset(w.chain, req.body.asset);
+      const amount = BigInt(req.body.amount);
+      const created = await walletTurn(w.id, async () => {
+        // The same request again returns what it created, before the balance it already took is counted against it.
+        const again = req.body.idempotencyKey ? withdrawalByKey(app.store, w.id, req.body.idempotencyKey) : null;
+        if (again) return { id: again, repeated: true, committed: 0n, taken: [] };
+        // Read inside the wallet's turn: what another withdrawal of this wallet queued meanwhile is counted.
+        const room = await roomOf(app, w, a);
+        const committed = amount > room.free ? amount - room.free : 0n;
+        if (committed > 0n) {
+          if (amount > room.free + room.credited) {
+            throw new HttpError(
+              409,
+              "not_available",
+              `Only ${room.free + room.credited} of ${a} (base units) is on the wallet outside open buys and transfers; ${room.free} of it is free`,
+              "Wait for the open operations to settle, or send less.",
+            );
+          }
+          if (!spendCommitted) throw committedFunds(room.free, a);
+          const mode = app.store.getSettings().tradingMode;
+          if (mode !== "live") {
+            throw new HttpError(
+              409,
+              "paper_mode",
+              "A paper withdrawal can't take money credited to strategies: it would leave the books without money the wallet still holds",
+              `Send at most the free ${room.free} (base units).`,
+            );
+          }
+        }
+        try {
+          const queued = queueWithdrawal(app.store, app.bus, w, {
+            asset: a,
+            amount: req.body.amount,
+            to: req.body.to,
+            mode: app.store.getSettings().tradingMode,
+            ...(req.body.idempotencyKey ? { idempotencyKey: req.body.idempotencyKey } : {}),
+            ...(req.body.groupId ? { groupId: req.body.groupId } : {}),
+            ...(committed > 0n ? { committed } : {}),
+          });
+          return { ...queued, committed };
+        } catch (err) {
+          if (err instanceof CommittedShortError) throw new HttpError(409, "plan_changed", err.message, "Check the wallet's balances and try again.");
+          throw err;
+        }
+      });
+      if (created.committed > 0n) {
+        const strategies = [...new Set(created.taken.map((c) => c.strategyId))];
+        app.bus.log("warn", "withdraw.committed", `Withdrawal takes ${created.committed} of ${a} credited to strategies, confirmed by the owner`, {
+          by: req.principal?.address ?? req.principal?.kind ?? "unknown",
+          ip: req.ip,
+          walletId: w.id,
+          executionId: created.id,
           asset: a,
           amount: req.body.amount,
-          to: req.body.to,
-          mode: app.store.getSettings().tradingMode,
-          ...(req.body.idempotencyKey ? { idempotencyKey: req.body.idempotencyKey } : {}),
-          ...(req.body.groupId ? { groupId: req.body.groupId } : {}),
-          ...(committed > 0n ? { committed } : {}),
+          committed: created.committed.toString(),
+          strategies,
+          credits: created.taken.map((c) => c.id),
         });
-        return { ...queued, committed };
-      } catch (err) {
-        if (err instanceof CommittedShortError) throw new HttpError(409, "plan_changed", err.message, "Check the wallet's balances and try again.");
-        throw err;
       }
-    });
-    if (created.committed > 0n) {
-      const strategies = [...new Set(created.taken.map((c) => c.strategyId))];
-      app.bus.log("warn", "withdraw.committed", `Withdrawal takes ${created.committed} of ${a} credited to strategies, confirmed by the owner`, {
-        by: req.principal?.address ?? req.principal?.kind ?? "unknown",
-        ip: req.ip,
-        walletId: w.id,
-        executionId: created.id,
-        asset: a,
-        amount: req.body.amount,
-        committed: created.committed.toString(),
-        strategies,
-        credits: created.taken.map((c) => c.id),
-      });
-    }
-    const e = app.store.getExecution(created.id)!;
-    if (created.repeated) return publicExecution(e);
-    void app.executor.tick();
-    return publicExecution(e);
-  });
+      const e = app.store.getExecution(created.id)!;
+      if (created.repeated) return publicExecution(e);
+      void app.executor.tick();
+      return publicExecution(e);
+    },
+  );
 
   // Withdrawals sent together, as one operation: each asset's transfer, how many went through, which can be retried.
   r.get(

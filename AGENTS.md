@@ -21,6 +21,8 @@ These hold in every change. A change that needs to break one is a question for t
    chain they were bought on. Protocol: `docs/CHAIN_LANES.md`.
 4. **A provider's transaction is untrusted input**: checked field by field against what was asked (pinned contracts and
    programs, exact approvals, own recipient) before signing.
+5. **A withdrawal takes only a wallet's free balance**; money credited to strategies or owed to lanes needs the owner's session,
+   the master password and explicit confirmation (ADR 0006).
 
 ## Asset placement
 

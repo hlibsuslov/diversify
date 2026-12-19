@@ -546,6 +546,15 @@ route("POST", "/withdraw", ({ body }) => {
       throw new MockHttpError(400, "not_in_address_book", `${body.to} is neither in the address book nor one of your wallets on ${CHAINS[w.chain].name}`);
     if (!confirm.password || confirm.password === "wrong") throw new MockHttpError(401, "bad_password", "That password is not correct.");
   }
+  // Same as the server (ADR 0006): only the free balance, unless the owner takes strategies' money with the master password (live).
+  const freeRow = walletResiduals(w).assets.find((a) => a.asset === body.asset);
+  const free = freeRow && BigInt(freeRow.free) > 0n ? BigInt(freeRow.free) : 0n;
+  if (BigInt(body.amount) > free) {
+    const spend = body.spendCommitted as { password?: string } | undefined;
+    if (!spend) throw new MockHttpError(409, "committed_funds", `Only ${free} (base units) is free on this wallet; the rest is credited to strategies`);
+    if (!spend.password || spend.password === "wrong") throw new MockHttpError(403, "bad_password", "That password is not correct.");
+    if (db.settings.tradingMode !== "live") throw new MockHttpError(409, "paper_mode", "A paper withdrawal can't take money credited to strategies");
+  }
   // Same as the engine: the chain's coin pays its own fee, so an amount the fee doesn't fit beside sends the balance minus the fee.
   let amount = BigInt(body.amount);
   let note: string | null = null;
