@@ -28,7 +28,9 @@ import {
   type ChainKey as ChainKeyT,
 } from "@diversify/shared";
 import { randomUUID } from "node:crypto";
-import { queueWithdrawal } from "../engine/withdrawals.ts";
+import { committedFeeOf, committedOf, CommittedShortError, queueWithdrawal, withdrawalByKey } from "../engine/withdrawals.ts";
+import { walletTurn } from "./funding.ts";
+import { transferFeeReserve, walletResiduals } from "./residuals.ts";
 import { isBlockedAddress } from "../engine/primary-wallet.ts";
 import { BOOK_KEY, addressBook } from "../engine/address-book.ts";
 import { z } from "zod";
@@ -50,6 +52,8 @@ const IdParam = z.object({ id: z.string() });
 const TokenParams = z.object({ chain: ChainKey, address: z.string() });
 const Page = <T extends z.ZodType>(item: T) => z.object({ items: z.array(item), total: z.number() });
 
+/** Limited: a withdrawal may check the master password (a new recipient, strategies' money), which must not be guessed at speed. */
+const WITHDRAW_LIMIT = { rateLimit: { max: 30, timeWindow: "1 minute" } };
 /** A failed withdrawal may be retried within a day of the owner's request; later it takes a new one. */
 const WITHDRAW_RETRY_WINDOW_MS = 24 * 3_600_000;
 export function registerTradingRoutes(r: ZodApi, app: App): void {
@@ -224,6 +228,15 @@ export function registerTradingRoutes(r: ZodApi, app: App): void {
           "Run a reconciliation (get_reconciliation) and check the transaction on an explorer.",
         );
       }
+      // Its money credited to strategies went back to them when it failed: sending it now would take it without asking again.
+      if (committedOf(target) || committedFeeOf(target)) {
+        throw new HttpError(
+          409,
+          "committed_returned",
+          "This withdrawal took money credited to strategies; it went back to them when the withdrawal failed",
+          "Start a new withdrawal: it asks for the master password again.",
+        );
+      }
       if (Date.now() - Date.parse(target.createdAt) > WITHDRAW_RETRY_WINDOW_MS) {
         throw new HttpError(
           409,
@@ -233,7 +246,16 @@ export function registerTradingRoutes(r: ZodApi, app: App): void {
         );
       }
     }
-    return transition(req.params.id, ["failed", "skipped"], "pending", "retry");
+    const retryable = target && (target.status === "failed" || target.status === "skipped");
+    const w = retryable && (target.kind === "withdraw" || target.kind === "manual_buy") ? app.store.getWallet(target.walletId) : undefined;
+    if (!target || !w) return transition(req.params.id, ["failed", "skipped"], "pending", "retry");
+    // What it sends was free when it was asked for; by now a strategy may own it. Checked again in the wallet's turn (ADR 0006).
+    return walletTurn(w.id, async () => {
+      const room = await roomOf(app, w, target.assetIn, target.kind === "withdraw" ? (target.toAddress ?? w.address) : undefined);
+      if (BigInt(target.amountIn) > room.free) throw committedFunds(room.free, target.assetIn);
+      if (target.kind === "withdraw" && target.assetIn !== NATIVE && room.feeShort > 0n) throw feeNotFree(room);
+      return transition(req.params.id, ["failed", "skipped"], "pending", "retry");
+    });
   });
   r.post("/api/executions/:id/cancel", { schema: { params: IdParam, response: { 200: Execution } } }, async (req) => {
     requireAdmin(req);
@@ -282,27 +304,34 @@ export function registerTradingRoutes(r: ZodApi, app: App): void {
       to = normalizeAsset(w.chain, req.body.to);
       assertInAddressBook(app.store, w.chain, to);
     }
-    const e = app.store.insertExecution({
-      kind: "manual_buy",
-      mode: app.store.getSettings().tradingMode,
-      status: "pending",
-      chain: w.chain,
-      walletId: w.id,
-      depositId: null,
-      strategyId: null,
-      parentId: null,
-      assetIn: asset(w.chain, req.body.assetIn),
-      assetOut: asset(w.chain, req.body.assetOut),
-      amountIn: req.body.amountIn,
-      toAddress: to,
-      params: { slippageBps: req.body.slippageBps, dex: req.body.dex, maxPriceImpactBps: 1_000, ...(to ? { delivery: req.body.delivery } : {}) },
-    })!;
+    const assetIn = asset(w.chain, req.body.assetIn);
+    const assetOut = asset(w.chain, req.body.assetOut);
+    const e = await walletTurn(w.id, async () => {
+      // A manual buy spends the wallet's free balance only: an admin key must never swap away money credited to strategies.
+      const room = await roomOf(app, w, assetIn);
+      if (BigInt(req.body.amountIn) > room.free) throw committedFunds(room.free, assetIn);
+      return app.store.insertExecution({
+        kind: "manual_buy",
+        mode: app.store.getSettings().tradingMode,
+        status: "pending",
+        chain: w.chain,
+        walletId: w.id,
+        depositId: null,
+        strategyId: null,
+        parentId: null,
+        assetIn,
+        assetOut,
+        amountIn: req.body.amountIn,
+        toAddress: to,
+        params: { slippageBps: req.body.slippageBps, dex: req.body.dex, maxPriceImpactBps: 1_000, ...(to ? { delivery: req.body.delivery } : {}) },
+      })!;
+    });
     app.bus.log("info", "trade", `Manual trade queued on ${w.label}`, { executionId: e.id });
     void app.executor.tick();
     return publicExecution(e);
   });
 
-  r.post("/api/withdraw", { schema: { body: Withdraw, response: { 200: Execution } } }, async (req) => {
+  r.post("/api/withdraw", { config: WITHDRAW_LIMIT, schema: { body: Withdraw, response: { 200: Execution } } }, async (req) => {
     requireAdmin(req);
     const w = wallet(req.body.walletId);
     if (!driver(w.chain).isValidAddress(req.body.to)) throw new HttpError(400, "bad_address", "Invalid destination address");
@@ -335,16 +364,90 @@ export function registerTradingRoutes(r: ZodApi, app: App): void {
       }
       app.bus.log("warn", "withdraw", `Withdrawal to a new address confirmed by the owner: ${req.body.to}`, { walletId: w.id });
     }
-    const created = queueWithdrawal(app.store, app.bus, w, {
-      asset: asset(w.chain, req.body.asset),
-      amount: req.body.amount,
-      to: req.body.to,
-      mode: app.store.getSettings().tradingMode,
-      ...(req.body.idempotencyKey ? { idempotencyKey: req.body.idempotencyKey } : {}),
-      ...(req.body.groupId ? { groupId: req.body.groupId } : {}),
+    // Money credited to strategies or owed to lanes (ADR 0006): the owner's session and the master password, checked before anything.
+    const spendCommitted = req.body.spendCommitted;
+    if (spendCommitted) {
+      requireOwner(req, "withdrawing money credited to strategies");
+      // What the vault says stays in the log: the caller learns only that the password was not accepted.
+      await app.vault.verifyPassword(spendCommitted.password).catch((err: unknown) => {
+        app.bus.log("warn", "withdraw", "Withdrawal of money credited to strategies refused: wrong master password", {
+          walletId: w.id,
+          error: err instanceof Error ? err.message : String(err),
+        });
+        throw new HttpError(403, "bad_password", "Wrong master password");
+      });
+    }
+    const a = asset(w.chain, req.body.asset);
+    const amount = BigInt(req.body.amount);
+    const created = await walletTurn(w.id, async () => {
+      // The same request again returns what it created, before the balance it already took is counted against it.
+      const again = req.body.idempotencyKey ? withdrawalByKey(app.store, w.id, req.body.idempotencyKey) : null;
+      if (again) return again;
+      // Read inside the wallet's turn: what another withdrawal of this wallet queued meanwhile is counted.
+      const room = await roomOf(app, w, a, req.body.to);
+      const coin = a === NATIVE;
+      // The coin pays its own fee: what the free part can't pay of it is taken from strategies' coin with the amount. A token's fee is
+      // paid in coin too, taken apart (committedFee).
+      const committed = amount > room.free ? amount - room.free + (coin ? room.feeShort : 0n) : 0n;
+      const committedFee = coin ? 0n : room.feeShort;
+      if (committed > 0n) {
+        if (committed > room.credited) {
+          throw new HttpError(
+            409,
+            "not_available",
+            `Only ${room.free + room.credited} of ${a} (base units) is on the wallet outside open buys and transfers; ${room.free} of it is free`,
+            "Wait for the open operations to settle, or send less.",
+          );
+        }
+        if (!spendCommitted) throw committedFunds(room.free, a);
+      }
+      if (committedFee > 0n) {
+        if (!spendCommitted) throw feeNotFree(room);
+        if (committedFee > room.feeCredited) {
+          throw new HttpError(
+            409,
+            "not_available",
+            `The network fee needs ${room.feeShort} more of the chain's coin (base units) than is free, and only ${room.feeCredited} is on the wallet outside open operations`,
+            "Top up the wallet's coin, or wait for the open operations to settle.",
+          );
+        }
+      }
+      if (committed > 0n || committedFee > 0n) {
+        const mode = app.store.getSettings().tradingMode;
+        if (mode !== "live") {
+          throw new HttpError(
+            409,
+            "paper_mode",
+            "A paper withdrawal can't take money credited to strategies: it would leave the books without money the wallet still holds",
+            `Send at most the free ${room.free} (base units).`,
+          );
+        }
+      }
+      try {
+        const queued = queueWithdrawal(app.store, app.bus, w, {
+          asset: a,
+          amount: req.body.amount,
+          to: req.body.to,
+          mode: app.store.getSettings().tradingMode,
+          ...(req.body.idempotencyKey ? { idempotencyKey: req.body.idempotencyKey } : {}),
+          ...(req.body.groupId ? { groupId: req.body.groupId } : {}),
+          ...(committed > 0n ? { committed } : {}),
+          ...(committedFee > 0n ? { committedFee } : {}),
+          // What strategies' coin paid toward the fee reserve, refunded down to the fee paid once it is mined (settlement.ts). The coin
+          // past its free part pays the whole reserve when the free part covered it (committed = amount − (free − reserve)).
+          feeTake: {
+            reserve: room.feeReserve,
+            short: coin && room.feeShort === 0n ? (committed < room.feeReserve ? committed : room.feeReserve) : room.feeShort,
+          },
+          audit: { by: req.principal?.address ?? req.principal?.kind ?? "unknown", ip: req.ip },
+        });
+        return queued.id;
+      } catch (err) {
+        if (err instanceof CommittedShortError) throw new HttpError(409, "plan_changed", err.message, "Check the wallet's balances and try again.");
+        throw err;
+      }
     });
-    const e = app.store.getExecution(created.id)!;
-    if (created.repeated) return publicExecution(e);
+    const e = app.store.getExecution(created)!;
     void app.executor.tick();
     return publicExecution(e);
   });
@@ -408,6 +511,53 @@ export function registerTradingRoutes(r: ZodApi, app: App): void {
   );
 }
 
+/**
+ * What a withdrawal or a manual buy of `asset` may take from a wallet now: `free` (no strategy's credit, open buy or transfer claims
+ * it, never below zero) and `credited`, the wallet's open credits of it that the owner may take on top with the master password
+ * (ADR 0006), no more than the balance outside open operations holds. A withdrawal (`to` given) pays its network fee in the chain's
+ * coin: what the engine keeps for that fee comes out of the free coin, never out of strategies' money unless the owner takes it.
+ * `feeShort` is the part of the fee the free coin can't pay, `feeCredited` the strategies' coin that could (for the coin itself, the
+ * same as `credited`).
+ */
+async function roomOf(
+  app: App,
+  w: WalletRow,
+  asset: string,
+  to?: string,
+): Promise<{ free: bigint; credited: bigint; feeShort: bigint; feeCredited: bigint; feeReserve: bigint }> {
+  const rows = (await walletResiduals(app, w, [asset])).assets;
+  const part = (a: string) => {
+    const row = rows.find((r) => r.asset === a);
+    if (!row) return { raw: 0n, credited: 0n };
+    const raw = BigInt(row.free) > 0n ? BigInt(row.free) : 0n;
+    const outside = BigInt(row.balance) - BigInt(row.inFlight) - raw;
+    const claimed = BigInt(row.claimedByPots);
+    return { raw, credited: outside < 0n ? 0n : claimed < outside ? claimed : outside };
+  };
+  const own = part(asset);
+  const coin = asset === NATIVE ? own : part(NATIVE);
+  const reserve = to === undefined ? 0n : await transferFeeReserve(app, w, asset, to);
+  const feeShort = reserve > coin.raw ? reserve - coin.raw : 0n;
+  const free = asset === NATIVE ? (own.raw > reserve ? own.raw - reserve : 0n) : own.raw;
+  return { free, credited: own.credited, feeShort, feeCredited: coin.credited, feeReserve: reserve };
+}
+
+const feeNotFree = (room: { feeShort: bigint }): HttpError =>
+  new HttpError(
+    409,
+    "fee_not_free",
+    `The network fee needs ${room.feeShort} more of the chain's coin (base units) than is free on this wallet; the rest of the coin is credited to strategies`,
+    "Top up the wallet's coin, or (owner, live mode) confirm paying the fee from strategies' coin with the master password (spendCommitted).",
+  );
+
+const committedFunds = (free: bigint, asset: string): HttpError =>
+  new HttpError(
+    409,
+    "committed_funds",
+    `Only ${free} of ${asset} (base units) is free on this wallet; the rest is credited to strategies or owed to their lanes`,
+    "Send at most the free amount, or (owner, live mode) confirm taking the rest with the master password (spendCommitted).",
+  );
+
 export async function quoteView(
   app: App,
   w: WalletRow,
@@ -468,9 +618,10 @@ export type { ExecutionRow };
  * one go) every token it holds. A balance that can't be read is an error for the whole answer (503 balances_unavailable), never a
  * missing row or a zero: a busy RPC is not an empty wallet.
  */
-export async function walletBalances(app: App, w: WalletRow): Promise<z.infer<typeof Balance>[]> {
+export async function walletBalances(app: App, w: WalletRow, extra: readonly string[] = []): Promise<z.infer<typeof Balance>[]> {
   const d = app.chains.get(w.chain);
-  const assets = new Set<string>([NATIVE]);
+  // `extra`: assets the caller asks about that the wallet may hold without the engine knowing them (a token sent to it from outside).
+  const assets = new Set<string>([NATIVE, ...extra]);
   for (const s of app.store.strategiesOnWallet(w.id)) {
     // This wallet's chain only: a strategy with lanes has tokens on others, with wallets there.
     for (const t of basketTokens(app.store, s, w.chain)) assets.add(t);

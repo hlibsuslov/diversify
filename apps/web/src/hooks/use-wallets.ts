@@ -96,6 +96,8 @@ export function useWithdraw() {
       idempotencyKey?: string;
       groupId?: string;
       confirmNewAddress?: { password: string; saveAs?: string };
+      /** Take money credited to strategies (ADR 0006): the owner's master password. */
+      spendCommitted?: { password: string };
     }) => api.post<Execution>("/withdraw", { ...v, confirm: true }),
     onSuccess: (_d, v) => Promise.all([qc.invalidateQueries({ queryKey: qk.balances(v.walletId) }), qc.invalidateQueries({ queryKey: qk.executionsAll })]),
   });

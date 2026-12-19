@@ -50,26 +50,40 @@ export function typed(b: Balance, amount: string): Planned {
 
 /**
  * The most a token can send. Without an estimate (the RPC is down) the whole balance is offered: the engine still takes the
- * fee out of a native amount.
+ * fee out of a native amount. With the wallet's free amount known, no more than that: the rest is strategies' money (ADR 0006),
+ * which the owner takes only by typing it and confirming it on Review.
  */
-export const sendableOf = (b: Pick<Balance, "amount">, estimate: WithdrawEstimate | undefined): bigint => (estimate ? BigInt(estimate.max) : BigInt(b.amount));
+export function sendableOf(b: Pick<Balance, "amount">, estimate: WithdrawEstimate | undefined, free?: bigint): bigint {
+  const max = estimate ? BigInt(estimate.max) : BigInt(b.amount);
+  return free !== undefined && free < max ? free : max;
+}
+
+/** The part of a planned amount that is credited to strategies or owed to lanes: above the wallet's free amount. */
+export const committedOf = (amount: bigint, free: bigint | undefined): bigint => (free !== undefined && amount > free ? amount - free : 0n);
 
 /** The amount field's text: the share of what can be sent while a share is picked, else what was typed. */
-export function entryText(b: Balance, entry: Entry | undefined, estimate: WithdrawEstimate | undefined): string {
-  if (entry?.preset != null) return plain((sendableOf(b, estimate) * BigInt(entry.preset)) / 100n, b.decimals);
+export function entryText(b: Balance, entry: Entry | undefined, estimate: WithdrawEstimate | undefined, free?: bigint): string {
+  if (entry?.preset != null) return plain((sendableOf(b, estimate, free) * BigInt(entry.preset)) / 100n, b.decimals);
   return entry?.text ?? "";
 }
 
-/** Whether one token's amount can go to review, and if not, why. */
-export type RowStatus = "ready" | "empty" | "invalid" | "above" | "fee";
+/**
+ * Whether one token's amount can go to review, and if not, why. "committed": it takes strategies' money too, which Review asks the
+ * owner to confirm with the master password (live only: a paper withdrawal can't take it, "notFree").
+ */
+export type RowStatus = "ready" | "committed" | "empty" | "invalid" | "above" | "notFree" | "fee";
 
-export function rowStatus(b: Balance, planned: Planned, text: string, estimate: WithdrawEstimate | undefined): RowStatus {
+export function rowStatus(b: Balance, planned: Planned, text: string, estimate: WithdrawEstimate | undefined, free?: bigint, live = false): RowStatus {
   if (!text.trim()) return "empty";
   if (planned.amount <= 0n) return "invalid";
   if (planned.amount > BigInt(b.amount)) return "above";
   if (b.asset === NATIVE && estimate?.max === "0") return "fee";
+  if (committedOf(planned.amount, free) > 0n) return live ? "committed" : "notFree";
   return "ready";
 }
+
+/** A row that can go on to Review. */
+export const canGo = (status: RowStatus): boolean => status === "ready" || status === "committed";
 
 /** What the recipient gets: a native amount the fee doesn't fit beside is sent as the balance minus the fee, as the engine does. */
 export function receivedOf(p: Planned, nativeEstimate: WithdrawEstimate | undefined): bigint {

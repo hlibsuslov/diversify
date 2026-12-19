@@ -1,23 +1,22 @@
-import { CHAINS, NATIVE, normalizeAsset, type FundingSource } from "@diversify/shared";
+import { CHAINS, NATIVE, normalizeAsset, type FundingSource, type WalletResiduals } from "@diversify/shared";
 import type { App } from "../app.ts";
 import type { StrategyRow } from "../db/store.ts";
-import { laneClaims } from "../engine/lane-claims.ts";
 import { isRemoteLane, triggerAssetsOn } from "../engine/lanes.ts";
 import { basketTokens } from "../engine/planner.ts";
 import { redactSecrets } from "../lib/redact.ts";
 import { HttpError } from "./http.ts";
+import { walletResiduals } from "./residuals.ts";
+
+const errorText = (err: unknown): string => (err instanceof Error ? err.message : String(err));
 
 /**
- * What a strategy's wallet holds that no pot or open trade already claims: what a funding or a one-time run may spend.
+ * What a strategy's wallet holds that no pot or open operation already claims: what a funding or a one-time run may spend. The
+ * free amount is the wallet's residual (api/residuals.ts, the same one withdrawals and bridges read), less the gas reserve of the coin.
  */
-/** Trades that still hold their input on the wallet. */
-const UNFINISHED = ["pending", "quoted", "simulated", "signed", "submitted", "held"];
-
 export async function fundingSources(app: App, s: StrategyRow): Promise<FundingSource[]> {
   const w = app.store.getWallet(s.walletId);
   if (!w) throw new HttpError(404, "not_found", "Wallet not found");
   if (!w.hasKey && w.keySource !== "contract") throw new HttpError(409, "watch_only", "This wallet is watch-only: it can't trade");
-  const d = app.chains.get(w.chain);
   const buys = basketTokens(app.store, s, w.chain);
   const assets = new Set<string>([NATIVE]);
   const seen = app.store.db
@@ -26,69 +25,37 @@ export async function fundingSources(app: App, s: StrategyRow): Promise<FundingS
   for (const row of seen) assets.add(row.asset);
   // On another lane's chain the strategy's trigger list means that chain's stablecoins: the home chain's addresses are no assets there.
   for (const t of isRemoteLane(s) ? triggerAssetsOn(s, w.chain) : s.triggerAssets) if (t !== "*") assets.add(normalizeAsset(w.chain, t));
-  const lane = laneClaims(app.store, w.id);
-  const reservedOf = (asset: string): bigint => {
-    const credits = app.store.db.prepare("SELECT amount FROM credits WHERE wallet_id = ? AND asset = ? AND batch_id IS NULL").all(w.id, asset) as {
-      amount: string;
-    }[];
-    const trades = app.store.db
-      .prepare(`SELECT amount_in FROM executions WHERE wallet_id = ? AND asset_in = ? AND status IN (${UNFINISHED.map(() => "?").join(",")})`)
-      .all(w.id, asset, ...UNFINISHED) as { amount_in: string }[];
-    // Money a lane transfer speaks for, or held for one, is not free for a funding either.
-    let sum = lane.get(asset) ?? 0n;
-    for (const c of credits) sum += BigInt(c.amount);
-    for (const t of trades) sum += BigInt(t.amount_in);
-    if (asset === NATIVE) sum += BigInt(app.store.getSettings().gasReserve[w.chain] ?? CHAINS[w.chain].defaultGasReserve);
-    return sum;
-  };
-  const out: FundingSource[] = [];
-  const unread: string[] = [];
-  for (const asset of assets) {
-    if (buys.has(asset)) continue; // never re-spend what the strategy accumulates
-    try {
-      const balance = await d.getBalance(w.address, asset);
-      if (balance === 0n) continue;
-      const reserved = reservedOf(asset);
-      const available = balance > reserved ? balance - reserved : 0n;
-      out.push({
-        asset,
-        symbol: await app.catalog.symbol(w.chain, asset),
-        decimals: await app.catalog.decimals(w.chain, asset),
-        balance: balance.toString(),
-        reserved: reserved.toString(),
-        available: available.toString(),
-        availableUsd: available > 0n ? await app.prices.valueUsd(w.chain, asset, available).catch(() => null) : 0,
-      });
-    } catch (err) {
-      unread.push(redactSecrets(err instanceof Error ? err.message : String(err)));
-    }
-  }
-  // Never answer "nothing free" when the truth is "couldn't read": a busy RPC is not an empty wallet.
-  if (unread.length)
+  let rows: WalletResiduals["assets"];
+  try {
+    rows = (await walletResiduals(app, w, [...assets])).assets;
+  } catch (err) {
+    if (err instanceof HttpError) throw err;
     throw new HttpError(
       503,
       "balances_unavailable",
-      `Couldn't read the wallet's balances right now (${unread[0]!.slice(0, 120)}). Try again in a few seconds.`,
+      `Couldn't read the wallet's balances right now (${redactSecrets(errorText(err)).slice(0, 120)}). Try again in a few seconds.`,
     );
+  }
+  const gas = BigInt(app.store.getSettings().gasReserve[w.chain] ?? CHAINS[w.chain].defaultGasReserve);
+  const out: FundingSource[] = [];
+  for (const row of rows) {
+    if (!assets.has(row.asset) || buys.has(row.asset)) continue; // never re-spend what the strategy accumulates
+    const balance = BigInt(row.balance);
+    if (balance === 0n) continue;
+    const reserved = BigInt(row.claimedByPots) + BigInt(row.inFlight) + (row.asset === NATIVE ? gas : 0n);
+    const available = balance > reserved ? balance - reserved : 0n;
+    out.push({
+      asset: row.asset,
+      symbol: row.symbol,
+      decimals: row.decimals,
+      balance: row.balance,
+      reserved: reserved.toString(),
+      available: available.toString(),
+      availableUsd: available > 0n ? await app.prices.valueUsd(w.chain, row.asset, available).catch(() => null) : 0,
+    });
+  }
   return out.sort((a, b) => (b.availableUsd ?? 0) - (a.availableUsd ?? 0));
 }
 
-/**
- * Funding reads what is free on the wallet (balances over RPC) and then credits it. Two requests running side by side
- * would both read the same free balance and both credit it, so they take turns. The key is the wallet, not the
- * strategy: strategies on one wallet draw from the same balance.
- */
-const fundTurns = new Map<string, Promise<void>>();
-export async function walletTurn<T>(key: string, fn: () => Promise<T>): Promise<T> {
-  const run = (fundTurns.get(key) ?? Promise.resolve()).then(fn);
-  const settled = run.then(
-    () => undefined,
-    () => undefined,
-  );
-  fundTurns.set(key, settled);
-  try {
-    return await run;
-  } finally {
-    if (fundTurns.get(key) === settled) fundTurns.delete(key);
-  }
-}
+// Funding reads the free balance and then credits it: it takes the wallet's turn (lib/wallet-turn.ts).
+export { walletTurn } from "../lib/wallet-turn.ts";

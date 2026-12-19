@@ -3,6 +3,7 @@ import type { ExecutionStatus } from "@diversify/shared";
 import type { Store, StrategyRow } from "../db/store.ts";
 import { transitionBridgeOp } from "../db/bridge-store.ts";
 import { settleUnspent } from "./settlement.ts";
+import { UNRESOLVED_WITHDRAWAL } from "./withdrawals.ts";
 
 /**
  * Closing a strategy, without losing a cent or a line of history:
@@ -34,6 +35,19 @@ interface LegRow {
 }
 
 /** Lane transfers of the strategy that have not ended: money is on its way (or the owner has to say where it is). */
+/** Withdrawals not settled yet that took this strategy's credits (ADR 0006): if nothing is sent, the money comes back to its pot. */
+function openWithdrawals(store: Store, strategyId: string): number {
+  return Number(
+    (
+      store.db
+        .prepare(
+          `SELECT COUNT(*) n FROM credits c JOIN executions e ON c.batch_id = 'withdraw:' || e.id WHERE c.strategy_id = ? AND (e.status IN ('pending', 'quoted', 'simulated', 'signed', 'submitted', 'held') OR (${UNRESOLVED_WITHDRAWAL}))`,
+        )
+        .get(strategyId) as { n: number }
+    ).n,
+  );
+}
+
 function openLaneOps(store: Store, strategyId: string): number {
   return Number(
     (
@@ -63,7 +77,8 @@ function legs(store: Store, strategyId: string, statuses: ExecutionStatus[], pot
 
 /** The lifecycle as shown: draft vs paused needs the history, closing vs settlement_pending the buys still settling. */
 export function lifecycleOf(store: Store, s: StrategyRow): StrategyLifecycle {
-  if (s.lifecycle === "closing") return legs(store, s.id, UNSETTLED, false).length || openLaneOps(store, s.id) ? "settlement_pending" : "closing";
+  if (s.lifecycle === "closing")
+    return legs(store, s.id, UNSETTLED, false).length || openLaneOps(store, s.id) || openWithdrawals(store, s.id) ? "settlement_pending" : "closing";
   if (s.lifecycle === "paused" && !store.strategyHasHistory(s.id)) return "draft";
   return s.lifecycle;
 }
@@ -228,7 +243,7 @@ function finishIfSettled(store: Store, id: string): StrategyLifecycle {
   if (!s || s.lifecycle !== "closing") return s ? lifecycleOf(store, s) : "archived";
   const plan = ClosePotAction.safeParse(store.closePlanOf(id));
   movePot(store, s, plan.success ? plan.data : { action: "release" });
-  if (legs(store, id, [...UNSETTLED, ...CANCELLABLE], false).length || openLaneOps(store, id)) return "settlement_pending";
+  if (legs(store, id, [...UNSETTLED, ...CANCELLABLE], false).length || openLaneOps(store, id) || openWithdrawals(store, id)) return "settlement_pending";
   store.setStrategyLifecycle(id, "archived");
   return "archived";
 }
@@ -253,6 +268,13 @@ export function archiveStrategy(store: Store, s: StrategyRow): void {
   }
   if (legs(store, s.id, [...UNSETTLED, ...CANCELLABLE], false).length) {
     throw new CloseError("unsettled_buys", "Buys of this strategy are still in flight", "Close it with close_strategy; it is archived once they settle.");
+  }
+  if (openWithdrawals(store, s.id)) {
+    throw new CloseError(
+      "unsettled_withdrawal",
+      "A withdrawal that took this strategy's money is still under way",
+      "Close it with close_strategy; it is archived once the withdrawal has settled.",
+    );
   }
   if (openLaneOps(store, s.id)) {
     throw new CloseError(

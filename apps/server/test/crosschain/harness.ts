@@ -7,6 +7,7 @@ import { Store, type WalletRow } from "../../src/db/store.ts";
 import { BridgeEngine } from "../../src/engine/bridge.ts";
 import { CctpAdapter } from "../../src/engine/bridge-cctp.ts";
 import { EventBus } from "../../src/engine/events.ts";
+import { laneClaims } from "../../src/engine/lane-claims.ts";
 import { AMOUNT, DST_KEY, DST_WALLET, SRC_KEY, SRC_WALLET, TABLE, burnMessage } from "./helpers.ts";
 
 /**
@@ -169,7 +170,8 @@ export function world(opts: { enabled?: boolean; live?: boolean; table?: boolean
       bus,
       config,
       adapter,
-      freeBalance: async () => free.amount,
+      // As the app works it out: what no pot claims, less what open bridges set aside (engine/lane-claims.ts).
+      freeBalance: async (wl, asset) => free.amount - (laneClaims(store, wl.id).get(asset) ?? 0n),
       executor: executor as never,
       now: () => clock.now,
     });
