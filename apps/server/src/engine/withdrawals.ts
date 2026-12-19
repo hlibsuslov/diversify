@@ -26,6 +26,25 @@ export function committedOf(e: { kind: string; params: Record<string, unknown> }
   return c && typeof c.amount === "string" ? c : null;
 }
 
+/**
+ * SQL condition on an `executions` row `e`: a withdrawal that took strategies' credits, ended without being confirmed, and still holds
+ * them because nobody knows whether its transfer went (it was given up as expired, or it landed but isn't confirmed). Until the
+ * owner resolves it (a reconciliation repair with expiredVerified, engine/reconcile.ts) its money is neither the strategies' nor free.
+ */
+export const UNRESOLVED_WITHDRAWAL = `e.kind = 'withdraw' AND e.status IN ('failed', 'skipped', 'cancelled')
+  AND EXISTS (SELECT 1 FROM credits t WHERE t.batch_id = 'withdraw:' || e.id)
+  AND NOT EXISTS (SELECT 1 FROM credits r WHERE r.source_execution_id = 'withdraw-return:' || e.id)`;
+
+/** The unresolved withdrawals of a wallet (see UNRESOLVED_WITHDRAWAL): what each one may still have sent. */
+export function unresolvedWithdrawals(store: Store, walletId: string): { id: string; asset: string; amount: bigint }[] {
+  const rows = store.db.prepare(`SELECT e.id, e.asset_in, e.amount_in FROM executions e WHERE e.wallet_id = ? AND ${UNRESOLVED_WITHDRAWAL}`).all(walletId) as {
+    id: string;
+    asset_in: string;
+    amount_in: string;
+  }[];
+  return rows.map((r) => ({ id: r.id, asset: r.asset_in, amount: BigInt(r.amount_in) }));
+}
+
 export class CommittedShortError extends Error {}
 
 /** The withdrawal an idempotency key already created on this wallet, if any. */

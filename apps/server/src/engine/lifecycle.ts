@@ -40,7 +40,7 @@ function openWithdrawals(store: Store, strategyId: string): number {
     (
       store.db
         .prepare(
-          "SELECT COUNT(*) n FROM credits c JOIN executions e ON c.batch_id = 'withdraw:' || e.id WHERE c.strategy_id = ? AND e.status IN ('pending', 'quoted', 'simulated', 'signed', 'submitted', 'held')",
+          `SELECT COUNT(*) n FROM credits c JOIN executions e ON c.batch_id = 'withdraw:' || e.id WHERE c.strategy_id = ? AND (e.status IN ('pending', 'quoted', 'simulated', 'signed', 'submitted', 'held') OR (${UNRESOLVED_WITHDRAWAL}))`,
         )
         .get(strategyId) as { n: number }
     ).n,

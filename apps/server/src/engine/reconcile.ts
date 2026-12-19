@@ -4,6 +4,7 @@ import type { ExecutionRow, Store } from "../db/store.ts";
 import type { EventBus } from "./events.ts";
 import { isStable } from "./prices.ts";
 import { isPotFunded, potAmount, settleUnspent, spendState, unbackedAmount } from "./settlement.ts";
+import { committedOf, UNRESOLVED_WITHDRAWAL } from "./withdrawals.ts";
 import { splitAmount } from "./allocator.ts";
 import { redactSecrets } from "../lib/redact.ts";
 
@@ -264,6 +265,19 @@ export function reconcileStrategy(store: Store, strategyId: string): StrategyRec
     }
   }
 
+  // A withdrawal that took this strategy's credits and ended unconfirmed without giving them back (ADR 0006): repaired like a buy,
+  // with expiredVerified when its transfer was given up as expired. It spans the strategies it took from; a repair settles it once.
+  const withdrawals = store.db
+    .prepare(`SELECT DISTINCT e.id FROM executions e JOIN credits c ON c.batch_id = 'withdraw:' || e.id WHERE c.strategy_id = ? AND ${UNRESOLVED_WITHDRAWAL}`)
+    .all(strategyId) as { id: string }[];
+  for (const { id } of withdrawals) {
+    const e = store.getExecution(id)!;
+    const spend = spendState(e);
+    const a = { ...audit(store, e), strategyId, planned: committedOf(e)?.amount ?? "0", returned: "0", unbacked: "0", inFlight: "0", orphaned: "0" };
+    if (spend.kind === "uncertain") uncertain.push({ ...a, uncertain: spend.reason });
+    else if (spend.amount === 0n) orphans.push({ ...a, uncertain: null, orphaned: a.planned });
+  }
+
   // What each batch consumed and did not hand to a buy: the stablecoin share kept as cash, worked out exactly as the batch split it.
   const batches = store.db.prepare("SELECT id FROM batches WHERE strategy_id = ?").all(strategyId) as { id: string }[];
   for (const { id } of batches) {
@@ -419,7 +433,10 @@ export function repairOrphans(
   if (opts.dryRun) return { dryRun: true, items, skipped, applied: 0 };
   let applied = 0;
   const done: RepairItem[] = [];
+  const once = new Set<string>();
   for (const item of items) {
+    if (once.has(item.executionId)) continue;
+    once.add(item.executionId);
     const result = store.transaction(() => {
       const e = store.getExecution(item.executionId);
       if (!e) return "the buy no longer exists";

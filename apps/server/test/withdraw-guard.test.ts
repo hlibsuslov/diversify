@@ -3,13 +3,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { FastifyInstance } from "fastify";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { NATIVE, type Execution, type Strategy, type Wallet } from "@diversify/shared";
+import { NATIVE, REPAIR_CONFIRMATION, type Execution, type RepairResult, type Strategy, type Wallet } from "@diversify/shared";
 import { buildServer } from "../src/api/http.ts";
 import { createApp, type App } from "../src/app.ts";
 import { MOCK_TOKENS } from "../src/chains/mock/driver.ts";
 import { loadConfig } from "../src/config.ts";
 import { archiveStrategy } from "../src/engine/lifecycle.ts";
 import { reconcileStrategy } from "../src/engine/reconcile.ts";
+import { settleUnspent } from "../src/engine/settlement.ts";
 
 // ADR 0006: a withdrawal takes only a wallet's free balance; money credited to strategies or owed to lanes needs the owner's
 // session, the master password and an explicit confirmation, and goes back to the strategies if nothing was sent.
@@ -233,6 +234,42 @@ describe("POST /api/withdraw takes only the free balance", () => {
     await call<Execution>("POST", "/api/withdraw", body(USD(5), { spendCommitted: { password: PASSWORD } }));
     for (const c of app.store.openCredits(s.id)) app.store.consumeCredits([c.id], `ignored:${c.id}`);
     expect(() => archiveStrategy(app.store, app.store.getStrategy(s.id)!)).toThrow(/withdrawal/i);
+  });
+
+  it("given up as expired: its money stays reserved, the strategy waits, and the owner's verified repair returns it once", async () => {
+    live();
+    const res = await call<Execution>("POST", "/api/withdraw", body(USD(5), { spendCommitted: { password: PASSWORD } }));
+    // As the executor gives up a transfer whose signature the node no longer knows: failed, settled in the same write.
+    const expired = app.store.transaction(() => {
+      const e = app.store.updateExecution(res.body.id, {
+        status: "failed",
+        error: "Transaction expired before inclusion",
+        txs: [{ label: "transfer", state: "expired", signed: { hash: "0xdead", raw: "", validity: {} } }],
+      });
+      expect(settleUnspent(app.store, e, "expired")).toMatchObject({ returned: 0n });
+      return e;
+    });
+    // The 5 may still be on the wallet, but they may also have left: none of it is free, with or without an API key.
+    expect((await call<Err>("POST", "/api/withdraw", body(1n))).body.error).toBe("committed_funds");
+    for (const c of app.store.openCredits(s.id)) app.store.consumeCredits([c.id], `ignored:${c.id}`);
+    expect(() => archiveStrategy(app.store, app.store.getStrategy(s.id)!)).toThrow(/withdrawal/i);
+    app.store.db.prepare("UPDATE credits SET batch_id = NULL WHERE batch_id LIKE 'ignored:%'").run();
+
+    const plan = await call<RepairResult>("GET", "/api/diagnostics/reconciliation/repair-plan");
+    expect(plan.body.skipped).toEqual([{ executionId: expired.id, reason: expect.stringMatching(/expiredVerified/) }]);
+    const repair = (verified: boolean) =>
+      call<RepairResult>("POST", "/api/diagnostics/reconciliation/repair", {
+        executionIds: [expired.id],
+        ...(verified ? { expiredVerified: [expired.id] } : {}),
+        confirm: REPAIR_CONFIRMATION,
+      });
+    expect((await repair(false)).body.applied).toBe(0);
+    expect((await repair(true)).body).toMatchObject({ applied: 1, items: [{ executionId: expired.id, amount: USD(1).toString() }] });
+    expect((await repair(true)).body.applied).toBe(0);
+    expect(openSum()).toBe(USD(6));
+    expect(app.store.listEvents({ type: "withdraw.returned", limit: 5 })).toHaveLength(1);
+    // Resolved: the 4 are free again.
+    expect((await call("POST", "/api/withdraw", body(USD(4)))).status).toBe(200);
   });
 
   it("a manual buy spends only the free balance too", async () => {

@@ -147,5 +147,12 @@ function settleWithdrawal(store: Store, e: ExecutionRow, opts: { expiredVerified
       }
     }
   }
+  // Audited in the same write as the credits it gives back.
+  store.insertEvent("warn", "withdraw.returned", `Withdrawal ${e.id} sent nothing: ${committed.amount} of ${e.assetIn} credited back to the strategies`, {
+    executionId: e.id,
+    walletId: e.walletId,
+    asset: e.assetIn,
+    committed: committed.amount,
+  });
   return { returned: BigInt(committed.amount) };
 }
