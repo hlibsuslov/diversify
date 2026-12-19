@@ -319,8 +319,8 @@ describe("a wallet that is a lane of another strategy", () => {
 
   // Known gap, an open question for the owner (docs/design/wallet-model.md, "A shared wallet and lanes disagree"): the lane check
   // runs only against strategies that already have lanes, so a shared wallet can gain them later, and then the other strategy on it
-  // can no longer be saved. `fails` keeps the reproduction here; it turns red once the server decides what such a wallet is.
-  it.fails("a shared wallet that later gets lanes: the other strategy on it can still be saved", async () => {
+  // can no longer be saved. This pins today's behaviour: the fix changes these expectations on purpose.
+  it("documents bug: a shared wallet that later gets lanes refuses every save of the other strategy on it (409 lane_wallet_taken)", async () => {
     await withSeed(rig);
     const eth = await deriveWallet(rig, "ethereum");
     const one = await makeBasket(rig, "ethereum", [{ token: ETH_TOKEN, weightBps: 10_000 }], "One");
@@ -337,8 +337,8 @@ describe("a wallet that is a lane of another strategy", () => {
     };
     expect((await rig.call("PUT", `/api/baskets/${one.id}`, onTwoChains)).status).toBe(200);
     const renamed = await rig.call<{ error?: string }>("PUT", `/api/strategies/${second.id}`, strategyBody(eth.id, two.id, { name: "Renamed" }));
-    expect(renamed.body.error).toBeUndefined();
-    expect(renamed.status).toBe(200);
+    expect(renamed.status).toBe(409);
+    expect(renamed.body.error).toBe("lane_wallet_taken");
   });
 });
 

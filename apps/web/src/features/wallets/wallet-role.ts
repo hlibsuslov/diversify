@@ -1,4 +1,5 @@
 import type { Strategy, Wallet } from "@diversify/shared";
+import { usesWallet } from "./wallet-groups";
 
 /** What a wallet is for, as the card names it. One value, picked by the order below. */
 export type WalletRole = "primary" | "vault" | "archived" | "strategy" | "watch" | "unassigned";
@@ -26,7 +27,6 @@ export function walletRole({ wallet, strategies, archived, isPrimary }: RoleInpu
 }
 
 /** Strategies of `wallet` in `list`, as its deposit wallet or one of its lanes, for the card's "linked strategies" line. */
-export const strategiesOf = (list: readonly Strategy[], walletId: string): Strategy[] =>
-  list.filter((s) => s.walletId === walletId || s.lanes.some((l) => l.walletId === walletId));
+export const strategiesOf = (list: readonly Strategy[], walletId: string): Strategy[] => list.filter((s) => usesWallet(s, walletId));
 
 export const walletCardId = (walletId: string) => `wallet-card-${walletId}`;

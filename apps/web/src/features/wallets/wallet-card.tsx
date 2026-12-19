@@ -215,6 +215,9 @@ export function WalletCard({
   const roleMeta = ROLE[role];
   const canReceive = wallet.role === "deposit" && wallet.keySource !== "watch";
   const listed = strategies.length > 0 || lanes.length > 0 ? strategies : archived;
+  // A lane wallet holds its strategy's pot on that chain and what is owed to its other lanes: nothing offers to empty it, and it
+  // is not where a closed strategy's money returns.
+  const isLane = lanes.length > 0;
 
   function togglePause() {
     const enabled = !wallet.enabled;
@@ -259,7 +262,7 @@ export function WalletCard({
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="min-w-52">
-              {wallet.hasKey && (
+              {wallet.hasKey && !isLane && (
                 <DropdownMenuItem onSelect={() => onSendAll(wallet)}>
                   <ArrowUpFromLineIcon /> {t("wallets.card.sendAll")}
                 </DropdownMenuItem>
@@ -274,7 +277,7 @@ export function WalletCard({
                   <CoinsIcon /> {t("wallets.reclaim.menu")}
                 </DropdownMenuItem>
               )}
-              {!isPrimary && wallet.hasKey && wallet.role !== "vault" && (
+              {!isPrimary && !isLane && wallet.hasKey && wallet.role !== "vault" && (
                 // Where a closed strategy's money is returned to on this chain: the owner's choice, never set by itself.
                 <DropdownMenuItem
                   onSelect={() =>

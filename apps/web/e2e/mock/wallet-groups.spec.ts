@@ -312,7 +312,7 @@ test("attach: a strategy with history keeps its address; a new strategy can star
   });
 });
 
-test("a strategy with a basket on several chains: its wallet on each chain is listed under it, never as unassigned or to sweep", async ({ page }) => {
+test("a strategy with a basket on several chains: its wallet on each chain is listed under it, never offered to empty", async ({ page }) => {
   const LANES = "Gold and Visa across chains";
   await page.goto("/wallets");
   await expect(card(page, "strategies", LANES)).toHaveCount(3);
@@ -324,11 +324,17 @@ test("a strategy with a basket on several chains: its wallet on each chain is li
   await expect(bsc.getByText(t("wallets.card.unusedNote"))).toHaveCount(0);
 
   const manage = bsc.getByRole("button", { name: t("wallets.card.actions", { label: LANES }) });
+  // It holds the strategy's pot there and what is owed to its other lanes: no Attach, no Send all, not a primary for returns.
   await manage.click();
+  await expect(page.getByRole("menuitem", { name: t("wallets.card.rename") })).toBeVisible();
   await expect(page.getByRole("menuitem", { name: t("wallets.card.attach") })).toHaveCount(0);
-  await page.getByRole("menuitem", { name: t("wallets.card.sendAll") }).click();
-  // Send all from a strategy's own wallet is a plain send, not a sweep of spare money.
+  await expect(page.getByRole("menuitem", { name: t("wallets.card.sendAll") })).toHaveCount(0);
+  await expect(page.getByRole("menuitem", { name: t("wallets.card.setPrimary") })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+
+  // A plain Send stays, and says whose pot it takes from.
+  await bsc.getByRole("button", { name: t("wallets.card.sendAria", { label: LANES }) }).click();
   const dialog = page.getByRole("dialog", { name: t("wallets.transfer.title", { label: LANES }) });
-  await expect(dialog).toBeVisible();
+  await expect(dialog.getByText(t("wallets.transfer.lanePotNote", { name: LANES }))).toBeVisible();
   await expect(dialog.getByText(t("wallets.transfer.sweepNote"))).toHaveCount(0);
 });

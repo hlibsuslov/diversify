@@ -1,6 +1,6 @@
 import type { Strategy, Wallet } from "@diversify/shared";
 import { describe, expect, it } from "vitest";
-import { groupWallets } from "../src/features/wallets/wallet-groups.ts";
+import { groupWallets, usesWallet } from "../src/features/wallets/wallet-groups.ts";
 
 const wallet = (id: string, chain: Wallet["chain"], over: Partial<Wallet> = {}): Wallet => ({
   id,
@@ -50,5 +50,33 @@ describe("groupWallets", () => {
     const bscGroup = groups.strategies.find((g) => g.wallet.id === "bsc");
     expect(bscGroup).toMatchObject({ strategies: [onBsc], lanes: [multi] });
     expect(groups.strategies.find((g) => g.wallet.id === "eth")).toMatchObject({ strategies: [multi, shared], lanes: [] });
+  });
+
+  it("a closed strategy's wallets, its lanes too, are listed as its own, never as unassigned", () => {
+    const closed = { ...multi, lifecycle: "archived" } as Strategy;
+    const groups = groupWallets([eth, bsc, sol, spare], [], [closed]);
+    expect(groups.unassigned.map((w) => w.id)).toEqual(["spare"]);
+    expect(groups.strategies).toEqual([]);
+    expect(groups.closed.map((g) => g.wallet.id)).toEqual(["eth", "bsc", "sol"]);
+    expect(groups.closed.find((g) => g.wallet.id === "bsc")).toMatchObject({ strategies: [], lanes: [closed] });
+  });
+
+  it("a wallet an open strategy uses stays under it, whatever closed strategies also used it", () => {
+    const closed = strategy("Old", "eth");
+    const groups = groupWallets([eth], [multi], [closed]);
+    expect(groups.strategies.map((g) => g.wallet.id)).toEqual(["eth"]);
+    expect(groups.closed).toEqual([]);
+  });
+
+  it("a keyless wallet no strategy uses is watch-only; one a strategy uses is that strategy's", () => {
+    const watch = wallet("watch", "bsc", { keySource: "watch", hasKey: false });
+    expect(groupWallets([watch], []).watch.map((w) => w.id)).toEqual(["watch"]);
+    const onWatch = strategy("OnWatch", "watch");
+    expect(groupWallets([watch], [onWatch]).strategies).toMatchObject([{ wallet: { id: "watch" }, strategies: [onWatch], lanes: [] }]);
+  });
+
+  it("usesWallet: a strategy uses its deposit wallet and every lane wallet, nothing else", () => {
+    expect(["eth", "bsc", "sol", "spare"].map((id) => usesWallet(multi, id))).toEqual([true, true, true, false]);
+    expect(usesWallet(strategy("Plain", "spare"), "spare")).toBe(true);
   });
 });

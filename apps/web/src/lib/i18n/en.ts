@@ -2299,6 +2299,8 @@ export const en = {
       unassignedDesc:
         "No strategy uses these addresses, so money here is not invested. Attach one to a strategy, or sweep its funds to a strategy wallet or a saved address.",
       showEmpty: "Show {count} empty address | Show {count} empty addresses",
+      closed: "Closed strategies",
+      closedDesc: "Addresses of closed strategies, kept with their history.",
       watch: "Watch-only",
       watchDesc: "Only observed: no key is stored, so nothing is traded or sent from them.",
       vaults: "Vaults",
@@ -2373,6 +2375,7 @@ export const en = {
       retryThis: "Retry this one",
       someNotQueued: "Not every transfer was queued.",
       sweepNote: "Moves what this address holds to a strategy's wallet or a saved address.",
+      lanePotNote: "The pot of {name} is on this wallet: what you send leaves the strategy.",
       stepsLabel: "Steps of the transfer",
       stepFrom: "From",
       stepReview: "Review",

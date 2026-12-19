@@ -11,6 +11,7 @@ import { ErrorState } from "@/components/common/states";
 import { GasStatus, WalletAddress } from "@/features/strategies/address-bits";
 import { PayHint } from "@/features/strategies/pay-hint";
 import { chainShortName } from "@/features/wallets/chain-names";
+import { usesWallet } from "@/features/wallets/wallet-groups";
 import { useStrategies } from "@/hooks/use-strategies";
 import { useWallets } from "@/hooks/use-wallets";
 import { ORDERED_CHAIN_KEYS } from "@/lib/chains";
@@ -27,7 +28,7 @@ function addressRows(wallets: Wallet[], strategies: Strategy[]): Row[] {
   const order = (w: Wallet) => ORDERED_CHAIN_KEYS.indexOf(w.chain);
   return wallets
     .filter((w) => w.role === "deposit" && w.enabled && CHAINS[w.chain].kind !== "mock")
-    .map((wallet) => ({ wallet, strategies: strategies.filter((s) => s.walletId === wallet.id) }))
+    .map((wallet) => ({ wallet, strategies: strategies.filter((s) => usesWallet(s, wallet.id)) }))
     .sort((a, b) => Number(a.strategies.length === 0) - Number(b.strategies.length === 0) || order(a.wallet) - order(b.wallet));
 }
 
@@ -85,7 +86,8 @@ function AddressRow({ row }: { row: Row }) {
         note={
           idle ? (
             <p className="text-center text-sm text-muted-foreground">{t(idle === "none" ? "home.addresses.unusedNote" : "home.addresses.pausedNote")}</p>
-          ) : alone ? (
+          ) : alone && alone.walletId === wallet.id ? (
+            // A lane wallet credits only stablecoins: the strategy's own pay-with list is for its deposit wallet.
             <PayHint chain={wallet.chain} assets={alone.triggerAssets} className="text-center" />
           ) : undefined
         }
