@@ -55,6 +55,9 @@ The code never leads: it is the last, smallest thing in the details, and absent 
 Each code keeps `title` (plain, ≤ 6 words), `meaning` (the one-line cause), `action` (the fix), `retryable`, and gains:
 
 - `family`: what kind of trouble, for the icon (below);
+- `next`: what happens next in the owner's terms: `retries` (the engine sorts it out), `stopped` (this attempt is over),
+  `needs_you`. Not the engine's `retryable` flag: a locked vault is retried, yet only the owner unlocks it. An attempt that has
+  ended (failed, skipped, cancelled) whose code would retry reads as `stopped`;
 - `fixIn`: where the owner fixes it (`rpc`, `connections`, `cross_chain`, `trading_mode`, `strategy`, `basket`, `wallets`,
   `vault`) or null when there is nothing to change.
 
@@ -79,7 +82,7 @@ A unit test keeps every code complete (title of ≤ 6 words, cause, fix, family)
 | `provider` an outside service down | PRV-002/004 | `CloudOff` |
 | `unknown` | GEN-000 | `CircleHelp` |
 
-Tone: an error that retries by itself is muted (amber when the row failed); one that waits for the owner is red.
+Tone: amber while the engine sorts it out; red when it stopped or waits for the owner; grey when the thing only waits.
 
 ### Grouping
 

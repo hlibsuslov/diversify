@@ -23,8 +23,10 @@ import { READ_ONLY, ToolError, defineTool, idField, limitField, type Tool } from
 
 const pct = (bps: number | null) => (bps === null ? "n/a" : `${(bps / 100).toFixed(2)}%`);
 
+const NEXT_TEXT = { retries: ", the engine retries by itself", stopped: ", this attempt is over", needs_you: ", waits for the owner" } as const;
+
 export function errorCodeText(info: ErrorCodeInfo): string {
-  return `${info.title} (${info.code}; ${info.kind}, ${info.stage}${info.retryable ? ", the engine retries by itself" : ""}): ${info.meaning} What to do: ${info.action}`;
+  return `${info.title} (${info.code}; ${info.kind}, ${info.stage}${NEXT_TEXT[info.next]}): ${info.meaning} What to do: ${info.action}`;
 }
 
 const TraceLegView = z.object({

@@ -123,6 +123,7 @@ export function legOccurrences(legs: readonly TraceLeg[]) {
       code: ex.dvfCode !== undefined ? ex.dvfCode : errorCodeOf(ex.error, ex.errorCode),
       at: ex.updatedAt,
       detail: ex.error,
+      over: ended(ex.status),
     }));
 }
 

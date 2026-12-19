@@ -1,7 +1,7 @@
-import { useRef, useState, type PointerEvent, type ReactNode } from "react";
+import { useRef, useState, type PointerEvent, type ReactNode, type RefObject } from "react";
 import { Link, useLocation } from "react-router";
 import { CircleSlashIcon, HandIcon, RotateCwIcon } from "lucide-react";
-import { errorCodeInfo, groupErrors, UNKNOWN_ERROR_CODE, type ChainKey, type ErrorOccurrence } from "@diversify/shared";
+import { errorCodeInfo, groupErrors, UNKNOWN_ERROR_CODE, type ChainKey, type ErrorNext, type ErrorOccurrence } from "@diversify/shared";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { CopyButton } from "@/components/common/copy-button";
@@ -37,9 +37,11 @@ export interface ErrorNoticeProps {
   className?: string;
 }
 
-/** What the engine does about it: tries again, has given this attempt up, or waits for the owner. */
-type Next = "retries" | "over" | "needsYou";
-export const nextOf = (retryable: boolean, over: boolean): Next => (!retryable ? "needsYou" : over ? "over" : "retries");
+/** What comes next for this one: the catalog's word, except that an attempt that has ended is not retried any more. */
+export const nextOf = (next: ErrorNext, over: boolean): ErrorNext => (over && next === "retries" ? "stopped" : next);
+
+/** The title's colour: amber while it sorts itself out, red when it stopped or waits for the owner. */
+const colorOf = (next: ErrorNext, tone: "auto" | "muted") => (tone === "muted" ? "text-muted-foreground" : next === "retries" ? "text-warning" : "text-danger");
 
 /**
  * One failure as the owner reads it: an icon for the kind of trouble and a plain title. Hover (or tap, or focus) shows the cause
@@ -65,11 +67,12 @@ export function ErrorNotice({
   const Icon = FAMILY_ICON[info.family];
   // An error no rule knows says more in its own words than "Unrecognised error".
   const title = info.code === UNKNOWN_ERROR_CODE && details[0] ? details[0] : text.title;
-  const color = tone === "muted" ? "text-muted-foreground" : info.retryable ? "text-warning" : "text-danger";
 
   const [open, setOpen] = useState(false);
   const [sheet, setSheet] = useState(false);
-  const next = nextOf(info.retryable, over);
+  const next = nextOf(info.next, over);
+  const color = colorOf(next, tone);
+  const trigger = useRef<HTMLButtonElement>(null);
   const hovering = useRef(false);
   // Opened by the pointer resting on it: closing must not move the focus to the trigger either.
   const byHover = useRef(false);
@@ -114,7 +117,9 @@ export function ErrorNotice({
           <button
             type="button"
             data-testid="error-notice"
+            ref={trigger}
             data-code={info.code}
+            data-next={next}
             aria-label={variant === "icon" ? title : undefined}
             onPointerEnter={enter}
             onPointerLeave={leave}
@@ -164,6 +169,7 @@ export function ErrorNotice({
             hovering.current = false;
           }}
           data-testid="error-popover"
+          aria-label={text.title}
         >
           <p className="flex items-start gap-2 font-medium">
             <Icon className={cn("mt-0.5 size-4 shrink-0", color)} aria-hidden="true" />
@@ -192,6 +198,8 @@ export function ErrorNotice({
         onOpenChange={setSheet}
         code={info.code}
         next={next}
+        color={color}
+        returnFocus={trigger}
         details={details}
         count={count}
         chains={chains}
@@ -204,15 +212,15 @@ export function ErrorNotice({
 
 const NEXT = {
   retries: { icon: RotateCwIcon, label: "help.errors.retries", text: "help.errors.nextRetry" },
-  over: { icon: CircleSlashIcon, label: "help.errors.over", text: "help.errors.nextOver" },
-  needsYou: { icon: HandIcon, label: "help.errors.needsYou", text: "help.errors.nextWait" },
+  stopped: { icon: CircleSlashIcon, label: "help.errors.over", text: "help.errors.nextOver" },
+  needs_you: { icon: HandIcon, label: "help.errors.needsYou", text: "help.errors.nextWait" },
 } as const;
 
-function Retries({ next }: { next: Next }) {
+function Retries({ next }: { next: ErrorNext }) {
   const t = useT();
   const Icon = NEXT[next].icon;
   return (
-    <span className={cn("inline-flex items-center gap-1 text-xs", next === "needsYou" ? "font-medium text-foreground" : "text-muted-foreground")}>
+    <span className={cn("inline-flex items-center gap-1 text-xs", next === "needs_you" ? "font-medium text-foreground" : "text-muted-foreground")}>
       <Icon className="size-3" aria-hidden="true" />
       {t(NEXT[next].label)}
     </span>
@@ -234,6 +242,8 @@ function ErrorDetails({
   onOpenChange,
   code,
   next,
+  color,
+  returnFocus,
   details,
   count,
   chains,
@@ -243,7 +253,10 @@ function ErrorDetails({
   open: boolean;
   onOpenChange: (open: boolean) => void;
   code: string;
-  next: Next;
+  next: ErrorNext;
+  color: string;
+  /** Where the focus goes back when it closes: the notice, also when Details was opened from a popover that is gone. */
+  returnFocus: RefObject<HTMLButtonElement | null>;
   details: readonly string[];
   count: number;
   chains: readonly ChainKey[];
@@ -266,10 +279,11 @@ function ErrorDetails({
     <Modal
       open={open}
       onOpenChange={onOpenChange}
+      returnFocus={returnFocus}
       size="sm"
       title={
         <span className="flex items-start gap-2">
-          <Icon className={cn("mt-1 size-4 shrink-0", info.retryable ? "text-warning" : "text-danger")} aria-hidden="true" />
+          <Icon className={cn("mt-1 size-4 shrink-0", color)} aria-hidden="true" />
           {text.title}
         </span>
       }
@@ -332,13 +346,11 @@ function ErrorDetails({
 export function ErrorGroups({
   items,
   limit = 3,
-  over = false,
   className,
 }: {
-  items: readonly ErrorOccurrence<ChainKey>[];
+  /** `over`: that attempt has ended; a group has stopped only when every attempt behind it has. */
+  items: readonly (ErrorOccurrence<ChainKey> & { over?: boolean })[];
   limit?: number;
-  /** Every attempt behind them has ended. */
-  over?: boolean;
   className?: string;
 }) {
   const t = useT();
@@ -350,7 +362,15 @@ export function ErrorGroups({
     <ul className={cn("flex flex-col gap-1 text-sm", className)} data-testid="error-groups">
       {shown.map((g) => (
         <li key={g.code} className="min-w-0">
-          <ErrorNotice code={g.code} details={g.details} count={g.count} chains={g.chains} firstAt={g.firstAt} lastAt={g.lastAt} over={over} />
+          <ErrorNotice
+            code={g.code}
+            details={g.details}
+            count={g.count}
+            chains={g.chains}
+            firstAt={g.firstAt}
+            lastAt={g.lastAt}
+            over={items.every((i) => i.code !== g.code || i.over === true)}
+          />
         </li>
       ))}
       {rest > 0 && <li className="text-xs text-muted-foreground">{t("help.errors.more", { n: rest })}</li>}

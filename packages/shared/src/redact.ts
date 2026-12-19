@@ -16,15 +16,23 @@ function hostOf(url: string): string {
   }
 }
 
+/** RPC providers that put the key in the path: `eth-mainnet.g.alchemy.com/v2/KEY`, `mainnet.infura.io/v3/KEY`, `….quiknode.pro/KEY/`. */
+const KEYED_HOST = String.raw`(?:[\w-]+\.)*(?:alchemy\.com|alchemyapi\.io|infura\.io|quiknode\.pro|ankr\.com|chainstack\.com|helius-rpc\.com|drpc\.org|blastapi\.io|getblock\.io)`;
+
 export function redactSecrets(text: string): string {
   return (
     text
       .replace(/\b(?:https?|wss?):\/\/[^\s"'<>)]+/gi, hostOf)
+      // The same providers quoted without a scheme.
+      .replace(new RegExp(String.raw`\b(${KEYED_HOST})\/[^\s"'<>)]+`, "gi"), "$1")
       // A Telegram bot token, with or without the api.telegram.org/bot prefix.
       .replace(/(?<!\d)(\d{5,}):[A-Za-z0-9_-]{30,}/g, "$1:[redacted]")
-      .replace(/\b(bearer)\s+[A-Za-z0-9._~+/=-]+/gi, "$1 [redacted]")
+      .replace(/\b(bearer|basic)\s+[A-Za-z0-9._~+/=-]+/gi, "$1 [redacted]")
       .replace(/\b(x-api-key|api[-_]?key|x-access-token)(\s*:\s*)[^\s,;"'}]+/gi, "$1$2[redacted]")
-      .replace(/"((?:x-)?api[-_]?key|apikey|(?:x-)?access[-_]?token|token|secret|password|auth)"(\s*:\s*)"[^"]*"/gi, '"$1"$2"[redacted]"')
+      .replace(/(["'])((?:x-)?api[-_]?key|apikey|(?:x-)?access[-_]?token|token|secret|password|auth)\1(\s*:\s*)(["'])[^"']*\4/gi, "$1$2$1$3$4[redacted]$4")
+      // A seed phrase (BIP-39: 12 to 24 words of 3 to 8 lowercase letters), with whatever such words run on around it. Ordinary
+      // text breaks such a run early with a short word, a capital or punctuation.
+      .replace(/\b[a-z]{3,8}(?: [a-z]{3,8}){11,}\b/g, "[redacted words]")
       .replace(/\b(api[-_]?key|apikey|access[-_]?token|token|key|secret|password|auth)=([^&\s"']+)/gi, "$1=[redacted]")
   );
 }

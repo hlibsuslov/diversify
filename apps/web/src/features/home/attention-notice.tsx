@@ -24,7 +24,13 @@ export function AttentionNotice({ failed24h }: { failed24h: number }) {
   // The same failure on several buys and chains reads once: "No route for this token ×3 · Solana, BNB Chain".
   const occurrences = failed.data.items
     .filter((e) => isUnseen(e.createdAt, seenAt, now))
-    .map((e) => ({ code: e.dvfCode !== undefined ? e.dvfCode : errorCodeOf(e.error, e.errorCode), chain: e.chain, at: e.updatedAt, detail: e.error }));
+    .map((e) => ({
+      code: e.dvfCode !== undefined ? e.dvfCode : errorCodeOf(e.error, e.errorCode),
+      chain: e.chain,
+      at: e.updatedAt,
+      detail: e.error,
+      over: true,
+    }));
   const markSeen = () => {
     writeSeen(localStorage, unseen.latest);
     setSeenAt(unseen.latest);
@@ -36,7 +42,7 @@ export function AttentionNotice({ failed24h }: { failed24h: number }) {
       aria-label={text}
       tone="warning"
       title={text}
-      detail={<ErrorGroups items={occurrences} over className="mt-1" />}
+      detail={<ErrorGroups items={occurrences} className="mt-1" />}
       actions={
         <>
           <Button asChild variant="link">

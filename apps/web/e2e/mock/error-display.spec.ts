@@ -29,7 +29,8 @@ test("an open batch groups the same failure once, with a count; hover explains i
   const popover = page.getByTestId("error-popover");
   await expect(popover).toBeVisible();
   await expect(popover).toContainText("No venue on this chain trades this token");
-  await expect(popover).toContainText(t("help.errors.needsYou"));
+  // The token would be checked again, but these buys have failed: this attempt has stopped.
+  await expect(popover).toContainText(t("help.errors.over"));
   // Hover doesn't take the focus away.
   await expect(popover).not.toBeFocused();
 
@@ -57,6 +58,17 @@ test("Home's failed-buys notice names each failure once, across chains", async (
   await expect(noRoute).toContainText("×3");
   await expect(noRoute).toContainText("Solana");
   await expect(noRoute).toContainText("BNB Chain");
+
+  // Details opened from a hover: closing it gives the focus back to the notice, though the popover is gone.
+  await noRoute.hover();
+  await page
+    .getByTestId("error-popover")
+    .getByRole("button", { name: t("help.errors.details") })
+    .click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toBeHidden();
+  await expect(noRoute).toBeFocused();
 });
 
 test("a single failed buy shows its plain title, not its code", async ({ page }) => {

@@ -34,6 +34,13 @@ export const ErrorFamily = z.enum([
 ]);
 export type ErrorFamily = z.infer<typeof ErrorFamily>;
 
+/**
+ * What happens next, as the owner reads it: the engine tries again by itself, the attempt is over (nothing more happens to it),
+ * or it waits for the owner. Not the engine's own retry flag: a locked vault is retried, but only the owner unlocks it.
+ */
+export const ErrorNext = z.enum(["retries", "stopped", "needs_you"]);
+export type ErrorNext = z.infer<typeof ErrorNext>;
+
 /** The place in the panel where an error is fixed. */
 export const ErrorFix = z.enum(["rpc", "connections", "cross_chain", "trading_mode", "strategy", "basket", "wallets", "vault"]);
 export type ErrorFix = z.infer<typeof ErrorFix>;
@@ -57,60 +64,63 @@ export const ErrorCodeInfo = z.object({
   family: ErrorFamily,
   /** Where the owner fixes it; null when there is nothing to change. */
   fixIn: ErrorFix.nullable(),
+  /** What happens next, in the owner's terms. */
+  next: ErrorNext,
 });
 export type ErrorCodeInfo = z.infer<typeof ErrorCodeInfo>;
 
-/** Each code's family and the place it is fixed, kept apart so the entries below read as text. */
-const PLACE: Record<string, readonly [ErrorFamily, ErrorFix | null]> = {
-  "DVF-BUY-001": ["route", "basket"],
-  "DVF-BUY-002": ["route", "basket"],
-  "DVF-BUY-003": ["route", "strategy"],
-  "DVF-BUY-004": ["liquidity", "strategy"],
-  "DVF-BUY-005": ["liquidity", null],
-  "DVF-BUY-006": ["reverted", null],
-  "DVF-BUY-007": ["reverted", "basket"],
-  "DVF-BUY-008": ["liquidity", "strategy"],
-  "DVF-BUY-009": ["liquidity", "basket"],
-  "DVF-BUY-010": ["market", null],
-  "DVF-BUY-011": ["liquidity", "strategy"],
-  "DVF-BUY-012": ["market", null],
-  "DVF-BUY-013": ["liquidity", null],
-  "DVF-BUY-014": ["reverted", null],
-  "DVF-BUY-015": ["safety", null],
-  "DVF-FND-001": ["funds", "wallets"],
-  "DVF-FND-002": ["fees", "wallets"],
-  "DVF-FND-003": ["fees", "strategy"],
-  "DVF-FND-004": ["limit", "strategy"],
-  "DVF-TX-001": ["access", "vault"],
-  "DVF-TX-002": ["access", "wallets"],
-  "DVF-TX-003": ["access", "trading_mode"],
-  "DVF-TX-004": ["network", null],
-  "DVF-TX-005": ["network", "wallets"],
-  "DVF-TX-006": ["reverted", null],
-  "DVF-TX-007": ["network", null],
-  "DVF-BRG-001": ["bridge", "cross_chain"],
-  "DVF-BRG-002": ["bridge", null],
-  "DVF-BRG-003": ["access", "cross_chain"],
-  "DVF-BRG-004": ["bridge", null],
-  "DVF-BRG-005": ["bridge", null],
-  "DVF-BRG-006": ["safety", null],
-  "DVF-BRG-007": ["reverted", null],
-  "DVF-RPC-001": ["rate_limit", "rpc"],
-  "DVF-RPC-002": ["access", "rpc"],
-  "DVF-RPC-003": ["network", "rpc"],
-  "DVF-RPC-004": ["network", "rpc"],
-  "DVF-RPC-005": ["network", "rpc"],
-  "DVF-PRV-001": ["rate_limit", "connections"],
-  "DVF-PRV-002": ["provider", null],
-  "DVF-PRV-003": ["access", "connections"],
-  "DVF-PRV-004": ["provider", null],
-  "DVF-GEN-000": ["unknown", null],
+/** Each code's family, the place it is fixed and what comes next, kept apart so the entries below read as text. */
+const PLACE: Record<string, readonly [ErrorFamily, ErrorFix | null, ErrorNext]> = {
+  "DVF-BUY-001": ["route", "basket", "retries"],
+  "DVF-BUY-002": ["route", "basket", "needs_you"],
+  "DVF-BUY-003": ["route", "strategy", "retries"],
+  "DVF-BUY-004": ["liquidity", "strategy", "retries"],
+  "DVF-BUY-005": ["liquidity", null, "retries"],
+  "DVF-BUY-006": ["reverted", null, "retries"],
+  "DVF-BUY-007": ["reverted", "basket", "retries"],
+  "DVF-BUY-008": ["liquidity", "strategy", "retries"],
+  "DVF-BUY-009": ["liquidity", "basket", "retries"],
+  "DVF-BUY-010": ["market", null, "retries"],
+  "DVF-BUY-011": ["liquidity", "strategy", "retries"],
+  "DVF-BUY-012": ["market", null, "retries"],
+  "DVF-BUY-013": ["liquidity", null, "retries"],
+  "DVF-BUY-014": ["reverted", null, "retries"],
+  "DVF-BUY-015": ["safety", null, "stopped"],
+  "DVF-FND-001": ["funds", "wallets", "needs_you"],
+  "DVF-FND-002": ["fees", "wallets", "needs_you"],
+  "DVF-FND-003": ["fees", "strategy", "retries"],
+  "DVF-FND-004": ["limit", "strategy", "retries"],
+  "DVF-TX-001": ["access", "vault", "needs_you"],
+  "DVF-TX-002": ["access", "wallets", "needs_you"],
+  "DVF-TX-003": ["access", "trading_mode", "needs_you"],
+  "DVF-TX-004": ["network", null, "retries"],
+  "DVF-TX-005": ["network", "wallets", "retries"],
+  "DVF-TX-006": ["reverted", null, "stopped"],
+  "DVF-TX-007": ["network", null, "retries"],
+  "DVF-BRG-001": ["bridge", "cross_chain", "needs_you"],
+  "DVF-BRG-002": ["bridge", null, "retries"],
+  "DVF-BRG-003": ["access", "cross_chain", "needs_you"],
+  "DVF-BRG-004": ["bridge", null, "retries"],
+  "DVF-BRG-005": ["bridge", null, "needs_you"],
+  "DVF-BRG-006": ["safety", null, "stopped"],
+  "DVF-BRG-007": ["reverted", null, "stopped"],
+  "DVF-BRG-008": ["bridge", null, "retries"],
+  "DVF-RPC-001": ["rate_limit", "rpc", "retries"],
+  "DVF-RPC-002": ["access", "rpc", "needs_you"],
+  "DVF-RPC-003": ["network", "rpc", "retries"],
+  "DVF-RPC-004": ["network", "rpc", "retries"],
+  "DVF-RPC-005": ["network", "rpc", "stopped"],
+  "DVF-PRV-001": ["rate_limit", "connections", "retries"],
+  "DVF-PRV-002": ["provider", null, "retries"],
+  "DVF-PRV-003": ["access", "connections", "needs_you"],
+  "DVF-PRV-004": ["provider", null, "retries"],
+  "DVF-GEN-000": ["unknown", null, "needs_you"],
 };
 
 const e = (code: string, kind: ErrorKind, stage: ErrorStage, retryable: boolean, title: string, meaning: string, action: string): ErrorCodeInfo => {
   const place = PLACE[code];
   if (!place) throw new Error(`${code} has no family`);
-  return { code, kind, stage, retryable, title, meaning, action, family: place[0], fixIn: place[1] };
+  return { code, kind, stage, retryable, title, meaning, action, family: place[0], fixIn: place[1], next: place[2] };
 };
 
 export const UNKNOWN_ERROR_CODE = "DVF-GEN-000";
@@ -391,6 +401,15 @@ export const ERROR_CODES: readonly ErrorCodeInfo[] = Object.freeze([
     "The transfer stops before any money moves. If it repeats, report it with this code.",
   ),
   e(
+    "DVF-BRG-008",
+    "infrastructure",
+    "transfer",
+    true,
+    "Transfer order expired",
+    "The bridge order expired before its deposit was sent; nothing was deposited.",
+    "Nothing to do: the money stays owed to the lane and a new transfer follows.",
+  ),
+  e(
     "DVF-RPC-001",
     "infrastructure",
     "network",
@@ -513,7 +532,11 @@ const status = (codes: string) => String.raw`(?:${S}(?:${codes})\b|\((?:${codes}
 /** Program-specific and route texts: matched before anything else. */
 const SPECIFIC: readonly Rule[] = [
   // Safety checks of a provider's transaction (swap-guard, kyber-guard, uniswap-guard, relay order) and the executor's recipient check.
-  [/relay order|RelayOrderError/i, "DVF-BRG-006"],
+  // An order that expired before its deposit went out (engine/bridge.ts) is not a refused one.
+  [/Relay order (?:has )?expired|Relay's quote no longer passes \(expired\)/i, "DVF-BRG-008"],
+  [/Relay's quote (?:no longer passes|was not used)[^\n]*\bfee_over_limit\b/i, "DVF-FND-003"],
+  // The order or quote differs from what was asked (chains/relay/order.ts, relay/checks.ts).
+  [/RelayOrderError|Relay's quote (?:no longer passes|was not used)/i, "DVF-BRG-006"],
   [
     /safety check|SwapGuard|KyberGuard|UniswapGuard|the swap would pay|doesn't say who it pays|pays someone other than|not (?:a|the) pinned|not one of the transaction's signers/i,
     "DVF-BUY-015",
@@ -586,8 +609,14 @@ const HINTS: Record<string, DvfCode> = {
   aggregator_unavailable: "DVF-PRV-002",
   venue_unavailable: "DVF-PRV-002",
   cross_chain_disabled: "DVF-BRG-003",
-  no_quote: "DVF-BRG-004",
 };
+
+/** Engine codes whose meaning depends on the area: a swap's refused quote is read by its text first, then as a refused quote. */
+const AREA_HINTS: Record<"buy" | "transfer", Record<string, DvfCode>> = {
+  transfer: { no_quote: "DVF-BRG-004" },
+  buy: {},
+};
+const BUY_FALLBACK: Record<string, DvfCode> = { no_quote: "DVF-BUY-003" };
 
 const RPC_HINTS: Record<string, DvfCode> = {
   RPC_RATE_LIMITED: "DVF-RPC-001",
@@ -639,10 +668,11 @@ export function classifyError(input: ClassifyInput): Classified {
   const detail = redacted.length > MAX_DETAIL ? `${redacted.slice(0, MAX_DETAIL)}…` : redacted;
   const code =
     SPECIFIC.find(([re]) => re.test(redacted))?.[1] ??
-    (input.hint ? HINTS[input.hint] : undefined) ??
+    (input.hint ? (HINTS[input.hint] ?? AREA_HINTS[input.area ?? "buy"][input.hint]) : undefined) ??
     PROVIDER.find(([re]) => re.test(redacted))?.[1] ??
     (input.hint ? RPC_HINTS[input.hint] : undefined) ??
     GENERIC.find(([re]) => re.test(redacted))?.[1] ??
+    (input.hint && input.area !== "transfer" ? BUY_FALLBACK[input.hint] : undefined) ??
     UNKNOWN_ERROR_CODE;
   return { code: (input.area === "transfer" && TRANSFER[code]) || code, detail };
 }

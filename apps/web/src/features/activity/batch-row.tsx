@@ -128,10 +128,7 @@ function BatchAssets({ batch, onAction }: { batch: BatchSummary; onAction: (ex: 
   return (
     <div className="flex flex-col gap-2">
       {/* The same failure on several assets reads once, with a count. */}
-      <ErrorGroups
-        items={legOccurrences(legs)}
-        over={legs.every((l) => !l.execution.error || ended(l.execution.status) || l.execution.status === "confirmed")}
-      />
+      <ErrorGroups items={legOccurrences(legs)} />
       <ul aria-label={t("activity.row.assets")} className="-my-1 flex flex-col">
         {legs.map((leg) => (
           <AssetLine key={leg.execution.id} leg={leg} onAction={onAction} withActions={withActions} />

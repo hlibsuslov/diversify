@@ -6,7 +6,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router";
 import { describe, expect, it } from "vitest";
-import { ERROR_CODES, ErrorFamily, ErrorFix } from "@diversify/shared";
+import { ERROR_CODES, ErrorFamily, ErrorFix, errorCodeInfo } from "@diversify/shared";
 import { FAMILY_ICON, FIX_ROUTE } from "../src/features/help/error-look.ts";
 import { ErrorGroups, ErrorNotice, nextOf } from "../src/features/help/error-notice.tsx";
 import { I18nProvider } from "../src/lib/i18n/provider.tsx";
@@ -71,10 +71,28 @@ describe("ErrorGroups", () => {
 });
 
 describe("what comes next", () => {
-  it("a retried kind of failure on an attempt that has ended has stopped; one that needs the owner always does", () => {
-    expect(nextOf(true, false)).toBe("retries");
-    expect(nextOf(true, true)).toBe("over");
-    expect(nextOf(false, false)).toBe("needsYou");
-    expect(nextOf(false, true)).toBe("needsYou");
+  it("follows the catalog's own word, not the engine's retry flag; an ended attempt that would retry has stopped", () => {
+    const next = (code: string, over = false) => nextOf(errorCodeInfo(code).next, over);
+    expect(next("DVF-TX-001")).toBe("needs_you");
+    expect(next("DVF-FND-002")).toBe("needs_you");
+    expect(next("DVF-GEN-000")).not.toBe("retries");
+    expect(next("DVF-BUY-001")).toBe("retries");
+    expect(next("DVF-RPC-001", true)).toBe("stopped");
+    expect(next("DVF-TX-001", true)).toBe("needs_you");
+    expect(next("DVF-BUY-015")).toBe("stopped");
+  });
+
+  it("a group says stopped only when every attempt behind it has ended", () => {
+    const busy = (html: string) => html.match(/data-next="([a-z_]+)"/g);
+    const html = render(
+      createElement(ErrorGroups, {
+        items: [
+          { code: "DVF-RPC-001", over: true },
+          { code: "DVF-RPC-001", over: false },
+          { code: "DVF-PRV-002", over: true },
+        ],
+      }),
+    );
+    expect(busy(html)).toEqual(['data-next="retries"', 'data-next="stopped"']);
   });
 });
