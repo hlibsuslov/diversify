@@ -1,5 +1,19 @@
 # HANDOFF
 
+## 2026-12-19 09:10 — Claude Code (Opus 5.5), `feat/basket-by-chain`: merge main (#90) и замечания security-ревью PR #84
+
+**Что сделано**
+- Влит `github/main` (2b8fc7d): редактор корзины из #90 — основа; «By chain» встроен в него (заголовки колонок списка скрыты в этом виде).
+- Тест фиксирует `[...LANE_RUNNABLE]` = `["relay"]` (фондер платит только через Relay).
+- MCP `preview_chain_lanes`: вместо «can run now» — «runs only when cross-chain transfers are switched on»; тест.
+- Скриншоты обновлены.
+
+**Что дальше**
+- Ждёт merge владельца.
+
+**Открытые вопросы**
+- Нет новых.
+
 ## 2026-12-19 07:40 — Claude Code (Opus 5.5), `feat/basket-by-chain`: исправления по ревью PR #84
 
 **Что сделано**
