@@ -73,9 +73,11 @@ test("details open in place under the row from the keyboard, and close again wit
   await expect(panel.getByText(t("status.execution.confirmed"))).toBeVisible();
   // The transaction hash is behind the technical details, closed at first.
   const technical = panel.getByText(t("activity.details.technical"));
-  await expect(panel.getByRole("button", { name: t("explorer.copyTx") })).toBeHidden();
+  const tx = panel.getByRole("link", { name: new RegExp(t("explorer.openTx")) });
+  await expect(tx).toBeHidden();
   await technical.click();
-  await expect(panel.getByRole("button", { name: t("explorer.copyTx") })).toBeVisible();
+  await expect(tx).toBeVisible();
+  await expect(panel.getByRole("button", { name: t("explorer.copyTx") })).toHaveCount(0);
 
   await row.focus();
   await page.keyboard.press("Space");
