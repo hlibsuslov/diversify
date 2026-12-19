@@ -1,16 +1,15 @@
 import { useCallback, useMemo } from "react";
 import { useSearchParams } from "react-router";
-import { ChainKey, StockProvider, TOKEN_SORT_DEFAULT_DIR, TradingStatus, type TokenQuery } from "@diversify/shared";
+import { ChainKey, defaultTokenSort, StockProvider, TOKEN_SORT_DEFAULT_DIR, TradingStatus, type TokenQuery, type TokenSort } from "@diversify/shared";
 
 export const PAGE_SIZE = 50;
-export type SortKey = TokenQuery["sort"];
+export type SortKey = TokenSort;
 export type SortDir = NonNullable<TokenQuery["dir"]>;
 export type MaxRisk = NonNullable<TokenQuery["maxRisk"]>;
 export type AssetClassFilter = "all" | NonNullable<TokenQuery["assetClass"]>;
 
 /** Every sort the server offers. Each starts in its natural direction (rank #1 first, A to Z, the rest biggest or newest first) and a second click flips it. */
 export const SORTS: SortKey[] = ["liquidity", "volume", "marketCap", "change24h", "price", "rank", "symbol", "chain", "pairAge", "updated"];
-const DEFAULT_SORT: SortKey = "liquidity";
 export const defaultDir = (sort: SortKey): SortDir => TOKEN_SORT_DEFAULT_DIR[sort];
 const RISKS: MaxRisk[] = ["low", "medium", "high"];
 
@@ -46,8 +45,9 @@ export interface TokenFilters {
  */
 export type FilterChange = Partial<TokenFilters> | ((current: TokenFilters) => Partial<TokenFilters>);
 
-function readSort(v: string | null): SortKey {
-  return SORTS.includes(v as SortKey) ? (v as SortKey) : DEFAULT_SORT;
+/** The sort the URL names, or the default: market-cap rank while searching, liquidity otherwise. */
+function readSort(v: string | null, q: string | null): SortKey {
+  return SORTS.includes(v as SortKey) ? (v as SortKey) : defaultTokenSort(q ?? "");
 }
 function readDir(v: string | null): SortDir | undefined {
   return v === "asc" || v === "desc" ? v : undefined;
@@ -69,7 +69,7 @@ function num(v: string | null): number | undefined {
 /** The filters a query string holds; anything unknown or malformed reads as off. */
 export function readFilters(params: URLSearchParams): TokenFilters {
   const chain = ChainKey.safeParse(params.get("chain"));
-  const sort = readSort(params.get("sort"));
+  const sort = readSort(params.get("sort"), params.get("q"));
   const risk = params.get("risk") as MaxRisk | null;
   const cls = params.get("class");
   const issuer = StockProvider.safeParse(params.get("issuer"));
@@ -128,9 +128,9 @@ export function useTokenFilters() {
       if ("trusted" in patch) set("top", patch.trusted);
       if ("sort" in patch || "dir" in patch) {
         // A new sort starts in its own natural direction; only a direction that differs from it is kept in the URL.
-        const sort = patch.sort ?? readSort(prev.get("sort"));
+        const sort = patch.sort ?? readSort(prev.get("sort"), prev.get("q"));
         const dir = "dir" in patch ? patch.dir : "sort" in patch ? undefined : readDir(prev.get("dir"));
-        set("sort", sort === DEFAULT_SORT ? undefined : sort);
+        set("sort", sort === defaultTokenSort(next.get("q") ?? "") ? undefined : sort);
         set("dir", dir === defaultDir(sort) ? undefined : dir);
       }
       set("page", "page" in patch ? patch.page : undefined);
@@ -172,6 +172,8 @@ export function useTokenFilters() {
       ...(filters.assetClass !== "all" && { assetClass: filters.assetClass }),
       ...(filters.q && { q: filters.q }),
       ...(filters.verified && { verified: true }),
+      // The catalog is where anything is inspected: a search here lists unverified tokens too, ranked last.
+      ...(filters.q && !filters.verified && { unverified: true }),
       ...(filters.favorite && { favorite: true }),
       ...(filters.minLiquidityUsd && { minLiquidityUsd: filters.minLiquidityUsd }),
       ...(filters.minVolume24hUsd && { minVolume24hUsd: filters.minVolume24hUsd }),

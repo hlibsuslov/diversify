@@ -506,16 +506,17 @@ describe("read tool handlers", () => {
     const { api, calls } = fakeApi({ "GET /api/tokens": { body: { items: [usdcToken], total: 1 } } });
     const ctx = createToolContext(api);
 
-    // A search asks for the closest matches first ("nvidia" finds NVDA from every issuer).
+    // A search is ranked by the server like the panel's picker: no sort sent, so market-cap rank decides after the match and trust tiers.
     const result = await tool("search_tokens").call({ query: "usdc", chain: "ethereum", verifiedOnly: false }, ctx);
-    expect(calls[0]?.query).toEqual({ q: "usdc", chain: "ethereum", sort: "liquidity", limit: "20", relevance: "true" });
+    expect(calls[0]?.query).toEqual({ q: "usdc", chain: "ethereum", limit: "20" });
     expect(result.structuredContent).toEqual({ items: [usdcToken], total: 1, untrusted: UNTRUSTED_NOTE });
     expect(textOf(result)).toContain("«USDC» («USD Coin») ethereum");
 
     await tool("search_tokens").call({ verifiedOnly: true, minLiquidityUsd: 1000, assetClass: "stock", maxRisk: "medium" }, ctx);
     expect(calls[1]?.query).toMatchObject({ verified: "true", minLiquidityUsd: "1000", assetClass: "stock", maxRisk: "medium" });
-    // Without a search the chosen sort alone decides: no relevance flag, which would also read "false" as true.
     expect(calls[1]?.query).not.toHaveProperty("relevance");
+    await tool("search_tokens").call({ query: "usdc", includeUnverified: true, sort: "volume" }, ctx);
+    expect(calls[2]?.query).toMatchObject({ q: "usdc", unverified: "true", sort: "volume" });
   });
 
   it("search_tokens passes the availability filters through, only when set, and says what the last check of each token found", async () => {
@@ -814,6 +815,7 @@ describe("over the MCP protocol", () => {
       "assetClass",
       "issuer",
       "verifiedOnly",
+      "includeUnverified",
       "minLiquidityUsd",
       "maxRisk",
       "availableToBuy",

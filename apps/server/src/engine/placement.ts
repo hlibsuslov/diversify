@@ -5,6 +5,8 @@ import {
   DEFAULT_PLACEMENT_RULES,
   NATIVE,
   TokenQuery,
+  trustTier,
+  TrustTier,
   TRUSTED_STOCK_PROVIDERS,
   assetKindOf,
   bridgedByName,
@@ -72,7 +74,8 @@ function resolve(store: Store, req: PlacementRequest): Resolved {
     if (pinned) return { token: t, native: pinned.native, verified: true, issuer: pinned.issuer };
     if (t.stock) return { token: t, native: true, verified: stockIssuerVerified(t) || t.verified, issuer: t.stock.provider };
     // Crypto: issuance is not known from any verified source yet; a bridge's own name on the token still marks it a copy.
-    return { token: t, native: bridgedByName(t.name) ? false : null, verified: t.verified, issuer: null };
+    // Verified means the address is vouched for (rule 1: issuer list, pinned, CoinGecko-matched); a curated list alone is not enough.
+    return { token: t, native: bridgedByName(t.name) ? false : null, verified: trustTier(t) === TrustTier.vouched, issuer: null };
   };
 
   // A commodity: the issuers' pinned tokens on every chain, and whatever else the catalog ties to them (bridged copies: not native).
@@ -130,7 +133,8 @@ function resolve(store: Store, req: PlacementRequest): Resolved {
   }
 
   // Crypto by symbol: only a verified, ranked token, then its deployments by CoinGecko id. Never every token with that symbol.
-  const page = store.queryTokens(TokenQuery.parse({ q, assetClass: "crypto", verified: true, limit: 20, relevance: true }));
+  // Deepest first among the exact symbols, as before searches were ranked by market cap: the token the placement starts from.
+  const page = store.queryTokens(TokenQuery.parse({ q, assetClass: "crypto", verified: true, limit: 20, sort: "liquidity" }));
   const hit =
     page.items.find((t) => t.symbol.toUpperCase() === q.toUpperCase() && t.rank !== null) ?? page.items.find((t) => t.symbol.toUpperCase() === q.toUpperCase());
   if (!hit)
