@@ -350,7 +350,7 @@ export class Store {
     const sort = q.sort ?? defaultTokenSort(text);
     if (q.chain) where.push("chain = ?"), args.push(q.chain);
     if (q.mainnet) {
-      const mainnets = ChainKey.options.filter((c) => !CHAINS[c].testnet && c !== "mock");
+      const mainnets = ChainKey.options.filter((c) => !CHAINS[c].testnet);
       where.push(`chain IN (${mainnets.map(() => "?").join(",")})`), args.push(...mainnets);
     }
     if (text) {

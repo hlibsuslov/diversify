@@ -1057,7 +1057,7 @@ const isTrusted = (t: Token) =>
 const summaryOf = (t: Token) => tradabilitySummary(db.assessments[`${t.chain}:${t.address}`] ?? null);
 const summaryRest = ({ status: _status, ...rest }: NonNullable<ReturnType<typeof tradabilitySummary>>) => rest;
 const isStable = (t: Token) => CHAIN_STABLES[t.chain].some((s) => s.address === t.address.toLowerCase()) || t.tags.includes("stablecoin");
-const MAINNET_CHAINS: ReadonlySet<string> = new Set(Object.values(CHAINS).flatMap((c) => (c.testnet || c.key === "mock" ? [] : [c.key])));
+const MAINNET_CHAINS: ReadonlySet<string> = new Set(Object.values(CHAINS).flatMap((c) => (c.testnet ? [] : [c.key])));
 const TokenSortKey = TokenQuery.shape.sort.unwrap();
 route("GET", "/tokens", ({ query: q }) => {
   const text = q.get("q")?.trim() ?? "";

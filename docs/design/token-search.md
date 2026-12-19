@@ -29,7 +29,8 @@ The order is **lexicographic**, not a weighted score, so liquidity and volume ca
    "Tether Gold"); 5 substring, only from 3 characters. No match, not listed.
 2. **Trust tier**: vouched (a stock from an issuer list — xStocks, Ondo, bStocks — not halted; a CoinGecko rank or id; an address
    pinned in code: wrapped coins, stablecoins, gold) > listed (a curated list, or the owner's favorite) > unverified. A search hides
-   unverified tokens unless the exact address is typed (`unverified=true` lists them, last). Freeze authority is not held against a
+   unverified tokens unless the exact address is typed (`unverified=true` lists them, last; the catalog page asks for that unless
+   its "Verified" filter is on, since it is where anything is inspected). Freeze authority is not held against a
    token: xStocks and Ondo keep it for compliance.
 3. **Already in the basket** (`held`, when the caller passes it).
 4. **The sort**, by default market-cap rank with a search (liquidity without). A stock's rank is its company's

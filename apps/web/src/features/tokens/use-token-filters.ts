@@ -172,6 +172,8 @@ export function useTokenFilters() {
       ...(filters.assetClass !== "all" && { assetClass: filters.assetClass }),
       ...(filters.q && { q: filters.q }),
       ...(filters.verified && { verified: true }),
+      // The catalog is where anything is inspected: a search here lists unverified tokens too, ranked last.
+      ...(filters.q && !filters.verified && { unverified: true }),
       ...(filters.favorite && { favorite: true }),
       ...(filters.minLiquidityUsd && { minLiquidityUsd: filters.minLiquidityUsd }),
       ...(filters.minVolume24hUsd && { minVolume24hUsd: filters.minVolume24hUsd }),

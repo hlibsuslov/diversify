@@ -146,11 +146,12 @@ export function matchTier(token: Matchable, query: string): number | null {
 }
 
 /**
- * A stock token belongs to the shares a search names (the asset finder) when it matches by ticker, name or the start of a word,
- * never by a substring alone: "apple" is Apple, whatever else has "apple" inside its name.
+ * A stock token belongs to the shares a search names (the asset finder) when the search names its share: the ticker, the company, a
+ * word of the token's name; never a substring alone, nor the token's own symbol ("XYZ" is not share ABC because a token of it is
+ * called XYZ).
  */
 export function keepsRepresentation(token: Matchable, query: string): boolean {
-  const tier = matchTier(token, query);
+  const tier = matchTier({ ...token, symbol: token.stock?.ticker ?? token.symbol }, query);
   return tier !== null && tier <= MatchTier.wordPrefix;
 }
 
