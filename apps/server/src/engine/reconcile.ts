@@ -3,7 +3,7 @@ import type { ChainRegistry } from "../chains/registry.ts";
 import type { ExecutionRow, Store } from "../db/store.ts";
 import type { EventBus } from "./events.ts";
 import { isStable } from "./prices.ts";
-import { isPotFunded, potAmount, settleUnspent, spendState, unbackedAmount } from "./settlement.ts";
+import { isPotFunded, potAmount, settleSentWithdrawal, settleUnspent, spendState, unbackedAmount } from "./settlement.ts";
 import { committedFeeOf, committedOf, UNRESOLVED_WITHDRAWAL } from "./withdrawals.ts";
 import { splitAmount } from "./allocator.ts";
 import { redactSecrets } from "../lib/redact.ts";
@@ -398,9 +398,10 @@ export async function reconcile(store: Store, chains?: ChainRegistry): Promise<R
 export function repairOrphans(
   store: Store,
   bus: EventBus | null,
-  opts: { dryRun: boolean; strategyId?: string; only?: readonly string[]; expiredVerified?: readonly string[] },
+  opts: { dryRun: boolean; strategyId?: string; only?: readonly string[]; expiredVerified?: readonly string[]; sentVerified?: readonly string[] },
 ): RepairResult {
   const verified = new Set(opts.expiredVerified ?? []);
+  const sentVerified = new Set(opts.sentVerified ?? []);
   const items: RepairItem[] = [];
   const skipped: { executionId: string; reason: string }[] = [];
   const ids = opts.strategyId ? [opts.strategyId] : store.listStrategies().map((s) => s.id);
@@ -411,10 +412,27 @@ export function repairOrphans(
     // A settled buy whose swap was given up as expired: returned only when the owner verified it never landed.
     for (const u of r.uncertain) {
       if (picked && !picked.has(u.executionId)) continue;
-      const settled = ["failed", "skipped", "cancelled"].includes(u.status) && u.uncertain?.includes("given up as expired");
+      // A withdrawal of strategies' money is also settled by the owner when one of its transactions landed but it isn't confirmed (a
+      // contract wallet's withdrawal of several): sent (its credits stay taken) or nothing sent (they come back).
+      const withdrawal = u.kind === "withdraw";
+      const settled =
+        ["failed", "skipped", "cancelled"].includes(u.status) &&
+        (u.uncertain?.includes("given up as expired") || (withdrawal && u.uncertain?.includes("landed")));
       if (!settled) continue;
-      if (!verified.has(u.executionId)) {
-        skipped.push({ executionId: u.executionId, reason: `${u.uncertain}; then repair it with expiredVerified` });
+      const sent = withdrawal && sentVerified.has(u.executionId);
+      if (!verified.has(u.executionId) && !sent) {
+        const how = withdrawal ? "expiredVerified (nothing was sent) or sentVerified (it was sent)" : "expiredVerified";
+        skipped.push({ executionId: u.executionId, reason: `${u.uncertain}; then repair it with ${how}` });
+        continue;
+      }
+      if (sent) {
+        items.push({
+          executionId: u.executionId,
+          strategyId: u.strategyId,
+          asset: u.asset,
+          amount: "0",
+          reason: `reconciliation: withdrawal ${u.executionId} verified by the owner as sent`,
+        });
         continue;
       }
       const left = BigInt(u.planned) - BigInt(u.unbacked) - BigInt(u.returned);
@@ -451,6 +469,7 @@ export function repairOrphans(
       if (!e) return "the buy no longer exists";
       if (ACTIVE.has(e.status)) return `the buy is ${e.status} again`;
       if (store.hasReturnedCredit(e.id)) return "already returned";
+      if (e.kind === "withdraw" && sentVerified.has(e.id)) return settleSentWithdrawal(store, e);
       const settled = settleUnspent(store, e, item.reason, { expiredVerified: verified.has(e.id) });
       return settled.returned > 0n ? settled.returned : (settled.held ?? "nothing to return");
     });

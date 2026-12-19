@@ -217,6 +217,20 @@ describe("creating and approving: the owner's flag and plan", () => {
     expect(op(w, a.id).note).toMatch(/only 0 of/);
   });
 
+  it("a balance read that hangs gives the wallet's turn back and signs nothing: the operation waits and checks again", async () => {
+    const w = fresh();
+    const a = await approved(w);
+    const engine = w.engine as unknown as { deps: { turnTimeoutMs?: number; freeBalance: () => Promise<bigint> } };
+    engine.deps.turnTimeoutMs = 30;
+    engine.deps.freeBalance = () => new Promise(() => {});
+    const waiting = await stepOnce(w, a.id);
+    expect(w.src.signed).toHaveLength(0);
+    expect(waiting.state).toBe("APPROVED");
+    expect(waiting.note).toMatch(/in time/);
+    // The wallet's turn is free again for a withdrawal or a funding.
+    await expect(walletTurn(w.source.id, async () => "free")).resolves.toBe("free");
+  });
+
   it("waits, signing nothing, while the money it was approved for is no longer free", async () => {
     const w = fresh();
     const a = await approved(w);

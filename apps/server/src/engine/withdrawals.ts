@@ -29,20 +29,43 @@ export function committedOf(e: { kind: string; params: Record<string, unknown> }
 /**
  * SQL condition on an `executions` row `e`: a withdrawal that took strategies' credits, ended without being confirmed, and still holds
  * them because nobody knows whether its transfer went (it was given up as expired, or it landed but isn't confirmed). Until the
- * owner resolves it (a reconciliation repair with expiredVerified, engine/reconcile.ts) its money is neither the strategies' nor free.
+ * owner resolves it (a reconciliation repair: expiredVerified gives it back, sentVerified keeps it taken as sent; engine/reconcile.ts)
+ * its money is neither the strategies' nor free.
  */
 export const UNRESOLVED_WITHDRAWAL = `e.kind = 'withdraw' AND e.status IN ('failed', 'skipped', 'cancelled')
   AND EXISTS (SELECT 1 FROM credits t WHERE t.batch_id = 'withdraw:' || e.id)
   AND NOT EXISTS (SELECT 1 FROM credits r WHERE r.source_execution_id IN ('withdraw-return:' || e.id, 'withdraw-fee-return:' || e.id))`;
 
-/** The unresolved withdrawals of a wallet (see UNRESOLVED_WITHDRAWAL): what each one may still have sent. */
+/**
+ * The unresolved withdrawals of a wallet (see UNRESOLVED_WITHDRAWAL): what each one may still have sent, the part of its network fee
+ * strategies' coin paid included (`params.feeTake.short`).
+ */
 export function unresolvedWithdrawals(store: Store, walletId: string): { id: string; asset: string; amount: bigint }[] {
-  const rows = store.db.prepare(`SELECT e.id, e.asset_in, e.amount_in FROM executions e WHERE e.wallet_id = ? AND ${UNRESOLVED_WITHDRAWAL}`).all(walletId) as {
-    id: string;
-    asset_in: string;
-    amount_in: string;
-  }[];
-  return rows.map((r) => ({ id: r.id, asset: r.asset_in, amount: BigInt(r.amount_in) }));
+  const rows = store.db
+    .prepare(
+      `SELECT e.id, e.asset_in, e.amount_in, json_extract(e.params, '$.feeTake.short') AS fee FROM executions e WHERE e.wallet_id = ? AND ${UNRESOLVED_WITHDRAWAL}`,
+    )
+    .all(walletId) as { id: string; asset_in: string; amount_in: string; fee: string | null }[];
+  return rows.flatMap((r) => [
+    { id: r.id, asset: r.asset_in, amount: BigInt(r.amount_in) },
+    ...(r.fee ? [{ id: r.id, asset: NATIVE, amount: BigInt(r.fee) }] : []),
+  ]);
+}
+
+/** `credits.batch_id` of the credits of a withdrawal the owner found sent after it ended unconfirmed (a repair with sentVerified). */
+export const withdrawSentBatchId = (executionId: string): string => `withdraw-sent:${executionId}`;
+/** `credits.source_execution_id` of what a sent withdrawal kept for its fee beyond the fee it paid, given back to the strategies. */
+export const withdrawFeeRefundKey = (executionId: string): string => `withdraw-fee-refund:${executionId}`;
+
+/** What was kept for a withdrawal's network fee when it was queued, and the part of it strategies' coin paid (`params.feeTake`). */
+export interface FeeTake {
+  reserve: string;
+  short: string;
+}
+
+export function feeTakeOf(e: { params: Record<string, unknown> }): FeeTake | null {
+  const f = e.params.feeTake as FeeTake | undefined;
+  return f && typeof f.short === "string" && typeof f.reserve === "string" ? f : null;
 }
 
 export class CommittedShortError extends Error {}
@@ -91,6 +114,8 @@ export function queueWithdrawal(
     mode: Execution["mode"];
     committed?: bigint;
     committedFee?: bigint;
+    /** The fee reserve and the part of it strategies' coin pays (with committed or committedFee). */
+    feeTake?: { reserve: bigint; short: bigint };
     audit?: Record<string, unknown>;
   },
 ): { id: string; repeated: boolean; taken: CreditRow[] } {
@@ -120,6 +145,9 @@ export function queueWithdrawal(
         ...(t.note ? { note: t.note } : {}),
         ...(main.take ? { committed: main.take } : {}),
         ...(fee.take ? { committedFee: fee.take } : {}),
+        ...(t.feeTake && t.feeTake.short > 0n && (main.take || fee.take)
+          ? { feeTake: { reserve: t.feeTake.reserve.toString(), short: t.feeTake.short.toString() } }
+          : {}),
       },
     })!;
     take(store, w, e.id, t.asset, main, withdrawChangeKey(e.id));

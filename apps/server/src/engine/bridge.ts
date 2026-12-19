@@ -25,7 +25,7 @@ import {
 } from "../db/bridge-store.ts";
 import type { Store, WalletRow } from "../db/store.ts";
 import { backoffMs } from "../lib/backoff.ts";
-import { walletTurn } from "../lib/wallet-turn.ts";
+import { TurnTimeoutError, walletTurn } from "../lib/wallet-turn.ts";
 import { VaultLockedError, walletAad, type Vault } from "../vault/vault.ts";
 import { BridgeRefusal, SourceRefusal, type BridgeAdapter, type BridgeWallets } from "./bridge-cctp.ts";
 import type { EventBus } from "./events.ts";
@@ -61,6 +61,8 @@ const TRACK_MS = 5_000;
 const REBROADCAST_MS = 15_000;
 const EXPIRY_CHECKS = 3;
 const EXPIRY_GAP_MS = 15_000;
+/** A check of a wallet's free money that holds its turn longer than this is given up (a hung RPC must not block withdrawals). */
+const TURN_TIMEOUT_MS = 60_000;
 const PHASE_DEADLINE_MS = 6 * 3_600_000;
 /** A lane transfer that has not signed its money transaction this long after the funder made it is dropped (its quote is stale): the credits return to the pot. */
 export const LANE_START_DEADLINE_MS = 10 * 60_000;
@@ -100,6 +102,8 @@ export interface BridgeDeps {
   adapters?: readonly BridgeAdapter[];
   /** What the wallet holds free of `asset`: its balance less every pot's claim, open trade and bridge, below zero when over-claimed. */
   freeBalance(wallet: WalletRow, asset: string): Promise<bigint>;
+  /** How long a check of the free money may hold the wallet's turn before it is given up (default TURN_TIMEOUT_MS). */
+  turnTimeoutMs?: number;
   /** The executor's wallet turn, so a bridge never signs on the same nonce sequence at the same time. */
   executor: {
     exclusive<T>(walletId: string, fn: () => Promise<T>): Promise<T | null>;
@@ -308,16 +312,26 @@ export class BridgeEngine {
     }
     // What was free when it was planned may have been claimed since (a deposit credited to a pot, another bridge approved). Checked
     // and claimed (APPROVED counts as claimed, engine/lane-claims.ts) in the wallet's turn, like a withdrawal or a funding.
-    const approved = await walletTurn(op.sourceWalletId, async () => {
-      await this.requireFree(this.wallet(op.sourceWalletId), op.sourceAsset, BigInt(op.amount), op.id);
-      return transitionBridgeOp(this.store, id, ["PLANNED"], {
-        state: "APPROVED",
-        approvedBy: by,
-        approvedAt: new Date(this.now()).toISOString(),
-        deadlineAt: new Date(this.now() + PHASE_DEADLINE_MS).toISOString(),
-        note: "Approved: waiting to start",
-        nextCheckAt: 0,
-      });
+    const approved = await walletTurn(
+      op.sourceWalletId,
+      async (signal) => {
+        await this.requireFree(this.wallet(op.sourceWalletId), op.sourceAsset, BigInt(op.amount), op.id);
+        // Given up while it read (a hung RPC): the turn is someone else's now, so nothing is approved on what it read.
+        if (signal.aborted) return null;
+        return transitionBridgeOp(this.store, id, ["PLANNED"], {
+          state: "APPROVED",
+          approvedBy: by,
+          approvedAt: new Date(this.now()).toISOString(),
+          deadlineAt: new Date(this.now() + PHASE_DEADLINE_MS).toISOString(),
+          note: "Approved: waiting to start",
+          nextCheckAt: 0,
+        });
+      },
+      { timeoutMs: this.turnTimeoutMs() },
+    ).catch((err: unknown) => {
+      if (err instanceof TurnTimeoutError)
+        throw new BridgeError("not_free", "The source wallet's free balance could not be read in time: nothing was approved", "Try again.");
+      throw err;
     });
     if (!approved) throw new BridgeError("bad_state", "The operation changed while it was approved: read it again");
     this.deps.bus.log("warn", "bridge.approved", `Bridge ${id} approved by ${by}`, { operationId: id, planHash });
@@ -447,6 +461,10 @@ export class BridgeEngine {
     return this.operation(id);
   }
 
+  private turnTimeoutMs(): number {
+    return this.deps.turnTimeoutMs ?? TURN_TIMEOUT_MS;
+  }
+
   capabilities(): BridgeCapabilities {
     const chains = (Object.keys(CHAINS) as ChainKey[]).filter((c) => c !== "mock");
     const pairs = chains.flatMap((from) =>
@@ -469,9 +487,18 @@ export class BridgeEngine {
     if (op.sourceTxs.length === 0) {
       // Before anything is signed the money must still be free: another strategy's pot is never spent by a bridge. Checked in the
       // wallet's turn, so a withdrawal or funding being queued from the same money is counted (from here on this op claims it).
-      const short = await walletTurn(op.sourceWalletId, () =>
-        this.shortOfFree(this.wallet(op.sourceWalletId), op.sourceAsset, BigInt(op.amount), op.id, op.kind === "lane"),
-      );
+      // A read that hangs gives the turn back and signs nothing: the operation waits and checks again.
+      let short: bigint | null;
+      try {
+        short = await walletTurn(
+          op.sourceWalletId,
+          () => this.shortOfFree(this.wallet(op.sourceWalletId), op.sourceAsset, BigInt(op.amount), op.id, op.kind === "lane"),
+          { timeoutMs: this.turnTimeoutMs() },
+        );
+      } catch (err) {
+        if (err instanceof TurnTimeoutError) return this.wait(op, "Waiting: the source wallet's free balance could not be read in time", 60_000);
+        throw err;
+      }
       if (short !== null) return this.wait(op, `Waiting: only ${short} of ${op.amount} USDC base units are free on the source wallet`, 60_000);
     }
     await this.signNextSource(op);

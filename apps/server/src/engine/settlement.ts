@@ -9,8 +9,11 @@ import {
   withdrawChangeKey,
   withdrawFeeChangeKey,
   withdrawFeePaidBatchId,
+  withdrawFeeRefundKey,
   withdrawFeeReturnKey,
   withdrawReturnKey,
+  withdrawSentBatchId,
+  feeTakeOf,
 } from "./withdrawals.ts";
 
 /**
@@ -123,15 +126,23 @@ export function settleUnspent(
 function settleWithdrawal(store: Store, e: ExecutionRow, opts: { expiredVerified?: boolean }): Settlement {
   const committed = committedOf(e);
   const fee = committedFeeOf(e);
-  const spend = spendState(e, opts);
+  // The owner's verdict on a withdrawal named in a repair (nothing sent) covers a landed transaction too; never an open one.
+  const open = e.txs.some((t) => t.state === "signed" || t.state === "submitted");
+  const spend: SpendState = opts.expiredVerified && !open && e.status !== "confirmed" ? { kind: "spent", amount: 0n } : spendState(e, opts);
   if (spend.kind === "uncertain") return { returned: 0n, held: spend.reason };
-  if (spend.amount > 0n) return { returned: 0n, held: "sent" };
+  if (spend.amount > 0n) {
+    refundFeeExcess(store, e);
+    return { returned: 0n, held: "sent" };
+  }
   const batch = withdrawBatchId(e.id);
   const taken = store.db.prepare("SELECT COUNT(*) n FROM credits WHERE batch_id = ?").get(batch) as { n: number };
   const refunded = store.db.prepare("SELECT 1 FROM credits WHERE source_execution_id IN (?, ?)").get(withdrawReturnKey(e.id), withdrawFeeReturnKey(e.id));
   if (taken.n === 0 || refunded) return { returned: 0n, held: "already returned" };
   const feePaid = fee !== null && e.txs.some((t) => t.state !== "expired");
-  if (feePaid) store.db.prepare("UPDATE credits SET batch_id = ? WHERE batch_id = ? AND asset = ?").run(withdrawFeePaidBatchId(e.id), batch, NATIVE);
+  if (feePaid) {
+    store.db.prepare("UPDATE credits SET batch_id = ? WHERE batch_id = ? AND asset = ?").run(withdrawFeePaidBatchId(e.id), batch, NATIVE);
+    refundFeeExcess(store, e);
+  }
   const parts = [
     committed && { take: committed, asset: e.assetIn, change: withdrawChangeKey(e.id), back: withdrawReturnKey(e.id) },
     fee && !feePaid && { take: fee, asset: NATIVE, change: withdrawFeeChangeKey(e.id), back: withdrawFeeReturnKey(e.id) },
@@ -180,4 +191,50 @@ function settleWithdrawal(store: Store, e: ExecutionRow, opts: { expiredVerified
     ...(fee ? { committedFee: fee.amount, feePaid } : {}),
   });
   return feePaid && !committed ? { returned: 0n, held: "its transfer reached the chain: the fee it took was paid" } : { returned };
+}
+
+/**
+ * A withdrawal the owner found sent after it ended unconfirmed (a reconciliation repair with sentVerified): its credits stay taken, under
+ * `withdraw-sent:<execution>` so it is no longer held as unresolved, and what it kept for its fee beyond the fee paid goes back.
+ */
+export function settleSentWithdrawal(store: Store, e: ExecutionRow): bigint | string {
+  if (e.txs.some((t) => t.state === "signed" || t.state === "submitted")) return "a transaction of it is still open";
+  const moved = store.db.prepare("UPDATE credits SET batch_id = ? WHERE batch_id = ?").run(withdrawSentBatchId(e.id), withdrawBatchId(e.id)).changes;
+  if (moved === 0) return "already settled";
+  refundFeeExcess(store, e);
+  store.insertEvent("warn", "withdraw.resolved", `Withdrawal ${e.id} verified by the owner as sent: the strategies' money it took stays taken`, {
+    executionId: e.id,
+    walletId: e.walletId,
+  });
+  return 0n;
+}
+
+/**
+ * What strategies' coin paid toward a withdrawal's fee was the reserve (`feeTake`), not the fee: the fee paid (`feeNative`) is known
+ * once its transaction is mined, and the difference, up to what they paid, goes back to them once (to the strategy of the last coin
+ * credit taken).
+ */
+function refundFeeExcess(store: Store, e: ExecutionRow): void {
+  const take = feeTakeOf(e);
+  if (!take) return;
+  const excess = BigInt(take.reserve) - BigInt(e.feeNative ?? "0");
+  const back = excess <= 0n ? 0n : excess < BigInt(take.short) ? excess : BigInt(take.short);
+  if (back === 0n) return;
+  const last = store.db
+    .prepare("SELECT strategy_id, reserved_for, reserved_for_lane FROM credits WHERE batch_id IN (?, ?, ?) AND asset = ? ORDER BY created_at DESC LIMIT 1")
+    .get(withdrawBatchId(e.id), withdrawFeePaidBatchId(e.id), withdrawSentBatchId(e.id), NATIVE) as
+    | { strategy_id: string; reserved_for: string | null; reserved_for_lane: string | null }
+    | undefined;
+  if (!last) return;
+  store.addCredit({
+    strategyId: last.strategy_id,
+    walletId: e.walletId,
+    depositId: null,
+    sourceExecutionId: withdrawFeeRefundKey(e.id),
+    asset: NATIVE,
+    amount: back.toString(),
+    note: "Returned: the withdrawal's network fee cost less than was kept for it",
+    reservedFor: last.reserved_for,
+    reservedForLane: last.reserved_for_lane as never,
+  });
 }

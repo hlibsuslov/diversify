@@ -433,6 +433,7 @@ export function registerTradingRoutes(r: ZodApi, app: App): void {
           ...(req.body.groupId ? { groupId: req.body.groupId } : {}),
           ...(committed > 0n ? { committed } : {}),
           ...(committedFee > 0n ? { committedFee } : {}),
+          feeTake: { reserve: room.feeReserve, short: room.feeShort },
           audit: { by: req.principal?.address ?? req.principal?.kind ?? "unknown", ip: req.ip },
         });
         return queued.id;
@@ -513,7 +514,12 @@ export function registerTradingRoutes(r: ZodApi, app: App): void {
  * `feeShort` is the part of the fee the free coin can't pay, `feeCredited` the strategies' coin that could (for the coin itself, the
  * same as `credited`).
  */
-async function roomOf(app: App, w: WalletRow, asset: string, to?: string): Promise<{ free: bigint; credited: bigint; feeShort: bigint; feeCredited: bigint }> {
+async function roomOf(
+  app: App,
+  w: WalletRow,
+  asset: string,
+  to?: string,
+): Promise<{ free: bigint; credited: bigint; feeShort: bigint; feeCredited: bigint; feeReserve: bigint }> {
   const rows = (await walletResiduals(app, w, [asset])).assets;
   const part = (a: string) => {
     const row = rows.find((r) => r.asset === a);
@@ -528,7 +534,7 @@ async function roomOf(app: App, w: WalletRow, asset: string, to?: string): Promi
   const reserve = to === undefined ? 0n : await transferFeeReserve(app, w, asset, to);
   const feeShort = reserve > coin.raw ? reserve - coin.raw : 0n;
   const free = asset === NATIVE ? (own.raw > reserve ? own.raw - reserve : 0n) : own.raw;
-  return { free, credited: own.credited, feeShort, feeCredited: coin.credited };
+  return { free, credited: own.credited, feeShort, feeCredited: coin.credited, feeReserve: reserve };
 }
 
 const feeNotFree = (room: { feeShort: bigint }): HttpError =>

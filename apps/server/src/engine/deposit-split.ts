@@ -5,7 +5,7 @@ export interface SplitCredit {
   amount: string;
   /** null: the lane it landed on; `cash`; another lane's chain; `released:<x>`: a reservation given back to the lane it landed on. */
   reservedForLane: string | null;
-  /** null while open; a batch id; `lane:<transfer>`; `ignored:<credit>`; `transfer:<strategy>` (closed into another strategy); `withdraw:<execution>`; `withdraw-fee:<execution>` (coin a reverted withdrawal paid its fee with). */
+  /** null while open; a batch id; `lane:<transfer>`; `ignored:<credit>`; `transfer:<strategy>` (closed into another strategy); `withdraw:<execution>`; `withdraw-fee:<execution>` (coin a reverted withdrawal paid its fee with); `withdraw-sent:<execution>` (found sent by the owner). */
   batchId: string | null;
 }
 
@@ -60,7 +60,8 @@ function piecesOf(c: SplitCredit, ctx: SplitContext): Piece[] {
   const one = (chain: ChainKey, status: DepositPartStatus, reason?: string): Piece[] => [{ chain, status, amount, ...(reason ? { reason } : {}) }];
   if (batch?.startsWith("ignored:") || (batch === null && ctx.dust)) return one(lane && lane !== CASH ? (lane as ChainKey) : ctx.chain, "ignored");
   // Taken by a withdrawal the owner confirmed (ADR 0006); the change of a credit it took in part is a credit of its own.
-  if (batch?.startsWith("withdraw:") || batch?.startsWith("withdraw-fee:")) return one(lane && lane !== CASH ? (lane as ChainKey) : ctx.chain, "withdrawn");
+  if (batch?.startsWith("withdraw:") || batch?.startsWith("withdraw-fee:") || batch?.startsWith("withdraw-sent:"))
+    return one(lane && lane !== CASH ? (lane as ChainKey) : ctx.chain, "withdrawn");
   if (lane === CASH) return one(ctx.chain, "cash");
   const chain = lane === null ? ctx.chain : (lane as ChainKey);
   if (batch === null) return one(chain, lane === null ? "scheduled" : "held");

@@ -9,6 +9,7 @@ import { createApp, type App } from "../src/app.ts";
 import { MOCK_TOKENS } from "../src/chains/mock/driver.ts";
 import { loadConfig } from "../src/config.ts";
 import { fundingSources } from "../src/api/funding.ts";
+import { walletResiduals } from "../src/api/residuals.ts";
 import { insertBridgeOp } from "../src/db/bridge-store.ts";
 import { archiveStrategy } from "../src/engine/lifecycle.ts";
 import { reconcileStrategy } from "../src/engine/reconcile.ts";
@@ -381,6 +382,78 @@ describe("POST /api/withdraw takes only the free balance", () => {
     app.store.db.prepare("UPDATE bridge_ops SET state = 'APPROVED' WHERE id = ?").run(op.id);
     const engine = app.bridge as unknown as { shortOfFree(w: unknown, a: string, n: bigint, id: string | null, lane?: boolean): Promise<bigint | null> };
     expect(await engine.shortOfFree(app.store.getWallet(w.id), mUSD, USD(4), op.id)).toBe(0n);
+  });
+
+  it("a stuck token withdrawal keeps the strategies' coin it took for its fee reserved too", async () => {
+    live();
+    app.store.addCredit({ id: "c-gas", strategyId: s.id, walletId: w.id, depositId: null, asset: NATIVE, amount: E18.toString() });
+    const res = await call<Execution>("POST", "/api/withdraw", body(USD(1), { spendCommitted: { password: PASSWORD } }));
+    app.store.transaction(() => {
+      const e = app.store.updateExecution(res.body.id, {
+        status: "failed",
+        txs: [{ label: "transfer", state: "expired", signed: { hash: "0xdead", raw: "", validity: {} } }],
+      });
+      settleUnspent(app.store, e, "expired");
+    });
+    const coin = (await walletResiduals(app, app.store.getWallet(w.id)!)).assets.find((a) => a.asset === NATIVE)!;
+    expect(BigInt(coin.inFlight)).toBe(FEE);
+  });
+
+  it("sent: what it took of strategies' coin for the fee beyond the fee actually paid goes back to them", async () => {
+    live();
+    app.store.addCredit({ id: "c-gas", strategyId: s.id, walletId: w.id, depositId: null, asset: NATIVE, amount: E18.toString() });
+    // Kept for the fee when it was queued: twice what the transfer turns out to cost.
+    const estimate = vi.spyOn(app.chains.mock, "estimateTransferFee").mockResolvedValue({ fee: FEE, maxFee: 2n * FEE } as never);
+    const res = await call<Execution>("POST", "/api/withdraw", body(USD(1), { spendCommitted: { password: PASSWORD } }));
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(sumOf(NATIVE)).toBe(E18 - 2n * FEE);
+    estimate.mockRestore();
+    const done = await app.executor.drive(res.body.id);
+    expect(done.status, done.error ?? "").toBe("confirmed");
+    expect(BigInt(done.feeNative ?? "0")).toBe(FEE);
+    expect(sumOf(NATIVE)).toBe(E18 - FEE);
+    const ledger = reconcileStrategy(app.store, s.id)!.assets.find((a) => a.asset === NATIVE)!;
+    expect(ledger).toMatchObject({ withdrawn: FEE.toString(), unexplained: "0" });
+  });
+
+  describe("a transfer that landed while the withdrawal was not confirmed (a contract wallet's two transactions)", () => {
+    const stuck = async () => {
+      live();
+      const res = await call<Execution>("POST", "/api/withdraw", body(USD(5), { spendCommitted: { password: PASSWORD } }));
+      return app.store.transaction(() => {
+        const e = app.store.updateExecution(res.body.id, {
+          status: "failed",
+          txs: [
+            { label: "transfer", state: "confirmed", signed: { hash: "0x01", raw: "", validity: {} } },
+            { label: "transfer", state: "failed", signed: { hash: "0x02", raw: "", validity: {} } },
+          ],
+        });
+        settleUnspent(app.store, e, "failed");
+        return e;
+      });
+    };
+    const repair = (id: string, verdict: "expiredVerified" | "sentVerified") =>
+      call<RepairResult>("POST", "/api/diagnostics/reconciliation/repair", { executionIds: [id], [verdict]: [id], confirm: REPAIR_CONFIRMATION });
+    const inFlight = async () => (await walletResiduals(app, app.store.getWallet(w.id)!)).assets.find((a) => a.asset === mUSD)!.inFlight;
+
+    it("the owner found it sent: the credits stay taken and its amount is no longer held", async () => {
+      const e = await stuck();
+      expect((await call<RepairResult>("GET", "/api/diagnostics/reconciliation/repair-plan")).body.skipped.map((x) => x.executionId)).toContain(e.id);
+      expect(await inFlight()).toBe(USD(5).toString());
+      expect((await repair(e.id, "sentVerified")).body.applied).toBe(1);
+      expect(openSum()).toBe(USD(5));
+      expect(await inFlight()).toBe("0");
+      expect((await repair(e.id, "expiredVerified")).body.applied).toBe(0);
+      expect(reconcileStrategy(app.store, s.id)!.assets.find((a) => a.asset === mUSD)).toMatchObject({ withdrawn: USD(1).toString(), unexplained: "0" });
+    });
+
+    it("the owner found nothing sent: the credits come back once", async () => {
+      const e = await stuck();
+      expect((await repair(e.id, "expiredVerified")).body.applied).toBe(1);
+      expect(openSum()).toBe(USD(6));
+      expect(await inFlight()).toBe("0");
+      expect((await repair(e.id, "sentVerified")).body.applied).toBe(0);
+    });
   });
 
   it("a manual buy spends only the free balance too", async () => {
