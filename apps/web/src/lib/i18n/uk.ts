@@ -278,6 +278,8 @@ export const uk: typeof en = {
       hidden: "Поза топ-{n}: ще {count} збіг | Поза топ-{n}: ще {count} збіги | Поза топ-{n}: ще {count} збігів",
       hiddenNote: "Поза довіреним списком: перевірте кожен контракт перед купівлею.",
       colToken: "Токен",
+      colNetwork: "Мережа",
+      outsideTop: "Поза топ-{n}",
       colLiquidity: "Ліквідність",
       premium: "{value} до акції",
       premiumTitle: "Премія до ціни акції",
@@ -1747,6 +1749,11 @@ export const uk: typeof en = {
     dialog: {
       nameNeeded: "Дайте кошику назву.",
       chainFixed: "Не змінюється після створення кошика",
+      baseNetwork: "Базова мережа",
+      rowNetworkHint: "Мережу кожного токена можна обрати в його рядку.",
+      rowNetwork: "Мережа для {name}",
+      includedNetworks: "Мережі кошика",
+      weightColumn: "Вага",
       testNetworks: "Тестові мережі",
       itemsOf: "{count} з {max}",
       total: "Разом {pct}",
@@ -1995,6 +2002,7 @@ export const uk: typeof en = {
       above: "токен торгується вище за акцію",
       below: "токен торгується нижче за акцію",
       provider: "Провайдер",
+      issuerLink: "Про {issuer}",
       isin: "ISIN {isin}",
       multiplier: "Корпоративні дії застосовують множник {value} до показаних сум. Баланси ведуться в базових одиницях.",
       premiumNote:
@@ -2861,11 +2869,14 @@ export const uk: typeof en = {
       items: {
         rpc: {
           purpose: "Використовуються по черзі: коли один не відповідає, береться наступний.",
+          speedSolana: "Публічні вузли Solana обмежують запити, тож обміни чекають. Власний вузол (Helius, QuickNode, Triton) прибирає ці очікування.",
         },
         jupiter: {
           label: "API-ключ Jupiter",
           purpose: "Котирування обмінів у Solana.",
           removed: "Котирування в Solana одразу повертаються до ліміту без ключа.",
+          speedKeyless: "Без ключа: одне котирування на {keyless} с, ~{perBuy} с на обмін. Безкоштовний ключ: одне на {keyed} с.",
+          speedKeyed: "З ключем: одне котирування на {keyed} с (без нього {keyless} с).",
         },
         uniswap: {
           label: "API-ключ Uniswap Trading API",
@@ -3576,6 +3587,23 @@ export const uk: typeof en = {
         test: "тест",
       },
       leg: { at: "за {price}", fee: "комісія {amount}", rent: "оренда акаунта {amount}", approve: "дозволи {amount}" },
+      timing: {
+        summary: "Час на обмін · {total}",
+        measured: "медіана з {count}",
+        seconds: "{n} с",
+        handoff: "Очікування черги",
+        quote: "Котирування і збирання",
+        pacing: "з них ліміт DEX",
+        rpcWait: "з кроків вище: ліміти RPC і повтори",
+        simulate: "Симуляція",
+        sign: "Підпис",
+        send: "Надсилання",
+        confirm: "Запити до мережі",
+        tick: "Між перевірками",
+        retry: "Заплановані паузи",
+        other: "Перевірки рушія",
+        forward: "Пересилання на адресу",
+      },
       direct: {
         minimum: "щонайменше {amount} (не виміряно)",
         rentNote: "Оренда лишається на рахунку отримувача; це не комісія.",

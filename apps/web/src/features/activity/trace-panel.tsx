@@ -21,6 +21,7 @@ import { formatPct, formatPriceUsd, formatUsd } from "@/lib/format";
 import { useRich, useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { ErrorCodeChip } from "@/features/help/error-code-chip";
+import { BatchTimingDetails } from "./batch-timing";
 import type { Lookups, Party } from "./activity-model";
 import { availableActions, ExecutionActions, type RowAction } from "./execution-actions";
 import { ExecutionSwap } from "./execution-swap";
@@ -90,11 +91,14 @@ export function TraceSteps({ trace, lookups, onAction }: { trace: ActivityTrace;
         {buys.length + gas.length === 0 ? (
           <p className="py-1 text-sm text-muted-foreground">{t("activity.trace.noBuys")}</p>
         ) : (
-          <ul className="flex flex-col">
-            {[...gas, ...buys].map((l) => (
-              <LegRow key={l.execution.id} leg={l} onAction={onAction} />
-            ))}
-          </ul>
+          <>
+            <ul className="flex flex-col">
+              {[...gas, ...buys].map((l) => (
+                <LegRow key={l.execution.id} leg={l} onAction={onAction} />
+              ))}
+            </ul>
+            {trace.timing && <BatchTimingDetails timing={trace.timing} />}
+          </>
         )}
       </Step>
 

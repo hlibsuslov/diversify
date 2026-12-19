@@ -62,8 +62,7 @@ export interface LaneFunderDeps {
 const laneKeyOf = (g: Pick<Group, "toChain" | "simulated">): string => `${g.toChain}|${g.simulated ? "paper" : "live"}`;
 
 export type FunderOutcome =
-  | { group: string; outcome: "started"; opId: string; paper: boolean }
-  | { group: string; outcome: "waiting" | "blocked"; reason: string };
+  { group: string; outcome: "started"; opId: string; paper: boolean } | { group: string; outcome: "waiting" | "blocked"; reason: string };
 
 interface Group {
   key: string;

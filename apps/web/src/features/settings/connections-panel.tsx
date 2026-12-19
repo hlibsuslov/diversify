@@ -1,7 +1,7 @@
 import { useId, useState, type ReactNode } from "react";
 import { KeyRoundIcon, RefreshCwIcon, ServerIcon, Trash2Icon, type LucideIcon } from "lucide-react";
 import { toast } from "sonner";
-import { CHAINS, type ChainKey } from "@diversify/shared";
+import { CHAINS, JUPITER_MIN_INTERVAL_MS, type ChainKey } from "@diversify/shared";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -12,7 +12,7 @@ import { ErrorState } from "@/components/common/states";
 import { useOverview } from "@/hooks/use-overview";
 import { useProviders, useSaveProviders, type ProviderItem } from "@/hooks/use-providers";
 import { chainName } from "@/lib/chains";
-import { timeAgo } from "@/lib/format";
+import { formatDecimal, timeAgo } from "@/lib/format";
 import { useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { chainOf, maskRpcUrl, saveBody } from "./connections-model";
@@ -170,8 +170,22 @@ function RpcRow({ item }: { item: ProviderItem }) {
         <EndpointSummary values={item.values} />
         {known && <ChainHealth chain={chain} />}
       </div>
+      {chain === "solana" && (item.source === "default" || item.source === "none") && <Hint>{t("settings.connections.items.rpc.speedSolana")}</Hint>}
     </Row>
   );
+}
+
+/** Why a connection makes buys faster, in one quiet line. */
+function Hint({ children }: { children: ReactNode }) {
+  return <p className="text-xs text-muted-foreground">{children}</p>;
+}
+
+/** Jupiter's request spacing with and without a key (the engine's own pacing, JUPITER_MIN_INTERVAL_MS); a buy needs a quote and a swap build. */
+function JupiterPace({ keyed }: { keyed: boolean }) {
+  const t = useT();
+  const s = (ms: number) => formatDecimal(ms / 1000, 1);
+  const vars = { keyless: s(JUPITER_MIN_INTERVAL_MS.keyless), keyed: s(JUPITER_MIN_INTERVAL_MS.keyed), perBuy: s(2 * JUPITER_MIN_INTERVAL_MS.keyless) };
+  return <Hint>{t(keyed ? "settings.connections.items.jupiter.speedKeyed" : "settings.connections.items.jupiter.speedKeyless", vars)}</Hint>;
 }
 
 function KeyRow({ item }: { item: ProviderItem }) {
@@ -214,6 +228,7 @@ function KeyRow({ item }: { item: ProviderItem }) {
       }
     >
       <p className="text-sm text-muted-foreground">{item.values[0] ? <span className="font-mono">{item.values[0]}</span> : text.purpose}</p>
+      {item.id === "jupiter" && <JupiterPace keyed={item.source !== "none"} />}
       <Unlocks item={item} />
     </Row>
   );

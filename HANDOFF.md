@@ -39,6 +39,68 @@
   подсказки основного кошелька предлагают кошельки полос.
 - Не моё, но красное: `apps/server/test/lanes/funder.test.ts` «starts again the next day» падает 19.12 по UTC — тест двигает
   `clock`, а `bridge_ops.created_at` пишется по реальным часам; в другие дни проходит. Не трогал.
+## 2026-12-19 — Claude Code (Opus 5.5), `ui/basket-refinement`
+
+**Что сделано**
+- В main перенесён коммит 23af2fc из `codex/basket-ui-refinement` (редактор корзины и подборщик токенов по сетям), без конфликтов.
+- Проверки: biome ci, typecheck, web 918, сборка, e2e mock+mobile 251/251; браузер 1280 и 360 px, консоль чистая
+  (`docs/media/basket-refinement/`).
+
+**Открытые вопросы**
+- Сеть теперь выбирается в строке токена владельцем; ADR 0002 говорит, что сеть выбирает движок. Обновить ADR под это решение.
+
+## 2026-12-19 — Claude Code (Opus 5.5), `ui/compact-activity-status`
+
+**Что сделано**
+- Перенесены недостающие UI-правки 8c902d6 из `codex/account-menu-redesign`: в Activity › Technical details строка транзакции —
+  подпись и короткий хеш-ссылка в обозреватель (без кнопки копирования), список компактный с прокруткой после ~8 строк; из шапки
+  стратегии убран значок режима (live). Часть 8c902d6 про газ на Home не переносилась: в main уже его цветовая версия (c1e0420, #77).
+  Конфликт импортов в activity-details с кодами ошибок (#78) снят, чип кода остаётся.
+- Проверки: biome ci, typecheck и тесты web 916, сборка, e2e mock+mobile 245/245; браузер 1280 и 360 px, консоль чистая, скриншоты
+  `docs/media/compact-activity/`.
+
+## 2026-12-19 01:10 — Claude Code (Opus 5.5), `feat/buy-step-timing`: замер времени покупки по шагам и подсказки в Connections (#61, шаг 1)
+
+**Что сделано**
+- Замер (вариант 0 из `docs/design/buy-speed.md`): `engine/step-timing.ts` (StepClock, в памяти) считает по каждой транзакции quote,
+  simulate, sign, send, confirm, паузы между шагами (`tick` — цикл/опрос 1,5 с, `retry` — пауза повтора), `handoff` до первого шага,
+  и «из них» `pacing` (очередь Jupiter) и `rpcWait` (кулдаун 429, раунды, очередь RpcPool) через `lib/wait-meter.ts` (AsyncLocalStorage).
+  Порядок, повторы, подпись и денежные записи не тронуты: только обёртки-таймеры вокруг тех же вызовов.
+- Подтверждённая покупка/пересылка пишет debug-событие `executor.timing`; трасса пачки (`/api/activity/trace/:id`) отдаёт `timing` —
+  медианы по покупкам и по пересылкам (`shared/buy-timing.ts`). В панели — свёрнутая строка «Time per buy · N s» под покупками.
+- Connections: строка на Solana RPC (пока публичный) и на ключе Jupiter (2,1 с без ключа, ~4,2 с на покупку; 1,1 с с ключом;
+  числа из `JUPITER_MIN_INTERVAL_MS`, перенесён из jupiter.ts в shared). Доку дописан раздел «Reading the measurement».
+- Тесты: unit (StepClock, медианы, отчёт ожиданий RpcPool и Jupiter), интеграция (трасса с timing), e2e (детали пачки, подсказки).
+
+**Что дальше**
+- После дня реальных пачек на Pi прочитать `timing` (как — в доке) и решить про шаги 2–4. Не сделано: ссылка из строки
+  прогресса `rate_limit` в Settings › Connections; ожидания EVM RPC отдельно не меряются.
+## 2026-12-19 07:50 — Claude Code (Opus 5.5), `feat/picker-multi`: e2e на ссылку Ondo (ревью PR #85)
+
+**Что сделано**
+- `stock-issuer-link.spec.ts` проверяет и ссылку Ondo (`https://ondo.finance/global-markets`) рядом с xStocks и bStocks.
+
+**Что дальше**
+- Ждёт merge владельца.
+
+**Открытые вопросы**
+- Как в записи ниже.
+
+## 2026-12-19 01:20 — Claude Code (Opus 5.5), `feat/picker-multi`: остаток #28 — ссылка на эмитента акции
+
+**Что сделано**
+- Сверка #28 с main: большой пикер (#74/#65), несколько токенов за раз, «bnb» на BSC (держится как WBNB), bStocks как третий эмитент,
+  поиск по компании — уже в main (#31, #74), покрыто `e2e/mock/token-picker.spec.ts` и `catalog-filters.spec.ts`.
+- Построено безопасное оставшееся: в деталях токенизированной акции ссылка «About {issuer}» на страницу эмитента
+  (`PROVIDER_URL` в `lib/stocks.ts`, источники проверены 2026-12-19). e2e `stock-issuer-link.spec.ts`, скриншоты
+  `docs/media/stock-issuer-link/`.
+
+**Что дальше**
+- PR «Refs #28». Остальное в #28 — решения владельца или внешние данные: настоящая монета или WBNB в корзине (и строка монеты на
+  Solana), `transferRuleRisk` для bStocks (доверие), фид остановок bStocks, множитель в `balanceOf`, документация `type=3`, листинги HK.
+
+**Открытые вопросы**
+- Те же, что в #28 (уже записаны в issue).
 ## 2026-12-19 00:55 — Claude Code (Opus 5.5), `fix/tests-midnight`: тесты, зависящие от времени суток, и флейк catalog-filters
 
 **Что сделано**

@@ -49,15 +49,10 @@ export interface BridgeWallets {
 }
 
 export type BurnOutcome =
-  | { state: "pending" }
-  | { state: "failed" }
-  | { state: "mismatch"; error: string }
-  | { state: "confirmed"; message: string; messageHash: string };
+  { state: "pending" } | { state: "failed" } | { state: "mismatch"; error: string } | { state: "confirmed"; message: string; messageHash: string };
 
 export type AttestationOutcome =
-  | { state: "pending" }
-  | { state: "mismatch"; error: string }
-  | { state: "complete"; message: string; attestation: string; nonce: string };
+  { state: "pending" } | { state: "mismatch"; error: string } | { state: "complete"; message: string; attestation: string; nonce: string };
 
 /**
  * Where a transfer that is filled by someone else (a solver) stands. Money is believed only when the destination wallet shows it:

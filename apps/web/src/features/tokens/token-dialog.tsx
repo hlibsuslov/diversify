@@ -8,7 +8,7 @@ import { Separator } from "@/components/ui/separator";
 import { Modal } from "@/components/common/modal";
 import { StockBadges } from "@/components/common/stock-badges";
 import { Alert, AlertDescription } from "@/components/ui/alert";
-import { PROVIDER_NAME, stockPremiumPct } from "@/lib/stocks";
+import { PROVIDER_NAME, PROVIDER_URL, stockPremiumPct } from "@/lib/stocks";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { Address } from "@/components/common/address";
@@ -101,9 +101,20 @@ function StockSection({ token }: { token: Token }) {
   const tone = premium === null ? "" : Math.abs(premium) >= 5 ? "text-danger" : Math.abs(premium) >= 2 ? "text-warning" : "";
   return (
     <section className="flex flex-col gap-3" aria-labelledby="stock-heading">
-      <h3 id="stock-heading" className="text-sm font-semibold">
-        {t("tokens.dialog.stockTitle")}
-      </h3>
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
+        <h3 id="stock-heading" className="text-sm font-semibold">
+          {t("tokens.dialog.stockTitle")}
+        </h3>
+        <a
+          href={PROVIDER_URL[s.provider]}
+          target="_blank"
+          rel="noreferrer noopener"
+          className="inline-flex items-center gap-1 text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+        >
+          {t("tokens.dialog.issuerLink", { issuer: PROVIDER_NAME[s.provider] })}
+          <ExternalLinkIcon className="size-3" aria-hidden="true" />
+        </a>
+      </div>
       {s.halted && (
         <Alert variant="danger" icon={<TriangleAlertIcon />}>
           <AlertDescription>{t("tokens.dialog.halted")}</AlertDescription>

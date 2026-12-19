@@ -5,6 +5,7 @@
 import {
   batchHealth,
   batchProgress,
+  batchTiming,
   CHAINS,
   legDelivery,
   NATIVE,
@@ -13,10 +14,12 @@ import {
   type ActivityTrace,
   type AddressBookEntry,
   type BatchSummary,
+  type BatchTiming,
   type Basket,
   type ChainKey,
   type Deposit,
   type Execution,
+  type StepTiming,
   type Strategy,
   type TraceSource,
   type Wallet,
@@ -580,6 +583,11 @@ export function createActivityMock({ db, info }: Deps) {
         return { execution: e, priceUsd: e.usdValue !== null && human > 0 ? e.usdValue / human : null, delivery: deliveryOf(b, e) };
       }),
       health: batchHealth([...legs, ...legs.map((e) => forwardOf(e.id)).filter((e): e is Execution => e !== null)]),
+      timing: mockTiming(
+        chain,
+        legs,
+        legs.map((e) => forwardOf(e.id)).filter((e): e is Execution => e !== null),
+      ),
     };
   }
 
@@ -640,4 +648,36 @@ export function createActivityMock({ db, info }: Deps) {
       return { items: items.slice(offset, offset + limit), total: items.length };
     },
   };
+}
+
+/**
+ * What the executor would have measured for a batch's confirmed buys and forwards (engine/step-timing.ts): a fixed profile per buy,
+ * Solana's shaped like a keyless batch on public RPC (docs/design/buy-speed.md), with a little spread so the medians mean something.
+ */
+function mockTiming(chain: ChainKey, legs: readonly Execution[], forwards: readonly Execution[]): BatchTiming | null {
+  const solana = chain === "solana";
+  const buy = (i: number): StepTiming => {
+    const p = {
+      handoff: 60,
+      quote: solana ? 4_600 + (i % 3) * 300 : 1_400,
+      pacing: solana ? 2_100 : 0,
+      rpcWait: solana ? 1_800 + (i % 2) * 900 : 0,
+      simulate: solana ? 900 : 400,
+      sign: 30,
+      send: solana ? 700 : 300,
+      confirm: solana ? 2_400 : 1_200,
+      tick: solana ? 4_500 : 3_000,
+      retry: solana && i % 4 === 3 ? 6_000 : 0,
+      other: 250,
+    };
+    const total = p.quote + p.simulate + p.sign + p.send + p.confirm + p.tick + p.retry + p.other;
+    return { ...p, total };
+  };
+  const entries = [
+    ...legs.filter((e) => e.kind === "auto_buy" && e.status === "confirmed").map((_, i) => ({ kind: "auto_buy", timing: buy(i) })),
+    ...forwards
+      .filter((e) => e.status === "confirmed")
+      .map(() => ({ kind: "forward", timing: { ...buy(0), quote: 300, pacing: 0, rpcWait: 0, retry: 0, total: 4_100 } })),
+  ];
+  return batchTiming(entries);
 }

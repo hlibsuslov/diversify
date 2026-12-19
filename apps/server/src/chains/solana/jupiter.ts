@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { JUPITER_MIN_INTERVAL_MS } from "@diversify/shared";
+import { noteWait } from "../../lib/wait-meter.ts";
 
 /**
  * Jupiter Metis Swap API v1 (GET /quote, POST /swap) and Token API v2 (search).
@@ -14,9 +16,6 @@ export const JUPITER_TOKEN_SEARCH_URL = "https://api.jup.ag/tokens/v2/search";
 const REQUEST_TIMEOUT_MS = 10_000;
 /** /execute lands the transaction and polls its confirmation before it answers. */
 const EXECUTE_TIMEOUT_MS = 45_000;
-/** Keyless access is 0.5 RPS and was seen to answer 429 at 1.2 s spacing; the free key tier is 1 RPS. */
-const KEYLESS_MIN_INTERVAL_MS = 2_100;
-const KEYED_MIN_INTERVAL_MS = 1_100;
 const NO_ROUTE_CODES = new Set(["NO_ROUTES_FOUND", "COULD_NOT_FIND_ANY_ROUTE", "TOKEN_NOT_TRADABLE"]);
 
 export class JupiterError extends Error {
@@ -177,7 +176,7 @@ export class JupiterClient {
   constructor(options: JupiterOptions = {}) {
     this.baseUrl = (options.baseUrl ?? DEFAULT_JUPITER_BASE_URL).replace(/\/+$/, "");
     this.apiKey = options.apiKey || undefined;
-    this.minIntervalMs = options.minIntervalMs ?? (this.apiKey ? KEYED_MIN_INTERVAL_MS : KEYLESS_MIN_INTERVAL_MS);
+    this.minIntervalMs = options.minIntervalMs ?? JUPITER_MIN_INTERVAL_MS[this.apiKey ? "keyed" : "keyless"];
   }
 
   async quote(params: QuoteParams): Promise<{ raw: unknown; data: JupiterQuote }> {
@@ -309,7 +308,9 @@ export class JupiterClient {
   }
 
   private async request(url: string, init: RequestInit, what: string): Promise<unknown> {
+    const queued = Date.now();
     await this.waitForTurn();
+    noteWait("pacing", Date.now() - queued);
     const headers = new Headers(init.headers);
     headers.set("accept", "application/json");
     if (this.apiKey) headers.set("x-api-key", this.apiKey);
