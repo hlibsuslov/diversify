@@ -259,6 +259,8 @@ export const Token = z.object({
   risk: TokenRisk.nullable(),
   /** Market-cap rank (CoinGecko, canonical contract only); null when the token is not in the tracked top list. */
   rank: z.number().int().positive().nullable(),
+  /** CoinGecko id of the asset (canonical contracts only): the same asset on other chains shares it. */
+  coingeckoId: z.string().nullable().optional(),
   updatedAt: Iso,
 });
 export type Token = z.infer<typeof Token>;
@@ -271,30 +273,36 @@ export const TRUSTED_RANK_MAX = 1000;
  */
 export const TRUSTED_STOCK_PROVIDERS: readonly StockProvider[] = ["xstocks", "ondo"];
 
+/**
+ * A yes/no query-string flag. z.coerce.boolean turns any non-empty string into true, "false" included; this reads "false" and "0"
+ * as false (any case).
+ */
+const QueryFlag = z.preprocess((v) => (typeof v === "string" && ["false", "0"].includes(v.trim().toLowerCase()) ? false : v), z.coerce.boolean());
+
 export const TokenQuery = z.object({
   chain: ChainKey.optional(),
   q: z.string().optional(),
-  verified: z.coerce.boolean().optional(),
-  favorite: z.coerce.boolean().optional(),
+  verified: QueryFlag.optional(),
+  favorite: QueryFlag.optional(),
   minLiquidityUsd: z.coerce.number().optional(),
   minVolume24hUsd: z.coerce.number().optional(),
   maxRisk: z.enum(["low", "medium", "high"]).optional(),
   tag: z.string().optional(),
   assetClass: AssetClass.optional(),
   /** Only the trusted universe: rank <= TRUSTED_RANK_MAX, or a tokenized stock from a trusted issuer that is not halted. */
-  trusted: z.coerce.boolean().optional(),
+  trusted: QueryFlag.optional(),
   /** Only what `trusted` leaves out: the matches a picker lists apart, under "not in the top 1000". */
-  untrusted: z.coerce.boolean().optional(),
+  untrusted: QueryFlag.optional(),
   /** Only dollar stablecoins: the ones the engine prices at $1, and tokens a list tags "stablecoin". */
-  stablecoin: z.coerce.boolean().optional(),
+  stablecoin: QueryFlag.optional(),
   /** Tokenized stocks of one issuer. */
   issuer: StockProvider.optional(),
   /**
    * The next four read each token's last tradability assessment (quotes both ways, see TradingStatus). A token never assessed
    * matches none of them (it is "not_checked", never "unavailable"), so an unknown never passes for a yes.
    */
-  availableToBuy: z.coerce.boolean().optional(),
-  availableToSell: z.coerce.boolean().optional(),
+  availableToBuy: QueryFlag.optional(),
+  availableToSell: QueryFlag.optional(),
   /**
    * This many USD lies within the sizes that were assessed and work: at least the smallest that works, at most the largest. An amount
    * outside them was not checked, so it does not match.
@@ -302,19 +310,25 @@ export const TokenQuery = z.object({
   availableForUsd: z.coerce.number().positive().optional(),
   tradingStatus: TradingStatus.optional(),
   /**
-   * Picker order. With q: the closest matches first (the chain's coin as its wrapped token, then an exact symbol or the stocks
-   * a ticker or company name names, then symbols and names that start with q). With or without q, the issuers of one stock on
-   * one chain follow each other, where the group's first row would be. The chosen sort orders everything within that.
+   * Keep each asset's tokens together (one CoinGecko id; one stock's ticker across issuers and chains), where its first token would
+   * be. A search always does, and always ranks (docs/design/token-search.md): match tier, trust tier, `held`, then the sort.
    */
-  relevance: z.coerce.boolean().optional(),
-  sort: z.enum(["liquidity", "volume", "marketCap", "change24h", "symbol", "updated", "rank", "price", "chain", "pairAge"]).default("liquidity"),
+  relevance: QueryFlag.optional(),
+  /** Only mainnets: testnets are left out on the server, so a page and its total count only what is shown. */
+  mainnet: QueryFlag.optional(),
+  /** A search also lists unverified tokens (nothing vouches for them); without it only their exact address finds them. */
+  unverified: QueryFlag.optional(),
+  /** `chain:address` of tokens already in the basket, comma-separated: they lead within their match and trust tier. */
+  held: z.preprocess((v) => (typeof v === "string" ? v.split(",").filter(Boolean) : v), z.array(z.string().max(120)).max(200)).optional(),
+  /** Left out: market-cap rank with a search, liquidity without one. */
+  sort: z.enum(["liquidity", "volume", "marketCap", "change24h", "symbol", "updated", "rank", "price", "chain", "pairAge"]).optional(),
   /** Direction of the shown value. Left out, each sort runs its natural way (see TOKEN_SORT_DEFAULT_DIR). Rows with no value always come last. */
   dir: z.enum(["asc", "desc"]).optional(),
   limit: z.coerce.number().int().min(1).max(500).default(100),
   offset: z.coerce.number().int().min(0).default(0),
 });
 export type TokenQuery = z.infer<typeof TokenQuery>;
-export type TokenSort = TokenQuery["sort"];
+export type TokenSort = NonNullable<TokenQuery["sort"]>;
 /** Direction a sort starts in when the query names none: symbols run A to Z and rank #1 first, the rest biggest or newest first. */
 export const TOKEN_SORT_DEFAULT_DIR: Record<TokenSort, "asc" | "desc"> = {
   liquidity: "desc",

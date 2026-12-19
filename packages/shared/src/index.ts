@@ -10,6 +10,7 @@ export * from "./basket-diff.ts";
 export * from "./env.ts";
 export * from "./storage.ts";
 export * from "./token-search.ts";
+export * from "./token-rank.ts";
 export * from "./diagnostics.ts";
 export * from "./runs.ts";
 export * from "./tradability.ts";

@@ -558,6 +558,15 @@ describe("wallets", () => {
     expect(ok.body.find((b) => b.asset === mUSD)).toMatchObject({ amount: (250n * 10n ** 6n).toString() });
   });
 
+  it("lists the coin first and a token nothing vouches for (spam sent to the address) last", async () => {
+    const w = await watchWallet(COLD);
+    const spam = "0x5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a";
+    app.chains.mock.injectDeposit(w.address, spam, 7n);
+    app.chains.mock.injectDeposit(w.address, mUSD, 5n * 10n ** 6n);
+    const res = await call<Balance[]>("GET", `/api/wallets/${w.id}/balances`);
+    expect(res.body.map((b) => b.asset)).toEqual([NATIVE, mUSD, spam]);
+  });
+
   it("lists every token the wallet holds, also one no strategy or deposit names, read in one go", async () => {
     const w = await watchWallet(COLD);
     app.chains.mock.injectDeposit(w.address, mUSD, 5n * 10n ** 6n); // not scanned: no deposit row names it

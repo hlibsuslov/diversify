@@ -30,11 +30,15 @@ import {
   type SplitPreview,
   type StrategyLane,
   CHAIN_STABLES,
-  stockTickersFor,
+  keepsRepresentation,
+  trustTier,
+  TrustTier,
+  orderTokens,
+  searchMatches,
+  TokenQuery,
   toFloat,
   TRUSTED_RANK_MAX,
   TRUSTED_STOCK_PROVIDERS,
-  WRAPPED_NATIVE,
   type AddressBookEntry,
   type Basket,
   type BasketChange,
@@ -1067,30 +1071,19 @@ const isTrusted = (t: Token) =>
 const summaryOf = (t: Token) => tradabilitySummary(db.assessments[`${t.chain}:${t.address}`] ?? null);
 const summaryRest = ({ status: _status, ...rest }: NonNullable<ReturnType<typeof tradabilitySummary>>) => rest;
 const isStable = (t: Token) => CHAIN_STABLES[t.chain].some((s) => s.address === t.address.toLowerCase()) || t.tags.includes("stablecoin");
+const MAINNET_CHAINS: ReadonlySet<string> = new Set(Object.values(CHAINS).flatMap((c) => (c.testnet ? [] : [c.key])));
+const TokenSortKey = TokenQuery.shape.sort.unwrap();
 route("GET", "/tokens", ({ query: q }) => {
   const text = q.get("q")?.trim() ?? "";
-  const lower = text.toLowerCase();
   const chain = q.get("chain");
-  // The same search as the server (tokens/search.ts): substring, exact address, a stock's ticker or company name, the coin's wrapped token.
-  const tickers = text ? stockTickersFor(text) : [];
-  const coins = new Set(
-    Object.entries(WRAPPED_NATIVE)
-      .filter(([c]) => text && (!chain || c === chain) && CHAINS[c as ChainKey].nativeSymbol.toLowerCase() === lower)
-      .map(([c, w]) => `${c}:${w!.address}`),
+  // The server's search and order (packages/shared/src/token-rank.ts): what matches, unverified tokens only by their address.
+  const found = searchMatches(
+    db.tokens.filter((t) => (!chain || t.chain === chain) && (q.get("mainnet") !== "true" || MAINNET_CHAINS.has(t.chain))),
+    text,
+    { unverified: q.get("unverified") === "true" },
   );
-  const isCoin = (t: Token) => coins.has(`${t.chain}:${t.address.toLowerCase()}`);
-  const isNamedStock = (t: Token) => t.stock !== null && tickers.includes(t.stock.ticker.toUpperCase());
-  const tierOf = (t: Token) => {
-    if (!text) return 0;
-    const symbol = t.symbol.toLowerCase();
-    if (isCoin(t)) return 0;
-    if (symbol === lower || isNamedStock(t)) return 1;
-    return symbol.startsWith(lower) || t.name.toLowerCase().startsWith(lower) ? 2 : 3;
-  };
-  const matches = db.tokens.filter((t) => {
-    if (chain && t.chain !== chain) return false;
+  const matches = found.filter((t) => {
     if (q.get("assetClass") && t.assetClass !== q.get("assetClass")) return false;
-    if (text && !`${t.symbol} ${t.name} ${t.address}`.toLowerCase().includes(lower) && !isNamedStock(t) && !isCoin(t)) return false;
     if (q.get("verified") === "true" && !t.verified) return false;
     if (q.get("favorite") === "true" && !t.favorite) return false;
     if (q.get("minLiquidityUsd") && (t.market?.liquidityUsd ?? 0) < Number(q.get("minLiquidityUsd"))) return false;
@@ -1113,51 +1106,18 @@ route("GET", "/tokens", ({ query: q }) => {
   });
   const trusted = q.get("trusted") === "true";
   const untrusted = q.get("untrusted") === "true";
-  let items = matches.filter((t) => (!trusted || isTrusted(t)) && (!untrusted || !isTrusted(t)));
-  // Same rules as the server: the chosen sort alone decides, tokens without a value come last in either direction, ties fall back to symbol, chain, address.
-  const value: Record<string, (t: Token) => number | string | null | undefined> = {
-    liquidity: (t) => t.market?.liquidityUsd,
-    volume: (t) => t.market?.volume24hUsd,
-    marketCap: (t) => t.market?.marketCapUsd ?? t.market?.fdvUsd,
-    change24h: (t) => t.market?.priceChange24hPct,
-    symbol: (t) => t.symbol.toLowerCase() || null,
-    rank: (t) => t.rank,
-    updated: (t) => t.updatedAt,
-  };
-  const sort = value[q.get("sort") ?? ""] ? (q.get("sort") as string) : "liquidity";
-  const natural = sort === "rank" || sort === "symbol" ? "asc" : "desc";
-  const sign = (q.get("dir") ?? natural) === "asc" ? 1 : -1;
-  const keyOf = value[sort]!;
-  const byText = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
-  const byValue = (x: number | string | null | undefined, y: number | string | null | undefined) => {
-    if ((x ?? null) !== null && (y ?? null) !== null && x !== y) return (x! < y! ? -1 : 1) * sign;
-    if ((x ?? null) === null && (y ?? null) !== null) return 1;
-    if ((x ?? null) !== null && (y ?? null) === null) return -1;
-    return 0;
-  };
-  const plain = (a: Token, b: Token) =>
-    byValue(keyOf(a), keyOf(b)) || byText(a.symbol.toLowerCase(), b.symbol.toLowerCase()) || byText(a.chain, b.chain) || byText(a.address, b.address);
-  if (q.get("relevance") === "true") {
-    // The picker order: closest matches first, then each stock's issuers together where the group's best row would be.
-    const groupOf = (t: Token) => `${tierOf(t)} ${t.stock ? `stock ${t.chain} ${t.stock.ticker.toUpperCase()}` : `token ${t.chain} ${t.address}`}`;
-    const groups = new Map<string, Token[]>();
-    for (const t of items) groups.set(groupOf(t), [...(groups.get(groupOf(t)) ?? []), t]);
-    const lead = new Map([...groups].map(([key, members]) => [key, [...members].sort(plain)[0]!]));
-    const firstSymbol = new Map([...groups].map(([key, members]) => [key, members.map((m) => m.symbol.toLowerCase()).sort()[0]!]));
-    items = [...items].sort((a, b) => {
-      const ga = groupOf(a);
-      const gb = groupOf(b);
-      return (
-        tierOf(a) - tierOf(b) ||
-        byValue(keyOf(lead.get(ga)!), keyOf(lead.get(gb)!)) ||
-        byText(firstSymbol.get(ga)!, firstSymbol.get(gb)!) ||
-        byText(ga, gb) ||
-        plain(a, b)
-      );
-    });
-  } else {
-    items = [...items].sort(plain);
-  }
+  const sort = TokenSortKey.safeParse(q.get("sort"));
+  const dir = q.get("dir");
+  const items = orderTokens(
+    matches.filter((t) => (!trusted || isTrusted(t)) && (!untrusted || !isTrusted(t))),
+    {
+      q: text,
+      ...(sort.success && { sort: sort.data }),
+      ...((dir === "asc" || dir === "desc") && { dir }),
+      held: q.get("held")?.split(",").filter(Boolean) ?? [],
+      group: q.get("relevance") === "true",
+    },
+  );
   const hidden = trusted && !untrusted && text ? { hidden: matches.length - items.length } : {};
   const shown = page(items, q, 100);
   const availability = Object.fromEntries(shown.flatMap((t) => (summaryOf(t) ? [[`${t.chain}:${t.address}`, summaryOf(t)!]] : [])));
@@ -1166,14 +1126,12 @@ route("GET", "/tokens", ({ query: q }) => {
 // Every token of one underlying share, by issuer and chain, each with its last assessment (as the server groups them).
 route("GET", "/assets/representations", ({ query: q }) => {
   const text = (q.get("query") ?? "").trim();
-  const upper = text.toUpperCase();
-  const tickers = new Set(stockTickersFor(text));
   const groups = new Map<string, AssetRepresentationGroup>();
-  for (const t of db.tokens) {
+  // The server's rule and order (representationsOf): shares the search names by more than a substring, ranked as a search.
+  for (const t of orderTokens(searchMatches(db.tokens, text), { q: text })) {
     const stock = t.stock;
-    if (!stock) continue;
+    if (!stock || !text || !keepsRepresentation(t, text)) continue;
     const ticker = stock.ticker.toUpperCase();
-    if (!tickers.has(ticker) && ticker !== upper && !(upper.length > 6 && t.name.toUpperCase().includes(upper))) continue;
     const group = groups.get(ticker) ?? { underlying: ticker, name: stockCompany(ticker), isin: stock.isin, representations: [] };
     group.isin ??= stock.isin;
     const last = db.assessments[`${t.chain}:${t.address}`] ?? null;
@@ -1225,7 +1183,8 @@ route("POST", "/assets/placement", ({ body }) => {
       symbol: t.symbol,
       issuer: commodityToken(t.chain, t.address)?.issuer ?? t.stock?.provider ?? null,
       kind: assetKindOf(t),
-      verified: t.verified || Boolean(t.stock),
+      // Placement rule 1 as the server reads it: issuer list, pinned or CoinGecko-matched; a curated list alone is not.
+      verified: Boolean(t.stock) || trustTier(t) === TrustTier.vouched,
       native: t.stock || commodity ? true : null,
       halted: t.stock?.halted ?? false,
       chainEnabled: true,

@@ -68,6 +68,13 @@ describe("the quick sections", () => {
     expect(sectionQuery("all", { ...base, trusted: false })).not.toHaveProperty("trusted");
   });
 
+  it("rank a search's tokens already in the basket first within their tier, and only a search", () => {
+    const held = ["bsc:0xabc"];
+    expect(sectionQuery("all", { ...base, q: "usdc", held })).toMatchObject({ held });
+    expect(sectionQuery("all", { ...base, held })).not.toHaveProperty("held");
+    expect(sectionQuery("all", { ...base, q: "usdc", held: [] })).not.toHaveProperty("held");
+  });
+
   it("sort stocks and test networks by liquidity, which have no rank", () => {
     expect(sectionQuery("stocks", base)).toMatchObject({ assetClass: "stock", sort: "liquidity" });
     expect(sectionQuery("stocks", { ...base, sort: "symbol" })).toMatchObject({ sort: "symbol" });
@@ -187,11 +194,16 @@ describe("picking", () => {
     expect(toggleSelection([ref("MintA", "solana")], ref("minta", "solana"), sol)).toEqual([ref("MintA", "solana"), ref("minta", "solana")]);
   });
 
-  it("searches Recent by symbol, name or address", () => {
+  it("searches Recent the way the catalog does: symbol, name, word starts, whole address", () => {
     const cake = token("CAKE", { name: "PancakeSwap Token" });
     expect(matchesText(cake, "pancake")).toBe(true);
-    expect(matchesText(cake, cake.address.slice(0, 10).toUpperCase())).toBe(true);
+    expect(matchesText(cake, "tok")).toBe(true);
+    expect(matchesText(cake, cake.address.toUpperCase())).toBe(true);
+    // Part of an address is not a match on the server either.
+    expect(matchesText(cake, cake.address.slice(0, 10))).toBe(false);
     expect(matchesText(cake, "uni")).toBe(false);
+    // Substrings only from three characters.
+    expect(matchesText(cake, "ak")).toBe(false);
     expect(matchesText(cake, " ")).toBe(true);
   });
 });

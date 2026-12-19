@@ -33,6 +33,42 @@ async function post<T>(body: unknown, headers: Record<string, string> = {}) {
 }
 
 describe("POST /api/assets/placement", () => {
+  it("crypto by symbol: starts from the deepest ranked token with that symbol, as before search ranking changed", async () => {
+    const liq = (chain: "ethereum" | "bsc", address: string, usd: number) =>
+      app.store.setTokenMarket(chain, address, {
+        priceUsd: 1,
+        liquidityUsd: usd,
+        volume24hUsd: null,
+        fdvUsd: null,
+        marketCapUsd: null,
+        priceChange24hPct: null,
+        pairCreatedAt: null,
+        topPairUrl: null,
+        updatedAt: new Date().toISOString(),
+      });
+    seed("ethereum", addr(20), "LINK");
+    seed("bsc", addr(21), "LINK");
+    liq("ethereum", addr(20), 1_000_000);
+    liq("bsc", addr(21), 9_000_000);
+    // Ethereum's ranks higher, BNB Chain's is deeper: the deeper one was, and stays, where the placement starts.
+    app.store.setTokenRanks([
+      { chain: "ethereum", address: addr(20), rank: 15, coingeckoId: "chainlink" },
+      { chain: "bsc", address: addr(21), rank: 400, coingeckoId: "binance-peg-chainlink" },
+    ]);
+    const res = await post<Placement>({ query: "LINK", buyUsd: 10 });
+    expect(res.body.options.map((o) => `${o.symbol}@${o.chain}`)).toEqual(["LINK@bsc"]);
+  });
+
+  it("a crypto token on a curated list only is not a verified address (placement rule 1)", async () => {
+    seed("bsc", addr(22), "CAKE"); // verified by a list, no CoinGecko match, not pinned
+    const res = await post<Placement>({ chain: "bsc", token: addr(22), buyUsd: 10 });
+    expect(res.status).toBe(200);
+    expect(res.body.options[0]?.checks.find((c) => c.code === "verified")).toMatchObject({ ok: false });
+    app.store.setTokenRanks([{ chain: "bsc", address: addr(22), rank: 90, coingeckoId: "pancakeswap-token" }]);
+    const ranked = await post<Placement>({ chain: "bsc", token: addr(22), buyUsd: 10 });
+    expect(ranked.body.options[0]?.checks.find((c) => c.code === "verified")).toMatchObject({ ok: true });
+  });
+
   it("lists every issuer's token of a share with its checks, for a read key too", async () => {
     seed("ethereum", addr(1), "NVDAon", { provider: "ondo", ticker: "NVDA" });
     seed("bsc", addr(2), "NVDAx", { provider: "xstocks", ticker: "NVDA" });

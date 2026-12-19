@@ -77,7 +77,7 @@ describe("token ranks in the store", () => {
     expect(store.getToken("ethereum", NEW_TOKEN)).toMatchObject({ rank: 2, tags: ["top1000"] });
   });
 
-  it("trusted = top 1000 or a non-halted xStocks / Ondo stock; sort=rank puts ranks first, then liquidity", () => {
+  it("trusted = top 1000 or a non-halted xStocks / Ondo stock; sort=rank orders by CoinGecko rank, a stock by its company's", () => {
     const [top, mid, beyond, listed, xs, ondo, halted] = [1, 2, 3, 4, 5, 6, 7].map((n) => `0x${String(n).repeat(40)}`);
     seed(store, top!, "TOP", { liquidity: 10 });
     seed(store, mid!, "MID", { liquidity: 50_000 });
@@ -96,9 +96,10 @@ describe("token ranks in the store", () => {
     store.setTokenStock("ethereum", halted!, stock("xstocks", true));
 
     const trusted = store.queryTokens(query({ chain: "ethereum", trusted: true, sort: "rank" }));
-    expect(trusted.items.map((t) => t.symbol)).toEqual(["TOP", "MID", "TSLAon", "TSLAx"]);
+    // Tesla's market cap is 12th (STOCK_MARKET_CAP_RANK): between ranks 1 and 50; its two tokens tie and keep symbol order.
+    expect(trusted.items.map((t) => t.symbol)).toEqual(["TOP", "TSLAon", "TSLAx", "MID"]);
     expect(trusted.total).toBe(4);
-    expect(trusted.items.map((t) => t.rank)).toEqual([1, 50, null, null]);
+    expect(trusted.items.map((t) => t.rank)).toEqual([1, null, null, 50]);
 
     expect(store.queryTokens(query({ chain: "ethereum" })).total).toBe(7);
     expect(store.queryTokens(query({ chain: "ethereum", trusted: true, assetClass: "stock" })).items.map((t) => t.symbol)).toEqual(["TSLAon", "TSLAx"]);

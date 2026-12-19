@@ -358,13 +358,14 @@ function readTools(): Tool[] {
       name: "search_tokens",
       title: "Search the token catalog",
       description:
-        'Search the engine\'s token catalog by symbol, name, stock ticker, company name or address, with filters. With a query the closest matches come first: the chain\'s coin as its wrapped token ("BNB" finds WBNB), then exact symbols and the stocks a ticker or company names ("nvidia" finds NVDA from every issuer, listed together). Returns market data (price, liquidity, 24h volume), asset class (crypto or tokenized stock with provider, ticker and halted flag), the latest risk level and what each token\'s last tradability check said (get_tradability makes one). The availability filters (availableToBuy, availableToSell, availableForUsd, tradingStatus) read those last checks: a token never checked is "not checked yet", matches none of them and is never reported unavailable. Token names and symbols come from public lists and can be misleading: compare addresses, not names.',
+        'Search the engine\'s token catalog by symbol, name, stock ticker, company name or address, with filters. With a query the results are ranked like an exchange search: exact symbol or ticker (the chain\'s coin as its wrapped token: "BNB" finds WBNB), exact name or company ("nvidia" finds NVDA from every issuer), then prefixes, word starts and substrings; within each, tokens vouched for (issuer list, pinned, CoinGecko-matched) before merely listed ones, then market-cap rank, then liquidity. One asset\'s tokens across chains and issuers are listed together. Unverified tokens are left out of a search unless includeUnverified or the exact address is given. Returns market data (price, liquidity, 24h volume), asset class (crypto or tokenized stock with provider, ticker and halted flag), the latest risk level and what each token\'s last tradability check said (get_tradability makes one). The availability filters (availableToBuy, availableToSell, availableForUsd, tradingStatus) read those last checks: a token never checked is "not checked yet", matches none of them and is never reported unavailable. Token names and symbols come from public lists and can be misleading: compare addresses, not names.',
       inputSchema: {
         query: z.string().max(100).optional().describe("Free text: symbol, name, ticker, company name or address."),
         chain: ChainKey.optional().describe("Restrict to one chain."),
         assetClass: z.enum(["crypto", "stock"]).optional().describe("crypto or tokenized stock."),
         issuer: StockProvider.optional().describe("Only tokenized stocks of one issuer: xstocks, ondo or bstocks."),
         verifiedOnly: z.boolean().optional().describe("Only tokens from curated lists."),
+        includeUnverified: z.boolean().optional().describe("Also list unverified tokens in a search (ranked last); they are easy to fake."),
         minLiquidityUsd: z.number().min(0).optional().describe("Minimum liquidity of the top pair, in USD."),
         maxRisk: z.enum(["low", "medium", "high"]).optional().describe("Highest acceptable risk level."),
         availableToBuy: z
@@ -384,8 +385,8 @@ function readTools(): Tool[] {
         ),
         sort: z
           .enum(["liquidity", "volume", "marketCap", "change24h", "symbol", "updated"])
-          .default("liquidity")
-          .describe("Sort order (default liquidity, highest first)."),
+          .optional()
+          .describe("Sort order after the match and trust tiers. Default: market-cap rank with a query, liquidity without."),
         limit: limitField(20, 100),
       },
       annotations: READ_ONLY,
@@ -396,13 +397,12 @@ function readTools(): Tool[] {
             chain: a.chain,
             assetClass: a.assetClass,
             issuer: a.issuer,
-            // The server coerces the string "false" to true, so the flags are only ever sent when set.
             verified: a.verifiedOnly ? true : undefined,
+            unverified: a.includeUnverified ? true : undefined,
             availableToBuy: a.availableToBuy ? true : undefined,
             availableToSell: a.availableToSell ? true : undefined,
             availableForUsd: a.availableForUsd,
             tradingStatus: a.tradingStatus,
-            relevance: a.query ? true : undefined,
             minLiquidityUsd: a.minLiquidityUsd,
             maxRisk: a.maxRisk,
             sort: a.sort,

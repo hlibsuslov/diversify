@@ -4,11 +4,12 @@ import {
   type AssetRepresentationGroup,
   type BasketAlternatives,
   type Basket,
+  compareIssuerTokens,
+  keepsRepresentation,
   type Tradability,
   TokenQuery,
   normalizeAsset,
   stockCompany,
-  stockTickersFor,
   tradabilitySummary,
 } from "@diversify/shared";
 import type { Store } from "../db/store.ts";
@@ -33,8 +34,6 @@ const PROVIDER_NOTES: Record<string, string> = {
   ondo: "Ondo tokens are bought with USDC through Jupiter's order venue (venues.jupiterOrder), mostly in US market hours",
   bstocks: "bStocks count min(1, multiplier) shares per token in the premium check",
 };
-
-const TRADABLE_FIRST: Record<string, number> = { available: 0, available_from: 1, limited: 2, not_checked: 3 };
 
 /**
  * The other tokens of each basket stock's share on the basket's chain, by ticker (or ISIN), that the item doesn't list yet: what may be
@@ -65,12 +64,7 @@ export function basketAlternatives(store: Store, basket: Pick<Basket, "id" | "ch
           note: PROVIDER_NOTES[t.stock!.provider] ?? null,
         };
       })
-      .sort(
-        (a, b) =>
-          Number(a.halted) - Number(b.halted) ||
-          (TRADABLE_FIRST[a.tradability?.tradingStatus ?? "not_checked"] ?? 4) - (TRADABLE_FIRST[b.tradability?.tradingStatus ?? "not_checked"] ?? 4) ||
-          (b.liquidityUsd ?? -1) - (a.liquidityUsd ?? -1),
-      );
+      .sort(compareIssuerTokens);
     items.push({
       token: normalizeAsset(chain, item.token),
       symbol: token.symbol,
@@ -84,17 +78,18 @@ export function basketAlternatives(store: Store, basket: Pick<Basket, "id" | "ch
   return { basketId: basket.id, items };
 }
 
+/**
+ * The shares a search names, in search order, each with every issuer's token. A share is kept when the search reaches it by more than
+ * a substring (keepsRepresentation): "apple" is Apple, not Pineapple's look-alike stock.
+ */
 export function representationsOf(store: Store, query: string): AssetRepresentationGroup[] {
-  const q = query.trim().toUpperCase();
-  // The tickers a company name stands for ("nvidia" is NVDA): their tokens belong to the group whatever a token's own name says.
-  const tickers = new Set(stockTickersFor(query));
-  const page = store.queryTokens(TokenQuery.parse({ q: query, assetClass: "stock", limit: 200, relevance: true }));
+  const page = store.queryTokens(TokenQuery.parse({ q: query, assetClass: "stock", limit: 200 }));
   const groups = new Map<string, AssetRepresentationGroup>();
   for (const t of page.items) {
     const stock = t.stock;
     if (!stock) continue;
     const ticker = stock.ticker.toUpperCase();
-    if (!tickers.has(ticker) && q.length <= 6 && ticker !== q && !t.name.toUpperCase().includes(q)) continue;
+    if (!keepsRepresentation(t, query)) continue;
     const g = groups.get(ticker) ?? { underlying: ticker, name: stockCompany(ticker), isin: stock.isin, representations: [] };
     g.isin ??= stock.isin;
     g.representations.push({

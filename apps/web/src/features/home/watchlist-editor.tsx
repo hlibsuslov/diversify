@@ -38,7 +38,9 @@ export function WatchlistEditor({ onOpenChange, lookups }: { onOpenChange: (open
   const query = search.trim();
   const debounced = useDebounced(query, 180);
   const results = useInfiniteTokens({
-    ...(debounced ? { q: debounced, relevance: true, sort: "liquidity" } : { trusted: true, sort: "rank" }),
+    // Ranked like the token picker: a search by match, trust and market-cap rank; testnets kept out on the server.
+    ...(debounced ? { q: debounced, sort: "rank" } : { trusted: true, sort: "rank" }),
+    mainnet: true,
     limit: PAGE_SIZE,
   });
   const loading = query !== debounced || results.isPending || results.isPlaceholderData;

@@ -18,7 +18,9 @@ import {
   type Basket,
   type BasketChange,
   type BasketInput,
-  type ChainKey,
+  ChainKey,
+  defaultTokenSort,
+  TrustTier,
   type DeliveryMode,
   type DeliveryPolicy,
   type Deposit,
@@ -41,8 +43,8 @@ import {
 } from "@diversify/shared";
 import type { SignedTx } from "../chains/types.ts";
 import { type Db, tx } from "./db.ts";
-import { relevanceOrderBy, STOCK_GROUP_KEY, tokenOrderBy } from "../tokens/order.ts";
-import { stablecoinCondition, tokenSearch, trustedCondition, type SqlPart } from "../tokens/search.ts";
+import { ASSET_GROUP_KEY, searchOrderBy, sortValueSql, tokenOrderBy } from "../tokens/order.ts";
+import { exactAddress, heldSql, matchFilterSql, matchTierSql, stablecoinCondition, trustedCondition, trustTierSql, type SqlPart } from "../tokens/search.ts";
 
 type Row = Record<string, unknown>;
 const now = () => new Date().toISOString();
@@ -337,19 +339,28 @@ export class Store {
     return Number((this.db.prepare("SELECT COUNT(*) c FROM tokens WHERE chain = ?").get(chain) as Row).c);
   }
   /**
-   * One page of the catalog. With `trusted` and a search, `hidden` says how many more tokens match outside the trusted universe.
-   * The picker order (`relevance`) puts the closest matches first and keeps each stock's issuers together; see tokens/search.ts.
+   * One page of the catalog. A search ranks its matches (docs/design/token-search.md; mirrored by orderTokens in
+   * packages/shared/src/token-rank.ts) and leaves out unverified tokens unless asked (`unverified`) or named by exact address. With
+   * `trusted` and a search, `hidden` says how many more tokens match outside the trusted universe.
    */
   queryTokens(q: TokenQuery): { items: Token[]; total: number; hidden?: number } {
     const where: string[] = [];
     const args: (string | number)[] = [];
     const text = q.q?.trim() ?? "";
-    let tier: SqlPart = { sql: "0", args: [] };
+    const sort = q.sort ?? defaultTokenSort(text);
     if (q.chain) where.push("chain = ?"), args.push(q.chain);
+    if (q.mainnet) {
+      const mainnets = ChainKey.options.filter((c) => !CHAINS[c].testnet);
+      where.push(`chain IN (${mainnets.map(() => "?").join(",")})`), args.push(...mainnets);
+    }
+    // Computed per token below, so filtered on the outside; everything else narrows the rows before they are scored.
+    const outer: string[] = [];
+    const outerArgs: (string | number)[] = [];
     if (text) {
-      const search = tokenSearch(text, q.chain);
-      where.push(search.where.sql), args.push(...search.where.args);
-      tier = search.tier;
+      const prefilter = matchFilterSql(text);
+      where.push(prefilter.sql), args.push(...prefilter.args);
+      outer.push("match_tier IS NOT NULL");
+      if (!q.unverified) outer.push(`(trust_tier < ${TrustTier.unverified} OR address = ?)`), outerArgs.push(exactAddress(text));
     }
     if (q.verified) where.push("verified = 1");
     if (q.favorite) where.push("favorite = 1");
@@ -360,7 +371,7 @@ export class Store {
       where.push(`risk_level IN (${allowed.map(() => "?").join(",")})`);
       args.push(...allowed);
     }
-    if (q.tag) where.push("EXISTS (SELECT 1 FROM json_each(tokens.tags) WHERE value = ?)"), args.push(q.tag);
+    if (q.tag) where.push("EXISTS (SELECT 1 FROM json_each(t.tags) WHERE value = ?)"), args.push(q.tag);
     if (q.assetClass) where.push("asset_class = ?"), args.push(q.assetClass);
     if (q.issuer) where.push("(asset_class = 'stock' AND json_extract(stock, '$.provider') = ?)"), args.push(q.issuer);
     const assessed = this.assessedFilter(q);
@@ -369,23 +380,42 @@ export class Store {
       const stable = stablecoinCondition(q.chain);
       where.push(stable.sql), args.push(...stable.args);
     }
+    // Every token with what the search order reads: how it matches, who vouches for it, whether the caller holds it.
+    const tier = text ? matchTierSql(text) : { sql: "0", args: [] };
+    const trust = text ? trustTierSql() : { sql: "0", args: [] };
+    const held = text ? heldSql(q.held) : { sql: "1", args: [] };
+    const grouped = Boolean(text) || q.relevance;
+    // Grouped, the order is worked out over narrow rows (keys only) and the page's tokens read afterwards: sorting whole rows,
+    // market data and all, was most of a search's time.
+    const columns = grouped
+      ? `chain, address, symbol, liquidity_usd, mcap_rank, asset_class, stock, ${sortValueSql(sort)} AS sort_value, ${ASSET_GROUP_KEY} AS group_key`
+      : "*";
+    // Materialized: a flattened subquery would work out each tier again wherever the order and the filters name it.
+    const scored = {
+      sql: `(SELECT ${columns}, ${tier.sql} AS match_tier, ${trust.sql} AS trust_tier, ${held.sql} AS held FROM tokens AS t ${where.length ? `WHERE ${where.join(" AND ")}` : ""})`,
+      args: [...tier.args, ...trust.args, ...held.args, ...args],
+    };
+    const from = (conds: string[]) => `FROM t ${conds.length ? `WHERE ${conds.join(" AND ")}` : ""}`;
+    const withScored = `WITH t AS MATERIALIZED ${scored.sql}`;
     const count = (conds: string[], values: (string | number)[]) =>
-      Number((this.db.prepare(`SELECT COUNT(*) c FROM tokens ${conds.length ? `WHERE ${conds.join(" AND ")}` : ""}`).get(...values) as Row).c);
-    const all = { where: [...where], args: [...args] };
+      Number((this.db.prepare(`${withScored} SELECT COUNT(*) c ${from(conds)}`).get(...scored.args, ...values) as Row).c);
+    const all = { where: [...outer], args: [...outerArgs] };
     const trusted = trustedCondition();
-    if (q.trusted) where.push(trusted.sql), args.push(...trusted.args);
-    if (q.untrusted) where.push(`NOT ${trusted.sql}`), args.push(...trusted.args);
-    const w = where.length ? `WHERE ${where.join(" AND ")}` : "";
-    const total = count(where, args);
-    const rows = (
-      q.relevance
-        ? this.db
-            .prepare(
-              `SELECT * FROM (SELECT *, ${tier.sql} AS match_tier, ${STOCK_GROUP_KEY} AS group_key FROM tokens ${w}) ORDER BY ${relevanceOrderBy(q.sort, q.dir)} LIMIT ? OFFSET ?`,
-            )
-            .all(...tier.args, ...args, q.limit, q.offset)
-        : this.db.prepare(`SELECT * FROM tokens ${w} ORDER BY ${tokenOrderBy(q.sort, q.dir)} LIMIT ? OFFSET ?`).all(...args, q.limit, q.offset)
-    ) as Row[];
+    if (q.trusted) outer.push(trusted.sql), outerArgs.push(...trusted.args);
+    if (q.untrusted) outer.push(`NOT ${trusted.sql}`), outerArgs.push(...trusted.args);
+    const sql = grouped
+      ? // Each asset's tokens follow the first of them, which keeps its place in the order.
+        `${withScored} SELECT tokens.*, r.total_rows FROM (
+           SELECT chain, address, pos, total_rows, MIN(pos) OVER (PARTITION BY group_key) AS group_pos FROM (
+             SELECT chain, address, group_key, COUNT(*) OVER () AS total_rows,
+               ROW_NUMBER() OVER (ORDER BY ${text ? searchOrderBy(sort, q.dir, "sort_value") : tokenOrderBy(sort, q.dir, "sort_value")}) AS pos
+             ${from(outer)}
+           ) ORDER BY group_pos, pos LIMIT ? OFFSET ?
+         ) AS r JOIN tokens ON tokens.chain = r.chain AND tokens.address = r.address ORDER BY r.group_pos, r.pos`
+      : `${withScored} SELECT *, COUNT(*) OVER () AS total_rows ${from(outer)} ORDER BY ${tokenOrderBy(sort, q.dir)} LIMIT ? OFFSET ?`;
+    const rows = this.db.prepare(sql).all(...scored.args, ...outerArgs, q.limit, q.offset) as Row[];
+    // The page carries the count; a page past the end has no row to carry it.
+    const total = rows.length ? Number(rows[0]?.total_rows) : q.offset === 0 ? 0 : count(outer, outerArgs);
     const page = { items: rows.map(tokenRow), total };
     return q.trusted && !q.untrusted && text ? { ...page, hidden: count(all.where, all.args) - total } : page;
   }
@@ -411,7 +441,7 @@ export class Store {
     const wantsStatus = q.tradingStatus !== undefined && q.tradingStatus !== "not_checked";
     const narrows = q.availableToBuy || q.availableToSell || q.availableForUsd !== undefined || wantsStatus;
     if (!narrows && q.tradingStatus !== "not_checked") return null;
-    const key = "(tokens.chain || ':' || tokens.address)";
+    const key = "(t.chain || ':' || t.address)";
     const all: [string, TradabilitySummary][] = [];
     for (const r of this.db.prepare("SELECT key, value FROM settings WHERE key LIKE 'tradability:%'").all() as Row[]) {
       try {
@@ -1459,6 +1489,7 @@ function tokenRow(r: Row): Token {
     market: json(r.market, null),
     risk: json(r.risk, null),
     rank: num(r.mcap_rank),
+    coingeckoId: str(r.coingecko_id),
     updatedAt: String(r.updated_at),
   };
 }

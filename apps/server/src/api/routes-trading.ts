@@ -26,6 +26,8 @@ import {
   WithdrawEstimate,
   WithdrawEstimateQuery,
   type ChainKey as ChainKeyT,
+  trustTier,
+  TrustTier,
 } from "@diversify/shared";
 import { randomUUID } from "node:crypto";
 import { committedFeeOf, committedOf, CommittedShortError, queueWithdrawal, withdrawalByKey } from "../engine/withdrawals.ts";
@@ -681,5 +683,14 @@ export async function walletBalances(app: App, w: WalletRow, extra: readonly str
       usdValue: decimals === null ? null : await app.prices.valueUsd(w.chain, asset, amount).catch(() => null),
     });
   }
-  return out;
+  // The coin first, tokens something vouches for next, and last what nothing does: anyone can send a look-alike to an address.
+  const place = (asset: string) => {
+    if (asset === NATIVE) return 0;
+    const token = app.store.getToken(w.chain, asset);
+    return token && trustTier(token) !== TrustTier.unverified ? 1 : 2;
+  };
+  return out
+    .map((b) => ({ b, at: place(b.asset) }))
+    .sort((x, y) => x.at - y.at)
+    .map((x) => x.b);
 }
