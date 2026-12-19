@@ -19,9 +19,13 @@ test("basket editor: By chain groups the assets by the engine's chain, read-only
   await expect(chains.nth(1)).toContainText(/Solana\s*30%/);
   await expect(chains.nth(2)).toContainText(/BNB Chain\s*10%/);
   await expect(chains.nth(3)).toContainText(t("baskets.byChain.cash"));
-  // Each other chain's share is priced for a typical deposit, and the deposit line says what stays and what waits.
-  await expect(chains.nth(1)).toContainText(/moves ~[\d.]+% of deposits|can't move/);
-  await expect(dialog.getByTestId("by-chain-deposit")).toContainText("deposit on Ethereum");
+  // Each other chain's share is priced on the routes the lane funder runs (Relay), never as a move that happens now.
+  await expect(chains.nth(1)).toContainText(/~[\d.]+% to move/);
+  await expect(chains.nth(1)).not.toContainText(t("baskets.byChain.planOnly"));
+  const deposit = dialog.getByTestId("by-chain-deposit");
+  await expect(deposit).toContainText("batch arriving on Ethereum");
+  await expect(deposit).toContainText("is owed to other chains");
+  await expect(deposit).toContainText(t("baskets.byChain.switches"));
   // Nothing to edit here: no sliders, no weight inputs, no chain picker.
   await expect(dialog.getByRole("slider").first()).toBeHidden();
   await expect(byChain.getByRole("textbox")).toHaveCount(0);

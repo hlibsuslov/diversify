@@ -447,7 +447,7 @@ function Editor({ target, sectors, onClose }: { target: BasketTarget; sectors: s
                 )}
               </div>
 
-              {byChain && <BasketByChain chain={chain} rows={rows} rowName={rowName} depositUsd={batch ?? DEFAULT_BATCH_USD} />}
+              {byChain && <BasketByChain basketId={editing?.id} chain={chain} rows={rows} rowName={rowName} depositUsd={batch ?? DEFAULT_BATCH_USD} />}
               {/* Kept mounted under By chain, so a row's open picker or typed weight survives switching views. */}
               <ul hidden={byChain} className={cn("flex flex-col", long ? "gap-1" : "gap-2")}>
                 {entries.map(({ row, i }, pos) => {

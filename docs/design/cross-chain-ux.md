@@ -247,9 +247,12 @@ Asked 2026-12-18 (#63). Nothing below is built until the owner answers.
 
 - "By chain" in the basket editor (`basket-by-chain.tsx`, pure parts in `by-chain.ts`): a List / By chain toggle shown only for a
   basket that spans chains. Each chain with its share and its assets, each asset with the engine's reason (the placement line of the
-  list view); each other chain with what moving its share costs for the typical batch landing on the basket's chain (`previewLanes`,
-  the waiting share priced at its minimum, as the preview's steady cost); stablecoins stay where deposits land; one line on what
-  stays, moves now and waits. Read-only: no slider, no chain picker; the hint says a chain changes only with the asset or issuer.
+  list view); each other chain with what moving its share costs for the typical batch arriving on the basket's chain, in the coin the
+  strategies on it take: priced as the lane funder moves money (Relay, `LANE_RUNNABLE`; owed money pooled up to the smallest transfer
+  within the fee limit), and marked "priced only" when no such route reaches the chain. Stablecoins stay where deposits land; one
+  line on what stays and what is owed to other chains, and that owed money moves only with the cross-chain switches on. Read-only:
+  no slider, no chain picker; the hint says a chain changes only with the asset or issuer. The lane preview
+  (`/api/crosschain/lanes/preview`) now marks Relay routes executable, as the funder runs them.
 
 Nothing turns a switch on, changes a limit or signs. Tests: `apps/web/test/lane-gate.test.ts`, `apps/web/test/basket-by-chain.test.ts`, `apps/web/e2e/mock/lane-moves.spec.ts`,
 `apps/web/e2e/mock/basket-by-chain.spec.ts`.

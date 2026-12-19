@@ -4,10 +4,12 @@ import type { ChainKey, LanePreviewRequest } from "@diversify/shared";
 import { ChainIcon } from "@/components/common/chain-icon";
 import { useDebounced } from "@/hooks/use-debounced";
 import { useLanePreviewOf } from "@/hooks/use-crosschain";
+import { useStrategies } from "@/hooks/use-strategies";
 import { chainShortName } from "@/features/wallets/chain-names";
 import { formatPct, formatUsd } from "@/lib/format";
 import { useT } from "@/lib/i18n";
-import { depositSplit, groupByChain, laneCost, lanePreviewRequest, type LaneCost } from "./by-chain";
+import { usesBasket } from "./basket-liquidity";
+import { depositCoin, depositSplit, groupByChain, laneCost, lanePreviewRequest, type LaneCost } from "./by-chain";
 import { PlacementReason } from "./row-placement";
 import type { WeightRow } from "./weight-math";
 
@@ -15,15 +17,17 @@ const pct = (bps: number) => formatPct(bps / 100, { digits: bps % 100 === 0 ? 0 
 
 /**
  * The basket by chain, read-only: where the engine places each asset (with its reason), each chain's share, and what moving that
- * share costs for a typical deposit landing on the basket's chain. A view of the placement, never a choice: an asset's chain
+ * share costs for a typical batch arriving on the basket's chain. A view of the placement, never a choice: an asset's chain
  * changes only with the asset or its issuer (ADR 0002). The cost is advice; it never changes a weight.
  */
 export function BasketByChain({
+  basketId,
   chain,
   rows,
   rowName,
   depositUsd,
 }: {
+  basketId: string | undefined;
   chain: ChainKey;
   rows: WeightRow[];
   rowName: (row: WeightRow, i: number) => string;
@@ -31,9 +35,14 @@ export function BasketByChain({
 }) {
   const t = useT();
   const { groups, cashBps } = groupByChain(rows, chain);
+  const strategies = useStrategies().data ?? [];
+  const coin = depositCoin(
+    chain,
+    strategies.filter((s) => basketId !== undefined && s.chain === chain && usesBasket(s, basketId)).map((s) => s.triggerAssets),
+  );
   // Weights dragged on a slider ask once they hold still; the same request is the same cache entry.
   // The deposit travels with its request, so a preview is never read against a batch typed after it was asked.
-  const key = useDebounced(JSON.stringify({ request: lanePreviewRequest(groups, cashBps, chain, depositUsd), depositUsd }), 400);
+  const key = useDebounced(JSON.stringify({ request: lanePreviewRequest(groups, cashBps, chain, depositUsd, coin), depositUsd }), 400);
   const { request, depositUsd: asked } = useMemo(() => JSON.parse(key) as { request: LanePreviewRequest | null; depositUsd: number }, [key]);
   const preview = useLanePreviewOf(request);
   const data = request ? preview.data : undefined;
@@ -71,18 +80,16 @@ export function BasketByChain({
         )}
       </ul>
       {split && (
-        <p className="text-xs tabular-nums text-muted-foreground" data-testid="by-chain-deposit">
-          {[
-            t("baskets.byChain.deposit", { usd: formatUsd(asked), chain: chainShortName(chain), stays: formatUsd(split.stays) }),
-            split.moves > 0 && t("baskets.byChain.movesNow", { usd: formatUsd(split.moves) }),
-            split.waits > 0 &&
-              (split.minUsd === null
-                ? t("baskets.byChain.waitsNever", { usd: formatUsd(split.waits) })
-                : t("baskets.byChain.waits", { usd: formatUsd(split.waits), min: formatUsd(split.minUsd) })),
-          ]
-            .filter(Boolean)
-            .join(", ")}
-          .
+        <div className="flex flex-col gap-0.5 text-xs text-muted-foreground" data-testid="by-chain-deposit">
+          <p className="tabular-nums">
+            {t("baskets.byChain.deposit", { usd: formatUsd(asked), chain: chainShortName(chain), stays: formatUsd(split.stays), owed: formatUsd(split.owed) })}
+          </p>
+          <p>{t("baskets.byChain.switches")}</p>
+        </div>
+      )}
+      {request && preview.isError && (
+        <p role="status" className="text-xs text-warning">
+          {t("baskets.byChain.noCost", { reason: preview.error instanceof Error ? preview.error.message : String(preview.error) })}
         </p>
       )}
     </div>
@@ -97,6 +104,16 @@ function CostNote({ cost }: { cost: LaneCost | null }) {
       ? t("baskets.byChain.home")
       : cost.kind === "never"
         ? t("baskets.byChain.never")
-        : t("baskets.byChain.moves", { pct: formatPct(cost.pct, { digits: cost.pct < 0.1 ? 2 : 1 }) });
-  return <span className={cost.kind === "never" ? "text-xs text-warning sm:ml-auto" : "text-xs text-muted-foreground sm:ml-auto"}>{text}</span>;
+        : cost.live
+          ? t("baskets.byChain.moves", { pct: formatPct(cost.pct, { digits: cost.pct < 0.1 ? 2 : 1 }) })
+          : `${t("baskets.byChain.moves", { pct: formatPct(cost.pct, { digits: cost.pct < 0.1 ? 2 : 1 }) })} · ${t("baskets.byChain.planOnly")}`;
+  return (
+    <span
+      className={
+        cost.kind === "never" || (cost.kind === "moves" && !cost.live) ? "text-xs text-warning sm:ml-auto" : "text-xs text-muted-foreground sm:ml-auto"
+      }
+    >
+      {text}
+    </span>
+  );
 }

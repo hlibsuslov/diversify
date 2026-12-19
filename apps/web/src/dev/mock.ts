@@ -62,6 +62,7 @@ import {
   type Wallet,
   type WalletResiduals,
   type TransferRequest,
+  LANE_RUNNABLE,
   laneRoutes,
   LanePreviewRequest,
   LiquidityRequest,
@@ -401,7 +402,7 @@ route("POST", "/crosschain/lanes/preview", ({ body }) => {
   if (!req.success) throw new MockHttpError(400, "bad_request", req.error.message);
   return previewLanes(
     req.data,
-    laneRoutes(() => true),
+    laneRoutes(() => true, LANE_RUNNABLE),
     db.settings.crossChain.maxBridgeFeePct,
   );
 });
