@@ -110,6 +110,7 @@ export function registerDiagnosticsRoutes(r: ZodApi, app: App): void {
       dryRun: false,
       only: req.body.executionIds,
       ...(req.body.expiredVerified ? { expiredVerified: req.body.expiredVerified } : {}),
+      ...(req.body.sentVerified ? { sentVerified: req.body.sentVerified } : {}),
     });
   });
 

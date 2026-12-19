@@ -20,8 +20,10 @@ export interface AssetRow {
   /** The amount field's text. */
   text: string;
   preset: number | null;
-  /** The most that can be sent, base units. */
+  /** The most that can be sent without taking strategies' money, base units. */
   sendable: bigint;
+  /** What no strategy, open buy or transfer claims (ADR 0006); undefined until known. */
+  free: bigint | undefined;
   estimate: WithdrawEstimate | undefined;
   estimating: boolean;
   planned: Planned | null;
@@ -30,6 +32,8 @@ export interface AssetRow {
 
 const STATUS_TEXT: Record<RowStatus, MessageKey> = {
   ready: "wallets.transfer.rowReady",
+  committed: "wallets.transfer.rowCommitted",
+  notFree: "wallets.transfer.rowNotFree",
   empty: "wallets.transfer.rowEnter",
   invalid: "wallets.transfer.rowInvalid",
   above: "wallets.transfer.rowAbove",
@@ -153,14 +157,14 @@ function AmountPanel({ chain, row, onText, onPreset }: { chain: ChainKey; row: A
   const id = useId();
   const meta = CHAINS[chain];
   const { balance: b } = row;
-  const bad = row.status === "invalid" || row.status === "above" || row.status === "fee";
+  const bad = row.status === "invalid" || row.status === "above" || row.status === "notFree" || row.status === "fee";
   const usd = row.planned && row.planned.amount > 0n && row.planned.usd !== null ? formatUsd(row.planned.usd) : null;
   return (
     <div className="flex flex-col gap-3 rounded-2xl border bg-muted/30 p-4 transition-colors focus-within:border-foreground/40 has-[[aria-invalid=true]]:border-danger/50">
       <div className="flex items-center justify-between gap-3 text-xs text-muted-foreground">
         <label htmlFor={`${id}-amount`}>{t("wallets.transfer.youSend")}</label>
         <span className="tabular-nums">
-          {t("wallets.transfer.availableOf", { amount: formatUnits(b.amount, b.decimals, 6) })} {b.symbol}
+          <Available row={row} /> {b.symbol}
         </span>
       </div>
       <div className="flex min-w-0 items-center gap-3">
@@ -210,7 +214,7 @@ function AmountPanel({ chain, row, onText, onPreset }: { chain: ChainKey; row: A
           </Button>
         ))}
       </div>
-      {row.preset === MAX && b.asset === NATIVE && row.estimate && (
+      {row.preset === MAX && b.asset === NATIVE && row.estimate && row.sendable === BigInt(row.estimate.max) && (
         <p className="text-xs text-muted-foreground tabular-nums">
           {t("wallets.transfer.maxNote", {
             amount: formatUnits(row.sendable, b.decimals, 6),
@@ -246,7 +250,9 @@ function AssetItem({
       <TokenIcon chain={chain} asset={b.asset} symbol={b.symbol} size="sm" />
       <span className="min-w-0 flex-1 truncate font-medium">{b.symbol}</span>
       <span className="flex shrink-0 flex-col items-end tabular-nums">
-        <span className="text-sm">{t("wallets.transfer.availableOf", { amount: formatUnits(b.amount, b.decimals, 6) })}</span>
+        <span className="text-sm">
+          <Available row={row} />
+        </span>
         <span className="text-xs text-muted-foreground">{formatUsd(b.usdValue)}</span>
       </span>
     </>
@@ -289,7 +295,7 @@ function AssetItem({
                 onChange={(e) => onText(b.asset, e.target.value)}
                 placeholder="0.0"
                 autoComplete="off"
-                aria-invalid={row.status === "invalid" || row.status === "above" || row.status === "fee"}
+                aria-invalid={row.status === "invalid" || row.status === "above" || row.status === "notFree" || row.status === "fee"}
                 aria-describedby={`${id}-status`}
                 className="text-lg tabular-nums md:text-lg"
               />
@@ -314,7 +320,7 @@ function AssetItem({
               </Button>
             ))}
           </div>
-          {row.preset === MAX && b.asset === NATIVE && row.estimate && (
+          {row.preset === MAX && b.asset === NATIVE && row.estimate && row.sendable === BigInt(row.estimate.max) && (
             <p className="text-xs text-muted-foreground tabular-nums">
               {t("wallets.transfer.maxNote", {
                 amount: formatUnits(row.sendable, b.decimals, 6),
@@ -335,12 +341,22 @@ function AssetItem({
   );
 }
 
+/** What the wallet holds of a token; with strategies' money on it, the free part first (ADR 0006). */
+function Available({ row }: { row: AssetRow }) {
+  const t = useT();
+  const b = row.balance;
+  const amount = formatUnits(b.amount, b.decimals, 6);
+  if (row.free === undefined || row.free >= BigInt(b.amount)) return <>{t("wallets.transfer.availableOf", { amount })}</>;
+  return <>{t("wallets.transfer.freeOf", { free: formatUnits(row.free, b.decimals, 6), amount })}</>;
+}
+
 /** Whether a row can go on, as an icon and a few words. */
 function RowState({ id, status }: { id: string; status: RowStatus }) {
   const t = useT();
   const ok = status === "ready";
+  const tone = ok ? "text-success" : status === "committed" ? "text-warning" : status === "empty" ? "text-muted-foreground" : "text-danger";
   return (
-    <span id={id} className={cn("inline-flex items-center gap-1 text-xs", ok ? "text-success" : status === "empty" ? "text-muted-foreground" : "text-danger")}>
+    <span id={id} className={cn("inline-flex items-center gap-1 text-xs", tone)}>
       {ok ? <CheckIcon className="size-3" aria-hidden="true" /> : status !== "empty" && <CircleAlertIcon className="size-3" aria-hidden="true" />}
       {t(STATUS_TEXT[status])}
     </span>

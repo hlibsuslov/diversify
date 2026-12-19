@@ -10,11 +10,14 @@ import {
 } from "@diversify/shared";
 import { z } from "zod";
 import type { App } from "../app.ts";
+import type { StrategyRow } from "../db/store.ts";
 import { CloseError, archiveStrategy, assertLaneClose, closePreview, closeStrategy, isClosed } from "../engine/lifecycle.ts";
 import { HttpError, requireAdmin, requireOwner, type ZodApi } from "./http.ts";
 import { getPrimary, isBlockedAddress } from "../engine/primary-wallet.ts";
 import { isAllowedTransferDestination } from "../engine/address-book.ts";
 import { queueWithdrawal } from "../engine/withdrawals.ts";
+import { walletTurn } from "../lib/wallet-turn.ts";
+import { transferFeeReserve, walletResiduals } from "./residuals.ts";
 import { queueConvert, resolveRecipient, type ResolvedRecipient } from "../engine/convert.ts";
 import { asHttp as convertHttp } from "./convert-preview.ts";
 
@@ -124,37 +127,44 @@ export function registerLifecycleRoutes(r: ZodApi, app: App, view: (id: string) 
         // One last batch of the basket, with the strategy's own rules; the close then waits for its buys.
         finalBuys = (await app.scheduler.run(s, req.principal?.kind === "apikey" ? "agent" : "owner")).length;
       }
-      const result = (() => {
-        try {
-          return closeStrategy(app.store, s, pot, { keepUnsigned: pot.action === "final_investment" });
-        } catch (err) {
-          return asHttp(err);
+      // Closing and sending the pot off the wallet happen in the wallet's turn, like any withdrawal (ADR 0006): the transfers' network
+      // fees must come out of the coin that is free before anything closes, never out of other strategies' money.
+      const closeAndSend = async () => {
+        if (to) await requireCloseFees(app, s, to);
+        const result = (() => {
+          try {
+            return closeStrategy(app.store, s, pot, { keepUnsigned: pot.action === "final_investment" });
+          } catch (err) {
+            return asHttp(err);
+          }
+        })();
+        let withdrawals: { groupId: string; executionIds: string[] } | null = null;
+        if (to) {
+          const w = app.store.getWallet(s.walletId)!;
+          const groupId = `close:${s.id}`;
+          const ids: string[] = [];
+          // Exactly what the close released from this strategy's pot (refunds of the unsigned buys it cancelled included), per asset:
+          // never the wallet's whole balance, which other strategies on a shared wallet may own.
+          for (const [asset, amount] of result.released) {
+            if (amount <= 0n) continue;
+            ids.push(
+              queueWithdrawal(app.store, app.bus, w, {
+                asset,
+                amount: amount.toString(),
+                to,
+                groupId,
+                idempotencyKey: `${groupId}:${asset}`,
+                note: `closing strategy '${s.name}'`,
+                mode: app.store.getSettings().tradingMode,
+              }).id,
+            );
+          }
+          withdrawals = { groupId, executionIds: ids };
+          if (ids.length) void app.executor.tick();
         }
-      })();
-      let withdrawals: { groupId: string; executionIds: string[] } | null = null;
-      if (to) {
-        const w = app.store.getWallet(s.walletId)!;
-        const groupId = `close:${s.id}`;
-        const ids: string[] = [];
-        // Exactly what the close released from this strategy's pot (refunds of the unsigned buys it cancelled included), per asset:
-        // never the wallet's whole balance, which other strategies on a shared wallet may own.
-        for (const [asset, amount] of result.released) {
-          if (amount <= 0n) continue;
-          ids.push(
-            queueWithdrawal(app.store, app.bus, w, {
-              asset,
-              amount: amount.toString(),
-              to,
-              groupId,
-              idempotencyKey: `${groupId}:${asset}`,
-              note: `closing strategy '${s.name}'`,
-              mode: app.store.getSettings().tradingMode,
-            }).id,
-          );
-        }
-        withdrawals = { groupId, executionIds: ids };
-        if (ids.length) void app.executor.tick();
-      }
+        return { result, withdrawals };
+      };
+      const { result, withdrawals } = to ? await walletTurn(s.walletId, closeAndSend) : await closeAndSend();
       let converted: { groupId: string; executionIds: string[] } | null = null;
       if (conversion) {
         const w = app.store.getWallet(s.walletId)!;
@@ -225,4 +235,33 @@ export function registerLifecycleRoutes(r: ZodApi, app: App, view: (id: string) 
     app.bus.log("info", "strategies", `Strategy '${s.name}' archived`);
     return view(s.id);
   });
+}
+
+/**
+ * A close that sends the pot off the wallet queues one withdrawal per asset of the pot: their network fees are paid in the chain's
+ * coin, out of what is free now (the pot's own coin is sent in full). 409 `fee_not_free` before anything is closed otherwise.
+ */
+async function requireCloseFees(app: App, s: StrategyRow, to: string): Promise<void> {
+  const w = app.store.getWallet(s.walletId)!;
+  const assets = new Set(
+    (
+      app.store.db
+        .prepare(
+          "SELECT asset FROM credits WHERE strategy_id = ? AND wallet_id = ? AND batch_id IS NULL AND simulated = 0 UNION SELECT asset_in FROM executions WHERE strategy_id = ? AND wallet_id = ? AND status IN ('pending', 'quoted', 'held')",
+        )
+        .all(s.id, w.id, s.id, w.id) as { asset: string }[]
+    ).map((r) => r.asset),
+  );
+  let need = 0n;
+  for (const asset of assets) need += await transferFeeReserve(app, w, asset, to);
+  const coin = (await walletResiduals(app, w)).assets.find((a) => a.asset === NATIVE);
+  const free = coin && BigInt(coin.free) > 0n ? BigInt(coin.free) : 0n;
+  if (need > free) {
+    throw new HttpError(
+      409,
+      "fee_not_free",
+      `Sending the pot needs ${need} of the chain's coin (base units) for network fees; only ${free} of it is free on the wallet`,
+      "Top up the wallet's coin, or keep the pot on the wallet.",
+    );
+  }
 }

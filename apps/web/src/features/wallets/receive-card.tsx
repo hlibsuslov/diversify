@@ -20,10 +20,15 @@ import { groupWallets, type StrategyWallet } from "./wallet-groups";
  * since money sent there is not invested. Vault-role wallets hold bought tokens and don't take deposits.
  */
 function depositWallets(wallets: Wallet[], strategies: Strategy[], chain: ChainKey): StrategyWallet[] {
-  return groupWallets(
-    wallets.filter((w) => w.chain === chain && w.role === "deposit"),
-    strategies,
-  ).strategies.sort((a, b) => Number(b.wallet.enabled) - Number(a.wallet.enabled));
+  return (
+    groupWallets(
+      wallets.filter((w) => w.chain === chain && w.role === "deposit"),
+      strategies,
+    )
+      // A lane wallet credits only stablecoins, as its strategy's share on that chain: deposits go to where strategies take them.
+      .strategies.filter((option) => option.strategies.length > 0)
+      .sort((a, b) => Number(b.wallet.enabled) - Number(a.wallet.enabled))
+  );
 }
 
 const nameOf = ({ strategies }: StrategyWallet) => strategies.map((s) => s.name).join(" · ");

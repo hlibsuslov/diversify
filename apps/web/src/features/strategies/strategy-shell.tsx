@@ -6,7 +6,6 @@ import { Dialog, DIALOG_FOOTER_ACTIONS, DialogContent, DialogDescription, Dialog
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ChainIcon } from "@/components/common/chain-icon";
-import { ModeIndicator } from "@/components/common/mode-indicator";
 import { chainShortName } from "@/features/wallets/chain-names";
 import { useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
@@ -66,8 +65,6 @@ export type HeaderTab = "overview" | "deposit" | "settings" | "performance";
 interface HeaderProps {
   strategy: Strategy;
   walletLabel: string;
-  /** Live trading: the actions spend real funds, so the header says so. */
-  live: boolean;
   onToggle: (enabled: boolean) => void;
   onSpend: () => void;
   onFund?: () => void;
@@ -79,7 +76,7 @@ interface HeaderProps {
  * Who this is and what it is doing: chain, name, state, the on/off switch and the two actions that act on money right now, in one
  * row on a desktop. It stays the same on every tab, so the tabs never move under the pointer.
  */
-export function StrategyHeader({ strategy: s, walletLabel, live, onToggle, onSpend, onFund, draft }: HeaderProps) {
+export function StrategyHeader({ strategy: s, walletLabel, onToggle, onSpend, onFund, draft }: HeaderProps) {
   const t = useT();
   const empty = (s.state.potUsd ?? 0) === 0;
   return (
@@ -95,7 +92,6 @@ export function StrategyHeader({ strategy: s, walletLabel, live, onToggle, onSpe
               {walletLabel === s.name ? chainShortName(s.chain) : `${chainShortName(s.chain)} · ${walletLabel}`}
             </span>
             <StatusPill strategy={s} inline />
-            {live && <ModeIndicator live />}
           </DialogDescription>
         </div>
         <Switch

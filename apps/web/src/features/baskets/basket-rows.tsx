@@ -1,12 +1,14 @@
 import type { ReactNode } from "react";
-import { EllipsisIcon, LockIcon, LockOpenIcon, PlusIcon, ScanSearchIcon, Trash2Icon, XIcon } from "lucide-react";
-import { MAX_ALTERNATIVES, type ChainKey, type LiquidityAdvice, type Token } from "@diversify/shared";
+import { ChevronDownIcon, EllipsisIcon, LockIcon, LockOpenIcon, PlusIcon, ScanSearchIcon, Trash2Icon, XIcon } from "lucide-react";
+import { CHAINS, compareIssuerTokens, MAX_ALTERNATIVES, type ChainKey, type LiquidityAdvice, type Token } from "@diversify/shared";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
   DropdownMenuSeparator,
   DropdownMenuSub,
   DropdownMenuSubContent,
@@ -15,6 +17,8 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { InputGroup, InputGroupAddon, InputGroupInput, InputGroupText } from "@/components/ui/input-group";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { ChainLabel } from "@/components/common/chain-icon";
+import { MAINNET_KEYS } from "@/lib/chains";
 import { ContractCheckItems } from "@/components/common/contract-check";
 import { normalizeDecimal, shortMiddle } from "@/lib/format";
 import { useT } from "@/lib/i18n";
@@ -33,7 +37,7 @@ import { clampBps } from "./weight-math";
 export function WeightInput({ id, label, bps, onCommit }: { id?: string; label: string; bps: number; onCommit: (bps: number) => void }) {
   const shown = bps === 0 ? "" : String(bps / 100);
   return (
-    <InputGroup className="w-20 shrink-0 sm:w-[5.5rem]">
+    <InputGroup className="w-full min-w-0 shrink-0">
       <InputGroupInput
         id={id}
         aria-label={label}
@@ -188,7 +192,7 @@ export function Alternatives({
   );
 }
 
-/** The same share from other issuers on the basket's chain, not listed yet: at most two, deepest pool first. */
+/** The same share from other issuers on the basket's chain, not listed yet: at most two, in the server's fallback order (compareIssuerTokens). */
 function useIssuerOptions(chain: ChainKey, token: Token | undefined, listed: readonly string[], full: boolean) {
   const ticker = token?.stock?.ticker?.toUpperCase() ?? "";
   const groups = useRepresentations(ticker, { enabled: Boolean(ticker) && !full });
@@ -196,14 +200,14 @@ function useIssuerOptions(chain: ChainKey, token: Token | undefined, listed: rea
   const taken = new Set(listed.map((a) => a.toLowerCase()));
   return (groups.data?.find((g) => g.underlying.toUpperCase() === ticker)?.representations ?? [])
     .filter((r) => r.chain === chain && !r.halted && !taken.has(r.address.toLowerCase()))
-    .sort((a, b) => (b.liquidityUsd ?? -1) - (a.liquidityUsd ?? -1))
+    .sort(compareIssuerTokens)
     .slice(0, 2);
 }
 
 /**
  * The same share from other issuers on the basket's chain (xStocks, Ondo, bStocks), one click each to add as the row's fallback: bought
  * only while the row's own token can't be (no route, a thin pool, a closed venue). Halted tokens and tokens the basket lists are left
- * out; at most two are offered, deepest pool first.
+ * out; at most two are offered, tradable ones, then the deepest pool, first.
  */
 export function IssuerFallbacks({
   chain,
@@ -280,22 +284,50 @@ export function LiquidityAdviceLine({
  * One basket row on one line: what it holds, a slider, the exact percent, the pin and a menu. The percent column keeps one width,
  * so the numbers line up down a long basket. On a phone the slider moves to its own line under the rest.
  */
+export const WEIGHT_COLUMNS = "md:grid-cols-[minmax(0,1.2fr)_minmax(0,0.85fr)_minmax(0,1.3fr)_5.5rem_2rem_2rem]";
+
+/** A token's chain is visible even for single-chain baskets; choosing another chain starts a fresh token choice. */
+export function RowChainField({ chain, label, fixed, onChange }: { chain: ChainKey; label: string; fixed?: boolean; onChange: (chain: ChainKey) => void }) {
+  if (fixed || CHAINS[chain].testnet) return <ChainLabel chain={chain} short className="min-w-0 text-xs text-muted-foreground sm:text-sm" />;
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button type="button" variant="outline" aria-label={label} className="h-9 w-full min-w-0 justify-between gap-1 bg-transparent px-2 font-normal">
+          <ChainLabel chain={chain} short className="min-w-0 gap-1.5 [&>span:last-child]:truncate" />
+          <ChevronDownIcon className="size-3.5 shrink-0 text-muted-foreground" />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start">
+        <DropdownMenuRadioGroup value={chain} onValueChange={(value) => value !== chain && onChange(value as ChainKey)}>
+          {MAINNET_KEYS.map((key) => (
+            <DropdownMenuRadioItem key={key} value={key}>
+              <ChainLabel chain={key} short />
+            </DropdownMenuRadioItem>
+          ))}
+        </DropdownMenuRadioGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
 export function WeightRowLayout({
   lead,
+  network,
   slider,
   input,
   pin,
   menu,
   notes,
-}: Record<"lead" | "slider" | "input" | "pin" | "menu", ReactNode> & { notes?: ReactNode }) {
+}: Record<"lead" | "network" | "slider" | "input" | "pin" | "menu", ReactNode> & { notes?: ReactNode }) {
   return (
-    <div className="grid grid-cols-[minmax(0,1fr)_auto_auto_auto] items-center gap-x-1.5 gap-y-2 sm:grid-cols-[15rem_minmax(0,1fr)_auto_auto_auto] sm:gap-x-2">
-      <div className="min-w-0 sm:row-start-1">{lead}</div>
-      <div className="col-span-4 row-start-2 px-1 sm:col-span-1 sm:col-start-2 sm:row-start-1">{slider}</div>
-      <div className="sm:col-start-3 sm:row-start-1">{input}</div>
-      <div className="sm:col-start-4 sm:row-start-1">{pin}</div>
-      <div className="sm:col-start-5 sm:row-start-1">{menu}</div>
-      {notes && <div className="col-span-4 -mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 sm:col-span-5 sm:pl-4">{notes}</div>}
+    <div className={cn("grid grid-cols-[minmax(0,1fr)_5rem_2rem_2rem] items-center gap-x-2 gap-y-2", WEIGHT_COLUMNS)}>
+      <div className="col-start-1 row-start-1 min-w-0">{lead}</div>
+      <div className="col-span-3 col-start-2 row-start-1 min-w-0 md:col-span-1">{network}</div>
+      <div className="col-start-1 row-start-2 min-w-0 px-1 md:col-start-3 md:row-start-1">{slider}</div>
+      <div className="col-start-2 row-start-2 md:col-start-4 md:row-start-1">{input}</div>
+      <div className="col-start-3 row-start-2 md:col-start-5 md:row-start-1">{pin}</div>
+      <div className="col-start-4 row-start-2 md:col-start-6 md:row-start-1">{menu}</div>
+      {notes && <div className="col-span-full flex flex-wrap items-center gap-x-2 gap-y-1 pt-0.5 md:pl-5">{notes}</div>}
     </div>
   );
 }

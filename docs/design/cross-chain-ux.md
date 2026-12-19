@@ -246,8 +246,18 @@ caps; both global switches on by default. Recorded in `docs/adr/0005-lane-transf
 - `LaneMoves` (`lane-moves.tsx`): the transfers line under "Pot by chain", with the limits and a link to Settings › Cross-chain.
 - `LaneMap` (`lane-map.tsx`): "Basket by chain" in the overview's basket details (wallet on its own line, so every row reads the same at 360 px): each lane's share, tokens and wallet.
 
-Nothing turns a switch on, changes a limit or signs. Tests: `apps/web/test/lane-gate.test.ts`, `apps/web/e2e/mock/lane-moves.spec.ts`.
-Screenshots: `docs/media/cross-chain-ux/`.
+- "By chain" in the basket editor (`basket-by-chain.tsx`, pure parts in `by-chain.ts`): a List / By chain toggle shown only for a
+  basket that spans chains. Each chain with its share and its assets, each asset with the engine's reason (the placement line of the
+  list view); each other chain with what moving its share costs for the typical batch arriving on the basket's chain, in the coin the
+  strategies on it take: priced as the lane funder moves money (Relay, `LANE_RUNNABLE`; owed money pooled up to the smallest transfer
+  within the fee limit), and marked "priced only" when no such route reaches the chain. Stablecoins stay where deposits land; one
+  line on what stays and what is owed to other chains, and that owed money moves only with the cross-chain switches on. Read-only:
+  no slider, no chain picker; the hint says a chain changes only with the asset or issuer. The lane preview
+  (`/api/crosschain/lanes/preview`) now marks Relay routes executable, as the funder runs them.
+
+Nothing turns a switch on, changes a limit or signs. Tests: `apps/web/test/lane-gate.test.ts`, `apps/web/test/basket-by-chain.test.ts`, `apps/web/e2e/mock/lane-moves.spec.ts`,
+`apps/web/e2e/mock/basket-by-chain.spec.ts`.
+Screenshots: `docs/media/cross-chain-ux/`, `docs/media/basket-by-chain/`.
 
 ## Built after the decisions (ADR 0005)
 
@@ -256,4 +266,4 @@ owner's approval route and the gate before every signature, migration v22.
 
 ## Not built
 
-The basket editor's "By chain" toggle (overlaps #65/#66; to build on top of them) and the placement drift flag's accept action.
+The placement drift flag's accept action.

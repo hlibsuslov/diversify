@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   legDelivery,
   NATIVE,
+  StepTiming,
   type ActivityFeedPage,
   type ActivityTrace,
   type Execution,
@@ -105,6 +106,27 @@ afterEach(async () => {
 });
 
 describe("activity trace: deposit → batch → buys → forwards", () => {
+  it("carries the median time of the batch's buys and forwards, step by step", async () => {
+    const w = await setupWallet();
+    await addDestination();
+    await strategy(w.id, { destination: { mode: "forward", address: COLD } });
+    const { buys } = await deposit(w.id, mUSD, usd(100));
+    expect((await trace(buys[0]!.id)).timing).toBeNull();
+    for (const b of buys) await app.executor.drive(b.id);
+    for (const f of app.store.listExecutions({ kind: "forward", limit: 10, offset: 0 }).items) await app.executor.drive(f.id);
+
+    const t = await trace(buys[0]!.id);
+    expect(t.timing).toMatchObject({ buys: 2, forwards: 2, buy: { total: expect.any(Number) }, forward: { total: expect.any(Number) } });
+    const events = app.store.listEvents({ type: "executor.timing", limit: 10 });
+    expect(events).toHaveLength(4);
+    for (const e of events) {
+      expect(e).toMatchObject({ level: "debug", data: { batchId: buys[0]!.batchId } });
+      // One transaction's phases and waits add up to its total (medians across several need not).
+      const m = StepTiming.parse(e.data?.timing);
+      expect(m.quote + m.simulate + m.sign + m.send + m.confirm + m.tick + m.retry + m.other).toBe(m.total);
+    }
+  });
+
   it("links the deposit, the batch, every buy and every forward", async () => {
     const w = await setupWallet();
     await addDestination();

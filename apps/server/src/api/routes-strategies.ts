@@ -21,6 +21,7 @@ import {
   itemChain,
   laneCoinAddress,
   lanePaths,
+  LANE_RUNNABLE,
   laneRoutes,
   NATIVE,
   needsPremiumLimit,
@@ -440,7 +441,7 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
    */
   const laneStates = async (s: StrategyRow, chains: ChainKey[]): Promise<StrategyState["lanes"]> => {
     const settings = app.store.getSettings();
-    const routes = laneRoutes((chain) => app.chains.enabled(chain), new Set(["relay"]));
+    const routes = laneRoutes((chain) => app.chains.enabled(chain), LANE_RUNNABLE);
     const credits = app.store.openCredits(s.id);
     const moving = app.store.inTransitCredits(s.id);
     // Set aside by a proposal that waits for the owner (ADR 0005): still owed, not moving.

@@ -81,43 +81,6 @@ export const STOCK_COMPANIES: Readonly<Record<string, Company>> = {
   XOM: { name: "Exxon Mobil", aliases: ["ExxonMobil"] },
 };
 
-/** Lower case, accents and apostrophes dropped, every other run of punctuation a single space: "McDonald's" -> "mcdonalds". */
-function normalize(text: string): string {
-  return text
-    .normalize("NFKD")
-    .replace(/[̀-ͯ'’]/g, "")
-    .toLowerCase()
-    .replace(/[^a-z0-9&]+/g, " ")
-    .trim();
-}
-
-const SEARCH_NAMES: ReadonlyArray<{ ticker: string; names: string[] }> = Object.entries(STOCK_COMPANIES).map(([ticker, c]) => ({
-  ticker,
-  names: [c.name, ...(c.aliases ?? [])].map(normalize),
-}));
-
-/** What a ticker looks like: up to five letters, with an optional share class ("BRK.B"). */
-const TICKER = /^[a-z]{1,5}(\.[a-z])?$/i;
-/** Shorter searches match too much to stand for a company. */
-const MIN_NAME_SEARCH = 3;
-
-/**
- * The underlying tickers a search names: the search itself when it looks like a ticker ("nvda"), and every company with a word
- * of its name starting with it ("nvidia", "micro" for Microsoft, Micron and others). Upper case, without repeats.
- */
-export function stockTickersFor(query: string): string[] {
-  const out = new Set<string>();
-  const raw = query.trim();
-  if (TICKER.test(raw)) out.add(raw.toUpperCase());
-  const q = normalize(raw);
-  if (q.length >= MIN_NAME_SEARCH) {
-    for (const { ticker, names } of SEARCH_NAMES) {
-      if (names.some((name) => ` ${name}`.includes(` ${q}`))) out.add(ticker);
-    }
-  }
-  return [...out];
-}
-
 /** The company or fund behind a ticker, when it is a known one. */
 export function stockCompany(ticker: string): string | null {
   return STOCK_COMPANIES[ticker.toUpperCase()]?.name ?? null;

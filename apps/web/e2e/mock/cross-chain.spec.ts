@@ -62,11 +62,12 @@ test("cross-chain: a basket across chains splits a deposit and prices each move,
     await dialog.locator("#lane-ethereum").fill("20");
   });
 
-  await test.step("$100 on Solana: Solana's share stays, the others move on routes that are plans only", async () => {
+  await test.step("$100 on Solana: Solana's share stays, the others move on routes the lane funder runs", async () => {
     await dialog.getByRole("button", { name: t("settings.crossChain.lanes.run") }).click();
     const result = dialog.getByTestId("lanes-result");
     await expect(result.getByText(t("settings.crossChain.lanes.stays"), { exact: true })).toBeVisible();
-    await expect(result.getByText(t("settings.crossChain.lanes.planOnly"), { exact: true })).toHaveCount(2);
+    // Relay, as the lane funder moves money: no route of this plan is priced only.
+    await expect(result.getByText(t("settings.crossChain.lanes.planOnly"), { exact: true })).toHaveCount(0);
     await expect(result.getByRole("table")).toBeVisible();
   });
 

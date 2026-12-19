@@ -1,5 +1,6 @@
 import { CHAINS, formatUnits, liquidityCapUsd, NATIVE, type ExecutionStatus } from "@diversify/shared";
 import { withRpcPriority } from "../lib/rpc-priority.ts";
+import { withWaitMeter } from "../lib/wait-meter.ts";
 import { JupiterError } from "../chains/solana/jupiter.ts";
 import { normalizeError } from "../lib/errors.ts";
 import type { Config } from "../config.ts";
@@ -28,6 +29,8 @@ import { AssetHealth } from "./asset-health.ts";
 import { checkFee, checkQuote, type Hold, type Verdict } from "./buy-checks.ts";
 import { backoffMs, classifyFailure } from "./failure.ts";
 import { isPotFunded, potAmount, settleUnspent } from "./settlement.ts";
+import { committedOf } from "./withdrawals.ts";
+import { StepClock, type TimedPhase } from "./step-timing.ts";
 import { closableNow, supportsClosingAccounts } from "./token-accounts.ts";
 import { applyLimits } from "./limits.ts";
 import { buyFee } from "./fees.ts";
@@ -135,6 +138,8 @@ export class Executor {
   private stopped = true;
   /** An execution ended in the tick that just ran: its wallet is free and may have more waiting, so the next tick comes at once. */
   private hurry = false;
+  /** Where each execution's time goes (measurement only, step-timing.ts). */
+  private clock = new StepClock();
   private store: Store;
   private chains: ChainRegistry;
   private vault: Vault;
@@ -264,13 +269,18 @@ export class Executor {
   }
 
   private async step(e: ExecutionRow): Promise<void> {
+    this.clock.start(e);
     try {
       // Confirming what was sent and moving the owner's money out go before buys and background scans at a shared RPC.
       const urgent = e.status === "signed" || e.status === "submitted" || e.kind === "withdraw" || e.kind === "forward";
-      await withRpcPriority(urgent ? 0 : 1, async () => {
-        if (e.status === "pending" || e.status === "quoted" || e.status === "simulated") await this.begin(e);
-        else if (e.status === "signed" || e.status === "submitted") await this.track(e);
-      });
+      await withWaitMeter(
+        (kind, ms) => this.clock.add(e.id, kind, ms),
+        () =>
+          withRpcPriority(urgent ? 0 : 1, async () => {
+            if (e.status === "pending" || e.status === "quoted" || e.status === "simulated") await this.begin(e);
+            else if (e.status === "signed" || e.status === "submitted") await this.track(e);
+          }),
+      );
     } catch (err) {
       let current: ExecutionRow | null;
       try {
@@ -285,9 +295,13 @@ export class Executor {
       else this.bus.log("warn", "executor.gone", `Execution ${e.id} was deleted while it ran: ${errorMessage(err)}`, { executionId: e.id });
     } finally {
       this.reserved.delete(e.id);
+      this.clock.stop(e);
       // One execution per wallet at a time: a batch of N legs and their forwards would otherwise wait out a whole idle tick between
       // any two of its 2N steps. Only an ended execution speeds the loop up; one waiting on the chain is polled at the normal pace.
-      if (this.ended(e.id)) this.hurry = true;
+      if (this.ended(e.id)) {
+        this.hurry = true;
+        this.logTiming(e.id);
+      }
     }
   }
 
@@ -297,6 +311,36 @@ export class Executor {
       return row === null || !ACTIVE.includes(row.status);
     } catch {
       return false; // the database closed under a running step (shutdown)
+    }
+  }
+
+  /** Runs `fn` and adds how long it took to the execution's `phase`; the result and any error pass through unchanged. */
+  private async timed<T>(id: string, phase: TimedPhase, fn: () => Promise<T>): Promise<T> {
+    const started = Date.now();
+    try {
+      return await fn();
+    } finally {
+      this.clock.add(id, phase, Date.now() - started);
+    }
+  }
+
+  /** A confirmed buy or transfer: where its time went, one debug event that the batch's trace reads (trace.ts). Never throws. */
+  private logTiming(id: string): void {
+    const timing = this.clock.finish(id);
+    if (!timing) return;
+    try {
+      const e = this.store.getExecution(id);
+      if (e?.status !== "confirmed") return;
+      const batchId = e.batchId ?? (e.parentId ? (this.store.getExecution(e.parentId)?.batchId ?? null) : null);
+      this.bus.log("debug", "executor.timing", `${e.kind} took ${(timing.total / 1000).toFixed(1)} s`, {
+        executionId: e.id,
+        batchId,
+        kind: e.kind,
+        chain: e.chain,
+        timing,
+      });
+    } catch {
+      // Measurement only: a closed database (shutdown) loses one line, nothing else.
     }
   }
 
@@ -359,11 +403,9 @@ export class Executor {
     // What the pot handed this buy, before anything (limits, the balance) changes its amount: what settles against it later.
     if (isPotFunded(e) && e.params.potAmountIn === undefined) this.setParams(e, { potAmountIn: e.amountIn });
 
-    const prepared = isTransfer(e)
-      ? await this.prepareTransfer(e, wallet, driver)
-      : isClose(e)
-        ? await this.prepareClose(e, wallet, driver)
-        : await this.prepareBuy(e, wallet, driver);
+    const prepared = await this.timed(e.id, "quote", () =>
+      isTransfer(e) ? this.prepareTransfer(e, wallet, driver) : isClose(e) ? this.prepareClose(e, wallet, driver) : this.prepareBuy(e, wallet, driver),
+    );
     const quoted = this.advance(e, PRE_SIGN, { ...prepared.patch, status: "quoted", error: null });
     if (!quoted) return;
     e = quoted;
@@ -373,6 +415,9 @@ export class Executor {
     }
 
     const dryRun = mode === "paper" && e.chain !== "mock";
+    // Strategies' money taken by a withdrawal (ADR 0006) leaves only for real: a paper fill would keep the credits taken while the
+    // wallet still holds the money. Live was turned off since it was queued: it fails before anything is signed and the money goes back.
+    if (dryRun && committedOf(e)) throw new PermanentError("Live trading is off: a withdrawal of strategies' money is never simulated; nothing was sent");
     if (dryRun) return this.paperFill(e, wallet, driver, prepared.txs);
 
     if (!wallet.secret) throw new PermanentError("Watch-only wallet: import its private key to trade");
@@ -1137,6 +1182,8 @@ export class Executor {
           throw new PermanentError(`The wallet holds ${coin(balance)}, not enough for this transfer's network fee (${coin(reserve)}); nothing was sent`);
         }
         if (amount > balance - reserve) {
+          // Money taken from strategies' credits is all of it or none: sending less would leave the rest out of every pot.
+          if (committedOf(e)) throw new PermanentError("The wallet can't pay this withdrawal's network fee beside its full amount; nothing was sent");
           amount = balance - reserve;
           this.setParams(e, { note: "Sent balance minus the network fee" });
         }
@@ -1269,7 +1316,7 @@ export class Executor {
   ): Promise<void> {
     const tx = txs[index];
     if (!tx) throw new PermanentError("Nothing to sign");
-    const sim = await driver.simulate(tx, tx.from ?? wallet.address, after ? { atBlock: after.block } : undefined);
+    const sim = await this.timed(e.id, "simulate", () => driver.simulate(tx, tx.from ?? wallet.address, after ? { atBlock: after.block } : undefined));
     if (!sim.ok) {
       // Out of gas (fees, or rent for a token account) is not a broken trade: wait for the coin to arrive.
       if (await this.outOfGas(e, driver, sim.error))
@@ -1314,7 +1361,7 @@ export class Executor {
       signOpts.atBlock = after.block;
       if (after.nonce !== undefined) signOpts.minNonce = after.nonce + 1;
     }
-    const signed = await this.vault.withSecret(wallet.secret!, walletAad(wallet), (key) => driver.sign(tx, key, signOpts));
+    const signed = await this.timed(e.id, "sign", () => this.vault.withSecret(wallet.secret!, walletAad(wallet), (key) => driver.sign(tx, key, signOpts)));
     const record: TxRecord = {
       label: tx.label,
       signed,
@@ -1346,7 +1393,7 @@ export class Executor {
       if (record.sentAt === undefined) e = this.save(e, { txs: e.txs.map((t) => (t.signed.hash === record.signed.hash ? { ...t, sentAt: Date.now() } : t)) });
     }
     // The signature is made and its blockhash is running out: sending goes before the buys and scans waiting for the same endpoint.
-    const sent = await withRpcPriority(0, () => driver.broadcast(record.signed));
+    const sent = await this.timed(e.id, "send", () => withRpcPriority(0, () => driver.broadcast(record.signed)));
     // A venue that lands the transaction itself (Jupiter /execute) learns its id only now: from here on that id is the transaction's hash.
     const hash = sent?.hash ?? record.signed.hash;
     const again = record.lastBroadcastAt !== undefined;
@@ -1383,7 +1430,8 @@ export class Executor {
       : isClose(e)
         ? { owner: wallet.address, asset: NATIVE }
         : { owner, asset: e.assetOut! };
-    const status = await driver.getTxStatus(record.signed, watch);
+    const asked = record.signed;
+    const status = await this.timed(e.id, "confirm", () => driver.getTxStatus(asked, watch));
 
     if (status.state !== "expired" && record.expiredChecks) {
       // The sightings have to be consecutive: any other answer starts the count again.

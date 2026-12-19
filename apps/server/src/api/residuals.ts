@@ -1,36 +1,39 @@
-import type { WalletResiduals } from "@diversify/shared";
+import { NATIVE, type WalletResiduals } from "@diversify/shared";
 import type { App } from "../app.ts";
 import type { WalletRow } from "../db/store.ts";
+import { DEFAULT_FEE_LEVEL, nativeFeeReserve } from "../engine/executor.ts";
 import { laneClaims } from "../engine/lane-claims.ts";
 import { lifecycleOf } from "../engine/lifecycle.ts";
 import { potAmount } from "../engine/settlement.ts";
+import { unresolvedWithdrawals } from "../engine/withdrawals.ts";
+import { HttpError } from "./http.ts";
 import { walletBalances } from "./routes-trading.ts";
 
 /**
- * What a wallet holds that no strategy's pot and no open trade claims, per asset: the only money that can be sent or bridged
- * without touching another strategy's. Real money only (paper credits and trades are test money).
+ * What a wallet holds that no strategy's pot and no open trade claims, per asset: the only money that can be sent, bridged, funded
+ * into a pot or run without touching another strategy's. Real money only (paper credits and trades are test money). Every place
+ * that spends a wallet's free money reads it here (withdrawals, convert, bridges, transfer requests, fundings and one-time runs), so
+ * what counts as claimed can't differ between them.
  */
-export async function walletResiduals(app: App, w: WalletRow): Promise<WalletResiduals> {
-  const balances = await walletBalances(app, w);
+export async function walletResiduals(app: App, w: WalletRow, extra: readonly string[] = []): Promise<WalletResiduals> {
+  // What is in flight is read before the balances and again after: an operation that settles in between (its money leaves the wallet
+  // and its claim ends) is counted at the larger of the two, so the free amount is never overstated by it.
+  const before = flyingOn(app, w);
+  const balances = await walletBalances(app, w, extra);
   // A strategy with lanes has a wallet on each chain: only the credits on this wallet claim its balance, those owed to another lane
-  // included (they are money of the strategy on this wallet, never a residual).
-  const strategies = app.store.strategiesOnWallet(w.id);
+  // included (they are money of the strategy on this wallet, never a residual). Every open real credit on the wallet counts, whatever
+  // its strategy's state.
   const claims = new Map<string, Map<string, bigint>>(); // asset -> strategy -> amount
-  for (const s of strategies) {
-    for (const c of app.store.openCredits(s.id)) {
-      if (c.simulated || c.walletId !== w.id) continue;
-      const m = claims.get(c.asset) ?? new Map<string, bigint>();
-      m.set(s.id, (m.get(s.id) ?? 0n) + BigInt(c.amount));
-      claims.set(c.asset, m);
-    }
+  const credits = app.store.db
+    .prepare("SELECT strategy_id, asset, amount FROM credits WHERE wallet_id = ? AND batch_id IS NULL AND simulated = 0")
+    .all(w.id) as { strategy_id: string; asset: string; amount: string }[];
+  for (const c of credits) {
+    const m = claims.get(c.asset) ?? new Map<string, bigint>();
+    m.set(c.strategy_id, (m.get(c.strategy_id) ?? 0n) + BigInt(c.amount));
+    claims.set(c.asset, m);
   }
-  const flying = new Map<string, bigint>();
-  for (const e of app.store.executionsByStatus(["pending", "quoted", "simulated", "signed", "submitted", "held"])) {
-    if (e.walletId !== w.id || e.params.simulated === true) continue;
-    flying.set(e.assetIn, (flying.get(e.assetIn) ?? 0n) + (e.kind === "withdraw" || e.kind === "forward" ? BigInt(e.amountIn) : potAmount(e)));
-  }
-  // A lane transfer's money, and deposits held for one: not a pot's, not free (engine/lane-claims.ts).
-  for (const [asset, amount] of laneClaims(app.store, w.id)) flying.set(asset, (flying.get(asset) ?? 0n) + amount);
+  const flying = flyingOn(app, w);
+  for (const [asset, amount] of before) if (amount > (flying.get(asset) ?? 0n)) flying.set(asset, amount);
   return {
     walletId: w.id,
     checkedAt: new Date().toISOString(),
@@ -47,19 +50,53 @@ export async function walletResiduals(app: App, w: WalletRow): Promise<WalletRes
         inFlight: inFlight.toString(),
         free: (BigInt(b.amount) - claimed - inFlight).toString(),
         usdValue: b.usdValue,
-        strategies: [...m].map(([id, amount]) => {
-          const s = strategies.find((x) => x.id === id)!;
-          return { strategyId: id, name: s.name, lifecycle: lifecycleOf(app.store, s), amount: amount.toString() };
+        strategies: [...m].flatMap(([id, amount]) => {
+          const s = app.store.getStrategy(id);
+          return s ? [{ strategyId: id, name: s.name, lifecycle: lifecycleOf(app.store, s), amount: amount.toString() }] : [];
         }),
       };
     }),
   };
 }
 
+/** Per asset, what open trades and withdrawals of the wallet carry, and what lane transfers speak for (real money only). */
+function flyingOn(app: App, w: WalletRow): Map<string, bigint> {
+  const flying = new Map<string, bigint>();
+  for (const e of app.store.executionsByStatus(["pending", "quoted", "simulated", "signed", "submitted", "held"])) {
+    if (e.walletId !== w.id || e.params.simulated === true) continue;
+    flying.set(e.assetIn, (flying.get(e.assetIn) ?? 0n) + (e.kind === "withdraw" || e.kind === "forward" ? BigInt(e.amountIn) : potAmount(e)));
+  }
+  // A withdrawal of strategies' money whose transfer may or may not have gone: reserved until the owner resolves it (ADR 0006).
+  for (const u of unresolvedWithdrawals(app.store, w.id)) flying.set(u.asset, (flying.get(u.asset) ?? 0n) + u.amount);
+  // A lane transfer's money, and deposits held for one: not a pot's, not free (engine/lane-claims.ts).
+  for (const [asset, amount] of laneClaims(app.store, w.id)) flying.set(asset, (flying.get(asset) ?? 0n) + amount);
+  return flying;
+}
+
+/** The free amount of one asset (base units), below zero when the claims on it are more than the wallet holds. */
+export async function signedFreeOf(app: App, w: WalletRow, asset: string): Promise<bigint> {
+  const row = (await walletResiduals(app, w, [asset])).assets.find((a) => a.asset === asset);
+  return row ? BigInt(row.free) : 0n;
+}
+
 /** The free amount of one asset (base units), never below zero. */
 export async function freeOf(app: App, w: WalletRow, asset: string): Promise<bigint> {
-  const row = (await walletResiduals(app, w)).assets.find((a) => a.asset === asset);
-  if (!row) return 0n;
-  const free = BigInt(row.free);
+  const free = await signedFreeOf(app, w, asset);
   return free > 0n ? free : 0n;
+}
+
+/**
+ * The chain's coin a transfer of `asset` to `to` needs kept for its network fee: for the coin, what the executor keeps when it sends it
+ * (nativeFeeReserve); for a token, its transfer's fee with the same margin. A contract wallet's operator pays its fees: nothing.
+ */
+export async function transferFeeReserve(app: App, w: WalletRow, asset: string, to: string): Promise<bigint> {
+  if (w.keySource === "contract") return 0n;
+  const driver = app.chains.get(w.chain);
+  try {
+    if (asset === NATIVE) return (await nativeFeeReserve(driver, w.address, to, DEFAULT_FEE_LEVEL)).reserve;
+    const { maxFee } = await driver.estimateTransferFee(w.address, asset, to, DEFAULT_FEE_LEVEL);
+    return driver.kind === "evm" ? (maxFee * 13n) / 10n : maxFee;
+  } catch (err) {
+    throw new HttpError(502, "no_estimate", `Can't estimate the network fee: ${(err as Error).message}`);
+  }
 }

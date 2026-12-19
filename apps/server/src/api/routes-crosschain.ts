@@ -12,6 +12,7 @@ import {
   CrossChainPreviewRequest,
   LanePreview,
   LanePreviewRequest,
+  LANE_RUNNABLE,
   laneRoutes,
   previewLanes,
 } from "@diversify/shared";
@@ -81,7 +82,7 @@ export function registerCrossChainRoutes(r: ZodApi, app: App): void {
     try {
       return previewLanes(
         req.body,
-        laneRoutes((c) => app.chains.enabled(c)),
+        laneRoutes((c) => app.chains.enabled(c), LANE_RUNNABLE),
         app.store.getSettings().crossChain.maxBridgeFeePct,
       );
     } catch (err) {

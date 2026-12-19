@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { Notice } from "@/components/common/notice";
-import { ArrowDownIcon, ArrowRightIcon, ArrowUpRightIcon, CircleXIcon, PlayIcon, RotateCcwIcon, XIcon } from "lucide-react";
-import { errorCodeOf, type ActivityTrace, type BatchSummary, type ChainKey, type Execution } from "@diversify/shared";
+import { ArrowDownIcon, ArrowRightIcon, ArrowUpRightIcon, CircleXIcon, ExternalLinkIcon, PlayIcon, RotateCcwIcon, XIcon } from "lucide-react";
+import { errorCodeOf, explorerUrl, type ActivityTrace, type BatchSummary, type ChainKey, type Execution } from "@diversify/shared";
 import { ErrorCodeChip } from "@/features/help/error-code-chip";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -10,7 +10,7 @@ import { ExpandableDetails } from "@/components/common/expandable-details";
 import type { FeedItem } from "@/hooks/use-activity-feed";
 import { useActivityTrace } from "@/hooks/use-activity";
 import { chainName } from "@/lib/chains";
-import { formatDateTime, formatUsd } from "@/lib/format";
+import { formatDateTime, formatUsd, shortMiddle } from "@/lib/format";
 import { useT, type MessageKey } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { traceTransactions, type Lookups, type Party, type TxRef } from "./activity-model";
@@ -130,10 +130,29 @@ const TX_LABEL: Record<TxRef["kind"], MessageKey> = {
 function TxLine({ tx }: { tx: TxRef }) {
   const t = useT();
   const symbol = useSymbol(tx.chain, tx.asset);
+  const label = t(TX_LABEL[tx.kind], { symbol: symbol ?? "" });
+  const hash = (
+    <span className="font-mono text-xs" title={tx.hash}>
+      {shortMiddle(tx.hash, 8, 6)}
+    </span>
+  );
   return (
-    <li className="flex items-center justify-between gap-3 py-1">
-      <span className="min-w-0 truncate text-muted-foreground">{t(TX_LABEL[tx.kind], { symbol: symbol ?? "" })}</span>
-      <Address value={tx.hash} chain={tx.chain} kind="tx" head={8} tail={6} />
+    <li className="flex min-h-7 items-center justify-between gap-2">
+      <span className="min-w-0 wrap-anywhere text-muted-foreground">{label}</span>
+      {tx.chain === "mock" ? (
+        hash
+      ) : (
+        <a
+          href={explorerUrl(tx.chain, "tx", tx.hash)}
+          target="_blank"
+          rel="noreferrer noopener"
+          aria-label={`${t("explorer.openTx")} · ${label} · ${tx.hash}`}
+          className="inline-flex min-h-7 shrink-0 items-center gap-1.5 rounded-sm hover:text-primary hover:underline focus-visible:outline-2 focus-visible:outline-ring"
+        >
+          {hash}
+          <ExternalLinkIcon className="size-3" aria-hidden="true" />
+        </a>
+      )}
     </li>
   );
 }
@@ -146,9 +165,9 @@ function Technical({ txs }: { txs: TxRef[] }) {
     <ExpandableDetails
       summary={t("activity.details.technical")}
       aside={<span className="text-xs tabular-nums">{txs.length}</span>}
-      className="border-t border-foreground/10 pt-3"
+      className="border-t border-foreground/10 pt-2"
     >
-      <ul className="flex flex-col">
+      <ul className="flex max-h-56 flex-col divide-y divide-border/60 overflow-y-auto overscroll-contain pr-1 text-xs [&>li]:shrink-0">
         {txs.map((tx) => (
           <TxLine key={tx.key} tx={tx} />
         ))}

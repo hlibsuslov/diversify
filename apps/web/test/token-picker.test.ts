@@ -17,6 +17,7 @@ import {
   sectionQuery,
   toggleSelection,
   tokenIssuer,
+  tokenRefKey,
   tokenKind,
 } from "../src/components/common/token-picker-model.ts";
 import { sharesPerToken, stockPremiumPct } from "../src/lib/stocks.ts";
@@ -65,6 +66,13 @@ describe("the quick sections", () => {
     expect(sectionQuery("favorites", base)).toMatchObject({ favorite: true });
     expect(sectionQuery("recent", base)).toBeNull();
     expect(sectionQuery("all", { ...base, trusted: false })).not.toHaveProperty("trusted");
+  });
+
+  it("rank a search's tokens already in the basket first within their tier, and only a search", () => {
+    const held = ["bsc:0xabc"];
+    expect(sectionQuery("all", { ...base, q: "usdc", held })).toMatchObject({ held });
+    expect(sectionQuery("all", { ...base, held })).not.toHaveProperty("held");
+    expect(sectionQuery("all", { ...base, q: "usdc", held: [] })).not.toHaveProperty("held");
   });
 
   it("sort stocks and test networks by liquidity, which have no rank", () => {
@@ -147,31 +155,55 @@ describe("a stock's issuers", () => {
   });
 });
 
+describe("the all-network catalog", () => {
+  it("keeps the same contract address on different networks and deduplicates within a network", () => {
+    const bsc = token("USD");
+    const ethereum = { ...bsc, chain: "ethereum" as const };
+    const entries = buildEntries([bsc, ethereum, bsc], { acrossChains: true });
+    expect(optionsOf(entries, true).map((o) => [o.chain, o.address])).toEqual([
+      ["bsc", bsc.address],
+      ["ethereum", ethereum.address],
+    ]);
+    expect(optionsOf(buildEntries([bsc, ethereum], { acrossChains: true, exclude: new Set([tokenRefKey(bsc)]) }), true)).toMatchObject([
+      { chain: "ethereum", address: ethereum.address },
+    ]);
+  });
+});
+
 describe("picking", () => {
-  const opts = { chain: "bsc" as ChainKey, taken: new Set(["0xaaaa"]), room: 2 };
+  const ref = (address: string, chain: ChainKey = "bsc") => ({ chain, address });
+  const opts = { taken: new Set([tokenRefKey(ref("0xaaaa"))]), room: 2 };
 
   it("adds and removes, in the order picked, ignoring case on EVM", () => {
-    let s = toggleSelection([], "0xBBBB", opts);
-    s = toggleSelection(s, "0xcccc", opts);
-    expect(s).toEqual(["0xBBBB", "0xcccc"]);
-    expect(toggleSelection(s, "0xbbbb", opts)).toEqual(["0xcccc"]);
+    let s = toggleSelection([], ref("0xBBBB"), opts);
+    s = toggleSelection(s, ref("0xcccc"), opts);
+    expect(s).toEqual([ref("0xBBBB"), ref("0xcccc")]);
+    expect(toggleSelection(s, ref("0xbbbb"), opts)).toEqual([ref("0xcccc")]);
   });
 
   it("never picks a token already in the basket, nor more than the basket has room for", () => {
-    expect(toggleSelection([], "0xAAAA", opts)).toEqual([]);
-    expect(toggleSelection(["0xbbbb", "0xcccc"], "0xdddd", opts)).toEqual(["0xbbbb", "0xcccc"]);
+    expect(toggleSelection([], ref("0xAAAA"), opts)).toEqual([]);
+    expect(toggleSelection([ref("0xbbbb"), ref("0xcccc")], ref("0xdddd"), opts)).toEqual([ref("0xbbbb"), ref("0xcccc")]);
+    // The same contract address on another chain is a different token.
+    expect(toggleSelection([], ref("0xAAAA", "ethereum"), opts)).toEqual([ref("0xAAAA", "ethereum")]);
+    expect(toggleSelection([ref("0xBBBB")], ref("0xbbbb", "ethereum"), opts)).toEqual([ref("0xBBBB"), ref("0xbbbb", "ethereum")]);
   });
 
   it("tells Solana mints apart by case", () => {
-    const sol = { chain: "solana" as ChainKey, taken: new Set<string>(), room: 5 };
-    expect(toggleSelection(["MintA"], "minta", sol)).toEqual(["MintA", "minta"]);
+    const sol = { taken: new Set<string>(), room: 5 };
+    expect(toggleSelection([ref("MintA", "solana")], ref("minta", "solana"), sol)).toEqual([ref("MintA", "solana"), ref("minta", "solana")]);
   });
 
-  it("searches Recent by symbol, name or address", () => {
+  it("searches Recent the way the catalog does: symbol, name, word starts, whole address", () => {
     const cake = token("CAKE", { name: "PancakeSwap Token" });
     expect(matchesText(cake, "pancake")).toBe(true);
-    expect(matchesText(cake, cake.address.slice(0, 10).toUpperCase())).toBe(true);
+    expect(matchesText(cake, "tok")).toBe(true);
+    expect(matchesText(cake, cake.address.toUpperCase())).toBe(true);
+    // Part of an address is not a match on the server either.
+    expect(matchesText(cake, cake.address.slice(0, 10))).toBe(false);
     expect(matchesText(cake, "uni")).toBe(false);
+    // Substrings only from three characters.
+    expect(matchesText(cake, "ak")).toBe(false);
     expect(matchesText(cake, " ")).toBe(true);
   });
 });

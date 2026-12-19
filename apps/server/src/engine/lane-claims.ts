@@ -15,17 +15,25 @@ import { HELD_NOTE } from "./lane-holds.ts";
  *  - deposits held while a transfer was under way (engine/lane-holds.ts): they are not planned yet, so no pot claims them, and they
  *    are either this transfer's payout or an ordinary deposit about to be planned. A fill that is both held and expected is counted
  *    twice for that short while: the books err on the side of not offering money that is not free.
+ *
+ * A manual bridge (engine/bridge.ts) is counted the same way: it was approved with free money that no credit claims, so from its
+ * approval until its burn is mined (or the owner settles it) that money is its own, not free (ADR 0006).
  */
 // PLANNED: a proposal waiting for the owner (ADR 0005); its credits are consumed, so its money is claimed here.
 const SOURCE_STATES = new Set(["PLANNED", "APPROVED", "SOURCE_SUBMITTED", "RECOVERY_REQUIRED"]);
 const DEST_STATES = new Set(["SOURCE_CONFIRMED", "BRIDGE_PENDING", "DESTINATION_RECEIVED", "RECOVERY_REQUIRED"]);
 
 export function laneClaims(store: Store, walletId: string): Map<string, bigint> {
+  return bridgeClaims(store, walletId, null);
+}
+
+/** The same, leaving out one operation (the bridge that checks its own money). */
+export function bridgeClaims(store: Store, walletId: string, exceptOpId: string | null): Map<string, bigint> {
   const claims = new Map<string, bigint>();
   const add = (asset: string, amount: bigint) => claims.set(asset, (claims.get(asset) ?? 0n) + amount);
   const states = [...new Set([...SOURCE_STATES, ...DEST_STATES])] as BridgeState[];
   for (const op of listBridgeOps(store, { states, limit: 1_000 })) {
-    if (op.kind !== "lane" || op.mode !== "live") continue;
+    if (op.mode !== "live" || op.id === exceptOpId) continue;
     if (op.sourceWalletId === walletId && SOURCE_STATES.has(op.state)) add(op.sourceAsset, BigInt(op.amount));
     if (op.destWalletId === walletId && DEST_STATES.has(op.state)) add(op.destAsset, BigInt(op.receivedAmount ?? op.plan.lane?.quote.minOut ?? "0"));
   }

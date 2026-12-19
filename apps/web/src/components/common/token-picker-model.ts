@@ -8,6 +8,7 @@ import {
   CHAINS,
   COMMODITY_TOKENS,
   ETF_TICKERS,
+  matchTier,
   NATIVE,
   stockCompany,
   WRAPPED_NATIVE,
@@ -28,6 +29,13 @@ export type PickerSort = (typeof PICKER_SORTS)[number];
 /** EVM addresses are case-insensitive; Solana mints are not. */
 export const assetKey = (chain: ChainKey, address: string): string => (CHAINS[chain].kind === "solana" ? address : address.toLowerCase());
 
+export interface PickerTokenRef {
+  chain: ChainKey;
+  address: string;
+}
+
+export const tokenRefKey = ({ chain, address }: PickerTokenRef): string => `${chain}:${assetKey(chain, address)}`;
+
 /** Ranks exist only for tokens on real chains, and never for stocks: there the list falls back to liquidity. */
 export function effectiveSort(sort: PickerSort, section: PickerSection, ranked: boolean): PickerSort {
   return sort === "rank" && (!ranked || section === "stocks") ? "liquidity" : sort;
@@ -42,7 +50,7 @@ export const sectionUsesTrust = (section: PickerSection): boolean => section !==
  */
 export function sectionQuery(
   section: PickerSection,
-  opts: { chain: ChainKey; q: string; sort: PickerSort; trusted: boolean; ranked: boolean; limit: number },
+  opts: { chain: ChainKey; q: string; sort: PickerSort; trusted: boolean; ranked: boolean; limit: number; held?: readonly string[] },
 ): Omit<Partial<TokenQuery>, "offset"> | null {
   if (section === "recent") return null;
   const onlyTrusted = opts.ranked && opts.trusted && sectionUsesTrust(section);
@@ -54,6 +62,7 @@ export function sectionQuery(
     ...(section === "stablecoins" && { stablecoin: true }),
     ...(section === "favorites" && { favorite: true }),
     ...(onlyTrusted && section !== "popular" && { trusted: true }),
+    ...(opts.q && opts.held?.length && { held: [...opts.held] }),
     relevance: true,
     sort: effectiveSort(opts.sort, section, opts.ranked),
     limit: opts.limit,
@@ -100,6 +109,7 @@ export interface PickerOption {
   key: string;
   address: string;
   symbol: string;
+  chain?: ChainKey;
 }
 
 /**
@@ -107,14 +117,17 @@ export interface PickerOption {
  * token), every stock's issuers under one heading at the place of the first of them, and each token once (offset
  * paging can repeat a row when the catalog changes between pages). `exclude` drops tokens another list already shows.
  */
-export function buildEntries(items: readonly Token[], opts: { native?: NativeMatch | null; exclude?: ReadonlySet<string> } = {}): PickerEntry[] {
+export function buildEntries(
+  items: readonly Token[],
+  opts: { native?: NativeMatch | null; exclude?: ReadonlySet<string>; acrossChains?: boolean } = {},
+): PickerEntry[] {
   const seen = new Set(opts.exclude);
   const entries: PickerEntry[] = [];
   const groups = new Map<string, Extract<PickerEntry, { kind: "stock" }>>();
   const native = opts.native ?? null;
   let wrapped: Token | null = null;
   for (const token of items) {
-    const key = assetKey(token.chain, token.address);
+    const key = opts.acrossChains ? tokenRefKey(token) : assetKey(token.chain, token.address);
     if (seen.has(key)) continue;
     seen.add(key);
     if (native && key === native.address) {
@@ -137,18 +150,21 @@ export function buildEntries(items: readonly Token[], opts: { native?: NativeMat
   }
   // A stock from one issuer is a plain row.
   const shaped = entries.map(
-    (e): PickerEntry => (e.kind === "stock" && e.tokens.length === 1 ? { kind: "token", key: e.tokens[0]!.address, token: e.tokens[0]! } : e),
+    (e): PickerEntry =>
+      e.kind === "stock" && e.tokens.length === 1
+        ? { kind: "token", key: opts.acrossChains ? tokenRefKey(e.tokens[0]!) : e.tokens[0]!.address, token: e.tokens[0]! }
+        : e,
   );
   if (native && !opts.exclude?.has(native.address)) shaped.unshift({ kind: "native", key: `native:${native.address}`, native, token: wrapped });
   return shaped;
 }
 
 /** The rows a person can pick, in the order shown: keyboard navigation walks this list. */
-export function optionsOf(entries: readonly PickerEntry[]): PickerOption[] {
+export function optionsOf(entries: readonly PickerEntry[], includeChain = false): PickerOption[] {
   return entries.flatMap((e): PickerOption[] => {
     if (e.kind === "native") return [{ key: e.key, address: e.native.address, symbol: e.native.coin }];
-    if (e.kind === "token") return [{ key: e.key, address: e.token.address, symbol: e.token.symbol }];
-    return e.tokens.map((t) => ({ key: t.address, address: t.address, symbol: t.symbol }));
+    if (e.kind === "token") return [{ key: e.key, address: e.token.address, symbol: e.token.symbol, ...(includeChain && { chain: e.token.chain }) }];
+    return e.tokens.map((t) => ({ key: t.address, address: t.address, symbol: t.symbol, ...(includeChain && { chain: t.chain }) }));
   });
 }
 
@@ -201,21 +217,20 @@ export function pickerGroups(entries: PickerEntry[], opts: { section: PickerSect
   return opts.section === "all" && !opts.q.trim() ? groupByKind(entries) : [{ kind: null, entries }];
 }
 
-/** Search the lists the catalog does not draw up (Recent) the way the catalog searches: symbol, name or address. */
-export function matchesText(token: Pick<Token, "symbol" | "name" | "address">, q: string): boolean {
-  const text = q.trim().toLowerCase();
-  return !text || `${token.symbol} ${token.name} ${token.address}`.toLowerCase().includes(text);
+/** Search the lists the catalog does not draw up (Recent) the way the catalog searches (matchTier in token-rank.ts). */
+export function matchesText(token: Pick<Token, "chain" | "symbol" | "name" | "address" | "stock">, q: string): boolean {
+  return !q.trim() || matchTier(token, q) !== null;
 }
 
 /**
  * Picks or unpicks a token. A token already in the basket can't be picked again, and no more can be picked than the
  * basket has room for. Addresses are kept as given, in the order they were picked.
  */
-export function toggleSelection(selected: readonly string[], address: string, opts: { chain: ChainKey; taken: ReadonlySet<string>; room: number }): string[] {
-  const key = assetKey(opts.chain, address);
+export function toggleSelection<T extends PickerTokenRef>(selected: readonly T[], token: T, opts: { taken: ReadonlySet<string>; room: number }): T[] {
+  const key = tokenRefKey(token);
   if (opts.taken.has(key)) return [...selected];
-  if (selected.some((a) => assetKey(opts.chain, a) === key)) return selected.filter((a) => assetKey(opts.chain, a) !== key);
-  return selected.length >= opts.room ? [...selected] : [...selected, address];
+  if (selected.some((item) => tokenRefKey(item) === key)) return selected.filter((item) => tokenRefKey(item) !== key);
+  return selected.length >= opts.room ? [...selected] : [...selected, token];
 }
 
 const RECENT_KEY = "diversify-recent-tokens";

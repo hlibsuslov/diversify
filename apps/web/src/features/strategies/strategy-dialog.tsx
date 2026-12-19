@@ -460,7 +460,6 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
             <StrategyHeader
               strategy={current}
               walletLabel={depositWallet?.label ?? t("strategies.list.unknownWallet")}
-              live={settings.data?.tradingMode === "live"}
               onToggle={(on) => onToggle(current, on)}
               onSpend={() => onRunNow(current)}
               {...(onFund && { onFund: () => onFund(current) })}
