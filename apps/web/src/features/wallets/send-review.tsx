@@ -264,7 +264,7 @@ export function SendReview({
             <Notice tone="warning" icon={ShieldAlertIcon} title={t("wallets.transfer.newAddressCheckTitle")} detail={t("wallets.transfer.newAddressCheck")} />
           )}
           <Field>
-            <FieldLabel htmlFor="send-password">{t("wallets.transfer.masterPassword")}</FieldLabel>
+            <FieldLabel htmlFor="send-password">{t(dest.isNew ? "wallets.transfer.masterPassword" : "convert.masterPassword")}</FieldLabel>
             <Input
               id="send-password"
               type="password"

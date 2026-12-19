@@ -270,7 +270,7 @@ test("withdraw: strategies' money is taken only after an explicit choice and the
   await expect(holdButton(dialog)).toBeDisabled();
   await dialog.getByRole("button", { name: t("wallets.transfer.committedTake") }).click();
   await expect(holdButton(dialog)).toBeDisabled();
-  await dialog.getByLabel(t("wallets.transfer.masterPassword")).fill("correct horse");
+  await dialog.getByLabel(t("convert.masterPassword"), { exact: true }).fill("correct horse");
   await holdToSend(page, dialog);
   await expect(step(dialog)).toHaveText(t("wallets.transfer.stepResult"));
 });
