@@ -197,6 +197,10 @@ describe("older stock rules and the policy they stand for", () => {
     expect(store.getStrategy(legacy.id)).toMatchObject({ pricingPolicy: "TWENTY_FOUR_SEVEN_VERIFIED", stockRules: { closedMarket: "last_close" } });
     store.db.prepare("UPDATE strategies SET config = json_set(config, '$.stockRules.tradingHours', 'market_hours') WHERE id = ?").run(legacy.id);
     expect(store.getStrategy(legacy.id)!.pricingPolicy).toBe("STRICT_MARKET_HOURS");
+    // A row written before the last-close limit has no maxLastClosePremiumPct: it reads as null (off), as the API schema requires.
+    store.db.prepare("UPDATE strategies SET config = json_remove(config, '$.stockRules.maxLastClosePremiumPct') WHERE id = ?").run(legacy.id);
+    expect(store.getStrategy(legacy.id)!.stockRules.maxLastClosePremiumPct).toBeNull();
+    expect(store.listStrategies().find((x) => x.id === legacy.id)!.stockRules.maxLastClosePremiumPct).toBeNull();
     // A policy is stored with the rules it implies, and read back as saved.
     for (const policy of ["EXTENDED_HOURS", "ADAPTIVE"] as const) {
       const s = store.saveStrategy(legacy.id, "mock", {

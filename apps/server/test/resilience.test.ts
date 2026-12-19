@@ -1,6 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { NoRouteError } from "../src/chains/evm/errors.ts";
-import { JupiterError } from "../src/chains/solana/jupiter.ts";
+import { JupiterClient, JupiterError } from "../src/chains/solana/jupiter.ts";
+import { withWaitMeter } from "../src/lib/wait-meter.ts";
 import { RpcPool } from "../src/chains/solana/driver.ts";
 import { SOLANA_ERROR__RPC__TRANSPORT_HTTP_ERROR, SolanaError } from "@solana/kit";
 import { openDb } from "../src/db/db.ts";
@@ -396,5 +397,43 @@ describe("normalizeError", () => {
     expect(errorMessage(new Error("Solana error #8100002; Decode this error by running `npx @solana/errors decode -- 8100002 'AAA='`"))).toBe(
       "Solana error #8100002",
     );
+  });
+});
+
+describe("waits reported to the step that pays them (buy timing)", () => {
+  it("RpcPool: retry rounds after a refusal are reported as RPC waits", async () => {
+    let n = 0;
+    const p = new RpcPool(["https://a.example/"], {
+      random: () => 0.5,
+      retryBaseMs: 20,
+      minIntervalMs: 0,
+      create: () =>
+        (async () => {
+          n++;
+          return n < 2 ? { error: { code: 429, message: "Too many requests" } } : { result: "ok" };
+        }) as never,
+    });
+    const waits: [string, number][] = [];
+    await withWaitMeter(
+      (kind, ms) => waits.push([kind, ms]),
+      () => p.transport({ payload: {} } as never),
+    );
+    expect(waits.filter(([k]) => k === "rpcWait").reduce((a, [, ms]) => a + ms, 0)).toBeGreaterThan(0);
+  });
+
+  it("Jupiter: the gap kept between requests is reported as pacing; nothing is reported outside a step", async () => {
+    vi.stubGlobal("fetch", async () => new Response("{}", { status: 200, headers: { "content-type": "application/json" } }));
+    try {
+      const jupiter = new JupiterClient({ minIntervalMs: 40 });
+      const quote = () => jupiter.quote({ inputMint: "a", outputMint: "b", amount: 1n, slippageBps: 50 }).catch(() => null);
+      await quote(); // outside any step: no listener, nothing to report to
+      const waits: [string, number][] = [];
+      await withWaitMeter((kind, ms) => waits.push([kind, ms]), quote);
+      expect(waits).toHaveLength(1);
+      expect(waits[0]![0]).toBe("pacing");
+      expect(waits[0]![1]).toBeGreaterThanOrEqual(20);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

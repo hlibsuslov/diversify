@@ -9,11 +9,28 @@ export interface ConsoleGuard {
   allow(pattern: RegExp): void;
 }
 
+export interface ClockOptions {
+  /**
+   * Where the page's clock starts (it runs on from there), set in playwright.config.ts for the dev mock's projects: the
+   * mock dates its data from the page's clock, so "Today", "Yesterday" and the market's hours read the same whenever the
+   * suite runs, also just after midnight UTC. A test may still fix a time of its own with `page.clock`.
+   */
+  pageTime: string | undefined;
+}
+
 /**
  * The base test for every scenario: an error in the browser console or an uncaught exception in the page fails the
  * test, unless the test allowed it with `consoleGuard.allow` before it happened.
  */
-export const test = base.extend<{ consoleGuard: ConsoleGuard }>({
+export const test = base.extend<ClockOptions & { consoleGuard: ConsoleGuard; pageClock: undefined }>({
+  pageTime: [undefined, { option: true }],
+  pageClock: [
+    async ({ page, pageTime }, use) => {
+      if (pageTime) await page.clock.setSystemTime(new Date(pageTime));
+      await use(undefined);
+    },
+    { auto: true },
+  ],
   consoleGuard: [
     async ({ page }, use) => {
       const allowed: RegExp[] = [];

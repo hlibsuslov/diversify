@@ -72,8 +72,7 @@ export interface LaneFunderDeps {
 const laneKeyOf = (g: Pick<Group, "toChain" | "simulated">): string => `${g.toChain}|${g.simulated ? "paper" : "live"}`;
 
 export type FunderOutcome =
-  | { group: string; outcome: "started"; opId: string; paper: boolean }
-  | { group: string; outcome: "waiting" | "blocked"; reason: string };
+  { group: string; outcome: "started"; opId: string; paper: boolean } | { group: string; outcome: "waiting" | "blocked"; reason: string };
 
 interface Group {
   key: string;
@@ -258,6 +257,8 @@ export function startLaneTransfer(store: Store, i: StartLaneTransfer): StartResu
         amount: i.amount.toString(),
         plan,
         createdBy: "policy",
+        // The daily cap above reads its day from this clock: the row is dated by the same one.
+        createdAt: new Date(i.nowMs).toISOString(),
       });
       const approvedAt = new Date(i.nowMs).toISOString();
       if (i.paper) {

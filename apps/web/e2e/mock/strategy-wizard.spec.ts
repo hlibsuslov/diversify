@@ -1,5 +1,6 @@
 /** The new-strategy steps: progress on the rail, Back and Next in the footer, Review before Create, and the jump to an error. */
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
+import { expect, test } from "../support/fixtures.ts";
 import { t } from "../support/i18n.ts";
 
 const next = (section: string) => t("strategies.form.next", { section });

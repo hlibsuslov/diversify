@@ -2002,6 +2002,7 @@ export const en = {
       above: "token trades above the share",
       below: "token trades below the share",
       provider: "Provider",
+      issuerLink: "About {issuer}",
       isin: "ISIN {isin}",
       multiplier: "Corporate actions apply a multiplier of {value} to displayed amounts. Balances are tracked in raw units.",
       premiumNote:
@@ -2862,11 +2863,14 @@ export const en = {
       items: {
         rpc: {
           purpose: "Tried in order: when one fails, the next takes over.",
+          speedSolana: "Public Solana nodes rate-limit, so buys wait. Your own endpoint (Helius, QuickNode, Triton) removes those waits.",
         },
         jupiter: {
           label: "Jupiter API key",
           purpose: "Solana swap quotes.",
           removed: "Solana quotes fall back to the keyless limit at once.",
+          speedKeyless: "Without a key: one quote per {keyless} s, ~{perBuy} s per buy. A free key: one per {keyed} s.",
+          speedKeyed: "With the key: one quote per {keyed} s (without it, {keyless} s).",
         },
         uniswap: {
           label: "Uniswap Trading API key",
@@ -3574,6 +3578,23 @@ export const en = {
         test: "paper test",
       },
       leg: { at: "at {price}", fee: "fee {amount}", rent: "account rent {amount}", approve: "approvals {amount}" },
+      timing: {
+        summary: "Time per buy · {total}",
+        measured: "median of {count}",
+        seconds: "{n} s",
+        handoff: "Waiting for its turn",
+        quote: "Quote and build",
+        pacing: "of which DEX rate limit",
+        rpcWait: "of the steps above: RPC limits and retries",
+        simulate: "Simulate",
+        sign: "Sign",
+        send: "Send",
+        confirm: "Ask the chain",
+        tick: "Between checks",
+        retry: "Scheduled pauses",
+        other: "Engine checks",
+        forward: "Forward to the destination",
+      },
       direct: {
         minimum: "at least {amount} (not measured)",
         rentNote: "Rent stays on the recipient's account; it is not a fee.",
