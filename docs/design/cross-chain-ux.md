@@ -1,7 +1,7 @@
 # Cross-chain strategies and baskets: what the owner sees and decides
 
-Issue #63. Status: design; the read-only parts are built (below, "Built"), the rest waits for the owner's decisions
-(below, "Decisions for the owner", Q1 to Q3).
+Issue #63. Status: the owner decided Q1 to Q3 on 2026-12-19 (below, "Decisions for the owner"; ADR 0005). Built: the read-only
+parts, the per-strategy switch, the proposal and its approval; not built: the basket's "By chain" view and the placement drift flag.
 
 Binding rules this follows: `AGENTS.md` ("Money" 1 to 4, "Asset placement"), `docs/CHAIN_LANES.md` (invariants, phases 2 to 4),
 `docs/adr/0002-asset-first-placement.md`. Nothing here changes a rule.
@@ -139,7 +139,7 @@ finishing one needs only live, the emergency stop off and an unlocked vault.
 
 Proposed (needs the owner, **Q1** and **Q3**):
 
-- A **per-strategy switch** "Move money between this strategy's chains" in the strategy's Settings tab, off for a new strategy,
+- A **per-strategy switch** "Move money between this strategy's chains" in the strategy's Settings tab (decided: on by default),
   shown only for a strategy with lanes. The funder starts a transfer only when the global switches *and* the strategy's are on.
   Turning it off holds new transfers of that strategy; started ones finish. Owner session only, like the global ones.
 - Optional per-strategy caps (in transit, per day) under the switch, never above the global ones. Recommendation: not now; the
@@ -185,9 +185,9 @@ Desktop dialog
 ```
 
 Every figure is the stored quote's, with its source and time (AGENTS.md: facts carry their source and date). Approving re-runs the
-checks before signing as today; an expired quote (10 min) is refused and the funder reads a new one, which asks again only if it is
-over the limit or the numbers moved by more than the floor. "Not now" leaves the money owed; the next proposal comes with the next
-decision of the funder.
+checks before signing as today. Decided (ADR 0005): approving an expired quote records the approval, ends the proposal with nothing
+sent and the money owed again, and the funder's next quote starts by policy within the limits. "Not now" leaves the money owed; the
+funder proposes again 6 hours later.
 
 Where it appears: a "Needs you" item on Home and on the strategy (as a stopped transfer's Resolve does today), and a Telegram ping
 under "Buy failed or skipped" (the category that pings). MCP may read the proposal, never approve it (Money rule 2).
@@ -218,7 +218,8 @@ issuers, Ondo on Ethereum and BNB Smart Chain).
 
 ## Decisions for the owner
 
-Asked 2026-12-18 (#63). Nothing below is built until the owner answers.
+Asked 2026-12-18 (#63). Answered 2026-12-19: Q1 B, Q2 flag and the owner accepts, Q3 the switch (on by default), no per-strategy
+caps; both global switches on by default. Recorded in `docs/adr/0005-lane-transfers-on-by-default.md`.
 
 - **Q1. The confirmation before a strategy's first transfer.** Today `autoLanes` is one global switch: the owner never sees a
   concrete transfer before money moves.
@@ -248,7 +249,11 @@ Asked 2026-12-18 (#63). Nothing below is built until the owner answers.
 Nothing turns a switch on, changes a limit or signs. Tests: `apps/web/test/lane-gate.test.ts`, `apps/web/e2e/mock/lane-moves.spec.ts`.
 Screenshots: `docs/media/cross-chain-ux/`.
 
-## Not built (needs Q1 to Q3)
+## Built after the decisions (ADR 0005)
 
-The basket editor's "By chain" toggle (overlaps #65/#66; to build on top of them), the per-strategy switch, the proposal state and
-the first-transfer dialog, and the placement drift flag's accept action.
+The per-strategy switch (Strategy › Settings), the proposal (a `PLANNED` lane transfer) with its dialog and "Needs you" item, the
+owner's approval route and the gate before every signature, migration v22.
+
+## Not built
+
+The basket editor's "By chain" toggle (overlaps #65/#66; to build on top of them) and the placement drift flag's accept action.

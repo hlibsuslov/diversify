@@ -44,9 +44,11 @@ These hold in every phase. A change that breaks one is a bug.
 6. **Never atomic, always accounted.** A transfer is two transactions on two chains with someone (Circle, a solver) in between.
    It is a persisted state machine (the bridge's, `docs/CROSS_CHAIN.md`): a signed transaction is stored before it is sent and
    re-sent, never re-signed; money in transit is counted in the strategy's books until it is credited on arrival or refunded.
-7. **Switches.** Automatic lane transfers need: `crossChain.enabled`, a new owner-only switch `crossChain.autoLanes`, live
-   trading, the kill switch off and an unlocked vault. Finishing a transfer already started needs the last three only, so turning
-   the feature off never strands money in transit. Caps: `maxInTransitUsd` (all lanes, all strategies) and `dailyTransferUsd`.
+7. **Switches.** Automatic lane transfers need: `crossChain.enabled` and the owner-only `crossChain.autoLanes` (both on by
+   default, ADR 0005), the strategy's own switch "Moves between chains" (on by default), live trading, the kill switch off and an
+   unlocked vault. A strategy's first live transfer, and the first after a policy change or a new lane, waits for one owner approval
+   of its exact quote. Finishing a transfer already started needs the last three only, so turning the feature off never strands
+   money in transit. Caps: `maxInTransitUsd` (all lanes, all strategies) and `dailyTransferUsd`.
 8. **The quote is untrusted.** A provider's API builds the transaction; the engine checks it against what it asked for before
    signing (below, "Checks before signing"), like the Jupiter and Uniswap guards do today.
 
@@ -318,8 +320,8 @@ Phase 2, **built** (backend; the panel is the next step):
   pauses as it always did. An error a lane's run throws is that lane's reason to wait (the strategy's state names its chain), and the
   other lanes still run.
 - Closing a strategy with lanes only releases its pot (the money stays on each chain's wallet); a basket across chains isn't assessed
-  in one go (`POST /api/tradability` per chain). Settings: `crossChain.autoLanes` (off), `maxInTransitUsd`, `dailyTransferUsd`
-  exist and are the owner's alone (phase 4 reads them).
+  in one go (`POST /api/tradability` per chain). Settings: `crossChain.autoLanes` (on by default since ADR 0005), `maxInTransitUsd`,
+  `dailyTransferUsd` exist and are the owner's alone (phase 4 reads them).
 - The preview and the plan state show every lane. `POST /api/strategies/:id/preview` keeps its top level for the strategy's own
   chain and adds `lanes`: each other lane planned as its scheduler plans it, on its own wallet and chain, from what that wallet
   can spend, quoted and checked there, with its costs in its chain's coin, its delivery to its family's address, its status, why it
@@ -410,8 +412,19 @@ transfers go through Relay (CCTP has no USDC on BNB Smart Chain, and its Solana 
   stop off, an unlocked vault), the caps are summed in SQL (`maxInTransitUsd` over live lane transfers not yet delivered, failed or
   settled; `dailyTransferUsd` over those created since 00:00 UTC, a transfer that failed before it signed anything not counted), the
   quoted credits are checked to be still open and adding up to the amount, they are consumed (`batch_id = lane:<id>`, a count short
-  of the list rolls everything back), the operation is inserted (`kind = lane`, `approved_by = policy`, the policy's hash, its USD value
-  for the caps) and approved. A deposit that lands while the quote is read is another credit and waits for the next round.
+  of the list rolls everything back), the operation is inserted (`kind = lane`, `approved_by = policy`, the policy's hash, the lanes'
+  hash, its USD value for the caps) and approved. A deposit that lands while the quote is read is another credit and waits for the
+  next round.
+- **The owner's approval (ADR 0005).** The same transaction also reads the strategy's switch (`strategies.lane_transfers`) and, for a
+  live transfer, looks for an approval of the strategy's lanes and policy (`lane_approvals`, keyed by strategy, `lanesHash` = its
+  sorted chains, `policyHashOf`). Without one, the transfer is stored as a proposal instead: `PLANNED`, its credits consumed, the
+  verified quote in its plan, audited `lanes.proposal` and pinged on Telegram. The funder starts nothing else for a strategy with an
+  open proposal, and proposes again 6 hours after the owner said "Not now" (the cancel of a `PLANNED` transfer). The owner approves
+  it (`POST /api/crosschain/bridges/:id/approve`, owner session only): the switches, live trading, the strategy, both hashes and the
+  stored quote are checked again, and one transaction records the approval and approves the transfer (10-minute start deadline). A
+  changed policy or lane set ends the proposal (409); an expired quote records the approval and ends the proposal with nothing sent,
+  and the next round starts by policy. The stepper never signs an unsigned live lane transfer without a matching approval, or while
+  the strategy's switch is off; a signed transaction is always sent and re-sent.
 - **Carry out** (the bridge stepper, unchanged for CCTP; adapters are found by the id stored in the operation). Before every signature
   `RelayBridgeAdapter` verifies the stored quote again against the operation alone: the chains and coins, the exact amount (also
   held against the sum of the consumed credits), the source wallet as sender and refund address, the destination wallet as recipient,
@@ -452,9 +465,10 @@ transfers go through Relay (CCTP has no USDC on BNB Smart Chain, and its Solana 
 - **Closing a strategy** waits for its lane transfers like it does for buys: it stays `settlement_pending` and can't be archived
   until they have landed or been settled; an approved one that signed nothing is cancelled and its credits are released with the pot.
   The funder funds only an active strategy, checked inside the transaction that starts a transfer.
-- **Paper.** With paper trading (or credits of a simulated deposit) the same transaction records the transfer as delivered at once
+- **Paper.** Credits of a simulated deposit move on paper: the same transaction records the transfer as delivered at once
   (`mode = paper`, nothing signed or sent) and credits the simulated arrival, at Relay's quoted output (the route model when no quote
-  could be read); no real balance is touched and no cap is used.
+  could be read); no real balance is touched, no cap is used and no approval is needed. What a real deposit owes another lane never
+  moves on paper (ADR 0005): with paper trading on it waits, owed, until live trading is on.
 - **Solana deposits.** The priority fee is priced on the limit the transaction names, else on what the runtime gives it (200,000 units
   per instruction that is not a budget one, at most 1,400,000); each budget instruction and the account-opening instruction may
   appear once.
