@@ -18,8 +18,8 @@ export interface LiquidityToken {
 
 /** The request's own limit. */
 const MAX_TOKENS = 40;
-/** While a measurement waits in the server's queue, look again this often. */
-const POLL_MS = 10_000;
+/** While a measurement waits in the server's queue, look again this often (only reading: a poll never queues anything). */
+const POLL_MS = 30_000;
 /** A new list (a weight dragged, a buy size typed) is sent once it has held still this long. */
 const SETTLE_MS = 300;
 
@@ -40,14 +40,15 @@ export function liquidityTokens(tokens: readonly LiquidityToken[], max = MAX_TOK
   return out;
 }
 
-/** Look again every 10 s while any profile is queued for a measurement; stop when none is. */
+/** Look again every 30 s while any profile is queued for a measurement; stop when none is. */
 export function liquidityPollMs(answer: LiquidityAnswer | undefined): number | false {
   return answer?.profiles.some((p) => p.queued) ? POLL_MS : false;
 }
 
 /**
  * The liquidity profile of each token (what a buy costs at $10 to $10k, and the grade at its buy size). Looking is enough to
- * measure: the server queues tokens it has not measured, and this keeps asking until none waits. Read-only.
+ * measure: the first look at a list asks the server to queue what it hasn't measured lately; the polls after it only read, so a
+ * token the server gave up on isn't queued again every 30 s by an open dialog.
  */
 export function useLiquidity(tokens: readonly LiquidityToken[]) {
   const qc = useQueryClient();
@@ -58,7 +59,7 @@ export function useLiquidity(tokens: readonly LiquidityToken[]) {
     queryKey: key,
     queryFn: async () => {
       const before = qc.getQueryData<LiquidityAnswer>(key);
-      const answer = await api.post<LiquidityAnswer>("/liquidity", { tokens: list, check: true });
+      const answer = await api.post<LiquidityAnswer>("/liquidity", { tokens: list, check: before === undefined });
       // A measurement just ended. Placement reads the same quotes, so it looks again.
       if (liquidityPollMs(before) !== false && liquidityPollMs(answer) === false) void qc.invalidateQueries({ queryKey: PLACEMENT_KEY });
       return answer;

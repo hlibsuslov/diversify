@@ -71,8 +71,8 @@ describe("rows to look at", () => {
 });
 
 describe("polling", () => {
-  it("looks again every 10 s while anything waits, and stops when nothing does", () => {
-    expect(liquidityPollMs({ profiles: [profile(A), profile(B, { queued: true })], pending: 1 })).toBe(10_000);
+  it("looks again every 30 s while anything waits, and stops when nothing does", () => {
+    expect(liquidityPollMs({ profiles: [profile(A), profile(B, { queued: true })], pending: 1 })).toBe(30_000);
     expect(liquidityPollMs({ profiles: [profile(A), profile(B)], pending: 0 })).toBe(false);
     expect(liquidityPollMs(undefined)).toBe(false);
   });
@@ -136,8 +136,12 @@ describe("advice per row", () => {
     expect(at(20_000, { [A]: profile(A), [B]: profile(B) }).get(A)).toEqual({ token: A, code: "above_limit", buyUsd: 10_000, boundUsd: 100 });
   });
 
-  it("says nothing about a token not measured, being measured, or measured long ago", () => {
-    const advice = at(20_000, { [A]: undefined, [B]: profile(B, { queued: true }) });
+  it("keeps the advice of a measured token while it is measured again", () => {
+    expect(at(20_000, { [A]: profile(A, { queued: true }), [B]: profile(B) }).get(A)?.code).toBe("above_limit");
+  });
+
+  it("says nothing about a token not measured, or measured long ago", () => {
+    const advice = at(20_000, { [A]: undefined, [B]: profile(B, { queued: true, steps: [], grade: "unknown" }) });
     expect(advice.size).toBe(0);
     expect(at(20_000, { [A]: profile(A, { stale: true, grade: "unknown" }), [B]: profile(B, { steps: [], grade: "unknown" }) }).size).toBe(0);
   });

@@ -1677,6 +1677,7 @@ export const en = {
     stale: "Outdated",
     failed: "Couldn't check",
     beyond: "Untested above {usd}",
+    poolsNotQuote: "pools {usd}, not a quote",
     upTo: "up to {usd}",
     max: "{usd} max",
     aria: "Liquidity: {label}",

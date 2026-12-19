@@ -12,7 +12,8 @@ const step = (usd: number, costPct: number | null, status = costPct === null ? "
 const view = (over: Partial<LiquidityView> = {}): LiquidityView => ({
   chain: "ethereum",
   token: "0x68749665ff8d2d112fa859aa293f07a622782f38",
-  checkedAt: "2026-12-17T10:00:00.000Z",
+  // An hour ago: fresh, so no age is shown.
+  checkedAt: new Date(Date.now() - 3_600_000).toISOString(),
   stale: false,
   steps: [step(10, 0.06), step(100, 0.09), step(1_000, 0.18), step(10_000, 0.4)],
   comfortableUsd: 10_000,
@@ -54,10 +55,28 @@ describe("chip label", () => {
     for (const [grade, word] of words) expect(chipLabel(chipModel(view({ grade })), t)).toBe(word);
   });
 
-  it("says Measuring while a measurement waits, whatever the old numbers were", () => {
-    expect(chipLabel(chipModel(view({ queued: true })), t)).toBe("Measuring…");
-    expect(chipLabel(chipModel(view({ queued: true, stale: true, grade: "unknown" })), t)).toBe("Measuring…");
+  it("says Measuring only while a token waits with nothing measured yet", () => {
     expect(chipLabel(chipModel(view({ queued: true, steps: [], grade: "unknown", checkedAt: null })), t)).toBe("Measuring…");
+  });
+
+  it("keeps showing the last profile while it is measured again, the dot saying so", () => {
+    const again = chipModel(view({ queued: true }));
+    expect(chipLabel(again, t)).toBe("Deep · up to $10K+");
+    expect(again.refreshing).toBe(true);
+    expect(chipModel(view()).refreshing).toBe(false);
+  });
+
+  it("says how old a profile is once it is older than six hours", () => {
+    const hoursAgo = (h: number) => new Date(Date.now() - h * 3_600_000).toISOString();
+    expect(chipLabel(chipModel(view({ checkedAt: hoursAgo(5) })), t)).toBe("Deep · up to $10K+");
+    expect(chipLabel(chipModel(view({ checkedAt: hoursAgo(8) })), t)).toBe("Deep · up to $10K+ · 8h");
+    expect(chipLabel(chipModel(view({ checkedAt: hoursAgo(30), stale: true, grade: "unknown", queued: true })), t)).toBe("Outdated · 30h");
+  });
+
+  it("names pools as context, not a quote, when nothing was measured", () => {
+    const none = { steps: [], grade: "unknown" as const, checkedAt: null, comfortableUsd: null, limitUsd: null, testedUpToUsd: null };
+    expect(chipLabel(chipModel(view({ ...none, poolsUsd: 1_200_000 })), t)).toBe("Not measured · pools $1.2M, not a quote");
+    expect(chipLabel(chipModel(view({ ...none, poolsUsd: 1_200_000, queued: true })), t)).toBe("Measuring…");
   });
 
   it("never grades an old measurement: it is outdated, and muted", () => {
@@ -93,7 +112,7 @@ describe("chip text", () => {
   it("reads in Ukrainian too", () => {
     setLocale("uk");
     expect(chipText(chipModel(view()), TRANSLATORS.uk).name).toBe("Глибока");
-    expect(chipLabel(chipModel(view({ queued: true })), TRANSLATORS.uk)).toBe("Вимірюємо…");
+    expect(chipLabel(chipModel(view({ queued: true, steps: [], grade: "unknown", checkedAt: null })), TRANSLATORS.uk)).toBe("Вимірюємо…");
   });
 });
 
@@ -118,7 +137,7 @@ describe("ladder rows", () => {
 
 describe("a picker row's label (issue #65)", () => {
   it("says the check failed, never 'Not measured', when the lookup failed", () => {
-    expect(lookupChipModel(view(), "failed")).toEqual({ tone: "failed", usd: null, muted: true });
+    expect(lookupChipModel(view(), "failed")).toMatchObject({ tone: "failed", usd: null, muted: true });
     expect(chipLabel(lookupChipModel(undefined, "failed"), t)).toBe(t("liquidity.failed"));
     expect(chipLabel(lookupChipModel(view(), "ready"), t)).toBe(chipLabel(chipModel(view()), t));
   });

@@ -1683,6 +1683,7 @@ export const uk: typeof en = {
     stale: "Застаріло",
     failed: "Не вдалося перевірити",
     beyond: "Не перевірено вище {usd}",
+    poolsNotQuote: "пули {usd}, не котирування",
     upTo: "до {usd}",
     max: "макс. {usd}",
     aria: "Ліквідність: {label}",

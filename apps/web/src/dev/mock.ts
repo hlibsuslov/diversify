@@ -2,7 +2,8 @@
  * Dev-only in-memory API. Enabled with VITE_MOCK=1 (see main.tsx); never part of a production bundle.
  * Query flags on first load: ?mock=signin,setup,vault-new,vault-locked,live,kill,empty,error,bulk
  * (passkeys: three registered passkeys, two sharing a name, one never used, one made on another host;
- * proposal: a strategy's first lane transfer waiting for the owner's approval, ADR 0005; lanes-off: both cross-chain switches off)
+ * proposal: a strategy's first lane transfer waiting for the owner's approval, ADR 0005; lanes-off: both cross-chain switches off;
+ * measuring: every token looked at waits in the liquidity queue, its last profile shown meanwhile)
  */
 import {
   basketChains,
@@ -1222,7 +1223,7 @@ route("POST", "/assets/placement", ({ body }) => {
   };
 });
 // What a buy of each token costs at $10 to $10k, from the last assessments the mock keeps, with the pool size and volume as context.
-// Nothing waits in a queue here: a token never assessed is "not measured" for good.
+// Nothing waits in a queue here: a token never assessed is "not measured" for good. ?mock=measuring: every token waits in it.
 route("POST", "/liquidity", ({ body }) => {
   const parsed = LiquidityRequest.safeParse(body);
   if (!parsed.success) throw new MockHttpError(400, "bad_request", parsed.error.message);
@@ -1235,9 +1236,9 @@ route("POST", "/liquidity", ({ body }) => {
       market,
       ...(req.buyUsd !== undefined && { buyUsd: req.buyUsd }),
     });
-    return { ...profile, queued: false };
+    return { ...profile, queued: flags.has("measuring") };
   });
-  return { profiles, pending: 0 };
+  return { profiles, pending: flags.has("measuring") ? profiles.length : 0 };
 });
 route("POST", "/tokens/import", ({ body }) => {
   const existing = tokenOf(body.chain, body.address);
