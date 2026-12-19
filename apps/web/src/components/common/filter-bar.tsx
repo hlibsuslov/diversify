@@ -225,6 +225,10 @@ export function FilterChips<C extends FilterChip>({
     const at = refocus.current;
     if (at === null) return;
     refocus.current = null;
+    // On a slow device the list redraws late, after the owner may have moved on (into the filter panel, say): focus is
+    // handed on only while it is still with the chips, or lost with the removed one.
+    const active = document.activeElement;
+    if (active && active !== document.body && !listRef.current?.contains(active)) return;
     const buttons = listRef.current?.querySelectorAll<HTMLButtonElement>("button");
     (buttons && buttons.length > 0 ? buttons[Math.min(at, buttons.length - 1)] : fallbackFocus?.current)?.focus();
   }, [chips.length, fallbackFocus]);
