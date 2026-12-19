@@ -105,6 +105,8 @@ export interface NewBridgeOp {
   amount: string;
   plan: BridgePlan;
   createdBy: string;
+  /** Defaults to now; a caller with a clock of its own passes it, so the row's day is the day it decided on. */
+  createdAt?: string;
 }
 
 export type BridgeOpPatch = Partial<
@@ -226,7 +228,7 @@ function bridgeRow(r: Row): BridgeOpRow {
 
 export function insertBridgeOp(store: Store, n: NewBridgeOp): BridgeOpRow {
   const id = n.id ?? randomUUID();
-  const t = now();
+  const t = n.createdAt ?? now();
   store.db
     .prepare(
       `INSERT INTO bridge_ops (id, state, adapter, kind, strategy_id, provider, policy_hash, usd_value, mode, source_chain, dest_chain, source_wallet_id, dest_wallet_id, recipient, source_asset, dest_asset, amount, plan, plan_hash, created_by, created_at, updated_at)
