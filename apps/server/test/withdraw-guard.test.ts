@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { FastifyInstance } from "fastify";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { NATIVE, REPAIR_CONFIRMATION, type Execution, type RepairResult, type Strategy, type Wallet } from "@diversify/shared";
+import { CLOSE_CONFIRMATION, NATIVE, REPAIR_CONFIRMATION, type Execution, type RepairResult, type Strategy, type Wallet } from "@diversify/shared";
 import { buildServer } from "../src/api/http.ts";
 import { createApp, type App } from "../src/app.ts";
 import { MOCK_TOKENS } from "../src/chains/mock/driver.ts";
@@ -454,6 +454,37 @@ describe("POST /api/withdraw takes only the free balance", () => {
       expect(await inFlight()).toBe("0");
       expect((await repair(e.id, "sentVerified")).body.applied).toBe(0);
     });
+  });
+
+  it("the coin past its free part: strategies pay the whole fee reserve, and what the fee didn't use goes back to them", async () => {
+    live();
+    // 1 ETH, half of it a strategy's: 0.5 is free, and the reserve (3 fees) comes out of it.
+    app.store.addCredit({ id: "c-eth", strategyId: s.id, walletId: w.id, depositId: null, asset: NATIVE, amount: (E18 / 2n).toString() });
+    const estimate = vi.spyOn(app.chains.mock, "estimateTransferFee").mockResolvedValue({ fee: FEE, maxFee: 3n * FEE } as never);
+    const amount = E18 / 2n + E18 / 100n;
+    const res = await call<Execution>("POST", "/api/withdraw", { ...body(amount), asset: NATIVE, spendCommitted: { password: PASSWORD } });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    // amount − (free − reserve): the strategies' coin pays the whole reserve.
+    expect(sumOf(NATIVE)).toBe(E18 / 2n - (E18 / 100n + 3n * FEE));
+    estimate.mockRestore();
+    const done = await app.executor.drive(res.body.id);
+    expect(done.status, done.error ?? "").toBe("confirmed");
+    // It cost one fee: two of the three come back.
+    expect(sumOf(NATIVE)).toBe(E18 / 2n - E18 / 100n - FEE);
+  });
+
+  it("closing a strategy and sending its pot off the wallet needs the transfers' fees in free coin, checked before anything closes", async () => {
+    app.store.addCredit({ id: "c-gas", strategyId: s.id, walletId: w.id, depositId: null, asset: NATIVE, amount: E18.toString() });
+    const close = () => call<Err>("POST", `/api/strategies/${s.id}/close`, { pot: { action: "send", to: COLD }, confirm: CLOSE_CONFIRMATION });
+    const refused = await close();
+    expect(refused.status, JSON.stringify(refused.body)).toBe(409);
+    expect(refused.body.error).toBe("fee_not_free");
+    expect(app.store.getStrategy(s.id)!.lifecycle).not.toBe("closing");
+    expect(executions()).toBe(0);
+    // With the coin free again (another strategy's credit gone), the same close goes through and queues the sends.
+    app.store.db.prepare("DELETE FROM credits WHERE id = 'c-gas'").run();
+    expect((await close()).status).toBe(200);
+    expect(executions()).toBeGreaterThan(0);
   });
 
   it("a manual buy spends only the free balance too", async () => {

@@ -433,7 +433,12 @@ export function registerTradingRoutes(r: ZodApi, app: App): void {
           ...(req.body.groupId ? { groupId: req.body.groupId } : {}),
           ...(committed > 0n ? { committed } : {}),
           ...(committedFee > 0n ? { committedFee } : {}),
-          feeTake: { reserve: room.feeReserve, short: room.feeShort },
+          // What strategies' coin paid toward the fee reserve, refunded down to the fee paid once it is mined (settlement.ts). The coin
+          // past its free part pays the whole reserve when the free part covered it (committed = amount − (free − reserve)).
+          feeTake: {
+            reserve: room.feeReserve,
+            short: coin && room.feeShort === 0n ? (committed < room.feeReserve ? committed : room.feeReserve) : room.feeShort,
+          },
           audit: { by: req.principal?.address ?? req.principal?.kind ?? "unknown", ip: req.ip },
         });
         return queued.id;
