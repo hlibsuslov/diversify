@@ -311,3 +311,24 @@ test("attach: a strategy with history keeps its address; a new strategy can star
     await expect(card(page, "unassigned", SPARE)).toHaveCount(0);
   });
 });
+
+test("a strategy with a basket on several chains: its wallet on each chain is listed under it, never as unassigned or to sweep", async ({ page }) => {
+  const LANES = "Gold and Visa across chains";
+  await page.goto("/wallets");
+  await expect(card(page, "strategies", LANES)).toHaveCount(3);
+  await expect(card(page, "unassigned", LANES)).toHaveCount(0);
+
+  const bsc = card(page, "strategies", LANES).filter({ hasText: "BNB Chain" });
+  await expect(bsc.getByText(t("wallets.card.roleStrategy"), { exact: true })).toBeVisible();
+  await expect(bsc).toContainText(`${t("wallets.card.laneOf")}: ${LANES}`);
+  await expect(bsc.getByText(t("wallets.card.unusedNote"))).toHaveCount(0);
+
+  const manage = bsc.getByRole("button", { name: t("wallets.card.actions", { label: LANES }) });
+  await manage.click();
+  await expect(page.getByRole("menuitem", { name: t("wallets.card.attach") })).toHaveCount(0);
+  await page.getByRole("menuitem", { name: t("wallets.card.sendAll") }).click();
+  // Send all from a strategy's own wallet is a plain send, not a sweep of spare money.
+  const dialog = page.getByRole("dialog", { name: t("wallets.transfer.title", { label: LANES }) });
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByText(t("wallets.transfer.sweepNote"))).toHaveCount(0);
+});

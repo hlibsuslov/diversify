@@ -4,6 +4,11 @@ export interface StrategyWallet {
   wallet: Wallet;
   /** The strategies that take deposits at this address: one, or several sharing it. */
   strategies: Strategy[];
+  /**
+   * Strategies whose basket spans chains and for which this is the wallet on another chain (a lane): it holds their pot and money
+   * owed to their other lanes, so it is never a spare address.
+   */
+  lanes: Strategy[];
 }
 
 /** How the Wallets page lists wallets: by strategy, then what no strategy uses, then the kinds that never run one. */
@@ -20,7 +25,8 @@ export function groupWallets(wallets: Wallet[], strategies: Strategy[]): WalletG
   const groups: WalletGroups = { strategies: [], unassigned: [], watch: [], vaults: [] };
   for (const wallet of wallets) {
     const using = strategies.filter((s) => s.walletId === wallet.id);
-    if (using.length > 0) groups.strategies.push({ wallet, strategies: using });
+    const lanes = strategies.filter((s) => s.walletId !== wallet.id && s.lanes.some((l) => l.walletId === wallet.id));
+    if (using.length > 0 || lanes.length > 0) groups.strategies.push({ wallet, strategies: using, lanes });
     else if (wallet.keySource === "watch") groups.watch.push(wallet);
     else if (wallet.keySource === "contract" || wallet.role === "vault") groups.vaults.push(wallet);
     else groups.unassigned.push(wallet);

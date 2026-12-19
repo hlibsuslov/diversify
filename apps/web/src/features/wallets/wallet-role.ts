@@ -25,7 +25,8 @@ export function walletRole({ wallet, strategies, archived, isPrimary }: RoleInpu
   return "unassigned";
 }
 
-/** Strategies of `wallet` in `list`, for the card's "linked strategies" line. */
-export const strategiesOf = (list: readonly Strategy[], walletId: string): Strategy[] => list.filter((s) => s.walletId === walletId);
+/** Strategies of `wallet` in `list`, as its deposit wallet or one of its lanes, for the card's "linked strategies" line. */
+export const strategiesOf = (list: readonly Strategy[], walletId: string): Strategy[] =>
+  list.filter((s) => s.walletId === walletId || s.lanes.some((l) => l.walletId === walletId));
 
 export const walletCardId = (walletId: string) => `wallet-card-${walletId}`;

@@ -2239,6 +2239,7 @@ export const uk: typeof en = {
       totalAvailable: "Усього доступно",
       strategies: "Стратегії",
       closedStrategies: "Закриті стратегії",
+      laneOf: "Додаткова мережа стратегії",
       unusedNote: "Жодна стратегія не використовує цей гаманець, тож кошти тут не інвестуються.",
       receive: "Отримати",
       receiveAria: "Отримати на {label}",

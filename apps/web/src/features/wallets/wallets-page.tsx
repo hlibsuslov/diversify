@@ -177,8 +177,8 @@ export default function WalletsPage() {
                   description={t("wallets.groups.strategiesDesc")}
                   count={groups.strategies.length}
                 >
-                  {groups.strategies.map(({ wallet, strategies: using }) => (
-                    <WalletCard key={wallet.id} {...cardProps(wallet)} strategies={using} />
+                  {groups.strategies.map(({ wallet, strategies: using, lanes }) => (
+                    <WalletCard key={wallet.id} {...cardProps(wallet)} strategies={using} lanes={lanes} />
                   ))}
                 </WalletGroup>
               )}

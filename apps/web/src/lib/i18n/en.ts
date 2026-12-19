@@ -2232,6 +2232,7 @@ export const en = {
       totalAvailable: "Total available",
       strategies: "Strategies",
       closedStrategies: "Closed strategies",
+      laneOf: "Additional network of",
       unusedNote: "No strategy uses this wallet, so money here is not invested.",
       receive: "Receive",
       receiveAria: "Receive on {label}",
