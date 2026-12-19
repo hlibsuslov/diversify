@@ -1,6 +1,7 @@
 import {
   batchHealth,
   batchProgress,
+  batchTiming,
   CHAINS,
   legDelivery,
   NATIVE,
@@ -12,6 +13,7 @@ import {
   type ChainKey,
   type Deposit,
   type ProgressLeg,
+  StepTiming,
   type TraceLeg,
   type TraceSource,
   TERMINAL_STATUSES,
@@ -178,7 +180,17 @@ export async function buildTrace(store: Store, prices: Pick<PriceService, "value
     sources,
     legs,
     health: batchHealth([...l.executions, ...l.forwardOf.values()]),
+    timing: timingOf(store, batch.id, batch.createdAt),
   };
+}
+
+/** The medians of what the executor measured for this batch's buys and transfers; an entry that does not parse is left out. */
+function timingOf(store: Store, batchId: string, since: string) {
+  const entries = store.timingEvents(batchId, since).flatMap((d) => {
+    const timing = StepTiming.safeParse(d.timing);
+    return typeof d.kind === "string" && timing.success ? [{ kind: d.kind, timing: timing.data }] : [];
+  });
+  return batchTiming(entries);
 }
 
 const progressLeg = (e: ExecutionRow): ProgressLeg => ({

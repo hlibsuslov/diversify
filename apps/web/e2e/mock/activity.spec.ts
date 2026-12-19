@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 import { expect, test } from "../support/fixtures.ts";
-import { t, tPlural } from "../support/i18n.ts";
+import { t, tPattern, tPlural } from "../support/i18n.ts";
 
 // Activity › Operations on the dev mock: rows name who money went to (the address book's label and mark), entries sit under
 // day headers, and an entry opens in place under its row from the keyboard, with focus staying on the row.
@@ -163,4 +163,20 @@ test("a running batch shows bought vs left, how long it runs and what it waits f
   await expect(market).toContainText(t("activity.progress.bought", { bought: 1, total: 3 }));
   await expect(market).toContainText(/waits for the US market, in \dh/);
   await expect(page.locator('[data-feed-row="batch-batch_act_delivered"]').getByTestId("batch-progress")).toHaveCount(0);
+});
+
+test("a batch's details fold where the time of its buys went: the median per step, the DEX pacing as a part of the quote", async ({ page }) => {
+  await page.goto("/activity");
+  const batch = page.locator('[data-feed-row="batch-batch_act_wallet"]');
+  await batch.locator("> div > button").click();
+  const summary = batch.getByText(tPattern("activity.trace.timing.summary"));
+  await expect(summary).toBeVisible();
+  await expect(batch.getByText(t("activity.trace.timing.measured", { count: 3 }))).toBeVisible();
+  const timing = batch.getByTestId("batch-timing");
+  await expect(timing).toBeHidden();
+  await summary.click();
+  await expect(timing).toContainText(t("activity.trace.timing.quote"));
+  await expect(timing).toContainText(t("activity.trace.timing.pacing"));
+  // A step under a tenth of a second (signing) says nothing about where the time goes: left out.
+  await expect(timing).not.toContainText(t("activity.trace.timing.sign"));
 });
