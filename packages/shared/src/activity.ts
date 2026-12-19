@@ -2,6 +2,7 @@ import { z } from "zod";
 import { ChainKey, normalizeAsset } from "./chains.ts";
 import { BaseUnits, Deposit, Execution, type ExecutionStatus } from "./api.ts";
 import { BatchProgress } from "./batch-progress.ts";
+import { BatchTiming } from "./buy-timing.ts";
 
 /**
  * The path of money through diversify: what funded a batch, what the batch bought, and where each
@@ -120,6 +121,8 @@ export const ActivityTrace = z.object({
   sources: z.array(TraceSource),
   legs: z.array(TraceLeg),
   health: BatchHealth,
+  /** Where the time of its buys and transfers went (buy-timing.ts); null before any of them was measured. Absent from older servers. */
+  timing: BatchTiming.nullable().optional(),
 });
 export type ActivityTrace = z.infer<typeof ActivityTrace>;
 
