@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { NATIVE, TRUSTED_RANK_MAX, type ChainKey } from "@diversify/shared";
+import { NATIVE, TRUSTED_RANK_MAX, type ChainKey, type MarketQuote } from "@diversify/shared";
 import { cleanText, createPacer, getJson, httpsUrlOrNull, type JsonResult, type ProviderOptions } from "./http.ts";
 
 export interface CoinGeckoOptions extends ProviderOptions {
@@ -61,6 +61,10 @@ const MarketCoin = z.object({
   image: z.string().nullish(),
   market_cap: z.number().nullish(),
   market_cap_rank: z.number().int().positive().nullish(),
+  current_price: z.number().nullish(),
+  total_volume: z.number().nullish(),
+  price_change_percentage_24h: z.number().nullish(),
+  last_updated: z.string().nullish(),
 });
 const ListCoin = z.object({
   id: z.string().min(1).max(200),
@@ -128,6 +132,33 @@ export function mapRankedAssets(markets: readonly unknown[], coinList: readonly 
   return [...out.values()].sort((a, b) => a.rank - b.rank || a.chain.localeCompare(b.chain) || a.address.localeCompare(b.address));
 }
 
+/**
+ * Each coin's price, market cap, every venue's 24h volume and 24h change from /coins/markets rows, as of CoinGecko's own
+ * `last_updated` (`fetchedAt` when it gives none or an unreadable one). Pure; skips malformed rows and coins without a price.
+ */
+export function coinQuotes(markets: readonly unknown[], fetchedAt: string): Map<string, MarketQuote> {
+  const out = new Map<string, MarketQuote>();
+  for (const raw of markets) {
+    const parsed = MarketCoin.safeParse(raw);
+    if (!parsed.success || out.has(parsed.data.id)) continue;
+    const c = parsed.data;
+    const finite = (v: number | null | undefined) => (v != null && Number.isFinite(v) && v >= 0 ? v : null);
+    const price = finite(c.current_price);
+    if (price === null || price === 0) continue;
+    const updated = c.last_updated ? Date.parse(c.last_updated) : Number.NaN;
+    out.set(c.id, {
+      priceUsd: price,
+      marketCapUsd: finite(c.market_cap) || null,
+      volume24hUsd: finite(c.total_volume),
+      change24hPct: c.price_change_percentage_24h != null && Number.isFinite(c.price_change_percentage_24h) ? c.price_change_percentage_24h : null,
+      scope: "asset",
+      source: "coingecko",
+      asOf: Number.isNaN(updated) ? fetchedAt : new Date(updated).toISOString(),
+    });
+  }
+  return out;
+}
+
 /** One GET, paced and retried on HTTP 429 with doubling back-off. Any other failure is returned as is. */
 async function request<S extends z.ZodType>(url: string, schema: S, label: string, maxBytes: number, opts: CoinGeckoOptions): Promise<JsonResult<z.output<S>>> {
   const retries = opts.maxRetries ?? DEFAULT_MAX_RETRIES;
@@ -146,8 +177,35 @@ async function request<S extends z.ZodType>(url: string, schema: S, label: strin
  * All or nothing: if any request fails, or the ranking looks truncated, it reports through
  * `opts.onError` and returns null, so callers keep their previous ranks instead of half of new ones.
  */
-export async function fetchCoinGeckoTop(opts: CoinGeckoOptions = {}): Promise<RankedAsset[] | null> {
+export async function fetchCoinGeckoTop(opts: CoinGeckoOptions = {}): Promise<CoinGeckoTop | null> {
   const top = opts.top ?? TRUSTED_RANK_MAX;
+  const markets = await fetchTopMarkets(top, opts);
+  if (!markets) return null;
+
+  const list = await request(`${BASE_URL}/coins/list?include_platform=true`, RowList, "coingecko-list", COIN_LIST_MAX_BYTES, opts);
+  if (!list.ok) {
+    opts.onError?.(list.error);
+    return null;
+  }
+  return { assets: mapRankedAssets(markets, list.data, top), quotes: coinQuotes(markets, new Date().toISOString()) };
+}
+
+/** The ranking with the market figures of each coin (`coinQuotes`), by CoinGecko id. */
+export interface CoinGeckoTop {
+  assets: RankedAsset[];
+  quotes: Map<string, MarketQuote>;
+}
+
+/**
+ * Market figures of the top coins only: the ranking's pages without the 4 MB coin list, for the sweep between daily rank syncs
+ * (5 calls at the default top of 1000). Null on any failure or a truncated ranking, like fetchCoinGeckoTop.
+ */
+export async function fetchCoinGeckoQuotes(opts: CoinGeckoOptions = {}): Promise<Map<string, MarketQuote> | null> {
+  const markets = await fetchTopMarkets(opts.top ?? TRUSTED_RANK_MAX, opts);
+  return markets ? coinQuotes(markets, new Date().toISOString()) : null;
+}
+
+async function fetchTopMarkets(top: number, opts: CoinGeckoOptions): Promise<unknown[] | null> {
   const markets: unknown[] = [];
   for (let page = 1; page <= Math.ceil(top / PAGE_SIZE); page++) {
     const url = `${BASE_URL}/coins/markets?vs_currency=usd&order=market_cap_desc&per_page=${PAGE_SIZE}&page=${page}`;
@@ -163,11 +221,5 @@ export async function fetchCoinGeckoTop(opts: CoinGeckoOptions = {}): Promise<Ra
     opts.onError?.(`coingecko-markets: only ${markets.length} rows returned`);
     return null;
   }
-
-  const list = await request(`${BASE_URL}/coins/list?include_platform=true`, RowList, "coingecko-list", COIN_LIST_MAX_BYTES, opts);
-  if (!list.ok) {
-    opts.onError?.(list.error);
-    return null;
-  }
-  return mapRankedAssets(markets, list.data, top);
+  return markets;
 }

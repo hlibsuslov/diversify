@@ -9,6 +9,7 @@
  */
 import { CHAIN_STABLES, CHAINS, type ChainKey, normalizeAsset, WRAPPED_NATIVE } from "./chains.ts";
 import type { Token, TokenQuery } from "./api.ts";
+import { marketFigures } from "./market-data.ts";
 import { COMMODITY_TOKENS } from "./placement.ts";
 import { STOCK_COMPANIES } from "./token-search.ts";
 
@@ -195,12 +196,13 @@ type Value = number | string | null;
 export const SORT_VALUE: Record<Sort, (t: Token) => Value> = {
   rank: searchRank,
   liquidity: (t) => t.market?.liquidityUsd ?? null,
-  volume: (t) => t.market?.volume24hUsd ?? null,
-  marketCap: (t) => t.market?.marketCapUsd ?? t.market?.fdvUsd ?? null,
-  change24h: (t) => t.market?.priceChange24hPct ?? null,
+  // The figures the panel shows (marketFigures), as the server's sort columns hold them.
+  volume: (t) => marketFigures(t).volume.value,
+  marketCap: (t) => marketFigures(t).marketCap.value,
+  change24h: (t) => marketFigures(t).change.value,
   symbol: (t) => (t.symbol ? asciiLower(t.symbol) : null),
   updated: (t) => t.updatedAt,
-  price: (t) => t.market?.priceUsd ?? null,
+  price: (t) => marketFigures(t).price.value,
   chain: (t) => t.chain,
   pairAge: (t) => (t.market?.pairCreatedAt ? -Math.floor(Date.parse(t.market.pairCreatedAt) / 1000) : null),
 };

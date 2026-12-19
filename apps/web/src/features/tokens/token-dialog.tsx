@@ -1,7 +1,7 @@
 import { useNavigate } from "react-router";
 import { BadgeCheckIcon, ExternalLinkIcon, InfoIcon, RefreshCwIcon, StarIcon, TriangleAlertIcon } from "lucide-react";
 import { toast } from "sonner";
-import type { ChainKey, Token } from "@diversify/shared";
+import { marketFigures, type ChainKey, type Token } from "@diversify/shared";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
@@ -15,6 +15,7 @@ import { Address } from "@/components/common/address";
 import { ChainBadge } from "@/components/common/chain-badge";
 import { ErrorState } from "@/components/common/states";
 import { ContractCheck, ServiceIcon } from "@/components/common/contract-check";
+import { MarketValue, useFigureNote } from "@/components/common/market-value";
 import { SourcesGear } from "@/components/common/sources-gear";
 import { contractNotes, useNoteLabel } from "@/components/common/status-badges";
 import { TokenIcon } from "@/components/common/token-icon";
@@ -144,7 +145,9 @@ function Body({ token }: { token: Token }) {
   const t = useT();
   const m = token.market;
   const screener = dexscreenerUrl(token.chain, token.address, m?.topPairUrl);
-  const change = m?.priceChange24hPct;
+  const f = marketFigures(token);
+  const note = useFigureNote();
+  const change = f.change.value;
   return (
     <div className="flex flex-col gap-6">
       <div className="flex flex-col gap-3">
@@ -167,19 +170,29 @@ function Body({ token }: { token: Token }) {
         <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-lg border bg-border sm:grid-cols-3">
           <Metric
             label={t("tokens.table.price")}
-            value={formatPriceUsd(m?.priceUsd)}
+            value={<MarketValue figure={f.price} chain={token.chain} format={formatPriceUsd} />}
             hint={
-              change !== null && change !== undefined ? (
+              change !== null ? (
                 <span className={cn("font-medium", toneOf(change))}>{t("tokens.dialog.change24h", { pct: formatPct(change, { sign: true }) })}</span>
-              ) : undefined
+              ) : (
+                note(f.price, token.chain)
+              )
             }
           />
           <Metric label={t("tokens.dialog.liquidity")} value={formatCompactUsd(m?.liquidityUsd)} />
-          <Metric label={t("tokens.dialog.volume")} value={formatCompactUsd(m?.volume24hUsd)} />
+          <Metric
+            label={t("tokens.dialog.volume")}
+            value={<MarketValue figure={f.volume} chain={token.chain} format={formatCompactUsd} />}
+            hint={note(f.volume, token.chain)}
+          />
           <Metric
             label={t("tokens.dialog.marketCap")}
-            value={formatCompactUsd(m?.marketCapUsd)}
-            hint={m?.fdvUsd != null ? t("tokens.dialog.fdvHint", { value: formatCompactUsd(m.fdvUsd) }) : undefined}
+            value={<MarketValue figure={f.marketCap} chain={token.chain} format={formatCompactUsd} />}
+            hint={
+              f.fdvUsd !== null && f.fdvUsd !== f.marketCap.value
+                ? t("tokens.dialog.fdvHint", { value: formatCompactUsd(f.fdvUsd) })
+                : note(f.marketCap, token.chain)
+            }
           />
           <Metric
             label={t("tokens.dialog.pairAge")}
@@ -188,7 +201,7 @@ function Body({ token }: { token: Token }) {
           />
           <Metric label={t("tokens.dialog.marketData")} value={m ? timeAgo(m.updatedAt) : "—"} hint={t("tokens.dialog.lastUpdate")} />
         </dl>
-        {!m && <p className="text-sm text-muted-foreground">{t("tokens.dialog.noMarket")}</p>}
+        {!m && !token.quote && <p className="text-sm text-muted-foreground">{t("tokens.dialog.noMarket")}</p>}
         {isThinLiquidity(token) && (
           <Alert variant="warning" icon={<TriangleAlertIcon />}>
             <AlertDescription>{t("pickers.thinLiquidity")}</AlertDescription>

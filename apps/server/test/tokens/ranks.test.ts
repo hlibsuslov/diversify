@@ -109,7 +109,16 @@ describe("token ranks in the store", () => {
 describe("TokenCatalog.syncRanks", () => {
   const filler = Array.from({ length: 120 }, (_, i) => ({ id: `filler-${i}`, symbol: `f${i}`, name: `Filler ${i}`, market_cap_rank: 100 + i }));
   const markets = [
-    { id: "usd-coin", symbol: "usdc", name: "USDC", market_cap_rank: 4 },
+    {
+      id: "usd-coin",
+      symbol: "usdc",
+      name: "USDC",
+      market_cap_rank: 4,
+      current_price: 1.0001,
+      market_cap: 7.6e10,
+      total_volume: 9e9,
+      price_change_percentage_24h: 0.01,
+    },
     { id: "newcoin", symbol: "new", name: "New", market_cap_rank: 10 },
     { id: "notatoken", symbol: "nat", name: "Not a token", market_cap_rank: 11 },
     { id: "bsc-coin", symbol: "bsc", name: "BSC only", market_cap_rank: 12 },
@@ -167,6 +176,20 @@ describe("TokenCatalog.syncRanks", () => {
     expect(store.getToken("ethereum", NOT_A_TOKEN)).toBeNull();
     expect(store.getToken("bsc", BSC_ONLY)).toBeNull();
     expect(metaReads.sort()).toEqual([NEW_TOKEN, NOT_A_TOKEN]);
+  });
+
+  it("keeps the figures of the ranking it downloaded: each ranked token gets its asset's price, cap, volume and change", async () => {
+    await catalog.syncRanks();
+    expect(store.getToken("ethereum", USDC)?.quote).toMatchObject({
+      priceUsd: 1.0001,
+      marketCapUsd: 7.6e10,
+      volume24hUsd: 9e9,
+      scope: "asset",
+      source: "coingecko",
+    });
+    expect(store.getToken("ethereum", FAKE_USDC)?.quote).toBeNull();
+    // Coins without a price in the response carry none.
+    expect(store.getToken("solana", SOL_MINT)?.quote).toBeNull();
   });
 
   it("syncs at most once a day unless forced", async () => {

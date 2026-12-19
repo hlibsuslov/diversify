@@ -8,6 +8,8 @@ import {
   errorCodeOf,
   explorerUrl,
   formatUnits,
+  marketFigures,
+  type MarketFigure,
   normalizeAsset,
   type AddressBookEntry,
   type StockBuyWindow,
@@ -429,11 +431,19 @@ function stockTag(t: Token): string {
   return ` [stock ${untrusted(t.stock.ticker, 16)} via ${t.stock.provider}${t.stock.halted ? ", HALTED" : ""}]`;
 }
 
+/** A figure with where it came from and when; a missing one says why (never a bare n/a). */
+function figureText(f: MarketFigure, format: (v: number) => string): string {
+  if (f.value === null) return { pending: "not fetched yet", none: "no source", etf: "n/a (ETF)", testnet: "test network", value: "n/a" }[f.state];
+  const from = `${f.source}${f.scope === "asset" ? ", same asset on all chains" : ""}${f.venue === "dex" ? ", DEX on this chain" : f.venue === "all" ? ", all venues" : ""}`;
+  return `${format(f.value)} (${from}, ${f.asOf})`;
+}
+
 function tokenLine(t: Token): string {
-  const m = t.market;
-  const market = m
-    ? `price ${usd(m.priceUsd)}, liquidity ${usd(m.liquidityUsd)}, vol24h ${usd(m.volume24hUsd)}, 24h ${pct(m.priceChange24hPct)}`
-    : "no market data";
+  const f = marketFigures(t);
+  const market =
+    t.market || t.quote
+      ? `price ${figureText(f.price, usd)}, liquidity ${usd(t.market?.liquidityUsd ?? null)}, vol24h ${figureText(f.volume, usd)}, 24h ${figureText(f.change, pct)}, market cap ${figureText(f.marketCap, usd)}`
+      : `no market data (${figureText(f.price, usd)})`;
   return `${untrusted(t.symbol, 24)} (${untrusted(t.name, 40)}) ${t.chain} ${t.address}${stockTag(t)} - ${t.verified ? "verified" : "unverified"}, risk ${t.risk?.level ?? "unchecked"}; ${market}`;
 }
 

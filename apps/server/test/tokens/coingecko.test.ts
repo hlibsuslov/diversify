@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { NATIVE } from "@diversify/shared";
-import { fetchCoinGeckoTop, mapRankedAssets } from "../../src/tokens/providers/coingecko.ts";
+import { coinQuotes, fetchCoinGeckoQuotes, fetchCoinGeckoTop, mapRankedAssets } from "../../src/tokens/providers/coingecko.ts";
 import { getJson } from "../../src/tokens/providers/http.ts";
 import { errorCollector, json, mockFetch, requestedUrls } from "./mockFetch.ts";
 
@@ -141,7 +141,7 @@ describe("fetchCoinGeckoTop", () => {
       if (url.includes("/coins/markets")) return json(pageRows(Number(new URL(url).searchParams.get("page"))));
       return json(listFor("coin-4-249", USDC_ETH_MIXED));
     });
-    const ranked = await fetchCoinGeckoTop(FAST);
+    const ranked = (await fetchCoinGeckoTop(FAST))?.assets;
 
     expect(requestedUrls(fetchMock)).toEqual([
       ...[1, 2, 3, 4].map((p) => `${CG}/coins/markets?vs_currency=usd&order=market_cap_desc&per_page=250&page=${p}`),
@@ -164,7 +164,7 @@ describe("fetchCoinGeckoTop", () => {
 
   it("stops paging at a short page", async () => {
     const fetchMock = mockFetch((url) => (url.includes("/coins/markets") ? json(pageRows(1, 120)) : json([])));
-    expect(await fetchCoinGeckoTop(FAST)).toEqual([]);
+    expect((await fetchCoinGeckoTop(FAST))?.assets).toEqual([]);
     expect(requestedUrls(fetchMock)).toHaveLength(2);
   });
 
@@ -175,7 +175,7 @@ describe("fetchCoinGeckoTop", () => {
       return json(listFor("coin-1-0", USDC_ETH_MIXED));
     });
     const { errors, onError } = errorCollector();
-    const ranked = await fetchCoinGeckoTop({ ...FAST, top: 250, onError });
+    const ranked = (await fetchCoinGeckoTop({ ...FAST, top: 250, onError }))?.assets;
 
     expect(requestedUrls(fetchMock).filter((u) => u.includes("/coins/markets"))).toHaveLength(3);
     expect(ranked).toHaveLength(1);
@@ -224,5 +224,58 @@ describe("getJson size cap", () => {
 
     const ok = await getJson("https://x.example/doc", Doc, "doc", 5_000, { maxBytes: 100_000 });
     expect(ok.ok && ok.data.items.length).toBe(200);
+  });
+});
+
+describe("CoinGecko market figures", () => {
+  const AT = "2026-12-19T18:00:00.000Z";
+
+  it("keeps price, market cap, every venue's volume and 24h change per coin, as of CoinGecko's own update time", () => {
+    const quotes = coinQuotes(
+      [
+        market("ethereum", "eth", 2, {
+          current_price: 3412.5,
+          market_cap: 4.1e11,
+          total_volume: 2.2e10,
+          price_change_percentage_24h: 1.8,
+          last_updated: "2026-12-19T17:58:01.123Z",
+        }),
+        market("no-time", "nt", 3, { current_price: 1, last_updated: "garbage" }),
+        market("no-price", "np", 4, { current_price: null }),
+        market("zero", "z", 5, { current_price: 0 }),
+        { id: 7 },
+      ],
+      AT,
+    );
+    expect([...quotes.keys()]).toEqual(["ethereum", "no-time"]);
+    expect(quotes.get("ethereum")).toEqual({
+      priceUsd: 3412.5,
+      marketCapUsd: 4.1e11,
+      volume24hUsd: 2.2e10,
+      change24hPct: 1.8,
+      scope: "asset",
+      source: "coingecko",
+      asOf: "2026-12-19T17:58:01.123Z",
+    });
+    expect(quotes.get("no-time")?.asOf).toBe(AT);
+  });
+
+  it("the ranking returns the quotes of the same pages", async () => {
+    mockFetch((url) => (url.includes("/coins/markets") ? json(pageRows(1).map((r) => ({ ...r, current_price: 2 }))) : json([])));
+    const top = await fetchCoinGeckoTop({ ...FAST, top: 250 });
+    expect(top?.quotes.size).toBe(250);
+  });
+
+  it("the sweep reads the market pages only, never the 4 MB coin list; null on a failure", async () => {
+    const fetchMock = mockFetch((url) => json(pageRows(Number(new URL(url).searchParams.get("page"))).map((r) => ({ ...r, current_price: 1 }))));
+    const quotes = await fetchCoinGeckoQuotes(FAST);
+    expect(requestedUrls(fetchMock).every((u) => u.includes("/coins/markets"))).toBe(true);
+    expect(requestedUrls(fetchMock)).toHaveLength(4);
+    expect(quotes?.size).toBe(1000);
+
+    mockFetch(() => json({}, 500));
+    const { errors, onError } = errorCollector();
+    expect(await fetchCoinGeckoQuotes({ ...FAST, onError })).toBeNull();
+    expect(errors).toEqual(["coingecko-markets: HTTP 500"]);
   });
 });

@@ -39,6 +39,7 @@ describe("migration v10", () => {
       insert.run("drift", "Drift", config({ rebalance: "drift" }));
       insert.run("weights", "Weights", config({ rebalance: "weights" }));
       insert.run("unset", "Saved without the field", config({})); // the old default was drift
+      first.exec("ALTER TABLE tokens DROP COLUMN quote; ALTER TABLE tokens DROP COLUMN market_checked_at; ALTER TABLE tokens DROP COLUMN price_usd"); // v23: market quotes
       first.exec("DROP INDEX credits_transferred; ALTER TABLE credits DROP COLUMN transferred_from"); // v20: lane transfers (bridge_ops goes with v16 below)
       first.exec(
         "DROP TABLE strategy_lanes; DROP INDEX credits_deposit; CREATE UNIQUE INDEX credits_deposit ON credits (deposit_id, strategy_id) WHERE deposit_id IS NOT NULL; ALTER TABLE credits DROP COLUMN reserved_for_lane",
@@ -58,7 +59,7 @@ describe("migration v10", () => {
       closeDb(first);
 
       const upgraded = openDb(path);
-      expect(upgraded.prepare("PRAGMA user_version").get()).toEqual({ user_version: 22 });
+      expect(upgraded.prepare("PRAGMA user_version").get()).toEqual({ user_version: 23 });
       const store = new Store(upgraded);
       const speed = (id: string) => {
         const s = store.getStrategy(id)!;

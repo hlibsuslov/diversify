@@ -12,6 +12,8 @@ import {
   diffBasket,
   mergeSources,
   rebalanceOf,
+  marketFigures,
+  MarketQuote,
   readableTokenName,
   stockRulesWithPolicy,
   tradabilitySummary,
@@ -289,11 +291,40 @@ export class Store {
     return rows.map(tokenRow);
   }
   setTokenMarket(chain: ChainKey, address: string, m: TokenMarket): void {
+    this.transaction(() => {
+      this.db
+        .prepare("UPDATE tokens SET market = ?, liquidity_usd = ?, market_checked_at = ?, updated_at = ? WHERE chain = ? AND address = ?")
+        .run(JSON.stringify(m), m.liquidityUsd, now(), now(), chain, address);
+      this.writeFigureColumns(chain, address);
+    });
+  }
+  /**
+   * Writes each asset's quote to every token that carries its CoinGecko id, on every chain (a bridged copy CoinGecko lists under the
+   * asset included: it is the same asset, and the panel says so). Returns how many tokens got one.
+   */
+  setAssetQuotes(quotes: ReadonlyMap<string, MarketQuote>): number {
+    return this.transaction(() => {
+      const rows = this.db.prepare("SELECT chain, address FROM tokens WHERE coingecko_id = ?");
+      const write = this.db.prepare("UPDATE tokens SET quote = ?, market_checked_at = ? WHERE chain = ? AND address = ?");
+      let written = 0;
+      for (const [id, quote] of quotes) {
+        for (const r of rows.all(id) as Row[]) {
+          write.run(JSON.stringify(quote), now(), String(r.chain), String(r.address));
+          this.writeFigureColumns(r.chain as ChainKey, String(r.address));
+          written++;
+        }
+      }
+      return written;
+    });
+  }
+  /** The sort columns hold what the panel shows (marketFigures), so a list sorts by the numbers it displays. */
+  private writeFigureColumns(chain: ChainKey, address: string): void {
+    const t = this.getToken(chain, address);
+    if (!t) return;
+    const f = marketFigures(t);
     this.db
-      .prepare(
-        "UPDATE tokens SET market = ?, liquidity_usd = ?, volume24h_usd = ?, market_cap_usd = ?, change24h = ?, updated_at = ? WHERE chain = ? AND address = ?",
-      )
-      .run(JSON.stringify(m), m.liquidityUsd, m.volume24hUsd, m.marketCapUsd ?? m.fdvUsd, m.priceChange24hPct, now(), chain, address);
+      .prepare("UPDATE tokens SET price_usd = ?, volume24h_usd = ?, market_cap_usd = ?, change24h = ? WHERE chain = ? AND address = ?")
+      .run(f.price.value, f.volume.value, f.marketCap.value, f.change.value, chain, address);
   }
   /** Marks a token as a tokenized stock (or updates its stock details: halt flag, multiplier, reference price). */
   setTokenStock(chain: ChainKey, address: string, stock: StockInfo): void {
@@ -1488,6 +1519,12 @@ export function publicWallet(w: WalletRow): Wallet {
   return rest;
 }
 
+/** A stored quote that no longer fits the schema (written by another version) reads as none rather than breaking the list. */
+function quoteOf(raw: unknown): MarketQuote | null {
+  const parsed = MarketQuote.safeParse(json(raw, null));
+  return parsed.success ? parsed.data : null;
+}
+
 function tokenRow(r: Row): Token {
   return {
     chain: r.chain as ChainKey,
@@ -1506,6 +1543,8 @@ function tokenRow(r: Row): Token {
     risk: json(r.risk, null),
     rank: num(r.mcap_rank),
     coingeckoId: str(r.coingecko_id),
+    quote: quoteOf(r.quote),
+    marketCheckedAt: str(r.market_checked_at),
     updatedAt: String(r.updated_at),
   };
 }

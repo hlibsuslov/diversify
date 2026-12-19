@@ -217,6 +217,28 @@ export const TokenMarket = z.object({
 });
 export type TokenMarket = z.infer<typeof TokenMarket>;
 
+/** Who measured a market figure. `simulator`: the built-in test chain's fixed numbers. */
+export const MarketSource = z.enum(["coingecko", "dexscreener", "jupiter", "xstocks", "pyth", "sec-edgar", "simulator"]);
+export type MarketSource = z.infer<typeof MarketSource>;
+
+/**
+ * Price, market cap, 24h volume and change from a source other than the token's own DEX pair (`market`), with where it came from and
+ * as of when. `asset`: the asset's own figures, the same for every chain and issuer of it (CoinGecko by id, a share's price by
+ * ticker); `token`: this token on its chain. Display only: buys size from quotes and stricter checks, never from this.
+ */
+export const MarketQuote = z.object({
+  priceUsd: z.number().nullable(),
+  marketCapUsd: z.number().nullable(),
+  /** CoinGecko: every venue's volume of the asset. */
+  volume24hUsd: z.number().nullable(),
+  change24hPct: z.number().nullable(),
+  scope: z.enum(["asset", "token"]),
+  source: MarketSource,
+  /** When the source measured the figures (its own timestamp when it gives one). */
+  asOf: Iso,
+});
+export type MarketQuote = z.infer<typeof MarketQuote>;
+
 /** Issuers of tokenized stocks: xStocks (Backed), Ondo Global Markets, and Binance's bStocks (BNB Chain only). */
 export const StockProvider = z.enum(["xstocks", "ondo", "bstocks"]);
 export type StockProvider = z.infer<typeof StockProvider>;
@@ -261,6 +283,10 @@ export const Token = z.object({
   rank: z.number().int().positive().nullable(),
   /** CoinGecko id of the asset (canonical contracts only): the same asset on other chains shares it. */
   coingeckoId: z.string().nullable().optional(),
+  /** Figures from a source other than the DEX pair (see MarketQuote); absent until one answered. */
+  quote: MarketQuote.nullable().optional(),
+  /** When the market sources were last asked for this token, found or not: "no source" is told from "not asked yet" by it. */
+  marketCheckedAt: Iso.nullable().optional(),
   updatedAt: Iso,
 });
 export type Token = z.infer<typeof Token>;

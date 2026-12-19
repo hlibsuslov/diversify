@@ -22,6 +22,7 @@ import { signedFreeOf } from "./api/residuals.ts";
 import { Executor } from "./engine/executor.ts";
 import { DepositMonitor } from "./engine/monitor.ts";
 import { PriceService } from "./engine/prices.ts";
+import { MarketDataService } from "./market/service.ts";
 import { Readiness } from "./engine/readiness.ts";
 import { BatchScheduler } from "./engine/scheduler.ts";
 import { assessTradability, buysDue } from "./engine/tradability.ts";
@@ -37,6 +38,7 @@ export interface App {
   chains: ChainRegistry;
   catalog: TokenCatalog;
   prices: PriceService;
+  market: MarketDataService;
   monitor: DepositMonitor;
   executor: Executor;
   scheduler: BatchScheduler;
@@ -88,6 +90,7 @@ export async function createApp(config: Config, opts: { dbPath?: string; liquidi
     ...(config.mode === "on_demand" && { ranksTtlMs: ON_DEMAND_RANKS_TTL_MS }),
   });
   const prices = new PriceService(catalog);
+  const market = new MarketDataService({ store, bus, chainEnabled: (c) => chains.enabled(c), coingecko: { apiKey: config.coingeckoApiKey } });
   const monitor = new DepositMonitor({ store, chains, bus, prices, catalog, pollMs: config.pollMs, pollIdleMs: config.pollIdleMs });
   const readiness = new Readiness({ store, monitor, mode: config.mode });
   const health = new AssetHealth(store);
@@ -151,6 +154,7 @@ export async function createApp(config: Config, opts: { dbPath?: string; liquidi
     chains,
     catalog,
     prices,
+    market,
     monitor,
     executor,
     scheduler,
@@ -194,6 +198,8 @@ export async function createApp(config: Config, opts: { dbPath?: string; liquidi
       timers.push(setInterval(() => void catalog.refreshTracked(), 10 * 60_000));
       // Runs daily in effect: syncRanks skips until the last success is a day old (a week in on-demand mode).
       timers.push(setInterval(() => void catalog.syncRanks(), 3600_000));
+      // Every 5 min it checks whether the 30-min sweep is due; ranked tokens exist only after the first rank sync.
+      timers.push(setInterval(() => void market.sweepCoinGecko(), 5 * 60_000));
       const maintain = () => {
         try {
           const removed = runMaintenance(store, config);
