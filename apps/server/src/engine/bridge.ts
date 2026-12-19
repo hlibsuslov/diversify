@@ -17,6 +17,9 @@ import {
   bridgeHeldWallets,
   dueBridgeOps,
   getBridgeOp,
+  hasLaneApproval,
+  lanesHashOf,
+  policyHashOf,
   insertBridgeOp,
   transitionBridgeOp,
   type BridgeOpPatch,
@@ -300,6 +303,8 @@ export class BridgeEngine {
   /** The owner approves this exact plan. Needs the flag, and a live engine: a bridge is never simulated. */
   async approve(id: string, planHash: string, by: string): Promise<BridgeOpRow> {
     const op = this.operation(id);
+    // A lane transfer is approved per strategy (engine/lane-approval.ts), never as a manual bridge.
+    if (op.kind === "lane") throw new BridgeError("not_manual", "A lane transfer is approved as its strategy's proposal");
     if (!this.store.getSettings().crossChain.enabled) throw new BridgeError("cross_chain_disabled", "Cross-chain execution is off");
     if (op.state !== "PLANNED") throw new BridgeError("bad_state", `The operation is ${op.state}; only a PLANNED one can be approved`);
     if (op.planHash !== planHash) throw new BridgeError("plan_changed", "The plan hash is not this operation's: read it again before approving");
@@ -482,7 +487,7 @@ export class BridgeEngine {
     if (op.deadlineAt && this.now() > Date.parse(op.deadlineAt)) {
       return this.move(op, ["APPROVED"], { state: "FAILED", error: "Not started in time; nothing was sent" }, "warn");
     }
-    const blocked = this.startBlocker(op);
+    const blocked = this.startBlocker(op, true);
     if (blocked) return this.wait(op, `Waiting: ${blocked}`, 30_000);
     if (op.sourceTxs.length === 0) {
       // Before anything is signed the money must still be free: another strategy's pot is never spent by a bridge. Checked in the
@@ -586,7 +591,7 @@ export class BridgeEngine {
             "error",
           );
         }
-        const blocked = this.startBlocker(fresh);
+        const blocked = this.startBlocker(fresh, true);
         if (blocked && this.laneOrderExpiring(fresh)) {
           // Turning a switch off never strands money: with no deposit out and its order gone, the transfer ends and its credits return.
           return this.move(
@@ -884,7 +889,7 @@ export class BridgeEngine {
     }
     // Last look before the key is used: the flag and switches may have changed while the simulation ran, or another move won.
     // The source leg is the one that puts money in transit: it needs the owner's flag. The mint that finishes it needs only the switches.
-    const blocked = side === "source" ? this.startBlocker(op) : this.signingBlocker();
+    const blocked = side === "source" ? this.startBlocker(op, true) : this.signingBlocker();
     if (blocked) return void this.wait(op, `Waiting: ${blocked}`, 30_000);
     if (getBridgeOp(this.store, op.id)?.state !== op.state) return;
     if (!wallet.secret) throw new BridgeError("cannot_sign", "The wallet holds no key");
@@ -918,7 +923,7 @@ export class BridgeEngine {
       // First send: the switches are checked again (the emergency stop may have gone on since the signature). The transaction waits, signed.
       // An unsent deposit whose order has expired is dropped first, whatever the switches say: waiting for them would strand its money.
       if (record.sentAt === undefined && (await this.dropUnsentLaneDeposit(op, side, record))) return;
-      const blocked = side === "source" ? this.startBlocker(op) : this.signingBlocker();
+      const blocked = side === "source" ? this.startBlocker(op, false) : this.signingBlocker();
       if (blocked) return void this.wait(op, `Signed, not sent: ${blocked}`, 10_000);
       // From the first attempt on a node may hold it, whatever the call answers: the mark is stored before the call.
       if (record.sentAt === undefined) op = this.markTx(op, side, record.signed.hash, { sentAt: this.now() });
@@ -994,14 +999,29 @@ export class BridgeEngine {
 
   // ------------------------------------------------------------------ helpers
 
-  /** Starting a new bridge needs the owner's flag and the switches; finishing one already underway needs only the switches. */
-  private startBlocker(op: Pick<BridgeOpRow, "kind" | "strategyId">): string | null {
+  /**
+   * Starting a new bridge needs the owner's flag and the switches; finishing one already underway needs only the switches.
+   * `signing`: a new signature is about to be made. ADR 0005 holds every new signature of a live lane transfer (the first and the
+   * deposit after a stored approve alike) unless the strategy's switch is on and the owner approved its CURRENT lanes and policy;
+   * a transaction already signed and stored is always sent and re-sent, whatever these say.
+   */
+  private startBlocker(op: Pick<BridgeOpRow, "kind" | "strategyId" | "mode">, signing: boolean): string | null {
     const cc = this.store.getSettings().crossChain;
     if (!cc.enabled) return "cross-chain execution is off (Settings)";
     if (op.kind === "lane" && !cc.autoLanes) return "automatic lane transfers are off (Settings)";
     // The funder starts transfers for active strategies only; one closed after that signs nothing more (lifecycle.ts waits for it).
-    if (op.kind === "lane" && (!op.strategyId || this.store.getStrategy(op.strategyId)?.lifecycle !== "active")) return "the strategy is not active";
-    return this.signingBlocker();
+    const strategy = op.kind === "lane" && op.strategyId ? this.store.getStrategy(op.strategyId) : null;
+    if (op.kind === "lane" && strategy?.lifecycle !== "active") return "the strategy is not active";
+    const blocked = this.signingBlocker();
+    if (blocked) return blocked;
+    if (strategy && signing) {
+      if (!strategy.laneTransfers) return "moves between chains are off for this strategy";
+      // Read now, not from the plan: limits changed or a lane added after the transfer was made need the owner's approval again.
+      const lanesHash = lanesHashOf(this.store.lanesOf(strategy).map((l) => l.chain));
+      if (op.mode !== "paper" && !hasLaneApproval(this.store, strategy.id, lanesHash, policyHashOf(cc, "live")))
+        return "waits for the owner's approval of this strategy's transfers";
+    }
+    return null;
   }
 
   /** A lane transfer whose Relay order expires within the send margin: nothing may be signed or sent for it any more. */

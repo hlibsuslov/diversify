@@ -2,17 +2,22 @@ import { CASH, itemChain, type Basket, type ChainKey, type Settings, type Strate
 
 /**
  * Whether money owed between a strategy's chains may start moving, and if not, what holds it: off (bridging), lanesOff (the global
- * `autoLanes`), stopped (the emergency stop), inactive (the strategy is paused or closed: the funder funds active strategies only). The
+ * `autoLanes`), stopped (the emergency stop), strategyOff (the strategy's own switch, ADR 0005), inactive (the strategy is paused or closed: the funder funds active strategies only). The
  * server's order (`startBlocker`, then the strategy's lifecycle, engine/lane-funder.ts), without the vault, which the panel reports on its
  * own. `paper`: every move is simulated (paper trading, or live trading not allowed by the server). `live`: real moves may start; the
  * server still decides per transfer (money of a simulated deposit moves on paper).
  */
-export type LaneMoveGate = "off" | "lanesOff" | "stopped" | "inactive" | "paper" | "live";
+export type LaneMoveGate = "off" | "lanesOff" | "stopped" | "strategyOff" | "inactive" | "paper" | "live";
 
-export function laneMoveGate(s: Pick<Settings, "crossChain" | "killSwitch" | "tradingMode" | "liveAllowedByEnv">, active: boolean): LaneMoveGate {
+export function laneMoveGate(
+  s: Pick<Settings, "crossChain" | "killSwitch" | "tradingMode" | "liveAllowedByEnv">,
+  active: boolean,
+  strategyOn = true,
+): LaneMoveGate {
   if (!s.crossChain.enabled) return "off";
   if (!s.crossChain.autoLanes) return "lanesOff";
   if (s.killSwitch) return "stopped";
+  if (!strategyOn) return "strategyOff";
   if (!active) return "inactive";
   return s.tradingMode === "live" && s.liveAllowedByEnv ? "live" : "paper";
 }

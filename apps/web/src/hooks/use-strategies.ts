@@ -76,6 +76,15 @@ export function useToggleStrategy() {
   });
 }
 
+/** Owner only: "Moves between chains" for one strategy (ADR 0005). */
+export function useLaneTransfers() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, on }: { id: string; on: boolean }) => api.patch<Strategy>(`/strategies/${encodeURIComponent(id)}/lane-transfers`, { on }),
+    onSettled: () => qc.invalidateQueries({ queryKey: qk.strategies }),
+  });
+}
+
 export function useDeleteStrategy() {
   const qc = useQueryClient();
   return useMutation({

@@ -11,7 +11,7 @@ import { RelayBridgeAdapter } from "../../src/engine/bridge-relay.ts";
 import { LaneFunder } from "../../src/engine/lane-funder.ts";
 import { planDeposit } from "../../src/engine/planner.ts";
 import { FakeChain } from "../crosschain/harness.ts";
-import { FakeRelay, ethUsdc, laneWorld, usd, type LaneWorld } from "./funder-rig.ts";
+import { FakeRelay, approveLanes, ethUsdc, laneWorld, usd, type LaneWorld } from "./funder-rig.ts";
 import { depositOf } from "./rig.ts";
 
 const T0 = Date.parse("2026-12-18T12:00:00.000Z");
@@ -262,6 +262,8 @@ describe("a lane transfer that fails", () => {
     const { id } = await started();
     expect(credited(id)).toBe(1);
     store().updateSettings({ crossChain: { ...store().getSettings().crossChain, maxBridgeFeePct: 0.001 } });
+    // A changed limit needs the owner's approval again (ADR 0005); given, the quote is checked against the new limit.
+    approveLanes(store(), w.strategy.id);
     const failed = await step(id);
     expect(failed.state).toBe("FAILED");
     expect(failed.error).toMatch(/fee_over_limit.*Nothing was deposited/);

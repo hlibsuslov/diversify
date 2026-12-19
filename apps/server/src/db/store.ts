@@ -18,6 +18,7 @@ import {
   type Basket,
   type BasketChange,
   type BasketInput,
+  type BridgeState,
   ChainKey,
   defaultTokenSort,
   TrustTier,
@@ -42,6 +43,7 @@ import {
   redactSecrets,
 } from "@diversify/shared";
 import type { SignedTx } from "../chains/types.ts";
+import { dropStaleLaneApprovals } from "./bridge-store.ts";
 import { type Db, tx } from "./db.ts";
 import { ASSET_GROUP_KEY, searchOrderBy, sortValueSql, tokenOrderBy } from "../tokens/order.ts";
 import { exactAddress, heldSql, matchFilterSql, matchTierSql, stablecoinCondition, trustedCondition, trustTierSql, type SqlPart } from "../tokens/search.ts";
@@ -149,6 +151,7 @@ export class Store {
   updateSettings(patch: Partial<Settings>): Omit<Settings, "liveAllowedByEnv"> {
     const next = { ...this.getSettings(), ...patch };
     this.setKv("settings", next);
+    if (patch.crossChain) dropStaleLaneApprovals(this, next.crossChain);
     return next;
   }
 
@@ -491,6 +494,10 @@ export class Store {
   listStrategies(): StrategyRow[] {
     return (this.db.prepare("SELECT * FROM strategies ORDER BY created_at").all() as Row[]).map(strategyRow);
   }
+  /** The owner's per-strategy switch for lane transfers (ADR 0005); false when there is no such strategy. */
+  setLaneTransfers(id: string, on: boolean): boolean {
+    return this.db.prepare("UPDATE strategies SET lane_transfers = ?, updated_at = ? WHERE id = ?").run(on ? 1 : 0, new Date().toISOString(), id).changes > 0;
+  }
   getStrategy(id: string): StrategyRow | null {
     const row = this.db.prepare("SELECT * FROM strategies WHERE id = ?").get(id) as Row | undefined;
     return row ? strategyRow(row) : null;
@@ -712,15 +719,18 @@ export class Store {
    * Credits moving to one of a strategy's lanes: taken by a lane transfer (`lane:<id>`) that has sent its money and not settled yet.
    * One planned but not sent, or stopped for the owner, is not moving.
    */
-  inTransitCredits(strategyId: string): { walletId: string; asset: string; amount: string; toChain: ChainKey }[] {
+  inTransitCredits(
+    strategyId: string,
+    states: readonly BridgeState[] = ["SOURCE_SUBMITTED", "SOURCE_CONFIRMED", "BRIDGE_PENDING", "DESTINATION_RECEIVED", "DESTINATION_EXECUTION"],
+  ): { walletId: string; asset: string; amount: string; toChain: ChainKey }[] {
     return (
       this.db
         .prepare(
           // From the strategy's transfers (bridge_ops_strategy) to their credits (credits_batch), not a scan of every credit.
           `SELECT c.wallet_id, c.asset, c.amount, c.reserved_for_lane FROM bridge_ops b JOIN credits c ON c.batch_id = 'lane:' || b.id
-           WHERE b.strategy_id = ? AND b.state IN ('SOURCE_SUBMITTED', 'SOURCE_CONFIRMED', 'BRIDGE_PENDING', 'DESTINATION_RECEIVED', 'DESTINATION_EXECUTION')`,
+           WHERE b.strategy_id = ? AND b.mode = 'live' AND b.state IN (${states.map(() => "?").join(", ")})`,
         )
-        .all(strategyId) as Row[]
+        .all(strategyId, ...states) as Row[]
     ).map((r) => ({ walletId: String(r.wallet_id), asset: String(r.asset), amount: String(r.amount), toChain: r.reserved_for_lane as ChainKey }));
   }
   /** The wallets a lane transfer's money was credited to when it settled (the destination when filled, the source when refunded). */
@@ -1604,6 +1614,7 @@ function strategyRow(r: Row): StrategyRow {
     // Refined by the API view (draft vs paused, closing vs settlement_pending); open/closing/archived is what gates changes.
     lifecycle: r.lifecycle === "archived" ? "archived" : r.lifecycle === "closing" ? "closing" : r.enabled ? "active" : "paused",
     closedAt: r.closed_at ? String(r.closed_at) : null,
+    laneTransfers: r.lane_transfers === undefined ? true : Number(r.lane_transfers) !== 0,
     walletId: String(r.wallet_id),
     chain: r.chain as ChainKey,
     createdAt: String(r.created_at),

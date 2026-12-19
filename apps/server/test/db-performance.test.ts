@@ -102,7 +102,7 @@ describe("schema v6", () => {
   it("creates the new indexes on a fresh database", () => {
     const names = (db.prepare("SELECT name FROM sqlite_master WHERE type = 'index'").all() as { name: string }[]).map((r) => r.name);
     for (const index of NEW_INDEXES) expect(names).toContain(index);
-    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 21 });
+    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 22 });
   });
 
   it("upgrades a v5 database in place and keeps its data", () => {
@@ -129,7 +129,7 @@ describe("schema v6", () => {
         "DROP INDEX events_group; ALTER TABLE events DROP COLUMN group_key; ALTER TABLE events DROP COLUMN last_ts; ALTER TABLE events DROP COLUMN count",
       ); // v14
       first.exec(
-        "ALTER TABLE strategies DROP COLUMN lifecycle; ALTER TABLE strategies DROP COLUMN close_plan; ALTER TABLE strategies DROP COLUMN closed_at; ALTER TABLE credits DROP COLUMN source_strategy_id",
+        "DROP TABLE lane_approvals; ALTER TABLE strategies DROP COLUMN lane_transfers; ALTER TABLE strategies DROP COLUMN lifecycle; ALTER TABLE strategies DROP COLUMN close_plan; ALTER TABLE strategies DROP COLUMN closed_at; ALTER TABLE credits DROP COLUMN source_strategy_id",
       ); // v13
       first.exec("DROP INDEX credits_reserved; ALTER TABLE credits DROP COLUMN reserved_for; ALTER TABLE credits DROP COLUMN source_batch_id; DROP TABLE runs"); // v12
       first.exec("ALTER TABLE credits DROP COLUMN simulated; DROP TABLE asset_status"); // v11: credits.simulated, asset availability
@@ -168,7 +168,7 @@ describe("schema v6", () => {
         "DROP INDEX events_group; ALTER TABLE events DROP COLUMN group_key; ALTER TABLE events DROP COLUMN last_ts; ALTER TABLE events DROP COLUMN count",
       ); // v14
       first.exec(
-        "ALTER TABLE strategies DROP COLUMN lifecycle; ALTER TABLE strategies DROP COLUMN close_plan; ALTER TABLE strategies DROP COLUMN closed_at; ALTER TABLE credits DROP COLUMN source_strategy_id",
+        "DROP TABLE lane_approvals; ALTER TABLE strategies DROP COLUMN lane_transfers; ALTER TABLE strategies DROP COLUMN lifecycle; ALTER TABLE strategies DROP COLUMN close_plan; ALTER TABLE strategies DROP COLUMN closed_at; ALTER TABLE credits DROP COLUMN source_strategy_id",
       ); // v13
       first.exec("DROP INDEX credits_reserved; ALTER TABLE credits DROP COLUMN reserved_for; ALTER TABLE credits DROP COLUMN source_batch_id; DROP TABLE runs"); // v12
       first.exec("ALTER TABLE credits DROP COLUMN simulated; DROP TABLE asset_status"); // v11
@@ -189,7 +189,7 @@ describe("schema v6", () => {
       closeDb(first);
 
       const upgraded = openDb(path);
-      expect(upgraded.prepare("PRAGMA user_version").get()).toEqual({ user_version: 21 });
+      expect(upgraded.prepare("PRAGMA user_version").get()).toEqual({ user_version: 22 });
       expect(upgraded.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'executions_not_before'").all()).toHaveLength(1);
       const s = new Store(upgraded);
       expect(s.getExecution("old")).toMatchObject({ status: "confirmed", usdValue: 25, notBefore: null });

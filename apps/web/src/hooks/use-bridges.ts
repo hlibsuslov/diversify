@@ -38,6 +38,34 @@ export function useResolveTransfer() {
   });
 }
 
+/** A strategy's first lane transfer waiting for the owner (ADR 0005): a live lane transfer still PLANNED. */
+export const isLaneProposal = (op: BridgeOp): boolean => op.kind === "lane" && op.mode === "live" && op.state === "PLANNED";
+
+/**
+ * Owner only: approve a strategy's proposed lane transfer (its exact plan), or say "Not now" (cancel: the money stays owed, the engine
+ * asks again later). The caller shows the server's refusal itself.
+ */
+export function useLaneProposal() {
+  const qc = useQueryClient();
+  const settle = () =>
+    Promise.all([
+      qc.invalidateQueries({ queryKey: qk.bridges }),
+      qc.invalidateQueries({ queryKey: qk.strategies }),
+      qc.invalidateQueries({ queryKey: qk.overview }),
+    ]);
+  const approve = useMutation({
+    meta: { silent: true },
+    mutationFn: (op: BridgeOp) => api.post<BridgeOp>(`/crosschain/bridges/${encodeURIComponent(op.id)}/approve`, { planHash: op.planHash, confirm: true }),
+    onSettled: settle,
+  });
+  const decline = useMutation({
+    meta: { silent: true },
+    mutationFn: (op: BridgeOp) => api.post<BridgeOp>(`/crosschain/bridges/${encodeURIComponent(op.id)}/cancel`),
+    onSettled: settle,
+  });
+  return { approve, decline };
+}
+
 /** The decimals of the coin each transfer sends, from the token catalog (shared with every other per-token lookup). */
 export function useTransferDecimals(ops: readonly BridgeOp[]): (op: BridgeOp) => number | undefined {
   const refs = [...new Map(ops.map((op) => [`${op.sourceChain}:${op.sourceAsset}`, { chain: op.sourceChain, address: op.sourceAsset }])).values()];

@@ -194,7 +194,7 @@ describe("the recommendation at its edges", () => {
   it("notes a priced route that can't run without a comparison when there is no local route at all", () => {
     const p = planRoutes(
       inputs({
-        settings: DEFAULT_CROSS_CHAIN,
+        settings: { ...DEFAULT_CROSS_CHAIN, enabled: false },
         reps: [rep("ethereum", "tok", { tradability: null }), rep("bsc", "tok-bsc")],
         bridges: { "ethereum>bsc": { support: EXEC, feeBps: 0, timeSec: { min: 900, max: 1500 }, error: null } },
       }),

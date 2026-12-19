@@ -2,8 +2,8 @@ import { expectCurrentPage } from "../support/app.ts";
 import { expect, test } from "../support/fixtures.ts";
 import { t } from "../support/i18n.ts";
 
-test("cross-chain: off by default, turned on only after a confirmation, compared without sending anything", async ({ page }) => {
-  await page.goto("/settings");
+test("cross-chain: once off, turned on only after a confirmation, compared without sending anything", async ({ page }) => {
+  await page.goto("/settings?mock=lanes-off");
   await expectCurrentPage(page, "settings");
   const card = page.getByRole("region", { name: t("settings.crossChain.title") });
   await expect(card).toContainText(t("settings.crossChain.off"));

@@ -374,3 +374,39 @@ describe("strategy views", () => {
     expect((res.structuredContent as { changes: unknown[] }).changes).toHaveLength(1);
   });
 });
+
+describe("a strategy's lane proposal (ADR 0005)", () => {
+  const proposal = bridgeOp({
+    id: "br_p",
+    state: "PLANNED",
+    sourceTxs: [],
+    sourceTxHash: null,
+    error: null,
+    dvfCode: null,
+    note: "Waits for the owner's approval",
+    createdBy: "policy",
+  });
+
+  it("is readable: listed as a proposal that waits for the owner's one approval in the panel", async () => {
+    const { client, calls } = await connectServer({
+      "GET /api/crosschain/bridges": { body: [proposal] },
+      "GET /api/tokens/ethereum/0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48": usdcToken,
+    });
+    const res = await client.callTool({ name: "list_lane_transfers", arguments: { openOnly: true } });
+    expect(res.isError, textOf(res)).toBeFalsy();
+    expect(calls.every((c) => c.method === "GET")).toBe(true);
+    const data = res.structuredContent as { transfers: Array<{ id: string; proposal: boolean; waitingForOwner: boolean }> };
+    expect(data.transfers).toEqual([expect.objectContaining({ id: "br_p", proposal: true, waitingForOwner: true })]);
+    expect(textOf(res)).toContain("proposal: waits for the OWNER's one approval in the panel");
+  });
+
+  it("can't be approved, and no switch toggled, through any tool", async () => {
+    const { client } = await connectServer({});
+    const { tools } = await client.listTools();
+    expect(tools.filter((t) => /approve/i.test(t.name)).map((t) => t.name)).toEqual([]);
+    // Every tool about lanes or moves between chains only reads.
+    const laneTools = tools.filter((t) => /lane|cross_chain/i.test(t.name));
+    expect(laneTools.length).toBeGreaterThan(0);
+    expect(laneTools.filter((t) => t.annotations?.readOnlyHint !== true).map((t) => t.name)).toEqual([]);
+  });
+});

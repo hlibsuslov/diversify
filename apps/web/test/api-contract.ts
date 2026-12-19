@@ -27,6 +27,7 @@ import {
   BatchPreview,
   BridgeOp,
   BridgeOpList,
+  BridgeOpApprove,
   BridgeOpResolve,
   DepositSplit,
   BuyFee,
@@ -371,6 +372,20 @@ export const ROUTES: Record<string, RouteContract> = {
       { path: "/crosschain/bridges/br_stuck/resolve", body: { confirm: true, outcome: "arrived", amount: "59840000", txHash: LANE_STUCK_PAID_TX } },
     ],
   },
+  // ADR 0005: the strategy's proposed lane transfer, approved once or declined ("Not now").
+  "POST /crosschain/bridges/:id/approve": {
+    declared: "BridgeOp",
+    schema: BridgeOp,
+    input: BridgeOpApprove,
+    flags: ["proposal"],
+    samples: () => [{ path: "/crosschain/bridges/br_proposal/approve", body: { planHash: "plan_br_proposal_0f3a9c71d2e84b65", confirm: true } }],
+  },
+  "POST /crosschain/bridges/:id/cancel": {
+    declared: "BridgeOp",
+    schema: BridgeOp,
+    flags: ["proposal"],
+    samples: () => [{ path: "/crosschain/bridges/br_proposal/cancel" }],
+  },
   "POST /assets/placement": {
     declared: "Placement",
     schema: Placement,
@@ -635,6 +650,11 @@ export const ROUTES: Record<string, RouteContract> = {
         { path: `/strategies/${moved.id}`, body: { ...strategyInput(moved), walletId: spare.id } },
       ];
     },
+  },
+  "PATCH /strategies/:id/lane-transfers": {
+    declared: "Strategy",
+    schema: Strategy,
+    samples: () => [{ path: "/strategies/s_lanes/lane-transfers", body: { on: false } }],
   },
   "PATCH /strategies/:id": {
     declared: "Strategy",

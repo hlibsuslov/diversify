@@ -1730,7 +1730,7 @@ function heldLaneDeposits(): Deposit[] {
  * Lane transfers of the strategy with lanes, and one manual bridge: one in flight, one delivered on paper, one that stopped for the owner,
  * and a finished live one. Fixed hashes: nothing here draws from the seeded generator, so the other seed data does not move.
  */
-export function buildBridgeOps(): BridgeOp[] {
+export function buildBridgeOps(opts: { proposal?: boolean } = {}): BridgeOp[] {
   const op = (
     id: string,
     p: Pick<BridgeOp, "state" | "sourceChain" | "destChain" | "sourceWalletId" | "destWalletId" | "sourceAsset" | "destAsset" | "amount" | "createdAt"> &
@@ -1780,6 +1780,43 @@ export function buildBridgeOps(): BridgeOp[] {
       ...p,
     };
   };
+  const proposal = (): BridgeOp =>
+    op("br_proposal", {
+      state: "PLANNED",
+      sourceChain: "ethereum",
+      destChain: "bsc",
+      sourceWalletId: "w_lane_eth",
+      destWalletId: "w_lane_bsc",
+      sourceAsset: "0xdac17f958d2ee523a2206206994597c13d831ec7",
+      destAsset: "0x55d398326f99059ff775485246999027b3197955",
+      amount: "40000000",
+      createdAt: iso(2 * MIN),
+      approvedBy: null,
+      note: "Waits for the owner's approval",
+      plan: {
+        adapter: "relay",
+        speed: "standard",
+        minFinalityThreshold: 0,
+        maxFee: "180000",
+        minReceive: "39820000000000000000",
+        buy: null,
+        maxWaitSec: 3_600,
+        lane: {
+          provider: "relay",
+          strategyId: "s_lanes",
+          policyHash: "9f2c41e87ab3d05c",
+          lanesHash: "4be0c2a1d97f3e58",
+          quote: {
+            requestId: "req_br_proposal",
+            outAmount: "39940000000000000000",
+            minOut: "39820000000000000000",
+            expiresAt: Math.floor(NOW / 1000) + 1_800,
+            quotedAt: NOW - 2 * MIN,
+            raw: null,
+          },
+        },
+      },
+    });
   const tx = (n: number, chain: ChainKey, label: string): BridgeOp["sourceTxs"][number] => ({
     label,
     hash: fakeHash(n, chain === "solana"),
@@ -1842,6 +1879,8 @@ export function buildBridgeOps(): BridgeOp[] {
       sourceTxs: [tx(43, "ethereum", "deposit")],
       destTxs: [tx(44, "bsc", "fill")],
     }),
+    // ?mock=proposal: the strategy's first live move after the policy changed, waiting for the owner's approval (ADR 0005).
+    ...(opts.proposal ? [proposal()] : []),
     // The owner's own bridge, for contrast with the engine's.
     op("br_manual", {
       kind: "manual",
@@ -2131,7 +2170,7 @@ export function buildSettings(): Settings {
     globalDailyCapUsd: null,
     defaultPricingPolicy: "ANY_TIME_DEX",
     gasTopUp: { enabled: true, refillMultiple: 3 },
-    crossChain: { enabled: false, maxBridgeFeePct: 0.5, minGainPct: 1, autoLanes: false, maxInTransitUsd: 500, dailyTransferUsd: 1_000 },
+    crossChain: { enabled: true, maxBridgeFeePct: 0.5, minGainPct: 1, autoLanes: true, maxInTransitUsd: 500, dailyTransferUsd: 1_000 },
     venues: {
       jupiterOrder: { enabled: false, minAdvantageBps: 50 },
       uniswapApi: { enabled: false, minAdvantageBps: 50 },

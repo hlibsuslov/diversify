@@ -42,6 +42,8 @@ const FLAGS = [
   "tg-active",
   "tg-error",
   "tg-waiting",
+  "proposal",
+  "lanes-off",
 ];
 
 /** The routes the mock registers, read from its source: every `route("GET", "/path", ...)` call. */

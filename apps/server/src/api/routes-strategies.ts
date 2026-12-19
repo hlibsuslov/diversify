@@ -444,6 +444,8 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
     const routes = laneRoutes((chain) => app.chains.enabled(chain), LANE_RUNNABLE);
     const credits = app.store.openCredits(s.id);
     const moving = app.store.inTransitCredits(s.id);
+    // Set aside by a proposal that waits for the owner (ADR 0005): still owed, not moving.
+    const proposed = app.store.inTransitCredits(s.id, ["PLANNED"]);
     const out: StrategyState["lanes"] = [];
     // A sum of credits priced each on its own chain: null when any of them has no price.
     const sum = async (list: { walletId: string; asset: string; amount: string }[]): Promise<number | null> => {
@@ -478,12 +480,23 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
       const nextBuy = view ? fundingWaitsFor(app.store, view, Date.now()) : null;
       const owedUsd = [...owed.values()].reduce((sum, o) => sum + o.usd, 0);
       const potShortfall = view ? fundingWaitsForPot(view, usd ?? 0, owedUsd) : null;
+      const waiting = await sum(proposed.filter((c) => c.toChain === chain));
       out.push({
         chain,
         potUsd: usd,
         cashUsd,
         inTransitUsd,
         owed: [
+          ...(waiting
+            ? (() => {
+                const first = proposed.find((c) => c.toChain === chain);
+                const from = first ? chainOf(first.walletId, s) : chain;
+                const coin = (["USDT", "USDC"] as const).find((k) => first && laneCoinAddress(from, k) === first.asset) ?? "USDC";
+                return [
+                  { from: { chain: from, coin }, toChain: chain, usd: waiting, minTransferUsd: waiting, reason: "Waits for your approval of its first move" },
+                ];
+              })()
+            : []),
           ...plan.waits,
           // Within the limit already: the lane funder moves it on its next round when the owner has allowed it.
           ...plan.transfers.map((t) => ({
@@ -494,13 +507,15 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
             minTransferUsd: Math.min(smallestTransferUsd(lanePaths(routes, t.from, chain), maxFeePct) ?? t.usd, t.usd),
             reason: !t.executable
               ? "No route this engine can run yet; it stays here"
-              : settings.crossChain.enabled && settings.crossChain.autoLanes
-                ? nextBuy
-                  ? nextBuyReason(nextBuy)
-                  : potShortfall !== null
-                    ? potReason(potShortfall)
-                    : "Moves in the next round of transfers"
-                : "Waits for automatic transfers between chains to be turned on",
+              : !s.laneTransfers
+                ? "Moves between chains are off for this strategy"
+                : settings.crossChain.enabled && settings.crossChain.autoLanes
+                  ? nextBuy
+                    ? nextBuyReason(nextBuy)
+                    : potShortfall !== null
+                      ? potReason(potShortfall)
+                      : "Moves in the next round of transfers"
+                  : "Waits for automatic transfers between chains to be turned on",
           })),
         ],
       });
@@ -709,6 +724,27 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
     }
     return view(app.store.getStrategy(s.id)!);
   });
+
+  // "Moves between chains" for one strategy (ADR 0005): the owner's switch, like the global ones; never an API key of any scope.
+  r.patch(
+    "/api/strategies/:id/lane-transfers",
+    { schema: { params: IdParam, body: z.strictObject({ on: z.boolean() }), response: { 200: Strategy } } },
+    async (req) => {
+      requireOwner(req, "switching a strategy's moves between chains");
+      const s = strategyOr404(req.params.id);
+      if (s.laneTransfers !== req.body.on) {
+        app.store.setLaneTransfers(s.id, req.body.on);
+        app.bus.log("warn", "strategy.lane_transfers", `Moves between chains of '${s.name}' turned ${req.body.on ? "ON" : "off"}`, {
+          by: req.principal?.address ?? "local",
+          ip: req.ip,
+          strategyId: s.id,
+          before: s.laneTransfers,
+          after: req.body.on,
+        });
+      }
+      return view(app.store.getStrategy(s.id)!);
+    },
+  );
 
   r.delete("/api/strategies/:id", { schema: { params: IdParam, response: { 200: Ok } } }, async (req) => {
     requireAdmin(req);

@@ -1,7 +1,8 @@
 /**
  * Dev-only in-memory API. Enabled with VITE_MOCK=1 (see main.tsx); never part of a production bundle.
  * Query flags on first load: ?mock=signin,setup,vault-new,vault-locked,live,kill,empty,error,bulk
- * (passkeys: three registered passkeys, two sharing a name, one never used, one made on another host)
+ * (passkeys: three registered passkeys, two sharing a name, one never used, one made on another host;
+ * proposal: a strategy's first lane transfer waiting for the owner's approval, ADR 0005; lanes-off: both cross-chain switches off)
  */
 import {
   basketChains,
@@ -140,7 +141,7 @@ const db = {
   events: empty ? [] : seed.buildEvents(),
   apiKeys: empty ? [] : seed.buildApiKeys(),
   addressBook: empty ? ([] as AddressBookEntry[]) : seed.buildAddressBook(),
-  bridges: empty ? ([] as BridgeOp[]) : seed.buildBridgeOps(),
+  bridges: empty ? ([] as BridgeOp[]) : seed.buildBridgeOps({ proposal: flags.has("proposal") }),
   /** What became of each deposit, by deposit id (GET /deposits/:id/split): the seeded scenarios, then each test deposit. */
   splits: (empty ? {} : seed.buildDepositSplits()) as Record<string, DepositSplit>,
   telegram: seed.buildTelegram(flags.has("tg-active") ? "active" : flags.has("tg-error") ? "error" : flags.has("tg-waiting") ? "waiting_for_start" : "off"),
@@ -155,6 +156,8 @@ function syncRpcHosts() {
   }
 }
 if (flags.has("live")) db.settings.tradingMode = "live";
+// An install whose owner turned moves between chains off (they are on by default, ADR 0005).
+if (flags.has("lanes-off")) Object.assign(db.settings.crossChain, { enabled: false, autoLanes: false });
 if (flags.has("kill")) db.settings.killSwitch = true;
 
 // ---------- Live stream ----------
@@ -413,6 +416,19 @@ route("POST", "/crosschain/lanes/preview", ({ body }) => {
 // Lane transfers and manual bridges. The server's own rules for settling one by hand (BridgeEngine.resolveLane) and its error codes.
 route("GET", "/crosschain/bridges", () => db.bridges);
 route("GET", "/crosschain/bridges/:id", ({ params }) => find(db.bridges, params.id, "Bridge operation"));
+// A strategy's proposed lane transfer (ADR 0005): approved once by the owner, or "Not now" (cancelled, the money owed again).
+route("POST", "/crosschain/bridges/:id/approve", ({ params }) => {
+  const op = find(db.bridges, params.id, "Bridge operation");
+  if (op.state !== "PLANNED") throw new MockHttpError(409, "bad_state", `The transfer is ${op.state}; only a proposal waiting for you can be approved`);
+  Object.assign(op, { state: "APPROVED", approvedBy: "owner", note: "Approved by the owner: waiting to start", updatedAt: new Date().toISOString() });
+  return op;
+});
+route("POST", "/crosschain/bridges/:id/cancel", ({ params }) => {
+  const op = find(db.bridges, params.id, "Bridge operation");
+  if (op.state !== "PLANNED" && op.state !== "APPROVED") throw new MockHttpError(409, "bad_state", `The operation is ${op.state}: it can't be cancelled`);
+  Object.assign(op, { state: "FAILED", error: "Cancelled by the owner; nothing was sent", note: null, updatedAt: new Date().toISOString() });
+  return op;
+});
 route("POST", "/crosschain/bridges/:id/resolve", ({ params, body }) => {
   const op = find(db.bridges, params.id, "Bridge operation");
   if (op.kind !== "lane" || op.mode !== "live") throw new MockHttpError(400, "not_lane", "Only a lane transfer can be settled this way");
@@ -1367,7 +1383,7 @@ function stockWaitsOf(s: Strategy): StockWait[] {
 
 function withState(s: Strategy): Strategy {
   const placed = placeState(s);
-  return { ...placed, state: { ...placed.state, stockWaits: stockWaitsOf(placed) } };
+  return { ...placed, laneTransfers: placed.laneTransfers ?? true, state: { ...placed.state, stockWaits: stockWaitsOf(placed) } };
 }
 
 function usdToBase(chain: ChainKey, asset: string, usd: number): string {
@@ -1911,6 +1927,9 @@ const saveStrategy = (existing: Strategy | undefined, body: Json): Strategy => {
 route("POST", "/strategies", ({ body }) => saveStrategy(undefined, body));
 route("PUT", "/strategies/:id", ({ params, body }) => saveStrategy(find(db.strategies, params.id, "Strategy"), body));
 route("PATCH", "/strategies/:id", ({ params, body }) => withState(Object.assign(find(db.strategies, params.id, "Strategy"), body)));
+route("PATCH", "/strategies/:id/lane-transfers", ({ params, body }) =>
+  withState(Object.assign(find(db.strategies, params.id, "Strategy"), { laneTransfers: Boolean(body.on) })),
+);
 route("GET", "/strategies/:id/close-preview", ({ params }) => {
   const s = find(db.strategies, params.id, "Strategy");
   return {

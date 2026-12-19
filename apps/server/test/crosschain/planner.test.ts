@@ -125,8 +125,8 @@ describe("route planner: local first", () => {
 });
 
 describe("route planner: when the bridge cannot run", () => {
-  it("prices it but never recommends it while cross-chain execution is off (the default)", () => {
-    const p = planRoutes(inputs({ settings: DEFAULT_CROSS_CHAIN }));
+  it("prices it but never recommends it while cross-chain execution is off ", () => {
+    const p = planRoutes(inputs({ settings: { ...DEFAULT_CROSS_CHAIN, enabled: false } }));
     const bridge = option(p, "bridge_then_buy");
     expect(bridge).toMatchObject({ feasible: true, executable: false });
     expect(bridge.blockers.join(" ")).toMatch(/Cross-chain execution is off/);
@@ -197,7 +197,9 @@ describe("route planner: when the bridge cannot run", () => {
   });
 
   it("falls back to accumulating when nothing can run", () => {
-    const p = planRoutes(inputs({ settings: DEFAULT_CROSS_CHAIN, reps: [rep("ethereum", "nvdax-eth", { halted: true }), rep("bsc", "nvdax-bsc")] }));
+    const p = planRoutes(
+      inputs({ settings: { ...DEFAULT_CROSS_CHAIN, enabled: false }, reps: [rep("ethereum", "nvdax-eth", { halted: true }), rep("bsc", "nvdax-bsc")] }),
+    );
     expect(p.recommended?.kind).toBe("accumulate");
     expect(p.recommended?.reason).toMatch(/No route is feasible/);
   });
@@ -261,8 +263,8 @@ describe("route planner: the other routes", () => {
 });
 
 describe("settings the planner reads", () => {
-  it("is off by default with sane bounds", () => {
+  it("is on by default (ADR 0005) with sane bounds", () => {
     const s: CrossChainSettings = DEFAULT_CROSS_CHAIN;
-    expect(s).toEqual({ enabled: false, maxBridgeFeePct: 0.5, minGainPct: 1, autoLanes: false, maxInTransitUsd: 500, dailyTransferUsd: 1_000 });
+    expect(s).toEqual({ enabled: true, maxBridgeFeePct: 0.5, minGainPct: 1, autoLanes: true, maxInTransitUsd: 500, dailyTransferUsd: 1_000 });
   });
 });

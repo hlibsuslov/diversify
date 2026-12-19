@@ -30,8 +30,16 @@ async function turnOnMoves(page: Page) {
   return page.getByRole("dialog", { name: LANES });
 }
 
-test("overview: moves between chains are off by default, and the line leads to the switches; once on, paper says so", async ({ page }) => {
+test("overview: moves between chains are on by default; on paper the line says so and leads to the switches", async ({ page }) => {
   await page.goto("/strategies");
+  await page.getByRole("button", { name: LANES, exact: true }).click();
+  const line = page.getByRole("dialog", { name: LANES }).getByTestId("lane-moves");
+  await expect(line).toContainText(t("strategies.laneMoves.paper", { fee: "0.5%" }));
+  await expect(line.getByRole("link", { name: t("strategies.laneMoves.settings") })).toBeVisible();
+});
+
+test("overview: once turned off, the line leads to the switches; once on again, paper says so", async ({ page }) => {
+  await page.goto("/strategies?mock=lanes-off");
   await page.getByRole("button", { name: LANES, exact: true }).click();
   await expect(page.getByRole("dialog", { name: LANES }).getByText(t("strategies.laneMoves.off"), { exact: true })).toBeVisible();
   const dialog = await turnOnMoves(page);
@@ -42,14 +50,14 @@ test("overview: moves between chains are off by default, and the line leads to t
 test("overview: live trading names every limit a move stays within", async ({ page }) => {
   await page.goto("/strategies?mock=live");
   await page.getByRole("button", { name: LANES, exact: true }).click();
-  const dialog = await turnOnMoves(page);
+  const dialog = page.getByRole("dialog", { name: LANES });
   await expect(dialog.getByText(t("strategies.laneMoves.live", { fee: "0.5%", inTransit: "$500", daily: "$1,000" }), { exact: true })).toBeVisible();
 });
 
 test("overview: the emergency stop holds moves, and the line has no link to the switches", async ({ page }) => {
   await page.goto("/strategies?mock=kill");
   await page.getByRole("button", { name: LANES, exact: true }).click();
-  const dialog = await turnOnMoves(page);
+  const dialog = page.getByRole("dialog", { name: LANES });
   const line = dialog.getByTestId("lane-moves");
   await expect(line).toHaveText(t("strategies.laneMoves.stopped"));
   await expect(line.getByRole("link")).toHaveCount(0);

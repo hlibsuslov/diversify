@@ -24,6 +24,7 @@ function gateText(gate: LaneMoveGate, cc: Settings["crossChain"], t: T): string 
     case "off":
     case "lanesOff":
     case "stopped":
+    case "strategyOff":
     case "inactive":
       return t(`strategies.laneMoves.${gate}`);
     default: {
@@ -42,7 +43,7 @@ export function LaneMoves({ strategy }: { strategy: Strategy }) {
   const t = useT();
   const settings = useSettings();
   if (strategy.lanes.length === 0 || !settings.data) return null;
-  const gate = laneMoveGate(settings.data, strategy.lifecycle === "active");
+  const gate = laneMoveGate(settings.data, strategy.lifecycle === "active", strategy.laneTransfers !== false);
   const Icon = gate === "stopped" ? TriangleAlertIcon : gate === "live" || gate === "paper" ? RouteIcon : InfoIcon;
   return (
     <p data-testid="lane-moves" className="flex min-w-0 flex-wrap items-start gap-x-2 gap-y-1 text-xs text-muted-foreground">
@@ -50,7 +51,7 @@ export function LaneMoves({ strategy }: { strategy: Strategy }) {
         <Icon aria-hidden="true" className={gate === "stopped" ? "mt-px size-3.5 shrink-0 text-warning" : "mt-px size-3.5 shrink-0"} />
         <span>{gateText(gate, settings.data.crossChain, t)}</span>
       </span>
-      {gate !== "stopped" && gate !== "inactive" && (
+      {gate !== "stopped" && gate !== "inactive" && gate !== "strategyOff" && (
         <Link
           to="/settings#cross-chain"
           className="rounded-sm font-medium text-foreground underline-offset-3 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring/50"

@@ -750,6 +750,8 @@ export const Strategy = StrategyInput.extend({
   executionMode: ExecutionMode.default("instant"),
   /** The strategy's wallet on every chain its basket touches, primary first; empty when it runs on one chain. */
   lanes: z.array(StrategyLane).default([]),
+  /** The owner's switch "Moves between chains" for this strategy (ADR 0005). Absent from older servers: on. */
+  laneTransfers: z.boolean().default(true),
   createdAt: Iso,
   updatedAt: Iso,
   state: StrategyState,
@@ -1342,21 +1344,29 @@ export const CrossChainSettings = z.object({
   maxBridgeFeePct: z.number().min(0).max(5),
   /** A cross-chain route is preferred over the best local one only when it saves at least this share of the amount (percent). */
   minGainPct: z.number().min(0).max(50),
-  /** Lane transfers (money between a strategy's own chains) without the owner's approval of each. Owner-only; nothing moves yet. */
-  autoLanes: z.boolean().default(false),
+  /** Lane transfers (money between a strategy's own chains) without the owner's approval of each, after one approval per strategy (ADR 0005). Owner-only. */
+  autoLanes: z.boolean().default(true),
   /** Most money in transit between chains at once, USD, all strategies (docs/CHAIN_LANES.md, invariant 7). */
   maxInTransitUsd: z.number().min(0).default(500),
   /** Most lane transfers move in one day, USD, all strategies. */
   dailyTransferUsd: z.number().min(0).default(1_000),
 });
 export type CrossChainSettings = z.infer<typeof CrossChainSettings>;
-export const CrossChainSettingsPatch = CrossChainSettings.partial().strict();
+// Without the defaults: zod keeps a default through partial(), so an omitted switch or cap would be reset to it.
+export const CrossChainSettingsPatch = CrossChainSettings.extend({
+  autoLanes: z.boolean(),
+  maxInTransitUsd: z.number().min(0),
+  dailyTransferUsd: z.number().min(0),
+})
+  .partial()
+  .strict();
 export type CrossChainSettingsPatch = z.infer<typeof CrossChainSettingsPatch>;
+// On by default (ADR 0005): a strategy's first live lane transfer still waits for the owner's approval of its quote.
 export const DEFAULT_CROSS_CHAIN: CrossChainSettings = {
-  enabled: false,
+  enabled: true,
   maxBridgeFeePct: 0.5,
   minGainPct: 1,
-  autoLanes: false,
+  autoLanes: true,
   maxInTransitUsd: 500,
   dailyTransferUsd: 1_000,
 };

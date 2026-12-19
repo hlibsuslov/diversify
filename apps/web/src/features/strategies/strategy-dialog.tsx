@@ -421,6 +421,7 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
     otherPercent,
     stocks,
     stockWaits: current?.state.stockWaits ?? [],
+    strategy: current ?? undefined,
     canChooseAddress,
     canDeriveAddress: canDerive,
     newAddressChains,

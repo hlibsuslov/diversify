@@ -20,6 +20,7 @@ import { z } from "zod";
 import type { App } from "../app.ts";
 import { getBridgeOp, listBridgeOps, publicBridgeOp } from "../db/bridge-store.ts";
 import { BridgeError } from "../engine/bridge.ts";
+import { approveLaneProposal, LaneApprovalError } from "../engine/lane-approval.ts";
 import { PreviewError, previewCrossChain } from "../engine/crosschain.ts";
 import { HttpError, requireOwner, type ZodApi } from "./http.ts";
 import { walletResiduals } from "./residuals.ts";
@@ -49,7 +50,7 @@ function asHttp(err: unknown): never {
  *   POST /api/crosschain/lanes/preview         split a deposit over a basket's chains, price each move (read-only, any key scope)
  *   GET  /api/crosschain/bridges[/:id]         bridge operations and where each stands
  *   POST /api/crosschain/bridges               plan a transfer (owner only; needs Settings > Cross-chain on)
- *   POST /api/crosschain/bridges/:id/approve   approve that exact plan (owner only)
+ *   POST /api/crosschain/bridges/:id/approve   approve that exact plan, or a strategy's proposed lane transfer (owner only, ADR 0005)
  *   POST /api/crosschain/bridges/:id/cancel    stop one that has sent nothing (owner only)
  *   POST /api/crosschain/bridges/:id/resume    continue after a recovery stop (owner only)
  *   POST /api/crosschain/bridges/:id/resolve   say what became of a lane transfer that stopped for the owner (owner only)
@@ -117,6 +118,15 @@ export function registerCrossChainRoutes(r: ZodApi, app: App): void {
 
   r.post("/api/crosschain/bridges/:id/approve", { schema: { params: Id, body: BridgeOpApprove, response: { 200: BridgeOp } } }, async (req) => {
     requireOwner(req, "approving a bridge");
+    // A lane transfer's money is already set aside by its credits: its approval is the strategy's, recorded once (ADR 0005).
+    if (getBridgeOp(app.store, req.params.id)?.kind === "lane") {
+      try {
+        return publicBridgeOp(await approveLaneProposal(app, req.params.id, req.body.planHash, who(req), req.ip));
+      } catch (err) {
+        if (err instanceof LaneApprovalError) throw new HttpError(err.status, err.code, err.message);
+        throw err;
+      }
+    }
     try {
       return publicBridgeOp(await app.bridge.approve(req.params.id, req.body.planHash, who(req)));
     } catch (err) {

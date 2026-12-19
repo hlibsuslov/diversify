@@ -17,6 +17,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { FieldLabel } from "@/components/ui/field";
 import { Progress } from "@/components/ui/progress";
+import type { Strategy } from "@diversify/shared";
 import { Switch } from "@/components/ui/switch";
 import { HelpLink } from "@/features/help/help-link";
 import { type MessageKey, useT } from "@/lib/i18n";
@@ -28,6 +29,7 @@ import { BatchFields, StepAllocation } from "./step-allocation";
 import { CostFields, LimitFields, ProtectionFields, VenueFields } from "./step-costs";
 import { DeliveryFields, StepDestination } from "./step-destination";
 import { ScheduleFields } from "./step-schedule";
+import { LaneTransfersSwitch } from "./lane-switch";
 import { StepSource } from "./step-source";
 import { StepTiming } from "./step-speed";
 import { StepStocks } from "./step-stocks";
@@ -77,6 +79,8 @@ export function sectionLabel(key: StrategySettingsSection, wizard: boolean): Mes
 }
 
 type Props = StrategyFieldsProps & {
+  /** The saved strategy, for the switches saved at once (not part of the draft); absent while one is being created. */
+  strategy?: Strategy;
   section: StrategySettingsSection;
   onSectionChange: (section: StrategySettingsSection) => void;
 };
@@ -356,6 +360,7 @@ function SettingsPanelBody({
   onOpen,
   ...props
 }: StrategyFieldsProps & {
+  strategy?: Strategy;
   section: StrategySettingsSection;
   label: string;
   onOpen: (key: StrategySettingsSection) => void;
@@ -372,6 +377,7 @@ function SettingsPanelBody({
       return (
         <>
           <StepSource {...props} chains={props.newAddressChains} panel />
+          {props.strategy && <LaneTransfersSwitch strategy={props.strategy} />}
           {props.canChooseAddress && (
             <div className="flex items-center justify-between gap-4 border-t border-border/70 pt-4">
               <FieldLabel htmlFor="s-enabled">{t("strategies.fields.startCollecting")}</FieldLabel>

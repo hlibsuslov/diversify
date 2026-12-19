@@ -16,7 +16,8 @@ These hold in every change. A change that needs to break one is a question for t
 1. **Correctness over speed.** A credit is spent once, a signed transaction is stored before it is sent and re-sent, never
    re-signed. New money paths reuse the existing state machines (`engine/settlement.ts`, `engine/bridge.ts`).
 2. **Live trading and moving money between chains are owner switches**, re-checked before every signature; an API key of any
-   scope never turns them on.
+   scope never turns them on. Lane transfers are on by default, but a strategy's first live transfer, and the first after a policy
+   change or a new lane, waits for one owner approval of its exact quote (ADR 0005).
 3. **Money moves between chains only as USDT or USDC, only between the same strategy's own wallets.** Bought assets stay on the
    chain they were bought on. Protocol: `docs/CHAIN_LANES.md`.
 4. **A provider's transaction is untrusted input**: checked field by field against what was asked (pinned contracts and

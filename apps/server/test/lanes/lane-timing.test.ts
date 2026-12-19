@@ -40,8 +40,8 @@ const funderOf = (allowLive = true) =>
   });
 
 /** A deposit on the Ethereum wallet: 60% stays, 40% is owed to BNB Smart Chain. */
-function deposit(total: number) {
-  planDeposit(store(), w.eth, depositOf(w.rig.app, w.eth, ethUsdc(), usd(total)));
+function deposit(total: number, simulated = false) {
+  planDeposit(store(), w.eth, depositOf(w.rig.app, w.eth, ethUsdc(), usd(total), { simulated }));
 }
 
 function schedule(s: object) {
@@ -132,7 +132,8 @@ describe("a strategy on an interval", () => {
   });
 
   it("waits the same way on paper, and makes the paper transfer inside the lead time", async () => {
-    deposit(40);
+    // Test money: paper never moves what a real deposit owes (ADR 0005).
+    deposit(40, true);
     const paper = funderOf(false);
     expect(await paper.tick()).toMatchObject([{ outcome: "waiting" }]);
     expect(ops()).toHaveLength(0);
