@@ -3,7 +3,9 @@ import { encodeFunctionData, parseAbi, type Hex } from "viem";
 import { RELAY_CHAIN_INFO, RELAY_EVM_DEPOSITORY, RELAY_EVM_ROUTERS, relayStable, type RelayMove } from "../../src/chains/relay/contracts.ts";
 import type { RelayQuoteResult } from "../../src/chains/relay/client.ts";
 import type { RelayQuote, RelayStatusAnswer } from "../../src/chains/relay/schema.ts";
-import type { LaneQuoter } from "../../src/engine/lane-funder.ts";
+import { policyHashOf, type LaneQuoter } from "../../src/engine/lane-funder.ts";
+import { insertLaneApproval, lanesHashOf } from "../../src/db/bridge-store.ts";
+import type { Store } from "../../src/db/store.ts";
 import type { WalletRow } from "../../src/db/store.ts";
 import { cloneQuote, fixture, reseal } from "../relay/fixtures.ts";
 import { bootLanes, deriveWallet, makeBasket, makeStrategy, seedToken, stable, stubLaneChains, withSeed, type LaneRig } from "./rig.ts";
@@ -145,7 +147,23 @@ export async function laneWorld(
   });
   const eth = store.getWallet(ethWallet.id)!;
   const bsc = store.getWallet(strategy.lanes.find((l) => l.chain === "bsc")!.walletId)!;
+  // As after the owner's one approval (ADR 0005): the tests of what a transfer does start there.
+  approveLanes(store, strategy.id);
   return { rig, strategy, eth, bsc };
+}
+
+/** The owner's approval of a strategy's current lanes under the current live policy, as the approve route records it. */
+export function approveLanes(store: Store, strategyId: string): void {
+  // The strategy exists: the caller just made it.
+  const s = store.getStrategy(strategyId)!;
+  insertLaneApproval(store, {
+    strategyId,
+    lanesHash: lanesHashOf(store.lanesOf(s).map((l) => l.chain)),
+    policyHash: policyHashOf(store.getSettings().crossChain, "live"),
+    opId: "test",
+    approvedBy: "owner",
+    approvedAt: new Date().toISOString(),
+  });
 }
 
 export const ethUsdc = () => stable("ethereum", "USDC");

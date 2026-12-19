@@ -736,6 +736,8 @@ export const Strategy = StrategyInput.extend({
   executionMode: ExecutionMode.default("instant"),
   /** The strategy's wallet on every chain its basket touches, primary first; empty when it runs on one chain. */
   lanes: z.array(StrategyLane).default([]),
+  /** The owner's switch "Moves between chains" for this strategy (ADR 0005). Absent from older servers: on. */
+  laneTransfers: z.boolean().default(true),
   createdAt: Iso,
   updatedAt: Iso,
   state: StrategyState,

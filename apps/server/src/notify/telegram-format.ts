@@ -227,6 +227,19 @@ export function bridgeRecoveryMessage(t: TransferItem, reason: string, now: Date
   };
 }
 
+/** action-needed: a strategy's first lane transfer waits for the owner's approval of its quote (ADR 0005). */
+export function laneProposalMessage(t: TransferItem, now: Date): OutMessage {
+  return {
+    silent: false,
+    text: join(
+      `${header("🟡", "Lane transfer waits for you")}
+${esc(t.strategy ?? "Strategy")}`,
+      transferRoute(t),
+      footer(`Its first move between chains: approve it once in the admin panel → Home › Needs you · ${esc(hhmm(now))}`),
+    ),
+  };
+}
+
 /** status-change, silent. Lane transfers that start in the same moment arrive as one message. */
 export function laneStartedMessage(items: TransferItem[], now: Date): OutMessage {
   if (items.length === 1) {

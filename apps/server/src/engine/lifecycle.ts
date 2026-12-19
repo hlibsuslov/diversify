@@ -44,13 +44,13 @@ function openLaneOps(store: Store, strategyId: string): number {
   );
 }
 
-/** A lane transfer that was approved and has signed nothing is stopped; its credits return to the pot in the same write. */
+/** A lane transfer that was proposed or approved and has signed nothing is stopped; its credits return to the pot in the same write. */
 function cancelUnsignedLaneOps(store: Store, strategyId: string): void {
   const ids = store.db
-    .prepare("SELECT id FROM bridge_ops WHERE kind = 'lane' AND strategy_id = ? AND state = 'APPROVED' AND source_txs = '[]'")
+    .prepare("SELECT id FROM bridge_ops WHERE kind = 'lane' AND strategy_id = ? AND state IN ('PLANNED', 'APPROVED') AND source_txs = '[]'")
     .all(strategyId) as { id: string }[];
   for (const { id } of ids)
-    transitionBridgeOp(store, id, ["APPROVED"], { state: "FAILED", error: "Cancelled: the strategy was closed; nothing was sent", note: null });
+    transitionBridgeOp(store, id, ["PLANNED", "APPROVED"], { state: "FAILED", error: "Cancelled: the strategy was closed; nothing was sent", note: null });
 }
 
 function legs(store: Store, strategyId: string, statuses: ExecutionStatus[], potOnly: boolean): LegRow[] {

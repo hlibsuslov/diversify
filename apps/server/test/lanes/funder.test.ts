@@ -4,7 +4,7 @@ import { listBridgeOps } from "../../src/db/bridge-store.ts";
 import { LaneFunder } from "../../src/engine/lane-funder.ts";
 import { planDeposit } from "../../src/engine/planner.ts";
 import { depositOf, stable } from "./rig.ts";
-import { BSC_TOKEN, ETH_TOKEN, FakeRelay, ethUsdc, laneWorld, usd, type LaneWorld } from "./funder-rig.ts";
+import { BSC_TOKEN, ETH_TOKEN, FakeRelay, approveLanes, ethUsdc, laneWorld, usd, type LaneWorld } from "./funder-rig.ts";
 
 const T0 = Date.parse("2026-12-18T12:00:00.000Z");
 
@@ -15,7 +15,11 @@ let funder: LaneFunder;
 let vault: { unlocked: boolean };
 
 const store = () => w.rig.app.store;
-const cc = (over: Record<string, unknown>) => store().updateSettings({ crossChain: { ...store().getSettings().crossChain, ...over } });
+/** The owner changes the cross-chain settings and approves the strategy again under the new policy (ADR 0005). */
+const cc = (over: Record<string, unknown>) => {
+  store().updateSettings({ crossChain: { ...store().getSettings().crossChain, ...over } });
+  approveLanes(store(), w.strategy.id);
+};
 
 /** A deposit on the Ethereum wallet: 60% stays, 40% is owed to BNB Smart Chain. */
 function deposit(total: number, opts: { simulated?: boolean; asset?: string } = {}) {
@@ -74,7 +78,8 @@ describe("when a lane transfer may start", () => {
   });
 
   it("makes it on paper, never live, when live trading is not allowed", async () => {
-    deposit(40);
+    // Test money: what a real deposit owes waits for live trading (ADR 0005, tests in approval.test.ts).
+    deposit(40, { simulated: true });
     const offline = new LaneFunder({
       store: store(),
       chains: w.rig.app.chains,
@@ -323,7 +328,7 @@ describe("on paper", () => {
   it("delivers the transfer at once, credits the simulated arrival at the quoted output, and touches no real balance", async () => {
     cc({ maxInTransitUsd: 0, dailyTransferUsd: 0 });
     vault.unlocked = false;
-    deposit(40);
+    deposit(40, { simulated: true });
     const [r] = await funder.tick();
     expect(r).toMatchObject({ outcome: "started", paper: true });
     const [op] = ops();
@@ -342,7 +347,7 @@ describe("on paper", () => {
   });
 
   it("uses the route model when no quote could be read, and still needs the owner's switches", async () => {
-    deposit(40);
+    deposit(40, { simulated: true });
     relay.error = new Error("network down");
     const [r] = await funder.tick();
     expect(r).toMatchObject({ outcome: "started", paper: true });
@@ -352,7 +357,7 @@ describe("on paper", () => {
     expect(BigInt(arrival!.amount)).toBeLessThan(16n * 10n ** 18n);
     expect(BigInt(arrival!.amount)).toBeGreaterThan(15n * 10n ** 18n);
 
-    deposit(40);
+    deposit(40, { simulated: true });
     clock.now += 61_000;
     cc({ autoLanes: false });
     expect(await funder.tick()).toEqual([]);

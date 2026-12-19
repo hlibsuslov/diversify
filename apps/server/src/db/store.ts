@@ -461,6 +461,10 @@ export class Store {
   listStrategies(): StrategyRow[] {
     return (this.db.prepare("SELECT * FROM strategies ORDER BY created_at").all() as Row[]).map(strategyRow);
   }
+  /** The owner's per-strategy switch for lane transfers (ADR 0005); false when there is no such strategy. */
+  setLaneTransfers(id: string, on: boolean): boolean {
+    return this.db.prepare("UPDATE strategies SET lane_transfers = ?, updated_at = ? WHERE id = ?").run(on ? 1 : 0, new Date().toISOString(), id).changes > 0;
+  }
   getStrategy(id: string): StrategyRow | null {
     const row = this.db.prepare("SELECT * FROM strategies WHERE id = ?").get(id) as Row | undefined;
     return row ? strategyRow(row) : null;
@@ -1565,6 +1569,7 @@ function strategyRow(r: Row): StrategyRow {
     // Refined by the API view (draft vs paused, closing vs settlement_pending); open/closing/archived is what gates changes.
     lifecycle: r.lifecycle === "archived" ? "archived" : r.lifecycle === "closing" ? "closing" : r.enabled ? "active" : "paused",
     closedAt: r.closed_at ? String(r.closed_at) : null,
+    laneTransfers: r.lane_transfers === undefined ? true : Number(r.lane_transfers) !== 0,
     walletId: String(r.wallet_id),
     chain: r.chain as ChainKey,
     createdAt: String(r.created_at),

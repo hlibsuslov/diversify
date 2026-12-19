@@ -331,6 +331,34 @@ export function transitionBridgeOp(store: Store, id: string, from: readonly Brid
   });
 }
 
+/** A strategy's set of lanes as an approval names it (ADR 0005): its chains, sorted. A chain added or removed asks the owner again. */
+export function lanesHashOf(chains: readonly ChainKey[]): string {
+  return createHash("sha256")
+    .update(JSON.stringify([...new Set(chains)].sort()))
+    .digest("hex");
+}
+
+/** Whether the owner approved this strategy's lane transfers for this set of lanes and this policy (ADR 0005). */
+export function hasLaneApproval(store: Store, strategyId: string, lanesHash: string | undefined, policyHash: string): boolean {
+  if (!lanesHash) return false;
+  return (
+    store.db.prepare("SELECT 1 FROM lane_approvals WHERE strategy_id = ? AND lanes_hash = ? AND policy_hash = ?").get(strategyId, lanesHash, policyHash) !==
+    undefined
+  );
+}
+
+/** Records the owner's approval of a strategy's lanes and policy; approving the same pair again keeps the first record. */
+export function insertLaneApproval(
+  store: Store,
+  a: { strategyId: string; lanesHash: string; policyHash: string; opId: string; approvedBy: string; approvedAt: string },
+): void {
+  store.db
+    .prepare(
+      "INSERT INTO lane_approvals (strategy_id, lanes_hash, policy_hash, op_id, approved_by, approved_at) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING",
+    )
+    .run(a.strategyId, a.lanesHash, a.policyHash, a.opId, a.approvedBy, a.approvedAt);
+}
+
 /** What a lane transfer writes into `credits.batch_id` of the credits it consumes: the way back from FAILED, and the sum its amount is checked against. */
 export const laneBatchId = (opId: string): string => `lane:${opId}`;
 

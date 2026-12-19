@@ -17,6 +17,7 @@ import {
   bridgeHeldWallets,
   dueBridgeOps,
   getBridgeOp,
+  hasLaneApproval,
   insertBridgeOp,
   transitionBridgeOp,
   type BridgeOpPatch,
@@ -954,12 +955,20 @@ export class BridgeEngine {
   // ------------------------------------------------------------------ helpers
 
   /** Starting a new bridge needs the owner's flag and the switches; finishing one already underway needs only the switches. */
-  private startBlocker(op: Pick<BridgeOpRow, "kind" | "strategyId">): string | null {
+  private startBlocker(op: Pick<BridgeOpRow, "kind" | "strategyId" | "mode" | "sourceTxs" | "plan">): string | null {
     const cc = this.store.getSettings().crossChain;
     if (!cc.enabled) return "cross-chain execution is off (Settings)";
     if (op.kind === "lane" && !cc.autoLanes) return "automatic lane transfers are off (Settings)";
     // The funder starts transfers for active strategies only; one closed after that signs nothing more (lifecycle.ts waits for it).
-    if (op.kind === "lane" && (!op.strategyId || this.store.getStrategy(op.strategyId)?.lifecycle !== "active")) return "the strategy is not active";
+    const strategy = op.kind === "lane" && op.strategyId ? this.store.getStrategy(op.strategyId) : null;
+    if (op.kind === "lane" && strategy?.lifecycle !== "active") return "the strategy is not active";
+    // ADR 0005, only while nothing is signed: a stored signed transaction is always sent and re-sent, whatever these say.
+    if (strategy && op.sourceTxs.length === 0) {
+      if (!strategy.laneTransfers) return "moves between chains are off for this strategy";
+      const lane = op.plan.lane;
+      if (op.mode !== "paper" && !(lane && hasLaneApproval(this.store, strategy.id, lane.lanesHash, lane.policyHash)))
+        return "waits for the owner's approval of this strategy's transfers";
+    }
     return this.signingBlocker();
   }
 

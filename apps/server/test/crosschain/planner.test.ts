@@ -197,7 +197,9 @@ describe("route planner: when the bridge cannot run", () => {
   });
 
   it("falls back to accumulating when nothing can run", () => {
-    const p = planRoutes(inputs({ settings: { ...DEFAULT_CROSS_CHAIN, enabled: false }, reps: [rep("ethereum", "nvdax-eth", { halted: true }), rep("bsc", "nvdax-bsc")] }));
+    const p = planRoutes(
+      inputs({ settings: { ...DEFAULT_CROSS_CHAIN, enabled: false }, reps: [rep("ethereum", "nvdax-eth", { halted: true }), rep("bsc", "nvdax-bsc")] }),
+    );
     expect(p.recommended?.kind).toBe("accumulate");
     expect(p.recommended?.reason).toMatch(/No route is feasible/);
   });

@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { BridgePlan, BridgeState, Strategy, Wallet } from "@diversify/shared";
 import { MOCK_TOKENS } from "../../src/chains/mock/driver.ts";
 import { insertBridgeOp, type BridgeOpRow, type NewBridgeOp } from "../../src/db/bridge-store.ts";
-import { bridgeRecoveryMessage, laneFinishedMessage, laneStartedMessage, type TransferItem } from "../../src/notify/telegram-format.ts";
+import { bridgeRecoveryMessage, laneFinishedMessage, laneProposalMessage, laneStartedMessage, type TransferItem } from "../../src/notify/telegram-format.ts";
 import { configureAndBind, harness, type Harness } from "./helpers.ts";
 
 // What the owner is told about money moving between a strategy's own chains (lane transfers) and about any bridge that stopped
@@ -32,6 +32,15 @@ describe("transfer message wording", () => {
     expect(manual.text.split("\n")[0]).toBe("<b>🚨 Bridge needs you</b>");
     expect(manual.text).not.toContain("Resolve it");
     expect(manual.text).toContain("Activity › Transfers");
+  });
+
+  it("a proposal pings: the owner approves a strategy's first move once, in the panel (ADR 0005)", () => {
+    const p = laneProposalMessage(item, NOW);
+    expect(p.silent).toBe(false);
+    expect(p.text.split("\n")[0]).toBe("<b>🟡 Lane transfer waits for you</b>");
+    expect(p.text).toContain("Stack &amp; &lt;hold&gt;");
+    expect(p.text).toContain("<b>100 USDC</b> · Ethereum → BNB Smart Chain");
+    expect(p.text).toContain("Home › Needs you");
   });
 
   it("starts are silent, one message for several, and name a different destination coin", () => {

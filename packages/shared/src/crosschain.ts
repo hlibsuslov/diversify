@@ -165,6 +165,8 @@ export const BridgeLanePlan = z.object({
   provider: z.string(),
   strategyId: z.string(),
   policyHash: z.string(),
+  /** The strategy's set of lanes the transfer was made for (ADR 0005); absent from transfers made before the owner's approval existed. */
+  lanesHash: z.string().optional(),
   quote: z.object({
     requestId: z.string(),
     /** What the quote says arrives, and the least the order guarantees (destination base units). */

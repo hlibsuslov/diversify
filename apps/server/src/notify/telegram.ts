@@ -41,6 +41,7 @@ import {
   killConfirmMessage,
   killSwitchMessage,
   laneFinishedMessage,
+  laneProposalMessage,
   laneStartedMessage,
   lowGasMessage,
   outcome,
@@ -838,6 +839,12 @@ export class TelegramBot {
         const opId = id("operationId");
         // A transfer made on paper moves nothing: the paper deposits and batches around it already say so.
         if (on.confirmations && opId && data.paper !== true) this.burst(LANE_STARTS, opId, (ids) => this.renderLaneStarts(ids));
+        return;
+      }
+      case "lanes.proposal": {
+        const op = getBridgeOp(this.deps.store, id("operationId") ?? "");
+        // The category that pings: the owner has to act for the strategy's lanes to be funded.
+        if (on.failures && op?.kind === "lane") await this.notify(laneProposalMessage(this.transferItem(op), this.now()));
         return;
       }
       case "bridge.state": {
