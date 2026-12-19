@@ -186,6 +186,13 @@ test("basket editor: a chip on every token row, and at most one advice line at t
   });
 });
 
+test("a token never measured, waiting in the queue, says where it stands", async ({ page }) => {
+  await page.goto("/strategies/baskets?mock=measuring");
+  await page.getByRole("button", { name: t("baskets.card.edit", { name: "Memes" }) }).click();
+  const dialog = page.getByRole("dialog", { name: t("baskets.dialog.editTitle") });
+  await expect(plainChip(basketRow(dialog, 2), "Measuring… · #2 in queue")).toBeVisible();
+});
+
 test("basket editor: a token that can't take its share says so, and the chip follows the buy size", async ({ page }) => {
   await page.goto("/strategies/baskets");
   await page.getByRole("button", { name: t("baskets.card.edit", { name: "Memes" }) }).click();

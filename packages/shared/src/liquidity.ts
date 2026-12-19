@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { ChainKey } from "./chains.ts";
+import { isUsMarketOpen } from "./market-hours.ts";
 import { buyCostPct, isMarketMakerVenue } from "./placement.ts";
 import { NO_FILL_STATUSES, type Tradability } from "./tradability.ts";
 
@@ -57,6 +58,8 @@ export const LiquidityProfile = z.object({
   /** Shown for context, never graded. */
   poolsUsd: z.number().nullable(),
   volume24hUsd: z.number().nullable(),
+  /** A tokenized stock: whether the US regular session was open when it was measured (DEX quotes run at any hour: ADR 0007). */
+  session: z.enum(["open", "closed"]).nullable().optional(),
 });
 export type LiquidityProfile = z.infer<typeof LiquidityProfile>;
 
@@ -67,6 +70,8 @@ export interface LiquidityProfileOptions {
   maxOneWayCostPct?: number;
   maxAgeHours?: number;
   market?: { poolsUsd: number | null; volume24hUsd: number | null } | null;
+  /** A tokenized stock: the profile says whether its session was open when measured. */
+  stock?: boolean;
 }
 
 const FILLS = new Set(["TRADABLE", "TRADABLE_WITH_LIMITS"]);
@@ -133,7 +138,32 @@ export function liquidityProfile(chain: ChainKey, token: string, t: Tradability 
   else if (cost <= limit) grade = "thin";
   else grade = "none";
 
-  return { ...base, checkedAt: t.checkedAt, stale, steps, comfortableUsd, limitUsd, testedUpToUsd, grade, buyCostPct: cost, marketMaker };
+  const session = opts.stock ? (isUsMarketOpen(new Date(t.checkedAt)) ? ("open" as const) : ("closed" as const)) : null;
+  return { ...base, checkedAt: t.checkedAt, stale, steps, comfortableUsd, limitUsd, testedUpToUsd, grade, buyCostPct: cost, marketMaker, session };
+}
+
+// ---------- re-measuring (ADR 0007) ----------
+
+/**
+ * How long a measurement is kept before it is measured again, by its class at a $100 buy: a deep market moves slowly, a thin one
+ * fast. Never past 24 h, so what the placement rules and the ADR 0004 cap read (at most a day old) stays measured.
+ */
+export const LIQUIDITY_REFRESH_MS = { deep: 24 * 3_600_000, ok: 12 * 3_600_000, thin: 6 * 3_600_000 } as const;
+
+export function liquidityRefreshMs(t: Tradability): number {
+  const grade = liquidityProfile(t.chain, t.token, t, { now: t.checkedAt }).grade;
+  return grade === "deep" ? LIQUIDITY_REFRESH_MS.deep : grade === "ok" ? LIQUIDITY_REFRESH_MS.ok : LIQUIDITY_REFRESH_MS.thin;
+}
+
+/**
+ * The measurement says something about a buy of `buyUsd`: a size at least as large was answered, or the ladder stopped at a size
+ * that didn't fill (anything larger doesn't either).
+ */
+export function measurementCovers(t: Tradability, buyUsd: number): boolean {
+  const sizes = [...t.sizes].sort((a, b) => a.usd - b.usd);
+  if (sizes.some((s) => s.usd >= buyUsd && s.status !== "PROVIDER_UNAVAILABLE")) return true;
+  const last = sizes.at(-1);
+  return last !== undefined && NO_FILL_STATUSES.has(last.status);
 }
 
 // ---------- buy cap ----------
@@ -244,7 +274,13 @@ export const LiquidityRequest = z
 export type LiquidityRequest = z.input<typeof LiquidityRequest>;
 
 export const LiquidityAnswer = z.object({
-  profiles: z.array(LiquidityProfile.extend({ queued: z.boolean() })),
+  profiles: z.array(
+    LiquidityProfile.extend({
+      queued: z.boolean(),
+      /** Its place in the measuring queue (1 is next); null when it doesn't wait. */
+      position: z.number().int().nullable().optional(),
+    }),
+  ),
   /** Measurements waiting in the queue, all tokens. */
   pending: z.number().int(),
 });

@@ -8,7 +8,7 @@ import { buildServer } from "../../src/api/http.ts";
 import { type App, createApp } from "../../src/app.ts";
 import { MOCK_TOKENS } from "../../src/chains/mock/driver.ts";
 import { loadConfig } from "../../src/config.ts";
-import { FRESH_MS } from "../../src/engine/liquidity-watch.ts";
+import { MAX_ATTEMPTS } from "../../src/engine/liquidity-watch.ts";
 
 // The simulator is the one chain this server runs: its watch is switched on (`simulator`) for these tests, and the measurement is
 // the real assessTradability against the simulator's pools.
@@ -97,6 +97,24 @@ describe("POST /api/liquidity", () => {
       [mBTC, true, 1_800_000],
       [mETH, false, 2_000_000],
     ]);
+    expect(again.body.profiles.map((p) => p.position)).toEqual([1, null]);
+  });
+
+  it("an open dialog that keeps looking never brings back a token the queue gave up on", async () => {
+    app.chains.mock.quote = async () => {
+      throw new Error("fetch failed: ECONNRESET");
+    };
+    await liquidity({ tokens: [{ chain: "mock", address: mBTC }] });
+    for (let n = 0; n < MAX_ATTEMPTS; n++) {
+      // Each retry waits out its backoff: move the queue's own clock past it.
+      app.store.db.prepare("UPDATE liquidity_due SET not_before = 0").run();
+      await app.liquidity.step();
+    }
+    expect(app.liquidity.isQueued("mock", mBTC)).toBe(false);
+    // The first look of a new dialog asks to measure; the polls after it only read. Neither queues it while it cools down.
+    for (const check of [true, false, false])
+      expect((await liquidity({ tokens: [{ chain: "mock", address: mBTC }], check })).body.profiles[0]).toMatchObject({ queued: false, position: null });
+    expect(app.liquidity.pending()).toBe(0);
   });
 
   it("once the queue has measured a token, the profile is built from its quotes at the ladder and the buy's own size", async () => {
@@ -179,7 +197,50 @@ describe("placement and the queue", () => {
     ...(poolsUsd === undefined ? {} : { poolsUsd, poolCount: 2 }),
   });
 
-  it("queues an option that was never quoted, or quoted over 6 h ago, and says so; never one quoted lately", async () => {
+  /** On CoinGecko's ranks: a vouched token, which placement rule 1 accepts. */
+  const vouch = (address: string) => app.store.db.prepare("UPDATE tokens SET mcap_rank = 1 WHERE chain = 'mock' AND address = ?").run(address);
+
+  it("measures only its two best options, however many issuers there are", async () => {
+    const issuers = ["xstocks", "ondo", "bstocks"] as const;
+    const addresses = issuers.map((provider, i) => {
+      const address = `0x${(0x9900 + i).toString(16).padStart(40, "0")}`;
+      app.store.upsertTokenSeed({
+        chain: "mock",
+        address,
+        symbol: `ZZZ${i}`,
+        name: "Zed",
+        decimals: 18,
+        logoUrl: null,
+        source: "test",
+        verified: true,
+        tags: [],
+      });
+      app.store.setTokenStock("mock", address, {
+        provider,
+        ticker: "ZZZ",
+        isin: null,
+        halted: false,
+        multiplier: 1,
+        referencePriceUsd: null,
+        referenceAt: null,
+      });
+      return address;
+    });
+    const res = (await post({ query: "ZZZ", buyUsd: 50 }, {}, "/api/assets/placement")).body as Placement;
+    expect(res.options).toHaveLength(3);
+    expect(res.notes.join(" ")).toMatch(/2 options are being measured now/);
+    expect(app.liquidity.pending()).toBe(2);
+    const queued = addresses.filter((a) => app.liquidity.isQueued("mock", a));
+    expect(queued).toEqual(res.options.slice(0, 2).map((o) => o.address));
+  });
+
+  it("measures no option that breaks a rule: an unverified token is never recommended, so it isn't quoted", async () => {
+    expect((await placement()).notes.join(" ")).not.toMatch(/being measured/);
+    expect(app.liquidity.pending()).toBe(0);
+  });
+
+  it("queues an option that was never quoted, or quoted past its class's age, and says so; never one quoted lately", async () => {
+    vouch(mBTC);
     const first = await placement();
     expect(first.notes.join(" ")).toMatch(/1 option is being measured now/);
     expect(app.liquidity.isQueued("mock", mBTC)).toBe(true);
@@ -187,7 +248,8 @@ describe("placement and the queue", () => {
     expect(app.liquidity.pending()).toBe(1);
 
     await app.liquidity.step();
-    app.store.setKv(`tradability:mock:${mBTC}`, quote(new Date(Date.now() - FRESH_MS - 60_000)));
+    // OK at $100: its class keeps it 12 h.
+    app.store.setKv(`tradability:mock:${mBTC}`, quote(new Date(Date.now() - 13 * 3_600_000)));
     expect((await placement()).notes.join(" ")).toMatch(/being measured now/);
     expect(app.liquidity.pending()).toBe(1);
 

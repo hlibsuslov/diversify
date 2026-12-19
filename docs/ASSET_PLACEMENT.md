@@ -92,12 +92,16 @@ deepens, BNB starts to qualify on its own.
 Every token gets one profile, from executable quotes only (`packages/shared/src/liquidity.ts`). Buys read it too: a buy larger
 than the depth that passes the strategy's impact limit is cut to it and the rest is bought in slices 30 minutes apart (ADR 0004).
 A size the venue didn't answer (rate limit, closed market, missing data) reads as not measured, never as no liquidity.
+When and how often a token is measured (priorities, a budget per provider, refresh by class, partial profiles, the ladder stopping
+at the first size that doesn't fill, stocks at any hour) is ADR 0007; placement measures only its two best options that break
+no rule.
 
 | Field | Meaning |
 |---|---|
 | cost at $10, $100, $1k, $10k | one way: the larger of half the round trip and the buy's impact |
 | comfortable up to | the largest size within 0.5% (≈ ±1% depth), every smaller size within it too |
-| tested up to | the largest size measured; nothing is claimed above it |
+| tested up to | the largest size measured; nothing is claimed above it (the ladder stops at the first size that doesn't fill) |
+| session | stocks: whether the US session was open when measured |
 | grade at the buy size | deep (≤0.3% and comfortable to 10× the buy), ok (≤0.5%), thin (≤ the 1.5% limit), none, closed, unknown |
 | pools, 24h volume | context only, never graded |
 

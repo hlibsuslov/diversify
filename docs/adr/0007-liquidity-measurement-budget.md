@@ -1,0 +1,75 @@
+# ADR 0007: Liquidity is measured on a budget, by priority, kept partial, and refreshed by class
+
+- Status: accepted
+- Date: 2026-12-19
+- Amends: ADR 0003 point 5 (when tokens are measured); ADR 0002 and the placement rules are unchanged
+- Scope: `apps/server/src/engine/liquidity-watch.ts`, `liquidity-budget.ts`, `tradability.ts` (`stopAfterNoFill`),
+  `engine/placement.ts`, `chains/solana/jupiter.ts` (pace), `packages/shared/src/liquidity.ts`, the panel's liquidity chip
+- Decided by the owner (delegated), 2026-12-19
+
+## Context
+
+The panel showed "Measuring…" for hours and the profiles didn't appear. These causes were measured on `main` @ 8250e65:
+
+- Stocks waited in the queue for the regular US session, so a token looked at on a Saturday read "measuring" until Monday 15:30
+  CET, even though strategies buy stocks at the DEX price at any hour (`ANY_TIME_DEX`, PR #46).
+- One measurement cost a lot. Counted with a fake driver at the ladder plus one own size (5 sizes) on Solana: a coin takes 25
+  Jupiter requests and a stock 55, which is 53 s and 116 s of keyless Jupiter alone. Every size was quoted even after a smaller one
+  had already failed to fill.
+- Results were all-or-nothing. A single unanswered size (one 429 among 55 requests) threw the whole measurement away, and after 3
+  tries the token was dropped. The panel's next 10-second poll (`check:true`) then queued it again, so one open dialog kept a
+  failing venue busy without end.
+- The queue was a FIFO in memory, lost on restart. A 10-row basket edit held everything else back for 10 to 20 minutes, and
+  placement queued every candidate it showed.
+
+## Decision
+
+1. **A persistent queue with priorities.** The queue is the table `liquidity_due` (migration v23) and survives restarts. Priority 0
+   is a token about to be bought: the basket of a strategy whose next scheduled batch is due within 2 h. Priority 1 is the baskets
+   of enabled strategies, checked every hour; an on-demand run queues only priority 0. Priority 2 is what the owner looks at. A
+   look queues at most 10 new tokens, and at most 10 looked-at tokens wait at once: a newer look takes the place of an older one.
+   The catalog is never swept. Within a priority, tokens go first come, first served.
+2. **Budget per provider.** The measurer uses at most 30% of keyless Jupiter (9 requests a minute; 0.5 requests a second is the
+   limit, shared/buy-timing.ts) and 4,000 a day. With `DIVERSIFY_JUPITER_API_KEY` set (free tier: 1 request a second) that is 18 a
+   minute and 12,000 a day. Uniswap's Trading API and KyberSwap together get 20 a minute and 5,000 a day. The cost of a
+   measurement is estimated per size: buy, sale back and one read-only quote, plus three quotes for a stock's stablecoin paths;
+   every Solana quote counts as two requests, Metis plus the order venue. The next measurement on a provider waits until the
+   average is back within its pace. The daily counts are persisted. Real buys come first in the same provider queue: Jupiter's
+   pacer hands each slot to any waiting request before background work (RPC priority 3), and the measurer starts nothing while a
+   buy is due.
+3. **Partial profiles; the ladder stops early.** The ladder ($10, $100, $1k, $10k and up to three own buy sizes) is quoted
+   ascending and stops at the first size that doesn't fill; "tested up to" says where it stopped. Sizes that were answered are
+   kept and shown at once, and a retry quotes only the missing sizes. A size the venue didn't answer keeps its previous answer if
+   that answer is less than 24 h old. Each size records when it was quoted, and the profile's `checkedAt` is the oldest of them.
+   A try that answered nothing changes nothing. Failed tries back off from 30 s, doubling up to 10 min. After 3 tries the token
+   cools down for 1 h, doubling up to 24 h. During a cooldown a look does not queue the token again, and the panel's polls only
+   read (`check:false`).
+4. **Refresh by class.** A measurement is redone once it is older than its class allows, judged at a $100 buy: deep 24 h, ok 12 h,
+   anything thinner 6 h. A token about to be bought is redone once it is older than 20 h, so the ADR 0004 cap (which reads only
+   measurements up to 24 h old) still has one. A measurement that doesn't cover the buy asked about is redone at once. One that
+   stopped at a size that didn't fill covers every larger buy.
+5. **Stocks at any hour.** Tokenized stocks are measured whenever a DEX venue quotes them. The profile says whether the US regular
+   session was open at the time (`session: open | closed`), and the chip's table shows "Measured outside US market hours". While
+   the session runs, a stock last measured outside it is measured again.
+6. **Placement measures its two best options.** Of the ranked options that break no rule, the first two are queued when their
+   class says it is time. The others show "not measured" until someone picks them. An option that breaks a rule (unverified,
+   halted, no route for the money) is never quoted for liquidity, because it can never be recommended.
+7. **The panel shows what it has.** The last profile stays visible during a re-measure. Its age appears once it is older than
+   6 h, and after 24 h it reads "Outdated" with no grade. "Measuring…" is shown only when there is no profile at all, together with
+   the token's place in the queue. With no profile, pools are shown as "not a quote" and get no grade. Basket advice keeps reading
+   the last profile.
+
+## What does not change
+
+- Placement rule 4: liquidity is proven by an executable quote at the buy's size. Pool size never grades.
+- The executor takes a live quote at the exact buy size before every signature (Money rules 1 and 4).
+- Placement still reads quotes up to `maxQuoteAgeHours` (24 h), and the ADR 0004 cap still reads measurements up to 24 h old.
+
+## Consequences
+
+- A basket edit costs at most 10 measurements, spread over minutes rather than burst. A 10-token Solana basket keyless takes
+  about 25 minutes to measure in full (25 to 55 requests each at 9 a minute). The rows show their last profile meanwhile.
+- A profile can be partial: some sizes may read "not measured" while the rest are graded. The grade is taken at the buy's size
+  only, as before.
+- The budget is an estimate, not a count of requests. If a provider starts answering 429, the queue's backoff still applies.
+- Migration v23 adds a table. Another branch that also adds a migration has to renumber.

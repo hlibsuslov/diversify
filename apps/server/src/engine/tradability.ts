@@ -1,4 +1,4 @@
-import { CHAIN_STABLES, CHAINS, normalizeAsset, type ChainKey, type Tradability, type TradabilityStatus } from "@diversify/shared";
+import { CHAIN_STABLES, CHAINS, NO_FILL_STATUSES, normalizeAsset, type ChainKey, type Tradability, type TradabilityStatus } from "@diversify/shared";
 import type { ChainRegistry } from "../chains/registry.ts";
 import type { ChainDriver, ReadOnlyQuote, SwapQuote } from "../chains/types.ts";
 import type { Store } from "../db/store.ts";
@@ -166,7 +166,14 @@ export async function stockPaths(
 
 export async function assessTradability(
   deps: { store: Store; chains: ChainRegistry; catalog: TokenCatalog },
-  i: { chain: ChainKey; token: string; sizesUsd?: number[]; maxImpactBps?: number },
+  i: {
+    chain: ChainKey;
+    token: string;
+    sizesUsd?: number[];
+    maxImpactBps?: number;
+    /** Stop at the first size that doesn't fill: larger ones don't either (the liquidity measurer's ladder, ADR 0007). */
+    stopAfterNoFill?: boolean;
+  },
 ): Promise<Tradability> {
   const driver = deps.chains.get(i.chain);
   const token = normalizeAsset(i.chain, i.token);
@@ -185,6 +192,8 @@ export async function assessTradability(
   const sizes: Size[] = [];
 
   for (const usd of [...(i.sizesUsd ?? DEFAULT_SIZES_USD)].sort((a, b) => a - b)) {
+    // A larger size than one that didn't fill isn't quoted: it costs requests and can only fail too.
+    if (i.stopAfterNoFill && sizes.some((s) => NO_FILL_STATUSES.has(s.status))) break;
     const amountIn = BigInt(Math.floor(usd * 10 ** stableDecimals));
     const base = {
       usd,
@@ -299,7 +308,6 @@ export async function assessTradability(
       reason,
     });
   }
-
   const ok = sizes.filter((s) => s.status === "TRADABLE" || s.status === "TRADABLE_WITH_LIMITS");
   const result: Tradability = {
     chain: i.chain,

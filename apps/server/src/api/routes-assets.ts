@@ -290,8 +290,8 @@ export function registerAssetRoutes(r: ZodApi, app: App): void {
     },
   );
 
-  // Liquidity profiles from the last quotes. Looking is enough to measure: tokens never measured, or not lately, go into the queue
-  // (engine/liquidity-watch.ts), which is bounded and paced behind real buys. Reads the store only.
+  // Liquidity profiles from the last quotes. Looking is enough to measure: tokens never measured, or not lately for their class, go
+  // into the queue (engine/liquidity-watch.ts: at most 10 per look, budgeted, behind real buys). Reads the store only.
   r.post(
     "/api/liquidity",
     { config: { rateLimit: { max: 60, timeWindow: "1 minute" } }, schema: { body: LiquidityRequest, response: { 200: LiquidityAnswer } } },
@@ -313,7 +313,7 @@ export function registerAssetRoutes(r: ZodApi, app: App): void {
         );
       }
       if (req.body.check)
-        for (const r of rows) app.liquidity.enqueue({ chain: r.chain, address: r.address, ...(r.buyUsd === undefined ? {} : { buyUsd: r.buyUsd }) });
+        app.liquidity.enqueueLook(rows.map((r) => ({ chain: r.chain, address: r.address, ...(r.buyUsd === undefined ? {} : { buyUsd: r.buyUsd }) })));
       const now = new Date().toISOString();
       return {
         profiles: rows.map((r) => {
@@ -324,8 +324,10 @@ export function registerAssetRoutes(r: ZodApi, app: App): void {
             maxOneWayCostPct: DEFAULT_PLACEMENT_RULES.maxOneWayCostPct,
             maxAgeHours: DEFAULT_PLACEMENT_RULES.maxQuoteAgeHours,
             market: m ? { poolsUsd: m.poolsUsd ?? m.liquidityUsd, volume24hUsd: m.volume24hUsd } : null,
+            stock: r.token?.assetClass === "stock",
           });
-          return { ...profile, queued: app.liquidity.isQueued(r.chain, r.address) };
+          const position = app.liquidity.position(r.chain, r.address);
+          return { ...profile, queued: position !== null, position };
         }),
         pending: app.liquidity.pending(),
       };
