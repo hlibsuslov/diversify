@@ -247,6 +247,8 @@ export function startLaneTransfer(store: Store, i: StartLaneTransfer): StartResu
         amount: i.amount.toString(),
         plan,
         createdBy: "policy",
+        // The daily cap above reads its day from this clock: the row is dated by the same one.
+        createdAt: new Date(i.nowMs).toISOString(),
       });
       const approvedAt = new Date(i.nowMs).toISOString();
       if (i.paper) {
