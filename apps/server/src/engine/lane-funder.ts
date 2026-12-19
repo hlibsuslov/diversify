@@ -122,10 +122,11 @@ export function laneCapRefusal(store: Pick<Store, "db">, cc: CrossChainSettings,
   );
   if (inTransit + usd > cc.maxInTransitUsd + 1e-9)
     return `$${usd.toFixed(2)} on top of $${inTransit.toFixed(2)} in transit is over the $${cc.maxInTransitUsd} limit`;
-  // A transfer that never signed its money transaction moved nothing and does not count against the day.
+  // A transfer counts on the day it was approved (by policy or by the owner), not the day it was proposed. One that never signed its
+  // money transaction moved nothing and does not count against the day.
   const dayStart = `${new Date(nowMs).toISOString().slice(0, 10)}T00:00:00.000Z`;
   const today = sum(
-    "SELECT COALESCE(SUM(usd_value), 0) v FROM bridge_ops WHERE kind = 'lane' AND mode = 'live' AND created_at >= ? AND state != 'PLANNED' AND NOT (state = 'FAILED' AND source_tx_hash IS NULL)",
+    "SELECT COALESCE(SUM(usd_value), 0) v FROM bridge_ops WHERE kind = 'lane' AND mode = 'live' AND COALESCE(approved_at, created_at) >= ? AND state != 'PLANNED' AND NOT (state = 'FAILED' AND source_tx_hash IS NULL)",
     dayStart,
   );
   if (today + usd > cc.dailyTransferUsd + 1e-9)

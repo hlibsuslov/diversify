@@ -80,6 +80,12 @@ describe("lane transfers by default", () => {
     closeDb(db);
   });
 
+  it("keep automatic lane transfers off on an install that saved cross-chain on before that switch existed", () => {
+    const db = openDb(v21(null, { enabled: true, maxBridgeFeePct: 0.5, minGainPct: 1 }));
+    expect(new Store(db).getSettings().crossChain).toMatchObject({ enabled: true, autoLanes: false });
+    closeDb(db);
+  });
+
   it("give every strategy its own switch, on", () => {
     const db = openDb(v21(null));
     const cols = db.prepare("SELECT name, dflt_value FROM pragma_table_info('strategies') WHERE name = 'lane_transfers'").all();

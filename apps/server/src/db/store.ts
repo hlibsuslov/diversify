@@ -43,7 +43,7 @@ import {
   redactSecrets,
 } from "@diversify/shared";
 import type { SignedTx } from "../chains/types.ts";
-import { dropStaleLaneApprovals } from "./bridge-store.ts";
+import { dropOtherLaneSets, dropStaleLaneApprovals } from "./bridge-store.ts";
 import { type Db, tx } from "./db.ts";
 import { ASSET_GROUP_KEY, searchOrderBy, sortValueSql, tokenOrderBy } from "../tokens/order.ts";
 import { exactAddress, heldSql, matchFilterSql, matchTierSql, stablecoinCondition, trustedCondition, trustTierSql, type SqlPart } from "../tokens/search.ts";
@@ -139,7 +139,12 @@ export class Store {
       gasReserve: { ...defaults.gasReserve, ...withoutOldDefaults(stored.gasReserve) },
       confirmations: { ...defaults.confirmations, ...withoutOldConfirmations(stored.confirmations) },
       marketData: { ...defaults.marketData, ...stored.marketData },
-      crossChain: { ...defaults.crossChain, ...stored.crossChain },
+      // Saved before automatic lane transfers existed: that switch was off then, and only migration v22 (which writes it) turns it on.
+      crossChain: {
+        ...defaults.crossChain,
+        ...(stored.crossChain && stored.crossChain.autoLanes === undefined ? { autoLanes: false } : {}),
+        ...stored.crossChain,
+      },
       venues: {
         jupiterOrder: { ...defaults.venues.jupiterOrder, ...stored.venues?.jupiterOrder },
         uniswapApi: { ...defaults.venues.uniswapApi, ...stored.venues?.uniswapApi },
@@ -525,7 +530,8 @@ export class Store {
   }
   /** Gives a strategy a wallet on a chain; a lane that exists is left as it is (its wallet holds its money and history). */
   addLane(strategyId: string, chain: ChainKey, walletId: string): void {
-    this.db.prepare("INSERT OR IGNORE INTO strategy_lanes (strategy_id, chain, wallet_id) VALUES (?, ?, ?)").run(strategyId, chain, walletId);
+    const added = this.db.prepare("INSERT OR IGNORE INTO strategy_lanes (strategy_id, chain, wallet_id) VALUES (?, ?, ?)").run(strategyId, chain, walletId);
+    if (added.changes > 0) dropOtherLaneSets(this, strategyId);
   }
   /** Whether a strategy uses this wallet as a lane's wallet (such a wallet can't be deleted: its owed money lives there). */
   isLaneWallet(walletId: string): boolean {

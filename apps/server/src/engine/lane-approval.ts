@@ -98,7 +98,18 @@ export async function approveLaneProposal(deps: LaneApprovalDeps, id: string, pl
       maxFeePct: before.cc.maxBridgeFeePct,
       now: Math.floor(now / 1000),
     });
-    if (!verdict.ok && verdict.code !== "expired") throw new LaneApprovalError(409, "quote_refused", `Relay's quote no longer passes: ${verdict.reason}`);
+    if (!verdict.ok && verdict.code !== "expired") {
+      // Nobody can approve it any more: it ends unsent now (its money owed again) rather than waiting 24 h; a fresh one follows.
+      end(
+        "lanes.proposal_refused",
+        `Relay's quote no longer passes (${verdict.reason}); nothing was sent. A new proposal follows`,
+        `Lane proposal ${id} ended: its quote no longer passes`,
+        {
+          reason: verdict.code,
+        },
+      );
+      throw new LaneApprovalError(409, "quote_refused", `Relay's quote no longer passes: ${verdict.reason}. A new proposal with a fresh quote follows`);
+    }
     expired = !verdict.ok;
   }
   if (expired) {
