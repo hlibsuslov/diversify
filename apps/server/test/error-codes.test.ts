@@ -1,5 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { classifyError, ERROR_CODES, errorCodeInfo, errorCodeOf, ErrorCodeInfo, redactSecrets, UNKNOWN_ERROR_CODE } from "@diversify/shared";
+import {
+  classifyError,
+  ERROR_CODES,
+  errorCodeInfo,
+  errorCodeOf,
+  ErrorCodeInfo,
+  ErrorFamily,
+  ErrorFix,
+  redactSecrets,
+  UNKNOWN_ERROR_CODE,
+} from "@diversify/shared";
 import { errorMessage } from "../src/chains/registry.ts";
 import { JupiterError } from "../src/chains/solana/jupiter.ts";
 import { KyberApiError } from "../src/chains/evm/kyber-api.ts";
@@ -22,6 +32,28 @@ describe("error code catalog", () => {
       expect(Number(n), code).toBe(want);
       next.set(area ?? "", want);
     }
+  });
+
+  it("every code is complete for the panel: a plain title of at most 6 words, a cause, a fix, a family", () => {
+    for (const c of ERROR_CODES) {
+      expect(c.title.split(/\s+/).length, c.code).toBeLessThanOrEqual(6);
+      expect(c.title, c.code).not.toMatch(/\bRPC\b|nonce|DVF-/i);
+      expect(c.meaning.length, c.code).toBeGreaterThan(10);
+      expect(c.action.length, c.code).toBeGreaterThan(10);
+      expect(ErrorFamily.options, c.code).toContain(c.family);
+      if (c.fixIn !== null) expect(ErrorFix.options, c.code).toContain(c.fixIn);
+    }
+    // Every family has at least one code, so no icon is dead.
+    expect(new Set(ERROR_CODES.map((c) => c.family))).toEqual(new Set(ErrorFamily.options));
+  });
+
+  it("families follow what the owner sees: a node's limit is a rate limit, a refused key is access", () => {
+    expect(errorCodeInfo("DVF-RPC-001").family).toBe("rate_limit");
+    expect(errorCodeInfo("DVF-PRV-001").family).toBe("rate_limit");
+    expect(errorCodeInfo("DVF-RPC-002")).toMatchObject({ family: "access", fixIn: "rpc" });
+    expect(errorCodeInfo("DVF-BUY-001")).toMatchObject({ family: "route", fixIn: "basket" });
+    expect(errorCodeInfo("DVF-BRG-003")).toMatchObject({ family: "access", fixIn: "cross_chain" });
+    expect(errorCodeInfo("DVF-GEN-000")).toMatchObject({ family: "unknown", fixIn: null });
   });
 
   it("an unknown code reads as DVF-GEN-000", () => {

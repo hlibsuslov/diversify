@@ -75,7 +75,8 @@ describe("tool errors carry the public code", () => {
     expect(res.isError).toBe(true);
     const error = (res.structuredContent as { error: Record<string, unknown> }).error;
     expect(error).toMatchObject({ code: "vault_locked", dvfCode: "DVF-TX-001", retryable: true, nextAction: "Ask the owner to unlock it." });
-    expect(textOf(res)).toMatch(/\nDVF-TX-001 \([^)]+\): /);
+    expect(textOf(res)).toMatch(/^Key vault is locked: /);
+    expect(textOf(res)).toMatch(/\nWhat to do: [^\n]+ \(DVF-TX-001\)/);
   });
 
   it("a failure between this server and the API gets no DVF code (they name the chain's RPC)", async () => {

@@ -96,11 +96,13 @@ export function errorResult(
   },
 ): CallToolResult {
   const dvf = error.dvfCode ? errorCodeInfo(error.dvfCode) : null;
-  const meaning = dvf ? `\n${dvf.code} (${dvf.title}): ${dvf.action}` : "";
+  // The plain title leads; the code follows it, for the owner to look up.
+  const lead = dvf ? `${dvf.title}: ` : "";
+  const meaning = dvf ? `\nWhat to do: ${dvf.action} (${dvf.code})` : "";
   const next = error.nextAction ? `\nNext: ${error.nextAction}` : "";
   return {
     isError: true,
-    content: [{ type: "text", text: withUntrustedNote(`${message}${meaning}${next}`) }],
+    content: [{ type: "text", text: withUntrustedNote(`${lead}${message}${meaning}${next}`) }],
     structuredContent: {
       error: {
         code: error.code,

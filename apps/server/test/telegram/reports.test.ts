@@ -249,7 +249,7 @@ describe("reports", () => {
     h.app.bus.log("info", "executor.skipped", "liquidity below the minimum", { executionId: b!.id, strategyId: b!.strategyId });
     await h.bot.flushBursts();
     expect(lastSent().text).toContain("Buy skipped");
-    expect(lastSent().text).toContain("(skipped): DVF-BUY-009 · liquidity below the minimum");
+    expect(lastSent().text).toContain("(skipped): Not enough liquidity: liquidity below the minimum (DVF-BUY-009)");
     expect(lastSent().params.disable_notification).toBe(true);
     expect(textsSince(sent)).toHaveLength(2);
 
@@ -271,7 +271,7 @@ describe("reports", () => {
     h.app.store.updateExecution(a!.id, { status: "failed", error: "fetch failed at https://rpc.example/v2/SECRETPATH?api-key=SECRETQ" });
     h.app.bus.log("error", "executor.failed", "fetch failed", { executionId: a!.id, strategyId: a!.strategyId });
     await h.bot.flushBursts();
-    expect(lastSent().text).toContain("DVF-RPC-003 · fetch failed at rpc.example");
+    expect(lastSent().text).toContain("Network node unreachable: fetch failed at rpc.example (DVF-RPC-003)");
     expect(lastSent().text).not.toContain("SECRET");
     // The API reads it redacted too; what is stored is left as it is.
     const res = await h.call<{ items: { id: string; error: string | null; dvfCode?: string | null }[] }>("GET", "/api/executions?limit=50");

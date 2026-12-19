@@ -16,7 +16,7 @@ import {
   errorCodeInfo,
 } from "@diversify/shared";
 import { z } from "zod";
-import { safeText, units, untrusted, usd } from "./format.ts";
+import { errorLabel, safeText, units, untrusted, usd } from "./format.ts";
 import { READ_ONLY, ToolError, defineTool, idField, limitField, type Tool } from "./toolkit.ts";
 
 /** What the panel shows about errors, a strategy's next split, a batch's money path and a basket's edits. All read-only. */
@@ -24,7 +24,7 @@ import { READ_ONLY, ToolError, defineTool, idField, limitField, type Tool } from
 const pct = (bps: number | null) => (bps === null ? "n/a" : `${(bps / 100).toFixed(2)}%`);
 
 export function errorCodeText(info: ErrorCodeInfo): string {
-  return `${info.code} ${info.title} (${info.kind}, ${info.stage}${info.retryable ? ", the engine retries by itself" : ""}): ${info.meaning} What to do: ${info.action}`;
+  return `${info.title} (${info.code}; ${info.kind}, ${info.stage}${info.retryable ? ", the engine retries by itself" : ""}): ${info.meaning} What to do: ${info.action}`;
 }
 
 const TraceLegView = z.object({
@@ -208,7 +208,7 @@ export function viewTools(): Tool[] {
             const info = l.assetOut === null ? null : lookup(b.chain, l.assetOut);
             const atLeast = l.outMeasured === false || l.delivery.measured === false ? "at least " : "";
             const out = l.actualOut ? `${atLeast}${units(l.actualOut, info)}` : (info?.symbol ?? l.assetOut ?? "n/a");
-            const err = l.error ? ` | error ${l.dvfCode ? `${l.dvfCode}: ` : ""}${untrusted(l.error, 160)}` : "";
+            const err = l.error ? ` | error ${l.dvfCode ? `${errorLabel(l.dvfCode)}: ` : ""}${untrusted(l.error, 160)}` : "";
             const where = `${l.delivery.state}${l.delivery.address ? ` to ${l.delivery.address}` : ""}`;
             return `- ${l.executionId} ${l.status}${l.mode === "paper" ? " (paper)" : ""}: ${units(l.amountIn, lookup(b.chain, l.assetIn))} -> ${out} | fee ${usd(l.feeUsd)}${l.txHash ? ` | tx ${l.txHash}` : ""} | ${where}${err}`;
           }),
