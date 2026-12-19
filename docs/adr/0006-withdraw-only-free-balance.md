@@ -19,10 +19,11 @@ money out of the wallet while their credits stayed open. Their next batch or lan
 ## Decision
 
 1. `POST /api/withdraw` sends at most the asset's free amount (`walletResiduals`: balance less open credits, open buys and
-   withdrawals, and lane claims), read inside the wallet's turn (`walletTurn`), like convert and funding. Open operations are read
+   withdrawals, unresolved withdrawals, and every open bridge's claim), read inside the wallet's turn (`walletTurn`), like convert and funding. Open operations are read
    before and after the balances and counted at the larger, so one that settles during the read never inflates the free amount. A
    withdrawal pays its network fee in the chain's coin, out of the free coin (`transferFeeReserve`: for the coin what the engine
-   keeps when it sends it, `nativeFeeReserve`; for a token its transfer's fee with the same margin). A token's withdrawal whose fee
+   keeps when it sends it, `nativeFeeReserve`; for a token its transfer's fee with the same margin, Solana including the recipient
+   token account's rent when the transfer opens it). A token's withdrawal whose fee
    the free coin can't pay: 409 `fee_not_free`. A token the engine never saw on the wallet is read too (all of it is free). Over the free amount: 409
    `committed_funds` with the free amount. More than the balance outside open operations: 409 `not_available`. Retrying a failed
    withdrawal or manual buy checks it again: by then a strategy may own that money.
@@ -43,12 +44,18 @@ money out of the wallet while their credits stayed open. Their next batch or lan
    the last credit that was taken comes back as one credit (`withdraw-return:<execution>`). Retrying such a withdrawal is refused
    (409 `committed_returned`): a new one asks for the password again. Every return is audited as `withdraw.returned` in the same
    write. A token withdrawal's fee coin comes back the same way (`withdraw-fee-change:` / `withdraw-fee-return:`), unless its
-   transfer reached the chain (a revert pays the fee): then it is kept as spent (`batch_id = withdraw-fee:<execution>`).
+   transfer reached the chain (a revert pays the fee): then it is kept as spent (`batch_id = withdraw-fee:<execution>`). Strategies'
+   coin pays the fee reserve, not the fee: once the transaction is mined, what was kept beyond the fee paid (`feeNative`), up to
+   what they paid (`params.feeTake`), goes back to them once (`withdraw-fee-refund:<execution>`).
 8. A withdrawal that ended unconfirmed while its transfer may have gone (given up as expired, or landed but not confirmed) keeps
    its credits taken **and its whole amount reserved**: `flyingOn` counts it as in flight, so it is neither the strategies' nor free,
-   not even with the password, and the strategy is not archived. Reconciliation lists it with the uncertain buys; once the owner
-   verified on an explorer that the transfer never landed, the repair (`expiredVerified`) returns the credits once through
-   `settleUnspent`.
+   not even with the password, not to fundings or one-time runs, and the strategy is not archived; the part of its fee strategies'
+   coin paid is reserved too. Reconciliation lists it with the uncertain buys; the owner checks it on an explorer and repairs it:
+   `expiredVerified` (nothing was sent, also for a contract wallet's withdrawal whose first transaction landed) returns the
+   credits once through `settleUnspent`; `sentVerified` keeps them taken (`withdraw-sent:<execution>`) and ends the hold.
+9. One function says what is free: `walletResiduals` (`api/residuals.ts`). Withdrawals, convert, transfer requests, bridges
+   (unclamped, so an over-claimed wallet stays short), fundings and one-time runs (`fundingSources`, less the gas reserve) all read
+   it, so what counts as claimed can't drift between them.
 5. Such a withdrawal is all or nothing and real only: a withdrawal of the chain's coin that can't pay its fee beside the full
    amount fails before signing (the engine otherwise sends "the balance minus the fee"), and so does one whose execution would be
    a paper fill (live trading turned off since it was queued); its money goes back.
@@ -69,7 +76,8 @@ money out of the wallet while their credits stayed open. Their next batch or lan
   the wallet's balance. Unchanged.
 - **Manual bridges** read `freeBalance`, and every open bridge (manual or lane) counts as claimed on its source wallet from its
   approval until its burn is mined (`lane-claims.ts`), so a withdrawal never sees a manual bridge's money as free. The bridge's
-  own free check (approval, and again before the first signature) runs in the wallet's turn, like a withdrawal's.
+  own free check (approval, and again before the first signature) runs in the wallet's turn, like a withdrawal's; a read that
+  hangs gives the turn back after 60 s (nothing approved or signed, the operation waits and checks again).
 - **Transfer requests** also need every transfer's network fee in free coin, beside any coin sent (409 `fee_not_free`).
 - **MCP**: has no withdrawal or buy tool that moves money (read-only views); unchanged.
 
