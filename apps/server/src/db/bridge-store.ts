@@ -415,7 +415,7 @@ export function publicBridgeOp(op: BridgeOpRow): BridgeOp {
     destTxHash: op.destTxHash,
     buyExecutionId: op.buyExecutionId,
     deadlineAt: op.deadlineAt,
-    note: op.note,
+    note: op.note === null ? null : redactSecrets(op.note),
     error: op.error === null ? null : redactSecrets(op.error),
     // Waiting for the owner is the operation's state, whatever its last error says.
     dvfCode: op.state === "RECOVERY_REQUIRED" ? "DVF-BRG-005" : errorCodeOf(op.error, null, "transfer"),

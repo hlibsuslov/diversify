@@ -13,7 +13,7 @@ import { availableActions, ExecutionActions, type RowAction } from "./execution-
 import { BatchProgressLine, showsProgress } from "./batch-progress-line";
 import { ErrorGroups, ErrorNotice } from "@/features/help/error-notice";
 import { FeedRow } from "./feed-row";
-import { legOccurrences } from "./trace-panel";
+import { ended, legOccurrences } from "./trace-panel";
 import { executionLook, FeedLine, GlyphMark, PartyName, SignedAmount, StatusTag, TokenMark, TokenPairMark, healthLook, useSymbol } from "./feed-parts";
 
 interface Props {
@@ -128,7 +128,10 @@ function BatchAssets({ batch, onAction }: { batch: BatchSummary; onAction: (ex: 
   return (
     <div className="flex flex-col gap-2">
       {/* The same failure on several assets reads once, with a count. */}
-      <ErrorGroups items={legOccurrences(legs)} />
+      <ErrorGroups
+        items={legOccurrences(legs)}
+        over={legs.every((l) => !l.execution.error || ended(l.execution.status) || l.execution.status === "confirmed")}
+      />
       <ul aria-label={t("activity.row.assets")} className="-my-1 flex flex-col">
         {legs.map((leg) => (
           <AssetLine key={leg.execution.id} leg={leg} onAction={onAction} withActions={withActions} />
@@ -176,6 +179,7 @@ function AssetLine({ leg, onAction, withActions }: { leg: TraceLeg; onAction: (e
               details={[ex.error]}
               lastAt={ex.updatedAt}
               tone={ex.status === "failed" ? "auto" : "muted"}
+              over={ended(ex.status)}
             />
           )}
         </span>

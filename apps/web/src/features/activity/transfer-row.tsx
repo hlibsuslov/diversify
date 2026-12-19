@@ -134,7 +134,12 @@ export function TransferDetails({ op, lookups, onResolve }: { op: BridgeOp; look
       <Summary amount={line.amount} usd={null} status={line.tags} at={op.createdAt} />
       {reason &&
         (phase === "stopped" || phase === "failed" ? (
-          <ErrorLine text={reason} tone="danger" code={op.dvfCode !== undefined ? op.dvfCode : errorCodeOf(op.error, null, "transfer")} />
+          <ErrorLine
+            text={reason}
+            tone="danger"
+            over={phase === "failed"}
+            code={op.dvfCode !== undefined ? op.dvfCode : errorCodeOf(op.error, null, "transfer")}
+          />
         ) : (
           <p className="break-words text-muted-foreground">{reason}</p>
         ))}

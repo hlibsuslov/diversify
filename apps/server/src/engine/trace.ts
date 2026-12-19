@@ -6,6 +6,7 @@ import {
   legDelivery,
   NATIVE,
   normalizeAsset,
+  redactSecrets,
   toFloat,
   type ActivityTrace,
   type BatchSummary,
@@ -304,10 +305,12 @@ export function summarizeBatch(store: Store, batchId: string, ctx: SummaryContex
     buys: { total: buys.length, confirmed: buys.filter((e) => e.status === "confirmed").length },
     gasTopUp: l.executions.some((e) => e.kind === "gas_topup"),
     delivery,
-    error:
-      all.find((e) => e.status === "failed" && e.error)?.error ??
-      all.find((e) => (e.status === "skipped" || e.status === "cancelled") && e.error)?.error ??
-      null,
+    error: (() => {
+      const text =
+        all.find((e) => e.status === "failed" && e.error)?.error ?? all.find((e) => (e.status === "skipped" || e.status === "cancelled") && e.error)?.error;
+      // Stored as the engine wrote it: redacted on the way out, as a buy's own error is.
+      return text ? redactSecrets(text) : null;
+    })(),
     progress: progressOf(l, ctx, store),
   };
 }

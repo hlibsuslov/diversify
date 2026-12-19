@@ -1,6 +1,6 @@
 import { useRef, useState, type PointerEvent, type ReactNode } from "react";
 import { Link, useLocation } from "react-router";
-import { HandIcon, RotateCwIcon } from "lucide-react";
+import { CircleSlashIcon, HandIcon, RotateCwIcon } from "lucide-react";
 import { errorCodeInfo, groupErrors, UNKNOWN_ERROR_CODE, type ChainKey, type ErrorOccurrence } from "@diversify/shared";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -32,15 +32,32 @@ export interface ErrorNoticeProps {
   variant?: "inline" | "icon" | "block";
   /** muted: the thing did not fail (it waits); the title is quiet whatever the code. */
   tone?: "auto" | "muted";
+  /** The attempt has ended (failed, skipped, cancelled): nothing retries it, whatever its kind. */
+  over?: boolean;
   className?: string;
 }
+
+/** What the engine does about it: tries again, has given this attempt up, or waits for the owner. */
+type Next = "retries" | "over" | "needsYou";
+export const nextOf = (retryable: boolean, over: boolean): Next => (!retryable ? "needsYou" : over ? "over" : "retries");
 
 /**
  * One failure as the owner reads it: an icon for the kind of trouble and a plain title. Hover (or tap, or focus) shows the cause
  * and whether the engine retries by itself; Details opens what happened, what comes next, how to fix it and the original message,
  * the code last (docs/design/error-display.md).
  */
-export function ErrorNotice({ code, details = [], count = 1, chains = [], firstAt, lastAt, variant = "inline", tone = "auto", className }: ErrorNoticeProps) {
+export function ErrorNotice({
+  code,
+  details = [],
+  count = 1,
+  chains = [],
+  firstAt,
+  lastAt,
+  variant = "inline",
+  tone = "auto",
+  over = false,
+  className,
+}: ErrorNoticeProps) {
   const t = useT();
   const { locale } = useLocale();
   const info = errorCodeInfo(code);
@@ -52,7 +69,10 @@ export function ErrorNotice({ code, details = [], count = 1, chains = [], firstA
 
   const [open, setOpen] = useState(false);
   const [sheet, setSheet] = useState(false);
+  const next = nextOf(info.retryable, over);
   const hovering = useRef(false);
+  // Opened by the pointer resting on it: closing must not move the focus to the trigger either.
+  const byHover = useRef(false);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const later = (fn: () => void, ms: number) => {
     clearTimeout(timer.current);
@@ -62,7 +82,10 @@ export function ErrorNotice({ code, details = [], count = 1, chains = [], firstA
   const enter = (e: PointerEvent) => {
     if (e.pointerType !== "mouse") return;
     hovering.current = true;
-    later(() => setOpen(true), OPEN_DELAY_MS);
+    later(() => {
+      byHover.current = true;
+      setOpen(true);
+    }, OPEN_DELAY_MS);
   };
   const leave = (e: PointerEvent) => {
     if (e.pointerType !== "mouse") return;
@@ -80,10 +103,11 @@ export function ErrorNotice({ code, details = [], count = 1, chains = [], firstA
     <>
       <Popover
         open={open}
-        onOpenChange={(next) => {
-          if (!next && hovering.current) return;
+        onOpenChange={(value) => {
+          if (!value && hovering.current) return;
           clearTimeout(timer.current);
-          setOpen(next);
+          if (value) byHover.current = false;
+          setOpen(value);
         }}
       >
         <PopoverTrigger asChild>
@@ -131,6 +155,10 @@ export function ErrorNotice({ code, details = [], count = 1, chains = [], firstA
           onOpenAutoFocus={(e) => {
             if (hovering.current) e.preventDefault();
           }}
+          onCloseAutoFocus={(e) => {
+            if (byHover.current) e.preventDefault();
+            byHover.current = false;
+          }}
           // Escape closes it even while the pointer rests on the trigger.
           onEscapeKeyDown={() => {
             hovering.current = false;
@@ -143,7 +171,7 @@ export function ErrorNotice({ code, details = [], count = 1, chains = [], firstA
           </p>
           <p className="text-muted-foreground">{text.meaning}</p>
           <div className="flex items-center justify-between gap-2">
-            <Retries retryable={info.retryable} />
+            <Retries next={next} />
             <Button
               variant="link"
               size="xs"
@@ -163,6 +191,7 @@ export function ErrorNotice({ code, details = [], count = 1, chains = [], firstA
         open={sheet}
         onOpenChange={setSheet}
         code={info.code}
+        next={next}
         details={details}
         count={count}
         chains={chains}
@@ -173,13 +202,19 @@ export function ErrorNotice({ code, details = [], count = 1, chains = [], firstA
   );
 }
 
-function Retries({ retryable }: { retryable: boolean }) {
+const NEXT = {
+  retries: { icon: RotateCwIcon, label: "help.errors.retries", text: "help.errors.nextRetry" },
+  over: { icon: CircleSlashIcon, label: "help.errors.over", text: "help.errors.nextOver" },
+  needsYou: { icon: HandIcon, label: "help.errors.needsYou", text: "help.errors.nextWait" },
+} as const;
+
+function Retries({ next }: { next: Next }) {
   const t = useT();
-  const Icon = retryable ? RotateCwIcon : HandIcon;
+  const Icon = NEXT[next].icon;
   return (
-    <span className={cn("inline-flex items-center gap-1 text-xs", retryable ? "text-muted-foreground" : "font-medium text-foreground")}>
+    <span className={cn("inline-flex items-center gap-1 text-xs", next === "needsYou" ? "font-medium text-foreground" : "text-muted-foreground")}>
       <Icon className="size-3" aria-hidden="true" />
-      {t(retryable ? "help.errors.retries" : "help.errors.needsYou")}
+      {t(NEXT[next].label)}
     </span>
   );
 }
@@ -198,6 +233,7 @@ function ErrorDetails({
   open,
   onOpenChange,
   code,
+  next,
   details,
   count,
   chains,
@@ -207,6 +243,7 @@ function ErrorDetails({
   open: boolean;
   onOpenChange: (open: boolean) => void;
   code: string;
+  next: Next;
   details: readonly string[];
   count: number;
   chains: readonly ChainKey[];
@@ -241,8 +278,8 @@ function ErrorDetails({
       <Part title={t("help.errors.happened")}>{text.meaning}</Part>
       <Part title={t("help.errors.next")}>
         <span className="flex flex-col gap-1">
-          <Retries retryable={info.retryable} />
-          {t(info.retryable ? "help.errors.nextRetry" : "help.errors.nextWait")}
+          <Retries next={next} />
+          {t(NEXT[next].text)}
         </span>
       </Part>
       <Part title={t("help.errors.fix")}>
@@ -292,7 +329,18 @@ function ErrorDetails({
  * Repeated failures shown once each: icon, title, how many times and on which chains (docs/design/error-display.md, "Grouping").
  * At most `limit` groups, then "+N more".
  */
-export function ErrorGroups({ items, limit = 3, className }: { items: readonly ErrorOccurrence<ChainKey>[]; limit?: number; className?: string }) {
+export function ErrorGroups({
+  items,
+  limit = 3,
+  over = false,
+  className,
+}: {
+  items: readonly ErrorOccurrence<ChainKey>[];
+  limit?: number;
+  /** Every attempt behind them has ended. */
+  over?: boolean;
+  className?: string;
+}) {
   const t = useT();
   const groups = groupErrors(items);
   if (groups.length === 0) return null;
@@ -302,7 +350,7 @@ export function ErrorGroups({ items, limit = 3, className }: { items: readonly E
     <ul className={cn("flex flex-col gap-1 text-sm", className)} data-testid="error-groups">
       {shown.map((g) => (
         <li key={g.code} className="min-w-0">
-          <ErrorNotice code={g.code} details={g.details} count={g.count} chains={g.chains} firstAt={g.firstAt} lastAt={g.lastAt} />
+          <ErrorNotice code={g.code} details={g.details} count={g.count} chains={g.chains} firstAt={g.firstAt} lastAt={g.lastAt} over={over} />
         </li>
       ))}
       {rest > 0 && <li className="text-xs text-muted-foreground">{t("help.errors.more", { n: rest })}</li>}

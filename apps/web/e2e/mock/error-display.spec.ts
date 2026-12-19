@@ -13,9 +13,17 @@ test("an open batch groups the same failure once, with a count; hover explains i
   const noRoute = groups.locator('[data-code="DVF-BUY-001"]');
   await expect(noRoute).toContainText("No route for this token");
   await expect(noRoute).toContainText("×2");
-  await expect(groups.locator('[data-code="DVF-RPC-001"]')).toContainText("Network node is busy");
+  const busy = groups.locator('[data-code="DVF-RPC-001"]');
+  await expect(busy).toContainText("Network node is busy");
   // The code itself is not on the row.
   await expect(groups).not.toContainText("DVF-");
+
+  // A kind that usually retries, on a buy that has failed: it says it stopped. Leaving closes it without taking the focus.
+  await busy.hover();
+  await expect(page.getByTestId("error-popover")).toContainText(t("help.errors.over"));
+  await page.mouse.move(0, 0);
+  await expect(page.getByTestId("error-popover")).toBeHidden();
+  await expect(busy).not.toBeFocused();
 
   await noRoute.hover();
   const popover = page.getByTestId("error-popover");

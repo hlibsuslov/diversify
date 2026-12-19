@@ -8,7 +8,7 @@ import { MemoryRouter } from "react-router";
 import { describe, expect, it } from "vitest";
 import { ERROR_CODES, ErrorFamily, ErrorFix } from "@diversify/shared";
 import { FAMILY_ICON, FIX_ROUTE } from "../src/features/help/error-look.ts";
-import { ErrorGroups, ErrorNotice } from "../src/features/help/error-notice.tsx";
+import { ErrorGroups, ErrorNotice, nextOf } from "../src/features/help/error-notice.tsx";
 import { I18nProvider } from "../src/lib/i18n/provider.tsx";
 
 const render = (node: ReturnType<typeof createElement>) => renderToStaticMarkup(createElement(MemoryRouter, null, createElement(I18nProvider, null, node)));
@@ -67,5 +67,14 @@ describe("ErrorGroups", () => {
 
   it("renders nothing without a coded failure", () => {
     expect(render(createElement(ErrorGroups, { items: [{ code: null }] }))).toBe("");
+  });
+});
+
+describe("what comes next", () => {
+  it("a retried kind of failure on an attempt that has ended has stopped; one that needs the owner always does", () => {
+    expect(nextOf(true, false)).toBe("retries");
+    expect(nextOf(true, true)).toBe("over");
+    expect(nextOf(false, false)).toBe("needsYou");
+    expect(nextOf(false, true)).toBe("needsYou");
   });
 });

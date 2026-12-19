@@ -3808,6 +3808,8 @@ export const en = {
       happened: "What happened",
       next: "What happens next",
       nextRetry: "The engine tries again by itself.",
+      over: "Stopped",
+      nextOver: "This attempt has ended; the next one starts afresh.",
       nextWait: "It won't clear by itself: it needs a change from you.",
       fix: "How to fix",
       where: "Where",

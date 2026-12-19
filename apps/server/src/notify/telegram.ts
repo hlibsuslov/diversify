@@ -136,15 +136,15 @@ export interface TelegramOptions {
 }
 
 /**
- * A failure's text led by its plain title and closed by its public code ("No route for this token: … (DVF-BUY-001)"), so the
- * owner reads what happened first and can still look the code up. An unrecognised one stays as it was: DVF-GEN-000 would only
+ * A failure's text led by its plain title and its public code ("No route for this token (DVF-BUY-001): …"), so the owner reads
+ * what happened first and can still look the code up; the code comes before the text, which a short line may cut. An unrecognised one stays as it was: DVF-GEN-000 would only
  * make the line longer.
  */
 function coded(stored: string, hint: string | null = null, area: "buy" | "transfer" = "buy"): string {
   // Redacted here whatever was stored: a message leaves the server.
   const text = redactSecrets(stored);
   const code = errorCodeOf(text, hint, area);
-  return code && code !== UNKNOWN_ERROR_CODE ? `${errorCodeInfo(code).title}: ${text} (${code})` : text;
+  return code && code !== UNKNOWN_ERROR_CODE ? `${errorCodeInfo(code).title} (${code}): ${text}` : text;
 }
 
 export class TelegramApiError extends Error {

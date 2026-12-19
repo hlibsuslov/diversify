@@ -93,12 +93,12 @@ to three distinct original messages. Sorted by count, then the latest. A group o
 ### Elsewhere
 
 - Network health tooltip: the node's error as its plain title.
-- Telegram and MCP: the plain title first, then the message, the code last: `No route for this token: … (DVF-BUY-001)`.
+- Telegram and MCP: the plain title first, then the code, then the message: `No route for this token (DVF-BUY-001): …` (a short line may cut the message, never the code).
 - Server: chain status carries `lastErrorCode`; every stored or returned error is already redacted and coded on read
   (`store.ts`, `bridge-store.ts`).
 
 ## Risks
 
-- A hover-only popover hides the cause from touch and keyboard: the trigger is a button (tap and focus open it too).
+- A hover-only popover hides the cause from touch and keyboard: the trigger is a button: a tap, a click or Enter opens it too.
 - Rows inside a row's own button (the batch progress line) can't hold another button: grouping lives in the opened batch.
 - Titles changed to plain words; codes keep their meaning, so links and reports stay valid.

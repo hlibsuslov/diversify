@@ -79,7 +79,10 @@ test("transfers: a stopped one says why and offers Resolve; the others do not", 
   const why = stuck.locator('[data-code="DVF-BRG-005"]');
   await expect(why).toContainText("Transfer needs recovery");
   await why.click();
-  await page.getByTestId("error-popover").getByRole("button", { name: t("help.errors.details") }).click();
+  await page
+    .getByTestId("error-popover")
+    .getByRole("button", { name: t("help.errors.details") })
+    .click();
   const dialog = page.getByRole("dialog");
   await dialog.getByText(t("help.errors.original")).click();
   await expect(dialog.getByText("Relay reported the order failed and no refund was found by the deadline")).toBeVisible();

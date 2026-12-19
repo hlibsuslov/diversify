@@ -89,7 +89,7 @@ not read it.
 - Panel (superseded by `docs/design/error-display.md`, #96: an icon and a plain title lead, the code is last in the details): the code is shown as a small monospace chip next to the error text, linking to `/help/errors#<code>`. The help page
   lists every code with its title, what it means and what to do (English from the catalog, Ukrainian from
   `apps/web/src/features/help/error-code-text.ts`).
-- Telegram: failure lines read `DVF-BUY-001 · <reason>` (since #96: `<plain title>: <reason> (DVF-BUY-001)`) (failed buys, failed or stuck transfers, a chain's error in the
+- Telegram: failure lines read `DVF-BUY-001 · <reason>` (since #96: `<plain title> (DVF-BUY-001): <reason>`) (failed buys, failed or stuck transfers, a chain's error in the
   status). `DVF-GEN-000` is left out there: it would only make the line longer. Only the text changes; no flow, button or command.
 - MCP: execution lines and batch preview legs carry the code; a failed tool call's error keeps its HTTP code and adds nothing
   new here.

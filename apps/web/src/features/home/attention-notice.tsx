@@ -36,7 +36,7 @@ export function AttentionNotice({ failed24h }: { failed24h: number }) {
       aria-label={text}
       tone="warning"
       title={text}
-      detail={<ErrorGroups items={occurrences} className="mt-1" />}
+      detail={<ErrorGroups items={occurrences} over className="mt-1" />}
       actions={
         <>
           <Button asChild variant="link">

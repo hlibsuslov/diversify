@@ -24,7 +24,7 @@ export function redactSecrets(text: string): string {
       .replace(/(?<!\d)(\d{5,}):[A-Za-z0-9_-]{30,}/g, "$1:[redacted]")
       .replace(/\b(bearer)\s+[A-Za-z0-9._~+/=-]+/gi, "$1 [redacted]")
       .replace(/\b(x-api-key|api[-_]?key|x-access-token)(\s*:\s*)[^\s,;"'}]+/gi, "$1$2[redacted]")
-      .replace(/"(api[-_]?key|apikey|access[-_]?token|token|secret|password|auth)"(\s*:\s*)"[^"]*"/gi, '"$1"$2"[redacted]"')
+      .replace(/"((?:x-)?api[-_]?key|apikey|(?:x-)?access[-_]?token|token|secret|password|auth)"(\s*:\s*)"[^"]*"/gi, '"$1"$2"[redacted]"')
       .replace(/\b(api[-_]?key|apikey|access[-_]?token|token|key|secret|password|auth)=([^&\s"']+)/gi, "$1=[redacted]")
   );
 }

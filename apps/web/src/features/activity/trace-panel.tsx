@@ -111,6 +111,9 @@ export function TraceSteps({ trace, lookups, onAction }: { trace: ActivityTrace;
   );
 }
 
+/** A transaction that will not be tried again as it is: its error describes an attempt that is over. */
+export const ended = (status: Execution["status"]) => status === "failed" || status === "skipped" || status === "cancelled";
+
 /** A batch's failed or waiting legs as error occurrences: code, time, original text (the batch's row already names its chain). */
 export function legOccurrences(legs: readonly TraceLeg[]) {
   return legs
@@ -332,6 +335,7 @@ function LegRow({ leg, onAction }: { leg: TraceLeg; onAction: OnAction | undefin
                 details={[ex.error]}
                 lastAt={ex.updatedAt}
                 tone={ex.status === "failed" ? "auto" : "muted"}
+                over={ended(ex.status)}
               />
             )}
           </span>

@@ -11,6 +11,7 @@ import {
   UNKNOWN_ERROR_CODE,
 } from "@diversify/shared";
 import { errorMessage } from "../src/chains/registry.ts";
+import { publicBridgeOp, type BridgeOpRow } from "../src/db/bridge-store.ts";
 import { JupiterError } from "../src/chains/solana/jupiter.ts";
 import { KyberApiError } from "../src/chains/evm/kyber-api.ts";
 import { RelayError } from "../src/chains/relay/client.ts";
@@ -234,6 +235,8 @@ describe("review fixes", () => {
       "x-api-key: SECRETHEADER refused",
       'body {"apiKey":"SECRETJSON","x":1}',
       'body {"api_key": "SECRETJSON2"}',
+      'headers {"x-api-key":"SECRETXJSON"}',
+      'headers {"X-Access-Token": "SECRETXTOKEN"}',
       "GET /v1?auth=SECRETAUTH&x=1",
       "password=SECRETPW",
     ];
@@ -258,5 +261,21 @@ describe("review fixes", () => {
 
   it("Anchor's Error Number 6001 is slippage", () => {
     expect(codeOf("Program log: AnchorError occurred. Error Number: 6001. Error Message: slippage.")).toBe("DVF-BUY-004");
+  });
+});
+
+describe("a transfer's public view", () => {
+  it("redacts its note as well as its error: both reach the panel, Telegram and MCP", () => {
+    const op = {
+      plan: { lane: null },
+      sourceTxs: [],
+      destTxs: [],
+      state: "FAILED",
+      note: "Refund looked up at https://rpc.example/v2/SECRETNOTE?api-key=SECRETQ",
+      error: "fetch failed at https://rpc.example/v2/SECRETERR",
+    } as unknown as BridgeOpRow;
+    const view = publicBridgeOp(op);
+    expect(view.note).not.toMatch(/SECRET/);
+    expect(view.error).not.toMatch(/SECRET/);
   });
 });

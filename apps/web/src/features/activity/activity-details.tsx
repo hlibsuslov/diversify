@@ -17,7 +17,7 @@ import { useSingleLine } from "./activity-row";
 import { DepositSplitView } from "./deposit-split";
 import { availableActions, type RowAction } from "./execution-actions";
 import { healthLook, PartyMark, PartyName, StatusTag, useSymbol } from "./feed-parts";
-import { TraceSteps } from "./trace-panel";
+import { ended, TraceSteps } from "./trace-panel";
 
 type OnAction = (ex: Execution, action: RowAction) => void;
 
@@ -107,8 +107,8 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
 }
 
 /** A failure in plain words: its kind's icon, title and cause; the original text and the code wait in its details. */
-export function ErrorLine({ text, tone, code }: { text: string; tone: "danger" | "muted"; code?: string | null }) {
-  return <ErrorNotice code={code} details={[text]} variant="block" tone={tone === "muted" ? "muted" : "auto"} />;
+export function ErrorLine({ text, tone, code, over = false }: { text: string; tone: "danger" | "muted"; code?: string | null; over?: boolean }) {
+  return <ErrorNotice code={code} details={[text]} variant="block" tone={tone === "muted" ? "muted" : "auto"} over={over} />;
 }
 
 const TX_LABEL: Record<TxRef["kind"], MessageKey> = {
@@ -290,6 +290,7 @@ export function EntryDetails({ item, lookups, onAction }: { item: Exclude<FeedIt
         <ErrorLine
           text={ex.error}
           tone={ex.status === "failed" ? "danger" : "muted"}
+          over={ended(ex.status)}
           code={ex.dvfCode !== undefined ? ex.dvfCode : errorCodeOf(ex.error, ex.errorCode)}
         />
       )}
