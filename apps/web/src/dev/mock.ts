@@ -547,8 +547,10 @@ route("POST", "/withdraw", ({ body }) => {
     if (!confirm.password || confirm.password === "wrong") throw new MockHttpError(401, "bad_password", "That password is not correct.");
   }
   // Same as the server (ADR 0006): only the free balance, unless the owner takes strategies' money with the master password (live).
+  // The chain's coin pays its own fee: what is kept for it is not free either.
   const freeRow = walletResiduals(w).assets.find((a) => a.asset === body.asset);
-  const free = freeRow && BigInt(freeRow.free) > 0n ? BigInt(freeRow.free) : 0n;
+  const freeRaw = (freeRow ? BigInt(freeRow.free) : 0n) - (body.asset === NATIVE ? mockEstimate(w, NATIVE).keep : 0n);
+  const free = freeRaw > 0n ? freeRaw : 0n;
   if (BigInt(body.amount) > free) {
     const spend = body.spendCommitted as { password?: string } | undefined;
     if (!spend) throw new MockHttpError(409, "committed_funds", `Only ${free} (base units) is free on this wallet; the rest is credited to strategies`);

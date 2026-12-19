@@ -8,13 +8,14 @@ import { buildServer } from "../src/api/http.ts";
 import { createApp, type App } from "../src/app.ts";
 import { MOCK_TOKENS } from "../src/chains/mock/driver.ts";
 import { loadConfig } from "../src/config.ts";
+import { archiveStrategy } from "../src/engine/lifecycle.ts";
 import { reconcileStrategy } from "../src/engine/reconcile.ts";
 
 // ADR 0006: a withdrawal takes only a wallet's free balance; money credited to strategies or owed to lanes needs the owner's
 // session, the master password and an explicit confirmation, and goes back to the strategies if nothing was sent.
 
 const E18 = 10n ** 18n;
-const [mUSD, mBTC] = MOCK_TOKENS.map((t) => t.address) as [string, string];
+const [mUSD, mBTC, mETH] = MOCK_TOKENS.map((t) => t.address) as [string, string, string];
 const PASSWORD = "correct horse battery staple";
 const COLD = "0x1111111111111111111111111111111111111111";
 const USD = (n: number) => BigInt(Math.round(n * 1_000_000));
@@ -188,13 +189,50 @@ describe("POST /api/withdraw takes only the free balance", () => {
   it("the chain's coin: never sent as 'the balance minus the fee' when it took committed money; it fails and the money goes back", async () => {
     live();
     app.store.addCredit({ id: "c-coin", strategyId: s.id, walletId: w.id, depositId: null, asset: NATIVE, amount: (E18 / 2n).toString() });
-    const res = await call<Execution>("POST", "/api/withdraw", { ...body(E18), asset: NATIVE, spendCommitted: { password: PASSWORD } });
+    // As much as the fee leaves now; by the time it is signed the network fee has risen.
+    const res = await call<Execution>("POST", "/api/withdraw", { ...body((E18 * 99n) / 100n), asset: NATIVE, spendCommitted: { password: PASSWORD } });
     expect(res.status, JSON.stringify(res.body)).toBe(200);
     expect(app.store.openCredits(s.id).some((c) => c.id === "c-coin")).toBe(false);
+    const fee = E18 / 50n;
+    vi.spyOn(app.chains.mock, "estimateTransferFee").mockResolvedValue({ fee, maxFee: fee } as never);
     const done = await app.executor.drive(res.body.id);
     expect(done.status).toBe("failed");
     expect(done.txs).toHaveLength(0);
     expect(app.store.openCredits(s.id).some((c) => c.id === "c-coin")).toBe(true);
+  });
+
+  it("retrying a failed withdrawal checks the free balance again: its money may be a strategy's by now", async () => {
+    const res = await call<Execution>("POST", "/api/withdraw", body(USD(4)));
+    app.store.updateExecution(res.body.id, { status: "failed", error: "rate limited" });
+    // Meanwhile the owner funded the strategy from the wallet's free money.
+    app.store.addCredit({ id: "c-funded", strategyId: s.id, walletId: w.id, depositId: null, asset: mUSD, amount: USD(2).toString() });
+    const retry = await call<Err>("POST", `/api/executions/${res.body.id}/retry`);
+    expect(retry.status).toBe(409);
+    expect(retry.body.error).toBe("committed_funds");
+    expect(app.store.getExecution(res.body.id)?.status).toBe("failed");
+  });
+
+  it("a token no strategy or deposit ever touched: its whole balance is free, as before", async () => {
+    app.chains.mock.injectDeposit(w.address, mETH, E18);
+    expect((await call("POST", "/api/withdraw", { ...body(E18), asset: mETH })).status).toBe(200);
+    // The first one is in flight: nothing of it is left, free or credited.
+    expect((await call<Err>("POST", "/api/withdraw", { ...body(1n), asset: mETH })).body.error).toBe("not_available");
+  });
+
+  it("the chain's coin pays its own fee out of the free part: what the fee needs is not strategies' money either", async () => {
+    // 1 ETH on the wallet, 0.9 of it a strategy's: 0.1 is free, and the fee must come out of it.
+    app.store.addCredit({ id: "c-eth", strategyId: s.id, walletId: w.id, depositId: null, asset: NATIVE, amount: ((E18 * 9n) / 10n).toString() });
+    const res = await call<Err>("POST", "/api/withdraw", { ...body(E18 / 10n), asset: NATIVE });
+    expect(res.status).toBe(409);
+    expect(res.body.error).toBe("committed_funds");
+    expect((await call("POST", "/api/withdraw", { ...body(E18 / 20n), asset: NATIVE })).status).toBe(200);
+  });
+
+  it("a strategy whose credits an open withdrawal took is not archived until it settles", async () => {
+    live();
+    await call<Execution>("POST", "/api/withdraw", body(USD(5), { spendCommitted: { password: PASSWORD } }));
+    for (const c of app.store.openCredits(s.id)) app.store.consumeCredits([c.id], `ignored:${c.id}`);
+    expect(() => archiveStrategy(app.store, app.store.getStrategy(s.id)!)).toThrow(/withdrawal/i);
   });
 
   it("a manual buy spends only the free balance too", async () => {

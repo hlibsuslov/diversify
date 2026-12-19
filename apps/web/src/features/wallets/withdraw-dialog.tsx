@@ -290,13 +290,7 @@ function TransferFlow({ wallet, canChange, fromShown, onChange, initialTo, sweep
       : undefined
     : [...own, ...saved].find((d) => sameAddress(d.address, to));
 
-  // What no strategy, open buy or transfer claims, per asset: unknown until read (the server checks it again either way).
   const residuals = useWalletResiduals(wallet.id);
-  const freeOf = (asset: string): bigint | undefined => {
-    if (!residuals.data) return undefined;
-    const free = BigInt(residuals.data.assets.find((a) => a.asset === asset)?.free ?? "0");
-    return free > 0n ? free : 0n;
-  };
 
   const held = balances.data ?? [];
   const tokens = held.filter((b) => b.asset !== NATIVE && b.amount !== "0");
@@ -319,6 +313,16 @@ function TransferFlow({ wallet, canChange, fromShown, onChange, initialTo, sweep
   const estimates = useWithdrawEstimates(wallet.id, assets, dest?.address);
   const estimateOf = (a: string): WithdrawEstimate | undefined => estimates[assets.indexOf(a)]?.data;
   const estimating = (a: string) => estimates[assets.indexOf(a)]?.isPending ?? false;
+  // What no strategy, open buy or transfer claims, per asset: unknown until read (the server checks it again either way). The chain's
+  // coin pays its own fee, so what the engine keeps for it is not free either, as the server counts it.
+  const freeOf = (asset: string): bigint | undefined => {
+    if (!residuals.data) return undefined;
+    let free = BigInt(residuals.data.assets.find((a) => a.asset === asset)?.free ?? "0");
+    const estimate = estimateOf(asset);
+    const b = held.find((x) => x.asset === asset);
+    if (asset === NATIVE && estimate && b) free -= BigInt(b.amount) - BigInt(estimate.max);
+    return free > 0n ? free : 0n;
+  };
 
   const rows: AssetRow[] = listed.map((b) => {
     const selected = selectedAssets.includes(b.asset);

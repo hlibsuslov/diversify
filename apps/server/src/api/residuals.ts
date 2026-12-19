@@ -10,8 +10,11 @@ import { walletBalances } from "./routes-trading.ts";
  * What a wallet holds that no strategy's pot and no open trade claims, per asset: the only money that can be sent or bridged
  * without touching another strategy's. Real money only (paper credits and trades are test money).
  */
-export async function walletResiduals(app: App, w: WalletRow): Promise<WalletResiduals> {
-  const balances = await walletBalances(app, w);
+export async function walletResiduals(app: App, w: WalletRow, extra: readonly string[] = []): Promise<WalletResiduals> {
+  // What is in flight is read before the balances and again after: an operation that settles in between (its money leaves the wallet
+  // and its claim ends) is counted at the larger of the two, so the free amount is never overstated by it.
+  const before = flyingOn(app, w);
+  const balances = await walletBalances(app, w, extra);
   // A strategy with lanes has a wallet on each chain: only the credits on this wallet claim its balance, those owed to another lane
   // included (they are money of the strategy on this wallet, never a residual).
   const strategies = app.store.strategiesOnWallet(w.id);
@@ -24,13 +27,8 @@ export async function walletResiduals(app: App, w: WalletRow): Promise<WalletRes
       claims.set(c.asset, m);
     }
   }
-  const flying = new Map<string, bigint>();
-  for (const e of app.store.executionsByStatus(["pending", "quoted", "simulated", "signed", "submitted", "held"])) {
-    if (e.walletId !== w.id || e.params.simulated === true) continue;
-    flying.set(e.assetIn, (flying.get(e.assetIn) ?? 0n) + (e.kind === "withdraw" || e.kind === "forward" ? BigInt(e.amountIn) : potAmount(e)));
-  }
-  // A lane transfer's money, and deposits held for one: not a pot's, not free (engine/lane-claims.ts).
-  for (const [asset, amount] of laneClaims(app.store, w.id)) flying.set(asset, (flying.get(asset) ?? 0n) + amount);
+  const flying = flyingOn(app, w);
+  for (const [asset, amount] of before) if (amount > (flying.get(asset) ?? 0n)) flying.set(asset, amount);
   return {
     walletId: w.id,
     checkedAt: new Date().toISOString(),
@@ -54,6 +52,18 @@ export async function walletResiduals(app: App, w: WalletRow): Promise<WalletRes
       };
     }),
   };
+}
+
+/** Per asset, what open trades and withdrawals of the wallet carry, and what lane transfers speak for (real money only). */
+function flyingOn(app: App, w: WalletRow): Map<string, bigint> {
+  const flying = new Map<string, bigint>();
+  for (const e of app.store.executionsByStatus(["pending", "quoted", "simulated", "signed", "submitted", "held"])) {
+    if (e.walletId !== w.id || e.params.simulated === true) continue;
+    flying.set(e.assetIn, (flying.get(e.assetIn) ?? 0n) + (e.kind === "withdraw" || e.kind === "forward" ? BigInt(e.amountIn) : potAmount(e)));
+  }
+  // A lane transfer's money, and deposits held for one: not a pot's, not free (engine/lane-claims.ts).
+  for (const [asset, amount] of laneClaims(app.store, w.id)) flying.set(asset, (flying.get(asset) ?? 0n) + amount);
+  return flying;
 }
 
 /** The free amount of one asset (base units), never below zero. */

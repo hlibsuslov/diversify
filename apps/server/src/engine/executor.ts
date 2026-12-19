@@ -374,6 +374,9 @@ export class Executor {
     }
 
     const dryRun = mode === "paper" && e.chain !== "mock";
+    // Strategies' money taken by a withdrawal (ADR 0006) leaves only for real: a paper fill would keep the credits taken while the
+    // wallet still holds the money. Live was turned off since it was queued: it fails before anything is signed and the money goes back.
+    if (dryRun && committedOf(e)) throw new PermanentError("Live trading is off: a withdrawal of strategies' money is never simulated; nothing was sent");
     if (dryRun) return this.paperFill(e, wallet, driver, prepared.txs);
 
     if (!wallet.secret) throw new PermanentError("Watch-only wallet: import its private key to trade");

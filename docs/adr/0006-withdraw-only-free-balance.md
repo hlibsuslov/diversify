@@ -19,8 +19,12 @@ money out of the wallet while their credits stayed open. Their next batch or lan
 ## Decision
 
 1. `POST /api/withdraw` sends at most the asset's free amount (`walletResiduals`: balance less open credits, open buys and
-   withdrawals, and lane claims), read inside the wallet's turn (`walletTurn`), like convert and funding. Over it: 409
-   `committed_funds` with the free amount. More than the balance outside open operations: 409 `not_available`.
+   withdrawals, and lane claims), read inside the wallet's turn (`walletTurn`), like convert and funding. Open operations are read
+   before and after the balances and counted at the larger, so one that settles during the read never inflates the free amount. A
+   withdrawal of the chain's coin pays its network fee out of the same coin: what the engine keeps for that fee (`nativeFeeReserve`)
+   is not free either. A token the engine never saw on the wallet is read too (all of it is free). Over the free amount: 409
+   `committed_funds` with the free amount. More than the balance outside open operations: 409 `not_available`. Retrying a failed
+   withdrawal or manual buy checks it again: by then a strategy may own that money.
 2. To take more, the owner sends `spendCommitted: { password }`: the owner's session (`requireOwner`; an API key of any scope gets
    403, and `/api/withdraw` is owner-only for keys anyway), the master password (403 `bad_password`), live mode only (409
    `paper_mode`: a paper withdrawal sends nothing, so taking credits would leave the books without money the wallet still holds).
@@ -34,9 +38,13 @@ money out of the wallet while their credits stayed open. Their next batch or lan
    are open again and its change is removed, so the books are exactly as before. If the change was spent meanwhile, the part of
    the last credit that was taken comes back as one credit (`withdraw-return:<execution>`). Retrying such a withdrawal is refused
    (409 `committed_returned`): a new one asks for the password again.
-5. Such a withdrawal is all or nothing: a withdrawal of the chain's coin that can't pay its fee beside the full amount fails before
-   signing (the engine otherwise sends "the balance minus the fee"), and its money goes back.
-6. Reconciliation counts the money as `withdrawn` (net of change and returns); a deposit's part taken this way shows `withdrawn`.
+5. Such a withdrawal is all or nothing and real only: a withdrawal of the chain's coin that can't pay its fee beside the full
+   amount fails before signing (the engine otherwise sends "the balance minus the fee"), and so does one whose execution would be
+   a paper fill (live trading turned off since it was queued); its money goes back.
+6. A closing strategy whose credits an open withdrawal took is archived only once that withdrawal settled, so money coming back
+   finds its pot (and is then released with the rest).
+7. Reconciliation counts the money as `withdrawn` (net of change and returns); a deposit's part taken this way shows `withdrawn`
+   (the whole credit, though its change went back to the pot as a credit without the deposit's link).
 
 ## Withdrawals: other paths that move a wallet's money
 

@@ -7,9 +7,9 @@ import { t, tPlural } from "../support/i18n.ts";
 const SAVED = ["Cold storage (Ledger)", "Exchange deposit"];
 const OWN = ["Daily stocks and blue chips", "Gold and Visa across chains", "Spare address"];
 // Main deposits holds 1.284 ETH; the mock charges 0.000042 ETH for a transfer and, like the engine on EVM, keeps three
-// times that for it, so 1.283874 ETH could be sent; 0.002168 ETH of it is a strategy's pot, so 1.281832 ETH is free and is what
-// Max offers (ADR 0006: a withdrawal takes only the free balance).
-const FREE_ETH = "1.281832";
+// times that (0.000126) for it; 0.002168 ETH is a strategy's pot, so 1.281706 ETH is free beside the fee and is what Max offers
+// (ADR 0006: a withdrawal takes only the free balance, and the coin's own fee comes out of it).
+const FREE_ETH = "1.281706";
 const SOMEONE = "0x1111111111111111111111111111111111111111";
 const MAIN_ADDRESS = "0x8c3F2a6B9D41e07a5E2cF0b17d9A4E63b5f1A2d7";
 
@@ -131,14 +131,14 @@ test("withdraw: Max is what is free, and the chips split it", async ({ page }) =
 
   await test.step("the chips are shares of what can be sent, and the fee is estimated", async () => {
     await dialog.getByRole("button", { name: t("wallets.transfer.chipLabel", { pct: 50 }) }).click();
-    await expect(amount).toHaveValue("0.640916");
+    await expect(amount).toHaveValue("0.640853");
     await dialog.getByRole("button", { name: t("wallets.transfer.chipLabel", { pct: 25 }) }).click();
-    await expect(amount).toHaveValue("0.320458");
+    await expect(amount).toHaveValue("0.3204265");
     await expect(dialog).toContainText(t("wallets.transfer.feeOf", { fee: "0.000042", symbol: "ETH" }));
     await expect(dialog).toContainText(t("wallets.transfer.rowReady"));
   });
 
-  await test.step("Max is what is free (here less than the balance less the fee)", async () => {
+  await test.step("Max is what is free beside the fee (a strategy's pot stays)", async () => {
     const max = dialog.getByRole("button", { name: t("wallets.transfer.maxLabel") });
     await max.click();
     await expect(amount).toHaveValue(FREE_ETH);
@@ -266,7 +266,7 @@ test("withdraw: strategies' money is taken only after an explicit choice and the
   await dialog.getByRole("radio", { name: /^Spare address/ }).click();
   await review(dialog).click();
   await expect(dialog).toContainText(t("wallets.transfer.committedTitle"));
-  await expect(dialog).toContainText("0.001168 ETH");
+  await expect(dialog).toContainText("0.001294 ETH");
   await expect(holdButton(dialog)).toBeDisabled();
   await dialog.getByRole("button", { name: t("wallets.transfer.committedTake") }).click();
   await expect(holdButton(dialog)).toBeDisabled();

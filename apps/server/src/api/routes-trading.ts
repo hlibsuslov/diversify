@@ -246,7 +246,15 @@ export function registerTradingRoutes(r: ZodApi, app: App): void {
         );
       }
     }
-    return transition(req.params.id, ["failed", "skipped"], "pending", "retry");
+    const retryable = target && (target.status === "failed" || target.status === "skipped");
+    const w = retryable && (target.kind === "withdraw" || target.kind === "manual_buy") ? app.store.getWallet(target.walletId) : undefined;
+    if (!target || !w) return transition(req.params.id, ["failed", "skipped"], "pending", "retry");
+    // What it sends was free when it was asked for; by now a strategy may own it. Checked again in the wallet's turn (ADR 0006).
+    return walletTurn(w.id, async () => {
+      const room = await roomOf(app, w, target.assetIn, target.kind === "withdraw" ? (target.toAddress ?? w.address) : undefined);
+      if (BigInt(target.amountIn) > room.free) throw committedFunds(room.free, target.assetIn);
+      return transition(req.params.id, ["failed", "skipped"], "pending", "retry");
+    });
   });
   r.post("/api/executions/:id/cancel", { schema: { params: IdParam, response: { 200: Execution } } }, async (req) => {
     requireAdmin(req);
@@ -371,7 +379,7 @@ export function registerTradingRoutes(r: ZodApi, app: App): void {
       const again = req.body.idempotencyKey ? withdrawalByKey(app.store, w.id, req.body.idempotencyKey) : null;
       if (again) return { id: again, repeated: true, committed: 0n, taken: [] };
       // Read inside the wallet's turn: what another withdrawal of this wallet queued meanwhile is counted.
-      const room = await roomOf(app, w, a);
+      const room = await roomOf(app, w, a, req.body.to);
       const committed = amount > room.free ? amount - room.free : 0n;
       if (committed > 0n) {
         if (amount > room.free + room.credited) {
@@ -491,15 +499,24 @@ export function registerTradingRoutes(r: ZodApi, app: App): void {
 /**
  * What a withdrawal or a manual buy of `asset` may take from a wallet now: `free` (no strategy's credit, open buy or transfer claims
  * it, never below zero) and `credited`, the wallet's open credits of it that the owner may take on top with the master password
- * (ADR 0006), no more than the balance outside open operations holds.
+ * (ADR 0006), no more than the balance outside open operations holds. A withdrawal of the chain's coin (`to` given) pays its network
+ * fee out of the same coin: what the engine keeps for that fee is not free either, so it never comes out of strategies' money.
  */
-async function roomOf(app: App, w: WalletRow, asset: string): Promise<{ free: bigint; credited: bigint }> {
-  const row = (await walletResiduals(app, w)).assets.find((r) => r.asset === asset);
+async function roomOf(app: App, w: WalletRow, asset: string, to?: string): Promise<{ free: bigint; credited: bigint }> {
+  const row = (await walletResiduals(app, w, [asset])).assets.find((r) => r.asset === asset);
   if (!row) return { free: 0n, credited: 0n };
-  const free = BigInt(row.free) > 0n ? BigInt(row.free) : 0n;
-  const outside = BigInt(row.balance) - BigInt(row.inFlight) - free;
+  const raw = BigInt(row.free) > 0n ? BigInt(row.free) : 0n;
+  const outside = BigInt(row.balance) - BigInt(row.inFlight) - raw;
   const claimed = BigInt(row.claimedByPots);
-  return { free, credited: outside < 0n ? 0n : claimed < outside ? claimed : outside };
+  let reserve = 0n;
+  if (to !== undefined && asset === NATIVE && w.keySource !== "contract") {
+    try {
+      reserve = (await nativeFeeReserve(app.chains.get(w.chain), w.address, to, DEFAULT_FEE_LEVEL)).reserve;
+    } catch (err) {
+      throw new HttpError(502, "no_estimate", `Can't estimate the network fee: ${(err as Error).message}`);
+    }
+  }
+  return { free: raw > reserve ? raw - reserve : 0n, credited: outside < 0n ? 0n : claimed < outside ? claimed : outside };
 }
 
 const committedFunds = (free: bigint, asset: string): HttpError =>
@@ -570,9 +587,10 @@ export type { ExecutionRow };
  * one go) every token it holds. A balance that can't be read is an error for the whole answer (503 balances_unavailable), never a
  * missing row or a zero: a busy RPC is not an empty wallet.
  */
-export async function walletBalances(app: App, w: WalletRow): Promise<z.infer<typeof Balance>[]> {
+export async function walletBalances(app: App, w: WalletRow, extra: readonly string[] = []): Promise<z.infer<typeof Balance>[]> {
   const d = app.chains.get(w.chain);
-  const assets = new Set<string>([NATIVE]);
+  // `extra`: assets the caller asks about that the wallet may hold without the engine knowing them (a token sent to it from outside).
+  const assets = new Set<string>([NATIVE, ...extra]);
   for (const s of app.store.strategiesOnWallet(w.id)) {
     // This wallet's chain only: a strategy with lanes has tokens on others, with wallets there.
     for (const t of basketTokens(app.store, s, w.chain)) assets.add(t);

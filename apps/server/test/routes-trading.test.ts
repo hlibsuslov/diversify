@@ -382,6 +382,8 @@ describe("POST /api/executions/:id/{retry,cancel,release}", () => {
   for (const m of moves) {
     it(`${m.verb} moves only ${m.from.join(", ")} to ${m.to}; every other status is refused and left as it was`, async () => {
       const w = await watchWallet(COLD);
+      // A retried manual buy spends only what is free (ADR 0006): the wallet holds its coin, no strategy claims it.
+      app.chains.mock.injectDeposit(COLD, NATIVE, E18);
       for (const status of STATUSES) {
         const e = addExecution(w.id, status);
         app.store.updateExecution(e.id, { error: "earlier error", attempts: 3, nextAttemptAt: Date.now() + 3_600_000 });

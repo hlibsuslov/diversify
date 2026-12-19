@@ -59,12 +59,12 @@ function piecesOf(c: SplitCredit, ctx: SplitContext): Piece[] {
   const batch = c.batchId;
   const one = (chain: ChainKey, status: DepositPartStatus, reason?: string): Piece[] => [{ chain, status, amount, ...(reason ? { reason } : {}) }];
   if (batch?.startsWith("ignored:") || (batch === null && ctx.dust)) return one(lane && lane !== CASH ? (lane as ChainKey) : ctx.chain, "ignored");
+  // Taken by a withdrawal the owner confirmed (ADR 0006); the change of a credit it took in part is a credit of its own.
+  if (batch?.startsWith("withdraw:")) return one(lane && lane !== CASH ? (lane as ChainKey) : ctx.chain, "withdrawn");
   if (lane === CASH) return one(ctx.chain, "cash");
   const chain = lane === null ? ctx.chain : (lane as ChainKey);
   if (batch === null) return one(chain, lane === null ? "scheduled" : "held");
   if (batch.startsWith("transfer:")) return one(chain, "closed");
-  // Taken by a withdrawal the owner confirmed (ADR 0006); the change of a credit it took in part is a credit of its own.
-  if (batch.startsWith("withdraw:")) return one(chain, "withdrawn");
   if (batch.startsWith(LANE_BATCH)) {
     const t = ctx.transfer(batch.slice(LANE_BATCH.length));
     if (t?.landed === "dest" || (t?.landed !== "source" && t?.state === "DELIVERED")) return one(chain, "arrived");
