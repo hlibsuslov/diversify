@@ -37,7 +37,6 @@ const owed = () =>
   store()
     .openCredits(w.strategy.id)
     .filter((c) => c.reservedForLane !== null);
-const approvals = () => store().db.prepare("SELECT * FROM lane_approvals").all() as Record<string, unknown>[];
 const laneSwitch = (on: boolean) =>
   store()
     .db.prepare("UPDATE strategies SET lane_transfers = ? WHERE id = ?")
