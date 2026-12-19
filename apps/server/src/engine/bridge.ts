@@ -25,10 +25,12 @@ import {
 } from "../db/bridge-store.ts";
 import type { Store, WalletRow } from "../db/store.ts";
 import { backoffMs } from "../lib/backoff.ts";
+import { walletTurn } from "../lib/wallet-turn.ts";
 import { VaultLockedError, walletAad, type Vault } from "../vault/vault.ts";
 import { BridgeRefusal, SourceRefusal, type BridgeAdapter, type BridgeWallets } from "./bridge-cctp.ts";
 import type { EventBus } from "./events.ts";
 import { payoutCeiling } from "./bridge-relay.ts";
+import { bridgeClaims, laneClaims } from "./lane-claims.ts";
 import { HELD_NOTE, ignoreLanePayout, releaseHeldDeposits } from "./lane-holds.ts";
 
 /**
@@ -304,15 +306,18 @@ export class BridgeEngine {
         "Turn live mode on first (owner, confirmation phrase, unlocked vault).",
       );
     }
-    // What was free when it was planned may have been claimed since (a deposit credited to a pot, another bridge approved).
-    await this.requireFree(this.wallet(op.sourceWalletId), op.sourceAsset, BigInt(op.amount), op.id);
-    const approved = transitionBridgeOp(this.store, id, ["PLANNED"], {
-      state: "APPROVED",
-      approvedBy: by,
-      approvedAt: new Date(this.now()).toISOString(),
-      deadlineAt: new Date(this.now() + PHASE_DEADLINE_MS).toISOString(),
-      note: "Approved: waiting to start",
-      nextCheckAt: 0,
+    // What was free when it was planned may have been claimed since (a deposit credited to a pot, another bridge approved). Checked
+    // and claimed (APPROVED counts as claimed, engine/lane-claims.ts) in the wallet's turn, like a withdrawal or a funding.
+    const approved = await walletTurn(op.sourceWalletId, async () => {
+      await this.requireFree(this.wallet(op.sourceWalletId), op.sourceAsset, BigInt(op.amount), op.id);
+      return transitionBridgeOp(this.store, id, ["PLANNED"], {
+        state: "APPROVED",
+        approvedBy: by,
+        approvedAt: new Date(this.now()).toISOString(),
+        deadlineAt: new Date(this.now() + PHASE_DEADLINE_MS).toISOString(),
+        note: "Approved: waiting to start",
+        nextCheckAt: 0,
+      });
     });
     if (!approved) throw new BridgeError("bad_state", "The operation changed while it was approved: read it again");
     this.deps.bus.log("warn", "bridge.approved", `Bridge ${id} approved by ${by}`, { operationId: id, planHash });
@@ -462,8 +467,11 @@ export class BridgeEngine {
     const blocked = this.startBlocker(op);
     if (blocked) return this.wait(op, `Waiting: ${blocked}`, 30_000);
     if (op.sourceTxs.length === 0) {
-      // Before anything is signed the money must still be free: another strategy's pot is never spent by a bridge.
-      const short = await this.shortOfFree(this.wallet(op.sourceWalletId), op.sourceAsset, BigInt(op.amount), op.id, op.kind === "lane");
+      // Before anything is signed the money must still be free: another strategy's pot is never spent by a bridge. Checked in the
+      // wallet's turn, so a withdrawal or funding being queued from the same money is counted (from here on this op claims it).
+      const short = await walletTurn(op.sourceWalletId, () =>
+        this.shortOfFree(this.wallet(op.sourceWalletId), op.sourceAsset, BigInt(op.amount), op.id, op.kind === "lane"),
+      );
       if (short !== null) return this.wait(op, `Waiting: only ${short} of ${op.amount} USDC base units are free on the source wallet`, 60_000);
     }
     await this.signNextSource(op);
@@ -472,13 +480,19 @@ export class BridgeEngine {
   /** The amount the wallet lacks of free money for `amount`, or null when it has it. Money other bridges of the wallet have set aside doesn't count as free. */
   private async shortOfFree(wallet: WalletRow, asset: string, amount: bigint, exceptId: string | null, lane = false): Promise<bigint | null> {
     // A lane transfer's money is claimed by the transfer itself (its credits were consumed when it was made), so what has to be there
-    // is the wallet's own balance, not the part no pot claims.
-    const free = lane ? await this.deps.chains.get(wallet.chain).getBalance(wallet.address, asset) : await this.deps.freeBalance(wallet, asset);
-    const reserved = this.store.db
-      .prepare("SELECT amount FROM bridge_ops WHERE source_wallet_id = ? AND source_asset = ? AND state IN ('APPROVED', 'SOURCE_SUBMITTED') AND id IS NOT ?")
-      .all(wallet.id, asset, exceptId)
-      .reduce<bigint>((sum, row) => sum + BigInt((row as { amount: string }).amount), 0n);
-    const available = free - reserved;
+    // is the wallet's own balance, not the part no pot claims; other bridges' money is set aside from it. The free balance already
+    // leaves out every open bridge's money (engine/lane-claims.ts), this one's included: its own share is added back.
+    let available: bigint;
+    if (lane) {
+      const reserved = this.store.db
+        .prepare("SELECT amount FROM bridge_ops WHERE source_wallet_id = ? AND source_asset = ? AND state IN ('APPROVED', 'SOURCE_SUBMITTED') AND id IS NOT ?")
+        .all(wallet.id, asset, exceptId)
+        .reduce<bigint>((sum, row) => sum + BigInt((row as { amount: string }).amount), 0n);
+      available = (await this.deps.chains.get(wallet.chain).getBalance(wallet.address, asset)) - reserved;
+    } else {
+      const own = (laneClaims(this.store, wallet.id).get(asset) ?? 0n) - (bridgeClaims(this.store, wallet.id, exceptId).get(asset) ?? 0n);
+      available = (await this.deps.freeBalance(wallet, asset)) + own;
+    }
     return available >= amount ? null : available > 0n ? available : 0n;
   }
 

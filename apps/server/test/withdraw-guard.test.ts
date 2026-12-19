@@ -8,6 +8,7 @@ import { buildServer } from "../src/api/http.ts";
 import { createApp, type App } from "../src/app.ts";
 import { MOCK_TOKENS } from "../src/chains/mock/driver.ts";
 import { loadConfig } from "../src/config.ts";
+import { insertBridgeOp } from "../src/db/bridge-store.ts";
 import { archiveStrategy } from "../src/engine/lifecycle.ts";
 import { reconcileStrategy } from "../src/engine/reconcile.ts";
 import { settleUnspent } from "../src/engine/settlement.ts";
@@ -233,7 +234,7 @@ describe("POST /api/withdraw takes only the free balance", () => {
     live();
     await call<Execution>("POST", "/api/withdraw", body(USD(5), { spendCommitted: { password: PASSWORD } }));
     for (const c of app.store.openCredits(s.id)) app.store.consumeCredits([c.id], `ignored:${c.id}`);
-    expect(() => archiveStrategy(app.store, app.store.getStrategy(s.id)!)).toThrow(/withdrawal/i);
+    expect(() => archiveStrategy(app.store, app.store.getStrategy(s.id)!)).toThrow(/withdrawal that took this strategy/);
   });
 
   it("given up as expired: its money stays reserved, the strategy waits, and the owner's verified repair returns it once", async () => {
@@ -252,7 +253,7 @@ describe("POST /api/withdraw takes only the free balance", () => {
     // The 5 may still be on the wallet, but they may also have left: none of it is free, with or without an API key.
     expect((await call<Err>("POST", "/api/withdraw", body(1n))).body.error).toBe("committed_funds");
     for (const c of app.store.openCredits(s.id)) app.store.consumeCredits([c.id], `ignored:${c.id}`);
-    expect(() => archiveStrategy(app.store, app.store.getStrategy(s.id)!)).toThrow(/withdrawal/i);
+    expect(() => archiveStrategy(app.store, app.store.getStrategy(s.id)!)).toThrow(/withdrawal that took this strategy/);
     app.store.db.prepare("UPDATE credits SET batch_id = NULL WHERE batch_id LIKE 'ignored:%'").run();
 
     const plan = await call<RepairResult>("GET", "/api/diagnostics/reconciliation/repair-plan");
@@ -270,6 +271,28 @@ describe("POST /api/withdraw takes only the free balance", () => {
     expect(app.store.listEvents({ type: "withdraw.returned", limit: 5 })).toHaveLength(1);
     // Resolved: the 4 are free again.
     expect((await call("POST", "/api/withdraw", body(USD(4)))).status).toBe(200);
+  });
+
+  it("a manual bridge's money is not free from its approval until its burn is mined", async () => {
+    for (const state of ["APPROVED", "SOURCE_SUBMITTED", "RECOVERY_REQUIRED"] as const) {
+      const op = insertBridgeOp(app.store, {
+        adapter: "cctp-v2",
+        sourceChain: "mock",
+        destChain: "mock",
+        sourceWalletId: w.id,
+        destWalletId: w.id,
+        recipient: w.address,
+        sourceAsset: mUSD,
+        destAsset: mUSD,
+        amount: USD(4).toString(),
+        plan: { adapter: "cctp-v2", speed: "standard", minFinalityThreshold: 2000, maxFee: "0", minReceive: "0", buy: null, maxWaitSec: 1 } as never,
+        createdBy: "owner",
+      });
+      app.store.db.prepare("UPDATE bridge_ops SET state = ? WHERE id = ?").run(state, op.id);
+      expect((await call<Err>("POST", "/api/withdraw", body(1n))).body.error, state).toBe("committed_funds");
+      app.store.db.prepare("DELETE FROM bridge_ops WHERE id = ?").run(op.id);
+    }
+    expect((await call("POST", "/api/withdraw", body(1n))).status).toBe(200);
   });
 
   it("a manual buy spends only the free balance too", async () => {

@@ -5,6 +5,7 @@ import { messageTransmitterAbi, tokenMessengerAbi } from "../../src/chains/cctp/
 import { parseTxPayload } from "../../src/chains/evm/swap.ts";
 import { type BridgeOpRow, getBridgeOp, transitionBridgeOp } from "../../src/db/bridge-store.ts";
 import { BridgeError } from "../../src/engine/bridge.ts";
+import { walletTurn } from "../../src/lib/wallet-turn.ts";
 import { type World, attestedMessage, world } from "./harness.ts";
 import { AMOUNT, DST, DST_KEY, NONCE, SRC, SRC_KEY, burnMessage } from "./helpers.ts";
 
@@ -197,6 +198,23 @@ describe("creating and approving: the owner's flag and plan", () => {
       code: "not_free",
       message: expect.stringMatching(/claimed by strategy pots/),
     });
+  });
+
+  it("checks the free money in the source wallet's turn: a withdrawal being queued there is counted before anything is signed", async () => {
+    const w = fresh();
+    const a = await approved(w);
+    let release!: () => void;
+    const held = walletTurn(w.source.id, () => new Promise<void>((r) => (release = r)));
+    const stepping = w.engine.step(op(w, a.id));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(w.src.signed).toHaveLength(0);
+    // Meanwhile the wallet's money went to the withdrawal that held the turn.
+    w.free.amount = 0n;
+    release();
+    await held;
+    await stepping;
+    expect(w.src.signed).toHaveLength(0);
+    expect(op(w, a.id).note).toMatch(/only 0 of/);
   });
 
   it("waits, signing nothing, while the money it was approved for is no longer free", async () => {

@@ -3,6 +3,7 @@ import type { ExecutionStatus } from "@diversify/shared";
 import type { Store, StrategyRow } from "../db/store.ts";
 import { transitionBridgeOp } from "../db/bridge-store.ts";
 import { settleUnspent } from "./settlement.ts";
+import { UNRESOLVED_WITHDRAWAL } from "./withdrawals.ts";
 
 /**
  * Closing a strategy, without losing a cent or a line of history:

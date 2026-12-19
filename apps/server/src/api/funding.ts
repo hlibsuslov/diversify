@@ -73,22 +73,5 @@ export async function fundingSources(app: App, s: StrategyRow): Promise<FundingS
   return out.sort((a, b) => (b.availableUsd ?? 0) - (a.availableUsd ?? 0));
 }
 
-/**
- * Funding reads what is free on the wallet (balances over RPC) and then credits it. Two requests running side by side
- * would both read the same free balance and both credit it, so they take turns. The key is the wallet, not the
- * strategy: strategies on one wallet draw from the same balance.
- */
-const fundTurns = new Map<string, Promise<void>>();
-export async function walletTurn<T>(key: string, fn: () => Promise<T>): Promise<T> {
-  const run = (fundTurns.get(key) ?? Promise.resolve()).then(fn);
-  const settled = run.then(
-    () => undefined,
-    () => undefined,
-  );
-  fundTurns.set(key, settled);
-  try {
-    return await run;
-  } finally {
-    if (fundTurns.get(key) === settled) fundTurns.delete(key);
-  }
-}
+// Funding reads the free balance and then credits it: it takes the wallet's turn (lib/wallet-turn.ts).
+export { walletTurn } from "../lib/wallet-turn.ts";
