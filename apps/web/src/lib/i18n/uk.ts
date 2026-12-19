@@ -1995,6 +1995,7 @@ export const uk: typeof en = {
       above: "токен торгується вище за акцію",
       below: "токен торгується нижче за акцію",
       provider: "Провайдер",
+      issuerLink: "Про {issuer}",
       isin: "ISIN {isin}",
       multiplier: "Корпоративні дії застосовують множник {value} до показаних сум. Баланси ведуться в базових одиницях.",
       premiumNote:
